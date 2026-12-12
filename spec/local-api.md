@@ -51,6 +51,19 @@ Added in draft 5 (checked 2026-11-16 against the document itself):
 |---|---|---|
 | HTML workers | HTML Living Standard, "Shared workers and the `SharedWorker` interface", https://html.spec.whatwg.org/multipage/workers.html | The constructor is `constructor((TrustedScriptURL or USVString) scriptURL, …)`, and its first step gets a Trusted Type compliant string for `TrustedScriptURL` with the sink name "SharedWorker constructor". Under the pages' `require-trusted-types-for 'script'; trusted-types 'none'` (5.4) no policy can make a `TrustedScriptURL`, so a page cannot create a shared worker; hence 10.3 has none |
 
+## Changes, 2026-12-11: the idle lock and what holds it (B0-4, B0-13)
+
+**Spec only, not reviewed; SAFE lane, two reviews before any code.** Plan draft 5 B0-4 and B0-13 (register G37), OD-30 (its fallback N) and OD-37. It reverses D13's "idle never locks".
+
+| Change | Where |
+|---|---|
+| The idle lock: N, what counts as use, the clock, and the holds (a signing round, hosting, a deadline-bound action); the screen's reasons; the tests T-B0-5 and R-B0-5 with its variants; decisions IL-D1 to IL-D9 | 4.10 (new) |
+| Idle sign-out stays; D13's "never locks" is superseded | 4.7, 24.1 D13 |
+| A manual lock with a deadline-bound action answers `409 deadline_pending`, and locks only on a second confirmation that names the amount and the deadline; `held_for_payment` is withdrawn; with no watcher the lock is refused (`deadline_pending_unwatched`) | 4.5, 4.7, 4.8, 4.10 IL-6, 8.1 |
+| The Q11 reminder while locked with a released payment, from `unlock_by − WAKE_LEAD` | 4.10 IL-7 |
+| `idle_lock` in the session and the unlocked status; attention `idle_lock_waiting`; session reason `idle_lock`; activity `wallet_locked`, rule `idle_lock`; date kind `claim_on_chain_by` | 4.5, 4.10, 7.2, 10.2, 11.4, 19 |
+| Setting `wallet_lock_after_idle_s` (300, 900, 3600; never on test networks only), saved in the journal; longer is kind B | 4.8, 7.5, 20.4 |
+
 ## Changes, 2026-12-10: the channel's update_fee ceiling, a member condition (decision C463)
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Decision C463 (register row 264 revised, tentative). Not itself reviewed.
@@ -625,12 +638,12 @@ All **S1**.
 
 | Call | Request | Answer | Errors |
 |---|---|---|---|
-| `GET /api/v1/session` | | `{ "wallet": "none"\|"locked"\|"files_behind"\|"unlocked", "signed_in": false, "handover": true\|false, "first_run_launched_at": null\|… }`, or with a valid session `{ "wallet": "unlocked"\|"files_behind", "signed_in": true, "kind": "setup"\|"files_behind"\|"normal", "session_no": 3, "fresh_until_at", "idle_sign_out_at", "started_at", "handover", "lock": null\|{ "state": "held_for_signing"\|"held_for_payment", "lobby_ids", "since_at" } }`. `handover` is `false` while the tunnel port is set (4.4). `first_run_launched_at` is when the program opened the browser, or printed the first-run code, at first run, so the interface can word a hijack (4.3); it is answered **whether or not a wallet exists by then**, in the same run and until 600 s after that moment, and is `null` otherwise (draft 5, gap 15). `ended` (draft 5, gap 11): `null`, or `{ "reason", "at" }` when the request carried a session token that ended during this run (10.2). `lock.lobby_ids`: every lobby whose round holds the lock (several lobbies, 14.4). Never returns a secret | |
+| `GET /api/v1/session` | | `{ "wallet": "none"\|"locked"\|"files_behind"\|"unlocked", "signed_in": false, "handover": true\|false, "first_run_launched_at": null\|… }`, or with a valid session `{ "wallet": "unlocked"\|"files_behind", "signed_in": true, "kind": "setup"\|"files_behind"\|"normal", "session_no": 3, "fresh_until_at", "idle_sign_out_at", "started_at", "handover", "lock": null\|{ "state": "held_for_signing", "lobby_ids", "since_at" }, "idle_lock" }` (`idle_lock`: 4.10 IL-5; `held_for_payment` is withdrawn, 4.10 IL-6). `handover` is `false` while the tunnel port is set (4.4). `first_run_launched_at` is when the program opened the browser, or printed the first-run code, at first run, so the interface can word a hijack (4.3); it is answered **whether or not a wallet exists by then**, in the same run and until 600 s after that moment, and is `null` otherwise (draft 5, gap 15). `ended` (draft 5, gap 11): `null`, or `{ "reason", "at" }` when the request carried a session token that ended during this run (10.2). `lock.lobby_ids`: every lobby whose round holds the lock (several lobbies, 14.4). Never returns a secret | |
 | `POST /api/v1/session/start` | `{ "start_token": "…" }` or `{ "code": "ABCDE-FGHJK" }` | `200`, `{ "session": "<token>", "kind": "setup" }` | `wallet_exists` (no start token is accepted once a wallet exists), `token_used` (`params.used_at`), `bad_code`, `code_expired`, `too_many_attempts`, `rate_limited` |
 | `POST /api/v1/session` | `{ "passphrase": "…" }` | `200`, `{ "session": "<token>", … the fields of GET }`. Unlocks the wallet if it was locked (the unlock order of 4.7); otherwise runs storage's **check**. When the unlock finds the files older than the wallet's last saved state (storage 6.3 step 4), the answer is still `200`, with a session of **kind `files_behind`**, `wallet: "files_behind"` and `params.cause`: `behind` or `possibly_old` (4.7). The wallet stays locked (the keys are dropped again, and the watcher runs, 1.0.0) | `wrong_passphrase`, `rate_limited` (`params.retry_after_s`), `no_wallet`, `passphrase_not_checked` (the derivation failed, for example out of memory; not counted as wrong, storage 8.4), `node_stopped` (`journal_corrupt` or `storage_failed` found at unlock; the wallet stays locked, 4.7) |
 | `POST /api/v1/session/fresh` | `{ "passphrase": "…" }` | `{ "fresh_until_at": … }` | `wrong_passphrase`, `rate_limited` |
 | `DELETE /api/v1/session` | | `204`, `Clear-Site-Data`. Signs this browser out; the wallet stays unlocked and keeps working | |
-| `POST /api/v1/wallet/lock` | `{ "confirm": "lock_wallet" }`, and while anything needs watching also `"confirm_locked"`: `"watcher_only"` while a watcher will run, or `"nobody_watching"` when none will (the watcher off, no key store, and every Slice 1 build); and, **only when `watching.unlock_by` is not `null`** (something to take out, 1.0.0), `"confirm_unlock_by_height"`: the `watching.unlock_by.due_height` the warning showed (4.7). Slice 1 never sends it. Fresh sign-in while anything needs watching | `202`, `{ "wallet": "locked" }`, or `{ "lock": { "state": "held_for_signing", "lobby_ids": [ … ] } }` while a ready check this program answered is within its attempts or partial signatures are out (4.7), or (1.0.0) `{ "lock": { "state": "held_for_payment" } }` while an incoming payment's secret is released and the payment is not settled (4.7). From S1.5 every answer also carries `host_recovery_pending`: the ids of the hosted factories whose recovery is planned or running (15.6), `[]` when none; when it is not empty the interface says "Recovery runs only while the program is unlocked." Sessions end when the key is actually dropped, not before | `fresh_sign_in_needed`, `confirm_mismatch`, `hosting_lobby_open` (`params.lobby_ids`: every Open hosted lobby; cancel them first, 4.7) |
+| `POST /api/v1/wallet/lock` | `{ "confirm": "lock_wallet" }`, and while anything needs watching also `"confirm_locked"`: `"watcher_only"` while a watcher will run, or `"nobody_watching"` when none will (the watcher off, no key store, and every Slice 1 build); and, **only when `watching.unlock_by` is not `null`** (something to take out, 1.0.0), `"confirm_unlock_by_height"`: the `watching.unlock_by.due_height` the warning showed (4.7). Slice 1 never sends it. **While a deadline-bound action is pending** (4.10 H3), also `confirm_deadline_amount_sat` and `confirm_deadline_height`, the values of the first answer's `409 deadline_pending` (4.10 IL-6). Fresh sign-in while anything needs watching | `202`, `{ "wallet": "locked" }`, or `{ "lock": { "state": "held_for_signing", "lobby_ids": [ … ] } }` while a ready check this program answered is within its attempts or partial signatures are out (4.7), and never `held_for_payment` (withdrawn 2026-12-11, 4.10 IL-6). From S1.5 every answer also carries `host_recovery_pending`: the ids of the hosted factories whose recovery is planned or running (15.6), `[]` when none; when it is not empty the interface says "Recovery runs only while the program is unlocked." Sessions end when the key is actually dropped, not before | `fresh_sign_in_needed`, `confirm_mismatch`, `hosting_lobby_open` (`params.lobby_ids`: every Open hosted lobby; cancel them first, 4.7), `deadline_pending` and `deadline_pending_unwatched` (`params.items`, `amount_sat`, `deadline_height`, `wake_from_height`; 4.10 IL-6) |
 | `POST /api/v1/session/revoke-all` | `{ "confirm": "revoke_all" }` | `204`. Every session ends, every code and start token is cancelled, the socket token is rotated. **The wallet stays unlocked and the storage key is kept.** Fresh sign-in | `fresh_sign_in_needed` |
 | `POST /api/v1/wallet/start-as-restore` (S1) | `{ "confirm": "restore_new_keys", "passphrase": "…" }` (4.8, kind A), from a `files_behind` session or on the local socket | `202`, `{ "wallet": "restoring" }`. Storage's **start as restore** (storage 6.3 step 4, 8.2): the program starts on these files with a restore marker and a new epoch (`journal.md` 8.2), keeps the guard's epochs and any `.newer` watcher files, and goes on with the unlock order of 4.7 from step 4. The session becomes `normal`. Factories from the files are `restoring_unconfirmed` until their hosts or the chain show current data (12.6), and lost seats are listed (`restored_seats_lost`) | `wrong_passphrase`, `rate_limited`, `confirm_mismatch`, `not_files_behind` (the wallet is not in that state) |
 
@@ -666,11 +679,11 @@ So signing out, locking and stopping are three different things:
 
 What goes into the bundle and the penalty file is storage 8.7.2's list (items B1 to B9) and `spec/exit.md` 5.6's records. Not in either, and so stopped while locked: **moving to the next factory** (it needs new signatures), the **commitment** step of leaving, claiming payments, and the host's own duties (answering members, running a ready check, rebroadcasting a funding it signed, cancelling a lobby at its deadline). Whether a host's signed funding belongs in the bundle is `spec/exit.md` 9.4's (24.2 item 23). **The host's recovery of a factory** (15.6, S1.5, INTERIM) is stopped too: a locked program runs no engine, so nothing starts, sweeps or raises an item until the next unlock, from which it resumes; the lock's answer lists those factories (`host_recovery_pending`, 4.5). Nothing is lost by waiting, since nobody else can take a timed-out output except by publishing the next tree level, which keeps the coins in the tree.
 
-**Idle sign-out** (Slice 1: 15 minutes without input, **default, owner to confirm**; 1.0.0 Settings: never, 15 minutes, 1 hour). Only requests with `X-Gazpacho-User: 1`, set only from handlers of the person's input events, refresh the timer; event-driven refreshes never do (review F9). Idle **signs the browser out; it never locks the wallet** (D13, accepted by the review): a locked wallet takes no part in rounds, moves or payments, and cannot finish an exit, and a timer must not cause that unseen.
+**Idle sign-out** (Slice 1: 15 minutes without input, **default, owner to confirm**; 1.0.0 Settings: never, 15 minutes, 1 hour). Only requests with `X-Gazpacho-User: 1`, set only from handlers of the person's input events, refresh the timer; event-driven refreshes never do (review F9). Idle **signs the browser out**. Draft 6 added: "it never locks the wallet (D13, accepted by the review): a locked wallet takes no part in rounds, moves or payments, and cannot finish an exit, and a timer must not cause that unseen." **Superseded 2026-12-11 by the idle lock (4.10, B0-4):** the wallet also locks itself after N minutes without use. That lock does not fire while a signing round, hosting or a deadline-bound action holds it, and the screen says why (4.10 IL-4, IL-5). Idle sign-out stays, with its own setting.
 
 **Locking the wallet** is a deliberate button in Settings, never in the strip. Its effects on lobbies are those of pause (11.3) first: it leaves every lobby where it has sent nothing in a round. The lock is then **held**, not refused, while either of these lasts, and sessions stay valid until the key is actually dropped, so the person still sees why:
 - a ready check this program answered is still within its attempts, or partial signatures are out in an unresolved round: `lock.state = held_for_signing` in `GET /session` and in status, until that round ends. The lock is held from the answer, not only from the partial signatures (after review H2.5), because composite 12.2 runs a check already answered to its end, so a lock does not cost the other members an attempt;
-- (1.0.0) an incoming payment's secret has been released and the host has not yet removed the payment by an irrevocable update: `lock.state = held_for_payment`, after new payments are stopped and incoming payments not yet fulfilled are failed back (`spec/exit.md` 5.6; storage 8.1). Outgoing payments do not hold it.
+- ~~(1.0.0) an incoming payment's secret has been released and the host has not yet removed the payment by an irrevocable update: `lock.state = held_for_payment`~~. **Withdrawn 2026-12-11 (4.10 IL-6, OD-37):** the lock is no longer held silently for such a payment. It answers `409 deadline_pending`, which names the amount and the deadline, and it locks only on a second confirmation. New payments are still stopped, and incoming payments not yet fulfilled are failed back, before the keys drop. Outgoing payments do not hold it.
 
 A lock while this program hosts an **Open** lobby answers `409 hosting_lobby_open` with every such lobby in `params.lobby_ids`: a locked host cannot answer its members or cancel at the deadline, so the person cancels the lobby first (**proposed**).
 
@@ -777,7 +790,7 @@ Draft 2 had one kind: a 5-minute window, opened by any passphrase entry includin
 | `PUT /api/v1/pause` with `{ "on": false }` (resume) | S1 | B | `confirm: "resume"` | Turns joining and signing back on. Pausing needs neither |
 | `PUT /api/v1/conditions` when it loosens any value | S1 | B | `confirm_loosens`: the list of loosened fields the preview returned (13.2) | Widens what the app signs without asking |
 | `POST /api/v1/session/revoke-all` | S1 | B | `confirm: "revoke_all"` | Signs everyone out |
-| `POST /api/v1/wallet/lock` while anything needs watching | S1 | B | `confirm_locked`; and `confirm_unlock_by_height` only when `watching.unlock_by` is not `null` (1.0.0; never in Slice 1; 4.7) | Like going offline: the program then signs, moves and answers the host no more, and cannot finish an exit |
+| `POST /api/v1/wallet/lock` while anything needs watching | S1 | B | `confirm_locked`; and `confirm_unlock_by_height` only when `watching.unlock_by` is not `null` (1.0.0; never in Slice 1; 4.7); and `confirm_deadline_amount_sat` with `confirm_deadline_height` while a deadline-bound action is pending (4.10 IL-6) | Like going offline: the program then signs, moves and answers the host no more, and cannot finish an exit |
 | `POST /api/v1/wallet/start-as-restore` | S1 | A | `confirm: "restore_new_keys"` | Starts files older than the wallet's last saved state as a restore, under a new epoch; cannot be undone (4.7) |
 | `DELETE /api/v1/host/lobbies/{id}/seats/{seat}` | S1 (provisional) | B | `confirm_seat`: the seat id | Removes a member before the start (15.2) |
 | `POST /api/v1/lobbies/{id}/join` and `PUT /api/v1/lobbies/{id}/ready` with `ready: true` while `member_signing` is `at_join`; `POST /api/v1/lobbies/ready`; `POST /api/v1/signing/unlock` (1.0.0) | S1 | A | `seen_current_digest`, per lobby | The passphrase opens the lobby's signing gate and makes its factory key, for the values readied for (14.3) |
@@ -794,6 +807,7 @@ Draft 2 had one kind: a 5-minute window, opened by any passphrase entry includin
 | `POST /api/v1/factories/{id}/move` with `decision: "move"` | 1.0.0 | B | `seen_current_digest` | Moves the balance into a new factory under new terms, the same consent as joining |
 | `POST /api/v1/backup/import`, `/ask-host`; `PUT /api/v1/backup/host-copy` with `on: true` | 1.0.0 | B | `confirm` strings | They replace the record of every factory, or send it to a host (which can open it only with the words, storage 11) |
 | `PATCH /api/v1/settings/wallet` `network`; `PATCH /api/v1/settings/application` `interface` and `tunnel_port` | 1.0.0 | B | The new value, twice (`network` and `confirm_network`) | They change what the program is |
+| `PATCH /api/v1/settings/application` making `wallet_lock_after_idle_s` longer or `null` | Slice 2 (B0-4) | B | `confirm_wallet_lock_after_idle_s`: the new value | Keys stay in memory longer (4.10 IL-2). Shorter needs nothing |
 | `POST`/`DELETE /api/v1/settings/connections/servers`, `PATCH` `chain.mode`, `POST`/`DELETE /api/v1/settings/connections/hosts` | 1.0.0 | B | `confirm_address` or the server's id | They change the chain view or the hosts the app talks to (threat model 2.4) |
 | `POST /api/v1/settings/watching/offline`; `PATCH` `who_watches`; the watcher's "maximum privacy" switch (`watch_while_locked: false`) | 1.0.0 | B | `confirm: "nobody_watching"` when watching stops; for `watch_while_locked: false` while any factory has something to take out, also `confirm_leave_by_height`, the earliest `leave_by` it puts at risk (`spec/exit.md` W5; review R12) | Watching off hides an old-state publication |
 | `PUT /api/v1/host/node`, `POST /api/v1/host/node/test`, `DELETE /api/v1/host/node` | 1.0.0 | B | `confirm_address` | Sends a node credential (15.5) |
@@ -819,8 +833,219 @@ Draft 2 had one kind: a 5-minute window, opened by any passphrase entry includin
 | A failed words check (12.3) | Kept | Unchanged | That session ends | Unchanged |
 | A start token presented | — | — | — | That token spent; its redirect file deleted. A wrong token: nothing changes (4.3) |
 | Wallet created or restored | Unlocked | New; file written | The setup session becomes normal | Every start token and first-run code cancelled for good |
+| The idle lock fires (4.10) | Dropped, as at a lock | Deleted | All end at that moment, reason `idle_lock` | Unchanged |
 
 There is no call that returns the socket token or the passphrase.
+
+### 4.10 The idle lock, and what holds it (B0-4, B0-13; 2026-12-11)
+
+**Status.** Spec only, not reviewed; SAFE lane, two reviews before any code. Sources: the owner's instruction of 2026-11-26 (`docs/SLICES.md`, "Right after Slice 1: the idle lock"); plan draft 5 B0-4 and B0-13 (register G37; A-H1, A-R2-H1, A-R3-L1, B-R3-M2, C-R3-M2); owner decisions OD-30 (N; its fallback is used here) and OD-37 (the lock waits; a manual lock needs a second confirmation). It **replaces D13's "idle never locks"** (4.7, 24.1). Idle **sign-out** (4.7) stays as it is, beside the idle lock. The decisions taken here are IL-D1 to IL-D9 at the end of this section.
+
+**IL-1. What it is.** When N seconds pass without use (IL-3), the program locks the wallet by itself. It is **the lock the person can choose by hand** (4.7; storage 8.1, **drop**): the node stops, the bundle and the penalty file are checked current, every key except the KB subkeys is wiped, the socket token is deleted, every session ends with the reason `idle_lock` (10.2), and the watcher starts. `lock.since` in the locked status is `idle`. It differs from the manual lock in three ways, all because nobody is there to answer:
+1. It never asks for a confirmation. Instead it **does not fire while anything in IL-4 holds**.
+2. It leaves no lobby (IL-D5). Seats stay joined, as after a restart, which also starts locked. A ready check that arrives while the wallet is locked goes unanswered, which is the locked-seat case of 11.4 (`lobby_starts_soon`, `unlock_to_take_part`).
+3. It writes the activity entry `wallet_locked` with `who_decided: the_app` and `rule.code: idle_lock` (19) before the keys are dropped.
+
+**IL-2. N, and the setting.**
+- The setting is `wallet_lock_after_idle_s` (20.4): `300`, `900`, `3600`, or `null` (never). **Default `900`** (15 minutes, OD-30's fallback; IL-D1).
+- `null` is accepted **only on signet, testnet and regtest**. On any other network it answers `400 bad_value`. The programs refuse that network today; this rule keeps OD-30's "no never on the main network" if that ever changes.
+- Making N longer, or choosing `null`, is a **loosening**: kind B (4.8), with the echo `confirm_wallet_lock_after_idle_s` (the new value). Making N shorter needs nothing.
+- The value is saved in the journal's settings record before the call answers (7.5, "Lock setting"), so **it survives a restart**. It is read at every unlock; a locked program runs no timer.
+- **Until the 1.0.0 settings call:** the B0-4 build serves `GET` and `PATCH /api/v1/settings/application` for this one field. Any other field of 20.4 in a `PATCH` answers `501 not_in_this_release`.
+- The test harness shortens time with the test option `--test-idle-lock-div D`, under the same rules as the other `--test-*` options. It divides the N in force by D, so with D = 300 the default fires after 3 s and the setting `300` after 1 s, and the saved value stays observable. It never makes `null`.
+
+**IL-3. What counts as use.** The timer restarts at:
+- a request on a valid session that carries `X-Gazpacho-User: 1`, whichever session sends it. This is the same mark that refreshes idle sign-out (4.7, review F9), set only from handlers of the person's input events;
+- a right passphrase in `POST /api/v1/session`, `POST /api/v1/session/fresh` or `POST /api/v1/wallet/unlock`, or in any kind A call (4.8);
+- a request on the local socket that carries the bearer token **and** `X-Gazpacho-User: 1`. The command line sets the mark for a command the person typed. The test harness and scripts do not set it.
+
+Nothing else restarts it:
+- requests without the mark (polls, refreshes after events);
+- the event stream and its keep-alives, or the relay messages between tabs;
+- a wrong passphrase;
+- the engines' own work: rounds, payments arriving, blocks, host messages, the watcher.
+
+A request refused before the session check (section 5: `Host`, `Origin`, fetch metadata) never touches the timer.
+
+**The clock.**
+- There is **one timer per program**, not one per session.
+- It runs on a clock that **counts the time the computer sleeps**: Linux `CLOCK_BOOTTIME`, macOS `mach_continuous_time`, Windows `GetTickCount64`. A computer that wakes after N therefore locks at once, at its first check. Changes to the wall clock do not move it.
+- The program checks at least once a second, and **locks within 5 s** of N, or of the end of the last hold (IL-4).
+
+*Why only the person's input.* A web page on another origin cannot send a request that passes section 5, so it cannot keep the wallet open. A process of the person's own account can, but while the wallet is unlocked such a process can read its memory anyway (storage 8.3, "not defended").
+
+**IL-4. What holds it.** At N the lock is **due**. It fires at once unless one of H1 to H3 holds. While any holds:
+- `idle_lock.state` is `waiting` (IL-5);
+- the lock fires within 5 s of the last hold ending, unless use came in between, in which case the timer restarts from that use;
+- **the end of a hold does not restart the timer.**
+
+**H1. A signing round.** This is the `held_for_signing` condition of 4.7: a ready check this program answered is still within its attempts, or partial signatures are out in an unresolved round. While the lock is due, the program **answers no new ready check**, as for a locked seat, so the wait ends with the rounds already under way. Each round has its own deadlines (`signing_ends_by`), so the wait is bounded.
+
+**H2. Hosting** (IL-D4). H2 holds while either of these lasts:
+- an Open hosted lobby, the manual lock's `hosting_lobby_open`;
+- a hosted factory with a host duty that has a date: going on chain for an incoming or outgoing payment (`payment.md` PM-13, `go_on_chain_by` at `M_host`), `host_force_by` (`exit.md` H17), or the spare sweep by `host_spare_by`. The host's recovery of 15.6 does not hold it: nothing is lost by waiting (4.7).
+
+A locked host cannot do any of these (4.7).
+
+**H3. A deadline-bound action** (B0-13; OD-37). This is an action whose missed deadline lets another party take the person's funds, and which the locked watcher cannot carry out. Three kinds:
+- **(a) The claim of a released payment.** An incoming payment whose secret this program released, and which the host has not removed by an irrevocable update. The hold runs from the `release` record until one of these: the payment is removed, its on-chain claim is buried (B confirmations), or h passes. Deadline: `go_on_chain_by(h)` (`exit.md` 4.4). Amount: the payment's `amount_sat`.
+- **(b) Answering a forced or started exit.** An exit in progress (`exit_started`, whatever started it, including the host forcing the member's path) whose next step needs the key and has a date:
+  - the commitment (`exit.md` 6.3 step 5), wherever a payment date needs it;
+  - the claims of 6.3 step 6, before h.
+
+  Deadline: that step's date (`go_on_chain_by(h)`). Amount: the member's outputs of that commitment, plus the claims.
+- **(c) A pre-signed action below the needed rate.** A pre-signed action the locked watcher would publish but cannot complete at the **needed rate**, that is, the rate the wallet's estimator would use for that action now (`exit.md` 5.4). Two cases:
+  - a confirmed revoked host commitment whose penalty is not buried, and whose highest held rung is below the needed rate;
+  - a host second-stage output with no penalty held (`exit.md` 6.6).
+
+  Deadline: `penalty_send_by` or `second_stage_unlock_by`. Amount: the output's value.
+
+**Not holds:**
+- a balance by itself (under design 2 the watcher publishes the payouts at E without an unlock, `exit.md` 6.6);
+- a penalty whose held rungs cover the needed rate (B0-7);
+- outgoing payments (they come back by timeout, and the host goes on chain for them, PM-13);
+- payouts at E;
+- anything in an INTERIM factory, which holds no balance (`exit.md` 4.5; `safety-rule.md` H17).
+
+**Fail closed.** When the program cannot tell, it treats the item as holding. Two cases:
+- the chain view is in doubt (11.2) while a payment is released;
+- no fee estimate exists for a case of (c).
+
+Under B0-13b (OD-39), pre-signed claim fee levels would end (a) for a claim whose highest level meets the needed rate. Until then (a) holds for as long as a released payment is unsettled.
+
+**IL-5. The screen says why.** `GET /api/v1/session` (with a session) and the unlocked `GET /api/v1/status` carry:
+
+```json
+"idle_lock": {
+  "after_s": 900,
+  "state": "waiting",
+  "due_at": 1794435300,
+  "waiting_for": [
+    { "kind": "payment_claim", "payment_id": "pay_51", "factory_id": "fac_2d91", "amount_sat": 12000,
+      "deadline": { "kind": "claim_on_chain_by", "due_height": 330512, "...": "7.2" } }
+  ]
+}
+```
+
+- **`state`** is `off` (N is `null`), `counting` or `waiting`. **`due_at`** is the last use plus N, so it is in the past while `waiting`. **`waiting_for`** is `[]` unless `waiting`, with items in this order:
+  - `{ "kind": "payment_claim", "payment_id", "factory_id", "amount_sat", "deadline" }` (H3 a);
+  - `{ "kind": "exit_step", "factory_id", "step", "amount_sat", "deadline" }` (H3 b);
+  - `{ "kind": "fee_short", "factory_id", "amount_sat", "deadline", "needed_rate_sat_per_kvb", "held_rate_sat_per_kvb" }` (H3 c);
+  - `{ "kind": "signing_round", "lobby_ids" }` (H1);
+  - `{ "kind": "hosting", "lobby_ids", "factory_ids" }` (H2).
+
+  `deadline` is a date (7.2) of the new kind `claim_on_chain_by` for (a), and of the step's own kind otherwise.
+- **The attention item `idle_lock_waiting`** (11.4) is raised while `waiting`, and carries the first item. Its tier is `important`, or `act_now` once the earliest deadline is within `WAKE_LEAD` (IL-7). The interface words it from the first item:
+
+  > Gazpacho has not locked itself after 15 minutes without use, because a payment of 12,000 sat you received must be claimed on chain by block 330,512 (about [date]) if your host does not settle it. It locks itself as soon as that is done.
+
+  For H1: "… because a signing round is still running." For H2: "… because you are hosting, and a locked host cannot answer its members."
+- The lock fires within 5 s of the last hold ending, and the sign-in page then says "Locked after 15 minutes without use" (`ended.reason = idle_lock`).
+
+**IL-6. A manual lock with a deadline-bound action** (OD-37; A-R3-L1). While H3 holds, `POST /api/v1/wallet/lock` with only the confirmations of 4.7 answers **`409 deadline_pending`**, and **nothing changes**: the wallet stays unlocked. Its `params` are:
+- `items`: the H3 items of IL-5;
+- `amount_sat`: their sum;
+- `deadline_height`: the earliest deadline;
+- `wake_from_height`: `deadline_height − WAKE_LEAD`.
+
+The interface shows:
+
+> A payment of [amount] sat you received is not settled. If your host does not settle it, Gazpacho must claim it on chain by block [deadline] (about [date]), and it can do that only while unlocked. If you lock now, unlock before block [deadline], or you may lose [amount] sat. Gazpacho will remind you on this computer from block [wake_from_height].
+
+**The second confirmation.**
+- The second request adds `confirm_deadline_amount_sat` and `confirm_deadline_height`, equal to `amount_sat` and `deadline_height`. It is still a fresh-sign-in call (4.8). If the items changed in between, the answer is `409 confirm_mismatch` with the new values, and nothing changes.
+- With both values right, the lock goes on as in 4.7. It is still held for a signing round (`held_for_signing`). Before the keys drop, new payments are stopped and unfulfilled incoming payments are failed back, as before.
+- The activity entry `wallet_locked` (`who_decided: you`, `params.how = manual_with_deadline`, the items, `amount_sat`, `deadline_height`) is saved before the keys drop.
+
+**`held_for_payment` is withdrawn** (IL-D6). Draft 6 held a manual lock silently until the host removed the payment. The lock is now named and confirmed instead. The `held_for_payment` value is reserved and never sent.
+
+**No watcher, no lock** (IL-D7). When no watcher will run (`confirm_locked` would be `nobody_watching`: the watcher off, no key store, no bundle), nothing could remind the person. A lock request while H3 holds then answers **`409 deadline_pending_unwatched`**, with the same `params`, and is refused, whatever it confirms. The person can still stop the program, which is outside this API.
+
+**IL-7. Waking the person (Q11).**
+- **When.** While the wallet is locked and its bundle holds an `unlock_by` that comes from a released payment (`exit.md` 4.5 folds `go_on_chain_by(h)` into `unlock_by`), the watcher sends **the Q11 notification**. It goes out the first time the tip reaches `unlock_by − WAKE_LEAD`, and again every 6 blocks until the unlock or `unlock_by`. If the lock happens when the tip is already past `unlock_by − WAKE_LEAD`, it goes out at once. The same applies to a wallet locked by a restart, which nobody confirmed.
+- **How.** Q11 is register row 236: a desktop notification the program sends itself, with no browser tab needed, and nothing leaves the computer. The text is: "Gazpacho needs your passphrase before block [unlock_by] (about [time]) to claim a payment you received." **It carries no amount**: a notification is seen by anyone at the screen, and the locked status holds no amounts (4.7).
+- **Until Q11's sender is built** (IL-D8), the same line goes to the program's terminal and its log, and to the test sink below. The locked headline `payment_secret_released` (4.7) is shown as before.
+- **`WAKE_LEAD`** = 36 blocks (**proposed**, about 6 hours). The test option `--test-wake-lead` sets it.
+- **The test sink.** With the test option `--test-notify-file`, each notification is appended as one line, `{ "at_height", "code": "unlock_for_payment", "unlock_by" }`.
+
+**IL-8. Constants.**
+
+| Name | Value | Source |
+|---|---|---|
+| N default | 900 s | OD-30 fallback, **owner to confirm** (IL-D1) |
+| N choices | 300, 900, 3600, `null` (test networks only) | IL-D1 |
+| Check period; latest firing | 1 s; 5 s after N or after the last hold | IL-3 |
+| `WAKE_LEAD`; repeat | 36 blocks; every 6 blocks | **proposed** (IL-D8) |
+
+**IL-9. Tests.** Every test asserts outcomes: states, amounts, heights and txids, never only that a rule fired.
+
+*T-B0-5* (program test, the real program with `--test-idle-lock-div 300`, so the default N is 3 s; no chain needed):
+1. **Locks and wipes at N.** With no use after a sign-in, at N + 5 s:
+   - `GET /api/v1/status` answers the locked shape, with `lock.since = idle`;
+   - the old session token answers `423 wallet_locked` with `params.ended.reason = idle_lock`;
+   - the socket token file is gone;
+   - the unlock module reports no storage key held (the manual lock's own wipe check, reused);
+   - the activity entry `wallet_locked` (`the_app`, `idle_lock`) is there after the next unlock.
+
+   It is not locked at N − 1 s.
+2. **A request just before N resets the timer.** A marked request at N − 500 ms: still unlocked at N + 1 s, and locked by (N − 500 ms) + N + 5 s.
+3. **Unmarked traffic does not reset it.** A status poll every 200 ms without the mark, an open event stream, a wrong passphrase, and a bearer request without the mark: locked by N + 5 s.
+4. **A lock during a round waits for it.** A ready check answered at N − 1 s, with the round's partial signatures delayed past N (test hook on the host):
+   - at N + 5 s the wallet is unlocked, and `idle_lock.waiting_for = [{ kind: signing_round, lobby_ids: [that lobby] }]`;
+   - a second lobby's ready check arriving then is not answered;
+   - the round completes: the factory's funding txid is the one the round signed, and the member's tree is held whole;
+   - the lock fires within 5 s of the round's end.
+5. **The setting survives a restart.** `PATCH` to `3600` (with a fresh sign-in and the echo), stop, start, unlock: `GET` answers `3600`, `idle_lock.after_s` is `3600`, and the lock fires at 12 s (3600 / 300), not at 3 s. Then `PATCH` to `300`, with no fresh sign-in: it fires at 1 s.
+
+   Lengthening N without a fresh sign-in answers `fresh_sign_in_needed`; with a wrong echo, `confirm_mismatch`; shortening needs neither. `null` with the network set to anything but a test network answers `bad_value` (unit test of the settings check).
+6. **Sleep counts** (unit test with an injected clock): boot time advancing past N with the monotonic clock still behind locks at the next check.
+
+*Unit tests* (simulator, the hold function): each of H1, H2, H3 (a), (b) and (c) alone holds a due lock, and the item it reports has the expected kind, amount and deadline. Removing the item fires the lock at the next check. Two fail-closed cases hold too: a released payment with the chain view in doubt, and a (c) case with no fee estimate. A penalty whose top rung meets the needed rate does not hold.
+
+*R-B0-5* (regtest, needs `GZ_BITCOIN_BIN`; one host and two members). The payee member M holds a payment of X sat whose secret it released, and the host never removes it (host test hook: it withholds the update that removes it). M's idle timer passes N.
+- **The lock does not fire.** M stays unlocked. `idle_lock.state = waiting`, and `waiting_for[0] = { kind: payment_claim, amount_sat: X, deadline.due_height: go_on_chain_by(h) }`, with the height computed by the test from h, B, A, n and M independently of the program. The attention item `idle_lock_waiting` is up.
+- **The claim at the deadline.** At `go_on_chain_by(h)`, M publishes its claim. The test asserts:
+  - the claim's txid, and that it confirms before h;
+  - M's amounts on chain: its commitment's own output pays exactly its balance, and the claim pays X less the claim's fee, which equals the fee in the activity entry's saved copy; after the sweep (`exit.md` 6.3 step 7), its payout script holds balance + X less the two recorded fees;
+  - the host's timeout spend at h fails `testmempoolaccept`, because its input is spent.
+- **The lock then fires.** Once the claim is buried, the hold ends and the lock fires within 5 s.
+
+*R-B0-5, fee-spike variant* (B-R3-M2, C-R3-M2; needs B0-10's absolute fee cap). Before the deadline, the mempool floor is raised far above the default rate. M (unlocked) funds the claim's fee child from a wallet coin at the needed rate, within the absolute fee cap:
+- the claim confirms before h, with its amount and txid asserted;
+- with the needed rate set above the cap, the person is asked (the question is asserted), and no automatic spend is broadcast (the mempool is asserted empty of M's spends).
+
+*R-B0-5, manual-lock variant* (A-R3-L1). With the same pending payment:
+1. **Without the second confirmation.** `POST /api/v1/wallet/lock` answers `409 deadline_pending`, with `amount_sat = X`, `deadline_height = go_on_chain_by(h)` and `wake_from_height = deadline_height − WAKE_LEAD`. Status then still says `unlocked`, and the node still answers. A second request with `confirm_deadline_amount_sat = X − 1` answers `confirm_mismatch`, still unlocked.
+2. **With it.** With the right values the answer is `202` and the wallet locks. The activity entry `wallet_locked` with `how = manual_with_deadline`, X and the deadline is read after the unlock.
+3. **The wake.** The locked status (same-user) shows `unlock_by.height = deadline_height` and the headline `payment_secret_released`.
+   - Mining to `wake_from_height − 1`: the notify file is empty.
+   - At `wake_from_height`: one line with `unlock_by = deadline_height`.
+   - 6 blocks later: a second line.
+   - No line holds an amount.
+4. **After the wake.** Unlock before the deadline: the claim goes out by `go_on_chain_by(h)` and confirms, with amounts and txid asserted as in the base test.
+5. **Never unlocked.** A run where M is never unlocked: at h the host's timeout spend confirms, and M's loss is exactly X, which is the amount the confirmation named. This test shows what the confirmation costs; it is not a defence firing.
+
+*R-B0-5, unwatched variant.* With the watcher off, the lock answers `deadline_pending_unwatched`, even when it carries the right echoes, and the wallet stays unlocked.
+
+*Mutants to list with the build* (the per-area list, by the numbers rule):
+- the H3 (a) check removed: R-B0-5 must fail, because the lock fires and no claim goes out;
+- the timer restarted by an unmarked request: T-B0-5 item 3 must fail;
+- the second confirmation skipped: the manual-lock variant must fail;
+- the hold's end restarting the timer: T-B0-5 item 4 must fail on its 5 s bound.
+
+**IL-10. Decisions** (also in the PR, with their D- ids).
+
+| # | Kind | Decision | Revisit |
+|---|---|---|---|
+| IL-D1 | OPTIONS | N default 15 min; choices 5, 15, 60 min and never (test networks only). Trade-off: a shorter N keeps keys in memory less (A-H1, threat DV-2), but a locked member takes no rounds, moves or payments, and **cannot receive Lightning payments**; with 15 min, a person who walks away stops receiving | OD-30's answer |
+| IL-D2 | DEVIATION | The idle lock reverses D13 ("idle never locks"). D13's reason, that a timer must not cause a locked state unseen, is met by IL-4's holds and IL-5's reasons | Never, while B0-4 stands |
+| IL-D3 | OPTIONS | Use is only the person's marked requests and right passphrases; the command line marks typed commands; scripts and the harness do not | If a host service needs scripted use counted |
+| IL-D4 | OPTIONS | Hosting holds the idle lock (H2): in practice a host with live factories never idle-locks. Other options: (b) idle-lock hosts too, which stops their members' payments and the host's own deadlines; (c) a host-only setting | Storage 8.6 item 8 (unattended unlock for hosts) |
+| IL-D5 | OPTIONS | The idle lock leaves no lobby (unlike the manual lock's pause effects), because a timer should not give up seats the person chose; this is the same state as after a restart | If locked seats are seen to stall many lobbies |
+| IL-D6 | DEVIATION | `held_for_payment` is withdrawn for the manual lock, and replaced by OD-37's named second confirmation | OD-37's answer |
+| IL-D7 | OPTIONS | With no watcher, a lock with a deadline-bound action is refused (fail closed), since nothing could remind the person. Other option: allow it with the same confirmation and a warning that nothing will remind | When the notifier runs without the bundle |
+| IL-D8 | UNCLEAR | Q11's desktop sender is not built; until it is, the reminder goes to the terminal, the log and the test sink. `WAKE_LEAD` = 36 blocks is proposed | When Q11's sender lands |
+| IL-D9 | OPTIONS | The timer counts sleep (`CLOCK_BOOTTIME`), so a laptop woken after N locks at once (fail closed) | Never |
 
 ---
 
@@ -1014,7 +1239,7 @@ Every date the interface shows comes as one shape, because every countdown must 
 
 | Field | Values |
 |---|---|
-| `kind` | `open_app_by`, `unlock_by` (1.0.0: the last height at which an unlock still lets the node finish leaving, `spec/exit.md` 5.6; 4.7), `lobby_starts_by`, `ready_check_answer_by`, `signing_ends_by`, `funding_deadline`, `unfinished_deadline`, `move_window_opens`, `move_try`, `move_by`, `start_leaving_by`, `leave_step_due`, `factory_ends`, `payment_back_by`, `invoice_expires`, `listing_renew_by` (host), `host_fund_by` (host), `host_online_for_try` (host), `recover_step_due` (host, S1.5, INTERIM: the tip from which a step of the recovery can be accepted, 15.6) |
+| `kind` | `open_app_by`, `unlock_by` (1.0.0: the last height at which an unlock still lets the node finish leaving, `spec/exit.md` 5.6; 4.7), `lobby_starts_by`, `ready_check_answer_by`, `signing_ends_by`, `funding_deadline`, `unfinished_deadline`, `move_window_opens`, `move_try`, `move_by`, `start_leaving_by`, `leave_step_due`, `factory_ends`, `payment_back_by`, `invoice_expires`, `listing_renew_by` (host), `host_fund_by` (host), `host_online_for_try` (host), `recover_step_due` (host, S1.5, INTERIM: the tip from which a step of the recovery can be accepted, 15.6), `claim_on_chain_by` (Slice 2: `go_on_chain_by(h)` of a released, unremoved incoming payment, `spec/exit.md` 4.4; 4.10 IL-5) |
 | `at_zero.code` | What happens at zero: `nobody_answers_old_state`, `lobby_applies_start_rule`, `lobby_cancelled`, `round_abandoned`, `last_try_passes`, `next_date_takes_over`, `starts_leaving_alone`, `step_deadline_passes`, `factory_end_rule_applies`, `invoice_unpayable`, `listing_drops`, `lobby_cancelled_by_host_absence`, `recover_step_sent` (S1.5: the program sends the step if it is running unlocked) |
 | `at_zero.needs` | What the outcome depends on: `app_running`, `fee_coins`, `host_answers`, `watcher` (later). Empty when nothing is needed |
 | `source` | `signed_term` (the date follows from the host's signed terms) or `worked_out` (this program computed it) |
@@ -1101,7 +1326,8 @@ The API needs state that is not protocol bytes. Draft 1 left it without a home (
 | **Request ids** | `request_id`, method, path, body digest, answer status, the local id of the object it acted on (for `POST /api/v1/lobbies/ready`, of every lobby listed, 14.2), `created_at` | In the same batch as the action's first save (7.4) | S1 |
 | **Set-aside funds** | For each hosted lobby: the amount set aside and the echoed `confirm_funding_sat`. **Reserved, not written in S1**: the amount follows from the terms in `lobby_opened` (the funding engine's `gz_fund_set_aside_sat`); a release that changes how it is computed saves it here first | Before `POST /host/lobbies` answers; replaced by `funding_plan` when the attempt starts | 1.0.0 |
 | **Signing setting** | `member_signing` and `host_funding` (14.3), with their `version`. Never a gate or a scoped secret: those live in memory only and close at every start (composite 12.2) | Before `PUT /api/v1/signing` answers | S1 |
-| **Sign-out setting** | `sign_out_after_idle_s` (idle signs the browser out and never locks, 4.7; draft 4 called it `lock_after_idle_s`) | Before the settings call answers (1.0.0; Slice 1 uses the fixed default and saves nothing) | 1.0.0 |
+| **Sign-out setting** | `sign_out_after_idle_s` (idle signs the browser out, 4.7; draft 4 called it `lock_after_idle_s`) | Before the settings call answers (1.0.0; Slice 1 uses the fixed default and saves nothing) | 1.0.0 |
+| **Lock setting** (2026-12-11) | `wallet_lock_after_idle_s` (4.10 IL-2), in the `settings` record (`journal.md` 9.1, `0x000d001a`); its field number is taken at the build by the numbers rule | Before the `PATCH` answers. Absent: 900 | Slice 2 (B0-4) |
 | **Settings** | Every field of section 20 that is not computed | Before the `PATCH` answers | 1.0.0 |
 | **Review and preview ids spent** | Id, spent or expired | In the same batch as the action that uses it | 1.0.0; S1.5 for the recover preview (15.6) |
 | **Host-node setting** | Kind, address, the two file paths, the pinned certificate digest (15.5) | Before `PUT /host/node` answers | 1.0.0 |
@@ -1142,6 +1368,8 @@ A failed call answers a non-2xx status with:
 | 403 | `not_files_behind_call` | A `files_behind` session called something outside its calls (4.7) |
 | 409 | `files_behind` | On the local socket, `POST /api/v1/wallet/unlock` found the files older than the wallet's last saved state (4.7); `params.cause`: `behind`, `possibly_old` |
 | 409 | `not_files_behind` | `start-as-restore` while the wallet is not `files_behind` (4.5) |
+| 409 | `deadline_pending` | A lock while a deadline-bound action is pending, without (or before) its second confirmation; nothing changed (4.10 IL-6) |
+| 409 | `deadline_pending_unwatched` | The same with no watcher to remind the person; the lock is refused (4.10 IL-6, IL-D7) |
 | 503 | `passphrase_not_checked` | The key derivation failed (the helper crashed or ran out of memory, storage 8.4). Not counted as a wrong passphrase; try again |
 | 409 | `something_to_take_out` | "Maximum privacy" without `confirm_leave_by_height` while a factory has something to take out (20.2; `spec/exit.md` W5) |
 | 409 | `token_used` | The start token was already presented (4.3); `params.used_at` |
@@ -1239,11 +1467,11 @@ event: change
 data: {"topic":"session","seq":1540,"reason":"idle"}
 ```
 
-`reason`: `signed_out` (`DELETE /session`, from this tab or another of the session), `revoked` (`revoke-all`), `idle` (4.7), `locked` (the wallet was locked), `words_check_failed` (12.3), `replaced` (a ninth sign-in ended the session unused longest, D19), `stopping` (the program is shutting down).
+`reason`: `signed_out` (`DELETE /session`, from this tab or another of the session), `revoked` (`revoke-all`), `idle` (4.7), `locked` (the wallet was locked), `idle_lock` (the wallet locked itself after N minutes without use, 4.10), `words_check_failed` (12.3), `replaced` (a ninth sign-in ended the session unused longest, D19), `stopping` (the program is shutting down).
 - The program MUST send the event, with `reason`, before it closes the stream.
 - The program MUST keep, for the rest of the run, the SHA-256 of each ended session token with its `reason` and time (the last 64 at most; never the token). A request presenting such a token answers `401 not_signed_in` with `params.ended = { "reason", "at" }` (`423 wallet_locked` with the same `params.ended` while the wallet is locked, 8.1), and `GET /api/v1/session` with it answers `signed_in: false` and the same `ended`. A token unknown to this run (after a restart, or never valid) gets `ended: null`.
 - A failed words check answers `{ "ok": false, "session_ended": true }` (12.3).
-- The interface MUST word the sign-in screen by `reason` where it has one ("Signed out after 15 minutes without use", "Signed out everywhere", "The backup check did not match, so you were signed out") and say only "This session ended" when it has none.
+- The interface MUST word the sign-in screen by `reason` where it has one ("Signed out after 15 minutes without use", "Locked after 15 minutes without use" for `idle_lock`, "Signed out everywhere", "The backup check did not match, so you were signed out") and say only "This session ended" when it has none.
 - Rationale: a reason is not a secret and the person can act only on what they understand. The digest of a dead 256-bit token reveals nothing and lets no one in.
 - Example:
 
@@ -1529,6 +1757,7 @@ The example shows a 1.0.0 member with a live channel. **In Slice 1**, which has 
 | `chain_catching_up` | important | `since_at`. Becomes `chain_one_source` if it lasts more than 10 minutes (**proposed**) | S1 |
 | `signing_unfinished` | at_risk | `lobby_id`, `purpose`, `sent_at`, `last_heard_at`, `checked_to_height`, `cancel_received` (`null` or `{ reason }`) | S1 |
 | `node_stopped` | at_risk | `reason` | S1 |
+| `idle_lock_waiting` | important; `act_now` once the earliest deadline is within `WAKE_LEAD` | The first `idle_lock.waiting_for` item, and `due` (its deadline, or `null` for a round or hosting): the idle lock is due but held (4.10 IL-5) | Slice 2 (B0-13) |
 | `nobody_watching` | at_risk | `safe_absence_blocks`. Raised alongside the locked headlines `nobody_watching_locked` and `nobody_watching_at_risk`, which are different codes (4.7; cross-spec review D16) | 1.0.0 |
 | `watching_behind` | at_risk | `minutes` | 1.0.0 |
 | `funding_reorganised` | at_risk | `factory_id` | 1.0.0 |
@@ -2735,7 +2964,7 @@ What happened, newest first: payments, and everything the app did by itself, wit
 
 - **A saved copy never changes.** It is stored when the entry is made, not rebuilt from today's lobby or today's conditions (critique rule 19).
 - `who_decided`: `you`, `the_app`, `the_host`, `the_sender`, `the_chain`, `all_members`.
-- `rule.code`: `my_conditions`, `my_standing_instruction` (automatic joining, with the instruction's id), `joining_was_consent`, `fixed_safety_check`, `routing_limit`, `room_to_receive`, `confirmations_required`, `factory_terms`, `start_rule`, `pause`; and (ledger edit 2026-12-08) `host_funding_auto` (the host's app funds a lobby that started, by itself, under the host's standing choice), `funding_deadline` (the funding did not confirm by its deadline, `exit.md` C-5) and `watch_budget` (a lobby left to free watch room, `safety-rule.md` C7).
+- `rule.code`: `my_conditions`, `my_standing_instruction` (automatic joining, with the instruction's id), `joining_was_consent`, `fixed_safety_check`, `routing_limit`, `room_to_receive`, `confirmations_required`, `factory_terms`, `start_rule`, `pause`; and (ledger edit 2026-12-08) `host_funding_auto` (the host's app funds a lobby that started, by itself, under the host's standing choice), `funding_deadline` (the funding did not confirm by its deadline, `exit.md` C-5) and `watch_budget` (a lobby left to free watch room, `safety-rule.md` C7); and (2026-12-11) `idle_lock` (the wallet locked itself after N minutes without use, 4.10).
 - **(ledger edit 2026-12-08)** A list row (`GET /api/v1/activity`) carries `has_saved_copy` in place of `saved_copy`; `GET /api/v1/activity/{id}` gives the saved copy, or `null` for an entry that has none. `factory_id` is `null` until factories have local ids.
 - **(ledger edit 2026-12-08)** A spend the app makes by itself has `saved_copy.spend`: `{ "txid", "amount_sat", "fee_sat", "feerate_sat_per_kvb", "replaces_txid" (or `null`), "destination": "factory"\|"own_wallet" }`. The same values are in `params`. **Fail closed:** no spend the app makes by itself, and no automatic act listed below, is saved without its entry in the same batch; if the entry cannot be made, the act is not done (an internal error, the step is not saved).
 
@@ -2769,6 +2998,7 @@ What happened, newest first: payments, and everything the app did by itself, wit
 | `paid`, `received`, `payment_failed`, `invoice_made`, `moved`, `move_tried`, `move_unfinished`, `left_behind`, `leave_alone_started`, `leave_alone_step`, `leave_alone_done`, `old_state_answered`, `factory_ended`, `while_closed`, `restored`, `backup_exported`, `auto_join_told`, `auto_join_joined`, `auto_join_refused`, `settings_changed`, `offline`, `online`, `signed_in`, `revoked_all` | 1.0.0 |
 | `funding_spent_back` (host), `lobby_dropped_for_room` (member) (ledger edit 2026-12-08) | S1 |
 | `funding_speed_up` (host; the funding's fee raised) (ledger edit 2026-12-08) | reserved, with the funding speed-up |
+| `wallet_locked` (2026-12-11; `params.how`: `idle` with `who_decided: the_app` and `rule.code: idle_lock`, `manual`, or `manual_with_deadline` with `items`, `amount_sat` and `deadline_height`; 4.10 IL-1, IL-6). Saved before the keys drop | Slice 2 (B0-4, B0-13) |
 | `room_bought` | 1.1.0 reserved |
 
 Entries and their saved copies are saved in the journal as section 7.5 says, in the same batch as the record of the event they describe; `journal.md` lists them under its open point "API needs" until their record types are numbered (Slice 1 input W3). `nothing_signed` in `params` is computed by the rule of 14.1, from the member's own round records: the core decides it at the refusal and saves it in the entry; when it cannot be known it is `null`, never `true` (second review of #186, L1).
@@ -2843,7 +3073,8 @@ Server `state`: `ok`, `catching_up`, `lagging`, `disagrees`, `unreachable`.
 | `fiat` | `off`; currencies later reserved | Shows nothing on test networks |
 | `theme` | `system`, `light`, `dark` | |
 | `language` | `en` | |
-| `sign_out_after_idle_s` | `null` (never), 900, 3600 | Idle **sign-out** (4.7); idle never locks. Draft 4 called it `lock_after_idle_s`. Slice 1 has no Settings call and uses 900 |
+| `sign_out_after_idle_s` | `null` (never), 900, 3600 | Idle **sign-out** (4.7). Draft 4 called it `lock_after_idle_s`. Slice 1 has no Settings call and uses 900 |
+| `wallet_lock_after_idle_s` | 300, **900** (default), 3600; `null` (never) on test networks only | The **idle lock** (4.10 IL-2; B0-4, OD-30). Longer or `null` is kind B with `confirm_wallet_lock_after_idle_s`. Built before the rest of this call, alone (4.10 IL-2) |
 | `interface` | `{ "port": 39735, "ipv6": true, "tunnel_port": null }` | Fresh sign-in, with the new value echoed; takes effect at the next start. The address is not a field: loopback only. `tunnel_port` (3.3): while set, no session hand-over between tabs (4.4). Read-only beside it: `peer_check` (3.4) |
 | `hosting_place_on_phones` | `tab`, `header_until_hosting` | Decision 6 |
 
@@ -3037,6 +3268,7 @@ No browser or operating-system test was run for drafts 3 and 4 either: the behav
 34. **Removed by the host** (11.2, 14.6): a seat removed before the ready check gives `doing.code = removed_by_host` with the reason, sticky as 21 to 26; `accountability` has `source: own_view`, `signed: false`, `counts: null`, `contradictions: []` and this member's removal in `removal_reasons`; the interface shows no count line.
 35. **Starts soon** (11.4): a lobby 15 minutes from its deadline with the minimum ready raises `lobby_starts_soon` once, `important` for a locked seat, and clears at the ready check.
 36. **A lobby row's `fit`** (14.2): a row that does not fit lists only its failing and fits-only-now rows with both values; a row that fits has `rows: []`.
+37. **The idle lock** (4.10; 2026-12-11): T-B0-5 items 1 to 6, the hold unit tests, and R-B0-5 with its fee-spike, manual-lock and unwatched variants, as 4.10 IL-9 states them.
 
 ### 23.2 Hostile browser and network
 
@@ -3159,7 +3391,7 @@ The second review's list (its section 4), kept under its names T1 to T11 and ext
 | D10 | **Sticky outcome codes for 24 hours or until the next join** (11.2) | Any time |
 | D11 | **Request ids kept 30 days after their object ends; review and preview ids 10 minutes** (7.4) | Any values; shorter request-id lifetimes reopen the double-effect risk |
 | D12 | **A user-added chain server is the operator `you`; trust needs a built-in server among the agreeing ones** (20.3) | Letting the person vouch for an operator weakens the two-operator rule |
-| D13 | **Idle signs the browser out and never locks the wallet**; locking is a deliberate button, held while signatures are out or (1.0.0) a received payment is unsettled, and **while anything needs watching it needs the same confirmation as going offline**, echoing `unlock_by` when one exists (never in Slice 1), with a warning that says what the locked watcher still does and that it cannot finish leaving (4.7; reviews N2, R1) | An idle lock would leave the wallet out of rounds, moves and payments without the person noticing, even with the watcher |
+| D13 | **Superseded 2026-12-11 by 4.10 (B0-4; IL-D2) for the idle part: the wallet also locks itself after N minutes without use, unless held; a manual lock with a deadline-bound action needs a second confirmation (IL-6).** Draft 6's text: **Idle signs the browser out and never locks the wallet**; locking is a deliberate button, held while signatures are out or (1.0.0) a received payment is unsettled, and **while anything needs watching it needs the same confirmation as going offline**, echoing `unlock_by` when one exists (never in Slice 1), with a warning that says what the locked watcher still does and that it cannot finish leaving (4.7; reviews N2, R1) | An idle lock would leave the wallet out of rounds, moves and payments without the person noticing, even with the watcher |
 | D14 | **Password managers may fill the passphrase** (`autocomplete` set on the field, 12.7), with the guidance of 12.7 on exact host-and-port matching. Accepted by the second review | `autocomplete="off"`: every entry typed by hand |
 | D15 | **Passphrase attempts: one a second, then a delay doubling to 15 minutes after 5 wrong, kept across restarts in `attempts.gza`; one counter for every call that runs the derivation, checked before it runs** (4.3). Accepted by the second review with that last part | Other numbers; the offline strength is storage's |
 | D16 | **The first-run start token in the fragment of the address, delivered through an owner-only redirect file so it is on no command line; spent at first presentation; a hijack worded loudly** (4.3; review N3) | Only the terminal code, at the cost of an extra step for every new user |

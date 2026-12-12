@@ -4,6 +4,15 @@ Specification draft 4, 2026-12-03. **Draft 4 adds `payout_high` to the guard's c
 
 **Why it exists.** The owner decided on 2026-11-12 that every file the wallet keeps is encrypted from the start, on test networks too, and that the person signs in by typing the **wallet passphrase**, which unlocks the storage key, as in desktop wallets such as Sparrow (owner decisions 13 and 14, `docs/ux/decisions.md`; `spec/local-api.md`). The bar is "elite cryptography quality". This document is the cryptography: how a passphrase becomes a key, how the journal and the other files are sealed, what a thief with a copy of the files learns, what a locked wallet can still do, and what cannot be defended without state kept elsewhere.
 
+## Changes, 2026-12-11: the idle lock (B0-4, B0-13; `local-api.md` 4.10)
+
+Spec only, not reviewed; SAFE lane, two reviews before any code.
+
+| Change | Where |
+|---|---|
+| The idle lock (`local-api.md` 4.10) is the lock of 8.1, fired after N minutes without use | 8.1 |
+| A manual lock is no longer held for a released payment; it needs a second confirmation naming the amount and the deadline (OD-37) | 8.1 |
+
 ## Changes, 2026-12-08: the diagnostic trace (a dated addition under the proto-spec freeze)
 
 Not reviewed. Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Owner decisions of 2026-12-08: diagnostic mode, encrypted at rest, written while locked (`spec/diagnostics.md` 1, DG-O1 to DG-O4). Privacy-relevant: two independent reviews before any code.
@@ -551,10 +560,10 @@ Encryption is a step inside `journal.md` 4's step 1; its order rules hold.
 | State | Keys in memory | What runs |
 |---|---|---|
 | **No wallet** | None | First-run calls only |
-| **Locked** (after every start; after "lock the wallet"; after an unlock that did not start the node, 8.2) | Only KWB, KWP, KWL and KA, opened from KB in the OS store (Slice 1: none, since it makes no KB); and, while diagnostic mode is on, the open trace segment's KT and its nonce key, the trace's public key `dpk`, and KDS where KB exists (2026-12-08, `spec/diagnostics.md` 9.2, 9.3: they open only the segment being written). Not the passphrase, PK, MSK, the seed, the words or `dsk` | **The watcher** (8.7), never the node: it cannot read or write the journal and signs nothing. **Slice 1 builds no watcher**: a locked Slice 1 wallet watches nothing and says so (`local-api.md` 4.7, reason `no_bundle`) |
-| **Unlocked** | MSK; KJ, KL, KG, KH; the storage layer's copy of the seed; the KB subkeys | The node; the watcher is stopped (`spec/exit.md` W1). Signing out of the browser does not lock |
+| **Locked** (after every start; after "lock the wallet"; after the idle lock, `local-api.md` 4.10; after an unlock that did not start the node, 8.2) | Only KWB, KWP, KWL and KA, opened from KB in the OS store (Slice 1: none, since it makes no KB); and, while diagnostic mode is on, the open trace segment's KT and its nonce key, the trace's public key `dpk`, and KDS where KB exists (2026-12-08, `spec/diagnostics.md` 9.2, 9.3: they open only the segment being written). Not the passphrase, PK, MSK, the seed, the words or `dsk` | **The watcher** (8.7), never the node: it cannot read or write the journal and signs nothing. **Slice 1 builds no watcher**: a locked Slice 1 wallet watches nothing and says so (`local-api.md` 4.7, reason `no_bundle`) |
+| **Unlocked** | MSK; KJ, KL, KG, KH; the storage layer's copy of the seed; the KB subkeys | The node; the watcher is stopped (`spec/exit.md` W1). Signing out of the browser does not lock; the idle lock does, after N minutes without use (`local-api.md` 4.10) |
 
-"Lock the wallet" follows `spec/exit.md` 5.6 and W1: **held** (not refused) while an incoming payment's secret is released and unsettled, after new payments are stopped; held too while partial signatures are out in a round (`local-api.md` 4.7); otherwise the node stops, the bundle and the penalty file are checked current (8.7.4 rule 3), the journal, mark file and log are closed, every key except the KB subkeys is wiped, and the watcher starts.
+"Lock the wallet" follows `spec/exit.md` 5.6 and W1: **held** (not refused) while partial signatures are out in a round (`local-api.md` 4.7). Draft 4 also held it while an incoming payment's secret was released and unsettled. **Since 2026-12-11** (`local-api.md` 4.10 IL-6, OD-37) such a payment, or any other deadline-bound action, makes the lock answer `deadline_pending`; it locks only on a second confirmation naming the amount and the deadline, after new payments are stopped. **The idle lock** (`local-api.md` 4.10, B0-4) is this same lock, fired by the program after N minutes without use. It does not fire while a round, hosting or a deadline-bound action holds it, and it asks for no confirmation. Otherwise the node stops, the bundle and the penalty file are checked current (8.7.4 rule 3), the journal, mark file and log are closed, every key except the KB subkeys is wiped, and the watcher starts.
 
 ### 8.2 The operations `local-api.md` uses
 
