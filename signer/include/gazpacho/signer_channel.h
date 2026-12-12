@@ -124,6 +124,7 @@ typedef struct {
 
 /* Bind a channel of the held slot `slot`.
  *   - a live signer, the current epoch not frozen, a held slot   GZ_SG_E_ARG, GZ_SG_E_EPOCH, GZ_SG_E_SLOT
+ *   - c not bound to any live channel, of any lobby (G35)         GZ_SG_E_SLOT
  *   - both transactions parse, the leaf spends the kickoff, both outputs are
  *     the 2-of-2 key built here from this slot's own factory key  GZ_SG_E_OUTPOINT
  *   - room                                                        GZ_SG_E_SLOT

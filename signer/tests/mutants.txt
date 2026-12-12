@@ -228,7 +228,9 @@ bind-c-zero	signer/chan_sign.c	    if (b->c == 0 || b->c >= 0x80000000u) return 
 bind-c-hard	signer/chan_sign.c	    if (b->c == 0 || b->c >= 0x80000000u) return GZ_SG_E_ARG;	    if (b->c == 0) return GZ_SG_E_ARG;
 bind-frozen	signer/chan_sign.c	    if (sg->cfg.frozen || slot->epoch != sg->cfg.epoch) return GZ_SG_E_EPOCH;\n    held = sg_find	    if (slot->epoch != sg->cfg.epoch) return GZ_SG_E_EPOCH;\n    held = sg_find
 bind-epoch	signer/chan_sign.c	    if (sg->cfg.frozen || slot->epoch != sg->cfg.epoch) return GZ_SG_E_EPOCH;\n    held = sg_find	    if (sg->cfg.frozen) return GZ_SG_E_EPOCH;\n    held = sg_find
-bind-slot-same	signer/chan_sign.c	    if (!held || memcmp(&held->slot, slot, sizeof *slot) != 0) return GZ_SG_E_SLOT;\n    if (!parse33	    if (!held) return GZ_SG_E_SLOT;\n    if (!parse33
+bind-slot-same	signer/chan_sign.c	    if (!held || memcmp(&held->slot, slot, sizeof *slot) != 0) return GZ_SG_E_SLOT;\n    /* G35	    if (!held) return GZ_SG_E_SLOT;\n    /* G35
+bind-c-once	signer/chan_sign.c	        if (sg->chans[i].used && sg->chans[i].c == b->c) return GZ_SG_E_SLOT;	        if (sg->chans[i].used && sg->chans[i].c == b->c + 1u) return GZ_SG_E_SLOT;
+bind-c-other-scope	signer/chan_sign.c	        if (sg->chans[i].used && sg->chans[i].c == b->c) return GZ_SG_E_SLOT;	        if (sg->chans[i].used && sg->chans[i].c == b->c && memcmp(sg->chans[i].slot.scope, slot->scope, 32) != 0) return GZ_SG_E_SLOT;
 # equivalent bind-other-parse: the bind's parse of the other factory key is repeated by ch_keyagg, which answers the same GZ_SG_E_ARG before anything is bound (the own-equals-other test runs between them, and an unparseable key never equals the signer's own)
 bind-other-parse	signer/chan_sign.c	    if (!parse33(sg->cfg.secp, &other, b->other_factory)) return GZ_SG_E_ARG;\n	    (void)other;\n
 bind-payout-short	signer/chan_sign.c	if (b->payout_len < 4 || b->payout_len > sizeof t.payout) return GZ_SG_E_ARG;	if (b->payout_len > sizeof t.payout) return GZ_SG_E_ARG;

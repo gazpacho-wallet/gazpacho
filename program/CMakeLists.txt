@@ -91,6 +91,10 @@ gz_add_test(program_exitport ${CMAKE_SOURCE_DIR}/tests/program/test_exitport.c g
 # wrapped at link time); a randomized run of the interface; under valgrind;
 # and the constant-time check (memcheck with the seed marked secret).
 gz_add_test(program_keys ${CMAKE_SOURCE_DIR}/tests/program/test_keys.c gazpacho_program_test)
+# G35 (B0-5): keys for one lobby only. One wallet in two lobbies shares no member key
+# (key port and signer), a lobby's key signs only in its lobby, the same words give the
+# same keys and a restore's epoch only new ones (docs/notes/lobby-keys-check.md).
+gz_add_test(program_lobby_keys ${CMAKE_SOURCE_DIR}/tests/program/test_lobby_keys.c gazpacho_program_test)
 add_executable(test_program_keys_rare ${CMAKE_SOURCE_DIR}/tests/program/test_keys_rare.c)
 target_link_libraries(test_program_keys_rare PRIVATE gazpacho_program_test)
 target_link_options(test_program_keys_rare PRIVATE -Wl,--wrap=HMAC,--wrap=gzw_wipe)
