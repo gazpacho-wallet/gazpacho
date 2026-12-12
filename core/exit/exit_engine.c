@@ -1026,7 +1026,8 @@ static gz_status_t finish(gz_xe_t *x, uint8_t how, gz_action_list_t *out)
         if ((st = unwatch(x, K_ANCHOR, k, out)) != GZ_OK) return st;
     note = how == GZ_XE_END_UNEXPLAINED ? "unexplained_spend at_risk exit_ended"
          : how == GZ_XE_END_FUNDING_SPENT ? "funding_spent_elsewhere exit_ended"
-         : how == GZ_XE_END_ALL_SIGNED_CLOSE ? "all_signed_close exit_ended" : "exit_ended";
+         : how == GZ_XE_END_ALL_SIGNED_CLOSE ? "all_signed_close exit_ended"
+         : how == GZ_XE_END_VOID_FUNDING ? "void_funding exit_ended" : "exit_ended";
     return log_note(x, out, note);
 }
 
@@ -1042,6 +1043,19 @@ gz_status_t gz_xe_end_closed(gz_xe_t *x, gz_action_list_t *out, size_t save_at, 
     st = save_at < out->count ? gz_action_list_save_append(out, save_at, &r, 1) : save(out, &r, 1);
     if (st != GZ_OK) return st;
     return finish(x, GZ_XE_END_ALL_SIGNED_CLOSE, out);
+}
+
+gz_status_t gz_xe_end_void(gz_xe_t *x, gz_action_list_t *out, int *refused)
+{
+    uint8_t buf[96];
+    gz_record_t r;
+    gz_status_t st;
+    if (!x || !out || !refused) return GZ_ERR_ARGUMENT;
+    *refused = 0;
+    if (x->ended) { *refused = GZ_XE_REFUSED_STARTED; return GZ_OK; }               /* RULE-EXIT:VOID_END_ONCE */
+    if ((st = ended_rec(x, GZ_XE_END_VOID_FUNDING, buf, sizeof buf, &r)) != GZ_OK || (st = save(out, &r, 1)) != GZ_OK)
+        return st;
+    return finish(x, GZ_XE_END_VOID_FUNDING, out);
 }
 
 /* A step goes with its anchor-only child as one package (action.h,
@@ -2017,7 +2031,7 @@ gz_status_t gz_xe_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
         /* Never an end without a start; in the start's own batch only for a
          * host plan that never started (6.8, "Ending a plan that never started").
          * The cooperative close's end needs none (close.md 8): it is not an exit. */
-        if (v.data[0] == GZ_XE_END_ALL_SIGNED_CLOSE) {                         /* RULE-EXIT:CLOSE_END_ALONE */
+        if (v.data[0] == GZ_XE_END_ALL_SIGNED_CLOSE || v.data[0] == GZ_XE_END_VOID_FUNDING) {   /* RULE-EXIT:CLOSE_END_ALONE */
             if (x->ended) return GZ_ERR_CORRUPT;                              /* one end: RULE-EXIT:CLOSE_ONE_END */
         } else {
             if (!x->started) return GZ_ERR_CORRUPT;

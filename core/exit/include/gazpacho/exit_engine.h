@@ -470,6 +470,12 @@ gz_status_t gz_xe_begin(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, ui
  * GZ_XE_REFUSED_STARTED when it has already ended, else 0. */
 gz_status_t gz_xe_end_closed(gz_xe_t *x, gz_action_list_t *out, size_t save_at, int *refused);
 
+/* The factory's funding is void (spec/exit.md C-9 step 2: a funding input spent by another transaction, buried):
+ * the tree and every payout can never be used. exit_ended with ended_how 14 (void_funding) is saved, with no
+ * exit_started (as the close's 6: nothing was published; the load rule takes 14 alone too), and every watch of the
+ * engine is dropped. Also after a start. *refused: GZ_XE_REFUSED_STARTED when it has already ended, else 0. */
+gz_status_t gz_xe_end_void(gz_xe_t *x, gz_action_list_t *out, int *refused);
+
 /* Release held outpoints (6.8, "Release"): after a start, every one of
  * ops[0..n) held below the floor. Appends the save of exit_release (the
  * composite puts it in the batch with the spent preview id); their counts
