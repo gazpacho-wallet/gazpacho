@@ -3089,6 +3089,7 @@ void gz_chp_il_holds(const gz_node_t *c, gz_il_holds_t *h)
         it->id = ph[i].id;
         it->amount_sat = ph[i].amount_sat;
         it->deadline = ph[i].go_on_chain_by;
+        it->h = ph[i].h;
         memcpy(it->hash, ph[i].hash, 32);
     }
     if (n && !c->tip && h->n_items < GZ_IL_MAX_ITEMS) {

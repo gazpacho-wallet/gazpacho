@@ -39,6 +39,7 @@
 #include "pfile.h"
 
 #define GZP_LW_MAX_CH 4u   /* the composite node's channels (GZ_NODE_MAX_CHANNELS) */
+#define GZP_LW_WAKE_LEAD 36u   /* local-api.md 4.10 IL-8, WAKE_LEAD (proposed) */
 
 typedef struct {
     gzp_pfile_t *pf;
@@ -54,6 +55,11 @@ typedef struct {
      * one was written): no factory of it pays at E. The status says nobody watches (bundle_refused, 4.7) with
      * something to take out (at_risk), though the penalties still run. */
     int bundle_bad;
+    /* B10, the deadline list (local-api.md 4.10 IL-8): the design-2 unlock_by (exit.md 4.4), the earliest of its
+     * deadlines, 0 when none; and the height of the last diagnostic line said for it */
+    uint32_t n_deadlines;
+    uint32_t unlock_by;
+    uint32_t unlock_said_at;
     int status_runs;               /* what the local API says (local-api.md 4.7): watcher_runs */
     const char *status_reason;     /* watching.reason */
     int status_take_out;           /* GZ_API_LF_SOMETHING_TO_TAKE_OUT */

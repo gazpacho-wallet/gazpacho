@@ -4826,6 +4826,88 @@ static void test_w3_locked(void)
 }
 
 /* The bundle's refusals: nothing but a member's design-2 entry loads. */
+/* B10, the deadline list (storage-encryption.md 8.7.2; local-api.md 4.10
+ * IL-8; B0-13): written beside the factory entries, read back exactly, and
+ * the design-2 unlock_by is its earliest deadline; the entries still load;
+ * a list that is not well formed is refused, never read in part; heights
+ * and local numbers only (no amount or hash fits in an entry). */
+static void test_w3_deadlines(void)
+{
+    static uint8_t out[1u << 19];
+    gz_bytes_t c, e;
+    gz_xb_deadline_t dl[3], got[GZ_XB_MAX_DEADLINES], many[GZ_XB_MAX_DEADLINES + 1];
+    size_t n = 0, len = 0, at;
+    static const uint8_t FMT[1] = { GZ_XB_FORMAT };
+    static const gz_xe_port_t locked = { NULL, NULL, NULL, NULL };
+    w3_bundle(1);
+    memset(dl, 0, sizeof dl);
+    dl[0] = (gz_xb_deadline_t){ GZ_XB_DL_PAYMENT, 51, 2, 900144, 900104 };
+    dl[1] = (gz_xb_deadline_t){ GZ_XB_DL_PAYMENT, 7, 0, 900090, 900050 };
+    dl[2] = (gz_xb_deadline_t){ GZ_XB_DL_EXIT_STEP, 3, 4, 0, 900400 };
+    e.data = W3E; e.len = W3EL;
+    CHECK(gz_xb_contents_dl(&e, 1, dl, 3, out, sizeof out, &len) == GZ_XB_OK);
+    c.data = out; c.len = len;
+    CHECK(len == W3CL + 2 + 3 * GZ_XB_DL_LEN);                     /* type 6, length 51, three entries */
+    CHECK(gz_xb_deadlines_get(c, got, GZ_XB_MAX_DEADLINES, &n) == 1 && n == 3);
+    CHECK(n == 3 && got[0].kind == GZ_XB_DL_PAYMENT && got[0].a == 51 && got[0].b == 2 && got[0].h == 900144 &&
+          got[0].deadline == 900104 && got[1].a == 7 && got[1].deadline == 900050 &&
+          got[2].kind == GZ_XB_DL_EXIT_STEP && got[2].b == 4 && got[2].deadline == 900400);
+    CHECK(gz_xb_unlock_by(got, n) == 900050);                       /* the earliest, not the first */
+    CHECK(gz_xb_unlock_by(got, 0) == 0);
+    /* the factory entry beside it still reads and loads */
+    CHECK(gz_xb_contents_get(c, 0, &e) == 1 && e.len == W3EL && gz_xb_contents_get(c, 1, &e) == 0);
+    CHECK(gz_xb_contents_get(c, 0, &e) == 1 && gz_xb_load(&X, &locked, e) == GZ_XB_OK);
+    /* none: absent, and read as none */
+    c.data = W3C; c.len = W3CL;
+    CHECK(gz_xb_deadlines_get(c, got, GZ_XB_MAX_DEADLINES, &n) == 1 && n == 0);
+    /* refused on write: an unknown kind, a deadline 0, too many */
+    dl[1].kind = 3;
+    CHECK(gz_xb_contents_dl(&e, 1, dl, 3, out, sizeof out, &len) == GZ_XB_ARGUMENT);
+    dl[1].kind = GZ_XB_DL_PAYMENT;
+    dl[1].deadline = 0;
+    CHECK(gz_xb_contents_dl(&e, 1, dl, 3, out, sizeof out, &len) == GZ_XB_ARGUMENT);
+    dl[1].deadline = 900050;
+    for (size_t i = 0; i <= GZ_XB_MAX_DEADLINES; i++) many[i] = dl[0];
+    CHECK(gz_xb_contents_dl(NULL, 0, many, GZ_XB_MAX_DEADLINES + 1, out, sizeof out, &len) == GZ_XB_ARGUMENT);
+    CHECK(gz_xb_contents_dl(NULL, 0, many, GZ_XB_MAX_DEADLINES, out, sizeof out, &len) == GZ_XB_OK);
+    c.data = out; c.len = len;
+    CHECK(gz_xb_deadlines_get(c, got, GZ_XB_MAX_DEADLINES, &n) == 1 && n == GZ_XB_MAX_DEADLINES);
+    CHECK(gz_xb_deadlines_get(c, got, GZ_XB_MAX_DEADLINES - 1, &n) == -1 && n == 0);   /* more than the room */
+    /* refused on read: a length not a multiple of 17, an unknown kind, a deadline 0 */
+    {
+        uint8_t v[2 * GZ_XB_DL_LEN];
+        memset(v, 0, sizeof v);
+        v[0] = GZ_XB_DL_PAYMENT;
+        v[13 + 3] = 5;                                              /* deadline 5 */
+        at = 0;
+        CHECK(gz_rec_put(out, sizeof out, &at, 0, FMT, 1) == GZ_OK);
+        CHECK(gz_rec_put(out, sizeof out, &at, 6, v, GZ_XB_DL_LEN - 1) == GZ_OK);
+        c.data = out; c.len = at;
+        CHECK(gz_xb_deadlines_get(c, got, GZ_XB_MAX_DEADLINES, &n) == -1);
+        at = 0;
+        v[0] = 9;
+        CHECK(gz_rec_put(out, sizeof out, &at, 0, FMT, 1) == GZ_OK);
+        CHECK(gz_rec_put(out, sizeof out, &at, 6, v, GZ_XB_DL_LEN) == GZ_OK);
+        c.data = out; c.len = at;
+        CHECK(gz_xb_deadlines_get(c, got, GZ_XB_MAX_DEADLINES, &n) == -1);
+        at = 0;
+        v[0] = GZ_XB_DL_PAYMENT;
+        v[13 + 3] = 0;
+        CHECK(gz_rec_put(out, sizeof out, &at, 0, FMT, 1) == GZ_OK);
+        CHECK(gz_rec_put(out, sizeof out, &at, 6, v, GZ_XB_DL_LEN) == GZ_OK);
+        c.data = out; c.len = at;
+        CHECK(gz_xb_deadlines_get(c, got, GZ_XB_MAX_DEADLINES, &n) == -1);
+        at = 0;
+        v[13 + 3] = 5;
+        CHECK(gz_rec_put(out, sizeof out, &at, 0, FMT, 1) == GZ_OK);
+        CHECK(gz_rec_put(out, sizeof out, &at, 6, v, GZ_XB_DL_LEN) == GZ_OK);
+        c.data = out; c.len = at;
+        CHECK(gz_xb_deadlines_get(c, got, GZ_XB_MAX_DEADLINES, &n) == 1 && n == 1 && got[0].deadline == 5);
+        out[2] = 3;                                                 /* another format: nothing read */
+        CHECK(gz_xb_deadlines_get(c, got, GZ_XB_MAX_DEADLINES, &n) == -1 && n == 0);
+    }
+}
+
 static void test_w3_refusals(void)
 {
     gz_bytes_t c, e, pr, hr;
@@ -5040,6 +5122,7 @@ int main(void)
     fx_own_payout_s1();
     test_w3_locked();
     test_w3_refusals();
+    test_w3_deadlines();
     {
         uint64_t a = one_run(), b = one_run();
         CHECK(a == b);

@@ -209,6 +209,19 @@ static void x_start(gzp_lwatch_t *w)
     }
     contents.data = c;
     contents.len = len;
+    {   /* B10 (IL-8): the deadlines the watcher cannot derive alone; a list that does not read fails closed */
+        gz_xb_deadline_t dl[GZ_XB_MAX_DEADLINES];
+        size_t ndl = 0;
+        if (gz_xb_deadlines_get(contents, dl, GZ_XB_MAX_DEADLINES, &ndl) == 1) {
+            w->n_deadlines = (uint32_t)ndl;
+            w->unlock_by = gz_xb_unlock_by(dl, ndl);
+            if (ndl) gzp_log("lwatch-deadlines n=%zu unlock_by=%u", ndl, (unsigned)w->unlock_by);
+        } else {
+            w->bundle_reason = "bundle_damaged";
+            w->bundle_bad = 1;
+            gzp_log("lwatch-deadlines refused");
+        }
+    }
     gz_action_list_init(&XL, XACT, sizeof XACT / sizeof XACT[0], XABYTES, sizeof XABYTES);
     (void)gz_runner_init(&XRUN, XSLOTS, sizeof XSLOTS / sizeof XSLOTS[0], XRBYTES, sizeof XRBYTES, ++X_INC, x_exec,
                          NULL);
@@ -555,6 +568,12 @@ static void on_event(gzp_lwatch_t *w, const gz_event_t *ev)
         int newer = ev->u.chain.height > w->tip;
         w->tip = ev->u.chain.height;
         if (newer) resend_all(w);   /* exit.md 5.4: every block until it confirms */
+        /* IL-8: until Q11 a diagnostic line, never called a reminder: at unlock_by - WAKE_LEAD and every 6 blocks */
+        if (newer && w->unlock_by && w->tip + GZP_LW_WAKE_LEAD >= w->unlock_by &&
+            (!w->unlock_said_at || w->tip >= w->unlock_said_at + 6u)) {
+            w->unlock_said_at = w->tip;
+            gzp_log("unlock-needed unlock_by=%u tip=%u", (unsigned)w->unlock_by, (unsigned)w->tip);
+        }
         return;
     }
     if (ev->u.chain.kind != GZ_CHAIN_OUTPOINT_SPENT) return;

@@ -233,6 +233,11 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_pay_live
     COMMAND ${GZP_PY} ${GZP_T}/pay_live.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/pay_live)
   set_tests_properties(program_pay_live PROPERTIES TIMEOUT 300)
+  # B10, the sealed deadline list (local-api.md 4.10 IL-8): a released payment's entry written with its
+  # release, and read by the locked watcher after a crash (T-B0-5's restart variant).
+  add_test(NAME program_b10_restart
+    COMMAND ${GZP_PY} ${GZP_T}/b10_restart.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/b10_restart)
+  set_tests_properties(program_b10_restart PROPERTIES TIMEOUT 300)
   # S5 and S6 in the program: the start order (locked until unlocked), the
   # passphrase layer's attempts, a damaged key file, the release program
   # staying locked without the local interface; kill -9 before every storage

@@ -217,3 +217,14 @@ xb-load-scope-unchecked ## exit_bundle.c ##         memcmp(sc.data, local, 32) !
 # survivor: xb-load-scope-unchecked equivalent: without the loader's own check the engine is initialised with the local number and ignores a plan whose scope field holds anything else (another factory's), so the entry is still refused GZ_XB_CORRUPT (test_w3_refusals: the lobby id carried); kept as defence in depth (rev207b M-2)
 xb-held-missing ## exit_bundle.c ## gz_rec_find(entry, E_HELD, &held) != 1) ## gz_rec_find(entry, E_HELD, &held) < 0)
 # survivor: xb-held-missing equivalent: gz_xb_load's record views start empty, so an entry without its payouts_held field hands the engine an empty record, which gz_xe_load refuses (no held payouts: GZ_XB_CORRUPT); test_exit_engine's W3 case "a field missing" shows the entry refused either way. Before the views were initialised the mutant read stack bytes there.
+# B10, the deadline list (storage-encryption.md 8.7.2; local-api.md 4.10 IL-8; test_w3_deadlines)
+xb-dl-write-any-kind ## exit_bundle.c ## if (!dl_kind_ok(dl[i].kind) || !dl[i].deadline) return GZ_XB_ARGUMENT; ## if (!dl[i].deadline) return GZ_XB_ARGUMENT;
+xb-dl-write-zero-deadline ## exit_bundle.c ## if (!dl_kind_ok(dl[i].kind) || !dl[i].deadline) return GZ_XB_ARGUMENT; ## if (!dl_kind_ok(dl[i].kind)) return GZ_XB_ARGUMENT;
+xb-dl-read-any-kind ## exit_bundle.c ## if (!dl_kind_ok(out[i].kind) || !out[i].deadline) return -1; ## if (!out[i].deadline) return -1;
+xb-dl-read-zero-deadline ## exit_bundle.c ## if (!dl_kind_ok(out[i].kind) || !out[i].deadline) return -1; ## if (!dl_kind_ok(out[i].kind)) return -1;
+xb-dl-read-partial-entry ## exit_bundle.c ## if (f != 1 || v.len == 0 || v.len % GZ_XB_DL_LEN != 0) return -1; ## if (f != 1 || v.len == 0) return -1;
+xb-dl-read-past-room ## exit_bundle.c ## if (k > cap || k > GZ_XB_MAX_DEADLINES) return -1; ## if (k > GZ_XB_MAX_DEADLINES) return -1;
+xb-dl-read-any-format ## exit_bundle.c ## if (gz_xb_contents_get(contents, 0, &e) < 0) return -1; ## (void)e;
+xb-dl-field-unknown ## exit_bundle.c ## return t == C_FORMAT || t == C_DEADLINES || (t >= C_FIRST ## return t == C_FORMAT || (t >= C_FIRST
+xb-dl-unlock-by-latest ## exit_bundle.c ## if (dl[i].deadline && (!e || dl[i].deadline < e)) e = dl[i].deadline; ## if (dl[i].deadline && (!e || dl[i].deadline > e)) e = dl[i].deadline;
+xb-dl-h-dropped ## exit_bundle.c ## gz_put_u32(e + 9, dl[i].h); ## gz_put_u32(e + 9, 0);

@@ -64,6 +64,7 @@ typedef struct {
     uint64_t id;                      /* the channel payment id (payment_claim) */
     uint64_t amount_sat;
     uint32_t deadline;                /* the deadline height; 0 none */
+    uint32_t h;                       /* payment_claim: the payment's expiry (B10) */
     uint8_t hash[32];                 /* payment_claim: the payment hash (names it; never shown locked) */
 } gz_il_item_t;
 

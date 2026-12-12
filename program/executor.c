@@ -39,6 +39,7 @@
 #include "gazpacho/tree_import.h"
 #include "executor.h"
 #include "gazpacho/exit_bundle.h"
+#include "gazpacho/node_lock.h"
 #ifdef GZP_TEST_BUILD
 static unsigned test_ok_results; /* commands answered 200 (--test-lock-after-command) */
 #endif
@@ -1229,6 +1230,70 @@ static void bun_clear(void)
     while (BUN_N) bun_free_at(BUN_N - 1);
 }
 
+/* B10, the deadline list (storage-encryption.md 8.7.2; local-api.md 4.10
+ * IL-8; B0-13): one entry per released, unremoved incoming payment, with
+ * the channel's slot, the payment's id, h and go_on_chain_by(h); heights
+ * and local numbers only. It is the payment engine's state after the step
+ * whose batch is being saved, so an entry is written in the batch of its
+ * release and removed in the batch that ends it, before that batch is
+ * confirmed (8.7.4 rule 1). At an unlocked start the list of the bundle on
+ * disk is kept until the node has started and gives its own (a crash right
+ * after a release restarts with the entry; IL-8's restart variant). Exit
+ * steps that need the key (kind 2) have no source yet: blank to fill with
+ * the exit engine's key-needing steps. */
+static gz_xb_deadline_t BDL[GZ_XB_MAX_DEADLINES];
+static size_t BDL_N;
+
+/* 1 when the list changed. */
+static int bdl_refresh(gzp_exec_t *ex)
+{
+    gz_il_holds_t h;
+    gz_xb_deadline_t d[GZ_XB_MAX_DEADLINES];
+    size_t n = 0;
+    if (!ex->node) return 0;
+    gz_node_il_holds(ex->node, &h);
+    for (uint32_t i = 0; i < h.n_items && i < GZ_IL_MAX_ITEMS && n < GZ_XB_MAX_DEADLINES; i++) {
+        const gz_il_item_t *it = &h.items[i];
+        if (it->kind != GZ_IL_K_PAYMENT_CLAIM || !it->deadline) continue;
+        memset(&d[n], 0, sizeof d[n]);
+        d[n].kind = GZ_XB_DL_PAYMENT;
+        d[n].a = (uint32_t)it->id;
+        d[n].b = it->ch;
+        d[n].h = it->h;
+        d[n].deadline = it->deadline;
+        n++;
+    }
+    if (n == BDL_N) {
+        size_t k;
+        for (k = 0; k < n; k++)
+            if (d[k].kind != BDL[k].kind || d[k].a != BDL[k].a || d[k].b != BDL[k].b || d[k].h != BDL[k].h ||
+                d[k].deadline != BDL[k].deadline)
+                break;
+        if (k == n) return 0;
+    }
+    memcpy(BDL, d, n * sizeof d[0]);
+    BDL_N = n;
+    gzp_log("bundle-deadlines n=%zu unlock_by=%u", n, (unsigned)gz_xb_unlock_by(BDL, BDL_N));
+    for (size_t k = 0; k < n; k++)
+        gzp_log("bundle-deadline kind=%u payment=%u channel=%u h=%u by=%u", (unsigned)BDL[k].kind, (unsigned)BDL[k].a,
+                (unsigned)BDL[k].b, (unsigned)BDL[k].h, (unsigned)BDL[k].deadline);
+    return 1;
+}
+
+/* At an unlocked start: the list the bundle on disk holds, kept until the
+ * node gives its own. */
+static void bdl_from_disk(gzp_exec_t *ex)
+{
+    const char *why = NULL;
+    size_t len = 0, n = 0;
+    uint8_t *c = gzp_bundle_read(ex->pf, &len, &why);
+    BDL_N = 0;
+    if (!c) return;
+    if (gz_xb_deadlines_get((gz_bytes_t){ c, len }, BDL, GZ_XB_MAX_DEADLINES, &n) == 1) BDL_N = n;
+    memset(c, 0, len);
+    free(c);
+}
+
 struct bun_pick {
     uint8_t *bytes;
     size_t len;
@@ -1291,14 +1356,15 @@ static int bun_write(gzp_exec_t *ex)
         e[k].len = pk[k].len;
         total += pk[k].len + 16;
     }
-    if (n == 0 && access(ex->pf->bundle_path, F_OK) != 0) {
+    if (n == 0 && BDL_N == 0 && access(ex->pf->bundle_path, F_OK) != 0) {
         r = 0;   /* nothing to hold, and no bundle to empty */
         goto out;
     }
+    total += BDL_N * GZ_XB_DL_LEN + 16;
     if (!(c = malloc(total))) abort();
-    if (gz_xb_contents(e, n, c, total, &cl) == GZ_XB_OK && gzp_bundle_write(ex->pf, c, cl) == 0) {
-        gzp_log("bundle-written factories=%zu counter=%llu bytes=%zu", n, (unsigned long long)ex->pf->bundle_counter,
-                cl);
+    if (gz_xb_contents_dl(e, n, BDL, BDL_N, c, total, &cl) == GZ_XB_OK && gzp_bundle_write(ex->pf, c, cl) == 0) {
+        gzp_log("bundle-written factories=%zu deadlines=%zu counter=%llu bytes=%zu", n, BDL_N,
+                (unsigned long long)ex->pf->bundle_counter, cl);
         r = 0;
     }
 out:
@@ -1314,6 +1380,7 @@ static int pf_on_save(gzp_exec_t *ex, const gz_action_t *a)
     size_t i;
     int changed = 0;
     for (i = 0; i < a->u.save.n_records; i++) changed |= bun_note(&a->u.save.records[i]);
+    changed |= bdl_refresh(ex);   /* B10 in the same batch (IL-8) */
     if (changed && bun_write(ex) != 0) return -1;
     for (i = 0; i < a->u.save.n_records; i++) {
         int r = gzp_lwatch_entry_of(&a->u.save.records[i], &pf_entry);
@@ -1389,6 +1456,7 @@ static int pf_from_journal(gzp_exec_t *ex)
     (void)gzp_pfile_each(ex->pf, pf_key, NULL);
     was_count = ex->pf->count;
     bun_clear();
+    bdl_from_disk(ex);
     /* first pass: which of the file's entries the journal holds; the bundle's records noted */
     ex->store.ops->rewind(ex->store.ctx);
     while (ex->store.ops->next(ex->store.ctx, &sb))
@@ -1551,6 +1619,8 @@ static void start_node(gzp_exec_t *ex)
         drain(ex);
     }
     if (!ex->fatal) gzp_log("start steps=%u restored=%d", steps, rd.restored);
+    /* B10 from the started node's own state (IL-8) */
+    if (!ex->fatal && ex->pf && ex->pf->state != GZP_PF_OFF && bdl_refresh(ex)) (void)bun_write(ex);
 }
 
 /* ---- the loop ----------------------------------------------------------- */
@@ -1749,6 +1819,7 @@ int gzp_exec_wait_unlocked(gzp_exec_t *ex)
             ex->api->lw_reason = ex->lw->status_reason;
             ex->api->lw_watching = ex->lw->n_ch > 0;
             ex->api->lw_take_out = ex->lw->status_take_out;
+            ex->api->lw_unlock_by = ex->lw->unlock_by;
         }
     }
     for (;;) {
@@ -1770,7 +1841,8 @@ int gzp_exec_wait_unlocked(gzp_exec_t *ex)
     }
     if (ex->lw) {
         gzp_lwatch_stop(ex->lw);
-        if (ex->api) ex->api->lw_runs = 0, ex->api->lw_reason = NULL, ex->api->lw_watching = 0, ex->api->lw_take_out = 0;
+        if (ex->api) ex->api->lw_runs = 0, ex->api->lw_reason = NULL, ex->api->lw_watching = 0, ex->api->lw_take_out = 0,
+                       ex->api->lw_unlock_by = 0;
     }
     free(fds);
     if (rc == GZP_RUN_RESTART) gzp_log("node-starting-unlocked");
