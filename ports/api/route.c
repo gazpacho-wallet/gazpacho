@@ -105,6 +105,13 @@ static const field S_HOST_START[] = {{"request_id", T_STR, 1}, {"confirm_funding
                                      {NULL, 0, 0}};
 static const field S_SEAT[] = {{"request_id", T_STR, 1}, {"confirm_seat", T_STR, 1}, {"reason", T_STR, 0},
                                {NULL, 0, 0}};
+/* The idle lock's setting (4.10 IL-2), the one field built before 1.0.0's
+ * settings call; 20.4's other fields are accepted here so that the call
+ * answers them 501 not_in_this_release (4.10). Type 0: a number or null. */
+static const field S_SETTINGS_APP[] = {
+    {"request_id", T_STR, 0}, {"wallet_lock_after_idle_s", 0, 0}, {"confirm_wallet_lock_after_idle_s", 0, 0},
+    {"units", 0, 0}, {"fiat", 0, 0}, {"theme", 0, 0}, {"language", 0, 0}, {"sign_out_after_idle_s", 0, 0},
+    {"interface", 0, 0}, {"hosting_place_on_phones", 0, 0}, {NULL, 0, 0}};
 
 #define S1(m, p, h, call, fl, sc, q) {m, p, R_S1, h, call, fl, sc, q}
 #define RES(m, p, rel) {m, p, rel, H_RESERVED, 0, 0, NULL, NULL}
@@ -252,8 +259,9 @@ static const gz_route ROUTES[] = {
     RES(M_POST, "/api/v1/settings/connections/check", R_100),
     RES(M_POST, "/api/v1/settings/connections/hosts", R_100),
     RES(M_DELETE, "/api/v1/settings/connections/hosts", R_100),
-    RES(M_GET, "/api/v1/settings/application", R_100),
-    RES(M_PATCH, "/api/v1/settings/application", R_100),
+    /* the idle lock's setting alone until the 1.0.0 settings call (local-api.md 4.10 IL-2; B0-4) */
+    S1(M_GET, "/api/v1/settings/application", H_CALL, GZ_API_C_SETTINGS_APP_GET, 0, NULL, NULL),
+    S1(M_PATCH, "/api/v1/settings/application", H_CALL, GZ_API_C_SETTINGS_APP_PATCH, F_ACT, S_SETTINGS_APP, NULL),
     RES(M_GET, "/api/v1/about", R_100),
     RES(M_GET, "/api/v1/logs", R_100),
     RES(M_GET, "/api/v1/discovery", R_100),
@@ -574,6 +582,20 @@ static int answer(gz_api_server *srv, gz_conn *c, int status, const char *code, 
     return 1;
 }
 
+/* A refusal for a request whose session token ended in this run: params
+ * `ended` (4.5, 10.2), so the sign-in page words the reason. */
+static int answer_ended(gz_api_server *srv, gz_conn *c, int status, const char *code)
+{
+    int64_t at = 0;
+    const char *why = c->req.session_count == 1 ? gz_session_ended(srv, c->req.session, &at) : NULL;
+    char params[96];
+    if (!why) return answer(srv, c, status, code, NULL);
+    snprintf(params, sizeof params, "{\"ended\":{\"reason\":\"%s\",\"at\":%lld}}", why, (long long)(at / 1000));
+    c->close_after = 1;
+    gz_respond_error(srv, c, status, code, NULL, params);
+    return 1;
+}
+
 static int wallet_state(gz_api_server *srv) { return srv->be->wallet_state(srv->bectx); }
 
 /* The session, bearer or tokenless rules (3.2, 4.2-4.7). 0 to go on. */
@@ -614,10 +636,10 @@ static int authorize(gz_api_server *srv, gz_conn *c)
     if (rt->handler == H_STATUS && !s &&
         (ws == GZ_API_WALLET_LOCKED || ws == GZ_API_WALLET_FILES_BEHIND))
         return 0;                                       /* the locked shape, to anyone who passed the walls */
-    if (ws == GZ_API_WALLET_LOCKED) return answer(srv, c, 423, "wallet_locked", NULL);
+    if (ws == GZ_API_WALLET_LOCKED) return answer_ended(srv, c, 423, "wallet_locked");
     if (!s) {
         if (ws == GZ_API_WALLET_FILES_BEHIND) return answer(srv, c, 423, "wallet_locked", NULL);
-        return answer(srv, c, 401, "not_signed_in", NULL);
+        return answer_ended(srv, c, 401, "not_signed_in");
     }
     if (s->kind == SK_SETUP && !(rt->flags & F_SETUP)) return answer(srv, c, 403, "not_setup_call", NULL);
     if (s->kind == SK_FILES_BEHIND && !(rt->flags & F_FB))
@@ -934,6 +956,10 @@ static void session_fields(gz_api_server *srv, gz_jw *w, const gz_session *s)
         gz_jw_kint(w, "started_at", s->started / 1000);
     }
     gz_jw_kbool(w, "handover", srv->cfg.tunnel_port == 0);
+    /* the idle lock (4.10 IL-6): the whole object with a session, the kinds
+     * only without one */
+    if (s) gz_jw_kraw(w, "idle_lock", f.idle_lock_json ? f.idle_lock_json : "null");
+    else gz_jw_kraw(w, "idle_lock", f.idle_lock_kinds_json ? f.idle_lock_kinds_json : "null");
     if (s) {
         gz_jw_key(w, "lock");
         if (f.lock_state) {
@@ -1093,6 +1119,8 @@ void gz_job_finished(gz_api_server *srv, gz_job *j)
     count_result(srv, pp, mono);
     if (pp->result == GZ_API_PPR_OK || pp->result == GZ_API_PPR_WORDS_DIFFER || pp->result == GZ_API_PPR_FILES_BEHIND)
         verified = 1;
+    /* a right passphrase is use (4.10 IL-3) */
+    if (verified) srv->use_seq++;
     if (pp->result == GZ_API_PPR_WRONG) {
         if (c) {
             /* when the next attempt is taken, and how many wrong in a row (local-api.md 4.3, 8.1;
@@ -1389,7 +1417,7 @@ struct gz_cmd {
     uint64_t handle;
     int status;
     char *body;
-    char code[48], field[80], params[768], reason[40];
+    char code[48], field[80], params[4096], reason[40];
     struct gz_cmd *next;
 };
 
@@ -1475,11 +1503,24 @@ void gz_cmds_free(gz_api_server *srv)
 
 void gz_api_locked(gz_api_server *srv)
 {
+    gz_api_locked_reason(srv, "locked");
+}
+
+void gz_api_locked_reason(gz_api_server *srv, const char *reason)
+{
     gz_api_server_new_generation(srv);                   /* jobs in flight are discarded (contract-v2 4, review B1) */
-    gz_sessions_end_all(srv);                            /* sessions end when the key is dropped (4.9) */
+    gz_sessions_end_reason(srv, reason, 1);              /* sessions end when the key is dropped (4.9) */
     gz_socket_token_drop(srv);
     gz_events_notify(srv, "status", NULL);
 }
+
+void gz_api_end_sessions(gz_api_server *srv, const char *reason)
+{
+    gz_sessions_end_reason(srv, reason, 0);              /* the socket token is kept (4.10 IL-5 step 5) */
+    gz_events_notify(srv, "status", NULL);
+}
+
+uint64_t gz_api_use_seq(const gz_api_server *srv) { return srv->use_seq; }
 
 /* ---- dispatch: the body is complete ---------------------------------------------------------- */
 static void handle(gz_api_server *srv, gz_conn *c);
@@ -1525,8 +1566,13 @@ void gz_route_dispatch(gz_api_server *srv, gz_conn *c)
     if (s) {
         int64_t now = gz_now_ms(srv);
         s->last_used = now;
-        if (strcmp(r->user, "1") == 0) s->last_input = now;
+        if (strcmp(r->user, "1") == 0) {
+            s->last_input = now;
+            srv->use_seq++;   /* the idle lock's use (4.10 IL-3) */
+        }
         if (s->tunnel && gz_tunnel_host(srv, r->host)) s->tunnel_last = now;
+    } else if (r->bearer && strcmp(r->user, "1") == 0) {
+        srv->use_seq++;       /* a command line run from a terminal (4.10 IL-3) */
     }
     /* 7.4: request ids. The server checks the form and computes the digest
      * (RFC 8785 without the passphrase); the engine owns the id: the 409s and

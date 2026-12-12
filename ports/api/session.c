@@ -51,6 +51,47 @@ void gz_session_end(gz_api_server *srv, gz_session *s)
     if (srv->be->sessions_changed) srv->be->sessions_changed(srv->bectx);
 }
 
+/* The idle lock's ends (local-api.md 4.10; 10.2): every browser session,
+ * each token remembered with its reason, so a request that still carries
+ * it is answered with `ended`; with `bearer_streams`, the bearer streams too
+ * (the lock itself). */
+void gz_sessions_end_reason(gz_api_server *srv, const char *reason, int bearer_streams)
+{
+    int i;
+    int64_t now = gz_now_ms(srv);
+    for (i = 0; i < GZ_SESSIONS_MAX; i++) {
+        gz_session *s = &srv->sess[i];
+        int k;
+        if (!s->used) continue;
+        k = srv->ended_next;
+        srv->ended_next = (srv->ended_next + 1) % GZ_ENDED_MAX;
+        gz_wipe(&srv->ended[k], sizeof srv->ended[k]);
+        srv->ended[k].used = 1;
+        memcpy(srv->ended[k].token, s->token, GZ_TOKEN_LEN);
+        snprintf(srv->ended[k].reason, sizeof srv->ended[k].reason, "%s", reason);
+        srv->ended[k].at = now;
+        session_drop(srv, s);
+    }
+    if (bearer_streams) gz_streams_end_session(srv, -1, 0, 1);
+    if (srv->be->sessions_changed) srv->be->sessions_changed(srv->bectx);
+}
+
+const char *gz_session_ended(gz_api_server *srv, const char *header, int64_t *at_ms)
+{
+    uint8_t tok[GZ_TOKEN_LEN];
+    const char *r = NULL;
+    int i;
+    if (!header || strlen(header) != GZ_TOKEN_B64) return NULL;
+    if (gz_b64url_decode(header, GZ_TOKEN_B64, tok, sizeof tok) != 0) return NULL;
+    for (i = 0; i < GZ_ENDED_MAX; i++)
+        if (srv->ended[i].used && gz_ct_eq(srv->ended[i].token, tok, sizeof tok)) {
+            r = srv->ended[i].reason;
+            if (at_ms) *at_ms = srv->ended[i].at;
+        }
+    gz_wipe(tok, sizeof tok);
+    return r;
+}
+
 void gz_sessions_end_all(gz_api_server *srv)
 {
     int i;
