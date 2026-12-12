@@ -1810,6 +1810,128 @@ static void test_close_held_leave(void)
     h_free(&h);
 }
 
+/* ---- CN-18: a factory holding a balance that failed the gate is left alone ----------
+ * The channel part (chanpart.c gate_failed_check) asks with gz_xs_gate_failed; the exit engine starts the exit by
+ * the held path at the next tip, in its own bracket: one exit_started, reason 6 (gate_failed), without the person's
+ * preview or confirm; the path's watches; the root kickoff broadcast once the watches answer; nothing again at the
+ * next tips or after a restart. A factory with no plan held waits, said once, and starts nothing. */
+static int started_reason(const h_t *h)
+{
+    int why = -1;
+    for (size_t i = 0; i < h->n_batches; i++)
+        for (size_t k = 0; k < h->batches[i].n; k++) {
+            gz_bytes_t v;
+            if (h->batches[i].recs[k].type != GZ_XE_REC_STARTED) continue;
+            if (gz_rec_find(h->batches[i].recs[k].bytes, 2, &v) == 1 && v.len == 1) why = v.data[0];
+        }
+    return why;
+}
+
+static void test_gate_failed_leave(void)
+{
+    h_t h;
+    gz_event_t ev;
+    uint8_t other[32];
+    size_t m;
+    node_with_exits(&h, 0, 1);
+    build(4);
+    go_live(&h, 0);
+    CHECK(h_records_of(&h, GZ_XE_REC_PLAN) == 1 && h_records_of(&h, GZ_XE_REC_STARTED) == 0);
+    gz_xs_gate_failed((gz_node_t *)h.n, SCOPE);
+    gz_xs_gate_failed((gz_node_t *)h.n, SCOPE);                /* asked twice: one entry */
+    memset(other, 0x6d, sizeof other);
+    gz_xs_gate_failed((gz_node_t *)h.n, other);                /* a factory with no plan held */
+    CHECK(h_records_of(&h, GZ_XE_REC_STARTED) == 0);           /* nothing before a tip */
+    m = h_mark(&h);
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
+    ev.u.chain.height = 290000;
+    h_event(&h, &ev);
+    CHECK(h_records_of(&h, GZ_XE_REC_STARTED) == 1);
+    CHECK(started_reason(&h) == GZ_XE_WHY_GATE_FAILED && GZ_XE_WHY_GATE_FAILED == 6);
+    CHECK(h_count(&h, m, GZ_ACTION_WATCH_OUTPOINT) >= 2);      /* the path's watches */
+    CHECK(h_said(&h, m, "no-exit-plan: gate failed"));         /* the other factory: said, nothing started */
+    {
+        const gz_xe_t *x = gz_xs_find((gz_node_t *)h.n, SCOPE);
+        CHECK(x && x->started && x->reason == GZ_XE_WHY_GATE_FAILED);
+    }
+    /* the watches answer, then the synced tip: the root kickoff goes, with its child */
+    for (size_t i = 0; i < h.n_log; i++) {
+        gz_event_t s;
+        if (h.log[i].a.kind != GZ_ACTION_WATCH_OUTPOINT) continue;
+        memset(&s, 0, sizeof s);
+        s.kind = GZ_EVENT_CHAIN;
+        s.u.chain.kind = GZ_CHAIN_WATCH_SYNCED;
+        s.u.chain.outpoint = h.log[i].a.u.watch_outpoint.outpoint;
+        h_event(&h, &s);
+    }
+    m = h_mark(&h);
+    ev.u.chain.kind = GZ_CHAIN_TIP_SYNCED;
+    h_event(&h, &ev);
+    CHECK(h_count(&h, m, GZ_ACTION_BROADCAST_PACKAGE) == 1);
+    CHECK(!h_said(&h, m, "no-exit-plan: gate failed"));        /* said once per reason */
+    /* the next tip and a restart: still one start, the person's leave-alone answers already_exiting */
+    ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
+    ev.u.chain.height = 290001;
+    h_event(&h, &ev);
+    CHECK(h_records_of(&h, GZ_XE_REC_STARTED) == 1);
+    CHECK(h_restart(&h) == GZ_OK);
+    h_event(&h, &ev);
+    CHECK(h_records_of(&h, GZ_XE_REC_STARTED) == 1 && started_reason(&h) == GZ_XE_WHY_GATE_FAILED);
+    m = h_mark(&h);
+    leave(&h, GZ_CMD_LEAVE_ALONE_PREVIEW);
+    CHECK(h_said(&h, m, "result 409 already_exiting"));
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
+}
+
+/* ---- CN-18 (revcna L-2): a full table of leaves not yet started drops none of them for a new one; a done entry
+ * is taken first ---- */
+static void test_gate_failed_full(void)
+{
+    h_t h;
+    gz_node_t *n;
+    uint8_t sc[32];
+    node_with_exits(&h, 0, 1);
+    n = (gz_node_t *)h.n;
+    for (int k = 0; k < GZ_NODE_EXIT_PLANS; k++) {
+        memset(sc, 0x40 + k, sizeof sc);
+        CHECK(gz_xs_gate_failed(n, sc) == 1);
+    }
+    memset(sc, 0x20, sizeof sc);
+    CHECK(gz_xs_gate_failed(n, sc) == 0);                      /* full of pending leaves: refused, asked again */
+    for (int k = 0; k < GZ_NODE_EXIT_PLANS; k++)
+        CHECK(n->xs_gf[k].used && !n->xs_gf[k].done && n->xs_gf[k].scope[0] == 0x40 + k);   /* none dropped */
+    n->xs_gf[5].done = 1;                                      /* that factory's exit started */
+    CHECK(gz_xs_gate_failed(n, sc) == 1);
+    CHECK(n->xs_gf[5].used && !n->xs_gf[5].done && n->xs_gf[5].scope[0] == 0x20);
+    for (int k = 0; k < GZ_NODE_EXIT_PLANS; k++)
+        if (k != 5) CHECK(n->xs_gf[k].scope[0] == 0x40 + k && !n->xs_gf[k].done);
+    memset(sc, 0x40, sizeof sc);
+    CHECK(gz_xs_gate_failed(n, sc) == 1);                      /* queued already */
+    h_free(&h);
+}
+
+/* ---- CN-18: a host's node never leaves by it (the rule is the member's) ---- */
+static void test_gate_failed_host(void)
+{
+    h_t h;
+    gz_event_t ev;
+    node_with_exits(&h, 1, 1);
+    build(4);
+    gz_xs_gate_failed((gz_node_t *)h.n, SCOPE);
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
+    ev.u.chain.height = 290000;
+    h_event(&h, &ev);
+    CHECK(h_records_of(&h, GZ_XE_REC_STARTED) == 0);
+    CHECK(((gz_node_t *)h.n)->xs_gf[0].used == 0);
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
+}
+
 int main(void)
 {
     test_sizes();
@@ -1839,6 +1961,9 @@ int main(void)
     test_close_spend_not_exit();
     test_close_held_leave();
     test_close_basis_at_live();
+    test_gate_failed_leave();
+    test_gate_failed_full();
+    test_gate_failed_host();
     free(EXIT_MEM);
     free(CL_MEM);
     free(CL_SIGN_MEM);

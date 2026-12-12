@@ -347,6 +347,8 @@ typedef struct {
     } lwc[CHP_LWC_MAX];
     uint32_t n_lwc;
     struct gz_node *node;           /* the node the channel's gate asks (chanpart.c chp_gate); set at activation */
+    int gf_raised;                  /* CN-18: gate_failed raised, this run */
+    int gf_queued;                  /* CN-18: the leave by the held path queued with the exit slot, this run */
 } chp_chan_t;
 
 /* ---- the payment part (chanpart.c; SL2-E2b): the payment engine over the
@@ -373,9 +375,10 @@ typedef struct {
                             GZ_PAY_MAX_ACT * (GZ_PAY_ONION_LEN + 512u) + \
                             (GZ_PAY_MAX_OUTP + GZ_PAY_MAX_INV + GZ_NODE_MAX_CHANNELS) * 1024u + 16384u)
 /* The part's worst step, channel and payment paths together (8.3), with a
- * spend record and a channel view per channel (row 234). */
-#define CHP_PART_STEP_ACTIONS (CHP_MAX_STEP_ACTIONS + CHP_PAY_STEP_ACTIONS + 2u * GZ_NODE_MAX_CHANNELS)
-#define CHP_PART_STEP_BYTES (CHP_MAX_STEP_BYTES + CHP_PAY_STEP_BYTES + GZ_NODE_MAX_CHANNELS * 2048u)
+ * spend record and a channel view per channel (row 234), and CN-18's
+ * gate_failed item and line per channel. */
+#define CHP_PART_STEP_ACTIONS (CHP_MAX_STEP_ACTIONS + CHP_PAY_STEP_ACTIONS + 4u * GZ_NODE_MAX_CHANNELS)
+#define CHP_PART_STEP_BYTES (CHP_MAX_STEP_BYTES + CHP_PAY_STEP_BYTES + GZ_NODE_MAX_CHANNELS * 3072u)
 
 typedef struct {
     chp_chan_t ch[GZ_NODE_MAX_CHANNELS];
@@ -928,6 +931,7 @@ struct gz_node {
     size_t xs_rec_at;
     gz_record_t xs_rec_r;
     size_t xs_pend_rr;                 /* the next hand-off to try again (one a tip) */
+    struct { int used, done; uint64_t said; uint8_t scope[32]; } xs_gf[GZ_NODE_EXIT_PLANS];   /* CN-18: leave alone at the next tip */
     char xs_last_id[GZ_NODE_EXIT_PLANS][24];    /* the id its object was last emitted under */
     struct { uint8_t scope[32]; uint8_t why; } xs_mark[GZ_NODE_EXIT_PLANS];  /* why a factory has no exit */
     unsigned xs_mark_next;
@@ -1147,6 +1151,16 @@ gz_status_t gz_c_exit_live_scope(gz_node_t *c, const uint8_t scope[32], const gz
 /* A plan wanted before Live (the member's ack: the lobby and its round are
  * held now, maybe not at Live): tried at the next tips until saved. */
 void gz_xs_want_plan(gz_node_t *c, const uint8_t scope[32]);
+/* CN-18 (safety-rule.md 12): the member's factory holds a balance and failed the zero-balance gate; leave it alone
+ * by its held path. Kept for the run (the channel part asks again at every start); the exit engine begins it with
+ * reason gate_failed at the next tip, in its own bracket, once a current plan is held and the chain is known. */
+int gz_xs_gate_failed(gz_node_t *c, const uint8_t scope[32]);
+/* CN-18: 1 when a member's channel in that factory is frozen because the factory failed the gate (chanpart.c). */
+int gz_chp_gate_failed(const gz_node_t *c, const uint8_t scope[32]);
+/* CN-18: the gate_failed attention item (at_risk, local-api.md 11.4), "att_gf_" and 16 hex digits of the channel id,
+ * naming the factory by its view id (its lobby's local id) when one is kept; never the fingerprint. */
+gz_status_t gz_view_attention_gate_failed(gz_node_t *c, const uint8_t scope[32], const uint8_t channel_id[32],
+                                         gz_action_list_t *out);
 /* The member's plan made at its ack, in the ack's batch (exit.md 3.3, 6.6:
  * journaled and in the bundle before round_ack; rev207b M-1); one it cannot
  * make now is wanted (gz_xs_want_plan) and tried at the next tips. */

@@ -796,16 +796,71 @@ close-held-leave	core/node/exitslot.c	&& !insist)                               
 # credit_gate= on both sides' status, and the hostile host's add: the member fails the channel, signs nothing and saves
 # no record of the payment, before and after a restart (revgate M-1)), which this tool does not run.
 ch-gate-no-callback-credits	core/channel/chan_engine.c	    if (!e->cfg.gate_passed || !e->cfg.gate) return 0;	    if (!e->cfg.gate_passed) return 0;\n    if (!e->cfg.gate) return 1;
-ch-gate-answer-ignored	core/channel/chan_engine.c	    return e->cfg.gate(e->cfg.gate_ctx, held, held + amount) == 1;	    return (void)e->cfg.gate(e->cfg.gate_ctx, held, held + amount), 1;
-ch-gate-without-credit	core/channel/chan_engine.c	held, held + amount) == 1;	held, held) == 1;
+ch-gate-answer-ignored	core/channel/chan_engine.c	    a = e->cfg.gate(e->cfg.gate_ctx, held, held + amount);	    a = ((void)e->cfg.gate(e->cfg.gate_ctx, held, held + amount), 1);
+ch-gate-without-credit	core/channel/chan_engine.c	held, held + amount);	held, held);
 ch-gate-open-ignored	core/channel/chan_engine.c	    if (!e->cfg.gate_passed || !e->cfg.gate) return 0;	    if (!e->cfg.gate) return 0;
 ch-gate-host-add-skipped	core/channel/chan_engine.c	if (me(e) == GZ_CH_SIDE_HOST && !gate_credit(e, amount)) return GZ_CHE_E_REFUSED;	if (0) return GZ_CHE_E_REFUSED;
-ch-gate-member-in-skipped	core/channel/chan_engine.c	if (me(e) == GZ_CH_SIDE_MEMBER && !gate_credit(e, m->amount)) return fail(e, out);	if (0) return fail(e, out);
-ch-gate-release-skipped	core/channel/chan_engine.c	if (!gate_credit(e, a->amount) || !expiry_ok(e, a) ||	if (!expiry_ok(e, a) ||
-chp-gate-call-removed	core/node/chanpart.c	    return k && k->node && chp_zb_ok(k->node, k, owed_held, owed_new);	    return (void)owed_held, (void)owed_new, k && k->node;
-chp-zb-answer-ignored	core/node/chanpart.c	    return gz_c_zb_credit(c, k->scope, &op, owed_held, owed_new, NULL) == GZ_ZB_OK;	    return (void)gz_c_zb_credit(c, k->scope, &op, owed_held, owed_new, NULL), 1;
-chp-open-gate-ignored	core/node/chanpart.c	    cfg->gate_passed = chp_zb_ok(c, k, held,	    cfg->gate_passed = 1 || chp_zb_ok(c, k, held,
+ch-gate-member-in-skipped	core/channel/chan_engine.c	        if (!g) return fail(e, out);	        if (0) return fail(e, out);
+ch-gate-release-skipped	core/channel/chan_engine.c	if (!g || !expiry_ok(e, a) ||	if (!expiry_ok(e, a) ||
+chp-gate-call-removed	core/node/chanpart.c	    z = chp_zb(k->node, k, owed_held, owed_new);	    z = ((void)owed_held, (void)owed_new, GZ_ZB_OK);
+chp-zb-answer-ignored	core/node/chanpart.c	    return gz_c_zb_credit(c, k->scope, &op, owed_held, owed_new, NULL);	    return (void)gz_c_zb_credit(c, k->scope, &op, owed_held, owed_new, NULL), GZ_ZB_OK;
+chp-open-gate-ignored	core/node/chanpart.c	    cfg->gate_passed = z == GZ_ZB_OK;	    cfg->gate_passed = 1;
 chp-open-no-callback	core/node/chanpart.c	    cfg->gate = chp_gate;	    cfg->gate = NULL;
+# --- CN-18 (channel.md 14; safety-rule.md 12; register row 590): a member holding a balance whose factory fails the
+# gate freezes, raises gate_failed, stops payments and leaves alone; a payment owed it, irrevocably committed, is kept
+# for the claim on chain (its secret in S4, never sent; revcnb M-1), and the host's revoke_and_ack is still taken
+# (revcnb M-2). Engine mutants are killed by test_channel_interim (gate_failed_release, gate_failed_keep_at_start,
+# gate_failed_keep_waits, gate_failed_revoke, gate_failed_payer, gate_failed_new_offer, gate_failed_at_start: the
+# owed 80,000 claimed on chain, the commitment's txid kept, the host's old commitment in the penalty file); the
+# payment engine's by test_payment_payee (frozen_keeps); the exit's by test_node_exit (test_gate_failed_leave,
+# test_gate_failed_full, test_gate_failed_host: exit_started reason 6, once; no pending leave dropped).
+ch-cn18-freeze-off	core/channel/chan_engine.c	    if (!GZ_CH_RULE(GZ_CH_RULE_GATE_FAILED)) return;   /* RULE-CH:CN18_FREEZE */	    return;   /* RULE-CH:CN18_FREEZE */
+ch-cn18-frozen-never	core/channel/chan_engine.c	{ return GZ_CH_RULE(GZ_CH_RULE_GATE_FAILED) && e->frozen; }	{ return 0 && e->frozen; }
+ch-cn18-gate-answer-ignored	core/channel/chan_engine.c	if (a == GZ_CHE_GATE_FAILED && me(e) == GZ_CH_SIDE_MEMBER && held > 0) {	if (0) {
+ch-cn18-pay-not-stopped	core/channel/chan_engine.c	    e->cfg.gate_passed = 0;\n}	    (void)0;\n}
+ch-cn18-start-ignored	core/channel/chan_engine.c	    if (cfg->gate_failed && cfg->role == GZ_CH_SIDE_MEMBER) freeze(e);	    if (0) freeze(e);
+ch-cn18-start-host	core/channel/chan_engine.c	if (cfg->gate_failed && cfg->role == GZ_CH_SIDE_MEMBER) freeze(e);	if (cfg->gate_failed) freeze(e);
+ch-cn18-release-fails-back	core/channel/chan_engine.c	        if (g < 0) return keep_release(e, id, preimage, out);   /* CN-18: frozen here, never failed back (D-cn18-1) */	        if (g < 0) a->fail_back = 1;
+ch-cn18-release-refused	core/channel/chan_engine.c	        if (g < 0) return keep_release(e, id, preimage, out);   /* CN-18: frozen here, never failed back (D-cn18-1) */	        if (g < 0) return GZ_CHE_E_FROZEN;
+ch-cn18-offer-fails	core/channel/chan_engine.c	        if (g < 0) return GZ_CHE_E_FROZEN;   /* CN-18: frozen, the offer not taken */	        if (g < 0) return fail(e, out);
+ch-cn18-start-call	core/channel/chan_engine.c	    if (frozen(e)) return GZ_CHE_E_FROZEN;   /* CN-18, 13.2 */		1
+ch-cn18-commit-call	core/channel/chan_engine.c	    if (frozen(e)) return GZ_CHE_E_FROZEN;   /* CN-18, 13.2 */		2
+ch-cn18-add-call	core/channel/chan_engine.c	    if (frozen(e)) return GZ_CHE_E_FROZEN;   /* CN-18, 13.2 */		3
+ch-cn18-fail-call	core/channel/chan_engine.c	    if (frozen(e)) return GZ_CHE_E_FROZEN;   /* CN-18, 13.2 */		4
+ch-cn18-fulfill-refused	core/channel/chan_engine.c	    if (frozen(e)) return keep_release(e, id, preimage, out);   /* CN-18: kept, never sent (D-cn18-1) */	    if (frozen(e)) return GZ_CHE_E_FROZEN;
+ch-cn18-fulfill-call	core/channel/chan_engine.c	    if (frozen(e)) return keep_release(e, id, preimage, out);   /* CN-18: kept, never sent (D-cn18-1) */	
+ch-cn18-keep-no-record	core/channel/chan_engine.c	    out_save(out, GZ_CHE_REC_S4);   /* RULE-CH:CN18_KEEP */	    out_save(out, 0);   /* RULE-CH:CN18_KEEP */
+ch-cn18-keep-not-released	core/channel/chan_engine.c	    a->released = 1;\n    out_save(out, GZ_CHE_REC_S4);   /* RULE-CH:CN18_KEEP */	    out_save(out, GZ_CHE_REC_S4);   /* RULE-CH:CN18_KEEP */
+ch-cn18-keep-twice	core/channel/chan_engine.c	    if (a && released(a)) return GZ_CHE_E_FROZEN;   /* kept once */	    if (0) return GZ_CHE_E_FROZEN;   /* kept once */
+ch-cn18-keep-early	core/channel/chan_engine.c	    if (!committed(a) || e->p.waiting_revoke || !on_state(&e->p.own_state, a->hash)) return GZ_CHE_E_REFUSED;	    if (!on_state(&e->p.own_state, a->hash)) return GZ_CHE_E_REFUSED;
+ch-cn18-keep-host	core/channel/chan_engine.c	    if (me(e) != GZ_CH_SIDE_MEMBER) return GZ_CHE_E_FROZEN;\n    a = find_add	    a = find_add
+ch-cn18-revoke-refused	core/channel/chan_engine.c	    if (frozen(e) && m->type != GZ_CHE_MSG_REVOKE && m->type != GZ_CHE_MSG_REESTABLISH &&	    if (frozen(e) && m->type != GZ_CHE_MSG_REESTABLISH &&
+ch-cn18-reest-refused	core/channel/chan_engine.c	    if (frozen(e) && m->type != GZ_CHE_MSG_REVOKE && m->type != GZ_CHE_MSG_REESTABLISH &&	    if (frozen(e) && m->type != GZ_CHE_MSG_REVOKE &&
+ch-cn18-payer-refused	core/channel/chan_engine.c	m->type != GZ_CHE_MSG_REESTABLISH &&\n        m->type != GZ_CHE_MSG_FULFILL)	m->type != GZ_CHE_MSG_REESTABLISH)
+ch-cn18-recv-open	core/channel/chan_engine.c	    if (frozen(e) && m->type != GZ_CHE_MSG_REVOKE	    if (0 && m->type != GZ_CHE_MSG_REVOKE
+ch-cn18-reconnect-refused	core/channel/chan_engine.c	    if (e->p.failed || e->p.stopped || e->p.own_n == GZ_CHE_NONE || e->p.other_n == GZ_CHE_NONE ||\n        !e->cfg.signer.drop_nonces)	    if (frozen(e) || e->p.failed || e->p.stopped || e->p.own_n == GZ_CHE_NONE || e->p.other_n == GZ_CHE_NONE ||\n        !e->cfg.signer.drop_nonces)
+ch-cn18-reest-resends	core/channel/chan_engine.c	    if (frozen(e)) {   /* CN-18: checked, then nothing sent again, signed or released (RULE-CH:CN18_REEST) */	    if (0) {   /* CN-18: checked, then nothing sent again, signed or released (RULE-CH:CN18_REEST) */
+# equivalent ch-cn18-keep-host: a second guard; only a member's engine freezes (freeze() is called on the member's gate answer and on cfg.gate_failed with role member, ch-cn18-start-host), so a host never reaches keep_release
+# Not listed, being equivalent: the update_fee guard (occurrence 5): only the host sends update_fee (CN-15), so the member's call is refused before the guard matters, and the host is never frozen
+pay-cn18-frozen-step	core/payment/pay_payee.c	        if (gz_che_frozen(e)) {\n            /* CN-18 (D-cn18-1)	        if (0) {\n            /* CN-18 (D-cn18-1)
+pay-cn18-gate-asked	core/payment/pay_payee.c	(!frozen && !c->e->cfg.gate_passed)	((void)frozen, !c->e->cfg.gate_passed)
+pay-cn18-no-invoice-record	core/payment/pay_payee.c	                p->scratch.act[0].records |= GZ_PAY_REC_PAYMENT_IN;   /* RULE-PAY:CN18_KEEP */	                (void)0;   /* RULE-PAY:CN18_KEEP */
+xs-cn18-begin-skipped	core/node/exitslot.c	if ((st = gz_xe_begin(x, NULL, GZ_XE_WHY_GATE_FAILED, 0, out, &refused)) != GZ_OK) break;   /* RULE-NODE:CN18_BEGIN */	if (0) break;   /* RULE-NODE:CN18_BEGIN */
+xs-cn18-wrong-reason	core/node/exitslot.c	gz_xe_begin(x, NULL, GZ_XE_WHY_GATE_FAILED, 0, out, &refused)	gz_xe_begin(x, NULL, GZ_XE_WHY_USER, 0, out, &refused)
+xs-cn18-no-tip-call	core/node/exitslot.c	            return xs_gate_failed_leave(c, out);	            return (void)xs_gate_failed_leave, GZ_OK;
+xs-cn18-host-leaves	core/node/exitslot.c	    if (!gz_xs_on(c) || c->cfg.host) return 1;	    if (!gz_xs_on(c)) return 1;
+xs-cn18-said-every-tip	core/node/exitslot.c	    if (c->xs_gf[k].said == said + 1) return GZ_OK;	    if (0) return GZ_OK;
+xs-cn18-done-not-reused	core/node/exitslot.c	    if (free_at == GZ_NODE_EXIT_PLANS) free_at = done_at;   /* RULE-NODE:CN18_REUSE_DONE */	    (void)done_at;   /* RULE-NODE:CN18_REUSE_DONE */
+xs-cn18-pending-dropped	core/node/exitslot.c	    if (free_at == GZ_NODE_EXIT_PLANS) return 0;\n    c->xs_gf[free_at].used = 1;	    if (free_at == GZ_NODE_EXIT_PLANS) free_at = 0;\n    c->xs_gf[free_at].used = 1;
+chp-cn18-start	core/node/chanpart.c	    cfg->gate_failed = k->role == GZ_CH_SIDE_MEMBER && z == GZ_ZB_GATE_FAILED;   /* RULE-NODE:CN18_START */	    cfg->gate_failed = 0;   /* RULE-NODE:CN18_START */
+chp-cn18-alert	core/node/chanpart.c	        st = gz_view_attention_gate_failed(c, k->scope, k->channel_id, out);	        st = GZ_OK;
+chp-cn18-leave	core/node/chanpart.c	        if (!k->gf_queued) k->gf_queued = gz_xs_gate_failed(c, k->scope);	        if (!k->gf_queued) k->gf_queued = 1;
+chp-cn18-pay-stop	core/node/chanpart.c	    if (gz_che_frozen(&k->e)) return "not_live";	    if (0) return "not_live";
+chp-cn18-close	core/node/closeslot.c	    m->gate_failed_with_balance = !b->host && gz_chp_gate_failed(c, b->scope);	    m->gate_failed_with_balance = 0;
+chp-cn18-gate-answer	core/node/chanpart.c	if (z == GZ_ZB_GATE_FAILED && k->role == GZ_CH_SIDE_MEMBER) return GZ_CHE_GATE_FAILED;	if (0) return GZ_CHE_GATE_FAILED;
+# untested chp-cn18-start, chp-cn18-alert, chp-cn18-leave, chp-cn18-gate-answer: killed by program_pay_live, which this tool does not run (frozen=1 at a start under the failed gate; the att_gf_ view emitted; mid-session, CHP_CMD_GATE: the host's offer freezes the payee, not a failed channel, 4,200 kept on both ends; a tip logs the leave waiting for a plan)
+# equivalent chp-cn18-pay-stop: a second guard; the frozen engine clears gate_passed, on which the payment engine already refuses every invoice and payment (pay_payee.c, pay_payer.c: not_live), as program_pay_live shows with it removed (409 not_live as payee and as payer)
+# untested chp-cn18-close: no node test opens a cooperative close on a factory whose channel is frozen; close.c's own CCL-7 refusal is test_close's (gate_failed_with_balance)
 # untested chp-gate-call-removed: killed by program_composite (credit_gate=1 on the status), not run by this tool. Alone it cannot change an outcome: the open's answer (gate_passed 0) still refuses every credit. With the open's layer broken too (hand check, with chp-open-gate-ignored) the hostile add is signed into the member's commitments 2 and 3 and saved, which case 13's outcome checks catch
 # untested chp-zb-answer-ignored: killed by program_composite on the outcome (both layers answer yes: the member takes the hostile host's add, signs it into its commitments and its journal holds the payment), not run by this tool
 # untested chp-open-gate-ignored: killed by program_composite (gate=1 on both sides), not run by this tool. Alone it cannot change an outcome: the per-update ask (chp_gate) still refuses the hostile add; the pair with chp-gate-call-removed is caught on the outcome (see above)
