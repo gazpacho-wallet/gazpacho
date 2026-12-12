@@ -1,15 +1,26 @@
 # Keys for one lobby only: verification (G35, B0-5)
 
-**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane (keys). This note checks `docs/SLICES.md` "Key exposure, next steps" step 1 against main as of 2026-12-12, closes decision S2-D13 (`docs/SLICE-2-PLAN.md`), and lists what is still owed. The tests are `tests/program/test_lobby_keys.c` (`program_lobby_keys`) and `bind_c_once` in `signer/tests/test_signer_chan_sign.c` (`signer_chan_sign`).
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane (keys). This note checks `docs/SLICES.md` "Key exposure, next steps" step 1 against main as of 2026-12-12 and lists what is still owed. The tests are `tests/program/test_lobby_keys.c` (`program_lobby_keys`) and `bind_c_once` in `signer/tests/test_signer_chan_sign.c` (`signer_chan_sign`).
 
-## 1. The question
+**Status: G35 and S2-D13 stay OPEN.** Derivation separation (reading (a) below) is verified. The owner's step 1 as written (reading (b)) is **not** met for the contribution and channel keys. Which reading the gate needs is the owner's call (D-lobbykeys-1); until then (b) applies, so the gate does not pass.
 
-For one wallet, every key a member uses in a lobby must be that lobby's alone:
+## 1. The question, in two readings
 
-- two lobbies never share a member key;
-- a key from one lobby never signs in another;
-- a restart or a restore from the words derives the same keys;
-- nothing signs with the wallet master key.
+The owner's step 1 (`docs/SLICES.md:55`): "An unlock opens the keys of the lobby that needs them, not the whole wallet's."
+
+- **(a) Derivation separation.** For one wallet, every key a member uses in a lobby is that lobby's alone:
+  - two lobbies never share a member key;
+  - a key from one lobby never signs in another;
+  - a restart or a restore from the words derives the same keys;
+  - nothing signs with the wallet master key.
+
+  **Verified** (sections 2 to 4), with the one gap fixed here (section 5, item 1).
+- **(b) Unlock scope, the owner's words.** While the wallet is unlocked, only the keys of the lobby that needs them can be derived or used. No key of a lobby the person has not opened is reachable. **Not met**:
+  - the factory key: met under AT_JOIN only, where a lobby's factory secret is handed out only after that lobby's ready or join (`program/keys.c:447`, `:475`);
+  - the contribution key: derivable for any known slot while unlocked, by design (composite-node.md 12.2, "AT_JOIN protects the factory key only");
+  - the channel keys (basepoints, node key): derivable by the signer for any c while unlocked (section 5, item 3).
+
+  The reason in each case is the same. The seed sits in the storage layer's memory for as long as the wallet is unlocked (keys.md 7, "What AT_JOIN protects"). Meeting (b) needs per-lobby scoping of the contribution and channel keys, or the seed out of the program (SLICES step 2, the separate signer).
 
 ## 2. Each key, where it comes from
 
@@ -35,30 +46,65 @@ All paths are `m/254315617'/net'/...`, hardened at every step (`docs/notes/keys.
 
 ## 4. What the tests show
 
-`program_lobby_keys` uses one wallet, lobby A on pair (1, 2) and channel 1, and lobby B on pair (3, 4) and channel 2:
+`program_lobby_keys` uses one wallet, lobby A on pair (1, 2) and channel 1, and lobby B on pair (3, 4) and channel 2. The test picks distinct channel indexes itself. It shows that channel keys differ when c differs, **not** that each lobby gets its own c: only an allocator can show that (precondition P-1).
 
-- **two_lobbies:** 23 keys, compared by x coordinate, are all different. They are each lobby's contribution key, factory key, four channel keys (revocation, delayed, HTLC, anchor) and node key; the process key and the host key; the host's own factory keys at 2 and 4; the payout and receive keys at j = 0 and 1; and the master key. The key port and the signer give the same pair for each lobby. No lobby secret equals the master secret. A third lobby's slot on any pair that meets A's or B's is refused, and the first free pair (5, 6) is accepted.
+- **two_lobbies:** 23 keys, compared by x coordinate, are all different. They are:
+  - each lobby's contribution key, factory key, four channel keys (revocation, delayed, HTLC, anchor) and node key;
+  - the process key and the host key;
+  - the host's own factory keys at 2 and 4;
+  - the payout and receive keys at j = 0 and 1;
+  - the master key.
+
+  The key port and the signer give the same pair for each lobby. No lobby secret equals the master secret. A third lobby's slot on any pair that meets A's or B's is refused, and the first free pair (5, 6) is accepted.
 - **cross_lobby:**
   - An envelope signed in lobby A verifies under A's contribution key, but not under B's or either factory key. B's envelope works the same way.
   - A scope the signer does not hold signs nothing, and a dropped lobby signs no more. The factory key signs no envelope.
   - Under AT_JOIN, readying A hands out A's factory secret, and never B's. A closed gate takes it away.
 - **restore:** the checks of section 3.
 
-`signer_chan_sign`'s `bind_c_once` runs for the member and the host. A second lobby's channel on the first lobby's c is refused, with nothing bound and no outpoint given. On a fresh c the same call binds, with its own outpoint, basepoints and node key, none of them the first channel's.
+`signer_chan_sign`'s `bind_c_once` runs for the member and the host:
+
+- A second channel of the **same** lobby, on another outpoint, is refused on the bound c. On a fresh c it binds.
+- A second lobby's channel on the first lobby's c is refused, with nothing bound and no outpoint given. On a fresh c the same call binds, with its own outpoint, basepoints and node key, none of them the first channel's.
+- The mutants `bind-c-once` and `bind-c-other-scope` (the check limited to other scopes) are both killed.
 
 ## 5. Gaps
 
-1. **Fixed:** two lobbies' channels on one c. Before this change the signer bound a second channel on a c that was already bound (only a repeated funding outpoint was refused). The two channels would then share every basepoint and the node key. The per-commitment secrets would still differ, because of the outpoint mixed in at 12.3. `bind_c_once` fails without the fix.
-2. **Not fixed: no channel index allocator on main.** Today c comes only from the test-only command `CHP_CMD_OPEN` (`core/node/chanpart.c:2657`; compiled only under `GZ_TEST_KINDS`, `:2884`). keys.md 12.2's allocator ("highest saved in the epoch plus one", saved in `channel_open` before use) has to arrive with the production channel open. The signer's new check covers live channels only. Uniqueness across restarts belongs to the allocator and its record.
-3. **Not fixed, stand-ins with cross-channel reuse** (`program/chan_signer.c:12`, `:117-119`; until SL2-B9):
-   - The member's CH-16 key K is its delayed basepoint at c + 100. That is the same secret as the delayed basepoint of channel c + 100, which may be another lobby's channel.
-   - The member's channel `payout_script` is BIP 86 of its own factory key.
+1. **Fixed: two channels on one c.** Before this change the signer bound a second channel on a c that was already bound; only a repeated funding outpoint was refused. The two channels would then share every basepoint and the node key, linking the member across lobbies. The per-commitment secrets would still differ, because of the outpoint mixed in at 12.3. So this was a privacy and hygiene defect, not a loss of money. `bind_c_once` fails without the fix.
+2. **Not fixed: no channel index allocator on main.** Today c comes only from the test-only command `CHP_CMD_OPEN` (`core/node/chanpart.c:2657`; compiled only under `GZ_TEST_KINDS`, `:2884`). The signer's check covers live bindings only:
+   - its set is in memory, rebuilt at restart by re-binding saved channels (`chanpart.c:2960-2985`);
+   - a channel whose rebind fails leaves its c free;
+   - `gz_sg_ch_unbind` frees c by design.
 
-   Replacing either changes keys that tests use. Under this job's rule, that is reported, not done (D-lobbykeys-2).
-4. **Not fixed: the key port's `port_secret` and `port_sign`** (`program/executor.c:164`, `:105`) answer any (current epoch, index) that the node names. Under AUTO they are not bound to a scope. The node only ever names a slot's own pair, as the slot's scope maps it (`core/node/signslot.c:141`). Under AT_JOIN the factory key is bound to a scope. Binding the contribution key too would be defence in depth. It can come with SLICES step 2 (the separate signer), which holds keys per scope already.
+   Uniqueness belongs to the allocator and its record (P-1). Channels journaled with a duplicate c before this fix (test data only) now fail rebind at restart (`chan-bind-refused`). Their watcher still runs.
+3. **Not fixed: the refusal comes after the keys are out.** `gz_sg_ch_basepoints`, `gz_sg_ch_node_id`, `gz_sg_ch_onion_ecdh` and `gz_sg_ch_invoice` (`signer/channel.c:76`, `signer/chan_pay.c:46`, `:64`, `:99`), and `p_keys` (`program/chan_signer.c`), answer for any c, bound or not, for any caller. `cmd_open` derives c's basepoints before the bind (`chanpart.c:2691`), and the production `accept_channel` / `open_channel` sends them before the bind. A duplicate c would therefore already have shown the same basepoints and node key to two hosts by the time the bind refuses. The signer's check is defence in depth, not the guard (P-1, D-lobbykeys-4).
+4. **Fenced to test builds, not replaced: the K and payout_script stand-ins** (`program/chan_signer.c`, `p_keys`; until SL2-B9):
+   - The member's CH-16 key K is its delayed basepoint at c + 100. That is the same secret as the delayed basepoint of channel c + 100, which may be another lobby's channel. The host of that channel can recognise K on chain (cross-lobby linkability).
+   - The member's channel `payout_script` is BIP 86 of its own factory key. This is against owner decision 16h(2) (payout destination not the factory key; register row 214) and exit.md 3.4. After a restore, C12 never derives the old factory key, so the restored wallet could not spend that output.
 
-## 6. Decisions
+   `program/chan_signer.c` is compiled into the test libraries only (`program/CMakeLists.txt`). It now carries a compile-time tripwire (`#error` without `GZP_TEST_BUILD`), so neither stand-in can reach a release build by a CMake edit alone. They are not replaced here: that changes keys that tests use, and the job's rule says report first (D-lobbykeys-2; P-2, P-3).
+5. **Not fixed: the key port's `port_secret` and `port_sign`** (`program/executor.c:164`, `:105`) answer any (current epoch, index) that the node names. Under AUTO they are not bound to a scope. The node only ever names a slot's own pair, as the slot's scope maps it (`core/node/signslot.c:141`). Binding them would be defence in depth for SLICES step 2 (the separate signer). It does not block the first channel.
 
-- `[UNCLEAR] D-lobbykeys-1 What "keys for one lobby only" means — docs/SLICES.md step 1: "an unlock opens the keys of the lobby that needs them, not the whole wallet's"; B0-5 and the job read it as "keys derived for one lobby only" — options: (a) derivation separation (verified here); (b) also, while unlocked, no key of a lobby the person has not opened can be derived, which needs the seed out of the program's memory — (a) is verified and closed; (b) holds today only for the factory key under AT_JOIN (program/keys.c:447, :475): the contribution and channel keys are derived from the seed, which the storage layer holds while unlocked (keys.md 7, "What AT_JOIN protects") — revisit at SLICES step 2 (the separate signer), or if the owner reads step 1 as (b).`
-- `[OPTIONS] D-lobbykeys-2 The K and payout_script stand-ins of program/chan_signer.c — keys.md 12.1: K is a BIP 86 receive key from the one allocator; exit.md 3.4 and design 2: payouts pay the payout script, not the factory key — options: (a) replace them now (this changes the keys that existing tests expect); (b) leave them for SL2-B9 and make their replacement a condition of the production channel open — (b), as the job asks: stop and report before changing existing keys — revisit when the production channel open (the c allocator) is built: it must not merge with either stand-in.`
-- `[DEVIATION] D-lobbykeys-3 G35's timing — plan v5 B0-5: "before SL2-C1 merges" (#201) — #201 merged before this check — options: (a) treat G35 as missed; (b) keep it as the condition for the first channel opened outside tests, since no production path opens a channel yet — (b): no member key has been shared in any run, because channels open only through the test command — revisit if any production path opens a channel before gaps 2 and 3 close.`
+## 6. Preconditions of the first production channel
+
+No path outside the test build opens a channel today. The first one that does MUST NOT merge until all of these hold:
+
+- **P-1. The channel index allocator** (keys.md 12.2):
+  - c is the highest index saved in the epoch's `channel_open` records plus one, starting at 1;
+  - it is saved in the journal before any key of c is derived or sent;
+  - it is never reused in the epoch, even if the creation fails;
+  - it is taken from the journal, never from the signer's table;
+  - a node-side check compares it with every loaded `channel_open` record, bound or not.
+
+  The test: one saved channel fails to rebind, and the next channel still gets a fresh c. As defence in depth, the signer should also refuse per-c derivation for a c that is not reserved for the caller's scope (D-lobbykeys-4).
+- **P-2. Replace receive key K:** K comes from the one receive allocator (BIP 86 receive chain, keys.md 12.1 "What is not here"), never from a channel basepoint.
+- **P-3. Replace the factory-key payout:** the channel's `payout_script` is the slot's own payout script, fixed before formation (exit.md 3.4, owner 16h(2)), never the factory key.
+- **P-4. Remove the tripwire:** remove the tripwire in `program/chan_signer.c` only together with P-2 and P-3.
+
+## 7. Decisions
+
+- `[UNCLEAR] D-lobbykeys-1 What "keys for one lobby only" requires (G35, S2-D13) — owner, docs/SLICES.md:55: "an unlock opens the keys of the lobby that needs them, not the whole wallet's"; B0-5's wording reads as derivation separation — options: (a) derivation separation only (verified here); (b) unlock scope as written: no key of an unopened lobby reachable while unlocked (met only for the factory key under AT_JOIN; not for the contribution or channel keys) — no choice made here: left for the owner, with (b) applying until the owner rules, so G35 and S2-D13 stay open — revisit when the owner answers; if (b), at the per-lobby scoping of contribution and channel keys or SLICES step 2 (the separate signer).`
+- `[OPTIONS] D-lobbykeys-2 The K and payout_script stand-ins of program/chan_signer.c — keys.md 12.1: K is a BIP 86 receive key from the one allocator; exit.md 3.4, owner 16h(2) (row 214) and design 2: never pay the factory key — options: (a) replace them now (this changes the keys that existing tests expect); (b) fence them to test builds now (compile-time tripwire) and replace them as preconditions P-2 and P-3 of the first production channel — (b): the job's stop-and-report rule for changing keys, and the fence keeps them out of any release build — revisit when the production channel open is built: it must not merge with either stand-in.`
+- `[CRITICAL] D-lobbykeys-5 Preconditions of the first production channel — keys.md 12.2 (one fresh c per opening, saved before use, never reused), keys.md 12.1 (K from the receive allocator), exit.md 3.4 and owner 16h(2) (payout not the factory key) — options: (a) leave them to the SL2-B9 builder's judgement; (b) record them as blocking preconditions P-1 to P-4 — (b): each, if missed, links a member across lobbies (P-1, P-2) or pays an output a restored wallet cannot spend (P-3) — revisit when the first production channel open is designed.`
+- `[UNCLEAR] D-lobbykeys-4 Channel-key operations keyed by raw c (revlkb) — keys.md 12.1/12.2 give c per channel; the signer binds commitments per scope but derives basepoints, node key, invoices and ECDH for any c — options: (a) scope-bind every per-c operation; (b) the allocator reserves c in the signer for a scope before p_keys runs; (c) rely on the allocator alone — (b) as the minimum with P-1, (a) at the separate signer: either fails closed if the node ever names another lobby's c — revisit when the production channel open is designed (SL2-B9).`
+- `[DEVIATION] D-lobbykeys-3 G35's timing — plan v5 B0-5: "before SL2-C1 merges" (#201) — #201 merged before this check — options: (a) treat G35 as missed; (b) keep it as the condition for the first channel opened outside tests, since no production path opens a channel yet — (b): no member key has been shared in any run, because channels open only through the test command — revisit if any production path opens a channel, or if the test-build fence on program/chan_signer.c or on CHP_CMD_OPEN (GZ_TEST_KINDS) is lifted, before P-1 to P-4 hold.`

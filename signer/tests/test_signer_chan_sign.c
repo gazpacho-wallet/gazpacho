@@ -336,7 +336,8 @@ static void bind_refusals_each(void)
     CHECK(bound_channels(W.member.sg) == before + 1);
 }
 
-/* ---- G35 (B0-5): one channel index per channel, across lobbies. Both
+/* ---- G35 (B0-5): one channel index per channel, in one lobby and across
+ * lobbies. A second channel of the same lobby on the bound c is refused. Both
  * parties hold a second lobby (its own scope and pair); its channel on the
  * first lobby's c is refused on both sides, nothing bound; on a fresh c it
  * binds, with its own outpoint, basepoints and node key unlike the first
@@ -354,6 +355,36 @@ static void bind_c_once(gz_sg_role_t role)
     int before;
     fresh_world();
     memcpy(txid1, W.funding_txid, 32);
+    /* revlkb Low 4: a second channel of the SAME lobby (another leaf, so
+     * another outpoint) on the bound c is refused too; on a fresh c it binds */
+    {
+        uint8_t leaf3[1024];
+        size_t len3 = 0;
+        CHECK(leaf_with(leaf3, sizeof leaf3, &len3, 1, CHW_FUNDING - 1));
+        memset(&b, 0, sizeof b);
+        memcpy(b.other_factory, o->factory, 33);
+        b.kickoff = W.kickoff;
+        b.kickoff_len = W.klen;
+        b.leaf = leaf3;
+        b.leaf_len = len3;
+        b.incarnation = W.incarnation;
+        b.own_completed = b.other_signed = GZ_SG_CH_NONE;
+        if (role == GZ_SG_ROLE_MEMBER) {
+            b.payout_script = W.payout;
+            b.payout_len = 34;
+        }
+        before = bound_channels(p->sg);
+        b.c = CHW_C;
+        CHECK(gz_sg_ch_bind(p->sg, &p->slot, &b, &h, txid2, &amount) == GZ_SG_E_SLOT && h == 0 && amount == 0);
+        CHECK(memcmp(txid2, zero, 32) == 0 && bound_channels(p->sg) == before);
+        b.c = CHW_C + 1;
+        CHECK(gz_sg_ch_bind(p->sg, &p->slot, &b, &h, txid2, &amount) == GZ_SG_OK && h != 0 &&
+              amount == CHW_FUNDING - 1 && memcmp(txid2, txid1, 32) != 0);
+        CHECK(bound_channels(p->sg) == before + 1);
+        gz_sg_ch_unbind(p->sg, h);
+        h = 0;
+        amount = 0;
+    }
     chw_label("scope-2", s2.scope);
     memcpy(o2.scope, s2.scope, 32);
     s2.key_index = o2.key_index = 10;

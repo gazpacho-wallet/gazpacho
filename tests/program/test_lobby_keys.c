@@ -12,6 +12,10 @@
  *                 key of lobby B, from the host's own pairs, the host key, the
  *                 process key, the payout and wallet keys, and the master key;
  *                 the key port and the signer agree on each lobby's pair.
+ *                 The channel indexes 1 and 2 are the test's own choice: this
+ *                 shows channel keys differ when c differs, not that each
+ *                 lobby gets its own c (only an allocator can: precondition
+ *                 P-1 of the note; the signer's refusal is bind_c_once).
  *   cross_lobby   a lobby's key is reached only through its own scope: an
  *                 envelope signed in lobby A verifies under A's key and not
  *                 B's; a scope not held signs nothing; under AT_JOIN, readying
