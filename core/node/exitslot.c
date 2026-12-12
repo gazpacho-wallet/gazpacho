@@ -546,6 +546,65 @@ static gz_status_t xs_retry(gz_node_t *c, gz_action_list_t *out)
     return GZ_OK;
 }
 
+/* ---- CN-18: leaving alone a factory that failed the gate with a balance held ---- */
+
+void gz_xs_gate_failed(gz_node_t *c, const uint8_t scope[32])
+{
+    size_t free_at = GZ_NODE_EXIT_PLANS;
+    if (!gz_xs_on(c) || c->cfg.host) return;
+    for (size_t k = 0; k < GZ_NODE_EXIT_PLANS; k++) {
+        if (c->xs_gf[k].used && memcmp(c->xs_gf[k].scope, scope, 32) == 0) return;
+        if (!c->xs_gf[k].used && free_at == GZ_NODE_EXIT_PLANS) free_at = k;
+    }
+    if (free_at == GZ_NODE_EXIT_PLANS) free_at = 0;   /* never more factories than plans; the oldest gives way */
+    c->xs_gf[free_at].used = 1;
+    c->xs_gf[free_at].done = 0;
+    c->xs_gf[free_at].said = 0;
+    memcpy(c->xs_gf[free_at].scope, scope, 32);
+}
+
+/* A line for why entry k's leave waits, once per reason this run. */
+static gz_status_t xs_gf_note(gz_node_t *c, size_t k, const char *what, uint64_t why, gz_action_list_t *out)
+{
+    uint64_t said = ((uint64_t)(unsigned char)what[0] << 32) | (why & 0xffffffffu);
+    if (c->xs_gf[k].said == said + 1) return GZ_OK;
+    c->xs_gf[k].said = said + 1;
+    return xs_note(c, c->xs_gf[k].scope, what, why, out);
+}
+
+/* At a tip: each factory that failed the gate with a balance held, left alone at once by its held path
+ * (safety-rule.md 12; exit.md 6.3): exit_started with reason gate_failed. Unlike the person's leave-alone, no
+ * preview, no M5 recheck (the plan was made with the channel, design 2) and no close_held pause: a cooperative close
+ * paying at least the owed amount, buried first, still ends the exit (close.md, CCL-7). Not now (no current plan,
+ * no tip, the exit budget full): a line, and again at the next tip. */
+static gz_status_t xs_gate_failed_leave(gz_node_t *c, gz_action_list_t *out)
+{
+    gz_status_t st = GZ_OK;
+    for (size_t k = 0; k < GZ_NODE_EXIT_PLANS && st == GZ_OK; k++) {
+        int i, refused = 0;
+        size_t n = 0;
+        gz_xe_t *x;
+        if (!c->xs_gf[k].used || c->xs_gf[k].done) continue;
+        if (xs_is_ended(c, c->xs_gf[k].scope)) { c->xs_gf[k].done = 1; continue; }
+        if (!xs_plan_current(c, (i = xs_find(c, c->xs_gf[k].scope)))) {
+            st = xs_gf_note(c, k, "no-exit-plan: gate failed, leave alone waits for a plan", 0, out);
+            continue;
+        }
+        x = xs_at(c, (size_t)i);
+        if (x->started || x->ended) { c->xs_gf[k].done = 1; continue; }
+        for (size_t j = 0; j < c->xs_cap; j++)
+            if (c->xs_used[j] && xs_at(c, j)->started && !xs_at(c, j)->ended) n++;
+        if (n >= GZ_NODE_MAX_EXITS) {
+            st = xs_gf_note(c, k, "exit-budget-full: gate failed, leave alone waits", (uint64_t)n, out);
+            continue;
+        }
+        if ((st = gz_xe_begin(x, NULL, GZ_XE_WHY_GATE_FAILED, 0, out, &refused)) != GZ_OK) break;   /* RULE-NODE:CN18_BEGIN */
+        if (refused == 0 || refused == GZ_XE_REFUSED_STARTED) c->xs_gf[k].done = 1;
+        else st = xs_gf_note(c, k, "refused-begin: gate failed, leave alone tried again", (uint64_t)refused, out);
+    }
+    return st;
+}
+
 /* An exit that ended keeps its place (its view, its 409) until a new plan
  * needs one (H2; M5): then the first ended exit gives it back, and its scope
  * stays known as ended for leave-alone (409) and for its own records at the
@@ -1574,6 +1633,9 @@ static gz_status_t xs_handle(void *e, const gz_event_t *ev, gz_action_list_t *ou
             if (!c->xs_used[i]) continue;
             if ((st = gz_xe_handle(xs_at(c, i), ev, out)) != GZ_OK) return st;
         }
+        /* CN-18: after the engines took the tip, so a begin is judged from it */
+        if (ev->u.chain.kind == GZ_CHAIN_NEW_TIP || ev->u.chain.kind == GZ_CHAIN_TIP_SYNCED)
+            return xs_gate_failed_leave(c, out);
         return GZ_OK;
     }
     if (ev->kind != GZ_EVENT_USER_COMMAND) return GZ_OK;   /* confirmations: nothing to do */

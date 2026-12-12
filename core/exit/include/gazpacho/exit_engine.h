@@ -88,6 +88,8 @@
 #define GZ_XE_WHY_HOST_RECOVER 3
 #define GZ_XE_WHY_HOST_AUTO    4   /* the host's engine started by itself (6.8, "The automatic start") */
 #define GZ_XE_WHY_PAYOUT       5   /* member, design 2: T_dl >= E (exit.md 6.1 `payout`, 6.4; piece W1) */
+#define GZ_XE_WHY_GATE_FAILED  6   /* member: the factory holds a balance and failed the zero-balance gate
+                                      (channel.md CN-18; safety-rule.md 12): left alone by the held path */
 
 /* ended_how. */
 #define GZ_XE_END_TREE_PATH_DONE   1

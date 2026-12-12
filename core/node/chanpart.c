@@ -344,23 +344,31 @@ static void chp_factory(const gz_node_t *c, const chp_chan_t *k, gz_outpoint_t *
     op->vout = found->def.funding_vout;
 }
 
-/* The gate asked for channel k: 1 only on GZ_ZB_OK (fails closed). */
-static int chp_zb_ok(gz_node_t *c, const chp_chan_t *k, uint64_t owed_held, uint64_t owed_new)
+/* The gate's answer for channel k (gz_c_zb_credit: fails closed). */
+static gz_zb_t chp_zb(gz_node_t *c, const chp_chan_t *k, uint64_t owed_held, uint64_t owed_new)
 {
     gz_outpoint_t op;
 #ifdef GZ_TEST_KINDS
-    if (c->cfg.test_pay_live) return 1;   /* rev206b M-2: a design-2 factory past the gate (tests only) */
+    /* CN-18 (tests only): the factory no longer passes the gate, as after a restore or a builder change */
+    if (c->cfg.test_gate_failed) return owed_held > 0 ? GZ_ZB_GATE_FAILED : owed_new > 0 ? GZ_ZB_REFUSED : GZ_ZB_OK;
+    if (c->cfg.test_pay_live) return GZ_ZB_OK;   /* rev206b M-2: a design-2 factory past the gate (tests only) */
 #endif
     chp_factory(c, k, &op);
-    return gz_c_zb_credit(c, k->scope, &op, owed_held, owed_new, NULL) == GZ_ZB_OK;
+    return gz_c_zb_credit(c, k->scope, &op, owed_held, owed_new, NULL);
 }
 
 /* The engine's gate (gz_che_config_t.gate): every update that would credit
- * the member is put to the node's gate first. */
+ * the member is put to the node's gate first. 1 only on GZ_ZB_OK; a member
+ * holding a balance whose factory fails the gate: GZ_CHE_GATE_FAILED, and
+ * the engine freezes (CN-18). */
 static int chp_gate(void *ctx, uint64_t owed_held, uint64_t owed_new)
 {
     const chp_chan_t *k = ctx;
-    return k && k->node && chp_zb_ok(k->node, k, owed_held, owed_new);
+    gz_zb_t z;
+    if (!k || !k->node) return 0;
+    z = chp_zb(k->node, k, owed_held, owed_new);
+    if (z == GZ_ZB_GATE_FAILED && k->role == GZ_CH_SIDE_MEMBER) return GZ_CHE_GATE_FAILED;   /* RULE-NODE:CN18_GATE_ANSWER */
+    return z == GZ_ZB_OK;
 }
 
 /* What the member is owed in k's saved state: its balance and the payments
@@ -380,6 +388,7 @@ static void config(gz_node_t *c, chp_chan_t *k, const gz_ch_basepoints_t *own, c
                    gz_che_config_t *cfg)
 {
     uint64_t held;
+    gz_zb_t z;
     gz_ch_state_t *st = &cfg->base;
     memset(cfg, 0, sizeof *cfg);
     cfg->role = (gz_ch_side_t)k->role;
@@ -414,10 +423,14 @@ static void config(gz_node_t *c, chp_chan_t *k, const gz_ch_basepoints_t *own, c
     /* The gate at the open and at every start (CN-17, CN-18): may this factory's
      * channel hold any member balance, with what the member is owed now. An
      * INTERIM or unknown factory: no (refused, or failed with a balance held);
-     * design 2: yes. Then every crediting update asks again (chp_gate). */
+     * design 2: yes. Then every crediting update asks again (chp_gate). A
+     * member owed something in a factory that fails it starts frozen (CN-18),
+     * derived again here at every start from the held set. */
     held = chp_owed_saved(k);
     k->node = c;
-    cfg->gate_passed = chp_zb_ok(c, k, held, k->funding_amount > held ? k->funding_amount : held + 1u);
+    z = chp_zb(c, k, held, k->funding_amount > held ? k->funding_amount : held + 1u);
+    cfg->gate_passed = z == GZ_ZB_OK;
+    cfg->gate_failed = k->role == GZ_CH_SIDE_MEMBER && z == GZ_ZB_GATE_FAILED;   /* RULE-NODE:CN18_START */
     cfg->gate = chp_gate;
     cfg->gate_ctx = k;
     cfg->signer = *sg;
@@ -1766,6 +1779,7 @@ static const char *pay_gate(gz_node_t *c, chp_chan_t **kp)
     *kp = k;
     if (!p->pay_on || !k) return "no_channel";
     if (!paid_slot(p, k) || k->on_chain || k->e.p.failed || k->e.p.stopped) return "not_live";
+    if (gz_che_frozen(&k->e)) return "not_live";   /* CN-18: payments stopped */   /* RULE-NODE:CN18_PAY_STOP */
     if (!k->have_link) return "host_offline";
     return NULL;
 }
@@ -2856,8 +2870,9 @@ static gz_status_t cmd_status(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *ou
     /* the zero-balance gate: its answer at the open or start, and the node's
      * gate asked now for one more sat to the member (CN-17) */
     t_str(&t, k->active && k->e.cfg.gate_passed ? " gate=1" : " gate=0");
-    t_str(&t, k->active && chp_gate(k, gz_che_member_balance(&k->e), gz_che_member_balance(&k->e) + 1u)
+    t_str(&t, k->active && chp_gate(k, gz_che_member_balance(&k->e), gz_che_member_balance(&k->e) + 1u) == 1
                   ? " credit_gate=1" : " credit_gate=0");
+    t_str(&t, k->active && gz_che_frozen(&k->e) ? " frozen=1" : " frozen=0");   /* CN-18 */
     t_str(&t, " entries=");
     t_u64(&t, k->file.n_entries);
     t_str(&t, " penalties=");
@@ -3020,8 +3035,60 @@ static gz_status_t chp_handle(void *e, const gz_event_t *ev, gz_action_list_t *o
     }
 }
 
+/* CN-18 (channel.md 14; safety-rule.md 12): a member's channel frozen
+ * because its factory, holding a balance, failed the zero-balance gate (at
+ * the start, or asked for a credit). Once per channel and run, after the
+ * call that froze it:
+ *   - gate_failed is raised (at_risk, local-api.md 11.4), naming the factory;
+ *   - payments stop: the engine cleared gate_passed, which the payment engine
+ *     reads (L1), and the frozen engine signs, revokes, releases and fails
+ *     back nothing (13.2), so nothing the member is owed is lowered;
+ *   - the factory is left alone by its held path: the exit engine starts it
+ *     with reason gate_failed at the next tip (gz_xs_gate_failed), in its
+ *     own bracket, since its records are its own (area 0x0007).
+ * The close path signs nothing that pays less (gz_chp_gate_failed, CCL-7).
+ * [MILESTONE-ONLY] MT-19 (the zero-balance gate's INTERIM parts): today every
+ * factory a member can hold is INTERIM, so only a test reaches this; real
+ * 1.0 keeps it as the design-2 re-run's fail-closed branch. */
+static gz_status_t gate_failed_check(gz_node_t *c, gz_action_list_t *out)
+{
+    chp_t *p = P(c);
+    gz_status_t st = GZ_OK;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++) {
+        chp_chan_t *k = &p->ch[i];
+        if (!k->used || !k->active || k->role != GZ_CH_SIDE_MEMBER || k->gf_raised || !gz_che_frozen(&k->e)) continue;
+        k->gf_raised = 1;
+        gz_xs_gate_failed(c, k->scope);                                              /* RULE-NODE:CN18_LEAVE */
+        st = gz_view_attention_gate_failed(c, k->scope, k->channel_id, out);                         /* RULE-NODE:CN18_ALERT */
+        if (st == GZ_OK) st = log_line(out, "chan-gate-failed", k, "what=frozen leave=held_path");
+    }
+    return st;
+}
+
+int gz_chp_gate_failed(const gz_node_t *c, const uint8_t scope[32])
+{
+    const chp_t *p = c->chp_on ? c->chp : NULL;
+    if (!p) return 0;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++)
+        if (p->ch[i].used && p->ch[i].active && memcmp(p->ch[i].scope, scope, 32) == 0 && gz_che_frozen(&p->ch[i].e))
+            return 1;
+    return 0;
+}
+
+static gz_status_t chp_resume_all(void *e, gz_action_list_t *out, int *more)
+{
+    gz_status_t st = chp_resume(e, out, more);
+    return st == GZ_OK ? gate_failed_check(e, out) : st;
+}
+
+static gz_status_t chp_handle_all(void *e, const gz_event_t *ev, gz_action_list_t *out)
+{
+    gz_status_t st = chp_handle(e, ev, out);
+    return st == GZ_OK ? gate_failed_check(e, out) : st;
+}
+
 static const gz_engine_ops_t CHP_OPS = {
-    (uint16_t)GZ_AREA_CHANNEL, chp_load, chp_resume, chp_handle, CHP_PART_STEP_ACTIONS, CHP_PART_STEP_BYTES, 0,
+    (uint16_t)GZ_AREA_CHANNEL, chp_load, chp_resume_all, chp_handle_all, CHP_PART_STEP_ACTIONS, CHP_PART_STEP_BYTES, 0,
 };
 
 const gz_engine_ops_t *gz_chp_ops(void)

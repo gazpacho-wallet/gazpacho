@@ -10,6 +10,14 @@ and a third runs. Each step asserts the balances on both ends of both
 channels, and that nothing was dropped for a blocked engine (rev206b M-1:
 the host's engine blocked for good after its second channel or a restart).
 
+CN-18 (channel.md 14; safety-rule.md 12): then the payee, holding 4,200
+sat, restarts with its factory failing the zero-balance gate
+(--test-gate-failed, test builds only, as after a restore or a builder
+change). Its channel freezes: gate_failed is raised once, payments stop (its
+invoice refused), and the 4,200 it is owed stays on both ends of the channel.
+The freeze is derived again at every start: a second start under the failed
+gate freezes again; a start whose gate passes does not.
+
 Usage: pay_live.py <gazpacho-test> <workdir>"""
 import os
 import shutil
@@ -52,10 +60,10 @@ def run(exe, work, logs, procs):
     hkey = hc.wait_for(r"host key=([0-9a-f]{66})").group(1)
     port = hc.wait_for(r"listening address=127\.0\.0\.1:(\d+)").group(1)
 
-    def member_proc(name, folder):
+    def member_proc(name, folder, extra=()):
         p = Proc(name, [exe, "--data-dir", os.path.join(work, folder), "--role", "member", "--name", folder,
                         "--no-chain", "--no-interface", "--test-commands", "--test-pay-live", "--reconnect-ms", "100",
-                        "--connect", "%s@127.0.0.1:%s" % (hkey, port)], logs, stdin=True)
+                        "--connect", "%s@127.0.0.1:%s" % (hkey, port)] + list(extra), logs, stdin=True)
         procs.append(p)
         check(p.wait_for(r"connected peer=%s" % peer_id(hkey), timeout=20) is not None, "%s connects" % name)
         return p
@@ -180,6 +188,44 @@ def run(exe, work, logs, procs):
     check(now == (FUND - 4200, FUND - 4200, 4200, 4200), "in all, 4,200 sat moved from payer to payee (%s)" % (now,))
     for p, who in ((hc, "host"), (pa, "payer"), (pb, "payee")):
         check(p.count(r"node-error") == 0, "%s: no node-error line" % who)
+
+    # CN-18: the payee restarts with its factory failing the gate, holding 4,200
+    def gate_failed_start(name):
+        p = member_proc(name, "payee", ("--test-gate-failed",))
+        hit = p.wait_for(r"node-log chan-gate-failed channel=%s .*what=frozen leave=held_path" % cb, timeout=20)
+        check(hit is not None, "CN-18 %s: the payee's channel freezes and gate_failed is raised" % name)
+        att = p.wait_for(r"view kind=7 id=att_gf_[0-9a-f]{16} ", timeout=10)
+        check(att is not None, "CN-18 %s: the person's attention item gate_failed (att_gf_) is emitted" % name)
+        return p
+
+    pb.stop()
+    pb = gate_failed_start("payee-gate-failed")
+    time.sleep(1)
+    ps = status(pb, cb)
+    check(ps.get("frozen") == "1" and ps.get("gate") == "0" and ps.get("credit_gate") == "0",
+          "CN-18: frozen, the gate closed (%s/%s/%s)" % (ps.get("frozen"), ps.get("gate"), ps.get("credit_gate")))
+    check(int(ps.get("member_balance", -1)) == 4200 and int(status(hc, cb).get("member_balance", -1)) == 4200,
+          "CN-18: the payee is still owed its 4,200 sat on both ends (%s)" % ps.get("member_balance"))
+    check(pb.count(r"node-log chan-gate-failed channel=%s " % cb) == 1, "CN-18: gate_failed raised once this run")
+    _, r, why = call(pb, C.PAY_INVOICE, (12, u64(500)), (14, u64(3600)))
+    check(r is not None and r[0] != 201, "CN-18: payments stopped: the payee's invoice is refused (%s, %s)" % (r, why))
+    time.sleep(1)
+    check(balances(hc) == now, "CN-18: nothing moved on either channel (%s)" % (now,))
+    # derived again at every start: under the failed gate it freezes again; once the gate passes, it does not
+    pb.stop()
+    pb = gate_failed_start("payee-gate-failed-2")
+    time.sleep(1)
+    check(int(status(pb, cb).get("member_balance", -1)) == 4200, "CN-18: after a second start, still owed 4,200")
+    pb.stop()
+    pb = member_proc("payee-gate-passes", "payee")
+    time.sleep(1)
+    ps = status(pb, cb)
+    check(ps.get("frozen") == "0" and int(ps.get("member_balance", -1)) == 4200,
+          "CN-18: a start whose gate passes is not frozen (no saved flag), balance 4,200 (%s)" % ps.get("frozen"))
+    check(pb.count(r"node-log chan-gate-failed") == 0 and pb.count(r"view kind=7 id=att_gf_") == 0,
+          "CN-18: no gate_failed when the gate passes")
+    for p, who in ((hc, "host"), (pa, "payer"), (pb, "payee")):
+        check(p.count(r"node-error") == 0, "%s: no node-error line after CN-18's starts" % who)
 
 
 if __name__ == "__main__":

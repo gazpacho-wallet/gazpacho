@@ -393,7 +393,7 @@ Before it **commits** an incoming payment (signs a commitment that contains it) 
 
 | # | Check | Source | Fails how |
 |---|---|---|---|
-| L1 | The factory is a design-2 factory (the zero-balance gate) | 14 | **Refuse** at commit (CN-17: no incoming payment is ever committed in a non-design-2 factory); fail back at release, when the gate failed after the commit (CN-18) (rev152a M3) |
+| L1 | The factory is a design-2 factory (the zero-balance gate) | 14 | **Refuse** at commit (CN-17: no incoming payment is ever committed in a non-design-2 factory); at release, when the gate failed after the commit, the member already holds that payment, so CN-18 applies: the channel freezes and the payment is **not** failed back (rev152a M3; 2026-12-12, D-cn18-1, tentative: this row said "fail back", which lowers what the member is owed, against CN-18 and `safety-rule.md` 12) |
 | L2 | Balance + pending incoming ≤ `channel_sat` | CH-14 | Refuse at commit; at release it already holds, since nothing raises the sum between the two (revchb L4) |
 | L2a | Balance + pending incoming ≤ `channel_sat` − `host_reserve` (7.2; proposed, S4, 2026-12-08) | CH-14, D2B-21 | Refuse at commit; at release as L2 |
 | L3 | Number of payment outputs on either commitment ≤ `max_accepted_htlcs` (7.5); a payment whose removal is not yet committed still counts (rev2nd197 L-2) | BOLT 2 | Refuse |
@@ -618,6 +618,8 @@ The channel engine stops at `exit_started` (CH-8): it decides no new signature o
 - `update_fee` is accepted within bounds, since it changes only the host's side.
 
 **CN-18. When the gate fails on a channel that already holds a balance** (a builder change, a damaged record, a restore): `safety-rule.md` 12's fail-closed rules: no new credit, no lowered owed amount, `gate_failed`, and leaving by the held path. The channel engine freezes as at `exit_started` (13.2).
+
+*In code (2026-12-12, register row 590; built on tentative owner decisions, 2026-12-07).* "Holds a balance" is what the member is owed in the channel: its balance plus the payments the host offered it, the amount the gate is asked with. The member's engine freezes when the gate answers `GZ_ZB_GATE_FAILED`, at the start (derived again at every start from the held set, never saved) or when asked for a credit (an incoming offer, a release). Frozen, it signs, revokes, releases, fails back, offers and takes nothing, so its latest commitment, and what it pays the member, stays as it was; the payment engine sends and receives nothing over it. The node raises `gate_failed` once per channel and run, and the exit engine starts leaving alone with `exit_started` reason 6 `gate_failed` at the next tip (`exit.md` 6.1). The close path signs no close for that factory (`close.md` CCL-7). Rule 34 (`channel_rules.h`): switched off, the same flow fails the payment back and the member's owed amount falls (test `channel_interim_off34`).
 
 **CN-19. Slice 2 needs design 2.** Slice 2's payment needs a member balance, so it needs a design-2 factory: the design-2 tree and payouts (upstream #508) imported and passing every check of `exit.md` 3.3. Until then, a Slice 2 build on signet can run the channel's messages at zero member balance only; the payment tests run in the simulator (19), on design-2 trees as `exit.md` 11.1's tests do.
 
