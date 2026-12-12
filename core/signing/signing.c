@@ -106,6 +106,7 @@ uint16_t gz_sign_reason(uint8_t why, uint16_t built)
     case GZ_SIGN_WHY_WATCH_BUDGET: return 129;
     case GZ_SIGN_WHY_OTHER_TREE: return 11;
     case GZ_SIGN_WHY_HOST_ABORT: return 4;
+    case GZ_SIGN_WHY_D2_ORDER: case GZ_SIGN_WHY_D2_NOT_HELD: return 5;
     default: return 0;
     }
 }
@@ -683,6 +684,7 @@ static void def_from_proposal(gz_sign_def_t *d, const gz_tree_proposal_t *p)
     d->funding_amount = p->funding_amount;
     memcpy(d->funding_script, p->funding_script, 34);
     d->end_height = p->end_height;
+    d->design2 = p->has_distribution ? 1 : 0;
 }
 
 /* C7: remember an exposure record (outpoint, tree digest) and the round that
@@ -1273,6 +1275,8 @@ static void put_keys(gz_sign_t *e, int took) { if (took) drop_keys(e); }
 /* ---- outcomes (both roles: the lobby's) ---- */
 
 static void report(gz_sign_t *e, gz_sign_outcome_kind_t kind, gz_sign_round_t *r, int released, emit_t *em);
+static int commit0_ok(gz_sign_t *e, const gz_sign_round_t *r, uint32_t *missing);
+static void member_refuse_ack(gz_sign_t *e, gz_sign_round_t *r, uint8_t why, emit_t *em);
 static void report_of(gz_sign_t *e, gz_sign_outcome_kind_t kind, const uint8_t scope[32], const uint8_t check[32],
                       uint16_t attempt, const gz_sign_round_t *r, int released, emit_t *em);
 static void member_fail(gz_sign_t *e, gz_sign_round_t *r, uint8_t why, emit_t *em);
@@ -1726,6 +1730,12 @@ static void member_result(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
         r->why = GZ_SIGN_WHY_BAD_RESULT;
         return;
     }
+    /* Design 2 (G2): final signatures released before this member's commitment 0 is stored break the release
+     * order (exit.md 3.3): the attempt is refused as a withheld ack is, and never acked. */
+    if (r->def.design2 && !commit0_ok(e, r, NULL)) {                                     /* RULE:D2_MEMBER_RELEASE_ORDER */
+        member_refuse_ack(e, r, GZ_SIGN_WHY_D2_ORDER, em);
+        return;
+    }
     r->state = GZ_SIGN_ROUND_ACTIVE;
     r->tier_state[t] = GZ_SIGN_TIER_DONE;
     r->ticks = 0;
@@ -1739,6 +1749,28 @@ static void member_result(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
         return;
     }
     if (t + 1 < r->def.n_tiers) member_begin_tier(e, r, (uint8_t)(t + 1), em);
+}
+
+/* Design 2 (G2): has commitment 0 been stored (the member: its own; the host: every member's, *missing
+ * naming the others)? No hook: never, so a design-2 round is neither released nor acked. */
+static int commit0_ok(gz_sign_t *e, const gz_sign_round_t *r, uint32_t *missing)
+{
+    uint32_t miss = 0;
+    int ok = e->cfg.commit0 ? e->cfg.commit0(e->cfg.hook_ctx, r, &miss) : 0;
+    if (!e->cfg.commit0) miss = members_mask(r);
+    if (missing) *missing = ok ? 0 : (miss ? miss : members_mask(r));
+    return ok == 1;
+}
+
+/* A member that will not ack this attempt: Retry for its lobby at once (9.3), Unfinished, and Abandoned at
+ * its unfinished deadline (spec section 7); the host cannot fund without the ack (H1). */
+static void member_refuse_ack(gz_sign_t *e, gz_sign_round_t *r, uint8_t why, emit_t *em)
+{
+    r->ack_refused = 1;
+    report(e, GZ_SIGN_OUTCOME_RETRY, r, 1, em);
+    r->state = GZ_SIGN_ROUND_UNFINISHED;
+    r->why = why;
+    r->ticks = 0;
 }
 
 /* round_completed in `w` over `buf`: the round_complete, and a member's ack, the tip it acked at and the
@@ -1761,7 +1793,7 @@ static void member_complete(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_
     uint32_t tip = 0;
     msg_t w;
     gz_rmsg_wr_t wc;
-    gz_record_t rec;
+    gz_record_t recs[1 + GZ_SIGN_MAX_HELD_RECS];
     if (r->def.purpose == GZ_SIGN_PURPOSE_CLOSE) return;                                 /* RULE:CLOSE_NO_ACK */
     if (r->state == GZ_SIGN_ROUND_COMPLETE) { send_host(em, r, r->tail_msg, r->tail_len); return; }
     for (int t = 0; t < r->def.n_tiers; t++)
@@ -1775,12 +1807,20 @@ static void member_complete(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_
     int may = e->cfg.may_ack ? e->cfg.may_ack(e->cfg.hook_ctx, r, &tip, &depth) : 1;
     if (may < 0) return;                                                                /* RULE:ACK_WAITS_FOR_TIP */
     if (!may) {                                                                         /* RULE:MAY_ACK */
-        r->ack_refused = 1;
-        report(e, GZ_SIGN_OUTCOME_RETRY, r, 1, em);    /* its ack refused: Retry at once (9.3) */
-        r->state = GZ_SIGN_ROUND_UNFINISHED;           /* Abandoned at its unfinished deadline */
-        r->why = GZ_SIGN_WHY_ACK_REFUSED;
-        r->ticks = 0;
+        member_refuse_ack(e, r, GZ_SIGN_WHY_ACK_REFUSED, em);
         return;
+    }
+    /* Design 2 (G2; exit.md 3.3): no ack until commitment 0 is stored and every payout of the member's path,
+     * the distribution and its leaf transaction are held, journaled and in the bundle: their records join
+     * round_completed's batch below, saved before the ack leaves. */
+    size_t n_held = 0;
+    if (r->def.design2) {
+        if (!commit0_ok(e, r, NULL)) { member_refuse_ack(e, r, GZ_SIGN_WHY_D2_ORDER, em); return; }   /* RULE:D2_ACK_AFTER_COMMIT0 */
+        n_held = e->cfg.held ? e->cfg.held(e->cfg.hook_ctx, r, recs + 1, GZ_SIGN_MAX_HELD_RECS) : 0;
+        if (n_held == 0 || n_held > GZ_SIGN_MAX_HELD_RECS) {                             /* RULE:D2_ACK_HELD */
+            member_refuse_ack(e, r, GZ_SIGN_WHY_D2_NOT_HELD, em);
+            return;
+        }
     }
     held_digest(r, r->me, held);
     msg_begin(&w, r->tail_msg, sizeof r->tail_msg, GZ_SIGN_MSG_ACK, r->def.outer_digest);
@@ -1801,8 +1841,8 @@ static void member_complete(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_
     r->ticks = 0;
     /* round_completed, with the ack and its tip, before the ack leaves; the lobby's Funding joins its batch. */
     completed_record(r, 1, &wc, e->work_records, sizeof e->work_records);
-    if (!rec_of(em, &rec, GZ_SIGN_REC_ROUND_COMPLETED, &wc)) return;
-    emit_batch(em, &rec, 1);
+    if (!rec_of(em, &recs[0], GZ_SIGN_REC_ROUND_COMPLETED, &wc)) return;
+    emit_batch(em, recs, 1 + n_held);                                                   /* RULE:D2_HELD_IN_ACK_BATCH */
     /* A round its lobby was told Retry for (a bad result, the step timeout, the host's abort in Signed,
      * each with partial signatures out) and that the host then completed after all: acked, it is the
      * member's to follow as any acked creation (C11, from this ack), so its lobby hears Funding all the
@@ -2080,6 +2120,20 @@ static void host_combine_held(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
     if (r->state == GZ_SIGN_ROUND_ACTIVE) (void)host_nonces_complete(e, r, em);
 }
 
+/* Design 2 (G2; exit.md 3.3; #508's FACTORY_PAYOUTS): no final signature of a design-2 round leaves the host
+ * before every member's commitment 0 is stored. Until then the round waits with every partial signature in,
+ * re-checked at each tick and at gz_sign_commit0_stored, and fails at the step's deadline. */
+static int host_may_release(gz_sign_t *e, const gz_sign_round_t *r)
+{
+    return !r->def.design2 || commit0_ok(e, r, NULL);                                   /* RULE:D2_HOST_RELEASE_ORDER */
+}
+
+/* Every partial signature of the tier under way is in, and the host has not combined it. */
+static int host_waiting_release(const gz_sign_round_t *r)
+{
+    return r->state == GZ_SIGN_ROUND_ACTIVE && r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED && !members_missing(r, 1);
+}
+
 static void host_combine(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
 {
     int took;
@@ -2183,7 +2237,7 @@ static void host_partials(gz_sign_t *e, gz_sign_round_t *r, uint8_t j, const gz_
         memcpy(r->psig[i][s], p + 4, 32);
         r->have_psig[i] |= bit((unsigned)s);
     }
-    if (!members_missing(r, 1)) host_combine(e, r, em);
+    if (!members_missing(r, 1) && host_may_release(e, r)) host_combine(e, r, em);
 }
 
 /* Whom a member's signed abort blames, while the host's attempt runs (after
@@ -2553,7 +2607,12 @@ static int host_tick_due(gz_sign_t *e, gz_sign_round_t *r, uint64_t now_ms, int 
     psigs = r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED;
     /* The nonce step ends at the proposal's nonces_due_ms, for the host and (with a margin) its members alike. */
     if (r->ticks < (psigs ? e->cfg.deadline_ticks : r->nonce_ticks)) return 0;   /* RULE:NONCE_DUE_FROM_PROPOSAL */
-    if (act) host_fail(e, r, members_missing(r, psigs), GZ_SIGN_WHY_DEADLINE, em);
+    if (act) {
+        uint32_t blamed = members_missing(r, psigs);
+        /* every partial signature in, held back for commitment 0 (G2): the members whose is not stored */
+        if (!blamed && psigs && r->def.design2) (void)commit0_ok(e, r, &blamed);
+        host_fail(e, r, blamed, GZ_SIGN_WHY_DEADLINE, em);
+    }
     return 1;
 }
 
@@ -3075,6 +3134,10 @@ static void tick(gz_sign_t *e, emit_t *em)
         if (r->state == GZ_SIGN_ROUND_FREE) continue;
         resend_due = e->cfg.resend_ticks && r->ticks % e->cfg.resend_ticks == 0;
         if (e->cfg.host) {
+            if (!acted && host_waiting_release(r) && host_may_release(e, r)) {
+                host_combine(e, r, em);
+                acted = 1; e->rr = start + (uint32_t)k + 1; continue;
+            }
             if (!acted && host_tick_due(e, r, now, 1, em)) { acted = 1; e->rr = start + (uint32_t)k + 1; continue; }
             if (!resent && resend_due && !host_tick_due(e, r, now, 0, em)) { host_tick_resend(e, r, em); resent = 1; }
             continue;
@@ -3244,6 +3307,23 @@ gz_status_t gz_sign_member_left(gz_sign_t *e, const uint8_t scope[32], const uin
     em.out = out; em.st = GZ_OK; em.e = e;
     e->no_key = 0;
     host_fail(e, r, bit(j), GZ_SIGN_WHY_MEMBER_LEFT, &em);
+    drop_keys(e);
+    if (em.st != GZ_OK) { out->count = count; out->used = used; return fail_engine(e, em.st); }
+    return GZ_OK;
+}
+
+gz_status_t gz_sign_commit0_stored(gz_sign_t *e, const uint8_t scope[32], gz_action_list_t *out)
+{
+    size_t count, used;
+    emit_t em;
+    gz_sign_round_t *r;
+    if (!e || !scope || !out || !e->cfg.host) return GZ_ERR_ARGUMENT;
+    if (e->failed) return GZ_ERR_FAILED;
+    if (!(r = active_in(e, scope)) || !host_waiting_release(r) || !host_may_release(e, r)) return GZ_OK;
+    count = out->count; used = out->used;
+    em.out = out; em.st = GZ_OK; em.e = e;
+    e->no_key = 0;
+    host_combine(e, r, &em);
     drop_keys(e);
     if (em.st != GZ_OK) { out->count = count; out->used = used; return fail_engine(e, em.st); }
     return GZ_OK;

@@ -162,18 +162,30 @@ static gz_status_t ss_left(void *ctx, const uint8_t scope[32], const uint8_t cke
  * min_channel_sat (u64), max_tree_feerate (u32), min_lifetime (u32),
  * max_lifetime (u32), min_members (u16), profiles (u8), n (u8), n x (type u8,
  * max u64), then, only when it is set, max_channel_feerate (u32, non-zero;
- * C463): an encoding without it is read as before. Empty: no limits.
+ * C463), then, only when one of them is set (design 2, S3 2026-12-08),
+ * min_tree_feerate (u32), planning_feerate (u32), max_exit_cost (u64). The
+ * length after the list tells which are there (0, 4, 16 or 20 bytes), so
+ * conditions saved before either keep their bytes. Empty: no limits.
  * COND_HEAD, COND_TAIL and COND_MAX are in internal.h. */
 int gz_ls_cond_decode(const uint8_t *p, size_t n, gz_lobby_conditions_t *c)
 {
+    size_t base;
     memset(c, 0, sizeof *c);
     if (n == 0) return 1;
     if (n < COND_HEAD || p[0] > 1 || p[26] > GZ_TERMS_MAX_ADJ) return 0;
-    if (n == COND_HEAD + 9u * p[26] + COND_TAIL) {
-        c->max_channel_feerate = gz_get_u32(p + n - COND_TAIL);
+    base = COND_HEAD + 9u * p[26];
+    if (n != base && n != base + COND_TAIL && n != base + COND_TAIL_D2 && n != base + COND_TAIL + COND_TAIL_D2) return 0;
+    if (n == base + COND_TAIL || n == base + COND_TAIL + COND_TAIL_D2) {
+        c->max_channel_feerate = gz_get_u32(p + base);
         if (c->max_channel_feerate == 0) return 0;   /* unset is written by leaving it out: one encoding each */
-    } else if (n != COND_HEAD + 9u * p[26]) {
-        return 0;
+        base += COND_TAIL;
+    }
+    if (n == base + COND_TAIL_D2) {
+        c->limits.min_tree_feerate = gz_get_u32(p + base);
+        c->limits.planning_feerate = gz_get_u32(p + base + 4);
+        c->limits.max_exit_cost = gz_get_u64(p + base + 8);
+        /* the tail is written only when it holds something: one of zeros is not canonical */
+        if (!c->limits.min_tree_feerate && !c->limits.planning_feerate && !c->limits.max_exit_cost) return 0;
     }
     c->current_only = p[0];
     c->min_members = gz_get_u16(p + 1);
@@ -194,11 +206,15 @@ int gz_ls_cond_decode(const uint8_t *p, size_t n, gz_lobby_conditions_t *c)
 /* The same encoding; 0 if `cap` is short or n_max is past the limit. */
 size_t gz_ls_cond_encode(const gz_lobby_conditions_t *c, uint8_t *p, size_t cap)
 {
-    size_t n;
-    if (c->limits.n_max > GZ_TERMS_MAX_ADJ ||
-        (n = COND_HEAD + 9u * c->limits.n_max + (c->max_channel_feerate ? COND_TAIL : 0u)) > cap)
-        return 0;
-    if (c->max_channel_feerate) gz_put_u32(p + n - COND_TAIL, c->max_channel_feerate);
+    size_t n, base;
+    int tail = c->limits.min_tree_feerate || c->limits.planning_feerate || c->limits.max_exit_cost;
+    if (c->limits.n_max > GZ_TERMS_MAX_ADJ) return 0;
+    base = COND_HEAD + 9u * c->limits.n_max;
+    if ((n = base + (c->max_channel_feerate ? COND_TAIL : 0u) + (tail ? COND_TAIL_D2 : 0u)) > cap) return 0;
+    if (c->max_channel_feerate) {
+        gz_put_u32(p + base, c->max_channel_feerate);
+        base += COND_TAIL;
+    }
     p[0] = c->current_only ? 1 : 0;
     gz_put_u16(p + 1, c->min_members);
     gz_put_u64(p + 3, c->limits.min_channel_sat);
@@ -211,6 +227,11 @@ size_t gz_ls_cond_encode(const gz_lobby_conditions_t *c, uint8_t *p, size_t cap)
     for (uint8_t i = 0; i < c->limits.n_max; i++) {
         p[COND_HEAD + 9u * i] = c->limits.max[i].type;
         gz_put_u64(p + COND_HEAD + 9u * i + 1, c->limits.max[i].max);
+    }
+    if (tail) {
+        gz_put_u32(p + base, c->limits.min_tree_feerate);
+        gz_put_u32(p + base + 4, c->limits.planning_feerate);
+        gz_put_u64(p + base + 8, c->limits.max_exit_cost);
     }
     return n;
 }

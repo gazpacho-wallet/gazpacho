@@ -1,5 +1,7 @@
-/* Test signing for tests/regtest/exit_regtest.c (exit_test_keys.h): test only, never shipped. */
+/* Test signing for tests/regtest/exit_regtest.c and force_regtest.c (exit_test_keys.h): test only, never shipped. */
 #include "exit_test_keys.h"
+
+#include <string.h>
 
 #include <secp256k1_extrakeys.h>
 #include <secp256k1_schnorrsig.h>
@@ -54,4 +56,29 @@ int gzst_xk_sign_payout(const secp256k1_context *ctx, uint32_t m, const uint8_t 
 {
     if (m >= GZST_XK_MAX - 1 || !HAVE_PAYOUT[m]) return 0;
     return secp256k1_schnorrsig_sign32(ctx, sig, sighash, &PAYOUT[m], NULL);
+}
+
+int gzst_xk_sign_host(const secp256k1_context *ctx, const uint8_t sighash[32], uint8_t sig[64])
+{
+    if (!HAVE_FACTORY[0]) return 0;
+    return secp256k1_schnorrsig_sign32(ctx, sig, sighash, &FACTORY[0], NULL);
+}
+
+int gzst_xk_sign_key(const secp256k1_context *ctx, const uint8_t sk[32], const uint8_t *add, int bip86,
+                     const uint8_t sighash[32], uint8_t sig[64])
+{
+    secp256k1_keypair kp;
+    secp256k1_xonly_pubkey x;
+    uint8_t k[32], xb[32], tw[32];
+    int ok;
+    memcpy(k, sk, 32);
+    ok = (!add || secp256k1_ec_seckey_tweak_add(ctx, k, add)) && secp256k1_keypair_create(ctx, &kp, k);
+    if (ok && bip86)
+        ok = secp256k1_keypair_xonly_pub(ctx, &x, NULL, &kp) && secp256k1_xonly_pubkey_serialize(ctx, xb, &x) &&
+             secp256k1_tagged_sha256(ctx, tw, (const unsigned char *)"TapTweak", 8, xb, 32) &&
+             secp256k1_keypair_xonly_tweak_add(ctx, &kp, tw);
+    ok = ok && secp256k1_schnorrsig_sign32(ctx, sig, sighash, &kp, NULL);
+    memset(k, 0, sizeof k);
+    memset(&kp, 0, sizeof kp);
+    return ok;
 }

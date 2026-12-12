@@ -143,7 +143,7 @@ class Engine:
                 self.nodes.append({"txid": w[3], "tx": w[5]})
             elif w[0] == "held":
                 self.held.append({"j": int(w[1]), "kind": int(w[3]), "txid": w[5], "spent": (w[7], int(w[8])),
-                                  "own": int(w[10]), "amount": int(w[12])})
+                                  "own": int(w[10]), "amount": int(w[12]), "tx": w[14] if len(w) > 14 else None})
         self.first_actions = first["actions"]
 
     def read(self):
@@ -183,6 +183,9 @@ class View:
         self.ended = None
         self.tip = None
         self.queue = []
+        self.step_states = []             # the payout steps' states saved (kind 4 or 5), in order
+        self.drop_after_save = None       # a crash test: drop this batch's broadcasts after a payout step saved in it
+        self.dropping = False
         self.handle(eng.first_actions)
 
     def scan(self):
@@ -246,6 +249,11 @@ class View:
             k = w[0]
             if k == "save":
                 self.saves.append(int(w[1], 16))
+                d = dict(zip(w[2::2], w[3::2]))
+                if "kind" in d and int(d["kind"]) >= 4:
+                    self.step_states.append(int(d["state"]))
+                    if self.drop_after_save is not None and int(d["state"]) == self.drop_after_save:
+                        self.dropping, self.drop_after_save = True, None
             elif k == "log":
                 self.logs.append(" ".join(w[1:]))
             elif k == "bump":
@@ -266,6 +274,8 @@ class View:
                     self.watch_tx.pop(w[1], None)
                 else:
                     self.watch_out.pop((w[1], int(w[2])), None)
+            elif k in ("broadcast", "package") and self.dropping:
+                continue                  # the program died before it sent these
             elif k == "broadcast":
                 txid = self.node.rpc("decoderawtransaction", w[1])["txid"]
                 err = None
@@ -286,6 +296,8 @@ class View:
                 self.packages.append((self.tip, ptx, ctx))
                 self.queue.append(f"result {ptx} {self.result_of(ptx, err)}")
                 self.queue.append(f"result {ctx} {self.result_of(ctx, err)}")
+        if self.dropping:
+            return                        # nothing more from a dead program
         while self.queue:
             self.handle(self.eng.cmd(self.queue.pop(0)))
 

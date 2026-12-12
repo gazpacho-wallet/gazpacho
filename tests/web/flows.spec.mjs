@@ -178,6 +178,43 @@ test('signing that did not finish is never called "nothing was signed"', async (
   await expect(page.locator('#leave')).toHaveCount(0);
 });
 
+// Design 2 (spec/exit.md 5.10, terms.md 9; DESIGN-2-BUILD.md F1 and F2; UX plan SC-13): before
+// joining, the worst-case exit cost at the person's planning rate, T1-4's figures exactly; the
+// three conditions rows; a limit one sat below the cost: Join is off, with both numbers.
+test('join screen: the worst-case exit cost at the planning rate, and a limit below it refused with both numbers', async ({ page }, info) => {
+  await start(info);
+  await signIn(page, fake);
+  await page.goto(fake.url + '#/lobby/lob_7k2q');
+  const ec = page.locator('#exit-cost');
+  await expect(ec).toContainText('What getting out could cost in fees, at 10 sat/vB (your planning rate)');
+  await expect(page.locator('#cost-end')).toContainText('If the host disappears before the end: about 5,100 sats to collect your money at the end');
+  await expect(page.locator('#cost-end')).toContainText('up to 23,100 sats if someone deliberately delays it');
+  await expect(page.locator('#cost-leave')).toContainText('If you leave alone before the end: about 10,626 sats, from coins you hold on chain; up to 46,626 sats if someone deliberately delays it.');
+  await expect(page.locator('#cost-leave')).toContainText("Not yet included: your channel's own closing transaction");
+  await expect(page.locator('#cost-duty')).toHaveText('If the host does its duty (moves you, or closes your channel itself before the end date), this costs you nothing.');
+  await expect(page.locator('#review')).toContainText('0.1 sat/vB on every pre-signed transaction');
+  await expect(page.locator('#review')).toContainText('At the end date you are paid at least 500,000 sats.');
+  // a cost is never "at most" without the rate beside it
+  for (const id of ['#cost-end', '#cost-leave']) await expect(page.locator(id)).not.toContainText('at most');
+  await expect(page.locator('#join')).toBeEnabled();
+
+  // the conditions: the floor, the planning rate and the limit
+  await page.goto(fake.url + '#/conditions');
+  await expect(page.getByLabel('Lowest pre-paid fee rate I accept')).toHaveValue('100');
+  await expect(page.getByLabel('Fee rate to plan for')).toHaveValue('10000');
+  await expect(page.getByLabel('Most I would pay in fees to get out, at the rate I plan for')).toHaveValue('');
+  await page.getByLabel('Most I would pay in fees to get out, at the rate I plan for').fill('10625');
+  await page.waitForTimeout(600);
+  await page.locator('#save-conditions').click();
+  await expect(page.locator('#toasts')).toContainText('Saved.');
+
+  // one sat below the cost: the app will not join, and says why with both numbers
+  await page.goto(fake.url + '#/lobby/lob_7k2q');
+  await expect(page.locator('#join')).toBeDisabled();
+  await expect(page.locator('#review')).toContainText('Join is off: this lobby does not fit your conditions.');
+  await expect(page.locator('#refused-exit-cost')).toHaveText('At 10 sat/vB, leaving could cost 10,626 sats, above your limit of 10,625. Gazpacho will not join.');
+});
+
 test('conditions: the live fit line, tightening leaves a lobby, loosening asks for the password; several lobbies at once', async ({ page }, info) => {
   await start(info, ['--fresh-ms', '500']);
   await signIn(page, fake);

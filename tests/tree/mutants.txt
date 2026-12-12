@@ -448,6 +448,39 @@ g1-digest-tweak	core/tree/model.c	tr_sha256_write(&s, p->tweak, 32);	tr_sha256_w
 g1-digest-tx-ignored	core/tree/model.c	if (gz_payout_tx(ps, p, scripts, buf, cap, &len, txid, sighash) != GZ_PAYOUT_OK) return 0;	(void)gz_payout_tx(ps, p, scripts, buf, cap, &len, txid, sighash);
 g1-digest-members-unchecked	core/tree/model.c	ps->n > GZ_PAYOUT_MAX || ps->n_members != t->n_members) return 0;	ps->n > GZ_PAYOUT_MAX) return 0;
 # untested g1-c7-digest-fail-closed: checks.c's refusal when gz_tree_d2_digest fails is reached only if a payout's bytes cannot be made after C2 rebuilt and checked them with the same scripts; kept fail-closed
+# --- propose.c: the host's design-2 proposal (H1)
+h1-feerate-floor	core/tree/propose.c	if (o->tree_feerate < 100) return GZ_D2H_FEERATE;	if (o->tree_feerate < 99) return GZ_D2H_FEERATE;
+h1-funding-unchecked	core/tree/propose.c	    if (p->funding_amount != prm.funding_amount) return GZ_D2H_FUNDING;\n	
+h1-scripts-unchecked	core/tree/propose.c	    if (gz_tree_d2_scripts(in->payout_scripts, n, n, 0, in->payout_scripts[0], &at) != GZ_CHK_OK) return GZ_D2H_SCRIPTS;\n	
+h1-end-B	core/tree/propose.c	E += (uint64_t)(c->B - 1) + S	E += (uint64_t)c->B + S
+h1-end-M-host	core/tree/propose.c	((uint64_t)D + 3) * c->A + c->M_host;	((uint64_t)D + 3) * c->A + c->M_host + 1;
+h1-end-D	core/tree/propose.c	((uint64_t)D + 3) * c->A	((uint64_t)D + 2) * c->A
+h1-end-unix	core/tree/propose.c	if (E >= 500000000u) return 0;	if (E > 500000000u) return 0;
+h1-end-no-funding-deadline	core/tree/propose.c	E = (uint64_t)tip + F + o->lifetime_blocks	E = (uint64_t)tip + o->lifetime_blocks
+h1-tier-no-payouts	core/tree/propose.c	p->tier_sizes[0] = (uint32_t)in->tree->n_nodes + in->payouts->n;	p->tier_sizes[0] = (uint32_t)in->tree->n_nodes;
+h1-no-record44	core/tree/propose.c	    p->has_distribution = 1;	    p->has_distribution = 0;
+h1-lstock-no-default	core/tree/propose.c	p->lstock_delay = in->lstock_delay ? in->lstock_delay : GZ_TREE_LSTOCK_DEFAULT;	p->lstock_delay = in->lstock_delay;
+h1-fixed-levels	core/tree/propose.c	    p->fixed_levels = prm.D;	    p->fixed_levels = (uint8_t)(prm.D + 1);
+h1-rate-not-terms	core/tree/propose.c	    p->tree_feerate = o->tree_feerate;	    p->tree_feerate = 100;
+# untested h1-self-check: gz_tree_d2_propose's per-member check of its own rebuild is reached only if the rules build a tree or payouts their own checks refuse; kept fail-closed
+# --- exit.c: the worst-case exit cost (F1, exit.md 5.10)
+f1-step-child-vb	core/tree/exit.c	uint64_t need = (r * (vsize + GZ_EXIT_COST_CHILD_VB) + 999) / 1000;	uint64_t need = (r * vsize + 999) / 1000;
+f1-step-floor-round	core/tree/exit.c	uint64_t f = (R * vsize + 999) / 1000;	uint64_t f = (R * vsize) / 1000;
+f1-step-pin-always	core/tree/exit.c	if (!pinned || f * 1000 >= r * vsize) return c;	if (!pinned) return c;
+f1-step-pin-vb	core/tree/exit.c	pin = (r * (vsize + GZ_EXIT_COST_PIN_VB) + 999) / 1000;	pin = (r * (vsize + GZ_EXIT_COST_CHILD_VB) + 999) / 1000;
+f1-step-evict-incremental	core/tree/exit.c	evict = pin + (GZ_EXIT_COST_INCREMENTAL * GZ_EXIT_COST_CHILD_VB + 999) / 1000;	evict = pin;
+f1-cost-min-members	core/tree/exit.c	lo = o->minimum < 3 ? 3 : o->minimum;	lo = o->target;
+f1-cost-last-member	core/tree/exit.c	for (m = 0; m < n; m++) {	for (m = 0; m + 1 < n; m++) {
+f1-cost-rate-default	core/tree/exit.c	if (r == 0) r = GZ_EXIT_PLANNING_DEFAULT;	if (r == 0) r = 1000;
+f1-cost-end-leaf-outputs	core/tree/exit.c	out->at_end_date_sat = gz_exit_step_cost(R, r, gz_tree_vsize(2), 0)	out->at_end_date_sat = gz_exit_step_cost(R, r, gz_tree_vsize(1), 0)
+f1-worst-end-ignored	core/tree/exit.c	return c->at_end_date_sat > c->leave_alone_sat ? c->at_end_date_sat : c->leave_alone_sat;	return c->leave_alone_sat;
+f1-worst-null-open	core/tree/exit.c	if (!c) return UINT64_MAX;	if (!c) return 0;
+# --- terms.c: the member's floor on R and its exit-cost limit (F1)
+f1-floor-off	core/tree/terms.c	    if (o->tree_feerate < gz_terms_floor(l))\n        return GZ_TERMS_DOES_NOT_FIT;\n	
+f1-floor-100	core/tree/include/gazpacho/terms.h	return l->min_tree_feerate > 100 ? l->min_tree_feerate : 100u;	return l->min_tree_feerate;
+f1-floor-equal	core/tree/terms.c	if (o->tree_feerate < gz_terms_floor(l))	if (o->tree_feerate <= gz_terms_floor(l))
+f1-cost-limit-off	core/tree/terms.c	gz_exit_cost_worst(&ec) > l->max_exit_cost	gz_exit_cost_worst(&ec) > l->max_exit_cost + 1
+f1-cost-uncomputable-fits	core/tree/terms.c	if (!gz_exit_cost(o, l->planning_feerate, &ec) || gz_exit_cost_worst(&ec) > l->max_exit_cost)	if (gz_exit_cost(o, l->planning_feerate, &ec) && gz_exit_cost_worst(&ec) > l->max_exit_cost)
 
 # --- gate.c: the zero-balance gate (safety-rule.md 12); every condition of the profile and the decision
 gate-p2a-script	core/tree/gate.c	0x4e, 0x73};	0x4e, 0x74};
