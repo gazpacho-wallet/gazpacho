@@ -39,7 +39,7 @@ FORBIDDEN = re.compile(r"sim_rng|sim_chacha|gzp_testping|gzp_standin_fail_at|gzp
 # that each half of the check can fail (review of PR 27, M5).
 IN_TEST = ("gzp_keys_lobby_raw", "gzp_testping", "gzp_standin_fail_at", "gzp_standin_put_restore", "gzp_standin_test_hooks")
 TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"key-secret epoch=", b"test-send kind=", b"--test-timer-ms", b"--test-start-delay-ms", b"--test-node-error-at",
-                b"--test-drop-view", b"--test-funds", b"--test-idle-ms",
+                b"--test-drop-view", b"--test-funds", b"--test-idle-ms", b"--test-idle-lock-div",
                 b"tests only (gazpacho-test)", b"test-timer fired", b"payload=%s", b"ping-payload",
                 b"--test-plan-once", b"--test-cut-after-mark", b"test-plan ok=", b"test-cut after=",
                 # the host's timeout sweep and the one-coin spend (program/sweep.c, test build only)
