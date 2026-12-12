@@ -1,0 +1,35 @@
+# The tower library's tests (TB-L1 to TB-L6, TB-M4's pure half).
+foreach(name tower_lib tower_engine tower_sched)
+  add_executable(test_${name} test_${name}.c)
+  target_link_libraries(test_${name} PRIVATE gazpacho_tower)
+  target_compile_options(test_${name} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  add_test(NAME ${name} COMMAND test_${name})
+endforeach()
+# The durable store: a crash at every write and sync; compaction; the key file rule.
+add_executable(test_tower_store test_tower_store.c)
+target_link_libraries(test_tower_store PRIVATE gazpacho_tower_store)
+target_compile_options(test_tower_store PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME tower_store COMMAND test_tower_store)
+
+# The tower on regtest (TB-T0, TB-T1): a member offline, the host publishes a
+# revoked state, the tower answers, amounts to the satoshi; the second
+# stage, bad records, the climb under relative locks, a restart, a reorg,
+# the network and root refusals. Needs GZ_BITCOIN_BIN (skipped without it).
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_FOUND)
+  add_test(NAME tower_regtest
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/regtest_tower.py
+            $<TARGET_FILE:gazpacho-tower-test> $<TARGET_FILE:gz-tower-client> ${CMAKE_CURRENT_BINARY_DIR}/regtest_tower)
+  set_tests_properties(tower_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+endif()
+
+# Packaging (TB-P5): the template unit, the example configurations, the refusals.
+add_test(NAME tower_packaging
+  COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/packaging.sh $<TARGET_FILE:gazpacho-tower>
+          ${CMAKE_SOURCE_DIR}/program/tower/deploy ${CMAKE_CURRENT_BINARY_DIR}/packaging)
+set_tests_properties(tower_packaging PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+
+# rev2nd184 (scratch): failing tests for the review's findings.
+add_executable(test_rev2nd184 test_rev2nd184.c)
+target_link_libraries(test_rev2nd184 PRIVATE gazpacho_tower_store)
+add_test(NAME rev2nd184 COMMAND test_rev2nd184)

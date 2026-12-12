@@ -1,0 +1,23 @@
+# /etc/gazpacho-tower/regtest.conf: a regtest tower
+# (spec/watchtower.md 11, the build plan's E6). Built on tentative owner
+# decisions (2026-12-07); to be compared with the owner's final answers.
+#
+# No secret goes here or on a command line: the node is reached through its
+# cookie file, which the gazpacho-tower user must be able to read (for
+# example through the node's group). The tower's own key is created in its
+# state folder at first start.
+network=regtest
+rpc_host=localhost
+rpc_port=18443
+rpc_cookie=/path/to/the/node/datadir/regtest/.cookie
+poll_ms=1000
+rescan_depth=2016
+bury_depth=6
+max_blob=131072
+max_blobs_per_session=20000
+max_retention=52560
+# 8 GiB of blobs, with 512 MiB kept for existing sessions' growth
+storage_budget=8589934592
+storage_reserve=536870912
+max_sessions_per_addr=64
+max_sessions_per_prefix=256
