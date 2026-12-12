@@ -287,18 +287,39 @@ static void tally(const gz_che_t *e, uint64_t *bal, uint64_t *pin)
     *pin = pending_from(e, GZ_CH_SIDE_HOST);
 }
 
+/* CN-18 (14; safety-rule.md 12): the member's channel frozen as at
+ * exit_started (13.2), and no payment offered or taken over it. */
+static void freeze(gz_che_t *e)
+{
+    if (!GZ_CH_RULE(GZ_CH_RULE_GATE_FAILED)) return;   /* RULE-CH:CN18_FREEZE */
+    e->frozen = 1;
+    e->cfg.gate_passed = 0;
+}
+
+static int frozen(const gz_che_t *e) { return GZ_CH_RULE(GZ_CH_RULE_GATE_FAILED) && e->frozen; }
+
+int gz_che_frozen(const gz_che_t *e) { return e && frozen(e); }
+
 /* The zero-balance gate (14, CN-17) for a credit of `amount` to the member:
  * the open's answer, then the gate asked for this change, with what the
  * member holds (its balance and the payments pinned to it) before and
- * after. No callback, no credit (fail closed). */
-static int gate_credit(const gz_che_t *e, uint64_t amount)
+ * after. No callback, no credit (fail closed). 1 credit, 0 refuse; -1 the
+ * member holds a balance and the factory fails the gate (CN-18): frozen,
+ * never refused or failed back, so nothing it is owed is lowered. */
+static int gate_credit(gz_che_t *e, uint64_t amount)
 {
     uint64_t bal, pin, held;
+    int a;
     if (!e->cfg.gate_passed || !e->cfg.gate) return 0;
     tally(e, &bal, &pin);
     held = bal + pin;
     if (held > GZ_CH_MAX_AMOUNT || amount > GZ_CH_MAX_AMOUNT) return 0;
-    return e->cfg.gate(e->cfg.gate_ctx, held, held + amount) == 1;
+    a = e->cfg.gate(e->cfg.gate_ctx, held, held + amount);
+    if (a == GZ_CHE_GATE_FAILED && me(e) == GZ_CH_SIDE_MEMBER && held > 0) {   /* RULE-CH:CN18_GATE_ANSWER */
+        freeze(e);
+        if (frozen(e)) return -1;
+    }
+    return a == 1;
 }
 
 /* L7: whether an incoming payment's claim, needing the member's own
@@ -570,6 +591,8 @@ gz_che_err_t gz_che_init(gz_che_t *e, const gz_che_config_t *cfg)
     e->p.role = (uint8_t)cfg->role;
     e->p.own_n = e->p.other_n = e->p.other_revoked = GZ_CHE_NONE;
     e->p.feerate = cfg->base.commit_feerate;
+    /* CN-18: the gate failed at the open or start with a balance held */
+    if (cfg->gate_failed && cfg->role == GZ_CH_SIDE_MEMBER) freeze(e);   /* RULE-CH:CN18_START */
     return GZ_CHE_OK;
 }
 
@@ -591,6 +614,7 @@ gz_che_err_t gz_che_start(gz_che_t *e, gz_che_out_t *out)
     uint8_t vn[66];
     if (!e || !out) return GZ_CHE_E_ARG;
     out_reset(out);
+    if (frozen(e)) return GZ_CHE_E_FROZEN;   /* CN-18, 13.2 */
     if (e->p.failed || (e->p.open_flags & 1)) return GZ_CHE_E_STATE;
     if (me(e) == GZ_CH_SIDE_HOST) {
         if (!host_draw(e, 0) || !host_draw(e, 1)) return GZ_CHE_E_SIGNER;
@@ -653,6 +677,7 @@ gz_che_err_t gz_che_commit(gz_che_t *e, gz_che_out_t *out)
     gz_che_err_t r;
     if (!e || !out) return GZ_CHE_E_ARG;
     out_reset(out);
+    if (frozen(e)) return GZ_CHE_E_FROZEN;   /* CN-18, 13.2 */
     if (e->p.failed || e->p.stopped || e->p.reest || e->p.own_n == GZ_CHE_NONE || e->p.other_n == GZ_CHE_NONE ||
         e->p.waiting_revoke || !gz_che_pending(e))
         return GZ_CHE_E_STATE;
@@ -674,6 +699,7 @@ gz_che_err_t gz_che_add(gz_che_t *e, uint64_t amount, const uint8_t hash[32], ui
     gz_che_msg_t *m;
     if (!e || !hash || !out) return GZ_CHE_E_ARG;
     out_reset(out);
+    if (frozen(e)) return GZ_CHE_E_FROZEN;   /* CN-18, 13.2 */
     if (e->p.failed || e->p.stopped || e->p.reest || e->p.own_n == GZ_CHE_NONE) return GZ_CHE_E_STATE;
     if (amount == 0 || amount > GZ_CH_MAX_AMOUNT || cltv == 0 || cltv >= 500000000u) return GZ_CHE_E_ARG;
     /* the zero-balance gate: the host offers a member nothing before it */
@@ -776,7 +802,11 @@ static gz_che_err_t recv_add(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *o
         return fail(e, out);
     /* L1 and the zero-balance gate (14): before it the member accepts no
      * payment; the host's offer is a protocol breach, and fails the channel */
-    if (me(e) == GZ_CH_SIDE_MEMBER && !gate_credit(e, m->amount)) return fail(e, out);
+    if (me(e) == GZ_CH_SIDE_MEMBER) {
+        int g = gate_credit(e, m->amount);
+        if (g < 0) return GZ_CHE_E_FROZEN;   /* CN-18: frozen, the offer not taken */
+        if (!g) return fail(e, out);
+    }
     if (e->p.n_upd == GZ_CHE_MAX_UPD) return fail(e, out);
     if (me(e) == GZ_CH_SIDE_HOST && count_way(e, them(e)) >= GZ_CHE_MAX_EACH_WAY) return fail(e, out);
     u = &e->p.upd[e->p.n_upd++];
@@ -954,6 +984,7 @@ gz_che_err_t gz_che_fulfill(gz_che_t *e, uint64_t id, const uint8_t preimage[32]
     int ok;
     if (!e || !preimage || !out) return GZ_CHE_E_ARG;
     out_reset(out);
+    if (frozen(e)) return GZ_CHE_E_FROZEN;   /* CN-18, 13.2 */
     if (e->p.failed || e->p.stopped || e->p.reest) return GZ_CHE_E_STATE;   /* 13.3: nothing more released */
     a = find_add(e, them(e), id);
     if (!a || find_removal(e, a) || !hash_ok(preimage, a->hash)) return GZ_CHE_E_ARG;
@@ -965,11 +996,14 @@ gz_che_err_t gz_che_fulfill(gz_che_t *e, uint64_t id, const uint8_t preimage[32]
     if (!ok) return GZ_CHE_E_REFUSED;
     if (me(e) == GZ_CH_SIDE_MEMBER && !released(a)) {   /* once released, only sent again */
         uint64_t bal, pin;
+        int g;
         /* nothing released before the wallet sets the environment (qr197 M1) */
         if (GZ_CH_RULE(GZ_CH_RULE_EXPIRY) && !e->env_set) return GZ_CHE_E_WAIT;
-        /* fail back (7.4): L1 (the gate failed after the commit), L8 (the
+        /* fail back (7.4): L1 (the gate refused after the commit), L8 (the
          * date), L7 (counted now, over the budget) */
-        if (!gate_credit(e, a->amount) || !expiry_ok(e, a) ||
+        g = gate_credit(e, a->amount);
+        if (g < 0) return GZ_CHE_E_FROZEN;   /* CN-18: frozen, never failed back (D-cn18-1) */
+        if (!g || !expiry_ok(e, a) ||
             (GZ_CH_RULE(GZ_CH_RULE_BUDGET) && unprotected(e) > gz_che_unprotected_max(e)))
             a->fail_back = 1;
         if (a->fail_back) return GZ_CHE_E_REFUSED;
@@ -1083,6 +1117,7 @@ gz_che_err_t gz_che_fail(gz_che_t *e, uint64_t id, gz_che_out_t *out)
     gz_che_msg_t *m;
     if (!e || !out) return GZ_CHE_E_ARG;
     out_reset(out);
+    if (frozen(e)) return GZ_CHE_E_FROZEN;   /* CN-18, 13.2 */
     if (e->p.failed || e->p.stopped || e->p.reest) return GZ_CHE_E_STATE;
     a = find_add(e, them(e), id);
     if (!a || refused(a) || find_removal(e, a)) return GZ_CHE_E_ARG;
@@ -1138,6 +1173,7 @@ gz_che_err_t gz_che_update_fee(gz_che_t *e, uint64_t rate, gz_che_out_t *out)
     gz_che_msg_t *m;
     if (!e || !out) return GZ_CHE_E_ARG;
     out_reset(out);
+    if (frozen(e)) return GZ_CHE_E_FROZEN;   /* CN-18, 13.2 */
     if (e->p.failed || e->p.stopped || e->p.reest || e->p.own_n == GZ_CHE_NONE) return GZ_CHE_E_STATE;
     if (me(e) != GZ_CH_SIDE_HOST) return GZ_CHE_E_REFUSED;   /* BOLT 2: the opener's only */
     if (rate < e->cfg.tree_rate || rate > GZ_CH_FEERATE_MAX) return GZ_CHE_E_REFUSED;   /* CN-15 */
@@ -1189,6 +1225,7 @@ gz_che_err_t gz_che_reconnect(gz_che_t *e, gz_che_out_t *out)
     uint32_t i = 0;
     if (!e || !out) return GZ_CHE_E_ARG;
     out_reset(out);
+    if (frozen(e)) return GZ_CHE_E_FROZEN;   /* CN-18, 13.2 */
     if (e->p.failed || e->p.stopped || e->p.own_n == GZ_CHE_NONE || e->p.other_n == GZ_CHE_NONE ||
         !e->cfg.signer.drop_nonces)
         return GZ_CHE_E_STATE;
@@ -1409,6 +1446,7 @@ gz_che_err_t gz_che_recv(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
     gz_che_err_t r;
     if (!e || !m || !out) return GZ_CHE_E_ARG;
     out_reset(out);
+    if (frozen(e)) return GZ_CHE_E_FROZEN;   /* CN-18, 13.2 */
     if (e->p.stopped && !e->p.failed && m->type == GZ_CHE_MSG_CLOSE) {   /* both sides stopped: nothing more */
         out_done(e, out);
         return GZ_CHE_OK;
