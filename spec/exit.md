@@ -20,7 +20,8 @@ Spec only, not reviewed; SAFE lane, two reviews before any code.
 
 | Change | Where |
 |---|---|
-| The idle lock waits for the deadline-bound actions that need the key; a manual lock then needs a second confirmation | 6.6, 10.2 |
+| The idle lock waits for the deadline-bound actions that need the key, until each outcome is settled; a manual lock is then refused until Q11 exists | 6.6, 10.2 |
+| The design-2 `unlock_by`, the minimum over those actions, read from bundle item B10 (fix round 1 of #233) | 4.4 |
 
 ## Changes, 2026-12-09: the cooperative close (`close.md`)
 
@@ -465,6 +466,12 @@ second_stage_unlock_by  = s + W − B − A − M                      for a hos
                                                                     option C, tentative owner decision 2026-12-07): the
                                                                     second-stage penalty is pre-signed, so this is its send-by
                                                                     date and needs an unlock only when that penalty is not held
+unlock_by (design 2)    = min over the deadline-bound actions:   go_on_chain_by(h) of each released, unremoved incoming payment;
+                                                                    the date of each exit step that needs the key; penalty_send_by of a
+                                                                    revoked host commitment whose top held rung is below the needed rate;
+                                                                    second_stage_unlock_by(s) with no penalty held. null when none.
+                                                                    The watcher reads it from bundle item B10 and B6 (2026-12-11,
+                                                                    local-api.md 4.10 IL-8); the INTERIM unlock_by of 4.5 is not used
 watch_interval          = W − B − A − M                          the wallet or a watcher holding the penalty file runs at least once per interval,
                                                                     until the channel output is spent by a payout or a current commitment;
                                                                     once it finds a revoked host commitment it keeps running,
@@ -799,7 +806,7 @@ Pause stops payments, nothing else. The 1.1.0 planner may move funds out before 
 
 - the bundle MUST hold, under design 2, the distribution transaction and every payout on the member's payout path, each with its anchor-only child, **and the member's leaf transaction**, written from `journal.md` record `payouts_held` before the member sends `round_ack` (3.3), not at C11 (S4, 2026-12-08; fix round 1, revd2sa M1);
 - the watcher MUST publish them from E by 6.4, without an unlock;
-- the balance of a member whose wallet stays locked (or is switched off and later started locked) is therefore paid at E, with no `unlock_by` for it. The idle lock (`local-api.md` 4.10, 2026-12-11) does not fire while one of the unlocked-only actions below is pending with a date, and a manual lock then needs a second confirmation naming the amount and the date (10.2). An unlock is still needed for: claiming an incoming payment whose secret was released (`go_on_chain_by(h)`), a host second-stage transaction after a breach, only when its second-stage penalty is not held pre-signed (`second_stage_unlock_by`; under option C of CH-OP-2, tentative owner decision 2026-12-07, the HTLC transactions' txids are fixed, so every second-stage penalty is pre-signed at revocation and the watcher or a tower sends it without an unlock; the case remains only after a restore with no copy holding the state's ladders: the penalty record alone cannot rebuild payment-output penalties of either stage, since their scripts need that state's payment hashes and expiries; every counting copy holds the ladders (CH-19); a member that never had one held at most `UNPROTECTED_MAX` (CH-20 (a)); losing every copy too is `safety-rule.md` 11's exclusion, CH-OP-4), sweeping the member's outputs (no deadline), and bumping from a payout's own output.
+- the balance of a member whose wallet stays locked (or is switched off and later started locked) is therefore paid at E, with no `unlock_by` for it. The idle lock (`local-api.md` 4.10, 2026-12-11) does not fire while one of the unlocked-only actions below is pending with a date, and a manual lock is then refused until the Q11 notification exists (10.2). For such actions the design-2 `unlock_by` of 4.4 applies, read from bundle item B10. An unlock is still needed for: claiming an incoming payment whose secret was released (`go_on_chain_by(h)`), a host second-stage transaction after a breach, only when its second-stage penalty is not held pre-signed (`second_stage_unlock_by`; under option C of CH-OP-2, tentative owner decision 2026-12-07, the HTLC transactions' txids are fixed, so every second-stage penalty is pre-signed at revocation and the watcher or a tower sends it without an unlock; the case remains only after a restore with no copy holding the state's ladders: the penalty record alone cannot rebuild payment-output penalties of either stage, since their scripts need that state's payment hashes and expiries; every counting copy holds the ladders (CH-19); a member that never had one held at most `UNPROTECTED_MAX` (CH-20 (a)); losing every copy too is `safety-rule.md` 11's exclusion, CH-OP-4), sweeping the member's outputs (no deadline), and bumping from a payout's own output.
 
 **INTERIM.** With no payouts, the watcher publishes the tree path and answers revoked host states, and the person must unlock by `unlock_by` for the commitment; after H_leaf a dishonest host takes the balance. Draft 2's section 5.6 is in force for those slices, unchanged: the unlock_by formula (4.5 here), the headline table, W1 to W5, the bundle and penalty-entry records, fee coins for a locked exit, and locking with payments in flight. Slice 1 builds no watcher (`nobody_locked`, reason `no_bundle`).
 
@@ -1408,7 +1415,7 @@ INTERIM: draft 2's values (`leave_by`, `unlock_by`, `exit_missed`) stay for slic
 
 INTERIM factories hold no balance (4.5), so they raise no hold.
 
-A manual lock with such an action pending answers `deadline_pending`, and locks only on a second confirmation that names the amount and the deadline (OD-37). The `held_for_payment` hold of draft 2's 5.6 is withdrawn for the manual lock. The watcher's reminder (Q11) starts at `unlock_by − WAKE_LEAD`, and `unlock_by` already folds `go_on_chain_by(h)` in (4.5).
+Each hold ends only when its outcome is settled: the payment is removed, or the spend of the protected output (by either party) is buried B deep. Passing h does not end it. Both locks fire through `local-api.md` 4.10 IL-5: payments are frozen, the holds are checked, then the keys are dropped or the lock waits. A manual lock with such an action pending is refused until the Q11 notification exists; from then, it locks only on a second confirmation naming the amount, the deadline and the items (OD-37). The `held_for_payment` hold of draft 2's 5.6 is withdrawn for the manual lock. The locked wallet reads the design-2 `unlock_by` (4.4) from bundle item B10 and the penalty file, which are written with `release` and `exit_started`. Q11's notification, once built, starts at `unlock_by − WAKE_LEAD`; until then nothing promises a reminder.
 
 ### 10.3 `signing-round.md` and `messages.md`
 
