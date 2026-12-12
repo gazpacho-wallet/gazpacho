@@ -103,6 +103,7 @@ typedef struct {
     int test_crash_before_confirm; /* exit just before the K-th confirmation reaches the runner */
     int test_exit_after_send;      /* exit once the first test ping has been handed to the transport */
     int test_idle_ms;              /* the local API's idle sign-out in ms (0: its own 15 minutes) */
+    int test_idle_lock_div;        /* the idle lock: every duration of local-api.md 4.10 divided by it (IL-2) */
     int test_drop_view;            /* view objects of this kind never reach the API (0: none) */
     int test_max_conns;            /* the transport's max_conns (0: the default, GZ_NODE_MAX_CONNS) */
     const char *test_passphrase_file; /* unlock (or set up) from this file: the passphrase's bytes */
@@ -166,6 +167,7 @@ void gzp_log_set_name(const char *name);
 
 /* Milliseconds: monotonic (timers) and wall clock (the core's clock port). */
 uint64_t gzp_mono_ms(void);
+uint64_t gzp_boot_ms(void);   /* CLOCK_BOOTTIME: counts sleep (the idle lock, local-api.md 4.10) */
 uint64_t gzp_wall_ms(void);
 
 /* The operating system's random source, read at each call. Aborts the program

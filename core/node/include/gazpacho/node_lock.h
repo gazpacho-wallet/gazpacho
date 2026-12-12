@@ -26,6 +26,8 @@ int gz_node_il_frozen(const gz_node_t *node);
 void gz_node_il_holds(const gz_node_t *node, gz_il_holds_t *h);
 /* IL-5 step 3: incoming payments not released whose fail-back is not taken. */
 uint32_t gz_node_il_unreleased(const gz_node_t *node);
+/* A lobby's local id ("lob_..."), for IL-6's lobby_ids; NULL if none. */
+const char *gz_node_lobby_id(gz_node_t *node, const uint8_t scope[32]);
 
 #ifdef __cplusplus
 }

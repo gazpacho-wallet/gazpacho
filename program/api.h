@@ -26,6 +26,8 @@
 #include "gazpacho/api.h"
 #include "gazpacho/command.h"
 #include "gazpacho/view.h"
+#include "gazpacho/api_backend.h"
+#include "gazpacho/idle_lock.h"
 #include "activity.h"
 #include "datadir.h"
 #include "gzp.h"
@@ -88,7 +90,28 @@ typedef struct gzp_api {
     struct gzp_close *close;
     struct gz_node **node;
     const char *answer_rid;          /* while a held call's answer is written: its request id */
+    /* the idle lock (idlelock.c; local-api.md 4.10) */
+    gz_il_t il;
+    int il_on;                       /* its timer runs: unlocked, the node running */
+    uint64_t il_use_seen;            /* gz_api_use_seq at the last check */
+    int il_in_call;                  /* inside an API call: the node is not entered again */
+    int il_kick_due, il_drop_due;    /* the payment step, or the manual lock's drop, at the next turn */
+    int il_manual_pending;           /* the lock being run is the person's */
+    int64_t il_manual_at;            /* when the person asked (wall s) */
+    const char *lock_since;          /* the locked status's lock.since: start, lock or idle */
+    int64_t locked_since_at;
+    char il_json[4096], il_kinds_json[256], il_params[4096];
+    char il_not_done[4096];          /* lock_not_done's params, "" while none */
 } gzp_api_t;
+
+#define GZP_IL_WAKE_LEAD 36u         /* blocks (proposed, local-api.md 4.10 IL-8, IL-D8) */
+
+/* idlelock.c (local-api.md 4.10) */
+void gzp_il_facts(gzp_api_t *a, gz_api_status_facts *f);
+int gzp_il_turn(gzp_api_t *a);       /* 1: locked now (lock_pending set) */
+int gzp_il_timeout(gzp_api_t *a);    /* ms until the next check, -1 none */
+int gzp_il_manual_lock(gzp_api_t *a, gz_api_error *err, gz_jw *w, int *effect);
+int gzp_il_settings(gzp_api_t *a, const gz_api_call *c, gz_api_error *err, gz_jw *w, uint32_t *save_s);
 
 /* 0, or a GZP_EXIT_* code. A refused port is not an error: the interface is
  * off and an output line says why (local-api.md 3.1). */

@@ -594,6 +594,9 @@ static void answer(gzp_api_t *a, int call, const char *object, const char *param
     case GZ_API_C_CONDITIONS_PUT:
         conditions_get(a, w);
         return;
+    case GZ_API_C_SETTINGS_APP_PATCH:
+        (void)gzp_il_settings(a, &(gz_api_call){.id = GZ_API_C_SETTINGS_APP_GET}, NULL, w, NULL);
+        return;
     case GZ_API_C_RECOVER:
         gzp_recover_answer(a, a->answer_rid, w);
         return;
@@ -861,6 +864,16 @@ int gzp_api_lobby_call(gzp_api_t *a, const gz_api_call *c, gz_jw *w, gz_api_erro
         put32(&x, 14, (uint32_t)jint(c->body, "based_on_version", 0));
         if (cf && !strcmp(cf, "auto")) put8(&x, 16, 1);
         return send(a, c, GZ_CMD_API_SET_SIGNING, &x, 1, err);
+    }
+    case GZ_API_C_SETTINGS_APP_GET:
+        return gzp_il_settings(a, c, err, w, NULL);
+    case GZ_API_C_SETTINGS_APP_PATCH: {
+        /* 4.10 IL-2: the checks, then the settings record saved before the answer */
+        uint32_t s = 0;
+        int st = gzp_il_settings(a, c, err, w, &s);
+        if (st) return st;
+        put32(&x, 12, s);
+        return send(a, c, GZ_CMD_API_SET_LOCK_AFTER, &x, 0, err);
     }
     case GZ_API_C_CONDITIONS_GET:
         return conditions_get(a, w);

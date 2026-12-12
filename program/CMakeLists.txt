@@ -10,7 +10,7 @@
 # The release binary's symbols are checked (program_release_build, T12).
 
 set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c exitport.c api_recover.c api_close.c testping.c
-                pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c)
+                pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c idlelock.c)
 
 foreach(variant release test off28)
   if(variant STREQUAL "release")
@@ -142,6 +142,10 @@ if(Python3_Interpreter_FOUND)
   # clients that never read (review of PR 51).
   add_test(NAME program_api_limits
     COMMAND ${GZP_PY} ${GZP_T}/api_limits.py ${CMAKE_BINARY_DIR})
+  # The idle lock (local-api.md 4.10, T-B0-5 items 1, 2, 3, 5): the timer,
+  # use, the locked shape, the setting and its restart, the manual lock.
+  add_test(NAME program_idle_lock
+    COMMAND ${GZP_PY} ${GZP_T}/idle_lock.py ${CMAKE_BINARY_DIR})
   add_test(NAME program_two_process
     COMMAND ${GZP_PY} ${GZP_T}/two_process.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/two_process)
   # T6: slow and silent clients hold only their own slots.
@@ -501,7 +505,7 @@ if(Python3_Interpreter_FOUND)
   # T14: no core probes and no old names left.
   add_test(NAME program_no_probes
     COMMAND ${GZP_PY} ${GZP_T}/no_probes.py ${CMAKE_SOURCE_DIR})
-  set_tests_properties(program_api program_api_limits program_two_process program_slow_peers program_restore_counter program_networks
+  set_tests_properties(program_api program_api_limits program_idle_lock program_two_process program_slow_peers program_restore_counter program_networks
                        program_release_build program_storage_failure program_loop_liveness PROPERTIES TIMEOUT 300)
   # CI runs ctest in parallel (docs/notes/ci.md). These tests pick a port with
   # free_port() (tests/program/gzp_harness.py and two copies of it): it binds
@@ -514,7 +518,7 @@ if(Python3_Interpreter_FOUND)
   # the kernel gave them, so they need no lock.
   set_tests_properties(program_envelope program_links program_loop_liveness program_lobby program_queue_peers
                        program_refusals program_resend_on_connect program_restart_slots program_start_queue
-                       program_two_process program_api program_api_limits program_conditions_start
+                       program_two_process program_api program_api_limits program_idle_lock program_conditions_start
                        PROPERTIES RESOURCE_LOCK gzp_free_port)
   if(GZ_LIVE_TESTS AND TARGET gazpacho_chain_curl)
     # Read-only: the public signet servers' block 0 and tip, the wallet's

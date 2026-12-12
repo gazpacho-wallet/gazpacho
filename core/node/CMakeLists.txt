@@ -88,7 +88,8 @@ foreach(variant release test)
               ${CMAKE_SOURCE_DIR}/core/payment/pay_engine.c ${CMAKE_SOURCE_DIR}/core/payment/pay_payee.c
               ${CMAKE_SOURCE_DIR}/core/payment/pay_payer.c ${CMAKE_SOURCE_DIR}/core/payment/pay_forward.c
               ${CMAKE_SOURCE_DIR}/core/payment/pay_back.c ${CMAKE_SOURCE_DIR}/core/payment/pay_state.c
-              ${CMAKE_SOURCE_DIR}/core/payment/pay_onion.c ${CMAKE_SOURCE_DIR}/core/onion/onion.c)
+              ${CMAKE_SOURCE_DIR}/core/payment/pay_onion.c ${CMAKE_SOURCE_DIR}/core/onion/onion.c
+              ${CMAKE_SOURCE_DIR}/core/lock/idle_lock.c)
   set_target_properties(${lib} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
   target_include_directories(${lib} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}
                                             ${CMAKE_SOURCE_DIR}/core/gazpacho/include
@@ -102,6 +103,7 @@ foreach(variant release test)
                                             ${CMAKE_SOURCE_DIR}/core/onion/include
                                             ${CMAKE_SOURCE_DIR}/core/exit/include
                                             ${CMAKE_SOURCE_DIR}/core/close/include
+                                            ${CMAKE_SOURCE_DIR}/core/lock/include
                                             ${secp256k1-zkp_SOURCE_DIR}/include)
   target_compile_options(${lib} PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
   if(variant STREQUAL "test")

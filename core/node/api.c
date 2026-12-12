@@ -1136,6 +1136,8 @@ void gz_node_il_holds(const gz_node_t *c, gz_il_holds_t *h)
 
 uint32_t gz_node_il_unreleased(const gz_node_t *c) { return c ? gz_chp_il_unreleased(c) : 0; }
 
+const char *gz_node_lobby_id(gz_node_t *c, const uint8_t scope[32]) { return c ? gz_api_local_id(c, scope) : NULL; }
+
 uint32_t gz_node_lock_after_s(const gz_node_t *c)
 {
     return c && c->api.have_lock_after ? c->api.lock_after_s : 900u;

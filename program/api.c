@@ -174,7 +174,8 @@ static int status(void *be, gz_api_status_facts *f)
     f->pause_state = "off";
     f->memory_locked = 0;
     f->has_something_to_watch = 0;
-    f->lock_since = "start";
+    f->lock_since = a->lock_since ? a->lock_since : "start";
+    f->locked_since_at = a->locked_since_at;
     /* The locked watcher (SL2-D1, local-api.md 4.7): watcher_locked while it
      * runs, with penalty_file_short when the file is short (rule 7);
      * otherwise nobody watches while locked, and why. */
@@ -202,6 +203,8 @@ static int status(void *be, gz_api_status_facts *f)
             }
         }
     }
+    /* the idle lock (local-api.md 4.10 IL-6): its object, and its attention items */
+    if (w == GZ_API_WALLET_UNLOCKED) gzp_il_facts(a, f);
     /* The host's coin list (11.2 coins; review of PR 88, M-1): its state, and
      * coins_incomplete while it cannot be read or was published without an
      * address (11.4), after the core's items. */
@@ -450,13 +453,9 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
             gz_api_err_set(err, "confirm_mismatch", "/confirm", "{\"expected\":\"lock_wallet\"}");
             return 409;
         }
-        a->unlock.lock(a->unlock.ctx);
-        a->lock_pending = 1;                           /* the loop stops the node next (unlock.h) */
-        *effect = GZ_API_EFFECT_LOCKED;
-        gz_jw_obj(w);
-        gz_jw_kstr(w, "wallet", "locked");
-        gz_jw_end_obj(w);
-        return 202;
+        /* local-api.md 4.10 IL-5 and IL-7: freeze, check, then drop (in this
+         * turn of the loop, gzp_il_turn), wait, or refuse */
+        return gzp_il_manual_lock(a, err, w, effect);
     }
     case GZ_API_C_WALLET_ADDRESS: {
         char addr[GZW_ADDRESS_MAX];

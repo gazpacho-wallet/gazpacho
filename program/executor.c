@@ -1607,6 +1607,7 @@ static int turn(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t until_m
     n_api = ex->api ? gzp_api_pollfds(ex->api, fds + api_at, cap - api_at, &t) : 0;
     if (n_api || t >= 0) timeout = min_timeout(timeout, t);
     nfds += n_api;
+    if (ex->api) timeout = min_timeout(timeout, gzp_il_timeout(ex->api));
     if (until_ms) {
         timeout = min_timeout(timeout, until_ms > now ? (int)(until_ms - now) : 0);
     } else {
@@ -1626,6 +1627,9 @@ static int turn(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t until_m
     if (ex->api) gzp_api_dispatch(ex->api, fds + api_at, n_api);
     /* A lock stops the node (unlock.h; local-api.md 4.7): this incarnation ends. */
     if (ex->api && gzp_api_lock_pending(ex->api)) return GZP_RUN_LOCKED;
+    /* The idle lock (local-api.md 4.10): its check, in this turn, with no
+     * event given to the node between the check and the stop (IL-5) */
+    if (ex->api && !ex->fatal && !until_ms && gzp_il_turn(ex->api)) return GZP_RUN_LOCKED;
 #ifdef GZP_TEST_BUILD
     if (((ex->opt->test_lock_after_drop && ex->net->test_drops > 0) ||
          (ex->opt->test_lock_after_command && test_ok_results >= (unsigned)ex->opt->test_lock_after_command)) &&
