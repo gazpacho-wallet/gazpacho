@@ -6,6 +6,29 @@ Conventions (integers, `point`, `sig`, `TH`) are those of `messages.md` section 
 
 **Re-import of SuperScalar `50f7fa13` (2026-11-16).** Tree transactions are version 3 (TRUC), and each pays the tree fee rate for its own exact signed size instead of one fee for every transaction. Section 4.2's fee and funding rules, its build table and T7 changed with it; T1 to T6 did not.
 
+## Changes, 2026-12-12: the minimum spare (balance gate B0-3)
+
+**SAFE lane: it changes the tree's amounts, the funding formula and the member's checks.** Built on tentative owner decisions (OD-16, "minimum spare in K = 1 leaves": yes, plan draft 5; 2026-12-07); to be compared with the owner's final answers. Not itself reviewed, and the code is not yet built: until it is, every proposal is spare rule 0 and nothing below binds the code. Source: `docs/full-scope/02-liquidity-sales.md` C-13 and open point 9 below (verifyscope M7, G28). The job that measured the builder found that B0-3 is not a terms default: the half split is fixed in the builder and checked byte for byte, so a minimum spare changes the tree. **Same exception as S3 above:** this pass edits `spec/`, which governs the code.
+
+| Change | Where |
+|---|---|
+| **Spare rule 1** for design-2 trees: every leaf's spare is exactly S_min(R) = P(R) + 546 (799 sat at 0.1 sat/vB), every channel output exactly c = `channel_sat` + P(R), and the tree is sized bottom-up, so every output into a child is exactly that child's requirement R1 and the funding is R1(root). This is the import's capacity mode, so the member can rebuild the tree with two builders | 4.2a |
+| T1 at 4 members: funding 407,019 sat instead of 804,835 (the host locks 397,816 sat less, 49%); every count of T1 needs about half | 4.2a, 11 T8 |
+| The member checks the exact amounts, byte for byte, with both builders, and refuses anything else (reason 9) | 4.2a; `safety-rule.md` C8; `messages.md` 7.2 |
+| Spare rule 0 (the half split) stays for INTERIM trees and for design-2 factories saved before rule 1; a new design-2 proposal names rule 1 in `round_propose` record 52 `spare_rule`, and a member refuses one without it | 4.2a; `messages.md` 7.2 |
+| Open point 9 closed. Open point 6 is settled for equal capacities only | 13 |
+| Tests 21 to 29, each asserting amounts | 12 |
+
+Record number: `round_propose` record 52 (`messages.md` 7.2) was free on main and on every open branch on 2026-12-12; so was MT-55.
+
+- `[OPTIONS] D-b03spec-1 The minimum spare's value — designer: the stock is "an amount that the LSP has inside the factory, which it can use to add more liquidity" (1242/1:173), "the only way for the LSP to provide actual inbound liquidity" (1242/1:929), and at the timeout "LSP-unilateral L outputs are split among clients" (1242/1:615); for a construction with one client, "such a construction is pointless" (1242/1:452); SuperScalar's capacity mode defaults the stock to the dust limit, 546 (core/superscalar/src/factory.c capacity_leaf_stock); C-13: "the least amount whose payout clears 546 sat after fee and anchor (546 + 253 = 799 sat at 0.1 sat/vB)" — options: (a) no spare output; (b) S_min = P(R) + 546, so the spare keeps its payout; (c) 546, the dust limit, with no payout (the host's CSV path only) — (b): it keeps the designer's payout on every L output (1242/1:615) and #508's 546 bound, leaves the leaf transaction's shape, its CSV leaf, the payout set and B0-2's count unchanged, and the import builds it; (a) changes the leaf transaction's shape, and the import cannot build it (its capacity mode refuses a stock below dust, leaf_output_amounts); (c) saves 253 sat and one payout per member — revisit if the signing-item count (05, B0-2) becomes the binding limit, since (c) frees one item per member.`
+- `[OPTIONS] D-b03spec-2 Where the excess goes — terms.md 4.2 (rule 0) splits top-down in equal shares, so members under smaller subtrees get more (open point 6); SuperScalar answered with per-member capacities sized bottom-up (#495, factory_set_member_capacities) — options: (a) top-down, the excess to the channel (channels unequal); (b) top-down, the excess to the spare (spares not minimal); (c) bottom-up, no excess — (c): every leaf is the same, so a member checks exact amounts from the terms alone, the import's capacity mode rebuilds the same bytes as an independent check, and the host locks no excess at all (T1 at 3 members: 305,200 against 804,835) — revisit if per-member capacities (different c per member) are taken in.`
+- `[OPTIONS] D-b03spec-3 A rule or a term — options: (a) a derived rule, no new term; (b) a new even term for the spare, at least S_min — (a): without sales a larger spare has no use in a one-member leaf (1242/1:452), and a term would give one lobby two valid trees to judge — revisit with shared leaves (K > 1), whose stock is sold and needs a host-chosen amount (02-liquidity-sales.md C-13).`
+- `[OPTIONS] D-b03spec-4 How old factories stay unaffected — options: (a) a new proposal record naming the rule (record 52), absent meaning rule 0; (b) the builder version in journal record tree_profile only; (c) nothing, since the funding amounts differ — (a): the rule is then in the saved, signed proposal itself, which every rebuild already reads (restart, the zero-balance gate, the exit engine), and a member whose software predates it refuses record 52 as an unknown even record instead of failing on amounts; (b) is not in the proposal a tower or a restored copy holds; (c) fails with a misleading reason — revisit if the proposal format is versioned as a whole.`
+- `[DEVIATION] D-b03spec-5 The member's coverage at E — designer: the host's loss when it lets the timeout pass is "the account limit plus a share of liquidity-in-stock", which "is the deposit insurance coverage" (1242/2:318-326); the stock also feeds the poison of a replaced state (1242/1:236-237) — options: keep a large spare as extra coverage; minimum spare — the minimum: in a one-member leaf without sales a balance can never exceed the channel's capacity, and the channel payout already pays the capacity, so the member loses no value it is owed; no state is ever replaced, so there is nothing to poison (safety-rule.md 4.2). What shrinks is the host's penalty for letting E pass, by about channel_sat per member; the member is still paid at least its balance — revisit if sales or rotation let a balance exceed the capacity, or if the spare is given a use.`
+- `[UNCLEAR] D-b03spec-6 E's placement after the minimum spare — exit.md 4.4 places E S_spare blocks later so that the host can sweep a forced member's spare before its payout, because otherwise "every member the host forces out also collects its leaf's spare liquidity at E" — options: (a) keep the placement; (b) drop S_spare from it under rule 1, shortening the host's capital life by about 144 blocks — (a), unchanged here: the windfall is now 546 sat per member, so the reason is small, but dropping it changes the host's forcing dates (H6), a separate SAFE change — revisit with the owner when host capital is weighed (OD-44).`
+- `[OPTIONS] D-b03spec-7 A new rule-0 design-2 proposal after rule 1 lands — options: (a) refuse; (b) accept either rule — (a): one tree, one encoding (4.2), one code path at signing; rule 0 survives only for rebuilding saved factories and INTERIM trees — revisit never, unless rule 1 is withdrawn.`
+
 ## Changes, 2026-12-08: the exit-fee rate R, the member's floor and the exit cost (DESIGN-2-BUILD S3)
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Not itself reviewed. **A marked, dated exception to the frozen proto specs (2026-12-08):** the owner keeps `spec/` as the proto specs while a new set is written; whether design 2's edits go here or only into the new set is open (`docs/design-2026-12/DESIGN-2-BUILD.md` D2B-19), and this pass follows the note's recommendation to edit `spec/`, which governs the code, and carry each edit into the new set.
@@ -133,7 +156,7 @@ Required unless marked. "Slice 1" says which values a Slice 1 app accepts; other
 | 24 | `shape_table` | 4 to 1,000 | Section 4 | | Every member's app builds the same tree for the same number of members (`LOBBY.md`) |
 | 26 | `lifetime_blocks` | `u32` | 1 to 52,560 | | How long the factory is active. 52,560 blocks is about a year, far above the 30 days the design expects (4,320 blocks) |
 | 28 | `winddown_blocks` | `u32` | 1 to 52,560 | | The winding-down period after the lifetime (design: about 3 days, 432 blocks) |
-| 30 | `channel_sat` | `u64` | 546 to 2,100,000,000,000,000 | | **The smallest channel a member gets**: every member's leaf pays at least this to its channel output (section 4.2). The leaf holds the same again as spare liquidity, plus fees. 546 is the import's dust limit [C: `channel.h:14`]; the maximum is the supply in satoshis. Draft 1 called this `leaf_amount_sat` and gave it two meanings (review 3, F4) |
+| 30 | `channel_sat` | `u64` | 546 to 2,100,000,000,000,000 | | **The smallest channel a member gets**: every member's leaf pays at least this to its channel output (section 4.2). Under spare rule 0 (INTERIM, and design-2 factories saved before rule 1) the leaf holds the same again as spare liquidity, plus fees; under spare rule 1 (every new design-2 tree, 4.2a) the channel output is exactly this plus P(R) and the spare only S_min(R). 546 is the import's dust limit [C: `channel.h:14`]; the maximum is the supply in satoshis. Draft 1 called this `leaf_amount_sat` and gave it two meanings (review 3, F4) |
 | 32 | `tree_feerate` | `u32` | 100 to 1,000,000 satoshis per 1,000 vbytes | | Fee rate of the tree transactions and payouts (section 4.2), **chosen and paid by the host** from the funding (section 4.4); each tree transaction pays it for its own signed size, and `round_propose` carries it in record 30. The import also allows 0 (no fee and a zero-value anchor); these terms do not. Thousandths of a satoshi per vbyte are needed: the owner's test rate is 0.1 sat/vB, which is 100 here and the floor (Bitcoin Core's relay floor from 29.1). The ceiling, 1,000 sat/vB, is far above any fee seen |
 | 34 | `switches` | `u8` | Bit 0 names, bit 1 chat, bit 2 rule-change requests; other bits 0 | 0 | `LOBBY.md`: three host switches. A set unknown bit is refused, since this is an even record |
 | 38 | `invitation_only` | `u8` | 1 | Optional; refused by Slice 1 apps | Seats only with the host's invitation or approval (`messages.md` 6.3, 6.11; owner decision 10; SL2-A5f, 2026-12-08). Absent: open to anyone. 0 is refused (absent says it) |
@@ -212,6 +235,8 @@ funding_amount          = R(root)
 
 where fee(x) = ⌈`tree_feerate` × vsize(x) / 1000⌉. Without payouts (Slices 1 to 2 on #46), P(r) is 0 in these lines. In T1 at 4 members and 100 sat/kvB: 802,811 without the reserve, 804,835 with it (P(100) = 253) [R; vector owed, `exit.md` open point 24].
 
+**This is spare rule 0**, the half split. It applies to INTERIM trees and to design-2 factories whose saved proposal carries no `spare_rule` record (`messages.md` 7.2 record 52). **Every new design-2 tree uses spare rule 1 instead (4.2a)**: the spare at its minimum and the tree sized bottom-up.
+
 **The import's minimum.** `factory_build_tree` also refuses a funding amount below 2 × (2 × leaves − 1) × (fee(1) + 240) + 1,092 × leaves [C at `50f7fa13`: `src/factory.c:2388-2404`], whatever the shape. At 0.1 sat/vB that is 253 sat per assumed transaction, so terms whose `channel_sat` is small can make a member count unfundable: T1's shapes need `channel_sat` of at least 685 at 8 members (638 at 4). A reader refuses such terms on receipt (section 7, step 5).
 
 The proposal's `funding_amount` must equal R(root). With it every leaf's channel output is at least `channel_sat`, and the leaf with the largest requirement gets exactly `channel_sat`. Leaves under smaller subtrees get more, because the import splits equally between children, not by their sizes: with 3 members, member 1's channel is about twice `channel_sat` (build server, below). Requesting a split by subtree size is listed for SuperScalar **(open)**.
@@ -227,6 +252,65 @@ The proposal's `funding_amount` must equal R(root). With it every leaf's channel
 | 16 | [4, 3] | 13, 17, 26 | 3,211,510 | 16, each pseudo-Spilman with 1 member | 100,000 each |
 
 In every row every interior node was fixed, every transaction was version 3 and paid exactly the rate for its size (the import's own audit, `factory_check_tree_fees`, agrees), and the layer step and states (144 and 4, or 1 and 2) left every txid unchanged. Draft 1's T1 shape (level arity [4]) at 3 and 4 members, and review 3's suggestion [4, 3] at 3 members, each built **one N-way leaf holding every member** under the first import (at `50f7fa13` they would build one-member leaves; section 4.1). `tools/spec-vectors.py` applies the same rules and reproduces the funding amounts.
+
+### 4.2a The minimum spare: spare rule 1 (B0-3, 2026-12-12)
+
+Built on tentative owner decisions (OD-16, 2026-12-07); to be compared with the owner's final answers. Not itself reviewed. SAFE lane. Decisions D-b03spec-1 to 7 are listed under "Changes, 2026-12-12" at the top of this document.
+
+**Why.** In a one-member leaf with no sales, the spare can never be sold: it is host capital locked for the factory's life, and its only effect is a larger member payout at E (open point 9; `exit.md` 3.1). The designer's stock exists to be sold as inbound liquidity (1242/1:173, :929) and to feed the poison of a replaced state (1242/1:236-237). Neither applies here: K = 1 has nothing to share (1242/1:452, "If there is only one client, such a construction is pointless"), and no state is ever replaced (`safety-rule.md` 4.2). Rule 0 makes the spare as large as the channel, so it roughly doubles the host's coins per member.
+
+**Which rule a tree uses.** A design-2 proposal names its spare rule in `round_propose` record 52 `spare_rule` (`messages.md` 7.2):
+
+| Tree | Spare rule | Record 52 |
+|---|---|---|
+| Every new design-2 proposal | 1 (this section) | Present, value 1. Absent or any other value: refused, reason 9 |
+| An INTERIM proposal (Slices 1 to 1.5) | 0 (4.2, the import's half split) | Absent. Present: refused, reason 9 |
+| A design-2 factory saved before rule 1 | 0 | Absent in the saved proposal. Every later rebuild (a restart, the zero-balance gate's re-run, the exit engine, the tower's blobs, a restored copy) reads the rule from the saved, signed proposal, never from the software's default |
+
+[MILESTONE-ONLY] MT-55, Spare rule 0 kept for saved design-2 factories. Here: design-2 factories saved before rule 1 keep the half split, and the rebuild and checks of rule 0 stay in the code for them. Real 1.0: spare rule 1 only for design-2 trees; the rule-0 design-2 path is removed once no factory saved under it is live (rule 0 stays only as long as INTERIM trees, MT-07). Designed: `spec/terms.md` 4.2.
+
+**The rule.** For a design-2 tree of spare rule 1, with R = `tree_feerate` (term 32) in sat/kvB, P(R) the payout reserve of 4.4, and fee(x) = ⌈R × vsize(x) / 1000⌉ as in 4.2:
+
+```
+c         = channel_sat + P(R)                          every member's capacity input (4.4)
+S_min(R)  = P(R) + 546 = ⌈R × 125 / 1000⌉ + 240 + 546   the minimum spare
+leaf transaction outputs, exactly:   channel c,  spare S_min(R),  anchor 240
+R1(leaf)                 = c + S_min(R) + fee(leaf kickoff) + fee(leaf transaction) + 2 × 240
+R1(node with k children) = Σ R1(child) + fee(node) + 240
+output j of a fixed node = R1(child j), exactly         (no equal split, no remainder)
+funding_amount           = R1(root)
+```
+
+The split rule, the shapes, D, the fees, the anchors, the scripts and every transaction's form are those of 4.2 and `exit.md` 3.1; only the amounts change. At 0.1 sat/vB: P = 253, S_min = 799, c = `channel_sat` + 253.
+
+- **Why S_min = P(R) + 546.** The spare's payout (`exit.md` 3.1) is a one-member payout: it pays the spare less its own fee (124 vbytes with a 64-byte signature) and the 240-sat anchor, and exists only when that is at least 546 (#508). P(R) counts 125 vbytes, so the payout pays at least 546 at every rate: exactly 546 at 0.1 sat/vB (799 − 13 − 240). So every leaf keeps its spare payout, the designer's payout on every L output (1242/1:615). The payout set, the payout count of B0-2 and C_E (which leaves out the spare, `exit.md` 5.10) are the same as under rule 0.
+- **Why bottom-up.** Rule 0 splits each node's coins equally between its children, so the leaves of a smaller subtree get more (open point 6; T1 at 3 members: member 1's channel output 200,889). With a fixed minimum spare that excess would have to go to the channel (unequal channels) or to the spare (no longer minimal). Rule 1 sizes every output at exactly what its subtree needs, so no excess exists. Every leaf is then identical and computable from the terms alone. This is SuperScalar's capacity mode (#495, in the import since `50f7fa13`): `factory_set_member_capacities` with every capacity c, `factory_set_leaf_stock(S_min)`, and `factory_capacity_funding_amount` = R1(root) [C at `50f7fa13`: `src/factory.c` `capacity_subtree_input`, `leaf_output_amounts`, `child_budgets_for`; `factory_build_tree` refuses a funding output that differs from the root's need].
+- **Channels.** Every channel output is exactly c. A member whose own minimum channel is above `channel_sat` does not fit the lobby (9). The capacity of decision 5 and `exit.md` CH-14 is c − P(R) = `channel_sat` for every member.
+- **The import's minimum** (4.2) never binds under rule 1. Every count from 3 to 16 under T1's shapes, at `channel_sat` 546 and rates 100 to 100,000, funds above it (`tools/spec-vectors.py` section AS). Under rule 0, `channel_sat` must be at least 638 or 685.
+
+**How the member verifies it, byte for byte** (`safety-rule.md` C8; any failure is reason 9 unless named, before any nonce is sent):
+
+1. Record 52 is 1 (the table above).
+2. From the frozen terms, the member count and the proposal alone, it computes c, S_min(R), R1 of every node, and the expected amount of every output. Record 14 and the funding output of record 18 must both equal R1(root).
+3. It rebuilds the tree with Gazpacho's builder (`core/tree`, design-2 profile, rule 1). It also builds it with the import in capacity mode, given the capacities c and the stock S_min, and compares the two with `gz_tree_import_compare`, which applies design 2's nSequence and outpoint patches as today. The two must agree byte for byte, and every transaction it signs is its own rebuild (C1).
+4. On the bytes it signs, independently of both builders: every leaf transaction pays exactly c to output 0, exactly S_min(R) to output 1 and 240 to the anchor; every fixed node's output j is exactly R1(child j); each input equals its outputs plus its fee and anchor.
+5. The payouts are rebuilt as before (`exit.md` 3.3), and the spare's payout must exist: exactly S_min(R) − fee(1) − 240 to the member's payout script (546 at 0.1 sat/vB).
+
+A host that moves even one satoshi between a channel and a spare, between two children, or into the funding is refused by every member. A member's tree has one valid encoding under its rule, so step 4 catches a builder that both rebuilds agree on wrongly.
+
+**What it costs the host.** Rule 0 locks 2c per leaf plus fees, and more under smaller subtrees. Rule 1 locks c + S_min(R) per leaf plus fees and nothing else. Per leaf that saves `channel_sat` − 546 before the interior levels. T1 (`channel_sat` 100,000) at 100 sat/kvB, with the payout reserve (`tools/spec-vectors.py` section AS):
+
+| Members | Rule 0 funding | Rule 1 funding | The host locks less by |
+|---|---|---|---|
+| 3 | 804,835 | 305,200 | 499,635 (62%) |
+| 4 | 804,835 | 407,019 | 397,816 (49%) |
+| 5 | 1,609,422 | 508,333 | 1,101,089 (68%) |
+| 8 | 1,609,422 | 813,790 | 795,632 (49%) |
+| 16 | 3,219,606 | 1,628,342 | 1,591,264 (49%) |
+
+At 1 and 10 sat/vB, S_min is 911 and 2,036 sat. The saving at 4, 8 and 16 members is the same at every rate (397,816 sat at 4), because c − S_min(R) = `channel_sat` − 546 whatever R is. The host's capital is held for the same time (E's placement is unchanged, D-b03spec-6). What the host gives up is its penalty for letting E pass: at E an unforced member now collects about 546 sat of spare instead of about `channel_sat` (D-b03spec-5).
+
+**Old saved factories are unaffected.** Nothing already signed is rebuilt under rule 1, re-signed or moved. A design-2 factory saved before rule 1 has no record 52 in its saved proposal. It keeps rule 0's amounts and checks (channel output at least c, spare at least 546, 4.4), and its txids, payouts and bundle do not change. The journal's `tree_profile` record (`journal.md`) still names the builder pin under which its bytes were compared. The exact-amount check of step 4 applies only to rule-1 trees.
 
 ### 4.3 What a reader checks
 
@@ -248,10 +332,11 @@ The member's app still builds the real tree at signing and checks every leaf (`s
 P(r) = ⌈ r × 125 / 1000 ⌉ + 240        (125: a one-member payout, vbytes, with room for a 65-byte signature;
                                          124 with a 64-byte one; exact size owed by #508)
 channel output         ≥ max(channel_sat, the member's own minimum) + P(r)
-spare-liquidity output ≥ 546
+spare-liquidity output ≥ 546                              (spare rule 0)
+channel output = channel_sat + P(r); spare = P(r) + 546     (spare rule 1, every new design-2 tree: exactly, 4.2a)
 ```
 
-The writer (the host) MUST build every leaf so, passing `channel_sat` + P(r) to the builder as every member's capacity (section 4.2's design-2 R(leaf)); the reader (the member) MUST refuse a tree that does not satisfy both lines (`safety-rule.md` C8). Only after that check is the member's **capacity**, for decision 5 and `exit.md` CH-14, defined as the channel output less P(r). The tree payouts and the distribution transaction pay each member at least its own channel output, by #508's split, which the reader rebuilds and compares byte for byte (`exit.md` 3.3). Because the writer passes the same capacity for every member, the channel outputs are equal; 1.0.0 has no record for unequal ones. The spare-liquidity output has a payout only when it covers the payout's fee and anchor and 546 sat per member (#508); that payout is not bound to the capacity. P(r) assumes a key-path input, one P2TR member output and one P2A; a member-named payout script (`exit.md` open point 5) MUST be at most 34 bytes.
+The writer (the host) MUST build every leaf so, passing `channel_sat` + P(r) to the builder as every member's capacity (section 4.2's design-2 R(leaf)); the reader (the member) MUST refuse a tree that does not satisfy the lines of its spare rule (`safety-rule.md` C8; rule 1's exact amounts are checked as 4.2a says). Only after that check is the member's **capacity**, for decision 5 and `exit.md` CH-14, defined as the channel output less P(r). The tree payouts and the distribution transaction pay each member at least its own channel output, by #508's split, which the reader rebuilds and compares byte for byte (`exit.md` 3.3). Because the writer passes the same capacity for every member, the channel outputs are equal under rule 1 (exactly c, 4.2a); under rule 0 the equal split of 4.2 gives the leaves of smaller subtrees larger ones. 1.0.0 has no record for unequal capacities. The spare-liquidity output has a payout only when it covers the payout's fee and anchor and 546 sat per member (#508); that payout is not bound to the capacity. P(r) assumes a key-path input, one P2TR member output and one P2A; a member-named payout script (`exit.md` open point 5) MUST be at most 34 bytes.
 
 **After 1.0.0.** A fee ladder, several pre-signed copies at rising rates, is not part of 1.0.0.
 
@@ -450,6 +535,22 @@ current_sig    = 7a692794d41ad38a845e6533b2499b197a3d63d86f196d274a14d4aa33478bf
 
 **T7. The tree T1 builds** (section 4.2, the generator's split and funding rules, and the build server): for 3 and 4 members, level arity [3], D = 2; for 5 to 8, [4, 3], D = 2; for 9 to 16, [4, 3], D = 3 (corrected after the confirmation review); every leaf a one-member pseudo-Spilman leaf. At 100 sat/kvB (fees 13 and 17) the funding amount is 802,811 satoshis for 3 or 4 members (802,827 under the first import's flat fee). Draft 1's shape entry `0004 01 04` (level arity [4]) is refused by section 4.3 at n = 3.
 
+**T8. The tree T1 builds under spare rule 1** (4.2a; design 2, R = 100 sat/kvB, P = 253, S_min = 799, c = 100,253; `tools/spec-vectors.py` section AS; amounts only, bytes owed with `exit.md`'s X10 to X14):
+
+| | T1 at 4 members | T1 at 3 members |
+|---|---|---|
+| `funding_amount` (record 14) | 407,019 | 305,200 |
+| Root kickoff outputs | 203,381 and 203,381 (fee 17, anchor 240) | 101,562 and 203,381 |
+| Depth-1 kickoff outputs | 101,562 each (fee 17) | 101,562 and 101,562 under the second |
+| Each leaf kickoff: input, output | 101,562, 101,309 (fee 13) | the same |
+| Each leaf transaction: channel, spare, fee, anchor | 100,253, 799, 17, 240 | the same, for all three members (rule 0: member 1's channel 200,889) |
+| Distribution transaction (fee 26) | 101,689 to member 1, 101,688 to each other | |
+| Tree payouts | 101,562 each on a root output (two members), 101,309 on a depth-1 output | |
+| Channel payout, spare payout | 100,000 and 546 | the same |
+| Payouts in all | 15 (1 distribution, 6 tree, 4 channel, 4 spare), as under rule 0 | |
+
+Rule 0, for comparison (4.2 with the reserve): 804,835 at 3 or 4 members, every spare 100,253 at 4 members, spare payout 100,000.
+
 ## 12. Tests
 
 **Encoding**
@@ -482,6 +583,17 @@ current_sig    = 7a692794d41ad38a845e6533b2499b197a3d63d86f196d274a14d4aa33478bf
 15. A lobby that fits by its terms but whose real tree breaks a member condition at signing (for example a funding amount one satoshi short, so one channel is below the member's minimum): the member refuses at signing. This is Slice 1's "a member whose conditions are not met is seen to refuse".
 16. Rule removed: with the range comparison replaced by a current-value comparison, test 14's default-option member must be seen to ready and then be caught by a version change. That test must fail.
 
+**The minimum spare (4.2a, spare rule 1; B0-3).** Each test asserts amounts, txids or who can spend, not only that a check fired. "Refused" means `round_abort` reason 9 before any nonce is sent, with no exposure record saved, and the host's funding coin left unspent.
+21. **T8, unit and regtest.** T1 at 4 members, R = 100, rule 1. The host proposes `funding_amount` 407,019. Every member's two rebuilds (Gazpacho's builder, and the import in capacity mode) agree byte for byte with the proposal. Every member signs. The funding transaction confirms with an output of exactly 407,019 sat. Each leaf transaction pays exactly 100,253 to the channel and 799 to the spare. The host's wallet spends 407,019 plus the funding fee, against 804,835 under rule 0.
+22. **Moved satoshis.** A host builds T1-4 under rule 1 with one leaf paying channel 100,252 and spare 800, everything else consistent. Variants: channel 100,254 and spare 798; one root output 203,382 and the other 203,380; `funding_amount` 407,020 with the excess on the last child. Each is refused by every member (the leaf variants at 4.2a step 4, even when the host's own builder produced them). The same proposals built at the right amounts are signed.
+23. **Rule 0 amounts under rule 1.** A design-2 proposal with record 52 = 1 and rule 0's amounts (804,835, spares 100,253) is refused. A design-2 proposal without record 52, or with record 52 = 0 or 2, is refused. An INTERIM proposal with record 52 is refused. A member built before rule 1 refuses a proposal carrying record 52 as an unknown even record, not on amounts.
+24. **The unbalanced count.** T1 at 3 members under rule 1: `funding_amount` 305,200. All three channel outputs are 100,253 (rule 0: member 1's is 200,889), every spare is 799, and the root's outputs are 101,562 and 203,381.
+25. **The import agrees.** For T1 at 3, 4, 5, 8 and 16 members at 100, 1,000 and 10,000 sat/kvB, `factory_capacity_funding_amount` (every capacity c, stock S_min) returns 305,200, 407,019, 508,333, 813,790 and 1,628,342 at 100 sat/kvB, equal to R1(root) in each case. The import's tree equals Gazpacho's byte for byte after the design-2 patches.
+26. **The spare's payout at E, regtest.** T1-4 under rule 1. The host leaves after publishing member 1's path to its leaf kickoff. Member 1 publishes its leaf transaction, then at E its channel payout and its spare payout. They confirm paying exactly 100,000 and 546 sat to member 1's payout script, and nothing to the host. The other members are paid by their tree payouts: 101,309 to member 2 and 101,562 each to members 3 and 4. Without E reached, neither payout is accepted by the node.
+27. **The host forces a member out (H-1), regtest.** T1-4 under rule 1, member 1's balance 30,000. The host forces member 1 out from `host_spare_by`, its commitment confirms, and it sweeps member 1's spare by its CSV leaf. Member 1 ends with 30,000. The host gets 69,996 from its commitment plus the 799 spare, 70,795 in all. At E, members 2 to 4 are paid 101,309, 101,562 and 101,562. The ledger sums to 407,019 (`tools/spec-vectors.py` section AS).
+28. **Old factories unaffected.** A design-2 factory signed and saved under rule 0 (no record 52, funding 804,835) is loaded by software with rule 1. Its rebuild gives the same txids as its saved round. The zero-balance gate still derives design 2, and no exact-amount check is applied to it. Its payouts at E pay 100,000 on each channel and 100,000 on each spare, as signed. Nothing is re-signed or rebroadcast early.
+29. **B0-2's count and rules removed.** T1-4 has 15 payouts under both rules (test 21's tree). Mutants: (a) step 4's exact-spare check weakened to "at least 546"; (b) the bottom-up sizing replaced by rule 0's equal split for rule-1 trees; (c) record 52 ignored on load, so a saved rule-0 factory is rebuilt under rule 1. Each must make a test above fail: (a) test 22 against a host whose builder is changed in step with both of the member's rebuilds, so only step 4 can catch it; (b) tests 21 and 24; (c) test 28.
+
 ## 13. Open points
 
 1. **Which terms may be ranges.** Draft 2 has exactly three: joining fee, per-payment base fee, per-payment proportional fee. Channel size (`channel_sat`) and lifetime are fixed. Should the channel size be a range too?
@@ -489,11 +601,11 @@ current_sig    = 7a692794d41ad38a845e6533b2499b197a3d63d86f196d274a14d4aa33478bf
 3. **Freeze for ever after the first ready check**, including when the lobby returns to Open. Decision 1 says "after it nothing moves"; this draft reads that strictly. The alternative is unfreezing when a check fails before the deadline.
 4. **Timed layers and channel terms** in the record, when those slices come. Timed layers will need a new even leaf or level description, and C8's bound on step × (states − 1) (review 3, F23).
 5. **Whether `host_key` should be a separate signing key** bound to the BOLT 8 key, rather than the BOLT 8 key itself (`messages.md` open point 9).
-6. **Unequal channels.** The import splits a node's coins equally between its children, so members under smaller subtrees get larger channels (section 4.2). We asked SuperScalar to split by subtree size (request 7, `docs/handoff/README.md`). **Pending change:** their reply (2026-11-12) confirms the bug but chooses a **per-member capacity carried in the proposal** instead of equal channels, and Gazpacho agreed. Section 4.2 and `messages.md` 7.2 must then carry a capacity per member, each member checking its own. **Their change has landed** (`factory_set_member_capacities`, SuperScalar #495, in the import since `50f7fa13`); taking it is a follow-up to the re-import (owner, 2026-11-16), not yet written.
+6. **Unequal channels.** The import splits a node's coins equally between its children, so members under smaller subtrees get larger channels (section 4.2). We asked SuperScalar to split by subtree size (request 7, `docs/handoff/README.md`). **Pending change:** their reply (2026-11-12) confirms the bug but chooses a **per-member capacity carried in the proposal** instead of equal channels, and Gazpacho agreed. Section 4.2 and `messages.md` 7.2 must then carry a capacity per member, each member checking its own. **Their change has landed** (`factory_set_member_capacities`, SuperScalar #495, in the import since `50f7fa13`); taking it is a follow-up to the re-import (owner, 2026-11-16). **Settled for equal capacities (2026-12-12):** spare rule 1 (4.2a) takes the capacity mode with every member's capacity c, so every channel is equal and the bottom-up sizing removes the excess. Different capacities per member are still not written.
 7. Closed: a listing carries exactly the outer record, the same bytes on every carrier (Lightning query, store node, Nostr); see `discovery.md`.
 8. **Slice 1 lifetime**: 144 blocks plus 36 of wind-down in T1, so the host recovers its signet coins within about a day and a half (`safety-rule.md` section 12) — **proposed, owner to confirm**.
-9. **Spare liquidity in one-member leaves** (independent verification 2026-12-09, `docs/reviews/verifyscope-2026-12-09.md` M7, Low; item 12). With one member per leaf and no sales, a leaf's spare liquidity (today as large as the channel, section 4.2) can never be sold in 1.0. It is host capital locked for the factory's life whose only effect is to enlarge the member's payout at E (`exit.md` 3.1). Recommendation: default terms set it to the minimum the payout rule needs; settle with the builder's split (open point 6). Owner.
+9. **Closed 2026-12-12 by spare rule 1 (4.2a).** **Spare liquidity in one-member leaves** (independent verification 2026-12-09, `docs/reviews/verifyscope-2026-12-09.md` M7, Low; item 12). With one member per leaf and no sales, a leaf's spare liquidity (today as large as the channel, section 4.2) can never be sold in 1.0. It is host capital locked for the factory's life whose only effect is to enlarge the member's payout at E (`exit.md` 3.1). Recommendation: default terms set it to the minimum the payout rule needs; settle with the builder's split (open point 6). Owner. Taken as a tree rule, not a term (D-b03spec-3): every new design-2 leaf's spare is S_min(R) = P(R) + 546.
 
-[MILESTONE-ONLY] MT-23, One member per leaf (K = 1). Here: spare liquidity in one-member leaves. Real 1.0: shared leaves (K > 1) with sales; K = 1 leaves keep only a minimum spare. Designed: `docs/full-scope/02-liquidity-sales.md` 4; `docs/full-scope/04-rotation-laddering.md` 10.
+[MILESTONE-ONLY] MT-23, One member per leaf (K = 1). Here: spare liquidity in one-member leaves, now the minimum spare of every leaf (4.2a), with no stock term because no leaf is shared. Real 1.0: shared leaves (K > 1) with sales; K = 1 leaves keep only a minimum spare. Designed: `docs/full-scope/02-liquidity-sales.md` 4; `docs/full-scope/04-rotation-laddering.md` 10.
 
 Closed in draft 2: draft 1's open point 6 (shape validity is now a static check, section 4.3) and open point 8 (lobby-constant tree parameters stay in the proposal, as `signing-round.md` draft 4 section 4.1 decides).
