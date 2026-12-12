@@ -4462,7 +4462,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 </tbody>
 </table></div>
-<p>So one public operator per network can take a package, and none has been seen to accept one. A node of our own (Bitcoin Core 29.1 or later) is needed before exits can be relied on.</p></div></details>
+<p>So one public operator per network can take a package, and none has been seen to accept one. A node of our own (Bitcoin Core 29.2 or later: CVE-2025-62861: mempool corruption on reorg, and our exits rely on sibling eviction) is needed before exits can be relied on.</p></div></details>
 <details id="c8-what-this-gives-us"><summary>What this gives us</summary><div class="body"><ul>
 <li><strong>Signet has two independent operators</strong> on the HTTP interface (mempool.space and Blockstream) and two on the Electrum protocol (mempool.space and emzy.de). Both HTTP servers reported the same tip. That is enough to compare answers, which the design requires on signet.</li>
 <li><strong>Testnet4</strong> has two independent operators on HTTP (mempool.space and Blockstream) and several on the Electrum protocol, so answers can be compared there too.</li>
