@@ -75,6 +75,30 @@ def main():
             d = stand_in(os.path.join(tmp, "c%d" % i), line, code, x)
             rc, out = run(d)
             check(rc == want and words in out, "%s: exit %d (want %d), %r" % (name, rc, want, out))
+        # A -version run that fails once (exit 1, no output, a line on stderr) is tried again; one
+        # that always fails is refused after three runs, with its stderr in the reason.
+        flaky = os.path.join(tmp, "flaky")
+        os.makedirs(flaky)
+        with open(os.path.join(flaky, "bitcoind"), "w") as f:
+            f.write("#!/bin/sh\nd=$(dirname \"$0\")\necho run >> \"$d/runs\"\n"
+                    "if [ $(wc -l < \"$d/runs\") -lt 2 ]; then echo 'Error: busy' >&2; exit 1; fi\n"
+                    "echo 'Bitcoin Core daemon version v29.2.0'\n")
+        os.chmod(os.path.join(flaky, "bitcoind"), 0o755)
+        rc, out = run(flaky)
+        with open(os.path.join(flaky, "runs")) as f:
+            n = len(f.read().splitlines())
+        check(rc == 0 and n == 2 and "29.2.0: at or above" in out, "fails once, then 29.2.0: exit %d after %d runs, %r"
+              % (rc, n, out))
+        bad = os.path.join(tmp, "bad")
+        os.makedirs(bad)
+        with open(os.path.join(bad, "bitcoind"), "w") as f:
+            f.write("#!/bin/sh\necho run >> \"$(dirname \"$0\")/runs\"\necho 'Error: busy' >&2\nexit 1\n")
+        os.chmod(os.path.join(bad, "bitcoind"), 0o755)
+        rc, out = run(bad)
+        with open(os.path.join(bad, "runs")) as f:
+            n = len(f.read().splitlines())
+        check(rc == 1 and n == 3 and "(exit 1)" in out and "stderr: 'Error: busy'" in out and "(3 runs)" in out,
+              "always fails: exit %d after %d runs, %r" % (rc, n, out))
         rc, out = run(os.path.join(tmp, "missing"))
         check(rc == 1 and "no bitcoind in" in out, "no folder: exit %d, %r" % (rc, out))
         rc, out = subprocess.run([sys.executable, "-I", TOOL], capture_output=True, text=True).returncode, ""

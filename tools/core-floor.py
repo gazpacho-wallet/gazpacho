@@ -21,17 +21,15 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 FLOOR = (29, 2, 0)
 FLOOR_NAME = "29.2"
 REASON = "CVE-2025-62861: mempool corruption on reorg; our exits rely on sibling eviction"
 
 
-def version_of(bindir):
-    """(major, minor, patch) from bitcoind -version, or a string saying why there is none."""
-    exe = os.path.join(bindir, "bitcoind")
-    if not os.path.isfile(exe) or not os.access(exe, os.X_OK):
-        return "no bitcoind in %s" % bindir
+def version_once(exe):
+    """(major, minor, patch), or a string saying why -version named none."""
     try:
         r = subprocess.run([exe, "-version"], capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError) as e:
@@ -40,8 +38,28 @@ def version_of(bindir):
     # A release only: a candidate or a development build (v29.2.0rc1, v29.99.0-abc) is refused.
     m = re.search(r"\bversion v(\d+)\.(\d+)(?:\.(\d+))?(?=\s|$)", first[0]) if first else None
     if r.returncode != 0 or not m:
-        return "bitcoind -version names no released version (exit %d): %r" % (r.returncode, first[0] if first else "")
+        err = " ".join((r.stderr or "").split())[:300]
+        return "bitcoind -version names no released version (exit %d): %r%s" % (
+            r.returncode, first[0] if first else "", "; stderr: %r" % err if err else "")
     return int(m.group(1)), int(m.group(2)), int(m.group(3) or 0)
+
+
+def version_of(bindir, tries=3):
+    """(major, minor, patch) from bitcoind -version, or a string saying why there is none.
+
+    A run of -version that names no version is tried again, up to `tries` runs in
+    all (a busy CI runner once had one exit 1 with no output); the verdict still
+    needs a released version from one of them."""
+    exe = os.path.join(bindir, "bitcoind")
+    if not os.path.isfile(exe) or not os.access(exe, os.X_OK):
+        return "no bitcoind in %s" % bindir
+    for i in range(tries):
+        v = version_once(exe)
+        if not isinstance(v, str):
+            return v
+        if i + 1 < tries:
+            time.sleep(1)
+    return v + " (%d runs)" % tries
 
 
 def check(bindir):
