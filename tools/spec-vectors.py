@@ -3561,6 +3561,193 @@ assert (ce_ok, cl_ok, c_commit) == (5_280, 11_346, 3_310)
 assert ac_c(r, 167, V_P2A) == 3_183 and ac_c(r, 124, V_P2A) == 2_757    # X7's rung fees at 10 sat/vB: the child's whole fee
 print("\n== specs/ part T3: section AC done")
 
+# ================================================================ section AS ===
+# spec/terms.md 4.2a (B0-3, 2026-12-12): the minimum spare, spare rule 1
+# (round_propose record 52). A design-2 tree of spare rule 1 is sized bottom-up,
+# as the import's capacity mode builds it (factory_set_member_capacities with
+# every capacity c, factory_set_leaf_stock(S_min), factory_capacity_funding_amount;
+# core/superscalar/src/factory.c capacity_subtree_input, leaf_output_amounts,
+# child_budgets_for): every channel output is exactly c, every spare exactly
+# S_min(R), every output into a child exactly that child's requirement, and the
+# funding exactly the root's. AMOUNTS ONLY: the bytes are owed with X10 to X14
+# and with the import compare in capacity mode (terms.md 12, test 25).
+print("\n== AS: the minimum spare (terms.md 4.2a, spare rule 1): design-2 amounts")
+
+
+def as_smin(rate):
+    """S_min(R) = P(R) + 546: the least spare whose payout still pays 546 after
+    its own fee and anchor (terms.md 4.2a)."""
+    return ac_P(rate) + DUST
+
+
+def as_requirement(levels, m, channel_sat, rate, d=0):
+    """terms.md 4.2a, written independently of as_build: R1(leaf) = c + S_min +
+    fee(1) + fee(2) + 2 anchors; R1(node) = sum of R1(child) + fee(k) + anchor."""
+    a = levels[d] if d < len(levels) else levels[-1]
+    if a == LEAF_PS and m == 1:
+        return (channel_sat + ac_P(rate)) + as_smin(rate) + tree_fee(rate, 1) + tree_fee(rate, 2) + 2 * ANCHOR
+    if a == LEAF_PS:
+        kids = [m // 2, m - m // 2]
+    else:
+        kids, rem = [], m
+        for j in range(a):
+            if rem == 0:
+                break
+            cc = min(rem, -(-rem // (a - j)))
+            kids.append(cc)
+            rem -= cc
+    return sum(as_requirement(levels, k, channel_sat, rate, d + 1) for k in kids) + tree_fee(rate, len(kids)) + ANCHOR
+
+
+def as_build(levels, m, channel_sat, rate):
+    """The spare-rule-1 tree, bottom-up; the same node format as ac_build."""
+    c, s = channel_sat + ac_P(rate), as_smin(rate)
+    f1, f2 = ac_fee(rate, ac_vsize_tx(1)), ac_fee(rate, ac_vsize_tx(2))
+    counter = [0]
+
+    def sub(mm, d):
+        a = levels[d] if d < len(levels) else levels[-1]
+        if a == LEAF_PS and mm == 1:
+            i = counter[0]
+            counter[0] += 1
+            lk_out = c + s + f2 + ANCHOR
+            amount = lk_out + f1 + ANCHOR
+            return amount, [i], [
+                {"kind": "leaf_kickoff", "depth": d, "input": amount, "fee": f1, "members": [i], "outs": [lk_out]},
+                {"kind": "leaf_tx", "depth": d, "input": lk_out, "fee": f2, "members": [i], "outs": [c, s]}]
+        if a == LEAF_PS:
+            sizes = [mm // 2, mm - mm // 2]
+        else:
+            sizes, rem = [], mm
+            for j in range(a):
+                if rem == 0:
+                    break
+                cc = min(rem, -(-rem // (a - j)))
+                sizes.append(cc)
+                rem -= cc
+        kids = [sub(z, d + 1) for z in sizes]
+        f = ac_fee(rate, ac_vsize_tx(len(kids)))
+        outs = [k[0] for k in kids]
+        members = sum((k[1] for k in kids), [])
+        node = {"kind": "fixed", "depth": d, "input": sum(outs) + f + ANCHOR, "fee": f, "members": members,
+                "outs": outs, "out_members": [k[1] for k in kids]}
+        return node["input"], members, [node] + sum((k[2] for k in kids), [])
+
+    funding, _, nodes = sub(m, 0)
+    return funding, nodes, m
+
+
+def as_import_minimum(n_leaves, rate):
+    """factory_build_tree's floor (terms.md 4.2): 2 (2L - 1) (fee(1) + anchor) + 1092 L."""
+    return 2 * (2 * n_leaves - 1) * (tree_fee(rate, 1) + ANCHOR) + 1092 * n_leaves
+
+
+assert (as_smin(100), as_smin(1000), as_smin(10000)) == (799, 911, 2036)
+AS_SHAPES = {3: [LEAF_PS], 4: [LEAF_PS], 5: [4, LEAF_PS], 8: [4, LEAF_PS], 16: [4, LEAF_PS]}
+AS_T1 = {}
+for m in (3, 4, 5, 8, 16):
+    for rate in (100, 1000, 10000, 100_000, 1_000_000):     # up to term 32's maximum (fix round 1, revspb L3)
+        funding, nodes, _ = as_build(AS_SHAPES[m], m, 100_000, rate)
+        assert funding == as_requirement(AS_SHAPES[m], m, 100_000, rate)
+        for n in nodes:                                       # input = outputs + fee + anchor, every transaction
+            assert n["input"] == sum(n["outs"]) + n["fee"] + ANCHOR
+        leaf = ac_leaf_outputs(nodes)
+        c = 100_000 + ac_P(rate)
+        assert all(ch == c and sp == as_smin(rate) for ch, sp in leaf.values())   # exact, every leaf
+        assert funding >= as_import_minimum(m, rate)
+        old = funding_requirement(AS_SHAPES[m], m, c, rate)  # spare rule 0: the half split (AC1)
+        if rate == 100:
+            AS_T1[m] = (old, funding)
+        for kind, spent, v, f, amts in ac_payouts(funding, nodes, m, rate):
+            assert spent == sum(amts.values()) + f + ANCHOR and all(a >= DUST for a in amts.values())
+            if kind in ("distribution", "tree"):
+                assert all(amts[i] >= c for i in amts)
+            if kind == "channel":
+                assert list(amts.values()) == [100_000 + ac_P(rate) - tree_fee(rate, 1) - ANCHOR]
+            if kind == "spare":
+                assert list(amts.values()) == [as_smin(rate) - tree_fee(rate, 1) - ANCHOR]
+        # every leaf keeps its spare payout, so the payout count (B0-2) is the same as under rule 0
+        assert len(ac_payouts(funding, nodes, m, rate)) == len(ac_payouts(*ac_build(AS_SHAPES[m], m, 100_000, rate)[:2], m, rate))
+    print(f"  {m:2d} members at 100 sat/kvB: funding {AS_T1[m][1]} (rule 0, the half split: {AS_T1[m][0]};"
+          f" the host saves {AS_T1[m][0] - AS_T1[m][1]}, {100 * (AS_T1[m][0] - AS_T1[m][1]) // AS_T1[m][0]}%)")
+assert AS_T1 == {3: (804_835, 305_200), 4: (804_835, 407_019), 5: (1_609_422, 508_333),
+                 8: (1_609_422, 813_790), 16: (3_219_606, 1_628_342)}
+assert ac_P(100) == 253 and tree_fee(100, 1) == 13
+# the import's floor never binds under rule 1 at the smallest channel_sat, 546 (it does under rule 0 below 638 / 685)
+for m in range(3, 17):
+    lv = [LEAF_PS] if m <= 4 else [4, LEAF_PS]
+    for rate in (100, 1000, 10000, 100_000):
+        assert as_requirement(lv, m, 546, rate) >= as_import_minimum(m, rate)
+
+# T1-4 at 100 sat/kvB, every amount (terms.md 11, T8)
+f4s, n4s, _ = as_build([LEAF_PS], 4, 100_000, 100)
+assert f4s == 407_019
+assert [n["input"] for n in n4s if n["kind"] == "fixed"] == [407_019, 203_381, 203_381]
+assert {n["input"] for n in n4s if n["kind"] == "leaf_kickoff"} == {101_562}
+assert {n["input"] for n in n4s if n["kind"] == "leaf_tx"} == {101_309}
+p4s = ac_payouts(f4s, n4s, 4, 100)
+assert p4s[0][4] == {0: 101_689, 1: 101_688, 2: 101_688, 3: 101_688} and p4s[0][3] == 26
+assert {tuple(sorted(a.values())) for k, s, v, f, a in p4s if k == "tree" and s == 203_381} == {(101_562, 101_562)}
+assert {tuple(a.values()) for k, s, v, f, a in p4s if k == "tree" and s == 101_562} == {(101_309,)}
+assert {tuple(a.values()) for k, s, v, f, a in p4s if k == "channel"} == {(100_000,)}
+assert {tuple(a.values()) for k, s, v, f, a in p4s if k == "spare"} == {(546,)}
+print("  T1-4 at 100 sat/kvB: funding 407019; depth-1 inputs 203381; leaf kickoffs 101562; leaf transactions 101309"
+      " = channel 100253 + spare 799 + fee 17 + anchor 240")
+print("  payouts: distribution 101689, 101688 x 3 (fee 26); tree payouts 101562 x 2 and 101309;"
+      " channel 100000; spare 546")
+# T1-3, the unbalanced count: every channel is now exactly c (rule 0 gave member 1 a channel output of 200889)
+f3s, n3s, _ = as_build([LEAF_PS], 3, 100_000, 100)
+assert {i: ch for i, (ch, sp) in ac_leaf_outputs(n3s).items()} == {0: 100_253, 1: 100_253, 2: 100_253}
+# H-1 under rule 1 (AC4's PA-HOST1 with the spare at S_min): the host forces m1 out, sweeps m1's 799-sat spare
+host_c1 = ac_commitment("host", 100_253, 30_000, [], 100)
+led = {"m1": 30_000, "m2": 101_309, "m3": 101_562, "m4": 101_562, "host": host_c1[3] + 799,
+       "fees": 17 + 17 + 13 + 17 + host_c1[1] + 13 + 17, "anchors": 7 * 240}
+assert sum(led.values()) == f4s
+assert led["host"] == 70_795
+print("  PA-HOST1 under rule 1: " + ", ".join(f"{k} {v}" for k, v in led.items()) + f"; sum {f4s}")
+
+# D2-5 net of fees (fix round 1, revspa M-1, revspb M1; terms.md D-b03spec-5): T1-4, R = 100, the member's balance
+# b, the host publishes its path to the leaf kickoff and leaves; the member confirms its leaf transaction and its
+# channel payout with keyed children at r = 10 sat/vB (C_E, exit.md 5.10), and claims the spare payout only when
+# that payout exceeds its own child's cost. r_plan = 10,000 sat/kvB for options (d), (d') and (e).
+R_PLAN = 10_000
+CE = ac_c(R_PLAN, 167, V_OWN) + ac_c(R_PLAN, 124, V_OWN)     # 2,763 + 2,337
+C_SP = ac_c(R_PLAN, 124, V_OWN)                               # the spare payout's own child
+assert (CE, C_SP) == (5_100, 2_337)
+
+
+def as_d25(spare, b):
+    """(member's net, host's loss) in D2-5 with leaf spare `spare` and balance b; the host's loss is its side of
+    the channel (capacity - b, paid to the member by the channel payout) plus the spare."""
+    sp_pay = spare - tree_fee(100, 1) - ANCHOR
+    net = 100_000 - CE + max(0, sp_pay - C_SP)
+    return net, (100_000 - b) + spare
+
+
+S_D = as_smin(100) + CE                    # option (d): P(R) + 546 + C_E(r_plan)
+S_D2 = as_smin(100) + CE + C_SP            # option (d'): also the spare payout's own child
+AS_D25 = {
+    "rule 0": as_d25(100_253, 100_000),
+    "rule 1 (b)": as_d25(799, 100_000),
+    "(d)": as_d25(S_D, 100_000),
+    "(d')": as_d25(S_D2, 100_000),
+    "(e)": as_d25(799, 100_000 - CE),      # D2B-21: b <= capacity - host_reserve, host_reserve = C_E(r_plan)
+}
+assert AS_D25 == {"rule 0": (192_563, 100_253), "rule 1 (b)": (94_900, 799), "(d)": (98_209, 5_899),
+                  "(d')": (100_546, 8_236), "(e)": (94_900, 5_899)}
+assert (S_D, S_D2) == (5_899, 8_236)
+AS_FUND = {"(b)": f4s, "(d)": f4s + 4 * (S_D - 799), "(d')": f4s + 4 * (S_D2 - 799), "(e)": f4s}
+assert AS_FUND == {"(b)": 407_019, "(d)": 427_419, "(d')": 436_767, "(e)": 407_019}
+for k, (net, loss) in AS_D25.items():
+    print(f"  D2-5 at 10 sat/vB, {k:10s}: the member nets {net}, the host loses {loss}")
+print("  T1-4 funding by option: " + ", ".join(f"{k} {v}" for k, v in AS_FUND.items()))
+# #215's kickoff payout (the M2 fix) under rule 1: the leaf kickoff's output less its fee and anchor
+assert 101_309 - tree_fee(100, 1) - ANCHOR == 101_056
+# the host's sweep of a rule-1 spare (fix round 1, revspb L2): a CSV script-path input costs about 84 vB more
+# than nothing; it loses money once 84 x rate exceeds the spare
+assert ac_fee(9_000, 84) < 799 < ac_fee(10_000, 84)
+print("\n== AS done")
+
 print("\n== channel.md 18 (section CH): tests/channel/vectors.txt against tools/channel_ref.py")
 import subprocess as _sp  # noqa: E402
 _ch = os.path.dirname(os.path.abspath(__file__))
