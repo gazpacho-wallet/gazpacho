@@ -454,7 +454,9 @@ int gz_journal_type_known(uint32_t type)
         /* Local API (journal.md 9, area 0x000d): the Slice 1 rows (#55 writes local_ids, pause and the
          * signing setting; #51's API the rest). */
         0x000d0002, 0x000d0004, 0x000d0006, 0x000d0008, 0x000d000a, 0x000d000c, 0x000d000e, 0x000d0010,
-        0x000d0012, 0x000d0014, 0x000d0016, 0x000d0024};
+        0x000d0012, 0x000d0014, 0x000d0016, 0x000d0024,
+        /* settings (journal.md 9.1): the idle lock's N (local-api.md 4.10 IL-2, 2026-12-12) */
+        0x000d001a};
     /* The test builds' areas (node.h, journal.md 6): the test engines
      * (0x7e57, 0x7e58), a test slot (0x7e59), the signing stand-in (0x7e5a). */
     if ((type >> 16) >= 0x7e57 && (type >> 16) <= 0x7e5a) return 1;

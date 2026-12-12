@@ -585,11 +585,22 @@ static gz_status_t funding_act(gz_node_t *c, const gz_record_t *r)
     return emit(c, &e);
 }
 
+/* The wallet locked (local-api.md 19, 4.10 IL-1): only the program's lock
+ * note makes one, an act of its own each time. */
+static gz_status_t lock_act(gz_node_t *c)
+{
+    ent_t e;
+    ent_init(c, &e, GZ_ACT_WALLET_LOCKED, c->api.lock_note_who, c->api.lock_note_rule, NULL);
+    e.own = 1;
+    return emit(c, &e);
+}
+
 /* The person's pause or resume (local-api.md 11.3): only the person's own command makes one. */
 static gz_status_t api_act(gz_node_t *c, const gz_record_t *r)
 {
     gz_bytes_t v, ver;
     ent_t e;
+    if (r->type == GZ_RECORD_SETTINGS && c->act.cmd == GZ_CMD_API_LOCK_NOTE) return lock_act(c);
     if (r->type != GZ_RECORD_PAUSE || c->act.cmd != GZ_CMD_API_PAUSE || !fld(r->bytes, 2, 1, &v) ||
         !fld(r->bytes, 8, 4, &ver))
         return GZ_OK;

@@ -24,7 +24,7 @@ static const char *kind_name(unsigned k)
         [GZ_ACT_PAUSED] = "paused", [GZ_ACT_RESUMED] = "resumed", [GZ_ACT_LOBBY_OPENED] = "lobby_opened",
         [GZ_ACT_VALUES_MOVED] = "values_moved", [GZ_ACT_READY_CHECK_RUN] = "ready_check_run",
         [GZ_ACT_FUNDED] = "funded", [GZ_ACT_FUNDING_SPENT_BACK] = "funding_spent_back",
-        [GZ_ACT_DROPPED_FOR_ROOM] = "lobby_dropped_for_room"};
+        [GZ_ACT_DROPPED_FOR_ROOM] = "lobby_dropped_for_room", [GZ_ACT_WALLET_LOCKED] = "wallet_locked"};
     return k <= GZ_ACT_MAX ? N[k] : NULL;
 }
 
@@ -38,7 +38,7 @@ static const char *rule_name(unsigned r)
 {
     static const char *const N[GZ_RULE_MAX + 1] = {
         NULL, "my_conditions", "joining_was_consent", "fixed_safety_check", "confirmations_required", "start_rule",
-        "pause", "host_funding_auto", "funding_deadline", "watch_budget"};
+        "pause", "host_funding_auto", "funding_deadline", "watch_budget", "idle_lock"};
     return r <= GZ_RULE_MAX ? N[r] : NULL;
 }
 

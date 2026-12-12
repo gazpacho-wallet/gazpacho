@@ -303,6 +303,13 @@
                                               GZ_COND_L_* codes the change loosens, u8 each, increasing;
                                               required, exactly, when it loosens any), 18 preset (ASCII,
                                               1 to 16 of a-z and _; absent: custom). PUT /api/v1/conditions */
+/* The idle lock (local-api.md 4.10; B0-4): the program's own, never a call's
+ * (the program checks the setting's rules, IL-2, before it sends one). */
+#define GZ_CMD_API_SET_LOCK_AFTER  0x0d04  /* 12 wallet_lock_after_idle_s (u32; 0 null, never). Saved in the
+                                              settings record before the answer (7.5) */
+#define GZ_CMD_API_LOCK_NOTE       0x0d05  /* 12 who_decided (u8, GZ_WHO_YOU or GZ_WHO_THE_APP), 14 rule (u8,
+                                              GZ_RULE_IDLE_LOCK or 0): the activity entry wallet_locked, saved
+                                              (with the settings record) before the keys drop (4.10 IL-1) */
 
 /* What a conditions change loosens (local-api.md 13.2 `loosens`): the
  * terms.md type of the term it compares, or one of these two. */
@@ -320,6 +327,9 @@
 #define GZ_RECORD_REQUEST_ID       0x000d0014u /* 2 request_id, 4 method, 6 path, 8 digest (32),
                                                   10 status (u16), 12 the acted-on lobby's local id,
                                                   14 created ms (u64), 15 the answer's error code */
+#define GZ_RECORD_SETTINGS         0x000d001au /* settings (journal.md 9.1): 2 wallet_lock_after_idle_s (u32; 0
+                                                  null; the record or the field absent: 900; local-api.md 4.10 IL-2,
+                                                  field 2 taken 2026-12-12 by the numbers rule) */
 #define GZ_RECORD_SIGNING_SETTING  0x000d0024u /* 2 member_signing (u8), 4 host_funding (u8), 6 version (u32) */
 #define GZ_RECORD_CONDITIONS       0x000d0008u /* 2 the conditions (GZ_CMD_API_SET_CONDITIONS's 12; may be
                                                   empty), 4 version (u32), 6 preset (ASCII; absent: custom),
@@ -385,7 +395,8 @@
 #define GZ_ACT_FUNDED              18
 #define GZ_ACT_FUNDING_SPENT_BACK  21  /* host: the funding-deadline spend-back (exit.md C-5) */
 #define GZ_ACT_DROPPED_FOR_ROOM    22  /* member: a lobby left to free watch room (safety-rule.md C7) */
-#define GZ_ACT_MAX                 22
+#define GZ_ACT_WALLET_LOCKED       23  /* the wallet locked (local-api.md 19, 4.10 IL-1; 2026-12-11) */
+#define GZ_ACT_MAX                 23
 /* who_decided */
 #define GZ_WHO_YOU                 1
 #define GZ_WHO_THE_APP             2
@@ -401,7 +412,8 @@
 #define GZ_RULE_HOST_FUNDING_AUTO  7
 #define GZ_RULE_FUNDING_DEADLINE   8
 #define GZ_RULE_WATCH_BUDGET       9
-#define GZ_RULE_MAX                9
+#define GZ_RULE_IDLE_LOCK          10  /* the wallet locked itself after N minutes without use (4.10) */
+#define GZ_RULE_MAX                10
 
 #define GZ_LOCAL_ID_MAX            64
 /* Request ids kept (7.4: until the object ended and 30 days passed).

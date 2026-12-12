@@ -567,6 +567,19 @@ gz_status_t gz_api_load(gz_node_t *c, const gz_record_t *rec)
         c->api.host_funding_saved = w.data[0];
         c->api.signing_version = gz_get_u32(x.data);
         return GZ_OK;
+    case GZ_RECORD_SETTINGS:
+        /* the idle lock's N (local-api.md 4.10 IL-2): a value of the setting's
+         * own, or 0 (null); a newer program's odd fields are kept unread */
+        if (!only_fields(b, 0x02u)) return GZ_ERR_CORRUPT;
+        if (gz_rec_find(b, 2, &v) == 1) {
+            uint32_t s;
+            if (v.len != 4) return GZ_ERR_CORRUPT;
+            s = gz_get_u32(v.data);
+            if (s != 0 && s != 300 && s != 900 && s != 3600) return GZ_ERR_CORRUPT;
+            c->api.lock_after_s = s;
+            c->api.have_lock_after = 1;
+        }
+        return GZ_OK;
     case GZ_RECORD_ACTIVITY:
         return gz_act_load(c, rec);
     default:
@@ -1102,6 +1115,76 @@ static gz_status_t cmd_conditions(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t
     return result(c, cmd, 200, NULL, NULL, p, out);
 }
 
+/* ---- the idle lock (local-api.md 4.10; B0-4) ---- */
+
+void gz_node_il_freeze(gz_node_t *c, int on)
+{
+    if (!c) return;
+    c->api.il_frozen = on ? 1 : 0;
+    gz_chp_il_freeze(c, on);
+}
+
+int gz_node_il_frozen(const gz_node_t *c) { return c && c->api.il_frozen; }
+
+void gz_node_il_holds(const gz_node_t *c, gz_il_holds_t *h)
+{
+    memset(h, 0, sizeof *h);
+    if (!c) return;
+    gz_chp_il_holds(c, h);   /* H3 first: IL-6's order */
+    gz_ls_il_holds(c, h);
+}
+
+uint32_t gz_node_il_unreleased(const gz_node_t *c) { return c ? gz_chp_il_unreleased(c) : 0; }
+
+uint32_t gz_node_lock_after_s(const gz_node_t *c)
+{
+    return c && c->api.have_lock_after ? c->api.lock_after_s : 900u;
+}
+
+static gz_status_t save_settings(gz_node_t *c, gz_action_list_t *out)
+{
+    uint8_t *rec = c->api.rec, x[4];
+    size_t at = 0;
+    gz_put_u32(x, gz_node_lock_after_s(c));
+    if (gz_rec_put(rec, sizeof c->api.rec, &at, 2, x, 4) != GZ_OK) return gz_c_bug(c, ENG_NODE);
+    gz_record_t rr = {GZ_RECORD_SETTINGS, {rec, at}};
+    gz_action_t a = {.kind = GZ_ACTION_SAVE};
+    a.u.save.records = &rr;
+    a.u.save.n_records = 1;
+    return gz_action_list_add(out, &a);
+}
+
+/* IL-2: saved before the answer; the program checked the setting's rules
+ * (a fresh sign-in and the echo to loosen it). */
+static gz_status_t cmd_set_lock_after(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
+{
+    gz_bytes_t v;
+    uint32_t s;
+    gz_status_t st;
+    if (!arg(cmd, 12, 4, &v)) return result(c, cmd, 400, "bad_value", NULL, NULL, out);
+    s = gz_get_u32(v.data);
+    if (s != 0 && s != 300 && s != 900 && s != 3600) return result(c, cmd, 400, "bad_value", NULL, NULL, out);
+    c->api.lock_after_s = s;
+    c->api.have_lock_after = 1;
+    if ((st = save_settings(c, out)) != GZ_OK) return st;
+    return result(c, cmd, 200, NULL, NULL, NULL, out);
+}
+
+/* IL-1: the activity entry wallet_locked, in a batch of its own (with the
+ * settings record, unchanged), saved before the keys drop. */
+static gz_status_t cmd_lock_note(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
+{
+    gz_bytes_t w, r;
+    gz_status_t st;
+    if (!arg(cmd, 12, 1, &w) || (w.data[0] != GZ_WHO_YOU && w.data[0] != GZ_WHO_THE_APP) || !arg(cmd, 14, 1, &r) ||
+        (r.data[0] != 0 && r.data[0] != GZ_RULE_IDLE_LOCK))
+        return result(c, cmd, 400, "bad_value", NULL, NULL, out);
+    c->api.lock_note_who = w.data[0];
+    c->api.lock_note_rule = r.data[0];
+    if ((st = save_settings(c, out)) != GZ_OK) return st;
+    return result(c, cmd, 200, NULL, NULL, NULL, out);
+}
+
 gz_status_t gz_api_command(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action_list_t *out)
 {
     gz_status_t st = gz_c_node_bracket_begin(c, out);
@@ -1112,6 +1195,8 @@ gz_status_t gz_api_command(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_actio
     case GZ_CMD_API_PAUSE: st = cmd_pause(c, cmd, out); break;
     case GZ_CMD_API_SET_SIGNING: st = cmd_signing(c, cmd, out); break;
     case GZ_CMD_API_SET_CONDITIONS: st = cmd_conditions(c, cmd, out); break;
+    case GZ_CMD_API_SET_LOCK_AFTER: st = cmd_set_lock_after(c, cmd, out); break;
+    case GZ_CMD_API_LOCK_NOTE: st = cmd_lock_note(c, cmd, out); break;
     default: st = result(c, cmd, 404, "unknown_command", NULL, NULL, out); break;
     }
     if (st == GZ_OK) st = gz_api_after(c, cmd, from, out);

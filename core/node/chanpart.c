@@ -1298,6 +1298,9 @@ static void pay_env(gz_node_t *c)
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++)
         if (paid_slot(p, &p->ch[i])) gz_che_set_env(&p->ch[i].e, &env);
     gz_pay_set_env(&p->pay, c->tip, c->ports.clock.now_ms(c->ports.clock.ctx) / 1000u);
+    /* the idle lock's freeze (local-api.md 4.10 IL-5), again before every
+     * step: an engine set up again since keeps it */
+    gz_pay_freeze(&p->pay, c->api.il_frozen);
 }
 
 static gz_status_t pay_save_record(gz_node_t *c, uint32_t flags, gz_action_list_t *out)
@@ -1727,6 +1730,7 @@ static const char *why_name(uint8_t why, const chp_chan_t *k)
     case GZ_PAY_WHY_HOST_OFFLINE: return "host_offline";
     case GZ_PAY_WHY_ABOVE_RECEIVABLE: return "above_receivable";
     case GZ_PAY_WHY_ALREADY_PAID: return "already_paid";
+    case GZ_PAY_WHY_LOCKING: return "wallet_locking";
     default: return "not_live";
     }
 }
@@ -2881,6 +2885,10 @@ static gz_status_t on_command(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *ou
     uint16_t code = 0;
     if (gz_rec_find(cmd, GZ_CMD_REC_COMMAND, &v) == 1 && v.len == 2) code = gz_get_u16(v.data);
     if (code == GZ_CMD_CHAN_LOCKED_CLAIMS) return cmd_locked_claims(c, cmd, out);
+    if (code == GZ_CMD_CHAN_PAY_TICK) {
+        gz_status_t st = pay_tick(c, out);
+        return st != GZ_OK ? st : result(out, cmd, 200, NULL);
+    }
 #ifdef GZ_TEST_KINDS
     switch (code) {
     case CHP_CMD_KEYS: return cmd_keys(c, cmd, out);
@@ -3053,4 +3061,45 @@ gz_status_t gz_chp_init(gz_node_t *c)
         c->chp->pay_on = n == 3;
     }
     return GZ_OK;
+}
+
+/* ---- the idle lock (local-api.md 4.10; B0-4, B0-13) ---- */
+
+void gz_chp_il_freeze(gz_node_t *c, int on)
+{
+    chp_t *p = c->chp;
+    if (p) gz_pay_freeze(&p->pay, on);
+}
+
+/* H3 (a): the member's released, unremoved incoming payments, each with
+ * its amount and go_on_chain_by(h); with the chain view in doubt (no tip),
+ * they are reported as chain_in_doubt as well (fail closed, IL-D12). */
+void gz_chp_il_holds(const gz_node_t *c, gz_il_holds_t *h)
+{
+    const chp_t *p = c->chp;
+    gz_pay_hold_t ph[GZ_IL_MAX_ITEMS];
+    uint32_t n, i;
+    if (!p || !p->pay_ready) return;
+    n = gz_pay_holds(&p->pay, ph, GZ_IL_MAX_ITEMS);
+    for (i = 0; i < n && i < GZ_IL_MAX_ITEMS && h->n_items < GZ_IL_MAX_ITEMS; i++) {
+        gz_il_item_t *it = &h->items[h->n_items++];
+        memset(it, 0, sizeof *it);
+        it->kind = GZ_IL_K_PAYMENT_CLAIM;
+        it->ch = ph[i].ch;
+        it->id = ph[i].id;
+        it->amount_sat = ph[i].amount_sat;
+        it->deadline = ph[i].go_on_chain_by;
+        memcpy(it->hash, ph[i].hash, 32);
+    }
+    if (n && !c->tip && h->n_items < GZ_IL_MAX_ITEMS) {
+        gz_il_item_t *it = &h->items[h->n_items++];
+        memset(it, 0, sizeof *it);
+        it->kind = GZ_IL_K_CHAIN_IN_DOUBT;
+    }
+}
+
+uint32_t gz_chp_il_unreleased(const gz_node_t *c)
+{
+    const chp_t *p = c->chp;
+    return p && p->pay_ready ? gz_pay_unreleased_in(&p->pay) : 0;
 }
