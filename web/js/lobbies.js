@@ -261,6 +261,7 @@
         ["Transaction", u.shortHex(f.txid)]
       ]),
       f.deadline ? ui.dates([f.deadline]) : null,
+      l.waiting ? fundingWaiting(l.waiting) : null,
       l.factory_id ? h("p", {}, h("a", { class: "btn", href: "#/factory/" + l.factory_id }, "Open the factory")) : null);
   }
 
@@ -301,6 +302,22 @@
       }
     });
     return out;
+  }
+
+  /* SC-9, a member's view of a stuck funding (15.7): no button; the member
+     put in nothing and needs do nothing. */
+  function fundingWaiting(wt) {
+    var by = wt.deadline ? W.when(wt.deadline) : "in " + u.plural(wt.ends_in_blocks, "block");
+    if (wt.spend_back === "sent") {
+      return h("div", { class: "notice warn", id: "funding-waiting", "data-level": wt.level },
+        "The host's funding did not confirm in time and is being replaced by the host's spend-back. Until one of them confirms, the lobby has not ended. You put in nothing.");
+    }
+    if (wt.spend_back === "done") {
+      return h("div", { class: "notice", id: "funding-waiting", "data-level": wt.level },
+        "The funding never confirmed in time. You were released. Gazpacho keeps watching in case it still appears.");
+    }
+    return h("div", { class: "notice" + (wt.level === "red" ? " bad" : wt.level === "amber" ? " warn" : ""), id: "funding-waiting", "data-level": wt.level },
+      "The host's funding is waiting to confirm. If it does not by " + by + ", the lobby ends and you are released. You put in nothing and need do nothing.");
   }
 
   function joinBox(l, sg) {

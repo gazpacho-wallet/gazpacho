@@ -137,6 +137,7 @@ gz_add_test(node_exit tests/node/test_node_exit.c gazpacho_node_test)
 target_link_libraries(test_node_exit PRIVATE gazpacho_tree_import)
 target_include_directories(test_node_exit PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
 target_compile_definitions(test_node_exit PRIVATE GZ_TEST_KINDS)
+target_link_libraries(test_node_exit PRIVATE secp256k1)
 # The release node: no test engine, and kind 32767 is just an unknown kind.
 gz_add_test(node_release tests/node/test_node_release.c gazpacho_node)
 # The lobby in the composite (P4.2): whole nodes, a host and its members with
@@ -153,6 +154,12 @@ target_include_directories(test_node_release PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
 # The host's role of the exit table in the composite (P5 steps 4 to 6): real BIP 340 signatures on the round's tree.
 target_link_libraries(test_node_exit_host PRIVATE secp256k1 gazpacho_tree)
 target_include_directories(test_node_exit_host PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
+# The cooperative close in the composite (closeslot.c; spec/close.md, S14's node half): a host and two
+# members, whole nodes with their signing engines, real keys and real MuSig2, messages carried by the test.
+gz_add_test(node_close tests/node/test_node_close.c gazpacho_node_test)
+target_compile_definitions(test_node_close PRIVATE GZ_TEST_KINDS)
+target_link_libraries(test_node_close PRIVATE secp256k1)
+target_include_directories(test_node_close PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
 # Hostile peer events in a fuzz target: never an error from the node.
 if(GZ_LIBFUZZER)
   add_executable(fuzz_node tests/node/fuzz_node.c)
@@ -222,19 +229,28 @@ add_test(NAME core_isolation
 # archive (its calls into the core are calls inside the library).
 string(JOIN " " GZ_NODE_SCAN_FLAGS ${GZ_CORE_SCAN_FLAGS} -I${CMAKE_CURRENT_SOURCE_DIR}/core/node/include
        -I${CMAKE_CURRENT_SOURCE_DIR}/core/node -I${CMAKE_CURRENT_SOURCE_DIR}/core/lobby/include
-       -I${CMAKE_CURRENT_SOURCE_DIR}/core/tree/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/funding/include
-       -I${CMAKE_CURRENT_SOURCE_DIR}/core/signing/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/exit/include
+       -I${CMAKE_CURRENT_SOURCE_DIR}/core/tree/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/signing/include
+       -I${CMAKE_CURRENT_SOURCE_DIR}/core/funding/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/channel/include
+       -I${CMAKE_CURRENT_SOURCE_DIR}/core/payment/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/onion/include
+       -I${CMAKE_CURRENT_SOURCE_DIR}/core/exit/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/close/include
        -I${secp256k1-zkp_SOURCE_DIR}/include)
 # With the signing engine (P4.3) the node calls into secp256k1-zkp: the
-# signing engine's exact list of calls, and nothing else.
+# signing engine's exact list of calls, the channel library's public-key
+# arithmetic (no secret key: SL2-E1a), and nothing else.
 add_test(NAME node_isolation
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-core-isolation.sh ${GZ_ISOLATION_MODE}
           --allow ${CMAKE_CURRENT_SOURCE_DIR}/tools/signing-allowed-calls.txt
+          --allow ${CMAKE_CURRENT_SOURCE_DIR}/tools/channel-allowed-calls.txt
+          --allow ${CMAKE_CURRENT_SOURCE_DIR}/tools/onion-allowed-calls.txt
+          --allow ${CMAKE_CURRENT_SOURCE_DIR}/tools/payment-allowed-calls.txt
           $<TARGET_FILE:gazpacho_node_isolation_release> --sources ${CMAKE_C_COMPILER} ${GZ_NODE_SCAN_FLAGS}
           ${GZ_NODE_SOURCES})
 add_test(NAME node_test_isolation
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-core-isolation.sh ${GZ_ISOLATION_MODE}
           --allow ${CMAKE_CURRENT_SOURCE_DIR}/tools/signing-allowed-calls.txt
+          --allow ${CMAKE_CURRENT_SOURCE_DIR}/tools/channel-allowed-calls.txt
+          --allow ${CMAKE_CURRENT_SOURCE_DIR}/tools/onion-allowed-calls.txt
+          --allow ${CMAKE_CURRENT_SOURCE_DIR}/tools/payment-allowed-calls.txt
           $<TARGET_FILE:gazpacho_node_isolation_test> --sources ${CMAKE_C_COMPILER}
           "${GZ_NODE_SCAN_FLAGS} -DGZ_TEST_KINDS" ${GZ_NODE_SOURCES})
 add_library(isolation_sneaky OBJECT tests/isolation/sneaky.c)
@@ -347,6 +363,10 @@ target_compile_options(gz-net PRIVATE ${GZ_NEW_CODE_WARNINGS})
 gz_add_test(net_noise tests/net/test_noise.c gazpacho_net)
 gz_add_test(net_frame tests/net/test_frame.c gazpacho_net 20000)
 gz_add_test(net_conn  tests/net/test_conn.c  gazpacho_net)
+# The member's pin guard and interrupted reads and writes, under injected
+# faults (GNU ld's --wrap): faults the real system does not make on demand.
+gz_add_test(net_conn_faults tests/net/test_conn_faults.c gazpacho_net)
+target_link_options(test_net_conn_faults PRIVATE "LINKER:--wrap=gz_noise_remote_static,--wrap=recv,--wrap=send")
 gz_add_test(net_envelope tests/net/test_envelope.c gazpacho_net)
 gz_add_test(net_lnmsg tests/net/test_lnmsg.c gazpacho_net)
 gz_add_test(net_peers tests/net/test_peers.c gazpacho_net)
@@ -500,6 +520,9 @@ if(Python3_FOUND)
   # The independent coin ledger (docs/SLICE-1.5-PLAN.md, P1), on recorded
   # answers only: no network.
   add_test(NAME chain_ledger COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_chain_ledger.py)
+  # The regtest look-alike writes package answers byte for byte as the real
+  # servers' electrs does (D-pkgfix-1): against the recorded and written answers.
+  add_test(NAME chain_electrs_format COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_electrs_format.py)
   # tools/slice1-run.py: the API run signs in again only after an idle sign-out; --idle-ms floor
   add_test(NAME slice1_run_idle COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_slice1_run.py)
   # The zero-balance gate (safety-rule.md 12): its required tests stay, run here from this build and report at
@@ -626,6 +649,10 @@ endif()
 add_subdirectory(core/tree)
 add_subdirectory(core/funding)
 add_subdirectory(core/exit)
+add_subdirectory(core/channel)
+add_subdirectory(core/onion)
+add_subdirectory(core/payment)
+add_subdirectory(core/close)
 
 # --- storage encryption (ports/storage/crypto): libsodium, outside the core ---
 add_subdirectory(ports/storage/crypto)
@@ -640,6 +667,18 @@ target_include_directories(test_signing_wb PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/c
 target_link_libraries(test_signing_wb PRIVATE gazpacho_core secp256k1 gazpacho_sim gazpacho_superscalar gazpacho_tree)
 target_compile_options(test_signing_wb PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)
 add_test(NAME signing_wb COMMAND test_signing_wb)
+
+# The cooperative close's round (purpose 4, spec/close.md 6.3 to 6.6) through the engine, white-box as
+# above, with the close library's member checks (core/close) as the builder and the at-signing hook.
+add_executable(test_close_round tests/signing/test_close_round.c core/signing/sign_tx.c core/signing/round_msg.c
+               core/close/close.c)
+set_target_properties(test_close_round PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(test_close_round PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/signing/include
+                           ${CMAKE_CURRENT_SOURCE_DIR}/core/close/include
+                           ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/include ${secp256k1-zkp_SOURCE_DIR}/include)
+target_link_libraries(test_close_round PRIVATE gazpacho_core secp256k1 gazpacho_sim gazpacho_superscalar gazpacho_tree)
+target_compile_options(test_close_round PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)
+add_test(NAME close_round COMMAND test_close_round)
 
 # BIP 327's vectors (the pinned library's copy, src/modules/musig/vectors.h)
 # through the calls the engine makes.

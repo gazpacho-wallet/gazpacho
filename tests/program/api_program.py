@@ -528,6 +528,24 @@ def main():
             st, e = p.call("POST", "/factories/fac_nothing/leave-alone", body)
             check(st == 400 and e and e.get("code") == "missing_field" and e.get("field") == "/" + k,
                   "leave-alone without %s: 400 missing_field" % k, (st, e))
+        # the cooperative close (16.5): a factory the view does not hold is 404 on every call; the approval is
+        # kind A with confirm "close" and the host's close echoes a preview (400 missing_field first)
+        for m, path, body in (("GET", "/factories/fac_nothing/close", None),
+                              ("POST", "/factories/fac_nothing/close/preview", {}),
+                              ("POST", "/factories/fac_nothing/close/decline", {"request_id": "close_decline_0001"})):
+            st, e = p.call(m, path, body)
+            check(st == 404 and e and e.get("code") == "not_found", "%s %s of a factory not held: 404" % (m, path), (st, e))
+        full = {"request_id": "close_approve_000001", "confirm": "close", "passphrase": PASS}
+        for k in ("confirm", "passphrase"):
+            body = dict((a, b) for a, b in full.items() if a != k)
+            st, e = p.call("POST", "/factories/fac_nothing/close/approve", body)
+            check(st == 400 and e and e.get("code") == "missing_field" and e.get("field") == "/" + k,
+                  "close approve without %s: 400 missing_field" % k, (st, e))
+        st, e = p.call("POST", "/factories/fac_nothing/close", {"request_id": "close_start_00000001", "confirm": "close"})
+        check(st == 400 and e and e.get("code") == "missing_field" and e.get("field") == "/preview_id",
+              "the host's close without its preview: 400 missing_field", (st, e))
+        st, e = p.call("POST", "/factories/fac_nothing/close/preview", {"feerate_sat_kvb": "fast"})
+        check(st == 400 and e and e.get("field") == "/feerate_sat_kvb", "a preview rate that is not a number: 400", (st, e))
         st, e = p.call("POST", "/discovery/query", {"host": "not a host"})
         check(st == 400 and e and e.get("code") == "bad_host_address", "a host address that is not one: 400", e)
         # a deadline is the person's and in the future (15.1): none, or one past, is a problem of
@@ -571,10 +589,22 @@ def main():
         check(200 <= st < 300 and op and str(op.get("id", "")).startswith("lob_") and op.get("stage") == "open",
               "open: the hosted lobby itself, with its id and stage", (st, op))
         # the limit holds (storage: one password check a second): a sign-in at once after
-        # the open's check is refused 429 rate_limited with retry_after_s, never checked
-        st, e = p.call("POST", "/session", {"passphrase": PASS})
+        # a check is refused 429 rate_limited with retry_after_s, never checked. The
+        # storage counts in whole seconds (blocked until the next second), so a sign-in
+        # that lands past a second boundary is rightly checked; the open's answer waits
+        # for its view object, which under load can cross that boundary (CI run
+        # 48758054832). An accepted sign-in is itself a fresh check: the next sign-in,
+        # sent at once, must be refused, unless that pair too straddles a boundary.
+        # Five pairs cannot all do so; a limiter that never refuses still fails here.
+        tries = []
+        for _ in range(5):
+            st, e = p.call("POST", "/session", {"passphrase": PASS})
+            tries.append((st, (e or {}).get("code")))
+            if st != 200:
+                break
+            p.session = e.get("session") or p.session   # the sign-in's session takes over (handover)
         check(st == 429 and e and e.get("code") == "rate_limited" and ((e.get("params") or {}).get("retry_after_s") or 0) >= 1,
-              "a second password check within the second: 429 rate_limited with retry_after_s", (st, e))
+              "a second password check within the second: 429 rate_limited with retry_after_s", (st, e, tries))
         st, hl = p.call("GET", "/host/lobbies/" + str((op or {}).get("id")))
         check(st == 200 and hl and hl.get("id") == (op or {}).get("id"), "the opened lobby reads back", (st, hl))
         host = NOBODY_KEY + "@127.0.0.1:%d" % free_port()

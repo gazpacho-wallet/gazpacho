@@ -1,0 +1,1 @@
+{"package_msg":"transaction failed","tx-results":{"c47686307c3a330cef3a2066de6aef3357e0d186263c0ea34f7479b42d3f2fcd":{"txid":"007eb1735bda195614e251db66d7cfc1f9ad8a169f3fdfd1841053de2ff00ab6","other-wtxid":null,"vsize":null,"fees":null,"error":"min relay fee not met, 0 < 167"}},"replaced-transactions":[]}

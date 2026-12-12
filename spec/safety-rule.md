@@ -397,6 +397,8 @@ If any check fails, the member's software sends nothing for that request, tells 
 
 A channel is funded by an output of a leaf transaction. When the tree under a channel changes, that output changes. In 1.0.0 trees are advanceless (owner decision 9, 2026-11-12: fixed levels only), so it happens only through rotation, which creates a new factory and a new funding output. From 1.1.0, **a state update in a timed layer** also changes it: it rebuilds every transaction below it, so every channel below gains a new anchor. Leaf changes are 1.1.0 work (section 4.2).
 
+[MILESTONE-ONLY] MT-15, Advanceless tree. Here: "in 1.0.0 trees are advanceless": a channel's funding output moves only by rotation. Real 1.0: shared leaves (K > 1) whose sales chain new pseudo-Spilman states, and at most one timed layer if signet shows stock running out. Designed: `docs/full-scope/02-liquidity-sales.md` 4; `docs/full-scope/03-timed-levels.md` 4.
+
 ### 4.1 Rules for the channel engine
 
 These are requirements on the channel engine, which is not specified yet (section 4.3).
@@ -408,6 +410,8 @@ These are requirements on the channel engine, which is not specified yet (sectio
 5. **Unfinished rounds.** A member that has sent partial signatures and lacks the result stays paused on every affected channel. It asks for the result on every reconnect (`round_status_request`). If the round is not resolved within the unfinished deadline set in its conditions, it exits; a creation round, which has nothing to exit, becomes Abandoned instead (section 2). It never behaves as if only the old state exists. (Draft 2 also said "keeps both anchors current"; while paused nothing changes, so there was nothing to keep current. Review 2, N14.)
 
 ### 4.2 Not specified yet: the leaf change (to be specified with 1.1.0 sales)
+
+[MILESTONE-ONLY] MT-16, No liquidity sales; receiving room fixed for the factory's life. Here: "not specified yet": no sale or leaf change exists. Real 1.0: liquidity sales in K > 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15). Designed: `docs/full-scope/02-liquidity-sales.md` 4.
 
 Draft 2's rule 6 (the order of a leaf change), its owed row for "a liquidity change on the member's leaf", and its tier "Leaf change" in the signing round described an operation that 1.0.0 does not have and 1.1.0 will not use. They are withdrawn. Nobody should build from them.
 
@@ -474,6 +478,8 @@ Always from the member's own records, never from the request. Stated after the c
 
 **Owner decision 9 (2026-11-12): 1.0.0 trees have no timed layers.** This section applies from 1.1.0; its "In 1.0.0" paragraph is kept as the reasoning behind that decision.
 
+[MILESTONE-ONLY] MT-17, Advanceless tree. Here: no timed layers; this section's "In 1.0.0" reasoning. Real 1.0: shared leaves (K > 1) whose sales chain new pseudo-Spilman states, and at most one timed layer if signet shows stock running out. Designed: `docs/full-scope/02-liquidity-sales.md` 4; `docs/full-scope/03-timed-levels.md` 4.
+
 **This section is reasoning from the imported code. It has not been checked against the design posts (ZmnSCPxj, Delving topics 1143 and 1242) or by a simulator test.** It replaces draft 2's statement that losing the race is "loss, not delay" for every member, which review 2 (N3) showed to be overstated once rule 3 is applied.
 
 **What the code does.**
@@ -489,6 +495,8 @@ Always from the member's own records, never from the request. Stated after the c
 **How C4 classifies an old layer state.** As (a), harmless, when its capacity covers the balance. Otherwise as (c), outraced, with R = one step of that layer.
 
 **In 1.0.0** (no sales), the capacity under an old state equals the capacity under the new one, and a balance never exceeds capacity. So every old layer state is (a). Consequences:
+
+[MILESTONE-ONLY] MT-18, No on-chain reserve; old-state window equal to the revocation window. Here: "every old layer state is (a)" and the needless race fee. Real 1.0: a member above its coverage keeps a small on-chain coin (decision 5); under a timed layer such a member may have about a day (03). Designed: `docs/full-scope/02-liquidity-sales.md` 6.3; `docs/full-scope/03-timed-levels.md` 7.
 
 - The race does not set the maximum safe absence (section 7).
 - Draft 2's requirement that the member fund the race fee from its own coins is not needed. That removes the collision with owner decision 6 (no on-chain reserve in 1.0.0).
@@ -663,6 +671,8 @@ Slice 1 (`docs/SLICES.md`): one host and at least three members, on separate pro
 4. **Funding deadline: 36 blocks** after the block that was the member's chain tip when it sent `round_ack`. The host broadcasts as soon as it holds every ack; at 0.1 sat/vB, on signet, the funding may wait several blocks, and 36 (about six hours) leaves room for that and for a host restart and rebroadcast, while staying far inside T1's life: funding buried at the deadline still leaves over 100 blocks before the leaves' timeouts, so the C11 re-check passes.
 5. **Unfinished deadline: one signing budget** (the terms' `signing_budget_ms`, 10 minutes in T1) on the member's own clock, counted from when the member sent its partial signatures. Within the budget the host may legitimately still be collecting, combining or resending results (`round_status_request`); past it the host's own terms say the round is over. A creation round still Unfinished then becomes **Abandoned** (there is nothing to exit, since nothing is owed until funding is buried); its records stay, and it becomes Dead if a funding input is spent elsewhere.
 6. Confirmation allowance per transaction for the exit-time sum (section 7, open point 7): A = 6 blocks, with burial B = 3 and the margin M = 14 blocks of `spec/exit.md` 4.3 (M_safe 6, M_lag 2, M_spike 6), judged against H_leaf = E − 10·d. For Slice 1's C8 check this gives `leave_by` at E − 50, E − 66 and E − 82 at depths 1, 2 and 3, which T1 passes with room to spare (vectors X3). Draft 4 said a margin of 6 against the end height; both were too loose.
+
+[MILESTONE-ONLY] MT-19, The zero-balance gate's INTERIM parts. Here: Slice 1 values 1 and 2 (the INTERIM profile's refusal of a payout; the host's recovery by timeout). Real 1.0: the INTERIM branch retired; the design-2 re-run stays. Designed: `docs/design-2026-12/DESIGN-2-BUILD.md` 2.4.
 
 ## 13. How it is tested
 

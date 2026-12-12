@@ -96,7 +96,7 @@ planned-txid-failed-ends ## exit_engine.c ## if (t->failed || (t->known && confs
 planned-end-two-batches ## exit_engine.c ## || (st = save(out, r, 2)) != GZ_OK) ## || (st = save(out, r, 1)) != GZ_OK || (st = save(out, r + 1, 1)) != GZ_OK)
 setplan-no-watch ## exit_engine.c ## return plan->host ? watch(x, K_IN, 0, out) : GZ_OK; ## return GZ_OK;
 resume-planned-no-watch ## exit_engine.c ## if (!x->started) return x->plan.host ? watch(x, K_IN, 0, out) : GZ_OK; ## if (!x->started) return GZ_OK;
-load-end-without-start ## exit_engine.c ## if (!x->started) return GZ_ERR_CORRUPT;\n        if (at.incarnation ## (void)0;\n        if (at.incarnation
+load-end-without-start ## exit_engine.c ## if (!x->started) return GZ_ERR_CORRUPT;\n            if (at.incarnation ## (void)0;\n            if (at.incarnation
 load-pair-any-end ## exit_engine.c ## && !(x->plan.host && v.data[0] == GZ_XE_END_FUNDING_SPENT && x->reason == GZ_XE_WHY_HOST_AUTO)) ## && 0)
 load-rate-optional ## exit_engine.c ## if (r != 1 || v.len != 4 || gz_get_u32(v.data) == 0) return GZ_ERR_CORRUPT; ## if (r == 1 && (v.len != 4 || gz_get_u32(v.data) == 0)) return GZ_ERR_CORRUPT;
 load-rate-zero ## exit_engine.c ## if (r != 1 || v.len != 4 || gz_get_u32(v.data) == 0) return GZ_ERR_CORRUPT; ## if (r != 1 || v.len != 4) return GZ_ERR_CORRUPT;
@@ -149,6 +149,7 @@ j1-output-mixed ## exit_engine.c ## sp.data[45 * k + 44] > GZ_XE_END_VOID_FUNDIN
 j1-output-interim ## exit_engine.c ## if (sp.data[45 * k + 44] < GZ_XE_END_ALL_SIGNED_CLOSE || ## if (sp.data[45 * k + 44] < GZ_XE_END_TREE_PATH_DONE ||
 j1-step-other-kind ## exit_engine.c ## if (r == 1 && (sp.data[0] >= GZ_XE_KIND_PAYOUT || sp.data[0] != x->plan.node[x->plan.step[i].node].kind)) ## if (r == 1 && (sp.data[0] >= GZ_XE_KIND_PAYOUT))
 j1-step-payout-kind ## exit_engine.c ## if (r == 1 && (sp.data[0] >= GZ_XE_KIND_PAYOUT || sp.data[0] != x->plan.node[x->plan.step[i].node].kind)) ## if (r == 1 && (sp.data[0] < GZ_XE_KIND_PAYOUT && sp.data[0] != x->plan.node[x->plan.step[i].node].kind))
+# survivor: j1-step-payout-kind equivalent since W1 (d2-cw): a step record of kind payout or distribution goes to the held-payout branch above (its index, txid and spent outpoint the held payout's), so a tree step reaching this line has a kind below GZ_XE_KIND_PAYOUT and the first test is a second guard; test_j1_step_kind still shows the payout kind on a tree step refused (GZ_ERR_CORRUPT)
 j1-step-spent-ignored ## exit_engine.c ## if ((r = gz_rec_find(s, SP_SPENT, &sp)) != 0) return GZ_ERR_CORRUPT; ## (void)0;
 j1-held-whole-tree ## exit_engine.c ## if (own < p->first || own >= (uint32_t)p->first + p->count) continue; ## if (own < p->first) continue;
 j1-held-unverified ## exit_engine.c ## if (verify(verify_ctx, h->tx, h->len, p->spent_amount, p->spent_script) != 1) return GZ_XE_HELD_BAD_SIGNATURE; ## (void)verify_ctx;
@@ -203,3 +204,16 @@ w1-leaf-wait-late ## exit_engine.c ## return (int64_t)x->tip < (int64_t)p->end_h
 w1-leaf-wait-early ## exit_engine.c ## return (int64_t)x->tip < (int64_t)p->end_height - (int64_t)nd->spare_csv + (int64_t)p->c.B; ## return (int64_t)x->tip + 1 < (int64_t)p->end_height - (int64_t)nd->spare_csv + (int64_t)p->c.B;
 l1-own-payout-s8 ## exit_engine.c ## if (kind != K_ANCHOR && own_payout(x, kind, i, f->spender)) return GZ_XE_S1; ## (void)0;
 w1-path-done-held ## exit_engine.c ## if (x->st[i - 1].state == GZ_XE_ST_BURIED && !x->have_held) return end_exit(x, GZ_XE_END_TREE_PATH_DONE, out); ## if (x->st[i - 1].state == GZ_XE_ST_BURIED) return end_exit(x, GZ_XE_END_TREE_PATH_DONE, out);
+# W3 (the locked watcher runs W1 from the bundle): each killed by test_w3_locked or test_w3_refusals.
+xb-payouts-not-loaded ## exit_bundle.c ## if (GZ_XB_RULE(GZ_XB_RULE_PAYOUTS)) { ## if (0) {
+xb-host-plan-runs ## exit_bundle.c ## if (x->plan.host) return GZ_XB_NOT_PAYOUT; ## (void)0;
+xb-entry-any-field ## exit_bundle.c ## static int entry_type(uint64_t t) { return t == E_PLAN || t == E_HELD; } ## static int entry_type(uint64_t t) { (void)t; return 1; }
+xb-contents-gap ## exit_bundle.c ## if (gz_rec_find(contents, C_FIRST + 2u * m, &v) != 0) return -1; ## (void)m;
+xb-contents-format ## exit_bundle.c ## v.data[0] != GZ_XB_FORMAT ## 0
+xb-contents-any-field ## exit_bundle.c ## if (!entry || !contents.data || !types_ok(contents, contents_type)) return -1; ## if (!entry || !contents.data) return -1;
+xb-entry-scope-kept ## exit_bundle.c ## memcpy(out + *at - rec.len + off, to, 32); ## (void)off; (void)to;
+xb-local-no-xor ## exit_bundle.c ## for (size_t k = 0; k < 4; k++) local[k] ^= v.data[32 + k]; ## ;
+xb-load-scope-unchecked ## exit_bundle.c ##         memcmp(sc.data, local, 32) != 0)\n        return GZ_XB_CORRUPT; ##         0)\n        return GZ_XB_CORRUPT;
+# survivor: xb-load-scope-unchecked equivalent: without the loader's own check the engine is initialised with the local number and ignores a plan whose scope field holds anything else (another factory's), so the entry is still refused GZ_XB_CORRUPT (test_w3_refusals: the lobby id carried); kept as defence in depth (rev207b M-2)
+xb-held-missing ## exit_bundle.c ## gz_rec_find(entry, E_HELD, &held) != 1) ## gz_rec_find(entry, E_HELD, &held) < 0)
+# survivor: xb-held-missing equivalent: gz_xb_load's record views start empty, so an entry without its payouts_held field hands the engine an empty record, which gz_xe_load refuses (no held payouts: GZ_XB_CORRUPT); test_exit_engine's W3 case "a field missing" shows the entry refused either way. Before the views were initialised the mutant read stack bytes there.

@@ -84,6 +84,11 @@ static const char *const ATTENTION[][2] = {
     {"funding_unwatched", "important"},     /* an acked factory not followed as a watched one (re-reviews of #137) */
     {"watch_dropped", "important"},         /* safety-rule.md C7: a lobby left to make room in the watch budget */
     {"watch_budget_full", "important"},     /* safety-rule.md C7: a proposal refused with reason 129 */
+    {"lobby_starts_soon", "heads_up"},      /* 11.4 gap 6 (S1): important for a locked seat, which the program raises */
+    {"host_sweep_below_floor", "important"},  /* 15.6 (S1.5, INTERIM) */
+    {"host_recovery_held", "important"},    /* 15.6 (S1.5, INTERIM) */
+    {"host_recovery_unplanned", "at_risk"}, /* 15.6 (S1.5, INTERIM) */
+    {"host_recovery_unheld", "at_risk"},    /* 15.6 (S1.5, INTERIM): the signer refused the take-back; UX-D9 */
     {"funded_not_live", "important"},       /* safety-rule.md section 2, C11: funded, not live for this member */
 };
 

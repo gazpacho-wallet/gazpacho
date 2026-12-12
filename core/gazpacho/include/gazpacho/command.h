@@ -12,7 +12,9 @@
  *
  * The composite routes a command by its code's high byte, the AREA RANGE:
  * 0x01xx lobby (the command names the slot), 0x03xx funding, 0x04xx node
- * (the signing gate), 0x0dxx local API, 0x7exx test (test builds only). A
+ * (the signing gate), 0x05xx channel (the program's own: the locked
+ * watcher's claims at an unlocked start), 0x0dxx local API, 0x7exx test
+ * (test builds only). A
  * code no engine takes, or a command without a code, is answered with the
  * command-result notice `unknown_command` (status 404): a user can send
  * anything, so it is never an error (node.h, the engine rule).
@@ -51,6 +53,9 @@
 #define GZ_VIEW_DOING       8
 #define GZ_VIEW_CONNECTION  9
 #define GZ_VIEW_DISCOVERY   10  /* a query to a host for its lobbies (view.h) */
+#define GZ_VIEW_PAYMENT     11  /* a payment sent (view.h, SL2-E2b) */
+#define GZ_VIEW_INVOICE     12  /* an invoice and its payment received */
+#define GZ_VIEW_CHANNEL     13  /* a channel: what it can send and receive (row 234) */
 
 /* Records of a view object. */
 #define GZ_VIEW_REC_ID      0
@@ -79,6 +84,13 @@
 #define GZ_CMD_RANGE_LOBBY   0x01
 #define GZ_CMD_RANGE_FUNDING 0x03
 #define GZ_CMD_RANGE_NODE    0x04
+#define GZ_CMD_RANGE_PAYMENT 0x06   /* the payment part (chanpart.c, SL2-E2b) */
+#define GZ_CMD_RANGE_CHANNEL 0x05   /* the program's own, never the API's (chanpart.c) */
+/* The locked watcher's claims (storage 8.7.4 rule 6; rev2nd203 M-6): record
+ * 12 holds every claim of watch.gzl, each GZ_CHPF_CLAIM_LEN bytes. The node
+ * records those that name its own penalties, in one batch, as
+ * written_while_locked, and shows each as fact only once the chain shows it. */
+#define GZ_CMD_CHAN_LOCKED_CLAIMS 0x0501
 #define GZ_CMD_RANGE_EXIT    0x07
 
 /* Leaving alone (local-api.md 16.3; the exit engine, P4). Argument 12: the
@@ -104,6 +116,22 @@
  * a host without exit memory or slots). In the node's bracket, like
  * leave-alone, so a retry of its request id is answered again. */
 #define GZ_CMD_EXIT_RECOVER        0x0703u
+/* The cooperative close (spec/close.md; local-api.md 16.5). A member's word on
+ * a close of one factory: argument 12 the scope, 14 the value (u8: 1 approve,
+ * 2 decline, 0 withdraw), saved as close_approval. While it stands (1 or 2)
+ * the member keeps a link to the factory's host, so that a close check can
+ * reach it, and answers the check by it. 200; 400 bad_request; 404
+ * no_such_factory (no Live factory of this member for the scope); 409
+ * factory_ended; 503 close_unavailable (no close memory). */
+#define GZ_CMD_CLOSE_APPROVE       0x0704u
+/* The host's close of one factory: argument 12 the scope, 14 the close's rate
+ * (u32, sat/kvB; absent: 100, the owner's 0.1 sat/vB). Sends close_check to
+ * every member; with every answer ready, saves close_plan and proposes. 202
+ * begun; 400 bad_request (a rate below 100); 404 no_such_factory (no Live
+ * factory hosted for the scope); 409 close_in_progress, recovering (the
+ * host's recovery has started), too_late (the tip past close.md H40 item 8's
+ * bound), factory_ended; 503 close_unavailable, chain_in_doubt (no tip). */
+#define GZ_CMD_CLOSE               0x0705u
 #define GZ_CMD_RANGE_API     0x0d
 #define GZ_CMD_RANGE_TEST    0x7e
 
