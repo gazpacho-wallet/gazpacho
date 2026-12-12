@@ -151,6 +151,10 @@ Not reviewed. Built on tentative owner decisions (2026-12-07); to be compared wi
 | `settings_changed` activity entries for the mode (its `params.scope = "diagnostics"`) | 19 (no new kind) |
 | `GET /api/v1/about` gains `diagnostics_default` (`on`, `off`) | 20.4 |
 
+## Changes, 2026-12-09: towers (the tower build plan's E4)
+
+Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Attention codes `no_live_tower`, `tower_behind` and `tower_lost_data` (11.4); the tower setting and its list with the last-heard light (20.2.1; `last_heard_light` worked out by the program, and both instants as Unix seconds, added with the build's TB-M6); the strip's `watching.towers`. Answers `watchtower.md` open point WT-5.
+
 ## Changes, 2026-12-08: design-2 outcomes (DESIGN-2-BUILD S4)
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Not itself reviewed. A marked, dated exception to the frozen proto specs, as S3's below (D2B-19).
@@ -1934,6 +1938,9 @@ The example shows a 1.0.0 member with a live channel. **In Slice 1**, which has 
 | `idle_lock_waiting` | important; `act_now` once the earliest deadline is within `WAKE_LEAD` or past | The first `idle_lock.waiting_for` item, and `due` (its deadline, or `null` for a round or hosting): the idle lock is due but held (4.10 IL-6) | Slice 2 (B0-13) |
 | `lock_not_done` | important until seen | `items`: a manual lock was not done, because a deadline-bound action the person had not confirmed appeared during its wait (4.10 IL-5). The wallet stays unlocked | Slice 2 (B0-13) |
 | `nobody_watching` | at_risk | `safe_absence_blocks`. Raised alongside the locked headlines `nobody_watching_locked` and `nobody_watching_at_risk`, which are different codes (4.7; cross-spec review D16) | 1.0.0 |
+| `no_live_tower` | at_risk while any channel's balance is above `UNPROTECTED_MAX`, important otherwise | `since_at`, `towers` (how many are set), `counting` (how many count, `watchtower.md` 7.2), `held` (true while the next update of such a channel is held, `exit.md` CH-20 (b)). No counting copy is live (`watchtower.md` 6). Cleared at the first status check that finds one live | 1.0.0 (tower build plan E4; tentative, 2026-12-07) |
+| `tower_behind` | important | `tower_id`, `tip_height` (the tower's), `our_height`: the tower's signed tip is more than 2 blocks behind the wallet's, or not on its chain | 1.0.0 (E4) |
+| `tower_lost_data` | important; at_risk when it was the only counting copy | `tower_id`, `since_at`: a `check` over a fresh challenge did not match the blob's bytes, or `blob_count` fell below what the tower acknowledged. Every blob of the session is resent; the tower does not count until it acknowledges them again | 1.0.0 (E4) |
 | `watching_behind` | at_risk | `minutes` | 1.0.0 |
 | `funding_reorganised` | at_risk | `factory_id` | 1.0.0 |
 | `old_state_published` | at_risk | `factory_id`, `answer` (`sent`, `confirmed`, `buried`) | 1.0.0 |
@@ -3205,6 +3212,31 @@ Nothing in any scope switches off a safety check, the two-server rule, saving be
 | Read-only: `safe_absence_blocks`, `state`, `health`, `planned_alerts` | | Status, computed |
 
 `POST /api/v1/settings/watching/offline` (1.0.0), `{ "on": true, "confirm": "nobody_watching" }` or `{ "on": false }`, fresh sign-in either way. Going offline stops every outside connection; `watching.state` becomes `nobody_offline` and `connection.chain.state` `offline_by_choice`. It is a deliberate button in Watching, never a one-tap switch in the strip (critique, rule table). **Locking the wallet** while anything needs watching is confirmed the same way (4.7), with `confirm_locked` naming what the watcher still does. The watcher's "maximum privacy" switch (storage 8.7.5: off means a locked wallet watches nothing) is a field here, `watch_while_locked` (1.0.0, `true` by default, **open**, owner decision), with `confirm: "nobody_watching"` to turn it off. **While any factory has something to take out** it is refused (`409 something_to_take_out`) unless the request also carries `confirm_leave_by_height`, the earliest `leave_by` it puts at risk, which the warning names (`spec/exit.md` W5; review R12).
+
+### 20.2.1 Towers: `GET /api/v1/settings/watching/towers` (1.0.0)
+
+Added 2026-12-09 (the tower build plan's E4, TB-S3; built on tentative owner decisions of 2026-12-07, to be compared with the owner's final answers). The towers that hold the member's state and backup blobs (`watchtower.md`).
+
+```json
+{ "towers": [ { "id": "twr_1", "key": "02…", "address": "203.0.113.5:9911", "source": "built_in"|"added",
+                "hosts": false, "counts": true, "state": "live"|"behind"|"not_answering"|"lost_data"|"unchecked",
+                "last_live_at": 1794434400, "last_heard_at": 1794434400, "last_heard_light": "green"|"amber"|"red"|"grey",
+                "tip_height": 330437, "acked": 12, "pending": 0, "retain_until_min": 383000 } ],
+  "watch_by_height": 382856 }
+```
+
+- `state` is `watchtower.md` 6's: `live` when the last status check verified over a fresh challenge, the tip is on the wallet's chain and at most 2 blocks behind, `blob_count` is at least `acked` and the random `check` matched; `behind`, `not_answering` (no answer, a refused or bad signature), `lost_data` (a `check` or the count did not match); `unchecked` before the first check. `last_live_at` is when it was last `live`, `last_heard_at` when it last answered at all (Unix seconds, or null when never; past instants, not 7.2 dates, which count toward a deadline). `last_heard_light` is the **last-heard light**, worked out by the program: green within one status interval (`watchtower.md` 6) of the last answer, amber within a day, red beyond, grey when never.
+- `hosts`: marked as the host's tower (by the person, or because its key is a host's node key or one the host announced). Such a tower is kept but **never counts** (`counts` false, `watchtower.md` 7.2).
+- `watch_by_height` is `exit.md` 10.2's `watch_by` as `watchtower.md` 2.5 caps it: never later than the earliest `retain_until_min` of a counting tower less 144 blocks. When a channel's only counting copy is a folder, the strip shows the watch interval as the longest the device may stay off.
+
+| Call | Notes |
+|---|---|
+| `POST /api/v1/settings/watching/towers` | `{ "address": "<66 hex>@host:port", "confirm_address", "hosts": false }`, fresh sign-in. The wallet connects, checks `tower_terms` (network, `max_blob`, `max_retention` at least 52,560 except on regtest) and refuses `tower_refused` with the reason. A tower added later is backfilled with every factory blob from `j = 0` before it counts (`watchtower.md` 2.4.1) |
+| `PATCH /api/v1/settings/watching/towers/{id}` | `{ "hosts": true|false }`, fresh sign-in. Marking a tower as the host's makes it stop counting at once |
+| `DELETE /api/v1/settings/watching/towers/{id}` | `{ "confirm_id" }`, fresh sign-in. The built-in default may be removed; the cap of `exit.md` CH-20 (a) then applies until another tower counts |
+| `POST /api/v1/settings/watching/towers/check` | Asks every tower's status now (`watchtower.md` 6). `{ "towers" }` |
+
+The strip's `watching` gains `towers: { "set", "live", "counting", "last_live_at" }`; `no_live_tower` (11.4) is raised from the same values.
 
 ### 20.3 Connections: `GET`/`PATCH /api/v1/settings/connections` (S1 read; 1.0.0 write)
 

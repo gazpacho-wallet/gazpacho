@@ -69,6 +69,14 @@ gz_conn_err_t gz_conn_accept(gz_conn_t *c, int listen_fd, const secp256k1_contex
                              const uint8_t ls_priv[32], gz_net_random_t random,
                              const gz_conn_limits_t *limits, gz_conn_member_fn is_member, void *member_ctx);
 
+/* Host side, for a listener that accepts sockets itself (its own caps
+ * before any handshake): the responder's handshake on an accepted socket,
+ * within limits.handshake_ms, then is_member. fd is c's from the call on:
+ * closed on any failure, and by gz_conn_close. */
+gz_conn_err_t gz_conn_accept_fd(gz_conn_t *c, int fd, const secp256k1_context *secp, const uint8_t ls_priv[32],
+                                gz_net_random_t random, const gz_conn_limits_t *limits, gz_conn_member_fn is_member,
+                                void *member_ctx);
+
 /* Member side: connect to a numeric host:port and complete the handshake as
  * initiator against the pinned host key. The handshake fails unless the host
  * holds that key. */

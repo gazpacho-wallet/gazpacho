@@ -3227,6 +3227,113 @@ assert tree_digest.hex() == "3c5302b30ce340eb97edd0029aa56e07bacc81b9c4f28a26ec1
 assert round_id.hex() == "56816d059a569223e59a859c9281c1bc9fbdb91d5d0cf3efda45a9799cebd9b1"
 print("\n== terms.md: T8 done")
 
+# ===================================================== watchtower.md ==========
+# TB-S5 (the tower build plan's E7): W0 the message type, W1 a state blob, W2
+# backup locators and keys under two tower keys, W3 factory-backup locators and
+# keys for j = 0 and 1 and one XChaCha20 blob with a fixed test nonce, W4 the
+# tower's signed answers, W5 the member's request digests, W6 ladder locks,
+# W7 a session_open on the wire and a store in parts. Built on tentative owner
+# decisions (2026-12-07). tests/tower/test_tower_vectors.c checks the C library
+# against every value printed here. TEST KEYS ONLY.
+print("\n== watchtower.md 16: W0 to W7")
+d = hashlib.sha256(b"gazpacho tower message").digest()
+W_TYPE = (int.from_bytes(d[:2], "big")) | 0x8001
+assert W_TYPE == 47999
+print(f"W0 type: sha256('gazpacho tower message')[0:2] = {d[:2].hex()}; | 0x8001 = {W_TYPE} (0x{W_TYPE:04x})")
+W_T = hashlib.sha256(b"gazpacho tower test txid").digest()       # internal byte order
+W_PT = bytes(range(64))
+W_LOC = W_T[:16]
+W_KEY = hashlib.sha256(W_T).digest()
+W_BLOB = aead_chacha20_poly1305_encrypt(W_KEY, bytes(12), W_PT, b"")
+assert aead_chacha20_poly1305_decrypt(W_KEY, bytes(12), W_BLOB, b"") == W_PT
+print("W1 txid T (internal order) =", W_T.hex())
+print("W1 locator =", W_LOC.hex())
+print("W1 key =", W_KEY.hex())
+show("W1 blob (plaintext 00..3f)", W_BLOB)
+W_ROOT = hashlib.sha256(b"gazpacho tower test backup_root").digest()
+W_TSK = [test_key("tower 1"), test_key("tower 2")]
+W_TK = [compressed(k) for k in W_TSK]
+W_REF = u32(7) + u32(3)
+print("W2 backup_root =", W_ROOT.hex())
+w2 = {}
+for t, tk in enumerate(W_TK):
+    print(f"W2 tower key {t + 1} =", tk.hex())
+    for i in (0, 1):
+        pre = W_ROOT + tk + W_REF + u64(i)
+        loc = tagged_hash("gazpacho/tower-backup-locator", pre)[:16]
+        key = tagged_hash("gazpacho/tower-backup-key", pre)
+        w2[(t, i)] = (loc, key)
+        print(f"W2 tower {t + 1} ref (7, 3) i {i}: locator {loc.hex()} key {key.hex()}")
+assert w2[(0, 0)][1] != w2[(1, 0)][1]
+w3 = {}
+for t, tk in enumerate(W_TK):
+    for j in (0, 1):
+        pre = W_ROOT + tk + u64(j)
+        loc = tagged_hash("gazpacho/tower-factory-backup-locator", pre)[:16]
+        key = tagged_hash("gazpacho/tower-factory-backup-key", pre)
+        w3[(t, j)] = (loc, key)
+        print(f"W3 tower {t + 1} j {j}: locator {loc.hex()} key {key.hex()}")
+W_NONCE = bytes(range(24))
+W_TOMB = u8(1) + u64(0) + u8(2)
+W3_BLOB = W_NONCE + xchacha_encrypt(w3[(0, 0)][1], W_NONCE, W_TOMB, b"")
+assert xchacha_decrypt(w3[(0, 0)][1], W_NONCE, W3_BLOB[24:], b"") == W_TOMB
+show("W3 blob: tower 1, j 0, nonce 00..17, a tombstone (version 1, j 0, status 2)", W3_BLOB)
+W_SSK = test_key("tower session")
+W_SES = xonly(W_SSK)
+W_CH = hashlib.sha256(b"gazpacho tower test challenge").digest()
+W_TIP = hashlib.sha256(b"gazpacho tower test tip").digest()
+W_BH = hashlib.sha256(W_BLOB).digest()
+d_ack = tagged_hash("gazpacho/tower-ack", W_SES + W_LOC + u8(1) + u32(400000) + u32(300000) + W_BH)
+W_ANS = hashlib.sha256(W_CH + W_BLOB).digest()
+d_chk = tagged_hash("gazpacho/tower-check", W_SES + W_CH + W_LOC + W_ANS)
+d_sta = tagged_hash("gazpacho/tower-status", W_SES + W_CH + u32(300000) + W_TIP + u32(5))
+print("W4 session x-only key =", W_SES.hex())
+for name, dg in (("stored (kind 1, retain 400000, start 300000)", d_ack), ("checked (answer over W1's blob)", d_chk),
+                 ("tower_status (tip 300000, 5 blobs)", d_sta)):
+    sig = schnorr_sign(dg, W_TSK[0], bytes(32))
+    assert schnorr_verify(dg, xonly(W_TSK[0]), sig)
+    print(f"W4 {name}: digest {dg.hex()}")
+    print(f"   signature by tower 1 (aux 0) {sig.hex()}")
+d_ses = tagged_hash("gazpacho/tower-session", W_TK[0] + W_SES + u32(4096))
+d_sto = tagged_hash("gazpacho/tower-store", W_LOC + u8(1) + u32(400000) + W_BH)
+d_qry = tagged_hash("gazpacho/tower-query", W_TK[0] + W_SES + W_CH + W_LOC)
+d_qst = tagged_hash("gazpacho/tower-query", W_TK[0] + W_SES + W_CH + bytes(16))
+d_ext = tagged_hash("gazpacho/tower-extend", W_TK[0] + W_SES + W_LOC + u32(450000))
+d_del = tagged_hash("gazpacho/tower-delete", W_TK[0] + W_SES + W_LOC)
+for name, dg in (("session_open (size 4096)", d_ses), ("store", d_sto), ("check", d_qry),
+                 ("tower_status_request", d_qst), ("extend (450000)", d_ext), ("delete", d_del)):
+    sig = schnorr_sign(dg, W_SSK, bytes(32))
+    assert schnorr_verify(dg, W_SES, sig)
+    print(f"W5 {name}: digest {dg.hex()}")
+    print(f"   session signature (aux 0) {sig.hex()}")
+W_SESSION_SIG = schnorr_sign(d_ses, W_SSK, bytes(32))
+
+
+def w_lock(k, r, sbd, rush):
+    if k == 0 or r < 2:
+        return 0
+    return k * max(sbd - rush, 0) // (r - 1)
+
+
+for r in (1, 2, 4, 32):
+    print(f"W6 send_by_delta 200, rush 10, R {r}: locks {[w_lock(k, r, 200, 10) for k in range(r)]}")
+assert [w_lock(k, 4, 200, 10) for k in range(4)] == [0, 63, 126, 190]
+W_PROTO = bytes([0x67, 0x7A, 0x74, 0x01])
+w7 = u16(W_TYPE) + W_PROTO + u16(20) + tlv([(2, W_SES), (6, W_SESSION_SIG), (16, u32(4096)), (36, u8(3))])
+show("W7 session_open (regtest, state_blob_size 4096), whole Lightning message", w7)
+w7_blob = bytes((i * 7 + 3) & 0xFF for i in range(70000))
+w7_rec = tlv([(2, W_SES), (4, W_LOC), (6, bytes(64)), (8, u32(400000)), (10, u8(1)), (12, w7_blob)])
+w7_tid = tagged_hash("gazpacho/part", u16(24) + w7_rec)
+w7_count = -(-len(w7_rec) // 65000)
+assert w7_count == 2
+print(f"W7 store of a 70,000-byte blob (zero signature): records {len(w7_rec)} bytes, {w7_count} parts,"
+      f" transfer_id {w7_tid.hex()}")
+for idx in range(w7_count):
+    data = w7_rec[idx * 65000:(idx + 1) * 65000]
+    part = u16(W_TYPE) + W_PROTO + u16(2) + tlv([(2, w7_tid), (4, u16(24)), (6, u32(len(w7_rec))), (8, u16(idx)),
+                                                 (10, u16(w7_count)), (12, data)])
+    print(f"W7 part {idx}: {len(part)} bytes, sha256 {hashlib.sha256(part).hexdigest()}")
+print("== watchtower.md: W0 to W7 done")
 
 # ================================================================ section AC ===
 # specs/02-paths.md and specs/03-transactions.md (part T3, 2026-12-08): the

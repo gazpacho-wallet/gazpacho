@@ -23,7 +23,9 @@ m                                     BIP 32 master: HMAC-SHA512("Bitcoin seed",
 │       │   └── epoch' / i', (i + 1)'
 │       ├── 3'                        a member's process key (the transport's own key; never on the wire)
 │       │   └── k'                    k the first valid of 0, 1, 2, ...
-│       └── 4' to 7'                  channel keys, revocation basepoints and node keys (section 12, Slice 2)
+│       ├── 4' to 7'                  channel keys, revocation basepoints and node keys (section 12, Slice 2)
+│       └── 8'                        the tower backup root (section 13): never a signing key
+│           └── 0'                    backup_root = TH("gazpacho/tower-backup-root", this node's 32-byte secret)
 └── 86'                               BIP 86: the on-chain wallet
     └── coin'                         0 mainnet, 1 every test network (BIP 44 coin type)
         └── 0'                        account 0
@@ -232,3 +234,18 @@ with `s3` the 32-byte secret key at `…/4'/epoch'/c'/3'` and the funding outpoi
 - `[OPTIONS] Finding a confirmed commitment's number after a restore (fix round 2, review rev178a R2-M1) — channel.md 4.1 and D3: no obscured commitment number; CH-23: found by txid or by to_local — options: (a) the obscured number (the format does not carry one); (b) a scan over n matching the to_local or payment-output script; (c) store n in a host-independent copy only — (b), with (c)'s copies used as the scan's starting bound: it needs nothing the restore may have lost, and fails only to a longer scan — revisit if a commitment ever carries its number.`
 - `[UNCLEAR] C12 and CH-18 still name one exception — safety-rule.md C12 lists the branch-5' exception only; exit.md CH-18 and 6.7 say "the one exception" — options: (a) amend C12 and CH-18 here; (b) owe it to the next safety-rule pass — (b): this fixup stays within the keys pass. Until C12 is amended, keys.md 12.2's second exception is the governing text, and it sits inside C12's own "recovery procedure … alone may ever derive old keys" (review rev178a R2-L2) — revisit at the safety-rule pass.`
 - `[UNCLEAR] The host's own sweep after a restore — its per-commitment points are random and journaled, not derived (exit.md CH-OP-3) — options: (a) mirror the exception on 6'; (b) derive the host's points from a seed as the member's — (a) for now: the host's money only — revisit with the host's backup design (SL2-C3c, safety-rule.md H22).`
+
+## 13. The tower backup root (`spec/watchtower.md` 2.4, open point WT-2)
+
+**2026-12-09, the tower build plan's E2 (TB-S2). Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Proposed, not reviewed.**
+
+```
+k            = the 32-byte BIP 32 secret key at m / 254315617' / net' / 8' / 0'   (every step hardened)
+backup_root  = TH("gazpacho/tower-backup-root", k)
+```
+
+- **Its own family.** `8'` sits apart from every factory and contribution branch (`0'`, `2'`), the host key (`1'`), the process key (`3'`) and the channel, revocation and node keys that Slice 2 places at `4'` to `7'` (section 12, on the channel engine's branch; numbered 13 here so the two merge). Nothing else is ever derived under `8'`. It has **no restore epoch**: a seed-only restore must find the same `backup_root` (watchtower.md 2.4.1), so the epoch that separates lobby keys after a restore (`safety-rule.md` R2) cannot be part of it.
+- **Never a signing key.** `k` is only ever an input to the tagged hash; `backup_root` is only ever an input to the locator and key tags of watchtower.md 2.4 and 2.4.1. Neither is passed to a signing, tweaking or public-key function. The hash makes the root a symmetric secret: no point on the curve is ever computed from it, so it cannot be confused with or turned into a key of any coin (`safety-rule.md` C12 untouched). A unit test checks that the derivation never calls a signing function and that the root differs from `k` and from the same path on another network.
+- **Per network.** `net'` separates signet, testnet4 and regtest, so one seed's towers see unrelated locators on each.
+- **Held.** Derived when needed (a backup blob, a factory blob, the restore scan) and wiped after; never stored, never shown, never in a log.
+- **An invalid child** at `8'` or `0'` (about 1 in 2^127 per step): no tower backups can be made from this seed; the wallet says so and counts no tower copy, so CH-20's cap holds (fail closed).

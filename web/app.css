@@ -81,6 +81,7 @@ bdi.other { font-style: italic; }
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--green); flex: none; align-self: center; }
 .dot.warn { background: var(--gold); }
 .dot.bad { background: var(--tomato); }
+.dot.grey { background: var(--edge); }
 .alertbar { padding: 8px 12px; font-size: 14.5px; border-top: 1px solid var(--line); }
 .alertbar.risk { background: var(--tomato-soft); color: var(--ink); border-left: 6px solid var(--tomato); }
 .alertbar.info { background: var(--gold-soft); border-left: 6px solid var(--gold); }
