@@ -57,7 +57,7 @@ static gz_tw_engine *engine(void)
     t.max_sessions_per_addr = 100;
     t.max_sessions_per_prefix = 100;
     t.empty_session_expiry = 144;
-    e = gz_tw_engine_new(tower_sk, &t, NULL, NULL);
+    e = tws_engine_new(tower_sk, &t, NULL, NULL);
     gz_tw_engine_set_tip(e, 100, tip);
     return e;
 }
@@ -135,7 +135,7 @@ static void f1_handshake_stall(void)
             if (f4[i] >= 0) close(f4[i]);
         gz_twsrv_stop(srv);
     }
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
 }
 
 /* ---------------------------------------------------------------- F2 */
@@ -248,7 +248,7 @@ static void f2_scan_rate_limited(void)
     gz_twl_close(&l);
     gz_twsrv_stop(srv);
     gz_twm_session_wipe(&s);
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
 }
 
 /* F4: watch_by is the earliest retain_until less 144, whatever the order */
@@ -338,7 +338,7 @@ static void f5_ping_keepalive(void)
     CHECK(gz_twl_ask(&l, &q, &a) == 0 && a.kind == GZ_TWW_K_TERMS);
     gz_twl_close(&l);
     gz_twsrv_stop(srv);
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
 }
 
 int main(void)
@@ -346,7 +346,7 @@ int main(void)
     if (sodium_init() < 0) return 1;
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     gz_tw_sha256((const uint8_t *)"rev2nd196 tower", 15, tower_sk);
-    if (gz_tw_pubkeys(ctx, tower_sk, NULL, tower_key)) return 1;
+    if (tws_pubkeys(tower_sk, NULL, tower_key)) return 1;
     f4_watch_by();
     f2_scan_rate_limited();
     f1_handshake_stall();

@@ -1047,6 +1047,7 @@ int main(int argc, char **argv)
     int check_only = 0, i, rc = 0;
     gz_tws *store = NULL;
     uint8_t secret[32];
+    gz_sg_tw_key *tkey = NULL;
     size_t entries = 0;
     watch w;
     gz_twsrv *srv = NULL;
@@ -1105,8 +1106,13 @@ int main(int argc, char **argv)
     }
     memset(&w, 0, sizeof w);
     w.cfg = &cfg;
-    w.e = gz_tw_engine_new(secret, &cfg.terms, gz_tws_persist, store);
+    /* the key goes into signer/, which alone signs with it (WT-8). The
+     * program's copy is kept only until the listener has its BOLT 8 static
+     * key (3.4; signer.md 1's transport-key rule), then wiped below. */
+    tkey = gz_sg_tw_key_import(GZ_SG_TW_ROLE_TOWER, secret);
+    w.e = tkey ? gz_tw_engine_new(tkey, &cfg.terms, gz_tws_persist, store) : NULL;
     if (!w.e) {
+        gz_sg_tw_key_free(tkey);
         explicit_bzero(secret, sizeof secret);
         fprintf(stderr, "gazpacho-tower: refused: bad key or terms\n");
         return 2;
@@ -1190,6 +1196,7 @@ int main(int argc, char **argv)
     }
     gz_tw_sched_free(w.s);
     gz_tw_engine_free(w.e);
+    gz_sg_tw_key_free(tkey);
     gz_tws_close(store);
     return rc;
 }

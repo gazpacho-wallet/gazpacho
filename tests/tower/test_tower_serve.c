@@ -70,7 +70,7 @@ int main(void)
     if (sodium_init() < 0) return 1;
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     gz_tw_sha256((const uint8_t *)"serve tower", 11, tower_sk);
-    if (gz_tw_pubkeys(ctx, tower_sk, NULL, tower_key)) return 1;
+    if (tws_pubkeys(tower_sk, NULL, tower_key)) return 1;
     test_rate_limiter();
     memset(&t, 0, sizeof t);
     t.network = 3;
@@ -83,7 +83,7 @@ int main(void)
     t.max_sessions_per_addr = 100;
     t.max_sessions_per_prefix = 100;
     t.empty_session_expiry = 144;
-    e = gz_tw_engine_new(tower_sk, &t, NULL, NULL);
+    e = tws_engine_new(tower_sk, &t, NULL, NULL);
     gz_tw_engine_set_tip(e, 100, tip);
     gz_twsrv_default_limits(&lim);
     lim.per_addr_per_minute = 12;
@@ -176,10 +176,10 @@ int main(void)
         pthread_mutex_unlock(&elock);
         CHECK_EQ(c, 2);
         {
-            uint8_t ans[32], tsig[64], d[32], sig[64];
+            uint8_t ans[32], tsig[64], pre[GZ_SG_TW_PRE_MAX], sig[64];
             pthread_mutex_lock(&elock);
-            gz_tw_digest_query(tower_key, alice.pub, ch, loc, d);
-            gz_tw_sign(ctx, alice.secret, d, sig);
+            CHECK(gz_sg_tw_sign(alice.key, GZ_SG_TW_QUERY, pre, gz_tw_pre_query(tower_key, alice.pub, ch, loc, pre), sig) ==
+                  0);
             CHECK_EQ(gz_tw_check_blob(e, alice.pub, loc, ch, sig, ans, tsig), GZ_TW_OK);
             pthread_mutex_unlock(&elock);
             {
@@ -216,7 +216,7 @@ int main(void)
     gz_twm_session_wipe(&alice);
     gz_twm_session_wipe(&bob);
     gz_twm_session_wipe(&stranger);
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
     secp256k1_context_destroy(ctx);
     return tw_done("tower_serve");
 }

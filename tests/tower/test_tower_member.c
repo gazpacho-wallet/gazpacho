@@ -258,7 +258,7 @@ static void test_plaintexts(void)
 static void test_store_and_ack(void)
 {
     gz_tw_terms t = terms();
-    gz_tw_engine *e = gz_tw_engine_new(tower_sk, &t, NULL, NULL);
+    gz_tw_engine *e = tws_engine_new(tower_sk, &t, NULL, NULL);
     gz_twm_session s;
     gz_tww_msg q;
     const gz_tww_msg *a;
@@ -473,7 +473,7 @@ static void test_store_and_ack(void)
     gz_twm_ledger_free(&l);
     jfree(&j);
     gz_twm_session_wipe(&s);
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
 }
 
 /* ------------------------------------------------- liveness and counting */
@@ -623,7 +623,7 @@ static void store_fb(gz_tw_engine *e, gz_twm_session *s, const uint8_t root[32],
 static void test_factory_blobs(void)
 {
     gz_tw_terms t = terms();
-    gz_tw_engine *e = gz_tw_engine_new(tower_sk, &t, NULL, NULL);
+    gz_tw_engine *e = tws_engine_new(tower_sk, &t, NULL, NULL);
     gz_twm_session s, s2;
     gz_tww_msg q;
     uint8_t root[32], tip[32] = {2}, *kept1 = NULL;
@@ -730,7 +730,7 @@ static void test_factory_blobs(void)
     free(kept1);
     gz_twm_session_wipe(&s);
     gz_twm_session_wipe(&s2);
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
 }
 
 /* ------------------------------------------- the tower's own refusals over the wire */
@@ -738,7 +738,7 @@ static void test_factory_blobs(void)
 static void test_serve_refusals(void)
 {
     gz_tw_terms t = terms();
-    gz_tw_engine *e = gz_tw_engine_new(tower_sk, &t, NULL, NULL);
+    gz_tw_engine *e = tws_engine_new(tower_sk, &t, NULL, NULL);
     gz_twm_session s, stranger;
     gz_tww_msg q;
     const gz_tww_msg *a;
@@ -795,7 +795,7 @@ static void test_serve_refusals(void)
     CHECK(a->kind == GZ_TWW_K_REJECT && a->reason == GZ_TW_R_BAD_REQUEST);
     gz_twm_session_wipe(&s);
     gz_twm_session_wipe(&stranger);
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
 }
 
 int main(void)
@@ -803,7 +803,7 @@ int main(void)
     if (sodium_init() < 0) return 1;
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     gz_tw_sha256((const uint8_t *)"tower", 5, tower_sk);
-    if (gz_tw_pubkeys(ctx, tower_sk, NULL, tower_key)) return 1;
+    if (tws_pubkeys(tower_sk, NULL, tower_key)) return 1;
     addr[15] = 9;
     memcpy(prefix, addr, 15);
     test_plaintexts();

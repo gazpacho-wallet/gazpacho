@@ -80,12 +80,14 @@ static int sync_dir(const gz_tws *s)
     return r;
 }
 
+/* The hash of the key's public key, through signer/ (WT-8): the secret goes
+ * in, only the public key comes out. */
 static void key_hash(const uint8_t secret[32], uint8_t out[32])
 {
     uint8_t pub[33];
-    secp256k1_context *ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
-    if (!ctx || gz_tw_pubkeys(ctx, secret, NULL, pub)) abort();
-    secp256k1_context_destroy(ctx);
+    gz_sg_tw_key *k = gz_sg_tw_key_import(GZ_SG_TW_ROLE_TOWER, secret);
+    if (!k || gz_sg_tw_key_pubkeys(k, NULL, pub)) abort();
+    gz_sg_tw_key_free(k);
     gz_tw_sha256(pub, 33, out);
 }
 
@@ -124,22 +126,22 @@ static void header_bytes(const gz_tws *s, uint8_t h[HDR_LEN])
  * nonnull states the contract (gz_tws_open passes its caller's buffer). It also
  * keeps gcc's -fsanitize=nonnull-attribute build from failing with a false
  * -Wnonnull at getrandom: UBSan's own "secret == NULL" report branch before
- * secp256k1_ec_seckey_verify loops back to getrandom; no caller passes NULL. */
+ * the validity check loops back to getrandom; no caller passes NULL. The
+ * store draws and keeps the bytes, as the wallet's storage keeps its seed;
+ * only signer/ ever makes a key of them (gz_sg_tw_secret_ok here, and
+ * gz_sg_tw_key_import in the program, WT-8). */
 static gz_tws_status __attribute__((nonnull)) create_new(gz_tws *s, uint8_t secret[32])
 {
     char kp[4200], lp[4200], np[4200];
     uint8_t h[HDR_LEN];
     int kfd, lfd;
     uint8_t fresh[32];   /* drawn here, then copied out: gcc's -Wnonnull cannot see secret is never NULL */
-    secp256k1_context *ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     do {
         if (getrandom(fresh, sizeof fresh, 0) != (ssize_t)sizeof fresh) {
             explicit_bzero(fresh, sizeof fresh);
-            secp256k1_context_destroy(ctx);
             return GZ_TWS_IO;
         }
-    } while (!secp256k1_ec_seckey_verify(ctx, fresh));
-    secp256k1_context_destroy(ctx);
+    } while (!gz_sg_tw_secret_ok(fresh));
     memcpy(secret, fresh, 32);
     explicit_bzero(fresh, sizeof fresh);
     key_hash(secret, s->keyhash);

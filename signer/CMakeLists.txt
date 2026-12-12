@@ -18,6 +18,21 @@ target_link_libraries(gazpacho_signer PUBLIC gazpacho_signing gazpacho_wallet_ke
                       gazpacho_channel gazpacho_superscalar secp256k1)
 target_compile_options(gazpacho_signer PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedantic -Wvla)
 
+# The tower keys (gazpacho/signer_tower.h; spec/watchtower.md WT-8, gap G25):
+# the tower's static key and a member's session keys sign tower messages
+# here only, typed by kind and role. Its own small library, so the tower
+# program and core/tower link it without the wallet's signer: secp256k1 and
+# libsodium only.
+add_library(gazpacho_signer_tower STATIC tower.c)
+set_target_properties(gazpacho_signer_tower PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(gazpacho_signer_tower PUBLIC ${GZ_SIGNER_DIR}/include)
+target_link_libraries(gazpacho_signer_tower PUBLIC secp256k1 gz_sodium)
+target_compile_options(gazpacho_signer_tower PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedantic -Wvla)
+add_executable(test_signer_tower tests/test_signer_tower.c)
+target_link_libraries(test_signer_tower PRIVATE gazpacho_signer_tower)
+target_compile_options(test_signer_tower PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME signer_tower COMMAND test_signer_tower)
+
 # The vectors build: the same sources with GZ_SG_VECTORS (other entry-point
 # names) plus vectors_aux.c, the only source with a fixed-aux path, so that
 # test vectors compare byte for byte. Linked by tests only (review B of #71, M2).

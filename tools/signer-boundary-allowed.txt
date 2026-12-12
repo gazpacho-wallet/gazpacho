@@ -302,17 +302,15 @@ tests/program/test_wport.c	gzw_bip32_master	2
 # tests/lobby/test_lobby.c secp256k1_schnorrsig_sign32: #95 (K1): the lobby tests sign a binding with a test key. Tests.
 tests/lobby/test_lobby.c	secp256k1_schnorrsig_sign32	1
 # ---- END integration-slice1
-# ---- BEGIN tower (#184, #196): the watchtower holds its own key, never a wallet key, and
-# a member's tower session key and BOLT 8 link key are random and per tower (watchtower.md
-# 3.1, 3.4); none is derived from the seed. twserve.c keeps the tower key for the listener in
-# mlock'd memory (s->secret). Growth needs the label signer-boundary-growth.
-core/tower/engine.c	secp256k1_keypair_create	3
-core/tower/engine.c	secp256k1_schnorrsig_sign32	2
-core/tower/member.c	secp256k1_ec_seckey_verify	1
-program/tower/client.c	secp256k1_ec_seckey_verify	1
-program/tower/twlink.c	secp256k1_ec_seckey_verify	1
+# ---- BEGIN tower (#184, #196). Since B0-6 (WT-8, G25) the tower's static key and a member's
+# session keys sign only through signer/tower.c (gazpacho/signer_tower.h), typed by message
+# kind and role; core/tower, program/tower and tests/tower make no signature and no keypair.
+# One use stays, and it signs nothing: program/tower/twserve.c keeps the tower's static key
+# for the listener's BOLT 8 handshake (watchtower.md 3.4), an ECDH by ports/net as for the
+# wallet's own transport key (docs/notes/signer.md 1: transport keys stay in ports/net), in
+# mlock'd, MADV_DONTDUMP memory (s->secret), wiped at stop. The same key's signatures go
+# through signer/. Growth needs the label signer-boundary-growth.
 program/tower/twserve.c	hook:secret	1
-program/tower/twstore.c	secp256k1_ec_seckey_verify	1
 # ---- END tower
 
 # ---- BEGIN SL2 onion (#202 SL2-C4b, carried by #206), boundary review revboundary 2026-12-11 (D-mergec-8, C564).

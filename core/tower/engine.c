@@ -123,7 +123,7 @@ typedef struct blob {
 
 struct gz_tw_engine {
     secp256k1_context *ctx;
-    secp256k1_keypair kp;
+    const gz_sg_tw_key *key;   /* borrowed: signer/ holds the secret */
     uint8_t tower_key[33];
     gz_tw_terms terms;
     gz_tw_persist_fn persist;
@@ -152,123 +152,148 @@ static void be32(uint32_t v, uint8_t *p)
 
 /* ---- digests (3.2, 5, 6) */
 
-void gz_tw_digest_session(const uint8_t tower_key[33], const uint8_t session[32], uint32_t size, uint8_t out[32])
+size_t gz_tw_pre_session(const uint8_t tower_key[33], const uint8_t session[32], uint32_t size, uint8_t p[GZ_SG_TW_PRE_MAX])
 {
-    uint8_t p[33 + 32 + 4];
     memcpy(p, tower_key, 33);
     memcpy(p + 33, session, 32);
     be32(size, p + 65);
-    gz_tw_tagged("gazpacho/tower-session", p, sizeof p, out);
+    return 33 + 32 + 4;
+}
+
+void gz_tw_digest_session(const uint8_t tower_key[33], const uint8_t session[32], uint32_t size, uint8_t out[32])
+{
+    uint8_t p[GZ_SG_TW_PRE_MAX];
+    gz_tw_tagged("gazpacho/tower-session", p, gz_tw_pre_session(tower_key, session, size, p), out);
+}
+
+size_t gz_tw_pre_store(const uint8_t locator[16], uint8_t kind, uint32_t retain_until, const uint8_t blob_hash[32],
+                        uint8_t p[GZ_SG_TW_PRE_MAX])
+{
+    memcpy(p, locator, 16);
+    p[16] = kind;
+    be32(retain_until, p + 17);
+    memcpy(p + 21, blob_hash, 32);
+    return 16 + 1 + 4 + 32;
 }
 
 void gz_tw_digest_store(const uint8_t locator[16], uint8_t kind, uint32_t retain_until, const uint8_t blob_hash[32],
                         uint8_t out[32])
 {
-    uint8_t p[16 + 1 + 4 + 32];
-    memcpy(p, locator, 16);
-    p[16] = kind;
-    be32(retain_until, p + 17);
-    memcpy(p + 21, blob_hash, 32);
-    gz_tw_tagged("gazpacho/tower-store", p, sizeof p, out);
+    uint8_t p[GZ_SG_TW_PRE_MAX];
+    gz_tw_tagged("gazpacho/tower-store", p, gz_tw_pre_store(locator, kind, retain_until, blob_hash, p), out);
+}
+
+size_t gz_tw_pre_extend(const uint8_t tower_key[33], const uint8_t session[32], const uint8_t locator[16],
+                         uint32_t retain_until, uint8_t p[GZ_SG_TW_PRE_MAX])
+{
+    memcpy(p, tower_key, 33);
+    memcpy(p + 33, session, 32);
+    memcpy(p + 65, locator, 16);
+    be32(retain_until, p + 81);
+    return 33 + 32 + 16 + 4;
 }
 
 void gz_tw_digest_extend(const uint8_t tower_key[33], const uint8_t session[32], const uint8_t locator[16],
                          uint32_t retain_until, uint8_t out[32])
 {
-    uint8_t p[33 + 32 + 16 + 4];
+    uint8_t p[GZ_SG_TW_PRE_MAX];
+    gz_tw_tagged("gazpacho/tower-extend", p, gz_tw_pre_extend(tower_key, session, locator, retain_until, p), out);
+}
+
+size_t gz_tw_pre_delete(const uint8_t tower_key[33], const uint8_t session[32], const uint8_t locator[16],
+                         uint8_t p[GZ_SG_TW_PRE_MAX])
+{
     memcpy(p, tower_key, 33);
     memcpy(p + 33, session, 32);
     memcpy(p + 65, locator, 16);
-    be32(retain_until, p + 81);
-    gz_tw_tagged("gazpacho/tower-extend", p, sizeof p, out);
+    return 33 + 32 + 16;
 }
 
 void gz_tw_digest_delete(const uint8_t tower_key[33], const uint8_t session[32], const uint8_t locator[16],
                          uint8_t out[32])
 {
-    uint8_t p[33 + 32 + 16];
+    uint8_t p[GZ_SG_TW_PRE_MAX];
+    gz_tw_tagged("gazpacho/tower-delete", p, gz_tw_pre_delete(tower_key, session, locator, p), out);
+}
+
+size_t gz_tw_pre_query(const uint8_t tower_key[33], const uint8_t session[32], const uint8_t challenge[32],
+                        const uint8_t locator[16], uint8_t p[GZ_SG_TW_PRE_MAX])
+{
     memcpy(p, tower_key, 33);
     memcpy(p + 33, session, 32);
-    memcpy(p + 65, locator, 16);
-    gz_tw_tagged("gazpacho/tower-delete", p, sizeof p, out);
+    memcpy(p + 65, challenge, 32);
+    memcpy(p + 97, locator, 16);
+    return 33 + 32 + 32 + 16;
 }
 
 void gz_tw_digest_query(const uint8_t tower_key[33], const uint8_t session[32], const uint8_t challenge[32],
                         const uint8_t locator[16], uint8_t out[32])
 {
-    uint8_t p[33 + 32 + 32 + 16];
-    memcpy(p, tower_key, 33);
-    memcpy(p + 33, session, 32);
-    memcpy(p + 65, challenge, 32);
-    memcpy(p + 97, locator, 16);
-    gz_tw_tagged("gazpacho/tower-query", p, sizeof p, out);
+    uint8_t p[GZ_SG_TW_PRE_MAX];
+    gz_tw_tagged("gazpacho/tower-query", p, gz_tw_pre_query(tower_key, session, challenge, locator, p), out);
 }
 
-void gz_tw_digest_ack(const uint8_t session[32], const uint8_t locator[16], uint8_t kind, uint32_t retain_until,
-                      uint32_t start_height, const uint8_t blob_hash[32], uint8_t out[32])
+size_t gz_tw_pre_ack(const uint8_t session[32], const uint8_t locator[16], uint8_t kind, uint32_t retain_until,
+                      uint32_t start_height, const uint8_t blob_hash[32], uint8_t p[GZ_SG_TW_PRE_MAX])
 {
-    uint8_t p[32 + 16 + 1 + 4 + 4 + 32];
     memcpy(p, session, 32);
     memcpy(p + 32, locator, 16);
     p[48] = kind;
     be32(retain_until, p + 49);
     be32(start_height, p + 53);
     memcpy(p + 57, blob_hash, 32);
-    gz_tw_tagged("gazpacho/tower-ack", p, sizeof p, out);
+    return 32 + 16 + 1 + 4 + 4 + 32;
+}
+
+void gz_tw_digest_ack(const uint8_t session[32], const uint8_t locator[16], uint8_t kind, uint32_t retain_until,
+                      uint32_t start_height, const uint8_t blob_hash[32], uint8_t out[32])
+{
+    uint8_t p[GZ_SG_TW_PRE_MAX];
+    gz_tw_tagged("gazpacho/tower-ack", p, gz_tw_pre_ack(session, locator, kind, retain_until, start_height, blob_hash, p), out);
+}
+
+size_t gz_tw_pre_check(const uint8_t session[32], const uint8_t challenge[32], const uint8_t locator[16],
+                        const uint8_t answer[32], uint8_t p[GZ_SG_TW_PRE_MAX])
+{
+    memcpy(p, session, 32);
+    memcpy(p + 32, challenge, 32);
+    memcpy(p + 64, locator, 16);
+    memcpy(p + 80, answer, 32);
+    return 32 + 32 + 16 + 32;
 }
 
 void gz_tw_digest_check(const uint8_t session[32], const uint8_t challenge[32], const uint8_t locator[16],
                         const uint8_t answer[32], uint8_t out[32])
 {
-    uint8_t p[32 + 32 + 16 + 32];
-    memcpy(p, session, 32);
-    memcpy(p + 32, challenge, 32);
-    memcpy(p + 64, locator, 16);
-    memcpy(p + 80, answer, 32);
-    gz_tw_tagged("gazpacho/tower-check", p, sizeof p, out);
+    uint8_t p[GZ_SG_TW_PRE_MAX];
+    gz_tw_tagged("gazpacho/tower-check", p, gz_tw_pre_check(session, challenge, locator, answer, p), out);
 }
 
-void gz_tw_digest_status(const uint8_t session[32], const uint8_t challenge[32], uint32_t tip_height,
-                         const uint8_t tip_hash[32], uint32_t blob_count, uint8_t out[32])
+size_t gz_tw_pre_status(const uint8_t session[32], const uint8_t challenge[32], uint32_t tip_height,
+                         const uint8_t tip_hash[32], uint32_t blob_count, uint8_t p[GZ_SG_TW_PRE_MAX])
 {
-    uint8_t p[32 + 32 + 4 + 32 + 4];
     memcpy(p, session, 32);
     memcpy(p + 32, challenge, 32);
     be32(tip_height, p + 64);
     memcpy(p + 68, tip_hash, 32);
     be32(blob_count, p + 100);
-    gz_tw_tagged("gazpacho/tower-status", p, sizeof p, out);
+    return 32 + 32 + 4 + 32 + 4;
 }
 
-/* ---- BIP 340 */
-
-int gz_tw_sign(const secp256k1_context *ctx, const uint8_t secret[32], const uint8_t digest[32], uint8_t sig[64])
+void gz_tw_digest_status(const uint8_t session[32], const uint8_t challenge[32], uint32_t tip_height,
+                         const uint8_t tip_hash[32], uint32_t blob_count, uint8_t out[32])
 {
-    secp256k1_keypair kp;
-    int ok = secp256k1_keypair_create(ctx, &kp, secret) && secp256k1_schnorrsig_sign32(ctx, sig, digest, &kp, NULL);
-    sodium_memzero(&kp, sizeof kp);
-    return ok ? 0 : -1;
+    uint8_t p[GZ_SG_TW_PRE_MAX];
+    gz_tw_tagged("gazpacho/tower-status", p, gz_tw_pre_status(session, challenge, tip_height, tip_hash, blob_count, p), out);
 }
+
+/* ---- BIP 340: signing is signer/'s (gazpacho/signer_tower.h, WT-8); verifying is here */
 
 int gz_tw_verify(const secp256k1_context *ctx, const uint8_t xonly[32], const uint8_t digest[32], const uint8_t sig[64])
 {
     secp256k1_xonly_pubkey pk;
     if (!secp256k1_xonly_pubkey_parse(ctx, &pk, xonly)) return -1;
     return secp256k1_schnorrsig_verify(ctx, sig, digest, 32, &pk) ? 0 : -1;
-}
-
-int gz_tw_pubkeys(const secp256k1_context *ctx, const uint8_t secret[32], uint8_t xonly[32], uint8_t compressed[33])
-{
-    secp256k1_keypair kp;
-    secp256k1_pubkey pub;
-    secp256k1_xonly_pubkey xpk;
-    size_t n = 33;
-    int ok = secp256k1_keypair_create(ctx, &kp, secret) && secp256k1_keypair_pub(ctx, &pub, &kp) &&
-             secp256k1_keypair_xonly_pub(ctx, &xpk, NULL, &kp);
-    if (ok && xonly) ok = secp256k1_xonly_pubkey_serialize(ctx, xonly, &xpk);
-    if (ok && compressed) ok = secp256k1_ec_pubkey_serialize(ctx, compressed, &n, &pub, SECP256K1_EC_COMPRESSED);
-    sodium_memzero(&kp, sizeof kp);
-    return ok ? 0 : -1;
 }
 
 int gz_tw_verify_tower(const secp256k1_context *ctx, const uint8_t tower_key[33], const uint8_t digest[32],
@@ -285,28 +310,26 @@ static int sess_verify(const gz_tw_engine *e, const uint8_t session[32], const u
     return gz_tw_verify(e->ctx, session, digest, sig);
 }
 
-static void tower_sign(const gz_tw_engine *e, const uint8_t digest[32], uint8_t sig[64])
+static void tower_sign(const gz_tw_engine *e, gz_sg_tw_kind kind, const uint8_t *pre, size_t len, uint8_t sig[64])
 {
-    if (!secp256k1_schnorrsig_sign32(e->ctx, sig, digest, &e->kp, NULL)) abort();
+    if (gz_sg_tw_sign(e->key, kind, pre, len, sig)) abort();
 }
 
 /* ---- life */
 
-gz_tw_engine *gz_tw_engine_new(const uint8_t tower_secret[32], const gz_tw_terms *terms, gz_tw_persist_fn persist,
+gz_tw_engine *gz_tw_engine_new(const gz_sg_tw_key *tower_key, const gz_tw_terms *terms, gz_tw_persist_fn persist,
                                void *persist_ctx)
 {
     gz_tw_engine *e;
-    secp256k1_pubkey pub;
-    size_t n = 33;
     /* 1 signet, 2 testnet, 3 regtest: mainnet (0) is refused while Gazpacho refuses it */
     if (!terms || terms->network < 1 || terms->network > 3) return NULL;
+    if (gz_sg_tw_key_role(tower_key) != GZ_SG_TW_ROLE_TOWER) return NULL;
     if (sodium_init() < 0) return NULL;
     e = calloc(1, sizeof *e);
     if (!e) return NULL;
     e->ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
-    if (!e->ctx || !secp256k1_keypair_create(e->ctx, &e->kp, tower_secret) ||
-        !secp256k1_keypair_pub(e->ctx, &pub, &e->kp) ||
-        !secp256k1_ec_pubkey_serialize(e->ctx, e->tower_key, &n, &pub, SECP256K1_EC_COMPRESSED) ||
+    e->key = tower_key;
+    if (!e->ctx || gz_sg_tw_key_pubkeys(tower_key, NULL, e->tower_key) ||
         map_init(&e->by_pk, 32) || map_init(&e->by_loc, 16) || map_init(&e->per_addr, 16) ||
         map_init(&e->per_prefix, 16)) {
         gz_tw_engine_free(e);
@@ -330,7 +353,6 @@ void gz_tw_engine_free(gz_tw_engine *e)
     map_free(&e->per_addr);
     map_free(&e->per_prefix);
     if (e->ctx) secp256k1_context_destroy(e->ctx);
-    sodium_memzero(&e->kp, sizeof e->kp);
     free(e);
 }
 
@@ -505,15 +527,16 @@ static int do_persist(gz_tw_engine *e, const gz_tw_persist_rec *r)
 
 static void make_ack(const gz_tw_engine *e, const blob *b, gz_tw_ack *ack)
 {
-    uint8_t d[32];
+    uint8_t pre[GZ_SG_TW_PRE_MAX];
     if (!ack) return;
     memcpy(ack->locator, b->locator, 16);
     ack->kind = b->kind;
     ack->retain_until = b->retain_until;
     ack->start_height = b->start_height;
     memcpy(ack->blob_hash, b->hash, 32);
-    gz_tw_digest_ack(e->s[b->sess].pk, b->locator, b->kind, b->retain_until, b->start_height, b->hash, d);
-    tower_sign(e, d, ack->sig);
+    tower_sign(e, GZ_SG_TW_ACK, pre,
+               gz_tw_pre_ack(e->s[b->sess].pk, b->locator, b->kind, b->retain_until, b->start_height, b->hash, pre),
+               ack->sig);
 }
 
 /* ---- requests */
@@ -649,7 +672,7 @@ int gz_tw_delete(gz_tw_engine *e, const uint8_t session[32], const uint8_t locat
 int gz_tw_check_blob(gz_tw_engine *e, const uint8_t session[32], const uint8_t locator[16],
                      const uint8_t challenge[32], const uint8_t sig[64], uint8_t answer[32], uint8_t tower_sig[64])
 {
-    uint8_t d[32];
+    uint8_t d[32], pre[GZ_SG_TW_PRE_MAX];
     int64_t si, bi;
     si = find_sess(e, session);
     if (si < 0) return GZ_TW_R_UNKNOWN_SESSION;
@@ -666,8 +689,7 @@ int gz_tw_check_blob(gz_tw_engine *e, const uint8_t session[32], const uint8_t l
     } else {
         memset(answer, 0, 32);
     }
-    gz_tw_digest_check(session, challenge, locator, answer, d);
-    tower_sign(e, d, tower_sig);
+    tower_sign(e, GZ_SG_TW_CHECK, pre, gz_tw_pre_check(session, challenge, locator, answer, pre), tower_sig);
     return GZ_TW_OK;
 }
 
@@ -675,7 +697,7 @@ int gz_tw_status(gz_tw_engine *e, const uint8_t session[32], const uint8_t chall
                  uint32_t *tip_height, uint8_t tip_hash[32], uint32_t *blob_count, uint8_t tower_sig[64])
 {
     static const uint8_t zero16[16];
-    uint8_t d[32];
+    uint8_t d[32], pre[GZ_SG_TW_PRE_MAX];
     int64_t si;
     size_t i;
     uint32_t n = 0;
@@ -688,8 +710,7 @@ int gz_tw_status(gz_tw_engine *e, const uint8_t session[32], const uint8_t chall
     *tip_height = e->tip;
     memcpy(tip_hash, e->tip_hash, 32);
     *blob_count = n;
-    gz_tw_digest_status(session, challenge, e->tip, e->tip_hash, n, d);
-    tower_sign(e, d, tower_sig);
+    tower_sign(e, GZ_SG_TW_STATUS, pre, gz_tw_pre_status(session, challenge, e->tip, e->tip_hash, n, pre), tower_sig);
     return GZ_TW_OK;
 }
 

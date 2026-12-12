@@ -124,16 +124,23 @@ int gz_twm_scan(gz_twm_scan_state *st, int (*present)(void *ctx, uint64_t i), vo
 
 typedef struct gz_twm_session {
     uint8_t tower_key[33];
-    uint8_t secret[32];            /* journaled; never derived from the seed (3.1) */
+    gz_sg_tw_key *key;             /* the session key, held by signer/ (WT-8). Its 32 secret bytes are
+                                      the caller's to journal; never derived from the seed (3.1) */
     uint8_t pub[32];               /* x-only */
     uint32_t state_blob_size;
 } gz_twm_session;
 
-/* A new random session (rand fills 32 bytes; called again until valid). */
+/* A new random session (rand fills 32 bytes; called again until valid). The
+ * bytes are imported into signer/ and wiped here, so a session made this way
+ * cannot be journaled: it is for tests and one-off clients. A wallet draws
+ * the bytes itself, journals them, then calls gz_twm_session_load. */
 int gz_twm_session_new(const secp256k1_context *ctx, gz_twm_session *s, const uint8_t tower_key[33],
                        uint32_t state_blob_size, void (*rand)(void *ctx, uint8_t *out, size_t n), void *rand_ctx);
 int gz_twm_session_load(const secp256k1_context *ctx, gz_twm_session *s, const uint8_t tower_key[33],
                         const uint8_t secret[32], uint32_t state_blob_size);
+/* load: secret goes into signer/ (GZ_SG_TW_ROLE_SESSION); the caller wipes its
+ * copy. wipe frees the signer key and zeroes the session. A session is not
+ * copied by value (its key would be freed twice). */
 void gz_twm_session_wipe(gz_twm_session *s);
 
 /* Terms the member accepts (TB-M1): its network, max_blob at least the

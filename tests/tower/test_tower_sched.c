@@ -102,7 +102,7 @@ static void member_of(unsigned i, member *m)
 {
     uint8_t b[4] = {(uint8_t)(i >> 24), (uint8_t)(i >> 16), (uint8_t)(i >> 8), (uint8_t)i};
     gz_tw_sha256(b, 4, m->sk);
-    gz_tw_pubkeys(ctx, m->sk, m->pk, NULL);
+    tws_pubkeys(m->sk, m->pk, NULL);
 }
 
 static gz_tw_engine *new_engine(void)
@@ -118,23 +118,21 @@ static gz_tw_engine *new_engine(void)
     t.max_sessions_per_addr = 100000;
     t.max_sessions_per_prefix = 100000;
     t.empty_session_expiry = 144;
-    e = gz_tw_engine_new(tower_sk, &t, NULL, NULL);
+    e = tws_engine_new(tower_sk, &t, NULL, NULL);
     gz_tw_engine_set_tip(e, 10, NULL);
     return e;
 }
 
 static void upload(gz_tw_engine *e, const member *m, const uint8_t T[32], const uint8_t *pt, size_t size)
 {
-    uint8_t d[32], sig[64], h[32], loc[16], a[16] = {0};
+    uint8_t sig[64], h[32], loc[16], a[16] = {0};
     uint8_t *ct = malloc(size + 16);
-    gz_tw_digest_session(tower_key, m->pk, (uint32_t)size, d);
-    gz_tw_sign(ctx, m->sk, d, sig);
+    tws_session(m->sk, tower_key, m->pk, (uint32_t)size, sig);
     CHECK_EQ(gz_tw_session_open(e, m->pk, (uint32_t)size, sig, a, a), GZ_TW_OK);
     gz_tw_state_seal(T, pt, size, ct);
     gz_tw_state_locator(T, loc);
     gz_tw_sha256(ct, size + 16, h);
-    gz_tw_digest_store(loc, 1, 5000, h, d);
-    gz_tw_sign(ctx, m->sk, d, sig);
+    tws_store(m->sk, loc, 1, 5000, h, sig);
     CHECK_EQ(gz_tw_store(e, m->pk, 1, loc, 5000, ct, size + 16, sig, NULL), GZ_TW_OK);
     free(ct);
 }
@@ -249,7 +247,7 @@ static void test_schedule(unsigned R)
     CHECK_EQ(st(s, 0).stop, GZ_TW_STOP_DONE);
     CHECK(!gz_tw_sched_busy(s));
     gz_tw_sched_free(s);
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
 }
 
 /* E5: a reorg that moves c by one block moves every later rung by one
@@ -294,7 +292,7 @@ static void test_reorg(void)
     CHECK_EQ(sends_of(s, 323, &ch, 1, &sends), 1);
     CHECK_EQ(st(s, 0).stop, GZ_TW_RUNNING);
     gz_tw_sched_free(s);
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
 }
 
 /* Targets 1 and 2, the stop reasons per spender, and a bad record among
@@ -388,7 +386,7 @@ static void test_targets_and_stops(void)
     CHECK_EQ(st(s, 0).stop, GZ_TW_STOP_MEMBER);
     CHECK_EQ(st(s, 2).stop, GZ_TW_STOP_OTHER);
     gz_tw_sched_free(s);
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
 }
 
 /* A target-2 ladder whose fee check fails against the HTLC transaction's
@@ -430,7 +428,7 @@ static void test_target2_fee(void)
     CHECK_EQ(st(s, 1).stop, GZ_TW_STOP_BAD_RECORD);
     CHECK_EQ(st(s, 1).check, GZ_TW_CHECK_FEE);
     gz_tw_sched_free(s);
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
 }
 
 /* WT-T7 and E8 (b-M1, mutant 25): 1,000 host sessions, each with a
@@ -504,7 +502,7 @@ static void test_flood_order(void)
     }
     CHECK_EQ(member_ladders, 2);
     gz_tw_sched_free(s);
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
 }
 
 /* E8, the other half (qr184 F1, mutant 25b): rung 0 of every target-0 and
@@ -597,7 +595,7 @@ static void test_flood_rest_after_rung0(void)
     }
     CHECK(moved > 50);   /* the rung-0 sends in a random order, not session order */
     gz_tw_sched_free(s);
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
 }
 
 /* E5, review rev2nd184 M1: an armed blob is held past its retain_until
@@ -642,7 +640,7 @@ static void test_pin(void)
     CHECK_EQ(gz_tw_engine_blobs(e), 0);
     CHECK_EQ(gz_tw_engine_match(e, T_id, NULL, NULL), 0);
     gz_tw_sched_free(s);
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
     /* a blob whose only ladder is a bad record: not pinned, expires on time */
     e = new_engine();
     s = gz_tw_sched_new(6, 0);
@@ -656,7 +654,7 @@ static void test_pin(void)
     gz_tw_engine_set_tip(e, 5001, NULL);
     CHECK_EQ(gz_tw_engine_expire(e), 1);
     gz_tw_sched_free(s);
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
 }
 
 /* A blob under the locator that does not decrypt under SHA256(T), and a
@@ -697,7 +695,7 @@ static void test_bad_blobs(void)
     CHECK_EQ(sends_of(s, 700, &ch, 1, &sends), 1);
     CHECK(memcmp(sends[0].session, m.pk, 32) == 0);
     gz_tw_sched_free(s);
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
 }
 
 int main(void)
@@ -705,7 +703,7 @@ int main(void)
     if (sodium_init() < 0) return 2;
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     gz_tw_sha256((const uint8_t *)"tower", 5, tower_sk);
-    gz_tw_pubkeys(ctx, tower_sk, NULL, tower_key);
+    tws_pubkeys(tower_sk, NULL, tower_key);
     test_schedule(1);
     test_schedule(2);
     test_schedule(8);

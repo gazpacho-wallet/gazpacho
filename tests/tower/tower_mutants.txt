@@ -90,10 +90,10 @@ w13-part-inner-kind-2 ## core/tower/wire.c ## if (p.inner_kind == GZ_TWW_K_PART 
 w14-blobs-cap ## core/tower/wire.c ## if (count > GZ_TWW_BLOBS_MAX_COUNT) return -1; ## (void)0;
 w15-blobs-trailing ## core/tower/wire.c ## if (off != len) return -1;\n    off = 2; ## off = 2;
 # the listener (3.4 "Limits at the tower", 11; TB-P3)
-s01-no-rate-limit ## program/tower/twserve.c ## allowed = gz_twrl_allow(s->rl, c->addr, now_ms()); ## allowed = gz_twrl_allow(s->rl, c->addr, now_ms()) || 1;
+s01-no-rate-limit ## program/tower/twserve.c ## allowed = gz_twrl_allow(s->rl, c->key, now_ms()); ## allowed = gz_twrl_allow(s->rl, c->key, now_ms()) || 1;
 s02-window-never-full ## program/tower/twserve.c ## if (s->count >= r->per_minute) return 0; ## (void)0;
 s03-sessions-per-connection ## program/tower/twserve.c ## (q.kind == GZ_TWW_K_SESSION_OPEN && ++opens > t->max_sessions_per_connection) ## (q.kind == GZ_TWW_K_SESSION_OPEN && ++opens > t->max_sessions_per_connection + 1000u)
-s04-connections-per-address ## program/tower/twserve.c ## conns_from(s, c->addr) < s->lim.max_conns_per_addr ## conns_from(s, c->addr) < s->lim.max_conns_per_addr + 1000u
+s04-connections-per-address ## program/tower/twserve.c ## conns_from(s, c->key) < s->lim.max_conns_per_addr ## conns_from(s, c->key) < s->lim.max_conns_per_addr + 1000u
 s05-init-chain-not-checked ## program/tower/twlink.c ## if (gz_ln_init_check(l->in, got, chain) != GZ_LN_OK) { ## if (0) {
 s06-wrong-network-session ## core/tower/serve.c ## if (q->network != t->network) { ## if (0) {
 s08-answer-kind-served ## core/tower/serve.c ## r = GZ_TW_R_BAD_REQUEST;   /* an answer kind, or one the tower does not take */ ## r = 0;
@@ -123,7 +123,7 @@ k17-lost-count-ignored ## core/tower/member.c ## if (blob_count < acked_live) re
 k18-host-key-counts ## core/tower/member.c ## if (!memcmp(host_keys[i] + 1, tower_key + 1, 32)) return 0; ## if (!memcmp(host_keys[i], tower_key, 33)) return 0;
 k19-marked-host-counts ## core/tower/member.c ## if (st != GZ_TWM_LIVE || marked_host) return 0; ## if (st != GZ_TWM_LIVE || (marked_host && 0)) return 0;
 k20-watch-by-no-margin ## core/tower/member.c ## uint32_t c = retain[i] > 144 ? retain[i] - 144 : 0; ## uint32_t c = retain[i];
-k21-watch-by-max ## core/tower/member.c ## if (w == 0 || c < w) w = c; ## if (w == 0 || c > w) w = c;
+k21-watch-by-max ## core/tower/member.c ## if (!have || c < w) w = c; ## if (!have || c > w) w = c;
 k22-replay-ack-other-bytes ## core/tower/member.c ## if (!it || !r->ack || !ack_fits(it, r->ack)) return -1; ## if (!it || !r->ack) return -1;
 k24-bk-ref-mismatch-accepted ## core/tower/member.c ## gz_twm_bk_decode(*pt, len - GZ_TW_TAG_LEN, out, entries, cap) ||\n        memcmp(out->ref, ref, 8)) { ## gz_twm_bk_decode(*pt, len - GZ_TW_TAG_LEN, out, entries, cap)) {
 k25-light-never-grey ## core/tower/member.c ## if (last_heard == 0) return GZ_TWM_GREY; ## (void)0;
@@ -138,3 +138,13 @@ r02-watch-by-zero-unset ## core/tower/member.c ## if (!have || c < w) w = c; ## 
 r03-part-that-fits ## core/tower/wire.c ## p.total <= GZ_TWW_LN_MAX - GZ_TWW_HDR || ## 
 r04-each-part-extends ## program/tower/twlink.c ## if (!started) deadline = mono_ms() + budget; ## if (!started || 1) deadline = mono_ms() + budget;
 r05-ping-extends-wait ## program/tower/twlink.c ## int64_t left = deadline - mono_ms(); ## int64_t left = budget + 0 * (deadline - mono_ms());
+# the tower keys behind the signer boundary (WT-8, G25): signer/tower.c and the engine's key
+sg01-sign-any-role ## signer/tower.c ## if (KINDS[kind].role != k->role) return -1; ## if (0) return -1;
+sg02-sign-any-length ## signer/tower.c ## if (len != KINDS[kind].len) return -1; ## if (len > GZ_SG_TW_PRE_MAX) return -1;
+sg03-ack-under-check-tag ## signer/tower.c ## {"gazpacho/tower-ack", ## {"gazpacho/tower-check",
+sg04-session-under-store-tag ## signer/tower.c ## {"gazpacho/tower-session", ## {"gazpacho/tower-store",
+sg05-import-any-role ## signer/tower.c ## if (!secret || (role != GZ_SG_TW_ROLE_TOWER && role != GZ_SG_TW_ROLE_SESSION)) return NULL; ## if (!secret) return NULL;
+sg06-refusal-not-zeroed ## signer/tower.c ## memset(sig, 0, 64);\n    if (!k || !pre ## if (!k || !pre
+sg07-secret-ok-always ## signer/tower.c ## ok = secp256k1_ec_seckey_verify(ctx, secret); ## ok = 1;
+sg08-engine-any-role ## core/tower/engine.c ## if (gz_sg_tw_key_role(tower_key) != GZ_SG_TW_ROLE_TOWER) return NULL; ## if (!tower_key) return NULL;
+sg09-pubkeys-not-zeroed ## signer/tower.c ## if (xonly) memset(xonly, 0, 32);\n        if (compressed) memset(compressed, 0, 33); ## (void)0;

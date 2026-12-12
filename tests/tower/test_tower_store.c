@@ -84,11 +84,6 @@ typedef struct held {
 
 static uint8_t msk[32], mpk[32];
 
-static void sign(const uint8_t d[32], uint8_t sig[64])
-{
-    gz_tw_sign(ctx, msk, d, sig);
-}
-
 static void fresh_dir(char *dir)
 {
     strcpy(dir, "/tmp/gz-tower-store-XXXXXX");
@@ -112,15 +107,14 @@ static void rm_dir(const char *dir)
  * fails for storage. */
 static int workload(gz_tw_engine *e, held *h, int *inflight)
 {
-    uint8_t d[32], sig[64], a[16] = {0}, hh[32];
+    uint8_t sig[64], a[16] = {0}, hh[32];
     int i, r;
     *inflight = -1;
     {
         uint8_t tk[33];
         gz_tw_engine_tower_key(e, tk);
-        gz_tw_digest_session(tk, mpk, 2048, d);
+        tws_session(msk, tk, mpk, 2048, sig);
     }
-    sign(d, sig);
     r = gz_tw_session_open(e, mpk, 2048, sig, a, a);
     if (r != GZ_TW_OK) return r;
     for (i = 0; i < 8; i++) {
@@ -128,8 +122,7 @@ static int workload(gz_tw_engine *e, held *h, int *inflight)
         gz_tw_ack ack;
         *inflight = i;
         gz_tw_sha256(h[i].blob, h[i].len, hh);
-        gz_tw_digest_store(h[i].loc, kind, h[i].retain, hh, d);
-        sign(d, sig);
+        tws_store(msk, h[i].loc, kind, h[i].retain, hh, sig);
         r = gz_tw_store(e, mpk, kind, h[i].loc, h[i].retain, h[i].blob, h[i].len, sig, &ack);
         if (r != GZ_TW_OK) return r;
         h[i].acked = 1;
@@ -139,14 +132,12 @@ static int workload(gz_tw_engine *e, held *h, int *inflight)
         uint8_t tk[33];
         gz_tw_ack ack;
         gz_tw_engine_tower_key(e, tk);
-        gz_tw_digest_extend(tk, mpk, h[2].loc, 900, d);
-        sign(d, sig);
+        tws_extend(msk, tk, mpk, h[2].loc, 900, sig);
         *inflight = 100 + 2;
         r = gz_tw_extend(e, mpk, h[2].loc, 900, sig, &ack);
         if (r != GZ_TW_OK) return r;
         h[2].retain = 900;
-        gz_tw_digest_delete(tk, mpk, h[5].loc, d);
-        sign(d, sig);
+        tws_delete(msk, tk, mpk, h[5].loc, sig);
         *inflight = 200 + 5;
         r = gz_tw_delete(e, mpk, h[5].loc, sig);
         if (r != GZ_TW_OK) return r;
@@ -170,11 +161,10 @@ static void make_blobs(held *h)
 
 static int returned(gz_tw_engine *e, const held *x)
 {
-    uint8_t tk[33], chal[32], d[32], sig[64], ans[32], tsig[64], pre[32 + sizeof x->blob], want[32];
+    uint8_t tk[33], chal[32], sig[64], ans[32], tsig[64], pre[32 + sizeof x->blob], want[32];
     gz_tw_engine_tower_key(e, tk);
     randombytes_buf(chal, 32);
-    gz_tw_digest_query(tk, mpk, chal, x->loc, d);
-    sign(d, sig);
+    tws_query(msk, tk, mpk, chal, x->loc, sig);
     if (gz_tw_check_blob(e, mpk, x->loc, chal, sig, ans, tsig) != GZ_TW_OK) return 0;
     memcpy(pre, chal, 32);
     memcpy(pre + 32, x->blob, x->len);
@@ -206,7 +196,7 @@ static void test_crashes(void)
         synced_size = -1;
         CHECK_EQ(gz_tws_open(&crash_os, dir, 3, &s, sk2), GZ_TWS_OK);
         CHECK(memcmp(sk, sk2, 32) == 0);
-        e = gz_tw_engine_new(sk, &t, gz_tws_persist, s);
+        e = tws_engine_new(sk, &t, gz_tws_persist, s);
         gz_tw_engine_set_tip(e, 100, NULL);
         CHECK_EQ(gz_tws_load(s, e, &entries), GZ_TWS_OK);
         {
@@ -224,17 +214,16 @@ static void test_crashes(void)
         else CHECK_EQ(r, GZ_TW_R_STORAGE);
         /* after a refused write nothing more is acknowledged until restart */
         if (!finished) {
-            uint8_t d[32], sig[64], hh[32];
+            uint8_t sig[64], hh[32];
             gz_tw_ack ack;
             crashed = 0;
             crash_at = -1;
             gz_tw_sha256(h[7].blob, h[7].len, hh);
-            gz_tw_digest_store((const uint8_t *)"after-the-crash!", 2, 600, hh, d);
-            sign(d, sig);
+            tws_store(msk, (const uint8_t *)"after-the-crash!", 2, 600, hh, sig);
             r = gz_tw_store(e, mpk, 2, (const uint8_t *)"after-the-crash!", 600, h[7].blob, h[7].len, sig, &ack);
             CHECK(r == GZ_TW_R_STORAGE || r == GZ_TW_R_UNKNOWN_SESSION);
         }
-        gz_tw_engine_free(e);
+        tws_engine_free(e);
         gz_tws_close(s);
         /* a power cut: whatever was written after the last sync is lost */
         if (!finished) {
@@ -244,7 +233,7 @@ static void test_crashes(void)
         }
         /* restart */
         CHECK_EQ(gz_tws_open(&GZ_TWS_POSIX, dir, 3, &s, sk2), GZ_TWS_OK);
-        e = gz_tw_engine_new(sk2, &t, gz_tws_persist, s);
+        e = tws_engine_new(sk2, &t, gz_tws_persist, s);
         gz_tw_engine_set_tip(e, 100, NULL);
         CHECK_EQ(gz_tws_load(s, e, &entries), GZ_TWS_OK);
         for (i = 0; i < 8; i++) {
@@ -261,26 +250,24 @@ static void test_crashes(void)
         }
         /* the extend: acknowledged means durable */
         if (finished || inflight > 102) {
-            uint8_t tk[33], d[32], sig[64];
+            uint8_t tk[33], sig[64];
             gz_tw_engine_tower_key(e, tk);
-            gz_tw_digest_extend(tk, mpk, h[2].loc, 899, d);
-            sign(d, sig);
+            tws_extend(msk, tk, mpk, h[2].loc, 899, sig);
             CHECK_EQ(gz_tw_extend(e, mpk, h[2].loc, 899, sig, NULL), GZ_TW_R_RETENTION_LOWERED);
         }
         /* and the store takes new work after the restart */
         {
-            uint8_t d[32], sig[64], hh[32];
+            uint8_t sig[64], hh[32];
             gz_tw_ack ack;
             if (gz_tw_engine_sessions(e) == 1) {
                 gz_tw_sha256(h[7].blob, h[7].len, hh);
-                gz_tw_digest_store((const uint8_t *)"after-restart-01", 2, 600, hh, d);
-                sign(d, sig);
+                tws_store(msk, (const uint8_t *)"after-restart-01", 2, 600, hh, sig);
                 CHECK_EQ(gz_tw_store(e, mpk, 2, (const uint8_t *)"after-restart-01", 600, h[7].blob, h[7].len, sig,
                                      &ack),
                          GZ_TW_OK);
             }
         }
-        gz_tw_engine_free(e);
+        tws_engine_free(e);
         gz_tws_close(s);
         rm_dir(dir);
     }
@@ -302,15 +289,15 @@ static void test_compaction(void)
     fresh_dir(dir);
     make_blobs(h);
     CHECK_EQ(gz_tws_open(&GZ_TWS_POSIX, dir, 3, &s, sk), GZ_TWS_OK);
-    e = gz_tw_engine_new(sk, &t, gz_tws_persist, s);
+    e = tws_engine_new(sk, &t, gz_tws_persist, s);
     gz_tw_engine_set_tip(e, 100, NULL);
     gz_tws_load(s, e, &entries);
     CHECK_EQ(workload(e, h, &inflight), GZ_TW_OK);
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
     gz_tws_close(s);
     /* restart at tip 504: blobs with retain_until 500 .. 503 are gone, 504 .. 507 kept */
     CHECK_EQ(gz_tws_open(&GZ_TWS_POSIX, dir, 3, &s, sk), GZ_TWS_OK);
-    e = gz_tw_engine_new(sk, &t, gz_tws_persist, s);
+    e = tws_engine_new(sk, &t, gz_tws_persist, s);
     gz_tw_engine_set_tip(e, 504, NULL);
     gz_tws_load(s, e, &entries);
     CHECK_EQ(entries, 11);   /* session, 8 stores, an extend, a delete */
@@ -318,10 +305,10 @@ static void test_compaction(void)
     before = gz_tws_size(s);
     CHECK_EQ(gz_tws_compact(s, e), GZ_TWS_OK);
     CHECK(gz_tws_size(s) < before);
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
     gz_tws_close(s);
     CHECK_EQ(gz_tws_open(&GZ_TWS_POSIX, dir, 3, &s, sk), GZ_TWS_OK);
-    e = gz_tw_engine_new(sk, &t, gz_tws_persist, s);
+    e = tws_engine_new(sk, &t, gz_tws_persist, s);
     gz_tw_engine_set_tip(e, 504, NULL);
     gz_tws_load(s, e, &entries);
     CHECK_EQ(entries, 1 + 4);   /* the session and the blobs of 2 (extended), 4, 6, 7 */
@@ -329,7 +316,7 @@ static void test_compaction(void)
         int live = !h[i].deleted && h[i].retain >= 504;
         CHECK_EQ(returned(e, &h[i]), live);
     }
-    gz_tw_engine_free(e);
+    tws_engine_free(e);
     gz_tws_close(s);
     rm_dir(dir);
 }
@@ -382,11 +369,11 @@ static void test_damage(void)
         snprintf(lp, sizeof lp, "%s/tower.log", dir);
         make_blobs(h);
         CHECK_EQ(gz_tws_open(&GZ_TWS_POSIX, dir, 3, &s, sk), GZ_TWS_OK);
-        e = gz_tw_engine_new(sk, &t, gz_tws_persist, s);
+        e = tws_engine_new(sk, &t, gz_tws_persist, s);
         gz_tw_engine_set_tip(e, 100, NULL);
         gz_tws_load(s, e, &entries);
         CHECK_EQ(workload(e, h, &inflight), GZ_TW_OK);
-        gz_tw_engine_free(e);
+        tws_engine_free(e);
         gz_tws_close(s);
         size = file_size(lp);
         /* the middle: blob 3's entry; the tail: the last entry (the delete of blob 5) */
@@ -394,7 +381,7 @@ static void test_damage(void)
         CHECK(at > 0);
         flip(lp, at);
         CHECK_EQ(gz_tws_open(&GZ_TWS_POSIX, dir, 3, &s, sk), GZ_TWS_OK);
-        e = gz_tw_engine_new(sk, &t, gz_tws_persist, s);
+        e = tws_engine_new(sk, &t, gz_tws_persist, s);
         gz_tw_engine_set_tip(e, 100, NULL);
         CHECK_EQ(gz_tws_load(s, e, &entries), GZ_TWS_OK);
         if (!tail) {
@@ -408,7 +395,7 @@ static void test_damage(void)
             CHECK(file_size(lp) < size);         /* the torn tail is cut */
             for (i = 0; i < 8; i++) CHECK_EQ(returned(e, &h[i]), 1);   /* the delete was the tail */
         }
-        gz_tw_engine_free(e);
+        tws_engine_free(e);
         gz_tws_close(s);
         rm_dir(dir);
     }
@@ -461,7 +448,7 @@ int main(void)
     crash_os.write = c_write;
     crash_os.fsync = c_fsync;
     gz_tw_sha256((const uint8_t *)"member", 6, msk);
-    gz_tw_pubkeys(ctx, msk, mpk, NULL);
+    tws_pubkeys(msk, mpk, NULL);
     test_crashes();
     test_compaction();
     test_damage();

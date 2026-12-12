@@ -7,6 +7,7 @@
 
 #include "lnmsg.h"
 #include "twlink.h"
+#include "gazpacho/signer_tower.h"
 
 const uint8_t *gz_twl_chain(uint8_t network)
 {
@@ -154,7 +155,7 @@ int gz_twl_connect(gz_twl *l, const secp256k1_context *secp, const char *host, u
     gz_net_random_t rnd = {fill, NULL};
     int rc;
     do fill(NULL, sk, 32);
-    while (!secp256k1_ec_seckey_verify(secp, sk));
+    while (!gz_sg_tw_secret_ok(sk));   /* a fresh BOLT 8 link key per connection: a transport key (signer.md 1) */
     gz_conn_default_limits(&lim);
     if (timeout_ms > 0) {
         lim.handshake_ms = timeout_ms;

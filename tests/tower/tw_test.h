@@ -8,6 +8,7 @@
 #include <string.h>
 
 #include "gazpacho/tower.h"
+#include "tw_sg.h"
 
 static int tw_failures;
 #define CHECK(c)                                                                \
