@@ -121,6 +121,23 @@ static void frame_ad(const gz_sc_framekey_t *k, uint64_t offset, const uint8_t h
     memcpy(ad + 24, head, 21);
 }
 
+gz_sc_err_t gz_sc_watch_header_seal(const gz_sc_framekey_t *k, const uint8_t clear[GZ_SC_WATCH_HDR_CLEAR],
+                                    uint8_t out[GZ_SC_WATCH_HDR_LEN - GZ_SC_WATCH_HDR_CLEAR])
+{
+    if (!k || !clear || !out)
+        return GZ_SC_ARG;
+    return sc_seal(&k->kp, NULL, 0, clear, GZ_SC_WATCH_HDR_CLEAR, out);
+}
+
+int gz_sc_watch_header_ok(const gz_sc_framekey_t *k, const uint8_t hdr[GZ_SC_WATCH_HDR_LEN])
+{
+    uint8_t none[1];
+    if (!k || !hdr)
+        return 0;
+    return sc_unseal(&k->kp, hdr + GZ_SC_WATCH_HDR_CLEAR, GZ_SC_WATCH_HDR_LEN - GZ_SC_WATCH_HDR_CLEAR, hdr,
+                     GZ_SC_WATCH_HDR_CLEAR, none) == 0;
+}
+
 gz_sc_err_t gz_sc_frame_seal(const gz_sc_framekey_t *k, uint64_t offset, uint8_t kind, uint64_t incarnation,
                              uint64_t sequence, const uint8_t *payload, size_t payload_len, uint8_t *out,
                              size_t out_cap, size_t *out_len)

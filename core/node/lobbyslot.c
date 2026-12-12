@@ -90,11 +90,18 @@ static int ls_point_ok(void *ctx, const uint8_t pub[33])
 static int ls_sign(void *ctx, uint32_t which, const uint8_t msg[32], uint8_t sig[64])
 {
     const slot_t *s = ctx;
-    const gz_node_crypto_t *k = &s->node->cfg.crypto;
-    if (!k->sign) return 0;
-    if (which == GZ_LOBBY_KEY_HOST) return s->host ? k->sign(k->ctx, 1, 0, 0, msg, sig) : 0;
-    if (which == GZ_LOBBY_KEY_CONTRIBUTION) return s->host ? 0 : k->sign(k->ctx, 0, s->key_epoch, s->key_index, msg, sig);
+    if (which == GZ_LOBBY_KEY_HOST) return s->host ? gz_ls_key_sign(s->node, 1, 0, 0, msg, sig) : 0;
+    if (which == GZ_LOBBY_KEY_CONTRIBUTION) return s->host ? 0 : gz_ls_key_sign(s->node, 0, s->key_epoch, s->key_index, msg, sig);
     return 0;                                         /* RULE-NODE:LS_NO_FACTORY */
+}
+
+/* The node's one call of the crypto port's sign: a signature over a 32-byte message by the host key (host 1)
+ * or a member's contribution key (epoch, index), no secret in the node. The lobby's messages (ls_sign) and
+ * the cooperative close's (closeslot.c) are signed here. */
+int gz_ls_key_sign(const gz_node_t *c, int host, uint32_t epoch, uint32_t index, const uint8_t msg[32], uint8_t sig[64])
+{
+    const gz_node_crypto_t *k = &c->cfg.crypto;
+    return k->sign ? k->sign(k->ctx, host, epoch, index, msg, sig) : 0;
 }
 
 /* K1 stage 3: the member's factory public key, asked by its lobby when the seat's first ready is built
@@ -154,12 +161,32 @@ static gz_status_t ss_left(void *ctx, const uint8_t scope[32], const uint8_t cke
  * carry them: current_only (u8), the min_members hint (u16), then the limits:
  * min_channel_sat (u64), max_tree_feerate (u32), min_lifetime (u32),
  * max_lifetime (u32), min_members (u16), profiles (u8), n (u8), n x (type u8,
- * max u64). Empty: no limits. COND_HEAD and COND_MAX are in internal.h. */
+ * max u64), then, only when it is set, max_channel_feerate (u32, non-zero;
+ * C463), then, only when one of them is set (design 2, S3 2026-12-08),
+ * min_tree_feerate (u32), planning_feerate (u32), max_exit_cost (u64). The
+ * length after the list tells which are there (0, 4, 16 or 20 bytes), so
+ * conditions saved before either keep their bytes. Empty: no limits.
+ * COND_HEAD, COND_TAIL and COND_MAX are in internal.h. */
 int gz_ls_cond_decode(const uint8_t *p, size_t n, gz_lobby_conditions_t *c)
 {
+    size_t base;
     memset(c, 0, sizeof *c);
     if (n == 0) return 1;
-    if (n < COND_HEAD || p[0] > 1 || p[26] > GZ_TERMS_MAX_ADJ || n != COND_HEAD + 9u * p[26]) return 0;
+    if (n < COND_HEAD || p[0] > 1 || p[26] > GZ_TERMS_MAX_ADJ) return 0;
+    base = COND_HEAD + 9u * p[26];
+    if (n != base && n != base + COND_TAIL && n != base + COND_TAIL_D2 && n != base + COND_TAIL + COND_TAIL_D2) return 0;
+    if (n == base + COND_TAIL || n == base + COND_TAIL + COND_TAIL_D2) {
+        c->max_channel_feerate = gz_get_u32(p + base);
+        if (c->max_channel_feerate == 0) return 0;   /* unset is written by leaving it out: one encoding each */
+        base += COND_TAIL;
+    }
+    if (n == base + COND_TAIL_D2) {
+        c->limits.min_tree_feerate = gz_get_u32(p + base);
+        c->limits.planning_feerate = gz_get_u32(p + base + 4);
+        c->limits.max_exit_cost = gz_get_u64(p + base + 8);
+        /* the tail is written only when it holds something: one of zeros is not canonical */
+        if (!c->limits.min_tree_feerate && !c->limits.planning_feerate && !c->limits.max_exit_cost) return 0;
+    }
     c->current_only = p[0];
     c->min_members = gz_get_u16(p + 1);
     c->limits.min_channel_sat = gz_get_u64(p + 3);
@@ -179,8 +206,15 @@ int gz_ls_cond_decode(const uint8_t *p, size_t n, gz_lobby_conditions_t *c)
 /* The same encoding; 0 if `cap` is short or n_max is past the limit. */
 size_t gz_ls_cond_encode(const gz_lobby_conditions_t *c, uint8_t *p, size_t cap)
 {
-    size_t n;
-    if (c->limits.n_max > GZ_TERMS_MAX_ADJ || (n = COND_HEAD + 9u * c->limits.n_max) > cap) return 0;
+    size_t n, base;
+    int tail = c->limits.min_tree_feerate || c->limits.planning_feerate || c->limits.max_exit_cost;
+    if (c->limits.n_max > GZ_TERMS_MAX_ADJ) return 0;
+    base = COND_HEAD + 9u * c->limits.n_max;
+    if ((n = base + (c->max_channel_feerate ? COND_TAIL : 0u) + (tail ? COND_TAIL_D2 : 0u)) > cap) return 0;
+    if (c->max_channel_feerate) {
+        gz_put_u32(p + base, c->max_channel_feerate);
+        base += COND_TAIL;
+    }
     p[0] = c->current_only ? 1 : 0;
     gz_put_u16(p + 1, c->min_members);
     gz_put_u64(p + 3, c->limits.min_channel_sat);
@@ -193,6 +227,11 @@ size_t gz_ls_cond_encode(const gz_lobby_conditions_t *c, uint8_t *p, size_t cap)
     for (uint8_t i = 0; i < c->limits.n_max; i++) {
         p[COND_HEAD + 9u * i] = c->limits.max[i].type;
         gz_put_u64(p + COND_HEAD + 9u * i + 1, c->limits.max[i].max);
+    }
+    if (tail) {
+        gz_put_u32(p + base, c->limits.min_tree_feerate);
+        gz_put_u32(p + base + 4, c->limits.planning_feerate);
+        gz_put_u64(p + base + 8, c->limits.max_exit_cost);
     }
     return n;
 }
@@ -1774,6 +1813,12 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     if (funds_refused(c, i, gz_fund_set_aside_sat(&s->lobby.h.terms), cmd, out, &st)) {
         memset(s, 0, sizeof *s);              /* nothing kept: no key, no slot */
         return st;
+    }
+    /* D33 (exit.md 6.8): a host that can fund takes a lobby on only with an exit slot for it, every
+     * other open hosted lobby, funded factory and unended recovery counted once. */
+    if (c->fund_on && !gz_xs_room(c, NULL)) {                                          /* RULE-NODE:EXIT_SLOT_AT_OPEN */
+        memset(s, 0, sizeof *s);
+        return np_command_result(out, cmd, 409, "exit_slots_full");
     }
     if (!gz_ls_init(c, i)) return gz_c_bug(c, ENG_NODE);
     c->lc.a = outer;

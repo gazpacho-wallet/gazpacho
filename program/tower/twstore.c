@@ -120,8 +120,12 @@ static void header_bytes(const gz_tws *s, uint8_t h[HDR_LEN])
 }
 
 /* A new tower: the log (header only) is written to tower.log.new and the key
- * to tower.key (exclusive, 0600), both synced, then the log is renamed in. */
-static gz_tws_status create_new(gz_tws *s, uint8_t secret[32])
+ * to tower.key (exclusive, 0600), both synced, then the log is renamed in.
+ * nonnull states the contract (gz_tws_open passes its caller's buffer). It also
+ * keeps gcc's -fsanitize=nonnull-attribute build from failing with a false
+ * -Wnonnull at getrandom: UBSan's own "secret == NULL" report branch before
+ * secp256k1_ec_seckey_verify loops back to getrandom; no caller passes NULL. */
+static gz_tws_status __attribute__((nonnull)) create_new(gz_tws *s, uint8_t secret[32])
 {
     char kp[4200], lp[4200], np[4200];
     uint8_t h[HDR_LEN];

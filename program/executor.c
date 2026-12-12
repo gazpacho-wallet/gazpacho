@@ -34,15 +34,18 @@
 
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
+#include "gazpacho/exit_engine.h"
 #include "gazpacho/funding.h"
 #include "gazpacho/tree_import.h"
 #include "executor.h"
+#include "gazpacho/exit_bundle.h"
 #ifdef GZP_TEST_BUILD
 static unsigned test_ok_results; /* commands answered 200 (--test-lock-after-command) */
 #endif
 #include "store_unlock.h"
 #ifdef GZP_TEST_BUILD
 #include "gazpacho/test_engine.h"
+#include "chan_signer.h"
 #include "faults.h"
 #endif
 
@@ -126,6 +129,19 @@ static int port_can_plan(void *ctx, uint64_t amount, uint64_t feerate, uint64_t 
     *n_coins = 1;
     *have_sat = amount / 2;
     return 0;
+}
+
+/* --test-owed N on a running host (test build; Slice 1.5 S4): the owed hook
+ * of the host's exit engines answers that member N (1-based, tree order, as
+ * the --test-sweep tool counts) is owed and every other member is not. The
+ * snapshot is taken at the plan (exit.md 6.8) and kept with it, so the
+ * outputs above that member are held (H15) for the plan's whole life. */
+static int TEST_OWED;
+
+static int port_test_owed(void *ctx, uint32_t member)
+{
+    (void)ctx;
+    return (int)member + 1 == TEST_OWED ? 1 : 0;   /* GZ_XE_OWED_YES : GZ_XE_OWED_NO */
 }
 #endif
 
@@ -344,6 +360,18 @@ static void keys_note_record(gzp_exec_t *ex, const gz_record_t *r, int saved)
     }
 }
 
+static int pf_on_save(gzp_exec_t *ex, const gz_action_t *a);
+
+/* An activity entry, read in the start's walk (live 0) or durable in a batch just saved (live 1): into the
+ * API's list, and a line for the log (local-api.md 19; activity.h). */
+static void activity_note(gzp_exec_t *ex, const gz_record_t *r, uint64_t seq, int live)
+{
+    char line[400];
+    if (ex->api) gzp_api_activity_record(ex->api, r, live);
+    gzp_activity_line(r->bytes.data, r->bytes.len, line, sizeof line);
+    gzp_log("activity %s seq=%llu %s", live ? "saved" : "read", (unsigned long long)seq, line);
+}
+
 static void do_save(gzp_exec_t *ex, const gz_action_t *a)
 {
     size_t i;
@@ -374,6 +402,16 @@ static void do_save(gzp_exec_t *ex, const gz_action_t *a)
         return;
     }
     ex->saves++;
+    /* The member's penalty file (SL2-D1, storage 8.7.4 rule 1): each S3
+     * entry appended and synced, and the store record's count raised,
+     * before the batch is confirmed and before anything that depends on it
+     * is sent. A failure is a storage failure: nothing of the batch goes on. */
+    if (ex->pf && ex->pf->state != GZP_PF_OFF && pf_on_save(ex, a) != 0) {
+        ex->storage_broken = 1;
+        gzp_log("save-failed seq=%llu penalty-file", (unsigned long long)a->u.save.batch.sequence);
+        gz_runner_storage_failed(&ex->runner);
+        return;
+    }
     for (i = 0; i < a->u.save.n_records; i++)
         if (a->u.save.records[i].type == GZ_RECORD_RESTORED) restored = 1;
     for (i = 0; i < a->u.save.n_records; i++) {
@@ -391,6 +429,10 @@ static void do_save(gzp_exec_t *ex, const gz_action_t *a)
             continue;
         }
         keys_note_record(ex, r, 1);
+        if (r->type == GZ_RECORD_ACTIVITY) {   /* durable with its act: listed from now (activity.h) */
+            activity_note(ex, r, a->u.save.batch.sequence, 1);
+            continue;
+        }
         if (!is_ping_record(r)) continue;
         ex->pings_saved++;
 #ifdef GZP_TEST_BUILD
@@ -426,13 +468,15 @@ static void do_save(gzp_exec_t *ex, const gz_action_t *a)
     /* Tests: the same, at the batch that holds a record of one type: a crash
      * after a save and before its sends, picked by what was saved. */
     if (ex->number == 1 && ex->opt->test_crash_after_record) {
+        static int seen;   /* batches holding the type, this run */
         for (i = 0; i < a->u.save.n_records; i++)
-            if (a->u.save.records[i].type == ex->opt->test_crash_after_record) {
-                gzp_log("test-crash after-record type=%08x seq=%llu", (unsigned)ex->opt->test_crash_after_record,
-                        (unsigned long long)a->u.save.batch.sequence);
-                fflush(stdout);
-                _exit(GZP_EXIT_TEST);
-            }
+            if (a->u.save.records[i].type == ex->opt->test_crash_after_record) break;
+        if (i < a->u.save.n_records && ++seen >= (ex->opt->test_crash_record_nth ? ex->opt->test_crash_record_nth : 1)) {
+            gzp_log("test-crash after-record type=%08x seq=%llu", (unsigned)ex->opt->test_crash_after_record,
+                    (unsigned long long)a->u.save.batch.sequence);
+            fflush(stdout);
+            _exit(GZP_EXIT_TEST);
+        }
     }
 #endif
 }
@@ -444,7 +488,7 @@ static void do_save(gzp_exec_t *ex, const gz_action_t *a)
 static void show_notify(uint32_t code, gz_bytes_t b)
 {
     gz_bytes_t v, w;
-    char text[200];
+    char text[1000];   /* the channel part's lines: keys and txids (SL2-E1a, E1b) */
     size_t i, n;
     if (code == GZ_NOTIFY_LOG && gz_rec_find(b, 0, &v) == 1) {
         n = v.len < sizeof text - 1 ? v.len : sizeof text - 1;
@@ -452,7 +496,7 @@ static void show_notify(uint32_t code, gz_bytes_t b)
         text[n] = 0;
         gzp_log("node-log %s", text);
     } else if (code == GZ_NOTIFY_COMMAND_RESULT && gz_rec_find(b, GZ_RESULT_REC_STATUS, &v) == 1 && v.len == 2) {
-        char id[70] = "-", err[70] = "-";
+        char id[70] = "-", err[70] = "-", prm[161];
         if (gz_rec_find(b, GZ_RESULT_REC_REQUEST_ID, &w) == 1 && w.len < sizeof id) {
             for (i = 0; i < w.len; i++) id[i] = w.data[i] > 32 && w.data[i] < 127 ? (char)w.data[i] : '?';
             id[w.len] = 0;
@@ -461,7 +505,13 @@ static void show_notify(uint32_t code, gz_bytes_t b)
             for (i = 0; i < w.len; i++) err[i] = w.data[i] > 32 && w.data[i] < 127 ? (char)w.data[i] : '?';
             err[w.len] = 0;
         }
-        gzp_log("command-result id=%s status=%u error=%s", id, (unsigned)gz_get_u16(v.data), err);
+        if (gz_rec_find(b, GZ_RESULT_REC_PARAMS, &w) == 1 && w.len > 0 && w.len < sizeof prm) {
+            /* The answer's params: ids and amounts (a preview's id, 16.3), never a secret. */
+            for (i = 0; i < w.len; i++) prm[i] = w.data[i] > 32 && w.data[i] < 127 ? (char)w.data[i] : '?';
+            prm[w.len] = 0;
+            gzp_log("command-result id=%s status=%u error=%s params=%s", id, (unsigned)gz_get_u16(v.data), err, prm);
+        } else
+            gzp_log("command-result id=%s status=%u error=%s", id, (unsigned)gz_get_u16(v.data), err);
 #ifdef GZP_TEST_BUILD
         if (gz_get_u16(v.data) == 200) test_ok_results++;
 #endif
@@ -539,6 +589,15 @@ static void execute(void *ctx, const gz_action_t *a)
         break;
     case GZ_ACTION_BROADCAST:
 #ifdef GZP_TEST_BUILD
+        {
+            /* Tests read what a broadcast pays and to whom (the channel part's penalties, SL2-E1b). */
+            size_t n = a->u.broadcast.tx.len;
+            char *hex = malloc(2 * n + 1);
+            if (!hex) abort();
+            gzp_hex(a->u.broadcast.tx.data, n, hex);
+            gzp_log("test-broadcast-raw len=%zu hex=%s", n, hex);
+            free(hex);
+        }
         /* The host's funding fault switches (faults.h): a broadcast they hold is not sent. */
         if (gzp_fault_broadcast(ex->chain, ex->opt, a->u.broadcast.tx.data, a->u.broadcast.tx.len)) break;
 #endif
@@ -934,7 +993,7 @@ static void deliver_command(gzp_exec_t *ex, uint16_t code, const uint8_t *args, 
  * and the other lines wait. */
 static void test_line(gzp_exec_t *ex, char *line)
 {
-    char *w = strtok(line, " "), *a1 = strtok(NULL, " "), *a2 = strtok(NULL, " "), *api = NULL;
+    char *w = strtok(line, " "), *a1 = strtok(NULL, " "), *a2 = strtok(NULL, " "), *a3, *api = NULL;
     gz_event_t ev;
     if (!w) return;
     if (!strcmp(w, "api") && a1 && a2) {
@@ -956,12 +1015,23 @@ static void test_line(gzp_exec_t *ex, char *line)
         free(args);
         return;
     }
+    a3 = strtok(NULL, " ");
     memset(&ev, 0, sizeof ev);
     ev.kind = GZ_EVENT_CHAIN;
     if (!strcmp(w, "chain-tx") && a1 && a2 && strlen(a1) == 64 && gzp_unhex(a1, 64, ev.u.chain.txid, 32)) {
         ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
         ev.u.chain.confirmations = (uint32_t)strtoul(a2, NULL, 10);
         gzp_log("test-chain-report confirmations=%u", ev.u.chain.confirmations);
+        deliver(ex, &ev);
+        drain(ex);
+    } else if (!strcmp(w, "chain-spend") && a1 && a2 && a3 && strlen(a1) == 64 && strlen(a3) == 64 &&
+               gzp_unhex(a1, 64, ev.u.chain.outpoint.txid, 32) && gzp_unhex(a3, 64, ev.u.chain.txid, 32)) {
+        /* chain-spend OUTPOINT_TXID VOUT SPENDER_TXID [CONFIRMATIONS]: a watched outpoint spent (SL2-E1b) */
+        char *a4 = strtok(NULL, " ");
+        ev.u.chain.kind = GZ_CHAIN_OUTPOINT_SPENT;
+        ev.u.chain.outpoint.vout = (uint32_t)strtoul(a2, NULL, 10);
+        ev.u.chain.confirmations = a4 ? (uint32_t)strtoul(a4, NULL, 10) : 1;
+        gzp_log("test-chain-spend vout=%u confirmations=%u", ev.u.chain.outpoint.vout, ev.u.chain.confirmations);
         deliver(ex, &ev);
         drain(ex);
     } else if (!strcmp(w, "tip") && a1) {
@@ -1059,9 +1129,12 @@ static void keys_from_storage(gzp_exec_t *ex, int restored)
     gzp_keys_set_epoch(ex->keys, 0);
     ex->keys->highest_index = 0;
     ex->store.ops->rewind(ex->store.ctx);
+    /* The activity list is rebuilt from the journal, as the node rebuilds its keys (activity.h). */
+    if (ex->api) gzp_api_activity_reset(ex->api);
     while (ex->store.ops->next(ex->store.ctx, &sb))
         for (i = 0; i < sb.n_records; i++) {
             gz_bytes_t v;
+            if (sb.records[i].type == GZ_RECORD_ACTIVITY) activity_note(ex, &sb.records[i], sb.id.sequence, 0);
             keys_note_record(ex, &sb.records[i], 0);
             if (sb.records[i].type == GZ_RECORD_KEY_EPOCH && gz_rec_find(sb.records[i].bytes, 2, &v) == 1 &&
                 v.len == 4) {
@@ -1075,6 +1148,340 @@ static void keys_from_storage(gzp_exec_t *ex, int restored)
     gzp_keys_freeze(ex->keys, restored);
     gzp_log("keys epoch=%08x frozen=%d held=%zu", (unsigned)ex->keys->epoch, ex->keys->frozen,
             gzp_keys_scopes_held(ex->keys));
+}
+
+/* ---- the member's penalty file (pfile.h, SL2-D1) ------------------------- */
+
+static gz_chpf_entry_t pf_entry; /* large: one at a time, on the loop's thread */
+static void pf_position(gzp_exec_t *ex, gz_chpf_entry_t *e, gz_batch_id_t id);
+
+/* ---- the bundle, watch.gzw (design 2 W3; exit_bundle.h) -------------------
+ * Each factory's exit_plan and payouts_held records as the journal holds
+ * them, by scope, while its exit has not ended; the bundle is written whole
+ * from them, at every unlocked start (exit.md W4: rebuilt from the journal)
+ * and in the save of a batch that changes them, before that save is
+ * confirmed. The member's exit_plan is saved in its ack's batch (signslot.c,
+ * rev207b M-1), so the plan is in the bundle before round_ack; payouts_held
+ * joins it in the round-outcome batch once G2 is wired (exit.md 3.3, 6.6).
+ *
+ * Only a live member's design-2 factory goes in: one with both records
+ * whose entry loads (a host plan and a design-1 plan never have payouts
+ * held; an ended exit's scope is dropped at its exit_ended). The set has no
+ * bound of its own: a wallet holds many factories over its life (quick read
+ * of #207, H1). Past GZ_XB_MAX_FACTORIES live entries (more than the node's
+ * live plans, so never from a journal the node took) the most urgent, the
+ * earliest E, are kept and the rest said; a bundle never stops a start, a
+ * penalty or an exit. */
+static struct bun {
+    uint8_t scope[32];
+    uint8_t *plan, *held;
+    size_t plan_len, held_len;
+} *BUN;
+static size_t BUN_N, BUN_CAP;
+static gz_xe_t *BUN_CHECK;   /* the load check's engine (large), made once */
+
+static void bun_free_at(size_t i)
+{
+    free(BUN[i].plan);
+    free(BUN[i].held);
+    BUN[i] = BUN[--BUN_N];
+}
+
+/* 1 when the record changed what the bundle holds, else 0. */
+static int bun_note(const gz_record_t *r)
+{
+    gz_bytes_t v;
+    size_t i;
+    uint8_t **dst;
+    size_t *dl;
+    if (r->type != GZ_XE_REC_PLAN && r->type != GZ_XE_REC_PAYOUTS_HELD && r->type != GZ_XE_REC_ENDED) return 0;
+    if (gz_rec_find(r->bytes, 0, &v) != 1 || v.len != 32) return 0;   /* the engine's to refuse */
+    for (i = 0; i < BUN_N; i++)
+        if (memcmp(BUN[i].scope, v.data, 32) == 0) break;
+    if (r->type == GZ_XE_REC_ENDED) {                                  /* the exit is over: out of the bundle */
+        if (i == BUN_N) return 0;
+        bun_free_at(i);
+        return 1;
+    }
+    if (i == BUN_N) {
+        if (BUN_N == BUN_CAP) {
+            BUN_CAP = BUN_CAP ? 2 * BUN_CAP : 16;
+            BUN = realloc(BUN, BUN_CAP * sizeof *BUN);
+            if (!BUN) abort();
+        }
+        memset(&BUN[i], 0, sizeof BUN[i]);
+        memcpy(BUN[i].scope, v.data, 32);
+        BUN_N++;
+    }
+    dst = r->type == GZ_XE_REC_PLAN ? &BUN[i].plan : &BUN[i].held;
+    dl = r->type == GZ_XE_REC_PLAN ? &BUN[i].plan_len : &BUN[i].held_len;
+    if (*dst && *dl == r->bytes.len && memcmp(*dst, r->bytes.data, *dl) == 0) return 0;
+    free(*dst);
+    *dst = malloc(r->bytes.len ? r->bytes.len : 1);
+    if (!*dst) abort();
+    memcpy(*dst, r->bytes.data, r->bytes.len);
+    *dl = r->bytes.len;
+    return 1;
+}
+
+static void bun_clear(void)
+{
+    while (BUN_N) bun_free_at(BUN_N - 1);
+}
+
+struct bun_pick {
+    uint8_t *bytes;
+    size_t len;
+    uint32_t end_height;
+};
+
+static int bun_by_e(const void *a, const void *b)
+{
+    const struct bun_pick *x = a, *y = b;
+    return (x->end_height > y->end_height) - (x->end_height < y->end_height);
+}
+
+/* The bundle from what BUN holds: every live member factory with both
+ * records whose entry loads as the locked watcher will load it, the earliest
+ * E first when more than the bundle holds. When none is left and a bundle
+ * exists, it is written again empty (a new counter), so a locked watcher
+ * never runs an exit that has ended. 0, or -1 when the file could not be
+ * written. */
+static int bun_write(gzp_exec_t *ex)
+{
+    struct bun_pick *pk = NULL;
+    gz_bytes_t e[GZ_XB_MAX_FACTORIES];
+    uint8_t *c = NULL;
+    size_t n = 0, live = 0, total = 64, cl = 0;
+    int r = -1;
+    if (BUN_N && !(pk = calloc(BUN_N, sizeof *pk))) abort();
+    for (size_t i = 0; i < BUN_N; i++) {
+        size_t cap, len = 0;
+        gz_xb_err_t lr;
+        uint8_t *ent;
+        if (!BUN[i].plan || !BUN[i].held) continue;   /* a host or design-1 plan: no payouts held */
+        cap = BUN[i].plan_len + BUN[i].held_len + 64;
+        if (!(ent = malloc(cap))) abort();
+        if (gz_xb_entry(BUN[i].scope, (gz_bytes_t){ BUN[i].plan, BUN[i].plan_len },
+                        (gz_bytes_t){ BUN[i].held, BUN[i].held_len }, ent, cap, &len) != GZ_XB_OK) {
+            gzp_log("bundle-entry-refused why=entry");
+            free(ent);
+            continue;
+        }
+        if (!BUN_CHECK && !(BUN_CHECK = malloc(sizeof *BUN_CHECK))) abort();
+        if ((lr = gz_xb_load(BUN_CHECK, NULL, (gz_bytes_t){ ent, len })) != GZ_XB_OK) {
+            /* what the journal's engine took, the watcher refuses: said, and the others still go in */
+            gzp_log("bundle-entry-refused why=%u", (unsigned)lr);
+            free(ent);
+            continue;
+        }
+        pk[live].bytes = ent;
+        pk[live].len = len;
+        pk[live].end_height = BUN_CHECK->plan.end_height;
+        live++;
+    }
+    if (live > GZ_XB_MAX_FACTORIES) {
+        qsort(pk, live, sizeof *pk, bun_by_e);
+        gzp_log("bundle-over-cap live=%zu kept=%u dropped=%zu", live, GZ_XB_MAX_FACTORIES,
+                live - GZ_XB_MAX_FACTORIES);
+    }
+    n = live < GZ_XB_MAX_FACTORIES ? live : GZ_XB_MAX_FACTORIES;
+    for (size_t k = 0; k < n; k++) {
+        e[k].data = pk[k].bytes;
+        e[k].len = pk[k].len;
+        total += pk[k].len + 16;
+    }
+    if (n == 0 && access(ex->pf->bundle_path, F_OK) != 0) {
+        r = 0;   /* nothing to hold, and no bundle to empty */
+        goto out;
+    }
+    if (!(c = malloc(total))) abort();
+    if (gz_xb_contents(e, n, c, total, &cl) == GZ_XB_OK && gzp_bundle_write(ex->pf, c, cl) == 0) {
+        gzp_log("bundle-written factories=%zu counter=%llu bytes=%zu", n, (unsigned long long)ex->pf->bundle_counter,
+                cl);
+        r = 0;
+    }
+out:
+    for (size_t k = 0; k < live; k++) free(pk[k].bytes);
+    free(pk);
+    free(c);
+    if (r != 0) gzp_log("bundle-write-failed");
+    return r;
+}
+
+static int pf_on_save(gzp_exec_t *ex, const gz_action_t *a)
+{
+    size_t i;
+    int changed = 0;
+    for (i = 0; i < a->u.save.n_records; i++) changed |= bun_note(&a->u.save.records[i]);
+    if (changed && bun_write(ex) != 0) return -1;
+    for (i = 0; i < a->u.save.n_records; i++) {
+        int r = gzp_lwatch_entry_of(&a->u.save.records[i], &pf_entry);
+        if (r < 0) return -1;
+        if (r == 0) continue;
+        pf_position(ex, &pf_entry, a->u.save.batch);
+        if (gzp_pfile_append(ex->pf, &pf_entry) != 0) return -1;
+        gzp_log("pfile-append n=%llu count=%llu record_count=%llu", (unsigned long long)pf_entry.n,
+                (unsigned long long)ex->pf->count, (unsigned long long)ex->pf->rec_count);
+    }
+    return 0;
+}
+
+/* At every unlocked start (storage 8.7.4 rules 4 and 7; rev2nd203 H-1):
+ * the file must hold every entry the journal holds, and it never loses
+ * one. The journal's missing entries are appended to it (the union). A file
+ * holding an entry the journal lacks is NEWER than the journal: rollback
+ * evidence, never rewritten from the older journal. A copy is kept as
+ * watch.gzp.newer, the merge keeps its entries, the store record's count is
+ * never lowered, and the journal is reported behind. */
+static struct pf_key {
+    uint8_t txid[32];
+    uint64_t n;
+    int in_journal;
+} *pf_keys;
+static uint32_t pf_n_keys, pf_cap_keys;
+
+static void pf_key(void *ctx, const gz_chpf_entry_t *e)
+{
+    (void)ctx;
+    if (pf_n_keys == pf_cap_keys) {
+        uint32_t cap = pf_cap_keys ? 2 * pf_cap_keys : 256;
+        struct pf_key *k = realloc(pf_keys, cap * sizeof *k);
+        if (!k) abort();
+        pf_keys = k;
+        pf_cap_keys = cap;
+    }
+    memcpy(pf_keys[pf_n_keys].txid, e->funding_txid, 32);
+    pf_keys[pf_n_keys].n = e->n;
+    pf_keys[pf_n_keys].in_journal = 0;
+    pf_n_keys++;
+}
+
+/* Marks every file entry of the same (channel, n); 1 if there was one. */
+static int pf_held(const gz_chpf_entry_t *e)
+{
+    int found = 0;
+    for (uint32_t i = 0; i < pf_n_keys; i++)
+        if (pf_keys[i].n == e->n && memcmp(pf_keys[i].txid, e->funding_txid, 32) == 0) {
+            pf_keys[i].in_journal = 1;
+            found = 1;
+        }
+    return found;
+}
+
+/* The journal position of a batch (8.7.6 types 2 and 4): the journal's
+ * file_id, and the batch's (incarnation, sequence), which orders batches
+ * within that file as the sync-mark offset would. */
+static void pf_position(gzp_exec_t *ex, gz_chpf_entry_t *e, gz_batch_id_t id)
+{
+    if (!gzp_journal_store_file_id(&ex->store, e->journal_file_id)) memset(e->journal_file_id, 0, 16);
+    e->journal_offset = (uint64_t)id.incarnation << 32 | (id.sequence & 0xFFFFFFFFu);
+}
+
+static int pf_from_journal(gzp_exec_t *ex)
+{
+    gzp_batch_t sb;
+    size_t i;
+    uint64_t journal = 0, added = 0, file_only = 0;
+    uint64_t was_count;
+    if (!ex->pf || ex->pf->state == GZP_PF_OFF) return 0;
+    pf_n_keys = 0;
+    (void)gzp_pfile_each(ex->pf, pf_key, NULL);
+    was_count = ex->pf->count;
+    bun_clear();
+    /* first pass: which of the file's entries the journal holds; the bundle's records noted */
+    ex->store.ops->rewind(ex->store.ctx);
+    while (ex->store.ops->next(ex->store.ctx, &sb))
+        for (i = 0; i < sb.n_records; i++) {
+            int r = gzp_lwatch_entry_of(&sb.records[i], &pf_entry);
+            (void)bun_note(&sb.records[i]);
+            if (r < 0) return -1;
+            if (r == 0) continue;
+            journal++;
+            (void)pf_held(&pf_entry);
+        }
+    for (uint32_t k = 0; k < pf_n_keys; k++)
+        if (!pf_keys[k].in_journal) file_only++;
+    if (file_only) {
+        /* rule 4: kept before anything is added to it */
+        if (gzp_pfile_keep_newer(ex->pf) != 0) return -1;
+        gzp_log("pfile-newer-than-journal file_only=%llu file=%llu journal=%llu kept=watch.gzp.newer",
+                (unsigned long long)file_only, (unsigned long long)was_count, (unsigned long long)journal);
+    }
+    /* second pass: the journal's entries the file lacks, appended */
+    ex->store.ops->rewind(ex->store.ctx);
+    while (ex->store.ops->next(ex->store.ctx, &sb))
+        for (i = 0; i < sb.n_records; i++) {
+            int r = gzp_lwatch_entry_of(&sb.records[i], &pf_entry);
+            if (r < 0) return -1;
+            if (r == 0 || pf_held(&pf_entry)) continue;
+            pf_position(ex, &pf_entry, sb.id);
+            if (gzp_pfile_append(ex->pf, &pf_entry) != 0) return -1;
+            pf_key(NULL, &pf_entry);
+            pf_keys[pf_n_keys - 1].in_journal = 1;
+            added++;
+        }
+    ex->store.ops->rewind(ex->store.ctx);
+    if (gzp_pfile_settle(ex->pf) != 0) return -1;
+    if (added || file_only)
+        gzp_log("pfile-merged from=journal added=%llu kept_file_only=%llu count=%llu was=%llu", (unsigned long long)added,
+                (unsigned long long)file_only, (unsigned long long)ex->pf->count, (unsigned long long)was_count);
+    gzp_log("pfile state=%s count=%llu record_count=%llu journal=%llu%s", gzp_pfile_state_name(ex->pf->state),
+            (unsigned long long)ex->pf->count, (unsigned long long)ex->pf->rec_count, (unsigned long long)journal,
+            ex->pf->newer_kept ? " journal_behind=1" : "");
+    /* the bundle again from the journal, at every unlocked start (W4); a
+     * bundle that cannot be written is said, never a stop: the unlocked node
+     * runs every penalty and exit itself (quick read of #207, H1) */
+    (void)bun_write(ex);
+    /* the claims of the last locked run: given to the node once it runs (lwatch_claims_give) */
+    (void)gzp_lwatch_claims_load(ex->pf);
+    return 0;
+}
+
+/* The claims gzp_lwatch_claims_load read, as one GZ_CMD_CHAN_LOCKED_CLAIMS. */
+static void lwatch_claims_give(gzp_exec_t *ex)
+{
+    uint32_t n = gzp_lwatch_claims_n(), i;
+    uint8_t *buf, c2[2];
+    size_t at = 0, cap;
+    gz_event_t ev;
+    uint64_t issued;
+    if (!n || !ex->pf || ex->fatal) return;
+    cap = 160 + (size_t)n * GZ_CHPF_CLAIM_LEN;
+    buf = malloc(cap);
+    if (!buf) abort();
+    gz_put_u16(c2, GZ_CMD_CHAN_LOCKED_CLAIMS);
+    {
+        uint8_t *all = malloc((size_t)n * GZ_CHPF_CLAIM_LEN);
+        if (!all) abort();
+        for (i = 0; i < n; i++) gz_chpf_claim_encode(gzp_lwatch_claim(i), all + (size_t)i * GZ_CHPF_CLAIM_LEN);
+        if (gz_rec_put(buf, cap, &at, GZ_CMD_REC_REQUEST_ID, (const uint8_t *)"lwatch-claims", 13) != GZ_OK ||
+            gz_rec_put(buf, cap, &at, GZ_CMD_REC_COMMAND, c2, 2) != GZ_OK ||
+            gz_rec_put(buf, cap, &at, 12, all, (size_t)n * GZ_CHPF_CLAIM_LEN) != GZ_OK) {
+            free(all);
+            free(buf);
+            gzp_log("lwatch-claims-given n=%u ok=0", (unsigned)n);
+            return;
+        }
+        free(all);
+    }
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_USER_COMMAND;
+    ev.u.user.bytes.data = buf;
+    ev.u.user.bytes.len = at;
+    issued = ex->runner.issued;
+    deliver(ex, &ev);
+    drain(ex);
+    free(buf);
+    /* the store's append is durable when it returns (store.h); a fatal
+     * error leaves the log for the next start (the node ignores a claim it
+     * already holds) */
+    if (ex->fatal) return;
+    /* a journal behind the penalty file (H-1) cannot know a newer penalty:
+     * the log is kept for a start on the journal that does */
+    gzp_log("lwatch-claims-given n=%u batches=%llu log_reset=%d", (unsigned)n,
+            (unsigned long long)(ex->runner.issued - issued),
+            ex->pf->newer_kept ? 0 : gzp_pfile_log_reset(ex->pf) == 0);
 }
 
 /* node.h's stepped start. Between steps, storage confirmations (and only
@@ -1096,6 +1503,10 @@ static void start_node(gzp_exec_t *ex)
         ex->store.ops->guard(ex->store.ctx, &rd.guard.data, &rd.guard.len) == 1)
         gzp_log("restore-guard-file counter=%llu", (unsigned long long)(rd.guard.len >= 48 ? gz_get_u64(rd.guard.data + 40) : 0));
     keys_from_storage(ex, rd.restored);
+    if (pf_from_journal(ex) != 0) {
+        fail(ex, "penalty-file-failed");
+        return;
+    }
     ex->store.ops->rewind(ex->store.ctx);
     while (more && !ex->fatal) {
         gz_status_t st;
@@ -1318,25 +1729,44 @@ static void after_start(gzp_exec_t *ex)
 
 int gzp_exec_wait_unlocked(gzp_exec_t *ex)
 {
-    size_t cap = 1 + (ex->api ? gzp_api_max_fds(ex->api) : 0), n;
+    size_t cap = 1 + 2 + (ex->api ? gzp_api_max_fds(ex->api) : 0), n;
     struct pollfd *fds = calloc(cap, sizeof *fds);
     int t, rc = GZP_RUN_STOP;
     if (!fds) abort();
     if (ex->api) gzp_api_node_starting(ex->api);   /* no node: held calls answered, the view emptied */
     gzp_log("node-stopped-locked incarnation=%llu", (unsigned long long)ex->incarnation);
+    /* The locked watcher (SL2-D1): from the penalty file alone. The node's
+     * watches go with its incarnation; the watcher sets its own. */
+    if (ex->lw) {
+        gzp_chain_restart(ex->chain);
+        (void)gzp_lwatch_start(ex->lw, ex->pf, ex->chain, ex->opt->test_commands);
+        if (ex->api) {
+            ex->api->lw_runs = ex->lw->status_runs;
+            ex->api->lw_reason = ex->lw->status_reason;
+            ex->api->lw_watching = ex->lw->n_ch > 0;
+            ex->api->lw_take_out = ex->lw->status_take_out;
+        }
+    }
     for (;;) {
+        size_t m = 0;
         if (*ex->stop) break;
         if (!ex->api || gzp_api_unlocked(ex->api)) { rc = ex->api ? GZP_RUN_RESTART : GZP_RUN_STOP; break; }
         fds[0].fd = ex->stop_fd;
         fds[0].events = POLLIN;
         fds[0].revents = 0;
-        n = gzp_api_pollfds(ex->api, fds + 1, cap - 1, &t);
-        if (poll(fds, (nfds_t)(1 + n), t) < 0 && errno != EINTR) {
+        n = gzp_api_pollfds(ex->api, fds + 1, cap - 1 - 2, &t);
+        if (ex->lw) m = gzp_lwatch_pollfds(ex->lw, fds + 1 + n, 2, &t);
+        if (poll(fds, (nfds_t)(1 + n + m), t) < 0 && errno != EINTR) {
             gzp_log("poll-failed errno=%d", errno);
             break;
         }
         if (fds[0].revents) break;
         gzp_api_dispatch(ex->api, fds + 1, n);
+        if (ex->lw) gzp_lwatch_dispatch(ex->lw, fds + 1 + n, m);
+    }
+    if (ex->lw) {
+        gzp_lwatch_stop(ex->lw);
+        if (ex->api) ex->api->lw_runs = 0, ex->api->lw_reason = NULL, ex->api->lw_watching = 0, ex->api->lw_take_out = 0;
     }
     free(fds);
     if (rc == GZP_RUN_RESTART) gzp_log("node-starting-unlocked");
@@ -1370,6 +1800,7 @@ void gzp_exec_close_storage(gzp_exec_t *ex)
     if (ex->store_open) ex->store.ops->close(ex->store.ctx);
     ex->store_open = 0;
 }
+
 
 int gzp_exec_incarnation(gzp_exec_t *ex, int number)
 {
@@ -1507,9 +1938,43 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     if (!ex->sign_mem && !(ex->sign_mem = malloc(gz_node_sign_size()))) abort();
     cfg.sign_mem = ex->sign_mem;
     cfg.sign_mem_size = gz_node_sign_size();
+    /* The exit engines' memory (P4: leaving alone; P5: the host's recovery), the same way; zeroed at each
+     * start, which rebuilds every exit from the journal. */
+    if (!ex->exit_mem && !(ex->exit_mem = malloc(gz_node_exit_size()))) abort();
+    memset(ex->exit_mem, 0, gz_node_exit_size());
+    cfg.exit_mem = ex->exit_mem;
+    cfg.exit_mem_size = gz_node_exit_size();
+    /* The cooperative close's memory (closeslot.c), the same way. */
+    if (!ex->close_mem && !(ex->close_mem = malloc(gz_node_close_size()))) abort();
+    memset(ex->close_mem, 0, gz_node_close_size());
+    cfg.close_mem = ex->close_mem;
+    cfg.close_mem_size = gz_node_close_size();
     cfg.tip = (uint32_t)ex->opt->tip;
     cfg.host_funding = GZ_HOST_FUNDING_AUTO;
     cfg.wallet = ex->wallet_port; /* the host's coins (wport.h; P4.6) */
+    /* The host's role of the same exit table (spec/exit.md 6.8; P5 step 4): a host that funds plans each
+     * factory's recovery before it signs the funding (D33), so every funding host has it. */
+    if (cfg.host && ex->wallet_port) {
+        cfg.exit_slots = GZ_NODE_EXIT_SLOTS;
+        /* The exit port (P5 step 5): the signer holds each live factory's tree again at every start, from the
+         * journal's exit_hold, and signs the sweeps; the wallet gives the destination (exitport.h). */
+        gzp_exitport_start(&ex->exitport, ex->net->secp, ex->keys, ex->wport);
+        cfg.exit_port = &ex->exitport.port;
+    }
+#ifdef GZP_TEST_BUILD
+    {
+        /* The channel part's signer (SL2-E1a): channels open only through the test command until SL2-B9. */
+        gzp_chan_cfg_t cc;
+        memset(&cc, 0, sizeof cc);
+        cc.secp = ex->net->secp;
+        cc.host = ex->opt->role == GZP_ROLE_HOST;
+        cc.keys = ex->keys;
+        cc.random.fill = port_random;
+        cc.incarnation = ex->incarnation;
+        if (!ex->chan && !(ex->chan = gzp_chan_new())) abort();
+        cfg.chan = gzp_chan_start((gzp_chan_t *)ex->chan, &cc);
+    }
+#endif
     cfg.funding_burial = ex->funding_burial; /* the wallet port was opened with the same B */
     cfg.member_signing = (gz_member_signing_t)ex->opt->member_signing; /* until the load: gz_node_member_signing */
     ex->member_signing = -1;
@@ -1524,8 +1989,20 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.test_ready_cap = (uint32_t)ex->opt->test_ready_cap;
     cfg.test_abort_after_partials = (uint32_t)ex->opt->test_abort_after_partials;   /* P6e */
     cfg.test_unfinished_ms = (uint32_t)ex->opt->test_unfinished_ms;
+    cfg.test_pay_live = (uint32_t)ex->opt->test_pay_live;   /* rev206b M-2 */
     cfg.sign_tick_ms = (uint32_t)ex->opt->test_sign_tick_ms;
     cfg.test_engines = (uint32_t)ex->opt->test_engines;
+    cfg.test_close_member = (uint32_t)ex->opt->test_close_member;   /* S14e (close.md 12.2) */
+    cfg.test_close_amount = (uint64_t)ex->opt->test_close_amount;
+    cfg.test_close_force = (uint32_t)ex->opt->test_close_force;     /* S14f(1) */
+    cfg.test_close_refuse = (uint32_t)ex->opt->test_close_refuse;   /* S14b(2) */
+    cfg.test_close_answers = (uint32_t)ex->opt->test_close_answers;   /* S14e(2) */
+    cfg.test_close_answer_member = (uint32_t)ex->opt->test_close_answer_member;
+    cfg.test_close_answer_balance = (uint64_t)ex->opt->test_close_answer_balance;
+    if (ex->opt->test_owed && cfg.exit_mem) {   /* --test-owed N: member N owed (S4's H15 run) */
+        TEST_OWED = ex->opt->test_owed;
+        cfg.exit_owed = port_test_owed;
+    }
     /* The fault switches that must know the fundings (faults.h) see what sign_plan returns. */
     if (ex->wallet_port) cfg.wallet = gzp_fault_port(ex->opt, (const gz_wallet_port_t *)ex->wallet_port);
     if (ex->opt->test_funds && ex->wallet_port) {   /* --test-funds short|unknown */
@@ -1581,6 +2058,10 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     if (ex->fatal && gzp_store_poisoned(&ex->store)) rc = GZP_RUN_RESTART; /* turned into POISONED below */
     if (rc < 0 && !ex->fatal) {
         gzp_log("ready incarnation=%llu resent=%u", (unsigned long long)ex->incarnation, ex->resent);
+        /* storage 8.7.4 rule 6 (rev2nd203 M-6): the locked watcher's claims go
+         * to the node, which records them in the journal, before any peer is
+         * contacted; once that batch is durable the log starts again. */
+        lwatch_claims_give(ex);
         /* Only now does the host listen and the member connect. */
         if (gzp_net_open(ex->net) != 0) {
             free(fds);
@@ -1596,6 +2077,9 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
             ev.kind = GZ_EVENT_CHAIN;
             ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
             ev.u.chain.height = ex->chain->tip.height;
+            /* with its hash: the tip-synced that follows names it, and an engine that compares the two (the
+             * exit engine) would drop the sync and wait for the next block (P5 step 6) */
+            memcpy(ev.u.chain.block_hash, ex->chain->tip.hash, 32);
             gzp_log("chain-tip told height=%u", ex->chain->tip.height);
             deliver(ex, &ev);
             drain(ex);
@@ -1621,5 +2105,11 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
 wipe:
     if (ex->node) OPENSSL_cleanse(ex->node, gz_node_size());
     if (ex->sign_mem) OPENSSL_cleanse(ex->sign_mem, gz_node_sign_size());
+#ifdef GZP_TEST_BUILD
+    gzp_chan_wipe((gzp_chan_t *)ex->chan);
+#endif
+    if (ex->exit_mem) OPENSSL_cleanse(ex->exit_mem, gz_node_exit_size());
+    if (ex->close_mem) OPENSSL_cleanse(ex->close_mem, gz_node_close_size());
+    gzp_exitport_end(&ex->exitport);
     return rc;
 }

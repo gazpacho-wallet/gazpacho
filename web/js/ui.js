@@ -245,12 +245,16 @@
     var ul = h("ul", { class: "dates" });
     (list || []).forEach(function (d) {
       var prov = d.provenance && d.provenance.code ? W.lookup(W.provenance, d.provenance.code) : null;
-      ul.appendChild(h("li", {},
-        h("b", {}, W.known(W.dateKinds, d.kind)), " block " + u.number(d.due_height) +
-          (typeof d.blocks_left === "number" && d.blocks_left >= 0 ? ", in " + u.plural(d.blocks_left, "block") + " (" + u.blocksAsTime(d.blocks_left) + ")" : ", passed") + ". ",
+      /* dates first: the day and time, then the block (UX plan section 3) */
+      ul.appendChild(h("li", { "data-kind": d.kind },
+        h("b", {}, W.known(W.dateKinds, d.kind)), " ", h("span", { class: "when" }, W.when(d)),
+          (typeof d.blocks_left === "number" && d.blocks_left >= 0 ? ", in " + u.plural(d.blocks_left, "block") : "") + ". ",
         d.at_zero ? h("span", {}, W.known(W.atZero, d.at_zero.code) + ".") : null,
         h("details", { class: "src" }, h("summary", {}, "Where this date comes from"),
-          h("p", {}, d.source === "signed_term" ? "From the host's signed terms." : "Worked out by this app.", prov ? " " + prov + "." : ""))));
+          h("p", {}, d.source === "signed_term" ? "From the host's signed terms." : "Worked out by this app.", prov ? " " + prov + "." : "",
+            " The block is the authority; the time is an estimate", W.dueAt(d) === null ? "." : (W.dueAt(d) === d.due_at_earliest && d.due_at_earliest !== d.due_at_estimate
+              ? ", shown at its earliest: blocks often come faster than one every ten minutes, and this is a date to act by." : W.dueAt(d) === d.due_at_latest && d.due_at_latest !== d.due_at_estimate
+              ? ", shown at its latest: this is a date something happens from, and it may come later than the average." : ".")))));
     });
     return ul;
   }

@@ -211,6 +211,22 @@ enum gz_api_call_id {
     GZ_API_C_SIGNING_PUT,          /* PUT /signing: takes effect at the next start */
     GZ_API_C_LOBBIES_READY,        /* POST /lobbies/ready: several lobbies, one passphrase (14.2) */
     GZ_API_C_WALLET_REFRESH,       /* POST /wallet/refresh: read the coins again now (18) */
+    GZ_API_C_RECOVER_PREVIEW,      /* POST /host/factories/{id}/recover/preview (15.6, S1.5 INTERIM) */
+    GZ_API_C_RECOVER,              /* POST /host/factories/{id}/recover: kind A, the preview's echo */
+    GZ_API_C_RECOVER_GET,          /* GET /host/factories/{id}/recover: recover_progress */
+    GZ_API_C_LEAVE_PREVIEW,        /* POST /factories/{id}/leave-alone/preview (16.3; P4) */
+    GZ_API_C_LEAVE_ALONE,          /* POST /factories/{id}/leave-alone: kind A */
+    GZ_API_C_LEAVE_PROGRESS,       /* GET /factories/{id}/leave-alone: exit_progress */
+    GZ_API_C_CLOSE_GET,            /* GET /factories/{id}/close (16.5): the factory's close, or null */
+    GZ_API_C_CLOSE_APPROVE,        /* POST /factories/{id}/close/approve: kind A */
+    GZ_API_C_CLOSE_DECLINE,        /* POST /factories/{id}/close/decline */
+    GZ_API_C_CLOSE_PREVIEW,        /* POST /factories/{id}/close/preview (host) */
+    GZ_API_C_CLOSE,                /* POST /factories/{id}/close (host): kind B, the preview's echo */
+    GZ_API_C_SCHEDULE,             /* GET /schedule: the dates and the acts the app will do by itself (16.2; UX-S5) */
+    GZ_API_C_SPEED_UP_PREVIEW,     /* POST /host/lobbies/{id}/speed-up/preview (15.7) */
+    GZ_API_C_SPEED_UP,             /* POST /host/lobbies/{id}/speed-up: kind B */
+    GZ_API_C_HOST_SETUP_GET,       /* GET /host/setup: speed_up_output (15.7) */
+    GZ_API_C_HOST_SETUP_PUT,       /* PUT /host/setup */
     GZ_API_C_COUNT
 };
 

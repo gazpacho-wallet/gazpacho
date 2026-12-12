@@ -26,6 +26,7 @@
 #include "gazpacho/api.h"
 #include "gazpacho/command.h"
 #include "gazpacho/view.h"
+#include "activity.h"
 #include "datadir.h"
 #include "gzp.h"
 #include "pchain.h"
@@ -42,9 +43,14 @@ typedef struct gzp_api {
     gzp_unlock_t unlock;
     gzp_view_t view;
     gzp_attention_t attention;        /* GET /status's attention list, rebuilt from the view at each call */
+    gzp_activity_t activity;          /* the activity ledger (activity.h): rebuilt from the journal at each start */
     char attention_dropped_said[512]; /* the dropped items last logged: said again only when they change */
     int node_running;                 /* the node has finished its start (the view is rebuilt) */
     int lock_pending;                 /* locked: the loop stops the node, then waits for an unlock */
+    int lw_runs;                      /* the locked watcher runs (lwatch.h, SL2-D1) */
+    const char *lw_reason;            /* its watching.reason (local-api.md 4.7), or NULL */
+    int lw_watching;                  /* it watches at least one channel */
+    int lw_take_out;                  /* its bundle does not run as written: something to take out (rev207b M-4) */
     uint64_t views_received[8];       /* view NOTIFYs by kind (kinds 0-6, 7 = any other), said at close in the test build */
     int setup_done;                   /* finish-setup in this run, or a wallet that existed at start */
     const char *network;              /* "signet" or "testnet4" */
@@ -76,6 +82,12 @@ typedef struct gzp_api {
      * 0 delivered, -1 the node is not running. */
     int (*command)(void *ctx, const uint8_t *tlv, size_t len);
     void *command_ctx;
+    /* host: the recover calls' reads (api_recover.h; P5 step 6), or NULL */
+    struct gzp_recover *recover;
+    /* the cooperative close's calls (api_close.h): their previews, and the node they read; NULL: none */
+    struct gzp_close *close;
+    struct gz_node **node;
+    const char *answer_rid;          /* while a held call's answer is written: its request id */
 } gzp_api_t;
 
 /* 0, or a GZP_EXIT_* code. A refused port is not an error: the interface is
@@ -99,6 +111,10 @@ int gzp_api_lock_pending(const gzp_api_t *a);
 /* While the node is stopped for a lock: unlocked again? (Clears the lock.) */
 int gzp_api_unlocked(gzp_api_t *a);
 void gzp_api_node_started(gzp_api_t *a);
+/* The executor's walk at a start, and each batch once durable: every activity_entry record (activity.h). An
+ * entry noted after the start is told on the event stream (topic "activity"). */
+void gzp_api_activity_reset(gzp_api_t *a);
+void gzp_api_activity_record(gzp_api_t *a, const gz_record_t *r, int live);
 
 /* Give the node a command for a held call: request_id, method, path, digest,
  * code, then the arguments (a TLV stream of records 12 and up). Returns

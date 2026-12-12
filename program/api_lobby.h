@@ -12,11 +12,21 @@ void gzp_api_lobby_json(gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, int row
 void gzp_api_host_lobby_json(gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, int row);
 const gzp_view_obj_t *gzp_api_find(gzp_api_t *a, uint32_t kind, const char *id);
 int gzp_api_scope_of(gzp_api_t *a, const char *id, int host, uint8_t scope[32], const gzp_view_obj_t **obj);
+/* A factory object's (view.h kind 4) fingerprint by its id: 1, or 0. */
+int gzp_api_factory_scope(gzp_api_t *a, const char *id, uint8_t scope[32]);
+/* GET /factories/{id}/leave-alone (16.3): { "exit_progress": ... } from the factory object;
+ * 200, or 404 with no such factory. */
+int gzp_api_exit_progress_json(gzp_api_t *a, gz_jw *w, const char *id);
 int gzp_api_parse_host(const char *s, uint8_t key[33], char *addr, size_t cap);
 int gzp_api_unhex32(const char *s, uint8_t out[32]);
 /* A draft's terms as members will see them (15.1's as_members_see_it): a
  * terms object with fingerprint null and signatures_checked false. */
 void gzp_api_draft_json(gz_jw *w, const gz_terms_outer_t *o, const gz_terms_current_t *c);
+/* The member's planning rate r for exit_cost (terms.md 9; api_calls.c). */
+uint32_t gzp_api_planning_feerate(gzp_api_t *a);
+/* exit_cost (14.1; exit.md 5.10): the worst-case exit cost of terms `o` at r,
+ * or null when none can be computed. */
+void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r);
 /* you.outcome (14.1) from the view's 3 bytes: code, then the u16 reason. */
 void gzp_api_outcome_json(gz_jw *w, const uint8_t *o);
 

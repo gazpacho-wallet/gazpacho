@@ -155,11 +155,17 @@ const gz_terms_policy_t *gz_lobby_policy(void);
  *                 least this); 0 means no limit for a fixed term.
  *   current_only  the looser option: ready while the current values fit.
  *   min_members   the hint of `ready` (messages.md 6.4): the smallest number
- *                 of members this member signs with, host not counted; 0 none. */
+ *                 of members this member signs with, host not counted; 0 none.
+ *   max_channel_feerate
+ *                 the channel's update_fee rate ceiling (channel.md 6.2 CN-15),
+ *                 sat per 1,000 vB; 0: not set, and then limits.max_tree_feerate
+ *                 is the ceiling; neither set: no channel is opened (fail
+ *                 closed; decision C463, row 264 revised, tentative). Never sent. */
 typedef struct {
     gz_terms_limits_t limits;
     uint8_t current_only;
     uint16_t min_members;
+    uint32_t max_channel_feerate;
 } gz_lobby_conditions_t;
 
 #define GZ_FIT_YES  1          /* fits: every fixed term and every whole range */
@@ -168,8 +174,9 @@ typedef struct {
 
 /* gz_terms_classify, and in `*term` the type of the deciding term (0 for
  * GZ_FIT_YES): the smallest type whose limit alone gives that class (8
- * profile, 12 minimum, 26 lifetime, 30 channel, 32 fee rate, then the
- * adjustable types). Every comparison is core/tree's. */
+ * profile, 12 minimum, 26 lifetime, 30 channel, 32 fee rate (its ceiling
+ * or the member's floor), GZ_TT_FIT_EXIT_COST the worst-case exit cost, then
+ * the adjustable types). Every comparison is core/tree's. */
 int gz_lobby_classify(const gz_terms_outer_t *o, const gz_terms_current_t *c,
                       const gz_lobby_conditions_t *cond, uint8_t *term);
 /* 1 if a member with these conditions may be ready at these values. */
@@ -180,7 +187,8 @@ int gz_lobby_ready_ok(int cls, const gz_lobby_conditions_t *cond);
 enum {
     GZ_KIND_HELLO = 16, GZ_KIND_TERMS_OFFER = 18, GZ_KIND_JOIN = 20,
     GZ_KIND_READY = 22, GZ_KIND_UNREADY = 24, GZ_KIND_LEAVE = 26, GZ_KIND_LOBBY_STATUS = 28,
-    GZ_KIND_READY_CHECK = 30, GZ_KIND_START = 32, GZ_KIND_CANCEL = 34
+    GZ_KIND_READY_CHECK = 30, GZ_KIND_START = 32, GZ_KIND_CANCEL = 34,
+    GZ_KIND_JOIN_ANSWER = 36 /* messages.md 6.11 (Slice 2): host-signed; not yet sent or decoded here */
 };
 
 /* What the decoder makes of a message. */

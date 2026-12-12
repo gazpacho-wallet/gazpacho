@@ -4,6 +4,28 @@ Specification draft 4, 2026-12-03. **Draft 4 adds `payout_high` to the guard's c
 
 **Why it exists.** The owner decided on 2026-11-12 that every file the wallet keeps is encrypted from the start, on test networks too, and that the person signs in by typing the **wallet passphrase**, which unlocks the storage key, as in desktop wallets such as Sparrow (owner decisions 13 and 14, `docs/ux/decisions.md`; `spec/local-api.md`). The bar is "elite cryptography quality". This document is the cryptography: how a passphrase becomes a key, how the journal and the other files are sealed, what a thief with a copy of the files learns, what a locked wallet can still do, and what cannot be defended without state kept elsewhere.
 
+## Changes, 2026-12-11: the idle lock (B0-4, B0-13; `local-api.md` 4.10)
+
+Spec only, not reviewed; SAFE lane, two reviews before any code.
+
+| Change | Where |
+|---|---|
+| The idle lock (`local-api.md` 4.10) is the lock of 8.1, fired after N minutes without use; both locks fire through 4.10 IL-5 (freeze, check, then drop or wait) | 8.1 |
+| A manual lock is no longer held for a released payment: it is refused until the Q11 notification exists, and then needs a second confirmation naming the amount, the deadline and the items (OD-37) | 8.1 |
+| B10, the deadline list, written with `release` and `exit_started` (fix round 1 of #233) | 8.7.2, 8.7.4 |
+
+## Changes, 2026-12-08: the diagnostic trace (a dated addition under the proto-spec freeze)
+
+Not reviewed. Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Owner decisions of 2026-12-08: diagnostic mode, encrypted at rest, written while locked (`spec/diagnostics.md` 1, DG-O1 to DG-O4). Privacy-relevant: two independent reviews before any code.
+
+| Change | Where |
+|---|---|
+| Four labels: `diagnostics key` (from MSK, the X25519 secret key of the trace), `diagnostics segment` (from an X25519 shared secret, each segment's sealing key), `diagnostics public key` (from KB, the tag of `diag/diag.gzk`), `diagnostics segment tag` (from KB, the writer's tag on a segment header; fix round 1) | 4.4 |
+| The store record gains `diag_counter_seen` (fix round 1: an older `diag.gzk` put back is refused) | 8.7.3 |
+| While locked the program may also hold the open trace segment's keys and the trace's public key; neither opens anything but the open segment | 8.1 |
+| The trace (`diag/`) is in no export, and never in the host's copy | 11 |
+| The trace is a file of its own, not the log of 12.1; 12.1's "Nothing is written before unlock" stays true of `log.gzl` | 12.4 |
+
 ## Changes, 2026-12-07: per-output penalty ladders (option C)
 
 Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Not itself reviewed.
@@ -324,6 +346,10 @@ Implemented with libsodium's `crypto_kdf_hkdf_sha256_extract` and `_expand` (13)
 | KWP | KB | `watch penalties` | chain, file_id of `watch.gzp` | Penalty file header and entries |
 | KWL | KB | `watch log` | chain, file_id of `watch.gzl` | The watcher's log |
 | KA | KB | `attempts` | chain | The attempts file's tag (12.3; HMAC key, not a sealing key) |
+| dsk | MSK | `diagnostics key` | chain, vault_id | Not a sealing key: the X25519 secret key of the diagnostic trace (`spec/diagnostics.md` 9.2; 2026-12-08) |
+| KT | X25519(e, dpk) ‖ E ‖ dpk | `diagnostics segment` | chain, segment_id | One trace segment's frames (`spec/diagnostics.md` 9.2, 9.5) |
+| KDG | KB | `diagnostics public key` | chain | The tag of `diag/diag.gzk` (HMAC key, not a sealing key; `spec/diagnostics.md` 9.4) |
+| KDS | KB | `diagnostics segment tag` | chain | The writer's tag on a trace segment header where KB exists (HMAC key, not a sealing key; `spec/diagnostics.md` 9.3) |
 
 "seed" is the 64-byte BIP 39 seed (empty BIP 39 passphrase). PKx is Argon2id over the export slot's own salt and parameters. No storage key is ever a signing key; BIP 32's master derivation is HMAC-SHA512 keyed with "Bitcoin seed", a different function and key.
 
@@ -535,10 +561,10 @@ Encryption is a step inside `journal.md` 4's step 1; its order rules hold.
 | State | Keys in memory | What runs |
 |---|---|---|
 | **No wallet** | None | First-run calls only |
-| **Locked** (after every start; after "lock the wallet"; after an unlock that did not start the node, 8.2) | Only KWB, KWP, KWL and KA, opened from KB in the OS store (Slice 1: none, since it makes no KB). Not the passphrase, PK, MSK, the seed or the words | **The watcher** (8.7), never the node: it cannot read or write the journal and signs nothing. **Slice 1 builds no watcher**: a locked Slice 1 wallet watches nothing and says so (`local-api.md` 4.7, reason `no_bundle`) |
-| **Unlocked** | MSK; KJ, KL, KG, KH; the storage layer's copy of the seed; the KB subkeys | The node; the watcher is stopped (`spec/exit.md` W1). Signing out of the browser does not lock |
+| **Locked** (after every start; after "lock the wallet"; after the idle lock, `local-api.md` 4.10; after an unlock that did not start the node, 8.2) | Only KWB, KWP, KWL and KA, opened from KB in the OS store (Slice 1: none, since it makes no KB); and, while diagnostic mode is on, the open trace segment's KT and its nonce key, the trace's public key `dpk`, and KDS where KB exists (2026-12-08, `spec/diagnostics.md` 9.2, 9.3: they open only the segment being written). Not the passphrase, PK, MSK, the seed, the words or `dsk` | **The watcher** (8.7), never the node: it cannot read or write the journal and signs nothing. **Slice 1 builds no watcher**: a locked Slice 1 wallet watches nothing and says so (`local-api.md` 4.7, reason `no_bundle`) |
+| **Unlocked** | MSK; KJ, KL, KG, KH; the storage layer's copy of the seed; the KB subkeys | The node; the watcher is stopped (`spec/exit.md` W1). Signing out of the browser does not lock; the idle lock does, after N minutes without use (`local-api.md` 4.10) |
 
-"Lock the wallet" follows `spec/exit.md` 5.6 and W1: **held** (not refused) while an incoming payment's secret is released and unsettled, after new payments are stopped; held too while partial signatures are out in a round (`local-api.md` 4.7); otherwise the node stops, the bundle and the penalty file are checked current (8.7.4 rule 3), the journal, mark file and log are closed, every key except the KB subkeys is wiped, and the watcher starts.
+"Lock the wallet" follows `spec/exit.md` 5.6 and W1: **held** (not refused) while partial signatures are out in a round (`local-api.md` 4.7). Draft 4 also held it while an incoming payment's secret was released and unsettled. **Since 2026-12-11** (`local-api.md` 4.10 IL-7, OD-37), such a payment, or any other deadline-bound action, makes the lock refuse until the Q11 notification exists. From then, the lock answers `deadline_pending`, and it locks only on a second confirmation naming the amount, the deadline and the items. **The idle lock** (`local-api.md` 4.10, B0-4) is this same lock, fired by the program after N minutes without use. It does not fire while a round, hosting or a deadline-bound action holds it, and it asks for no confirmation. **Both locks fire only through `local-api.md` 4.10 IL-5**: payments and ready checks are frozen first, the holds are checked under the freeze, and then the keys are dropped or the lock waits. Otherwise the node stops, the bundle and the penalty file are checked current (8.7.4 rule 3), the journal, mark file and log are closed, every key except the KB subkeys is wiped, and the watcher starts.
 
 ### 8.2 The operations `local-api.md` uses
 
@@ -639,6 +665,7 @@ The records are `spec/exit.md` 5.6's ("Bundle records"), whose TLV table is norm
 | B7 | Fee ladder: per tree step, rungs at package rates 2, 5, 10, 20, 50, 100 and 200 sat/vB above the anchor-only child, each spending **that step's own** set-aside fee coin and paying change to the wallet | `spec/exit.md` 6.6. Off unless fee coins were set aside |
 | B8 | The fee coins and the payout destination, for display | |
 | B9 | Known txids of the exposed set a host may publish | |
+| B10 | **The deadline list** (2026-12-11, B0-13; `local-api.md` 4.10 IL-8). One entry per deadline-bound action the watcher cannot derive alone. Per released, unremoved incoming payment: the local payment number, the channel's local number, h and `go_on_chain_by(h)`. Per exit step that needs the key: the factory's local number, the step, and its date. Heights only: no amount, payment hash, secret or transaction | Written in the same anchored batch as `release` or `exit_started`, and removed in the batch that ends the item (8.7.4 rule 1). The watcher's design-2 `unlock_by` is the minimum of these and the penalty dates it derives from B6 (`spec/exit.md` 4.4). Its TLV type is taken at the build by the numbers rule |
 
 **Never in the bundle or the penalty file:** any key; any revocation secret, secret nonce or payment secret; the words; **any commitment of the member's own, current or old, completed or not, or the host's partial signature or nonce on one**; any unsigned or partly signed transaction; a lobby id; the host's key or address.
 
@@ -647,7 +674,8 @@ The records are `spec/exit.md` 5.6's ("Bundle records"), whose TLV table is norm
 - a penalty spends only a revoked state the host would have to publish first, and pays the member;
 - anchor-only children are keyless and anyone can already build them;
 - fee-ladder children spend only their step's set-aside fee coin and pay change to the wallet. A set-aside coin is **released back to general use only by spending it** while unlocked (to a fresh wallet address, or as an input of the person's next on-chain spend, at the person's usual fee rate), which makes every rung that spent it invalid. Until that spend confirms, the coin stays set aside in the wallet's view;
-- B9 holds txids only.
+- B9 holds txids only;
+- B10 holds heights and local numbers only (2026-12-11).
 
 No version of the files ever holds anything whose publication lets anyone take a penalty against the member, or start a race against a newer state. **Before any item that can become revoked or superseded may enter the bundle** (a completed own commitment; a 1.1.0 timed-layer state, `safety-rule.md` 8; the leaf change of `safety-rule.md` 4.2; a state carried into the next factory), T no longer holds: the design must first add KB rotation at every rewrite with the old KB destroyed in the OS store, and section 8.7.5 must be redone.
 
@@ -663,6 +691,7 @@ KB is 32 random bytes, made with the wallet, independent of the passphrase and o
 | `penalty_file_id`, `penalty_count` | The node, after each penalty append and sync, before the batch is confirmed; and at compaction (8.7.6) | The watcher and the node | 8.7.4 rule 7 |
 | `attempts_counter` | Whoever writes the attempts file (12.3) | Whoever reads it | 12.3 |
 | `pending` | A rekey (4.8): the new KB, its store record and the new `vault_id` | The start | 4.8 |
+| `diag_counter_seen` | The unlocked program, at each write of `diag/diag.gzk` (2026-12-08) | The program at start and the watcher | A `diag.gzk` whose counter is below it is refused (`spec/diagnostics.md` 9.4) |
 
 | Platform | Store | Unattended at boot |
 |---|---|---|
@@ -676,7 +705,7 @@ A systemd credential is read-only to the service, which is why the server's stor
 
 #### 8.7.4 Keeping it current
 
-1. **Written with the journal.** The bundle is rewritten (atomic replace) with a higher `counter`, and B1 naming the journal position, before confirming any batch that changes B2 to B5, B7 to B9: a factory added or ended, `round_signed`, a funding status or dates change, fee coins set aside or spent. A received host revocation **appends** one penalty entry to the penalty file, naming the batch's journal position, syncs it and raises `penalty_count` in the store record, all before its batch is confirmed (7 step 2). **Every such batch is an anchored batch** (6.2), whatever records it holds, so it also appends its mark-file entry; a cut of the journal's unanchored tail therefore never loses a batch the bundle or the penalty file already reflects (cross-spec review D3).
+1. **Written with the journal.** The bundle is rewritten (atomic replace) with a higher `counter`, and B1 naming the journal position, before confirming any batch that changes B2 to B5, B7 to B10 (B10: a `release`, `exit_started`, or the end of either, `local-api.md` 4.10): a factory added or ended, `round_signed`, a funding status or dates change, fee coins set aside or spent. A received host revocation **appends** one penalty entry to the penalty file, naming the batch's journal position, syncs it and raises `penalty_count` in the store record, all before its batch is confirmed (7 step 2). **Every such batch is an anchored batch** (6.2), whatever records it holds, so it also appends its mark-file entry; a cut of the journal's unanchored tail therefore never loses a batch the bundle or the penalty file already reflects (cross-spec review D3).
 2. **No revocation rule is needed for the bundle** (draft 1's rule 2 is moot): under T nothing in it is ever revoked or superseded.
 3. **At lock** the program checks that the bundle and penalty file reflect the journal's last confirmed batch, and that the store record matches them, before dropping the keys.
 4. **At unlock** the program compares B1 and the newest penalty entry's journal position with the journal (6.3 step 3). A bundle or penalty file **older** than the journal is rewritten. One **newer** than the journal is rollback evidence: it is kept (renamed `watch.gzw.newer`, `watch.gzp.newer`), never overwritten by one built from the older journal, and the start goes to 6.3 step 4. The watcher then runs from the kept files (under T any version is safe to publish, and the newer one has the newer dates), and the status says the files are behind (`local-api.md` reason `bundle_kept_as_newer`). Their tree paths and dates may be taken into a new exit plan after the person confirms (`spec/exit.md` 5.7 item 4).
@@ -831,6 +860,8 @@ KC = keys(seed, `start counter`, chain) (4.4), so a restore from the words can r
 | Restores | Factories, once the words restored the keys; everything from the file and the passphrase if the words were included | Factories, once the words restored the keys |
 | Against a thief of the file | The passphrase at 1 GiB, 4 passes (4.2); with the words included, the file is a passphrase-protected seed backup and the interface says so | 256 bits |
 
+**The diagnostic trace is in neither profile** (2026-12-08, `spec/diagnostics.md` 9.8): `diag/` is never exported, never offered to the host's copy and never restored.
+
 **Why the host's copy must not open with the passphrase.** The host keeps every member's copy and is the adversary of `safety-rule.md` 2; a passphrase-opened copy would let it guess passphrases offline and, for a weak one, take the money.
 
 **Format** (big-endian):
@@ -873,6 +904,10 @@ The program creates the folder owner-only (POSIX 0700; on Windows an owner-only 
 `attempts.gza`, for `local-api.md`'s passphrase limit across restarts. 85 bytes: `magic` ASCII `GZTRIES1` (8); `chain` (32); `counter` (`u64`, raised at every write); `wrong_in_a_row` (`u32`); `last_wrong_s` (`u64`); `blocked_until_s` (`u64`); `mode` (`u8`: 1 checksum, 2 keyed); `check` (16): in mode 2, HMAC-SHA256(KA, the 69 bytes before) truncated; in mode 1, SHA-256 of them truncated. Mode 2 whenever KB is available, which the locked 1.0.0 program has once a bundle exists (review F20): a folder-only writer (a sync conflict, a malicious sync peer) cannot forge the count. **Slice 1 uses mode 1**: it makes no KB (8.7.3), so a Slice 1 attempts file is the plain-checksum one, and the limit across restarts holds against a crash or a restart but not against a folder-only writer. **Replay** (review R2-9): each write also stores its `counter` as `attempts_counter` in the store record (8.7.3), and a file whose counter is below it is read as the strictest state, so an older valid file put back does not reset the count either. A missing or damaged file, a mode 1 file where KB exists, or an older one, is read as the strictest state (`blocked_until_s` = now + 15 minutes). Nothing of a file that fails its check is used, its `counter` included (storage-crypto review B, L2): unauthenticated bytes could otherwise pin the counter at 2^64 − 1, after which no older file would ever be "below" the store record. Mode 1 then continues the counter from 0; mode 2 from the store record's `attempts_counter`. Without a key store (mode 1) replay is not caught; online guessing stays bounded by Argon2id's cost per guess. Vector E14.
 
 **Threat model of the delays.** They defend against an attacker who can reach the local API but cannot change the system clock: the block is an absolute end time on the wall clock, and a file whose block ends more than 15 minutes from now is cut to 15 minutes, so a clock set back can lengthen a delay but never shorten it. Setting the clock forward skips a delay, but needs the administrator's rights (CAP_SYS_TIME or the like), and an administrator can copy `keys.gzk` and guess offline with no delay at all. **Planned hardening** (a follow-up of PR 54): measure the delays on the boot-time clock (CLOCK_BOOTTIME and the boot id kept in the file) within one boot, the wall clock only across a reboot.
+
+### 12.4 The diagnostic trace
+
+`diag/` (2026-12-08): `spec/diagnostics.md` 9. A file of its own, sealed to a public key whose secret key comes from MSK, so the locked program and the watcher can write it and only the unlocked wallet can read it. It is not 12.1's log, and 12.1's rule that nothing is written before unlock stays true of `log.gzl`.
 
 ## 13. The library
 

@@ -18,8 +18,10 @@ version a failure, not a narrower run. Exits 77 (skipped) with no bitcoind.
      the mempool_min control overrides one and clearing it restores it.
   C. Packages (S12, R8): per node, the zero-fee version-3 parent with its
      240-sat P2A is refused alone by POST /tx and accepted with its
-     anchor-only child by POST /txs/package (Core's answer as Core wrote
-     it); an empty array is answered 400 there and 404 at a path no server
+     anchor-only child by POST /txs/package (Core's answer as the real
+     servers' electrs writes it: every key, absent ones null, amounts as
+     serde_json writes an f64; at /v1/txs/package as mempool.space's own
+     backend writes it, Core's keys with JavaScript's numbers); an empty array is answered 400 there and 404 at a path no server
      has; with the endpoint off (control, and --no-package) both package
      paths answer 404 and nothing reaches the mempool.
   D. Hide and freeze (S13): a hidden confirmed transaction is unconfirmed,
@@ -118,7 +120,7 @@ def case_shims(shims, specs):
     check(len(mins) > 1, "B: the look-alikes' mempool minimums differ (%s)" % sorted(mins))
     shims[0].set_mempool_min(3.5)
     check(shims[0].mempool_min() == 3.5, "B: the mempool_min control makes %s report 3.5" % shims[0].operator)
-    for bad in ("[1, 2]", '"text"', '{"freeze_at": "x"}', '{"hide": "abc"}', "{not json", '{"lie": {"ab": 0}}', '{"lie": ["ab"]}'):
+    for bad in ("[1, 2]", '"text"', '{"freeze_at": "x"}', '{"hide": "abc"}', '{"refuse": "abc"}', "{not json", '{"lie": {"ab": 0}}', '{"lie": ["ab"]}'):
         with open(shims[0].control_file, "w") as f:
             f.write(bad)
         code, text, _ = shims[0].get("/blocks/tip/height")
@@ -128,6 +130,59 @@ def case_shims(shims, specs):
           "B: the other look-alikes are unchanged")
     shims[0].set_mempool_min(None)
     check(abs(shims[0].mempool_min() - specs[0][1]) < 1e-9, "B: cleared, %s reports its node's minimum again" % shims[0].operator)
+
+
+def electrs_shape(text, ptxid, ctxid):
+    """The package answer exactly as Esplora's electrs writes an accepted pair
+    (D-signetrun-14, D-pkgfix-1; ports/chain/tests/data/README.md): the three
+    top keys in order; per transaction every TxResult key in order, with
+    other-wtxid and error null; fees with every key, the parent's base 0.0
+    and the child's the 240-sat anchor as serde_json writes it (2.4e-6, never
+    Core's 0.00000240 or Python's 2.4e-06); the package fee rate, between 1
+    and 10 sat/vB here, in ryu's decimals (0.0000...), never an exponent."""
+    try:
+        j = json.loads(text)
+    except ValueError:
+        return False
+    if list(j) != ["package_msg", "tx-results", "replaced-transactions"] or j["replaced-transactions"] != []:
+        return False
+    by_txid = {e.get("txid"): e for e in j["tx-results"].values()}
+    if sorted(by_txid) != sorted([ptxid, ctxid]) or len(j["tx-results"]) != 2:
+        return False
+    for e in by_txid.values():
+        if list(e) != ["txid", "other-wtxid", "vsize", "fees", "error"]:
+            return False
+        if e["other-wtxid"] is not None or e["error"] is not None or not isinstance(e["vsize"], int):
+            return False
+        if list(e["fees"]) != ["base", "effective-feerate", "effective-includes"]:
+            return False
+        if len(e["fees"]["effective-includes"]) != 2 or not 1e-5 <= e["fees"]["effective-feerate"] < 1e-4:
+            return False
+    rates = re.findall(r'"effective-feerate":([^,}]*)', text)
+    return ('"txid":"%s","other-wtxid":null,"vsize":%d,"fees":{"base":0.0,' % (ptxid, by_txid[ptxid]["vsize"]) in text
+            and '"txid":"%s","other-wtxid":null,"vsize":%d,"fees":{"base":2.4e-6,' % (ctxid, by_txid[ctxid]["vsize"]) in text
+            and len(rates) == 2 and all(re.fullmatch(r"0\.0000[1-9][0-9]*", r) for r in rates)
+            and text.count('"error":null}') == 2 and "0.00000240" not in text)
+
+
+def mempool_v1_shape(text, ptxid, ctxid):
+    """The answer at /v1/txs/package as mempool.space's backend writes an
+    accepted pair (revpkgb L3): Core's own keys, nothing absent written as
+    null, every number through JSON.stringify: the parent's base 0, the
+    child's 240 sat as 0.0000024 (never 2.4e-6, 0.00000240 or 0.0)."""
+    try:
+        j = json.loads(text)
+    except ValueError:
+        return False
+    if list(j) != ["package_msg", "tx-results", "replaced-transactions"] or "null" in text:
+        return False
+    by_txid = {e.get("txid"): e for e in j["tx-results"].values()}
+    if sorted(by_txid) != sorted([ptxid, ctxid]) or len(j["tx-results"]) != 2:
+        return False
+    if any(list(e) != ["txid", "vsize", "fees"] for e in by_txid.values()):
+        return False
+    return ('"txid":"%s","vsize":%d,"fees":{"base":0,' % (ptxid, by_txid[ptxid]["vsize"]) in text
+            and '"txid":"%s","vsize":%d,"fees":{"base":0.0000024,' % (ctxid, by_txid[ctxid]["vsize"]) in text)
 
 
 def case_packages(net, shims, specs, coins, work):
@@ -147,8 +202,9 @@ def case_packages(net, shims, specs, coins, work):
         ok = code == 200 and j.get("package_msg") == "success"
         check(ok and s.node.in_mempool(ptxid) and s.node.in_mempool(ctxid),
               "C: %s: parent and anchor-only child accepted as a package (%d %s)" % (s.operator, code, j.get("package_msg")))
-        check(re.search(r"\d[eE]-\d", text) is None and "0.00000240" in text,
-              "C: %s: the package answer keeps Core's numbers as written (0.00000240)" % s.operator)
+        check(electrs_shape(text, ptxid, ctxid),
+              "C: %s: the package answer is written as the real servers write it (every key, nulls, "
+              "\"base\":0.0 and 2.4e-6, the fee rate in decimals): %s" % (s.operator, text[:400]))
         table.append("Core %-5s floor %-4s alone: %s; package: %s" % (v, floor, alone.strip(), j.get("package_msg", text)))
     s = shims[0]
     code, _t, _h = s.request("/txs/package", "[]", "application/json")
@@ -164,6 +220,9 @@ def case_packages(net, shims, specs, coins, work):
     code, text, _ = s.package([parent, child], "/v1/txs/package")
     check(code == 200 and json.loads(text).get("package_msg") == "success",
           "C: back on, /v1/txs/package takes the same package")
+    check(mempool_v1_shape(text, ptxid, ctxid),
+          "C: /v1/txs/package answers as mempool.space's own backend writes it (Core's keys, no null, "
+          "\"base\":0 and 0.0000024): %s" % text[:400])
     off = rk.Shim(s.node, name="op-nopkg", package=False, log=os.path.join(work, "esplora-nopkg.log"))
     try:
         parent, child, ptxid, _c = rk.truc_package(coins)
@@ -179,7 +238,19 @@ def case_packages(net, shims, specs, coins, work):
 
 
 def case_hide_freeze(net, hider, honest, coins):
-    print("-- D. hide and freeze (S13)", flush=True)
+    print("-- D. refuse, hide and freeze (S1 step 6, S13)", flush=True)
+    raw, t, _, _ = pay(coins, 2)
+    hider.refuse(t)
+    code, text, _ = hider.broadcast(raw)
+    check(code == 400 and "refused" in text and not hider.node.in_mempool(t),
+          "D: refused: a post of T is refused (%d) and never reaches the node" % code)
+    code, _, _ = hider.package([raw, raw])
+    check(code == 400 and not hider.node.in_mempool(t), "D: refused: so is a package holding T (%d)" % code)
+    hider.unrefuse(t)
+    code, text, _ = hider.broadcast(raw)
+    check(code == 200 and text.strip() == t and hider.node.in_mempool(t), "D: no longer refused: T is taken (%d)" % code)
+    net.send_everywhere(raw)
+    net.mine(1)
     raw, t, spk, prev = pay(coins, 2)
     net.send_everywhere(raw)
     blk = net.mine(1)[0]
@@ -361,7 +432,7 @@ def case_filler(fnet, fshims, coins_net):
     for s in fshims:
         code, text, _ = s.package([parent, child])
         j = json.loads(text) if code == 200 else {}
-        errors = [r.get("error", "") for r in j.get("tx-results", {}).values()]
+        errors = [r.get("error") or "" for r in j.get("tx-results", {}).values()]   # null: no error
         check(j.get("package_msg") != "success" and not s.node.in_mempool(ptx)
               and any("mempool min fee not met" in e for e in errors),
               "F: %s: the anchor-only package is refused for the mempool minimum (%d %s: %s)"

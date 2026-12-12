@@ -261,7 +261,63 @@
         ["Transaction", u.shortHex(f.txid)]
       ]),
       f.deadline ? ui.dates([f.deadline]) : null,
+      l.waiting ? fundingWaiting(l.waiting) : null,
       l.factory_id ? h("p", {}, h("a", { class: "btn", href: "#/factory/" + l.factory_id }, "Open the factory")) : null);
+  }
+
+  /* A rate in sat/kvB as sat/vB: 100 is "0.1", 10,000 is "10". */
+  function satVb(kvb) {
+    return kvb % 1000 === 0 ? u.number(kvb / 1000) : String(kvb / 1000);
+  }
+
+  /* exit.md 5.10 (UX plan SC-13): what getting out could cost this person in
+     fees, at its own planning rate, before it joins. Every figure is the
+     program's (exit_cost); none is computed here. */
+  function exitCost(l) {
+    var e = l.exit_cost, r;
+    if (!e) return null;
+    r = satVb(e.planning_feerate);
+    return h("div", { id: "exit-cost", "data-planning-feerate": String(e.planning_feerate) },
+      h("h3", {}, "What getting out could cost in fees, at " + r + " sat/vB (your planning rate)"),
+      h("p", { id: "cost-end", "data-sat": String(e.at_end_date_sat) }, "If the host disappears before the end: about " + u.sats(e.at_end_date_sat) +
+        " to collect your money at the end, or up to " + u.sats(e.at_end_date_pinned_sat) + " if someone deliberately delays it. " +
+        "Part of it is paid when you collect the payout, from the payout; the rest is for a transaction before it, which needs a coin of yours on chain or waits until fees are low."),
+      h("p", { id: "cost-leave", "data-sat": String(e.leave_alone_sat) }, "If you leave alone before the end: about " + u.sats(e.leave_alone_sat) +
+        ", from coins you hold on chain; up to " + u.sats(e.leave_alone_pinned_sat) + " if someone deliberately delays it." +
+        (e.commitment_included ? "" : " Not yet included: your channel's own closing transaction (its size is still being fixed).")),
+      h("p", { id: "cost-budget" }, "If fees are higher when it matters, Gazpacho may spend more to keep your money safe: up to a quarter of what it recovers, or most of it if a deadline is close."),
+      h("p", { id: "cost-duty" }, "If the host does its duty (moves you, or closes your channel itself before the end date), this costs you nothing."));
+  }
+
+  /* The two design-2 refusals in the person's words, with both numbers (UX plan SC-13). */
+  function exitRefusals(l) {
+    var out = [], e = l.exit_cost;
+    (l.fit && l.fit.rows ? l.fit.rows : []).forEach(function (row) {
+      if (row.result !== "fails") return;
+      if (row.term === "max_exit_cost_sat" && e) {
+        out.push(h("p", { id: "refused-exit-cost" }, "At " + satVb(e.planning_feerate) + " sat/vB, leaving could cost " + u.sats(row.offered) +
+          ", above your limit of " + u.number(row.yours) + ". Gazpacho will not join."));
+      } else if (row.term === "tree_feerate_sat_per_kvb" && row.yours > row.offered) {
+        out.push(h("p", { id: "refused-floor" }, "This host pre-pays " + satVb(row.offered) + " sat/vB; you asked for at least " + satVb(row.yours) + "."));
+      }
+    });
+    return out;
+  }
+
+  /* SC-9, a member's view of a stuck funding (15.7): no button; the member
+     put in nothing and needs do nothing. */
+  function fundingWaiting(wt) {
+    var by = wt.deadline ? W.when(wt.deadline) : "in " + u.plural(wt.ends_in_blocks, "block");
+    if (wt.spend_back === "sent") {
+      return h("div", { class: "notice warn", id: "funding-waiting", "data-level": wt.level },
+        "The host's funding did not confirm in time and is being replaced by the host's spend-back. Until one of them confirms, the lobby has not ended. You put in nothing.");
+    }
+    if (wt.spend_back === "done") {
+      return h("div", { class: "notice", id: "funding-waiting", "data-level": wt.level },
+        "The funding never confirmed in time. You were released. Gazpacho keeps watching in case it still appears.");
+    }
+    return h("div", { class: "notice" + (wt.level === "red" ? " bad" : wt.level === "amber" ? " warn" : ""), id: "funding-waiting", "data-level": wt.level },
+      "The host's funding is waiting to confirm. If it does not by " + by + ", the lobby ends and you are released. You put in nothing and need do nothing.");
   }
 
   function joinBox(l, sg) {
@@ -291,12 +347,16 @@
       ui.facts([
         ["It costs you at most", ui.value({ min: r.joining_fee_sat ? r.joining_fee_sat.max : 0, max: r.joining_fee_sat ? r.joining_fee_sat.max : 0 }) + " sats to join", "Taken later, from the first payment you receive. Members bring no coins."],
         ["You get", "a channel of " + u.sats(l.terms.outer.channel_sat)],
+        l.exit_cost ? ["Fees pre-paid by the host", satVb(l.exit_cost.exit_fee_rate) + " sat/vB on every pre-signed transaction",
+          " At the end date you are paid at least " + u.sats(l.exit_cost.capacity_sat) + "."] : null,
         ["It starts", "at " + u.number(l.start_rule.target) + " ready, or at the deadline with " + u.number(l.start_rule.minimum) + " or more; otherwise it is cancelled"]
       ]),
+      exitCost(l),
       ask ? ui.notice("", "Joining is your consent.", "When the lobby starts, the app signs for the terms you readied for, without asking again. If anything then differs from what you see here, it refuses before sending anything.")
         : ui.notice("", "Joining is your consent.", "When the lobby starts, the app signs by itself, without asking again. If anything then differs from what you see here, it refuses before sending anything."),
       ask ? h("p", { class: "small", id: "join-gate-words" }, "Joining ready asks for your password. " + W.signing.at_join) : null,
       cls === "does_not_fit" ? ui.notice("bad", "Join is off: this lobby does not fit your conditions.", why.join(" ")) : null,
+      cls === "does_not_fit" ? exitRefusals(l) : null,
       cls === "fits_only_now" ? ui.notice("warn", "Join is off: this lobby fits only now.", "The host may move a value outside your limits before the start. " + why.join(" ")) : null,
       l.stage !== "open" ? ui.notice("warn", "This lobby is not open for joining any more.") : null,
       msg, ui.actions(btn, cls !== "fits" ? h("a", { class: "btn", href: "#/conditions" }, "See my conditions") : null));

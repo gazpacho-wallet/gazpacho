@@ -83,6 +83,11 @@ typedef enum {
     GZ_SG_E_SWEEP_SEQ,      /* a sequence breaks check 5 */
     GZ_SG_E_SWEEP_LOCK,     /* the lock time breaks check 6 */
     GZ_SG_E_SWEEP_DEST,     /* the index is not below the cap (D38), or differs from the scope's pin */
+    GZ_SG_E_SECRET,         /* a per-commitment secret that is not a scalar, or not of its point (channel.md 3.3);
+                               a member commitment n not on the member's point for n */
+    GZ_SG_E_OUTPOINT,       /* CH-1: a channel signature on any outpoint but the one derived from the held leaf */
+    GZ_SG_E_NUMBER,         /* CN-8, CN-13: a commitment number at or below one completed, or a second txid for one signed */
+    GZ_SG_E_PSIG,           /* the other side's partial signature does not verify (CN-8): nothing completed, no nonce used */
     GZ_SG_E_NOT_YET = 100   /* stage 1 only: the operation lands in step S4 */
 } gz_sg_err_t;
 
@@ -166,7 +171,7 @@ typedef uint32_t gz_sg_round_t;      /* a round handle (2.3, round_open) */
 /* 3.2 (as amended by its review, M1): 1 if `key` of a party with `role` may
  * sign an envelope of `kind`, which is exactly when spec/messages.md gives
  * that kind a signature (record 240) from that sender: the host 30, 32, 34,
- * 64, 72, 74 and 78; a member 22, 70, 76 and 78. 0 for every other
+ * 36, 64, 72, 74 and 78; a member 22, 70, 76 and 78. 0 for every other
  * combination. */
 int gz_sg_kind_allowed(gz_sg_role_t role, gz_sg_key_t key, uint16_t kind);
 
@@ -423,6 +428,17 @@ gz_sg_err_t gz_sg_sweep_pin(gz_signer_t *sg, const gz_sg_slot_t *slot, uint32_t 
 gz_sg_err_t gz_sg_host_sweep(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg_sweep_in_t *inputs, size_t n,
                              uint32_t locktime, uint32_t wallet_index, uint32_t reported_mark, uint64_t fee,
                              uint8_t *out, size_t cap, size_t *len);
+
+/* The preview of a host sweep (spec/local-api.md 15.6; P5 build step 6,
+ * TENTATIVE 2026-12-08): every check of gz_sg_host_sweep and the same build,
+ * then the transaction id and the virtual size (64-byte signatures counted),
+ * WITHOUT any signature and without pinning the index: a preview takes
+ * nothing. The txid does not cover the witness, so the sweep signed later
+ * with the same arguments has this txid. On any refusal txid and vsize are
+ * zeroed. */
+gz_sg_err_t gz_sg_host_sweep_preview(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg_sweep_in_t *inputs,
+                                     size_t n, uint32_t locktime, uint32_t wallet_index, uint32_t reported_mark,
+                                     uint64_t fee, uint8_t txid[32], uint64_t *vsize);
 
 #ifdef __cplusplus
 }

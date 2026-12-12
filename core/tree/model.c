@@ -30,6 +30,12 @@
  *                            scriptSig, lock time 0
  *   factory_build_tree :2323 its minimum funding check (:2388-2404); the
  *                            funding script must be the root's (:2415-2425)
+ *
+ * The D2 profile (DESIGN-2-BUILD.md 2.4 (c)): the same tree with no timeout
+ * leaf anywhere (every node's CLTV 0, as the import built with end height 0)
+ * and nSequence 1 on every tree transaction (owner decision 3), which the
+ * import does not write: check_import rebuilds the import's bytes top-down
+ * before comparing (gz_tree_import_compare, checks.c).
  */
 #include "gazpacho/tree.h"
 #include "internal.h"
@@ -75,9 +81,19 @@ static void timelock_leaf(uint32_t v, uint8_t op, const uint8_t host33[33], uint
     tr_sha256_done(&s, leaf_hash);
 }
 
+void tr_timelock_leaf(uint32_t v, uint8_t op, const uint8_t host33[33], uint8_t leaf_hash[32])
+{
+    timelock_leaf(v, op, host33, leaf_hash);
+}
+
 void gz_tree_timeout_leaf(uint32_t cltv, const uint8_t host_key[33], uint8_t leaf_hash[32])
 {
     timelock_leaf(cltv, 0xb1, host_key, leaf_hash);
+}
+
+void gz_tree_csv_leaf(uint32_t csv, const uint8_t host_key[33], uint8_t leaf_hash[32])
+{
+    timelock_leaf(csv, 0xb2, host_key, leaf_hash);
 }
 
 static void taptweak(const uint8_t internal[32], const uint8_t *merkle, uint8_t out[32])
@@ -131,7 +147,8 @@ static int add_node(bld_t *b, uint8_t kind, uint32_t depth, uint32_t first, uint
     n->count = (uint16_t)count;
     n->cltv = cltv;
     n->spent_amount = input;
-    n->nsequence = kind == GZ_NODE_LEAF_KICKOFF ? 0xffffffffu : 0xfffffffeu;
+    n->nsequence = b->in->profile == GZ_TREE_PROFILE_D2 ? GZ_TREE_D2_NSEQUENCE
+                 : kind == GZ_NODE_LEAF_KICKOFF ? 0xffffffffu : 0xfffffffeu;
     if (cltv > 0) {
         timelock_leaf(cltv, 0xb1, b->in->host_key, n->merkle);
         n->has_merkle = 1;
@@ -162,8 +179,10 @@ static int subtree(bld_t *b, uint32_t first, uint32_t count, int parent, uint32_
     gz_tree_t *t = b->t;
     uint64_t rate = in->tree_feerate, anchor = gz_tree_anchor(rate), cost;
     uint32_t a = tr_level(in->levels, in->n_levels, depth);
-    uint32_t ko = depth == 0 ? 0 : height_less(in->end_height, (2 * depth - 1) * GZ_TREE_TIMEOUT_STEP);
-    uint32_t st = depth == 0 ? in->end_height : height_less(in->end_height, 2 * depth * GZ_TREE_TIMEOUT_STEP);
+    /* D2: the builder's end height is 0, so no node has a timeout (SR-8). */
+    uint32_t E = in->profile == GZ_TREE_PROFILE_D2 ? 0 : in->end_height;
+    uint32_t ko = depth == 0 ? 0 : height_less(E, (2 * depth - 1) * GZ_TREE_TIMEOUT_STEP);
+    uint32_t st = depth == 0 ? E : height_less(E, 2 * depth * GZ_TREE_TIMEOUT_STEP);
     int leaf = a == GZ_TERMS_LEAF_PS && count == 1;
     if (depth >= GZ_TREE_MAX_DEPTH) { b->err = GZ_TREE_B_ARGUMENT; return 0; }
     if (!leaf) {
@@ -220,6 +239,7 @@ static int subtree(bld_t *b, uint32_t first, uint32_t count, int parent, uint32_
         }
         p2tr(lscript, lkey);
         s->lstock_csv = csv;
+        memcpy(s->lstock_merkle, lmerkle, 32);
         add_output(s, GZ_OUT_CHANNEL, per, s->spent_script, 34);
         add_output(s, GZ_OUT_LSTOCK, per + (total - per * 2), lscript, 34);
         add_output(s, GZ_OUT_ANCHOR, anchor, P2A, 4);
@@ -266,6 +286,8 @@ gz_tree_b_err_t gz_tree_build(const gz_tree_build_in_t *in, const gz_tree_crypto
     if (!in || !cr || !cr->agg_tweak || !t || !in->host_key || !in->member_keys || !in->levels
         || in->n_levels < 1 || in->n_levels > GZ_TREE_MAX_LEVELS || in->n_members < 1
         || in->n_members > GZ_TREE_MAX_MEMBERS)
+        return GZ_TREE_B_ARGUMENT;
+    if (in->profile != 0 && in->profile != GZ_TREE_PROFILE_INTERIM && in->profile != GZ_TREE_PROFILE_D2)
         return GZ_TREE_B_ARGUMENT;
     memset(t, 0, sizeof *t);
     t->n_members = in->n_members;
@@ -449,10 +471,10 @@ static void w_outpoint(tr_sha256_t *s, const uint8_t txid[32], uint32_t vout)
     w_u32(s, vout);                             /* big-endian here (messages.md section 1) */
 }
 
-static void w_items(tr_sha256_t *s, const gz_tree_t *t)
+/* Every node as one key-path item, indices 0 .. n_nodes - 1 (the count is the caller's). */
+static void w_node_items(tr_sha256_t *s, const gz_tree_t *t)
 {
     uint32_t i, k;
-    w_u32(s, t->n_nodes);
     for (i = 0; i < t->n_nodes; i++) {
         const gz_tree_node_t *n = &t->node[i];
         w_u32(s, i);
@@ -466,19 +488,59 @@ static void w_items(tr_sha256_t *s, const gz_tree_t *t)
     }
 }
 
+static void w_items(tr_sha256_t *s, const gz_tree_t *t)
+{
+    w_u32(s, t->n_nodes);
+    w_node_items(s, t);
+}
+
+static void w_tree_head(tr_sha256_t *s, const uint8_t chain[32], const uint8_t funding_txid[32], uint32_t funding_vout,
+                        uint64_t funding_amount, const gz_tree_participant_t *ps, size_t np)
+{
+    size_t i;
+    tr_tagged_init(s, "gazpacho/tree");
+    tr_sha256_write(s, chain, 32);
+    w_outpoint(s, funding_txid, funding_vout);
+    w_u64(s, funding_amount);
+    w_u16(s, (uint32_t)np);
+    for (i = 0; i < np; i++) tr_sha256_write(s, ps[i].factory_key, 33);
+}
+
 void gz_tree_digest(const gz_tree_t *t, const uint8_t chain[32], const uint8_t funding_txid[32], uint32_t funding_vout,
                     uint64_t funding_amount, const gz_tree_participant_t *ps, size_t np, uint8_t out[32])
 {
     tr_sha256_t s;
-    size_t i;
-    tr_tagged_init(&s, "gazpacho/tree");
-    tr_sha256_write(&s, chain, 32);
-    w_outpoint(&s, funding_txid, funding_vout);
-    w_u64(&s, funding_amount);
-    w_u16(&s, (uint32_t)np);
-    for (i = 0; i < np; i++) tr_sha256_write(&s, ps[i].factory_key, 33);
+    w_tree_head(&s, chain, funding_txid, funding_vout, funding_amount, ps, np);
     w_items(&s, t);
     tr_sha256_done(&s, out);
+}
+
+int gz_tree_d2_digest(const gz_tree_t *t, const gz_payouts_t *ps, const uint8_t (*scripts)[34], const uint8_t chain[32],
+                      const uint8_t funding_txid[32], uint32_t funding_vout, uint64_t funding_amount,
+                      const gz_tree_participant_t *parts, size_t np, uint8_t *buf, size_t cap, uint8_t out[32])
+{
+    tr_sha256_t s;
+    uint8_t txid[32], sighash[32];
+    size_t len;
+    uint32_t j, k;
+    if (!t || !ps || !scripts || !buf || ps->n > GZ_PAYOUT_MAX || ps->n_members != t->n_members) return 0;
+    w_tree_head(&s, chain, funding_txid, funding_vout, funding_amount, parts, np);
+    w_u32(&s, (uint32_t)t->n_nodes + ps->n);
+    w_node_items(&s, t);
+    for (j = 0; j < ps->n; j++) {               /* then each payout, in gz_tree_payouts' order */
+        const gz_payout_t *p = &ps->p[j];
+        if (gz_payout_tx(ps, p, scripts, buf, cap, &len, txid, sighash) != GZ_PAYOUT_OK) return 0;
+        w_u32(&s, (uint32_t)t->n_nodes + j);
+        w_outpoint(&s, p->spent_txid, p->spent_vout);
+        tr_sha256_write(&s, sighash, 32);
+        w_u8(&s, 0);                            /* key path (the spare's: its one leaf in the tweak) */
+        tr_sha256_write(&s, p->tweak, 32);
+        w_u16(&s, 1 + (uint32_t)p->count);
+        w_u16(&s, 0);                           /* the host */
+        for (k = 0; k < p->count; k++) w_u16(&s, 1 + (uint32_t)p->first + k);
+    }
+    tr_sha256_done(&s, out);
+    return 1;
 }
 
 void gz_tree_round_id(const gz_tree_t *t, const uint8_t chain[32], const uint8_t host_key[33],

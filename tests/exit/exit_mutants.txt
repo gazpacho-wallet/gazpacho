@@ -20,7 +20,7 @@ own-mempool ## exit_engine.c ## if (own_txid && memcmp(f->spender, own_txid, 32)
 owed-channel ## exit_engine.c ## v->tip < nd->chan_cltv || owed_below(p, nd->first, 1)) return 0; ## v->tip < nd->chan_cltv) return 0;
 owed-input ## exit_engine.c ## v->tip < nd->cltv || owed_below(p, nd->first, nd->count)) return 0; ## v->tip < nd->cltv) return 0;
 host-load-sweep ## exit_engine.c ## slot->used = 1;\n        slot->born_tip ## slot->used = 0;\n        slot->born_tip
-resume-no-sweep ## exit_engine.c ## if (x->sweep[k].used && (st = broadcast(out, x->sweep[k].tx, x->sweep[k].len)) != GZ_OK) return st;\n    return set_watches ## (void)k;\n    return set_watches
+resume-no-sweep ## exit_engine.c ## if (x->sweep[k].used && (st = broadcast(out, x->sweep[k].tx, x->sweep[k].len)) != GZ_OK) return st;\n    for (size_t j = 0; x->have_held ## (void)k;\n    for (size_t j = 0; x->have_held
 tip-hash-unchecked ## exit_engine.c ## (given && memcmp(c->block_hash, x->tip_hash, 32) != 0) ## 0
 s2-at-timeout ## exit_engine.c ## f->height > n->cltv ? GZ_XE_S2 ## f->height >= n->cltv ? GZ_XE_S2
 late-never ## exit_engine.c ## if ((int64_t)x->tip > due && !x->st[i].late) { ## if (0) {
@@ -35,7 +35,8 @@ retire-never ## exit_engine.c ## if (x->tip >= s->last_seen + GZ_XE_SWEEP_LIFE) 
 port-every-decision ## exit_engine.c ## if (x->port_tip_known && x->port_tip == x->tip) return GZ_OK; ## (void)0;
 held-back-never ## exit_engine.c ## if (++x->st[i].refused >= (x->plan.c.A ? x->plan.c.A : 1) && !x->st[i].held) { ## if (0) {
 verify-skipped ## exit_engine.c ## if (!steps_verified(in, out, order)) return GZ_XE_PLAN_BAD_SIGNATURE; ## (void)order;
-tree-half-ungated ## exit_engine.c ## if (in->has_channel || in->balance_sat) return GZ_XE_PLAN_NOT_TREE_HALF; ## (void)0;
+tree-half-ungated ## exit_engine.c ## if (!in->d2 && (in->has_channel || in->balance_sat)) return GZ_XE_PLAN_NOT_TREE_HALF; ## (void)0;
+tree-half-d2-ungated ## exit_engine.c ## if (!in->d2 && (in->has_channel || in->balance_sat)) return GZ_XE_PLAN_NOT_TREE_HALF; ## if (in->has_channel || in->balance_sat) return GZ_XE_PLAN_NOT_TREE_HALF;
 owed-optional ## exit_engine.c ## if (r != 1 || v.len != sizeof p->owed) return 0;\n        memcpy ## if (r == 1 && v.len != sizeof p->owed) return 0;\n        memcpy
 plan-after-start ## exit_engine.c ## if (x->started || x->ended || !dec_plan(s, &x->plan)) return GZ_ERR_CORRUPT; ## if (!dec_plan(s, &x->plan)) return GZ_ERR_CORRUPT;
 stale-never-refreshed ## exit_engine.c ## if (x->tip < f->zero_tip + GZ_XE_STALE_TIPS) continue; ## continue;
@@ -51,6 +52,12 @@ anchor-gates ## exit_engine.c ## f->gate = kind != K_ANCHOR; ## f->gate = 1;
 sequence-bit31 ## exit_engine.c ## (seq == 0xffffffffu || !(seq & 0x80000000u)) ## (seq == 0xffffffffu)
 refused-every-broadcast ## exit_engine.c ## if (x->st[i].refused_tip_known && x->st[i].refused_tip == x->tip) return GZ_OK; ## (void)0;
 child-refusal-ignored ## exit_engine.c ## memcmp(x->plan.step[i].child_txid, c->txid, 32) != 0) ## 1)
+m1-unknown-ends ## exit_engine.c ## if ((st = at_risk(x, i, out)) != GZ_OK) return st;\n            }\n        } ## return end_exit(x, GZ_XE_END_UNEXPLAINED, out);\n            }\n        }
+m1-failed-root-ends ## exit_engine.c ## if ((st = at_risk(x, i, out)) != GZ_OK) return st;\n        } else if ## return end_exit(x, GZ_XE_END_UNEXPLAINED, out);\n        } else if
+m1-failed-not-s2 ## exit_engine.c ## if (p->node[node].cltv != 0 && x->tip > p->node[node].cltv) return end_exit(x, GZ_XE_END_HOST_TIMEOUT, out); ## if (p->node[node].cltv != 0 && x->tip > p->node[node].cltv) return end_exit(x, GZ_XE_END_UNEXPLAINED, out);
+m1-at-risk-every-tip ## exit_engine.c ## x->st[i].at_risk = 1; ## x->st[i].at_risk = 0;
+# Reviews of P4, M1: a failed watch at or below the input's timeout height is not the host's sweep
+failed-watch-s2-any-tip ## exit_engine.c ## if (p->node[node].cltv != 0 && x->tip > p->node[node].cltv) return end_exit(x, GZ_XE_END_HOST_TIMEOUT, out); ## if (p->node[node].cltv != 0) return end_exit(x, GZ_XE_END_HOST_TIMEOUT, out);
 # P5 build step 3 (exit.md 6.8, the host's recovery in the program; D1, D2, D6, D10, D32-D37).
 # The host-side profile check (D32) and the channel output's own host leaf (D35).
 profile-plan-skipped ## exit_engine.c ## if (gz_xe_profile_host(t, in->host_key) != GZ_XE_PROFILE_INTERIM) { ## if (0) {
@@ -89,7 +96,7 @@ planned-txid-failed-ends ## exit_engine.c ## if (t->failed || (t->known && confs
 planned-end-two-batches ## exit_engine.c ## || (st = save(out, r, 2)) != GZ_OK) ## || (st = save(out, r, 1)) != GZ_OK || (st = save(out, r + 1, 1)) != GZ_OK)
 setplan-no-watch ## exit_engine.c ## return plan->host ? watch(x, K_IN, 0, out) : GZ_OK; ## return GZ_OK;
 resume-planned-no-watch ## exit_engine.c ## if (!x->started) return x->plan.host ? watch(x, K_IN, 0, out) : GZ_OK; ## if (!x->started) return GZ_OK;
-load-end-without-start ## exit_engine.c ## if (!x->started) return GZ_ERR_CORRUPT;\n        if (at.incarnation ## (void)0;\n        if (at.incarnation
+load-end-without-start ## exit_engine.c ## if (!x->started) return GZ_ERR_CORRUPT;\n            if (at.incarnation ## (void)0;\n            if (at.incarnation
 load-pair-any-end ## exit_engine.c ## && !(x->plan.host && v.data[0] == GZ_XE_END_FUNDING_SPENT && x->reason == GZ_XE_WHY_HOST_AUTO)) ## && 0)
 load-rate-optional ## exit_engine.c ## if (r != 1 || v.len != 4 || gz_get_u32(v.data) == 0) return GZ_ERR_CORRUPT; ## if (r == 1 && (v.len != 4 || gz_get_u32(v.data) == 0)) return GZ_ERR_CORRUPT;
 load-rate-zero ## exit_engine.c ## if (r != 1 || v.len != 4 || gz_get_u32(v.data) == 0) return GZ_ERR_CORRUPT; ## if (r != 1 || v.len != 4) return GZ_ERR_CORRUPT;
@@ -126,3 +133,149 @@ profile-tx-parse ## exit_engine.c ## if (!gz_tx_parse(n->tx, n->tx_len, &info) |
 profile-out-bytes ## exit_engine.c ## || memcmp(sc, n->out_script[o], sl) != 0) ## )
 profile-out-bytes-skipped ## exit_engine.c ## if (n->out_kind[o] == GZ_OUT_CHILD || n->out_kind[o] == GZ_OUT_STATE) { ## if (0) {
 plan-host-partial ## exit_engine.c ## if (e != GZ_XE_PLAN_OK && out) memset(out, 0, sizeof *out); ## (void)e;
+# Slice 1.5 S1 step 6 (program_slice15_s1): a live sweep sent again at a reorganisation's block (test_sweep_reorg).
+sweep-reorg-gone ## exit_engine.c ## for (size_t k = 0; k < GZ_XE_MAX_SWEEPS; k++) x->sweep[k].bcast_known = 0; ## (void)0;
+sweep-reorg-lower-only ## exit_engine.c ## if (x->tip_known && c->height <= x->tip && memcmp ## if (x->tip_known && c->height < x->tip && memcmp
+sweep-reorg-same-hash ## exit_engine.c ## c->height <= x->tip && memcmp(c->block_hash, x->tip_hash, 32) != 0) ## c->height <= x->tip && memcmp(c->block_hash, x->tip_hash, 32) == 0)
+# Review rev2nd191 F1: a spender reported gone (GZ_CHAIN_OUTPOINT_UNSPENT) is no longer counted (test_sweep_reorg_not_back, test_reorg).
+unspent-ignored ## exit_engine.c ## if (!f || !f->watched || !f->known || memcmp(f->spender, c->txid, 32) != 0) { x->dropped++; return GZ_OK; } ## { x->dropped++; return GZ_OK; }
+unspent-left-ignored ## exit_engine.c ## if (!f->known && f->left) return 1; ## (void)0;
+# J1 (DESIGN-2-BUILD.md 4.1): ended_how 1 to 15, exit_step kinds, payouts_held, the bundle's payout entries, the keep rule.
+j1-ended-zero ## exit_engine.c ## if (v.data[0] < GZ_XE_END_TREE_PATH_DONE || v.data[0] > GZ_XE_END_MAX) return GZ_ERR_CORRUPT; ## if (v.data[0] > GZ_XE_END_MAX) return GZ_ERR_CORRUPT;
+j1-ended-16 ## exit_engine.c ## if (v.data[0] < GZ_XE_END_TREE_PATH_DONE || v.data[0] > GZ_XE_END_MAX) return GZ_ERR_CORRUPT; ## if (v.data[0] < GZ_XE_END_TREE_PATH_DONE || v.data[0] > GZ_XE_END_MAX + 1) return GZ_ERR_CORRUPT;
+j1-outputs-on-interim ## exit_engine.c ## if (v.data[0] < GZ_XE_END_ALL_SIGNED_CLOSE || sp.len % 45 != 0) return GZ_ERR_CORRUPT; ## if (sp.len % 45 != 0) return GZ_ERR_CORRUPT;
+j1-outputs-partial ## exit_engine.c ## if (v.data[0] < GZ_XE_END_ALL_SIGNED_CLOSE || sp.len % 45 != 0) return GZ_ERR_CORRUPT; ## if (v.data[0] < GZ_XE_END_ALL_SIGNED_CLOSE) return GZ_ERR_CORRUPT;
+j1-output-mixed ## exit_engine.c ## sp.data[45 * k + 44] > GZ_XE_END_VOID_FUNDING) ## sp.data[45 * k + 44] > GZ_XE_END_MIXED)
+j1-output-interim ## exit_engine.c ## if (sp.data[45 * k + 44] < GZ_XE_END_ALL_SIGNED_CLOSE || ## if (sp.data[45 * k + 44] < GZ_XE_END_TREE_PATH_DONE ||
+j1-step-other-kind ## exit_engine.c ## if (r == 1 && (sp.data[0] >= GZ_XE_KIND_PAYOUT || sp.data[0] != x->plan.node[x->plan.step[i].node].kind)) ## if (r == 1 && (sp.data[0] >= GZ_XE_KIND_PAYOUT))
+j1-step-payout-kind ## exit_engine.c ## if (r == 1 && (sp.data[0] >= GZ_XE_KIND_PAYOUT || sp.data[0] != x->plan.node[x->plan.step[i].node].kind)) ## if (r == 1 && (sp.data[0] < GZ_XE_KIND_PAYOUT && sp.data[0] != x->plan.node[x->plan.step[i].node].kind))
+# survivor: j1-step-payout-kind equivalent since W1 (d2-cw): a step record of kind payout or distribution goes to the held-payout branch above (its index, txid and spent outpoint the held payout's), so a tree step reaching this line has a kind below GZ_XE_KIND_PAYOUT and the first test is a second guard; test_j1_step_kind still shows the payout kind on a tree step refused (GZ_ERR_CORRUPT)
+j1-step-spent-ignored ## exit_engine.c ## if ((r = gz_rec_find(s, SP_SPENT, &sp)) != 0) return GZ_ERR_CORRUPT; ## (void)0;
+j1-held-whole-tree ## exit_engine.c ## if (own < p->first || own >= (uint32_t)p->first + p->count) continue; ## if (own < p->first) continue;
+j1-held-unverified ## exit_engine.c ## if (verify(verify_ctx, h->tx, h->len, p->spent_amount, p->spent_script) != 1) return GZ_XE_HELD_BAD_SIGNATURE; ## (void)verify_ctx;
+j1-held-leaf-unverified ## exit_engine.c ## if (verify(verify_ctx, out->leaf, out->leaf_len, leaf->spent_amount, leaf->spent_script) != 1)\n        return GZ_XE_HELD_BAD_SIGNATURE; ## (void)leaf;
+j1-held-own-amount ## exit_engine.c ## h->own_amount = gz_payout_amount(ps, p, own); ## h->own_amount = gz_payout_amount(ps, p, own) + 1;
+j1-dec-locktime ## exit_engine.c ## info.n_out < 2 ||\n        info.locktime != h->end_height) ## info.n_out < 2)
+j1-dec-txid ## exit_engine.c ##     if (memcmp(got, p->txid, 32) != 0) return 0;\n ## \n
+j1-dec-child ## exit_engine.c ## return memcmp(child, p->child, GZ_XE_CHILD_LEN) == 0; ## return 1;
+j1-dec-amount ## exit_engine.c ##         amount != p->own_amount)\n        return 0; ##         0)\n        return 0;
+j1-dec-own-anchor ## exit_engine.c ## (size_t)p->own_index + 1u >= info.n_out ## (size_t)p->own_index >= info.n_out
+j1-dec-spent ## exit_engine.c ##     op_bytes(&p->spent, want);\n    if (memcmp(op, want, 36) != 0) return 0;\n    if (seq ##     if (seq
+j1-dec-no-dist ## exit_engine.c ## if (n_kind[GZ_PAYOUT_DISTRIBUTION] != 1 || n_kind[GZ_PAYOUT_CHANNEL] != 1 ## if (n_kind[GZ_PAYOUT_CHANNEL] != 1
+j1-dec-two-channels ## exit_engine.c ## n_kind[GZ_PAYOUT_CHANNEL] != 1 || n_kind[GZ_PAYOUT_SPARE] > 1 ## n_kind[GZ_PAYOUT_CHANNEL] < 1 || n_kind[GZ_PAYOUT_SPARE] > 1
+j1-dec-leaf-unsigned ## exit_engine.c ## if (!gz_xe_strip_witness(v.data, v.len, out->work, sizeof out->work, &bl, &wit) || !wit) return 0; ## if (!gz_xe_strip_witness(v.data, v.len, out->work, sizeof out->work, &bl, &wit)) return 0;
+j1-dec-unknown-field ## exit_engine.c ## static const uint8_t allowed[] = { F_SCOPE, PH_FUND, PH_E, PH_MEMBER, PH_PAYOUTS, PH_LEAF };\n    gz_bytes_t s, v;\n    size_t at = 0, bl;\n    unsigned n_kind[GZ_PAYOUT_SPARE + 1] = { 0 };\n    int wit;\n    if (!bytes || !out) return 0;\n    s.data = bytes; s.len = len;\n    memset(out, 0, offsetof(gz_xe_held_t, work));\n    if (!fields_ok(s, allowed, sizeof allowed) || ## static const uint8_t allowed[] = { F_SCOPE, PH_FUND, PH_E, PH_MEMBER, PH_PAYOUTS, PH_LEAF };\n    gz_bytes_t s, v;\n    size_t at = 0, bl;\n    unsigned n_kind[GZ_PAYOUT_SPARE + 1] = { 0 };\n    int wit;\n    if (!bytes || !out) return 0;\n    s.data = bytes; s.len = len;\n    memset(out, 0, offsetof(gz_xe_held_t, work));\n    (void)allowed;\n    if (
+j1-bundle-write-any-E ## exit_engine.c ## !gz_tx_parse(h->work, bl, &info) || info.locktime != h->end_height || info.n_out < 2) ## !gz_tx_parse(h->work, bl, &info) || info.n_out < 2)
+j1-bundle-read-any-E ## exit_engine.c ## !gz_tx_parse(work, bl, &info) || info.n_in != 1 || info.locktime != end_height || ## !gz_tx_parse(work, bl, &info) || info.n_in != 1 ||
+j1-bundle-spent-unchecked ## exit_engine.c ##         op_bytes(&o, want);\n        if (memcmp(op, want, 36) != 0) return 0;\n ##         op_bytes(&o, want);\n
+j1-bundle-dist-spent ## exit_engine.c ##     } else if (r == 1) {\n        return 0;\n    }\n    gz_tx_txid(work ##     }\n    gz_tx_txid(work
+j1-bundle-child ## exit_engine.c ## return memcmp(c, child.data, GZ_XE_CHILD_LEN) == 0; ## return 1;
+j1-bundle-kind ## exit_engine.c ## if (kind.data[0] != GZ_XE_KIND_PAYOUT && kind.data[0] != GZ_XE_KIND_DISTRIBUTION) return 0; ## (void)0;
+j1-keep-held ## exit_engine.c ## case GZ_XE_REC_PAYOUTS_HELD: case GZ_XE_REC_FORCE_PLAN: ## case GZ_XE_REC_FORCE_PLAN:
+j1-keep-dead ## exit_engine.c ##         return !factory_ended_or_dead; ##         return 1;
+# Design 2, piece H2: the host's forcing scheduler (exit_force.c; killed by test_exit_force, and the
+# first also by RD2-4's spare assertion on regtest, DESIGN-2-BUILD.md 4.4 mutant 20).
+h2-force-from-force-by ## exit_force.c ## (early_ok || (tip >= m->spare_by && tip >= p->wind_down)) ## (early_ok || (tip >= m->force_by && tip >= p->wind_down))
+h2-wind-down-ignored ## exit_force.c ## (early_ok || (tip >= m->spare_by && tip >= p->wind_down)) ## (early_ok || (tip >= m->spare_by))
+h2-early-never ## exit_force.c ## int early_ok = s->asked_leave || s->chan_failed; ## int early_ok = 0;
+h2-spare-by-no-s-spare ## exit_force.c ## (uint64_t)k->S_spare + n_host * k->A + k->M_host ## n_host * k->A + k->M_host ## 1
+h2-spare-by-no-sweep-allowance ## exit_force.c ## (uint64_t)k->S_spare + n_host * k->A + k->M_host ## (uint64_t)k->S_spare + (uint64_t)n_tree * k->A + k->M_host
+h2-spare-by-no-margin ## exit_force.c ## (uint64_t)k->S_spare + n_host * k->A + k->M_host ## (uint64_t)k->S_spare + n_host * k->A
+h2-force-by-one-step-short ## exit_force.c ## uint32_t fb = sub(last_safe, n_host * k->A + k->M_host, &bad); ## uint32_t fb = sub(last_safe, (uint64_t)n_tree * k->A + k->M_host, &bad);
+h2-last-safe-at-e ## exit_force.c ## uint32_t last_safe = sub(end_height, (uint64_t)k->B - 1u, &bad); ## uint32_t last_safe = end_height;
+h2-stop-credit-at-force-by ## exit_force.c ## uint32_t sc = sub(fb, k->pay_stop, &bad); ## uint32_t sc = fb;
+h2-force-repeated ## exit_force.c ## if (!s->forcing && in_time && (early_ok ## if (in_time && (early_ok
+h2-end-loss-never ## exit_force.c ## if (!s->loss_recorded && tip >= m->force_by) { ## if (0) {
+h2-end-loss-early ## exit_force.c ## if (!s->loss_recorded && tip >= m->force_by) { ## if (!s->loss_recorded && tip >= m->spare_by) {
+h2-end-loss-repeated ## exit_force.c ## if (!s->loss_recorded && tip >= m->force_by) { ## if (tip >= m->force_by) {
+h2-forced-out-counted ## exit_force.c ## if (!in(s) || s->forced_out) continue; ## if (!in(s)) continue;
+h2-moved-forced ## exit_force.c ## if (!in(s) || s->forced_out) continue; ## if (s->forced_out) continue;
+h2-credit-at-stop ## exit_force.c ##     return tip < p->m[i].stop_credit; ##     return tip <= p->m[i].stop_credit;
+h2-credit-while-forcing ## exit_force.c ## if (!in(&st[i]) || st[i].forcing || st[i].forced_out) return 0; ## if (!in(&st[i]) || st[i].forced_out) return 0;
+h2-plan-steps-unchecked ## exit_force.c ## if (steps > depth[i] + 2u) return GZ_XF_STEPS; ## (void)0;
+h2-decode-dates-trusted ## exit_force.c ## na != m->notice_at || sb != m->spare_by || fb != m->force_by || sc != m->stop_credit) return 0; ## 0) return 0;
+h2-decode-order ## exit_force.c ## if (i && m->member <= out->m[i - 1].member) return 0; ## (void)0;
+h2-decode-steps ## exit_force.c ## if (m->depth == 0 || m->depth >= GZ_TREE_MAX_DEPTH || m->n_tree > m->depth + 2u) return 0; ## if (m->depth == 0 || m->depth >= GZ_TREE_MAX_DEPTH) return 0;
+h2-wrap-unchecked ## exit_force.c ##     if (b > a) { *bad = 1; return 0; } ##     (void)bad;
+h2-notice-never ## exit_force.c ## if (!m->notified && !s->forcing && !s->asked_leave && (tip >= m->notice_at || s->chan_failed)) { ## if (0) {
+h2-notice-at-spare-by ## exit_force.c ## (tip >= m->notice_at || s->chan_failed)) { ## (tip >= m->spare_by || s->chan_failed)) {
+h2-notice-repeated ## exit_force.c ## if (!m->notified && !s->forcing && !s->asked_leave && ## if (!s->forcing && !s->asked_leave &&
+h2-notice-to-leaver ## exit_force.c ## if (!m->notified && !s->forcing && !s->asked_leave && ## if (!m->notified && !s->forcing &&
+h2-notice-chan-failed-waits ## exit_force.c ## (tip >= m->notice_at || s->chan_failed)) { ## (tip >= m->notice_at)) {
+h2-force-without-notice ## exit_force.c ## int told = m->notified && tip > m->notified_at; ## int told = 1;
+h2-force-in-notice-block ## exit_force.c ## int told = m->notified && tip > m->notified_at; ## int told = m->notified && tip >= m->notified_at;
+h2-leaver-needs-notice ## exit_force.c ## int at_once = s->asked_leave || s->chan_failed; ## int at_once = s->chan_failed;
+h2-failed-waits-lead ## exit_force.c ## int at_once = s->asked_leave || s->chan_failed; ## int at_once = s->asked_leave;
+h2-nobody-at-once ## exit_force.c ## if (at_once || lead) { ## if ((at_once && 0) || lead) {
+h2-notice-why-unchecked-enc ## exit_force.c ## if (!buf || why > GZ_XF_WHY_CHANNEL_FAILED || force_from > force_by) return 0; ## if (!buf || force_from > force_by) return 0;
+h2-notice-order-unchecked-enc ## exit_force.c ## if (!buf || why > GZ_XF_WHY_CHANNEL_FAILED || force_from > force_by) return 0; ## if (!buf || why > GZ_XF_WHY_CHANNEL_FAILED) return 0;
+h2-notice-even-ignored ## exit_force.c ## if (!a || (!(type & 1u) && type != 2 && type != 4 && type != 6)) return 0; ## if (!a) return 0;
+h2-notice-why-unchecked-dec ## exit_force.c ## if (!field(s, 6, 1, &v) || v.data[0] > GZ_XF_WHY_CHANNEL_FAILED) return 0; ## if (!field(s, 6, 1, &v)) return 0;
+h2-notice-order-unchecked-dec ## exit_force.c ##     return *force_from <= *force_by;\n}\n ##     return 1;\n}\n
+h2-notice-by-is-from ## exit_force.c ##     gz_put_u32(v, force_by);\n    if (!put(buf, cap, &at, 4, v, 4)) return 0; ##     gz_put_u32(v, force_from);\n    if (!put(buf, cap, &at, 4, v, 4)) return 0;
+h2-cap-unchecked ## exit_force.c ## if (cap < 3u * (size_t)p->n) return 0; ## if (cap < (size_t)p->n) return 0;
+h2-lead-zero ## exit_force.c ## || k->B == 0 || k->notice_lead == 0) ## || k->B == 0)
+h2-noticed-twice ## exit_force.c ## if (!p || i >= p->n || p->m[i].notified) return GZ_XF_ARGUMENT; ## if (!p || i >= p->n) return GZ_XF_ARGUMENT;
+h2-noticed-height ## exit_force.c ## p->m[i].notified_at = tip; ## p->m[i].notified_at = tip + 1;
+h2-encode-no-notices ## exit_force.c ## if (!told) return at; ## return at;
+h2-decode-notices-ignored ## exit_force.c ## if (r == 1) { ## if (0) {
+h2-decode-notice-member ## exit_force.c ## if (j == n || out->m[j].member != who || out->m[j].notified) return 0; ## if (j == n || out->m[j].notified) return 0;
+h2-decode-notice-repeat ## exit_force.c ## if (j == n || out->m[j].member != who || out->m[j].notified) return 0; ## if (j == n || out->m[j].member != who) return 0;
+h2-decode-notice-empty ## exit_force.c ## if (v.len == 0 || v.len % GZ_XF_NOTICE_LEN) return 0; ## if (v.len % GZ_XF_NOTICE_LEN) return 0;
+h2-decode-notice-ragged ## exit_force.c ## if (v.len == 0 || v.len % GZ_XF_NOTICE_LEN) return 0; ## if (v.len == 0) return 0;
+h2-decode-unknown-field ## exit_force.c ## if (!a || type > 10 || (type & 1u)) return 0; ## if (!a) return 0;
+h2-decode-field-12 ## exit_force.c ## if (!a || type > 10 || (type & 1u)) return 0; ## if (!a || type > 12 || (type & 1u)) return 0;
+h2-end-loss-balance-enc ## exit_force.c ## if (!scope || !buf || balance > capacity) return 0; ## if (!scope || !buf) return 0;
+h2-end-loss-balance-dec ## exit_force.c ## if (*balance > *capacity) return 0; ## (void)0;
+h2-end-loss-no-balance ## exit_force.c ##     gz_put_u64(v, balance);\n    if (!put(buf, cap, &at, 6, v, 8)) return 0;\n ##     gz_put_u64(v, capacity);\n    if (!put(buf, cap, &at, 6, v, 8)) return 0;\n
+h2-start-after-force-by ## exit_force.c ## int in_time = tip <= m->force_by; ## int in_time = 1;
+h2-start-until-e ## exit_force.c ## int in_time = tip <= m->force_by; ## int in_time = tip < p->end_height;
+h2-no-start-at-force-by ## exit_force.c ## int in_time = tip <= m->force_by; ## int in_time = tip < m->force_by;
+h2-leaver-after-force-by ## exit_force.c ## if (!s->forcing && in_time && (early_ok ## if (!s->forcing && (in_time || s->asked_leave) && (early_ok
+h2-lead-ignored ## exit_force.c ## int lead = told && tip >= ready; ## int lead = told && (tip >= ready || 1);
+h2-lead-one-short ## exit_force.c ## int lead = told && tip >= ready; ## int lead = told && tip + 1 >= ready;
+h2-lead-shortened-at-force-by ## exit_force.c ## int lead = told && tip >= ready; ## int lead = told && (tip >= ready || tip >= m->force_by);
+# W1, W2 (DESIGN-2-BUILD.md 4.1): the payout procedure and its conflict package
+w1-auto-start-off ## exit_engine.c ## if (x->have_held && x->tip >= x->plan.end_height) return start(x, NULL, GZ_XE_WHY_PAYOUT, 0, out); ## if (0) return start(x, NULL, GZ_XE_WHY_PAYOUT, 0, out);
+w1-auto-start-early ## exit_engine.c ## if (x->have_held && x->tip >= x->plan.end_height) return start( ## if (x->have_held && x->tip + 1u >= x->plan.end_height) return start(
+w1-distribution-skipped ## exit_engine.c ##     for (k = 0; k < L; k++) {\n        if (node_conf(x, k) >= 1) continue; ##     for (k = 1; k < L; k++) {\n        if (node_conf(x, k) >= 1) continue;
+w1-no-rebroadcast ## exit_engine.c ##     if (!x->pst[j].bcast_known || x->pst[j].last_bcast != x->tip) return send_pay(x, j, NULL, 0, out);\n    return GZ_OK; ##     return GZ_OK;
+w1-buried-early ## exit_engine.c ## if (c >= x->plan.c.B && now < GZ_XE_ST_BURIED) ## if (c >= 1 && now < GZ_XE_ST_BURIED)
+w1-ended-no-outputs ## exit_engine.c ## if (n && (v = put_hdr(&e, EN_OUTPUTS, 45u * n)) != NULL) ## if (0 && (v = put_hdr(&e, EN_OUTPUTS, 45u * n)) != NULL)
+w1-leaf-skip ## exit_engine.c ##     if (node_conf(x, L) == 0) return step_due(x, L, out); ##     if (node_conf(x, L) == 0) return GZ_OK;
+w1-load-held-twice ## exit_engine.c ## if (x->have_held || x->started || !gz_xe_held_decode(s.data, s.len, &x->held)) return GZ_ERR_CORRUPT; ## if (!gz_xe_held_decode(s.data, s.len, &x->held)) return GZ_ERR_CORRUPT;
+w1-resume-pay ## exit_engine.c ##             if ((st = send_pay(x, j, NULL, 0, out)) != GZ_OK) return st;\n            x->pst[j].bcast_known = 0; ##             x->pst[j].bcast_known = 0;
+w2-budget-whole ## exit_engine.c ##     if (bid > gain) bid = gain;\n ## \n
+w2-gain-owed ## exit_engine.c ## theirs = x->owed_sat; ## theirs = 0;
+w2-gain-below ## exit_engine.c ## theirs = below_value(x, node); ## theirs = below_value(x, node) * 0u;
+w2-climb ## exit_engine.c ## uint64_t up = x->pst[j].bump_fee + x->pst[j].bump_fee / 4u; ## uint64_t up = x->pst[j].bump_fee + x->pst[j].bump_fee / 2u;
+w2-child-check ## exit_engine.c ## if (memcmp(op, want, 36) != 0 || sum + bid != h->own_amount) { ## if (0) {
+w2-first-bid-incr ## exit_engine.c ## need = cfee + ((pv + GZ_XE_CHILD_VSIZE) * GZ_XE_INCR_RELAY + 999u) / 1000u; ## need = cfee;
+# survivor: w1-held-fits-member (not listed) held_fits compares the held leaf transaction with the plan's own, which is the member's: another member's set fails there first
+# survivor: w2-spare-bumped (not listed) decide_payouts never gives a spare conflict to pay_conflict (a host spend of the spare is waited on there), so its spare test is a second guard
+# survivor: w2-held-fits-chan (not listed) gz_xe_held_decode already requires exactly one channel payout, at set_payouts and at load
+# survivor: w2-competitor-fee (not listed) in a design-2 tree the path transaction competing with a payout pays the tree's rate on fewer bytes than the payout, so its fee never brings the first bid above the payout's own fee (the first bid is 1 sat or the gain either way; test_w2_distribution at 0.1 and 50 sat/vB); kept for a competitor whose fee is known otherwise
+w2-owed-unknown ## exit_engine.c ## if (!x->owed_known) return 0; ## (void)0;
+# Fix round (second review, rev2nd193): M1 an unknown spender of a path input, M2 run time as the load, M3 the leaf held for the spare, L1 the own payout's class.
+w2-unknown-spender-whole ## exit_engine.c ## if (node >= (size_t)x->plan.n_nodes || memcmp(spender, x->plan.node[node].txid, 32) != 0) return 0; ## if (node >= (size_t)x->plan.n_nodes) return 0;
+w2-set-payouts-started ## exit_engine.c ## if (x->started || x->ended) { *refused = GZ_XE_REFUSED_STARTED; return GZ_OK; } ## if (x->ended) { *refused = GZ_XE_REFUSED_STARTED; return GZ_OK; }
+w1-set-plan-held ## exit_engine.c ## GZ_XE_REFUSED_PROFILE; return GZ_OK; }\n    if ((*refused = plan_held_refusal(x, plan)) != 0) return GZ_OK; ## GZ_XE_REFUSED_PROFILE; return GZ_OK; }
+w1-begin-held ## exit_engine.c ## if (plan && !plan_check(plan)) return GZ_ERR_ARGUMENT;\n    if ((*refused = plan_held_refusal(x, plan)) != 0) return GZ_OK; ## if (plan && !plan_check(plan)) return GZ_ERR_ARGUMENT;
+w1-leaf-early ## exit_engine.c ##     if (leaf_wait_spare(x, i)) { ##     if (0) {
+w1-leaf-wait-late ## exit_engine.c ## return (int64_t)x->tip < (int64_t)p->end_height - (int64_t)nd->spare_csv + (int64_t)p->c.B; ## return (int64_t)x->tip <= (int64_t)p->end_height - (int64_t)nd->spare_csv + (int64_t)p->c.B;
+w1-leaf-wait-early ## exit_engine.c ## return (int64_t)x->tip < (int64_t)p->end_height - (int64_t)nd->spare_csv + (int64_t)p->c.B; ## return (int64_t)x->tip + 1 < (int64_t)p->end_height - (int64_t)nd->spare_csv + (int64_t)p->c.B;
+l1-own-payout-s8 ## exit_engine.c ## if (kind != K_ANCHOR && own_payout(x, kind, i, f->spender)) return GZ_XE_S1; ## (void)0;
+w1-path-done-held ## exit_engine.c ## if (x->st[i - 1].state == GZ_XE_ST_BURIED && !x->have_held) return end_exit(x, GZ_XE_END_TREE_PATH_DONE, out); ## if (x->st[i - 1].state == GZ_XE_ST_BURIED) return end_exit(x, GZ_XE_END_TREE_PATH_DONE, out);
+# W3 (the locked watcher runs W1 from the bundle): each killed by test_w3_locked or test_w3_refusals.
+xb-payouts-not-loaded ## exit_bundle.c ## if (GZ_XB_RULE(GZ_XB_RULE_PAYOUTS)) { ## if (0) {
+xb-host-plan-runs ## exit_bundle.c ## if (x->plan.host) return GZ_XB_NOT_PAYOUT; ## (void)0;
+xb-entry-any-field ## exit_bundle.c ## static int entry_type(uint64_t t) { return t == E_PLAN || t == E_HELD; } ## static int entry_type(uint64_t t) { (void)t; return 1; }
+xb-contents-gap ## exit_bundle.c ## if (gz_rec_find(contents, C_FIRST + 2u * m, &v) != 0) return -1; ## (void)m;
+xb-contents-format ## exit_bundle.c ## v.data[0] != GZ_XB_FORMAT ## 0
+xb-contents-any-field ## exit_bundle.c ## if (!entry || !contents.data || !types_ok(contents, contents_type)) return -1; ## if (!entry || !contents.data) return -1;
+xb-entry-scope-kept ## exit_bundle.c ## memcpy(out + *at - rec.len + off, to, 32); ## (void)off; (void)to;
+xb-local-no-xor ## exit_bundle.c ## for (size_t k = 0; k < 4; k++) local[k] ^= v.data[32 + k]; ## ;
+xb-load-scope-unchecked ## exit_bundle.c ##         memcmp(sc.data, local, 32) != 0)\n        return GZ_XB_CORRUPT; ##         0)\n        return GZ_XB_CORRUPT;
+# survivor: xb-load-scope-unchecked equivalent: without the loader's own check the engine is initialised with the local number and ignores a plan whose scope field holds anything else (another factory's), so the entry is still refused GZ_XB_CORRUPT (test_w3_refusals: the lobby id carried); kept as defence in depth (rev207b M-2)
+xb-held-missing ## exit_bundle.c ## gz_rec_find(entry, E_HELD, &held) != 1) ## gz_rec_find(entry, E_HELD, &held) < 0)
+# survivor: xb-held-missing equivalent: gz_xb_load's record views start empty, so an entry without its payouts_held field hands the engine an empty record, which gz_xe_load refuses (no held payouts: GZ_XB_CORRUPT); test_exit_engine's W3 case "a field missing" shows the entry refused either way. Before the views were initialised the mutant read stack bytes there.

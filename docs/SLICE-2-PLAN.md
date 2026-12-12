@@ -52,6 +52,8 @@ Marks, as in the specifications: **[S]** a primary source checked first-hand; **
 
 **What must exist before any member balance exceeds zero** (owner decision 1; `docs/design-2026-12/ROADMAP.md` 2): design 2 built and checked by the member (DESIGN-2-BUILD's critical path, 4.1), the zero-balance gate on the held set (`d2:C4` on #153), the member's on-chain responders (SL2-D1 to SL2-D3), above the cap a counting copy acknowledging `d2:JR-1`'s contents and the penalty data (SL2-D2 off the device, or the tower), and a running watcher or registered tower, checked by the gate (row 178, "No funding without a watcher"). The pieces of section 3 are ordered so that everything that does not need a balance (the channel engine at zero balance, the payment engine in the simulator, the program wiring) proceeds now.
 
+**B0-3 gate condition (2026-12-12, #234 fix round 1).** Spare rule 1, the minimum spare (`spec/terms.md` 4.2a), may be built, signed and exited at zero balance. A rule-1 factory holds no member balance until the M2 fix lands: #215's payout on the leaf kickoff's output, or an equivalent that pays a coinless member at least its capacity at E without a wallet coin. The zero-balance gate enforces this (`spec/safety-rule.md` 12, "The gate in code"). The owner chooses the spare's amount among `terms.md` D-b03spec-1's options (OD-16; recommended (e), with D2B-21). Balance gate B0-3 closes only when both are built.
+
 ---
 
 ## 1. Sources, and how each was read
@@ -501,3 +503,14 @@ What remains open: Q2 (rows 209 and 218), Q1 and Q7 (owner's calls, both agreein
 - Whether "Keys for one lobby only" is complete (S2-D13).
 - The exact record types of SL2-A5d and message types of `--test-kill-after-send`, which fix the kill matrix's size (4.2's 108 cells is an estimate).
 - The commitment's own cost that SL2-F3 adds to `C_leave`: its sizes are left to SL2-A5g.
+
+---
+
+## Independent verification, 2026-12-09
+
+An independent check of the full-scope feature list (`docs/reviews/verifyscope-2026-12-09.md`) has findings that bear on this plan:
+- **Q2, penalty fee levels** (gap G20): the review recommends option (a), the rungs, as this plan does: a key-less tower and a coinless, locked member can raise a penalty's fee only by pre-signed rungs. Elsewhere this question was called "Q1" (N4); in this plan it is Q2.
+- **The tower** (Q1, track H; M3): the member's tower key signs outside `signer/` on the tower branches. A signer path, or a written exemption showing the key is non-seed and scoped, is needed before any balance relies on the tower (`spec/watchtower.md` WT-8).
+- **The member's channel limits in the node** (register row 264; M5): `fee_ceiling` must not be the absolute spend cap; `min_expiry_delta` comes from the held tree; the tip is the counted tip, failing closed (`spec/channel.md` CN-OP-14).
+- **The watch interval** (point 25 above; M4): the release must disclose it (`spec/exit.md` open point 43).
+- **CI reds** (M6): `exit_mutants` failing on two pull-request branches, and the nightly node mutants and one valgrind shard failing on main (run 48331615352), were not in the register.

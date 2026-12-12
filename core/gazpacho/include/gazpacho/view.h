@@ -165,6 +165,40 @@
 #define GZ_VDQ_LOBBIES             18  /* the lobbies' local ids, ASCII, comma-separated */
 #define GZ_VLB_SEEN                44  /* u64 ms: a lobby seen in a query (no slot), the query's last answer */
 
+/* ---- kind 4, factory: a member's factory, id its local id (16.1, 16.3) ---
+ * P4 (core half) gives the exit's part only: the object exists for a factory
+ * whose exit the node holds (a plan saved at Live), and carries what 16.3's
+ * `exit_progress` needs. The funding engine's fields (state, funding, tree,
+ * dates) join it at integration, with codes of their own.
+ * Emitted after the save of the state it shows (node.h rule 8) and at every
+ * start (rule 7). Its id is its lobby's local id; a factory whose lobby's id
+ * is no longer kept takes "fac_" and 16 hex digits for the run (P4 review
+ * point: the factory's own lasting id comes with the funding engine). */
+#define GZ_VFA_FINGERPRINT         6   /* 32 */
+#define GZ_VFA_EXIT                30  /* u8: GZ_VFA_EXIT_* */
+#define GZ_VFA_EXIT_STARTED        32  /* u32: the tip at the start (started_height); absent before */
+#define GZ_VFA_EXIT_STEPS          34  /* the path, root first: per step u8 kind (GZ_VFA_KIND_*), u8
+                                          state (16.3's list from pending = 1: GZ_XE_ST_*), 32 txid
+                                          (internal order) */
+#define GZ_VFA_EXIT_BLOCKS_LEFT    36  /* u32: steps not yet confirmed, the fewest blocks left (one level
+                                          a block, TRUC); absent once ended */
+#define GZ_VFA_EXIT_FEE_SO_FAR     38  /* u64: 0 in Slice 1.5 (anchor-only children pay no fee) */
+#define GZ_VFA_EXIT_ENDED_HOW      40  /* u8: exit_ended's ended_how; present once ended (`done`) */
+#define GZ_VFA_EXIT_AT_RISK        42  /* u8 1: an unexplained spend of the path seen this run (S8,
+                                          spec/exit.md 6.8); absent otherwise */
+
+#define GZ_VFA_EXIT_READY          1   /* the plan held; not started (exit_progress null) */
+#define GZ_VFA_EXIT_EXITING        2
+#define GZ_VFA_EXIT_ENDED          3
+#define GZ_VFA_EXIT_MISSING        4   /* Live, and no plan held (exit_plan_missing): leave-alone answers 409 no_exit_plan */
+
+#define GZ_VFA_KIND_TREE           1   /* 16.3 kind: tree */
+#define GZ_VFA_KIND_LEAF_KICKOFF   2   /* leaf_kickoff */
+#define GZ_VFA_KIND_LEAF           3   /* leaf */
+#define GZ_VFA_KIND_CHANNEL        4   /* channel (not in Slice 1.5) */
+#define GZ_VFA_KIND_SWEEP          5   /* sweep (not in Slice 1.5) */
+#define GZ_VFA_KIND_LAST           5   /* the highest kind: a new one moves it (as GZ_XE_ST_LAST, exit_engine.h) */
+
 /* ---- kind 7, attention: one item, id "att_" ... (11.4) -------------------- */
 #define GZ_VAT_CODE                6   /* u8: GZ_ATT_* */
 #define GZ_VAT_LOBBY               8   /* the lobby's local id */
@@ -193,8 +227,69 @@
 #define GZ_VAT_DROPS               26  /* u32: watch_dropped, the lobbies dropped (re-reviews of #137, round 6) */
 #define GZ_VAT_RECENT              28  /* watch_dropped: the newest lobbies dropped, each u8 n, n bytes of its local id (0:
                                           none), then u8 1 and its host key (33), or u8 0 */
+/* funded_not_live (local-api.md 11.4; safety-rule.md section 2, C11): the node's own item ("att_nl_" and 16 hex
+ * digits of the funding txid), naming its lobby while its slot is open. */
+#define GZ_ATT_FUNDED_NOT_LIVE     8   /* an attempt funded, but not live for this member; nothing credited in it */
+#define GZ_VAT_FUNDING_TXID        30  /* 32: funded_not_live, the funding txid (the byte order the chain hashes) */
+#define GZ_VAT_WHY                 32  /* u8: funded_not_live, why: 1 not_held, 2 left, 3 late (GZ_FUND_NL_*) */
 #define GZ_WHICH_ALL               1   /* no place to follow another factory (local-api.md 11.4 `all`) */
 #define GZ_WHICH_ABANDONED         2   /* an earlier attempt of the lobby is Abandoned (`abandoned`) */
+
+/* ---- kinds 11 to 13: payments (local-api.md 17; SL2-E2b) -------------------
+ * Built on tentative owner decisions (2026-12-07). Each from the payment
+ * engine's records and the tip alone (payment.md 10, gz_pay_view_*), emitted
+ * after the save of what it shows.
+ *
+ * kind 11, payment: a payment sent, id "pay_" and 16 hex digits of SHA256 of
+ * the API request id. */
+#define GZ_VPY_STATE               6   /* u8: GZ_PAY_ST_* (1 pending, 2 done, 3 failed, 4 stuck) */
+#define GZ_VPY_AMOUNT              8   /* u64 sat: what the payee receives */
+#define GZ_VPY_TAKEN               10  /* u64 sat: what it takes from the channel, the fee with it */
+#define GZ_VPY_BACK_BY             12  /* u32: the block by which it is back or done; absent: none shown */
+#define GZ_VPY_MAY_NEED_CHAIN      14  /* u8 1: stuck, and the chain may be needed */
+#define GZ_VPY_WHY                 16  /* u8: failed, GZ_PAY_WHY_* */
+#define GZ_VPY_FAIL_CODE           18  /* u16: failed, the BOLT 4 code */
+#define GZ_VPY_HASH                20  /* 32: the payment hash */
+#define GZ_VPY_CHANNEL             22  /* ASCII: the channel's view id */
+/* kind 12, invoice: an invoice and its payment, id "inv_" and 16 hex digits
+ * of the payment hash. */
+#define GZ_VIN_STATE               6   /* u8: 0 open, else the payment's GZ_PAY_ST_* */
+#define GZ_VIN_AMOUNT              8   /* u64 sat */
+#define GZ_VIN_EXPIRES             10  /* u64 s: the wall time it expires */
+#define GZ_VIN_INVOICE             12  /* ASCII: the invoice string (signed again at each emission) */
+#define GZ_VIN_BACK_BY             14  /* u32, as GZ_VPY_BACK_BY */
+#define GZ_VIN_MAY_NEED_CHAIN      16  /* u8 */
+#define GZ_VIN_FAIL_CODE           18  /* u16 */
+#define GZ_VIN_HASH                20  /* 32 */
+#define GZ_VIN_CHANNEL             22  /* ASCII */
+/* kind 13, channel: one channel, id "ch_" and 16 hex digits of its id. Row
+ * 234: GZ_VCH_CAN_SEND and GZ_VCH_CAN_RECEIVE are absent until every
+ * automatic spend of the channel is recorded, and once it is on chain. */
+#define GZ_VCH_ROLE                6   /* u8: 0 member, 1 host */
+#define GZ_VCH_ACTIVE              8   /* u8 1: bound, its engine running */
+#define GZ_VCH_CAN_SEND            10  /* u64 sat (row 234) */
+#define GZ_VCH_CAN_RECEIVE         12  /* u64 sat (row 234) */
+#define GZ_VCH_PEER_ONLINE         14  /* u8 1: the peer is connected */
+#define GZ_VCH_ON_CHAIN            16  /* u8 1: its funding output is spent */
+#define GZ_VCH_SPENDS              18  /* u32: its automatic spends recorded */
+#define GZ_VCH_LIVE                20  /* u8 1: past L1 (a design-2 factory past the gate): it can pay */
+#define GZ_VCH_HOST_RESTORE        22  /* u8 1: H22, the host's records not proved current */
+
+/* The payment commands (range 0x06, the channel part; arguments from type
+ * 12). A refusal is 409 "refused" with params {"reason": local-api.md 17's}. */
+#define GZ_CMD_PAY_INVOICE         0x0601  /* POST /invoices: 12 amount_sat (u64), 14 expires_in_s (u64: 3600,
+                                            * 86400 or 604800). 201, object the invoice's view id */
+#define GZ_CMD_PAY_SEND            0x0602  /* POST /payments, after the passphrase: 12 the decoded invoice
+                                            * (GZ_PAY_CMD_INVOICE_LEN), 14 routing_limit_msat (u64), 16 the
+                                            * amount confirmed (u64 sat), 18 the total confirmed (u64 sat).
+                                            * 202, object the payment's view id */
+#define GZ_CMD_PAY_CHECK           0x0603  /* POST /payments/decode's can_pay: 12, 14 as above. 200 with
+                                            * params {"can_pay":true,"total_sat":N}, or a refusal; nothing saved */
+/* The decoded invoice the program hands over (BOLT 11 checked by the
+ * program's codec, PM-4): hash 32, secret 32, has_secret 1, amount_msat 8,
+ * c 4, expires_at 8, payee 33, host 33, scid 8, fee_base_msat 4, fee_ppm 4,
+ * cltv_expiry_delta 4; integers big-endian. */
+#define GZ_PAY_CMD_INVOICE_LEN     171
 
 /* ---- the local-API engine (area 0x000d) --------------------------------- */
 /* Commands (command.h; arguments from type 10). */
@@ -213,6 +308,8 @@
  * terms.md type of the term it compares, or one of these two. */
 #define GZ_COND_L_COMPARE          1   /* compare_with: whole_range to current_value */
 #define GZ_COND_L_HINT             2   /* the ready hint (min_members of `ready`) lowered */
+#define GZ_COND_L_CHANNEL_FEE      3   /* the channel's update_fee ceiling (max_channel_feerate, else
+                                          max_tree_feerate) raised or removed (C463) */
 /* and GZ_TT_PROFILE (8), GZ_TT_MINIMUM (12), GZ_TT_LIFETIME (26, either bound),
  * GZ_TT_CHANNEL (30), GZ_TT_FEERATE (32), an adjustable type (64 and up). */
 
@@ -228,6 +325,83 @@
                                                   empty), 4 version (u32), 6 preset (ASCII; absent: custom),
                                                   8 the version of the last save that tightened anything
                                                   (u32, at most 4; absent: 4) */
+
+/* ---- the activity ledger (local-api.md 19; journal.md 9.1, record 0x000d0012) ----
+ * One entry per act, saved in the SAME batch as the record of the act it
+ * describes (core/node/activity.c attaches it to that very SAVE): a crash
+ * keeps both or neither. The program lists them from the journal (its walk at
+ * a start, and each batch once durable); the node offers no reads of them.
+ * A saved copy is the entry's own bytes: never rebuilt from today's state.
+ * Fields, in this order: */
+#define GZ_RECORD_ACTIVITY         0x000d0012u
+#define GZ_ACTF_NUMBER             2   /* u64: the entry's number, from 1; its id is "act_" and the number */
+#define GZ_ACTF_AT                 4   /* u64 ms (wall clock) */
+#define GZ_ACTF_KIND               6   /* u8: GZ_ACT_* */
+#define GZ_ACTF_WHO                8   /* u8: GZ_WHO_* */
+#define GZ_ACTF_RULE               10  /* u8: GZ_RULE_*; absent: none */
+#define GZ_ACTF_LOBBY              12  /* the lobby's local id (ASCII); absent: none */
+#define GZ_ACTF_KEY                14  /* 8: what makes the act one act (the node writes one entry per key) */
+#define GZ_ACTF_FACTS              16  /* a TLV stream of GZ_ACTX_* (each at most once, increasing) */
+#define GZ_ACTF_OUTER              18  /* saved copy: the terms' outer rules record, as signed */
+#define GZ_ACTF_CURRENT            20  /* saved copy: the current values record the act was for */
+#define GZ_ACTF_CONDITIONS         22  /* saved copy: the person's conditions then (LOBBY_JOIN's encoding) */
+/* Facts (GZ_ACTF_FACTS). Amounts in sat, rates in sat/kvB. */
+#define GZ_ACTX_TXID               2   /* 32: the transaction made (hashing order) */
+#define GZ_ACTX_AMOUNT             4   /* u64: what it pays (the factory's output; a spend-back's output) */
+#define GZ_ACTX_FEE                6   /* u64 */
+#define GZ_ACTX_FEERATE            8   /* u64 sat/kvB */
+#define GZ_ACTX_SPENDS             10  /* 36: the outpoint it spends (txid, u32 vout) */
+#define GZ_ACTX_REPLACES           12  /* 32: the transaction this one replaces or gives up */
+#define GZ_ACTX_LEVEL              14  /* u8: a spend-back's level (0 ordinary, 1 replacing) */
+#define GZ_ACTX_FIT                16  /* u8 class (GZ_VFIT_*), u8 term (terms.md type; 0 none), u64 yours, u64 offered */
+#define GZ_ACTX_REASON             18  /* u16: a cancel or unready reason as the record gives it */
+#define GZ_ACTX_COND_VERSION       20  /* u32: the conditions version in force */
+#define GZ_ACTX_SIGNING            22  /* u8: member_signing in force (GZ_MEMBER_SIGNING_*) */
+#define GZ_ACTX_HEIGHT             24  /* u32: the tip at the decision */
+#define GZ_ACTX_FAULT              26  /* u8: a host fault's code */
+#define GZ_ACTX_HOW                28  /* u8: a lobby end's `how` (lobby_ended 10) */
+#define GZ_ACTX_SIGNED_ANY         30  /* u8, a member's refusal: 1 if a partial signature was ever sent in this lobby
+                                        * (local-api.md 14.1), 0 if never; absent: not known (nothing_signed null) */
+
+/* kind (local-api.md 19). 1 to 18 S1; 21 and 22 are this ledger's additions
+ * (local-api.md 19, marked). */
+#define GZ_ACT_JOINED              1
+#define GZ_ACT_READIED             2
+#define GZ_ACT_UNREADIED           3
+#define GZ_ACT_LEFT                4
+#define GZ_ACT_REMOVED_BY_HOST     5
+#define GZ_ACT_REFUSED             6
+#define GZ_ACT_LOBBY_CANCELLED     7
+#define GZ_ACT_SIGNED              8
+#define GZ_ACT_CREATION_ABANDONED  9
+#define GZ_ACT_CREATION_DEAD       10
+#define GZ_ACT_FACTORY_LIVE        11
+#define GZ_ACT_HOST_FAULT_EVIDENCE 12
+#define GZ_ACT_PAUSED              13
+#define GZ_ACT_RESUMED             14
+#define GZ_ACT_LOBBY_OPENED        15
+#define GZ_ACT_VALUES_MOVED        16
+#define GZ_ACT_READY_CHECK_RUN     17
+#define GZ_ACT_FUNDED              18
+#define GZ_ACT_FUNDING_SPENT_BACK  21  /* host: the funding-deadline spend-back (exit.md C-5) */
+#define GZ_ACT_DROPPED_FOR_ROOM    22  /* member: a lobby left to free watch room (safety-rule.md C7) */
+#define GZ_ACT_MAX                 22
+/* who_decided */
+#define GZ_WHO_YOU                 1
+#define GZ_WHO_THE_APP             2
+#define GZ_WHO_THE_HOST            3
+#define GZ_WHO_THE_CHAIN           4
+/* rule.code; 7 to 9 are this ledger's additions (local-api.md 19, marked) */
+#define GZ_RULE_MY_CONDITIONS      1
+#define GZ_RULE_JOINING_WAS_CONSENT 2
+#define GZ_RULE_FIXED_SAFETY_CHECK 3
+#define GZ_RULE_CONFIRMATIONS      4   /* confirmations_required */
+#define GZ_RULE_START_RULE         5
+#define GZ_RULE_PAUSE              6
+#define GZ_RULE_HOST_FUNDING_AUTO  7
+#define GZ_RULE_FUNDING_DEADLINE   8
+#define GZ_RULE_WATCH_BUDGET       9
+#define GZ_RULE_MAX                9
 
 #define GZ_LOCAL_ID_MAX            64
 /* Request ids kept (7.4: until the object ended and 30 days passed).

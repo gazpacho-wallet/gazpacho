@@ -151,3 +151,8 @@ fix-run-keeps-stop	ports/api/server.c	while (!atomic_exchange_explicit(&srv->sto
 # Not run: the /proc bound (F5.4) needs a table of over 32 MiB to show (the kernel's TIME-WAIT
 # limit keeps real ones near 10 MB); the netlink lookup answers first wherever it exists.
 # fix-proc-unbounded	ports/api/peer.c	while (total < PROC_MAX_BYTES) {	for (;;) {
+# Triage of the deep run's api survivors (2026-12-10): proc-ports-swapped, peer-time-wait-served
+# and proc-time-wait-served lived because test_peer's second-account cases need root and the
+# mutation runners are not root. own_orphan (test_peer.c) now kills all three from the test's
+# own account: an orphaned connection is a TIME-WAIT socket (uid 0, no inode), and the swapped
+# needle finds the server's own accepted socket, owned by this account.

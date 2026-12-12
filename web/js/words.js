@@ -76,7 +76,24 @@
     below_minimum: "Fewer members are ready than the lobby's minimum, so it cannot start yet.",
     frozen: "The ready check has run. Nothing about the seats can change now.",
     not_host: "This lobby is not one you host.",
-    weak_passphrase: "This password is not strong enough."
+    weak_passphrase: "This password is not strong enough.",
+    /* Slice 1.5: recovering a hosted factory (15.6), leaving alone (16.3), a stuck funding (15.7) */
+    preview_expired: "The plan changed since you looked (a new block or a new address). Nothing was sent. Look at the new plan.",
+    not_yet: "Nothing to take back yet: the next output is not due.",
+    member_owed: "Every output left has a member below it who is owed. Nothing can be taken back by you.",
+    nothing_to_recover: "Nothing is left to take back. This factory is done.",
+    payout_tree: "This factory pays its members at the end. There is nothing for you to take back by a timeout.",
+    no_recovery_plan: "This factory went live before automatic recovery existed. Recover it by hand.",
+    not_live: "This factory is not live (it is waiting for its funding, or it has ended). Nothing to take back.",
+    not_host_factory: "You do not host this factory.",
+    not_recovering: "No recovery has started for this factory.",
+    host_factory: "You host this factory. Use Recover instead.",
+    already_exiting: "Leaving this factory has already started.",
+    not_tree_half: "This factory holds something of yours that this build cannot take out by leaving alone.",
+    no_exit_plan: "Gazpacho has no plan for leaving this factory yet. Nothing was sent.",
+    no_such_factory: "Gazpacho does not know this factory.",
+    not_waiting: "This funding is not waiting to confirm any more.",
+    no_speed_up_handle: "This funding has no output Gazpacho can use to speed it up. Wait, or let the deadline release everyone."
   };
 
   function errorText(e) {
@@ -104,6 +121,10 @@
       return u.number(p.ready) + " ready; the lobby needs " + u.number(p.minimum) + " to start.";
     }
     if (code === "node_stopped" && p.reason === "stopping") return "Gazpacho is shutting down.";
+    if (code === "not_yet" && typeof p.first_valid_height === "number") return "Nothing to take back yet. The next output is due from block " + u.number(p.first_valid_height) + ".";
+    if (code === "member_owed" && Array.isArray(p.members) && p.members.length) return errors.member_owed + " (" + u.count(p.members.length, "member", "members") + " owed.)";
+    if (code === "bad_value" && e.field === "/fee_rate_sat_per_kvb") return "That rate is below what is already paid, or above what the signer allows.";
+    if (code === "not_in_this_release") return "This is not in this build of Gazpacho yet.";
     if (code === "already_in_lobby" || errors[code]) return errors[code];
     return "Gazpacho answered with something this page does not know (" + code + "). Nothing is assumed to have worked.";
   }
@@ -126,12 +147,17 @@
     min_confirmations: "Confirmations before live",
     payment_sizes_sat: "Payment sizes",
     compare_with: "Compare with",
-    ready_hint: "Fewest members I sign with"
+    ready_hint: "Fewest members I sign with",
+    min_tree_feerate: "Lowest pre-paid fee rate I accept",
+    max_tree_feerate: "Highest pre-paid fee rate I accept",
+    planning_feerate: "Fee rate to plan for",
+    max_exit_cost_sat: "Most I would pay in fees to get out, at the rate I plan for"
   };
   var conditionUnits = {
     min_members: "members", min_channel_sat: "sats", max_joining_fee_sat: "sats", max_fee_base_msat: "msat",
     max_fee_ppm: "per million", min_life_blocks: "blocks", max_life_blocks: "blocks", max_exit_blocks: "blocks",
-    min_confirmations: "blocks"
+    min_confirmations: "blocks", min_tree_feerate: "sat per 1,000 vB", planning_feerate: "sat per 1,000 vB",
+    max_exit_cost_sat: "sats"
   };
 
   /* A refusal always carries both numbers (8). */
@@ -147,7 +173,8 @@
     profile: "Lobby type", members: "Members", channel_sat: "Channel size", joining_fee_sat: "Joining fee",
     fee: "Payment fee", life_blocks: "Factory life", exit_blocks: "Leaving alone takes", confirmations: "Confirmations",
     payment_sizes: "Payment sizes", host_record: "Host's record", host_avoided: "Host avoided",
-    people_blocked: "People blocked", move_fee: "Move fee", seat_cost: "Seat cost", receiving_room_fee: "Receiving room fee"
+    people_blocked: "People blocked", move_fee: "Move fee", seat_cost: "Seat cost", receiving_room_fee: "Receiving room fee",
+    tree_feerate_sat_per_kvb: "Pre-paid fee rate (sat per 1,000 vB)", max_exit_cost_sat: "Worst-case exit cost (sats)"
   };
   var fitResults = { fits: "Fits", fits_now_only: "Fits only now", fails: "Does not fit", not_compared: "Not compared" };
   var fitClass = { fits: "Fits your conditions", fits_only_now: "Fits only now", does_not_fit: "Does not fit your conditions" };
@@ -191,7 +218,59 @@
   };
   var factoryStates = {
     awaiting_funding: "Waiting for funding. Not live yet", live: "Live", funding_reorganised: "Funding un-confirmed: signing stopped",
-    abandoned: "Start abandoned", dead: "Can never be funded", ended: "Ended"
+    abandoned: "Start abandoned", dead: "Can never be funded", ended: "Ended",
+    exiting: "Leaving alone"
+  };
+  /* The exit engine's values (spec/local-api.md 16.3; ports/api/exit_names.c is
+     the list, and tests/web/check_static.py fails if one has no words here).
+     Each says only what the chain shows (owner decision Q10). */
+  var exitKinds = {
+    tree: "Opens the tree", leaf_kickoff: "Opens your leaf", leaf: "Your leaf", channel: "Your channel",
+    sweep: "Takes back the coins", distribution: "The payout"
+  };
+  var exitSteps = {
+    pending: "not reached yet", waiting: "waits until the step before is confirmed", due: "due now",
+    sent: "sent, not confirmed yet", confirmed: "confirmed", buried: "buried"
+  };
+  /* a factory's end, on its screen */
+  var exitEnded = {
+    unknown: null,
+    tree_path_done: "you left alone. Your branch is on chain: every step of it is buried.",
+    host_timeout: "your host took back the factory's coins at its end date. You were owed nothing, and nothing was lost.",
+    unexplained_spend: "a transaction Gazpacho did not make spent part of the factory's tree. Ask for help.",
+    host_timeout_recovered: "the factory's coins came back to this wallet.",
+    funding_spent_elsewhere: "the factory's funding was spent by something other than its tree.",
+    /* design 2 (spec/exit.md 6.8): tentative words, listed for the owner in #198 */
+    all_signed_close: "everyone signed one closing transaction, and it is buried.",
+    moved: "its coins moved to a new factory, and the move is buried.",
+    left_alone: "you left alone. Your branch is on chain: every step of it is buried.",
+    forced_by_host: "before the end date, your host closed your channel on its own, with its latest state, and that is buried. Your balance waits in an output only you can spend.",
+    paid_at_end_date: "it reached its end date, and its payouts are buried.",
+    distribution_paid: "the payout transaction everyone signed is buried.",
+    host_commitment_after_end: "after the end date, your host closed your channel with its latest state, and that is buried.",
+    penalty_taken: "your host put an old state of your channel on chain, and your wallet took its coins as the penalty; that is buried.",
+    void_funding: "a coin that funded it was spent elsewhere and that is buried, so its tree can never be used.",
+    mixed: "its coins were paid out in more than one way; each is buried."
+  };
+  /* a member's leaving, ended: [class, headline, text] */
+  var leaveEnded = {
+    unknown: ["warn", "Ended.", "Gazpacho cannot say how. See Activity."],
+    tree_path_done: ["ok", "Done.", "Your branch is on chain: every step of it is buried. This factory shows as Ended."],
+    host_timeout: ["", "Ended before your branch went on chain.", "Your host's take-back of the factory's coins confirmed first, so the rest of your branch never will. Nothing of yours was inside, so nothing was lost."],
+    unexplained_spend: ["bad", "Stopped.", "A transaction Gazpacho did not make spent part of your branch, so leaving cannot go on. Ask for help."],
+    host_timeout_recovered: ["", "Ended.", "The factory's coins went back to its host."],
+    funding_spent_elsewhere: ["bad", "Stopped.", "The factory's funding was spent by something other than its tree, so your branch cannot go on chain."],
+    /* design 2 (spec/exit.md 6.8): tentative words, listed for the owner in #198 */
+    all_signed_close: ["ok", "Ended before your branch went on chain.", "Everyone signed one closing transaction, and it is buried. Leaving is no longer needed."],
+    moved: ["ok", "Ended before your branch went on chain.", "The factory's coins moved to a new factory, and the move is buried."],
+    left_alone: ["ok", "Done.", "Your branch is on chain: every step of it is buried. This factory shows as Ended."],
+    forced_by_host: ["", "Ended.", "Before the end date, your host closed your channel on its own, with its latest state, and that is buried. Your balance waits in an output only you can spend."],
+    paid_at_end_date: ["", "Ended.", "The factory reached its end date, and its payouts are buried."],
+    distribution_paid: ["", "Ended.", "The payout transaction everyone signed is buried."],
+    host_commitment_after_end: ["", "Ended.", "After the end date, your host closed your channel with its latest state, and that is buried."],
+    penalty_taken: ["warn", "Ended.", "Your host put an old state of your channel on chain, and your wallet took its coins as the penalty; that is buried."],
+    void_funding: ["bad", "Stopped.", "A coin that funded the factory was spent elsewhere and that is buried, so the tree can never be used."],
+    mixed: ["", "Ended.", "The factory's coins were paid out in more than one way; each is buried."]
   };
   var chain = {
     agree: "servers agree", lagging: "servers agree; one is behind", catching_up: "still loading",
@@ -210,8 +289,17 @@
   var dateKinds = {
     lobby_starts_by: "Lobby starts by", ready_check_answer_by: "Answer the ready check by", signing_ends_by: "Signing ends by",
     funding_deadline: "Funding needed by", unfinished_deadline: "Settled by", factory_ends: "Factory ends",
-    host_fund_by: "You must fund by", host_online_for_try: "Be online by", open_app_by: "Open the app by"
+    host_fund_by: "You must fund by", host_online_for_try: "Be online by", open_app_by: "Open the app by",
+    /* Slice 1.5 */
+    recover_from: "Coins come back from", recover_step_due: "Next take-back step", leave_step_due: "Next step goes out",
+    leave_done_by: "Done by", unlock_by: "Unlock by", start_leaving_by: "Start leaving by", move_by: "Move by"
   };
+  /* UX-S9: which end of an estimate a date shows. A date to act by shows the
+     earlier end; a date something happens from shows the later end. */
+  var actByKinds = ["lobby_starts_by", "ready_check_answer_by", "signing_ends_by", "funding_deadline", "unfinished_deadline",
+    "host_fund_by", "host_online_for_try", "open_app_by", "unlock_by", "start_leaving_by", "move_by", "move_try",
+    "host_force_by", "leave_step_due", "leave_done_by"];
+  var fromKinds = ["factory_ends", "recover_from", "recover_step_due"];
   var atZero = {
     lobby_applies_start_rule: "At zero it starts if enough are ready, or is cancelled",
     lobby_cancelled: "At zero the lobby is cancelled",
@@ -244,7 +332,22 @@
     coins_unknown: "Gazpacho cannot yet tell which coins this wallet holds, so it cannot fund a lobby. It keeps asking the chain server.",
     coins_incomplete: "Gazpacho could not read all of this wallet's coins. Some may be missing from what it can spend on a lobby.",
     member_refused: "A member of a lobby you host refused its values. Open the lobby to see which.",
-    lobby_left_out: "A lobby you are in is waiting: this start could not get its keys. Nothing is signed or sent for it until it can."
+    lobby_left_out: "A lobby you are in is waiting: this start could not get its keys. Nothing is signed or sent for it until it can.",
+    /* the audit's missing words (UX plan UX-S6), and Slice 1.5's codes */
+    lobby_starts_soon: "A lobby you are in starts soon. If your seat is locked, mark ready again with your password before it starts.",
+    watch_dropped: "Gazpacho stopped watching a lobby that never funded, to make room for newer ones. Nothing of yours was in it.",
+    watch_budget_full: "Gazpacho is watching as many lobbies as it can, so it did not take part in a new one. Nothing was signed.",
+    /* local-api.md 11.4; safety-rule.md section 2, C11 */
+    funded_not_live: "A lobby you were in was funded, but it is not live for you. Nothing in it is ever counted as yours; anything it pays you reaches this wallet's receive addresses.",
+    funding_unwatched: "A factory you signed is not being watched for its funding. Gazpacho signs nothing more for it until it is.",
+    host_sweep_below_floor: "Every chain server refused to relay the take-back of some outputs at their fee. They are held. Release them at a higher rate.",
+    host_recovery_held: "Some outputs of a factory you host are not taken back, because a member below them is owed.",
+    host_recovery_unplanned: "A factory you host went live without a recovery plan. Gazpacho cannot take back its coins by itself. Ask for help before the end date.",
+    host_recovery_unheld: "Gazpacho's signer refused to sign a factory's take-back. Nothing was sent. Ask for help.",
+    unexplained_spend: "A transaction Gazpacho did not make spent part of a factory you are leaving. Keep the app running and ask for help.",
+    exit_step_late: "Leaving a factory is behind: a step is not confirmed by its date. Keep the app running; Gazpacho sends it again each block.",
+    exit_step_held_back: "Someone else attached a higher fee to a step of your leaving. Gazpacho cannot outbid it; the step confirms when they pay.",
+    branch_partly_on_chain: "Part of your branch is on chain because another member left alone. Nothing of yours is at risk."
   };
   var tiers = { at_risk: "At risk", act_now: "Act now", important: "Important", recommended: "Recommended", heads_up: "Heads-up", record: "Record" };
   var activityKinds = {
@@ -255,12 +358,26 @@
     creation_abandoned: "Start abandoned", creation_dead: "Start can never be funded", factory_live: "Factory live",
     funding_reorganised: "Funding un-confirmed", host_fault_evidence: "Evidence of a host fault", paused: "Paused",
     resumed: "Resumed", lobby_opened: "Lobby opened", values_moved: "Values moved", ready_check_run: "Ready check run",
-    funded: "Funding published", host_recovered: "Coins recovered", received_coins: "Coins received", sent_coins: "Coins sent"
+    funded: "Funding published", funding_spent_back: "Funding coins spent back", funding_speed_up: "Funding fee raised",
+    lobby_dropped_for_room: "Lobby left to free watch room", host_recovered: "Coins recovered", received_coins: "Coins received", sent_coins: "Coins sent",
+    /* Slice 1.5 (15.6, 16.3; UX-S1) */
+    host_recovery_started: "Taking back a factory's coins: started", host_recovery_swept: "Coins taken back",
+    host_recovery_done: "Taking back a factory's coins: done", host_recovery_released: "Held outputs released",
+    host_recovery_unheld: "Take-back refused by the signer", leave_alone_started: "Leaving alone: started",
+    leave_alone_step: "Leaving alone: a step sent", leave_alone_done: "Leaving alone: done",
+    old_state_answered: "An old state answered"
   };
-  var who = { you: "you", the_app: "the app, by itself", the_host: "the host", the_sender: "the sender", the_chain: "the chain", all_members: "all members" };
+  var who = { you: "you", the_app: "the app, by itself", the_host: "the host", the_sender: "the sender", the_chain: "the chain", all_members: "all members",
+    the_watcher: "the watcher, while locked", a_tower: "a tower" };
+  /* who_decided values that mean "without a click" (UX-S3: the filter "Done by the app alone") */
+  var byItself = ["the_app", "the_watcher", "a_tower"];
   var rules = {
     my_conditions: "your conditions", joining_was_consent: "joining was your consent", fixed_safety_check: "a fixed safety check",
-    confirmations_required: "the confirmations required", factory_terms: "the factory's terms", start_rule: "the lobby's start rule", pause: "Pause"
+    confirmations_required: "the confirmations required", factory_terms: "the factory's terms", start_rule: "the lobby's start rule", pause: "Pause",
+    host_funding_auto: "your choice to fund started lobbies automatically", funding_deadline: "the funding deadline",
+    watch_budget: "the watch budget",
+    interim_timeout: "the factory's timeout, after which its coins come back to the host", exit_trigger: "a rule for leaving",
+    old_state: "an old state was published"
   };
   var problems = {
     name_missing: "Give the lobby a name.", deadline_missing: "Set when the lobby closes.", deadline_past: "The closing time is in the past.",
@@ -316,14 +433,28 @@
     return lookup(t, w.state) || t.nobody_locked;
   }
 
+  /* The time a date (7.2) shows: the earlier end of the estimate for a date
+     to act by, the later end for a date something happens from (UX-S9), else
+     the estimate; null when the program gave none. */
+  function dueAt(d) {
+    if (!d) return null;
+    if (actByKinds.indexOf(d.kind) >= 0 && typeof d.due_at_earliest === "number") return d.due_at_earliest;
+    if (fromKinds.indexOf(d.kind) >= 0 && typeof d.due_at_latest === "number") return d.due_at_latest;
+    return typeof d.due_at_estimate === "number" ? d.due_at_estimate : null;
+  }
+
+  /* Dates first, the block after (UX plan section 3, UX-D4): "Sat 12 Dec,
+     about 14:00 (block 334,175)". A passed date says so. */
+  function when(d) {
+    var at = dueAt(d), h = typeof d.due_height === "number" ? "block " + u.number(d.due_height) : null;
+    if (typeof d.blocks_left === "number" && d.blocks_left < 0) return "passed" + (h ? " (" + h + ")" : "");
+    if (at === null) return h ? h + (typeof d.blocks_left === "number" ? ", " + u.blocksAsTime(d.blocks_left) + " from now" : "") : "?";
+    return u.day(at) + ", about " + u.clock(at) + (h ? " (" + h + ")" : "");
+  }
+
   function dateText(d) {
-    var t;
     if (!d) return "none";
-    t = known(dateKinds, d.kind) + ": block " + u.number(d.due_height);
-    if (typeof d.blocks_left === "number") {
-      t += d.blocks_left >= 0 ? " (in " + u.plural(d.blocks_left, "block") + ", " + u.blocksAsTime(d.blocks_left) + ")" : " (passed)";
-    }
-    return t;
+    return known(dateKinds, d.kind) + ": " + when(d);
   }
 
   /* The strip's sentence for doing.code (11.2). Returns { strong, rest }. */
@@ -366,9 +497,11 @@
     errorText: errorText, waitText: waitText, failuresText: failuresText, known: known, lookup: lookup,
     conditionNames: conditionNames, conditionUnits: conditionUnits, fitTerms: fitTerms, fitResults: fitResults,
     fitClass: fitClass, refusedWhich: refusedWhich, stages: stages, seats: seats, rounds: rounds, hostRounds: hostRounds, checks: checks,
-    funding: funding, factoryStates: factoryStates, chain: chain, watching: watching, dateKinds: dateKinds,
+    funding: funding, factoryStates: factoryStates, exitKinds: exitKinds, exitSteps: exitSteps, exitEnded: exitEnded,
+    leaveEnded: leaveEnded, chain: chain, watching: watching, dateKinds: dateKinds,
     atZero: atZero, provenance: provenance, attention: attention, tiers: tiers, activityKinds: activityKinds,
-    who: who, rules: rules, problems: problems, cannotOpen: cannotOpen, headline: headline, dateText: dateText,
+    who: who, byItself: byItself, rules: rules, problems: problems, cannotOpen: cannotOpen, headline: headline, dateText: dateText,
+    when: when, dueAt: dueAt,
     doing: doing, signing: signing, signingNames: signingNames, SIGNING_SAVED: SIGNING_SAVED, LOCKED_SEAT: LOCKED_SEAT
   };
 })();

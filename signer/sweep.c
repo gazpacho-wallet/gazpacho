@@ -45,6 +45,29 @@ static sg_held_t *held_of(gz_signer_t *sg, const uint8_t scope[32])
     return NULL;
 }
 
+/* C569 (c), [MILESTONE-ONLY] MT-54 (spec/channel.md 2): may a channel whose
+ * kickoff and leaf have these txids be bound under `scope`? Yes when both are
+ * transactions of the tree held for the scope; no when a tree is held and
+ * either is not in it. With no tree held: yes, until the signer holds a tree
+ * for both roles (C569 (b), SL2-B9), allowed only while the zero-balance gate
+ * keeps every member at zero. */
+int sg_held_names(const gz_signer_t *sg, const uint8_t scope[32], const uint8_t kickoff[32], const uint8_t leaf[32])
+{
+    size_t i;
+    uint32_t j;
+    int k = 0, l = 0;
+    for (i = 0; i < GZ_SG_SWEEP_MAX_TREES; i++) {
+        const sg_held_t *h = &sg->held[i];
+        if (!h->used || memcmp(h->slot.scope, scope, 32) != 0) continue;
+        for (j = 0; j < h->n_nodes && j < GZ_TREE_MAX_NODES; j++) {
+            if (memcmp(h->txid[j], kickoff, 32) == 0) k = 1;
+            if (memcmp(h->txid[j], leaf, 32) == 0) l = 1;
+        }
+        return k && l;
+    }
+    return 1;
+}
+
 void sg_sweep_forget(gz_signer_t *sg, const uint8_t scope[32])
 {
     sg_held_t *h = held_of(sg, scope);
@@ -454,6 +477,60 @@ static gz_sg_err_t destination(const gz_signer_t *sg, uint32_t index, uint8_t sc
     return e;
 }
 
+/* The checks and the unsigned build shared by host_sweep and its preview: the
+ * slot, checks 4 and 1, build (checks 1 to 10) and the destination. */
+static gz_sg_err_t sweep_unsigned(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg_sweep_in_t *inputs, size_t n,
+                                  uint32_t locktime, uint32_t wallet_index, uint32_t reported_mark, uint64_t fee,
+                                  gzt_tx *tx, gzt_spent_output *spent, uint8_t (*leafh)[32], sg_slot_t **s,
+                                  sg_held_t **h)
+{
+    gz_sg_err_t e;
+    size_t i, j;
+    if (!sg_live(sg) || !slot || !inputs) return GZ_SG_E_ARG;
+    if ((e = named_slot(sg, slot, s)) != GZ_SG_OK) return e;
+    /* 4. one to 32 inputs, no outpoint twice */
+    if (n == 0 || n > GZ_SG_SWEEP_MAX_IN) return GZ_SG_E_ARG;
+    for (i = 0; i < n; i++)
+        for (j = i + 1; j < n; j++)
+            if (inputs[i].vout == inputs[j].vout && memcmp(inputs[i].txid, inputs[j].txid, 32) == 0)
+                return GZ_SG_E_ARG;
+    /* 1. a tree held for the scope, the signer's own rebuild: until one is, not yet (D3) */
+    *h = held_of(sg, slot->scope);
+    if (!*h) return GZ_SG_E_NOT_YET;
+    memset(spent, 0, GZ_SG_SWEEP_MAX_IN * sizeof *spent);
+    e = build(sg, *s, *h, inputs, n, locktime, wallet_index, reported_mark, fee, tx, spent, leafh);
+    if (e == GZ_SG_OK) e = destination(sg, wallet_index, tx->out[0].script);
+    return e;
+}
+
+gz_sg_err_t gz_sg_host_sweep_preview(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg_sweep_in_t *inputs,
+                                     size_t n, uint32_t locktime, uint32_t wallet_index, uint32_t reported_mark,
+                                     uint64_t fee, uint8_t txid[32], uint64_t *vsize)
+{
+    static const gzt_tx zero_tx;
+    gzt_tx tx = zero_tx;
+    gzt_spent_output spent[GZ_SG_SWEEP_MAX_IN];
+    uint8_t leafh[GZ_SG_SWEEP_MAX_IN][32];
+    uint64_t weight = 0;
+    sg_slot_t *s;
+    sg_held_t *h;
+    gz_sg_err_t e;
+    if (txid) memset(txid, 0, 32);
+    if (vsize) *vsize = 0;
+    if (!txid || !vsize) return GZ_SG_E_ARG;
+    e = sweep_unsigned(sg, slot, inputs, n, locktime, wallet_index, reported_mark, fee, &tx, spent, leafh, &s, &h);
+    /* no signature: the txid does not cover the witness, and the size counts 64-byte signatures */
+    if (e == GZ_SG_OK && (gzt_tx_txid(&tx, txid) != GZT_OK || gzt_tx_weight(&tx, &weight, vsize) != GZT_OK))
+        e = GZ_SG_E_INTERNAL;
+    if (e != GZ_SG_OK) {
+        memset(txid, 0, 32);
+        *vsize = 0;
+    }
+    (void)s;
+    (void)h;
+    return e;
+}
+
 gz_sg_err_t gz_sg_host_sweep(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg_sweep_in_t *inputs, size_t n,
                              uint32_t locktime, uint32_t wallet_index, uint32_t reported_mark, uint64_t fee,
                              uint8_t *out, size_t cap, size_t *len)
@@ -466,23 +543,11 @@ gz_sg_err_t gz_sg_host_sweep(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz
     sg_slot_t *s;
     sg_held_t *h;
     gz_sg_err_t e;
-    size_t i, j, written = 0;
+    size_t i, written = 0;
     if (out) memset(out, 0, cap);
     if (len) *len = 0;
-    if (!sg_live(sg) || !slot || !inputs || !out || !len) return GZ_SG_E_ARG;
-    if ((e = named_slot(sg, slot, &s)) != GZ_SG_OK) return e;
-    /* 4. one to 32 inputs, no outpoint twice */
-    if (n == 0 || n > GZ_SG_SWEEP_MAX_IN) return GZ_SG_E_ARG;
-    for (i = 0; i < n; i++)
-        for (j = i + 1; j < n; j++)
-            if (inputs[i].vout == inputs[j].vout && memcmp(inputs[i].txid, inputs[j].txid, 32) == 0)
-                return GZ_SG_E_ARG;
-    /* 1. a tree held for the scope, the signer's own rebuild: until one is, not yet (D3) */
-    h = held_of(sg, slot->scope);
-    if (!h) return GZ_SG_E_NOT_YET;
-    memset(spent, 0, sizeof spent);
-    e = build(sg, s, h, inputs, n, locktime, wallet_index, reported_mark, fee, &tx, spent, leafh);
-    if (e == GZ_SG_OK) e = destination(sg, wallet_index, tx.out[0].script);
+    if (!out || !len) return GZ_SG_E_ARG;
+    e = sweep_unsigned(sg, slot, inputs, n, locktime, wallet_index, reported_mark, fee, &tx, spent, leafh, &s, &h);
     if (e != GZ_SG_OK) return e;
 
     /* 9. BIP 340 by the slot's own factory key over each input's script-path

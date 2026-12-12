@@ -460,7 +460,7 @@ static void test_exposure_room(void)
     gz_sign_t *e1 = h.p[1].e;
     size_t n0 = e1->n_exposures;
     e1->n_exposures = GZ_SIGN_MAX_EXPOSURES;                        /* as if full */
-    CHECK(add_exposure(e1, z, 0, z, z, NULL, 0) == 0 && e1->exposures_lost);  /* not dropped silently */
+    CHECK(add_exposure(e1, z, 0, z, z, NULL, 0, GZ_SIGN_PURPOSE_CREATION) == 0 && e1->exposures_lost);  /* not dropped silently */
     e1->n_exposures = n0;
     CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
     long k = q_find(&h, 0, 1, GZ_SIGN_MSG_PROPOSE);
@@ -881,6 +881,61 @@ static void test_unfinished_across_restart(void)
         }
 }
 
+/* safety-rule.md section 2 and C11 (the hostile suite's fund_late): an acked round, Abandoned, then funded, not live
+ * (its own funding buried, not live for this member): round_ended outcome 6 saved once, the round funded-not-live, its
+ * exposure out of the C7 set (counted as Dead), final (a later Live is a counted no-op, nothing saved), and all of it
+ * kept across a restart; held in memory, and left memory (reached through its exposure entry). */
+static void test_not_live(void)
+{
+    for (int evict = 0; evict < 2; evict++) {
+        harness_t h;
+        gz_action_list_t list;
+        uint8_t a[32];
+        size_t nx, ended;
+        h_init(&h, 3);
+        CHECK(h_begin(&h, 1, 3, WF_SAME_TREE) == GZ_OK);
+        h_flush(&h, 100000);
+        const gz_sign_round_t *ra = h_newest(&h, 1);
+        CHECK(ra && ra->state == GZ_SIGN_ROUND_COMPLETE);
+        if (!ra) { h_free(&h); return; }
+        memcpy(a, ra->id, 32);
+        for (int i = 0; evict && i < GZ_SIGN_MAX_ROUNDS; i++) { CHECK(h_begin(&h, 1, 3, 0) == GZ_OK); h_flush(&h, 100000); }
+        CHECK((h_find(&h, 1, a) == NULL) == evict && exposed_of(h.p[1].e, a) != NULL);
+        gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+        CHECK(gz_sign_resolve(h.p[1].e, a, GZ_SIGN_END_ABANDONED, &list) == GZ_OK && list.count == 1);
+        h_apply(&h, 1, &list);
+        nx = h.p[1].e->n_exposures;
+        ended = count_recs(&h, 1, GZ_SIGN_REC_ROUND_ENDED);
+        gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+        CHECK(gz_sign_resolve(h.p[1].e, a, GZ_SIGN_END_NOT_LIVE, &list) == GZ_OK && list.count == 1);
+        h_apply(&h, 1, &list);
+        CHECK(count_recs(&h, 1, GZ_SIGN_REC_ROUND_ENDED) == ended + 1);
+        {   /* the record saved: this round, outcome 6 */
+            const h_rec_t *r = &h.p[1].recs[h.p[1].n_recs - 1];
+            gz_rmsg_got_t g[NFIELDS(T_ENDED)];
+            CHECK(r->type == GZ_SIGN_REC_ROUND_ENDED &&
+                  gz_rmsg_fields(r->b, r->len, T_ENDED, NFIELDS(T_ENDED), g, NULL) == GZ_RMSG_OK &&
+                  same(g[0].v, a, 32) && g[1].v[0] == GZ_SIGN_END_NOT_LIVE);
+        }
+        CHECK(h.p[1].e->n_exposures == nx - 1 && !exposed_of(h.p[1].e, a));   /* out of C7, as Dead */
+        CHECK(evict || h_find(&h, 1, a)->state == GZ_SIGN_ROUND_NOT_LIVE);
+        gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+        CHECK(gz_sign_resolve(h.p[1].e, a, GZ_SIGN_END_LIVE, &list) == GZ_OK && list.count == 0);   /* terminal */
+        CHECK(h_restart(&h, 1) == GZ_OK && h.p[1].e->n_exposures == nx - 1 && !exposed_of(h.p[1].e, a) && h.errors == 0);
+        CHECK(evict || (h_find(&h, 1, a) && h_find(&h, 1, a)->state == GZ_SIGN_ROUND_NOT_LIVE));
+        h_free(&h);
+    }
+    {   /* an outcome past the four is refused, nothing saved */
+        harness_t h;
+        gz_action_list_t list;
+        uint8_t id[32] = {0};
+        h_init(&h, 1);
+        gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+        CHECK(gz_sign_resolve(h.p[1].e, id, GZ_SIGN_END_NOT_LIVE + 1, &list) == GZ_ERR_ARGUMENT && list.count == 0);
+        h_free(&h);
+    }
+}
+
 /* B10 (probe P10): at a start, a round whose identifier the filter of refused
  * identifiers happens to answer "known" for (a false positive: here its ten
  * positions are set by hand, with nothing in the exact list) is taken up all
@@ -1101,7 +1156,7 @@ static void test_exposures_recover(void)
     CHECK(r0->n_fin >= 1);
     for (size_t i = e->n_exposures; i < GZ_SIGN_MAX_EXPOSURES; i++) {
         fill[0] = (uint8_t)i; fill[1] = (uint8_t)(i >> 8); fill[2] = 0xee;
-        CHECK(add_exposure(e, fill, 7, fill, fill, (const uint8_t (*)[36])r0->fin, 1));
+        CHECK(add_exposure(e, fill, 7, fill, fill, (const uint8_t (*)[36])r0->fin, 1, GZ_SIGN_PURPOSE_CREATION));
         e->exposed[i].state = GZ_SIGN_ROUND_UNFINISHED;
     }
     CHECK(e->n_exposures == GZ_SIGN_MAX_EXPOSURES && !e->exposures_lost);
@@ -1224,7 +1279,7 @@ static void test_c7_at_signing(void)
     memcpy(other, r->def.tree_digest, 32);
     other[0] ^= 1;
     memset(fid, 0x5a, 32);
-    CHECK(add_exposure(h.p[1].e, r->def.funding_txid, r->def.funding_vout, other, fid, NULL, 0));
+    CHECK(add_exposure(h.p[1].e, r->def.funding_txid, r->def.funding_vout, other, fid, NULL, 0, GZ_SIGN_PURPOSE_CREATION));
     size_t partials = h_count_kind(&h, 1, GZ_SIGN_MSG_PARTIALS), aborts = h_count_kind(&h, 1, GZ_SIGN_MSG_ABORT);
     h_deliver(&h, (size_t)k, 0);
     CHECK(h_count_kind(&h, 1, GZ_SIGN_MSG_PARTIALS) == partials);
@@ -1434,9 +1489,9 @@ static void test_exposure_per_round(void)
     gz_sign_t *e = h.p[1].e;
     memset(txid, 0x11, 32); memset(dig, 0x22, 32); memset(a, 0xa1, 32); memset(b, 0xb2, 32);
     size_t n0 = e->n_exposures;
-    CHECK(add_exposure(e, txid, 3, dig, a, NULL, 0) && e->n_exposures == n0 + 1);
-    CHECK(add_exposure(e, txid, 3, dig, a, NULL, 0) && e->n_exposures == n0 + 1);
-    CHECK(add_exposure(e, txid, 3, dig, b, NULL, 0) && e->n_exposures == n0 + 2);
+    CHECK(add_exposure(e, txid, 3, dig, a, NULL, 0, GZ_SIGN_PURPOSE_CREATION) && e->n_exposures == n0 + 1);
+    CHECK(add_exposure(e, txid, 3, dig, a, NULL, 0, GZ_SIGN_PURPOSE_CREATION) && e->n_exposures == n0 + 1);
+    CHECK(add_exposure(e, txid, 3, dig, b, NULL, 0, GZ_SIGN_PURPOSE_CREATION) && e->n_exposures == n0 + 2);
     CHECK(!memcmp(e->exposed[n0].round_id, a, 32) && !memcmp(e->exposed[n0 + 1].round_id, b, 32));
     h_free(&h);
 }
@@ -1788,6 +1843,7 @@ int main(void)
     test_nospace_exposure();
     test_short_lists();
     test_evicted_unresolved();
+    test_not_live();
     test_exposure_room();
     test_padded_ack();
     test_padded_proposal();

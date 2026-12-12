@@ -295,9 +295,12 @@ typedef struct {
     uint8_t funding_tx[GZ_SIGN_MAX_FUNDING_TX];
     uint8_t check_id[32], scope[32];
     gz_sign_begin_t b;
+    /* design 2 (G1): records 64 and 44 of the proposal, filled by the builder's begin hook */
+    uint8_t scripts[GZ_SIGN_MAX_PARTICIPANTS][34];
+    uint8_t dist[4 + 43 * GZ_SIGN_MAX_PARTICIPANTS];
 } w_begin_t;
 
-typedef struct {
+typedef struct w_builder {
     gz_sign_def_t last;
     w_tree_in_t last_in;
     gz_tree_participant_t last_parts[GZ_SIGN_MAX_PARTICIPANTS];
@@ -334,6 +337,16 @@ typedef struct {
     uint32_t other_contribution;                /* bit g: another contribution key, the links unchanged (likewise) */
     uint32_t ack_wait;                          /* bit g: party g's may_ack has no tip yet: not yet (-1) */
     int refuse_replay;                          /* every builder refuses to rebuild a saved round (an earlier epoch's) */
+    /* Tests of design 2 (G1): another builder for every party, and the host's begin hook, called with
+     * phase 0 once the participants are set (the funding amount, before the funding transaction) and
+     * phase 1 once the funding outpoint is known (the tiers and records 44 and 64). 0: refused. */
+    uint16_t (*build_hook)(struct w_builder *b, const gz_sign_build_in_t *in, gz_sign_def_t *out);
+    int (*begin_hook)(struct w_builder *b, w_begin_t *wb, int phase);
+    /* Design 2 (G2): the parties' commit0 and held hooks, called with the party; NULL: no (the engine's
+     * NULL-hook behaviour: a design-2 round is neither released nor acked). */
+    int (*commit0_hook)(struct w_builder *b, uint32_t g, const gz_sign_round_t *r, uint32_t *missing);
+    size_t (*held_hook)(struct w_builder *b, uint32_t g, const gz_sign_round_t *r, gz_record_t *recs, size_t cap);
+    void *hook_data;
 } w_builder_t;
 
 /* The hooks' context of one party: the shared builder, and who the party is
@@ -422,10 +435,23 @@ static gz_status_t w_outcome(void *ctx, const gz_sign_outcome_t *o, gz_action_li
     return GZ_OK;
 }
 
+/* Design 2 (G2): the builder's commit0 and held hooks, when a test set them. */
+static int w_commit0(void *ctx, const gz_sign_round_t *r, uint32_t *missing)
+{
+    w_hctx_t *h = ctx;
+    return h->b->commit0_hook ? h->b->commit0_hook(h->b, h->g, r, missing) : 0;
+}
+static size_t w_held(void *ctx, const gz_sign_round_t *r, gz_record_t *recs, size_t cap)
+{
+    w_hctx_t *h = ctx;
+    return h->b->held_hook ? h->b->held_hook(h->b, h->g, r, recs, cap) : 0;
+}
+
 /* The hooks of party h->g. `h` must outlive the engine. */
 static void w_hooks(w_hctx_t *h, gz_sign_config_t *c)
 {
     c->may_ack = w_may_ack; c->guard = w_guard; c->outcome = w_outcome; c->keys = w_key_hook; c->hook_ctx = h;
+    c->commit0 = w_commit0; c->held = w_held;
 }
 
 /* Test parameters into a proposal. 0 if they are not valid parameters. */
@@ -455,6 +481,8 @@ static int w_make_begin(w_builder_t *b, const uint8_t *p, size_t len, w_begin_t 
     q->funding_amount = (uint64_t)n * 100000u + 1000000u;
     if (!w_agg_script((const uint8_t (*)[33])keys, n, q->funding_script)) return 0;
     q->funding_script_len = 34;
+    q->participants = out->parts; q->n_participants = n;
+    if (b && b->begin_hook && !b->begin_hook(b, out, 0)) return 0;
     memcpy(seed, p + 2, 4); seed[4] = p[8]; seed[5] = p[9]; seed[4] ^= p[7]; seed[6] = 0x46; seed[7] = 0x44;
     if (flags & (WF_SAME_TREE | WF_OTHER_VOUT)) memset(seed, 0, 4);   /* every attempt on one funding outpoint, or transaction */
     {
@@ -472,6 +500,10 @@ static int w_make_begin(w_builder_t *b, const uint8_t *p, size_t len, w_begin_t 
     q->fixed_levels = (flags & WF_T1) ? (n - 1 <= 8 ? 2 : 3) : 0;
     q->k = 1; q->layer_step = 144; q->layer_states = 4;
     q->nonces_due_ms = b && b->nonces_due_ms ? b->nonces_due_ms : 30000; q->sigs_due_ms = 30000;
+    if (b && b->begin_hook) {               /* design 2: the hook counts the tier and fills records 44 and 64 */
+        if (!b->begin_hook(b, out, 1)) return 0;
+        goto counted;
+    }
     /* the tier sizes: the host builds the tree once to count */
     w_tree_in(q, 0, &tin);
     d = calloc(1, sizeof *d);
@@ -483,6 +515,7 @@ static int w_make_begin(w_builder_t *b, const uint8_t *p, size_t len, w_begin_t 
     for (int i = 0; i < d->n_items && i < GZ_SIGN_MAX_ITEMS; i++)
         if (d->items[i].tier < 8) q->tier_sizes[d->items[i].tier]++;
     free(d);
+counted:
     if (b && b->mutate_proposal) b->mutate_proposal(q, b->which);
     /* One check for every attempt of the world's lobby (attempts under one check: composite-node.md
      * 9.6), unless a test names another with check_salt: a newer attempt supersedes an older one of its
@@ -513,6 +546,7 @@ static uint16_t w_build(void *ctx, const gz_sign_build_in_t *in, gz_sign_def_t *
     w_tree_in_t t;
     if (b->refuse && in->scope && !in->replay) return b->refuse;   /* a member's checks refuse (not the host's own build) */
     if (b->refuse_replay && in->replay) return 1;
+    if (b->build_hook) return b->build_hook(b, in, out);
     w_tree_in(p, b->damage, &t);
     if (b->mutate) {
         if (b->which == 27) {

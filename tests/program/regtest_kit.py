@@ -113,6 +113,11 @@ class Node:
         if maxmempool is not None:
             a += ["-maxmempool=%d" % maxmempool]
         a += list(extra) + ["-printtoconsole=0", "-daemon=0"]
+        self.args = a
+        self._launch(a)
+
+    def _launch(self, a):
+        name = self.name
         self.proc = subprocess.Popen(a, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(240):
             if self.proc.poll() is not None:
@@ -126,6 +131,13 @@ class Node:
             raise SystemExit("bitcoind %s did not start" % name)
         self.version = self.rpc("getnetworkinfo")["version"]
         self.wallets = set()
+
+    def restart(self, *extra):
+        """Stops the node and starts it again on the same folder and ports, with `extra`
+        options for this start (-persistmempool=0: its mempool is not read back, every
+        unconfirmed transaction is dropped). Wallets are loaded again when next used."""
+        self.stop()
+        self._launch(self.args + list(extra))
 
     # -- calls ---------------------------------------------------------------
     def rpc(self, method, *params, wallet=None, **named):
@@ -264,7 +276,8 @@ class Shim:
         os.replace(tmp, self.control_file)
 
     def control(self, **kv):
-        """Set (or, with None, clear) control fields: package, hide, freeze_at, mempool_min, lie."""
+        """Set (or, with None, clear) control fields: package, hide, freeze_at, mempool_min, refuse, refuse_spend, lie,
+        drop."""
         for k, v in kv.items():
             if v is None:
                 self.ctl.pop(k, None)
@@ -286,6 +299,21 @@ class Shim:
     def unfreeze(self):
         self.control(freeze_at=None)
 
+    def refuse(self, txid):
+        """Posts of this transaction (alone or in a package) are refused, 400, and never reach the node."""
+        self.control(refuse=sorted(set(self.ctl.get("refuse", [])) | {txid}))
+
+    def unrefuse(self, txid=None):
+        left = [] if txid is None else [t for t in self.ctl.get("refuse", []) if t != txid]
+        self.control(refuse=left or None)
+
+    def refuse_spend(self, txid, vout):
+        """Posts of any transaction spending txid:vout are refused, 400, and never reach the node."""
+        self.control(refuse_spend=sorted(set(self.ctl.get("refuse_spend", [])) | {"%s:%d" % (txid, vout)}))
+
+    def unrefuse_spend(self):
+        self.control(refuse_spend=None)
+
     def lie(self, txid, depth):
         """This server claims txid confirmed `depth` deep, with a forged Merkle branch."""
         self.control(lie=dict(self.ctl.get("lie", {}), **{txid: depth}))
@@ -298,6 +326,10 @@ class Shim:
 
     def set_mempool_min(self, sat_vb):
         self.control(mempool_min=sat_vb)
+
+    def refuse_posts(self, on):
+        """Every POST (a broadcast, a package) answered 503 and passed to no node, while on."""
+        self.control(refuse_post=True if on else None)
 
     # -- requests ------------------------------------------------------------
     def request(self, path, body=None, ctype="text/plain"):
