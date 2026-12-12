@@ -45,6 +45,7 @@ PREFREEZE/forever ## idle_lock.c ## if (pending && now_ms < il->frozen_at_ms + g
 PREFREEZE/longer ## idle_lock.c ## gz_il_scaled_ms(il, GZ_IL_PREFREEZE_MS)) { ## gz_il_scaled_ms(il, GZ_IL_PREFREEZE_MS) + 1000) {
 FINAL_CHECK ## idle_lock.c ## if (gz_il_holds_any(&h)) {   /* RULE-IL:FINAL_CHECK */ ## if (0) {   /* RULE-IL:FINAL_CHECK */
 # --- the manual lock (IL-6, IL-7)
+# survivor: REFUSE_BEFORE_Q11 equivalent by design: without it the request runs on to run_frozen, whose step-2 guard (NOT_DONE/step2, killed) gives the same refusal with the freeze lifted and no fail-back; the two together are one rule kept twice
 MANUAL_FREEZE ## idle_lock.c ## /* step 1 at the request */\n    freeze(il, port, 1, now_ms); ## /* step 1 at the request */
 REFUSE_HOSTING ## idle_lock.c ## if (h.n_host_open) { ## if (0) {
 REFUSE_BEFORE_Q11 ## idle_lock.c ## if (gz_il_holds_h3(&h)) {   /* RULE-IL:REFUSE_BEFORE_Q11 */ ## if (0) {   /* RULE-IL:REFUSE_BEFORE_Q11 */

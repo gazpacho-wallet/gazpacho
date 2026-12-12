@@ -58,6 +58,8 @@ static void setting(void)
     CHECK(gz_il_setting_check(900, 900, 1, 0, 0, 0, 0) == GZ_IL_SET_OK);
     CHECK(gz_il_setting_check(600, 900, 1, 1, 1, 600, 0) == GZ_IL_SET_BAD_VALUE);
     CHECK(gz_il_setting_check(7200, 900, 1, 1, 1, 7200, 0) == GZ_IL_SET_BAD_VALUE);
+    CHECK(gz_il_setting_check(1800, 900, 1, 1, 1, 1800, 0) == GZ_IL_SET_BAD_VALUE);   /* only the three values */
+    CHECK(gz_il_setting_check(3600, 900, 1, 1, 1, 3600, 0) == GZ_IL_SET_OK);
     /* null: only on a test network, and it loosens */
     CHECK(gz_il_setting_check(0, 900, 0, 1, 1, 0, 1) == GZ_IL_SET_BAD_VALUE);
     CHECK(gz_il_setting_check(0, 900, 1, 0, 1, 0, 1) == GZ_IL_SET_FRESH);
@@ -66,6 +68,8 @@ static void setting(void)
     /* longer: kind B with the echo of the new value */
     CHECK(gz_il_setting_check(3600, 900, 1, 0, 1, 3600, 0) == GZ_IL_SET_FRESH);
     CHECK(gz_il_setting_check(3600, 900, 1, 1, 0, 0, 0) == GZ_IL_SET_MISMATCH);
+    /* no echo sent: a mismatch, whatever the caller left in echo_s */
+    CHECK(gz_il_setting_check(3600, 900, 1, 1, 0, 3600, 0) == GZ_IL_SET_MISMATCH);
     CHECK(gz_il_setting_check(3600, 900, 1, 1, 1, 900, 0) == GZ_IL_SET_MISMATCH);
     CHECK(gz_il_setting_check(3600, 900, 1, 1, 1, 3600, 0) == GZ_IL_SET_OK);
     /* from null, any value is shorter */
@@ -162,6 +166,27 @@ static void each_hold(void)
     CHECK(gz_il_check(&il, 400000, &P) == GZ_IL_NONE && F.freezes == 0);
     F.h.n_host_duty = 0;
     CHECK(gz_il_check(&il, 401000, &P) == GZ_IL_DROP && F.freezes == 1);
+    /* H2 by an Open hosted lobby alone: the idle lock waits too, unfrozen */
+    reset();
+    F.h.n_host_open = 1;
+    gz_il_init(&il, 300, 1);
+    gz_il_unlocked(&il, 0);
+    CHECK(gz_il_check(&il, 300000, &P) == GZ_IL_END_SESSIONS && !F.frozen && F.freezes == 0 &&
+          il.state == GZ_IL_S_WAITING && il.last.n_host_open == 1);
+    /* H2 appearing while frozen (the fail-back's wait): the freeze lifts, so a host keeps routing */
+    reset();
+    F.unreleased = 1;
+    gz_il_init(&il, 300, 1);
+    gz_il_unlocked(&il, 0);
+    CHECK(gz_il_check(&il, 300000, &P) == GZ_IL_NONE && F.frozen && il.state == GZ_IL_S_FAILING_BACK);
+    F.h.n_host_duty = 1;
+    CHECK(gz_il_check(&il, 301000, &P) == GZ_IL_END_SESSIONS && !F.frozen && F.thaws == 1);
+    /* the amount is the sum, the deadline the earliest, whatever the order */
+    reset();
+    claim(&F.h, 5000, 900);
+    claim(&F.h, 7000, 400);
+    claim(&F.h, 1, 650);
+    CHECK(gz_il_amount(&F.h) == 12001 && gz_il_earliest(&F.h) == 400);
     /* chain_in_doubt is an item like the others (fail closed) */
     reset();
     F.h.items[0].kind = GZ_IL_K_CHAIN_IN_DOUBT;
@@ -259,8 +284,25 @@ static void manual(void)
     CHECK(gz_il_manual(&il, 10, &P, &out) == GZ_IL_HELD_FOR_SIGNING);
     F.h.n_round = 0;
     claim(&F.h, 4242, 600);
+    {
+        int kicks = F.kicks;
+        CHECK(gz_il_check(&il, 40, &P) == GZ_IL_LOCK_NOT_DONE);
+        CHECK(!F.frozen && !il.manual && il.last.n_items == 1 && il.last.items[0].amount_sat == 4242);
+        /* abandoned at step 2: no fail-back of the person's payments is started */
+        CHECK(F.kicks == kicks);
+    }
+    /* a round, then an H3 item that appears during step 3 (after the
+     * fail-back's kick): lock_not_done there too, the freeze lifted */
+    reset();
+    F.h.n_round = 1;
+    gz_il_init(&il, 900, 1);
+    gz_il_unlocked(&il, 0);
+    CHECK(gz_il_manual(&il, 10, &P, &out) == GZ_IL_HELD_FOR_SIGNING);
+    F.h.n_round = 0;
+    F.inject_at = F.holds_calls + 2;   /* step 2 sees nothing; after the kick, the item */
+    claim(&F.late, 3131, 700);
     CHECK(gz_il_check(&il, 40, &P) == GZ_IL_LOCK_NOT_DONE);
-    CHECK(!F.frozen && !il.manual && il.last.n_items == 1 && il.last.items[0].amount_sat == 4242);
+    CHECK(!F.frozen && !il.manual && il.last.n_items == 1 && il.last.items[0].amount_sat == 3131 && F.kicks >= 2);
 }
 
 int main(void)

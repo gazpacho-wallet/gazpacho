@@ -96,7 +96,7 @@ TOOLS = {
                  shards=3, prep="configure", cmd=["{src}", "{build}", "{work}"],
                  survivor=r"^\d+ mutants, \d+ survived: (.+)$", split=True),
     "exit": dict(script="tools/mutate-exit.py", list="tests/exit/exit_mutants.txt", sep=" ## ", base="core/exit",
-                 esc="nl", shards=2, prep=["test_exit_engine"], cmd=["--cfg", "{build}/core/exit/exit_mutants.cfg",
+                 esc="nl", shards=2, prep=["test_exit_engine", "test_exit_force"], cmd=["--cfg", "{build}/core/exit/exit_mutants.cfg",
                                                                      "-j", "{jobs}"],
                  survivor=r"^(\S+)\s+SURVIVED\b"),
     "funding": dict(script="tools/mutate-funding.py", list="tests/funding/funding_mutants.txt", sep=" ## ",
