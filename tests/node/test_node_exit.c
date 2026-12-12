@@ -171,11 +171,18 @@ static void test_sizes(void)
     CHECK(gz_node_exit_size() < GZ_NODE_EXIT_PLANS * sizeof(gz_xe_t) + sizeof(struct xs_hmem) + _Alignof(struct xs_hmem));
     CHECK(GZ_NODE_EXIT_WATCHES == 4u * 3u * (8u + 2u));
     CHECK(GZ_NODE_MAX_WATCHES >= 2 * TE_MAX_WATCHES + GZ_NODE_MAX_SLOTS * TS_MAX_WATCHES +
-                                    GZ_NODE_FUNDING_WATCHES + GZ_NODE_EXIT_WATCHES);
-    /* The host's recovery's budget (P5) is the larger: GZ_NODE_EXIT_SLOTS of GZ_NODE_EXIT_HOST_WATCHES. */
+                                    GZ_NODE_FUNDING_WATCHES + GZ_NODE_EXIT_WATCHES + CHP_MAX_WATCHES);
+    /* The host's recovery's budget (P5) is the larger: GZ_NODE_EXIT_SLOTS of GZ_NODE_EXIT_HOST_WATCHES; the
+     * cooperative close's own (closeslot.c) on top, used only with its memory. */
     CHECK(GZ_NODE_MAX_WATCHES == 2 * TE_MAX_WATCHES + GZ_NODE_MAX_SLOTS * TS_MAX_WATCHES + GZ_NODE_FUNDING_WATCHES +
-                                     GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES);
-    CHECK(GZ_NODE_MAX_WATCHES <= 1024);         /* the program's chain worker holds 1024 (GZP_MAX_WATCHES, P5) */
+                                     GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES + GZ_NODE_CLOSE_WATCHES);
+    /* A member's exit engines and channel part fit the same share (a host's channel part watches nothing). */
+    CHECK(GZ_NODE_EXIT_WATCHES + CHP_MAX_WATCHES <= GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES);
+    /* qrstack M-1: a channel's slots hold its funding output and every penalty input of a breach with the most
+     * payments, with the locked watcher's claims counted apart: claims never take a live penalty's slot. */
+    CHECK(CHP_CH_WATCHES == 1u + GZ_CH_MAX_PENALTY + CHP_LWC_MAX);
+    CHECK(CHP_MAX_WATCHES == GZ_NODE_MAX_CHANNELS * (1u + GZ_CH_MAX_PENALTY + CHP_LWC_MAX));
+    CHECK(GZ_NODE_MAX_WATCHES <= 1024);        /* the program's chain worker holds 1024 (GZP_MAX_WATCHES, P5) */
 }
 
 /* ---- 2. no exit memory: leave-alone answers 503 -------------------------- */
@@ -1433,6 +1440,376 @@ static void test_leave_preview_id(void)
     h_free(&h);
 }
 
+/* ---- the cooperative close beside the member's exit engine (closeslot.c; qr214 H2) ---------------- */
+
+#include "gazpacho/close.h"
+#include "gazpacho/close_member.h"
+
+#define CL_REC_BASIS 0x0007002au
+#define CL_KEY_INDEX 5u
+static void *CL_MEM, *CL_SIGN_MEM;
+static uint8_t CL_HOST[33], CL_ME[33];
+
+/* The member's close_basis of the factory of build(), as journal.md 9.1 holds it (closeslot.c basis_dec). */
+static size_t cl_basis(uint32_t member, uint8_t *o, size_t cap)
+{
+    static uint8_t parts[130 * 17];
+    uint8_t v[40], ftxid[32], role = 0;
+    size_t at = 0;
+    test_pub("close host", CL_HOST);
+    h_key('K', CL_KEY_INDEX, CL_ME);
+    tr_sha256((const uint8_t *)FUND_LABEL, strlen(FUND_LABEL), ftxid);
+    memset(parts, 0, sizeof parts);
+    memcpy(parts, HOSTK, 33);
+    memcpy(parts + 33, CL_HOST, 33);
+    for (uint32_t i = 0; i < NMEM; i++) {
+        memcpy(parts + 130 * (i + 1), MEM[i], 33);
+        if (i == member) memcpy(parts + 130 * (i + 1) + 33, CL_ME, 33);
+        else test_pub(i & 1 ? "close other b" : "close other a", parts + 130 * (i + 1) + 33);
+    }
+    CHECK(gz_rec_put(o, cap, &at, 0, SCOPE, 32) == GZ_OK);
+    CHECK(gz_rec_put(o, cap, &at, 2, &role, 1) == GZ_OK);
+    memcpy(v, ftxid, 32);
+    gz_put_u32(v + 32, 0);
+    CHECK(gz_rec_put(o, cap, &at, 4, v, 36) == GZ_OK);
+    gz_put_u64(v, P.funding_amount);
+    CHECK(gz_rec_put(o, cap, &at, 6, v, 8) == GZ_OK);
+    CHECK(gz_rec_put(o, cap, &at, 8, FSCRIPT, 34) == GZ_OK);
+    CHECK(gz_rec_put(o, cap, &at, 10, parts, 130 * (NMEM + 1)) == GZ_OK);
+    gz_put_u32(v, member + 1);
+    CHECK(gz_rec_put(o, cap, &at, 12, v, 4) == GZ_OK);
+    gz_put_u32(v, END);
+    CHECK(gz_rec_put(o, cap, &at, 14, v, 4) == GZ_OK);
+    gz_put_u32(v, 1);
+    CHECK(gz_rec_put(o, cap, &at, 16, v, 4) == GZ_OK);
+    memset(v, 0x7d, 32);
+    CHECK(gz_rec_put(o, cap, &at, 18, v, 32) == GZ_OK);
+    memset(v, 0xc4, 32);
+    CHECK(gz_rec_put(o, cap, &at, 20, v, 32) == GZ_OK);
+    gz_put_u64(v, 100);
+    gz_put_u64(v + 8, 5000);
+    CHECK(gz_rec_put(o, cap, &at, 22, v, 16) == GZ_OK);
+    memcpy(v, CL_HOST, 33);
+    gz_put_u32(v + 33, 0);
+    CHECK(gz_rec_put(o, cap, &at, 24, v, 37) == GZ_OK);
+    CHECK(gz_rec_put(o, cap, &at, 26, (const uint8_t *)"192.0.2.1:9735", 14) == GZ_OK);
+    gz_put_u32(v, CL_KEY_INDEX);
+    CHECK(gz_rec_put(o, cap, &at, 28, v, 4) == GZ_OK);
+    return at;
+}
+
+/* A member with exit and close memory whose journal holds the factory's close basis (and `extra`). */
+static void cl_member(h_t *h, uint32_t member, uint32_t extra_type, const uint8_t *extra, size_t extra_len)
+{
+    static uint8_t rec[4096];
+    size_t n;
+    h_init(h, 0, 0);
+    if (!EXIT_MEM) EXIT_MEM = calloc(1, gz_node_exit_size());
+    if (!CL_MEM) CL_MEM = calloc(1, gz_node_close_size());
+    memset(EXIT_MEM, 0, gz_node_exit_size());
+    memset(CL_MEM, 0, gz_node_close_size());
+    h->cfg.exit_mem = EXIT_MEM;
+    h->cfg.exit_mem_size = gz_node_exit_size();
+    h->cfg.close_mem = CL_MEM;
+    h->cfg.close_mem_size = gz_node_close_size();
+    if (!CL_SIGN_MEM) CL_SIGN_MEM = calloc(1, gz_node_sign_size());
+    memset(CL_SIGN_MEM, 0, gz_node_sign_size());
+    h->cfg.sign_mem = CL_SIGN_MEM;
+    h->cfg.sign_mem_size = gz_node_sign_size();
+    h->cfg.secp = test_ctx();
+    h->cfg.member_signing = GZ_MEMBER_SIGNING_AUTO;
+    h->cfg.tip = 290000;
+    n = cl_basis(member, rec, sizeof rec);
+    h_add_batch(h, 1, 1, CL_REC_BASIS, rec, n);
+    if (extra) h_add_batch(h, 1, 2, extra_type, extra, extra_len);
+    h_new_node(h);
+    CHECK(h_start(h) == GZ_OK);
+    CHECK_NO_NODE_ERROR(h);
+}
+
+/* The host's signed close_check for the factory, delivered on the member's link to its host. */
+static void cl_check(h_t *h, uint8_t id_fill)
+{
+    gz_close_check_t m;
+    uint8_t rec[512], d[32], sig[64], ftxid[32];
+    size_t n;
+    memset(&m, 0, sizeof m);
+    tr_sha256((const uint8_t *)FUND_LABEL, strlen(FUND_LABEL), ftxid);
+    gz_close_outpoint(ftxid, 0, m.funding);
+    memset(m.check_id, id_fill, 32);
+    m.answer_due_ms = 20000;
+    m.pause_ms = 120000;
+    CHECK((n = gz_close_check_encode(&m, rec, sizeof rec)) > 0);
+    gz_rmsg_hash(GZ_KIND_CLOSE_CHECK, SCOPE, rec, n, d);
+    test_sign("close host", d, sig);
+    CHECK(gz_rec_put(rec, sizeof rec, &n, 240, sig, 64) == GZ_OK);
+    gz_link_t l = h_link(CL_ME, CL_HOST);
+    CHECK(h_msg(h, &l, GZ_KIND_CLOSE_CHECK, SCOPE, rec, n) == GZ_OK);
+    CHECK_NO_NODE_ERROR(h);
+}
+
+static int member_at_depth2(void)
+{
+    for (uint32_t i = 0; i < NMEM; i++)
+        if (P.depth[i] == 2) return (int)i;
+    return -1;
+}
+
+/* CLOSE_NOT_AFTER_EXIT: once the member's own exit has started (its root kickoff on its way), it answers a
+ * close_check not ready, reason 5, and is not paused: a close would race its own tree. Before, the same
+ * member (no approval yet) answers reason 3: the refusal is the exit's. */
+static void test_close_after_own_exit(void)
+{
+    h_t h;
+    build(4);
+    int m0 = member_at_depth2();
+    CHECK(m0 >= 0);
+    if (m0 < 0) return;
+    cl_member(&h, (uint32_t)m0, 0, NULL, 0);
+    go_live(&h, (uint32_t)m0);
+    chain_ev(&h, GZ_CHAIN_NEW_TIP, 290000);
+    size_t m = h_mark(&h);
+    cl_check(&h, 0x31);
+    CHECK(h_said(&h, m, "close-answer not-ready scope=5c5c5c5c reason=3"));
+    if (getenv("CL_DUMP"))
+        for (size_t i = 0; i < h.n_log; i++)
+            if (h.log[i].text[0]) printf("  %s\n", h.log[i].text);
+    leave(&h, GZ_CMD_LEAVE_ALONE);
+    CHECK(h_records_of(&h, GZ_XE_REC_STARTED) == 1);
+    m = h_mark(&h);
+    cl_check(&h, 0x32);
+    CHECK(h_said(&h, m, "close-answer not-ready scope=5c5c5c5c reason=5"));
+    CHECK(!h_said(&h, m, "close-answer ready"));
+    {
+        gz_node_close_view_t v;
+        CHECK(gz_node_close_view(h.n, SCOPE, &v) == 1 && !v.payments_paused);
+    }
+    h_free(&h);
+}
+
+/* CLOSE_SPEND_NOT_EXIT: the member holds a signed close (close_status sent, from its journal). Its spend of
+ * the funding output is the close's alone: the exit engine is not told an unexplained spend, starts no
+ * exit, publishes nothing; at depth B the close is buried and the factory's exit ends all_signed_close. */
+static void test_close_spend_not_exit(void)
+{
+    h_t h;
+    static uint8_t st[2048];
+    uint8_t ftxid[32], ctx_id[32], round[32], fund[36], v[8], one = GZ_CS_SENT, tx[200];
+    size_t at = 0;
+    const gz_exit_consts_t k = gz_exit_signet();
+    build(4);
+    int m0 = member_at_depth2();
+    CHECK(m0 >= 0);
+    if (m0 < 0) return;
+    tr_sha256((const uint8_t *)FUND_LABEL, strlen(FUND_LABEL), ftxid);
+    memset(ctx_id, 0xc1, 32);
+    memset(round, 0xd2, 32);
+    memset(tx, 0x03, sizeof tx);
+    gz_close_outpoint(ftxid, 0, fund);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_SCOPE, SCOPE, 32) == GZ_OK);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_FUNDING, fund, 36) == GZ_OK);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_TXID, ctx_id, 32) == GZ_OK);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_ROUND, round, 32) == GZ_OK);
+    gz_put_u64(v, 0);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_AMOUNT, v, 8) == GZ_OK);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_STATE, &one, 1) == GZ_OK);
+    gz_put_u32(v, 0);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_HEIGHT, v, 4) == GZ_OK);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_TX, tx, sizeof tx) == GZ_OK);
+    cl_member(&h, (uint32_t)m0, GZ_CLOSE_REC_STATUS, st, at);
+    go_live(&h, (uint32_t)m0);
+    chain_ev(&h, GZ_CHAIN_NEW_TIP, 290001);
+    for (size_t i = 0; i < h.n_log; i++) {                 /* every watch answered: the engine decides */
+        if (h.log[i].a.kind != GZ_ACTION_WATCH_OUTPOINT) continue;
+        gz_event_t s;
+        memset(&s, 0, sizeof s);
+        s.kind = GZ_EVENT_CHAIN;
+        s.u.chain.kind = GZ_CHAIN_WATCH_SYNCED;
+        s.u.chain.outpoint = h.log[i].a.u.watch_outpoint.outpoint;
+        h_event(&h, &s);
+    }
+    chain_ev(&h, GZ_CHAIN_TIP_SYNCED, 290001);
+    size_t m = h_mark(&h);
+    spent(&h, ftxid, 0, ctx_id, 1, 290001);              /* the close, mined */
+    chain_ev(&h, GZ_CHAIN_TIP_SYNCED, 290001);
+    CHECK_NO_NODE_ERROR(&h);
+    CHECK(!h_said(&h, m, "unexplained_spend"));
+    CHECK(h_records_of(&h, GZ_XE_REC_STARTED) == 0 && h_records_of(&h, GZ_XE_REC_SEEN) == 0);
+    CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == 0 && h_count(&h, m, GZ_ACTION_BROADCAST_PACKAGE) == 0);
+    /* buried: the close ends the factory. The funding's spend at depth B is seen before the close's own
+     * confirmation (the chain's events come in any order): nothing for the member's exit to judge (the host's
+     * case, whose recovery watches the funding, is test_node_exit_host's test_close_spend_host) */
+    m = h_mark(&h);
+    spent(&h, ftxid, 0, ctx_id, k.B, 290001);
+    chain_ev(&h, GZ_CHAIN_TIP_SYNCED, 290001);
+    CHECK(!h_said(&h, m, "unexplained_spend") && h_records_of(&h, GZ_XE_REC_ENDED) == 0);
+    {
+        gz_event_t ev;
+        memset(&ev, 0, sizeof ev);
+        ev.kind = GZ_EVENT_CHAIN;
+        ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
+        memcpy(ev.u.chain.txid, ctx_id, 32);
+        ev.u.chain.confirmations = k.B;
+        ev.u.chain.height = 290001;
+        CHECK(h_event(&h, &ev) == GZ_OK);
+    }
+    spent(&h, ftxid, 0, ctx_id, k.B, 290001);
+    CHECK_NO_NODE_ERROR(&h);
+    CHECK(h_said(&h, m, "close-buried"));
+    CHECK(!h_said(&h, 0, "unexplained_spend") && h_records_of(&h, GZ_XE_REC_STARTED) == 0);
+    CHECK(h_records_of(&h, GZ_XE_REC_ENDED) == 1);           /* CLOSE_ENDS_EXIT: the factory's exit ends, once */
+    {
+        size_t b = last_save_with(&h, GZ_XE_REC_ENDED);
+        int with_status = 0;
+        CHECK(b != SIZE_MAX);
+        for (size_t k = 0; b != SIZE_MAX && k < h.log[b].n_records && k < 8; k++)
+            with_status |= h.log[b].types[k] == GZ_CLOSE_REC_STATUS;
+        CHECK(with_status);                                  /* in the batch of close_status buried */
+    }
+    h_free(&h);
+}
+
+/* CLOSE_BASIS_AT_LIVE and CLOSE_BASIS_JOINS: at Live, from the open lobby and the round, the member saves the
+ * close's basis in exit_live's own batch (journal.md; qr214 L1): no restart sees the factory Live without it. */
+static void test_close_basis_at_live(void)
+{
+    h_t h;
+    build(4);
+    t1_terms(&TERMS);
+    TERMS.target = 16;
+    int m0 = member_at_depth2();
+    CHECK(m0 >= 0);
+    if (m0 < 0) return;
+    if (!CL_MEM) CL_MEM = calloc(1, gz_node_close_size());
+    memset(CL_MEM, 0, gz_node_close_size());
+    h_init(&h, 0, 0);
+    if (!EXIT_MEM) EXIT_MEM = calloc(1, gz_node_exit_size());
+    memset(EXIT_MEM, 0, gz_node_exit_size());
+    if (!SIGN_MEM) SIGN_MEM = calloc(1, gz_node_sign_size());
+    memset(SIGN_MEM, 0, gz_node_sign_size());
+    h.cfg.exit_mem = EXIT_MEM;
+    h.cfg.exit_mem_size = gz_node_exit_size();
+    h.cfg.secp = test_ctx();
+    h.cfg.sign_mem = SIGN_MEM;
+    h.cfg.sign_mem_size = gz_node_sign_size();
+    h.cfg.close_mem = CL_MEM;
+    h.cfg.close_mem_size = gz_node_close_size();
+    h.cfg.tree_crypto = &CR;
+    h.cfg.tip = 290000;
+    h_new_node(&h);
+    CHECK(h_start(&h) == GZ_OK);
+    inject(&h, (uint32_t)m0, GZ_SIGN_ROUND_LIVE, 1, 1);
+    {
+        gz_sign_round_t *r = &((gz_node_t *)h.n)->sign->rounds[INJ_ROUND];
+        r->def.purpose = 1;
+        r->def.n_participants = NMEM + 1;
+        memcpy(r->def.participants, PARTS, sizeof PARTS[0] * (NMEM + 1));
+    }
+    gz_c_test_exit_verify((gz_node_t *)h.n, yes_verify);
+    live_from_signing(&h);
+    CHECK(h_records_of(&h, GZ_XE_REC_PLAN) == 1);
+    CHECK(h_records_of(&h, CL_REC_BASIS) == 1);
+    {
+        int together = 0;
+        for (size_t b = 0; b < h.n_batches; b++) {
+            int live = 0, basis = 0;
+            for (size_t k = 0; k < h.batches[b].n; k++) {
+                live |= h.batches[b].recs[k].type == GZ_XS_REC_LIVE;
+                basis |= h.batches[b].recs[k].type == CL_REC_BASIS;
+            }
+            together |= live && basis;
+        }
+        CHECK(together);
+    }
+    /* the basis is the factory's: a restart holds it (the close's screen state for the scope) */
+    CHECK(h_restart(&h) == GZ_OK);
+    {
+        gz_node_close_view_t v;
+        CHECK(gz_node_close_view(h.n, SCOPE, &v) == 1 && !v.host && v.n_members == NMEM);
+    }
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
+}
+
+/* revcl2a L4: a member holding a signed close, not yet buried, is shown it in the preview, and its confirm is
+ * refused (409 close_held) unless it insists; with insist the exit starts. With no close held, no mention. */
+static int held_preview(h_t *h, uint8_t id[16])
+{
+    h_arg_t a[1] = {{12, SCOPE, 32}};
+    size_t m = h_mark(h);
+    h_cmd(h, GZ_CMD_LEAVE_ALONE_PREVIEW, a, 1);
+    CHECK(said_preview_id(h, m, id));
+    return h_said(h, m, "\"blocks\":4,\"close_");        /* the log keeps 128 bytes of "close_held":true */
+}
+
+static void test_close_held_leave(void)
+{
+    h_t h;
+    static uint8_t st[2048];
+    uint8_t ftxid[32], ctx_id[32], round[32], fund[36], v[8], one = GZ_CS_SENT, tx[200], id[16], yes = 1;
+    size_t at = 0, m;
+    build(4);
+    int m0 = member_at_depth2();
+    CHECK(m0 >= 0);
+    if (m0 < 0) return;
+    /* no close held: the preview says nothing of one, and the confirm needs no insist */
+    cl_member(&h, (uint32_t)m0, 0, NULL, 0);
+    go_live(&h, (uint32_t)m0);
+    chain_ev(&h, GZ_CHAIN_NEW_TIP, 290001);
+    CHECK(!held_preview(&h, id));
+    m = h_mark(&h);
+    leave_with(&h, id, 0);
+    CHECK(h_said(&h, m, "result 202"));
+    CHECK(h_records_of(&h, GZ_XE_REC_STARTED) == 1);
+    h_free(&h);
+
+    tr_sha256((const uint8_t *)FUND_LABEL, strlen(FUND_LABEL), ftxid);
+    memset(ctx_id, 0xc1, 32);
+    memset(round, 0xd2, 32);
+    memset(tx, 0x03, sizeof tx);
+    gz_close_outpoint(ftxid, 0, fund);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_SCOPE, SCOPE, 32) == GZ_OK);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_FUNDING, fund, 36) == GZ_OK);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_TXID, ctx_id, 32) == GZ_OK);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_ROUND, round, 32) == GZ_OK);
+    gz_put_u64(v, 0);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_AMOUNT, v, 8) == GZ_OK);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_STATE, &one, 1) == GZ_OK);
+    gz_put_u32(v, 0);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_HEIGHT, v, 4) == GZ_OK);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_TX, tx, sizeof tx) == GZ_OK);
+    cl_member(&h, (uint32_t)m0, GZ_CLOSE_REC_STATUS, st, at);
+    go_live(&h, (uint32_t)m0);
+    chain_ev(&h, GZ_CHAIN_NEW_TIP, 290001);
+    CHECK(held_preview(&h, id));                              /* the held close, shown */
+    m = h_mark(&h);
+    leave_with(&h, id, 0);                                    /* no insist: refused, nothing started */
+    CHECK(h_said(&h, m, "result 409 close_held"));
+    CHECK(h_records_of(&h, GZ_XE_REC_STARTED) == 0);
+    CHECK(h_count(&h, m, GZ_ACTION_BROADCAST) == 0 && h_count(&h, m, GZ_ACTION_BROADCAST_PACKAGE) == 0);
+    {
+        h_arg_t a[3] = {{12, SCOPE, 32}, {14, id, 16}, {18, &yes, 1}};
+        uint8_t z[8];
+        h_arg_t b[4];
+        gz_put_u64(z, 0);
+        b[0] = a[0];
+        b[1] = a[1];
+        b[2] = (h_arg_t){16, z, 8};
+        b[3] = a[2];
+        yes = 2;                                              /* only the value 1 insists */
+        m = h_mark(&h);
+        h_cmd(&h, GZ_CMD_LEAVE_ALONE, b, 4);
+        CHECK(h_said(&h, m, "result 409 close_held") && h_records_of(&h, GZ_XE_REC_STARTED) == 0);
+        yes = 1;
+        m = h_mark(&h);
+        h_cmd(&h, GZ_CMD_LEAVE_ALONE, b, 4);                  /* insisted: the exit starts */
+        CHECK(h_said(&h, m, "result 202"));
+        CHECK(h_records_of(&h, GZ_XE_REC_STARTED) == 1);
+    }
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
+}
+
 int main(void)
 {
     test_sizes();
@@ -1458,6 +1835,12 @@ int main(void)
     test_live_stale_plan_refused();
     test_leave_request_ids();
     test_leave_preview_id();
+    test_close_after_own_exit();
+    test_close_spend_not_exit();
+    test_close_held_leave();
+    test_close_basis_at_live();
     free(EXIT_MEM);
+    free(CL_MEM);
+    free(CL_SIGN_MEM);
     return check_done();
 }

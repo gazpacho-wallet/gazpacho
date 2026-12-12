@@ -3877,13 +3877,13 @@ static void test_api_conditions_d2(void)
     cost = floor100; cost.limits.max_exit_cost = 10625;      /* T1 at 3 or 4 members: 10,626 at 10 sat/vB */
     cost_up = cost; cost_up.limits.max_exit_cost = 10626;
     /* The encoding: the tail only when set, read back exactly; a tail of zeros is not canonical. */
-    CHECK(gz_ls_cond_encode(&cost, b, sizeof b) == COND_HEAD + COND_TAIL && gz_ls_cond_decode(b, COND_HEAD + COND_TAIL, &back) &&
+    CHECK(gz_ls_cond_encode(&cost, b, sizeof b) == COND_HEAD + COND_TAIL_D2 && gz_ls_cond_decode(b, COND_HEAD + COND_TAIL_D2, &back) &&
           back.limits.min_tree_feerate == 100 && back.limits.max_exit_cost == 10625 && back.limits.planning_feerate == 0);
-    memset(b + COND_HEAD, 0, COND_TAIL);
-    CHECK(!gz_ls_cond_decode(b, COND_HEAD + COND_TAIL, &back) && !gz_ls_cond_decode(b, COND_HEAD + 1, &back));
+    memset(b + COND_HEAD, 0, COND_TAIL_D2);
+    CHECK(!gz_ls_cond_decode(b, COND_HEAD + COND_TAIL_D2, &back) && !gz_ls_cond_decode(b, COND_HEAD + 1, &back));
     memset(&back, 0, sizeof back);
     CHECK(gz_ls_cond_encode(&back, b, sizeof b) == COND_HEAD);
-    CHECK(gz_ls_cond_encode(&cost, b, COND_HEAD + COND_TAIL - 1) == 0);
+    CHECK(gz_ls_cond_encode(&cost, b, COND_HEAD + COND_TAIL_D2 - 1) == 0);
     /* What loosens: the floor lowered (32); the cost raised, removed, or r lowered under it. */
     nl = gz_api_loosens(&floor101, &floor100, l); CHECK(nl == 1 && l[0] == GZ_TT_FEERATE);
     nl = gz_api_loosens(&floor100, &floor101, l); CHECK(nl == 0);
@@ -3930,13 +3930,69 @@ static void test_api_conditions_d2(void)
     CHECK(w_restart(2) == GZ_OK);
     w = view_of(2, GZ_VIEW_STATUS, GZ_VIEW_STATUS_ID);
     bl = 0;
-    CHECK(w && vf(w, GZ_VST_CONDITIONS, &v) && (bl = v.len) == 4 + COND_HEAD + COND_TAIL && gz_get_u32(v.data) == 3 &&
+    CHECK(w && vf(w, GZ_VST_CONDITIONS, &v) && (bl = v.len) == 4 + COND_HEAD + COND_TAIL_D2 && gz_get_u32(v.data) == 3 &&
           gz_ls_cond_decode(v.data + 4, v.len - 4, &back) && back.limits.min_tree_feerate == 100 &&
           back.limits.max_exit_cost == 10626);
     (void)bl;
     no_errors(1);
     no_errors(2);
     w_free(2);
+}
+
+/* C463: the member's channel update_fee ceiling, max_channel_feerate, in the
+ * conditions' encoding: written after the list only when set (one encoding
+ * each), an encoding without it read as before, a zero tail refused; and a
+ * ceiling raised or removed is a loosening, judged on the ceiling in force
+ * (its own, else max_tree_feerate). */
+static void test_cond_channel_feerate(void)
+{
+    gz_lobby_conditions_t a, b;
+    uint8_t buf[COND_MAX], l[8 + GZ_TERMS_MAX_ADJ];
+    size_t n, k;
+    int found;
+    memset(&a, 0, sizeof a);
+    a.limits.min_channel_sat = 200000;
+    CHECK((n = gz_ls_cond_encode(&a, buf, sizeof buf)) == COND_HEAD);
+    a.max_channel_feerate = 5000;
+    CHECK((n = gz_ls_cond_encode(&a, buf, sizeof buf)) == COND_HEAD + COND_TAIL && gz_get_u32(buf + COND_HEAD) == 5000);
+    CHECK(gz_ls_cond_decode(buf, n, &b) && b.max_channel_feerate == 5000 && b.limits.min_channel_sat == 200000);
+    CHECK(gz_ls_cond_decode(buf, COND_HEAD, &b) && b.max_channel_feerate == 0 && b.limits.min_channel_sat == 200000);
+    gz_put_u32(buf + COND_HEAD, 0);
+    CHECK(!gz_ls_cond_decode(buf, n, &b));                  /* unset is written by leaving it out */
+    CHECK(!gz_ls_cond_decode(buf, COND_HEAD + 2, &b));      /* a short tail */
+    CHECK(gz_ls_cond_encode(&a, buf, COND_HEAD + COND_TAIL - 1) == 0);
+    /* Both tails (merge of C463 with design 2's F1): the ceiling first, then
+     * the design-2 tail; the length after the list says which are there, and
+     * each keeps its own one-encoding rule. */
+    a.limits.min_tree_feerate = 150; a.limits.planning_feerate = 2000; a.limits.max_exit_cost = 9000;
+    CHECK((n = gz_ls_cond_encode(&a, buf, sizeof buf)) == COND_HEAD + COND_TAIL + COND_TAIL_D2 &&
+          gz_get_u32(buf + COND_HEAD) == 5000 && gz_get_u32(buf + COND_HEAD + COND_TAIL) == 150 &&
+          gz_get_u32(buf + COND_HEAD + COND_TAIL + 4) == 2000 && gz_get_u64(buf + COND_HEAD + COND_TAIL + 8) == 9000);
+    CHECK(gz_ls_cond_decode(buf, n, &b) && b.max_channel_feerate == 5000 && b.limits.min_tree_feerate == 150 &&
+          b.limits.planning_feerate == 2000 && b.limits.max_exit_cost == 9000 && b.limits.min_channel_sat == 200000);
+    CHECK(gz_ls_cond_encode(&a, buf, n - 1) == 0);
+    CHECK(!gz_ls_cond_decode(buf, COND_HEAD + 8, &b) && !gz_ls_cond_decode(buf, n - 1, &b) && !gz_ls_cond_decode(buf, n + 4, &b));
+    gz_put_u32(buf + COND_HEAD, 0);
+    CHECK(!gz_ls_cond_decode(buf, n, &b));                  /* a zero ceiling ahead of the design-2 tail */
+    gz_put_u32(buf + COND_HEAD, 5000);
+    memset(buf + COND_HEAD + COND_TAIL, 0, COND_TAIL_D2);
+    CHECK(!gz_ls_cond_decode(buf, n, &b));                  /* a design-2 tail of zeros after the ceiling */
+    a.max_channel_feerate = 0;                              /* the design-2 tail alone sits right after the list */
+    CHECK((n = gz_ls_cond_encode(&a, buf, sizeof buf)) == COND_HEAD + COND_TAIL_D2 && gz_get_u32(buf + COND_HEAD) == 150 &&
+          gz_ls_cond_decode(buf, n, &b) && b.max_channel_feerate == 0 && b.limits.max_exit_cost == 9000);
+    a.max_channel_feerate = 5000;
+    a.limits.min_tree_feerate = 0; a.limits.planning_feerate = 0; a.limits.max_exit_cost = 0;
+    /* loosenings: raised, removed with no max_tree_feerate; not: lowered, or removed for a lower default */
+    memset(&b, 0, sizeof b);
+    b.limits.min_channel_sat = 200000;
+    for (int c = 0; c < 4; c++) {
+        b.max_channel_feerate = c == 0 ? 6000 : c == 1 ? 0 : c == 2 ? 4000 : 0;
+        b.limits.max_tree_feerate = c == 3 ? 3000 : 0;
+        k = gz_api_loosens(&a, &b, l);
+        found = 0;
+        for (size_t i = 0; i < k; i++) found |= l[i] == GZ_COND_L_CHANNEL_FEE;
+        CHECK(found == (c < 2));
+    }
 }
 
 /* local-api.md 13.2: PUT /conditions's core. Saved with a version and read
@@ -5962,7 +6018,7 @@ static int x_take(void *c, const uint8_t sc[32], uint32_t *ix) { (void)c; (void)
 static void test_exit_slots_at_open(void)
 {
     static gz_tree_crypto_t cr = {NULL, x_point, x_verify, x_agg};
-    static gz_node_exit_port_t port = {x_hold, x_take, x_sweep, NULL, NULL, NULL, NULL};
+    static gz_node_exit_port_t port = {x_hold, x_take, x_sweep, NULL, NULL, NULL, NULL, NULL};
     void *xm = malloc(gz_node_exit_size());
     terms_t t[3];
     size_t m;
@@ -6175,6 +6231,80 @@ static void test_report_round_by_outpoint(void)
               c->sign->exposed[n0].round_id[0] == 0xc1);
         memset(&c->sign->exposed[n0], 0, 2 * sizeof c->sign->exposed[0]);
         memset(&c->sign->exposures[n0], 0, 2 * sizeof c->sign->exposures[0]);
+        c->sign->n_exposures = n0;
+    }
+    w_free(1);
+}
+
+/* revclose1 L1: a cooperative close's round (purpose 4) shares its factory's funding outpoint and lobby with
+ * the creation round, and ends only by the chain (closeslot.c: Closed or Dead). A funding report on that
+ * outpoint, late or forged, resolves no close: held or left memory, the close keeps its state and the member's
+ * partial signature stays out (paused). The same entry as a creation's takes the report (the filter is live). */
+static void test_report_skips_close(void)
+{
+    terms_t t;
+    gz_outpoint_t o2;
+    gz_fund_report_t rep;
+    gz_action_list_t l;
+    uint8_t got[32];
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 3, 3, 5202);
+    gz_node_t *c = N[1].n;
+    CHECK(c->fund_on);
+    memset(&o2, 0x22, sizeof o2); o2.vout = 0;
+    memset(&rep, 0, sizeof rep);
+    memcpy(rep.scope, t.scope, 32); rep.funding = o2;
+    /* held: the creation round Live, the close Complete with this member's partial signature out */
+    gz_sign_round_t *cr = &c->sign->rounds[0], *cl = &c->sign->rounds[1];
+    memset(cr, 0, sizeof *cr); memset(cl, 0, sizeof *cl);
+    cr->state = GZ_SIGN_ROUND_LIVE; cr->def.purpose = GZ_SIGN_PURPOSE_CREATION; memset(cr->id, 0xa1, 32);
+    cl->state = GZ_SIGN_ROUND_COMPLETE; cl->def.purpose = GZ_SIGN_PURPOSE_CLOSE; cl->ever_partial = 1; memset(cl->id, 0xc1, 32);
+    for (int k = 0; k < 2; k++) {
+        gz_sign_round_t *r = k ? cl : cr;
+        memcpy(r->def.outer_digest, t.scope, 32); memcpy(r->def.funding_txid, o2.txid, 32); r->def.funding_vout = o2.vout;
+    }
+    CHECK(gz_sign_partials_out(c->sign, t.scope) == GZ_SIGN_OUT_THIS);
+    CHECK(gz_fd_round_of_funding(c, t.scope, &o2) == NULL);
+    for (int kind = 0; kind < 2; kind++) {
+        rep.kind = kind ? GZ_FUND_R_DEAD : GZ_FUND_R_LIVE;
+        CHECK(gz_fd_report_round(c, &rep, got) == 0);
+        gz_action_list_init(&l, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+        CHECK(c->fund->cfg.hooks.report(c->fund->cfg.hooks.ctx, &rep, &l) == GZ_OK);
+        CHECK(cl->state == GZ_SIGN_ROUND_COMPLETE && cr->state == GZ_SIGN_ROUND_LIVE);
+        CHECK(gz_sign_partials_out(c->sign, t.scope) == GZ_SIGN_OUT_THIS);
+    }
+    cl->def.purpose = GZ_SIGN_PURPOSE_CREATION;                              /* as a creation's: found */
+    CHECK(gz_fd_round_of_funding(c, t.scope, &o2) == cl);
+    rep.kind = GZ_FUND_R_DEAD;
+    CHECK(gz_fd_report_round(c, &rep, got) == 1 && !memcmp(got, cl->id, 32));
+    memset(cr, 0, sizeof *cr); memset(cl, 0, sizeof *cl);
+    /* left memory: only the close's exposure entry, Unfinished, on the outpoint */
+    {
+        size_t n0 = c->sign->n_exposures;
+        gz_sign_exposed_t *x = &c->sign->exposed[n0];
+        CHECK(n0 + 1 <= GZ_SIGN_MAX_EXPOSURES);
+        memset(x, 0, sizeof *x);
+        memset(&c->sign->exposures[n0], 0, sizeof c->sign->exposures[n0]);
+        memcpy(c->sign->exposures[n0].funding.txid, o2.txid, 32);
+        c->sign->exposures[n0].funding.vout = o2.vout;
+        memset(x->round_id, 0xc2, 32); x->state = GZ_SIGN_ROUND_UNFINISHED; x->purpose = GZ_SIGN_PURPOSE_CLOSE;
+        x->has_scope = 1; memcpy(x->scope, t.scope, 32);
+        c->sign->n_exposures = n0 + 1;
+        CHECK(gz_sign_partials_out(c->sign, t.scope) == GZ_SIGN_OUT_THIS);
+        CHECK(gz_fd_exposed_of_funding(c, t.scope, &o2) == NULL);
+        rep.kind = GZ_FUND_R_DEAD;
+        CHECK(gz_fd_report_round(c, &rep, got) == 0);
+        gz_action_list_init(&l, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+        CHECK(c->fund->cfg.hooks.report(c->fund->cfg.hooks.ctx, &rep, &l) == GZ_OK);
+        CHECK(c->sign->n_exposures == n0 + 1 && x->state == GZ_SIGN_ROUND_UNFINISHED && x->round_id[0] == 0xc2);
+        CHECK(gz_sign_partials_out(c->sign, t.scope) == GZ_SIGN_OUT_THIS);
+        x->purpose = GZ_SIGN_PURPOSE_CREATION;                               /* as a creation's: found */
+        CHECK(gz_fd_exposed_of_funding(c, t.scope, &o2) == x->round_id);
+        memset(x, 0, sizeof *x);
+        memset(&c->sign->exposures[n0], 0, sizeof c->sign->exposures[n0]);
         c->sign->n_exposures = n0;
     }
     w_free(1);
@@ -8656,6 +8786,7 @@ int main(int argc, char **argv)
     test_exit_slots_at_open();
     test_keys_own_role_only();
     test_report_round_by_outpoint();
+    test_report_skips_close();
     test_exposure_dead_by_spend();
     test_exposure_after_restart();
     test_exposure_rotation_letgo();
@@ -8679,6 +8810,7 @@ int main(int argc, char **argv)
     test_ledger_acts();
     test_ledger_funding();
     test_ledger_deferred_refusal();
+    test_cond_channel_feerate();
     CHECK(LG_ERRORS == 0);   /* the ledger's oracle, over every case above */
     return check_done();
 }

@@ -112,7 +112,10 @@ const gz_sign_round_t *gz_fd_round(const gz_node_t *c, const uint8_t *round_id, 
     return NULL;
 }
 
-/* A state gz_sign_resolve takes an end in (signing.c): Complete, Unfinished, Abandoned. */
+/* A state gz_sign_resolve takes an end in (signing.c): Complete, Unfinished, Abandoned. The two lookups
+ * below never take a cooperative close's round (purpose 4): it shares the funding outpoint and the lobby
+ * with its factory's creation round, and ends only by the chain, through closeslot.c (Closed or Dead), never
+ * by a funding report (close.md 2, R2; revclose1 L1). The engine holds no purpose but 1 and 4. */
 static int fd_resolvable(uint8_t state)
 {
     return state == GZ_SIGN_ROUND_COMPLETE || state == GZ_SIGN_ROUND_UNFINISHED || state == GZ_SIGN_ROUND_ABANDONED;
@@ -129,6 +132,7 @@ const gz_sign_round_t *gz_fd_round_of_funding(const gz_node_t *c, const uint8_t 
     for (size_t i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
         const gz_sign_round_t *r = &c->sign->rounds[i];
         if (!fd_resolvable(r->state) || memcmp(r->def.outer_digest, scope, 32) != 0) continue;   /* RULE-NODE:REPORT_RESOLVABLE */
+        if (r->def.purpose == GZ_SIGN_PURPOSE_CLOSE) continue;      /* RULE-NODE:REPORT_NOT_CLOSE: a close ends by the chain */
         if (memcmp(r->def.funding_txid, op->txid, 32) == 0 && r->def.funding_vout == op->vout) return r;   /* RULE-NODE:REPORT_BY_OUTPOINT */
     }
     return NULL;
@@ -149,6 +153,7 @@ const uint8_t *gz_fd_exposed_of_funding(const gz_node_t *c, const uint8_t scope[
     for (size_t i = 0; i < c->sign->n_exposures; i++) {
         const gz_sign_exposed_t *x = &c->sign->exposed[i];
         if (!fd_resolvable(x->state) || (x->has_scope && memcmp(x->scope, scope, 32) != 0)) continue;   /* held (Free): by its slot */
+        if (x->purpose == GZ_SIGN_PURPOSE_CLOSE) continue;         /* RULE-NODE:REPORT_NOT_CLOSE_EXPOSED */
         if (memcmp(c->sign->exposures[i].funding.txid, op->txid, 32) == 0 && c->sign->exposures[i].funding.vout == op->vout)
             return x->round_id;
     }

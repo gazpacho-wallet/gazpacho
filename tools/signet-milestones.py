@@ -26,12 +26,15 @@ Milestones (the plan's order, 6.1: S12 first):
         server; at tip L they are sent and mined; the ledger balances.
   life  F2, the full life (6.3) at host + 4: S2 at depth 2 and S3 through the
         members' own leave-alone (P4), S4 (the host's sweep of the untouched
-        branch, with the --test-owed refusal first).
+        branch, with the --test-owed refusal first); then the host's program
+        sweeps what is left in the tree (P5, #181: the leaves' channel
+        outputs from H_leaf, their spare liquidity after 144 blocks).
   wide  F1, host + 9 at depth 3, every member a different path (runbook
         section 10): S2 at depth 3 and S3 by P4; CRASH killed during S2's
         exit and started again; RESTORE started from its backup; S4, CRASH,
         RESTORE and STAY online at the host's sweep, OFF offline until after
-        it; every member's root output accounted to the satoshi.
+        it; then the host's program sweeps what is left in the tree (P5,
+        #181); every member's root output accounted to the satoshi.
   s6    S6 run B (2.6): host + 4, lifetime 72 and wind-down 40, the funding
         held 45 blocks (--test-fund-after-blocks): every member abandons it at
         its deadline and refuses it at the late burial; the host recovers it
@@ -50,35 +53,50 @@ PRIVATE/ (every party's data folder: it opens the wallets; never shared).
 
 Chain-only steps resume: run the same command again on the same --out after
 an interruption (the server's daily restart) and the driver carries on from
-the last step it finished. A step with live parties (the lobby, the round,
-the burial wait, S5's verdicts) does not resume; the runbook says what to do.
+the last step it finished. The coin is part of that: the request for it and
+the coin itself are recorded as they happen, before any live party starts,
+so a resumed run waits for the coin it asked for and never pays twice. A step
+with live parties (the lobby, the round, the burial wait, S5's verdicts) does
+not resume; the runbook says what to do.
+
+The network. Every question goes to every source that answers: the two
+public servers, and our own node's RPC if --node-rpc names it (read-only
+calls and sendrawtransaction only). A source that fails (no connection, a
+dropped one, a timeout, a 429 or 5xx) rests, with a growing pause, and the
+others answer meanwhile; it is logged once when it goes and once when it is
+back. With none answering the driver waits, up to --net-patience-s, then
+stops (NetworkDown), resumable. The lobby starts only when both public
+servers answer (the programs ask them). On signet the driver and the
+programs read the servers every --poll-s (120 s), and the drivers of one run
+area read the tip together (a file beside their --out folders).
 
 Fail-closed rules. On signet the driver refuses:
   - without --standing-approval (the owner's standing approval for signet
     runs and recoveries; the coordinator passes it);
-  - a milestone whose coins it cannot bring back today: the host's deeper
-    sweeps (E-15, E-25, H_leaf) and the spare liquidity need P5's recover
-    call (#181), so "life" and "wide" run on regtest only until P5 is
-    merged and this driver uses it;
+  - a milestone not built yet (none today; F10's close is built: #214);
   - a fee rate other than 0.1 sat/vB (the owner's rule), and any network
     but signet or regtest.
 Every fee is 0.1 sat/vB. Standard library only (and the test harness in
 tests/program)."""
 import argparse
+import base64
 import datetime
 import hashlib
+import http.client as httpclient
 import importlib.util
 import json
 import os
 import re
 import shlex
 import shutil
+import socket
 import struct
 import subprocess
 import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
@@ -99,7 +117,13 @@ SIGNET_SERVERS = (("https://mempool.space/signet/api", "mempool.space"),
 FEE_RATE_SAT_KVB = 100        # 0.1 sat/vB: the owner's rule, and T1's tree rate
 CHANNEL_SAT = 10000           # integration F14: a host + 3 factory fits one 0.001 coin
 LIFETIME, WINDDOWN = 144, 36  # T1: E = the tip at the begin + 180
+# The host's lobby port: from this fixed range, never the kernel's ephemeral range
+# (/proc/sys/net/ipv4/ip_local_port_range, 32768-60999 on the build server), where an outgoing connection
+# (hours later, after the daily reboot) could hold it when the host starts again (runbook 10.7).
+LOBBY_PORTS = (20000, 29999)
+EPHEMERAL_RANGE = "/proc/sys/net/ipv4/ip_local_port_range"
 BURIAL = 3                    # B
+RETRY_CAP_S = 300             # the program's chain backoff cap after a failure (ports/chain, retry_max_ms)
 DEADLINE_BLOCKS = 36          # the members' funding deadline after their ack
 S6_LIFETIME, S6_WINDDOWN = 72, 40   # S6 run B (plan 2.6): E = begin + 112
 S6_HOLD = 45                  # S6: the funding held 45 blocks after the last ack, past the deadline (ack + 36);
@@ -120,21 +144,16 @@ class Milestone:
         self.built = built          # False: a placeholder; refused on signet, skipped (exit 77) on regtest
 
 
-NEEDS_P5 = ("the host's deeper sweeps (E-15, E-25, H_leaf) and the spare liquidity after 144 blocks need P5's "
-            "recover call (#181): without it those coins stay in the tree")
-
-NOT_BUILT_CLOSE = "the cooperative close (S14, spec/close.md #210) is not built yet"
-
 MILESTONES = {
     "s12": Milestone("s12", 0, 0, True, "", "S12 probe (regtest: and steps 2-3)"),
     "s5": Milestone("s5", 3, 100000, True, "", "S5 never funded, host + 3"),
     "s1": Milestone("s1", 3, 100000, True, "", "S1 host timeout recovery, host + 3"),
-    "life": Milestone("life", 4, 150000, False, NEEDS_P5, "F2 full life host + 4: S2 depth 2, S3, S4"),
-    "wide": Milestone("wide", 9, 350000, False, NEEDS_P5, "F1 host + 9 depth 3, nine paths"),
+    "life": Milestone("life", 4, 150000, True, "", "F2 full life host + 4: S2 depth 2, S3, S4"),
+    "wide": Milestone("wide", 9, 350000, True, "", "F1 host + 9 depth 3, nine paths"),
     "s6": Milestone("s6", 4, 100000, True, "", "F7 S6 funded too late, host + 4"),
     "s9": Milestone("s9", 4, 100000, True, "", "F8 S9 abort after partials, host + 4"),
     "s10": Milestone("s10", 4, 100000, True, "", "F9 S10 an ack withheld, host + 4"),
-    "close": Milestone("close", 4, 100000, False, NOT_BUILT_CLOSE, "F10 S14 cooperative close, host + 4", built=False),
+    "close": Milestone("close", 4, 100000, True, "", "F10 S14 cooperative close, host + 4"),
 }
 
 
@@ -170,6 +189,7 @@ class Record:
             with open(self.path) as f:
                 self.state = json.load(f)
         self.failures = []
+        self.hooks = []           # f(step) after each step is saved: the dry run's faults (--test-*)
 
     def save(self):
         tmp = self.path + ".tmp"
@@ -198,6 +218,13 @@ class Record:
         self.state["steps"][step] = utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")
         self.state["values"].update(values)
         self.save()
+        for h in list(self.hooks):
+            h(step)
+
+    def point(self, name):
+        """A moment the dry run may stop the driver at, recorded nowhere (as a crash there would be)."""
+        for h in list(self.hooks):
+            h(name)
 
     def __getitem__(self, k):
         return self.state["values"][k]
@@ -206,7 +233,85 @@ class Record:
         return self.state["values"].get(k, d)
 
 
+# ---------------------------------------------------------------- the host's lobby port
+
+def ephemeral_range(path=EPHEMERAL_RANGE):
+    """(low, high) of the kernel's ephemeral ports; fails closed (the whole port space) if unreadable."""
+    try:
+        with open(path) as f:
+            lo, hi = (int(x) for x in f.read().split()[:2])
+        return lo, hi
+    except (OSError, ValueError):
+        return 1, 65535
+
+
+def port_free(port):
+    """Nothing listens on or holds 127.0.0.1:port (SO_REUSEADDR: a TIME_WAIT left by the last run does not
+    count, as it does not stop the host's own bind)."""
+    s = socket.socket()
+    try:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.bind(("127.0.0.1", port))
+        return True
+    except OSError:
+        return False
+    finally:
+        s.close()
+
+
+def lobby_port(seed, path=EPHEMERAL_RANGE):
+    """A free port of LOBBY_PORTS outside the ephemeral range, the scan starting at an offset from `seed`
+    (the run's folder) so that runs started together pick different ports. None if there is none."""
+    lo, hi = LOBBY_PORTS
+    elo, ehi = ephemeral_range(path)
+    ports = [p for p in range(lo, hi + 1) if not elo <= p <= ehi]
+    if not ports:
+        return None
+    start = int(hashlib.sha256(seed.encode()).hexdigest(), 16) % len(ports)
+    for p in ports[start:] + ports[:start]:
+        if port_free(p):
+            return p
+    return None
+
+
+class PortBusy(RuntimeError):
+    pass
+
+
 # ---------------------------------------------------------------- chain backends
+
+# A server's failure the driver waits out: no connection, a dropped connection, a timeout, or an answer
+# that says "busy" (rate limits and gateway errors). Any other answer (200, 400, 404) is the server's word.
+TRANSIENT_HTTP = (408, 425, 429, 500, 502, 503, 504)
+# gz-chain's verdicts that mean "not reached", not "refused" (ports/chain/chain.c).
+TRANSIENT_VERDICTS = ("unreachable", "no-quorum", "server-lagging")
+NODE_KEY = "node:"           # the sources' key of our own node (its RPC), beside the servers' URLs
+# The node's RPC methods the driver may call: reads, and sendrawtransaction (runbook 4: never a wallet call).
+NODE_METHODS = ("getblockchaininfo", "getindexinfo", "getblockcount", "getrawtransaction", "getblockheader",
+                "scantxoutset", "sendrawtransaction")
+
+
+class Unreachable(Exception):
+    """A source that could not be asked this time (a transient failure): asked again after a pause."""
+
+
+class Abstain(Exception):
+    """A source that cannot answer this kind of question (the node's RPC: who spent an output, or a
+    confirmed transaction without its transaction index)."""
+
+
+class NetworkDown(RuntimeError):
+    """No source answered for the backend's patience: the run stops; the same command resumes it."""
+
+
+class FundDoubt(RuntimeError):
+    """A funding command that may have paid without the driver knowing it did: the run stops, and is
+    never paid again by this driver (runbook 5: check the paying wallet)."""
+
+
+class TestRestart(Exception):
+    """--test-restart-after: the driver stops right after a step, as at a reboot, and starts again."""
+
 
 def http(url, data=None, ctype="text/plain", timeout=30):
     """(status, body text). Loopback http or https only (callers pass their own servers)."""
@@ -219,69 +324,425 @@ def http(url, data=None, ctype="text/plain", timeout=30):
         return e.code, e.read().decode(errors="replace")
 
 
+class NodeRpc:
+    """Our own node, through its RPC, as one more source: read-only questions and sendrawtransaction
+    only (NODE_METHODS; anything else is refused before it is sent). It answers in the servers' (Esplora)
+    form what it can: the tip, a transaction and its status (a confirmed one only with -txindex), an
+    address's or script's confirmed coins (scantxoutset), and a broadcast. Who spent an output it cannot
+    say (Abstain). Its cookie is read from the file the operator names at each call and never written
+    anywhere; only the file's path is an argument."""
+    name = "node"
+
+    def __init__(self, url, cookie_file, chain):
+        u = urllib.parse.urlsplit(url)
+        if u.scheme != "http" or u.hostname not in ("127.0.0.1", "localhost", "::1") or not u.port:
+            raise ValueError("--node-rpc is the node's RPC on this machine: http://127.0.0.1:PORT")
+        self.host, self.port, self.cookie_file, self.chain = u.hostname, u.port, cookie_file, chain
+        self.scripts = {}            # scripthash (either byte order) -> script, for /scripthash/H/utxo
+        self.txindex = None
+
+    def call(self, method, *params):
+        if method not in NODE_METHODS:
+            raise ValueError("the node's RPC is read-only here: %s is not called" % method)
+        try:
+            with open(self.cookie_file) as f:
+                auth = base64.b64encode(f.read().strip().encode()).decode()
+        except OSError as e:
+            raise Unreachable("the node's cookie file cannot be read (%s)" % e.strerror)
+        try:
+            c = httpclient.HTTPConnection(self.host, self.port, timeout=60)
+            c.request("POST", "/", json.dumps({"jsonrpc": "1.0", "id": 1, "method": method, "params": list(params)}),
+                      {"Authorization": "Basic " + auth, "Content-Type": "application/json"})
+            resp = c.getresponse()
+            body = resp.read()
+            c.close()
+        except (OSError, httpclient.HTTPException) as e:
+            raise Unreachable("%s: %s" % (type(e).__name__, e))
+        if resp.status in (401, 403):
+            raise Unreachable("the node refused the cookie (HTTP %d)" % resp.status)
+        try:
+            r = json.loads(body)
+        except ValueError:
+            raise Unreachable("the node's answer is not JSON (HTTP %d)" % resp.status)
+        if r.get("error"):
+            e = r["error"]
+            if e.get("code") == -28 or (e.get("code") == -8 and "progress" in e.get("message", "")):
+                raise Unreachable("the node is busy: %s" % e.get("message"))   # warming up, a scan running
+            raise RpcRefused(e.get("code"), e.get("message", ""))
+        return r["result"]
+
+    def check(self):
+        """Its chain is the run's (fail closed otherwise); whether it has the transaction index."""
+        info = self.call("getblockchaininfo")
+        if info.get("chain") != self.chain:
+            raise RuntimeError("--node-rpc: the node is on %s, the run on %s" % (info.get("chain"), self.chain))
+        try:
+            self.txindex = bool(self.call("getindexinfo").get("txindex", {}).get("synced"))
+        except RpcRefused:
+            self.txindex = False
+        return info.get("blocks")
+
+    def know_script(self, script):
+        h = hashlib.sha256(bytes.fromhex(script)).digest()
+        self.scripts[h.hex()] = self.scripts[h[::-1].hex()] = script
+
+    def answer(self, path, data=None):
+        p = path.strip("/").split("/")
+        if data is not None:
+            if p != ["tx"]:
+                raise Abstain()
+            try:
+                return 200, self.call("sendrawtransaction", data)
+            except RpcRefused as e:
+                return 400, "sendrawtransaction RPC error: %s" % e.message
+        if p == ["blocks", "tip", "height"]:
+            return 200, str(self.call("getblockcount"))
+        if len(p) == 3 and p[0] == "tx" and p[2] in ("hex", "status"):
+            if self.txindex is None:
+                self.check()
+            try:
+                t = self.call("getrawtransaction", p[1], p[2] == "status")
+            except RpcRefused as e:
+                if e.code == -5 and self.txindex:
+                    return 404, "Transaction not found"
+                raise Abstain()          # not in the mempool, and no index to find it confirmed
+            if p[2] == "hex":
+                return 200, t
+            if not t.get("blockhash") or not t.get("confirmations"):
+                return 200, json.dumps({"confirmed": False})
+            h = self.call("getblockheader", t["blockhash"])["height"]
+            return 200, json.dumps({"confirmed": True, "block_height": h, "block_hash": t["blockhash"]})
+        if len(p) == 3 and p[2] == "utxo" and p[0] in ("address", "scripthash"):
+            if p[0] == "address":
+                desc = "addr(%s)" % p[1]
+            elif p[1].lower() in self.scripts:
+                desc = "raw(%s)" % self.scripts[p[1].lower()]
+            else:
+                raise Abstain()
+            r = self.call("scantxoutset", "start", [desc])
+            return 200, json.dumps([{"txid": u["txid"], "vout": u["vout"], "value": round(u["amount"] * 1e8),
+                                     "status": {"confirmed": True, "block_height": u["height"]}}
+                                    for u in r.get("unspents", [])])
+        raise Abstain()
+
+
+class RpcRefused(Exception):
+    def __init__(self, code, message):
+        super().__init__("RPC error %s: %s" % (code, message))
+        self.code, self.message = code, message
+
+
 class Backend:
-    """What a milestone asks of the chain. Subclasses give servers, tip moves and payments."""
+    """What a milestone asks of the chain. Subclasses give servers, tip moves and payments.
+
+    Every question goes to every source (the servers, and our own node if --node-rpc names it) that is
+    not resting after a failure; the answers of those that answer are compared (the lowest tip, the one
+    transaction, the fewest confirmations, the same coin), so one server down never stops a run. A source
+    that fails transiently rests (backoff), and is logged once when it goes and once when it is back. If
+    no source answers, the driver waits and asks again, for up to `patience_s`, then stops with
+    NetworkDown: every step it finished is in state.json, and the same command resumes the run."""
     name = "?"
     servers = ()
+    node = None
+    out = ""
+    patience_s = 600
+    backoff_s = (5, 10, 20, 40, 60)
+    pause_s = 1                      # between two reads of something awaited (signet: --poll-s)
+    tip_cache = None                 # signet: one file shared by the drivers of a run area
+    tip_cache_s = 0
+
+    def sources(self):
+        return list(self.servers) + ([(NODE_KEY, NodeRpc.name)] if self.node is not None else [])
+
+    def _down(self):
+        if not hasattr(self, "_rest"):
+            self._rest = {}
+        return self._rest
+
+    def _ask(self, src, path, data=None):
+        if src == NODE_KEY:
+            return self.node.answer(path, data)
+        try:
+            st, body = http(src + path, data)
+        except (OSError, httpclient.HTTPException) as e:     # URLError and timeouts are OSErrors
+            raise Unreachable("%s: %s" % (type(e).__name__, getattr(e, "reason", e)))
+        if st in TRANSIENT_HTTP:
+            raise Unreachable("HTTP %d" % st)
+        return st, body
 
     def esplora(self, server, path):
-        return http(server + path)
+        """One request to one server (Unreachable if it fails transiently)."""
+        return self._ask(server, path)
 
-    def tip(self):
-        tips = []
-        for s, _ in self.servers:
-            st, body = self.esplora(s, "/blocks/tip/height")
-            if st != 200:
-                raise RuntimeError("%s: tip answered %d" % (s, st))
-            tips.append(int(body))
-        return min(tips)   # the lowest tip any server shows: a height is reached when all agree
+    def _went(self, src, op, e):
+        d, now = self._down().get(src), time.time()
+        if d is None:
+            d = {"since": now, "fails": 0}
+            self._down()[src] = d
+            self.rec.log("driver", "%s does not answer (%s): the other sources are asked; it rests, then is "
+                         "asked again" % (op, str(e)[:160]))
+        d["fails"] += 1
+        d["until"] = now + self.backoff_s[min(d["fails"] - 1, len(self.backoff_s) - 1)]
+        d["last"] = str(e)[:200]
+
+    def _back(self, src, op):
+        d = self._down().pop(src, None)
+        if d is not None:
+            secs = int(time.time() - d["since"])
+            self.rec.log("driver", "%s answers again, after %d s (%d failed requests)" % (op, secs, d["fails"]))
+            self.rec.state["values"].setdefault("net_outages", []).append({"source": op, "seconds": secs,
+                                                                           "fails": d["fails"]})
+            self.rec.save()
+
+    def _resting(self, src):
+        d = self._down().get(src)
+        return d is not None and d["until"] > time.time()
+
+    def _wait_any(self, start, what):
+        if time.time() - start > self.patience_s:
+            raise NetworkDown("no source answered %s for %d s (%s); the same command resumes the run" % (
+                what, self.patience_s, "; ".join("%s: %s" % (k, d["last"]) for k, d in self._down().items())))
+        rest = [d["until"] for d in self._down().values()]
+        time.sleep(min(60, max(1.0, min(rest) - time.time())) if rest else self.backoff_s[0])
+
+    def ask(self, path, valid=None, first=False):
+        """{op: (status, body)} from every source that answers (at least one); first: the first only.
+        valid(status, body) raises ValueError on an answer that is not one (a proxy's page): that source
+        counts as not answering."""
+        start = time.time()
+        while True:
+            got = {}
+            for src, op in self.sources():
+                if self._resting(src):
+                    continue
+                try:
+                    a = self._ask(src, path)
+                    if valid is not None:
+                        try:
+                            valid(*a)
+                        except (ValueError, KeyError, TypeError) as e:
+                            raise Unreachable("an answer that is not one (%s)" % e)
+                except Abstain:
+                    continue
+                except Unreachable as e:
+                    self._went(src, op, e)
+                    continue
+                self._back(src, op)
+                got[op] = a
+                if first:
+                    return got
+            if got:
+                return got
+            self._wait_any(start, path.split("/")[1])
+
+    def servers_up(self, why):
+        """Every public server answers (the programs ask them, not our node): asked before a program
+        starts, so that no party starts blind. Waits, up to the patience, then NetworkDown."""
+        start, said = time.time(), False
+        while True:
+            bad = []
+            for src, op in self.servers:
+                try:
+                    st, _ = self._ask(src, "/blocks/tip/height")
+                    self._back(src, op)
+                except Unreachable as e:
+                    self._went(src, op, e)
+                    bad.append(op)
+            if not bad:
+                if said:
+                    self.rec.log("driver", "every server answers: %s" % why)
+                return
+            if time.time() - start > self.patience_s:
+                raise NetworkDown("%s did not answer for %d s before %s; the same command resumes the run"
+                                  % (", ".join(bad), self.patience_s, why))
+            if not said:
+                self.rec.log("driver", "%s does not answer: waiting before %s" % (", ".join(bad), why))
+                said = True
+            time.sleep(max(self.backoff_s[0], min(self.pause_s, 60)))
+
+    def _tip_cached(self):
+        if not self.tip_cache:
+            return None
+        try:
+            with open(self.tip_cache) as f:
+                c = json.load(f)
+            if c.get("sources") == [op for _, op in self.sources()] and time.time() - c["at"] < self.tip_cache_s:
+                return int(c["tip"])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        return None
+
+    def _tip_store(self, tip):
+        if not self.tip_cache:
+            return
+        tmp = "%s.%d.tmp" % (self.tip_cache, os.getpid())
+        try:
+            with open(tmp, "w") as f:
+                json.dump({"at": time.time(), "tip": tip, "sources": [op for _, op in self.sources()]}, f)
+            os.replace(tmp, self.tip_cache)
+        except OSError:
+            pass
+
+    def tip(self, fresh=False):
+        """The lowest tip any answering source shows: a height is reached when all that answer agree
+        (signet: read once per tip_cache_s by all the drivers of a run area together; fresh: asked now,
+        for the checks that must not send a spend after the tip moved)."""
+        t = None if fresh else self._tip_cached()
+        if t is not None:
+            return t
+        got = self.ask("/blocks/tip/height", valid=lambda st, b: int(b) if st == 200 else None)
+        bad = [op for op, (st, _) in got.items() if st != 200]
+        if bad:
+            raise RuntimeError("%s: the tip answered %s" % (bad[0], got[bad[0]][0]))
+        t = min(int(b) for _, b in got.values())
+        self._tip_store(t)
+        return t
 
     def raw(self, txid):
-        answers = set()
-        for s, _ in self.servers:
-            st, body = self.esplora(s, "/tx/%s/hex" % txid)
-            if st == 200:
-                answers.add(body.strip())
+        got = self.ask("/tx/%s/hex" % txid)
+        answers = {body.strip() for st, body in got.values() if st == 200}
         return answers.pop() if len(answers) == 1 else None
 
+    def tx_status(self, txid):
+        """/tx/T/status from the first source that answers ({} if it does not know the transaction)."""
+        st, body = list(self.ask("/tx/%s/status" % txid, first=True,
+                                 valid=lambda st, b: json.loads(b) if st == 200 else None).values())[0]
+        return json.loads(body) if st == 200 else {}
+
     def confirmations(self, txid):
-        """The fewest confirmations any server shows (0 when one of them has it unconfirmed or not at all)."""
-        tip, low = self.tip(), None
-        for s, _ in self.servers:
-            st, body = self.esplora(s, "/tx/%s/status" % txid)
+        """The fewest confirmations any answering source shows (0 when one of them has it unconfirmed or
+        not at all)."""
+        tip = self.tip()
+        got = self.ask("/tx/%s/status" % txid, valid=lambda st, b: json.loads(b) if st == 200 else None)
+        low = None
+        for st, body in got.values():
             n = 0
             if st == 200:
                 j = json.loads(body)
                 if j.get("confirmed"):
-                    n = tip - j["block_height"] + 1
+                    n = max(0, tip - j["block_height"] + 1)
             low = n if low is None else min(low, n)
         return low or 0
 
     def outspend(self, txid, vout):
-        st, body = self.esplora(self.servers[0][0], "/tx/%s/outspend/%d" % (txid, vout))
+        st, body = list(self.ask("/tx/%s/outspend/%d" % (txid, vout), first=True,
+                                 valid=lambda st, b: json.loads(b) if st == 200 else None).values())[0]
         return json.loads(body) if st == 200 else None
 
     def broadcast(self, raw):
-        """POST /tx to every server: [(operator, accepted, answer)]."""
-        res = []
-        for s, op in self.servers:
-            st, body = http(s + "/tx", raw)
-            res.append((op, st == 200, body.strip()[:300]))
-        return res
+        """POST /tx to every source: [(operator, accepted, answer)]; a source that cannot be reached is
+        listed as "unreachable: ..." (not a refusal). If none can be reached, the driver waits and sends
+        again (a broadcast is idempotent), up to the patience."""
+        start = time.time()
+        while True:
+            res, answered = [], 0
+            for src, op in self.sources():
+                try:
+                    st, body = self._ask(src, "/tx", raw)
+                except Abstain:
+                    continue
+                except Unreachable as e:
+                    self._went(src, op, e)
+                    res.append((op, False, "unreachable: %s" % str(e)[:200]))
+                    continue
+                self._back(src, op)
+                answered += 1
+                res.append((op, st == 200, body.strip()[:300]))
+            if answered:
+                return res
+            self._wait_any(start, "a broadcast")
+
+    def answered(self, res):
+        """The answers of a broadcast from the sources that were reached."""
+        return [r for r in res if not r[2].startswith("unreachable: ")]
 
     def chain_tool(self, tool, *cmd):
+        """gz-chain; a verdict that says no server was reached is asked again after a pause."""
         a = [tool] + self.tool_args() + list(cmd)
-        r = subprocess.run(a, capture_output=True, text=True, timeout=300)
-        return r.returncode, r.stdout + r.stderr
+        start, n = time.time(), 0
+        while True:
+            r = subprocess.run(a, capture_output=True, text=True, timeout=300)
+            out = r.stdout + r.stderr
+            v = re.search(r"^verdict: (\S+)", out, re.M)
+            if r.returncode == 0 or not v or v.group(1) not in TRANSIENT_VERDICTS or time.time() - start > self.patience_s:
+                return r.returncode, out
+            n += 1
+            pause = self.backoff_s[min(n - 1, len(self.backoff_s) - 1)]
+            self.rec.log("driver", "gz-chain %s: %s; asked again in %d s" % (cmd[0], v.group(1), pause))
+            time.sleep(pause)
+
+    def coin_path(self, address, script):
+        return "/address/%s/utxo" % address
+
+    fund_cmd, change, fund_timeout_s = "", None, 600
+
+    def fund_fields(self):
+        return {}
+
+    def run_fund_cmd(self, address, sat):
+        """--fund-cmd, run once (the caller recorded the request first): the txid it printed, or None.
+        Anything that leaves it unknown whether it paid (a non-zero exit, no end within --fund-timeout-s,
+        a command that cannot be started) is FundDoubt."""
+        if "{change}" in self.fund_cmd and self.change is None:
+            raise RuntimeError("--fund-cmd names {change}: give --change-index (FUNDS.md: the next unused one)")
+        fields = dict(self.fund_fields(), address=address, sat=str(sat), change=str(self.change), out=self.out)
+        argv = []
+        for a in shlex.split(self.fund_cmd):
+            for k, v in fields.items():
+                a = a.replace("{%s}" % k, v)
+            argv.append(a)
+        try:
+            r = subprocess.run(argv, capture_output=True, text=True, timeout=self.fund_timeout_s)
+        except subprocess.TimeoutExpired:
+            raise FundDoubt("the funding command did not end within %d s; it was stopped, and may have paid"
+                            % self.fund_timeout_s)
+        except OSError as e:
+            raise FundDoubt("the funding command could not be run (%s)" % e.strerror)
+        txids = re.findall(r"\b[0-9a-f]{64}\b", r.stdout)
+        self.rec.log("driver", "funding command exit %d, txid %s" % (r.returncode, txids[-1] if txids else "none"))
+        if r.returncode != 0:
+            raise FundDoubt("the funding command failed (exit %d%s); it may have paid" % (
+                r.returncode, ", it printed txid %s" % txids[-1] if txids else ""))
+        return txids[-1] if txids else None
+
+    def wait_coin(self, address, script, sat):
+        """The coin of `sat` paying address, confirmed: the same outpoint on every source that answers.
+        (txid, vout, script, the sources that showed it, how many such coins the address holds: more than one
+        is a payment made twice)."""
+        if self.node is not None and script:
+            self.node.know_script(script)
+        path = self.coin_path(address, script)
+
+        def valid(st, b):
+            if st == 200 and not isinstance(json.loads(b), list):
+                raise ValueError("not a list")
+        while True:
+            got = self.ask(path, valid=valid)
+            seen = {}
+            for op, (st, body) in got.items():
+                us = json.loads(body) if st == 200 else []
+                seen[op] = sorted((u["txid"], u["vout"]) for u in us
+                                  if u.get("status", {}).get("confirmed") and u.get("value") == sat)
+            if all(seen.values()) and len({tuple(v) for v in seen.values()}) == 1:
+                txid, vout = list(seen.values())[0][0]
+                raw = self.raw(txid)
+                if raw:
+                    tx = parse_tx(bytes.fromhex(raw))
+                    return txid, vout, tx["outputs"][vout]["script"], sorted(seen), max(len(v) for v in seen.values())
+            time.sleep(self.pause_s)
+
+    def ledger_servers(self):
+        return [u for u, _ in self.servers]
 
 
 class RegtestBackend(Backend):
     """Two peered Bitcoin Core regtest nodes: alpha at a 0.1 sat/vB relay floor (Core 29.1's default)
     and beta at 1 sat/vB (older servers'), each behind its own Esplora look-alike with the package
-    endpoint, named as two operators: what the programs see on signet, mined at will."""
+    endpoint, named as two operators: what the programs see on signet, mined at will. With node=True,
+    alpha's RPC is our own node as well (--test-node-rpc: what --node-rpc is on signet)."""
     name = "regtest"
 
-    def __init__(self, bindir, work, rec):
+    def __init__(self, bindir, work, rec, node=False):
         self.rec, self.nodes, self.shims, self.net = rec, [], [], None
         try:
             self.nodes.append(rk.Node(bindir, work, "alpha", floor=0.1))
@@ -296,7 +757,27 @@ class RegtestBackend(Backend):
             self.stop()
             raise
         self.servers = tuple((s.url, s.operator) for s in self.shims)
-        self.node = self.nodes[0]
+        self.node = None
+        if node:
+            n = self.nodes[0]
+            self.node = NodeRpc("http://127.0.0.1:%d" % n.rpc_port, os.path.join(n.dir, "regtest", ".cookie"), "regtest")
+            self.node.check()
+
+    def outage(self, who, seconds):
+        """--test-outage: the look-alikes named (all, alpha or beta) drop every connection for `seconds`."""
+        shims = [s for s in self.shims if who in ("all", s.operator)]
+        for s in shims:
+            s.control(drop=True)
+        self.outages = getattr(self, "outages", 0) + 1
+
+        def end():
+            for s in shims:
+                s.control(drop=None)
+            self.outages -= 1
+        t = threading.Timer(seconds, end)
+        t.daemon = True
+        t.start()
+        self.timers = getattr(self, "timers", []) + [t]
 
     def program_args(self):
         a = ["--test-regtest", "--chain-poll-ms", "250"]
@@ -314,6 +795,12 @@ class RegtestBackend(Backend):
         return a
 
     def mine(self, n=1):
+        # No block during a test outage: on signet an outage of minutes is a fraction of a block, so the
+        # chain does not run ahead of parties that cannot read it (it would run them past their deadlines).
+        if getattr(self, "outages", 0):
+            time.sleep(1)
+            self.held_s = getattr(self, "held_s", 0) + 1
+            return
         self.net.mine(n)
         time.sleep(0.5)
 
@@ -321,9 +808,14 @@ class RegtestBackend(Backend):
         while self.net.tip() < h:
             self.mine(min(50, h - self.net.tip()))
 
+    def _deadline(self, timeout):
+        """A wait's end, moved on by the time blocks were held in a test outage (the chain stood still)."""
+        start, held = time.time(), getattr(self, "held_s", 0)
+        return lambda: time.time() < start + timeout + (getattr(self, "held_s", 0) - held)
+
     def wait_conf(self, txid, n, why, timeout=120):
-        end = time.time() + timeout
-        while time.time() < end:
+        more = self._deadline(timeout)
+        while more():
             if self.confirmations(txid) >= n:
                 return True
             self.mine(1)
@@ -331,23 +823,37 @@ class RegtestBackend(Backend):
 
     def wait_until(self, cond, why, timeout=180, step=2):
         """A block every `step` seconds until cond() holds."""
-        end = time.time() + timeout
-        while time.time() < end:
+        more = self._deadline(timeout)
+        while more():
             if cond():
                 return True
             self.mine(1)
             time.sleep(step)
         return cond()
 
-    def pay(self, address, sat):
-        txid = self.node.rpc("sendtoaddress", address=address, amount="%.8f" % (sat / 1e8), fee_rate=0.1,
-                             wallet="miner")
-        self.mine(1)
-        tx = parse_tx(bytes.fromhex(self.raw(txid)))
-        vout = [i for i, o in enumerate(tx["outputs"]) if o["value"] == sat]
-        return txid, vout[0], tx["outputs"][vout[0]]["script"]
+    def fund_fields(self):
+        n = self.nodes[0]
+        return {"rpc": "127.0.0.1:%d" % n.rpc_port, "cookie": os.path.join(n.dir, "regtest", ".cookie")}
+
+    def request_coin(self, address, sat):
+        if self.fund_cmd:            # the dry run's stand-in for the paying wallet (its faults)
+            return self.run_fund_cmd(address, sat)
+        txid = self.node_rpc("sendtoaddress", address=address, amount="%.8f" % (sat / 1e8), fee_rate=0.1, wallet="miner")
+        self.net.mine(1)     # the coin's own block, even in a test outage (it was paid before the outage)
+        return txid
+
+    def node_rpc(self, *a, **k):
+        return self.nodes[0].rpc(*a, **k)
+
+    def script_of(self, address):
+        return self.nodes[0].script_of(address)
+
+    def coin_path(self, address, script):
+        return "/scripthash/%s/utxo" % hashlib.sha256(bytes.fromhex(script)).digest()[::-1].hex()
 
     def stop(self):
+        for t in getattr(self, "timers", []):
+            t.cancel()
         for s in self.shims:
             s.stop()
         if self.net is not None:
@@ -358,15 +864,21 @@ class RegtestBackend(Backend):
 
 
 class SignetBackend(Backend):
-    """Signet through the public servers of two operators. Moves no coin by itself."""
+    """Signet through the public servers of two operators, and our own node if --node-rpc names it.
+    Moves no coin by itself."""
     name = "signet"
     servers = SIGNET_SERVERS
+    backoff_s = (15, 30, 60, 120, 240, 300)
 
-    def __init__(self, out, rec, fund_cmd, change_index, poll_s):
+    def __init__(self, out, rec, fund_cmd, change_index, poll_s, patience_s, node=None, tip_cache=None):
         self.out, self.rec, self.fund_cmd, self.change, self.poll_s = out, rec, fund_cmd, change_index, poll_s
+        self.pause_s, self.patience_s, self.node = poll_s, patience_s, node
+        self.tip_cache, self.tip_cache_s = tip_cache, max(1, poll_s // 2)
 
     def program_args(self):
-        a = ["--network", "signet"]
+        # The programs read the servers every --poll-s too (their default is a minute): half the load
+        # of 51 processes on the public servers; a block is about ten minutes.
+        a = ["--network", "signet", "--chain-poll-ms", str(self.poll_s * 1000)]
         for url, op in self.servers:
             a += ["--chain-url", url, "--chain-operator", op]
         return a
@@ -411,33 +923,18 @@ class SignetBackend(Backend):
             time.sleep(self.poll_s)
         return cond()
 
-    def pay(self, address, sat):
-        """FUND-REQUEST-<address>.txt, then --fund-cmd once if given, then wait for the coin on both servers."""
+    def request_coin(self, address, sat):
+        """FUND-REQUEST.txt, then --fund-cmd once if given: the txid it printed, or None."""
         path = os.path.join(self.out, "FUND-REQUEST.txt")
         with open(path, "a") as f:
             f.write("Pay %d sat (%.8f signet BTC) at 0.1 sat/vB to %s; log it in FUNDS.md\n" % (sat, sat / 1e8, address))
         self.rec.log("driver", "FUND REQUEST: pay %d sat at 0.1 sat/vB to %s (written to FUND-REQUEST.txt)" % (sat, address))
-        if self.fund_cmd:
-            if "{change}" in self.fund_cmd and self.change is None:
-                raise RuntimeError("--fund-cmd names {change}: give --change-index (FUNDS.md: the next unused one)")
-            argv = [a.replace("{address}", address).replace("{sat}", str(sat)).replace("{change}", str(self.change))
-                    for a in shlex.split(self.fund_cmd)]
-            r = subprocess.run(argv, capture_output=True, text=True, timeout=600)
-            txids = re.findall(r"\b[0-9a-f]{64}\b", r.stdout)
-            self.rec.log("driver", "funding command exit %d, txid %s" % (r.returncode, txids[-1] if txids else "none"))
-            if r.returncode != 0:
-                raise RuntimeError("the funding command failed")
-        while True:
-            seen = []
-            for s, _ in self.servers:
-                st, body = self.esplora(s, "/address/%s/utxo" % address)
-                ok = [u for u in json.loads(body) if u["status"]["confirmed"] and u["value"] == sat] if st == 200 else []
-                seen.append(ok)
-            if all(seen) and seen[0][0]["txid"] == seen[1][0]["txid"]:
-                u = seen[0][0]
-                tx = parse_tx(bytes.fromhex(self.raw(u["txid"])))
-                return u["txid"], u["vout"], tx["outputs"][u["vout"]]["script"]
-            time.sleep(self.poll_s)
+        if not self.fund_cmd:
+            return None
+        return self.run_fund_cmd(address, sat)
+
+    def script_of(self, address):
+        return None
 
     def stop(self):
         pass
@@ -448,27 +945,51 @@ class SignetBackend(Backend):
 class World(lobby.World):
     """lobby.World over a backend, its folders kept under PRIVATE/ (never wiped: a run resumes)."""
 
-    def __init__(self, exe, private, chain, hkey=None):
+    def __init__(self, exe, private, chain, hkey=None, port=None):
         self.exe, self.work, self.chain = exe, private, chain
         self.logs = os.path.join(private, "logs")
         os.makedirs(self.logs, exist_ok=True)
-        self.procs, self.port, self.hkey, self.runs = [], lobby.free_port(), hkey, {}
+        # The host listens where it listened at the lobby: each member's journal holds the address its JOIN
+        # named and reconnects there, so a host started again must be found at the same address (F10). A
+        # world made before the lobby (port None) has no host yet: start_lobby picks its port.
+        self.procs, self.port, self.hkey, self.runs = [], port, hkey, {}
+        self.busy_wait = 60         # seconds a held lobby port is waited for before host() fails closed
         # Process logs are numbered per run of the driver; a resumed run starts after the last.
         for f in os.listdir(self.logs):
             m = re.match(r"(\w+)-(\d+)\.", f)
             if m:
                 self.runs[m.group(1)] = max(self.runs.get(m.group(1), 0), int(m.group(2)))
 
+    def host(self, *extra):
+        """The host, on its lobby port. If something else holds the port, wait up to a minute, then fail
+        closed: nothing is started, signed or sent; the step runs again once the port is free."""
+        if self.port is None:
+            raise RuntimeError("the host's lobby port is not chosen yet")
+        end = time.time() + self.busy_wait
+        while not port_free(self.port):
+            if time.time() > end:
+                raise PortBusy("host port %d busy (something else holds 127.0.0.1:%d): nothing was started; "
+                               "retry this step once the port is free (runbook 10.7)" % (self.port, self.port))
+            time.sleep(2)
+        return super().host(*extra)
+
     def args(self, who, role):
         a = [self.exe, "--data-dir", os.path.join(self.work, who), "--role", role, "--name", who]
         a += self.chain.program_args() + ["--no-interface", "--test-engines", "0", "--test-commands"]
+        # No lobby port yet (a host tool, or a run that never had a lobby): any port will do, as nothing
+        # listens on it for long (host() itself refuses to start without the lobby's port).
+        port = self.port if self.port is not None else lobby.free_port()
         if role == "host":
-            a += ["--listen", "127.0.0.1:%d" % self.port, "--max-per-address", "0"]
+            a += ["--listen", "127.0.0.1:%d" % port, "--max-per-address", "0"]
         else:
-            a += ["--reconnect-ms", "100", "--connect", "%s@127.0.0.1:%d" % (self.hkey, self.port)]
+            a += ["--reconnect-ms", "100", "--connect", "%s@127.0.0.1:%d" % (self.hkey, port)]
         return a
 
     def _start(self, who, role, extra):
+        # A program refuses to start while one of its servers does not answer ("cannot check the chain
+        # server"): it is started once every public server answers (the driver waits, up to its patience).
+        if self.chain is not None:
+            self.chain.servers_up("%s starts" % who)
         self.runs[who] = self.runs.get(who, 0) + 1
         p = Proc("%s-%d" % (who, self.runs[who]), self.args(who, role) + list(extra), self.logs, stdin=True)
         self.procs.append(p)
@@ -521,15 +1042,55 @@ def start_lobby(ctx, n, fund_sat, host_extra=(), member_extra=None, life=(LIFETI
     if rec.get("form_started") and not rec.done("form"):
         raise RuntimeError("the lobby step was interrupted (it has live parties and does not resume): "
                            "see the runbook, 'A step with live parties was interrupted'")
-    w = World(ctx.program, ctx.private, chain)
-    addr = w.host_address()
-    if not rec.check(addr is not None, "the host's first receive address"):
-        raise RuntimeError("no host address")
-    rec.finish("address", host_address=addr, form_started=True)
-    rec.log("driver", "host wallet made; its first receive address is %s" % addr)
-    coin = chain.pay(addr, fund_sat)
-    rec.finish("paid", coin="%s:%d" % coin[:2], coin_sat=fund_sat, coin_script=coin[2])
-    rec.log("driver", "the host's coin %s:%d, %d sat, confirmed" % (coin[0], coin[1], fund_sat), chain.tip())
+    port = rec.get("host_port") or lobby_port(ctx.out)
+    if not rec.check(port is not None, "the host's lobby port, free, from %d-%d outside the ephemeral range %d-%d (%s)"
+                     % (LOBBY_PORTS + ephemeral_range() + (port,))):
+        raise RuntimeError("no free lobby port")
+    rec.finish("port", host_port=port)
+    w = World(ctx.program, ctx.private, chain, port=port)
+    # The coin before any live party, each step recorded as it ends: a driver stopped here (a server
+    # that stops answering, the daily reboot) resumes with the same command, and never pays twice.
+    if rec.done("address"):
+        addr = rec["host_address"]
+    else:
+        addr = w.host_address()
+        if not rec.check(addr is not None, "the host's first receive address"):
+            raise RuntimeError("no host address")
+        rec.finish("address", host_address=addr)
+        rec.log("driver", "host wallet made; its first receive address is %s" % addr)
+    if not rec.done("paid"):
+        if not rec.done("fund-requested"):
+            # Write-ahead: the request is on disk before anything can pay. From here no driver on this
+            # --out runs the funding command again, whatever happens next.
+            rec.finish("fund-requested", fund_requests=rec.get("fund_requests", 0) + 1,
+                       fund_request={"address": addr, "sat": fund_sat, "at": utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")})
+            try:
+                txid = chain.request_coin(addr, fund_sat)
+            except FundDoubt as e:
+                rec.finish("fund-doubt", fund_doubt=str(e))
+                raise FundDoubt(fund_doubt_text(rec, str(e)))
+            rec.point("fund-cmd-returned")
+            rec.finish("fund-sent", fund_txid=txid)
+        elif not rec.done("fund-sent") and not ctx.args.funding_checked:
+            why = rec.get("fund_doubt") or "the driver stopped while the funding command ran (its end is not recorded)"
+            raise FundDoubt(fund_doubt_text(rec, why))
+        else:
+            rec.log("driver", "the coin was asked for before this driver started (%s): waiting for it, never paying "
+                    "again" % (rec.get("fund_txid") or rec.get("fund_doubt") or "no txid printed"))
+        coin = chain.wait_coin(addr, chain.script_of(addr), fund_sat)
+        if coin[4] != 1:
+            rec.finish("fund-doubt", fund_doubt="%d coins of %d sat at the host's address" % (coin[4], fund_sat))
+            raise FundDoubt(fund_doubt_text(rec, "%d coins of %d sat at the host's address %s: paid more than once"
+                                            % (coin[4], fund_sat, addr)))
+        rec.finish("paid", coin="%s:%d" % coin[:2], coin_sat=fund_sat, coin_script=coin[2], coin_sources=coin[3],
+                   coins_at_address=coin[4])
+        rec.log("driver", "the host's coin %s:%d, %d sat, confirmed (seen by %s)" % (
+            coin[0], coin[1], fund_sat, ", ".join(coin[3])), chain.tip())
+    # From here the lobby has live parties: an interruption is handled as the runbook says (section 6).
+    # The programs ask the public servers themselves: the lobby starts only once every one answers (no
+    # coin is committed yet, so waiting costs nothing).
+    chain.servers_up("the lobby (the host starts)")
+    rec.finish("lobby-start", form_started=True)
     h = w.host(*(list(host_extra) + chain.fast_args()))
     if not rec.check(lobby.started(h) and w.hkey is not None, "the host starts"):
         raise RuntimeError("the host did not start")
@@ -575,6 +1136,17 @@ def form(ctx, n, fund_sat, host_extra=(), live=True, life=(LIFETIME, WINDDOWN)):
         procs = [h] + list(ms.values())
         ok = chain.wait_until(lambda: all(slice1.live(p, t) for p in procs), "the funding buried",
                               timeout=ctx.slow(120, 4 * 3600), step=2)
+        if not ok and ctx.chain.name == "regtest" and any(slice1.live(p, t) for p in procs):
+            # Buried for some parties: the rest wait without new blocks (more would run the factory towards
+            # its end). A program that met a failure asks the servers again after at most 300 s (its
+            # backoff cap), and it does not lower the backoff until a whole pass succeeds.
+            behind = [k for k, p in [("host", h)] + list(ms.items()) if not slice1.live(p, t)]
+            rec.log("driver", "buried for some parties; %s not yet Live: waiting up to %d s without new blocks"
+                    % (", ".join(behind), RETRY_CAP_S + 30), chain.tip())
+            end = time.time() + RETRY_CAP_S + 30
+            while time.time() < end and not ok:
+                time.sleep(2)
+                ok = all(slice1.live(p, t) for p in procs)
         if not rec.check(ok, "buried: the host and every member Live, each by its own chain view"):
             raise RuntimeError("not Live")
         rec.check(not any(slice1.has(p, r"fund-report scope=%s kind=[234]" % t.tag) for p in procs),
@@ -628,10 +1200,19 @@ def ledger(ctx, args, name):
     for url, _ in ctx.chain.servers:
         a += ["--server", url]
     a += list(args)
-    r = subprocess.run(a, capture_output=True, text=True, timeout=600)
-    with open(os.path.join(ctx.out, "ledger-%s.txt" % name), "w") as f:
-        f.write("$ %s\n%s%s\nexit %d\n" % (" ".join(x if len(x) < 80 else x[:40] + "..." for x in a[3:]), r.stdout, r.stderr, r.returncode))
-    return r.returncode, r.stdout + r.stderr
+    # Exit 3: a server's answer could not be read. The ledger is a proof from both servers, so it is not
+    # cut down to one: it is run again after a pause, up to the backend's patience.
+    chain, start, n = ctx.chain, time.time(), 0
+    while True:
+        r = subprocess.run(a, capture_output=True, text=True, timeout=600)
+        with open(os.path.join(ctx.out, "ledger-%s.txt" % name), "w") as f:
+            f.write("$ %s\n%s%s\nexit %d\n" % (" ".join(x if len(x) < 80 else x[:40] + "..." for x in a[3:]), r.stdout, r.stderr, r.returncode))
+        if r.returncode != 3 or time.time() - start > chain.patience_s:
+            return r.returncode, r.stdout + r.stderr
+        n += 1
+        pause = chain.backoff_s[min(n - 1, len(chain.backoff_s) - 1)]
+        ctx.rec.log("driver", "ledger %s: a server's answer could not be read; run again in %d s" % (name, pause))
+        time.sleep(pause)
 
 
 # ---------------------------------------------------------------- S12
@@ -653,8 +1234,8 @@ def run_s12(ctx):
     coins = rk.Coins(chain.net)
     coins.split(2, 100000)
     p, c, pt, ct = rk.truc_package(coins)
-    res = chain.broadcast(p)
-    rec.check(not any(ok for _, ok, _ in res) and all("min relay fee not met" in a for _, _, a in res),
+    res = chain.answered(chain.broadcast(p))
+    rec.check(res and not any(ok for _, ok, _ in res) and all("min relay fee not met" in a for _, _, a in res),
               "S12 2: the zero-fee version-3 parent alone is refused by both servers for its fee")
     rc, out = chain.chain_tool(ctx.chain_tool, "package", p, c)
     rec.check(rc == 0, "S12 3: the parent with its anchor-only child is taken as a package")
@@ -833,7 +1414,7 @@ class Tag:
 
 
 def world(ctx):
-    return World(ctx.program, ctx.private, ctx.chain, hkey=ctx.rec.get("hkey"))
+    return World(ctx.program, ctx.private, ctx.chain, hkey=ctx.rec.get("hkey"), port=ctx.rec.get("host_port"))
 
 
 def start_members(ctx, w, names, extra=None, active=None, mine=True):
@@ -905,7 +1486,7 @@ def leave_alone(ctx, p, name, label):
     sent = " ".join(ln for ln in p.lines if "broadcast-queued" in ln or "package-queued" in ln)
     steps = []
     for x in plan:
-        st = json.loads(chain.esplora(chain.servers[0][0], "/tx/%s/status" % x)[1])
+        st = chain.tx_status(x)
         how = "already" if x in already else ("package" if "parent=" + x in sent else "alone" if "txid=" + x in sent else "?")
         steps.append({"node": node_of.get(x), "txid": x, "block": st.get("block_height"), "how": how,
                       "conf": chain.confirmations(x)})
@@ -936,6 +1517,7 @@ def member_ledger(ctx):
     sweeps = {s["node"]: s for s in rec.get("sweeps", [])}
     roles = rec.get("roles", {})
     remainder = rec.get("tree_left", [])
+    by = {tuple_coin(i): s["txid"] for s in rec.get("recovered", []) for i in s["inputs"]}
     out = {}
     for name in sorted(rec["plans"], key=num):
         k = idx[name]
@@ -951,18 +1533,20 @@ def member_ledger(ctx):
             on = chain.confirmations(tr[path[-1]]["txid"]) >= 1
             row.update(ended="tree", leaf=tr[path[-1]]["txid"], leaf_on_chain=on,
                        leaf_outputs=[o["value"] for o in leaf["outputs"]])
-            # What is left for this member, to the satoshi: its leaf's channel and spare outputs if its leaf
-            # is on chain; else the output of the last confirmed step of its path that leads to it.
+            # What its path left in the tree for this member, to the satoshi: its leaf's channel and spare
+            # outputs if its leaf is on chain; else the output of the last confirmed step of its path that
+            # leads to it. Each is swept by the host's recovery (P5): nothing stays in the tree.
             if on:
                 mine = [(tr[path[-1]]["txid"], v) for v, o in enumerate(leaf["outputs"]) if o["script"] != P2A]
-                ok = [leaf["outputs"][v]["value"] for _, v in mine] == [CHANNEL_SAT, CHANNEL_SAT]
+                sat = {m: leaf["outputs"][m[1]]["value"] for m in mine}
+                ok = [sat[m] for m in mine] == [CHANNEL_SAT, CHANNEL_SAT]
             else:
                 j = max(n for n, i in enumerate(path) if chain.confirmations(tr[i]["txid"]) >= 1)
                 mine = [(tr[path[j]]["txid"], int(tr[path[j + 1]]["vout"]))]
+                sat = {mine[0]: parse_tx(bytes.fromhex(tr[path[j]]["tx"]))["outputs"][mine[0][1]]["value"]}
                 ok = True
-            rem = {(o["txid"], o["vout"]): o["value"] for o in remainder}
-            ok = ok and all(m in rem for m in mine)
-            row.update(left=[{"outpoint": "%s:%d" % m, "sat": rem.get(m)} for m in mine])
+            ok = ok and not remainder and all(m in by for m in mine)
+            row.update(left=[{"outpoint": "%s:%d" % m, "sat": sat[m], "swept_by": by.get(m)} for m in mine])
         elif c in sweeps:
             s = sweeps[c]
             row.update(ended="host_sweep", sweep=s["txid"], back=s["out"], fee=s["fee"])
@@ -972,7 +1556,7 @@ def member_ledger(ctx):
             ok = False
         rec.check(ok, "member %s (%s, tree member %d, depth %d): root output %d of %d sat %s" % (
             name, row["role"] or "-", k, row["depth"], vout, value,
-            "spent by its branch's kickoff %s; its leaf %s %s; left for it in the tree (P5): %s" % (
+            "spent by its branch's kickoff %s; its leaf %s %s; what its path left, swept by the host (P5): %s" % (
                 (row.get("spent_by") or "")[:16], (row.get("leaf") or "")[:16],
                 "on chain" if row.get("leaf_on_chain") else "not on chain", row.get("left"))
             if row["ended"] == "tree" else
@@ -1038,16 +1622,17 @@ def host_root_sweep(ctx, w, owed_check=None):
             rec.check(len(owed) == 1 and str(owed[0]) not in [x["node"] for x in o2["spend"]],
                       "S4: with member %d owed (--test-owed) the output above it is refused (node %s)" % (owed_check, owed))
         f = w.sweep(L - 1, "--test-sweep-force")
-        if not rec.check(chain.tip() == L - 1, "the chain's tip is L - 1 = %d for the non-final check (it is %d)" % (L - 1, chain.tip())):
+        if not rec.check(chain.tip(fresh=True) == L - 1, "the chain's tip is L - 1 = %d for the non-final check (it is %d)"
+                         % (L - 1, chain.tip(fresh=True))):
             # Past L - 1 (a late resume): these spends would be final; nothing is sent early, the check fails.
             f["spend"] = []
         for x in f["spend"]:
             if not unspent(int(x["node"])):
                 continue
-            if not rec.check(chain.tip() == L - 1, "the tip is still L - 1 before sending node %s's spend early" % x["node"]):
+            if not rec.check(chain.tip(fresh=True) == L - 1, "the tip is still L - 1 before sending node %s's spend early" % x["node"]):
                 break       # a block came in: these spends would be final now; send nothing early
-            res = chain.broadcast(x["tx"])
-            rec.check(not any(ok for _, ok, _ in res) and all("non-final" in a for _, _, a in res),
+            res = chain.answered(chain.broadcast(x["tx"]))
+            rec.check(res and not any(ok for _, ok, _ in res) and all("non-final" in a for _, _, a in res),
                       "at tip L - 1 every server refuses the host's spend of node %s as non-final (%s)"
                       % (x["node"], "; ".join(a[:60] for _, _, a in res)))
         rec.finish("early", L=L)
@@ -1075,8 +1660,8 @@ def host_root_sweep(ctx, w, owed_check=None):
         rec.finish("sweep", sweeps=sent)
     for s in rec["sweeps"]:
         rec.check(chain.wait_conf(s["txid"], BURIAL, "the sweep buried"), "the host's spend %s is buried (%d blocks)" % (s["txid"][:16], BURIAL))
-        st = json.loads(chain.esplora(chain.servers[0][0], "/tx/%s/status" % s["txid"])[1])
-        rec.check(st["block_height"] >= s["locktime"] + 1, "it was mined from block L + 1 (block %d)" % st["block_height"])
+        st = chain.tx_status(s["txid"])
+        rec.check(st.get("block_height", 0) >= s["locktime"] + 1, "it was mined from block L + 1 (block %d)" % st["block_height"])
 
 
 def host_script(ctx):
@@ -1085,11 +1670,157 @@ def host_script(ctx):
     return parse_tx(bytes.fromhex(ctx.chain.raw(s[0]["txid"])))["outputs"][0]["script"] if s else None
 
 
-def run_ledger(ctx, standin):
+BECH32 = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+
+
+def taproot_script(addr):
+    """The output script of a segwit v1 (bech32m) address, decoded here from the address alone; None
+    if it is not one."""
+    hrp, _, data = addr.lower().rpartition("1")
+    if not hrp or len(data) < 7 or any(c not in BECH32 for c in data):
+        return None
+    d = [BECH32.index(c) for c in data]
+    chk = 1
+    for v in [ord(c) >> 5 for c in hrp] + [0] + [ord(c) & 31 for c in hrp] + d:
+        top, chk = chk >> 25, (chk & 0x1ffffff) << 5 ^ v
+        for i, g in enumerate((0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3)):
+            chk ^= g if (top >> i) & 1 else 0
+    if chk != 0x2bc830a3 or d[0] != 1:
+        return None
+    acc, bits, prog = 0, 0, []
+    for v in d[1:-6]:
+        acc, bits = (acc << 5) | v, bits + 5
+        if bits >= 8:
+            bits -= 8
+            prog.append((acc >> bits) & 0xff)
+    if bits >= 5 or acc & ((1 << bits) - 1) or len(prog) != 32:
+        return None
+    return "5120" + bytes(prog).hex()
+
+
+def host_recover(ctx, interrupt=False):
+    """P5 (#181): what the host's root-output spends leave in the tree (the leaves' channel outputs from
+    H_leaf, their spare liquidity 144 blocks after the leaf, the untouched subtrees below a member's
+    path from E - 15 and E - 25) is swept by the host's own program, its exit engine on, to receive
+    addresses of its own wallet. The host runs until every such output is spent and the spends buried;
+    each spend must take only outputs left in the tree and pay one address the host named as its sweep
+    destination, at 0.1 sat/vB. Nothing is left in the tree after it. The step is recorded done only
+    then; otherwise it raises, and a resumed run starts the host again (an output that appeared since,
+    a tree transaction confirmed late, joins what it must sweep)."""
+    rec, chain = ctx.rec, ctx.chain
+    if rec.done("recover"):
+        return
+    left = list(rec.get("recover_left", []))
+    known = {(o["txid"], o["vout"]) for o in left}
+    new = [o for o in tree_left(ctx) if (o["txid"], o["vout"]) not in known]
+    if new or not rec.done("recover-left"):
+        left += new
+        rec.finish("recover-left", recover_left=left)
+    w = world(ctx)
+    held = {"%s:%d" % (o["txid"], o["vout"]): o["value"] for o in left}
+
+    def spender(op):
+        return (chain.outspend(*tuple_coin(op)) or {}).get("txid")
+
+    def buried():
+        return all(spender(op) and chain.confirmations(spender(op)) >= BURIAL for op in held)
+
+    if left and not buried():
+        n = len(tree(rec))
+        rec.log("driver", "%d outputs, %d sat, left in the tree: the host's program started to sweep them (P5)"
+                % (len(left), sum(held.values())), chain.tip())
+        try:
+            h = w.host(*chain.fast_args())
+            rec.check(lobby.started(h) and h.wait_for(r"exit-hold-ok nodes=%d " % n, timeout=ctx.slow(60, 600)) is not None,
+                      "the host's program starts and its signer holds the factory's %d-transaction tree" % n)
+            if chain.name == "regtest":
+                # One block at a time, each only once the host's view is synced at the tip: its engine
+                # decides on a synced view only (action.h), so blocks mined faster than it reads them
+                # would starve it.
+                end, ok = time.time() + 1200, buried()
+                while not ok and time.time() < end:
+                    if interrupt and slice1.has(h, r"exit-sweep-signed "):
+                        break       # the test's interruption: the host stopped after its first sweep
+                    h.wait_for(r"chain-tip-synced height=%d\b" % chain.tip(), timeout=60)
+                    time.sleep(1)
+                    ok = buried()
+                    if not ok:
+                        chain.mine(1)
+            else:
+                ok = chain.wait_until(buried, "the host's sweeps of what is left in the tree, buried",
+                                      timeout=72 * 3600)
+            rec.check(ok, "every output left in the tree is spent and buried (%d blocks)" % BURIAL)
+            rec.check(not bad_lines([h]), "the host's recovery: no bad line (%s)" % bad_lines([h])[:2])
+        finally:
+            w.stop()
+            kill_all(w.procs)
+    # The host's sweep destinations, from every run of its program (a resumed run included).
+    dests = {}
+    for f in sorted(os.listdir(w.logs)):
+        if f.startswith("host-"):
+            with open(os.path.join(w.logs, f), errors="replace") as fh:
+                for m in re.finditer(r"exit-destination-address index=(\d+) address=(\w+)", fh.read()):
+                    dests[taproot_script(m.group(2))] = int(m.group(1))
+    dests.pop(None, None)
+    rows = []
+    for txid in sorted({spender(op) for op in held} - {None}):
+        tx = parse_tx(bytes.fromhex(chain.raw(txid)))
+        ins = ["%s:%d" % (i["prev_txid"], i["prev_vout"]) for i in tx["inputs"]]
+        outs = tx["outputs"]
+        s = {"txid": txid, "inputs": ins, "out": sum(o["value"] for o in outs), "vsize": tx["vsize"], "n_out": len(outs),
+             "script": outs[0]["script"] if outs else "", "index": dests.get(outs[0]["script"]) if outs else None}
+        s["fee"] = sum(held.get(i, 0) for i in ins) - s["out"]
+        rec.check(all(i in held for i in ins) and len(outs) == 1 and s["index"] is not None,
+                  "the host's sweep %s spends only outputs left in the tree (%d) and pays %d sat to its own receive "
+                  "index %s" % (txid[:16], len(ins), s["out"], s["index"]))
+        rec.check(s["vsize"] * 0.1 <= s["fee"] < s["vsize"] * 0.1 + 1,
+                  "the sweep %s pays 0.1 sat/vB (%d sat, %d vB)" % (txid[:16], s["fee"], s["vsize"]))
+        rows.append(s)
+    swept = {i for s in rows for i in s["inputs"]}
+    rec.check(set(held) <= swept, "every output left in the tree is swept by the host (%d of %d)" % (len(swept & set(held)), len(held)))
+    rec.check(sum(s["out"] + s["fee"] for s in rows) == sum(held.values()),
+              "the host's recovery: %d sat left in the tree = %d sat back + %d sat fees" % (
+                  sum(held.values()), sum(s["out"] for s in rows), sum(s["fee"] for s in rows)))
+    whole = (buried() and set(held) <= swept and sum(s["out"] + s["fee"] for s in rows) == sum(held.values())
+             and all(all(i in held for i in s["inputs"]) and s["index"] is not None and s["n_out"] == 1
+                     and s["vsize"] * 0.1 <= s["fee"] < s["vsize"] * 0.1 + 1 for s in rows)
+             and not tree_left(ctx))
+    if not whole:
+        # Not recorded as done: running the driver again on this --out starts the host again.
+        raise RuntimeError("the host's recovery is not complete: resume the run")
+    rec.finish("recover", recovered=rows, recovered_sat=sum(s["out"] for s in rows),
+               recovered_fee=sum(s["fee"] for s in rows))
+
+
+def recover(ctx):
+    """host_recover, then the ledger. With --test-interrupt-recover (regtest only), the recovery is first
+    interrupted (the host stopped after its first sweep is signed, as by the server's restart) and then
+    resumed as a new run of the driver would: from the state saved on disk, its failures not carried."""
+    rec = ctx.rec
+    if ctx.args.test_interrupt_recover and not rec.done("recover-interrupted"):
+        before = list(rec.failures)
+        try:
+            host_recover(ctx, interrupt=True)
+            run_ledger(ctx)
+            stopped = "none"
+        except RuntimeError as e:
+            stopped = str(e)
+        left = tree_left(ctx)
+        rec.finish("recover-interrupted", interrupted_left=len(left), interrupted_how=stopped)
+        rec.log("driver", "the recovery interrupted (%s), %d outputs still in the tree: resumed from state.json"
+                % (stopped, len(left)), ctx.chain.tip())
+        rec.state = Record(ctx.out).state
+        rec.failures = before
+    host_recover(ctx)
+    run_ledger(ctx)
+
+
+def run_ledger(ctx):
     rec = ctx.rec
     if rec.done("ledger"):
         return
-    back = sum(s["out"] for s in rec["sweeps"])
+    recovered = rec.get("recovered", [])
+    back = sum(s["out"] for s in rec["sweeps"]) + sum(s["out"] for s in recovered)
     ftxid, fvout = tuple_coin(rec["funding"])
     ftx = parse_tx(bytes.fromhex(ctx.chain.raw(ftxid)))
     change = [o for i, o in enumerate(ftx["outputs"]) if i != fvout]
@@ -1101,31 +1832,28 @@ def run_ledger(ctx, standin):
     if not rec.check(hs is not None, "the host's spends name its script"):
         raise RuntimeError("no host spend on chain")
     a = ["--follow", rec["funding"], "--funding", str(rec["coin_sat"]), "--tree-file", os.path.join(ctx.out, "tree.txt"),
-         "--min-conf", str(BURIAL), "--group", "host=" + hs, "--expect", "host=%d" % back]
+         "--min-conf", str(BURIAL)]
+    # The host's group: its root-output spends' address and the sweep destinations of its recovery (P5).
+    for s in sorted({hs} | {s["script"] for s in recovered}):
+        a += ["--group", "host=" + s]
+    a += ["--expect", "host=%d" % back]
     for o in change:
         a += ["--group", "change=" + o["script"]]
     if change:
         a += ["--expect", "change=%d" % sum(o["value"] for o in change)]
     rec.state["values"]["change_sat"] = sum(o["value"] for o in change)
+    # Every run recovers its factory whole: an unspent non-anchor output of a confirmed tree transaction
+    # fails here, and any other output left (a stranger's script) fails the ledger.
     left = tree_left(ctx)
-    if left:
-        # What the host cannot sweep yet (regtest only: P5's deeper and spare sweeps): every unspent
-        # non-anchor output of a confirmed tree transaction, named and pinned to the satoshi; anything else
-        # left (a stranger's script) fails the ledger.
-        if not rec.check(standin, "nothing is left in the tree of a factory the run recovers whole"):
-            raise RuntimeError("tree outputs left")
-        for o in left:
-            a += ["--group", "tree=" + o["script"]]
-        a += ["--expect", "tree=%d" % sum(o["value"] for o in left)]
+    if not rec.check(not left, "nothing is left in the tree (%d outputs, %d sat)" % (len(left), sum(o["value"] for o in left))):
+        raise RuntimeError("tree outputs left")
     rc, out = ledger(ctx, a, ctx.m.name)
     groups = {g: int(v) for g, v in re.findall(r"^group (\S+) (\d+)$", out, re.M)}
-    rec.check(rc == 0, "ledger: funding output %d sat = tree fees + anchors + the host's spends' fees + %d sat back%s, "
+    rec.check(rc == 0, "ledger: funding output %d sat = tree fees + anchors + the host's spends' fees + %d sat back, "
               "from both servers' confirmed transactions alone (%s)" % (
-                  rec["amount"], back, " + %d sat left in the tree (P5)" % sum(o["value"] for o in left) if left else "",
-                  out.strip().splitlines()[-1][:160] if out.strip() else ""))
-    rec.check(groups.get("tree", 0) == sum(o["value"] for o in left) and groups.get("host") == back,
-              "ledger groups: host %s = %d, tree %s = %d" % (groups.get("host"), back, groups.get("tree", 0), sum(o["value"] for o in left)))
-    rec.finish("ledger", ledger_groups=groups, tree_left=left, tree_left_sat=sum(o["value"] for o in left))
+                  rec["amount"], back, out.strip().splitlines()[-1][:160] if out.strip() else ""))
+    rec.check(groups.get("host") == back, "ledger group host: %s = %d" % (groups.get("host"), back))
+    rec.finish("ledger", ledger_groups=groups, tree_left=left, tree_left_sat=0)
 
 
 def tree_left(ctx):
@@ -1146,11 +1874,135 @@ def tree_left(ctx):
     return out
 
 
+CLOSE_APPROVE, CLOSE_CLOSE = 0x0704, 0x0705     # local-api.md 16.5 through the test commands (spec/close.md)
+
+
+def close_shape(ctx, raw):
+    """The close's shape (spec/close.md): one input, the funding, nSequence 1, version 3, lock time 0; the
+    host's output (P2TR) then the 240-sat anchor; the fee at 0.1 sat/vB of its size. (tx, fee) or None."""
+    rec = ctx.rec
+    tx = parse_tx(bytes.fromhex(raw))
+    outs = tx["outputs"]
+    fee = rec["amount"] - sum(o["value"] for o in outs)
+    ok = ([(i["prev_txid"], i["prev_vout"], i["sequence"]) for i in tx["inputs"]] == [tuple_coin(rec["funding"]) + (1,)]
+          and tx["version"] == 3 and tx["locktime"] == 0 and len(outs) == 2
+          and (outs[1]["value"], outs[1]["script"]) == (ANCHOR_SAT, P2A)
+          and outs[0]["script"].startswith("5120") and len(outs[0]["script"]) == 68
+          and tx["vsize"] * FEE_RATE_SAT_KVB <= fee * 1000 < tx["vsize"] * FEE_RATE_SAT_KVB + 1000)
+    return (tx, fee) if ok else None
+
+
+def run_close(ctx):
+    """F10, S14 (spec/close.md, the cooperative close): host + 4, Live, every party stopped; then the host
+    and every member started again, every member approves (0x0704), the host closes (0x0705, 0.1 sat/vB).
+    From the chain: one transaction spends the funding, the rules' close, paying the host its output and
+    each member its balance (0 sat: owed nothing, INTERIM, so no member output); every party sends that same
+    txid and, at depth B, records it buried with its own amount; the root kickoff is refused (its input
+    spent). The ledger names every output: host, anchor and the funding's change, to the satoshi."""
+    rec, chain = ctx.rec, ctx.chain
+    formed_factory(ctx)
+    names = sorted(rec["plans"], key=num)
+    tag, scope = rec["tag"], bytes.fromhex(rec["scope"])
+    ftxid, fvout = tuple_coin(rec["funding"])
+    if not rec.done("close"):
+        ww = world(ctx)
+        try:
+            h = ww.host(*chain.fast_args())
+            if not rec.check(lobby.started(h), "F10: the host starts again"):
+                raise RuntimeError("host")
+            ps = start_members(ctx, ww, names)
+            rec.check(h.wait_for(r"wallet-coins count=", timeout=ctx.slow(60, 900)) is not None, "F10: the host's wallet is read")
+            res = {}
+            for n in names:
+                mk = ps[n].mark()
+                ps[n].send(cmd(CLOSE_APPROVE, (12, scope), (14, bytes([1]))))
+                r = ps[n].wait_for(r"command-result id=\S* status=(\d+)", timeout=ctx.slow(30, 300), start=mk)
+                res[n] = r.group(1) if r else None
+            if not rec.check(all(v == "200" for v in res.values()), "F10: every member approves the close (%s)" % res):
+                raise RuntimeError("not approved")
+            marks = {p.name: p.mark() for p in [h] + list(ps.values())}
+            mk = h.mark()
+            h.send(cmd(CLOSE_CLOSE, (12, scope), (14, struct.pack(">I", FEE_RATE_SAT_KVB))))
+            r = h.wait_for(r"command-result id=\S* status=(\d+)(?: error=(\S+))?", timeout=ctx.slow(30, 300), start=mk)
+            if not rec.check(r is not None and r.group(1) == "202", "F10: the host's close is taken (202; %s)" % (r.group(0) if r else None)):
+                raise RuntimeError("close refused")
+            spent = lambda: (chain.outspend(ftxid, fvout) or {}).get("txid")  # noqa: E731
+            if not rec.check(chain.wait_until(lambda: spent() is not None, "the close sent", timeout=ctx.slow(180, 3600), step=2),
+                             "F10: a transaction spends the funding"):
+                raise RuntimeError("no close on chain")
+            ctxid = spent()
+            shape = close_shape(ctx, chain.raw(ctxid) or "")
+            if not rec.check(shape is not None, "F10: %s is the rules' close: the funding its one input (nSequence 1), "
+                             "version 3, the host's output and the 240-sat anchor, the fee at 0.1 sat/vB" % ctxid):
+                raise RuntimeError("not the close")
+            tx, fee = shape
+            host_sat, host_spk = tx["outputs"][0]["value"], tx["outputs"][0]["script"]
+            rec.check(host_sat + ANCHOR_SAT + fee == rec["amount"],
+                      "F10: %d = host %d + anchor 240 + fee %d (%d vB): each member's balance is 0 (owed nothing), "
+                      "so no member output" % (rec["amount"], host_sat, fee, tx["vsize"]))
+            sent = lambda p: any(p.count(r"txid=%s" % x, marks[p.name]) for x in (ctxid, bytes.fromhex(ctxid)[::-1].hex()))  # noqa: E731
+            rec.check(chain.wait_until(lambda: all(sent(p) for p in [h] + list(ps.values())), "everyone sends it",
+                                       timeout=ctx.slow(60, 1800), step=2),
+                      "F10: the host and every member hold the same signed close and send it")
+            rec.check(chain.wait_conf(ctxid, BURIAL, "the close buried"), "F10: the close is buried (%d blocks)" % BURIAL)
+            buried = lambda p: p.find(r"close-buried scope=%s amount=(\d+)" % tag)[1]  # noqa: E731
+            ok = chain.wait_until(lambda: all(buried(p) for p in [h] + list(ps.values())), "everyone records it",
+                                  timeout=ctx.slow(120, 3600), step=2)
+            amounts = {p.name.split("-")[0]: int(buried(p).group(1)) if buried(p) else None for p in [h] + list(ps.values())}
+            rec.check(ok and amounts.get("host") == host_sat and all(amounts.get(n) == 0 for n in names),
+                      "F10: every party records the close buried with its amount: host %d, each member 0 (%s)" % (host_sat, amounts))
+            # The host's output pays its own wallet: the receive index its program took for this factory's
+            # destination (as P5's sweeps are checked), kept for the sweep back (section 7).
+            dests = {taproot_script(m.group(2)): int(m.group(1)) for m in
+                     (re.search(r"exit-destination-address index=(\d+) address=(\w+)", ln) for ln in h.lines) if m}
+            host_index = dests.get(host_spk)
+            rec.check(host_index is not None, "F10: the close's host output %s... pays the host wallet's own receive "
+                      "index %s (the host's destinations: %s)" % (host_spk[:20], host_index, sorted(dests.values())))
+            res = chain.broadcast(tree(rec)[0]["tx"])
+            got = chain.answered(res)
+            rec.check(len(got) >= 1 and all(not ok and "missingorspent" in a for _, ok, a in got),
+                      "F10: the root kickoff is refused by every server, each for its input spent (missingorspent): %s"
+                      % "; ".join(a[:90] for _, _, a in res))
+            rec.check(not bad_lines(ps.values()), "F10: no bad line in any member (%s)" % bad_lines(ps.values())[:2])
+            lobby.check = rec.check
+            ww.clean("F10")
+            rec.finish("close", close_txid=ctxid, close_host_sat=host_sat, close_host_script=host_spk, close_host_index=host_index, close_fee=fee,
+                       close_vsize=tx["vsize"], close_amounts=amounts)
+            rec.log("host + %d" % len(names), "the cooperative close %s: host %d, members %s, fee %d" % (
+                ctxid, host_sat, {n: amounts.get(n) for n in names}, fee), chain.tip())
+        finally:
+            ww.stop()
+            kill_all(ww.procs)
+    if not rec.done("ledger"):
+        tf = os.path.join(ctx.out, "close-set.txt")
+        with open(tf, "w") as f:
+            f.write("".join(x["txid"] + "\n" for x in tree(rec).values()) + rec["close_txid"] + "\n")
+        ftx = parse_tx(bytes.fromhex(chain.raw(ftxid)))
+        change = [o for i, o in enumerate(ftx["outputs"]) if i != fvout]
+
+        def args(host_extra=0):
+            a = ["--follow", rec["funding"], "--funding", str(rec["coin_sat"]), "--tree-file", tf, "--min-conf", str(BURIAL),
+                 "--group", "host=" + rec["close_host_script"], "--expect", "host=%d" % (rec["close_host_sat"] + host_extra),
+                 "--expect", "anchor=%d" % ANCHOR_SAT]
+            for o in change:
+                a += ["--group", "change=" + o["script"]]
+            return a + ["--expect", "change=%d" % sum(o["value"] for o in change)]
+        rc, out = ledger(ctx, args(), "close")
+        groups = {g: int(v) for g, v in re.findall(r"^group (\S+) (\d+)$", out, re.M)}
+        rec.check(rc == 0 and set(groups) == {"host", "anchor", "change"},
+                  "F10 ledger: coin %d = funding fee + change %s + close fee %d + host %d + anchor 240, every output named "
+                  "(%s)" % (rec["coin_sat"], groups.get("change"), rec["close_fee"], rec["close_host_sat"],
+                            out.strip().splitlines()[-1][:160] if out.strip() else ""))
+        rc2, out2 = ledger(ctx, args(1), "close-plus1")
+        rec.check(rc2 != 0, "F10 ledger: the same, expecting 1 sat more for the host, fails")
+        rec.finish("ledger", ledger_groups=groups, change_sat=sum(o["value"] for o in change))
+
+
 def run_s1(ctx):
     w = formed_factory(ctx)
     publish_root(ctx, w, package=ctx.args.kickoff == "package")
     host_root_sweep(ctx, w)
-    run_ledger(ctx, standin=False)
+    run_ledger(ctx)
     if ctx.args.kickoff == "package":
         ctx.rec.check(bool(ctx.rec["root_child"]), "S12 4: the root kickoff went as a package with its anchor-only child")
     members_at_end(ctx, sorted(ctx.rec["plans"], key=num), "S1: the members, started again after the host's recovery")
@@ -1213,7 +2065,7 @@ def run_life(ctx):
             kill_all(ww.procs)
         rec.finish("exits")
     host_root_sweep(ctx, w, owed_check=tree_index(rec)[roles["S4 owed check"]])
-    run_ledger(ctx, standin=True)
+    recover(ctx)
     member_ledger(ctx)
     members_at_end(ctx, sorted(rec["plans"], key=num), "the full life's end")
 
@@ -1326,7 +2178,7 @@ def run_wide(ctx):
         host_root_sweep(ctx, w)
     off = one["OFF"]
     members_at_end(ctx, [off], "OFF %s, offline since Live, started after the sweep is buried" % off, key="offline")
-    run_ledger(ctx, standin=True)
+    recover(ctx)
     member_ledger(ctx)
     members_at_end(ctx, sorted(rec["plans"], key=num), "every member at the end")
 
@@ -1457,7 +2309,7 @@ def run_s6(ctx):
     w = formed_factory(ctx)
     publish_root(ctx, w, package=False)
     host_root_sweep(ctx, w)
-    run_ledger(ctx, standin=False)
+    run_ledger(ctx)
     members_at_end(ctx, sorted(rec["plans"], key=num), "S6: the members, after the host's recovery")
 
 
@@ -1602,7 +2454,7 @@ def run_s10(ctx):
 
 
 RUNNERS = {"s12": run_s12, "s5": run_s5, "s1": run_s1, "life": run_life, "wide": run_wide, "s6": run_s6,
-           "s9": run_s9, "s10": run_s10}
+           "s9": run_s9, "s10": run_s10, "close": run_close}
 
 
 class Ctx:
@@ -1613,6 +2465,37 @@ class Ctx:
 
     def slow(self, regtest_s, signet_s):
         return regtest_s if self.chain.name == "regtest" else signet_s
+
+
+def resumed_run(out):
+    return bool(out) and os.path.exists(os.path.join(out, "state.json"))
+
+
+def fund_doubt_text(rec, why):
+    r = rec.get("fund_request") or {}
+    return ("STOP: check the paying wallet (FUNDS.md) before anything else. %s. The request: %s sat to %s, at %s "
+            "(--out %s). This driver never runs the funding command again for this run. If the wallet paid it once, "
+            "resume with the same command and --funding-checked: the driver then waits for that coin. If it did not "
+            "pay, start a new --out. If it paid more than once, recover the host wallet's coins (runbook 7)."
+            % (why[:1].upper() + why[1:], r.get("sat"), r.get("address"), r.get("at"), rec.out))
+
+
+def hooks(rec, chain, outages, restart_after):
+    """The dry run's faults, each fired once, when its step is recorded."""
+    fired = set(rec.state["values"].get("test_outages_fired", []))
+
+    def on(step):
+        for i, (st, who, secs) in enumerate(outages):
+            if st == step and i not in fired:
+                fired.add(i)
+                rec.state["values"]["test_outages_fired"] = sorted(fired)
+                rec.save()
+                rec.log("driver", "test: the servers %s drop every connection for %d s, from now (after step %s)"
+                        % (who, secs, step))
+                chain.outage(who, secs)
+        if restart_after and step == restart_after:
+            raise TestRestart()
+    rec.hooks.append(on)
 
 
 def listing(chain):
@@ -1631,12 +2514,35 @@ def main():
     ap.add_argument("--out", help="this run's folder (resumed if it holds a state.json)")
     ap.add_argument("--bitcoin-bin", default=os.environ.get("GZ_BITCOIN_BIN", ""))
     ap.add_argument("--kickoff", choices=("alone", "package"), default="alone", help="s1: how the root kickoff is sent")
-    ap.add_argument("--fund-cmd", default="", help="signet: the approved command that pays {address} {sat}")
+    ap.add_argument("--fund-cmd", default="", help="signet: the approved command that pays {address} {sat} (run "
+                    "once per run, ever: the request is recorded before it runs); regtest: the dry run's stand-in")
+    ap.add_argument("--fund-timeout-s", type=int, default=600,
+                    help="the funding command's time; past it, it is stopped and the run stops in doubt")
+    ap.add_argument("--funding-checked", action="store_true",
+                    help="resume after a funding doubt: the operator checked the paying wallet and it paid once; "
+                         "the driver waits for that coin (it never runs the funding command again)")
+    ap.add_argument("--test-resume-checked", action="store_true",
+                    help="regtest: after a funding doubt, start again from state.json with --funding-checked")
     ap.add_argument("--change-index", type=int, default=None,
                     help="signet: {change} in --fund-cmd (the paying wallet's next unused change index, FUNDS.md)")
     ap.add_argument("--standing-approval", action="store_true",
                     help="signet: the coordinator starts the run under the owner's standing approval")
-    ap.add_argument("--poll-s", type=int, default=60, help="signet: seconds between reads of the servers")
+    ap.add_argument("--test-interrupt-recover", action="store_true",
+                    help="regtest, life and wide: interrupt the host's recovery after its first sweep, then resume it")
+    ap.add_argument("--poll-s", type=int, default=120,
+                    help="signet: seconds between reads of the servers, the driver's and the programs' (default 120)")
+    ap.add_argument("--net-patience-s", type=int, default=None,
+                    help="how long no source may answer before the run stops, resumable (signet 21600, regtest 600)")
+    ap.add_argument("--node-rpc", default="",
+                    help="signet: our own node's RPC on this machine (http://127.0.0.1:PORT), one more source: "
+                         "read-only calls and sendrawtransaction only")
+    ap.add_argument("--node-cookie", default="", help="with --node-rpc: the path of the node's RPC cookie file")
+    ap.add_argument("--test-node-rpc", action="store_true", help="regtest: alpha's RPC as our own node (--node-rpc)")
+    ap.add_argument("--test-outage", action="append", default=[], metavar="STEP:WHO:SECONDS",
+                    help="regtest: once STEP is recorded, the look-alikes WHO (all, alpha, beta) drop every "
+                         "connection for SECONDS")
+    ap.add_argument("--test-restart-after", default="", metavar="STEP",
+                    help="regtest: once STEP is recorded the driver stops and starts again from state.json")
     ap.add_argument("--fee-rate", type=float, default=0.1, help="sat/vB; only 0.1 is accepted (the owner's rule)")
     args = ap.parse_args()
     if args.list:
@@ -1649,6 +2555,23 @@ def main():
     m = MILESTONES[args.milestone]
     args.program, args.chain_tool, args.out = (os.path.abspath(args.program), os.path.abspath(args.chain_tool),
                                                os.path.abspath(args.out))
+    if args.test_interrupt_recover and (args.chain != "regtest" or args.milestone not in ("life", "wide")):
+        ap.error("--test-interrupt-recover is for life and wide on regtest")
+    if args.chain != "regtest" and (args.test_node_rpc or args.test_outage or args.test_restart_after
+                                    or args.test_resume_checked):
+        ap.error("--test-node-rpc, --test-outage, --test-restart-after and --test-resume-checked are for regtest")
+    if args.funding_checked and not resumed_run(args.out):
+        ap.error("--funding-checked resumes a run whose funding is in doubt: give its --out")
+    outages = []
+    for o in args.test_outage:
+        x = o.split(":")
+        if len(x) != 3 or x[1] not in ("all", "alpha", "beta") or not x[2].isdigit():
+            ap.error("--test-outage is STEP:all|alpha|beta:SECONDS")
+        outages.append((x[0], x[1], int(x[2])))
+    if bool(args.node_rpc) != bool(args.node_cookie) or (args.node_rpc and args.chain != "signet"):
+        ap.error("--node-rpc and --node-cookie go together, on signet (regtest: --test-node-rpc)")
+    if args.poll_s < 30 and args.chain == "signet":
+        ap.error("--poll-s is at least 30 on signet (the public servers' load)")
     if args.chain == "signet":
         if not args.standing_approval:
             ap.error("signet moves coins: the coordinator starts it, with --standing-approval")
@@ -1686,16 +2609,61 @@ def main():
             # A node pair of its own; runs started together can race for a free port: up to three tries.
             for k in range(3):
                 try:
-                    chain = RegtestBackend(args.bitcoin_bin, os.path.join(args.out, "chain" if k == 0 else "chain-%d" % k), rec)
+                    chain = RegtestBackend(args.bitcoin_bin, os.path.join(args.out, "chain" if k == 0 else "chain-%d" % k), rec,
+                                           node=args.test_node_rpc)
                     break
                 except (RuntimeError, SystemExit) as e:   # regtest_kit says SystemExit when a node exits at start
                     rec.log("driver", "the regtest pair did not start (%s); try %d of 3" % (str(e)[:120], k + 1))
                     if k == 2:
                         raise RuntimeError("the regtest pair did not start: %s" % str(e)[:200])
         else:
-            chain = SignetBackend(args.out, rec, args.fund_cmd, args.change_index, args.poll_s)
-        ctx = Ctx(args, chain, rec, m)
-        RUNNERS[m.name](ctx)
+            node = None
+            if args.node_rpc:
+                node = NodeRpc(args.node_rpc, os.path.abspath(args.node_cookie), "signet")
+                try:
+                    rec.log("driver", "our own node answers at height %s (transaction index: %s)" % (
+                        node.check(), "yes" if node.txindex else "no"))
+                except Unreachable as e:
+                    rec.log("driver", "our own node does not answer now (%s): asked again later" % e)
+            chain = SignetBackend(args.out, rec, args.fund_cmd, args.change_index, args.poll_s,
+                                  args.net_patience_s or 21600, node=node,
+                                  tip_cache=os.path.join(os.path.dirname(args.out), ".chain-tip.json"))
+        if args.net_patience_s:
+            chain.patience_s = args.net_patience_s
+        chain.out, chain.fund_cmd, chain.change, chain.fund_timeout_s = (args.out, args.fund_cmd, args.change_index,
+                                                                        args.fund_timeout_s)
+        hooks(rec, chain, outages, args.test_restart_after)
+        while True:
+            try:
+                RUNNERS[m.name](Ctx(args, chain, rec, m))
+                break
+            except FundDoubt as e:
+                if not args.test_resume_checked or args.funding_checked:
+                    raise
+                # The dry run plays the operator: the paying wallet checked (it paid once), the same command
+                # again with --funding-checked.
+                rec.log("driver", "STOPPED in doubt: %s" % e)
+                rec.log("driver", "test: the paying wallet is checked (it paid once); the driver starts again with "
+                        "--funding-checked")
+                args.funding_checked = True
+                n = rec.get("test_restarts", 0) + 1
+                failures, rec = rec.failures, Record(args.out)
+                rec.failures = failures
+                rec.state["values"]["test_restarts"] = n
+                rec.save()
+                chain.rec = rec
+                hooks(rec, chain, outages, "")
+            except TestRestart:
+                # As a new driver process on the same --out: it knows only state.json and the files.
+                n = rec.get("test_restarts", 0) + 1
+                rec.log("driver", "test: the driver stops after step %s and starts again from state.json" % args.test_restart_after)
+                failures, rec = rec.failures, Record(args.out)
+                rec.failures = failures
+                rec.state["values"]["test_restarts"] = n
+                rec.save()
+                chain.rec = rec
+                hooks(rec, chain, outages, "")
+                rec.log("driver", "resuming %s from state.json (test restart %d)" % (m.about, n))
     except Exception as e:  # noqa: BLE001 - recorded; the run fails
         err = "%s: %s" % (type(e).__name__, e)
         rec.failures.append(err)

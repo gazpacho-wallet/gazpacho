@@ -113,6 +113,29 @@ typedef struct gz_fake {
     int64_t h_target, h_minimum, h_channel, h_funded_sat;
     char h_name[121];
     char st_buf[5][400];              /* status params, stable until the next status call */
+    /* Slice 1.5 (the "s15" lines, fake_backend.c "Slice 1.5 scene"): a hosted
+     * INTERIM factory to recover, a member factory to leave alone, ended and
+     * abandoned factories, the stuck funding, the schedule, the setup. */
+    int s15;                          /* the scene is on */
+    int rc_state;                     /* the recovery: 0 planned, 1 running, 2 done; -1 no plan */
+    int rc_step;                      /* how far the running recovery got (fake_backend.c RC_) */
+    int rc_auto;                      /* started by itself, not by the call */
+    int rc_previews;                  /* previews made: the id and the address index follow it */
+    char rc_next[24];                 /* the next recover preview (preview_expired: confirm) answers this */
+    int lv_state;                     /* leaving alone: 0 live, 1 leaving, 2 ended */
+    int lv_step;
+    int lv_late, lv_outbid, lv_neighbour;
+    int lv_how;                       /* ended: the exit engine's ended_how (api_exit.h GZ_API_XE_*) */
+    int lv_risk;                      /* exit_progress.at_risk: an unexplained spend of the path seen */
+    int lv_fee;                       /* the leave preview's fee_sat_estimate (0: paid by the anchors) */
+    char lv_next[24];                 /* the next leave-alone preview answers this */
+    int lv_previews;
+    int fw_level;                     /* the stuck funding: 0 none, 1 normal, 2 amber, 3 red, 4 spend-back sent, 5 spent back */
+    int fw_handle;                    /* the funding has a speed-up handle (change) */
+    int fw_sped;                      /* a child was sent */
+    char setup_speed_up[8];           /* the host setting speed_up_output (15.7) */
+    int64_t setup_version;
+    int sched_empty;                  /* the schedule: 1 lists nothing, 2 answers not_in_this_release */
 } gz_fake;
 
 void gz_fake_init(gz_fake *f, int scenario);
@@ -124,7 +147,11 @@ void gz_fake_release(gz_fake *f);
  * member-cancel, host-seats N, host-leave, chain STATE, hold on|off|forever,
  * release, restore-done, files-behind, pp-delay MS, fail-derivation,
  * restart, host-locked N, member-removed, host-moves-fee, join-second,
- * host-counts-unsigned, host-counts-signed.
+ * host-counts-unsigned, host-counts-signed; and Slice 1.5's: s15, recover-next
+ * CODE, recover-step, recover-auto, recover-none, leave-next CODE, leave-step,
+ * leave-late, leave-outbid, leave-at-risk, leave-end ENDED_HOW, leave-fee N, leave-expire, neighbour-left, host-funding, member-funding,
+ * funding-wait normal|amber|red|spend-back|spent-back, speed-up-handle
+ * change|none, attention CODE, member-joined, schedule-empty, schedule-off.
  * Any thread. 0, or -1 for a line it does not know. */
 int gz_fake_cmd(gz_fake *f, const char *line);
 extern const gz_api_backend gz_fake_backend;

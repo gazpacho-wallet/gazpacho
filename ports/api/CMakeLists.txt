@@ -19,7 +19,7 @@ set(GZ_WEB_DIR ${PROJECT_SOURCE_DIR}/web)
 set(GZ_INTERFACE_FILES
   index.html app.css
   js/util.js js/words.js js/api.js js/ui.js js/access.js js/home.js js/conditions.js js/lobbies.js
-  js/host.js js/factory.js js/settings.js js/app.js js/bip39.js js/eff.js)
+  js/host.js js/factory.js js/exits.js js/settings.js js/app.js js/bip39.js js/eff.js)
 set(GZ_INTERFACE_DEPS)
 foreach(f ${GZ_INTERFACE_FILES})
   list(APPEND GZ_INTERFACE_DEPS ${GZ_WEB_DIR}/${f})
@@ -34,7 +34,7 @@ add_custom_command(
   VERBATIM)
 
 add_library(gazpacho_api STATIC
-  json.c util.c http.c route.c session.c derive.c events.c status.c peer.c static.c server.c
+  json.c util.c http.c route.c session.c derive.c events.c status.c peer.c static.c server.c exit_names.c
   ${CMAKE_CURRENT_BINARY_DIR}/static_files.c)
 set_target_properties(gazpacho_api PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_api

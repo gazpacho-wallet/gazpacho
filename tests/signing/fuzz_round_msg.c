@@ -39,13 +39,17 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         REQUIRE(inside(m.round_id, 32, r, n) && inside(m.sig, 64, r, n) && m.signed_len + 66 <= n);
         REQUIRE(inside(m.p.funding_tx, m.p.funding_tx_len, r, n));
         gz_rmsg_propose_in_t in = {m.round_id, m.check_id, m.host_random, m.has_attempt, m.attempt, &m.p,
-                                   m.lstock_hashes, m.distribution, m.distribution_len};
+                                   m.lstock_hashes, m.distribution, m.distribution_len,
+                                   m.close_amounts, m.n_close_amounts, m.close_host_script, m.close_feerate,
+                                   m.close_answers, m.close_answers_len};
         size_t k = gz_rmsg_propose_encode(&in, enc1, sizeof enc1);
         REQUIRE(k > 0 && k <= m.signed_len);           /* unknown odd records are not re-encoded */
         memcpy(enc1 + k, "\xf0\x40", 2); memcpy(enc1 + k + 2, m.sig, 64);
         REQUIRE(gz_rmsg_propose_decode(enc1, k + 66, &m2) == GZ_RMSG_OK);
         gz_rmsg_propose_in_t in2 = {m2.round_id, m2.check_id, m2.host_random, m2.has_attempt, m2.attempt, &m2.p,
-                                    m2.lstock_hashes, m2.distribution, m2.distribution_len};
+                                    m2.lstock_hashes, m2.distribution, m2.distribution_len,
+                                    m2.close_amounts, m2.n_close_amounts, m2.close_host_script, m2.close_feerate,
+                                    m2.close_answers, m2.close_answers_len};
         size_t k2 = gz_rmsg_propose_encode(&in2, enc2, sizeof enc2);
         REQUIRE(k2 == k && memcmp(enc1, enc2, k) == 0);
         REQUIRE(m2.p.n_participants == m.p.n_participants && m2.p.funding_amount == m.p.funding_amount &&

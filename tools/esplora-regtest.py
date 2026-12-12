@@ -27,8 +27,10 @@ Endpoints: /blocks/tip/height, /block-height/N, /block/H/header, /block/H,
 byte order), /fee-estimates, /v1/fees/recommended (mempool.space's form; its
 minimumFee is the node's mempool minimum in sat/vB), POST /tx, and POST
 /txs/package and /v1/txs/package (a JSON array of transactions in hex,
-passed to Core's submitpackage; its answer is returned as Core wrote it, and
-an RPC error is answered 400 with Core's words).
+passed to Core's submitpackage; at /txs/package its answer is written as
+the real servers' electrs writes it, every absent field null; at
+/v1/txs/package as mempool.space's own backend writes it, Core's keys with
+JavaScript's numbers; an RPC error is answered 400 with Core's words).
 
 Options (docs/SLICE-1.5-PLAN.md, P7):
   --name NAME     the operator this server stands for: sent as the
@@ -58,6 +60,10 @@ Options (docs/SLICE-1.5-PLAN.md, P7):
                                    lied about
       "mempool_min": R             the mempool minimum this server reports,
                                    in sat/vB, whatever the node's (S7 run d)
+      "refuse_post": true          every POST is answered 503 and passed to no
+                                   node, as a server that is down for a while
+                                   (program_locked_regtest: a penalty sent
+                                   again at the next block)
                                    at /v1/fees/recommended (minimumFee, the
                                    real mempool.space endpoint). The chain
                                    port does not read it today: S7 run d
@@ -69,6 +75,17 @@ Options (docs/SLICE-1.5-PLAN.md, P7):
                                    refused (400) and never reaches the node,
                                    as a server that will not relay it (S1's
                                    re-send refused; review rev2nd191 F2)
+      "refuse_spend": ["<txid>:<vout>", ...]
+                                   a posted transaction (or package member)
+                                   spending one of these outpoints is
+                                   refused (400) and never reaches the node:
+                                   what every party signed stays held off
+                                   the chain, whatever its txid (S14f(2),
+                                   S14g(2))
+      "drop": true                 every connection is closed at once, with no
+                                   answer, as a server that this machine
+                                   cannot reach (an outage: the signet run of
+                                   2026-12-10; the dry run's --test-outage)
   A missing or unreadable control file is no change.
 """
 import base64
@@ -76,10 +93,15 @@ import hashlib
 import http.client
 import json
 import os
+import socket
 import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+# python3 -I leaves this folder off the path; electrs_format.py is beside us
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from electrs_format import electrs_package_answer, mempool_v1_package_answer  # noqa: E402
 
 DATADIR, RPC_PORT, PORT_FILE = sys.argv[1], int(sys.argv[2]), sys.argv[3]
 NAME, CONTROL_FILE, PACKAGE_DEFAULT = "", "", True
@@ -105,7 +127,10 @@ class Control:
         self.stamp = None
         self.package, self.hide, self.freeze_at, self.mempool_min = PACKAGE_DEFAULT, set(), None, None
         self.refuse = set()
+        self.refuse_spend = set()
         self.lie = {}
+        self.refuse_post = False
+        self.drop = False
 
     def refresh(self):
         """Reads the control file again when its contents changed (compared by
@@ -133,6 +158,10 @@ class Control:
             refuse = c.get("refuse", [])
             if not isinstance(refuse, list) or not all(isinstance(t, str) for t in refuse):
                 raise ValueError("refuse is not a list of txids")
+            refuse_spend = c.get("refuse_spend", [])
+            if not isinstance(refuse_spend, list) or not all(
+                    isinstance(o, str) and len(o.split(":")) == 2 and o.split(":")[1].isdigit() for o in refuse_spend):
+                raise ValueError("refuse_spend is not a list of txid:vout")
             package = c.get("package", PACKAGE_DEFAULT)
             if not isinstance(package, bool):
                 raise ValueError("package is not true or false")
@@ -141,6 +170,12 @@ class Control:
                 raise ValueError("freeze_at is not a height")
             if mempool_min is not None and (isinstance(mempool_min, bool) or not isinstance(mempool_min, (int, float))):
                 raise ValueError("mempool_min is not a number")
+            refuse_post = c.get("refuse_post", False)
+            if not isinstance(refuse_post, bool):
+                raise ValueError("refuse_post is not true or false")
+            drop = c.get("drop", False)
+            if not isinstance(drop, bool):
+                raise ValueError("drop is not true or false")
             lie = c.get("lie", {})
             if not isinstance(lie, dict) or not all(isinstance(t, str) and isinstance(d, int) and
                                                     not isinstance(d, bool) and d >= 1 for t, d in lie.items()):
@@ -149,11 +184,14 @@ class Control:
             sys.stderr.write("esplora-regtest: control file refused (%s); the last good one stays%s" % (e, chr(10)))
             return
         self.package = package
+        self.drop = drop
         self.hide = {t.lower() for t in hide}
         self.refuse = {t.lower() for t in refuse}
+        self.refuse_spend = {(o.split(":")[0].lower(), int(o.split(":")[1])) for o in refuse_spend}
         self.freeze_at = freeze_at
         self.lie = {t.lower(): d for t, d in lie.items()}
         self.mempool_min = None if mempool_min is None else float(mempool_min)
+        self.refuse_post = refuse_post
 
 
 CTL = Control()
@@ -290,8 +328,11 @@ def spends():
     return moutputs, chain, mem
 
 
-def package(body):
-    """POST /txs/package: Core's submitpackage, its answer as Core wrote it."""
+def package(body, v1=False):
+    """POST /txs/package: Core's submitpackage, its answer as Esplora's electrs
+    writes it (both public servers' /txs/package). POST /v1/txs/package (v1):
+    as mempool.space's own backend writes it, Core's keys with JavaScript's
+    numbers (tools/electrs_format.py)."""
     try:
         txs = json.loads(body.decode())
     except (UnicodeDecodeError, ValueError):
@@ -299,22 +340,24 @@ def package(body):
     if not isinstance(txs, list) or not all(isinstance(t, str) for t in txs):
         return 400, "text/plain", b"Invalid package: not an array of hex strings"
     try:
-        result, text = rpc_text("submitpackage", txs)
+        result, _ = rpc_text("submitpackage", txs)
     except RuntimeError as e:
         return 400, "text/plain", ("submitpackage RPC error: " + str(e)).encode()
-    # The reply is {"result":...,"error":null,"id":1}: the result's own text keeps
-    # Core's numbers as written (0.00000240, not 2.4e-06).
-    head, tail = '{"result":', ',"error":null,"id":1}'
-    t = text.strip()
-    raw = t[len(head):-len(tail)] if t.startswith(head) and t.endswith(tail) else json.dumps(result)
-    return 200, "application/json", raw.encode()
+    text = mempool_v1_package_answer(result) if v1 else electrs_package_answer(result)
+    return 200, "application/json", text.encode()
 
 
 def refused(p, body):
-    """A posted transaction (/tx) or package member whose txid the control refuses."""
+    """A posted transaction (/tx) or package member whose txid, or one of whose inputs, the control refuses."""
     try:
         raws = [body.decode().strip()] if p == ["tx"] else json.loads(body.decode())
-        return any(isinstance(r, str) and rpc("decoderawtransaction", r)["txid"] in CTL.refuse for r in raws)
+        for r in raws:
+            if not isinstance(r, str):
+                continue
+            d = rpc("decoderawtransaction", r)
+            if d["txid"] in CTL.refuse or any((i.get("txid", ""), i.get("vout", -1)) in CTL.refuse_spend for i in d["vin"]):
+                return True
+        return False
     except (UnicodeDecodeError, ValueError, RuntimeError):
         return False
 
@@ -325,7 +368,9 @@ def answer(path, body=None):
     IDX.sync()
     p = path.split("?")[0].strip("/").split("/")
     if body is not None:
-        if CTL.refuse and refused(p, body):
+        if CTL.refuse_post:
+            return 503, "text/plain", b"Service unavailable (test control refuse_post)"
+        if (CTL.refuse or CTL.refuse_spend) and refused(p, body):
             return 400, "text/plain", b"refused by this server (test control)"
         if p == ["tx"]:
             try:
@@ -333,7 +378,7 @@ def answer(path, body=None):
             except RuntimeError as e:
                 return 400, "text/plain", ("sendrawtransaction RPC error: " + str(e)).encode()
         if p in (["txs", "package"], ["v1", "txs", "package"]) and CTL.package:
-            return package(body)
+            return package(body, v1=(p[0] == "v1"))
         return 404, "text/plain", b"Not found"
     if p == ["blocks", "tip", "height"]:
         return 200, "text/plain", str(top()).encode()
@@ -480,7 +525,22 @@ class H(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             pass   # the client went away (a timeout of its own)
 
+    def dropped(self):
+        """--control drop: the connection is closed with no answer (the client sees it dropped)."""
+        with LOCK:
+            CTL.refresh()
+            drop = CTL.drop
+        if drop:
+            self.close_connection = True
+            try:
+                self.connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+        return drop
+
     def do_GET(self):
+        if self.dropped():
+            return
         t0 = time.time()
         with LOCK:
             t1 = time.time()
@@ -499,6 +559,8 @@ class H(BaseHTTPRequestHandler):
                     t1 - t0, time.time() - t1, r[0], self.path, chr(10)))
 
     def do_POST(self):
+        if self.dropped():
+            return
         n = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(n)
         with LOCK:

@@ -81,15 +81,19 @@ def run_one(m, cfg):
         for _ in range(which or 1):
             pos = text.index(old, pos + 1)
         open(target, "w").write(text[:pos] + new + text[pos + len(old):])
-        obj = os.path.join(work, "exit_engine.o")
         exe = os.path.join(work, "test_exit_engine")
         cc = cfg["cc"][0]
         flags = cfg.get("flags", [])
-        r = subprocess.run([cc] + flags + ["-std=c11", "-O1", "-w", "-c", "-o", obj, "-I" + os.path.join(src, "include")] + INC +
-                           [os.path.join(src, "exit_engine.c")], capture_output=True)
-        if r.returncode != 0:
-            return name, "no-compile"
-        r = subprocess.run([cc] + flags + ["-o", exe, obj] + cfg["obj"] + ["-Wl,--start-group"] + cfg["lib"] +
+        objs = []
+        # every source of the exit core (the engine and the bundle, W3), the mutated one among them
+        for c in sorted(f for f in os.listdir(src) if f.endswith(".c")):
+            obj = os.path.join(work, c[:-2] + ".o")
+            r = subprocess.run([cc] + flags + ["-std=c11", "-O1", "-w", "-c", "-o", obj, "-I" + os.path.join(src, "include")] +
+                               INC + [os.path.join(src, c)], capture_output=True)
+            if r.returncode != 0:
+                return name, "no-compile"
+            objs.append(obj)
+        r = subprocess.run([cc] + flags + ["-o", exe] + objs + cfg["obj"] + ["-Wl,--start-group"] + cfg["lib"] +
                            ["-Wl,--end-group", "-lpthread", "-ldl", "-lm"], capture_output=True)
         if r.returncode != 0:
             return name, "no-link: " + r.stderr.decode(errors="replace")[-300:]

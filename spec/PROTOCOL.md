@@ -293,6 +293,8 @@ Kind ranges are in section 10.1. "Acceptance rules" names the checks a receiver 
 | `gazpacho/tower-delete` | Digest a member's session signature on `delete` covers | tower | `watchtower.md` 3.2 | Specified (draft 2, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
 | `gazpacho/tower-backup-locator` | Locator of a member's backup blob, from its `backup_root` and counter | tower | `watchtower.md` 2.4 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
 | `gazpacho/tower-backup-key` | Encryption key of a member's backup blob, from its `backup_root` and counter | tower | `watchtower.md` 2.4 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/chan-pcs` | The member's per-channel shachain seed: `TH(tag, s3 ‖ funding_txid ‖ u32le(funding_vout))`, `s3` its key at `4'/epoch'/c'/3'` (local to the member; never sent) | channel | `docs/notes/keys.md` 12.3; `spec/channel.md` 3.2 | Specified (built on tentative owner decisions of 2026-12-07); vectors in `tests/channel/vectors.txt` (`pcp` lines) |
+| `gazpacho/chan-nonce` | The extra input of every channel commitment nonce: `TH(tag, funding_txid ‖ u64(n) ‖ side)`, `side` 0 the host's commitment, 1 the member's (local; never sent). A defence in depth only: the fresh `session_id32` is the protection | channel | `spec/channel.md` CN-7, CN-10 | Specified (built on tentative owner decisions of 2026-12-07) |
 | `gazpacho/test` | A tagged hash in a unit test (`wallet/tests/test_wallet_keys.c`). Never for coins, never on the wire | — | The test that uses it | Reserved (tests only) |
 
 Other fixed strings, which are plain SHA-256 inputs, not tags:
@@ -307,7 +309,9 @@ Other fixed strings, which are plain SHA-256 inputs, not tags:
 | `gazpacho nostr listing kind` | One pick, giving the candidate Nostr listing kind | `discovery.md` 2; `tools/spec-vectors.py` D0 |
 | `gazpacho host card tlv`, `gazpacho nostr card kind` | Picks for the withdrawn host card (TLV 118685, Nostr kind 37329): **reserved only**, never reused | `discovery.md` 2 |
 | `gazpacho/v1/storage` | The HKDF salt of storage encryption. Not a tagged hash, and **not part of the shared protocol** | `storage-encryption.md` 4.4 |
+| `gazpacho/pay-secret` | The node's payment secrets (a preimage, a `payment_secret`, an onion's session key): `SHA256("gazpacho/pay-secret\0" ‖ 32 secret-class random bytes ‖ u64(incarnation) ‖ u64(n))`, both big-endian, a counter `n` per run, so that a randomness port repeating after a restore repeats no secret. Local to the node; never sent, and **not part of the shared protocol** | `payment.md` PM-2 (the preimage, `payment_secret`); `core/node` |
 | `gazpacho stand-in lobby key` | Was a stand-in key derivation in the program (`program/net.c`); removed by pull request #53 (P8), whose keys are BIP 32 derivations (`docs/notes/keys.md`). **Not part of the protocol**; reserved, never reused | — |
+| `gazpacho/ch-test/`, `gazpacho/ch-test/%s`, `gazpacho/ch-test/leaf-txid`, `gazpacho/ch-test/member-pcs-seed` | The channel tests' prefix (`gazpacho/ch-test/<label>`) for keys and scalars (`SHA256` of the string, reduced mod n) and their funding stand-in (`leaf-txid`). Never for coins | `tools/channel-vectors.py` |
 | `gazpacho test key: <label>`, `gazpacho test lobby salt` | Test keys and salt for vectors. Never for coins | `terms.md` 11 |
 | `gazpacho test …` (others: `bip39 seed`, `pool token`, `coin txid`, `funding`, `funding input`, `kdf salt 2`, `export kdf salt`, `exit parent`, `watch bundle id`, `watch penalty file id`, `r: <label>`, `key: host coin`, `key: host coin internal`) | Inputs for test vectors and unit tests only (`tools/spec-vectors.py`, `tests/`, `wallet/tests/`). Never for coins, never on the wire | The vector or test that uses each |
 
@@ -400,6 +404,8 @@ Every number Slice 1 uses is unchanged. Each range holds odd and even kinds; eve
 | 1024 to 1151 | 4 | Channel inside a factory, native carrier (factory change with taproot nonces, early warning) | 1024 to 1052, even: the channel messages (`messages.md` 14; SL2-A5b, 2026-12-08, not reviewed) | 1024 to 1052 specified (draft); 1053 to 1151 reserved |
 | 1152 to 32767 | — | Unallocated; allocated only through this registry | — | Reserved |
 | 32768 to 65535 | — | Private and experimental. Never part of the shared standard; never sent by a release build to another implementation | — | Reserved for experiments |
+
+[MILESTONE-ONLY] MT-30, No liquidity sales; receiving room fixed for the factory's life. Here: kinds 320 to 383 and round purpose 2 reserved, "1.1.0". Real 1.0: liquidity sales in K > 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15). Designed: `docs/full-scope/02-liquidity-sales.md` 4.
 
 Within a range, numbers are given in order, even before odd for messages a party depends on, as Slice 1 did. A family that outgrows its range takes a new block from 1152 upwards; it never takes numbers from a neighbour.
 
@@ -522,3 +528,21 @@ Nothing below is to be posted, opened or commented on without the owner. Drafts 
 8. **Watchers.** No merged BOLT specifies watchtowers. The hand-off format is ours to write.
 9. **A stand-alone `envelope.md`** and a layer 2 library specification separated from the SuperScalar profile: proposed, after Slice 1.
 10. **BD, formerly K1** (pull request #59): the one-way binding sent at Ready. **Specified (BD, formerly K1; owner decision of 2026-11-17, pull request #59)**. Its rules are BD1 to BD6 (called K1-1 to K1-6 in the binding check; renamed so as not to clash with K1 of `docs/DECISIONS-WITHOUT-OWNER.md`) #59 has merged, so every such mark here reads "Specified". The code follows after pull request #52.
+
+## 14. Marking first-milestone-only measures
+
+Added 2026-12-10 (job tempmark). The owner calls today's build **the first milestone** and the full feature set **the real 1.0** (owner's tentative Q21 (a), 2026-12-09; `docs/full-scope/README.md` 1.1). Many rules in these specifications exist only because of the first milestone's choices: the advanceless tree with no state transactions, one member per leaf (K = 1), no liquidity sales or leaf advances, INTERIM trees and the host's INTERIM recovery, no key handover, receiving room fixed for a factory's life. So that nobody carries one into the real 1.0's design by mistake, every such measure is marked where it is stated.
+
+**The marker.** A line, or a table cell, beginning `[MILESTONE-ONLY]`, in this form:
+
+```
+[MILESTONE-ONLY] MT-<nn>, <the measure>. Here: <what in this place is marked>. Real 1.0: <what replaces it>. Designed: `<file>` <section>; ... (or: Designed: not yet designed.)
+```
+
+- `MT-<nn>` is the marker's number, used once, with its row in `docs/MILESTONE-TEMPORARY.md` (where marked, why it exists now, what replaces it, where that is designed, the slice or gate that removes it, the register row).
+- "Real 1.0" says what replaces the measure; "Designed" names the file and section that designs the replacement (usually under `docs/full-scope/`), or says "not yet designed".
+- A marker adds a note; it never changes the meaning of the rule it marks. The rule stays in force for the first milestone until the replacement is specified, reviewed and merged.
+- A rule that is permanent, and also holds in the real 1.0, is not marked (`docs/MILESTONE-TEMPORARY.md` 4 lists the permanent rules met while marking).
+- **"1.0.0" and "1.1.0" in these documents are the old release names.** "1.0.0" means the first milestone; "1.1.0" names features that are now in the real 1.0 (`docs/full-scope/README.md` 1.1 and 5). Where a "1.0.0" or "1.1.0" statement is itself a measure, it is marked; the remaining mentions are labels and read by this paragraph.
+
+`tools/check-milestone-marks.py` checks every marker's form, that its numbers are unique, that every file and section it names exists, and that the markers and the rows of `docs/MILESTONE-TEMPORARY.md` match one to one. CI runs it with the document checks.

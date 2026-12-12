@@ -155,11 +155,17 @@ const gz_terms_policy_t *gz_lobby_policy(void);
  *                 least this); 0 means no limit for a fixed term.
  *   current_only  the looser option: ready while the current values fit.
  *   min_members   the hint of `ready` (messages.md 6.4): the smallest number
- *                 of members this member signs with, host not counted; 0 none. */
+ *                 of members this member signs with, host not counted; 0 none.
+ *   max_channel_feerate
+ *                 the channel's update_fee rate ceiling (channel.md 6.2 CN-15),
+ *                 sat per 1,000 vB; 0: not set, and then limits.max_tree_feerate
+ *                 is the ceiling; neither set: no channel is opened (fail
+ *                 closed; decision C463, row 264 revised, tentative). Never sent. */
 typedef struct {
     gz_terms_limits_t limits;
     uint8_t current_only;
     uint16_t min_members;
+    uint32_t max_channel_feerate;
 } gz_lobby_conditions_t;
 
 #define GZ_FIT_YES  1          /* fits: every fixed term and every whole range */
