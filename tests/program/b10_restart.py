@@ -149,7 +149,7 @@ def run(exe, work, logs, procs):
         return
     pay_id, ch, h, by = (int(x) for x in dl.groups())
     check(0 < by < h, "B10's deadline is go_on_chain_by(h), below h (h=%d, by=%d)" % (h, by))
-    wr = pb.wait_for(r"bundle-written factories=0 deadlines=1 counter=(\d+)", start=bmark, timeout=10)
+    wr = pb.wait_for(r"bundle-written factories=0 counter=(\d+) bytes=\d+ deadlines=1\b", start=bmark, timeout=10)
     check(wr is not None, "the bundle is written with the entry (no factory, one deadline)")
     n = pb.wait_for(r"bundle-deadlines n=1 unlock_by=(\d+)", start=bmark, timeout=5)
     check(n is not None and int(n.group(1)) == by, "the payee's unlock_by is that deadline")

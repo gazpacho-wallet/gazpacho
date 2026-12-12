@@ -107,7 +107,8 @@ static const field S_SEAT[] = {{"request_id", T_STR, 1}, {"confirm_seat", T_STR,
                                {NULL, 0, 0}};
 /* The idle lock's setting (4.10 IL-2), the one field built before 1.0.0's
  * settings call; 20.4's other fields are accepted here so that the call
- * answers them 501 not_in_this_release (4.10). Type 0: a number or null. */
+ * answers them 501 not_in_this_release (4.10; D-lockbuild-8). Type 0: a
+ * number or null. */
 static const field S_SETTINGS_APP[] = {
     {"request_id", T_STR, 0}, {"wallet_lock_after_idle_s", 0, 0}, {"confirm_wallet_lock_after_idle_s", 0, 0},
     {"units", 0, 0}, {"fiat", 0, 0}, {"theme", 0, 0}, {"language", 0, 0}, {"sign_out_after_idle_s", 0, 0},

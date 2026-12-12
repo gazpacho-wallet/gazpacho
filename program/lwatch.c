@@ -568,7 +568,8 @@ static void on_event(gzp_lwatch_t *w, const gz_event_t *ev)
         int newer = ev->u.chain.height > w->tip;
         w->tip = ev->u.chain.height;
         if (newer) resend_all(w);   /* exit.md 5.4: every block until it confirms */
-        /* IL-8: until Q11 a diagnostic line, never called a reminder: at unlock_by - WAKE_LEAD and every 6 blocks */
+        /* IL-8: until Q11 a diagnostic line, never called a reminder: at unlock_by - WAKE_LEAD and every 6 blocks
+         * [MILESTONE-ONLY] (Q11's notification replaces it) */
         if (newer && w->unlock_by && w->tip + GZP_LW_WAKE_LEAD >= w->unlock_by &&
             (!w->unlock_said_at || w->tip >= w->unlock_said_at + 6u)) {
             w->unlock_said_at = w->tip;

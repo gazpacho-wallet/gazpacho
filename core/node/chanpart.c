@@ -3073,7 +3073,10 @@ void gz_chp_il_freeze(gz_node_t *c, int on)
 
 /* H3 (a): the member's released, unremoved incoming payments, each with
  * its amount and go_on_chain_by(h); with the chain view in doubt (no tip),
- * they are reported as chain_in_doubt as well (fail closed, IL-D12). */
+ * they are reported as chain_in_doubt as well (fail closed, IL-D12).
+ * H3 (b) and (c) have no source in the engines yet (D-lockbuild-5); a hold
+ * ends when the payment record ends, not at a burial B deep
+ * (D-lockbuild-6): later, never sooner. */
 void gz_chp_il_holds(const gz_node_t *c, gz_il_holds_t *h)
 {
     const chp_t *p = c->chp;

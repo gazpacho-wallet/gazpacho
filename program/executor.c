@@ -1244,7 +1244,8 @@ static void bun_clear(void)
 static gz_xb_deadline_t BDL[GZ_XB_MAX_DEADLINES];
 static size_t BDL_N;
 
-/* 1 when the list changed. */
+/* 1 when the list changed. D-lockbuild-1: from the engine's state at the
+ * save hook, not by parsing the payment records. */
 static int bdl_refresh(gzp_exec_t *ex)
 {
     gz_il_holds_t h;
@@ -1281,7 +1282,7 @@ static int bdl_refresh(gzp_exec_t *ex)
 }
 
 /* At an unlocked start: the list the bundle on disk holds, kept until the
- * node gives its own. */
+ * node gives its own (D-lockbuild-2). */
 static void bdl_from_disk(gzp_exec_t *ex)
 {
     const char *why = NULL;
@@ -1363,8 +1364,8 @@ static int bun_write(gzp_exec_t *ex)
     total += BDL_N * GZ_XB_DL_LEN + 16;
     if (!(c = malloc(total))) abort();
     if (gz_xb_contents_dl(e, n, BDL, BDL_N, c, total, &cl) == GZ_XB_OK && gzp_bundle_write(ex->pf, c, cl) == 0) {
-        gzp_log("bundle-written factories=%zu deadlines=%zu counter=%llu bytes=%zu", n, BDL_N,
-                (unsigned long long)ex->pf->bundle_counter, cl);
+        gzp_log("bundle-written factories=%zu counter=%llu bytes=%zu deadlines=%zu", n,
+                (unsigned long long)ex->pf->bundle_counter, cl, BDL_N);
         r = 0;
     }
 out:

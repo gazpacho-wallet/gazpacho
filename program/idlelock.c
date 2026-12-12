@@ -138,10 +138,10 @@ static void items_json(gzp_api_t *a, gz_jw *w, const gz_il_holds_t *h)
         gz_jw_obj(w);
         gz_jw_kstr(w, "kind", kind_name(it->kind));
         if (it->kind == GZ_IL_K_PAYMENT_CLAIM) {
-            hex8(id, "inv_", it->hash);
+            hex8(id, "inv_", it->hash);   /* D-lockbuild-3: the invoice's id names the payment */
             gz_jw_kstr(w, "payment_id", id);
         }
-        gz_jw_knull(w, "factory_id");   /* the factory of a channel is not named yet (blank to fill) */
+        gz_jw_knull(w, "factory_id");   /* D-lockbuild-11: the channel's factory is not named yet */
         if (it->kind == GZ_IL_K_CHAIN_IN_DOUBT) {
             gz_jw_knull(w, "since_at");
         } else {
@@ -485,7 +485,8 @@ int gzp_il_manual_lock(gzp_api_t *a, gz_api_error *err, gz_jw *w, int *effect)
         return 202;
     default:
         /* step 3's fail-back is under way (at most PREFREEZE_S): the lock
-         * follows by itself (gzp_il_turn) */
+         * follows by itself (gzp_il_turn); D-lockbuild-4: answered as
+         * lock.state "failing_back" */
         a->il_manual_pending = 1;
         a->il_manual_at = (int64_t)(gzp_wall_ms() / 1000u);
         gz_jw_obj(w);

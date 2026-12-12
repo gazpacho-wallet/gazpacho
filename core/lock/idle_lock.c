@@ -245,6 +245,7 @@ int gz_il_manual(gz_il_t *il, int64_t now_ms, const gz_il_port_t *port, gz_il_ho
         freeze(il, port, 0, now_ms);   /* RULE-IL:REFUSAL_LIFTS */
         return GZ_IL_REFUSE_HOSTING;
     }
+    /* [MILESTONE-ONLY] until Q11's notification exists (IL-7, IL-D14) */
     if (gz_il_holds_h3(&h)) {   /* RULE-IL:REFUSE_BEFORE_Q11 */
         freeze(il, port, 0, now_ms);   /* RULE-IL:REFUSAL_LIFTS */
         return GZ_IL_REFUSE_DEADLINE;

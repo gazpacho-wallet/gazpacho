@@ -11,7 +11,7 @@
 #define E_PLAN  2u
 #define E_HELD  4u
 #define C_FORMAT 0u
-#define C_DEADLINES 6u   /* B10 (storage-encryption.md 8.7.2), taken by the numbers rule */
+#define C_DEADLINES 6u   /* B10 (storage-encryption.md 8.7.2), taken by the numbers rule; D-lockbuild-10 */
 #define C_FIRST  10u
 
 /* Every type of a well-formed stream: 1 when each is allowed by `ok`. */
