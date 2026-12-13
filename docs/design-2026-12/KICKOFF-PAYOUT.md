@@ -2,7 +2,7 @@
 
 Design note, **draft 3, 2026-12-10**, after two rounds of independent review (revkicka, revkickb). Round 1: both CHANGES, no Highs, both recommending option (a) for K = 1 only. Round 2: revkickb APPROVE; revkicka one Medium, the payout invariant's direction. Draft 1 was at `7829d4de`, draft 2 at `e7243879`. Section 11 maps every finding to its change. **For two reviews (keys and money) before any code.** SAFE lane: it changes what a member signs and checks, the exit engine and the payout rules. Docs and spec only.
 
-It **proposes reversing owner decision Q1 (2026-12-03) for one-member leaves**, and it departs from the designer's construction (section 2). The owner decides; until then nothing here is built.
+It **reverses owner decision Q1 (2026-12-03) for one-member leaves**, and it departs from the designer's construction (section 2). **The owner adopted option (a) on 2026-12-12 (OD-1)**; it may now be built. Section 12 restates the amounts under spare rule 1 (#234), which merged first.
 
 **Marks**, as in `spec/exit.md`: **[S]** the designer's own words, cited as topic/post:line of the raw post; **[R]** reasoning or arithmetic done here, to be fixed by vectors. Amounts use T1-4 (4 members, `channel_sat` 100,000, depth 2) at R = 100 sat/kvB unless stated, with the sizes of `DESIGN-2-BUILD.md` 1.4.
 
@@ -19,6 +19,7 @@ It **proposes reversing owner decision Q1 (2026-12-03) for one-member leaves**, 
 9. Decisions, tagged
 10. What this note did not check
 11. Changes after review
+12. Under spare rule 1, and the owner's decision (2026-12-13)
 
 ---
 
@@ -196,7 +197,7 @@ A host-funded output of Q sat to the member's payout script, added to the **leaf
 
 ## 6. The spec change (option (a), K = 1)
 
-Made in this pull request, in `spec/exit.md`, `spec/safety-rule.md` and `spec/channel.md`, each marked "(KP, 2026-12-10; PROPOSED)". Nothing is built until the owner answers and both reviews pass.
+Made in this pull request, in `spec/exit.md`, `spec/safety-rule.md` and `spec/channel.md`, each marked "(KP, 2026-12-10; PROPOSED)" until the owner adopted (a) on 2026-12-12 (OD-1), and now "(KP, 2026-12-10; owner OD-1 (a), 2026-12-12)". Both reviews passed (ACK on draft 3), so it may be built. The amounts in this section and sections 4, 7 and 8 are spare rule 0's; section 12 restates them under spare rule 1, the tree every new design-2 factory has.
 
 | Where | Change |
 |---|---|
@@ -250,7 +251,7 @@ Every finding becomes a failing test first (owner, 2026-12-08). RD2-15a is writt
 
 **Simulator (`exit.md` 11.1 item 1b).** D2-5 at every depth (1, 2, 3) with a market above the anchor-only rate from E: a coinless, unlocked member ends with exactly the kickoff payout less its own-output child, at least b. With a mutated tree that has no kickoff payout, the member is not paid within the scenario's window. RD2-15f (i) to (iii) as simulator cases, with the replacement decided at tip E.
 
-**If the owner keeps Q1 (option (c)):** RD2-15b becomes the asserted behaviour, and the join-screen test adds "`coin_for_end_date` = `none` shows the delay sentence" (`local-api.md` 14.1).
+**If the owner had kept Q1 (option (c); not taken, OD-1 (a), 2026-12-12):** RD2-15b becomes the asserted behaviour, and the join-screen test adds "`coin_for_end_date` = `none` shows the delay sentence" (`local-api.md` 14.1).
 
 ## 8. Mutants for the code that will follow
 
@@ -315,3 +316,40 @@ Reviews revkicka (A) and revkickb (B) of draft 1 (`7829d4de`), both CHANGES, no 
 | A-R2-L1: the DEVIATION tags depend on INVERSION-PLACEMENT.md's reading | The tag and `exit.md` 12 point 3 marked "wording subject to INVERSION-PLACEMENT.md"; under the kickoff reading the upper payouts carry the same, pre-existing deviation | 9; `exit.md` 12 point 3 |
 | A-R2-N1: RD2-15f (ii) through `submitpackage` only | Asserted in the mining node's mempool after peer-to-peer relay | 7 |
 | B-N-R2b: the RD2-15b hook disables a member check | Compiled out of release builds; a release-binary test asserts the flag is refused | 7 |
+
+## 12. Under spare rule 1, and the owner's decision (2026-12-13)
+
+**Decided.** The owner adopted option (a) on 2026-12-12 (OD-1). Reviews revkicka and revkickb both ACK draft 3 (`8926cab6`). Nothing above changes in substance.
+
+**Why the amounts change.** #234 (spare rule 1, `spec/terms.md` 4.2a) merged before this note. Under it every new design-2 leaf's spare is exactly S_min(R) = P(R) + 546, 799 sat at R = 100, not a copy of the channel output. #234 listed this note's figures as rule 0's and asked whichever of #215, #225 and #234 merged second to restate them. #215 merged second. The rule-0 figures above are kept as the reviews read them. No factory saved before rule 1 carries a kickoff payout, since none was ever signed, so only rule-1 trees will. Every figure below is checked in `tools/spec-vectors.py` section AS, "AC6 under rule 1".
+
+| T1-4, R = 100 sat/kvB | Rule 0 (sections 4 to 8) | **Rule 1 (every new design-2 tree)** |
+|---|---|---|
+| Leaf kickoff's input; its output 0 (the leaf transaction's input) | 201,016; 200,763 | **101,562; 101,309** |
+| Kickoff payout to the member (fee 13, anchor 240) | 200,510 | **101,056** |
+| The leaf transaction's state at E (channel payout + spare payout) | 200,000 | **100,546** |
+| Invariant, case 1 (K = 1) | 200,510 ≥ 200,000: holds | **101,056 ≥ 100,546: holds** |
+| Invariant, case 2 (upper payout) | root output, 201,016 each, against at most 200,763 | **depth-1 output, 101,562 each, against at most 101,309: holds** |
+| Invariant, case 3 (K = 2 after a sale) | fails | unchanged: a 200,000 stock, not a rule-1 spare; the 1.1.0 BLOCKER stands |
+| D2-5 at 10 sat/vB: C_E from the payout's own output | 2,337 | **2,337** |
+| Member nets, with or without a coin | 198,173 | **98,719** |
+| Worst pin (C_E 11,680) | 188,830 | **89,376** |
+| Without the kickoff payout: nets with a coin; without one | 192,563; frozen | **94,900** (the 546-sat spare payout waits for calm fees); frozen |
+| 5.4's budget against a host leaf transaction in a mempool at E | 50,127 | **25,264** |
+| Pin residual begins at about | 50 sat/vB | **25 sat/vB** |
+
+**The tests of section 7 under rule 1** (as `spec/exit.md` 11.4 now states them):
+- **RD2-15a:** m1's sweep destination holds exactly 98,719; ledger 101,562 = 98,719 + 2,337 + 13 + 240 + 13 + 240.
+- **RD2-15b:** after the spike, m1 gets exactly 100,000 + 546.
+- **RD2-15c:** m1 gets 97,663 from the channel payout, bumped from its own output. The 546-sat spare payout cannot pay a 2,337-sat child, so it confirms with its anchor-only child after the spike, within its 144 blocks: 98,209 in all, at b = 30,000 and at b = 99,000. **At b = 99,000 this is below b.** Rule 0's "≥ b through the spare" no longer holds; what holds is the B-L1 wording, "at least the capacity before the member's own fees" (100,546 ≥ b). See D-215-2.
+- **RD2-15c′:** 30,000 + 546 or 98,209, per the branch; never below b.
+- **RD2-15d:** after unlock, 98,719.
+- **RD2-15e:** 1 sat short is 101,055; 1 sat over is 101,057 (fee 12).
+- **RD2-15f:** (i) exactly 101,056; (ii) the child fee at most 25,264; (iii) the host's 90,000-sat child is still above the budget; after the spike m1 gets 100,000 + 546.
+- **RD2-15g:** (i) 100,000 + 546; (ii) 101,056.
+- **Mutant 7's unit cases** add the rule-1 vectors: 101,056 against 100,546 accepted; 101,562 against 101,309 accepted.
+- **Vector X11** gains the kickoff payout at 101,056 under rule 1.
+
+**Decisions.**
+- `D-215-1 [OPTIONS] Which amounts the KP tests assert — #234: whichever of #215, #225 and #234 merges second restates #215's figures — options: (a) keep rule 0's figures and add rule 1's; (b) replace them — choice: (a) in this note (the reviews read those figures), with rule 1 governing the tests in spec/exit.md 11.4, since only rule-1 trees can carry a kickoff payout — revisit if a rule-0 tree is ever built with a kickoff payout.`
+- `D-215-2 [UNCLEAR] RD2-15c under rule 1: a member near its capacity ends below b after its own fees — designer: the beneficiary pays above the prepaid rate (row 193); rule 0's spare payout covered the gap as a windfall; under rule 1 that spare is 546 sat and cannot fund its own bump — options: (a) accept, as the B-L1 wording already states (capacity before the member's own fees); (b) a fee reserve in the leaf (#234's options (d) and (d'), OD-16) — choice: (a), with the exact 98,209 asserted; OD-16's choice of the spare's value decides whether (d) or (d') narrows it — revisit with OD-16.`

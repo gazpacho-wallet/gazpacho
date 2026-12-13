@@ -3800,6 +3800,26 @@ for k, (net, loss) in AS_D25.items():
 print("  T1-4 funding by option: " + ", ".join(f"{k} {v}" for k, v in AS_FUND.items()))
 # #215's kickoff payout (the M2 fix) under rule 1: the leaf kickoff's output less its fee and anchor
 assert 101_309 - tree_fee(100, 1) - ANCHOR == 101_056
+# AC6 restated under rule 1 (#215 merged after #234; owner OD-1 (a), 2026-12-12; KICKOFF-PAYOUT.md 12)
+kp1 = 101_309 - tree_fee(100, 1) - ANCHOR                   # the kickoff payout, one member
+leaf1_at_E = {0: 100_000 + 546}                             # the leaf transaction, then channel and spare payouts
+assert ac_invariant({0: kp1}, [leaf1_at_E])                 # case 1: holds (101,056 >= 100,546)
+d1_pay1 = 101_562 - tree_fee(100, 1) - ANCHOR               # the one-member payout of the leaf kickoff's input
+assert d1_pay1 == 101_309
+assert ac_invariant({0: 101_562, 1: 101_562},               # case 2: the depth-1 output's two-member payout holds
+                    [{0: d1_pay1, 1: d1_pay1}, {0: kp1, 1: kp1}, {0: 100_546, 1: 100_546}])
+c_kp1 = ac_c(R_PLAN, 124, V_OWN)                            # C_E at 10 sat/vB, from the payout's own output
+pin1 = ac_fee(R_PLAN, 167 + 1_000) - 1                      # the host's leaf transaction pinned below 10 sat/vB
+worst1 = pin1 + ac_fee(100, 124 + V_OWN) - ac_fee(100, 124)
+budget1 = kp1 // 4                                          # exit.md 5.4: 25% of the whole kickoff payout
+assert (kp1, c_kp1, kp1 - c_kp1, worst1, kp1 - worst1, budget1) == (101_056, 2_337, 98_719, 11_680, 89_376, 25_264)
+assert (budget1 - 17 - ac_fee(100, 124 + V_OWN)) // 1000 == 25    # the pin residual from about 25 sat/vB (rule 0: 50)
+assert 101_562 == (kp1 - c_kp1) + c_kp1 + 13 + 240 + 13 + 240   # RD2-15a's ledger: the leaf kickoff's input
+# RD2-15c: the 546-sat spare payout cannot pay a 2,337-sat child from its own output; it waits for calm fees
+assert 546 < c_kp1 and 100_000 - c_kp1 == 97_663 and 97_663 + 546 == 98_209 < 99_000
+assert AS_D25["rule 1 (b)"][0] == 94_900                    # without the kickoff payout, with a wallet coin
+print(f"  AC6 under rule 1: kickoff payout {kp1} (later states pay at most {leaf1_at_E[0]}); at 10 sat/vB the"
+      f" member nets {kp1 - c_kp1} ({kp1 - worst1} at the worst pin); budget {budget1}; RD2-15c 97663 + 546")
 # the host's sweep of a rule-1 spare (fix round 1, revspb L2): a CSV script-path input costs about 84 vB more
 # than nothing; it loses money once 84 x rate exceeds the spare
 assert ac_fee(9_000, 84) < 799 < ac_fee(10_000, 84)
