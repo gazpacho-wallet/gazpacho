@@ -3823,6 +3823,66 @@ print(f"  AC6 under rule 1: kickoff payout {kp1} (later states pay at most {leaf
 # the host's sweep of a rule-1 spare (fix round 1, revspb L2): a CSV script-path input costs about 84 vB more
 # than nothing; it loses money once 84 x rate exceeds the spare
 assert ac_fee(9_000, 84) < 799 < ac_fee(10_000, 84)
+
+# OD-16 decided (b), 2026-12-13 (terms.md 4.2a "OD-16 decided"; docs/design-2026-12/SPARE-LIQUIDITY.md 6):
+# no host reserve by default; the opt-in reserve `require_host_reserve` sizes host_reserve = C_stall(r_plan),
+# the largest over the stall states G0 to G4 of (the member's bump above R) - (what that state pays above the
+# capacity), never below 0. T1-4, R = 100, #215's kickoff payout in force; a bump below the anchor-only rate is 0.
+CAP = 100_000
+ANCHOR_ONLY_V = 65                                          # the keyless child spending the 240-sat anchor alone
+
+
+def od16_bump(r, v_t):
+    """What the member pays above R to confirm a v_t-vB pre-signed transaction at r sat/kvB: 0 when the
+    anchor-only child (no coin, no key) already reaches r, else a keyed child on its own output (V_OWN)."""
+    f_t = ac_fee(100, v_t)
+    if (f_t + ANCHOR) * 1000 >= r * (v_t + ANCHOR_ONLY_V):
+        return 0
+    return ac_c(r, v_t, V_OWN)
+
+
+# (state, the transaction the member must send, its size, what the member is then paid)
+OD16_STATES = [("G0", "distribution", 253, 101_688), ("G1", "root output payout", 167, 101_562),
+               ("G2", "depth-1 output payout", 124, 101_309), ("G3", "kickoff payout (#215)", 124, 101_056),
+               ("G4", "channel payout", 124, 100_000)]
+
+
+def od16_c_stall(r):
+    return max(max(0, od16_bump(r, v) - (pay - CAP)) for _, _, v, pay in OD16_STATES)
+
+
+OD16 = {}
+for r_ in (1_000, 10_000, 50_000):
+    bumps = [od16_bump(r_, v) for _, _, v, _ in OD16_STATES]
+    nets = [pay - b for (_, _, _, pay), b in zip(OD16_STATES, bumps)]
+    OD16[r_] = (bumps, nets, od16_c_stall(r_))
+assert OD16[1_000] == ([338, 0, 0, 0, 0], [101_350, 101_562, 101_309, 101_056, 100_000], 0)
+assert OD16[10_000] == ([3_614, 2_763, 2_337, 2_337, 2_337], [98_074, 98_799, 98_972, 98_719, 97_663], 2_337)
+assert OD16[50_000] == ([18_174, 13_883, 11_737, 11_737, 11_737], [83_514, 87_679, 89_572, 89_319, 88_263],
+                        16_486)
+# the anchor-only rates (no coin, no key): about 1.34 sat/vB on a 124-vB step, 1.11 on 167, 0.84 on the distribution
+assert [(ac_fee(100, v) + ANCHOR) * 100 // (v + ANCHOR_ONLY_V) for v in (124, 167, 253)] == [133, 110, 83]
+# (b), the default: host_reserve 0, receiving room 100,000; a full-balance member abandoned at G4 nets 97,663 at
+# 10 sat/vB (2,337 short of its balance, a fee, never principal); the host's stake is the kickoff payout's surplus
+assert OD16[10_000][1][4] == 97_663 and 101_056 - CAP == 1_056
+# (e) opted in at r_plan = 10 sat/vB: host_reserve 2,337, the member's balance cap 97,663; abandoned at any stall
+# state at 10 sat/vB it nets at least its largest balance; at 50 sat/vB, G4 leaves it 9,400 short of that balance
+res10 = OD16[10_000][2]
+assert res10 == 2_337 and CAP - res10 == 97_663 and min(OD16[10_000][1]) >= CAP - res10
+assert (CAP - res10) - OD16[50_000][1][4] == 9_400
+# the bound on a requested reserve (terms.md 4.2a): at most floor(channel_sat / 2); at 50 sat/vB T1-4 needs 16,486
+assert od16_c_stall(50_000) <= CAP // 2 and od16_c_stall(142_000) <= CAP // 2 < od16_c_stall(143_000)   # ~142 sat/vB
+# the mutants of terms.md test 33: without the anchor-only exemption C_stall at 1 sat/vB is 222; with only the
+# kickoff payout's bump it is 11,737 at 50 sat/vB; and the bound's edge of test 36
+assert max(max(0, ac_c(1_000, v, V_OWN) - (p - CAP)) for _, _, v, p in OD16_STATES) == 222
+assert ac_c(50_000, 124, V_OWN) == 11_737 and (od16_c_stall(142_000), od16_c_stall(143_000)) == (49_974, 50_338)
+# leaving alone before E (U-1): the tree steps of C_leave; channel.md 6.4 adds the commitment and the sweep
+leave = {r_: sum(od16_bump(r_, v) for v in (167, 167, 124, 167)) for r_ in (1_000, 10_000, 50_000)}
+assert leave == {1_000: 0, 10_000: 10_626, 50_000: 53_386}
+assert (10_626 + 3_310 + 1_370, 53_386 + 17_950 + 6_850, 0 + 0 + 137) == (15_306, 78_186, 137)
+for r_, (bumps, nets, cs) in OD16.items():
+    print(f"  OD-16 at {r_ // 1000} sat/vB: bumps G0-G4 {bumps}, nets {nets}; C_stall {cs}; leaving alone's tree"
+          f" steps {leave[r_]}")
 print("\n== AS done")
 
 print("\n== channel.md 18 (section CH): tests/channel/vectors.txt against tools/channel_ref.py")
