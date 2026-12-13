@@ -20,14 +20,14 @@ nothing, and the rest is fees and anchors.
   RD2-2   the host gone after publishing the root kickoff: each member
           exactly 201,016 from its root output's payout; the distribution is
           dead.
-  RD2-3   the host gone after publishing m1's path to its leaf kickoff: m1
-          publishes its leaf transaction (not before E - S_spare + B), then
-          the channel payout (100,000) and the spare payout (100,000); m1
-          sends nothing else; m2 is paid from its own leaf kickoff's input,
-          m3 and m4 from the root output's payout.
+  RD2-3   the host gone after publishing m1's path to its leaf kickoff (D2-5):
+          nothing of m1's before E; at E m1 sends its kickoff payout (B0-1;
+          exit.md 3.1, owner OD-1 (a)), 200,510, never the leaf transaction,
+          and nothing else; m2 is paid from its own leaf kickoff's input, m3
+          and m4 from the root output's payout.
   RD2-9   the host alone signs a spend of the funding output and of every
-          shared output left unspent (the channel and spare outputs of m1's
-          leaf transaction, the tree outputs) at E - 1, E and E + 1: the node
+          shared output left unspent (m1's leaf kickoff's output, the tree
+          outputs) at E - 1, E and E + 1: the node
           refuses each for its signature (key path only: it needs the
           members); the members' payouts spending the same outputs are
           accepted.
@@ -308,6 +308,10 @@ def rd2_3_and_9(A, B, addr, tool, work):
     f.tick()
     leaf = m1.eng.nodes[L]["txid"]
     chan, spare = f.held(0, 3), f.held(0, 4)
+    kin = A.rpc("decoderawtransaction", m1.eng.nodes[L]["tx"])["vin"][0]
+    kick = ((kin["txid"], kin["vout"]),)                         # the leaf kickoff's output into the leaf transaction
+    kp = f.held(0, 2, kick[0])                                   # its kickoff payout (B0-1)
+    assert kp and kp["amount"] == 200510, kp
     # rev158a L-1: nothing of m1's (the leaf transaction above all) before E - S_spare + B, which must lie
     # after the path's last transaction confirmed, or the check cannot fail
     bound = f.E - S_SPARE + f.Bdepth
@@ -319,7 +323,7 @@ def rd2_3_and_9(A, B, addr, tool, work):
         assert not early, f"m1 sent before E - S_spare + B = {bound}: {early}"
     assert tuple(chan["spent"]) == (leaf, 0) and tuple(spare["spent"]) == (leaf, 1)
     # RD2-9: the host alone, at E - 1, E and E + 1, on every shared output still unspent
-    def host_alone(extra=()):
+    def host_alone(extra=(), may_be_none=False):
         """The host alone signs a spend of every shared output unspent on A (mempool included); the node refuses
         each for its signature. Run after a block is mined and before the members react to it."""
         hexes = []
@@ -330,42 +334,46 @@ def rd2_3_and_9(A, B, addr, tool, work):
             prev = A.rpc("getrawtransaction", txid, True)["vout"][vout]
             w = m1.eng.cmd(f"hostspend {txid} {vout} {xr.sats(prev['value'])} {prev['scriptPubKey']['hex']}")
             hexes.append(w[0][1])
-        assert hexes, "nothing left to try"
+        assert hexes or may_be_none, "nothing left to try"
+        if not hexes:
+            return 0
         refused_for_signature(A, hexes)
         return len(hexes)
-    kin = A.rpc("decoderawtransaction", m1.eng.nodes[L]["tx"])["vin"][0]
-    kick = ((kin["txid"], kin["vout"]),)                         # the leaf kickoff's output: no payout, still the host's alone?
     f.to(f.E - 1)
     tried = [host_alone(kick)]                                   # E - 1
     f.mine()                                                     # E, before the members act
     tried.append(host_alone(kick))
     f.tick()
     sent = [b[1] for b in m1.view.broadcasts] + [p[1] for p in m1.view.packages]
-    assert leaf in sent, "m1 did not send its leaf transaction"
-    sent_at = min(t for t, x in m1.view.broadcasts + [(p[0], p[1]) for p in m1.view.packages] if x == leaf)
-    assert sent_at <= f.E, sent_at                               # sent by E
-    f.mine()                                                     # E + 1: the leaf transaction mined
-    assert A.rpc("getrawtransaction", leaf, True).get("confirmations", 0) == 1
-    tried.append(host_alone(((leaf, 0), (leaf, 1))))             # the channel and spare outputs among them
+    assert kp["txid"] in sent and leaf not in sent, sent         # the kickoff payout, never the leaf transaction
+    sent_at = min(t for t, x in m1.view.broadcasts + [(p[0], p[1]) for p in m1.view.packages] if x == kp["txid"])
+    assert sent_at == f.E, sent_at                               # sent at E
+    f.mine()                                                     # E + 1: the kickoff payout mined
+    assert A.rpc("getrawtransaction", kp["txid"], True).get("confirmations", 0) == 1
+    # E + 1: the kickoff payout spent the leaf kickoff's output and the leaf transaction never existed, so no
+    # shared output of m1's path is left for the host alone (B0-1); any other member's still unspent is tried
+    assert A.rpc("gettxout", kick[0][0], kick[0][1], True) is None
+    assert not xr.in_chain_or_pool(A, leaf)
+    tried.append(host_alone(may_be_none=True))
     f.tick()
     n9 = sum(tried)
     f.until_all_end()
     assert m1.view.ended == 10
     mine = {p[1] for p in m1.view.packages} | {b[1] for b in m1.view.broadcasts}
-    assert mine == {leaf, chan["txid"], spare["txid"]}, mine    # m1 sent these three (with their children), nothing else
-    for h in (chan, spare):
-        assert A.rpc("getrawtransaction", h["txid"], True)["confirmations"] >= 1
-    expected = {0: 200000}
+    assert mine == {kp["txid"]}, mine                            # m1 sent its kickoff payout (and its child), nothing else
+    assert A.rpc("getrawtransaction", kp["txid"], True)["confirmations"] >= f.Bdepth
+    assert not xr.in_chain_or_pool(A, leaf), "the leaf transaction reached the chain"
+    expected = {0: 200510}
     for i in range(1, N):
         own = [h for h in f.m[i].eng.held
                if xr.in_chain_or_pool(A, h["txid"]) and A.rpc("getrawtransaction", h["txid"], True).get("confirmations", 0)]
         expected[i] = sum(h["amount"] for h in own)
     assert expected[1] == 200763 and expected[2] == expected[3] == 201016, expected
     f.account(expected)
-    print(f"   m1: the leaf transaction at {sent_at} (>= E - S_spare + B), then 100,000 + 100,000, nothing else; "
-          f"m2 {expected[1]:,}, m3 and m4 201,016; the ledger closes. RD2-9: {n9} host-alone spends refused "
-          f"for their signature ({tried[0]} at E - 1, {tried[1]} at E, {tried[2]} at E + 1, the leaf's two outputs "
-          f"among them)")
+    print(f"   m1: nothing before E; its kickoff payout at {sent_at}, 200,510, never the leaf transaction, nothing "
+          f"else; m2 {expected[1]:,}, m3 and m4 201,016; the ledger closes. RD2-9: {n9} host-alone spends refused "
+          f"for their signature ({tried[0]} at E - 1, {tried[1]} at E, {tried[2]} at E + 1, the leaf kickoff's "
+          f"output among them before E + 1)")
     f.quit()
 
 

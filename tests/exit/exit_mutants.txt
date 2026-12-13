@@ -238,7 +238,7 @@ h2-lead-shortened-at-force-by ## exit_force.c ## int lead = told && tip >= ready
 # W1, W2 (DESIGN-2-BUILD.md 4.1): the payout procedure and its conflict package
 w1-auto-start-off ## exit_engine.c ## if (x->have_held && x->tip >= x->plan.end_height) return start(x, NULL, GZ_XE_WHY_PAYOUT, 0, out); ## if (0) return start(x, NULL, GZ_XE_WHY_PAYOUT, 0, out);
 w1-auto-start-early ## exit_engine.c ## if (x->have_held && x->tip >= x->plan.end_height) return start( ## if (x->have_held && x->tip + 1u >= x->plan.end_height) return start(
-w1-distribution-skipped ## exit_engine.c ##     for (k = 0; k < L; k++) {\n        if (node_conf(x, k) >= 1) continue; ##     for (k = 1; k < L; k++) {\n        if (node_conf(x, k) >= 1) continue;
+w1-distribution-skipped ## exit_engine.c ##     for (k = 0; k <= L; k++) {\n        if (node_conf(x, k) >= 1) continue; ##     for (k = 1; k <= L; k++) {\n        if (node_conf(x, k) >= 1) continue;
 w1-no-rebroadcast ## exit_engine.c ##     if (!x->pst[j].bcast_known || x->pst[j].last_bcast != x->tip) return send_pay(x, j, NULL, 0, out);\n    return GZ_OK; ##     return GZ_OK;
 w1-buried-early ## exit_engine.c ## if (c >= x->plan.c.B && now < GZ_XE_ST_BURIED) ## if (c >= 1 && now < GZ_XE_ST_BURIED)
 w1-ended-no-outputs ## exit_engine.c ## if (n && (v = put_hdr(&e, EN_OUTPUTS, 45u * n)) != NULL) ## if (0 && (v = put_hdr(&e, EN_OUTPUTS, 45u * n)) != NULL)
@@ -300,3 +300,15 @@ b010-bump-child-only ## exit_engine.c ## vd = gz_fc_judge_bump(pfee, bid, x->fee
 b010-bump-no-gain-limit ## exit_engine.c ## vd = gz_fc_judge_bump(pfee, bid, x->fee_cap, gain); ## vd = gz_fc_judge_bump(pfee, bid, x->fee_cap, UINT64_MAX);
 b010-bump-never-refused ## exit_engine.c ## if (vd == GZ_FC_ASK)\n        return spend_refused(x, GZ_XE_SPEND_BUMP ## if (0)\n        return spend_refused(x, GZ_XE_SPEND_BUMP
 b010-bump-fee-child ## exit_engine.c ## gz_fc_package(pfee, bid), vd, gain, h->txid, ## bid, vd, gain, h->txid,
+# --- B0-1: the kickoff payout in the walk, its budget, the spike bump
+b0-1-walk-skips-kp ## exit_engine.c ##     for (k = 0; k <= L; k++) {\n        if (node_conf(x, k) >= 1) continue; ##     for (k = 0; k < L; k++) {\n        if (node_conf(x, k) >= 1) continue;
+b0-1-below-not-kp ## exit_engine.c ## if (k + 1u == L && (j = pay_on_input(x, L)) >= 0) return x->held.p[j].own_amount; ## 
+b0-1-budget-is-gain ## exit_engine.c ## if (node == (size_t)x->plan.n_nodes - 1u) return mine / GZ_XE_PAY_BUDGET_DIV; ## 
+b0-1-locked-no-package ## exit_engine.c ## node == (size_t)x->plan.n_nodes - 1u && !x->port.bump && gain != 0) return pay_due(x, j, out); ## node == (size_t)x->plan.n_nodes - 1u && 0) return pay_due(x, j, out);
+b0-1-stuck-never-bumped ## exit_engine.c ## if (f->conf == 0) return pay_stuck(x, j, out); ## if (f->conf == 0) return pay_due(x, j, out);
+b0-1-climb-now ## exit_engine.c ## x->pst[j].sent_tip) + GZ_XE_CLIMB) ## x->pst[j].sent_tip) + 0)
+b0-1-spare-bumped ## exit_engine.c ## if (h->kind == GZ_PAYOUT_SPARE || !x->port.bump ## if (!x->port.bump
+b0-1-no-floor ## exit_engine.c ## if (need <= (x->pst[j].bump_fee != 0 ? x->pst[j].bump_fee : floor)) return ## if (need <= (x->pst[j].bump_fee != 0 ? x->pst[j].bump_fee : 0)) return
+b0-1-no-quarter ## exit_engine.c ##         up = x->pst[j].bump_fee + x->pst[j].bump_fee / 4u; ##         up = x->pst[j].bump_fee + 1u;
+b0-1-stuck-no-budget ## exit_engine.c ##     if (bid > budget) bid = budget;\n    if (bid <= x->pst[j].bump_fee ## \n    if (bid <= x->pst[j].bump_fee
+b0-1-stuck-no-repeat-guard ## exit_engine.c ## if (bid <= x->pst[j].bump_fee || bid <= floor) return pay_due(x, j, out); ## 

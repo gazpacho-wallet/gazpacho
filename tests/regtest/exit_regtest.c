@@ -27,6 +27,8 @@
  *         txconf TXID HEIGHT CONF | txgone TXID TX_CONFIRMED, TX_UNCONFIRMED
  *         result TXID ok|refused|nonfinal       BROADCAST_RESULT
  *         owed SAT                              gz_xe_set_owed
+ *         rate SAT_PER_KVB                      the wallet's fee estimate (port fee_rate;
+ *                                               0, the start's, none: B0-1's spike bump)
  *         commitment FEE                        prints "commitment HEX": the host and the
  *                                               member's spend of the channel output,
  *                                               paying the host (the host's commitment)
@@ -157,7 +159,9 @@ static int no_sweep(void *ctx, const uint8_t scope[32], const gz_xe_sweep_in_t *
     return 0;                                     /* a member's plan sweeps nothing */
 }
 
-static uint32_t no_rate(void *ctx) { (void)ctx; return 0; }
+/* The wallet's fee estimate the engine reads (command "rate"; 0: none, as before). */
+static uint32_t RATE_NOW;
+static uint32_t no_rate(void *ctx) { (void)ctx; return RATE_NOW; }
 
 static void le32(uint8_t *p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8 * i)); }
 static void le64(uint8_t *p, uint64_t v) { for (int i = 0; i < 8; i++) p[i] = (uint8_t)(v >> (8 * i)); }
@@ -326,6 +330,11 @@ static int serve(void)
             }
         } else if (sscanf(line, "owed %llu", &u1) == 1) {
             gz_xe_set_owed(&X, u1);
+            printf("end\n");
+            fflush(stdout);
+            continue;
+        } else if (sscanf(line, "rate %llu", &u1) == 1 && u1 <= 0xffffffffull) {
+            RATE_NOW = (uint32_t)u1;
             printf("end\n");
             fflush(stdout);
             continue;

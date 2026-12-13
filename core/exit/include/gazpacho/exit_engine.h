@@ -310,12 +310,22 @@ typedef struct {
  * size the first bid assumes (V_c, 111 vB, terms.md TM-3). */
 #define GZ_XE_INCR_RELAY   1000u
 #define GZ_XE_CHILD_VSIZE  111u
+/* exit.md 5.4's fee budget on a payout's own-output child where no
+ * competitor pays the member anything: a quarter of the member's amount in
+ * it (the kickoff payout against a leaf transaction stuck in a mempool, KP;
+ * any payout of the member's own stuck below the wallet's estimate). */
+#define GZ_XE_PAY_BUDGET_DIV 4u
+/* exit.md 5.4's CLIMB: the tips a payout of the member's own waits in a
+ * mempool, below the wallet's estimate, before its child is replaced by one
+ * on its own output, and between later raises (B0-1). */
+#define GZ_XE_CLIMB        1u
 #define GZ_XE_MAX_BUMP     512u   /* a signed child of one P2TR input */
 
 #define GZ_XE_RATE_DEFAULT 100u   /* sat/kvB: 0.1 sat/vB, the wallet's Slice 1 setting (local-api.md 18) */
 
 /* ---- the held payouts (payouts_held; see below) ---- */
-#define GZ_XE_MAX_HELD     (GZ_TREE_MAX_DEPTH + 3u)   /* the distribution, a tree payout per level, channel, spare */
+#define GZ_XE_MAX_HELD     (GZ_TREE_MAX_DEPTH + 4u)   /* the distribution, a tree payout per level, the kickoff
+                                                      * payout (B0-1), channel, spare */
 #define GZ_XE_HELD_MAX_TX  (GZ_PAYOUT_TX_MAX + 2u + 1u + 1u + 64u)   /* a payout with its witness */
 
 typedef struct {
@@ -443,6 +453,7 @@ typedef struct {
         int refused_tip_known;
         uint64_t bump_fee;                     /* W2: the child's fee of the last bid; 0 none */
         uint32_t bump_tip;
+        uint32_t sent_tip;                     /* the tip it was first sent at this incarnation; 0 unknown */
     } pst[GZ_XE_MAX_HELD];
     uint8_t bump[GZ_XE_MAX_BUMP];
     uint8_t ended_note;
@@ -659,11 +670,19 @@ int gz_xe_keep_record(uint32_t type, int factory_ended_or_dead);
  * started member engine runs 6.4 instead of its path: the distribution
  * transaction while the funding output is unspent (never the root kickoff);
  * else, down the path, the payout of the first shared output not spent by a
- * confirmed path transaction; the leaf transaction where the leaf kickoff's
- * output has no payout; then the channel and spare payouts. Each with its
+ * confirmed path transaction, the kickoff payout on the leaf kickoff's
+ * output included (B0-1: never the leaf transaction while it is held); the
+ * leaf transaction where the leaf kickoff's output has no payout held; then
+ * the channel and spare payouts. Each with its
  * anchor-only child, saved `exit_step` (kind 4 payout with field 12, or 5)
  * before it is sent, sent again at every tip until confirmed, `buried` at
- * B. A shared output spent only in a mempool by another transaction (W2):
+ * B. A payout of the member's own left in a mempool (B0-1; exit.md 5.3,
+ * 5.4): with the ports `bump` and `fee_rate`, once GZ_XE_CLIMB tips have
+ * passed and the estimate needs more than the anchor-only child gives, a
+ * child on the member's own output at ceil(estimate x (vsize + 111) / 1000)
+ * less the payout's fee, then max(that, a quarter more) every GZ_XE_CLIMB
+ * tips, never above a quarter of the member's amount; the spare never. A
+ * shared output spent only in a mempool by another transaction (W2):
  * the payout and a child on the member's own output (port `bump`) as one
  * package, the child's fee climbing a quarter a tip from the first bid that
  * out-pays the competitor's known fee plus the incremental relay fee, never
@@ -671,7 +690,10 @@ int gz_xe_keep_record(uint32_t type, int factory_ended_or_dead);
  * competitor pays it (the next payout down for the path's own transaction,
  * the owed balance for any spend of the channel output; for any other
  * spender of a path input nothing, as it may be a close the member co-signed
- * that pays it). With
+ * that pays it). The kickoff payout against the leaf transaction (B0-1, KP):
+ * a quarter of the whole payout, not the gain; and without the `bump` port
+ * (a locked watcher) its anchor-only package is sent, which replaces an
+ * unbumped leaf transaction. With
  * no gain nothing is sent and the competitor is left to confirm. Once every
  * payout ending the walk is buried (or its output went elsewhere, B deep):
  * `exit_ended` with each payout received (field 6). */

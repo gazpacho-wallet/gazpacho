@@ -378,7 +378,7 @@ d2-payout-short-boundary	core/tree/payout.c	p->spent_amount - caps < fee + ancho
 d2-payout-caps-ignored	core/tree/payout.c	caps += ps->capacity[m];	caps += 0;
 d2-payout-not-d2-nsequence	core/tree/payout.c	 || t->node[i].nsequence != GZ_TREE_D2_NSEQUENCE)	)
 d2-payout-not-d2-merkle	core/tree/payout.c	if (t->node[i].has_merkle || t->node[i].cltv != 0 ||	if (t->node[i].cltv != 0 ||
-d2-payout-leaf-kickoff	core/tree/payout.c	            case GZ_OUT_STATE:      /* the leaf kickoff's output into the leaf transaction: none (D2-13R) */\n	
+d2-payout-leaf-kickoff	core/tree/payout.c	            case GZ_OUT_STATE:      /* the leaf kickoff's output: the kickoff payout (B0-1) */\n	
 d2-payout-e-unix	core/tree/payout.c	E == 0 || E >= 500000000	E == 0 || E > 500000000
 d2-payout-reserve-floor	core/tree/payout.c	return (feerate * 125 + 999) / 1000 + gz_tree_anchor(feerate);	return (feerate * 125) / 1000 + gz_tree_anchor(feerate);
 # --- design 2 (DESIGN-2-BUILD.md 4.4), piece B4: the payouts' bytes
@@ -576,3 +576,17 @@ c4-adapter-tree	core/tree/gate.c	    for (i = 0; i < t->n_nodes; i++)\n        i
 c4-signing-verifier	core/tree/checks.c	        zb.design2_payouts = d2_payouts_checked;	        (void)0;
 c4-signing-npayouts	core/tree/checks.c	        zb.n_payouts = in->payouts_out->n;	        zb.n_payouts = 0;
 c4-signing-c2-flag	core/tree/checks.c	        c2ok.c2_passed = 1;                                                  /* C2 passed for t */	        (void)0;
+# --- B0-1: the kickoff payout (classification by the child, the payout invariant, the check)
+b0-1-lock-2	core/tree/payout.c	(seq & 0xffffu) > 1u)) return 0;	(seq & 0xffffu) > 2u)) return 0;
+b0-1-time-lock-fixed	core/tree/payout.c	((seq & 0x00400000u) ||	(0 ||
+b0-1-disable-bit-ignored	core/tree/payout.c	if (!(seq & 0x80000000u) &&	if (1 &&
+b0-1-k2-allowed	core/tree/payout.c	    if (out_kind == GZ_OUT_STATE && child->count != 1) return 0;\n	
+b0-1-builder-no-kp	core/tree/payout.c	if (!gz_tree_payout_on_child(n->out_kind[o], &t->node[j])) break;	if (n->out_kind[o] == GZ_OUT_STATE) break;
+b0-1-invariant-strict	core/tree/payout.c	return pays >= later_at_end;	return pays > later_at_end;
+b0-1-invariant-off	core/tree/payout.c	return pays >= later_at_end;	return 1;
+b0-1-check-always-kp	core/tree/checks.c	want_kp = gz_tree_payout_on_child(t->node[path[1]].out_kind[s->parent_vout], s);	want_kp = 1;
+b0-1-check-never-kp	core/tree/checks.c	want_kp = gz_tree_payout_on_child(t->node[path[1]].out_kind[s->parent_vout], s);	want_kp = 0;
+b0-1-check-other-vout	core/tree/checks.c	        } else if (c1 != 0) {	        } else if (0) {
+b0-1-check-kp-bytes	core/tree/checks.c	if (kp && (c = payout_bytes(t, ps, kp, scripts, own, own, 1, buf, cap)) != GZ_CHK_OK) return c;	
+b0-1-check-invariant-off	core/tree/checks.c	if (kp && !gz_payout_invariant_ok(	if (0 && !gz_payout_invariant_ok(
+b0-1-check-spare-not-below	core/tree/checks.c	    if (want_spare) below += gz_payout_amount(ps, p, own);\n	
