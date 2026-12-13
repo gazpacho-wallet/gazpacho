@@ -4259,12 +4259,18 @@ static void test_b01_spike(void)
     HOLD_ON = 1;                                                             /* below the spike: not mined */
     while (TIP < END) block();
     CHECK(first_bcast(J1H.p[j].txid) >= 0 && NBUMP == 0);                    /* E: the anchor-only child */
+    tip_events();                                                            /* E again, seen in the mempool */
+    CHECK(NBUMP == 0);                                                       /* CLIMB: not at the tip it was sent */
     block();                                                                 /* E + 1: CLIMB */
     CHECK(NBUMP == 1 && BUMPS[0].tip == END + 1 && BUMPS[0].fee == 2337);
     CHECK(memcmp(BUMPS[0].txid, J1H.p[j].txid, 32) == 0 && BUMPS[0].vout == J1H.p[j].own_index
           && BUMPS[0].amount == 200510);
     i = first_bcast(BUMPS[0].child_txid);
     CHECK(i >= 1 && BC_TIP[i] == END + 1 && memcmp(BC[i - 1], J1H.p[j].txid, 32) == 0);   /* as a package */
+    WALLET_RATE = 20000;
+    tip_events();
+    CHECK(NBUMP == 1);                                                       /* CLIMB: no raise at the same tip */
+    WALLET_RATE = 10000;
     block();
     block();
     CHECK(NBUMP == 1);                                                       /* the estimate met: no raise */
@@ -4356,6 +4362,31 @@ static void test_b01_conflict(void)
     CHECK(J1H.p[j].own_amount - (J1H.p[w_pay(GZ_PAYOUT_CHANNEL, 0)].own_amount
                                  + J1H.p[w_pay(GZ_PAYOUT_SPARE, 0)].own_amount) == 510);
     HOLD_ON = 0;
+    /* The host's leaf kickoff stuck in a mempool against the member's depth-1 payout:
+     * the budget is that payout's gain over the kickoff payout below it, 200,763 -
+     * 200,510 = 253, not over the channel and spare payouts (763). */
+    d2_member(own, 1, 1);
+    gz_xe_set_fee_cap(&X, 1000000);
+    {
+        int j1 = w_pay(GZ_PAYOUT_TREE, (uint16_t)(L - 1u));
+        uint64_t gain;
+        CHECK(j1 > 0 && j1 != j);
+        if (j1 > 0) {
+            gain = J1H.p[j1].own_amount - J1H.p[j].own_amount;
+            CHECK(J1H.p[j1].own_amount == 200763 && gain == 253);
+            confirm_prefix((size_t)L - 1u);
+            CHECK(chain_try(PLAN.step[L - 1].tx, PLAN.step[L - 1].len, 1, &fee, &vs) == 1);   /* the host's leaf kickoff */
+            memcpy(HOLD, PLAN.node[L - 1].txid, 32);
+            HOLD_ON = 1;
+            while (TIP < END + 30) block();
+            CHECK(NBUMP >= 1);
+            for (size_t k = 0; k < NBUMP; k++)
+                CHECK(memcmp(BUMPS[k].txid, J1H.p[j1].txid, 32) == 0 && BUMPS[k].fee <= gain);
+            CHECK(NBUMP >= 1 && BUMPS[NBUMP - 1].fee == gain);
+            CHECK(first_bcast(J1H.p[j].txid) < 0);                           /* the kickoff payout's input never existed */
+            HOLD_ON = 0;
+        }
+    }
     /* A spender of the leaf kickoff's output that is not the leaf transaction: no budget (fail closed). */
     d2_member(own, 1, 1);
     confirm_prefix(L);

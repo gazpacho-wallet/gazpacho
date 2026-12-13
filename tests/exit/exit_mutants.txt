@@ -308,6 +308,7 @@ b0-1-locked-no-package ## exit_engine.c ## node == (size_t)x->plan.n_nodes - 1u 
 b0-1-stuck-never-bumped ## exit_engine.c ## if (f->conf == 0) return pay_stuck(x, j, out); ## if (f->conf == 0) return pay_due(x, j, out);
 b0-1-climb-now ## exit_engine.c ## x->pst[j].sent_tip) + GZ_XE_CLIMB) ## x->pst[j].sent_tip) + 0)
 b0-1-spare-bumped ## exit_engine.c ## if (h->kind == GZ_PAYOUT_SPARE || !x->port.bump ## if (!x->port.bump
+# survivor: b0-1-no-floor equivalent: with no earlier child the bid is the need, lowered only by the budget, so the last guard (bid <= floor) returns as the first would; with one, both read bump_fee
 b0-1-no-floor ## exit_engine.c ## if (need <= (x->pst[j].bump_fee != 0 ? x->pst[j].bump_fee : floor)) return ## if (need <= (x->pst[j].bump_fee != 0 ? x->pst[j].bump_fee : 0)) return
 b0-1-no-quarter ## exit_engine.c ##         up = x->pst[j].bump_fee + x->pst[j].bump_fee / 4u; ##         up = x->pst[j].bump_fee + 1u;
 b0-1-stuck-no-budget ## exit_engine.c ##     if (bid > budget) bid = budget;\n    if (bid <= x->pst[j].bump_fee ## \n    if (bid <= x->pst[j].bump_fee
