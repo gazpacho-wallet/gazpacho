@@ -120,6 +120,12 @@ gz_tree_p_err_t gz_tree_params_profile(const gz_terms_outer_t *t, uint32_t n_mem
                                        gz_tree_params_t *p);
 /* The number of tree transactions the rules build for the parameters' members (gz_tree_build's n_nodes). */
 uint32_t gz_tree_node_count(const gz_tree_params_t *p);
+/* B0-2: the items of the creation round for those members under a tree
+ * profile: T = gz_tree_node_count; under D2 2T + 2n (T transactions; the
+ * distribution, T - 1 tree and kickoff payouts, n channel and n spare
+ * payouts: gz_tree_payouts' count, the spare counted always); else T. 0 for
+ * an empty tree. */
+uint32_t gz_tree_item_count(const gz_tree_params_t *p, uint8_t profile);
 /* R(root) for given levels, member count, channel and fee rate in satoshis
  * per 1,000 vbytes (anchors on). Returns 0 on overflow, a fee that cannot be
  * paid or an invalid split, else 1. */

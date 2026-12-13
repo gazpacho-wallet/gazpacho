@@ -1320,6 +1320,66 @@ static void b0_1_kickoff_payout(void)
     }
 }
 
+/* R-B0-2 (docs/full-scope/05-member-cap.md section 3, step 1): M2 counts the
+ * creation round's items under design 2, the builder's tier exactly. */
+static void b0_2_item_count(void)
+{
+    gz_terms_outer_t t;
+    gz_tree_params_t p;
+    gz_tree_build_in_t in;
+    uint32_t n;
+    t1_terms(&t);
+    /* Reconciled with the builder: every T1 size, 3 to 16 members, at three
+     * rates: the count is the tree's transactions plus gz_tree_payouts' payouts. */
+    for (n = 3; n <= 16; n++) {
+        static const uint64_t RATES[3] = {100, 1000, 10000};
+        for (size_t r = 0; r < 3; r++) {
+            CHECK(gz_tree_params_profile(&t, n, GZ_TREE_PROFILE_D2, &p) == GZ_TREE_P_OK);
+            d2_funded(n, RATES[r], 100000, &in);
+            CHECK(gz_tree_payouts(&TREE, END, RATES[r], &PAY) == GZ_PAYOUT_OK);
+            CHECK(gz_tree_node_count(&p) == TREE.n_nodes);
+            CHECK(gz_tree_item_count(&p, GZ_TREE_PROFILE_D2) == (uint32_t)TREE.n_nodes + PAY.n);
+            CHECK(gz_tree_item_count(&p, GZ_TREE_PROFILE_D2) == 2u * TREE.n_nodes + 2u * n);
+            CHECK(gz_tree_item_count(&p, GZ_TREE_PROFILE_INTERIM) == TREE.n_nodes);
+        }
+    }
+    /* T1-4: 11 transactions and 19 payouts (the distribution, 6 tree payouts,
+     * 4 kickoff payouts, 4 channel and 4 spare payouts; 15 before B0-1), 30 items. */
+    CHECK(gz_tree_params_profile(&t, 4, GZ_TREE_PROFILE_D2, &p) == GZ_TREE_P_OK);
+    CHECK(gz_tree_node_count(&p) == 11 && gz_tree_item_count(&p, GZ_TREE_PROFILE_D2) == 30);
+    /* Shape [4] (T1 from 5 members; T = 3n - 3, items 8n - 6) at the signing
+     * engine's 64 items (GZ_SIGN_MAX_ITEMS): 8 members (58 items) accepted,
+     * 9 (66) refused, at the open as on receipt (both call this check). */
+    t.target = 8; CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_D2, 64) == GZ_TERMS_OK);
+    CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_D2, 58) == GZ_TERMS_OK);
+    CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_D2, 57) == GZ_TERMS_E_TREE_SIZE);
+    t.target = 9; CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_D2, 64) == GZ_TERMS_E_TREE_SIZE);
+    CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_D2, 66) == GZ_TERMS_OK);
+    /* The first-written R-B0-2, "10 accepted, 11 refused" at 64, counted no
+     * kickoff payout (2T + n: 64 and 71 items). With B0-1 they need 74 and 82. */
+    t.target = 10; CHECK(gz_tree_params_profile(&t, 10, GZ_TREE_PROFILE_D2, &p) == GZ_TREE_P_OK);
+    CHECK(gz_tree_node_count(&p) == 27 && 2u * 27u + 10u == 64u && gz_tree_item_count(&p, GZ_TREE_PROFILE_D2) == 74);
+    CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_D2, 64) == GZ_TERMS_E_TREE_SIZE);
+    CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_D2, 74) == GZ_TERMS_OK);
+    t.target = 11; CHECK(gz_tree_params_profile(&t, 11, GZ_TREE_PROFILE_D2, &p) == GZ_TREE_P_OK);
+    CHECK(gz_tree_item_count(&p, GZ_TREE_PROFILE_D2) == 82);
+    CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_D2, 74) == GZ_TERMS_E_TREE_SIZE);
+    /* INTERIM counts transactions only: 16 members, 45, fit 64; as design 2
+     * (122 items) they do not. gz_terms_check_tree_size uses the profile a
+     * member signs these terms under, INTERIM until a design-2 lobby profile
+     * exists, so no real lobby's limit moves before then. */
+    t.target = 16;
+    CHECK(gz_tree_params(&t, 16, &p) == GZ_TREE_P_OK && gz_tree_node_count(&p) == 45);
+    CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_INTERIM, 64) == GZ_TERMS_OK);
+    CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_INTERIM, 44) == GZ_TERMS_E_TREE_SIZE);
+    CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_D2, 64) == GZ_TERMS_E_TREE_SIZE);
+    CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_D2, 122) == GZ_TERMS_OK);
+    CHECK(gz_tree_member_profile(&t) == GZ_TREE_PROFILE_INTERIM);
+    CHECK(gz_terms_check_tree_size(&t, 64) == GZ_TERMS_OK && gz_terms_check_tree_size(&t, 44) == GZ_TERMS_E_TREE_SIZE);
+    CHECK(gz_terms_check_tree_items(NULL, GZ_TREE_PROFILE_D2, 64) == GZ_TERMS_E_ARGUMENT);
+    t.target = 17; CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_D2, 1000) == GZ_TERMS_E_UNFUNDABLE);   /* no shape */
+}
+
 int main(void)
 {
     gz_tree_secp_crypto(test_ctx(), &CR);
@@ -1336,5 +1396,6 @@ int main(void)
     c4_held_set();
     sim_ch_13_14_22();
     b0_1_kickoff_payout();
+    b0_2_item_count();
     return check_done();
 }

@@ -590,3 +590,9 @@ b0-1-check-other-vout	core/tree/checks.c	        } else if (c1 != 0) {	        }
 b0-1-check-kp-bytes	core/tree/checks.c	if (kp && (c = payout_bytes(t, ps, kp, scripts, own, own, 1, buf, cap)) != GZ_CHK_OK) return c;	
 b0-1-check-invariant-off	core/tree/checks.c	if (kp && !gz_payout_invariant_ok(	if (0 && !gz_payout_invariant_ok(
 b0-1-check-spare-not-below	core/tree/checks.c	    if (want_spare) below += gz_payout_amount(ps, p, own);\n	
+# --- B0-2: payouts in the tree-size check (05 step 1)
+b0-2-kp-not-counted	core/tree/terms.c	return t + 1u + (t - 1u) + 2u * p->n_members;	return t + 1u + (t - 1u - p->n_members) + 2u * p->n_members;
+b0-2-spare-not-counted	core/tree/terms.c	return t + 1u + (t - 1u) + 2u * p->n_members;	return t + 1u + (t - 1u) + p->n_members;
+b0-2-interim-counts-payouts	core/tree/terms.c	if (profile != GZ_TREE_PROFILE_D2) return t;	if (0) return t;
+b0-2-boundary	core/tree/terms.c	return gz_tree_item_count(&p, profile) > max_items ?	return gz_tree_item_count(&p, profile) >= max_items ?
+b0-2-profile-ignored	core/tree/terms.c	return gz_terms_check_tree_items(t, gz_tree_member_profile(t), max_nodes);	return gz_terms_check_tree_items(t, GZ_TREE_PROFILE_D2, max_nodes);
