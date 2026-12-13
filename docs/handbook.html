@@ -406,7 +406,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c30-4-permanent-rules-met-while-marking-left" title="4. Permanent rules met while marking, left unmarked">4. Permanent rules met while marking, left unmarked</a>
 <a class="sec" href="#c30-5-decisions" title="5. Decisions">5. Decisions</a></nav>
 <main>
-<p class="lead">Every project document in one file. Closed, it is a list of contents; open a line to read that part, or use "Open all" for the complete text. Built on 2026-12-12 from the repository's documents. The illustrated summary with diagrams is <a href="design.html">design.html</a>.</p>
+<p class="lead">Every project document in one file. Closed, it is a list of contents; open a line to read that part, or use "Open all" for the complete text. Built on 2026-12-13 from the repository's documents. The illustrated summary with diagrams is <a href="design.html">design.html</a>.</p>
 <section class="chapter" id="c1"><h2>Start here</h2><p class="desc">Terms, facts, decisions in force, and how sure we are of each claim.</p><p class="file">Gazpacho knowledge base · <code>docs/KNOWLEDGE-BASE.md</code></p>
 <div class="intro"><p>The single place to start. It gathers what has been learned and decided, says how sure we are of each thing, and points to the document that holds the detail. Updated 2026-11-12. Update it whenever a decision is made or a fact is checked.</p></div>
 <details id="c1-1-where-everything-is"><summary>1. Where everything is</summary><div class="body"><div class="tw"><table>
@@ -1491,6 +1491,10 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>H9 names reason 131 and the <code>missing</code> bitmap; the host's opening timeout</td>
 <td>10, H9</td>
 </tr>
+<tr>
+<td>Fix round 1 of #243 (2026-12-13; reviews revbsa and revbsb): an opening interrupted after <code>open_channel</code> aborts the attempt, since verification nonces live in memory only (<code>channel.md</code> CN-7; revbsa H-1). The bullets kept in 4.3 were checked against the new texts and agree (revbsb N-3). Term 40 governs purpose-1 proposals only (revbsa L-8)</td>
+<td>4.3, 12</td>
+</tr>
 </tbody>
 </table></div></div></details>
 <details id="c4-changes-2026-12-12-the-minimum-spare-bal"><summary>Changes, 2026-12-12: the minimum spare (balance gate B0-3)</summary><div class="body"><p><strong>Built on tentative owner decisions (OD-16, 2026-12-07); to be compared with the owner's final answers. Not itself reviewed.</strong> SAFE lane. A marked, dated exception to the frozen proto specs (D2B-19). Source: <code>terms.md</code> 4.2a, spare rule 1, with decisions D-b03spec-1 to 7 at the top of <code>terms.md</code>.</p>
@@ -2574,7 +2578,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 - the opening messages (5);
 - the failure rule for a host with several channels and the kill points of both roles (6);
 - the signer's tree hold (7).</p>
-<p>The requirements below stand, and those texts meet them. Where they differ from older text here, the newer texts govern.</p>
+<p>The requirements below stand, and those texts meet them. Each bullet was checked against them in fix round 1 (2026-12-13, revbsb N-3) and agrees; none is superseded. One addition: "holds" a commitment 0 means it is journaled fully signed (CN-8), so a restart after it needs no nonce, and an opening interrupted before it is aborted, never resumed (<code>docs/notes/d2-open.md</code> 6, OF-5).</p>
 <p>Draft 2 put channel states inside round tiers. That conflicts with the standard taproot channel format, where a party never holds a final signature on its own commitment: it holds the peer's partial signature and signing nonce, and completes its own partial signature at broadcast with a verification nonce that must be reproducible weeks later (<code>docs/research/channel-groundwork.md</code>, Part 1.1, "Nonces"). The round engine's nonce rules forbid exactly that (<code>signing-round.md</code> section 8).</p>
 <p>The requirement, for the channel engine's specification:</p>
 <ul>
@@ -2864,7 +2868,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <p><strong>The gate in code</strong> (row 17 of the design decisions; trust audit G-1). The member checks the gate at every point where what it is owed could change, and nowhere takes the profile from a flag, a slice, a saved value or the host's word:
 - <strong>the opening split, at signing.</strong> <code>gz_tree_member_check</code> (C1 to C11 above) ends with the gate on what the member would credit itself at the opening (<code>opening_credit_sat</code>, 0 until a channel engine exists): refused unless the tree just checked is design 2 (<code>zb_balance</code>, reason 1). Every tree a member can sign today is INTERIM, so any opening credit is refused;
 - <strong>every later change</strong> (an HTLC added, a fee credit, a rotation, a splice or swap-in, a close paying more than 0, and the channel's own opening if it is made after the round): the composite's <code>gz_c_zb_credit</code>, called with what is owed now and what would be owed after, before the change is made. It derives the profile again on every call from the member's held round for that factory (the unsigned tree transactions it signed and their signers, which a start or restore rebuilds from the saved <code>round_propose</code>), so after a start or a restore the profile is derived again from what is held. A round not held, or held in another state than acked or live, gives no profile and is refused;
-- <strong>the profile a member signs</strong> (SL2-B9 spec pass, 2026-12-12; <code>docs/notes/d2-open.md</code> 2): <code>gz_tree_member_profile</code> answers DESIGN2 exactly when the lobby's signed outer terms carry <code>tree_design</code> = 2 (<code>terms.md</code> 3, type 40), and INTERIM otherwise. That decides what the member checks and signs (a proposal of the other profile is refused, reason 9). It never decides what is credited: the gate below still derives that from the held set;
+- <strong>the profile a member signs</strong> (SL2-B9 spec pass, 2026-12-12; <code>docs/notes/d2-open.md</code> 2): <code>gz_tree_member_profile</code> answers DESIGN2 exactly when the lobby's signed outer terms carry <code>tree_design</code> = 2 (<code>terms.md</code> 3, type 40), and INTERIM otherwise. That decides what the member checks and signs in a purpose-1 (creation) proposal (one of the other profile is refused, reason 9). Later rounds on a held factory, and a purpose-4 close, take the profile from the held set (fix round 1, revbsa L-8). It never decides what is credited: the gate below still derives that from the held set;
 - <strong>the profile rule on the bytes</strong> (<code>gz_tree_profile</code>): INTERIM when every output a tree transaction spends is the P2TR key of the host and its signers tweaked with the one leaf <code>&lt;h&gt; CLTV DROP &lt;host&gt; CHECKSIG</code> at the INTERIM height of its place (E − 5·(2j − 1) or E − 10·(j − 1)) and no payout is held; design 2 when every such output is key path only, every input's nSequence is 1, every other output is an anchor, a key-path output of its signers or one spare-liquidity output on a one-member node, and the held payouts pass <code>exit.md</code> 3.3's reader checks; anything else is neither, and is refused like INTERIM;
 - <strong>the decision</strong>: design 2, allowed; otherwise a factory already holding a balance fails closed (below), any other credit is refused, and only owed zero stays zero;
 - <strong>the B0-3 gate condition</strong> (<code>terms.md</code> 4.2a; fix round 1 of #234, D-b03spec-8): in a factory whose saved proposal names spare rule 1 (<code>messages.md</code> 7.2 record 52), design 2 is allowed only if the member's held set also contains, fully signed, the M2 fix's payout for its own leaf (#215's payout on the leaf kickoff's output, or an equivalent that pays at least its capacity at E without a wallet coin); otherwise every credit is refused, and owed zero stays zero. The rule is read from the saved proposal and the payout from the held set, never from a flag. A rule-0 factory is not affected;
@@ -2954,7 +2958,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <p>A signing round produces group signatures for a set of transactions. One engine runs every round in Gazpacho: creating a factory, updating a layer, rotating, closing. It follows the MuSig2 standard (BIP 327) and uses the imported signing code, with the exceptions in section 13.</p>
 <p>Companion documents: <code>safety-rule.md</code> (draft 5), <code>messages.md</code> (draft 3), <code>terms.md</code> (draft 3) and <code>journal.md</code> (draft 4), brought in line with this draft; <code>exit.md</code> (draft 4).</p>
 <p>Marks used where it matters: <strong>[C]</strong> read in the imported code (file and line); <strong>[S]</strong> checked in a primary source (the secp256k1-zkp headers at the pinned commit were read for this draft; statements about BIP 327 rely on the passages review 2 fetched and quoted); <strong>[R]</strong> reasoning, not yet checked by a source or a test. Line citations into the import are at the pin <code>e6573950</code> unless they name <code>50f7fa13</code>, the pin of the re-import of 2026-11-16 (<code>core/superscalar/IMPORT.md</code>); passages that re-import changed cite the new pin.</p></div>
-<details id="c5-changes-2026-12-12-the-opening-inside-th"><summary>Changes, 2026-12-12: the opening inside the creation round (SL2-B9 spec pass)</summary><div class="body"><p>Built on tentative owner decisions (2026-12-07); not itself reviewed. SAFE lane. Source: <code>docs/notes/d2-open.md</code> 3 and 6. Section 14.2 is no longer "not specified yet". Step 7 under design 2: the host saves the combined result as soon as every partial signature is verified, before the opening, and releases it only after every commitment 0 is stored. A host restart (not a restore) with that result saved resumes the attempt instead of starting a new one (D-sl2b9spec-7). A restored host never resumes (<code>safety-rule.md</code> H13).</p></div></details>
+<details id="c5-changes-2026-12-12-the-opening-inside-th"><summary>Changes, 2026-12-12: the opening inside the creation round (SL2-B9 spec pass)</summary><div class="body"><p>Built on tentative owner decisions (2026-12-07); not itself reviewed. SAFE lane. Source: <code>docs/notes/d2-open.md</code> 3 and 6. Section 14.2 is no longer "not specified yet". Step 7 under design 2: the host saves the combined result as soon as every partial signature is verified, before the opening, and releases it only after every commitment 0 is stored. A host restart (not a restore) with that result saved resumes the attempt instead of starting a new one (D-sl2b9spec-7). A restored host never resumes (<code>safety-rule.md</code> H13).</p>
+<p><strong>Fix round 1 of #243 (2026-12-13; reviews revbsa and revbsb).</strong> The host resumes after a restart only when its saved result <strong>and every member's commitment 0, journaled fully signed</strong>, are durable. Verification nonces live in memory only (<code>channel.md</code> CN-7), so an opening interrupted at any earlier point fails the attempt (revbsa H-1; D-sl2b9spec-7, D-sl2b9spec-12). Before release, a status request gets no result (revbsb L-2).</p></div></details>
 <details id="c5-changes-2026-12-12-the-minimum-spare-bal"><summary>Changes, 2026-12-12: the minimum spare (balance gate B0-3)</summary><div class="body"><p>Built on tentative owner decisions (OD-16, 2026-12-07); not itself reviewed. SAFE lane. Section 4.1's leaf-split row follows the proposal's spare rule (<code>messages.md</code> 7.2 record 52; <code>terms.md</code> 4.2a). Rule 1 builds every new design-2 tree with the import's capacity mode: every capacity c, leaf stock S_min(R), sized bottom-up. Rule 0, the half split, stays for INTERIM trees and saved design-2 factories.</p></div></details>
 <details id="c5-changes-2026-12-09-the-cooperative-close"><summary>Changes, 2026-12-09: the cooperative close (`close.md`)</summary><div class="body"><p><strong>Built on tentative owner decisions (2026-12-07) and decision register row 252; not itself reviewed.</strong> A marked, dated exception to the frozen proto specs (D2B-19). The close round, purpose 4, is specified in <code>close.md</code> 6: a pause check (<code>close_check</code>, <code>close_answer</code>), then one tier with one item, every participant a signer; no <code>round_ack</code>; a retry keeps the funding outpoint and the member's output identical (<code>close.md</code> 6.5), the reverse of creation's H11. Sections 5 and 10 point there. Draft 3 of <code>close.md</code> (review A-L4): section 10's Unfinished bullet names the close as its exception: an Unfinished close is an offer, not a forced exit.</p></div></details>
 <details id="c5-changes-2026-12-08-payouts-in-the-creati"><summary>Changes, 2026-12-08: payouts in the creation tier (DESIGN-2-BUILD S2)</summary><div class="body"><p><strong>Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.</strong> Not itself reviewed. A marked, dated exception to the frozen proto specs (<code>docs/design-2026-12/DESIGN-2-BUILD.md</code> D2B-19: the note recommends editing <code>spec/</code>, which governs the code, and carrying each edit into the new set).</p>
@@ -3600,7 +3605,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <p><strong>Names.</strong> "Abandoned" means one of three things: a funding deadline passed, an unfinished deadline passed, or the member's seat for the round's lobby belonged to a restore epoch that a restore from the words has replaced (BD2), so that nothing of the round can be signed or sent again; only an Active or Unfinished round is abandoned for that third cause, never a Complete one (its ack is out and the funding deadline still watches it). "Dead" always means a funding input was spent by another buried transaction; "Funded, not live" always means the round's own funding is buried but the member may not use it. No other document uses any of these words for another's case (review 3, F6).</p>
 <p><strong>Aborted is reachable only while the member has sent no partial signature in the round.</strong> After that, every failure leads to Unfinished, with the exposure recorded, because the host may hold signatures it can complete. A <code>round_abort</code> signed by the host, on the round's link, to a member in Signed, or to one that holds the last tier's result and has not yet had <code>round_complete</code>, makes the round Unfinished at once, as the table says and as the step timeout would later. It is never Aborted, no abort is sent back, and the lobby hears Retry once. This Unfinished is not saved, as the step timeout's is not: after a restart the round is Signed again and asks the host, whose saved answer for a failed attempt is its <code>round_abort</code> (H12); otherwise the step timeout makes it Unfinished. To a member in Unfinished, or in any later state, a <code>round_abort</code> changes nothing, apart from the acked case of <code>messages.md</code> 7.9. One not signed by the host, or on another link, changes nothing.</p>
 <p><strong>A restart.</strong> Secret nonces are gone. For every item whose nonce was sent and whose partial signature was not, the member sends <code>round_abort</code> for those items when asked again (S2). The round becomes Aborted if no partial signature was ever sent, else Unfinished. Saved partial-signature bytes are resent when asked.</p>
-<p><strong>Host:</strong> collecting nonces → collecting partial signatures → tier result → next tier → complete → collecting acks → funded; or failed, with a list of who did not answer or sent something invalid. A host that restarts mid-attempt starts a new attempt (<code>safety-rule.md</code> H13), on a new funding outpoint if any partial signature had been released (H11). <strong>The one exception</strong> (SL2-B9 spec pass, 2026-12-12): a design-2 creation attempt whose tier result was saved before the opening exchange resumes after a restart. That is not a restore. It reloads its opening records, resends saved bytes and releases only when every commitment 0 is stored, drawing no new nonce (<code>docs/notes/d2-open.md</code> 6, OF-6).</p>
+<p><strong>Host:</strong> collecting nonces → collecting partial signatures → tier result → next tier → complete → collecting acks → funded; or failed, with a list of who did not answer or sent something invalid. A host that restarts mid-attempt starts a new attempt (<code>safety-rule.md</code> H13), on a new funding outpoint if any partial signature had been released (H11). <strong>The one exception</strong> (SL2-B9 spec pass, 2026-12-12; narrowed in fix round 1, 2026-12-13): after a restart that is not a restore, a design-2 creation attempt resumes if its tier result was saved before the opening exchange <strong>and every member's commitment 0 is journaled fully signed</strong>. It then releases. It resends no opening message and needs no nonce. In every other case the attempt has failed (<code>docs/notes/d2-open.md</code> 6, OF-5, OF-6). Before release it answers a status request with no result (OF-9).</p>
 <p>A party takes part in at most one round in progress (<code>safety-rule.md</code> section 2) touching any given output. The host runs rounds one at a time per subtree.</p></div></details>
 <details id="c5-8-one-time-secrets"><summary>8. One-time secrets</summary><div class="body"><p>BIP 327 says a secret nonce must never be used to sign twice, since two signatures can reveal the signer's key, and that nonces must not be derived deterministically from the session's parameters [S].</p>
 <p><strong>How a secret nonce is made.</strong> The engine has its own nonce function. It calls <code>secp256k1_musig_nonce_gen</code> of the pinned secp256k1-zkp directly [S: <code>include/secp256k1_musig.h</code> at commit <code>6152622</code>] with:</p>
@@ -13423,33 +13428,6 @@ docs/      plan, assessment, user guides
 <td>MT-55</td>
 </tr>
 <tr>
-<td>MT-56</td>
-<td><code>spec/terms.md</code> section 3</td>
-<td>type 40's "absent: INTERIM": a lobby without term 40 still forms</td>
-<td>INTERIM lobbies formed beside design-2 lobbies</td>
-<td>INTERIM factories still form at zero balance while the INTERIM branch exists</td>
-<td>every lobby design 2; a terms record without type 40 refused</td>
-<td><code>docs/design-2026-12/DESIGN-2-BUILD.md</code> 2.4</td>
-</tr>
-<tr>
-<td>MT-57</td>
-<td><code>docs/notes/d2-open.md</code> section 4.1</td>
-<td>each member channel's c reserved in the creation round's batch; no later round opens a channel</td>
-<td>One channel per member per factory, opened only in the creation round</td>
-<td>K = 1 and no sales</td>
-<td>liquidity sales opening further channels in later rounds, each with a fresh c</td>
-<td><code>docs/full-scope/02-liquidity-sales.md</code> 4</td>
-</tr>
-<tr>
-<td>MT-58</td>
-<td><code>docs/notes/d2-open.md</code> section 10</td>
-<td>switch S-C: the L8 stand-in stop kept for payments from B9b to B9d</td>
-<td>The payment stop stand-in kept as a second lock</td>
-<td>Two independent changes before any member balance, while real factories hold real channels</td>
-<td>the factory's own <code>host_stop_credit</code> bounding payments</td>
-<td><code>docs/notes/d2-open.md</code> 8</td>
-</tr>
-<tr>
 <td>INTERIM lobbies formed beside design-2 lobbies</td>
 <td>A lobby without outer term 40 is INTERIM (<code>spec/terms.md</code> 3); INTERIM factories still form at zero balance while the INTERIM branch exists (SL2-B9 spec pass, 2026-12-12)</td>
 <td>every lobby design 2; a terms record without type 40 refused</td>
@@ -14099,6 +14077,39 @@ docs/      plan, assessment, user guides
 <td>when no design-2 factory saved under rule 0 is live</td>
 <td>OD-16</td>
 </tr>
+<tr>
+<td>MT-56</td>
+<td><code>spec/terms.md</code> section 3</td>
+<td>type 40's "absent: INTERIM": a lobby without term 40 still forms</td>
+<td>INTERIM lobbies formed beside design-2 lobbies</td>
+<td>INTERIM factories still form at zero balance while the INTERIM branch exists</td>
+<td>every lobby design 2; a terms record without type 40 refused</td>
+<td><code>docs/design-2026-12/DESIGN-2-BUILD.md</code> 2.4</td>
+<td>with the INTERIM branch (MT-19)</td>
+<td>Owner decision 1</td>
+</tr>
+<tr>
+<td>MT-57</td>
+<td><code>docs/notes/d2-open.md</code> section 4.1</td>
+<td>each member channel's c reserved in the creation round's batch; no later round opens a channel</td>
+<td>One channel per member per factory, opened only in the creation round</td>
+<td>K = 1 and no sales</td>
+<td>liquidity sales opening further channels in later rounds, each with a fresh c</td>
+<td><code>docs/full-scope/02-liquidity-sales.md</code> 4</td>
+<td>with sales</td>
+<td>Owner decision 5</td>
+</tr>
+<tr>
+<td>MT-58</td>
+<td><code>docs/notes/d2-open.md</code> section 10</td>
+<td>switch S-C: the L8 stand-in stop kept for payments from B9b to B9d</td>
+<td>The payment stop stand-in kept as a second lock</td>
+<td>Two independent changes before any member balance, while real factories hold real channels</td>
+<td>the factory's own <code>host_stop_credit</code> bounding payments</td>
+<td><code>docs/notes/d2-open.md</code> 8</td>
+<td>B9d</td>
+<td>Owner decision 1</td>
+</tr>
 </tbody>
 </table></div></div></details>
 <details id="c30-3-not-marked-here-places-an-open-pull-re"><summary>3. Not marked here: places an open pull request rewrites</summary><div class="body"><p>Pull request #215 (the leaf-kickoff payout, proposed, draft) rewrites <code>spec/exit.md</code> 3.1, 3.3, 6.4 and 6.5 and <code>spec/safety-rule.md</code> C5 to C8. Markers there would collide with it, so these are listed in #215's body instead, to be marked when it merges (by #215 or the next pull request touching those sections), and numbered then:</p>
@@ -14199,7 +14210,7 @@ docs/      plan, assessment, user guides
 {
  "about": "Not displayed. Sources and conventions for readers working from this file alone. The full text of every document is in the page itself, inside the collapsed sections.",
  "repository": "https://github.com/gazpacho-wallet/gazpacho",
- "built": "2026-12-12",
+ "built": "2026-12-13",
  "wording": "Say host (the papers say LSP) and member (client). Never say staking; say hosting, providing liquidity, fees.",
  "authoritative": "The Markdown files in the repository. This page is generated from them by tools/build-handbook.py.",
  "chapters": [

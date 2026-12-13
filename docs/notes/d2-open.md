@@ -1,12 +1,40 @@
 # The production channel open from a design-2 factory (SL2-B9): the spec pass
 
-**Spec pass S0 of SL2-B9, draft 1, 2026-12-12. SAFE lane:** keys, the signer, signing, transaction building and the safety rule. **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Not itself reviewed.** Two reviews come before any SL2-B9 code (the project rule for specs and designs touching keys, signatures or money).
+**Spec pass S0 of SL2-B9, draft 2, 2026-12-13 (fix round 1; draft 1, 2026-12-12). SAFE lane:** keys, the signer, signing, transaction building and the safety rule. **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Not itself reviewed.** Two reviews come before any SL2-B9 code (the project rule for specs and designs touching keys, signatures or money).
 
 **What governs.** This note governs SL2-B9's code together with the spec edits it lists in section 14. Where a spec section points here, this note is that section's text. It follows the precedent of `docs/notes/keys.md` 12. It is a marked, dated exception to the frozen proto specs (`docs/design-2026-12/DESIGN-2-BUILD.md` D2B-19, register row 227).
 
 **Source.** The planning review `sl2b9plan` (2026-12-12, on `origin/main` `93a6ba2a`): findings H-1 to H-3 and M-1 to M-7, items S-1 to S-9, and its PR order S0 → B9a → B9b → B9c → B9d. Each section below names the findings and items it answers.
 
 **Marks.** [S]: a primary source was read for this draft (the designer's posts, fetched raw from delvingbitcoin.org on 2026-12-12, cited as topic/post:line). [C]: code read on `93a6ba2a` (file:line). [R]: reasoning, not yet checked by a test.
+
+## Changes, 2026-12-13: fix round 1 (reviews revbsa and revbsb, both NACK)
+
+| Finding | Change | Where |
+|---|---|---|
+| revbsa H-1 | Restart and resend rules rewritten to fit CN-7 (verification nonces in memory only). An opening interrupted by a restart, a lock or a reconnection after O1 is aborted, never resumed. Nothing carrying a nonce is resent after its sender lost the nonce, and no nonce is recreated. The host resumes only at K-H3 (every commitment 0 fully signed in the journal). T2 rewritten (D-sl2b9spec-12) | 6; 13 T2; `messages.md` 14.2; `signing-round.md` 7 |
+| revbsa M-1 | The signer rebuilds a hold at start for every round holding a `channel_index` reservation not ended by Dead, not only acked or Live rounds | 7 TH-3; 13 T4 |
+| revbsa M-2 | "Retired" affects allocation only. A reservation is retired only when its attempt is Dead, never at Abandoned. The signer derives for every reservation not ended by Dead | 4.1; `journal.md` 9.2 |
+| revbsa M-3, revbsb M-3 | Transient UNKNOWN is only "signing engine busy" or "start not finished", and is bounded. After start, a missing round is a positive failure (D-sl2b9spec-9 revised) | 9 DZ-2; 13 T-U |
+| revbsb M-1 | One in-memory allocator per (epoch, role), seeded from the journal and advanced when a reservation enters a batch. The signer refuses an (epoch, role, c) already recorded for another scope; a refusal is a storage fault (D-sl2b9spec-13) | 4.1; 13 T5; `keys.md` 12.2 |
+| revbsb M-2 | The member's leaf depth d is computed at R1, saved in `round_signed` (field 20 of `channel_index`) and used at O1. `may_ack`'s depth must equal it | 3.2; 4.1; 8 |
+| revbsa L-1, revbsb N-2 | SD-1's refusal of O1 dropped; the clamp min(`host_stop_credit`, `stop_bound`) kept, with the member's own M. No `M_host_floor` | 8; 13 T7; `messages.md` 14.2 |
+| revbsa L-2 | `channel_ready`, and any credit, need the member's own `commit0` record. A late-Live factory without one opens no channel | 3.2 R9; 5 |
+| revbsa L-3 | A reservation is reused only for the same (`channel_id`, `round_id`) | 4.1 |
+| revbsa L-4, revbsb L-5 | The signer recomputes `scope` from the terms bytes, checks it against its slot's scope, takes the host key from those terms, and builds the hold only from the proposal whose `round_id` it signed | 7 |
+| revbsa L-5 | S5's batch is anchored by the channel engine itself | 6 OF-8; `journal.md`; `channel.md` 9.4 |
+| revbsa L-6 | S-C cites `chanpart.c:403`. B9c removes the payment engine's stop-date stand-in and `path_seq1 = 0`; S-B and S-C are the last two locks | 10 |
+| revbsa L-7 | The journal order rule is keyed on `channel_open`'s funding-outpoint field | `journal.md` 9.2 |
+| revbsa L-8 | Term 40 governs purpose-1 proposals only. Later rounds take the profile from the held set | 2 |
+| revbsa L-9, revbsb L-6 | MT-56 to MT-58 moved to section 2 of `docs/MILESTONE-TEMPORARY.md` | — |
+| revbsb L-1 | Moot under OF-5 (O1 is never resent). A second, different O1 is refused with reason 131 | 6 OF-2 |
+| revbsb L-2 | Before release, a status request gets no result (OF-9) | 6; 13 T0 |
+| revbsb L-3 | Member-side S-A: a release member accepts term 40 only from B9b | 10 |
+| revbsb L-4 | "Both removed outside B9d" becomes a repository check, owed with B9b: while MT-58's marker exists, both lock lines must be present | 10; 13 |
+| revbsb L-7, revbsa N-2 | `gz_journal_type_known` gains `0x0005001c`; opening such a journal with an older binary is unsupported (it fails `unknown_record`, closed) | `journal.md` 9.2 |
+| revbsa N-1 | The channel amount is called the capacity (`chan_amt`), never "c" | 8; 13 |
+| revbsa N-3, revbsb N-1 | Citations: the TLV is at 1242/1:988, `csv_delta` at :1004-1005. `option_zeroconf` (:997) is recorded as a deviation (D-sl2b9spec-14) | 1 |
+| revbsb N-3 | `safety-rule.md` 4.3's kept bullets were checked against the new texts and agree; none is superseded | `safety-rule.md` 4.3 |
 
 ## Contents
 
@@ -31,13 +59,13 @@
 
 - **A lobby is design 2 when its signed outer terms carry `tree_design` = 2** (new outer term, type 40, `terms.md` 3). Absent, the lobby is INTERIM: it holds no balance, ever. The host's proposal builder, the member's `gz_tree_member_profile`, record 64 in `ready`, records 44, 52 and 64 in `round_propose`, and the zero-balance gate all read this one term. None reads a flag (section 2).
 - **The host never funds and never releases a result before the rules allow it.** It funds only with every ack (H1). It releases no final signature until every member's commitment 0 is stored (G2). The member acks only with its own commitment 0 stored and every payout held and journaled (section 3).
-- **The channel index c is reserved in its own journal record, `channel_index` (`0x0005001c`).** The record is saved before any key of c is derived. It is never reused, and it is rebuilt from the journal at every start. K comes from the one receive allocator. The channel's payout is the seat's record-64 script (section 4).
+- **The channel index c is reserved in its own journal record, `channel_index` (`0x0005001c`).** The record is saved before any key of c is derived. It is taken from one allocator per (epoch, role), never reused, and rebuilt from the journal at every start. The signer refuses one c for two scopes. K comes from the one receive allocator. The channel's payout is the seat's record-64 script (section 4).
 - **The opening uses the spec's four messages (1024, 1026, 1028, 1030), and the engine changes to match them.** The engine's stand-in, which signs commitment 0 in 1044, is withdrawn. `open_channel` gains the host's two stop dates (records 36 and 38) (section 5).
 - **S5 moves.** It is saved before `funding_signed`, not "before the first partial signature", which contradicted `channel.md` 8.1. The `channel_index` reservation takes S5's old place in the round's partial-signature batch (section 6).
-- **Every kill point is listed for both roles** (section 6). A host restart resumes an attempt only if its tier result was saved before the opening started. Otherwise the attempt fails, and the next attempt uses a new outpoint (H11).
+- **Every kill point is listed for both roles** (section 6). Verification nonces live in memory only (CN-7), so an opening interrupted after O1 is aborted, never resumed, and no nonce is ever recreated. A host restart resumes an attempt only when every commitment 0 is already fully signed in the journal. Otherwise the attempt fails, and the next attempt uses a new outpoint (H11).
 - **The signer builds its own tree hold** for both roles. It builds it from the saved proposal by core/tree's rules, never from tree bytes the node hands it. With no hold, there is no bind (section 7).
-- **Every channel term has one stated source** (section 8): a lobby term, a member condition, the held tree, or a protocol constant. The member's `min_expiry_delta` is (d + 4)·A + (B − 1) + M, with d its leaf depth saved at the ack. The tip used is the counted tip.
-- **`design2` is derived** per channel from the gate's answer at every start (section 9). It is never saved and never set by a flag. A transient UNKNOWN starts no exit.
+- **Every channel term has one stated source** (section 8): a lobby term, a member condition, the held tree, or a protocol constant. The member's `min_expiry_delta` is (d + 4)·A + (B − 1) + M, with d its leaf depth, computed at R1 and saved before the first partial signature. The tip used is the counted tip.
+- **`design2` is derived** per channel from the gate's answer at every start (section 9). It is never saved and never set by a flag. A transient UNKNOWN (a busy signing engine, or a start not finished) starts no exit, and is bounded.
 - **Off until the balance gate closes** (section 10): `cc->design2` stays 0 in release, and the L8 stand-in stop stays as a second lock. The PR that changes either is B9d, and B9d merges only when every precondition in section 11 holds. `UNPROTECTED_MAX` is lifted by no SL2-B9 PR.
 
 ## 1. What the designer and SuperScalar say
@@ -50,8 +78,10 @@
   - **Ours:** neither side sends the outpoint. Both compute it from the held tree, and `channel_id` (the leaf txid) is the check (`channel.md` 8.2, CN-1).
 - **The opening balance.** "The channels start with all funds owned by the LSP" (1242/1:386). "`push_msat` can be used" for a different start (1242/1:993).
   - **Ours:** the member starts at 0 (`channel.md` 8.4), and `push_msat` is not used.
-- **A `channel_factory_identifier` TLV in `open_channel`,** with `protocol_id`, `factory_id` and `csv_delta`, for a base node with a factory plugin (1242/1:987, :1000-1006).
+- **A `channel_factory_identifier` TLV in `open_channel`,** with `protocol_id`, `factory_id` and `csv_delta`, for a base node with a factory plugin (1242/1:988, :1000-1005; `csv_delta` at :1004-1005).
   - **Ours:** the carrier is Gazpacho's own message type, on the lobby's own connection. `scope` (the lobby identifier) names the factory (`messages.md` 14.1), so no such TLV is needed. The designer's `csv_delta` corresponds to our `min_expiry_delta`, computed per member from its leaf depth (section 8). D-sl2b9spec-6 records this.
+- **`option_zeroconf`.** "The initiator would indicate `option_zeroconf`", because the channel's funding may never be published (1242/1:997).
+  - **Ours:** `channel_ready` waits until the factory's funding is buried and the member is Live (C11; `channel.md` 8.2). That is stricter. D-sl2b9spec-14 records this.
 - **A limited channel lifetime.** "The hosted Poon-Dryja channels must also have limited lifetime" (1242/1:421).
   - **Ours:** the stop dates `host_stop_credit` and `host_force_by` (`exit.md` 4.4), taken from the factory in section 8.
 - **Exit.** "Publishing the path from the root to their Lightning channel output, then unilaterally exiting the Lightning channel" (1242/1:318; 1143/1:167).
@@ -69,7 +99,7 @@
 
 1. **The source of the profile.** A lobby is design 2 exactly when its outer terms carry `tree_design` = 2. The value is signed by the host with the terms, so it lies inside `scope` and every digest. Absent, the lobby is INTERIM. Any other value is refused on receipt, as an even record out of bounds.
 2. **Fail closed.** An INTERIM lobby's factory never credits a member (`safety-rule.md` 12). Removing the term cannot turn a design-2 lobby into an INTERIM one under the same identifier, because `scope` changes.
-3. **`gz_tree_member_profile(o)`** returns `GZ_TREE_PROFILE_DESIGN2` when `o` carries `tree_design` = 2, and `GZ_TREE_PROFILE_INTERIM` otherwise. It reads nothing else: no build flag, no slice, no saved value, no proposal field. The member passes its answer to `gz_tree_member_check` as `mi.profile` (today `signslot.c:728`, which returns INTERIM whatever the argument [C: `core/tree/propose.c:109-113`]). The proposal must then be of that profile.
+3. **`gz_tree_member_profile(o)`** returns `GZ_TREE_PROFILE_DESIGN2` when `o` carries `tree_design` = 2, and `GZ_TREE_PROFILE_INTERIM` otherwise. It reads nothing else: no build flag, no slice, no saved value, no proposal field. The member passes its answer to `gz_tree_member_check` as `mi.profile` (today `signslot.c:728`, which returns INTERIM whatever the argument [C: `core/tree/propose.c:109-113`]). The proposal must then be of that profile. **Term 40 governs purpose-1 (creation) proposals only.** A later round on a held factory, and a purpose-4 close, take the profile from the held set (`safety-rule.md` 12), never from the terms. A held design-2 factory is never re-judged as INTERIM because its lobby's terms lack term 40, as a factory saved before term 40 under MT-55 does (fix round 1, revbsa L-8).
    - A design-2 lobby with an INTERIM proposal is refused, reason 9, before any nonce.
    - An INTERIM lobby with a proposal carrying records 44, 52 or 64 is refused, reason 9 (`safety-rule.md` 12 value 1).
 4. **The host's builder** reads the same term. With `tree_design` = 2, `sg_tree` and `sg_def` build through `gz_tree_d2_propose` (`core/tree/propose.c:26`). The tier then lists every tree transaction and every payout, with the payout items after the tree items (G1). Without the term, they build the INTERIM tree as today.
@@ -79,7 +109,7 @@
 6. **Records 44, 52 and 64 of `round_propose`** are present exactly when the lobby is design 2 (`messages.md` 7.2). Record 52's value is 1, as `messages.md` 7.2 already requires of every new design-2 proposal. The spare rule is therefore set from the same place: a design-2 lobby proposes rule 1, and an INTERIM one carries no record 52. A design-2 lobby cannot be formed before the rule-1 builder exists (`terms.md` 4.2a; D-sl2b9spec-3).
 7. **The zero-balance gate is unchanged.** It still derives the profile from the held set (`safety-rule.md` 12), never from term 40. Term 40 decides what is *proposed and signed*. The held bytes decide what is *credited*. A design-2 lobby whose held set fails the gate credits nothing.
 
-**INTERIM lobbies after Slice 2.** They still form, with no term 40, and hold no balance (MT-19). The host program opens a new lobby as design 2 only from B9b on (section 10, switch S-A).
+**INTERIM lobbies after Slice 2.** They still form, with no term 40, and hold no balance (MT-19). The host program opens a new lobby as design 2 only from B9b on, and a release member accepts term 40 only from B9b on (section 10, switch S-A).
 
 This is a first-milestone measure, MT-56, marked at `terms.md` 3 (type 40).
 
@@ -108,13 +138,13 @@ The round is `signing-round.md` 6's, with G1 and G2 (`DESIGN-2-BUILD.md` 4.1) an
 |---|---|---|---|---|
 | R1 | Builds the design-2 proposal through `gz_tree_d2_propose` (rule 1, records 44, 52, 64) and sends it | Checks it (C1 to C11, G1's payouts, `exit.md` 3.3), with `mi.profile` from term 40 | Member: `round_started` (S1 of `signing-round.md`) | Nobody |
 | R2 | Collects nonces, sends `round_all_nonces` | Sends nonces for every tree item and every payout it signs | — | Nobody |
-| R3 | Verifies every partial signature as it arrives (H2) | Saves, in one batch: the exposure record (C7, payouts listed), the `round_partial_sigs` bytes, and **the `channel_index` reservation of its channel** (section 4). Then sends the partial signatures | Member: that batch (`round_signed`) | Nobody: no final signature exists outside the host |
-| R4 | With every partial signature verified: combines, verifies every final signature, and **saves the tier result** (`signing-round.md` 6 step 7's "saves the result"). **Releases nothing** | Waits (Signed) | Host: the tier result, with one `channel_index` record per member channel and its own `local_secret` | Nobody: the host holds results but G2 forbids their release |
+| R3 | Verifies every partial signature as it arrives (H2) | Saves, in one batch: the exposure record (C7, payouts listed), the `round_partial_sigs` bytes, and **the `channel_index` reservation of its channel**, with its own leaf depth d computed from the proposal it checked at R1 (section 4). Then sends the partial signatures | Member: that batch (`round_signed`) | Nobody: no final signature exists outside the host |
+| R4 | With every partial signature verified: combines, verifies every final signature, and **saves the tier result** (`signing-round.md` 6 step 7's "saves the result"). **Releases nothing**, and answers status requests with no result (OF-9) | Waits (Signed) | Host: the tier result, with one `channel_index` record per member channel and its own `local_secret` | Nobody: the host holds results but G2 forbids their release |
 | R5 | Runs one opening per member channel (section 5) | Takes part only for the channel of the proposal it accepted (`safety-rule.md` 4.3) | Section 6's table | Nobody |
-| R6 | When the `commit0` hook says yes for **every** member (no bit of `missing` set): sends `round_tier_result`, then `round_complete` | Verifies the final signatures. Refuses the attempt if its own commitment 0 is not stored (G2: no ack, Abandoned at its unfinished deadline). Builds `payouts_held` and `bundle_written` (`held` hook) | Member: `round_completed` with `payouts_held`, `bundle_written` and its ack tip and depth | Nobody |
+| R6 | When the `commit0` hook says yes for **every** member (no bit of `missing` set): sends `round_tier_result`, then `round_complete` | Verifies the final signatures. Refuses the attempt if its own commitment 0 is not stored (G2: no ack, Abandoned at its unfinished deadline). Builds `payouts_held` and `bundle_written` (`held` hook). `may_ack`'s depth MUST equal the d saved at R3, else no ack | Member: `round_completed` with `payouts_held`, `bundle_written` and its ack tip and depth | Nobody |
 | R7 | Collects acks | Sends `round_ack` | (as R6) | Nobody |
 | R8 | **Funds only with every chosen member's ack** (H1), the exact funding transaction of the proposal | Watches the funding (C11) | Host: its funding records | The host's funding. Members' money: none until Live and the gate (section 10) |
-| R9 | — | At burial: Live (C11). Writes `tree_profile` = the profile derived on the held set (`safety-rule.md` 12). Sends `channel_ready` when `channel.md` 8.2 allows | Member: the Live batch with `tree_profile` | Payments: still refused until B9d (section 10) |
+| R9 | — | At burial: Live (C11). Writes `tree_profile` = the profile derived on the held set (`safety-rule.md` 12). Sends `channel_ready` when `channel.md` 8.2 allows **and its own `commit0` record exists**. A factory that goes Live without one (C11's late-Live path) opens no channel and credits nothing | Member: the Live batch with `tree_profile` | Payments: still refused until B9d (section 10) |
 
 **The host holds back results.**
 - It never sends `round_tier_result` or `round_complete` of a design-2 creation tier before the `commit0` hook answers yes for every member channel.
@@ -142,19 +172,28 @@ The round is `signing-round.md` 6's, with G1 and G2 (`DESIGN-2-BUILD.md` 4.1) an
   | 10 | `scope` (32) |
   | 12 | `round_id` (32) |
   | 16 | the member's participant position (`u16`, in the host's records) |
-  | 18 | `u8` state: 1 reserved, 2 used (a `channel_open` names it), 3 retired. A later state is a new record of the same `channel_id`, and states only rise |
+  | 18 | `u8` state: 1 reserved, 2 used (a `channel_open` names it), 3 retired (its attempt Dead, C4(d)). A later state is a new record of the same `channel_id`, and states only rise |
+  | 20 | `u8` d: the member's own leaf depth, computed from the proposal checked at R1 (member records; section 8) |
 
 - **Saved before any key of c is derived.**
   - The member saves it in R3's batch, before its first partial signature, so the record exists before `accept_channel` can carry a key of c.
   - The host saves one per member channel in R4's batch, before the first `open_channel` of the attempt.
-- **Allocation.** c = 1 + the highest c in the current epoch's `channel_index` and `channel_open` records for the role, counting every state, starting at 1. It is taken from the journal, never from the signer's table. A node-side check compares the new c with every loaded `channel_open` and `channel_index` record, bound or not, and refuses a duplicate as a corrupt journal.
+- **One allocator per (epoch, role)** (fix round 1, revbsb M-1; D-sl2b9spec-13). A member can be in creation rounds of several lobbies at once, and a host runs many factories. Two batches built before either is confirmed must not take the same c.
+  - The node keeps one in-memory counter per (epoch, role), seeded at start to the highest c in the epoch's `channel_index` and `channel_open` records for the role, counting every state.
+  - A reservation takes the counter plus 1, and the counter advances **when the reservation is put into a batch**, not when the batch is confirmed. A failed or unconfirmed batch never lowers it. Its c is simply skipped.
+  - c is never taken from the signer's table.
+  - Before the batch is written, a node-side check compares the new c with every loaded `channel_open` and `channel_index` record, bound or not, and with every reservation in batches not yet confirmed. A duplicate stops the operation as a storage fault.
 - **One channel per c, never reused.**
-  - A reservation names one `channel_id`. Two reservations of one (epoch, role, c) with different `channel_id`s are a corrupt journal.
-  - A restart or a resend for the same `channel_id` uses the same c (the same channel, not a reuse).
-  - Any other `channel_id` gets a fresh c, even if the attempt that held the old reservation failed.
-  - A failed attempt's reservations are marked retired (state 3), in the batch that saves the attempt's end (`round_ended`, or the host's attempt failure). They stay retired.
-  - A channel whose rebind fails at start does not free its c (#241 §5 item 2).
-- **The signer is told before `p_keys` answers** (D-lobbykeys-4 (b)). At start, and after each reservation is durable, the node calls a signer operation that records (scope, epoch, c, role). From then on the signer derives a per-c key (basepoints, node id, onion ECDH, invoice) only for a c reserved for the caller's scope, and answers 0 otherwise. Defence in depth: the guard is the journal record.
+  - A reservation names one (`channel_id`, `round_id`). Two reservations of one (epoch, role, c) with different `channel_id`s are a corrupt journal.
+  - A restart for the same (`channel_id`, `round_id`) finds the same reservation and the same c. That is the same channel, not a reuse. Any other match on `channel_id` alone (another `round_id`, or a retired reservation) is refused as a corrupt or hostile state (fix round 1, revbsa L-3).
+  - Any other channel gets a fresh c, even if the attempt that held an old reservation failed.
+- **"Retired" affects allocation only** (fix round 1, revbsa M-2). Allocation already counts every state. A reservation is marked retired (state 3) only when its attempt is Dead (C4(d)), or when the member stops following it under C7's watch budget. It is never retired at Abandoned: an Abandoned creation can still go Live if its funding is buried later (C11; `signing-round.md` 7), and its channel then needs every key of c, for its own commitment and for its penalties.
+- A channel whose rebind fails at start does not free its c (#241 §5 item 2).
+- **The signer is told, and refuses a second scope** (D-lobbykeys-4 (b); fix round 1, revbsb M-1). At start, and when each reservation enters a batch, the node calls a signer operation that records (scope, epoch, role, c).
+  - The signer MUST refuse to record an (epoch, role, c) already recorded for a different scope. This is the same rule #241 applies to binds (`bind_c_once`), applied before any key of c is derived.
+  - It derives a per-c key (basepoints, node id, onion ECDH, invoice, completion) only for a c recorded for the caller's scope whose reservation is not ended by Dead.
+  - Either refusal is a storage fault: the node stops that channel's operation, says why (`chan-index-refused`), and derives nothing. It never answers 0 and continues.
+  - The journal record is the guard, and the signer is defence in depth.
 - **After a restore,** a new epoch begins (`journal.md` 8.2) and c starts again at 1 under it. No old (epoch, c) is reachable except under `keys.md` 12.2's two exceptions.
 
 `keys.md` 12.2's "saved in the `channel_open` record" becomes "reserved in the `channel_index` record" (section 14). **`channel_open`** keeps its contents and is saved later, when both openings are known:
@@ -188,7 +227,7 @@ It gains the funding outpoint as a field (B9-5 (e)), so `chp_factory` no longer 
 - **`channel_ready` and the ack are judged separately.**
   - The ack's condition is G2: commitment 0 stored, and every payout held, journaled and in the bundle.
   - `channel_ready`'s condition is C11: the funding buried and the factory Live for this member (`channel.md` 8.2).
-  - The second implies the first, which was checked at the ack. `channel_ready` is not checked against the payouts again with other inputs. It reads the Live state that C11 wrote.
+  - The second does not imply the first: on C11's late-Live path (Abandoned, then funding buried) there was no ack (fix round 1, revbsa L-2). So `channel_ready` also requires the member's own `commit0` record. A factory Live without one opens no channel and credits nothing. `channel_ready` is not checked against the payouts again with other inputs. It reads the Live state that C11 wrote.
 - **`max_htlc_value_in_flight_msat`, `fwd_delta` and the stop dates** come from section 8's sources, never from the engine's stand-in constants.
 - **The host's own checks** of `accept_channel` (`channel.md` 8.3, second half) refuse an `R_rungs` other than 1, or a `penalty_rate` below `htlc_protect_rate`. A refused opening is H9's abort, with that member blamed.
 
@@ -196,37 +235,45 @@ It gains the funding outpoint as a field (B9-5 (e)), so `chp_factory` no longer 
 
 These rules replace `safety-rule.md` 4.3 and `signing-round.md` 14.2 ("Not specified yet"). Both sections are retitled and now point here and to `channel.md` 8 (section 14).
 
+**The nonce constraint** (fix round 1, revbsa H-1). O1 and O2 each carry the sender's verification nonce for its own commitment 0 (record 18). Under `channel.md` CN-7 that nonce is random and lives in memory only: it is never derived, stored, journaled or recreated. A restart or a lock loses it (CN-9). A reconnection erases it, since every reconnection draws fresh nonces (CN-9). O3 and O4 are partial signatures made against the receiver's verification nonce, so they are useful only while the receiver still holds that nonce. Each side completes its own commitment 0 at once on receiving the other's partial signature, and journals it fully signed (CN-8): the host on O4, the member on O3. From then on that side needs no nonce for commitment 0. Hence the rules below. **No rule here resends a message that carries a nonce after its sender lost the nonce, and no rule recreates one.**
+
 ### 6.1 The rules
 
-- **OF-1. One opening fails, all fail (H9).** If any member's opening is refused, or does not reach "commitment 0 stored" within the step timeout, the host releases no result to anyone in that attempt.
-  - "Within the step timeout" means each opening message within `step_timeout_ms` of the previous one, counted from the host's O1.
+- **OF-1. One opening fails, all fail (H9).** If any member's opening is refused, aborted (OF-5), or does not reach "commitment 0 stored" on both sides in time, the host releases no result to anyone in that attempt.
+  - "In time" means each opening message within `step_timeout_ms` of the previous one, counted from the host's O1 (D-sl2b9spec-11).
   - The host saves the attempt's failure, with the `missing` bitmap from the `commit0` hook as its blame list.
   - It sends `round_abort` reason 4 (a deadline passed) to every member, or reason 131 to a member whose opening failed the host's checks.
   - Its next attempt drops the blamed members and uses a new funding outpoint (H11), because partial signatures were released.
-- **OF-2. The member refuses a bad opening** (`channel.md` 8.3; SIM-CH-21). It sends `round_abort` **reason 131** (new: "the channel opening failed this party's checks"), sends no further opening message, and is Unfinished (partial signatures are out), then Abandoned at its unfinished deadline. It never acks.
+- **OF-2. The member refuses a bad opening** (`channel.md` 8.3; SIM-CH-21). It sends `round_abort` **reason 131** (new: "the channel opening failed this party's checks"), sends no further opening message, and is Unfinished (partial signatures are out), then Abandoned at its unfinished deadline. It never acks. A second, different O1 for a channel whose O1 it already took is refused the same way.
 - **OF-3. Evidence.** A silent member, or one that refuses, is blamed only on the host's word. A third party cannot check it: `signing-round.md` 9, "someone did not answer". A host's `open_channel` that fails a member's private bound (W, `W_host`, feerate) is the member's choice, not a provable host fault, as C8 is.
-- **OF-4. Late openings.** An Unfinished member still takes part in its channel's opening until its unfinished deadline (`signing-round.md` 6 step 8). A late exchange, like a late result, is accepted.
-- **OF-5. Saved bytes are resent byte for byte, never signed again.** O3 and O4 each carry a partial signature under a fresh signing nonce.
-  - The sender saves the message's bytes before sending: the host in `channel_open`'s batch (O3's bytes added), the member in S5's batch (O4's bytes).
-  - After a restart it resends them byte for byte, and never signs commitment 0 again with a new nonce.
-  - A receiver that already stored commitment 0 ignores a different O3 or O4 for it (as SIM-CH-7 (a)).
-- **OF-6. A host restart (not a restore).**
-  - If the attempt's tier result is saved (R4), the host resumes the attempt after a restart. It reloads the reservations, `channel_open`, O3 bytes and `commit0` records, resends what is unanswered, and releases only under R6's condition. This contributes nothing new, so no nonce is drawn again.
-  - If the tier result is not saved, the attempt has failed. It is saved as failed, its reservations are retired, and the next attempt follows H11.
-  - **A restored host never resumes** (H13): the attempt fails.
-- **OF-7. A member restart.** The round is Signed again (`signing-round.md` 7) and asks for the result. The channel engine reloads the `channel_index`, `channel_open` and `commit0` records of the attempt, and resends saved bytes when asked. The member never acks without its own commitment 0 stored, re-checked before the ack (G2).
-- **OF-8. The member's S5** is "its commitment 0 complete, the host's partial signature on it verified, and the `funding_signed` bytes", saved before `funding_signed` is sent. It is no longer "before its first partial signature in the creation round" (`channel.md` 9.4, `journal.md` 9.2, `messages.md` 14.2), which contradicted 8.1: the exchange starts only after the partial signatures. The reservation takes that slot (4.1).
+- **OF-4. Late start.** An opening not yet started (the host has not sent O1) can still start after a member's restart, until the member's unfinished deadline (`signing-round.md` 6 step 8). The member draws its verification nonce only when it builds O2. A late exchange, like a late result, is accepted.
+- **OF-5. An interrupted opening is aborted, never resumed** (D-sl2b9spec-12). Once the host has sent O1 for a channel, any of the following before both commitment 0s of that channel are journaled fully signed aborts that opening, and with it the attempt (OF-1):
+  - a restart of either side;
+  - a lock of either side (the idle lock of #235 included, CN-9);
+  - a reconnection of the member's link.
+
+  On an abort:
+  - neither side resends O1 or O2;
+  - neither side signs O3 or O4 against a nonce it did not receive on the current connection;
+  - neither side derives or recreates a nonce.
+
+  A member whose opening was aborted is Unfinished, then Abandoned at its unfinished deadline. A party may send no opening message for that channel again; the next attempt is a new channel with a new c (4.1). Within one connection no resend is needed: messages arrive once, in order.
+- **OF-6. A host restart (not a restore)** resumes an attempt **only at K-H3**: its tier result is saved (R4) and every member channel's `commit0` record is durable. It then releases under R6's condition. This needs no nonce: every commitment 0 is fully signed in the journal, and the result is already combined. In every other case the attempt has failed. It is saved as failed, and the next attempt follows H11. **A restored host never resumes** (H13).
+- **OF-7. A member restart.** The round is Signed again (`signing-round.md` 7) and asks for the result. If its channel's opening had started, it was aborted (OF-5), and the member never acks. If it had not started, OF-4 applies. If its `commit0` is durable and the host resumes at K-H3, the member verifies the result and acks. Its commitment 0 is fully signed in the journal, so it needs no nonce. The member never acks without its own commitment 0 stored, re-checked before the ack (G2).
+- **OF-8. The member's S5** is "its commitment 0 complete and fully signed (CN-8), with the host's partial signature on it verified", saved in an **anchored** batch before `funding_signed` is sent. It is no longer "before its first partial signature in the creation round" (`channel.md` 9.4, `journal.md` 9.2, `messages.md` 14.2), which contradicted 8.1: the exchange starts only after the partial signatures. The reservation takes that slot (4.1).
+- **OF-9. No result before release.** Before R6, the host answers a `round_status_request` for the attempt with no `round_tier_result` and no `round_complete` (H12 answers only with results it *sent*; a result saved at R4 and not yet released is not one of them) (fix round 1, revbsb L-2).
 
 ### 6.2 Kill points: what each side holds, and what happens after a restart
 
-**Member.** "Funds" means the member's money; it has none in the factory before Live.
+**Member.** It has no money in the factory before Live (the funding is the host's coins, H1), so no row can cost it money.
 
 | Kill after | Durable at the kill | After restart | Outcome |
 |---|---|---|---|
 | K-M1: proposal checked, before `round_signed` is durable | `round_started` only | No partial signature was sent, so the round is Aborted (`signing-round.md` 7). No c reserved | Nothing exposed. The attempt goes on without it, or fails at the host |
-| K-M2: `round_signed` durable, partial signatures maybe sent, no O1 yet | Exposure record, partial-signature bytes, `channel_index` (reserved) | Signed; resends the partial signatures when asked; waits for O1 until the unfinished deadline | Opening completes (OF-4), or Abandoned with c retired. No key of c was sent |
-| K-M3: O1 received and checked, `channel_open` durable, O2 maybe sent | Plus `channel_open` (its fields, K's index) | Resends O2 byte for byte | As K-M2 |
-| K-M4: O3 verified, S5 durable, O4 maybe sent | Plus `commit0`, O4's bytes | Resends O4 (OF-5); waits for the result | Released → acks (R6 and R7). Not released → Abandoned at the unfinished deadline, never funded by its ack |
+| K-M2: `round_signed` durable, partial signatures maybe sent, O1 not yet sent by the host | Exposure record, partial-signature bytes, `channel_index` (reserved, with d) | Signed; resends the partial-signature bytes when asked (they carry no channel nonce); rebuilds the hold (TH-3); waits for O1 until the unfinished deadline | The opening completes (OF-4), or Abandoned. No key of c was sent |
+| K-M2': as K-M2, but the host had already sent O1 | As K-M2 | The opening was aborted (OF-5): the restart broke the link | Attempt fails at the host (OF-1); Abandoned; **funding inputs unspent** |
+| K-M3: O1 received, `channel_open` durable, O2 maybe sent | Plus `channel_open` | Aborted (OF-5); no O2 resent | As K-M2' |
+| K-M4: O3 verified, S5 durable, O4 maybe sent | Plus `commit0` (fully signed) | If the host's `commit0` was not stored, the opening was aborted (OF-5). If it was (O4 arrived before the kill), the opening is complete and needs no nonce; the member asks for the result | Released → acks. Otherwise Abandoned at the unfinished deadline, never funded by its ack |
 | K-M5: result verified, `round_completed` durable, ack maybe sent | Plus `payouts_held`, `bundle_written`, the ack | Resends the ack (H12 answers) | The host funds with every ack (H1), or the attempt is Abandoned at the funding deadline |
 | K-M6: funding buried | Plus the Live batch, `tree_profile` | Re-derives the profile on the held set (`safety-rule.md` 12) | Live; the channel at commitment 0, member balance 0 |
 
@@ -234,10 +281,10 @@ These rules replace `safety-rule.md` 4.3 and `signing-round.md` 14.2 ("Not speci
 
 | Kill after | Durable at the kill | After restart | Outcome |
 |---|---|---|---|
-| K-H1: before R4's batch | Partial signatures received (in memory only) | The attempt failed (OF-6); new attempt on a new outpoint (H11) | No result was released, no funding. The members end Abandoned |
-| K-H2: R4 durable, openings partway | Tier result, reservations, `local_secret`, some `channel_open`, O3 bytes, `commit0` | Resumes (OF-6). Resends O1 and O3 byte for byte, and collects the missing O2 and O4 within a fresh step timeout | Every commitment 0 stored → release (R6). Otherwise H9 abort (OF-1) |
-| K-H3: every `commit0` durable, before release | All of the above | Resumes and releases (R6) | Members ack. The host funds the proposal's txid (H1) |
-| K-H4: release sent, acks partway | Plus `round_tier_result` and `round_complete` bytes (H12) | Answers status requests with the saved bytes; collects acks | Funds only with every ack (H1) |
+| K-H1: before R4's batch | Partial signatures received (in memory only) | The attempt failed (OF-6); new attempt on a new outpoint (H11) | No result released, no funding. The members end Abandoned |
+| K-H2: R4 durable, openings partway (some `commit0` missing) | Tier result, reservations, `local_secret`, some `channel_open`, some `commit0` | The attempt failed (OF-5, OF-6); no O1 or O3 resent | No result released (OF-9). New attempt on a new outpoint (H11); **funding inputs of the failed attempt unspent** |
+| K-H3: every `commit0` durable, before release | Tier result and every `commit0` (fully signed) | Resumes and releases (OF-6) | Members ack. The host funds the proposal's txid (H1) |
+| K-H4: release sent, acks partway | Plus `round_tier_result` and `round_complete` bytes (H12) | Answers status requests with the sent bytes; collects acks | Funds only with every ack (H1) |
 | K-H5: funding signed or broadcast | Plus the funding records | The funding engine's own recovery (`composite-node.md` 14) | Live, or spent back (H16) |
 | Any point, restored from a backup | — | H13: no resume; the attempt fails; reservations stay as restored, and a new epoch begins | No result is released from the old attempt |
 
@@ -247,14 +294,14 @@ This is C569 (b), which `docs/MILESTONE-TEMPORARY.md` MT-54 lists as "not yet de
 
 - **TH-1. The signer builds the hold itself.** The node hands it the round's inputs, never a tree:
   - the saved `round_propose` bytes;
-  - the outer and frozen terms of the scope;
+  - the outer and frozen terms records of the scope, as bytes;
   - the scope's slot role.
 
-  The signer verifies the host's record-240 signature on the proposal and the terms' signatures. It then builds the tree and the payouts with core/tree's builders (`gz_tree_build` through `gz_tree_d2_propose`'s rules for design 2), linked into the signer as `gz_sg_sweep_hold`'s builder is today. It keeps, for the scope: every tree txid, every payout txid, the member's own leaf index (member role: the leaf whose channel output is 2-of-2 of its own factory key and the host's), and for each leaf the kickoff → leaf pair. A design-2 hold requires `tree_design` = 2 in the terms it was given.
-- **TH-2. It is not circular.** The node's word is not trusted for the tree. A node that hands a forged proposal fails the host-signature check. A node that hands a real proposal of another scope fails the scope check. The proposal's bytes are what the member checked and signed for in R1 to R3, so the signer's tree is the one the round signed.
+  The signer recomputes `scope` itself, as the outer digest of the terms bytes it was given (`terms.md` 6). It checks that against the scope its slot was bound to: the seat binding it signed (member) or the lobby it signed the terms of (host). It takes the host key from those terms, never from the node. Only then does it verify the terms' signatures and the host's record-240 signature on the proposal (fix round 1, revbsa L-4). It builds the hold only from the proposal whose `round_id` it partially signed at R3. The signer records that `round_id` when it makes the partial signatures, and refuses a proposal of any other attempt of the scope (fix round 1, revbsb L-5). It then builds the tree and the payouts with core/tree's builders (`gz_tree_build` through `gz_tree_d2_propose`'s rules for design 2), linked into the signer as `gz_sg_sweep_hold`'s builder is today. It keeps, for the scope: every tree txid, every payout txid, the member's own leaf index (member role: the leaf whose channel output is 2-of-2 of its own factory key and the host's), and for each leaf the kickoff → leaf pair. A design-2 hold requires `tree_design` = 2 in the terms it was given.
+- **TH-2. It is not circular.** The node's word is not trusted for the tree. A node that hands forged terms fails the scope check, because the scope is the signer's own computation. A forged proposal fails the host-signature check, under a host key taken from those terms. A real proposal of another scope fails the scope check. A real proposal of another attempt of the same scope fails the `round_id` check. The proposal's bytes are what the member checked and signed for in R1 to R3, so the signer's tree is the one the round signed.
 - **TH-3. When the hold is built.**
   - At R3 the node hands the proposal before the member's first partial signature, and the signer builds the hold then.
-  - At every start the node hands it the saved proposal of every acked or Live round, and the signer rebuilds the hold before any `gz_sg_ch_bind`.
+  - At every start the node hands it the saved proposal of **every round that holds a `channel_index` reservation not ended by Dead**: Signed, Unfinished, Complete, Awaiting funding, Abandoned, Live and Funded-not-live (the last for exits and penalties). The signer rebuilds each hold before any `gz_sg_ch_bind`. An opening that has not started yet (OF-4) can therefore still bind after a restart, through the rebuilt hold and only through it (fix round 1, revbsa M-1).
   - A hold that fails to build leaves no hold. The channel stays inactive, its watcher still runs, and the node says why (`chan-hold-missing`).
 - **TH-4. A bind needs a hold and the caller's own leaf.** `gz_sg_ch_bind` refuses unless:
   - a hold exists for the scope;
@@ -267,7 +314,10 @@ This is C569 (b), which `docs/MILESTONE-TEMPORARY.md` MT-54 lists as "not yet de
   - (c) restored (no hold → yes);
   - the own-leaf test removed;
   - the kickoff → leaf pairing removed;
-  - the hold built from node-supplied tree bytes.
+  - the hold built from node-supplied tree bytes;
+  - the scope taken from the node instead of recomputed from the terms;
+  - a hold built from another attempt's proposal of the same scope;
+  - the start-time rebuild limited to acked or Live rounds.
 
   T4 kills each of them (section 13).
 - **TH-6. Scope.** The hold covers creation trees only (purpose 1). Under K = 1 a factory has one channel per member, opened in its creation round (MT-57). The INTERIM sweep hold (`gz_sg_sweep_hold`) stays as it is for INTERIM factories.
@@ -278,13 +328,13 @@ This is C569 (b), which `docs/MILESTONE-TEMPORARY.md` MT-54 lists as "not yet de
 
 | Term | Source | Bound | Who refuses |
 |---|---|---|---|
-| Channel amount | The held tree: leaf output 0 = c = `channel_sat` + P(R) under rule 1 (`terms.md` 4.2a). Never sent | Equal to the rebuild | Both: their own rebuild |
+| The capacity `chan_amt` (the channel amount) | The held tree: leaf output 0 = `channel_sat` + P(R) under rule 1 (`terms.md` 4.2a, which calls it c; here c is only the channel index). Never sent | Equal to the rebuild | Both: their own rebuild |
 | `channel_id` | The held tree: the leaf txid (CN-1) | Equal to O1's record 2 | Member |
 | W (`to_self_delay` from the member) | Member condition (CH-15) | ≥ 144 on signet, ≥ 2,016 on the network the programs refuse (CN-OP-6, row 309) | Member does not send less; host refuses above its own maximum |
 | `W_host` | Host's choice, in O1 | ≤ the member's maximum, 144 on signet (CN-OP-6, row 309) | Member |
 | `commit_feerate` | Host's choice, in O1 | ≥ R (CN-15); ≤ the member's `max_channel_feerate`, default its `max_tree_feerate` (C463, row 264) | Member |
 | `max_accepted_htlcs` | Protocol | ≤ 12 each way (7.5) | Both |
-| `max_htlc_value_in_flight` toward the member | Lobby term 78 `max_in_flight_sat` when present, else the channel amount (`terms.md` 4.6; L4) | ≤ the channel amount | Member |
+| `max_htlc_value_in_flight` toward the member | Lobby term 78 `max_in_flight_sat` when present, else `chan_amt` (`terms.md` 4.6; L4) | ≤ `chan_amt` | Member |
 | Payment sizes | Lobby terms 74 and 76 (`terms.md` 4.6) | As 4.6 | Both |
 | The host's reserve on the member | Protocol: 0 (`channel.md` 7.1) | Exactly 0 | Member |
 | `channel_reserve_satoshis` from the member (`host_reserve`) | Member condition (7.2, CH-2; row 307/308) | 0 while owner question 6 is open | Host |
@@ -293,39 +343,42 @@ This is C569 (b), which `docs/MILESTONE-TEMPORARY.md` MT-54 lists as "not yet de
 | `fwd_delta` | Host's choice, in O1 | ≥ H18's largest value for the factory's deepest leaf: (D + 4)·A + (B − 1) + M_host | Member |
 | A, B, M | The member's own constants (`exit.md` 4.3: signet 6, 3, 14) | — | — |
 | `M_host` | The host's own constant (`exit.md` 4.3: signet 8) | — | — |
-| d (the member's leaf depth) | Saved at the ack, in `round_completed` (`signing.h` `may_ack` `*depth`) | Not `GZ_SIGN_DEPTH_UNKNOWN`: an unknown depth opens no channel | Member |
+| d (the member's leaf depth) | Computed from the proposal checked at R1, and saved in the `round_signed` batch (`channel_index` field 20) before the first partial signature. At the ack, `may_ack`'s `*depth` MUST equal it, else no ack (fix round 1, revbsb M-2) | Not `GZ_SIGN_DEPTH_UNKNOWN`: an unknown depth sends no partial signature | Member |
 | n | d + 3 (`payment.md`) | — | — |
 | `min_expiry_delta` | (n + 1)·A + (B − 1) + M = **(d + 4)·A + (B − 1) + M**, from d above. Never `GZ_NODE_EXIT_MAX_DEPTH` once B9c lands | — | Member (L8) |
 | `path_seq1` | The held tree's bytes: 1 when every input on the member's path has nSequence 1 (C8, design 2) | Never a constant | Member |
-| `host_force_by`, `host_stop_credit` | Host: from its `force_plan` (#205; `exit.md` 4.4), sent in O1 records 36 and 38. Member: its own bound, see SD-1 | SD-1 | Member |
+| `host_force_by`, `host_stop_credit` | Host: from its `force_plan` (#205; `exit.md` 4.4), sent in O1 records 36 and 38. Member: the clamp of SD-1 | None refused (SD-1) | — |
 | The tip | The counted tip T_dl (`exit.md` 4.6), never one server's claim | Unknown tip: refuse every credit and every incoming commit | Member |
 
-**SD-1. The member's stop dates.**
-- The member computes its own bound from E (the saved proposal), its depth d (saved at the ack) and the whole path missing, n_host = d + 3:
-  - `force_bound` = E − (B − 1) − (d + 3)·A − M_host_floor;
-  - `stop_bound` = `force_bound` − PAY_STOP.
-- `M_host_floor` is `exit.md` 4.3's signet `M_host` (8) as a protocol floor, because the host's own constants are not published (`exit.md` open point 2).
-- The member refuses O1 when `host_force_by` > `force_bound`, or when `host_stop_credit` > `host_force_by` − PAY_STOP.
-- Its L8 uses **min(`host_stop_credit`, `stop_bound`)**. A host that claims later dates is refused (T7). A host that claims earlier dates only stops payments sooner.
+**SD-1. The member's stop dates: a clamp, not a refusal** (fix round 1, revbsa L-1, revbsb N-2).
+- `exit.md` 4.4 holds: under design 2 the member needs no stop date of its own. A `host_force_by` that is too late is the host's loss (H20), not the member's. The host's constants are not published (`exit.md` open point 2), so the member cannot judge them.
+- The member therefore **refuses no O1 for its dates**. It computes a bound from E (the saved proposal), its depth d (saved at R3), the whole path missing (n_host = d + 3), and **its own** constants, with its own M (at least any `M_host`, `exit.md` 4.3):
+  - `stop_bound` = E − (B − 1) − (d + 3)·A − M − PAY_STOP.
+- Its L8 uses **min(`host_stop_credit`, `stop_bound`)**. A host claiming later dates gains nothing at the member. Earlier dates only stop payments sooner.
+- This is no departure from `exit.md` 4.4: the clamp only makes the member stop accepting earlier.
 
 **Until B9d**, `host_stop_credit` feeds the host's forcing and the screens only. For payments, the L8 stand-in stop stays (section 10, S-C).
 
 ## 9. `design2` for the payment engine (M-5, S-6)
 
 - **DZ-1. Derived, not saved.** At every start, and before every credit, the channel part sets `design2` for a channel from `gz_c_zb_credit`'s profile answer for its factory: 1 only for `GZ_PROFILE_DESIGN2`. Nothing else sets it: no build flag, no slice, no saved value. `test_pay_live`'s forced value stays in test builds only.
-- **DZ-2. The UNKNOWN split** (D-cn18-6).
-  - **Positive failure:** the held set is derived as not design 2, or fails its checks. With a balance, this is CN-18's fail-closed path: freeze, `gate_failed`, leave alone.
-  - **Transient UNKNOWN:** the answer cannot be derived now. Causes include the signing engine being busy (`zbgate.c:76`), the work space in use, or the round not loaded yet. The credit is refused, and the question is asked again on the next tick and at the next credit. **No freeze, no `gate_failed`, no exit** starts from a transient UNKNOWN.
-  - The gate's answer names which case it is. A cause not listed as transient is a positive failure (fail closed).
+- **DZ-2. The UNKNOWN split, bounded** (D-cn18-6; fix round 1, revbsa M-3, revbsb M-3).
+  - **Transient** causes are exactly two, each named in the gate's answer:
+    - (a) the signing engine busy (`busy[ENG_SIGN]`, `zbgate.c:76`);
+    - (b) the node's start not yet finished (`sign_on` unset, before the start's load completes).
+  - **Positive failure:** every other cause. That includes a round not found, unparsable, or held in another state after the start has finished, a held set derived as not design 2, and a held set that fails its checks. With a balance, this is CN-18's fail-closed path: freeze, `gate_failed`, leave alone.
+  - On a transient answer, the credit is refused, and the question is asked again on the next tick and at the next credit. No freeze, no `gate_failed`, no exit starts from it.
+  - **The bound.** A transient answer for one factory that persists for `ZB_TRANSIENT_MAX` consecutive ticks (proposed: the ticks of one `step_timeout_ms`), or at a counted tip at or past min(`host_stop_credit`, `stop_bound`) − A, counts as a positive failure. It raises `at_risk` at once when the bound starts to run.
+  - **With #236:** #236 (CN-18) carries `gate_failed`, the freeze and the leave. B9d adds the split to `gz_c_zb_credit`'s answer, a cause code beside `GZ_PROFILE_UNKNOWN`, and `chp_gate` consumes it. Until B9d nothing holds a balance, so #236's "UNKNOWN with a balance → leave" never fires on a transient cause.
 - **DZ-3. FORCE is consumed.** A release build in which `design2` can be 1 must consume `GZ_PAY_ACT_FORCE` (row 289). B9d's PR carries an assertion test.
 
 ## 10. What stays switched off until the balance gate closes, and the exact switch (S-8)
 
 | # | Switch | Where (on `93a6ba2a`) | Off until | The PR that may turn it |
 |---|---|---|---|---|
-| S-A | The host program offers a design-2 lobby (term 40 = 2) | New lobby option of the host program | B9b (before it, every design-2 attempt fails closed for want of commitment 0, so B9a uses it in test builds only) | B9b |
-| S-B | **`cc->design2`** | `core/node/chanpart.c:1179` (`= 0`) | Every row of section 11 marked "B9d" closed | **B9d only**: the line becomes DZ-1's derivation |
-| S-C | **The L8 stand-in stop for payments**, the second lock | `host_stop_credit = GZ_CH_STANDIN_STOP_UNKNOWN` (`channel_standin.h`; `chanpart.c:1176-1179`) | As S-B | B9d only, in the same commit as S-B |
+| S-A | The host program offers a design-2 lobby (term 40 = 2); **a release member accepts term 40** | New lobby option of the host program; the member's terms reader | B9b. Before it, every design-2 attempt fails closed for want of commitment 0, so B9a uses term 40 in test builds only, on both sides. A B9a release member refuses term 40 as an unknown even record, so it is never locked out of a B9b host's lobby by reason 129 (fix round 1, revbsb L-3) | B9b |
+| S-B | **`cc->design2`** | `core/node/chanpart.c:1183` (`= 0`) | Every row of section 11 marked "B9d" closed | **B9d only**: the line becomes DZ-1's derivation |
+| S-C | **The L8 stand-in stop for payments**, the second lock | the channel engine's `cfg->host_stop_credit = GZ_CH_STANDIN_STOP_UNKNOWN` (`core/node/chanpart.c:403`; `channel_standin.h`) | As S-B | B9d only, in the same commit as S-B |
 | S-D | `UNPROTECTED_MAX` | `channel_engine.h:390` | The cap-lift gate (plan draft 5 §3), not SL2-B9 | None of SL2-B9's PRs |
 | S-E | Test-only commands: `CHP_CMD_OPEN`, `--test-pay-live`, `CHP_CMD_GATE`, `--test-gate-failed`, `il-holds` | `GZ_TEST_KINDS` / `GZP_TEST_BUILD` | Never in release | — (`release_build`'s TEST_STRINGS check) |
 | S-F | The K and payout stand-ins | `program/chan_signer.c` (#241's tripwire) | Never in release | — (P-4) |
@@ -336,7 +389,15 @@ This is C569 (b), which `docs/MILESTONE-TEMPORARY.md` MT-54 lists as "not yet de
 1. replaces `cc->design2 = 0` with DZ-1's derivation;
 2. replaces the payment use of `GZ_CH_STANDIN_STOP_UNKNOWN` with min(`host_stop_credit`, `stop_bound`) (SD-1).
 
-No other commit of SL2-B9 changes either line. A test asserts this from B9b on: a host offer is failed back while the gate answers DESIGN2, because S-C is still in place. The B9d PR body lists, with PR numbers, each precondition of section 11 as merged.
+No other commit of SL2-B9 changes either line. The B9d PR body lists, with PR numbers, each precondition of section 11 as merged.
+
+**The other locks are B9c's** (fix round 1, revbsa L-6). B9c removes two other stand-ins, so S-B and S-C are the last two locks:
+- the payment engine's stop dates, left 0 so that a payer is `too_close_to_end` (`chanpart.c:1176-1177`), which B9c replaces with section 8's dates;
+- `cc->path_seq1 = 0` (`chanpart.c:1184`), which B9c derives from the held tree.
+
+T-S asserts at B9b and again at B9c that a host offer is failed back while the gate answers DESIGN2.
+
+**A repository check, not a test, guards the switch** (fix round 1, revbsb L-4): `tools/check-milestone-marks.py`, or a gate beside it, owed with B9b. While MT-58's marker exists in this note, `core/node/chanpart.c` must contain both `cc->design2 = 0` and the channel engine's `GZ_CH_STANDIN_STOP_UNKNOWN` assignment. Removing either therefore needs MT-58 removed in the same change, which is B9d's.
 
 [MILESTONE-ONLY] MT-58, The payment stop stand-in kept as a second lock. Here: from B9b to B9d a design-2 channel's payments stay refused by the L8 stand-in stop although the real stop dates are computed, so a member balance needs two independent changes. Real 1.0: the factory's own `host_stop_credit` (min with the member's bound) bounds payments, with no stand-in. Designed: `docs/notes/d2-open.md` 8.
 
@@ -353,7 +414,7 @@ No other commit of SL2-B9 changes either line. A test asserts this from B9b on: 
 | Section 8, `fee_ceiling` and `min_expiry_delta` | **Row 264 / C463** (tentative, coordinator) | Their sources | As section 8; refuse when unset |
 | Section 7 | **Row 591 / C569** (tentative, coordinator) | (b), the hold | Section 7; no fallback to (c) once B9b merges |
 | Every balance | **Row 289** (dectrack H4) | FORCE consumed by the node | No balance (DZ-3) |
-| Every balance | **Row 590 (#236, CN-18)** and **D-cn18-6** | Freeze and leave; the UNKNOWN split | No balance; DZ-2 is this note's answer to D-cn18-6 |
+| Every balance | **Row 590 (#236, CN-18)** and **D-cn18-6** | Freeze and leave; the UNKNOWN split | No balance; DZ-2 is this note's answer to D-cn18-6. #236 keeps the leave; B9d adds the cause code (DZ-2) |
 | Every balance | **SL2-D3b**, the claim broadcast (row 590 precondition) | Released payments claimed on chain | No balance |
 | Every balance | **#235, OD-30/OD-37** (idle lock, B0-4/B0-13) | The lock waits for claims | No balance |
 | Section 2 (a new outer term) | **Row 227** (D2B-19, the exception to the frozen proto specs) | Editing `spec/` | As every spec pass since 2026-12-08 |
@@ -366,29 +427,29 @@ The plan's split (D-sl2b9plan-1 (b)) stands, with two changes: B9a needs the rul
 | PR | Pieces | Turns on | Its multi-process regtest |
 |---|---|---|---|
 | B9a `d2-round` | Section 2; 3.1; 3.2 R1 to R4 with the `held` hook; `zbgate.c`; `channel_index` written at R3 and R4 | A design-2 round that fails closed: no `commit0` hook yet, so the hook answers no | T0 |
-| B9b `d2-open` | Sections 4, 5, 6, 7 | Factories go live with channels at member balance 0; S-A | T1 to T5 |
-| B9c `d2-terms` | Section 8 | The factory's terms and dates; still no balance | T6, T7 |
+| B9b `d2-open` | Sections 4, 5, 6, 7; the repository check of section 10 | Factories go live with channels at member balance 0; S-A | T1 to T5, T-S |
+| B9c `d2-terms` | Section 8; the payment engine's stop-date stand-in and `path_seq1 = 0` removed (section 10) | The factory's terms and dates; still no balance (S-B, S-C hold) | T6, T7, T-S |
 | B9d `d2-balance` | Section 9; switches S-B, S-C | Balances up to `UNPROTECTED_MAX`, only with section 11's B9d rows closed | T8 to T16 of the plan |
 
 ## 13. Outcome tests, per rule
 
-Every test runs on regtest with real programs (host and members as separate processes, `GZ_BITCOIN_BIN` ≥ 29.2) unless marked unit. Each asserts amounts to the satoshi and txids, and each has a switched-off variant or a listed mutant that shows the loss. The values below are T1-D2 at 4 members, R = 0.1 sat/vB (`tree_feerate` 100), spare rule 1: funding 407,019 sat, and each channel c = 100,000 + 253 = 100,253 sat (`terms.md` 4.2a).
+Every test runs on regtest with real programs (host and members as separate processes, `GZ_BITCOIN_BIN` ≥ 29.2) unless marked unit. Each asserts amounts to the satoshi and txids, and each has a switched-off variant or a listed mutant that shows the loss. The values below are T1-D2 at 4 members, R = 0.1 sat/vB (`tree_feerate` 100), spare rule 1: funding 407,019 sat, and each channel's capacity `chan_amt` = 100,000 + 253 = 100,253 sat (`terms.md` 4.2a).
 
 | Rule | Test | Pass when | Switched off / mutant |
 |---|---|---|---|
 | Section 2 items 1 and 3 | **U-1** (unit) `gz_tree_member_profile` over T1 and T1-D2, and with term 40 = 3 | INTERIM, DESIGN2, refused on receipt | Profile hard-coded DESIGN2: U-1 and T15 fail |
 | Section 2 item 3 | **U-2** (unit) a design-2 lobby given an INTERIM proposal, and the reverse | Each refused, reason 9; no nonce; no `round_signed` record | Check removed: a nonce is sent |
 | Section 2 item 5 | **U-3** (unit) `ready` without record 64 in a design-2 lobby, and with it in an INTERIM lobby | `lobby_status` reason 5; the seat's state unchanged | — |
-| 3.2 R6 (G2), host | **T0** (B9a) host + 4 members form a design-2 round | Every member's `sign` verdict OK on one `round_id`. The `tools/` rebuild gives the same tree and payout txids. The host logs `release-held commit0`, then the attempt fails at the step timeout with `missing` = all four. **Funding inputs unspent** (UTXO query). No `round_ack`. Each payout pays its member's record-64 script, the four scripts pairwise distinct | `RULE:D2_HOST_RELEASE_ORDER` mutant: results are released with no commitment 0, a member acks a factory with no channel, and the test fails |
+| 3.2 R6 (G2), host | **T0** (B9a) host + 4 members form a design-2 round; one member restarted during the step timeout | Every member's `sign` verdict OK on one `round_id`. The restarted member's `round_status_request` gets no `round_tier_result` (OF-9). The `tools/` rebuild gives the same tree and payout txids. The host logs `release-held commit0`, then the attempt fails at the step timeout with `missing` = all four. **Funding inputs unspent** (UTXO query). No `round_ack`. Each payout pays its member's record-64 script, the four scripts pairwise distinct | `RULE:D2_HOST_RELEASE_ORDER` mutant: results are released with no commitment 0, a member acks a factory with no channel, and the test fails |
 | 3.2, 4, 5 | **T1** formation | Funding txid = the proposal's; funding output 407,019 sat. Every held tree and payout txid equals the `tools/` rebuild. `channel_id` = the leaf txid. Leaf output 0 = 100,253 sat on both sides. Commitment 0: the same txid on both sides, paying the host 100,253 less the commitment's fee and anchors, the member 0. Each member's c distinct, its `channel_index` record in the `round_signed` batch (journal read, before `accept_channel`'s send). K at a recorded receive index, not equal to any basepoint. `payout_script` = record 64. `gz_c_zb_credit` answers DESIGN2. A payment is refused `not_live`/stop (S-C) | c reused, K = basepoint, payout = factory key: each fails T1 |
-| OF-6, OF-7 | **T2** kill points: K-M2, K-M4 (restart within the step timeout); K-M4 restarted after the unfinished deadline; K-H1; K-H2; K-H3 | K-M2/K-M4 in time: live with T1's txids. K-M4 late: Abandoned, no ack, **funding inputs unspent**, c retired. K-H1: new attempt on a new funding outpoint; the old outpoint's inputs unspent. K-H2/K-H3: resumes, funds T1's txid. Across every run, no O3 or O4 for one commitment 0 with two different nonces (transcript) | OF-5 removed: a second host nonce for one commitment 0 appears, and the test fails |
-| OF-1, OF-2 | **T3** SIM-CH-21 at the program, through a test-build host fault: funding script, W, `W_host`, feerate, 13 HTLCs, a non-zero member balance, host ladder terms, and `host_force_by` later than SD-1's bound | Each: the member sends reason 131, no ack, the host releases nothing, **funding inputs unspent**; the other three members' openings, though complete, released nothing | The member's 8.3 check removed: the faulty factory funds |
-| Section 7 | **T4** the hold: a member signer with no hold (the saved proposal withheld, test fault); a bind naming another member's leaf; one naming a leaf of another tree | Each refused; the channel inactive; no signature; the watcher running | Each TH-5 mutant: the bind goes through, and the test fails |
-| 4.1 | **T5** two lobbies, two channels; then a saved channel whose rebind fails, then a third opening | c distinct (1, 2, then 3); basepoints, node ids and K distinct; the failed rebind's c is never given again | Allocation from the signer's table: c reused, and the test fails |
-| SD-1, section 8 | **T6** a member at depth d: `min_expiry_delta` = (d + 4)·6 + 2 + 14. A payment whose final CLTV is one block short (counted tip) | Refused, balances unchanged | `GZ_NODE_EXIT_MAX_DEPTH` stand-in kept: the delta differs, and the test fails |
-| SD-1 | **T7** stop dates | Host's O1 values equal `exit.md` 4.4's from E. A host whose O1 claims a later `host_force_by` is refused (reason 131) | Check removed: it opens |
-| Section 10 | **T-S** (B9b and B9c) the gate answers DESIGN2 and the host offers a payment | Failed back; member balance 0 on every signed commitment | S-C removed without S-B: still refused (S-B). Both removed outside B9d: the test fails |
-| DZ-2 | **T-U** (B9d, unit and regtest) the gate asked while `busy[ENG_SIGN]`, with a balance held | Credit refused, then retried and accepted. No `gate_failed`, no freeze, no exit transaction | UNKNOWN treated as failure: an exit starts, and the test fails |
+| OF-4 to OF-7 | **T2** kill points: K-M2 (host not yet at O1, restart within the step timeout); K-M2' and K-M3 (restart after O1); K-M4 with the host's `commit0` missing; an idle lock of a member between O1 and O3; K-H1; K-H2; K-H3 | K-M2: the opening completes after the restart, through the rebuilt hold; live with T1's txids. K-M2', K-M3, K-M4 (host `commit0` missing), the lock, K-H1 and K-H2: the attempt fails, no result is released, no ack, **funding inputs of that attempt unspent**, and the next attempt runs on a new funding outpoint with fresh c. K-H3: resumes, releases, funds T1's txid. Across every run: no O1, O2, O3 or O4 is ever sent twice for one channel, no verification nonce is sent twice, and no completion uses a recreated nonce. The signer answers `GZ_SG_E_NONCE` and signs nothing when asked to complete without a held nonce | A resume path added at K-M3 or K-H2: the signer has no nonce and the test fails on `GZ_SG_E_NONCE`, or a nonce is recreated and the transcript check fails |
+| OF-1, OF-2 | **T3** SIM-CH-21 at the program, through a test-build host fault: funding script, W, `W_host`, feerate, 13 HTLCs, a non-zero member balance, host ladder terms, and a second, different O1 | Each: the member sends reason 131, no ack, the host releases nothing, **funding inputs unspent**; the other three members' openings, though complete, released nothing | The member's 8.3 check removed: the faulty factory funds |
+| Section 7 | **T4** the hold: a member signer with no hold (the saved proposal withheld, test fault); a bind naming another member's leaf; one naming a leaf of another tree; a hold offered from another attempt of the same scope; terms bytes whose digest is not the slot's scope; a member restarted at K-M2 with its proposal withheld | Each refused; the restarted member's opening aborts (OF-1); with the proposal present it binds only through the rebuilt hold; the channel inactive; no signature; the watcher running | Each TH-5 mutant: the bind goes through, and the test fails |
+| 4.1 | **T5** two lobbies whose R3 batches are built in the same tick; then a saved channel whose rebind fails; then a third opening; then an acked attempt that goes Abandoned at its funding deadline and is funded later (late Live) | c distinct (1, 2, then 3); basepoints, node ids and K distinct; the failed rebind's c is never given again. The late-Live channel binds, commitment 0 is fully signed in the journal, and a penalty key derives at its (epoch, c). A node call recording an (epoch, role, c) for a second scope is refused by the signer (`chan-index-refused`), and nothing is derived | Allocation from the signer's table, or from confirmed records only: c reused, and the test fails. Retire at Abandoned: the late-Live channel cannot derive its keys, and the test fails |
+| Section 8 | **T6** a member at depth d: `min_expiry_delta` = (d + 4)·6 + 2 + 14, with d from the `round_signed` batch, used at O1 with no ack yet saved. A payment whose final CLTV is one block short (counted tip). A `may_ack` depth different from the saved d | Refused, balances unchanged; no ack in the last case | `GZ_NODE_EXIT_MAX_DEPTH` stand-in kept: the delta differs, and the test fails |
+| SD-1 | **T7** stop dates | The host's O1 values equal `exit.md` 4.4's from E. With a host claiming a `host_stop_credit` later than `stop_bound`, a payment offered at `stop_bound` is failed back at the member (B9d; before it, S-C refuses it anyway) and balances are unchanged | Clamp removed: the payment is committed after `stop_bound`, and the test fails |
+| Section 10 | **T-S** (B9b and B9c) the gate answers DESIGN2 and the host offers a payment | Failed back; member balance 0 on every signed commitment | S-C removed without S-B: still refused (S-B). That both remain until B9d is the repository check's job (section 10), not this test's |
+| DZ-2 | **T-U** (B9d, unit and regtest) the gate asked while `busy[ENG_SIGN]`, with a balance held; busy held for `ZB_TRANSIENT_MAX` + 1 ticks; the round record removed after start | Busy briefly: credit refused, then retried and accepted; no `gate_failed`, no freeze, no exit transaction. Busy past the bound, and the removed round: `gate_failed`, freeze, and the leave, with the exit amount equal to the held balance less its own fees | UNKNOWN always treated as failure: an exit starts in the first case. Transient unbounded, or a missing round counted as transient: no `gate_failed`, and the test fails |
 
 T8 to T16 of `sl2b9plan` §6 stand as B9d's graduation set, unchanged.
 
@@ -397,11 +458,11 @@ T8 to T16 of `sl2b9plan` §6 stand as B9d's graduation set, unchanged.
 | File | Edit |
 |---|---|
 | `spec/terms.md` | Outer term **40 `tree_design`**; MT-56; T1-D2 owed; a dated change section |
-| `spec/messages.md` | 6.4 record 64 keyed on term 40; 7.2 records 44, 52 and 64 keyed on term 40; 7.9 reason **131**; 14.2: `open_channel` records **36 `host_force_by`** and **38 `host_stop_credit`**, the strict order, 1044 not for commitment 0, S5 before `funding_signed`; a dated change section |
+| `spec/messages.md` | 6.4 record 64 keyed on term 40; 7.2 records 44, 52 and 64 keyed on term 40 (purpose 1); 7.9 reason **131**; 14.2: `open_channel` records **36 `host_force_by`** and **38 `host_stop_credit`** (clamped, not refused), the strict order, 1044 not for commitment 0, S5 before `funding_signed`, an interrupted opening aborted (never resent); dated change sections |
 | `spec/safety-rule.md` | 4.3 retitled and pointing here; 4.1's "not specified yet" pointer fixed; 12's design-2 profile source; a dated change section |
-| `spec/signing-round.md` | 14.2 retitled and pointing here; 6 step 7, the result saved before the opening; a dated change section |
-| `spec/channel.md` | 8.1 to 8.3 pointing here; 9.4 S5 moved; CN-19 names "then"; MT-54's "Designed:"; a dated change section |
-| `spec/journal.md` | 9.2: **`channel_index` `0x0005001c`**; `channel_open` saved later, with the funding outpoint; `commit0` saved before `funding_signed` |
+| `spec/signing-round.md` | 14.2 retitled and pointing here; 6 step 7, the result saved before the opening; 7, the host resumes only with every commitment 0 stored; dated change sections |
+| `spec/channel.md` | 8.1 to 8.3 pointing here; 9.4 S5 moved and anchored; CN-19 names "then"; MT-54's "Designed:"; dated change sections |
+| `spec/journal.md` | 9.2: **`channel_index` `0x0005001c`** (one allocator, retired only at Dead, `gz_journal_type_known`); `channel_open` saved later, with the funding outpoint; `commit0` saved before `funding_signed`, anchored by the channel engine; the order rule keyed on the funding-outpoint field |
 | `docs/notes/keys.md` | 12.2: c reserved in `channel_index` |
 | `docs/MILESTONE-TEMPORARY.md` | MT-54 designed here; **MT-56, MT-57, MT-58** |
 
@@ -415,13 +476,16 @@ T8 to T16 of `sl2b9plan` §6 stand as B9d's graduation set, unchanged.
 ## 15. Decisions
 
 - `[OPTIONS] D-sl2b9spec-1 What makes a lobby design 2 (H-2) — designer: silent; safety-rule.md 12: the profile "never from a slice flag"; signslot.c:728 waits for "a design-2 lobby profile" — options: (a) a signed outer term (type 40); (b) every lobby from a software version on; (c) record 64's presence in readies or proposals — (a): it is inside scope and every saved round, so the host cannot change the profile per attempt and a tower or restored copy reads the same answer; absent = INTERIM fails closed; (b) is a flag by another name; (c) lets the host choose after members join — revisit at the reviews, or when INTERIM retires (then absent is refused, MT-56).`
-- `[OPTIONS] D-sl2b9spec-2 Where c is saved before use (M-1) — keys.md 12.2: "in the channel_open record … before the opening message" — options: (a) a reservation record, journal type 0x0005001c, saved before the first partial signature (member) or the first open_channel (host); (b) a two-phase channel_open — (a): one record with one meaning, saved before any key of c is derived, keyed by channel_id so a resend is not a reuse; (b) gives one record type two shapes that every reader must tell apart — revisit if the journal gains versioned records.`
+- `[OPTIONS] D-sl2b9spec-2 Where c is saved before use (M-1) — keys.md 12.2: "in the channel_open record … before the opening message" — options: (a) a reservation record, journal type 0x0005001c, saved before the first partial signature (member) or the first open_channel (host); (b) a two-phase channel_open — (a): one record with one meaning, saved before any key of c is derived, keyed by (channel_id, round_id) so a restart is not a reuse; (b) gives one record type two shapes that every reader must tell apart — revisit if the journal gains versioned records.`
 - `[DEVIATION] D-sl2b9spec-3 B9a needs the rule-1 builder (departs from the plan's OD-16 interim "rule 0 at zero balance") — messages.md 7.2 record 52 and D-b03spec-7: a new design-2 proposal must name rule 1 — options: (a) B9a waits for, or includes, B0-3's builder; (b) allow rule-0 design-2 proposals at zero balance until then, with a new rule that they never credit — (a): no spec is loosened and no second encoding of a design-2 tree enters the code; (b) creates factories saved under rule 0 for their whole life, outside the B0-3 gate condition — revisit if the coordinator prefers speed: then (b), with "a rule-0 design-2 factory never credits" written into safety-rule.md 12 first.`
-- `[OPTIONS] D-sl2b9spec-4 The opening messages (M-2) — designer: BOLT 2's open_channel … funding_signed (1242/1:987-996); messages.md 14.2 defines 1028/1030; the engine signs commitment 0 in 1044 — options: (a) the spec's four messages, the engine changed; (b) 1044 for commitment 0, 1028/1030 withdrawn — (a): it matches BOLT 2 and the designer, keeps 1044's meaning (commitment n ≥ 1, with HTLC signatures), and gives the round a distinct event (funding_signed) for the commit0 hook — revisit never, unless a BOLT factory extension standardises another order.`
+- `[OPTIONS] D-sl2b9spec-4 The opening messages (M-2) — designer: BOLT 2's open_channel … funding_signed (1242/1:988-996); messages.md 14.2 defines 1028/1030; the engine signs commitment 0 in 1044 — options: (a) the spec's four messages, the engine changed; (b) 1044 for commitment 0, 1028/1030 withdrawn — (a): it matches BOLT 2 and the designer, keeps 1044's meaning (commitment n ≥ 1, with HTLC signatures), and gives the round a distinct event (funding_signed) for the commit0 hook — revisit never, unless a BOLT factory extension standardises another order.`
 - `[DEVIATION] D-sl2b9spec-5 Results released only after every commitment 0 (stricter than the designer) — designer: pre-sign the tree before open_channel, publish the funding after funding_signed (1242/1:995-996) — ours: the final signatures are also held back until commitment 0 is stored (G2), and the host funds only with every ack (H1) — keep: a host cannot hand out a signed tree whose channel cannot be closed on — revisit never.`
-- `[DEVIATION] D-sl2b9spec-6 No channel_factory_identifier TLV — designer: open_channel carries protocol_id, factory_id and csv_delta (1242/1:987, :1000-1006) — ours: Gazpacho's own message type on the lobby's connection, scope as the factory id, min_expiry_delta per member from its depth (section 8) — keep: no base node or plugin split exists in Gazpacho, and a single factory-wide csv_delta would be wrong for members at shallower depths — revisit if Gazpacho channels are ever carried by a third-party Lightning node (messages.md 10's bLIP-56 adapter).`
-- `[OPTIONS] D-sl2b9spec-7 A host restart during the opening (M-3; plan T2(c)) — signing-round.md 7: a host that restarts mid-attempt starts a new attempt — options: (a) resume when the tier result was saved before the opening (OF-6); (b) always a new attempt — (a): resuming contributes no new nonce, since the result is already combined; it saves a whole attempt and members' Abandoned records; a restored host still never resumes (H13) — revisit if any resumed path is found to draw a signing nonce again.`
-- `[OPTIONS] D-sl2b9spec-8 The member's stop dates (M-7) — exit.md 4.4: the host's force_plan; the host's constants are unpublished (exit.md open point 2) — options: (a) the host sends them in open_channel and the member bounds them by its own computation with a protocol floor M_host_floor = 8; (b) the member computes them alone; (c) the member trusts the host's — (a): the member refuses later dates and uses the earlier of the two, so a host can only stop payments sooner — revisit when exit.md open point 2 publishes the host's constants (then bound with them).`
-- `[OPTIONS] D-sl2b9spec-9 A transient UNKNOWN from the gate (M-5, D-cn18-6) — safety-rule.md 12: fail closed; #236: UNKNOWN with a balance → freeze and leave — options: (a) every UNKNOWN is a failure; (b) split: a listed transient cause refuses the credit and retries, starting no exit; everything else fails closed — (b): (a) turns a busy signing engine into a unilateral exit of a funded channel; unlisted causes still fail closed — revisit if a transient cause is found to persist (then a bound after which it counts as failure).`
+- `[DEVIATION] D-sl2b9spec-6 No channel_factory_identifier TLV — designer: open_channel carries protocol_id, factory_id and csv_delta (1242/1:988, :1000-1005; csv_delta :1004-1005) — ours: Gazpacho's own message type on the lobby's connection, scope as the factory id, min_expiry_delta per member from its depth (section 8) — keep: no base node or plugin split exists in Gazpacho, and a single factory-wide csv_delta would be wrong for members at shallower depths — revisit if Gazpacho channels are ever carried by a third-party Lightning node (messages.md 10's bLIP-56 adapter).`
+- `[OPTIONS] D-sl2b9spec-7 A host restart during the opening (M-3; plan T2(c); revised in fix round 1, revbsa H-1) — signing-round.md 7: a host that restarts mid-attempt starts a new attempt; channel.md CN-7: verification nonces in memory only — options: (a) resume whenever the tier result was saved; (b) resume only when the tier result and every commitment 0 (fully signed, CN-8) are durable (K-H3); (c) always a new attempt — (b): it needs no nonce at all, so no nonce can be recreated; (a) would need O1 or O3 resent against nonces lost at the restart; a restored host still never resumes (H13) — revisit if any resumed path is found to need a nonce.`
+- `[OPTIONS] D-sl2b9spec-8 The member's stop dates (M-7; revised in fix round 1, revbsa L-1) — exit.md 4.4: the member needs no stop date of its own, and a late host_force_by is the host's loss (H20); the host's constants are unpublished (exit.md open point 2) — options: (a) refuse an open_channel whose dates exceed a member bound with an invented M_host floor; (b) send them, refuse nothing, and clamp L8 to min(host_stop_credit, stop_bound) with the member's own constants; (c) the member trusts the host's — (b): it keeps exit.md 4.4 unchanged, refuses no honest host with other constants, and a host can only stop payments sooner — revisit when exit.md open point 2 publishes the host's constants.`
+- `[OPTIONS] D-sl2b9spec-9 A transient UNKNOWN from the gate (M-5, D-cn18-6; revised in fix round 1, revbsa M-3, revbsb M-3) — safety-rule.md 12: fail closed; #236: UNKNOWN with a balance → freeze and leave — options: (a) every UNKNOWN is a failure; (b) an unbounded split; (c) exactly two transient causes (signing engine busy, start not finished), bounded by ZB_TRANSIENT_MAX ticks and by a height margin before min(host_stop_credit, stop_bound), with every other cause, a missing round after start included, a positive failure — (c): (a) turns a busy signing engine into a unilateral exit of a funded channel; (b) silently disables CN-18 in the restore case it was written for — revisit with signet timings for ZB_TRANSIENT_MAX.`
 - `[OPTIONS] D-sl2b9spec-10 The second lock (S-C) — options: (a) design2 = 0 alone; (b) also keep the L8 stand-in stop for payments until B9d, turned with S-B in one commit — (b): real factories hold real channels from B9b, and two independent changes are needed before a member can hold a balance — revisit at B9d.`
 - `[UNCLEAR] D-sl2b9spec-11 The host's opening timeout — signing-round.md 6 step 8 gives the member's waits but not the host's — options: (a) each opening message within step_timeout_ms of the previous one, from the host's O1; (b) one step timeout for all openings together — (a): one slow member is blamed alone and a large factory is not cut short by its own size — revisit with signet timings at 16+ members.`
+- `[OPTIONS] D-sl2b9spec-12 An interrupted opening (fix round 1, revbsa H-1, D-revbsa-1) — channel.md CN-7/CN-9/CN-10: verification nonces random, in memory only, never recreated; fresh nonces at every reconnection — options: (a) an opening re-establish: fresh verification nonces both ways and re-signing commitment 0 until that side's own commitment 0 is stored; (b) a restart, lock or reconnection of either side after O1 and before both commitment 0s are fully signed aborts that opening and the attempt (H9, H11) — (b): the smallest rule that can never resend or recreate a nonce; members have no money in a forming factory, so an abort costs an attempt, not coins — revisit with signet restart and abort measurements; then (a), specified as its own exchange.`
+- `[CRITICAL] D-sl2b9spec-13 One c, one channel, under concurrency (fix round 1, revbsb M-1, D-revbsb-2) — keys.md 12.2: never reused; a member may be in several lobbies' rounds at once — options: (a) one in-memory allocator per (epoch, role), seeded from the journal and advanced when a reservation enters a batch, plus a signer refusal of one (epoch, role, c) for a second scope; (b) the journal's confirmed records only — (a): (b) gives two concurrent rounds the same c, so the channels share basepoints and the per-commitment seed's key input, linking the member and putting revocation material at risk — revisit never.`
+- `[DEVIATION] D-sl2b9spec-14 channel_ready waits for burial, not option_zeroconf — designer: "The initiator would indicate option_zeroconf", since the channel's funding may never be published (1242/1:997) — ours: channel_ready only once the factory's funding is buried and the member is Live (C11; channel.md 8.2) — keep: a factory whose funding can still be replaced must not carry payments — revisit never.`

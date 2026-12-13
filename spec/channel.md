@@ -34,6 +34,7 @@ Companion documents: `exit.md` (sections 3 to 7 and 10.1: CH-1 to CH-25, CH-OP-1
 | S5 is saved before `funding_signed`. It said "before its first partial signature in the creation round", which 8.1 contradicts | 9.4 |
 | CN-19 names what "until then" is: switches S-B and S-C of `docs/notes/d2-open.md` 10, turned only by B9d | 14 |
 | MT-54: C569 (b), the signer's tree hold, is designed (`docs/notes/d2-open.md` 7) | 2 |
+| Fix round 1 of #243 (2026-12-13; revbsa H-1, L-2, L-5): S5 is an anchored batch of its own. An opening interrupted after `open_channel` is aborted, never resumed (CN-7). `channel_ready` needs the member's own `commit0` record | 8.2, 9.4 |
 
 ## Changes, 2026-12-08: one key on two outputs, and the host reserve (DESIGN-2-BUILD S4)
 
@@ -443,7 +444,7 @@ The first channel exchange happens inside the creation round, by the channel eng
 
 ### 8.2 The opening messages
 
-The numbers, encodings and strict order are `messages.md` 14.2. Commitment 0 is signed only in `funding_created` and `funding_signed`, never in `commitment_signed` (SL2-B9 spec pass, 2026-12-12; `docs/notes/d2-open.md` 5).
+The numbers, encodings and strict order are `messages.md` 14.2. Commitment 0 is signed only in `funding_created` and `funding_signed`, never in `commitment_signed` (SL2-B9 spec pass, 2026-12-12; `docs/notes/d2-open.md` 5). The verification nonces in `open_channel` and `accept_channel` live in memory only (CN-7). An opening interrupted by a restart, a lock or a reconnection after `open_channel`, before both commitment 0s are journaled fully signed (CN-8), is aborted, never resumed (fix round 1, 2026-12-13; `docs/notes/d2-open.md` 6, OF-5). `channel_ready` also needs the member's own `commit0` record: a factory that goes Live without one, on C11's late-Live path, opens no channel.
 
 As BOLT 2 `open_channel` / `accept_channel` / `funding_created` / `funding_signed` with the simple taproot channel fields, carried in Gazpacho's message type (CN-OP-1), with these differences:
 
@@ -506,7 +507,7 @@ A payment from the member is the mirror image; the member checks nothing beyond 
 | S4 | sending `update_fulfill_htlc` | the release record of the payment secret (CH-10) | A released secret not on record loses the payment |
 | S5 | sending `funding_signed` (SL2-B9 spec pass, 2026-12-12; it said "its first partial signature in the creation round", which 8.1 contradicts) | its commitment 0 complete (8.2), the host's partial signature on it verified, and the `funding_signed` bytes, resent byte for byte after a restart, never signed again | CH-7 |
 
-**Anchored batches** (2026-12-08, revcha M-4). S2, S3 and S4 are anchored batches (`journal.md` 4 step 4: the channel engine marks them so): after the journal's second sync the mark file's entry is appended and synced, and for S3 the guard file is replaced and the penalty entry appended (S3 changes the penalty file), all before the batch is confirmed and so before any send. A failure of any of these is a storage failure. Their record type numbers are open (CN-OP-1).
+**Anchored batches** (2026-12-08, revcha M-4; S5 added 2026-12-13, fix round 1 of #243, revbsa L-5). S2, S3, S4 and S5 are anchored batches (`journal.md` 4 step 4: the channel engine marks them so): after the journal's second sync the mark file's entry is appended and synced, and for S3 the guard file is replaced and the penalty entry appended (S3 changes the penalty file), all before the batch is confirmed and so before any send. A failure of any of these is a storage failure. Their record type numbers are open (CN-OP-1).
 
 The host keeps the mirror rules for its own commitments and penalties. Never journaled, never derived: secret nonces of either kind (CN-7, CN-10). BOLT 2's persistence guidance ("a single persistent write to disk for each `commitment_signed` sent or received") is met by S1 and S2 [S: groundwork 1.2].
 

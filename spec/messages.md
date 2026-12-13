@@ -15,6 +15,8 @@ Specification draft 3, 2026-12-03. **Draft 3 applies the signing checks (section
 
 Reason 131 and `open_channel` records 36 and 38 were free on main and on every open branch on 2026-12-12.
 
+**Fix round 1 of #243 (2026-12-13; reviews revbsa and revbsb).** An opening interrupted after `open_channel` is aborted, never resumed: messages carrying a verification nonce are never resent after their sender lost the nonce (`channel.md` CN-7, CN-9), so the earlier "resend byte for byte" rule is withdrawn (revbsa H-1). Records 36 and 38 are clamped by the member, not refused (revbsa L-1). Record 64 and records 44, 52 and 64 follow term 40 for purpose-1 proposals only (revbsa L-8).
+
 ## Changes, 2026-12-12: the minimum spare (balance gate B0-3)
 
 **Built on tentative owner decisions (OD-16, 2026-12-07); to be compared with the owner's final answers. Not itself reviewed.** SAFE lane. A marked, dated exception to the frozen proto specs (D2B-19). Source: `terms.md` 4.2a.
@@ -1245,8 +1247,8 @@ BOLT 2's `shutdown`, `closing_complete`, `closing_sig`, `tx_*` and splicing mess
 | 30 | `penalty_terms` | 5 to 41 | Yes. The host's own ladder for its penalties against the member's commitments: `R_rungs` (`u8`), then one rate (`u32`, sat/kvB) per rung, rising. Under `channel.md` 10.3a's Slice 2 profile exactly 5 bytes: `R_rungs` = 1 (owner decision 3; fix round 1). The member (reader) refuses any other length while the owner's question Q2 is open (register rows 209, 218). The encoding allows up to 8 rungs for a later profile |
 | 32 | `fwd_delta` | `u16` | Yes. The host's forwarding delta (`payment.md` PM-7), at least H18's largest value |
 | 34 | `channel_reserve_satoshis` | `u64` | Yes. **0**: the host imposes no reserve on the member (7.1) |
-| 36 | `host_force_by` | `u32` | Yes. The host's `host_force_by(m)` for this member, a height (`exit.md` 4.4), from its `force_plan`. The member refuses (reason 131) a value later than its own bound (`docs/notes/d2-open.md` 8, SD-1) (SL2-B9 spec pass, 2026-12-12) |
-| 38 | `host_stop_credit` | `u32` | Yes. The host's `host_stop_credit(m)`, a height, at most `host_force_by` − PAY_STOP, else refused (reason 131). The member's L8 uses the earlier of this and its own bound (SD-1) |
+| 36 | `host_force_by` | `u32` | Yes. The host's `host_force_by(m)` for this member, a height (`exit.md` 4.4), from its `force_plan`. The member refuses no value for its date: it clamps its L8 to its own bound (`docs/notes/d2-open.md` 8, SD-1; fix round 1, revbsa L-1, which withdrew a refusal) (SL2-B9 spec pass, 2026-12-12) |
+| 38 | `host_stop_credit` | `u32` | Yes. The host's `host_stop_credit(m)`, a height. The member's L8 uses the earlier of this and its own bound (SD-1) |
 
 **`accept_channel` (1026), member → host.**
 
@@ -1276,7 +1278,7 @@ BOLT 2's `shutdown`, `closing_complete`, `closing_sig`, `tx_*` and splicing mess
 
 Commitment 0 has no payment, so no HTLC signature. The member journals S5 (`channel.md` 9.4: its commitment 0 complete, the host's partial signature on it verified, and the `funding_signed` bytes) before it sends `funding_signed`. (It said "and before its first partial signature in the creation round", which `channel.md` 8.1 contradicts: the exchange starts only after every partial signature. The channel index is reserved in that slot instead, `journal.md` 9.2 `channel_index`; SL2-B9 spec pass, 2026-12-12.)
 
-**Order and resends** (SL2-B9 spec pass, 2026-12-12; `docs/notes/d2-open.md` 5 and 6). The opening's messages go strictly in the order 1024, 1026, 1028, 1030. One out of order is refused, and the opening fails (inside the creation round: `safety-rule.md` H9). Commitment 0 is signed only in 1028 and 1030: a `commitment_signed` (1044) that would complete commitment 0 is refused, and 1044 starts at commitment 1, after both sides have sent `channel_ready`. The host saves the bytes of 1028, and the member the bytes of 1030, before sending them. After a restart each resends its saved bytes byte for byte and never signs commitment 0 again under a new nonce. A receiver that has stored commitment 0 ignores a different 1028 or 1030 for it.
+**Order, and no resends** (SL2-B9 spec pass, 2026-12-12; fix round 1, 2026-12-13, revbsa H-1; `docs/notes/d2-open.md` 5 and 6). The opening's messages go strictly in the order 1024, 1026, 1028, 1030. One out of order, or a second, different 1024 for one channel, is refused, and the opening fails (inside the creation round: `safety-rule.md` H9; reason 131). Commitment 0 is signed only in 1028 and 1030: a `commitment_signed` (1044) that would complete commitment 0 is refused, and 1044 starts at commitment 1, after both sides have sent `channel_ready`. 1024 and 1026 carry verification nonces that live in memory only (`channel.md` CN-7), and 1028 and 1030 are partial signatures against them. So once 1024 has been sent, a restart, a lock or a reconnection of either side before both commitment 0s are journaled fully signed (CN-8) **aborts that opening**. No opening message is resent after it, no nonce is recreated, and the channel is never opened again (the next attempt opens a new channel with a new index). Within one connection no resend is needed.
 
 ### 14.3 `channel_ready` (1032), either
 
