@@ -1246,7 +1246,7 @@ BOLT 2's `shutdown`, `closing_complete`, `closing_sig`, `tx_*` and splicing mess
 | 24 | `max_accepted_htlcs` | `u16` | Yes. At most 12 |
 | 26 | `max_htlc_value_in_flight_msat` | `u64` | Yes. L4 |
 | 30 | `penalty_terms` | 5 to 41 | Yes. The member's own ladder (CN-D14). Under `channel.md` 10.3a's Slice 2 profile exactly 5 bytes: `R_rungs` = 1 and `penalty_rate` ≥ `htlc_protect_rate` |
-| 34 | `channel_reserve_satoshis` | `u64` | Yes. `host_reserve` (7.2, proposed, CH-2); 0 while the owner's question 6 is open and the member's conditions set none |
+| 34 | `channel_reserve_satoshis` | `u64` | Yes. `host_reserve` (`channel.md` 7.2). 0 by default; C_stall(`planning_feerate`) when the member's `require_host_reserve` is on, at most ⌊`channel_sat` / 2⌋, which the host accepts (OD-16 (b), 2026-12-13; `terms.md` 4.2a "The opt-in host reserve") |
 | 36 | `to_remote_key` | `point` | Yes. K, the CH-16 receive-chain key the member's output on the host's commitment pays to (4.3). Record 6 is **absent** from the member: K is not a basepoint and is never tweaked (UNCLEAR, changes section) |
 
 **`funding_created` (1028), host → member; `funding_signed` (1030), member → host.**

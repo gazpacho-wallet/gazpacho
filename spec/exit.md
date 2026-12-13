@@ -14,6 +14,10 @@ Companion documents: `safety-rule.md`, `watchtower.md` (the tower, 2026-12-07), 
 
 **Requirement words.** MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in BOLT 0 (RFC 2119). "The writer" is the party that builds, signs or sends something; "the reader" is the party that receives, checks or watches it. Each section ends with its **rationale**.
 
+## Changes, 2026-12-13: OD-16 decided (b)
+
+Cross-references only, SAFE lane: 3.1 and 5.10 point to `docs/design-2026-12/SPARE-LIQUIDITY.md`, and 5.10 names the opt-in reserve and C_stall that `terms.md` 4.2a now specifies (OD-16 (b): no host reserve by default; the member may require one). C_E's formula is unchanged here; its redefinition over every stall state (review k1fees L4) is open, and the reserve uses C_stall meanwhile (D-sparedoc-4).
+
 ## Changes, 2026-12-13: the kickoff payout decided (OD-1 (a)) and restated under spare rule 1
 
 **The owner adopted option (a) on 2026-12-12 (OD-1).** SAFE lane. The KP edits of 2026-12-10 below are no longer PROPOSED; each is marked "(KP, 2026-12-10; owner OD-1 (a), 2026-12-12)". They may be built. Main was merged into #215 after #234 (the minimum spare), so #215, merging second, restates its figures as #234's changes of 2026-12-12 require. Every figure is in `tools/spec-vectors.py` section AS ("AC6 under rule 1").
@@ -364,6 +368,8 @@ Amounts below use T1 (channel 100,000 sat, tree rate 0.1 sat/vB). Every tree tra
 | Leaf output 0, the channel | Either side's commitment, both co-signed; a cooperative close of the channel | **Its payout** to the one member: the output's value less the payout's fee and anchor [PR], at least the capacity because the output carries the payout reserve P(r) above it (5.9) | — |
 | Leaf output 1, spare liquidity | Everyone in the leaf (host and member) | **Its payout** to the leaf's member (K = 1) [PR], its fee and anchor from the host's stock (5.9), only when the output covers its fee, its anchor and 546 sat (#508); otherwise none | The host, 144 blocks after the leaf transaction confirms (relative delay, unchanged) [C] |
 | Every P2A anchor (240 sat) | — | — | Anyone, no key, empty witness |
+
+The spare (leaf output 1): what it is in the designer's model, its amount under spare rules 0 and 1, and who pays on every path: `docs/design-2026-12/SPARE-LIQUIDITY.md` (OD-16 (b), 2026-12-13).
 
 So, under design 2, the host can take an output alone only through the spare liquidity's relative delay, and only after the leaf transaction is on chain. Everything else needs the member's co-signature or pays the member.
 
@@ -790,6 +796,8 @@ d is the depth of the deepest leaf the terms' shape table allows for the lobby's
 |---|---|---|---|
 | C_E | leaf transaction 2,763 + channel payout 2,337 | **5,100 sat** | 11,763 + 11,337 = 23,100 sat |
 | C_leave, without the commitment | root 2,763 + depth-1 kickoff 2,763 + leaf kickoff 2,337 + leaf transaction 2,763 | **10,626 sat** | 46,626 sat |
+
+**OD-16 (b), 2026-12-13.** No host reserve by default; the join screen also shows C_stall (the worst over every state the host can leave the path in at E), the receiving room with and without the member's opt-in reserve, and the reserve itself when `require_host_reserve` is on (`terms.md` 4.2a "The opt-in host reserve"; what the spare is and who pays on every path: `docs/design-2026-12/SPARE-LIQUIDITY.md`).
 
 **Requirements.** The member's wallet (reader):
 - MUST, before the person joins a lobby, show the member's capacity (`channel_sat`; "at least `channel_sat`" at E), R, what the host prepays on the deepest path (5.9's table), and C_E and C_leave at its `planning_feerate`, with and without the worst pin, with whether its wallet holds a coin of at least C_E (`local-api.md` 16.3 `fee_cover`), and say: "If the host does its duty (moves you, or closes your channel itself before the end date), this costs you nothing." (`local-api.md` 14.1, `exit_cost`).
