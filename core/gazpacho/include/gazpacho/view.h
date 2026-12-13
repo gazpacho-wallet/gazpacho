@@ -232,6 +232,11 @@
 #define GZ_ATT_FUNDED_NOT_LIVE     8   /* an attempt funded, but not live for this member; nothing credited in it */
 #define GZ_VAT_FUNDING_TXID        30  /* 32: funded_not_live, the funding txid (the byte order the chain hashes) */
 #define GZ_VAT_WHY                 32  /* u8: funded_not_live, why: 1 not_held, 2 left, 3 late (GZ_FUND_NL_*) */
+/* gate_failed (local-api.md 11.4, at_risk; channel.md CN-18, safety-rule.md 12): the node's own item ("att_gf_" and
+ * 16 hex digits of the channel's id, its leaf transaction's txid; never the fingerprint), naming the factory by its
+ * view id (its lobby's local id) when one is kept. */
+#define GZ_ATT_GATE_FAILED         9   /* a factory holding a balance failed the zero-balance gate: frozen, leaving alone */
+#define GZ_VAT_FACTORY_ID          34  /* ASCII: gate_failed, the factory's view id */
 #define GZ_WHICH_ALL               1   /* no place to follow another factory (local-api.md 11.4 `all`) */
 #define GZ_WHICH_ABANDONED         2   /* an earlier attempt of the lobby is Abandoned (`abandoned`) */
 
