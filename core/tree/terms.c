@@ -273,6 +273,14 @@ gz_terms_err_t gz_terms_check_tree_items(const gz_terms_outer_t *t, uint8_t prof
     return gz_tree_item_count(&p, profile) > max_items ? GZ_TERMS_E_TREE_SIZE : GZ_TERMS_OK;
 }
 
+/* Here, not in propose.c, so the lobby's isolated core (which has terms.c
+ * but not propose.c) can count under it (B0-2). */
+uint8_t gz_tree_member_profile(const gz_terms_outer_t *o)
+{
+    (void)o;
+    return GZ_TREE_PROFILE_INTERIM;
+}
+
 gz_terms_err_t gz_terms_check_tree_size(const gz_terms_outer_t *t, uint32_t max_nodes)
 {
     if (!t) return GZ_TERMS_E_ARGUMENT;
