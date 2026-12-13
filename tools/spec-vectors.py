@@ -3880,6 +3880,50 @@ assert ac_c(50_000, 124, V_OWN) == 11_737 and (od16_c_stall(142_000), od16_c_sta
 leave = {r_: sum(od16_bump(r_, v) for v in (167, 167, 124, 167)) for r_ in (1_000, 10_000, 50_000)}
 assert leave == {1_000: 0, 10_000: 10_626, 50_000: 53_386}
 assert (10_626 + 3_310 + 1_370, 53_386 + 17_950 + 6_850, 0 + 0 + 137) == (15_306, 78_186, 137)
+# Fix round 1 of #249 (revsda M1, revsdb M1): the reserve is per leaf. C_leaf(r) counts only the states of the
+# member's own leaf (the one-member payout into its leaf kickoff, the kickoff payout, the channel payout), each a
+# 124-vB one-member payout: the channel payout, with no surplus, is the largest, so C_leaf(r) = od16_bump(r, 124)
+# whatever the member count, depth or position. C_factory(r) counts every state, shared ones as if this member
+# bumped them alone: shown at join, never reserved. Shapes [3] at 4, [4, 3] at 23, [4, 4, 3] at 64 members.
+
+
+def od16_states(levels, n):
+    """{member: [(kind, vsize, members paid, amount to this member)]} over every stall state of its path."""
+    fund, nodes, _ = as_build(levels, n, CAP, 100)
+    st = {i: [] for i in range(n)}
+    for kind, spent, v, f, amts in ac_payouts(fund, nodes, n, 100):
+        if kind in ("distribution", "tree", "channel"):
+            for i, a in amts.items():
+                st[i].append((kind, v, len(amts), a))
+    for nd in nodes:
+        if nd["kind"] == "leaf_kickoff":
+            st[nd["members"][0]].append(("kickoff", 124, 1, nd["outs"][0] - tree_fee(100, 1) - ANCHOR))
+    return fund, st
+
+
+def od16_short(r, v, a):
+    return max(0, od16_bump(r, v) - (a - CAP))
+
+
+OD16_N = {}
+for lv, n in (([LEAF_PS], 4), ([4, LEAF_PS], 23), ([4, 4, LEAF_PS], 64)):
+    fund_n, st_n = od16_states(lv, n)
+    for r_ in (1_000, 10_000, 50_000):
+        c_leaf = max(od16_short(r_, v, a) for s_ in st_n.values() for _, v, k, a in s_ if k == 1)
+        c_fac = max(od16_short(r_, v, a) for s_ in st_n.values() for _, v, k, a in s_)
+        share = max(max(0, -(-od16_bump(r_, v) // k) - (a - CAP)) for s_ in st_n.values() for _, v, k, a in s_)
+        assert c_leaf == share == od16_bump(r_, 124)          # a per-share count of shared states adds nothing
+        OD16_N[(n, r_)] = (c_leaf, c_fac)
+assert {k: v[0] for k, v in OD16_N.items()} == {(n, r_): {1_000: 0, 10_000: 2_337, 50_000: 11_737}[r_]
+                                                 for n in (4, 23, 64) for r_ in (1_000, 10_000, 50_000)}
+assert {k: v[1] for k, v in OD16_N.items()} == {(4, 1_000): 0, (4, 10_000): 2_337, (4, 50_000): 16_486,
+                                                 (23, 1_000): 0, (23, 10_000): 9_933, (23, 50_000): 57_173,
+                                                 (64, 1_000): 893, (64, 10_000): 27_389, (64, 50_000): 145_149}
+assert OD16[10_000][2] == OD16_N[(4, 10_000)][1]             # T1-4's C_stall above is its C_factory
+# the bound on the declared reserve, floor(channel_sat / 2): C_leaf passes it only above 212,821 sat/kvB
+assert od16_bump(212_821, 124) == 50_000 and od16_bump(212_822, 124) == 50_001
+for (n, r_), (cl, cf) in sorted(OD16_N.items()):
+    print(f"  OD-16 per leaf / per factory, {n} members at {r_ // 1000} sat/vB: C_leaf {cl}, C_factory {cf}")
 for r_, (bumps, nets, cs) in OD16.items():
     print(f"  OD-16 at {r_ // 1000} sat/vB: bumps G0-G4 {bumps}, nets {nets}; C_stall {cs}; leaving alone's tree"
           f" steps {leave[r_]}")

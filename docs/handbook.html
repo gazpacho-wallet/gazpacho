@@ -4708,8 +4708,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <tbody>
 <tr>
 <td><strong>The opt-in host reserve and the exit-cost display</strong></td>
-<td>The member's <code>require_host_reserve</code> (off by default): <code>host_reserve</code> = C_stall at its planning rate, carried in <code>accept_channel</code> record 34 and checked by L2a; the join screen's C_stall, C_leave and receiving room with and without the reserve</td>
-<td><code>spec/terms.md</code> 4.2a "OD-16 decided", 9, tests 33 to 38; <code>spec/channel.md</code> 7.2; <code>spec/exit.md</code> 5.10</td>
+<td>The member's <code>require_host_reserve</code> (off by default): <code>host_reserve</code> = C_leaf at its planning rate when it joins (per leaf: 2,337 sat at 10 sat/vB at any member count), declared in <code>join</code> record 10 and refused there by the host above ⌊<code>channel_sat</code> / 2⌋, carried in <code>accept_channel</code> record 34 and checked by L2a (already in the channel engine, default 0); the join screen's C_leaf, C_factory, C_leave and receiving room with and without the reserve</td>
+<td><code>spec/terms.md</code> 4.2a "OD-16 decided", 9, tests 33 to 39; <code>spec/channel.md</code> 7.2; <code>spec/messages.md</code> 6.3; <code>spec/exit.md</code> 5.10</td>
 <td><strong>Slice 2</strong>, with the B0-3 / spare rule 1 code and #215's kickoff payout (<code>SLICE-2-PLAN.md</code> 0, balance gate B0-3) and the channel engine's CH-14 checks (SL2-B5)</td>
 </tr>
 <tr>
@@ -4722,7 +4722,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td><strong>The leaf release (b′)</strong></td>
 <td>A drained K = 1 member co-signs, statelessly and last, its leaf kickoff's input to the host, so the host need not pay the seat's kickoff payout at E</td>
 <td><strong>A spec to write</strong> (SAFE, two reviews) from <code>docs/full-scope/01-early-leave.md</code> 4.3, EL-C3</td>
-<td>Before rotation: <strong>Slice 4a</strong>, draft 5 (refused in K &gt; 1 leaves at 6a)</td>
+<td><strong>Slice 4b</strong>, draft 5 (rotation carrying balances): its spec step with 09 and F11, and its regtest set (a drained member signs the release and the host recovers the leaf before E). Slice 4a builds only the BIP 327 <code>DeterministicSign</code> primitive it uses. Refused in K &gt; 1 leaves at 6a</td>
 </tr>
 <tr>
 <td><strong>The assisted account closure</strong></td>
@@ -6526,6 +6526,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </section>
 <section class="chapter" id="c14"><h2>The spare</h2><p class="desc">The host&#x27;s liquidity stock in a leaf: what it is for, how it works, who pays on every path, and owner decision OD-16 (b).</p><p class="file">The spare: the host&#x27;s liquidity in a leaf · <code>docs/design-2026-12/SPARE-LIQUIDITY.md</code></p>
 <div class="intro"><p>Design note, 2026-12-13. <strong>SAFE lane (docs and specs; it records a rule-changing owner decision). Not itself reviewed.</strong> It is the single place that explains the leaf's spare output: what it is in the designer's model, why it matters, how it works, what it costs whom, and what Gazpacho builds and when. It records <strong>owner decision OD-16 = (b)</strong> of 2026-12-13 (section 6). The rules themselves stay in the specifications, which govern: <code>spec/terms.md</code> 4.2a (the spare's amount and the opt-in reserve), <code>spec/exit.md</code> 3.1 and 5.10 (the payouts and the exit cost), <code>spec/channel.md</code> 7.2 (the reserve's check). Where this note and a specification differ, the specification wins and this note is corrected.</p>
+<p><strong>Fix round 1 (2026-12-13; reviews revsda and revsdb, both NACK, no High).</strong> The opt-in reserve is now <strong>per leaf</strong> (C_leaf, the same 2,337 sat at 10 sat/vB at 4, 23 and 64 members), with the whole-factory figure C_factory shown at join and never reserved (revsda M1, D-sparedoc-10); it is declared in <code>join</code> and refused there before anything is signed (revsdb M1, D-sparedoc-12); <code>spec/channel.md</code> 7.2 and <code>docs/SLICE-2-PLAN.md</code> restated (revsdb M2); the leaf release moved to Slice 4b (revsda M3); the owner's decision separated from the builder's specifics (L1, L2); section 1's "fee reserve" bullet relabelled as Gazpacho's reading, since the posts do not say it (revsda L2); 1143/26:18 and 1242/1:386 quoted in full (revsda L3, nit); scope, old channels, privacy, pins and the host's stake per state stated (revsda L4 to L6, revsdb L3); citations corrected (revsdb L1; 1242/2:273-274; C-7).</p>
 <p><strong>The owner's words (2026-12-13):</strong> "start with b, put the spare language on the roadmap and document why it is an important feature and all the info from the designer and how it all works, documenting in full and linking to new docs on this in other docs where applicable so we don't miss anything."</p>
 <p><strong>Marks.</strong> <strong>[S]</strong> the designer's own words, cited as topic/post:line of the raw post (<code>https://delvingbitcoin.org/raw/&lt;topic&gt;/&lt;post&gt;</code>, fetched 2026-12-13 and identical to the copies read on 2026-12-07, <code>SOURCES.md</code>); <strong>[R]</strong> reasoning or arithmetic done here; <strong>[X]</strong> computed and asserted by <code>tools/spec-vectors.py</code> section AS ("OD-16"). Amounts use <strong>T1-4</strong>: 4 members, <code>channel_sat</code> 100,000, depth 2, spare rule 1, R = 0.1 sat/vB (100 sat/kvB), #215's kickoff payout in force, with the sizes of <code>DESIGN-2-BUILD.md</code> 1.4 (124 vB for a one-output step, 167 vB for a two-output step, 253 vB for the distribution transaction, 111 vB for a keyed child on the member's own output, 65 vB for the anchor-only child). <strong>R</strong> is the rate every pre-signed transaction carries, paid by the host from the funding; <strong>r</strong> is the market rate when something must confirm. "1, 10 and 50 sat/vB" are values of r.</p></div>
 <details id="c14-contents"><summary>Contents</summary><div class="body"><ol>
@@ -6545,15 +6546,15 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <details id="c14-1-what-the-spare-is-in-the-designer-s-mo"><summary>1. What the spare is, in the designer&#x27;s model</summary><div class="body"><p>The designer's leaf has, beside each client's channel with the host, one output owned in substance by the host: <strong>the LSP liquidity stock</strong>.</p>
 <ul>
 <li><strong>What it is.</strong> "The 'LSP liquidity stock' is an amount that the LSP has inside the factory, which it can use to add more liquidity to the channels with <code>A</code> and <code>B</code>." [S 1242/1:173] Its script is <code>A&amp;B&amp;L or(L&amp;CSV)</code>: every client of the leaf and the host together, or the host alone after a relative delay [S 1242/1:159-171].</li>
-<li><strong>What it is for: selling inbound liquidity.</strong> The host is "in the business of selling liquidity" [S 1143/26:9]. Moving the host's money out of an existing channel to someone else would be a refund of liquidity already sold, so "the only way for the LSP to provide actual inbound liquidity is to lock up funds in an <code>L</code>-only output, effectively the 'sales stock' of liquidity" [S 1242/1:929; also 1143/1:414]. "Our assumption is that the LSP always sells liquidity, and, once sold, does not ever take it back" [S 1242/1:447].</li>
-<li><strong>How a sale spends it.</strong> In the pseudo-Spilman leaf a sale spends the stock once, into a new channel for the buyer and a change output that is the new, smaller stock. Old states are not replaced but extended: "instead of <em>replacing</em> old state, the mechanism <em>chains</em> new state on top of old state" [S 1242/1:500], and a client protects itself "by simply not co-signing a spend" of an output already spent [S 1242/1:525]. In the earlier Decker-Wattenhofer leaf the same rule reads "the LSP [may] only spend each of the liquidity stock UTXOs at most once" [S 1143/16:121-125].</li>
-<li><strong>What it does at the timeout: it feeds the inversion.</strong> Under the "inversion of timeout default", "timeouts are implemented as an <code>nLockTime</code>d transaction that distributes channels to sole control of clients, and LSP-unilateral <code>L</code> outputs are split among clients" [S 1242/1:615]. So a stock the host has not recovered by the timeout goes to the leaf's clients. That is what makes the inversion an incentive: "a way to force the LSP to handle unilateral closes and pay for them" [S 1143/26:9]; "the LSP <strong><em>must</em></strong> initiate the unilateral exit itself, <em>and</em> pay for the confirmation of those nodes, or else it risks loss of all funds" [S 1143/26:18].</li>
+<li><strong>What it is for: selling inbound liquidity.</strong> The host is "in the business of selling liquidity" [S 1143/26:9]. Moving the host's money out of an existing channel to someone else would be a refund of liquidity already sold, so "the only way for the LSP to provide actual inbound liquidity is to lock up funds in an <code>L</code>-only output, effectively the "sales stock" of liquidity" [S 1242/1:929; also 1143/1:414]. "Our assumption is that the LSP always sells liquidity, and, once sold, does not ever take it back" [S 1242/1:447].</li>
+<li><strong>How a sale spends it.</strong> In the pseudo-Spilman leaf a sale spends the stock once, into a new channel for the buyer and a change output that is the new, smaller stock. Old states are not replaced but extended: "instead of <em>replacing</em> old state, the mechanism <em>chains</em> new state on top of old state" [S 1242/1:500], and a client protects itself "by simply not co-signing a spend" of an output already spent [S 1242/1:525]. In the earlier Decker-Wattenhofer leaf the same rule reads: the scheme "forces the LSP to only spend each of the liquidity stock UTXOs at most once" [S 1143/16:121-122].</li>
+<li><strong>What it does at the timeout: it feeds the inversion.</strong> Under the "inversion of timeout default", "timeouts are implemented as an <code>nLockTime</code>d transaction that distributes channels to sole control of clients, and LSP-unilateral <code>L</code> outputs are split among clients" [S 1242/1:615]. So a stock the host has not recovered by the timeout goes to the leaf's clients. That is what makes the inversion an incentive: "a way to force the LSP to handle unilateral closes and pay for them" [S 1143/26:9]; "the LSP <strong><em>must</em></strong> initiate the unilateral exit itself, <em>and</em> pay for the confirmation of those nodes, or else it risks loss of all funds still locked in that part of the sub-tree" [S 1143/26:18].</li>
 <li><strong>What it does against old states: the poison and the burn.</strong> In a timed (Decker-Wattenhofer) leaf, a replaced state's stock is "poisoned": a transaction splitting it among the clients is valid before the host's delay [S 1242/1:236-237]. In 1143/16 a 0-fee sale step the host will not bump is answered by a "burn" transaction whose "fee is effectively the entire value of the liquidity stock" [S 1143/16:259-266, :273-284].</li>
-<li><strong>As a fee reserve.</strong> The designer sizes the host's coverage as "the account limit plus a share of liquidity-in-stock" [S 1242/2:318-326], "plus some extra amount as a buffer" [S 1242/2:278-281], "a little extra" [S 1242/2:255-258]. The stock is part of what the host stands to lose at the timeout, and so part of what pays for a client's exit when the host walks away. With every client imposing a reserve on the host, "the LSP always has something to lose at the timeout" [S 1242/1:386].</li>
+<li><strong>As part of the host's coverage.</strong> The designer sizes what the host stands to lose at the timeout, which he calls the deposit insurance coverage, as "the account limit plus a share of liquidity-in-stock" [S 1242/2:322-323]. <strong>Gazpacho's reading [R], not the designer's words:</strong> because the unrecovered stock is paid to the clients at the timeout, it is part of what a host loses by walking away, and so part of what makes forcing or closing (and paying the fees) the cheaper course. The designer never calls the stock a fee reserve. His separate "a little extra" (1242/2:255-258) is about making each <em>channel</em> larger than the account limit, not about the stock. The reserve he relies on is one clients impose on the host: "Assuming the LSP does not impose a minimum reserve, but the clients do impose a minimum reserve on the LSP, and the channels start with all funds owned by the LSP, then the LSP always has something to lose at the timeout" [S 1242/1:386].</li>
 </ul>
 <p><strong>Gazpacho's word.</strong> The specifications call this output <strong>the spare</strong> or the spare-liquidity output (<code>spec/exit.md</code> 3.1 "Leaf output 1"; <code>spec/terms.md</code> 4.2a). The import calls it the leaf stock (<code>l_stock</code>, <code>factory_set_leaf_stock</code>). They are the same thing.</p></div></details>
 <details id="c14-2-why-it-matters-as-a-feature"><summary>2. Why it matters as a feature</summary><div class="body"><ol>
-<li><strong>It is how a host earns, and how a member gets more receiving room without a new on-chain transaction.</strong> A member that runs out of inbound liquidity buys more from the stock in its own leaf; the sale is off-chain and needs only that leaf's members (<code>docs/full-scope/02-liquidity-sales.md</code> 1). The designer shows it to the user as "upgrade account limit", which "is really just purchasing inbound liquidity from the LSP" [S 1242/2:158-163]. Without a stock the only ways to more room are a new factory (rotation) or an on-chain channel, both slower and dearer [S 1242/2:548-557].</li>
+<li><strong>It is how a host earns, and how a member gets more receiving room without a new on-chain transaction.</strong> A member that runs out of inbound liquidity buys more from the stock in its own leaf; the sale is off-chain and needs only that leaf's members (<code>docs/full-scope/02-liquidity-sales.md</code> 1). The designer shows it to the user as "upgrade account limit", which "is really just purchasing inbound liquidity from the LSP" [S 1242/2:158-163]. Without a stock the only ways to more room are a new factory (rotation, which waits for the next rung [R]) or an on-chain channel, whose added inbound liquidity costs more: "the cost of adding new inbound liquidity in an onchain channel is higher" [S 1242/2:548-549].</li>
 <li><strong>It is shared capital.</strong> In a shared leaf (K &gt; 1) one stock serves several members, so the host locks less per member than it would by giving each a larger channel at creation. With one member it is pointless: "If there is only one client, such a construction is pointless, as all the money the LSP has in the construction can only go to that client" [S 1242/1:452].</li>
 <li><strong>It is the host's stake at the end date.</strong> Under design 2 whatever stock is left at E is paid to the leaf's members (<code>spec/exit.md</code> 3.1). A host that abandons a member loses it. A larger unsold stock is a stronger reason for the host to close, rotate or force out a member before E, paying the fees, rather than leaving the member to pay its own way out.</li>
 <li><strong>It decides how much the host locks.</strong> Rule 0 made the spare as large as the channel, so it roughly doubled the host's capital per member (section 5). Getting the spare's size right is a 49% saving in T1-4 at no loss to any member's principal.</li>
@@ -6592,10 +6593,10 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <h4>3.3 A sale (K &gt; 1, Slices 6a and 6b, not yet specified as code)</h4>
 <p>Worked from <code>docs/full-scope/02-liquidity-sales.md</code> 4 and <code>KICKOFF-PAYOUT.md</code> 4 (a), a leaf of members A and B with a stock of 200,000 at R = 0.1 sat/vB:</p>
 <ol>
-<li>A asks for 150,000 of room and the host quotes a price (paid over Lightning, <code>02-liquidity-sales.md</code> C-5).</li>
+<li>A asks for 150,000 of room and the host quotes a price (paid over Lightning, <code>02-liquidity-sales.md</code> C-7).</li>
 <li>Every leaf signer (host, A, B) signs one sale step P₁ spending the stock S₀: a new channel for A of 150,000 + P(R) = 150,253, a change stock S₁, and a 240-sat anchor; fee 17 at R. S₁ = 200,000 − 150,253 − 17 − 240 = <strong>49,490</strong>.</li>
 <li>P₁ is not published. A now has two channels. The stock S₀ is spent once only: every member refuses a second successor (<code>02-liquidity-sales.md</code> C-15).</li>
-<li>At E, if nothing else happened, the payouts pay A both channels' capacities and each member a share of whatever stock is left (49,490 − 257 split two ways: 24,616 each) [R; KICKOFF-PAYOUT.md 4 (a)].</li>
+<li>At E, if nothing else happened, the payouts pay A both channels' capacities and each member a share of whatever stock is left (49,490 − 257 = 49,233 split two ways: 24,616 each; the odd satoshi goes to the payout's fee, as the payout rule does with a division's remainder) [R; KICKOFF-PAYOUT.md 4 (a)].</li>
 </ol>
 <p>What it costs on chain: nothing while the factory runs. On a unilateral exit, each sale step is one more transaction: "unilateral exit cost is proportional to the number of updates" [S 1242/1:501]. Each 167-vB step costs the member, above R, <strong>0, 2,763 and 13,883 sat</strong> at 1, 10 and 50 sat/vB [X: AS, the bump of a 167-vB step].</p>
 <h4>3.4 Closing, rotation, forcing out, and E</h4>
@@ -6640,7 +6641,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 <tr>
 <td>The host's alone-path on the stock</td>
-<td>144-block CSV after the leaf transaction (only on a forced member)</td>
+<td>144-block CSV after the leaf transaction, whoever published it (the host forcing the member out, or the member leaving alone, U-1)</td>
 <td><strong>None</strong>: no script path on any stock output (<code>02-liquidity-sales.md</code> C-1); the host recovers unsold stock only by a signed step, rotation or close</td>
 </tr>
 <tr>
@@ -6708,7 +6709,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <th>T1-4 funding</th>
 <th>Receiving room</th>
 <th>A full-balance member abandoned at G4, nets at 10 / 50 sat/vB</th>
-<th>Host's stake against abandoning it</th>
+<th>Host's stake against abandoning it, beyond the capacity</th>
 </tr>
 </thead>
 <tbody>
@@ -6718,7 +6719,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>407,019</td>
 <td>100,000</td>
 <td>97,663 / 88,263</td>
-<td>about 1,056</td>
+<td>what the state pays above the capacity: 1,056 at G3, 0 at G4, 1,688 at G0</td>
 </tr>
 <tr>
 <td>(d) S_min + C_E in the spare</td>
@@ -6740,19 +6741,26 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td><strong>(e) as the member's opt-in</strong></td>
 <td>799</td>
 <td>407,019</td>
-<td>97,663 at a 10 sat/vB plan</td>
-<td>at least its largest balance (97,663) at 10 sat/vB; 88,263 at 50, 9,400 short</td>
-<td>2,337 + about 1,056</td>
+<td>97,663 at a 10 sat/vB <code>join</code> rate</td>
+<td>at least its largest balance (97,663) at 10 sat/vB, no pin; 88,263 at 50, 9,400 short</td>
+<td>at least the reserve, 2,337, in every state; plus the state's surplus</td>
 </tr>
 </tbody>
 </table></div>
 <p>[X: AS "OD-16" and "D2-5 net of fees"]</p>
-<p><strong>The decision (owner, 2026-12-13): (b).</strong>
+<p><strong>The decision (owner, 2026-12-13): (b).</strong> What the owner decided:
 - <strong>No host reserve by default.</strong> A K = 1 leaf keeps only S_min = P(R) + 546 (799 sat at 0.1 sat/vB), which pays the end-date payout's fee and stays above dust.
-- <strong>The member's exit cost is shown before joining</strong> (<code>spec/exit.md</code> 5.10; <code>spec/terms.md</code> 9 and 4.2a "The opt-in reserve"): the worst stall cost and the cost of leaving alone, at the member's <code>planning_feerate</code>, with and without the reserve.
-- <strong>An optional member join setting requires a host reserve:</strong> <code>require_host_reserve</code>, off by default. When it is on, the member fixes <code>host_reserve</code> = C_stall(<code>planning_feerate</code>) at channel open, <strong>2,337 sat in T1-4 at the 10 sat/vB planning rate</strong> [X], and its own wallet keeps its balance plus pending incoming at or below <code>channel_sat</code> − <code>host_reserve</code> (<code>spec/channel.md</code> 7.2, check L2a). It travels in the member's <code>accept_channel</code> record 34 (<code>channel_reserve_satoshis</code>), an existing field: no new number. The host MUST accept any value up to ⌊<code>channel_sat</code> / 2⌋ and route by it. The full rule, its refusals and its tests are <code>spec/terms.md</code> 4.2a "OD-16 decided" (tests 33 to 38).
+- <strong>The member's exit cost is shown before joining.</strong>
+- <strong>An optional member join setting requires a host reserve</strong>, 2,337 sat at the 10 sat/vB planning rate (the k1fees figure).
 - <strong>(d) and (d′) are dropped.</strong> #215 removed what they were for: the member no longer needs a coin to confirm the leaf transaction at E, and the kickoff payout folds the spare in, so the spare payout's separate child is gone.</p>
-<p><strong>What C_stall is.</strong> The most the member must pay above R, beyond what it receives above its capacity, over every state the host can leave its path in at E (k1fees L4). In T1-4 [X]:</p>
+<p><strong>Specified here, not decided by the owner</strong> (D-sparedoc-3 to D-sparedoc-6, D-sparedoc-10 to D-sparedoc-12; pending review; the rule is <code>spec/terms.md</code> 4.2a "The opt-in host reserve", tests 33 to 39):
+- <strong>The setting</strong> <code>require_host_reserve</code>, off by default, for design-2 lobbies of spare rule 1 only (any other lobby does not fit while it is on).
+- <strong>Per leaf:</strong> <code>host_reserve</code> = C_leaf at the member's <code>planning_feerate</code> when it sends <code>join</code>, fixed for that seat (below). It is 2,337 sat at 10 sat/vB at every member count, so the owner's figure holds in a 4-member and a 64-member factory alike.
+- <strong>Declared before signing:</strong> in <code>join</code> record 10 (<code>spec/messages.md</code> 6.3). The host refuses a value above ⌊<code>channel_sat</code> / 2⌋ there, with seat state 7 and reason 20, before any seat exists; within the cap it MUST accept and route by it. The same value goes in the member's <code>accept_channel</code> record 34 (<code>channel_reserve_satoshis</code>), on which the host never aborts, because it arrives after every partial signature (<code>spec/channel.md</code> 8.1).
+- <strong>The member's check</strong> is L2a (<code>spec/channel.md</code> 7.3), already in the channel engine with 0 meaning none.
+- <strong>Old channels</strong> keep their saved record 34 (0). A host built before record 10 refuses it as an unknown even record, so an opted-in member never enters its lobby (fail closed).
+- <strong>Privacy:</strong> record 10 shows the host that this member opted in (D-sparedoc-11).</p>
+<p><strong>Per leaf and per factory.</strong> For each state the host can leave the member's path in at E (k1fees L4), the member's shortfall is its bump above R less what that state pays it above the capacity. <strong>C_leaf</strong> is the largest over the states of its own leaf, whose transactions pay this member alone; <strong>C_factory</strong> is the largest over every state, a shared state counted as if this member bumped it alone (fail closed). The reserve is C_leaf. C_factory is shown at join, labelled "if you alone push the shared levels", and never reserved: a shared state pays every member under it more than its capacity, any of them can bump it, and its size grows with the members it pays (the distribution transaction is 81 + 43·n vB). In T1-4 [X]:</p>
 <div class="tw"><table>
 <thead>
 <tr>
@@ -6761,6 +6769,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <th>It is paid</th>
 <th>Its bump at 1 / 10 / 50 sat/vB</th>
 <th>Short of the capacity by, at 10 / 50</th>
+<th>Counted in</th>
 </tr>
 </thead>
 <tbody>
@@ -6770,20 +6779,23 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>101,688</td>
 <td>338 / 3,614 / 18,174</td>
 <td>1,926 / <strong>16,486</strong></td>
+<td>C_factory</td>
 </tr>
 <tr>
 <td>G1 the root kickoff</td>
-<td>the root output's payout (167 vB)</td>
+<td>the root output's payout (167 vB, two members)</td>
 <td>101,562</td>
 <td>0 / 2,763 / 13,883</td>
 <td>1,201 / 12,321</td>
+<td>C_factory</td>
 </tr>
 <tr>
 <td>G2 the depth-1 kickoff</td>
-<td>the depth-1 output's payout (124 vB)</td>
+<td>the depth-1 output's payout (124 vB, this member only)</td>
 <td>101,309</td>
 <td>0 / 2,337 / 11,737</td>
 <td>1,028 / 10,428</td>
+<td>both</td>
 </tr>
 <tr>
 <td>G3 the leaf kickoff (D2-5)</td>
@@ -6791,27 +6803,58 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>101,056</td>
 <td>0 / 2,337 / 11,737</td>
 <td>1,281 / 10,681</td>
+<td>both</td>
 </tr>
 <tr>
 <td>G4 the leaf transaction</td>
 <td>the channel payout (124 vB)</td>
 <td>100,000</td>
 <td>0 / 2,337 / 11,737</td>
-<td><strong>2,337</strong> / 11,737</td>
+<td><strong>2,337</strong> / <strong>11,737</strong></td>
+<td>both</td>
 </tr>
 <tr>
-<td><strong>C_stall</strong></td>
+<td><strong>C_leaf; C_factory</strong></td>
 <td></td>
 <td></td>
 <td></td>
-<td><strong>2,337 / 16,486</strong> (0 at 1 sat/vB)</td>
+<td><strong>2,337 / 11,737; 2,337 / 16,486</strong> (both 0 at 1 sat/vB)</td>
+<td></td>
 </tr>
 </tbody>
 </table></div>
-<p>A bump is 0 where the keyless anchor-only child already reaches the rate: about 1.34 sat/vB on a 124-vB step, 1.11 on 167 vB, 0.84 on the distribution transaction [X]. G0's bump is paid by whichever member sends it first; C_stall counts it as if one member paid it alone (fail closed).</p>
-<p><strong>What the opt-in buys.</strong> At its planning rate, the member is paid at least its largest possible balance in every stall state, and the host, not the member, stands to lose the fee. Above the planning rate the shortfall is smaller by the reserve. It costs the member <code>host_reserve</code> of receiving room for that channel, and nothing else. It costs the host no capital: the reserve is room the host does not sell anyway in a K = 1 leaf.</p>
-<p><strong>Why (b), in one paragraph.</strong> With #215 every path at E is payable from the member's own payout with no wallet coin. Under (b) a member's worst loss is a fee, never principal: 0 at 1 sat/vB, 1,281 to 2,337 at 10, 10,681 to 11,737 at 50 (16,486 if it alone pushes the distribution at 50) [X]. The owner's row 193 says whoever has a real interest in getting the coins out pays above R, and the designer's own coverage puts "the account balance onchain, minus mining fees" [S 1242/2:272-274]. (b) costs no host capital and no receiving room; the cautious member can buy the designer's guarantee with its own room.</p>
-<p><strong>The catch, stated plainly.</strong> Under (b) the host's stake against abandoning a full-balance member is about 1,056 sat. At high fees a cost-minded host may let such a member pay its own way out at E (2,337 at 10 sat/vB) rather than force it out (13,686 at 10 sat/vB). The member still gets its money, less fees. The designer's "the LSP always has something to lose at the timeout" [S 1242/1:386] holds by default only to that extent; the opt-in makes it hold up to the planning rate. That is D-sparedoc-2's deviation.</p></div></details>
+<p>At other member counts [X: AS "OD-16 per leaf / per factory"; shapes [4, 3] at 23 and [4, 4, 3] at 64, beyond T1's table, for illustration]:</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>Members</th>
+<th>C_leaf at 1 / 10 / 50 sat/vB</th>
+<th>C_factory at 1 / 10 / 50 sat/vB</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>4</td>
+<td>0 / <strong>2,337</strong> / 11,737</td>
+<td>0 / 2,337 / 16,486</td>
+</tr>
+<tr>
+<td>23 (the first milestone's cap)</td>
+<td>0 / <strong>2,337</strong> / 11,737</td>
+<td>0 / 9,933 / 57,173</td>
+</tr>
+<tr>
+<td>64</td>
+<td>0 / <strong>2,337</strong> / 11,737</td>
+<td>893 / 27,389 / 145,149</td>
+</tr>
+</tbody>
+</table></div>
+<p>Counted as a lone bumper, the reserve would grow with the factory and pass the cap of ⌊<code>channel_sat</code> / 2⌋ at 23 members and 50 sat/vB, so no such lobby would fit. Counting each shared state by the member's share (its bump divided by the members it pays) adds nothing to C_leaf at any figure above. <strong>The cap:</strong> C_leaf passes ⌊<code>channel_sat</code> / 2⌋ (50,000) only above about 213 sat/vB [X]. <strong>The rate is fixed at <code>join</code>:</strong> the wallet computes the reserve when it joins, saves it with the seat and never recomputes it, so the value at channel open is the one declared.</p>
+<p>A bump is 0 where the keyless anchor-only child already reaches the rate: about 1.34 sat/vB on a 124-vB step, 1.11 on 167 vB, 0.84 on the distribution transaction [X].</p>
+<p><strong>What the opt-in buys.</strong> At its <code>join</code> rate and absent a pin (11,337 for a stranger's P2A pin, 11,680 for the host's at G3, at 10 sat/vB, both shown beside the figure), the member is paid at least its largest possible balance in every state of its own leaf. In a shared state the payout's surplus pays part of the bump; a member that alone bumps a shared state may pay up to C_factory, shown at join. Above the <code>join</code> rate the shortfall is smaller by the reserve. It costs the member <code>host_reserve</code> of receiving room for that channel, and nothing else. It costs the host no capital: the reserve is room the host does not sell anyway in a K = 1 leaf.</p>
+<p><strong>Why (b), in one paragraph.</strong> With #215 every path at E is payable from the member's own payout with no wallet coin. Under (b) a member's worst loss is a fee, never principal: 0 at 1 sat/vB, 1,281 to 2,337 at 10, 10,681 to 11,737 at 50 (16,486 if it alone pushes the distribution at 50) in T1-4 [X]. The owner's row 193 says whoever has a real interest in getting the coins out pays above R, and the designer's own coverage puts "the account balance onchain, minus mining fees" [S 1242/2:273-274]. (b) costs no host capital and no receiving room; the cautious member can buy the designer's guarantee with its own room.</p>
+<p><strong>The catch, stated plainly.</strong> Under (b) the host's stake against abandoning a full-balance member is what the state pays above the capacity: 1,056 at G3, nothing at G4. At high fees a cost-minded host may let such a member pay its own way out at E (2,337 at 10 sat/vB) rather than force it out (13,686 at 10 sat/vB). The member still gets its money, less fees. The designer's "then the LSP always has something to lose at the timeout" [S 1242/1:386] holds by default only to that extent; the opt-in makes it hold, for the member's own leaf, up to the <code>join</code> rate. That is D-sparedoc-2's deviation.</p></div></details>
 <details id="c14-7-who-pays-in-every-way-a-member-leaves-"><summary>7. Who pays, in every way a member leaves or is left</summary><div class="body"><p>"Pays" means fees above R. R and every 240-sat anchor are prepaid by the host from the funding (<code>spec/exit.md</code> 5.1, 5.9). Figures at 1 / 10 / 50 sat/vB, T1-4, from the k1fees review's section 1, recomputed in AS where marked [X].</p>
 <div class="tw"><table>
 <thead>
@@ -6898,9 +6941,9 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </table></div>
 <p><strong>The order of cost for a member with a balance:</strong> the host closes or rotates (free to the member); waiting for E (its own payout's fee, no coin); the assisted closure, once built (about 3,850 at 10 sat/vB); leaving alone (15,306 at 10 sat/vB, with a coin).</p></div></details>
 <details id="c14-8-risks-and-what-is-deferred"><summary>8. Risks, and what is deferred</summary><div class="body"><p><strong>Risks carried under (b):</strong>
-- <strong>A cost-minded host lets full-balance members pay their own way at E</strong> (section 6, "the catch"). Bounded by C_stall; shown before joining; the member can opt in. Revisit if signet shows it.
+- <strong>A cost-minded host lets full-balance members pay their own way at E</strong> (section 6, "the catch"). Bounded by C_leaf for the member's own leaf and by C_factory if it alone bumps shared levels; both shown before joining; the member can opt in. Revisit if signet shows it.
 - <strong>A locked member above the anchor-only rate</strong> is delayed, not robbed: its watcher can send only the anchor-only child, so a payout above about 1.34 sat/vB waits for an unlock (<code>KICKOFF-PAYOUT.md</code> 4 (a) "Liveness").
-- <strong>Pins.</strong> A stranger's P2A pin on a payout costs the member at most 11,337 at 10 sat/vB; the host's pinned leaf transaction at G3 costs it 11,680 (AC6). C_stall uses the no-pin column for the reserve; the join screen shows the worst pin as well (<code>spec/exit.md</code> 5.10).
+- <strong>Pins.</strong> A stranger's P2A pin on a payout costs the member at most 11,337 at 10 sat/vB; the host's pinned leaf transaction at G3 costs it 11,680 (AC6). C_leaf and C_factory use the no-pin column for the reserve; the join screen shows the worst pin as well (<code>spec/exit.md</code> 5.10).
 - <strong>The drained, silent seat</strong> costs the host 101,056 at E until the leaf release (b′) or a close takes it (L1 of the k1fees review).
 - <strong>The host's answer deadline to <code>close_request</code></strong> (<code>close_answer_blocks</code>) is still undefined (<code>spec/exit.md</code> open point 39; EL-C4 proposes 36 blocks on signet).</p>
 <p><strong>Deferred:</strong>
@@ -6910,7 +6953,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 - <strong>Key handover:</strong> not planned (Q4); the release gives the same for K = 1 without the key leaving the wallet.
 - <strong>Per-member capacities</strong> (different c per member): not written (<code>spec/terms.md</code> open point 6).
 - <strong>The opt-in reserve once balances can exceed the capacity</strong> (sales, 1.1): coverage I1 replaces it for K &gt; 1.</p>
-<p>[MILESTONE-ONLY] MT-64, The opt-in host reserve sized on one-member stall states. Here: section 6's <code>require_host_reserve</code>, sized by C_stall over the K = 1 path states G0 to G4 and checked against a fixed capacity. Real 1.0: in K &gt; 1 leaves the member's protection is coverage I1 over every frontier of its path (capacity plus its share of unsold stock), with its own reserve coin above it; the opt-in reserve stays for K = 1 leaves. Designed: <code>docs/full-scope/02-liquidity-sales.md</code> 6.</p></div></details>
+<p>[MILESTONE-ONLY] MT-64, The opt-in host reserve sized on one-member stall states. Here: section 6's <code>require_host_reserve</code>, sized per leaf by C_leaf over the K = 1 leaf's own states and checked against a fixed capacity. Real 1.0: in K &gt; 1 leaves the member's protection is coverage I1 over every frontier of its path (capacity plus its share of unsold stock), with its own reserve coin above it; the opt-in reserve stays for K = 1 leaves. Designed: <code>docs/full-scope/02-liquidity-sales.md</code> 6.</p></div></details>
 <details id="c14-9-what-the-designer-says-cited"><summary>9. What the designer says, cited</summary><div class="body"><p>Read first-hand from the raw posts, 2026-12-13. Each line is a short quote with its post and line.</p>
 <div class="tw"><table>
 <thead>
@@ -6928,7 +6971,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 <tr>
 <td>Why a separate output</td>
-<td>"the only way for the LSP to provide actual inbound liquidity is to lock up funds in an <code>L</code>-only output, effectively the 'sales stock' of liquidity"</td>
+<td>"the only way for the LSP to provide actual inbound liquidity is to lock up funds in an <code>L</code>-only output, effectively the "sales stock" of liquidity"</td>
 <td>1242/1:929; 1143/1:414</td>
 </tr>
 <tr>
@@ -6993,7 +7036,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 <tr>
 <td>The host must pay</td>
-<td>"the LSP <strong><em>must</em></strong> initiate the unilateral exit itself, <em>and</em> pay for the confirmation of those nodes, or else it risks loss of all funds"</td>
+<td>"the LSP <strong><em>must</em></strong> initiate the unilateral exit itself, <em>and</em> pay for the confirmation of those nodes, or else it risks loss of all funds still locked in that part of the sub-tree"</td>
 <td>1143/26:18</td>
 </tr>
 <tr>
@@ -7003,7 +7046,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tr>
 <tr>
 <td>The reserve on the host</td>
-<td>"the clients do impose a minimum reserve on the LSP … then the LSP always has something to lose at the timeout"</td>
+<td>"Assuming the LSP does not impose a minimum reserve, but the clients do impose a minimum reserve on the LSP, and the channels start with all funds owned by the LSP, then the LSP always has something to lose at the timeout"</td>
 <td>1242/1:386</td>
 </tr>
 <tr>
@@ -7014,10 +7057,10 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <tr>
 <td>Coverage, net of fees</td>
 <td>"put the account balance onchain, minus mining fees"</td>
-<td>1242/2:272-273</td>
+<td>1242/2:273-274</td>
 </tr>
 <tr>
-<td>A buffer</td>
+<td>A buffer (on the coverage, and on each channel; not about the stock)</td>
 <td>"plus some extra amount as a buffer"; "plus a little extra"</td>
 <td>1242/2:280-281; 1242/2:256</td>
 </tr>
@@ -7099,7 +7142,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <tr>
 <td>OD-16 (b): no default reserve; the opt-in <code>require_host_reserve</code>; the exit-cost display</td>
 <td><code>spec/terms.md</code> 4.2a "OD-16 decided", 9; <code>spec/channel.md</code> 7.2, L2a; <code>spec/exit.md</code> 5.10</td>
-<td>Decided 2026-12-13; spec in this pull request; code not built</td>
+<td>Decided 2026-12-13; spec in this pull request (<code>spec/messages.md</code> 6.3 record 10 and reason 20 added in fix round 1). Code: L2a is already in the channel engine with 0 meaning none (its default stays 0); the setting, C_leaf, record 10, record 34's value and the display are not built</td>
 <td>Slice 2, with the B0-3 / rule-1 code and the channel engine's CH-14 checks (SL2-B5)</td>
 </tr>
 <tr>
@@ -7118,7 +7161,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>Leaf release (b′)</td>
 <td><code>docs/full-scope/01-early-leave.md</code> 4.3, EL-C3</td>
 <td>Designed; <strong>a spec to write</strong> (SAFE, two reviews)</td>
-<td>Before rotation (Slice 4a in draft 5); refused in K &gt; 1 leaves (6a)</td>
+<td>Slice 4b in draft 5 (rotation carrying balances): its spec step, with 09 and F11, and its regtest set; Slice 4a builds only the <code>DeterministicSign</code> primitive it uses; refused in K &gt; 1 leaves (6a)</td>
 </tr>
 <tr>
 <td>Assisted account closure (host-run swap-out)</td>
@@ -7141,15 +7184,18 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tbody>
 </table></div></div></details>
 <details id="c14-11-decisions-tagged"><summary>11. Decisions, tagged</summary><div class="body"><ul>
-<li><code>[OPTIONS] D-sparedoc-1 OD-16, the exit-fee provision for K = 1 leaves under spare rule 1, after #215 — designer: the LSP "must initiate the unilateral exit itself, and pay" (1143/26:18) and "the clients do impose a minimum reserve on the LSP" (1242/1:386); yet coverage puts "the account balance onchain, minus mining fees" (1242/2:272-273) — options: (b) no provision, the member pays its payout's fee from the payout; (d) S_min + C_E in the spare (+20,400 funding in T1-4); (d′) (d) plus the spare payout's child (+29,748); (e) a member-imposed host reserve — choice: the owner's, 2026-12-13: (b) by default, with (e) as the member's opt-in join setting sized at C_stall (2,337 sat at 10 sat/vB in T1-4); (d) and (d′) dropped because #215 removed their purpose — revisit if signet shows hosts letting full-balance members pay at E instead of forcing them, if the owner wants (e) on by default, or when balances can exceed the capacity (sales).</code></li>
-<li><code>[DEVIATION] D-sparedoc-2 No host reserve by default — designer: "Assuming … the clients do impose a minimum reserve on the LSP … then the LSP always has something to lose at the timeout" (1242/1:386); Gazpacho had proposed a reserve of at least C_E (D2B-21, CN-D18) — options: reserve on by default; off by default with an opt-in; none — choice: off by default with the opt-in (owner OD-16 (b)); the member's loss is bounded by C_stall and is a fee, never principal; the designer's coverage is itself net of mining fees — revisit as D-sparedoc-1.</code></li>
-<li><code>[OPTIONS] D-sparedoc-3 Where the opt-in reserve travels — options: (a) the member's accept_channel record 34 channel_reserve_satoshis, as channel.md 7.2 already specifies for host_reserve; (b) a new join record so the host can refuse the seat before the round; (c) a lobby term the host sets — (a): no new record number, the field already means the reserve the member imposes on the host, and the member enforces it alone (L2a); (b) would send a member condition to the host before signing, which terms.md 9 avoids; (c) would make the host choose for the member — revisit if hosts need to price the reserve before the round.</code></li>
-<li><code>[OPTIONS] D-sparedoc-4 The reserve's amount — options: (a) C_E of exit.md 5.10 (the kickoff payout's bump only, 2,337 at 10 sat/vB); (b) C_stall, the largest over the stall states G0 to G4 of the bump less the state's surplus above the capacity (2,337 at 10, 16,486 at 50); (c) the old pre-#215 C_E, 5,100 — (b): it equals the owner's 2,337 at the 10 sat/vB planning rate and still covers the state that is worst at other rates (G0 at 50 sat/vB, which (a) understates; k1fees L4); (c) is stale — revisit when exit.md 5.10's C_E is redefined over the stall states (k1fees L4), then the two become one.</code></li>
-<li><code>[OPTIONS] D-sparedoc-5 What the host may do with a requested reserve — options: (a) accept any value up to floor(channel_sat / 2) and route by it, abort with blame above; (b) a host term to refuse reserves; (c) refuse freely at channel open — (a): in a K = 1 leaf the reserve costs the host no capital (it is room it cannot sell), a refusal at open would fail the round for every member, and a host term would split lobbies on a member's private choice; the bound stops a member from turning a channel into a non-channel — revisit with sales, where reserved room is room the host could sell.</code></li>
-<li><code>[UNCLEAR] D-sparedoc-6 G0's shared bump — the distribution transaction pays all four members, and whoever bumps it first pays for all — options: count it shared (a quarter each); count it as one member's — choice: one member's (fail closed) in C_stall, so the reserve covers a member that bumps alone — revisit if the wallet ever coordinates bumps among members.</code></li>
+<li><code>[OPTIONS] D-sparedoc-1 OD-16, the exit-fee provision for K = 1 leaves under spare rule 1, after #215 — designer: the LSP "***must*** initiate the unilateral exit itself, *and* pay … or else it risks loss of all funds still locked in that part of the sub-tree" (1143/26:18) and "the clients do impose a minimum reserve on the LSP" (1242/1:386); yet coverage puts "the account balance onchain, minus mining fees" (1242/2:273-274) — options: (b) no provision, the member pays its payout's fee from the payout; (d) S_min + C_E in the spare (+20,400 funding in T1-4); (d′) (d) plus the spare payout's child (+29,748); (e) a member-imposed host reserve — choice: the owner's, 2026-12-13: (b) by default, with (e) as the member's opt-in join setting (2,337 sat at 10 sat/vB), sized per leaf by C_leaf (D-sparedoc-10); (d) and (d′) dropped because #215 removed their purpose — revisit if signet shows hosts letting full-balance members pay at E instead of forcing them, if the owner wants (e) on by default, or when balances can exceed the capacity (sales).</code></li>
+<li><code>[DEVIATION] D-sparedoc-2 No host reserve by default — designer: "Assuming the LSP does not impose a minimum reserve, but the clients do impose a minimum reserve on the LSP, and the channels start with all funds owned by the LSP, then the LSP always has something to lose at the timeout" (1242/1:386); Gazpacho had proposed a reserve of at least C_E (D2B-21, CN-D18) — options: reserve on by default; off by default with an opt-in; none — choice: off by default with the opt-in (owner OD-16 (b)); the member's loss is bounded by C_leaf in its own leaf (C_factory if it alone bumps shared levels) and is a fee, never principal; the designer's coverage is itself net of mining fees — revisit as D-sparedoc-1.</code></li>
+<li><code>[OPTIONS] D-sparedoc-3 Where the opt-in reserve travels — options: (a) the member's accept_channel record 34 channel_reserve_satoshis, as channel.md 7.2 already specifies for host_reserve; (b) a new join record so the host can refuse the seat before the round; (c) a lobby term the host sets — (a): no new record number, the field already means the reserve the member imposes on the host, and the member enforces it alone (L2a); (b) would send a member condition to the host before signing, which terms.md 9 avoids; (c) would make the host choose for the member — revisit if hosts need to price the reserve before the round. **Amended in fix round 1 (revsdb M1, D-sparedoc-12): record 34 stays the channel's carrier, and the value is also declared first in join record 10 so the cap is enforced before signing.**</code></li>
+<li><code>[OPTIONS] D-sparedoc-4 The reserve's amount — options: (a) C_E of exit.md 5.10 (the kickoff payout's bump only, 2,337 at 10 sat/vB); (b) C_stall, the largest over the stall states G0 to G4 of the bump less the state's surplus above the capacity (2,337 at 10, 16,486 at 50); (c) the old pre-#215 C_E, 5,100 — (b): it equals the owner's 2,337 at the 10 sat/vB planning rate and still covers the state that is worst at other rates (G0 at 50 sat/vB, which (a) understates; k1fees L4); (c) is stale — revisit when exit.md 5.10's C_E is redefined over the stall states (k1fees L4), then the two become one. **Amended in fix round 1 (revsda M1, D-sparedoc-10): (b) counted every state as a lone bumper, which grows with the member count; the reserve is now C_leaf, the states of the member's own leaf (2,337 at 10 sat/vB at any count), and C_factory, the old (b), is shown but not reserved.**</code></li>
+<li><code>[OPTIONS] D-sparedoc-5 What the host may do with a requested reserve — options: (a) accept any value up to floor(channel_sat / 2) and route by it, abort with blame above; (b) a host term to refuse reserves; (c) refuse freely at channel open — (a): in a K = 1 leaf the reserve costs the host no capital (it is room it cannot sell), a refusal at open would fail the round for every member, and a host term would split lobbies on a member's private choice; the bound stops a member from turning a channel into a non-channel — revisit with sales, where reserved room is room the host could sell, or if hosts are seen to decline opted-in members in later lobbies (D-sparedoc-11). **Amended in fix round 1 (revsdb M1): the refusal above the bound is at join (seat state 7, reason 20), never an abort after partial signatures; the host never aborts on record 34.**</code></li>
+<li><code>[UNCLEAR] D-sparedoc-6 G0's shared bump — the distribution transaction pays all four members, and whoever bumps it first pays for all — options: count it shared (a quarter each); count it as one member's — choice: one member's (fail closed) in C_factory, which is shown at join; the reserve, C_leaf, counts no shared state (fix round 1, D-sparedoc-10) — revisit if the wallet ever coordinates bumps among members.</code></li>
 <li><code>[OPTIONS] D-sparedoc-7 Which roadmap document carries the spare work — the re-slicing proposal draft 5 is not in force; docs/SLICES.md is — options: SLICES.md with draft 5's slice names noted as proposed; ROADMAP.md (proposed itself); wait for draft 5's adoption — SLICES.md, a new section "The spare", with the slice names of draft 5 marked proposed, so nothing is lost if draft 5 changes — revisit when the owner adopts a re-slicing draft.</code></li>
-<li><code>[UNCLEAR] D-sparedoc-8 The leaf release (b′) as the drained seat's answer — designer: cooperative signing, or handover after draining (1242/1:394-398, :415); Gazpacho turned handover off (Q4) — options: specify (b′) before rotation; leave the drained seat to the close or rotation; handover — specify (b′) before rotation, K = 1 and zero balance only, because it carries the host's saving (101,056 per silent drained seat in T1-4) without the key leaving the wallet — revisit at the rotation build (Q17).</code></li>
+<li><code>[UNCLEAR] D-sparedoc-8 The leaf release (b′) as the drained seat's answer — designer: cooperative signing, or handover after draining (1242/1:394-398, :415); Gazpacho turned handover off (Q4) — options: specify (b′) with rotation; leave the drained seat to the close or rotation; handover — specify (b′) at Slice 4b's spec step (draft 5, with 09 and F11; fix round 1, revsda M3), K = 1 and zero balance only, because it carries the host's saving (101,056 per silent drained seat in T1-4) without the key leaving the wallet — revisit at the rotation build (Q17).</code></li>
 <li><code>[OPTIONS] D-sparedoc-9 The assisted account closure — designer: the cheapest cooperative exit for a member with a balance (1242/2:985-1065) — options: after 1.0 as planned (OD-11), with an outside swap in 1.0 (EL-C7); pull it into 1.0 — after 1.0 as planned, noting that the owner may pull it in; it needs a host-run swap-out and is a SAFE spec of its own — revisit at the owner's call on OD-11.</code></li>
+<li><code>[OPTIONS] D-sparedoc-10 Per leaf or per factory (fix round 1, revsda M1) — designer: coverage is per client, "the account limit plus a share of liquidity-in-stock" (1242/2:322-323) — options: (a) per factory, every stall state as if this member bumped it alone (2,337 / 9,933 / 27,389 at 4 / 23 / 64 members, 10 sat/vB; 57,173 at 23 members and 50 sat/vB, above the cap, so no such lobby would fit); (b) per leaf, the states only this member is paid by (2,337 at every count); (c) per leaf plus each shared state's per-member share (identical to (b) at every figure computed) — (b): it is the owner's 2,337 at every member count, it is fixed at join, and a shared state's extra is a fee in a state whose payout already pays a surplus and which any member under it can bump; (a)'s figure is shown at join as C_factory — revisit if the owner wants (a), capped, or if signet shows members bumping shared states alone.</code></li>
+<li><code>[DEVIATION] D-sparedoc-11 The opt-in is visible to the host (fix round 1, revsdb L3) — terms.md 9 sends no condition to the host, but join record 10 carries the opt-in's result before signing — options: declare in join (visible, refusable before signing); declare only at open (visible later, refusable only after partial signatures); pad every member to a common reserve — declare in join (revsdb M1); the host's duty not to treat the seat differently binds within the lobby only — revisit if hosts are seen to drop opted-in members.</code></li>
+<li><code>[OPTIONS] D-sparedoc-12 Where the cap is enforced (fix round 1, revsdb M1) — options: (a) the host aborts on accept_channel record 34 (sent after every partial signature, channel.md 8.1: every member's round Unfinished, a new outpoint); (b) join record 10, refused before any seat exists (new even record, lobby_status reason 20); (c) a record in the signed ready — (b): nothing is signed with a member whose declared value breaks the cap, and an older host refuses the even record, failing closed; record 34 stays the channel's carrier, never a reason to abort — revisit if the declaration is folded into a signed ready.</code></li>
 </ul></div></details>
 </section>
 <section class="chapter" id="c15"><h2>Threat model 2</h2><p class="desc">Every point of view with status and deadline, the threat-to-test matrix, the hostile-host suite and the experiments.</p><p class="file">Threat model 2: every point of view, with deadlines and tests · <code>docs/design-2026-12/THREAT-MODEL-2.md</code></p>
@@ -11065,9 +11111,9 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li><strong>The proposed timing defaults:</strong> a 60 s ready window, 60 s per step, a 10-minute signing budget.</li>
 </ul>
 <p>Confirmed the same day: mode C is the default signing mode; members and hosts can still choose A or B. Mode D, watchtower services, is the fourth way to take part (variants D1 to D4, <code>ux/decisions.md</code> 16d), scheduled after 1.2.0. The watchtower research then set the order (D2, then D1; D3 off by default; D4 never offered) and six 1.0.0 requirements so D is not blocked later (<code>ux/decisions.md</code> 16h).</p></div></details>
-<details id="c23-0b-od-16-answered-2026-12-13"><summary>0b. OD-16 answered (2026-12-13)</summary><div class="body"><p><strong>OD-16, the exit-fee provision for one-member leaves under spare rule 1: answered (b)</strong> by the owner on 2026-12-13 ("start with b, put the spare language on the roadmap and document why it is an important feature"). No host reserve by default (the leaf keeps only the 799-sat minimum spare); the member's exit cost shown before joining; an optional member join setting, <code>require_host_reserve</code>, requires a host reserve (2,337 sat at the 10 sat/vB planning rate in T1-4). Options (d) and (d′) are dropped. This also answers <code>docs/design-2026-12/DESIGN-2-BUILD.md</code> question 6 (D2B-21) and <code>spec/channel.md</code> CN-D18.
+<details id="c23-0b-od-16-answered-2026-12-13"><summary>0b. OD-16 answered (2026-12-13)</summary><div class="body"><p><strong>OD-16, the exit-fee provision for one-member leaves under spare rule 1: answered (b)</strong> by the owner on 2026-12-13 ("start with b, put the spare language on the roadmap and document why it is an important feature"). No host reserve by default (the leaf keeps only the 799-sat minimum spare); the member's exit cost shown before joining; an optional member join setting, <code>require_host_reserve</code>, requires a host reserve (2,337 sat at the 10 sat/vB planning rate). As specified (not owner-decided, fix round 1 of #249): the reserve is per leaf, the same at any member count; the whole-factory figure, which grows with the member count (2,337 / 9,933 / 27,389 sat at 4 / 23 / 64 members, 10 sat/vB), is shown at join and not reserved; the member declares it in <code>join</code> and the host refuses one above half the channel there, before signing. If the owner prefers the whole-factory sizing, D-sparedoc-10 in <code>docs/design-2026-12/SPARE-LIQUIDITY.md</code> is the place. Options (d) and (d′) are dropped. This also answers <code>docs/design-2026-12/DESIGN-2-BUILD.md</code> question 6 (D2B-21) and <code>spec/channel.md</code> CN-D18.
 - The design and the reasons: <code>docs/design-2026-12/SPARE-LIQUIDITY.md</code>.
-- The rule and its tests: <code>spec/terms.md</code> 4.2a "OD-16 decided", tests 33 to 38.
+- The rule and its tests: <code>spec/terms.md</code> 4.2a "OD-16 decided", tests 33 to 39.
 - The roadmap: <code>docs/SLICES.md</code> "The spare".
 - Still open beside it: OD-11 (the assisted account closure, after 1.0 unless the owner pulls it in), OD-40 (coverage in place of #215's invariant before any K &gt; 1 sale), and the leaf release (b′) as a spec to write.</p></div></details>
 <details id="c23-1-awaiting-the-owner-s-yes"><summary>1. Awaiting the owner&#x27;s yes</summary><div class="body"><p>Values that a specification or design document marks <strong>proposed, owner to confirm</strong>. Builders may use them; none is settled until the owner says yes. The questionnaire <code>questions-5-decisions.html</code> covers most of them: open it, pick Keep, Change or Discuss for each item, and paste the answers back.</p>
@@ -14771,7 +14817,7 @@ docs/      plan, assessment, user guides
 <tr>
 <td>MT-64</td>
 <td><code>docs/design-2026-12/SPARE-LIQUIDITY.md</code> section 8</td>
-<td>the opt-in <code>require_host_reserve</code> sized by C_stall over the K = 1 stall states G0 to G4 against a fixed capacity</td>
+<td>the opt-in <code>require_host_reserve</code> sized per leaf by C_leaf (the K = 1 leaf's own stall states) against a fixed capacity</td>
 <td>The opt-in host reserve sized on one-member stall states</td>
 <td>K = 1, no sales: a member's balance can never exceed its fixed capacity, so its protection is a bound on fees, not on coverage</td>
 <td>coverage I1 over every frontier of the member's path for K &gt; 1 leaves, with the member's own reserve coin above it; the opt-in reserve stays for K = 1 leaves</td>

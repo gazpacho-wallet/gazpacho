@@ -46,9 +46,9 @@ Confirmed the same day: mode C is the default signing mode; members and hosts ca
 
 ## 0b. OD-16 answered (2026-12-13)
 
-**OD-16, the exit-fee provision for one-member leaves under spare rule 1: answered (b)** by the owner on 2026-12-13 ("start with b, put the spare language on the roadmap and document why it is an important feature"). No host reserve by default (the leaf keeps only the 799-sat minimum spare); the member's exit cost shown before joining; an optional member join setting, `require_host_reserve`, requires a host reserve (2,337 sat at the 10 sat/vB planning rate in T1-4). Options (d) and (d′) are dropped. This also answers `docs/design-2026-12/DESIGN-2-BUILD.md` question 6 (D2B-21) and `spec/channel.md` CN-D18.
+**OD-16, the exit-fee provision for one-member leaves under spare rule 1: answered (b)** by the owner on 2026-12-13 ("start with b, put the spare language on the roadmap and document why it is an important feature"). No host reserve by default (the leaf keeps only the 799-sat minimum spare); the member's exit cost shown before joining; an optional member join setting, `require_host_reserve`, requires a host reserve (2,337 sat at the 10 sat/vB planning rate). As specified (not owner-decided, fix round 1 of #249): the reserve is per leaf, the same at any member count; the whole-factory figure, which grows with the member count (2,337 / 9,933 / 27,389 sat at 4 / 23 / 64 members, 10 sat/vB), is shown at join and not reserved; the member declares it in `join` and the host refuses one above half the channel there, before signing. If the owner prefers the whole-factory sizing, D-sparedoc-10 in `docs/design-2026-12/SPARE-LIQUIDITY.md` is the place. Options (d) and (d′) are dropped. This also answers `docs/design-2026-12/DESIGN-2-BUILD.md` question 6 (D2B-21) and `spec/channel.md` CN-D18.
 - The design and the reasons: `docs/design-2026-12/SPARE-LIQUIDITY.md`.
-- The rule and its tests: `spec/terms.md` 4.2a "OD-16 decided", tests 33 to 38.
+- The rule and its tests: `spec/terms.md` 4.2a "OD-16 decided", tests 33 to 39.
 - The roadmap: `docs/SLICES.md` "The spare".
 - Still open beside it: OD-11 (the assisted account closure, after 1.0 unless the owner pulls it in), OD-40 (coverage in place of #215's invariant before any K > 1 sale), and the leaf release (b′) as a spec to write.
 

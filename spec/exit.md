@@ -16,7 +16,7 @@ Companion documents: `safety-rule.md`, `watchtower.md` (the tower, 2026-12-07), 
 
 ## Changes, 2026-12-13: OD-16 decided (b)
 
-Cross-references only, SAFE lane: 3.1 and 5.10 point to `docs/design-2026-12/SPARE-LIQUIDITY.md`, and 5.10 names the opt-in reserve and C_stall that `terms.md` 4.2a now specifies (OD-16 (b): no host reserve by default; the member may require one). C_E's formula is unchanged here; its redefinition over every stall state (review k1fees L4) is open, and the reserve uses C_stall meanwhile (D-sparedoc-4).
+Cross-references only, SAFE lane: 3.1 and 5.10 point to `docs/design-2026-12/SPARE-LIQUIDITY.md`, and 5.10 names the opt-in reserve, C_leaf and C_factory that `terms.md` 4.2a now specifies (OD-16 (b): no host reserve by default; the member may require one). C_E's formula is unchanged here; its redefinition over every stall state (review k1fees L4) is open. The reserve uses C_leaf, the member's own leaf's worst state, and the join screen also shows C_factory, the worst over every state (D-sparedoc-4, D-sparedoc-10; fix round 1 of #249, which also adds both figures to 5.10's MUST list).
 
 ## Changes, 2026-12-13: the kickoff payout decided (OD-1 (a)) and restated under spare rule 1
 
@@ -797,10 +797,10 @@ d is the depth of the deepest leaf the terms' shape table allows for the lobby's
 | C_E | leaf transaction 2,763 + channel payout 2,337 | **5,100 sat** | 11,763 + 11,337 = 23,100 sat |
 | C_leave, without the commitment | root 2,763 + depth-1 kickoff 2,763 + leaf kickoff 2,337 + leaf transaction 2,763 | **10,626 sat** | 46,626 sat |
 
-**OD-16 (b), 2026-12-13.** No host reserve by default; the join screen also shows C_stall (the worst over every state the host can leave the path in at E), the receiving room with and without the member's opt-in reserve, and the reserve itself when `require_host_reserve` is on (`terms.md` 4.2a "The opt-in host reserve"; what the spare is and who pays on every path: `docs/design-2026-12/SPARE-LIQUIDITY.md`).
+**OD-16 (b), 2026-12-13.** No host reserve by default; the join screen also shows C_leaf and C_factory (the worst over the member's own leaf's states, and over every state the host can leave the path in at E, `terms.md` 4.2a), the receiving room with and without the member's opt-in reserve, and the reserve itself when `require_host_reserve` is on (`terms.md` 4.2a "The opt-in host reserve"; what the spare is and who pays on every path: `docs/design-2026-12/SPARE-LIQUIDITY.md`).
 
 **Requirements.** The member's wallet (reader):
-- MUST, before the person joins a lobby, show the member's capacity (`channel_sat`; "at least `channel_sat`" at E), R, what the host prepays on the deepest path (5.9's table), and C_E and C_leave at its `planning_feerate`, with and without the worst pin, with whether its wallet holds a coin of at least C_E (`local-api.md` 16.3 `fee_cover`), and say: "If the host does its duty (moves you, or closes your channel itself before the end date), this costs you nothing." (`local-api.md` 14.1, `exit_cost`).
+- MUST, before the person joins a lobby, show the member's capacity (`channel_sat`; "at least `channel_sat`" at E), R, what the host prepays on the deepest path (5.9's table), and C_E and C_leave at its `planning_feerate`, with and without the worst pin, and C_leaf and C_factory with the receiving room with and without the opt-in reserve (`terms.md` 4.2a "The display"; OD-16 (b), 2026-12-13), with whether its wallet holds a coin of at least C_E (`local-api.md` 16.3 `fee_cover`), and say: "If the host does its duty (moves you, or closes your channel itself before the end date), this costs you nothing." (`local-api.md` 14.1, `exit_cost`).
 - MUST treat terms whose R is below its floor `max(100, min_tree_feerate)` as not fitting, and refuse at signing a proposal below it (`terms.md` 9; `safety-rule.md` C8).
 - MUST treat terms whose `max(C_E, C_leave)` without a pin, at `planning_feerate`, exceeds its `max_exit_cost` as not fitting, and never ready in such a lobby (`terms.md` 9).
 
