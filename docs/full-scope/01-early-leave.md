@@ -70,6 +70,8 @@ No pre-signed transaction is created by the handover itself. What changes is who
 
 ### 4.3 (b′) The stateless leaf release (proposed alternative to the handover)
 
+*On the roadmap as a spec to write, before rotation (`docs/SLICES.md` "The spare"); what the release saves the host, against the other ways out: `docs/design-2026-12/SPARE-LIQUIDITY.md` 7.*
+
 This is the designer's second option, cooperative signing (1242/1: the client signs the path's outputs to the LSP), narrowed to one output and made stateless. One member's release by itself saves the host nothing: the host gains only by publishing the kickoffs down to the released output before E (the cut, LADDERING-DESIGN 9), or when every member under a shared node has released or closed.
 
 | Transaction | Input | Outputs | Signers | Lock time, nSequence | Fee |
@@ -222,6 +224,7 @@ The day's combined transaction pays the member exactly b = 60,000 on its payout 
 - `[OPTIONS] EL-C4 close_answer_blocks — exit.md open point 39 — options: none; a fixed term — choice: 36 blocks on signet, 144 proposed on mainnet, a term the member's conditions bound — revisit after signet runs.`
 - `[UNCLEAR] EL-C5 Who pays the path for close_request — CH-21: the host (register row 184); exit.md 5.1: the beneficiary pays — choice: the host, as the spec says; the member asked only to be closed — revisit never.`
 - `[UNCLEAR] EL-C6 Claiming the capacity payout at E after paying out (a) — design 2 pays the capacity whatever the balance; a member owed 0 receives it if the host does nothing — options: claim; never claim; ask the person — choice: claim, as the protocol intends (the host's incentive to close); say so plainly to the person and to hosts — revisit if the owner wants a "good citizen" mode that co-signs closes but never claims.`
+- (2026-12-13) The assisted account closure stays after 1.0 (OD-11), noted on the roadmap with the owner's option to pull it in: `docs/SLICES.md` "The spare"; `docs/design-2026-12/SPARE-LIQUIDITY.md` 7, D-sparedoc-9.
 - `[OPTIONS] EL-C7 Swap-out to chain (the designer's mutual exit by HTLC swap) — owner decision 4 lists it; DESIGN.md 7 excludes it; register row 113 — options: build as part of early leave; leave to an outside swap service paid over Lightning (a) — choice: (a) with any outside swap service for the real 1.0; an in-host swap later — revisit on the owner's answer to row 113.`
 
 ## 11. Tests and signet proofs

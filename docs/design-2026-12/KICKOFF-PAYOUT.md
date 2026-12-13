@@ -321,6 +321,8 @@ Reviews revkicka (A) and revkickb (B) of draft 1 (`7829d4de`), both CHANGES, no 
 
 **Decided.** The owner adopted option (a) on 2026-12-12 (OD-1). Reviews revkicka and revkickb both ACK draft 3 (`8926cab6`). Nothing above changes in substance.
 
+**OD-16 decided (b), 2026-12-13.** With this payout in force the owner chose no exit-fee provision for K = 1 leaves, and an opt-in host reserve for the member (2,337 sat at 10 sat/vB in T1-4). The spare, the decision and who pays on every path: `SPARE-LIQUIDITY.md`; the rule: `spec/terms.md` 4.2a "OD-16 decided".
+
 **Why the amounts change.** #234 (spare rule 1, `spec/terms.md` 4.2a) merged before this note. Under it every new design-2 leaf's spare is exactly S_min(R) = P(R) + 546, 799 sat at R = 100, not a copy of the channel output. #234 listed this note's figures as rule 0's and asked whichever of #215, #225 and #234 merged second to restate them. #215 merged second. The rule-0 figures above are kept as the reviews read them. No factory saved before rule 1 carries a kickoff payout, since none was ever signed, so only rule-1 trees will. Every figure below is checked in `tools/spec-vectors.py` section AS, "AC6 under rule 1".
 
 | T1-4, R = 100 sat/kvB | Rule 0 (sections 4 to 8) | **Rule 1 (every new design-2 tree)** |

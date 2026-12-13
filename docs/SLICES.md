@@ -79,6 +79,17 @@ Rotation into the next factory (M4); paying and being paid across the wider Ligh
 
 **Many factories and rolling forward** (1.1.0, `MULTI-FACTORY.md`): one member in three factories with two hosts moves its balance from an ending factory into a live one over Lightning, by a standing rule and without anyone acting, and the app settles to chain by its own deadline when no lobby is available.
 
+## The spare (owner, 2026-12-13; OD-16 (b))
+
+The owner decided OD-16 on 2026-12-13: (b), and asked for the spare's work to be on the roadmap. What the spare is, why it matters and how it works: `docs/design-2026-12/SPARE-LIQUIDITY.md`. The slice names after Slice 3 come from the re-slicing proposal, draft 5, which is **not in force**; they are recorded so that nothing is lost, and move with it if the owner adopts a different draft (D-sparedoc-7).
+
+| Work | What it is | Spec | Slice |
+|---|---|---|---|
+| **The opt-in host reserve and the exit-cost display** | The member's `require_host_reserve` (off by default): `host_reserve` = C_stall at its planning rate, carried in `accept_channel` record 34 and checked by L2a; the join screen's C_stall, C_leave and receiving room with and without the reserve | `spec/terms.md` 4.2a "OD-16 decided", 9, tests 33 to 38; `spec/channel.md` 7.2; `spec/exit.md` 5.10 | **Slice 2**, with the B0-3 / spare rule 1 code and #215's kickoff payout (`SLICE-2-PLAN.md` 0, balance gate B0-3) and the channel engine's CH-14 checks (SL2-B5) |
+| **The spare as liquidity stock for K > 1 sales** | Shared leaves whose stock is sold as receiving room by chained sale steps, with no host-alone path on any stock output | `docs/full-scope/02-liquidity-sales.md`; `spec/sale.md` to write (two SAFE reviews); waits for OD-40 and OD-4 | **Slice 6a** (shared leaves without sales) and **Slice 6b** (the sale round), draft 5 |
+| **The leaf release (b′)** | A drained K = 1 member co-signs, statelessly and last, its leaf kickoff's input to the host, so the host need not pay the seat's kickoff payout at E | **A spec to write** (SAFE, two reviews) from `docs/full-scope/01-early-leave.md` 4.3, EL-C3 | Before rotation: **Slice 4a**, draft 5 (refused in K > 1 leaves at 6a) |
+| **The assisted account closure** | The designer's cooperative exit with a balance: the host funds an on-chain HTLC, the member pays for it from its balance (1242/2:985-1065) | Not designed; register row 113; `01-early-leave.md` EL-C7 | **After 1.0** (OD-11), with an outside swap service in 1.0. The owner may pull it in |
+
 ## A stuck funding (owner, 2026-11-26)
 
 The funding's txid is fixed before anything is signed, because the whole tree is signed against it. A replacement by fee therefore kills the factory (H16), so a funding that waits can only be helped by a child transaction (CPFP). The funding stays version 2.
