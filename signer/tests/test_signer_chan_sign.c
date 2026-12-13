@@ -152,6 +152,36 @@ static void bind_refusals(void)
     /* bound once only */
     h = W.member.h;
     CHECK(chw_bind(&W, &W.member, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) == GZ_SG_E_SLOT && W.member.h == 0);
+    /* ... also on a fresh, unused c: the same funding outpoint (the same
+     * kickoff and leaf) is refused by the duplicate-funding check alone, not
+     * by G35's channel-index check; nothing bound (mutant bind-dup-funding) */
+    {
+        gz_sg_ch_bind_t b;
+        gz_sg_ch_t h2 = 0;
+        uint8_t txid[32], zero[32] = {0};
+        uint64_t amount = 0;
+        int n_before = 0, n_after = 0;
+        for (size_t i = 0; i < GZ_SG_CH_MAX; i++) n_before += W.member.sg->chans[i].used != 0;
+        memset(&b, 0, sizeof b);
+        b.c = CHW_C + 5;
+        memcpy(b.other_factory, W.host.factory, 33);
+        b.kickoff = W.kickoff;
+        b.kickoff_len = W.klen;
+        b.leaf = W.leaf;
+        b.leaf_len = W.llen;
+        b.incarnation = W.incarnation;
+        b.own_completed = b.other_signed = GZ_SG_CH_NONE;
+        b.payout_script = W.payout;
+        b.payout_len = 34;
+        memset(txid, 0xff, sizeof txid);
+        CHECK(gz_sg_ch_bind(W.member.sg, &W.member.slot, &b, &h2, txid, &amount) == GZ_SG_E_SLOT);
+        CHECK(h2 == 0 && amount == 0 && memcmp(txid, zero, 32) == 0);
+        for (size_t i = 0; i < GZ_SG_CH_MAX; i++) n_after += W.member.sg->chans[i].used != 0;
+        CHECK(n_after == n_before);
+        /* the outpoint's own channel is still the one bound, on CHW_C */
+        for (size_t i = 0; i < GZ_SG_CH_MAX; i++)
+            if (W.member.sg->chans[i].used) CHECK(W.member.sg->chans[i].c == CHW_C);
+    }
     gz_sg_ch_unbind(W.member.sg, h);
     /* a leaf whose output 0 is not the 2-of-2 BIP 86 key (an INTERIM leaf's
      * carries the host's timeout leaf): refused */
