@@ -68,7 +68,12 @@ back. With none answering the driver waits, up to --net-patience-s, then
 stops (NetworkDown), resumable. The lobby starts only when both public
 servers answer (the programs ask them). On signet the driver and the
 programs read the servers every --poll-s (120 s), and the drivers of one run
-area read the tip together (a file beside their --out folders).
+area read the tip together (a file beside their --out folders). With
+--own-esplora URL, our own mempool-electrs on this machine (operator
+this-machine, the same node as --node-rpc) is the first server, for the
+driver, the programs, gz-chain (packages) and the ledger; the public servers
+stay listed after it as the second operator, and the lobby then also waits
+for it to answer.
 
 Fail-closed rules. On signet the driver refuses:
   - without --standing-approval (the owner's standing approval for signet
@@ -289,6 +294,24 @@ NODE_KEY = "node:"           # the sources' key of our own node (its RPC), besid
 # The node's RPC methods the driver may call: reads, and sendrawtransaction (runbook 4: never a wallet call).
 NODE_METHODS = ("getblockchaininfo", "getindexinfo", "getblockcount", "getrawtransaction", "getblockheader",
                 "scantxoutset", "sendrawtransaction")
+# --own-esplora: our own mempool-electrs on this machine (docs/CHAIN-SERVERS.md). It reads the same node as
+# --node-rpc, so it is one operator with it, and the name every loopback server gets (ports/chain/chain.c).
+OWN_OPERATOR = "this-machine"
+LOOPBACK = ("localhost", "127.0.0.1", "::1")
+
+
+def own_esplora_url(url):
+    """--own-esplora's URL, checked: http or https, a loopback host, a port; no trailing slash.
+    ValueError for anything else (a server elsewhere is not ours, and plain http leaves the machine)."""
+    u = urllib.parse.urlsplit(url)
+    try:
+        port = u.port
+    except ValueError:
+        port = None
+    if u.scheme not in ("http", "https") or u.hostname not in LOOPBACK or not port or u.query or u.fragment \
+            or u.username or u.password:
+        raise ValueError("--own-esplora is our own server on this machine: http://localhost:PORT")
+    return url.rstrip("/")
 
 
 class Unreachable(Exception):
@@ -865,15 +888,19 @@ class RegtestBackend(Backend):
 
 class SignetBackend(Backend):
     """Signet through the public servers of two operators, and our own node if --node-rpc names it.
-    Moves no coin by itself."""
+    With own (--own-esplora), our own mempool-electrs is the first server, operator this-machine, and the
+    public servers stay listed after it: they are the second operator, so no answer rests on our node
+    alone. Moves no coin by itself."""
     name = "signet"
     servers = SIGNET_SERVERS
     backoff_s = (15, 30, 60, 120, 240, 300)
 
-    def __init__(self, out, rec, fund_cmd, change_index, poll_s, patience_s, node=None, tip_cache=None):
+    def __init__(self, out, rec, fund_cmd, change_index, poll_s, patience_s, node=None, tip_cache=None, own=""):
         self.out, self.rec, self.fund_cmd, self.change, self.poll_s = out, rec, fund_cmd, change_index, poll_s
         self.pause_s, self.patience_s, self.node = poll_s, patience_s, node
         self.tip_cache, self.tip_cache_s = tip_cache, max(1, poll_s // 2)
+        if own:
+            self.servers = ((own_esplora_url(own), OWN_OPERATOR),) + SIGNET_SERVERS
 
     def program_args(self):
         # The programs read the servers every --poll-s too (their default is a minute): half the load
@@ -887,7 +914,12 @@ class SignetBackend(Backend):
         return []
 
     def tool_args(self):
-        return ["--network", "signet"]
+        # Every server by name, as on regtest: gz-chain's built-in list is the public servers only, so
+        # without this a package (S12, --kickoff package) would never reach --own-esplora.
+        a = ["--network", "signet"]
+        for url, op in self.servers:
+            a += ["--server", url, "--operator", op]
+        return a
 
     def wait_tip(self, h, why):
         last = 0
@@ -2538,6 +2570,10 @@ def main():
                          "read-only calls and sendrawtransaction only")
     ap.add_argument("--node-cookie", default="", help="with --node-rpc: the path of the node's RPC cookie file")
     ap.add_argument("--test-node-rpc", action="store_true", help="regtest: alpha's RPC as our own node (--node-rpc)")
+    ap.add_argument("--own-esplora", default="", metavar="URL",
+                    help="signet: our own mempool-electrs on this machine (http://localhost:PORT), the first "
+                         "server and the first to get packages, operator this-machine; the public servers "
+                         "stay listed as the second operator (docs/CHAIN-SERVERS.md)")
     ap.add_argument("--test-outage", action="append", default=[], metavar="STEP:WHO:SECONDS",
                     help="regtest: once STEP is recorded, the look-alikes WHO (all, alpha, beta) drop every "
                          "connection for SECONDS")
@@ -2570,6 +2606,13 @@ def main():
         outages.append((x[0], x[1], int(x[2])))
     if bool(args.node_rpc) != bool(args.node_cookie) or (args.node_rpc and args.chain != "signet"):
         ap.error("--node-rpc and --node-cookie go together, on signet (regtest: --test-node-rpc)")
+    if args.own_esplora:
+        if args.chain != "signet":
+            ap.error("--own-esplora is for signet (regtest has its own look-alikes)")
+        try:
+            own_esplora_url(args.own_esplora)
+        except ValueError as e:
+            ap.error(str(e))
     if args.poll_s < 30 and args.chain == "signet":
         ap.error("--poll-s is at least 30 on signet (the public servers' load)")
     if args.chain == "signet":
@@ -2627,7 +2670,8 @@ def main():
                     rec.log("driver", "our own node does not answer now (%s): asked again later" % e)
             chain = SignetBackend(args.out, rec, args.fund_cmd, args.change_index, args.poll_s,
                                   args.net_patience_s or 21600, node=node,
-                                  tip_cache=os.path.join(os.path.dirname(args.out), ".chain-tip.json"))
+                                  tip_cache=os.path.join(os.path.dirname(args.out), ".chain-tip.json"),
+                                  own=args.own_esplora)
         if args.net_patience_s:
             chain.patience_s = args.net_patience_s
         chain.out, chain.fund_cmd, chain.change, chain.fund_timeout_s = (args.out, args.fund_cmd, args.change_index,
