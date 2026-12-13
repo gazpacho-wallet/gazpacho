@@ -115,6 +115,20 @@ static int ls_factory_pub(void *ctx, uint8_t pub[33])
     return c->cfg.keys.pub(c->cfg.keys.ctx, s->key_epoch, s->key_index + 1, pub) == 1;
 }
 
+/* B9-1: a payout index for the seat of a design-2 lobby (exit.md 3.4), from the program's receive allocator,
+ * above every payout index the journal records. Asked by the member's lobby at the seat's first ready and after a
+ * duplicate claim, never in an INTERIM lobby. */
+static int ls_payout_take(void *ctx, uint32_t *index, uint8_t script[34])
+{
+    const slot_t *s = ctx;
+    gz_node_t *c = s->node;
+    if (s->host || !c->cfg.payout_take) return 0;
+    if (c->cfg.payout_take(c->cfg.payout_ctx, c->np.payout_next, index, script) != 1) return 0;
+    if (*index < c->np.payout_next) return 0;                       /* RULE-NODE:PAYOUT_ABOVE_FLOOR */
+    c->np.payout_next = *index + 1;
+    return 1;
+}
+
 /* The watch budget (safety-rule.md C7, "No attempt after an abandonment"; re-review B of #137, round 4): the
  * member takes part in no further attempt of a lobby an attempt of which, with its partial signatures out, is
  * Abandoned, until every such attempt is Dead (the signing engine's fact). */
@@ -306,12 +320,16 @@ int gz_ls_init(gz_node_t *c, int i)
     memcpy(mc.host_key, s->host_key.key, 33);
     memcpy(mc.ckey, ck, 33);
     cr.factory_pub = ls_factory_pub;                  /* mc.factory_key stays zero: no key before the first ready */
+    cr.payout_take = ls_payout_take;                  /* B9-1: a design-2 seat's payout index, at its first ready */
     memcpy(mc.address, s->address, s->address_len);
     mc.address_len = s->address_len;
     mc.key_epoch = s->key_epoch;
     mc.key_index = s->key_index;
 #ifdef GZ_TEST_KINDS
     mc.test_ready_cap = c->cfg.test_ready_cap;          /* tests only: an over-limit ready (K1) */
+    /* Switch S-A (docs/notes/d2-open.md 10): a design-2 lobby (term 40) is taken in test builds only until B9b;
+     * a release member refuses the term as an unknown even record. */
+    mc.accept_tree_design = 1;
 #endif
     mc.auto_join = s->auto_join;
     mc.max_tree_nodes = c->sign_on ? GZ_SIGN_MAX_ITEMS : 0;
@@ -730,6 +748,12 @@ gz_status_t gz_ls_load_record(gz_node_t *c, const gz_record_t *rec)
     int i;
     if (!gz_lobby_rec_scope(rec, scope)) return GZ_ERR_CORRUPT;
     if (rec->type == GZ_REC_WATCH_DROPPED) gz_fd_note_watch_dropped(c, scope, rec);   /* its notice, again at the start */
+    if (rec->type == GZ_REC_PAYOUT_INDEX) {
+        /* Every payout index the journal names, a closed lobby's too, stays below the receive floor (exit.md 3.4) */
+        gz_bytes_t ix;
+        if (gz_rec_find(rec->bytes, 4, &ix) != 1 || ix.len != 4) return GZ_ERR_CORRUPT;
+        if (gz_get_u32(ix.data) >= c->np.payout_next) c->np.payout_next = gz_get_u32(ix.data) + 1;   /* RULE-NODE:PAYOUT_FLOOR_LOAD */
+    }
     if ((i = lobby_slot_by_scope(c, scope)) < 0) return GZ_OK; /* a closed lobby's, or a slot left out */
     slot_t *s = &c->slots[i];
     if (rec->type == GZ_REC_LOBBY_ENDED && gz_lobby_rec_ended(rec, scope, &st8, &reason, &cancel, &cancel_len)) {
@@ -1260,6 +1284,19 @@ gz_status_t gz_ls_after(gz_node_t *c, int i, gz_action_list_t *out)
     if (st == GZ_OK && !s->host && s->bd5_mismatch) {
         s->bd5_mismatch = 0;
         if (s->lobby.m.ready && !s->lobby.m.ended) st = gz_c_slot_inline(c, ENG_SLOT0 + i, bd5_unready_inline, out);
+    }
+    if (st == GZ_OK && !s->host && s->lobby.m.payout_fresh) {
+        char text[160];
+        size_t at = 0;
+        s->lobby.m.payout_fresh = 0;
+        text[0] = 0;
+        put_s(text, sizeof text, &at, "payout-index scope=");
+        put_h(text, sizeof text, &at, s->scope);
+        put_s(text, sizeof text, &at, " index=");
+        put_u(text, sizeof text, &at, s->lobby.m.payout_index);
+        put_s(text, sizeof text, &at, " records=");
+        put_u(text, sizeof text, &at, s->lobby.m.payout_records);
+        st = np_log(c, out, text);
     }
     if (st == GZ_OK && !s->host && s->lobby.m.factory_fresh) {
         char text[128];
@@ -1795,6 +1832,13 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
         memset(s, 0, sizeof *s);
         return st == GZ_ERR_ARGUMENT ? np_command_result(out, cmd, 400, "bad_terms") : st;
     }
+#ifndef GZ_TEST_KINDS
+    /* Switch S-A (docs/notes/d2-open.md 10): no design-2 lobby (term 40) opens in a release build until B9b. */
+    if (s->lobby.h.terms.tree_design) {                                                      /* RULE-NODE:S_A_HOST */
+        memset(s, 0, sizeof *s);
+        return np_command_result(out, cmd, 400, "bad_terms");
+    }
+#endif
     memcpy(s->scope, s->lobby.h.scope, 32);
     if (left_out_by_scope(c, s->scope) >= 0) {   /* its slot waits for its keys (H1) */
         memset(s, 0, sizeof *s);

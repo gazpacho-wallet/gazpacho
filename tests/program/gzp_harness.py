@@ -192,8 +192,10 @@ def dump_journal(folder, exe=None):
     exe = exe or LAST_TEST_EXE
     with open(os.path.join(folder, "identity")) as f:
         role, network = f.read().split()
-    r = subprocess.run(unlock_args([exe, "--data-dir", folder, "--role", role, "--network", network,
-                                    "--no-chain", "--test-dump-journal"]),
+    # a regtest folder (the local test chain) is opened with --test-regtest, the only way to name regtest
+    net = ["--test-regtest"] if network == "regtest" else ["--network", network]
+    r = subprocess.run(unlock_args([exe, "--data-dir", folder, "--role", role] + net +
+                                   ["--no-chain", "--test-dump-journal"]),
                        capture_output=True, text=True, timeout=120)
     if r.returncode != 0:
         raise RuntimeError("journal dump failed (%d): %s" % (r.returncode, r.stderr.strip()))

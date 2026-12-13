@@ -833,6 +833,9 @@ typedef struct {
     uint32_t n_file_epochs;
     uint64_t newest_incarnation;    /* of the newest batch storage held at load */
     uint32_t restores_loaded;       /* the restored records the load walk met so far (rev206b M-1) */
+    /* B9-1 (exit.md 3.4): one past the highest payout index any payout_index record of the journal names, and
+     * any index taken in this run; the floor the program's receive allocator is given at each take. */
+    uint32_t payout_next;
     np_conn_t conns[NP_MAX_CONNS];
     uint64_t idle_due_ms;           /* 0: the idle timer is not set (the monotonic clock) */
     int idle_check;                 /* a seat was given up in this bracket: look at the idle timer at its end */

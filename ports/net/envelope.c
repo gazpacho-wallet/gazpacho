@@ -63,8 +63,10 @@ static const rule_t R_TERMS[] = {RANGE(2, 1, 4096, 1, CHK_NONE), FIX(4, 64, 1), 
 /* BD (K1): a join carries no factory key and no binding; records 2, 4 and 6 are retired, so refused as
  * unknown even records. The factory key (12) and the contribution key's binding (14) are in every ready. */
 static const rule_t R_JOIN[] = {RANGE(7, 1, 32, 0, CHK_UTF8)};
+/* Record 64, the payout script (B9-1; messages.md 6.4): present in a design-2 lobby's ready only, which the
+ * lobby engine checks against the terms; here only its size. */
 static const rule_t R_READY[] = {FIX(2, 32, 1), FIX(4, 4, 1), FIX(6, 32, 1), FIX(8, 32, 0), FIX(11, 2, 0),
-                                 FIX(12, 33, 1), FIX(14, 64, 1), SIG};
+                                 FIX(12, 33, 1), FIX(14, 64, 1), FIX(64, 34, 0), SIG};
 static const rule_t R_REASON[] = {FIX(1, 2, 0)};
 static const rule_t R_STATUS[] = {FIX(2, 1, 1), FIX(4, 1, 1), FIX(6, 4, 1), FIX(8, 2, 1), FIX(10, 2, 1),
                                   FIX(13, 2, 0)};

@@ -71,6 +71,7 @@ typedef struct {
     struct gzp_wallet *wallet;   /* the unlocked wallet: storage keys (store_unlock.h) */
     const void *wallet_port;     /* host: the funding engine's wallet port (wport.h), or NULL */
     gzp_wport_t *wport;          /* host: the wallet port itself (the exit port's receive index), or NULL */
+    gzp_wport_t *payout_wport;   /* member: the wallet's receive allocator, for design-2 payout indexes (B9-1), or NULL */
     gzp_exitport_t exitport;     /* host: the exit port over the signer (exitport.h) */
     uint32_t funding_burial;     /* B, for the node and the wallet port alike (0: the engine's default) */
     gzp_store_t store;

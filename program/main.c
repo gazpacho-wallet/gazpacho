@@ -928,6 +928,28 @@ int main(int argc, char **argv)
         ex.wallet_port = &wport.port;
         ex.wport = &wport;
     }
+    /* A member's receive allocator (B9-1; exit.md 3.4, "one allocator"): the payout index of a seat in a
+     * design-2 lobby comes from the wallet's receive mark, kept before the index is given, read past what the
+     * chain shows used. No coins are planned or spent through it, and the API does not show it. Without it (the
+     * wallet locked at the start, or no chain read yet) a design-2 lobby gets no ready: never an index twice. */
+    if (opt.role == GZP_ROLE_MEMBER && wallet) {
+        if (gzp_wport_open(&wport, secp, &unlock_tab, wnet, ex.funding_burial) != 0) {
+            gzp_log("member-payout-wallet unavailable");
+        } else {
+            gzp_wport_rmarks_t rmarks = {receive_mark_load, receive_mark_save, wallet};
+            if (gzp_wport_set_receive_marks(&wport, &rmarks) != 0) {
+                OPENSSL_cleanse(priv, sizeof priv);
+                fprintf(stderr, "gazpacho: cannot read the wallet's receive mark\n");
+                rc = GZP_EXIT_DATA;
+                goto out;
+            }
+            if (chain.active) gzp_wport_scan_start(&wport, opt.chain_urls[0], 20);
+#ifdef GZP_TEST_BUILD
+            else gzp_wport_invent_receive(&wport);
+#endif
+            ex.payout_wport = &wport;
+        }
+    }
 #ifdef GZP_TEST_BUILD
     /* --test-plan-once SAT: one plan paying the first address, its change
      * index and the mark printed, the plan released unsigned, then stop */

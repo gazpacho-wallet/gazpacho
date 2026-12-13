@@ -576,3 +576,8 @@ c4-adapter-tree	core/tree/gate.c	    for (i = 0; i < t->n_nodes; i++)\n        i
 c4-signing-verifier	core/tree/checks.c	        zb.design2_payouts = d2_payouts_checked;	        (void)0;
 c4-signing-npayouts	core/tree/checks.c	        zb.n_payouts = in->payouts_out->n;	        zb.n_payouts = 0;
 c4-signing-c2-flag	core/tree/checks.c	        c2ok.c2_passed = 1;                                                  /* C2 passed for t */	        (void)0;
+# --- terms.c: term 40, tree_design (B9-1; terms.md 3)
+tree-design-any	core/tree/terms.c	    if (t->tree_design != 0 && t->tree_design != 2) return GZ_TERMS_E_TREE_DESIGN;	    (void)0;
+tree-design-zero-taken	core/tree/terms.c	t->tree_design = v[0]; if (!v[0]) return GZ_TERMS_E_TREE_DESIGN;	t->tree_design = v[0];
+tree-design-not-encoded	core/tree/terms.c	    if (t->tree_design) put_u8(&w, GZ_TT_TREE_DESIGN, t->tree_design);	    (void)0;
+tree-design-not-compared	core/tree/terms.c	|| a->tree_design != b->tree_design 	

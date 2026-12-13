@@ -35,6 +35,7 @@ TREE = ["sha256", "terms", "shape", "model", "checks", "exit"]   # core/tree, ne
 TESTS = [  # fastest first; a mutant is killed by the first that fails
     ["{q}/test_lobby_vectors"],
     ["{q}/test_lobby_v2"],
+    ["{q}/test_lobby_d2"],
     ["{q}/test_lobby"],
     ["{q}/test_lobby_hostile", "20000", "3"],
     ["python3", "-I", "{repo}/tests/lobby/lobby_model.py", "check", "{q}/lobby_model_driver", "20000", "3"],
@@ -260,6 +261,42 @@ NAMED = [
     ("act.c", "a SEND without its link",
      "    a.u.send.link = *link;\n",
      ""),
+    # B9-1 (docs/notes/d2-open.md 2 item 5, 3.1): the payout index and ready record 64 (test_lobby_d2)
+    ("member.c", "d2: a design-2 lobby from any terms",
+     "return m->have_terms && m->terms.tree_design == 2;", "return m->have_terms;"),
+    ("member.c", "d2: a payout index taken at every ready",
+     "take = !m->payout_records || m->payout_retire;", "take = 1;"),
+    ("member.c", "d2: the ready without record 64",
+     "if (d2) gz_lobby_enc_record(&e, 64, ps, 34);", "if (0) gz_lobby_enc_record(&e, 64, ps, 34);"),
+    ("member.c", "S-A: term 40 taken by any member",
+     "if (te == GZ_TERMS_OK && t.tree_design && !m->accept_tree_design) te = GZ_TERMS_E_UNKNOWN_EVEN;", "(void)0;"),
+    ("member.c", "130: duplicate claims unbounded",
+     "if (m->payout_records >= 3) {", "if (0) {"),
+    ("member.c", "130: the claimed index not retired",
+     "m->payout_retire = 1;", "(void)0;"),
+    ("member.c", "130: a stale claim taken for the fresh script",
+     "if (m->stale_claims) {", "if (0) {"),
+    ("member.c", "no index: never asked again",
+     "        if (m->payout_wait) {                         /* B9-1: a payout index the allocator could not give */\n            m->payout_wait = 0;\n            TRY(evaluate(m, out));\n        }\n",
+     ""),
+    ("member.c", "130: no stale claims counted",
+     "m->stale_claims = m->ready_sends > 1 ? (uint8_t)(m->ready_sends - 1) : 0;", "m->stale_claims = 0;"),
+    ("member.c", "130: taken for an INTERIM lobby",
+     "if (!design2(m) || !m->payout_records || m->payout_retire || !m->ready || !m->ready_len) return GZ_OK;",
+     "if (!m->payout_records || m->payout_retire || !m->ready || !m->ready_len) return GZ_OK;"),
+    ("member.c", "restore: payout_index records in any order",
+     "if (m->payout_records >= 3 || (m->payout_records && !f.v[4]) ||", "if (0 ||"),
+    ("host.c", "d2: a ready without record 64 taken",
+     "if (!m->payout_script || !gz_la_payout_form(m->payout_script))\n            return ready_refused(h, c, s, out);",
+     "if (0)\n            return ready_refused(h, c, s, out);"),
+    ("host.c", "d2: the seat's script changed",
+     "if (memcmp(s->pscript, m->payout_script, 34) != 0) return ready_refused(h, c, s, out);", "(void)0;"),
+    ("host.c", "d2: another seat's script taken",
+     "if (&h->seats[i] != s && memcmp(h->seats[i].pscript, m->payout_script, 34) == 0)", "if (0)"),
+    ("host.c", "INTERIM: record 64 taken",
+     "} else if (m->payout_script) {", "} else if (0) {"),
+    ("act.c", "payout form: any 34 bytes",
+     "return s[0] == 0x51 && s[1] == 0x20;", "return 1;"),
 ]
 
 
@@ -338,7 +375,7 @@ INC = ["-I", f"{REPO}/core/gazpacho/include", "-I", f"{REPO}/core/lobby/include"
        "-I", f"{REPO}/sim",
        "-I", f"{SECP_SRC}/include"]
 CC = ["gcc", "-std=gnu11", "-O1", "-w", "-fsanitize=address,undefined", "-fno-sanitize-recover=undefined"]
-MAINS = ["test_lobby_vectors", "test_lobby", "test_lobby_v2", "test_lobby_hostile", "test_lobby_sim", "fuzz_lobby",
+MAINS = ["test_lobby_vectors", "test_lobby", "test_lobby_v2", "test_lobby_d2", "test_lobby_hostile", "test_lobby_sim", "fuzz_lobby",
          "fuzz_lobby_main", "fuzz_lobby_seq", "fuzz_lobby_seq_main", "model_driver"]
 OBJ = f"{OUT}/obj"
 FAST = ["gcc", "-std=gnu11", "-O2", "-w"]           # the simulator runs long: built without the checkers

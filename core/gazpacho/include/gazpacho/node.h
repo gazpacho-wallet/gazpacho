@@ -334,6 +334,14 @@ typedef struct {
      * penalties and every exit engine judge their spends by it. */
     uint64_t auto_fee_cap_sat;
     gz_node_crypto_t crypto;           /* signatures for the lobbies; all NULL: no lobby opens */
+    /* Member, B9-1 (exit.md 3.4, "one allocator"; docs/notes/d2-open.md 3.1 M-a): a payout index for a seat of
+     * a design-2 lobby, from the wallet's receive allocator, the program's. `floor` is one past the highest
+     * payout index the journal records (the node's count): the allocator gives nothing below it, raises and
+     * keeps its mark before it answers, and never gives the index again. 1 with *index and the BIP 86 output
+     * script at it, or 0 (none now: no ready is made). NULL: no design-2 lobby is readied for. The guard's
+     * payout_high is not written yet (the guard's format 1; D-b91-2). */
+    int (*payout_take)(void *ctx, uint32_t floor, uint32_t *index, uint8_t script[34]);
+    void *payout_ctx;
     /* The exit engines (core/exit; exitslot.c): ONE table of engines, keyed by
      * factory, in the caller's memory, at least gz_node_exit_size() bytes,
      * suitably aligned, for the node's whole life. NULL: no exit engine;
