@@ -866,6 +866,35 @@ static void e12_to_e15(void)
            "e743dbf0c8298e2a833a");
     uint8_t back[64];
     CHECK(sc_unseal(&kwb, bun + 65, 73, bun, 65, back) == 0);
+    {
+        /* the program's opening of watch.gzw (gz_sc_bundle_open) on the vector's bytes */
+        uint8_t id[16], got[64], chain2[32], kb2[32], round[200];
+        uint64_t ctr = 0;
+        size_t gl = 0, rl = 0;
+        CHECK_ERR(gz_sc_bundle_open(kb, SIGNET, bun, 138, id, &ctr, got, sizeof got, &gl), GZ_SC_OK);
+        CHECK(gl == 33 && memcmp(got, pt, 33) == 0 && ctr == 7 && memcmp(id, bid, 16) == 0);
+        CHECK_ERR(gz_sc_bundle_open(kb, SIGNET, bun, 137, id, &ctr, got, sizeof got, &gl), GZ_SC_DAMAGED);
+        CHECK_ERR(gz_sc_bundle_open(kb, SIGNET, bun, 104, id, &ctr, got, sizeof got, &gl), GZ_SC_NOT_THIS_FORMAT);
+        memcpy(kb2, kb, 32);
+        kb2[31] ^= 1;
+        CHECK_ERR(gz_sc_bundle_open(kb2, SIGNET, bun, 138, id, &ctr, got, sizeof got, &gl), GZ_SC_DAMAGED);
+        memcpy(chain2, SIGNET, 32);
+        chain2[0] ^= 1;
+        CHECK_ERR(gz_sc_bundle_open(kb, chain2, bun, 138, id, &ctr, got, sizeof got, &gl), GZ_SC_OTHER_NETWORK);
+        bun[64] ^= 1;
+        CHECK_ERR(gz_sc_bundle_open(kb, SIGNET, bun, 138, id, &ctr, got, sizeof got, &gl), GZ_SC_DAMAGED);
+        bun[64] ^= 1;
+        bun[45] ^= 1;   /* the bundle_id: another key and other associated data */
+        CHECK_ERR(gz_sc_bundle_open(kb, SIGNET, bun, 138, id, &ctr, got, sizeof got, &gl), GZ_SC_DAMAGED);
+        bun[45] ^= 1;
+        CHECK_ERR(gz_sc_bundle_open(kb, SIGNET, bun, 138, id, &ctr, got, 32, &gl), GZ_SC_BUFFER);
+        /* a seal of the same contents opens to them, with the same header */
+        CHECK_ERR(gz_sc_bundle_seal(kb, SIGNET, bid, 7, pt, 33, round, sizeof round, &rl), GZ_SC_OK);
+        CHECK(rl == 138 && memcmp(round, bun, 65) == 0);
+        CHECK_ERR(gz_sc_bundle_open(kb, SIGNET, round, rl, id, &ctr, got, sizeof got, &gl), GZ_SC_OK);
+        CHECK(gl == 33 && memcmp(got, pt, 33) == 0 && ctr == 7);
+        CHECK_ERR(gz_sc_bundle_seal(kb, SIGNET, bid, 7, pt, 33, round, 137, &rl), GZ_SC_BUFFER);
+    }
     bun[64] ^= 1; /* E13: the counter */
     CHECK(sc_unseal(&kwb, bun + 65, 73, bun, 65, back) != 0);
     bun[64] ^= 1;
@@ -902,7 +931,7 @@ static void e12_to_e15(void)
     memcpy(pe + p, pc, sizeof pc - 1);
     p += sizeof pc - 1;
     r_queue("penalty header", "penalty entry 1", "penalty mark 1", NULL);
-    CHECK_ERR(sc_seal(&kwp->kp, NULL, 0, pf, 57, pf + 57), GZ_SC_OK);
+    CHECK_ERR(gz_sc_watch_header_seal(kwp, pf, pf + 57), GZ_SC_OK);   /* the program's header seal */
     CHECK_ERR(gz_sc_frame_seal(kwp, 97, 2, 0, 1, pe, p, pf + 97, 200, &n), GZ_SC_OK);
     uint8_t mo[8];
     sc_put64(mo, 97 + n);
@@ -918,6 +947,17 @@ static void e12_to_e15(void)
            "529d36977e5027aa2ba3a77647e6c03b529b0ef02d761a82a8c9000000410300"
            "00000000000000000000000000000071982635f8efedb48796e4ec9e406ade24"
            "46b0d263a5b75ac1b9afc55ad6bbd33dd310debf4a7667c44a8ddaf602f1a2");
+    /* the program's header check (8.7.6): the vector's header opens; changed, or under KWL, it does not */
+    CHECK(gz_sc_watch_header_ok(kwp, pf) == 1);
+    pf[50] ^= 1;
+    CHECK(gz_sc_watch_header_ok(kwp, pf) == 0);
+    pf[50] ^= 1;
+    {
+        gz_sc_framekey_t *kwl = NULL;
+        CHECK_ERR(gz_sc_framekey_derive(kb, 32, "watch log", SIGNET, pfid, &kwl), GZ_SC_OK);
+        CHECK(gz_sc_watch_header_ok(kwl, pf) == 0);
+        gz_sc_framekey_free(kwl);
+    }
     gz_sc_framekey_free(kwp);
 
     /* E14: the keyed (mode 2) attempts file. Slice 1 writes mode 1 and reads

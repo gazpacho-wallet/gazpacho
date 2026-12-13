@@ -171,11 +171,14 @@ def passphrase_file():
 
 
 def unlock_args(args):
-    """args, with the test unlock added for a gazpacho-test that names a data
-    folder and does not choose its own passphrase file."""
+    """args, with the test unlock added for a test build (gazpacho-test, or
+    a rule-off build such as gazpacho-test-off28) that names a data folder
+    and does not choose its own passphrase file. The last one run is the one
+    dump_journal reads a folder with, so a rule-off build's folder is read
+    by that build."""
     global LAST_TEST_EXE
     args = list(args)
-    if args and os.path.basename(args[0]) == "gazpacho-test":
+    if args and os.path.basename(args[0]).startswith("gazpacho-test"):
         LAST_TEST_EXE = args[0]
         if "--data-dir" in args and "--test-passphrase-file" not in args:
             args += ["--test-passphrase-file", passphrase_file(), "--test-kdf-floor"]

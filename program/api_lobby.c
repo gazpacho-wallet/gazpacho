@@ -23,6 +23,7 @@
 #include "activity.h"
 #include "api.h"
 #include "api_lobby.h"
+#include "gazpacho/tree.h"
 
 /* ---- reading a view object -------------------------------------------------- */
 
@@ -275,9 +276,33 @@ static const char *fit_name(int c)
     return c == GZ_VFIT_FITS ? "fits" : c == GZ_VFIT_FITS_NOW_ONLY ? "fits_only_now" : "does_not_fit";
 }
 
+void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r)
+{
+    gz_exit_cost_t e;
+    if (!o || !gz_exit_cost(o, r, &e)) {
+        gz_jw_knull(w, "exit_cost");
+        return;
+    }
+    gz_jw_key(w, "exit_cost");
+    gz_jw_obj(w);
+    gz_jw_kint(w, "capacity_sat", (int64_t)e.capacity_sat);
+    gz_jw_kint(w, "exit_fee_rate", e.exit_fee_rate);
+    gz_jw_kint(w, "host_prepaid_sat", (int64_t)e.host_prepaid_sat);
+    gz_jw_kint(w, "planning_feerate", (int64_t)e.planning_feerate);
+    gz_jw_kint(w, "depth", e.depth);
+    gz_jw_kint(w, "at_end_date_sat", (int64_t)e.at_end_date_sat);
+    gz_jw_kint(w, "at_end_date_pinned_sat", (int64_t)e.at_end_date_pinned_sat);
+    gz_jw_kint(w, "leave_alone_sat", (int64_t)e.leave_alone_sat);
+    gz_jw_kint(w, "leave_alone_pinned_sat", (int64_t)e.leave_alone_pinned_sat);
+    gz_jw_kint(w, "worst_sat", (int64_t)gz_exit_cost_worst(&e));
+    gz_jw_kbool(w, "commitment_included", 0);
+    gz_jw_end_obj(w);
+}
+
 static const char *term_name(uint8_t t)
 {
     switch (t) {
+    case GZ_TT_FIT_EXIT_COST: return "max_exit_cost_sat";
     case GZ_TT_PROFILE: return "profile";
     case GZ_TT_MINIMUM: return "members";
     case GZ_TT_LIFETIME: return "lifetime_blocks";
@@ -385,7 +410,6 @@ void gzp_api_lobby_json(gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, int row
     gz_bytes_t v;
     char hk[67], fp[65];
     int seat = f8(o, GZ_VLB_SEAT, GZ_VSEAT_NONE), stage = f8(o, GZ_VLB_STAGE, 0);
-    (void)a;
     terms_of(o, GZ_VLB_OUTER, GZ_VLB_CURRENT, &t);
     gz_jw_obj(w);
     gz_jw_kstr(w, "id", o->id);
@@ -462,6 +486,11 @@ void gzp_api_lobby_json(gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, int row
         gz_jw_knull(w, "factory_id");
         gz_jw_knull(w, "terms_change");
     }
+    /* exit.md 5.10 (S3): shown before joining, at the member's own planning rate; null unless
+     * this node signs these terms as design 2, so no end-date payout is shown for a tree that
+     * pays nobody at the end date (INTERIM, rev2nd194 M1). */
+    gzp_api_exit_cost_json(w, t.ok && gz_tree_member_profile(&t.o) == GZ_TREE_PROFILE_D2 ? &t.o : NULL,
+                           gzp_api_planning_feerate(a));
     if (a->answer_replayed) gz_jw_kbool(w, "replayed", 1);
     gz_jw_end_obj(w);
 }

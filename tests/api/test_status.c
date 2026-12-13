@@ -293,6 +293,8 @@ static void test_headlines(void)
         {GZ_API_LF_OLD_STATE_ANSWERED, 1, NULL, GZ_API_STW_LOCKED, "old_state_answered", "at_risk"},
         {GZ_API_LF_SOMETHING_TO_TAKE_OUT, 0, "no_bundle", GZ_API_STW_FILES_BEHIND, "files_behind", "at_risk"},
         {GZ_API_LF_SOMETHING_TO_TAKE_OUT, 0, "watcher_off", GZ_API_STW_LOCKED, "nobody_watching_at_risk", "at_risk"},
+        /* rev207b M-4: a bundle refused, damaged or gone (the program's lw_take_out): nothing pays at E */
+        {GZ_API_LF_SOMETHING_TO_TAKE_OUT, 0, "bundle_refused", GZ_API_STW_LOCKED, "nobody_watching_at_risk", "at_risk"},
         {GZ_API_LF_CANNOT_TELL, 0, "no_key_store", GZ_API_STW_LOCKED, "nobody_watching_locked", "important"},
         {GZ_API_LF_SOMETHING_TO_TAKE_OUT | GZ_API_LF_BEFORE_LEAVE_BY, 1, NULL, GZ_API_STW_LOCKED, "unlock_before", "important"},
         {0, 0, "no_bundle", GZ_API_STW_LOCKED, "nothing_needs_you", NULL},   /* every Slice 1 wallet */

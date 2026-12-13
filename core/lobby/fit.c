@@ -27,7 +27,8 @@ static gz_terms_class_t alone(const gz_terms_outer_t *o, const gz_terms_current_
     case GZ_TT_MINIMUM: one.min_members = l->min_members; break;
     case GZ_TT_LIFETIME: one.min_lifetime = l->min_lifetime; one.max_lifetime = l->max_lifetime; break;
     case GZ_TT_CHANNEL: one.min_channel_sat = l->min_channel_sat; break;
-    case GZ_TT_FEERATE: one.max_tree_feerate = l->max_tree_feerate; break;
+    case GZ_TT_FEERATE: one.max_tree_feerate = l->max_tree_feerate; one.min_tree_feerate = l->min_tree_feerate; break;
+    case GZ_TT_FIT_EXIT_COST: one.max_exit_cost = l->max_exit_cost; one.planning_feerate = l->planning_feerate; break;
     default:
         for (j = 0; j < l->n_max && j < GZ_TERMS_MAX_ADJ; j++)
             if (l->max[j].type == type) one.max[one.n_max++] = l->max[j];
@@ -39,13 +40,15 @@ static gz_terms_class_t alone(const gz_terms_outer_t *o, const gz_terms_current_
 int gz_lobby_classify(const gz_terms_outer_t *o, const gz_terms_current_t *c,
                       const gz_lobby_conditions_t *cond, uint8_t *term)
 {
-    static const uint8_t FIXED[5] = {GZ_TT_PROFILE, GZ_TT_MINIMUM, GZ_TT_LIFETIME, GZ_TT_CHANNEL, GZ_TT_FEERATE};
+    /* The fixed terms, then the worst-case exit cost they decide (exit.md 5.10). */
+    static const uint8_t FIXED[6] = {GZ_TT_PROFILE, GZ_TT_MINIMUM, GZ_TT_LIFETIME, GZ_TT_CHANNEL, GZ_TT_FEERATE,
+                                     GZ_TT_FIT_EXIT_COST};
     gz_terms_class_t all = gz_terms_classify(o, c, &cond->limits);
     uint8_t k;
     *term = 0;
     if (all == GZ_TERMS_FITS) return GZ_FIT_YES;
     if (all == GZ_TERMS_DOES_NOT_FIT)
-        for (k = 0; k < 5; k++)
+        for (k = 0; k < 6; k++)
             if (alone(o, c, &cond->limits, FIXED[k]) == GZ_TERMS_DOES_NOT_FIT) { *term = FIXED[k]; return GZ_FIT_NO; }
     for (k = 0; k < o->n_adj && k < GZ_TERMS_MAX_ADJ; k++)   /* the outer record's types, increasing */
         if (alone(o, c, &cond->limits, o->adj[k].type) == all) { *term = o->adj[k].type; break; }

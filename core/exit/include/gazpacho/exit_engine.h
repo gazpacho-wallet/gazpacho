@@ -43,6 +43,7 @@
 #define GZ_XE_MAX_SWEEP    8192u                       /* a signed sweep */
 #define GZ_XE_MAX_SWEEP_IN 32u                         /* inputs of one sweep: about 6 KB signed */
 #define GZ_XE_MAX_SWEEPS   16u                         /* live sweeps at once (exit.md 6.8) */
+#define GZ_XE_MAX_ASKED    32u                         /* refused spends remembered (B0-10); divides 2^32 */
 #define GZ_XE_STALE_TIPS   6u                          /* a mempool-only spend asked about again after */
 #define GZ_XE_SWEEP_LIFE   6u                          /* tips a sweep may go unseen before it retires */
 #define GZ_XE_OLD_SWEEPS   16u                         /* done sweeps still known as the host's */
@@ -70,6 +71,20 @@
 #define GZ_XE_REC_PAYOUTS_HELD   0x0007001au   /* member: the payouts of its path and its leaf transaction */
 #define GZ_XE_REC_FORCE_PLAN     0x0007001cu   /* host: H6's dates per member (piece H2) */
 #define GZ_XE_REC_END_LOSS       0x0007001eu   /* host: what it stands to lose at E (piece H2) */
+/* exit_spend (B0-10, register rows 234 and 239): one automatic spend of the
+ * engine judged by the absolute fee cap (gazpacho/feecap.h), saved in the
+ * batch before its first broadcast, or instead of it when refused. Read by
+ * the activity ledger only; the engine's load passes over it. Fields: 0
+ * scope (32); 2 what (u8 GZ_XE_SPEND_*); 4 txid (32); 6 amount (u64: what it
+ * pays out); 8 fee (u64, sat: the whole package's); 10 cap (u64); 12 verdict
+ * (u8 GZ_FC_*); 14 at risk (u64: what refusing would leave to another
+ * party; 0 none); 16 tip (u32); 18 for a fee bump, the payout it carries
+ * (32). */
+#define GZ_XE_REC_SPEND          0x0007002cu
+#define GZ_XE_SPEND_STEP   1   /* a tree transaction with its anchor-only child */
+#define GZ_XE_SPEND_PAYOUT 2   /* a design-2 payout with its anchor-only child (exit.md 6.4) */
+#define GZ_XE_SPEND_BUMP   3   /* W2: a child on the member's own output of a payout */
+#define GZ_XE_SPEND_SWEEP  4   /* host: a sweep of outputs past their timeouts (6.8) */
 /* The node's (core/node/exitslot.c): the member's factory is Live (field 0, the scope). */
 #define GZ_XS_REC_LIVE    0x00070020u
 
@@ -87,6 +102,7 @@
 #define GZ_XE_WHY_DEADLINE     2
 #define GZ_XE_WHY_HOST_RECOVER 3
 #define GZ_XE_WHY_HOST_AUTO    4   /* the host's engine started by itself (6.8, "The automatic start") */
+#define GZ_XE_WHY_PAYOUT       5   /* member, design 2: T_dl >= E (exit.md 6.1 `payout`, 6.4; piece W1) */
 
 /* ended_how. */
 #define GZ_XE_END_TREE_PATH_DONE   1
@@ -198,6 +214,10 @@ typedef struct {
      * refuses a member holding either (`not_tree_half`). */
     int has_channel;
     uint64_t balance_sat;
+    /* Design 2 (piece W1): the tree is a design-2 tree (no timeout on any
+     * node, checked here) and its payouts are held, so a member with a
+     * channel or a balance is planned; its payouts go to gz_xe_set_payouts. */
+    int d2;
 } gz_xe_tree_in_t;
 
 typedef enum {
@@ -274,9 +294,53 @@ typedef struct {
                  uint32_t rate, uint8_t *tx, size_t cap, size_t *tx_len);
     uint32_t (*fee_rate)(void *ctx);
     void *ctx;
+    /* Member, design 2 (exit.md 5.3 and 6.4 step 2; piece W2), optional: a
+     * child of a held payout spending the member's own output of it
+     * (`txid`, `vout`, worth `amount`), signed with the member's payout key,
+     * version 3, paying `fee` and the rest to the member's own script.
+     * Returns 1 and the signed bytes, or 0 (locked, or no key: the engine
+     * then sends nothing to replace a conflicting spend). The engine checks
+     * the bytes: one input, that outpoint, outputs worth amount - fee. */
+    int (*bump)(void *ctx, const uint8_t scope[32], const uint8_t txid[32], uint32_t vout, uint64_t amount,
+                uint64_t fee, uint8_t *tx, size_t cap, size_t *tx_len);
 } gz_xe_port_t;
 
+/* W2: the incremental relay fee the replacement is sized for, sat/kvB: 1
+ * sat/vB, Bitcoin Core 28.x and 29.0's (exit.md 5.5); and the keyed child's
+ * size the first bid assumes (V_c, 111 vB, terms.md TM-3). */
+#define GZ_XE_INCR_RELAY   1000u
+#define GZ_XE_CHILD_VSIZE  111u
+#define GZ_XE_MAX_BUMP     512u   /* a signed child of one P2TR input */
+
 #define GZ_XE_RATE_DEFAULT 100u   /* sat/kvB: 0.1 sat/vB, the wallet's Slice 1 setting (local-api.md 18) */
+
+/* ---- the held payouts (payouts_held; see below) ---- */
+#define GZ_XE_MAX_HELD     (GZ_TREE_MAX_DEPTH + 3u)   /* the distribution, a tree payout per level, channel, spare */
+#define GZ_XE_HELD_MAX_TX  (GZ_PAYOUT_TX_MAX + 2u + 1u + 1u + 64u)   /* a payout with its witness */
+
+typedef struct {
+    uint8_t kind;                    /* GZ_PAYOUT_DISTRIBUTION, _TREE, _CHANNEL, _SPARE */
+    gz_outpoint_t spent;
+    uint8_t txid[32];
+    uint16_t own_index;              /* the member's output in it */
+    uint64_t own_amount;
+    uint16_t len;
+    uint8_t tx[GZ_XE_HELD_MAX_TX];   /* fully signed */
+    uint8_t child[GZ_XE_CHILD_LEN];  /* its anchor-only child */
+} gz_xe_held_payout_t;
+
+/* Large (about 200 kB): allocate it. */
+typedef struct {
+    uint8_t scope[32];
+    gz_outpoint_t funding;
+    uint32_t end_height;             /* E */
+    uint32_t member;
+    uint16_t n;
+    gz_xe_held_payout_t p[GZ_XE_MAX_HELD];
+    uint16_t leaf_len;
+    uint8_t leaf[GZ_XE_MAX_SIGNED];  /* the member's leaf transaction, signed */
+    uint8_t work[GZ_XE_HELD_MAX_TX]; /* scratch for the checks (not in the record) */
+} gz_xe_held_t;
 
 /* ---- the engine's state -------------------------------------------------- */
 
@@ -344,6 +408,7 @@ typedef struct {
         uint8_t late;                          /* exit_step_late noted this incarnation */
         uint8_t held;                          /* exit_step_held_back noted this incarnation */
         uint8_t at_risk;                       /* unexplained_spend noted this incarnation (audit A, M1) */
+        uint8_t spare_wait;                    /* exit_leaf_wait_spare noted this incarnation (rev2nd193 M3) */
         uint32_t refused;                      /* tips with a refused broadcast, this incarnation */
         uint32_t refused_tip;                  /* the tip of the last one counted */
         int refused_tip_known;
@@ -363,9 +428,48 @@ typedef struct {
     uint8_t work2[GZ_XE_MAX_SWEEP];
     uint8_t rec[GZ_XE_MAX_SWEEP + 128u];
     gz_xe_sweep_in_t cand[GZ_XE_MAX_SWEEP_IN];
+    /* Member, design 2 (pieces W1 and W2): the held payouts (payouts_held),
+     * what the channel owes the member now, and each payout's state. */
+    int have_held;
+    uint64_t owed_sat;
+    uint8_t owed_known;                        /* gz_xe_set_owed called since init (memory only; qr193 M1) */
+    struct {
+        uint8_t state;                         /* journaled: 0, SENT, CONFIRMED or BURIED */
+        uint8_t held;                          /* exit_step_held_back noted this incarnation */
+        uint8_t conflict_noted;                /* payout_conflict_kept noted this incarnation */
+        int bcast_known;
+        uint32_t last_bcast;
+        uint32_t refused, refused_tip;
+        int refused_tip_known;
+        uint64_t bump_fee;                     /* W2: the child's fee of the last bid; 0 none */
+        uint32_t bump_tip;
+    } pst[GZ_XE_MAX_HELD];
+    uint8_t bump[GZ_XE_MAX_BUMP];
+    uint8_t ended_note;
+    gz_xe_held_t held;
+    /* B0-10 (row 239): the absolute fee cap its automatic spends are judged
+     * by (gz_xe_set_fee_cap; GZ_FC_DEFAULT_SAT from gz_xe_init); the spends
+     * refused, restored from their exit_spend at load, so a refusal is saved
+     * once per txid (GZ_XE_MAX_ASKED kept, the oldest goes); and the last
+     * refused sweep's candidates, rate and cap, not offered again as they are. */
+    uint64_t fee_cap;
+    uint8_t asked[GZ_XE_MAX_ASKED][32];
+    uint32_t n_asked;
+    uint8_t sweep_asked;
+    uint64_t sweep_asked_key;
 } gz_xe_t;
 
 gz_status_t gz_xe_init(gz_xe_t *x, const uint8_t scope[32], const gz_xe_port_t *port);
+
+/* The absolute fee cap in sat (gazpacho/feecap.h; 0: GZ_FC_DEFAULT_SAT). Each
+ * automatic spend is judged before it is saved or sent: at or under the cap
+ * it goes (FC-1). Over it, a tree step or a payout, whose fee was fixed at
+ * signing, still goes (FC-0: refusing saves no fee); a fee bump goes while its
+ * bid is below the gain (FC-2); a host sweep, whose fee is chosen now and
+ * whose lost race only delays the host, is refused and asked (FC-3:
+ * exit_spend with verdict GZ_FC_ASK, nothing broadcast, its inputs left free
+ * for a later sweep at another rate or cap). */
+void gz_xe_set_fee_cap(gz_xe_t *x, uint64_t cap);
 
 /* Refusals of gz_xe_set_plan and gz_xe_begin (*refused). */
 #define GZ_XE_REFUSED_STARTED   1   /* already started or ended (`already_exiting`) */
@@ -374,6 +478,7 @@ gz_status_t gz_xe_init(gz_xe_t *x, const uint8_t scope[32], const gz_xe_port_t *
 #define GZ_XE_REFUSED_NO_PLAN   4   /* begin with no plan given or held */
 #define GZ_XE_REFUSED_PROFILE   5   /* a host plan whose profile is not INTERIM (`payout_tree`) */
 #define GZ_XE_REFUSED_NOT_HELD  6   /* release: not started, ended, or an outpoint not held */
+#define GZ_XE_REFUSED_PAYOUTS   7   /* payouts: not the member plan's path, or already held; a new plan (set_plan, begin) not the held payouts' path */
 
 /* Save the plan when the factory goes live, and again whenever it changes
  * before the exit starts (journal.md 9.1): appends the save of exit_plan;
@@ -390,6 +495,15 @@ gz_status_t gz_xe_set_plan(gz_xe_t *x, const gz_xe_plan_t *plan, gz_action_list_
  * member's). *refused: 0 started, or a refusal. */
 gz_status_t gz_xe_begin(gz_xe_t *x, const gz_xe_plan_t *plan, uint8_t reason, uint32_t rate, gz_action_list_t *out,
                         int *refused);
+
+/* The cooperative close buried at depth B (spec/close.md 8; journal.md
+ * exit_ended): exit_ended with ended_how 6 joins the batch at `save_at` of
+ * `out` (the one holding close_status 5; SIZE_MAX: a batch of its own), and
+ * every watch of the engine is dropped. No exit_started is written: a close
+ * is not an exit (the load rule takes ended_how 6 alone). Also after a start
+ * (a member that began to leave alone and whose close won). *refused:
+ * GZ_XE_REFUSED_STARTED when it has already ended, else 0. */
+gz_status_t gz_xe_end_closed(gz_xe_t *x, gz_action_list_t *out, size_t save_at, int *refused);
 
 /* Release held outpoints (6.8, "Release"): after a start, every one of
  * ops[0..n) held below the floor. Appends the save of exit_release (the
@@ -491,32 +605,7 @@ int gz_xe_has_ended(const gz_xe_t *x, uint8_t *how);
  * kind (u8, GZ_PAYOUT_*), spent outpoint (36), txid (32), own output index
  * (u16), own amount (u64), length (u16), the signed bytes, the child (65);
  * 10 the leaf transaction, signed. */
-#define GZ_XE_MAX_HELD     (GZ_TREE_MAX_DEPTH + 3u)   /* the distribution, a tree payout per level, channel, spare */
-#define GZ_XE_HELD_MAX_TX  (GZ_PAYOUT_TX_MAX + 2u + 1u + 1u + 64u)   /* a payout with its witness */
-
-typedef struct {
-    uint8_t kind;                    /* GZ_PAYOUT_DISTRIBUTION, _TREE, _CHANNEL, _SPARE */
-    gz_outpoint_t spent;
-    uint8_t txid[32];
-    uint16_t own_index;              /* the member's output in it */
-    uint64_t own_amount;
-    uint16_t len;
-    uint8_t tx[GZ_XE_HELD_MAX_TX];   /* fully signed */
-    uint8_t child[GZ_XE_CHILD_LEN];  /* its anchor-only child */
-} gz_xe_held_payout_t;
-
-/* Large (about 200 kB): allocate it. */
-typedef struct {
-    uint8_t scope[32];
-    gz_outpoint_t funding;
-    uint32_t end_height;             /* E */
-    uint32_t member;
-    uint16_t n;
-    gz_xe_held_payout_t p[GZ_XE_MAX_HELD];
-    uint16_t leaf_len;
-    uint8_t leaf[GZ_XE_MAX_SIGNED];  /* the member's leaf transaction, signed */
-    uint8_t work[GZ_XE_HELD_MAX_TX]; /* scratch for the checks (not in the record) */
-} gz_xe_held_t;
+/* (the held payouts' types are above, before the engine's state) */
 
 typedef enum {
     GZ_XE_HELD_OK = 0,
@@ -562,6 +651,44 @@ int gz_xe_bundle_payout_check(const uint8_t *entry, size_t len, uint32_t end_hei
 /* journal.md 9.1: exit and design-2 records are never compacted while
  * their factory is not ended or dead. 1: this record must be kept. */
 int gz_xe_keep_record(uint32_t type, int factory_ended_or_dead);
+
+/* ---- the payout procedure (member, design 2; exit.md 6.4; pieces W1, W2) --------
+ * Built on tentative owner decisions (2026-12-07). With a member plan and
+ * its held payouts, the engine starts by itself at the first synced tip at
+ * or above E (`exit_started` reason GZ_XE_WHY_PAYOUT), and from that tip a
+ * started member engine runs 6.4 instead of its path: the distribution
+ * transaction while the funding output is unspent (never the root kickoff);
+ * else, down the path, the payout of the first shared output not spent by a
+ * confirmed path transaction; the leaf transaction where the leaf kickoff's
+ * output has no payout; then the channel and spare payouts. Each with its
+ * anchor-only child, saved `exit_step` (kind 4 payout with field 12, or 5)
+ * before it is sent, sent again at every tip until confirmed, `buried` at
+ * B. A shared output spent only in a mempool by another transaction (W2):
+ * the payout and a child on the member's own output (port `bump`) as one
+ * package, the child's fee climbing a quarter a tip from the first bid that
+ * out-pays the competitor's known fee plus the incremental relay fee, never
+ * above the GAIN: the member's amount in this payout less what the
+ * competitor pays it (the next payout down for the path's own transaction,
+ * the owed balance for any spend of the channel output; for any other
+ * spender of a path input nothing, as it may be a close the member co-signed
+ * that pays it). With
+ * no gain nothing is sent and the competitor is left to confirm. Once every
+ * payout ending the walk is buried (or its output went elsewhere, B deep):
+ * `exit_ended` with each payout received (field 6). */
+
+/* Hold the member's payouts (exit.md 6.6): appends the save of
+ * payouts_held. *refused: 0, GZ_XE_REFUSED_SCOPE, GZ_XE_REFUSED_STARTED (the
+ * exit started or ended, as the load refuses payouts_held after
+ * exit_started), or GZ_XE_REFUSED_PAYOUTS (a host plan, payouts already held,
+ * or not exactly the payouts of the held member plan's path). */
+gz_status_t gz_xe_set_payouts(gz_xe_t *x, const gz_xe_held_t *h, gz_action_list_t *out, int *refused);
+/* What the channel owes the member now (b; memory, set by the channel side
+ * at every change, and again after every start). W2's gain on the channel
+ * output is measured from it; never told since gz_xe_init, the gain is 0 and
+ * the channel payout is not bumped (fail closed; qr193 M1). */
+void gz_xe_set_owed(gz_xe_t *x, uint64_t owed_sat);
+/* Payout j's state (GZ_XE_ST_SENT, _CONFIRMED, _BURIED; 0 not sent or out of range). */
+int gz_xe_payout_state(const gz_xe_t *x, size_t j);
 
 /* Transaction helpers (exposed for the tests). The anchor-only child of
  * a parent whose anchor is (txid, vout); the transaction without its

@@ -22,6 +22,7 @@ static int failures;
 static gzp_api_t A;
 static int sent;
 static uint16_t sent_code;
+static int sent_insist;            /* record 18 (GZ_CMD_REC_ARGS + 8): -1 absent, else its one byte */
 
 /* The node's command sink: counts the commands and keeps the last one's code. */
 static int sink(void *ctx, const uint8_t *tlv, size_t len)
@@ -30,6 +31,7 @@ static int sink(void *ctx, const uint8_t *tlv, size_t len)
     (void)ctx;
     sent++;
     sent_code = gz_rec_find(s, GZ_CMD_REC_COMMAND, &v) == 1 && v.len == 2 ? gz_get_u16(v.data) : 0;
+    sent_insist = gz_rec_find(s, GZ_CMD_REC_ARGS + 8, &v) == 1 ? (v.len == 1 ? v.data[0] : 256) : -1;
     return 0;
 }
 
@@ -94,6 +96,19 @@ int main(void)
     /* the act phase, after the passphrase: one command, the leave itself, held for the node's answer */
     st = run(GZ_API_C_LEAVE_ALONE, GZ_API_PHASE_ACT, "fac_a1", body, &err);
     CHECK(st == GZ_API_HELD && sent == 1 && sent_code == GZ_CMD_LEAVE_ALONE);
+    CHECK(sent_insist == -1);                             /* no insist: the node refuses while a close is held */
+    /* insisting (close.md 8, A-L5): the leave goes with record 18 set to 1; false sends none. run() sends one
+     * request id, so the held call is let go first (the node's answer would) */
+    memset(A.held, 0, sizeof A.held);
+    st = run(GZ_API_C_LEAVE_ALONE, GZ_API_PHASE_ACT, "fac_a1",
+             "{\"request_id\":\"req_leave_00000002\",\"preview_id\":\"00112233445566778899aabbccddeeff\","
+             "\"confirm\":\"leave_alone\",\"confirm_amount_sat_estimate\":0,\"insist\":true}", &err);
+    CHECK(st == GZ_API_HELD && sent == 2 && sent_code == GZ_CMD_LEAVE_ALONE && sent_insist == 1);
+    memset(A.held, 0, sizeof A.held);
+    st = run(GZ_API_C_LEAVE_ALONE, GZ_API_PHASE_ACT, "fac_a1",
+             "{\"request_id\":\"req_leave_00000003\",\"preview_id\":\"00112233445566778899aabbccddeeff\","
+             "\"confirm\":\"leave_alone\",\"confirm_amount_sat_estimate\":0,\"insist\":false}", &err);
+    CHECK(st == GZ_API_HELD && sent == 3 && sent_insist == -1);
     gzp_view_clear(&A.view);
     if (failures) {
         printf("RESULT: FAIL (%d)\n", failures);

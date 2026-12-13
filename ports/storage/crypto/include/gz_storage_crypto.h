@@ -242,6 +242,16 @@ gz_sc_err_t gz_sc_framekey_derive(const uint8_t *ikm, size_t ikm_len, const char
                                   const uint8_t chain[32], const uint8_t file_id[16],
                                   gz_sc_framekey_t **out);
 
+/* The penalty file's and the watcher log's header (8.7.6, vector E13p): the
+ * 57 clear bytes (magic, format, chain, file_id) and seal(K, empty, ad =
+ * those 57 bytes), 97 bytes in all; entries follow at 97. */
+#define GZ_SC_WATCH_HDR_CLEAR 57u
+#define GZ_SC_WATCH_HDR_LEN 97u
+gz_sc_err_t gz_sc_watch_header_seal(const gz_sc_framekey_t *k, const uint8_t clear[GZ_SC_WATCH_HDR_CLEAR],
+                                    uint8_t out[GZ_SC_WATCH_HDR_LEN - GZ_SC_WATCH_HDR_CLEAR]);
+/* 1 when hdr's seal opens under k with its 57 clear bytes, else 0. */
+int gz_sc_watch_header_ok(const gz_sc_framekey_t *k, const uint8_t hdr[GZ_SC_WATCH_HDR_LEN]);
+
 /* The journal header, 185 bytes (5.3). */
 gz_sc_err_t gz_sc_header_seal(const gz_sc_vault_t *v, const uint8_t file_id[16],
                               uint8_t out[GZ_SC_JHEADER_LEN]);

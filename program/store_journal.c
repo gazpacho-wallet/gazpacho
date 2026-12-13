@@ -632,6 +632,15 @@ uint64_t gzp_journal_store_incarnation(const gzp_store_t *st)
     return st->ops == &JOURNAL_OPS && s->j ? gz_journal_incarnation(s->j) : 0;
 }
 
+int gzp_journal_store_file_id(const gzp_store_t *st, uint8_t out[16])
+{
+    const jstore_t *s = st->ctx;
+    static const uint8_t zero[16];
+    if (st->ops != &JOURNAL_OPS || !s->sc.u || memcmp(s->sc.u->file_id, zero, 16) == 0) return 0;
+    memcpy(out, s->sc.u->file_id, 16);
+    return 1;
+}
+
 int gzp_journal_store_behind(const gzp_store_t *st)
 {
     return st->ops == &JOURNAL_OPS ? ((const jstore_t *)st->ctx)->behind : 0; /* 1 or 2, not a truth value */

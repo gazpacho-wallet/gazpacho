@@ -74,6 +74,8 @@ writer-duplicates-ok	ports/net/frame.c	if (w->started && type <= w->last_type)	i
 writer-value-cap-gone	ports/net/frame.c	 || w->cap - w->len - tn - ln < len	
 writer-error-not-sticky	ports/net/frame.c	    if (w->err) return w->err;\n	
 pin-compare-gone	ports/net/conn.c	if (gz_noise_remote_static(&c->noise, rs) || CRYPTO_memcmp(rs, pinned_host, 33) != 0)	if (0)
+pin-error-ignored	ports/net/conn.c	if (gz_noise_remote_static(&c->noise, rs) || CRYPTO_memcmp	if ((gz_noise_remote_static(&c->noise, rs) && 0) || CRYPTO_memcmp
+pin-compare-prefix	ports/net/conn.c	CRYPTO_memcmp(rs, pinned_host, 33) != 0)	CRYPTO_memcmp(rs, pinned_host, 32) != 0)
 recv-cap-ignored	ports/net/conn.c	if (body > c->limits.max_msg || body > out_cap)	if (body > out_cap)
 recv-cap-off-by-one	ports/net/conn.c	body > c->limits.max_msg ||	body > c->limits.max_msg + 1 ||
 send-cap-ignored	ports/net/conn.c	if (len > c->limits.max_msg) return die(c, GZ_CONN_ERR_TOO_BIG);	
@@ -193,7 +195,7 @@ env-table-ready-bind-optional	ports/net/envelope.c	FIX(12, 33, 1), FIX(14, 64, 1
 env-table-abort-member-only	ports/net/envelope.c	K(GZ_ENV_KIND_ROUND_ABORT, DIR_EITHER, R_ABORT)	K(GZ_ENV_KIND_ROUND_ABORT, DIR_M2H, R_ABORT)
 env-table-part-either	ports/net/envelope.c	K(GZ_ENV_KIND_PART, DIR_H2M, R_PART)	K(GZ_ENV_KIND_PART, DIR_EITHER, R_PART)
 env-table-funded-gone	ports/net/envelope.c	K(GZ_ENV_KIND_FACTORY_FUNDED, DIR_H2M, R_ROUND_ID),	
-env-table-lstock-nonempty	ports/net/envelope.c	LIST(34, 36, 0, 4096, 1)	LIST(34, 36, 1, 4096, 1)
+env-table-lstock-nonempty	ports/net/envelope.c	LIST(34, 36, 0, 4096, 0)	LIST(34, 36, 1, 4096, 0)
 ln-global-features-ignored	ports/net/lnmsg.c	if (has_even_bit(g, gl) || has_even_bit(f, fl)) return GZ_LN_REQUIRED_FEATURE;	if (has_even_bit(f, fl)) return GZ_LN_REQUIRED_FEATURE;
 ln-feature-mask	ports/net/lnmsg.c	if (f[i] & 0x55) return 1;	if (f[i] & 0x15) return 1;
 ln-networks-unchecked	ports/net/lnmsg.c	if (n != 1 || rec[0].len != 32 || memcmp(rec[0].value, chain, 32) != 0) return GZ_LN_NETWORK;	if (n != 1) return GZ_LN_NETWORK;
@@ -330,3 +332,16 @@ mbC-cas-immediate	ports/net/peers.c	c->close_by = now_ms() + (queued(c) ? p->cfg
 mbC-replace-outbound	ports/net/peers.c	if (o == c || o->outbound || !o->init_got	if (o == c || !o->init_got
 mbC-testkind-scope-off	ports/net/envelope.c	    if (kind == GZ_ENV_KIND_TEST && !all_zero(scope, 32)) {	    if (0) {
 mbC-testkind-split	ports/net/peers.c	    if (kind == GZ_ENV_KIND_TEST) return send_refused(p, c, GZ_PEERS_ERR_TOO_BIG); /* never split */	    (void)0;
+# Triage of the deep run's net survivors (2026-12-10):
+# pin-compare-gone, pin-error-ignored, pin-compare-prefix: killed by test_conn_faults. The
+#   guard cannot fire through the real state machine (the member is the initiator, so its
+#   remote key is the pin, and act two's MAC binds it); the test's wrapper of
+#   gz_noise_remote_static reports another key, the pin with its last byte changed, or an
+#   error, and the member must refuse with GZ_CONN_ERR_PIN before act three.
+# r-recv-eintr-fatal, r-send-eintr-fatal: killed by test_conn_faults, whose wrappers of
+#   recv and send fail chosen calls with EINTR (Linux does not interrupt a non-blocking
+#   call, so test_conn's signals reach only the poll).
+# peers-max-conns-off, env-lazy-release-gone, peers-ping-same-length, env-part-capped-again,
+#   env-part-odd-type-kept: already triaged above (equivalent, or not reachable by a
+#   deterministic test); the reasons still hold. They stay listed and run, so every full
+#   run shows them as survivors.

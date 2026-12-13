@@ -1471,6 +1471,18 @@ int gzp_wport_receive_address(gzp_wport_t *w, uint32_t index, char *out, size_t 
     return ok;
 }
 
+int gzp_wport_receive_script(gzp_wport_t *w, uint32_t index, uint8_t script[34])
+{
+    gzw_bip86_output o;
+    int ok;
+    memset(&o, 0, sizeof o);
+    if (!w->have_master) return 0;
+    ok = out_of(w, 0, index, &o);
+    if (ok) memcpy(script, o.script_pubkey, 34);
+    OPENSSL_cleanse(&o, sizeof o);
+    return ok;
+}
+
 static int plan_live_locked(const gzp_wport_t *w)
 {
     for (int k = 0; k < GZP_WPORT_PLANS; k++)

@@ -1174,6 +1174,10 @@ static void test_request_ids(void)
     atomic_fetch_add(&clock_off, 6 * 60 * 1000);
     CHECK(expect(&x, "POST", "/api/v1/host/lobbies/lob_4c08/start", "{\"request_id\":\"req_start_000000001\",\"confirm_funding_max_sat\":37500000}",
                  403, "fresh_sign_in_needed"));
+    /* the host's cooperative close is kind B too (16.5; qr214 M2): refused before any handler sees it */
+    CHECK(expect(&x, "POST", "/api/v1/factories/fac_4c08/close",
+                 "{\"request_id\":\"req_close_000000001\",\"preview_id\":\"00000000000000000000000000000000\",\"confirm\":\"close\"}",
+                 403, "fresh_sign_in_needed"));
     CHECK(expect(&x, "POST", "/api/v1/session/fresh", "{\"passphrase\":\"" GZ_FAKE_PASSPHRASE "\"}", 200, NULL));
     CHECK(expect(&x, "POST", "/api/v1/host/lobbies/lob_4c08/start", "{\"request_id\":\"req_start_000000002\",\"confirm_funding_max_sat\":1}",
                  409, "confirm_mismatch"));

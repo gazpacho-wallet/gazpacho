@@ -312,6 +312,7 @@ jobs:
               check import-check sh tools/check-import.sh
               check no-addresses python3 -I tools/check-no-addresses.py
               check no-addresses-tests python3 -I tests/tools/test_check_no_addresses.py
+              if [ -f tools/check-milestone-marks.py ]; then check milestone-marks python3 -I tools/check-milestone-marks.py; check milestone-marks-tests python3 -I tests/tools/test_check_milestone_marks.py; fi
               if [ -f tools/spec-vectors.py ]; then check spec-vectors python3 -I tools/spec-vectors.py; fi
               check handbook handbook
               check signer-boundary-tests signer_tools

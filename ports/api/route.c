@@ -79,7 +79,14 @@ static const field S_RECOVER[] = {{"request_id", T_STR, 1}, {"preview_id", T_STR
                                   {"confirm_back_sat", T_INT, 1}, {"passphrase", T_STR, 1}, {NULL, 0, 0}};
 /* Leaving alone (16.3): the person confirms the words and the amount it showed. */
 static const field S_LEAVE[] = {{"request_id", T_STR, 1}, {"preview_id", T_STR, 1}, {"confirm", T_STR, 1},
-                                {"confirm_amount_sat_estimate", T_INT, 1}, {"passphrase", T_STR, 1}, {NULL, 0, 0}};
+                                {"confirm_amount_sat_estimate", T_INT, 1}, {"passphrase", T_STR, 1},
+                                {"insist", T_BOOL, 0}, {NULL, 0, 0}};
+/* The cooperative close (16.5). */
+static const field S_CLOSE_APPROVE[] = {{"request_id", T_STR, 1}, {"confirm", T_STR, 1}, {"passphrase", T_STR, 1},
+                                        {NULL, 0, 0}};
+static const field S_CLOSE_PREVIEW[] = {{"feerate_sat_kvb", T_INT, 0}, {NULL, 0, 0}};
+static const field S_CLOSE[] = {{"request_id", T_STR, 1}, {"preview_id", T_STR, 1}, {"confirm", T_STR, 1},
+                                {NULL, 0, 0}};
 /* A stuck funding's child (15.7): the rate asked for, then the preview's fee echoed. */
 static const field S_SPEED_PREVIEW[] = {{"fee_rate_sat_per_kvb", T_INT, 1}, {NULL, 0, 0}};
 static const field S_SPEED[] = {{"request_id", T_STR, 1}, {"preview_id", T_STR, 1}, {"confirm_fee_sat", T_INT, 1},
@@ -216,6 +223,14 @@ static const gz_route ROUTES[] = {
     /* kind A (4.8): every other check, then the passphrase, then the act (H_HOST_OPEN's path) */
     S1(M_POST, "/api/v1/factories/{fac}/leave-alone", H_HOST_OPEN, GZ_API_C_LEAVE_ALONE, F_RID | F_KINDA | F_ACT, S_LEAVE, NULL),
     S1(M_GET, "/api/v1/factories/{fac}/leave-alone", H_CALL, GZ_API_C_LEAVE_PROGRESS, 0, NULL, NULL),
+    /* the cooperative close (16.5; close.md): the member's approval and decline, the host's preview and close */
+    S1(M_GET, "/api/v1/factories/{fac}/close", H_CALL, GZ_API_C_CLOSE_GET, 0, NULL, NULL),
+    S1(M_POST, "/api/v1/factories/{fac}/close/approve", H_HOST_OPEN, GZ_API_C_CLOSE_APPROVE, F_RID | F_KINDA | F_ACT,
+       S_CLOSE_APPROVE, NULL),
+    S1(M_POST, "/api/v1/factories/{fac}/close/decline", H_CALL, GZ_API_C_CLOSE_DECLINE, F_RID | F_ACT, S_RID, NULL),
+    S1(M_POST, "/api/v1/factories/{fac}/close/preview", H_CALL, GZ_API_C_CLOSE_PREVIEW, 0, S_CLOSE_PREVIEW, NULL),
+    /* the host's close: kind B, a fresh sign-in (16.5) */
+    S1(M_POST, "/api/v1/factories/{fac}/close", H_CALL, GZ_API_C_CLOSE, F_RID | F_FRESH | F_ACT, S_CLOSE, NULL),
     RES(M_GET, "/api/v1/factories/{x}/move", R_100),
     RES(M_POST, "/api/v1/factories/{x}/move", R_100),
     RES(M_POST, "/api/v1/backup/export", R_100),

@@ -55,7 +55,7 @@ core/lobby/host.c	hook:sign	4
 core/lobby/include/gazpacho/lobby.h	hook:sign	1
 core/lobby/member.c	hook:sign	1
 core/lobby/wire.c	hook:sign	1
-core/node/lobbyslot.c	hook:sign	3
+core/node/lobbyslot.c	hook:sign	2
 core/node/lobbyslot.c	ls_sign	2
 core/signing/signing.c	secp256k1_musig_nonce_gen	1
 core/signing/signing.c	secp256k1_musig_partial_sign	1
@@ -302,3 +302,31 @@ tests/program/test_wport.c	gzw_bip32_master	2
 # tests/lobby/test_lobby.c secp256k1_schnorrsig_sign32: #95 (K1): the lobby tests sign a binding with a test key. Tests.
 tests/lobby/test_lobby.c	secp256k1_schnorrsig_sign32	1
 # ---- END integration-slice1
+
+# ---- BEGIN SL2 onion (#202 SL2-C4b, carried by #206), boundary review revboundary 2026-12-11 (D-mergec-8, C564).
+# core/onion/onion.c: gz_onion_build, BOLT 4 "Packet Construction", on the payer's one-time session key
+#   only: secp256k1_ec_pubkey_create (each hop's blinded ephemeral point), secp256k1_ecdh (each hop's
+#   shared secret; the second count is the #include of secp256k1_ecdh.h), secp256k1_ec_seckey_tweak_mul
+#   (blinding the session key hop by hop). Its one caller is core/payment/pay_onion.c; no key port, signer
+#   or wallet key reaches it (onion_isolation). The session key, the blinded key, every shared secret,
+#   the pad key and the hash state are wiped on every path. The peel holds no private key: its ECDH
+#   is the signer's (gz_sg_ch_onion_ecdh, signer/chan_pay.c), which returns only SHA256(k*P).
+# core/payment/pay_onion.c: secp256k1_ec_seckey_verify of the session key, drawn fresh for every onion
+#   from the random port (chanpart.c pay_secret: a GZ_RANDOM_SECRET draw mixed with the incarnation and
+#   a counter); never journaled, logged, sent or reused; wiped after the build.
+# tests/onion/test_onion.c, tests/payment/test_payment_onion.c: BOLT 4 vector keys and test node keys
+#   (the test ECDH ports and an independent reference build). Test only, never shipped. Each ecdh count
+#   includes the file's #include line.
+# Fate at S4: the onion's three key steps move into signer/, or S4's design writes a named exception for
+#   one-time payment session keys in --fail mode; the tests go to signer/tests helpers or are allowed by
+#   target name.
+core/onion/onion.c	secp256k1_ec_pubkey_create	1
+core/onion/onion.c	secp256k1_ec_seckey_tweak_mul	1
+core/onion/onion.c	secp256k1_ecdh	2
+core/payment/pay_onion.c	secp256k1_ec_seckey_verify	1
+tests/onion/test_onion.c	secp256k1_ec_pubkey_create	2
+tests/onion/test_onion.c	secp256k1_ec_seckey_tweak_mul	1
+tests/onion/test_onion.c	secp256k1_ecdh	3
+tests/payment/test_payment_onion.c	secp256k1_ec_pubkey_create	1
+tests/payment/test_payment_onion.c	secp256k1_ecdh	2
+# ---- END SL2 onion

@@ -33,6 +33,8 @@ Draft 2, 2026-12-09, after review revlife. Docs only. It changes no rule.
 
 When a step has parts at different marks, each part is marked separately. INTERIM means "for today's zero-balance trees only": design 2 is the version that holds money.
 
+[MILESTONE-ONLY] MT-40, INTERIM trees (design 1's host-only timeouts). Here: every INTERIM mark of this walk-through. Real 1.0: none; design 2 only (already the first milestone's money-holding design). Designed: `docs/design-2026-12/DESIGN-2-BUILD.md` 2.4.
+
 ### 1.2 Sources, in the order of authority of `docs/design-2026-12/SOURCES.md`
 
 1. **The designer's posts:** Delving Bitcoin topic 1143 (posts 1, 16, 21, 26) and topic 1242 (post 1), read through the project's design studies (`docs/design-2026-12/SOURCES.md` 2.1); 1242/2 (his user-experience notes, "very rough" by his own words) is his own post and is cited as such. *Changed 2026-12-10 (independent verification, N2): it was cited as secondary.*
@@ -275,6 +277,8 @@ Where it stands:
   - Gazpacho defers sales to 1.1.0 (`spec/channel.md`; `docs/ux/decisions.md`). In 1.0.0 a member's room to receive is its leaf's initial allocation.
 - **Mark: SPEC ONLY** for payments and protection. **MENTIONED ONLY** for buying liquidity (1.1.0, by decision; not a gap for 1.0.0).
 
+[MILESTONE-ONLY] MT-41, No liquidity sales; receiving room fixed for the factory's life. Here: receiving room fixed at the leaf's initial allocation; sales deferred. Real 1.0: liquidity sales in K > 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15). Designed: `docs/full-scope/02-liquidity-sales.md` 4.
+
 ### Step 9. The wind-down
 
 - **The person sees** (proposed, `LADDERING-DESIGN.md` 4.3 and 4.4, SC-19):
@@ -411,6 +415,8 @@ There are two ways, plus the case of a member who does not come (`spec/exit.md` 
   - Gazpacho excludes key handover in 1.0 (owner decision Q4). Refresh in place conflicts with one tree per funding output (recorded in the 2026-12-06 docs comparison).
 - **Slice:** M4, tentatively pulled forward alongside Slice 2 (owner, 2026-12-07; `docs/design-2026-12/ROADMAP.md` 3, option b). `SLICE-2-PLAN.md` track G defers to LADDERING-DESIGN.
 
+[MILESTONE-ONLY] MT-42, No key handover. Here: "excludes key handover in 1.0" (that is, the first milestone). Real 1.0: still excluded until revisited at the rotation build (owner Q17 (a), choice EL-C2), with the stateless leaf release (b') added beside cooperative signing. Designed: `docs/full-scope/01-early-leave.md` 4.3; `docs/full-scope/01-early-leave.md` 10.
+
 ### 4.3 Ending C: members paid at E, and the host forcing members out before E
 
 **Paid at E** (`spec/exit.md` E-6, E-7, 6.4):
@@ -501,6 +507,8 @@ Every step that is not COVERED, with the slice it belongs to and a recommendatio
 | 14 Coins back, activity, restore | SPEC ONLY | `d2:J1`; activity ledger | #189, #186; RD2-12 deferred by #199 (needs the restore gap scan) | Give the restore gap scan of `exit.md` 3.4 a piece, so RD2-12 can run |
 | Fee Members' fee for the service: the designer charges at migration (1143/1) and as a fixed monthly subscription (1242/1) | By decision, not a gap | 1.0 keeps seats free (register rows 7 and 160, `docs/SLICE-2-PLAN.md`) | — | None for 1.0. Revisit with laddering, where the move fee (`LADDERING-DESIGN.md` 9) is where a fee would sit |
 | Test plan index | — | `docs/TESTING.md` | Says "no regtest"; out of date | Update it to point at the S, RD2 and R2 lists and at this document |
+
+[MILESTONE-ONLY] MT-43, No liquidity sales; receiving room fixed for the factory's life. Here: row 8c, "receiving room is fixed for the factory's life". Real 1.0: liquidity sales in K > 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15). Designed: `docs/full-scope/02-liquidity-sales.md` 4.
 
 ## 6. Findings and decisions
 

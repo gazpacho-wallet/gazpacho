@@ -12,7 +12,7 @@ set(GZ_TREE_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_TREE_TESTS ${PROJECT_SOURCE_DIR}/tests/tree)
 
 set(GZ_TREE_SOURCES ${GZ_TREE_DIR}/sha256.c ${GZ_TREE_DIR}/terms.c ${GZ_TREE_DIR}/shape.c ${GZ_TREE_DIR}/model.c
-    ${GZ_TREE_DIR}/payout.c
+    ${GZ_TREE_DIR}/payout.c ${GZ_TREE_DIR}/propose.c
     ${GZ_TREE_DIR}/checks.c ${GZ_TREE_DIR}/exit.c ${GZ_TREE_DIR}/gate.c)
 # The core's own flags (GZ_CORE_FLAGS, top-level CMakeLists.txt): strict C11,
 # freestanding, no VLAs, -fno-common, and no floating-point or vector

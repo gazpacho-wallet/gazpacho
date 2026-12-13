@@ -137,7 +137,7 @@ static size_t build(const uint8_t *in, size_t n)
             p32(pl, nr);
             for (uint32_t r = 0; r < nr; r++) {
                 uint8_t tb = i < n ? in[i++] : 0;
-                uint32_t t = tb == 0xff ? 0x00050002u : tb == 0xfe ? 0x00050003u : 0x7e570001u;
+                uint32_t t = tb == 0xff ? 0x0005fffeu : tb == 0xfe ? 0x00050003u : 0x7e570001u;   /* unknown even, unknown odd */
                 uint32_t rl = tb % 40;
                 if (tb >= 0xf0 && tb < 0xfe) rl = 45 + tb % 4; /* a peer's forged sync mark (H1) */
                 p32(pl + q, t); p32(pl + q + 4, rl); q += 8;

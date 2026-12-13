@@ -69,7 +69,7 @@ usage: tools/regtest-mass-exit.py BITCOIND_BIN_DIR DATADIR TREE_MASSEXIT --membe
            [--shape S] [--rate SATKVB] [--fill SATVB] [--maxmempool MB]
            [--bump wallet|anchor] [--package-rate SATVB] [--engine raw]
            [--threads T] [--port P] [--out DIR] [--max-rounds R] [--seed X]
-  BITCOIND_BIN_DIR  holds bitcoind (29.1 or later)
+  BITCOIND_BIN_DIR  holds bitcoind (29.2 or later: tools/core-floor.py)
   DATADIR           a fresh directory; created; never a live node's
   TREE_MASSEXIT     the built tests/regtest/tree_massexit
   --shape           interior widths from the root, e.g. 8,4 (default by N:
@@ -402,6 +402,15 @@ class Chain:
 
 # ------------------------------------------------------------------ the run
 
+def require_core_floor(bindir):
+    """Bitcoin Core 29.2 or later (tools/core-floor.py, CVE-2025-62861), or the run stops with the reason."""
+    r = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "core-floor.py"),
+                        bindir], capture_output=True, text=True, timeout=120)
+    if r.returncode != 0:
+        sys.exit((r.stderr or r.stdout).strip() or "FAIL: tools/core-floor.py refused " + bindir)
+    print(r.stdout.strip())
+
+
 def main():
     a = sys.argv[1:]
     if len(a) < 3 or "--members" not in a:
@@ -434,6 +443,7 @@ def main():
         sys.exit("DATADIR already holds a regtest chain: give a fresh directory")
     started = time.time()
     print(run([os.path.join(bindir, "bitcoind"), "-version"]).splitlines()[0])
+    require_core_floor(bindir)
 
     p = run([tool, "params", str(n), str(rate), shape]).split()
     amount, script, n_nodes = int(p[p.index("funding") + 1]), p[p.index("script") + 1], int(p[p.index("nodes") + 1])

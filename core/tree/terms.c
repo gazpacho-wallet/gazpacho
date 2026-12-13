@@ -577,6 +577,8 @@ gz_terms_class_t gz_terms_classify(const gz_terms_outer_t *o, const gz_terms_cur
     if (!o || !c || !l) return GZ_TERMS_DOES_NOT_FIT;
     if (l->min_channel_sat && o->channel_sat < l->min_channel_sat) return GZ_TERMS_DOES_NOT_FIT;
     if (l->max_tree_feerate && o->tree_feerate > l->max_tree_feerate) return GZ_TERMS_DOES_NOT_FIT;
+    if (o->tree_feerate < gz_terms_floor(l))
+        return GZ_TERMS_DOES_NOT_FIT;
     if (l->min_lifetime && o->lifetime_blocks < l->min_lifetime) return GZ_TERMS_DOES_NOT_FIT;
     if (l->max_lifetime && o->lifetime_blocks > l->max_lifetime) return GZ_TERMS_DOES_NOT_FIT;
     if (l->min_members && o->minimum < l->min_members) return GZ_TERMS_DOES_NOT_FIT;
@@ -593,6 +595,12 @@ gz_terms_class_t gz_terms_classify(const gz_terms_outer_t *o, const gz_terms_cur
             if (value > l->max[j].max) return GZ_TERMS_DOES_NOT_FIT;
             if (r->max > l->max[j].max) cls = GZ_TERMS_FITS_ONLY_NOW;
         }
+    }
+    /* Last, being the costliest: the worst-case exit cost (exit.md 5.10). */
+    if (l->max_exit_cost) {
+        gz_exit_cost_t ec;
+        if (!gz_exit_cost(o, l->planning_feerate, &ec) || gz_exit_cost_worst(&ec) > l->max_exit_cost)
+            return GZ_TERMS_DOES_NOT_FIT;
     }
     return cls;
 }

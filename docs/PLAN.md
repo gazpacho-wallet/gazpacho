@@ -81,6 +81,8 @@ More node adapters and a browser of hosts; swap-in and swap-out; a watching serv
 | 1.1.0 | Buying receiving room, splicing and channels opened on demand: built and documented with this goal, the interface kept hidden until then. Shared leaves (K > 1) with sales under "limited coverage", each sale a new channel, so several channels per member. Derived payout addresses per factory. **Many factories at once** (same or different hosts) shown as a stack, moving funds between channels and factories over Lightning, successor lobbies and standing invitations from hosts, move fees in the terms, and standing rules that roll a member's funds forward before a factory closes instead of settling on chain (`MULTI-FACTORY.md`, unreviewed) |
 | Later | Payout to an outside or cold wallet. Closing into the next factory; the reference's key-hand-over rotation; swap-out as a fallback; a companion device for unattended moves. Built-in Tor (for example Arti), automatic onion creation and DNS-name hosts (owner decision 16g). Accountability proofs published to Nostr from fresh keys after a lobby ends. After 1.2.0: mode D, watchtower services, as the fourth way to take part: D2 first, then D1 (opt-in, at least two services, built-in watcher stays on); D3 off by default; D4 never offered (decision 16h) |
 
+[MILESTONE-ONLY] MT-39, Release names: "1.0.0" is the first milestone, "1.1.0" holds real-1.0 features. Here: the 1.0.0 and 1.1.0 rows (and "1.0.0 trees are advanceless" in the Tree row and M4). Real 1.0: the full set of `docs/full-scope/README.md` 1.1; the milestone renamed by the owner's choice (README 5). Designed: `docs/full-scope/README.md` 1.1.
+
 ## Work list
 
 Items decided by the owner that are not yet tied to a milestone (`ux/decisions.md`).

@@ -28,6 +28,8 @@ superscalar.win's security model says: "Client comes online once/month | Funds a
 | **The member's backup blobs**: one per revoked host state, each carrying every penalty-record entry this tower has not yet acknowledged | From Slice 2 | None: storage only, read by the member after a restore | `spec/watchtower.md` 2.4 (#145); `BACKUPS.md` |
 | **The response to an old leaf state of the liquidity stock** | Not in 1.0.0: its leaves never advance. From 1.1.0's sales of receiving room [V: `docs/DESIGN.md` section 7: "1.0.0 has one member per leaf", and in 1.1.0 "Each sale spends only the host's spare liquidity"] | The old leaf state appears | `spec/watchtower.md` 2.3 (kind 3, reserved); `spec/exit.md` open point 36; §4.2 below |
 
+[MILESTONE-ONLY] MT-50, No penalty or poison on the tree. Here: no old leaf state for a tower to answer. Real 1.0: no poison on chained sale steps under the current state (02 C-2); with the timed layer, a single-input poison for every output descended from a replaced state (03 TLV-3). Designed: `docs/full-scope/02-liquidity-sales.md` 4; `docs/full-scope/03-timed-levels.md` 4.
+
 **Not stored: design 2's payouts.** The payouts are never revoked, so anyone holding them could publish them from the end date E (`spec/exit.md` 6.6) [V]. But in 1.0.0 a tower does not hold or publish them: the member's own watcher does (`spec/watchtower.md` 12, #145). The reason is the threat model's T-4: a tower that held tree or payout transactions could publish them early and force an on-chain exit, so a tower holds penalties only until EXP-12 says otherwise (PR #146).
 
 ### 4.1 The blob format, after BOLT 13's draft

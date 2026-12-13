@@ -74,6 +74,7 @@
 #define GZ_SIGN_MAX_PARTICIPANTS 32
 #define GZ_SIGN_MAX_SIGNERS      32
 #define GZ_SIGN_MAX_ITEMS        64
+#define GZ_SIGN_MAX_HELD_RECS    4        /* design 2 (G2): records the held hook may add to the ack's batch */
 #define GZ_SIGN_MAX_TIERS        4
 #define GZ_SIGN_MAX_TX           720     /* bytes of one unsigned transaction: core/tree's GZ_TREE_MAX_TX */
 #define GZ_SIGN_MAX_FUNDING_TX   8192    /* the funding transaction this engine holds (messages.md allows 100,000) */
@@ -215,6 +216,11 @@
  * The host keeps no per-member round_tier_result bytes: it signs them
  * deterministically (BIP 340 with zero aux_rand) from the finals it saves, so
  * a resend is the same bytes. */
+/* Purposes this engine runs (messages.md 7.2 record 6; PROTOCOL.md 10.5). */
+#define GZ_SIGN_PURPOSE_CREATION 1u
+#define GZ_SIGN_PURPOSE_CLOSE    4u
+/* Round outcomes. For purpose 4 (the cooperative close) LIVE means Closed: the close is buried at depth B
+ * (close.md 7); DEAD: the funding output was spent otherwise and buried. */
 enum { GZ_SIGN_END_ABORTED = 1, GZ_SIGN_END_FAILED, GZ_SIGN_END_ABANDONED, GZ_SIGN_END_DEAD, GZ_SIGN_END_LIVE,
        GZ_SIGN_END_NOT_LIVE /* member: funded, not live (safety-rule.md section 2, C11; journal.md round_ended) */ };
 
@@ -242,7 +248,11 @@ enum {
     GZ_SIGN_WHY_H11,                /* member: a next attempt's funding spends no input of an unresolved one's (H11) */
     GZ_SIGN_WHY_WATCH_BUDGET,       /* member: the watch budget (safety-rule.md C7): an earlier attempt of the lobby is
                                      * Abandoned, or no place to follow the factory (reason 129) */
-    GZ_SIGN_WHY_STALE_EPOCH         /* member: the seat's epoch was replaced by a restore (BD2): Abandoned */
+    GZ_SIGN_WHY_STALE_EPOCH,        /* member: the seat's epoch was replaced by a restore (BD2): Abandoned */
+    GZ_SIGN_WHY_D2_ORDER,           /* member, design 2 (G2): the host released final signatures before this member's
+                                     * commitment 0 was stored (exit.md 3.3): no ack, Abandoned at the deadline */
+    GZ_SIGN_WHY_D2_NOT_HELD         /* member, design 2 (G2): not every payout of its path, its distribution and its leaf
+                                     * transaction held, journaled and in the bundle: no ack */
 };
 /* The messages.md 7.9 reason a party sends for `why` (`built` is the
  * builder's own reason, used for GZ_SIGN_WHY_BUILD). */
@@ -294,6 +304,8 @@ typedef struct {
     uint64_t funding_amount;        /* record 14 */
     uint8_t funding_script[34];     /* record 16 */
     uint32_t end_height;            /* record 24 */
+    uint8_t design2;                /* record 44 present: a design-2 proposal (the payouts are signed with the tree,
+                                     * exit.md 3.3); the release order and the ack of piece G2 apply */
     /* Filled by the builder. */
     uint8_t chain[32];              /* the outer terms' chain hash (7.1) */
     uint8_t host_key[33];           /* the outer terms' host key: must be participant 0's contribution key */
@@ -320,6 +332,12 @@ typedef struct {
      * outpoints of its unresolved rounds. */
     const gz_tree_exposure_t *exposures; size_t n_exposures;
     const gz_tree_outpoint_t *unresolved; size_t n_unresolved;
+    /* Purpose 4 (close.md 6.5, CCL-12): the close of every unresolved earlier attempt of this scope that
+     * holds this member's partial signature (unsigned bytes, item 0's), so that the builder signs a new
+     * attempt only if it pays this member exactly as each of them does. A replay: none. */
+    const uint8_t *prior_tx[GZ_SIGN_MAX_ROUNDS];
+    size_t prior_len[GZ_SIGN_MAX_ROUNDS];
+    size_t n_prior;
 } gz_sign_build_in_t;
 /* Build the round from a proposal. Returns 0 and fills `out`, or the
  * messages.md 7.9 reason to refuse with (1, 5, 6, 9, 11 or 12), or
@@ -343,6 +361,12 @@ typedef struct {
      * it fails the attempt and reports Failed. 0: no budget. Memory only: a
      * restarted host fails every attempt in flight anyway (H13). */
     uint64_t budget_end_ms;
+    /* Purpose 4 (p->purpose 4; close.md 6.3): records 90 to 96, as the host's builder will rebuild the close
+     * from them. */
+    const uint8_t *close_amounts; size_t n_close_amounts;   /* u64 big-endian each, the members in order */
+    const uint8_t *close_host_script;                       /* 34 */
+    uint64_t close_feerate;                                 /* sat/kvB */
+    const uint8_t *close_answers; size_t close_answers_len; /* record 96's value */
 } gz_sign_begin_t;
 
 typedef struct gz_sign_round gz_sign_round_t;
@@ -362,9 +386,10 @@ typedef struct {
     uint64_t since_ms;              /* the keep clock when its exposure record was saved (the unfinished deadline counts from it) */
     uint8_t n_fin;                  /* its funding transaction's first inputs (the record's field 8), for H11 */
     uint8_t fin[GZ_SIGN_FUND_INPUTS_KEPT][36];
-    /* No purpose is kept: every round is a creation in Slice 1 (load_round refuses others), so H11 treats
-     * every unresolved entry as a creation attempt. TODO when rounds of other purposes arrive: save the
-     * purpose in the exposure record and check H11 against creation entries only. */
+    /* Its round's purpose (1 creation, 4 cooperative close), saved in the exposure record (field 18, written
+     * for purpose 4 only: a record without it is a creation's). H11, C7's one-tree rule and the unfinished
+     * deadline consult creation entries only (close.md 6.5, 7.1; safety-rule.md C7 bound to creation). */
+    uint8_t purpose;
     uint8_t save_abandoned;         /* made Abandoned by gz_sign_drop_scope: its round_ended is saved at the resume */
     uint8_t archived;               /* its lobby dropped under the watch budget (exposure_archived): kept, not consulted */
 } gz_sign_exposed_t;
@@ -417,10 +442,30 @@ typedef struct {
      * from, such as no tip: the round_complete is ignored and the host's next
      * one asks again). NULL: always ack, tip 0, no depth. */
     int (*may_ack)(void *ctx, const gz_sign_round_t *r, uint32_t *ack_tip, uint8_t *depth);
+    /* Design 2 (piece G2; exit.md 3.3; #508's FACTORY_PAYOUTS order), for a round whose def.design2 is set.
+     * commit0, both roles: has the channel engine stored commitment 0 (the host's co-signed one, H19, and the
+     * member's own)? Member: for its own channel in round r. Host: for every member's channel, with bit j of
+     * *missing set for each participant j whose is not (missing may be NULL). 1 yes, 0 no. NULL: never.
+     * The host releases no final signature of a design-2 round (no round_tier_result, no round_complete)
+     * until it says yes for every member; a member that receives one before its own is stored refuses the
+     * attempt (no ack, Abandoned at its unfinished deadline), and checks again before its ack. */
+    int (*commit0)(void *ctx, const gz_sign_round_t *r, uint32_t *missing);
+    /* held, member: once every tier is done and may_ack said yes, the records that must be journaled before
+     * round_ack (exit.md 3.3 and 6.6): payouts_held, built and checked from r's final signatures
+     * (gz_xe_held_make), and bundle_written for the bundle written from it, in recs[0 .. return - 1]; their
+     * bytes must stay valid until the engine's call returns. They join round_completed's batch, which is
+     * saved before the ack leaves. 0 (or more than cap): refused, no ack ever for this attempt (Abandoned at
+     * its unfinished deadline; the host cannot fund without it, H1). NULL: every design-2 round refused. */
+    size_t (*held)(void *ctx, const gz_sign_round_t *r, gz_record_t *recs, size_t cap);
     /* Member, the watch budget (safety-rule.md C7), for a creation round, when its proposal is taken and again
      * before its first partial signature: 1 to go on, 0 to refuse it (reason 129) before any partial signature
      * leaves, as when nothing could follow its factory once acked. NULL: always. */
     int (*may_take)(void *ctx, const gz_sign_round_t *r);
+    /* Member, purpose 4 (close.md 5, 6.4 step 4): the member's checks C40 again, on round_all_nonces, before
+     * its exposure record is saved and its partial signature released: 0 to sign, or the messages.md 7.9
+     * reason to refuse with (the round is Aborted, nothing released). NULL: every close refused (reason 9),
+     * so that an embedding that has not wired the close never signs one. */
+    uint16_t (*may_sign)(void *ctx, const gz_sign_round_t *r);
     /* The node's guard record (journal.md 8.3) for the batch of every
      * round_started: 1 and *rec filled (type GZ_SIGN_REC_GUARD, bytes valid
      * until the call returns), or 0 for none. NULL: none (tests). */
@@ -741,6 +786,11 @@ int gz_sign_partials_missing(const gz_sign_t *e, const uint8_t scope[32], uint32
  * (C4(d)); one funded, not live leaves it too (C7 and C10 count it as Dead,
  * safety-rule.md section 2). */
 gz_status_t gz_sign_resolve(gz_sign_t *e, const uint8_t round_id[32], uint8_t outcome, gz_action_list_t *out);
+/* Host, design 2 (G2): the channel engine has stored commitment 0 for a member of the creation round in
+ * `scope`. If that round holds every partial signature and the commit0 hook now says yes for every member,
+ * the host combines and releases the tier (its results, then round_complete). Otherwise nothing; also
+ * checked at every tick. GZ_ERR_ARGUMENT only for a missing argument or a member engine. */
+gz_status_t gz_sign_commit0_stored(gz_sign_t *e, const uint8_t scope[32], gz_action_list_t *out);
 
 /* The exposure records held (C7), for the embedding's checks. */
 size_t gz_sign_exposures(const gz_sign_t *e, const gz_tree_exposure_t **out);

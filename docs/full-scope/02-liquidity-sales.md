@@ -376,3 +376,36 @@ SAFE lane throughout (transaction building, the safety rule, the signer, the tow
 | Tower forward-step blob, watcher bundle | 3 |
 | Tests: unit, simulator, regtest R-SA-1 to R-SA-6, signet milestone | 12 |
 | **Total** | **about 68** (draft 1 said 58; the review judged that optimistic) |
+
+## 14. PROPOSED (2026-12-10, `docs/design-2026-12/REAL-PAYOUT.md`): coverage, the payout invariant and the leaf kickoff's output
+
+**PROPOSED, not in force, for two reviews and the owner.** Appended rather than edited in place, so that it does not touch text that the open PRs #215 and #222 also change. Where it differs from sections 6.3 and 10 above, this section is the proposal.
+
+**14.1 The payout invariant for 1.1.0 (D-realpayout-1, CRITICAL).**
+- **Why #215's invariant cannot govern sales.** #215 states it in `spec/exit.md` 3.1 and `safety-rule.md` C8 (`8926cab6`): sign a payout only if it pays each member at least what any later state pays it at E. With sales, it refuses every sale, not only C-16's payout. The creation-time payouts above the leaf (the funding distribution, every upper output) pay the creation split, and a buyer is owed more after a sale. In 6.3, B is owed 221,733 at the P₂ frontier against the 200,381 that the payout of the output into the leaf kickoff pays it. The designer accepts exactly that as limited coverage (1242/2:315-337).
+- **For 1.1.0 it is replaced by two rules:**
+  - **I1, coverage.** This file's 6.3 and C-5. A member refuses credit above the least it is paid over every frontier on its path (by E unless the owner adopts 14.2's option), unless it holds its own reserve coin and keeps the deadline E − (n + L + 1)·A − M.
+  - **I2, ordering.** A payout may spend an output only if it cannot become valid less than W blocks after the pre-signed transaction it competes with, wherever that transaction can be forced to confirm after E.
+    - In this file's fixed leaf nothing above a chain can be forced past E by more than its one-block locks, so I1's deadline covers the race and every payout here keeps nSequence 1.
+    - Under a timed leaf (`03-timed-levels.md` section 15), the floor on the leaf kickoff's output needs nSequence d_max + W, and every end-date payout whose output a pre-signed transaction other than a channel's or a poison also spends (each sub-factory output, each stock) needs nSequence W.
+    - This is D-inversiondeep-5 of PR #222 at `777d75c6` in substance.
+- **Fail closed until the owner accepts I1 + I2.** `KICKOFF-PAYOUT.md`:143 forbids any payout on an output "whose split a later state can change". By 14.1 that includes the upper payouts once a sale exists, so until then **no K ≥ 2 sale is signed**, and no payout stands on a timed leaf's kickoff output.
+- **For 1.0.0.** #215's invariant stays: with K = 1 and nothing ever replaced, it is equivalent to I1 + I2. It is for that milestone only (its milestone marker belongs on #215's text in `spec/exit.md` 3.1): in the real 1.0, I1 + I2 replace it.
+
+**14.2 Coverage stays by-E; the loss-only reading is an owner option (D-realpayout-2).**
+- **The default does not change.** 6.3's reading stands: without C-16's payout, the "leaf kickoff only" row pays 0 by E, so coverage is 0 and every sale needs C-5's coin. This is also PR #222's reading at `777d75c6`. It holds until the owner answers `REAL-PAYOUT.md` section 10, question B (fail closed).
+- **The option put to the owner (loss-only).** Nothing but the leaf transaction can spend that output: there is no host path (C-1), and C5 makes it key-path only. Once the leaf transaction confirms, the member is paid by the rows below it, which are already in the minimum. So the frontier is a delay of settled balance, not a loss, and coverage could count loss frontiers only, with the by-E guarantee and the worst-case wait shown apart. Then C-16 option (b) no longer forces a reserve coin on every buyer (B 174,616, sale 2 up to 74,616 in 6.3).
+- **Why it is only an option.** It loosens a member-side safety check, and it is safe only while the classification is right. Under a timed leaf it also needs the lock W of 03 section 15 on the payouts below the version; without it, credit held in a sub-factory or its steps races a payout at E after a late version (#222 `777d75c6`; revinva R2-M1, R3-M1, revinvb H2). The frontier counts 0 again whenever the held records contain any other spender of the output: a payout on it below nSequence d_max + W, a host-alone path, or an end-date payout below the version without its lock W. Test RP-11 pins both readings and that list.
+
+**14.3 C-16 for this file's fixed leaf.**
+- **Under I1 + I2, option (a) is safe.** That is a payout at E on the leaf kickoff's output (lock time E, nSequence 1) for K > 1 leaves. Its only race is one block (the leaf transaction's nSequence 1), and I1's deadline covers it. INVERSION-PLACEMENT (PR #222) reads it as the designer's timeout-sig-tree rule for a fixed leaf (1242/1:351, :971).
+- **What it costs in coverage.** It tightens coverage only by fees: 200,255 against the 200,381 above it in 6.3.
+- **So the block in C-16 (as #215 edits it)** comes from #215's invariant, which also blocks every upper payout (14.1). It lifts if the owner accepts I1 + I2.
+- **It MUST NOT be carried into a timed leaf.** There it races the leaf's relative lock (REAL-PAYOUT.md 3 (a0); reviews revinva M1, revinvb H1). `03-timed-levels.md` section 15 decides that output.
+
+**14.4 Tests (to write first, `REAL-PAYOUT.md` 8).**
+- **RP-2.** Under #215's invariant, the payout of the output into the leaf kickoff is refused after sale 2 (B: 200,381 against 221,733). Under I1 + I2 it is accepted, with B's coverage 174,616 and sale 2 capped at 74,616 without a reserve coin.
+- **RP-11.** Coverage classification, 6.3's example after sale 1 carried into a timed leaf: by-E by default (A = B = 0, any sale by a coinless B refused, nothing signed); with the owner's loss-only term, A 199,871 and B 174,616 exactly, sale 2 of 74,616 accepted and 74,617 refused; the frontier counts 0 again when any other spender of the output, a host-alone path, or an unlocked payout below the version is held.
+- **R-SA-2 (i) and (ii)** are unchanged.
+
+**14.5 Decisions.** D-realpayout-1 (CRITICAL, the invariant), D-realpayout-2 (OPTIONS, coverage: by-E by default, loss-only put to the owner), D-realpayout-3's 02 part (C-16 (a) kept for the fixed leaf), and D-realpayout-8's 02 part (end-date payouts here keep nSequence 1; the lock W is for a timed leaf only), in `REAL-PAYOUT.md` 9. PR #222 at `777d75c6` agrees with 14.1's I2, with 14.3, and with 14.2's default (its option (b) counts the frontier as 0).

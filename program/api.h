@@ -47,6 +47,10 @@ typedef struct gzp_api {
     char attention_dropped_said[512]; /* the dropped items last logged: said again only when they change */
     int node_running;                 /* the node has finished its start (the view is rebuilt) */
     int lock_pending;                 /* locked: the loop stops the node, then waits for an unlock */
+    int lw_runs;                      /* the locked watcher runs (lwatch.h, SL2-D1) */
+    const char *lw_reason;            /* its watching.reason (local-api.md 4.7), or NULL */
+    int lw_watching;                  /* it watches at least one channel */
+    int lw_take_out;                  /* its bundle does not run as written: something to take out (rev207b M-4) */
     uint64_t views_received[8];       /* view NOTIFYs by kind (kinds 0-6, 7 = any other), said at close in the test build */
     int setup_done;                   /* finish-setup in this run, or a wallet that existed at start */
     const char *network;              /* "signet" or "testnet4" */
@@ -80,6 +84,9 @@ typedef struct gzp_api {
     void *command_ctx;
     /* host: the recover calls' reads (api_recover.h; P5 step 6), or NULL */
     struct gzp_recover *recover;
+    /* the cooperative close's calls (api_close.h): their previews, and the node they read; NULL: none */
+    struct gzp_close *close;
+    struct gz_node **node;
     const char *answer_rid;          /* while a held call's answer is written: its request id */
 } gzp_api_t;
 

@@ -23,8 +23,13 @@ agree.
               anchor-only child (S12 steps 2 and 3, R7, R8)
 
 Core versions: core_bins() finds them from GZ_BITCOIN_BIN and every
-GZ_BITCOIN_BIN_<x> (for example GZ_BITCOIN_BIN_29_0, GZ_BITCOIN_BIN_29_1),
+GZ_BITCOIN_BIN_<x> (for example GZ_BITCOIN_BIN_29_0, GZ_BITCOIN_BIN_29_2),
 each named by what its bitcoind -version says.
+
+The floor: every Node runs Bitcoin Core 29.2 or later (tools/core-floor.py,
+CVE-2025-62861) and stops the test with the reason otherwise; only a node
+started with old_ok=True, kept older on purpose to test older relay policy
+(program_regtest_helpers' 29.0), is let below it.
 """
 import base64
 import hashlib
@@ -54,7 +59,7 @@ def btc_kvb(sat_vb):
 
 
 def core_version(bindir):
-    """('29.1', 290100) for the bitcoind in bindir, or None."""
+    """('29.2', 290200) for the bitcoind in bindir, or None."""
     exe = os.path.join(bindir, "bitcoind")
     if not os.path.exists(exe):
         return None
@@ -67,8 +72,17 @@ def core_version(bindir):
     return name, major * 10000 + minor * 100 + patch
 
 
+def require_core_floor(bindir):
+    """Stops the test (SystemExit, with tools/core-floor.py's reason) unless the
+    bitcoind in bindir is Bitcoin Core 29.2 or later."""
+    r = subprocess.run([sys.executable, "-I", os.path.join(TOOLS, "core-floor.py"), bindir],
+                       capture_output=True, text=True, timeout=120)
+    if r.returncode != 0:
+        raise SystemExit((r.stderr or r.stdout).strip() or "FAIL: tools/core-floor.py refused %s" % bindir)
+
+
 def core_bins():
-    """{'29.0': bindir, '29.1': bindir, ...} from GZ_BITCOIN_BIN and GZ_BITCOIN_BIN_*."""
+    """{'29.0': bindir, '29.2': bindir, ...} from GZ_BITCOIN_BIN and GZ_BITCOIN_BIN_*."""
     found = {}
     for k in sorted(os.environ):
         if k == "GZ_BITCOIN_BIN" or k.startswith("GZ_BITCOIN_BIN_"):
@@ -88,10 +102,13 @@ class Node:
     floor: -minrelaytxfee in sat/vB (None: the version's default). The
     block-making floor goes to zero with it, so whatever the node relays it
     also mines. listen: a peer port on 127.0.0.1 (for Net); listen=False is
-    a node alone, as program_slice1's."""
+    a node alone, as program_slice1's. old_ok: let a Core below the 29.2
+    floor run (only for a node kept older on purpose; require_core_floor)."""
 
     def __init__(self, bindir, work, name, floor=None, maxmempool=None, incremental=None, listen=True,
-                 extra=()):
+                 extra=(), old_ok=False):
+        if not old_ok:
+            require_core_floor(bindir)
         self.bin, self.name = bindir, name
         self.dir = os.path.join(work, name)
         shutil.rmtree(self.dir, ignore_errors=True)
@@ -113,6 +130,11 @@ class Node:
         if maxmempool is not None:
             a += ["-maxmempool=%d" % maxmempool]
         a += list(extra) + ["-printtoconsole=0", "-daemon=0"]
+        self.args = a
+        self._launch(a)
+
+    def _launch(self, a):
+        name = self.name
         self.proc = subprocess.Popen(a, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(240):
             if self.proc.poll() is not None:
@@ -126,6 +148,13 @@ class Node:
             raise SystemExit("bitcoind %s did not start" % name)
         self.version = self.rpc("getnetworkinfo")["version"]
         self.wallets = set()
+
+    def restart(self, *extra):
+        """Stops the node and starts it again on the same folder and ports, with `extra`
+        options for this start (-persistmempool=0: its mempool is not read back, every
+        unconfirmed transaction is dropped). Wallets are loaded again when next used."""
+        self.stop()
+        self._launch(self.args + list(extra))
 
     # -- calls ---------------------------------------------------------------
     def rpc(self, method, *params, wallet=None, **named):
@@ -264,7 +293,8 @@ class Shim:
         os.replace(tmp, self.control_file)
 
     def control(self, **kv):
-        """Set (or, with None, clear) control fields: package, hide, freeze_at, mempool_min, refuse, lie."""
+        """Set (or, with None, clear) control fields: package, hide, freeze_at, mempool_min, refuse, refuse_spend, lie,
+        drop."""
         for k, v in kv.items():
             if v is None:
                 self.ctl.pop(k, None)
@@ -294,6 +324,13 @@ class Shim:
         left = [] if txid is None else [t for t in self.ctl.get("refuse", []) if t != txid]
         self.control(refuse=left or None)
 
+    def refuse_spend(self, txid, vout):
+        """Posts of any transaction spending txid:vout are refused, 400, and never reach the node."""
+        self.control(refuse_spend=sorted(set(self.ctl.get("refuse_spend", [])) | {"%s:%d" % (txid, vout)}))
+
+    def unrefuse_spend(self):
+        self.control(refuse_spend=None)
+
     def lie(self, txid, depth):
         """This server claims txid confirmed `depth` deep, with a forged Merkle branch."""
         self.control(lie=dict(self.ctl.get("lie", {}), **{txid: depth}))
@@ -306,6 +343,10 @@ class Shim:
 
     def set_mempool_min(self, sat_vb):
         self.control(mempool_min=sat_vb)
+
+    def refuse_posts(self, on):
+        """Every POST (a broadcast, a package) answered 503 and passed to no node, while on."""
+        self.control(refuse_post=True if on else None)
 
     # -- requests ------------------------------------------------------------
     def request(self, path, body=None, ctype="text/plain"):

@@ -938,6 +938,261 @@ static void signer_keys(void)
         }
 }
 
+/* ------------------------------------------------ C4: the gate on the held set */
+
+/* Built on tentative owner decisions (2026-12-07). DESIGN-2-BUILD.md 4.1
+ * piece C4 (safety-rule.md 12, SR-9): the profile of a design-2 factory is
+ * derived from what the member holds (its tree and its payouts, unsigned,
+ * as the creation tier listed them) and passes only if the rules build
+ * exactly that again. The held set below is member 2's of a T1-4 tree. */
+#define C4_OWN 1u
+#define C4_MAX (GZ_TREE_MAX_NODES + GZ_PAYOUT_MAX)
+static uint8_t C4_BYTES[C4_MAX][64 + 43 * GZ_PAYOUT_MAX_MEMBERS];
+static const uint8_t *C4_TX[C4_MAX];
+static size_t C4_LEN[C4_MAX];
+static size_t C4_N;
+static gz_tree_t C4_T;
+static gz_payouts_t C4_PS;
+static uint8_t C4_SCR[GZ_TREE_MAX_MEMBERS][34];
+static uint8_t C4_BUF[GZ_PAYOUT_TX_MAX];
+static gz_tree_build_in_t C4_IN;
+static gz_tree_participant_t C4_PARTS[GZ_TREE_MAX_MEMBERS + 1];
+
+/* The held set of a T1-n tree at `rate`, every payout with `scripts` at lock time E. */
+static void c4_hold(uint32_t n, uint64_t rate, uint32_t E, const uint8_t (*scripts)[34])
+{
+    uint32_t i;
+    size_t len;
+    uint8_t txid[32], sighash[32];
+    d2_funded(n, rate, 100000, &C4_IN);
+    CHECK(gz_tree_payouts(&TREE, E, rate, &PAY) == GZ_PAYOUT_OK);
+    C4_N = 0;
+    for (i = 0; i < TREE.n_nodes; i++, C4_N++) {
+        memcpy(C4_BYTES[C4_N], TREE.node[i].tx, TREE.node[i].tx_len);
+        C4_LEN[C4_N] = TREE.node[i].tx_len;
+        C4_TX[C4_N] = C4_BYTES[C4_N];
+    }
+    for (i = 0; i < PAY.n; i++, C4_N++) {
+        CHECK(gz_payout_tx(&PAY, &PAY.p[i], scripts, C4_BYTES[C4_N], sizeof C4_BYTES[C4_N], &len, txid, sighash)
+              == GZ_PAYOUT_OK);
+        C4_LEN[C4_N] = len;
+        C4_TX[C4_N] = C4_BYTES[C4_N];
+    }
+    memcpy(C4_PARTS[0].factory_key, HOST, 33);
+    for (i = 0; i < n; i++) memcpy(C4_PARTS[1 + i].factory_key, MEMBERS[i], 33);
+}
+
+static gz_tree_held_d2_t c4_input(void)
+{
+    gz_tree_held_d2_t h;
+    memset(&h, 0, sizeof h);
+    h.bi = &C4_IN;
+    h.crypto = &CR;
+    h.end_height = END;
+    h.own = C4_OWN;
+    h.own_script = SCRIPTS[C4_OWN];
+    h.held_tx = C4_TX;
+    h.held_len = C4_LEN;
+    h.n_held = C4_N;
+    h.t = &C4_T;
+    h.ps = &C4_PS;
+    h.scripts = C4_SCR;
+    h.buf = C4_BUF;
+    h.cap = sizeof C4_BUF;
+    return h;
+}
+
+/* The profile from the held tree's bytes, the payouts verified by the held-set check. */
+static gz_tree_profile_t c4_profile(gz_tree_held_d2_t *h)
+{
+    gz_tree_profile_in_t in;
+    memset(&in, 0, sizeof in);
+    in.t = &TREE;
+    in.participants = C4_PARTS;
+    in.n_participants = (size_t)TREE.n_members + 1;
+    in.funding_txid = TREE.node[0].spent_txid;
+    in.funding_vout = TREE.node[0].spent_vout;
+    in.end_height = END;
+    in.lstock_csv = 144;
+    in.crypto = &CR;
+    in.n_payouts = PAY.n;
+    in.design2_payouts = gz_tree_held_d2_payouts;
+    in.design2_ctx = h;
+    return gz_tree_profile(&in);
+}
+
+/* One held byte changed, the check run, the byte put back. */
+static int c4_with_byte(size_t item, size_t at)
+{
+    gz_tree_held_d2_t h = c4_input();
+    int r;
+    C4_BYTES[item][at] ^= 1;
+    r = gz_tree_held_d2_check(&h);
+    C4_BYTES[item][at] ^= 1;
+    return r;
+}
+
+static void c4_held_set(void)
+{
+    gz_tree_held_d2_t h;
+    uint8_t swapped[GZ_TREE_MAX_MEMBERS][34];
+    uint32_t n;
+    size_t i, t_nodes;
+    for (n = 3; n <= 16; n += 13) {
+        payout_scripts(n);
+        c4_hold(n, 100, END, (const uint8_t(*)[34])SCRIPTS);
+        t_nodes = TREE.n_nodes;
+        h = c4_input();
+        /* held exactly as built: passes, and the profile is design 2 */
+        CHECK(gz_tree_held_d2_check(&h) == 1);
+        CHECK(c4_profile(&h) == GZ_PROFILE_DESIGN2);
+        CHECK(C4_N == t_nodes + PAY.n && PAY.n == 1 + (TREE.n_nodes - 1 - n) + 2 * n);
+        /* every held transaction matters: a tree transaction, each payout, at
+         * its lock time, its own output's amount and an anchor */
+        CHECK(c4_with_byte(0, 10) == 0);
+        CHECK(c4_with_byte(t_nodes - 1, C4_LEN[t_nodes - 1] - 5) == 0);
+        for (i = t_nodes; i < C4_N; i++) {
+            CHECK(c4_with_byte(i, C4_LEN[i] - 1) == 0);           /* lock time */
+            CHECK(c4_with_byte(i, 42) == 0);                       /* nSequence */
+            CHECK(c4_with_byte(i, 47) == 0);                       /* the first output's amount */
+        }
+        /* a held transaction with one byte more (the same bytes first): refused, the
+         * tree's and a payout's; the length is part of what is compared */
+        for (i = 0; i < C4_N; i += C4_N - 1) {
+            C4_BYTES[i][C4_LEN[i]] = 0;
+            C4_LEN[i]++;
+            CHECK(gz_tree_held_d2_check(&h) == 0);
+            C4_LEN[i]--;
+        }
+        /* control: the check reads the bytes it is given, the same ones again pass */
+        CHECK(gz_tree_held_d2_check(&h) == 1);
+        /* one payout fewer, or one more (the last held again), or two swapped */
+        h.n_held = C4_N - 1;
+        CHECK(gz_tree_held_d2_check(&h) == 0);
+        h.n_held = C4_N;
+        C4_TX[C4_N] = C4_TX[C4_N - 1]; C4_LEN[C4_N] = C4_LEN[C4_N - 1];
+        h.n_held = C4_N + 1;
+        CHECK(gz_tree_held_d2_check(&h) == 0);
+        h.n_held = C4_N;
+        C4_TX[t_nodes + 1] = C4_BYTES[t_nodes + 2]; C4_LEN[t_nodes + 1] = C4_LEN[t_nodes + 2];
+        CHECK(gz_tree_held_d2_check(&h) == 0);
+        C4_TX[t_nodes + 1] = C4_BYTES[t_nodes + 1]; C4_LEN[t_nodes + 1] = gz_payout_tx_len(&PAY.p[1]);
+        CHECK(gz_tree_held_d2_check(&h) == 1);
+        /* the member's own script: another member's position, or another script */
+        h.own = 0;
+        CHECK(gz_tree_held_d2_check(&h) == 0);
+        h.own = C4_OWN;
+        h.own_script = SCRIPTS[0];
+        CHECK(gz_tree_held_d2_check(&h) == 0);
+        h.own_script = SCRIPTS[C4_OWN];
+        /* payouts signed with members 1 and 2's scripts swapped: consistent, but not this member's */
+        memcpy(swapped, SCRIPTS, sizeof swapped);
+        memcpy(swapped[0], SCRIPTS[1], 34); memcpy(swapped[1], SCRIPTS[0], 34);
+        c4_hold(n, 100, END, (const uint8_t(*)[34])swapped);
+        h = c4_input();
+        CHECK(gz_tree_held_d2_check(&h) == 0);
+        CHECK(c4_profile(&h) == GZ_PROFILE_UNKNOWN);
+        /* payouts at lock time E - 1 held, checked at E */
+        c4_hold(n, 100, END - 1, (const uint8_t(*)[34])SCRIPTS);
+        h = c4_input();
+        CHECK(gz_tree_held_d2_check(&h) == 0);
+        /* the rules at another rate than the payouts were built at */
+        c4_hold(n, 100, END, (const uint8_t(*)[34])SCRIPTS);
+        h = c4_input();
+        C4_IN.tree_feerate = 101;
+        CHECK(gz_tree_held_d2_check(&h) == 0);
+        C4_IN.tree_feerate = 100;
+        CHECK(gz_tree_held_d2_check(&h) == 1);
+        /* an INTERIM profile given as the rules: refused */
+        C4_IN.profile = GZ_TREE_PROFILE_INTERIM;
+        CHECK(gz_tree_held_d2_check(&h) == 0);
+        C4_IN.profile = GZ_TREE_PROFILE_D2;
+        /* the profile's tree is not the held one: refused by the adapter */
+        TREE.node[1].tx[10] ^= 1;
+        CHECK(gz_tree_held_d2_payouts(&h, &TREE) == 0);
+        TREE.node[1].tx[10] ^= 1;
+        CHECK(gz_tree_held_d2_payouts(&h, &TREE) == 1);
+        CHECK(gz_tree_held_d2_payouts(NULL, &TREE) == 0 && gz_tree_held_d2_payouts(&h, NULL) == 0);
+        h.cap = GZ_PAYOUT_TX_MAX - 1;
+        CHECK(gz_tree_held_d2_check(&h) == 0);
+        h.cap = sizeof C4_BUF;
+        h.held_tx = NULL;
+        CHECK(gz_tree_held_d2_check(&h) == 0);
+    }
+}
+
+/* channel.md 19, SIM-CH-13, 14 and 22, at the gate (no channel engine
+ * exists yet: the gate's answer is what such an engine acts on). Each asserts
+ * what the member is credited. */
+static void sim_ch_13_14_22(void)
+{
+    gz_tree_held_d2_t h;
+    gz_tree_profile_t prof;
+    gz_tree_profile_in_t in;
+    payout_scripts(4);
+    /* SIM-CH-13 and 22 (L1): an INTERIM factory, a payment toward the member
+     * offered: refused, the balance stays 0; a 13th payment refused alike */
+    {
+        gz_tree_build_in_t bi;
+        gz_tree_params_t prm;
+        t1_inputs(4, GZ_TREE_PROFILE_INTERIM, &prm, &bi);
+        CHECK(gz_tree_build(&bi, &CR, &INTERIM_TREE) == GZ_TREE_B_OK);
+        memcpy(C4_PARTS[0].factory_key, HOST, 33);
+        for (uint32_t i = 0; i < 4; i++) memcpy(C4_PARTS[1 + i].factory_key, MEMBERS[i], 33);
+        memset(&in, 0, sizeof in);
+        in.t = &INTERIM_TREE;
+        in.participants = C4_PARTS;
+        in.n_participants = 5;
+        in.funding_txid = INTERIM_TREE.node[0].spent_txid;
+        in.funding_vout = INTERIM_TREE.node[0].spent_vout;
+        in.end_height = END;
+        in.lstock_csv = 144;
+        in.crypto = &CR;
+        CHECK(gz_tree_zb_check(&in, 0, 50000, &prof) == GZ_ZB_REFUSED && prof == GZ_PROFILE_INTERIM);
+        CHECK(gz_tree_zb_check(&in, 0, 1, &prof) == GZ_ZB_REFUSED);
+        CHECK(gz_tree_zb_check(&in, 0, 0, &prof) == GZ_ZB_OK);           /* owed nothing stays nothing */
+        /* the same tree with a payout verifier that would pass: still never credited */
+        h = c4_input();
+        in.n_payouts = 1;
+        in.design2_payouts = gz_tree_held_d2_payouts;
+        in.design2_ctx = &h;
+        CHECK(gz_tree_zb_check(&in, 0, 50000, &prof) == GZ_ZB_REFUSED && prof == GZ_PROFILE_UNKNOWN);
+    }
+    /* a design-2 factory: credited */
+    c4_hold(4, 100, END, (const uint8_t(*)[34])SCRIPTS);
+    h = c4_input();
+    memset(&in, 0, sizeof in);
+    in.t = &TREE;
+    in.participants = C4_PARTS;
+    in.n_participants = 5;
+    in.funding_txid = TREE.node[0].spent_txid;
+    in.funding_vout = TREE.node[0].spent_vout;
+    in.end_height = END;
+    in.lstock_csv = 144;
+    in.crypto = &CR;
+    in.n_payouts = PAY.n;
+    in.design2_payouts = gz_tree_held_d2_payouts;
+    in.design2_ctx = &h;
+    CHECK(gz_tree_zb_check(&in, 0, 30000, &prof) == GZ_ZB_OK && prof == GZ_PROFILE_DESIGN2);
+    CHECK(gz_tree_zb_check(&in, 30000, 60000, &prof) == GZ_ZB_OK);
+    /* rule switched off: no payout verifier, or no payouts held: not design 2, refused */
+    in.design2_payouts = NULL;
+    CHECK(gz_tree_zb_check(&in, 0, 30000, &prof) == GZ_ZB_REFUSED && prof == GZ_PROFILE_UNKNOWN);
+    in.design2_payouts = gz_tree_held_d2_payouts;
+    in.n_payouts = 0;
+    CHECK(gz_tree_zb_check(&in, 0, 30000, &prof) == GZ_ZB_REFUSED);
+    in.n_payouts = PAY.n;
+    /* SIM-CH-14: the gate fails after a balance exists (one held payout's
+     * amount corrupted): gate_failed, nothing more credited, and the owed
+     * amount is never lowered (a lower one is refused too) */
+    C4_BYTES[TREE.n_nodes + 1][47] ^= 1;
+    CHECK(gz_tree_zb_check(&in, 30000, 60000, &prof) == GZ_ZB_GATE_FAILED && prof == GZ_PROFILE_UNKNOWN);
+    CHECK(gz_tree_zb_check(&in, 30000, 30000, &prof) == GZ_ZB_GATE_FAILED);
+    CHECK(gz_tree_zb_check(&in, 30000, 0, &prof) == GZ_ZB_GATE_FAILED);
+    C4_BYTES[TREE.n_nodes + 1][47] ^= 1;
+    CHECK(gz_tree_zb_check(&in, 30000, 60000, &prof) == GZ_ZB_OK && prof == GZ_PROFILE_DESIGN2);
+}
+
 int main(void)
 {
     gz_tree_secp_crypto(test_ctx(), &CR);
@@ -951,5 +1206,7 @@ int main(void)
     b4_bytes();
     b4_refusals_and_rules_off();
     signer_keys();
+    c4_held_set();
+    sim_ch_13_14_22();
     return check_done();
 }

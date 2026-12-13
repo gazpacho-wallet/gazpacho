@@ -25,6 +25,8 @@ Slice 2 is the first slice where a member holds a balance (a payment, `docs/SLIC
 
 ### 2.1 The member-side zero-balance gate for INTERIM trees
 
+[MILESTONE-ONLY] MT-47, The zero-balance gate's INTERIM parts. Here: the gate's INTERIM branch (its design-2 re-run stays). Real 1.0: the INTERIM branch retired; the design-2 re-run stays. Designed: `docs/design-2026-12/DESIGN-2-BUILD.md` 2.4.
+
 **What.** The member's own wallet credits nothing to a factory unless the tree and payouts it holds pass every design-2 check again. On an INTERIM tree that means no balance, ever [V: `spec/safety-rule.md` section 12, "The zero-balance gate"].
 
 **Why it must come first.** On an INTERIM tree the host alone can take every output after its timeout. The host-side rules (the H15 hold, the owed snapshot that fails closed, the tree-type checks) are the host's own policy. A hostile host just does not run them. Only the member's own wallet can protect the member [I; the coordinator's fidelity review of P5, 2026-12-06].

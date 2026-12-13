@@ -52,6 +52,8 @@ Marks, as in the specifications: **[S]** a primary source checked first-hand; **
 
 **What must exist before any member balance exceeds zero** (owner decision 1; `docs/design-2026-12/ROADMAP.md` 2): design 2 built and checked by the member (DESIGN-2-BUILD's critical path, 4.1), the zero-balance gate on the held set (`d2:C4` on #153), the member's on-chain responders (SL2-D1 to SL2-D3), above the cap a counting copy acknowledging `d2:JR-1`'s contents and the penalty data (SL2-D2 off the device, or the tower), and a running watcher or registered tower, checked by the gate (row 178, "No funding without a watcher"). The pieces of section 3 are ordered so that everything that does not need a balance (the channel engine at zero balance, the payment engine in the simulator, the program wiring) proceeds now.
 
+**B0-3 gate condition (2026-12-12, #234 fix round 1).** Spare rule 1, the minimum spare (`spec/terms.md` 4.2a), may be built, signed and exited at zero balance. A rule-1 factory holds no member balance until the M2 fix lands: #215's payout on the leaf kickoff's output, or an equivalent that pays a coinless member at least its capacity at E without a wallet coin. The zero-balance gate enforces this (`spec/safety-rule.md` 12, "The gate in code"). The owner chooses the spare's amount among `terms.md` D-b03spec-1's options (OD-16; recommended (e), with D2B-21). Balance gate B0-3 closes only when both are built.
+
 ---
 
 ## 1. Sources, and how each was read

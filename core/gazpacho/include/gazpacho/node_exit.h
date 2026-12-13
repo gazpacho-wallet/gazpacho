@@ -57,6 +57,10 @@ typedef struct {
      * "The sweep destination": after a rollback of the mark file no taken index
      * is given again; rev2nd181 L1). Not called when none is saved. NULL: none. */
     void (*dest_floor)(void *ctx, uint32_t next);
+    /* The cooperative close (spec/close.md, H40): the P2TR script (34 bytes) of receive index `index` of the
+     * wallet's BIP 86 chain, the factory's destination, so that its close pays the host where its recovery
+     * would. 1, or 0 when it cannot be had. NULL: the host does not close (503 close_unavailable). */
+    int (*dest_script)(void *ctx, uint32_t index, uint8_t script[34]);
 } gz_node_exit_port_t;
 
 /* The host's recovery engine of `scope`, for the local API's reads (spec/local-api.md 15.6; P5 build step 6,
@@ -67,5 +71,44 @@ typedef struct {
 struct gz_node;
 const gz_xe_t *gz_node_exit_engine(const struct gz_node *c, const uint8_t scope[32], gz_node_exit_key_t *key,
                                 uint32_t *dest, int *held);
+
+/* The cooperative close of `scope` as the local API shows it (local-api.md 16.1's `close`, 16.5; closeslot.c),
+ * read on the executor's thread between node calls like gz_node_exit_engine. */
+typedef struct {
+    int host;                  /* the host's own view of its factory */
+    const char *approval;      /* member: "needed", "given" or "declined" (Slice 1.5: E_life is never reached) */
+    const char *state;         /* "asked", "signing", "unfinished", "held", "broadcast", "confirming", "buried",
+                                * "dead", or NULL: no close */
+    uint64_t amount_sat;       /* b: what the close pays this party (the host: its output) */
+    int has_txid;
+    uint8_t txid[32];          /* the latest signed close, internal order */
+    int has_check;
+    uint8_t check_id[32];
+    int payments_paused;
+    uint32_t n_members;
+    uint32_t ready, answered;  /* host: bit j for member j (1-based) */
+    uint64_t feerate;          /* host: the check's rate, sat/kvB */
+    uint64_t fee_sat;          /* host: the close's fee at that rate, once a check is out */
+    uint32_t end_height;       /* E: the factory's end */
+    uint32_t tip;              /* the node's tip, 0 when in doubt */
+} gz_node_close_view_t;
+
+/* 1 with `v` filled when the node holds the close basis of `scope` (a Live factory); 0 otherwise. */
+int gz_node_close_view(const struct gz_node *c, const uint8_t scope[32], gz_node_close_view_t *v);
+
+/* The host's close preview (local-api.md 16.5): the close the host would propose now at `rate` sat/kvB, with
+ * every member's amount from its own records (Slice 1.5, INTERIM: 0). NULL with `pv` filled, or the error
+ * code: "member_factory", "not_live", "too_late", "already_closing", "recovering", "chain_in_doubt",
+ * "too_large", "bad_value". */
+typedef struct {
+    uint32_t n_members;
+    uint64_t member_sat[32];   /* member j at [j - 1] */
+    uint64_t host_sat, fee_sat, anchor_sat;
+    uint32_t vsize;
+    uint64_t rate;
+    uint32_t tip;
+} gz_node_close_preview_t;
+const char *gz_node_close_preview(const struct gz_node *c, const uint8_t scope[32], uint64_t rate,
+                                  gz_node_close_preview_t *pv);
 
 #endif

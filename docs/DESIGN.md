@@ -4,6 +4,8 @@ The current design, consolidated. 2026-11-11; owner decisions of 11 and 12 Nov a
 
 How it got here, with dates, findings and superseded ideas, is in `RECORD.md`. Where the two differ, this file is the one in force. The illustrated version is `design.html`.
 
+**The first milestone is not the real 1.0.** Several measures below exist only because of today's build (the advanceless tree, one member per leaf, no sales, INTERIM trees, among others). Each is marked `[MILESTONE-ONLY]` where it is stated, with what replaces it in the real 1.0; the list is `MILESTONE-TEMPORARY.md`, the real 1.0's designs are in `full-scope/`.
+
 ## 1. What Gazpacho is
 
 One program that lets a person join a SuperScalar channel factory as a **member** or run one as a **host**. It carries its own small Lightning node for factory channels and an ordinary on-chain wallet, and reads the chain through Electrum-style servers or the user's own node. It needs no modified node software. First releases are signet-only; the code for mainnet exists and is switched off.
@@ -73,6 +75,8 @@ The full definition is `spec/safety-rule.md`. In brief:
 - **Away protection:** about two weeks to respond to an old state in 1.0.0, the channel's revocation window (the design's figure, not measured; `spec/safety-rule.md` sections 7 and 8). In 1.1.0 a member above its coverage may have under a day.
 - A new safety or joining rule is normally a reviewed change to the safe-to-sign module, proposed through a SIP.
 
+[MILESTONE-ONLY] MT-33, No on-chain reserve; old-state window equal to the revocation window. Here: no on-chain reserve, and about two weeks to answer an old state. Real 1.0: a member above its coverage keeps a small on-chain coin (decision 5); under a timed layer such a member may have about a day (03). Designed: `docs/full-scope/02-liquidity-sales.md` 6.3; `docs/full-scope/03-timed-levels.md` 7.
+
 ## 7. The factory
 
 - **1.0.0 trees are advanceless** (owner decision 9, 2026-11-12): every interior level is fixed, with no timed (Decker-Wattenhofer) levels. Timed levels and layer updates arrive with 1.1.0, together with liquidity sales. Extending a factory's life always means rotation to a new funding output; refresh in place is never used. This replaces the earlier "full layered tree in the first release".
@@ -86,6 +90,10 @@ The full definition is `spec/safety-rule.md`. In brief:
 - Size: tens of members, the designer's scale. Today the program forms factories of at most 23 members (the signing engine's limits, `docs/notes/big-factory.md`); raising that is staged, 64 first. The code's bounds still differ (design 2's distribution transaction caps at 230, the tree builder at 256), and one stated maximum is an open point (`spec/exit.md` open points 16 and 47). Routine tests at smaller sizes. *Changed 2026-12-10 (independent verification, L2): this line said "Target size 512 members", which no bound in the code allows.*
 - Not in the first release: JIT channels, swap-in and swap-out, members adding their own coins, several hosts per factory.
 - **Shared leaves come with sales in 1.1.0** (agreed with SuperScalar, 11 Nov). 1.0.0 has one member per leaf (K = 1). In 1.1.0 shared leaves (K > 1) arrive with sales of receiving room under the design's "limited coverage": each member's coverage is fixed when the factory is built and shown beside the balance. Each sale spends only the host's spare liquidity and makes a **new channel** for the buyer; existing channels never move, so a member can hold several channels in one factory (`ux/decisions.md` 5).
+
+[MILESTONE-ONLY] MT-31, Advanceless tree. Here: section 7's first two bullets (advanceless, K = 1) and its last (shared leaves "in 1.1.0"). Real 1.0: shared leaves (K > 1) whose sales chain new pseudo-Spilman states, and at most one timed layer if signet shows stock running out. Designed: `docs/full-scope/02-liquidity-sales.md` 4; `docs/full-scope/03-timed-levels.md` 4.
+
+[MILESTONE-ONLY] MT-32, Member cap of 23 (about 10 with payouts). Here: the 23-member limit of the size bullet above. Real 1.0: 64 members, 127 after signet measurements. Designed: `docs/full-scope/05-member-cap.md` 6.2.
 
 ## 8. Messages and channel format
 
@@ -147,6 +155,8 @@ Full detail in `docs/LOBBY.md`.
 - **Screens:** a local web interface served by the C program on the local machine only, with sign-in by the wallet passphrase, which also decrypts the files (owner decisions 13 and 14; first run protected by a one-use start token the program opens itself), a session token kept out of cookies, and refusal of requests from other sites (`spec/local-api.md`). Slice 1 ships with it, and every Slice 1 action is done through it (owner decision 11). Keys and channel state never enter the browser, with one exception: the 24 words may be shown in it, and typed into it for the backup check and a restore, under fixed key-handling rules (owner decision 12, 2026-11-12, which replaces the earlier "never"): loopback only; shown at creation and on reveal after a fresh sign-in; never in URLs, logs, events, caches or page storage; no clipboard copy by default; cleared from the page after display; the check never says which position is wrong; attempt limits; the program wipes its copies after use (`spec/local-api.md` section 12.7).
 - **Reminders:** countdowns in the app first. Other channels and ways to act while away are in `docs/AWAY.md`.
 
+[MILESTONE-ONLY] MT-34, Payout to one wallet. Here: payout to one wallet. Real 1.0: derived addresses of the same wallet per factory (decision 6), if the owner folds 1.1.0 into the real 1.0 (README 5 (a)). Designed: not yet designed.
+
 ## 14. Changing the rules
 
 SuperScalar Improvement Proposals, `docs/sips/`. Request in a set format, open discussion, ACK or NACK on record, then separate decisions on approval and on shipping.
@@ -171,6 +181,8 @@ SuperScalar Improvement Proposals, `docs/sips/`. Request in a set format, open d
 | M5 | Hardening of the outer pieces; Electrum backend; a node of our own for controlled-chain tests | |
 | M6 | First release candidate on signet | |
 
+[MILESTONE-ONLY] MT-35, Release names: "1.0.0" is the first milestone, "1.1.0" holds real-1.0 features. Here: this table's "1.0.0" and "1.1.0". Real 1.0: the full set of `docs/full-scope/README.md` 1.1; the milestone renamed by the owner's choice (README 5). Designed: `docs/full-scope/README.md` 1.1.
+
 Slices are defined in `docs/SLICES.md`.
 
 ## 17. Not designed yet
@@ -184,3 +196,5 @@ An independent check of the full-scope feature list (`docs/reviews/verifyscope-2
 - **Sales in 1.1.0** (section 7's shared leaves) are blocked until the stock's host path is settled (H1, `spec/exit.md` open point 45), with at most one timed layer, and only with them (open point 46).
 - **Phones** (M8): the designer's liveness model assumes phones woken by push; Gazpacho is desktop-first. An owner decision.
 - **No key handover** (M1): the decision stands; the reasoning given for it was corrected in `spec/exit.md` 1.1 (open point 41).
+
+[MILESTONE-ONLY] MT-36, No key handover. Here: "No key handover". Real 1.0: still excluded until revisited at the rotation build (owner Q17 (a), choice EL-C2), with the stateless leaf release (b') added beside cooperative signing. Designed: `docs/full-scope/01-early-leave.md` 4.3; `docs/full-scope/01-early-leave.md` 10.

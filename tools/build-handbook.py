@@ -46,6 +46,7 @@ CHAPTERS = [
  ("Record", "docs/RECORD.md", "Background: the dated history of drafts, findings, reviews and decisions. Earlier sections are superseded where later ones differ."),
  ("Lobby research", "docs/LOBBY-research.md", "Background: how comparable systems gather people and handle those who stall, with sources."),
  ("Starting assessment", "docs/ASSESSMENT.md", "Background: what existed at the start. Its estimates are superseded."),
+ ("Milestone-only measures", "docs/MILESTONE-TEMPORARY.md", "Every measure that exists only for the first milestone, where it is marked, and what replaces it in the real 1.0."),
 ]
 
 SOURCES = [

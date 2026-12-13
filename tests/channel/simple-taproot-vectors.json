@@ -1,0 +1,213 @@
+{
+ "htlcs": [
+  {
+   "amount_msat": 1000000,
+   "expiry": 500,
+   "incoming": true,
+   "preimage": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  {
+   "amount_msat": 2000000,
+   "expiry": 501,
+   "incoming": true,
+   "preimage": "0101010101010101010101010101010101010101010101010101010101010101"
+  },
+  {
+   "amount_msat": 2000000,
+   "expiry": 502,
+   "incoming": false,
+   "preimage": "0202020202020202020202020202020202020202020202020202020202020202"
+  },
+  {
+   "amount_msat": 3000000,
+   "expiry": 503,
+   "incoming": false,
+   "preimage": "0303030303030303030303030303030303030303030303030303030303030303"
+  },
+  {
+   "amount_msat": 4000000,
+   "expiry": 504,
+   "incoming": true,
+   "preimage": "0404040404040404040404040404040404040404040404040404040404040404"
+  }
+ ],
+ "params": {
+  "commit_height": 42,
+  "csv_delay": 144,
+  "dust_limit_satoshis": 354,
+  "funding_amount_satoshis": 10000000,
+  "keys": {
+   "derived_local_delayed_pubkey": "0315ec0138eb42f1ab4603042123988d53c854e89d1d87aa4dbb97a57482029c05",
+   "derived_local_htlc_pubkey": "0271e82ef65d5c667159036bfcf662cac2f6c41e38323d148bbbd00fdcd923739e",
+   "derived_remote_htlc_pubkey": "032deba21cf03c42362c9f912094f62ba045a040a2060882ba1ed3abf1f664a47d",
+   "derived_remote_payment_pubkey": "03595f2ef2a51d2250a21077dbea4a7fc3ce550f10676996bf63719e2a71d1f4c9",
+   "derived_revocation_pubkey": "03d4c77088d346bce67c13bbbf82ca112588f4b1c9595a1f8af3be9b2f95a109a0",
+   "local_delayed_payment_basepoint": "02ae68d8ff4c59864c03a42bbff6c07f9ae18047e0daa9bc40d07c410f9a0f7899",
+   "local_delayed_payment_basepoint_secret": "83ccf0b638c514db5ebefdc6cbf901505e2bb20edb2bb7248ce1a51523325f9b",
+   "local_funding_privkey": "20ae2d254ab29afd3dcbf8744a5b88d06070f55a4bd5532483a093ac4db91277",
+   "local_funding_pubkey": "03b7203dec7c13896b6ff1f58b24f84458c441720a12b5a57426397e22f0a8c78b",
+   "local_htlc_basepoint": "033ce88bf3c8333e242996964ac91ee7cd945bfe4c49668ea10f3211f3d418fbc8",
+   "local_htlc_basepoint_secret": "786eb5024e4851bea3ddc6e40036c81b1efcf50eeed440eedefe5245bde6fc14",
+   "local_payment_basepoint": "03955b6085296cbd2447a1dde0f7e273e19b83e83de1814993b1517aaf193b7f33",
+   "local_payment_basepoint_secret": "277975b5b081a9cbc4834e066d7bb494e4fde4f7637257dd3d312a0ae7cb7754",
+   "local_per_commit_point": "02a0f5a09017c1dec2d30dd54a25dc4037fc5a2aa3832ee3c7b58f3a88a0836287",
+   "local_per_commit_secret": "037b507180b3985cea6396d6a70987cea11ccd05fde49e943a3ea0fe56ee33ed",
+   "local_revocation_basepoint": "02541f962a12e44040a1eb2366fb1351575da51e55869c277091cab73e9279cfba",
+   "local_revocation_basepoint_secret": "23cf84216f3544a1434f8e8aa5a29f29b8774d4149f470802914c1c2517314e8",
+   "remote_commit_local_htlc_pubkey": "03aa94a753869f14bda931f656eb6f8c034fe9793cb51a1e237e9492482d411937",
+   "remote_commit_remote_htlc_pubkey": "03080168ab7a8e4047c6a954b520fb6369b932480bb839e335ee6b63bb181d4320",
+   "remote_commit_revocation_pubkey": "03446f816a86f4515a7478db362644e3e6e24a7e3ed3d49668c9ab9666ac15cbd1",
+   "remote_funding_privkey": "f0c5500a9dbd7cdcd46ced7bdeb937d4dcbf90f9b9357626e7ee54ab024c3df0",
+   "remote_funding_pubkey": "02956e6845a6f346f97c5e028c0f8ab38a76b0124fd7184deab60f682b3e657fdb",
+   "remote_htlc_basepoint": "02932dfbf6737001e3c516696ae3dcd323fd91a01ce7898f7f91ab98eebacc323e",
+   "remote_htlc_basepoint_secret": "51c9b6cf8279def85e3925bc8f16fc0ff100ee7b03ce7c954149ca29c834b684",
+   "remote_payment_basepoint": "03595f2ef2a51d2250a21077dbea4a7fc3ce550f10676996bf63719e2a71d1f4c9",
+   "remote_payment_basepoint_secret": "f1cd3a5ca44b52baf4eacb849fbf06e75aace97477b8bfe31d2b814dbbb562b1",
+   "remote_per_commit_point": "03f261a5addb6f656859484d49bbb730b3adf36aea78eaa3844fd26c3aa251e968",
+   "remote_per_commit_secret": "1f1cd13beffb656c5ff58ffb8dfe551053e98dc7a6e1884c0d6db60e1c7c76ae",
+   "remote_revocation_basepoint": "02c354121ef71922b5cb32fa685c08ac0014b558f96e28f383c45eb28b7da264c3",
+   "remote_revocation_basepoint_secret": "36c4175b91cff9731a63d1472b5b1c4cf3e7b688e87d5fb806b2e8350484e68d"
+  },
+  "nums_point": "02dca094751109d0bd055d03565874e8276dd53e926b44e3bd1bb6bf4bc130a279",
+  "seed": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+ },
+ "scripts": {
+  "accepted_htlc_local_commit": {
+   "internal_key": "03d4c77088d346bce67c13bbbf82ca112588f4b1c9595a1f8af3be9b2f95a109a0",
+   "leaf_hashes": {
+    "success": "1acb571d56481cd7ea0fdbe601063eec88943ce6f5eb29608599e047f74fc7e9",
+    "timeout": "e5e8fd071b9ade6367122afbd8acacc1a6727ddb6d478612af30827590027e03"
+   },
+   "output_key": "029ce82cd1b1f6f975049d58019a7145a3ec9680079969cf929d7d2c4bc9b30637",
+   "pkscript": "51209ce82cd1b1f6f975049d58019a7145a3ec9680079969cf929d7d2c4bc9b30637",
+   "scripts": {
+    "success": "82012088a914b8bcb07f6344b42ab04250c86a6e8b75d3fdbbc6882071e82ef65d5c667159036bfcf662cac2f6c41e38323d148bbbd00fdcd923739ead202deba21cf03c42362c9f912094f62ba045a040a2060882ba1ed3abf1f664a47dac",
+    "timeout": "202deba21cf03c42362c9f912094f62ba045a040a2060882ba1ed3abf1f664a47dad51b26902f401b1"
+   },
+   "tapscript_root": "2a208a0ec3ff8d66e15da435e4b3f2b2921431ef97f646a2fcd5d3a941bae8d4"
+  },
+  "accepted_htlc_remote_commit": {
+   "internal_key": "03446f816a86f4515a7478db362644e3e6e24a7e3ed3d49668c9ab9666ac15cbd1",
+   "leaf_hashes": {
+    "success": "9b14720afa876aa5e6df576307680e7aa1b29a76f30e00b68d943576dbaa35fd",
+    "timeout": "1dbd79c3546a899717323f2238074fc962236b606bd7b37b7d0d4f2fcf0d68cb"
+   },
+   "output_key": "03d09097e7608e7df177ff1cdf507a70f4705b8c8522caa2aec42c685780720dfa",
+   "pkscript": "5120d09097e7608e7df177ff1cdf507a70f4705b8c8522caa2aec42c685780720dfa",
+   "scripts": {
+    "success": "82012088a914b8bcb07f6344b42ab04250c86a6e8b75d3fdbbc68820080168ab7a8e4047c6a954b520fb6369b932480bb839e335ee6b63bb181d4320ad20aa94a753869f14bda931f656eb6f8c034fe9793cb51a1e237e9492482d411937ac",
+    "timeout": "20aa94a753869f14bda931f656eb6f8c034fe9793cb51a1e237e9492482d411937ad51b26902f401b1"
+   },
+   "tapscript_root": "fc6307ca70735f5e144425541f9fe147bd0979243c84eea631bcd9c18c233632"
+  },
+  "funding": {
+   "combined_funding_key": "d91205e7f976b741b1943f594b2ccd3f9d49ec45b2d44589e6c7735e55ded06f",
+   "funding_key": "d0ebb4909d563a7ae1213fddede4ae54132fba0ef0b97ee3f8469191fecd348e",
+   "funding_tx_hex": "02000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000018096980000000000225120d0ebb4909d563a7ae1213fddede4ae54132fba0ef0b97ee3f8469191fecd348e00000000",
+   "pkscript": "5120d0ebb4909d563a7ae1213fddede4ae54132fba0ef0b97ee3f8469191fecd348e"
+  },
+  "local_anchor": {
+   "internal_key": "0315ec0138eb42f1ab4603042123988d53c854e89d1d87aa4dbb97a57482029c05",
+   "leaf_hashes": {
+    "sweep": "2b88a8f3f52386d61d5b3f2d822df659c35214d7360ed05352ad7ddc1ab03912"
+   },
+   "output_key": "02f67ab012701705f3203d132f909a6810ef18c5da4c11d986cb50818803b8344e",
+   "pkscript": "5120f67ab012701705f3203d132f909a6810ef18c5da4c11d986cb50818803b8344e",
+   "scripts": {
+    "sweep": "60b2"
+   },
+   "tapscript_root": "2b88a8f3f52386d61d5b3f2d822df659c35214d7360ed05352ad7ddc1ab03912"
+  },
+  "offered_htlc_local_commit": {
+   "internal_key": "03d4c77088d346bce67c13bbbf82ca112588f4b1c9595a1f8af3be9b2f95a109a0",
+   "leaf_hashes": {
+    "success": "cd4b7ba74d132998f2bcea85f76082f5018e614c86f27f2631b6569c4914320f",
+    "timeout": "dd0bd08b3df902c399f5493a682f6c50c476c89e233ba454e89a234d2d16ffe3"
+   },
+   "output_key": "033e5c3be9f4ce7ae07c28ad5e0eb0ab617c06eeb82b8d6ef10a5bf561848df5f0",
+   "pkscript": "51203e5c3be9f4ce7ae07c28ad5e0eb0ab617c06eeb82b8d6ef10a5bf561848df5f0",
+   "scripts": {
+    "success": "82012088a914b8bcb07f6344b42ab04250c86a6e8b75d3fdbbc688202deba21cf03c42362c9f912094f62ba045a040a2060882ba1ed3abf1f664a47dad51b2",
+    "timeout": "2071e82ef65d5c667159036bfcf662cac2f6c41e38323d148bbbd00fdcd923739ead202deba21cf03c42362c9f912094f62ba045a040a2060882ba1ed3abf1f664a47dac"
+   },
+   "tapscript_root": "f36c8bd45002c5264cfce9944211e7bc6ea974a6b90cf99a87812d18acf28a2a"
+  },
+  "offered_htlc_remote_commit": {
+   "internal_key": "03446f816a86f4515a7478db362644e3e6e24a7e3ed3d49668c9ab9666ac15cbd1",
+   "leaf_hashes": {
+    "success": "a93d6f51723936ed96b67944056f47adcec98b6f881d398af8d60cf16057fbec",
+    "timeout": "6f2a89644ff6963c6980112b2f7c84516d50340921e00474d8ae20e31ec929ba"
+   },
+   "output_key": "0371418129bad912c290587ac1f6ad85ba9cdb172ad6b47a7b42cba8d2fd5408b2",
+   "pkscript": "512071418129bad912c290587ac1f6ad85ba9cdb172ad6b47a7b42cba8d2fd5408b2",
+   "scripts": {
+    "success": "82012088a914b8bcb07f6344b42ab04250c86a6e8b75d3fdbbc68820aa94a753869f14bda931f656eb6f8c034fe9793cb51a1e237e9492482d411937ad51b2",
+    "timeout": "20080168ab7a8e4047c6a954b520fb6369b932480bb839e335ee6b63bb181d4320ad20aa94a753869f14bda931f656eb6f8c034fe9793cb51a1e237e9492482d411937ac"
+   },
+   "tapscript_root": "77b7db508fcc3381ae65c7b3e766f883a071315f0885bf8b1669194e8053d6fd"
+  },
+  "remote_anchor": {
+   "internal_key": "03595f2ef2a51d2250a21077dbea4a7fc3ce550f10676996bf63719e2a71d1f4c9",
+   "leaf_hashes": {
+    "sweep": "2b88a8f3f52386d61d5b3f2d822df659c35214d7360ed05352ad7ddc1ab03912"
+   },
+   "output_key": "021249c50576fdf914caa14f9221370b986df520bdbc73f57d5056a86ee03e5ac4",
+   "pkscript": "51201249c50576fdf914caa14f9221370b986df520bdbc73f57d5056a86ee03e5ac4",
+   "scripts": {
+    "sweep": "60b2"
+   },
+   "tapscript_root": "2b88a8f3f52386d61d5b3f2d822df659c35214d7360ed05352ad7ddc1ab03912"
+  },
+  "second_level_htlc_success": {
+   "internal_key": "03d4c77088d346bce67c13bbbf82ca112588f4b1c9595a1f8af3be9b2f95a109a0",
+   "leaf_hashes": {
+    "delay": "dbf0400e9c7c57f30b6ad0b0677e396b5a002cbf050d873c8925b966048e6a62"
+   },
+   "output_key": "02df20bcec43daa75161f7d013254e401812e0fee8bc3369220b6a33672fc18ba0",
+   "pkscript": "5120df20bcec43daa75161f7d013254e401812e0fee8bc3369220b6a33672fc18ba0",
+   "scripts": {
+    "delay": "2015ec0138eb42f1ab4603042123988d53c854e89d1d87aa4dbb97a57482029c05ad029000b2"
+   },
+   "tapscript_root": "dbf0400e9c7c57f30b6ad0b0677e396b5a002cbf050d873c8925b966048e6a62"
+  },
+  "second_level_htlc_timeout": {
+   "internal_key": "03d4c77088d346bce67c13bbbf82ca112588f4b1c9595a1f8af3be9b2f95a109a0",
+   "leaf_hashes": {
+    "delay": "dbf0400e9c7c57f30b6ad0b0677e396b5a002cbf050d873c8925b966048e6a62"
+   },
+   "output_key": "02df20bcec43daa75161f7d013254e401812e0fee8bc3369220b6a33672fc18ba0",
+   "pkscript": "5120df20bcec43daa75161f7d013254e401812e0fee8bc3369220b6a33672fc18ba0",
+   "scripts": {
+    "delay": "2015ec0138eb42f1ab4603042123988d53c854e89d1d87aa4dbb97a57482029c05ad029000b2"
+   },
+   "tapscript_root": "dbf0400e9c7c57f30b6ad0b0677e396b5a002cbf050d873c8925b966048e6a62"
+  },
+  "to_local": {
+   "internal_key": "02dca094751109d0bd055d03565874e8276dd53e926b44e3bd1bb6bf4bc130a279",
+   "leaf_hashes": {
+    "revocation": "8fcd64d212bbbf1bcec2360bbf229963240d05992fc2efb482fe6dca85b9469a",
+    "settle": "dbf0400e9c7c57f30b6ad0b0677e396b5a002cbf050d873c8925b966048e6a62"
+   },
+   "output_key": "023e1fcbbd06c8a7414704612c72be9834a75d86ed85b29f0ef0c52e1950afaff3",
+   "pkscript": "51203e1fcbbd06c8a7414704612c72be9834a75d86ed85b29f0ef0c52e1950afaff3",
+   "scripts": {
+    "revocation": "2015ec0138eb42f1ab4603042123988d53c854e89d1d87aa4dbb97a57482029c057520d4c77088d346bce67c13bbbf82ca112588f4b1c9595a1f8af3be9b2f95a109a0ac",
+    "settle": "2015ec0138eb42f1ab4603042123988d53c854e89d1d87aa4dbb97a57482029c05ad029000b2"
+   },
+   "tapscript_root": "b8b76c2e893ca785072f0d7393e35d5bd72adf8b7ff2a53538aa664378a38a36"
+  },
+  "to_remote": {
+   "internal_key": "02dca094751109d0bd055d03565874e8276dd53e926b44e3bd1bb6bf4bc130a279",
+   "leaf_hashes": {
+    "settle": "63ce35b16eb8f8687293d5a88c1d8ada3236843b79ca315fe9dd7c47f30f2bc9"
+   },
+   "output_key": "023609bb705034e5629aa6ec05c5ca906ac89ac08b34c4583c259521ec30174408",
+   "pkscript": "51203609bb705034e5629aa6ec05c5ca906ac89ac08b34c4583c259521ec30174408",
+   "scripts": {
+    "settle": "20595f2ef2a51d2250a21077dbea4a7fc3ce550f10676996bf63719e2a71d1f4c9ad51b2"
+   },
+   "tapscript_root": "63ce35b16eb8f8687293d5a88c1d8ada3236843b79ca315fe9dd7c47f30f2bc9"
+  }
+ },
+ "source": "lightning/bolts bolt-simple-taproot.md, section Test Vectors (merged with pull request 995, corrected by 1352); CC-BY 4.0. Only params and the script vectors are kept; Gazpacho's transactions differ (channel.md 15)."
+}

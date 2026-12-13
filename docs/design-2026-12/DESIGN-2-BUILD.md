@@ -66,6 +66,8 @@ Line numbers of the Delving posts are those of the raw text as fetched on 2026-1
 
 The 1.0.0 shape (owner decision 9; `safety-rule.md` C8): advanceless (every interior level a fixed kickoff), one member per pseudo-Spilman leaf (K = 1), no timed layers, no sales, version 3 (TRUC) everywhere, P2A anchors. A member at depth d holds a path of n = d + 3 transactions: d fixed kickoffs, its leaf kickoff, its leaf transaction, and a commitment of its channel (`exit.md` 4.2).
 
+[MILESTONE-ONLY] MT-48, Payouts placed only on the creation round's outputs; balance never above capacity. Here: 1.2's 1.0.0 shape and its payout placement: payouts only on the creation round's outputs. Real 1.0: payouts signed in every round that creates shared outputs (each sale step; each timed-layer state), a payout at E on the K > 1 leaf kickoff's output (C-16), and coverage counted for balances above capacity. Designed: `docs/full-scope/02-liquidity-sales.md` 6.3; `docs/full-scope/03-timed-levels.md` 4.
+
 Every MuSig2 key below is the BIP 327 aggregate of the host's key first, then the members' factory keys in tree order, tweaked as BIP 86 (no script tree) unless a script tree is named [C: `core/tree/model.c:112-142`; import `src/factory.c:266`].
 
 | Transaction | Version | nLockTime | Input nSequence | Input | Outputs, in order | Signers | Valid from |
@@ -207,6 +209,68 @@ Today `tree_import.c` passes the real end height to the builder (`f->cltv_timeou
 
 **Why (c).** It is the only option that meets every owner decision now, keeps every byte the member signs built twice, needs no vendored edit, and starts today. It is also smaller than it looks: the tree scripts already exist in the pin; what is new is one payout builder (about the size of #508's 468-line file), the nSequence value, and the checks. The cost is ownership: we maintain the payout builder and must keep it equal to upstream's when upstream lands (vectors X10 to X14 and the oracle are the guard). Risk: a later import could give `cltv_timeout = 0` another meaning; #508 itself refuses E = 0 only in its daemons, not in `factory_build_tree` ("No payouts are built for CLTV 0" [PR]; `factory_build_payouts` returns early at 0, diff line 325). The guard is the byte-derived gate (C4 below), which refuses any tree with a script path on a shared output whatever the builder did (decision D2B-2, CRITICAL).
 
+### 2.4a Upstream state and our choice, re-verified 2026-12-10
+
+Added 2026-12-10 at the owner's request. It records why Gazpacho builds its own design-2 payouts instead of importing them. The upstream facts below were checked again on 2026-12-10 against `8144225309/SuperScalar` on GitHub.
+
+**What upstream main has.** Upstream `main` is at `50f7fa13`, the merge of PR #505, dated 2026-11-14. That is our import pin (`core/superscalar/IMPORT.md`), and as of 2026-12-10 main has not moved since.
+- **Only a funding-level payout.** Main has the distribution transaction: one transaction spending the funding output, built by `factory_build_distribution_tx` [C: `src/factory.c:5133`; `include/superscalar/factory.h:1416`] and checked by the member with `client_verify_distribution_tx` [C: `src/client.c:1001`; `include/superscalar/client.h:444`]. PR #487 (merged 2026-11-12) lets members publish it without the host.
+- **The host-alone timeout leaf is still built.** When an end date is set, every tree node gets the host-alone CLTV timeout leaf: `node->has_taptree = (node_cltv > 0)`, then `tapscript_build_cltv_timeout` with the host's key (index 0), tweaked into the node's output key [C: `src/factory.c:266-289`].
+- **The rest is in unmerged drafts.** These exist only in two draft PRs: payouts on every shared output (`factory_build_payouts`, `factory_payout_t`), the host commitment co-signed by the member, and the forced exit.
+  - **#508**, "End-date payouts", branch `fix/end-date-payout`, head `6e79b537`. It has 14 commits and changes 62 files (+4,944 / −1,967). It is a draft with no reviews, and nothing has changed on it since 2026-11-14.
+  - **#512**, "Channel-update engine, slice 2b-1", branch `feat/chan-update-engine-2b`, head `fd93f1a2`. It is a draft built on #508 and was last updated 2026-11-13.
+
+**Why the distribution transaction alone is not enough.** The distribution transaction spends the funding output. Once the root kickoff is confirmed, the funding output is spent, and the distribution transaction can never confirm. The root kickoff goes out when any one member leaves alone (D2-10) or when the host forces one member (D2-2).
+- From then on, every other member's protection at E depends on the shared outputs below the root. On upstream main those outputs have no payout. What they have is the host-alone timeout leaf.
+- So one member's exit takes away every other member's protection at the end date, and the host can take what is left once E passes. The design comparison of 2026-12-02 (`design-compare-2026-12-02`, the regtest evidence that `safety-rule.md` C8 cites) recorded this.
+- **What the designer builds, read with `INVERSION-PLACEMENT.md` (PR #222).** His tree has two kinds of shared level, and the end-date transaction sits differently on each.
+  - **Fixed levels get a payout at every output.** These are the funding output and the "root timeout-sig-tree" he allows above the timed part (1242/1 line 971). On them the inversion replaces the host's `L & CLTV` branch with "an alternate, `nLockTime`d transaction" at "each transaction output of the tree" [Q, 1242/1 lines 331, 351].
+  - **Timed (Decker-Wattenhofer) levels get payouts on state outputs only.** He puts the payout on "the transaction outputs of Decker-Wattenhofer **state** transactions" [Q, 1143/26 line 11]. He puts none on the output of a kickoff, which "***MUST*** be consumed by the latest state transaction" [Q, 1242/1 line 692; the same in 1143/1].
+  - **What he means by a kickoff.** In his vocabulary a kickoff is the parent of a state transaction (1242/1 line 602).
+  - **What he leaves open.** For the combined tree he leaves the inversion's shape open: "How this looks is left as an exercise to the reader." [Q, 1242/1 line 616]. So this placement is our reading of 351, 692, 971 and 1143/26:11 together [I]. `INVERSION-PLACEMENT.md` 0 and 3 rate it medium-high confidence.
+- **Where today's payouts stand.** Gazpacho 1.0.0 has no state transactions (owner decision 9). Every node that we and upstream call a "kickoff" is therefore, in his terms, a timeout-sig-tree node, and 351 applies to it, not 692 (`INVERSION-PLACEMENT.md` 4).
+  - **They match his construction.** That holds for the distribution transaction on the funding output, the payout on every output into a child fixed node, and the channel and spare payouts. #508 builds the same placement.
+  - **Why the matching payouts are wanted.** They give every member a path at E: "without any funds going to the LSP" [Q, 1242/1 line 332], and no timeout favouring the host (1143/26 line 7). With them, the first unspent output on a member's path always has a payout to the members under it, however much of the tree is published (1.3, 1.5 D2-4). That closes the gap `design-compare-2026-12-02` found.
+- **Where today's build departs from the designer.** None of these departures moves a payout that is built.
+  - **No timed levels** (owner decision 9). His leaves are state transactions (1242/1 line 599).
+  - **One member per leaf (K = 1),** against "If there is only one client, such a construction is pointless" [Q, 1242/1 line 452].
+  - **nSequence 1 on fixed nodes and payouts,** where his non-state transactions have no relative timelock (1242/1 line 973). This changes timing, not placement (item 1 below).
+  - **The leaf kickoff's output has no payout** (D2-13R, owner Q1, as #508). It is a timeout-sig-tree output, so 351 would give it one. This gap is our own. #215's option (a) fills it with the designer's own rule while the leaf transaction stays fixed (`D-inversiondeep-3`). Until then the member holds the leaf transaction fully signed, and the channel and spare payouts follow from it (D2-5).
+- **Recorded in** the decisions register rows 508 and 509, and in `INVERSION-PLACEMENT.md` 7 (`D-inversiondeep-1` to `-3`). This replaces the earlier wording of this section, which called every tree payout a departure (qr220 M1). The earlier wording followed reviews revkicka and revkickb on #215. `INVERSION-PLACEMENT.md` settles that reading the other way for fixed levels.
+
+**Where #508 differs from Gazpacho, and why we keep our choice** (2.2):
+1. **nSequence 1.** #508 leaves the import's 0xFFFFFFFE and 0xFFFFFFFF on tree transactions and uses 0xFFFFFFFE on payouts. Gazpacho puts 1 on every tree transaction, payout and host commitment. The source is owner decision 3 (2026-12-03) and the `safety-rule.md` C8 nSequence row.
+   - **The evidence** is the pin experiment of `design-compare-2026-12-02`, 1,104 regtest trials across all its configurations (register row 3). Only some of those trials used nSequence 1. In every nSequence-1 trial, the next level was refused as non-BIP68-final while its parent was unconfirmed. In the trials without nSequence 1, the next level did enter the mempool beside its unconfirmed parent. The nSequence-1 runs used a patched #508, not `core/tree/payout.c`. `spec/exit.md` 11 lists the runs still owed.
+   - **Confidence:** high on the outcomes measured. Medium on how far they generalise beyond the nodes, versions and rates tried. A relay-policy change is what would reopen it (D2B-3).
+2. **The member's payout script, not its factory key.** #508 pays each member at a BIP 86 output of the member's factory key (`factory_member_payout_spk`). Gazpacho pays the payout script that the member names from its wallet's own BIP 86 receive chain (`spec/exit.md` 3.4).
+   - **Why.** A restored wallet cannot find a factory key: restore epochs are random (`safety-rule.md` R2), and it must never derive a key of an earlier epoch (R3). The gap-limit scan finds a receive-chain address (D2B-4).
+
+**How each member still checks every output.**
+- Each member rebuilds every payout and the distribution transaction from its own state, the terms and the proposal. It signs only digests it computed itself (`safety-rule.md` C1; `core/tree/checks.c`, `gz_tree_d2_payout_check`).
+- At its own position it must find its own script (C2, `gz_tree_d2_scripts`). Other members' scripts are bound into the round (record 64, `messages.md` 7.2).
+- Every payout is a MuSig2 spend that needs a partial signature from every signer of the output it spends. So no payout or distribution transaction can be completed unless every member it pays has rebuilt it and found its own output correct.
+
+**What Gazpacho has built** (all on `origin/main`):
+- `core/tree/payout.c`: the tree, channel and spare payouts and the distribution transaction, paying payout scripts with nSequence 1.
+- The D2 profile in `core/tree/model.c` (`GZ_TREE_PROFILE_D2`): no timeout leaf (E = 0 to the builder) and nSequence `GZ_TREE_D2_NSEQUENCE` on every tree transaction.
+- The D2 checks in `core/tree/checks.c`: `gz_tree_d2_tree_check`, `gz_tree_d2_amounts`, `gz_tree_d2_end_height`, `gz_tree_d2_scripts` and `gz_tree_d2_payout_check`, plus the import comparison after the top-down rebuild of 2.4.
+
+**What remains.**
+- **#215:** the proposed payout on the leaf kickoff's output (verifyscope M2), still open.
+- **The cross-check against #508's payout code** (piece B5; job d2oracle). This is a test target that builds #508's library at `6e79b537` and compares its payouts with ours, after normalising nSequence and the scripts. Its PR is not yet open.
+
+**How to reverse course later.** We would switch to importing upstream's payouts only after all four of these steps:
+1. #508 (or its successor) is updated upstream to use nSequence 1, to accept a payout script from the caller for each member (as `factory_set_leaf_channel_spk` already accepts a channel script), and to match our decision on the leaf kickoff's output (D2-13R, or #215 if it is adopted).
+2. It is merged to upstream `main`.
+3. It is re-imported, pinned, through `tools/update-import.sh`.
+4. The cross-check finds the same set of payouts on both sides (their count and the outpoints they spend). It also shows byte-identical payouts (every payout's bytes, amounts and sighashes) against `core/tree/payout.c` on every shape it covers, and vectors X10 to X14 still pass.
+
+Until all four hold, `core/tree/payout.c` stays the builder.
+
+- **D-d2record-1** `[DEVIATION] Gazpacho builds its own design-2 payouts instead of importing upstream's — upstream main (50f7fa13) has only the funding-level distribution transaction and still builds the host-alone CLTV leaf (src/factory.c:266-289); per-output payouts exist only in drafts #508 and #512, idle since 2026-11-14; both #508's payouts and ours sit where the designer puts them for a tree of fixed levels (D-d2record-3) — options: wait for #508; import #508 as it is; build on the current pin — choice: build (D2B-1 (c)), since #508 as it stands fails two member checks (nSequence 1, payout script) and is unmerged — revisit when upstream merges a design 2 with nSequence 1 and payout scripts supplied by the caller, and the cross-check is byte-identical.`
+- **D-d2record-2** `[UNCLEAR] How far the nSequence-1 pin evidence generalises — the nSequence-1 trials of design-compare-2026-12-02 (a subset of its 1,104 regtest trials, run on a patched #508); confidence high on the outcomes measured, medium beyond the nodes, versions and rates tried — options: accept; widen the experiment (exit.md 11's list) — choice: accept, with exit.md 11's runs still owed — revisit at a relay-policy change or a failing run.`
+- **D-d2record-3** `[UNCLEAR] Do today's payouts on fixed-level outputs follow the designer — designer: a payout at each output of a timeout-sig-tree (1242/1:331, :351) and a root timeout-sig-tree above the timed part (1242/1:971); the payout on Decker-Wattenhofer state outputs (1143/26:11) and none on a kickoff output, which the latest state must consume (1242/1:692; 1143/1); a kickoff is the parent of a state transaction (1242/1:602); goals: no host-alone timeout, funds to the clients (1143/26:7, :11; 1242/1:332); for the combined tree the shape is "left as an exercise to the reader" (1242/1:616) — ours: 1.0.0 has no state transactions (owner decision 9), so every node we call a kickoff is a timeout-sig-tree node; a payout on every output into a child fixed node, the distribution, the channel and spare payouts (1.2), as #508; none on the leaf kickoff's output (D2-13R) — options: a departure (qr220 M1, revkicka/b M1); a match for fixed levels (INVERSION-PLACEMENT, D-inversiondeep-1 and -2) — choice: a match for the funding and fixed levels, medium-high confidence, as INVERSION-PLACEMENT records (register rows 508, 509); the departures are no timed levels, K = 1, nSequence 1 and the leaf-kickoff gap (#215 option (a) fills it with his own rule) — revisit if the designer comments, or when a timed layer is specified (03), where 692 applies to the kickoff above the timed leaf (D-inversiondeep-4).`
+
 ### 2.5 The changes, file by file
 
 **`core/superscalar/`: none.** Pin, file set and hashes unchanged (`IMPORT.md`). The notes section gains one paragraph: "Design-2 trees are built with `cltv_timeout = 0`; see DESIGN-2-BUILD.md 2.3."
@@ -288,7 +352,7 @@ In T1-4 at R = 0.1 and r = 10 sat/vB [R, agreeing with EXIT-FEES 1.2's "No pin" 
 | JR-3 | `exit_step` | Changed: kind `payout`, `distribution` | As today, plus which payout | As today |
 | JR-4 | `exit_ended.ended_how` | Changed: an enumeration | 1 `closed_coop`, 2 `rotated`, 3 `left_alone`, 4 `forced_by_host` (host's current commitment before E), 5 `paid_at_end_date` (payouts), 6 `distribution_paid`, 7 `host_commitment_after_end` (the current commitment won the race after E), 8 `penalty_taken`, 9 `funding_void` (C4(d)), 10 `mixed` (several outputs, each with its own row) and per output the amount the member received, from the confirmed transactions | As today |
 | JR-5 | `force_plan` | New, host | m, d, `host_spare_by`, `host_force_by`, `host_stop_credit`, the constants | With the factory going live; replaced on change |
-| JR-6 | `end_loss` | New, host (H20) | m, the capacity and spare it stands to lose at E if m is still in at `host_force_by` | At `host_force_by` |
+| JR-6 | `end_loss` | New, host (H20) | m, the capacity, m's balance on the host's latest commitment and the spare (it stands to lose capacity minus balance, and the spare, at E) if m is still in at `host_force_by` | At `host_force_by` |
 
 `local-api.md` 16.3 gains step kinds `payout` and `distribution` (already required by `exit.md` 10.2, missing from `local-api.md` per the path audit) and attention codes `payout_due` (E reached and the wallet locked with no bundle), `paid_at_end_date`, `forced_by_host`.
 
@@ -445,6 +509,8 @@ MATCH: we do what the designer says. DEVIATION: we do otherwise (deliberately, w
 | 35 | — | spec/ kept as the frozen proto specs against this job's request to edit spec/ | **CONFLICT, internal** (D2B-19) | — |
 
 **Counts** (after fix round 1: point 4 MATCH, point 9 GAP). Points against the designer and upstream (1 to 31): **MATCH 17** (1, 3, 4, 5, 6, 8, 10, 11, 12, 15, 17, 22, 23, 24, 25, 28, 30), **DEVIATION 6** (2, 14, 18, 19, 20, 21), **GAP 7** (7, 9, 13, 16, 26, 27, 29), **CONFLICT 1** (31). Point 10 is counted once, as MATCH with the designer; its departure from #508 is decision D2B-7. Point 25's absent-member part is decision D2B-12. Internal conflicts among our own documents and decisions: **4** (32 to 35).
+
+[MILESTONE-ONLY] MT-49, One member per leaf (K = 1). Here: 5.1's rows 7, 14, 18 and 21 (no extensions, no handover, advanceless and K = 1, no burn), deliberate for the first milestone only. Real 1.0: shared leaves (K > 1) with sales; K = 1 leaves keep only a minimum spare. Designed: `docs/full-scope/02-liquidity-sales.md` 4; `docs/full-scope/04-rotation-laddering.md` 10.
 
 ### 5.2 Decisions, tagged
 
