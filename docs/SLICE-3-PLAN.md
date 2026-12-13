@@ -1,6 +1,6 @@
 # Slice 3: leaving, small — the spec pass
 
-**Proposed, 2026-12-12. Not reviewed.** SAFE lane: it touches the host's forcing path, the member's exit triggers and the journal, so it gets two independent reviews before any code (the re-slicing plan, draft 5, section 2 rule 2). **Built on tentative owner decisions** (register row 184; every value of `spec/exit.md` 4.3 is proposed, owner to confirm); to be compared with the owner's final answers.
+**Proposed, 2026-12-12; fix round 1, 2026-12-13.** Reviewed once by two reviewers (revs3a, revs3b, both NACK at `cd86929f`, no High); every finding is answered in section 11; not re-reviewed. SAFE lane: it touches the host's forcing path, the member's exit triggers and the journal, so it gets two independent reviews before any code (the re-slicing plan, draft 5, section 2 rule 2). **Built on tentative owner decisions** (register row 184; every value of `spec/exit.md` 4.3 is proposed, owner to confirm); to be compared with the owner's final answers.
 
 This is the spec step of Slice 3 in the re-slicing plan that the owner adopted on 2026-12-12 (draft 5, section 4, "Slice 3: leaving, small"). It specifies, against `spec/exit.md` and the merged design-2 rules, what Slice 3 builds; it names the owner decisions Slice 3 depends on; and it gives one outcome test per rule, asserting amounts, txids and kill points. The rule changes themselves are in `spec/exit.md` ("Changes, 2026-12-12: Slice 3"), `spec/messages.md` 14.9, `spec/journal.md` 9.1 (`force_plan`) and `spec/channel.md` CN-OP-5.
 
@@ -12,10 +12,10 @@ This is the spec step of Slice 3 in the re-slicing plan that the owner adopted o
 - with the host stopped, the screen showed the dates correctly.
 
 **What this pass settles:**
-- **S3-R1:** the host's deadline to answer `close_request` (`exit.md` open point 39, closed): the constant `CLOSE_ANSWER_BLOCKS`, 144 on signet, at least (D + 3)·A + M_host; the host's answer confirmed by T_recv + `CLOSE_ANSWER_BLOCKS`.
-- **S3-R2:** the member's request: saved with its tip T_req before it is sent, never moved, resent at every connection; a person's request lets in-flight payments settle first, for at most `PREFREEZE_S`.
+- **S3-R1:** the host's deadline to answer `close_request` (`exit.md` open point 39, closed): the constant `CLOSE_ANSWER_BLOCKS`, 144 on signet, at least (D + 3)·A + M_host; a commitment the member has not revoked confirmed by T_recv + `CLOSE_ANSWER_BLOCKS`.
+- **S3-R2:** the member's request: a person's request lets in-flight payments settle first (at most `PREFREEZE_S`), then is saved (T_req) before "accepted" is shown; T_sent is saved once before the first send on a live connection; both never move; resent at every connection.
 - **S3-R3:** when the wallet offers a request at all: up to `close_ask_by(m)` = `host_force_by(m)` − M_lag.
-- **S3-R4:** an unanswered request: trigger `close_unanswered` at `close_answer_due`, an offer (leave now or wait for E), never automatic.
+- **S3-R4:** an unanswered request: trigger `close_unanswered` past `close_answer_due` = T_sent + `CLOSE_ANSWER_BLOCKS` + M_lag + M_safe while the balance is still inside the factory; an offer (leave now or wait for E), never automatic.
 - **S3-R5:** the answer's outcome: the member's main output is exactly max(B_m, 330) (none at B_m = 0) at its receive-chain script; the host pays every fee (row 184).
 - **S3-R6:** the in-host drain and walk-away: the "drained" state, the watch duty's end and return, and the payout at E shown as not owed but still published.
 - **S3-R7:** the dates on the screen with the host stopped.
@@ -38,7 +38,9 @@ This is the spec step of Slice 3 in the re-slicing plan that the owner adopted o
 - 1242/1:421: "the hosted Poon-Dryja channels must also have limited lifetime".
 - 1242/1:901 (also 1143/1:386): a mutual exit by "a perfectly normal offchain-to-onchain swap".
 - 1143/26:18: "a client … can force the LSP to pay for unilateral exit by simply never performing an assisted exit from the current tree and waiting until `nLockTime`. If the blockheight approaches the `nLockTime` of the tree, the LSP ***must*** initiate the unilateral exit itself, *and* pay for the confirmation of those nodes".
-- 1242/2:985-998, "Assisted Account Closure": a client with 0 balance "can trivially hand over the private key".
+- 1242/2:985-992, "Assisted Account Closure": "the client requests the LSP to close the account, and the LSP must accept this request. In case the LSP declines this request or otherwise does not respond to this request, the client app provides an option to force account closure instead."
+- 1242/2:994-999: a client with 0 balance "can trivially hand over the private key".
+- 1242/2:1012-1045: the closure is a swap (the client's in-factory HTLCs against the LSP's on-chain HTLC); the client "is responsible for paying some of the costs involved" and "pre-pays for the onchain fees, deducting from its account balance"; if no fee rate is agreed, "the client can always fall back to forced account closure".
 
 **SuperScalar** (upstream at the imported pin `50f7fa13`, `core/superscalar/IMPORT.md`):
 - `include/superscalar/wire.h:34` defines `MSG_CLOSE_REQUEST` 0x36, and `:433-434` its body, `CLOSE_REQUEST {}` (client to LSP, empty).
@@ -53,9 +55,9 @@ This is the spec step of Slice 3 in the re-slicing plan that the owner adopted o
 |---|---|---|---|
 | 1 | Cooperative exit = pay out over Lightning (1242/1:316) | The in-host drain: an ordinary payment to another member (S3-R6). Out to the wider network: Slice 5 | MATCH (in-host part) |
 | 2 | A drained client that disappears: the LSP must publish and pay (1242/1:390-393; 1143/26:18) | H6 forces a drained member at the host's cost; if the host does not, the payouts at E pay the member its capacity (`exit.md` 6.1, 6.4) | MATCH |
-| 3 | After draining, sign the path's outputs to the LSP, or hand over the key (1242/1:394-401; 1242/2:985-998) | Neither in Slice 3 (MT-59; `exit.md` 1.1, MT-04) | DEVIATION, recorded in 01's EL-C1, EL-C2, EL-C3 |
+| 3 | After draining, sign the path's outputs to the LSP, or hand over the key (1242/1:394-401; 1242/2:994-999) | Neither in Slice 3 (MT-59; `exit.md` 1.1, MT-04) | DEVIATION, recorded in 01's EL-C1, EL-C2, EL-C3 |
 | 4 | Unilateral exit = the path, then Poon-Dryja (1242/1:318) | U-1, and U-4 when a request goes unanswered | MATCH |
-| 5 | No "ask the LSP to publish" message; the client's lever is waiting until `nLockTime` (1143/26:18) | `close_request` asks the host to do early, at its own cost, what H6 makes it do at the end; ignoring it leaves the member with the designer's lever (wait for E) | ADDITION, not a departure: the payer is the same |
+| 5 | A close request the LSP must accept, with the client's fallback of forcing the closure if it does not answer (1242/2:985-992); the closure is a swap whose on-chain costs **the client pays** from its balance (1242/2:1012-1045); the LSP pays for publishing only near the end of life (1143/26:18; 1242/1:390-393) | `close_request` with a deadline and the fallback offer (S3-R1, S3-R4) matches his request, accept and fallback shape. But the host answers by publishing the member's path at **its own** cost, on demand, at any height up to `host_force_by(m)`; the member pays nothing and receives exactly its balance | **DEVIATION** in payer and timing (D-s3spec-12): a member can make the host pay one forced exit early, and the shared kickoffs it publishes take the siblings out of the friendly and rotation close |
 | 6 | Old backups are a hazard (1242/1:406) | A restored wallet recreates no nonce and publishes no commitment from its journal; it sends only `close_request` (`exit.md` 6.7, `channel.md` CN-7, CN-9) | MATCH |
 | 7 | Hosted channels have a limited lifetime (1242/1:421) | `close_ask_by(m)` is derived from `host_force_by(m)`, the end of the channel's useful life | MATCH |
 | 8 | Swap to chain (1242/1:901) | Not in Slice 3; register row 113 | Out of scope |
@@ -85,49 +87,83 @@ Each rule names where it is written and its tests (section 6).
 
 ### S3-R1. The host's deadline (`exit.md` 4.3, 4.4, CH-21)
 
-- `CLOSE_ANSWER_BLOCKS` = 144 on signet, proposed 144 on the main network; MUST be at least (D + 3)·A + M_host for the factory's deepest leaf D (32, 38, 44, 50 at D = 1 to 4 with A = 6, M_host = 8). A factory whose `exit_plan` breaks it is refused at the proposal check.
+- `CLOSE_ANSWER_BLOCKS` = 144 on signet, proposed 144 on the main network; MUST be at least (D + 3)·A + M_host for the factory's deepest leaf D (32, 38, 44, 50 at D = 1 to 4 with A = 6, M_host = 8). An `exit_plan` that breaks it is refused when the host builds the proposal and when the member checks it at C11. With today's values the check cannot fire; it guards against a later change of A, M_host or the constant, and is an `exit_plan` check, not a numbered signing rule.
 - The host, on a valid request received at tip T_recv ≤ `host_force_by(m)`, saves m and T_recv in `force_plan` **before its first broadcast for m**, then runs H-1 for m (H-4), starting no later than min(T_recv + `CLOSE_ANSWER_BLOCKS` − M_host − n_host(m)·A, `host_force_by(m)`). No notice or lead applies (H6: a member that asked to leave needs none).
 - Received after `host_force_by(m)`: the host starts nothing (H6's "no start after"). A request for a member already being forced changes nothing.
-- **Answered** = the host's current commitment of that channel confirmed. A revoked commitment is no answer; O-1 answers it.
+- **A member with nothing at stake:** on the host's own records balance 0 and nothing in flight. The host MAY defer the request to `host_spare_by(m)`, H6's normal forcing (D-s3spec-12). The member's wallet does not offer the person a request in that state (S3-R3). A restored wallet still sends one, since it cannot know its balance.
+- **A held cooperative close:** if a `close.md` attempt holds m's partial signature, the host MAY finish that close instead; its confirmed close transaction pays m its attested b (CCL-14) and is an answer.
+- **Fees:** the tree steps are fixed at signing (`local-api.md` 19.2 FC-0). The host's own fee children are chosen now from its coins and fall under its absolute fee cap (FC-3: its operator is asked). A host that refuses misses the deadline, and S3-R4 protects the member.
+- **What ends a request** (CH-21): the first confirmed spend of the channel output, or a confirmed close or move of the factory, classified at one confirmation:
+  - **Answered:** a host commitment for which the member holds no revocation secret. That is its current one, or the previous one when the channel froze between the member's `commitment_signed` and the host's `revoke_and_ack`.
+  - **Revoked:** O-1 answers it; no trigger.
+  - **The member's own commitment:** U-1 goes on.
+  - **A payout, or the distribution transaction:** 6.4.
+  - **A close or a move:** `close.md`.
+- **A restored wallet** knows only the revocation secrets of its merged penalty record (`exit.md` 6.7). It counts as answered any host commitment it holds no secret for, which may be one revoked after its backup. That is 6.7's stated risk (`restored_channel_at_risk`); the trigger cannot see it.
 - Tests: S3-T1, S3-T4, S3-T6, S3-T8, S3-T15.
 
 ### S3-R2. The member's request (CH-21)
 
-- Order: (person's request only) stop adding and accepting payments; let those in flight settle or fail back, at most `PREFREEZE_S` (60 s); then save `channel_status` closing with the tip T_req; then send. A restored wallet and a failed channel skip the wait.
-- From the save the channel signs nothing more (`channel.md` 13.3). T_req is never moved: not by a resend, a reconnection or a restart.
-- Resent at every connection until the host's current commitment is confirmed.
+- **Order, for a person's request:**
+  1. stop adding and accepting payments;
+  2. let those in flight settle or fail back, for at most `PREFREEZE_S` (60 s);
+  3. save `channel_status` closing (reason `request_saved`, tip T_req);
+  4. only then answer the person "accepted".
+
+  A crash before the save leaves no request: the call reports a failure and the channel works again. A restored wallet and a failed channel skip the wait.
+- **Before the first send on an established, authenticated connection:** save `channel_status` closing (reason `request_delivered`, tip T_sent), once. Neither T_req nor T_sent is ever moved: not by a resend, a reconnection or a restart.
+- From the first save the channel signs nothing more (`channel.md` 13.3). **There is no way back:** the screen says so before the person confirms (D-s3spec-13).
+- Resent at every connection until a spend of the channel output is confirmed. A locked wallet resends too: it needs only its transport key, as for a released secret (`local-api.md` 4.10).
+- After the save the member answers every `close_check` not ready (reason 138, CCL-4), so no cooperative close starts on a closing channel.
 - Tests: S3-T3, S3-T7.
 
 ### S3-R3. When the wallet offers a request (`exit.md` 4.4)
 
-- The screen offers "ask the host to close this channel" only while the tip ≤ `close_ask_by(m)` = `host_force_by(m)` − M_lag. After it the screen says the host can no longer answer in time and offers waiting for E (paid at least the capacity, no fee beyond anchors) or leaving alone (U-1, at a fee).
+- The screen offers "ask the host to close this channel" only when all three hold:
+  - the tip ≤ `close_ask_by(m)` = `host_force_by(m)` − M_lag;
+  - the member's balance or a pending payment is above 0;
+  - no cooperative close of the factory holds its partial signature unresolved (`close.md` C13). That close pays it its attested b, and leaving is pushed through the close first (`close.md` 8; register row 566).
+- After `close_ask_by(m)` the screen says the host can no longer answer in time. It offers waiting for E (the payout that applies, no fee beyond anchors) or leaving alone (U-1, at a fee).
 - The local API refuses a request after `close_ask_by(m)` with nothing saved and nothing sent.
 - Tests: S3-T6.
 
 ### S3-R4. Unanswered (`exit.md` 6.1, U-4)
 
-- At T_dl > `close_answer_due` = T_req + `CLOSE_ANSWER_BLOCKS` + M_lag with the host's current commitment unconfirmed: trigger `close_unanswered`.
-- Under design 2 an **offer**, as `host_silent` (open point 6): leave now (U-1), or wait for E (6.4). The offer names both amounts: leaving now, B_m on its own commitment's `to_local`, less the sweep's fee; waiting, at least its capacity.
+- **The trigger** `close_unanswered` fires at T_dl > `close_answer_due` = T_sent + `CLOSE_ANSWER_BLOCKS` + M_lag + M_safe, when the balance is still inside the factory: no confirmed spend of the channel output, and no confirmed close or move.
+- **The two due dates.** The host's due date is T_recv + 144 and T_recv ≥ T_sent. The member's date is therefore never the earlier one when the host receives the first send within M_lag + M_safe = 8 blocks, which a live connection gives. The draft counted from T_req; a request saved while the host was unreachable would then have looked unanswered on arrival (revs3a M1, revs3b M1).
+- **The residual case:** a first send lost with its connection, received only at a later resend. The offer then says the host may still be answering. It is only an offer, so it moves no money.
+- Under design 2 the trigger is an **offer**, as `host_silent` (open point 6): leave now (U-1), or wait for E (6.4). The offer names both amounts:
+  - leaving now: B_m on its own commitment's `to_local`, less the fees the person chooses;
+  - waiting: the payout that applies to the path's current state (section 5's stop points), always at least its capacity.
+- **Waiting only** once T_dl + n·A ≥ E (`exit.md` 6.3 step 0); step 5 forbids the commitment after E.
+- **Fees.** The leave-now fee estimate is shown, and judged under the absolute fee cap (`local-api.md` 19.2) when the person confirms.
 - Nothing automatic, unless a payment date needs the commitment (`payment_on_chain`, P-1).
 - **A restored channel** (`exit.md` 6.7) is offered only waiting for E. It MUST NOT complete or broadcast a commitment from its journal (`channel.md` CN-9), so leaving alone is not open to it.
-- Tests: S3-T4, S3-T5, S3-T13.
+- Tests: S3-T4, S3-T4b, S3-T5, S3-T13.
 
 ### S3-R5. The outcome of an answer (`channel.md` 4.5; CH-21)
 
 - Member's main output on the host's commitment: max(B_m, 330), or none at B_m = 0, at its receive-chain script (`channel.md` 4.3, CH-16), key path only, spendable at once. Never reduced by any fee; a balance below 330 is raised to 330 at the host's cost.
 - Host's main output: B_h − fee_commit − 240 − 330·|H| − topup (`channel.md` 4.5).
 - The member pays nothing: the tree steps are prepaid at R with anchor-only children (`exit.md` 5.9), and every child above that, and the commitment's P2A child, are the host's (H7; row 184).
-- Payments still pending: the member claims what it has released before h, and reclaims its offered payments after expiry (`exit.md` 6.3 step 6).
+- Payments still pending: the member claims what it has released before h, and reclaims its offered payments after expiry (`exit.md` 6.3 step 6). These claims are deadline-bound actions: they hold the idle lock until settled (B0-13, `local-api.md` 4.10 H3). They are automatic spends with an activity entry and a fee-cap verdict (`local-api.md` 19.2: FC-2 when the fee comes out of the payment it rescues, FC-3 when it comes from another coin).
+- If the channel froze mid-update, the answering commitment may be the previous unrevoked one. The member's amounts are then that commitment's: its main output, plus the payments on it, claimed or reclaimed.
 - The member records `ended_how` 9 `forced_by_host`, and its activity entry says "closed at your request".
 - Tests: S3-T1, S3-T2, S3-T3.
 
 ### S3-R6. The in-host drain and walk-away (`exit.md` 6.1, 6.4)
 
 - The payment is ordinary (`spec/payment.md`). The member pays `amt_out + fee`, with `fee = fee_base_msat + ⌊amt_out · fee_proportional_millionths / 10^6⌋` from the frozen terms (0 on signet, decision S2-D7). The payee's room is bounded by CH-14.
-- **Drained:** balance 0 on both commitments of the current pair, and nothing in flight in either direction. The screen shows the state, and the payout at E as **not owed**: "You have 0 sats here. If the host neither closes nor forces your seat before block E, your wallet still collects <capacity> sats at the end date: that is the host's cost, not money you are owed." The wallet still publishes it at E (`exit.md` 6.1: "whatever the balance"; 01's EL-C6).
+- **Choosing the amount.** "Pay out everything" picks the largest `amt_out`, in msat, with `amt_out + fee ≤ B_m`. Because the proportional fee is rounded down, a residue of at most 1 msat can remain. The commitment counts whole satoshis, rounded down as BOLT 3 does, so that residue gives no main output.
+- **Drained** means:
+  - the member's main output is absent on both commitments of the current pair (B_m below 1 sat);
+  - nothing is in flight in either direction.
+
+  The screen shows the state, and the payout at E as **not owed**: "You have 0 sats here. If the host neither closes nor forces your seat before block E, your wallet still collects <amount> sats at the end date: that is the host's cost, not money you are owed." The wallet still publishes it at E (`exit.md` 6.1: "whatever the balance"; 01's EL-C6).
+- **<amount>** is the payout that applies to the path's current state (section 5's stop points), recomputed at each new tip. It is not a fixed "capacity".
 - **Watch duty:** once drained, no revoked host commitment can pay the member less than 0, so the penalty watch has nothing to protect, and the screen drops `watch_by` for that channel. The watcher keeps running for the payouts at E.
 - **The penalty data is still written while drained.** Every revocation still updates the penalty record and the towers' blobs (CH-19), and nothing is deleted. Once the balance rises again, a revoked state from the drained period, which pays the member 0, becomes a theft the penalty must answer.
-- Only an incoming payment can raise the balance again (nothing is in flight once drained), and accepting one needs the wallet running. The watch duty and `watch_by` return in the batch that credits it.
+- Only an incoming payment can raise the balance again (nothing is in flight once drained), and accepting one needs the wallet running. The watch duty and `watch_by` return no later than the batch that releases the payment's secret, which is when the member's exposure starts (CH-12).
 - The host may force a drained member at `host_spare_by(m)` (H6). The member then receives nothing (its main output is absent at B_m = 0), as owed.
 - Tests: S3-T9, S3-T10.
 
@@ -148,9 +184,23 @@ With every rule off and the host stopped, the member is paid at E at least its b
 
 ### S3-R9. A stale restore, and OD-33 (`exit.md` 6.7; `channel.md` 12.3; `safety-rule.md` 11)
 
-- **As it stands** (no new rule): a restored wallet assumes every channel stale. It never sends `channel_reestablish`, never completes or broadcasts a commitment from its journal (CN-9), sends only `close_request` (S3-R2, without the wait), and is paid at E by the payouts from its payout backup (`watchtower.md` 2.6) if the host does not answer.
-- **What row 159 adds:** the backup the host keeps does not hold the signed tree of factories joined after it (`safety-rule.md` 11). The tower's payout backup (2.6) holds the payouts, the distribution transaction and the leaf transaction, but **not the kickoffs of the member's path**. So a restored member cannot leave alone before E unless someone hands the kickoffs back. OD-33 (section 8) decides whether that gap is closed.
-- Tests: S3-T13; S3-T14 only under OD-33 option (a).
+- **As it stands** (no new rule), a restored wallet:
+  - assumes every channel stale;
+  - never sends `channel_reestablish`;
+  - never completes or broadcasts a commitment from its journal (`channel.md` CN-9, 12.3);
+  - sends only `close_request` (S3-R2, without the wait);
+  - if the host does not answer, is paid at E by the payouts held in its payout backup (`watchtower.md` 2.6).
+
+  **Leaving alone (U-1) is never open to it**, with or without the tree, because U-1 ends with its own commitment.
+- **What row 159 adds.** The backup the host keeps does not hold the signed tree of factories joined after it (`safety-rule.md` 11). The tower's payout backup (2.6) holds:
+  - every payout of the member's payout path (`exit.md` 3.1, as amended by #215 once merged, which adds the leaf kickoff's payout);
+  - the distribution transaction;
+  - their anchor-only children;
+  - the leaf transaction.
+
+  It does not hold the path's kickoffs.
+- **What the kickoffs would add, after a restore.** The restored member could publish, before E, path steps that the host left half-published. It still cannot publish its commitment. So its money comes, as without them, from a host commitment or from the payout of the first unspent output on its path at E. Every shared output on its path has such a payout in the 2.6 backup, so **the kickoffs add no amount** (revs3a M2). OD-33 (section 8) is restated on that basis.
+- Tests: S3-T13; S3-T14 only under OD-33 option (c).
 
 ### S3-R10. G19 and G24
 
@@ -159,7 +209,17 @@ With every rule off and the host stopped, the member is paid at E at least its b
 
 ## 5. Worked amounts (signet, 0.1 sat/vB, forwarding fee 0)
 
-Every figure uses spare rule 1 (`terms.md` 4.2a): `channel_sat` = 100,000; the channel payout pays exactly 100,000.
+Every figure uses spare rule 1 and the T1 factory of 4 members, d = 2 (`terms.md` 4.2a, 11 T8); m1 is member 1. **What the payouts pay depends on how far the path is published at E** (`exit.md` 6.4; revs3b M3):
+
+| Path state at E | Transaction that pays m1 | m1 receives |
+|---|---|---|
+| Nothing published (funding unspent) | The distribution transaction | **101,689** (member 1; 101,688 for the others) |
+| Root kickoff confirmed, depth-1 kickoff not | The tree payout on m1's root-kickoff output | **101,562** |
+| Depth-1 kickoff confirmed, leaf kickoff not | The tree payout on m1's depth-1 output | **101,309** |
+| Leaf kickoff confirmed, leaf transaction not | #215's payout on the leaf kickoff's output (once #215 lands; before it, none, which is why the balance gate waits for B0-1) | **101,056** |
+| Leaf transaction confirmed, channel output unspent | The channel payout and the spare payout | **100,000** and 546 |
+
+Each amount is read from `payouts_held` and asserted against this table, and each txid against the held bytes.
 
 | Case | Member's balance before | What confirms | Member receives | Member pays |
 |---|---|---|---|---|
@@ -167,9 +227,9 @@ Every figure uses spare rule 1 (`terms.md` 4.2a): `channel_sat` = 100,000; the c
 | (c1) answered, dust | 200 | as above | **330** (topup 130 from the host) | 0 |
 | (c1) answered, drained | 0 | as above | **nothing** (no main output) | 0 |
 | (c1) unanswered, the person leaves now | 60,000 | the path, then its own commitment with the anchor-only child; the sweep after `W_host` | **60,000** on `to_local`; the sweep pays 60,000 − ⌈0.1 · V_sweep⌉ | the sweep's fee only |
-| (c1) unanswered, the person waits | 60,000 | the payouts at E | **100,000** from the channel payout (more than owed: the host's loss) | 0 |
+| (c1) unanswered, the person waits; the host never published | 60,000 | the distribution transaction at E | **101,689** (more than owed: the host's loss) | 0 |
 | (a) in-host drain | 60,000 → 0 | nothing on chain | 0 owed; the payee +60,000 in its channel | 0 (fee 0 on signet) |
-| (a) drained, host stopped | 0 | the payouts at E | **100,000**, shown as not owed | 0 |
+| (a) drained, host stopped, nothing published | 0 | the distribution transaction at E | **101,689**, shown as not owed | 0 |
 | (a) drained, host forces at `host_spare_by` | 0 | H-1 | **nothing** | 0 |
 
 With a forwarding fee on the main network (01 6.1's 1 sat + 1,000 ppm): the member pays `amt_out` = 59,940 and a fee of 60, so its balance falls by exactly 60,000.
@@ -182,23 +242,24 @@ Every test asserts amounts to the sat and txids from the confirmed transactions,
 
 | ID | Rule | Setup | Pass when |
 |---|---|---|---|
-| **S3-T1** (EL-11) | R1, R5 | Factory of 4, d = 2; m1 balance 60,000; m1's person asks to close at T_req | The host's current commitment confirms by T_recv + 144. Its txid equals the commitment the host last co-signed for m1 (m1's journal). Every path step's txid equals m1's held txid. m1's main output = 60,000 exactly, at its receive-chain script. No coin of m1's wallet is spent. m2 to m4's channels and balances are unchanged. The host's main output = B_h − fee_commit − 240, with V read from the confirmed bytes |
-| **S3-T2** | R5 | As T1 with B_m = 200 | m1's main output = 330; the host's main output is smaller by exactly the topup of 130 |
-| **S3-T3** | R2, R5 | As T1 with one incoming payment of 10,000 that m1 has released and the host never removes | The person's request waits at most 60 s, then is sent; after the answer m1 claims the payment output before h; m1 ends with 60,000 + 10,000 at its scripts, less only the claim's fee |
-| **S3-T4** (EL-12) | R1, R4 | As T1; the host receives the request, then is stopped | At T_req + 144 + M_lag, `close_unanswered` is raised, naming 60,000 (leave now, less the sweep fee) and 100,000 (wait). Branch (a), the person leaves now: m1's own commitment's `to_local` = 60,000; the sweep after `W_host` pays 60,000 − its fee to the payout destination. Branch (b), the person waits: at E, m1's channel payout confirms with its held txid and pays 100,000 to m1's payout script. Nothing was published automatically before the choice |
-| **S3-T5** (EL-13) | R1, R4 | The host answers with a commitment revoked after B_m was 30,000 (now 60,000) | The penalty confirms by `penalty_send_by`; m1 receives the revoked commitment's outputs as the penalty specifies (asserted amounts); `close_unanswered` is not raised for a revoked answer, and the host's late current commitment is refused (input spent) |
+| **S3-T1** (EL-11) | R1, R5 | Factory of 4, d = 2; m1 balance 60,000; m1's person asks to close at T_req | The host's current commitment confirms by T_recv + 144. Its txid equals the commitment the host last co-signed for m1 (m1's journal). Every path step's txid equals m1's held txid. m1's main output = 60,000 exactly, at its receive-chain script. No coin of m1's wallet is spent. m2 to m4's channels and balances are unchanged, and their held payouts still verify; m2, whose branch shares the published kickoffs, is shown `branch_partly_on_chain` and refuses a friendly or rotation close (U-2), and m3 and m4 are shown it for the root kickoff. The host's main output = B_h − fee_commit − 240, with V read from the confirmed bytes |
+| **S3-T2** | R5 | As T1 with B_m = 200 | m1's main output = 330; the host's main output = B_h − fee_commit − 240 − 130 |
+| **S3-T3** | R2, R5 | As T1 with one incoming payment of 10,000 that m1 has released and the host never removes | The person's request waits at most 60 s, then is sent; after the answer m1 claims the payment output before h; m1 ends with 60,000 + 10,000 at its scripts, less only the claim's fee. The claim holds the idle lock until it confirms and writes its activity entry with its fee-cap verdict (FC-2), asserted |
+| **S3-T4** (EL-12) | R1, R4 | As T1; the host receives the request, then is stopped | At T_sent + 144 + M_lag + M_safe (not one block earlier), `close_unanswered` is raised, naming 60,000 (leave now, less the fees chosen) and 101,689 (wait: the distribution transaction, as nothing is published). Branch (a), the person leaves now: m1's own commitment's `to_local` = 60,000; the sweep after `W_host` pays 60,000 − its fee to the payout destination. Branch (b), the person waits: at E the distribution transaction confirms with its held txid and pays m1 101,689. Nothing was published automatically before the choice. Variant: the host stopped after the leaf transaction confirmed: the offer names 100,000 and the channel payout pays it |
+| **S3-T4b** | R1, R4 | m1 saves a request while the host is unreachable for 200 blocks; it reconnects and sends at T_sent = T_req + 200; the host answers | `close_unanswered` is not raised before T_sent + 144 + M_lag + M_safe; the host's answer confirms by T_recv + 144 and ends the request; amounts as T1. A second run with T_dl past E − n·A at the trigger: the offer names waiting only |
+| **S3-T5** (EL-13) | R1, R4 | The host answers with a commitment revoked after B_m was 30,000 (now 60,000) | The penalty confirms by `penalty_send_by`; m1 receives the revoked commitment's outputs as the penalty specifies (asserted amounts); `close_unanswered` is not raised (the channel output is spent), and the host's late current commitment is refused (input spent). Variant: m1 left by `payment_on_chain` before the deadline: its own commitment ends the request; no trigger |
 | **S3-T6** | R1, R3 | Tip > `close_ask_by(m1)` | The screen offers no request; `POST` for one is refused; nothing saved; nothing sent. A request the host receives after `host_force_by(m1)` (sent by a test switch) starts nothing: no host broadcast for m1. At E the payouts pay m1 at least 60,000 |
-| **S3-T7** | R2 | Kill points of the member: **K-M1** after the API accepts, before `channel_status` is saved; **K-M2** after the save, before the send; **K-M3** during the pre-freeze wait | K-M1: after restart no request exists and the channel works. K-M2: after restart the request is sent once per connection, T_req equals the saved value (the deadline is not reset), and T1's outcome follows. K-M3: no payment is added after the restart; the request goes out; amounts as T1 |
-| **S3-T8** | R1 | Kill points of the host: **K-H1** after receipt, before `force_plan` is saved; **K-H2** after the save, before the first broadcast; **K-H3** after the leaf kickoff confirmed | K-H1: m1 resends at the reconnection and the host answers by T_recv′ + 144 (T_recv′ its new receipt tip). K-H2 and K-H3: after restart the host resumes from `force_plan` and the chain, broadcasts only the missing steps, with the same txids as before, and never a second version; amounts as T1 |
-| **S3-T9** (EL-1) | R6 | m1 (60,000) pays m2 an in-host invoice for its whole balance | m1's balance is 0 on both commitments and m2's is +60,000 exactly. m1 shows "drained" and the payout at E as not owed, with 100,000. m1's `watch_by` is gone. Host stopped: at E m1's channel payout confirms with its held txid and pays 100,000 to m1's payout script. In a second run with the host up: the host forces m1 at `host_spare_by(m1)`; m1 receives nothing; m1's payouts are refused (input spent) |
+| **S3-T7** | R2 | Kill points of the member: **K-M1** during the pre-freeze wait or before the `request_saved` save (the API has not answered "accepted"); **K-M2** after `request_saved`, before `request_delivered`; **K-M3** after `request_delivered`, before the bytes leave. A freeze-mid-update variant: the request is saved after m1 signed the host's commitment n + 1 and before the host's `revoke_and_ack` for n | K-M1: the call reported a failure; after restart no request exists, the channel works and payments are accepted again. K-M2: after restart T_req is unchanged; T_sent is saved at the next connection and the request is sent once per connection. K-M3: after restart T_sent equals the saved value (not reset) and the request is resent. Amounts as T1 in each. Mid-update: the host publishes commitment n; it counts as answered (no trigger); m1's amounts are n's (main output and n's payments claimed or reclaimed), asserted |
+| **S3-T8** | R1 | Kill points of the host: **K-H1** after receipt, before `force_plan` is saved; **K-H2** after the save, before the first broadcast; **K-H3** after the leaf kickoff confirmed | K-H1: m1 resends at the reconnection and the host answers by T_recv′ + 144 (T_recv′ its new receipt tip); `close_unanswered` is not raised before T_sent + 144 + M_lag + M_safe, and, if T_recv′ > T_sent + 8 so that it is raised before the answer, the offer says the host may still be answering and nothing is published automatically. K-H2 and K-H3: after restart the host resumes from `force_plan` and the chain, broadcasts only the missing steps, with the same txids as before, and never a second version; amounts as T1 |
+| **S3-T9** (EL-1) | R6 | m1 (60,000) pays m2 an in-host invoice for its whole balance | m1's balance is 0 on both commitments and m2's is +60,000 exactly. m1 shows "drained" and the payout at E as not owed, with 101,689 (nothing published). m1's `watch_by` is gone. Host stopped: at E the distribution transaction confirms with its held txid and pays m1 101,689. Variant: the host publishes m1's path down to the leaf transaction, then stops: the screen's amount changes to 100,000 at that tip, and at E the channel payout pays it. A drained m1 is not offered a request; a request sent by a test switch is deferred by the host to `host_spare_by(m1)`. In a second run with the host up: the host forces m1 at `host_spare_by(m1)`; m1 receives nothing; m1's payouts are refused (input spent) |
 | **S3-T10** (EL-2) | R6 | As T9, but m1's last payment fails back | m1's balance returns to exactly its value before the payment, and "drained" is never entered while the payment is in flight. A third run: drained m1 receives 500; `watch_by` returns in the crediting batch; the host then publishes a commitment revoked while m1 was drained (m1 at 0); the penalty takes the channel and m1 receives at least 500 (asserted) |
 | **S3-T11** | R7 | Host stopped, before and after a request | The view's E, E + 1, `watch_by`, `close_ask_by(m1)` and `close_answer_due` equal the formulas of `exit.md` 4.4, computed from `exit_plan` by `tools/spec-vectors.py` (vectors added with this test) |
 | **S3-T12** (P3, R2-10) | R8 | Every rule off, the host stopped; (i) no payment; (ii) a released, unremoved payment of 10,000 | (i) At E m1 is paid at least 60,000 with held txids. (ii) At `go_on_chain_by(h)` m1 leaves alone and ends with 60,000 + 10,000 at its scripts, less its fees (asserted) |
-| **S3-T13** | R9 | m1 restored from a journal older than 3 revocations | No commitment from the journal is broadcast. Only `close_request` is sent, with no `channel_reestablish`. (i) Host answers: m1 receives its current balance exactly. (ii) The host publishes a revoked commitment: the tower's penalty takes it (amounts). (iii) The host is silent: `close_unanswered` offers only waiting for E (no leave-now choice, no commitment broadcast); at E the payouts from the 2.6 backup pay m1, found by the gap-limit scan (S20) |
-| **S3-T14** | R9, OD-33 (a) only | m1's device lost, the host stopped after publishing the root kickoff | The restored wallet reads its path backup from the tower, checks every kickoff byte for byte against the rebuild and its signature against the aggregate key, and finishes its path; amounts as U-1 |
-| **S3-T15** | R1 to R5 | Mutants of the changed lines: `CLOSE_ANSWER_BLOCKS` − 1 at the due-date check; T_req re-saved on a restart; `force_plan` saved after the first broadcast; the floor check removed; the topup removed | Each is killed by a test above (named in the mutant list) |
+| **S3-T13** | R9 | m1 restored from a journal older than 3 revocations; m1 has a tower's 2.6 copy | No commitment from the journal is broadcast. Only `close_request` is sent, with no `channel_reestablish`. (i) Host answers: m1 receives its current balance exactly. (ii) The host publishes a revoked commitment: the tower's penalty takes it (amounts). (iii) The host is silent: `close_unanswered` offers only waiting for E (no leave-now choice, no commitment broadcast); at E the distribution transaction from the 2.6 backup pays m1 101,689, found by the gap-limit scan (S20). (iv) The host publishes a commitment revoked after the backup, for which m1 holds no secret: it counts as answered, `restored_channel_at_risk` is shown, and the loss against the current balance is recorded (6.7's stated case) |
+| **S3-T14** | R9, OD-33 (c) only | m1 restored; the host hands back m1's signed path, once correct and once with one byte changed | The changed copy is refused and nothing of it is stored; the correct copy is accepted only after every transaction equals its rebuild and every signature verifies under its aggregate key. m1 uses it to classify spends and to follow its path; it broadcasts no commitment. With the host then stopped after the depth-1 kickoff: at E the tree payout pays m1 101,309, asserted |
+| **S3-T15** | R1 to R5 | Mutants of the changed lines: `CLOSE_ANSWER_BLOCKS` − 1 at the due-date check; the due date counted from T_req; T_sent re-saved on a restart; "accepted" before the save; the trigger without the "balance inside the factory" condition; a revoked commitment counted as answered; `force_plan` saved after the first broadcast; the floor check removed; the topup removed | Each is killed by a test above (named in the mutant list) |
 
-**Simulator first:** S3-T7 and S3-T8's kill points, and the arithmetic of `close_ask_by` and `close_answer_due` at the edges (tip = `close_ask_by(m)` accepted, + 1 refused; T_dl = `close_answer_due` not raised, + 1 raised).
+**Simulator first:** S3-T7 and S3-T8's kill points; the arithmetic of `close_ask_by` and `close_answer_due` at the edges (tip = `close_ask_by(m)` accepted, + 1 refused; T_dl = `close_answer_due` not raised, + 1 raised); and the cooperative close against a request: a request while a close attempt holds m1's partial signature is not offered; a `close_check` after m1's save is answered not ready with reason 138; a held close that the host finishes pays m1 its attested b and ends the request (register rows 546, 563, 566).
 
 **Signet** (in Slice 2's signet window where possible; every txid and amount in FUNDS.md; every coin recovered):
 - **S37:** one `close_request` answered, with S3-T1's assertions.
@@ -223,39 +284,75 @@ Total about 11-14 bd [I]; the plan has 10-13. Order: S3-2 and S3-3 (one PR, one 
 
 ### OD-33 (register row 159): the held set after an old host-kept backup
 
-- **The position.** Row 159: a member restored from the host-kept backup lacks the signed tree of later factories, which is a loss unless the host or another member hands it back (`safety-rule.md` 11). Row 354 (T2-S1): no balance above zero until an independent copy holds the held set. Today's copy (`watchtower.md` 2.6, row 151) holds the payouts, the distribution transaction and the leaf transaction, not the path's kickoffs.
+- **The position.** Row 159: a member restored from the host-kept backup lacks the signed tree of later factories, which is a loss unless the host or another member hands it back (`safety-rule.md` 11). Row 354 (T2-S1): no balance above zero until an independent copy holds the held set.
+- **What a restored member can use the tree for.** It may never publish its own commitment (`channel.md` CN-9, 12.3), so it can never finish U-1. Its money therefore comes from one of three places:
+  - a host commitment (H-4, H6);
+  - a close;
+  - at E, the payout of the first unspent output on its path.
+
+  Every such payout, and the distribution transaction, is already in the tower's payout backup (`watchtower.md` 2.6; with #215, the leaf kickoff's payout too). The kickoffs would let it publish steps the host left half-published, but that changes which payout pays it, never whether it is paid at least its capacity (section 5's stop points). The draft's claim that the kickoffs let a restored member "leave alone before E" was wrong (revs3a M2).
 - **Options:**
-  - **(a) The path backup.** Add the member's path kickoffs (d fixed kickoffs and the leaf kickoff, with their anchor-only children) to 2.6's payout backup, written in the same blob before `round_ack`. About 0.2 kB per level, encrypted, no new trust or privacy cost. A restored member can then leave alone before E (S3-T14).
-  - **(b) Accept.** The 2.6 backup is the held set's independent copy. A restored member without its device journal is paid at E (at least its capacity) or by the host's answer to `close_request`, and cannot leave alone before E. Row 354 is read as satisfied by 2.6.
-  - **(c) Verified hand-back.** As (b), plus the rule that a restored wallet accepts a signed tree from any source (host, another member, a tower) once every transaction is byte-equal to its rebuild and its signature verifies under the aggregate key. The tree is public and fully signed, so the source need not be trusted; only its availability is in question.
-- **Recommendation: (a) with (c)'s rule.** Cheap, fail-closed, and it removes the only before-E dependency on the host after a restore. The designer warns that old backups are where clients go wrong (1242/1:406). (c)'s rule costs nothing and helps when the tower is lost too.
-- **Unanswered by Slice 3's code start:** the spec stops at the question (the plan's section 11.6 for OD-28 and OD-33). Rows 151 and 354 stand as written: no credit above `UNPROTECTED_MAX` without an acknowledged 2.6 copy. S3-T14 is not built; S3-T13 is. Slice 3 is not delayed.
-- **Revisit** if towers cannot hold the extra data, or when the rotation build changes what a member holds per factory.
+  - **(a) The path backup.** Add the path's kickoffs, with their anchor-only children, to 2.6's backup. About 0.2 kB per level, encrypted. It adds no amount; it adds the ability to push half-published steps, and a copy of the bytes for classifying spends.
+  - **(b) Accept.** The 2.6 backup is the held set's independent copy for design 2, and row 354 is read as satisfied by it. A restored member is paid by the host's commitment, by a close, or at E by the payouts it holds.
+  - **(c) Verified hand-back, as (b) plus a rule.** A restored wallet accepts its signed path from any source (host, another member, a tower) once every transaction equals its rebuild and every signature verifies under its aggregate key. It uses the path to classify spends and follow the chain, never to publish a commitment. The tree is public and fully signed, so the source need not be trusted.
+- **Recommendation: (c).** It gives the restored member everything the tree can give it under CN-9, at no storage cost and no new trust. (a) costs storage for no amount. Rows 151 and 354 are met by 2.6's acknowledged copy, as row 151 already requires before any credit above `UNPROTECTED_MAX`.
+- **Unanswered by Slice 3's code start:** the spec stops at the question (the plan's section 11.6 for OD-28 and OD-33), and (b) is what stands. S3-T14 is not built; S3-T13 is. Slice 3 is not delayed.
+- **Revisit** if a later design lets a restored member publish a commitment safely (a commitment rebuilt from a counting copy), which would give the kickoffs a use, or when the rotation build changes what a member holds per factory.
 
 ### Other decisions Slice 3 relies on, none new
 
-- **Row 184** (the host publishes and pays for a requested close): already CH-21's text; the owner confirms with OD-2's list.
+- **Row 184** (the host publishes and pays for a requested close): already CH-21's text; the owner confirms with OD-2's list, now knowing who pays and when:
+  - the host pays about the path's size with one child per step at the needed rate, less the prepaid R: about 1,300 vB at d = 2, so about 130 sat at 0.1 sat/vB and about 13,000 sat at 10 sat/vB [R];
+  - it pays on demand at any height up to `host_force_by(m)`, where the designer has the client pay (1242/2:1012-1045);
+  - the published shared kickoffs take the siblings out of the friendly and rotation close.
+
+  D-s3spec-12 records it.
 - **The values of `exit.md` 4.3** (`CLOSE_ANSWER_BLOCKS` among them): proposed, owner to confirm, as every value there.
 - **Open point 6** (`host_silent` under design 2 is an offer): `close_unanswered` follows it. If the owner makes `host_silent` automatic, `close_unanswered` follows too.
 
 ## 9. Decisions in this pass
 
 - `[OPTIONS] D-s3spec-1 The value of close_answer_blocks — exit.md open point 39; channel.md CN-OP-5: 144 on signet; full-scope 01 EL-C4: 36 on signet, 144 on the main network — options: 36; 144; a per-member value n_host(m)·A + M_host — choice: the constant 144 with the floor (D + 3)·A + M_host checked at the proposal. 01's 36 is below the floor for every D ≥ 2 (38 at D = 2, 44 at D = 3 with A = 6, M_host = 8), so a host could not meet it. A constant is simpler to show and to test than a per-member value — revisit after S37 measures the real answer time, or if the main network's A changes the floor.`
-- `[OPTIONS] D-s3spec-2 What "answered" means — CH-21 said "answer within close_answer_blocks by publishing" — options: the host's first broadcast; the leaf transaction confirmed; the host's current commitment confirmed — choice: the commitment confirmed. It is the only one the member can see on chain without the host, and the only one that puts its balance in an output it alone controls — revisit never.`
+- `[OPTIONS] D-s3spec-2 What "answered" means (revised in fix round 1, revs3b M2, revs3a L1, L2) — CH-21 said "answer within close_answer_blocks by publishing" — options: the host's first broadcast; the leaf transaction confirmed; the host's current commitment confirmed; any confirmed host commitment the member holds no revocation secret for — choice: the last. The current commitment alone left the previous unrevoked one (a freeze mid-update) undefined. The member can check "no secret held" from its own records, and a restored wallet can check it against its merged penalty record. The trigger also requires the balance to be still inside the factory, so a revoked commitment, the member's own, a payout or a close ends the request instead of raising the offer — revisit never.`
 - `[OPTIONS] D-s3spec-3 Where close_answer_blocks lives — options: a lobby term (a new terms type number); an answer message; a constant of exit.md 4.3 copied into exit_plan — choice: the constant. No new number is taken, the member computes every date without the host, and exit_plan already fixes such values per factory and never loosens them — revisit if hosts need different values per lobby.`
-- `[OPTIONS] D-s3spec-4 An unanswered request — the plan's EL-12: "the member treats the host as silent … and exits with exactly what it is owed"; exit.md 6.1 under design 2: host_silent is an offer (open point 6) — options: leave alone at once, automatically; offer leaving now or waiting for E — choice: the offer, as host_silent. Both branches pay at least B_m (S3-T4 asserts both), and waiting costs nothing beyond anchors — revisit with open point 6.`
+- `[OPTIONS] D-s3spec-4 An unanswered request — the plan's EL-12: "the member treats the host as silent … and exits with exactly what it is owed"; exit.md 6.1 under design 2: host_silent is an offer (open point 6) — options: leave alone at once, automatically; offer leaving now or waiting for E — choice: the offer, as host_silent, and as the designer's own fallback ("the client app provides an option to force account closure", 1242/2:990-992). Both branches pay at least B_m, less the fees the person chooses when leaving (S3-T4 asserts both), and waiting costs nothing beyond anchors — revisit with open point 6.`
 - `[OPTIONS] D-s3spec-5 The pre-freeze for a person's request — options: send at once, every payment in flight resolving on chain; wait for them to settle, bounded — choice: wait at most PREFREEZE_S (60 s), only for a person's request, as exit.md 6.3 step 1. A restore or a failed channel sends at once — revisit if a host is seen stalling payments to delay requests (the wait is bounded, so it can only delay by 60 s).`
 - `[UNCLEAR] D-s3spec-6 P3 under design 2 — docs/MULTI-FACTORY.md P3's test: "the app exits alone before start_leaving_by"; exit.md 6.1 under design 2: never leave alone for the end date — options: keep the INTERIM text; restate — choice: restated (S3-R8): the payouts at E armed per factory, and payment_on_chain armed per channel. The INTERIM text would make the wallet pay fees the payouts avoid — revisit if MULTI-FACTORY.md is rewritten for design 2 (its P3 row should then follow S3-R8).`
 - `[UNCLEAR] D-s3spec-7 G24 — the gaps register lists G24 as open; exit.md 1.1 was corrected on 2026-12-10 (verifyscope M1), with the old sentence kept and MT-04 marking the exclusion — options: re-edit 1.1; check only — choice: check only; the coordinator closes G24 in the register — revisit never.`
 - `[OPTIONS] D-s3spec-8 ended_how for an answered request — options: a new value 17 closed_on_request; the existing 9 forced_by_host — choice: 9. The transactions are H-1's exactly, no number is taken, and the member knows it asked (channel_status closing), so its activity entry can say "closed at your request" — revisit if diagnostics need to tell the two apart from exit_ended alone.`
 - `[UNCLEAR] D-s3spec-9 Claiming the payout at E after a drain — 01 EL-C6; exit.md 6.1: payouts are published whatever the balance — options: claim; never claim; ask — choice: claim, as 6.1 requires, and say plainly on screen that it is not owed (S3-R6). Honest wallets that skip it would give the host design 1 back (6.1's rationale) — revisit if the owner wants a mode that never claims.`
-- `[OPTIONS] D-s3spec-10 OD-33 — row 159 recommends extending the independent copy to every signed tree and payout — options: (a) the path backup; (b) accept the 2.6 payout backup; (c) verified hand-back from any source — recommendation: (a) with (c)'s rule; unanswered, today's rules stand and S3-T14 is not built — revisit if towers cannot hold the data.`
+- `[OPTIONS] D-s3spec-10 OD-33 (revised in fix round 1, revs3a M2) — row 159 recommends extending the independent copy to every signed tree and payout — options: (a) the path backup; (b) accept the 2.6 payout backup; (c) (b) plus a verified hand-back from any source — recommendation: (c). A restored wallet may not publish its commitment (CN-9), so the kickoffs add no amount, while 2.6 already holds every payout that pays it. Unanswered: (b) stands and S3-T14 is not built — revisit if a restored member is ever allowed to publish a rebuilt commitment.`
+- `[DEVIATION] D-s3spec-12 The host answers a close request by publishing, at its cost, on demand (new in fix round 1, revs3a M3, revs3b M5) — designer: a close request the LSP must accept, settled by a swap whose on-chain costs the client pays from its balance, with forced closure as the client's fallback (1242/2:985-992, 1012-1045); the LSP pays for publishing only near the end of life (1143/26:18, 1242/1:390-393) — options: (i) as written, the host pays at any height up to host_force_by(m); (ii) as (i), but the host may defer a request from a member with nothing at stake (balance 0, nothing in flight) to host_spare_by(m), and the wallet offers no request in that state; (iii) a cooperative answer later (01's (c1)) — choice: (ii) for Slice 3. A member with a balance gets exactly its balance at no cost, as the plan requires. A member with nothing at stake cannot make the host pay early. The cost to the host (about 13,000 sat at 10 sat/vB at d = 2 [R]) and to the siblings (their branch partly on chain: no friendly or rotation close) is stated, and row 184 goes to the owner with it. (iii) is the real 1.0's answer (MT-60) — revisit if hosts report requests used to grief, or when the cooperative answer (c1) is built.`
+- `[OPTIONS] D-s3spec-13 A way back after a request (new in fix round 1, revs3b L5) — options: a cancel before the host is known to have received it; none — choice: none. From the save the channel signs nothing (channel.md 13.3), and a cancel would need the channel's state re-agreed with a host that may already be publishing. The screen says so before the person confirms; a drain or a payment stays possible until then — revisit if people ask often to undo a request.`
+- `[OPTIONS] D-s3spec-14 The member's due date (new in fix round 1, revs3a M1, revs3b M1) — the draft: T_req + CLOSE_ANSWER_BLOCKS + M_lag, with the false claim that it is never earlier than the host's — options: (a) count from T_sent, the first send on a live connection, saved once; (b) re-save the date at the first delivered send; (c) keep T_req and wait for a connection to have existed CLOSE_ANSWER_BLOCKS — choice: (a), with M_safe added for delivery: one fixed height, saved before the send, never moved, no new record type (a second channel_status reason). The residual case, a first send lost with its connection, is stated, and the trigger stays an offer — revisit if hosts are seen to miss deliveries often enough to raise false offers.`
 - `[UNCLEAR] D-s3spec-11 Row 107 (recovery without the host) — the plan: "shown by SN-5", a Slice 2 signet item — options: Slice 3 re-runs it; Slice 3 relies on SN-5's result and adds S37 with the host stopped after its answer — choice: the second; if SN-5 slips, Slice 3's done-when waits for it — revisit if SN-5 is dropped from Slice 2.`
 
 ## 10. Done when
 
 - This spec has two SAFE reviews, with their findings fixed.
-- S3-T1 to S3-T13 pass (S3-T14 too under OD-33 (a)). S3-T15's mutants are killed. S37 and S38 are logged in FUNDS.md with every coin recovered.
+- S3-T1 to S3-T13 and S3-T4b pass (S3-T14 too under OD-33 (c)). S3-T15's mutants are killed. S37 and S38 are logged in FUNDS.md with every coin recovered.
 - The screens show S3-R3's offer, S3-R6's drained state and "not owed" line, and S3-R7's dates. A walkthrough and an automated run of the same steps go through the interface.
 - G19's allow-list lines are gone. G24 is closed in the register.
 - No piece is provisional.
+
+## 11. Fix round 1 (2026-12-13): every finding of revs3a and revs3b
+
+| Finding | Change | Where |
+|---|---|---|
+| revs3a M1, revs3b M1: the inequality between the due dates ran the wrong way | The member's date counts from T_sent (the first send on a live connection) plus M_lag + M_safe; the true bound and the residual case are stated; S3-T4b and K-H1's assertion were added | `exit.md` 4.4; S3-R2, S3-R4; S3-T4b, S3-T8; D-s3spec-14 |
+| revs3b M2, revs3a L1, L2: the trigger fired on revoked commitments, the member's own commitment, the previous unrevoked one, and was undefined after a restore | A request ends at the first confirmed spend of the channel output, classified; "answered" is a host commitment the member holds no revocation secret for; the trigger needs the balance still inside the factory; what a restored wallet can know is stated | CH-21; `exit.md` 6.1, U-4; S3-R1, S3-R4, S3-R5; S3-T5, S3-T7, S3-T13; D-s3spec-2 |
+| revs3a M2: OD-33 (a) and S3-T14 relied on a restored member leaving alone, which CN-9 forbids | S3-R9 and OD-33 restated: the kickoffs add no amount; recommendation now (c); S3-T14 tests (c)'s hand-back without any commitment broadcast | S3-R9; section 8; S3-T14; D-s3spec-10 |
+| revs3a M3, revs3b M5: the designer's 1242/2 close request was misread; the payer, the timing and the siblings' cost were not recorded | Row 5 marked DEVIATION, citing 1242/2:985-1045; the host's cost and the siblings' loss of the friendly and rotation close stated; zero-stake requests deferrable and not offered; S3-T1 asserts the siblings' state | section 2; S3-R1, S3-R3; H-4; S3-T1, S3-T9; D-s3spec-12; row 184's note |
+| revs3b M3: payouts at E asserted at "100,000" where the distribution transaction or a tree payout pays | Section 5's table of stop points (101,689; 101,562; 101,309; 101,056; 100,000); tests and the "not owed" line name the payout that applies | section 5; S3-R4, S3-R6; S3-T4, S3-T9, S3-T13, S3-T14; `exit.md` U-4 |
+| revs3b M4: K-M3 contradicted the order, and the API accepted before the save | "Accepted" only after the save; the kill points are re-cut around the two saves | CH-21; S3-R2; S3-T7 |
+| revs3a L3: the trigger could fire after E and still offer leaving now | Waiting only once T_dl + n·A ≥ E | `exit.md` 6.1, U-4; S3-R4; S3-T4b |
+| revs3a L4, revs3b L2: the absolute fee cap and the idle lock were not mentioned | The host's children are under its cap (FC-3), the member's claims are FC-2 and B0-13 deadline-bound, the leave-now estimate is judged at confirmation, and a locked wallet resends | CH-21; S3-R1, S3-R2, S3-R4, S3-R5; S3-T3 |
+| revs3b L1: the cooperative close was not re-read (register rows 546-566, 575) | Re-read. A request is not offered while a close holds the member's partial signature (rows 546, 563, 566); a `close_check` after the save is answered not ready (138); the host may finish a held close, which is an answer; rows 554 and 575 (close amounts 0 in Slice 1.5) are superseded by real balances under CCL-14, with nothing to change here | CH-21; S3-R1, S3-R2, S3-R3; simulator tests |
+| revs3b L3: U-4's "at least B_m" was not true | Stated as at least B_m less the person's chosen fees; a restored channel's payments as 6.7 | `exit.md` U-4 |
+| revs3b L4: "drained" might be unreachable | The wallet's choice of `amt_out` and a residue of at most 1 msat, which gives no output; drained defined by the absent main output | S3-R6 |
+| revs3b L5: no way back | None, said before confirming | CH-21; S3-R2; D-s3spec-13 |
+| revs3b L6: OD-33's contents list | "Every payout of the payout path (3.1, as amended by #215)" | S3-R9 |
+| revs3b N1: `messages.md` said "published" | "Until a spend of the channel output is confirmed", everywhere | `messages.md` 14.9; CH-21; S3-R2 |
+| revs3b N2: the floor check had no id and cannot fire | Stated: an `exit_plan` check at the proposal and at C11, guarding against changed constants | `exit.md` 4.3; S3-R1 |
+| revs3a N1: S3-T2's wording; when `watch_by` returns; "not reviewed" | S3-T2 states the host's output; `watch_by` returns no later than the batch that releases the secret; the status lines say reviewed once, fix round applied | S3-T2; S3-R6; headers |
+
