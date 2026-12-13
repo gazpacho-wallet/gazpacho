@@ -35,6 +35,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(os.path.dirname(os.path.dirname(HERE)), "tools", "chain-ledger.py")
@@ -448,6 +449,97 @@ def main():
         finally:
             srv.shutdown()
         check(r.returncode == 3 and "HTTP 302" in r.stderr, "a server's redirect: refused as HTTP 302, exit 3", r.stderr)
+
+        # 8s. A server that hangs (driverretry; D-signetrun-18: one ledger server hung, the driver's 600 s
+        # limit ended the run). Each request has --timeout for its whole answer; with --retries the same
+        # server is asked again and the ledger still needs both servers' answers to every question.
+        class Fixture(http.server.BaseHTTPRequestHandler):
+            paths, hang, drip, served, hung = {}, set(), set(), [], []
+            lock = threading.Lock()
+
+            def do_GET(self):
+                with self.lock:
+                    first = self.path in self.hang and self.path not in self.hung
+                    drip = self.path in self.drip and self.path not in self.hung
+                    if first or drip:
+                        self.hung.append(self.path)
+                if first:
+                    time.sleep(5)                     # no answer at all within the client's timeout
+                    return
+                e = self.paths.get(self.path)
+                body = (e["body"] if e else "not found").encode()
+                self.send_response(e["status"] if e else 404)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                if drip:
+                    for b in body[:8]:                # a byte every 0.4 s: each read is quick, the whole is not
+                        self.wfile.write(bytes([b]))
+                        self.wfile.flush()
+                        time.sleep(0.4)
+                    return
+                with self.lock:
+                    self.served.append(self.path)
+                self.wfile.write(body)
+
+            def log_message(self, *a):
+                pass
+
+        class Quiet(http.server.ThreadingHTTPServer):
+            daemon_threads = True
+
+            def handle_error(self, request, client_address):
+                pass
+
+        Fixture.paths = base_paths()
+        hang_path = "/tx/%s/hex" % FUND_TXID
+        drip_path = "/tx/%s/status" % SWEEP_TXID
+        srv_a = Quiet(("127.0.0.1", 0), type("A", (Fixture,), {}))
+        srv_b = Quiet(("127.0.0.1", 0), type("B", (Fixture,), {"hang": {hang_path, "/blocks/tip/height"},
+                                                                "drip": {drip_path}, "served": [], "hung": []}))
+        for srv in (srv_a, srv_b):
+            threading.Thread(target=srv.serve_forever, daemon=True).start()
+        urls = ["--server", "http://127.0.0.1:%d" % srv_a.server_address[1],
+                "--server", "http://localhost:%d" % srv_b.server_address[1]]
+        try:
+            t0 = time.time()
+            r = subprocess.run([sys.executable, "-I", TOOL] + urls + ["--timeout", "2"] + FOLLOW,
+                               capture_output=True, text=True, timeout=60)
+            took = time.time() - t0
+            check(r.returncode == 3 and "no whole answer within 2 s" in r.stderr and took < 20,
+                  "a ledger server that hangs, no retries: cut off at --timeout 2, exit 3 after %.1f s, not a hang" % took,
+                  r.stderr)
+            b = srv_b.RequestHandlerClass
+            b.hang, b.hung = set(), []
+            t0 = time.time()
+            r = subprocess.run([sys.executable, "-I", TOOL] + urls + ["--timeout", "2"] + FOLLOW,
+                               capture_output=True, text=True, timeout=60)
+            took = time.time() - t0
+            check(r.returncode == 3 and "no whole answer within 2 s" in r.stderr and b.hung == [drip_path] and took < 20,
+                  "a ledger server that answers a byte at a time, no retries: cut off at the whole answer's 2 s, "
+                  "exit 3 after %.1f s" % took, r.stderr)
+            b.hang, b.hung, b.served = {hang_path, "/blocks/tip/height"}, [], []
+            r = subprocess.run([sys.executable, "-I", TOOL] + urls + ["--timeout", "2", "--retries", "2", "--json"]
+                               + FOLLOW, capture_output=True, text=True, timeout=120)
+            try:
+                j = json.loads(r.stdout)
+                ok = (r.returncode == 0 and j["money_in"] == 100000 and j["fees"] == 59
+                      and j["groups"] == {"host": 99701, "anchor": 240}
+                      and [t["txid"] for t in j["transactions"]] == LIST)
+            except (ValueError, KeyError, TypeError):
+                ok = False
+            b = srv_b.RequestHandlerClass
+            check(ok and sorted(b.hung) == sorted([hang_path, "/blocks/tip/height", drip_path])
+                  and all(p in b.served for p in b.hung),
+                  "the same server hanging twice and dripping once, --retries 2: each request asked again of that "
+                  "server, which answered; the same totals from both servers (100,000 = 59 + 240 + 99,701)",
+                  r.stdout[-300:] + r.stderr)
+        finally:
+            srv_a.shutdown()
+            srv_b.shutdown()
+        for bad in (["--timeout", "0"], ["--timeout", "x"], ["--retries", "101"]):
+            r = subprocess.run([sys.executable, "-I", TOOL, "--server", "fixture:x", "--server", "fixture:x"] + bad
+                               + FOLLOW, capture_output=True, text=True, timeout=60)
+            check(r.returncode == 2, "%s: usage, exit 2" % " ".join(bad), r.stderr)
 
         # 9. Usage.
         fa = os.path.join(work, "follow-a.json")

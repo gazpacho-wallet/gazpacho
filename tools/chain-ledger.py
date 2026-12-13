@@ -77,6 +77,15 @@ for tests: a JSON object {"paths": {"/tx/T/hex": {"status": 200, "body":
 unless --one-server. At most MAX_TXS transactions in the set, MAX_FETCHED
 read in all, and MAX_OUTSPENDS spenders asked for.
 
+Each request to a server has --timeout SECONDS (default 30) for its whole
+answer, the connection and every byte of the body: a server that hangs, or
+sends its answer a byte at a time, is cut off there. A request that fails
+transiently (no connection, a dropped one, that timeout, HTTP 408, 425, 429
+or 5xx) is asked again of the same server up to --retries N more times
+(default 0), after a pause that doubles from 1 s up to 30 s. The answers
+themselves are never retried or mixed: every server must still answer every
+question, and one that does not after its retries makes the run exit 3.
+
 Exit codes: 0 every check passed; 1 a check failed (servers disagree, a
 transaction not confirmed or not buried, an answer that is not the
 transaction asked for, an output spent twice or outside the set, a negative
@@ -85,9 +94,11 @@ total not met); 2 usage; 3 a server could not be read or sent something
 malformed. Read only: it never broadcasts. Standard library only.
 """
 import hashlib
+import http.client as httpclient
 import json
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -225,11 +236,22 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 OPENER = urllib.request.build_opener(NoRedirect)
+TRANSIENT_HTTP = (408, 425, 429, 500, 502, 503, 504)
+RETRY_PAUSE_CAP_S = 30
+READ_CHUNK = 65536
+
+
+class Transient(Malformed):
+    """A request that failed transiently (no connection, a timeout, a busy answer): asked again, up to
+    --retries times; past that, a server that could not be read (exit 3)."""
 
 
 class Server:
-    def __init__(self, spec):
+    def __init__(self, spec, timeout=30.0, retries=0, sleep=None):
         self.spec = spec
+        self.timeout, self.retries = timeout, retries
+        self.sleep = sleep or time.sleep
+        self.retried = 0
         if spec.startswith("fixture:"):
             path = spec[len("fixture:"):]
             try:
@@ -258,14 +280,50 @@ class Server:
             if not isinstance(e, dict) or not isinstance(e.get("status"), int) or not isinstance(e.get("body"), str):
                 raise Usage("bad fixture entry for %s in %s" % (path, self.spec))
             return e["status"], e["body"]
+        n = 0
+        while True:
+            try:
+                return self._fetch(path)
+            except Transient:
+                if n >= self.retries:
+                    raise
+                pause = min(RETRY_PAUSE_CAP_S, 2 ** n)
+                n += 1
+                self.retried += 1
+                self.sleep(pause)
+
+    def _fetch(self, path):
+        """One request, its whole answer within self.timeout seconds."""
         req = urllib.request.Request(self.base + path, headers={"User-Agent": "chain-ledger"})
+        end = time.monotonic() + self.timeout
         try:
-            with OPENER.open(req, timeout=30) as resp:
-                body = resp.read(MAX_BODY + 1)
+            with OPENER.open(req, timeout=self.timeout) as resp:
                 status = resp.status
+                parts, size = [], 0
+                while True:
+                    left = end - time.monotonic()
+                    if left <= 0:
+                        raise Transient("%s%s: no whole answer within %g s" % (self.spec, path, self.timeout))
+                    sock = getattr(getattr(getattr(resp, "fp", None), "raw", None), "_sock", None)
+                    if sock is not None:
+                        sock.settimeout(left)
+                    chunk = resp.read1(READ_CHUNK) if hasattr(resp, "read1") else resp.read(READ_CHUNK)
+                    if not chunk:
+                        break
+                    parts.append(chunk)
+                    size += len(chunk)
+                    if size > MAX_BODY:
+                        break
+                body = b"".join(parts)
         except urllib.error.HTTPError as e:
+            if e.code in TRANSIENT_HTTP:
+                raise Transient("%s%s: HTTP %d" % (self.spec, path, e.code))
             return e.code, ""
-        except (urllib.error.URLError, OSError, ValueError) as e:
+        except (urllib.error.URLError, OSError) as e:      # timeouts and dropped connections are OSErrors
+            if isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError):
+                raise Transient("%s%s: no whole answer within %g s (%s)" % (self.spec, path, self.timeout, e))
+            raise Transient("%s%s: %s" % (self.spec, path, e))
+        except (ValueError, httpclient.HTTPException) as e:
             raise Malformed("%s%s: %s" % (self.spec, path, e))
         if len(body) > MAX_BODY:
             raise Malformed("%s%s: answer too long" % (self.spec, path))
@@ -626,7 +684,8 @@ def read_tree_file(path):
 def parse_args(argv):
     a = {"servers": [], "txids": [], "follow": None, "groups": {}, "expect": [], "expect_fee": [],
          "min_conf": 3, "json": False, "one": False, "pending": False, "funding": None, "tree": None,
-         "tree_txids": [], "tree_file": None, "no_tree": False, "unnamed": False, "unchecked": False}
+         "tree_txids": [], "tree_file": None, "no_tree": False, "unnamed": False, "unchecked": False,
+         "timeout": 30.0, "retries": 0}
     i = 0
 
     def val():
@@ -690,6 +749,16 @@ def parse_args(argv):
             a["unchecked"] = True
         elif x == "--json":
             a["json"] = True
+        elif x == "--timeout":
+            v = val()
+            if not DIGITS.fullmatch(v) or not 1 <= int(v) <= 3600:
+                raise Usage("--timeout takes whole seconds, 1 to 3600")
+            a["timeout"] = float(v)
+        elif x == "--retries":
+            v = val()
+            if not DIGITS.fullmatch(v) or int(v) > 100:
+                raise Usage("--retries takes a count, 0 to 100")
+            a["retries"] = int(v)
         elif x == "--one-server":
             a["one"] = True
         elif x == "--allow-pending":
@@ -733,7 +802,7 @@ def parse_args(argv):
 def main(argv):
     try:
         a = parse_args(argv)
-        servers = [Server(s) for s in a["servers"]]
+        servers = [Server(s, a["timeout"], a["retries"]) for s in a["servers"]]
         chain = Chain(servers, a["min_conf"])
         order, spent_by = build(chain, a["txids"], a["follow"], a["pending"])
         if a["tree"] is not None:
@@ -754,6 +823,11 @@ def main(argv):
     except Mismatch as e:
         sys.stderr.write("chain-ledger: MISMATCH: %s\n" % e)
         return 1
+    retried = {s.spec: s.retried for s in servers if s.retried}
+    if retried:
+        result["requests_asked_again"] = retried
+        sys.stderr.write("chain-ledger: requests asked again (--retries): %s\n"
+                         % ", ".join("%s %d" % kv for kv in sorted(retried.items())))
     bad = check_expectations(result, a["expect"], a["expect_fee"])
     result["expectations_failed"] = bad
     if a["json"]:
