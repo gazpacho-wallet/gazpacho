@@ -239,6 +239,8 @@
                                           below its burial again; payments stopped until it is buried again */
 #define GZ_ATT_FUNDING_DOUBLE_SPENT 11 /* "att_ds_" ...: a funding input spent by another buried transaction; the
                                           tree is void (ended_how void_funding); with the amount lost */
+#define GZ_ATT_FUNDING_UNGUARDED   12  /* "att_fu_" ...: a live factory the guard has no room to follow; payments in
+                                          it stopped (fail closed) */
 #define GZ_VAT_AMOUNT_LOST         36  /* u64: funding_double_spent, amount_lost_sat */
 #define GZ_WHICH_ALL               1   /* no place to follow another factory (local-api.md 11.4 `all`) */
 #define GZ_WHICH_ABANDONED         2   /* an earlier attempt of the lobby is Abandoned (`abandoned`) */

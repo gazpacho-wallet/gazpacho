@@ -125,6 +125,7 @@ static const char *att_code(uint8_t code)
     case GZ_ATT_FUNDED_NOT_LIVE: return "funded_not_live";
     case GZ_ATT_FUNDING_REORGANISED: return "funding_reorganised";
     case GZ_ATT_FUNDING_DOUBLE_SPENT: return "funding_double_spent";
+    case GZ_ATT_FUNDING_UNGUARDED: return "funding_unguarded";
     default: return NULL;
     }
 }
@@ -134,7 +135,7 @@ static const char *att_code(uint8_t code)
 static int att_lobby_optional(uint8_t code)
 {
     return code == GZ_ATT_FUNDING_UNWATCHED || code == GZ_ATT_WATCH_DROPPED || code == GZ_ATT_FUNDED_NOT_LIVE ||
-           code == GZ_ATT_FUNDING_REORGANISED || code == GZ_ATT_FUNDING_DOUBLE_SPENT;
+           code == GZ_ATT_FUNDING_REORGANISED || code == GZ_ATT_FUNDING_DOUBLE_SPENT || code == GZ_ATT_FUNDING_UNGUARDED;
 }
 
 /* The lobby's role: its own view says it (kind 2 joined, kind 3 hosted);
@@ -248,7 +249,7 @@ static int att_build(const gzp_view_t *v, const gzp_view_obj_t *o, gzp_attention
     }
     /* funding_reorganised and funding_double_spent (11.4; spec/exit.md C-9): the funding txid (display order), and
      * for the second amount_lost_sat; an item without them is left out */
-    if (code == GZ_ATT_FUNDING_REORGANISED || code == GZ_ATT_FUNDING_DOUBLE_SPENT) {
+    if (code == GZ_ATT_FUNDING_REORGANISED || code == GZ_ATT_FUNDING_DOUBLE_SPENT || code == GZ_ATT_FUNDING_UNGUARDED) {
         static const char HX[] = "0123456789abcdef";
         char txid[65];
         gz_bytes_t y;

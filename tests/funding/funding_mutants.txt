@@ -274,16 +274,16 @@ wait-never-amber ## speedup.c ## if (n > GZ_FUND_WAIT_NORMAL) return GZ_FUND_WAI
 wait-left-wraps ## speedup.c ## uint32_t m = deadline > tip ? deadline - tip : 0; ## uint32_t m = deadline - tip;
 wait-waited-wraps ## speedup.c ## uint32_t n = tip > ack_tip ? tip - ack_tip : 0; ## uint32_t n = tip - ack_tip;
 # --- live-funding guard (spec/exit.md C-9, register row 232)
-guard-not-armed ## funding.c ## if ((state == GZ_FUND_ST_LIVE || state == GZ_FUND_ST_LIVE_LATE) && (st = guard_arm(f, x, out, &armed)) != GZ_OK) ## if (0 && (st = guard_arm(f, x, out, &armed)) != GZ_OK)
+guard-not-armed ## funding.c ## if ((state == GZ_FUND_ST_LIVE || state == GZ_FUND_ST_LIVE_LATE) && (st = guard_arm(f, x, out, &armed, &gstate)) != GZ_OK) ## if (0 && (st = guard_arm(f, x, out, &armed, &gstate)) != GZ_OK)
 guard-armed-unwatched ## funding.c ## if (armed && (st = guard_watch(f, armed, out)) != GZ_OK) return st; ## (void)armed;
-guard-own-batch ## funding.c ## if ((st = save_status_g(f, x, state, 0, armed, out)) != GZ_OK) return st; ## if ((st = save_status_g(f, x, state, 0, NULL, out)) != GZ_OK || (armed && (st = guard_save(f, armed, GZ_FUND_G_LIVE, out)) != GZ_OK)) return st;
+guard-own-batch ## funding.c ## if ((st = save_status_g(f, x, state, 0, armed, gstate, out)) != GZ_OK) return st; ## if ((st = save_status_g(f, x, state, 0, NULL, 0, out)) != GZ_OK || (armed && (st = guard_save(f, armed, gstate, out)) != GZ_OK)) return st;
 guard-live-unsaved ## funding.c ## if (g) {                                                              /* RULE:GUARD_ONE_BATCH */ ## if (0) {
 guard-watch-dropped ## funding.c ## if (guard_holds(f, NULL, is_tx, key)) return 1; ## (void)0;
 guard-void-while-confirmed ## funding.c ## if (!g->conf_known || g->conf != 0) return 0; ## if (!g->conf_known) return 0;
 guard-void-spend-shallow ## funding.c ## g->spender_conf[k] >= g->depth) ## g->spender_conf[k] >= 1u)
 guard-void-own-spend ## funding.c ## if (g->spender_known[k] && memcmp(g->spender[k], g->funding.txid, 32) != 0 && ## if (g->spender_known[k] &&
 guard-void-skipped ## funding.c ## if (guard_void(g)) { ## if (0) {
-guard-void-keeps-watch ## funding.c ## guard_unwatch(f, g);\n        return guard_report(f, g, GZ_FUND_R_VOID, out); ## return guard_report(f, g, GZ_FUND_R_VOID, out);
+guard-void-keeps-watch ## funding.c ## guard_unwatch(f, g);\n        if ((st = guard_report(f, g, GZ_FUND_R_VOID, out)) != GZ_OK) return st;   /* RULE:VOID_FUNDING */ ## if ((st = guard_report(f, g, GZ_FUND_R_VOID, out)) != GZ_OK) return st;
 guard-void-lost-zero ## funding.c ## g->lost = f->cfg.hooks.lost ? f->cfg.hooks.lost(f->cfg.hooks.ctx, g->scope) : 0; ## g->lost = 0;
 guard-reorg-ignored ## funding.c ## if (g->state == GZ_FUND_G_LIVE && g->conf < g->depth) { ## if (0) {
 guard-reorg-one-short ## funding.c ## if (g->state == GZ_FUND_G_LIVE && g->conf < g->depth) { ## if (g->state == GZ_FUND_G_LIVE && g->conf + 1u < g->depth) {
@@ -299,3 +299,15 @@ guard-not-resumed ## funding.c ## if ((st = guard_watch(f, g, out)) != GZ_OK) re
 guard-load-void-lost ## funding.c ## if (present != (stv.data[0] == GZ_FUND_G_VOID)) return GZ_ERR_CORRUPT; ## (void)present;
 guard-load-live-any ## funding.c ## if (g->state != GZ_FUND_G_REORGED) return GZ_ERR_CORRUPT; ## (void)0;
 guard-load-reorg-any ## funding.c ## if (!g || g->state != GZ_FUND_G_LIVE) return GZ_ERR_CORRUPT;\n        g->state = GZ_FUND_G_REORGED; ## if (!g) return GZ_ERR_CORRUPT;\n        g->state = GZ_FUND_G_REORGED;
+guard-worst-word-table ## funding.c ## if (guard_rank(g->state) > guard_rank(best)) {                    /* RULE:GUARD_WORST_WORD */ ## if (!best) {
+guard-worst-word-stopped ## funding.c ## if (guard_rank(z->state) > guard_rank(best)) { ## if (!best) {
+guard-unanswered-pays ## funding.c ## return 0;                                                     /* RULE:GUARD_UNANSWERED_WAITS */ ## return 1;
+guard-full-lets-go ## funding.c ## if (!stopped_add(f, GZ_FUND_G_UNGUARDED, x->scope, &x->funding, 0)) {   /* RULE:GUARD_FULL_STOPS */ ## if (1) {
+guard-unguarded-not-saved ## funding.c ## *armed = g;\n        *gstate = GZ_FUND_G_UNGUARDED; ## *gstate = GZ_FUND_G_UNGUARDED;
+guard-void-keeps-entry ## funding.c ## if (stopped_add(f, GZ_FUND_G_VOID, g->scope, &g->funding, g->lost)) CLEAR(g);   /* RULE:VOID_FREES_ENTRY */ ## (void)0;
+guard-load-void-keeps-entry ## funding.c ## if (stopped_add(f, GZ_FUND_G_VOID, g->scope, &g->funding, g->lost)) CLEAR(g);\n        return GZ_OK; ## return GZ_OK;
+guard-load-live-after-stopped ## funding.c ## if (stopped_find(f, sc.data, &o)) return GZ_ERR_CORRUPT;      /* stopped for good: never LIVE again */ ## (void)0;
+guard-load-full-open ## funding.c ## if (!stopped_add(f, GZ_FUND_G_UNGUARDED, sc.data, &o, 0)) f->guard_lost++;\n            return GZ_OK;\n        }\n        if (evict) ## f->guard_lost++;\n            return GZ_OK;\n        }\n        if (evict)
+guard-load-unguarded-any ## funding.c ## if (g || stopped_find(f, sc.data, &o)) return GZ_ERR_CORRUPT;  /* saved only for a factory with no entry */ ## (void)0;
+guard-load-unguarded-dropped ## funding.c ## if (!stopped_add(f, GZ_FUND_G_UNGUARDED, sc.data, &o, 0)) f->guard_lost++;\n        return GZ_OK;\n    case GZ_FUND_G_FINAL: ## return GZ_OK;\n    case GZ_FUND_G_FINAL:
+guard-void-at-none ## funding.c ## if (f->stopped[k].used && f->stopped[k].state == GZ_FUND_G_VOID && n++ == i) { ## if (0) {

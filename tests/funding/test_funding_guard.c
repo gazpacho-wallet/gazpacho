@@ -203,6 +203,7 @@ static void test_reorg_rebury_void(void)
     CHECK(last_guard(t, &lost, NULL) == GZ_FUND_G_VOID && lost == 123456);
     CHECK((size_t)t->h.unwatched == unw + 3 && t->f.n_watches == 0);   /* every watch given back */
     CHECK(gz_fund_guard_state(&t->f, SCOPE_A, NULL) == GZ_FUND_G_VOID);
+    CHECK(!t->f.guard[0].used && t->f.stopped[0].used && t->f.stopped[0].state == GZ_FUND_G_VOID);   /* RULE:VOID_FREES_ENTRY */
     /* terminal: the funding back, buried, changes nothing */
     size_t before = t->h.n, recs = guard_records(t);
     e = ev_conf(m.funding.txid, 6, 1012);
@@ -211,8 +212,13 @@ static void test_reorg_rebury_void(void)
     CHECK(t->h.n == before && guard_records(t) == recs && gz_fund_guard_state(&t->f, SCOPE_A, NULL) == GZ_FUND_G_VOID);
     /* and after a start: VOID read back, its loss, no watch set for it */
     ft_t *u = ft_restart(t);
-    CHECK(gz_fund_guard_state(&u->f, SCOPE_A, NULL) == GZ_FUND_G_VOID && u->f.guard[0].lost == 123456);
+    CHECK(gz_fund_guard_state(&u->f, SCOPE_A, NULL) == GZ_FUND_G_VOID && !u->f.guard[0].used &&
+          u->f.stopped[0].used && u->f.stopped[0].lost == 123456 &&
+          memcmp(u->f.stopped[0].funding.txid, m.funding.txid, 32) == 0);
     CHECK(u->f.n_watches == 0);
+    /* the start's scan of VOID factories (the node re-ends their exits): this one, then none */
+    uint8_t vs[32];
+    CHECK(gz_fund_guard_void_at(&u->f, 0, vs) == 1 && memcmp(vs, SCOPE_A, 32) == 0 && gz_fund_guard_void_at(&u->f, 1, vs) == 0);
     free(u);
     free(t);
 }
@@ -288,12 +294,14 @@ static void test_restart_mid_reorg(void)
     {
         ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
         mf_t m = member_live(t, SCOPE_A, 0x61, 1003);
+        CHECK(gz_fund_guard_answered(&t->f, SCOPE_A) == 1);   /* armed at Live with the chain's answer */
         ft_t *u = ft_restart(t);
         CHECK(gz_fund_guard_state(&u->f, SCOPE_A, NULL) == GZ_FUND_G_LIVE);
+        CHECK(gz_fund_guard_answered(&u->f, SCOPE_A) == 0);                                    /* RULE:GUARD_UNANSWERED_WAITS */
         e = ev_tip(1010);
         CHECK(ft_ev(u, &e) == GZ_OK);
         drain(u);
-        CHECK(u->h.n == 0);   /* no facts yet: nothing */
+        CHECK(u->h.n == 0 && gz_fund_guard_answered(&u->f, SCOPE_A) == 0);   /* no facts yet: nothing, still waiting */
         e = ev_synced_tx(m.funding.txid);
         CHECK(ft_ev(u, &e) == GZ_OK);
         drain(u);
@@ -306,8 +314,10 @@ static void test_restart_mid_reorg(void)
         ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
         mf_t m = member_live(t, SCOPE_A, 0x62, 1003);
         ft_t *u = ft_restart(t);
+        CHECK(gz_fund_guard_answered(&u->f, SCOPE_A) == 0);
         e = ev_conf(m.funding.txid, 8, 1003);
         CHECK(ft_ev(u, &e) == GZ_OK);
+        CHECK(gz_fund_guard_answered(&u->f, SCOPE_A) == 1);   /* the funding confirmed: answered */
         e = ev_synced_tx(m.funding.txid);
         CHECK(ft_ev(u, &e) == GZ_OK);
         drain(u);
@@ -396,7 +406,8 @@ static void test_full_table(void)
     free(t);
 }
 
-/* 6b. Every entry REORGANISED: a new Live factory is not guarded, counted and said; nothing let go. */
+/* 6b. Every entry REORGANISED: a new Live factory cannot be guarded; nothing let go. It is UNGUARDED, payments
+ * stopped (fail closed; revcrb L-2), saved in its Live batch, and read back so. */
 static void test_full_all_stopped(void)
 {
     ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
@@ -410,9 +421,57 @@ static void test_full_all_stopped(void)
         drain(t);
     }
     memset(scope[GZ_FUND_MAX_GUARDED], 0x7f, 32);
-    member_live(t, scope[GZ_FUND_MAX_GUARDED], 0xf0, 1100);
-    CHECK(t->f.guard_lost == 1 && gz_fund_guard_state(&t->f, scope[GZ_FUND_MAX_GUARDED], NULL) == 0);
+    g_status_saves = g_status_guard_saves = 0;
+    mf_t m = member_live(t, scope[GZ_FUND_MAX_GUARDED], 0xf0, 1100);
+    gz_outpoint_t got;
+    CHECK(t->f.guard_lost == 0 && gz_fund_guard_state(&t->f, scope[GZ_FUND_MAX_GUARDED], &got) == GZ_FUND_G_UNGUARDED &&
+          memcmp(got.txid, m.funding.txid, 32) == 0);                                          /* RULE:GUARD_FULL_STOPS */
+    CHECK(gz_fund_guard_answered(&t->f, scope[GZ_FUND_MAX_GUARDED]) == 1);
+    CHECK(last_guard(t, NULL, NULL) == GZ_FUND_G_UNGUARDED && g_status_saves == 1 && g_status_guard_saves == 1);
+    CHECK(t->h.n >= 1 && t->h.r[t->h.n - 1].kind == GZ_FUND_R_LIVE);   /* still Live: its channel exists, unpaid */
+    size_t w = t->f.n_watches;
     for (size_t i = 0; i < GZ_FUND_MAX_GUARDED; i++) CHECK(gz_fund_guard_state(&t->f, scope[i], NULL) == GZ_FUND_G_REORGED);
+    ft_t *u = ft_restart(t);
+    CHECK(u->f.guard_lost == 0 && gz_fund_guard_state(&u->f, scope[GZ_FUND_MAX_GUARDED], NULL) == GZ_FUND_G_UNGUARDED);
+    for (size_t i = 0; i < GZ_FUND_MAX_GUARDED; i++) CHECK(gz_fund_guard_state(&u->f, scope[i], NULL) == GZ_FUND_G_REORGED);
+    CHECK(u->f.n_watches == w);   /* nothing watched for the unguarded one */
+    free(u);
+    free(t);
+}
+
+/* 6c. VOID entries leave the table (revcrb L-2): 16 factories void, then a 17th is guarded LIVE; a start reads the
+ * same back. */
+static void test_void_frees(void)
+{
+    ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+    uint8_t scope[GZ_FUND_MAX_GUARDED + 1][32], dbl[32];
+    gz_event_t e;
+    with_lost(t);
+    g_lost = 7;
+    memset(dbl, 0xd9, 32);
+    for (size_t i = 0; i < GZ_FUND_MAX_GUARDED; i++) {
+        memset(scope[i], (int)(0x10 + i), 32);
+        mf_t m = member_live(t, scope[i], (uint8_t)(0x10 + 2 * i), 1003 + (uint32_t)i * 5);
+        e = ev_unconf(m.funding.txid);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        e = ev_spent(m.in1, dbl, 3);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        drain(t);
+        CHECK(gz_fund_guard_state(&t->f, scope[i], NULL) == GZ_FUND_G_VOID);
+    }
+    for (size_t i = 0; i < GZ_FUND_MAX_GUARDED; i++) CHECK(!t->f.guard[i].used);   /* RULE:VOID_FREES_ENTRY */
+    memset(scope[GZ_FUND_MAX_GUARDED], 0x7f, 32);
+    member_live(t, scope[GZ_FUND_MAX_GUARDED], 0xf0, 1100);
+    CHECK(gz_fund_guard_state(&t->f, scope[GZ_FUND_MAX_GUARDED], NULL) == GZ_FUND_G_LIVE && t->f.guard_lost == 0);
+    uint8_t vs[32];
+    size_t nv = 0;
+    while (gz_fund_guard_void_at(&t->f, nv, vs)) nv++;
+    CHECK(nv == GZ_FUND_MAX_GUARDED);
+    ft_t *u = ft_restart(t);
+    for (size_t i = 0; i <= GZ_FUND_MAX_GUARDED; i++)
+        CHECK(gz_fund_guard_state(&u->f, scope[i], NULL) == gz_fund_guard_state(&t->f, scope[i], NULL));
+    CHECK(u->f.guard_lost == 0 && u->f.n_watches == t->f.n_watches);
+    free(u);
     free(t);
 }
 
@@ -516,6 +575,67 @@ static void test_load_refusals(void)
     REC(GZ_FUND_G_REORGED, 2, 3, 0);
     CHECK(gz_fund_load(&t->f, &r, b) == GZ_OK && gz_fund_guard_state(&t->f, SCOPE_A, NULL) == GZ_FUND_G_REORGED);
     CHECK(gz_fund_load(&t->f, &r, b) == GZ_ERR_CORRUPT);   /* REORGANISED twice */
+    /* the worst word stands (revcrb nit): VOID for one funding of the scope over REORGANISED for another */
+    free(t);
+    t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+    REC(GZ_FUND_G_LIVE, 1, 3, 0);
+    CHECK(gz_fund_load(&t->f, &r, b) == GZ_OK);
+    REC(GZ_FUND_G_REORGED, 1, 3, 0);
+    CHECK(gz_fund_load(&t->f, &r, b) == GZ_OK);
+    memset(op, 0x35, 36);
+    REC(GZ_FUND_G_LIVE, 1, 3, 0);
+    CHECK(gz_fund_load(&t->f, &r, b) == GZ_OK);
+    REC(GZ_FUND_G_VOID, 1, 3, 1);
+    CHECK(gz_fund_load(&t->f, &r, b) == GZ_OK);
+    CHECK(gz_fund_guard_state(&t->f, SCOPE_A, NULL) == GZ_FUND_G_VOID);                         /* RULE:GUARD_WORST_WORD */
+    REC(GZ_FUND_G_LIVE, 1, 3, 0);
+    CHECK(gz_fund_load(&t->f, &r, b) == GZ_ERR_CORRUPT);   /* VOID for good: never LIVE again */
+    /* UNGUARDED: saved only for a factory with no entry, once; it outranks REORGANISED */
+    memset(op, 0x33, 36);
+    REC(GZ_FUND_G_UNGUARDED, 1, 3, 0);
+    CHECK(gz_fund_load(&t->f, &r, b) == GZ_ERR_CORRUPT);   /* it has an entry (REORGANISED) */
+    memset(op, 0x36, 36);
+    REC(GZ_FUND_G_UNGUARDED, 1, 3, 1);
+    CHECK(gz_fund_load(&t->f, &r, b) == GZ_ERR_CORRUPT);   /* a loss without VOID */
+    REC(GZ_FUND_G_UNGUARDED, 1, 3, 0);
+    CHECK(gz_fund_load(&t->f, &r, b) == GZ_OK);
+    CHECK(gz_fund_load(&t->f, &r, b) == GZ_ERR_CORRUPT);   /* twice */
+    REC(GZ_FUND_G_LIVE, 1, 3, 0);
+    CHECK(gz_fund_load(&t->f, &r, b) == GZ_ERR_CORRUPT);   /* stopped for good: never LIVE */
+    {
+        uint8_t other[32];
+        memset(other, 0xb2, 32);
+        CHECK(gz_fund_guard_state(&t->f, other, NULL) == 0);
+    }
+    /* the worst word within the table too: a LIVE entry first, a REORGANISED one of the same scope after it */
+    free(t);
+    t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+    memset(op, 0x37, 36);
+    REC(GZ_FUND_G_LIVE, 1, 3, 0);
+    CHECK(gz_fund_load(&t->f, &r, b) == GZ_OK);
+    memset(op, 0x38, 36);
+    REC(GZ_FUND_G_LIVE, 1, 3, 0);
+    CHECK(gz_fund_load(&t->f, &r, b) == GZ_OK);
+    REC(GZ_FUND_G_REORGED, 1, 3, 0);
+    CHECK(gz_fund_load(&t->f, &r, b) == GZ_OK);
+    {
+        gz_outpoint_t got;
+        CHECK(gz_fund_guard_state(&t->f, SCOPE_A, &got) == GZ_FUND_G_REORGED && got.txid[0] == 0x38);   /* RULE:GUARD_WORST_WORD */
+    }
+    /* a LIVE record read back with every entry stopped: fail closed as at Live, UNGUARDED (never dropped) */
+    free(t);
+    t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+    for (int i = 0; i < (int)GZ_FUND_MAX_GUARDED; i++) {
+        memset(op, 0x40 + i, 36);
+        REC(GZ_FUND_G_LIVE, 1, 3, 0);
+        CHECK(gz_fund_load(&t->f, &r, b) == GZ_OK);
+        REC(GZ_FUND_G_REORGED, 1, 3, 0);
+        CHECK(gz_fund_load(&t->f, &r, b) == GZ_OK);
+    }
+    memset(op, 0x3f, 36);
+    REC(GZ_FUND_G_LIVE, 1, 3, 0);
+    CHECK(gz_fund_load(&t->f, &r, b) == GZ_OK && t->f.guard_lost == 0 && t->f.stopped[0].used &&
+          t->f.stopped[0].state == GZ_FUND_G_UNGUARDED && gz_fund_guard_state(&t->f, SCOPE_A, NULL) == GZ_FUND_G_UNGUARDED);
 #undef REC
     free(t);
 }
@@ -529,6 +649,7 @@ int main(void)
     test_failed_watch();
     test_full_table();
     test_full_all_stopped();
+    test_void_frees();
     test_host();
     test_load_refusals();
     if (g_fail) {

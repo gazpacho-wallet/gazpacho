@@ -21,6 +21,9 @@ chain-spend): the live-funding guard then holds it.
      payee's credit gate refuses it (its channel fails closed), nothing is
      credited to the payee, the 700 sat stay in flight; the payee is buried
      again.
+  4a. (after 4's payment, before the payee alone reorganises) The payee
+     restarts while Live: its invoice is refused not_live until the chain
+     answers for the funding, then issued.
   5. Out again and its input spent by another transaction buried at B:
      void_funding funding_double_spent with what each member holds in the
      factory (the payer 296,500: its balance and its 700 sat in flight; the
@@ -244,6 +247,29 @@ def run(exe, work, logs, procs):
                                     timeout=10) is not None, "%s: payments resume once buried again" % w)
     now = pay(4, 2500, now)
     check(now == (FUND - 3500, FUND - 3500, 3500, 3500), "4: in all 3,500 sat moved (%s)" % (now,))
+
+    # 4a. the payee restarts while Live: its guard has not heard from the chain yet, so its own payment calls wait
+    # for that first answer (revcrb L-1; D-c9reorg-11): an invoice refused not_live, a tip alone answers nothing;
+    # the funding's confirmations then let it through
+    pb = procs_now["pb"]
+    pb.stop()
+    pb = member_proc("payee-restarted-live", "payee")
+    procs_now["pb"] = pb
+    time.sleep(1)
+    chain(["tip 1010"], who=("pb",))
+    time.sleep(0.5)
+    r, why = call(pb, C.PAY_INVOICE, (12, u64(500)), (14, u64(3600)))
+    check(r is not None and r[0] == 409 and why == "not_live",
+          "4a: after its restart while Live, the payee's invoice waits for the chain: not_live (%s, %s)" % (r, why))
+    chain(["chain-tx %s %d 1008" % (txid.hex(), B)], who=("pb",))
+    end, r, why = time.time() + 10, None, None
+    while time.time() < end:
+        r, why = call(pb, C.PAY_INVOICE, (12, u64(500)), (14, u64(3600)))
+        if r is not None and r[0] == 201:
+            break
+        time.sleep(0.3)
+    check(r is not None and r[0] == 201, "4a: the funding confirmed, the payee's invoice is issued (%s, %s)" % (r, why))
+    check(balances() == now, "4a: nothing moved across the restart (%s)" % (now,))
 
     # 4b. only the payee's view reorganised: the payer (still Live) pays an invoice issued before; the payee's
     # credit gate refuses the incoming payment (RULE-NODE:GUARD_STOPS_CREDIT), nothing moves on any end

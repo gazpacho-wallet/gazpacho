@@ -76,7 +76,7 @@ static const char *const ATTENTION[][2] = {
     {"host_listing_renew", "important"}, {"host_node_missing", "important"}, {"exit_needs_fee_coin", "important"},
     {"payments_stopped_for_exit", "important"}, {"exit_step_late", "at_risk"},
     {"exit_step_held_back", "at_risk"}, {"exit_fee_budget_reached", "act_now"}, {"exit_missed", "at_risk"},
-    {"funding_double_spent", "at_risk"}, {"restored_commitment_choice", "at_risk"},
+    {"funding_double_spent", "at_risk"}, {"funding_unguarded", "at_risk"}, {"restored_commitment_choice", "at_risk"},
     {"unexplained_spend", "at_risk"},
     {"unlock_to_take_part", "important"},   /* draft 5, 14.3 rule 3: never act_now, no check waits for it */
     {"member_refused", "important"},        /* draft 5 gap 4, the host's side (15.3) */

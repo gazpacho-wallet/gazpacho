@@ -681,7 +681,7 @@ static gz_status_t guard_enc(const gz_fund_t *f, const gz_fund_guard_t *g, uint8
 /* The status record; at Live with the factory's tree_profile (C4) and its live-funding guard entry (`g`, spec/exit.md
  * C-9): one save, one batch (journal.md 9.1). */
 static gz_status_t save_status_g(gz_fund_t *f, gz_fund_factory_t *x, int state, int first, const gz_fund_guard_t *g,
-                                 gz_action_list_t *out)
+                                 uint8_t gstate, gz_action_list_t *out)
 {
     gz_record_t r[3];
     gz_status_t st;
@@ -710,7 +710,7 @@ static gz_status_t save_status_g(gz_fund_t *f, gz_fund_factory_t *x, int state, 
         nr = 2;
     }
     if (g) {                                                              /* RULE:GUARD_ONE_BATCH */
-        if ((st = guard_enc(f, g, GZ_FUND_G_LIVE, f->scratch + n, sizeof f->scratch - n, &r[nr])) != GZ_OK) return st;
+        if ((st = guard_enc(f, g, gstate, f->scratch + n, sizeof f->scratch - n, &r[nr])) != GZ_OK) return st;
         nr++;
     }
     return save(out, r, nr);
@@ -718,7 +718,7 @@ static gz_status_t save_status_g(gz_fund_t *f, gz_fund_factory_t *x, int state, 
 
 static gz_status_t save_status(gz_fund_t *f, gz_fund_factory_t *x, int state, int first, gz_action_list_t *out)
 {
-    return save_status_g(f, x, state, first, NULL, out);
+    return save_status_g(f, x, state, first, NULL, 0, out);
 }
 
 /* ---- the funding transaction ------------------------------------------- */
@@ -1772,6 +1772,46 @@ static gz_fund_guard_t *guard_find(gz_fund_t *f, const uint8_t scope[32], const 
     return NULL;
 }
 
+static gz_fund_stopped_t *stopped_find(gz_fund_t *f, const uint8_t scope[32], const gz_outpoint_t *o)
+{
+    for (size_t i = 0; i < GZ_FUND_MAX_STOPPED; i++) {
+        gz_fund_stopped_t *z = &f->stopped[i];
+        if (z->used && memcmp(z->scope, scope, 32) == 0 && memcmp(z->funding.txid, o->txid, 32) == 0 &&
+            z->funding.vout == o->vout)
+            return z;
+    }
+    return NULL;
+}
+
+/* A factory stopped for good, out of the guard's table (no watches): NULL when the list is full. */
+static gz_fund_stopped_t *stopped_add(gz_fund_t *f, uint8_t state, const uint8_t scope[32], const gz_outpoint_t *o,
+                                      uint64_t lost)
+{
+    for (size_t i = 0; i < GZ_FUND_MAX_STOPPED; i++) {
+        gz_fund_stopped_t *z = &f->stopped[i];
+        if (z->used) continue;
+        z->used = 1;
+        z->state = state;
+        memcpy(z->scope, scope, 32);
+        z->funding = *o;
+        z->lost = lost;
+        return z;
+    }
+    return NULL;
+}
+
+/* How bad a word is: of several for one scope (an older attempt, then another) the worst stands. */
+static int guard_rank(int state)
+{
+    switch (state) {
+    case GZ_FUND_G_VOID: return 4;
+    case GZ_FUND_G_UNGUARDED: return 3;
+    case GZ_FUND_G_REORGED: return 2;
+    case GZ_FUND_G_LIVE: return 1;
+    default: return 0;
+    }
+}
+
 int gz_fund_guard_state(const gz_fund_t *f, const uint8_t scope[32], gz_outpoint_t *funding)
 {
     int best = 0;
@@ -1779,13 +1819,48 @@ int gz_fund_guard_state(const gz_fund_t *f, const uint8_t scope[32], gz_outpoint
     for (size_t i = 0; i < GZ_FUND_MAX_GUARDED; i++) {
         const gz_fund_guard_t *g = &f->guard[i];
         if (!g->used || memcmp(g->scope, scope, 32) != 0) continue;
-        /* two entries of one lobby (an older attempt live, then another): the worse word stands */
-        if (best == 0 || g->state != GZ_FUND_G_LIVE) {
+        if (guard_rank(g->state) > guard_rank(best)) {                    /* RULE:GUARD_WORST_WORD */
             best = g->state;
             if (funding) *funding = g->funding;
         }
     }
+    for (size_t i = 0; i < GZ_FUND_MAX_STOPPED; i++) {
+        const gz_fund_stopped_t *z = &f->stopped[i];
+        if (!z->used || memcmp(z->scope, scope, 32) != 0) continue;
+        if (guard_rank(z->state) > guard_rank(best)) {
+            best = z->state;
+            if (funding) *funding = z->funding;
+        }
+    }
     return best;
+}
+
+int gz_fund_guard_answered(const gz_fund_t *f, const uint8_t scope[32])
+{
+    if (!f || !scope) return 1;
+    for (size_t i = 0; i < GZ_FUND_MAX_GUARDED; i++) {
+        const gz_fund_guard_t *g = &f->guard[i];
+        if (g->used && g->state == GZ_FUND_G_LIVE && !g->conf_known && memcmp(g->scope, scope, 32) == 0)
+            return 0;                                                     /* RULE:GUARD_UNANSWERED_WAITS */
+    }
+    return 1;
+}
+
+int gz_fund_guard_void_at(const gz_fund_t *f, size_t i, uint8_t scope[32])
+{
+    size_t n = 0;
+    if (!f || !scope) return 0;
+    for (size_t k = 0; k < GZ_FUND_MAX_STOPPED; k++)
+        if (f->stopped[k].used && f->stopped[k].state == GZ_FUND_G_VOID && n++ == i) {
+            memcpy(scope, f->stopped[k].scope, 32);
+            return 1;
+        }
+    for (size_t k = 0; k < GZ_FUND_MAX_GUARDED; k++)   /* a VOID kept in the table (the list was full) */
+        if (f->guard[k].used && f->guard[k].state == GZ_FUND_G_VOID && n++ == i) {
+            memcpy(scope, f->guard[k].scope, 32);
+            return 1;
+        }
+    return 0;
 }
 
 /* The guard's watches, each at the factory's burial depth; counted only where nothing else holds the key. */
@@ -1926,15 +2001,31 @@ static gz_status_t guard_final(gz_fund_t *f, gz_fund_guard_t *g, gz_action_list_
  * (save_status_g: one batch); an entry let go for room has its FINAL saved first. Its watches are taken after the
  * report (end_with), so that nothing comes between the live status and the saves the report makes (the exit plan's:
  * one batch, journal.md 9.1), and before the factory lets go of its own (finish). */
-static gz_status_t guard_arm(gz_fund_t *f, gz_fund_factory_t *x, gz_action_list_t *out, gz_fund_guard_t **armed)
+static gz_status_t guard_arm(gz_fund_t *f, gz_fund_factory_t *x, gz_action_list_t *out, gz_fund_guard_t **armed,
+                             uint8_t *gstate)
 {
     gz_fund_guard_t *g, *evict;
     gz_status_t st;
     *armed = NULL;
-    if (guard_find(f, x->scope, &x->funding)) return GZ_OK;
+    *gstate = GZ_FUND_G_LIVE;
+    if (guard_find(f, x->scope, &x->funding) || stopped_find(f, x->scope, &x->funding)) return GZ_OK;
     if (!(g = guard_room(f, &evict))) {
-        f->guard_lost++;
-        return log_note(f, out, "funding-guard-full", x->scope);
+        /* every entry stopped: this factory's payments stop for good (fail closed), saved UNGUARDED in the live
+         * status's batch; only with that list full too is it let go, counted and said */
+        if (!stopped_add(f, GZ_FUND_G_UNGUARDED, x->scope, &x->funding, 0)) {   /* RULE:GUARD_FULL_STOPS */
+            f->guard_lost++;
+            return log_note(f, out, "funding-guard-full", x->scope);
+        }
+        g = &f->guard_tmp;
+        CLEAR(g);
+        memcpy(g->scope, x->scope, 32);
+        g->funding = x->funding;
+        g->n_in = n_watch(f, x) - 1;
+        for (size_t k = 0; k < g->n_in; k++) memcpy(g->ins[k], x->ins[k], 36);
+        g->depth = depth_of(f, x);
+        *armed = g;
+        *gstate = GZ_FUND_G_UNGUARDED;
+        return log_note(f, out, "funding-guard-full payments=stopped", x->scope);
     }
     if (evict && (st = guard_final(f, evict, out)) != GZ_OK) return st;
     CLEAR(g);
@@ -1983,7 +2074,10 @@ static gz_status_t guard_step(gz_fund_t *f, gz_fund_guard_t *g, gz_action_list_t
         if ((st = guard_save(f, g, GZ_FUND_G_VOID, out)) != GZ_OK) return st;
         g->state = GZ_FUND_G_VOID;
         guard_unwatch(f, g);
-        return guard_report(f, g, GZ_FUND_R_VOID, out);                   /* RULE:VOID_FUNDING */
+        if ((st = guard_report(f, g, GZ_FUND_R_VOID, out)) != GZ_OK) return st;   /* RULE:VOID_FUNDING */
+        /* no watches left: kept in the stopped list, its place in the table freed (the same at a load) */
+        if (stopped_add(f, GZ_FUND_G_VOID, g->scope, &g->funding, g->lost)) CLEAR(g);   /* RULE:VOID_FREES_ENTRY */
+        return GZ_OK;
     }
     if (!g->conf_known) { *did = 0; return GZ_OK; }                      /* after a start: the facts first */
     if (g->state == GZ_FUND_G_LIVE && g->conf < g->depth) {             /* RULE:REORG_STOPS */
@@ -2098,13 +2192,14 @@ static gz_status_t load_guard(gz_fund_t *f, gz_bytes_t s)
     g = guard_find(f, sc.data, &o);
     switch (stv.data[0]) {
     case GZ_FUND_G_LIVE:
+        if (stopped_find(f, sc.data, &o)) return GZ_ERR_CORRUPT;      /* stopped for good: never LIVE again */
         if (g) {
             if (g->state != GZ_FUND_G_REORGED) return GZ_ERR_CORRUPT;   /* buried again: only from REORGANISED */
             g->state = GZ_FUND_G_LIVE;
             return GZ_OK;
         }
-        if (!(g = guard_room(f, &evict))) {
-            f->guard_lost++;
+        if (!(g = guard_room(f, &evict))) {   /* fail closed, as at Live (RULE:GUARD_FULL_STOPS) */
+            if (!stopped_add(f, GZ_FUND_G_UNGUARDED, sc.data, &o, 0)) f->guard_lost++;
             return GZ_OK;
         }
         if (evict) return GZ_ERR_CORRUPT;   /* live saved the FINAL of the entry it let go first */
@@ -2126,6 +2221,11 @@ static gz_status_t load_guard(gz_fund_t *f, gz_bytes_t s)
         if (!g || g->state == GZ_FUND_G_VOID) return GZ_ERR_CORRUPT;
         g->state = GZ_FUND_G_VOID;
         g->lost = gz_get_u64(lo.data);
+        if (stopped_add(f, GZ_FUND_G_VOID, g->scope, &g->funding, g->lost)) CLEAR(g);
+        return GZ_OK;
+    case GZ_FUND_G_UNGUARDED:
+        if (g || stopped_find(f, sc.data, &o)) return GZ_ERR_CORRUPT;  /* saved only for a factory with no entry */
+        if (!stopped_add(f, GZ_FUND_G_UNGUARDED, sc.data, &o, 0)) f->guard_lost++;
         return GZ_OK;
     case GZ_FUND_G_FINAL:
         if (!g || g->state != GZ_FUND_G_LIVE) return GZ_ERR_CORRUPT;
@@ -2140,11 +2240,13 @@ static gz_status_t end_with(gz_fund_t *f, gz_fund_factory_t *x, int state, int k
 {
     gz_status_t st;
     gz_fund_guard_t *armed = NULL;
+    uint8_t gstate = GZ_FUND_G_LIVE;
     /* Live: guarded from now on (spec/exit.md C-9), before the factory lets go of its watches; the guard's entry in
      * the save of the live status (journal.md 9.1) */
-    if ((state == GZ_FUND_ST_LIVE || state == GZ_FUND_ST_LIVE_LATE) && (st = guard_arm(f, x, out, &armed)) != GZ_OK)
+    if ((state == GZ_FUND_ST_LIVE || state == GZ_FUND_ST_LIVE_LATE) && (st = guard_arm(f, x, out, &armed, &gstate)) != GZ_OK)
         return st;                                                       /* RULE:GUARD_AT_LIVE */
-    if ((st = save_status_g(f, x, state, 0, armed, out)) != GZ_OK) return st;
+    if ((st = save_status_g(f, x, state, 0, armed, gstate, out)) != GZ_OK) return st;
+    if (gstate != GZ_FUND_G_LIVE) armed = NULL;                          /* UNGUARDED: nothing to watch */
     if (kind && (st = report(f, x, (gz_fund_report_kind_t)kind, out)) != GZ_OK) return st;
     if (armed && (st = guard_watch(f, armed, out)) != GZ_OK) return st;   /* RULE:GUARD_WATCH_AFTER_REPORT */
     finish(f, x, state);

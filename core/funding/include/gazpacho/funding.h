@@ -127,6 +127,9 @@ typedef int (*gz_fund_busy_fn)(void *ctx, const uint8_t scope[32]);
 /* Confirmations past which a funding is taken as final (no longer guarded): coinbase maturity, the depth past
  * which Bitcoin itself treats a block as settled. A deeper reorganisation is outside the threat model (B-27). */
 #define GZ_FUND_GUARD_FINAL  100u
+/* The factories the guard stopped for good and no longer watches: VOID (its entry's place freed) and UNGUARDED
+ * (Live when every entry was stopped). Their payments stay stopped (fail closed); saved as funding_guard. */
+#define GZ_FUND_MAX_STOPPED  32u
 #define GZ_FUND_GUARD_WATCHES (GZ_FUND_MAX_GUARDED * (1u + GZ_FUND_WATCH_INPUTS))
 #define GZ_FUND_MAX_WATCHES  (GZ_FUND_FACTORY_WATCHES + GZ_FUND_MAX_EXPOSED * GZ_FUND_WATCH_INPUTS + GZ_FUND_GUARD_WATCHES)
 _Static_assert(GZ_FUND_MAX_WATCHES <= GZ_NODE_FUNDING_WATCHES, "the funding engine's watches fit its budget in the registry (T-P45-1)");
@@ -163,6 +166,7 @@ _Static_assert(GZ_FUND_MAX_WATCHES <= GZ_NODE_FUNDING_WATCHES, "the funding engi
 #define GZ_FUND_G_REORGED   2   /* below its burial again: payments stopped until buried again */
 #define GZ_FUND_G_VOID      3   /* a watched input spent elsewhere and buried: void_funding (terminal) */
 #define GZ_FUND_G_FINAL     4   /* GZ_FUND_GUARD_FINAL deep: no longer guarded (terminal; the entry freed) */
+#define GZ_FUND_G_UNGUARDED 5   /* Live with every guard entry stopped: payments stopped for good (fail closed) */
 
 /* funding_status states. */
 #define GZ_FUND_ST_ACKED      1   /* member: acked, waiting for the funding */
@@ -474,6 +478,15 @@ typedef struct {
     int due;
 } gz_fund_guard_t;
 
+/* A factory the guard stopped for good (VOID or UNGUARDED): no watches, its word kept. */
+typedef struct {
+    int used;
+    uint8_t state;                      /* GZ_FUND_G_VOID or GZ_FUND_G_UNGUARDED */
+    uint8_t scope[32];
+    gz_outpoint_t funding;
+    uint64_t lost;                      /* VOID: the amount lost */
+} gz_fund_stopped_t;
+
 typedef struct {
     gz_fund_config_t cfg;
     gz_ports_t ports;
@@ -516,7 +529,9 @@ typedef struct {
                                            signing engine refuses such an attempt, H11) */
     gz_fund_guard_t guard[GZ_FUND_MAX_GUARDED];   /* the live-funding guard (spec/exit.md C-9) */
     uint64_t guard_seq;
-    uint64_t guard_lost;                /* counted: Live factories not guarded (every entry VOID) */
+    uint64_t guard_lost;                /* counted: Live factories neither guarded nor kept stopped (both tables full) */
+    gz_fund_stopped_t stopped[GZ_FUND_MAX_STOPPED];   /* VOID and UNGUARDED factories (spec/exit.md C-9) */
+    gz_fund_guard_t guard_tmp;          /* an UNGUARDED factory's record being written */
     gz_action_list_t *cur_out;          /* the list of the call under way (UNWATCH) */
     gz_status_t cur_st;
     uint8_t scratch[2u * GZ_FUND_MAX_SIGNED + 32u * 1024u]; /* the records of one save */
@@ -530,6 +545,16 @@ gz_status_t gz_fund_init(gz_fund_t *f, const gz_fund_config_t *cfg, const gz_por
  * its funding is reorganised out or void (payments stop), GZ_FUND_G_LIVE while guarded and buried, 0 when no
  * entry holds it (never guarded, or FINAL). `funding`, when not NULL, gets the entry's outpoint. */
 int gz_fund_guard_state(const gz_fund_t *f, const uint8_t scope[32], gz_outpoint_t *funding);
+/* GZ_FUND_G_UNGUARDED too: a factory that went Live when every guard entry was stopped (payments stop for good).
+ * Of several words for one scope the worst stands: VOID, UNGUARDED, REORGANISED, LIVE. */
+
+/* 0 while a LIVE entry of `scope` has had no answer from its funding's watch since this start (the journal's LIVE
+ * not yet checked against the chain: payments wait, spec/exit.md C-9); 1 otherwise. */
+int gz_fund_guard_answered(const gz_fund_t *f, const uint8_t scope[32]);
+
+/* The VOID factories' scopes, for the node's start (the exit engine ended again, idempotent): the i-th VOID
+ * entry's scope in *scope; 0 when there is no i-th. */
+int gz_fund_guard_void_at(const gz_fund_t *f, size_t i, uint8_t scope[32]);
 
 /* The composite's engine interface (core/node/engine.h): load, resume and
  * handle, with these signatures. reads: its own area only (the first

@@ -851,7 +851,22 @@ int gz_fd_payments_stopped(const gz_node_t *c, const uint8_t scope[32])
     int g;
     if (!c->fund_on || !c->fund || !scope) return 0;
     g = gz_fund_guard_state(c->fund, scope, NULL);
-    return g == GZ_FUND_G_REORGED || g == GZ_FUND_G_VOID;                               /* RULE-NODE:GUARD_STOPS_PAY */
+    return g == GZ_FUND_G_REORGED || g == GZ_FUND_G_VOID || g == GZ_FUND_G_UNGUARDED;  /* RULE-NODE:GUARD_STOPS_PAY */
+}
+
+/* After a start, a Live factory's guard has not yet heard from the chain this incarnation: the person's own
+ * payments wait for that first answer (the credit gate does not, so a slow chain source never fails a channel;
+ * D-c9reorg-11). */
+int gz_fd_payments_unsure(const gz_node_t *c, const uint8_t scope[32])
+{
+    if (!c->fund_on || !c->fund || !scope) return 0;
+    return !gz_fund_guard_answered(c->fund, scope);                                     /* RULE-NODE:GUARD_UNSURE_WAITS */
+}
+
+int gz_fd_funding_void(const gz_node_t *c, const uint8_t scope[32])
+{
+    if (!c->fund_on || !c->fund || !scope) return 0;
+    return gz_fund_guard_state(c->fund, scope, NULL) == GZ_FUND_G_VOID;
 }
 
 /* The guard's `lost` hook: what this side holds in the factory's channels (a member's balances; a host is owed
@@ -910,6 +925,27 @@ gz_status_t gz_fd_guard_view(gz_node_t *c, gz_action_list_t *out)
                                        fd_slot(c, g->scope), g->funding.txid, g->lost, 0, out);   /* RULE-NODE:GUARD_VIEW_KEPT */
         if (st != GZ_OK) return st;
     }
+    for (size_t i = 0; i < GZ_FUND_MAX_STOPPED; i++) {   /* the VOID and UNGUARDED factories outside the table */
+        const gz_fund_stopped_t *t = &c->fund->stopped[i];
+        if (!t->used) continue;
+        fd_att_id(id, t->state == GZ_FUND_G_VOID ? "att_ds_" : "att_fu_", t->funding.txid);
+        st = gz_view_attention_funding(c, id, t->state == GZ_FUND_G_VOID ? GZ_ATT_FUNDING_DOUBLE_SPENT : GZ_ATT_FUNDING_UNGUARDED,
+                                       fd_slot(c, t->scope), t->funding.txid, t->lost, 0, out);   /* RULE-NODE:STOPPED_VIEW_KEPT */
+        if (st != GZ_OK) return st;
+    }
+    return GZ_OK;
+}
+
+/* At a start, one per tip: a VOID factory whose exit engine is still armed (a crash between the guard's VOID record
+ * and the exit engine's exit_ended, which are separate batches; revcrb M-1) is ended void_funding now. Ending is
+ * idempotent; the scan stops when none is left. */
+static gz_status_t fd_void_rescan(gz_node_t *c, gz_action_list_t *out)
+{
+    uint8_t scope[32];
+    for (size_t i = 0; gz_fund_guard_void_at(c->fund, i, scope); i++)
+        if (gz_xs_void_pending(c, scope))
+            return fd_nested(c, ENG_EXIT, fd_void_call, scope, out);                    /* RULE-NODE:VOID_REENDED_AT_START */
+    c->fd_void_scan = 0;
     return GZ_OK;
 }
 
@@ -954,6 +990,15 @@ static gz_status_t fd_report(void *ctx, const gz_fund_report_t *rep, gz_action_l
         if ((st = fd_nested(c, ENG_EXIT, fd_exit_call, &a, out)) != GZ_OK) return st;
     }
     if (!c->cfg.host && rep->kind == GZ_FUND_R_NOT_LIVE && (st = fd_not_live(c, rep, out)) != GZ_OK) return st;
+    if ((rep->kind == GZ_FUND_R_LIVE || rep->kind == GZ_FUND_R_FUNDED_LATE) &&
+        gz_fund_guard_state(c->fund, rep->scope, NULL) == GZ_FUND_G_UNGUARDED) {        /* RULE-NODE:UNGUARDED_TOLD */
+        char fu[24];
+        fd_att_id(fu, "att_fu_", rep->funding.txid);
+        if ((st = fd_line(c, out, "funding-unguarded payments=stopped", rep->scope, NULL, 0)) != GZ_OK ||
+            (st = gz_view_attention_funding(c, fu, GZ_ATT_FUNDING_UNGUARDED, a.slot >= 0 ? &c->slots[a.slot] : NULL,
+                                            rep->funding.txid, 0, 0, out)) != GZ_OK)
+            return st;
+    }
     if (!c->cfg.host && c->sign_on && (st = fd_attention_sweep(c, out)) != GZ_OK) return st;   /* its alert, if it had one */
     /* Live, on time or (a member's) late with its seat open (C11): the lobby goes Active */
     if ((rep->kind == GZ_FUND_R_LIVE || (!c->cfg.host && rep->kind == GZ_FUND_R_FUNDED_LATE)) && a.slot >= 0)
@@ -1102,6 +1147,9 @@ static gz_status_t fd_ops_handle(void *e, const gz_event_t *ev, gz_action_list_t
             return fd_test_acked(c, ev->u.user.bytes, out);
     }
 #endif
+    if (c->fd_void_scan && ev->kind == GZ_EVENT_CHAIN && ev->u.chain.kind == GZ_CHAIN_NEW_TIP &&
+        (st = fd_void_rescan(c, out)) != GZ_OK)
+        return st;
     if (!c->cfg.host && c->sign_on && ev->kind == GZ_EVENT_CHAIN && ev->u.chain.kind == GZ_CHAIN_NEW_TIP) {
         if ((st = fd_acked_after_start(c, out, &given)) != GZ_OK) return st;
         if (!given && (st = fd_follow_exposures(c, out)) != GZ_OK) return st;   /* one change per tip */
@@ -1161,5 +1209,6 @@ gz_status_t gz_fd_init(gz_node_t *c)
     gz_fund_member_set_drop_needed(c->fund, gz_fd_drop_needed, c);   /* before the load: the drops cache (round 6) */
     c->fund_on = 1;
     gz_fd_acked_arm(c);   /* each start: fd_acked_after_start */
+    c->fd_void_scan = 1;  /* each start: fd_void_rescan */
     return GZ_OK;
 }

@@ -320,6 +320,21 @@ static void test_void_ends_exit(void)
         CHECK(gz_watch_note(c, &wa, ENG_FUNDING) == 1);
         c->fund->n_watches += 2;
     }
+    {   /* and its LIVE record in the journal, as the Live batch saves it, so that a restart loads the VOID onto it */
+        uint8_t rb[256], st1 = GZ_FUND_G_LIVE, fo[36], d4[4], t4[4];
+        size_t at = 0;
+        memcpy(fo, ftx, 32);
+        memset(fo + 32, 0, 4);
+        gz_put_u32(d4, 3);
+        gz_put_u32(t4, 289998);
+        gz_rec_put(rb, sizeof rb, &at, 2, SCOPE, 32);
+        gz_rec_put(rb, sizeof rb, &at, 4, fo, 36);
+        gz_rec_put(rb, sizeof rb, &at, 6, &st1, 1);
+        gz_rec_put(rb, sizeof rb, &at, 8, in0, 36);
+        gz_rec_put(rb, sizeof rb, &at, 10, d4, 4);
+        gz_rec_put(rb, sizeof rb, &at, 12, t4, 4);
+        h_add_batch(&h, h.incarnation, ++h.seq, GZ_FUND_REC_GUARD, rb, at);
+    }
     /* reorganised out, then input 0 spent by another transaction buried at the depth */
     size_t m = h_mark(&h);
     gz_event_t ev;
@@ -350,8 +365,53 @@ static void test_void_ends_exit(void)
     m = h_mark(&h);
     leave(&h, GZ_CMD_LEAVE_ALONE);
     CHECK(!h_said(&h, m, "result 202") && h_records_of(&h, GZ_XE_REC_STARTED) == 0);
-    /* (a restart after the void: funding_guard and program_pay_reorg, with the guard's records journaled from
-     * Live; here the entry was placed by hand, so its journal holds no LIVE record to load the VOID onto) */
+    /* A crash between the guard's VOID record and the exit engine's exit_ended (separate batches; revcrb M-1): the
+     * journal cut after the VOID batch. At the restart the exit engine is armed again, until the first tip ends it
+     * void_funding; leaving alone is refused before and after. */
+    size_t vb = SIZE_MAX, eb = SIZE_MAX;
+    for (size_t b = 0; b < h.n_batches; b++)
+        for (size_t k = 0; k < h.batches[b].n; k++) {
+            gz_bytes_t v;
+            if (h.batches[b].recs[k].type == GZ_FUND_REC_GUARD && gz_rec_find(h.batches[b].recs[k].bytes, 6, &v) == 1 &&
+                v.len == 1 && v.data[0] == GZ_FUND_G_VOID)
+                vb = b;
+            if (h.batches[b].recs[k].type == GZ_XE_REC_ENDED) eb = b;
+        }
+    CHECK(vb != SIZE_MAX && eb != SIZE_MAX && vb < eb);   /* the window exists: two batches */
+    if (vb == SIZE_MAX || eb == SIZE_MAX || vb >= eb) { h_free(&h); return; }
+    for (size_t b = eb; b < h.n_batches; b++) {   /* the crash: nothing from the exit_ended batch on */
+        for (size_t k = 0; k < h.batches[b].n; k++) free((void *)h.batches[b].recs[k].bytes.data);
+        free(h.batches[b].recs);
+    }
+    h.n_batches = eb;
+    h.n_pending = 0;
+    CHECK(h_restart(&h) == GZ_OK);
+    c = (gz_node_t *)h.n;
+    CHECK(ended_with(&h, GZ_XE_END_VOID_FUNDING) == 0 && gz_xs_void_pending(c, SCOPE) == 1);   /* armed again */
+    CHECK(gz_fund_guard_state(c->fund, SCOPE, NULL) == GZ_FUND_G_VOID && gz_fd_payments_stopped(c, SCOPE) == 1);
+    m = h_mark(&h);
+    leave(&h, GZ_CMD_LEAVE_ALONE);
+    CHECK(h_said(&h, m, "result 409 already_exiting") && h_records_of(&h, GZ_XE_REC_STARTED) == 0);           /* RULE-NODE:VOID_NO_LEAVE */
+    m = h_mark(&h);
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
+    ev.u.chain.height = 290001;
+    CHECK(h_event(&h, &ev) == GZ_OK);
+    CHECK(h_said(&h, m, "void-exit-ended scope=5c5c5c5c"));                         /* RULE-NODE:VOID_REENDED_AT_START */
+    CHECK(ended_with(&h, GZ_XE_END_VOID_FUNDING) == 1 && h_records_of(&h, GZ_XE_REC_ENDED) == 1 &&
+          gz_xs_void_pending(c, SCOPE) == 0);
+    m = h_mark(&h);
+    leave(&h, GZ_CMD_LEAVE_ALONE);
+    CHECK(h_said(&h, m, "result 409 already_exiting") && h_records_of(&h, GZ_XE_REC_STARTED) == 0);
+    /* once: a later start and tip write nothing more */
+    CHECK(h_restart(&h) == GZ_OK);
+    c = (gz_node_t *)h.n;
+    m = h_mark(&h);
+    ev.u.chain.height = 290002;
+    CHECK(h_event(&h, &ev) == GZ_OK);
+    CHECK(!h_said(&h, m, "void-exit-") && h_records_of(&h, GZ_XE_REC_ENDED) == 1 && c->fd_void_scan == 0);
+    CHECK(gz_fund_guard_state(c->fund, SCOPE, NULL) == GZ_FUND_G_VOID);
     CHECK_NO_NODE_ERROR(&h);
     h_free(&h);
 }

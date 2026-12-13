@@ -7401,6 +7401,106 @@ static void test_reorg_buried_node(void)
     CHECK(vf(w, GZ_VAT_AMOUNT_LOST, &v) && v.len == 8 && gz_get_u64(v.data) == 0);
     pa = pv_att("att_ds_c9c9c9c9c9c9c9c9");
     CHECK(pa && !strcmp(pa->code, "funding_double_spent") && strstr(pa->params_json, "\"amount_lost_sat\":0") != NULL);
+    /* the VOID factory has left the guard's table for its stopped list (revcrb L-2); a restart raises its item
+     * again from there and keeps payments stopped */
+    for (size_t i = 0; i < GZ_FUND_MAX_GUARDED; i++) CHECK(!c->fund->guard[i].used);
+    CHECK(w_restart(1) == GZ_OK);
+    w_run(2000, 100);
+    c = N[1].n;
+    CHECK(gz_fund_guard_state(c->fund, t.scope, NULL) == GZ_FUND_G_VOID && gz_fd_payments_stopped(c, t.scope) == 1 &&
+          gz_fd_funding_void(c, t.scope) == 1);
+    w = view_of(1, GZ_VIEW_ATTENTION, "att_ds_c9c9c9c9c9c9c9c9");
+    CHECK(w && !w->gone && vf8(w, GZ_VAT_CODE) == GZ_ATT_FUNDING_DOUBLE_SPENT &&
+          vf(w, GZ_VAT_AMOUNT_LOST, &v) && v.len == 8 && gz_get_u64(v.data) == 0);       /* RULE-NODE:STOPPED_VIEW_KEPT */
+    no_errors(1);
+    w_free(1);
+}
+
+/* revcrb L-2 at the node: the guard's table full of REORGANISED entries (other factories, placed here), a member's
+ * factory goes Live unguarded: payments stopped (fail closed), a line and the person's funding_unguarded item naming
+ * the funding txid; a restart keeps both. */
+static void test_unguarded_node(void)
+{
+    terms_t t;
+    const uint32_t ack_tip = 1000;
+    const uint32_t B = gz_exit_signet().B;
+    uint8_t ftx[32], in0[36];
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 3, 3, 11);
+    CHECK(host_open(&t, 0) == 200);
+    CHECK(member_join(1, &t) == 200);
+    w_run(60000, 500);
+    gz_node_t *c = N[1].n;
+    CHECK(c->fund_on);
+    if (!c->fund_on) { w_free(1); return; }
+    memset(ftx, 0xca, 32);
+    memset(in0, 0x4d, 36);
+    in0[32] = 1; in0[33] = in0[34] = in0[35] = 0;
+    for (size_t i = 0; i < GZ_FUND_MAX_GUARDED; i++) {   /* other factories, each reorganised out (none let go) */
+        gz_fund_guard_t *g = &c->fund->guard[i];
+        memset(g, 0, sizeof *g);
+        g->used = 1; g->state = GZ_FUND_G_REORGED; g->seq = ++c->fund->guard_seq;
+        memset(g->scope, (int)(0x60 + i), 32);
+        memset(g->funding.txid, (int)(0x60 + i), 32);
+        g->n_in = 1; memset(g->ins[0], (int)(0x80 + i), 36);
+        g->depth = B; g->conf_known = 1;
+    }
+    {
+        gz_fund_factory_t *x = &c->fund->fac[0];
+        memset(x, 0, sizeof *x);
+        x->used = 1; x->seq = 5; x->state = GZ_FUND_ST_ACKED; x->watching = 1;
+        memcpy(x->scope, t.scope, 32); memcpy(x->funding.txid, ftx, 32);
+        x->amount = 200000; x->script[0] = 0x51; x->script[1] = 0x20; memset(x->script + 2, 0x7d, 32);
+        x->ack_tip = ack_tip; x->deadline_blocks = 36; x->deadline = ack_tip + 36;
+        x->end_height = 100000; x->own_depth = 2; x->whole_tree = 1; x->exit = gz_exit_signet();
+        x->has_tree = 1; x->n_in = 1; memcpy(x->ins[0], in0, 36); memcpy(x->in0, in0, 36);
+        gz_action_t wa;
+        memset(&wa, 0, sizeof wa);
+        wa.kind = GZ_ACTION_WATCH_TX;
+        memcpy(wa.u.watch_tx.txid, ftx, 32);
+        wa.u.watch_tx.depth = B;
+        CHECK(gz_watch_note(c, &wa, ENG_FUNDING) == 1);
+        memset(&wa, 0, sizeof wa);
+        wa.kind = GZ_ACTION_WATCH_OUTPOINT;
+        memcpy(wa.u.watch_outpoint.outpoint.txid, in0, 32);
+        wa.u.watch_outpoint.outpoint.vout = 1;
+        wa.u.watch_outpoint.depth = B;
+        CHECK(gz_watch_note(c, &wa, ENG_FUNDING) == 1);
+        c->fund->n_watches = 2;
+    }
+    size_t mark = N[1].n_log;
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ex_tip(ack_tip + 5);
+    ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
+    memcpy(ev.u.chain.txid, ftx, 32);
+    ev.u.chain.confirmations = B;
+    ev.u.chain.height = ack_tip + 3;
+    CHECK(w_event(1, &ev) == GZ_OK);
+    w_run(2000, 100);
+    CHECK(gz_fund_scope_state(c->fund, t.scope, NULL) == GZ_FUND_SCOPE_LIVE);
+    CHECK(gz_fund_guard_state(c->fund, t.scope, NULL) == GZ_FUND_G_UNGUARDED && c->fund->guard_lost == 0);
+    CHECK(gz_fd_payments_stopped(c, t.scope) == 1);                                       /* RULE-NODE:GUARD_STOPS_PAY */
+    CHECK(said(1, mark, "funding-unguarded payments=stopped") == 1);                      /* RULE-NODE:UNGUARDED_TOLD */
+    wview_t *w = view_of(1, GZ_VIEW_ATTENTION, "att_fu_cacacacacacacaca");
+    gz_bytes_t v;
+    CHECK(w && !w->gone && vf8(w, GZ_VAT_CODE) == GZ_ATT_FUNDING_UNGUARDED);
+    CHECK(vf(w, GZ_VAT_FUNDING_TXID, &v) && v.len == 32 && v.data[0] == 0xca);
+    const gz_api_attention *pa = pv_att("att_fu_cacacacacacacaca");
+    CHECK(pa && !strcmp(pa->code, "funding_unguarded") && strstr(pa->params_json, "\"funding_txid\":\"caca") != NULL);
+    for (size_t i = 0; i < GZ_FUND_MAX_GUARDED; i++) CHECK(c->fund->guard[i].state == GZ_FUND_G_REORGED);
+    /* a restart: the hand-placed entries are not in the journal, so the table has room now; the factory stays
+     * UNGUARDED from its own record, its item raised again */
+    CHECK(w_restart(1) == GZ_OK);
+    w_run(2000, 100);
+    c = N[1].n;
+    CHECK(gz_fund_guard_state(c->fund, t.scope, NULL) == GZ_FUND_G_UNGUARDED && gz_fd_payments_stopped(c, t.scope) == 1);
+    w = view_of(1, GZ_VIEW_ATTENTION, "att_fu_cacacacacacacaca");
+    CHECK(w && !w->gone && vf8(w, GZ_VAT_CODE) == GZ_ATT_FUNDING_UNGUARDED);             /* RULE-NODE:STOPPED_VIEW_KEPT */
     no_errors(1);
     w_free(1);
 }
@@ -8928,6 +9028,7 @@ int main(int argc, char **argv)
     test_revived_round_live();
     test_fund_late_node();
     test_reorg_buried_node();
+    test_unguarded_node();
     test_hostile(events, seed);
     test_ready_over_limit();
     test_k1_factory_at_first_ready();

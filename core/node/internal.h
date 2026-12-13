@@ -986,6 +986,7 @@ struct gz_node {
     int fd_acked_scan;              /* member: after a start, the held acked rounds are still to be checked for
                                        an acked factory the funding engine lost (fundslot.c, fd_acked_after_start) */
     uint32_t fd_acked_done;         /* the round slots that pass has taken (each at most once a pass) */
+    int fd_void_scan;               /* after a start: VOID factories' exit engines still to be checked (fd_void_rescan) */
     int fd_acked_again;             /* armed while that pass ran: one more pass after it (gz_fd_acked_arm) */
     size_t fd_acked_xnext;          /* that pass's next exposure entry: acked rounds that left memory */
     uint8_t fd_att_round[GZ_NODE_FD_ATTENTION][32];   /* the rounds of funding_unwatched items raised, to withdraw them */
@@ -1409,6 +1410,9 @@ gz_status_t gz_fd_host_drop(gz_node_t *c, const uint8_t scope[32], gz_action_lis
 int gz_fd_proposal(gz_node_t *c, const gz_sign_round_t *r, const gz_tree_proposal_t **p);
 gz_status_t gz_fd_member_acked(gz_node_t *c, const gz_sign_outcome_t *o, gz_action_list_t *out);
 void gz_fd_acked_arm(gz_node_t *c);
+int gz_fd_payments_unsure(const gz_node_t *c, const uint8_t scope[32]);   /* a Live guard not yet answered this start */
+int gz_fd_funding_void(const gz_node_t *c, const uint8_t scope[32]);      /* the factory's funding is VOID */
+int gz_xs_void_pending(const gz_node_t *c, const uint8_t scope[32]);      /* an exit engine of the scope not ended */
 /* 1 if lobby `scope` has a creation in progress the funding engine's table does not show: never dropped for room. */
 int gz_fd_scope_busy(void *ctx, const uint8_t scope[32]);
 /* 1 if the signing engine still holds a round or an exposure entry of lobby `scope`: its drop stays in the cache. */
