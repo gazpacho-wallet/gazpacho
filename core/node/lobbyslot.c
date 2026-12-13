@@ -1809,6 +1809,11 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     if (!arg(cmd, 12, 0, &outer) || !arg(cmd, 14, 0, &current) || outer.len == 0 || current.len == 0 ||
         outer.len > GZ_TERMS_OUTER_MAX || current.len > GZ_TERMS_CURRENT_MAX)
         return np_command_result(out, cmd, 400, "bad_request");
+#ifndef GZ_TEST_KINDS
+    /* Switch S-A (docs/notes/d2-open.md 10): no design-2 lobby (term 40, any value) opens in a release build until
+     * B9b. Checked first, so a refusal takes no slot and derives no key. */
+    if (gz_rec_find(outer, GZ_TT_TREE_DESIGN, &v) == 1) return np_command_result(out, cmd, 400, "bad_terms");   /* RULE-NODE:S_A_HOST */
+#endif
     if ((i = free_slot(c)) < 0) return np_command_result(out, cmd, 409, "too_many_lobbies"); /* a ninth: refused */
     if (c->np.highest_index >= GZ_LS_KEY_INDEX_MAX) return np_command_result(out, cmd, 503, "no_key");   /* the next index would not load (#87, L1) */
     slot_t *s = &c->slots[i];
@@ -1832,13 +1837,6 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
         memset(s, 0, sizeof *s);
         return st == GZ_ERR_ARGUMENT ? np_command_result(out, cmd, 400, "bad_terms") : st;
     }
-#ifndef GZ_TEST_KINDS
-    /* Switch S-A (docs/notes/d2-open.md 10): no design-2 lobby (term 40) opens in a release build until B9b. */
-    if (s->lobby.h.terms.tree_design) {                                                      /* RULE-NODE:S_A_HOST */
-        memset(s, 0, sizeof *s);
-        return np_command_result(out, cmd, 400, "bad_terms");
-    }
-#endif
     memcpy(s->scope, s->lobby.h.scope, 32);
     if (left_out_by_scope(c, s->scope) >= 0) {   /* its slot waits for its keys (H1) */
         memset(s, 0, sizeof *s);

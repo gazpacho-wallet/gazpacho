@@ -858,7 +858,7 @@ payout-next-not-raised	core/node/lobbyslot.c	    c->np.payout_next = *index + 1;
 payout-floor-not-passed	core/node/lobbyslot.c	c->cfg.payout_take(c->cfg.payout_ctx, c->np.payout_next, index, script)	c->cfg.payout_take(c->cfg.payout_ctx, 0, index, script)
 payout-floor-load	core/node/lobbyslot.c	if (gz_get_u32(ix.data) >= c->np.payout_next) c->np.payout_next = gz_get_u32(ix.data) + 1;	(void)ix;
 ls-d2-test-refused	core/node/lobbyslot.c	mc.accept_tree_design = 1;	mc.accept_tree_design = 0;
-s-a-host-open	core/node/lobbyslot.c	    if (s->lobby.h.terms.tree_design) {	    if (0) {
+s-a-host-open	core/node/lobbyslot.c	if (gz_rec_find(outer, GZ_TT_TREE_DESIGN, &v) == 1) return	if (0) return
 d2-round-not-yet	core/node/signslot.c	    if (o->tree_design == 2) return sg_refuse_begin(c, h, "sign-begin-refused-design2", out);	    (void)0;
 d2-member-not-yet	core/node/signslot.c	    if (h.terms->tree_design == 2) {	    if (0) {
 # untested d2-member-not-yet: reached only by a proposal in a design-2 lobby, which no host of this build sends (its own begin refuses, d2-round-not-yet); B9-2 builds the proposal and its test
