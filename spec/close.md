@@ -255,7 +255,7 @@ Not ready ends nothing: the member stays unpaused and nothing is saved. The host
 | 96 | `close_answers` | Required (draft 2): every member's latest ready `close_answer` for this `check_id` (draft 3: an answer re-sent after a resent check replaces the earlier one), as its signed record bytes, in participant order, each length-prefixed (`u16`). Every member checks each (CCL-14) |
 | 240 | `sig` | Required: host's long-term key |
 
-Every other record of 7.2 (18 `funding_tx`, 24 to 44, 64 `payout_scripts`) MUST be absent under purpose 4; a member refuses a purpose-4 proposal carrying one (reason 9). The payout scripts are the factory's, held since creation; they are not sent again. Records 66, 68, 94 and 96 are even: a member that does not understand them refuses.
+Every other record of 7.2 (18 `funding_tx`, 24 to 44, 52 `spare_rule`, 64 `payout_scripts`) MUST be absent under purpose 4; a member refuses a purpose-4 proposal carrying one (reason 9). The payout scripts are the factory's, held since creation; they are not sent again. Records 66, 68, 94 and 96 are even: a member that does not understand them refuses.
 
 ### 6.4 The round
 

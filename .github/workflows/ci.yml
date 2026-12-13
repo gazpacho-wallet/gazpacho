@@ -559,8 +559,11 @@ jobs:
     env:
       SKIP: ${{ github.event_name == 'pull_request' && (needs.changes.outputs.mode == 'docs' || needs.changes.outputs.mode == 'targeted') }}
     runs-on: ubuntu-24.04
-    # ASan+UBSan took 18 to 19.5 minutes, then was cancelled at 20 (#66)
-    timeout-minutes: 35
+    # ASan+UBSan took 18 to 19.5 minutes, then was cancelled at 20 (#66).
+    # Raised from 35 to 50 on 2026-12-12: ASan+UBSan took 27.5, 21.0 and
+    # 21.2 minutes on the last three green merge-queue runs (27.5 is 79% of
+    # 35), as the suite grows and runner speed varies. Plain took 15 to 17.
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -601,7 +604,13 @@ jobs:
   msan:
     name: clang MemorySanitizer
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    # Raised from 40 to 75 on 2026-12-12. The job's own time budget, not a
+    # test's: it took 29.0, 37.4 and 28.7 minutes on the last three green
+    # merge-queue runs, and two queue runs were cancelled at 40 minutes with
+    # tests 377 to 387 of 394 done and all passing. Runner speed varies and
+    # the suite grows. 75 stays well under the queue's 360-minute check
+    # timeout.
+    timeout-minutes: 75
     # Heavy tier (docs/notes/ci.md, "Tiers"): the merge queue, main, the
     # nightly run (which also covers integration-slice1 and composite-p6a), a
     # dispatch with tier=full, and pull requests labelled full-ci. Pull
@@ -645,7 +654,10 @@ jobs:
   valgrind-shard:
     name: valgrind (shard ${{ matrix.shard }} of 3)
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    # Raised from 35 to 60 on 2026-12-12: the slowest shard took 34.9, 31.4
+    # and 31.0 minutes on the last three green merge-queue runs (34.9 is 100%
+    # of 35); runner speed varies and the suite grows.
+    timeout-minutes: 60
     # Heavy tier: the same condition as msan's (docs/notes/ci.md, "Tiers").
     if: >-
       github.event_name == 'merge_group' || github.event_name == 'push' ||

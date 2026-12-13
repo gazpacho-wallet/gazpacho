@@ -32,7 +32,8 @@ import time
 # A name with a folder is built there (the channel engine's zero-balance gate test, C513: the gate's mutants; the
 # payee's, CN-18's kept release in the payment engine).
 TESTS = ["node", "node_route", "node_conns", "node_timers", "node_handoff", "node_sizing", "node_hostile", "node_release", "node_exit", "node_exit_host", "action",
-         "node_lobby", "node_close", "core/channel/channel_interim", "core/payment/payment_payee"]
+         "node_lobby", "node_close", "core/channel/channel_interim", "core/payment/payment_payee",
+         "feecap"]   # B0-10: the fee cap's rules (gazpacho/feecap.h)
 TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
 
 

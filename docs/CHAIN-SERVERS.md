@@ -51,7 +51,7 @@ Exits of trees built at a very low or zero fee rate need the parent and its fee 
 | Testnet4 | `https://mempool.space/testnet4/api` | `POST /v1/txs/package` exists |
 | Testnet4 | `https://blockstream.info/testnet4/api` | none |
 
-So one public operator per network can take a package, and none has been seen to accept one. A node of our own (Bitcoin Core 29.1 or later) is needed before exits can be relied on.
+So one public operator per network can take a package, and none has been seen to accept one. A node of our own (Bitcoin Core 29.2 or later: CVE-2025-62861: mempool corruption on reorg, and our exits rely on sibling eviction) is needed before exits can be relied on.
 
 ## What this gives us
 

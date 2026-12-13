@@ -3174,9 +3174,43 @@ What happened, newest first: payments, and everything the app did by itself, wit
 | `funding_spent_back` (host), `lobby_dropped_for_room` (member) (ledger edit 2026-12-08) | S1 |
 | `funding_speed_up` (host; the funding's fee raised) (ledger edit 2026-12-08) | reserved, with the funding speed-up |
 | `wallet_locked` (2026-12-11; `params.how`: `idle` with `who_decided: the_app` and `rule.code: idle_lock`, `manual`, or `manual_with_deadline` with `items`, `amount_sat` and `deadline_height`; 4.10 IL-1, IL-7). Saved before the keys drop | Slice 2 (B0-4, B0-13) |
+| `old_state_answered` (member: a penalty), `exit_step_sent`, `payout_sent` (member, design 2), `fee_bumped` (member, design 2), `host_recovery_swept` (host), `spend_asked` (2026-12-12; 19.2) | Slice 2 (B0-10) |
 | `room_bought` | 1.1.0 reserved |
 
 Entries and their saved copies are saved in the journal as section 7.5 says, in the same batch as the record of the event they describe; `journal.md` lists them under its open point "API needs" until their record types are numbered (Slice 1 input W3). `nothing_signed` in `params` is computed by the rule of 14.1, from the member's own round records: the core decides it at the refusal and saves it in the entry; when it cannot be known it is `null`, never `true` (second review of #186, L1).
+
+
+### 19.2 Automatic spends under the absolute fee cap (B0-10, 2026-12-12)
+
+Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Not itself reviewed. SAFE lane. Register rows 234 (every spend the app makes by itself is recorded) and 239 (owner, 2026-12-08: automatic spends carry an absolute fee cap in sats as well as a rate cap); plan draft 5, B0-10; T-B0-7.
+
+**The cap.** One figure in sat, the person's (`--auto-fee-cap-sat` until the Settings screen has it; 20). Default **10,000 sat** (D-feecap-1, [OPTIONS]: the owner sets the figure). It bounds the fee of each automatic spend, the whole package's when a spend goes with a child. It sits beside the rate rules (the 0.1 sat/vB floor, the doubling climb of #225 when it lands): those set the rate, the cap bounds what one spend may cost.
+
+**The rule** (`core/gazpacho/include/gazpacho/feecap.h`), judged before the spend is saved or sent:
+- **FC-0** (review revfcb M-1, 2026-12-12). A transaction whose fee was **fixed at signing** (a tree step, a design-2 payout, each with its pre-signed anchor-only child) is **never refused**: refusing it saves no fee, since whoever sends it pays the same, and can lose everything it secures. Over the cap it is sent and recorded `over_cap_saves_more`, at risk the input it spends. (A distribution's fee is shared by every party it pays, so it can exceed one member's whole amount; judging it against that amount would have refused it and lost the amount.)
+- **FC-1.** Fee at or under the cap: sent.
+- **FC-2.** Fee over the cap, chosen now, and the spend is **deadline-bound** (missing its date or race lets another party take funds), and its fee comes out of the very value it rescues and is **below** that value: sent all the same, because refusing would lose more than the fee. The entry has `rule.code: fee_cap` and `fee_cap_verdict: over_cap_saves_more`. A fee bump is judged by its package (the payout's fixed fee plus the bid) against the cap, and over it by the bid alone against the gain, the bid being the only part chosen now. A bid held at the gain itself is therefore asked over the cap where W2 used to send it (6.4 bids up to the gain): the member ends with the same money either way (revfca N-1).
+- **FC-3.** Otherwise: refused. Nothing is saved as made or broadcast; the entry `spend_asked` asks the person. A fee paid from another wallet coin (a claim's fee child) is never "out of the value it rescues": above the cap it asks, as R-B0-5's fee-spike variant (4.10) requires.
+
+**Where the spec decides FC-2.** Row 239 says only that the cap exists; the plan (B0-10) says "above the cap, refuse and ask". FC-2 comes from the job that built this (B0-10's brief: "except where refusing would lose more than the fee (a deadline-bound claim/penalty)") and from the existing bounds it generalises: W2 never bids above the gain (`exit.md` 6.4), and a penalty's fee comes out of the revoked output it takes back. R-B0-5's fee-spike variant stays as written, because its fee child spends a wallet coin. [DEVIATION D-feecap-2]: the plan's literal "refuse and ask" would let a penalty or a dated exit step miss its date while the person is asked, and lose the whole output to save a fee.
+
+| Spend | `kind` | Rule | `amount_sat` | `fee_sat` | At risk (`at_risk_sat`) |
+|---|---|---|---|---|---|
+| A penalty against a revoked commitment (`channel.md` 10.3) | `old_state_answered` | FC-1/2/3, deadline-bound (the revoked output's delay) | What it pays the member | Its own | The penalty's input: never refused while it pays the member anything |
+| A tree transaction of an exit, with its anchor-only child (`exit.md` 5.2) | `exit_step_sent` | FC-0: fixed at signing | All it pays out (the anchor left out) | The input less that | The step's input, all owners' (every member below and the host's) |
+| A design-2 payout at E (`exit.md` 6.4) | `payout_sent` | FC-0: fixed at signing | The member's own output | The input less all it pays out (the anchor left out; with a bump child, the anchor stays and is not fee) | The input it spends |
+| W2's fee bump on a payout | `fee_bumped` | Package against the cap; bid against the gain | The child's output | The package's: the payout's fee plus the bid | The gain (6.4): the member's amount less what the competitor pays it |
+| The host's sweep of outputs past their timeouts (6.8) | `host_recovery_swept` | FC-1/3, not deadline-bound | All it pays out | The inputs less that | None: over the cap it asks |
+| A payment claim (SL2-D3b) | `claim_sent`, reserved | FC-1/2/3, deadline-bound (`go_on_chain_by(h)`) | | | The payment's amount, when paid from it; a fee child from a wallet coin asks |
+| A refused spend (a bump or a sweep today) | `spend_asked` | | As the spend's | As the spend's | As the spend's |
+
+**The sweep is not deadline-bound** (revfca L-1, revfcb L-3, [UNCLEAR] D-feecap-6): a member can still publish a tree transaction after its timeout and win the race for that input, but losing it costs the host only delay, since the money then exits along the tree to its owners. Its fee is chosen now (the rate), so over the cap it asks. A refused sweep is not built and signed again while its candidates, rate and cap are unchanged; the cap raised, or the rate or the candidates changed, it is offered again.
+
+Every entry: `who_decided: the_app`; `rule.code` `breach_penalty` (a penalty) or `exit_procedure` (the rest) when within the cap, `fee_cap` (with `params.fee_cap_sat`) when over it; `params`: `txid`, `amount_sat`, `fee_sat`, `fee_cap_sat`, `fee_cap_verdict` (`within_cap`, `over_cap_saves_more`, `asked`), `at_risk_sat`, and as they apply `spends` (a penalty's outpoint), `height` (the tip), `carries_txid` (a fee bump's payout) and `spend_kind` (what a `spend_asked` would have been). Saved copy: `spend`, destination `own_wallet`, `exit_tree` for a tree step, `not_sent` for `spend_asked`. The log line (`activity saved ...`) appends ` cap=N verdict=V` to a spend's values.
+
+**Recorded in the same batch.** A penalty's entry comes from `chan_spend`'s field 9, an exit engine's from `exit_spend` (`journal.md` 9.1, `0x0007002c`); either record is in the batch before the first broadcast, and the entry in the same batch. A rebroadcast (every tip until buried) writes nothing; a spend saved again after a restart finds its entry by its key (the kind and the txid) and writes none. A refused spend is saved once per txid; the engine reads its refusals back at a restart (its last 32 kept), so a restart does not ask again; a new txid (a new rate, a new bid) is a new question.
+
+**Not yet** (blanks to fill): answering `spend_asked` (an approve call that sends the refused spend once, above the cap; it is on B0-10's closing list, and a host's refused sweep has no other way out); a fee climb (#225): only a step's or a payout's first send is judged today, which is right while their fees are fixed; each new-rate package a climb makes is a new txid and must get its own `exit_spend` and entry (the exit engine's tests check that every broadcast has one), and once steps get climbed or wallet-funded fees FC-2's bound for a step should be the member's own amount below it, not the whole input (revfca L-3, L-5); the claim's own entry, with SL2-D3b; the tower's broadcasts, with SL2-B7; the funding and its spend-back keep their own ceiling (`funding.md` 2) and are recorded as before, outside this cap.
 
 ---
 
