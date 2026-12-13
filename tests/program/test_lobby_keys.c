@@ -37,6 +37,7 @@
 #include "gazpacho/round_msg.h"
 #include "gazpacho/signer.h"
 #include "gazpacho/signer_channel.h"
+#include "lobby_test_keys.h"
 
 static int failures, checks;
 #define CHECK(c)                                                                         \
@@ -169,7 +170,7 @@ static void lobby_keys(gzp_keys_t *k, gz_signer_t *sg, uint8_t tag, uint32_t epo
                        lobby_keys_t *out)
 {
     gz_sg_slot_t slot;
-    uint8_t cpub[33], fpub[33], sec[32], pub[33];
+    uint8_t cpub[33], fpub[33], sec[32];
     memset(out, 0, sizeof *out);
     scope_of(tag, out->scope);
     out->index = index;
@@ -177,14 +178,8 @@ static void lobby_keys(gzp_keys_t *k, gz_signer_t *sg, uint8_t tag, uint32_t epo
     CHECK(gzp_keys_lobby(k, epoch, index, NULL, out->contribution, NULL));
     CHECK(gzp_keys_lobby(k, epoch, index + 1, sec, out->factory, NULL));
     /* the secret handed out is the public key's */
-    {
-        secp256k1_pubkey pk;
-        size_t len = 33;
-        CHECK(secp256k1_ec_pubkey_create(ctx, &pk, sec) &&
-              secp256k1_ec_pubkey_serialize(ctx, pub, &len, &pk, SECP256K1_EC_COMPRESSED) &&
-              !memcmp(pub, out->factory, 33));
-        memset(sec, 0, sizeof sec);
-    }
+    CHECK(gzst_lk_secret_is(ctx, sec, out->factory));
+    memset(sec, 0, sizeof sec);
     memset(&slot, 0, sizeof slot);
     memcpy(slot.scope, out->scope, 32);
     slot.epoch = epoch;
@@ -226,11 +221,8 @@ static void two_lobbies(void)
     gz_signer_t *sg;
     lobby_keys_t a, b;
     keyset_t s;
-    uint8_t pub[33], spk[34], msec[32];
-    gzw_xprv m;
-    gzw_xpub mp;
+    uint8_t pub[33], spk[34];
     gzw_bip86_output o;
-    gzw_reason r;
     wallet_make(&w, 1);
     CHECK(keys_make(&k, &w, 0, 0));
     sg = signer_make(&w, GZ_SG_ROLE_MEMBER, 0);
@@ -260,10 +252,8 @@ static void two_lobbies(void)
         add32(&s, o.output_key, j ? "payout 1 output key" : "payout 0 output key");
     }
     /* the wallet master key itself */
-    CHECK(gzw_bip32_master(ctx, w.seed, 64, &m, &r) == 1 && gzw_bip32_neuter(ctx, &m, &mp) == 1);
-    add33(&s, mp.pubkey, "master key");
-    memcpy(msec, m.key, 32);
-    gzw_wipe(&m, sizeof m);
+    CHECK(gzst_lk_master_pub(ctx, w.seed, 64, pub));
+    add33(&s, pub, "master key");
     CHECK(s.n == 23);
     CHECK(distinct(&s));
     /* no lobby secret is the master secret (the factory secret handed out) */
@@ -271,11 +261,10 @@ static void two_lobbies(void)
         uint8_t sec[32];
         for (uint32_t i = 1; i <= 4; i++) {
             CHECK(gzp_keys_lobby(&k, 0, i, sec, NULL, NULL));
-            CHECK(memcmp(sec, msec, 32) != 0);
+            CHECK(!gzst_lk_is_master_secret(ctx, w.seed, 64, sec));
         }
         gzw_wipe(sec, sizeof sec);
     }
-    gzw_wipe(msec, sizeof msec);
     /* the signer will not let lobby B's slot take lobby A's pair, or any pair
      * meeting it: one pair never serves two lobbies */
     {
@@ -352,14 +341,7 @@ static void cross_lobby(void)
     CHECK(gzp_keys_at_join_secret(&k, 0, 4, sec) == 0);
     CHECK(gzp_keys_open_ready(&k, a.scope, NULL));
     CHECK(gzp_keys_at_join_secret(&k, 0, 2, fa) == 1);    /* A's factory secret */
-    {
-        secp256k1_pubkey pk;
-        uint8_t pub[33];
-        size_t len = 33;
-        CHECK(secp256k1_ec_pubkey_create(ctx, &pk, fa) &&
-              secp256k1_ec_pubkey_serialize(ctx, pub, &len, &pk, SECP256K1_EC_COMPRESSED) &&
-              !memcmp(pub, a.factory, 33));
-    }
+    CHECK(gzst_lk_secret_is(ctx, fa, a.factory));
     memset(sec, 0xff, sizeof sec);
     CHECK(gzp_keys_at_join_secret(&k, 0, 4, sec) == 0);   /* B's factory key: never, A's ready opens A only */
     CHECK(!memcmp(sec, zero, 32));
