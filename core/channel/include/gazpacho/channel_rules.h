@@ -58,7 +58,9 @@ enum {
                                      go_on_chain_by(h) = h - min_expiry_delta, not at h */
     GZ_CH_RULE_FEE_ORDER = 32,    /* SL2-D3c, row 186: wallet coins go to children in the order penalty,
                                      payment claim, payout, exit step */
-    GZ_CH_RULE_ONE_COIN = 33      /* SL2-D3c, exit.md 5.1: one coin per concurrent child, never offered twice */
+    GZ_CH_RULE_ONE_COIN = 33,     /* SL2-D3c, exit.md 5.1: one coin per concurrent child, never offered twice */
+    GZ_CH_RULE_GATE_FAILED = 34   /* CN-18, safety-rule.md 12: a member holding a balance whose factory fails the
+                                     gate freezes: nothing it is owed is failed back or lowered */
 };
 
 #endif

@@ -201,6 +201,41 @@ static void networks_and_arguments(const secp256k1_context *secp)
 
 /* K2: one seed as host and as member shares no per-lobby key: a host's own
  * pairs are on 2', a member's on 0'; the host key is the same either way. */
+/* The tower backup root (keys.md 13, TB-S2): the vectors from keys_ref.py
+ * (cross-checked with embit by keys-vectors.py --embit); different per
+ * network and from every key the port gives; nothing while locked. */
+static void tower_root(const secp256k1_context *secp)
+{
+    gzp_keys_t k;
+    raw_t r;
+    gzp_keys_err_t e;
+    uint8_t root[32], other[32], s1[32], p1[33];
+    size_t i;
+    for (i = 0; i < sizeof KV_TOWER_ROOT / sizeof KV_TOWER_ROOT[0]; i++) {
+        CHECK(keys_over(&k, &r, secp, KV_TOWER_ROOT[i].seed, KV_TOWER_ROOT[i].net));
+        CHECK(gzp_keys_tower_root(&k, root, &e) && hexeq(root, KV_TOWER_ROOT[i].root, 32));
+        /* not any key the port hands out: the host key, the process key, lobby (0, 1) */
+        CHECK(gzp_keys_host(&k, s1, p1, NULL, &e) && memcmp(s1, root, 32) != 0);
+        CHECK(gzp_keys_member_process(&k, s1, p1, &e) && memcmp(s1, root, 32) != 0);
+        CHECK(gzp_keys_lobby_raw(&k, 0, 1, s1, p1, &e) && memcmp(s1, root, 32) != 0);
+        gzp_keys_free(&k);
+    }
+    CHECK(keys_over(&k, &r, secp, 0, GZW_NET_SIGNET));
+    CHECK(gzp_keys_tower_root(&k, root, &e));
+    gzp_keys_free(&k);
+    CHECK(keys_over(&k, &r, secp, 0, GZW_NET_TESTNET4));
+    CHECK(gzp_keys_tower_root(&k, other, &e) && memcmp(root, other, 32) != 0);
+    /* the same whatever the restore epoch: a seed-only restore finds it (watchtower.md 2.4.1) */
+    gzp_keys_set_epoch(&k, 0x2a5f3c11u);
+    CHECK(gzp_keys_tower_root(&k, root, &e) && !memcmp(root, other, 32));
+    /* locked: nothing, zeroed */
+    r.have = 0;
+    memset(root, 0xaa, 32);
+    CHECK(!gzp_keys_tower_root(&k, root, &e) && e.why == GZP_KEYS_NO_SEED && all(root, 0, 32));
+    CHECK(!gzp_keys_tower_root(NULL, root, &e) && all(root, 0, 32));
+    gzp_keys_free(&k);
+}
+
 /* The member's process key (keys.md 4; crypto review of #53, M1): its own branch
  * 3', the first valid k, its vectors; no lobby key; the same whatever the epoch
  * and the freeze; none on a host; none while locked. */
@@ -709,6 +744,7 @@ int main(void)
     vectors(secp);
     networks_and_arguments(secp);
     process_key(secp);
+    tower_root(secp);
     roles(secp);
     epochs(secp);
     ready_gate(secp);
