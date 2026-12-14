@@ -4574,7 +4574,12 @@ static void test_b01_ask(void)
  * (iii) pinned at 90,000 in a 100 sat/vB spike: the bid stops at 5.4's budget, a quarter
  * of 200,510 (50,127), refused; nothing of the member's is spent; when the host's leaf
  * transaction confirms, the member is paid its channel and spare payouts, 100,000 each.
- * Locked (no bump port): its anchor-only package at E. */
+ * (iv) pinned at 12,000, above the worst pin a 10 sat/vB estimate prices (10,000): at tip
+ * E the anchor-only package and then the child of 10,239 are refused; at E + 1 the bid
+ * climbs past the refused one whatever the estimate, 10,239 + 2,559 = 12,798, whose
+ * package (12,811 >= 12,017 + 235) replaces the host's; the member keeps 187,712.
+ * Locked (no bump port): its anchor-only package at E; pinned as in (ii), only that
+ * package, refused every tip, and never a child (it holds no key). */
 static void test_b01_conflict(void)
 {
     uint32_t own = 2;
@@ -4631,6 +4636,33 @@ static void test_b01_conflict(void)
     CHECK(i >= 0 && T[i].n_in == 1 && T[i].outv[0] == 190271);              /* 200,510 - 10,239, no wallet coin */
     run_until_end(400);
     CHECK(ended(&how) && how == GZ_XE_END_PAID_AT_END_DATE && NBUMP == 1);
+    HOLD_ON = 0;
+    /* (iv): the refused pin bid is climbed past (fix round 2, mutant b0-1-leaf-no-climb) */
+    d2_member(own, 1, 1);
+    gz_xe_set_fee_cap(&X, 1000000);
+    RBF_ON = 1;
+    PIN_FEE = 12000;
+    PIN_VS = 1000;
+    WALLET_RATE = 10000;
+    confirm_prefix(L);
+    CHECK(chain_try(PLAN.step[L].tx, PLAN.step[L].len, 1, &fee, &vs) == 1);
+    memcpy(HOLD, PLAN.node[L].txid, 32);
+    HOLD_ON = 1;
+    while (TIP < END) block();
+    CHECK(NBUMP == 1 && BUMPS[0].tip == END && BUMPS[0].fee == 10239);     /* the worst pin at the estimate */
+    CHECK(tx_find(PLAN.node[L].txid) >= 0 && tx_find(J1H.p[j].txid) < 0);   /* refused: the host's package stays */
+    block();
+    CHECK(NBUMP == 2 && BUMPS[1].tip == END + 1 && BUMPS[1].fee == 12798);  /* 10,239 + 2,559, same estimate */
+    CHECK(memcmp(BUMPS[1].txid, J1H.p[j].txid, 32) == 0 && BUMPS[1].amount == 200510);
+    CHECK(tx_find(PLAN.node[L].txid) < 0 && tx_find(J1H.p[j].txid) >= 0);   /* the host's package replaced */
+    block();
+    CHECK(mined_at(J1H.p[j].txid) == END + 2);
+    block();
+    CHECK(mined_at(BUMPS[1].child_txid) == END + 3);
+    i = tx_find(BUMPS[1].child_txid);
+    CHECK(i >= 0 && T[i].n_in == 1 && T[i].outv[0] == 187712);              /* 200,510 - 12,798, no wallet coin */
+    run_until_end(400);
+    CHECK(ended(&how) && how == GZ_XE_END_PAID_AT_END_DATE && NBUMP == 2);
     HOLD_ON = 0;
     /* (iii) */
     d2_member(own, 1, 1);
@@ -4711,6 +4743,25 @@ static void test_b01_conflict(void)
         CHECK(i >= 0 && BC_TIP[i] == END && first_bcast(child) == i + 1 && NBUMP == 0);
     }
     HOLD_ON = 0;
+    /* Locked and pinned as in (ii), past GZ_XE_CLIMB (fix round 2, mutant b0-1-locked-no-package):
+     * the anchor-only package only, refused; no child is ever asked of a port it does not have;
+     * nothing of the member's is spent and the host's package stays. */
+    d2_member(own, 0, 1);
+    RBF_ON = 1;
+    PIN_FEE = 9500;
+    PIN_VS = 1000;
+    WALLET_RATE = 10000;
+    confirm_prefix(L);
+    CHECK(chain_try(PLAN.step[L].tx, PLAN.step[L].len, 1, &fee, &vs) == 1);
+    memcpy(HOLD, PLAN.node[L].txid, 32);
+    HOLD_ON = 1;
+    while (TIP < END + 3) block();
+    i = first_bcast(J1H.p[j].txid);
+    CHECK(i >= 0 && BC_TIP[i] == END && NBUMP == 0);
+    CHECK(tx_find(J1H.p[j].txid) < 0 && tx_find(PLAN.node[L].txid) >= 0);
+    HOLD_ON = 0;
+    RBF_ON = 0;
+    PIN_FEE = 0;
 }
 
 /* Each rule switched off: no payouts held, no start and nothing sent; the
