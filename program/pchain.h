@@ -161,6 +161,14 @@ int gzp_chain_retry(gzp_chain_t *c);
  * call), 0 when none waits. Events the core has no kind for are written to
  * the output and skipped. */
 int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev);
+/* The class of a refusal (event.h, gz_refusal_class_t) from a server's own
+ * words (Bitcoin Core's reject reasons, as Esplora and its package endpoint
+ * pass them on) or the test watcher's one word ("fee", "nonfinal",
+ * "missing"): GZ_REFUSAL_FEE only for a reason that says the fee or rate
+ * was too low (a relay or mempool floor, a replacement paying too little);
+ * anything else, or nothing, GZ_REFUSAL_OTHER (B0-1 fix round 2, revkpa L1,
+ * revkp2b M1: the exit engine climbs a bid on a fee refusal only). */
+uint8_t gzp_refusal_class(const char *why);
 
 /* Read-only: the unspent outputs paying `script`, written to the output
  * (--check-chain). Through the lookup client, so it may run while the worker

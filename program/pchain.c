@@ -382,6 +382,37 @@ static const char *outcome_word(gz_broadcast_outcome_t o)
     return o == GZ_BROADCAST_ACCEPTED ? "accepted" : o == GZ_BROADCAST_UNREACHABLE ? "unreachable" : "refused";
 }
 
+/* 1 if `s` holds `w`, ASCII case ignored. */
+static int has_word(const char *s, const char *w)
+{
+    size_t n = strlen(w);
+    for (; *s; s++) {
+        size_t k = 0;
+        while (k < n && s[k] && (s[k] | 0x20) == (w[k] | 0x20)) k++;
+        if (k == n) return 1;
+    }
+    return 0;
+}
+
+uint8_t gzp_refusal_class(const char *why)
+{
+    static const char *const fee[] = { "min relay fee not met", "mempool min fee not met", "insufficient fee",
+                                       "insufficient feerate", "insufficient anti-dos fees", "fee-too-low",
+                                       "fee too low", "feerate too low" };
+    if (!why || !*why) return GZ_REFUSAL_OTHER;
+    if (!strcmp(why, "fee")) return GZ_REFUSAL_FEE;
+    if (!strcmp(why, "nonfinal") || has_word(why, "non-final") || has_word(why, "non-bip68-final"))
+        return GZ_REFUSAL_NON_FINAL;
+    /* before missing inputs: a package's words name the parent's fee refusal and then the child's missing
+     * input (its parent was not taken) */
+    for (size_t k = 0; k < sizeof fee / sizeof fee[0]; k++)
+        if (has_word(why, fee[k])) return GZ_REFUSAL_FEE;
+    if (!strcmp(why, "missing") || has_word(why, "missingorspent") || has_word(why, "missing-inputs")
+        || has_word(why, "missing inputs"))
+        return GZ_REFUSAL_MISSING_INPUTS;
+    return GZ_REFUSAL_OTHER;
+}
+
 static void reason_bytes(gzp_chain_t *c, gz_event_t *ev, const char *why)
 {
     size_t n = strlen(why);
@@ -390,6 +421,8 @@ static void reason_bytes(gzp_chain_t *c, gz_event_t *ev, const char *why)
     c->reason[n] = 0;
     ev->u.chain.reason.data = (const uint8_t *)c->reason;
     ev->u.chain.reason.len = n;
+    ev->u.chain.refusal = gzp_refusal_class(why);      /* B0-1 fix round 2: the class, not 0 */
+    gzp_log("chain-refusal-class class=%u", (unsigned)ev->u.chain.refusal);
 }
 
 int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)

@@ -315,16 +315,30 @@ b0-1-stuck-no-repeat-guard ## exit_engine.c ## if (bid <= last || bid <= floor) 
 b0-1-unspent-not-stuck ## exit_engine.c ## if (!f->known) return x->pst[j].state ? pay_stuck(x, j, out) : pay_due(x, j, out); ## if (!f->known) return pay_due(x, j, out);
 b0-1-refused-waits ## exit_engine.c ##         x->pst[j].again = 1;\n ##         x->pst[j].again = 0;\n
 b0-1-refused-no-decide ## exit_engine.c ##         x->pst[j].again_tip = x->tip;\n        return decide(x, out); ##         x->pst[j].again_tip = x->tip;\n        return GZ_OK;
-b0-1-refused-child-ignored ## exit_engine.c ## if (bumped) x->pst[j].bump_refused = 1; ## if (0) x->pst[j].bump_refused = 1;
+b0-1-refused-child-ignored ## exit_engine.c ## if (fee && x->pst[j].child_len) x->pst[j].bump_refused = 1; ## if (0) x->pst[j].bump_refused = 1;
 b0-1-raise-no-incr ## exit_engine.c ## return last + (q > incr ? q : incr); ## return last + q;
 b0-1-stuck-floor-gone ## exit_engine.c ## if (bid <= last || bid <= floor) return pay_due(x, j, out); ## if (bid <= last) return pay_due(x, j, out);
-b0-1-stuck-refused-not-climbed ## exit_engine.c ## if (need <= last && !x->pst[j].bump_refused) return pay_due(x, j, out); ## if (need <= last) return pay_due(x, j, out);
+b0-1-stuck-refused-not-climbed ## exit_engine.c ## if (need <= last && !may_climb(x, j)) return pay_due(x, j, out); ## if (need <= last) return pay_due(x, j, out);
 b0-1-resend-anchor-only ## exit_engine.c ## return send_pay(x, j, x->pst[j].child_len ? x->pst[j].child : NULL, x->pst[j].child_len, out); ## return send_pay(x, j, NULL, 0, out);
 b0-1-ask-no-resend ## exit_engine.c ##         x->pst[j].asked_cap = x->fee_cap;\n        return pay_due(x, j, out); ##         x->pst[j].asked_cap = x->fee_cap;\n        return GZ_OK;
 b0-1-ask-rebids ## exit_engine.c ## return x->pst[j].asked && x->pst[j].asked_cap == x->fee_cap; ## return 0;
 b0-1-ask-forever ## exit_engine.c ## return x->pst[j].asked && x->pst[j].asked_cap == x->fee_cap; ## return x->pst[j].asked;
-b0-1-pin-ignored ## exit_engine.c ##  + (r * GZ_XE_PIN_VSIZE + 999u) / 1000u ##  + 0
+b0-1-pin-ignored ## exit_engine.c ##  + (r * (GZ_XE_PIN_VSIZE + lvs) + 999u) / 1000u ##  + 0
 b0-1-leaf-bump-first ## exit_engine.c ## if (!x->port.bump || x->pst[j].state == 0 || asked_still(x, j)) return pay_due(x, j, out); ## if (!x->port.bump || asked_still(x, j)) return pay_due(x, j, out);
 b0-1-leaf-waits ## exit_engine.c ## if (!now && last == 0 && x->tip < x->pst[j].sent_tip + GZ_XE_CLIMB) ## if (last == 0 && x->tip < x->pst[j].sent_tip + GZ_XE_CLIMB)
-b0-1-leaf-no-budget ## exit_engine.c ##     if (bid > gain) bid = gain;\n    if (bid <= last) ## \n    if (bid <= last)
-b0-1-leaf-no-climb ## exit_engine.c ## if (last != 0 && bid < raise_of(last)) bid = raise_of(last);\n    if (bid > gain) ## if (bid > gain)
+b0-1-leaf-no-budget ## exit_engine.c ##     if (bid > budget) bid = budget;\n    if (bid <= last) ## \n    if (bid <= last)
+b0-1-leaf-no-climb ## exit_engine.c ##         if (bid < raise_of(last)) bid = raise_of(last);\n    }\n    if (bid > budget) ##     }\n    if (bid > budget)
+# --- B0-1 fix round 2 (revkp2a M1, L1, L2; revkp2b M1, M2, L1-L3): the cap judged on what is at risk, climbing
+# only on a fee refusal and not once held back, the backoff, the pin priced with the leaf's vsize, the bid read back
+b0-1-leaf-cap-on-budget ## exit_engine.c ## return pay_bump(x, j, bid, pay_risk(x, j), pfee, out); ## return pay_bump(x, j, bid, budget, pfee, out);
+b0-1-risk-whole ## exit_engine.c ## return mine > below ? mine - below : 0; ## return mine;
+b0-1-pin-no-leaf-vsize ## exit_engine.c ## (r * (GZ_XE_PIN_VSIZE + lvs) + 999u) ## (r * (GZ_XE_PIN_VSIZE + 0) + 999u)
+b0-1-other-climbs ## exit_engine.c ## if (fee && x->pst[j].child_len) x->pst[j].bump_refused = 1; ## if (x->pst[j].child_len) x->pst[j].bump_refused = 1;
+b0-1-other-bids-at-once ## exit_engine.c ##         if (!fee) {\n ##         if (0) {\n
+b0-1-no-backoff ## exit_engine.c ##     if (x->pst[j].retry_tip > x->tip) return GZ_OK; ##     if (0) return GZ_OK;
+b0-1-backoff-flat ## exit_engine.c ## wait = x->pst[j].other_n > 4u ? GZ_XE_RETRY_MAX : 1u << (x->pst[j].other_n - 1u); ## wait = 1u;
+b0-1-held-climbs ## exit_engine.c ## return x->pst[j].bump_refused && !x->pst[j].held; ## return x->pst[j].bump_refused;
+b0-1-bid-not-restored ## exit_engine.c ##     x->pst[j].bump_fee = x->held.p[j].own_amount - amount; ##     x->pst[j].bump_fee = 0;
+b0-1-child-not-journaled ## exit_engine.c ## save_at, x->bump, clen, out)) != GZ_OK) ## save_at, NULL, 0, out)) != GZ_OK)
+b0-1-ask-not-restored ## exit_engine.c ##         x->pst[j].asked = 1;\n        x->pst[j].asked_cap = gz_get_u64(cap.data); ##         x->pst[j].asked = 0;\n        x->pst[j].asked_cap = gz_get_u64(cap.data);
+b0-1-resume-anchor-only ## exit_engine.c ## if ((st = send_pay(x, j, x->pst[j].child_len ? x->pst[j].child : NULL, x->pst[j].child_len, out)) != GZ_OK) ## if ((st = send_pay(x, j, NULL, 0, out)) != GZ_OK)

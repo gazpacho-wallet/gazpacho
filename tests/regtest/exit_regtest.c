@@ -25,8 +25,9 @@
  *         spent TXID V SPENDER HEIGHT CONF      OUTPOINT_SPENT
  *         wsynced TXID V | wsyncedtx TXID       WATCH_SYNCED
  *         txconf TXID HEIGHT CONF | txgone TXID TX_CONFIRMED, TX_UNCONFIRMED
- *         result TXID ok|refused|nonfinal       BROADCAST_RESULT
+ *         result TXID ok|fee|nonfinal|missing|other  BROADCAST_RESULT
  *         owed SAT                              gz_xe_set_owed
+ *         cap SAT                               gz_xe_set_fee_cap (the person's fee cap)
  *         rate SAT_PER_KVB                      the wallet's fee estimate (port fee_rate;
  *                                               0, the start's, none: B0-1's spike bump)
  *         commitment FEE                        prints "commitment HEX": the host and the
@@ -330,6 +331,11 @@ static int serve(void)
             }
         } else if (sscanf(line, "owed %llu", &u1) == 1) {
             gz_xe_set_owed(&X, u1);
+            printf("end\n");
+            fflush(stdout);
+            continue;
+        } else if (sscanf(line, "cap %llu", &u1) == 1) {
+            gz_xe_set_fee_cap(&X, (uint64_t)u1);
             printf("end\n");
             fflush(stdout);
             continue;

@@ -273,10 +273,10 @@ class View:
         e = (err or "").lower()
         if "non-final" in e:
             return "nonfinal"
+        if "fee" in e or "insufficient" in e:      # first: a package names the parent's fee, then the child's input
+            return "fee"
         if "missing" in e or "missingorspent" in e:
             return "missing"
-        if "fee" in e or "insufficient" in e:
-            return "fee"
         return "other"
 
     def handle(self, actions):
@@ -325,7 +325,9 @@ class View:
                 ctx = self.node.rpc("decoderawtransaction", w[2])["txid"]
                 try:
                     r = self.node.rpc("submitpackage", [w[1], w[2]])
-                    err = r.get("package_msg")
+                    # the package's words and each transaction's (a fee refusal may be named in either)
+                    err = " ".join([r.get("package_msg") or ""] +
+                                   [t.get("error") or "" for t in (r.get("tx-results") or {}).values()])
                 except RuntimeError as e:
                     err = str(e)
                 self.packages.append((self.tip, ptx, ctx))

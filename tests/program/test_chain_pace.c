@@ -33,6 +33,36 @@ int main(void)
     CHECK(c == NULL);                                       /* the local test chain */
     CHECK(gzp_chain_pacer("http://127.0.0.1:3002", 0) == NULL);   /* a server on this machine, any network */
     CHECK(gzp_chain_pacer(NULL, 0) == NULL);
+    /* B0-1 fix round 2 (revkpa L1, revkp2b M1): a refusal's class from the server's words, as Esplora and
+     * its package endpoint pass on Bitcoin Core's reject reasons, and the test watcher's one word. Only a fee
+     * class lets the exit engine climb a bid. */
+    CHECK(gzp_refusal_class("sendrawtransaction RPC error: {\"code\":-26,\"message\":\"min relay fee not met, 0 < 189\"}")
+          == GZ_REFUSAL_FEE);
+    CHECK(gzp_refusal_class("mempool min fee not met, 253 < 940") == GZ_REFUSAL_FEE);
+    CHECK(gzp_refusal_class("insufficient fee, rejecting replacement 1234; new feerate 0.0001 <= old") == GZ_REFUSAL_FEE);
+    CHECK(gzp_refusal_class("package RBF failed: insufficient anti-DoS fees, 10252 < 11669") == GZ_REFUSAL_FEE);
+    CHECK(gzp_refusal_class("Package RBF failed: Insufficient Feerate") == GZ_REFUSAL_FEE);
+    CHECK(gzp_refusal_class("package-fee-too-low") == GZ_REFUSAL_FEE);
+    /* a package's words, as Bitcoin Core 29.2 gives them for a pinned leaf transaction (RD2-15f): the
+     * parent's fee refusal, then the child's missing input */
+    CHECK(gzp_refusal_class("package RBF failed: insufficient anti-DoS fees, rejecting replacement f83d, less fees "
+                            "than conflicting txs; 0.00000253 < 0.00009517 bad-txns-inputs-missingorspent") == GZ_REFUSAL_FEE);
+    CHECK(gzp_refusal_class("fee") == GZ_REFUSAL_FEE);
+    CHECK(gzp_refusal_class("non-BIP68-final") == GZ_REFUSAL_NON_FINAL);
+    CHECK(gzp_refusal_class("non-final") == GZ_REFUSAL_NON_FINAL);
+    CHECK(gzp_refusal_class("nonfinal") == GZ_REFUSAL_NON_FINAL);
+    CHECK(gzp_refusal_class("bad-txns-inputs-missingorspent") == GZ_REFUSAL_MISSING_INPUTS);
+    CHECK(gzp_refusal_class("missing-inputs") == GZ_REFUSAL_MISSING_INPUTS);
+    CHECK(gzp_refusal_class("missing") == GZ_REFUSAL_MISSING_INPUTS);
+    /* not the fee: never climbed */
+    CHECK(gzp_refusal_class("max-fee-exceeded") == GZ_REFUSAL_OTHER);
+    CHECK(gzp_refusal_class("absurdly-high-fee") == GZ_REFUSAL_OTHER);
+    CHECK(gzp_refusal_class("TRUC-violation, tx would exceed the descendant count") == GZ_REFUSAL_OTHER);
+    CHECK(gzp_refusal_class("not sent: the parent was refused") == GZ_REFUSAL_OTHER);
+    CHECK(gzp_refusal_class("HTTP 503") == GZ_REFUSAL_OTHER);
+    CHECK(gzp_refusal_class("other") == GZ_REFUSAL_OTHER);
+    CHECK(gzp_refusal_class("") == GZ_REFUSAL_OTHER);
+    CHECK(gzp_refusal_class(NULL) == GZ_REFUSAL_OTHER);
     printf("program_chain_pace: %d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }
