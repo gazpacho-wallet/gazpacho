@@ -339,6 +339,8 @@
     watch_budget_full: "Gazpacho is watching as many lobbies as it can, so it did not take part in a new one. Nothing was signed.",
     /* local-api.md 11.4; safety-rule.md section 2, C11 */
     funded_not_live: "A lobby you were in was funded, but it is not live for you. Nothing in it is ever counted as yours; anything it pays you reaches this wallet's receive addresses.",
+    /* local-api.md 11.4; safety-rule.md 12, channel.md CN-18 */
+    gate_failed: "A factory where you hold a balance no longer passes Gazpacho's safety check. Payments in it are stopped, nothing you are owed is given up, and Gazpacho is leaving it on its own by the path it holds.",
     funding_unwatched: "A factory you signed is not being watched for its funding. Gazpacho signs nothing more for it until it is.",
     host_sweep_below_floor: "Every chain server refused to relay the take-back of some outputs at their fee. They are held. Release them at a higher rate.",
     host_recovery_held: "Some outputs of a factory you host are not taken back, because a member below them is owed.",

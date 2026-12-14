@@ -139,6 +139,7 @@ typedef struct {
                                     * 2: and the next attempt reuses the old outpoint (breaks H11) */
     int test_unfinished_ms;        /* member: an Unfinished round is Abandoned after this long (S9) */
     int test_pay_live;             /* every channel a design-2 factory's past the gate: payments run (rev206b M-2) */
+    int test_gate_failed;          /* every channel's factory fails the gate (CN-18): a member holding a balance freezes */
     int test_sign_delay_ms;        /* ... reported this long after the hand-off */
     int test_ready_cap;            /* a member's ready built in this many bytes (an over-limit ready: K1) */
     int test_sign_tick_ms;         /* the signing engine's tick (0: its own, 1 s) */
