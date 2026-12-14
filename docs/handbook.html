@@ -4838,7 +4838,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <p><strong>Done when:</strong> payments in both directions succeed, a payment with too little time before its deadline is refused, and killing either program in the middle of a payment loses nothing after restart.</p></div></details>
 <details id="c10-slice-3-leaving-alone"><summary>Slice 3: leaving alone</summary><div class="body"><p><strong>What you see:</strong> the host is stopped; a member's program publishes its own path and ends with coins only it controls, on signet.</p>
 <p>Needs the exit, watch and schedule engines (M3).</p>
-<p><strong>Done when:</strong> the exit completes with the host gone, the amount equals what the member was owed, and the screen showed the dates correctly beforehand.</p></div></details>
+<p><strong>Done when:</strong> the exit completes with the host gone, the amount equals what the member was owed, and the screen showed the dates correctly beforehand.</p>
+<p>The owner's re-slicing plan (adopted 2026-12-12) narrows Slice 3 to "leaving, small": a close request paid exactly, an in-host drain, and the dates with the host stopped. Its spec pass, proposed and not yet reviewed: <code>docs/SLICE-3-PLAN.md</code>.</p></div></details>
 <details id="c10-later-slices"><summary>Later slices</summary><div class="body"><p>Rotation into the next factory (M4); paying and being paid across the wider Lightning network through the host's node; finding hosts through discovery (<code>spec/discovery.md</code>). Liquidity changes and timed levels are 1.1.0 (owner decision 9).</p>
 <p>[MILESTONE-ONLY] MT-37, No liquidity sales; receiving room fixed for the factory's life. Here: "liquidity changes and timed levels are 1.1.0". Real 1.0: liquidity sales in K &gt; 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15). Designed: <code>docs/full-scope/02-liquidity-sales.md</code> 4.</p>
 <p><strong>Many factories and rolling forward</strong> (1.1.0, <code>MULTI-FACTORY.md</code>): one member in three factories with two hosts moves its balance from an ending factory into a live one over Lightning, by a standing rule and without anyone acting, and the app settles to chain by its own deadline when no lobby is available.</p></div></details>
@@ -14294,7 +14295,7 @@ docs/      plan, assessment, user guides
 <p>The owner calls today's build <strong>the first milestone</strong> and the full feature set <strong>the real 1.0</strong> (tentative Q21 (a), 2026-12-09; <code>full-scope/README.md</code> 1.1). This file lists every measure of the specifications and design notes that exists only because of the first milestone's choices, every place it is marked, and what replaces it. The marker is defined in <code>spec/PROTOCOL.md</code> 14 and in <code>CONTRIBUTING.md</code>; <code>tools/check-milestone-marks.py</code> checks that every marker has its row in section 2 and every row its marker.</p>
 <p><strong>How to read a marker.</strong> The rule it marks stays in force for the first milestone. It is not a design for the real 1.0: a design for the real 1.0 starts from the file named under "Designed in", never from the marked text.</p>
 <p><strong>Old release names.</strong> "1.0.0" in the specifications means the first milestone; "1.1.0" names features now in the real 1.0. Where such a statement is itself a measure it is marked; the other mentions are labels (<code>spec/PROTOCOL.md</code> 14).</p></div>
-<details id="c31-1-the-measures"><summary>1. The measures</summary><div class="body"><p>21 measures, 64 markers.</p>
+<details id="c31-1-the-measures"><summary>1. The measures</summary><div class="body"><p>21 measures, 66 markers.</p>
 <div class="tw"><table>
 <thead>
 <tr>
@@ -14414,7 +14415,7 @@ docs/      plan, assessment, user guides
 <td><code>docs/full-scope/01-early-leave.md</code> 4.4</td>
 <td>early leave (a), (c1), on the cooperative close (#214)</td>
 <td>Row 184</td>
-<td>MT-13, MT-25, MT-27</td>
+<td>MT-13, MT-25, MT-27, MT-59, MT-60</td>
 </tr>
 <tr>
 <td>No key handover</td>
@@ -14959,6 +14960,28 @@ docs/      plan, assessment, user guides
 <td>MT-13</td>
 <td><code>spec/channel.md</code> section 13.1</td>
 <td>no cooperative close of the channel output; <code>close_request</code> answered by publishing</td>
+<td>No cooperative close of a channel's output; <code>close_request</code> answered by forcing</td>
+<td>The channel output exists on chain only once the path is published; with no early-leave design the host answers by publishing</td>
+<td>early leave: pay out over Lightning (a), <code>close_request</code> with a cooperative answer (c1), a departing output at rotation (c2)</td>
+<td><code>docs/full-scope/01-early-leave.md</code> 4.4</td>
+<td>early leave (a), (c1), on the cooperative close (#214)</td>
+<td>Row 184</td>
+</tr>
+<tr>
+<td>MT-59</td>
+<td><code>docs/SLICE-3-PLAN.md</code> section 3</td>
+<td>Slice 3's ways out: pay out in-host (a) and <code>close_request</code> answered by publishing (c1); no release, no departing output</td>
+<td>No cooperative close of a channel's output; <code>close_request</code> answered by forcing</td>
+<td>The channel output exists on chain only once the path is published; with no early-leave design the host answers by publishing</td>
+<td>early leave: pay out over Lightning (a), <code>close_request</code> with a cooperative answer (c1), a departing output at rotation (c2)</td>
+<td><code>docs/full-scope/01-early-leave.md</code> 4.4</td>
+<td>early leave (a), (c1), on the cooperative close (#214)</td>
+<td>Row 184</td>
+</tr>
+<tr>
+<td>MT-60</td>
+<td><code>spec/exit.md</code> section 7.4</td>
+<td>H-4: the host answers a close request by publishing the member's whole path and its commitment</td>
 <td>No cooperative close of a channel's output; <code>close_request</code> answered by forcing</td>
 <td>The channel output exists on chain only once the path is published; with no early-leave design the host answers by publishing</td>
 <td>early leave: pay out over Lightning (a), <code>close_request</code> with a cooperative answer (c1), a departing output at rotation (c2)</td>
