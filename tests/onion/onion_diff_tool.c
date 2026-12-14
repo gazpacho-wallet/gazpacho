@@ -20,8 +20,9 @@
 #define _POSIX_C_SOURCE 200809L   /* strtok_r */
 #include "gazpacho/onion.h"
 
+#include "onion_test_ecdh.h"
+
 #include <secp256k1.h>
-#include <secp256k1_ecdh.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -82,11 +83,8 @@ static unsigned long long num(const char *t)
 
 static int port_ecdh(void *c, uint32_t ch, const uint8_t point[33], uint8_t ss[32])
 {
-    const uint8_t *key = c;
-    secp256k1_pubkey pk;
     (void)ch;
-    if (!secp256k1_ec_pubkey_parse(ctx, &pk, point, 33)) return 1;
-    return secp256k1_ecdh(ctx, ss, &pk, key, NULL, NULL) ? 0 : 1;
+    return gzst_onion_ecdh(ctx, (const uint8_t *)c, point, ss);
 }
 
 static uint8_t g_pay[GZ_ONION_MAX_HOPS + 1][GZ_ONION_HOPS_LEN];

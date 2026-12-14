@@ -49,7 +49,8 @@ endforeach()
 # and the hop payload's TLV reader and writer. onion_diff is the short run
 # (a fixed seed); deep-checks runs a long one with a fresh seed nightly.
 add_executable(onion_diff_tool ${GZ_ONION_TESTS}/onion_diff_tool.c)
-target_link_libraries(onion_diff_tool PRIVATE gazpacho_onion)
+# The test node key's ECDH is made under signer/tests (the signer boundary).
+target_link_libraries(onion_diff_tool PRIVATE gazpacho_onion gazpacho_signer_onion_test_ecdh)
 target_compile_options(onion_diff_tool PRIVATE ${GZ_NEW_CODE_WARNINGS})
 if(Python3_FOUND)
   add_test(NAME onion_diff

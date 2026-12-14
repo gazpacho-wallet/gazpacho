@@ -39,6 +39,15 @@ target_include_directories(gazpacho_signer_exit_test_keys PUBLIC ${GZ_SIGNER_DIR
 target_link_libraries(gazpacho_signer_exit_test_keys PUBLIC gazpacho_superscalar secp256k1)
 target_compile_options(gazpacho_signer_exit_test_keys PRIVATE ${GZ_NEW_CODE_WARNINGS})
 
+# The node-key ECDH for the onion differential (tests/onion/onion_diff_tool.c,
+# gate B0-9), kept under signer/ (docs/notes/signer.md 7.1). Linked by that
+# tool only; never shipped.
+add_library(gazpacho_signer_onion_test_ecdh STATIC tests/onion_test_ecdh.c)
+set_target_properties(gazpacho_signer_onion_test_ecdh PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(gazpacho_signer_onion_test_ecdh PUBLIC ${GZ_SIGNER_DIR}/tests)
+target_link_libraries(gazpacho_signer_onion_test_ecdh PUBLIC secp256k1)
+target_compile_options(gazpacho_signer_onion_test_ecdh PRIVATE ${GZ_NEW_CODE_WARNINGS})
+
 # test_signer: the production library (fresh aux_rand always).
 # test_signer_vectors: the vectors build, the deterministic vectors exactly.
 add_executable(test_signer tests/test_signer.c)
