@@ -135,9 +135,15 @@ static gz_tws_status __attribute__((nonnull)) create_new(gz_tws *s, uint8_t secr
     char kp[4200], lp[4200], np[4200];
     uint8_t h[HDR_LEN];
     int kfd, lfd;
+    uint8_t fresh[32];   /* drawn here, then copied out: gcc's -Wnonnull cannot see secret is never NULL */
     do {
-        if (getrandom(secret, 32, 0) != 32) return GZ_TWS_IO;
-    } while (!gz_sg_tw_secret_ok(secret));
+        if (getrandom(fresh, sizeof fresh, 0) != (ssize_t)sizeof fresh) {
+            explicit_bzero(fresh, sizeof fresh);
+            return GZ_TWS_IO;
+        }
+    } while (!gz_sg_tw_secret_ok(fresh));
+    memcpy(secret, fresh, 32);
+    explicit_bzero(fresh, sizeof fresh);
     key_hash(secret, s->keyhash);
     path_of(s, "tower.key", kp, sizeof kp);
     path_of(s, "tower.log", lp, sizeof lp);

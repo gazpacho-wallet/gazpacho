@@ -15,10 +15,12 @@
  * file (twstore.h). It refuses mainnet, a node on another network, and to run
  * as root.
  *
- * The member-facing listener (TB-P3: BOLT 8, the message type of TB-S1) is
- * not built yet. The test build (gazpacho-tower-test) takes requests from a
- * spool folder instead: <state>/inbox/NAME.req, answered in NAME.rep. That
- * path exists only in the test build. */
+ * The member-facing listener (TB-P3, twserve.h): BOLT 8 on `listen`, the
+ * tower's message type 47999 (watchtower.md 3.4), rate limits per connection
+ * and per address. Its threads and the watch loop share the engine under one
+ * lock. The test build (gazpacho-tower-test) also takes requests from a
+ * spool folder: <state>/inbox/NAME.req, answered in NAME.rep. That path
+ * exists only in the test build. */
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <errno.h>
@@ -35,7 +37,9 @@
 
 #include "gazpacho/tower.h"
 #include "twrpc.h"
+#include "twserve.h"
 #include "twstore.h"
+#include <pthread.h>
 
 /* ------------------------------------------------------------- config */
 
@@ -49,6 +53,9 @@ typedef struct config {
     uint32_t bury_depth;
     gz_tw_terms terms;
     int test_allow_root;
+    char listen_host[64];     /* numeric; empty: no listener */
+    uint16_t listen_port;
+    gz_twsrv_limits lim;
 } config;
 
 static int parse_u64(const char *v, uint64_t *out)
@@ -82,6 +89,7 @@ static int load_config(const char *path, config *c, char *why, size_t whylen)
     c->terms.max_sessions_per_addr = 64;
     c->terms.max_sessions_per_prefix = 256;
     c->terms.empty_session_expiry = 144;
+    gz_twsrv_default_limits(&c->lim);
     if (!f) {
         snprintf(why, whylen, "cannot read the configuration file");
         return -1;
@@ -102,6 +110,21 @@ static int load_config(const char *path, config *c, char *why, size_t whylen)
         else if (!strcmp(k, "state_dir")) snprintf(c->state_dir, sizeof c->state_dir, "%s", v);
         else if (!strcmp(k, "rpc_host")) snprintf(c->rpc.host, sizeof c->rpc.host, "%s", v);
         else if (!strcmp(k, "rpc_cookie")) snprintf(c->rpc.cookie_path, sizeof c->rpc.cookie_path, "%s", v);
+        else if (!strcmp(k, "listen")) {
+            /* numeric HOST:PORT (names are not looked up); an IPv6 host in brackets */
+            char *colon = strrchr(v, ':'), *end;
+            unsigned long p;
+            if (!colon || colon == v) goto bad;
+            *colon = 0;
+            p = strtoul(colon + 1, &end, 10);
+            if (*end || p > 65535) goto bad;
+            if (v[0] == '[' && colon[-1] == ']') {
+                colon[-1] = 0;
+                v++;
+            }
+            snprintf(c->listen_host, sizeof c->listen_host, "%s", v);
+            c->listen_port = (uint16_t)p;
+        }
         else if (!strcmp(k, "rpc_password") || !strcmp(k, "rpc_user")) {
             snprintf(why, whylen, "line %u: the node is reached by its cookie file only (rpc_cookie)", ln);
             fclose(f);
@@ -118,6 +141,11 @@ static int load_config(const char *path, config *c, char *why, size_t whylen)
         else if (!strcmp(k, "storage_reserve")) c->terms.storage_reserve = n;
         else if (!strcmp(k, "max_sessions_per_addr") && n) c->terms.max_sessions_per_addr = (uint32_t)n;
         else if (!strcmp(k, "max_sessions_per_prefix") && n) c->terms.max_sessions_per_prefix = (uint32_t)n;
+        else if (!strcmp(k, "max_sessions_per_connection") && n && n < 65536) c->terms.max_sessions_per_connection = (uint16_t)n;
+        else if (!strcmp(k, "rate_per_minute") && n && n <= 100000) c->lim.per_addr_per_minute = (unsigned)n;
+        else if (!strcmp(k, "requests_per_connection") && n) c->lim.per_conn_requests = (unsigned)n;
+        else if (!strcmp(k, "max_connections") && n && n <= 4096) c->lim.max_conns = (unsigned)n;
+        else if (!strcmp(k, "max_connections_per_addr") && n && n <= 4096) c->lim.max_conns_per_addr = (unsigned)n;
 #ifdef GZ_TOWER_TEST_BUILD
         else if (!strcmp(k, "test_allow_root")) c->test_allow_root = n == 1;
 #endif
@@ -159,10 +187,12 @@ bad:
 
 /* ---------------------------------------------------------------- log */
 
+static pthread_mutex_t log_mu = PTHREAD_MUTEX_INITIALIZER;
 static void logf_(const char *fmt, ...)
 {
     va_list ap;
     struct timespec ts;
+    pthread_mutex_lock(&log_mu);
     clock_gettime(CLOCK_REALTIME, &ts);
     printf("%lld.%03ld ", (long long)ts.tv_sec, ts.tv_nsec / 1000000);
     va_start(ap, fmt);
@@ -170,6 +200,12 @@ static void logf_(const char *fmt, ...)
     va_end(ap);
     putchar('\n');
     fflush(stdout);
+    pthread_mutex_unlock(&log_mu);
+}
+
+static void log_line(const char *line)
+{
+    logf_("%s", line);
 }
 
 /* ------------------------------------------------------- the chain view */
@@ -189,6 +225,12 @@ typedef struct spend {
     uint8_t *raw;
     size_t len;
 } spend;
+
+typedef struct btx {
+    const uint8_t *raw;
+    size_t len;
+    uint8_t *own;             /* fetched alone: freed with the list */
+} btx;
 
 typedef struct watch {
     config *cfg;
@@ -216,6 +258,13 @@ typedef struct watch {
     uint32_t start_tip;       /* the node's tip at start: the engine stays there during the rescan */
     int caught_up;
     uint32_t warned_block;    /* the last block whose trouble was logged, so it is logged once */
+    /* every transaction of the window's blocks, as its locator and height, so that a state blob
+       stored after its trigger was seen is armed at once (rev2nd196 F3) */
+    struct winloc { uint8_t loc[16]; uint32_t height; } *wl;
+    size_t nwl, cap_wl;
+    /* state blobs acknowledged since the last pass, to look up among what was already seen */
+    uint8_t (*late)[16];
+    size_t nlate, cap_late;
 } watch;
 
 static volatile sig_atomic_t stop_flag;
@@ -395,6 +444,116 @@ static void arm_pass(watch *w, const uint8_t *raw, size_t len, const gz_tw_tx *t
     }
 }
 
+static void note_winloc(watch *w, const uint8_t txid[32], uint32_t h)
+{
+    if (w->nwl == w->cap_wl) {
+        w->cap_wl = w->cap_wl ? w->cap_wl * 2 : 4096;
+        w->wl = realloc(w->wl, w->cap_wl * sizeof *w->wl);
+        if (!w->wl) abort();
+    }
+    gz_tw_state_locator(txid, w->wl[w->nwl].loc);
+    w->wl[w->nwl].height = h;
+    w->nwl++;
+}
+
+/* Drops the window's locators above h (a reorganisation) or below the window. */
+static void trim_winloc(watch *w, uint32_t above, uint32_t below)
+{
+    size_t i, k = 0;
+    for (i = 0; i < w->nwl; i++)
+        if (w->wl[i].height <= above && w->wl[i].height >= below) w->wl[k++] = w->wl[i];
+    w->nwl = k;
+}
+
+/* Called under the engine lock when a state blob is acknowledged (the listener, the test spool). */
+static void queue_late(void *ctx, const uint8_t loc[16])
+{
+    watch *w = ctx;
+    if (w->nlate == w->cap_late) {
+        w->cap_late = w->cap_late ? w->cap_late * 2 : 64;
+        w->late = realloc(w->late, w->cap_late * 16);
+        if (!w->late) abort();
+    }
+    memcpy(w->late[w->nlate++], loc, 16);
+}
+
+static void watch_pass(watch *w, const uint8_t *raw, size_t len, const gz_tw_tx *tx, uint32_t h);
+static int block_txs(watch *w, const uint8_t *blk, size_t len, uint32_t h, const uint8_t hash[32], btx **out,
+                     size_t *nout);
+
+/* Blocks from..tip again: what spent or confirmed the newly armed trigger is noted (pass 1 only). */
+static void rewatch_from(watch *w, uint32_t from)
+{
+    uint32_t h;
+    for (h = from; h <= w->tip && h >= w->base && h - w->base < w->nh; h++) {
+        uint8_t *blk;
+        size_t blen, n, i;
+        btx *v;
+        if (gz_twrpc_block(&w->cfg->rpc, w->hashes[h - w->base], &blk, &blen)) return;
+        if (block_txs(w, blk, blen, h, w->hashes[h - w->base], &v, &n) == 0) {
+            for (i = 0; i < n; i++) {
+                gz_tw_tx tx;
+                if (gz_tw_tx_parse(v[i].raw, v[i].len, &tx)) continue;
+                watch_pass(w, v[i].raw, v[i].len, &tx, h);
+                gz_tw_tx_free(&tx);
+            }
+            for (i = 0; i < n; i++) free(v[i].own);
+            free(v);
+        }
+        free(blk);
+    }
+}
+
+/* A state blob stored after its trigger was seen (in a block of the window or in the mempool) is
+   armed now, as the start's rescan would arm it (rev2nd196 F3). */
+static void arm_late(watch *w)
+{
+    size_t q, i;
+    for (q = 0; q < w->nlate; q++) {
+        const uint8_t *loc = w->late[q];
+        uint32_t lowest = GZ_TW_HEIGHT_NONE;
+        for (i = 0; i < w->nmp; i++)
+            if (!memcmp(w->mp[i], loc, 16)) {
+                uint8_t *raw;
+                size_t len;
+                gz_tw_tx tx;
+                if (gz_twrpc_rawtx(&w->cfg->rpc, w->mp[i], &raw, &len)) continue;
+                if (gz_tw_tx_parse(raw, len, &tx) == 0) {
+                    arm_pass(w, raw, len, &tx);
+                    watch_pass(w, raw, len, &tx, GZ_TW_HEIGHT_MEMPOOL);
+                    gz_tw_tx_free(&tx);
+                }
+                free(raw);
+            }
+        for (i = 0; i < w->nwl; i++)
+            if (!memcmp(w->wl[i].loc, loc, 16) && w->wl[i].height < lowest) lowest = w->wl[i].height;
+        if (lowest != GZ_TW_HEIGHT_NONE && lowest >= w->base && lowest - w->base < w->nh) {
+            uint8_t *blk;
+            size_t blen, n;
+            btx *v;
+            if (gz_twrpc_block(&w->cfg->rpc, w->hashes[lowest - w->base], &blk, &blen)) continue;
+            if (block_txs(w, blk, blen, lowest, w->hashes[lowest - w->base], &v, &n) == 0) {
+                for (i = 0; i < n; i++) {
+                    gz_tw_tx tx;
+                    uint8_t l2[16];
+                    if (gz_tw_tx_parse(v[i].raw, v[i].len, &tx)) continue;
+                    gz_tw_state_locator(tx.txid, l2);
+                    if (!memcmp(l2, loc, 16)) {
+                        logf_("late store: its trigger is in block %u; armed now", lowest);
+                        arm_pass(w, v[i].raw, v[i].len, &tx);
+                    }
+                    gz_tw_tx_free(&tx);
+                }
+                for (i = 0; i < n; i++) free(v[i].own);
+                free(v);
+            }
+            free(blk);
+            rewatch_from(w, lowest);
+        }
+    }
+    w->nlate = 0;
+}
+
 static void watch_pass(watch *w, const uint8_t *raw, size_t len, const gz_tw_tx *tx, uint32_t h)
 {
     size_t i;
@@ -426,11 +585,6 @@ static int rd_varint(const uint8_t *p, size_t len, size_t *off, uint64_t *v)
     return -1;
 }
 
-typedef struct btx {
-    const uint8_t *raw;
-    size_t len;
-    uint8_t *own;             /* fetched alone: freed with the list */
-} btx;
 
 /* The block's transactions. Split from its bytes, within consensus bounds;
  * when the bytes do not split (a node serving something odd), each is
@@ -507,7 +661,10 @@ static int process_block(watch *w, const uint8_t *blk, size_t len, uint32_t h, c
         for (i = 0; i < n; i++) {
             gz_tw_tx tx;
             if (gz_tw_tx_parse(v[i].raw, v[i].len, &tx)) continue;   /* parsed once already */
-            if (pass == 0) arm_pass(w, v[i].raw, v[i].len, &tx);
+            if (pass == 0) {
+                arm_pass(w, v[i].raw, v[i].len, &tx);
+                note_winloc(w, tx.txid, h);
+            }
             else watch_pass(w, v[i].raw, v[i].len, &tx, h);
             gz_tw_tx_free(&tx);
         }
@@ -536,6 +693,7 @@ static void reset_window(watch *w, uint32_t height)
           height < w->base ? height : w->base);
     fork_height = 0;
     forget(w, above_fork);
+    w->nwl = 0;
     if (height < w->base) w->base = height;
     w->nh = 0;
     w->tip = w->base ? w->base - 1 : 0;
@@ -597,6 +755,7 @@ static int follow(watch *w)
                 logf_("reorg: back to height %u from %u", h, w->tip);
                 fork_height = h;
                 forget(w, above_fork);
+                trim_winloc(w, h, 0);
                 w->nh = h + 1 - w->base;
                 w->tip = h;
                 engine_tip(w, h, w->hashes[h - w->base]);
@@ -624,6 +783,9 @@ static int follow(watch *w)
         gz_tw_engine_expire(w->e);
         w->dirty = 1;
     }
+    /* the locators kept are the last rescan_depth blocks', as a restart would read again */
+    if (w->tip > w->cfg->rescan_depth && w->nwl && w->wl[0].height + w->cfg->rescan_depth < w->tip)
+        trim_winloc(w, UINT32_MAX, w->tip - w->cfg->rescan_depth);
     return 0;
 }
 
@@ -794,6 +956,7 @@ static void serve_one(watch *w, const uint8_t *q, size_t n, uint8_t *rep, size_t
     } else if (n >= 1 + 32 + 1 + 16 + 4 + 64 + 4 && q[0] == 2 && n == 1 + 32 + 1 + 16 + 4 + 64 + 4 + be32(q + 118)) {
         r = gz_tw_store(w->e, q + 1, q[33], q + 34, be32(q + 50), q + 122, be32(q + 118), q + 54, &ack);
         if (r == GZ_TW_OK) o += put_ack(rep + o, &ack);
+        if (r == GZ_TW_OK && q[33] == GZ_TW_BLOB_STATE) queue_late(w, q + 34);
     } else if (n == 1 + 32 + 16 + 4 + 64 && q[0] == 3) {
         r = gz_tw_extend(w->e, q + 1, q + 33, be32(q + 49), q + 53, &ack);
         if (r == GZ_TW_OK) o += put_ack(rep + o, &ack);
@@ -863,6 +1026,19 @@ static int write_pub(const config *c, const gz_tw_engine *e)
     return rename(t, p);
 }
 
+static int write_port(const config *c, uint16_t port)
+{
+    char p[4200], t[4300];
+    FILE *f;
+    snprintf(p, sizeof p, "%s/tower.port", c->state_dir);
+    snprintf(t, sizeof t, "%s.tmp", p);
+    f = fopen(t, "w");
+    if (!f) return -1;
+    fprintf(f, "%u\n", (unsigned)port);
+    fclose(f);
+    return rename(t, p);
+}
+
 int main(int argc, char **argv)
 {
     config cfg;
@@ -874,6 +1050,8 @@ int main(int argc, char **argv)
     gz_sg_tw_key *tkey = NULL;
     size_t entries = 0;
     watch w;
+    gz_twsrv *srv = NULL;
+    static pthread_mutex_t elock = PTHREAD_MUTEX_INITIALIZER;
     char chain[32];
     uint32_t height;
     uint8_t best[32];
@@ -928,17 +1106,20 @@ int main(int argc, char **argv)
     }
     memset(&w, 0, sizeof w);
     w.cfg = &cfg;
-    /* the key goes into signer/ and the program's copy is wiped (WT-8) */
+    /* the key goes into signer/, which alone signs with it (WT-8). The
+     * program's copy is kept only until the listener has its BOLT 8 static
+     * key (3.4; signer.md 1's transport-key rule), then wiped below. */
     tkey = gz_sg_tw_key_import(GZ_SG_TW_ROLE_TOWER, secret);
-    explicit_bzero(secret, sizeof secret);
     w.e = tkey ? gz_tw_engine_new(tkey, &cfg.terms, gz_tws_persist, store) : NULL;
     if (!w.e) {
         gz_sg_tw_key_free(tkey);
+        explicit_bzero(secret, sizeof secret);
         fprintf(stderr, "gazpacho-tower: refused: bad key or terms\n");
         return 2;
     }
     gz_tw_engine_set_tip(w.e, height, best);
     if (gz_tws_load(store, w.e, &entries) != GZ_TWS_OK) {
+        explicit_bzero(secret, sizeof secret);
         fprintf(stderr, "gazpacho-tower: cannot read its store\n");
         return 3;
     }
@@ -953,6 +1134,20 @@ int main(int argc, char **argv)
     if (gz_twrpc_incremental_fee(&cfg.rpc, &w.incr)) w.incr = 1000;
     w.s = gz_tw_sched_new(cfg.bury_depth, w.incr);
     write_pub(&cfg, w.e);
+    /* the member-facing listener (TB-P3): its own threads, the engine only under elock */
+    if (cfg.listen_host[0]) {
+        srv = gz_twsrv_start(cfg.listen_host, cfg.listen_port, secret, cfg.net_id, w.e, &elock, &cfg.lim, log_line);
+        if (!srv) {
+            explicit_bzero(secret, sizeof secret);
+            fprintf(stderr, "gazpacho-tower: cannot listen on %s port %u\n", cfg.listen_host, (unsigned)cfg.listen_port);
+            return 3;
+        }
+        write_port(&cfg, gz_twsrv_port(srv));
+        gz_twsrv_on_store(srv, queue_late, &w);   /* before the loop reads any block or the mempool */
+    } else {
+        logf_("no listen address: no member can reach this tower");
+    }
+    explicit_bzero(secret, sizeof secret);
 #ifdef GZ_TOWER_TEST_BUILD
     {
         char inbox[4200];
@@ -969,26 +1164,36 @@ int main(int argc, char **argv)
           (unsigned long long)w.incr, w.base);
     while (!stop_flag) {
         int f;
+        pthread_mutex_lock(&elock);
 #ifdef GZ_TOWER_TEST_BUILD
         serve_spool(&w);
 #endif
         f = follow(&w);
         if (f == -2) {
+            pthread_mutex_unlock(&elock);
             rc = 2;
             break;
         }
         /* the mempool and the ladders run whatever happened to the blocks */
         poll_mempool(&w);
+        if (w.nlate) arm_late(&w);
         if (w.dirty) {
             tick(&w);
             w.dirty = 0;
         }
+        pthread_mutex_unlock(&elock);
         {
             struct timespec ts = {(time_t)(cfg.poll_ms / 1000), (long)(cfg.poll_ms % 1000) * 1000000L};
             nanosleep(&ts, NULL);
         }
     }
     logf_("stopping");
+    if (srv) {
+        unsigned long served = 0, limited = 0, refused = 0;
+        gz_twsrv_counts(srv, &served, &limited, &refused);
+        gz_twsrv_stop(srv);
+        logf_("listener stopped served=%lu rate_limited=%lu refused_connections=%lu", served, limited, refused);
+    }
     gz_tw_sched_free(w.s);
     gz_tw_engine_free(w.e);
     gz_sg_tw_key_free(tkey);

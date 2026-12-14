@@ -34,11 +34,17 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIST = os.path.join(ROOT, "tests", "tower", "tower_mutants.txt")
-TREES = ["core/tower", "program/tower", "tests/tower", "signer"]
-LIB = ["core/tower/" + f for f in ("crypto.c", "tx.c", "blob.c", "engine.c", "sched.c", "fbackup.c")] + ["signer/tower.c"]
+TREES = ["core/tower", "program/tower", "tests/tower", "ports/net", "signer"]
+LIB = ["core/tower/" + f for f in ("crypto.c", "tx.c", "blob.c", "engine.c", "sched.c", "fbackup.c", "wire.c",
+                                   "serve.c", "member.c")] + ["signer/tower.c"]
 TESTS = [("lib", "tests/tower/test_tower_lib.c", False), ("engine", "tests/tower/test_tower_engine.c", False),
          ("sched", "tests/tower/test_tower_sched.c", False), ("store", "tests/tower/test_tower_store.c", True),
-         ("rev2nd184", "tests/tower/test_rev2nd184.c", True), ("signer", "signer/tests/test_signer_tower.c", False)]
+         ("rev2nd184", "tests/tower/test_rev2nd184.c", True), ("wire", "tests/tower/test_tower_wire.c", False),
+         ("vectors", "tests/tower/test_tower_vectors.c", False), ("member", "tests/tower/test_tower_member.c", False),
+         ("serve", "tests/tower/test_tower_serve.c", "link"), ("signer", "signer/tests/test_signer_tower.c", False)]
+# The listener's test also needs the BOLT 8 link and the transport (OpenSSL for its ChaCha20-Poly1305).
+LINK = ["program/tower/twlink.c", "program/tower/twserve.c"] + ["ports/net/" + f for f in (
+    "noise.c", "frame.c", "conn.c", "wipe.c", "envelope.c", "lnmsg.c", "peers.c")]
 LIMIT = 300
 CC = os.environ.get("CC", "cc")
 NL_MARK = chr(92) + "n"
@@ -103,9 +109,11 @@ def run_one(mutant, inc, libs):
                    "-I" + os.path.join(work, "signer/include"),
                    "-I" + os.path.join(work, "program/tower"), "-I" + os.path.join(work, "tests/tower")] + inc
             cmd += [os.path.join(work, s) for s in LIB]
-            if store:
+            if store is True:
                 cmd.append(os.path.join(work, "program/tower/twstore.c"))
-            cmd += [os.path.join(work, source), "-o", exe] + libs + ["-lpthread"]
+            if store == "link":
+                cmd += ["-I" + os.path.join(work, "ports/net"), "-D_GNU_SOURCE"] + [os.path.join(work, s) for s in LINK]
+            cmd += [os.path.join(work, source), "-o", exe] + libs + ["-lpthread"] + (["-lcrypto"] if store == "link" else [])
             built = subprocess.run(cmd, capture_output=True, text=True)
             if built.returncode != 0:
                 return name, "NO-COMPILE", (built.stderr.strip().splitlines() or [""])[0][:160]

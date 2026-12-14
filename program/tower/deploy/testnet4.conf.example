@@ -13,6 +13,15 @@ rpc_cookie=/path/to/the/node/datadir/testnet4/.cookie
 poll_ms=1000
 rescan_depth=2016
 bury_depth=6
+# The member-facing listener (watchtower.md 3.4): a numeric address, no
+# name lookup. Members reach it as <tower.pub>@<public address>:9912.
+listen=0.0.0.0:9912
+# Limits at the tower (3.4, 11): requests per address per minute, per
+# connection, and connections at once.
+rate_per_minute=60
+requests_per_connection=600
+max_connections=64
+max_connections_per_addr=4
 max_blob=131072
 max_blobs_per_session=20000
 max_retention=52560
