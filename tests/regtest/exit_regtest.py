@@ -32,6 +32,13 @@ submitpackage). Each scenario has its own funding output and E:
          package (10.0 sat/vB) is mined during the spike; member 1 keeps
          exactly 198,173, its only input the payout's own output; the leaf
          transaction never broadcast, never confirmed.
+  R-B0-1 relay floor (B0-1 fix round, revkpa M1, revkpb M1): the same, the
+         spike as a real relay floor: the node restarted with
+         -minrelaytxfee=0.00005 (5 sat/vB) at E - 1, so at E it refuses the
+         anchor-only package itself (1.34 sat/vB) and the payout is in no
+         mempool. In that tip the engine sends the kickoff payout with a
+         child on member 1's own output of exactly 2,337, accepted; both
+         are mined in block E + 1; member 1 keeps exactly 198,173.
   RD2-6  member 2's leaf transaction on chain and the host's commitment of
          its channel output in the mempool (kept out of blocks): the engine
          sends the channel payout with a child on member 2's own output,
@@ -92,17 +99,34 @@ def free_port():
 
 class Node:
     def __init__(self, bindir, datadir):
-        self.datadir, self.port = datadir, free_port()
+        self.bindir, self.datadir, self.port = bindir, datadir, free_port()
         os.makedirs(datadir, exist_ok=True)
-        subprocess.run([os.path.join(bindir, "bitcoind"), "-regtest", "-datadir=" + datadir, "-daemonwait",
+        self.start()
+
+    def start(self, minrelay="0.000001"):
+        """Start bitcoind; `minrelay` its relay floor in BTC/kvB (0.1 sat/vB by default)."""
+        subprocess.run([os.path.join(self.bindir, "bitcoind"), "-regtest", "-datadir=" + self.datadir, "-daemonwait",
                         "-listen=0", "-connect=0", "-dnsseed=0", "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1",
-                        f"-rpcport={self.port}", "-minrelaytxfee=0.000001", "-fallbackfee=0.0001",
+                        f"-rpcport={self.port}", f"-minrelaytxfee={minrelay}", "-fallbackfee=0.0001",
                         "-printtoconsole=0", "-txindex=1"], check=True)
-        self.cookie = os.path.join(datadir, "regtest", ".cookie")
+        self.cookie = os.path.join(self.datadir, "regtest", ".cookie")
         for _ in range(100):
             if os.path.exists(self.cookie):
                 break
             time.sleep(0.1)
+
+    def restart(self, minrelay="0.000001"):
+        """Stop and start again with another relay floor (the wallet loaded again)."""
+        self.stop()
+        self.start(minrelay)
+        for _ in range(100):
+            try:
+                self.rpc("getblockcount")
+                break
+            except Exception:
+                time.sleep(0.1)
+        if WALLET not in self.rpc("listwallets"):
+            self.rpc("loadwallet", WALLET)
 
     def rpc(self, method, *params, wallet=None):
         with open(self.cookie) as f:
@@ -696,6 +720,49 @@ def main():
               f"the spike; member 1 keeps 198,173, no wallet coin; the leaf transaction never sent")
         r.eng.quit()
 
+        print("R-B0-1 (relay floor): member 1 coinless; from E - 1 the node's relay floor is 5 sat/vB")
+        r = Run(node, addr, tool, 0)
+        r.view.at_tip()
+        L = len(r.eng.nodes) - 1
+        for k in range(L):
+            publish(node, addr, r.eng.nodes[k]["tx"], r.eng.nodes[k]["txid"])
+        r.view.at_tip()
+        leaf = r.eng.nodes[L]["txid"]
+        kp = r.held_of(2, (r.eng.nodes[L - 1]["txid"], 0))
+        assert kp and kp["amount"] == 200510 and kp["tx"], kp
+        r.eng.cmd("rate 10000")                                  # the wallet's estimate: 10 sat/vB
+        r.to(r.E - 1)
+        node.restart(minrelay="0.00005")                         # a real relay floor: 5 sat/vB
+        assert node.rpc("getmempoolinfo")["minrelaytxfee"] == 0.00005
+        r.view.at_tip()
+        assert not r.view.packages and not r.view.broadcasts, "sent before E"
+        r.step()                                                 # E
+        pk = [p for p in r.view.packages if p[1] == kp["txid"]]
+        assert pk and all(p[0] == r.E for p in pk) and len(pk) == 2, r.view.packages
+        anchor_child, own_child = pk[0][2], pk[1][2]
+        # the anchor-only package (253 sat over 189 vB, 1.34 sat/vB) refused by the node itself
+        assert not in_chain_or_pool(node, anchor_child), "the anchor-only child was accepted"
+        assert r.view.bumps == [(r.E, 2337)], r.view.bumps       # at once, in tip E, as one package
+        pool = node.rpc("getrawmempool")
+        assert kp["txid"] in pool and own_child in pool, pool
+        r.step()                                                 # E + 1
+        t = node.rpc("getrawtransaction", kp["txid"], True)
+        assert t.get("confirmations", 0) == 1 and [sats(o["value"]) for o in t["vout"]] == [200510, 240], t
+        c = node.rpc("getrawtransaction", own_child, True)
+        assert c.get("confirmations", 0) == 1, c                 # in block E + 1 with the payout
+        assert [(v["txid"], v["vout"]) for v in c["vin"]] == [(kp["txid"], 0)], c["vin"]   # no wallet coin
+        assert [sats(o["value"]) for o in c["vout"]] == [198173], c["vout"]
+        assert c["vout"][0]["scriptPubKey"]["hex"] == t["vout"][0]["scriptPubKey"]["hex"]
+        r.until_end()
+        assert r.view.ended == 10, r.view.ended
+        sent = [b[1] for b in r.view.broadcasts] + [p[1] for p in r.view.packages]
+        assert leaf not in sent and not in_chain_or_pool(node, leaf), "the leaf transaction was sent"
+        node.restart()
+        print("   E: the anchor-only package refused by the node's 5 sat/vB floor; in the same tip the kickoff "
+              "payout with a child on the member's own output of 2,337 (10.0 sat/vB), accepted; both mined in "
+              "block E + 1; member 1 keeps 198,173, no wallet coin; the leaf transaction never sent")
+        r.eng.quit()
+
         for capped in (False, True):
             print("RD2-6: member 2's channel output, the host's commitment in the mempool"
                   + (", the gain 50 sat" if capped else ", the commitment paying the member nothing"))
@@ -746,7 +813,7 @@ def main():
     finally:
         node.stop()
     print("PASS: the member's exit engine pays out at E on regtest (RD2-1, RD2-1 locked (W3), RD2-2, RD2-3, R-B0-1, "
-          "RD2-6)")
+          "R-B0-1 relay floor, RD2-6)")
     return 0
 
 

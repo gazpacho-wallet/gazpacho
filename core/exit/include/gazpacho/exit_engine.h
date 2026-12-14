@@ -319,6 +319,13 @@ typedef struct {
  * mempool, below the wallet's estimate, before its child is replaced by one
  * on its own output, and between later raises (B0-1). */
 #define GZ_XE_CLIMB        1u
+/* The largest child a TRUC transaction may have (BIP 431: 1,000 vB): the
+ * worst pin a host's leaf transaction can carry. The kickoff payout's bid
+ * against it, once its anchor-only package is refused, pays for a child
+ * this size at the wallet's estimate on top of the leaf transaction's own
+ * fee, so it replaces any pin below the market at once (B0-1 fix round,
+ * KP 4, RD2-15f (ii)). */
+#define GZ_XE_PIN_VSIZE    1000u
 #define GZ_XE_MAX_BUMP     512u   /* a signed child of one P2TR input */
 
 #define GZ_XE_RATE_DEFAULT 100u   /* sat/kvB: 0.1 sat/vB, the wallet's Slice 1 setting (local-api.md 18) */
@@ -454,6 +461,18 @@ typedef struct {
         uint64_t bump_fee;                     /* W2: the child's fee of the last bid; 0 none */
         uint32_t bump_tip;
         uint32_t sent_tip;                     /* the tip it was first sent at this incarnation; 0 unknown */
+        /* B0-1 fix round (memory only): refused by the node at again_tip in any class but
+         * non-final or missing inputs, so the next bid is made at once, in that tip; the last
+         * own-output child sent (resent each tip in place of the anchor-only one) and whether the
+         * node refused it; the fee cap the last bid was asked at (no new bid until the cap changes). */
+        uint8_t again;
+        uint32_t again_tip;
+        uint8_t bump_refused;
+        uint8_t asked;
+        uint64_t asked_cap;
+        uint8_t child_txid[32];
+        size_t child_len;
+        uint8_t child[GZ_XE_MAX_BUMP];
     } pst[GZ_XE_MAX_HELD];
     uint8_t bump[GZ_XE_MAX_BUMP];
     uint8_t ended_note;
@@ -672,16 +691,23 @@ int gz_xe_keep_record(uint32_t type, int factory_ended_or_dead);
  * else, down the path, the payout of the first shared output not spent by a
  * confirmed path transaction, the kickoff payout on the leaf kickoff's
  * output included (B0-1: never the leaf transaction while it is held); the
- * leaf transaction where the leaf kickoff's output has no payout held; then
+ * leaf transaction where the leaf kickoff's output has no payout held (a
+ * one-member leaf only in a factory signed before B0-1); then
  * the channel and spare payouts. Each with its
  * anchor-only child, saved `exit_step` (kind 4 payout with field 12, or 5)
  * before it is sent, sent again at every tip until confirmed, `buried` at
- * B. A payout of the member's own left in a mempool (B0-1; exit.md 5.3,
- * 5.4): with the ports `bump` and `fee_rate`, once GZ_XE_CLIMB tips have
- * passed and the estimate needs more than the anchor-only child gives, a
- * child on the member's own output at ceil(estimate x (vsize + 111) / 1000)
- * less the payout's fee, then max(that, a quarter more) every GZ_XE_CLIMB
- * tips, never above a quarter of the member's amount; the spare never. A
+ * B. A payout of the member's own sent and not mined, in a mempool or
+ * refused by the node (a relay or mempool floor above its package; B0-1;
+ * exit.md 5.3, 5.4): with the ports `bump` and `fee_rate`, once GZ_XE_CLIMB
+ * tips have passed (at once on a refusal) and the estimate needs more than
+ * the anchor-only child gives, the payout with a child on the member's own
+ * output, as one package, at ceil(estimate x (vsize + 111) / 1000) less the
+ * payout's fee; then every GZ_XE_CLIMB tips, while the estimate is above
+ * the last child or the node refused it, max(estimate, a quarter more, the
+ * last + the incremental relay fee on 111 vB); never above a quarter of the
+ * member's amount; the spare never. Over the fee cap the child is asked
+ * once (FC-3) and the payout sent on as it is. Each tip the payout goes
+ * again with the last child it was sent with. A
  * shared output spent only in a mempool by another transaction (W2):
  * the payout and a child on the member's own output (port `bump`) as one
  * package, the child's fee climbing a quarter a tip from the first bid that
@@ -691,9 +717,12 @@ int gz_xe_keep_record(uint32_t type, int factory_ended_or_dead);
  * the owed balance for any spend of the channel output; for any other
  * spender of a path input nothing, as it may be a close the member co-signed
  * that pays it). The kickoff payout against the leaf transaction (B0-1, KP):
- * a quarter of the whole payout, not the gain; and without the `bump` port
- * (a locked watcher) its anchor-only package is sent, which replaces an
- * unbumped leaf transaction. With
+ * its anchor-only package first, at once, which replaces an unbumped leaf
+ * transaction (and is all a locked watcher, without the `bump` port, sends);
+ * refused (a pinned leaf transaction), in the same tip a child paying the
+ * leaf transaction's fee plus a GZ_XE_PIN_VSIZE child at the estimate plus
+ * the incremental relay fee on the package, then a quarter more a tip,
+ * never above a quarter of the whole payout (not the gain). With
  * no gain nothing is sent and the competitor is left to confirm. Once every
  * payout ending the walk is buried (or its output went elsewhere, B deep):
  * `exit_ended` with each payout received (field 6). */

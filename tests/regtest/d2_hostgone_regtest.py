@@ -31,6 +31,17 @@ nothing, and the rest is fees and anchors.
           refuses each for its signature (key path only: it needs the
           members); the members' payouts spending the same outputs are
           accepted.
+  RD2-15f the host's leaf transaction in the mempools at E (B0-1 fix round):
+          (i) alone, 17 sat, blocks at 1 sat/vB: at tip E m1's kickoff payout
+          with its anchor-only child replaces it; m1 200,510. (ii) with a
+          1,000-vB TRUC child paying 9,500, blocks at 10 sat/vB: the
+          anchor-only package refused, in the same tip the payout with an
+          own-output child of 17 + 10,000 + 235 - 13 = 10,239 replaces the
+          host's package, in the miner's mempool after peer-to-peer relay
+          from m1's node; m1 190,271. (iii) the child paying 90,000, blocks
+          at 100 sat/vB: m1's bid stops at the budget, 50,127, refused,
+          nothing of m1's spent; when the spike ends the host's package
+          confirms and m1 gets 100,000 + 100,000. The ledger closes each time.
   RD2-11  m2's program killed at each payout step (the step saved and the
           package not yet sent; confirmed; buried): each start resumes from
           its journal, sends the payout again before any new tip, and the
@@ -136,9 +147,13 @@ class Factory:
         """Every transaction in B's mempool reaches A's (the members' broadcasts reach the miner)."""
         wait("relay to the host's node", lambda: set(self.B.rpc("getrawmempool")) <= set(self.A.rpc("getrawmempool")))
 
-    def mine(self, n=1):
+    def mine(self, n=1, spike=0):
+        """n blocks on A; with `spike` (sat/kvB) only the packages paying that much by ancestor rate."""
         for _ in range(n):
-            self.A.rpc("generatetoaddress", 1, self.addr)
+            if spike:
+                xr.mine_spike(self.A, self.addr, spike)
+            else:
+                self.A.rpc("generatetoaddress", 1, self.addr)
             h = self.A.rpc("getbestblockhash")
             wait("block to the members' node", lambda: self.B.rpc("getbestblockhash") == h)
 
@@ -148,20 +163,20 @@ class Factory:
                 mb.view.at_tip()
         self.relay()
 
-    def step(self, n=1):
+    def step(self, n=1, spike=0):
         for _ in range(n):
-            self.mine()
+            self.mine(1, spike)
             self.tick()
 
-    def to(self, height):
+    def to(self, height, spike=0):
         while self.A.rpc("getblockcount") < height:
-            self.step()
+            self.step(1, spike)
 
-    def until_all_end(self, limit=60):
+    def until_all_end(self, limit=60, spike=0):
         for _ in range(limit):
             if all(mb.view.ended is not None for mb in self.m):
                 return
-            self.step()
+            self.step(1, spike)
         sys.exit("not every member's exit ended")
 
     def publish(self, k):
@@ -178,8 +193,9 @@ class Factory:
 
     # ---- the ledger ----------------------------------------------------------
 
-    def ledger(self):
-        """Every transaction descending from the funding output on A's chain, and what each terminal output holds."""
+    def ledger(self, stop=()):
+        """Every transaction descending from the funding output on A's chain, and what each terminal output holds.
+        An output spent by a transaction in `stop` (the host's own child, paid from its own coin) is terminal."""
         spends = {}
         for height in range(max(0, self.A.rpc("getblockcount") - 400), self.A.rpc("getblockcount") + 1):
             b = self.A.rpc("getblock", self.A.rpc("getblockhash", height), 2)
@@ -192,7 +208,7 @@ class Factory:
         while todo:
             txid, vout, value = todo.pop()
             tx = spends.get((txid, vout))
-            if tx is None:
+            if tx is None or tx["txid"] in stop:
                 terminal.append((txid, vout, value))
                 continue
             if tx["txid"] in seen:
@@ -208,10 +224,11 @@ class Factory:
                 todo.append((tx["txid"], o["n"], xr.sats(o["value"])))
         return fees, terminal, seen
 
-    def account(self, expected):
+    def account(self, expected, stop=()):
         """expected: member -> sats its payout script must hold. Every terminal output is a member's
-        payout script, an OP_RETURN of 0 (an anchor child's) or nothing else; the host gets 0."""
-        fees, terminal, seen = self.ledger()
+        payout script, an OP_RETURN of 0 (an anchor child's) or nothing else; the host gets 0. A P2A spent
+        by a transaction in `stop` (the host's own pinning child) counts as an anchor."""
+        fees, terminal, seen = self.ledger(stop)
         scripts = self.member_scripts()
         got = {i: 0 for i in range(N)}
         other, anchors = [], 0
@@ -423,7 +440,136 @@ def rd2_11(A, B, addr, tool, work):
     f.quit()
 
 
-SCENARIOS = {"RD2-1": rd2_1, "RD2-2": rd2_2, "RD2-3": rd2_3_and_9, "RD2-11": rd2_11}
+def host_pin(A, f, leaf_hex, fee):
+    """The host's leaf transaction with a TRUC child of exactly 1,000 vB paying `fee` (its P2A plus a coin of the
+    host's wallet), sent on A as one package (RD2-15f (ii), (iii)). Returns the child's txid."""
+    leaf = A.rpc("decoderawtransaction", leaf_hex)
+    p2a = next(o["n"] for o in leaf["vout"] if o["scriptPubKey"]["hex"] == P2A)
+    coin_addr = A.rpc("getnewaddress", "", "bech32m", wallet=xr.WALLET)
+    ctxid = A.rpc("sendtoaddress", coin_addr, "0.00200000", wallet=xr.WALLET)
+    f.mine()
+    ct = A.rpc("getrawtransaction", ctxid, True)
+    cv = next(o for o in ct["vout"] if o["scriptPubKey"].get("address") == coin_addr)
+    coin = xr.sats(cv["value"])
+    pads = [A.rpc("getnewaddress", "", "bech32m", wallet=xr.WALLET) for _ in range(20)]
+    change = A.rpc("getnewaddress", "", "bech32m", wallet=xr.WALLET)
+    prev = [{"txid": leaf["txid"], "vout": p2a, "scriptPubKey": P2A, "amount": 0.0000024}]
+    for k in range(16, 21):
+        for d in range(1, 76):
+            outs = [{change: f"{(240 + coin - fee - 330 * k) / 1e8:.8f}"}] + [{a: "0.00000330"} for a in pads[:k]]
+            outs.append({"data": "00" * d})
+            raw = A.rpc("createrawtransaction", [{"txid": leaf["txid"], "vout": p2a}, {"txid": ctxid, "vout": cv["n"]}],
+                        outs)
+            raw = "03000000" + raw[8:]                               # TRUC (version 3), as the leaf transaction
+            sig = A.rpc("signrawtransactionwithwallet", raw, prev, wallet=xr.WALLET)["hex"]
+            vs = A.rpc("decoderawtransaction", sig)["vsize"]
+            if vs == 1000:
+                r = A.rpc("submitpackage", [leaf_hex, sig])
+                child = A.rpc("decoderawtransaction", sig)["txid"]
+                assert child in A.rpc("getrawmempool") and leaf["txid"] in A.rpc("getrawmempool"), r
+                return child
+            if vs > 1000:
+                break
+    sys.exit("no 1,000-vB child")
+
+
+def rd2_15f(A, B, addr, tool, work):
+    """RD2-15f (KICKOFF-PAYOUT.md 7; B0-1 fix round, revkpb M2, revkpa L4): the host's leaf transaction in
+    the mempools at E, against m1's kickoff payout. m1's engine broadcasts through node B; the replacement is
+    asserted in A's mempool (the miner's) after it relays over the peer-to-peer network (1P1C)."""
+    cases = [("i", 1000, 0, 1000), ("ii", 10000, 9500, 10000), ("iii", 100000, 90000, 100000)]
+    for name, spike, pin_fee, rate in cases:
+        print(f"RD2-15f ({name}): the host's leaf transaction at E - 2" +
+              (f", with a 1,000-vB TRUC child paying {pin_fee:,}" if pin_fee else " alone (17 sat)") +
+              f"; blocks take packages of {spike / 1000:g} sat/vB or more")
+        f = Factory(A, B, addr, tool, os.path.join(work, f"rd2-15f-{name}"), 16)
+        m1 = f.m[0]
+        L = len(m1.eng.nodes) - 1
+        for k in range(L):
+            f.publish(k)
+        f.tick()
+        leaf_hex, leaf = m1.eng.nodes[L]["tx"], m1.eng.nodes[L]["txid"]
+        kin = A.rpc("decoderawtransaction", leaf_hex)["vin"][0]
+        kp = f.held(0, 2, (kin["txid"], kin["vout"]))
+        assert kp and kp["amount"] == 200510, kp
+        m1.eng.cmd(f"rate {rate}")                                   # m1's wallet estimate
+        f.to(f.E - 3)
+        pin = None
+        if pin_fee:
+            pin = host_pin(A, f, leaf_hex, pin_fee)                  # mines one block: E - 2
+        else:
+            f.mine()
+            assert A.rpc("sendrawtransaction", leaf_hex) == leaf
+        assert A.rpc("getblockcount") == f.E - 2
+        wait("the host's leaf transaction at B", lambda: leaf in B.rpc("getrawmempool")
+             and (pin is None or pin in B.rpc("getrawmempool")))
+        f.tick()
+        f.step(spike=spike)                                           # E - 1
+        assert leaf in A.rpc("getrawmempool"), "the host's leaf transaction was mined"
+        assert not m1.view.packages and not m1.view.broadcasts, "m1 sent before E"
+        f.mine(1, spike)                                              # E
+        m1.view.at_tip()
+        mine_ = [p for p in m1.view.packages if p[1] == kp["txid"]]
+        assert mine_ and all(p[0] == f.E for p in mine_), m1.view.packages
+        if name == "i":
+            assert not m1.view.bumps, m1.view.bumps                   # the anchor-only package alone
+        elif name == "ii":
+            assert m1.view.bumps == [(f.E, 17 + 10000 + 235 - 13)], m1.view.bumps   # at tip E, the worst pin's price
+        else:
+            assert m1.view.bumps == [(f.E, 50127)], m1.view.bumps     # the budget: 200,510 / 4
+        if name in ("i", "ii"):
+            own_child = mine_[-1][2]
+            wait("m1's package in the miner's mempool (peer to peer)",
+                 lambda: kp["txid"] in A.rpc("getrawmempool") and own_child in A.rpc("getrawmempool"))
+            assert leaf not in A.rpc("getrawmempool") and (pin is None or pin not in A.rpc("getrawmempool"))
+            f.tick(f.m[1:])
+            f.step(spike=spike)                                       # E + 1
+            t = A.rpc("getrawtransaction", kp["txid"], True)
+            assert t.get("confirmations", 0) == 1 and [xr.sats(o["value"]) for o in t["vout"]] == [200510, 240], t
+            c = A.rpc("getrawtransaction", own_child, True)
+            assert c.get("confirmations", 0) == 1, c
+            if name == "ii":
+                assert [(v["txid"], v["vout"]) for v in c["vin"]] == [(kp["txid"], 0)], c["vin"]
+                assert [xr.sats(o["value"]) for o in c["vout"]] == [190271], c["vout"]
+                assert c["vout"][0]["scriptPubKey"]["hex"] == t["vout"][0]["scriptPubKey"]["hex"]
+            m1_gets = 200510 if name == "i" else 190271
+            f.until_all_end()
+        else:
+            f.tick(f.m[1:])
+            for _ in range(3):
+                f.step(spike=spike)                                   # E + 1 .. E + 3: the pin holds
+            assert not xr.in_chain_or_pool(A, kp["txid"]) and not xr.in_chain_or_pool(B, kp["txid"])
+            assert leaf in A.rpc("getrawmempool") and pin in A.rpc("getrawmempool")
+            assert m1.view.bumps == [(f.E, 50127)], m1.view.bumps     # no bid above the budget
+            m1.eng.cmd("rate 100")                                    # the spike ends
+            f.step()
+            t = A.rpc("getrawtransaction", leaf, True)
+            assert t.get("confirmations", 0) == 1, "the host's leaf transaction did not confirm"
+            f.until_all_end()
+            chan, spare = f.held(0, 3), f.held(0, 4)
+            for h in (chan, spare):
+                ht = A.rpc("getrawtransaction", h["txid"], True)
+                assert ht.get("confirmations", 0) >= 1 and xr.sats(ht["vout"][h["own"]]["value"]) == 100000, ht
+            assert not xr.in_chain_or_pool(A, kp["txid"]), "the kickoff payout reached the chain"
+            m1_gets = 200000
+        assert m1.view.ended is not None
+        expected = {0: m1_gets}
+        for i in range(1, N):
+            own = [h for h in f.m[i].eng.held
+                   if xr.in_chain_or_pool(A, h["txid"]) and A.rpc("getrawtransaction", h["txid"], True).get("confirmations", 0)]
+            expected[i] = sum(h["amount"] for h in own)
+        assert expected[1] == 200763 and expected[2] == expected[3] == 201016, expected
+        fees, _ = f.account(expected, stop=(pin,) if pin else ())
+        print(f"   tip E: " + {"i": "the kickoff payout with its anchor-only child replaced the leaf transaction",
+                               "ii": "the anchor-only package refused; in the same tip the payout with an own-output "
+                                     "child of 10,239 replaced the host's package, in the miner's mempool by relay",
+                               "iii": "the bid stopped at the budget, 50,127, refused; the host's package confirmed "
+                                      "when the spike ended; m1 paid its channel and spare payouts"}[name] +
+              f"; m1 {m1_gets:,}; m2 200,763, m3 and m4 201,016; the ledger closes")
+        f.quit()
+
+
+SCENARIOS = {"RD2-1": rd2_1, "RD2-2": rd2_2, "RD2-3": rd2_3_and_9, "RD2-11": rd2_11, "RD2-15f": rd2_15f}
 
 
 def main():

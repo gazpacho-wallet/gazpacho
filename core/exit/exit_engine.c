@@ -2257,15 +2257,28 @@ static gz_status_t on_refused(gz_xe_t *x, const gz_chain_event_t *c, gz_action_l
         return GZ_OK;
     }
     for (size_t j = 0; x->have_held && j < x->held.n; j++) {
-        if (memcmp(x->held.p[j].txid, c->txid, 32) != 0 && memcmp(x->held.p[j].child, c->txid, 32) != 0) continue;
+        int bumped = x->pst[j].child_len != 0 && memcmp(x->pst[j].child_txid, c->txid, 32) == 0;
+        gz_status_t st;
+        if (memcmp(x->held.p[j].txid, c->txid, 32) != 0 && memcmp(x->held.p[j].child, c->txid, 32) != 0 && !bumped)
+            continue;
+        /* B0-1 fix round (revkpa M1, revkpb M1/M2, revkpa L2): the own-output child sent last was refused,
+         * so it is not in any mempool and the next bid climbs past it whatever the estimate. */
+        if (bumped) x->pst[j].bump_refused = 1;
         if (x->pst[j].refused_tip_known && x->pst[j].refused_tip == x->tip) return GZ_OK;
         x->pst[j].refused_tip = x->tip;
         x->pst[j].refused_tip_known = 1;
         if (++x->pst[j].refused >= (x->plan.c.A ? x->plan.c.A : 1) && !x->pst[j].held) {
             x->pst[j].held = 1;
-            return log_note(x, out, "exit_step_held_back");
+            if ((st = log_note(x, out, "exit_step_held_back")) != GZ_OK) return st;
         }
-        return GZ_OK;
+        /* Refused for anything but its lock time or a missing input (a fee floor, a replacement that
+         * pays too little; a port that cannot tell says other): the next bid at once, in this tip,
+         * not a tip later (one bid a tip still holds). */
+        if (c->refusal == GZ_REFUSAL_NON_FINAL || c->refusal == GZ_REFUSAL_MISSING_INPUTS || !x->tip_synced)
+            return GZ_OK;
+        x->pst[j].again = 1;
+        x->pst[j].again_tip = x->tip;
+        return decide(x, out);
     }
     {
         gz_xe_sweep_t *s = live_sweep(x, c->txid);
@@ -3026,7 +3039,10 @@ static gz_status_t pay_due(gz_xe_t *x, size_t j, gz_action_list_t *out)
             return st;
         return send_pay(x, j, NULL, 0, out);
     }
-    if (!x->pst[j].bcast_known || x->pst[j].last_bcast != x->tip) return send_pay(x, j, NULL, 0, out);
+    /* again each tip, with the last own-output child it was sent with (revkpa N2: the anchor-only
+     * one would be refused against it, a TRUC sibling paying less) */
+    if (!x->pst[j].bcast_known || x->pst[j].last_bcast != x->tip)
+        return send_pay(x, j, x->pst[j].child_len ? x->pst[j].child : NULL, x->pst[j].child_len, out);
     return GZ_OK;
 }
 
@@ -3138,6 +3154,10 @@ static uint64_t competitor_fee(gz_xe_t *x, int kind, size_t node, const uint8_t 
 }
 
 static gz_status_t pay_bump(gz_xe_t *x, size_t j, uint64_t bid, uint64_t gain, uint64_t pfee, gz_action_list_t *out);
+static uint64_t raise_of(uint64_t last);
+static int asked_still(const gz_xe_t *x, size_t j);
+static gz_status_t pay_vs_leaf(gz_xe_t *x, size_t j, size_t node, const gz_xe_fact_t *f, uint64_t gain,
+                               gz_action_list_t *out);
 
 /* W2: payout j's output is spent only in a mempool by another transaction. */
 static gz_status_t pay_conflict(gz_xe_t *x, size_t j, int kind, size_t node, const gz_xe_fact_t *f,
@@ -3145,9 +3165,8 @@ static gz_status_t pay_conflict(gz_xe_t *x, size_t j, int kind, size_t node, con
 {
     const gz_xe_held_payout_t *h = &x->held.p[j];
     uint64_t gain = pay_gain(x, j, kind, node, f->spender), pfee, pv, cfee, need, bid;
-    /* The kickoff payout without the bump port (a locked watcher; B0-1, KP): its
-     * anchor-only package, which replaces an unbumped leaf transaction. */
-    if (kind == K_IN && node == (size_t)x->plan.n_nodes - 1u && !x->port.bump && gain != 0) return pay_due(x, j, out);
+    /* The kickoff payout against the plan's leaf transaction (B0-1, KP 4) */
+    if (kind == K_IN && node == (size_t)x->plan.n_nodes - 1u && gain != 0) return pay_vs_leaf(x, j, node, f, gain, out);
     /* The spare is never bumped (6.4 step 3); a host spend of it ends it. No gain, no key: wait. */
     if (h->kind == GZ_PAYOUT_SPARE || gain == 0 || !x->port.bump) {
         if (x->pst[j].conflict_noted) return GZ_OK;
@@ -3161,11 +3180,40 @@ static gz_status_t pay_conflict(gz_xe_t *x, size_t j, int kind, size_t node, con
      * the package; each later tip a quarter more; never above the gain. */
     need = cfee + ((pv + GZ_XE_CHILD_VSIZE) * GZ_XE_INCR_RELAY + 999u) / 1000u;
     bid = need > pfee ? need - pfee : 1u;
-    if (x->pst[j].bump_fee != 0) {
-        uint64_t up = x->pst[j].bump_fee + x->pst[j].bump_fee / 4u;
-        bid = up > x->pst[j].bump_fee ? up : x->pst[j].bump_fee + 1u;
-    }
+    if (x->pst[j].bump_fee != 0) bid = raise_of(x->pst[j].bump_fee);
     if (bid > gain) bid = gain;
+    return pay_bump(x, j, bid, gain, pfee, out);
+}
+
+/* The kickoff payout against the plan's leaf transaction in a mempool (B0-1;
+ * KP 4; fix round, revkpa L4, revkpb M2; RD2-15f). First its anchor-only
+ * package, at once: it replaces an unbumped leaf transaction (i), and is all
+ * a locked watcher (no `bump` port) sends. Refused, in that tip (or, with no
+ * answer, GZ_XE_CLIMB tips later): the payout with a child on the member's
+ * own output out-paying the worst pin the leaf transaction can carry below
+ * the market, its own fee plus a GZ_XE_PIN_VSIZE TRUC child at the wallet's
+ * estimate, plus the incremental relay fee on this package (package RBF,
+ * BIP 125 rules 3 and 4), so a pin below the estimate is replaced at once
+ * (ii); then raise_of(last) a tip. Never above the budget `gain`, a quarter
+ * of the whole payout (iii: a pin above it is left; the payouts below
+ * follow if it confirms). */
+static gz_status_t pay_vs_leaf(gz_xe_t *x, size_t j, size_t node, const gz_xe_fact_t *f, uint64_t gain,
+                               gz_action_list_t *out)
+{
+    const gz_xe_held_payout_t *h = &x->held.p[j];
+    uint64_t pfee, pv, need, bid, r, last = x->pst[j].bump_fee;
+    int now = x->pst[j].again && x->pst[j].again_tip == x->tip;
+    if (!x->port.bump || x->pst[j].state == 0 || asked_still(x, j)) return pay_due(x, j, out);
+    if (last != 0 && x->pst[j].bump_tip == x->tip) return pay_due(x, j, out);          /* one bid a tip */
+    if (!now && last == 0 && x->tip < x->pst[j].sent_tip + GZ_XE_CLIMB) return pay_due(x, j, out);
+    if (!tx_fee_vsize(x, h->tx, h->len, pay_spent_amount(x, j), &pfee, &pv)) return GZ_ERR_BUG;
+    r = x->port.fee_rate ? x->port.fee_rate(x->port.ctx) : 0;
+    need = competitor_fee(x, K_IN, node, f->spender) + (r * GZ_XE_PIN_VSIZE + 999u) / 1000u
+           + ((pv + GZ_XE_CHILD_VSIZE) * GZ_XE_INCR_RELAY + 999u) / 1000u;
+    bid = need > pfee ? need - pfee : 1u;
+    if (last != 0 && bid < raise_of(last)) bid = raise_of(last);
+    if (bid > gain) bid = gain;
+    if (bid <= last) return pay_due(x, j, out);                                      /* at the budget already */
     return pay_bump(x, j, bid, gain, pfee, out);
 }
 
@@ -3216,9 +3264,16 @@ static gz_status_t pay_bump(gz_xe_t *x, size_t j, uint64_t bid, uint64_t gain, u
      * bid held at the gain itself saves nothing, so over the cap it is refused and asked (FC-3). */
     gz_tx_txid(x->work2, bl, ctxid);
     vd = gz_fc_judge_bump(pfee, bid, x->fee_cap, gain);
-    if (vd == GZ_FC_ASK)
-        return spend_refused(x, GZ_XE_SPEND_BUMP, ctxid, h->own_amount - bid, gz_fc_package(pfee, bid), gain, h->txid,
-                             out);
+    if (vd == GZ_FC_ASK) {
+        /* asked once at this cap (revkpa L3): no new bid until the cap changes, and the payout goes on
+         * as it is, with its last child, every tip */
+        if ((st = spend_refused(x, GZ_XE_SPEND_BUMP, ctxid, h->own_amount - bid, gz_fc_package(pfee, bid), gain,
+                                h->txid, out)) != GZ_OK)
+            return st;
+        x->pst[j].asked = 1;
+        x->pst[j].asked_cap = x->fee_cap;
+        return pay_due(x, j, out);
+    }
     if (x->pst[j].state == 0) {
         /* sent with this child, not its anchor-only one: the anchor stays unspent, not a fee */
         uint64_t in = pay_spent_amount(x, j), paid, fee;
@@ -3236,40 +3291,65 @@ static gz_status_t pay_bump(gz_xe_t *x, size_t j, uint64_t bid, uint64_t gain, u
         return st;
     x->pst[j].bump_fee = bid;
     x->pst[j].bump_tip = x->tip;
+    x->pst[j].bump_refused = 0;
+    memcpy(x->pst[j].child, x->bump, clen);
+    x->pst[j].child_len = clen;
+    memcpy(x->pst[j].child_txid, ctxid, 32);
     return send_pay(x, j, x->bump, clen, out);
 }
 
-/* Payout j, the member's own, in a mempool and not mined (B0-1; exit.md 5.3,
- * 5.4): unlocked (the bump port) with the wallet's estimate, after
- * GZ_XE_CLIMB tips a child on the member's own output paying the estimate
- * for the package, ceil(r x (vsize + 111) / 1000) less the payout's fee,
- * once that out-pays the anchor-only child (its 240 sat plus the incremental
- * relay fee on 111 vB); then every GZ_XE_CLIMB tips while the estimate is
- * above the last child, max(estimate, a quarter more); never above a quarter
- * of the member's amount (5.4). Otherwise sent again as it is. The spare is
- * never bumped (6.4 step 3). */
+/* The smallest raise of a child the node takes in place of the last (revkpa L2):
+ * a quarter more, and at least the incremental relay fee on its 111 vB
+ * (exit.md 5.3 (a)). */
+static uint64_t raise_of(uint64_t last)
+{
+    uint64_t q = last / 4u, incr = (GZ_XE_CHILD_VSIZE * GZ_XE_INCR_RELAY + 999u) / 1000u;
+    return last + (q > incr ? q : incr);
+}
+
+/* No new bid for payout j: asked over the fee cap at the cap still set. */
+static int asked_still(const gz_xe_t *x, size_t j)
+{
+    return x->pst[j].asked && x->pst[j].asked_cap == x->fee_cap;
+}
+
+/* Payout j, the member's own, sent and not mined: in a mempool, or refused
+ * by the node (B0-1; exit.md 5.3, 5.4; fix round, revkpa M1, revkpb M1: a
+ * relay or mempool floor above its anchor-only package leaves it in no
+ * mempool, and waiting for it there freezes a coinless member). Unlocked
+ * (the bump port) with the wallet's estimate, after GZ_XE_CLIMB tips, or at
+ * once in the tip the node refused it: the payout with a child on the
+ * member's own output, as one package, paying the estimate for the package,
+ * ceil(r x (vsize + 111) / 1000) less the payout's fee, once that out-pays
+ * the anchor-only child (its 240 sat plus the incremental relay fee on 111
+ * vB). Then every GZ_XE_CLIMB tips while the estimate is above the last
+ * child, or the node refused it, max(estimate, raise_of(last)). Never above
+ * a quarter of the member's amount (5.4); one bid a tip; none after an ask
+ * at the same fee cap. Otherwise sent again with its last child. The spare
+ * is never bumped (6.4 step 3). */
 static gz_status_t pay_stuck(gz_xe_t *x, size_t j, gz_action_list_t *out)
 {
     const gz_xe_held_payout_t *h = &x->held.p[j];
-    uint64_t pfee, pv, need, bid, up, budget, floor, r;
-    if (h->kind == GZ_PAYOUT_SPARE || !x->port.bump || !x->port.fee_rate || x->pst[j].state == 0)
+    uint64_t pfee, pv, need, bid, budget, floor, r, last = x->pst[j].bump_fee;
+    int now = x->pst[j].again && x->pst[j].again_tip == x->tip;
+    if (h->kind == GZ_PAYOUT_SPARE || !x->port.bump || !x->port.fee_rate || x->pst[j].state == 0 || asked_still(x, j))
         return pay_due(x, j, out);
-    if (x->tip < (x->pst[j].bump_fee != 0 ? x->pst[j].bump_tip : x->pst[j].sent_tip) + GZ_XE_CLIMB)
+    if (last != 0 && x->pst[j].bump_tip == x->tip) return pay_due(x, j, out);          /* one bid a tip */
+    if (!now && x->tip < (last != 0 ? x->pst[j].bump_tip : x->pst[j].sent_tip) + GZ_XE_CLIMB)
         return pay_due(x, j, out);
     if ((r = x->port.fee_rate(x->port.ctx)) == 0) return pay_due(x, j, out);
     if (!tx_fee_vsize(x, h->tx, h->len, pay_spent_amount(x, j), &pfee, &pv)) return GZ_ERR_BUG;
     need = (r * (pv + GZ_XE_CHILD_VSIZE) + 999u) / 1000u;
     need = need > pfee ? need - pfee : 0;
     floor = GZ_TREE_ANCHOR_SAT + (GZ_XE_CHILD_VSIZE * GZ_XE_INCR_RELAY + 999u) / 1000u;
-    if (need <= (x->pst[j].bump_fee != 0 ? x->pst[j].bump_fee : floor)) return pay_due(x, j, out);
     bid = need;
-    if (x->pst[j].bump_fee != 0) {
-        up = x->pst[j].bump_fee + x->pst[j].bump_fee / 4u;
-        if (bid < up) bid = up;
+    if (last != 0) {
+        if (need <= last && !x->pst[j].bump_refused) return pay_due(x, j, out);     /* the estimate met */
+        if (bid < raise_of(last)) bid = raise_of(last);
     }
     budget = h->own_amount / GZ_XE_PAY_BUDGET_DIV;
     if (bid > budget) bid = budget;
-    if (bid <= x->pst[j].bump_fee || bid <= floor) return pay_due(x, j, out);   /* at the budget already */
+    if (bid <= last || bid <= floor) return pay_due(x, j, out);                     /* at the budget already */
     return pay_bump(x, j, bid, 0, pfee, out);
 }
 
@@ -3283,7 +3363,8 @@ static gz_status_t pay_output(gz_xe_t *x, size_t j, int kind, size_t node, gz_ac
     const gz_xe_held_payout_t *h = &x->held.p[j];
     *went = 0;
     if (f->failed) return log_note(x, out, "exit_watch_failed");        /* never read as unspent */
-    if (!f->known) return pay_due(x, j, out);                            /* unspent */
+    /* unspent: due; or sent and refused by the node, not mined: as stuck (revkpa M1, revkpb M1) */
+    if (!f->known) return x->pst[j].state ? pay_stuck(x, j, out) : pay_due(x, j, out);
     if (memcmp(f->spender, h->txid, 32) == 0) {
         if (f->conf == 0) return pay_stuck(x, j, out);                   /* ours, in a mempool: again each tip, or bumped */
         return GZ_OK;                                                    /* ours, confirmed */
