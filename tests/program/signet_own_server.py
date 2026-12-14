@@ -108,7 +108,7 @@ def url_rule(d):
             got = None
         check(got == want, "own server URL %s accepted as %s (got %s)" % (good, want, got))
     for bad in ("http://example.org:3003", "http://localhost", "ftp://localhost:3003",
-                "http://user:pw@localhost:3003", "http://localhost.example.org:3003", "http://127.0.0.2:3003",
+                "http://user:pw@localhost:3003", "http://localhost.example.org:3003", "http://192.0.2.1:3003",
                 "http://localhost:3003/?x=1", "http://localhost:99999", "localhost:3003", ""):
         try:
             d.own_esplora_url(bad)
