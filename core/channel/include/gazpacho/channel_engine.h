@@ -68,7 +68,8 @@ typedef enum {
     GZ_CHE_E_FAILED,    /* the other side broke a rule: the channel fails (13.3), nothing signed */
     GZ_CHE_E_SIGNER,    /* the signer refused */
     GZ_CHE_E_FULL,      /* the update log is full */
-    GZ_CHE_E_WAIT       /* not yet: a condition that may still come (L9) */
+    GZ_CHE_E_WAIT,      /* not yet: a condition that may still come (L9) */
+    GZ_CHE_E_FROZEN     /* the member's channel is frozen (CN-18, 13.2): the gate failed with a balance held */
 } gz_che_err_t;
 
 /* ---- the signer port (signer/: gazpacho/signer_channel.h) ---- */
@@ -288,10 +289,17 @@ typedef struct {
     uint8_t payout_script[34];       /* the factory's payout_script (CH-OP-1) */
     uint8_t payout_len;
     int gate_passed;                 /* the zero-balance gate (14) at the open or start: 1 only when it passed for any member balance in this channel (a design-2 factory) */
+    /* CN-18 (safety-rule.md 12), the member's: the gate at the open or start
+     * failed while the member held a balance here (GZ_ZB_GATE_FAILED). The
+     * engine starts frozen (gz_che_frozen). The node derives it again at
+     * every start, from the held set, never from a saved flag. */
+    int gate_failed;
     /* The zero-balance gate (14, CN-17) asked again before every credit to
      * the member, with what the member holds before (owed_held) and after
-     * (owed_new): 1 lets the credit happen; anything else refuses it. Without
-     * a callback the engine credits a member nothing (fail closed): the node
+     * (owed_new): 1 lets the credit happen; GZ_CHE_GATE_FAILED (the member
+     * holds a balance and the factory fails the gate, CN-18) freezes the
+     * member's channel; anything else refuses it. Without a callback the
+     * engine credits a member nothing (fail closed): the node
      * (core/node/chanpart.c) gives the live gate, a test its own. */
     int (*gate)(void *gate_ctx, uint64_t owed_held, uint64_t owed_new);
     void *gate_ctx;
@@ -314,12 +322,31 @@ typedef struct {
     gz_che_config_t cfg;
     gz_che_env_t env;
     int env_set;                     /* gz_che_set_env called since init or restore (qr197 M1) */
+    int frozen;                      /* CN-18, the member's: frozen as at exit_started (13.2); never saved,
+                                        derived again at every start (cfg.gate_failed) */
     gz_che_persist_t p;
     /* scratch, zero between calls */
     gz_ch_state_t st;
     gz_ch_commit_t commit;
     gz_ch_htlc_tx_t htlc[GZ_CH_MAX_HTLC];
 } gz_che_t;
+
+/* The gate callback's answer for GZ_ZB_GATE_FAILED (CN-18). */
+#define GZ_CHE_GATE_FAILED 2
+
+/* CN-18 (channel.md 14; safety-rule.md 12), the member's: once the gate
+ * fails while it holds a balance (cfg.gate_failed at the open or start, or
+ * the gate's answer GZ_CHE_GATE_FAILED to a credit), the channel is frozen as
+ * at exit_started (13.2): it signs and revokes nothing more, sends no
+ * secret, fails no payment back, offers and takes no update, so nothing it is
+ * owed is lowered; those calls answer GZ_CHE_E_FROZEN. gate_passed is cleared
+ * with it, so no payment is offered or taken over it. What it still does
+ * protects the member: gz_che_fulfill keeps an irrevocably committed payment
+ * owed it (S4, nothing sent) for the claim on chain (gz_chcl_released); it
+ * takes the host's revoke_and_ack, update_fulfill_htlc for its own payments,
+ * and re-establishes after gz_che_reconnect, sending nothing again. The node
+ * raises gate_failed and leaves alone by the held path. 1 when frozen. */
+int gz_che_frozen(const gz_che_t *e);
 
 gz_che_err_t gz_che_init(gz_che_t *e, const gz_che_config_t *cfg);
 /* After a restart: the state of the last batch saved. The signer must be

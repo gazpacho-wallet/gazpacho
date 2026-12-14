@@ -544,6 +544,32 @@ int gzp_keys_net_fn(void *ctx, uint32_t epoch, uint32_t index, uint8_t sec[32], 
 }
 
 
+int gzp_keys_tower_root(const gzp_keys_t *k, uint8_t root[32], gzp_keys_err_t *err)
+{
+    uint32_t path[4];
+    gzw_xprv x;
+    int ok;
+    if (root) memset(root, 0, 32);
+    if (!k || !root) {
+        set_err(err, GZP_KEYS_BAD_ARGUMENT, 0);
+        return 0;
+    }
+    branch_path(k, GZP_KEYS_BRANCH_TOWER, path);
+    path[3] = 0 | H;
+    if (!walk(k, path, 4, &x, err)) {
+        gzw_wipe(&x, sizeof x);
+        return 0;
+    }
+    /* only the hash leaves: the secret is never a key (keys.md 13) */
+    ok = secp256k1_tagged_sha256(k->secp, root, (const unsigned char *)"gazpacho/tower-backup-root", 26, x.key, 32);
+    gzw_wipe(&x, sizeof x);
+    if (!ok) {
+        memset(root, 0, 32);
+        set_err(err, GZP_KEYS_INTERNAL, 0);
+    }
+    return ok;
+}
+
 int gzp_keys_member_process(const gzp_keys_t *k, uint8_t sec[32], uint8_t pub[33], gzp_keys_err_t *err)
 {
     if (!k || k->lobby_branch != GZP_KEYS_BRANCH_LOBBY) {
