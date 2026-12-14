@@ -164,7 +164,12 @@ jobs:
     # build runs even if "changes" failed (fail closed).
     if: ${{ !cancelled() && !(github.event_name == 'pull_request' && (needs.changes.outputs.mode == 'docs' || needs.changes.outputs.mode == 'targeted')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Raised from 30 to 50 on 2026-12-14: in merge-queue run 49359218082 (#245) the
+    # ON shard 2 build took 23 minutes on a cold compiler cache and the job was
+    # cancelled at 30 with tests 124 of 212 done, all passing. The last green runs
+    # took 14.8 to 17.9 minutes; runner speed and cache hits vary. Job budget only:
+    # no test, label or per-test timeout changed.
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -284,7 +289,12 @@ jobs:
     # As build (OFF)'s shards: skipped on a docs or targeted pull request only.
     if: ${{ !cancelled() && !(github.event_name == 'pull_request' && (needs.changes.outputs.mode == 'docs' || needs.changes.outputs.mode == 'targeted')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Raised from 30 to 50 on 2026-12-14: in merge-queue run 49359218082 (#245) the
+    # ON shard 2 build took 23 minutes on a cold compiler cache and the job was
+    # cancelled at 30 with tests 124 of 212 done, all passing. The last green runs
+    # took 14.8 to 17.9 minutes; runner speed and cache hits vary. Job budget only:
+    # no test, label or per-test timeout changed.
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
