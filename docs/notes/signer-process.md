@@ -51,7 +51,7 @@ The program links a client library, `gazpacho_signer_client`. It implements `sig
     - the signer, not the program, allocates every lobby key index, so a rolled-back journal cannot make it reuse a key (5.3, 6.1);
     - a crash loses the nonces rather than risking their reuse.
   - Lines 404-407 also describe cooperative signing at rotation with retained `R` scalars, or "some form of hashing of the private key and the transaction data", so the client need not retain `R`. BIP 327 allows exactly one deterministic signer, the last, through `DeterministicSign`. Plan draft 5 adopts it for the host as last signer at rotation (LADDERING-DESIGN 8.3) and for the member's stateless release (`docs/full-scope/01-early-leave.md` (b′), EL-C3). Section 5.4 reserves that request with the last-signer check. Every other MuSig2 nonce stays random and lives only in the signer's memory (`signing-round.md` 8). **This is not a departure:** it is the designer's own option, within BIP 327's bound.
-  - Lines 410-415, and 1143/16: private key handover, with pay-for-scalar. It would release a factory secret, which section 8 otherwise forbids. Section 5.4 reserves it as a typed operation, out of S1's scope. The first milestone's "no key handover yet" stands [MILESTONE-ONLY].
+  - Lines 410-415, and 1143/16: private key handover, with pay-for-scalar. It would release a factory secret, which section 8 otherwise forbids. Section 5.4 reserves it as a typed operation, out of S1's scope. The first milestone's "no key handover yet" stands (milestone-only: MT-65, marked at 0x0208 in section 5.4).
   - Lines 17-18: members are woken by phone notifications, and "the mechanism should be resilient against a few users being offline". A signer that dies makes its member offline (locked), which the mechanism already tolerates (7.4).
   - **Process separation is not discussed by the designer** (1242/1, 1143/1, /16, /26). This note adds nothing to the protocol and departs from nothing he says.
 - **SuperScalar, the reference implementation** (the import at upstream `50f7fa13`, `core/superscalar/IMPORT.md`): the factory keeps every participant's `secp256k1_keypair` in its own struct, in the same process (`core/superscalar/include/superscalar/factory.h:356`, `channel.h:72`). Gazpacho already departs from this, in the stricter direction, with `signer/` (`signer.md` D1). S1 goes one step further. Wire behaviour is the same, so this departure needs nothing from the SuperScalar team (D-s1design-1).
@@ -94,7 +94,9 @@ These limits are stated, not hidden. Each is a decision in section 12.
   - the unexpected-death warning and the three-deaths stop (7.4). The marker is in a file the program can write, so this is a hint, not a guarantee;
   - **on host servers, the signer service** (3.4). The signer runs as its own OS user, which the program can neither kill nor impersonate. `gazpacho unlock` connects to it at a fixed socket path and checks the peer's user id against the one pinned at set-up, and the browser's signer pages are a top-level tab at a privileged port pinned at set-up, held by `systemd` itself through socket activation across every restart and lock, so no user process can bind it at any moment (revsp1a R3-M1, revsp1b R3-M3). Both are channels the person can verify, so phishing goes too, as long as the person types the passphrase only into that tab or that command.
 
-  The command line in the child mode does no better than the browser: `gazpacho unlock` cannot authenticate a same-user signer, because a non-dumpable process's `/proc/<pid>/exe` and `fd` are closed to its own user (D-s1design-29). It therefore learns the port from the program, and that is a stated limit, not a defence. **[MILESTONE-ONLY]** The child mode on hosts. In the real 1.0, a host server runs the signer service; the child mode stays for desktops, with this limit (D-s1design-29).
+  The command line in the child mode does no better than the browser: `gazpacho unlock` cannot authenticate a same-user signer, because a non-dumpable process's `/proc/<pid>/exe` and `fd` are closed to its own user (D-s1design-29). It therefore learns the port from the program, and that is a stated limit, not a defence.
+
+  [MILESTONE-ONLY] MT-66, The child mode on host servers. Here: a host server may run the signer in the child mode, with this limit. Real 1.0: a host server runs the signer service; the child mode stays for desktops, with this limit (D-s1design-29). Designed: `docs/notes/signer-process.md` 3.4.
 - **The program can kill the signer and cause an unlock prompt** (child mode only; the service cannot be killed by the program). What that gives it:
   - the unlock prompt to phish at (previous item);
   - one rollback window per signer start (next item);
@@ -128,7 +130,7 @@ This is the inventory the plan asks for. "Library" means the operation exists in
 | Rounds | the host's `round_tier_result` and `round_abort` | (in `sign_envelope`) | `core/signing/signing.c` `sign_digest`, deterministic | 0x0108 | K20: signed once, saved and resent (`signer.md` 2.3); moves with S4 |
 | Transport | BOLT 8 static-key ECDH | NOT_YET | `ports/net/noise.c` `secp256k1_ecdh` with `gzp_net_cfg_t.static_key` (`ports/net/peers.c`, `program/net.c`) | 0x0301 | needs a fifth key kind, the member's process key (D-s1design-11) |
 | Funding (host) | plan, sign, spend back, **adopt**, release | NOT_YET (shape fixed; `gz_sg_spend_back_fee_cap` built) | `program/wport.c` over `gzt_funding_build`, `gzt_funding_release`, `gzt_funding_spend_back`, `gzt_funding_adopt`, with a master key per call (`master_now`) | 0x0401 to 0x0403, 0x0405; adopt 0x0906 | adopt re-checks a plan from the journal after a restart (`signer.md` 2.3 `fund_adopt` checks 1-5). In the process the held plan is in the signer's own state (6.1), so adopt becomes a migration-only CONTROL request (5.10 P-3). Funding is bound to a round the signer opened (P-3) |
-| Sweeps | the host's timeout sweep: hold, pin, sweep, preview | built (`signer/sweep.c`) | `program/exitport.c`, `program/api_recover.c` | 0x0501 to 0x0504 | **[MILESTONE-ONLY]** INTERIM trees only (MT-09, MT-29; the D38 fallback; the `sweep_hold` stand-in, `signer.md` 2.3). Replaced in the real 1.0 by the design-2 host recovery (`exit.md` 7.4, open point 40), a new typed operation in range 0x0Bxx |
+| Sweeps | the host's timeout sweep: hold, pin, sweep, preview | built (`signer/sweep.c`) | `program/exitport.c`, `program/api_recover.c` | 0x0501 to 0x0504 | Milestone-only (MT-68): INTERIM trees only (MT-09, MT-29; the D38 fallback; the `sweep_hold` stand-in, `signer.md` 2.3). Replaced in the real 1.0 by the design-2 host recovery (`exit.md` 7.4, open point 40), a new typed operation in range 0x0Bxx |
 | Sweeps | test-only host sweep and the signet recovery's one-coin spend | — | `program/sweep.c`, **test build only** (`GZP_TEST_BUILD`; the release object is empty, `program_release_build`) | none | stays test-only. Never shipped, never a request |
 | Channel | basepoints, member point, host per-commitment secret, check secret | built (`signer/channel.c`) | `program/chan_signer.c`, **test build only**; the production port is SL2-B9's B9-4 (`program/chan_port.c`, `reviews/sl2b9plan.md`) | 0x0601 to 0x0604 | |
 | Channel | bind, unbind, verification nonce, drop nonces, sign the other's commitment, complete our own, roll back, member secret, point | built (`signer/chan_sign.c`) | as above | 0x0605 to 0x0610 | CN-7 to CN-13, CH-1 |
@@ -192,7 +194,8 @@ This is the inventory the plan asks for. "Library" means the operation exists in
 `gazpacho_signer_client` (in `signer/client/`, linked by `program/` only) defines every function of `signer.h`, `signer_channel.h` and, after B0-6, `signer_tower.h`. Each one encodes its arguments (section 4), sends, waits, decodes, and returns the signer's code. Output buffers are zeroed first and filled only on `GZ_SG_OK`, the library's own rule (`signer.h:31-33`). The requests that 5.10 changes (fewer caller inputs: `payout_script`, the journal-supplied channel numbers, `key_index`) change the header too. Both implementations follow the new header.
 
 - **One header, two implementations.** A CMake option `GZ_SIGNER_PROCESS` (ON by default from the S1-8 piece on) chooses which one `gazpacho` links: `gazpacho_signer` (in the process) or `gazpacho_signer_client` (out of it). Every test that drives the signer through its header runs against both (section 10.2), so the two cannot drift apart.
-- **[MILESTONE-ONLY]** The in-process link in the release build, until "S1 lands" (2027-04-10 latest). In the real 1.0 the release build links only the client, `program_release_build` asserts it, and the in-process link stays for unit tests only.
+
+[MILESTONE-ONLY] MT-67, The in-process signer link in the release build. Here: the release build may link `gazpacho_signer` in the process, until "S1 lands" (2027-04-10 latest). Real 1.0: the release build links only the client, `program_release_build` asserts it, and the in-process link stays for unit tests only. Designed: `docs/notes/signer-process.md` 3.2.
 - **What the client can still check without trusting the signer**, and does: reply lengths, and that a signature verifies under the public key the program already holds. A partial signature, for example, is verified by the engine as today (`signer.md` 2.3 `partial`).
 
 ### 3.3 Hardening of the signer process
@@ -331,7 +334,7 @@ Request numbers are a new namespace, used only on these two sockets. They are no
 | 0x0201-0x02FF | signing rounds | WORK | `ROUND` |
 | 0x0301-0x03FF | transport | WORK | `ECDH` |
 | 0x0401-0x04FF | host funding | WORK | `FUND` |
-| 0x0501-0x05FF | the host's INTERIM sweep **[MILESTONE-ONLY]** (replaced by 0x0Bxx, below) | WORK | `SWEEP` |
+| 0x0501-0x05FF | the host's INTERIM sweep, milestone-only (MT-68; replaced by 0x0Bxx, below) | WORK | `SWEEP` |
 | 0x0601-0x06FF | channel, except the two C12 exceptions | WORK | `CHANNEL` |
 | 0x0616, 0x0617 | C12's post-restore exceptions (5.8) | WORK | `C12` (its own bit, which the WORK socket gets only after a restore start: 7.1) |
 | 0x0701-0x07FF | payment | WORK | `PAY` |
@@ -408,7 +411,9 @@ Each row is the library function of the same name. Its checks and refusals are t
   Every other item uses 0x0202 and 0x0203. Whether `rand` is omitted (LADDERING-DESIGN 8.3: "Kept [I] until BIP 327 is quoted first-hand") is 4a's to decide. The request carries no `rand` field, and the signer draws none until 4a's spec says otherwise. The algorithm needs its own implementation and vectors (01's note: the pinned secp256k1-zkp has no `DeterministicSign`). It stays out of S1's estimate, as the plan counts it in 4a.
 - **0x0206, pre-shared nonces** (LADDERING-DESIGN 8.2). They are bound to (`scope`, `window_id`, `checkin_no`) before any round exists. They live only in the signer's memory, never in `signer.gzs` (6.1), and are consumed by a later `round_open` of that window. **The idle lock and pre-shared nonces:** a check-in counts as hold H1 of `local-api.md` 4.10 until its window closes. Otherwise IL-5's drop, which ends the signer (7.3), would destroy them mid-window. Specified with 4a; recorded here as D-s1design-21.
 - **0x0207, the design-2 tree hold** (#243 TH-1) is built in the signer from the proposal and terms bytes, with TH-1's checks (scope recomputed, host signatures checked, `round_id` the signer partially signed). In the process the hold, once built, is kept in `signer.gzs` (6.5, row 229).
-- **0x0208, key handover** is out of S1. A handover would release a factory scalar, which section 8 forbids. When the 1.0 design adopts it, it becomes a typed operation that releases the scalar only under 01 (b)'s conditions: the member's balance has left the tree by a completed atomic step the signer itself checked, and the scope's tree is never signed again. [MILESTONE-ONLY] The first milestone has no key handover. The real 1.0 adds this request if the owner adopts handover.
+- **0x0208, key handover** is out of S1. A handover would release a factory scalar, which section 8 forbids. When the 1.0 design adopts it, it becomes a typed operation that releases the scalar only under 01 (b)'s conditions: the member's balance has left the tree by a completed atomic step the signer itself checked, and the scope's tree is never signed again.
+
+  [MILESTONE-ONLY] MT-65, No key handover. Here: the first milestone has no key handover, so 0x0208 is not built. Real 1.0: this request is added if the owner adopts handover, under the conditions above. Designed: `docs/full-scope/01-early-leave.md` 4.3; `docs/notes/signer-process.md` 5.4.
 
 ### 5.5 Transport (WORK, `ECDH`)
 
@@ -431,7 +436,7 @@ The BOLT 8 handshake makes one static-key ECDH per connection (act two for the r
 
 The `max_feerate` ceiling is the signer's own (5.2 `config`, 6.4), never a request field (review A of #71, M3). Plans live in the signer's own state (6.1) and come back at its next start without the program. 5.10 P-3 binds a plan to a round.
 
-### 5.7 The host's INTERIM sweep (WORK, `SWEEP`) [MILESTONE-ONLY]
+### 5.7 The host's INTERIM sweep (WORK, `SWEEP`), milestone-only (MT-68)
 
 | # | Function | Request | Reply |
 |---|---|---|---|
@@ -440,7 +445,9 @@ The `max_feerate` ceiling is the signer's own (5.2 `config`, 6.4), never a reque
 | 0x0503 | `gz_sg_host_sweep` | `slot`; `inputs` (array of outpoint [36] and sequence u32, at most `GZ_SG_SWEEP_MAX_IN`); `locktime` u32; `wallet_index` u32; `reported_mark` u32; `fee` u64 | `tx` (bytes) |
 | 0x0504 | `gz_sg_host_sweep_preview` | as 0x0503 | `txid` [32]; `vsize` u32 |
 
-**[MILESTONE-ONLY]** The whole range exists for INTERIM trees and is replaced in the real 1.0 by the design-2 host recovery's own typed operations (0x0Bxx; `exit.md` 7.4, open point 40; MT-09, MT-29). **In the process:**
+[MILESTONE-ONLY] MT-68, The host's INTERIM recovery (P5) by host-only timeout. Here: the whole range 0x0501 to 0x05FF, which exists for INTERIM trees (with MT-09, MT-29). Real 1.0: the design-2 host recovery's own typed operations (0x0Bxx; `exit.md` 7.4, open point 40). Designed: `spec/exit.md` 7.4.
+
+**In the process:**
 
 - the held tree and the per-scope pin live in the signer's own state (6.1). That closes `signer.md` 2.3's reported departure, "the pin's durability still rests on the program's journal", within one signer life (1.3);
 - the pin passed in `sweep_hold` or `sweep_pin` is accepted only for a scope with no pin in the signer's state. A different one is refused (`GZ_SG_E_SWEEP_DEST`);
@@ -781,7 +788,7 @@ Under `local-api.md` (N5 at `:324`; the `at_join` row at `:220`), every spend an
 | the lobby key index high-water mark per epoch and branch (`0'`, `2'`) | the node's journal and the guard | 5.3: the signer allocates `key_index` |
 | `seat_key` per scope | the node's journal (`seat_key` field 10) | BD5 across restarts |
 | the pinned `payout_script` index per scope | the program's `payout_index` record | 5.10 P-4 |
-| held trees, per-scope sweep pin **[MILESTONE-ONLY]** (INTERIM; replaced in the real 1.0 by the design-2 recovery's pins) | program journal (`exit_destination`, `exit_hold`), passed back in `sweep_hold` | `signer.md` 2.3 check 8: "MUST be kept in the same durable store as the held tree"; row 229 (6.5) |
+| held trees, per-scope sweep pin, milestone-only (MT-68; INTERIM; replaced in the real 1.0 by the design-2 recovery's pins) | program journal (`exit_destination`, `exit_hold`), passed back in `sweep_hold` | `signer.md` 2.3 check 8: "MUST be kept in the same durable store as the held tree"; row 229 (6.5) |
 | the design-2 tree hold, both roles (#243 TH-1, 0x0207) | — (TH-1: rebuilt at every start from the proposals the node hands back) | MT-54, C569 (b); row 229 (6.5) |
 | per channel: `c`, own completed, other signed and its txid, the last signed state's balances and HTLC set | the program journal, passed in `ch_bind` | CN-13; 5.10 P-5; the reason VLS keeps state |
 | the channel index allocator (#241's P-1) | node journal | a `c` never reused in one signer life (D-lobbykeys-4 (b)) |
@@ -1040,7 +1047,7 @@ The process-separation test (10.1 SP-1) scans the program for every **forbidden*
 | Item | Why it may stay | Rule |
 |---|---|---|
 | KJ, KL, KH and their nonce keys, per `file_id` (0x0901) | symmetric file keys derived one way from MSK; none seals MSK, the seed or the words | `storage-encryption.md` 4.4 |
-| KC, KM, KN and their nonce keys (`unlock_result`) | the start counter and the change and receive marks; symmetric, derived one way from the seed; none seals a secret. The receive mark stays the program's word for the INTERIM sweep's D38 fallback [MILESTONE-ONLY] (D-s1design-13) | 4.4, 10.3 to 10.5 |
+| KC, KM, KN and their nonce keys (`unlock_result`) | the start counter and the change and receive marks; symmetric, derived one way from the seed; none seals a secret. The receive mark stays the program's word for the INTERIM sweep's D38 fallback, milestone-only (MT-68; D-s1design-13) | 4.4, 10.3 to 10.5 |
 | The KB subkeys: KWB, KWP, KWL, KA, KDG, KDS | KB is the OS store's key, not the seed's, and the locked watcher needs them | 4.4, 8.1 |
 | `dpk`, the diagnostics public key (`unlock_result`) | public; `dsk` stays in the signer | `diagnostics.md` 9.2 |
 | `program_key` outputs (0x0908) | none at S1 (the label list is empty) | 7.1 |
@@ -1279,7 +1286,7 @@ Days are build-server working days of one builder, gates included, reviews not.
     The critical path is the longest track, then S1-8: 26-36 days. "S1 lands" falls around 2027-02-16 to 2027-03-02, plus review rounds, inside the 2027-04-10 checkpoint.
   - **With two builders:** about 30-42 days each, with stalls on the dependencies. That is about 2027-03-02 to 2027-04-01 with review rounds, which keeps about one to five weeks of margin.
   - **With one builder:** 60-83 days, about 2027-04-05 to 2027-05-06, which **misses the checkpoint**. **At least two builders are needed,** and three give real margin.
-  - **What can be cut if the checkpoint is at risk** (the owner's to choose): S1-13 (4-6 days) can follow "S1 lands", with host servers on the child mode and its stated limits until then **[MILESTONE-ONLY]** (D-s1design-29).
+  - **What can be cut if the checkpoint is at risk** (the owner's to choose): S1-13 (4-6 days) can follow "S1 lands", with host servers on the child mode and its stated limits until then (milestone-only, MT-66; D-s1design-29).
 - **What would move it:**
   - Slice 2b (#246, `SIGNING-64.md`; 2027-01-31 → 02-23) rewrites `core/signing` (a sparse slot pool, 65 participants, 512 items), the code S1-2 changes. The order chosen is S1-2 first, at about 2027-01-17 → 01-26 after S1-1 (D-s1design-24; revsp1b nit). If 2b starts first, S1-2 moves after 02-23 and the critical path grows by about three weeks.
   - #243's TH-1 code (SL2-B9 B9-3), which has no date in plan draft 5 (revsp1a R2-L5). S1-9a does not need it. If B9-3 is not merged when S1-9a ends, S1-9b waits, and "S1 lands" still happens with INTERIM creation rounds checked and design-2 creation rounds **refused** by the purpose table (fail closed), until S1-9b lands.

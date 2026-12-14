@@ -404,7 +404,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c30-4-permanent-rules-met-while-marking-left" title="4. Permanent rules met while marking, left unmarked">4. Permanent rules met while marking, left unmarked</a>
 <a class="sec" href="#c30-5-decisions" title="5. Decisions">5. Decisions</a></nav>
 <main>
-<p class="lead">Every project document in one file. Closed, it is a list of contents; open a line to read that part, or use "Open all" for the complete text. Built on 2026-12-12 from the repository's documents. The illustrated summary with diagrams is <a href="design.html">design.html</a>.</p>
+<p class="lead">Every project document in one file. Closed, it is a list of contents; open a line to read that part, or use "Open all" for the complete text. Built on 2026-12-14 from the repository's documents. The illustrated summary with diagrams is <a href="design.html">design.html</a>.</p>
 <section class="chapter" id="c1"><h2>Start here</h2><p class="desc">Terms, facts, decisions in force, and how sure we are of each claim.</p><p class="file">Gazpacho knowledge base · <code>docs/KNOWLEDGE-BASE.md</code></p>
 <div class="intro"><p>The single place to start. It gathers what has been learned and decided, says how sure we are of each thing, and points to the document that holds the detail. Updated 2026-11-12. Update it whenever a decision is made or a fact is checked.</p></div>
 <details id="c1-1-where-everything-is"><summary>1. Where everything is</summary><div class="body"><div class="tw"><table>
@@ -13229,7 +13229,7 @@ docs/      plan, assessment, user guides
 <p>The owner calls today's build <strong>the first milestone</strong> and the full feature set <strong>the real 1.0</strong> (tentative Q21 (a), 2026-12-09; <code>full-scope/README.md</code> 1.1). This file lists every measure of the specifications and design notes that exists only because of the first milestone's choices, every place it is marked, and what replaces it. The marker is defined in <code>spec/PROTOCOL.md</code> 14 and in <code>CONTRIBUTING.md</code>; <code>tools/check-milestone-marks.py</code> checks that every marker has its row in section 2 and every row its marker.</p>
 <p><strong>How to read a marker.</strong> The rule it marks stays in force for the first milestone. It is not a design for the real 1.0: a design for the real 1.0 starts from the file named under "Designed in", never from the marked text.</p>
 <p><strong>Old release names.</strong> "1.0.0" in the specifications means the first milestone; "1.1.0" names features now in the real 1.0. Where such a statement is itself a measure it is marked; the other mentions are labels (<code>spec/PROTOCOL.md</code> 14).</p></div>
-<details id="c30-1-the-measures"><summary>1. The measures</summary><div class="body"><p>16 measures, 55 markers.</p>
+<details id="c30-1-the-measures"><summary>1. The measures</summary><div class="body"><p>18 measures, 59 markers.</p>
 <div class="tw"><table>
 <thead>
 <tr>
@@ -13268,7 +13268,25 @@ docs/      plan, assessment, user guides
 <td><code>spec/exit.md</code> 7.4</td>
 <td>the design-2 build (DESIGN-2-BUILD 2.4 (c)), before any member balance; the timeout branch must not survive it (exit open point 40)</td>
 <td>—</td>
-<td>MT-09, MT-29</td>
+<td>MT-09, MT-29, MT-68</td>
+</tr>
+<tr>
+<td>The child mode on host servers</td>
+<td>S1-13 (the signer service) may follow "S1 lands" if the owner defers it (D-s1design-29)</td>
+<td>a host server runs the signer service; the child mode stays for desktops</td>
+<td><code>docs/notes/signer-process.md</code> 3.4</td>
+<td>S1-13</td>
+<td>—</td>
+<td>MT-66</td>
+</tr>
+<tr>
+<td>The in-process signer link in the release build</td>
+<td>Until "S1 lands" the release build may still link the signer in the process</td>
+<td>the release build links only the client; the in-process link stays for unit tests only</td>
+<td><code>docs/notes/signer-process.md</code> 3.2</td>
+<td>"S1 lands" (2027-04-10 latest)</td>
+<td>—</td>
+<td>MT-67</td>
 </tr>
 <tr>
 <td>Advanceless tree</td>
@@ -13340,7 +13358,7 @@ docs/      plan, assessment, user guides
 <td><code>docs/full-scope/01-early-leave.md</code> 4.3; <code>docs/full-scope/01-early-leave.md</code> 10</td>
 <td>the rotation build (04), where Q17 is revisited</td>
 <td>Q4; Q17 (a); row 266</td>
-<td>MT-04, MT-36, MT-42</td>
+<td>MT-04, MT-36, MT-42, MT-65</td>
 </tr>
 <tr>
 <td>Member cap of 23 (about 10 with payouts)</td>
@@ -14010,6 +14028,50 @@ docs/      plan, assessment, user guides
 <td>when no design-2 factory saved under rule 0 is live</td>
 <td>OD-16</td>
 </tr>
+<tr>
+<td>MT-65</td>
+<td><code>docs/notes/signer-process.md</code> section 5.4</td>
+<td>0x0208, key handover: not built in S1</td>
+<td>No key handover</td>
+<td>Owner decision Q4: none in the first milestone (its "1.0", relabelled)</td>
+<td>still excluded until revisited at the rotation build (owner Q17 (a), choice EL-C2), with the stateless leaf release (b') added beside cooperative signing</td>
+<td><code>docs/full-scope/01-early-leave.md</code> 4.3; <code>docs/notes/signer-process.md</code> 5.4</td>
+<td>the rotation build (04), where Q17 is revisited</td>
+<td>Q4; Q17 (a); row 266</td>
+</tr>
+<tr>
+<td>MT-66</td>
+<td><code>docs/notes/signer-process.md</code> section 1.3</td>
+<td>host servers on the child mode, with its stated limit</td>
+<td>The child mode on host servers</td>
+<td>S1-13 (the signer service on host servers) may follow "S1 lands" if the owner defers it (D-s1design-29)</td>
+<td>a host server runs the signer service; the child mode stays for desktops</td>
+<td><code>docs/notes/signer-process.md</code> 3.4</td>
+<td>S1-13</td>
+<td>—</td>
+</tr>
+<tr>
+<td>MT-67</td>
+<td><code>docs/notes/signer-process.md</code> section 3.2</td>
+<td>the in-process signer link in the release build</td>
+<td>The in-process signer link in the release build</td>
+<td>The separate signer lands piece by piece; until "S1 lands" the release build may still link the signer in the process</td>
+<td>the release build links only the client, <code>program_release_build</code> asserts it; the in-process link stays for unit tests only</td>
+<td><code>docs/notes/signer-process.md</code> 3.2</td>
+<td>"S1 lands" (2027-04-10 latest)</td>
+<td>—</td>
+</tr>
+<tr>
+<td>MT-68</td>
+<td><code>docs/notes/signer-process.md</code> section 5.7</td>
+<td>the signer's INTERIM sweep range 0x0501 to 0x05FF</td>
+<td>The host's INTERIM recovery (P5) by host-only timeout</td>
+<td>On INTERIM trees the host takes back its signet coins by the timeout</td>
+<td>the design-2 host recovery: closes, rotation and forced exits, then sweeping its commitment outputs and the spare before E (E-5, open point 40)</td>
+<td><code>spec/exit.md</code> 7.4</td>
+<td>the design-2 build (DESIGN-2-BUILD 2.4 (c)), before any member balance; the timeout branch must not survive it (exit open point 40)</td>
+<td>—</td>
+</tr>
 </tbody>
 </table></div></div></details>
 <details id="c30-3-not-marked-here-places-an-open-pull-re"><summary>3. Not marked here: places an open pull request rewrites</summary><div class="body"><p>Pull request #215 (the leaf-kickoff payout, proposed, draft) rewrites <code>spec/exit.md</code> 3.1, 3.3, 6.4 and 6.5 and <code>spec/safety-rule.md</code> C5 to C8. Markers there would collide with it, so these are listed in #215's body instead, to be marked when it merges (by #215 or the next pull request touching those sections), and numbered then:</p>
@@ -14110,7 +14172,7 @@ docs/      plan, assessment, user guides
 {
  "about": "Not displayed. Sources and conventions for readers working from this file alone. The full text of every document is in the page itself, inside the collapsed sections.",
  "repository": "https://github.com/gazpacho-wallet/gazpacho",
- "built": "2026-12-12",
+ "built": "2026-12-14",
  "wording": "Say host (the papers say LSP) and member (client). Never say staking; say hosting, providing liquidity, fees.",
  "authoritative": "The Markdown files in the repository. This page is generated from them by tools/build-handbook.py.",
  "chapters": [
