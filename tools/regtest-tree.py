@@ -21,7 +21,7 @@ It starts its own regtest bitcoind (own datadir, own RPC port on 127.0.0.1,
 listen=0, no peers), runs, and stops it. THE KEYS ARE TEST KEYS.
 
 usage: tools/regtest-tree.py BITCOIND_BIN_DIR DATADIR TREE_REGTEST [--port P] [--members N]
-  BITCOIND_BIN_DIR  holds bitcoind and bitcoin-cli (29.1 or later)
+  BITCOIND_BIN_DIR  holds bitcoind and bitcoin-cli (29.2 or later: tools/core-floor.py)
   DATADIR           a fresh directory; created; never a live node's
   TREE_REGTEST      the built tests/regtest/tree_regtest
 """
@@ -171,6 +171,15 @@ def factory(node, tool, n, addr, label, alone_must_fail):
     return len(nodes)
 
 
+def require_core_floor(bindir):
+    """Bitcoin Core 29.2 or later (tools/core-floor.py, CVE-2025-62861), or the run stops with the reason."""
+    r = subprocess.run([sys.executable, "-I", os.path.join(os.path.dirname(os.path.abspath(__file__)), "core-floor.py"),
+                        bindir], capture_output=True, text=True, timeout=120)
+    if r.returncode != 0:
+        sys.exit((r.stderr or r.stdout).strip() or "FAIL: tools/core-floor.py refused " + bindir)
+    print(r.stdout.strip())
+
+
 def main():
     a = sys.argv[1:]
     if len(a) < 3:
@@ -182,6 +191,7 @@ def main():
         sys.exit("DATADIR already holds a regtest chain: give a fresh directory")
     ver = run([os.path.join(bindir, "bitcoind"), "-version"]).splitlines()[0]
     print(ver)
+    require_core_floor(bindir)
     total = 0
     for floor, label, must_fail in (("0.00001", "node floor 1 sat/vB (before 29.1)", True),
                                    ("0.000001", "node floor 0.1 sat/vB (29.1 default)", False)):

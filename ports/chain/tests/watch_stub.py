@@ -84,10 +84,14 @@ def txid(raw):
 def package_answer(body, ok):
     ids = [txid(bytes.fromhex(h)) for h in json.loads(body)]
     if ok:
-        results = {i: {"txid": i, "vsize": 61, "fees": {"base": 0.000001}} for i in ids}
+        # as the real servers' electrs writes it: absent fields null
+        results = {i: {"txid": i, "other-wtxid": None, "vsize": 61,
+                       "fees": {"base": 0.000001, "effective-feerate": None, "effective-includes": None},
+                       "error": None} for i in ids}
         return {"package_msg": "success", "tx-results": results, "replaced-transactions": []}
     errors = ["min relay fee not met, 0 < 61", "bad-txns-inputs-missingorspent"]
-    results = {i: {"txid": i, "error": errors[min(n, 1)]} for n, i in enumerate(ids)}
+    results = {i: {"txid": i, "other-wtxid": None, "vsize": None, "fees": None, "error": errors[min(n, 1)]}
+               for n, i in enumerate(ids)}
     return {"package_msg": "transaction failed", "tx-results": results,
             "replaced-transactions": []}
 

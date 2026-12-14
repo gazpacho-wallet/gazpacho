@@ -101,8 +101,8 @@
 #include "gazpacho/ports.h"
 
 /* The list one node call may fill, at most (see SIZING). */
-#define GZ_NODE_LIST_ACTIONS 2048  /* with the signing engine's worst step (P4.3) and the exit engines' (P5) */
-#define GZ_NODE_LIST_BYTES   (4096u * 1024u)   /* with the signing engine's worst step (P4.3) */
+#define GZ_NODE_LIST_ACTIONS 3008  /* with the signing engine's worst step (P4.3), the exit engines' (P5) and the channel part's (its tip rebroadcasts and its payments: SL2-E2b) */
+#define GZ_NODE_LIST_BYTES   (4608u * 1024u)   /* with the signing engine's worst step (P4.3), the exit engines' and the channel part's with its payments (test builds need 4,615,682) */
 
 /* Timers the node may have set at once: the program's table holds this many.
  * core/node keeps the engines' budgets within it by a static assertion. */
@@ -136,6 +136,7 @@
 #define GZ_AREA_ROUND     0x0002u
 #define GZ_AREA_FUNDING   0x0003u
 #define GZ_AREA_NODE      0x0004u
+#define GZ_AREA_CHANNEL   0x0005u   /* the channel part (journal.md 9.2; SL2-E1a) */
 #define GZ_AREA_EXIT      0x0007u   /* the exit engine (spec/exit.md 6.8; journal.md 9.1) */
 #define GZ_AREA_WATCH     0x0008u   /* its spend_seen records */
 #define GZ_AREA_API       0x000du
@@ -321,8 +322,17 @@ typedef struct {
      * automatic start waits); a host with no port begins no round. Members
      * need none. */
     const void *wallet;
+    /* The channel part's port to the program's signer (a gz_chan_port_t,
+     * core/node gazpacho/chan_port.h; SL2-E1a), for the node's whole life.
+     * NULL, or no `secp` or `sign_mem`: no channel part (channel messages are
+     * dropped and counted). */
+    const void *chan;
     uint32_t funding_burial;           /* the burial depth B (0: Slice 1's 3) */
     gz_member_signing_t member_signing;/* composite-node.md 12.2; AT_JOIN by default */
+    /* The absolute fee cap on automatic spends, sat (register row 239;
+     * gazpacho/feecap.h): 0 is GZ_FC_DEFAULT_SAT. The channel part's
+     * penalties and every exit engine judge their spends by it. */
+    uint64_t auto_fee_cap_sat;
     gz_node_crypto_t crypto;           /* signatures for the lobbies; all NULL: no lobby opens */
     /* The exit engines (core/exit; exitslot.c): ONE table of engines, keyed by
      * factory, in the caller's memory, at least gz_node_exit_size() bytes,
@@ -385,6 +395,13 @@ typedef struct {
                                         * lobby Retry as if no partial signature were out, so the next attempt
                                         * reuses the old plan and outpoint (a host that breaks H11: S9 step 2's
                                         * member refusal) */
+    uint32_t test_pay_live;            /* test builds only (GZ_TEST_KINDS): every channel is taken as a design-2
+                                        * factory's past the gate, with stop dates, the package and copy checks
+                                        * passed, so a payment runs end to end (rev206b M-2); a CHP_CMD_OPEN
+                                        * field 28 gives the member an opening balance. Never in a release. */
+    uint32_t test_gate_failed;         /* test builds only (GZ_TEST_KINDS): every channel's factory fails the
+                                        * zero-balance gate, as after a restore or a builder change (CN-18): a
+                                        * member holding a balance freezes. Never in a release. */
     uint32_t test_unfinished_ms;       /* test builds only (GZ_TEST_KINDS): a member's Unfinished round is
                                         * Abandoned after this long, not SG_UNFINISHED_MS (0: that) */
 } gz_node_config_t;
@@ -502,17 +519,31 @@ gz_status_t gz_node_error_status(const gz_node_t *node);
 #define GZ_NODE_EXIT_ENGINE_WATCHES \
     (GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES > GZ_NODE_EXIT_WATCHES ? GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES \
                                                                           : GZ_NODE_EXIT_WATCHES)
+/* The channel part's budget, a member's only (a host's channel part watches
+ * nothing; its budget is 0): four channels, each its funding output, the
+ * inputs of its 49 penalties (SL2-E1b, rev2nd200 M-1) and the outpoints of
+ * up to 16 locked-watcher claims (C486, qrstack M-1); core/node/internal.h
+ * checks it equals CHP_MAX_WATCHES. */
+#define GZ_NODE_CHAN_WATCHES 264
+/* The budgets that depend on the node's role, the larger role's: a host's
+ * exit engines (P5), or a member's exit engines and channel part. */
+#define GZ_NODE_ROLE_WATCHES                                                                  \
+    (GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES > GZ_NODE_EXIT_WATCHES + GZ_NODE_CHAN_WATCHES \
+         ? GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES                                     \
+         : GZ_NODE_EXIT_WATCHES + GZ_NODE_CHAN_WATCHES)
 /* The most watches a node asks for at once, over all its engines (action.h,
  * WATCHES): exactly the sum of the budgets (core/node/internal.h), 128 before
- * the exit engines and theirs (the larger role's). A chain backend must hold
- * at least this many: the program checks it at build time (program/pchain.c). */
+ * the role's (GZ_NODE_ROLE_WATCHES), and the cooperative close's. A chain
+ * backend must hold at least this many: the program checks it at build time
+ * (program/pchain.c). */
 /* The cooperative close's watches (closeslot.c), on the exit engines' budget: for each of GZ_NODE_CLOSES
  * closes at once, its funding outpoint and every signed attempt's txid (GZ_CM_MAX_ATTEMPTS, 4). A close's
  * entry is held while it has something to keep (a check, a plan to resume, a pause, a partial signature out,
  * a held close, the person's standing word); an idle one is given to another factory. As many as the exit
- * area's factories (GZ_NODE_EXIT_PLANS), so that a node can close every factory it tracks (revcl2b M1). */
+ * area's factories (GZ_NODE_EXIT_PLANS), so that a node can close every factory it tracks (revcl2b M1).
+ * Both roles close, so it is not part of the role's share. */
 #define GZ_NODE_CLOSES 16
 #define GZ_NODE_CLOSE_WATCHES (GZ_NODE_CLOSES * 5u)
-#define GZ_NODE_MAX_WATCHES (128 + (int)GZ_NODE_EXIT_ENGINE_WATCHES + (int)GZ_NODE_CLOSE_WATCHES)
+#define GZ_NODE_MAX_WATCHES (128 + (int)GZ_NODE_ROLE_WATCHES + (int)GZ_NODE_CLOSE_WATCHES)
 
 #endif

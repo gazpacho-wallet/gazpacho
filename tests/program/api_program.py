@@ -370,6 +370,10 @@ def gate_after_seat_ends(exe):
             lids.append(lid)
             st, lo = m.call("GET", "/lobbies/" + lid)
             digest = ((lo or {}).get("terms") or {}).get("current", {}).get("digest")
+            # rev2nd194 M1: this program signs INTERIM trees, which pay nobody at the end date, so the
+            # join screen gets no design-2 exit cost (exit_cost null) until the design-2 lobby profile exists.
+            check(lo is not None and "exit_cost" in lo and lo["exit_cost"] is None,
+                  "gate: member %d gets no design-2 exit cost on an INTERIM lobby" % (n + 1), (lo or {}).get("exit_cost"))
             st, j = m.pcall("POST", "/lobbies/%s/join" % lid, {"request_id": "GateSeatEndsJoin%03d" % n, "seen_current_digest": digest,
                                                                "ready": True, "passphrase": PASS})
             you = {}
@@ -585,10 +589,22 @@ def main():
         check(200 <= st < 300 and op and str(op.get("id", "")).startswith("lob_") and op.get("stage") == "open",
               "open: the hosted lobby itself, with its id and stage", (st, op))
         # the limit holds (storage: one password check a second): a sign-in at once after
-        # the open's check is refused 429 rate_limited with retry_after_s, never checked
-        st, e = p.call("POST", "/session", {"passphrase": PASS})
+        # a check is refused 429 rate_limited with retry_after_s, never checked. The
+        # storage counts in whole seconds (blocked until the next second), so a sign-in
+        # that lands past a second boundary is rightly checked; the open's answer waits
+        # for its view object, which under load can cross that boundary (CI run
+        # 48758054832). An accepted sign-in is itself a fresh check: the next sign-in,
+        # sent at once, must be refused, unless that pair too straddles a boundary.
+        # Five pairs cannot all do so; a limiter that never refuses still fails here.
+        tries = []
+        for _ in range(5):
+            st, e = p.call("POST", "/session", {"passphrase": PASS})
+            tries.append((st, (e or {}).get("code")))
+            if st != 200:
+                break
+            p.session = e.get("session") or p.session   # the sign-in's session takes over (handover)
         check(st == 429 and e and e.get("code") == "rate_limited" and ((e.get("params") or {}).get("retry_after_s") or 0) >= 1,
-              "a second password check within the second: 429 rate_limited with retry_after_s", (st, e))
+              "a second password check within the second: 429 rate_limited with retry_after_s", (st, e, tries))
         st, hl = p.call("GET", "/host/lobbies/" + str((op or {}).get("id")))
         check(st == 200 and hl and hl.get("id") == (op or {}).get("id"), "the opened lobby reads back", (st, hl))
         host = NOBODY_KEY + "@127.0.0.1:%d" % free_port()

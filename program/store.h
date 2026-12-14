@@ -134,6 +134,9 @@ int gzp_journal_store_open(gzp_store_t *out, const char *dir, struct gzp_wallet 
 uint64_t gzp_journal_store_incarnation(const gzp_store_t *s);
 /* begin() refused by the start rule: 1 behind, 2 possibly old, else 0. */
 int gzp_journal_store_behind(const gzp_store_t *s);
+/* The journal's file_id (storage 5.3), for the penalty file's entries
+ * (8.7.6 type 2): 1 and out, or 0 (another store, or none known). */
+int gzp_journal_store_file_id(const gzp_store_t *s, uint8_t out[16]);
 /* Every batch and record of the journal, read only, as output lines
  * (journal-batch, journal-record with the record's bytes in hex in the test
  * build). 0, or -1 with a reason in err. Takes the journal's lock. */

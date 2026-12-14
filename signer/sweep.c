@@ -45,6 +45,29 @@ static sg_held_t *held_of(gz_signer_t *sg, const uint8_t scope[32])
     return NULL;
 }
 
+/* C569 (c), [MILESTONE-ONLY] MT-54 (spec/channel.md 2): may a channel whose
+ * kickoff and leaf have these txids be bound under `scope`? Yes when both are
+ * transactions of the tree held for the scope; no when a tree is held and
+ * either is not in it. With no tree held: yes, until the signer holds a tree
+ * for both roles (C569 (b), SL2-B9), allowed only while the zero-balance gate
+ * keeps every member at zero. */
+int sg_held_names(const gz_signer_t *sg, const uint8_t scope[32], const uint8_t kickoff[32], const uint8_t leaf[32])
+{
+    size_t i;
+    uint32_t j;
+    int k = 0, l = 0;
+    for (i = 0; i < GZ_SG_SWEEP_MAX_TREES; i++) {
+        const sg_held_t *h = &sg->held[i];
+        if (!h->used || memcmp(h->slot.scope, scope, 32) != 0) continue;
+        for (j = 0; j < h->n_nodes && j < GZ_TREE_MAX_NODES; j++) {
+            if (memcmp(h->txid[j], kickoff, 32) == 0) k = 1;
+            if (memcmp(h->txid[j], leaf, 32) == 0) l = 1;
+        }
+        return k && l;
+    }
+    return 1;
+}
+
 void sg_sweep_forget(gz_signer_t *sg, const uint8_t scope[32])
 {
     sg_held_t *h = held_of(sg, scope);

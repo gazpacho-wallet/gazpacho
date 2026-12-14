@@ -62,6 +62,7 @@ size_t gz_timer_budget(const gz_node_t *c, int eng)
     if (eng == ENG_NODE) return NP_MAX_TIMERS;
     if (eng == ENG_SIGN) return 1;      /* the engine's one tick timer */
     if (eng == ENG_FUNDING) return GZ_FUND_MAX_TIMERS;
+    if (eng == ENG_CHAN) return 0;      /* the channel part sets no timer */
     if (eng == ENG_EXIT) return gz_cl_on(c) ? BUDGET_EXIT : 0;   /* the exit engines set none; the close one */
     if (eng >= ENG_SLOT0) return c->slots[eng - ENG_SLOT0].kind == SLOT_KIND_LOBBY ? LS_MAX_TIMERS : TS_MAX_TIMERS;
     return TE_MAX_TIMERS;

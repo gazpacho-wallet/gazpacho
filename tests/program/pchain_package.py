@@ -102,10 +102,14 @@ class H(http.server.BaseHTTPRequestHandler):
             if json.loads(body) != [PARENT, CHILD]:
                 return self.reply(400, "unexpected package")
             if MODE["m"] == "refuse":
-                res = {t: {"txid": t, "error": "min relay fee not met"} for t in (TX_A, TX_SP)}
+                # as the real servers' electrs writes it: absent fields null
+                res = {t: {"txid": t, "other-wtxid": None, "vsize": None, "fees": None,
+                           "error": "min relay fee not met"} for t in (TX_A, TX_SP)}
                 return self.reply(200, json.dumps({"package_msg": "transaction failed", "tx-results": res,
                                                     "replaced-transactions": []}), "application/json")
-            res = {t: {"txid": t, "vsize": 61} for t in (TX_A, TX_SP)}
+            res = {t: {"txid": t, "other-wtxid": None, "vsize": 61,
+                       "fees": {"base": 2.4e-6, "effective-feerate": None, "effective-includes": None},
+                       "error": None} for t in (TX_A, TX_SP)}
             return self.reply(200, json.dumps({"package_msg": "success", "tx-results": res,
                                                 "replaced-transactions": []}), "application/json")
         self.reply(404, "Not Found")

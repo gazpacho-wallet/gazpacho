@@ -336,7 +336,8 @@ typedef struct {
 } gz_journal_seal_t;
 
 /* 1 if a batch holding a record of this type is anchored (storage 6.2):
- * guard, exposure, round_signed, funding_signed, start_sent. */
+ * guard, exposure, round_signed, funding_signed, start_sent, and the channel
+ * records journal.md 9.2 marks (0x00050002 to 0x0005000e). */
 int gz_journal_type_anchored(uint32_t type);
 
 /* gz_journal_scan for the sealed format. */

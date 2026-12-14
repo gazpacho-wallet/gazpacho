@@ -43,6 +43,8 @@
 #include <stdint.h>
 #include <string.h>
 
+static void sg_join_saves(gz_node_t *c, gz_action_list_t *out, size_t from);
+
 /* ---- small helpers -------------------------------------------------------- */
 
 static int sg_same(const void *a, const void *b, size_t n) { return memcmp(a, b, n) == 0; }
@@ -429,13 +431,49 @@ static gz_status_t sg_outcome(void *ctx, const gz_sign_outcome_t *o, gz_action_l
     /* Funding, after the lobby's save and in the same bracket: the host applies H1's verdict (AUTO signs,
      * saves, broadcasts), or, its exit plan refused, drops the funding's plan (released, Failed; nothing
      * signed or sent; rev162 H1); a member starts to watch the funding from its ack (P4.6). */
-    /* A member's exit plan, from its ack: the lobby and the round are held now (crypto re-check of #135). */
-    if (!c->cfg.host && o->kind == GZ_SIGN_OUTCOME_FUNDING) gz_xs_want_plan(c, o->scope);
+    /* A member's exit plan, made now from its ack, in the ack's own batch (the engine calls this after its
+     * round_completed save and before the ack leaves): exit.md 3.3 and 6.6 want the path journaled and in
+     * the bundle before round_ack (rev207b M-1). The lobby and the round are held now (crypto re-check of
+     * #135); a plan that cannot be made here is tried again at every tip (H3). */
+    if (!c->cfg.host && o->kind == GZ_SIGN_OUTCOME_FUNDING) {
+        size_t from = out->count;
+        if ((st = gz_xs_plan_at_ack(c, o->scope, out)) != GZ_OK) return st;
+        for (size_t k = from; k < out->count; k++) {   /* exit_plan is the exit engine's save (handoff.c: owners) */
+            if (k - c->base >= GZ_NODE_LIST_ACTIONS) return gz_c_bug(c, ENG_EXIT);
+            c->owner[k - c->base] = (int8_t)ENG_EXIT;
+        }
+        sg_join_saves(c, out, from);
+    }
     if (c->fund_on && o->kind == GZ_SIGN_OUTCOME_FUNDING) {
         if (!c->cfg.host) return gz_fd_member_acked(c, o, out);
         return plan_refused ? gz_fd_host_drop(c, o->scope, out) : gz_fd_apply(c, o->scope, out);   /* RULE-NODE:EXIT_REFUSED_DROPS */
     }
     return GZ_OK;
+}
+
+/* The saves from `from` on moved up, in order, to just after the last save before them, so the bracket's
+ * merge (handoff.c) puts them in that save's batch: the member's exit_plan in its ack's batch, with
+ * round_completed and the lobby's Funding (rev207b M-1). An action they pass waits for them as well
+ * (runner rule 2), which only delays it. */
+static void sg_join_saves(gz_node_t *c, gz_action_list_t *out, size_t from)
+{
+    size_t s = from;
+    while (s > c->base && out->slots[s - 1].kind != GZ_ACTION_SAVE) s--;
+    if (s == c->base) return;                                   /* no save before them: nothing to join */
+    for (size_t i = from; i < out->count; i++) {
+        gz_action_t a;
+        int8_t o;
+        if (out->slots[i].kind != GZ_ACTION_SAVE) continue;
+        if (i != s) {
+            a = out->slots[i];
+            o = c->owner[i - c->base];
+            memmove(&out->slots[s + 1], &out->slots[s], (i - s) * sizeof out->slots[0]);
+            memmove(&c->owner[s + 1 - c->base], &c->owner[s - c->base], (i - s) * sizeof c->owner[0]);
+            out->slots[s] = a;
+            c->owner[s - c->base] = o;
+        }
+        s++;
+    }
 }
 
 /* After a call of the signing engine: each lobby an outcome reached takes its after-step (its gates, its
@@ -627,11 +665,14 @@ int gz_sg_exit_input(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t 
 }
 
 /* A member's conditions for the safe-to-sign checks, from its lobby's limits (terms.md 9). */
-static void sg_conditions(const gz_lobby_handoff_t *h, gz_tree_conditions_t *cond)
+void gz_node_sign_conditions(const gz_lobby_handoff_t *h, gz_tree_conditions_t *cond)
 {
     sg_exit_conditions(cond);
     cond->min_own_channel_sat = h->limits ? h->limits->min_channel_sat : 0;
     cond->max_tree_feerate = h->limits ? h->limits->max_tree_feerate : 0;
+    /* terms.md 9 (S3): a proposal below the member's floor max(100, min_tree_feerate) is refused
+     * at signing (C8, reason 9), not only by the lobby's comparison (rev2nd194 M2). */
+    cond->min_tree_feerate = gz_terms_floor(h->limits);
     /* Slice 1: the spare-liquidity delay is the import's default on both sides. */
     cond->min_lstock_delay = cond->max_lstock_delay = GZ_TREE_LSTOCK_DEFAULT;
     cond->min_members = h->min_members;
@@ -668,7 +709,7 @@ static uint16_t sg_build(void *ctx, const gz_sign_build_in_t *in, gz_sign_def_t 
     gz_tree_verdict_t v;
     if (!gz_lobby_member_accepted(&s->lobby.m, in->msg->check_id, in->msg->attempt, &h)) return GZ_SIGN_BUILD_IGNORE;   /* RULE-NODE:ACCEPTED_ONLY */
     if (!sg_crypto(c) || !c->cfg.tree_import) return 9;
-    sg_conditions(&h, &cond);
+    gz_node_sign_conditions(&h, &cond);
     memset(&mi, 0, sizeof mi);
     mi.outer = h.terms;
     mi.outer_digest = h.scope;
@@ -684,6 +725,7 @@ static uint16_t sg_build(void *ctx, const gz_sign_build_in_t *in, gz_sign_def_t 
     mi.own_factory_key = in->own_factory_key;
     mi.own_contribution_key = in->own_contribution_key;
     mi.cond = &cond;
+    mi.profile = gz_tree_member_profile(h.terms);   /* INTERIM until a design-2 lobby profile exists */
     mi.tip = c->tip;
     mi.exposures = in->exposures; mi.n_exposures = in->n_exposures;
     mi.unresolved = in->unresolved; mi.n_unresolved = in->n_unresolved;

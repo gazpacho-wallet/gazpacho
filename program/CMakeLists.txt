@@ -10,13 +10,18 @@
 # The release binary's symbols are checked (program_release_build, T12).
 
 set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c exitport.c api_recover.c api_close.c testping.c
-                view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c)
+                pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c)
 
-foreach(variant release test)
+foreach(variant release test off28)
   if(variant STREQUAL "release")
     set(lib gazpacho_program)
     set(net gazpacho_net)
     set(node gazpacho_node)
+  elseif(variant STREQUAL "off28")
+    # The test build with the node's rule 28 off (row 234): its test only.
+    set(lib gazpacho_program_test_off28)
+    set(net gazpacho_net_testkinds)
+    set(node gazpacho_node_test_off28)
   else()
     set(lib gazpacho_program_test)
     set(net gazpacho_net_testkinds)
@@ -31,12 +36,15 @@ foreach(variant release test)
     # The test build links the storage library's test entry point (the
     # parameter floor of --test-kdf-floor); the release build never does.
     set(sc gazpacho_storage_crypto_test)
-    add_library(${lib} STATIC ${GZP_SOURCES} journal_standin.c store_powercut.c keys_standin.c)
+    # The channel port over the signer (SL2-E1a): channels open only through
+    # the test build's command until the held tree's leaves are built (SL2-B9).
+    add_library(${lib} STATIC ${GZP_SOURCES} journal_standin.c store_powercut.c keys_standin.c chan_signer.c)
+    target_link_libraries(${lib} PUBLIC gazpacho_signer)
   endif()
   target_include_directories(${lib} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(${lib} PUBLIC ${node} ${net} gazpacho_wallet_keys gazpacho_chain gazpacho_journal ${sc} gazpacho_api gazpacho_tree_import gazpacho_wallet_tx gazpacho_funding gazpacho_signer OpenSSL::Crypto)
   target_compile_options(${lib} PRIVATE ${GZ_NEW_CODE_WARNINGS})
-  if(variant STREQUAL "test")
+  if(NOT variant STREQUAL "release")
     target_compile_definitions(${lib} PUBLIC GZP_TEST_BUILD=1)
   endif()
   # The chain servers are reached over HTTPS through libcurl. Without it (the
@@ -55,6 +63,10 @@ target_compile_options(gazpacho PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_executable(gazpacho-test main.c)
 target_link_libraries(gazpacho-test PRIVATE gazpacho_program_test)
 target_compile_options(gazpacho-test PRIVATE ${GZ_NEW_CODE_WARNINGS})
+
+add_executable(gazpacho-test-off28 main.c)
+target_link_libraries(gazpacho-test-off28 PRIVATE gazpacho_program_test_off28)
+target_compile_options(gazpacho-test-off28 PRIVATE ${GZ_NEW_CODE_WARNINGS})
 
 # A BOLT 8 client that completes the handshake and then never sends init
 # (T6). Uses conn.h, which the program itself never does.
@@ -79,6 +91,11 @@ gz_add_test(program_exitport ${CMAKE_SOURCE_DIR}/tests/program/test_exitport.c g
 # wrapped at link time); a randomized run of the interface; under valgrind;
 # and the constant-time check (memcheck with the seed marked secret).
 gz_add_test(program_keys ${CMAKE_SOURCE_DIR}/tests/program/test_keys.c gazpacho_program_test)
+# G35 (B0-5): keys for one lobby only. One wallet in two lobbies shares no member key
+# (key port and signer), a lobby's key signs only in its lobby, the same words give the
+# same keys and a restore's epoch only new ones (docs/notes/lobby-keys-check.md).
+gz_add_test(program_lobby_keys ${CMAKE_SOURCE_DIR}/tests/program/test_lobby_keys.c gazpacho_program_test)
+target_link_libraries(test_program_lobby_keys PRIVATE gazpacho_signer_lobby_test_keys)
 add_executable(test_program_keys_rare ${CMAKE_SOURCE_DIR}/tests/program/test_keys_rare.c)
 target_link_libraries(test_program_keys_rare PRIVATE gazpacho_program_test)
 target_link_options(test_program_keys_rare PRIVATE -Wl,--wrap=HMAC,--wrap=gzw_wipe)
@@ -196,10 +213,27 @@ if(Python3_Interpreter_FOUND)
   # engines, hand-off batches, node errors, routing gates, slot generations,
   # the watch registry; contract v2's T1, T2 (steps 1 and 2) and T7.
   foreach(t composite resend_on_connect links envelope)
+    set(_extra)
+    if(t STREQUAL "composite")
+      # case 16 (design 2 W3): the driver that writes a design-2 factory's bundle
+      set(_extra $<TARGET_FILE:exit_regtest>)
+    endif()
     add_test(NAME program_${t}
-      COMMAND ${GZP_PY} ${GZP_T}/${t}.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/${t})
+      COMMAND ${GZP_PY} ${GZP_T}/${t}.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/${t} ${_extra})
     set_tests_properties(program_${t} PROPERTIES TIMEOUT 300)
   endforeach()
+  # Row 234 (SL2-E2b) with its rule off: the penalty and the channel's view
+  # before the spend is on record.
+  add_test(NAME program_composite_off28
+    COMMAND ${GZP_PY} ${GZP_T}/composite.py $<TARGET_FILE:gazpacho-test-off28> ${CMAKE_CURRENT_BINARY_DIR}/composite_off28
+            --rule-off 28)
+  set_tests_properties(program_composite_off28 PROPERTIES TIMEOUT 300)
+  # rev206b M-2: a real payment end to end through three programs, payer,
+  # host and payee (--test-pay-live), across the host's second channel, a
+  # host restart and the members' restarts.
+  add_test(NAME program_pay_live
+    COMMAND ${GZP_PY} ${GZP_T}/pay_live.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/pay_live)
+  set_tests_properties(program_pay_live PROPERTIES TIMEOUT 300)
   # S5 and S6 in the program: the start order (locked until unlocked), the
   # passphrase layer's attempts, a damaged key file, the release program
   # staying locked without the local interface; kill -9 before every storage
@@ -367,6 +401,12 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_regtest_helpers
     COMMAND ${GZP_PY} ${GZP_T}/regtest_helpers.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/regtest_helpers)
   set_tests_properties(program_regtest_helpers PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  # SL2-D1 (R2-9, R2-16 without payments): the member's locked watcher against a real chain;
+  # the breach mined while the chain server refuses posts, the penalty sent again the next
+  # block, confirmed to the sat, then recorded in the journal at unlock and checked.
+  add_test(NAME program_locked_regtest
+    COMMAND ${GZP_PY} ${GZP_T}/locked_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/locked_regtest)
+  set_tests_properties(program_locked_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
   # Slice 1.5 plan, the cases on regtest that need no program switch (S13: a member's chain
   # servers lie about the funding, or one of two hides it); the others join as their pieces land.
   add_test(NAME program_slice15
@@ -424,6 +464,27 @@ if(Python3_Interpreter_FOUND)
       COMMAND ${GZP_PY} ${GZP_T}/signet_dryrun.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/signet_dryrun
               $<TARGET_FILE:gz-chain-test>)
     set_tests_properties(program_signet_dryrun PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS "slow")
+    # The driver survives a chain server going away (D-signetrun-18, -19): a host's start refused
+    # (a server gone between the driver's check and the program's own), the lobby open answered
+    # coins_unknown, a ledger server that hangs; S1 still ends to the satoshi, the coin paid once.
+    add_test(NAME program_driver_retry
+      COMMAND ${GZP_PY} ${GZP_T}/driver_retry.py regtest $<TARGET_FILE:gazpacho-test>
+              ${CMAKE_CURRENT_BINARY_DIR}/driver_retry $<TARGET_FILE:gz-chain-test>)
+    set_tests_properties(program_driver_retry PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77)
+  endif()
+  # The signet driver's retries without a chain: --server lists, a refused start, the lobby open's
+  # coins_unknown, --start-gap-s (tests/program/driver_retry.py unit).
+  add_test(NAME program_driver_retry_unit
+    COMMAND ${GZP_PY} ${GZP_T}/driver_retry.py unit ${CMAKE_CURRENT_BINARY_DIR}/driver_retry_unit)
+  set_tests_properties(program_driver_retry_unit PROPERTIES TIMEOUT 300)
+  # docs/CHAIN-SERVERS.md "Our own signet server": the driver's --own-esplora (our mempool-electrs
+  # first, operator this-machine, the public servers after it), down to the real gz-chain's probe of
+  # look-alikes on this machine. No chain, no network.
+  if(TARGET gz-chain)
+    add_test(NAME program_signet_own_server
+      COMMAND ${GZP_PY} ${GZP_T}/signet_own_server.py $<TARGET_FILE:gz-chain>
+              ${CMAKE_CURRENT_BINARY_DIR}/signet_own_server)
+    set_tests_properties(program_signet_own_server PROPERTIES TIMEOUT 300)
   endif()
   # F13 (H3): the key routing follows the signing setting in force, not --member-signing; real signing.
   add_test(NAME program_keys_setting

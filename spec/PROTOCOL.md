@@ -88,6 +88,7 @@ Portable documents needed: `transport.md` (profile, with the pinned-key rule and
 | Part | Value | Where specified |
 |---|---|---|
 | Message type | **52791** (0xce37), odd, in the custom range. Derived from `SHA256("gazpacho factory message")` | `messages.md` 3 |
+| Tower message type | **47999** (0xbb7f), odd, custom range, from `SHA256("gazpacho tower message")`; its own envelope (`67 7a 74 01`), kinds and records, the same TLV and parts rules, parts both ways up to 1 MiB. Not a factory message: a tower speaks only this type (draft, built on tentative owner decisions of 2026-12-07) | `watchtower.md` 3.4 |
 | `protocol` | 4 bytes `67 7a 66 01` ("gzf", 1). A fixed alias of the protocol and its major version; not a version that is negotiated, and not a security parameter (review 3, F28) | `messages.md` 4 |
 | `kind` | `u16`, odd/even as BOLT 1 message types: unknown even refused, unknown odd ignored | `messages.md` 4.1 |
 | `scope` | 32 bytes: the lobby identifier, which is the outer terms digest (the terms' fingerprint). All zero only in `hello` | `messages.md` 4, `terms.md` 6 |
@@ -291,8 +292,13 @@ Kind ranges are in section 10.1. "Acceptance rules" names the checks a receiver 
 | `gazpacho/tower-query` | Digest a member's session signature on `check` and `tower_status_request` covers | tower | `watchtower.md` 3.2 | Specified (draft 2, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
 | `gazpacho/tower-extend` | Digest a member's session signature on `extend` covers | tower | `watchtower.md` 3.2 | Specified (draft 2, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
 | `gazpacho/tower-delete` | Digest a member's session signature on `delete` covers | tower | `watchtower.md` 3.2 | Specified (draft 2, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/tower-backup-root` | A member's `backup_root`, from the secret at `m / 254315617' / net' / 8' / 0'`; never a signing key | tower | `watchtower.md` 2.4; `docs/notes/keys.md` 13 | Specified (draft 2.2, the tower build plan's E2; built on tentative owner decisions of 2026-12-07) |
 | `gazpacho/tower-backup-locator` | Locator of a member's backup blob, from its `backup_root` and counter | tower | `watchtower.md` 2.4 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
 | `gazpacho/tower-backup-key` | Encryption key of a member's backup blob, from its `backup_root` and counter | tower | `watchtower.md` 2.4 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/tower-factory-backup-locator` | Locator of a member's factory backup blob, from its `backup_root`, the tower key and the wallet-wide counter j | tower | `watchtower.md` 2.4.1 | Specified (draft 2.1, the tower build plan's E3; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/tower-factory-backup-key` | Encryption key (XChaCha20-Poly1305, random nonce) of a member's factory backup blob, from its `backup_root`, the tower key and j | tower | `watchtower.md` 2.4.1 | Specified (draft 2.1, the tower build plan's E3; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/chan-pcs` | The member's per-channel shachain seed: `TH(tag, s3 ‖ funding_txid ‖ u32le(funding_vout))`, `s3` its key at `4'/epoch'/c'/3'` (local to the member; never sent) | channel | `docs/notes/keys.md` 12.3; `spec/channel.md` 3.2 | Specified (built on tentative owner decisions of 2026-12-07); vectors in `tests/channel/vectors.txt` (`pcp` lines) |
+| `gazpacho/chan-nonce` | The extra input of every channel commitment nonce: `TH(tag, funding_txid ‖ u64(n) ‖ side)`, `side` 0 the host's commitment, 1 the member's (local; never sent). A defence in depth only: the fresh `session_id32` is the protection | channel | `spec/channel.md` CN-7, CN-10 | Specified (built on tentative owner decisions of 2026-12-07) |
 | `gazpacho/test` | A tagged hash in a unit test (`wallet/tests/test_wallet_keys.c`). Never for coins, never on the wire | — | The test that uses it | Reserved (tests only) |
 
 Other fixed strings, which are plain SHA-256 inputs, not tags:
@@ -300,6 +306,7 @@ Other fixed strings, which are plain SHA-256 inputs, not tags:
 | String | Use | Defined in |
 |---|---|---|
 | `gazpacho factory message` | Derivation of type 52791 (the number is what matters, not the string) | `messages.md` 3 |
+| `gazpacho tower message` | Derivation of the tower's message type 47999 (0xbb7f; the number is what matters). Built on tentative owner decisions (2026-12-07) | `watchtower.md` 3.4 |
 | `SuperScalar/1` | The shared protocol identifier, `SHA256("SuperScalar/1")` = `c3a082d0…c842f1`, also bLIP-56's `factory_protocol_id`. Decided (owner, 2026-11-12) | `messages.md` 10.3 |
 | `gazpacho keys` | The key purpose of every Gazpacho derived key: 254315617 = `SHA256("gazpacho keys")[0..4]` with the top bit cleared, at `m / 254315617' / net' / …` | `messages.md` 2 (member key); `docs/notes/contract-v2.md` section 13 |
 | `gazpacho feature bits` | One pick over 4-aligned blocks, giving the candidate bit pair 448/449 | `discovery.md` 2 |
@@ -307,7 +314,9 @@ Other fixed strings, which are plain SHA-256 inputs, not tags:
 | `gazpacho nostr listing kind` | One pick, giving the candidate Nostr listing kind | `discovery.md` 2; `tools/spec-vectors.py` D0 |
 | `gazpacho host card tlv`, `gazpacho nostr card kind` | Picks for the withdrawn host card (TLV 118685, Nostr kind 37329): **reserved only**, never reused | `discovery.md` 2 |
 | `gazpacho/v1/storage` | The HKDF salt of storage encryption. Not a tagged hash, and **not part of the shared protocol** | `storage-encryption.md` 4.4 |
+| `gazpacho/pay-secret` | The node's payment secrets (a preimage, a `payment_secret`, an onion's session key): `SHA256("gazpacho/pay-secret\0" ‖ 32 secret-class random bytes ‖ u64(incarnation) ‖ u64(n))`, both big-endian, a counter `n` per run, so that a randomness port repeating after a restore repeats no secret. Local to the node; never sent, and **not part of the shared protocol** | `payment.md` PM-2 (the preimage, `payment_secret`); `core/node` |
 | `gazpacho stand-in lobby key` | Was a stand-in key derivation in the program (`program/net.c`); removed by pull request #53 (P8), whose keys are BIP 32 derivations (`docs/notes/keys.md`). **Not part of the protocol**; reserved, never reused | — |
+| `gazpacho/ch-test/`, `gazpacho/ch-test/%s`, `gazpacho/ch-test/leaf-txid`, `gazpacho/ch-test/member-pcs-seed` | The channel tests' prefix (`gazpacho/ch-test/<label>`) for keys and scalars (`SHA256` of the string, reduced mod n) and their funding stand-in (`leaf-txid`). Never for coins | `tools/channel-vectors.py` |
 | `gazpacho test key: <label>`, `gazpacho test lobby salt` | Test keys and salt for vectors. Never for coins | `terms.md` 11 |
 | `gazpacho test …` (others: `bip39 seed`, `pool token`, `coin txid`, `funding`, `funding input`, `kdf salt 2`, `export kdf salt`, `exit parent`, `watch bundle id`, `watch penalty file id`, `r: <label>`, `key: host coin`, `key: host coin internal`) | Inputs for test vectors and unit tests only (`tools/spec-vectors.py`, `tests/`, `wallet/tests/`). Never for coins, never on the wire | The vector or test that uses each |
 
@@ -387,7 +396,7 @@ Every number Slice 1 uses is unchanged. Each range holds odd and even kinds; eve
 | 64 to 127 | 2 | Signing round | 64 `round_propose`, 66 `round_nonces`, 68 `round_all_nonces`, 70 `round_partial_sigs`, 72 `round_tier_result`, 74 `round_complete`, 76 `round_ack`, 78 `round_abort`, 80 `round_status_request`; 81 `factory_funded` (a layer 3 hint, numbered here in Slice 1) | Specified; 82 to 127 reserved |
 | 128 to 159 | 2, 5 | Discovery (`discovery.md` 6.3) | 129 `lobby_index_request`, 131 `lobby_index`, 133 `listing_request`, 135 `listing`, 137 `host_list_request`, 139 `host_list`, 141 `lobby_beacon`, 143 `beacon_filter`, 145 `pool_request`, 147 `pool`, 153 `overlay_init` (lobby store flag), 155 `listing_not_held` | Specified (draft 4). Reserved without format: 149 `beacon_summary`, 151 store-to-store sync, 157 bundled host proofs, 159 a future beacon version. Even kinds not used; discovery kinds are ignored, never refused (`messages.md` 4.1) |
 | 160 to 255 | 2 | Further group coordination (host proofs, identity proofs, deposits) | — | Reserved |
-| 256 to 319 | 3 | Factory life cycle after creation (status on reconnect, wind-down notices) | — | Reserved |
+| 256 to 319 | 3 | Factory life cycle after creation (status on reconnect, wind-down notices) | 257 `force_notice` (`messages.md` 15.1; 2026-12-10, not reviewed) | 257 specified (draft); the rest reserved |
 | 320 to 383 | 3 | Leaf change and liquidity sales | — | Reserved, 1.1.0 |
 | 384 to 447 | 3 | Layer updates | — | Reserved |
 | 448 to 511 | 3 | Moving to the next factory | — | Reserved |

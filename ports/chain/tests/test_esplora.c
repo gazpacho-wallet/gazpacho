@@ -1053,7 +1053,25 @@ static void test_package_answer_strict(test_state *T) {
       /* "other-wtxid" that is not a string, or not a hash */
       PKG_ANSWER("success", PKG_ENTRY_OK(TX_A, "\"other-wtxid\":5,") "," PKG_ENTRY_OK(TX_SPENDER, "")),
       PKG_ANSWER("success", PKG_ENTRY_OK(TX_A, "\"other-wtxid\":\"00\",") "," PKG_ENTRY_OK(TX_SPENDER, "")),
-      PKG_ANSWER("success", PKG_ENTRY_OK(TX_A, "\"other-wtxid\":null,") "," PKG_ENTRY_OK(TX_SPENDER, "")),
+      /* "other-wtxid" or "error" of a type that is neither null nor a string
+       * (null is Esplora's "absent": test_package_real_answers) */
+      PKG_ANSWER("success", PKG_ENTRY_OK(TX_A, "\"other-wtxid\":true,") "," PKG_ENTRY_OK(TX_SPENDER, "")),
+      PKG_ANSWER("success", PKG_ENTRY_OK(TX_A, "\"other-wtxid\":\"\",") "," PKG_ENTRY_OK(TX_SPENDER, "")),
+      PKG_ANSWER("transaction failed", "\"" TX_A "\":{\"txid\":\"" TX_A "\",\"error\":false}"),
+      PKG_ANSWER("transaction failed", "\"" TX_A "\":{\"txid\":\"" TX_A "\",\"error\":{}}"),
+      /* a txid that is null: an entry about no transaction */
+      PKG_ANSWER("success", PKG_ENTRY_OK(TX_A, "") "," PKG_ENTRY_OK(TX_SPENDER, "") ",\"" TX_B
+                                                                                   "\":{\"txid\":null}"),
+      /* a null error is no error: "transaction failed" with both in is a
+       * contradiction, written as Esplora writes it */
+      PKG_ANSWER("transaction failed", PKG_ENTRY_OK(TX_A, "\"error\":null,") "," PKG_ENTRY_OK(
+                                           TX_SPENDER, "\"error\":null,")),
+      /* "success" with a null error on one side and a real one on the other */
+      PKG_ANSWER("success", PKG_ENTRY_OK(TX_A, "\"error\":null,") "," PKG_ENTRY_ERR(TX_SPENDER,
+                                                                                  "missing-inputs")),
+      /* the package message null */
+      "{\"package_msg\":null,\"tx-results\":{" PKG_ENTRY_OK(TX_A, "") "," PKG_ENTRY_OK(TX_SPENDER,
+                                                                                         "") "}}",
   };
   for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
     fake_set(&x.fake, true, PKG_PATH, 200, bad[i]);
@@ -1071,6 +1089,139 @@ static void test_package_answer_strict(test_state *T) {
   fake_set(&x.fake, true, PKG_PATH, 400, "bad\x1b[31m package");
   CHECK_RESULT(PKG_SEND(x, k, &pr), GZ_CHAIN_REJECTED);
   CHECK(strcmp(pr.reason, "bad?[31m package") == 0);
+  fx_close(&x);
+}
+
+/* The answers of the real servers (D-signetrun-14, D-pkgfix-1).
+ * Blockstream's and mempool.space's Esplora (electrs) write Core's
+ * submitpackage result through their own record, every absent field as null.
+ * On signet run 2 (F3) both servers accepted the root kickoff with its
+ * anchor-only child (HTTP 200) and the old parser called the answer
+ * malformed, so the package was reported refused. The pair here is F3's own:
+ * its parent, a version-3 kickoff with a witness (wtxid differs from txid),
+ * and its anchor-only child. package_confirmed_blockstream.json is the body
+ * blockstream.info sent back, byte for byte, when the same pair was sent
+ * again after it was mined; the others are written as electrs writes them
+ * (tests/data/README.md). */
+static void test_package_real_answers(test_state *T) {
+  fixture x;
+  pkg_pair k;
+  gz_package_result pr;
+  size_t len;
+  fx_open(&x);
+  k.parent_len = load_raw("package_f3_parent_hex.txt", k.parent, sizeof k.parent);
+  k.child_len = load_raw("package_f3_child_hex.txt", k.child, sizeof k.child);
+  test_hash("007eb1735bda195614e251db66d7cfc1f9ad8a169f3fdfd1841053de2ff00ab6", k.p);
+  test_hash("eaacd193074f7dc9b474dbac131fa0f7111bdcd89bee4c8a0d81f4d0fbe472bb", k.c);
+
+  /* accepted: both in, as sent; no reason; each side's txid is its own */
+  char *body = test_read_data("package_accepted_electrs.json", &len);
+  /* mempool.space's own backend at /api/v1/txs/package: Core's keys, no
+   * nulls, JavaScript's numbers ("base":0) (revpkgb L3) */
+  char *v1 = test_read_data("package_accepted_mempool_v1.json", &len);
+  for (int path = 0; path < 2; path++) {
+    /* electrs at /txs/package (both servers), then, with that path absent,
+     * mempool.space's backend at /v1 */
+    fake_set(&x.fake, true, PKG_PATH, path == 0 ? 200 : 404, path == 0 ? body : "Not Found");
+    fake_set(&x.fake, true, PKG_PATH_V1, 200, v1);
+    CHECK_RESULT(PKG_SEND(x, k, &pr), GZ_CHAIN_OK);
+    CHECK(pr.server_status == 200 && pr.reason[0] == '\0');
+    CHECK(pr.parent.result == GZ_CHAIN_OK && pr.child.result == GZ_CHAIN_OK);
+    CHECK(memcmp(pr.parent.txid, k.p, GZ_HASH_LEN) == 0);
+    CHECK(memcmp(pr.child.txid, k.c, GZ_HASH_LEN) == 0);
+    CHECK(!pr.parent.already_known && !pr.child.already_known);
+    CHECK(pr.parent.reason[0] == '\0' && pr.child.reason[0] == '\0');
+    CHECK(fake_hits(&x.fake, true, PKG_PATH_V1) == (unsigned)path);
+  }
+  free(body);
+  free(v1);
+  fake_set(&x.fake, true, PKG_PATH_V1, 404, "Not Found");
+
+  /* sent again while both are in the server's mempool: accepted (Core
+   * answers "success" with no effective fee rate: two more nulls) */
+  body = test_read_data("package_in_mempool_electrs.json", &len);
+  fake_set(&x.fake, true, PKG_PATH, 200, body);
+  CHECK_RESULT(PKG_SEND(x, k, &pr), GZ_CHAIN_OK);
+  CHECK(pr.parent.result == GZ_CHAIN_OK && pr.child.result == GZ_CHAIN_OK);
+  CHECK(memcmp(pr.parent.txid, k.p, GZ_HASH_LEN) == 0);
+  CHECK(memcmp(pr.child.txid, k.c, GZ_HASH_LEN) == 0);
+  free(body);
+
+  /* the parent is there under another witness: accepted, parent known */
+  body = test_read_data("package_other_witness_electrs.json", &len);
+  fake_set(&x.fake, true, PKG_PATH, 200, body);
+  CHECK_RESULT(PKG_SEND(x, k, &pr), GZ_CHAIN_OK);
+  CHECK(pr.parent.result == GZ_CHAIN_OK && pr.parent.already_known);
+  CHECK(pr.child.result == GZ_CHAIN_OK && !pr.child.already_known);
+  free(body);
+
+  /* refused as Core 28 to 30 write it: the parent with its words, the
+   * child, never evaluated, left out of tx-results; not listed is not in */
+  body = test_read_data("package_refused_electrs.json", &len);
+  fake_set(&x.fake, true, PKG_PATH, 200, body);
+  CHECK_RESULT(PKG_SEND(x, k, &pr), GZ_CHAIN_REJECTED);
+  CHECK(strcmp(pr.reason, "transaction failed") == 0);
+  CHECK(pr.parent.result == GZ_CHAIN_REJECTED && pr.child.result == GZ_CHAIN_REJECTED);
+  CHECK(strcmp(pr.parent.reason, "min relay fee not met, 0 < 167") == 0);
+  CHECK(pr.child.reason[0] == '\0');
+  CHECK(!pr.parent.already_known && !pr.child.already_known);
+  free(body);
+
+  /* refused as Core's master branch writes it: the child listed as
+   * "package-not-validated" */
+  body = test_read_data("package_not_validated_electrs.json", &len);
+  fake_set(&x.fake, true, PKG_PATH, 200, body);
+  CHECK_RESULT(PKG_SEND(x, k, &pr), GZ_CHAIN_REJECTED);
+  CHECK(strcmp(pr.reason, "transaction failed") == 0);
+  CHECK(pr.parent.result == GZ_CHAIN_REJECTED && pr.child.result == GZ_CHAIN_REJECTED);
+  CHECK(strcmp(pr.parent.reason, "min relay fee not met, 0 < 167") == 0);
+  CHECK(strcmp(pr.child.reason, "package-not-validated") == 0);
+  free(body);
+
+  /* the whole package refused by policy before any transaction was looked
+   * at: tx-results is empty, the message is the reason; neither side in */
+  body = test_read_data("package_policy_electrs.json", &len);
+  fake_set(&x.fake, true, PKG_PATH, 200, body);
+  CHECK_RESULT(PKG_SEND(x, k, &pr), GZ_CHAIN_REJECTED);
+  CHECK(pr.server_status == 200 && strcmp(pr.reason, "package-mempool-limits") == 0);
+  CHECK(pr.parent.result == GZ_CHAIN_REJECTED && pr.child.result == GZ_CHAIN_REJECTED);
+  CHECK(pr.parent.reason[0] == '\0' && pr.child.reason[0] == '\0');
+  free(body);
+
+  /* mixed: the parent already in the mempool (fees with nulls, error null),
+   * the child refused; the pair is not in, the parent is */
+  body = test_read_data("package_mixed_electrs.json", &len);
+  fake_set(&x.fake, true, PKG_PATH, 200, body);
+  CHECK_RESULT(PKG_SEND(x, k, &pr), GZ_CHAIN_REJECTED);
+  CHECK(strcmp(pr.reason, "transaction failed") == 0);
+  CHECK(pr.parent.result == GZ_CHAIN_OK && memcmp(pr.parent.txid, k.p, GZ_HASH_LEN) == 0);
+  CHECK(pr.parent.reason[0] == '\0' && !pr.parent.already_known);
+  CHECK(pr.child.result == GZ_CHAIN_REJECTED);
+  CHECK(strcmp(pr.child.reason, "bad-txns-inputs-missingorspent") == 0);
+  free(body);
+
+  /* blockstream.info's real answer for the pair once mined: not taken now.
+   * The parent's words say the server already has it; the child's input is
+   * spent (by the child itself, in the block). */
+  body = test_read_data("package_confirmed_blockstream.json", &len);
+  fake_set(&x.fake, true, PKG_PATH, 200, body);
+  CHECK_RESULT(PKG_SEND(x, k, &pr), GZ_CHAIN_REJECTED);
+  CHECK(pr.server_status == 200 && strcmp(pr.reason, "transaction failed") == 0);
+  CHECK(pr.parent.result == GZ_CHAIN_REJECTED && pr.child.result == GZ_CHAIN_REJECTED);
+  CHECK(strcmp(pr.parent.reason, "txn-already-known") == 0);
+  CHECK(gz_es_reason_is_already_known(pr.parent.reason));
+  CHECK(strcmp(pr.child.reason, "bad-txns-inputs-missingorspent") == 0);
+  CHECK(!gz_es_reason_is_already_known(pr.child.reason));
+  free(body);
+
+  /* the same real answer about another pair is no answer about this one */
+  pkg_pair other;
+  pkg_pair_load(&other);
+  body = test_read_data("package_accepted_electrs.json", &len);
+  fake_set(&x.fake, true, PKG_PATH, 200, body);
+  CHECK_RESULT(PKG_SEND(x, other, &pr), GZ_CHAIN_MALFORMED);
+  CHECK(pr.parent.result == GZ_CHAIN_MALFORMED && pr.child.result == GZ_CHAIN_MALFORMED);
+  free(body);
   fx_close(&x);
 }
 
@@ -2422,6 +2573,7 @@ int main(void) {
   RUN(test_broadcast_retry_rules);
   RUN(test_package);
   RUN(test_package_answer_strict);
+  RUN(test_package_real_answers);
   RUN(test_package_answer_cap);
   RUN(test_package_not_reposted);
   RUN(test_package_probe);

@@ -8,7 +8,8 @@ OLD must occur exactly once in FILE, or N says which occurrence (1-based).
 In OLD and NEW, \\n is a newline, \\t a tab and \\\\ a backslash.
 
 The repository's tracked files are copied to WORK/src once. A mutant of a
-file under signer/ rebuilds test_signer, test_signer_vectors, test_signer_sweep and test_signer_sweep_raw (host_sweep)
+file under signer/ rebuilds test_signer, test_signer_vectors, test_signer_sweep and test_signer_sweep_raw (host_sweep),
+test_signer_chan_sign and test_signer_channel (the channel signer)
 incrementally in WORK/build (configured once, Release, GZ_MUTATION_BUILD) and runs them; a mutant of a file under tools/ runs
 that tool's own test (tests/tools/test_check_*.py) on the copy. The file is
 restored after each. A mutant that no test notices is a survivor; one that
@@ -104,8 +105,14 @@ def main(argv):
     vectors = os.path.join(src, "signer", "tests", "vectors.txt")
     signer_tests = [[os.path.join(build, "signer", t), vectors]
                     for t in ("test_signer", "test_signer_vectors", "test_signer_sweep", "test_signer_sweep_raw")]
+    # The channel signer (chan_sign.c, channel.c): its keys, its bind with the
+    # held-tree check, the commitments' signatures; the channel vectors.
+    signer_tests += [[os.path.join(build, "signer", "test_signer_chan_sign")],
+                     [os.path.join(build, "signer", "test_signer_channel"),
+                      os.path.join(src, "tests", "channel", "vectors.txt")]]
     targets = ["--target", "test_signer", "--target", "test_signer_vectors", "--target", "test_signer_sweep",
-               "--target", "test_signer_sweep_raw"]
+               "--target", "test_signer_sweep_raw", "--target", "test_signer_chan_sign", "--target",
+               "test_signer_channel"]
     # The constant-time test too, under memcheck, where valgrind and its
     # headers are (review B of #71, M3): a secret-dependent branch changes no
     # result, so only this test can kill such a mutant.

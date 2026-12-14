@@ -122,6 +122,7 @@ endfunction()
 
 gz_add_test(action    tests/core/test_action.c    gazpacho_core)
 gz_add_test(runner    tests/core/test_runner.c    gazpacho_core)
+gz_add_test(feecap    tests/core/test_feecap.c    gazpacho_core)   # B0-10, row 239
 # The composite node (core/node), P4.1: the frame, routing, timers, brackets,
 # sizing, poisoning, and a hostile peer that never causes a node error. The
 # tests see the composite's internals (core/node/internal.h), so they are
@@ -229,19 +230,28 @@ add_test(NAME core_isolation
 # archive (its calls into the core are calls inside the library).
 string(JOIN " " GZ_NODE_SCAN_FLAGS ${GZ_CORE_SCAN_FLAGS} -I${CMAKE_CURRENT_SOURCE_DIR}/core/node/include
        -I${CMAKE_CURRENT_SOURCE_DIR}/core/node -I${CMAKE_CURRENT_SOURCE_DIR}/core/lobby/include
-       -I${CMAKE_CURRENT_SOURCE_DIR}/core/tree/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/funding/include
-       -I${CMAKE_CURRENT_SOURCE_DIR}/core/signing/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/exit/include
-       -I${CMAKE_CURRENT_SOURCE_DIR}/core/close/include -I${secp256k1-zkp_SOURCE_DIR}/include)
+       -I${CMAKE_CURRENT_SOURCE_DIR}/core/tree/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/signing/include
+       -I${CMAKE_CURRENT_SOURCE_DIR}/core/funding/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/channel/include
+       -I${CMAKE_CURRENT_SOURCE_DIR}/core/payment/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/onion/include
+       -I${CMAKE_CURRENT_SOURCE_DIR}/core/exit/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/close/include
+       -I${secp256k1-zkp_SOURCE_DIR}/include)
 # With the signing engine (P4.3) the node calls into secp256k1-zkp: the
-# signing engine's exact list of calls, and nothing else.
+# signing engine's exact list of calls, the channel library's public-key
+# arithmetic (no secret key: SL2-E1a), and nothing else.
 add_test(NAME node_isolation
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-core-isolation.sh ${GZ_ISOLATION_MODE}
           --allow ${CMAKE_CURRENT_SOURCE_DIR}/tools/signing-allowed-calls.txt
+          --allow ${CMAKE_CURRENT_SOURCE_DIR}/tools/channel-allowed-calls.txt
+          --allow ${CMAKE_CURRENT_SOURCE_DIR}/tools/onion-allowed-calls.txt
+          --allow ${CMAKE_CURRENT_SOURCE_DIR}/tools/payment-allowed-calls.txt
           $<TARGET_FILE:gazpacho_node_isolation_release> --sources ${CMAKE_C_COMPILER} ${GZ_NODE_SCAN_FLAGS}
           ${GZ_NODE_SOURCES})
 add_test(NAME node_test_isolation
   COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-core-isolation.sh ${GZ_ISOLATION_MODE}
           --allow ${CMAKE_CURRENT_SOURCE_DIR}/tools/signing-allowed-calls.txt
+          --allow ${CMAKE_CURRENT_SOURCE_DIR}/tools/channel-allowed-calls.txt
+          --allow ${CMAKE_CURRENT_SOURCE_DIR}/tools/onion-allowed-calls.txt
+          --allow ${CMAKE_CURRENT_SOURCE_DIR}/tools/payment-allowed-calls.txt
           $<TARGET_FILE:gazpacho_node_isolation_test> --sources ${CMAKE_C_COMPILER}
           "${GZ_NODE_SCAN_FLAGS} -DGZ_TEST_KINDS" ${GZ_NODE_SOURCES})
 add_library(isolation_sneaky OBJECT tests/isolation/sneaky.c)
@@ -269,11 +279,11 @@ target_link_libraries(gazpacho_signing PUBLIC gazpacho_core secp256k1)
 target_compile_options(gazpacho_signing PRIVATE ${GZ_NEW_CODE_WARNINGS} ${GZ_CORE_FLAGS})
 
 add_executable(test_signing tests/signing/test_signing.c)
-target_link_libraries(test_signing PRIVATE gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree gazpacho_tree_import)
+target_link_libraries(test_signing PRIVATE gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree gazpacho_tree_import gazpacho_exit)
 target_compile_options(test_signing PRIVATE ${GZ_NEW_CODE_WARNINGS})
 # One CTest test per section, so they run in parallel and each stays inside
 # CI's per-test limit.
-foreach(section blocks decoders golden model faults honest t1 crashes restores errors g1)
+foreach(section blocks decoders golden model faults honest t1 crashes restores errors g1 g2)
   add_test(NAME signing_${section} COMMAND test_signing ${section})
 endforeach()
 gz_add_test(round_msg tests/signing/test_round_msg.c gazpacho_signing)
@@ -511,8 +521,13 @@ if(Python3_FOUND)
   # The independent coin ledger (docs/SLICE-1.5-PLAN.md, P1), on recorded
   # answers only: no network.
   add_test(NAME chain_ledger COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_chain_ledger.py)
+  # The regtest look-alike writes package answers byte for byte as the real
+  # servers' electrs does (D-pkgfix-1): against the recorded and written answers.
+  add_test(NAME chain_electrs_format COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_electrs_format.py)
   # tools/slice1-run.py: the API run signs in again only after an idle sign-out; --idle-ms floor
   add_test(NAME slice1_run_idle COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_slice1_run.py)
+  # tools/core-floor.py: a node below Bitcoin Core 29.2 (CVE-2025-62861) fails every regtest run; on stand-in bitcoinds
+  add_test(NAME core_floor COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_core_floor.py)
   # The zero-balance gate (safety-rule.md 12): its required tests stay, run here from this build and report at
   # least their floors of checks, and channel code lands only gated and with its INTERIM test; then the check
   # itself on throwaway trees.
@@ -520,6 +535,12 @@ if(Python3_FOUND)
            ${CMAKE_CURRENT_SOURCE_DIR} --build ${CMAKE_BINARY_DIR})
   add_test(NAME zero_balance_gate_guard_selftest
            COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_check_zero_balance_gate.py)
+  # No two fields of one record type share a number (C428, after C365's record codes): every field table
+  # in the sources, and the check itself on throwaway trees.
+  add_test(NAME journal_fields_unique COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-field-numbers.py
+           ${CMAKE_CURRENT_SOURCE_DIR} --expect T_PROFILE --expect P_RELEASED --expect S1_TX)
+  add_test(NAME journal_fields_unique_selftest
+           COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_check_field_numbers.py)
 endif()
 # The lobby calls the core (gz_action_list_add), so the check runs on the two
 # built together: the pair may call nothing outside itself.
@@ -579,6 +600,9 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME journal_crosscheck
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/journal/crosscheck.py
             $<TARGET_FILE:gz-journal> 10000 1)
+  # Every journal record type number is used once (spec/journal.md 9 and the code's constants).
+  add_test(NAME journal_codes_unique
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-journal-codes.py ${CMAKE_CURRENT_SOURCE_DIR})
   # The tool's verdicts and exit codes; its dump never prints record bytes.
   add_test(NAME journal_tool
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/journal/test_tool.py
@@ -631,10 +655,18 @@ endif()
 add_subdirectory(core/tree)
 add_subdirectory(core/funding)
 add_subdirectory(core/exit)
+add_subdirectory(core/channel)
+add_subdirectory(core/onion)
+add_subdirectory(core/payment)
 add_subdirectory(core/close)
 
 # --- storage encryption (ports/storage/crypto): libsodium, outside the core ---
 add_subdirectory(ports/storage/crypto)
+
+# --- the key-less watchtower (core/tower, its tests and program/tower) ---
+add_subdirectory(core/tower)
+add_subdirectory(program/tower)
+add_subdirectory(tests/tower)
 
 # --- Signing engine: white-box tests of the guards no public input reaches ---
 # (tests/signing/test_signing_wb.c compiles core/signing/signing.c into itself),
@@ -718,7 +750,7 @@ add_subdirectory(program)
 
 # Audit e2e, H1: the auditor's two-trees-on-one-outpoint scenario (tests/signing/test_c7_audit.c).
 add_executable(test_c7_audit tests/signing/test_c7_audit.c)
-target_link_libraries(test_c7_audit PRIVATE gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree gazpacho_tree_import)
+target_link_libraries(test_c7_audit PRIVATE gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree gazpacho_tree_import gazpacho_exit)
 add_test(NAME signing_c7_audit COMMAND test_c7_audit)
 
 # --- K20 at configure time and in every shipped binary (review A of #71, H3, N1).

@@ -61,7 +61,7 @@ timer-big-allowed	core/node/handoff.c	                if (eng != ENG_NODE) retur
 timer-not-packed	core/node/handoff.c	                *id = gz_timer_pack(gz_c_area(c, eng), gen_of(c, eng), (uint32_t)*id);	                *id = gz_timer_pack(gz_c_area(c, eng), 0, (uint32_t)*id);
 timer-no-area	core/node/handoff.c	                *id = gz_timer_pack(gz_c_area(c, eng), gen_of(c, eng), (uint32_t)*id);	                *id = gz_timer_pack(0, gen_of(c, eng), (uint32_t)*id);
 timer-untracked	core/node/handoff.c	                if (!gz_timer_note(c, eng, *id,\n                                                         a->kind == GZ_ACTION_SET_TIMER))\n                    return gz_c_bug(c, eng); /* over its timer budget (7.1) */\n	
-broadcast-any-engine	core/node/handoff.c	            if (gz_c_area(c, eng) != GZ_AREA_FUNDING && gz_c_area(c, eng) != GZ_AREA_EXIT)\n                return gz_c_bug(c, eng); /* 14.2, A11; the exit engines\' steps (P4) */	
+broadcast-any-engine	core/node/handoff.c	            if (gz_c_area(c, eng) != GZ_AREA_FUNDING && gz_c_area(c, eng) != GZ_AREA_EXIT &&\n                !(eng == ENG_CHAN && a->kind == GZ_ACTION_BROADCAST))\n                return gz_c_bug(c, eng);	
 watch-depth-lowered	core/node/watches.c	        set_depth(a, c->watches[i].depth);   /* never lower than another engine asked */\n	
 seat-not-noted	core/node/handoff.c	        } else if (a->kind == GZ_ACTION_SET_SEATED && eng >= ENG_SLOT0) {	        } else if (a->kind == GZ_ACTION_SET_SEATED && eng > ENG_N) {
 adjacency-unchecked	core/node/handoff.c	            if (gz_action_is_outward(&out->slots[i])) return gz_c_bug(c, c->owner[i - c->base]);	            if (0) return gz_c_bug(c, c->owner[i - c->base]);
@@ -569,6 +569,16 @@ drop-archive-not-loaded	core/signing/signing.c	same(x->scope, g[0].v, 32)) x->ar
 drop-archive-held-consulted	core/signing/signing.c	o->state != GZ_SIGN_ROUND_ABANDONED || archived_id(e, o->id)) continue;	o->state != GZ_SIGN_ROUND_ABANDONED) continue;
 drop-archive-exposed-consulted	core/signing/signing.c	x->state != GZ_SIGN_ROUND_ABANDONED || x->archived || (skip	x->state != GZ_SIGN_ROUND_ABANDONED || (skip
 drop-archive-any-lobby	core/signing/signing.c	if (x->archived || !x->has_scope || !same(x->scope, scope, 32) ||	if (x->archived || !x->has_scope ||
+# --- api.c and lobbyslot.c: the design-2 conditions (F1)
+f1-loosen-floor	core/node/api.c	        gz_terms_floor(b) < gz_terms_floor(a))	        0)
+f1-loosen-cost-raised	core/node/api.c	(!b->max_exit_cost || b->max_exit_cost > a->max_exit_cost || rate_of(b) < rate_of(a))	(!b->max_exit_cost || rate_of(b) < rate_of(a))
+f1-loosen-cost-rate	core/node/api.c	b->max_exit_cost > a->max_exit_cost || rate_of(b) < rate_of(a))	b->max_exit_cost > a->max_exit_cost)
+f1-cond-tail-zeros	core/node/lobbyslot.c	        if (!c->limits.min_tree_feerate && !c->limits.planning_feerate && !c->limits.max_exit_cost) return 0;\n	
+f1-cond-tail-dropped	core/node/lobbyslot.c	+ (tail ? COND_TAIL_D2 : 0u)) > cap) return 0;	+ 0u) > cap) return 0;
+# --- signslot.c: the member's floor at signing (rev2nd194 M2)
+m2-sign-floor-dropped	core/node/signslot.c	    cond->min_tree_feerate = gz_terms_floor(h->limits);\n	
+m2-floor-none-at-zero	core/tree/include/gazpacho/terms.h	if (!l || !l->min_tree_feerate) return 0;	if (!l) return 0;
+m2-floor-no-limits	core/node/signslot.c	cond->min_tree_feerate = gz_terms_floor(h->limits);	cond->min_tree_feerate = h->limits ? h->limits->min_tree_feerate : 0;
 # --- exitslot.c and its hooks: the host's exit engines (P5 step 4, D33)
 exit-plan-at-live-gone	core/node/fundslot.c	if (c->cfg.host && (rep->kind == GZ_FUND_R_LIVE || rep->kind == GZ_FUND_R_FUNDED_LATE)) {	if (0) {
 exit-plan-at-live-not-late	core/node/fundslot.c	if (c->cfg.host && (rep->kind == GZ_FUND_R_LIVE || rep->kind == GZ_FUND_R_FUNDED_LATE)) {	if (c->cfg.host && (rep->kind == GZ_FUND_R_LIVE)) {
@@ -630,14 +640,16 @@ exit-unheld-untried	core/node/exitslot.c	!x->ended && s->hold_tried && !s->held	
 exit-dest-floor-untold	core/node/exitslot.c	        if (c->xs_dest_next && port && port->dest_floor) port->dest_floor(port->ctx, c->xs_dest_next);	        (void)port;
 exit-dest-floor-at-index	core/node/exitslot.c	c->xs_dest_next = s->dest + 1;	c->xs_dest_next = s->dest;
 exit-release-at-reuse	core/node/exitslot.c	    gz_status_t st;\n    xs_release(c, i);\n    xs_clear(c, i);	    gz_status_t st;\n    xs_clear(c, i);
-exit-hold-owner	core/node/signslot.c	            c->owner[k - c->base] = (int8_t)ENG_EXIT;	            (void)0;
+exit-hold-owner	core/node/signslot.c	        /* exit_hold is the exit engine's own save, not the lobby's (handoff.c: owners) */\n        for (size_t k = from; k < out->count; k++) {\n            if (k - c->base >= GZ_NODE_LIST_ACTIONS) return gz_c_bug(c, ENG_EXIT);\n            c->owner[k - c->base] = (int8_t)ENG_EXIT;	        /* exit_hold is the exit engine's own save, not the lobby's (handoff.c: owners) */\n        for (size_t k = from; k < out->count; k++) {\n            if (k - c->base >= GZ_NODE_LIST_ACTIONS) return gz_c_bug(c, ENG_EXIT);\n            (void)0;
+sg-plan-owner-gone	core/node/signslot.c	/* exit_plan is the exit engine's save (handoff.c: owners) */\n            if (k - c->base >= GZ_NODE_LIST_ACTIONS) return gz_c_bug(c, ENG_EXIT);\n            c->owner[k - c->base] = (int8_t)ENG_EXIT;	/* exit_plan is the exit engine's save (handoff.c: owners) */\n            if (k - c->base >= GZ_NODE_LIST_ACTIONS) return gz_c_bug(c, ENG_EXIT);\n            (void)0;
 # the one exit table (C420): the host role beside the member's
 exit-recover-host-only	core/node/exitslot.c	    if (!gz_xs_host_on(c)) return np_command_result(out, cmd, 503, "exit_unavailable");	    if (0) return np_command_result(out, cmd, 503, "exit_unavailable");
 exit-host-records-to-member	core/node/exitslot.c	    if (gz_xs_host_on(c)) return xs_host_load(c, rec, at);	    if (0) return xs_host_load(c, rec, at);
 exit-member-loads-host-records	core/node/exitslot.c	    if (rec->type == GZ_XS_REC_HOLD || rec->type == GZ_XS_REC_DEST || rec->type == GZ_XE_REC_RELEASE)\n        return GZ_ERR_CORRUPT;	    if (0)\n        return GZ_ERR_CORRUPT;
 exit-host-chain-as-member	core/node/exitslot.c	        if (gz_xs_host_on(c)) return xs_host_chain(c, ev, out);	        (void)0;
 exit-host-resume-as-member	core/node/exitslot.c	        if ((st = xs_host_resume(c, out, more)) != GZ_OK || *more) return st;\n        return gz_cl_start(c, out);\n    }	        (void)0;\n    }
-exit-host-views	core/node/exitslot.c	    if (!gz_xs_on(c) || c->cfg.host) return GZ_OK;	    if (!gz_xs_on(c)) return GZ_OK;
+exit-host-views	core/node/exitslot.c	gz_node_exit_engine). */\n    if (!gz_xs_on(c) || c->cfg.host) return GZ_OK;	gz_node_exit_engine). */\n    if (!gz_xs_on(c)) return GZ_OK;
+xs-plan-at-ack-host	core/node/exitslot.c	gz_action_list_t *out)\n{\n    if (!gz_xs_on(c) || c->cfg.host) return GZ_OK;\n    return xs_plan_scope(c, scope, out);	gz_action_list_t *out)\n{\n    if (!gz_xs_on(c)) return GZ_OK;\n    return xs_plan_scope(c, scope, out);
 exit-host-cap-plans	core/node/exitslot.c	        c->xs_cap = c->cfg.exit_slots;	        c->xs_cap = GZ_NODE_EXIT_PLANS;
 exit-host-watch-budget	core/node/watches.c	(gz_xs_host_on(c) ? (size_t)c->n_exit * GZ_NODE_EXIT_HOST_WATCHES : GZ_NODE_EXIT_WATCHES)	(GZ_NODE_EXIT_WATCHES)
 exit-host-resume-late	core/node/composite.c	        if (gz_xs_on(c) && !c->cfg.host && !c->resumed[ENG_EXIT]) {	        if (gz_xs_on(c) && !c->resumed[ENG_EXIT]) {
@@ -680,7 +692,7 @@ zb-decide-new	core/node/zbgate.c	return gz_tree_zb_decide(p, owed_held, owed_new
 # untested zb-signers-max: a memory-safety bound; the engine holds at most GZ_SIGN_MAX_SIGNERS signers per item
 # equivalent zb-crypto: a second guard: with no tree_crypto the input's crypto is NULL, and gz_tree_profile refuses a NULL crypto first (UNKNOWN, gate-arg-crypto is killed), so the answer is the same; kept so no member state is read without the provider
 # P4, the exit engines in the composite (exitslot.c and its wiring)
-exit-broadcast-forbidden	core/node/handoff.c	            if (gz_c_area(c, eng) != GZ_AREA_FUNDING && gz_c_area(c, eng) != GZ_AREA_EXIT)	            if (gz_c_area(c, eng) != GZ_AREA_FUNDING)
+exit-broadcast-forbidden	core/node/handoff.c	            if (gz_c_area(c, eng) != GZ_AREA_FUNDING && gz_c_area(c, eng) != GZ_AREA_EXIT &&	            if (gz_c_area(c, eng) != GZ_AREA_FUNDING &&
 exit-gate-from-caller	core/node/exitslot.c	    gz_c_channel_state(c, in.scope, &in.has_channel, &in.balance_sat);	    (void)0;
 exit-host-leaves	core/node/exitslot.c	    if (c->cfg.host || why == XS_HOST) return np_command_result(out, cmd, 409, "host_factory");	
 exit-not-resumed	core/node/composite.c	        if (gz_xs_on(c) && !c->resumed[ENG_EXIT]) {	        if (0) {
@@ -778,3 +790,123 @@ close-spent-ends-host	core/node/closeslot.c	if (b->spent) return np_command_resu
 close-spent-ends-member	core/node/closeslot.c	if (c->cl->basis[bi].spent) return np_command_result(out, cmd, 409, "factory_ended");   /* RULE-NODE:CLOSE_SPENT_ENDS_MEMBER */	if (c->cl->basis[bi].spent && 0) return np_command_result(out, cmd, 409, "factory_ended");   /* RULE-NODE:CLOSE_SPENT_ENDS_MEMBER */
 close-pause-restored	core/node/closeslot.c	cm.paused = 1;                                                    /* RULE-NODE:CLOSE_PAUSE_RESTORED */	cm.paused = 0;                                                    /* RULE-NODE:CLOSE_PAUSE_RESTORED */
 close-held-leave	core/node/exitslot.c	&& !insist)                                /* RULE-NODE:CLOSE_HELD_LEAVE */	&& !insist && 0)                                /* RULE-NODE:CLOSE_HELD_LEAVE */
+
+# --- C513: the zero-balance gate in the channel (safety-rule.md 12; channel.md CN-17, CN-18). Engine mutants are
+# killed by test_channel_interim (channel_interim_zero_balance); chanpart.c's by program_composite (case 13: gate= and
+# credit_gate= on both sides' status, and the hostile host's add: the member fails the channel, signs nothing and saves
+# no record of the payment, before and after a restart (revgate M-1)), which this tool does not run.
+ch-gate-no-callback-credits	core/channel/chan_engine.c	    if (!e->cfg.gate_passed || !e->cfg.gate) return 0;	    if (!e->cfg.gate_passed) return 0;\n    if (!e->cfg.gate) return 1;
+ch-gate-answer-ignored	core/channel/chan_engine.c	    a = e->cfg.gate(e->cfg.gate_ctx, held, held + amount);	    a = ((void)e->cfg.gate(e->cfg.gate_ctx, held, held + amount), 1);
+ch-gate-without-credit	core/channel/chan_engine.c	held, held + amount);	held, held);
+ch-gate-open-ignored	core/channel/chan_engine.c	    if (!e->cfg.gate_passed || !e->cfg.gate) return 0;	    if (!e->cfg.gate) return 0;
+ch-gate-host-add-skipped	core/channel/chan_engine.c	if (me(e) == GZ_CH_SIDE_HOST && !gate_credit(e, amount)) return GZ_CHE_E_REFUSED;	if (0) return GZ_CHE_E_REFUSED;
+ch-gate-member-in-skipped	core/channel/chan_engine.c	        if (!g) return fail(e, out);	        if (0) return fail(e, out);
+ch-gate-release-skipped	core/channel/chan_engine.c	if (!g || !expiry_ok(e, a) ||	if (!expiry_ok(e, a) ||
+chp-gate-call-removed	core/node/chanpart.c	    z = chp_zb(k->node, k, owed_held, owed_new);	    z = ((void)owed_held, (void)owed_new, GZ_ZB_OK);
+chp-zb-answer-ignored	core/node/chanpart.c	    return gz_c_zb_credit(c, k->scope, &op, owed_held, owed_new, NULL);	    return (void)gz_c_zb_credit(c, k->scope, &op, owed_held, owed_new, NULL), GZ_ZB_OK;
+chp-open-gate-ignored	core/node/chanpart.c	    cfg->gate_passed = z == GZ_ZB_OK;	    cfg->gate_passed = 1;
+chp-open-no-callback	core/node/chanpart.c	    cfg->gate = chp_gate;	    cfg->gate = NULL;
+# --- CN-18 (channel.md 14; safety-rule.md 12; register row 590): a member holding a balance whose factory fails the
+# gate freezes, raises gate_failed, stops payments and leaves alone; a payment owed it, irrevocably committed, is kept
+# for the claim on chain (its secret in S4, never sent; revcnb M-1), and the host's revoke_and_ack is still taken
+# (revcnb M-2). Engine mutants are killed by test_channel_interim (gate_failed_release, gate_failed_keep_at_start,
+# gate_failed_keep_waits, gate_failed_revoke, gate_failed_payer, gate_failed_new_offer, gate_failed_at_start: the
+# owed 80,000 claimed on chain, the commitment's txid kept, the host's old commitment in the penalty file); the
+# payment engine's by test_payment_payee (frozen_keeps); the exit's by test_node_exit (test_gate_failed_leave,
+# test_gate_failed_full, test_gate_failed_host: exit_started reason 6, once; no pending leave dropped).
+ch-cn18-freeze-off	core/channel/chan_engine.c	    if (!GZ_CH_RULE(GZ_CH_RULE_GATE_FAILED)) return;   /* RULE-CH:CN18_FREEZE */	    return;   /* RULE-CH:CN18_FREEZE */
+ch-cn18-frozen-never	core/channel/chan_engine.c	{ return GZ_CH_RULE(GZ_CH_RULE_GATE_FAILED) && e->frozen; }	{ return 0 && e->frozen; }
+ch-cn18-gate-answer-ignored	core/channel/chan_engine.c	if (a == GZ_CHE_GATE_FAILED && me(e) == GZ_CH_SIDE_MEMBER && held > 0) {	if (0) {
+ch-cn18-pay-not-stopped	core/channel/chan_engine.c	    e->cfg.gate_passed = 0;\n}	    (void)0;\n}
+ch-cn18-start-ignored	core/channel/chan_engine.c	    if (cfg->gate_failed && cfg->role == GZ_CH_SIDE_MEMBER) freeze(e);	    if (0) freeze(e);
+ch-cn18-start-host	core/channel/chan_engine.c	if (cfg->gate_failed && cfg->role == GZ_CH_SIDE_MEMBER) freeze(e);	if (cfg->gate_failed) freeze(e);
+ch-cn18-release-fails-back	core/channel/chan_engine.c	        if (g < 0) return keep_release(e, id, preimage, out);   /* CN-18: frozen here, never failed back (D-cn18-1) */	        if (g < 0) a->fail_back = 1;
+ch-cn18-release-refused	core/channel/chan_engine.c	        if (g < 0) return keep_release(e, id, preimage, out);   /* CN-18: frozen here, never failed back (D-cn18-1) */	        if (g < 0) return GZ_CHE_E_FROZEN;
+ch-cn18-offer-fails	core/channel/chan_engine.c	        if (g < 0) return GZ_CHE_E_FROZEN;   /* CN-18: frozen, the offer not taken */	        if (g < 0) return fail(e, out);
+ch-cn18-start-call	core/channel/chan_engine.c	    if (frozen(e)) return GZ_CHE_E_FROZEN;   /* CN-18, 13.2 */		1
+ch-cn18-commit-call	core/channel/chan_engine.c	    if (frozen(e)) return GZ_CHE_E_FROZEN;   /* CN-18, 13.2 */		2
+ch-cn18-add-call	core/channel/chan_engine.c	    if (frozen(e)) return GZ_CHE_E_FROZEN;   /* CN-18, 13.2 */		3
+ch-cn18-fail-call	core/channel/chan_engine.c	    if (frozen(e)) return GZ_CHE_E_FROZEN;   /* CN-18, 13.2 */		4
+ch-cn18-fulfill-refused	core/channel/chan_engine.c	    if (frozen(e)) return keep_release(e, id, preimage, out);   /* CN-18: kept, never sent (D-cn18-1) */	    if (frozen(e)) return GZ_CHE_E_FROZEN;
+ch-cn18-fulfill-call	core/channel/chan_engine.c	    if (frozen(e)) return keep_release(e, id, preimage, out);   /* CN-18: kept, never sent (D-cn18-1) */	
+ch-cn18-keep-no-record	core/channel/chan_engine.c	    out_save(out, GZ_CHE_REC_S4);   /* RULE-CH:CN18_KEEP */	    out_save(out, 0);   /* RULE-CH:CN18_KEEP */
+ch-cn18-keep-not-released	core/channel/chan_engine.c	    a->released = 1;\n    out_save(out, GZ_CHE_REC_S4);   /* RULE-CH:CN18_KEEP */	    out_save(out, GZ_CHE_REC_S4);   /* RULE-CH:CN18_KEEP */
+ch-cn18-keep-twice	core/channel/chan_engine.c	    if (a && released(a)) return GZ_CHE_E_FROZEN;   /* kept once */	    if (0) return GZ_CHE_E_FROZEN;   /* kept once */
+ch-cn18-keep-early	core/channel/chan_engine.c	    if (!committed(a) || e->p.waiting_revoke || !on_state(&e->p.own_state, a->hash)) return GZ_CHE_E_REFUSED;	    if (!on_state(&e->p.own_state, a->hash)) return GZ_CHE_E_REFUSED;
+ch-cn18-keep-host	core/channel/chan_engine.c	    if (me(e) != GZ_CH_SIDE_MEMBER) return GZ_CHE_E_FROZEN;\n    a = find_add	    a = find_add
+ch-cn18-revoke-refused	core/channel/chan_engine.c	    if (frozen(e) && m->type != GZ_CHE_MSG_REVOKE && m->type != GZ_CHE_MSG_REESTABLISH &&	    if (frozen(e) && m->type != GZ_CHE_MSG_REESTABLISH &&
+ch-cn18-reest-refused	core/channel/chan_engine.c	    if (frozen(e) && m->type != GZ_CHE_MSG_REVOKE && m->type != GZ_CHE_MSG_REESTABLISH &&	    if (frozen(e) && m->type != GZ_CHE_MSG_REVOKE &&
+ch-cn18-payer-refused	core/channel/chan_engine.c	m->type != GZ_CHE_MSG_REESTABLISH &&\n        m->type != GZ_CHE_MSG_FULFILL)	m->type != GZ_CHE_MSG_REESTABLISH)
+ch-cn18-recv-open	core/channel/chan_engine.c	    if (frozen(e) && m->type != GZ_CHE_MSG_REVOKE	    if (0 && m->type != GZ_CHE_MSG_REVOKE
+ch-cn18-reconnect-refused	core/channel/chan_engine.c	    if (e->p.failed || e->p.stopped || e->p.own_n == GZ_CHE_NONE || e->p.other_n == GZ_CHE_NONE ||\n        !e->cfg.signer.drop_nonces)	    if (frozen(e) || e->p.failed || e->p.stopped || e->p.own_n == GZ_CHE_NONE || e->p.other_n == GZ_CHE_NONE ||\n        !e->cfg.signer.drop_nonces)
+ch-cn18-reest-resends	core/channel/chan_engine.c	    if (frozen(e)) {   /* CN-18: checked, then nothing sent again, signed or released (RULE-CH:CN18_REEST) */	    if (0) {   /* CN-18: checked, then nothing sent again, signed or released (RULE-CH:CN18_REEST) */
+# equivalent ch-cn18-keep-host: a second guard; only a member's engine freezes (freeze() is called on the member's gate answer and on cfg.gate_failed with role member, ch-cn18-start-host), so a host never reaches keep_release
+# Not listed, being equivalent: the update_fee guard (occurrence 5): only the host sends update_fee (CN-15), so the member's call is refused before the guard matters, and the host is never frozen
+pay-cn18-frozen-step	core/payment/pay_payee.c	        if (gz_che_frozen(e)) {\n            /* CN-18 (D-cn18-1)	        if (0) {\n            /* CN-18 (D-cn18-1)
+pay-cn18-gate-asked	core/payment/pay_payee.c	(!frozen && !c->e->cfg.gate_passed)	((void)frozen, !c->e->cfg.gate_passed)
+pay-cn18-no-invoice-record	core/payment/pay_payee.c	                p->scratch.act[0].records |= GZ_PAY_REC_PAYMENT_IN;   /* RULE-PAY:CN18_KEEP */	                (void)0;   /* RULE-PAY:CN18_KEEP */
+xs-cn18-begin-skipped	core/node/exitslot.c	if ((st = gz_xe_begin(x, NULL, GZ_XE_WHY_GATE_FAILED, 0, out, &refused)) != GZ_OK) break;   /* RULE-NODE:CN18_BEGIN */	if (0) break;   /* RULE-NODE:CN18_BEGIN */
+xs-cn18-wrong-reason	core/node/exitslot.c	gz_xe_begin(x, NULL, GZ_XE_WHY_GATE_FAILED, 0, out, &refused)	gz_xe_begin(x, NULL, GZ_XE_WHY_USER, 0, out, &refused)
+xs-cn18-no-tip-call	core/node/exitslot.c	            return xs_gate_failed_leave(c, out);	            return (void)xs_gate_failed_leave, GZ_OK;
+xs-cn18-host-leaves	core/node/exitslot.c	    if (!gz_xs_on(c) || c->cfg.host) return 1;	    if (!gz_xs_on(c)) return 1;
+xs-cn18-said-every-tip	core/node/exitslot.c	    if (c->xs_gf[k].said == said + 1) return GZ_OK;	    if (0) return GZ_OK;
+xs-cn18-done-not-reused	core/node/exitslot.c	    if (free_at == GZ_NODE_EXIT_PLANS) free_at = done_at;   /* RULE-NODE:CN18_REUSE_DONE */	    (void)done_at;   /* RULE-NODE:CN18_REUSE_DONE */
+xs-cn18-pending-dropped	core/node/exitslot.c	    if (free_at == GZ_NODE_EXIT_PLANS) return 0;\n    c->xs_gf[free_at].used = 1;	    if (free_at == GZ_NODE_EXIT_PLANS) free_at = 0;\n    c->xs_gf[free_at].used = 1;
+chp-cn18-start	core/node/chanpart.c	    cfg->gate_failed = k->role == GZ_CH_SIDE_MEMBER && z == GZ_ZB_GATE_FAILED;   /* RULE-NODE:CN18_START */	    cfg->gate_failed = 0;   /* RULE-NODE:CN18_START */
+chp-cn18-alert	core/node/chanpart.c	        st = gz_view_attention_gate_failed(c, k->scope, k->channel_id, out);	        st = GZ_OK;
+chp-cn18-leave	core/node/chanpart.c	        if (!k->gf_queued) k->gf_queued = gz_xs_gate_failed(c, k->scope);	        if (!k->gf_queued) k->gf_queued = 1;
+chp-cn18-pay-stop	core/node/chanpart.c	    if (gz_che_frozen(&k->e)) return "not_live";	    if (0) return "not_live";
+chp-cn18-close	core/node/closeslot.c	    m->gate_failed_with_balance = !b->host && gz_chp_gate_failed(c, b->scope);	    m->gate_failed_with_balance = 0;
+chp-cn18-gate-answer	core/node/chanpart.c	if (z == GZ_ZB_GATE_FAILED && k->role == GZ_CH_SIDE_MEMBER) return GZ_CHE_GATE_FAILED;	if (0) return GZ_CHE_GATE_FAILED;
+# untested chp-cn18-start: killed by program_pay_live, which this tool does not run (a start under the failed gate: frozen=1 and gate_failed raised; with the fault, frozen=0)
+# untested chp-cn18-alert: killed by program_pay_live, which this tool does not run (the att_gf_ attention view emitted once per run; with the fault, none)
+# untested chp-cn18-leave: killed by program_pay_live, which this tool does not run (mid-session, a tip logs the leave by the held path waiting for a plan; with the fault, nothing is queued). test_node_exit drives gz_xs_gate_failed directly
+# untested chp-cn18-gate-answer: killed by program_pay_live, which this tool does not run (mid-session, CHP_CMD_GATE: the host's offer freezes the payee, not a failed channel, 4,200 kept on both ends; with the fault, the channel fails instead of freezing)
+# equivalent chp-cn18-pay-stop: a second guard; the frozen engine clears gate_passed, on which the payment engine already refuses every invoice and payment (pay_payee.c, pay_payer.c: not_live), as program_pay_live shows with it removed (409 not_live as payee and as payer)
+# untested chp-cn18-close: no node test opens a cooperative close on a factory whose channel is frozen; close.c's own CCL-7 refusal is test_close's (gate_failed_with_balance)
+# untested chp-gate-call-removed: killed by program_composite (credit_gate=1 on the status), not run by this tool. Alone it cannot change an outcome: the open's answer (gate_passed 0) still refuses every credit. With the open's layer broken too (hand check, with chp-open-gate-ignored) the hostile add is signed into the member's commitments 2 and 3 and saved, which case 13's outcome checks catch
+# untested chp-zb-answer-ignored: killed by program_composite on the outcome (both layers answer yes: the member takes the hostile host's add, signs it into its commitments and its journal holds the payment), not run by this tool
+# untested chp-open-gate-ignored: killed by program_composite (gate=1 on both sides), not run by this tool. Alone it cannot change an outcome: the per-update ask (chp_gate) still refuses the hostile add; the pair with chp-gate-call-removed is caught on the outcome (see above)
+# untested chp-open-no-callback: reachable only once the open passes (a design-2 factory, H1/G2); with the open closed the engine credits nothing either way; test_channel_interim's interim_member_in and interim_release cover the engine's per-update ask
+chp-two-rounds-pick	core/node/chanpart.c	if (found) return;   /* two rounds	if (0) return;   /* two rounds
+chp-open-held-zero	core/node/chanpart.c	    held = chp_owed_saved(k);\n    k->node = c;	    held = 0;\n    k->node = c;
+# untested chp-two-rounds-pick: (revgate L-5) needs two held rounds of one scope whose items both hold the channel's leaf transaction; no node test builds a channel inside a held round (the stand-in leaf is in none), and a leaf's bytes name its parent's outpoint, so two such rounds describe one tree and either answers for the same factory. Revisit with the first channel over a real leaf (SL2-B9)
+# untested chp-open-held-zero: (revgate L-5) the open's ask with nothing held turns a GATE_FAILED into a REFUSED; both leave gate_passed 0, so no credit differs. The two differ only in CN-18's response to GATE_FAILED, which is not wired while no member balance can exist (D-200-8); its test comes with that wiring
+# revgate's x-zb-host-allowed is zb-host above (the !c->cfg.host check dropped): killed by node_lobby (a host's ask derives no profile)
+# --- rev207b M-1: the member's exit plan made at its ack, in the ack's batch (signslot.c)
+sg-plan-at-ack-gone	core/node/signslot.c	if ((st = gz_xs_plan_at_ack(c, o->scope, out)) != GZ_OK) return st;	gz_xs_want_plan(c, o->scope);
+sg-join-saves-gone	core/node/signslot.c	sg_join_saves(c, out, from);	if (0) sg_join_saves(c, out, from);
+# untested sg-plan-at-ack-gone: the node's unit tests run rounds through the signing stand-in, which never reaches the real engine's member outcome; program_signing kills it (each member's exit_plan not in its ack's batch with round_completed and the lobby's Funding; hand run, rev207b)
+# untested sg-join-saves-gone: as above; program_signing kills it (the exit_plan in the batch after the ack's; hand run, rev207b)
+# untested sg-plan-owner-gone: signslot.c gives the member's exit_plan save to ENG_EXIT, as exit-hold-owner does for exit_hold; the lobby's after-steps drop only timers of an ended slot (handoff.c), so the owner is not observable today, and the node's unit tests never reach the real engine's member outcome (see sg-plan-at-ack-gone)
+# equivalent xs-plan-at-ack-host: a second guard; the only caller (signslot.c, the member Funding outcome) already runs only when !c->cfg.host, so a host never reaches the check; kept so the function stays member-only if another caller is added
+# --- B0-10 (register rows 234 and 239): the absolute fee cap (gazpacho/feecap.h, killed by test_feecap and the
+# exit tests), the activity entries of the automatic spends (activity.c), and the cap handed to every exit engine
+fc-default-ignored	core/gazpacho/include/gazpacho/feecap.h	return setting ? setting : GZ_FC_DEFAULT_SAT;	return setting ? setting : 0;
+fc1-strict	core/gazpacho/include/gazpacho/feecap.h	if (fee <= cap) return GZ_FC_WITHIN;	if (fee < cap) return GZ_FC_WITHIN;
+fc2-not-deadline	core/gazpacho/include/gazpacho/feecap.h	if (deadline_bound && fee < at_risk) return GZ_FC_RESCUE;	if (fee < at_risk) return GZ_FC_RESCUE;
+fc2-at-equal	core/gazpacho/include/gazpacho/feecap.h	if (deadline_bound && fee < at_risk) return GZ_FC_RESCUE;	if (deadline_bound && fee <= at_risk) return GZ_FC_RESCUE;
+fc2-gone	core/gazpacho/include/gazpacho/feecap.h	if (deadline_bound && fee < at_risk) return GZ_FC_RESCUE;	if (0) return GZ_FC_RESCUE;
+fc0-refuses	core/gazpacho/include/gazpacho/feecap.h	return fee <= cap ? GZ_FC_WITHIN : GZ_FC_RESCUE;	return fee <= cap ? GZ_FC_WITHIN : GZ_FC_ASK;
+fc0-strict	core/gazpacho/include/gazpacho/feecap.h	return fee <= cap ? GZ_FC_WITHIN : GZ_FC_RESCUE;	return fee < cap ? GZ_FC_WITHIN : GZ_FC_RESCUE;
+fc-package-child	core/gazpacho/include/gazpacho/feecap.h	if (gz_fc_package(parent_fee, bid) <= cap) return GZ_FC_WITHIN;	if (bid <= cap) return GZ_FC_WITHIN;
+fc-package-wraps	core/gazpacho/include/gazpacho/feecap.h	return bid > UINT64_MAX - parent_fee ? UINT64_MAX : parent_fee + bid;	return parent_fee + bid;
+fc-bump-at-gain	core/gazpacho/include/gazpacho/feecap.h	if (bid < gain) return GZ_FC_RESCUE;	if (bid <= gain) return GZ_FC_RESCUE;
+fc-bump-no-gain	core/gazpacho/include/gazpacho/feecap.h	if (bid < gain) return GZ_FC_RESCUE;	if (1) return GZ_FC_RESCUE;
+act-unknown-kind-bug	core/node/activity.c	if (fld(b, 2, 1, &w) && w.data[0] >= sizeof KIND) return GZ_OK;	if (fld(b, 2, 1, &w) && w.data[0] >= sizeof KIND) return gz_c_bug(c, ENG_NODE);
+# untested act-unknown-kind-bug: only a newer build writes such a kind; no test writes a record this build cannot make
+act-exit-unmapped	core/node/activity.c	case GZ_AREA_EXIT: st = exit_act(c, r); break;	case GZ_AREA_EXIT: break;
+act-over-cap-rule	core/node/activity.c	verdict == GZ_FC_WITHIN ? rule : GZ_RULE_FEE_CAP	rule
+act-asked-kind	core/node/activity.c	asked ? GZ_ACT_SPEND_ASKED : kind	kind
+act-spend-not-dedupe	core/node/activity.c	    case GZ_ACT_HOST_RECOVERY_SWEPT: case GZ_ACT_SPEND_ASKED:\n	
+act-chan-unmapped	core/node/activity.c	case GZ_AREA_CHANNEL: st = chan_act(c, r); break;	case GZ_AREA_CHANNEL: break;
+# untested act-chan-unmapped: the channel part's penalties run in program_composite only (B0-10's 'one activity entry for the penalty' fails there); these unit tests open no channel
+xs-host-cap-ignored	core/node/exitslot.c	    gz_xe_set_fee_cap(xs_at(c, (size_t)i), c->cfg.auto_fee_cap_sat);   /* B0-10, row 239 */	    (void)0;
+xs-member-cap-ignored	core/node/exitslot.c	            gz_xe_set_fee_cap(xs_at(c, k), c->cfg.auto_fee_cap_sat);   /* B0-10, row 239 */	            (void)0;
+xs-spend-unread	core/node/exitslot.c	    if (rec->type == GZ_XE_REC_SPEND) {\n	    if (0) {\n
+xs-spend-not-routed	core/node/exitslot.c	return i < 0 ? GZ_OK : gz_xe_load(xs_at(c, (size_t)i), rec, at);	return GZ_OK;
+pen-not-deadline	core/gazpacho/include/gazpacho/feecap.h	return gz_fc_judge(fee, cap, 1, in_value);	return gz_fc_judge(fee, cap, 0, in_value);
+pen-judge-unwired	core/node/chanpart.c	v = gz_fc_judge_penalty(q->fee, q->in_value, cap);	v = GZ_FC_ASK;
+# untested pen-judge-unwired: program_composite kills it (B0-10 'running': the penalty asked, never sent); these unit tests open no channel. The decision itself is unit-tested: test_feecap and test_channel_watch (real penalty files) kill pen-not-deadline
+pen-unrecorded	core/node/chanpart.c	if (st == GZ_OK && ni) st = gz_rec_put(b, CHP_REC_MAX, &at, 9, it, ni);	(void)ni;
+# untested pen-unrecorded: program_composite kills it (B0-10 'running': no activity entry for the penalty); these unit tests open no channel

@@ -33,6 +33,8 @@
 #define GZ_MSG_KIND_DISCOVERY_FIRST 128
 #define GZ_MSG_KIND_DISCOVERY_LAST  159
 #define GZ_MSG_KIND_TEST          32767 /* test builds only (contract-v2.md section 7) */
+#define GZ_MSG_KIND_CHANNEL_FIRST 1024  /* the channel's messages (messages.md 14): even kinds 1024 to 1052 */
+#define GZ_MSG_KIND_CHANNEL_LAST  1052
 
 /* The protocol tag is 67 7a 66 01 (envelope.c). */
 

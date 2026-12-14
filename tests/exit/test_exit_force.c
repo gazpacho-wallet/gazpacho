@@ -1,0 +1,569 @@
+/* The host's forcing scheduler, design 2 (core/exit/exit_force.c; spec/exit.md
+ * 4.4, H6, H20; DESIGN-2-BUILD.md 4.1 piece H2). Built on tentative owner
+ * decisions (2026-12-07); to be compared with the owner's final answers.
+ *
+ * Outcomes: the dates of exit.md 4.4's table to the block; a host that starts
+ * at host_spare_by has the leaf transaction S_spare deep and its spare sweep
+ * confirmed exactly by the last safe block, so the spare payout (valid from
+ * E) finds the spare already the host's; a start at host_force_by (the rule
+ * switched off) leaves the spare payable to the member at E; the schedule
+ * gives the notice, the forcing and end_loss at exactly their blocks and
+ * never for a member that moved; a member is never forced without the
+ * notice saved FORCE_NOTICE_LEAD blocks before (owner row 240), unless it
+ * asked to leave, never told and forced in one block, and never forced from
+ * host_force_by + 1 on (at E the member's payouts are valid), however late
+ * the scheduler first runs: then end_loss only; the records round-trip
+ * and refuse damage.
+ * Every chain outcome of the same rule is RD2-4 on regtest
+ * (tests/regtest/force_regtest.py). */
+#include "../check.h"
+#include "gazpacho/envelope.h"
+#include "gazpacho/exit_force.h"
+#include <stdlib.h>
+#include <string.h>
+
+static gz_xf_plan_t PLAN, BACK;
+static uint8_t BUF[GZ_TREE_MAX_MEMBERS * GZ_XF_MEMBER_LEN + 256];
+static const uint8_t SCOPE[32] = {0x5c, 1, 2, 3};
+
+/* exit.md 4.4's table: whole path missing (n_tree = d + 2), S_spare 144, signet constants. */
+static void test_dates_table(void)
+{
+    gz_xf_consts_t k;
+    const uint32_t E = 10000;
+    const uint32_t spare[3] = {178, 184, 190}, force[3] = {34, 40, 46}, stop[3] = {40, 46, 52};
+    gz_xf_consts_signet(&k, 144);
+    CHECK(k.B == 3 && k.A == 6 && k.M_host == 8 && k.S_spare == 144 && k.pay_stop == 6 && k.notice_lead == 144);
+    for (uint8_t d = 1; d <= 3; d++) {
+        uint32_t na = 0, sb = 0, fb = 0, sc = 0;
+        CHECK(gz_xf_dates(E, (uint8_t)(d + 2), &k, &na, &sb, &fb, &sc) == GZ_XF_OK);
+        CHECK(sb == E - spare[d - 1]);
+        CHECK(fb == E - force[d - 1]);
+        CHECK(sc == E - stop[d - 1]);
+        CHECK(na == sb - 144);
+        /* placement (4.4): E - E_wd >= (B - 1) + S_spare + (D + 3)A + M_host is exactly spare_by's distance */
+        CHECK(E - sb == (k.B - 1) + k.S_spare + (uint32_t)(d + 3) * k.A + k.M_host);
+    }
+    /* a member whose path is already published but for the leaf transaction (n_tree 1) may start later */
+    uint32_t na, sb, fb, sc;
+    CHECK(gz_xf_dates(E, 1, &k, &na, &sb, &fb, &sc) == GZ_XF_OK && sb == E - (2 + 144 + 2 * 6 + 8) && fb == E - (2 + 12 + 8));
+    /* no date may wrap below zero */
+    CHECK(gz_xf_dates(150, 3, &k, &na, &sb, &fb, &sc) == GZ_XF_TOO_EARLY);
+    CHECK(gz_xf_dates(178, 3, &k, &na, &sb, &fb, &sc) == GZ_XF_TOO_EARLY);   /* spare_by 0, notice below it */
+    CHECK(gz_xf_dates(178 + 143, 3, &k, &na, &sb, &fb, &sc) == GZ_XF_TOO_EARLY);
+    CHECK(gz_xf_dates(178 + 144, 3, &k, &na, &sb, &fb, &sc) == GZ_XF_OK && sb == 144 && na == 0);
+    k.notice_lead = 0;                                          /* a notice must come at least a block before forcing */
+    CHECK(gz_xf_dates(E, 3, &k, &na, &sb, &fb, &sc) == GZ_XF_ARGUMENT);
+    k.notice_lead = 144;
+    k.B = 0;
+    CHECK(gz_xf_dates(E, 3, &k, &na, &sb, &fb, &sc) == GZ_XF_ARGUMENT);
+}
+
+/* Who ends with the spare. The host's steps each confirm within A (exit.md 4.3); the leaf transaction is the
+ * last tree step, its spare output's CSV leaf opens S_spare blocks after it confirms, and the sweep needs one
+ * allowance more. The spare payout (lock time E) can be mined from block E + 1. Starting at spare_by the
+ * sweep is confirmed by block E - (B - 1) - M_host - A... with the leaf at spare_by + n_tree*A: the host has
+ * it. Starting at force_by (the rule switched off, mutant 20) the CSV leaf opens after E: the member's spare
+ * payout is valid first, so the member collects the spare (100,000 sat in T1-4) at E. */
+static void test_spare_goes_to_whom(void)
+{
+    gz_xf_consts_t k;
+    const uint32_t E = 5000;
+    gz_xf_consts_signet(&k, 144);
+    for (uint8_t d = 1; d <= 3; d++) {
+        uint8_t n = (uint8_t)(d + 2);
+        uint32_t na, sb, fb, sc;
+        CHECK(gz_xf_dates(E, n, &k, &na, &sb, &fb, &sc) == GZ_XF_OK);
+        uint32_t leaf_by = sb + (uint32_t)n * k.A;                 /* the leaf transaction confirmed */
+        uint32_t sweep_valid = leaf_by + k.S_spare;                /* the CSV leaf opens */
+        uint32_t sweep_by = sweep_valid + k.A;                     /* the sweep confirmed */
+        uint32_t commit_by = leaf_by + k.A;                        /* the host's commitment, after the leaf */
+        CHECK(sweep_by + (k.B - 1) + k.M_host == E);               /* exactly the margin before E + 1, none to spare */
+        CHECK(sweep_by < E + 1);                                   /* the host's, before the payout can be mined */
+        CHECK(commit_by + (k.B - 1) <= E - (k.B - 1));             /* buried by tip E: host_last_safe */
+        /* switched off: the start at force_by */
+        uint32_t late_leaf = fb + (uint32_t)n * k.A;
+        CHECK(late_leaf + k.S_spare > E + 1);                      /* the member's spare payout is valid first */
+        CHECK(late_leaf + k.A + (k.B - 1) <= E);                   /* its balance (the commitment) still in time */
+    }
+}
+
+static void plan_one(uint32_t E, uint32_t wd, uint8_t d)
+{
+    gz_xf_consts_t k;
+    gz_xf_consts_signet(&k, 144);
+    uint8_t depth[3] = {d, d, d};
+    CHECK(gz_xf_plan(SCOPE, E, wd, &k, 3, depth, NULL, &PLAN) == GZ_XF_OK);
+}
+
+/* First tip, scanning up from `from`, at which member i gets act `kind`, with st and PLAN as given (nothing marked
+ * done); 0 if none to `to`. */
+static uint32_t first_act(const gz_xf_state_t *st, uint32_t i, uint8_t kind, uint32_t from, uint32_t to)
+{
+    gz_xf_act_t a[3 * 3];
+    for (uint32_t tip = from; tip <= to; tip++) {
+        size_t n = gz_xf_due(&PLAN, st, tip, a, 3 * PLAN.n);
+        for (size_t j = 0; j < n; j++)
+            if (a[j].member == i && a[j].kind == kind) return tip;
+    }
+    return 0;
+}
+
+/* The host, block by block from `from` to `to`, doing what is due for member i and marking it done as the node
+ * would: the notice saved in the plan, forcing and end_loss in st. */
+typedef struct {
+    uint32_t notice, force, loss;
+    int same_block, twice;
+} run_t;
+
+static run_t host_run(gz_xf_state_t *st, uint32_t i, uint32_t from, uint32_t to)
+{
+    run_t r;
+    gz_xf_act_t a[3 * 3];
+    memset(&r, 0, sizeof r);
+    for (uint32_t tip = from; tip <= to; tip++) {
+        size_t n = gz_xf_due(&PLAN, st, tip, a, 3 * PLAN.n);
+        int told = 0;
+        for (size_t j = 0; j < n; j++) {
+            if (a[j].member != i) continue;
+            if (a[j].kind == GZ_XF_ACT_NOTICE) {
+                if (r.notice) r.twice = 1;
+                r.notice = tip; told = 1;
+                CHECK(gz_xf_noticed(&PLAN, i, tip) == GZ_XF_OK);
+            } else if (a[j].kind == GZ_XF_ACT_FORCE) {
+                if (r.force) r.twice = 1;
+                if (told) r.same_block = 1;
+                r.force = tip;
+                st[i].forcing = 1;
+            } else if (a[j].kind == GZ_XF_ACT_END_LOSS) {
+                if (r.loss) r.twice = 1;
+                r.loss = tip;
+                st[i].loss_recorded = 1;
+            }
+        }
+    }
+    return r;
+}
+
+static void fresh(gz_xf_state_t st[3])
+{
+    memset(st, 0, 3 * sizeof st[0]);
+    st[1].status = GZ_XF_MOVED; st[2].status = GZ_XF_CLOSED;
+    st[0].capacity = 100000; st[0].balance = 30000; st[0].spare = 100000;
+}
+
+static void test_schedule(void)
+{
+    const uint32_t E = 3000;
+    gz_xf_state_t st[3];
+    run_t r;
+    for (uint8_t d = 1; d <= 3; d++) {
+        plan_one(E, E - 300, d);
+        const gz_xf_member_t *m = &PLAN.m[0];
+        const uint32_t sb = m->spare_by, fb = m->force_by;
+        CHECK(sb == E - (uint32_t)(172 + 6 * d) && m->notice_at == sb - 144 && fb == sb + 144);
+        /* never forced while no notice is saved, at any block */
+        fresh(st);
+        CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, E - 400, E + 10) == 0);
+        /* on time: the notice exactly at notice_at, the forcing exactly FORCE_NOTICE_LEAD later, at spare_by */
+        r = host_run(st, 0, E - 400, E);
+        CHECK(r.notice == sb - 144 && r.force == sb && r.force - r.notice == 144);
+        CHECK(r.same_block == 0 && r.twice == 0);
+        /* a member that moved or closed is never told, forced or counted */
+        for (uint8_t kind = GZ_XF_ACT_NOTICE; kind <= GZ_XF_ACT_END_LOSS; kind++) {
+            CHECK(first_act(st, 1, kind, E - 400, E + 10) == 0);
+            CHECK(first_act(st, 2, kind, E - 400, E + 10) == 0);
+        }
+        /* told already: no second notice, and the first notice's height stands */
+        CHECK(first_act(st, 0, GZ_XF_ACT_NOTICE, E - 400, E) == 0);
+        CHECK(gz_xf_noticed(&PLAN, 0, sb) == GZ_XF_ARGUMENT && PLAN.m[0].notified_at == sb - 144);
+        CHECK(gz_xf_noticed(&PLAN, 3, sb) == GZ_XF_ARGUMENT);
+        /* forcing: no second start */
+        CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, E - 400, E) == 0);
+        /* forced out in time: no end_loss; still in at force_by: end_loss exactly at force_by */
+        st[0].loss_recorded = 0; st[0].forced_out = 1;
+        CHECK(first_act(st, 0, GZ_XF_ACT_END_LOSS, E - 400, E + 10) == 0);
+        st[0].forced_out = 0;
+        CHECK(first_act(st, 0, GZ_XF_ACT_END_LOSS, E - 400, E + 10) == fb);
+        st[0].loss_recorded = 1;
+        CHECK(first_act(st, 0, GZ_XF_ACT_END_LOSS, E - 400, E + 10) == 0);
+
+        /* the notice saved late, 50 blocks before spare_by: forcing waits the full lead, past spare_by */
+        plan_one(E, E - 300, d);
+        fresh(st);
+        CHECK(gz_xf_noticed(&PLAN, 0, sb - 50) == GZ_XF_OK);
+        CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, E - 400, sb + 93) == 0);
+        CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, E - 400, E) == sb + 94);
+
+        /* the last start H6 allows: told at force_by - 144, forced at force_by itself */
+        plan_one(E, E - 300, d);
+        fresh(st);
+        r = host_run(st, 0, sb, E + 5);                         /* first run at spare_by (the host was off) */
+        CHECK(r.notice == sb && r.force == sb + 144 && r.force == fb && r.same_block == 0 && r.twice == 0);
+        /* told one block too late for the full lead before force_by: never forced; end_loss at force_by */
+        plan_one(E, E - 300, d);
+        fresh(st);
+        r = host_run(st, 0, sb + 1, E + 5);
+        CHECK(r.notice == sb + 1 && r.force == 0 && r.loss == fb);
+        plan_one(E, E - 300, d);
+        fresh(st);
+        r = host_run(st, 0, sb + 10, E + 5);
+        CHECK(r.notice == sb + 10 && r.force == 0 && r.loss == fb);
+        /* first run at force_by, force_by + 1, E - 1, E or E + 1: told and end_loss, never forced */
+        const uint32_t first[5] = {fb, fb + 1, E - 1, E, E + 1};
+        for (int f = 0; f < 5; f++) {
+            plan_one(E, E - 300, d);
+            fresh(st);
+            r = host_run(st, 0, first[f], E + 20);
+            CHECK(r.notice == first[f] && r.loss == first[f] && r.force == 0 && r.twice == 0);
+        }
+
+        /* told long ago, the lead long past, nothing started: forcing at force_by, never at force_by + 1, E - 1,
+         * E or E + 1 (the commitment could no longer be buried before the member's channel payout is valid);
+         * from force_by + 1 only end_loss. Likewise a member that asked to leave, or whose channel failed. */
+        for (int who = 0; who < 3; who++) {
+            const uint32_t probe[5] = {fb + 1, E - 1, E, E + 1, E + 100};
+            gz_xf_act_t a[9];
+            plan_one(E, E - 300, d);
+            fresh(st);
+            st[0].asked_leave = who == 1; st[0].chan_failed = who == 2;
+            CHECK(gz_xf_noticed(&PLAN, 0, E - 400) == GZ_XF_OK);
+            size_t n = gz_xf_due(&PLAN, st, fb, a, 9);
+            CHECK(n == 2 && a[0].kind == GZ_XF_ACT_FORCE && a[1].kind == GZ_XF_ACT_END_LOSS);
+            for (int t = 0; t < 5; t++) {
+                n = gz_xf_due(&PLAN, st, probe[t], a, 9);
+                CHECK(n == 1 && a[0].kind == GZ_XF_ACT_END_LOSS && a[0].member == 0);
+            }
+            st[0].loss_recorded = 1;
+            for (int t = 0; t < 5; t++) CHECK(gz_xf_due(&PLAN, st, probe[t], a, 9) == 0);
+        }
+
+        /* the member asked to leave (CH-21): forced at once, before E_wd and spare_by, with no notice */
+        plan_one(E, E - 300, d);
+        fresh(st);
+        st[0].asked_leave = 1;
+        r = host_run(st, 0, E - 400, E);
+        CHECK(r.force == E - 400 && r.notice == 0);
+        st[0].forcing = 0;                                      /* never told, at any block, while asking to leave */
+        CHECK(first_act(st, 0, GZ_XF_ACT_NOTICE, E - 400, E + 10) == 0);
+        /* asking only after force_by: not forced (its own exit and payouts are open to it) */
+        plan_one(E, E - 300, d);
+        fresh(st);
+        st[0].asked_leave = 1;
+        r = host_run(st, 0, fb + 1, E + 5);
+        CHECK(r.force == 0 && r.notice == 0 && r.loss == fb + 1);
+        /* told, then it asks to leave the next block: forced then */
+        plan_one(E, E - 300, d);
+        fresh(st);
+        CHECK(gz_xf_noticed(&PLAN, 0, E - 400) == GZ_XF_OK);
+        st[0].asked_leave = 1;
+        r = host_run(st, 0, E - 399, E);
+        CHECK(r.force == E - 399);
+        /* a restart in the notice's own block: forcing waits a block, and the lead */
+        plan_one(E, E - 300, d);
+        fresh(st);
+        CHECK(gz_xf_noticed(&PLAN, 0, sb - 144) == GZ_XF_OK);
+        CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, sb - 144, sb - 1) == 0);
+        CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, sb - 144, E) == sb);
+        /* a plan made in memory with a lead of 0 (gz_xf_dates and the decoder refuse it): still never told and
+         * forced in one block */
+        plan_one(E, E - 300, d);
+        fresh(st);
+        PLAN.k.notice_lead = 0;
+        CHECK(gz_xf_noticed(&PLAN, 0, sb) == GZ_XF_OK);
+        CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, sb, sb) == 0);
+        CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, sb, E) == sb + 1);
+        /* its channel failed: told and forced at once, in the same block, before E_wd and spare_by (the lead is
+         * for end-of-life forcing only: a failed channel is enforced within H18's delta, test_htlc_failed) */
+        plan_one(E, E - 300, d);
+        fresh(st);
+        st[0].chan_failed = 1;
+        r = host_run(st, 0, E - 400, E);
+        CHECK(r.notice == E - 400 && r.force == E - 400 && r.same_block == 1 && r.force < sb);
+        /* failed 100 blocks before force_by: forced then; failed at force_by: forced then; after it: never */
+        plan_one(E, E - 300, d);
+        fresh(st);
+        st[0].chan_failed = 1;
+        r = host_run(st, 0, fb - 100, E + 5);
+        CHECK(r.notice == fb - 100 && r.force == fb - 100 && r.loss == fb);
+        plan_one(E, E - 300, d);
+        fresh(st);
+        st[0].chan_failed = 1;
+        r = host_run(st, 0, fb, E + 5);
+        CHECK(r.notice == fb && r.force == fb && r.loss == fb);
+        plan_one(E, E - 300, d);
+        fresh(st);
+        st[0].chan_failed = 1;
+        r = host_run(st, 0, fb + 1, E + 5);
+        CHECK(r.notice == fb + 1 && r.force == 0 && r.loss == fb + 1);
+        /* told for end of life first, then the channel fails before the lead is over: forced at the failure */
+        plan_one(E, E - 300, d);
+        fresh(st);
+        r = host_run(st, 0, sb - 144, sb - 100);
+        CHECK(r.notice == sb - 144 && r.force == 0);
+        st[0].chan_failed = 1;
+        r = host_run(st, 0, sb - 99, E);
+        CHECK(r.force == sb - 99 && r.notice == 0);
+    }
+    /* H6: never before E_wd, even with the notice's lead long past, unless the member asked to leave */
+    plan_one(E, E - 100, 2);                                   /* a wind-down that ends after spare_by */
+    fresh(st);
+    CHECK(PLAN.m[0].spare_by < E - 100);
+    r = host_run(st, 0, E - 400, E);
+    CHECK(r.notice == PLAN.m[0].notice_at && r.force == E - 100);
+    plan_one(E, E - 100, 2);
+    fresh(st);
+    st[0].asked_leave = 1;
+    CHECK(first_act(st, 0, GZ_XF_ACT_FORCE, E - 400, E) == E - 400);
+    /* or its channel failed: then before E_wd too, at once */
+    plan_one(E, E - 100, 2);
+    fresh(st);
+    st[0].chan_failed = 1;
+    r = host_run(st, 0, E - 400, E);
+    CHECK(r.notice == E - 400 && r.force == E - 400 && r.force < E - 100);
+    /* everyone in, nobody told, at E: a notice and end_loss each, no forcing in that block or any later one */
+    plan_one(E, 0, 1);
+    memset(st, 0, sizeof st);
+    gz_xf_act_t a[12];
+    size_t n = gz_xf_due(&PLAN, st, E, a, 12);
+    CHECK(n == 6);
+    for (size_t j = 0; j < n; j++) CHECK(a[j].kind != GZ_XF_ACT_FORCE);
+    CHECK(a[0].kind == GZ_XF_ACT_NOTICE && a[1].kind == GZ_XF_ACT_END_LOSS && a[0].member == 0);
+    CHECK(a[2].member == 1 && a[5].member == 2);
+    /* a list too short for every member's three acts is refused, never cut short */
+    CHECK(gz_xf_due(&PLAN, st, E, a, 8) == 0);
+    CHECK(gz_xf_due(&PLAN, st, E, a, 9) == 6);
+    for (uint32_t i = 0; i < 3; i++) CHECK(gz_xf_noticed(&PLAN, i, E) == GZ_XF_OK);
+    for (uint32_t i = 0; i < 3; i++) st[i].loss_recorded = 1;
+    CHECK(gz_xf_due(&PLAN, st, E + 1, a, 12) == 0 && gz_xf_due(&PLAN, st, E + 200, a, 12) == 0);
+    CHECK(gz_xf_due(NULL, st, E, a, 12) == 0 && gz_xf_due(&PLAN, NULL, E, a, 12) == 0);
+}
+
+/* An HTLC the host offered member m (forwarded from upstream) is in flight when m's channel fails at the
+ * payment's expiry X: m neither fulfilled nor failed it. The host's upstream payment expires at U = X + its
+ * delta toward m, H18's (n + 1)A + (B - 1) + M_host with n = d + 3. The host must have its HTLC-timeout buried,
+ * with M_host to spare, by U: its forcing starts at the failure (path n_tree = d + 2 steps, its commitment, then
+ * the HTLC-timeout, each confirmed within A, and B - 1 blocks more to bury it). Rule switched off (the end-of-life
+ * lead also applied to a failed channel): forcing starts 144 blocks later and the timeout misses U by 144
+ * blocks: the upstream payment times out back to its sender (possibly m's accomplice) while m still holds the
+ * preimage and can claim the HTLC with HTLC-success: the host pays downstream with nothing upstream.
+ * RD2-4's "failed" run does it on regtest. */
+static void test_htlc_failed(void)
+{
+    const uint32_t E = 3000, X = 1500;
+    const uint32_t delta[3] = {40, 46, 52};
+    gz_xf_state_t st[3];
+    gz_xf_consts_t k;
+    gz_xf_consts_signet(&k, 144);
+    for (uint8_t d = 1; d <= 3; d++) {
+        uint32_t n = (uint32_t)d + 3u;
+        uint32_t h18 = (n + 1u) * k.A + (k.B - 1u) + k.M_host;
+        CHECK(h18 == delta[d - 1]);
+        const uint32_t U = X + h18;
+        plan_one(E, E - 300, d);
+        fresh(st);
+        CHECK(PLAN.m[0].notice_at > U && PLAN.m[0].force_by > U);   /* mid-life: no end-of-life notice yet */
+        run_t r = host_run(st, 0, X - 20, X - 1);
+        CHECK(r.notice == 0 && r.force == 0);
+        st[0].chan_failed = 1;                                  /* the failure, at the expiry */
+        r = host_run(st, 0, X, U);
+        CHECK(r.notice == X && r.force == X);
+        uint32_t timeout_by = r.force + ((uint32_t)PLAN.m[0].n_tree + 2u) * k.A;   /* path, commitment, timeout */
+        CHECK(PLAN.m[0].n_tree == d + 2u);
+        CHECK(timeout_by + (k.B - 1u) + k.M_host <= U);          /* buried, M_host to spare, by the upstream expiry */
+        CHECK(timeout_by + (k.B - 1u) + k.M_host == U);          /* H18's delta is exactly this, no more */
+        /* switched off: the lead before forcing a failed channel */
+        uint32_t late_by = r.notice + k.notice_lead + ((uint32_t)PLAN.m[0].n_tree + 2u) * k.A;
+        CHECK(late_by + (k.B - 1u) + k.M_host == U + 144u);
+        CHECK(late_by > U);                                      /* the timeout is not even mined by U */
+    }
+}
+
+/* The notice's message (messages.md 15.1, force_notice, kind 257): odd, host to member, a hint. */
+static void test_notice_msg(void)
+{
+    uint8_t b[GZ_XF_NOTICE_MSG_LEN + 16];
+    uint32_t from = 0, by = 0;
+    uint8_t why = 9;
+    CHECK(GZ_XF_NOTICE_KIND == 257u && (GZ_XF_NOTICE_KIND & 1u) && GZ_XF_NOTICE_KIND >= 256u && GZ_XF_NOTICE_KIND <= 319u);
+    size_t n = gz_xf_notice_msg_encode(2810, 2954, GZ_XF_WHY_END_OF_LIFE, b, sizeof b);
+    CHECK(n == GZ_XF_NOTICE_MSG_LEN);
+    CHECK(gz_xf_notice_msg_decode(b, n, &from, &by, &why) == 1 && from == 2810 && by == 2954 && why == GZ_XF_WHY_END_OF_LIFE);
+    static const uint8_t want[] = {2, 4, 0, 0, 0x0a, 0xfa, 4, 4, 0, 0, 0x0b, 0x8a, 6, 1, 0};
+    CHECK(n == sizeof want && memcmp(b, want, n) == 0);
+    n = gz_xf_notice_msg_encode(1500, 2954, GZ_XF_WHY_CHANNEL_FAILED, b, sizeof b);
+    CHECK(gz_xf_notice_msg_decode(b, n, &from, &by, &why) == 1 && from == 1500 && why == GZ_XF_WHY_CHANNEL_FAILED);
+    CHECK(gz_xf_notice_msg_encode(1500, 2954, 2, b, sizeof b) == 0);          /* no such reason */
+    CHECK(gz_xf_notice_msg_encode(2955, 2954, 0, b, sizeof b) == 0);          /* forcing from after force_by */
+    CHECK(gz_xf_notice_msg_encode(1500, 2954, 0, b, n - 1) == 0);
+    for (size_t at = 0; at < n; at++) CHECK(gz_xf_notice_msg_decode(b, at, &from, &by, &why) == 0);
+    b[n - 1] = 2;                                                              /* reason 2 */
+    CHECK(gz_xf_notice_msg_decode(b, n, &from, &by, &why) == 0);
+    b[n - 1] = 1;
+    gz_put_u32(b + 2, 2955);                                                   /* from after by */
+    CHECK(gz_xf_notice_msg_decode(b, n, &from, &by, &why) == 0);
+    gz_put_u32(b + 2, 1500);
+    CHECK(gz_xf_notice_msg_decode(b, n, &from, &by, &why) == 1);
+    size_t at = n;
+    uint8_t v = 0;
+    CHECK(gz_rec_put(b, sizeof b, &at, 9, &v, 1) == GZ_OK && gz_xf_notice_msg_decode(b, at, &from, &by, &why) == 1);  /* odd: ignored */
+    at = n;
+    CHECK(gz_rec_put(b, sizeof b, &at, 8, &v, 1) == GZ_OK && gz_xf_notice_msg_decode(b, at, &from, &by, &why) == 0);  /* even: refused */
+}
+
+static void test_credit(void)
+{
+    const uint32_t E = 3000;
+    gz_xf_state_t st[3];
+    plan_one(E, 0, 2);
+    memset(st, 0, sizeof st);
+    uint32_t sc = PLAN.m[0].stop_credit;
+    CHECK(sc == E - 46);
+    CHECK(gz_xf_may_credit(&PLAN, st, 0, sc - 1) == 1);
+    CHECK(gz_xf_may_credit(&PLAN, st, 0, sc) == 0);
+    st[0].forcing = 1;
+    CHECK(gz_xf_may_credit(&PLAN, st, 0, sc - 100) == 0);
+    st[0].forcing = 0; st[0].status = GZ_XF_MOVED;
+    CHECK(gz_xf_may_credit(&PLAN, st, 0, sc - 100) == 0);
+    CHECK(gz_xf_may_credit(&PLAN, st, 3, 0) == 0);
+}
+
+static void test_plan_record(void)
+{
+    gz_xf_consts_t k;
+    gz_xf_consts_signet(&k, 144);
+    uint8_t depth[16], steps[16];
+    for (int i = 0; i < 16; i++) { depth[i] = (uint8_t)(1 + i % 3); steps[i] = (uint8_t)(i % (depth[i] + 3)); }
+    CHECK(gz_xf_plan(SCOPE, 4000, 3700, &k, 16, depth, steps, &PLAN) == GZ_XF_OK);
+    size_t n = gz_xf_plan_encode(&PLAN, BUF, sizeof BUF);
+    CHECK(n > 16 * GZ_XF_MEMBER_LEN);
+    memset(&BACK, 0, sizeof BACK);
+    CHECK(gz_xf_plan_decode(BUF, n, &BACK) == 1);
+    CHECK(BACK.n == 16 && BACK.end_height == 4000 && BACK.wind_down == 3700 && memcmp(BACK.scope, SCOPE, 32) == 0);
+    for (int i = 0; i < 16; i++) {
+        CHECK(BACK.m[i].member == (uint32_t)i && BACK.m[i].depth == depth[i] && BACK.m[i].n_tree == steps[i]);
+        CHECK(BACK.m[i].spare_by == PLAN.m[i].spare_by && BACK.m[i].force_by == PLAN.m[i].force_by &&
+              BACK.m[i].stop_credit == PLAN.m[i].stop_credit && BACK.m[i].notice_at == PLAN.m[i].notice_at);
+    }
+    CHECK(memcmp(&BACK.k, &k, sizeof k) == 0);
+    CHECK(gz_xf_plan_encode(&PLAN, BUF, n - 1) == 0);
+    /* damage: every date one block off, in each member and field; n_tree past d + 2; order; constants */
+    size_t members_at = n - 16 * GZ_XF_MEMBER_LEN;
+    for (int i = 0; i < 16; i++)
+        for (int f = 0; f < 4; f++) {
+            uint8_t *q = BUF + members_at + (size_t)i * GZ_XF_MEMBER_LEN + 6 + 4 * (size_t)f;
+            q[3] ^= 1;
+            CHECK(gz_xf_plan_decode(BUF, n, &BACK) == 0);
+            q[3] ^= 1;
+        }
+    BUF[members_at + 5] = (uint8_t)(depth[0] + 3);
+    CHECK(gz_xf_plan_decode(BUF, n, &BACK) == 0);
+    BUF[members_at + 5] = steps[0];
+    BUF[members_at + GZ_XF_MEMBER_LEN + 3] = 0;                /* member 1 named 0: repeated */
+    CHECK(gz_xf_plan_decode(BUF, n, &BACK) == 0);
+    BUF[members_at + GZ_XF_MEMBER_LEN + 3] = 1;
+    CHECK(gz_xf_plan_decode(BUF, n, &BACK) == 1);
+    for (size_t at = 0; at < n; at++) {                        /* each field's absence or shortening is corrupt */
+        CHECK(gz_xf_plan_decode(BUF, at, &BACK) == 0);
+    }
+    /* another S_spare in the constants: the dates no longer follow */
+    PLAN.k.S_spare = 143;
+    n = gz_xf_plan_encode(&PLAN, BUF, sizeof BUF);
+    CHECK(n && gz_xf_plan_decode(BUF, n, &BACK) == 0);
+    /* more steps than the path has (n_tree = d + 3), its dates consistent with it: still corrupt */
+    PLAN.k.S_spare = 144;
+    PLAN.m[0].n_tree = (uint8_t)(PLAN.m[0].depth + 3);
+    CHECK(gz_xf_dates(PLAN.end_height, PLAN.m[0].n_tree, &PLAN.k, &PLAN.m[0].notice_at, &PLAN.m[0].spare_by,
+                      &PLAN.m[0].force_by, &PLAN.m[0].stop_credit) == GZ_XF_OK);
+    n = gz_xf_plan_encode(&PLAN, BUF, sizeof BUF);
+    CHECK(n && gz_xf_plan_decode(BUF, n, &BACK) == 0);
+    PLAN.m[0].n_tree = steps[0];
+    CHECK(gz_xf_dates(PLAN.end_height, PLAN.m[0].n_tree, &PLAN.k, &PLAN.m[0].notice_at, &PLAN.m[0].spare_by,
+                      &PLAN.m[0].force_by, &PLAN.m[0].stop_credit) == GZ_XF_OK);
+    n = gz_xf_plan_encode(&PLAN, BUF, sizeof BUF);
+    CHECK(n && gz_xf_plan_decode(BUF, n, &BACK) == 1);
+    /* the notices (field 10): saved and read back, the order and the members checked */
+    CHECK(gz_xf_noticed(&PLAN, 7, 3500) == GZ_XF_OK && gz_xf_noticed(&PLAN, 3, 3600) == GZ_XF_OK);
+    n = gz_xf_plan_encode(&PLAN, BUF, sizeof BUF);
+    CHECK(n && gz_xf_plan_decode(BUF, n, &BACK) == 1);
+    for (int i = 0; i < 16; i++)
+        CHECK(BACK.m[i].notified == (i == 3 || i == 7) && BACK.m[i].notified_at == (i == 3 ? 3600u : i == 7 ? 3500u : 0u));
+    CHECK(BUF[n - 18] == 10 && BUF[n - 17] == 16);              /* field 10, two notices */
+    uint8_t *e = BUF + n - 16;                                   /* member 3, then member 7 */
+    CHECK(gz_get_u32(e) == 3 && gz_get_u32(e + 4) == 3600 && gz_get_u32(e + 8) == 7 && gz_get_u32(e + 12) == 3500);
+    gz_put_u32(e, 7); gz_put_u32(e + 8, 3);                      /* out of order */
+    CHECK(gz_xf_plan_decode(BUF, n, &BACK) == 0);
+    gz_put_u32(e, 7);  gz_put_u32(e + 8, 7);                     /* repeated */
+    CHECK(gz_xf_plan_decode(BUF, n, &BACK) == 0);
+    gz_put_u32(e, 3);  gz_put_u32(e + 8, 16);                    /* no member of the plan */
+    CHECK(gz_xf_plan_decode(BUF, n, &BACK) == 0);
+    gz_put_u32(e + 8, 7);
+    CHECK(gz_xf_plan_decode(BUF, n, &BACK) == 1);
+    gz_put_u32(BUF + members_at + 15 * GZ_XF_MEMBER_LEN, 20);   /* the last member named 20, still in order */
+    CHECK(gz_xf_plan_decode(BUF, n, &BACK) == 1 && BACK.m[15].member == 20);
+    gz_put_u32(e + 8, 16);                                       /* a notice for 16, between 14 and 20: no member */
+    CHECK(gz_xf_plan_decode(BUF, n, &BACK) == 0);
+    gz_put_u32(e + 8, 20);
+    CHECK(gz_xf_plan_decode(BUF, n, &BACK) == 1 && BACK.m[15].notified && !BACK.m[7].notified);
+    gz_put_u32(e + 8, 7);
+    gz_put_u32(BUF + members_at + 15 * GZ_XF_MEMBER_LEN, 15);
+    BUF[n - 17] = 15;                                            /* not a whole number of notices */
+    CHECK(gz_xf_plan_decode(BUF, n - 1, &BACK) == 0);
+    BUF[n - 17] = 0;                                             /* present but empty */
+    CHECK(gz_xf_plan_decode(BUF, n - 16, &BACK) == 0);
+    PLAN.m[3].notified = PLAN.m[7].notified = 0;
+    PLAN.m[3].notified_at = PLAN.m[7].notified_at = 0;
+    /* an unknown field */
+    PLAN.k.S_spare = 144;
+    n = gz_xf_plan_encode(&PLAN, BUF, sizeof BUF);
+    size_t at = n;
+    uint8_t v = 0;
+    CHECK(gz_rec_put(BUF, sizeof BUF, &at, 12, &v, 1) == GZ_OK && gz_xf_plan_decode(BUF, at, &BACK) == 0);
+    /* arguments */
+    CHECK(gz_xf_plan(SCOPE, 4000, 0, &k, 0, depth, NULL, &PLAN) == GZ_XF_ARGUMENT);
+    CHECK(gz_xf_plan(SCOPE, 4000, 0, &k, GZ_TREE_MAX_MEMBERS + 1, depth, NULL, &PLAN) == GZ_XF_ARGUMENT);
+    depth[0] = 0;
+    CHECK(gz_xf_plan(SCOPE, 4000, 0, &k, 1, depth, NULL, &PLAN) == GZ_XF_ARGUMENT);
+    depth[0] = 2; steps[0] = 5;
+    CHECK(gz_xf_plan(SCOPE, 4000, 0, &k, 1, depth, steps, &PLAN) == GZ_XF_STEPS);
+    steps[0] = 4;
+    CHECK(gz_xf_plan(SCOPE, 4000, 0, &k, 1, depth, steps, &PLAN) == GZ_XF_OK);
+}
+
+static void test_end_loss_record(void)
+{
+    uint8_t b[GZ_XF_END_LOSS_LEN + 8], scope[32];
+    uint32_t m = 0, h = 0;
+    uint64_t cap = 0, bal = 0, spare = 0;
+    /* RD2-4's numbers: capacity 100,000, balance 30,000: the host stands to lose 70,000 and the spare */
+    size_t n = gz_xf_end_loss_encode(SCOPE, 7, 100000, 30000, 100253, 2954, b, sizeof b);
+    CHECK(n == GZ_XF_END_LOSS_LEN);
+    CHECK(gz_xf_end_loss_decode(b, n, scope, &m, &cap, &bal, &spare, &h) == 1);
+    CHECK(memcmp(scope, SCOPE, 32) == 0 && m == 7 && cap == 100000 && bal == 30000 && spare == 100253 && h == 2954);
+    CHECK(cap - bal + spare == 170253);
+    CHECK(gz_xf_end_loss_decode(b, n - 1, scope, &m, &cap, &bal, &spare, &h) == 0);
+    CHECK(gz_xf_end_loss_encode(SCOPE, 7, 1, 1, 1, 1, b, n - 1) == 0);
+    /* a balance above the capacity cannot be: refused on both sides; the whole capacity is a balance */
+    CHECK(gz_xf_end_loss_encode(SCOPE, 7, 100000, 100001, 1, 1, b, sizeof b) == 0);
+    n = gz_xf_end_loss_encode(SCOPE, 7, 100000, 100000, 1, 1, b, sizeof b);
+    CHECK(n == GZ_XF_END_LOSS_LEN && gz_xf_end_loss_decode(b, n, scope, &m, &cap, &bal, &spare, &h) == 1 && bal == cap);
+    gz_put_u64(b + 34 + 6 + 10 + 2, 100001);                    /* field 6's value: the balance */
+    CHECK(gz_xf_end_loss_decode(b, n, scope, &m, &cap, &bal, &spare, &h) == 0);
+    gz_put_u64(b + 34 + 6 + 10 + 2, 30000);
+    CHECK(gz_xf_end_loss_decode(b, n, scope, &m, &cap, &bal, &spare, &h) == 1 && bal == 30000);
+    b[n - 6] = 9;                                              /* field 10 renamed 9: odd, unknown */
+    CHECK(gz_xf_end_loss_decode(b, n, scope, &m, &cap, &bal, &spare, &h) == 0);
+}
+
+int main(void)
+{
+    test_dates_table();
+    test_spare_goes_to_whom();
+    test_schedule();
+    test_htlc_failed();
+    test_notice_msg();
+    test_credit();
+    test_plan_record();
+    test_end_loss_record();
+    return check_done();
+}

@@ -216,6 +216,23 @@ gz_sc_err_t gz_sc_unlock_derive(const gz_sc_store_t *s, const uint8_t *pw_nfc, s
  * removed, the journal header opened, or 6.3 step 0. u is cleared on failure. */
 gz_sc_err_t gz_sc_unlock_open(const gz_sc_store_t *s, gz_sc_unlocked_t *u);
 
+/* ---- the watch-and-exit bundle watch.gzw (8.7; vectors E12, E13) ------------
+ * 0 magic "GZWATCH1" (8); 8 format 1 (1); 9 chain (32); 41 bundle_id (16);
+ * 57 counter (u64); 65 seal(KWB, contents, ad = the 65 bytes before it), KWB
+ * = keys(KB, "watch bundle", chain || bundle_id). KB is the key store's 32
+ * bytes. out holds GZ_SC_BUNDLE_OVERHEAD + len. Open: NOT_THIS_FORMAT,
+ * OTHER_NETWORK, DAMAGED (the tag, a counter or id changed, another key) or
+ * OK with the contents (cap >= len - GZ_SC_BUNDLE_OVERHEAD), the id and the
+ * counter; the caller refuses a counter below the last it saw (E13). */
+#define GZ_SC_BUNDLE_HDR 65u
+#define GZ_SC_BUNDLE_OVERHEAD (GZ_SC_BUNDLE_HDR + 40u)
+gz_sc_err_t gz_sc_bundle_seal(const uint8_t kb[32], const uint8_t chain[32], const uint8_t bundle_id[16],
+                              uint64_t counter, const uint8_t *contents, size_t len, uint8_t *out, size_t cap,
+                              size_t *out_len);
+gz_sc_err_t gz_sc_bundle_open(const uint8_t kb[32], const uint8_t chain[32], const uint8_t *data, size_t len,
+                              uint8_t bundle_id[16], uint64_t *counter, uint8_t *contents, size_t cap,
+                              size_t *contents_len);
+
 /* ---- the start counter starts.gzs (contract-v2.md section 8; 10.3) ---------- */
 gz_sc_err_t gz_sc_counter_seal(const gz_sc_vault_t *v, uint64_t counter, uint8_t out[GZ_SC_STARTS_LEN]);
 /* NOT_THIS_FORMAT, OTHER_NETWORK, DAMAGED (the tag) or OK. */

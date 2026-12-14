@@ -3,6 +3,8 @@
  * gives dates below zero, never a wrapped huge one. */
 #include "gazpacho/tree.h"
 
+#include <string.h>
+
 gz_exit_consts_t gz_exit_signet(void)
 {
     gz_exit_consts_t c = GZ_EXIT_SIGNET_INIT;
@@ -60,4 +62,72 @@ int64_t gz_exit_unlock_by(int64_t E, uint32_t d, uint32_t n_missing, int tree_la
 int gz_exit_signing_check(int64_t E, uint32_t d, int64_t funding_deadline, const gz_exit_consts_t *c)
 {
     return gz_exit_leave_by(E, d, d + 3, c) >= funding_deadline + (int64_t)c->B + 1;
+}
+
+/* ---- exit.md 5.10: the member's worst-case exit cost ---------------------------- */
+
+uint64_t gz_exit_step_cost(uint64_t R, uint64_t r, uint32_t vsize, int pinned)
+{
+    uint64_t f = (R * vsize + 999) / 1000;
+    uint64_t need = (r * (vsize + GZ_EXIT_COST_CHILD_VB) + 999) / 1000;
+    uint64_t c = need > f ? need - f : 0, pin, evict;
+    /* A pin matters only for a step whose own rate is below r (EXIT-FEES 1.2). */
+    if (!pinned || f * 1000 >= r * vsize) return c;
+    pin = (r * (vsize + GZ_EXIT_COST_PIN_VB) + 999) / 1000;
+    pin = pin > f + 1 ? pin - f - 1 : 0;
+    evict = pin + (GZ_EXIT_COST_INCREMENTAL * GZ_EXIT_COST_CHILD_VB + 999) / 1000;
+    return evict > c ? evict : c;
+}
+
+int gz_exit_cost(const gz_terms_outer_t *o, uint64_t r, gz_exit_cost_t *out)
+{
+    gz_tree_params_t prm;
+    uint8_t outs[GZ_TREE_MAX_DEPTH + 2], d;
+    uint32_t n, m, lo, hi, v;
+    size_t k, len;
+    uint64_t R, c, cp, f;
+    int any = 0;
+    if (!out) return 0;
+    memset(out, 0, sizeof *out);
+    if (!o) return 0;
+    if (r == 0) r = GZ_EXIT_PLANNING_DEFAULT;
+    R = o->tree_feerate;
+    if (R == 0 || R > 1000000 || r > GZ_EXIT_PLANNING_MAX) return 0;
+    lo = o->minimum < 3 ? 3 : o->minimum;
+    hi = o->target > GZ_TREE_MAX_MEMBERS ? GZ_TREE_MAX_MEMBERS : o->target;
+    for (n = lo; n <= hi; n++) {
+        if (gz_tree_params(o, n, &prm) != GZ_TREE_P_OK) continue;
+        for (m = 0; m < n; m++) {
+            len = gz_tree_member_path(prm.levels, prm.n_levels, n, m, &d, outs);
+            if (len == 0) continue;
+            c = cp = f = 0;
+            for (k = 0; k < len; k++) {
+                v = gz_tree_vsize(outs[k]);
+                c += gz_exit_step_cost(R, r, v, 0);
+                cp += gz_exit_step_cost(R, r, v, 1);
+                f += (R * v + 999) / 1000;
+            }
+            if (!any || c > out->leave_alone_sat || (c == out->leave_alone_sat && d > out->depth)) {
+                out->leave_alone_sat = c;
+                out->host_prepaid_sat = f;
+                out->depth = d;
+            }
+            if (cp > out->leave_alone_pinned_sat) out->leave_alone_pinned_sat = cp;
+            any = 1;
+        }
+    }
+    if (!any) { memset(out, 0, sizeof *out); return 0; }
+    out->capacity_sat = o->channel_sat;
+    out->exit_fee_rate = o->tree_feerate;
+    out->planning_feerate = r;
+    /* D2-5: the leaf transaction (two outputs and the anchor) and the channel payout (one). */
+    out->at_end_date_sat = gz_exit_step_cost(R, r, gz_tree_vsize(2), 0) + gz_exit_step_cost(R, r, gz_tree_vsize(1), 0);
+    out->at_end_date_pinned_sat = gz_exit_step_cost(R, r, gz_tree_vsize(2), 1) + gz_exit_step_cost(R, r, gz_tree_vsize(1), 1);
+    return 1;
+}
+
+uint64_t gz_exit_cost_worst(const gz_exit_cost_t *c)
+{
+    if (!c) return UINT64_MAX;
+    return c->at_end_date_sat > c->leave_alone_sat ? c->at_end_date_sat : c->leave_alone_sat;
 }

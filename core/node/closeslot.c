@@ -593,6 +593,9 @@ static void view_of(gz_node_t *c, cl_t *e, gz_close_member_t *m)
     m->declined = e->cm.approval == GZ_CA_DECLINED;
     m->answered_check = gz_cm_answered(&e->cm);
     m->channel_quiet = 1;
+    /* CCL-7 (B-L1; channel.md CN-18): a member's channel frozen because the factory failed the gate with a balance
+     * held: no close is signed, the member leaves alone */
+    m->gate_failed_with_balance = !b->host && gz_chp_gate_failed(c, b->scope);       /* RULE-NODE:CN18_CLOSE */
     m->other_round = other_round(c, b->scope);
     /* the close's gate: AUTO, or WHEN_UNLOCKED while unlocked; AT_JOIN has no close gate yet (locked) */
     m->gate_open = c->cfg.member_signing == GZ_MEMBER_SIGNING_AUTO ||

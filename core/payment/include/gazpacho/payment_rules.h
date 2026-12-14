@@ -1,0 +1,41 @@
+/* Rules of the payment engine that a test switches off to show the loss
+ * each one prevents (spec/payment.md 15: "Each rule's test also runs with
+ * the rule switched off and must then show the loss or the double
+ * payment").
+ *
+ * GZ_PAY_RULE(id) is the constant 1 in every build but the rule-off test
+ * builds, which compile the sources again with -DGZ_PAY_RULE_OFF=<id> and
+ * -DGZ_PAY_TEST_RULE_OFF_BUILD into a test executable of their own. Nothing
+ * else may define either: a production object never has a rule off. */
+#ifndef GAZPACHO_PAYMENT_RULES_H
+#define GAZPACHO_PAYMENT_RULES_H
+
+#ifndef GZ_PAY_RULE_OFF
+#define GZ_PAY_RULE_OFF 0
+#elif !defined(GZ_PAY_TEST_RULE_OFF_BUILD)
+#error "GZ_PAY_RULE_OFF outside a payment rule-off test build"
+#endif
+
+#define GZ_PAY_RULE(id) (GZ_PAY_RULE_OFF != (id))
+
+enum {
+    GZ_PAY_RULE_P1 = 1,          /* PM-3, P1: the invoice is saved before it is returned */
+    GZ_PAY_RULE_ONCE = 2,        /* PM-14 step 3: an invoice is paid once */
+    GZ_PAY_RULE_SECRET = 3,      /* PM-14 step 4: payment_secret matches */
+    GZ_PAY_RULE_FINAL_AMT = 4,   /* PM-14 step 5: the amount at least the invoice's */
+    GZ_PAY_RULE_REQUEST = 5,     /* PM-8 step 1, SL2-C2: one payment per request_id */
+    GZ_PAY_RULE_IN_DELTA = 6,    /* PM-10 step 7, S2-D9 plus one A: the host's incoming delta */
+    GZ_PAY_RULE_STOP_PAYER = 7,  /* PM-10 step 4 (b), (c), PM-D3: the payer's stop dates */
+    GZ_PAY_RULE_P4 = 8,          /* PM-11 step 3, S2-D4: the learned preimage on record on receipt */
+    GZ_PAY_RULE_ROUTING = 9,     /* PM-4: the fee within the person's routing limit */
+    GZ_PAY_RULE_STOP_PAYEE = 10, /* PM-10 step 4 (a), exit.md 4.4: no payment toward m after host_stop_credit(m) */
+    GZ_PAY_RULE_H22 = 11,        /* safety-rule.md H22, SL2-C3c: a restored host proves its records current first */
+    GZ_PAY_RULE_FWD_ID = 12,     /* payment.md 9, P4 (second review of #201, F1): a forward that lost its
+                                    outgoing add keeps no channel id (ids are reused after a reconnection);
+                                    a fulfil is matched by its payment hash */
+    GZ_PAY_RULE_DEADLINE = 13,   /* PM-13, PM-D10 (F2): the host's go-on-chain deadlines signalled */
+    GZ_PAY_RULE_CREDIT = 14      /* PM-17, SL2-C5: the payee shows done only once the fulfil's removal is irrevocable
+                                    (14, not 12: decision C486, numbers first come, never reused) */
+};
+
+#endif
