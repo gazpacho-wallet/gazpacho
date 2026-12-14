@@ -1309,12 +1309,13 @@ static void b0_1_kickoff_payout(void)
         CHECK(gz_payout_amount(&PAY, payout_of((int)leaf, 1), m) == 546);
         CHECK(gz_tree_d2_payout_check(&TREE, &PAY, (const uint8_t(*)[34])SCRIPTS, m, TXBUF, sizeof TXBUF, &at) == GZ_CHK_OK);
     }
-    /* At 1,000 and 10,000 sat/kvB (rule 0), the figures stated (revkpa N3), from DESIGN-2-BUILD's sizes
-     * (leaf transaction 167 vB, one-member payout 124 vB): each leaf output 100,000 + 124 + 240 = 100,364
-     * (101,480 at 10,000); the leaf kickoff's output 2 x 100,364 + 240 + 167 = 201,135 (204,870); the
-     * kickoff payout 201,135 - 124 - 240 = 200,771 (204,870 - 1,240 - 240 = 203,390). */
+    /* At 1,000 and 10,000 sat/kvB (rule 0), the figures stated (revkpa N3): each leaf output the
+     * channel plus P(R) = ceil(R x 125 / 1000) + 240 (terms.md 4.2), 100,365 (101,490 at 10,000); the
+     * leaf kickoff's output with the leaf transaction's 167 vB (DESIGN-2-BUILD 1.4) and its anchor,
+     * 2 x 100,365 + 167 + 240 = 201,137 (2 x 101,490 + 1,670 + 240 = 204,890); the kickoff payout less
+     * its 124 vB and anchor, 201,137 - 124 - 240 = 200,773 (204,890 - 1,240 - 240 = 203,410). */
     for (m = 0; m < 2; m++) {
-        static const uint64_t R[2] = {1000, 10000}, OUT[2] = {201135, 204870}, KP[2] = {200771, 203390};
+        static const uint64_t R[2] = {1000, 10000}, OUT[2] = {201137, 204890}, KP[2] = {200773, 203410};
         d2_funded(4, R[m], 100000, &in);
         CHECK(gz_tree_payouts(&TREE, END, R[m], &PAY) == GZ_PAYOUT_OK && PAY.n == 19);
         leaf = TREE.leaf_state[3];
