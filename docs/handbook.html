@@ -14254,7 +14254,7 @@ docs/      plan, assessment, user guides
 <p>The owner calls today's build <strong>the first milestone</strong> and the full feature set <strong>the real 1.0</strong> (tentative Q21 (a), 2026-12-09; <code>full-scope/README.md</code> 1.1). This file lists every measure of the specifications and design notes that exists only because of the first milestone's choices, every place it is marked, and what replaces it. The marker is defined in <code>spec/PROTOCOL.md</code> 14 and in <code>CONTRIBUTING.md</code>; <code>tools/check-milestone-marks.py</code> checks that every marker has its row in section 2 and every row its marker.</p>
 <p><strong>How to read a marker.</strong> The rule it marks stays in force for the first milestone. It is not a design for the real 1.0: a design for the real 1.0 starts from the file named under "Designed in", never from the marked text.</p>
 <p><strong>Old release names.</strong> "1.0.0" in the specifications means the first milestone; "1.1.0" names features now in the real 1.0. Where such a statement is itself a measure it is marked; the other mentions are labels (<code>spec/PROTOCOL.md</code> 14).</p></div>
-<details id="c31-1-the-measures"><summary>1. The measures</summary><div class="body"><p>16 measures, 55 markers.</p>
+<details id="c31-1-the-measures"><summary>1. The measures</summary><div class="body"><p>18 measures, 61 markers.</p>
 <div class="tw"><table>
 <thead>
 <tr>
@@ -14293,7 +14293,25 @@ docs/      plan, assessment, user guides
 <td><code>spec/exit.md</code> 7.4</td>
 <td>the design-2 build (DESIGN-2-BUILD 2.4 (c)), before any member balance; the timeout branch must not survive it (exit open point 40)</td>
 <td>—</td>
-<td>MT-09, MT-29</td>
+<td>MT-09, MT-29, MT-68</td>
+</tr>
+<tr>
+<td>The child mode on host servers</td>
+<td>S1-13 (the signer service) may follow "S1 lands" if the owner defers it (D-s1design-29)</td>
+<td>a host server runs the signer service; the child mode stays for desktops</td>
+<td><code>docs/notes/signer-process.md</code> 3.4</td>
+<td>S1-13</td>
+<td>—</td>
+<td>MT-66</td>
+</tr>
+<tr>
+<td>The in-process signer link in the release build</td>
+<td>Until "S1 lands" the release build may still link the signer in the process</td>
+<td>the release build links only the client; the in-process link stays for unit tests only</td>
+<td><code>docs/notes/signer-process.md</code> 3.2</td>
+<td>"S1 lands" (2027-04-10 latest)</td>
+<td>—</td>
+<td>MT-67</td>
 </tr>
 <tr>
 <td>Advanceless tree</td>
@@ -14365,7 +14383,7 @@ docs/      plan, assessment, user guides
 <td><code>docs/full-scope/01-early-leave.md</code> 4.3; <code>docs/full-scope/01-early-leave.md</code> 10</td>
 <td>the rotation build (04), where Q17 is revisited</td>
 <td>Q4; Q17 (a); row 266</td>
-<td>MT-04, MT-36, MT-42</td>
+<td>MT-04, MT-36, MT-42, MT-65</td>
 </tr>
 <tr>
 <td>Member cap of 23 (about 10 with payouts)</td>
@@ -15056,6 +15074,50 @@ docs/      plan, assessment, user guides
 <td><code>docs/full-scope/02-liquidity-sales.md</code> 6</td>
 <td>with OD-40 and Slice 6a's spec (re-slicing draft 5, proposed)</td>
 <td>OD-16 (b), 2026-12-13</td>
+</tr>
+<tr>
+<td>MT-65</td>
+<td><code>docs/notes/signer-process.md</code> section 5.4</td>
+<td>0x0208, key handover: not built in S1</td>
+<td>No key handover</td>
+<td>Owner decision Q4: none in the first milestone (its "1.0", relabelled)</td>
+<td>still excluded until revisited at the rotation build (owner Q17 (a), choice EL-C2), with the stateless leaf release (b') added beside cooperative signing</td>
+<td><code>docs/full-scope/01-early-leave.md</code> 4.3; <code>docs/notes/signer-process.md</code> 5.4</td>
+<td>the rotation build (04), where Q17 is revisited</td>
+<td>Q4; Q17 (a); row 266</td>
+</tr>
+<tr>
+<td>MT-66</td>
+<td><code>docs/notes/signer-process.md</code> section 1.3</td>
+<td>host servers on the child mode, with its stated limit</td>
+<td>The child mode on host servers</td>
+<td>S1-13 (the signer service on host servers) may follow "S1 lands" if the owner defers it (D-s1design-29)</td>
+<td>a host server runs the signer service; the child mode stays for desktops</td>
+<td><code>docs/notes/signer-process.md</code> 3.4</td>
+<td>S1-13</td>
+<td>—</td>
+</tr>
+<tr>
+<td>MT-67</td>
+<td><code>docs/notes/signer-process.md</code> section 3.2</td>
+<td>the in-process signer link in the release build</td>
+<td>The in-process signer link in the release build</td>
+<td>The separate signer lands piece by piece; until "S1 lands" the release build may still link the signer in the process</td>
+<td>the release build links only the client, <code>program_release_build</code> asserts it; the in-process link stays for unit tests only</td>
+<td><code>docs/notes/signer-process.md</code> 3.2</td>
+<td>"S1 lands" (2027-04-10 latest)</td>
+<td>—</td>
+</tr>
+<tr>
+<td>MT-68</td>
+<td><code>docs/notes/signer-process.md</code> section 5.7</td>
+<td>the signer's INTERIM sweep range 0x0501 to 0x05FF</td>
+<td>The host's INTERIM recovery (P5) by host-only timeout</td>
+<td>On INTERIM trees the host takes back its signet coins by the timeout</td>
+<td>the design-2 host recovery: closes, rotation and forced exits, then sweeping its commitment outputs and the spare before E (E-5, open point 40)</td>
+<td><code>spec/exit.md</code> 7.4</td>
+<td>the design-2 build (DESIGN-2-BUILD 2.4 (c)), before any member balance; the timeout branch must not survive it (exit open point 40)</td>
+<td>—</td>
 </tr>
 </tbody>
 </table></div></div></details>
