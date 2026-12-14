@@ -1219,8 +1219,10 @@ static void test_reserved(void)
         seen++;
     }
     /* Exactly the reserved rows: Slice 1.5 routed GET /schedule and GET /host/setup
-     * (the UX plan's Home card and hosting setting), which were reserved before. */
-    CHECK(seen == 79);
+     * (the UX plan's Home card and hosting setting), which were reserved before.
+     * The tower list's five calls (20.2.1, the tower build's TB-M6) are reserved
+     * for 1.0.0: 79 + 5. */
+    CHECK(seen == 84);
     {
         gz_api_counters c;
         fx_counters(&x, &c);

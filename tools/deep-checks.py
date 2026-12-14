@@ -104,6 +104,10 @@ TOOLS = {
                     survivor=r"^(\S+)\s+SURVIVED\b"),
     "signer": dict(script="tools/mutate-signer.py", list="signer/tests/mutants.txt", sep="\t", base="", esc="module",
                    shards=3, prep=None, cmd=["{src}", "{work}", "-j", "{jobs}"], survivor=r"^SURVIVED (\S+)"),
+    "tower": dict(script="tools/mutate-tower.py", list="tests/tower/tower_mutants.txt", sep=" ## ", base="",
+                  esc="nl", shards=2, prep=["test_tower_store"], cmd=["--build", "{build}", "-j", "{jobs}"],
+                  survivor=r"^SURVIVED\s+(\S+)"),
+
     "onion": dict(script="tools/mutate-onion.py", list="tests/onion/onion_mutants.txt", sep="\t", base="", esc="module",
                   shards=2, prep=None, cmd=["{src}", "{work}", "-j", "{jobs}"], survivor=r"^SURVIVED (\S+)\s*$"),
     "lobby": dict(script="tools/lobby-mutate.py", list=None, shards=6, prep="secp", survivor=r"^SURVIVED (.+?) \| ",
@@ -131,6 +135,8 @@ TEST_FILES = {
     "exit": ["tests/exit/*"],
     "funding": ["tests/funding/*"],
     "signer": ["signer/tests/*", "tests/tools/test_check_*"],
+    "tower": ["tests/tower/test_tower_*"],
+
     "onion": ["tests/onion/*", "tests/onion/electrum/*"],
     "lobby": ["tests/lobby/*"],
     "journal": ["tests/journal/*", "tools/gz-journal.c"],

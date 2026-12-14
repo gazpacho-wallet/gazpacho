@@ -335,7 +335,7 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y cmake clang-18 libclang-rt-18-dev libssl-dev libcurl4-openssl-dev
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install -y cmake clang-18 libclang-rt-18-dev libssl-dev libcurl4-openssl-dev
       - name: Configure (as CI's fuzz job)
         run: >
           cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGZW_BREAK_CHECKS=OFF -DGZ_LIBFUZZER=ON
@@ -520,7 +520,7 @@ jobs:
       - name: Install dependencies
         if: matrix.tool != 'lists'
         run: >
-          sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev
           valgrind python3-cryptography clang-18 libclang-rt-18-dev
       - name: Run the shard
         # Exit 3: surviving mutants and nothing else wrong. On a pull request's
@@ -587,7 +587,7 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev valgrind
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev valgrind
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGZW_BREAK_CHECKS=OFF
       - name: Build
@@ -641,7 +641,7 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev valgrind
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev valgrind
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGZW_BREAK_CHECKS=OFF
       - name: Build
@@ -690,7 +690,7 @@ jobs:
           echo "$left minutes left before the nightly run's deadline"
           [ "$left" -ge 30 ] || { echo "::error::the nightly run's deadline is near ($left min left): this job does not start"; exit 1; }
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y clang-18 libclang-rt-18-dev
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install -y clang-18 libclang-rt-18-dev
       - name: Build OpenSSL with MemorySanitizer
         run: |
           cd "$RUNNER_TEMP"
@@ -754,7 +754,7 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y cmake clang-18 libclang-rt-18-dev
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install -y cmake clang-18 libclang-rt-18-dev
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: openssl-msan
@@ -834,7 +834,7 @@ jobs:
           persist-credentials: false
       - name: Install dependencies
         run: >
-          sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev
           valgrind python3-cryptography clang-18 libclang-rt-18-dev
       - name: Configure
         env:
@@ -888,7 +888,7 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y build-essential libssl-dev libcurl4-openssl-dev
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install -y build-essential libssl-dev libcurl4-openssl-dev
       - name: Chain worker and program chain worker under ThreadSanitizer
         run: |
           if [ ! -f tools/chain-tsan.sh ]; then echo "::notice::tools/chain-tsan.sh is not on this ref"; exit 0; fi
@@ -952,7 +952,7 @@ jobs:
           else echo "::notice::tools/regtest-tree.py is not on this ref; nothing to run."; echo "run=false" >> "$GITHUB_OUTPUT"; fi
       - name: Install dependencies
         if: steps.has.outputs.run == 'true'
-        run: sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev gnupg python3-cryptography
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev gnupg python3-cryptography
       - name: Download Bitcoin Core and verify it
         if: steps.has.outputs.run == 'true'
         run: |
