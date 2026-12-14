@@ -170,6 +170,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c7-to-verify-before-building-each-adapter" title="To verify before building each adapter">To verify before building each adapter</a>
 <a class="ch" href="#c8">Chain servers</a>
 <a class="sec" href="#c8-servers-that-answered" title="Servers that answered">Servers that answered</a>
+<a class="sec" href="#c8-our-own-signet-server-test-infrastructur" title="Our own signet server (test infrastructure only)">Our own signet server (test infrastructure only)</a>
 <a class="sec" href="#c8-what-this-gives-us" title="What this gives us">What this gives us</a>
 <a class="sec" href="#c8-how-gazpacho-uses-them" title="How Gazpacho uses them">How Gazpacho uses them</a>
 <a class="sec" href="#c8-limits-of-running-without-our-own-node" title="Limits of running without our own node">Limits of running without our own node</a>
@@ -406,7 +407,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c30-4-permanent-rules-met-while-marking-left" title="4. Permanent rules met while marking, left unmarked">4. Permanent rules met while marking, left unmarked</a>
 <a class="sec" href="#c30-5-decisions" title="5. Decisions">5. Decisions</a></nav>
 <main>
-<p class="lead">Every project document in one file. Closed, it is a list of contents; open a line to read that part, or use "Open all" for the complete text. Built on 2026-12-13 from the repository's documents. The illustrated summary with diagrams is <a href="design.html">design.html</a>.</p>
+<p class="lead">Every project document in one file. Closed, it is a list of contents; open a line to read that part, or use "Open all" for the complete text. Built on 2026-12-14 from the repository's documents. The illustrated summary with diagrams is <a href="design.html">design.html</a>.</p>
 <section class="chapter" id="c1"><h2>Start here</h2><p class="desc">Terms, facts, decisions in force, and how sure we are of each claim.</p><p class="file">Gazpacho knowledge base · <code>docs/KNOWLEDGE-BASE.md</code></p>
 <div class="intro"><p>The single place to start. It gathers what has been learned and decided, says how sure we are of each thing, and points to the document that holds the detail. Updated 2026-11-12. Update it whenever a decision is made or a fact is checked.</p></div>
 <details id="c1-1-where-everything-is"><summary>1. Where everything is</summary><div class="body"><div class="tw"><table>
@@ -4348,7 +4349,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </section>
 <section class="chapter" id="c8"><h2>Chain servers</h2><p class="desc">Public chain servers found to answer, and how Gazpacho uses them.</p><p class="file">Public chain servers · <code>docs/CHAIN-SERVERS.md</code></p>
 <div class="intro"><p>Gazpacho reads the chain through public servers unless the user points it at their own. This note records which servers were found to answer, and how they are used. Checked from the project's build server on 2026-11-11.</p>
-<p>For now the project runs no Bitcoin node of its own (owner's decision, 2026-11-11). Development and the first vertical slice use the public servers below, on signet.</p></div>
+<p>On 2026-11-11 the project ran no Bitcoin node of its own (owner's decision). Development and the first vertical slice use the public servers below, on signet. Since then the build server runs a signet node (Bitcoin Core) for the project's test runs, and our own signet server sits on it (below, "Our own signet server"). Neither is a default for users.</p></div>
 <details id="c8-servers-that-answered"><summary>Servers that answered</summary><div class="body"><h4>Electrum protocol, over an encrypted connection</h4>
 <div class="tw"><table>
 <thead>
@@ -4481,6 +4482,49 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 </tbody>
 </table></div>
 <p>So one public operator per network can take a package, and none has been seen to accept one. A node of our own (Bitcoin Core 29.2 or later: CVE-2025-62861: mempool corruption on reorg, and our exits rely on sibling eviction) is needed before exits can be relied on.</p></div></details>
+<details id="c8-our-own-signet-server-test-infrastructur"><summary>Our own signet server (test infrastructure only)</summary><div class="body"><p>Since 2026-12-13 the build server can run its own signet Esplora server, so that a project test run can send packages to a server we control. It is <strong>not a default</strong> and never will be for users (they do not have it): <code>DEFAULT_SIGNET</code> in gz-chain and the programs' defaults stay public-only. It is opt-in for project test runs.</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th></th>
+<th></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Software</td>
+<td>mempool-electrs <code>v3.3.0</code> (github.com/mempool/electrs, commit <code>141215c349d5cfbabf8f2b925f3dcea59fed0510</code>), built from the tag signed by wiz (RSA key <code>913C 5FF1 F579 B66C A103 78DB A394 E332 255A 6173</code>, checked with <code>git verify-tag</code>), <code>cargo build --locked --release</code></td>
+</tr>
+<tr>
+<td>Behind it</td>
+<td>the build server's signet node (Bitcoin Core 29.2 or later), over RPC only (<code>--jsonrpc-import</code>), as its own RPC user, whitelisted for the calls electrs makes</td>
+</tr>
+<tr>
+<td>URL</td>
+<td><code>http://localhost:3003</code> (plain http is accepted for a loopback name only); listens on this machine only, as does its Electrum port</td>
+</tr>
+<tr>
+<td>Operator</td>
+<td><code>this-machine</code> (the name every loopback server gets, <code>ports/chain/chain.c</code>)</td>
+</tr>
+<tr>
+<td>Package endpoint</td>
+<td><code>POST /txs/package</code> (electrs calls the node's <code>submitpackage</code>; up to 25 transactions); the chain port tries this path first</td>
+</tr>
+<tr>
+<td>Not served</td>
+<td><code>/v1/fees/recommended</code> (the mempool minimum): 404, which the chain port reads as unsupported, as on Blockstream</td>
+</tr>
+</tbody>
+</table></div>
+<p>How it is used:</p>
+<ul>
+<li><strong>It is one operator together with the node.</strong> It reads the same node as the signet driver's <code>--node-rpc</code>, so the two never count as two operators. Every answer that matters still needs a public server (mempool.space or Blockstream) to agree: our server adds a third view and a package endpoint we control, and does not replace an independent operator.</li>
+<li><strong>Signet driver:</strong> <code>tools/signet-milestones.py --own-esplora http://localhost:3003</code> puts it first in the driver's server list, as operator <code>this-machine</code>, with both public servers after it. That one list feeds the driver's own reads, the programs (<code>--chain-url</code>/<code>--chain-operator</code>, 3 of the 4 allowed), <code>tools/chain-ledger.py</code>, and every gz-chain call (S12's probe and packages, <code>--kickoff package</code>). gz-chain sends a package to every server listed and succeeds when one takes it, so ours gets it first. While our server answers, every program start, gz-chain call and ledger gets it with both public servers; if it is silent they go on with the two public servers alone, and if a public server is silent they wait: our server plus one public server is one independent operator, never two (the ledger included). The driver refuses the flag on regtest, and refuses any URL that is not http(s) to a loopback name with a port, or that carries a user or password.</li>
+<li><strong>By hand:</strong> a <code>--server</code> list replaces gz-chain's built-in list, so name all three: <code>gz-chain --server http://localhost:3003 --operator this-machine --server https://mempool.space/signet/api --operator mempool.space --server https://blockstream.info/signet/api --operator blockstream.info package --probe</code>. For the program: <code>--chain-url http://localhost:3003 --chain-operator this-machine</code> plus the two public servers.</li>
+<li><strong>Package table:</strong> with it, signet has a package endpoint run by us (<code>POST /txs/package</code>) besides mempool.space's (<code>POST /v1/txs/package</code>).</li>
+<li>Unconfirmed packages our node took may be missing from Blockstream's mempool until they are mined, so comparisons of unconfirmed state can disagree for a while; confirmed answers are compared as before.</li>
+</ul></div></details>
 <details id="c8-what-this-gives-us"><summary>What this gives us</summary><div class="body"><ul>
 <li><strong>Signet has two independent operators</strong> on the HTTP interface (mempool.space and Blockstream) and two on the Electrum protocol (mempool.space and emzy.de). Both HTTP servers reported the same tip. That is enough to compare answers, which the design requires on signet.</li>
 <li><strong>Testnet4</strong> has two independent operators on HTTP (mempool.space and Blockstream) and several on the Electrum protocol, so answers can be compared there too.</li>
@@ -14163,7 +14207,7 @@ docs/      plan, assessment, user guides
 {
  "about": "Not displayed. Sources and conventions for readers working from this file alone. The full text of every document is in the page itself, inside the collapsed sections.",
  "repository": "https://github.com/gazpacho-wallet/gazpacho",
- "built": "2026-12-13",
+ "built": "2026-12-14",
  "wording": "Say host (the papers say LSP) and member (client). Never say staking; say hosting, providing liquidity, fees.",
  "authoritative": "The Markdown files in the repository. This page is generated from them by tools/build-handbook.py.",
  "chapters": [

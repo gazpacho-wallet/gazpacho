@@ -294,7 +294,7 @@ class Shim:
 
     def control(self, **kv):
         """Set (or, with None, clear) control fields: package, hide, freeze_at, mempool_min, refuse, refuse_spend, lie,
-        drop."""
+        drop, hang."""
         for k, v in kv.items():
             if v is None:
                 self.ctl.pop(k, None)
