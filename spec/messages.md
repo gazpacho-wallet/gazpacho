@@ -2,6 +2,18 @@
 
 Specification draft 3, 2026-12-03. **Draft 3 applies the signing checks (section "Changes in draft 3") and is not itself reviewed.** Draft 2, 2026-11-12, amended 2026-11-17 (BD: the binding moves to `ready`; the amendment is not itself reviewed). Status of draft 2: draft 1 brought fully in line with `signing-round.md` and `safety-rule.md` draft 4 after the third, joint review (`docs/reviews/spec-review-3.md`). Draft 2 has not itself been reviewed. Written for slice 1 (form a factory on signet). It gives the exact encoding of every message of `signing-round.md` section 4 for the creation round, and the lobby's messages. Items marked **(open)** are listed at the end. Draft 1's "(prov.)" marks are gone: every one is now settled by `signing-round.md` draft 4. Values marked **proposed, owner to confirm** are Slice 1 choices the owner has not objected to and has not yet confirmed.
 
+## Changes, 2026-12-13: the opt-in host reserve declared at join (OD-16 (b); fix round 1 of #249)
+
+SAFE lane. Not itself reviewed. From `terms.md` 4.2a "The opt-in host reserve" (owner decision OD-16 (b), 2026-12-13; the spare and the decision in full: `docs/design-2026-12/SPARE-LIQUIDITY.md`).
+
+| Change | Where |
+|---|---|
+| New `join` record 10 `host_reserve` (`u64`, even): present exactly when the member's `require_host_reserve` is on; the host refuses a value above ⌊`channel_sat` / 2⌋ before any seat exists | 6.3 |
+| New `lobby_status` reason 20: the declared host reserve is above half the channel | 7.9 |
+| `accept_channel` record 34 equals the seat's record 10 (0 when absent); the host never aborts on it | 14.2 |
+
+Join record 10 and reason 20 were free on main, on every open branch and in every local clone on 2026-12-13.
+
 ## Changes, 2026-12-12: the minimum spare (balance gate B0-3)
 
 **Built on tentative owner decisions (OD-16, 2026-12-07); to be compared with the owner's final answers. Not itself reviewed.** SAFE lane. A marked, dated exception to the frozen proto specs (D2B-19). Source: `terms.md` 4.2a.
@@ -418,6 +430,7 @@ Receiver:
 |---|---|---|---|
 | 7 | `display_name` | 1 to 32 bytes UTF-8 | No. Not used in slice 1; the host drops it if names are switched off |
 | 9 | `invitation` | 88 | No. An invitation to this lobby (6.11): `invite_id` (16), `expires_at` (`u64`, Unix seconds), the host's signature (64). Slice 2 |
+| 10 | `host_reserve` | `u64` | Present exactly when the member's `require_host_reserve` is on (`terms.md` 4.2a, 9): the reserve the member will impose on the host, C_leaf at its `planning_feerate` when it sends this `join`, at most ⌊`channel_sat` / 2⌋. Saved with the seat; repeated as `accept_channel` record 34 (14.2). Even: a host that predates it refuses the `join`, and nothing is signed (OD-16 (b), 2026-12-13) |
 
 Records 2, 4 and 6 (draft 2's `factory_key`, `bind_by_factory`, `bind_by_contribution`) are **retired** (BD, 2026-11-17). A `join` that carries any of them is refused: they are even, and this draft does not know them. They are never reused for another meaning. The factory key and the contribution key's binding signature now travel in the seat's first `ready` (6.4). Nothing is signed at `join`: the seat is named by the BOLT 8 key of the connection, whose possession the handshake proved to the host. The member's wallet derives no factory key and needs no seed to join (`docs/notes/composite-node.md` 12.2, AT_JOIN: the money key is unlocked only at Ready).
 
@@ -426,11 +439,13 @@ Requirements (MUST, MUST NOT, SHOULD and MAY as in BOLT 0; the writer sends, the
 The writer (member):
 - MUST NOT put records 2, 4 or 6 in a `join`.
 - MUST NOT derive its factory key, or ask for the seed, to send a `join`.
+- With `require_host_reserve` on, MUST put record 10, computed and saved with the seat before sending, and MUST NOT send a `join` whose record 10 would exceed ⌊`channel_sat` / 2⌋ (the lobby does not fit, `terms.md` 9).
 
 The reader (host):
 - MUST refuse a `join` (seat state 7) whose contribution key (the connection's BOLT 8 key) is the host's long-term key, or is a factory key or contribution key of **any seat this lobby has ever had**, other than a seat with this same contribution key (rule BD1 in 6.4).
 - MUST accept a `join` only when the lobby is Open, or, for a host that keeps **standby seats**, in a ready check or Signing; only when seats taken are fewer than the target plus the host's standby seats; and not for a seat chosen in the running attempt (a chosen seat keeps the keys it was chosen with until the round is resolved, also after its `leave`). A standby seat joined during a check or an attempt can fill a gap in the next attempt (owner decision 10, `LOBBY.md` "standbys"); without standby seats a join is accepted only while Open. From Funding on, no join is accepted.
 - **In an invitation-only lobby** (terms type 38 = 1, `terms.md` 3; Slice 2, SL2-A5b): MUST accept a `join` into state Joined only with a valid `invitation` record (6.11) that is unexpired at the host's clock and not used by another seat of this lobby, and MUST then save the `invite_id` as used in the seat's batch. A `join` without one, or with one that fails, is put in state 8 (waiting for approval) if the host takes join requests for this lobby (`local-api.md` 15, `requests`), otherwise refused (state 7, reason 16 "invitation needed"). Every such `join` is answered with `join_answer` as well as `lobby_status`. A seat in state 8 has no seat in the lobby's counts, is never asked to be ready, and moves to Joined (approved) or 7 (refused) only by the host's decision, each sent as a new `join_answer`.
+- MUST refuse a `join` whose record 10 is above ⌊`channel_sat` / 2⌋ (seat state 7, reason 20), creating no seat; MUST otherwise accept a `join` on that record's ground, save its value with the seat, and route that member by it (`terms.md` 4.2a). It MUST NOT refuse, remove or deprioritise a seat for a value within the bound.
 - MUST create the seat in state Joined with **no factory key**, save it before it answers (within the limits of "Seats and reconnects"), and send `lobby_status`. If the join is invalid it sends `lobby_status` with seat state 7 and a reason, and keeps the connection.
 
 Duplicates: a `join` from a contribution key that already has a seat changes nothing and is answered with `lobby_status`. A member that wants a new factory key needs a new seat: it leaves, and joins on a new connection with a fresh key pair (`signing-round.md` section 2). The same contribution key always comes back with the same factory key (rule BD1).
@@ -850,6 +865,7 @@ Reasons:
 | 17 | The invitation has expired |
 | 18 | The invitation was used by another seat |
 | 19 | The host refused the join request |
+| 20 | The `join`'s declared host reserve (record 10) is above ⌊`channel_sat` / 2⌋ (6.3; `terms.md` 4.2a) |
 | 128 | The payout script carried for this member differs from the one it sent in `ready` |
 | 129 | Watch budget full: the member already follows 6 unresolved lobbies of this host, or 24 in all, none of which it can stop following yet; or this lobby already has 16 creations with partial signatures out that are not Dead; or an earlier attempt of this lobby is Abandoned, or its 17th was refused, so the member takes part in no further attempt of it (`safety-rule.md` C7) |
 | 130 | A payout script is used by two seats: the host's answer (`lobby_status`) to a `ready` whose script another seat sent first, or a member's refusal of a proposal carrying two equal scripts. The member retires that index and takes a fresh one (`exit.md` 3.4) |
@@ -1247,7 +1263,7 @@ BOLT 2's `shutdown`, `closing_complete`, `closing_sig`, `tx_*` and splicing mess
 | 24 | `max_accepted_htlcs` | `u16` | Yes. At most 12 |
 | 26 | `max_htlc_value_in_flight_msat` | `u64` | Yes. L4 |
 | 30 | `penalty_terms` | 5 to 41 | Yes. The member's own ladder (CN-D14). Under `channel.md` 10.3a's Slice 2 profile exactly 5 bytes: `R_rungs` = 1 and `penalty_rate` ≥ `htlc_protect_rate` |
-| 34 | `channel_reserve_satoshis` | `u64` | Yes. `host_reserve` (7.2, proposed, CH-2); 0 while the owner's question 6 is open and the member's conditions set none |
+| 34 | `channel_reserve_satoshis` | `u64` | Yes. `host_reserve` (`channel.md` 7.2): exactly the seat's `join` record 10, 0 when that record was absent (OD-16 (b), 2026-12-13; `terms.md` 4.2a "The opt-in host reserve"; `docs/design-2026-12/SPARE-LIQUIDITY.md` 6). Sent after every partial signature, so the host never aborts on it; a value other than record 10 is saved as evidence and routed by the larger |
 | 36 | `to_remote_key` | `point` | Yes. K, the CH-16 receive-chain key the member's output on the host's commitment pays to (4.3). Record 6 is **absent** from the member: K is not a basepoint and is never tweaked (UNCLEAR, changes section) |
 
 **`funding_created` (1028), host → member; `funding_signed` (1030), member → host.**
