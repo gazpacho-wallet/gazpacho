@@ -5,6 +5,7 @@
 #include "node_test.h"
 #include "../lobby/lobby_test.h"   /* T1 and T2 (terms.md 11) */
 #include "internal.h"                /* the slots and the discovery query, read back */
+#include "../../signer/tests/node_keys.h"   /* a member slot's signing hook: test signing lives under signer/ */
 #include <secp256k1.h>
 
 /* A key port of real test keys (terms.md 11) and a point check, so that the open of the terms without term 40
@@ -72,15 +73,7 @@ static void r_terms(r_terms_t *t, int d2, uint32_t plus)
     memcpy(t->offer, buf + 38, t->offer_len);
 }
 
-/* The member's signing hook: a slot is not made without one (gz_ls_init), but nothing here may sign, so it
- * refuses and counts; the test asserts it was never called. */
-static int R_SIGN_CALLS;
-static int r_no_sign(void *ctx, int host, uint32_t epoch, uint32_t index, const uint8_t msg[32], uint8_t sig[64])
-{
-    (void)ctx; (void)host; (void)epoch; (void)index; (void)msg; (void)sig;
-    R_SIGN_CALLS++;
-    return 0;
-}
+static int r_not_host(void *ctx) { (void)ctx; return 0; }
 
 static int R_PAYOUT_CALLS;
 static int r_payout_take(void *ctx, uint32_t floor, uint32_t *index, uint8_t script[34])
@@ -108,11 +101,15 @@ static void test_release_member(secp256k1_context *ctx, void *mem)
     h.cfg.secp = ctx;
     h.cfg.sign_mem = mem;
     h.cfg.sign_mem_size = gz_node_sign_size();
+    /* A node makes no lobby slot without a signing hook (gz_ls_init): signer/tests/node_keys.h's. The member is
+     * locked (below), so it signs no ready; the keys it shows are the ones above. */
+    NK.secp = ctx;
+    NK.is_host = r_not_host;
+    nk_install(&h.cfg, &h);
     h.cfg.keys.pub = r_pub;
     h.cfg.keys.host_pub = r_host_pub;
     h.cfg.crypto.verify = r_verify;
     h.cfg.crypto.point_ok = r_point;
-    h.cfg.crypto.sign = r_no_sign;                            /* a slot needs the hook; it is never called */
     h.cfg.member_signing = GZ_MEMBER_SIGNING_WHEN_UNLOCKED;   /* locked: no ready is signed here */
     h.cfg.payout_take = r_payout_take;
     h_new_node(&h);
@@ -138,7 +135,8 @@ static void test_release_member(secp256k1_context *ctx, void *mem)
         }
         h_peer(&h, &l, 0, 1);
     }
-    CHECK(R_PAYOUT_CALLS == 0 && h_records_of(&h, GZ_REC_PAYOUT_INDEX) == 0 && R_SIGN_CALLS == 0);
+    CHECK(R_PAYOUT_CALLS == 0 && h_records_of(&h, GZ_REC_PAYOUT_INDEX) == 0 &&
+          h_records_of(&h, GZ_REC_READY_SENT) == 0);
     {
         h_arg_t q[2] = {{12, hk.pub, 33}, {14, addr, sizeof addr - 1}};
         gz_link_t l;
