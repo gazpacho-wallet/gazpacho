@@ -151,6 +151,10 @@ Not reviewed. Built on tentative owner decisions (2026-12-07); to be compared wi
 | `settings_changed` activity entries for the mode (its `params.scope = "diagnostics"`) | 19 (no new kind) |
 | `GET /api/v1/about` gains `diagnostics_default` (`on`, `off`) | 20.4 |
 
+## Changes, 2026-12-09: towers (the tower build plan's E4)
+
+Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Attention codes `no_live_tower`, `tower_behind` and `tower_lost_data` (11.4); the tower setting and its list with the last-heard light (20.2.1; `last_heard_light` worked out by the program, and both instants as Unix seconds, added with the build's TB-M6); the strip's `watching.towers`. Answers `watchtower.md` open point WT-5.
+
 ## Changes, 2026-12-08: design-2 outcomes (DESIGN-2-BUILD S4)
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Not itself reviewed. A marked, dated exception to the frozen proto specs, as S3's below (D2B-19).
@@ -1934,6 +1938,9 @@ The example shows a 1.0.0 member with a live channel. **In Slice 1**, which has 
 | `idle_lock_waiting` | important; `act_now` once the earliest deadline is within `WAKE_LEAD` or past | The first `idle_lock.waiting_for` item, and `due` (its deadline, or `null` for a round or hosting): the idle lock is due but held (4.10 IL-6) | Slice 2 (B0-13) |
 | `lock_not_done` | important until seen | `items`: a manual lock was not done, because a deadline-bound action the person had not confirmed appeared during its wait (4.10 IL-5). The wallet stays unlocked | Slice 2 (B0-13) |
 | `nobody_watching` | at_risk | `safe_absence_blocks`. Raised alongside the locked headlines `nobody_watching_locked` and `nobody_watching_at_risk`, which are different codes (4.7; cross-spec review D16) | 1.0.0 |
+| `no_live_tower` | at_risk while any channel's balance is above `UNPROTECTED_MAX`, important otherwise | `since_at`, `towers` (how many are set), `counting` (how many count, `watchtower.md` 7.2), `held` (true while the next update of such a channel is held, `exit.md` CH-20 (b)). No counting copy is live (`watchtower.md` 6). Cleared at the first status check that finds one live | 1.0.0 (tower build plan E4; tentative, 2026-12-07) |
+| `tower_behind` | important | `tower_id`, `tip_height` (the tower's), `our_height`: the tower's signed tip is more than 2 blocks behind the wallet's, or not on its chain | 1.0.0 (E4) |
+| `tower_lost_data` | important; at_risk when it was the only counting copy | `tower_id`, `since_at`: a `check` over a fresh challenge did not match the blob's bytes, or `blob_count` fell below what the tower acknowledged. Every blob of the session is resent; the tower does not count until it acknowledges them again | 1.0.0 (E4) |
 | `watching_behind` | at_risk | `minutes` | 1.0.0 |
 | `funding_reorganised` | at_risk | `factory_id` | 1.0.0 |
 | `old_state_published` | at_risk | `factory_id`, `answer` (`sent`, `confirmed`, `buried`) | 1.0.0 |
@@ -3175,9 +3182,43 @@ What happened, newest first: payments, and everything the app did by itself, wit
 | `funding_spent_back` (host), `lobby_dropped_for_room` (member) (ledger edit 2026-12-08) | S1 |
 | `funding_speed_up` (host; the funding's fee raised) (ledger edit 2026-12-08) | reserved, with the funding speed-up |
 | `wallet_locked` (2026-12-11; `params.how`: `idle` with `who_decided: the_app` and `rule.code: idle_lock`, `manual`, or `manual_with_deadline` with `items`, `amount_sat` and `deadline_height`; 4.10 IL-1, IL-7). Saved before the keys drop | Slice 2 (B0-4, B0-13) |
+| `old_state_answered` (member: a penalty), `exit_step_sent`, `payout_sent` (member, design 2), `fee_bumped` (member, design 2), `host_recovery_swept` (host), `spend_asked` (2026-12-12; 19.2) | Slice 2 (B0-10) |
 | `room_bought` | 1.1.0 reserved |
 
 Entries and their saved copies are saved in the journal as section 7.5 says, in the same batch as the record of the event they describe; `journal.md` lists them under its open point "API needs" until their record types are numbered (Slice 1 input W3). `nothing_signed` in `params` is computed by the rule of 14.1, from the member's own round records: the core decides it at the refusal and saves it in the entry; when it cannot be known it is `null`, never `true` (second review of #186, L1).
+
+
+### 19.2 Automatic spends under the absolute fee cap (B0-10, 2026-12-12)
+
+Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Not itself reviewed. SAFE lane. Register rows 234 (every spend the app makes by itself is recorded) and 239 (owner, 2026-12-08: automatic spends carry an absolute fee cap in sats as well as a rate cap); plan draft 5, B0-10; T-B0-7.
+
+**The cap.** One figure in sat, the person's (`--auto-fee-cap-sat` until the Settings screen has it; 20). Default **10,000 sat** (D-feecap-1, [OPTIONS]: the owner sets the figure). It bounds the fee of each automatic spend, the whole package's when a spend goes with a child. It sits beside the rate rules (the 0.1 sat/vB floor, the doubling climb of #225 when it lands): those set the rate, the cap bounds what one spend may cost.
+
+**The rule** (`core/gazpacho/include/gazpacho/feecap.h`), judged before the spend is saved or sent:
+- **FC-0** (review revfcb M-1, 2026-12-12). A transaction whose fee was **fixed at signing** (a tree step, a design-2 payout, each with its pre-signed anchor-only child) is **never refused**: refusing it saves no fee, since whoever sends it pays the same, and can lose everything it secures. Over the cap it is sent and recorded `over_cap_saves_more`, at risk the input it spends. (A distribution's fee is shared by every party it pays, so it can exceed one member's whole amount; judging it against that amount would have refused it and lost the amount.)
+- **FC-1.** Fee at or under the cap: sent.
+- **FC-2.** Fee over the cap, chosen now, and the spend is **deadline-bound** (missing its date or race lets another party take funds), and its fee comes out of the very value it rescues and is **below** that value: sent all the same, because refusing would lose more than the fee. The entry has `rule.code: fee_cap` and `fee_cap_verdict: over_cap_saves_more`. A fee bump is judged by its package (the payout's fixed fee plus the bid) against the cap, and over it by the bid alone against the gain, the bid being the only part chosen now. A bid held at the gain itself is therefore asked over the cap where W2 used to send it (6.4 bids up to the gain): the member ends with the same money either way (revfca N-1).
+- **FC-3.** Otherwise: refused. Nothing is saved as made or broadcast; the entry `spend_asked` asks the person. A fee paid from another wallet coin (a claim's fee child) is never "out of the value it rescues": above the cap it asks, as R-B0-5's fee-spike variant (4.10) requires.
+
+**Where the spec decides FC-2.** Row 239 says only that the cap exists; the plan (B0-10) says "above the cap, refuse and ask". FC-2 comes from the job that built this (B0-10's brief: "except where refusing would lose more than the fee (a deadline-bound claim/penalty)") and from the existing bounds it generalises: W2 never bids above the gain (`exit.md` 6.4), and a penalty's fee comes out of the revoked output it takes back. R-B0-5's fee-spike variant stays as written, because its fee child spends a wallet coin. [DEVIATION D-feecap-2]: the plan's literal "refuse and ask" would let a penalty or a dated exit step miss its date while the person is asked, and lose the whole output to save a fee.
+
+| Spend | `kind` | Rule | `amount_sat` | `fee_sat` | At risk (`at_risk_sat`) |
+|---|---|---|---|---|---|
+| A penalty against a revoked commitment (`channel.md` 10.3) | `old_state_answered` | FC-1/2/3, deadline-bound (the revoked output's delay) | What it pays the member | Its own | The penalty's input: never refused while it pays the member anything |
+| A tree transaction of an exit, with its anchor-only child (`exit.md` 5.2) | `exit_step_sent` | FC-0: fixed at signing | All it pays out (the anchor left out) | The input less that | The step's input, all owners' (every member below and the host's) |
+| A design-2 payout at E (`exit.md` 6.4) | `payout_sent` | FC-0: fixed at signing | The member's own output | The input less all it pays out (the anchor left out; with a bump child, the anchor stays and is not fee) | The input it spends |
+| W2's fee bump on a payout | `fee_bumped` | Package against the cap; bid against the gain | The child's output | The package's: the payout's fee plus the bid | The gain (6.4): the member's amount less what the competitor pays it |
+| The host's sweep of outputs past their timeouts (6.8) | `host_recovery_swept` | FC-1/3, not deadline-bound | All it pays out | The inputs less that | None: over the cap it asks |
+| A payment claim (SL2-D3b) | `claim_sent`, reserved | FC-1/2/3, deadline-bound (`go_on_chain_by(h)`) | | | The payment's amount, when paid from it; a fee child from a wallet coin asks |
+| A refused spend (a bump or a sweep today) | `spend_asked` | | As the spend's | As the spend's | As the spend's |
+
+**The sweep is not deadline-bound** (revfca L-1, revfcb L-3, [UNCLEAR] D-feecap-6): a member can still publish a tree transaction after its timeout and win the race for that input, but losing it costs the host only delay, since the money then exits along the tree to its owners. Its fee is chosen now (the rate), so over the cap it asks. A refused sweep is not built and signed again while its candidates, rate and cap are unchanged; the cap raised, or the rate or the candidates changed, it is offered again.
+
+Every entry: `who_decided: the_app`; `rule.code` `breach_penalty` (a penalty) or `exit_procedure` (the rest) when within the cap, `fee_cap` (with `params.fee_cap_sat`) when over it; `params`: `txid`, `amount_sat`, `fee_sat`, `fee_cap_sat`, `fee_cap_verdict` (`within_cap`, `over_cap_saves_more`, `asked`), `at_risk_sat`, and as they apply `spends` (a penalty's outpoint), `height` (the tip), `carries_txid` (a fee bump's payout) and `spend_kind` (what a `spend_asked` would have been). Saved copy: `spend`, destination `own_wallet`, `exit_tree` for a tree step, `not_sent` for `spend_asked`. The log line (`activity saved ...`) appends ` cap=N verdict=V` to a spend's values.
+
+**Recorded in the same batch.** A penalty's entry comes from `chan_spend`'s field 9, an exit engine's from `exit_spend` (`journal.md` 9.1, `0x0007002c`); either record is in the batch before the first broadcast, and the entry in the same batch. A rebroadcast (every tip until buried) writes nothing; a spend saved again after a restart finds its entry by its key (the kind and the txid) and writes none. A refused spend is saved once per txid; the engine reads its refusals back at a restart (its last 32 kept), so a restart does not ask again; a new txid (a new rate, a new bid) is a new question.
+
+**Not yet** (blanks to fill): answering `spend_asked` (an approve call that sends the refused spend once, above the cap; it is on B0-10's closing list, and a host's refused sweep has no other way out); a fee climb (#225): only a step's or a payout's first send is judged today, which is right while their fees are fixed; each new-rate package a climb makes is a new txid and must get its own `exit_spend` and entry (the exit engine's tests check that every broadcast has one), and once steps get climbed or wallet-funded fees FC-2's bound for a step should be the member's own amount below it, not the whole input (revfca L-3, L-5); the claim's own entry, with SL2-D3b; the tower's broadcasts, with SL2-B7; the funding and its spend-back keep their own ceiling (`funding.md` 2) and are recorded as before, outside this cap.
 
 ---
 
@@ -3206,6 +3247,31 @@ Nothing in any scope switches off a safety check, the two-server rule, saving be
 | Read-only: `safe_absence_blocks`, `state`, `health`, `planned_alerts` | | Status, computed |
 
 `POST /api/v1/settings/watching/offline` (1.0.0), `{ "on": true, "confirm": "nobody_watching" }` or `{ "on": false }`, fresh sign-in either way. Going offline stops every outside connection; `watching.state` becomes `nobody_offline` and `connection.chain.state` `offline_by_choice`. It is a deliberate button in Watching, never a one-tap switch in the strip (critique, rule table). **Locking the wallet** while anything needs watching is confirmed the same way (4.7), with `confirm_locked` naming what the watcher still does. The watcher's "maximum privacy" switch (storage 8.7.5: off means a locked wallet watches nothing) is a field here, `watch_while_locked` (1.0.0, `true` by default, **open**, owner decision), with `confirm: "nobody_watching"` to turn it off. **While any factory has something to take out** it is refused (`409 something_to_take_out`) unless the request also carries `confirm_leave_by_height`, the earliest `leave_by` it puts at risk, which the warning names (`spec/exit.md` W5; review R12).
+
+### 20.2.1 Towers: `GET /api/v1/settings/watching/towers` (1.0.0)
+
+Added 2026-12-09 (the tower build plan's E4, TB-S3; built on tentative owner decisions of 2026-12-07, to be compared with the owner's final answers). The towers that hold the member's state and backup blobs (`watchtower.md`).
+
+```json
+{ "towers": [ { "id": "twr_1", "key": "02…", "address": "203.0.113.5:9911", "source": "built_in"|"added",
+                "hosts": false, "counts": true, "state": "live"|"behind"|"not_answering"|"lost_data"|"unchecked",
+                "last_live_at": 1794434400, "last_heard_at": 1794434400, "last_heard_light": "green"|"amber"|"red"|"grey",
+                "tip_height": 330437, "acked": 12, "pending": 0, "retain_until_min": 383000 } ],
+  "watch_by_height": 382856 }
+```
+
+- `state` is `watchtower.md` 6's: `live` when the last status check verified over a fresh challenge, the tip is on the wallet's chain and at most 2 blocks behind, `blob_count` is at least `acked` and the random `check` matched; `behind`, `not_answering` (no answer, a refused or bad signature), `lost_data` (a `check` or the count did not match); `unchecked` before the first check. `last_live_at` is when it was last `live`, `last_heard_at` when it last answered at all (Unix seconds, or null when never; past instants, not 7.2 dates, which count toward a deadline). `last_heard_light` is the **last-heard light**, worked out by the program: green within one status interval (`watchtower.md` 6) of the last answer, amber within a day, red beyond, grey when never.
+- `hosts`: marked as the host's tower (by the person, or because its key is a host's node key or one the host announced). Such a tower is kept but **never counts** (`counts` false, `watchtower.md` 7.2).
+- `watch_by_height` is `exit.md` 10.2's `watch_by` as `watchtower.md` 2.5 caps it: never later than the earliest `retain_until_min` of a counting tower less 144 blocks. When a channel's only counting copy is a folder, the strip shows the watch interval as the longest the device may stay off.
+
+| Call | Notes |
+|---|---|
+| `POST /api/v1/settings/watching/towers` | `{ "address": "<66 hex>@host:port", "confirm_address", "hosts": false }`, fresh sign-in. The wallet connects, checks `tower_terms` (network, `max_blob`, `max_retention` at least 52,560 except on regtest) and refuses `tower_refused` with the reason. A tower added later is backfilled with every factory blob from `j = 0` before it counts (`watchtower.md` 2.4.1) |
+| `PATCH /api/v1/settings/watching/towers/{id}` | `{ "hosts": true|false }`, fresh sign-in. Marking a tower as the host's makes it stop counting at once |
+| `DELETE /api/v1/settings/watching/towers/{id}` | `{ "confirm_id" }`, fresh sign-in. The built-in default may be removed; the cap of `exit.md` CH-20 (a) then applies until another tower counts |
+| `POST /api/v1/settings/watching/towers/check` | Asks every tower's status now (`watchtower.md` 6). `{ "towers" }` |
+
+The strip's `watching` gains `towers: { "set", "live", "counting", "last_live_at" }`; `no_live_tower` (11.4) is raised from the same values.
 
 ### 20.3 Connections: `GET`/`PATCH /api/v1/settings/connections` (S1 read; 1.0.0 write)
 

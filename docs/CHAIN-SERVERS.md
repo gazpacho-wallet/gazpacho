@@ -2,7 +2,7 @@
 
 Gazpacho reads the chain through public servers unless the user points it at their own. This note records which servers were found to answer, and how they are used. Checked from the project's build server on 2026-11-11.
 
-For now the project runs no Bitcoin node of its own (owner's decision, 2026-11-11). Development and the first vertical slice use the public servers below, on signet.
+On 2026-11-11 the project ran no Bitcoin node of its own (owner's decision). Development and the first vertical slice use the public servers below, on signet. Since then the build server runs a signet node (Bitcoin Core) for the project's test runs, and our own signet server sits on it (below, "Our own signet server"). Neither is a default for users.
 
 ## Servers that answered
 
@@ -51,7 +51,28 @@ Exits of trees built at a very low or zero fee rate need the parent and its fee 
 | Testnet4 | `https://mempool.space/testnet4/api` | `POST /v1/txs/package` exists |
 | Testnet4 | `https://blockstream.info/testnet4/api` | none |
 
-So one public operator per network can take a package, and none has been seen to accept one. A node of our own (Bitcoin Core 29.1 or later) is needed before exits can be relied on.
+So one public operator per network can take a package, and none has been seen to accept one. A node of our own (Bitcoin Core 29.2 or later: CVE-2025-62861: mempool corruption on reorg, and our exits rely on sibling eviction) is needed before exits can be relied on.
+
+## Our own signet server (test infrastructure only)
+
+Since 2026-12-13 the build server can run its own signet Esplora server, so that a project test run can send packages to a server we control. It is **not a default** and never will be for users (they do not have it): `DEFAULT_SIGNET` in gz-chain and the programs' defaults stay public-only. It is opt-in for project test runs.
+
+| | |
+|---|---|
+| Software | mempool-electrs `v3.3.0` (github.com/mempool/electrs, commit `141215c349d5cfbabf8f2b925f3dcea59fed0510`), built from the tag signed by wiz (RSA key `913C 5FF1 F579 B66C A103 78DB A394 E332 255A 6173`, checked with `git verify-tag`), `cargo build --locked --release` |
+| Behind it | the build server's signet node (Bitcoin Core 29.2 or later), over RPC only (`--jsonrpc-import`), as its own RPC user, whitelisted for the calls electrs makes |
+| URL | `http://localhost:3003` (plain http is accepted for a loopback name only); listens on this machine only, as does its Electrum port |
+| Operator | `this-machine` (the name every loopback server gets, `ports/chain/chain.c`) |
+| Package endpoint | `POST /txs/package` (electrs calls the node's `submitpackage`; up to 25 transactions); the chain port tries this path first |
+| Not served | `/v1/fees/recommended` (the mempool minimum): 404, which the chain port reads as unsupported, as on Blockstream |
+
+How it is used:
+
+- **It is one operator together with the node.** It reads the same node as the signet driver's `--node-rpc`, so the two never count as two operators. Every answer that matters still needs a public server (mempool.space or Blockstream) to agree: our server adds a third view and a package endpoint we control, and does not replace an independent operator.
+- **Signet driver:** `tools/signet-milestones.py --own-esplora http://localhost:3003` puts it first in the driver's server list, as operator `this-machine`, with both public servers after it. That one list feeds the driver's own reads, the programs (`--chain-url`/`--chain-operator`, 3 of the 4 allowed), `tools/chain-ledger.py`, and every gz-chain call (S12's probe and packages, `--kickoff package`). gz-chain sends a package to every server listed and succeeds when one takes it, so ours gets it first. While our server answers, every program start, gz-chain call and ledger gets it with both public servers; if it is silent they go on with the two public servers alone, and if a public server is silent they wait: our server plus one public server is one independent operator, never two (the ledger included). The driver refuses the flag on regtest, and refuses any URL that is not http(s) to a loopback name with a port, or that carries a user or password.
+- **By hand:** a `--server` list replaces gz-chain's built-in list, so name all three: `gz-chain --server http://localhost:3003 --operator this-machine --server https://mempool.space/signet/api --operator mempool.space --server https://blockstream.info/signet/api --operator blockstream.info package --probe`. For the program: `--chain-url http://localhost:3003 --chain-operator this-machine` plus the two public servers.
+- **Package table:** with it, signet has a package endpoint run by us (`POST /txs/package`) besides mempool.space's (`POST /v1/txs/package`).
+- Unconfirmed packages our node took may be missing from Blockstream's mempool until they are mined, so comparisons of unconfirmed state can disagree for a while; confirmed answers are compared as before.
 
 ## What this gives us
 

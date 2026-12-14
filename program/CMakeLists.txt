@@ -91,6 +91,11 @@ gz_add_test(program_exitport ${CMAKE_SOURCE_DIR}/tests/program/test_exitport.c g
 # wrapped at link time); a randomized run of the interface; under valgrind;
 # and the constant-time check (memcheck with the seed marked secret).
 gz_add_test(program_keys ${CMAKE_SOURCE_DIR}/tests/program/test_keys.c gazpacho_program_test)
+# G35 (B0-5): keys for one lobby only. One wallet in two lobbies shares no member key
+# (key port and signer), a lobby's key signs only in its lobby, the same words give the
+# same keys and a restore's epoch only new ones (docs/notes/lobby-keys-check.md).
+gz_add_test(program_lobby_keys ${CMAKE_SOURCE_DIR}/tests/program/test_lobby_keys.c gazpacho_program_test)
+target_link_libraries(test_program_lobby_keys PRIVATE gazpacho_signer_lobby_test_keys)
 add_executable(test_program_keys_rare ${CMAKE_SOURCE_DIR}/tests/program/test_keys_rare.c)
 target_link_libraries(test_program_keys_rare PRIVATE gazpacho_program_test)
 target_link_options(test_program_keys_rare PRIVATE -Wl,--wrap=HMAC,--wrap=gzw_wipe)
@@ -464,6 +469,27 @@ if(Python3_Interpreter_FOUND)
       COMMAND ${GZP_PY} ${GZP_T}/signet_dryrun.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/signet_dryrun
               $<TARGET_FILE:gz-chain-test>)
     set_tests_properties(program_signet_dryrun PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS "slow")
+    # The driver survives a chain server going away (D-signetrun-18, -19): a host's start refused
+    # (a server gone between the driver's check and the program's own), the lobby open answered
+    # coins_unknown, a ledger server that hangs; S1 still ends to the satoshi, the coin paid once.
+    add_test(NAME program_driver_retry
+      COMMAND ${GZP_PY} ${GZP_T}/driver_retry.py regtest $<TARGET_FILE:gazpacho-test>
+              ${CMAKE_CURRENT_BINARY_DIR}/driver_retry $<TARGET_FILE:gz-chain-test>)
+    set_tests_properties(program_driver_retry PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77)
+  endif()
+  # The signet driver's retries without a chain: --server lists, a refused start, the lobby open's
+  # coins_unknown, --start-gap-s (tests/program/driver_retry.py unit).
+  add_test(NAME program_driver_retry_unit
+    COMMAND ${GZP_PY} ${GZP_T}/driver_retry.py unit ${CMAKE_CURRENT_BINARY_DIR}/driver_retry_unit)
+  set_tests_properties(program_driver_retry_unit PROPERTIES TIMEOUT 300)
+  # docs/CHAIN-SERVERS.md "Our own signet server": the driver's --own-esplora (our mempool-electrs
+  # first, operator this-machine, the public servers after it), down to the real gz-chain's probe of
+  # look-alikes on this machine. No chain, no network.
+  if(TARGET gz-chain)
+    add_test(NAME program_signet_own_server
+      COMMAND ${GZP_PY} ${GZP_T}/signet_own_server.py $<TARGET_FILE:gz-chain>
+              ${CMAKE_CURRENT_BINARY_DIR}/signet_own_server)
+    set_tests_properties(program_signet_own_server PROPERTIES TIMEOUT 300)
   endif()
   # F13 (H3): the key routing follows the signing setting in force, not --member-signing; real signing.
   add_test(NAME program_keys_setting

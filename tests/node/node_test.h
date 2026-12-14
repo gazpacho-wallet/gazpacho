@@ -14,6 +14,7 @@
 #include "gazpacho/envelope.h"
 #include "gazpacho/node.h"
 #include "gazpacho/test_engine.h"
+#include "gazpacho/view.h"
 
 #define H_MAX_BATCHES 4096
 #define H_MAX_LOG 8192
@@ -532,6 +533,53 @@ static inline uint64_t h_last_timer(const h_t *h, size_t from)
     for (size_t i = from; i < h->n_log; i++)
         if (h->log[i].a.kind == GZ_ACTION_SET_TIMER) t = h->log[i].timer;
     return t;
+}
+
+/* B0-10 (row 234): the n-th activity entry of `kind` the node saved (0 the first), its batch's index in
+ * *batch (when not NULL); NULL if there is none. */
+static inline const gz_record_t *h_activity(const h_t *h, uint8_t kind, size_t n, size_t *batch)
+{
+    for (size_t i = 0; i < h->n_batches; i++)
+        for (size_t k = 0; k < h->batches[i].n; k++) {
+            const gz_record_t *r = &h->batches[i].recs[k];
+            gz_bytes_t v;
+            if (r->type != GZ_RECORD_ACTIVITY || gz_rec_find(r->bytes, GZ_ACTF_KIND, &v) != 1 || v.len != 1 ||
+                v.data[0] != kind || n-- != 0)
+                continue;
+            if (batch) *batch = i;
+            return r;
+        }
+    return NULL;
+}
+
+/* A field of an activity entry (`fact` 0) or one of its facts: u8, u32 or u64; UINT64_MAX if absent. */
+static inline uint64_t h_act_u(const gz_record_t *r, uint64_t field, uint64_t fact)
+{
+    gz_bytes_t b, v;
+    if (!r) return UINT64_MAX;
+    b = r->bytes;
+    if (fact) {
+        if (gz_rec_find(b, GZ_ACTF_FACTS, &b) != 1) return UINT64_MAX;
+        field = fact;
+    }
+    if (gz_rec_find(b, field, &v) != 1) return UINT64_MAX;
+    return v.len == 1 ? v.data[0] : v.len == 4 ? gz_get_u32(v.data) : v.len == 8 ? gz_get_u64(v.data) : UINT64_MAX;
+}
+
+/* Whether an activity entry's fact `fact` holds the 32 bytes `want`. */
+static inline int h_act_is32(const gz_record_t *r, uint64_t fact, const uint8_t want[32])
+{
+    gz_bytes_t b, v;
+    return r && gz_rec_find(r->bytes, GZ_ACTF_FACTS, &b) == 1 && gz_rec_find(b, fact, &v) == 1 && v.len == 32 &&
+           memcmp(v.data, want, 32) == 0;
+}
+
+/* Whether batch i holds a record of `type`. */
+static inline int h_batch_has(const h_t *h, size_t i, uint32_t type)
+{
+    for (size_t k = 0; i < h->n_batches && k < h->batches[i].n; k++)
+        if (h->batches[i].recs[k].type == type) return 1;
+    return 0;
 }
 
 /* No node error anywhere: every test asserts it (composite-node.md 15). */
