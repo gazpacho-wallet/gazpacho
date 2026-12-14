@@ -1,0 +1,150 @@
+# Mutants of the tower's rules: NAME ## FILE ## OLD ## NEW [## N]
+# FILE is under the repository root. Run with tools/mutate-tower.py; every
+# one must be caught by the tower's unit tests (lib, engine, sched, store).
+# The numbers are the build plan's mutant list where one applies.
+#
+# locators and keys (2.3, 2.4, 2.4.1)
+m01-locator-order ## core/tower/crypto.c ## memcpy(loc, txid, GZ_TW_LOCATOR_LEN); ## memcpy(loc, txid + 16, GZ_TW_LOCATOR_LEN);
+m02-key-from-locator ## core/tower/crypto.c ## gz_tw_sha256(txid, 32, key); ## gz_tw_sha256(txid, 16, key);
+m03-backup-no-tower-key ## core/tower/crypto.c ## memcpy(pre + 32, tower_key, 33);\n    memcpy(pre + 65, ref, 8); ## memset(pre + 32, 0, 33);\n    memcpy(pre + 65, ref, 8);
+m03b-fb-no-tower-key ## core/tower/crypto.c ## memcpy(pre + 32, tower_key, 33);\n    be64(j, pre + 65); ## memset(pre + 32, 0, 33);\n    be64(j, pre + 65);
+m03c-fb-key-is-locator ## core/tower/crypto.c ## fb_th("gazpacho/tower-factory-backup-key" ## fb_th("gazpacho/tower-factory-backup-locator"
+# storage rules (2.1, 2.5, 5, 6)
+m04-different-blob ## core/tower/engine.c ## if (b->kind != kind || b->len != len || memcmp(b->hash, h, 32) != 0) return GZ_TW_R_DIFFERENT_BLOB; ## if (b->kind != kind || b->len != len) return GZ_TW_R_DIFFERENT_BLOB;
+m05-locator-shared-across-sessions ## core/tower/engine.c ## if (e->b[i].alive && e->b[i].sess == si) return i; ## if (e->b[i].alive) return i;
+m13-ack-before-sync ## program/tower/twstore.c ## if (append(s, s->fd, rec, &s->size) || s->os->fsync(s->fd)) { ## if (append(s, s->fd, rec, &s->size)) {
+m13b-ack-despite-persist-failure ## core/tower/engine.c ## if (do_persist(e, &r)) return GZ_TW_R_STORAGE;   /* acknowledged only once durable (5) */ ## (void)do_persist(e, &r);
+m14-extend-lowering ## core/tower/engine.c ## if (retain_until < e->b[bi].retain_until) return GZ_TW_R_RETENTION_LOWERED; ## if (0) return GZ_TW_R_RETENTION_LOWERED;
+m14b-store-retention-cap ## core/tower/engine.c ## if ((uint64_t)retain_until > (uint64_t)e->tip + e->terms.max_retention) return GZ_TW_R_RETENTION_TOO_LONG;\n    if (retain_until <= e->tip) ## if (retain_until <= e->tip)
+m14c-live-boundary ## core/tower/engine.c ## return b->alive && (b->pinned || b->retain_until >= e->tip); ## return b->alive && (b->pinned || b->retain_until > e->tip);
+m14d-expire-boundary ## core/tower/engine.c ## e->b[i].retain_until < e->tip) { ## e->b[i].retain_until <= e->tip) {
+m15-backup-read-state-blob ## core/tower/engine.c ## if (b->kind != GZ_TW_BLOB_BACKUP || !live(e, b)) continue; ## if (!live(e, b)) continue;
+m16-check-no-session-sig ## core/tower/engine.c ## gz_tw_digest_query(e->tower_key, session, challenge, locator, d);\n    if (sess_verify(e, session, d, sig)) return GZ_TW_R_BAD_SIGNATURE; ## gz_tw_digest_query(e->tower_key, session, challenge, locator, d);
+m16b-check-stored-hash ## core/tower/engine.c ## crypto_hash_sha256_update(&st, challenge, 32); ## (void)challenge;
+m16c-store-no-session-sig ## core/tower/engine.c ## gz_tw_digest_store(locator, kind, retain_until, h, d);\n    if (sess_verify(e, session, d, sig)) return GZ_TW_R_BAD_SIGNATURE; ## gz_tw_digest_store(locator, kind, retain_until, h, d);
+m17-match-backup-blob ## core/tower/engine.c ## if (b->kind != GZ_TW_BLOB_STATE || !live(e, b)) continue; ## if (!live(e, b)) continue;
+m18-map-sentinel ## core/tower/engine.c ## #define EMPTY INT64_MIN ## #define EMPTY (-1)
+m19-mainnet ## core/tower/engine.c ## terms->network < 1 || ## terms->network < 0 ||
+# admission (E6)
+m33-admission-reserve ## core/tower/engine.c ## if (e->bytes > e->terms.storage_budget || e->terms.storage_budget - e->bytes < e->terms.storage_reserve) ## if (e->bytes > e->terms.storage_budget)
+m33b-per-address-cap ## core/tower/engine.c ## >= e->terms.max_sessions_per_addr ## > e->terms.max_sessions_per_addr
+m33c-per-prefix-cap ## core/tower/engine.c ## >= e->terms.max_sessions_per_prefix ## > e->terms.max_sessions_per_prefix
+m33d-expire-used-sessions ## core/tower/engine.c ## if (s->alive && !s->used && e->tip >= s->opened && ## if (s->alive && e->tip >= s->opened &&
+m33e-per-session-quota ## core/tower/engine.c ## if (e->s[si].n_blobs >= e->terms.max_blobs_per_session) ## if (e->s[si].n_blobs > e->terms.max_blobs_per_session)
+# record checks (4.2)
+m11-outpoint ## core/tower/blob.c ## if (memcmp(tx.in[0].prev_txid, l->spent_txid, 32) != 0 || tx.in[0].prev_vout != l->spent_vout) { ## if (tx.in[0].prev_vout != l->spent_vout) {
+m11b-lock-decreasing ## core/tower/blob.c ## || lock < prev_lock) return GZ_TW_CHECK_LOCK; ## ) return GZ_TW_CHECK_LOCK;
+m11c-fee-rate-rule ## core/tower/blob.c ## if (fee < prev_fee + min_step || fee * prev_vsize <= prev_fee * vs) return GZ_TW_CHECK_FEE; ## if (fee <= prev_fee) return GZ_TW_CHECK_FEE;
+# the ladder (4.3, E5, E8); m25b is caught by test_flood_rest_after_rung0
+m06-rung-before-lock ## core/tower/sched.c ## if ((uint64_t)trig + x->lock[k] <= (uint64_t)tip + 1) want = k; ## if ((uint64_t)trig + x->lock[k] <= (uint64_t)tip + 2) want = k;
+m12-lock-strict ## core/tower/sched.c ## if ((uint64_t)trig + x->lock[k] <= (uint64_t)tip + 1) want = k; ## if ((uint64_t)trig + x->lock[k] < (uint64_t)tip + 1) want = k;
+m07-first-rung-only ## core/tower/sched.c ## for (k = 0; k < x->l.n_rungs; k++)\n        if ((uint64_t)trig ## for (k = 0; k < 1; k++)\n        if ((uint64_t)trig
+m08-no-resend ## core/tower/sched.c ## x->current = want; ## if (x->current == want) continue;\n        x->current = want;
+m09-target2-never-sent ## core/tower/sched.c ## if (x->stop != GZ_TW_RUNNING) continue; ## if (x->stop != GZ_TW_RUNNING || x->l.target == GZ_TW_TARGET_SECOND) continue;
+m09b-target2-fee-unchecked ## core/tower/sched.c ## if (ck != GZ_TW_CHECK_OK) { ## if (0) { ## 2
+m10-fees-unchecked-at-arm ## core/tower/sched.c ## ck = gz_tw_check_ladder(&x->l, c->T, s->incr); ## ck = gz_tw_check_structure(&x->l, c->T->txid);
+m24-reorg-height-kept ## core/tower/sched.c ## trig = ops->tx_height(ctx, ## trig = confirmed(x->trigger_height) ? x->trigger_height : ops->tx_height(ctx,
+m25-no-shuffle ## core/tower/sched.c ## shuffle(first, n_first, &st);\n        shuffle(rest, n_rest, &st); ## (void)st;
+m25b-rung0-not-first ## core/tower/sched.c ## out = (want == 0 && x->l.target != GZ_TW_TARGET_SECOND) ? &first[n_first++] : &rest[n_rest++]; ## out = &first[n_first++];
+m26-stop-at-any-depth ## core/tower/sched.c ## if ((uint64_t)tip + 1 >= (uint64_t)sh + s->bury) { ## if (1) {
+m27-second-stage-unseen ## core/tower/sched.c ## else if (x->l.target == GZ_TW_TARGET_PAYMENT && is_second_stage(s, x, sp)) ## else if (0)
+m28-member-unseen ## core/tower/sched.c ## else if (pays_payout(x, sraw, sraw_len)) x->stop = GZ_TW_STOP_MEMBER; ## (void)sraw_len;
+m29-bad-blob-runs ## core/tower/sched.c ## x->stop = GZ_TW_STOP_BAD_RECORD;\n        x->check = GZ_TW_CHECK_EMPTY; ## x->check = GZ_TW_CHECK_EMPTY;
+m30-sibling-stop-ignored ## core/tower/sched.c ## if (x->l.target == GZ_TW_TARGET_SECOND && i > 0 && ## if (0 && i > 0 &&
+# the key file and the log (WTB-26, 5)
+m31-new-key-for-store ## program/tower/twstore.c ## st = GZ_TWS_KEY_MISSING;   /* never a new key for a store that has one (a-M4) */\n            goto fail; ## st = create_new(s, secret);\n            if (st != GZ_TWS_OK) goto fail;
+m31b-key-mismatch ## program/tower/twstore.c ## if (memcmp(h + 8, s->keyhash, 32) != 0) { ## if (0) {
+m31c-network ## program/tower/twstore.c ## if (h[40] != network) {\n        st = GZ_TWS_WRONG_NETWORK; ## if (0) {\n        st = GZ_TWS_WRONG_NETWORK;
+m32-torn-tail-kept ## program/tower/twstore.c ## if (pos < end && (s->os->ftruncate(s->fd, (off_t)pos) || s->os->fsync(s->fd))) return GZ_TWS_IO; ## if (pos < end && s->os->fsync(s->fd)) return GZ_TWS_IO;
+m32b-entry-hash-unchecked ## program/tower/twstore.c ## if (memcmp(h, b + 8 + bl, 32) != 0) { ## if (0) {
+# factory backups (E3, TB-M4)
+m34-fb-gap ## core/tower/fbackup.c ## while (missing < GZ_TW_FB_GAP) { ## while (missing < GZ_TW_FB_GAP - 1) {
+m34b-fb-next ## core/tower/fbackup.c ## *next_j = any ? top + 1 : 0; ## *next_j = (uint64_t)n;
+m35-fb-no-restore ## core/tower/fbackup.c ## else if (kept[j]) ## else if (0)
+m35b-fb-no-extend ## core/tower/fbackup.c ## if (have[j] == GZ_TW_FB_ACKED)\n            actions[j] ## if (0)\n            actions[j]
+m36-fb-counts-gap ## core/tower/fbackup.c ## for (k = 0; k <= j; k++) ## for (k = j; k <= j; k++)
+# review rev2nd184: chain parsing, armed blobs across restarts, damaged logs, sessions kept
+m37-chain-parse-strict ## core/tower/tx.c ##     return parse(raw, len, off, tx, 0); ##     return parse(raw, len, off, tx, 1);
+m37b-chain-parse-strict-whole ## core/tower/tx.c ##     return whole(raw, len, tx, 0); ##     return whole(raw, len, tx, 1);
+m38-pin-ignored-by-expire ## core/tower/engine.c ## if (e->b[i].alive && !e->b[i].pinned && e->b[i].retain_until < e->tip) { ## if (e->b[i].alive && e->b[i].retain_until < e->tip) {
+m38b-never-pinned ## core/tower/sched.c ## if (running && gz_tw_engine_pin(c->e, blob_id, 1) == 0) s->a[ai].pinned = 1; ## (void)running;
+m38c-never-released ## core/tower/sched.c ## gz_tw_engine_pin(e, s->a[i].blob_id, 0) == 0) { ## gz_tw_engine_pin(e, s->a[i].blob_id, 1) == 0) {
+m38d-pin-not-replayed ## core/tower/engine.c ## e->b[bi].pinned = r->kind == GZ_TW_P_ARM; ## e->b[bi].pinned = 0;
+m39-damage-cuts-the-rest ## program/tower/twstore.c ##             if (f == 0) break; ##             if (f >= 0) break;
+m40-used-not-persisted ## core/tower/engine.c ##         rec.used = s->used; ##         rec.used = 0;
+m41-rung0-lock-allowed ## core/tower/blob.c ## (k == 0 && lock != 0) ||  ## 
+# the wire format (3.4, TB-S1)
+w01-required-not-checked ## core/tower/wire.c ## if ((m->has & req) != req) return GZ_TWW_E_MISSING;\n    return GZ_TWW_OK; ## return GZ_TWW_OK;
+w02-record-size-not-checked ## core/tower/wire.c ## if (n < d->min || n > d->max) return GZ_TWW_E_RECORDS;\n        take ## if (0) return GZ_TWW_E_RECORDS;\n        take
+w03-order-not-checked ## core/tower/wire.c ## if (!first && type <= prev) return GZ_TWW_E_RECORDS;\n        first = 0;\n        prev = type;\n        if (n > len - off) ## if (0 && !first && type <= prev) return GZ_TWW_E_RECORDS;\n        first = 0;\n        prev = type;\n        if (n > len - off)
+w04-unknown-even-record-skipped ## core/tower/wire.c ## if (!(type & 1)) return GZ_TWW_E_RECORDS;\n            off += (size_t)n;\n            continue;\n        }\n        if (n < d->min ## off += (size_t)n;\n            continue;\n        }\n        if (n < d->min
+w05-non-minimal-bigsize ## core/tower/wire.c ## if (bs_len(x) != n) return -1; ## (void)0;
+w06-protocol-not-checked ## core/tower/wire.c ## return len >= GZ_TWW_HDR && get_be(in, 2) == GZ_TWW_TYPE && !memcmp(in + 2, PROTO, 4); ## return len >= GZ_TWW_HDR && get_be(in, 2) == GZ_TWW_TYPE;
+w07-unknown-even-kind-ignored ## core/tower/wire.c ## return (m->kind & 1) ? GZ_TWW_IGNORE : GZ_TWW_E_KIND; ## return GZ_TWW_IGNORE;
+w08-part-out-of-order ## core/tower/wire.c ## memcmp(r->transfer_id, p.tid, 32) || p.index != r->next || ## memcmp(r->transfer_id, p.tid, 32) ||
+w09-part-id-not-checked ## core/tower/wire.c ## if (r->have != r->total || memcmp(tid, r->transfer_id, 32)) return GZ_TWW_E_RECORDS; ## if (r->have != r->total) return GZ_TWW_E_RECORDS;
+w10-part-short-data ## core/tower/wire.c ## if (p.data_len != want) return GZ_TWW_E_RECORDS; ## (void)want;
+w11-whole-between-parts ## core/tower/wire.c ## if (r->open) return GZ_TWW_E_RECORDS;      /* parts of one transfer go back to back */ ## (void)0;
+w12-part-count-not-checked ## core/tower/wire.c ## p.count != (p.total + GZ_TWW_PART_DATA - 1) / GZ_TWW_PART_DATA || ## 
+w13-part-inner-kind-2 ## core/tower/wire.c ## if (p.inner_kind == GZ_TWW_K_PART || p.total ## if (p.total
+w14-blobs-cap ## core/tower/wire.c ## if (count > GZ_TWW_BLOBS_MAX_COUNT) return -1; ## (void)0;
+w15-blobs-trailing ## core/tower/wire.c ## if (off != len) return -1;\n    off = 2; ## off = 2;
+# the listener (3.4 "Limits at the tower", 11; TB-P3)
+s01-no-rate-limit ## program/tower/twserve.c ## allowed = gz_twrl_allow(s->rl, c->key, now_ms()); ## allowed = gz_twrl_allow(s->rl, c->key, now_ms()) || 1;
+s02-window-never-full ## program/tower/twserve.c ## if (s->count >= r->per_minute) return 0; ## (void)0;
+s03-sessions-per-connection ## program/tower/twserve.c ## (q.kind == GZ_TWW_K_SESSION_OPEN && ++opens > t->max_sessions_per_connection) ## (q.kind == GZ_TWW_K_SESSION_OPEN && ++opens > t->max_sessions_per_connection + 1000u)
+s04-connections-per-address ## program/tower/twserve.c ## conns_from(s, c->key) < s->lim.max_conns_per_addr ## conns_from(s, c->key) < s->lim.max_conns_per_addr + 1000u
+s05-init-chain-not-checked ## program/tower/twlink.c ## if (gz_ln_init_check(l->in, got, chain) != GZ_LN_OK) { ## if (0) {
+s06-wrong-network-session ## core/tower/serve.c ## if (q->network != t->network) { ## if (0) {
+s08-answer-kind-served ## core/tower/serve.c ## r = GZ_TW_R_BAD_REQUEST;   /* an answer kind, or one the tower does not take */ ## r = 0;
+s09-limited-request-served ## program/tower/twserve.c ## gz_tw_reject(q.kind, GZ_TW_R_RATE_LIMITED, &a);\n            pthread_mutex_lock(&s->mu); ## gz_tw_serve(s->e, &q, c->addr, c->prefix, &a, blobs, 2 + GZ_TWW_BLOB_MAX);\n            pthread_mutex_lock(&s->mu);
+#
+# the member's side (TB-M1, M3, M4, M5): watchtower.md 2.4, 2.4.1, 5, 6. Not listed, being
+# equivalent: the stored answer's blob_hash compare (the signature covers our own hash), the
+# replayed extend clearing acked (both counters compare ack.retain_until), and the backup
+# blob's entry-count bound (an out-of-bounds read the sanitizer build catches; the result is
+# refused by the padding check either way).
+k01-padding-not-checked ## core/tower/member.c ## if (len != gz_twm_pad_size(used)) return 0; ## (void)0;
+k02-padding-bytes-not-checked ## core/tower/member.c ## if (pt[i]) return 0; ## if (pt[i] && 0) return 0;
+k03-fb-j-mismatch-accepted ## core/tower/member.c ## gz_twm_fb_decode(*pt, pl, out) || out->j != j) { ## gz_twm_fb_decode(*pt, pl, out)) {
+k05-stored-sig-not-checked ## core/tower/member.c ## if (gz_tw_verify_tower(ctx, s->tower_key, d, ans->tower_sig)) return GZ_TWM_BAD;\n    memcpy(ack->locator ## if (0 && gz_tw_verify_tower(ctx, s->tower_key, d, ans->tower_sig)) return GZ_TWM_BAD;\n    memcpy(ack->locator
+k06-checked-answer-not-compared ## core/tower/member.c ## return memcmp(want, ans->answer, 32) ? GZ_TWM_LOST : GZ_TWM_OK; ## return GZ_TWM_OK;
+k07-status-sig-not-checked ## core/tower/member.c ## if (gz_tw_verify_tower(ctx, s->tower_key, d, ans->tower_sig)) return GZ_TWM_BAD;\n    *tip_height ## if (0 && gz_tw_verify_tower(ctx, s->tower_key, d, ans->tower_sig)) return GZ_TWM_BAD;\n    *tip_height
+k08-send-before-journal ## core/tower/member.c ## if (journal(l, &r)) return -1;          /* journaled before it can be sent (2.4, A-L1) */ ## (void)journal(l, &r);
+k09-ack-counted-unjournaled ## core/tower/member.c ## if (journal(l, &r)) return -1;          /* counted only once journaled (5) */ ## (void)journal(l, &r);
+k10-ack-for-other-bytes ## core/tower/member.c ## a->retain_until == it->retain_until && !memcmp(a->blob_hash, h, 32); ## a->retain_until == it->retain_until;
+k11-retention-lowered ## core/tower/member.c ## if (!it || retain_until < it->retain_until) return -1;\n    if (retain_until == it->retain_until) return 0; ## if (!it) return -1;\n    if (retain_until == it->retain_until) return 0;
+k12-no-backoff ## core/tower/member.c ## it->next_ms = now_ms + wait; ## it->next_ms = now_ms + 0 * wait;
+k13-old-ack-counts-after-extend ## core/tower/member.c ## int acked = it->acked && it->ack.retain_until == it->retain_until; ## int acked = it->acked;
+k14-expired-counted-live ## core/tower/member.c ## it->ack.retain_until == it->retain_until && it->ack.retain_until >= tip; ## it->ack.retain_until == it->retain_until && (it->ack.retain_until >= tip || 1);
+k15-behind-threshold ## core/tower/member.c ## our_tip - tip_height > 2) return GZ_TWM_BEHIND; ## our_tip - tip_height > 20) return GZ_TWM_BEHIND;
+k16-tip-hash-not-compared ## core/tower/member.c ## if (!our_hash_at || our_hash_at(chain_ctx, tip_height, ours) || memcmp(ours, tip_hash, 32)) return GZ_TWM_BEHIND; ## if (0 && (!our_hash_at || our_hash_at(chain_ctx, tip_height, ours) || memcmp(ours, tip_hash, 32))) return GZ_TWM_BEHIND;
+k17-lost-count-ignored ## core/tower/member.c ## if (blob_count < acked_live) return GZ_TWM_LOST_DATA; ## if (0 && blob_count < acked_live) return GZ_TWM_LOST_DATA;
+k18-host-key-counts ## core/tower/member.c ## if (!memcmp(host_keys[i] + 1, tower_key + 1, 32)) return 0; ## if (!memcmp(host_keys[i], tower_key, 33)) return 0;
+k19-marked-host-counts ## core/tower/member.c ## if (st != GZ_TWM_LIVE || marked_host) return 0; ## if (st != GZ_TWM_LIVE || (marked_host && 0)) return 0;
+k20-watch-by-no-margin ## core/tower/member.c ## uint32_t c = retain[i] > 144 ? retain[i] - 144 : 0; ## uint32_t c = retain[i];
+k21-watch-by-max ## core/tower/member.c ## if (!have || c < w) w = c; ## if (!have || c > w) w = c;
+k22-replay-ack-other-bytes ## core/tower/member.c ## if (!it || !r->ack || !ack_fits(it, r->ack)) return -1; ## if (!it || !r->ack) return -1;
+k24-bk-ref-mismatch-accepted ## core/tower/member.c ## gz_twm_bk_decode(*pt, len - GZ_TW_TAG_LEN, out, entries, cap) ||\n        memcmp(out->ref, ref, 8)) { ## gz_twm_bk_decode(*pt, len - GZ_TW_TAG_LEN, out, entries, cap)) {
+k25-light-never-grey ## core/tower/member.c ## if (last_heard == 0) return GZ_TWM_GREY; ## (void)0;
+k26-light-interval-ignored ## core/tower/member.c ## if (age <= interval && age <= 86400u) return GZ_TWM_GREEN; ## if ((age <= interval || 1) && age <= 86400u) return GZ_TWM_GREEN;
+k27-light-day-cap-ignored ## core/tower/member.c ## if (age <= interval && age <= 86400u) return GZ_TWM_GREEN; ## if (age <= interval) return GZ_TWM_GREEN;
+k28-light-never-red ## core/tower/member.c ## return age <= 86400u ? GZ_TWM_AMBER : GZ_TWM_RED; ## return GZ_TWM_AMBER;
+k29-light-clock-step ## core/tower/member.c ## if (last_heard >= now) return GZ_TWM_GREEN; ## (void)0;
+#
+# the second review of #196 (rev2nd196)
+r01-scan-error-as-missing ## core/tower/member.c ## if (r < 0) return GZ_TWM_SCAN_RETRY;   /* not answered: never counted as missing */ ## if (r < 0) r = 0;
+r02-watch-by-zero-unset ## core/tower/member.c ## if (!have || c < w) w = c; ## if (!have || w == 0 || c < w) w = c;
+r03-part-that-fits ## core/tower/wire.c ## p.total <= GZ_TWW_LN_MAX - GZ_TWW_HDR || ## 
+r04-each-part-extends ## program/tower/twlink.c ## if (!started) deadline = mono_ms() + budget; ## if (!started || 1) deadline = mono_ms() + budget;
+r05-ping-extends-wait ## program/tower/twlink.c ## int64_t left = deadline - mono_ms(); ## int64_t left = budget + 0 * (deadline - mono_ms());
+# the tower keys behind the signer boundary (WT-8, G25): signer/tower.c and the engine's key
+sg01-sign-any-role ## signer/tower.c ## if (KINDS[kind].role != k->role) return -1; ## if (0) return -1;
+sg02-sign-any-length ## signer/tower.c ## if (len != KINDS[kind].len) return -1; ## if (len > GZ_SG_TW_PRE_MAX) return -1;
+sg03-ack-under-check-tag ## signer/tower.c ## {"gazpacho/tower-ack", ## {"gazpacho/tower-check",
+sg04-session-under-store-tag ## signer/tower.c ## {"gazpacho/tower-session", ## {"gazpacho/tower-store",
+sg05-import-any-role ## signer/tower.c ## if (!secret || (role != GZ_SG_TW_ROLE_TOWER && role != GZ_SG_TW_ROLE_SESSION)) return NULL; ## if (!secret) return NULL;
+sg06-refusal-not-zeroed ## signer/tower.c ## memset(sig, 0, 64);\n    if (!k || !pre ## if (!k || !pre
+sg07-secret-ok-always ## signer/tower.c ## ok = secp256k1_ec_seckey_verify(ctx, secret); ## ok = 1;
+sg08-engine-any-role ## core/tower/engine.c ## if (gz_sg_tw_key_role(tower_key) != GZ_SG_TW_ROLE_TOWER) return NULL; ## if (!tower_key) return NULL;
+sg09-pubkeys-not-zeroed ## signer/tower.c ## if (xonly) memset(xonly, 0, 32);\n        if (compressed) memset(compressed, 0, 33); ## (void)0;

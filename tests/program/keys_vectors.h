@@ -116,4 +116,15 @@ static const struct { int seed; gzw_network net; uint32_t change, j; const char 
     {1, GZW_NET_REGTEST, 1u, 0x00000000u, "51208cd653ebb132e45f71c855c348195d0fd45e8597ebcc9912c77ab07d5802acfe"},
 };
 
+static const struct { int seed; gzw_network net; const char *root; } KV_TOWER_ROOT[] = {
+    {0, GZW_NET_SIGNET, "7bc530f7c9d45762378e8a1851cff6f9488825cb663b259ae9fc445d33ae70db"},
+    {0, GZW_NET_TESTNET4, "5282fe0104f2e8c2f7dd71393235bc0addcaf077138b7b5a3a59ff0ea27ac7c7"},
+    {0, GZW_NET_TESTNET, "dea480554df22b4deed7c9bee9bd68c1db06c89ec13442dd30ef4904ee453449"},
+    {0, GZW_NET_REGTEST, "fa37ef883e552343f704ff9e6a937a2f0f1daae6301f5fa46fb8a91970a74ae5"},
+    {1, GZW_NET_SIGNET, "8625cd29ffe3f0da24a3a1641a279f06c16a4337fc064bd8ceb4eb6dcfbd301b"},
+    {1, GZW_NET_TESTNET4, "946b1141b0afe4894dd56493874c8a410207a20a1d0c680ba77f5e7c9ee7bdef"},
+    {1, GZW_NET_TESTNET, "5f771a89b532b7571d5522d7cf2e7d253c04dc18d92957c151005a69f7292091"},
+    {1, GZW_NET_REGTEST, "bed2f2a855f9f990a94a7ab49886a1295ed7338bf0bf72ae92a9c639c6d4973e"},
+};
+
 #endif
