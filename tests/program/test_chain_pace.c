@@ -63,6 +63,30 @@ int main(void)
     CHECK(gzp_refusal_class("other") == GZ_REFUSAL_OTHER);
     CHECK(gzp_refusal_class("") == GZ_REFUSAL_OTHER);
     CHECK(gzp_refusal_class(NULL) == GZ_REFUSAL_OTHER);
+    CHECK(gzp_refusal_class("mempool full") == GZ_REFUSAL_FEE);      /* fix round 3, revkp3b L5 */
+    /* B0-1 fix round 3 (revkp3a M1): a package's class from each transaction's own words, the parent's first, then
+     * the pair's message. Bitcoin Core 29.2's own answers, captured on regtest: the relay floor (R-B0-1), whose
+     * message is "transaction failed"; the pinned leaf transaction (RD2-15f (ii)): the parent's fee words, the
+     * child's missing input */
+    CHECK(gzp_package_class("min relay fee not met, 13 < 620", "min relay fee not met, 253 < 945", "transaction failed")
+          == GZ_REFUSAL_FEE);
+    CHECK(gzp_package_class("min relay fee not met, 0 < 167", "", "transaction failed") == GZ_REFUSAL_FEE);
+    CHECK(gzp_package_class("insufficient fee, rejecting replacement f83d, less fees than conflicting txs; 0.00000253 < "
+                            "0.00009517", "bad-txns-inputs-missingorspent",
+                            "package RBF failed: insufficient anti-DoS fees, rejecting replacement f83d") == GZ_REFUSAL_FEE);
+    CHECK(gzp_package_class("", "insufficient fee, rejecting replacement 1234; new feerate 0.00002 <= old",
+                            "transaction failed") == GZ_REFUSAL_FEE);                 /* a sibling on its P2A */
+    CHECK(gzp_package_class("", "", "transaction failed") == GZ_REFUSAL_OTHER);
+    CHECK(gzp_package_class("", "", "package-mempool-limits") == GZ_REFUSAL_OTHER);
+    CHECK(gzp_package_class("", "", "package RBF failed: insufficient feerate: does not improve feerate diagram")
+          == GZ_REFUSAL_FEE);
+    CHECK(gzp_package_class("bad-txns-inputs-missingorspent", "min relay fee not met", "transaction failed")
+          == GZ_REFUSAL_MISSING_INPUTS);                                                /* the parent first */
+    CHECK(gzp_package_class("non-BIP68-final", "bad-txns-inputs-missingorspent", "transaction failed")
+          == GZ_REFUSAL_NON_FINAL);
+    CHECK(gzp_package_class("TRUC-violation, too many descendants", "min relay fee not met", "transaction failed")
+          == GZ_REFUSAL_FEE);                                                          /* the parent says nothing */
+    CHECK(gzp_package_class(NULL, NULL, NULL) == GZ_REFUSAL_OTHER);
     printf("program_chain_pace: %d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;
 }

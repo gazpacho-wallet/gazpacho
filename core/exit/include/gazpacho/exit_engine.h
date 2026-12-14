@@ -302,7 +302,9 @@ typedef struct {
      * version 3, paying `fee` and the rest to the member's own script.
      * Returns 1 and the signed bytes, or 0 (locked, or no key: the engine
      * then sends nothing to replace a conflicting spend). The engine checks
-     * the bytes: one input, that outpoint, outputs worth amount - fee. */
+     * the bytes: one input, that outpoint, one output to the payout's own
+     * script worth amount - fee (B0-1 fix round 3, revkp3b L4: checked again
+     * when the child is read back from the journal). */
     int (*bump)(void *ctx, const uint8_t scope[32], const uint8_t txid[32], uint32_t vout, uint64_t amount,
                 uint64_t fee, uint8_t *tx, size_t cap, size_t *tx_len);
 } gz_xe_port_t;
@@ -485,6 +487,13 @@ typedef struct {
         uint8_t child[GZ_XE_MAX_BUMP];
         uint8_t other_n;
         uint32_t retry_tip;
+        /* B0-1 fix round 3 (revkp3b M2, revkp3a L1; D-b012-20): the member's own bids the node refused for
+         * their fee, each bid counted once (no climb past a refused bid once A are counted), read back from
+         * the bumps' exit_spend at a start (field 23); whether the last bid is counted yet. The height the
+         * payout's input was last seen confirmed at: a change ends the backoff (revkp3a L2; memory only). */
+        uint32_t bids_refused;
+        uint8_t bid_counted;
+        uint32_t in_height;
     } pst[GZ_XE_MAX_HELD];
     uint8_t bump[GZ_XE_MAX_BUMP];
     uint8_t ended_note;
@@ -715,14 +724,17 @@ int gz_xe_keep_record(uint32_t type, int factory_ended_or_dead);
  * the anchor-only child gives, the payout with a child on the member's own
  * output, as one package, at ceil(estimate x (vsize + 111) / 1000) less the
  * payout's fee; then every GZ_XE_CLIMB tips, while the estimate is above
- * the last child or the node refused it for its fee (until the payout is
- * held back), max(estimate, a quarter more, the
+ * the last child or the node refused it for its fee (until A of its bids
+ * were refused for their fee), max(estimate, a quarter more, the
  * last + the incremental relay fee on 111 vB); never above a quarter of the
  * member's amount; the spare never. Over the fee cap the child is asked
- * once (FC-3) and the payout sent on as it is. Each tip the payout goes
+ * once per cap (FC-3) and the payout sent on as it is; a later bid within
+ * the cap is sent. Each tip the payout goes
  * again with the last child it was sent with; refused for anything but its
  * fee, after a backoff of 1, 2, 4, then GZ_XE_RETRY_MAX tips, at the same
- * bid. The last child, its bid and an ask are read back at a start. A
+ * bid, the backoff ended by an accepted broadcast or a new confirmation of
+ * its input. The last child, its bid, the count of its refused bids and an
+ * ask are read back at a start. A
  * shared output spent only in a mempool by another transaction (W2):
  * the payout and a child on the member's own output (port `bump`) as one
  * package, the child's fee climbing a quarter a tip from the first bid that
@@ -737,10 +749,11 @@ int gz_xe_keep_record(uint32_t type, int factory_ended_or_dead);
  * refused for its fee (a pinned leaf transaction), in the same tip a child
  * paying the leaf transaction's fee plus the estimate on its vsize and a
  * GZ_XE_PIN_VSIZE child's, plus the incremental relay fee on the package,
- * then a quarter more after each fee refusal, never above a quarter of the
- * whole payout (a ceiling, not the gain); over the fee cap the bid is asked
- * once per cap, as it rescues only what the leaf's payouts would not pay
- * (the kickoff payout less the channel and spare payouts). With
+ * then a quarter more after each fee refusal, never above what the member
+ * risks: the kickoff payout less the leaf's channel and spare payouts, which
+ * pay it once the leaf transaction confirms (B0-1 fix round 3, tentative,
+ * D-b012-21: a delay, never a loss; nor above a quarter of the whole
+ * payout); over the fee cap the bid is asked once per cap. With
  * no gain nothing is sent and the competitor is left to confirm. Once every
  * payout ending the walk is buried (or its output went elsewhere, B deep):
  * `exit_ended` with each payout received (field 6). */

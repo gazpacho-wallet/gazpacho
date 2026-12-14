@@ -206,6 +206,11 @@ class Engine:
         self.p.wait(timeout=30)
 
 
+# Bitcoin Core's fee reject words, as program/pchain.c's gzp_refusal_class lists them (B0-1 fix rounds 2 and 3)
+FEE_WORDS = ("min relay fee not met", "mempool min fee not met", "insufficient fee", "insufficient feerate",
+             "insufficient anti-dos fees", "fee-too-low", "fee too low", "feerate too low", "mempool full")
+
+
 class View:
     """The chain view of one engine, from the node."""
 
@@ -267,17 +272,32 @@ class View:
             self.queue.append(f"txgone {txid}")
         self.watch_tx[txid] = st
 
-    def result_of(self, txid, err):
-        if txid in self.node.rpc("getrawmempool") or self.txstate(txid) is not None:
-            return "ok"
+    @staticmethod
+    def word_of(err):
+        """The class of one refusal's words, as the program's gzp_refusal_class reads them."""
         e = (err or "").lower()
-        if "non-final" in e:
+        if "non-final" in e or "non-bip68-final" in e:
             return "nonfinal"
-        if "fee" in e or "insufficient" in e:      # first: a package names the parent's fee, then the child's input
+        if any(p in e for p in FEE_WORDS):
             return "fee"
-        if "missing" in e or "missingorspent" in e:
+        if "missingorspent" in e or "missing-inputs" in e or "missing inputs" in e:
             return "missing"
         return "other"
+
+    @classmethod
+    def package_word(cls, parent_err, child_err, msg):
+        """A refused package's class as the program passes it (gzp_package_class; B0-1 fix round 3, revkp3a M1):
+        the parent's own error if it gives a class, else the child's, else the pair's package_msg (Bitcoin Core 28 to
+        30 write "transaction failed" there whenever a transaction fails). Both results carry it."""
+        for e in (parent_err, child_err):
+            if e and cls.word_of(e) != "other":
+                return cls.word_of(e)
+        return cls.word_of(msg)
+
+    def result_of(self, txid, err, word=None):
+        if txid in self.node.rpc("getrawmempool") or self.txstate(txid) is not None:
+            return "ok"
+        return word if word is not None else self.word_of(err)
 
     def handle(self, actions):
         for w in actions:
@@ -325,14 +345,14 @@ class View:
                 ctx = self.node.rpc("decoderawtransaction", w[2])["txid"]
                 try:
                     r = self.node.rpc("submitpackage", [w[1], w[2]])
-                    # the package's words and each transaction's (a fee refusal may be named in either)
-                    err = " ".join([r.get("package_msg") or ""] +
-                                   [t.get("error") or "" for t in (r.get("tx-results") or {}).values()])
+                    # each transaction's own error, by txid (tx-results is keyed by wtxid), and the pair's message
+                    errs = {t.get("txid"): t.get("error") for t in (r.get("tx-results") or {}).values()}
+                    word = self.package_word(errs.get(ptx), errs.get(ctx), r.get("package_msg"))
                 except RuntimeError as e:
-                    err = str(e)
+                    word = self.word_of(str(e))
                 self.packages.append((self.tip, ptx, ctx))
-                self.queue.append(f"result {ptx} {self.result_of(ptx, err)}")
-                self.queue.append(f"result {ctx} {self.result_of(ctx, err)}")
+                self.queue.append(f"result {ptx} {self.result_of(ptx, None, word)}")
+                self.queue.append(f"result {ctx} {self.result_of(ctx, None, word)}")
         if self.dropping:
             return                        # nothing more from a dead program
         while self.queue:
