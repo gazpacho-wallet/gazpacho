@@ -3,6 +3,8 @@
  * asserts who ends with which satoshis. Each rule's case runs in the rule's
  * own off build too (gazpacho/payment_rules.h), where it asserts the loss.
  * Built on tentative owner decisions (2026-12-07). */
+#include "gazpacho/channel_claim.h"
+#include "gazpacho/channel_engine.h"
 #include "gazpacho/payment.h"
 #include "gazpacho/payment_rules.h"
 #include "../check.h"
@@ -468,6 +470,99 @@ static void no_record(void)
     sp_free(&S);
 }
 
+/* ---- CN-18 (revcnb M-1): the payee holding AMT; a second payment of AMT is irrevocably committed, and at its
+ * release the gate fails with the balance held. The payee's channel freezes; the payment is neither failed back nor
+ * fulfilled off chain: its secret is kept (S4, the invoice with it) and the payee's claim list holds it, so the
+ * payee ends with 2·AMT on chain. ---- */
+static uint64_t gf_above;
+static int gate_fails_above(void *c, uint64_t owed_held, uint64_t owed_new)
+{
+    (void)c;
+    (void)owed_new;
+    return owed_held > gf_above ? GZ_CHE_GATE_FAILED : 1;   /* fails once the second payment is held */
+}
+
+/* Runs to sp_sync's end, a frozen member's refusals (E_FROZEN: the host's new signature not taken) included. */
+static int sync_frozen(void)
+{
+    int r = 0, k;
+    for (k = 0; k < 16; k++)
+        if ((r = sp_sync(&S)) != GZ_CHE_E_FROZEN) break;
+    return r;
+}
+
+/* at_start 0: the gate fails at the release itself; 1: the release waited (L9) and the payee's next start finds the
+ * gate failed with the balance held (cfg.gate_failed), so the payment layer's frozen step keeps it */
+static void frozen_keeps(int at_start)
+{
+    gz_pay_invoice_t inv, inv2;
+    uint8_t why = 0;
+    const gz_pay_outp_t *o;
+    gz_chcl_due_t d[4];
+    const gz_ch_state_t *st;
+    uint32_t i, fulfils = 0, kept = 0, sv = 0;
+    int due = 0;
+    const uint8_t *pre2 = NULL;
+    start();
+    CHECK(sp_invoice(&S, AMT * 1000u, &inv, &why) == GZ_PAY_OK);
+    o = pay(1, &inv);
+    CHECK(o && o->state == GZ_PAY_OUT_DONE);
+    balances(SP_FUND - AMT - FEE, AMT, FEE);
+    gf_above = AMT;
+    if (!at_start) {
+        S.payee.e[0]->cfg.gate = gate_fails_above;
+        S.payee.ccfg[0].gate = gate_fails_above;
+    }
+    CHECK(sp_invoice(&S, AMT * 1000u, &inv2, &why) == GZ_PAY_OK);
+    for (i = 0; i < GZ_PAY_MAX_INV; i++)
+        if (S.payee.jp->inv[i].used && memcmp(S.payee.jp->inv[i].hash, inv2.hash, 32) == 0) pre2 = S.payee.jp->inv[i].preimage;
+    CHECK(pre2 != NULL);
+    if (at_start) {
+        /* the release held for the copy's acknowledgement (L9): payment 2 irrevocably committed, nothing released */
+        gz_che_env_t env = S.payee.e[0]->env;
+        env.copy_through = 0;
+        gz_che_set_env(S.payee.e[0], &env);
+        CHECK(sp_pay(&S, 2, &inv2, 1000000, &why) == GZ_PAY_OK);
+        CHECK(sp_sync(&S) == 0);
+        CHECK(gz_che_irrevocable(S.payee.e[0], GZ_CH_SIDE_HOST, 1) && gz_chcl_released(S.payee.e[0], 0, d, 4, &due) == 0);
+        /* the payee stops; its start finds the gate failed with the balance held */
+        S.payee.ccfg[0].gate_failed = 1;
+        S.payee.ccfg[0].gate_passed = 0;
+        CHECK(sp_restart(&S, &S.payee));
+        CHECK(gz_che_frozen(S.payee.e[0]));
+        sv = S.payee.n_log;
+        CHECK(sync_frozen() == 0);
+        o = sp_payment(&S, 2);
+    } else {
+        sv = S.payee.n_log;
+        o = pay(2, &inv2);
+    }
+    CHECK(gz_che_frozen(S.payee.e[0]) && S.payee.e[0]->cfg.gate_passed == 0);
+    /* the payer's payment neither done nor failed: the host holds it, never told the secret */
+    CHECK(o && o->state == GZ_PAY_OUT_PENDING && !o->has_preimage);
+    for (i = sv; i < S.payee.n_log; i++) {
+        const sp_log_t *l = &S.payee.log[i];
+        if (l->kind == GZ_PAY_ACT_SEND && (l->type == GZ_CHE_MSG_FULFILL || l->type == GZ_CHE_MSG_FAIL)) fulfils++;
+        if (l->kind == GZ_PAY_ACT_SAVE && (l->records & GZ_CHE_REC_S4) && (l->records & GZ_PAY_REC_PAYMENT_IN)) {
+            kept++;
+        }
+    }
+    CHECK(fulfils == 0 && kept == 1);   /* no fulfil, no fail; one release record with the invoice */
+    for (i = 0; i < GZ_PAY_MAX_INV; i++)
+        if (S.payee.jp->inv[i].used && memcmp(S.payee.jp->inv[i].hash, inv2.hash, 32) == 0)
+            CHECK(S.payee.jp->inv[i].state == GZ_PAY_INV_HELD);
+    /* the payee's latest commitment: AMT its own, AMT the payment; the claim list holds the payment, its secret */
+    st = &S.payee.e[0]->p.own_state;
+    CHECK(st->member_balance == AMT && st->n_htlcs == 1 && st->htlcs[0].amount == AMT && st->htlcs[0].offered_by_host);
+    CHECK(gz_chcl_released(S.payee.e[0], 0, d, 4, &due) == 1 && d[0].amount == AMT && memcmp(d[0].preimage, pre2, 32) == 0);
+    CHECK(d[0].go_on_chain_by < d[0].cltv_expiry);
+    /* more steps change nothing: no fail back later either */
+    CHECK(sync_frozen() == 0);
+    CHECK(sp_sent(&S.payee, 0, GZ_CHE_MSG_FAIL) == 0);
+    CHECK(gz_chcl_released(S.payee.e[0], 0, d, 4, &due) == 1);
+    sp_free(&S);
+}
+
 int main(void)
 {
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
@@ -476,6 +571,8 @@ int main(void)
     paid_short();
     wrong_secret();
 #if GZ_PAY_RULE_OFF == 0
+    frozen_keeps(0);
+    frozen_keeps(1);
     invoice_issue();
     two_pending();
     above_twice();
@@ -491,6 +588,7 @@ int main(void)
     bad_payload(T_TOTAL, GZ_PAY_F_INCORRECT_OR_UNKNOWN);
     bad_payload(T_TAG, GZ_PAY_F_INVALID_ONION_HMAC);
 #else
+    (void)frozen_keeps;
     (void)bad_payload;
     (void)expired_at_payee;
     (void)no_record;

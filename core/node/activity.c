@@ -23,6 +23,7 @@
  * spend-back's fee), else from the engine's memory at that step: never
  * rebuilt later. */
 #include "internal.h"
+#include "gazpacho/feecap.h"
 #include <string.h>
 
 /* ---- keys ------------------------------------------------------------------ */
@@ -63,6 +64,9 @@ static int kind_dedupes(uint8_t kind)
     case GZ_ACT_VALUES_MOVED: case GZ_ACT_READY_CHECK_RUN: case GZ_ACT_SIGNED: case GZ_ACT_PAUSED:
     case GZ_ACT_RESUMED: case GZ_ACT_FUNDED: case GZ_ACT_FUNDING_SPENT_BACK: case GZ_ACT_CREATION_ABANDONED:
     case GZ_ACT_CREATION_DEAD: case GZ_ACT_FACTORY_LIVE:
+    /* B0-10: each spend's key is its txid; its record may come again (an exit_spend after a restart) */
+    case GZ_ACT_OLD_STATE_ANSWERED: case GZ_ACT_EXIT_STEP_SENT: case GZ_ACT_PAYOUT_SENT: case GZ_ACT_FEE_BUMPED:
+    case GZ_ACT_HOST_RECOVERY_SWEPT: case GZ_ACT_SPEND_ASKED:
         return 1;
     default:
         return 0;
@@ -585,6 +589,76 @@ static gz_status_t funding_act(gz_node_t *c, const gz_record_t *r)
     return emit(c, &e);
 }
 
+/* ---- B0-10: the automatic spends (rows 234 and 239; local-api.md 19.2) ---- */
+
+#define ACT_REC_CHAN_SPEND 0x00050016u   /* chan_spend (chanpart.c save_spend) */
+#define ACT_SPEND_ITEM     101u          /* its field 9: one penalty judged by the fee cap */
+
+/* The kind, rule and cap facts of one judged spend: a refused one is spend_asked, naming what it would have
+ * been; one over the cap names the cap as its rule. */
+static void spend_head(gz_node_t *c, ent_t *e, uint8_t kind, uint8_t rule, uint8_t verdict, const uint8_t *scope)
+{
+    int asked = verdict == GZ_FC_ASK;
+    ent_init(c, e, asked ? GZ_ACT_SPEND_ASKED : kind, GZ_WHO_THE_APP, verdict == GZ_FC_WITHIN ? rule : GZ_RULE_FEE_CAP,
+             scope);
+    fact8(c, e, GZ_ACTX_VERDICT, verdict);
+    if (asked) fact8(c, e, GZ_ACTX_SPEND_KIND, kind);
+}
+
+/* chan_spend: one entry per penalty judged (field 9), sent or refused. */
+static gz_status_t chan_act(gz_node_t *c, const gz_record_t *r)
+{
+    gz_bytes_t v;
+    ent_t e;
+    gz_status_t st = GZ_OK;
+    if (c->cfg.host || r->type != ACT_REC_CHAN_SPEND || gz_rec_find(r->bytes, 9, &v) != 1) return GZ_OK;
+    if (v.len % ACT_SPEND_ITEM != 0) return gz_c_bug(c, ENG_NODE);
+    for (size_t at = 0; at < v.len && st == GZ_OK; at += ACT_SPEND_ITEM) {
+        const uint8_t *x = v.data + at;
+        if (x[100] > GZ_FC_ASK) return gz_c_bug(c, ENG_NODE);
+        spend_head(c, &e, GZ_ACT_OLD_STATE_ANSWERED, GZ_RULE_BREACH_PENALTY, x[100], NULL);
+        fact(c, &e, GZ_ACTX_TXID, x, 32);
+        fact64(c, &e, GZ_ACTX_AMOUNT, gz_get_u64(x + 68));
+        fact64(c, &e, GZ_ACTX_FEE, gz_get_u64(x + 76));
+        fact(c, &e, GZ_ACTX_SPENDS, x + 32, 36);
+        fact64(c, &e, GZ_ACTX_AT_RISK, gz_get_u64(x + 84));
+        fact64(c, &e, GZ_ACTX_FEE_CAP, gz_get_u64(x + 92));
+        e.key = key_of(e.kind, NULL, x, 32);
+        st = emit(c, &e);
+    }
+    return st;
+}
+
+/* revfca N-3: the automatic spends' entries fit one bracket beside its other entries: a breach's penalties
+ * (one channel's spend event), and the started member exits' steps along their paths with a payout and its
+ * bump each at one tip (the host's sweeps, one an engine a tip, are fewer). */
+_Static_assert(GZ_CHW_MAX_ACT + 16u <= ACT_MAX_BRACKET, "a breach's penalty entries fit one bracket");
+_Static_assert(GZ_NODE_MAX_EXITS * (XS_PATH + 2u) + 16u <= ACT_MAX_BRACKET, "one tip's exit spends fit one bracket");
+
+/* exit_spend (exit_engine.h): one entry. A kind this build does not know (a newer build's) writes none. */
+static gz_status_t exit_act(gz_node_t *c, const gz_record_t *r)
+{
+    static const uint8_t KIND[] = {0, GZ_ACT_EXIT_STEP_SENT, GZ_ACT_PAYOUT_SENT, GZ_ACT_FEE_BUMPED, GZ_ACT_HOST_RECOVERY_SWEPT};
+    gz_bytes_t b = r->bytes, sc, w, tx, am, fe, cap, vd, ar, tp, ca;
+    ent_t e;
+    if (r->type != GZ_XE_REC_SPEND) return GZ_OK;
+    if (fld(b, 2, 1, &w) && w.data[0] >= sizeof KIND) return GZ_OK;          /* revfcb nit: not this build's */
+    if (!fld(b, 0, 32, &sc) || !fld(b, 2, 1, &w) || !w.data[0] || !fld(b, 4, 32, &tx) ||
+        !fld(b, 6, 8, &am) || !fld(b, 8, 8, &fe) || !fld(b, 10, 8, &cap) || !fld(b, 12, 1, &vd) ||
+        vd.data[0] > GZ_FC_ASK || !fld(b, 14, 8, &ar) || !fld(b, 16, 4, &tp))
+        return gz_c_bug(c, ENG_NODE);
+    spend_head(c, &e, KIND[w.data[0]], GZ_RULE_EXIT_PROCEDURE, vd.data[0], sc.data);
+    fact(c, &e, GZ_ACTX_TXID, tx.data, 32);
+    fact64(c, &e, GZ_ACTX_AMOUNT, gz_get_u64(am.data));
+    fact64(c, &e, GZ_ACTX_FEE, gz_get_u64(fe.data));
+    fact32(c, &e, GZ_ACTX_HEIGHT, gz_get_u32(tp.data));
+    fact64(c, &e, GZ_ACTX_AT_RISK, gz_get_u64(ar.data));
+    fact64(c, &e, GZ_ACTX_FEE_CAP, gz_get_u64(cap.data));
+    if (fld(b, 18, 32, &ca)) fact(c, &e, GZ_ACTX_CARRIES, ca.data, 32);
+    e.key = key_of(e.kind, sc.data, tx.data, 32);
+    return emit(c, &e);
+}
+
 /* The person's pause or resume (local-api.md 11.3): only the person's own command makes one. */
 static gz_status_t api_act(gz_node_t *c, const gz_record_t *r)
 {
@@ -615,6 +689,8 @@ gz_status_t gz_act_bracket(gz_node_t *c, size_t from, gz_action_list_t *out)
             case GZ_AREA_ROUND: st = round_act(c, r); break;
             case GZ_AREA_FUNDING: st = funding_act(c, r); break;
             case GZ_AREA_API: st = api_act(c, r); break;
+            case GZ_AREA_CHANNEL: st = chan_act(c, r); break;
+            case GZ_AREA_EXIT: st = exit_act(c, r); break;
             default: break;
             }
         }

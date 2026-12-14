@@ -90,6 +90,7 @@ static const char *const ATTENTION[][2] = {
     {"host_recovery_unplanned", "at_risk"}, /* 15.6 (S1.5, INTERIM) */
     {"host_recovery_unheld", "at_risk"},    /* 15.6 (S1.5, INTERIM): the signer refused the take-back; UX-D9 */
     {"funded_not_live", "important"},       /* safety-rule.md section 2, C11: funded, not live for this member */
+    {"gate_failed", "at_risk"},             /* safety-rule.md 12, channel.md CN-18: frozen, leaving alone */
 };
 
 const char *gz_attention_tier(const char *code, int at_risk_override)
