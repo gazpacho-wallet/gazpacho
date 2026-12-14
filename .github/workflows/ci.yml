@@ -590,6 +590,13 @@ jobs:
         # The slow wallet break-checks run in the gcc build only.
         if: env.SKIP != 'true'
         run: ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)"
+      - name: The exit mutation list ran here
+        # The MSan build no longer defines exit_mutants (core/exit/CMakeLists.txt);
+        # this un-instrumented build, with "build (OFF)", is where it must run.
+        if: env.SKIP != 'true' && matrix.name == 'plain'
+        run: |
+          ctest --test-dir build -N -R '^exit_mutants$' | grep -q 'Total Tests: 1$' ||
+            { echo "::error::exit_mutants missing from the clang plain build"; exit 1; }
       - name: Keep the program tests' logs when a test fails
         # Each process of a tests/program run writes NAME.log in its folder
         # under build/program (gzp_harness.py); they stay on the runner otherwise.
@@ -635,7 +642,17 @@ jobs:
         with:
           config: msan
       - name: Test
+        # exit_mutants is not defined in this build (core/exit/CMakeLists.txt):
+        # under MSan it took 939, 943 and 649 s on the last three green
+        # merge-queue runs and timed out at its 1200 s limit in run
+        # 49192855795. It runs un-instrumented in "build (OFF)" and
+        # "clang (plain)" (150 to 315 s). The second step fails if it reappears.
         run: ctest --test-dir build --output-on-failure --timeout 900 -LE slow -j "$(nproc)"
+      - name: No mutation list runs under MSan
+        run: |
+          if ctest --test-dir build -N | grep -E 'Test +#[0-9]+: [A-Za-z0-9_]*mutants?$'; then
+            echo "::error::a mutation list is defined in the MSan build; exclude it (core/exit/CMakeLists.txt)"; exit 1
+          fi
       - name: Keep the program tests' logs when a test fails
         # Each process of a tests/program run writes NAME.log in its folder
         # under build/program (gzp_harness.py); they stay on the runner otherwise.
