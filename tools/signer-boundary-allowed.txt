@@ -302,6 +302,10 @@ tests/program/test_wport.c	gzw_bip32_master	2
 # tests/lobby/test_lobby.c secp256k1_schnorrsig_sign32: #95 (K1): the lobby tests sign a binding with a test key. Tests.
 tests/lobby/test_lobby.c	secp256k1_schnorrsig_sign32	1
 # ---- END integration-slice1
+# ---- BEGIN tower (#184, #196): empty since B0-6 (WT-8, G25). The tower's static key and a
+# member's session keys sign only through signer/tower.c (gazpacho/signer_tower.h), typed by
+# message kind and role; core/tower, program/tower and tests/tower hold no signing symbol.
+# ---- END tower
 
 # ---- BEGIN SL2 onion (#202 SL2-C4b, carried by #206), boundary review revboundary 2026-12-11 (D-mergec-8, C564).
 # core/onion/onion.c: gz_onion_build, BOLT 4 "Packet Construction", on the payer's one-time session key

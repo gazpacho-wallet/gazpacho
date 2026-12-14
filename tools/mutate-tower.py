@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Mutation run for the tower's rules (core/tower and program/tower/twstore.c).
+
+Each line of tests/tower/tower_mutants.txt is a deliberate small fault:
+
+    NAME ## FILE ## OLD ## NEW [## N]
+
+OLD must occur exactly once in FILE (a path under the repository root), or N
+says which occurrence (1-based). "\\n" in OLD or NEW is a newline. Each mutant
+is applied to a scratch copy of the tower's sources (never to the source
+tree); the library, the store and the five unit tests are compiled there with
+the C compiler alone and run. A mutant no test notices is a survivor; one that
+does not compile is reported apart, since it tests nothing. Mutants are
+compiled with warnings off (-w): a mutant that leaves a parameter unused, for
+example, builds here although the project's GZ_WERROR build would refuse it.
+
+The tower links libsecp256k1 and libsodium: point GZ_BUILD at a configured
+build directory (--build DIR, or GZ_BUILD; else build-rel next to the
+repository, or ./build) whose _deps and libsodium trees hold them; building
+the target test_tower_store there makes both.
+
+usage: tools/mutate-tower.py [--check] [--build DIR] [-j N] [NAME...]
+--check only confirms that every listed OLD still applies. Prints one line
+per mutant and the counts; exits 1 if any survived, did not compile, or no
+longer applies. Standard library only.
+"""
+import concurrent.futures
+import glob
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+LIST = os.path.join(ROOT, "tests", "tower", "tower_mutants.txt")
+TREES = ["core/tower", "program/tower", "tests/tower", "signer"]
+LIB = ["core/tower/" + f for f in ("crypto.c", "tx.c", "blob.c", "engine.c", "sched.c", "fbackup.c")] + ["signer/tower.c"]
+TESTS = [("lib", "tests/tower/test_tower_lib.c", False), ("engine", "tests/tower/test_tower_engine.c", False),
+         ("sched", "tests/tower/test_tower_sched.c", False), ("store", "tests/tower/test_tower_store.c", True),
+         ("rev2nd184", "tests/tower/test_rev2nd184.c", True), ("signer", "signer/tests/test_signer_tower.c", False)]
+LIMIT = 300
+CC = os.environ.get("CC", "cc")
+NL_MARK = chr(92) + "n"
+
+
+def deps(build):
+    cands = [build, os.environ.get("GZ_BUILD", ""), os.path.join(os.path.dirname(ROOT), "build-rel"),
+             os.path.join(ROOT, "build")]
+    for b in cands:
+        if not b:
+            continue
+        sec = glob.glob(os.path.join(b, "_deps", "secp256k1-zkp-build", "src", "libsecp256k1.a"))
+        sod = os.path.join(b, "libsodium", "lib", "libsodium.a")
+        if sec and os.path.exists(sod):
+            return (["-I" + os.path.join(b, "_deps", "secp256k1-zkp-src", "include"),
+                     "-I" + os.path.join(b, "libsodium", "include")], [sec[0], sod])
+    sys.exit("mutate-tower: no build directory with libsecp256k1.a and libsodium.a (set GZ_BUILD)")
+
+
+def load():
+    out = []
+    with open(LIST) as f:
+        for n, line in enumerate(f, 1):
+            line = line.rstrip("\n")
+            if not line or line.startswith("#"):
+                continue
+            part = line.split(" ## ")
+            if len(part) not in (4, 5):
+                sys.exit("tower_mutants.txt:%d: expected NAME ## FILE ## OLD ## NEW [## N]" % n)
+            name, path, old, new = part[:4]
+            which = int(part[4]) if len(part) == 5 else 0
+            out.append((name, path, old.replace(NL_MARK, chr(10)), new.replace(NL_MARK, chr(10)), which))
+    return out
+
+
+def apply(text, old, new, which):
+    count = text.count(old)
+    if count == 0 or (which == 0 and count != 1) or which > count:
+        return None, count
+    at = -1
+    for _ in range(which or 1):
+        at = text.index(old, at + 1)
+    return text[:at] + new + text[at + len(old):], count
+
+
+def run_one(mutant, inc, libs):
+    name, path, old, new, which = mutant
+    work = tempfile.mkdtemp(prefix="gz-twmut-")
+    try:
+        for t in TREES:
+            shutil.copytree(os.path.join(ROOT, t), os.path.join(work, t))
+        target = os.path.join(work, path)
+        with open(target) as f:
+            text, count = apply(f.read(), old, new, which)
+        if text is None:
+            return name, "BAD-LIST", "OLD occurs %d times in %s" % (count, path)
+        with open(target, "w") as f:
+            f.write(text)
+        for test, source, store in TESTS:
+            exe = os.path.join(work, "t_" + test)
+            cmd = [CC, "-std=c11", "-O1", "-w", "-I" + os.path.join(work, "core/tower/include"),
+                   "-I" + os.path.join(work, "signer/include"),
+                   "-I" + os.path.join(work, "program/tower"), "-I" + os.path.join(work, "tests/tower")] + inc
+            cmd += [os.path.join(work, s) for s in LIB]
+            if store:
+                cmd.append(os.path.join(work, "program/tower/twstore.c"))
+            cmd += [os.path.join(work, source), "-o", exe] + libs + ["-lpthread"]
+            built = subprocess.run(cmd, capture_output=True, text=True)
+            if built.returncode != 0:
+                return name, "NO-COMPILE", (built.stderr.strip().splitlines() or [""])[0][:160]
+            try:
+                ran = subprocess.run([exe], capture_output=True, timeout=LIMIT, cwd=work)
+                if ran.returncode != 0:
+                    return name, "caught", test
+            except subprocess.TimeoutExpired:
+                return name, "caught", test + " (hung)"
+        return name, "SURVIVED", ""
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def main():
+    args = sys.argv[1:]
+    jobs, check, build = 2, False, ""
+    while args[:1] in (["-j"], ["--check"], ["--build"]):
+        if args[0] == "--check":
+            check, args = True, args[1:]
+        elif args[0] == "--build":
+            build, args = args[1], args[2:]
+        else:
+            jobs, args = int(args[1]), args[2:]
+    mutants = [m for m in load() if not args or m[0] in args]
+    names = [m[0] for m in mutants]
+    if len(set(names)) != len(names):
+        sys.exit("tower_mutants.txt: a name is used twice")
+    if check:
+        bad = 0
+        for name, path, old, new, which in mutants:
+            with open(os.path.join(ROOT, path)) as f:
+                text, count = apply(f.read(), old, new, which)
+            if text is None:
+                bad += 1
+                print("BAD-LIST   %-34s OLD occurs %d times in %s" % (name, count, path))
+        print("%d mutants: %d apply, %d do not" % (len(mutants), len(mutants) - bad, bad))
+        return 1 if bad else 0
+    inc, libs = deps(build)
+    counts = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        for name, verdict, detail in pool.map(lambda m: run_one(m, inc, libs), mutants):
+            counts[verdict] = counts.get(verdict, 0) + 1
+            print("%-10s %-34s %s" % (verdict, name, detail), flush=True)
+    print("%d mutants: %d caught, %d survived, %d did not compile, %d bad list entries" % (
+        len(mutants), counts.get("caught", 0), counts.get("SURVIVED", 0),
+        counts.get("NO-COMPILE", 0), counts.get("BAD-LIST", 0)))
+    return 0 if counts.get("caught", 0) == len(mutants) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
