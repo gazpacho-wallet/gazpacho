@@ -10,7 +10,7 @@ The owner calls today's build **the first milestone** and the full feature set *
 
 ## 1. The measures
 
-16 measures, 57 markers.
+16 measures, 55 markers.
 
 | Measure | Why it exists now | What replaces it in the real 1.0 | Designed in | Removed at | Register | Markers |
 |---|---|---|---|---|---|---|
