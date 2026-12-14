@@ -74,8 +74,19 @@ endif()
 # compiled into the engine alone and linked with what the build made; every
 # one must be killed by exit_engine. Plain builds on Linux only: a sanitizer
 # or fuzzer build would need its runtime on the link line too.
-if(GZ_PYTHON3 AND NOT GZ_SANITIZE AND NOT GZ_LIBFUZZER AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
-   AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+# A sanitizer passed in CMAKE_C_FLAGS rather than GZ_SANITIZE counts too (the
+# same test as the top-level CMakeLists.txt). Until 2026-12-14 it did not, so
+# the MemorySanitizer build (.github/actions/gz-build/configs.sh: msan) ran this
+# list with every mutant instrumented: 939, 943 and 649 s on the last three
+# green merge-queue runs (ci.yml, "clang MemorySanitizer"), then a timeout at
+# the 1200 s limit with 403 of 405 mutants done (run 49192855795). A mutant
+# under MSan proves nothing the plain run does not: the same list runs
+# un-instrumented in the required checks "build (OFF)" (gcc, 150 to 269 s)
+# and "clang (plain)" (173 to 315 s) on every merge-queue run, and sharded in
+# the nightly deep checks (tools/deep-checks.py, "exit"); exit_engine itself
+# still runs under MSan.
+if(GZ_PYTHON3 AND NOT GZ_SANITIZE AND NOT GZ_LIBFUZZER AND NOT CMAKE_C_FLAGS MATCHES "-fsanitize="
+   AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
   string(REPLACE " " ";" GZ_EXIT_MUT_FLAGS "${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${GZ_BUILD_TYPE_UPPER}}")
   file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/exit_mutants.cfg CONTENT
 "cc=${CMAKE_C_COMPILER}
