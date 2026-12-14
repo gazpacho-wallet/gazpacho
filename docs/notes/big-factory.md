@@ -2,7 +2,7 @@
 
 Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.
 
-The test is `program_big_factory` (`tests/program/big_factory.py`). It runs on Bitcoin Core 29.1 regtest, in the nightly deep checks (label `slow`), and not per pull request. Every fee is 0.1 sat/vB. The numbers below come from one run on the build server on 2026-12-09 (`big-factory.json` in the run's folder).
+The test is `program_big_factory` (`tests/program/big_factory.py`). It runs on Bitcoin Core 29.2 regtest (the floor since 2026-12-12, CVE-2025-62861: mempool corruption on reorg), in the nightly deep checks (label `slow`), and not per pull request. Every fee is 0.1 sat/vB. The numbers below come from one run on the build server on 2026-12-09, on Core 29.1 (`big-factory.json` in the run's folder).
 
 ## The answer in one paragraph
 

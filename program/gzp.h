@@ -139,12 +139,16 @@ typedef struct {
                                     * 2: and the next attempt reuses the old outpoint (breaks H11) */
     int test_unfinished_ms;        /* member: an Unfinished round is Abandoned after this long (S9) */
     int test_pay_live;             /* every channel a design-2 factory's past the gate: payments run (rev206b M-2) */
+    int test_gate_failed;          /* every channel's factory fails the gate (CN-18): a member holding a balance freezes */
     int test_sign_delay_ms;        /* ... reported this long after the hand-off */
     int test_ready_cap;            /* a member's ready built in this many bytes (an over-limit ready: K1) */
     int test_sign_tick_ms;         /* the signing engine's tick (0: its own, 1 s) */
     int tip;                       /* --tip: the tip to start from until the chain reports one (0: none) */
     /* a setting, both builds */
     int member_signing;            /* 0 at-join (the default), 1 auto, 2 when-unlocked (composite-node.md 12.2) */
+    /* --auto-fee-cap-sat: the absolute fee cap on automatic spends (register row 239, gazpacho/feecap.h);
+     * 0: GZ_FC_DEFAULT_SAT */
+    uint64_t auto_fee_cap_sat;
     /* host: "Speed-up output on fundings" (owner decision 17c), a gz_fund_speedup_t: 0 auto (the
      * default), 1 always, 2 never. Host only: not in the terms, never sent to members. */
     int speed_up_output;

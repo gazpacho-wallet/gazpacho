@@ -84,7 +84,7 @@ Every MuSig2 key below is the BIP 327 aggregate of the host's key first, then th
 | **Channel payout** | 3 | **E** | **1** | the channel output | one output to the member's payout script; P2A last | host, member | as above |
 | **Spare payout** | 3 | **E** | **1** | the spare-liquidity output (key path, tweaked by its CSV leaf) | one output to the member's payout script; P2A last; only if the output covers fee + anchor + 546 sat per member | host, member | as above |
 
-There is **no payout** on the leaf kickoff's output into the leaf transaction (owner decision 3, Q1, 2026-12-03; D2-13R; #508 the same [PR]); that output is BIP 86 only, and the member holds the leaf transaction fully signed before it acks (`exit.md` 3.3).
+There is **no payout** on the leaf kickoff's output into the leaf transaction (owner decision 3, Q1, 2026-12-03; D2-13R; #508 the same [PR]); that output is BIP 86 only, and the member holds the leaf transaction fully signed before it acks (`exit.md` 3.3). **Reversed for one-member leaves (2026-12-10; adopted by the owner 2026-12-12, OD-1 (a)):** `KICKOFF-PAYOUT.md` puts a payout there (verifyscope M2: a coinless member is frozen in a fee spike in D2-5). When it is built, this section, D2-5, the `payout.c` skip, W1's leaf-transaction timing rule and RD2-3 change as that note's section 6 lists.
 
 **Absolute timelocks:** exactly one, E, on the distribution transaction and every payout, all equal: "one date for the whole tree" [PR]. **Relative timelocks:** S_spare (default 144) on the spare liquidity's host leaf; nSequence 1 (one block after the parent) on every tree transaction, payout and host commitment; the commitments' own delays (`channel.md`: W on the host's `to_local`, `W_host` on the member's). **No other script path exists on any shared output** (`exit.md` 3.3, `safety-rule.md` C5 and C8). Nothing in a design-2 tree uses `OP_CHECKLOCKTIMEVERIFY`.
 
@@ -235,7 +235,7 @@ Added 2026-12-10 at the owner's request. It records why Gazpacho builds its own 
   - **No timed levels** (owner decision 9). His leaves are state transactions (1242/1 line 599).
   - **One member per leaf (K = 1),** against "If there is only one client, such a construction is pointless" [Q, 1242/1 line 452].
   - **nSequence 1 on fixed nodes and payouts,** where his non-state transactions have no relative timelock (1242/1 line 973). This changes timing, not placement (item 1 below).
-  - **The leaf kickoff's output has no payout** (D2-13R, owner Q1, as #508). It is a timeout-sig-tree output, so 351 would give it one. This gap is our own. #215's option (a) fills it with the designer's own rule while the leaf transaction stays fixed (`D-inversiondeep-3`). Until then the member holds the leaf transaction fully signed, and the channel and spare payouts follow from it (D2-5).
+  - **The leaf kickoff's output has no payout** (D2-13R, owner Q1, as #508). It is a timeout-sig-tree output, so 351 would give it one. This gap is our own. #215's option (a) fills it with the designer's own rule while the leaf transaction stays fixed (`D-inversiondeep-3`); the owner adopted it on 2026-12-12 (OD-1 (a)) and it has landed as spec. Until it is built the member holds the leaf transaction fully signed, and the channel and spare payouts follow from it (D2-5).
 - **Recorded in** the decisions register rows 508 and 509, and in `INVERSION-PLACEMENT.md` 7 (`D-inversiondeep-1` to `-3`). This replaces the earlier wording of this section, which called every tree payout a departure (qr220 M1). The earlier wording followed reviews revkicka and revkickb on #215. `INVERSION-PLACEMENT.md` settles that reading the other way for fixed levels.
 
 **Where #508 differs from Gazpacho, and why we keep our choice** (2.2):
@@ -256,11 +256,11 @@ Added 2026-12-10 at the owner's request. It records why Gazpacho builds its own 
 - The D2 checks in `core/tree/checks.c`: `gz_tree_d2_tree_check`, `gz_tree_d2_amounts`, `gz_tree_d2_end_height`, `gz_tree_d2_scripts` and `gz_tree_d2_payout_check`, plus the import comparison after the top-down rebuild of 2.4.
 
 **What remains.**
-- **#215:** the proposed payout on the leaf kickoff's output (verifyscope M2), still open.
+- **#215:** the payout on the leaf kickoff's output (verifyscope M2): adopted by the owner on 2026-12-12 (OD-1 (a)) and landed as spec; its code is still to be built.
 - **The cross-check against #508's payout code** (piece B5; job d2oracle). This is a test target that builds #508's library at `6e79b537` and compares its payouts with ours, after normalising nSequence and the scripts. Its PR is not yet open.
 
 **How to reverse course later.** We would switch to importing upstream's payouts only after all four of these steps:
-1. #508 (or its successor) is updated upstream to use nSequence 1, to accept a payout script from the caller for each member (as `factory_set_leaf_channel_spk` already accepts a channel script), and to match our decision on the leaf kickoff's output (D2-13R, or #215 if it is adopted).
+1. #508 (or its successor) is updated upstream to use nSequence 1, to accept a payout script from the caller for each member (as `factory_set_leaf_channel_spk` already accepts a channel script), and to match our decision on the leaf kickoff's output (#215's kickoff payout, adopted 2026-12-12).
 2. It is merged to upstream `main`.
 3. It is re-imported, pinned, through `tools/update-import.sh`.
 4. The cross-check finds the same set of payouts on both sides (their count and the outpoints they spend). It also shows byte-identical payouts (every payout's bytes, amounts and sighashes) against `core/tree/payout.c` on every shape it covers, and vectors X10 to X14 still pass.
