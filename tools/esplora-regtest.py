@@ -86,6 +86,11 @@ Options (docs/SLICE-1.5-PLAN.md, P7):
                                    answer, as a server that this machine
                                    cannot reach (an outage: the signet run of
                                    2026-12-10; the dry run's --test-outage)
+      "hang": S                    every request is held S seconds with no
+                                   answer, then closed, as a server that
+                                   accepts the connection and never answers
+                                   (the ledger hung on one on 2026-12-13;
+                                   the driver's --test-hang)
   A missing or unreadable control file is no change.
 """
 import base64
@@ -131,6 +136,7 @@ class Control:
         self.lie = {}
         self.refuse_post = False
         self.drop = False
+        self.hang = None
 
     def refresh(self):
         """Reads the control file again when its contents changed (compared by
@@ -176,6 +182,9 @@ class Control:
             drop = c.get("drop", False)
             if not isinstance(drop, bool):
                 raise ValueError("drop is not true or false")
+            hang = c.get("hang")
+            if hang is not None and (isinstance(hang, bool) or not isinstance(hang, (int, float)) or hang <= 0):
+                raise ValueError("hang is not a number of seconds")
             lie = c.get("lie", {})
             if not isinstance(lie, dict) or not all(isinstance(t, str) and isinstance(d, int) and
                                                     not isinstance(d, bool) and d >= 1 for t, d in lie.items()):
@@ -185,6 +194,7 @@ class Control:
             return
         self.package = package
         self.drop = drop
+        self.hang = hang
         self.hide = {t.lower() for t in hide}
         self.refuse = {t.lower() for t in refuse}
         self.refuse_spend = {(o.split(":")[0].lower(), int(o.split(":")[1])) for o in refuse_spend}
@@ -529,7 +539,17 @@ class H(BaseHTTPRequestHandler):
         """--control drop: the connection is closed with no answer (the client sees it dropped)."""
         with LOCK:
             CTL.refresh()
-            drop = CTL.drop
+            drop, hang = CTL.drop, CTL.hang
+        if hang:
+            # Outside the lock: the other requests hang too, each on its own, until the control clears or
+            # S seconds pass.
+            end = time.time() + hang
+            while hang and time.time() < end:
+                time.sleep(0.5)
+                with LOCK:
+                    CTL.refresh()
+                    hang = CTL.hang
+            drop = True
         if drop:
             self.close_connection = True
             try:
