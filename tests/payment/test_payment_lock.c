@@ -17,6 +17,7 @@
  * the person must then attend to.
  *
  * Built on tentative owner decisions (2026-12-07). */
+#include "gazpacho/channel_claim.h"
 #include "gazpacho/payment.h"
 #include "gazpacho/payment_rules.h"
 #include "gazpacho/idle_lock.h"
@@ -47,6 +48,7 @@ static struct {
     int holds_calls;
     int round;                  /* a scripted H1 */
     int extra;                  /* a scripted H3 item that is not a payment (an exit step) */
+    int settled;                /* the payee's claims settled on chain (both_freezes) */
 } T;
 
 static void fire(void);
@@ -69,7 +71,10 @@ static void p_holds(void *c, gz_il_holds_t *h)
     if (T.holds_calls == 1 && T.moment == M_DUE) fire();
     if (T.holds_calls == 4 && T.moment == M_STEP3_4) fire();
     memset(h, 0, sizeof *h);
-    n = gz_pay_holds(S.payee.pay, ph, GZ_IL_MAX_ITEMS);
+    /* a claim settled on chain ends its hold (IL-4: its spend buried). The
+     * payment engine has no chain view; in the program the claim's outcome
+     * ends the record, so the port stands in for it here */
+    n = T.settled ? 0 : gz_pay_holds(S.payee.pay, ph, GZ_IL_MAX_ITEMS);
     for (i = 0; i < n && h->n_items < GZ_IL_MAX_ITEMS; i++) {
         gz_il_item_t *it = &h->items[h->n_items++];
         it->kind = GZ_IL_K_PAYMENT_CLAIM;
@@ -433,6 +438,81 @@ static void item9(void)
     sp_free(&S);
 }
 
+/* ---- both freezes at once (D-235-merge-1; revlba, revlbb): CN-18's keep runs
+ * ahead of the idle lock's freeze. The payee's gate fails at the release of
+ * an incoming payment of X (the balance held: its channel freezes), and the
+ * idle lock becomes due at that same moment. The payment is kept for the
+ * claim on chain (one release record, the invoice with it): never failed
+ * back, never sent to the host. The kept payment holds the lock (H3 a), so
+ * the lock waits on exactly X instead of firing; once the claim is settled
+ * on chain, the lock fires. In the freeze's rule-off build the same holds:
+ * the keep is CN-18's, not the freeze's. ---- */
+static int gate_bad;
+static int lock_gate(void *c, uint64_t owed_held, uint64_t owed_new)
+{
+    (void)c;
+    (void)owed_held;
+    (void)owed_new;
+    if (!gate_bad) return 1;
+    gz_pay_freeze(S.payee.pay, 1);   /* the idle lock due now: both freezes on at once */
+    return GZ_CHE_GATE_FAILED;
+}
+
+static void both_freezes(void)
+{
+    gz_il_t il;
+    gz_chcl_due_t d[4];
+    const gz_pay_outp_t *o;
+    int64_t now;
+    int r = GZ_IL_NONE, i, due = 0, waited = 0;
+    uint32_t sv, kept = 0, sent = 0, k;
+    start();
+    S.payee.e[0]->cfg.gate = lock_gate;
+    S.payee.ccfg[0].gate = lock_gate;
+    gate_bad = 0;
+    stage(X, 1);
+    gz_il_init(&il, 900, DIV);
+    gz_il_unlocked(&il, 0);
+    sv = S.payee.n_log;
+    gate_bad = 1;
+    fire();   /* irrevocable at the payee: its release meets the failed gate */
+    for (k = 0; k < 8; k++)
+        if (!S.payee.crashed) (void)sp_tick(&S, &S.payee);
+    CHECK(gz_che_frozen(S.payee.e[0]) && S.payee.pay->frozen);
+    /* kept: one release record with the invoice; no fulfil, no fail sent */
+    for (k = sv; k < S.payee.n_log; k++) {
+        const sp_log_t *l = &S.payee.log[k];
+        if (l->kind == GZ_PAY_ACT_SEND && (l->type == GZ_CHE_MSG_FULFILL || l->type == GZ_CHE_MSG_FAIL)) sent++;
+        if (l->kind == GZ_PAY_ACT_SAVE && (l->records & GZ_CHE_REC_S4) && (l->records & GZ_PAY_REC_PAYMENT_IN)) kept++;
+    }
+    CHECK(kept == 1 && sent == 0 && released_on_record() == 1);
+    CHECK(sp_fails_with(&S.payee, 0, GZ_PAY_F_TEMPORARY_CHANNEL_FAILURE) == 0);
+    CHECK(gz_chcl_released(S.payee.e[0], 0, d, 4, &due) == 1 && d[0].amount == X);
+    o = sp_payment(&S, 1);
+    CHECK(o && o->state == GZ_PAY_OUT_PENDING && !o->has_preimage);   /* the host was never told */
+    /* the lock is due: it waits on the kept payment, and never fires */
+    now = gz_il_due_ms(&il);
+    for (i = 0; i < 400; i++) {
+        r = gz_il_check(&il, now, &PORT);
+        CHECK(r != GZ_IL_DROP);
+        if (r == GZ_IL_DROP) break;
+        if (il.state == GZ_IL_S_WAITING) waited++;
+        now += gz_il_scaled_ms(&il, GZ_IL_CHECK_MS);
+    }
+    CHECK(waited > 0 && il.state == GZ_IL_S_WAITING);
+    CHECK(il.last.n_items == 1 && il.last.items[0].kind == GZ_IL_K_PAYMENT_CLAIM && il.last.items[0].amount_sat == X);
+    CHECK(sp_sent(&S.payee, 0, GZ_CHE_MSG_FAIL) == 0 && sp_sent(&S.payee, 0, GZ_CHE_MSG_FULFILL) == 0);
+    CHECK(released_on_record() == 1);
+    /* the claim settled on chain: the lock fires */
+    T.settled = 1;
+    for (i = 0; i < 400 && r != GZ_IL_DROP; i++) {
+        now += gz_il_scaled_ms(&il, GZ_IL_CHECK_MS);
+        r = gz_il_check(&il, now, &PORT);
+    }
+    CHECK(r == GZ_IL_DROP);
+    sp_free(&S);
+}
+
 /* While frozen the payee's engine offers nothing (IL-5 step 1). */
 static void no_outgoing(void)
 {
@@ -456,6 +536,7 @@ int main(void)
     RUN_COUNTED(item8);
     RUN_COUNTED(item9);
     RUN_COUNTED(no_outgoing);
+    RUN_COUNTED(both_freezes);
     secp256k1_context_destroy(ctx);
     return check_done();
 }

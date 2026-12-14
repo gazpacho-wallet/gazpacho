@@ -131,6 +131,7 @@ void gzp_usage(void)
         "  --max-per-address N           host: accepted connections per address (0: no cap)\n"
         "  --max-queue BYTES             bytes queued for sending per connection (default 4 MiB)\n"
         "  --member-signing at-join|auto|when-unlocked   member: when it may sign (default at-join)\n"
+        "  --auto-fee-cap-sat N          most fee an automatic spend pays without asking, sat (default 10000)\n"
         "  --speed-up-output auto|always|never   host: a speed-up handle on fundings (default auto)\n"
         "  --tip N                    the chain tip to judge rounds from until the chain reports one\n");
 #ifdef GZP_TEST_BUILD
@@ -213,6 +214,8 @@ void gzp_usage(void)
         "                                is dropped (tier), or round_complete only (complete)\n"
         "  --test-unfinished-ms MS       member: an Unfinished round is Abandoned after MS, not an hour\n"
         "  --test-pay-live               every channel taken as a design-2 factory's past the gate (payments)\n"
+        "  --test-gate-failed            every channel's factory fails the gate (CN-18: a held balance freezes)\n"
+
         "  --test-pay-refuse             the payment engine's start refuses its saved record (a held engine)\n"
         "  --test-sign-outcome funding|retry|failed|unfinished   what the signing stand-in reports\n"
         "  --test-sign-delay-ms MS       ... this long after the hand-off\n"
@@ -375,6 +378,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--max-per-address")) { ok = num(val, 0, 1000, &v); o->max_per_address = (int)v; }
         else if (!strcmp(a, "--max-queue")) { ok = num(val, 4096, 64L << 20, &v); o->max_queue = (unsigned)v; }
         else if (!strcmp(a, "--name")) o->name = val;
+        else if (!strcmp(a, "--auto-fee-cap-sat")) { ok = num(val, 1, 2100000000000000L, &v); o->auto_fee_cap_sat = (uint64_t)v; }
         else if (!strcmp(a, "--member-signing")) {
             if (!strcmp(val, "at-join")) o->member_signing = 0;
             else if (!strcmp(val, "auto")) o->member_signing = 1;
@@ -484,6 +488,8 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-funding-rate")) { ok = num(val, 1, 100000000, &v); o->test_funding_rate = (int)v; }
         else if (!strcmp(a, "--test-funding-child")) { ok = num(val, 1, 100000000, &v); o->test_funding_child = (int)v; }
         else if (!strcmp(a, "--test-pay-live")) { o->test_pay_live = 1; takes = 0; }
+        else if (!strcmp(a, "--test-gate-failed")) { o->test_gate_failed = 1; takes = 0; }
+
         else if (!strcmp(a, "--test-pay-refuse")) { o->test_pay_refuse = 1; takes = 0; }
         else if (!strcmp(a, "--test-unfinished-ms")) { ok = num(val, 1000, 3600000, &v); o->test_unfinished_ms = (int)v; }
         else if (!strcmp(a, "--test-crash-before-confirm")) { ok = num(val, 1, 1000000, &v); o->test_crash_before_confirm = (int)v; }

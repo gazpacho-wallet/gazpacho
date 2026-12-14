@@ -329,6 +329,10 @@ typedef struct {
     const void *chan;
     uint32_t funding_burial;           /* the burial depth B (0: Slice 1's 3) */
     gz_member_signing_t member_signing;/* composite-node.md 12.2; AT_JOIN by default */
+    /* The absolute fee cap on automatic spends, sat (register row 239;
+     * gazpacho/feecap.h): 0 is GZ_FC_DEFAULT_SAT. The channel part's
+     * penalties and every exit engine judge their spends by it. */
+    uint64_t auto_fee_cap_sat;
     gz_node_crypto_t crypto;           /* signatures for the lobbies; all NULL: no lobby opens */
     /* The exit engines (core/exit; exitslot.c): ONE table of engines, keyed by
      * factory, in the caller's memory, at least gz_node_exit_size() bytes,
@@ -395,6 +399,10 @@ typedef struct {
                                         * factory's past the gate, with stop dates, the package and copy checks
                                         * passed, so a payment runs end to end (rev206b M-2); a CHP_CMD_OPEN
                                         * field 28 gives the member an opening balance. Never in a release. */
+    uint32_t test_gate_failed;         /* test builds only (GZ_TEST_KINDS): every channel's factory fails the
+                                        * zero-balance gate, as after a restore or a builder change (CN-18): a
+                                        * member holding a balance freezes. Never in a release. */
+
     uint32_t test_pay_refuse;          /* test builds only (GZ_TEST_KINDS): the payment engine's start refuses
                                         * its saved record, as a held engine's does (rev206b L-1), so the idle
                                         * lock's holds from the saved record can be tested (revlbb N1) */

@@ -91,6 +91,8 @@ The full definition is `spec/safety-rule.md`. In brief:
 - Not in the first release: JIT channels, swap-in and swap-out, members adding their own coins, several hosts per factory.
 - **Shared leaves come with sales in 1.1.0** (agreed with SuperScalar, 11 Nov). 1.0.0 has one member per leaf (K = 1). In 1.1.0 shared leaves (K > 1) arrive with sales of receiving room under the design's "limited coverage": each member's coverage is fixed when the factory is built and shown beside the balance. Each sale spends only the host's spare liquidity and makes a **new channel** for the buyer; existing channels never move, so a member can hold several channels in one factory (`ux/decisions.md` 5).
 
+- **The spare** (the designer's liquidity stock) in one place: what it is for, K = 1 against K > 1, spare rules 0 and 1, owner decision OD-16 (b) of 2026-12-13 (no host reserve by default, a member's opt-in reserve), and who pays in every way a member leaves: `docs/design-2026-12/SPARE-LIQUIDITY.md`.
+
 [MILESTONE-ONLY] MT-31, Advanceless tree. Here: section 7's first two bullets (advanceless, K = 1) and its last (shared leaves "in 1.1.0"). Real 1.0: shared leaves (K > 1) whose sales chain new pseudo-Spilman states, and at most one timed layer if signet shows stock running out. Designed: `docs/full-scope/02-liquidity-sales.md` 4; `docs/full-scope/03-timed-levels.md` 4.
 
 [MILESTONE-ONLY] MT-32, Member cap of 23 (about 10 with payouts). Here: the 23-member limit of the size bullet above. Real 1.0: 64 members, 127 after signet measurements. Designed: `docs/full-scope/05-member-cap.md` 6.2.

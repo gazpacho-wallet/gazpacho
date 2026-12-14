@@ -214,7 +214,7 @@ jobs:
         env:
           # signer mutants: valgrind runs the constant-time test
           EXTRA: ${{ matrix.kind == 'signer-mutants' && 'valgrind' || '' }}
-        run: sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev $EXTRA
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev $EXTRA
       - name: Install Playwright (pinned by tests/web/package-lock.json) and Chromium
         if: matrix.kind == 'playwright'
         working-directory: tests/web

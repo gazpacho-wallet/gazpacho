@@ -109,6 +109,9 @@ TOOLS = {
                          survivor=r"^\d+ mutants, \d+ survived: (.+)$", split=True),
     "signer": dict(script="tools/mutate-signer.py", list="signer/tests/mutants.txt", sep="\t", base="", esc="module",
                    shards=3, prep=None, cmd=["{src}", "{work}", "-j", "{jobs}"], survivor=r"^SURVIVED (\S+)"),
+    "tower": dict(script="tools/mutate-tower.py", list="tests/tower/tower_mutants.txt", sep=" ## ", base="",
+                  esc="nl", shards=2, prep=["test_tower_store"], cmd=["--build", "{build}", "-j", "{jobs}"],
+                  survivor=r"^SURVIVED\s+(\S+)"),
     "lobby": dict(script="tools/lobby-mutate.py", list=None, shards=6, prep="secp", survivor=r"^SURVIVED (.+?) \| ",
                   generated=True),
     "journal": dict(script="tests/journal/mutate.py", list=None, shards=1, prep="full", whole=True,
@@ -137,6 +140,7 @@ TEST_FILES = {
     "lock-program": ["tests/lock/*", "tests/program/b10_restart.py", "tests/program/idle_lock.py",
                      "tests/payment/test_payment_lock.c", "tests/payment/sim_pay.h"],
     "signer": ["signer/tests/*", "tests/tools/test_check_*"],
+    "tower": ["tests/tower/test_tower_*"],
     "lobby": ["tests/lobby/*"],
     "journal": ["tests/journal/*", "tools/gz-journal.c"],
 }

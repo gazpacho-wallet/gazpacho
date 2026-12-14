@@ -446,6 +446,7 @@ int gz_journal_type_known(uint32_t type)
          * something writes them. */
         0x00070002, 0x00070004, 0x00070006, 0x0007000c, 0x00070010, 0x00070012, 0x00070014, 0x00070016, 0x00070020,
         0x00070024, 0x00080002,
+        0x0007002c, /* exit_spend (B0-10, rows 234 and 239): an exit engine's automatic spend, judged by the fee cap */
         /* design 2 (journal.md 9.1, S4): the member's payouts_held (W1), which the bundle is written from (W3) */
         0x0007001a,
         /* The cooperative close (spec/close.md; core/node/closeslot.c): close_plan (host), close_status (both),

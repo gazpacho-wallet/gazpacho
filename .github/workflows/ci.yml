@@ -559,8 +559,11 @@ jobs:
     env:
       SKIP: ${{ github.event_name == 'pull_request' && (needs.changes.outputs.mode == 'docs' || needs.changes.outputs.mode == 'targeted') }}
     runs-on: ubuntu-24.04
-    # ASan+UBSan took 18 to 19.5 minutes, then was cancelled at 20 (#66)
-    timeout-minutes: 35
+    # ASan+UBSan took 18 to 19.5 minutes, then was cancelled at 20 (#66).
+    # Raised from 35 to 50 on 2026-12-12: ASan+UBSan took 27.5, 21.0 and
+    # 21.2 minutes on the last three green merge-queue runs (27.5 is 79% of
+    # 35), as the suite grows and runner speed varies. Plain took 15 to 17.
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -587,6 +590,13 @@ jobs:
         # The slow wallet break-checks run in the gcc build only.
         if: env.SKIP != 'true'
         run: ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)"
+      - name: The exit mutation list ran here
+        # The MSan build no longer defines exit_mutants (core/exit/CMakeLists.txt);
+        # this un-instrumented build, with "build (OFF)", is where it must run.
+        if: env.SKIP != 'true' && matrix.name == 'plain'
+        run: |
+          ctest --test-dir build -N -R '^exit_mutants$' | grep -q 'Total Tests: 1$' ||
+            { echo "::error::exit_mutants missing from the clang plain build"; exit 1; }
       - name: Keep the program tests' logs when a test fails
         # Each process of a tests/program run writes NAME.log in its folder
         # under build/program (gzp_harness.py); they stay on the runner otherwise.
@@ -601,7 +611,13 @@ jobs:
   msan:
     name: clang MemorySanitizer
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    # Raised from 40 to 75 on 2026-12-12. The job's own time budget, not a
+    # test's: it took 29.0, 37.4 and 28.7 minutes on the last three green
+    # merge-queue runs, and two queue runs were cancelled at 40 minutes with
+    # tests 377 to 387 of 394 done and all passing. Runner speed varies and
+    # the suite grows. 75 stays well under the queue's 360-minute check
+    # timeout.
+    timeout-minutes: 75
     # Heavy tier (docs/notes/ci.md, "Tiers"): the merge queue, main, the
     # nightly run (which also covers integration-slice1 and composite-p6a), a
     # dispatch with tier=full, and pull requests labelled full-ci. Pull
@@ -626,7 +642,17 @@ jobs:
         with:
           config: msan
       - name: Test
+        # exit_mutants is not defined in this build (core/exit/CMakeLists.txt):
+        # under MSan it took 939, 943 and 649 s on the last three green
+        # merge-queue runs and timed out at its 1200 s limit in run
+        # 49192855795. It runs un-instrumented in "build (OFF)" and
+        # "clang (plain)" (150 to 315 s). The second step fails if it reappears.
         run: ctest --test-dir build --output-on-failure --timeout 900 -LE slow -j "$(nproc)"
+      - name: No mutation list runs under MSan
+        run: |
+          if ctest --test-dir build -N | grep -E 'Test +#[0-9]+: [A-Za-z0-9_]*mutants?$'; then
+            echo "::error::a mutation list is defined in the MSan build; exclude it (core/exit/CMakeLists.txt)"; exit 1
+          fi
       - name: Keep the program tests' logs when a test fails
         # Each process of a tests/program run writes NAME.log in its folder
         # under build/program (gzp_harness.py); they stay on the runner otherwise.
@@ -645,7 +671,10 @@ jobs:
   valgrind-shard:
     name: valgrind (shard ${{ matrix.shard }} of 3)
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    # Raised from 35 to 60 on 2026-12-12: the slowest shard took 34.9, 31.4
+    # and 31.0 minutes on the last three green merge-queue runs (34.9 is 100%
+    # of 35); runner speed varies and the suite grows.
+    timeout-minutes: 60
     # Heavy tier: the same condition as msan's (docs/notes/ci.md, "Tiers").
     if: >-
       github.event_name == 'merge_group' || github.event_name == 'push' ||
@@ -931,7 +960,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev
       - name: Every node mutant of this shard is killed or triaged
         run: python3 -I tools/mutate-node.py . "$RUNNER_TEMP/node-mutants" -j "$(nproc)" --shard ${{ matrix.shard }}/6
 
@@ -950,7 +979,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev valgrind
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev valgrind
       - name: Every check of signer/ and of the two S1 tools is killed by a test
         run: python3 -I tools/mutate-signer.py . "$RUNNER_TEMP/signer-mutants" -j "$(nproc)"
 

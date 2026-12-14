@@ -1220,8 +1220,10 @@ static void test_reserved(void)
     }
     /* Exactly the reserved rows: Slice 1.5 routed GET /schedule and GET /host/setup
      * (the UX plan's Home card and hosting setting), which were reserved before;
-     * the idle lock routed GET and PATCH /settings/application (4.10 IL-2). */
-    CHECK(seen == 77);
+     * the idle lock routed GET and PATCH /settings/application (4.10 IL-2).
+     * The tower list's five calls (20.2.1, the tower build's TB-M6) are reserved
+     * for 1.0.0: 79 - 2 + 5. */
+    CHECK(seen == 82);
     {
         gz_api_counters c;
         fx_counters(&x, &c);

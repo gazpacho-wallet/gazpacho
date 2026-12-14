@@ -135,7 +135,7 @@ static gz_pay_inv_t *inv_find(gz_pay_t *p, uint32_t ch, const uint8_t hash[32])
 
 /* PM-14 checks 2 to 6 on a payment irrevocably committed: 0, or the code
  * it is failed back with. */
-static uint16_t final_checks(gz_pay_t *p, const gz_pay_in_t *r, gz_pay_inv_t **match)
+static uint16_t final_checks(gz_pay_t *p, const gz_pay_in_t *r, gz_pay_inv_t **match, int frozen)
 {
     const gz_pay_chan_t *c = &p->cfg.ch[r->ch];
     gz_pay_hop_t hop;
@@ -143,8 +143,10 @@ static uint16_t final_checks(gz_pay_t *p, const gz_pay_in_t *r, gz_pay_inv_t **m
     gz_pay_inv_t *inv;
     uint16_t code;
     *match = NULL;
-    /* L1 at release, and PM-2's path rule: fail back */
-    if (!c->design2 || !c->e->cfg.gate_passed || !c->path_seq1) return GZ_PAY_F_INCORRECT_OR_UNKNOWN;
+    /* L1 at release, and PM-2's path rule: fail back. Frozen (CN-18), the
+     * gate failed with the balance held: the payment owed is kept for the
+     * claim on chain, so the gate is not asked again (D-cn18-1) */
+    if (!c->design2 || (!frozen && !c->e->cfg.gate_passed) || !c->path_seq1) return GZ_PAY_F_INCORRECT_OR_UNKNOWN;
     /* 2: the onion, a final payload */
     memset(&hop, 0, sizeof hop);
     code = p->cfg.onion.peel(p->cfg.onion.ctx, r->ch, r->onion, r->hash, &hop, next);
@@ -212,6 +214,23 @@ void pay_payee_step(gz_pay_t *p, gz_pay_out_t *out)
             if (!info.removal) pay_fail_back(p, r->ch, r->id, r->fail_code, out);
             continue;
         }
+        if (gz_che_frozen(e)) {
+            /* CN-18 (D-cn18-1): nothing failed back or sent; a payment to
+             * one of our invoices is kept (S4, the invoice with it) for the
+             * claim on chain. Any other is left to the host's timeout. */
+            if (r->state != GZ_PAY_IN_NEW || final_checks(p, r, &inv, 1) != 0) continue;
+            if (gz_che_fulfill(e, r->id, inv->preimage, &p->scratch) != GZ_CHE_OK) {
+                memset(&p->scratch, 0, sizeof p->scratch);
+                continue;
+            }
+            inv->state = GZ_PAY_INV_HELD;
+            inv->held_id = r->id;
+            r->state = GZ_PAY_IN_RELEASED;
+            if (p->scratch.n && p->scratch.act[0].kind == GZ_CHE_ACT_SAVE)
+                p->scratch.act[0].records |= GZ_PAY_REC_PAYMENT_IN;   /* RULE-PAY:CN18_KEEP */
+            pay_take(p, r->ch, 0, out);
+            continue;
+        }
         if (r->state == GZ_PAY_IN_RELEASED) {
             /* a release on record whose fulfil a reconnection forgot: sent
              * again, S4 first as before (payment.md 9) */
@@ -222,14 +241,17 @@ void pay_payee_step(gz_pay_t *p, gz_pay_out_t *out)
             continue;
         }
         /* local-api.md 4.10 IL-5 steps 1 and 3: while the lock is due, no new
-         * secret is released; the payment is failed back at once (B0-4) */
+         * secret is released; the payment is failed back at once (B0-4).
+         * CN-18's keep above runs first: a member whose gate failed keeps a
+         * payment owed for the claim on chain and never fails it back; the
+         * kept payment then holds the lock (H3 a) (D-235-merge-1) */
         if (p->frozen && GZ_PAY_RULE(GZ_PAY_RULE_FREEZE)) {
             inv = inv_find(p, r->ch, r->hash);
             if (inv && inv->state == GZ_PAY_INV_HELD && inv->held_id == r->id) inv->state = GZ_PAY_INV_OPEN;
             pay_fail_back(p, r->ch, r->id, GZ_PAY_F_TEMPORARY_CHANNEL_FAILURE, out);
             continue;
         }
-        code = final_checks(p, r, &inv);
+        code = final_checks(p, r, &inv, 0);
         if (!code) {
             ce = gz_che_fulfill(e, r->id, inv->preimage, &p->scratch);
             if (ce == GZ_CHE_OK) {

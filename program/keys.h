@@ -47,6 +47,7 @@
 #define GZP_KEYS_BRANCH_HOST 1u
 #define GZP_KEYS_BRANCH_HOST_LOBBY 2u /* a host's own per-lobby pairs (keys.md 3, K2) */
 #define GZP_KEYS_BRANCH_PROCESS 3u    /* a member's process key (keys.md 4) */
+#define GZP_KEYS_BRANCH_TOWER 8u      /* the tower backup root (keys.md 13): never a signing key */
 #define GZP_KEYS_MAX_SCOPES 8     /* GZ_NODE_MAX_SLOTS */
 #define GZP_KEYS_INDEX_LIMIT 0x80000000u
 #define GZP_KEYS_MAX_SLOTS 32     /* member slots the key port knows (open and closing) */
@@ -166,6 +167,13 @@ int gzp_keys_member_process(const gzp_keys_t *k, uint8_t sec[32], uint8_t pub[33
 
 /* The payout script of receive index j (exit.md 3.4): 51 20 <BIP 86 output
  * key of m/86'/coin'/0'/0/j>, from the account's public key alone. */
+/* The tower backup root (keys.md 13, watchtower.md 2.4):
+ * TH("gazpacho/tower-backup-root", secret at m/254315617'/net'/8'/0'). A
+ * symmetric secret: the secret is hashed and wiped, no public key or
+ * signature is ever made from it. 1, or 0 with root zeroed (no seed, an
+ * invalid child: then no tower backup can be made, fail closed). */
+int gzp_keys_tower_root(const gzp_keys_t *k, uint8_t root[32], gzp_keys_err_t *err);
+
 int gzp_keys_payout_script(const gzp_keys_t *k, uint32_t j, uint8_t spk[34], gzp_keys_err_t *err);
 
 /* The wallet output at change/j derived from the seed, privately all the way

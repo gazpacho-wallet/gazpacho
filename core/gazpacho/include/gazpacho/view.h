@@ -232,6 +232,11 @@
 #define GZ_ATT_FUNDED_NOT_LIVE     8   /* an attempt funded, but not live for this member; nothing credited in it */
 #define GZ_VAT_FUNDING_TXID        30  /* 32: funded_not_live, the funding txid (the byte order the chain hashes) */
 #define GZ_VAT_WHY                 32  /* u8: funded_not_live, why: 1 not_held, 2 left, 3 late (GZ_FUND_NL_*) */
+/* gate_failed (local-api.md 11.4, at_risk; channel.md CN-18, safety-rule.md 12): the node's own item ("att_gf_" and
+ * 16 hex digits of the channel's id, its leaf transaction's txid; never the fingerprint), naming the factory by its
+ * view id (its lobby's local id) when one is kept. */
+#define GZ_ATT_GATE_FAILED         9   /* a factory holding a balance failed the zero-balance gate: frozen, leaving alone */
+#define GZ_VAT_FACTORY_ID          34  /* ASCII: gate_failed, the factory's view id */
 #define GZ_WHICH_ALL               1   /* no place to follow another factory (local-api.md 11.4 `all`) */
 #define GZ_WHICH_ABANDONED         2   /* an earlier attempt of the lobby is Abandoned (`abandoned`) */
 
@@ -372,6 +377,12 @@
 #define GZ_ACTX_HOW                28  /* u8: a lobby end's `how` (lobby_ended 10) */
 #define GZ_ACTX_SIGNED_ANY         30  /* u8, a member's refusal: 1 if a partial signature was ever sent in this lobby
                                         * (local-api.md 14.1), 0 if never; absent: not known (nothing_signed null) */
+/* B0-10 (rows 234, 239; local-api.md 19.2): an automatic spend judged by the absolute fee cap (gazpacho/feecap.h) */
+#define GZ_ACTX_FEE_CAP            32  /* u64 sat: the cap it was judged by */
+#define GZ_ACTX_VERDICT            34  /* u8 GZ_FC_*: within the cap, over it to save more (FC-2), or asked (FC-3) */
+#define GZ_ACTX_AT_RISK            36  /* u64 sat: what refusing would have left to another party */
+#define GZ_ACTX_CARRIES            38  /* 32: a fee bump's payout (hashing order) */
+#define GZ_ACTX_SPEND_KIND         40  /* u8 GZ_ACT_*: what a spend_asked entry's spend would have been */
 
 /* kind (local-api.md 19). 1 to 18 S1; 21 and 22 are this ledger's additions
  * (local-api.md 19, marked). */
@@ -396,7 +407,15 @@
 #define GZ_ACT_FUNDING_SPENT_BACK  21  /* host: the funding-deadline spend-back (exit.md C-5) */
 #define GZ_ACT_DROPPED_FOR_ROOM    22  /* member: a lobby left to free watch room (safety-rule.md C7) */
 #define GZ_ACT_WALLET_LOCKED       23  /* the wallet locked (local-api.md 19, 4.10 IL-1; 2026-12-11) */
-#define GZ_ACT_MAX                 23
+/* 24 to 29: B0-10's automatic spends (local-api.md 19.2), each with its txid, amount, fee, the cap and the
+ * verdict. 23 is the idle lock's (wallet_locked, B0-4). */
+#define GZ_ACT_OLD_STATE_ANSWERED  24  /* member: a penalty against a revoked commitment (channel.md 10.3) */
+#define GZ_ACT_EXIT_STEP_SENT      25  /* a tree transaction of an exit (exit.md 5.2) */
+#define GZ_ACT_PAYOUT_SENT         26  /* member, design 2: a payout at E (exit.md 6.4) */
+#define GZ_ACT_FEE_BUMPED          27  /* member, design 2: a payout's fee bump (W2) */
+#define GZ_ACT_HOST_RECOVERY_SWEPT 28  /* host: a sweep of outputs past their timeouts (exit.md 6.8) */
+#define GZ_ACT_SPEND_ASKED         29  /* an automatic spend over the fee cap, refused: the person is asked (FC-3) */
+#define GZ_ACT_MAX                 29
 /* who_decided */
 #define GZ_WHO_YOU                 1
 #define GZ_WHO_THE_APP             2
@@ -413,7 +432,11 @@
 #define GZ_RULE_FUNDING_DEADLINE   8
 #define GZ_RULE_WATCH_BUDGET       9
 #define GZ_RULE_IDLE_LOCK          10  /* the wallet locked itself after N minutes without use (4.10) */
-#define GZ_RULE_MAX                10
+/* 11 to 13: B0-10's (local-api.md 19.2); 10 is the idle lock's (B0-4) */
+#define GZ_RULE_BREACH_PENALTY     11  /* a revoked commitment on chain is answered (channel.md 10.3) */
+#define GZ_RULE_EXIT_PROCEDURE     12  /* the exit's own procedure: its steps, payouts, bumps, sweeps (exit.md 5, 6) */
+#define GZ_RULE_FEE_CAP            13  /* the absolute fee cap decided: sent over it (FC-2) or refused (FC-3) */
+#define GZ_RULE_MAX                13
 
 #define GZ_LOCAL_ID_MAX            64
 /* Request ids kept (7.4: until the object ended and 30 days passed).
