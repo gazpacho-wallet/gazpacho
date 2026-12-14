@@ -330,3 +330,12 @@ tests/onion/test_onion.c	secp256k1_ecdh	3
 tests/payment/test_payment_onion.c	secp256k1_ec_pubkey_create	1
 tests/payment/test_payment_onion.c	secp256k1_ecdh	2
 # ---- END SL2 onion
+
+# ---- BEGIN B9-1 release member (revb9a L-2, revb9b L-3), needs the signer-boundary-growth label.
+# tests/node/test_node_release.c: hook:sign is a stub that refuses every call and counts it (r_no_sign).
+#   A node makes no lobby slot without a signing hook (gz_ls_init), and the test is of a release member
+#   that must refuse a term-40 lobby before anything is signed: it asserts the stub is never called. No
+#   key, no signature. Test only, never shipped.
+# Fate at S4: the release node test takes the signer's own refusing port from signer/tests helpers.
+tests/node/test_node_release.c	hook:sign	1
+# ---- END B9-1 release member

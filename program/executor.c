@@ -79,7 +79,9 @@ static uint64_t port_mono(void *ctx)
  * the BIP 86 script at it. The index is logged, never the address. */
 static int port_payout_take(void *ctx, uint32_t floor, uint32_t *index, uint8_t script[34])
 {
-    gzp_wport_t *w = ctx;
+    gzp_exec_t *ex = ctx;
+    gzp_wport_t *w = ex->payout_wport_get(ex->payout_wport_ctx);   /* opened here, at the first take */
+    if (!w) return 0;
     gzp_wport_set_payout_floor(w, floor);
     if (gzp_wport_take_receive(w, index, NULL, 0, "payout-index-take") != GZP_ADDR_OK) return 0;
     return gzp_wport_receive_script(w, *index, script);
@@ -1964,9 +1966,9 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.host_funding = GZ_HOST_FUNDING_AUTO;
     cfg.wallet = ex->wallet_port; /* the host's coins (wport.h; P4.6) */
     /* A member's payout indexes (B9-1; exit.md 3.4): from the wallet's one receive allocator. */
-    if (!cfg.host && ex->payout_wport) {
+    if (!cfg.host && ex->payout_wport_get) {
         cfg.payout_take = port_payout_take;
-        cfg.payout_ctx = ex->payout_wport;
+        cfg.payout_ctx = ex;
     }
     /* The host's role of the same exit table (spec/exit.md 6.8; P5 step 4): a host that funds plans each
      * factory's recovery before it signs the funding (D33), so every funding host has it. */

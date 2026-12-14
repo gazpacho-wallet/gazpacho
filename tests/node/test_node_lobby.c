@@ -6204,6 +6204,47 @@ static void test_d2_payout(void)
         w_run(4000, 100);
         CHECK(member_ready(2, &ti) == 1 && PAY_CALLS[2] == calls && h_records_of(&N[2], GZ_REC_PAYOUT_INDEX) == 1);
     }
+    /* revb9b L-2: an allocator that gives 2^31 (a hardened index) is refused: no ready, no record, the floor
+     * kept (RULE-NODE:PAYOUT_INDEX_RANGE) */
+    {
+        terms_t td;
+        int calls = PAY_CALLS[3];
+        W_TREE_DESIGN = 2;
+        make_terms(&td, 3, 3, 4203);
+        W_TREE_DESIGN = 0;
+        PAYN[3] = GZ_LOBBY_PAYOUT_INDEX_END;
+        CHECK(host_open(&td, 0) == 200 && member_join(3, &td) == 200);
+        w_run(4000, 100);
+        CHECK(PAY_CALLS[3] > calls && member_ready(3, &td) == 0);
+        CHECK(h_records_of(&N[3], GZ_REC_PAYOUT_INDEX) == 1 && N[3].n->np.payout_next == 1);
+        CHECK(slot(3, &td) && slot(3, &td)->lobby.m.payout_records == 0);
+    }
+    /* and a journal naming 2^31 or more is corrupt at load; 2^31 - 1 raises the floor to 2^31, no wrap
+     * (RULE-NODE:PAYOUT_INDEX_LOAD) */
+    {
+        const gz_record_t *pr1 = NULL;
+        uint8_t b[256];
+        gz_record_t r;
+        gz_bytes_t ix;
+        for (size_t i = 0; i < N[1].n_batches && !pr1; i++)
+            for (size_t k = 0; k < N[1].batches[i].n; k++)
+                if (N[1].batches[i].recs[k].type == GZ_REC_PAYOUT_INDEX) { pr1 = &N[1].batches[i].recs[k]; break; }
+        CHECK(pr1 && pr1->bytes.len <= sizeof b);
+        if (pr1 && pr1->bytes.len <= sizeof b) {
+            memcpy(b, pr1->bytes.data, pr1->bytes.len);
+            r.type = GZ_REC_PAYOUT_INDEX;
+            r.bytes.data = b;
+            r.bytes.len = pr1->bytes.len;
+            CHECK(gz_rec_find(r.bytes, 4, &ix) == 1 && ix.len == 4);
+            size_t off = (size_t)(ix.data - b);
+            gz_put_u32(b + off, GZ_LOBBY_PAYOUT_INDEX_END);
+            CHECK(gz_ls_load_record(N[1].n, &r) == GZ_ERR_CORRUPT && N[1].n->np.payout_next == 7);
+            gz_put_u32(b + off, 0xffffffffu);
+            CHECK(gz_ls_load_record(N[1].n, &r) == GZ_ERR_CORRUPT && N[1].n->np.payout_next == 7);
+            gz_put_u32(b + off, GZ_LOBBY_PAYOUT_INDEX_END - 1);
+            CHECK(gz_ls_load_record(N[1].n, &r) == GZ_OK && N[1].n->np.payout_next == GZ_LOBBY_PAYOUT_INDEX_END);
+        }
+    }
     w_free(3);
 }
 

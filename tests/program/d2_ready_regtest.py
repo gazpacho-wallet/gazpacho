@@ -15,12 +15,15 @@ Exits 77 (skipped) when BITCOIN_BIN_DIR holds no bitcoind. Every fee here is
      and sends record 64 with the BIP 86 script at that index (checked
      against tools/keys_ref.py for the two members whose test words are
      known). The three scripts differ; the host's seat records hold exactly
-     them. The host refuses the round (no design-2 round before B9-2): no
-     round starts and nothing is broadcast.
+     them. Each member opens its payout wallet port once, at that take. The
+     host refuses the round (no design-2 round before B9-2): no round starts,
+     and the host's funded coin is still unspent on the chain (gettxout).
   2. A member stopped and started again on its folder takes no new index:
-     it keeps its one payout_index record and readies with the same script.
+     it keeps its one payout_index record and readies with the same script,
+     and opens no payout wallet port nor its chain scan.
   3. An INTERIM lobby (no term 40) of the same host and members: no member
-     takes a payout index, no ready carries record 64.
+     takes a payout index or opens a payout wallet port or its chain scan
+     (revb9a M-1), no ready carries record 64 (parsed).
 Every process is checked for no node-error, repair or fatal line.
 """
 import os
@@ -66,6 +69,27 @@ def of_scope(bs, scope, rtype):
             if r[0] == rtype and fields(r[1]).get(2) == scope]
 
 
+def ready_records(rf):
+    """The records of the ready a ready_sent record saved (field 4: the envelope, its 38-byte header first)."""
+    msg = rf.get(4, b"")
+    return dict(parse_tlv(msg[38:])) if len(msg) > 38 else None
+
+
+def coin_unspent(rt, txid, address):
+    """Whether the output of `txid` paying `address` is unspent, the mempool counted (gettxout)."""
+    tx = rt.cli("getrawtransaction", txid, "true")
+    outs = [o["n"] for o in tx.get("vout", []) if o.get("scriptPubKey", {}).get("address") == address] \
+        if isinstance(tx, dict) else []
+    if len(outs) != 1:
+        return False
+    r = rt.cli("gettxout", txid, str(outs[0]), "true")
+    return isinstance(r, dict) and r.get("value") is not None
+
+
+# The lines of a member's payout wallet port and of its chain scan (wport.c): none unless a design-2 seat takes
+PAYOUT_PORT = r"member-payout-wallet|wallet-coins|wallet-receive"
+
+
 def member(w, who, tick):
     hx = WORDS[who][0]
     return w.member(who, "--member-signing", "auto", *(tick + (("--test-entropy-hex", hx) if hx else ())))
@@ -79,7 +103,7 @@ def run(exe, work, rt):
         addr = w.host_address()
         if not check(addr is not None, "%s: the host's first receive address is a regtest one" % name):
             return
-        rt.pay(addr, FUNDED_SAT)
+        coin = rt.pay(addr, FUNDED_SAT)
         h = w.host(*tick)
         if not check(started(h) and w.hkey is not None, "%s: the host starts on regtest" % name):
             return
@@ -110,6 +134,11 @@ def run(exe, work, rt):
               "%s: no member signs or follows a funding" % name)
         check(all(m.count(r"payout-index-take ") == 1 for m in ms.values()),
               "%s: each member took exactly one index" % name)
+        check(all(m.count(r"member-payout-wallet opened") == 1 and not has(m, r"member-payout-wallet unavailable")
+                  for m in ms.values()),
+              "%s: each member opened its payout wallet port once, for its take" % name)
+        rt.mine(1)
+        check(coin_unspent(rt, coin, addr), "%s: the host's funded coin is still unspent on the chain" % name)
         w.stop()
         # The journals, read through the stopped programs.
         scripts = {}
@@ -127,7 +156,7 @@ def run(exe, work, rt):
             s = pf.get(6, b"")
             scripts[n] = s
             check(len(s) == 34 and s[:2] == b"\x51\x20", "%s: %s's payout script is a taproot output script" % (name, n))
-            check(all(s in rf.get(4, b"") for _, _, rf in rss),
+            check(all((ready_records(rf) or {}).get(64) == s for _, _, rf in rss),
                   "%s: every ready %s sent carries record 64 with that script" % (name, n))
             if WORDS[n][1] is not None and n in idx:
                 exp = KR.bip86(KR.bip39_seed(WORDS[n][1]), "regtest", 0, idx[n])[2]
@@ -149,6 +178,7 @@ def run(exe, work, rt):
         m1.wait_for(r"$^", timeout=5)
         check(not has(m1, r"payout-index-take") and not has(m1, r"payout-index scope="),
               "%s: m1 takes and saves no new index" % name)
+        check(not has(m1, PAYOUT_PORT), "%s: m1 opens no payout wallet port and no chain scan for it" % name)
         w.stop()
         bs = batches(w, "m1")
         pis = of_scope(bs, t.scope, REC_PAYOUT_INDEX)
@@ -176,12 +206,15 @@ def run(exe, work, rt):
         check(h.wait_for(r"sign-begin scope=%s .*members=3" % ti.tag, timeout=120) is not None,
               "%s: the INTERIM lobby fills and its round begins" % name)
         check(not any(has(m, r"payout-index") for m in ms.values()), "%s: no member takes a payout index" % name)
+        check(not any(has(m, PAYOUT_PORT) for m in ms.values()),
+              "%s: no member opens a payout wallet port or a chain scan for it (revb9a M-1)" % name)
         w.stop()
         for n in ms:
             bs = batches(w, n)
             check(not of_scope(bs, ti.scope, REC_PAYOUT_INDEX), "%s: %s saved no payout_index record" % (name, n))
-            check(all(scripts.get(n, b"?") not in rf.get(4, b"") for _, _, rf in of_scope(bs, ti.scope, REC_READY_SENT)),
-                  "%s: %s's INTERIM ready carries no payout script" % (name, n))
+            rss = of_scope(bs, ti.scope, REC_READY_SENT)
+            check(rss and all(ready_records(rf) is not None and 64 not in ready_records(rf) for _, _, rf in rss),
+                  "%s: %s's INTERIM readies carry no record 64" % (name, n))
         seats = of_scope(batches(w, "host"), ti.scope, REC_SEAT)
         check(seats and not any(22 in f for _, _, f in seats), "%s: the host's INTERIM seats hold no payout script" % name)
         w.clean(name)

@@ -125,6 +125,7 @@ static int ls_payout_take(void *ctx, uint32_t *index, uint8_t script[34])
     if (s->host || !c->cfg.payout_take) return 0;
     if (c->cfg.payout_take(c->cfg.payout_ctx, c->np.payout_next, index, script) != 1) return 0;
     if (*index < c->np.payout_next) return 0;                       /* RULE-NODE:PAYOUT_ABOVE_FLOOR */
+    if (*index >= GZ_LOBBY_PAYOUT_INDEX_END) return 0;              /* non-hardened only, no wrap (revb9b L-2) */
     c->np.payout_next = *index + 1;
     return 1;
 }
@@ -751,7 +752,8 @@ gz_status_t gz_ls_load_record(gz_node_t *c, const gz_record_t *rec)
     if (rec->type == GZ_REC_PAYOUT_INDEX) {
         /* Every payout index the journal names, a closed lobby's too, stays below the receive floor (exit.md 3.4) */
         gz_bytes_t ix;
-        if (gz_rec_find(rec->bytes, 4, &ix) != 1 || ix.len != 4) return GZ_ERR_CORRUPT;
+        if (gz_rec_find(rec->bytes, 4, &ix) != 1 || ix.len != 4 || gz_get_u32(ix.data) >= GZ_LOBBY_PAYOUT_INDEX_END)
+            return GZ_ERR_CORRUPT;                                  /* a wrapped floor would give an index twice */
         if (gz_get_u32(ix.data) >= c->np.payout_next) c->np.payout_next = gz_get_u32(ix.data) + 1;   /* RULE-NODE:PAYOUT_FLOOR_LOAD */
     }
     if ((i = lobby_slot_by_scope(c, scope)) < 0) return GZ_OK; /* a closed lobby's, or a slot left out */

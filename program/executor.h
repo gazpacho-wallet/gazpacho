@@ -71,7 +71,11 @@ typedef struct {
     struct gzp_wallet *wallet;   /* the unlocked wallet: storage keys (store_unlock.h) */
     const void *wallet_port;     /* host: the funding engine's wallet port (wport.h), or NULL */
     gzp_wport_t *wport;          /* host: the wallet port itself (the exit port's receive index), or NULL */
-    gzp_wport_t *payout_wport;   /* member: the wallet's receive allocator, for design-2 payout indexes (B9-1), or NULL */
+    /* member, test builds only until B9b turns switch S-A on (d2-open.md 10; revb9a M-1): the wallet's receive
+     * allocator for design-2 payout indexes, opened at the first take (NULL: none). Never set in a release build,
+     * and never called for an INTERIM lobby, so neither opens a wallet port or a chain scan for it. */
+    gzp_wport_t *(*payout_wport_get)(void *ctx);
+    void *payout_wport_ctx;
     gzp_exitport_t exitport;     /* host: the exit port over the signer (exitport.h) */
     uint32_t funding_burial;     /* B, for the node and the wallet port alike (0: the engine's default) */
     gzp_store_t store;

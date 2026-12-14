@@ -161,15 +161,28 @@ static gz_status_t send_ready(gz_lobby_member_t *m, const uint8_t *check_id, con
      * never given again; it is saved in this ready's batch, before the ready leaves. Never in an INTERIM lobby. */
     if (d2) {
         take = !m->payout_records || m->payout_retire;                   /* RULE-LOBBY:PAYOUT_TAKE_ONCE */
-        if (take) {
+        if (take && m->payout_pending) {
+            /* An index taken by an earlier attempt whose key steps refused: used now, never a new one (revb9b
+             * L-1), so a locked signer burns no index (RULE-LOBBY:PAYOUT_PENDING_KEPT). */
+            pidx = m->pend_index;
+            memcpy(ps, m->pend_script, 34);
+        } else if (take) {
             if (!m->crypto.payout_take || m->crypto.payout_take(m->crypto.ctx, &pidx, ps) != 1 ||
-                !gz_la_payout_form(ps)) {
+                pidx >= GZ_LOBBY_PAYOUT_INDEX_END || !gz_la_payout_form(ps)) {   /* RULE-LOBBY:PAYOUT_INDEX_RANGE */
                 /* No index now (the wallet locked, or its receive chain not read yet): try again on the retry
-                 * timer, so the seat readies once the allocator can give one (RULE-LOBBY:PAYOUT_RETRY). */
+                 * timer, so the seat readies once the allocator can give one (RULE-LOBBY:PAYOUT_RETRY); each
+                 * wait twice the last, up to GZ_LOBBY_PAYOUT_AGAIN_MAX_MS (revb9a N-3). */
                 m->payout_wait = 1;
-                TRY(gz_la_timer(out, GZ_LOBBY_TIMER_RETRY, GZ_LOBBY_PAYOUT_AGAIN_MS));
+                m->payout_again_ms = !m->payout_again_ms ? GZ_LOBBY_PAYOUT_AGAIN_MS
+                                     : m->payout_again_ms >= GZ_LOBBY_PAYOUT_AGAIN_MAX_MS / 2 ? GZ_LOBBY_PAYOUT_AGAIN_MAX_MS
+                                                                                         : m->payout_again_ms * 2;
+                TRY(gz_la_timer(out, GZ_LOBBY_TIMER_RETRY, m->payout_again_ms));
                 return gz_la_no_key(out, GZ_LOBBY_KEY_PAYOUT);
             }
+            m->payout_again_ms = 0;
+            m->payout_pending = 1;
+            m->pend_index = pidx;
+            memcpy(m->pend_script, ps, 34);
         } else {
             memcpy(ps, m->payout_script, 34);
         }
@@ -252,6 +265,7 @@ static gz_status_t send_ready(gz_lobby_member_t *m, const uint8_t *check_id, con
         recs[n++].bytes.len = gz_lr_done(&wp);
         m->payout_index = pidx;
         memcpy(m->payout_script, ps, 34);
+        m->payout_pending = 0;                                            /* journaled in this batch */
         m->payout_records++;
         m->payout_retire = 0;
         m->payout_fresh = 1;
@@ -925,6 +939,10 @@ gz_status_t gz_lobby_member_restore(gz_lobby_member_t *m, const gz_record_t *rec
     case GZ_REC_PAYOUT_INDEX:
         if (!(a = gz_lf_fixed(&f, 4, 4)) || !(b = gz_lf_fixed(&f, 6, 34)) || !gz_la_payout_form(b) ||
             (f.v[4] && !gz_lf_fixed(&f, 8, 4)))
+            return GZ_ERR_CORRUPT;
+        /* A BIP 32 non-hardened index only (revb9b L-2), and only in a design-2 lobby (revb9b N-2). */
+        if ((uint32_t)gz_lw_get(a, 4) >= GZ_LOBBY_PAYOUT_INDEX_END ||
+            (f.v[4] && (uint32_t)gz_lw_get(f.v[4], 4) >= GZ_LOBBY_PAYOUT_INDEX_END) || (m->have_terms && !design2(m)))
             return GZ_ERR_CORRUPT;
         /* A seat of an older epoch is joined again as a new seat, with an index of its own (exit.md 3.4). */
         if (m->stale_seat) return GZ_OK;

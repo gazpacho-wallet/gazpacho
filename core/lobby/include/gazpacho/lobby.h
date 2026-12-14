@@ -370,6 +370,9 @@ enum { GZ_SEAT_NONE = 0, GZ_SEAT_JOINED, GZ_SEAT_READY, GZ_SEAT_CHOSEN, GZ_SEAT_
 #define GZ_LOBBY_HELLO_AGAIN_MAX 5
 /* A design-2 member whose allocator gave no payout index asks again on the retry timer (B9-1). */
 #define GZ_LOBBY_PAYOUT_AGAIN_MS 5000
+#define GZ_LOBBY_PAYOUT_AGAIN_MAX_MS 60000
+/* A payout index is a BIP 32 non-hardened index: below 2^31 (revb9b L-2). */
+#define GZ_LOBBY_PAYOUT_INDEX_END 0x80000000u
 /* 0x4c000005 was the host's idle timer: idle and unseated connections are
  * the node part's now (composite-node.md section 3). Not reused. */
 #define GZ_LOBBY_TIMER_BUDGET   0x4c000006u   /* host: the signing budget (terms.md 3) is spent, with no round in flight */
@@ -667,6 +670,9 @@ typedef struct {
     uint32_t payout_index; uint8_t payout_script[34]; uint8_t payout_records; int payout_retire;
     int payout_fresh;                /* the index was taken in this run (the node logs it) */
     int payout_wait;                 /* the allocator gave no index: ask again on the retry timer */
+    uint32_t payout_again_ms;        /* the last such wait (doubled each time, reset by an index) */
+    int payout_pending;              /* an index taken but not journaled yet (a key step refused): used next */
+    uint32_t pend_index; uint8_t pend_script[34];
     uint8_t ready_sends;             /* sends of a ready on this connection since the last retirement */
     uint8_t stale_claims;            /* reason 130 answers still due to sends of the retired script */
     int heard_here;                  /* the host sent this lobby a message on this connection */

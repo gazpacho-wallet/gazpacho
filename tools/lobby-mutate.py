@@ -297,6 +297,17 @@ NAMED = [
      "} else if (m->payout_script) {", "} else if (0) {"),
     ("act.c", "payout form: any 34 bytes",
      "return s[0] == 0x51 && s[1] == 0x20;", "return 1;"),
+    # B9-1 fix round (revb9b L-1, L-2, N-2; revb9a N-3)
+    ("member.c", "d2: a new index after a refused signature",
+     "if (take && m->payout_pending) {", "if (take && 0) {"),
+    ("member.c", "d2: an index of 2^31 or more taken",
+     "pidx >= GZ_LOBBY_PAYOUT_INDEX_END || !gz_la_payout_form(ps)", "!gz_la_payout_form(ps)"),
+    ("member.c", "no index: asked again every 5 s, no back-off",
+     "m->payout_again_ms = !m->payout_again_ms ? GZ_LOBBY_PAYOUT_AGAIN_MS", "m->payout_again_ms = 1 ? GZ_LOBBY_PAYOUT_AGAIN_MS"),
+    ("member.c", "restore: an index of 2^31 or more",
+     "if ((uint32_t)gz_lw_get(a, 4) >= GZ_LOBBY_PAYOUT_INDEX_END ||", "if (0 ||"),
+    ("member.c", "restore: a payout_index record in an INTERIM lobby",
+     " || (m->have_terms && !design2(m)))\n            return GZ_ERR_CORRUPT;", ")\n            return GZ_ERR_CORRUPT;"),
 ]
 
 

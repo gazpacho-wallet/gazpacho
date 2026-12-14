@@ -516,6 +516,13 @@ static void test_damaged_records(void)
     CHECK(FRESH() == GZ_OK);
     r.bytes.len = pi_rec(b, sizeof b, scope, 4, ps, 1, 3);
     CHECK(gz_lobby_member_restore(m, &r) == GZ_ERR_CORRUPT);
+    /* an index of 2^31 or more: hardened, never one the allocator gives (revb9b L-2) */
+    CHECK(FRESH() == GZ_OK);
+    r.bytes.len = pi_rec(b, sizeof b, scope, GZ_LOBBY_PAYOUT_INDEX_END, ps, 0, 0);
+    CHECK(gz_lobby_member_restore(m, &r) == GZ_ERR_CORRUPT);
+    CHECK(FRESH() == GZ_OK);
+    r.bytes.len = pi_rec(b, sizeof b, scope, GZ_LOBBY_PAYOUT_INDEX_END - 1, ps, 0, 0);
+    CHECK(gz_lobby_member_restore(m, &r) == GZ_OK && m->payout_index == GZ_LOBBY_PAYOUT_INDEX_END - 1);
     /* a script not of record 64's form */
     CHECK(FRESH() == GZ_OK);
     r.bytes.len = pi_rec(b, sizeof b, scope, 4, bad, 0, 0);
@@ -584,6 +591,114 @@ static void test_payout_retry(void)
     w_free(&w);
 }
 
+/* ---- 10. a refused signature keeps the index; an index past BIP 32's range is refused ---------------------- */
+
+/* revb9b L-1: the index is taken, then the signer refuses the ready (locked): no ready, nothing saved, and every
+ * later attempt uses the same index, so the allocator is asked once; when the signer signs (here at the next
+ * connection), the ready carries it and the record names it (RULE-LOBBY:PAYOUT_PENDING_KEPT). */
+static void test_payout_pending(void)
+{
+    static world_t w;
+    uint8_t want[34];
+    int have = 0;
+    world(&w, 3, 2, 1);
+    w.node[1].pay_off = 1;
+    w.node[1].pay_next = 9;
+    w_start(&w);
+    w_run(&w, 300, 0);
+    CHECK(w.node[1].mem->joined && !w.node[1].mem->ready && w.node[1].pay_calls == 0);
+    w.node[1].keys.fail_sign = 1;
+    w.node[1].pay_off = 0;
+    w_run(&w, 8 * GZ_LOBBY_PAYOUT_AGAIN_MS / 50, 0);
+    CHECK(w.node[1].pay_calls == 1 && w.node[1].mem->payout_pending && w.node[1].mem->pend_index == 9);
+    CHECK(rec_of(&w.node[1], GZ_REC_PAYOUT_INDEX, 0, NULL) == NULL && wire[1].readies == 0);
+    w.node[1].keys.fail_sign = 0;
+    w.cut_req[1] = 1;                                  /* the signer unlocked; the member connects again */
+    w_run(&w, 8 * GZ_LOBBY_PAYOUT_AGAIN_MS / 50, 0);
+    CHECK(w.failures == 0);
+    w_payout_script(1, 9, want);
+    CHECK(w.node[1].pay_calls == 1 && w.node[1].pay_next == 10 && !w.node[1].mem->payout_pending);
+    CHECK(w.node[1].mem->payout_index == 9 && memcmp(w.node[1].mem->payout_script, want, 34) == 0);
+    CHECK(u32_field(rec_of(&w.node[1], GZ_REC_PAYOUT_INDEX, 0, NULL), 4, &have) == 9 && have);
+    CHECK(rec_of(&w.node[1], GZ_REC_PAYOUT_INDEX, 1, NULL) == NULL);
+    CHECK(wire[1].readies >= 1 && memcmp(wire[1].last64, want, 34) == 0);
+    w_free(&w);
+}
+
+/* revb9b L-2: the allocator gives 2^31 or more (a hardened index, never a receive address of the account): no
+ * ready and nothing saved; asked again after 5 s, 10 s, 20 s, ... at most 60 s (revb9a N-3); once it gives an
+ * index in range the seat readies with it (RULE-LOBBY:PAYOUT_INDEX_RANGE). */
+static void test_payout_range(void)
+{
+    static world_t w;
+    uint8_t want[34];
+    int have = 0;
+    world(&w, 3, 2, 1);
+    w.node[1].pay_next = GZ_LOBBY_PAYOUT_INDEX_END;
+    w_start(&w);
+    w_run(&w, 60000 / 50, 0);
+    CHECK(w.node[1].mem->joined && !w.node[1].mem->ready);
+    /* asked at about 0, 5, 15 and 35 s into the minute (backed off), not every 5 s */
+    CHECK(w.node[1].pay_calls >= 3 && w.node[1].pay_calls <= 5);
+    CHECK(w.node[1].mem->payout_again_ms >= 20000);
+    CHECK(rec_of(&w.node[1], GZ_REC_PAYOUT_INDEX, 0, NULL) == NULL && wire[1].readies == 0 &&
+          w.node[1].mem->payout_records == 0);
+    w_run(&w, 200000 / 50, 0);
+    CHECK(w.node[1].mem->payout_again_ms == GZ_LOBBY_PAYOUT_AGAIN_MAX_MS);   /* the cap */
+    w.node[1].pay_next = 7;
+    w_run(&w, (GZ_LOBBY_PAYOUT_AGAIN_MAX_MS + 5000) / 50, 0);
+    CHECK(w.failures == 0);
+    w_payout_script(1, 7, want);
+    CHECK(w.node[1].mem->payout_records == 1 && w.node[1].mem->payout_index == 7 &&
+          memcmp(w.node[1].mem->payout_script, want, 34) == 0 && w.node[1].mem->payout_again_ms == 0);
+    CHECK(u32_field(rec_of(&w.node[1], GZ_REC_PAYOUT_INDEX, 0, NULL), 4, &have) == 7 && have);
+    CHECK(wire[1].readies >= 1 && memcmp(wire[1].last64, want, 34) == 0);
+    w_free(&w);
+}
+
+/* revb9b N-2: member 1's journal up to its JOINED record restored into a fresh member, then a payout_index
+ * record: taken in a design-2 lobby, refused as corrupt in an INTERIM one (no index is ever saved there). */
+static gz_status_t restore_then_payout(uint8_t design)
+{
+    static world_t w;
+    uint8_t ps[34], b[GZ_LOBBY_REC_MAX_PAYOUT_INDEX], scope[32];
+    gz_record_t r;
+    size_t at = 0;
+    gz_status_t st = GZ_ERR_ARGUMENT;
+    world(&w, 3, design, 1);
+    w_start(&w);
+    w_run(&w, 300, 0);
+    gz_lobby_member_t *m = calloc(1, sizeof *m);
+    gz_ports_t p = w_ports(&w.node[1]);
+    gz_lobby_crypto_t cr = lt_crypto(&w.node[1].keys);
+    gz_terms_outer_digest(w.outer, w.outer_len, scope);
+    CHECK(rec_of(&w.node[1], GZ_REC_JOINED, 0, &at) != NULL);
+    CHECK(lt_member_init(m, &p, &cr, NULL, NULL, &w.node[1].cond, scope, w.node[0].keys.key[1].pub,
+                         w.node[1].keys.key[2].pub, w.node[1].keys.key[3].pub, 1) == GZ_OK);
+    m->accept_tree_design = 1;
+    for (size_t j = 0; j <= at; j++) {
+        r.type = w.node[1].recs[j].type;
+        r.bytes.data = w.node[1].recs[j].b;
+        r.bytes.len = w.node[1].recs[j].n;
+        if (r.type != GZ_REC_PAYOUT_INDEX) CHECK(gz_lobby_member_restore(m, &r) == GZ_OK);
+    }
+    CHECK(m->have_terms);
+    w_payout_script(1, 4, ps);
+    r.type = GZ_REC_PAYOUT_INDEX;
+    r.bytes.data = b;
+    r.bytes.len = pi_rec(b, sizeof b, scope, 4, ps, 0, 0);
+    st = gz_lobby_member_restore(m, &r);
+    free(m);
+    w_free(&w);
+    return st;
+}
+
+static void test_interim_restore(void)
+{
+    CHECK(restore_then_payout(2) == GZ_OK);
+    CHECK(restore_then_payout(0) == GZ_ERR_CORRUPT);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -596,5 +711,8 @@ int main(void)
     RUN_COUNTED(test_restarts);
     RUN_COUNTED(test_damaged_records);
     RUN_COUNTED(test_payout_retry);
+    RUN_COUNTED(test_payout_pending);
+    RUN_COUNTED(test_payout_range);
+    RUN_COUNTED(test_interim_restore);
     return check_done();
 }
