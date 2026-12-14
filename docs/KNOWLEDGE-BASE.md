@@ -16,6 +16,7 @@ The single place to start. It gathers what has been learned and decided, says ho
 | Threat model | `THREAT-MODEL.md` |
 | Reviews, and the ledger of every review round | `reviews/README.md` |
 | What is still undecided | `OPEN-QUESTIONS.md` |
+| The spare (the host's liquidity stock in a leaf): what it is for, how it works, who pays on every path, OD-16 (b) | `design-2026-12/SPARE-LIQUIDITY.md` |
 | How a factory forms | `LOBBY.md`, with research in `LOBBY-research.md` |
 | Lightning nodes a host can link to | `HOST-NODES.md` |
 | Public chain servers found to answer, and how they are used | `CHAIN-SERVERS.md` |
@@ -41,7 +42,7 @@ The single place to start. It gathers what has been learned and decided, says ho
 | Leaf | The last transaction on a member's branch, holding their channel and some of the host's spare liquidity |
 | Layer | A level of the tree whose state can be replaced, using shrinking timelocks (Decker-Wattenhofer). Each adds about three days to an exit at mainnet settings |
 | Pseudo-Spilman leaf | A leaf whose states are chained, each spending the last, so it needs no timelock |
-| Host's spare liquidity (L-stock) | Funds on a leaf that the host can sell to a member as receiving capacity |
+| Host's spare liquidity (L-stock) | Funds on a leaf that the host can sell to a member as receiving capacity. In one-member leaves it is only the 799-sat minimum (spare rule 1; OD-16 (b), 2026-12-13). All of it in one place: `design-2026-12/SPARE-LIQUIDITY.md` |
 | Exit | Leaving a factory. Cooperative: everyone signs one transaction. Alone (unilateral): the member publishes their branch |
 | Rotation | Moving members from a factory near its end into a new one |
 | Ladder | Running many factories with staggered end dates, a new one starting each day |

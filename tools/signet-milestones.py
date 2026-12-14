@@ -68,7 +68,25 @@ back. With none answering the driver waits, up to --net-patience-s, then
 stops (NetworkDown), resumable. The lobby starts only when both public
 servers answer (the programs ask them). On signet the driver and the
 programs read the servers every --poll-s (120 s), and the drivers of one run
-area read the tip together (a file beside their --out folders).
+area read the tip together (a file beside their --out folders). With
+--own-esplora URL, our own mempool-electrs on this machine (operator
+this-machine, the same node as --node-rpc) is the first server, for the
+driver, the programs, gz-chain (packages) and the ledger; the public servers
+stay listed after it as the second operator, and the lobby then also waits
+for it to answer.
+
+A server that goes in mid-begin (the runbook, section 6): a program's start
+refused for a server that did not answer is tried again with a growing pause,
+and so is a lobby open answered coins_unknown; neither has started or opened
+anything, and no coin is ever asked for twice. The ledger cuts off each
+request at --ledger-timeout-s and asks the same server again (--ledger-retries).
+--server URL names the public chain servers (each operator derived from its
+host, as the programs do); --own-esplora URL puts our own mempool-electrs on
+this machine first (operator this-machine), an extra view that never counts
+as one of the two independent operators: every program, gz-chain and the
+ledger need two public operators. With more than two servers, each gets
+those that answer, if two public operators are among them.
+--start-gap-s starts the factories of one run area one at a time.
 
 Fail-closed rules. On signet the driver refuses:
   - without --standing-approval (the owner's standing approval for signet
@@ -114,6 +132,7 @@ parse_tx = ledger_mod.parse_tx
 
 SIGNET_SERVERS = (("https://mempool.space/signet/api", "mempool.space"),
                   ("https://blockstream.info/signet/api", "blockstream.info"))
+OPERATOR_RE = re.compile(r"[a-z0-9][a-z0-9.-]{0,62}")
 FEE_RATE_SAT_KVB = 100        # 0.1 sat/vB: the owner's rule, and T1's tree rate
 CHANNEL_SAT = 10000           # integration F14: a host + 3 factory fits one 0.001 coin
 LIFETIME, WINDDOWN = 144, 36  # T1: E = the tip at the begin + 180
@@ -278,6 +297,155 @@ class PortBusy(RuntimeError):
     pass
 
 
+# A program's start refused because a chain server did not answer its first question (program/pchain.c,
+# client_open): nothing of the program ran, so it is started again. Any other refusal is not retried.
+REFUSED_START = r"gazpacho: cannot check the chain server "
+COINS_UNKNOWN = r"command-result id=\S+ status=409 error=coins_unknown"
+OPEN_REFUSED = r"command-result id=\S+ status=4\d\d error=\S+"
+
+
+# ---------------------------------------------------------------- the chain servers (--server)
+
+def loopback(url):
+    return urllib.parse.urlsplit(url).hostname in LOOPBACK
+
+
+def redact(url):
+    """The URL with any user and password replaced, for an error message (never printed in clear)."""
+    u = urllib.parse.urlsplit(url)
+    if u.username is None and u.password is None:
+        return url
+    host = u.netloc.rpartition("@")[2]
+    return urllib.parse.urlunsplit((u.scheme, "***@" + host, u.path, u.query, u.fragment))
+
+
+def operator_of(url):
+    """The operator the programs themselves name a server by (ports/chain/chain.c gz_operator_from_host):
+    every name of this machine is one operator, this-machine; an IPv4 address is its own; any other host
+    name, its last two labels. The driver passes this name, never one typed on its command line, so a
+    name cannot make two servers of one operator count as two (revdr M2)."""
+    host = (urllib.parse.urlsplit(url).hostname or "").rstrip(".")
+    if host in LOOPBACK:
+        return OWN_OPERATOR
+    if re.fullmatch(r"(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}", host):
+        return host
+    return ".".join(host.split(".")[-2:])
+
+
+def public_operators(servers):
+    """The distinct operators of `servers` that are not this machine. Our own mempool-electrs reads our
+    own node (the one --node-rpc names), so it is never one of the independent operators (revdr H1)."""
+    return {op for _, op in servers if op != OWN_OPERATOR}
+
+
+def parse_servers(specs):
+    """--server URL[=OPERATOR], in order (the first is asked first, and takes packages first): a tuple of
+    (url, operator). The operator is the one the programs derive from the host (operator_of); a name given
+    must be that one. Refused (ValueError, the URL's user and password never in the message): not https
+    (http only on this machine); a user or password in the URL; a server on this machine without a port
+    (own_esplora_url's rule); a query or fragment; a name that differs from the host's operator; a server
+    twice; fewer than two public operators (our own server is an extra view, never one of the two)."""
+    out = []
+    for spec in specs:
+        url, named = spec, None
+        if "=" in spec:                     # a URL with "=" in it has a query, refused below
+            url, _, named = spec.rpartition("=")
+        u = urllib.parse.urlsplit(url)
+        shown = redact(url)
+        try:
+            port = u.port
+        except ValueError:
+            port = -1
+        if u.username is not None or u.password is not None or "@" in u.netloc:
+            raise ValueError("--server %s: no user or password in a server's URL (a secret is never an argument)"
+                             % shown)
+        if u.scheme not in ("https", "http") or not u.hostname or port == -1 or (u.scheme == "http" and not loopback(url)):
+            raise ValueError("--server %s: https, or http only on this machine (127.0.0.1, localhost, [::1])" % shown)
+        if u.query or u.fragment:
+            raise ValueError("--server %s: no query or fragment" % shown)
+        if loopback(url):
+            url = own_esplora_url(url)          # this machine: a port, nothing else (#248's rule)
+        op = operator_of(url)
+        if named is not None and named != op:
+            raise ValueError("--server %s: the programs name this server's operator %s, not %s (the operator is "
+                             "derived from the host, never chosen)" % (shown, op, named))
+        url = url.rstrip("/")
+        if url in [x for x, _ in out]:
+            raise ValueError("--server %s is given twice" % shown)
+        out.append((url, op))
+    if len(public_operators(out)) < 2:
+        raise ValueError("--server: at least two public operators (our own server on this machine is an extra "
+                         "view and never counts as one: it reads our own node)")
+    return tuple(out)
+
+
+def enough_servers(configured, up):
+    """The servers a program, gz-chain or the ledger is given now, of those that answer (`up`, in the
+    configured order), or None to wait. Two configured: both, as before (each program refuses to start
+    without every server it is given). More: those that answer, if two public operators or more are among
+    them; our own server (this-machine) is given while it answers but never counts (revdr H1): our own
+    server and one public operator is one independent operator, and waits."""
+    up = [s for s in configured if s in up]
+    if len(configured) <= 2:
+        return up if len(up) == len(configured) else None
+    if len(public_operators(up)) < 2:
+        return None
+    return up
+
+
+# ---------------------------------------------------------------- one factory's start at a time
+
+class StartGate:
+    """--start-gap-s: the drivers of one run area start their factories one at a time (a lock file beside
+    their --out folders, held from the host's start until every member joined) and at least gap_s apart
+    (the end of the last start, in a second file). The lock is the kernel's (flock): a driver that dies
+    lets the next one go. gap_s None: no gate."""
+
+    def __init__(self, area, gap_s, rec):
+        self.lock_path = os.path.join(area, ".factory-start.lock")
+        self.last_path = os.path.join(area, ".factory-start.last")
+        self.gap_s, self.rec, self.f = gap_s, rec, None
+
+    def last(self):
+        try:
+            with open(self.last_path) as f:
+                return float(f.read().strip())
+        except (OSError, ValueError):
+            return 0.0
+
+    def __enter__(self):
+        if self.gap_s is None:
+            return self
+        import fcntl
+        self.f = open(self.lock_path, "a+")
+        try:
+            fcntl.flock(self.f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            self.rec.log("driver", "another factory of this run area is starting: waiting for it (--start-gap-s)")
+            fcntl.flock(self.f, fcntl.LOCK_EX)
+        wait = self.last() + self.gap_s - time.time()
+        if wait > 0:
+            self.rec.log("driver", "the last factory of this run area started %d s ago: waiting %d s more "
+                         "(--start-gap-s %d)" % (self.gap_s - wait, wait, self.gap_s))
+            time.sleep(wait)
+        return self
+
+    def __exit__(self, *exc):
+        if self.f is None:
+            return False
+        import fcntl
+        tmp = "%s.%d.tmp" % (self.last_path, os.getpid())
+        try:
+            with open(tmp, "w") as f:
+                f.write("%.6f\n" % time.time())
+            os.replace(tmp, self.last_path)
+        finally:
+            fcntl.flock(self.f, fcntl.LOCK_UN)
+            self.f.close()
+            self.f = None
+        return False
+
+
 # ---------------------------------------------------------------- chain backends
 
 # A server's failure the driver waits out: no connection, a dropped connection, a timeout, or an answer
@@ -289,6 +457,24 @@ NODE_KEY = "node:"           # the sources' key of our own node (its RPC), besid
 # The node's RPC methods the driver may call: reads, and sendrawtransaction (runbook 4: never a wallet call).
 NODE_METHODS = ("getblockchaininfo", "getindexinfo", "getblockcount", "getrawtransaction", "getblockheader",
                 "scantxoutset", "sendrawtransaction")
+# --own-esplora: our own mempool-electrs on this machine (docs/CHAIN-SERVERS.md). It reads the same node as
+# --node-rpc, so it is one operator with it, and the name every loopback server gets (ports/chain/chain.c).
+OWN_OPERATOR = "this-machine"
+LOOPBACK = ("localhost", "127.0.0.1", "::1")
+
+
+def own_esplora_url(url):
+    """--own-esplora's URL, checked: http or https, a loopback host, a port; no trailing slash.
+    ValueError for anything else (a server elsewhere is not ours, and plain http leaves the machine)."""
+    u = urllib.parse.urlsplit(url)
+    try:
+        port = u.port
+    except ValueError:
+        port = None
+    if u.scheme not in ("http", "https") or u.hostname not in LOOPBACK or not port or u.query or u.fragment \
+            or u.username or u.password:
+        raise ValueError("--own-esplora is our own server on this machine: http://localhost:PORT")
+    return url.rstrip("/")
 
 
 class Unreachable(Exception):
@@ -535,25 +721,36 @@ class Backend:
                 return got
             self._wait_any(start, path.split("/")[1])
 
+    current = None                   # the servers the last program start was given (servers_up)
+
     def servers_up(self, why):
-        """Every public server answers (the programs ask them, not our node): asked before a program
-        starts, so that no party starts blind. Waits, up to the patience, then NetworkDown."""
+        """The servers a program is given (the programs ask them, not our node): asked before a program
+        starts, so that no party starts blind. Two configured: both must answer. More (--server): those
+        that answer, if they are two operators with a public server among them (enough_servers). Waits,
+        up to the patience, then NetworkDown. Returns the servers chosen (also kept in self.current)."""
         start, said = time.time(), False
         while True:
-            bad = []
+            bad, up = [], []
             for src, op in self.servers:
                 try:
                     st, _ = self._ask(src, "/blocks/tip/height")
                     self._back(src, op)
+                    up.append((src, op))
                 except Unreachable as e:
                     self._went(src, op, e)
                     bad.append(op)
-            if not bad:
+            chosen = enough_servers(list(self.servers), up)
+            if chosen:
                 if said:
-                    self.rec.log("driver", "every server answers: %s" % why)
-                return
+                    self.rec.log("driver", "enough servers answer: %s" % why)
+                if bad:
+                    self.rec.log("driver", "%s does not answer: %s with %s" % (", ".join(bad), why,
+                                                                              ", ".join(op for _, op in chosen)))
+                self.current = tuple(chosen)
+                return self.current
             if time.time() - start > self.patience_s:
-                raise NetworkDown("%s did not answer for %d s before %s; the same command resumes the run"
+                raise NetworkDown("%s did not answer for %d s before %s (at least two public operators must; our own "
+                                  "server never counts as one); the same command resumes the run"
                                   % (", ".join(bad), self.patience_s, why))
             if not said:
                 self.rec.log("driver", "%s does not answer: waiting before %s" % (", ".join(bad), why))
@@ -658,9 +855,11 @@ class Backend:
 
     def chain_tool(self, tool, *cmd):
         """gz-chain; a verdict that says no server was reached is asked again after a pause."""
-        a = [tool] + self.tool_args() + list(cmd)
         start, n = time.time(), 0
         while True:
+            if len(self.servers) > 2:
+                self.servers_up("gz-chain %s" % cmd[0])
+            a = [tool] + self.tool_args() + list(cmd)
             r = subprocess.run(a, capture_output=True, text=True, timeout=300)
             out = r.stdout + r.stderr
             v = re.search(r"^verdict: (\S+)", out, re.M)
@@ -731,8 +930,13 @@ class Backend:
                     return txid, vout, tx["outputs"][vout]["script"], sorted(seen), max(len(v) for v in seen.values())
             time.sleep(self.pause_s)
 
+    def given(self):
+        """The servers a program or tool is given: those chosen at the last servers_up, else every one."""
+        return self.current or self.servers
+
     def ledger_servers(self):
-        return [u for u, _ in self.servers]
+        """The ledger's servers if it ran now without asking (ledger() asks servers_up first)."""
+        return [u for u, _ in self.given()]
 
 
 class RegtestBackend(Backend):
@@ -763,16 +967,17 @@ class RegtestBackend(Backend):
             self.node = NodeRpc("http://127.0.0.1:%d" % n.rpc_port, os.path.join(n.dir, "regtest", ".cookie"), "regtest")
             self.node.check()
 
-    def outage(self, who, seconds):
-        """--test-outage: the look-alikes named (all, alpha or beta) drop every connection for `seconds`."""
+    def outage(self, who, seconds, how="drop"):
+        """--test-outage: the look-alikes named (all, alpha or beta) drop every connection for `seconds`;
+        --test-hang (how "hang"): they hold every request unanswered for that long."""
         shims = [s for s in self.shims if who in ("all", s.operator)]
         for s in shims:
-            s.control(drop=True)
+            s.control(**{how: True if how == "drop" else seconds})
         self.outages = getattr(self, "outages", 0) + 1
 
         def end():
             for s in shims:
-                s.control(drop=None)
+                s.control(**{how: None})
             self.outages -= 1
         t = threading.Timer(seconds, end)
         t.daemon = True
@@ -781,8 +986,10 @@ class RegtestBackend(Backend):
 
     def program_args(self):
         a = ["--test-regtest", "--chain-poll-ms", "250"]
+        given = self.given()
         for s in self.shims:
-            a += s.chain_args()
+            if (s.url, s.operator) in given:
+                a += s.chain_args()
         return a
 
     def fast_args(self):
@@ -790,7 +997,7 @@ class RegtestBackend(Backend):
 
     def tool_args(self):
         a = ["--test-regtest"]
-        for url, op in self.servers:
+        for url, op in self.given():
             a += ["--server", url, "--operator", op]
         return a
 
@@ -865,12 +1072,22 @@ class RegtestBackend(Backend):
 
 class SignetBackend(Backend):
     """Signet through the public servers of two operators, and our own node if --node-rpc names it.
-    Moves no coin by itself."""
+    With own (--own-esplora), our own mempool-electrs is the first server, operator this-machine, and the
+    public servers stay listed after it: they are the second operator, so no answer rests on our node
+    alone. Moves no coin by itself."""
     name = "signet"
     servers = SIGNET_SERVERS
     backoff_s = (15, 30, 60, 120, 240, 300)
 
-    def __init__(self, out, rec, fund_cmd, change_index, poll_s, patience_s, node=None, tip_cache=None):
+    def __init__(self, out, rec, fund_cmd, change_index, poll_s, patience_s, node=None, tip_cache=None,
+                 servers=None, own=""):
+        # servers: the public list (--server; default SIGNET_SERVERS, read now); own (--own-esplora): our
+        # own mempool-electrs, put first as this-machine: an extra view, never one of the two operators.
+        base = tuple(servers) if servers else SIGNET_SERVERS
+        if own:
+            base = ((own_esplora_url(own), OWN_OPERATOR),) + tuple(x for x in base if x[1] != OWN_OPERATOR)
+        if base != SIGNET_SERVERS:
+            self.servers = base
         self.out, self.rec, self.fund_cmd, self.change, self.poll_s = out, rec, fund_cmd, change_index, poll_s
         self.pause_s, self.patience_s, self.node = poll_s, patience_s, node
         self.tip_cache, self.tip_cache_s = tip_cache, max(1, poll_s // 2)
@@ -879,7 +1096,7 @@ class SignetBackend(Backend):
         # The programs read the servers every --poll-s too (their default is a minute): half the load
         # of 51 processes on the public servers; a block is about ten minutes.
         a = ["--network", "signet", "--chain-poll-ms", str(self.poll_s * 1000)]
-        for url, op in self.servers:
+        for url, op in self.given():
             a += ["--chain-url", url, "--chain-operator", op]
         return a
 
@@ -887,7 +1104,13 @@ class SignetBackend(Backend):
         return []
 
     def tool_args(self):
-        return ["--network", "signet"]
+        # Every server by name, as on regtest: gz-chain's built-in list is the public servers only, so
+        # without this a package (S12, --kickoff package) would never reach --own-esplora. The servers
+        # chosen at the last start (servers_up), else every one.
+        a = ["--network", "signet"]
+        for url, op in self.given():
+            a += ["--server", url, "--operator", op]
+        return a
 
     def wait_tip(self, h, why):
         last = 0
@@ -985,23 +1208,69 @@ class World(lobby.World):
             a += ["--reconnect-ms", "100", "--connect", "%s@127.0.0.1:%d" % (self.hkey, port)]
         return a
 
-    def _start(self, who, role, extra):
-        # A program refuses to start while one of its servers does not answer ("cannot check the chain
-        # server"): it is started once every public server answers (the driver waits, up to its patience).
-        if self.chain is not None:
-            self.chain.servers_up("%s starts" % who)
+    ready_s = 120                   # how long a started program is watched for its start being refused
+
+    def _spawn(self, who, role, extra):
         self.runs[who] = self.runs.get(who, 0) + 1
         p = Proc("%s-%d" % (who, self.runs[who]), self.args(who, role) + list(extra), self.logs, stdin=True)
         self.procs.append(p)
         return p
 
-    def host_tool(self, *extra, folder=None, timeout=300):
-        a = self.args("host", "host")
-        if folder:
-            a[a.index("--data-dir") + 1] = folder
-        a += ["--test-passphrase-file", passphrase_file(), "--test-kdf-floor"] + list(extra)
-        r = subprocess.run(a, capture_output=True, text=True, timeout=timeout)
-        return r.returncode, r.stdout + r.stderr
+    def _refused_again(self, who, line, start, n):
+        """A program's start refused for a server that did not answer (the program's own rule, kept: it
+        checks every server it is given before it does anything): logged, and the pause before the next
+        try (capped backoff); NetworkDown past the patience."""
+        chain = self.chain
+        chain.rec.state["values"].setdefault("start_refusals", []).append(
+            {"who": who, "try": n, "at": utc_now().strftime("%Y-%m-%dT%H:%M:%SZ"), "why": line[:200]})
+        chain.rec.save()
+        if time.time() - start > chain.patience_s:
+            raise NetworkDown("%s's start was refused for %d s (%s); the same command resumes the run"
+                              % (who, chain.patience_s, line[:160]))
+        pause = chain.backoff_s[min(n - 1, len(chain.backoff_s) - 1)]
+        chain.rec.log("driver", "%s refused to start (%s): nothing of it runs; started again in %d s, once its "
+                      "servers answer (try %d)" % (who, line[:160], pause, n + 1))
+        time.sleep(pause)
+
+    def _start(self, who, role, extra):
+        # A program refuses to start while one of its servers does not answer ("cannot check the chain
+        # server"): it is started once the servers answer (the driver waits, up to its patience). A server
+        # can still go between that check and the program's own: the refused start is then tried again,
+        # with a growing pause, up to the patience (D-signetrun-19; nothing of the program ran).
+        if self.chain is None:
+            return self._spawn(who, role, extra)
+        start, n = time.time(), 0
+        while True:
+            self.chain.servers_up("%s starts" % who)
+            self.chain.rec.point("program-start-%s" % who)
+            p = self._spawn(who, role, extra)
+            m = p.wait_for(r"ready incarnation=|" + REFUSED_START, timeout=self.ready_s)
+            if m is None or not re.match(REFUSED_START, m.group(0)):
+                return p
+            p.stop()
+            self.procs.remove(p)
+            n += 1
+            self._refused_again(who, p.lines[p.find(REFUSED_START)[0]], start, n)
+
+    def host_tool(self, *extra, folder=None, timeout=300, retry=True):
+        """The host's program as a tool (one command, then it exits). A start refused for a server that
+        did not answer is run again as _start does (retry=False: the caller does it, on a fresh copy)."""
+        start, n = time.time(), 0
+        while True:
+            if self.chain is not None and len(self.chain.servers) > 2:
+                self.chain.servers_up("the host's tool")
+            a = self.args("host", "host")
+            if folder:
+                a[a.index("--data-dir") + 1] = folder
+            a += ["--test-passphrase-file", passphrase_file(), "--test-kdf-floor"] + list(extra)
+            r = subprocess.run(a, capture_output=True, text=True, timeout=timeout)
+            out = r.stdout + r.stderr
+            refused = re.search(REFUSED_START + ".*", out)
+            if not retry or r.returncode == 0 or refused is None or self.chain is None:
+                return r.returncode, out
+            n += 1
+            self._refused_again("the host's tool", refused.group(0), start, n)
+            self.chain.servers_up("the host's tool")
 
     def host_address(self):
         _, out = self.host_tool("--check-chain")
@@ -1009,12 +1278,22 @@ class World(lobby.World):
         return m.group(1) if m else None
 
     def sweep(self, height, *extra):
-        """gazpacho-test --test-sweep on a fresh copy of the host's folder (opening a journal can write)."""
+        """gazpacho-test --test-sweep on a fresh copy of the host's folder (opening a journal can write);
+        a start refused for a server that did not answer is tried again, on a fresh copy each time."""
         copy = os.path.join(self.work, "host-copy")
-        shutil.rmtree(copy, ignore_errors=True)
-        shutil.copytree(os.path.join(self.work, "host"), copy, symlinks=True)
-        rc, out = self.host_tool("--test-sweep", str(height), *extra, folder=copy)
-        shutil.rmtree(copy, ignore_errors=True)
+        start, n = time.time(), 0
+        while True:
+            shutil.rmtree(copy, ignore_errors=True)
+            shutil.copytree(os.path.join(self.work, "host"), copy, symlinks=True)
+            if self.chain is not None:
+                self.chain.servers_up("the host's sweep tool")
+            rc, out = self.host_tool("--test-sweep", str(height), *extra, folder=copy, retry=False)
+            shutil.rmtree(copy, ignore_errors=True)
+            refused = re.search(REFUSED_START + ".*", out)
+            if rc == 0 or refused is None or self.chain is None:
+                break
+            n += 1
+            self._refused_again("the host's sweep tool", refused.group(0), start, n)
         kv = lambda ln: dict(x.split("=", 1) for x in ln.split()[1:] if "=" in x)  # noqa: E731
         lines = out.splitlines()
         o = {k: [kv(ln) for ln in lines if ln.startswith("sweep-" + k + " ")] for k in ("round", "tree", "refused", "spend")}
@@ -1087,29 +1366,67 @@ def start_lobby(ctx, n, fund_sat, host_extra=(), member_extra=None, life=(LIFETI
         rec.log("driver", "the host's coin %s:%d, %d sat, confirmed (seen by %s)" % (
             coin[0], coin[1], fund_sat, ", ".join(coin[3])), chain.tip())
     # From here the lobby has live parties: an interruption is handled as the runbook says (section 6).
-    # The programs ask the public servers themselves: the lobby starts only once every one answers (no
-    # coin is committed yet, so waiting costs nothing).
-    chain.servers_up("the lobby (the host starts)")
-    rec.finish("lobby-start", form_started=True)
-    h = w.host(*(list(host_extra) + chain.fast_args()))
-    if not rec.check(lobby.started(h) and w.hkey is not None, "the host starts"):
-        raise RuntimeError("the host did not start")
-    rec.finish("host-key", hkey=w.hkey)
-    rec.check(h.wait_for(r"wallet-coins count=1 total_sat=%d" % fund_sat, timeout=ctx.slow(60, 900)) is not None,
-              "the host's wallet port finds its coin")
-    t = make_terms(w.hkey, n, lifetime=life[0], winddown=life[1], minimum=minimum)
-    w.open(h, t)
-    rec.check(h.wait_for(r"slot-opened scope=%s .*role=host" % t.tag, timeout=60) is not None,
-              "the host opens a lobby on T1 (target %d, minimum %d, lifetime %d, wind-down %d, channel %d sat, 0.1 sat/vB)"
-              % (n, n if minimum is None else minimum, life[0], life[1], CHANNEL_SAT))
-    names = ["m%d" % i for i in range(1, n + 1)]
-    member_extra = member_extra or {}
-    ms = {k: w.member(k, *(member_args(chain) + list(member_extra.get(k, ())))) for k in names}
-    rec.check(all(lobby.started(p) for p in ms.values()), "%d members start" % n)
-    for k in names:
-        w.join(ms[k], t)
-    rec.finish("joined", tag=t.tag, scope=t.scope.hex(), E_life=life[0] + life[1])
+    # The programs ask the public servers themselves: the lobby starts only once they answer (no coin is
+    # committed yet, so waiting costs nothing). With --start-gap-s the factories of one run area start one
+    # at a time, from the host's start to the last member's join.
+    with StartGate(os.path.dirname(ctx.out), ctx.args.start_gap_s, rec):
+        chain.servers_up("the lobby (the host starts)")
+        rec.finish("lobby-start", form_started=True)
+        h = w.host(*(list(host_extra) + chain.fast_args()))
+        if not rec.check(lobby.started(h) and w.hkey is not None, "the host starts"):
+            raise RuntimeError("the host did not start")
+        rec.finish("host-key", hkey=w.hkey)
+        coins = r"wallet-coins count=1 total_sat=%d" % fund_sat
+        if h.wait_for(coins, timeout=ctx.slow(60, 900)) is None:
+            rec.log("driver", "the host's wallet has not listed its coin yet (its program asks its servers again "
+                    "by itself): the lobby is opened, and opened again while it answers coins_unknown")
+        t = make_terms(w.hkey, n, lifetime=life[0], winddown=life[1], minimum=minimum)
+        opened = open_lobby(ctx, w, h, t, coins)
+        rec.check(h.wait_for(coins, timeout=1) is not None, "the host's wallet port finds its coin")
+        rec.check(opened, "the host opens a lobby on T1 (target %d, minimum %d, lifetime %d, wind-down %d, channel %d "
+                  "sat, 0.1 sat/vB)" % (n, n if minimum is None else minimum, life[0], life[1], CHANNEL_SAT))
+        names = ["m%d" % i for i in range(1, n + 1)]
+        member_extra = member_extra or {}
+        ms = {k: w.member(k, *(member_args(chain) + list(member_extra.get(k, ())))) for k in names}
+        rec.check(all(lobby.started(p) for p in ms.values()), "%d members start" % n)
+        for k in names:
+            w.join(ms[k], t)
+        rec.finish("joined", tag=t.tag, scope=t.scope.hex(), E_life=life[0] + life[1])
     return w, h, ms, t
+
+
+def open_lobby(ctx, w, h, t, coins):
+    """The host's lobby open. A 409 coins_unknown (its wallet could not list its coins: a server did not
+    answer) opens nothing, so the open is sent again once the wallet lists its coin, or after a growing
+    pause, up to the patience. Any other answer is final. True once the lobby is open."""
+    rec, chain = ctx.rec, ctx.chain
+    start, n = time.time(), 0
+    while True:
+        mark = h.mark()
+        w.open(h, t)
+        m = h.wait_for(r"slot-opened scope=%s .*role=host|%s|%s" % (t.tag, COINS_UNKNOWN, OPEN_REFUSED), timeout=60,
+                       start=mark)
+        if m is None:
+            return False
+        if m.group(0).startswith("slot-opened"):
+            return True
+        if not re.match(COINS_UNKNOWN, m.group(0)):
+            rec.log("driver", "the lobby open was refused: %s (final)" % m.group(0))
+            return False
+        n += 1
+        rec.state["values"]["open_refusals"] = rec.get("open_refusals", 0) + 1
+        rec.save()
+        if time.time() - start > chain.patience_s:
+            rec.log("driver", "the lobby open answered coins_unknown for %d s: given up" % chain.patience_s)
+            return False
+        pause = chain.backoff_s[min(n - 1, len(chain.backoff_s) - 1)]
+        rec.log("driver", "the lobby open answered 409 coins_unknown (nothing opened: the host's wallet has not listed "
+                "its coins, a server did not answer); sent again after its next whole coin listing, at most %d s "
+                "(try %d)" % (pause, n + 1))
+        # A whole listing since this open was sent (it may come just before the refusal is read), else
+        # the growing pause (revdr L2): then the open is sent again either way.
+        h.wait_for(coins + r" lookups-failed=\d+$", timeout=pause, start=mark)
+        time.sleep(1)
 
 
 def member_args(chain):
@@ -1195,23 +1512,42 @@ def publish(ctx, raw, label, package=False):
 
 
 def ledger(ctx, args, name):
-    """tools/chain-ledger.py against the backend's servers; its output kept under --out."""
-    a = [sys.executable, "-I", os.path.join(ROOT, "tools", "chain-ledger.py")]
-    for url, _ in ctx.chain.servers:
-        a += ["--server", url]
-    a += list(args)
-    # Exit 3: a server's answer could not be read. The ledger is a proof from both servers, so it is not
-    # cut down to one: it is run again after a pause, up to the backend's patience.
+    """tools/chain-ledger.py against the backend's servers; its output kept under --out.
+
+    Each request of the ledger has --ledger-timeout-s for its whole answer and is asked again of the same
+    server up to --ledger-retries times (chain-ledger.py --timeout, --retries): a server that hangs is cut
+    off per request, not by one limit on the whole run (D-signetrun-18). Exit 3 (a server could not be
+    read, after its retries) runs the whole ledger again after a pause, up to the backend's patience. The
+    ledger is a proof from two operators, so it is never cut down to one: two servers configured, both;
+    more (--server), those that answer, of two operators or more with a public one among them."""
     chain, start, n = ctx.chain, time.time(), 0
+    lim = ctx.args.ledger_timeout_s
     while True:
-        r = subprocess.run(a, capture_output=True, text=True, timeout=600)
+        servers = chain.servers_up("the ledger %s" % name)
+        if n == 0:
+            ctx.rec.point("ledger-%s" % name)
+        a = [sys.executable, "-I", os.path.join(ROOT, "tools", "chain-ledger.py")]
+        for url, _ in servers:
+            a += ["--server", url]
+        a += ["--timeout", str(lim), "--retries", str(ctx.args.ledger_retries)] + list(args)
+        try:
+            # A backstop only: each request is bounded by --timeout; the whole run by the patience.
+            r = subprocess.run(a, capture_output=True, text=True, timeout=max(600, chain.patience_s))
+            rc, out, err = r.returncode, r.stdout, r.stderr
+        except subprocess.TimeoutExpired as e:
+            rc, out = 3, (e.stdout or b"").decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+            err = "the ledger did not end within %d s: run again (as exit 3)\n" % max(600, chain.patience_s)
         with open(os.path.join(ctx.out, "ledger-%s.txt" % name), "w") as f:
-            f.write("$ %s\n%s%s\nexit %d\n" % (" ".join(x if len(x) < 80 else x[:40] + "..." for x in a[3:]), r.stdout, r.stderr, r.returncode))
-        if r.returncode != 3 or time.time() - start > chain.patience_s:
-            return r.returncode, r.stdout + r.stderr
+            f.write("$ %s\n%s%s\nexit %d\n" % (" ".join(x if len(x) < 80 else x[:40] + "..." for x in a[3:]), out, err, rc))
+        if rc != 3 or time.time() - start > chain.patience_s:
+            if n:
+                ctx.rec.state["values"].setdefault("ledger_reruns", {})[name] = n
+                ctx.rec.save()
+            return rc, out + err
         n += 1
         pause = chain.backoff_s[min(n - 1, len(chain.backoff_s) - 1)]
-        ctx.rec.log("driver", "ledger %s: a server's answer could not be read; run again in %d s" % (name, pause))
+        ctx.rec.log("driver", "ledger %s: a server's answer could not be read (%s); run again in %d s"
+                    % (name, err.strip().splitlines()[-1][:160] if err.strip() else "exit 3", pause))
         time.sleep(pause)
 
 
@@ -2485,14 +2821,15 @@ def hooks(rec, chain, outages, restart_after):
     fired = set(rec.state["values"].get("test_outages_fired", []))
 
     def on(step):
-        for i, (st, who, secs) in enumerate(outages):
+        for i, (st, who, secs, how) in enumerate(outages):
             if st == step and i not in fired:
                 fired.add(i)
                 rec.state["values"]["test_outages_fired"] = sorted(fired)
                 rec.save()
-                rec.log("driver", "test: the servers %s drop every connection for %d s, from now (after step %s)"
-                        % (who, secs, step))
-                chain.outage(who, secs)
+                rec.log("driver", "test: the servers %s %s for %d s, from now (after step %s)"
+                        % (who, "drop every connection" if how == "drop" else "hold every request unanswered",
+                           secs, step))
+                chain.outage(who, secs, how)
         if restart_after and step == restart_after:
             raise TestRestart()
     rec.hooks.append(on)
@@ -2538,11 +2875,31 @@ def main():
                          "read-only calls and sendrawtransaction only")
     ap.add_argument("--node-cookie", default="", help="with --node-rpc: the path of the node's RPC cookie file")
     ap.add_argument("--test-node-rpc", action="store_true", help="regtest: alpha's RPC as our own node (--node-rpc)")
+    ap.add_argument("--own-esplora", default="", metavar="URL",
+                    help="signet: our own mempool-electrs on this machine (http://localhost:PORT), the first "
+                         "server and the first to get packages, operator this-machine; the public servers "
+                         "stay listed as the second operator (docs/CHAIN-SERVERS.md)")
     ap.add_argument("--test-outage", action="append", default=[], metavar="STEP:WHO:SECONDS",
                     help="regtest: once STEP is recorded, the look-alikes WHO (all, alpha, beta) drop every "
                          "connection for SECONDS")
     ap.add_argument("--test-restart-after", default="", metavar="STEP",
                     help="regtest: once STEP is recorded the driver stops and starts again from state.json")
+    ap.add_argument("--server", action="append", default=[], metavar="URL",
+                    help="signet: a public chain server, in order; repeat for each (default mempool.space and "
+                         "blockstream.info). Its operator is derived from its host as the programs do (URL=NAME "
+                         "only checks it). No user or password in a URL. At least two public operators; with more "
+                         "than two servers, each program, gz-chain and ledger gets those that answer, if two public "
+                         "operators are among them. Our own server: --own-esplora")
+    ap.add_argument("--start-gap-s", type=int, default=None,
+                    help="start the factories of one run area (the folder holding --out) one at a time, from the "
+                         "host's start to the last join, and at least this many seconds apart (default: no gate)")
+    ap.add_argument("--ledger-timeout-s", type=int, default=30,
+                    help="the ledger's limit on each request's whole answer, in seconds (default 30)")
+    ap.add_argument("--ledger-retries", type=int, default=4,
+                    help="how many times the ledger asks the same server again after a request fails (default 4)")
+    ap.add_argument("--test-hang", action="append", default=[], metavar="STEP:WHO:SECONDS",
+                    help="regtest: once STEP is recorded, the look-alikes WHO (all, alpha, beta) hold every request "
+                         "unanswered for SECONDS")
     ap.add_argument("--fee-rate", type=float, default=0.1, help="sat/vB; only 0.1 is accepted (the owner's rule)")
     args = ap.parse_args()
     if args.list:
@@ -2558,18 +2915,39 @@ def main():
     if args.test_interrupt_recover and (args.chain != "regtest" or args.milestone not in ("life", "wide")):
         ap.error("--test-interrupt-recover is for life and wide on regtest")
     if args.chain != "regtest" and (args.test_node_rpc or args.test_outage or args.test_restart_after
-                                    or args.test_resume_checked):
-        ap.error("--test-node-rpc, --test-outage, --test-restart-after and --test-resume-checked are for regtest")
+                                    or args.test_resume_checked or args.test_hang):
+        ap.error("--test-node-rpc, --test-outage, --test-hang, --test-restart-after and --test-resume-checked are "
+                 "for regtest")
     if args.funding_checked and not resumed_run(args.out):
         ap.error("--funding-checked resumes a run whose funding is in doubt: give its --out")
     outages = []
-    for o in args.test_outage:
-        x = o.split(":")
-        if len(x) != 3 or x[1] not in ("all", "alpha", "beta") or not x[2].isdigit():
-            ap.error("--test-outage is STEP:all|alpha|beta:SECONDS")
-        outages.append((x[0], x[1], int(x[2])))
+    for how, opt in (("drop", args.test_outage), ("hang", args.test_hang)):
+        for o in opt:
+            x = o.split(":")
+            if len(x) != 3 or x[1] not in ("all", "alpha", "beta") or not x[2].isdigit():
+                ap.error("--test-outage and --test-hang are STEP:all|alpha|beta:SECONDS")
+            outages.append((x[0], x[1], int(x[2]), how))
+    servers = SIGNET_SERVERS
+    if args.server:
+        if args.chain != "signet":
+            ap.error("--server is for signet (regtest runs its own look-alikes)")
+        try:
+            servers = parse_servers(args.server)
+        except ValueError as e:
+            ap.error(str(e))
+    if args.start_gap_s is not None and not 0 <= args.start_gap_s <= 86400:
+        ap.error("--start-gap-s is 0 to 86400 seconds")
+    if not 1 <= args.ledger_timeout_s <= 3600 or not 0 <= args.ledger_retries <= 100:
+        ap.error("--ledger-timeout-s is 1 to 3600, --ledger-retries 0 to 100")
     if bool(args.node_rpc) != bool(args.node_cookie) or (args.node_rpc and args.chain != "signet"):
         ap.error("--node-rpc and --node-cookie go together, on signet (regtest: --test-node-rpc)")
+    if args.own_esplora:
+        if args.chain != "signet":
+            ap.error("--own-esplora is for signet (regtest has its own look-alikes)")
+        try:
+            own_esplora_url(args.own_esplora)
+        except ValueError as e:
+            ap.error(str(e))
     if args.poll_s < 30 and args.chain == "signet":
         ap.error("--poll-s is at least 30 on signet (the public servers' load)")
     if args.chain == "signet":
@@ -2627,7 +3005,9 @@ def main():
                     rec.log("driver", "our own node does not answer now (%s): asked again later" % e)
             chain = SignetBackend(args.out, rec, args.fund_cmd, args.change_index, args.poll_s,
                                   args.net_patience_s or 21600, node=node,
-                                  tip_cache=os.path.join(os.path.dirname(args.out), ".chain-tip.json"))
+                                  tip_cache=os.path.join(os.path.dirname(args.out), ".chain-tip.json"),
+                                  servers=servers, own=args.own_esplora)
+            rec.log("driver", "chain servers, in order: %s" % ", ".join("%s (%s)" % x for x in chain.servers))
         if args.net_patience_s:
             chain.patience_s = args.net_patience_s
         chain.out, chain.fund_cmd, chain.change, chain.fund_timeout_s = (args.out, args.fund_cmd, args.change_index,
