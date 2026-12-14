@@ -244,7 +244,7 @@ w1-buried-early ## exit_engine.c ## if (c >= x->plan.c.B && now < GZ_XE_ST_BURIE
 w1-ended-no-outputs ## exit_engine.c ## if (n && (v = put_hdr(&e, EN_OUTPUTS, 45u * n)) != NULL) ## if (0 && (v = put_hdr(&e, EN_OUTPUTS, 45u * n)) != NULL)
 w1-leaf-skip ## exit_engine.c ##     if (node_conf(x, L) == 0) return step_due(x, L, out); ##     if (node_conf(x, L) == 0) return GZ_OK;
 w1-load-held-twice ## exit_engine.c ## if (x->have_held || x->started || !gz_xe_held_decode(s.data, s.len, &x->held)) return GZ_ERR_CORRUPT; ## if (!gz_xe_held_decode(s.data, s.len, &x->held)) return GZ_ERR_CORRUPT;
-w1-resume-pay ## exit_engine.c ##             if ((st = send_pay(x, j, NULL, 0, out)) != GZ_OK) return st;\n            x->pst[j].bcast_known = 0; ##             x->pst[j].bcast_known = 0;
+w1-resume-pay ## exit_engine.c ##             if ((st = send_pay(x, j, x->pst[j].child_len ? x->pst[j].child : NULL, x->pst[j].child_len, out)) != GZ_OK)\n                return st;\n            x->pst[j].bcast_known = 0; ##             x->pst[j].bcast_known = 0;
 w2-budget-whole ## exit_engine.c ##     if (bid > gain) bid = gain;\n    return pay_bump ## \n    return pay_bump
 w2-gain-owed ## exit_engine.c ## theirs = x->owed_sat; ## theirs = 0;
 w2-gain-below ## exit_engine.c ## theirs = below_value(x, node); ## theirs = below_value(x, node) * 0u;
