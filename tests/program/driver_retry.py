@@ -93,44 +93,118 @@ STREAM = "https://blockstream.info/signet/api"
 OWN = "http://127.0.0.1:3002"
 
 
+THIS = "this-machine"
+EXTRA = "https://signet.example.org/api"
+
+
 def server_checks(d):
-    ok = d.parse_servers([OWN + "=you", MEMPOOL + "=mempool.space", STREAM + "/=blockstream.info"])
-    check(ok == ((OWN, "you"), (MEMPOOL, "mempool.space"), (STREAM, "blockstream.info")),
-          "--server: our own server first, then the two public ones, in that order (%s)" % (ok,))
-    for what, specs in (
-            ("one operator", [MEMPOOL + "=mempool.space", MEMPOOL + "/x=mempool.space"]),
-            ("our own server alone with no public one", [OWN + "=you", "http://localhost:3003=you"]),
-            ("a server on this machine named as a public operator", [OWN + "=mempool.space", STREAM + "=blockstream.info"]),
-            ("a public server named you", [MEMPOOL + "=you", STREAM + "=blockstream.info"]),
-            ("plain http off this machine", ["http://mempool.space/signet/api=mempool.space", STREAM + "=blockstream.info"]),
-            ("no operator", [MEMPOOL, STREAM + "=blockstream.info"]),
-            ("an operator in capitals", [MEMPOOL + "=Mempool", STREAM + "=blockstream.info"]),
-            ("a server twice", [MEMPOOL + "=mempool.space", MEMPOOL + "/=mempool.space", STREAM + "=blockstream.info"])):
+    ok = d.parse_servers([OWN, MEMPOOL + "=mempool.space", STREAM + "/"])
+    check(ok == ((OWN, THIS), (MEMPOOL, "mempool.space"), (STREAM, "blockstream.info")),
+          "--server: our own server first (this-machine, derived), then the two public ones, in order (%s)" % (ok,))
+    b = d.SignetBackend("/nonexistent", Rec(), "", None, 120, 60, own=OWN)
+    check(b.servers == ok, "--own-esplora gives the same list as --server with our server first (%s)" % (b.servers,))
+    secret = "s3cr3tpw"
+    for what, specs, words in (
+            # revdr H1: our own server never counts as one of the two operators
+            ("our own server and one public server (one independent operator)", [OWN, MEMPOOL], "two public operators"),
+            ("our own server alone", [OWN, "http://localhost:3004"], "two public operators"),
+            ("one public operator twice", [MEMPOOL, MEMPOOL + "/x"], "two public operators"),
+            # revdr M1: no user or password, never echoed
+            ("a password in a public URL", ["https://u:%s@mempool.space/signet/api" % secret, STREAM], "no user or password"),
+            ("a password in our own server's URL", ["http://u:%s@127.0.0.1:3002" % secret, MEMPOOL, STREAM],
+             "no user or password"),
+            ("a user alone", ["https://u@mempool.space/signet/api", STREAM], "no user or password"),
+            ("our own server without a port", ["http://127.0.0.1", MEMPOOL, STREAM], "this machine"),
+            # revdr M2: the operator is the host's, never a typed name
+            ("two names of one operator under two typed names",
+             ["https://blockstream.info/signet/api=a", "https://www.blockstream.info/signet/api=b"], "not a"),
+            ("two hosts of one operator, no names", [STREAM, "https://www.blockstream.info/signet/api"],
+             "two public operators"),
+            ("our own server named as a public operator", [OWN + "=mempool.space", MEMPOOL, STREAM], "not mempool.space"),
+            ("a public server named this-machine", [MEMPOOL + "=" + THIS, STREAM], "not this-machine"),
+            ("plain http off this machine", ["http://mempool.space/signet/api", STREAM], "https"),
+            ("a query", [MEMPOOL + "?x=1", STREAM], ""),
+            ("a server twice", [MEMPOOL, MEMPOOL + "/", STREAM], "twice")):
         try:
             d.parse_servers(specs)
             why = None
         except ValueError as e:
             why = str(e)
-        check(why is not None, "--server refused: %s (%s)" % (what, why))
+        check(why is not None and words in why and secret not in why,
+              "--server refused: %s (%s)" % (what, why))
+    r = subprocess.run([sys.executable, "-I", DRIVER, "--chain", "signet", "--standing-approval", "--milestone", "s1",
+                        "--program", "/nonexistent", "--chain-tool", "/nonexistent/gz-chain", "--out", "/nonexistent/x",
+                        "--server", "https://u:%s@mempool.space/signet/api" % secret, "--server", STREAM],
+                       capture_output=True, text=True, timeout=60)
+    check(r.returncode == 2 and secret not in r.stdout + r.stderr and "***@mempool.space" in r.stderr,
+          "the driver refuses a password in --server before anything is written, and never prints it (%s)"
+          % r.stderr.strip()[-120:])
+    check(d.operator_of("https://www.blockstream.info/x") == "blockstream.info" and d.operator_of("http://[::1]:1") == THIS
+          and d.operator_of("https://192.0.2.7/api") == "192.0.2.7",
+          "operators as the programs derive them: the last two labels, this-machine, an address its own")
     two = list(d.SIGNET_SERVERS)
     check(d.enough_servers(two, two) == two and d.enough_servers(two, two[1:]) is None,
           "two servers configured: a program is given both, and waits while one does not answer (as before)")
     three = list(ok)
     check(d.enough_servers(three, three[::-1]) == three, "three configured, all answer: all three, in the configured order")
-    check(d.enough_servers(three, [three[0], three[2]]) == [three[0], three[2]],
-          "mempool.space silent: our own server and blockstream.info (two operators, one public)")
+    check(d.enough_servers(three, [three[0], three[2]]) is None,
+          "mempool.space silent: our own server and blockstream.info is ONE independent operator: nothing is given, "
+          "the driver waits (revdr H1)")
     check(d.enough_servers(three, three[1:]) == three[1:], "our own server silent: the two public ones")
-    check(d.enough_servers(three, [three[0]]) is None and d.enough_servers(three, [three[1]]) is None,
-          "one server left of three: nothing is given (fewer than two operators): the driver waits")
-    four = three + [("http://localhost:3004", "you")]
-    check(d.enough_servers(four, [three[0], four[3]]) is None,
-          "two servers of our own and no public one: nothing is given (one operator, no public view)")
-    sb = d.SignetBackend("/nonexistent", Rec(), "", None, 120, 60, servers=ok)
-    sb.current = (three[0], three[2])
+    four = list(d.parse_servers([OWN, MEMPOOL, STREAM, EXTRA]))
+    check(d.enough_servers(four, [four[0], four[2], four[3]]) == [four[0], four[2], four[3]],
+          "four configured, mempool.space silent: ours and the other two public operators")
+    sb = d.SignetBackend("/nonexistent", Rec(), "", None, 120, 60, servers=four[1:], own=OWN)
+    sb.current = (four[0], four[2], four[3])
     a = sb.program_args()
-    check(a.count("--chain-url") == 2 and a[a.index("--chain-url") + 1] == OWN and MEMPOOL not in a
-          and sb.tool_args()[2:] == ["--server", OWN, "--operator", "you", "--server", STREAM, "--operator", "blockstream.info"],
-          "a program and gz-chain are given the servers chosen at the start, our own first (%s)" % a)
+    check(a.count("--chain-url") == 3 and a[a.index("--chain-url") + 1] == OWN and MEMPOOL not in a
+          and sb.tool_args()[2:4] == ["--server", OWN] and sb.tool_args()[5] == THIS
+          and a.count("--chain-operator") == 3 and "blockstream.info" in a and "example.org" in a,
+          "a program and gz-chain are given the servers chosen at the start, our own first, each operator "
+          "derived from its host (%s)" % a)
+
+
+def ledger_checks(d, work):
+    """revdr H1: a ledger with only our own server and one public server is one operator: it never runs."""
+    os.makedirs(work, exist_ok=True)
+    rec = Rec()
+    b = d.SignetBackend(work, rec, "", None, 120, 0, own=OWN)
+    silent = MEMPOOL
+
+    def ask(src, path, data=None):
+        if src == silent:
+            raise d.Unreachable("dropped")
+        return 200, "1000"
+    b._ask = ask
+    b.backoff_s = (0.1,)
+    ran = []
+    real = d.subprocess.run
+    d.subprocess.run = lambda *a, **k: ran.append(a) or real([sys.executable, "-c", "pass"], capture_output=True, text=True)
+
+    class A:
+        ledger_timeout_s, ledger_retries = 3, 0
+
+    class Ctx:
+        pass
+    ctx = Ctx()
+    ctx.rec, ctx.chain, ctx.out, ctx.args = rec, b, work, A()
+    try:
+        try:
+            d.ledger(ctx, ["--no-tree"], "own-plus-one")
+            down = None
+        except d.NetworkDown as e:
+            down = str(e)
+        check(down is not None and "mempool.space" in down and not ran,
+              "the ledger with only our own server and blockstream.info answering: refused as one operator, "
+              "chain-ledger never run (%s)" % down)
+        silent = "none"
+        b.current = None
+        rc, out = d.ledger(ctx, ["--no-tree"], "all-three")
+        args = ran[0][0] if ran else []
+        check(len(ran) == 1 and [args[i + 1] for i, x in enumerate(args) if x == "--server"] == [OWN, MEMPOOL, STREAM],
+              "every server answering: the ledger runs on all three, ours first (%s)" % args[3:9])
+    finally:
+        d.subprocess.run = real
 
 
 def fake_program(work, script):
@@ -307,6 +381,7 @@ def unit(work):
     os.makedirs(work)
     d = driver()
     server_checks(d)
+    ledger_checks(d, os.path.join(work, "ledger"))
     start_checks(d, os.path.join(work, "start"))
     open_checks(d, os.path.join(work, "open"))
     gate_checks(d, os.path.join(work, "gate"))

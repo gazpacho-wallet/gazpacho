@@ -315,6 +315,9 @@ class Server:
                     if size > MAX_BODY:
                         break
                 body = b"".join(parts)
+                want = resp.getheader("Content-Length")
+                if want is not None and want.strip().isdigit() and size < int(want) and size <= MAX_BODY:
+                    raise httpclient.IncompleteRead(body, int(want) - size)
         except urllib.error.HTTPError as e:
             if e.code in TRANSIENT_HTTP:
                 raise Transient("%s%s: HTTP %d" % (self.spec, path, e.code))
@@ -323,6 +326,9 @@ class Server:
             if isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError):
                 raise Transient("%s%s: no whole answer within %g s (%s)" % (self.spec, path, self.timeout, e))
             raise Transient("%s%s: %s" % (self.spec, path, e))
+        except httpclient.IncompleteRead as e:
+            # The connection dropped mid-answer: transient, asked again (revdr L3).
+            raise Transient("%s%s: the answer was cut off (%d bytes)" % (self.spec, path, len(e.partial)))
         except (ValueError, httpclient.HTTPException) as e:
             raise Malformed("%s%s: %s" % (self.spec, path, e))
         if len(body) > MAX_BODY:

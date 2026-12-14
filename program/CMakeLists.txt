@@ -477,6 +477,15 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_driver_retry_unit
     COMMAND ${GZP_PY} ${GZP_T}/driver_retry.py unit ${CMAKE_CURRENT_BINARY_DIR}/driver_retry_unit)
   set_tests_properties(program_driver_retry_unit PROPERTIES TIMEOUT 300)
+  # docs/CHAIN-SERVERS.md "Our own signet server": the driver's --own-esplora (our mempool-electrs
+  # first, operator this-machine, the public servers after it), down to the real gz-chain's probe of
+  # look-alikes on this machine. No chain, no network.
+  if(TARGET gz-chain)
+    add_test(NAME program_signet_own_server
+      COMMAND ${GZP_PY} ${GZP_T}/signet_own_server.py $<TARGET_FILE:gz-chain>
+              ${CMAKE_CURRENT_BINARY_DIR}/signet_own_server)
+    set_tests_properties(program_signet_own_server PROPERTIES TIMEOUT 300)
+  endif()
   # F13 (H3): the key routing follows the signing setting in force, not --member-signing; real signing.
   add_test(NAME program_keys_setting
     COMMAND ${GZP_PY} ${GZP_T}/keys_setting.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/keys_setting)

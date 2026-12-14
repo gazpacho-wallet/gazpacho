@@ -454,14 +454,15 @@ def main():
         # limit ended the run). Each request has --timeout for its whole answer; with --retries the same
         # server is asked again and the ledger still needs both servers' answers to every question.
         class Fixture(http.server.BaseHTTPRequestHandler):
-            paths, hang, drip, served, hung = {}, set(), set(), [], []
+            paths, hang, drip, cut, served, hung = {}, set(), set(), set(), [], []
             lock = threading.Lock()
 
             def do_GET(self):
                 with self.lock:
                     first = self.path in self.hang and self.path not in self.hung
                     drip = self.path in self.drip and self.path not in self.hung
-                    if first or drip:
+                    cut = self.path in self.cut and self.path not in self.hung
+                    if first or drip or cut:
                         self.hung.append(self.path)
                 if first:
                     time.sleep(5)                     # no answer at all within the client's timeout
@@ -471,6 +472,11 @@ def main():
                 self.send_response(e["status"] if e else 404)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
+                if cut:                               # half the answer, then the connection closes
+                    self.wfile.write(body[:len(body) // 2])
+                    self.wfile.flush()
+                    self.close_connection = True
+                    return
                 if drip:
                     for b in body[:8]:                # a byte every 0.4 s: each read is quick, the whole is not
                         self.wfile.write(bytes([b]))
@@ -533,6 +539,23 @@ def main():
                   "the same server hanging twice and dripping once, --retries 2: each request asked again of that "
                   "server, which answered; the same totals from both servers (100,000 = 59 + 240 + 99,701)",
                   r.stdout[-300:] + r.stderr)
+            cut_path = "/tx/%s/hex" % ROOT_TXID
+            b.hang, b.drip, b.cut, b.hung, b.served = set(), set(), {cut_path}, [], []
+            r = subprocess.run([sys.executable, "-I", TOOL] + urls + ["--timeout", "2"] + FOLLOW,
+                               capture_output=True, text=True, timeout=60)
+            check(r.returncode == 3 and "the answer was cut off" in r.stderr and b.hung == [cut_path],
+                  "a connection dropped mid-answer, no retries: a transient failure, exit 3", r.stderr)
+            b.hung, b.served = [], []
+            r = subprocess.run([sys.executable, "-I", TOOL] + urls + ["--timeout", "2", "--retries", "1", "--json"]
+                               + FOLLOW, capture_output=True, text=True, timeout=60)
+            try:
+                j = json.loads(r.stdout)
+                ok = r.returncode == 0 and j["money_in"] == 100000 and j["fees"] == 59 and j["requests_asked_again"]
+            except (ValueError, KeyError, TypeError):
+                ok = False
+            check(ok and b.hung == [cut_path] and cut_path in b.served,
+                  "a connection dropped mid-answer, --retries 1: that request asked again of the same server, the "
+                  "same totals (100,000 in, 59 fees)", r.stdout[-300:] + r.stderr)
         finally:
             srv_a.shutdown()
             srv_b.shutdown()

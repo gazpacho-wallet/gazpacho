@@ -68,16 +68,24 @@ back. With none answering the driver waits, up to --net-patience-s, then
 stops (NetworkDown), resumable. The lobby starts only when both public
 servers answer (the programs ask them). On signet the driver and the
 programs read the servers every --poll-s (120 s), and the drivers of one run
-area read the tip together (a file beside their --out folders).
+area read the tip together (a file beside their --out folders). With
+--own-esplora URL, our own mempool-electrs on this machine (operator
+this-machine, the same node as --node-rpc) is the first server, for the
+driver, the programs, gz-chain (packages) and the ledger; the public servers
+stay listed after it as the second operator, and the lobby then also waits
+for it to answer.
 
 A server that goes in mid-begin (the runbook, section 6): a program's start
 refused for a server that did not answer is tried again with a growing pause,
 and so is a lobby open answered coins_unknown; neither has started or opened
 anything, and no coin is ever asked for twice. The ledger cuts off each
 request at --ledger-timeout-s and asks the same server again (--ledger-retries).
---server URL=OPERATOR names the chain servers (our own mempool-electrs on this
-machine first, as the operator "you"; at least two operators and a public
-one); with more than two, each program and the ledger get those that answer.
+--server URL names the public chain servers (each operator derived from its
+host, as the programs do); --own-esplora URL puts our own mempool-electrs on
+this machine first (operator this-machine), an extra view that never counts
+as one of the two independent operators: every program, gz-chain and the
+ledger need two public operators. With more than two servers, each gets
+those that answer, if two public operators are among them.
 --start-gap-s starts the factories of one run area one at a time.
 
 Fail-closed rules. On signet the driver refuses:
@@ -124,11 +132,6 @@ parse_tx = ledger_mod.parse_tx
 
 SIGNET_SERVERS = (("https://mempool.space/signet/api", "mempool.space"),
                   ("https://blockstream.info/signet/api", "blockstream.info"))
-# A server on this machine (our own mempool-electrs, --server) is the operator "you" (spec/local-api.md 20.3:
-# every server the person adds is one operator, "you"); a view counts as two operators only with a public
-# server among them, so it adds a source and never replaces the public ones.
-OWN_OPERATOR = "you"
-LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
 OPERATOR_RE = re.compile(r"[a-z0-9][a-z0-9.-]{0,62}")
 FEE_RATE_SAT_KVB = 100        # 0.1 sat/vB: the owner's rule, and T1's tree rate
 CHANNEL_SAT = 10000           # integration F14: a host + 3 factory fits one 0.001 coin
@@ -304,50 +307,88 @@ OPEN_REFUSED = r"command-result id=\S+ status=4\d\d error=\S+"
 # ---------------------------------------------------------------- the chain servers (--server)
 
 def loopback(url):
-    return urllib.parse.urlsplit(url).hostname in LOOPBACK_HOSTS
+    return urllib.parse.urlsplit(url).hostname in LOOPBACK
+
+
+def redact(url):
+    """The URL with any user and password replaced, for an error message (never printed in clear)."""
+    u = urllib.parse.urlsplit(url)
+    if u.username is None and u.password is None:
+        return url
+    host = u.netloc.rpartition("@")[2]
+    return urllib.parse.urlunsplit((u.scheme, "***@" + host, u.path, u.query, u.fragment))
+
+
+def operator_of(url):
+    """The operator the programs themselves name a server by (ports/chain/chain.c gz_operator_from_host):
+    every name of this machine is one operator, this-machine; an IPv4 address is its own; any other host
+    name, its last two labels. The driver passes this name, never one typed on its command line, so a
+    name cannot make two servers of one operator count as two (revdr M2)."""
+    host = (urllib.parse.urlsplit(url).hostname or "").rstrip(".")
+    if host in LOOPBACK:
+        return OWN_OPERATOR
+    if re.fullmatch(r"(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}", host):
+        return host
+    return ".".join(host.split(".")[-2:])
+
+
+def public_operators(servers):
+    """The distinct operators of `servers` that are not this machine. Our own mempool-electrs reads our
+    own node (the one --node-rpc names), so it is never one of the independent operators (revdr H1)."""
+    return {op for _, op in servers if op != OWN_OPERATOR}
 
 
 def parse_servers(specs):
-    """--server URL=OPERATOR, in order (the first is asked first, and takes packages first): a tuple of
-    (url, operator). Refused (ValueError): not https (http only on this machine); an operator name that is
-    not lowercase letters, digits, '.' and '-'; a server on this machine not named "you", or a public one
-    named "you"; a server twice; fewer than two operators; no public server."""
+    """--server URL[=OPERATOR], in order (the first is asked first, and takes packages first): a tuple of
+    (url, operator). The operator is the one the programs derive from the host (operator_of); a name given
+    must be that one. Refused (ValueError, the URL's user and password never in the message): not https
+    (http only on this machine); a user or password in the URL; a server on this machine without a port
+    (own_esplora_url's rule); a query or fragment; a name that differs from the host's operator; a server
+    twice; fewer than two public operators (our own server is an extra view, never one of the two)."""
     out = []
     for spec in specs:
-        url, sep, op = spec.rpartition("=")
-        if not sep or not url:
-            raise ValueError("--server is URL=OPERATOR: %s" % spec)
+        url, named = spec, None
+        if "=" in spec:                     # a URL with "=" in it has a query, refused below
+            url, _, named = spec.rpartition("=")
         u = urllib.parse.urlsplit(url)
-        if u.scheme not in ("https", "http") or not u.hostname or (u.scheme == "http" and not loopback(url)):
-            raise ValueError("--server %s: https, or http only on this machine (127.0.0.1, localhost, [::1])" % url)
+        shown = redact(url)
+        try:
+            port = u.port
+        except ValueError:
+            port = -1
+        if u.username is not None or u.password is not None or "@" in u.netloc:
+            raise ValueError("--server %s: no user or password in a server's URL (a secret is never an argument)"
+                             % shown)
+        if u.scheme not in ("https", "http") or not u.hostname or port == -1 or (u.scheme == "http" and not loopback(url)):
+            raise ValueError("--server %s: https, or http only on this machine (127.0.0.1, localhost, [::1])" % shown)
         if u.query or u.fragment:
-            raise ValueError("--server %s: no query or fragment" % url)
-        if not OPERATOR_RE.fullmatch(op):
-            raise ValueError("--server %s: the operator is lowercase letters, digits, '.' and '-'" % spec)
-        if loopback(url) != (op == OWN_OPERATOR):
-            raise ValueError("--server %s: a server on this machine is the operator \"%s\", and only it is"
-                             % (spec, OWN_OPERATOR))
+            raise ValueError("--server %s: no query or fragment" % shown)
+        if loopback(url):
+            url = own_esplora_url(url)          # this machine: a port, nothing else (#248's rule)
+        op = operator_of(url)
+        if named is not None and named != op:
+            raise ValueError("--server %s: the programs name this server's operator %s, not %s (the operator is "
+                             "derived from the host, never chosen)" % (shown, op, named))
         url = url.rstrip("/")
         if url in [x for x, _ in out]:
-            raise ValueError("--server %s is given twice" % url)
+            raise ValueError("--server %s is given twice" % shown)
         out.append((url, op))
-    if len({op for _, op in out}) < 2:
-        raise ValueError("--server: at least two operators (the answers are compared)")
-    if all(loopback(url) for url, _ in out):
-        raise ValueError("--server: at least one public server (our own server adds a view, it never replaces "
-                         "the public ones)")
+    if len(public_operators(out)) < 2:
+        raise ValueError("--server: at least two public operators (our own server on this machine is an extra "
+                         "view and never counts as one: it reads our own node)")
     return tuple(out)
 
 
-def enough_servers(configured, up, public_needed=True):
-    """The servers a program (or the ledger) is given now, of those that answer (`up`, in the configured
-    order), or None to wait. Two configured: both, as before (each program refuses to start without
-    every server it is given, and two is the fewest it compares). More: those that answer, if they are of
-    at least two operators with a public server among them (spec/local-api.md 20.3)."""
+def enough_servers(configured, up):
+    """The servers a program, gz-chain or the ledger is given now, of those that answer (`up`, in the
+    configured order), or None to wait. Two configured: both, as before (each program refuses to start
+    without every server it is given). More: those that answer, if two public operators or more are among
+    them; our own server (this-machine) is given while it answers but never counts (revdr H1): our own
+    server and one public operator is one independent operator, and waits."""
     up = [s for s in configured if s in up]
     if len(configured) <= 2:
         return up if len(up) == len(configured) else None
-    if len({op for _, op in up}) < 2 or (public_needed and not any(not loopback(u) for u, _ in up)):
+    if len(public_operators(up)) < 2:
         return None
     return up
 
@@ -416,6 +457,24 @@ NODE_KEY = "node:"           # the sources' key of our own node (its RPC), besid
 # The node's RPC methods the driver may call: reads, and sendrawtransaction (runbook 4: never a wallet call).
 NODE_METHODS = ("getblockchaininfo", "getindexinfo", "getblockcount", "getrawtransaction", "getblockheader",
                 "scantxoutset", "sendrawtransaction")
+# --own-esplora: our own mempool-electrs on this machine (docs/CHAIN-SERVERS.md). It reads the same node as
+# --node-rpc, so it is one operator with it, and the name every loopback server gets (ports/chain/chain.c).
+OWN_OPERATOR = "this-machine"
+LOOPBACK = ("localhost", "127.0.0.1", "::1")
+
+
+def own_esplora_url(url):
+    """--own-esplora's URL, checked: http or https, a loopback host, a port; no trailing slash.
+    ValueError for anything else (a server elsewhere is not ours, and plain http leaves the machine)."""
+    u = urllib.parse.urlsplit(url)
+    try:
+        port = u.port
+    except ValueError:
+        port = None
+    if u.scheme not in ("http", "https") or u.hostname not in LOOPBACK or not port or u.query or u.fragment \
+            or u.username or u.password:
+        raise ValueError("--own-esplora is our own server on this machine: http://localhost:PORT")
+    return url.rstrip("/")
 
 
 class Unreachable(Exception):
@@ -663,7 +722,6 @@ class Backend:
             self._wait_any(start, path.split("/")[1])
 
     current = None                   # the servers the last program start was given (servers_up)
-    public_needed = True             # regtest: its look-alikes are all on this machine
 
     def servers_up(self, why):
         """The servers a program is given (the programs ask them, not our node): asked before a program
@@ -681,7 +739,7 @@ class Backend:
                 except Unreachable as e:
                     self._went(src, op, e)
                     bad.append(op)
-            chosen = enough_servers(list(self.servers), up, self.public_needed)
+            chosen = enough_servers(list(self.servers), up)
             if chosen:
                 if said:
                     self.rec.log("driver", "enough servers answer: %s" % why)
@@ -691,7 +749,8 @@ class Backend:
                 self.current = tuple(chosen)
                 return self.current
             if time.time() - start > self.patience_s:
-                raise NetworkDown("%s did not answer for %d s before %s; the same command resumes the run"
+                raise NetworkDown("%s did not answer for %d s before %s (at least two public operators must; our own "
+                                  "server never counts as one); the same command resumes the run"
                                   % (", ".join(bad), self.patience_s, why))
             if not said:
                 self.rec.log("driver", "%s does not answer: waiting before %s" % (", ".join(bad), why))
@@ -875,6 +934,10 @@ class Backend:
         """The servers a program or tool is given: those chosen at the last servers_up, else every one."""
         return self.current or self.servers
 
+    def ledger_servers(self):
+        """The ledger's servers if it ran now without asking (ledger() asks servers_up first)."""
+        return [u for u, _ in self.given()]
+
 
 class RegtestBackend(Backend):
     """Two peered Bitcoin Core regtest nodes: alpha at a 0.1 sat/vB relay floor (Core 29.1's default)
@@ -898,7 +961,6 @@ class RegtestBackend(Backend):
             self.stop()
             raise
         self.servers = tuple((s.url, s.operator) for s in self.shims)
-        self.public_needed = False
         self.node = None
         if node:
             n = self.nodes[0]
@@ -1010,14 +1072,22 @@ class RegtestBackend(Backend):
 
 class SignetBackend(Backend):
     """Signet through the public servers of two operators, and our own node if --node-rpc names it.
-    Moves no coin by itself."""
+    With own (--own-esplora), our own mempool-electrs is the first server, operator this-machine, and the
+    public servers stay listed after it: they are the second operator, so no answer rests on our node
+    alone. Moves no coin by itself."""
     name = "signet"
     servers = SIGNET_SERVERS
     backoff_s = (15, 30, 60, 120, 240, 300)
 
     def __init__(self, out, rec, fund_cmd, change_index, poll_s, patience_s, node=None, tip_cache=None,
-                 servers=SIGNET_SERVERS):
-        self.servers = tuple(servers)
+                 servers=None, own=""):
+        # servers: the public list (--server; default SIGNET_SERVERS, read now); own (--own-esplora): our
+        # own mempool-electrs, put first as this-machine: an extra view, never one of the two operators.
+        base = tuple(servers) if servers else SIGNET_SERVERS
+        if own:
+            base = ((own_esplora_url(own), OWN_OPERATOR),) + tuple(x for x in base if x[1] != OWN_OPERATOR)
+        if base != SIGNET_SERVERS:
+            self.servers = base
         self.out, self.rec, self.fund_cmd, self.change, self.poll_s = out, rec, fund_cmd, change_index, poll_s
         self.pause_s, self.patience_s, self.node = poll_s, patience_s, node
         self.tip_cache, self.tip_cache_s = tip_cache, max(1, poll_s // 2)
@@ -1034,6 +1104,9 @@ class SignetBackend(Backend):
         return []
 
     def tool_args(self):
+        # Every server by name, as on regtest: gz-chain's built-in list is the public servers only, so
+        # without this a package (S12, --kickoff package) would never reach --own-esplora. The servers
+        # chosen at the last start (servers_up), else every one.
         a = ["--network", "signet"]
         for url, op in self.given():
             a += ["--server", url, "--operator", op]
@@ -1348,11 +1421,11 @@ def open_lobby(ctx, w, h, t, coins):
             return False
         pause = chain.backoff_s[min(n - 1, len(chain.backoff_s) - 1)]
         rec.log("driver", "the lobby open answered 409 coins_unknown (nothing opened: the host's wallet has not listed "
-                "its coins, a server did not answer); sent again once it lists its coin, or in %d s (try %d)"
-                % (max(pause, RETRY_CAP_S), n + 1))
+                "its coins, a server did not answer); sent again after its next whole coin listing, at most %d s "
+                "(try %d)" % (pause, n + 1))
         # A whole listing since this open was sent (it may come just before the refusal is read), else
-        # the pause: then the open is sent again either way.
-        h.wait_for(coins + r" lookups-failed=\d+$", timeout=max(pause, RETRY_CAP_S), start=mark)
+        # the growing pause (revdr L2): then the open is sent again either way.
+        h.wait_for(coins + r" lookups-failed=\d+$", timeout=pause, start=mark)
         time.sleep(1)
 
 
@@ -2802,18 +2875,21 @@ def main():
                          "read-only calls and sendrawtransaction only")
     ap.add_argument("--node-cookie", default="", help="with --node-rpc: the path of the node's RPC cookie file")
     ap.add_argument("--test-node-rpc", action="store_true", help="regtest: alpha's RPC as our own node (--node-rpc)")
+    ap.add_argument("--own-esplora", default="", metavar="URL",
+                    help="signet: our own mempool-electrs on this machine (http://localhost:PORT), the first "
+                         "server and the first to get packages, operator this-machine; the public servers "
+                         "stay listed as the second operator (docs/CHAIN-SERVERS.md)")
     ap.add_argument("--test-outage", action="append", default=[], metavar="STEP:WHO:SECONDS",
                     help="regtest: once STEP is recorded, the look-alikes WHO (all, alpha, beta) drop every "
                          "connection for SECONDS")
     ap.add_argument("--test-restart-after", default="", metavar="STEP",
                     help="regtest: once STEP is recorded the driver stops and starts again from state.json")
-    ap.add_argument("--server", action="append", default=[], metavar="URL=OPERATOR",
-                    help="signet: a chain server, in order (the first is asked first and takes packages first); "
-                         "repeat for each. Default the two public servers (mempool.space, blockstream.info). A server "
-                         "on this machine (http://127.0.0.1:PORT, our own mempool-electrs) is the operator \"you\"; "
-                         "at least two operators and one public server. With more than two, each program, tool and "
-                         "ledger is given those that answer when it starts, if they are still two operators with a "
-                         "public one")
+    ap.add_argument("--server", action="append", default=[], metavar="URL",
+                    help="signet: a public chain server, in order; repeat for each (default mempool.space and "
+                         "blockstream.info). Its operator is derived from its host as the programs do (URL=NAME "
+                         "only checks it). No user or password in a URL. At least two public operators; with more "
+                         "than two servers, each program, gz-chain and ledger gets those that answer, if two public "
+                         "operators are among them. Our own server: --own-esplora")
     ap.add_argument("--start-gap-s", type=int, default=None,
                     help="start the factories of one run area (the folder holding --out) one at a time, from the "
                          "host's start to the last join, and at least this many seconds apart (default: no gate)")
@@ -2865,6 +2941,13 @@ def main():
         ap.error("--ledger-timeout-s is 1 to 3600, --ledger-retries 0 to 100")
     if bool(args.node_rpc) != bool(args.node_cookie) or (args.node_rpc and args.chain != "signet"):
         ap.error("--node-rpc and --node-cookie go together, on signet (regtest: --test-node-rpc)")
+    if args.own_esplora:
+        if args.chain != "signet":
+            ap.error("--own-esplora is for signet (regtest has its own look-alikes)")
+        try:
+            own_esplora_url(args.own_esplora)
+        except ValueError as e:
+            ap.error(str(e))
     if args.poll_s < 30 and args.chain == "signet":
         ap.error("--poll-s is at least 30 on signet (the public servers' load)")
     if args.chain == "signet":
@@ -2923,8 +3006,8 @@ def main():
             chain = SignetBackend(args.out, rec, args.fund_cmd, args.change_index, args.poll_s,
                                   args.net_patience_s or 21600, node=node,
                                   tip_cache=os.path.join(os.path.dirname(args.out), ".chain-tip.json"),
-                                  servers=servers)
-            rec.log("driver", "chain servers, in order: %s" % ", ".join("%s (%s)" % s for s in servers))
+                                  servers=servers, own=args.own_esplora)
+            rec.log("driver", "chain servers, in order: %s" % ", ".join("%s (%s)" % x for x in chain.servers))
         if args.net_patience_s:
             chain.patience_s = args.net_patience_s
         chain.out, chain.fund_cmd, chain.change, chain.fund_timeout_s = (args.out, args.fund_cmd, args.change_index,
