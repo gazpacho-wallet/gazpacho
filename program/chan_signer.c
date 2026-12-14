@@ -11,7 +11,17 @@
  * Stand-ins until the held tree and the factory's terms are built (SL2-B9):
  * the member's payout_script is BIP 86 of its own factory key and its CH-16
  * receive key K is its delayed basepoint for channel index c + 100, as
- * tests/channel/ch_world.h makes them. */
+ * tests/channel/ch_world.h makes them.
+ *
+ * Both stand-ins are test-build only (G35, B0-5; revlkb Low 2): this file is
+ * compiled into the test libraries alone (program/CMakeLists.txt), and the
+ * tripwire below stops it from reaching a release build while they stand.
+ * The first production channel replaces them with K from the receive
+ * allocator and the slot's own payout_script, never the factory key
+ * (docs/notes/lobby-keys-check.md 6, P-2 and P-3). */
+#ifndef GZP_TEST_BUILD
+#error "program/chan_signer.c still carries the K and payout_script stand-ins: test builds only (lobby-keys-check.md 6, P-2, P-3)"
+#endif
 #include "chan_signer.h"
 
 #include "gazpacho/signer_channel.h"

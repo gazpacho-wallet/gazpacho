@@ -123,6 +123,7 @@ static const char *att_code(uint8_t code)
     case GZ_ATT_WATCH_DROPPED: return "watch_dropped";
     case GZ_ATT_WATCH_BUDGET_FULL: return "watch_budget_full";
     case GZ_ATT_FUNDED_NOT_LIVE: return "funded_not_live";
+    case GZ_ATT_GATE_FAILED: return "gate_failed";
     default: return NULL;
     }
 }
@@ -131,7 +132,8 @@ static const char *att_code(uint8_t code)
  * lobby's slot gone. Every other code's item names its lobby, else it is left out (no_lobby). */
 static int att_lobby_optional(uint8_t code)
 {
-    return code == GZ_ATT_FUNDING_UNWATCHED || code == GZ_ATT_WATCH_DROPPED || code == GZ_ATT_FUNDED_NOT_LIVE;
+    return code == GZ_ATT_FUNDING_UNWATCHED || code == GZ_ATT_WATCH_DROPPED || code == GZ_ATT_FUNDED_NOT_LIVE ||
+           code == GZ_ATT_GATE_FAILED;
 }
 
 /* The lobby's role: its own view says it (kind 2 joined, kind 3 hosted);
@@ -243,6 +245,9 @@ static int att_build(const gzp_view_t *v, const gzp_view_obj_t *o, gzp_attention
         txid[64] = 0;
         ap(params, cap, &w, "%s\"funding_txid\":\"%s\",\"why\":\"%s\"", w > 1 ? "," : "", txid, whys[y.data[0]]);
     }
+    /* gate_failed (11.4): the factory's id when the core kept one */
+    if (code == GZ_ATT_GATE_FAILED && gz_rec_find(all, GZ_VAT_FACTORY_ID, &f) == 1 && printable_id(f.data, f.len))
+        ap(params, cap, &w, "%s\"factory_id\":\"%.*s\"", w > 1 ? "," : "", (int)f.len, (const char *)f.data);
     /* watch_dropped, one item for every lobby dropped (round 6, ruling 50): how many, and the newest */
     if (code == GZ_ATT_WATCH_DROPPED && gz_rec_find(all, GZ_VAT_DROPS, &f) == 1 && f.len == 4)
         ap(params, cap, &w, "%s\"count\":%lu", w > 1 ? "," : "", (unsigned long)gz_get_u32(f.data));
