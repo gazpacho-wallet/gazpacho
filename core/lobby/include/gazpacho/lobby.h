@@ -441,6 +441,8 @@ typedef struct {
     void *seat_ctx;
     /* The most tree transactions its signer signs (0: no limit): terms whose target needs more do not
      * open (terms.md 7, gz_terms_policy_t.max_tree_nodes). */
+    /* The name is historical: an ITEM cap since B0-2, the most group-signature items the signer
+     * signs in one round (the tree's transactions, and under design 2 its payouts too). */
     uint32_t max_tree_nodes;
 } gz_lobby_host_config_t;
 
@@ -584,7 +586,7 @@ typedef struct {
     uint32_t key_epoch, key_index;   /* of the contribution key: CONNECT names them */
     int auto_join;
     uint32_t test_ready_cap;         /* tests only (the node sets it in test builds): see node.h */
-    uint32_t max_tree_nodes;         /* as the host's: terms past it are refused before any seat */
+    uint32_t max_tree_nodes;         /* as the host's (an item cap, B0-2): terms past it are refused before any seat */
 } gz_lobby_member_config_t;
 
 typedef struct {
@@ -633,7 +635,7 @@ typedef struct {
     int factory_fresh;               /* the factory key was derived in this run, at the first ready (the node logs it) */
     uint8_t seat_bind_c[64];         /* seat_key field 10: the first ready's bind_by_contribution, sent in every
                                       * later ready byte for byte (BD3, review H1) */
-    uint32_t max_tree_nodes;         /* the config's (M2) */
+    uint32_t max_tree_nodes;         /* the config's (M2; an item cap, B0-2) */
     int heard_here;                  /* the host sent this lobby a message on this connection */
     int hello_tries;                 /* hellos asked again on this connection, unanswered */
     int retry_join;                  /* the retry timer is for a join refused for a limit */

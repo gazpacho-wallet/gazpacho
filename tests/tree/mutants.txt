@@ -595,4 +595,4 @@ b0-2-kp-not-counted	core/tree/terms.c	return t + 1u + (t - 1u) + 2u * p->n_membe
 b0-2-spare-not-counted	core/tree/terms.c	return t + 1u + (t - 1u) + 2u * p->n_members;	return t + 1u + (t - 1u) + p->n_members;
 b0-2-interim-counts-payouts	core/tree/terms.c	if (profile != GZ_TREE_PROFILE_D2) return t;	if (0) return t;
 b0-2-boundary	core/tree/terms.c	return gz_tree_item_count(&p, profile) > max_items ?	return gz_tree_item_count(&p, profile) >= max_items ?
-b0-2-profile-ignored	core/tree/terms.c	return gz_terms_check_tree_items(t, gz_tree_member_profile(t), max_nodes);	return gz_terms_check_tree_items(t, GZ_TREE_PROFILE_D2, max_nodes);
+b0-2-profile-ignored	core/tree/terms.c	return gz_terms_check_tree_items(t, gz_tree_member_profile(t), max_items);	return gz_terms_check_tree_items(t, GZ_TREE_PROFILE_D2, max_items);

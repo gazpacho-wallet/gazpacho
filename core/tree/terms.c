@@ -281,12 +281,12 @@ uint8_t gz_tree_member_profile(const gz_terms_outer_t *o)
     return GZ_TREE_PROFILE_INTERIM;
 }
 
-gz_terms_err_t gz_terms_check_tree_size(const gz_terms_outer_t *t, uint32_t max_nodes)
+gz_terms_err_t gz_terms_check_tree_size(const gz_terms_outer_t *t, uint32_t max_items)
 {
     if (!t) return GZ_TERMS_E_ARGUMENT;
     /* the profile a member signs these terms under: INTERIM until a design-2
      * lobby profile exists, and then the payouts count too (B0-2) */
-    return gz_terms_check_tree_items(t, gz_tree_member_profile(t), max_nodes);
+    return gz_terms_check_tree_items(t, gz_tree_member_profile(t), max_items);
 }
 
 gz_terms_err_t gz_terms_check_outer(const gz_terms_outer_t *t, const gz_terms_policy_t *pol)
