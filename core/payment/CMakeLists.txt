@@ -58,3 +58,9 @@ endforeach()
 gz_pay_test(test_payment_onion test_payment_onion.c)
 gz_pay_test(test_payment_reuse test_payment_reuse.c 12)
 gz_pay_test(test_payment_deadline test_payment_deadline.c 13)
+# T-B0-5 items 7 to 9 (local-api.md 4.10, B0-4): the idle lock's controller
+# (core/lock) over the real engines; the freeze's rule-off build (15) shows the
+# release the freeze prevents
+gz_pay_test(test_payment_lock test_payment_lock.c 15)
+target_link_libraries(test_payment_lock PRIVATE gazpacho_lock)
+target_link_libraries(test_payment_lock_off15 PRIVATE gazpacho_lock)

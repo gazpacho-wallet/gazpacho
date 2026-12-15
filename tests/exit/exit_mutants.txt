@@ -334,3 +334,25 @@ dated-no-rederive ## exit_engine.c ## if (dated(x) && x->path_on) { ## if (0) {
 dated-no-coin-counted ## exit_engine.c ## return dated_fallback(x, i, out);      /* no coin, or locked: an outcome */ ## { x->port_refused++; return dated_fallback(x, i, out); }
 dated-unprotected-silent ## exit_engine.c ## return log_note(x, out, "exit_dated_unprotected"); ## return GZ_OK;
 dated-first-anchor-only ## exit_engine.c ## return dated(x) ? dated_push(x, i, out) : send_step(x, i, out); ## return send_step(x, i, out);
+
+# B10, the deadline list (storage-encryption.md 8.7.2; local-api.md 4.10 IL-8; test_w3_deadlines)
+xb-dl-write-any-kind ## exit_bundle.c ## if (!dl_kind_ok(dl[i].kind) || !dl[i].deadline) return GZ_XB_ARGUMENT; ## if (!dl[i].deadline) return GZ_XB_ARGUMENT;
+xb-dl-write-zero-deadline ## exit_bundle.c ## if (!dl_kind_ok(dl[i].kind) || !dl[i].deadline) return GZ_XB_ARGUMENT; ## if (!dl_kind_ok(dl[i].kind)) return GZ_XB_ARGUMENT;
+xb-dl-read-any-kind ## exit_bundle.c ## if (!dl_kind_ok(out[i].kind) || !out[i].deadline) return -1; ## if (!out[i].deadline) return -1;
+xb-dl-read-zero-deadline ## exit_bundle.c ## if (!dl_kind_ok(out[i].kind) || !out[i].deadline) return -1; ## if (!dl_kind_ok(out[i].kind)) return -1;
+xb-dl-read-partial-entry ## exit_bundle.c ## if (f != 1 || v.len == 0 || v.len % GZ_XB_DL_LEN != 0) return -1; ## if (f != 1 || v.len == 0) return -1;
+xb-dl-read-past-room ## exit_bundle.c ## if (k > cap || k > GZ_XB_MAX_DEADLINES) return -1; ## if (k > GZ_XB_MAX_DEADLINES) return -1;
+xb-dl-read-any-format ## exit_bundle.c ## if (gz_xb_contents_get(contents, 0, &e) < 0) return -1; ## (void)e;
+xb-dl-field-unknown ## exit_bundle.c ## return t == C_FORMAT || t == C_DEADLINES || (t >= C_FIRST ## return t == C_FORMAT || (t >= C_FIRST
+xb-dl-unlock-by-latest ## exit_bundle.c ## if (dl[i].deadline && (!e || dl[i].deadline < e)) e = dl[i].deadline; ## if (dl[i].deadline && (!e || dl[i].deadline > e)) e = dl[i].deadline;
+xb-dl-h-dropped ## exit_bundle.c ## gz_put_u32(e + 9, dl[i].h); ## gz_put_u32(e + 9, 0);
+# B10's next list (local-api.md 4.10 IL-8; revlbb M2, revlba L-3; test_b10_merge)
+xb-dl-merge-remove-unheld ## exit_bundle.c ## if (have_rec && !dl_has(snap, n_snap, &old[k]) && !dl_has(cur, n_cur, &old[k])) continue; ## if (!dl_has(cur, n_cur, &old[k])) continue;
+xb-dl-merge-remove-any-batch ## exit_bundle.c ## if (have_rec && !dl_has(snap, n_snap, &old[k]) && !dl_has(cur, n_cur, &old[k])) continue; ## if (!dl_has(snap, n_snap, &old[k]) && !dl_has(cur, n_cur, &old[k])) continue;
+xb-dl-merge-remove-early ## exit_bundle.c ## if (have_rec && !dl_has(snap, n_snap, &old[k]) && !dl_has(cur, n_cur, &old[k])) continue; ## if (have_rec && !dl_has(cur, n_cur, &old[k])) continue;
+# survivor: xb-dl-merge-remove-held equivalent (order only): an entry the engine still reports (cur) that the batch's record no longer names is dropped from its place, then added again by the cur loop below with the same values at the end; the list holds the same entries, and nothing reads B10's order (gz_xb_unlock_by takes the minimum, the locked watcher counts and takes the minimum)
+xb-dl-merge-remove-held ## exit_bundle.c ## if (have_rec && !dl_has(snap, n_snap, &old[k]) && !dl_has(cur, n_cur, &old[k])) continue; ## if (have_rec && !dl_has(snap, n_snap, &old[k])) continue;
+xb-dl-merge-no-update ## exit_bundle.c ## if (j < n) out[j] = cur[k]; ## if (j < n) (void)0;
+xb-dl-merge-no-add ## exit_bundle.c ## else if (n < cap) out[n++] = cur[k]; ## else (void)0;
+xb-dl-merge-same-by-a ## exit_bundle.c ## return x->kind == y->kind && x->a == y->a && x->b == y->b; ## return x->kind == y->kind && x->a == y->a;
+xb-dl-merge-past-cap ## exit_bundle.c ## for (size_t k = 0; old && k < n_old && n < cap; k++) { ## for (size_t k = 0; old && k < n_old; k++) {

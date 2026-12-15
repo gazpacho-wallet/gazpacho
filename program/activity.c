@@ -25,7 +25,7 @@ static const char *kind_name(unsigned k)
         [GZ_ACT_PAUSED] = "paused", [GZ_ACT_RESUMED] = "resumed", [GZ_ACT_LOBBY_OPENED] = "lobby_opened",
         [GZ_ACT_VALUES_MOVED] = "values_moved", [GZ_ACT_READY_CHECK_RUN] = "ready_check_run",
         [GZ_ACT_FUNDED] = "funded", [GZ_ACT_FUNDING_SPENT_BACK] = "funding_spent_back",
-        [GZ_ACT_DROPPED_FOR_ROOM] = "lobby_dropped_for_room",
+        [GZ_ACT_DROPPED_FOR_ROOM] = "lobby_dropped_for_room", [GZ_ACT_WALLET_LOCKED] = "wallet_locked",
         /* B0-10 (local-api.md 19.2) */
         [GZ_ACT_OLD_STATE_ANSWERED] = "old_state_answered", [GZ_ACT_EXIT_STEP_SENT] = "exit_step_sent",
         [GZ_ACT_PAYOUT_SENT] = "payout_sent", [GZ_ACT_FEE_BUMPED] = "fee_bumped",
@@ -44,7 +44,7 @@ static const char *rule_name(unsigned r)
 {
     static const char *const N[GZ_RULE_MAX + 1] = {
         NULL, "my_conditions", "joining_was_consent", "fixed_safety_check", "confirmations_required", "start_rule",
-        "pause", "host_funding_auto", "funding_deadline", "watch_budget",
+        "pause", "host_funding_auto", "funding_deadline", "watch_budget", "idle_lock",
         [GZ_RULE_BREACH_PENALTY] = "breach_penalty", [GZ_RULE_EXIT_PROCEDURE] = "exit_procedure",
         [GZ_RULE_FEE_CAP] = "fee_cap"};
     return r <= GZ_RULE_MAX ? N[r] : NULL;
