@@ -200,10 +200,18 @@ void gz_terms_current_digest(const uint8_t *current, size_t n, uint8_t out[32]);
 
 /* The section 4.3 check alone, on a decoded table (used by the decoder). */
 gz_terms_err_t gz_terms_check_shapes(const gz_shape_entry_t *e, size_t n_entries, uint16_t target);
-/* GZ_TERMS_E_TREE_SIZE if the target's tree needs more than `max_nodes` transactions: a signer that
+/* GZ_TERMS_E_TREE_SIZE if the target's tree needs more than `max_items` items (B0-2: its transactions,
+ * and under the design-2 profile its payouts and distribution too, gz_tree_item_count): a signer that
  * signs at most so many refuses such terms when the lobby opens and when a member receives them, never
  * at the first check (review A of PR 52, M2). Run after the terms' own checks. */
-gz_terms_err_t gz_terms_check_tree_size(const gz_terms_outer_t *t, uint32_t max_nodes);
+gz_terms_err_t gz_terms_check_tree_size(const gz_terms_outer_t *t, uint32_t max_items);
+/* B0-2 (docs/full-scope/05-member-cap.md section 3, step 1): the same count
+ * in ITEMS, the group-signature items one creation round signs, under a tree
+ * profile (GZ_TREE_PROFILE_*): the tree's transactions, and under D2 also
+ * every payout and the distribution (gz_tree_item_count). The check above is
+ * this under the profile the member signs the terms under
+ * (gz_tree_member_profile). */
+gz_terms_err_t gz_terms_check_tree_items(const gz_terms_outer_t *t, uint8_t profile, uint32_t max_items);
 
 struct gz_tree_crypto;  /* tree.h */
 

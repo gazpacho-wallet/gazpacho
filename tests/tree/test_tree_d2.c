@@ -27,8 +27,8 @@
  * satoshi at 0.1 sat/vB (funding 804,835 with P(R) = 253): the distribution
  * 201,143 and 3 x 201,142, the root outputs' tree payouts 2 x 201,016, the
  * depth-1 outputs' 200,763, each channel and spare payout exactly 100,000,
- * the host nothing anywhere; no payout on the leaf kickoff's output into the
- * leaf transaction nor on an anchor. Every T1 shape 3 to 16 at 100, 1,000
+ * the host nothing anywhere; the kickoff payout on the leaf kickoff's output
+ * into the leaf transaction, 200,510 (B0-1), and none on an anchor. Every T1 shape 3 to 16 at 100, 1,000
  * and 10,000 sat/kvB: every satoshi of each spent output accounted for, every
  * member at least its payout capacity, every channel payout at least
  * channel_sat. Refusals: a spare that cannot pay 546 gets no payout; 231
@@ -521,7 +521,7 @@ static void conserved(const gz_payout_t *p)
 static void b3_t1_4_table(void)
 {
     gz_tree_build_in_t in;
-    uint32_t i, m, n_tree = 0, n_chan = 0, n_spare = 0;
+    uint32_t i, m, n_tree = 0, n_chan = 0, n_spare = 0, n_kick = 0;
     CHECK(gz_tree_payout_reserve(100) == 253 && gz_tree_payout_reserve(1000) == 365 && gz_tree_payout_reserve(10000) == 1490);
     d2_funded(4, 100, 100000, &in);
     CHECK(in.funding_amount == 804835);
@@ -534,7 +534,8 @@ static void b3_t1_4_table(void)
     }
     CHECK(TREE.node[0].spent_amount == 804835 && TREE.node[0].out_amount[0] == 402289 && TREE.node[0].out_amount[1] == 402289);
     CHECK(gz_tree_payouts(&TREE, END, 100, &PAY) == GZ_PAYOUT_OK);
-    CHECK(PAY.n == 15 && PAY.end_height == END && PAY.tree_feerate == 100);
+    /* 19: the distribution, 6 tree payouts, 4 kickoff payouts (B0-1), 4 channel, 4 spare */
+    CHECK(PAY.n == 19 && PAY.end_height == END && PAY.tree_feerate == 100);
     /* The distribution: 201,143 to the first member, 201,142 to the others, fee 26, anchor 240. */
     CHECK(PAY.p[0].kind == GZ_PAYOUT_DISTRIBUTION && payout_of(-1, 0) == &PAY.p[0]);
     CHECK(PAY.p[0].spent_amount == 804835 && PAY.p[0].first == 0 && PAY.p[0].count == 4);
@@ -550,13 +551,22 @@ static void b3_t1_4_table(void)
         conserved(p);
         CHECK(memcmp(p->spent_txid, nd->txid, 32) == 0 && p->spent_amount == nd->out_amount[p->vout]);
         CHECK(memcmp(p->spent_script, nd->out_script[p->vout], 34) == 0);
-        CHECK(nd->out_kind[p->vout] != GZ_OUT_STATE && nd->out_kind[p->vout] != GZ_OUT_ANCHOR);
+        CHECK(nd->out_kind[p->vout] != GZ_OUT_ANCHOR);
+        CHECK((nd->out_kind[p->vout] == GZ_OUT_STATE) == (nd->kind == GZ_NODE_LEAF_KICKOFF));
         switch (p->kind) {
         case GZ_PAYOUT_TREE:
             n_tree++;
             if (p->node == 0) {   /* the root's outputs: two members each */
                 CHECK(p->spent_amount == 402289 && p->count == 2 && p->fee == 17);
                 for (m = p->first; m < p->first + 2u; m++) CHECK(gz_payout_amount(&PAY, p, m) == 201016);
+            } else if (nd->kind == GZ_NODE_LEAF_KICKOFF) {
+                /* the kickoff payout (B0-1, KP 4 (a)): 200,763 - 13 - 240 = 200,510 */
+                n_kick++;
+                CHECK(p->vout == 0 && p->spent_amount == 200763 && p->count == 1 && p->fee == 13 && p->anchor == 240);
+                CHECK(p->first == TREE.node[TREE.leaf_state[p->first]].first);
+                CHECK(TREE.node[TREE.leaf_state[p->first]].parent == p->node);
+                CHECK(gz_payout_amount(&PAY, p, p->first) == 200510);
+                CHECK(memcmp(p->internal, TREE.node[TREE.leaf_state[p->first]].internal, 32) == 0 && !p->has_merkle);
             } else {              /* a depth-1 kickoff's outputs: one member */
                 CHECK(p->spent_amount == 201016 && p->count == 1 && p->fee == 13);
                 CHECK(gz_payout_amount(&PAY, p, p->first) == 200763);
@@ -579,10 +589,11 @@ static void b3_t1_4_table(void)
         for (m = 0; m < 4; m++)
             if (m < p->first || m >= (uint32_t)p->first + p->count) CHECK(gz_payout_amount(&PAY, p, m) == 0);
     }
-    CHECK(n_tree == 6 && n_chan == 4 && n_spare == 4);
-    /* No payout on a leaf kickoff (its output goes into the leaf transaction). */
+    CHECK(n_tree == 10 && n_kick == 4 && n_chan == 4 && n_spare == 4);
+    /* The kickoff payout on each leaf kickoff's output 0 into its leaf
+     * transaction, none on its anchor. */
     for (i = 0; i < TREE.n_nodes; i++)
-        if (TREE.node[i].kind == GZ_NODE_LEAF_KICKOFF) CHECK(payout_of((int)i, 0) == NULL && payout_of((int)i, 1) == NULL);
+        if (TREE.node[i].kind == GZ_NODE_LEAF_KICKOFF) CHECK(payout_of((int)i, 0) != NULL && payout_of((int)i, 1) == NULL);
     /* The host's worst case (1.5): the members get the funding less 266. */
     {
         uint64_t to_members = 0;
@@ -626,7 +637,10 @@ static void b3_every_shape(void)
                 n_spare += p->kind == GZ_PAYOUT_SPARE;
             }
             CHECK(PAY.p[0].kind == GZ_PAYOUT_DISTRIBUTION && PAY.p[0].count == n);
-            CHECK(n_chan == n && n_spare == n && n_tree == kick_children && PAY.n == 1 + n_tree + 2 * n);
+            /* a tree payout on every fixed kickoff's child output and a kickoff
+             * payout on every leaf kickoff's (B0-1): T - 1 in all */
+            CHECK(n_chan == n && n_spare == n && n_tree == kick_children + n && n_tree == TREE.n_nodes - 1u);
+            CHECK(PAY.n == 1 + n_tree + 2 * n);
         }
 }
 
@@ -642,10 +656,10 @@ static void b3_refusals(void)
     TREE.node[leaf].out_amount[1] = 799;
     CHECK(gz_tree_payouts(&TREE, END, 100, &PAY) == GZ_PAYOUT_OK);
     p = payout_of((int)leaf, 1);
-    CHECK(p && p->kind == GZ_PAYOUT_SPARE && gz_payout_amount(&PAY, p, 2) == 546 && PAY.n == 15);
+    CHECK(p && p->kind == GZ_PAYOUT_SPARE && gz_payout_amount(&PAY, p, 2) == 546 && PAY.n == 19);
     TREE.node[leaf].out_amount[1] = 798;
     CHECK(gz_tree_payouts(&TREE, END, 100, &PAY) == GZ_PAYOUT_OK);
-    CHECK(payout_of((int)leaf, 1) == NULL && PAY.n == 14);
+    CHECK(payout_of((int)leaf, 1) == NULL && PAY.n == 18);
     CHECK(payout_of((int)leaf, 0) != NULL);
     /* A channel that cannot pay 546: refused, not skipped. */
     TREE.node[leaf].out_amount[0] = 798;
@@ -890,7 +904,9 @@ static void signer_keys(void)
                         if (TREE.node[j].parent == p->node && TREE.node[j].parent_vout == p->vout) break;
                     CHECK(j < TREE.n_nodes);
                     if (j >= TREE.n_nodes) continue;
-                    CHECK(TREE.node[j].kind == GZ_NODE_FIXED || TREE.node[j].kind == GZ_NODE_LEAF_KICKOFF);
+                    /* a fixed or leaf kickoff, or (the kickoff payout, B0-1) a one-member leaf transaction */
+                    CHECK(TREE.node[j].kind == GZ_NODE_FIXED || TREE.node[j].kind == GZ_NODE_LEAF_KICKOFF
+                          || (TREE.node[j].kind == GZ_NODE_LEAF_STATE && TREE.node[j].count == 1));
                     first = TREE.node[j].first; count = TREE.node[j].count;
                 } else {
                     CHECK(TREE.node[p->node].kind == GZ_NODE_LEAF_STATE && TREE.node[p->node].count == 1);
@@ -1046,7 +1062,7 @@ static void c4_held_set(void)
         /* held exactly as built: passes, and the profile is design 2 */
         CHECK(gz_tree_held_d2_check(&h) == 1);
         CHECK(c4_profile(&h) == GZ_PROFILE_DESIGN2);
-        CHECK(C4_N == t_nodes + PAY.n && PAY.n == 1 + (TREE.n_nodes - 1 - n) + 2 * n);
+        CHECK(C4_N == t_nodes + PAY.n && PAY.n == 1 + (TREE.n_nodes - 1) + 2 * n);   /* the kickoff payouts too (B0-1) */
         /* every held transaction matters: a tree transaction, each payout, at
          * its lock time, its own output's amount and an anchor */
         CHECK(c4_with_byte(0, 10) == 0);
@@ -1193,6 +1209,182 @@ static void sim_ch_13_14_22(void)
     CHECK(gz_tree_zb_check(&in, 30000, 60000, &prof) == GZ_ZB_OK && prof == GZ_PROFILE_DESIGN2);
 }
 
+/* B0-1: the kickoff payout (docs/design-2026-12/KICKOFF-PAYOUT.md, exit.md
+ * 3.1, owner OD-1 (a)), classified by its child (INVERSION-PLACEMENT.md 6). */
+static void b0_1_kickoff_payout(void)
+{
+    gz_tree_build_in_t in;
+    gz_tree_node_t c;
+    const gz_payout_t *kp, *ch, *sp;
+    uint32_t m, leaf, ko;
+    int32_t at;
+    /* The classification: a relative lock of at most 1 block is fixed. */
+    memset(&c, 0, sizeof c);
+    c.count = 1;
+    c.nsequence = 1;           CHECK(gz_tree_payout_on_child(GZ_OUT_STATE, &c) == 1);
+    CHECK(gz_tree_payout_on_child(GZ_OUT_CHILD, &c) == 1);
+    c.nsequence = 0;           CHECK(gz_tree_payout_on_child(GZ_OUT_STATE, &c) == 1);
+    c.nsequence = 0xfffffffeu; CHECK(gz_tree_payout_on_child(GZ_OUT_STATE, &c) == 1);   /* bit 31: no lock */
+    c.nsequence = 0x80000090u; CHECK(gz_tree_payout_on_child(GZ_OUT_STATE, &c) == 1);
+    c.nsequence = 2;           CHECK(gz_tree_payout_on_child(GZ_OUT_STATE, &c) == 0);   /* above 1: none */
+    CHECK(gz_tree_payout_on_child(GZ_OUT_CHILD, &c) == 0);
+    c.nsequence = 144;         CHECK(gz_tree_payout_on_child(GZ_OUT_STATE, &c) == 0);
+    c.nsequence = 0x00010001u; CHECK(gz_tree_payout_on_child(GZ_OUT_STATE, &c) == 1);   /* bits 16-21 ignored by BIP 68 */
+    c.nsequence = 0x00400001u; CHECK(gz_tree_payout_on_child(GZ_OUT_STATE, &c) == 0);   /* time-based: not fixed */
+    c.nsequence = 1;
+    c.count = 2;               CHECK(gz_tree_payout_on_child(GZ_OUT_STATE, &c) == 0);   /* K = 2: the 1.1.0 blocker */
+    CHECK(gz_tree_payout_on_child(GZ_OUT_CHILD, &c) == 1);                             /* an upper kickoff: any K */
+    c.count = 1;
+    CHECK(gz_tree_payout_on_child(GZ_OUT_CHANNEL, &c) == 0 && gz_tree_payout_on_child(GZ_OUT_LSTOCK, &c) == 0);
+    CHECK(gz_tree_payout_on_child(GZ_OUT_ANCHOR, &c) == 0 && gz_tree_payout_on_child(GZ_OUT_STATE, NULL) == 0);
+    /* The payout invariant, AC6's three vectors (rule 0) and rule 1's two. */
+    CHECK(gz_payout_invariant_ok(200510, 200000));      /* case 1: K = 1 kickoff payout */
+    CHECK(gz_payout_invariant_ok(201016, 200763));      /* case 2: the root output's payout */
+    CHECK(!gz_payout_invariant_ok(200255, 274616));     /* case 3: K = 2 after a sale: refused */
+    CHECK(gz_payout_invariant_ok(101056, 100546) && gz_payout_invariant_ok(101562, 101309));
+    CHECK(gz_payout_invariant_ok(100546, 100546) && !gz_payout_invariant_ok(100545, 100546));
+    /* "No payout when the child's lock is above 1": a leaf transaction with
+     * nSequence 2 gets no kickoff payout; the builder refuses the whole tree
+     * (no design-2 tree has such a child yet: 03's timed levels), so nothing
+     * is signed on that output. */
+    d2_funded(4, 100, 100000, &in);
+    TREE.node[TREE.leaf_state[1]].nsequence = 2;
+    CHECK(gz_tree_payouts(&TREE, END, 100, &PAY) == GZ_PAYOUT_NOT_D2 && PAY.n == 0);
+    TREE.node[TREE.leaf_state[1]].nsequence = 144;
+    CHECK(gz_tree_payouts(&TREE, END, 100, &PAY) == GZ_PAYOUT_NOT_D2 && PAY.n == 0);
+    /* Rule 0 (the builder today), T1-4: each member's kickoff payout pays
+     * 200,510 and the leaf transaction's state at E 200,000; the checker
+     * accepts every member's path with it. */
+    payout_scripts(4);
+    d2_funded(4, 100, 100000, &in);
+    CHECK(gz_tree_payouts(&TREE, END, 100, &PAY) == GZ_PAYOUT_OK && PAY.n == 19);
+    for (m = 0; m < 4; m++) {
+        leaf = TREE.leaf_state[m];
+        ko = (uint32_t)TREE.node[leaf].parent;
+        kp = payout_of((int)ko, 0);
+        ch = payout_of((int)leaf, 0);
+        sp = payout_of((int)leaf, 1);
+        CHECK(kp && ch && sp && kp->kind == GZ_PAYOUT_TREE && kp->first == m && kp->count == 1);
+        if (!kp || !ch || !sp) return;
+        CHECK(gz_payout_amount(&PAY, kp, m) == 200510);
+        CHECK(gz_payout_amount(&PAY, ch, m) + gz_payout_amount(&PAY, sp, m) == 200000);
+        CHECK(gz_payout_tx(&PAY, kp, (const uint8_t(*)[34])SCRIPTS, TXBUF, sizeof TXBUF, &(size_t){0}, ITX, ITX + 32)
+              == GZ_PAYOUT_OK);
+        CHECK(gz_tree_d2_payout_check(&TREE, &PAY, (const uint8_t(*)[34])SCRIPTS, m, TXBUF, sizeof TXBUF, &at) == GZ_CHK_OK);
+    }
+    /* The invariant at the checker: the leaf transaction's spare raised by
+     * 511 (the leaf kickoff's output unchanged), so its state at E pays
+     * 200,511 against the kickoff payout's 200,510: refused at the leaf
+     * kickoff; by 510 (200,510 against 200,510): accepted. */
+    leaf = TREE.leaf_state[2];
+    ko = (uint32_t)TREE.node[leaf].parent;
+    TREE.node[leaf].out_amount[1] += 511;
+    CHECK(gz_tree_payouts(&TREE, END, 100, &PAY) == GZ_PAYOUT_OK);
+    CHECK(gz_payout_amount(&PAY, payout_of((int)ko, 0), 2) == 200510);
+    CHECK(gz_tree_d2_payout_check(&TREE, &PAY, (const uint8_t(*)[34])SCRIPTS, 2, TXBUF, sizeof TXBUF, &at)
+          == GZ_CHK_C2_CAPACITY && at == (int32_t)ko);
+    TREE.node[leaf].out_amount[1] -= 1;
+    CHECK(gz_tree_payouts(&TREE, END, 100, &PAY) == GZ_PAYOUT_OK);
+    CHECK(gz_tree_d2_payout_check(&TREE, &PAY, (const uint8_t(*)[34])SCRIPTS, 2, TXBUF, sizeof TXBUF, &at) == GZ_CHK_OK);
+    /* Rule 1's amounts (#215 section 12; terms.md 4.2a T8), set into the
+     * leaves of the same tree (the builder of rule 1 is B0-3's): the leaf
+     * transaction pays 100,253 + 799 + 240 from 101,309, the leaf kickoff's
+     * output. The kickoff payout pays 101,056 (fee 13, anchor 240), the
+     * channel payout 100,000 and the spare payout 546: 101,056 >= 100,546. */
+    d2_funded(4, 100, 100000, &in);
+    for (m = 0; m < 4; m++) {
+        gz_tree_node_t *st = &TREE.node[TREE.leaf_state[m]];
+        st->out_amount[1] = 799;
+        st->spent_amount = 101309;
+        TREE.node[st->parent].out_amount[0] = 101309;
+    }
+    CHECK(gz_tree_payouts(&TREE, END, 100, &PAY) == GZ_PAYOUT_OK && PAY.n == 19);
+    for (m = 0; m < 4; m++) {
+        leaf = TREE.leaf_state[m];
+        kp = payout_of(TREE.node[leaf].parent, 0);
+        CHECK(kp && kp->spent_amount == 101309 && kp->fee == 13 && kp->anchor == 240);
+        if (!kp) return;
+        CHECK(gz_payout_amount(&PAY, kp, m) == 101056);
+        CHECK(gz_payout_amount(&PAY, payout_of((int)leaf, 0), m) == 100000);
+        CHECK(gz_payout_amount(&PAY, payout_of((int)leaf, 1), m) == 546);
+        CHECK(gz_tree_d2_payout_check(&TREE, &PAY, (const uint8_t(*)[34])SCRIPTS, m, TXBUF, sizeof TXBUF, &at) == GZ_CHK_OK);
+    }
+    /* At 1,000 and 10,000 sat/kvB (rule 0), the figures stated (revkpa N3): each leaf output the
+     * channel plus P(R) = ceil(R x 125 / 1000) + 240 (terms.md 4.2), 100,365 (101,490 at 10,000); the
+     * leaf kickoff's output with the leaf transaction's 167 vB (DESIGN-2-BUILD 1.4) and its anchor,
+     * 2 x 100,365 + 167 + 240 = 201,137 (2 x 101,490 + 1,670 + 240 = 204,890); the kickoff payout less
+     * its 124 vB and anchor, 201,137 - 124 - 240 = 200,773 (204,890 - 1,240 - 240 = 203,410). */
+    for (m = 0; m < 2; m++) {
+        static const uint64_t R[2] = {1000, 10000}, OUT[2] = {201137, 204890}, KP[2] = {200773, 203410};
+        d2_funded(4, R[m], 100000, &in);
+        CHECK(gz_tree_payouts(&TREE, END, R[m], &PAY) == GZ_PAYOUT_OK && PAY.n == 19);
+        leaf = TREE.leaf_state[3];
+        kp = payout_of(TREE.node[leaf].parent, 0);
+        CHECK(TREE.node[TREE.node[leaf].parent].out_amount[0] == OUT[m]);
+        CHECK(kp && kp->spent_amount == OUT[m] && gz_payout_amount(&PAY, kp, 3) == KP[m]);
+    }
+}
+
+/* R-B0-2 (docs/full-scope/05-member-cap.md section 3, step 1): M2 counts the
+ * creation round's items under design 2, the builder's tier exactly. */
+static void b0_2_item_count(void)
+{
+    gz_terms_outer_t t;
+    gz_tree_params_t p;
+    gz_tree_build_in_t in;
+    uint32_t n;
+    t1_terms(&t);
+    /* Reconciled with the builder: every T1 size, 3 to 16 members, at three
+     * rates: the count is the tree's transactions plus gz_tree_payouts' payouts. */
+    for (n = 3; n <= 16; n++) {
+        static const uint64_t RATES[3] = {100, 1000, 10000};
+        for (size_t r = 0; r < 3; r++) {
+            CHECK(gz_tree_params_profile(&t, n, GZ_TREE_PROFILE_D2, &p) == GZ_TREE_P_OK);
+            d2_funded(n, RATES[r], 100000, &in);
+            CHECK(gz_tree_payouts(&TREE, END, RATES[r], &PAY) == GZ_PAYOUT_OK);
+            CHECK(gz_tree_node_count(&p) == TREE.n_nodes);
+            CHECK(gz_tree_item_count(&p, GZ_TREE_PROFILE_D2) == (uint32_t)TREE.n_nodes + PAY.n);
+            CHECK(gz_tree_item_count(&p, GZ_TREE_PROFILE_D2) == 2u * TREE.n_nodes + 2u * n);
+            CHECK(gz_tree_item_count(&p, GZ_TREE_PROFILE_INTERIM) == TREE.n_nodes);
+        }
+    }
+    /* T1-4: 11 transactions and 19 payouts (the distribution, 6 tree payouts,
+     * 4 kickoff payouts, 4 channel and 4 spare payouts; 15 before B0-1), 30 items. */
+    CHECK(gz_tree_params_profile(&t, 4, GZ_TREE_PROFILE_D2, &p) == GZ_TREE_P_OK);
+    CHECK(gz_tree_node_count(&p) == 11 && gz_tree_item_count(&p, GZ_TREE_PROFILE_D2) == 30);
+    /* Shape [4] (T1 from 5 members; T = 3n - 3, items 8n - 6) at the signing
+     * engine's 64 items (GZ_SIGN_MAX_ITEMS): 8 members (58 items) accepted,
+     * 9 (66) refused, at the open as on receipt (both call this check). */
+    t.target = 8; CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_D2, 64) == GZ_TERMS_OK);
+    CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_D2, 58) == GZ_TERMS_OK);
+    CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_D2, 57) == GZ_TERMS_E_TREE_SIZE);
+    t.target = 9; CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_D2, 64) == GZ_TERMS_E_TREE_SIZE);
+    CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_D2, 66) == GZ_TERMS_OK);
+    /* The first-written R-B0-2, "10 accepted, 11 refused" at 64, counted no
+     * kickoff payout (2T + n: 64 and 71 items). With B0-1 they need 74 and 82. */
+    t.target = 10; CHECK(gz_tree_params_profile(&t, 10, GZ_TREE_PROFILE_D2, &p) == GZ_TREE_P_OK);
+    CHECK(gz_tree_node_count(&p) == 27 && 2u * 27u + 10u == 64u && gz_tree_item_count(&p, GZ_TREE_PROFILE_D2) == 74);
+    CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_D2, 64) == GZ_TERMS_E_TREE_SIZE);
+    CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_D2, 74) == GZ_TERMS_OK);
+    t.target = 11; CHECK(gz_tree_params_profile(&t, 11, GZ_TREE_PROFILE_D2, &p) == GZ_TREE_P_OK);
+    CHECK(gz_tree_item_count(&p, GZ_TREE_PROFILE_D2) == 82);
+    CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_D2, 74) == GZ_TERMS_E_TREE_SIZE);
+    /* INTERIM counts transactions only: 16 members, 45, fit 64; as design 2
+     * (122 items) they do not. gz_terms_check_tree_size uses the profile a
+     * member signs these terms under, INTERIM until a design-2 lobby profile
+     * exists, so no real lobby's limit moves before then. */
+    t.target = 16;
+    CHECK(gz_tree_params(&t, 16, &p) == GZ_TREE_P_OK && gz_tree_node_count(&p) == 45);
+    CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_INTERIM, 64) == GZ_TERMS_OK);
+    CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_INTERIM, 44) == GZ_TERMS_E_TREE_SIZE);
+    CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_D2, 64) == GZ_TERMS_E_TREE_SIZE);
+    CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_D2, 122) == GZ_TERMS_OK);
+    CHECK(gz_tree_member_profile(&t) == GZ_TREE_PROFILE_INTERIM);
+    CHECK(gz_terms_check_tree_size(&t, 64) == GZ_TERMS_OK && gz_terms_check_tree_size(&t, 44) == GZ_TERMS_E_TREE_SIZE);
+    CHECK(gz_terms_check_tree_items(NULL, GZ_TREE_PROFILE_D2, 64) == GZ_TERMS_E_ARGUMENT);
+    t.target = 17; CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_D2, 1000) == GZ_TERMS_E_UNFUNDABLE);   /* no shape */
+}
+
 int main(void)
 {
     gz_tree_secp_crypto(test_ctx(), &CR);
@@ -1208,5 +1400,7 @@ int main(void)
     signer_keys();
     c4_held_set();
     sim_ch_13_14_22();
+    b0_1_kickoff_payout();
+    b0_2_item_count();
     return check_done();
 }

@@ -120,6 +120,12 @@ gz_tree_p_err_t gz_tree_params_profile(const gz_terms_outer_t *t, uint32_t n_mem
                                        gz_tree_params_t *p);
 /* The number of tree transactions the rules build for the parameters' members (gz_tree_build's n_nodes). */
 uint32_t gz_tree_node_count(const gz_tree_params_t *p);
+/* B0-2: the items of the creation round for those members under a tree
+ * profile: T = gz_tree_node_count; under D2 2T + 2n (T transactions; the
+ * distribution, T - 1 tree and kickoff payouts, n channel and n spare
+ * payouts: gz_tree_payouts' count, the spare counted always); else T. 0 for
+ * an empty tree. */
+uint32_t gz_tree_item_count(const gz_tree_params_t *p, uint8_t profile);
 /* R(root) for given levels, member count, channel and fee rate in satoshis
  * per 1,000 vbytes (anchors on). Returns 0 on overflow, a fee that cannot be
  * paid or an invalid split, else 1. */
@@ -866,8 +872,11 @@ gz_h1_t gz_tree_h1(const gz_tree_h1_in_t *in, size_t *at);
  * docs/design-2026-12/DESIGN-2-BUILD.md 1.2 to 1.4 and 2.5; safety-rule.md
  * SR-6, SR-7 (proposed). Built on tentative owner decisions (2026-12-07).
  * Every shared output of a D2 tree gets one payout with lock time E that pays
- * the members under it and nothing to the host, except the leaf kickoff's
- * output into the leaf transaction (owner Q1, D2-13R) and the anchors:
+ * the members under it and nothing to the host, except the anchors and an
+ * output whose child is not fixed (gz_tree_payout_on_child: a child with a
+ * relative lock above 1, a replaceable state, gets none; the leaf kickoff's
+ * output into a leaf transaction of more than one member gets none, the
+ * 1.1.0 blocker of exit.md 3.1):
  *   DISTRIBUTION  the funding output: one output per member, in member order;
  *                 each its payout capacity + an equal share of what is left
  *                 after the fee and anchor, the remainder of that division
@@ -877,7 +886,11 @@ gz_h1_t gz_tree_h1(const gz_tree_h1_in_t *in, size_t *at);
  *                 0xFFFFFFFE (C8 distribution row)
  *   TREE          a fixed kickoff's output into a child kickoff: one output
  *                 per member under it, each its payout capacity + an equal
- *                 share of the rest, the remainder to the fee (#508's rule)
+ *                 share of the rest, the remainder to the fee (#508's rule);
+ *                 and the KICKOFF PAYOUT (B0-1; exit.md 3.1, KP, owner OD-1
+ *                 (a), 2026-12-12): the same rule on the leaf kickoff's
+ *                 output into a one-member leaf transaction, so one output to
+ *                 that member: the output less the fee and anchor
  *   CHANNEL       the channel output: value - fee - anchor to the member
  *   SPARE         the spare liquidity: value - fee - anchor to the member,
  *                 only when that is at least 546; otherwise no payout
@@ -886,7 +899,10 @@ gz_h1_t gz_tree_h1(const gz_tree_h1_in_t *in, size_t *at);
  * with k its member outputs, and a 240-sat P2A last; nSequence 1 except the
  * distribution. Amounts here (piece B3); bytes and sighashes in piece B4. */
 #define GZ_PAYOUT_MAX_MEMBERS 230      /* FACTORY_MAX_DIST_CLIENTS: one TRUC transaction of at most 10,000 vB */
-#define GZ_PAYOUT_MAX         (GZ_TREE_MAX_NODES + GZ_TREE_MAX_MEMBERS + 1)
+/* The distribution, a payout on each of at most GZ_TREE_MAX_NODES - 1 tree
+ * inputs below the root (the kickoff payouts included, B0-1), and a channel
+ * and a spare payout per member. */
+#define GZ_PAYOUT_MAX         (GZ_TREE_MAX_NODES + 2 * GZ_TREE_MAX_MEMBERS)
 #define GZ_PAYOUT_DIST_NSEQUENCE 0xfffffffeu
 enum { GZ_PAYOUT_DISTRIBUTION = 1, GZ_PAYOUT_TREE = 2, GZ_PAYOUT_CHANNEL = 3, GZ_PAYOUT_SPARE = 4 };
 
@@ -945,6 +961,22 @@ uint64_t gz_tree_payout_reserve(uint64_t feerate);
  * the distribution transaction, then by node and output index the tree,
  * channel and spare payouts. Stops at the first refusal. */
 gz_payout_err_t gz_tree_payouts(const gz_tree_t *t, uint32_t E, uint64_t feerate, gz_payouts_t *out);
+
+/* B0-1 (docs/design-2026-12/INVERSION-PLACEMENT.md 6, "classify each output
+ * by its child"): 1 if the output of kind `out_kind` (GZ_OUT_CHILD or
+ * GZ_OUT_STATE) spent by `child` gets a payout at E, else 0. A child is fixed
+ * when its BIP 68 relative lock is at most 1 block: nSequence with bit 31 set
+ * (no lock) or a block lock of 0 or 1; a time-based lock or a block lock
+ * above 1 (a replaceable state) is not, and gets no payout (5.4 (a')'s floor
+ * is not built, so none). GZ_OUT_STATE also needs exactly one member under
+ * the child (the K = 1 rule of exit.md 3.1 and safety-rule.md C8). Any other
+ * kind: 0. */
+int gz_tree_payout_on_child(uint8_t out_kind, const gz_tree_node_t *child);
+/* The payout invariant of exit.md 3.1 and safety-rule.md C8 (KP draft 3),
+ * for one member: a payout paying it `pays` may be signed only if every
+ * state that can later spend the output pays it at most that at E, here the
+ * largest such amount `later_at_end`. 1 if pays >= later_at_end. */
+int gz_payout_invariant_ok(uint64_t pays, uint64_t later_at_end);
 
 /* What payout `p` pays member `m` (0 if m is not among its members). */
 uint64_t gz_payout_amount(const gz_payouts_t *ps, const gz_payout_t *p, uint32_t m);
@@ -1008,9 +1040,15 @@ gz_chk_t gz_tree_d2_scripts(const uint8_t (*scripts)[34], size_t n_scripts, uint
 
 /* C2 on the payouts of member `own`'s payout path (exit.md 3.3), `ps` the
  * rules' rebuild of `t` (gz_tree_payouts): the distribution, the tree payout
- * of every fixed kickoff's output on the path, the channel payout, and the
+ * of every fixed kickoff's output on the path, the kickoff payout on the
+ * leaf kickoff's output exactly when gz_tree_payout_on_child says so (B0-1;
+ * missing: GZ_CHK_C2_PAYOUT_PATH; present where it may not be, or a tree
+ * payout on any other output of the leaf kickoff: GZ_CHK_C2_PAYOUT_DIFFERS),
+ * the channel payout, and the
  * spare payout exactly when the spare pays 546 after its fee and anchor:
- * each present once (GZ_CHK_C2_PAYOUT_PATH). For each, its bytes
+ * each present once (GZ_CHK_C2_PAYOUT_PATH). The kickoff payout must also
+ * keep the payout invariant (gz_payout_invariant_ok): it pays the member at
+ * least its channel and spare payouts together (GZ_CHK_C2_CAPACITY). For each, its bytes
  * (gz_payout_tx into `buf`): the spent output is the tree's (txid, index,
  * amount, script), its members are the members under that output, the lock
  * time is E and nSequence 1 (the distribution 0xFFFFFFFE)

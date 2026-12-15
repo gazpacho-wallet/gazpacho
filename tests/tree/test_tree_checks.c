@@ -1129,8 +1129,16 @@ static own_pay_t own_pays(uint32_t own)
     r.dist = gz_payout_amount(&PAY, pay_on(GZ_PAYOUT_DISTRIBUTION, -1, 0), own);
     r.channel = gz_payout_amount(&PAY, pay_on(GZ_PAYOUT_CHANNEL, idx, 0), own);
     r.spare = gz_payout_amount(&PAY, pay_on(GZ_PAYOUT_SPARE, idx, 1), own);
-    idx = TREE.node[idx].parent;                          /* the leaf kickoff: no payout on its output */
-    CHECK(pay_on(GZ_PAYOUT_TREE, idx, 0) == NULL);
+    {
+        /* the leaf kickoff: the kickoff payout on its output into the leaf (B0-1),
+         * that output less its fee and anchor, to the member alone */
+        int st = idx, lk = TREE.node[idx].parent;
+        const gz_payout_t *kp = pay_on(GZ_PAYOUT_TREE, lk, TREE.node[st].parent_vout);
+        CHECK(kp && kp->count == 1 && kp->first == own &&
+              gz_payout_amount(&PAY, kp, own) == TREE.node[lk].out_amount[TREE.node[st].parent_vout]
+                                                 - gz_tree_fee(PAY.tree_feerate, 1) - gz_tree_anchor(PAY.tree_feerate));
+        idx = lk;
+    }
     for (up = TREE.node[idx].parent; up >= 0; idx = up, up = TREE.node[up].parent)
         r.tree[r.n_tree++] = gz_payout_amount(&PAY, pay_on(GZ_PAYOUT_TREE, up, TREE.node[idx].parent_vout), own);
     return r;
@@ -1396,6 +1404,36 @@ static void d2_c2(void)
         sp->share -= 1; PC(GZ_CHK_C2_PAYOUT_DIFFERS);       /* a satoshi more to the miners */
         root_p->share -= 1; PC(GZ_CHK_C2_PAYOUT_DIFFERS);   /* one per member more: past the remainder */
         PAY.end_height = 0; PC(GZ_CHK_ARGUMENT);
+        /* B0-1: the kickoff payout on the leaf kickoff's output 0 (KP, RD2-15e
+         * at the member's check): 200,510 to member 2; missing, 1 sat short or
+         * over, on the anchor, on the channel outpoint, a second one on the
+         * anchor, a P2A above the anchor: each refused. */
+        {
+            gz_payout_t *kp = (gz_payout_t *)pay_on(GZ_PAYOUT_TREE, ko, 0);
+            CHECK(kp && kp->first == 1 && kp->count == 1 && kp->spent_amount == 200763);
+            if (kp) {
+                CHECK(gz_payout_amount(&PAY, kp, 1) == 200510 && kp->fee == 13);
+                kp->kind = 0; PC(GZ_CHK_C2_PAYOUT_PATH);                       /* missing */
+                kp->kind = GZ_PAYOUT_CHANNEL; PC(GZ_CHK_C2_PAYOUT_PATH);       /* not a tree payout */
+                kp->share += 1; PC(GZ_CHK_C2_PAYOUT_DIFFERS);                  /* 200,511, fee 12 */
+                kp->share -= 1; PC(GZ_CHK_C2_PAYOUT_DIFFERS);                  /* 200,509, fee 14 */
+                kp->vout = 1; PC(GZ_CHK_C2_PAYOUT_PATH);                       /* the leaf kickoff's anchor */
+                kp->node = (int16_t)st; PC(GZ_CHK_C2_PAYOUT_PATH);             /* the channel outpoint (same script) */
+                PAY.p[PAY.n] = *kp; PAY.p[PAY.n].vout = 1; PAY.n++; PC(GZ_CHK_C2_PAYOUT_DIFFERS);   /* and on the anchor */
+                kp->anchor += 1; PC(GZ_CHK_C2_HOST_OUTPUT);
+                kp->spent_amount += 1; PC(GZ_CHK_C2_PAYOUT_DIFFERS);
+                kp->first = 0; PC(GZ_CHK_C2_PAYOUT_DIFFERS);
+                /* No payout when the child's lock is above 1: the same payout
+                 * set with the leaf transaction's nSequence 2 is refused (a
+                 * kickoff payout where none may be); without it, accepted. */
+                TREE.node[st].nsequence = 2;
+                PC(GZ_CHK_C2_PAYOUT_DIFFERS);
+                CHECK(at == ko);
+                kp->kind = 0; PC(GZ_CHK_OK);
+                TREE.node[st].nsequence = GZ_TREE_D2_NSEQUENCE;
+                PC(GZ_CHK_OK);
+            }
+        }
         PC(GZ_CHK_OK);
 #undef PC
     }
@@ -1803,8 +1841,8 @@ static void d2_h1(void)
     CHECK(S.p.fixed_levels == 2 && S.p.end_height == TIP + 36 + 144 + 36 + 184);
     CHECK(S.p.lstock_delay == 144 && S.p.tree_feerate == 100 && S.p.n_payout_scripts == 4 && S.p.has_distribution);
     CHECK(S.p.n_tiers == 1 && S.p.tier_sizes[0] == (uint32_t)HT.n_nodes + HPAY.n && HT.n_nodes == 11);
-    /* 1 distribution + 2 root-output payouts + 4 depth-1 payouts + 4 channel + 4 spare */
-    CHECK(HPAY.n == 15);
+    /* 1 distribution + 2 root-output payouts + 4 depth-1 payouts + 4 kickoff payouts (B0-1) + 4 channel + 4 spare */
+    CHECK(HPAY.n == 19);
     /* The distribution: 201,143 to the first member, 201,142 to each other,
      * fee 26 and the 240-sat anchor; the host 0. */
     sum = 0;
@@ -1824,7 +1862,13 @@ static void d2_h1(void)
         int st = HT.leaf_state[k], lk = HT.node[st].parent, up = HT.node[lk].parent;
         const gz_payout_t *py = h1_on(GZ_PAYOUT_TREE, up, HT.node[lk].parent_vout);
         sum = 0;
-        CHECK(h1_on(GZ_PAYOUT_TREE, lk, 0) == NULL);    /* D2-13R: none on the leaf kickoff's output */
+        /* the kickoff payout (B0-1): 200,763 less fee 13 and the anchor, 200,510, to member k alone */
+        {
+            const gz_payout_t *kp = h1_on(GZ_PAYOUT_TREE, lk, 0);
+            uint64_t s3 = 0;
+            CHECK(kp && kp->count == 1 && kp->spent_amount == 200763 && h1_paid(kp, k, &s3, &fee) == 200510 && fee == 13);
+            CHECK(h1_on(GZ_PAYOUT_TREE, lk, 1) == NULL);                       /* none on its anchor */
+        }
         CHECK(py && py->count == 1 && py->spent_amount == 201016 && h1_paid(py, k, &sum, &fee) == 200763 && fee == 13);
         /* channel 100,253 and spare 100,253: each payout 100,000 = channel_sat, fee 13 */
         CHECK(HT.node[st].out_amount[0] == 100253 && HT.node[st].out_amount[1] == 100253);

@@ -25,8 +25,11 @@
  *         spent TXID V SPENDER HEIGHT CONF      OUTPOINT_SPENT
  *         wsynced TXID V | wsyncedtx TXID       WATCH_SYNCED
  *         txconf TXID HEIGHT CONF | txgone TXID TX_CONFIRMED, TX_UNCONFIRMED
- *         result TXID ok|refused|nonfinal       BROADCAST_RESULT
+ *         result TXID ok|fee|nonfinal|missing|other  BROADCAST_RESULT
  *         owed SAT                              gz_xe_set_owed
+ *         cap SAT                               gz_xe_set_fee_cap (the person's fee cap)
+ *         rate SAT_PER_KVB                      the wallet's fee estimate (port fee_rate;
+ *                                               0, the start's, none: B0-1's spike bump)
  *         commitment FEE                        prints "commitment HEX": the host and the
  *                                               member's spend of the channel output,
  *                                               paying the host (the host's commitment)
@@ -164,7 +167,9 @@ static int no_sweep(void *ctx, const uint8_t scope[32], const gz_xe_sweep_in_t *
     return 0;                                     /* a member's plan sweeps nothing */
 }
 
-static uint32_t no_rate(void *ctx) { (void)ctx; return 0; }
+/* The wallet's fee estimate the engine reads (command "rate"; 0: none, as before). */
+static uint32_t RATE_NOW;
+static uint32_t no_rate(void *ctx) { (void)ctx; return RATE_NOW; }
 
 static void le32(uint8_t *p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8 * i)); }
 static void le64(uint8_t *p, uint64_t v) { for (int i = 0; i < 8; i++) p[i] = (uint8_t)(v >> (8 * i)); }
@@ -397,6 +402,16 @@ static int serve(void)
             printf("end\n");
             fflush(stdout);
             continue;
+        } else if (sscanf(line, "cap %llu", &u1) == 1) {
+            gz_xe_set_fee_cap(&X, (uint64_t)u1);
+            printf("end\n");
+            fflush(stdout);
+            continue;
+        } else if (sscanf(line, "rate %llu", &u1) == 1 && u1 <= 0xffffffffull) {
+            RATE_NOW = (uint32_t)u1;
+            printf("end\n");
+            fflush(stdout);
+            continue;
         } else if (sscanf(line, "commitment %llu", &u1) == 1) {
             /* the host's commitment: the channel output to the host, signed by its signers */
             const gz_payout_t *q = NULL;
@@ -535,7 +550,7 @@ static int bundle_write(const char *dir, const char *store, const char *chainhex
 
 static int locked_main(const char *dir, const char *store, const char *chainhex)
 {
-    static const gz_xe_port_t locked = { NULL, NULL, NULL, NULL, NULL, NULL };   /* signs nothing */
+    static const gz_xe_port_t locked = { NULL, NULL, NULL, NULL, NULL, NULL, NULL };   /* signs nothing */
     uint8_t kb[32], chain[32], id[16];
     uint64_t counter = 0;
     size_t bl = 0, cl = 0;
@@ -680,6 +695,7 @@ int main(int argc, char **argv)
     port.bump = bump;
     port.child = child_port;                       /* used only once a path is dated (B0-14) */
     port.estimate = est_port;
+    port.verify = verify;                          /* a child read back is checked (B0-1 fix round 4) */
     gz_action_list_init(&OUT, SLOTS, sizeof SLOTS / sizeof SLOTS[0], BYTES, sizeof BYTES);
     if (gz_xe_init(&X, SCOPE, &port) != GZ_OK) return 1;
     gz_action_list_reset(&OUT);

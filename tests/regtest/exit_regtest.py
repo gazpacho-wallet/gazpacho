@@ -18,9 +18,27 @@ submitpackage). Each scenario has its own funding output and E:
   RD2-2  the root kickoff published before E: at E the engine sends the
          payout of the root output on member 3's path (201,016), never the
          distribution or the next tree transaction.
-  RD2-3  member 1's path published down to its leaf kickoff: the engine
-         sends the leaf transaction, then the channel and spare payouts:
-         100,000 + 100,000.
+  RD2-3  member 1's path published down to its leaf kickoff (D2-5; R-B0-1,
+         calm): at E the engine sends the kickoff payout (B0-1; exit.md 3.1,
+         owner OD-1 (a)) with its anchor-only child, never the leaf
+         transaction: 200,510 to member 1, the host 0.
+  R-B0-1 spike: the same, member 1 coinless, with a fee spike from before
+         E: blocks take only packages of at least 10 sat/vB (generateblock
+         picks them by ancestor rate; the relay floor stays 0.1 sat/vB).
+         At E - 1 the node refuses the kickoff payout as non-final; at E the
+         engine sends it with its anchor-only child, not mined; at E + 1
+         (CLIMB) a child on member 1's own output of exactly
+         ceil(10,000 x (124 + 111) / 1000) - 13 = 2,337 replaces it; the
+         package (10.0 sat/vB) is mined during the spike; member 1 keeps
+         exactly 198,173, its only input the payout's own output; the leaf
+         transaction never broadcast, never confirmed.
+  R-B0-1 relay floor (B0-1 fix round, revkpa M1, revkpb M1): the same, the
+         spike as a real relay floor: the node restarted with
+         -minrelaytxfee=0.00005 (5 sat/vB) at E - 1, so at E it refuses the
+         anchor-only package itself (1.34 sat/vB) and the payout is in no
+         mempool. In that tip the engine sends the kickoff payout with a
+         child on member 1's own output of exactly 2,337, accepted; both
+         are mined in block E + 1; member 1 keeps exactly 198,173.
   RD2-6  member 2's leaf transaction on chain and the host's commitment of
          its channel output in the mempool (kept out of blocks): the engine
          sends the channel payout with a child on member 2's own output,
@@ -81,17 +99,34 @@ def free_port():
 
 class Node:
     def __init__(self, bindir, datadir):
-        self.datadir, self.port = datadir, free_port()
+        self.bindir, self.datadir, self.port = bindir, datadir, free_port()
         os.makedirs(datadir, exist_ok=True)
-        subprocess.run([os.path.join(bindir, "bitcoind"), "-regtest", "-datadir=" + datadir, "-daemonwait",
+        self.start()
+
+    def start(self, minrelay="0.000001"):
+        """Start bitcoind; `minrelay` its relay floor in BTC/kvB (0.1 sat/vB by default)."""
+        subprocess.run([os.path.join(self.bindir, "bitcoind"), "-regtest", "-datadir=" + self.datadir, "-daemonwait",
                         "-listen=0", "-connect=0", "-dnsseed=0", "-rpcbind=127.0.0.1", "-rpcallowip=127.0.0.1",
-                        f"-rpcport={self.port}", "-minrelaytxfee=0.000001", "-fallbackfee=0.0001",
+                        f"-rpcport={self.port}", f"-minrelaytxfee={minrelay}", "-fallbackfee=0.0001",
                         "-printtoconsole=0", "-txindex=1"], check=True)
-        self.cookie = os.path.join(datadir, "regtest", ".cookie")
+        self.cookie = os.path.join(self.datadir, "regtest", ".cookie")
         for _ in range(100):
             if os.path.exists(self.cookie):
                 break
             time.sleep(0.1)
+
+    def restart(self, minrelay="0.000001"):
+        """Stop and start again with another relay floor (the wallet loaded again)."""
+        self.stop()
+        self.start(minrelay)
+        for _ in range(100):
+            try:
+                self.rpc("getblockcount")
+                break
+            except Exception:
+                time.sleep(0.1)
+        if WALLET not in self.rpc("listwallets"):
+            self.rpc("loadwallet", WALLET)
 
     def rpc(self, method, *params, wallet=None):
         with open(self.cookie) as f:
@@ -171,6 +206,11 @@ class Engine:
         self.p.wait(timeout=30)
 
 
+# Bitcoin Core's fee reject words, as program/pchain.c's gzp_refusal_class lists them (B0-1 fix rounds 2 and 3)
+FEE_WORDS = ("min relay fee not met", "mempool min fee not met", "insufficient fee", "insufficient feerate",
+             "insufficient anti-dos fees", "fee-too-low", "fee too low", "feerate too low", "mempool full")
+
+
 class View:
     """The chain view of one engine, from the node."""
 
@@ -232,17 +272,32 @@ class View:
             self.queue.append(f"txgone {txid}")
         self.watch_tx[txid] = st
 
-    def result_of(self, txid, err):
+    @staticmethod
+    def word_of(err):
+        """The class of one refusal's words, as the program's gzp_refusal_class reads them."""
+        e = (err or "").lower()
+        if "non-final" in e or "non-bip68-final" in e:
+            return "nonfinal"
+        if any(p in e for p in FEE_WORDS):
+            return "fee"
+        if "missingorspent" in e or "missing-inputs" in e or "missing inputs" in e:
+            return "missing"
+        return "other"
+
+    @classmethod
+    def package_word(cls, parent_err, child_err, msg):
+        """A refused package's class as the program passes it (gzp_package_class; B0-1 fix round 3, revkp3a M1):
+        the parent's own error if it gives a class, else the child's, else the pair's package_msg (Bitcoin Core 28 to
+        30 write "transaction failed" there whenever a transaction fails). Both results carry it."""
+        for e in (parent_err, child_err):
+            if e and cls.word_of(e) != "other":
+                return cls.word_of(e)
+        return cls.word_of(msg)
+
+    def result_of(self, txid, err, word=None):
         if txid in self.node.rpc("getrawmempool") or self.txstate(txid) is not None:
             return "ok"
-        e = (err or "").lower()
-        if "non-final" in e:
-            return "nonfinal"
-        if "missing" in e or "missingorspent" in e:
-            return "missing"
-        if "fee" in e or "insufficient" in e:
-            return "fee"
-        return "other"
+        return word if word is not None else self.word_of(err)
 
     def handle(self, actions):
         for w in actions:
@@ -290,12 +345,14 @@ class View:
                 ctx = self.node.rpc("decoderawtransaction", w[2])["txid"]
                 try:
                     r = self.node.rpc("submitpackage", [w[1], w[2]])
-                    err = r.get("package_msg")
+                    # each transaction's own error, by txid (tx-results is keyed by wtxid), and the pair's message
+                    errs = {t.get("txid"): t.get("error") for t in (r.get("tx-results") or {}).values()}
+                    word = self.package_word(errs.get(ptx), errs.get(ctx), r.get("package_msg"))
                 except RuntimeError as e:
-                    err = str(e)
+                    word = self.word_of(str(e))
                 self.packages.append((self.tip, ptx, ctx))
-                self.queue.append(f"result {ptx} {self.result_of(ptx, err)}")
-                self.queue.append(f"result {ctx} {self.result_of(ctx, err)}")
+                self.queue.append(f"result {ptx} {self.result_of(ptx, None, word)}")
+                self.queue.append(f"result {ctx} {self.result_of(ctx, None, word)}")
         if self.dropping:
             return                        # nothing more from a dead program
         while self.queue:
@@ -323,6 +380,16 @@ def mine(node, addr, n=1, without=()):
         keep = sorted((t for t in pool if t not in without and not set(pool[t]["depends"]) & set(without)),
                       key=lambda t: pool[t]["ancestorcount"])
         node.rpc("generateblock", addr, keep)
+
+
+def mine_spike(node, addr, floor):
+    """One block taking only the packages paying at least `floor` sat/kvB by ancestor rate."""
+    pool = node.rpc("getrawmempool", True)
+    keep = set()
+    for t, e in pool.items():
+        if sats(e["fees"]["ancestor"]) * 1000 >= floor * e["ancestorsize"]:
+            keep |= {t} | set(e["depends"])
+    node.rpc("generateblock", addr, sorted(keep, key=lambda t: pool[t]["ancestorcount"]))
 
 
 def publish(node, addr, tx, txid):
@@ -375,20 +442,23 @@ class Run:
                 return h
         return None
 
-    def step(self, n=1, without=()):
+    def step(self, n=1, without=(), spike=0):
         for _ in range(n):
-            mine(self.node, self.addr, 1, without)
+            if spike:
+                mine_spike(self.node, self.addr, spike)
+            else:
+                mine(self.node, self.addr, 1, without)
             self.view.at_tip()
 
-    def to(self, height, without=()):
+    def to(self, height, without=(), spike=0):
         while self.node.rpc("getblockcount") < height:
-            self.step(1, without)
+            self.step(1, without, spike)
 
-    def until_end(self, limit=60, without=()):
+    def until_end(self, limit=60, without=(), spike=0):
         for _ in range(limit):
             if self.view.ended is not None:
                 return
-            self.step(1, without)
+            self.step(1, without, spike)
         sys.exit(f"no end within {limit} blocks")
 
     def payout_script(self, txid, vout):
@@ -597,7 +667,7 @@ def main():
               f"transaction; exit_ended paid_at_end_date")
         r.eng.quit()
 
-        print("RD2-3: member 1's path published down to its leaf kickoff")
+        print("RD2-3 (R-B0-1, calm): member 1's path published down to its leaf kickoff")
         r = Run(node, addr, tool, 0)
         r.view.at_tip()
         L = len(r.eng.nodes) - 1
@@ -605,20 +675,114 @@ def main():
             publish(node, addr, r.eng.nodes[k]["tx"], r.eng.nodes[k]["txid"])
         assert node.rpc("getblockcount") < r.E
         r.view.at_tip()
-        r.to(r.E)
         leaf = r.eng.nodes[L]["txid"]
-        sent = [b[1] for b in r.view.broadcasts] + [p[1] for p in r.view.packages]
-        assert leaf in sent, "the leaf transaction was not sent"
-        chan, spare = r.held_of(3), r.held_of(4)
-        assert chan["spent"] == (leaf, 0) and spare["spent"] == (leaf, 1)
+        kp = r.held_of(2, (r.eng.nodes[L - 1]["txid"], 0))
+        assert kp and kp["amount"] == 200510, (kp, r.eng.held)
+        r.to(r.E - 1)
+        assert not r.view.packages and not r.view.broadcasts, "sent before E"
+        r.step()
+        assert r.view.packages and r.view.packages[0][:2] == (r.E, kp["txid"]), r.view.packages
         r.until_end()
         assert r.view.ended == 10, r.view.ended
-        for h in (chan, spare):
-            t = node.rpc("getrawtransaction", h["txid"], True)
-            assert t["confirmations"] >= 1 and sats(t["vout"][h["own"]]["value"]) == 100000, (h, t)
-        assert not r.view.bumps
-        print(f"   the leaf transaction, then the channel and spare payouts: 100,000 + 100,000 to member 1; "
-              f"exit_ended paid_at_end_date")
+        t = node.rpc("getrawtransaction", kp["txid"], True)
+        assert t["confirmations"] >= 1 and [sats(o["value"]) for o in t["vout"]] == [200510, 240], t["vout"]
+        dist = node.rpc("decoderawtransaction", r.held_of(1)["tx"])
+        assert t["vout"][0]["scriptPubKey"]["hex"] == dist["vout"][0]["scriptPubKey"]["hex"]   # member 1's payout script
+        sent = [b[1] for b in r.view.broadcasts] + [p[1] for p in r.view.packages]
+        assert leaf not in sent and not in_chain_or_pool(node, leaf), "the leaf transaction was sent"
+        assert set(sent) == {kp["txid"]} and not r.view.bumps, (sent, r.view.bumps)
+        print("   at E the kickoff payout and its anchor-only child, never the leaf transaction: 200,510 to member "
+              "1, the host 0; exit_ended paid_at_end_date")
+        r.eng.quit()
+
+        print("R-B0-1 (spike): member 1 coinless, blocks take only packages of 10 sat/vB or more from E - 3")
+        r = Run(node, addr, tool, 0)
+        r.view.at_tip()
+        L = len(r.eng.nodes) - 1
+        for k in range(L):
+            publish(node, addr, r.eng.nodes[k]["tx"], r.eng.nodes[k]["txid"])
+        r.view.at_tip()
+        leaf = r.eng.nodes[L]["txid"]
+        kp = r.held_of(2, (r.eng.nodes[L - 1]["txid"], 0))
+        assert kp and kp["amount"] == 200510 and kp["tx"], kp
+        r.eng.cmd("rate 10000")                                  # the wallet's estimate: 10 sat/vB
+        r.to(r.E - 3)
+        r.to(r.E - 1, spike=10000)
+        acc = node.rpc("testmempoolaccept", [kp["tx"]])[0]
+        assert not acc["allowed"] and "non-final" in acc.get("reject-reason", ""), acc   # E - 1: not yet valid
+        assert not r.view.packages and not r.view.broadcasts, "sent before E"
+        r.step(spike=10000)                                      # E
+        assert r.view.packages and r.view.packages[0][:2] == (r.E, kp["txid"]) and not r.view.bumps
+        anchor_child = r.view.packages[0][2]
+        assert kp["txid"] in node.rpc("getrawmempool") and anchor_child in node.rpc("getrawmempool")
+        r.step(spike=10000)                                      # E + 1: not mined at the anchor-only rate
+        assert node.rpc("getrawtransaction", kp["txid"], True).get("confirmations", 0) == 0
+        assert r.view.bumps == [(r.E + 1, 2337)], r.view.bumps   # CLIMB: the own-output child
+        r.until_end(spike=10000)
+        assert r.view.ended == 10, r.view.ended
+        t = node.rpc("getrawtransaction", kp["txid"], True)
+        assert t["confirmations"] >= 1 and [sats(o["value"]) for o in t["vout"]] == [200510, 240], t["vout"]
+        mined_at = node.rpc("getblockcount") - t["confirmations"] + 1
+        assert mined_at == r.E + 2, (mined_at, r.E)               # in the spike, the block after the bump
+        child = None
+        for h in range(mined_at, node.rpc("getblockcount") + 1):
+            for tx in node.rpc("getblock", node.rpc("getblockhash", h), 2)["tx"]:
+                if any(v.get("txid") == kp["txid"] and v.get("vout") == 0 for v in tx["vin"]):
+                    child = tx
+        assert child, "no child of the member's own output confirmed"
+        assert [(v["txid"], v["vout"]) for v in child["vin"]] == [(kp["txid"], 0)], child["vin"]   # no wallet coin
+        assert [sats(o["value"]) for o in child["vout"]] == [198173], child["vout"]
+        assert child["vout"][0]["scriptPubKey"]["hex"] == t["vout"][0]["scriptPubKey"]["hex"]
+        assert 200510 - 198173 + 13 == 2350 and child["vsize"] + t["vsize"] == 235, (child["vsize"], t["vsize"])
+        sent = [b[1] for b in r.view.broadcasts] + [p[1] for p in r.view.packages]
+        assert leaf not in sent and not in_chain_or_pool(node, leaf), "the leaf transaction was sent"
+        assert not in_chain_or_pool(node, anchor_child), "the anchor-only child was mined"
+        print(f"   E - 1: non-final; E: the kickoff payout with its anchor-only child, not mined; E + 1: a child on "
+              f"the member's own output of 2,337 (package 2,350 sat over 235 vB, 10.0 sat/vB); mined at E + 2 in "
+              f"the spike; member 1 keeps 198,173, no wallet coin; the leaf transaction never sent")
+        r.eng.quit()
+
+        print("R-B0-1 (relay floor): member 1 coinless; from E - 1 the node's relay floor is 5 sat/vB")
+        r = Run(node, addr, tool, 0)
+        r.view.at_tip()
+        L = len(r.eng.nodes) - 1
+        for k in range(L):
+            publish(node, addr, r.eng.nodes[k]["tx"], r.eng.nodes[k]["txid"])
+        r.view.at_tip()
+        leaf = r.eng.nodes[L]["txid"]
+        kp = r.held_of(2, (r.eng.nodes[L - 1]["txid"], 0))
+        assert kp and kp["amount"] == 200510 and kp["tx"], kp
+        r.eng.cmd("rate 10000")                                  # the wallet's estimate: 10 sat/vB
+        r.to(r.E - 1)
+        node.restart(minrelay="0.00005")                         # a real relay floor: 5 sat/vB
+        assert node.rpc("getmempoolinfo")["minrelaytxfee"] == 0.00005
+        r.view.at_tip()
+        assert not r.view.packages and not r.view.broadcasts, "sent before E"
+        r.step()                                                 # E
+        pk = [p for p in r.view.packages if p[1] == kp["txid"]]
+        assert pk and all(p[0] == r.E for p in pk) and len(pk) == 2, r.view.packages
+        anchor_child, own_child = pk[0][2], pk[1][2]
+        # the anchor-only package (253 sat over 189 vB, 1.34 sat/vB) refused by the node itself
+        assert not in_chain_or_pool(node, anchor_child), "the anchor-only child was accepted"
+        assert r.view.bumps == [(r.E, 2337)], r.view.bumps       # at once, in tip E, as one package
+        pool = node.rpc("getrawmempool")
+        assert kp["txid"] in pool and own_child in pool, pool
+        r.step()                                                 # E + 1
+        t = node.rpc("getrawtransaction", kp["txid"], True)
+        assert t.get("confirmations", 0) == 1 and [sats(o["value"]) for o in t["vout"]] == [200510, 240], t
+        c = node.rpc("getrawtransaction", own_child, True)
+        assert c.get("confirmations", 0) == 1, c                 # in block E + 1 with the payout
+        assert [(v["txid"], v["vout"]) for v in c["vin"]] == [(kp["txid"], 0)], c["vin"]   # no wallet coin
+        assert [sats(o["value"]) for o in c["vout"]] == [198173], c["vout"]
+        assert c["vout"][0]["scriptPubKey"]["hex"] == t["vout"][0]["scriptPubKey"]["hex"]
+        r.until_end()
+        assert r.view.ended == 10, r.view.ended
+        sent = [b[1] for b in r.view.broadcasts] + [p[1] for p in r.view.packages]
+        assert leaf not in sent and not in_chain_or_pool(node, leaf), "the leaf transaction was sent"
+        node.restart()
+        print("   E: the anchor-only package refused by the node's 5 sat/vB floor; in the same tip the kickoff "
+              "payout with a child on the member's own output of 2,337 (10.0 sat/vB), accepted; both mined in "
+              "block E + 1; member 1 keeps 198,173, no wallet coin; the leaf transaction never sent")
         r.eng.quit()
 
         for capped in (False, True):
@@ -670,7 +834,8 @@ def main():
             r.eng.quit()
     finally:
         node.stop()
-    print("PASS: the member's exit engine pays out at E on regtest (RD2-1, RD2-1 locked (W3), RD2-2, RD2-3, RD2-6)")
+    print("PASS: the member's exit engine pays out at E on regtest (RD2-1, RD2-1 locked (W3), RD2-2, RD2-3, R-B0-1, "
+          "R-B0-1 relay floor, RD2-6)")
     return 0
 
 
