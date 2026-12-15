@@ -8568,6 +8568,37 @@ static void test_dated_due_tip(void)
     HOLD_ON = 0;
 }
 
+/* The same evicting txid told again (a view that repeats itself, rev260b
+ * D-cyc-10's dedupe): twice in a tip, one push; at the next tip, already
+ * pushed against, not an eviction again: the climb's own push only. */
+static void test_dated_same_evictor(void)
+{
+    int m;
+    gz_outpoint_t a;
+    uint8_t ev[32];
+    size_t n;
+    fresh_member(4, 2, &m);
+    dated_port();
+    EST = 0; CHILD_MODE = 0; NCC = 0;
+    add_coin(1000000);
+    dated_set(100000, TIP + 34, 0);
+    begin(GZ_XE_WHY_USER);
+    memcpy(HOLD, step_txid(0), 32);
+    HOLD_ON = 1;
+    CHECK(NCC == 1);
+    anchor_of(0, &a);
+    memset(ev, 0xb7, 32);
+    chain_ev(GZ_CHAIN_OUTPOINT_SPENT, 0, &a, ev, 0);
+    CHECK(NCC == 2);                                   /* pushed against once */
+    chain_ev(GZ_CHAIN_OUTPOINT_SPENT, 0, &a, ev, 0);
+    CHECK(NCC == 2);                                   /* the same report again in the tip */
+    block();                                           /* the next tip: the climb's push */
+    n = NCC;
+    chain_ev(GZ_CHAIN_OUTPOINT_SPENT, 0, &a, ev, 0);
+    CHECK(NCC == n);                                   /* already pushed against: no eviction push */
+    HOLD_ON = 0;
+}
+
 int main(void)
 {
     gz_action_list_init(&L, LSLOTS, sizeof LSLOTS / sizeof LSLOTS[0], LBYTES, sizeof LBYTES);
@@ -8687,6 +8718,7 @@ int main(void)
     test_dated_infeasible();
     test_dated_unspent();
     test_dated_due_tip();
+    test_dated_same_evictor();
     test_w2_spare();
     test_w2_port();
     rv_unknown_competitor();
