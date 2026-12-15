@@ -496,6 +496,12 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_driver_retry_unit
     COMMAND ${GZP_PY} ${GZP_T}/driver_retry.py unit ${CMAKE_CURRENT_BINARY_DIR}/driver_retry_unit)
   set_tests_properties(program_driver_retry_unit PROPERTIES TIMEOUT 300)
+  # Signet run 3's ledger and coin-wait findings on regtest: a stranger's sweeper takes our 240-sat
+  # anchor with another party's (the ledger counts only our inputs, the anchor as taken); the signet
+  # backend's coin wait asks /scripthash/, as the programs' chain port does.
+  add_test(NAME program_ledger_stranger_anchor
+    COMMAND ${GZP_PY} ${GZP_T}/ledger_stranger_anchor.py ${CMAKE_CURRENT_BINARY_DIR}/ledger_stranger_anchor)
+  set_tests_properties(program_ledger_stranger_anchor PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
   # docs/CHAIN-SERVERS.md "Our own signet server": the driver's --own-esplora (our mempool-electrs
   # first, operator this-machine, the public servers after it), down to the real gz-chain's probe of
   # look-alikes on this machine. No chain, no network.

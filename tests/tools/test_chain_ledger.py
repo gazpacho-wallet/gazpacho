@@ -422,6 +422,71 @@ def main():
         check(c == 1 and ("%s is in the host's set but is not version 3 with a 240-sat" % r_txid) in err,
               "a tree transaction whose anchor is 239 sat: exit 1", err)
 
+        # 8s. F10 of signet run 3: a stranger's anchor sweeper spends our 240-sat anchor (the root's
+        # output 2) together with another party's anchor. The anchor ends there, as one left on chain:
+        # the sweeper's other input is not ours, so money in stays the funding (the tool counted it
+        # before: "money in 100240 is not the funding 100000").
+        other_txid, other_hex = serialise(3, [("99" * 32, 0, 0xfffffffd)], [(1000, STRANGER), (240, P2A)], 0,
+                                          [[b"\x88" * 64]])
+        w_txid, w_hex = serialise(3, [(ROOT_TXID, 2, 0xfffffffd), (other_txid, 1, 0xfffffffd)],
+                                  [(0, "6a1365766572797468696e6727732066696e6521")], 0)
+        wp = with_txs(base_paths(), (w_txid, w_hex, 332550, "0e"), (other_txid, other_hex, 332545, "0f"))
+        setp(wp, "/tx/%s/outspend/2" % ROOT_TXID, spent(w_txid, 0, 332550, "0e"))
+        setp(wp, "/tx/%s/outspend/0" % w_txid, UNSPENT)
+        c, out, err = run(work, "stranger-sweeps-anchor", wp, wp, FOLLOW + EXPECT)
+        check(c == 0 and "balance 100000 = 59 (fees) + 240 (anchor) + 99701 (host)" in out
+              and ("out 2 240 p2a left, group anchor (taken by %s:0" % w_txid) in out and w_txid not in out.split("taken by")[0]
+              and other_txid not in out.replace("taken by %s:0" % w_txid, ""),
+              "a stranger sweeps our anchor with another party's: the anchor is ours to the end (240, taken by the "
+              "sweeper), money in is the funding 100,000, the sweeper is not in the set", out + err)
+        c, out, err = run(work, "stranger-sweeps-anchor-json", wp, wp, FOLLOW + ["--json"])
+        try:
+            j = json.loads(out)
+            ok = (c == 0 and j["money_in"] == 100000 and j["fees"] == 59 and j["groups"] == {"host": 99701, "anchor": 240}
+                  and [t["txid"] for t in j["transactions"]] == LIST
+                  and j["anchors_taken"] == ["%s:2 by %s:0" % (ROOT_TXID, w_txid)])
+        except (ValueError, KeyError, TypeError):
+            ok = False
+        check(ok, "--json: the same totals, the set unchanged, anchors_taken names the root's anchor and the sweeper",
+              out + err)
+        c, out, err = run(work, "stranger-sweeps-anchor-list", wp, wp, LISTED + EXPECT)
+        check(c == 0 and "balance 100000 = 59 (fees) + 240 (anchor) + 99701 (host)" in out
+              and ("taken by %s:0" % w_txid) in out,
+              "the same set given as a list: the stranger's spend of the anchor is not refused, the same balance",
+              out + err)
+        c, out, err = run(work, "stranger-sweeps-anchor-off", wp, wp,
+                          FOLLOW + ["--expect", "anchor=239", "--expect", "in=100000"])
+        check(c == 1 and "anchor is 240, expected 239" in err, "the taken anchor still counts to the satoshi: exit 1",
+              err)
+
+        # 8t. Our own child on our anchor (every input it spends is an output of the set): followed,
+        # its 240 sat a fee, as before.
+        k_txid, k_hex = serialise(3, [(ROOT_TXID, 2, 0xfffffffd)], [(0, "6a04677a7037")], 0)
+        kp = with_txs(base_paths(), (k_txid, k_hex, 332550, "0e"))
+        setp(kp, "/tx/%s/outspend/2" % ROOT_TXID, spent(k_txid, 0, 332550, "0e"))
+        setp(kp, "/tx/%s/outspend/0" % k_txid, UNSPENT)
+        c, out, err = run(work, "own-anchor-child", kp, kp, FOLLOW + ["--expect", "fees=299", "--expect", "in=100000"])
+        check(c == 0 and "balance 100000 = 299 (fees) + 0 (data) + 99701 (host)" in out and ("tx %s" % k_txid) in out
+              and "taken by" not in out,
+              "our own anchor-only child: in the set, its 240 sat a fee (59 + 240 = 299)", out + err)
+        c, out, err = run(work, "own-anchor-child-unlisted", kp, kp, LISTED)
+        check(c == 1 and ("is spent by %s, which is not in the set" % k_txid) in err,
+              "our own anchor child left out of a list: refused as before, exit 1", err)
+
+        # 8u. Fail closed: a spender of our anchor that also spends a non-anchor output of ours (the
+        # host's sweep output) and a stranger's input is followed through that output, and its foreign
+        # input breaks the funding: exit 1.
+        y_txid, y_hex = serialise(3, [(ROOT_TXID, 2, 0xfffffffd), (SWEEP_TXID, 0, 0xfffffffd),
+                                      (other_txid, 1, 0xfffffffd)], [(82000, STRANGER)], 0,
+                                  [[], [b"\x22" * 64], []])
+        yp = with_txs(base_paths(), (y_txid, y_hex, 332550, "0e"), (other_txid, other_hex, 332545, "0f"))
+        setp(yp, "/tx/%s/outspend/2" % ROOT_TXID, spent(y_txid, 0, 332550, "0e"))
+        setp(yp, "/tx/%s/outspend/0" % SWEEP_TXID, spent(y_txid, 1, 332550, "0e"))
+        setp(yp, "/tx/%s/outspend/0" % y_txid, UNSPENT)
+        c, out, err = run(work, "anchor-and-ours-spent", yp, yp, FOLLOW + ["--allow-unnamed"])
+        check(c == 1 and "money in 100240 is not the funding 100000" in err,
+              "a spender of our anchor and of the host's output with a foreign input: followed, exit 1", err)
+
         # 8q. A tree file: an uppercase txid, or a line that is not the host's, is a usage error.
         for name, line in (("treefile-uppercase", SWEEP_TXID.upper()), ("treefile-unknown", "node txid=" + SWEEP_TXID)):
             with open(tf, "w", encoding="utf-8") as h:
