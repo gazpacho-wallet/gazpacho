@@ -591,11 +591,12 @@ def main():
               "open: the hosted lobby itself, with its id and stage", (st, op))
         # the limit holds (storage: one password check a second): a sign-in at once after
         # a check is refused 429 rate_limited with retry_after_s, never checked. The
-        # storage counts in whole seconds (blocked until the next second), so a sign-in
-        # that lands past a second boundary is rightly checked; the open's answer waits
-        # for its view object, which under load can cross that boundary (CI run
-        # 48758054832). An accepted sign-in is itself a fresh check: the next sign-in,
-        # sent at once, must be refused, unless that pair too straddles a boundary.
+        # storage keeps the delay's end in whole seconds, rounded up (12.3), so a
+        # sign-in under a second after the check is refused, and one that lands later
+        # is rightly checked; the open's answer waits for its view object, which under
+        # load can take that long (CI run 48758054832). An accepted sign-in is itself a
+        # fresh check: the next sign-in, sent at once, must be refused, unless that
+        # pair too is a second or more apart.
         # Five pairs cannot all do so; a limiter that never refuses still fails here.
         tries = []
         for _ in range(5):
