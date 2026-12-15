@@ -304,6 +304,7 @@ b010-bump-fee-child ## exit_engine.c ## gz_fc_package(pfee, bid), vd, gain, h->t
 b0-1-walk-skips-kp ## exit_engine.c ##     for (k = 0; k <= L; k++) {\n        if (node_conf(x, k) >= 1) continue; ##     for (k = 0; k < L; k++) {\n        if (node_conf(x, k) >= 1) continue;
 b0-1-below-not-kp ## exit_engine.c ## if (k + 1u == L && (j = pay_on_input(x, L)) >= 0) return x->held.p[j].own_amount; ## 
 b0-1-budget-is-gain ## exit_engine.c ## if (node == (size_t)x->plan.n_nodes - 1u) return mine / GZ_XE_PAY_BUDGET_DIV; ## 
+# survivor: b0-1-budget-is-gain equivalent since fix round 3 (D-b012-21): the bid against the leaf transaction is capped at what the member risks, the kickoff payout less the leaf's payouts, which is the gain this mutant passes as the budget; the quarter budget it removes is above that risk for every tree the builder makes (the payout invariant keeps the risk small: 510 at T1-4), so it never binds
 b0-1-locked-no-package ## exit_engine.c ## if (!x->port.bump || x->pst[j].state == 0) return pay_due(x, j, out); ## if (x->pst[j].state == 0) return pay_due(x, j, out);
 b0-1-stuck-never-bumped ## exit_engine.c ## if (f->conf == 0) return pay_stuck(x, j, out); ## if (f->conf == 0) return pay_due(x, j, out);
 b0-1-climb-now ## exit_engine.c ## x->pst[j].sent_tip) + GZ_XE_CLIMB) ## x->pst[j].sent_tip) + 0)
@@ -368,3 +369,4 @@ b0-1-fee-no-reset-other ## exit_engine.c ##         x->pst[j].other_n = 0;\n    
 b0-1-load-no-txid-check ## exit_engine.c ##     if (memcmp(ctxid, txid, 32) != 0) return GZ_ERR_CORRUPT;\n    memcpy(x->pst[j].child, ch.data, ch.len); ##     memcpy(x->pst[j].child, ch.data, ch.len);
 b0-1-child-script ## exit_engine.c ##     if (sl != own_len || memcmp(script, own, sl) != 0 || bid > h->own_amount ##     if (bid > h->own_amount
 b0-1-child-value ## exit_engine.c ## || bid > h->own_amount || v != h->own_amount - bid) return 0; ## || bid > h->own_amount) return 0;
+b0-1-anchor-child-unheard ## exit_engine.c ## if (!is_pay && !is_own && memcmp(atx, c->txid, 32) != 0) continue; ## if (!is_pay && !is_own && memcmp(x->held.p[j].child, c->txid, 32) != 0) continue;

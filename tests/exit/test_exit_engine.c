@@ -169,7 +169,7 @@ static uint64_t PIN_FEE, PIN_VS;
 static uint32_t REFUSE_PKG_UNTIL;
 static uint8_t REFUSE_PKG_CLASS;
 /* B0-1 fix round 3: from tip REFUSE_AT_BASE, at tip REFUSE_AT_BASE + k, every package's parent refused with class
- * REFUSE_AT_P[k] and its child with REFUSE_AT_C[k] (or the parent's; 0: not refused by this); and the next
+ * REFUSE_AT_P[k] (0: taken) and its child with REFUSE_AT_C[k] (or the parent's); neither set: not refused by this; and the next
  * REFUSE_N packages, both refused with REFUSE_N_CLASS. */
 static uint32_t REFUSE_AT_BASE;
 static uint8_t REFUSE_AT_P[64], REFUSE_AT_C[64];
@@ -610,9 +610,11 @@ static void exec(void *ctx, const gz_action_t *a)
         txid_of(t + pl, cl, BC[NBC]);
         BC_CHILD[NBC] = 1;
         BC_TIP[NBC++] = TIP;
-        if (REFUSE_AT_BASE && TIP >= REFUSE_AT_BASE && TIP - REFUSE_AT_BASE < 64 && REFUSE_AT_P[TIP - REFUSE_AT_BASE]) {
+        if (REFUSE_AT_BASE && TIP >= REFUSE_AT_BASE && TIP - REFUSE_AT_BASE < 64
+            && (REFUSE_AT_P[TIP - REFUSE_AT_BASE] || REFUSE_AT_C[TIP - REFUSE_AT_BASE])) {
             uint32_t k = TIP - REFUSE_AT_BASE;
-            result_c(BC[NBC - 2], GZ_BROADCAST_REFUSED, REFUSE_AT_P[k]);
+            if (REFUSE_AT_P[k]) result_c(BC[NBC - 2], GZ_BROADCAST_REFUSED, REFUSE_AT_P[k]);
+            else chain_broadcast(t, pl);                                    /* the parent taken, its child not */
             result_c(BC[NBC - 1], GZ_BROADCAST_REFUSED, REFUSE_AT_C[k] ? REFUSE_AT_C[k] : REFUSE_AT_P[k]);
             break;
         }
@@ -5158,7 +5160,9 @@ static void test_b01_unsynced(void)
 /* A refusal of an earlier child heard after a newer bid (fix round 3): E's anchor-only package refused for its
  * fee, both its results; on the parent's the 2,337 bid goes at once and is taken; the anchor-only child's
  * refusal, heard after it, says nothing of the new bid: no climb (three tips, the payout held in a mempool),
- * and the member keeps 198,173. */
+ * and the member keeps 198,173. And the anchor-only child's own refusal is heard (it was compared by its bytes,
+ * never matched): at E the payout taken and its anchor-only child refused for its fee (a sibling on the P2A):
+ * the 2,337 bid at once, at E, not a tip later. */
 static void test_b01_stale(void)
 {
     uint32_t own = 2;
@@ -5186,6 +5190,18 @@ static void test_b01_stale(void)
     run_until_end(400);
     i = tx_find(BUMPS[0].child_txid);
     CHECK(i >= 0 && T[i].height > 0 && T[i].outv[0] == 198173 && NBUMP == 1);
+    /* the anchor-only child refused alone */
+    d2_member(own, 1, 1);
+    gz_xe_set_fee_cap(&X, 1000000);
+    confirm_prefix(L);
+    memcpy(HOLD, J1H.p[j].txid, 32);
+    HOLD_ON = 1;
+    WALLET_RATE = 10000;
+    REFUSE_AT_BASE = END;
+    REFUSE_AT_C[0] = GZ_REFUSAL_FEE;
+    while (TIP < END) block();
+    CHECK(tx_find(J1H.p[j].txid) >= 0 && NBUMP == 1 && BUMPS[0].tip == END && BUMPS[0].fee == 2337);
+    HOLD_ON = 0;
     WALLET_RATE = 0;
 }
 

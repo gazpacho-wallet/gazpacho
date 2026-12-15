@@ -2338,8 +2338,12 @@ static gz_status_t on_refused(gz_xe_t *x, const gz_chain_event_t *c, gz_action_l
         int is_pay = memcmp(x->held.p[j].txid, c->txid, 32) == 0;
         int is_own = x->pst[j].child_len != 0 && memcmp(x->pst[j].child_txid, c->txid, 32) == 0;
         int fee = c->refusal == GZ_REFUSAL_FEE, first;
+        uint8_t atx[32];
         gz_status_t st;
-        if (!is_pay && !is_own && memcmp(x->held.p[j].child, c->txid, 32) != 0) continue;
+        /* its anchor-only child, by its txid (fix round 3: it was compared by its first 32 bytes, so its refusal
+         * was never heard) */
+        gz_tx_txid(x->held.p[j].child, GZ_XE_CHILD_LEN, atx);
+        if (!is_pay && !is_own && memcmp(atx, c->txid, 32) != 0) continue;
         /* B0-1 fix round 2 (revkp2b M1; D-b012-15): only a fee refusal of a package carrying the member's own
          * child says that bid paid too little, so the next one climbs past it whatever the estimate. Any other
          * class, or none given, says nothing about the fee: never climbed. Fix round 3: an earlier child's
