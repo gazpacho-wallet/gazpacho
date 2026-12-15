@@ -452,6 +452,17 @@ b0-1-drop-keeps-counted ## exit_engine.c ##         x->pst[j].bump_fee = 0;\n   
 b0-1-drop-keeps-count ## exit_engine.c ##         x->pst[j].bids_refused = 0;                       /* dropped: counted anew */ ##         (void)0;
 b0-1-drop-keeps-asked ## exit_engine.c ##         x->pst[j].asked = 0;                              /* dropped: asked anew */ ##         (void)0;
 b0-1-signed-no-witness-shape ## exit_engine.c ##  || !wit || bl < 4u || len != bl + 2u + 66u\n        || tx[bl - 4u + 2u] != 1u || tx[bl - 4u + 3u] != 64u) ## )
+# The B0-1 follow-up (revkp6a L1-L4, revkp6b L3, L4): the racing guards, the CSV's edge, the witness checks, the port.
+# The witness checks are three (the total, the count, the item length), any two implying the third: dropping one is
+# equivalent; each pair dropped has its own killing case (test_b01_load_shape (i), (j), (k)).
+b0-1-spare-climb-no-refusal ## exit_engine.c ##     if (x->pst[j].bump_refused && spare_racing(x, j)) return 1; ##     if (spare_racing(x, j)) return 1;
+b0-1-spare-racing-any-kind ## exit_engine.c ##     if (x->held.p[j].kind != GZ_PAYOUT_SPARE || x->plan.n_nodes == 0) return 0; ##     if ((x->held.p[j].kind != GZ_PAYOUT_SPARE && 0) || x->plan.n_nodes == 0) return 0;
+b0-1-spare-racing-one-long ## exit_engine.c ## (uint64_t)x->tip + 1u < (uint64_t)hl + csv ## (uint64_t)x->tip + 1u <= (uint64_t)hl + csv
+b0-1-spare-racing-one-short ## exit_engine.c ## (uint64_t)x->tip + 1u < (uint64_t)hl + csv ## (uint64_t)x->tip + 2u < (uint64_t)hl + csv
+b0-1-witness-items-dropped ## exit_engine.c ## len != bl + 2u + 66u\n        || tx[bl - 4u + 2u] != 1u || tx[bl - 4u + 3u] != 64u) ## len != bl + 2u + 66u)
+b0-1-witness-count-only ## exit_engine.c ## len != bl + 2u + 66u\n        || tx[bl - 4u + 2u] != 1u || tx[bl - 4u + 3u] != 64u) ## tx[bl - 4u + 2u] != 1u)
+b0-1-witness-item-only ## exit_engine.c ## len != bl + 2u + 66u\n        || tx[bl - 4u + 2u] != 1u || tx[bl - 4u + 3u] != 64u) ## tx[bl - 4u + 3u] != 64u)
+b0-1-init-bump-no-verify ## exit_engine.c ## if (port && port->bump && !port->verify) return GZ_ERR_ARGUMENT; ## (void)0;
 
 # B10, the deadline list (storage-encryption.md 8.7.2; local-api.md 4.10 IL-8; test_w3_deadlines)
 xb-dl-write-any-kind ## exit_bundle.c ## if (!dl_kind_ok(dl[i].kind) || !dl[i].deadline) return GZ_XB_ARGUMENT; ## if (!dl[i].deadline) return GZ_XB_ARGUMENT;
