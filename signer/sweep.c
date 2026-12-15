@@ -45,29 +45,6 @@ static sg_held_t *held_of(gz_signer_t *sg, const uint8_t scope[32])
     return NULL;
 }
 
-/* C569 (c), [MILESTONE-ONLY] MT-54 (spec/channel.md 2): may a channel whose
- * kickoff and leaf have these txids be bound under `scope`? Yes when both are
- * transactions of the tree held for the scope; no when a tree is held and
- * either is not in it. With no tree held: yes, until the signer holds a tree
- * for both roles (C569 (b), SL2-B9), allowed only while the zero-balance gate
- * keeps every member at zero. */
-int sg_held_names(const gz_signer_t *sg, const uint8_t scope[32], const uint8_t kickoff[32], const uint8_t leaf[32])
-{
-    size_t i;
-    uint32_t j;
-    int k = 0, l = 0;
-    for (i = 0; i < GZ_SG_SWEEP_MAX_TREES; i++) {
-        const sg_held_t *h = &sg->held[i];
-        if (!h->used || memcmp(h->slot.scope, scope, 32) != 0) continue;
-        for (j = 0; j < h->n_nodes && j < GZ_TREE_MAX_NODES; j++) {
-            if (memcmp(h->txid[j], kickoff, 32) == 0) k = 1;
-            if (memcmp(h->txid[j], leaf, 32) == 0) l = 1;
-        }
-        return k && l;
-    }
-    return 1;
-}
-
 void sg_sweep_forget(gz_signer_t *sg, const uint8_t scope[32])
 {
     sg_held_t *h = held_of(sg, scope);
@@ -163,17 +140,15 @@ static int is_leaf(const gz_signer_t *sg, const uint8_t key33[33], int kind, uin
  * gz_tree_build aggregates every key set of the tree with it (BIP 327
  * KeyAgg in the given order, then BIP 341's TapTweak), as the import's
  * provider does (core/tree/import/tree_import.c), without allocating. */
-typedef struct { const secp256k1_context *secp; } sw_crypto_t;
-
 static int sw_point_valid(void *ctx, const uint8_t pub[33])
 {
     secp256k1_pubkey pk;
-    return secp256k1_ec_pubkey_parse(((sw_crypto_t *)ctx)->secp, &pk, pub, 33);
+    return secp256k1_ec_pubkey_parse(((sg_crypto_ctx_t *)ctx)->secp, &pk, pub, 33);
 }
 
 static int sw_verify(void *ctx, const uint8_t msg[32], const uint8_t pub[33], const uint8_t sig[64])
 {
-    const secp256k1_context *c = ((sw_crypto_t *)ctx)->secp;
+    const secp256k1_context *c = ((sg_crypto_ctx_t *)ctx)->secp;
     secp256k1_pubkey pk;
     secp256k1_xonly_pubkey x;
     return secp256k1_ec_pubkey_parse(c, &pk, pub, 33) && secp256k1_xonly_pubkey_from_pubkey(c, &x, NULL, &pk) &&
@@ -183,7 +158,7 @@ static int sw_verify(void *ctx, const uint8_t msg[32], const uint8_t pub[33], co
 static int sw_agg_tweak(void *ctx, const uint8_t first[33], const uint8_t (*rest)[33], size_t n_rest,
                         const uint8_t *merkle, uint8_t internal[32], uint8_t output[32])
 {
-    const secp256k1_context *c = ((sw_crypto_t *)ctx)->secp;
+    const secp256k1_context *c = ((sg_crypto_ctx_t *)ctx)->secp;
     secp256k1_pubkey pks[GZ_TREE_MAX_MEMBERS + 1], tw;
     const secp256k1_pubkey *ptrs[GZ_TREE_MAX_MEMBERS + 1];
     secp256k1_xonly_pubkey agg, outx;
@@ -202,6 +177,16 @@ static int sw_agg_tweak(void *ctx, const uint8_t first[33], const uint8_t (*rest
     return secp256k1_tagged_sha256(c, tweak, (const unsigned char *)"TapTweak", 8, buf, merkle ? 64u : 32u) &&
            secp256k1_xonly_pubkey_tweak_add(c, &tw, &agg, tweak) &&
            secp256k1_xonly_pubkey_from_pubkey(c, &outx, NULL, &tw) && secp256k1_xonly_pubkey_serialize(c, output, &outx);
+}
+
+void sg_tree_crypto(const gz_signer_t *sg, sg_crypto_ctx_t *cc, gz_tree_crypto_t *cr)
+{
+    memset(cr, 0, sizeof *cr);
+    cc->secp = sg->cfg.secp;
+    cr->ctx = cc;
+    cr->point_valid = sw_point_valid;
+    cr->verify = sw_verify;
+    cr->agg_tweak = sw_agg_tweak;
 }
 
 /* 1 if the program's copy `t` is exactly the signer's rebuild `own`: the
@@ -292,7 +277,7 @@ gz_sg_err_t gz_sg_sweep_hold(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz
 {
     sg_slot_t *s;
     sg_held_t *h = NULL;
-    sw_crypto_t cc;
+    sg_crypto_ctx_t cc;
     gz_tree_crypto_t cr;
     gz_sg_err_t e;
     size_t i;
@@ -308,11 +293,7 @@ gz_sg_err_t gz_sg_sweep_hold(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz
     /* 4. this slot's factory: participant 0 is the slot's own factory key */
     if (memcmp(terms->host_key, s->factory_pub, 33) != 0) return GZ_SG_E_SWEEP_TREE;
     /* 5. the complete tree, built here by core/tree's rules; 6. the program's copy is exactly it */
-    cc.secp = sg->cfg.secp;
-    cr.ctx = &cc;
-    cr.point_valid = sw_point_valid;
-    cr.verify = sw_verify;
-    cr.agg_tweak = sw_agg_tweak;
+    sg_tree_crypto(sg, &cc, &cr);
     e = GZ_SG_E_SWEEP_TREE;
     if (gz_tree_build(terms, &cr, &sg->work) == GZ_TREE_B_OK && same_tree(tree, &sg->work))
         e = read_tree(sg, s, &sg->work, h);   /* an unused entry is all zero */
@@ -475,6 +456,11 @@ static gz_sg_err_t destination(const gz_signer_t *sg, uint32_t index, uint8_t sc
     else
         memcpy(script, o.script_pubkey, 34);
     return e;
+}
+
+gz_sg_err_t sg_receive_script(const gz_signer_t *sg, uint32_t index, uint8_t script[34])
+{
+    return destination(sg, index, script);
 }
 
 /* The checks and the unsigned build shared by host_sweep and its preview: the

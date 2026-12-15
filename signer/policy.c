@@ -25,6 +25,8 @@ static const kind_row_t KINDS[] = {
     {GZ_KIND_START, 1, 0},
     {GZ_KIND_CANCEL, 1, 0},
     {GZ_KIND_JOIN_ANSWER, 1, 0},
+    /* [MILESTONE-ONLY] MT-70 (rev259b M-2): the host signs a round_propose without rebuilding its tree from
+     * its own terms until signer-process.md 5.10's host steps; bounded by the zero-balance gate */
     {GZ_KIND_ROUND_PROPOSE, 1, 0},
     {GZ_KIND_ROUND_PARTIAL_SIGS, 0, 1},
     {GZ_KIND_ROUND_TIER_RESULT, 1, 0},
