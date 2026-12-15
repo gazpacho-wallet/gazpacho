@@ -3,7 +3,154 @@
  * and test commands are unknown. The node part works as in the test build.
  * A lobby is refused without the signing engine and taken with it (P4.3). */
 #include "node_test.h"
+#include "../lobby/lobby_test.h"   /* T1 and T2 (terms.md 11) */
+#include "internal.h"                /* the slots and the discovery query, read back */
+#include "../../signer/tests/node_keys.h"   /* a member slot's signing hook: test signing lives under signer/ */
 #include <secp256k1.h>
+
+/* A key port of real test keys (terms.md 11) and a point check, so that the open of the terms without term 40
+ * gets past the terms check (switch S-A below). No signing hook: the switch is checked before anything is signed. */
+static int r_pub(void *ctx, uint32_t epoch, uint32_t index, uint8_t pub[33])
+{
+    lt_key_t k;
+    char l[48];
+    (void)ctx;
+    snprintf(l, sizeof l, "release epoch %u index %u", (unsigned)epoch, (unsigned)index);
+    lt_key(&k, l);
+    memcpy(pub, k.pub, 33);
+    return 1;
+}
+static int r_host_pub(void *ctx, uint8_t pub[33])
+{
+    lt_key_t k;
+    (void)ctx;
+    lt_key(&k, "release host key");
+    memcpy(pub, k.pub, 33);
+    return 1;
+}
+static int r_verify(void *ctx, const uint8_t pub[33], const uint8_t msg[32], const uint8_t sig[64])
+{
+    (void)ctx;
+    return lt_verify(NULL, pub, msg, sig);
+}
+static int r_point(void *ctx, const uint8_t pub[33]) { return lt_point_ok(ctx, pub); }
+
+/* T1 and T2 for the release host key, a deadline `plus` seconds later (another lobby for each), with term 40 = 2
+ * when `d2`; the terms_offer's records (the envelope's 38-byte head cut off), signed by the host key. */
+typedef struct { uint8_t outer[512], current[128], scope[32], offer[1400]; size_t on, cn, offer_len; } r_terms_t;
+static void r_terms(r_terms_t *t, int d2, uint32_t plus)
+{
+    uint8_t t1[512], t2[128], d1[32], cd[32], os[64], cs[64], buf[1500];
+    size_t n1 = lt_unhex(LT_T1, t1, sizeof t1), n2 = lt_unhex(LT_T2, t2, sizeof t2), n;
+    gz_terms_outer_t o;
+    gz_terms_current_t c;
+    lt_signer_t hs;
+    gz_lobby_enc_t e;
+    CHECK(lt_outer(t1, n1, &o));
+    gz_terms_outer_digest(t1, n1, d1);
+    CHECK(lt_current(t2, n2, &o, d1, &c));
+    r_host_pub(NULL, o.host_key);
+    o.tree_design = d2 ? 2 : 0;
+    o.deadline += plus;
+    t->on = gz_terms_encode_outer(&o, t->outer, sizeof t->outer);
+    CHECK(t->on > 0);
+    gz_terms_outer_digest(t->outer, t->on, t->scope);
+    memcpy(c.outer_digest, t->scope, 32);
+    t->cn = gz_terms_encode_current(&c, t->current, sizeof t->current);
+    CHECK(t->cn > 0);
+    memset(&hs, 0, sizeof hs);
+    lt_key(&hs.key[1], "release host key");
+    gz_terms_current_digest(t->current, t->cn, cd);
+    CHECK(lt_sign(&hs, 1, t->scope, os) && lt_sign(&hs, 1, cd, cs));
+    gz_lobby_enc_start(&e, buf, sizeof buf, GZ_KIND_TERMS_OFFER, t->scope);
+    gz_lobby_enc_record(&e, 2, t->outer, t->on);
+    gz_lobby_enc_record(&e, 4, os, 64);
+    gz_lobby_enc_record(&e, 6, t->current, t->cn);
+    gz_lobby_enc_record(&e, 8, cs, 64);
+    n = gz_lobby_enc_done(&e);
+    CHECK(n > 38 && n - 38 <= sizeof t->offer);
+    t->offer_len = n > 38 ? n - 38 : 0;
+    memcpy(t->offer, buf + 38, t->offer_len);
+}
+
+static int r_not_host(void *ctx) { (void)ctx; return 0; }
+
+static int R_PAYOUT_CALLS;
+static int r_payout_take(void *ctx, uint32_t floor, uint32_t *index, uint8_t script[34])
+{
+    (void)ctx; (void)floor; (void)index; (void)script;
+    R_PAYOUT_CALLS++;
+    return 0;
+}
+
+/* Switch S-A at a release member (d2-open.md 10; revb9a L-2/L-3, revb9b L-3): a term-40 lobby joined is ended
+ * as bad terms when its terms come, before any ready and with the payout allocator never asked; a term-40 offer
+ * in a discovery answer is not listed. The same terms without term 40 are joined and listed. */
+static void test_release_member(secp256k1_context *ctx, void *mem)
+{
+    h_t h;
+    r_terms_t t2, ti, q2, qi;
+    lt_key_t hk;
+    static const char addr[] = "192.0.2.1:9735";
+    lt_key(&hk, "release host key");
+    r_terms(&t2, 1, 10);
+    r_terms(&ti, 0, 11);
+    r_terms(&q2, 1, 12);
+    r_terms(&qi, 0, 13);
+    h_init(&h, 0, 0);
+    h.cfg.secp = ctx;
+    h.cfg.sign_mem = mem;
+    h.cfg.sign_mem_size = gz_node_sign_size();
+    /* A node makes no lobby slot without a signing hook (gz_ls_init): signer/tests/node_keys.h's. The member is
+     * locked (below), so it signs no ready; the keys it shows are the ones above. */
+    NK.secp = ctx;
+    NK.is_host = r_not_host;
+    nk_install(&h.cfg, &h);
+    h.cfg.keys.pub = r_pub;
+    h.cfg.keys.host_pub = r_host_pub;
+    h.cfg.crypto.verify = r_verify;
+    h.cfg.crypto.point_ok = r_point;
+    h.cfg.member_signing = GZ_MEMBER_SIGNING_WHEN_UNLOCKED;   /* locked: no ready is signed here */
+    h.cfg.payout_take = r_payout_take;
+    h_new_node(&h);
+    CHECK(h_start(&h) == GZ_OK);
+    for (int d2 = 1; d2 >= 0; d2--) {
+        const r_terms_t *t = d2 ? &t2 : &ti;
+        h_arg_t j[3] = {{12, t->scope, 32}, {14, hk.pub, 33}, {16, addr, sizeof addr - 1}};
+        size_t ended = h_records_of(&h, GZ_REC_LOBBY_ENDED), joined = h_records_of(&h, GZ_REC_JOINED);
+        int i;
+        gz_link_t l;
+        h_cmd(&h, GZ_CMD_LOBBY_JOIN, j, 3);
+        i = gz_route_slot_by_scope(h.n, t->scope);
+        CHECK(i >= 0);
+        if (i < 0) continue;
+        memcpy(l.local.key, h.n->slots[i].lobby.m.ckey, 33);
+        memcpy(l.remote.key, hk.pub, 33);
+        h_peer(&h, &l, 1, 1);
+        h_msg(&h, &l, GZ_KIND_TERMS_OFFER, t->scope, t->offer, t->offer_len);
+        if (d2) {
+            CHECK(h_records_of(&h, GZ_REC_LOBBY_ENDED) == ended + 1 && h_records_of(&h, GZ_REC_JOINED) == joined);
+        } else {
+            CHECK(h_records_of(&h, GZ_REC_LOBBY_ENDED) == ended && h_records_of(&h, GZ_REC_JOINED) == joined + 1);
+        }
+        h_peer(&h, &l, 0, 1);
+    }
+    CHECK(R_PAYOUT_CALLS == 0 && h_records_of(&h, GZ_REC_PAYOUT_INDEX) == 0 &&
+          h_records_of(&h, GZ_REC_READY_SENT) == 0);
+    {
+        h_arg_t q[2] = {{12, hk.pub, 33}, {14, addr, sizeof addr - 1}};
+        gz_link_t l;
+        h_cmd(&h, GZ_CMD_LOBBY_QUERY, q, 2);
+        CHECK(h.n->dq.state == DQ_ASKING);
+        l = h.n->dq.link;
+        h_peer(&h, &l, 1, 1);
+        h_msg(&h, &l, GZ_KIND_TERMS_OFFER, q2.scope, q2.offer, q2.offer_len);
+        h_msg(&h, &l, GZ_KIND_TERMS_OFFER, qi.scope, qi.offer, qi.offer_len);
+        CHECK(h.n->dq.n == 1 && !memcmp(h.n->dq.offers[0].scope, qi.scope, 32));
+    }
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
+}
 
 int main(void)
 {
@@ -54,14 +201,42 @@ int main(void)
     h.cfg.secp = ctx;
     h.cfg.sign_mem = mem;
     h.cfg.sign_mem_size = gz_node_sign_size();
+    h.cfg.keys.pub = r_pub;
+    h.cfg.keys.host_pub = r_host_pub;
+    h.cfg.crypto.verify = r_verify;
+    h.cfg.crypto.point_ok = r_point;
     h_new_node(&h);
     CHECK(h_start(&h) == GZ_OK);
     m = h_mark(&h);
     h_cmd(&h, GZ_CMD_LOBBY_OPEN, NULL, 0);
     h_cmd(&h, GZ_CMD_LOBBY_JOIN, NULL, 0);
     CHECK(!h_said(&h, m, "signing_unavailable") && h_said(&h, m, "result 400"));
+    /* Switch S-A (docs/notes/d2-open.md 10; B9-1): the release host opens no design-2 lobby (term 40) until
+     * B9b. The same terms without term 40 are not refused as bad terms (RULE-NODE:S_A_HOST). */
+    for (int d2 = 0; d2 <= 1; d2++) {
+        uint8_t t1[512], t2[128], d1[32], outer[512], current[128], listed = 0;
+        size_t n1 = lt_unhex(LT_T1, t1, sizeof t1), n2 = lt_unhex(LT_T2, t2, sizeof t2), on, cn;
+        gz_terms_outer_t o;
+        gz_terms_current_t c;
+        CHECK(lt_outer(t1, n1, &o));
+        gz_terms_outer_digest(t1, n1, d1);
+        CHECK(lt_current(t2, n2, &o, d1, &c));
+        r_host_pub(NULL, o.host_key);
+        o.tree_design = d2 ? 2 : 0;
+        on = gz_terms_encode_outer(&o, outer, sizeof outer);
+        CHECK(on > 0);
+        gz_terms_outer_digest(outer, on, c.outer_digest);
+        cn = gz_terms_encode_current(&c, current, sizeof current);
+        CHECK(cn > 0);
+        h_arg_t a[3] = {{12, outer, on}, {14, current, cn}, {16, &listed, 1}};
+        m = h_mark(&h);
+        h_cmd(&h, GZ_CMD_LOBBY_OPEN, a, 3);
+        CHECK(d2 ? h_said(&h, m, "result 400 bad_terms") : !h_said(&h, m, "bad_terms"));
+        if (d2) CHECK(h_records_of(&h, GZ_REC_LOBBY_OPENED) <= 1);   /* nothing saved for the refused one */
+    }
     CHECK_NO_NODE_ERROR(&h);
     h_free(&h);
+    test_release_member(ctx, mem);
     secp256k1_context_destroy(ctx);
     free(mem);
     return check_done();

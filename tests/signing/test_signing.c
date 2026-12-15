@@ -3262,8 +3262,9 @@ static void test_g1_payouts_signed(void)
     if (!hr) { h_free(&h); return; }
     const gz_tree_t *t = &D2W->tree;
     const gz_payouts_t *ps = &D2W->pay;
-    /* T1-4 under design 2: the 7 nodes and 15 payouts (1 distribution, 6 tree, 4 channel, 4 spare) */
-    CHECK(hr->def.n_items == t->n_nodes + ps->n && ps->n > 9 && ps->p[0].kind == GZ_PAYOUT_DISTRIBUTION);
+    /* T1-4 under design 2: the 7 nodes and 19 payouts (1 distribution, 10 tree (4 of them the
+     * kickoff payouts, B0-1), 4 channel, 4 spare) */
+    CHECK(hr->def.n_items == t->n_nodes + ps->n && ps->n == 19 && ps->p[0].kind == GZ_PAYOUT_DISTRIBUTION);
     for (uint32_t m = 0; m < members; m++) d2w_script(m, scripts[m]);
     for (uint16_t j = 0; j < ps->n; j++) {
         const gz_sign_item_t *it = &hr->def.items[t->n_nodes + j];
@@ -3282,6 +3283,26 @@ static void test_g1_payouts_signed(void)
     CHECK(gz_tree_d2_digest(t, ps, (const uint8_t (*)[34])scripts, hr->def.chain, hr->def.funding_txid, hr->def.funding_vout,
                             hr->def.funding_amount, hr->def.participants, hr->def.n_participants, D2W->buf, sizeof D2W->buf, d2));
     CHECK(memcmp(d2, hr->def.tree_digest, 32) == 0);
+    /* the round identifier rebuilt by the rules (gz_tree_d2_round_id, the signer's tree hold) is the engine's */
+    {
+        gz_rmsg_propose_t pm;
+        uint8_t rid[32];
+        uint16_t kind = 0;
+        const uint8_t *sc = NULL, *recs = NULL;
+        size_t rlen = 0;
+        memset(&pm, 0, sizeof pm);
+        CHECK(gz_rmsg_open(hr->proposal, hr->proposal_len, &kind, &sc, &recs, &rlen) == GZ_RMSG_OK &&
+              gz_rmsg_propose_decode(recs, rlen, &pm) == GZ_RMSG_OK && pm.host_random && pm.round_id);
+        if (pm.host_random && pm.round_id) {
+            CHECK(gz_tree_d2_round_id(t, ps, (const uint8_t (*)[34])scripts, hr->def.chain, hr->def.host_key,
+                                      hr->def.outer_digest, hr->def.terms_digest, hr->def.funding_txid, hr->def.funding_vout,
+                                      hr->def.funding_amount, hr->def.participants, hr->def.n_participants,
+                                      pm.host_random, D2W->buf, sizeof D2W->buf, rid));
+            CHECK(memcmp(rid, id, 32) == 0 && memcmp(pm.round_id, id, 32) == 0);
+            rid[0] ^= 1;
+            CHECK(memcmp(rid, id, 32) != 0);                                     /* the control */
+        }
+    }
     for (uint32_t g = 1; g <= members; g++) {
         const gz_sign_round_t *r = h_find(&h, g, id);
         const uint8_t *digest = NULL, *items = NULL;
@@ -3450,7 +3471,7 @@ static void g2_check_acked(const harness_t *h, uint32_t g, const uint8_t id[32])
     uint8_t want[34];
     d2w_script(m, want);
     const gz_tree_t *t = &D2W->tree;
-    CHECK(G2H->member == m && G2H->end_height == r->def.end_height && G2H->n == 5);
+    CHECK(G2H->member == m && G2H->end_height == r->def.end_height && G2H->n == 6);   /* with the kickoff payout (B0-1) */
     uint64_t dist = 0, tree = 0, chan = 0, spare = 0;
     static uint8_t signed_tx[GZ_SIGN_MAX_TX + 128];
     for (uint16_t i = 0; i < G2H->n; i++) {
@@ -3480,7 +3501,7 @@ static void g2_check_acked(const harness_t *h, uint32_t g, const uint8_t id[32])
         else if (hp->kind == GZ_PAYOUT_SPARE) spare += hp->own_amount;
     }
     CHECK(dist == (m == 0 ? 201143u : 201142u));
-    CHECK(tree == 201016u + 200763u);
+    CHECK(tree == 201016u + 200763u + 200510u);                                   /* root, depth 1, kickoff payout (B0-1) */
     CHECK(chan == 100000u && spare == 100000u);
     CHECK(G2H->leaf_len > 0);
 }

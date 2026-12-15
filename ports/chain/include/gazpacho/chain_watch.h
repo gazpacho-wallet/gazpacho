@@ -151,8 +151,15 @@ typedef struct gz_chainw_broadcast_info {
   /* The chain view's own result code for the last try. */
   gz_chain_result detail;
   long server_status; /* HTTP status of the answer that decided, or 0 */
-  /* The first refusing server's own words, printable ASCII, zero-terminated. */
+  /* The first refusing server's own words, printable ASCII, zero-terminated.
+   * A package: its message about the pair (Bitcoin Core's package_msg). */
   char reason[GZ_CHAINW_REASON_MAX];
+  /* A package only: each transaction's own words from the same answer
+   * (Bitcoin Core's tx-results error), empty when it gave none. Core 28 to
+   * 30 write the pair's message "transaction failed" whenever one of them
+   * fails, so only these say why (B0-1 fix round 3, revkp3a M1). */
+  char parent_reason[GZ_CHAINW_REASON_MAX];
+  char child_reason[GZ_CHAINW_REASON_MAX];
   /* The comparing backend's per-server results, in the order the servers were
    * given to it; server_count is 0 for a single server. For the log only. */
   size_t server_count;

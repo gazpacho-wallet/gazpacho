@@ -40,12 +40,8 @@ PING_MS = 40
 CRASH_AT = 15        # the host stops after its 15th durable ping record
 FAIL_AT = 6          # member 1's 6th journal append fails
 SLOW = ["--test-ping-ms", "150"]  # member 2 pings slowly, so it is mid-run when killed
-# GZP_TIME_SCALE stretches the held starts and short waits (for runs under valgrind).
-SCALE = float(os.environ.get("GZP_TIME_SCALE", "1"))
-
-
-def ms(v):
-    return str(int(v * SCALE))
+# The held starts (--test-start-hold-file) end when this test creates their
+# file, once what it needs to happen during them has: no fixed hold to outlast.
 
 check = Checks()
 
@@ -116,24 +112,30 @@ def main():
         # Restarted with its start held open and listening, so the member's
         # connection is up (queued) while the start resends: the resend must
         # still be dropped (nothing of a queued connection is reported yet).
+        # The start is held until that member has connected (a file the host
+        # waits for), not for a fixed time a slow machine can outlast.
+        who = "m1" if crash_peer == peer_id(keys["m1"]) else "m2"
+        mp = m1 if who == "m1" else m2
+        hold2 = os.path.join(work, "hold-2")
         host2 = None
         for _ in range(40):
+            mk_mp = mp.mark()
             host2 = Proc("host-2", [exe, "--data-dir", hdir, "--role", "host", "--listen", "127.0.0.1:" + port,
-                                    "--name", "host", "--test-start-delay-ms", ms(1500),
+                                    "--name", "host", "--test-start-hold-file", hold2,
                                     "--test-listen-during-start"] + common, logs)
             if host2.wait_for(r"start-delay|listening address", timeout=5) is not None:
                 break
             host2.exit_code(5)
             time.sleep(0.25)
         procs.append(host2)
+        mp.wait_for(r" connected peer=%s" % peer_id(hkey), start=mk_mp)
+        open(hold2, "w").close()
         r = host2.wait_for(r"ready incarnation=(\d+) resent=(\d+)")
         check(r is not None and r.group(1) == "2" and int(r.group(2)) == 0,
               "the restarted host starts from storage under incarnation 2; its start sends nothing (resent=%s)"
               % (r.group(2) if r else "?"))
         check(host2.count(r"start-resend ") == 0,
               "the reply that never left is not pushed by the start: the member's hello pulls it (node.h rule 6)")
-        who = "m1" if crash_peer == peer_id(keys["m1"]) else "m2"
-        mp = m1 if who == "m1" else m2
         i_r = host2.index_of(r"ready incarnation=2")
         up = [mp.times[i] for i, l in enumerate(mp.lines) if " connected peer=" in l]
         check(i_r is not None and any(t < host2.times[i_r] for t in up if t > host2.started),
@@ -174,18 +176,23 @@ def main():
 
         # --- the start queue ------------------------------------------------------
         host2.stop()
+        # The held starts below end when the test creates their file, once what
+        # must happen during them has (a fixed hold can end first on a loaded machine).
+        hold3, hold4 = os.path.join(work, "hold-3"), os.path.join(work, "hold-4")
         host3 = Proc("host-3", [exe, "--data-dir", hdir, "--role", "host", "--listen", "127.0.0.1:" + port,
-                                "--name", "host", "--test-start-delay-ms", ms(2500), "--test-timer-ms", "300",
+                                "--name", "host", "--test-start-hold-file", hold3, "--test-timer-ms", "300",
                                 "--test-listen-during-start"] + common, logs)
         procs.append(host3)
-        check(host3.wait_for(r"start-delay ms=") is not None, "a host holds its start open, listening")
+        check(host3.wait_for(r"start-delay hold-file") is not None, "a host holds its start open, listening")
         m3 = Proc("m3-1", [exe, "--data-dir", m3dir, "--role", "member", "--name", "m3"] + connect + common, logs)
         procs.append(m3)
         mm = m3.wait_for(r"member key=([0-9a-f]{66})")
         k3 = mm.group(1) if mm else ""
         # m3's transport is up and its pings go out while the host still starts
-        check(m3.wait_for(r"connected peer=%s" % hp, timeout=10) is not None,
+        check(m3.wait_for(r"connected peer=%s" % hp) is not None and host3.find(r"ready incarnation=3")[0] is None,
               "member 3's connection is made during the host's start")
+        time.sleep(0.5)  # a few of its pings (one each 40 ms) go out into the start queue
+        open(hold3, "w").close()
         i_delay = host3.index_of(r"start-delay")
         i_ready3 = host3.index_of(r"ready incarnation=3")
         i_conn3 = host3.index_of(r"connected peer=%s" % peer_id(k3))
@@ -201,10 +208,10 @@ def main():
         # it is closed, and reported only once it comes back after the start.
         host3.stop()
         host4 = Proc("host-4", [exe, "--data-dir", hdir, "--role", "host", "--listen", "127.0.0.1:" + port,
-                                "--name", "host", "--test-start-delay-ms", ms(4000), "--test-timer-ms", "300",
+                                "--name", "host", "--test-start-hold-file", hold4, "--test-timer-ms", "300",
                                 "--test-listen-during-start"] + common, logs)
         procs.append(host4)
-        check(host4.wait_for(r"start-delay ms=") is not None, "a host holds its start open again")
+        check(host4.wait_for(r"start-delay hold-file") is not None, "a host holds its start open again")
         m4 = Proc("m4-1", [exe, "--data-dir", os.path.join(work, "m4"), "--role", "member", "--name", "m4"]
                   + connect + common, logs)
         m5 = Proc("m5-1", [exe, "--data-dir", os.path.join(work, "m5"), "--role", "member", "--name", "m5",
@@ -215,25 +222,29 @@ def main():
         k4 = m4.wait_for(r"member key=([0-9a-f]{66})")
         k5 = m5.wait_for(r"member key=([0-9a-f]{66})")
         k6 = m6.wait_for(r"member key=([0-9a-f]{66})")
-        check(m4.wait_for(r"connected peer=%s" % hp, timeout=3 * SCALE) is not None and
+        check(m4.wait_for(r"connected peer=%s" % hp) is not None and
               m4.wait_for(r"pong peer=|burst|test-ping", timeout=0.5) is None,
               "member 4 connects during the start (its pings go unanswered meanwhile)")
+        p4 = peer_id(k4.group(1) if k4 else "00")
         m4.p.kill()
         m4.exit_code()
-        check(m5.wait_for(r"burst-sent", timeout=3 * SCALE) is not None, "member 5 sends 1.2 MB during the start")
+        check(m5.wait_for(r"burst-sent") is not None, "member 5 sends 1.2 MB during the start")
         p5 = peer_id(k5.group(1)) if k5 else "?"
         p6 = peer_id(k6.group(1)) if k6 else "?"
-        check(host4.wait_for(r"start-queue closed conn=\d+ why=over-1MiB peer=%s" % p5, timeout=6 * SCALE) is not None,
+        check(host4.wait_for(r"start-queue closed conn=\d+ why=over-1MiB peer=%s" % p5) is not None,
               "the host closes member 5's connection past the 1 MiB start-queue cap")
         # On the boundary (review B of PR 27, B2): 4,100 messages of 200 bytes
         # are 820,000 bytes of payload, under 1 MiB (1,048,576), and 1,082,400
         # with the 64 bytes counted per message, over it. Without the
         # overhead this connection would stay open.
-        check(m6.wait_for(r"burst-sent", timeout=6 * SCALE) is not None and
-              host4.wait_for(r"start-queue closed conn=\d+ why=over-1MiB peer=%s" % p6, timeout=6 * SCALE) is not None,
+        check(m6.wait_for(r"burst-sent") is not None and
+              host4.wait_for(r"start-queue closed conn=\d+ why=over-1MiB peer=%s" % p6) is not None,
               "member 6's 4,100 x 200 bytes (payload under 1 MiB) pass the cap only with 64 bytes counted "
               "per message: closed")
-        i_r4 = host4.index_of(r"ready incarnation=4", timeout=10 * SCALE)
+        # member 4's close reaches the host before the start may end (it is dropped then, or the check below fails)
+        host4.wait_for(r"start-queue dropped conn=\d+ why=closed-during-start peer=%s" % p4)
+        open(hold4, "w").close()
+        i_r4 = host4.index_of(r"ready incarnation=4")
         check(host4.wait_for(r"start-queue dropped conn=\d+ why=closed-during-start", timeout=1) is not None and
               host4.find(r"connected peer=%s" % peer_id(k4.group(1) if k4 else "00"))[0] is None,
               "member 4, gone before the start ended, is never reported to the node")

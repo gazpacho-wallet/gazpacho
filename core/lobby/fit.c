@@ -5,12 +5,6 @@
 #include "lobby_internal.h"
 #include <string.h>
 
-const gz_terms_policy_t *gz_lobby_policy(void)
-{
-    static const gz_terms_policy_t P = {1};
-    return &P;
-}
-
 /* ------------------------------------------------------------ comparison */
 
 /* The class the limits give when only the field of terms.md type `type` is
@@ -92,7 +86,7 @@ int gz_la_decode_terms_cap(const uint8_t *outer, size_t olen, const uint8_t *cur
                            gz_terms_outer_t *o, uint8_t od[32], gz_terms_current_t *c, uint8_t cd[32])
 {
     if (!outer || !cur || gz_terms_decode_outer(outer, olen, gz_lobby_policy(), o) != GZ_TERMS_OK) return 0;
-    if (max_tree_nodes && gz_terms_check_tree_size(o, max_tree_nodes) != GZ_TERMS_OK) return 0;   /* M2 */
+    if (max_tree_nodes && gz_terms_check_tree_size(o, max_tree_nodes) != GZ_TERMS_OK) return 0;   /* M2: items */
     gz_terms_outer_digest(outer, olen, od);
     if (gz_terms_decode_current(cur, clen, o, c) != GZ_TERMS_OK || memcmp(c->outer_digest, od, 32) != 0) return 0;
     gz_terms_current_digest(cur, clen, cd);

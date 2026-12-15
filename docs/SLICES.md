@@ -71,6 +71,8 @@ Needs the exit, watch and schedule engines (M3).
 
 **Done when:** the exit completes with the host gone, the amount equals what the member was owed, and the screen showed the dates correctly beforehand.
 
+The owner's re-slicing plan (adopted 2026-12-12) narrows Slice 3 to "leaving, small": a close request paid exactly, an in-host drain, and the dates with the host stopped. Its spec pass, proposed and not yet reviewed: `docs/SLICE-3-PLAN.md`.
+
 ## Later slices
 
 Rotation into the next factory (M4); paying and being paid across the wider Lightning network through the host's node; finding hosts through discovery (`spec/discovery.md`). Liquidity changes and timed levels are 1.1.0 (owner decision 9).
@@ -78,6 +80,17 @@ Rotation into the next factory (M4); paying and being paid across the wider Ligh
 [MILESTONE-ONLY] MT-37, No liquidity sales; receiving room fixed for the factory's life. Here: "liquidity changes and timed levels are 1.1.0". Real 1.0: liquidity sales in K > 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15). Designed: `docs/full-scope/02-liquidity-sales.md` 4.
 
 **Many factories and rolling forward** (1.1.0, `MULTI-FACTORY.md`): one member in three factories with two hosts moves its balance from an ending factory into a live one over Lightning, by a standing rule and without anyone acting, and the app settles to chain by its own deadline when no lobby is available.
+
+## The spare (owner, 2026-12-13; OD-16 (b))
+
+The owner decided OD-16 on 2026-12-13: (b), and asked for the spare's work to be on the roadmap. What the spare is, why it matters and how it works: `docs/design-2026-12/SPARE-LIQUIDITY.md`. The slice names after Slice 3 come from the re-slicing proposal, draft 5, which is **not in force**; they are recorded so that nothing is lost, and move with it if the owner adopts a different draft (D-sparedoc-7).
+
+| Work | What it is | Spec | Slice |
+|---|---|---|---|
+| **The opt-in host reserve and the exit-cost display** | The member's `require_host_reserve` (off by default): `host_reserve` = C_leaf at its planning rate when it joins (per leaf: 2,337 sat at 10 sat/vB at any member count), declared in `join` record 10 and refused there by the host above ⌊`channel_sat` / 2⌋, carried in `accept_channel` record 34 and checked by L2a (already in the channel engine, default 0); the join screen's C_leaf, C_factory, C_leave and receiving room with and without the reserve | `spec/terms.md` 4.2a "OD-16 decided", 9, tests 33 to 39; `spec/channel.md` 7.2; `spec/messages.md` 6.3; `spec/exit.md` 5.10 | **Slice 2**, with the B0-3 / spare rule 1 code and #215's kickoff payout (`SLICE-2-PLAN.md` 0, balance gate B0-3) and the channel engine's CH-14 checks (SL2-B5) |
+| **The spare as liquidity stock for K > 1 sales** | Shared leaves whose stock is sold as receiving room by chained sale steps, with no host-alone path on any stock output | `docs/full-scope/02-liquidity-sales.md`; `spec/sale.md` to write (two SAFE reviews); waits for OD-40 and OD-4 | **Slice 6a** (shared leaves without sales) and **Slice 6b** (the sale round), draft 5 |
+| **The leaf release (b′)** | A drained K = 1 member co-signs, statelessly and last, its leaf kickoff's input to the host, so the host need not pay the seat's kickoff payout at E | **A spec to write** (SAFE, two reviews) from `docs/full-scope/01-early-leave.md` 4.3, EL-C3 | **Slice 4b**, draft 5 (rotation carrying balances): its spec step with 09 and F11, and its regtest set (a drained member signs the release and the host recovers the leaf before E). Slice 4a builds only the BIP 327 `DeterministicSign` primitive it uses. Refused in K > 1 leaves at 6a |
+| **The assisted account closure** | The designer's cooperative exit with a balance: the host funds an on-chain HTLC, the member pays for it from its balance (1242/2:985-1065) | Not designed; register row 113; `01-early-leave.md` EL-C7 | **After 1.0** (OD-11), with an outside swap service in 1.0. The owner may pull it in |
 
 ## A stuck funding (owner, 2026-11-26)
 

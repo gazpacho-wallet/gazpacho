@@ -108,11 +108,12 @@ def main(argv):
     # The channel signer (chan_sign.c, channel.c): its keys, its bind with the
     # held-tree check, the commitments' signatures; the channel vectors.
     signer_tests += [[os.path.join(build, "signer", "test_signer_chan_sign")],
+                     [os.path.join(build, "signer", "test_signer_hold")],
                      [os.path.join(build, "signer", "test_signer_channel"),
                       os.path.join(src, "tests", "channel", "vectors.txt")]]
     targets = ["--target", "test_signer", "--target", "test_signer_vectors", "--target", "test_signer_sweep",
                "--target", "test_signer_sweep_raw", "--target", "test_signer_chan_sign", "--target",
-               "test_signer_channel"]
+               "test_signer_channel", "--target", "test_signer_hold"]
     # The constant-time test too, under memcheck, where valgrind and its
     # headers are (review B of #71, M3): a secret-dependent branch changes no
     # result, so only this test can kill such a mutant.

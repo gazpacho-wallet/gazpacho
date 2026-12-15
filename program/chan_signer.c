@@ -25,6 +25,7 @@
 #include "chan_signer.h"
 
 #include "gazpacho/signer_channel.h"
+#include "standin_hold.h"   /* signer/tests: test builds only, [MILESTONE-ONLY] MT-54 */
 
 #include <openssl/crypto.h>
 #include <stdlib.h>
@@ -232,6 +233,13 @@ static int p_bind(void *ctx, const gz_chan_bind_t *in, gz_che_signer_t *signer, 
     b.payout_script = in->payout;
     b.payout_len = in->payout_len;
     memset(bnd, 0, sizeof *bnd);
+    /* [MILESTONE-ONLY] MT-54: the stand-in opening's kickoff and leaf, held for
+     * the bind's TH-4 check until the opening runs inside the creation round
+     * and the node hands the signer the round's proposal (SL2-B9 B9-5) */
+    if (gz_sg_test_hold_standin(ch->sg, &slot, in->other_factory, in->kickoff, in->kickoff_len, in->leaf, in->leaf_len,
+                                &b.member) != GZ_SG_OK)
+        return -1;
+    if (!ch->cfg.host) b.member = 0;
     if (gz_sg_ch_bind(ch->sg, &slot, &b, &bnd->h, funding_txid, amount) != GZ_SG_OK) return -1;
     bnd->used = 1;
     bnd->owner = ch;

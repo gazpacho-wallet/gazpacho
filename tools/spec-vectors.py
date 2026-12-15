@@ -3227,6 +3227,113 @@ assert tree_digest.hex() == "3c5302b30ce340eb97edd0029aa56e07bacc81b9c4f28a26ec1
 assert round_id.hex() == "56816d059a569223e59a859c9281c1bc9fbdb91d5d0cf3efda45a9799cebd9b1"
 print("\n== terms.md: T8 done")
 
+# ===================================================== watchtower.md ==========
+# TB-S5 (the tower build plan's E7): W0 the message type, W1 a state blob, W2
+# backup locators and keys under two tower keys, W3 factory-backup locators and
+# keys for j = 0 and 1 and one XChaCha20 blob with a fixed test nonce, W4 the
+# tower's signed answers, W5 the member's request digests, W6 ladder locks,
+# W7 a session_open on the wire and a store in parts. Built on tentative owner
+# decisions (2026-12-07). tests/tower/test_tower_vectors.c checks the C library
+# against every value printed here. TEST KEYS ONLY.
+print("\n== watchtower.md 16: W0 to W7")
+d = hashlib.sha256(b"gazpacho tower message").digest()
+W_TYPE = (int.from_bytes(d[:2], "big")) | 0x8001
+assert W_TYPE == 47999
+print(f"W0 type: sha256('gazpacho tower message')[0:2] = {d[:2].hex()}; | 0x8001 = {W_TYPE} (0x{W_TYPE:04x})")
+W_T = hashlib.sha256(b"gazpacho tower test txid").digest()       # internal byte order
+W_PT = bytes(range(64))
+W_LOC = W_T[:16]
+W_KEY = hashlib.sha256(W_T).digest()
+W_BLOB = aead_chacha20_poly1305_encrypt(W_KEY, bytes(12), W_PT, b"")
+assert aead_chacha20_poly1305_decrypt(W_KEY, bytes(12), W_BLOB, b"") == W_PT
+print("W1 txid T (internal order) =", W_T.hex())
+print("W1 locator =", W_LOC.hex())
+print("W1 key =", W_KEY.hex())
+show("W1 blob (plaintext 00..3f)", W_BLOB)
+W_ROOT = hashlib.sha256(b"gazpacho tower test backup_root").digest()
+W_TSK = [test_key("tower 1"), test_key("tower 2")]
+W_TK = [compressed(k) for k in W_TSK]
+W_REF = u32(7) + u32(3)
+print("W2 backup_root =", W_ROOT.hex())
+w2 = {}
+for t, tk in enumerate(W_TK):
+    print(f"W2 tower key {t + 1} =", tk.hex())
+    for i in (0, 1):
+        pre = W_ROOT + tk + W_REF + u64(i)
+        loc = tagged_hash("gazpacho/tower-backup-locator", pre)[:16]
+        key = tagged_hash("gazpacho/tower-backup-key", pre)
+        w2[(t, i)] = (loc, key)
+        print(f"W2 tower {t + 1} ref (7, 3) i {i}: locator {loc.hex()} key {key.hex()}")
+assert w2[(0, 0)][1] != w2[(1, 0)][1]
+w3 = {}
+for t, tk in enumerate(W_TK):
+    for j in (0, 1):
+        pre = W_ROOT + tk + u64(j)
+        loc = tagged_hash("gazpacho/tower-factory-backup-locator", pre)[:16]
+        key = tagged_hash("gazpacho/tower-factory-backup-key", pre)
+        w3[(t, j)] = (loc, key)
+        print(f"W3 tower {t + 1} j {j}: locator {loc.hex()} key {key.hex()}")
+W_NONCE = bytes(range(24))
+W_TOMB = u8(1) + u64(0) + u8(2)
+W3_BLOB = W_NONCE + xchacha_encrypt(w3[(0, 0)][1], W_NONCE, W_TOMB, b"")
+assert xchacha_decrypt(w3[(0, 0)][1], W_NONCE, W3_BLOB[24:], b"") == W_TOMB
+show("W3 blob: tower 1, j 0, nonce 00..17, a tombstone (version 1, j 0, status 2)", W3_BLOB)
+W_SSK = test_key("tower session")
+W_SES = xonly(W_SSK)
+W_CH = hashlib.sha256(b"gazpacho tower test challenge").digest()
+W_TIP = hashlib.sha256(b"gazpacho tower test tip").digest()
+W_BH = hashlib.sha256(W_BLOB).digest()
+d_ack = tagged_hash("gazpacho/tower-ack", W_SES + W_LOC + u8(1) + u32(400000) + u32(300000) + W_BH)
+W_ANS = hashlib.sha256(W_CH + W_BLOB).digest()
+d_chk = tagged_hash("gazpacho/tower-check", W_SES + W_CH + W_LOC + W_ANS)
+d_sta = tagged_hash("gazpacho/tower-status", W_SES + W_CH + u32(300000) + W_TIP + u32(5))
+print("W4 session x-only key =", W_SES.hex())
+for name, dg in (("stored (kind 1, retain 400000, start 300000)", d_ack), ("checked (answer over W1's blob)", d_chk),
+                 ("tower_status (tip 300000, 5 blobs)", d_sta)):
+    sig = schnorr_sign(dg, W_TSK[0], bytes(32))
+    assert schnorr_verify(dg, xonly(W_TSK[0]), sig)
+    print(f"W4 {name}: digest {dg.hex()}")
+    print(f"   signature by tower 1 (aux 0) {sig.hex()}")
+d_ses = tagged_hash("gazpacho/tower-session", W_TK[0] + W_SES + u32(4096))
+d_sto = tagged_hash("gazpacho/tower-store", W_LOC + u8(1) + u32(400000) + W_BH)
+d_qry = tagged_hash("gazpacho/tower-query", W_TK[0] + W_SES + W_CH + W_LOC)
+d_qst = tagged_hash("gazpacho/tower-query", W_TK[0] + W_SES + W_CH + bytes(16))
+d_ext = tagged_hash("gazpacho/tower-extend", W_TK[0] + W_SES + W_LOC + u32(450000))
+d_del = tagged_hash("gazpacho/tower-delete", W_TK[0] + W_SES + W_LOC)
+for name, dg in (("session_open (size 4096)", d_ses), ("store", d_sto), ("check", d_qry),
+                 ("tower_status_request", d_qst), ("extend (450000)", d_ext), ("delete", d_del)):
+    sig = schnorr_sign(dg, W_SSK, bytes(32))
+    assert schnorr_verify(dg, W_SES, sig)
+    print(f"W5 {name}: digest {dg.hex()}")
+    print(f"   session signature (aux 0) {sig.hex()}")
+W_SESSION_SIG = schnorr_sign(d_ses, W_SSK, bytes(32))
+
+
+def w_lock(k, r, sbd, rush):
+    if k == 0 or r < 2:
+        return 0
+    return k * max(sbd - rush, 0) // (r - 1)
+
+
+for r in (1, 2, 4, 32):
+    print(f"W6 send_by_delta 200, rush 10, R {r}: locks {[w_lock(k, r, 200, 10) for k in range(r)]}")
+assert [w_lock(k, 4, 200, 10) for k in range(4)] == [0, 63, 126, 190]
+W_PROTO = bytes([0x67, 0x7A, 0x74, 0x01])
+w7 = u16(W_TYPE) + W_PROTO + u16(20) + tlv([(2, W_SES), (6, W_SESSION_SIG), (16, u32(4096)), (36, u8(3))])
+show("W7 session_open (regtest, state_blob_size 4096), whole Lightning message", w7)
+w7_blob = bytes((i * 7 + 3) & 0xFF for i in range(70000))
+w7_rec = tlv([(2, W_SES), (4, W_LOC), (6, bytes(64)), (8, u32(400000)), (10, u8(1)), (12, w7_blob)])
+w7_tid = tagged_hash("gazpacho/part", u16(24) + w7_rec)
+w7_count = -(-len(w7_rec) // 65000)
+assert w7_count == 2
+print(f"W7 store of a 70,000-byte blob (zero signature): records {len(w7_rec)} bytes, {w7_count} parts,"
+      f" transfer_id {w7_tid.hex()}")
+for idx in range(w7_count):
+    data = w7_rec[idx * 65000:(idx + 1) * 65000]
+    part = u16(W_TYPE) + W_PROTO + u16(2) + tlv([(2, w7_tid), (4, u16(24)), (6, u32(len(w7_rec))), (8, u16(idx)),
+                                                 (10, u16(w7_count)), (12, data)])
+    print(f"W7 part {idx}: {len(part)} bytes, sha256 {hashlib.sha256(part).hexdigest()}")
+print("== watchtower.md: W0 to W7 done")
 
 # ================================================================ section AC ===
 # specs/02-paths.md and specs/03-transactions.md (part T3, 2026-12-08): the
@@ -3823,6 +3930,110 @@ print(f"  AC6 under rule 1: kickoff payout {kp1} (later states pay at most {leaf
 # the host's sweep of a rule-1 spare (fix round 1, revspb L2): a CSV script-path input costs about 84 vB more
 # than nothing; it loses money once 84 x rate exceeds the spare
 assert ac_fee(9_000, 84) < 799 < ac_fee(10_000, 84)
+
+# OD-16 decided (b), 2026-12-13 (terms.md 4.2a "OD-16 decided"; docs/design-2026-12/SPARE-LIQUIDITY.md 6):
+# no host reserve by default; the opt-in reserve `require_host_reserve` sizes host_reserve = C_stall(r_plan),
+# the largest over the stall states G0 to G4 of (the member's bump above R) - (what that state pays above the
+# capacity), never below 0. T1-4, R = 100, #215's kickoff payout in force; a bump below the anchor-only rate is 0.
+CAP = 100_000
+ANCHOR_ONLY_V = 65                                          # the keyless child spending the 240-sat anchor alone
+
+
+def od16_bump(r, v_t):
+    """What the member pays above R to confirm a v_t-vB pre-signed transaction at r sat/kvB: 0 when the
+    anchor-only child (no coin, no key) already reaches r, else a keyed child on its own output (V_OWN)."""
+    f_t = ac_fee(100, v_t)
+    if (f_t + ANCHOR) * 1000 >= r * (v_t + ANCHOR_ONLY_V):
+        return 0
+    return ac_c(r, v_t, V_OWN)
+
+
+# (state, the transaction the member must send, its size, what the member is then paid)
+OD16_STATES = [("G0", "distribution", 253, 101_688), ("G1", "root output payout", 167, 101_562),
+               ("G2", "depth-1 output payout", 124, 101_309), ("G3", "kickoff payout (#215)", 124, 101_056),
+               ("G4", "channel payout", 124, 100_000)]
+
+
+def od16_c_stall(r):
+    return max(max(0, od16_bump(r, v) - (pay - CAP)) for _, _, v, pay in OD16_STATES)
+
+
+OD16 = {}
+for r_ in (1_000, 10_000, 50_000):
+    bumps = [od16_bump(r_, v) for _, _, v, _ in OD16_STATES]
+    nets = [pay - b for (_, _, _, pay), b in zip(OD16_STATES, bumps)]
+    OD16[r_] = (bumps, nets, od16_c_stall(r_))
+assert OD16[1_000] == ([338, 0, 0, 0, 0], [101_350, 101_562, 101_309, 101_056, 100_000], 0)
+assert OD16[10_000] == ([3_614, 2_763, 2_337, 2_337, 2_337], [98_074, 98_799, 98_972, 98_719, 97_663], 2_337)
+assert OD16[50_000] == ([18_174, 13_883, 11_737, 11_737, 11_737], [83_514, 87_679, 89_572, 89_319, 88_263],
+                        16_486)
+# the anchor-only rates (no coin, no key): about 1.34 sat/vB on a 124-vB step, 1.11 on 167, 0.84 on the distribution
+assert [(ac_fee(100, v) + ANCHOR) * 100 // (v + ANCHOR_ONLY_V) for v in (124, 167, 253)] == [133, 110, 83]
+# (b), the default: host_reserve 0, receiving room 100,000; a full-balance member abandoned at G4 nets 97,663 at
+# 10 sat/vB (2,337 short of its balance, a fee, never principal); the host's stake is the kickoff payout's surplus
+assert OD16[10_000][1][4] == 97_663 and 101_056 - CAP == 1_056
+# (e) opted in at r_plan = 10 sat/vB: host_reserve 2,337, the member's balance cap 97,663; abandoned at any stall
+# state at 10 sat/vB it nets at least its largest balance; at 50 sat/vB, G4 leaves it 9,400 short of that balance
+res10 = OD16[10_000][2]
+assert res10 == 2_337 and CAP - res10 == 97_663 and min(OD16[10_000][1]) >= CAP - res10
+assert (CAP - res10) - OD16[50_000][1][4] == 9_400
+# the bound on a requested reserve (terms.md 4.2a): at most floor(channel_sat / 2); at 50 sat/vB T1-4 needs 16,486
+assert od16_c_stall(50_000) <= CAP // 2 and od16_c_stall(142_000) <= CAP // 2 < od16_c_stall(143_000)   # ~142 sat/vB
+# the mutants of terms.md test 33: without the anchor-only exemption C_stall at 1 sat/vB is 222; with only the
+# kickoff payout's bump it is 11,737 at 50 sat/vB; and the bound's edge of test 36
+assert max(max(0, ac_c(1_000, v, V_OWN) - (p - CAP)) for _, _, v, p in OD16_STATES) == 222
+assert ac_c(50_000, 124, V_OWN) == 11_737 and (od16_c_stall(142_000), od16_c_stall(143_000)) == (49_974, 50_338)
+# leaving alone before E (U-1): the tree steps of C_leave; channel.md 6.4 adds the commitment and the sweep
+leave = {r_: sum(od16_bump(r_, v) for v in (167, 167, 124, 167)) for r_ in (1_000, 10_000, 50_000)}
+assert leave == {1_000: 0, 10_000: 10_626, 50_000: 53_386}
+assert (10_626 + 3_310 + 1_370, 53_386 + 17_950 + 6_850, 0 + 0 + 137) == (15_306, 78_186, 137)
+# Fix round 1 of #249 (revsda M1, revsdb M1): the reserve is per leaf. C_leaf(r) counts only the states of the
+# member's own leaf (the one-member payout into its leaf kickoff, the kickoff payout, the channel payout), each a
+# 124-vB one-member payout: the channel payout, with no surplus, is the largest, so C_leaf(r) = od16_bump(r, 124)
+# whatever the member count, depth or position. C_factory(r) counts every state, shared ones as if this member
+# bumped them alone: shown at join, never reserved. Shapes [3] at 4, [4, 3] at 23, [4, 4, 3] at 64 members.
+
+
+def od16_states(levels, n):
+    """{member: [(kind, vsize, members paid, amount to this member)]} over every stall state of its path."""
+    fund, nodes, _ = as_build(levels, n, CAP, 100)
+    st = {i: [] for i in range(n)}
+    for kind, spent, v, f, amts in ac_payouts(fund, nodes, n, 100):
+        if kind in ("distribution", "tree", "channel"):
+            for i, a in amts.items():
+                st[i].append((kind, v, len(amts), a))
+    for nd in nodes:
+        if nd["kind"] == "leaf_kickoff":
+            st[nd["members"][0]].append(("kickoff", 124, 1, nd["outs"][0] - tree_fee(100, 1) - ANCHOR))
+    return fund, st
+
+
+def od16_short(r, v, a):
+    return max(0, od16_bump(r, v) - (a - CAP))
+
+
+OD16_N = {}
+for lv, n in (([LEAF_PS], 4), ([4, LEAF_PS], 23), ([4, 4, LEAF_PS], 64)):
+    fund_n, st_n = od16_states(lv, n)
+    for r_ in (1_000, 10_000, 50_000):
+        c_leaf = max(od16_short(r_, v, a) for s_ in st_n.values() for _, v, k, a in s_ if k == 1)
+        c_fac = max(od16_short(r_, v, a) for s_ in st_n.values() for _, v, k, a in s_)
+        share = max(max(0, -(-od16_bump(r_, v) // k) - (a - CAP)) for s_ in st_n.values() for _, v, k, a in s_)
+        assert c_leaf == share == od16_bump(r_, 124)          # a per-share count of shared states adds nothing
+        OD16_N[(n, r_)] = (c_leaf, c_fac)
+assert {k: v[0] for k, v in OD16_N.items()} == {(n, r_): {1_000: 0, 10_000: 2_337, 50_000: 11_737}[r_]
+                                                 for n in (4, 23, 64) for r_ in (1_000, 10_000, 50_000)}
+assert {k: v[1] for k, v in OD16_N.items()} == {(4, 1_000): 0, (4, 10_000): 2_337, (4, 50_000): 16_486,
+                                                 (23, 1_000): 0, (23, 10_000): 9_933, (23, 50_000): 57_173,
+                                                 (64, 1_000): 893, (64, 10_000): 27_389, (64, 50_000): 145_149}
+assert OD16[10_000][2] == OD16_N[(4, 10_000)][1]             # T1-4's C_stall above is its C_factory
+# the bound on the declared reserve, floor(channel_sat / 2): C_leaf passes it only above 212,821 sat/kvB
+assert od16_bump(212_821, 124) == 50_000 and od16_bump(212_822, 124) == 50_001
+for (n, r_), (cl, cf) in sorted(OD16_N.items()):
+    print(f"  OD-16 per leaf / per factory, {n} members at {r_ // 1000} sat/vB: C_leaf {cl}, C_factory {cf}")
+for r_, (bumps, nets, cs) in OD16.items():
+    print(f"  OD-16 at {r_ // 1000} sat/vB: bumps G0-G4 {bumps}, nets {nets}; C_stall {cs}; leaving alone's tree"
+          f" steps {leave[r_]}")
 print("\n== AS done")
 
 print("\n== channel.md 18 (section CH): tests/channel/vectors.txt against tools/channel_ref.py")

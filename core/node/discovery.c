@@ -221,7 +221,13 @@ gz_status_t gz_dq_message(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *
     if (q->state != DQ_ASKING || ev->u.message.kind != GZ_KIND_TERMS_OFFER || all_zero(scope, 32) ||
         gz_lobby_decode(ev->u.message.kind, scope, ev->u.message.records.data, ev->u.message.records.len, &m) != GZ_DEC_OK ||
         gz_terms_receive(m.outer, m.outer_len, m.outer_sig, m.current, m.current_len, m.current_sig, scope, q->host.key,
-                         gz_lobby_policy(), &tc, &o, od, &v, cd) != GZ_TERMS_OK) {
+                         gz_lobby_policy(), &tc, &o, od, &v, cd) != GZ_TERMS_OK
+#ifndef GZ_TEST_KINDS
+        /* Switch S-A (d2-open.md 10; revb9a L-3): a release member would refuse a design-2 lobby on its join, so
+         * it does not list one (as before term 40 was known: an unknown even term). */
+        || o.tree_design                                                                     /* RULE-NODE:S_A_DISCOVERY */
+#endif
+        ) {
         c->np.drops[DROP_DISCOVERY]++;
     } else {
         int k;

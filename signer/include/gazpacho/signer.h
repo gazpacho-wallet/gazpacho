@@ -88,6 +88,8 @@ typedef enum {
     GZ_SG_E_OUTPOINT,       /* CH-1: a channel signature on any outpoint but the one derived from the held leaf */
     GZ_SG_E_NUMBER,         /* CN-8, CN-13: a commitment number at or below one completed, or a second txid for one signed */
     GZ_SG_E_PSIG,           /* the other side's partial signature does not verify (CN-8): nothing completed, no nonce used */
+    GZ_SG_E_HOLD,           /* TH-1 to TH-4 (docs/notes/d2-open.md 7): no tree hold for the scope, a bind outside it,
+                               or a hold whose terms, proposal or tree the signer cannot build and verify itself */
     GZ_SG_E_NOT_YET = 100   /* stage 1 only: the operation lands in step S4 */
 } gz_sg_err_t;
 

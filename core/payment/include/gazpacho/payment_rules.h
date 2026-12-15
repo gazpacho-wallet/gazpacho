@@ -34,8 +34,10 @@ enum {
                                     outgoing add keeps no channel id (ids are reused after a reconnection);
                                     a fulfil is matched by its payment hash */
     GZ_PAY_RULE_DEADLINE = 13,   /* PM-13, PM-D10 (F2): the host's go-on-chain deadlines signalled */
-    GZ_PAY_RULE_CREDIT = 14      /* PM-17, SL2-C5: the payee shows done only once the fulfil's removal is irrevocable
+    GZ_PAY_RULE_CREDIT = 14,     /* PM-17, SL2-C5: the payee shows done only once the fulfil's removal is irrevocable
                                     (14, not 12: decision C486, numbers first come, never reused) */
+    GZ_PAY_RULE_FREEZE = 15      /* local-api.md 4.10 IL-5 step 1 (B0-4, B0-13): while the lock is due, no
+                                    secret is released and no payment is offered; new incoming ones are failed back */
 };
 
 #endif

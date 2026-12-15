@@ -569,3 +569,57 @@ void gz_tree_round_id(const gz_tree_t *t, const uint8_t chain[32], const uint8_t
     tr_sha256_write(&s, host_random, 32);
     tr_sha256_done(&s, out);
 }
+
+/* Each payout of `ps` as an item after the tree's nodes, in gz_tree_payouts' order (as gz_tree_d2_digest). */
+static int w_payout_items(tr_sha256_t *s, const gz_tree_t *t, const gz_payouts_t *ps, const uint8_t (*scripts)[34],
+                          uint8_t *buf, size_t cap)
+{
+    uint8_t txid[32], sighash[32];
+    size_t len;
+    uint32_t j, k;
+    for (j = 0; j < ps->n; j++) {
+        const gz_payout_t *p = &ps->p[j];
+        if (gz_payout_tx(ps, p, scripts, buf, cap, &len, txid, sighash) != GZ_PAYOUT_OK) return 0;
+        w_u32(s, (uint32_t)t->n_nodes + j);
+        w_outpoint(s, p->spent_txid, p->spent_vout);
+        tr_sha256_write(s, sighash, 32);
+        w_u8(s, 0);                             /* key path */
+        tr_sha256_write(s, p->tweak, 32);
+        w_u16(s, 1 + (uint32_t)p->count);
+        w_u16(s, 0);                            /* the host */
+        for (k = 0; k < p->count; k++) w_u16(s, 1 + (uint32_t)p->first + k);
+    }
+    return 1;
+}
+
+int gz_tree_d2_round_id(const gz_tree_t *t, const gz_payouts_t *ps, const uint8_t (*scripts)[34], const uint8_t chain[32],
+                        const uint8_t host_key[33], const uint8_t outer_digest[32], const uint8_t terms_digest[32],
+                        const uint8_t funding_txid[32], uint32_t funding_vout, uint64_t funding_amount,
+                        const gz_tree_participant_t *parts, size_t np, const uint8_t host_random[32], uint8_t *buf,
+                        size_t cap, uint8_t out[32])
+{
+    static const uint8_t protocol[4] = {0x67, 0x7a, 0x66, 0x01};
+    tr_sha256_t s;
+    size_t i;
+    if (!t || !ps || !scripts || !parts || !buf || ps->n > GZ_PAYOUT_MAX || ps->n_members != t->n_members) return 0;
+    tr_tagged_init(&s, "gazpacho/round_id");
+    tr_sha256_write(&s, protocol, 4);
+    tr_sha256_write(&s, chain, 32);
+    tr_sha256_write(&s, host_key, 33);
+    tr_sha256_write(&s, outer_digest, 32);
+    tr_sha256_write(&s, terms_digest, 32);
+    w_outpoint(&s, funding_txid, funding_vout);
+    w_u64(&s, funding_amount);
+    w_u16(&s, (uint32_t)np);
+    for (i = 0; i < np; i++) tr_sha256_write(&s, parts[i].factory_key, 33);
+    for (i = 0; i < np; i++) tr_sha256_write(&s, parts[i].contribution_key, 33);
+    w_u8(&s, 1);                                /* purpose: creation */
+    w_u8(&s, 1);                                /* one tier */
+    w_u32(&s, (uint32_t)t->n_nodes + ps->n);    /* its size: the nodes and the payouts (G1) */
+    w_u32(&s, (uint32_t)t->n_nodes + ps->n);    /* the items */
+    w_node_items(&s, t);
+    if (!w_payout_items(&s, t, ps, scripts, buf, cap)) return 0;
+    tr_sha256_write(&s, host_random, 32);
+    tr_sha256_done(&s, out);
+    return 1;
+}

@@ -31,6 +31,7 @@ enum {
     GZ_TT_SHORTFALL = 16, GZ_TT_READY_WINDOW = 18, GZ_TT_SIGNING_BUDGET = 20, GZ_TT_STEP_TIMEOUT = 22,
     GZ_TT_SHAPES = 24, GZ_TT_LIFETIME = 26, GZ_TT_WINDDOWN = 28, GZ_TT_CHANNEL = 30,
     GZ_TT_FEERATE = 32, GZ_TT_SWITCHES = 34,
+    GZ_TT_TREE_DESIGN = 40,                     /* tree_design (SL2-B9; docs/notes/d2-open.md 2) */
     GZ_TT_JOINING_FEE = 64, GZ_TT_FEE_BASE = 66, GZ_TT_FEE_PROP = 68,
     GZ_TC_OUTER_DIGEST = 2, GZ_TC_VERSION = 4     /* in the current record */
 };
@@ -91,7 +92,8 @@ typedef enum {
     GZ_TERMS_E_CURRENT_SIG,       /* step 3 */
     GZ_TERMS_E_OUTER_DIGEST,      /* step 6: the current record names another outer digest */
     GZ_TERMS_E_ARGUMENT,          /* a NULL pointer or a buffer too small */
-    GZ_TERMS_E_TREE_SIZE          /* the target's tree has more transactions than the signer signs (gz_terms_check_tree_size; last: the numbers above are unchanged) */
+    GZ_TERMS_E_TREE_SIZE,         /* the target's tree has more transactions than the signer signs (gz_terms_check_tree_size; the numbers above are unchanged) */
+    GZ_TERMS_E_TREE_DESIGN        /* type 40 present with a value other than 2 (SL2-B9; last: the numbers above are unchanged) */
 } gz_terms_err_t;
 
 typedef struct {
@@ -126,6 +128,10 @@ typedef struct {
     uint64_t channel_sat;
     uint32_t tree_feerate;        /* satoshis per 1,000 vbytes */
     uint8_t switches;
+    /* Type 40 (terms.md 3; docs/notes/d2-open.md 2; SL2-B9): 2, the lobby forms design-2 factories; 0,
+     * absent: INTERIM, whose factories never credit a member. The decoder refuses any other value. Which
+     * readers accept the term at all is the lobby's switch S-A (d2-open.md 10), not the decoder's. */
+    uint8_t tree_design;
     uint8_t n_adj;                /* adjustable ranges, in type order */
     gz_terms_range_t adj[GZ_TERMS_MAX_ADJ];
     /* Odd types of 1..63 this app does not know (section 2 rule 4): skipped,
@@ -194,10 +200,18 @@ void gz_terms_current_digest(const uint8_t *current, size_t n, uint8_t out[32]);
 
 /* The section 4.3 check alone, on a decoded table (used by the decoder). */
 gz_terms_err_t gz_terms_check_shapes(const gz_shape_entry_t *e, size_t n_entries, uint16_t target);
-/* GZ_TERMS_E_TREE_SIZE if the target's tree needs more than `max_nodes` transactions: a signer that
+/* GZ_TERMS_E_TREE_SIZE if the target's tree needs more than `max_items` items (B0-2: its transactions,
+ * and under the design-2 profile its payouts and distribution too, gz_tree_item_count): a signer that
  * signs at most so many refuses such terms when the lobby opens and when a member receives them, never
  * at the first check (review A of PR 52, M2). Run after the terms' own checks. */
-gz_terms_err_t gz_terms_check_tree_size(const gz_terms_outer_t *t, uint32_t max_nodes);
+gz_terms_err_t gz_terms_check_tree_size(const gz_terms_outer_t *t, uint32_t max_items);
+/* B0-2 (docs/full-scope/05-member-cap.md section 3, step 1): the same count
+ * in ITEMS, the group-signature items one creation round signs, under a tree
+ * profile (GZ_TREE_PROFILE_*): the tree's transactions, and under D2 also
+ * every payout and the distribution (gz_tree_item_count). The check above is
+ * this under the profile the member signs the terms under
+ * (gz_tree_member_profile). */
+gz_terms_err_t gz_terms_check_tree_items(const gz_terms_outer_t *t, uint8_t profile, uint32_t max_items);
 
 struct gz_tree_crypto;  /* tree.h */
 

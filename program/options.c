@@ -42,6 +42,16 @@ uint64_t gzp_mono_ms(void)
     return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
 }
 
+/* The idle lock's clock (local-api.md 4.10 IL-3): it counts the time the
+ * computer sleeps, so a computer that wakes after N locks at its first
+ * check (IL-D9). Changes to the wall clock do not move it. */
+uint64_t gzp_boot_ms(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_BOOTTIME, &ts);
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+
 uint64_t gzp_wall_ms(void)
 {
     struct timespec ts;
@@ -131,6 +141,7 @@ void gzp_usage(void)
         "  --test-crash-at-ping K        exit once the batch with the K-th ping record is durable\n"
         "  --test-storage-fail-at K      make the K-th journal append fail (first incarnation)\n"
         "  --test-start-delay-ms MS      keep the start open (inputs queued) this long\n"
+        "  --test-start-hold-file FILE   keep the start open (inputs queued) until FILE exists\n"
         "  --test-listen-during-start    host: listen before the start completes\n"
         "  --test-restore-from FILE      put FILE in place as the journal, as a restore\n"
         "  --test-entropy-hex HEX        a new wallet's 256 bits of entropy (64 hex digits)\n"
@@ -205,13 +216,16 @@ void gzp_usage(void)
         "  --test-unfinished-ms MS       member: an Unfinished round is Abandoned after MS, not an hour\n"
         "  --test-pay-live               every channel taken as a design-2 factory's past the gate (payments)\n"
         "  --test-gate-failed            every channel's factory fails the gate (CN-18: a held balance freezes)\n"
+
+        "  --test-pay-refuse             the payment engine's start refuses its saved record (a held engine)\n"
         "  --test-sign-outcome funding|retry|failed|unfinished   what the signing stand-in reports\n"
         "  --test-sign-delay-ms MS       ... this long after the hand-off\n"
         "  --test-ready-cap N            build a member's ready in N bytes (an over-limit ready is a node error)\n"
         "  --test-crash-before-confirm K exit just before the K-th confirmation\n"
         "  --test-exit-after-send        exit once the first test ping has left\n"
         "  --test-drop-view KIND         view objects of this kind never reach the API\n"
-        "  --test-idle-ms MS             the local API signs the browser out after MS without input\n");
+        "  --test-idle-ms MS             the local API signs the browser out after MS without input\n"
+        "  --test-idle-lock-div D        divide every duration of the idle lock by D (local-api.md 4.10)\n");
 #endif
 }
 
@@ -384,11 +398,13 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-plan-once")) { ok = num(val, 1, 100000000, &v); o->test_plan_once = (int)v; }
         else if (!strcmp(a, "--test-pings")) { ok = num(val, 0, 20000, &v); o->test_pings = (int)v; }
         else if (!strcmp(a, "--test-idle-ms")) { ok = num(val, 1000, 86400000, &v); o->test_idle_ms = (int)v; }
+        else if (!strcmp(a, "--test-idle-lock-div")) { ok = num(val, 1, 100000, &v); o->test_idle_lock_div = (int)v; }
         else if (!strcmp(a, "--test-drop-view")) { ok = num(val, 1, 255, &v); o->test_drop_view = (int)v; }
         else if (!strcmp(a, "--test-ping-ms")) { ok = num(val, 1, 600000, &v); o->test_ping_ms = (int)v; }
         else if (!strcmp(a, "--test-crash-at-ping")) { ok = num(val, 1, 1000000, &v); o->test_crash_at_ping = (int)v; }
         else if (!strcmp(a, "--test-storage-fail-at")) { ok = num(val, 1, 1000000, &v); o->test_storage_fail_at = (int)v; }
         else if (!strcmp(a, "--test-start-delay-ms")) { ok = num(val, 0, 600000, &v); o->test_start_delay_ms = (int)v; }
+        else if (!strcmp(a, "--test-start-hold-file")) o->test_start_hold_file = val;
         else if (!strcmp(a, "--test-restore-from")) o->test_restore_from = val;
         else if (!strcmp(a, "--test-entropy-hex")) o->test_entropy_hex = val;
         else if (!strcmp(a, "--test-passphrase-file")) o->test_passphrase_file = val;
@@ -475,6 +491,8 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-funding-child")) { ok = num(val, 1, 100000000, &v); o->test_funding_child = (int)v; }
         else if (!strcmp(a, "--test-pay-live")) { o->test_pay_live = 1; takes = 0; }
         else if (!strcmp(a, "--test-gate-failed")) { o->test_gate_failed = 1; takes = 0; }
+
+        else if (!strcmp(a, "--test-pay-refuse")) { o->test_pay_refuse = 1; takes = 0; }
         else if (!strcmp(a, "--test-unfinished-ms")) { ok = num(val, 1000, 3600000, &v); o->test_unfinished_ms = (int)v; }
         else if (!strcmp(a, "--test-crash-before-confirm")) { ok = num(val, 1, 1000000, &v); o->test_crash_before_confirm = (int)v; }
 #endif

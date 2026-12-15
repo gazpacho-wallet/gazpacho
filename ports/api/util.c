@@ -215,6 +215,8 @@ const char *gz_error_message(const char *code)
         {"addresses_unpaid", "Twenty addresses given are still unpaid: use one of them."},
         {"addresses_exhausted", "This wallet has given every receive address it can."},
         {"hosting_lobby_open", "Cancel the lobby you host before locking."},
+        {"hosting_duty_pending", "A locked host cannot answer its members: Gazpacho stays unlocked while you host."},
+        {"deadline_pending_unwatched", "Gazpacho cannot lock now: something of yours needs it unlocked."},
         {"weak_passphrase", "This password does not meet the rules."},
         {"passphrases_differ", "The two passwords differ."},
         {"bad_words", "Those words are not a valid wallet phrase."},

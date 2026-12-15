@@ -64,6 +64,7 @@ typedef struct {
     int test_storage_fail_at;      /* the K-th append of the first incarnation fails */
     int test_start_delay_ms;       /* keep the start open this long, the loop running (inputs queued) */
     int test_listen_during_start;  /* host: listen before the start, so its queue is exercised */
+    const char *test_start_hold_file; /* keep the start open, the loop running, until this file exists */
     const char *test_entropy_hex;  /* a new wallet's entropy, fixed (64 hex digits) */
     const char *test_restore_from; /* put this journal in place as a restore (sets the marker) */
     int test_sync_fail_at;         /* the K-th batch is written, then its sync reports failure */
@@ -103,6 +104,7 @@ typedef struct {
     int test_crash_before_confirm; /* exit just before the K-th confirmation reaches the runner */
     int test_exit_after_send;      /* exit once the first test ping has been handed to the transport */
     int test_idle_ms;              /* the local API's idle sign-out in ms (0: its own 15 minutes) */
+    int test_idle_lock_div;        /* the idle lock: every duration of local-api.md 4.10 divided by it (IL-2) */
     int test_drop_view;            /* view objects of this kind never reach the API (0: none) */
     int test_max_conns;            /* the transport's max_conns (0: the default, GZ_NODE_MAX_CONNS) */
     const char *test_passphrase_file; /* unlock (or set up) from this file: the passphrase's bytes */
@@ -140,6 +142,8 @@ typedef struct {
     int test_unfinished_ms;        /* member: an Unfinished round is Abandoned after this long (S9) */
     int test_pay_live;             /* every channel a design-2 factory's past the gate: payments run (rev206b M-2) */
     int test_gate_failed;          /* every channel's factory fails the gate (CN-18): a member holding a balance freezes */
+
+    int test_pay_refuse;           /* the payment engine's start refuses its record: a held engine (revlbb N1) */
     int test_sign_delay_ms;        /* ... reported this long after the hand-off */
     int test_ready_cap;            /* a member's ready built in this many bytes (an over-limit ready: K1) */
     int test_sign_tick_ms;         /* the signing engine's tick (0: its own, 1 s) */
@@ -170,6 +174,7 @@ void gzp_log_set_name(const char *name);
 
 /* Milliseconds: monotonic (timers) and wall clock (the core's clock port). */
 uint64_t gzp_mono_ms(void);
+uint64_t gzp_boot_ms(void);   /* CLOCK_BOOTTIME: counts sleep (the idle lock, local-api.md 4.10) */
 uint64_t gzp_wall_ms(void);
 
 /* The operating system's random source, read at each call. Aborts the program

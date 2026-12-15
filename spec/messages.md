@@ -2,6 +2,33 @@
 
 Specification draft 3, 2026-12-03. **Draft 3 applies the signing checks (section "Changes in draft 3") and is not itself reviewed.** Draft 2, 2026-11-12, amended 2026-11-17 (BD: the binding moves to `ready`; the amendment is not itself reviewed). Status of draft 2: draft 1 brought fully in line with `signing-round.md` and `safety-rule.md` draft 4 after the third, joint review (`docs/reviews/spec-review-3.md`). Draft 2 has not itself been reviewed. Written for slice 1 (form a factory on signet). It gives the exact encoding of every message of `signing-round.md` section 4 for the creation round, and the lobby's messages. Items marked **(open)** are listed at the end. Draft 1's "(prov.)" marks are gone: every one is now settled by `signing-round.md` draft 4. Values marked **proposed, owner to confirm** are Slice 1 choices the owner has not objected to and has not yet confirmed.
 
+## Changes, 2026-12-13: the opt-in host reserve declared at join (OD-16 (b); fix round 1 of #249)
+
+SAFE lane. Not itself reviewed. From `terms.md` 4.2a "The opt-in host reserve" (owner decision OD-16 (b), 2026-12-13; the spare and the decision in full: `docs/design-2026-12/SPARE-LIQUIDITY.md`).
+
+| Change | Where |
+|---|---|
+| New `join` record 10 `host_reserve` (`u64`, even): present exactly when the member's `require_host_reserve` is on; the host refuses a value above ⌊`channel_sat` / 2⌋ before any seat exists | 6.3 |
+| New `lobby_status` reason 20: the declared host reserve is above half the channel | 7.9 |
+| `accept_channel` record 34 equals the seat's record 10 (0 when absent); the host never aborts on it | 14.2 |
+
+Join record 10 and reason 20 were free on main, on every open branch and in every local clone on 2026-12-13.
+
+## Changes, 2026-12-12: the design-2 lobby and the opening inside the round (SL2-B9 spec pass)
+
+**SAFE lane. Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Not itself reviewed.** Source: `docs/notes/d2-open.md` (planning review sl2b9plan, H-2, M-2, M-3, S-1, S-3, S-4).
+
+| Change | Where |
+|---|---|
+| `ready` record 64 is sent exactly when the lobby's outer terms carry `tree_design` = 2 (`terms.md` 3, type 40). Without it in a design-2 lobby, or with it in an INTERIM lobby: `lobby_status` reason 5 | 6.4 |
+| Records 44, 52 and 64 of `round_propose` are present exactly when the lobby is design 2. A proposal that does not match its lobby's term 40 is refused, reason 9, before any nonce | 7.2 |
+| Reason **131**: the channel opening failed this party's checks (`channel.md` 8.3) | 7.9 |
+| `open_channel` gains records **36 `host_force_by`** and **38 `host_stop_credit`**, which the member bounds (`docs/notes/d2-open.md` 8, SD-1). The opening's order is strict (1024, 1026, 1028, 1030). Commitment 0 is never signed in 1044. The member's S5 is saved before `funding_signed`, not before its first partial signature, which contradicted `channel.md` 8.1. The engine's stand-in opening is withdrawn: the code changes to match this section (D-sl2b9spec-4) | 14.2 |
+
+Reason 131 and `open_channel` records 36 and 38 were free on main and on every open branch on 2026-12-12.
+
+**Fix round 1 of #243 (2026-12-13; reviews revbsa and revbsb).** An opening interrupted after `open_channel` is aborted, never resumed: messages carrying a verification nonce are never resent after their sender lost the nonce (`channel.md` CN-7, CN-9), so the earlier "resend byte for byte" rule is withdrawn (revbsa H-1). Records 36 and 38 are clamped by the member, not refused (revbsa L-1). Record 64 and records 44, 52 and 64 follow term 40 for purpose-1 proposals only (revbsa L-8).
+
 ## Changes, 2026-12-12: the minimum spare (balance gate B0-3)
 
 **Built on tentative owner decisions (OD-16, 2026-12-07); to be compared with the owner's final answers. Not itself reviewed.** SAFE lane. A marked, dated exception to the frozen proto specs (D2B-19). Source: `terms.md` 4.2a.
@@ -192,6 +219,7 @@ All factory messages use one Lightning message type: **52791** (0xce37).
 - Odd, so a node that does not know it ignores it (BOLT 1: "MUST ignore the received message") instead of closing the connection. A Gazpacho connection stays an ordinary Lightning connection.
 - Checked on 2026-11-11 against the bLIP 2 registry of custom types: not assigned (37913 belongs to bLIP 50, 63497 to 65535 to bLIP 17). Not checked against unregistered experiments **(open)**.
 - For peers that speak bLIP-56, the same messages can travel inside its `factory_piggyback` instead (section 10). Slice 1 does not use that.
+- The watchtower's messages are **not** factory messages: they use a type of their own, **47999** (0xbb7f), derived the same way from `SHA256("gazpacho tower message")`, with their own envelope, kinds and records (`watchtower.md` 3.4). Their parts follow section 5's rules, except that members send parts too (a state blob can exceed 65,535 bytes). Built on tentative owner decisions (2026-12-07).
 
 ## 4. The envelope
 
@@ -417,6 +445,7 @@ Receiver:
 |---|---|---|---|
 | 7 | `display_name` | 1 to 32 bytes UTF-8 | No. Not used in slice 1; the host drops it if names are switched off |
 | 9 | `invitation` | 88 | No. An invitation to this lobby (6.11): `invite_id` (16), `expires_at` (`u64`, Unix seconds), the host's signature (64). Slice 2 |
+| 10 | `host_reserve` | `u64` | Present exactly when the member's `require_host_reserve` is on (`terms.md` 4.2a, 9): the reserve the member will impose on the host, C_leaf at its `planning_feerate` when it sends this `join`, at most ⌊`channel_sat` / 2⌋. Saved with the seat; repeated as `accept_channel` record 34 (14.2). Even: a host that predates it refuses the `join`, and nothing is signed (OD-16 (b), 2026-12-13) |
 
 Records 2, 4 and 6 (draft 2's `factory_key`, `bind_by_factory`, `bind_by_contribution`) are **retired** (BD, 2026-11-17). A `join` that carries any of them is refused: they are even, and this draft does not know them. They are never reused for another meaning. The factory key and the contribution key's binding signature now travel in the seat's first `ready` (6.4). Nothing is signed at `join`: the seat is named by the BOLT 8 key of the connection, whose possession the handshake proved to the host. The member's wallet derives no factory key and needs no seed to join (`docs/notes/composite-node.md` 12.2, AT_JOIN: the money key is unlocked only at Ready).
 
@@ -425,11 +454,13 @@ Requirements (MUST, MUST NOT, SHOULD and MAY as in BOLT 0; the writer sends, the
 The writer (member):
 - MUST NOT put records 2, 4 or 6 in a `join`.
 - MUST NOT derive its factory key, or ask for the seed, to send a `join`.
+- With `require_host_reserve` on, MUST put record 10, computed and saved with the seat before sending, and MUST NOT send a `join` whose record 10 would exceed ⌊`channel_sat` / 2⌋ (the lobby does not fit, `terms.md` 9).
 
 The reader (host):
 - MUST refuse a `join` (seat state 7) whose contribution key (the connection's BOLT 8 key) is the host's long-term key, or is a factory key or contribution key of **any seat this lobby has ever had**, other than a seat with this same contribution key (rule BD1 in 6.4).
 - MUST accept a `join` only when the lobby is Open, or, for a host that keeps **standby seats**, in a ready check or Signing; only when seats taken are fewer than the target plus the host's standby seats; and not for a seat chosen in the running attempt (a chosen seat keeps the keys it was chosen with until the round is resolved, also after its `leave`). A standby seat joined during a check or an attempt can fill a gap in the next attempt (owner decision 10, `LOBBY.md` "standbys"); without standby seats a join is accepted only while Open. From Funding on, no join is accepted.
 - **In an invitation-only lobby** (terms type 38 = 1, `terms.md` 3; Slice 2, SL2-A5b): MUST accept a `join` into state Joined only with a valid `invitation` record (6.11) that is unexpired at the host's clock and not used by another seat of this lobby, and MUST then save the `invite_id` as used in the seat's batch. A `join` without one, or with one that fails, is put in state 8 (waiting for approval) if the host takes join requests for this lobby (`local-api.md` 15, `requests`), otherwise refused (state 7, reason 16 "invitation needed"). Every such `join` is answered with `join_answer` as well as `lobby_status`. A seat in state 8 has no seat in the lobby's counts, is never asked to be ready, and moves to Joined (approved) or 7 (refused) only by the host's decision, each sent as a new `join_answer`.
+- MUST refuse a `join` whose record 10 is above ⌊`channel_sat` / 2⌋ (seat state 7, reason 20), creating no seat; MUST otherwise accept a `join` on that record's ground, save its value with the seat, and route that member by it (`terms.md` 4.2a). It MUST NOT refuse, remove or deprioritise a seat for a value within the bound.
 - MUST create the seat in state Joined with **no factory key**, save it before it answers (within the limits of "Seats and reconnects"), and send `lobby_status`. If the join is invalid it sends `lobby_status` with seat state 7 and a reason, and keeps the connection.
 
 Duplicates: a `join` from a contribution key that already has a seat changes nothing and is answered with `lobby_status`. A member that wants a new factory key needs a new seat: it leaves, and joins on a new connection with a fresh key pair (`signing-round.md` section 2). The same contribution key always comes back with the same factory key (rule BD1).
@@ -445,7 +476,7 @@ Duplicates: a `join` from a contribution key that already has a seat changes not
 | 11 | `min_members` | `u16` | No. The member's own smallest acceptable number of members, host not counted |
 | 12 | `factory_key` | 33 | Yes. The member's MuSig2 key for this factory (`point`) |
 | 14 | `bind_by_contribution` | 64 | Yes. By the contribution key over `binding = TH("gazpacho/bind", scope || factory_key || contribution_key)`, the contribution key as a 33-byte `point`. The same hash and the same signature as draft 2's record 6 of `join` |
-| 64 | `payout_script` | 34 | Sent by a member whose software signs design-2 factories (`exit.md` 1.2); otherwise absent. A host that builds design-2 trees refuses a `ready` without it; a host that does not know it refuses it, as an unknown even record. Exactly `OP_1 0x20 <32 bytes>`: the BIP 86 output key at the lobby's payout index (`exit.md` 3.4). Even |
+| 64 | `payout_script` | 34 | Sent exactly when the lobby's outer terms carry `tree_design` = 2 (`terms.md` 3, type 40; SL2-B9 spec pass, 2026-12-12); otherwise absent. A host refuses a `ready` in a design-2 lobby without it, and one in an INTERIM lobby with it (`lobby_status` reason 5, the seat keeps its state); a host that does not know it refuses it, as an unknown even record. Exactly `OP_1 0x20 <32 bytes>`: the BIP 86 output key at the lobby's payout index (`exit.md` 3.4). Even |
 | 240 | `sig` | 64 | Yes. Contribution key |
 
 The member names both digests (owner decision 1): the outer rules it accepted and the exact values it is ready for. Its signature lets the host, and anyone the host shows it to, see what this seat agreed to.
@@ -676,12 +707,14 @@ The proposal carries every parameter the member rebuilds the tree from, as `sign
 | 48 | `nonces_due_ms` | `u32` | Yes | At most the terms' step timeout |
 | 50 | `sigs_due_ms` | `u32` | Yes | At most the terms' step timeout |
 | 52 | `spare_rule` | `u8` | Design 2: yes. INTERIM: no | The leaf split the tree uses (`terms.md` 4.2a): **1**, spare rule 1 (channel exactly c, spare exactly S_min(R), the tree sized bottom-up). In a new design-2 proposal it MUST be present with value 1; absent or any other value, the member refuses (reason 9). In an INTERIM proposal its presence is refused (reason 9). A design-2 proposal saved before this record existed has none, and its factory is rebuilt under rule 0, the half split, for its whole life. Covered by the host's record-240 signature, so a saved or tower-held copy cannot be altered without detection. Bound into `round_id` through `funding_amount` and the items' signature digests (7.1) wherever the two rules build different trees; where they build the same bytes (a balanced shape with `channel_sat` 546, where c = S_min), the record changes nothing signed. Only purpose 1 carries it: later rounds on a held factory inherit its saved rule, and a rotation carries its own (`terms.md` 4.2a). Even: a member that does not understand it refuses (B0-3, 2026-12-12) |
-| 64 | `payout_scripts` | 34 each, 1 to 230 | Present exactly when the host proposes a design-2 tree; otherwise absent. A member whose software signs design-2 factories refuses a proposal without it (reason 1: the payouts are missing) | One script per member, in participant order (participant 1 first), the host excluded: exactly participants − 1 of them, each `OP_1 0x20 <32 bytes>`. The one at the member's own position equals the `payout_script` of its `ready` (else reason 128); the scripts are pairwise distinct (else reason 130, the fault the host's). Bound into `round_id` through the payout items' signature digests (7.1). Even: a member that does not understand it refuses (an INTERIM-only member, which signs no payouts; from Slice 2 every member signs them; S2, 2026-12-08, it said "a Slice 1 or 2 member") |
+| 64 | `payout_scripts` | 34 each, 1 to 230 | Present exactly when the host proposes a design-2 tree, which is exactly when the lobby's outer terms carry `tree_design` = 2 (`terms.md` 3, type 40); otherwise absent. A member whose software signs design-2 factories refuses a proposal without it (reason 1: the payouts are missing) | One script per member, in participant order (participant 1 first), the host excluded: exactly participants − 1 of them, each `OP_1 0x20 <32 bytes>`. The one at the member's own position equals the `payout_script` of its `ready` (else reason 128); the scripts are pairwise distinct (else reason 130, the fault the host's). Bound into `round_id` through the payout items' signature digests (7.1). Even: a member that does not understand it refuses (an INTERIM-only member, which signs no payouts; from Slice 2 every member signs them; S2, 2026-12-08, it said "a Slice 1 or 2 member") |
 | 90 | `close_amounts` | `u64` each | Purpose 4 only: yes | `close.md` 6.3; CCL-7, CCL-14 |
 | 92 | `close_host_script` | 34 | Purpose 4 only: yes | `close.md` 6.3; CCL-9 |
 | 94 | `close_feerate` | `u64` | Purpose 4 only: yes | `close.md` 6.3; CCL-10 |
 | 96 | `close_answers` | each `u16`-prefixed | Purpose 4 only: yes | Every member's latest ready `close_answer` for this `check_id`; `close.md` 6.3, CCL-14 |
 | 240 | `sig` | 64 | Yes | Host's long-term key |
+
+**Which profile a proposal is** (SL2-B9 spec pass, 2026-12-12; `docs/notes/d2-open.md` 2). A purpose-1 proposal is design 2 exactly when the lobby's outer terms carry `tree_design` = 2 (`terms.md` 3, type 40), and INTERIM otherwise. The member takes its profile from the terms (`gz_tree_member_profile`), never from the proposal. Records 44, 52 and 64 are present exactly in a design-2 proposal. A proposal that carries any of them in an INTERIM lobby, or lacks any in a design-2 lobby, is refused with reason 9 before any nonce (reason 1 as above when the payouts themselves are missing or wrong).
 
 **Purpose 4** (the cooperative close, `close.md` 6.3; draft 3, review A-L2). Records 90 to 96 are present exactly when `purpose` is 4. A close proposal carries the records the member compares with its held tree (2 to 16, 20, 22 as [1], 46 to 50, 240) and none of the tree-building ones (18, 24 to 44, 52, 64): a purpose-4 proposal carrying one is refused (reason 9; `close.md` 6.3). A purpose-1 proposal carrying any of 90 to 96 is refused (reason 1).
 
@@ -849,16 +882,18 @@ Reasons:
 | 17 | The invitation has expired |
 | 18 | The invitation was used by another seat |
 | 19 | The host refused the join request |
+| 20 | The `join`'s declared host reserve (record 10) is above ⌊`channel_sat` / 2⌋ (6.3; `terms.md` 4.2a) |
 | 128 | The payout script carried for this member differs from the one it sent in `ready` |
 | 129 | Watch budget full: the member already follows 6 unresolved lobbies of this host, or 24 in all, none of which it can stop following yet; or this lobby already has 16 creations with partial signatures out that are not Dead; or an earlier attempt of this lobby is Abandoned, or its 17th was refused, so the member takes part in no further attempt of it (`safety-rule.md` C7) |
 | 130 | A payout script is used by two seats: the host's answer (`lobby_status`) to a `ready` whose script another seat sent first, or a member's refusal of a proposal carrying two equal scripts. The member retires that index and takes a fresh one (`exit.md` 3.4) |
+| 131 | The channel opening failed this party's checks (`channel.md` 8.3; `docs/notes/d2-open.md` 6, OF-2): sent by a member that refuses the host's `open_channel` or `funding_created`, or by the host to a member whose `accept_channel` it refuses. The member is then Unfinished (its partial signatures are out) and never acks; the host releases no result of the attempt (`safety-rule.md` H9) (SL2-B9 spec pass, 2026-12-12) |
 | 137 | Cooperative close: the close's shape, amounts or fee fail `safety-rule.md` C40 (`close.md` CCL-6 to CCL-11) |
 | 138 | Cooperative close: the channel is not quiet (an HTLC pending, an update or revocation outstanding; CCL-4) |
 | 139 | Cooperative close: not approved by the person before E_life, or the signing gate is closed (CCL-3, CCL-13) |
 | 140 | Cooperative close: too late (T_dl ≥ E), or the funding output is spent or a tree transaction is seen (CCL-3) |
 | 141 | Cooperative close: an amount differs from its member's signed `close_answer`, or an answer in record 96 is missing, for another check or factory, or badly signed (CCL-14; `close.md` draft 3, reviews A-M3, B-M3). 142 reserved |
 
-Codes 13 to 127 are kept for generic (layer 2) reasons and 128 to 255 for reasons of one operation (`PROTOCOL.md` 10.6); 128 to 130 are the creation round's; 137 to 140 the cooperative close's, 141 and 142 reserved for it (`close.md` 6.7). An unknown code is read as "other". Codes are listed, not open-ended, so that a history can count them. Sent to a `round_id` the receiver does not know, a `round_abort` is ignored.
+Codes 13 to 127 are kept for generic (layer 2) reasons and 128 to 255 for reasons of one operation (`PROTOCOL.md` 10.6); 128 to 131 are the creation round's; 137 to 140 the cooperative close's, 141 and 142 reserved for it (`close.md` 6.7). An unknown code is read as "other". Codes are listed, not open-ended, so that a history can count them. Sent to a `round_id` the receiver does not know, a `round_abort` is ignored.
 
 | Member's state | On a host's `round_abort` |
 |---|---|
@@ -1229,6 +1264,8 @@ BOLT 2's `shutdown`, `closing_complete`, `closing_sig`, `tx_*` and splicing mess
 | 30 | `penalty_terms` | 5 to 41 | Yes. The host's own ladder for its penalties against the member's commitments: `R_rungs` (`u8`), then one rate (`u32`, sat/kvB) per rung, rising. Under `channel.md` 10.3a's Slice 2 profile exactly 5 bytes: `R_rungs` = 1 (owner decision 3; fix round 1). The member (reader) refuses any other length while the owner's question Q2 is open (register rows 209, 218). The encoding allows up to 8 rungs for a later profile |
 | 32 | `fwd_delta` | `u16` | Yes. The host's forwarding delta (`payment.md` PM-7), at least H18's largest value |
 | 34 | `channel_reserve_satoshis` | `u64` | Yes. **0**: the host imposes no reserve on the member (7.1) |
+| 36 | `host_force_by` | `u32` | Yes. The host's `host_force_by(m)` for this member, a height (`exit.md` 4.4), from its `force_plan`. The member refuses no value for its date: it clamps its L8 to its own bound (`docs/notes/d2-open.md` 8, SD-1; fix round 1, revbsa L-1, which withdrew a refusal) (SL2-B9 spec pass, 2026-12-12) |
+| 38 | `host_stop_credit` | `u32` | Yes. The host's `host_stop_credit(m)`, a height. The member's L8 uses the earlier of this and its own bound (SD-1) |
 
 **`accept_channel` (1026), member → host.**
 
@@ -1246,7 +1283,7 @@ BOLT 2's `shutdown`, `closing_complete`, `closing_sig`, `tx_*` and splicing mess
 | 24 | `max_accepted_htlcs` | `u16` | Yes. At most 12 |
 | 26 | `max_htlc_value_in_flight_msat` | `u64` | Yes. L4 |
 | 30 | `penalty_terms` | 5 to 41 | Yes. The member's own ladder (CN-D14). Under `channel.md` 10.3a's Slice 2 profile exactly 5 bytes: `R_rungs` = 1 and `penalty_rate` ≥ `htlc_protect_rate` |
-| 34 | `channel_reserve_satoshis` | `u64` | Yes. `host_reserve` (7.2, proposed, CH-2); 0 while the owner's question 6 is open and the member's conditions set none |
+| 34 | `channel_reserve_satoshis` | `u64` | Yes. `host_reserve` (`channel.md` 7.2): exactly the seat's `join` record 10, 0 when that record was absent (OD-16 (b), 2026-12-13; `terms.md` 4.2a "The opt-in host reserve"; `docs/design-2026-12/SPARE-LIQUIDITY.md` 6). Sent after every partial signature, so the host never aborts on it; a value other than record 10 is saved as evidence and routed by the larger |
 | 36 | `to_remote_key` | `point` | Yes. K, the CH-16 receive-chain key the member's output on the host's commitment pays to (4.3). Record 6 is **absent** from the member: K is not a basepoint and is never tweaked (UNCLEAR, changes section) |
 
 **`funding_created` (1028), host → member; `funding_signed` (1030), member → host.**
@@ -1256,7 +1293,9 @@ BOLT 2's `shutdown`, `closing_complete`, `closing_sig`, `tx_*` and splicing mess
 | 2 | `channel_id` | 32 | Yes |
 | 4 | `psig_nonce` | 98 | Yes. The partial signature on the other side's commitment 0, with the signing nonce (CN-10) |
 
-Commitment 0 has no payment, so no HTLC signature. The member journals S5 (`channel.md` 9.4) before it sends `funding_signed`, and before its first partial signature in the creation round.
+Commitment 0 has no payment, so no HTLC signature. The member journals S5 (`channel.md` 9.4: its commitment 0 complete, the host's partial signature on it verified, and the `funding_signed` bytes) before it sends `funding_signed`. (It said "and before its first partial signature in the creation round", which `channel.md` 8.1 contradicts: the exchange starts only after every partial signature. The channel index is reserved in that slot instead, `journal.md` 9.2 `channel_index`; SL2-B9 spec pass, 2026-12-12.)
+
+**Order, and no resends** (SL2-B9 spec pass, 2026-12-12; fix round 1, 2026-12-13, revbsa H-1; `docs/notes/d2-open.md` 5 and 6). The opening's messages go strictly in the order 1024, 1026, 1028, 1030. One out of order, or a second, different 1024 for one channel, is refused, and the opening fails (inside the creation round: `safety-rule.md` H9; reason 131). Commitment 0 is signed only in 1028 and 1030: a `commitment_signed` (1044) that would complete commitment 0 is refused, and 1044 starts at commitment 1, after both sides have sent `channel_ready`. 1024 and 1026 carry verification nonces that live in memory only (`channel.md` CN-7), and 1028 and 1030 are partial signatures against them. So once 1024 has been sent, a restart, a lock or a reconnection of either side before both commitment 0s are journaled fully signed (CN-8) **aborts that opening**. No opening message is resent after it, no nonce is recreated, and the channel is never opened again (the next attempt opens a new channel with a new index). Within one connection no resend is needed.
 
 ### 14.3 `channel_ready` (1032), either
 
@@ -1338,7 +1377,7 @@ The host removes the update from both commitments and re-sends `commitment_signe
 |---|---|---|---|
 | 2 | `channel_id` | 32 | Yes |
 
-Nothing else, by design: CH-21 forbids any commitment or revocation number in it, so the message alone does not say whether the wallet is behind. The host answers by publishing the member's path and its current commitment and pays for it (register row 184; `channel.md` 13.1; `payment.md` 11). Sent again at every connection until the host has published.
+Nothing else, by design: CH-21 forbids any commitment or revocation number in it, so the message alone does not say whether the wallet is behind. The host answers by publishing the member's path and its current commitment and pays for it (register row 184; `channel.md` 13.1; `payment.md` 11). Sent again at every connection until a spend of the channel output is confirmed. The member saves it (tip T_req) before telling the person it is accepted, and saves the tip T_sent once, before the first send on a live connection; neither is ever moved. A commitment of that channel the member has not revoked is due confirmed by the tip it received the request at plus `CLOSE_ANSWER_BLOCKS` (`exit.md` 4.3, 4.4, CH-21; Slice 3, 2026-12-12, proposed). No answer message exists: the answer is the confirmed commitment, which the member sees on chain.
 
 ### 14.10 Test vectors and tests owed
 
