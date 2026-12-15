@@ -4857,6 +4857,18 @@ static void test_w3_locked(void)
  * record removes nothing, an entry is removed only in the batch whose own
  * record shows its end, and entries are added or brought up to date at once.
  * Asserted byte for byte. */
+/* An entry compared field by field: the struct's padding after kind is never set (a compound literal leaves it
+ * unspecified) and is never stored (an entry is written as its 17 bytes), so memcmp of whole entries would read
+ * uninitialised bytes. */
+static int dl_eq(const gz_xb_deadline_t *x, const gz_xb_deadline_t *y, size_t n)
+{
+    for (size_t k = 0; k < n; k++)
+        if (x[k].kind != y[k].kind || x[k].a != y[k].a || x[k].b != y[k].b || x[k].h != y[k].h ||
+            x[k].deadline != y[k].deadline)
+            return 0;
+    return 1;
+}
+
 static void test_b10_merge(void)
 {
     gz_xb_deadline_t old[2], cur[2], snap[2], out[GZ_XB_MAX_DEADLINES];
@@ -4865,37 +4877,37 @@ static void test_b10_merge(void)
     old[1] = (gz_xb_deadline_t){ GZ_XB_DL_PAYMENT, 7, 0, 900090, 900050 };
     /* a held engine (nothing reported, no record): kept byte for byte */
     n = gz_xb_dl_merge(old, 2, NULL, 0, NULL, 0, 0, out, GZ_XB_MAX_DEADLINES);
-    CHECK(n == 2 && memcmp(out, old, sizeof old) == 0);
+    CHECK(n == 2 && dl_eq(out, old, 2));
     /* the engine's memory is past an end, but this batch has no payment record: kept */
     cur[0] = old[0];
     n = gz_xb_dl_merge(old, 2, cur, 1, NULL, 0, 0, out, GZ_XB_MAX_DEADLINES);
-    CHECK(n == 2 && memcmp(out, old, sizeof old) == 0);
+    CHECK(n == 2 && dl_eq(out, old, 2));
     /* a batch before the end: its record still names payment 7, kept */
     snap[0] = old[0];
     snap[1] = old[1];
     n = gz_xb_dl_merge(old, 2, cur, 1, snap, 2, 1, out, GZ_XB_MAX_DEADLINES);
-    CHECK(n == 2 && memcmp(out, old, sizeof old) == 0);
+    CHECK(n == 2 && dl_eq(out, old, 2));
     /* the batch that records the end: removed, the other kept as it was */
     n = gz_xb_dl_merge(old, 2, cur, 1, snap, 1, 1, out, GZ_XB_MAX_DEADLINES);
-    CHECK(n == 1 && memcmp(&out[0], &old[0], sizeof old[0]) == 0);
+    CHECK(n == 1 && dl_eq(&out[0], &old[0], 1));
     /* a record naming nothing, while the engine still reports payment 51: kept */
     n = gz_xb_dl_merge(old, 2, cur, 1, NULL, 0, 1, out, GZ_XB_MAX_DEADLINES);
     CHECK(n == 1 && out[0].a == 51 && out[0].deadline == 900104);
     /* added at once, before any record (the release's batch) */
     cur[1] = (gz_xb_deadline_t){ GZ_XB_DL_PAYMENT, 9, 1, 900200, 900160 };
     n = gz_xb_dl_merge(old, 2, cur, 2, NULL, 0, 0, out, GZ_XB_MAX_DEADLINES);
-    CHECK(n == 3 && memcmp(out, old, sizeof old) == 0 && memcmp(&out[2], &cur[1], sizeof cur[1]) == 0);
+    CHECK(n == 3 && dl_eq(out, old, 2) && dl_eq(&out[2], &cur[1], 1));
     /* brought up to date: the same entry (kind, a, b) with a new h and deadline */
     cur[0] = (gz_xb_deadline_t){ GZ_XB_DL_PAYMENT, 51, 2, 900150, 900110 };
     n = gz_xb_dl_merge(old, 2, cur, 1, NULL, 0, 0, out, GZ_XB_MAX_DEADLINES);
-    CHECK(n == 2 && out[0].h == 900150 && out[0].deadline == 900110 && memcmp(&out[1], &old[1], sizeof old[1]) == 0);
+    CHECK(n == 2 && out[0].h == 900150 && out[0].deadline == 900110 && dl_eq(&out[1], &old[1], 1));
     /* the same payment number on another channel is another entry */
     cur[0] = (gz_xb_deadline_t){ GZ_XB_DL_PAYMENT, 51, 3, 900144, 900104 };
     n = gz_xb_dl_merge(old, 2, cur, 1, NULL, 0, 0, out, GZ_XB_MAX_DEADLINES);
     CHECK(n == 3);
     /* the room: never past cap */
     n = gz_xb_dl_merge(old, 2, cur, 1, NULL, 0, 0, out, 1);
-    CHECK(n == 1 && memcmp(&out[0], &old[0], sizeof old[0]) == 0);
+    CHECK(n == 1 && dl_eq(&out[0], &old[0], 1));
 }
 
 static void test_w3_deadlines(void)
