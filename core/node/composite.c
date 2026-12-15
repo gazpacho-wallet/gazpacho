@@ -524,6 +524,7 @@ static gz_status_t on_command_in(gz_node_t *c, const gz_event_t *ev, gz_action_l
     }
 #ifdef GZ_TEST_KINDS
     if (code == GZ_TE_CMD_EXIT_LIVE && gz_xs_on(c)) return gz_c_bracket(c, ENG_EXIT, ev, out);
+    if (code == GZ_TE_CMD_FUND_ACKED && c->fund_on) return gz_c_bracket(c, ENG_FUNDING, ev, out);
 #endif
     /* The funding engine's (0x03xx: the person's confirm). */
     if (code && (code >> 8) == 0x03u && c->fund_on) return gz_c_bracket(c, ENG_FUNDING, ev, out);

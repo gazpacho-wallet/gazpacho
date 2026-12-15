@@ -237,6 +237,17 @@
  * view id (its lobby's local id) when one is kept. */
 #define GZ_ATT_GATE_FAILED         9   /* a factory holding a balance failed the zero-balance gate: frozen, leaving alone */
 #define GZ_VAT_FACTORY_ID          34  /* ASCII: gate_failed, the factory's view id */
+
+/* The live-funding guard's items (local-api.md 11.4; spec/exit.md C-9), both the node's own, naming the lobby
+ * while its slot is open, and always the funding txid (GZ_VAT_FUNDING_TXID). Numbers 10 and 11, 36: 9 and 34 are
+ * taken by gate_failed on its branch (cn18). */
+#define GZ_ATT_FUNDING_REORGANISED 10  /* "att_fr_" and 16 hex digits of the funding txid: a live factory's funding
+                                          below its burial again; payments stopped until it is buried again */
+#define GZ_ATT_FUNDING_DOUBLE_SPENT 11 /* "att_ds_" ...: a funding input spent by another buried transaction; the
+                                          tree is void (ended_how void_funding); with the amount lost */
+#define GZ_ATT_FUNDING_UNGUARDED   12  /* "att_fu_" ...: a live factory the guard has no room to follow; payments in
+                                          it stopped (fail closed) */
+#define GZ_VAT_AMOUNT_LOST         36  /* u64: funding_double_spent, amount_lost_sat */
 #define GZ_WHICH_ALL               1   /* no place to follow another factory (local-api.md 11.4 `all`) */
 #define GZ_WHICH_ABANDONED         2   /* an earlier attempt of the lobby is Abandoned (`abandoned`) */
 

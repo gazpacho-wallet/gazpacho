@@ -888,6 +888,106 @@ static int w_secret(void *ctx, uint32_t epoch, uint32_t index, uint8_t sec[32])
     return 1;
 }
 
+/* ---- a member channel over a stand-in channel port (RULE-NODE:GUARD_UNSURE_PAY at the node) ---------------------
+ * The channel part needs the program's port to its signer (core/node gazpacho/chan_port.h). This one hands out
+ * fixed valid keys, binds any leaf (the funding txid the leaf's, as the signer derives it) and refuses every
+ * signature: enough for a member's channel to open (the test build's command) and be carried by the payment engine,
+ * not to start. A payment call on it then passes every refusal but the last, host_offline (no link to the host),
+ * unless the guard stops it first. */
+static int FC_ON[NN];
+
+static int fc_point(uint8_t tag, uint32_t i, uint8_t out[33])
+{
+    /* the generator times a fixed factor: public points only, no secret key here */
+    static const uint8_t g[33] = {0x02, 0x79, 0xbe, 0x66, 0x7e, 0xf9, 0xdc, 0xbb, 0xac, 0x55, 0xa0, 0x62, 0x95,
+                                  0xce, 0x87, 0x0b, 0x07, 0x02, 0x9b, 0xfc, 0xdb, 0x2d, 0xce, 0x28, 0xd9, 0x59,
+                                  0xf2, 0x81, 0x5b, 0x16, 0xf8, 0x17, 0x98};
+    uint8_t f[32];
+    secp256k1_pubkey pk;
+    size_t n = 33;
+    memset(f, 0, sizeof f);
+    f[0] = 0x11;
+    f[29] = tag;
+    f[30] = (uint8_t)(i >> 8);
+    f[31] = (uint8_t)(i + 1u);
+    if (!secp256k1_ec_pubkey_parse(TCTX, &pk, g, 33) || !secp256k1_ec_pubkey_tweak_mul(TCTX, &pk, f)) return 0;
+    return secp256k1_ec_pubkey_serialize(TCTX, out, &n, &pk, SECP256K1_EC_COMPRESSED);
+}
+
+static int fc_bp(uint8_t tag, uint32_t c, gz_ch_basepoints_t *bp)
+{
+    return fc_point(tag, c, bp->revocation) && fc_point((uint8_t)(tag + 1), c, bp->payment) &&
+           fc_point((uint8_t)(tag + 2), c, bp->delayed) && fc_point((uint8_t)(tag + 3), c, bp->htlc) &&
+           fc_point((uint8_t)(tag + 4), c, bp->anchor);
+}
+
+static int fc_keys(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t index, uint32_t c, uint8_t factory[33],
+                   gz_ch_basepoints_t *bp, uint8_t member_K[33], uint8_t payout[34])
+{
+    (void)ctx; (void)scope; (void)epoch; (void)index;
+    if (!fc_point(1, c, factory) || !fc_bp(2, c, bp) || !fc_point(7, c, member_K)) return 1;
+    payout[0] = 0x51;
+    payout[1] = 0x20;
+    memcpy(payout + 2, member_K + 1, 32);
+    return 0;
+}
+
+static int fc_vnonce(void *ctx, uint64_t n, uint8_t pubnonce[66]) { (void)ctx; (void)n; (void)pubnonce; return 1; }
+static int fc_sign_other(void *ctx, const gz_ch_state_t *st, uint64_t n, const uint8_t v[66], gz_che_signed_t *o)
+{
+    (void)ctx; (void)st; (void)n; (void)v; (void)o;
+    return 1;
+}
+static int fc_complete(void *ctx, const gz_ch_state_t *st, uint64_t n, const uint8_t psig[GZ_CHE_PSIG_LEN],
+                       uint8_t sig[64], uint8_t txid[32])
+{
+    (void)ctx; (void)st; (void)n; (void)psig; (void)sig; (void)txid;
+    return 1;
+}
+static int fc_check_secret(void *ctx, const uint8_t p[33], const uint8_t s[32]) { (void)ctx; (void)p; (void)s; return 1; }
+static int fc_pc_point(void *ctx, uint64_t n, uint8_t point[33]) { (void)ctx; return fc_point(8, (uint32_t)n, point) ? 0 : 1; }
+static int fc_member_secret(void *ctx, uint64_t n, uint8_t s[32]) { (void)ctx; (void)n; (void)s; return 1; }
+static int fc_host_pcs(void *ctx, uint8_t s[32], uint8_t p[33]) { (void)ctx; (void)s; (void)p; return 1; }
+static int fc_rollback(void *ctx, uint64_t n, const uint8_t t[32]) { (void)ctx; (void)n; (void)t; return 1; }
+static int fc_penalties(void *ctx, const gz_ch_state_t *st, const uint8_t s[32], gz_ch_penalty_signed_t *o, uint32_t *n)
+{
+    (void)ctx; (void)st; (void)s; (void)o; (void)n;
+    return 1;
+}
+static int fc_drop_nonces(void *ctx) { (void)ctx; return 0; }
+
+static int fc_bind(void *ctx, const gz_chan_bind_t *b, gz_che_signer_t *sg, uint8_t funding_txid[32], uint64_t *amount)
+{
+    uint8_t h[32];
+    (void)ctx;
+    gz_ch_sha256(b->leaf, b->leaf_len, h);
+    gz_ch_sha256(h, 32, funding_txid);
+    *amount = 300000;
+    memset(sg, 0, sizeof *sg);
+    sg->vnonce = fc_vnonce;
+    sg->sign_other = fc_sign_other;
+    sg->complete = fc_complete;
+    sg->check_secret = fc_check_secret;
+    sg->point = fc_pc_point;
+    sg->member_secret = fc_member_secret;
+    sg->host_pcs = fc_host_pcs;
+    sg->rollback = fc_rollback;
+    sg->penalties = fc_penalties;
+    sg->drop_nonces = fc_drop_nonces;
+    return 0;
+}
+
+static void fc_unbind(void *ctx, gz_che_signer_t *sg) { (void)ctx; (void)sg; }
+static int fc_node_id(void *ctx, uint32_t c, uint8_t id[33]) { (void)ctx; return fc_point(9, c, id) ? 0 : 1; }
+static int fc_ecdh(void *ctx, uint32_t c, const uint8_t p[33], uint8_t ss[32]) { (void)ctx; (void)c; (void)p; (void)ss; return 1; }
+static int fc_invoice(void *ctx, uint32_t c, const gz_pay_invoice_t *inv, char *out, size_t cap)
+{
+    (void)ctx; (void)c; (void)inv; (void)out; (void)cap;
+    return 1;
+}
+
+static const gz_chan_port_t FC_PORT = {NULL, fc_keys, fc_bind, fc_unbind, fc_node_id, fc_ecdh, fc_invoice};
+
 static void w_node_engine(int n, int ident, gz_member_signing_t signing, uint32_t outcome)
 {
     h_t *h = &N[n];
@@ -913,6 +1013,7 @@ static void w_node_engine(int n, int ident, gz_member_signing_t signing, uint32_
     h->cfg.secp = TCTX;
     h->cfg.sign_mem = TMEM[n];
     h->cfg.sign_mem_size = gz_node_sign_size();
+    if (FC_ON[n]) h->cfg.chan = &FC_PORT;   /* test_unsure_pay_node's channel */
     WWALLET[n].can_plan = w_can_plan;
     WWALLET[n].ctx = h;
     h->cfg.wallet = W_NO_WALLET ? NULL : &WWALLET[n];
@@ -7430,6 +7531,365 @@ static void test_fund_late_node(void)
     }
 }
 
+/* spec/exit.md C-9 at the node (register row 232; the hostile suite's reorg_buried): a member's factory goes Live
+ * through the funding engine and is guarded from then on. Its funding reorganised out: payments stop
+ * (gz_fd_payments_stopped, which chanpart.c's pay_gate and credit gate ask), a line, and the person's
+ * funding_reorganised item naming the funding txid, the record in the journal. A restart in the middle keeps it
+ * stopped and raises the item again from the journal alone. Buried again: payments may run, the item withdrawn.
+ * Out again and its input spent by another transaction buried at B: void_funding, funding_double_spent with the
+ * amount lost (no channel here: 0) through /status as the program builds it, and the factory's exit engine told. */
+static void test_reorg_buried_node(void)
+{
+    terms_t t;
+    const uint32_t ack_tip = 1000;
+    const uint32_t B = gz_exit_signet().B;
+    uint8_t ftx[32], in0[36], dbl[32];
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 3, 3, 11);
+    CHECK(host_open(&t, 0) == 200);
+    CHECK(member_join(1, &t) == 200);
+    w_run(60000, 500);
+    gz_node_t *c = N[1].n;
+    CHECK(c->fund_on);
+    if (!c->fund_on) { w_free(1); return; }
+    memset(ftx, 0xc9, 32);
+    memset(in0, 0x4c, 36);
+    in0[32] = 1; in0[33] = in0[34] = in0[35] = 0;
+    memset(dbl, 0xdb, 32);
+    {   /* the member's acked factory, watched: its funding txid and input 0, as its WATCH actions ask (watches.c) */
+        gz_fund_factory_t *x = &c->fund->fac[0];
+        memset(x, 0, sizeof *x);
+        x->used = 1; x->seq = 5; x->state = GZ_FUND_ST_ACKED; x->watching = 1;
+        memcpy(x->scope, t.scope, 32); memcpy(x->funding.txid, ftx, 32);
+        x->amount = 200000; x->script[0] = 0x51; x->script[1] = 0x20; memset(x->script + 2, 0x7d, 32);
+        x->ack_tip = ack_tip; x->deadline_blocks = 36; x->deadline = ack_tip + 36;
+        x->end_height = 100000; x->own_depth = 2; x->whole_tree = 1; x->exit = gz_exit_signet();
+        x->has_tree = 1; x->n_in = 1; memcpy(x->ins[0], in0, 36); memcpy(x->in0, in0, 36);
+        gz_action_t wa;
+        memset(&wa, 0, sizeof wa);
+        wa.kind = GZ_ACTION_WATCH_TX;
+        memcpy(wa.u.watch_tx.txid, ftx, 32);
+        wa.u.watch_tx.depth = B;
+        CHECK(gz_watch_note(c, &wa, ENG_FUNDING) == 1);
+        memset(&wa, 0, sizeof wa);
+        wa.kind = GZ_ACTION_WATCH_OUTPOINT;
+        memcpy(wa.u.watch_outpoint.outpoint.txid, in0, 32);
+        wa.u.watch_outpoint.outpoint.vout = 1;
+        wa.u.watch_outpoint.depth = B;
+        CHECK(gz_watch_note(c, &wa, ENG_FUNDING) == 1);
+        c->fund->n_watches = 2;
+    }
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ex_tip(ack_tip + 5);
+    ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
+    memcpy(ev.u.chain.txid, ftx, 32);
+    ev.u.chain.confirmations = B;
+    ev.u.chain.height = ack_tip + 3;
+    CHECK(w_event(1, &ev) == GZ_OK);
+    w_run(2000, 100);
+    CHECK(gz_fund_scope_state(c->fund, t.scope, NULL) == GZ_FUND_SCOPE_LIVE);
+    CHECK(gz_fund_guard_state(c->fund, t.scope, NULL) == GZ_FUND_G_LIVE && !gz_fd_payments_stopped(c, t.scope));
+    {   /* the guard's first record in the batch of the live status */
+        static const uint32_t types[] = {GZ_FUND_REC_STATUS, GZ_FUND_REC_GUARD};
+        CHECK(batch_with(1, types, 2));
+    }
+    /* reorganised out */
+    size_t mark = N[1].n_log;
+    memset(&ev.u.chain, 0, sizeof ev.u.chain);
+    ev.u.chain.kind = GZ_CHAIN_TX_UNCONFIRMED;
+    memcpy(ev.u.chain.txid, ftx, 32);
+    CHECK(w_event(1, &ev) == GZ_OK);
+    w_run(2000, 100);
+    CHECK(said(1, mark, "fund-report") == 1 && said(1, mark, " kind=6") == 1);
+    CHECK(said(1, mark, "funding-reorganised payments=stopped") == 1);
+    CHECK(gz_fd_payments_stopped(c, t.scope) == 1);                                       /* RULE-NODE:GUARD_STOPS_PAY */
+    wview_t *w = view_of(1, GZ_VIEW_ATTENTION, "att_fr_c9c9c9c9c9c9c9c9");
+    gz_bytes_t v;
+    CHECK(w && !w->gone && vf8(w, GZ_VAT_CODE) == GZ_ATT_FUNDING_REORGANISED);
+    CHECK(vf(w, GZ_VAT_FUNDING_TXID, &v) && v.len == 32 && v.data[0] == 0xc9);
+    const gz_api_attention *pa = pv_att("att_fr_c9c9c9c9c9c9c9c9");
+    CHECK(pa && !strcmp(pa->code, "funding_reorganised") && strstr(pa->params_json, "\"funding_txid\":\"c9c9") != NULL);
+    /* a restart in the middle: still stopped, the item raised again from the journal */
+    CHECK(w_restart(1) == GZ_OK);
+    w_run(2000, 100);
+    c = N[1].n;
+    CHECK(gz_fund_guard_state(c->fund, t.scope, NULL) == GZ_FUND_G_REORGED && gz_fd_payments_stopped(c, t.scope) == 1);
+    w = view_of(1, GZ_VIEW_ATTENTION, "att_fr_c9c9c9c9c9c9c9c9");
+    CHECK(w && !w->gone && vf8(w, GZ_VAT_CODE) == GZ_ATT_FUNDING_REORGANISED);           /* RULE-NODE:GUARD_VIEW_KEPT */
+    /* buried again: payments may run, the item withdrawn */
+    mark = N[1].n_log;
+    ex_tip(ack_tip + 12);
+    memset(&ev.u.chain, 0, sizeof ev.u.chain);
+    ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
+    memcpy(ev.u.chain.txid, ftx, 32);
+    ev.u.chain.confirmations = B;
+    ev.u.chain.height = ack_tip + 10;
+    CHECK(w_event(1, &ev) == GZ_OK);
+    w_run(2000, 100);
+    CHECK(said(1, mark, "funding-buried-again payments=resumed") == 1 && said(1, mark, " kind=7") == 1);
+    CHECK(gz_fd_payments_stopped(c, t.scope) == 0);
+    w = view_of(1, GZ_VIEW_ATTENTION, "att_fr_c9c9c9c9c9c9c9c9");
+    CHECK(w && w->gone);
+    /* out again, and input 0 spent by another transaction buried at B: void */
+    mark = N[1].n_log;
+    memset(&ev.u.chain, 0, sizeof ev.u.chain);
+    ev.u.chain.kind = GZ_CHAIN_TX_UNCONFIRMED;
+    memcpy(ev.u.chain.txid, ftx, 32);
+    CHECK(w_event(1, &ev) == GZ_OK);
+    memset(&ev.u.chain, 0, sizeof ev.u.chain);
+    ev.u.chain.kind = GZ_CHAIN_OUTPOINT_SPENT;
+    memcpy(ev.u.chain.outpoint.txid, in0, 32);
+    ev.u.chain.outpoint.vout = 1;
+    memcpy(ev.u.chain.txid, dbl, 32);
+    ev.u.chain.confirmations = B;
+    ev.u.chain.height = ack_tip + 11;
+    CHECK(w_event(1, &ev) == GZ_OK);
+    w_run(2000, 100);
+    CHECK(said(1, mark, "void_funding funding_double_spent") == 1 && said(1, mark, " lost=0") == 1 &&
+          said(1, mark, " kind=8") == 1);
+    CHECK(said(1, mark, "void-no-exit-engine") == 1 && said(1, mark, "void-exit-ended") == 0);   /* no exit engine here */
+    CHECK(gz_fund_guard_state(c->fund, t.scope, NULL) == GZ_FUND_G_VOID && gz_fd_payments_stopped(c, t.scope) == 1);
+    w = view_of(1, GZ_VIEW_ATTENTION, "att_ds_c9c9c9c9c9c9c9c9");
+    CHECK(w && !w->gone && vf8(w, GZ_VAT_CODE) == GZ_ATT_FUNDING_DOUBLE_SPENT);
+    CHECK(vf(w, GZ_VAT_AMOUNT_LOST, &v) && v.len == 8 && gz_get_u64(v.data) == 0);
+    pa = pv_att("att_ds_c9c9c9c9c9c9c9c9");
+    CHECK(pa && !strcmp(pa->code, "funding_double_spent") && strstr(pa->params_json, "\"amount_lost_sat\":0") != NULL);
+    /* the VOID factory has left the guard's table for its stopped list (revcrb L-2); a restart raises its item
+     * again from there and keeps payments stopped */
+    for (size_t i = 0; i < GZ_FUND_MAX_GUARDED; i++) CHECK(!c->fund->guard[i].used);
+    CHECK(w_restart(1) == GZ_OK);
+    w_run(2000, 100);
+    c = N[1].n;
+    CHECK(gz_fund_guard_state(c->fund, t.scope, NULL) == GZ_FUND_G_VOID && gz_fd_payments_stopped(c, t.scope) == 1 &&
+          gz_fd_funding_void(c, t.scope) == 1);
+    w = view_of(1, GZ_VIEW_ATTENTION, "att_ds_c9c9c9c9c9c9c9c9");
+    CHECK(w && !w->gone && vf8(w, GZ_VAT_CODE) == GZ_ATT_FUNDING_DOUBLE_SPENT &&
+          vf(w, GZ_VAT_AMOUNT_LOST, &v) && v.len == 8 && gz_get_u64(v.data) == 0);       /* RULE-NODE:STOPPED_VIEW_KEPT */
+    no_errors(1);
+    w_free(1);
+}
+
+/* The member's invoice call (0x0601, POST /invoices) on its channel: 1 if refused for `reason`. */
+static int fc_invoice_refused(int n, const char *reason)
+{
+    uint8_t amt[8], exp[8];
+    char want[64];
+    size_t mark = N[n].n_log;
+    gz_put_u64(amt, 1000);
+    gz_put_u64(exp, 3600);
+    h_arg_t a[2] = {{12, amt, 8}, {14, exp, 8}};
+    snprintf(want, sizeof want, "pay-refused reason=%s", reason);
+    return w_cmd(n, 0x0601, a, 2) == 409 && said(n, mark, want) == 1;
+}
+
+/* spec/exit.md C-9, D-c9reorg-11 at the node (RULE-NODE:GUARD_UNSURE_PAY, RULE-NODE:GUARD_UNSURE_WAITS): a member's
+ * Live factory with a channel. While its guard has heard from the chain this start, a payment call passes the guard
+ * (refused only for the missing link to the host). A restart while Live: the guard has not heard yet, so the call is
+ * refused not_live (payments neither stopped nor running: unsure), until the chain answers for the funding; then the
+ * call passes the guard again. The channel itself is the test's (a stand-in port, no host): see FC_PORT. */
+static void test_unsure_pay_node(void)
+{
+    terms_t t;
+    const uint32_t ack_tip = 1000;
+    const uint32_t B = gz_exit_signet().B;
+    uint8_t ftx[32], in0[36];
+    w_reset();
+    FC_ON[1] = 1;
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 3, 3, 11);
+    CHECK(host_open(&t, 0) == 200);
+    {   /* joined with an update_fee ceiling in its conditions (C463: no ceiling, no channel) */
+        gz_lobby_conditions_t cd;
+        uint8_t cb[COND_MAX];
+        size_t cl;
+        lt_key_t hk;
+        memset(&cd, 0, sizeof cd);
+        cd.max_channel_feerate = 5000;
+        cl = gz_ls_cond_encode(&cd, cb, sizeof cb);
+        whost(&hk);
+        h_arg_t a[4] = {{12, t.scope, 32}, {14, hk.pub, 33}, {16, ADDR, sizeof ADDR - 1}, {18, cb, cl}};
+        CHECK(cl > 0 && w_cmd(1, GZ_CMD_LOBBY_JOIN, a, 4) == 200);
+    }
+    w_run(60000, 500);
+    gz_node_t *c = N[1].n;
+    CHECK(c->fund_on && c->chp_on && c->chp->pay_on);
+    if (!c->fund_on || !c->chp_on) { FC_ON[1] = 0; w_free(1); return; }
+    memset(ftx, 0xc8, 32);
+    memset(in0, 0x4d, 36);
+    in0[32] = 1; in0[33] = in0[34] = in0[35] = 0;
+    {   /* the member's acked factory, watched (as test_reorg_buried_node) */
+        gz_fund_factory_t *x = &c->fund->fac[0];
+        memset(x, 0, sizeof *x);
+        x->used = 1; x->seq = 5; x->state = GZ_FUND_ST_ACKED; x->watching = 1;
+        memcpy(x->scope, t.scope, 32); memcpy(x->funding.txid, ftx, 32);
+        x->amount = 200000; x->script[0] = 0x51; x->script[1] = 0x20; memset(x->script + 2, 0x7d, 32);
+        x->ack_tip = ack_tip; x->deadline_blocks = 36; x->deadline = ack_tip + 36;
+        x->end_height = 100000; x->own_depth = 2; x->whole_tree = 1; x->exit = gz_exit_signet();
+        x->has_tree = 1; x->n_in = 1; memcpy(x->ins[0], in0, 36); memcpy(x->in0, in0, 36);
+        gz_action_t wa;
+        memset(&wa, 0, sizeof wa);
+        wa.kind = GZ_ACTION_WATCH_TX;
+        memcpy(wa.u.watch_tx.txid, ftx, 32);
+        wa.u.watch_tx.depth = B;
+        CHECK(gz_watch_note(c, &wa, ENG_FUNDING) == 1);
+        memset(&wa, 0, sizeof wa);
+        wa.kind = GZ_ACTION_WATCH_OUTPOINT;
+        memcpy(wa.u.watch_outpoint.outpoint.txid, in0, 32);
+        wa.u.watch_outpoint.outpoint.vout = 1;
+        wa.u.watch_outpoint.depth = B;
+        CHECK(gz_watch_note(c, &wa, ENG_FUNDING) == 1);
+        c->fund->n_watches = 2;
+    }
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ex_tip(ack_tip + 5);
+    ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
+    memcpy(ev.u.chain.txid, ftx, 32);
+    ev.u.chain.confirmations = B;
+    ev.u.chain.height = ack_tip + 3;
+    CHECK(w_event(1, &ev) == GZ_OK);
+    w_run(2000, 100);
+    CHECK(gz_fund_guard_state(c->fund, t.scope, NULL) == GZ_FUND_G_LIVE);
+    CHECK(!gz_fd_payments_stopped(c, t.scope) && !gz_fd_payments_unsure(c, t.scope));   /* answered this start */
+    {   /* the member's channel in that factory (the test build's command; the host's side is the test's keys) */
+        uint8_t peer[33], other[33], key_index[4], ci[4];
+        gz_ch_basepoints_t obp;
+        CHECK(fc_point(20, 0, peer) && fc_point(21, 0, other) && fc_bp(22, 0, &obp));
+        gz_put_u32(key_index, 0);
+        gz_put_u32(ci, 0);
+        uint8_t bps[5 * 33];
+        memcpy(bps, obp.revocation, 33);
+        memcpy(bps + 33, obp.payment, 33);
+        memcpy(bps + 66, obp.delayed, 33);
+        memcpy(bps + 99, obp.htlc, 33);
+        memcpy(bps + 132, obp.anchor, 33);
+        h_arg_t a[6] = {{12, peer, 33}, {14, t.scope, 32}, {16, key_index, 4}, {18, ci, 4}, {20, other, 33},
+                        {22, bps, sizeof bps}};
+        size_t mark = N[1].n_log;
+        CHECK(w_cmd(1, 0x7e91, a, 6) == 200);
+        CHECK(said(1, mark, "chan-opened") == 1 && said(1, mark, "pay-not-set-up") == 0);
+    }
+    CHECK(fc_invoice_refused(1, "host_offline"));                 /* past the guard: only the link is missing */
+    /* a restart while Live: the guard has not heard from the chain yet this start */
+    CHECK(w_restart(1) == GZ_OK);
+    w_run(2000, 100);
+    c = N[1].n;
+    CHECK(gz_fund_guard_state(c->fund, t.scope, NULL) == GZ_FUND_G_LIVE && !gz_fd_payments_stopped(c, t.scope));
+    CHECK(gz_fd_payments_unsure(c, t.scope) == 1);                                       /* RULE-NODE:GUARD_UNSURE_WAITS */
+    CHECK(fc_invoice_refused(1, "not_live"));                     /* not host_offline: RULE-NODE:GUARD_UNSURE_PAY */
+    /* the chain answers for the funding: the call passes the guard again */
+    ex_tip(ack_tip + 6);
+    memset(&ev.u.chain, 0, sizeof ev.u.chain);
+    ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
+    memcpy(ev.u.chain.txid, ftx, 32);
+    ev.u.chain.confirmations = B + 1;
+    ev.u.chain.height = ack_tip + 3;
+    CHECK(w_event(1, &ev) == GZ_OK);
+    w_run(2000, 100);
+    CHECK(gz_fund_guard_state(c->fund, t.scope, NULL) == GZ_FUND_G_LIVE && gz_fd_payments_unsure(c, t.scope) == 0);
+    CHECK(fc_invoice_refused(1, "host_offline"));
+    no_errors(1);
+    FC_ON[1] = 0;
+    w_free(1);
+}
+
+/* revcrb L-2 at the node: the guard's table full of REORGANISED entries (other factories, placed here), a member's
+ * factory goes Live unguarded: payments stopped (fail closed), a line and the person's funding_unguarded item naming
+ * the funding txid; a restart keeps both. */
+static void test_unguarded_node(void)
+{
+    terms_t t;
+    const uint32_t ack_tip = 1000;
+    const uint32_t B = gz_exit_signet().B;
+    uint8_t ftx[32], in0[36];
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 3, 3, 11);
+    CHECK(host_open(&t, 0) == 200);
+    CHECK(member_join(1, &t) == 200);
+    w_run(60000, 500);
+    gz_node_t *c = N[1].n;
+    CHECK(c->fund_on);
+    if (!c->fund_on) { w_free(1); return; }
+    memset(ftx, 0xca, 32);
+    memset(in0, 0x4d, 36);
+    in0[32] = 1; in0[33] = in0[34] = in0[35] = 0;
+    for (size_t i = 0; i < GZ_FUND_MAX_GUARDED; i++) {   /* other factories, each reorganised out (none let go) */
+        gz_fund_guard_t *g = &c->fund->guard[i];
+        memset(g, 0, sizeof *g);
+        g->used = 1; g->state = GZ_FUND_G_REORGED; g->seq = ++c->fund->guard_seq;
+        memset(g->scope, (int)(0x60 + i), 32);
+        memset(g->funding.txid, (int)(0x60 + i), 32);
+        g->n_in = 1; memset(g->ins[0], (int)(0x80 + i), 36);
+        g->depth = B; g->conf_known = 1;
+    }
+    {
+        gz_fund_factory_t *x = &c->fund->fac[0];
+        memset(x, 0, sizeof *x);
+        x->used = 1; x->seq = 5; x->state = GZ_FUND_ST_ACKED; x->watching = 1;
+        memcpy(x->scope, t.scope, 32); memcpy(x->funding.txid, ftx, 32);
+        x->amount = 200000; x->script[0] = 0x51; x->script[1] = 0x20; memset(x->script + 2, 0x7d, 32);
+        x->ack_tip = ack_tip; x->deadline_blocks = 36; x->deadline = ack_tip + 36;
+        x->end_height = 100000; x->own_depth = 2; x->whole_tree = 1; x->exit = gz_exit_signet();
+        x->has_tree = 1; x->n_in = 1; memcpy(x->ins[0], in0, 36); memcpy(x->in0, in0, 36);
+        gz_action_t wa;
+        memset(&wa, 0, sizeof wa);
+        wa.kind = GZ_ACTION_WATCH_TX;
+        memcpy(wa.u.watch_tx.txid, ftx, 32);
+        wa.u.watch_tx.depth = B;
+        CHECK(gz_watch_note(c, &wa, ENG_FUNDING) == 1);
+        memset(&wa, 0, sizeof wa);
+        wa.kind = GZ_ACTION_WATCH_OUTPOINT;
+        memcpy(wa.u.watch_outpoint.outpoint.txid, in0, 32);
+        wa.u.watch_outpoint.outpoint.vout = 1;
+        wa.u.watch_outpoint.depth = B;
+        CHECK(gz_watch_note(c, &wa, ENG_FUNDING) == 1);
+        c->fund->n_watches = 2;
+    }
+    size_t mark = N[1].n_log;
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ex_tip(ack_tip + 5);
+    ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
+    memcpy(ev.u.chain.txid, ftx, 32);
+    ev.u.chain.confirmations = B;
+    ev.u.chain.height = ack_tip + 3;
+    CHECK(w_event(1, &ev) == GZ_OK);
+    w_run(2000, 100);
+    CHECK(gz_fund_scope_state(c->fund, t.scope, NULL) == GZ_FUND_SCOPE_LIVE);
+    CHECK(gz_fund_guard_state(c->fund, t.scope, NULL) == GZ_FUND_G_UNGUARDED && c->fund->guard_lost == 0);
+    CHECK(gz_fd_payments_stopped(c, t.scope) == 1);                                       /* RULE-NODE:GUARD_STOPS_PAY */
+    CHECK(said(1, mark, "funding-unguarded payments=stopped") == 1);                      /* RULE-NODE:UNGUARDED_TOLD */
+    wview_t *w = view_of(1, GZ_VIEW_ATTENTION, "att_fu_cacacacacacacaca");
+    gz_bytes_t v;
+    CHECK(w && !w->gone && vf8(w, GZ_VAT_CODE) == GZ_ATT_FUNDING_UNGUARDED);
+    CHECK(vf(w, GZ_VAT_FUNDING_TXID, &v) && v.len == 32 && v.data[0] == 0xca);
+    const gz_api_attention *pa = pv_att("att_fu_cacacacacacacaca");
+    CHECK(pa && !strcmp(pa->code, "funding_unguarded") && strstr(pa->params_json, "\"funding_txid\":\"caca") != NULL);
+    for (size_t i = 0; i < GZ_FUND_MAX_GUARDED; i++) CHECK(c->fund->guard[i].state == GZ_FUND_G_REORGED);
+    /* a restart: the hand-placed entries are not in the journal, so the table has room now; the factory stays
+     * UNGUARDED from its own record, its item raised again */
+    CHECK(w_restart(1) == GZ_OK);
+    w_run(2000, 100);
+    c = N[1].n;
+    CHECK(gz_fund_guard_state(c->fund, t.scope, NULL) == GZ_FUND_G_UNGUARDED && gz_fd_payments_stopped(c, t.scope) == 1);
+    w = view_of(1, GZ_VIEW_ATTENTION, "att_fu_cacacacacacacaca");
+    CHECK(w && !w->gone && vf8(w, GZ_VAT_CODE) == GZ_ATT_FUNDING_UNGUARDED);             /* RULE-NODE:STOPPED_VIEW_KEPT */
+    no_errors(1);
+    w_free(1);
+}
+
 /* Review of #133: a member's round given up and taken up again, the node's half (the signing tests take
  * each trigger: a bad result, the step timeout, the host's abort). Member 1 holds attempt 1 Signed; the
  * host's signed round_abort makes it Unfinished and its lobby hears Retry for the check it holds. The
@@ -8953,6 +9413,9 @@ int main(int argc, char **argv)
     test_attention_list_full();
     test_revived_round_live();
     test_fund_late_node();
+    test_reorg_buried_node();
+    test_unsure_pay_node();
+    test_unguarded_node();
     test_hostile(events, seed);
     test_ready_over_limit();
     test_k1_factory_at_first_ready();

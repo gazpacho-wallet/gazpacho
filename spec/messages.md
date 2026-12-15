@@ -1211,7 +1211,7 @@ Decoders are generated from the tables in this document (`DESIGN.md` section 8),
 
 ### 14.1 Carrier, scope and the rules every channel message follows
 
-- **Kinds** 1024 to 1052, even, in the native channel range of `PROTOCOL.md` 10.1 ("Channel inside a factory, native carrier"). Kinds 1053 to 1151 stay reserved. They travel in type 52791 like every factory message, on the member's per-lobby connection (its contribution key, 2).
+- **Kinds** 1024 to 1052, even, in the native channel range of `PROTOCOL.md` 10.1 ("Channel inside a factory, native carrier"). Kinds 1054 to 1060, even, are the wider-network messages (14.11, Slice 5); 1053 and 1061 to 1151 stay reserved. They travel in type 52791 like every factory message, on the member's per-lobby connection (its contribution key, 2).
 - **`scope`** is the lobby identifier of the factory the channel is in. Record 2 of every channel message is `channel_id`. In 1.0.0 that is the leaf transaction's txid, since BOLT 2's "funding txid XOR output index" with index 0 is the txid itself (`channel.md` CN-1, CN-6). A receiver refuses a channel message whose `channel_id` is not a channel of that scope.
 - **Unsigned as messages** (no record 240): the BOLT 8 link authenticates the sender, as in BOLT 2. The signatures inside (`partial_signature_with_nonce`, `htlc_signatures`, the revocation secret) are what the channel relies on.
 - **Never split** (5): the largest, `update_add_htlc` with its 1,366-byte onion and `commitment_signed` with 24 HTLC signatures, are below 2 KB.
@@ -1383,6 +1383,53 @@ Nothing else, by design: CH-21 forbids any commitment or revocation number in it
 
 - Vectors (`tools/spec-vectors.py`, section CH-MSG): one envelope of every kind with every record, its bytes and length, including `commitment_signed` with 0 and 24 HTLC signatures and an `open_channel` with `penalty_terms` of 1 rung. One `open_channel` with 8 rungs is kept as an encoding vector, marked "not valid under the Slice 2 profile".
 - Tests: an unknown even record, a wrong direction, a `channel_id` of another scope, an `htlc_signatures` count off by one, an `accept_channel` with record 6, one under the Slice 2 profile with `penalty_terms` of 2 rungs, an `open_channel` with `penalty_terms` of 2 rungs, an `update_add_htlc` with `cltv_expiry` 500,000,000, and an `update_fail_htlc` with a 291-byte `reason`. Each is refused and changes no state. A `close_request` with any extra even record is refused, and one with an extra odd record is accepted with the record ignored.
+
+### 14.11 Wider-network messages (1054 to 1060; Slice 5)
+
+(`payment.md` Part 2, 2026-12-15; built on tentative owner decisions (2026-12-07); not itself reviewed. Numbered after 14.1's last kind, 1052, in the reserved 1053 to 1151, checked unused on `main` and every open branch on 2026-12-15. They follow 14.1's rules: type 52791 on the member's per-lobby connection; `scope` the lobby; record 2 `channel_id`; unsigned as messages, with their own signatures inside.)
+
+| Kind | Name | From → to | `payment.md` |
+|---|---|---|---|
+| 1054 | `ext_quote_request` | member → host | PW-3 |
+| 1056 | `ext_quote` | host → member | PW-3, PW-4 |
+| 1058 | `ext_invoice_request` | member → host | PW-11 |
+| 1060 | `ext_invoice` | host → member | PW-12, PW-13 |
+
+| Kind | Type | Field | Size | Required |
+|---|---|---|---|---|
+| `ext_quote_request` (1054) | 2 | `channel_id` | 32 | Yes |
+| | 4 | `invoice` | 1 to 2,048 | Yes. The BOLT 11 string, ASCII |
+| | 6 | `fee_ceiling_msat` | `u64` | Yes. The most the person will pay in fees on this amount, covering `route_fee_limit + host_fee` together (`payment.md` PW-4 step 4); the host may refuse a quote above it |
+| `ext_quote` (1056) | 2 | `channel_id` | 32 | Yes |
+| | 4 | `payment_hash` | 32 | Yes |
+| | 6 | `refusal` | `u16` | Present instead of fields 8 to 22: 1 no route, 2 invoice refused, 3 wider payments paused, 4 outside the host's limits |
+| | 8 | `quote_id` | 32 | Yes unless `refusal` |
+| | 10 | `amt_out` | `u64` | Yes unless `refusal`. msat |
+| | 12 | `route_fee_limit` | `u64` | Yes unless `refusal`. msat |
+| | 14 | `host_fee` | `u64` | Yes unless `refusal`. msat |
+| | 16 | `cltv_budget` | `u32` | Yes unless `refusal`. Blocks |
+| | 18 | `quote_expiry` | `u64` | Yes unless `refusal`. Unix seconds |
+| | 20 | `ext_node_id` | `point` | Yes unless `refusal` |
+| | 22 | `quote_sig` | `sig` | Yes unless `refusal`. BIP 340 by the host's long-term key over `TH("gazpacho/ext-quote", …)` as PW-3 lists |
+| `ext_invoice_request` (1058) | 2 | `channel_id` | 32 | Yes |
+| | 4 | `payment_hash` | 32 | Yes |
+| | 6 | `amt_ext` | `u64` | Yes. msat, what the payer pays |
+| | 8 | `expiry_s` | `u32` | Yes |
+| | 10 | `c_m` | `u16` | Yes. The member's own final delta (PM-2) |
+| | 12 | `payment_secret` | 32 | Yes |
+| | 13 | `description_hash` | 32 | No |
+| `ext_invoice` (1060) | 2 | `channel_id` | 32 | Yes |
+| | 4 | `payment_hash` | 32 | Yes |
+| | 6 | `refusal` | `u16` | Present instead of fields 8 to 16: 1 channel not usable, 2 above what the channel can take, 3 wider payments paused, 4 the node failed |
+| | 8 | `invoice` | 1 to 2,048 | Yes unless `refusal`. The node's BOLT 11 hold invoice |
+| | 10 | `fee_in` | `u64` | Yes unless `refusal`. msat |
+| | 12 | `c_ext` | `u16` | Yes unless `refusal` |
+| | 14 | `ext_node_id` | `point` | Yes unless `refusal` |
+| | 16 | `invoice_sig` | `sig` | Yes unless `refusal`. BIP 340 by the host's long-term key over `TH("gazpacho/ext-invoice", …)` as PW-12 lists |
+
+**Vectors** (fix round 1 of #264, review rev264 M-2): `tools/spec-vectors.py` section PW prints PW-V3 (1054), PW-V4 (1056) and PW-V4r (1056 with `refusal` 1), PW-V5 (1058) and PW-V6 (1060) as whole messages on the native carrier, and PW-V1 and PW-V2, the two signed byte strings (165 bytes; 115 bytes plus the invoice string), their tagged hashes and the signatures by the host's test key, each with a refused variant (one field changed under the same signature). The invoice strings in them are ASCII stand-ins, not valid BOLT 11.
+
+Tests owed (with the code): each refused with no state change for a wrong direction, an unknown even record, `refusal` together with any of the figures, and a `quote_sig` or `invoice_sig` over other bytes.
 
 ## 15. Factory life cycle after creation (kinds 256 to 319)
 
