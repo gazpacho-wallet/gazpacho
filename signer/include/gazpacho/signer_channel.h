@@ -166,6 +166,10 @@ typedef struct {
      * round's partial signatures itself (signer-process.md S1-9b), this is
      * the node's journal word; then gz_sg_partial records it. */
     const uint8_t *signed_round_id;
+    /* A member's: the wallet receive index its record-64 payout script was
+     * taken at (its first ready's, B9-1). The signer derives the script
+     * there itself and requires it at its own position. A host ignores it. */
+    uint32_t payout_index;
 } gz_sg_hold_in_t;
 
 /* Hold the design-2 creation tree of `slot`'s scope, built here.
@@ -179,6 +183,11 @@ typedef struct {
  *     signature verifies under that key; purpose 1 (TH-6); its terms
  *     digest the frozen record's                                 GZ_SG_E_HOLD
  *   - its round_id is `signed_round_id`                         GZ_SG_E_ROUND
+ *   - record 64 passes gz_tree_d2_scripts (one key-path script per
+ *     member, pairwise distinct), on a member its own the BIP 86
+ *     receive script of its wallet at `payout_index`; and the
+ *     proposal's round_id is the one its tree gives (signing-round.md
+ *     3, gz_tree_d2_round_id over the signer's own build)        GZ_SG_E_HOLD
  *   - participant 0 is this host's factory key for the slot, or this
  *     member's factory key is exactly one participant's; record 64
  *     holds one payout script per member                         GZ_SG_E_HOLD

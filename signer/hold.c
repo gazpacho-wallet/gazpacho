@@ -125,7 +125,7 @@ static gz_sg_err_t hold_build(gz_signer_t *sg, const sg_slot_t *s, const gz_sg_s
     sg_crypto_ctx_t cc;
     gz_tree_crypto_t cr;
     secp256k1_keypair kp;
-    uint8_t od[32], cd[32], mh[32], own[33], ox[32], keys[SG_HOLD_MAX_MEMBERS][33];
+    uint8_t od[32], cd[32], mh[32], own[33], ox[32], keys[SG_HOLD_MAX_MEMBERS][33], rid[32], pscript[34];
     const uint8_t *mscope = NULL, *recs = NULL;
     size_t rlen = 0, i;
     uint16_t kind = 0;
@@ -153,7 +153,7 @@ static gz_sg_err_t hold_build(gz_signer_t *sg, const sg_slot_t *s, const gz_sg_s
         kind != GZ_KIND_ROUND_PROPOSE || memcmp(mscope, scope, 32) != 0)
         return GZ_SG_E_HOLD;
     memset(&m, 0, sizeof m);
-    if (gz_rmsg_propose_decode(recs, rlen, &m) != GZ_RMSG_OK || !m.sig || !m.round_id) return GZ_SG_E_HOLD;
+    if (gz_rmsg_propose_decode(recs, rlen, &m) != GZ_RMSG_OK || !m.sig || !m.round_id || !m.host_random) return GZ_SG_E_HOLD;
     gz_rmsg_hash(kind, scope, recs, m.signed_len, mh);
     if (!verify_by(sg, o.host_key, mh, m.sig)) return GZ_SG_E_HOLD;
     /* TH-6: creation trees only, on the frozen terms record it was given */
@@ -162,7 +162,9 @@ static gz_sg_err_t hold_build(gz_signer_t *sg, const sg_slot_t *s, const gz_sg_s
      * [MILESTONE-ONLY] MT-69 (D-b93-1): until S1-9b the signer makes no
      * creation-round partial signature, so `signed_round_id` is the node's
      * journal word and this check holds only against it; S1-9b records the
-     * round_id in gz_sg_partial and removes the field (docs/notes/d2-open.md 7). */
+     * round_id in gz_sg_partial, keeps it durably, and removes the field
+     * (docs/notes/d2-open.md 7). The proposal's own round_id is recomputed
+     * below from the signer's build, so record 2 cannot name another tree. */
     if (memcmp(m.round_id, in->signed_round_id, 32) != 0) return GZ_SG_E_ROUND;
 
     /* the participants: the host's factory key first; this signer's own factory key exactly once */
@@ -183,6 +185,16 @@ static gz_sg_err_t hold_build(gz_signer_t *sg, const sg_slot_t *s, const gz_sg_s
             }
         if (found != 1) return GZ_SG_E_HOLD;   /* its own leaf, and only one */
     }
+    /* record 64 (C2, rev259b L-2): one key-path script per member, pairwise distinct; a member's own is
+     * its wallet's receive script at the node's payout index, derived here, so no payout of its path
+     * pays anyone else. The host has no script in record 64. */
+    if (sg->cfg.role == GZ_SG_ROLE_HOST)
+        memcpy(pscript, m.p.payout_scripts[0], 34);
+    else if (sg_receive_script(sg, in->payout_index, pscript) != GZ_SG_OK)
+        return GZ_SG_E_HOLD;
+    if (gz_tree_d2_scripts(m.p.payout_scripts, m.p.n_payout_scripts, n, sg->cfg.role == GZ_SG_ROLE_HOST ? 0 : t->own - 1,
+                           pscript, &at) != GZ_CHK_OK)
+        return GZ_SG_E_HOLD;
 
     /* the tree and its payouts, built here by core/tree's rules (profile D2) */
     if (gz_tree_params_profile(&o, n, GZ_TREE_PROFILE_D2, &prm) != GZ_TREE_P_OK) return GZ_SG_E_HOLD;
@@ -206,6 +218,14 @@ static gz_sg_err_t hold_build(gz_signer_t *sg, const sg_slot_t *s, const gz_sg_s
     if (gz_tree_build(&bi, &cr, &sg->work) == GZ_TREE_B_OK && gz_tree_d2_tree_check(&sg->work, &bi, &cr, &at) == GZ_CHK_OK &&
         gz_tree_payouts(&sg->work, m.p.end_height, m.p.tree_feerate, &sg->hold_pay) == GZ_PAYOUT_OK)
         e = read_hold(sg, &m.p, n, t);
+    /* TH-1, TH-2 (rev259b M-1): the proposal's round_id is the one its own tree gives (signing-round.md 3),
+     * recomputed from this build, so no other attempt can carry the round_id of the attempt signed */
+    if (e == GZ_SG_OK &&
+        (!gz_tree_d2_round_id(&sg->work, &sg->hold_pay, m.p.payout_scripts, o.chain, o.host_key, od, cd, m.p.funding_txid,
+                              m.p.funding_vout, m.p.funding_amount, m.p.participants, m.p.n_participants, m.host_random,
+                              sg->hold_buf, sizeof sg->hold_buf, rid) ||
+         memcmp(rid, m.round_id, 32) != 0))
+        e = GZ_SG_E_HOLD;
     memset(&sg->work, 0, sizeof sg->work);
     memset(&sg->hold_pay, 0, sizeof sg->hold_pay);
     memset(sg->hold_buf, 0, sizeof sg->hold_buf);

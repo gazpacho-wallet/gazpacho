@@ -278,8 +278,16 @@ hold-replace-bound	signer/hold.c	if (h && memcmp(h->round_id, t.round_id, 32) !=
 # rev259a L-1 and L-2: the record-64 count, a payout that does not build, a same-round re-hold while bound, the
 # bound check of this scope only, and TH-3's "a hold that fails to build leaves no hold" (rehold_while_bound,
 # two_lobbies, hold_refusals, two_processes)
-hold-payout-count	signer/hold.c	    if (!m.p.payout_scripts || m.p.n_payout_scripts != n) return GZ_SG_E_HOLD;	    if (!m.p.payout_scripts) return GZ_SG_E_HOLD;
-hold-payout-tx	signer/hold.c	            GZ_PAYOUT_OK)\n            return GZ_SG_E_HOLD;	            GZ_PAYOUT_OK)\n            (void)0;
+# equivalent hold-payout-count: gz_tree_d2_scripts (hold-scripts) refuses a record 64 whose count is not the
+# member count; the line stays as the guard before the host's read of the first script (rev259b round 2)
+# equivalent hold-payout-tx: gz_tree_d2_scripts refuses every script that is not OP_1 0x20 first, gz_payout_tx's
+# only other failures (argument, buffer) cannot follow gz_tree_payouts into GZ_PAYOUT_TX_MAX, and the round_id
+# recompute rebuilds every payout again
+# rev259b M-1 and L-2: the round_id recomputed from the signer's build (round_id_is_the_trees), record 64's
+# check, and the member's own script derived from its wallet (hold_refusals)
+hold-round-recompute	signer/hold.c	    if (e == GZ_SG_OK &&\n        (!gz_tree_d2_round_id(	    if (0 &&\n        (!gz_tree_d2_round_id(
+hold-scripts	signer/hold.c	    if (gz_tree_d2_scripts(	    if (0 && gz_tree_d2_scripts(
+hold-own-script	signer/hold.c	    else if (sg_receive_script(sg, in->payout_index, pscript) != GZ_SG_OK)	    else if (memcpy(pscript, m.p.payout_scripts[t->own - 1], 34) == NULL)
 hold-replace-same-round	signer/hold.c	if (h && memcmp(h->round_id, t.round_id, 32) != 0 && scope_bound(sg, scope)) {	if (h && scope_bound(sg, scope)) {
 hold-bound-scope	signer/hold.c	        if (sg->chans[i].used && memcmp(sg->chans[i].slot.scope, scope, 32) == 0) return 1;	        if (sg->chans[i].used) return 1;
 hold-refused-clears	signer/hold.c	        hold_refused(sg, s->slot.scope);	        (void)hold_refused;

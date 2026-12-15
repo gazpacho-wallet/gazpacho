@@ -37,6 +37,8 @@
 
 static secp256k1_context *ctx;
 static gz_tree_crypto_t CR;
+#define PIDX 7u                  /* each member's payout index: record 64 holds its wallet's script there */
+static uint8_t PSCR[NM][34];
 
 /* ---- parties ---- */
 
@@ -206,7 +208,7 @@ typedef struct {
     uint8_t payout_txid[GZ_SIGN_MAX_ITEMS][32];
     uint8_t msg[MSG_CAP];
     size_t msg_len, hdr, rec_len;
-    uint8_t round_id[32];
+    uint8_t round_id[32], host_random[32];
 } prop_t;
 
 static void sha256d(const uint8_t *b, size_t n, uint8_t out[32])
@@ -218,6 +220,14 @@ static void sha256d(const uint8_t *b, size_t n, uint8_t out[32])
 static void le64(uint8_t *p, uint64_t v)
 {
     for (int i = 0; i < 8; i++) p[i] = (uint8_t)(v >> (8 * i));
+}
+
+/* P's round_id as signing-round.md 3 defines it, from the test's own build. */
+static void prop_rid(prop_t *P, const terms_t *t)
+{
+    CHECK(gz_tree_d2_round_id(P->tree, P->pay, (const uint8_t(*)[34])P->scripts, t->o.chain, t->o.host_key, t->od, t->cd,
+                              P->p.funding_txid, P->p.funding_vout, P->p.funding_amount, P->parts, NM + 1, P->host_random,
+                              P->buf, sizeof P->buf, P->round_id));
 }
 
 /* The proposal of terms `t` for host factory key `host_f` (contribution key
@@ -236,14 +246,10 @@ static void prop_build(prop_t *P, const terms_t *t, const uint8_t host_f[33], co
     memcpy(P->parts[0].factory_key, host_f, 33);
     memcpy(P->parts[0].contribution_key, host_c, 33);
     for (k = 0; k < NM; k++) {
-        char l[32];
         memcpy(P->parts[k + 1].factory_key, mf[k], 33);
         memcpy(P->parts[k + 1].contribution_key, mc[k], 33);
         memcpy(keys[k], mf[k], 33);
-        snprintf(l, sizeof l, "payout %zu", k);   /* each member's own payout script (record 64) */
-        P->scripts[k][0] = 0x51;
-        P->scripts[k][1] = 0x20;
-        label32(l, P->scripts[k] + 2);
+        memcpy(P->scripts[k], PSCR[k], 34);   /* each member's own payout script (record 64): its wallet's at PIDX */
     }
     CHECK(gz_tree_params_profile(&t->o, NM, GZ_TREE_PROFILE_D2, &prm) == GZ_TREE_P_OK);
     CHECK(prm.funding_amount == FUNDING_T1D2);
@@ -304,20 +310,20 @@ static void prop_build(prop_t *P, const terms_t *t, const uint8_t host_f[33], co
         CHECK(gz_payout_tx(P->pay, &P->pay->p[k], (const uint8_t(*)[34])P->scripts, P->buf, sizeof P->buf, &len,
                            P->payout_txid[k], sh) == GZ_PAYOUT_OK);
     }
-    label32(rid, P->round_id);
+    label32(rid, P->host_random);   /* the attempt's host random value */
+    prop_rid(P, t);
 }
 
 /* Encode P's records under the scope of `t` (round_propose's header first). */
 static void prop_encode(prop_t *P, const terms_t *t)
 {
     gz_rmsg_propose_in_t in;
-    uint8_t check_id[32], host_random[32];
+    uint8_t check_id[32];
     label32("check id", check_id);
-    label32("host random", host_random);
     memset(&in, 0, sizeof in);
     in.round_id = P->round_id;
     in.check_id = check_id;
-    in.host_random = host_random;
+    in.host_random = P->host_random;
     in.p = &P->p;
     in.distribution = P->p.distribution;
     in.distribution_len = P->p.distribution_len;
@@ -376,6 +382,7 @@ static gz_sg_hold_in_t hold_in(const terms_t *t, const prop_t *P, const uint8_t 
     in.current_len = t->cn;
     in.current_sig = t->csig;
     in.signed_round_id = signed_rid ? signed_rid : P->round_id;
+    in.payout_index = PIDX;
     return in;
 }
 
@@ -445,6 +452,7 @@ static void world(void)
         party_init(&M[i], GZ_SG_ROLE_MEMBER, l);
         party_slot(&M[i], TA.od, 2 * i + 1);
     }
+    for (uint32_t i = 0; i < NM; i++) CHECK(sg_receive_script(M[i].sg, PIDX, PSCR[i]) == GZ_SG_OK);
     member_keys(mf, mc);
     prop_build(&PA, &TA, H.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc, "funding A", "R1");
     prop_sign_host(&PA, &TA, &H);
@@ -704,6 +712,11 @@ static void hold_refusals(void)
         CHECK(memcmp(v2.od, TA.od, 32) == 0 && memcmp(v2.cd, TA.cd, 32) != 0);
         CHECK(hold(&m0, &v2, &PA, NULL) == GZ_SG_E_HOLD);
     }
+    /* a proposal naming another frozen record than the one its round_id and tree are of: refused (TH-6) */
+    prop_build(&P, &TA, H.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc, "funding A", "R1");
+    P.p.terms_digest[0] ^= 1;
+    prop_sign_host(&P, &TA, &H);
+    CHECK(hold(&m0, &TA, &P, NULL) == GZ_SG_E_HOLD);
     /* a purpose other than creation (the decoder takes it): refused (TH-6) */
     prop_build(&P, &TA, H.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc, "funding A", "R1");
     P.p.purpose = 2;
@@ -717,6 +730,13 @@ static void hold_refusals(void)
     /* this member's key on two seats: refused (its own leaf is one leaf) */
     memcpy(mf[1], M[0].factory, 33);
     prop_build(&P, &TA, H.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc, "funding A", "R1");
+    {   /* its script at the second seat, so that only the count of its seats refuses it */
+        uint8_t sw[34];
+        memcpy(sw, P.scripts[0], 34);
+        memcpy(P.scripts[0], P.scripts[1], 34);
+        memcpy(P.scripts[1], sw, 34);
+        prop_rid(&P, &TA);
+    }
     prop_sign_host(&P, &TA, &H);
     CHECK(hold(&m0, &TA, &P, NULL) == GZ_SG_E_HOLD);
     member_keys(mf, mc);
@@ -753,7 +773,22 @@ static void hold_refusals(void)
         CHECK(gz_rmsg_propose_decode(P.msg + P.hdr, P.msg_len - P.hdr, &d) == GZ_RMSG_OK && d.p.n_payout_scripts == NM - 1);
         CHECK(hold(&m0, &TA, &P, NULL) == GZ_SG_E_HOLD);
     }
-    /* a payout script that is not a key-path output: its payout does not build (gz_payout_tx), refused */
+    /* L-2 (rev259b): this member's own script is its wallet's at the node's payout index, derived here: another
+     * index, or a proposal paying this member at another member's script (and that one at this one's), is refused */
+    {
+        gz_sg_hold_in_t in = hold_in(&TA, &PA, NULL);
+        uint8_t sw[34];
+        in.payout_index = PIDX + 1;
+        CHECK(gz_sg_tree_hold(m0.sg, &m0.slot, &in) == GZ_SG_E_HOLD);
+        prop_build(&P, &TA, H.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc, "funding A", "R1");
+        memcpy(sw, P.scripts[0], 34);
+        memcpy(P.scripts[0], P.scripts[1], 34);
+        memcpy(P.scripts[1], sw, 34);
+        prop_rid(&P, &TA);   /* the round_id of the tree it now names */
+        prop_sign_host(&P, &TA, &H);
+        CHECK(hold(&m0, &TA, &P, NULL) == GZ_SG_E_HOLD);
+    }
+    /* a payout script that is not a key-path output (C2): refused */
     prop_build(&P, &TA, H.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc, "funding A", "R1");
     P.scripts[1][0] = 0x00;   /* a version-0 witness program of 32 bytes */
     prop_sign_host(&P, &TA, &H);
@@ -806,6 +841,48 @@ static void hold_refusals(void)
         party_free(&m1);
     }
     prop_free(&P);
+}
+
+/* rev259b M-1: another attempt of the scope (another funding outpoint) whose
+ * record 2 carries the bound attempt's round_id is refused on both roles: the
+ * signer recomputes the round_id from its own build of the tree. No second
+ * channel binds. */
+static void round_id_is_the_trees(void)
+{
+    party_t h0, m0, m1;
+    prop_t PB;
+    uint8_t mf[NM][33], mc[NM][33], txid[32];
+    gz_sg_ch_t x;
+    uint64_t a = 0;
+    memset(&PB, 0, sizeof PB);
+    member_keys(mf, mc);
+    prop_build(&PB, &TA, H.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc, "funding B", "R1");
+    CHECK(memcmp(PB.round_id, PA.round_id, 32) != 0);   /* its own tree gives another identifier */
+    memcpy(PB.round_id, PA.round_id, 32);               /* record 2 copied from the bound attempt */
+    prop_sign_host(&PB, &TA, &H);
+    party_init(&h0, GZ_SG_ROLE_HOST, "host");
+    party_slot(&h0, TA.od, 0);
+    CHECK(hold(&h0, &TA, &PA, NULL) == GZ_SG_OK);
+    CHECK(bind_on(&h0, 10, M[0].factory, PA.tree, 0, 1, NULL, 0, &x, txid, &a) == GZ_SG_OK && a == CHAN_T1D2);
+    CHECK(hold(&h0, &TA, &PB, PA.round_id) == GZ_SG_E_HOLD);
+    CHECK(bind_on(&h0, 11, M[0].factory, PB.tree, 0, 1, NULL, 0, &x, txid, &a) == GZ_SG_E_HOLD && x == 0);
+    CHECK(bound(&h0) == 1);
+    party_free(&h0);
+    party_init(&m0, GZ_SG_ROLE_MEMBER, "member 0");
+    party_slot(&m0, TA.od, 1);
+    CHECK(hold(&m0, &TA, &PA, NULL) == GZ_SG_OK);
+    CHECK(bind_on(&m0, 1, H.factory, PA.tree, 0, 0, NULL, 0, &x, txid, &a) == GZ_SG_OK && a == CHAN_T1D2);
+    CHECK(hold(&m0, &TA, &PB, PA.round_id) == GZ_SG_E_HOLD);
+    CHECK(bind_on(&m0, 2, H.factory, PB.tree, 0, 0, NULL, 0, &x, txid, &a) == GZ_SG_E_HOLD && x == 0);
+    CHECK(bound(&m0) == 1);
+    party_free(&m0);
+    /* with nothing bound and no earlier hold, the same: refused by the recompute, not the replacement rule */
+    party_init(&m1, GZ_SG_ROLE_MEMBER, "member 0");
+    party_slot(&m1, TA.od, 1);
+    CHECK(hold(&m1, &TA, &PB, PA.round_id) == GZ_SG_E_HOLD && held(&m1) == NULL);
+    CHECK(hold(&m1, &TA, &PA, NULL) == GZ_SG_OK);   /* the control */
+    party_free(&m1);
+    prop_free(&PB);
 }
 
 /* TH-3 while channels are bound: the round's own proposal holds again; a
@@ -962,6 +1039,7 @@ static int member_process(int in, int out)
         hi.outer = ob; hi.outer_len = on; hi.outer_sig = osig;
         hi.current = cb; hi.current_len = cn; hi.current_sig = csig;
         hi.signed_round_id = rid;
+        hi.payout_index = PIDX;
         ans[0] = (uint8_t)gz_sg_tree_hold(m.sg, &m.slot, &hi);
         memset(&b, 0, sizeof b);
         b.c = 1;
@@ -1069,6 +1147,7 @@ int main(void)
     binds_outside_the_hold();
     hold_refusals();
     rehold_while_bound();
+    round_id_is_the_trees();
     two_lobbies();
     two_processes_no_hold();
     two_processes();

@@ -458,6 +458,11 @@ static gz_sg_err_t destination(const gz_signer_t *sg, uint32_t index, uint8_t sc
     return e;
 }
 
+gz_sg_err_t sg_receive_script(const gz_signer_t *sg, uint32_t index, uint8_t script[34])
+{
+    return destination(sg, index, script);
+}
+
 /* The checks and the unsigned build shared by host_sweep and its preview: the
  * slot, checks 4 and 1, build (checks 1 to 10) and the destination. */
 static gz_sg_err_t sweep_unsigned(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg_sweep_in_t *inputs, size_t n,

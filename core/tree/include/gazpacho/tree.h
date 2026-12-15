@@ -1079,6 +1079,16 @@ size_t gz_tree_record44(const uint8_t *tx, size_t len, uint8_t *out, size_t cap)
 int gz_tree_d2_digest(const gz_tree_t *t, const gz_payouts_t *ps, const uint8_t (*scripts)[34], const uint8_t chain[32],
                       const uint8_t funding_txid[32], uint32_t funding_vout, uint64_t funding_amount,
                       const gz_tree_participant_t *parts, size_t np, uint8_t *buf, size_t cap, uint8_t out[32]);
+/* The round identifier of spec/signing-round.md 3 (messages.md 7.1) for a
+ * design-2 creation round: one tier holding the tree's nodes, then every
+ * payout of `ps` with record 64's `scripts` (gz_payout_tx into `buf`), the
+ * items as gz_tree_d2_digest has them. 0 on a NULL, a payout that does not
+ * build, or `ps` not of `t`; 1 and `out` otherwise. */
+int gz_tree_d2_round_id(const gz_tree_t *t, const gz_payouts_t *ps, const uint8_t (*scripts)[34], const uint8_t chain[32],
+                        const uint8_t host_key[33], const uint8_t outer_digest[32], const uint8_t terms_digest[32],
+                        const uint8_t funding_txid[32], uint32_t funding_vout, uint64_t funding_amount,
+                        const gz_tree_participant_t *parts, size_t np, const uint8_t host_random[32], uint8_t *buf,
+                        size_t cap, uint8_t out[32]);
 
 /* ------------------------------------- design 2: the host's proposal (H1)
  *

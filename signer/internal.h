@@ -137,6 +137,9 @@ void sg_hold_forget(gz_signer_t *sg, const uint8_t scope[32]);
 /* sweep.c's: core/tree's crypto provider on the signer's own context */
 typedef struct { const secp256k1_context *secp; } sg_crypto_ctx_t;
 void sg_tree_crypto(const gz_signer_t *sg, sg_crypto_ctx_t *cc, gz_tree_crypto_t *cr);
+/* sweep.c's: the wallet's BIP 86 receive script at `index` (account 0, chain 0), from the seed;
+ * the host_sweep destination's derivation (hold.c: a member's own record-64 script) */
+gz_sg_err_t sg_receive_script(const gz_signer_t *sg, uint32_t index, uint8_t script[34]);
 /* sweep.c's, for gz_sg_slot_drop: forget and wipe the scope's held tree */
 void sg_sweep_forget(gz_signer_t *sg, const uint8_t scope[32]);
 /* chan_sign.c's: unbind every channel of the scope */
