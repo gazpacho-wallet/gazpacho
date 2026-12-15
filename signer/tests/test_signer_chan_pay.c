@@ -37,6 +37,30 @@ static void fill(void *c, gz_random_purpose_t purpose, uint8_t *out, size_t len)
     for (size_t i = 0; i < len; i++) out[i] = (uint8_t)(++n);
 }
 
+/* B9-4 (d2-open.md 4.1): every per-c key needs c recorded for a scope the
+ * signer holds. A test signer gets a slot of its own and the indexes the
+ * cases use; a frozen one gets none (the epoch is refused first). */
+static void record_all(gz_signer_t *sg, uint32_t epoch)
+{
+    static const uint32_t cs[] = {1, 2, 3, 4, 5, 6, 9, 0x7FFFFFFFu};
+    gz_sg_slot_t slot;
+    uint8_t cp[33], fp[33];
+    size_t i;
+    memset(&slot, 0, sizeof slot);
+    memset(slot.scope, 0xB9, 32);
+    slot.epoch = epoch;
+    slot.key_index = 40;
+    if (gz_sg_slot_add(sg, &slot, cp, fp) != GZ_SG_OK) {
+        printf("slot add failed\n");
+        exit(2);
+    }
+    for (i = 0; i < sizeof cs / sizeof cs[0]; i++)
+        if (gz_sg_ch_index(sg, &slot, cs[i]) != GZ_SG_OK) {
+            printf("index failed\n");
+            exit(2);
+        }
+}
+
 static gz_signer_t *make(gz_sg_role_t role, gzw_network net, uint32_t epoch, int frozen)
 {
     gz_sg_config_t c;
@@ -54,6 +78,7 @@ static gz_signer_t *make(gz_sg_role_t role, gzw_network net, uint32_t epoch, int
         printf("signer init failed\n");
         exit(2);
     }
+    if (!frozen) record_all(sg, epoch);
     return sg;
 }
 

@@ -419,6 +419,11 @@ static gz_sg_err_t bind_on(party_t *p, uint32_t c, const uint8_t other[33], cons
     b.own_completed = b.other_signed = GZ_SG_CH_NONE;
     b.member = member;
     *h = 0;
+    {
+        /* B9-4 (d2-open.md 4.1): the node records c for the scope before any key of c */
+        gz_sg_err_t e = gz_sg_ch_index(p->sg, &p->slot, c);
+        if (e != GZ_SG_OK) return e;
+    }
     return gz_sg_ch_bind(p->sg, &p->slot, &b, h, txid, amount);
 }
 
@@ -571,6 +576,49 @@ static void fresh_m0(party_t *m0)
     party_init(m0, GZ_SG_ROLE_MEMBER, "member 0");
     party_slot(m0, TA.od, 1);
     CHECK(hold(m0, &TA, &PA, NULL) == GZ_SG_OK);
+}
+
+/* B9-4 (d2-open.md 4.1): a bind needs its c recorded for the bind's own
+ * scope; a c of another lobby binds nothing, even through a valid hold. */
+static void index_binds(void)
+{
+    party_t m0;
+    gz_sg_slot_t other;
+    gz_sg_ch_bind_t b;
+    gz_sg_ch_t x = 0;
+    uint8_t txid[32], zero[32] = {0}, cp[33], fp[33];
+    uint64_t a = 1;
+    const gz_tree_t *T = PA.tree;
+    uint16_t s = T->leaf_state[0];
+    fresh_m0(&m0);
+    memset(&other, 0, sizeof other);
+    memset(other.scope, 0x5B, 32);   /* a second lobby of the same signer */
+    other.key_index = 41;
+    CHECK(gz_sg_slot_add(m0.sg, &other, cp, fp) == GZ_SG_OK);
+    memset(&b, 0, sizeof b);
+    b.c = 7;
+    memcpy(b.other_factory, H.factory, 33);
+    b.kickoff = T->node[T->node[s].parent].tx;
+    b.kickoff_len = T->node[T->node[s].parent].tx_len;
+    b.leaf = T->node[s].tx;
+    b.leaf_len = T->node[s].tx_len;
+    b.incarnation = 1;
+    b.own_completed = b.other_signed = GZ_SG_CH_NONE;
+    /* c never recorded: refused, nothing bound, nothing derived */
+    CHECK(gz_sg_ch_bind(m0.sg, &m0.slot, &b, &x, txid, &a) == GZ_SG_E_INDEX);
+    CHECK(x == 0 && a == 0 && memcmp(txid, zero, 32) == 0 && bound(&m0) == 0);
+    /* c recorded for the other lobby: still refused, and this lobby cannot take it */
+    CHECK(gz_sg_ch_index(m0.sg, &other, 7) == GZ_SG_OK);
+    a = 1;
+    CHECK(gz_sg_ch_bind(m0.sg, &m0.slot, &b, &x, txid, &a) == GZ_SG_E_INDEX && x == 0 && a == 0 && bound(&m0) == 0);
+    CHECK(gz_sg_ch_index(m0.sg, &m0.slot, 7) == GZ_SG_E_INDEX);
+    CHECK(gz_sg_ch_bind(m0.sg, &m0.slot, &b, &x, txid, &a) == GZ_SG_E_INDEX && bound(&m0) == 0);
+    /* a fresh c recorded for its own lobby: the bind goes through, on T1's leaf at 100,253 sat */
+    b.c = 8;
+    CHECK(gz_sg_ch_index(m0.sg, &m0.slot, 8) == GZ_SG_OK);
+    CHECK(gz_sg_ch_bind(m0.sg, &m0.slot, &b, &x, txid, &a) == GZ_SG_OK && x != 0 && bound(&m0) == 1);
+    CHECK(memcmp(txid, T->node[s].txid, 32) == 0 && a == CHAN_T1D2);
+    party_free(&m0);
 }
 
 static void binds_outside_the_hold(void)
@@ -1043,6 +1091,7 @@ static int member_process(int in, int out)
         ans[0] = (uint8_t)gz_sg_tree_hold(m.sg, &m.slot, &hi);
         memset(&b, 0, sizeof b);
         b.c = 1;
+        if (gz_sg_ch_index(m.sg, &m.slot, b.c) != GZ_SG_OK) return 5;   /* B9-4: the node's record of c */
         memcpy(b.other_factory, hostf, 33);
         b.kickoff = kick; b.kickoff_len = kn;
         b.leaf = leaf; b.leaf_len = ln;
@@ -1145,6 +1194,7 @@ int main(void)
     bind_outcome();
     no_hold_no_bind();
     binds_outside_the_hold();
+    index_binds();
     hold_refusals();
     rehold_while_bound();
     round_id_is_the_trees();

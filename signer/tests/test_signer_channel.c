@@ -56,6 +56,31 @@ static void fill(void *c, gz_random_purpose_t purpose, uint8_t *out, size_t len)
 static seed_t g_seed;
 static rnd_t g_rnd;
 
+/* B9-4 (d2-open.md 4.1): every per-c key needs c recorded for a scope the
+ * signer holds. A test signer gets a slot of its own and the indexes the
+ * cases use; a frozen one gets none (the epoch is refused first). */
+static int g_bare;   /* make() records nothing (index_register) */
+static void record_all(gz_signer_t *sg, uint32_t epoch)
+{
+    static const uint32_t cs[] = {1, 2, 3, 4, 5, 6, 9, 0x7FFFFFFFu};
+    gz_sg_slot_t slot;
+    uint8_t cp[33], fp[33];
+    size_t i;
+    memset(&slot, 0, sizeof slot);
+    memset(slot.scope, 0xB9, 32);
+    slot.epoch = epoch;
+    slot.key_index = 40;
+    if (gz_sg_slot_add(sg, &slot, cp, fp) != GZ_SG_OK) {
+        printf("slot add failed\n");
+        exit(2);
+    }
+    for (i = 0; i < sizeof cs / sizeof cs[0]; i++)
+        if (gz_sg_ch_index(sg, &slot, cs[i]) != GZ_SG_OK) {
+            printf("index failed\n");
+            exit(2);
+        }
+}
+
 static gz_signer_t *make(gz_sg_role_t role, gzw_network net, uint32_t epoch, int frozen)
 {
     gz_sg_config_t c;
@@ -75,6 +100,7 @@ static gz_signer_t *make(gz_sg_role_t role, gzw_network net, uint32_t epoch, int
         printf("signer init failed\n");
         exit(2);
     }
+    if (!frozen && !g_bare) record_all(sg, epoch);
     return sg;
 }
 
@@ -405,6 +431,98 @@ static void rule_pcs_seed(void)
     drop(m);
 }
 
+#if GZ_CH_RULE_OFF == 0 /* the rule-off builds run their rule's case only */
+/* ---- B9-4: the channel-index register (docs/notes/d2-open.md 4.1) ---- */
+static void slot_on(gz_signer_t *sg, gz_sg_slot_t *s, uint8_t fill_byte, uint32_t key_index)
+{
+    uint8_t cp[33], fp[33];
+    memset(s, 0, sizeof *s);
+    memset(s->scope, fill_byte, 32);
+    s->key_index = key_index;
+    CHECK(gz_sg_slot_add(sg, s, cp, fp) == GZ_SG_OK);
+}
+
+static void index_register(void)
+{
+    static const uint8_t G[33] = {0x02, 0x79, 0xBE, 0x66, 0x7E, 0xF9, 0xDC, 0xBB, 0xAC, 0x55, 0xA0,
+                                  0x62, 0x95, 0xCE, 0x87, 0x0B, 0x07, 0x02, 0x9B, 0xFC, 0xDB, 0x2D,
+                                  0xCE, 0x28, 0xD9, 0x59, 0xF2, 0x81, 0x5B, 0x16, 0xF8, 0x17, 0x98};
+    gz_signer_t *m, *h, *ref, *fz;
+    gz_sg_slot_t a, b, x;
+    gz_ch_basepoints_t bp, want, zbp;
+    uint8_t pt[33], id[33], ss[32], txid[32], z33[33], z32[32];
+    uint32_t c, n;
+    g_bare = 1;
+    m = make(GZ_SG_ROLE_MEMBER, GZW_NET_SIGNET, 0, 0);
+    h = make(GZ_SG_ROLE_HOST, GZW_NET_SIGNET, 0, 0);
+    g_bare = 0;
+    ref = make(GZ_SG_ROLE_MEMBER, GZW_NET_SIGNET, 0, 0);   /* the same seed, c recorded for its own scope */
+    fz = make(GZ_SG_ROLE_MEMBER, GZW_NET_SIGNET, 0, 1);
+    memset(&zbp, 0, sizeof zbp);
+    memset(z33, 0, 33);
+    memset(z32, 0, 32);
+    memset(txid, 7, 32);
+    /* nothing recorded: no key of any c, every output zeroed */
+    memset(&bp, 0xAA, sizeof bp);
+    CHECK(gz_sg_ch_basepoints(m, 1, &bp) == GZ_SG_E_INDEX && memcmp(&bp, &zbp, sizeof bp) == 0);
+    memset(&bp, 0xAA, sizeof bp);
+    CHECK(gz_sg_ch_basepoints(h, 1, &bp) == GZ_SG_E_INDEX && memcmp(&bp, &zbp, sizeof bp) == 0);
+    memset(pt, 0xAA, 33);
+    CHECK(gz_sg_ch_member_point(m, 1, txid, 0, 0, pt) == GZ_SG_E_INDEX && memcmp(pt, z33, 33) == 0);
+    memset(id, 0xAA, 33);
+    CHECK(gz_sg_ch_node_id(m, 1, id) == GZ_SG_E_INDEX && memcmp(id, z33, 33) == 0);
+    memset(ss, 0xAA, 32);
+    CHECK(gz_sg_ch_onion_ecdh(m, 1, G, ss) == GZ_SG_E_INDEX && memcmp(ss, z32, 32) == 0);
+    /* the host's node key is its long-term key: c only names the channel */
+    CHECK(gz_sg_ch_node_id(h, 1, id) == GZ_SG_OK && memcmp(id, z33, 33) != 0);
+
+    /* recorded for scope A: the keys are the index's own, as any signer of the seed derives them */
+    slot_on(m, &a, 0xA1, 10);
+    slot_on(m, &b, 0xB2, 20);
+    CHECK(gz_sg_ch_index(m, &a, 1) == GZ_SG_OK);
+    CHECK(gz_sg_ch_index(m, &a, 1) == GZ_SG_OK);   /* again: nothing changes */
+    CHECK(gz_sg_ch_basepoints(m, 1, &bp) == GZ_SG_OK && gz_sg_ch_basepoints(ref, 1, &want) == GZ_SG_OK);
+    CHECK(memcmp(&bp, &want, sizeof bp) == 0);
+    CHECK(gz_sg_ch_node_id(m, 1, id) == GZ_SG_OK && memcmp(id, z33, 33) != 0);
+    CHECK(sg_ch_recorded(m, a.scope, 1) && !sg_ch_recorded(m, b.scope, 1));
+
+    /* one c, one scope: B cannot take A's c, and A keeps it */
+    CHECK(gz_sg_ch_index(m, &b, 1) == GZ_SG_E_INDEX);
+    CHECK(sg_ch_recorded(m, a.scope, 1) && !sg_ch_recorded(m, b.scope, 1));
+    CHECK(gz_sg_ch_index(m, &b, 2) == GZ_SG_OK);
+    CHECK(sg_ch_recorded(m, b.scope, 2) && !sg_ch_recorded(m, a.scope, 2));
+    CHECK(gz_sg_ch_index(m, &a, 2) == GZ_SG_E_INDEX);
+
+    /* refusals, each recording nothing */
+    x = a;
+    x.key_index = 11;   /* not the held slot */
+    CHECK(gz_sg_ch_index(m, &x, 3) == GZ_SG_E_SLOT);
+    memset(x.scope, 0xC3, 32);   /* a scope it does not hold */
+    x.key_index = 10;
+    CHECK(gz_sg_ch_index(m, &x, 3) == GZ_SG_E_SLOT);
+    x = a;
+    x.epoch = 1;   /* another epoch */
+    CHECK(gz_sg_ch_index(m, &x, 3) == GZ_SG_E_EPOCH);
+    CHECK(gz_sg_ch_index(m, &a, 0) == GZ_SG_E_ARG);
+    CHECK(gz_sg_ch_index(m, &a, 0x80000000u) == GZ_SG_E_ARG);
+    CHECK(gz_sg_ch_index(m, NULL, 3) == GZ_SG_E_ARG);
+    CHECK(gz_sg_ch_index(NULL, &a, 3) == GZ_SG_E_ARG);
+    CHECK(gz_sg_ch_index(fz, &a, 3) == GZ_SG_E_EPOCH);   /* frozen */
+    CHECK(gz_sg_ch_basepoints(m, 3, &bp) == GZ_SG_E_INDEX && !sg_ch_recorded(m, NULL, 3));
+
+    /* room: GZ_SG_CH_INDEX_MAX indexes in all, then refused, and nothing past it derives */
+    for (c = 3, n = 2; n < GZ_SG_CH_INDEX_MAX; c++, n++) CHECK(gz_sg_ch_index(m, &a, c) == GZ_SG_OK);
+    CHECK(gz_sg_ch_index(m, &a, c) == GZ_SG_E_SLOT);
+    CHECK(gz_sg_ch_basepoints(m, c, &bp) == GZ_SG_E_INDEX);
+    CHECK(gz_sg_ch_basepoints(m, c - 1, &bp) == GZ_SG_OK);
+    CHECK(gz_sg_ch_index(m, &a, 1) == GZ_SG_OK);   /* a recorded one still answers */
+    drop(m);
+    drop(h);
+    drop(ref);
+    drop(fz);
+}
+#endif
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
@@ -423,6 +541,7 @@ int main(int argc, char **argv)
     host_secrets();
     rule_secret();
     rule_pcs_seed();
+    index_register();
 #else
     switch (GZ_CH_RULE_OFF) {
     case GZ_CH_RULE_SECRET: rule_secret(); break;

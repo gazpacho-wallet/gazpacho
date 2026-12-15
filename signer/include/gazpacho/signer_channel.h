@@ -39,6 +39,30 @@ extern "C" {
 /* The largest commitment number: BOLT 3's index space, 2^48 - 1. */
 #define GZ_SG_CH_MAX_N 0xFFFFFFFFFFFFull
 
+/* ---- SL2-B9 piece B9-4: the channel-index register ----
+ * (docs/notes/d2-open.md 4.1, "The signer is told, and refuses a second
+ * scope"; D-lobbykeys-4 (b); docs/notes/lobby-keys-check.md 6 P-1). Built on
+ * tentative owner decisions (2026-12-07); to be compared with the owner's
+ * final answers.
+ *
+ * The node records (scope, epoch, role, c) here at every start, for every
+ * channel_index reservation and channel_open record of the journal, and
+ * when each new reservation enters a batch, before any key of c is
+ * derived. The epoch and the role are this signer's own. The journal
+ * record is the guard; this is defence in depth: a per-c key (basepoints,
+ * the member's per-commitment points, node key, onion ECDH, invoice, a
+ * bind) is derived only for a c recorded here, and a bind only for a c
+ * recorded for the bind's own scope.
+ *   - a live signer, `slot`, c in range                        GZ_SG_E_ARG
+ *   - not frozen, the slot's epoch the current one             GZ_SG_E_EPOCH
+ *   - a held slot equal to `slot`                              GZ_SG_E_SLOT
+ *   - c not recorded for another scope (one c, one scope, in
+ *     the epoch and role: never two)                           GZ_SG_E_INDEX
+ *   - room (GZ_SG_CH_INDEX_MAX)                                GZ_SG_E_SLOT
+ * Recording the same (scope, c) again is a success and changes nothing. */
+#define GZ_SG_CH_INDEX_MAX 1024u
+gz_sg_err_t gz_sg_ch_index(gz_signer_t *sg, const gz_sg_slot_t *slot, uint32_t c);
+
 /* This signer's basepoints for its channel index `c` (1 to 2^31 - 1, keys.md
  * 12.2) in the current epoch, as compressed public keys: on a member the
  * revocation (5'), delayed (/0'), HTLC (/1') and anchor (/2') keys, with
@@ -46,6 +70,7 @@ extern "C" {
  * on a host the same from 7' and 6', and its static payment basepoint (/3').
  *   - a live signer, `out`, c in range                         GZ_SG_E_ARG
  *   - not frozen (C12, R3)                                     GZ_SG_E_EPOCH
+ *   - c recorded by gz_sg_ch_index (B9-4)                      GZ_SG_E_INDEX
  *   - the seed source has a seed                               GZ_SG_E_NO_SEED
  *   - an invalid child anywhere on the paths (BIP 32's rare
  *     case): refused, never skipped to another key             GZ_SG_E_INTERNAL */
@@ -128,6 +153,7 @@ typedef struct {
 
 /* Bind a channel of the held slot `slot`.
  *   - a live signer, the current epoch not frozen, a held slot   GZ_SG_E_ARG, GZ_SG_E_EPOCH, GZ_SG_E_SLOT
+ *   - c recorded by gz_sg_ch_index for this slot's scope (B9-4)  GZ_SG_E_INDEX
  *   - c not bound to any live channel, of any lobby (G35)         GZ_SG_E_SLOT
  *   - both transactions parse, the leaf spends the kickoff, both outputs are
  *     the 2-of-2 key built here from this slot's own factory key  GZ_SG_E_OUTPOINT
@@ -323,7 +349,8 @@ gz_sg_err_t gz_sg_ch_point(gz_signer_t *sg, gz_sg_ch_t handle, uint64_t n, uint8
  * The secret is derived per call and wiped before the call returns; only
  * the public key, the shared secret and the signed invoice leave. Every
  * call needs a live signer, a channel index c in range and the current
- * epoch not frozen, as gz_sg_ch_basepoints. */
+ * epoch not frozen, as gz_sg_ch_basepoints; on a member also c recorded by
+ * gz_sg_ch_index (B9-4), else GZ_SG_E_INDEX. */
 
 /* The node id the onion and the invoice name: the member's node key for
  * channel c, or the host's long-term key. */

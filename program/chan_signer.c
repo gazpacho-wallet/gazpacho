@@ -123,9 +123,12 @@ static int p_keys(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t i
     memset(member_K, 0, 33);
     memset(payout, 0, 34);
     if (!ready(ch) || !slot_of(ch, scope, epoch, index, &slot, factory)) return -1;
-    if (gz_sg_ch_basepoints(ch->sg, c, bp) != GZ_SG_OK) return -1;
+    /* B9-4 (d2-open.md 4.1): c recorded for the scope before any key of it (the stand-in K's c + 100 too) */
+    if (gz_sg_ch_index(ch->sg, &slot, c) != GZ_SG_OK || gz_sg_ch_basepoints(ch->sg, c, bp) != GZ_SG_OK) return -1;
     if (ch->cfg.host) return 0;
-    if (c >= 0x80000000u - 100u || gz_sg_ch_basepoints(ch->sg, c + 100u, &k) != GZ_SG_OK) return -1;
+    if (c >= 0x80000000u - 100u || gz_sg_ch_index(ch->sg, &slot, c + 100u) != GZ_SG_OK ||
+        gz_sg_ch_basepoints(ch->sg, c + 100u, &k) != GZ_SG_OK)
+        return -1;
     memcpy(member_K, k.delayed, 33);
     return gz_ch_bip86_script(ch->cfg.secp, factory, payout) == GZ_CH_OK ? 0 : -1;
 }

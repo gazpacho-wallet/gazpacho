@@ -70,6 +70,44 @@ static gz_sg_err_t ch_gate(const gz_signer_t *sg, int role, uint32_t c)
     if (role && (int)sg->cfg.role != role) return GZ_SG_E_KIND;
     if (sg->cfg.frozen) return GZ_SG_E_EPOCH;
     if (sg->cfg.epoch >= SG_CH_INDEX_LIMIT) return GZ_SG_E_INTERNAL;   /* init refused it */
+    if (!sg_ch_recorded(sg, NULL, c)) return GZ_SG_E_INDEX;            /* B9-4: no key of an unrecorded c */
+    return GZ_SG_OK;
+}
+
+int sg_ch_recorded(const gz_signer_t *sg, const uint8_t *scope, uint32_t c)
+{
+    size_t i;
+    for (i = 0; i < GZ_SG_CH_INDEX_MAX; i++) {
+        const sg_ch_index_t *x = &sg->ch_index[i];
+        if (x->used && x->c == c) return !scope || memcmp(x->scope, scope, 32) == 0;   /* one scope per c */
+    }
+    return 0;
+}
+
+gz_sg_err_t gz_sg_ch_index(gz_signer_t *sg, const gz_sg_slot_t *slot, uint32_t c)
+{
+    sg_slot_t *held;
+    sg_ch_index_t *free_one = NULL;
+    size_t i;
+    if (!sg_live(sg) || !slot) return GZ_SG_E_ARG;
+    if (c == 0 || c >= SG_CH_INDEX_LIMIT) return GZ_SG_E_ARG;
+    if (sg->cfg.frozen || slot->epoch != sg->cfg.epoch) return GZ_SG_E_EPOCH;
+    held = sg_find(sg, slot->scope);
+    if (!held || memcmp(&held->slot, slot, sizeof *slot) != 0) return GZ_SG_E_SLOT;
+    for (i = 0; i < GZ_SG_CH_INDEX_MAX; i++) {
+        sg_ch_index_t *x = &sg->ch_index[i];
+        if (!x->used) {
+            if (!free_one) free_one = x;
+            continue;
+        }
+        if (x->c != c) continue;
+        /* RULE-SG:CH_INDEX_ONE_SCOPE (d2-open.md 4.1): one c, one scope */
+        return memcmp(x->scope, slot->scope, 32) == 0 ? GZ_SG_OK : GZ_SG_E_INDEX;
+    }
+    if (!free_one) return GZ_SG_E_SLOT;
+    free_one->used = 1;
+    free_one->c = c;
+    memcpy(free_one->scope, slot->scope, 32);
     return GZ_SG_OK;
 }
 

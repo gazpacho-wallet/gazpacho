@@ -716,7 +716,8 @@ static inline int sp_signer_restart(chw_t *w, chw_party_t *p, const gz_che_persi
     c.random.fill = chw_fill;
     c.random.ctx = &p->rnd;
     if (gz_signer_init(p->sg, gz_signer_size(), &c) != GZ_SG_OK ||
-        gz_sg_slot_add(p->sg, &p->slot, p->contribution, p->factory) != GZ_SG_OK)
+        gz_sg_slot_add(p->sg, &p->slot, p->contribution, p->factory) != GZ_SG_OK ||
+        gz_sg_ch_index(p->sg, &p->slot, CHW_C) != GZ_SG_OK || gz_sg_ch_index(p->sg, &p->slot, CHW_C + 100u) != GZ_SG_OK)
         return 0;
     w->incarnation++;
     return chw_bind(w, p, last->own_n, last->other_n, last->other_txid) == GZ_SG_OK;

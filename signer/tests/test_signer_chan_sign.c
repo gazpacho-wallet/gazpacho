@@ -174,6 +174,7 @@ static void bind_refusals(void)
         b.payout_script = W.payout;
         b.payout_len = 34;
         memset(txid, 0xff, sizeof txid);
+        CHECK(gz_sg_ch_index(W.member.sg, &W.member.slot, b.c) == GZ_SG_OK);   /* B9-4: recorded, so the refusal is the funding's */
         CHECK(gz_sg_ch_bind(W.member.sg, &W.member.slot, &b, &h2, txid, &amount) == GZ_SG_E_SLOT);
         CHECK(h2 == 0 && amount == 0 && memcmp(txid, zero, 32) == 0);
         for (size_t i = 0; i < GZ_SG_CH_MAX; i++) n_after += W.member.sg->chans[i].used != 0;
@@ -442,6 +443,7 @@ static void bind_c_once(gz_sg_role_t role)
         CHECK(gz_sg_ch_bind(p->sg, &p->slot, &b, &h, txid2, &amount) == GZ_SG_E_SLOT && h == 0 && amount == 0);
         CHECK(memcmp(txid2, zero, 32) == 0 && bound_channels(p->sg) == before);
         b.c = CHW_C + 1;
+        CHECK(gz_sg_ch_index(p->sg, &p->slot, b.c) == GZ_SG_OK);   /* B9-4: the node's record of the fresh c */
         CHECK(gz_sg_ch_bind(p->sg, &p->slot, &b, &h, txid2, &amount) == GZ_SG_OK && h != 0 &&
               amount == CHW_FUNDING - 1 && memcmp(txid2, txid1, 32) != 0);
         CHECK(bound_channels(p->sg) == before + 1);
@@ -475,18 +477,21 @@ static void bind_c_once(gz_sg_role_t role)
           GZ_SG_OK);
     if (role == GZ_SG_ROLE_MEMBER) b.member = 0;
     before = bound_channels(p->sg);
-    /* the first lobby's c: refused, nothing bound, nothing to sign with */
+    /* the first lobby's c: refused, nothing bound, nothing to sign with. Since B9-4 the channel-index
+     * register refuses it first (one c, one scope: d2-open.md 4.1), and cannot record it for this lobby */
     b.c = CHW_C;
-    CHECK(gz_sg_ch_bind(p->sg, &s2, &b, &h, txid2, &amount) == GZ_SG_E_SLOT && h == 0 && amount == 0);
+    CHECK(gz_sg_ch_index(p->sg, &s2, b.c) == GZ_SG_E_INDEX);
+    CHECK(gz_sg_ch_bind(p->sg, &s2, &b, &h, txid2, &amount) == GZ_SG_E_INDEX && h == 0 && amount == 0);
     CHECK(memcmp(txid2, zero, 32) == 0);
     CHECK(bound_channels(p->sg) == before);
-    /* a fresh c: the same call binds, so the refusal was the index's */
-    b.c = CHW_C + 1;
+    /* a fresh c recorded for this lobby: the same call binds, so the refusal was the index's */
+    b.c = CHW_C + 2;
+    CHECK(gz_sg_ch_index(p->sg, &s2, b.c) == GZ_SG_OK);
     CHECK(gz_sg_ch_bind(p->sg, &s2, &b, &h, txid2, &amount) == GZ_SG_OK && h != 0 && amount == CHW_FUNDING);
     CHECK(memcmp(txid2, W.funding_txid, 32) == 0 && memcmp(txid2, txid1, 32) != 0);
     CHECK(bound_channels(p->sg) == before + 1);
     /* ... with keys the first channel does not have */
-    CHECK(gz_sg_ch_basepoints(p->sg, CHW_C, &bp1) == GZ_SG_OK && gz_sg_ch_basepoints(p->sg, CHW_C + 1, &bp2) == GZ_SG_OK);
+    CHECK(gz_sg_ch_basepoints(p->sg, CHW_C, &bp1) == GZ_SG_OK && gz_sg_ch_basepoints(p->sg, CHW_C + 2, &bp2) == GZ_SG_OK);
     CHECK(memcmp(&bp1, &bp2, sizeof bp1) != 0);
     CHECK(memcmp(bp1.revocation, bp2.revocation, 33) != 0 && memcmp(bp1.delayed, bp2.delayed, 33) != 0 &&
           memcmp(bp1.htlc, bp2.htlc, 33) != 0 && memcmp(bp1.anchor, bp2.anchor, 33) != 0);
@@ -494,7 +499,7 @@ static void bind_c_once(gz_sg_role_t role)
     if (role == GZ_SG_ROLE_HOST) CHECK(memcmp(bp1.payment, bp2.payment, 33) != 0);
     else CHECK(memcmp(bp1.payment, zero, 32) == 0 && memcmp(bp2.payment, zero, 32) == 0);
     if (role == GZ_SG_ROLE_MEMBER) {
-        CHECK(gz_sg_ch_node_id(p->sg, CHW_C, id1) == GZ_SG_OK && gz_sg_ch_node_id(p->sg, CHW_C + 1, id2) == GZ_SG_OK);
+        CHECK(gz_sg_ch_node_id(p->sg, CHW_C, id1) == GZ_SG_OK && gz_sg_ch_node_id(p->sg, CHW_C + 2, id2) == GZ_SG_OK);
         CHECK(memcmp(id1, id2, 33) != 0);
     }
     /* the first lobby's channel unbound frees its c (a restart binds it again) */
@@ -605,6 +610,7 @@ static void sim_ch_7(void)
         c.random.ctx = &W.member.rnd;
         CHECK(gz_signer_init(W.member.sg, gz_signer_size(), &c) == GZ_SG_OK);
         CHECK(gz_sg_slot_add(W.member.sg, &W.member.slot, W.member.contribution, W.member.factory) == GZ_SG_OK);
+        CHECK(gz_sg_ch_index(W.member.sg, &W.member.slot, CHW_C) == GZ_SG_OK);   /* B9-4: recorded again at the start */
     }
     W.incarnation = 2;
     CHECK(chw_bind(&W, &W.member, 0, GZ_SG_CH_NONE, NULL) == GZ_SG_OK);

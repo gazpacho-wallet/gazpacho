@@ -90,6 +90,14 @@ typedef struct {
     sg_ch_vn_t vn[SG_CH_VN];
 } sg_ch_t;
 
+/* A channel index recorded for a scope (gz_sg_ch_index, d2-open.md 4.1):
+ * this signer's epoch and role, so (scope, c) is the whole key. */
+typedef struct {
+    int used;
+    uint32_t c;
+    uint8_t scope[32];
+} sg_ch_index_t;
+
 struct gz_signer {
     uint32_t magic;
     gz_sg_config_t cfg;
@@ -107,6 +115,7 @@ struct gz_signer {
     gz_payouts_t hold_pay;               /* gz_sg_tree_hold's payouts, zero between calls */
     uint8_t hold_buf[GZ_PAYOUT_TX_MAX];  /* a payout's bytes, zero between calls */
     sg_ch_t chans[GZ_SG_CH_MAX];
+    sg_ch_index_t ch_index[GZ_SG_CH_INDEX_MAX];   /* gz_sg_ch_index's register (B9-4) */
     gzt_tx ch_tx[2];                     /* gz_sg_ch_bind's parses, zero between calls */
     gz_ch_commit_t ch_commit;            /* chan_sign.c's builds, zero between calls */
     gz_ch_htlc_tx_t ch_htlc[GZ_CH_MAX_HTLC];
@@ -132,6 +141,9 @@ gz_sg_err_t sg_own_factory(const gz_signer_t *sg, const gz_sg_slot_t *slot, secp
  * other side; 0 otherwise, a scope with no hold included */
 int sg_hold_names(const gz_signer_t *sg, const gz_sg_slot_t *slot, uint32_t member, const uint8_t other[33],
                   const uint8_t kickoff[32], const uint8_t leaf[32]);
+/* channel.c's (B9-4): 1 when c is recorded by gz_sg_ch_index, for `scope`
+ * when it is not NULL; 0 otherwise */
+int sg_ch_recorded(const gz_signer_t *sg, const uint8_t *scope, uint32_t c);
 /* hold.c's, for gz_sg_slot_drop: forget and wipe the scope's hold */
 void sg_hold_forget(gz_signer_t *sg, const uint8_t scope[32]);
 /* sweep.c's: core/tree's crypto provider on the signer's own context */

@@ -99,6 +99,8 @@ gz_sg_err_t gz_sg_ch_bind(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg
     if (sg->cfg.frozen || slot->epoch != sg->cfg.epoch) return GZ_SG_E_EPOCH;
     held = sg_find(sg, slot->scope);
     if (!held || memcmp(&held->slot, slot, sizeof *slot) != 0) return GZ_SG_E_SLOT;
+    /* B9-4 (d2-open.md 4.1): c recorded for this bind's own scope */
+    if (!sg_ch_recorded(sg, slot->scope, b->c)) return GZ_SG_E_INDEX;   /* RULE-SG:CH_INDEX_BIND_SCOPE */
     /* G35 (B0-5; keys.md 12.2): one channel index per channel. A c already
      * bound to a live channel, of this lobby or of another, would give two
      * channels the same basepoints and node key: refused before anything is

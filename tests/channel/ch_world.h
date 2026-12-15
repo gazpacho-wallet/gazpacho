@@ -113,7 +113,9 @@ static inline int chw_signer(chw_t *w, chw_party_t *p, gz_sg_role_t role, const 
     chw_label("scope", p->slot.scope);
     p->slot.epoch = 0;
     p->slot.key_index = 4;
-    return gz_sg_slot_add(p->sg, &p->slot, p->contribution, p->factory) == GZ_SG_OK;
+    /* B9-4 (d2-open.md 4.1): the channel index, and the K stand-in's c + 100, recorded for the scope */
+    return gz_sg_slot_add(p->sg, &p->slot, p->contribution, p->factory) == GZ_SG_OK &&
+           gz_sg_ch_index(p->sg, &p->slot, CHW_C) == GZ_SG_OK && gz_sg_ch_index(p->sg, &p->slot, CHW_C + 100u) == GZ_SG_OK;
 }
 
 static inline void chw_out(gz_ch_out_t *o, uint64_t v, const uint8_t *spk, size_t len)

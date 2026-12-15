@@ -25,6 +25,9 @@ static gz_sg_err_t gate(const gz_signer_t *sg, uint32_t c)
     if (c == 0 || c >= SG_CH_INDEX_LIMIT) return GZ_SG_E_ARG;
     if (sg->cfg.frozen) return GZ_SG_E_EPOCH;
     if (sg->cfg.epoch >= SG_CH_INDEX_LIMIT) return GZ_SG_E_INTERNAL;
+    /* B9-4 (d2-open.md 4.1): the member's node key is per c, derived only for
+     * a recorded c; the host's is its long-term key, c only names the channel */
+    if (sg->cfg.role == GZ_SG_ROLE_MEMBER && !sg_ch_recorded(sg, NULL, c)) return GZ_SG_E_INDEX;
     return GZ_SG_OK;
 }
 
