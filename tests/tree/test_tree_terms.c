@@ -1063,6 +1063,12 @@ static void test_exit_cost_conditions(void)
     t1_terms(&t); t.tree_feerate = 0; CHECK(!gz_exit_cost(&t, 10000, &e));
     t1_terms(&t); CHECK(!gz_exit_cost(&t, GZ_EXIT_PLANNING_MAX + 1, &e) && gz_exit_cost(&t, GZ_EXIT_PLANNING_MAX, &e));
     CHECK(!gz_exit_cost(NULL, 10000, &e) && !gz_exit_cost(&t, 10000, NULL));
+    /* The member counts run from the minimum up, not the target alone: with
+     * trees only up to 4 members, terms of 3 to 16 still give a figure (3 and 4 members). */
+    t1_terms(&t); t.target = 16; t.n_shapes = 1;
+    CHECK(gz_exit_cost(&t, 10000, &e) && e.leave_alone_sat == 10626 && e.depth == 2);
+    /* No figure to compare: the worst is the largest, so a limit refuses it. */
+    CHECK(gz_exit_cost_worst(NULL) == UINT64_MAX);
 
     /* The comparison. T1-4's terms and current values that fit. */
     t1_terms(&t);
