@@ -15,6 +15,11 @@
  *                  cancel (absent: none), 10 how (u8, with state 0 only;
  *                  absent: the member left; GZ_LOBBY_END_*: removed, refused
  *                  as invalid, or the terms refused before any seat)
+ *   PAYOUT_INDEX   4 index (u32), 6 script (34), 8 the index it replaces (u32;
+ *                  present after a duplicate claim, reason 130): a design-2
+ *                  seat's payout index (exit.md 3.4; docs/notes/d2-open.md 3.1
+ *                  M-a), in the batch of the first ready carrying it; at most
+ *                  three per seat, the newest in force
  *   LOBBY_STATE    4 state (u8): the signing engine's outcome, so that a
  *                  restart never hands a finished check to the signing engine
  *                  again: 1 Open (a retry) with 6 the check_id it named (32):
@@ -104,6 +109,26 @@ static int plain_ok(const gz_lobby_member_t *m, int cls)
                       (2u + 64u) + (2u + 64u))
 _Static_assert(K1_READY_MAX == 317u, "the largest K1 ready is 317 bytes");
 _Static_assert(K1_READY_MAX <= GZ_LOBBY_MAX_SAVED_MSG, "the largest K1 ready fits GZ_LOBBY_MAX_SAVED_MSG");
+/* B9-1: a design-2 lobby's ready adds record 64, the payout script. */
+#define D2_READY_MAX (K1_READY_MAX + 2u + GZ_LOBBY_PAYOUT_SCRIPT)
+_Static_assert(D2_READY_MAX == 353u, "the largest design-2 ready is 353 bytes");
+_Static_assert(D2_READY_MAX <= GZ_LOBBY_MAX_SAVED_MSG, "the largest design-2 ready fits GZ_LOBBY_MAX_SAVED_MSG");
+
+/* The saved ready sent on the link; counted, so that the answers to the sends of a script retired after a
+ * duplicate claim are known for what they are (B9-1; see on_status). */
+static gz_status_t send_saved_ready(gz_lobby_member_t *m, gz_action_list_t *out)
+{
+    if (m->ready_sends < 255) m->ready_sends++;
+    return gz_la_send(out, &m->link, m->ready_msg, m->ready_len);
+}
+
+/* The lobby's outer terms carry tree_design = 2 (terms.md 3, type 40; docs/notes/d2-open.md 2): a ready
+ * carries record 64, and the seat holds a payout index. */
+static int design2(const gz_lobby_member_t *m)
+{
+    return m->have_terms && m->terms.tree_design == 2;                /* RULE-LOBBY:D2_FROM_TERM40 */
+}
+
 
 static void terms_record(const gz_lobby_member_t *m, gz_lr_t *w, uint8_t *buf, size_t cap)
 {
@@ -123,11 +148,45 @@ static gz_status_t send_ready(gz_lobby_member_t *m, const uint8_t *check_id, con
 {
     uint8_t tr[GZ_LOBBY_REC_MAX_TERMS], fz[GZ_LOBBY_REC_MAX_FREEZE], rs[GZ_LOBBY_REC_MAX_READY_SENT];
     uint8_t sk[GZ_LOBBY_REC_MAX_SEAT_KEY], b[32], sc[64];
+    uint8_t pi[GZ_LOBBY_REC_MAX_PAYOUT_INDEX], ps[34];
     uint8_t msg[GZ_LOBBY_MAX_SAVED_MSG];
-    gz_lr_t wt, wf, wr, wk;
-    gz_record_t recs[4];
+    gz_lr_t wt, wf, wr, wk, wp;
+    gz_record_t recs[5];
     size_t n = 0, len;
     gz_lobby_enc_t e;
+    uint32_t pidx = 0;
+    int d2 = design2(m), take = 0;
+    /* B9-1 (exit.md 3.4; d2-open.md 3.1 M-a): in a design-2 lobby the seat's first ready, and the first after a
+     * duplicate claim, takes a payout index of its own from the one receive allocator, never used before and
+     * never given again; it is saved in this ready's batch, before the ready leaves. Never in an INTERIM lobby. */
+    if (d2) {
+        take = !m->payout_records || m->payout_retire;                   /* RULE-LOBBY:PAYOUT_TAKE_ONCE */
+        if (take && m->payout_pending) {
+            /* An index taken by an earlier attempt whose key steps refused: used now, never a new one (revb9b
+             * L-1), so a locked signer burns no index (RULE-LOBBY:PAYOUT_PENDING_KEPT). */
+            pidx = m->pend_index;
+            memcpy(ps, m->pend_script, 34);
+        } else if (take) {
+            if (!m->crypto.payout_take || m->crypto.payout_take(m->crypto.ctx, &pidx, ps) != 1 ||
+                pidx >= GZ_LOBBY_PAYOUT_INDEX_END || !gz_la_payout_form(ps)) {   /* RULE-LOBBY:PAYOUT_INDEX_RANGE */
+                /* No index now (the wallet locked, or its receive chain not read yet): try again on the retry
+                 * timer, so the seat readies once the allocator can give one (RULE-LOBBY:PAYOUT_RETRY); each
+                 * wait twice the last, up to GZ_LOBBY_PAYOUT_AGAIN_MAX_MS (revb9a N-3). */
+                m->payout_wait = 1;
+                m->payout_again_ms = !m->payout_again_ms ? GZ_LOBBY_PAYOUT_AGAIN_MS
+                                     : m->payout_again_ms >= GZ_LOBBY_PAYOUT_AGAIN_MAX_MS / 2 ? GZ_LOBBY_PAYOUT_AGAIN_MAX_MS
+                                                                                         : m->payout_again_ms * 2;
+                TRY(gz_la_timer(out, GZ_LOBBY_TIMER_RETRY, m->payout_again_ms));
+                return gz_la_no_key(out, GZ_LOBBY_KEY_PAYOUT);
+            }
+            m->payout_again_ms = 0;
+            m->payout_pending = 1;
+            m->pend_index = pidx;
+            memcpy(m->pend_script, ps, 34);
+        } else {
+            memcpy(ps, m->payout_script, 34);
+        }
+    }
     /* K1: the seat's factory key, and the contribution key's binding of it in this lobby, in every ready;
      * the factory key itself signs nothing. The first ready signs the binding; every later one sends the
      * saved signature (seat_key field 10) byte for byte (messages.md 6.4, review H1). */
@@ -152,6 +211,7 @@ static gz_status_t send_ready(gz_lobby_member_t *m, const uint8_t *check_id, con
     if (m->cond.min_members) gz_lobby_enc_u16(&e, 11, m->cond.min_members);
     gz_lobby_enc_record(&e, 12, m->factory_key, 33);
     gz_lobby_enc_record(&e, 14, sc, 64);
+    if (d2) gz_lobby_enc_record(&e, 64, ps, 34);                        /* RULE-LOBBY:READY_RECORD64 */
     /* A ready too large for its buffer is an error of its own (GZ_ERR_BUG), never "no key" (K1). */
     TRY(gz_la_sign_env(&e, &m->crypto, GZ_LOBBY_KEY_CONTRIBUTION, out, &len));
     if (!len) return GZ_OK;                                          /* the port would not sign: noticed */
@@ -193,6 +253,23 @@ static gz_status_t send_ready(gz_lobby_member_t *m, const uint8_t *check_id, con
         m->seat_key_saved = 1;
         memcpy(m->seat_bind_c, sc, 64);
     }
+    if (take) {
+        /* The index, in the ready's batch and before it (journal.md 9.1); the index it replaces after a claim. */
+        gz_lr_start(&wp, pi, sizeof pi, m->scope);
+        gz_lr_int(&wp, 4, pidx, 4);
+        gz_lr_put(&wp, 6, ps, 34);
+        if (m->payout_retire) gz_lr_int(&wp, 8, m->payout_index, 4);
+        if (wp.bad) return GZ_ERR_BUG;
+        recs[n].type = GZ_REC_PAYOUT_INDEX;
+        recs[n].bytes.data = pi;
+        recs[n++].bytes.len = gz_lr_done(&wp);
+        m->payout_index = pidx;
+        memcpy(m->payout_script, ps, 34);
+        m->payout_pending = 0;                                            /* journaled in this batch */
+        m->payout_records++;
+        m->payout_retire = 0;
+        m->payout_fresh = 1;
+    }
     gz_lr_start(&wr, rs, sizeof rs, m->scope);
     gz_lr_put(&wr, 4, m->ready_msg, m->ready_len);
     if (wr.bad) return GZ_ERR_BUG;
@@ -208,7 +285,7 @@ static gz_status_t send_ready(gz_lobby_member_t *m, const uint8_t *check_id, con
     /* `sent_here` is about the join alone: a ready sent here says nothing of
      * whether the host still has the seat. A host that lost it (its save
      * failed, it restarted) shows no seat, and the join is sent again. */
-    return gz_la_send(out, &m->link, m->ready_msg, m->ready_len);
+    return send_saved_ready(m, out);
 }
 
 /* Not ready any more. A check it answered is withdrawn: a start for it is kept
@@ -385,6 +462,9 @@ static gz_status_t on_terms(gz_lobby_member_t *m, const gz_lobby_msg_t *g, gz_ac
     gz_terms_err_t te = gz_terms_receive(g->outer, g->outer_len, g->outer_sig, g->current, g->current_len, g->current_sig,
                                          m->scope, m->host_key, gz_lobby_policy(), &tc, &t, od, &v, cd);
     if (te == GZ_TERMS_OK && m->max_tree_nodes) te = gz_terms_check_tree_size(&t, m->max_tree_nodes);   /* M2: an item cap */
+    /* Switch S-A (d2-open.md 10): until B9b a release member refuses type 40 as the unknown even record it was
+     * before SL2-B9, so it is never seated in a design-2 lobby whose rounds cannot yet complete. */
+    if (te == GZ_TERMS_OK && t.tree_design && !m->accept_tree_design) te = GZ_TERMS_E_UNKNOWN_EVEN;   /* RULE-LOBBY:S_A */
     if (te != GZ_TERMS_OK) {
         /* Terms refused before any seat: the member never got in, and the
          * slot is given up (composite-node.md 2.4, slot_closed state 0). */
@@ -451,7 +531,7 @@ static gz_status_t on_check(gz_lobby_member_t *m, const uint8_t *env, size_t len
         return m->connected ? send_hello(m, out) : GZ_OK;   /* fetch terms; never answer unchecked values */
     }
     if (m->has_answered && memcmp(m->answered_check, g->check_id, 32) == 0 && m->ready_len)
-        return gz_la_send(out, &m->link, m->ready_msg, m->ready_len);   /* the same saved bytes */
+        return send_saved_ready(m, out);   /* the same saved bytes */
     /* The check is the host's signed freeze: values that fit only now are
      * fixed by answering it (terms.md 9), so any class but "does not fit". */
     if (m->user_unready || class_of(m, &term) == GZ_FIT_NO || !len) return GZ_OK;
@@ -514,6 +594,7 @@ int gz_lobby_member_accepted(const gz_lobby_member_t *m, const uint8_t check_id[
     ho->values = &m->values;
     ho->limits = &m->cond.limits;
     ho->min_members = m->cond.min_members;
+    ho->payout_script = design2(m) && m->payout_records ? m->payout_script : NULL;   /* B9-1: its record 64 */
     ho->attempt = 1;
     ho->k = 1;
     ho->tree_anchors = 1;
@@ -622,7 +703,7 @@ static gz_status_t resend(gz_lobby_member_t *m, gz_action_list_t *out)
     if (!m->connected || !m->joined || m->ended || !m->join_len) return GZ_OK;
     m->sent_here = 1;
     TRY(gz_la_send(out, &m->link, m->join_msg, m->join_len));
-    return m->ready && m->ready_len ? gz_la_send(out, &m->link, m->ready_msg, m->ready_len) : GZ_OK;
+    return m->ready && m->ready_len ? send_saved_ready(m, out) : GZ_OK;
 }
 
 /* lobby_status: the member's own saved state messages (join, ready, unready,
@@ -643,6 +724,30 @@ static gz_status_t on_status(gz_lobby_member_t *m, const gz_lobby_msg_t *g, gz_a
     }
     if (m->have_terms && g->version > m->values.version) return send_hello(m, out);
     if (!m->joined) return GZ_OK;
+    /* A duplicate claim on the seat's payout script (messages.md 6.4 reason 130; exit.md 3.4; d2-open.md 3.1
+     * M-a): the host says another seat sent it first. The index is retired for good, and the seat readies again
+     * with a fresh one, saved before that ready. Only for a ready of a design-2 lobby that carried the script
+     * in force, once per ready. Two retirements at most (journal.md 9.1: three payout_index records a seat);
+     * the next claim is the host's fault: the member leaves (exit.md 3.4, "at most 2 retirements"). */
+    if (in && g->has_reason && g->reason == 130) {
+        uint8_t ix[4];
+        if (!design2(m) || !m->payout_records || m->payout_retire || !m->ready || !m->ready_len) return GZ_OK;
+        /* The host answers every send of a ready: once a script is retired, the claims that answer its other
+         * sends on this connection are stale, not claims on the fresh script (RULE-LOBBY:PAYOUT_STALE_CLAIM). */
+        if (m->stale_claims) {
+            m->stale_claims--;
+            return GZ_OK;
+        }
+        if (m->payout_records >= 3) {                                     /* RULE-LOBBY:PAYOUT_CLAIMS_BOUNDED */
+            gz_lw_put(ix, m->payout_index, 4);
+            return leave(m, GZ_FAULT_PAYOUT_CLAIM, m->payout_script, 34, ix, 4, 3, out);
+        }
+        m->payout_retire = 1;                                             /* RULE-LOBBY:PAYOUT_RETIRE */
+        m->stale_claims = m->ready_sends > 1 ? (uint8_t)(m->ready_sends - 1) : 0;
+        m->ready_sends = 0;
+        withdraw(m, 0);
+        return evaluate(m, out);
+    }
     /* A refused ready (messages.md 6.4): reason 5 with the seat's own state. The seat is kept, on both
      * sides, and nothing is resent for it: the person was told by the seat notice (review A of #95, L1). */
     if (in && g->has_reason && g->reason == 5) return GZ_OK;
@@ -683,6 +788,10 @@ gz_status_t gz_lobby_member_handle(gz_lobby_member_t *m, const gz_lobby_input_t 
     if (!m || !in || !out) return GZ_ERR_ARGUMENT;
     if (in->kind == GZ_LIN_TIMER) {
         if (in->timer_id != GZ_LOBBY_TIMER_RETRY) return GZ_OK;
+        if (m->payout_wait) {                         /* B9-1: a payout index the allocator could not give */
+            m->payout_wait = 0;
+            TRY(evaluate(m, out));
+        }
         if (m->retry_join) {
             m->retry_join = 0;
             return resend(m, out);
@@ -702,6 +811,8 @@ gz_status_t gz_lobby_member_handle(gz_lobby_member_t *m, const gz_lobby_input_t 
         return GZ_OK;
     if (in->kind == GZ_LIN_CONNECTED) {
         m->connected = 1;
+        m->ready_sends = 0;                           /* no answer crosses a connection */
+        m->stale_claims = 0;
         m->resends = 0;
         m->retries = 0;
         m->sent_here = 0;
@@ -763,6 +874,7 @@ gz_status_t gz_lobby_member_init(gz_lobby_member_t *m, const gz_ports_t *ports, 
     m->key_epoch = cfg->key_epoch;
     m->key_index = cfg->key_index;
     m->max_tree_nodes = cfg->max_tree_nodes;
+    m->accept_tree_design = cfg->accept_tree_design;
     memcpy(m->link.local.key, cfg->ckey, 33);
     memcpy(m->link.remote.key, cfg->host_key, 33);
     m->auto_join = cfg->auto_join;
@@ -823,6 +935,24 @@ gz_status_t gz_lobby_member_restore(gz_lobby_member_t *m, const gz_record_t *rec
             if (m->crypto.verify(m->crypto.ctx, m->ckey, bh, f.v[5]) != 1) return GZ_ERR_CORRUPT;
             memcpy(m->seat_bind_c, f.v[5], 64);
         }
+        return GZ_OK;
+    case GZ_REC_PAYOUT_INDEX:
+        if (!(a = gz_lf_fixed(&f, 4, 4)) || !(b = gz_lf_fixed(&f, 6, 34)) || !gz_la_payout_form(b) ||
+            (f.v[4] && !gz_lf_fixed(&f, 8, 4)))
+            return GZ_ERR_CORRUPT;
+        /* A BIP 32 non-hardened index only (revb9b L-2), and only in a design-2 lobby (revb9b N-2). */
+        if ((uint32_t)gz_lw_get(a, 4) >= GZ_LOBBY_PAYOUT_INDEX_END ||
+            (f.v[4] && (uint32_t)gz_lw_get(f.v[4], 4) >= GZ_LOBBY_PAYOUT_INDEX_END) || (m->have_terms && !design2(m)))
+            return GZ_ERR_CORRUPT;
+        /* A seat of an older epoch is joined again as a new seat, with an index of its own (exit.md 3.4). */
+        if (m->stale_seat) return GZ_OK;
+        if (m->payout_records >= 3 || (m->payout_records && !f.v[4]) ||
+            (f.v[4] && (!m->payout_records || (uint32_t)gz_lw_get(f.v[4], 4) != m->payout_index)))
+            return GZ_ERR_CORRUPT;   /* the first has no field 8; each later one replaces the one in force */
+        m->payout_index = (uint32_t)gz_lw_get(a, 4);
+        memcpy(m->payout_script, b, 34);
+        m->payout_records++;
+        m->payout_retire = 0;
         return GZ_OK;
     case GZ_REC_READY_SENT:
         if ((x = gz_lf_fixed(&f, 6, 2)) != NULL && !f.v[2]) {

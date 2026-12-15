@@ -31,6 +31,7 @@ enum {
     GZ_TT_SHORTFALL = 16, GZ_TT_READY_WINDOW = 18, GZ_TT_SIGNING_BUDGET = 20, GZ_TT_STEP_TIMEOUT = 22,
     GZ_TT_SHAPES = 24, GZ_TT_LIFETIME = 26, GZ_TT_WINDDOWN = 28, GZ_TT_CHANNEL = 30,
     GZ_TT_FEERATE = 32, GZ_TT_SWITCHES = 34,
+    GZ_TT_TREE_DESIGN = 40,                     /* tree_design (SL2-B9; docs/notes/d2-open.md 2) */
     GZ_TT_JOINING_FEE = 64, GZ_TT_FEE_BASE = 66, GZ_TT_FEE_PROP = 68,
     GZ_TC_OUTER_DIGEST = 2, GZ_TC_VERSION = 4     /* in the current record */
 };
@@ -91,7 +92,8 @@ typedef enum {
     GZ_TERMS_E_CURRENT_SIG,       /* step 3 */
     GZ_TERMS_E_OUTER_DIGEST,      /* step 6: the current record names another outer digest */
     GZ_TERMS_E_ARGUMENT,          /* a NULL pointer or a buffer too small */
-    GZ_TERMS_E_TREE_SIZE          /* the target's tree has more transactions than the signer signs (gz_terms_check_tree_size; last: the numbers above are unchanged) */
+    GZ_TERMS_E_TREE_SIZE,         /* the target's tree has more transactions than the signer signs (gz_terms_check_tree_size; the numbers above are unchanged) */
+    GZ_TERMS_E_TREE_DESIGN        /* type 40 present with a value other than 2 (SL2-B9; last: the numbers above are unchanged) */
 } gz_terms_err_t;
 
 typedef struct {
@@ -126,6 +128,10 @@ typedef struct {
     uint64_t channel_sat;
     uint32_t tree_feerate;        /* satoshis per 1,000 vbytes */
     uint8_t switches;
+    /* Type 40 (terms.md 3; docs/notes/d2-open.md 2; SL2-B9): 2, the lobby forms design-2 factories; 0,
+     * absent: INTERIM, whose factories never credit a member. The decoder refuses any other value. Which
+     * readers accept the term at all is the lobby's switch S-A (d2-open.md 10), not the decoder's. */
+    uint8_t tree_design;
     uint8_t n_adj;                /* adjustable ranges, in type order */
     gz_terms_range_t adj[GZ_TERMS_MAX_ADJ];
     /* Odd types of 1..63 this app does not know (section 2 rule 4): skipped,

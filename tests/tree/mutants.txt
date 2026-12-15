@@ -596,3 +596,8 @@ b0-2-spare-not-counted	core/tree/terms.c	return t + 1u + (t - 1u) + 2u * p->n_me
 b0-2-interim-counts-payouts	core/tree/terms.c	if (profile != GZ_TREE_PROFILE_D2) return t;	if (0) return t;
 b0-2-boundary	core/tree/terms.c	return gz_tree_item_count(&p, profile) > max_items ?	return gz_tree_item_count(&p, profile) >= max_items ?
 b0-2-profile-ignored	core/tree/terms.c	return gz_terms_check_tree_items(t, gz_tree_member_profile(t), max_items);	return gz_terms_check_tree_items(t, GZ_TREE_PROFILE_D2, max_items);
+# --- terms.c: term 40, tree_design (B9-1; terms.md 3)
+tree-design-any	core/tree/terms.c	    if (t->tree_design != 0 && t->tree_design != 2) return GZ_TERMS_E_TREE_DESIGN;	    (void)0;
+tree-design-zero-taken	core/tree/terms.c	t->tree_design = v[0]; if (!v[0]) return GZ_TERMS_E_TREE_DESIGN;	t->tree_design = v[0];
+tree-design-not-encoded	core/tree/terms.c	    if (t->tree_design) put_u8(&w, GZ_TT_TREE_DESIGN, t->tree_design);	    (void)0;
+tree-design-not-compared	core/tree/terms.c	|| a->tree_design != b->tree_design 	

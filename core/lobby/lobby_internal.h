@@ -69,7 +69,7 @@ gz_status_t gz_lr_save(gz_action_list_t *o, uint32_t type, const gz_lr_t *w);
 
 /* A record read back: its even fields 2 to GZ_LF_MAX by type / 2. A field
  * that is absent has v NULL. */
-#define GZ_LF_MAX 20
+#define GZ_LF_MAX 22
 typedef struct { const uint8_t *v[GZ_LF_MAX / 2 + 1]; size_t n[GZ_LF_MAX / 2 + 1]; } gz_lf_t;
 /* 1 if `p` is a well-formed record whose scope is `scope` (any scope if
  * NULL), with no even field above GZ_LF_MAX; odd fields are skipped. */
@@ -78,6 +78,8 @@ int gz_lf_read(const uint8_t *p, size_t len, const uint8_t *scope, gz_lf_t *f);
  * act.c): an even field this version does not know in that record is not
  * skipped, it makes the record one this version cannot read. */
 int gz_lf_known(uint32_t type, const gz_lf_t *f);
+/* 1 if a 34-byte payout script has record 64's form, OP_1 0x20 <32 bytes> (messages.md 6.4). */
+int gz_la_payout_form(const uint8_t s[34]);
 /* The field `type` if it is there with exactly `n` bytes, else NULL. */
 const uint8_t *gz_lf_fixed(const gz_lf_t *f, unsigned type, size_t n);
 /* The field `type` if it is there with at most `max` bytes: 1 and set. */
