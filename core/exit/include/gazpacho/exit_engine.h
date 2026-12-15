@@ -30,6 +30,7 @@
 
 #include "gazpacho/action.h"
 #include "gazpacho/event.h"
+#include "gazpacho/exit_cycle.h"
 #include "gazpacho/tree.h"
 
 /* ---- limits ------------------------------------------------------------ */
@@ -85,6 +86,7 @@
 #define GZ_XE_SPEND_PAYOUT 2   /* a design-2 payout with its anchor-only child (exit.md 6.4) */
 #define GZ_XE_SPEND_BUMP   3   /* W2: a child on the member's own output of a payout */
 #define GZ_XE_SPEND_SWEEP  4   /* host: a sweep of outputs past their timeouts (6.8) */
+#define GZ_XE_SPEND_DATED  5   /* a dated step's wallet child (exit.md 5.4; B0-14, B0-15): field 18 the step */
 /* The node's (core/node/exitslot.c): the member's factory is Live (field 0, the scope). */
 #define GZ_XS_REC_LIVE    0x00070020u
 
@@ -305,7 +307,33 @@ typedef struct {
      * the bytes: one input, that outpoint, outputs worth amount - fee. */
     int (*bump)(void *ctx, const uint8_t scope[32], const uint8_t txid[32], uint32_t vout, uint64_t amount,
                 uint64_t fee, uint8_t *tx, size_t cap, size_t *tx_len);
+    /* Member, a dated path (exit.md 5.4, CYC; B0-14, B0-15), optional: a
+     * wallet child of the step `txid`, spending its anchor (`vout`, worth
+     * `anchor`) and the confirmed coin the wallet reserved for the path
+     * (rule 6), version 3, lock time `locktime`, paying `fee` and the rest
+     * back to the wallet. Returns 1, the signed bytes and *coin (the coin's
+     * value), or 0 (no such coin, or locked): the step then goes with its
+     * anchor-only child and the path is not protected. The engine checks the
+     * bytes: version 3, that lock time, the anchor among its inputs, outputs
+     * worth anchor + coin - fee. */
+    int (*child)(void *ctx, const uint8_t scope[32], const uint8_t txid[32], uint32_t vout, uint64_t anchor,
+                 uint64_t fee, uint32_t locktime, uint8_t *tx, size_t cap, size_t *tx_len, uint64_t *coin);
+    /* The fee estimate for confirmation within `blocks`, sat/kvB, read afresh
+     * at every tip (5.4 rule 2); optional, NULL or 0: none (the start rate). */
+    uint32_t (*estimate)(void *ctx, uint32_t blocks);
 } gz_xe_port_t;
+
+/* A dated path (exit.md 5.4 terms), told by the channel side at every change
+ * and again after every start (memory, like gz_xe_set_owed): the member's
+ * released payments whose date depends on its tree path. */
+typedef struct {
+    uint64_t stake;            /* S: the amounts lost if the date is missed; 0: not dated */
+    uint32_t date;             /* the earliest go_on_chain_by among them */
+    uint8_t extra_levels;      /* the path's levels after the tree: the commitment and the claim (2) */
+    uint32_t incr_relay;       /* sat/kvB the servers' incremental relay fee; 0: GZ_XE_INCR_RELAY */
+} gz_xe_dated_t;
+
+#define GZ_XE_DATED_RING 8u    /* the wallet children remembered per step (their txids and fees) */
 
 /* W2: the incremental relay fee the replacement is sized for, sat/kvB: 1
  * sat/vB, Bitcoin Core 28.x and 29.0's (exit.md 5.5); and the keyed child's
@@ -459,6 +487,26 @@ typedef struct {
     uint32_t n_asked;
     uint8_t sweep_asked;
     uint64_t sweep_asked_key;
+    /* B0-14, B0-15 (exit.md 5.4): the dated path. `dated` is told (memory);
+     * the path is derived from exit_started's tip and the steps'
+     * confirmation heights (D-cyclefix-9), never journaled; each step's wallet
+     * children come back from their exit_spend at load. */
+    gz_xe_dated_t dated;
+    int path_on;
+    gz_xc_path_t path;
+    struct {
+        uint64_t fee;                          /* the last child's fee; 0 none sent */
+        uint8_t txid[32];                      /* and its txid */
+        uint32_t tip, lock;                    /* the tip it was pushed at, its lock time */
+        int pushed;                            /* a child was pushed at `tip` */
+        uint8_t evicted[32];                   /* the last foreign spender of the anchor pushed against */
+        uint64_t max_fee;                      /* the most any of its children paid */
+        uint8_t ring_txid[GZ_XE_DATED_RING][32];
+        uint64_t ring_fee[GZ_XE_DATED_RING];
+        uint32_t n_ring;
+    } dc[GZ_XE_MAX_STEPS];
+    uint8_t unprot_noted;                      /* exit_dated_unprotected given this incarnation */
+    uint8_t child_buf[GZ_XE_MAX_BUMP];
 } gz_xe_t;
 
 gz_status_t gz_xe_init(gz_xe_t *x, const uint8_t scope[32], const gz_xe_port_t *port);
@@ -689,6 +737,28 @@ gz_status_t gz_xe_set_payouts(gz_xe_t *x, const gz_xe_held_t *h, gz_action_list_
  * output is measured from it; never told since gz_xe_init, the gain is 0 and
  * the channel payout is not bumped (fail closed; qr193 M1). */
 void gz_xe_set_owed(gz_xe_t *x, uint64_t owed_sat);
+
+/* ---- a dated path: push and a carried climb (exit.md 5.4, CYC; B0-14, B0-15) ----
+ * A started member engine whose tree path a date depends on (`d`, stake not
+ * 0) and whose port has a `child`: at every tip, for the first unconfirmed
+ * step, a wallet child with a FRESH TXID (its lock time the tip; at the share
+ * and the same tip, one block back), at the bid of gazpacho/exit_cycle.h:
+ * max(start(estimate), r0 x 2^L) within the step's share (T - paid) / k, never
+ * below the start fee. A foreign spend of the anchor seen in a mempool (an
+ * eviction) pushes again at once, at the same rate plus the incremental
+ * relay fee on the child, without climbing. Each child is recorded
+ * (exit_spend, what GZ_XE_SPEND_DATED, field 18 the step's txid) in a save
+ * before it is sent, so a restart knows what the path paid. The path's n,
+ * L and paid are derived from exit_started's tip and the steps'
+ * confirmation heights (D-cyclefix-9). With no `child` port, or a port that
+ * gives none, the step goes with its anchor-only child (fixed bytes: no
+ * cycling defence) and `exit_dated_unprotected` is noted once. A path whose
+ * first share is below its start fee is not protected either (same notice;
+ * it still climbs within its share). Undated paths, payouts and the host are
+ * unchanged. NULL or a stake of 0: not dated. */
+void gz_xe_set_dated(gz_xe_t *x, const gz_xe_dated_t *d);
+/* The dated path as the engine holds it (NULL before its first dated tip). */
+const gz_xc_path_t *gz_xe_dated_path(const gz_xe_t *x);
 /* Payout j's state (GZ_XE_ST_SENT, _CONFIRMED, _BURIED; 0 not sent or out of range). */
 int gz_xe_payout_state(const gz_xe_t *x, size_t j);
 

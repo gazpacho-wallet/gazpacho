@@ -11,7 +11,10 @@ source tree), the engine alone is compiled with the C compiler, and linked
 with the test's object and the libraries the build already made (named in
 the configuration file CMake writes); then test_exit_engine runs. A mutant of
 exit_force.c (the host's forcing scheduler, piece H2) is linked with
-test_exit_force's object instead (cfg key force_obj), and that test runs. A mutant the
+test_exit_force's object instead (cfg key force_obj), and that test runs;
+a mutant of exit_cycle.c (the dated path's climb, B0-14) runs both
+test_exit_cycle (cfg key cycle_obj) and test_exit_engine, and is killed if
+either fails. A mutant the
 test does not notice is a survivor; one that does not compile tests nothing
 and is reported apart. Every survivor must be triaged in
 tests/exit/exit_mutants.txt (a "# survivor: NAME why" note) or killed by a test.
@@ -60,7 +63,7 @@ def config(path):
             if "=" in line:
                 k, v = line.split("=", 1)
                 cfg[k] = [x for x in v.split(";") if x]
-    for k in ("cc", "obj", "lib", "force_obj"):
+    for k in ("cc", "obj", "lib", "force_obj", "cycle_obj"):
         if not cfg.get(k):
             sys.exit("%s: no %s" % (path, k))
     return cfg
@@ -83,9 +86,9 @@ def run_one(m, cfg):
         for _ in range(which or 1):
             pos = text.index(old, pos + 1)
         open(target, "w").write(text[:pos] + new + text[pos + len(old):])
-        unit = "exit_force" if path == "exit_force.c" else "exit_engine"
-        exe = os.path.join(work, "test_" + unit)
-        test_obj = cfg["force_obj"] if unit == "exit_force" else cfg["obj"]
+        units = (["exit_force"] if path == "exit_force.c" else
+                 ["exit_cycle", "exit_engine"] if path == "exit_cycle.c" else ["exit_engine"])
+        test_objs = {"exit_force": cfg["force_obj"], "exit_cycle": cfg["cycle_obj"], "exit_engine": cfg["obj"]}
         cc = cfg["cc"][0]
         flags = cfg.get("flags", [])
         objs = []
@@ -98,16 +101,18 @@ def run_one(m, cfg):
             if r.returncode != 0:
                 return name, "no-compile"
             objs.append(obj)
-        r = subprocess.run([cc] + flags + ["-o", exe] + objs + test_obj + ["-Wl,--start-group"] + cfg["lib"] +
-                           ["-Wl,--end-group", "-lpthread", "-ldl", "-lm"], capture_output=True)
-        if r.returncode != 0:
-            return name, "no-link: " + r.stderr.decode(errors="replace")[-300:]
-        try:
-            r = subprocess.run([exe], capture_output=True, timeout=300)
-        except subprocess.TimeoutExpired:
-            return name, "killed (timeout)"
-        if r.returncode != 0:
-            return name, "killed"
+        for unit in units:
+            exe = os.path.join(work, "test_" + unit)
+            r = subprocess.run([cc] + flags + ["-o", exe] + objs + test_objs[unit] + ["-Wl,--start-group"] + cfg["lib"] +
+                               ["-Wl,--end-group", "-lpthread", "-ldl", "-lm"], capture_output=True)
+            if r.returncode != 0:
+                return name, "no-link: " + r.stderr.decode(errors="replace")[-300:]
+            try:
+                r = subprocess.run([exe], capture_output=True, timeout=300)
+            except subprocess.TimeoutExpired:
+                return name, "killed (timeout)"
+            if r.returncode != 0:
+                return name, "killed"
         return name, "SURVIVED"
     finally:
         shutil.rmtree(work, ignore_errors=True)

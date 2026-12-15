@@ -14,6 +14,27 @@ Companion documents: `safety-rule.md`, `watchtower.md` (the tower, 2026-12-07), 
 
 **Requirement words.** MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in BOLT 0 (RFC 2119). "The writer" is the party that builds, signs or sends something; "the reader" is the party that receives, checks or watches it. Each section ends with its **rationale**.
 
+## Changes, 2026-12-15: the dated climb and the push built (B0-14, B0-15)
+
+SAFE lane. Built on the CYC rules of 5.4 as merged (#225), owner decision C542 and schedule C; built on tentative owner decisions (2026-12-07), to be compared with the owner's final answers. No rule of 5.4 changes. What is built, and where the build had to choose:
+
+| Built | Where |
+|---|---|
+| The dated path's arithmetic: the start max(estimate, 0.11 sat/vB), x2 per block lost against the plan, L a running maximum, the budget (25%, 90% from date - A/2), the rolling share (T - paid) / k, never below the start fee, the increments inside the share, the protection test T / n >= the start fee, the `PUSH_SERVERS` count | `core/exit/exit_cycle.c` |
+| The member's exit engine on a dated path: at each tip a wallet child with a **fresh txid** at the bid (rules 1, 2, 5); at once on a seen eviction, the incremental fee higher, never a climb (rule 3); every child recorded before it is sent (`exit_spend` what 5, `journal.md`); the path's n, L and paid derived again at a start (D-cyclefix-9); the anchor-only child and `exit_dated_unprotected` when no coin or no child port (rule 6, "Fixed-byte children") | `core/exit/exit_engine.c` (`gz_xe_set_dated`) |
+| CYC-3 and CYC-5 on regtest (Core 29.2, a busy miner at 0.15 sat/vB, a member with a reserved coin, an attacker evicting and double-spending before every block): the stake defended, the honest fees inside the budget, every push a fresh txid; the rule switched off loses the stake | `tests/regtest/cycle_regtest.py` |
+
+Tentative decisions of the build, for review:
+- **D-cyc-1** `[TENTATIVE] The increments kept inside the share — rule 5 says "the climb stops at the share less the increments still possible before the date", which no engine can count (evictions are the attacker's to choose) — options: reserve one increment (the incremental fee on a 153-vB child); one per block left; none — choice: one. A second eviction in the same tip at the share sends the same fee with the lock time a block back (a fresh txid, rule 5), so the step's bill never passes its share — revisit if the 11.4 tests show a cheaper attack through repeated evictions.`
+- **D-cyc-2** `[TENTATIVE] r0 after a restart — D-cyclefix-9 derives L but not r0 (the estimate when the path became due) — options: a new journal field; the start rate of the first estimate after the start — choice: the latter, no new record. A lower r0 only slows the climb until the estimate or the share binds; L is never lost — revisit if a restart under attack shows a cheaper theft.`
+- **D-cyc-3** `[TENTATIVE] When the path "became due" — options: exit_started's tip; the release of the payment that dated it (a new record) — choice: exit_started's tip (D-cyclefix-9's own source). L is then counted from the earlier tip, so the climb is never slower.`
+- **D-cyc-4** `[TENTATIVE] What a confirmed step paid — options: the fee of the child that confirmed it, read from the anchor's spender; when that spender is not known (a buried step after a restart), the most any of its children paid — choice: both, in that order, so the path never under-counts what it spent and never over-spends its budget.`
+- **D-cyc-5** `[TENTATIVE] Seen evictions come from the engine's chain view — rule 3 counts only servers not run by the host's operator; the core cannot tell servers apart — choice: the chain port's job (the multi-server view already compares operators); a false eviction report costs at most the increments inside the share, never a climb.`
+- **D-cyc-6** `[TENTATIVE] Rule 4's occupant fee — the chain view gives a spender's txid, not its fee — choice: the climb and the eviction increment cover an occupant within the share; an occupant above the share is A5's pin, counted by B0-17's cap (A5_min) — revisit with B0-17.`
+- **D-cyc-7** `[TENTATIVE] Tips for L are the view's — 5.4 counts from the higher of the view's tip and 4.6's tip estimate — choice: the view's tip in the core; 4.6's estimate is the program's, owed with the node wiring below.`
+
+**Owed** (not in this change): the program's wallet port for the child (the coin reserved per dated path, rule 6), and the node telling the member's engine its dated path from the released claims (`channel_claim.h`'s `gz_chcl_released`); until both exist every released claim stays inside `UNPROTECTED_MAX`, as open point 48's default already requires (B0-17). Preimages from the mempool (B0-16) and the cap (B0-17) are the next change.
+
 ## Changes, 2026-12-13: OD-16 decided (b)
 
 Cross-references only, SAFE lane: 3.1 and 5.10 point to `docs/design-2026-12/SPARE-LIQUIDITY.md`, and 5.10 names the opt-in reserve, C_leaf and C_factory that `terms.md` 4.2a now specifies (OD-16 (b): no host reserve by default; the member may require one). C_E's formula is unchanged here; its redefinition over every stall state (review k1fees L4) is open. The reserve uses C_leaf, the member's own leaf's worst state, and the join screen also shows C_factory, the worst over every state (D-sparedoc-4, D-sparedoc-10; fix round 1 of #249, which also adds both figures to 5.10's MUST list).

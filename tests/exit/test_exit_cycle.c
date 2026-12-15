@@ -1,0 +1,283 @@
+/* Replacement cycling: the dated path's push and carried climb
+ * (core/exit/exit_cycle.c; spec/exit.md 5.4; balance gate B0-14, B0-15).
+ * Built on tentative owner decisions (2026-12-07); to be compared with the
+ * owner's final answers.
+ *
+ * Outcomes:
+ *   - schedule C to the satoshi: the start at max(estimate, 0.11 sat/vB) (19
+ *     sat on the 124-vB leaf kickoff, exit.md 5.4's e_floor), x2 per block
+ *     lost, L a running maximum, the share (T - paid) / k, 90% once late, the
+ *     increments kept inside the share, never below the start fee;
+ *   - the attack (CYC-5's shape, exit.md 11.4): an attacker holds each step
+ *     of a 4-step dated path for any number of blocks and releases it, and
+ *     stalls the last to the date (34 blocks), every stall costing it the
+ *     honest child's fee plus 29 sat (5.4, "Why this answers cycling").
+ *     Searched over every hold pattern: under the split budget its cheapest
+ *     theft of a 100,000-sat stake costs 156,385 sat (more than the stake),
+ *     the honest side paying 67,470 (inside the late budget, 90,000); with ONE
+ *     SHARED budget (a step may take all that is left: the rule switched off)
+ *     the stake is stolen for 22,347 (the drain: ramp one step, release it,
+ *     stall the rest), so the split is required; and with no climb at all
+ *     (5.4 as first written: the estimate every block) it is stolen for
+ *     1,829;
+ *   - unattacked, the same path costs the honest side 123 sat at 0.15 sat/vB.
+ * The engine's use of it (fresh txids, the pushes, the records, a restart)
+ * is test_exit_engine's test_dated_*; the real chain is
+ * tests/regtest/cycle_regtest.py. */
+#include "../check.h"
+#include "gazpacho/exit_cycle.h"
+#include <string.h>
+
+static void test_rates(void)
+{
+    CHECK(gz_xc_start_rate(0) == 110);
+    CHECK(gz_xc_start_rate(109) == 110);
+    CHECK(gz_xc_start_rate(110) == 110);
+    CHECK(gz_xc_start_rate(150) == 150);
+    /* exit.md 5.4: the leaf kickoff (124 vB) and a 151-vB child at the 0.11
+     * start less its own 12 sat: e_floor = 19 */
+    CHECK(gz_xc_fee_at(110, 124 + 151, 12) == 19);
+    CHECK(gz_xc_fee_at(110, 275, 31) == 0);          /* never negative */
+    CHECK(gz_xc_fee_at(110, 275, 30) == 1);
+    CHECK(gz_xc_fee_at(1000, 1, 0) == 1);            /* rounded up */
+    CHECK(gz_xc_fee_at(UINT64_MAX, 1000, 0) == ((uint64_t)1 << 40));   /* saturates, no wrap */
+}
+
+static void test_path(void)
+{
+    gz_xc_path_t p;
+    CHECK(!gz_xc_begin(&p, 0, 1000, 6, 900, 4, 0));
+    CHECK(p.stake == 0);
+    CHECK(!gz_xc_begin(&p, 1000, 1000, 6, 900, 0, 0));
+    CHECK(!gz_xc_begin(NULL, 1000, 1000, 6, 900, 4, 0));
+    CHECK(gz_xc_begin(&p, 100000, 1000, 6, 900, 4, 50));
+    CHECK(p.r0 == 110 && p.late_from == 997 && p.L == 0 && p.n == 4 && p.due_tip == 900);
+    /* the budget: 25%, 90% from date - A/2 */
+    CHECK(gz_xc_budget(&p, 996) == 25000);
+    CHECK(gz_xc_budget(&p, 997) == 90000);
+    CHECK(gz_xc_budget(&p, 2000) == 90000);
+    {
+        gz_xc_path_t q;
+        CHECK(gz_xc_begin(&q, 99, 10, 6, 1, 1, 0));
+        CHECK(gz_xc_budget(&q, 0) == 24);            /* 99 x 25 / 100, rounded down */
+        CHECK(gz_xc_begin(&q, UINT64_MAX, 10, 6, 1, 1, 0));
+        CHECK(gz_xc_budget(&q, 0) == UINT64_MAX / 100u * 25u + UINT64_MAX % 100u * 25u / 100u);   /* no wrap */
+        CHECK(gz_xc_begin(&q, 1000, 2, 6, 0, 1, 0));
+        CHECK(q.late_from == 0);                    /* a date inside A/2 of zero is late at once */
+    }
+    /* the rolling share */
+    CHECK(gz_xc_share(&p, 950, 4) == 6250);
+    p.paid = 1000;
+    CHECK(gz_xc_share(&p, 950, 3) == 8000);         /* (25,000 - 1,000) / 3 */
+    CHECK(gz_xc_share(&p, 950, 3) >= 25000 / 4);    /* never below T / n while each step stays in its share */
+    CHECK(gz_xc_share(&p, 997, 3) == 29666);        /* late: (90,000 - 1,000) / 3 */
+    CHECK(gz_xc_share(&p, 950, 0) == 0);
+    p.paid = 25000;
+    CHECK(gz_xc_share(&p, 950, 2) == 0);
+    p.paid = 30000;
+    CHECK(gz_xc_share(&p, 950, 2) == 0);
+    p.paid = 0;
+    /* L: the running maximum of tips since due less levels done */
+    gz_xc_tip(&p, 900, 0);
+    CHECK(p.L == 0);
+    gz_xc_tip(&p, 905, 2);
+    CHECK(p.L == 3);
+    gz_xc_tip(&p, 906, 5);                          /* three confirm in one block: L never goes down */
+    CHECK(p.L == 3);
+    gz_xc_tip(&p, 910, 5);
+    CHECK(p.L == 5);
+    gz_xc_tip(&p, 899, 0);                          /* below due: nothing */
+    CHECK(p.L == 5);
+    gz_xc_tip(&p, 911, 20);
+    CHECK(p.L == 5);
+}
+
+static void test_bid(void)
+{
+    gz_xc_path_t p;
+    gz_xc_bid_t b;
+    /* a T1 two-output kickoff, 167 vB, its own fee 17, with a 153-vB child */
+    const uint32_t V = 167 + GZ_XC_CHILD_VSIZE;
+    CHECK(gz_xc_begin(&p, 100000, 1034, 6, 1000, 4, 0));
+    CHECK(!gz_xc_bid(&p, 1000, 0, 0, V, 17, 16, &b));
+    CHECK(!gz_xc_bid(&p, 1000, 4, 0, 0, 17, 16, &b));
+    CHECK(!gz_xc_bid(NULL, 1000, 4, 0, V, 17, 16, &b));
+    CHECK(gz_xc_bid(&p, 1000, 4, 0, V, 17, 16, &b));
+    CHECK(b.rate == 110 && b.start_fee == 19 && b.climb_fee == 19 && b.fee == 19 && !b.at_limit);
+    CHECK(b.limit == 6250 - 16);
+    /* x2 per block lost */
+    gz_xc_tip(&p, 1003, 0);
+    CHECK(p.L == 3);
+    CHECK(gz_xc_bid(&p, 1003, 4, 0, V, 17, 16, &b));
+    CHECK(b.rate == 880 && b.climb_fee == 282 - 17 && b.fee == 265);
+    /* a fresh estimate above the climb wins: max(start(estimate), r0 x 2^L) */
+    CHECK(gz_xc_bid(&p, 1003, 4, 2000, V, 17, 16, &b));
+    CHECK(b.rate == 2000 && b.fee == 640 - 17 && b.start_fee == 623);
+    /* the climb reaches the share less the reserve, and stops there */
+    gz_xc_tip(&p, 1010, 0);
+    CHECK(gz_xc_bid(&p, 1010, 4, 0, V, 17, 16, &b));
+    CHECK(b.rate == 110u << 10 && b.fee == 6234 && b.at_limit && b.limit == 6234);
+    /* never below the start fee, even past the share: a small stake */
+    {
+        gz_xc_path_t q;
+        CHECK(gz_xc_begin(&q, 1000, 1034, 6, 1000, 5, 0));
+        CHECK(gz_xc_bid(&q, 1000, 5, 10000, V, 17, 16, &b));     /* share 50, start 3,200 - 17 */
+        CHECK(b.start_fee == 3183 && b.limit == 3183 && b.fee == 3183 && b.at_limit);
+        CHECK(!gz_xc_protected(&q, 3183));
+        CHECK(gz_xc_protected(&q, 50));
+        CHECK(!gz_xc_protected(&q, 51));
+    }
+    /* the rate saturates instead of wrapping at a very large L */
+    p.L = 63;
+    CHECK(gz_xc_bid(&p, 1010, 4, 0, V, 17, 16, &b));
+    CHECK(b.rate == (uint64_t)1 << 40 && b.fee == 6234);
+    p.L = GZ_XC_MAX_DOUBLE - 1u;
+    CHECK(gz_xc_bid(&p, 1010, 4, 0, V, 17, 16, &b));
+    CHECK(b.rate == (uint64_t)1 << 40);
+    p.L = 20;                                       /* 110 x 2^20 is below the cap */
+    CHECK(gz_xc_bid(&p, 1010, 4, 0, V, 17, 16, &b));
+    CHECK(b.rate == 110u << 20);
+    /* late: the share grows to 90% */
+    CHECK(gz_xc_bid(&p, 1031, 4, 0, V, 17, 16, &b));
+    CHECK(b.limit == 22500 - 16 && b.fee == 22484);
+}
+
+static void test_evict_and_servers(void)
+{
+    CHECK(gz_xc_evict_fee(1000, 1000, 153, 5000) == 1153);
+    CHECK(gz_xc_evict_fee(1000, 100, 153, 5000) == 1016);
+    CHECK(gz_xc_evict_fee(1000, 1000, 153, 1100) == 1100);     /* never past the share */
+    CHECK(gz_xc_evict_fee(1000, 1000, 153, 900) == 1000);      /* never lower than the last */
+    CHECK(gz_xc_evict_fee(UINT64_MAX - 5, 1000, 153, UINT64_MAX) == UINT64_MAX);
+    CHECK(gz_xc_push_enough(3, 0));
+    CHECK(gz_xc_push_enough(5, 2));
+    CHECK(!gz_xc_push_enough(3, 1));
+    CHECK(!gz_xc_push_enough(2, 0));
+    CHECK(!gz_xc_push_enough(1, 2));
+    CHECK(!gz_xc_protected(NULL, 0));
+}
+
+/* ---- the attack (CYC-5's shape) -------------------------------------------- */
+
+typedef struct { uint32_t vsize; uint64_t fee; } step_t;
+/* T1-4's path at d = 1: the root kickoff, the leaf kickoff, the leaf
+ * transaction, and the commitment after it (one more level), with their own
+ * fees at the 0.1 sat/vB tree rate. */
+static const step_t STEPS[4] = { { 167, 17 }, { 167, 17 }, { 124, 12 }, { 167, 17 } };
+enum { RULE_SPLIT = 0, RULE_SHARED, RULE_NO_CLIMB };
+
+typedef struct { uint64_t att, honest; int confirmed; } outcome_t;
+
+/* The attacker holds step i for hold[i] blocks then releases it; the last is
+ * stalled to the date. Every stall costs it the honest bid + 29; a release
+ * confirms the step at the honest bid. Market 0.15 sat/vB (the estimate). */
+static outcome_t attack(uint64_t S, uint32_t window, const uint32_t *hold, int rule)
+{
+    const uint32_t est = 150, reserve = 16, n = 4;
+    gz_xc_path_t p;
+    outcome_t o = { 0, 0, 0 };
+    uint32_t i = 0, held = 0, done = 0, tip = 0;
+    CHECK(gz_xc_begin(&p, S, window, 6, 0, n, est));
+    while (tip < window) {
+        gz_xc_bid_t b;
+        uint64_t f;
+        int stall;
+        if (i == n) { o.confirmed = 1; break; }
+        CHECK(gz_xc_bid(&p, tip, n - i, est, STEPS[i].vsize + GZ_XC_CHILD_VSIZE, STEPS[i].fee, reserve, &b));
+        f = b.fee;
+        if (rule == RULE_SHARED) {                  /* a step may take all that is left */
+            uint64_t T = gz_xc_budget(&p, tip), left = T > p.paid ? T - p.paid : 0;
+            uint64_t lim = left > reserve ? left - reserve : 0;
+            if (lim < b.start_fee) lim = b.start_fee;
+            f = b.climb_fee > b.start_fee ? b.climb_fee : b.start_fee;
+            if (f > lim) f = lim;
+        } else if (rule == RULE_NO_CLIMB) {
+            f = b.start_fee;                        /* the estimate every block, no climb */
+        }
+        stall = i == n - 1 || held < hold[i];
+        if (stall) {
+            o.att += f + 29;
+            held++;
+        } else {
+            p.paid += f;
+            o.honest += f;
+            i++;
+            done++;
+            held = 0;
+        }
+        tip++;
+        gz_xc_tip(&p, tip, done);
+    }
+    if (i == n) o.confirmed = 1;
+    return o;
+}
+
+/* The attacker's cheapest theft over every hold pattern of the first three
+ * steps (holds within the window). */
+static outcome_t cheapest(uint64_t S, uint32_t window, int rule, uint32_t best_hold[3])
+{
+    outcome_t best = { UINT64_MAX, 0, 0 };
+    uint32_t h[4] = { 0, 0, 0, 0 };
+    for (h[0] = 0; h[0] < window; h[0]++)
+        for (h[1] = 0; h[0] + h[1] < window; h[1]++)
+            for (h[2] = 0; h[0] + h[1] + h[2] < window; h[2]++) {
+                outcome_t o = attack(S, window, h, rule);
+                if (o.confirmed) continue;           /* not a theft */
+                if (o.att < best.att) {
+                    best = o;
+                    memcpy(best_hold, h, sizeof h[0] * 3);
+                }
+            }
+    return best;
+}
+
+static void test_attack(void)
+{
+    uint32_t h[3];
+    outcome_t o;
+    const uint32_t none[4] = { 0, 0, 0, 0 };
+    /* the split budget: theft costs more than the stake */
+    o = cheapest(100000, 34, RULE_SPLIT, h);
+    CHECK(o.att == 156385 && o.honest == 67470);
+    CHECK(h[0] == 31 && h[1] == 0 && h[2] == 0);
+    CHECK(o.att > 100000);
+    CHECK(o.honest <= 90000);                       /* never past the late budget */
+    /* one shared budget (the split switched off): the drain steals it */
+    o = cheapest(100000, 34, RULE_SHARED, h);
+    CHECK(o.att == 22347 && o.honest == 89984);
+    CHECK(h[0] == 8 && h[1] == 0 && h[2] == 21);
+    CHECK(o.att < 100000);
+    /* no climb (5.4 as first written): stolen for next to nothing */
+    o = cheapest(100000, 34, RULE_NO_CLIMB, h);
+    CHECK(o.att == 1829 && o.honest == 92);
+    /* unattacked: the path confirms, a block a step, for 123 sat */
+    {
+        uint32_t hold[4] = { 0, 0, 0, 0 };
+        gz_xc_path_t p;
+        uint64_t honest = 0;
+        uint32_t tip = 0;
+        CHECK(gz_xc_begin(&p, 100000, 34, 6, 0, 4, 150));
+        for (uint32_t i = 0; i < 4; i++) {
+            gz_xc_bid_t b;
+            CHECK(gz_xc_bid(&p, tip, 4 - i, 150, STEPS[i].vsize + GZ_XC_CHILD_VSIZE, STEPS[i].fee, 16, &b));
+            honest += b.fee;
+            p.paid += b.fee;
+            tip++;
+            gz_xc_tip(&p, tip, i + 1);
+            CHECK(p.L == 0);
+        }
+        CHECK(honest == 123);
+        (void)hold;
+    }
+    (void)none;
+}
+
+int main(void)
+{
+    test_rates();
+    test_path();
+    test_bid();
+    test_evict_and_servers();
+    test_attack();
+    return check_done();
+}
