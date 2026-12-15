@@ -1,0 +1,2 @@
+/usr/bin/ar qc libgazpacho_net_testkinds.a CMakeFiles/gazpacho_net_testkinds.dir/ports/net/noise.c.o CMakeFiles/gazpacho_net_testkinds.dir/ports/net/frame.c.o CMakeFiles/gazpacho_net_testkinds.dir/ports/net/conn.c.o CMakeFiles/gazpacho_net_testkinds.dir/ports/net/wipe.c.o CMakeFiles/gazpacho_net_testkinds.dir/ports/net/envelope.c.o CMakeFiles/gazpacho_net_testkinds.dir/ports/net/lnmsg.c.o CMakeFiles/gazpacho_net_testkinds.dir/ports/net/peers.c.o
+/usr/bin/ranlib libgazpacho_net_testkinds.a

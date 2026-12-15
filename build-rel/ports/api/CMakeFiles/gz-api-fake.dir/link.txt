@@ -1,0 +1,1 @@
+/usr/bin/gcc-13 -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/gz-api-fake.dir/link.d "CMakeFiles/gz-api-fake.dir/__/__/tools/gz-api-fake/main.c.o" -o gz-api-fake  libgazpacho_api_fake.a libgazpacho_api.a libgazpacho_llhttp.a /usr/lib/x86_64-linux-gnu/libcrypto.so

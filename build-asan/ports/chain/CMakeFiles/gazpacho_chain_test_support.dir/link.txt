@@ -1,0 +1,2 @@
+/usr/bin/ar qc libgazpacho_chain_test_support.a CMakeFiles/gazpacho_chain_test_support.dir/tests/test_support.c.o
+/usr/bin/ranlib libgazpacho_chain_test_support.a

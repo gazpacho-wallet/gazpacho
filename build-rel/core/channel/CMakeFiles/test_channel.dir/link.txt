@@ -1,0 +1,1 @@
+/usr/bin/gcc-13 -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/test_channel.dir/link.d CMakeFiles/test_channel.dir/__/__/tests/channel/test_channel.c.o -o test_channel  libgazpacho_channel.a ../../libgazpacho_signing.a ../../libgazpacho_core.a ../../_deps/secp256k1-zkp-build/src/libsecp256k1.a

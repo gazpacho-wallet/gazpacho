@@ -1,0 +1,2 @@
+/usr/bin/ar qc libtest_ns_var.a CMakeFiles/test_ns_var.dir/vectors_aux.c.o
+/usr/bin/ranlib libtest_ns_var.a

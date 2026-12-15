@@ -1,0 +1,1 @@
+/usr/bin/gcc-13 -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/test_tower_sched.dir/link.d CMakeFiles/test_tower_sched.dir/test_tower_sched.c.o -o test_tower_sched  ../../core/tower/libgazpacho_tower.a ../../signer/libgazpacho_signer_tower.a ../../_deps/secp256k1-zkp-build/src/libsecp256k1.a ../../libsodium/lib/libsodium.a

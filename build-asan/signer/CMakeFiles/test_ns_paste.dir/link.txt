@@ -1,0 +1,2 @@
+/usr/bin/ar qc libtest_ns_paste.a CMakeFiles/test_ns_paste.dir/tests/ns_paste.c.o
+/usr/bin/ranlib libtest_ns_paste.a

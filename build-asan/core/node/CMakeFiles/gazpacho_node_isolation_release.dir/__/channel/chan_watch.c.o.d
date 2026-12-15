@@ -1,0 +1,18 @@
+core/node/CMakeFiles/gazpacho_node_isolation_release.dir/__/channel/chan_watch.c.o: \
+ /root/gz/coordmerge/250/core/channel/chan_watch.c \
+ /root/gz/coordmerge/250/core/channel/include/gazpacho/channel_watch.h \
+ /root/gz/coordmerge/250/core/channel/include/gazpacho/channel.h \
+ /usr/lib/gcc/x86_64-linux-gnu/13/include/stddef.h \
+ /usr/lib/gcc/x86_64-linux-gnu/13/include/stdint.h \
+ /usr/lib/gcc/x86_64-linux-gnu/13/include/stdint-gcc.h \
+ /root/gz/coordmerge/250/build-asan/_deps/secp256k1-zkp-src/include/secp256k1.h \
+ /root/gz/coordmerge/250/core/channel/include/gazpacho/channel_rules.h \
+ /usr/include/string.h \
+ /usr/include/x86_64-linux-gnu/bits/libc-header-start.h \
+ /usr/include/features.h /usr/include/features-time64.h \
+ /usr/include/x86_64-linux-gnu/bits/wordsize.h \
+ /usr/include/x86_64-linux-gnu/bits/timesize.h /usr/include/stdc-predef.h \
+ /usr/include/x86_64-linux-gnu/sys/cdefs.h \
+ /usr/include/x86_64-linux-gnu/bits/long-double.h \
+ /usr/include/x86_64-linux-gnu/gnu/stubs.h \
+ /usr/include/x86_64-linux-gnu/gnu/stubs-64.h

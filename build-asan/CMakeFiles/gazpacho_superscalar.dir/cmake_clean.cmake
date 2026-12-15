@@ -1,0 +1,43 @@
+file(REMOVE_RECURSE
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/adaptor.c.o"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/adaptor.c.o.d"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/bech32m.c.o"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/bech32m.c.o.d"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/bip39.c.o"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/bip39.c.o.d"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/bolt11.c.o"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/bolt11.c.o.d"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/crypto_aead.c.o"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/crypto_aead.c.o.d"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/dw_state.c.o"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/dw_state.c.o.d"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/factory.c.o"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/factory.c.o.d"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/fee.c.o"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/fee.c.o.d"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/fee_estimator_static.c.o"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/fee_estimator_static.c.o.d"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/hd_key.c.o"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/hd_key.c.o.d"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/htlc_fee_bump.c.o"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/htlc_fee_bump.c.o.d"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/ladder.c.o"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/ladder.c.o.d"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/musig.c.o"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/musig.c.o.d"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/shachain.c.o"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/shachain.c.o.d"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/tapscript.c.o"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/tapscript.c.o.d"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/tx_builder.c.o"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/tx_builder.c.o.d"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/util.c.o"
+  "CMakeFiles/gazpacho_superscalar.dir/core/superscalar/src/util.c.o.d"
+  "libgazpacho_superscalar.a"
+  "libgazpacho_superscalar.pdb"
+)
+
+# Per-language clean rules from dependency scanning.
+foreach(lang C)
+  include(CMakeFiles/gazpacho_superscalar.dir/cmake_clean_${lang}.cmake OPTIONAL)
+endforeach()

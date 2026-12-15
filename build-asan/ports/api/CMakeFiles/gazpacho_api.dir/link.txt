@@ -1,0 +1,2 @@
+/usr/bin/ar qc libgazpacho_api.a CMakeFiles/gazpacho_api.dir/json.c.o CMakeFiles/gazpacho_api.dir/util.c.o CMakeFiles/gazpacho_api.dir/http.c.o CMakeFiles/gazpacho_api.dir/route.c.o CMakeFiles/gazpacho_api.dir/session.c.o CMakeFiles/gazpacho_api.dir/derive.c.o CMakeFiles/gazpacho_api.dir/events.c.o CMakeFiles/gazpacho_api.dir/status.c.o CMakeFiles/gazpacho_api.dir/peer.c.o CMakeFiles/gazpacho_api.dir/static.c.o CMakeFiles/gazpacho_api.dir/server.c.o CMakeFiles/gazpacho_api.dir/exit_names.c.o CMakeFiles/gazpacho_api.dir/static_files.c.o
+/usr/bin/ranlib libgazpacho_api.a

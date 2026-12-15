@@ -1,0 +1,2 @@
+/usr/bin/ar qc libgazpacho_close.a CMakeFiles/gazpacho_close.dir/close.c.o CMakeFiles/gazpacho_close.dir/close_member.c.o
+/usr/bin/ranlib libgazpacho_close.a

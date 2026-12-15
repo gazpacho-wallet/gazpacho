@@ -1,0 +1,1 @@
+/usr/bin/gcc-13 -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/gzp_silent_peer.dir/link.d CMakeFiles/gzp_silent_peer.dir/__/tests/program/silent_peer.c.o -o gzp_silent_peer  ../libgazpacho_net.a ../_deps/secp256k1-zkp-build/src/libsecp256k1.a /usr/lib/x86_64-linux-gnu/libcrypto.so

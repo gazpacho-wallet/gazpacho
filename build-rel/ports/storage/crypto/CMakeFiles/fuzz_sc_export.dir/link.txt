@@ -1,0 +1,1 @@
+/usr/bin/gcc-13 -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/fuzz_sc_export.dir/link.d CMakeFiles/fuzz_sc_export.dir/tests/fuzz_sc_export.c.o CMakeFiles/fuzz_sc_export.dir/tests/fuzz_main.c.o -o fuzz_sc_export  libgazpacho_storage_crypto_test.a ../../../libsodium/lib/libsodium.a ../../../_deps/utf8proc-build/libutf8proc.a

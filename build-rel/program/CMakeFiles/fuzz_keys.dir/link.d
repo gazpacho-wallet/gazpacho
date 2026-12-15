@@ -1,0 +1,172 @@
+fuzz_keys: \
+  /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/Scrt1.o \
+  /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crti.o \
+  /usr/lib/gcc/x86_64-linux-gnu/13/crtbeginS.o \
+  CMakeFiles/fuzz_keys.dir/__/tests/program/fuzz_keys.c.o \
+  libgazpacho_program_test.a \
+  ../signer/libgazpacho_signer.a \
+  ../core/node/libgazpacho_node_test.a \
+  ../libgazpacho_lobby.a \
+  ../core/exit/libgazpacho_exit.a \
+  ../core/close/libgazpacho_close.a \
+  ../core/payment/libgazpacho_payment.a \
+  ../core/channel/libgazpacho_channel.a \
+  ../core/onion/libgazpacho_onion.a \
+  ../libgazpacho_signing.a \
+  ../libgazpacho_net_testkinds.a \
+  ../libgazpacho_journal.a \
+  ../ports/storage/crypto/libgazpacho_storage_crypto_test.a \
+  ../libsodium/lib/libsodium.a \
+  ../_deps/utf8proc-build/libutf8proc.a \
+  ../ports/api/libgazpacho_api.a \
+  ../ports/api/libgazpacho_llhttp.a \
+  ../core/tree/libgazpacho_tree_import.a \
+  ../wallet/tx/libgazpacho_wallet_tx.a \
+  ../wallet/libgazpacho_wallet_keys.a \
+  ../libgazpacho_superscalar.a \
+  ../_deps/secp256k1-zkp-build/src/libsecp256k1.a \
+  ../core/funding/libgazpacho_funding.a \
+  ../core/tree/libgazpacho_tree.a \
+  ../libgazpacho_core.a \
+  ../ports/chain/libgazpacho_chain_curl.a \
+  ../ports/chain/libgazpacho_chain.a \
+  /usr/lib/x86_64-linux-gnu/libcrypto.so \
+  /usr/lib/x86_64-linux-gnu/libcurl.so \
+  /usr/lib/x86_64-linux-gnu/libcurl.so \
+  /usr/lib/gcc/x86_64-linux-gnu/13/libgcc.a \
+  /usr/lib/gcc/x86_64-linux-gnu/13/libgcc_s.so \
+  /usr/lib/gcc/x86_64-linux-gnu/13/libgcc_s.so \
+  /usr/lib/gcc/x86_64-linux-gnu/13/libgcc_s.so \
+  /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/libgcc_s.so.1 \
+  /usr/lib/gcc/x86_64-linux-gnu/13/libgcc.a \
+  /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/libc.so \
+  /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/libc.so \
+  /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/libc.so \
+  /usr/lib/x86_64-linux-gnu/libc.so.6 \
+  /usr/lib/x86_64-linux-gnu/libc_nonshared.a \
+  /lib64/ld-linux-x86-64.so.2 \
+  /usr/lib/gcc/x86_64-linux-gnu/13/libgcc.a \
+  /usr/lib/gcc/x86_64-linux-gnu/13/libgcc_s.so \
+  /usr/lib/gcc/x86_64-linux-gnu/13/libgcc_s.so \
+  /usr/lib/gcc/x86_64-linux-gnu/13/libgcc_s.so \
+  /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/libgcc_s.so.1 \
+  /usr/lib/gcc/x86_64-linux-gnu/13/libgcc.a \
+  /usr/lib/gcc/x86_64-linux-gnu/13/crtendS.o \
+  /usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crtn.o \
+  /usr/lib/x86_64-linux-gnu/libz.so.1 \
+  /usr/lib/x86_64-linux-gnu/libzstd.so.1 \
+  /lib64/ld-linux-x86-64.so.2
+
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/Scrt1.o:
+
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crti.o:
+
+/usr/lib/gcc/x86_64-linux-gnu/13/crtbeginS.o:
+
+CMakeFiles/fuzz_keys.dir/__/tests/program/fuzz_keys.c.o:
+
+libgazpacho_program_test.a:
+
+../signer/libgazpacho_signer.a:
+
+../core/node/libgazpacho_node_test.a:
+
+../libgazpacho_lobby.a:
+
+../core/exit/libgazpacho_exit.a:
+
+../core/close/libgazpacho_close.a:
+
+../core/payment/libgazpacho_payment.a:
+
+../core/channel/libgazpacho_channel.a:
+
+../core/onion/libgazpacho_onion.a:
+
+../libgazpacho_signing.a:
+
+../libgazpacho_net_testkinds.a:
+
+../libgazpacho_journal.a:
+
+../ports/storage/crypto/libgazpacho_storage_crypto_test.a:
+
+../libsodium/lib/libsodium.a:
+
+../_deps/utf8proc-build/libutf8proc.a:
+
+../ports/api/libgazpacho_api.a:
+
+../ports/api/libgazpacho_llhttp.a:
+
+../core/tree/libgazpacho_tree_import.a:
+
+../wallet/tx/libgazpacho_wallet_tx.a:
+
+../wallet/libgazpacho_wallet_keys.a:
+
+../libgazpacho_superscalar.a:
+
+../_deps/secp256k1-zkp-build/src/libsecp256k1.a:
+
+../core/funding/libgazpacho_funding.a:
+
+../core/tree/libgazpacho_tree.a:
+
+../libgazpacho_core.a:
+
+../ports/chain/libgazpacho_chain_curl.a:
+
+../ports/chain/libgazpacho_chain.a:
+
+/usr/lib/x86_64-linux-gnu/libcrypto.so:
+
+/usr/lib/x86_64-linux-gnu/libcurl.so:
+
+/usr/lib/x86_64-linux-gnu/libcurl.so:
+
+/usr/lib/gcc/x86_64-linux-gnu/13/libgcc.a:
+
+/usr/lib/gcc/x86_64-linux-gnu/13/libgcc_s.so:
+
+/usr/lib/gcc/x86_64-linux-gnu/13/libgcc_s.so:
+
+/usr/lib/gcc/x86_64-linux-gnu/13/libgcc_s.so:
+
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/libgcc_s.so.1:
+
+/usr/lib/gcc/x86_64-linux-gnu/13/libgcc.a:
+
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/libc.so:
+
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/libc.so:
+
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/libc.so:
+
+/usr/lib/x86_64-linux-gnu/libc.so.6:
+
+/usr/lib/x86_64-linux-gnu/libc_nonshared.a:
+
+/lib64/ld-linux-x86-64.so.2:
+
+/usr/lib/gcc/x86_64-linux-gnu/13/libgcc.a:
+
+/usr/lib/gcc/x86_64-linux-gnu/13/libgcc_s.so:
+
+/usr/lib/gcc/x86_64-linux-gnu/13/libgcc_s.so:
+
+/usr/lib/gcc/x86_64-linux-gnu/13/libgcc_s.so:
+
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/libgcc_s.so.1:
+
+/usr/lib/gcc/x86_64-linux-gnu/13/libgcc.a:
+
+/usr/lib/gcc/x86_64-linux-gnu/13/crtendS.o:
+
+/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu/crtn.o:
+
+/usr/lib/x86_64-linux-gnu/libz.so.1:
+
+/usr/lib/x86_64-linux-gnu/libzstd.so.1:
+
+/lib64/ld-linux-x86-64.so.2:

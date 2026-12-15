@@ -1,0 +1,7 @@
+{
+	"InstallScripts" : 
+	[
+		"/root/gz/coordmerge/250/build-asan/_deps/utf8proc-subbuild/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

@@ -1,0 +1,41 @@
+file(REMOVE_RECURSE
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/gazpacho/action.c.o"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/gazpacho/action.c.o.d"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/gazpacho/envelope.c.o"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/gazpacho/envelope.c.o.d"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/gazpacho/runner.c.o"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/gazpacho/runner.c.o.d"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/lobby/act.c.o"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/lobby/act.c.o.d"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/lobby/fit.c.o"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/lobby/fit.c.o.d"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/lobby/host.c.o"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/lobby/host.c.o.d"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/lobby/member.c.o"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/lobby/member.c.o.d"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/lobby/wire.c.o"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/lobby/wire.c.o.d"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/tree/checks.c.o"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/tree/checks.c.o.d"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/tree/exit.c.o"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/tree/exit.c.o.d"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/tree/gate.c.o"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/tree/gate.c.o.d"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/tree/model.c.o"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/tree/model.c.o.d"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/tree/payout.c.o"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/tree/payout.c.o.d"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/tree/sha256.c.o"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/tree/sha256.c.o.d"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/tree/shape.c.o"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/tree/shape.c.o.d"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/tree/terms.c.o"
+  "CMakeFiles/gazpacho_lobby_with_core.dir/core/tree/terms.c.o.d"
+  "libgazpacho_lobby_with_core.a"
+  "libgazpacho_lobby_with_core.pdb"
+)
+
+# Per-language clean rules from dependency scanning.
+foreach(lang C)
+  include(CMakeFiles/gazpacho_lobby_with_core.dir/cmake_clean_${lang}.cmake OPTIONAL)
+endforeach()

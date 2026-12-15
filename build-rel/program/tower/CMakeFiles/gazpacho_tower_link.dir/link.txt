@@ -1,0 +1,2 @@
+/usr/bin/ar qc libgazpacho_tower_link.a CMakeFiles/gazpacho_tower_link.dir/twlink.c.o CMakeFiles/gazpacho_tower_link.dir/twserve.c.o
+/usr/bin/ranlib libgazpacho_tower_link.a

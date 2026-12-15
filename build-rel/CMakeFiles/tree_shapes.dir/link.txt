@@ -1,0 +1,1 @@
+/usr/bin/gcc-13 -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/tree_shapes.dir/link.d CMakeFiles/tree_shapes.dir/tests/scale/tree_shapes.c.o -o tree_shapes  libgazpacho_superscalar.a _deps/secp256k1-zkp-build/src/libsecp256k1.a /usr/lib/x86_64-linux-gnu/libcrypto.so

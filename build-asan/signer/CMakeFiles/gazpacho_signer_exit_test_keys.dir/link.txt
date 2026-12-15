@@ -1,0 +1,2 @@
+/usr/bin/ar qc libgazpacho_signer_exit_test_keys.a CMakeFiles/gazpacho_signer_exit_test_keys.dir/tests/exit_test_keys.c.o
+/usr/bin/ranlib libgazpacho_signer_exit_test_keys.a

@@ -1,0 +1,1359 @@
+Start testing: Dec 14 20:18 UTC
+----------------------------------------------------------
+39/467 Testing: signing_decoders
+39/467 Test: signing_decoders
+Command: "/root/gz/coordmerge/250/build-rel/test_signing" "decoders"
+Directory: /root/gz/coordmerge/250/build-rel
+"signing_decoders" start time: Dec 14 20:18 UTC
+Output:
+----------------------------------------------------------
+  illegal-argument callbacks: 0
+RESULT: PASS (71 checks)
+<end of output>
+Test time =   0.01 sec
+----------------------------------------------------------
+Test Passed.
+"signing_decoders" end time: Dec 14 20:18 UTC
+"signing_decoders" time elapsed: 00:00:00
+----------------------------------------------------------
+
+15/467 Testing: node_release
+15/467 Test: node_release
+Command: "/root/gz/coordmerge/250/build-rel/test_node_release"
+Directory: /root/gz/coordmerge/250/build-rel
+"node_release" start time: Dec 14 20:18 UTC
+Output:
+----------------------------------------------------------
+RESULT: PASS (63 checks)
+<end of output>
+Test time =   0.02 sec
+----------------------------------------------------------
+Test Passed.
+"node_release" end time: Dec 14 20:18 UTC
+"node_release" time elapsed: 00:00:00
+----------------------------------------------------------
+
+38/467 Testing: signing_blocks
+38/467 Test: signing_blocks
+Command: "/root/gz/coordmerge/250/build-rel/test_signing" "blocks"
+Directory: /root/gz/coordmerge/250/build-rel
+"signing_blocks" start time: Dec 14 20:18 UTC
+Output:
+----------------------------------------------------------
+factory_verify_all: node 13 sig INVALID
+factory_build_tree: funding script is not the key-path P2TR of the root signers' MuSig2 key
+factory_build_tree: funding script is not the key-path P2TR of the root signers' MuSig2 key
+  illegal-argument callbacks: 0
+RESULT: PASS (239 checks)
+<end of output>
+Test time =   0.89 sec
+----------------------------------------------------------
+Test Passed.
+"signing_blocks" end time: Dec 14 20:18 UTC
+"signing_blocks" time elapsed: 00:00:00
+----------------------------------------------------------
+
+42/467 Testing: signing_faults
+42/467 Test: signing_faults
+Command: "/root/gz/coordmerge/250/build-rel/test_signing" "faults"
+Directory: /root/gz/coordmerge/250/build-rel
+"signing_faults" start time: Dec 14 20:18 UTC
+Output:
+----------------------------------------------------------
+  illegal-argument callbacks: 0
+RESULT: PASS (70 checks)
+<end of output>
+Test time =   1.51 sec
+----------------------------------------------------------
+Test Passed.
+"signing_faults" end time: Dec 14 20:18 UTC
+"signing_faults" time elapsed: 00:00:01
+----------------------------------------------------------
+
+40/467 Testing: signing_golden
+40/467 Test: signing_golden
+Command: "/root/gz/coordmerge/250/build-rel/test_signing" "golden"
+Directory: /root/gz/coordmerge/250/build-rel
+"signing_golden" start time: Dec 14 20:18 UTC
+Output:
+----------------------------------------------------------
+  illegal-argument callbacks: 0
+RESULT: PASS (1035 checks)
+<end of output>
+Test time =   4.34 sec
+----------------------------------------------------------
+Test Passed.
+"signing_golden" end time: Dec 14 20:18 UTC
+"signing_golden" time elapsed: 00:00:04
+----------------------------------------------------------
+
+44/467 Testing: signing_t1
+44/467 Test: signing_t1
+Command: "/root/gz/coordmerge/250/build-rel/test_signing" "t1"
+Directory: /root/gz/coordmerge/250/build-rel
+"signing_t1" start time: Dec 14 20:18 UTC
+Output:
+----------------------------------------------------------
+  illegal-argument callbacks: 0
+RESULT: PASS (38 checks)
+<end of output>
+Test time =   0.65 sec
+----------------------------------------------------------
+Test Passed.
+"signing_t1" end time: Dec 14 20:18 UTC
+"signing_t1" time elapsed: 00:00:00
+----------------------------------------------------------
+
+43/467 Testing: signing_honest
+43/467 Test: signing_honest
+Command: "/root/gz/coordmerge/250/build-rel/test_signing" "honest"
+Directory: /root/gz/coordmerge/250/build-rel
+"signing_honest" start time: Dec 14 20:18 UTC
+Output:
+----------------------------------------------------------
+  illegal-argument callbacks: 0
+RESULT: PASS (217 checks)
+<end of output>
+Test time =   8.22 sec
+----------------------------------------------------------
+Test Passed.
+"signing_honest" end time: Dec 14 20:18 UTC
+"signing_honest" time elapsed: 00:00:08
+----------------------------------------------------------
+
+12/467 Testing: node_lobby
+12/467 Test: node_lobby
+Command: "/root/gz/coordmerge/250/build-rel/test_node_lobby"
+Directory: /root/gz/coordmerge/250/build-rel
+"node_lobby" start time: Dec 14 20:18 UTC
+Output:
+----------------------------------------------------------
+COUNTED test_zero_balance_gate_composite: 55 checks, 0 failed
+  hostile: 20000 events, 144 batches on the host, 53 and 70 on the members
+node 1: an event returned 11 (error area 0x0001)
+node 1: an event returned 4 (error area 0x0001)
+node 1: an event returned 4 (error area 0x0001)
+RESULT: PASS (9200 checks)
+<end of output>
+Test time =  13.89 sec
+----------------------------------------------------------
+Test Passed.
+"node_lobby" end time: Dec 14 20:18 UTC
+"node_lobby" time elapsed: 00:00:13
+----------------------------------------------------------
+
+45/467 Testing: signing_crashes
+45/467 Test: signing_crashes
+Command: "/root/gz/coordmerge/250/build-rel/test_signing" "crashes"
+Directory: /root/gz/coordmerge/250/build-rel
+"signing_crashes" start time: Dec 14 20:18 UTC
+Output:
+----------------------------------------------------------
+  crash node 1 at release 1: done 1 complete 2 attempts 2 (the crashed member left out)
+  crash node 1 at release 19: done 1 complete 2 attempts 2 (the crashed member left out)
+  crash node 2 at release 1: done 1 complete 2 attempts 2 (the crashed member left out)
+  crash node 2 at release 19: done 1 complete 2 attempts 2 (the crashed member left out)
+  crash node 3 at release 1: done 1 complete 2 attempts 2 (the crashed member left out)
+  crash node 3 at release 19: done 1 complete 2 attempts 2 (the crashed member left out)
+  crashes: 240 runs, 240 crashes inside releases, 180 replayed proposals
+  illegal-argument callbacks: 0
+RESULT: PASS (722 checks)
+<end of output>
+Test time =  41.21 sec
+----------------------------------------------------------
+Test Passed.
+"signing_crashes" end time: Dec 14 20:19 UTC
+"signing_crashes" time elapsed: 00:00:41
+----------------------------------------------------------
+
+48/467 Testing: signing_g1
+48/467 Test: signing_g1
+Command: "/root/gz/coordmerge/250/build-rel/test_signing" "g1"
+Directory: /root/gz/coordmerge/250/build-rel
+"signing_g1" start time: Dec 14 20:19 UTC
+Output:
+----------------------------------------------------------
+  illegal-argument callbacks: 0
+RESULT: PASS (298 checks)
+<end of output>
+Test time =   1.21 sec
+----------------------------------------------------------
+Test Passed.
+"signing_g1" end time: Dec 14 20:19 UTC
+"signing_g1" time elapsed: 00:00:01
+----------------------------------------------------------
+
+46/467 Testing: signing_restores
+46/467 Test: signing_restores
+Command: "/root/gz/coordmerge/250/build-rel/test_signing" "restores"
+Directory: /root/gz/coordmerge/250/build-rel
+"signing_restores" start time: Dec 14 20:18 UTC
+Output:
+----------------------------------------------------------
+  restores: 192 runs, 410 repeated secret draws, 0 second contributions after a restore, 144 new key epochs
+  illegal-argument callbacks: 0
+RESULT: PASS (389 checks)
+<end of output>
+Test time =  38.50 sec
+----------------------------------------------------------
+Test Passed.
+"signing_restores" end time: Dec 14 20:19 UTC
+"signing_restores" time elapsed: 00:00:38
+----------------------------------------------------------
+
+49/467 Testing: signing_g2
+49/467 Test: signing_g2
+Command: "/root/gz/coordmerge/250/build-rel/test_signing" "g2"
+Directory: /root/gz/coordmerge/250/build-rel
+"signing_g2" start time: Dec 14 20:19 UTC
+Output:
+----------------------------------------------------------
+  illegal-argument callbacks: 0
+RESULT: PASS (819 checks)
+<end of output>
+Test time =   3.11 sec
+----------------------------------------------------------
+Test Passed.
+"signing_g2" end time: Dec 14 20:19 UTC
+"signing_g2" time elapsed: 00:00:03
+----------------------------------------------------------
+
+52/467 Testing: signing_fuzz_round_msg
+52/467 Test: signing_fuzz_round_msg
+Command: "/root/gz/coordmerge/250/build-rel/fuzz_round_msg" "200000"
+Directory: /root/gz/coordmerge/250/build-rel
+"signing_fuzz_round_msg" start time: Dec 14 20:19 UTC
+Output:
+----------------------------------------------------------
+RESULT: PASS (200000 inputs)
+<end of output>
+Test time =   0.45 sec
+----------------------------------------------------------
+Test Passed.
+"signing_fuzz_round_msg" end time: Dec 14 20:19 UTC
+"signing_fuzz_round_msg" time elapsed: 00:00:00
+----------------------------------------------------------
+
+53/467 Testing: signing_fuzz_round_msg_seed
+53/467 Test: signing_fuzz_round_msg_seed
+Command: "/root/gz/coordmerge/250/build-rel/fuzz_round_msg" "/root/gz/coordmerge/250/fuzz/corpus/round_msg/propose-4"
+Directory: /root/gz/coordmerge/250/build-rel
+"signing_fuzz_round_msg_seed" start time: Dec 14 20:19 UTC
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.01 sec
+----------------------------------------------------------
+Test Passed.
+"signing_fuzz_round_msg_seed" end time: Dec 14 20:19 UTC
+"signing_fuzz_round_msg_seed" time elapsed: 00:00:00
+----------------------------------------------------------
+
+54/467 Testing: signing_no_secret_export
+54/467 Test: signing_no_secret_export
+Command: "/usr/bin/sh" "-c" "nm -g "$1" > /dev/null && ! nm -g "$1" | grep -i -e inspect -e secnonce" "sh" "/root/gz/coordmerge/250/build-rel/libgazpacho_signing.a"
+Directory: /root/gz/coordmerge/250/build-rel
+"signing_no_secret_export" start time: Dec 14 20:19 UTC
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.33 sec
+----------------------------------------------------------
+Test Passed.
+"signing_no_secret_export" end time: Dec 14 20:19 UTC
+"signing_no_secret_export" time elapsed: 00:00:00
+----------------------------------------------------------
+
+55/467 Testing: signing_isolation
+55/467 Test: signing_isolation
+Command: "/usr/bin/sh" "/root/gz/coordmerge/250/tools/check-core-isolation.sh" "--allow" "/root/gz/coordmerge/250/tools/signing-allowed-calls.txt" "/root/gz/coordmerge/250/build-rel/libgazpacho_signing.a" "--sources" "/usr/bin/gcc-13" "-O3 -DNDEBUG -std=c11 -pedantic -Wvla -ffreestanding -fno-common -mgeneral-regs-only -I/root/gz/coordmerge/250/core/gazpacho/include -I/root/gz/coordmerge/250/core/signing/include -I/root/gz/coordmerge/250/core/tree/include -I/root/gz/coordmerge/250/build-rel/_deps/secp256k1-zkp-src/include" "/root/gz/coordmerge/250/core/signing/signing.c" "/root/gz/coordmerge/250/core/signing/sign_tx.c" "/root/gz/coordmerge/250/core/signing/round_msg.c"
+Directory: /root/gz/coordmerge/250/build-rel
+"signing_isolation" start time: Dec 14 20:19 UTC
+Output:
+----------------------------------------------------------
+PASS: /root/gz/coordmerge/250/build-rel/libgazpacho_signing.a calls nothing outside itself, holds no writable data, and has no system-call, clock, random or machine-state instructions
+<end of output>
+Test time =   2.73 sec
+----------------------------------------------------------
+Test Passed.
+"signing_isolation" end time: Dec 14 20:19 UTC
+"signing_isolation" time elapsed: 00:00:02
+----------------------------------------------------------
+
+68/467 Testing: valgrind_node_release
+68/467 Test: valgrind_node_release
+Command: "/usr/bin/valgrind" "--quiet" "--error-exitcode=9" "--track-origins=yes" "--leak-check=full" "/root/gz/coordmerge/250/build-rel/test_node_release"
+Directory: /root/gz/coordmerge/250/build-rel
+"valgrind_node_release" start time: Dec 14 20:19 UTC
+Output:
+----------------------------------------------------------
+RESULT: PASS (63 checks)
+<end of output>
+Test time =   5.76 sec
+----------------------------------------------------------
+Test Passed.
+"valgrind_node_release" end time: Dec 14 20:19 UTC
+"valgrind_node_release" time elapsed: 00:00:05
+----------------------------------------------------------
+
+77/467 Testing: net_envelope
+77/467 Test: net_envelope
+Command: "/root/gz/coordmerge/250/build-rel/test_net_envelope"
+Directory: /root/gz/coordmerge/250/build-rel
+"net_envelope" start time: Dec 14 20:19 UTC
+Output:
+----------------------------------------------------------
+RESULT: PASS (2267 checks)
+<end of output>
+Test time =   0.42 sec
+----------------------------------------------------------
+Test Passed.
+"net_envelope" end time: Dec 14 20:19 UTC
+"net_envelope" time elapsed: 00:00:00
+----------------------------------------------------------
+
+87/467 Testing: net_fuzz_envelope
+87/467 Test: net_fuzz_envelope
+Command: "/root/gz/coordmerge/250/build-rel/fuzz_envelope" "5000"
+Directory: /root/gz/coordmerge/250/build-rel
+"net_fuzz_envelope" start time: Dec 14 20:19 UTC
+Output:
+----------------------------------------------------------
+RESULT: PASS (5000 inputs)
+<end of output>
+Test time =   5.45 sec
+----------------------------------------------------------
+Test Passed.
+"net_fuzz_envelope" end time: Dec 14 20:19 UTC
+"net_fuzz_envelope" time elapsed: 00:00:05
+----------------------------------------------------------
+
+88/467 Testing: lobby_vectors
+88/467 Test: lobby_vectors
+Command: "/root/gz/coordmerge/250/build-rel/test_lobby_vectors"
+Directory: /root/gz/coordmerge/250/build-rel
+"lobby_vectors" start time: Dec 14 20:19 UTC
+Output:
+----------------------------------------------------------
+RESULT: PASS (257 checks)
+<end of output>
+Test time =   0.01 sec
+----------------------------------------------------------
+Test Passed.
+"lobby_vectors" end time: Dec 14 20:19 UTC
+"lobby_vectors" time elapsed: 00:00:00
+----------------------------------------------------------
+
+89/467 Testing: lobby
+89/467 Test: lobby
+Command: "/root/gz/coordmerge/250/build-rel/test_lobby"
+Directory: /root/gz/coordmerge/250/build-rel
+"lobby" start time: Dec 14 20:19 UTC
+Output:
+----------------------------------------------------------
+RESULT: PASS (11742 checks)
+<end of output>
+Test time =   1.94 sec
+----------------------------------------------------------
+Test Passed.
+"lobby" end time: Dec 14 20:19 UTC
+"lobby" time elapsed: 00:00:01
+----------------------------------------------------------
+
+90/467 Testing: lobby_v2
+90/467 Test: lobby_v2
+Command: "/root/gz/coordmerge/250/build-rel/test_lobby_v2"
+Directory: /root/gz/coordmerge/250/build-rel
+"lobby_v2" start time: Dec 14 20:19 UTC
+Output:
+----------------------------------------------------------
+  largest terms: outer 4096 bytes, current 390 bytes
+  lobby_opened    largest saved  4660 of  5300
+  terms_version   largest saved   494 of  1132
+  seat            largest saved   581 of   635
+  freeze          largest saved   496 of   504
+  lobby_ended     largest saved   429 of   440
+  terms_received  largest saved  4660 of  5300
+  joined          largest saved    74 of   424
+  ready_sent      largest saved   351 of   424
+  host_fault      largest saved   953 of  2225
+  start_sent      largest saved  5842 of 13496
+  start_received  largest saved   422 of   424
+  lobby_state     largest saved    71 of    77
+  seat_key        largest saved   147 of   157
+  watch_dropped   largest saved     0 of    85
+  payout_index    largest saved     0 of    90
+  start_sent      largest legal 13490 of 13496
+  largest terms: outer 4096 bytes, current 390 bytes
+RESULT: PASS (1233 checks)
+<end of output>
+Test time =   0.36 sec
+----------------------------------------------------------
+Test Passed.
+"lobby_v2" end time: Dec 14 20:19 UTC
+"lobby_v2" time elapsed: 00:00:00
+----------------------------------------------------------
+
+91/467 Testing: lobby_hostile
+91/467 Test: lobby_hostile
+Command: "/root/gz/coordmerge/250/build-rel/test_lobby_hostile" "200000" "1"
+Directory: /root/gz/coordmerge/250/build-rel
+"lobby_hostile" start time: Dec 14 20:19 UTC
+Output:
+----------------------------------------------------------
+hostile host: 200000 inputs, 148 lobbies; 65 reached Signing, 147 ended, 30 funded; 18256 records saved, 147946 sends, 20155 refusals, 2654 SET_SEATED, 90 hand-offs; 1508 signatures refused by the port, 838 NO_KEY notes; 3643 restores; largest list 55 actions, 125012 bytes
+hostile member: 200000 inputs, 783 lobbies; 783 ended; 11299 records saved, 42451 sends, 24082 refusals, 20936 CONNECT, 159 hand-offs, 1263 locked; 1116 signatures refused by the port, 1116 NO_KEY notes; 5774 restores; largest list 5 actions, 2056 bytes
+RESULT: PASS (17 checks)
+<end of output>
+Test time =  33.22 sec
+----------------------------------------------------------
+Test Passed.
+"lobby_hostile" end time: Dec 14 20:20 UTC
+"lobby_hostile" time elapsed: 00:00:33
+----------------------------------------------------------
+
+92/467 Testing: lobby_d2
+92/467 Test: lobby_d2
+Command: "/root/gz/coordmerge/250/build-rel/test_lobby_d2"
+Directory: /root/gz/coordmerge/250/build-rel
+"lobby_d2" start time: Dec 14 20:20 UTC
+Output:
+----------------------------------------------------------
+COUNTED test_design2_ready: 50 checks, 0 failed
+COUNTED test_interim_none: 24 checks, 0 failed
+COUNTED test_switch_s_a: 21 checks, 0 failed
+COUNTED test_duplicate_130: 18 checks, 0 failed
+COUNTED test_three_claims: 15 checks, 0 failed
+COUNTED test_host_rules: 48 checks, 0 failed
+COUNTED test_restarts: 13 checks, 0 failed
+COUNTED test_damaged_records: 28 checks, 0 failed
+COUNTED test_payout_retry: 11 checks, 0 failed
+COUNTED test_payout_pending: 13 checks, 0 failed
+COUNTED test_payout_range: 13 checks, 0 failed
+COUNTED test_interim_restore: 20 checks, 0 failed
+RESULT: PASS (274 checks)
+<end of output>
+Test time =   0.12 sec
+----------------------------------------------------------
+Test Passed.
+"lobby_d2" end time: Dec 14 20:20 UTC
+"lobby_d2" time elapsed: 00:00:00
+----------------------------------------------------------
+
+93/467 Testing: lobby_sim_profile_0
+93/467 Test: lobby_sim_profile_0
+Command: "/root/gz/coordmerge/250/build-rel/test_lobby_sim" "25" "0"
+Directory: /root/gz/coordmerge/250/build-rel
+"lobby_sim_profile_0" start time: Dec 14 20:20 UTC
+Output:
+----------------------------------------------------------
+sim: profile 0, 25 seeds, 0 failed; 25624 messages checked, 1928 starts, 472 readies; faults: 88 drops, 472 duplicates, 495 reorders, 2886 crashes, 2287 cuts; 0 invariant failures; 0 ended by the signing budget, 701 hand-offs resumed; 2485 SET_SEATED, 2603 CONNECT, 0 DISCONNECT
+RESULT: PASS (6 checks)
+<end of output>
+Test time =   3.17 sec
+----------------------------------------------------------
+Test Passed.
+"lobby_sim_profile_0" end time: Dec 14 20:20 UTC
+"lobby_sim_profile_0" time elapsed: 00:00:03
+----------------------------------------------------------
+
+51/467 Testing: signing_fuzz
+51/467 Test: signing_fuzz
+Command: "/root/gz/coordmerge/250/build-rel/fuzz_signing" "20000" "20"
+Directory: /root/gz/coordmerge/250/build-rel
+"signing_fuzz" start time: Dec 14 20:19 UTC
+Output:
+----------------------------------------------------------
+  decoder: 20000 inputs, 8139 accepted; journals: 1018 read, 2982 refused as corrupt; rounds: 20, 849 messages damaged
+RESULT: PASS (33176 checks)
+<end of output>
+Test time =  59.91 sec
+----------------------------------------------------------
+Test Passed.
+"signing_fuzz" end time: Dec 14 20:20 UTC
+"signing_fuzz" time elapsed: 00:00:59
+----------------------------------------------------------
+
+95/467 Testing: lobby_sim_profile_2
+95/467 Test: lobby_sim_profile_2
+Command: "/root/gz/coordmerge/250/build-rel/test_lobby_sim" "25" "2"
+Directory: /root/gz/coordmerge/250/build-rel
+"lobby_sim_profile_2" start time: Dec 14 20:20 UTC
+Output:
+----------------------------------------------------------
+sim: profile 2, 25 seeds, 0 failed; 10671 messages checked, 705 starts, 421 readies; faults: 33 drops, 180 duplicates, 211 reorders, 0 crashes, 2386 cuts; 0 invariant failures; 0 ended by the signing budget, 0 hand-offs resumed; 136 SET_SEATED, 136 CONNECT, 0 DISCONNECT
+RESULT: PASS (5 checks)
+<end of output>
+Test time =   1.36 sec
+----------------------------------------------------------
+Test Passed.
+"lobby_sim_profile_2" end time: Dec 14 20:20 UTC
+"lobby_sim_profile_2" time elapsed: 00:00:01
+----------------------------------------------------------
+
+96/467 Testing: lobby_sim_profile_3
+96/467 Test: lobby_sim_profile_3
+Command: "/root/gz/coordmerge/250/build-rel/test_lobby_sim" "25" "3"
+Directory: /root/gz/coordmerge/250/build-rel
+"lobby_sim_profile_3" start time: Dec 14 20:20 UTC
+Output:
+----------------------------------------------------------
+sim: profile 3, 25 seeds, 0 failed; 2807 messages checked, 169 starts, 411 readies; faults: 0 drops, 0 duplicates, 0 reorders, 0 crashes, 0 cuts; 0 invariant failures; 0 ended by the signing budget, 0 hand-offs resumed; 137 SET_SEATED, 137 CONNECT, 0 DISCONNECT
+RESULT: PASS (4 checks)
+<end of output>
+Test time =   0.50 sec
+----------------------------------------------------------
+Test Passed.
+"lobby_sim_profile_3" end time: Dec 14 20:20 UTC
+"lobby_sim_profile_3" time elapsed: 00:00:00
+----------------------------------------------------------
+
+94/467 Testing: lobby_sim_profile_1
+94/467 Test: lobby_sim_profile_1
+Command: "/root/gz/coordmerge/250/build-rel/test_lobby_sim" "25" "1"
+Directory: /root/gz/coordmerge/250/build-rel
+"lobby_sim_profile_1" start time: Dec 14 20:20 UTC
+Output:
+----------------------------------------------------------
+sim: profile 1, 25 seeds, 0 failed; 43727 messages checked, 1012 starts, 1445 readies; faults: 0 drops, 0 duplicates, 0 reorders, 8112 crashes, 0 cuts; 0 invariant failures; 0 ended by the signing budget, 568 hand-offs resumed; 6927 SET_SEATED, 7003 CONNECT, 0 DISCONNECT
+RESULT: PASS (5 checks)
+<end of output>
+Test time =   6.69 sec
+----------------------------------------------------------
+Test Passed.
+"lobby_sim_profile_1" end time: Dec 14 20:20 UTC
+"lobby_sim_profile_1" time elapsed: 00:00:06
+----------------------------------------------------------
+
+97/467 Testing: lobby_fuzz
+97/467 Test: lobby_fuzz
+Command: "/root/gz/coordmerge/250/build-rel/fuzz_lobby" "200000" "1"
+Directory: /root/gz/coordmerge/250/build-rel
+"lobby_fuzz" start time: Dec 14 20:20 UTC
+Output:
+----------------------------------------------------------
+fuzz: corpus of 27 inputs
+fuzz: 200000 inputs; accepted 10233 messages, 362 outer, 135 current, 14735 records
+RESULT: PASS (2 checks)
+<end of output>
+Test time =  13.59 sec
+----------------------------------------------------------
+Test Passed.
+"lobby_fuzz" end time: Dec 14 20:20 UTC
+"lobby_fuzz" time elapsed: 00:00:13
+----------------------------------------------------------
+
+99/467 Testing: lobby_model
+99/467 Test: lobby_model
+Command: "/usr/bin/python3" "-I" "/root/gz/coordmerge/250/tests/lobby/lobby_model.py" "check" "/root/gz/coordmerge/250/build-rel/lobby_model_driver" "30000" "1"
+Directory: /root/gz/coordmerge/250/build-rel
+"lobby_model" start time: Dec 14 20:20 UTC
+Output:
+----------------------------------------------------------
+model: 30000 cases, 10000 choose, 10000 rule, 10000 classify, 0 mismatches
+<end of output>
+Test time =   1.83 sec
+----------------------------------------------------------
+Test Passed.
+"lobby_model" end time: Dec 14 20:20 UTC
+"lobby_model" time elapsed: 00:00:01
+----------------------------------------------------------
+
+100/467 Testing: lobby_model_selftest
+100/467 Test: lobby_model_selftest
+Command: "/usr/bin/python3" "-I" "/root/gz/coordmerge/250/tests/lobby/lobby_model.py" "selftest"
+Directory: /root/gz/coordmerge/250/build-rel
+"lobby_model_selftest" start time: Dec 14 20:20 UTC
+Output:
+----------------------------------------------------------
+selftest: 17 cases, 0 failures
+<end of output>
+Test time =   0.10 sec
+----------------------------------------------------------
+Test Passed.
+"lobby_model_selftest" end time: Dec 14 20:20 UTC
+"lobby_model_selftest" time elapsed: 00:00:00
+----------------------------------------------------------
+
+109/467 Testing: lobby_isolation
+109/467 Test: lobby_isolation
+Command: "/usr/bin/sh" "/root/gz/coordmerge/250/tools/check-core-isolation.sh" "/root/gz/coordmerge/250/build-rel/libgazpacho_lobby_with_core.a" "--sources" "/usr/bin/gcc-13" "-O3 -DNDEBUG -std=c11 -pedantic -Wvla -ffreestanding -fno-common -mgeneral-regs-only -I/root/gz/coordmerge/250/core/gazpacho/include -I/root/gz/coordmerge/250/core/lobby/include -I/root/gz/coordmerge/250/core/tree/include" "/root/gz/coordmerge/250/core/lobby/act.c" "/root/gz/coordmerge/250/core/lobby/fit.c" "/root/gz/coordmerge/250/core/lobby/host.c" "/root/gz/coordmerge/250/core/lobby/member.c" "/root/gz/coordmerge/250/core/lobby/wire.c"
+Directory: /root/gz/coordmerge/250/build-rel
+"lobby_isolation" start time: Dec 14 20:20 UTC
+Output:
+----------------------------------------------------------
+PASS: /root/gz/coordmerge/250/build-rel/libgazpacho_lobby_with_core.a calls nothing outside itself, holds no writable data, and has no system-call, clock, random or machine-state instructions
+<end of output>
+Test time =   3.09 sec
+----------------------------------------------------------
+Test Passed.
+"lobby_isolation" end time: Dec 14 20:20 UTC
+"lobby_isolation" time elapsed: 00:00:03
+----------------------------------------------------------
+
+110/467 Testing: valgrind_lobby_vectors
+110/467 Test: valgrind_lobby_vectors
+Command: "/usr/bin/valgrind" "--quiet" "--error-exitcode=9" "--track-origins=yes" "--leak-check=full" "/root/gz/coordmerge/250/build-rel/test_lobby_vectors"
+Directory: /root/gz/coordmerge/250/build-rel
+"valgrind_lobby_vectors" start time: Dec 14 20:20 UTC
+Output:
+----------------------------------------------------------
+RESULT: PASS (257 checks)
+<end of output>
+Test time =   4.05 sec
+----------------------------------------------------------
+Test Passed.
+"valgrind_lobby_vectors" end time: Dec 14 20:20 UTC
+"valgrind_lobby_vectors" time elapsed: 00:00:04
+----------------------------------------------------------
+
+41/467 Testing: signing_model
+41/467 Test: signing_model
+Command: "/root/gz/coordmerge/250/build-rel/test_signing" "model"
+Directory: /root/gz/coordmerge/250/build-rel
+"signing_model" start time: Dec 14 20:18 UTC
+Output:
+----------------------------------------------------------
+  model: 120 runs, 29016 events, 1495 restarts, 417 replays, 1588 duplicates, 1263 drops; 120 completed, 0 ran out of attempts; 451840 checks, 0 violations
+  illegal-argument callbacks: 0
+RESULT: PASS (2149 checks)
+<end of output>
+Test time = 134.07 sec
+----------------------------------------------------------
+Test Passed.
+"signing_model" end time: Dec 14 20:20 UTC
+"signing_model" time elapsed: 00:02:14
+----------------------------------------------------------
+
+98/467 Testing: lobby_fuzz_seq
+98/467 Test: lobby_fuzz_seq
+Command: "/root/gz/coordmerge/250/build-rel/fuzz_lobby_seq" "5000" "1"
+Directory: /root/gz/coordmerge/250/build-rel
+"lobby_fuzz_seq" start time: Dec 14 20:20 UTC
+Output:
+----------------------------------------------------------
+fuzz_seq: 5000 scripts, 463744 steps; 29780 seats, 1011 inputs with a check, 55 starts, 1286 begins, 16299 restarts, 1740 members ended, 739 lobbies ended; 2568 joins refused at the creation cap, 7 budget timers in Signing, 644 connections refused by a full table, 54 unreadies for a closed gate
+RESULT: PASS (3 checks)
+<end of output>
+Test time =  38.51 sec
+----------------------------------------------------------
+Test Passed.
+"lobby_fuzz_seq" end time: Dec 14 20:21 UTC
+"lobby_fuzz_seq" time elapsed: 00:00:38
+----------------------------------------------------------
+
+112/467 Testing: valgrind_lobby_v2
+112/467 Test: valgrind_lobby_v2
+Command: "/usr/bin/valgrind" "--quiet" "--error-exitcode=9" "--track-origins=yes" "--leak-check=full" "/root/gz/coordmerge/250/build-rel/test_lobby_v2"
+Directory: /root/gz/coordmerge/250/build-rel
+"valgrind_lobby_v2" start time: Dec 14 20:20 UTC
+Output:
+----------------------------------------------------------
+  largest terms: outer 4096 bytes, current 390 bytes
+  lobby_opened    largest saved  4660 of  5300
+  terms_version   largest saved   494 of  1132
+  seat            largest saved   581 of   635
+  freeze          largest saved   496 of   504
+  lobby_ended     largest saved   429 of   440
+  terms_received  largest saved  4660 of  5300
+  joined          largest saved    74 of   424
+  ready_sent      largest saved   351 of   424
+  host_fault      largest saved   953 of  2225
+  start_sent      largest saved  5842 of 13496
+  start_received  largest saved   422 of   424
+  lobby_state     largest saved    71 of    77
+  seat_key        largest saved   147 of   157
+  watch_dropped   largest saved     0 of    85
+  payout_index    largest saved     0 of    90
+  start_sent      largest legal 13490 of 13496
+  largest terms: outer 4096 bytes, current 390 bytes
+RESULT: PASS (1233 checks)
+<end of output>
+Test time =  27.83 sec
+----------------------------------------------------------
+Test Passed.
+"valgrind_lobby_v2" end time: Dec 14 20:21 UTC
+"valgrind_lobby_v2" time elapsed: 00:00:27
+----------------------------------------------------------
+
+47/467 Testing: signing_errors
+47/467 Test: signing_errors
+Command: "/root/gz/coordmerge/250/build-rel/test_signing" "errors"
+Directory: /root/gz/coordmerge/250/build-rel
+"signing_errors" start time: Dec 14 20:18 UTC
+Output:
+----------------------------------------------------------
+  many rounds: 1000, each party starts again; refused identifiers held 992
+  illegal-argument callbacks: 0
+RESULT: PASS (1895 checks)
+<end of output>
+Test time = 155.88 sec
+----------------------------------------------------------
+Test Passed.
+"signing_errors" end time: Dec 14 20:21 UTC
+"signing_errors" time elapsed: 00:02:35
+----------------------------------------------------------
+
+114/467 Testing: valgrind_lobby_fuzz
+114/467 Test: valgrind_lobby_fuzz
+Command: "/usr/bin/valgrind" "--quiet" "--error-exitcode=9" "--track-origins=yes" "--leak-check=full" "/root/gz/coordmerge/250/build-rel/fuzz_lobby" "3000" "2"
+Directory: /root/gz/coordmerge/250/build-rel
+"valgrind_lobby_fuzz" start time: Dec 14 20:21 UTC
+Output:
+----------------------------------------------------------
+fuzz: corpus of 27 inputs
+fuzz: 3000 inputs; accepted 172 messages, 5 outer, 1 current, 233 records
+RESULT: PASS (2 checks)
+<end of output>
+Test time =  15.61 sec
+----------------------------------------------------------
+Test Passed.
+"valgrind_lobby_fuzz" end time: Dec 14 20:21 UTC
+"valgrind_lobby_fuzz" time elapsed: 00:00:15
+----------------------------------------------------------
+
+117/467 Testing: journal_edges
+117/467 Test: journal_edges
+Command: "/root/gz/coordmerge/250/build-rel/test_journal_edges"
+Directory: /root/gz/coordmerge/250/build-rel
+"journal_edges" start time: Dec 14 20:21 UTC
+Output:
+----------------------------------------------------------
+  every byte: 1069-byte journal, 19 entries, 3208 cuts and flips
+  open failure points: 21 runs
+RESULT: PASS (509 checks)
+<end of output>
+Test time =   0.16 sec
+----------------------------------------------------------
+Test Passed.
+"journal_edges" end time: Dec 14 20:21 UTC
+"journal_edges" time elapsed: 00:00:00
+----------------------------------------------------------
+
+113/467 Testing: valgrind_lobby_hostile
+113/467 Test: valgrind_lobby_hostile
+Command: "/usr/bin/valgrind" "--quiet" "--error-exitcode=9" "--track-origins=yes" "--leak-check=full" "/root/gz/coordmerge/250/build-rel/test_lobby_hostile" "3000" "2"
+Directory: /root/gz/coordmerge/250/build-rel
+"valgrind_lobby_hostile" start time: Dec 14 20:21 UTC
+Output:
+----------------------------------------------------------
+hostile host: 3000 inputs, 3 lobbies; 3 reached Signing, 2 ended, 0 funded; 265 records saved, 2107 sends, 332 refusals, 44 SET_SEATED, 3 hand-offs; 19 signatures refused by the port, 12 NO_KEY notes; 49 restores; largest list 35 actions, 69080 bytes
+hostile member: 3000 inputs, 14 lobbies; 14 ended; 179 records saved, 595 sends, 359 refusals, 275 CONNECT, 3 hand-offs, 24 locked; 25 signatures refused by the port, 25 NO_KEY notes; 83 restores; largest list 4 actions, 1353 bytes
+RESULT: PASS (15 checks)
+<end of output>
+Test time =  38.04 sec
+----------------------------------------------------------
+Test Passed.
+"valgrind_lobby_hostile" end time: Dec 14 20:21 UTC
+"valgrind_lobby_hostile" time elapsed: 00:00:38
+----------------------------------------------------------
+
+134/467 Testing: signing_bip327
+134/467 Test: signing_bip327
+Command: "/root/gz/coordmerge/250/build-rel/test_bip327"
+Directory: /root/gz/coordmerge/250/build-rel
+"signing_bip327" start time: Dec 14 20:21 UTC
+Output:
+----------------------------------------------------------
+  BIP 327 vectors: key aggregation, nonce generation and aggregation, signing and verification, tweaks, signature aggregation
+  illegal-argument callbacks: 1 (one expected: the invalid secret nonce)
+RESULT: PASS (179 checks)
+<end of output>
+Test time =   0.08 sec
+----------------------------------------------------------
+Test Passed.
+"signing_bip327" end time: Dec 14 20:21 UTC
+"signing_bip327" time elapsed: 00:00:00
+----------------------------------------------------------
+
+135/467 Testing: signing_bip341
+135/467 Test: signing_bip341
+Command: "/root/gz/coordmerge/250/build-rel/test_bip341"
+Directory: /root/gz/coordmerge/250/build-rel
+"signing_bip341" start time: Dec 14 20:21 UTC
+Output:
+----------------------------------------------------------
+RESULT: PASS (38 checks)
+<end of output>
+Test time =   0.02 sec
+----------------------------------------------------------
+Test Passed.
+"signing_bip341" end time: Dec 14 20:21 UTC
+"signing_bip341" time elapsed: 00:00:00
+----------------------------------------------------------
+
+136/467 Testing: signing_ctime
+136/467 Test: signing_ctime
+Command: "/usr/bin/valgrind" "--quiet" "--error-exitcode=9" "--track-origins=yes" "/root/gz/coordmerge/250/build-rel/test_signing_ctime"
+Directory: /root/gz/coordmerge/250/build-rel
+"signing_ctime" start time: Dec 14 20:21 UTC
+Output:
+----------------------------------------------------------
+  under valgrind: yes
+  sign_item: ok 1, reports 0
+  make_nonce: ok 1, reports 0
+  wipe_secrets: reports 0
+  illegal-argument callbacks: 0
+RESULT: PASS (10 checks)
+<end of output>
+Test time =  10.10 sec
+----------------------------------------------------------
+Test Passed.
+"signing_ctime" end time: Dec 14 20:22 UTC
+"signing_ctime" time elapsed: 00:00:10
+----------------------------------------------------------
+
+132/467 Testing: signing_wb
+132/467 Test: signing_wb
+Command: "/root/gz/coordmerge/250/build-rel/test_signing_wb"
+Directory: /root/gz/coordmerge/250/build-rel
+"signing_wb" start time: Dec 14 20:21 UTC
+Output:
+----------------------------------------------------------
+  short lists: 33 steps, 25 refused for room
+  padded rounds: 60 done, 84 refusals counted
+  illegal-argument callbacks: 0
+RESULT: PASS (11419 checks)
+<end of output>
+Test time =  30.74 sec
+----------------------------------------------------------
+Test Passed.
+"signing_wb" end time: Dec 14 20:22 UTC
+"signing_wb" time elapsed: 00:00:30
+----------------------------------------------------------
+
+138/467 Testing: signing_fuzz_replay_seeds
+138/467 Test: signing_fuzz_replay_seeds
+Command: "/root/gz/coordmerge/250/build-rel/fuzz_signing_replay" "/root/gz/coordmerge/250/fuzz/corpus/signing_replay/host-collecting" "/root/gz/coordmerge/250/fuzz/corpus/signing_replay/host-done" "/root/gz/coordmerge/250/fuzz/corpus/signing_replay/member-done" "/root/gz/coordmerge/250/fuzz/corpus/signing_replay/member-nonces" "/root/gz/coordmerge/250/fuzz/corpus/signing_replay/member-signed"
+Directory: /root/gz/coordmerge/250/build-rel
+"signing_fuzz_replay_seeds" start time: Dec 14 20:22 UTC
+Output:
+----------------------------------------------------------
+<end of output>
+Test time =   0.19 sec
+----------------------------------------------------------
+Test Passed.
+"signing_fuzz_replay_seeds" end time: Dec 14 20:22 UTC
+"signing_fuzz_replay_seeds" time elapsed: 00:00:00
+----------------------------------------------------------
+
+139/467 Testing: signing_c7_audit
+139/467 Test: signing_c7_audit
+Command: "/root/gz/coordmerge/250/build-rel/test_c7_audit"
+Directory: /root/gz/coordmerge/250/build-rel
+"signing_c7_audit" start time: Dec 14 20:22 UTC
+Output:
+----------------------------------------------------------
+A id 7082.. B id 1a37..; same outpoint: 1; same tree digest: 0; same check: 1 attempts 1 1
+member 1 rounds Active on O after both proposals: 1 (exposures 0)
+member 1 abort reason 11: yes
+member 1 abort queued to host: yes
+member 1 nonces for B moved to B's host: no
+after A: host A state 6, member 1 exposures 1
+member 1 partial-signature messages sent for B: 0; exposures 1; two trees on one outpoint: no
+RESULT C7-HELD
+RESULT: PASS (7 checks)
+<end of output>
+Test time =   0.35 sec
+----------------------------------------------------------
+Test Passed.
+"signing_c7_audit" end time: Dec 14 20:22 UTC
+"signing_c7_audit" time elapsed: 00:00:00
+----------------------------------------------------------
+
+184/467 Testing: tree_terms
+184/467 Test: tree_terms
+Command: "/root/gz/coordmerge/250/build-rel/core/tree/test_tree_terms"
+Directory: /root/gz/coordmerge/250/build-rel/core/tree
+"tree_terms" start time: Dec 14 20:22 UTC
+Output:
+----------------------------------------------------------
+RESULT: PASS (520 checks)
+<end of output>
+Test time =   0.20 sec
+----------------------------------------------------------
+Test Passed.
+"tree_terms" end time: Dec 14 20:22 UTC
+"tree_terms" time elapsed: 00:00:00
+----------------------------------------------------------
+
+191/467 Testing: fuzz_tree_terms
+191/467 Test: fuzz_tree_terms
+Command: "/root/gz/coordmerge/250/build-rel/core/tree/fuzz_tree_terms" "200000"
+Directory: /root/gz/coordmerge/250/build-rel/core/tree
+"fuzz_tree_terms" start time: Dec 14 20:22 UTC
+Output:
+----------------------------------------------------------
+RESULT: PASS (200000 inputs)
+<end of output>
+Test time =   0.18 sec
+----------------------------------------------------------
+Test Passed.
+"fuzz_tree_terms" end time: Dec 14 20:22 UTC
+"fuzz_tree_terms" time elapsed: 00:00:00
+----------------------------------------------------------
+
+350/467 Testing: signer_boundary_selftest
+350/467 Test: signer_boundary_selftest
+Command: "/usr/bin/python3" "-I" "/root/gz/coordmerge/250/signer/../tests/tools/test_check_signer_boundary.py"
+Directory: /root/gz/coordmerge/250/build-rel/signer
+"signer_boundary_selftest" start time: Dec 14 20:22 UTC
+Output:
+----------------------------------------------------------
+ok   the uses are exactly those in code outside signer/
+ok   report mode exits 0 with uses and no allow list
+ok   the report names the totals
+ok   the report shows each file
+ok   report mode shows growth
+ok   --fail fails on any use
+ok   --no-growth passes with the exact list
+ok   --no-growth passes with the written list
+ok   --no-growth fails on a new use
+ok   --no-growth fails on a higher count
+ok   --no-growth fails on a stale line
+ok   --no-growth fails on a stale count
+ok   report mode never fails
+ok   a new allow-list line fails against the merge base
+ok   a raised count fails against the merge base
+ok   the same list as the merge base passes
+ok   a shrunk list passes against the merge base
+ok   --fail passes with no use
+ok   a bad symbol list is an error
+ok   .inc, .cpp, .S, buildtools/, a continued string and the added symbols are seen
+ok   #define GZ_SG_VECTORS fails --report
+ok   #define GZ_SG_VECTORS fails --no-growth
+ok   #ifdef GZ_SG_VECTORS fails --report
+ok   #ifdef GZ_SG_VECTORS fails --no-growth
+ok   a gz_sgv_ name fails --report
+ok   a gz_sgv_ name fails --no-growth
+ok   the marker fails --report
+ok   the marker fails --no-growth
+ok   #include of signer.c fails --report
+ok   #include of signer.c fails --no-growth
+ok   #include of a signer .inc fails --report
+ok   #include of a signer .inc fails --no-growth
+ok   GZ_SG_VECTORS in a CMake file fails --report
+ok   GZ_SG_VECTORS in a CMake file fails --no-growth
+ok   -DGZ_SG_VECTORS in target_compile_options fails --report
+ok   -DGZ_SG_VECTORS in target_compile_options fails --no-growth
+ok   -DGZ_SG_VECTORS=1 in CMAKE_C_FLAGS fails --report
+ok   -DGZ_SG_VECTORS=1 in CMAKE_C_FLAGS fails --no-growth
+ok   a flag in a .cmake file fails --report
+ok   a flag in a .cmake file fails --no-growth
+ok   an ALIAS of the vectors build fails --report
+ok   an ALIAS of the vectors build fails --no-growth
+ok   $<TARGET_FILE:gazpacho_signer_vectors> fails --report
+ok   $<TARGET_FILE:gazpacho_signer_vectors> fails --no-growth
+ok   signer sources listed in a build file fails --report
+ok   signer sources listed in a build file fails --no-growth
+ok   a signer source by variable fails --report
+ok   a signer source by variable fails --no-growth
+ok   gz_sg##v_ token pasting fails --report
+ok   gz_sg##v_ token pasting fails --no-growth
+ok   ## gz_sg token pasting fails --report
+ok   ## gz_sg token pasting fails --no-growth
+ok   a comment naming the test build is not a hard finding
+ok   a tracked build-* folder, a spliced name, .cxx/.hpp/.hh/.s, digit separators and SuperScalar are seen
+ok   a tracked build-* folder's build file fails --report
+ok   a computed #include fails --report
+ok   GZ_SG_VECTORS spliced across lines fails --report
+ok   -DGZ_SG_VECTORS in a workflow fails --report
+ok   CFLAGS in a shell script fails --report
+ok   a CMake preset fails --report
+ok   a Dockerfile fails --report
+ok   a symbol removed against the merge base fails
+ok   the same symbols plus one, reordered comments, pass
+RESULT: PASS
+<end of output>
+Test time =  17.98 sec
+----------------------------------------------------------
+Test Passed.
+"signer_boundary_selftest" end time: Dec 14 20:22 UTC
+"signer_boundary_selftest" time elapsed: 00:00:17
+----------------------------------------------------------
+
+365/467 Testing: program_lobby_keys
+365/467 Test: program_lobby_keys
+Command: "/root/gz/coordmerge/250/build-rel/program/test_program_lobby_keys"
+Directory: /root/gz/coordmerge/250/build-rel/program
+"program_lobby_keys" start time: Dec 14 20:22 UTC
+Output:
+----------------------------------------------------------
+237 checks, 0 failures
+<end of output>
+Test time =   0.07 sec
+----------------------------------------------------------
+Test Passed.
+"program_lobby_keys" end time: Dec 14 20:22 UTC
+"program_lobby_keys" time elapsed: 00:00:00
+----------------------------------------------------------
+
+374/467 Testing: lobby_send_whole_gone
+374/467 Test: lobby_send_whole_gone
+Command: "/usr/bin/sh" "/root/gz/coordmerge/250/tools/check-send-whole.sh" "/root/gz/coordmerge/250"
+Directory: /root/gz/coordmerge/250/build-rel/program
+"lobby_send_whole_gone" start time: Dec 14 20:22 UTC
+Output:
+----------------------------------------------------------
+check-send-whole: the lobby's SEND bridge is gone
+check-send-whole: the signing engine's SEND bridge is gone
+check-send-whole: the simulator's whole-message network is gone
+<end of output>
+Test time =   1.33 sec
+----------------------------------------------------------
+Test Passed.
+"lobby_send_whole_gone" end time: Dec 14 20:22 UTC
+"lobby_send_whole_gone" time elapsed: 00:00:01
+----------------------------------------------------------
+
+381/467 Testing: program_release_build
+381/467 Test: program_release_build
+Command: "/usr/bin/python3" "-I" "/root/gz/coordmerge/250/tests/program/release_build.py" "/root/gz/coordmerge/250/build-rel/program/gazpacho" "/root/gz/coordmerge/250/build-rel/program/gazpacho-test" "/root/gz/coordmerge/250/build-rel/program/release_build" "/root/gz/coordmerge/250/build-rel/signer/test_signer_vectors"
+Directory: /root/gz/coordmerge/250/build-rel/program
+"program_release_build" start time: Dec 14 20:22 UTC
+Output:
+----------------------------------------------------------
+ok   the release binary names no seeded source and no test code []
+ok   the check would see them: the test build has each of ('gzp_keys_lobby_raw', 'gzp_testping', 'gzp_standin_fail_at', 'gzp_standin_put_restore', 'gzp_standin_test_hooks') (missing [])
+ok   the release binary holds no test option name, test usage line, test-timer line or payload format []
+ok   the check would see them: the test build has each (missing [])
+ok   the test build's --test-* names are found (83)
+ok   TEST_STRINGS lists every --test-* name of the test build (missing [])
+ok   the release binary holds no --test-* name at all []
+ok   the checks would see an unlisted --test-* name in a binary
+ok   the key port's command gate is in both builds (missing [])
+ok   gazpacho holds no part of the signer's vectors build []
+ok   gazpacho-test holds no part of the signer's vectors build []
+ok   the check would see it: test_signer_vectors holds the marker by name and by text
+ok   the release build refuses --test-* (exit 2)
+ok   the release build refuses --test-never-fund (exit 2)
+ok   the release build refuses --test-fund-after-blocks (exit 2)
+ok   the release build refuses --test-replace-funding (exit 2)
+ok   the release build refuses --test-funding-rate (exit 2)
+ok   the release build refuses --test-funding-child (exit 2)
+ok   the release build refuses --test-withhold-ack (exit 2)
+ok   the release build refuses --test-replay-propose (exit 2)
+ok   the release build refuses --test-abort-after-partials (exit 2)
+ok   the release build refuses --test-abort-reuse-outpoint (exit 2)
+ok   the release build refuses --test-unfinished-ms (exit 2)
+ok   the release build refuses --test-withhold-result (exit 2)
+ok   the release build refuses --test-idle-ms (exit 2)
+ok   the release build refuses each of the test build's 83 --test-* names []
+ok   the release host serves its interface, locked, before any node
+ok   the release host is set up through its API (200)
+ok   a test-build member connects to the release host
+ok   the connection stays up (an unknown odd kind is ignored)
+ok   its kind-32767 pings never reach the release node (no ping record in its journal)
+PASS: release build
+<end of output>
+Test time =  14.72 sec
+----------------------------------------------------------
+Test Passed.
+"program_release_build" end time: Dec 14 20:22 UTC
+"program_release_build" time elapsed: 00:00:14
+----------------------------------------------------------
+
+111/467 Testing: valgrind_lobby
+111/467 Test: valgrind_lobby
+Command: "/usr/bin/valgrind" "--quiet" "--error-exitcode=9" "--track-origins=yes" "--leak-check=full" "/root/gz/coordmerge/250/build-rel/test_lobby"
+Directory: /root/gz/coordmerge/250/build-rel
+"valgrind_lobby" start time: Dec 14 20:20 UTC
+Output:
+----------------------------------------------------------
+RESULT: PASS (11742 checks)
+<end of output>
+Test time = 110.63 sec
+----------------------------------------------------------
+Test Passed.
+"valgrind_lobby" end time: Dec 14 20:22 UTC
+"valgrind_lobby" time elapsed: 00:01:50
+----------------------------------------------------------
+
+137/467 Testing: signing_fuzz_replay
+137/467 Test: signing_fuzz_replay
+Command: "/root/gz/coordmerge/250/build-rel/fuzz_signing_replay" "20000"
+Directory: /root/gz/coordmerge/250/build-rel
+"signing_fuzz_replay" start time: Dec 14 20:22 UTC
+Output:
+----------------------------------------------------------
+RESULT: PASS (20000 inputs)
+<end of output>
+Test time =  48.12 sec
+----------------------------------------------------------
+Test Passed.
+"signing_fuzz_replay" end time: Dec 14 20:22 UTC
+"signing_fuzz_replay" time elapsed: 00:00:48
+----------------------------------------------------------
+
+395/467 Testing: program_envelope
+395/467 Test: program_envelope
+Command: "/usr/bin/python3" "-I" "/root/gz/coordmerge/250/tests/program/envelope.py" "/root/gz/coordmerge/250/build-rel/program/gazpacho-test" "/root/gz/coordmerge/250/build-rel/program/envelope"
+Directory: /root/gz/coordmerge/250/build-rel/program
+"program_envelope" start time: Dec 14 20:22 UTC
+Output:
+----------------------------------------------------------
+ok   1, 3: kind-32767 pings answered with 60,000-byte replies
+ok   3: each padded reply reached the member's engine whole
+ok   2: an unknown odd kind is ignored, the connection kept
+ok   2: an unknown even kind: the host closes the connection
+ok   2: the member connects again
+ok   3: the host sends 200,010 bytes of kind 28 (over 65,495: only as parts)
+ok   3: the member puts the parts together; its node takes the lobby kind (no slot: counted)
+ok   3: the connection is kept
+ok   4: a member message over 65,495 bytes is fatal for the incarnation
+ok   4: the member restarts from storage
+ok   1, 3: the acknowledgements came back and were saved (3)
+ok   member: no node-error line
+ok   host: no node-error line
+PASS: envelope
+<end of output>
+Test time =   3.16 sec
+----------------------------------------------------------
+Test Passed.
+"program_envelope" end time: Dec 14 20:22 UTC
+"program_envelope" time elapsed: 00:00:03
+----------------------------------------------------------
+
+466/467 Testing: program_signing_setting
+466/467 Test: program_signing_setting
+Command: "/usr/bin/python3" "-I" "/root/gz/coordmerge/250/tests/program/signing_setting.py" "/root/gz/coordmerge/250/build-rel/program/gazpacho-test" "/root/gz/coordmerge/250/build-rel/program/signing_setting"
+Directory: /root/gz/coordmerge/250/build-rel/program
+"program_signing_setting" start time: Dec 14 20:22 UTC
+Output:
+----------------------------------------------------------
+ok   the host starts
+ok   1: three members start
+ok   1: m1 has at_join in force, from its option
+ok   1: auto as a plain command: 403 (not the API's PUT /signing)
+ok   1: auto as an API request without the echo: 409 confirm_mismatch
+ok   1: auto with the echo, as an API request: 200, saved
+ok   2: restarted with --member-signing at-join, m1 has the saved auto in force
+ok   2: m1 readies by itself, with no passphrase
+ok   2: and the lobby reaches Funding with it
+ok   3: at_join saved (a narrowing needs no echo)
+ok   3: restarted with --member-signing auto, m1 has the saved at_join in force
+ok   3: m1 joins the second lobby and is not counted (at_join: no passphrase yet)
+ok   3: it never readies, and the host runs no check
+ok   signing setting: no node-error, repair or fatal line in any process
+PASS: signing_setting
+<end of output>
+Test time =   5.02 sec
+----------------------------------------------------------
+Test Passed.
+"program_signing_setting" end time: Dec 14 20:22 UTC
+"program_signing_setting" time elapsed: 00:00:05
+----------------------------------------------------------
+
+409/467 Testing: program_signing
+409/467 Test: program_signing
+Command: "/usr/bin/python3" "-I" "/root/gz/coordmerge/250/tests/program/signing.py" "/root/gz/coordmerge/250/build-rel/program/gazpacho-test" "/root/gz/coordmerge/250/build-rel/program/signing"
+Directory: /root/gz/coordmerge/250/build-rel/program
+"program_signing" start time: Dec 14 20:22 UTC
+Output:
+----------------------------------------------------------
+ok   1: the host starts
+ok   1: the lobby opens
+ok   1: four members start
+ok   1: the AT_JOIN member is seated
+ok   1: K1: no factory key at the AT_JOIN member's join
+ok   1: K1: its factory key is derived at its first ready, with the passphrase
+ok   1: the member with another chain view refuses the proposal (reason 9)
+ok   1: the host blames it: Retry, one member named
+ok   1: the attempt over, the AT_JOIN member's scoped secret is forgotten
+ok   1: back at the ready check the AT_JOIN member is locked
+ok   1: the host reaches Funding
+ok   1: m1 reaches Funding
+ok   1: m2 reaches Funding
+ok   1: m3 reaches Funding
+ok   1: m1 never refuses
+ok   1: m2 never refuses
+ok   1: m3 never refuses
+ok   1: the refusing member, still in the lobby, was chosen once only
+ok   1: the first attempt with four members, the one that is signed with three
+ok   1: one Funding outcome on the host
+ok   1: one Funding outcome on m1
+ok   1: one Funding outcome on m2
+ok   1: one Funding outcome on m3
+ok   1: the AT_JOIN member's scoped secret is forgotten once its signed round is over
+ok   1: no node-error, repair or fatal line in any process
+ok   1: no illegal-argument report from secp256k1
+ok   1: the host's attempt: round_proposal, round_started and the guard in one batch
+ok   1: the last ack and the lobby's Funding in one batch (rule 2)
+ok   1: the refused attempt's end and the lobby's Retry in one batch
+ok   1: m1 saved its round: proposal, nonces' round_started with the guard, exposure, the finals
+ok   1: m1: round_completed (its ack) and the lobby's Funding in one batch (rule 2)
+ok   1: m1: its exit_plan in its ack's batch (exit.md 3.3, 6.6)
+ok   1: m1: no exit_plan before its first ack
+ok   1: m1's funding engine writes funding_status from its ack
+ok   1: K1: m1 saved seat_key once, with its first ready
+ok   1: K1: m1 derived its factory key once
+ok   1: m2 saved its round: proposal, nonces' round_started with the guard, exposure, the finals
+ok   1: m2: round_completed (its ack) and the lobby's Funding in one batch (rule 2)
+ok   1: m2: its exit_plan in its ack's batch (exit.md 3.3, 6.6)
+ok   1: m2: no exit_plan before its first ack
+ok   1: m2's funding engine writes funding_status from its ack
+ok   1: K1: m2 saved seat_key once, with its first ready
+ok   1: K1: m2 derived its factory key once
+ok   1: m3 saved its round: proposal, nonces' round_started with the guard, exposure, the finals
+ok   1: m3: round_completed (its ack) and the lobby's Funding in one batch (rule 2)
+ok   1: m3: its exit_plan in its ack's batch (exit.md 3.3, 6.6)
+ok   1: m3: no exit_plan before its first ack
+ok   1: m3's funding engine writes funding_status from its ack
+ok   1: K1: m3 saved seat_key once, with its first ready
+ok   1: K1: m3 derived its factory key once
+ok   1: the refusing member writes no funding_status
+ok   1: the refusing member saved no round and released nothing
+ok   2: every process starts again
+ok   2: the host shows Funding again
+ok   2: m1 shows Funding again
+ok   2: m2 shows Funding again
+ok   2: m3 shows Funding again
+ok   2: nothing is begun or reported again
+ok   2: no node-error, repair or fatal line in any process
+ok   2: no illegal-argument report from secp256k1
+PASS: signing
+<end of output>
+Test time =  10.86 sec
+----------------------------------------------------------
+Test Passed.
+"program_signing" end time: Dec 14 20:22 UTC
+"program_signing" time elapsed: 00:00:10
+----------------------------------------------------------
+
+115/467 Testing: valgrind_lobby_fuzz_seq
+115/467 Test: valgrind_lobby_fuzz_seq
+Command: "/usr/bin/valgrind" "--quiet" "--error-exitcode=9" "--track-origins=yes" "--leak-check=full" "/root/gz/coordmerge/250/build-rel/fuzz_lobby_seq" "300" "2"
+Directory: /root/gz/coordmerge/250/build-rel
+"valgrind_lobby_fuzz_seq" start time: Dec 14 20:21 UTC
+Output:
+----------------------------------------------------------
+fuzz_seq: 300 scripts, 27801 steps; 1756 seats, 60 inputs with a check, 3 starts, 87 begins, 971 restarts, 110 members ended, 36 lobbies ended; 144 joins refused at the creation cap, 0 budget timers in Signing, 33 connections refused by a full table, 3 unreadies for a closed gate
+RESULT: PASS (1 checks)
+<end of output>
+Test time = 129.02 sec
+----------------------------------------------------------
+Test Passed.
+"valgrind_lobby_fuzz_seq" end time: Dec 14 20:23 UTC
+"valgrind_lobby_fuzz_seq" time elapsed: 00:02:09
+----------------------------------------------------------
+
+406/467 Testing: program_lobby
+406/467 Test: program_lobby
+Command: "/usr/bin/python3" "-I" "/root/gz/coordmerge/250/tests/program/lobby.py" "/root/gz/coordmerge/250/build-rel/program/gazpacho-test" "/root/gz/coordmerge/250/build-rel/program/lobby"
+Directory: /root/gz/coordmerge/250/build-rel/program
+"program_lobby" start time: Dec 14 20:22 UTC
+Output:
+----------------------------------------------------------
+ok   1 (run-1): the host starts
+ok   1 (run-1): two lobbies open on one host
+ok   1 (run-1): five members start
+ok   1 (run-1): the host shows Funding in both lobbies
+ok   1 (run-1): m1 shows Funding in its lobbies
+ok   1 (run-1): m2 shows Funding in its lobbies
+ok   1 (run-1): m3 shows Funding in its lobbies
+ok   1 (run-1): m4 shows Funding in its lobbies
+ok   1 (run-1): the member in both lobbies has two keys [1, 3]
+ok   1 (run-1): and two links, where a member of one lobby has one
+ok   1 (run-1): the member whose conditions are not met refuses: told, never joined, never seated
+ok   1 (run-1): one hand-off to the stand-in per lobby and node
+ok   1 (run-1): and its outcome back, once
+ok   1 (run-1): no node-error, repair or fatal line in any process
+ok   1 (run-1): a slot's first batch on the host: key_index, guard, slot_opened, local_ids, lobby_opened, and its activity entry
+ok   1 (run-1): each start's batch holds its activity entry (ready_check_run)
+ok   1 (run-1): and on a member: key_index, guard, slot_opened, local_ids
+ok   1 (run-1): the round's end and the lobby's Funding are one batch
+ok   1 (run-1): one start per lobby, no slot closed
+ok   1 (run-2): the host starts
+ok   1 (run-2): two lobbies open on one host
+ok   1 (run-2): five members start
+ok   1 (run-2): the host shows Funding in both lobbies
+ok   1 (run-2): m1 shows Funding in its lobbies
+ok   1 (run-2): m2 shows Funding in its lobbies
+ok   1 (run-2): m3 shows Funding in its lobbies
+ok   1 (run-2): m4 shows Funding in its lobbies
+ok   1 (run-2): the member in both lobbies has two keys [1, 3]
+ok   1 (run-2): and two links, where a member of one lobby has one
+ok   1 (run-2): the member whose conditions are not met refuses: told, never joined, never seated
+ok   1 (run-2): one hand-off to the stand-in per lobby and node
+ok   1 (run-2): and its outcome back, once
+ok   1 (run-2): no node-error, repair or fatal line in any process
+ok   1 (run-2): a slot's first batch on the host: key_index, guard, slot_opened, local_ids, lobby_opened, and its activity entry
+ok   1 (run-2): each start's batch holds its activity entry (ready_check_run)
+ok   1 (run-2): and on a member: key_index, guard, slot_opened, local_ids
+ok   1 (run-2): the round's end and the lobby's Funding are one batch
+ok   1 (run-2): one start per lobby, no slot closed
+ok   2: the host and three members start
+ok   2: the host is killed once start_sent is durable, before any start leaves
+ok   2: no member was sent a start
+ok   2: storage holds start_sent and nothing of the round
+ok   2: the host starts again on the same folder
+ok   2: and hands its saved start to the stand-in again
+ok   2: SET_SEATED for every seat precedes the first member's reconnect
+ok   2: a member is killed once start_received is durable
+ok   2: before it handed anything over
+ok   2: restarted, it hands its saved start over again
+ok   2: and the lobby reaches Funding on every side
+ok   2: each hand-off again happened once
+ok   2: no node-error, repair or fatal line in any process
+ok   2: one start_sent on the host and one start_received on the member, in all
+ok   3: the host and three members start
+ok   3: with a storage failure on the host and on a member the lobby still reaches Funding
+ok   3: one restart in process for each failure, none elsewhere
+ok   3: a storage failure is no node error
+ok   3: nothing is saved twice (one lobby_opened, slot_opened, start_sent; one joined, start_received)
+ok   4: the stand-in reports Retry
+ok   4: on the member too
+ok   4: the member restarts
+ok   4: and does not hand its spent start over again (B2)
+ok   4: the signing budget spent with no round in flight: the lobby cancels, reason 3
+ok   4: every member ends Failed
+ok   4: no node-error, repair or fatal line in any process
+ok   4: the retry in one batch with the round's end; the end in one batch with slot_closed
+ok   5: the lobby is Signing before its deadline
+ok   5: restarted in Signing, the host fails its unfinished attempt
+ok   5: and cancels at once for the deadline, reason 1 (B4)
+ok   5: nothing is handed over again
+ok   5: its members learn the end from the tombstone when they reconnect and say hello
+ok   5: no node-error, repair or fatal line in any process
+ok   5: a member's end is one batch: lobby_ended, its round's end, slot_closed
+ok   6: two lobbies are Signing
+ok   6: a chosen member's leave during a round reaches the stand-in
+ok   6: the person cancels during a round: Cancelled, reason 2
+ok   6: the members end Cancelled
+ok   6: a member that never gets the cancel stays as it was
+ok   6: the other lobby goes on
+ok   6: restarted without the drop, it says hello to the tombstone and ends Cancelled
+ok   6: its other lobby is untouched
+ok   6: no node-error, repair or fatal line in any process
+ok   6: one batch on the host holds lobby_ended, the stand-in's round end and slot_closed
+ok   7: the host and four members start
+ok   7: locked members hold seats and are not counted Ready
+ok   7: with its minimum met only by locked members the host starts no check
+ok   7: unlocked, the member readies and is counted
+ok   7: locked again, it says unready (reason 3, locked) and leaves the count
+ok   7: unlocked, it readies again
+ok   7: ready with the passphrase in one lobby: its check runs, to Funding
+ok   7: after its round the scoped secret is forgotten
+ok   7: the other lobby, not readied, ran no check
+ok   7: the member restarts
+ok   7: after a restart the lobby waits for the person
+ok   7: readied with the passphrase, that lobby runs its check too, and its secret is forgotten after
+ok   7: no node-error, repair or fatal line in any process
+ok   8: the member joins one lobby (key pair 1 and 2)
+ok   8: after the backup it joins a second (key pair 3 and 4)
+ok   8: the device's guard: counter 2, epoch 0 up to index 4 ([(2, 1, 2, {0: 4})])
+ok   8: storage keeps a guard file (sealed, guard.gzg)
+ok   8: the backup is put back as a restore, and the member starts
+ok   8: the restored start is given the guard file (counter 2)
+ok   8: the restore batch's guard counter is above the device's (3)
+ok   8: it lists epoch 0 up to index 4, the second lobby's keys, and one new epoch ((3, 1, 3, {0: 4, 563553959: 0}))
+ok   8: no node-error, repair or fatal line in any process
+PASS: lobby
+<end of output>
+Test time = 126.80 sec
+----------------------------------------------------------
+Test Passed.
+"program_lobby" end time: Dec 14 20:24 UTC
+"program_lobby" time elapsed: 00:02:06
+----------------------------------------------------------
+

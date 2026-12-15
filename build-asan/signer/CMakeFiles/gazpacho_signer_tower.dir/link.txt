@@ -1,0 +1,2 @@
+/usr/bin/ar qc libgazpacho_signer_tower.a CMakeFiles/gazpacho_signer_tower.dir/tower.c.o
+/usr/bin/ranlib libgazpacho_signer_tower.a

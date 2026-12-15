@@ -1,0 +1,1 @@
+/usr/bin/gcc-13 -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/fuzz_api_json.dir/link.d CMakeFiles/fuzz_api_json.dir/__/__/tests/api/fuzz_api_json.c.o CMakeFiles/fuzz_api_json.dir/__/__/tests/net/fuzz_main.c.o -o fuzz_api_json  libgazpacho_api_fake.a libgazpacho_api.a libgazpacho_llhttp.a /usr/lib/x86_64-linux-gnu/libcrypto.so

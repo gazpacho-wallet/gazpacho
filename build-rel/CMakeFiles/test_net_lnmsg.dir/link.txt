@@ -1,0 +1,1 @@
+/usr/bin/gcc-13 -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/test_net_lnmsg.dir/link.d CMakeFiles/test_net_lnmsg.dir/tests/net/test_lnmsg.c.o -o test_net_lnmsg  libgazpacho_net.a _deps/secp256k1-zkp-build/src/libsecp256k1.a /usr/lib/x86_64-linux-gnu/libcrypto.so

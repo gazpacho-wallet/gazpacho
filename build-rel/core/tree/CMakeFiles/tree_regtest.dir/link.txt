@@ -1,0 +1,1 @@
+/usr/bin/gcc-13 -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/tree_regtest.dir/link.d CMakeFiles/tree_regtest.dir/__/__/tests/regtest/tree_regtest.c.o -o tree_regtest  libgazpacho_tree_import.a libgazpacho_tree.a ../../libgazpacho_superscalar.a /usr/lib/x86_64-linux-gnu/libcrypto.so ../../_deps/secp256k1-zkp-build/src/libsecp256k1.a

@@ -1,0 +1,2 @@
+/usr/bin/ar qc libgazpacho_tree_import.a CMakeFiles/gazpacho_tree_import.dir/import/tree_import.c.o
+/usr/bin/ranlib libgazpacho_tree_import.a

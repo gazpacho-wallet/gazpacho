@@ -1,0 +1,1 @@
+cmd='<SOURCE_DIR>/configure;--prefix=<INSTALL_DIR>;--libdir=<INSTALL_DIR>/lib;--disable-shared;--enable-static;--with-pic;--disable-asm;--disable-dependency-tracking;--disable-silent-rules;CC=/usr/bin/gcc-13;CFLAGS= -g -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer;CPPFLAGS=;LDFLAGS= -fsanitize=address,undefined'

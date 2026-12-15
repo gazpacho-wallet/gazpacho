@@ -1,0 +1,2 @@
+/usr/bin/ar qc libgazpacho_signer.a CMakeFiles/gazpacho_signer.dir/signer.c.o CMakeFiles/gazpacho_signer.dir/policy.c.o CMakeFiles/gazpacho_signer.dir/sweep.c.o CMakeFiles/gazpacho_signer.dir/channel.c.o CMakeFiles/gazpacho_signer.dir/chan_sign.c.o CMakeFiles/gazpacho_signer.dir/chan_pay.c.o
+/usr/bin/ranlib libgazpacho_signer.a

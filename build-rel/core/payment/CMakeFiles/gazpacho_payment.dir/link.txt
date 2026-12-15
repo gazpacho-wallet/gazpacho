@@ -1,0 +1,2 @@
+/usr/bin/ar qc libgazpacho_payment.a CMakeFiles/gazpacho_payment.dir/pay_engine.c.o CMakeFiles/gazpacho_payment.dir/pay_payee.c.o CMakeFiles/gazpacho_payment.dir/pay_payer.c.o CMakeFiles/gazpacho_payment.dir/pay_forward.c.o CMakeFiles/gazpacho_payment.dir/pay_back.c.o CMakeFiles/gazpacho_payment.dir/pay_state.c.o CMakeFiles/gazpacho_payment.dir/pay_onion.c.o
+/usr/bin/ranlib libgazpacho_payment.a

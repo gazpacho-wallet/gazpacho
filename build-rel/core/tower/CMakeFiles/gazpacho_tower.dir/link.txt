@@ -1,0 +1,2 @@
+/usr/bin/ar qc libgazpacho_tower.a CMakeFiles/gazpacho_tower.dir/crypto.c.o CMakeFiles/gazpacho_tower.dir/tx.c.o CMakeFiles/gazpacho_tower.dir/blob.c.o CMakeFiles/gazpacho_tower.dir/engine.c.o CMakeFiles/gazpacho_tower.dir/sched.c.o CMakeFiles/gazpacho_tower.dir/fbackup.c.o CMakeFiles/gazpacho_tower.dir/wire.c.o CMakeFiles/gazpacho_tower.dir/serve.c.o CMakeFiles/gazpacho_tower.dir/member.c.o
+/usr/bin/ranlib libgazpacho_tower.a

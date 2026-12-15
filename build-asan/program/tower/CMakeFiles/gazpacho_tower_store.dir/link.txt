@@ -1,0 +1,2 @@
+/usr/bin/ar qc libgazpacho_tower_store.a CMakeFiles/gazpacho_tower_store.dir/twstore.c.o
+/usr/bin/ranlib libgazpacho_tower_store.a

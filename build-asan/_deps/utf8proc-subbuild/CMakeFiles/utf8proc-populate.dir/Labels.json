@@ -1,0 +1,46 @@
+{
+	"sources" : 
+	[
+		{
+			"file" : "/root/gz/coordmerge/250/build-asan/_deps/utf8proc-subbuild/CMakeFiles/utf8proc-populate"
+		},
+		{
+			"file" : "/root/gz/coordmerge/250/build-asan/_deps/utf8proc-subbuild/CMakeFiles/utf8proc-populate.rule"
+		},
+		{
+			"file" : "/root/gz/coordmerge/250/build-asan/_deps/utf8proc-subbuild/CMakeFiles/utf8proc-populate-complete.rule"
+		},
+		{
+			"file" : "/root/gz/coordmerge/250/build-asan/_deps/utf8proc-subbuild/utf8proc-populate-prefix/src/utf8proc-populate-stamp/utf8proc-populate-build.rule"
+		},
+		{
+			"file" : "/root/gz/coordmerge/250/build-asan/_deps/utf8proc-subbuild/utf8proc-populate-prefix/src/utf8proc-populate-stamp/utf8proc-populate-configure.rule"
+		},
+		{
+			"file" : "/root/gz/coordmerge/250/build-asan/_deps/utf8proc-subbuild/utf8proc-populate-prefix/src/utf8proc-populate-stamp/utf8proc-populate-download.rule"
+		},
+		{
+			"file" : "/root/gz/coordmerge/250/build-asan/_deps/utf8proc-subbuild/utf8proc-populate-prefix/src/utf8proc-populate-stamp/utf8proc-populate-install.rule"
+		},
+		{
+			"file" : "/root/gz/coordmerge/250/build-asan/_deps/utf8proc-subbuild/utf8proc-populate-prefix/src/utf8proc-populate-stamp/utf8proc-populate-mkdir.rule"
+		},
+		{
+			"file" : "/root/gz/coordmerge/250/build-asan/_deps/utf8proc-subbuild/utf8proc-populate-prefix/src/utf8proc-populate-stamp/utf8proc-populate-patch.rule"
+		},
+		{
+			"file" : "/root/gz/coordmerge/250/build-asan/_deps/utf8proc-subbuild/utf8proc-populate-prefix/src/utf8proc-populate-stamp/utf8proc-populate-test.rule"
+		},
+		{
+			"file" : "/root/gz/coordmerge/250/build-asan/_deps/utf8proc-subbuild/utf8proc-populate-prefix/src/utf8proc-populate-stamp/utf8proc-populate-update.rule"
+		}
+	],
+	"target" : 
+	{
+		"labels" : 
+		[
+			"utf8proc-populate"
+		],
+		"name" : "utf8proc-populate"
+	}
+}

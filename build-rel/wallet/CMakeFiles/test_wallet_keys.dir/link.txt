@@ -1,0 +1,1 @@
+/usr/bin/gcc-13 -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/test_wallet_keys.dir/link.d CMakeFiles/test_wallet_keys.dir/tests/test_wallet_keys.c.o -o test_wallet_keys  libgazpacho_wallet_keys.a ../libgazpacho_superscalar.a ../_deps/secp256k1-zkp-build/src/libsecp256k1.a /usr/lib/x86_64-linux-gnu/libcrypto.so

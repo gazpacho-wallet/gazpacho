@@ -1,0 +1,1 @@
+/usr/bin/gcc-13 -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/test_signer_tower.dir/link.d CMakeFiles/test_signer_tower.dir/tests/test_signer_tower.c.o -o test_signer_tower  libgazpacho_signer_tower.a ../_deps/secp256k1-zkp-build/src/libsecp256k1.a ../libsodium/lib/libsodium.a

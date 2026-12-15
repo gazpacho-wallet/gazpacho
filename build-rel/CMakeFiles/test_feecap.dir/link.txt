@@ -1,0 +1,1 @@
+/usr/bin/gcc-13 -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/test_feecap.dir/link.d CMakeFiles/test_feecap.dir/tests/core/test_feecap.c.o -o test_feecap  libgazpacho_core.a

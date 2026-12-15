@@ -1,0 +1,28 @@
+{
+	"InstallScripts" : 
+	[
+		"/root/gz/coordmerge/250/build-rel/cmake_install.cmake",
+		"/root/gz/coordmerge/250/build-rel/_deps/secp256k1-zkp-build/cmake_install.cmake",
+		"/root/gz/coordmerge/250/build-rel/_deps/secp256k1-zkp-build/src/cmake_install.cmake",
+		"/root/gz/coordmerge/250/build-rel/core/node/cmake_install.cmake",
+		"/root/gz/coordmerge/250/build-rel/wallet/cmake_install.cmake",
+		"/root/gz/coordmerge/250/build-rel/wallet/tx/cmake_install.cmake",
+		"/root/gz/coordmerge/250/build-rel/ports/chain/cmake_install.cmake",
+		"/root/gz/coordmerge/250/build-rel/core/tree/cmake_install.cmake",
+		"/root/gz/coordmerge/250/build-rel/core/funding/cmake_install.cmake",
+		"/root/gz/coordmerge/250/build-rel/core/exit/cmake_install.cmake",
+		"/root/gz/coordmerge/250/build-rel/core/channel/cmake_install.cmake",
+		"/root/gz/coordmerge/250/build-rel/core/onion/cmake_install.cmake",
+		"/root/gz/coordmerge/250/build-rel/core/payment/cmake_install.cmake",
+		"/root/gz/coordmerge/250/build-rel/core/close/cmake_install.cmake",
+		"/root/gz/coordmerge/250/build-rel/ports/storage/crypto/cmake_install.cmake",
+		"/root/gz/coordmerge/250/build-rel/_deps/utf8proc-build/cmake_install.cmake",
+		"/root/gz/coordmerge/250/build-rel/core/tower/cmake_install.cmake",
+		"/root/gz/coordmerge/250/build-rel/program/tower/cmake_install.cmake",
+		"/root/gz/coordmerge/250/build-rel/tests/tower/cmake_install.cmake",
+		"/root/gz/coordmerge/250/build-rel/ports/api/cmake_install.cmake",
+		"/root/gz/coordmerge/250/build-rel/signer/cmake_install.cmake",
+		"/root/gz/coordmerge/250/build-rel/program/cmake_install.cmake"
+	],
+	"Parallel" : false
+}

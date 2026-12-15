@@ -1,0 +1,1 @@
+/usr/bin/gcc-13 -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/test_api_server.dir/link.d CMakeFiles/test_api_server.dir/__/__/tests/api/test_server.c.o -o test_api_server  libgazpacho_api_fake.a libgazpacho_api.a libgazpacho_llhttp.a /usr/lib/x86_64-linux-gnu/libcrypto.so

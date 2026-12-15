@@ -1,0 +1,12 @@
+# This is a generated file and its contents are an internal implementation detail.
+# The download step will be re-executed if anything in this file changes.
+# No other meaning or use of this file is supported.
+
+method=url
+command=/usr/bin/cmake;-DCMAKE_MESSAGE_LOG_LEVEL=VERBOSE;-P;/root/gz/coordmerge/250/build-rel/libsodium-build/src/libsodium_ext-stamp/download-libsodium_ext.cmake;COMMAND;/usr/bin/cmake;-DCMAKE_MESSAGE_LOG_LEVEL=VERBOSE;-P;/root/gz/coordmerge/250/build-rel/libsodium-build/src/libsodium_ext-stamp/verify-libsodium_ext.cmake;COMMAND;/usr/bin/cmake;-DCMAKE_MESSAGE_LOG_LEVEL=VERBOSE;-P;/root/gz/coordmerge/250/build-rel/libsodium-build/src/libsodium_ext-stamp/extract-libsodium_ext.cmake
+source_dir=/root/gz/coordmerge/250/build-rel/libsodium-build/src/libsodium_ext
+work_dir=/root/gz/coordmerge/250/build-rel/libsodium-build/src
+url(s)=https://download.libsodium.org/libsodium/releases/libsodium-1.0.22.tar.gz;https://github.com/jedisct1/libsodium/releases/download/1.0.22-RELEASE/libsodium-1.0.22.tar.gz
+hash=SHA256=adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349
+      no_extract=
+
