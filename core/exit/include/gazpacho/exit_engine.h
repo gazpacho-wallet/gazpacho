@@ -307,6 +307,14 @@ typedef struct {
      * when the child is read back from the journal). */
     int (*bump)(void *ctx, const uint8_t scope[32], const uint8_t txid[32], uint32_t vout, uint64_t amount,
                 uint64_t fee, uint8_t *tx, size_t cap, size_t *tx_len);
+    /* Member, optional (B0-1 fix round 4, revkp4b L4): the program's BIP 340
+     * check of a signed one-input transaction spending `amount` locked by
+     * `script`, as gz_xe_tree_in_t's `verify`. A child read back from the
+     * journal is sent again only if it passes against the payout's own
+     * output; without this port, or failing it (or not the payout's own), the
+     * child and its bid are dropped, never the journal: the payout goes on
+     * with its anchor-only child and bids anew. */
+    int (*verify)(void *ctx, const uint8_t *signed_tx, size_t len, uint64_t amount, const uint8_t script[34]);
 } gz_xe_port_t;
 
 /* W2: the incremental relay fee the replacement is sized for, sat/kvB: 1
@@ -727,7 +735,10 @@ int gz_xe_keep_record(uint32_t type, int factory_ended_or_dead);
  * the last child or the node refused it for its fee (until A of its bids
  * were refused for their fee), max(estimate, a quarter more, the
  * last + the incremental relay fee on 111 vB); never above a quarter of the
- * member's amount; the spare never. Over the fee cap the child is asked
+ * member's amount; the spare only while its own output exceeds ten times
+ * the child's fee (exit.md 6.4 step 3; B0-1 fix round 4: under rule 0 it
+ * would otherwise sit at 1.34 sat/vB through the host's 144-block CSV).
+ * Over the fee cap the child is asked
  * once per cap (FC-3) and the payout sent on as it is; a later bid within
  * the cap is sent. Each tip the payout goes
  * again with the last child it was sent with; refused for anything but its
@@ -749,11 +760,15 @@ int gz_xe_keep_record(uint32_t type, int factory_ended_or_dead);
  * refused for its fee (a pinned leaf transaction), in the same tip a child
  * paying the leaf transaction's fee plus the estimate on its vsize and a
  * GZ_XE_PIN_VSIZE child's, plus the incremental relay fee on the package,
- * then a quarter more after each fee refusal, never above what the member
- * risks: the kickoff payout less the leaf's channel and spare payouts, which
- * pay it once the leaf transaction confirms (B0-1 fix round 3, tentative,
- * D-b012-21: a delay, never a loss; nor above a quarter of the whole
- * payout); over the fee cap the bid is asked once per cap. With
+ * then a quarter more after each fee refusal, never above a quarter of the
+ * whole payout (a ceiling, not the gain; B0-1 fix round 4 reverts round 3's
+ * D-b012-21, which held it at 510); over the fee cap the bid is judged
+ * against what waiting can lose, the kickoff payout less what the member
+ * secures without the host once the leaf transaction confirms: b, what the
+ * host's commitment pays it (gz_xe_set_owed; 0 unknown), at most the
+ * channel payout, and never the spare payout (it races the host's CSV), so
+ * the bid goes while it is below that and is asked once per cap otherwise.
+ * With
  * no gain nothing is sent and the competitor is left to confirm. Once every
  * payout ending the walk is buried (or its output went elsewhere, B deep):
  * `exit_ended` with each payout received (field 6). */

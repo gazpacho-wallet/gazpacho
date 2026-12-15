@@ -872,6 +872,7 @@ static gz_status_t xs_open(gz_node_t *c, int i, const uint8_t scope[32])
     xs_host_t *s = xs_h(c, (size_t)i);
     gz_xe_port_t p;
     gz_status_t st;
+    memset(&p, 0, sizeof p);                     /* no bump, no verify: a host's (revkp4a L4) */
     xs_release(c, i);
     xs_clear(c, i);
     s->c = c;

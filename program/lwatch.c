@@ -193,7 +193,7 @@ static void x_ended_note(uint32_t k)
 
 static void x_start(gzp_lwatch_t *w)
 {
-    static const gz_xe_port_t locked = { NULL, NULL, NULL, NULL };   /* signs nothing */
+    static const gz_xe_port_t locked = { NULL, NULL, NULL, NULL, NULL };   /* signs nothing */
     const char *why = NULL;
     size_t len = 0;
     uint8_t *c = gzp_bundle_read(w->pf, &len, &why);

@@ -482,7 +482,7 @@ static int bundle_write(const char *dir, const char *store, const char *chainhex
 
 static int locked_main(const char *dir, const char *store, const char *chainhex)
 {
-    static const gz_xe_port_t locked = { NULL, NULL, NULL, NULL };   /* signs nothing */
+    static const gz_xe_port_t locked = { NULL, NULL, NULL, NULL, NULL };   /* signs nothing */
     uint8_t kb[32], chain[32], id[16];
     uint64_t counter = 0;
     size_t bl = 0, cl = 0;
@@ -625,6 +625,7 @@ int main(int argc, char **argv)
     port.sweep = no_sweep;
     port.fee_rate = no_rate;
     port.bump = bump;
+    port.verify = verify;                          /* a child read back is checked (B0-1 fix round 4) */
     gz_action_list_init(&OUT, SLOTS, sizeof SLOTS / sizeof SLOTS[0], BYTES, sizeof BYTES);
     if (gz_xe_init(&X, SCOPE, &port) != GZ_OK) return 1;
     gz_action_list_reset(&OUT);

@@ -34,14 +34,19 @@ nothing, and the rest is fees and anchors.
   RD2-15f the host's leaf transaction in the mempools at E (B0-1 fix round):
           (i) alone, 17 sat, blocks at 1 sat/vB: at tip E m1's kickoff payout
           with its anchor-only child replaces it; m1 200,510. (ii) with a
-          1,000-vB TRUC child paying 9,500, blocks at 10 sat/vB, and (iii)
-          the child paying 90,000, blocks at 100 sat/vB: the anchor-only
-          package refused, in the same tip a bid of at most what m1 risks,
-          510 (the kickoff payout over the channel and spare payouts; fix
-          round 3, D-b012-21, tentative), under the default fee cap, never
-          asked; it does not replace the pin, and no bid follows; nothing of
-          m1's is spent; when the spike ends the host's package confirms and
-          m1 gets 100,000 + 100,000. The ledger closes each time.
+          1,000-vB TRUC child paying 9,500, blocks at 10 sat/vB: the
+          anchor-only package refused, in the same tip the bid that prices
+          the worst pin below the estimate, 17 + 10 x (167 + 1,000) + 235 -
+          13 = 11,909; its package, 11,922, is over the default fee cap of
+          10,000 and goes unasked, as it rescues less than waiting could
+          lose (200,510: the kickoff payout less b, unknown, the spare never
+          counted; fix round 4, revkp4a H1, reverting round 3's D-b012-21);
+          it replaces the host's package, in the miner's mempool after
+          peer-to-peer relay from m1's node; m1 188,601. (iii) the child
+          paying 90,000, blocks at 100 sat/vB: m1's bid stops at the budget,
+          50,127, sent unasked and refused by the nodes; nothing of m1's
+          spent; when the spike ends the host's package confirms and m1
+          gets 100,000 + 100,000. The ledger closes each time.
   RD2-11  m2's program killed at each payout step (the step saved and the
           package not yet sent; confirmed; buried): each start resumes from
           its journal, sends the payout again before any new tip, and the
@@ -512,26 +517,30 @@ def rd2_15f(A, B, addr, tool, work):
         mine_ = [p for p in m1.view.packages if p[1] == kp["txid"]]
         assert mine_ and all(p[0] == f.E for p in mine_), m1.view.packages
         asks = [l for l in m1.view.logs if l.startswith("exit_spend_asked")]
+        assert not asks, m1.view.logs                                # (ii), (iii): over the cap, sent unasked
         if name == "i":
-            assert not m1.view.bumps and not asks, (m1.view.bumps, asks)   # the anchor-only package alone
+            assert not m1.view.bumps, m1.view.bumps                   # the anchor-only package alone
+        elif name == "ii":
+            assert m1.view.bumps == [(f.E, 17 + 11670 + 235 - 13)], m1.view.bumps   # at tip E, the worst pin's price
         else:
-            # at tip E, at most what m1 risks: 200,510 - 200,000 = 510 (fix round 3, D-b012-21, tentative); its
-            # package, 523, is under the default cap: never asked; it does not replace the pin
-            assert m1.view.bumps == [(f.E, 510)], m1.view.bumps
-            assert not asks, m1.view.logs
+            assert m1.view.bumps == [(f.E, 50127)], m1.view.bumps     # the budget: 200,510 / 4
             assert leaf in A.rpc("getrawmempool") and pin in A.rpc("getrawmempool")
-        if name == "i":
+        if name in ("i", "ii"):
             own_child = mine_[-1][2]
             wait("m1's package in the miner's mempool (peer to peer)",
                  lambda: kp["txid"] in A.rpc("getrawmempool") and own_child in A.rpc("getrawmempool"))
-            assert leaf not in A.rpc("getrawmempool")
+            assert leaf not in A.rpc("getrawmempool") and (pin is None or pin not in A.rpc("getrawmempool"))
             f.tick(f.m[1:])
             f.step(spike=spike)                                       # E + 1
             t = A.rpc("getrawtransaction", kp["txid"], True)
             assert t.get("confirmations", 0) == 1 and [xr.sats(o["value"]) for o in t["vout"]] == [200510, 240], t
             c = A.rpc("getrawtransaction", own_child, True)
             assert c.get("confirmations", 0) == 1, c
-            m1_gets = 200510
+            if name == "ii":
+                assert [(v["txid"], v["vout"]) for v in c["vin"]] == [(kp["txid"], 0)], c["vin"]
+                assert [xr.sats(o["value"]) for o in c["vout"]] == [188601], c["vout"]   # 200,510 - 11,909
+                assert c["vout"][0]["scriptPubKey"]["hex"] == t["vout"][0]["scriptPubKey"]["hex"]
+            m1_gets = 200510 if name == "i" else 188601
             f.until_all_end()
         else:
             f.tick(f.m[1:])
@@ -539,7 +548,7 @@ def rd2_15f(A, B, addr, tool, work):
                 f.step(spike=spike)                                   # E + 1 .. E + 3: the pin holds
             assert not xr.in_chain_or_pool(A, kp["txid"]) and not xr.in_chain_or_pool(B, kp["txid"])
             assert leaf in A.rpc("getrawmempool") and pin in A.rpc("getrawmempool")
-            assert m1.view.bumps == [(f.E, 510)], m1.view.bumps       # no bid above what m1 risks
+            assert m1.view.bumps == [(f.E, 50127)], m1.view.bumps     # no bid above the budget
             assert not [l for l in m1.view.logs if l.startswith("exit_spend_asked")], m1.view.logs
             m1.eng.cmd("rate 100")                                    # the spike ends
             f.step()
@@ -561,11 +570,11 @@ def rd2_15f(A, B, addr, tool, work):
         assert expected[1] == 200763 and expected[2] == expected[3] == 201016, expected
         fees, _ = f.account(expected, stop=(pin,) if pin else ())
         print(f"   tip E: " + {"i": "the kickoff payout with its anchor-only child replaced the leaf transaction",
-                               "ii": "the anchor-only package refused; one bid of 510, what m1 risks, refused, no "
-                                     "other; the host's package confirmed when the spike ended; m1 paid its channel "
-                                     "and spare payouts",
-                               "iii": "the anchor-only package refused; one bid of 510, refused, no other; the "
-                                      "host's package confirmed when the spike ended; m1 paid its channel and spare "
+                               "ii": "the anchor-only package refused; in the same tip the bid of 11,909, over the "
+                                     "default cap and unasked (it rescues less than the 200,510 waiting could lose), "
+                                     "replaced the host's package, in the miner's mempool by relay",
+                               "iii": "the bid stopped at the budget, 50,127, sent unasked and refused; the host's "
+                                      "package confirmed when the spike ended; m1 paid its channel and spare "
                                       "payouts"}[name] +
               f"; m1 {m1_gets:,}; m2 200,763, m3 and m4 201,016; the ledger closes")
         f.quit()
