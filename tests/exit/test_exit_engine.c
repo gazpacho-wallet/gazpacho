@@ -164,6 +164,12 @@ static uint64_t FLOOR;                       /* relay floor, sat/kvB; 0 none */
  * package, at a higher rate; else both are refused, class fee. */
 static int RBF_ON;
 static uint64_t PIN_FEE, PIN_VS;
+/* B0-1 fix round 5 (revkp5b M1's probe): with SPIN_ON, the P2A anchor of the transaction SPIN_TXID carries a pin,
+ * a 1,000-vB TRUC child paying SPIN_FEE: a package of it is taken only if its child evicts the pin (sibling
+ * eviction: at least SPIN_FEE plus 1 sat/vB on its own size, at a higher rate); else both are refused, class fee. */
+static int SPIN_ON;
+static uint64_t SPIN_FEE;
+static uint8_t SPIN_TXID[32];
 /* B0-1 fix round 2 (revkp2b M1's probe): every package refused with class REFUSE_PKG_CLASS while TIP is
  * below REFUSE_PKG_UNTIL (a node or server that refuses packages, for its fee or for anything else). */
 static uint32_t REFUSE_PKG_UNTIL;
@@ -651,6 +657,14 @@ static void exec(void *ctx, const gz_action_t *a)
             result_c(BC[NBC - 1], GZ_BROADCAST_REFUSED, REFUSE_PKG_CLASS);
             break;
         }
+        if (SPIN_ON && memcmp(BC[NBC - 2], SPIN_TXID, 32) == 0) {
+            uint64_t cf = 0, cv = 0;
+            if (!fee_vs(t + pl, cl, t, pl, &cf, &cv) || cf < SPIN_FEE + cv || cf * 1000u <= SPIN_FEE * cv) {
+                result_c(BC[NBC - 2], GZ_BROADCAST_REFUSED, GZ_REFUSAL_FEE);
+                result_c(BC[NBC - 1], GZ_BROADCAST_REFUSED, GZ_REFUSAL_FEE);
+                break;
+            }
+        }
         if (RBF_ON && !rbf_package(t, pl, t + pl, cl)) {             /* a replacement paying too little */
             result_c(BC[NBC - 2], GZ_BROADCAST_REFUSED, GZ_REFUSAL_FEE);
             result_c(BC[NBC - 1], GZ_BROADCAST_REFUSED, GZ_REFUSAL_FEE);
@@ -999,6 +1013,8 @@ static void reset_chain(void)
     RBF_ON = 0;
     PIN_FEE = 0;
     PIN_VS = 0;
+    SPIN_ON = 0;
+    SPIN_FEE = 0;
     REFUSE_PKG_UNTIL = 0;
     REFUSE_PKG_CLASS = GZ_REFUSAL_OTHER;
     REFUSE_AT_BASE = 0;
@@ -4028,7 +4044,8 @@ static void test_j1_keep(void)
  * above the gain. */
 
 static int BUMP_MODE;          /* 0 a good child; 1 the port fails; 2 another output spent; 3 a sat short; 4 another script;
-                                * 5 a second output, taking half the fee (B0-1 fix round 4); 6 version 2 */
+                                * 5 a second output, taking half the fee (B0-1 fix round 4); 6 version 2;
+                               * 7 a witness of two items, a byte then the signature (fix round 5) */
 static size_t NBUMP;
 static struct { uint32_t tip, vout; uint64_t amount, fee; uint8_t txid[32], child_txid[32]; } BUMPS[256];
 
@@ -4091,7 +4108,9 @@ static int fake_bump(void *ctx, const uint8_t scope[32], const uint8_t txid[32],
         tx[at++] = 34; tx[at++] = 0x51; tx[at++] = 0x20;
         memset(tx + at, 0xee, 32); at += 32;
     }
-    tx[at++] = 1; tx[at++] = 64; memset(tx + at, 0x66, 64); at += 64;
+    if (BUMP_MODE == 7) { tx[at++] = 2; tx[at++] = 1; tx[at++] = 0xab; }
+    else tx[at++] = 1;
+    tx[at++] = 64; memset(tx + at, 0x66, 64); at += 64;
     le32(tx + at, (uint32_t)NBUMP); at += 4;
     *tx_len = at;
     txid_of(tx, at, BUMPS[NBUMP].child_txid);
@@ -5080,14 +5099,15 @@ static void test_b01_ratchet(void)
     i = tx_find(BUMPS[5].child_txid);
     CHECK(i >= 0 && T[i].height > 0 && T[i].n_in == 1 && T[i].outv[0] == 193382);   /* 200,510 - 7,128 */
     {   /* fix round 4 (revkp4b L4): the last bump's child signed by another key, read back after five valid
-         * ones: that child and its bid dropped, not the fifth's kept in its place; the count stays */
+         * ones: that child and its bid dropped, not the fifth's kept in its place; fix round 5 (revkp5b L1): its
+        * count of refused bids with it, so the start climbs anew as a first run would */
         uint8_t *c;
         size_t cl = 0;
         k = bump_rec();
         CHECK(k >= 0 && (c = rec_field((size_t)k, 21, &cl)) != NULL && cl > 72);
         if (k >= 0 && (c = rec_field((size_t)k, 21, &cl)) != NULL && cl > 72) {
             c[cl - 5] ^= 1;
-            CHECK(reload_all() == GZ_OK && X.pst[j].child_len == 0 && X.pst[j].bump_fee == 0 && X.pst[j].bids_refused == 5);
+            CHECK(reload_all() == GZ_OK && X.pst[j].child_len == 0 && X.pst[j].bump_fee == 0 && X.pst[j].bids_refused == 0);
             c[cl - 5] ^= 1;
             CHECK(reload_all() == GZ_OK && X.pst[j].child_len != 0 && X.pst[j].bump_fee == 7128);
         }
@@ -5284,6 +5304,57 @@ static void test_b01_backoff(void)
         tip_events();
         CHECK(mined_at(PLAN.node[L - 1u].txid) == (same ? END - 1 : END - 2));
         n = pay_tips(j, tips, 64);
+        CHECK(n == 3 && tips[2] == END + 2);
+    }
+    /* (i) fix round 5 (revkp5a L2): no kickoff payout held, locked; the leaf transaction mined in block E - 1, its
+     * channel and spare payouts refused for a missing input from E (sent at E, E + 1; next at E + 3); at E + 2 it is
+     * out of its block and back in block E - 1: both sent at E + 2 (mutants b0-1-unconf-no-chan, b0-1-unconf-no-spare).
+     * (j) revkp5b L4: the leaf kickoff (block E - 2) and the leaf transaction (E - 1) both out and back at the same
+     * heights: the walk meets the leaf kickoff first, and the payouts below it end their backoff too (mutant
+     * b0-1-unconf-first-only) */
+    for (int deep = 0; deep < 2; deep++) {
+        int jc, js, lk, lk2 = -1;
+        D2_B = 6;
+        D2_NO_KP = 1;
+        d2_member(own, 0, 1);
+        D2_B = 0;
+        D2_NO_KP = 0;
+        jc = w_pay(GZ_PAYOUT_CHANNEL, 0);
+        js = w_pay(GZ_PAYOUT_SPARE, 0);
+        CHECK(jc >= 0 && js >= 0 && w_kp() < 0 && PLAN.c.B == 6);
+        if (jc < 0 || js < 0) return;
+        confirm_prefix(deep ? L - 1u : L);
+        while (TIP < END - (deep ? 3u : 2u)) block();
+        if (deep) {
+            CHECK(chain_try(PLAN.step[L - 1u].tx, PLAN.step[L - 1u].len, 1, &fee, &vs) == 1);
+            block();
+            CHECK(mined_at(PLAN.node[L - 1u].txid) == END - 2);
+        }
+        CHECK(chain_try(PLAN.step[L].tx, PLAN.step[L].len, 1, &fee, &vs) == 1);
+        block();
+        CHECK(mined_at(PLAN.node[L].txid) == END - 1);
+        REFUSE_AT_BASE = END;
+        for (int k = 0; k < 8; k++) REFUSE_AT_P[k] = GZ_REFUSAL_MISSING_INPUTS;
+        while (TIP < END + 2) block();
+        n = pay_tips(jc, tips, 64);
+        CHECK(n == 2 && tips[0] == END && tips[1] == END + 1);
+        n = pay_tips(js, tips, 64);
+        CHECK(n == 2 && tips[0] == END && tips[1] == END + 1);
+        lk = tx_find(PLAN.node[L].txid);
+        if (deep) lk2 = tx_find(PLAN.node[L - 1u].txid);
+        CHECK(lk >= 0 && (!deep || lk2 >= 0));
+        if (lk < 0 || (deep && lk2 < 0)) return;
+        chain_unconfirm(PLAN.node[L].txid);
+        if (deep) chain_unconfirm(PLAN.node[L - 1u].txid);
+        tip_events();                                                        /* seen out of their blocks */
+        T[lk].height = END - 1;
+        if (deep) T[lk2].height = END - 2;
+        HASHSEQ++;
+        tip_events();
+        CHECK(mined_at(PLAN.node[L].txid) == END - 1 && (!deep || mined_at(PLAN.node[L - 1u].txid) == END - 2));
+        n = pay_tips(jc, tips, 64);
+        CHECK(n == 3 && tips[2] == END + 2);
+        n = pay_tips(js, tips, 64);
         CHECK(n == 3 && tips[2] == END + 2);
     }
 }
@@ -5528,6 +5599,21 @@ static void test_b01_load_shape(void)
         WALLET_RATE = 0;
         RESTART_BUMP = 0;
     }
+    /* (h) fix round 5 (revkp5a L4): a child whose witness is two items, a byte then the 64-byte signature (a
+     * script-path shape, which consensus refuses for a key-path output), though its last 64 bytes pass the
+     * verifier: sent at E + 1 as the port made it, dropped at the load (mutant b0-1-signed-no-witness-shape) */
+    d2_member(own, 1, 1);
+    confirm_prefix(L);
+    memcpy(HOLD, J1H.p[j].txid, 32);
+    HOLD_ON = 1;
+    WALLET_RATE = 10000;
+    BUMP_MODE = 7;
+    while (TIP < END + 1) block();
+    HOLD_ON = 0;
+    WALLET_RATE = 0;
+    BUMP_MODE = 0;
+    CHECK(NBUMP == 1 && BUMPS[0].fee == 2337 && first_bcast(BUMPS[0].child_txid) >= 0);
+    CHECK(reload_all() == GZ_OK && kept_bid(j) == 0);
 }
 
 /* A small channel (revkp4a L1, revkp4b L2; fix round 4): 546 sat at R = 100, the kickoff payout 1,602 (the channel
@@ -5653,6 +5739,257 @@ static void test_b01_spare_race(void)
         NMKT = 0;
         WALLET_RATE = 0;
     }
+}
+
+/* B0-1 fix round 5 (revkp5a L3): the three branches of the refused-bid count at a load. (c) A 2,337 bid sent at
+ * E + 1 (count 0); at 40 sat/vB the 9,387 bid is over the cap of 7,000 and asked at E + 2 with the same count (no
+ * refusal between); a start at that cap; the 2,337 child refused for its fee at E + 3: counted, 1 (mutant
+ * b0-1-ask-ge: the ask marked the bid counted, 0). (d) Five bids refused at E .. E + 4, the sixth (7,128) asked at
+ * E + 5 with the count 5; the cap raised to 1,000,000 at E + 6 and 7,128 sent; a start; that bid refused at E + 7:
+ * counted, 6 (mutant b0-1-load-keeps-counted: the loaded bump kept the ask's mark, 5). (e) As (d), the 7,128
+ * child's signature tampered: at the load that child is dropped with all its bid state, the count, the mark and
+ * the ask's latch (revkp5b L1, L2; mutants b0-1-drop-keeps-count, b0-1-drop-keeps-asked, b0-1-drop-keeps-counted);
+ * untampered, the 7,128 bid and the count 5 are read back. */
+static void test_b01_loadcount(void)
+{
+    gz_action_kind_t first[2];
+    uint32_t own = 2;
+    uint16_t L;
+    int j;
+    /* (c) */
+    d2_member(own, 1, 1);
+    gz_xe_set_fee_cap(&X, 7000);
+    RESTART_CAP = 7000;
+    RESTART_BUMP = 1;
+    L = (uint16_t)(PLAN.n_nodes - 1u);
+    j = w_kp();
+    CHECK(j > 0);
+    if (j <= 0) return;
+    confirm_prefix(L);
+    memcpy(HOLD, J1H.p[j].txid, 32);
+    HOLD_ON = 1;
+    WALLET_RATE = 10000;
+    while (TIP < END + 1) block();
+    CHECK(NBUMP == 1 && BUMPS[0].fee == 2337 && BUMPS[0].tip == END + 1);
+    WALLET_RATE = 40000;
+    block();
+    CHECK(NBUMP == 2 && BUMPS[1].fee == 9387 && count_log("exit_spend_asked") == 1 && X.pst[j].bids_refused == 0);
+    restart(first);
+    CHECK(X.pst[j].bump_fee == 2337 && X.pst[j].bids_refused == 0 && !X.pst[j].bid_counted && X.pst[j].asked);
+    REFUSE_AT_BASE = END;
+    REFUSE_AT_P[3] = GZ_REFUSAL_FEE;
+    block();
+    CHECK(TIP == END + 3 && X.pst[j].bids_refused == 1 && count_log("exit_spend_asked") == 1);
+    HOLD_ON = 0;
+    /* (d), (e) */
+    for (int tamper = 0; tamper < 2; tamper++) {
+        d2_member(own, 1, 1);
+        gz_xe_set_fee_cap(&X, 7000);
+        RESTART_CAP = 1000000;
+        confirm_prefix(L);
+        memcpy(HOLD, J1H.p[j].txid, 32);
+        HOLD_ON = 1;
+        WALLET_RATE = 10000;
+        REFUSE_AT_BASE = END;
+        for (int k = 0; k < 5; k++) REFUSE_AT_P[k] = GZ_REFUSAL_FEE;
+        while (TIP < END + 5) block();
+        CHECK(NBUMP == 6 && count_log("exit_spend_asked") == 1 && X.pst[j].bids_refused == 5);
+        gz_xe_set_fee_cap(&X, 1000000);
+        block();
+        CHECK(NBUMP == 7 && BUMPS[6].fee == 7128 && BUMPS[6].tip == END + 6 && first_bcast(BUMPS[6].child_txid) >= 0);
+        if (!tamper) {
+            restart(first);
+            CHECK(X.pst[j].bump_fee == 7128 && X.pst[j].bids_refused == 5 && !X.pst[j].bid_counted && !X.pst[j].asked);
+            REFUSE_AT_P[7] = GZ_REFUSAL_FEE;
+            block();
+            CHECK(TIP == END + 7 && X.pst[j].bids_refused == 6);
+        } else {
+            uint8_t *c;
+            size_t cl = 0;
+            int k = bump_rec();
+            CHECK(k >= 0 && (c = rec_field((size_t)k, 21, &cl)) != NULL && cl > 72);
+            if (k >= 0 && (c = rec_field((size_t)k, 21, &cl)) != NULL && cl > 72) {
+                c[cl - 5] ^= 1;
+                CHECK(reload_all() == GZ_OK && X.pst[j].child_len == 0 && X.pst[j].bump_fee == 0);
+                CHECK(X.pst[j].bids_refused == 0 && !X.pst[j].bid_counted && !X.pst[j].asked);
+                c[cl - 5] ^= 1;
+                CHECK(reload_all() == GZ_OK && X.pst[j].child_len != 0 && X.pst[j].bump_fee == 7128);
+                CHECK(X.pst[j].bids_refused == 5 && !X.pst[j].bid_counted && !X.pst[j].asked);
+            }
+        }
+        HOLD_ON = 0;
+    }
+    WALLET_RATE = 0;
+    RESTART_CAP = 0;
+    RESTART_BUMP = 0;
+}
+
+/* B0-1 fix round 5 (revkp5b L1, L2): a start that drops the last child forgets its bid state with it. (a) Every
+ * package refused for its fee from E: six bids, 2,337 .. 7,128 at E .. E + 5, then none (A = 6); the sixth's
+ * child tampered, a start at E + 8: the payout bids anew from the estimate and climbs again, 2,337 .. 7,128 at
+ * E + 8 .. E + 13, then stops at A (before: 2,337 once and never a climb, the old count kept). (b) Asked at 100
+ * sat/vB at the default cap (E + 1), then 4,687 sent at 20 sat/vB, its child tampered, a start at 100 sat/vB: the
+ * member is asked again (before: the ask's latch outlived the dropped bid, and no ask came). */
+static void test_b01_drop_reset(void)
+{
+    static const uint64_t bids[] = { 2337, 2921, 3651, 4563, 5703, 7128 };
+    gz_action_kind_t first[2];
+    uint32_t own = 2;
+    uint16_t L;
+    uint8_t *c;
+    size_t cl = 0;
+    int j, k;
+    /* (a) */
+    d2_member(own, 1, 1);
+    gz_xe_set_fee_cap(&X, 1000000);
+    RESTART_CAP = 1000000;
+    RESTART_BUMP = 1;
+    L = (uint16_t)(PLAN.n_nodes - 1u);
+    j = w_kp();
+    CHECK(j > 0);
+    if (j <= 0) return;
+    confirm_prefix(L);
+    WALLET_RATE = 10000;
+    REFUSE_PKG_UNTIL = END + 40;
+    REFUSE_PKG_CLASS = GZ_REFUSAL_FEE;
+    while (TIP < END + 8) block();
+    CHECK(NBUMP == 6 && X.pst[j].bids_refused == 6);
+    for (size_t b = 0; b < 6 && b < NBUMP; b++) CHECK(BUMPS[b].fee == bids[b] && BUMPS[b].tip == END + (uint32_t)b);
+    k = bump_rec();
+    CHECK(k >= 0 && (c = rec_field((size_t)k, 21, &cl)) != NULL && cl > 72);
+    if (k < 0 || (c = rec_field((size_t)k, 21, &cl)) == NULL || cl <= 72) return;
+    c[cl - 5] ^= 1;
+    restart(first);
+    while (TIP < END + 30) block();
+    CHECK(NBUMP == 12 && X.pst[j].bids_refused == 6);
+    for (size_t b = 6; b < 12 && b < NBUMP; b++)
+        CHECK(BUMPS[b].fee == bids[b - 6] && BUMPS[b].tip == END + 2u + (uint32_t)b);
+    REFUSE_PKG_UNTIL = 0;
+    WALLET_RATE = 0;
+    /* (b) */
+    d2_member(own, 1, 1);
+    RESTART_CAP = 0;
+    confirm_prefix(L);
+    memcpy(HOLD, J1H.p[j].txid, 32);
+    HOLD_ON = 1;
+    WALLET_RATE = 100000;
+    while (TIP < END + 2) block();
+    CHECK(NBUMP == 1 && count_log("exit_spend_asked") == 1);
+    WALLET_RATE = 20000;
+    block();
+    CHECK(NBUMP == 2 && BUMPS[1].fee == 4687 && first_bcast(BUMPS[1].child_txid) >= 0 && !X.pst[j].asked);
+    k = bump_rec();
+    CHECK(k >= 0 && (c = rec_field((size_t)k, 21, &cl)) != NULL && cl > 72);
+    if (k < 0 || (c = rec_field((size_t)k, 21, &cl)) == NULL || cl <= 72) return;
+    c[cl - 5] ^= 1;
+    WALLET_RATE = 100000;
+    restart(first);
+    block();
+    block();
+    CHECK(count_log("exit_spend_asked") == 2);
+    HOLD_ON = 0;
+    WALLET_RATE = 0;
+    RESTART_BUMP = 0;
+}
+
+/* The spare payout's P2A anchor pinned (B0-1 fix round 5, revkp5b M1's probe; D-b012-27, D-b012-28): a 1,000-vB
+ * TRUC child paying `pin` on it, the harness market at 9.9 sat/vB, the host's leaf transaction confirmed in block
+ * E + hl_off (its CSV sweep valid from 144 blocks on), the fee cap `cap` (0 the default). The spare's bids in
+ * bids[] (at most 16), how many; *kept the member's own-output child's output if the spare was mined (0 if not),
+ * *swept 1 if the host's CSV sweep then took the spare output, *asks the asks logged. */
+static size_t spare_pinned(uint64_t pin, uint64_t cap, int hl_off, uint64_t *bids, uint64_t *kept, int *swept,
+                           size_t *asks)
+{
+    uint32_t own = 2, hl, stop;
+    uint16_t L;
+    uint64_t fee, vs;
+    uint8_t b[36];
+    int jc, js, i;
+    size_t n = 0;
+    *kept = 0;
+    *swept = 0;
+    *asks = 0;
+    d2_member(own, 1, 1);
+    if (cap) gz_xe_set_fee_cap(&X, cap);
+    L = (uint16_t)(PLAN.n_nodes - 1u);
+    jc = w_pay(GZ_PAYOUT_CHANNEL, 0);
+    js = w_pay(GZ_PAYOUT_SPARE, 0);
+    CHECK(jc >= 0 && js >= 0);
+    if (jc < 0 || js < 0) return 0;
+    CHECK(J1H.p[js].own_amount == 100000 && PLAN.node[L].spare_csv == 144);
+    confirm_prefix(L);
+    while ((int64_t)TIP < (int64_t)END + hl_off - 1) block();
+    CHECK(chain_try(PLAN.step[L].tx, PLAN.step[L].len, 1, &fee, &vs) == 1);
+    block();
+    hl = mined_at(PLAN.node[L].txid);
+    CHECK((int64_t)hl == (int64_t)END + hl_off);
+    MARKET = 9900;
+    WALLET_RATE = 10000;
+    memcpy(MKT[0], J1H.p[jc].txid, 32);
+    memcpy(MKT[1], J1H.p[js].txid, 32);
+    NMKT = 2;
+    SPIN_ON = 1;
+    SPIN_FEE = pin;
+    memcpy(SPIN_TXID, J1H.p[js].txid, 32);
+    stop = hl + 143 > END + 20 ? hl + 143 : END + 20;
+    while (TIP < stop) block();
+    for (size_t k = 0; k < NBUMP; k++) {
+        if (memcmp(BUMPS[k].txid, J1H.p[js].txid, 32) != 0) continue;
+        if (n < 16) bids[n++] = BUMPS[k].fee;
+        i = tx_find(BUMPS[k].child_txid);
+        if (i >= 0 && T[i].height > 0 && T[i].n_in == 1) *kept = T[i].outv[0];
+    }
+    *asks = count_log("exit_spend_asked");
+    CHECK((*kept != 0) == (mined_at(J1H.p[js].txid) != 0));
+    if (!mined_at(J1H.p[js].txid)) {
+        op36(&J1H.p[js].spent, b);
+        chain_force(&J1H.p[js].spent);                                       /* the host's CSV sweep */
+        block();
+        i = spender(b);
+        *swept = i >= 0 && memcmp(T[i].txid, J1H.p[js].txid, 32) != 0;
+    }
+    SPIN_ON = 0;
+    MARKET = 0;
+    NMKT = 0;
+    WALLET_RATE = 0;
+    return n;
+}
+
+/* B0-1 fix round 5 (revkp5b M1; D-b012-27): the spare's climb is not stopped at A while the host's CSV is shut.
+ * Pins of 7,100 and 8,000: the bids 2,337, 2,921, 3,651, 4,563, 5,703, 7,128 refused (six, A), then 8,910 evicts
+ * the pin and the spare is mined: the member keeps 100,000 - 8,910 = 91,090 (round 4 stopped at 7,128 and the host's
+ * sweep took 100,000). A pin of 9,500: 8,910 refused, then 9,999, the cap (a tenth of the output less one sat),
+ * kept 90,001; the same at the default fee cap, its package 10,012 over it but sent unasked (D-b012-28: judged
+ * against the spare the sweep would take). The residual (D-b012-26, D-b012-27): a pin of 9,890 or more needs at
+ * least 10,001, over the cap: 9,999 refused, no more bids, and the host's sweep takes the spare. With the CSV open
+ * already (the leaf transaction confirmed at E - 150), A stops the climb at 7,128 again (mutants
+ * b0-1-spare-climb-a-stop, b0-1-spare-climb-no-csv). */
+static void test_b01_spare_pin(void)
+{
+    static const uint64_t climb[] = { 2337, 2921, 3651, 4563, 5703, 7128, 8910, 9999 };
+    static const struct { uint64_t pin, cap; int hl; size_t n; uint64_t kept; } c[] = {
+        { 7100, 1000000, -10, 7, 91090 }, { 8000, 1000000, -10, 7, 91090 }, { 9500, 1000000, -10, 8, 90001 },
+        { 9500, 0, -10, 8, 90001 },       { 9890, 1000000, -10, 8, 0 },     { 7100, 1000000, -150, 6, 0 },
+    };
+    for (size_t t = 0; t < sizeof c / sizeof c[0]; t++) {
+        uint64_t bids[16], kept = 0;
+        int swept = 0;
+        size_t asks = 0, n = spare_pinned(c[t].pin, c[t].cap, c[t].hl, bids, &kept, &swept, &asks);
+        CHECK(n == c[t].n && kept == c[t].kept && swept == (c[t].kept == 0) && asks == 0);
+        for (size_t k = 0; k < n && k < 8; k++) CHECK(bids[k] == climb[k]);
+    }
+}
+
+/* B0-1 fix round 5 (revkp5a L5, revkp5b L3; D-b012-28): the spare's bid over the fee cap. At a cap of 1,000 the
+ * channel and spare payouts each need 2,337 (package 2,350): the stuck channel payout races nothing and is asked;
+ * the spare races the host's CSV sweep, which would take all 100,000, so its bid goes unasked (FC-2), is mined,
+ * and the member keeps 97,663 of it (mutant b0-1-spare-gain-zero: asked, and swept) */
+static void test_b01_spare_cap(void)
+{
+    uint64_t bids[16], kept = 0;
+    int swept = 0;
+    size_t asks = 0, n = spare_pinned(0, 1000, -10, bids, &kept, &swept, &asks);
+    CHECK(n == 1 && bids[0] == 2337 && kept == 97663 && !swept && asks == 1);
 }
 
 /* The kickoff payout against the host's leaf transaction pinned by a 1,000-vB TRUC child paying `pin`, below a
@@ -7166,6 +7503,10 @@ int main(void)
     test_b01_askcount();
     test_b01_small();
     test_b01_spare_race();
+    test_b01_spare_pin();
+    test_b01_spare_cap();
+    test_b01_loadcount();
+    test_b01_drop_reset();
     test_w1_rules();
     test_w1_restart();
     test_w2_channel();

@@ -392,3 +392,16 @@ b0-1-child-any-version ## exit_engine.c ## || info.version != GZ_TREE_TX_VERSION
 b0-1-ask-no-count ## exit_engine.c ## gain, h->txid, out->count, NULL, 0, &x->pst[j].bids_refused, out)) != GZ_OK) ## gain, h->txid, out->count, NULL, 0, NULL, out)) != GZ_OK)
 b0-1-load-refused-last ## exit_engine.c ##     if (n > x->pst[j].bids_refused) x->pst[j].bids_refused = n;\n    if ((r = gz_rec_find(s, XS_CHILD ##     if (r == 1) x->pst[j].bids_refused = n;\n    if ((r = gz_rec_find(s, XS_CHILD
 # survivor: b0-1-load-refused-last equivalent for every journal the engine writes: each exit_spend of a sent bump carries the engine's count of refused bids when it was written; within a run that count only rises (counted once per bid, never lowered), and a start begins from the highest count read back, so along the journal the field never falls and the last record's value is the highest (revkp4a's r4-load-refused-last, revkp4b's load-refused-assign); a lower value needs a journal writer, who can do worse
+# B0-1 fix round 5 (reviews revkp5a, revkp5b): the spare's climb (D-b012-27), its gain (D-b012-28), the reorganisation reset of every payout below, the drop's bid state, the load's count branches, the witness shape.
+b0-1-spare-climb-a-stop ## exit_engine.c ##     if (x->pst[j].bump_refused && spare_racing(x, j)) return 1; ##     if (0 && spare_racing(x, j)) return 1;
+b0-1-spare-climb-no-csv ## exit_engine.c ## return hl != 0 && csv != 0 && (uint64_t)x->tip + 1u < (uint64_t)hl + csv; ## return hl != 0 && csv != 0;
+b0-1-spare-gain-zero ## exit_engine.c ## h->kind == GZ_PAYOUT_SPARE ? h->own_amount : 0u ## 0u
+b0-1-unconf-no-chan ## exit_engine.c ##         if (i == L && (j = pay_of_kind(x, GZ_PAYOUT_CHANNEL)) >= 0) x->pst[j].in_height = 0;\n ## 
+b0-1-unconf-no-spare ## exit_engine.c ##         if (i == L && (j = pay_of_kind(x, GZ_PAYOUT_SPARE)) >= 0) x->pst[j].in_height = 0;\n ## 
+b0-1-unconf-first-only ## exit_engine.c ## for (size_t i = k; i <= L; i++) { ## for (size_t i = k; i <= k; i++) {
+b0-1-ask-ge ## exit_engine.c ##         if (n > x->pst[j].bids_refused) {\n            x->pst[j].bids_refused = n;\n            x->pst[j].bid_counted = 1; ##         if (n >= x->pst[j].bids_refused) {\n            x->pst[j].bids_refused = n;\n            x->pst[j].bid_counted = 1;
+b0-1-load-keeps-counted ## exit_engine.c ##     x->pst[j].asked = 0;\n    x->pst[j].bid_counted = 0;\n    return GZ_OK;\n} ##     x->pst[j].asked = 0;\n    return GZ_OK;\n}
+b0-1-drop-keeps-counted ## exit_engine.c ##         x->pst[j].bump_fee = 0;\n        x->pst[j].bid_counted = 0;\n        return GZ_OK; ##         x->pst[j].bump_fee = 0;\n        return GZ_OK;
+b0-1-drop-keeps-count ## exit_engine.c ##         x->pst[j].bids_refused = 0;                       /* dropped: counted anew */ ##         (void)0;
+b0-1-drop-keeps-asked ## exit_engine.c ##         x->pst[j].asked = 0;                              /* dropped: asked anew */ ##         (void)0;
+b0-1-signed-no-witness-shape ## exit_engine.c ##  || !wit || bl < 4u || len != bl + 2u + 66u\n        || tx[bl - 4u + 2u] != 1u || tx[bl - 4u + 3u] != 64u) ## )

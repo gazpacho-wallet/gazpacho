@@ -2058,6 +2058,13 @@ static int child_signed(gz_xe_t *x, size_t j, const uint8_t *tx, size_t len)
     uint8_t own[34];
     int wit;
     if (!x->port.verify) return 0;
+    /* a key-path spend: one witness item of 64 bytes (SIGHASH_DEFAULT), as the node's xs_verify requires, so a
+     * port that reads the signature from the last 64 bytes cannot pass a script-path witness (B0-1 fix round 5,
+     * revkp5a L4). child_ok has checked one input; the witness of a segwit transaction lies between its outputs
+     * and its lock time: count 1, length 64, the signature */
+    if (!gz_xe_strip_witness(tx, len, x->work2, sizeof x->work2, &bl, &wit) || !wit || bl < 4u || len != bl + 2u + 66u
+        || tx[bl - 4u + 2u] != 1u || tx[bl - 4u + 3u] != 64u)
+        return 0;
     if (!gz_xe_strip_witness(h->tx, h->len, x->work2, sizeof x->work2, &bl, &wit) || !gz_tx_parse(x->work2, bl, &info)
         || !gz_tx_output(x->work2, bl, &info, h->own_index, &v, &script, &sl) || sl != sizeof own)
         return 0;
@@ -2109,6 +2116,11 @@ static gz_status_t load_bid(gz_xe_t *x, gz_bytes_t s, uint8_t verdict, const uin
     if ((amount = gz_get_u64(am.data)) >= x->held.p[j].own_amount
         || !child_ok(x, j, ch.data, ch.len, x->held.p[j].own_amount - amount, ctxid) || memcmp(ctxid, txid, 32) != 0
         || !child_signed(x, j, ch.data, ch.len)) {
+        /* fix round 5 (revkp5b L1, L2): its bid state goes with it, so the start bids anew as a first run would:
+         * no refused bids counted against a bid it no longer has, and no ask latched for a cap a sent bid
+         * had already answered */
+        x->pst[j].bids_refused = 0;                       /* dropped: counted anew */
+        x->pst[j].asked = 0;                              /* dropped: asked anew */
         x->pst[j].child_len = 0;                          /* dropped: the anchor-only child, a bid anew */
         x->pst[j].bump_fee = 0;
         x->pst[j].bid_counted = 0;
@@ -3529,9 +3541,26 @@ static int asked_still(const gz_xe_t *x, size_t j)
 /* Payout j's next bid may climb past its last whatever the estimate: the node refused the last for its fee
  * (D-b012-15), and fewer than A of its bids were refused for their fee, in this run and before a start
  * (fix round 3, revkp3b M2; D-b012-20). */
+static int spare_racing(const gz_xe_t *x, size_t j);
 static int may_climb(const gz_xe_t *x, size_t j)
 {
+    if (x->pst[j].bump_refused && spare_racing(x, j)) return 1;           /* D-b012-27: no A stop */
     return x->pst[j].bump_refused && x->pst[j].bids_refused < (x->plan.c.A ? x->plan.c.A : 1u);
+}
+
+/* Payout j is the spare payout racing the host's CSV sweep (B0-1 fix round 5, revkp5b M1; D-b012-27): the leaf
+ * transaction confirmed at hl, and the next block cannot yet hold the sweep (its spare_csv blocks not past). Its
+ * bid climbs on each fee refusal without A's stop, to its own cap (a tenth of its output less one sat): A pin on
+ * its P2A anchor is beaten up to that cap. Once the CSV opens the stop of every payout applies again. */
+static int spare_racing(const gz_xe_t *x, size_t j)
+{
+    size_t L;
+    uint32_t hl, csv;
+    if (x->held.p[j].kind != GZ_PAYOUT_SPARE || x->plan.n_nodes == 0) return 0;
+    L = (size_t)x->plan.n_nodes - 1u;
+    hl = node_height(x, L);
+    csv = x->plan.node[L].spare_csv;
+    return hl != 0 && csv != 0 && (uint64_t)x->tip + 1u < (uint64_t)hl + csv;
 }
 
 /* Payout j, the member's own, sent and not mined: in a mempool, or refused
@@ -3577,7 +3606,10 @@ static gz_status_t pay_stuck(gz_xe_t *x, size_t j, gz_action_list_t *out)
         budget = h->own_amount ? (h->own_amount - 1u) / 10u : 0;                     /* output > 10 x fee */
     if (bid > budget) bid = budget;
     if (bid <= last || bid <= floor) return pay_due(x, j, out);                     /* at the budget already */
-    return pay_bump(x, j, bid, 0, pfee, out);
+    /* judged by the cap against what waiting loses: the spare, all of it, to the host's CSV sweep (fix round 5,
+     * revkp5b L3, revkp5a L5; D-b012-28), so a bid within its cap goes over the fee cap unasked (FC-2); any other
+     * stuck payout, nothing races it: 0, asked over the cap */
+    return pay_bump(x, j, bid, h->kind == GZ_PAYOUT_SPARE ? h->own_amount : 0u, pfee, out);
 }
 
 /* One output of the walk: payout j on the output of fact f. *done is 1 when
@@ -3642,9 +3674,13 @@ static void unconfirmed_below(gz_xe_t *x, size_t k)
 {
     size_t L = (size_t)x->plan.n_nodes - 1u;
     int j;
-    if (k < L && (j = pay_on_input(x, k + 1u)) >= 0) x->pst[j].in_height = 0;
-    if (k == L && (j = pay_of_kind(x, GZ_PAYOUT_CHANNEL)) >= 0) x->pst[j].in_height = 0;
-    if (k == L && (j = pay_of_kind(x, GZ_PAYOUT_SPARE)) >= 0) x->pst[j].in_height = 0;
+    /* every node below k is off chain too (each spends the one above): all their payouts (fix round 5, revkp5b
+     * L4: a reorganisation of several nodes left the deeper payouts in their backoff) */
+    for (size_t i = k; i <= L; i++) {
+        if (i < L && (j = pay_on_input(x, i + 1u)) >= 0) x->pst[j].in_height = 0;
+        if (i == L && (j = pay_of_kind(x, GZ_PAYOUT_CHANNEL)) >= 0) x->pst[j].in_height = 0;
+        if (i == L && (j = pay_of_kind(x, GZ_PAYOUT_SPARE)) >= 0) x->pst[j].in_height = 0;
+    }
 }
 
 /* exit.md 6.4, at a synced tip at or above E. */

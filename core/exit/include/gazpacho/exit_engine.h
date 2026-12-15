@@ -313,7 +313,11 @@ typedef struct {
      * journal is sent again only if it passes against the payout's own
      * output; without this port, or failing it (or not the payout's own), the
      * child and its bid are dropped, never the journal: the payout goes on
-     * with its anchor-only child and bids anew. */
+     * with its anchor-only child and bids anew. The engine checks the
+     * child's witness first: one item of 64 bytes (a key-path signature,
+     * SIGHASH_DEFAULT), as the node's xs_verify does (fix round 5, revkp5a
+     * L4); a port must still check the signature itself, never only the
+     * last 64 bytes. */
     int (*verify)(void *ctx, const uint8_t *signed_tx, size_t len, uint64_t amount, const uint8_t script[34]);
 } gz_xe_port_t;
 
