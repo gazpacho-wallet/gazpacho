@@ -317,7 +317,9 @@ typedef struct {
      * child's witness first: one item of 64 bytes (a key-path signature,
      * SIGHASH_DEFAULT), as the node's xs_verify does (fix round 5, revkp5a
      * L4); a port must still check the signature itself, never only the
-     * last 64 bytes. */
+     * last 64 bytes. A port that sets `bump` sets this too: gz_xe_init
+     * refuses one without it (B0-1 follow-up, revkp6b L3), as each start
+     * would drop its children and set its bids back to the estimate's first. */
     int (*verify)(void *ctx, const uint8_t *signed_tx, size_t len, uint64_t amount, const uint8_t script[34]);
 } gz_xe_port_t;
 
@@ -522,6 +524,7 @@ typedef struct {
     uint64_t sweep_asked_key;
 } gz_xe_t;
 
+/* GZ_ERR_ARGUMENT without x or scope, or for a port with `bump` and no `verify`. */
 gz_status_t gz_xe_init(gz_xe_t *x, const uint8_t scope[32], const gz_xe_port_t *port);
 
 /* The absolute fee cap in sat (gazpacho/feecap.h; 0: GZ_FC_DEFAULT_SAT). Each
