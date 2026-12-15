@@ -14479,11 +14479,11 @@ docs/      plan, assessment, user guides
 <td>MT-34</td>
 </tr>
 <tr>
-<td>The channel bind checked against a held tree only when one is held</td>
-<td>A member's signer holds no tree yet and the node's channels use a stand-in leaf until SL2-B9 (ruling C569 (c)); allowed only while the zero-balance gate keeps every member at zero</td>
-<td>a tree hold in the signer for both roles, every bind checked against it, none held refused (C569 (b))</td>
+<td>The test builds' stand-in tree hold</td>
+<td>The signer refuses every channel bind with no tree hold (C569 (b), SL2-B9 B9-3); until the opening runs inside the creation round (B9-5), the channel tests and the test program's stand-in opening hold their one stand-in pair through a test-only library (<code>signer/tests/standin_hold.h</code>), never linked into a release program; allowed only while the zero-balance gate keeps every member at zero</td>
+<td>every hold built by <code>gz_sg_tree_hold</code> from the round's proposal and terms, and the stand-in library deleted</td>
 <td><code>docs/notes/d2-open.md</code> 7</td>
-<td>SL2-B9, before any member balance (a balance-gate item)</td>
+<td>SL2-B9 B9-5, before any member balance (a balance-gate item)</td>
 <td>row 591</td>
 <td>MT-54</td>
 </tr>
@@ -15149,12 +15149,12 @@ docs/      plan, assessment, user guides
 <tr>
 <td>MT-54</td>
 <td><code>spec/channel.md</code> section 2</td>
-<td>CN-3a: the signer's bind check while no member's signer holds a tree</td>
-<td>The channel bind checked against a held tree only when one is held</td>
-<td>A member's signer holds no tree yet and the node's channels use a stand-in leaf until SL2-B9 (ruling C569 (c)); allowed only while the zero-balance gate keeps every member at zero</td>
-<td>a tree hold in the signer for both roles, every bind checked against it, none held refused (C569 (b))</td>
+<td>CN-3a: the signer's bind check through the tree hold</td>
+<td>The test builds' stand-in tree hold</td>
+<td>The signer refuses every channel bind with no tree hold (C569 (b), SL2-B9 B9-3); until the opening runs inside the creation round (B9-5), the channel tests and the test program's stand-in opening hold their one stand-in pair through a test-only library (<code>signer/tests/standin_hold.h</code>), never linked into a release program; allowed only while the zero-balance gate keeps every member at zero</td>
+<td>every hold built by <code>gz_sg_tree_hold</code> from the round's proposal and terms, and the stand-in library deleted</td>
 <td><code>docs/notes/d2-open.md</code> 7</td>
-<td>SL2-B9, before any member balance (a balance-gate item)</td>
+<td>SL2-B9 B9-5, before any member balance (a balance-gate item)</td>
 <td>row 591</td>
 </tr>
 <tr>
