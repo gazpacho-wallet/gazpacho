@@ -7705,6 +7705,7 @@ static int CHILD_MODE;                        /* 0 good; 1 no coin; 2 wrong lock
                                                  4 a second output (196 vB, past the 153 the fee was sized on) */
 static uint32_t EST;                          /* the estimate the port answers, sat/kvB */
 static uint32_t EST_BLOCKS;                   /* the horizon the engine last asked it for */
+static uint32_t DATED_INCR;                   /* incr_relay dated_set tells; 0: 1,000 sat/kvB */
 typedef struct { uint64_t fee, anchor; uint32_t lock, tip; uint8_t parent[32]; } ccall_t;
 static ccall_t CC[512];
 static size_t NCC;
@@ -7810,9 +7811,9 @@ static void dated_set(uint64_t stake, uint32_t date, uint8_t extra)
     gz_xe_dated_t d;
     memset(&d, 0, sizeof d);
     d.stake = stake;
-    d.date = date;
+    d.deadline = date;
     d.extra_levels = extra;
-    d.incr_relay = 1000;
+    d.incr_relay = DATED_INCR ? DATED_INCR : 1000;
     gz_xe_set_dated(&X, &d);
 }
 
@@ -7957,13 +7958,11 @@ static void test_dated_climb(void)
             if (sp >= 0) chain_ev(GZ_CHAIN_OUTPOINT_SPENT, 0, &a, T[sp].txid, 0);
             CHECK(NCC == before + 1);
         }
-        /* a second eviction in the same tip, at the share: the same fee, and the
-         * port's same bytes refused for a fresh txid, the lock time a block back (D-cyc-1) */
+        /* a second eviction in the same tip: no second push (D-cyc-10: one
+         * eviction push a tip, the one increment D-cyc-1 reserves) */
         chain_force(&a);
         rescan();
-        CHECK(NCC == before + 3);
-        CHECK(CC[NCC - 2].fee == limit + 153 && CC[NCC - 2].lock == TIP);
-        CHECK(CC[NCC - 1].fee == limit + 153 && CC[NCC - 1].lock == TIP - 1);
+        CHECK(NCC == before + 1);
         CHECK(gz_xe_dated_path(&X)->L == L);
         chain_vanish(BC[NBC - 1]);                     /* (refused anyway: the forced spend holds the anchor) */
     }
@@ -8047,6 +8046,7 @@ static void test_dated_restart(void)
         /* the push at the same tip after the restart: the same fee, never the same bytes */
         CHECK(last_child(c) && NBC > nb && memcmp(c, before, 32) != 0);
         CHECK(count_bcast_after(before, nb) == 0);
+        CHECK(CC[NCC - 1].lock == TIP - 1);           /* the same fee at the same tip: a block back */
     }
     CHECK(gz_xe_dated_path(&X) != NULL && gz_xe_dated_path(&X)->L == 3 && gz_xe_dated_path(&X)->n == 6);
     CHECK(gz_xe_dated_path(&X)->due_tip == TIP0);
@@ -8145,7 +8145,7 @@ static void test_dated_unprotected(void)
         dated_port();
         EST = 20000; CHILD_MODE = 0; NCC = 0;
         add_coin(500000);
-        dated_set(1000, TIP + 34, 0);
+        dated_set(10000, TIP + 34, 0);                 /* the floor inside the room (D-cyc-9) */
         begin(GZ_XE_WHY_USER);
         step_price(0, &vs, &fp);
         CHECK(NCC == 1 && CC[0].fee == gz_xc_fee_at(20000, vs, fp));
@@ -8239,16 +8239,17 @@ static void test_dated_k_binds(void)
     HOLD_ON = 0;
 }
 
-/* More children than the ring holds (rev260a M1): the first child, long out
- * of the ring, comes back and confirms the step. The path counts the most
- * any of the step's children paid (D-cyc-4), never nothing. */
-static void test_dated_ring(void)
+/* Nine children, one more than the ring holds (rev260a M1, rev260b M1): the
+ * first, out of the ring, comes back and confirms the step; the path counts
+ * the most a child that left the ring paid, here the first's own fee, never
+ * the dearer ones still in the ring (D-cyc-10). Or the anchor-only child
+ * confirms it: nothing, though the ring has wrapped. */
+static void ring_run(int anchor_only)
 {
-    int m, e;
+    int m, e = -1, s;
     uint8_t first[32], c[32], ab[36];
     uint64_t most = 0;
     gz_outpoint_t a;
-    int s;
     fresh_member(4, 2, &m);
     dated_port();
     EST = 0; CHILD_MODE = 0; NCC = 0;
@@ -8258,30 +8259,41 @@ static void test_dated_ring(void)
     CHECK(NCC == 1 && last_child(first));
     memcpy(HOLD, step_txid(0), 32);
     HOLD_ON = 1;
-    for (int k = 1; k <= 10; k++) {
+    for (int k = 1; k <= 8; k++) {
         CHECK(last_child(c));
         chain_vanish(c);
         block();
     }
-    CHECK(NCC == 11 && NCC > GZ_XE_DATED_RING);
+    CHECK(NCC == GZ_XE_DATED_RING + 1);
     CHECK(last_child(c));
     chain_vanish(c);
-    e = tx_any(first);                                 /* a node that kept the first child */
-    CHECK(e >= 0);
-    if (e >= 0) { T[e].live = 1; T[e].height = 0; }
+    anchor_of(0, &a);
+    if (anchor_only) {
+        chain_put(PLAN.step[0].child_txid, &a);
+    } else {
+        e = tx_any(first);                             /* a node that kept the first child */
+        CHECK(e >= 0);
+        if (e >= 0) { T[e].live = 1; T[e].height = 0; }
+    }
     memcpy(HOLD, step_txid(1), 32);                    /* step 1 held: only step 0's bill counts */
     for (int b = 0; b < 6 && gz_xe_step_state(&X, 0) < GZ_XE_ST_CONFIRMED; b++) block();
     block();
     block();
-    anchor_of(0, &a);
     op36(&a, ab);
     s = spender(ab);
-    CHECK(s >= 0 && s == e && T[s].height > 0);       /* the first child confirmed it */
+    CHECK(s >= 0 && T[s].height > 0 && (anchor_only || s == e));
+    CHECK(X.dc[0].n_ring == GZ_XE_DATED_RING + 1);     /* one child out of the ring */
     for (size_t k = 0; k < NCC; k++)
         if (memcmp(CC[k].parent, step_txid(0), 32) == 0 && CC[k].fee > most) most = CC[k].fee;
     CHECK(most > CC[0].fee);
-    CHECK(gz_xe_dated_path(&X) != NULL && gz_xe_dated_path(&X)->paid == most);
+    CHECK(gz_xe_dated_path(&X) != NULL && gz_xe_dated_path(&X)->paid == (anchor_only ? 0 : CC[0].fee));
     HOLD_ON = 0;
+}
+
+static void test_dated_ring(void)
+{
+    ring_run(0);
+    ring_run(1);
 }
 
 /* Spenders of the anchor that are not ours: the step's anchor-only child is
@@ -8324,8 +8336,11 @@ static void test_dated_foreign(void)
     HOLD_ON = 0;
 }
 
-/* Past the date (D-cyc-8): bids up to the date itself, then none: no wallet
- * child, no exit_spend, the anchor-only child every tip, exit_dated_past once. */
+/* Past the deadline (D-cyc-8 as amended): bids while tip + k can still meet
+ * it, then none: no wallet child, no exit_spend, the anchor-only child every
+ * tip, exit_dated_past once and never exit_dated_unprotected. The path told
+ * again unchanged each tip notes nothing more (rev260b L1); a new deadline,
+ * also out of reach, is noted again. */
 static void test_dated_past(void)
 {
     int m;
@@ -8336,30 +8351,220 @@ static void test_dated_past(void)
     dated_port();
     EST = 0; CHILD_MODE = 0; NCC = 0;
     add_coin(1000000);
-    date = TIP + 3;
+    date = TIP + 6;                                    /* four levels: the last bid at date - 4 */
     dated_set(100000, date, 0);
     begin(GZ_XE_WHY_USER);
     memcpy(HOLD, step_txid(0), 32);
     HOLD_ON = 1;
-    for (int k = 0; k < 3; k++) {
+    for (int k = 0; k < 2; k++) {
         CHECK(last_child(c));
         chain_vanish(c);
         block();
     }
-    CHECK(TIP == date && NCC == 4);                    /* a bid at the date itself */
+    CHECK(TIP + 4 == date && NCC == 3);                /* a bid at the last tip the date can be met from */
     CHECK(!has_log("exit_dated_past"));
     n = NCC;
     spends = dated_spends(NULL, NULL);
     CHECK(last_child(c));
     chain_vanish(c);
     block();
-    block();
-    block();
-    CHECK(NCC == n);                                   /* no wallet child asked for past the date */
+    CHECK(NCC == n && count_log("exit_dated_past") == 1);
+    CHECK(!has_log("exit_dated_unprotected"));
+    for (int k = 0; k < 3; k++) {
+        dated_set(100000, date, 0);                    /* told again, unchanged */
+        block();
+    }
+    CHECK(NCC == n);                                   /* no wallet child asked for past the deadline */
     CHECK(dated_spends(NULL, NULL) == spends);
     CHECK(count_log("exit_dated_past") == 1);
+    CHECK(!has_log("exit_dated_unprotected"));
     CHECK(last_child(c) && memcmp(c, PLAN.step[0].child_txid, 32) == 0);
-    CHECK(count_bcast_after(PLAN.step[0].child_txid, 0) >= 3);
+    CHECK(count_bcast_after(PLAN.step[0].child_txid, 0) >= 4);
+    dated_set(100000, date + 1, 0);                    /* a new deadline, still out of reach */
+    block();
+    CHECK(count_log("exit_dated_past") == 2 && NCC == n);
+    HOLD_ON = 0;
+}
+
+/* What the chain says the member's coin paid for the path's children. */
+static uint64_t confirmed_children(uint32_t *k_out)
+{
+    uint8_t cur[32], ob[36];
+    uint64_t v = 0, sum = 0;
+    uint32_t k = 0;
+    int s;
+    memcpy(cur, COIN0, 32);
+    for (size_t t = 0; t < NT; t++)
+        if (memcmp(T[t].txid, COIN0, 32) == 0) v = T[t].outv[0];
+    for (;;) {
+        memcpy(ob, cur, 32);
+        memset(ob + 32, 0, 4);
+        if ((s = spender(ob)) < 0 || T[s].height == 0) break;
+        sum += 240u + v - T[s].outv[0];
+        v = T[s].outv[0];
+        memcpy(cur, T[s].txid, 32);
+        k++;
+    }
+    *k_out = k;
+    return sum;
+}
+
+/* D-cyc-9 (rev260b H1's probe): an estimate of 281 sat/vB puts the start fee
+ * near the whole late budget. The floor never takes the path past the late
+ * budget less what it paid: the first step's child takes it, the others go
+ * anchor-only and unprotected; the coin pays at most 90,000, never 347,908. */
+static void test_dated_room(void)
+{
+    int m;
+    uint32_t vs, k = 0;
+    uint64_t fp, sum;
+    fresh_member(4, 2, &m);
+    dated_port();
+    CHILD_MODE = 0; NCC = 0;
+    add_coin(10000000);
+    step_price(0, &vs, &fp);
+    EST = (uint32_t)(((uint64_t)90000 + fp) * 1000u / vs);
+    dated_set(100000, TIP + 34, 0);
+    begin(GZ_XE_WHY_USER);
+    for (int b = 0; b < 40 && gz_xe_step_state(&X, 3) < GZ_XE_ST_CONFIRMED; b++) block();
+    for (int b = 0; b < 4; b++) block();
+    CHECK(gz_xe_step_state(&X, 3) >= GZ_XE_ST_CONFIRMED);
+    sum = confirmed_children(&k);
+    CHECK(k == 1 && sum > 80000 && sum <= 90000);
+    CHECK(gz_xe_dated_path(&X) != NULL && gz_xe_dated_path(&X)->paid == sum);
+    CHECK(count_log("exit_dated_unprotected") == 1);
+    CHECK(!has_log("exit_spend_asked"));
+}
+
+/* D-cyc-10 (rev260b M1's probe): sixty eviction reports with distinct
+ * spenders in one tip push once, the incremental fee (here 0.5 sat/vB: 77
+ * sat on 153 vB) higher, L unchanged; the engine's account stays the chain's. */
+static void test_dated_flood(void)
+{
+    int m;
+    gz_outpoint_t a;
+    size_t n0;
+    uint32_t k = 0;
+    uint64_t f0, sum;
+    fresh_member(4, 2, &m);
+    dated_port();
+    EST = 0; CHILD_MODE = 0; NCC = 0;
+    add_coin(1000000);
+    DATED_INCR = 500;
+    dated_set(100000, TIP + 34, 0);
+    DATED_INCR = 0;
+    begin(GZ_XE_WHY_USER);
+    n0 = NCC;
+    CHECK(n0 == 1);
+    f0 = CC[0].fee;
+    anchor_of(0, &a);
+    for (int j = 0; j < 60; j++) {
+        uint8_t fake[32];
+        memset(fake, 0xa0, 32);
+        fake[0] = (uint8_t)j;
+        fake[1] = 0x5a;
+        chain_ev(GZ_CHAIN_OUTPOINT_SPENT, 0, &a, fake, 0);
+    }
+    CHECK(NCC == n0 + 1);
+    CHECK(CC[NCC - 1].fee == f0 + 77);
+    CHECK(gz_xe_dated_path(&X) != NULL && gz_xe_dated_path(&X)->L == 0);
+    rescan();
+    for (int b = 0; b < 40 && gz_xe_step_state(&X, 3) < GZ_XE_ST_CONFIRMED; b++) block();
+    for (int b = 0; b < 4; b++) block();
+    sum = confirmed_children(&k);
+    CHECK(k == 4 && gz_xe_dated_path(&X)->paid == sum);
+}
+
+/* D-cyc-8 as amended (rev260b M3's probe): held to date - 5 with six levels
+ * left, the path can no longer meet its date; released, it bids nothing from
+ * the late budget and its steps go with their anchor-only children. */
+static void test_dated_infeasible(void)
+{
+    int m;
+    uint8_t c[32];
+    uint32_t date, k = 0;
+    size_t n0;
+    fresh_member(4, 2, &m);
+    dated_port();
+    EST = 0; CHILD_MODE = 0; NCC = 0;
+    add_coin(1000000);
+    date = TIP + 34;
+    dated_set(100000, date, 2);
+    begin(GZ_XE_WHY_USER);
+    memcpy(HOLD, step_txid(0), 32);
+    HOLD_ON = 1;
+    while (TIP < date - 6) {
+        CHECK(last_child(c));
+        chain_vanish(c);
+        block();
+    }
+    n0 = NCC;
+    CHECK(CC[NCC - 1].tip == date - 6);                /* tip + k = date: still a bid */
+    CHECK(last_child(c));
+    chain_vanish(c);
+    block();                                           /* date - 5: tip + k past the date */
+    CHECK(NCC == n0 && count_log("exit_dated_past") == 1 && !has_log("exit_dated_unprotected"));
+    HOLD_ON = 0;
+    while (TIP < date + 3) block();
+    CHECK(NCC == n0);
+    CHECK(gz_xe_step_state(&X, 3) >= GZ_XE_ST_CONFIRMED);
+    CHECK(confirmed_children(&k) == 0 && k == 0);
+    CHECK(gz_xe_dated_path(&X) != NULL && gz_xe_dated_path(&X)->paid == 0);
+}
+
+/* rev260b L4: a step mined with its anchor unspent costs the path nothing. */
+static void test_dated_unspent(void)
+{
+    int m, s;
+    uint8_t c[32], ab[36];
+    gz_outpoint_t a;
+    fresh_member(4, 2, &m);
+    dated_port();
+    EST = 0; CHILD_MODE = 0; NCC = 0;
+    add_coin(1000000);
+    dated_set(100000, TIP + 34, 0);
+    begin(GZ_XE_WHY_USER);
+    memcpy(HOLD, step_txid(0), 32);
+    HOLD_ON = 1;
+    CHECK(last_child(c));
+    chain_vanish(c);
+    block();
+    CHECK(last_child(c));
+    chain_vanish(c);                                   /* the anchor unspent */
+    memcpy(HOLD, step_txid(1), 32);
+    block();                                           /* step 0 mined without a child */
+    anchor_of(0, &a);
+    op36(&a, ab);
+    if ((s = spender(ab)) >= 0) {                      /* a child sent at that tip: gone again */
+        chain_vanish(T[s].txid);
+        rescan();
+    }
+    block();
+    CHECK(gz_xe_step_state(&X, 0) >= GZ_XE_ST_CONFIRMED && spender(ab) < 0);
+    CHECK(gz_xe_dated_path(&X) != NULL && gz_xe_dated_path(&X)->paid == 0);
+    HOLD_ON = 0;
+}
+
+/* A step confirmed at the tip the path became due at is not a level done
+ * late: n counts the three left (rev260b's b-due-ge). */
+static void test_dated_due_tip(void)
+{
+    int m;
+    uint64_t fee, vs;
+    fresh_member(4, 2, &m);
+    dated_port();
+    EST = 0; CHILD_MODE = 0; NCC = 0;
+    add_coin(1000000);
+    CHECK(chain_try(PLAN.step[0].tx, PLAN.step[0].len, 1, &fee, &vs) == 1);   /* step 0 sent by another */
+    block();                                           /* and confirmed at the tip the path is due at */
+    dated_set(100000, TIP + 34, 0);
+    memcpy(HOLD, step_txid(1), 32);
+    HOLD_ON = 1;
+    begin(GZ_XE_WHY_USER);
+    block();
+    block();
+    CHECK(gz_xe_dated_path(&X) != NULL);
+    CHECK(gz_xe_dated_path(&X)->due_tip == TIP - 2 && gz_xe_dated_path(&X)->n == 3);
     HOLD_ON = 0;
 }
 
@@ -8477,6 +8682,11 @@ int main(void)
     test_dated_ring();
     test_dated_foreign();
     test_dated_past();
+    test_dated_room();
+    test_dated_flood();
+    test_dated_infeasible();
+    test_dated_unspent();
+    test_dated_due_tip();
     test_w2_spare();
     test_w2_port();
     rv_unknown_competitor();

@@ -322,12 +322,12 @@ dated-same-txid ## exit_engine.c ## if (!dated_ours(x, i, txid)) break; ## break
 dated-evict-ignored ## exit_engine.c ## evicted = x->dc[i].fee && af->known ## evicted = 0 && x->dc[i].fee && af->known
 dated-evict-climbs ## exit_engine.c ## fee = gz_xc_evict_fee(x->dc[i].fee, incr, GZ_XC_CHILD_VSIZE, share > b.limit ? share : b.limit); ## fee = b.fee;
 dated-evict-every-report ## exit_engine.c ## && memcmp(af->spender, x->dc[i].evicted, 32) != 0; ## ;
-dated-push-every-call ## exit_engine.c ## if (!evicted) return GZ_OK; ## if (0) return GZ_OK;
+dated-push-every-call ## exit_engine.c ## if (!evicted || x->dc[i].evict_at ## if (0 || x->dc[i].evict_at
 dated-unrecorded ## exit_engine.c ## if ((st = spend_note(x, GZ_XE_SPEND_DATED, txid, back, gz_fc_package(fp, fee), v, x->dated.stake, nd->txid, ## if (0 && (st = spend_note(x, GZ_XE_SPEND_DATED, txid, back, gz_fc_package(fp, fee), v, x->dated.stake, nd->txid,
 dated-child-unchecked ## exit_engine.c ## if (len > sizeof x->child_buf || !dated_child_ok(x, i, x->child_buf, len, lock, anchor, coin, fee, txid, &back)) { ## if (len > sizeof x->child_buf) {
 dated-check-lock ## exit_engine.c ## if (info.version != 3 || info.locktime != lock || info.n_in < 2) return 0; ## if (info.version != 3 || info.n_in < 2) return 0;
 dated-check-sum ## exit_engine.c ## if (sum != anchor + coin - fee) return 0; ## (void)0;
-dated-paid-unknown-zero ## exit_engine.c ## if (!f->known || f->conf == 0) return x->dc[i].max_fee; ## if (!f->known || f->conf == 0) return 0;
+dated-paid-unknown-zero ## exit_engine.c ## if (!f->known) return f->watched && f->synced ? 0 : x->dc[i].max_fee; ## if (!f->known) return 0;
 dated-load-ignored ## exit_engine.c ## dated_remember(x, i, id.data, pkg > in - outs ? pkg - (in - outs) : 0); ## (void)pkg;
 dated-due-now ## exit_engine.c ## uint32_t due = x->started_tip ? x->started_tip : x->tip, ## uint32_t due = x->tip,
 dated-no-rederive ## exit_engine.c ## if (dated(x) && x->path_on) { ## if (0) {
@@ -335,18 +335,35 @@ dated-no-coin-counted ## exit_engine.c ## return dated_fallback(x, i, out);     
 dated-unprotected-silent ## exit_engine.c ## return log_note(x, out, "exit_dated_unprotected"); ## return GZ_OK;
 dated-first-anchor-only ## exit_engine.c ## return dated(x) ? dated_push(x, i, out) : send_step(x, i, out); ## return send_step(x, i, out);
 # review A of #260 (rev260a M1-M3, L1, L2, L5)
-dated-ring-wrap-zero ## exit_engine.c ## if (x->dc[i].n_ring > GZ_XE_DATED_RING) return x->dc[i].max_fee; ## if (0) return x->dc[i].max_fee;
+dated-ring-wrap-zero ## exit_engine.c ## if (x->dc[i].n_ring > GZ_XE_DATED_RING) return x->dc[i].dropped_max; ## if (0) return x->dc[i].dropped_max;
 dated-foreign-max ## exit_engine.c ##     return 0;                                      /* a child not ours */ ##     return x->dc[i].max_fee;
 dated-k-noextra ## exit_engine.c ## *k = missing + x->dated.extra_levels; ## *k = missing;
 dated-lock-forward ## exit_engine.c ## lock--; ## lock++;
 dated-anchoronly-evicts ## exit_engine.c ## && memcmp(af->spender, s->child_txid, 32) != 0 && memcmp(af->spender, x->dc[i].evicted ## && memcmp(af->spender, x->dc[i].evicted
-dated-blocks-one ## exit_engine.c ## blocks = x->dated.date > x->tip ? x->dated.date - x->tip : 1u; ## blocks = 1u;
-dated-past-bids ## exit_engine.c ## if (x->tip > x->dated.date) return dated_past(x, i, out); ## if (0) return dated_past(x, i, out);
+dated-blocks-one ## exit_engine.c ## blocks = x->dated.deadline > x->tip ? x->dated.deadline - x->tip : 1u; ## blocks = 1u;
+dated-past-bids ## exit_engine.c ## if ((uint64_t)x->tip + k > x->dated.deadline) return dated_past(x, i, out); ## if (0) return dated_past(x, i, out);
 dated-past-silent ## exit_engine.c ## if ((st = log_note(x, out, "exit_dated_past")) != GZ_OK) return st; ## (void)0;
 dated-past-every-tip ## exit_engine.c ##     if (!x->past_noted) {\n        x->past_noted = 1; ##     if (1) {\n        x->past_noted = 1;
 dated-child-vsize ## exit_engine.c ## if (tx_vsize(x, tx, len) > GZ_XC_CHILD_VSIZE) return 0; ## (void)0;
-cyc-bid-past-date ## exit_cycle.c ## if (tip > p->date) return 0; ## (void)0;
+cyc-bid-past-date ## exit_cycle.c ## if ((uint64_t)tip + k > p->date) return 0; ## (void)0;
+cyc-bid-past-date-only ## exit_cycle.c ## if ((uint64_t)tip + k > p->date) return 0; ## if ((uint64_t)tip > p->date) return 0;
 cyc-climb-wraps ## exit_cycle.c ## climb > (RATE_CAP >> p->L) ## climb << p->L > RATE_CAP
+# review B of #260 (rev260b H1, M1-M3, L1-L4)
+cyc-room-ignored ## exit_cycle.c ## if (b->start_fee > room) return 0; ## (void)room;
+cyc-room-stake ## exit_cycle.c ## room = late > p->paid ? late - p->paid : 0; ## room = p->stake > p->paid ? p->stake - p->paid : 0;
+cyc-room-unpaid ## exit_cycle.c ## room = late > p->paid ? late - p->paid : 0; ## room = late;
+dated-unspent-counted ## exit_engine.c ## if (!f->known) return f->watched && f->synced ? 0 : x->dc[i].max_fee; ## if (!f->known) return x->dc[i].max_fee;
+dated-ring-boundary ## exit_engine.c ## if (x->dc[i].n_ring > GZ_XE_DATED_RING) return x->dc[i].dropped_max; ## if (x->dc[i].n_ring > GZ_XE_DATED_RING + 1u) return x->dc[i].dropped_max;
+dated-ring-dearest ## exit_engine.c ## if (x->dc[i].n_ring > GZ_XE_DATED_RING) return x->dc[i].dropped_max; ## if (x->dc[i].n_ring > GZ_XE_DATED_RING) return x->dc[i].max_fee;
+dated-dropped-unrecorded ## exit_engine.c ## x->dc[i].dropped_max = x->dc[i].ring_fee[at]; ## (void)0;
+dated-anchoronly-paid ## exit_engine.c ## if (memcmp(f->spender, x->plan.step[i].child_txid, 32) == 0) return 0; ## (void)0;
+dated-evict-flood ## exit_engine.c ## if (!evicted || x->dc[i].evict_at == x->tip + 1u) return GZ_OK; ## if (!evicted) return GZ_OK;
+dated-evict-at-unset ## exit_engine.c ## x->dc[i].evict_at = x->tip + 1u; ## (void)0;
+dated-due-ge ## exit_engine.c ## else if (h > due) { ## else if (h >= due) {
+dated-incr-fixed ## exit_engine.c ## incr = x->dated.incr_relay ? x->dated.incr_relay : GZ_XE_INCR_RELAY; ## incr = GZ_XE_INCR_RELAY;
+dated-past-plus1 ## exit_engine.c ## if ((uint64_t)x->tip + k > x->dated.deadline) return ## if ((uint64_t)x->tip + k > (uint64_t)x->dated.deadline + 1u) return
+dated-past-renoted ## exit_engine.c ## if (x->dated.deadline != was) x->past_noted = 0; ## x->past_noted = 0;
+dated-past-never-renoted ## exit_engine.c ## if (x->dated.deadline != was) x->past_noted = 0; ## (void)was;
 # --- B0-1: the kickoff payout in the walk, its budget, the spike bump
 b0-1-walk-skips-kp ## exit_engine.c ##     for (k = 0; k <= L; k++) {\n        if (node_conf(x, k) >= 1) continue; ##     for (k = 0; k < L; k++) {\n        if (node_conf(x, k) >= 1) continue;
 b0-1-below-not-kp ## exit_engine.c ## if (k + 1u == L && (j = pay_on_input(x, L)) >= 0) return x->held.p[j].own_amount; ## 

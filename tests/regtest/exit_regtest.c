@@ -370,7 +370,7 @@ static int serve(void)
             gz_xe_dated_t d;
             memset(&d, 0, sizeof d);
             d.stake = u1;
-            d.date = (uint32_t)u2;
+            d.deadline = (uint32_t)u2;
             d.extra_levels = (uint8_t)u3;
             d.incr_relay = (uint32_t)u4;
             gz_xe_set_dated(&X, &d);

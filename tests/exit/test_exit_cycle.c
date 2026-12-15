@@ -14,9 +14,10 @@
  *     honest child's fee plus 29 sat (5.4, "Why this answers cycling").
  *     Searched over every hold pattern: under the split budget its cheapest
  *     theft of a 100,000-sat stake costs 156,385 sat (more than the stake),
- *     the honest side paying 67,470 (inside the late budget, 90,000); with ONE
+ *     the honest side paying nothing: once the date can no longer be met
+ *     the member stops (D-cyc-8 as amended); with ONE
  *     SHARED budget (a step may take all that is left: the rule switched off)
- *     the stake is stolen for 22,347 (the drain: ramp one step, release it,
+ *     the stake is stolen for 22,227 (the drain: ramp one step, release it,
  *     stall the rest), so the split is required; and with no climb at all
  *     (5.4 as first written: the estimate every block) it is stolen for
  *     1,829;
@@ -120,12 +121,24 @@ static void test_bid(void)
     /* never below the start fee, even past the share: a small stake */
     {
         gz_xc_path_t q;
-        CHECK(gz_xc_begin(&q, 1000, 1034, 6, 1000, 5, 0));
-        CHECK(gz_xc_bid(&q, 1000, 5, 10000, V, 17, 16, &b));     /* share 50, start 3,200 - 17 */
+        CHECK(gz_xc_begin(&q, 10000, 1034, 6, 1000, 5, 0));
+        CHECK(gz_xc_bid(&q, 1000, 5, 10000, V, 17, 16, &b));     /* share 500, start 3,200 - 17 */
         CHECK(b.start_fee == 3183 && b.limit == 3183 && b.fee == 3183 && b.at_limit);
         CHECK(!gz_xc_protected(&q, 3183));
-        CHECK(gz_xc_protected(&q, 50));
-        CHECK(!gz_xc_protected(&q, 51));
+        CHECK(gz_xc_protected(&q, 500));
+        CHECK(!gz_xc_protected(&q, 501));
+        /* D-cyc-9: the floor never past what the path may still spend, the late
+         * budget (9,000) less paid; the stake (10,000) is not the bound */
+        q.n = 4;
+        CHECK(gz_xc_bid(&q, 1000, 4, 28000, V, 17, 16, &b));     /* start 8,960 - 17 */
+        CHECK(b.start_fee == 8943 && b.fee == 8943);
+        CHECK(!gz_xc_bid(&q, 1000, 4, 30000, V, 17, 16, &b));    /* start 9,600 - 17: past 9,000 */
+        q.paid = 6000;                                           /* room 3,000 */
+        CHECK(!gz_xc_bid(&q, 1000, 4, 10000, V, 17, 16, &b));
+        q.paid = 5817;                                           /* room 3,183: the start fits */
+        CHECK(gz_xc_bid(&q, 1000, 4, 10000, V, 17, 16, &b) && b.fee == 3183);
+        CHECK(gz_xc_begin(&q, 1000, 1034, 6, 1000, 5, 0));
+        CHECK(!gz_xc_bid(&q, 1000, 5, 10000, V, 17, 16, &b));    /* a small stake: not even the start */
     }
     /* the rate saturates instead of wrapping at a very large L */
     p.L = 63;
@@ -137,12 +150,14 @@ static void test_bid(void)
     p.L = 20;                                       /* 110 x 2^20 is below the cap */
     CHECK(gz_xc_bid(&p, 1010, 4, 0, V, 17, 16, &b));
     CHECK(b.rate == 110u << 20);
-    /* late: the share grows to 90% */
-    CHECK(gz_xc_bid(&p, 1031, 4, 0, V, 17, 16, &b));
-    CHECK(b.limit == 22500 - 16 && b.fee == 22484);
-    /* past the date the dated rule stops (D-cyc-8): a bid at the date, none after */
-    CHECK(gz_xc_bid(&p, 1034, 4, 0, V, 17, 16, &b));
-    CHECK(!gz_xc_bid(&p, 1035, 4, 0, V, 17, 16, &b));
+    /* late: the share grows to 90% (three levels left, so the date can still be met) */
+    CHECK(gz_xc_bid(&p, 1031, 3, 0, V, 17, 16, &b));
+    CHECK(b.limit == 30000 - 16 && b.fee == 29984);
+    /* D-cyc-8 as amended: the dated rule stops once tip + k passes the date */
+    CHECK(gz_xc_bid(&p, 1030, 4, 0, V, 17, 16, &b));
+    CHECK(!gz_xc_bid(&p, 1031, 4, 0, V, 17, 16, &b));
+    CHECK(gz_xc_bid(&p, 1033, 1, 0, V, 17, 16, &b));
+    CHECK(!gz_xc_bid(&p, 1034, 1, 0, V, 17, 16, &b));
     /* a start rate so high that r0 x 2^L passes 64 bits: saturated, not wrapped (rev260a L2) */
     {
         gz_xc_path_t q;
@@ -194,7 +209,8 @@ static outcome_t attack(uint64_t S, uint32_t window, const uint32_t *hold, int r
         uint64_t f;
         int stall;
         if (i == n) { o.confirmed = 1; break; }
-        CHECK(gz_xc_bid(&p, tip, n - i, est, STEPS[i].vsize + GZ_XC_CHILD_VSIZE, STEPS[i].fee, reserve, &b));
+        /* no bid: the date can no longer be met (D-cyc-8), so the member stops and the theft is done */
+        if (!gz_xc_bid(&p, tip, n - i, est, STEPS[i].vsize + GZ_XC_CHILD_VSIZE, STEPS[i].fee, reserve, &b)) break;
         f = b.fee;
         if (rule == RULE_SHARED) {                  /* a step may take all that is left */
             uint64_t T = gz_xc_budget(&p, tip), left = T > p.paid ? T - p.paid : 0;
@@ -249,18 +265,18 @@ static void test_attack(void)
     const uint32_t none[4] = { 0, 0, 0, 0 };
     /* the split budget: theft costs more than the stake */
     o = cheapest(100000, 34, RULE_SPLIT, h);
-    CHECK(o.att == 156385 && o.honest == 67470);
+    CHECK(o.att == 156385 && o.honest == 0);
     CHECK(h[0] == 31 && h[1] == 0 && h[2] == 0);
     CHECK(o.att > 100000);
     CHECK(o.honest <= 90000);                       /* never past the late budget */
     /* one shared budget (the split switched off): the drain steals it */
     o = cheapest(100000, 34, RULE_SHARED, h);
-    CHECK(o.att == 22347 && o.honest == 89984);
+    CHECK(o.att == 22227 && o.honest == 89984);
     CHECK(h[0] == 8 && h[1] == 0 && h[2] == 21);
     CHECK(o.att < 100000);
     /* no climb (5.4 as first written): stolen for next to nothing */
     o = cheapest(100000, 34, RULE_NO_CLIMB, h);
-    CHECK(o.att == 1829 && o.honest == 92);
+    CHECK(o.att == 1829 && o.honest == 62);
     /* unattacked: the path confirms, a block a step, for 123 sat */
     {
         uint32_t hold[4] = { 0, 0, 0, 0 };

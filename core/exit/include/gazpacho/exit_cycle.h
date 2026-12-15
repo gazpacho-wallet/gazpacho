@@ -48,7 +48,7 @@
 
 typedef struct {
     uint64_t stake;               /* S */
-    uint32_t date;                /* the earliest date the path serves */
+    uint32_t date;                /* the height by which the path must confirm (gz_xe_dated_t.deadline) */
     uint32_t late_from;           /* date - A/2: from this tip the budget is the late one */
     uint32_t due_tip;             /* the tip at which the path's first step became due */
     uint32_t n;                   /* its levels missing then (parallel claims are one level) */
@@ -92,8 +92,11 @@ typedef struct {
 /* The bid for the next step at `tip`, with k levels still missing (k >= 1),
  * the estimate now, the package's vsize (the step and its child) and the
  * step's own fee. `reserve` is kept inside the share for the increments a
- * seen eviction may still add (5.4 rule 5). 1, or 0 for bad arguments or a
- * tip past the path's date (D-cyc-8: the dated rule stops there). */
+ * seen eviction may still add (5.4 rule 5). 1, or 0: bad arguments; tip + k
+ * past the path's date, which it can then no longer meet (D-cyc-8, the dated
+ * rule stops there); or the start fee above what the path may still spend,
+ * the late budget less paid (D-cyc-9: fail closed). The limit is then never
+ * above that room: the share is inside it, and the floor is checked. */
 int gz_xc_bid(const gz_xc_path_t *p, uint32_t tip, uint32_t k, uint32_t estimate, uint32_t vsize, uint64_t parent_fee,
               uint64_t reserve, gz_xc_bid_t *b);
 

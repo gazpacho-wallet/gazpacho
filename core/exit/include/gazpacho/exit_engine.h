@@ -344,7 +344,10 @@ typedef struct {
  * released payments whose date depends on its tree path. */
 typedef struct {
     uint64_t stake;            /* S: the amounts lost if the date is missed; 0: not dated */
-    uint32_t date;             /* the earliest go_on_chain_by among them */
+    uint32_t deadline;         /* h: the earliest height by which the path must confirm, or the stake
+                                  is lost (5.4 terms: a claim's path runs "against go_on_chain_by(h)
+                                  to h"); the payment's expiry less the claim margin, NOT
+                                  go_on_chain_by, which is when the member goes on chain (rev260b M2) */
     uint8_t extra_levels;      /* the path's levels after the tree: the commitment and the claim (2) */
     uint32_t incr_relay;       /* sat/kvB the servers' incremental relay fee; 0: GZ_XE_INCR_RELAY */
 } gz_xe_dated_t;
@@ -567,9 +570,12 @@ typedef struct {
         uint8_t ring_txid[GZ_XE_DATED_RING][32];
         uint64_t ring_fee[GZ_XE_DATED_RING];
         uint32_t n_ring;
+        uint64_t dropped_max;                  /* the most a child that left the ring paid (D-cyc-10) */
+        uint64_t asked_fee;                    /* the fee last refused by the cap (rev260b L2) */
+        uint32_t evict_at;                     /* tip + 1 of the last eviction push (D-cyc-10); 0 none */
     } dc[GZ_XE_MAX_STEPS];
     uint8_t unprot_noted;                      /* exit_dated_unprotected given this incarnation */
-    uint8_t past_noted;                        /* exit_dated_past given for this date (D-cyc-8) */
+    uint8_t past_noted;                        /* exit_dated_past given for this deadline (D-cyc-8) */
     uint8_t child_buf[GZ_XE_MAX_BUMP];
 } gz_xe_t;
 

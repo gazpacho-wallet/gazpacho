@@ -1227,15 +1227,17 @@ static void step_cost(gz_xe_t *x, size_t i, uint64_t *in, uint64_t *paid, uint64
 
 void gz_xe_set_dated(gz_xe_t *x, const gz_xe_dated_t *d)
 {
+    uint32_t was;
     if (!x) return;
+    was = x->dated.deadline;
     memset(&x->dated, 0, sizeof x->dated);
-    x->past_noted = 0;
     if (d && d->stake) x->dated = *d;
+    if (x->dated.deadline != was) x->past_noted = 0;   /* re-told unchanged: not noted again (rev260b L1) */
     if (!x->dated.stake) { x->path_on = 0; return; }
     if (x->path_on) {                              /* a new stake or date: the climb and what was paid stay */
         x->path.stake = x->dated.stake;
-        x->path.date = x->dated.date;
-        x->path.late_from = x->dated.date > x->plan.c.A / 2u ? x->dated.date - x->plan.c.A / 2u : 0;
+        x->path.date = x->dated.deadline;
+        x->path.late_from = x->dated.deadline > x->plan.c.A / 2u ? x->dated.deadline - x->plan.c.A / 2u : 0;
     }
 }
 
@@ -1271,20 +1273,23 @@ static uint32_t step_height(const gz_xe_t *x, size_t i)
 
 /* What step i's wallet children cost the path once the step is confirmed:
  * the fee of the child that confirmed it when it is one of ours; nothing when
- * the anchor-only child or another party's child did; the most any of ours
- * paid when that is not known, or when the spender is not among the children
- * remembered and more were sent (the ring wrapped: perhaps an older child of
- * ours, rev260a M1), so the path never under-counts what it spent (D-cyc-4). */
+ * the anchor-only child or another party's child did, or the anchor is
+ * still unspent (rev260b L4); the most any of ours paid when the anchor is
+ * not followed (a buried step after a restart: D-cyc-4); and when the
+ * spender is not among the children remembered and more were sent, the
+ * most a child that left the ring paid: it can only be one of those, so
+ * that never under-counts, and it never counts the dearer children still
+ * in the ring (D-cyc-10). */
 static uint64_t dated_paid_step(const gz_xe_t *x, size_t i)
 {
     const gz_xe_fact_t *f = &x->anchor[i];
     uint32_t n = x->dc[i].n_ring < GZ_XE_DATED_RING ? x->dc[i].n_ring : GZ_XE_DATED_RING;
     if (n == 0) return 0;
-    if (!f->known || f->conf == 0) return x->dc[i].max_fee;
+    if (!f->known) return f->watched && f->synced ? 0 : x->dc[i].max_fee;   /* unspent; not followed */
     for (uint32_t k = 0; k < n; k++)
         if (memcmp(x->dc[i].ring_txid[k], f->spender, 32) == 0) return x->dc[i].ring_fee[k];
     if (memcmp(f->spender, x->plan.step[i].child_txid, 32) == 0) return 0;   /* the anchor-only child */
-    if (x->dc[i].n_ring > GZ_XE_DATED_RING) return x->dc[i].max_fee;     /* out of the ring: counted as ours */
+    if (x->dc[i].n_ring > GZ_XE_DATED_RING) return x->dc[i].dropped_max;  /* out of the ring: at most that */
     return 0;                                      /* a child not ours */
 }
 
@@ -1300,6 +1305,8 @@ static void dated_remember(gz_xe_t *x, size_t i, const uint8_t txid[32], uint64_
 {
     uint32_t at = x->dc[i].n_ring % GZ_XE_DATED_RING;
     if (dated_ours(x, i, txid)) return;
+    if (x->dc[i].n_ring >= GZ_XE_DATED_RING && x->dc[i].ring_fee[at] > x->dc[i].dropped_max)
+        x->dc[i].dropped_max = x->dc[i].ring_fee[at];                    /* a child leaving the ring */
     memcpy(x->dc[i].ring_txid[at], txid, 32);
     x->dc[i].ring_fee[at] = fee;
     x->dc[i].n_ring++;
@@ -1322,7 +1329,7 @@ static void dated_derive(gz_xe_t *x, uint32_t estimate, uint32_t *k)
         }
     }
     if (!x->path_on) {
-        (void)gz_xc_begin(&x->path, x->dated.stake, x->dated.date, p->c.A, due, missing + done_late + x->dated.extra_levels,
+        (void)gz_xc_begin(&x->path, x->dated.stake, x->dated.deadline, p->c.A, due, missing + done_late + x->dated.extra_levels,
                           estimate);
         x->path_on = 1;
     }
@@ -1434,14 +1441,14 @@ static gz_status_t dated_push(gz_xe_t *x, size_t i, gz_action_list_t *out)
     uint8_t txid[32];
     gz_status_t st;
     gz_action_t a;
-    if (x->tip > x->dated.date) return dated_past(x, i, out);
+    blocks = x->dated.deadline > x->tip ? x->dated.deadline - x->tip : 1u;
+    est = x->port.estimate ? x->port.estimate(x->port.ctx, blocks) : 0;
+    dated_derive(x, est, &k);
+    if ((uint64_t)x->tip + k > x->dated.deadline) return dated_past(x, i, out);   /* D-cyc-8 as amended */
     if (!x->port.child || !pkg_paid(x, s->tx, s->len, in, 0, &outs) || !(anchor = anchor_value(x, i)))
         return dated_fallback(x, i, out);
     fp = in - outs;                                /* the step's own fee, its anchor not counted */
     vs = tx_vsize(x, s->tx, s->len) + GZ_XC_CHILD_VSIZE;
-    blocks = x->dated.date > x->tip ? x->dated.date - x->tip : 1u;
-    est = x->port.estimate ? x->port.estimate(x->port.ctx, blocks) : 0;
-    dated_derive(x, est, &k);
     incr = x->dated.incr_relay ? x->dated.incr_relay : GZ_XE_INCR_RELAY;
     if (!gz_xc_bid(&x->path, x->tip, k, est, vs, fp,
                    ((uint64_t)incr * GZ_XC_CHILD_VSIZE + 999u) / 1000u, &b))
@@ -1452,7 +1459,11 @@ static gz_status_t dated_push(gz_xe_t *x, size_t i, gz_action_list_t *out)
     evicted = x->dc[i].fee && af->known && af->conf == 0 && !dated_ours(x, i, af->spender)
               && memcmp(af->spender, s->child_txid, 32) != 0 && memcmp(af->spender, x->dc[i].evicted, 32) != 0;
     if (x->dc[i].pushed && x->dc[i].tip == x->tip) {
-        if (!evicted) return GZ_OK;                /* one push a tip, and one per seen eviction */
+        /* one push a tip, and one eviction push a tip (D-cyc-10): the one
+         * increment D-cyc-1 reserves; a report that repeats or floods waits
+         * for the next tip's climb */
+        if (!evicted || x->dc[i].evict_at == x->tip + 1u) return GZ_OK;
+        x->dc[i].evict_at = x->tip + 1u;
         share = gz_xc_share(&x->path, x->tip, k);
         fee = gz_xc_evict_fee(x->dc[i].fee, incr, GZ_XC_CHILD_VSIZE, share > b.limit ? share : b.limit);
     } else {
@@ -1474,9 +1485,17 @@ static gz_status_t dated_push(gz_xe_t *x, size_t i, gz_action_list_t *out)
     }
     v = gz_fc_judge_bump(fp, fee, x->fee_cap, x->dated.stake);
     if (v == GZ_FC_ASK) {
-        if ((st = spend_refused(x, GZ_XE_SPEND_DATED, txid, back, gz_fc_package(fp, fee), x->dated.stake, nd->txid, out))
-            != GZ_OK)
-            return st;
+        /* Not reached while D-cyc-9 holds (every fee below the stake less
+         * paid, so the judge rescues); kept, failing closed: one record per
+         * step and fee, never one a tip for a fresh txid, and none in the
+         * asked ring the sweeps and bumps share (rev260b L2) */
+        if (x->dc[i].asked_fee != fee) {
+            x->dc[i].asked_fee = fee;
+            if ((st = spend_note(x, GZ_XE_SPEND_DATED, txid, back, gz_fc_package(fp, fee), GZ_FC_ASK, x->dated.stake,
+                                 nd->txid, out->count, out)) != GZ_OK
+                || (st = log_note(x, out, "exit_spend_asked")) != GZ_OK)
+                return st;
+        }
         return dated_fallback(x, i, out);
     }
     /* recorded before it is sent: a restart knows what the path may have paid */
@@ -2454,8 +2473,8 @@ gz_status_t gz_xe_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
     if (memcmp(v.data, x->scope, 32) != 0) return GZ_OK;         /* another factory's */
     if (rec->type == GZ_XE_REC_SPEND) {                          /* B0-10: a refusal is remembered (revfcb L-1) */
         if (!field(s, XS_TXID, 32, &id) || !field(s, XS_VERDICT, 1, &v) || v.data[0] > GZ_FC_ASK) return GZ_ERR_CORRUPT;
-        if (v.data[0] == GZ_FC_ASK) (void)asked_before(x, id.data);
-        else if (field(s, XS_WHAT, 1, &sp) && sp.data[0] == GZ_XE_SPEND_DATED && x->have_plan) {
+        if (field(s, XS_WHAT, 1, &sp) && sp.data[0] == GZ_XE_SPEND_DATED) {
+            if (!x->have_plan || v.data[0] == GZ_FC_ASK) return GZ_OK;   /* a refusal: off the asked ring (L2) */
             /* B0-14: a dated step's wallet child, so the path knows what it may have paid */
             if (!field(s, XS_CARRIES, 32, &tp) || !field(s, XS_FEE, 8, &v)) return GZ_ERR_CORRUPT;
             for (size_t i = 0; i < x->plan.n_steps; i++) {
@@ -2468,6 +2487,7 @@ gz_status_t gz_xe_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
             }
             return GZ_OK;
         }
+        if (v.data[0] == GZ_FC_ASK) (void)asked_before(x, id.data);
         return load_bid(x, s, v.data[0], id.data);
     }
     if (rec->type == GZ_XE_REC_PLAN) {                           /* a later plan replaces, until started */

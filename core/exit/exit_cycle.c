@@ -67,9 +67,11 @@ uint64_t gz_xc_fee_at(uint64_t rate, uint32_t vsize, uint64_t parent_fee)
 int gz_xc_bid(const gz_xc_path_t *p, uint32_t tip, uint32_t k, uint32_t estimate, uint32_t vsize, uint64_t parent_fee,
               uint64_t reserve, gz_xc_bid_t *b)
 {
-    uint64_t start, climb, share;
+    uint64_t start, climb, share, late, room;
     if (!p || !b || k == 0 || vsize == 0 || p->stake == 0) return 0;
-    if (tip > p->date) return 0;                                    /* past the date: not dated (D-cyc-8) */
+    /* k levels at one a block (nSequence 1): past tip + k > date the date can
+     * no longer be met, and the dated rule stops (D-cyc-8 as amended) */
+    if ((uint64_t)tip + k > p->date) return 0;
     start = gz_xc_start_rate(estimate);                             /* the estimate read afresh at every tip */
     climb = (uint64_t)gz_xc_start_rate(p->r0);
     if (p->L >= GZ_XC_MAX_DOUBLE || climb > (RATE_CAP >> p->L)) climb = RATE_CAP;   /* saturates, never wraps */
@@ -81,6 +83,12 @@ int gz_xc_bid(const gz_xc_path_t *p, uint32_t tip, uint32_t k, uint32_t estimate
     share = gz_xc_share(p, tip, k);
     b->limit = share > reserve ? share - reserve : 0;               /* increments inside the share (rule 5) */
     if (b->limit < b->start_fee) b->limit = b->start_fee;           /* never below its start fee (terms) */
+    /* D-cyc-9: the floor never takes the path past what it may still spend,
+     * the late budget less what it paid (below the stake less it): not even
+     * the start fee fits, no bid (the anchor-only child, unprotected) */
+    late = p->stake / 100u * GZ_XC_LATE_PCT + p->stake % 100u * GZ_XC_LATE_PCT / 100u;
+    room = late > p->paid ? late - p->paid : 0;
+    if (b->start_fee > room) return 0;
     b->fee = b->climb_fee > b->start_fee ? b->climb_fee : b->start_fee;
     b->at_limit = b->fee >= b->limit;
     if (b->fee > b->limit) b->fee = b->limit;                       /* a step spends at most its share */
