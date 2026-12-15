@@ -399,6 +399,11 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_host_funds
     COMMAND ${GZP_PY} ${GZP_T}/host_funds.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/host_funds)
   set_tests_properties(program_host_funds PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+  # B9-1 (docs/notes/d2-open.md 2 item 5): a design-2 lobby's payout indexes and record 64 on regtest,
+  # kept over a restart; the round refused until B9-2; an INTERIM lobby takes none.
+  add_test(NAME program_d2_ready_regtest
+    COMMAND ${GZP_PY} ${GZP_T}/d2_ready_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/d2_ready)
+  set_tests_properties(program_d2_ready_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
   # B22, F22: a chain server that throttles (429, as public servers do) still gives the host its coins.
   add_test(NAME program_chain_throttle
     COMMAND ${GZP_PY} ${GZP_T}/chain_throttle.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/chain_throttle)

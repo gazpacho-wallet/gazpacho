@@ -92,6 +92,44 @@ static int receive_mark_load(void *ctx, uint32_t *mark, int *missing)
 }
 static int receive_mark_save(void *ctx, uint32_t mark) { return gzp_wallet_receive_mark_write(ctx, mark); }
 
+static gzp_unlock_t unlock_tab; /* the unlocked storage's unlock.h table: the key port's seed source */
+static gzp_wport_t wport;     /* host: the funding engine's wallet port (wport.h); a test member's payout port */
+
+#ifdef GZP_TEST_BUILD
+/* A member's payout wallet port (B9-1; exit.md 3.4, "one allocator"; d2-open.md 3.1 M-a), opened at its first
+ * payout take, on the node's thread, never before: an INTERIM member and a release build open no wallet port and
+ * start no chain scan for it (revb9a M-1). It reads only the receive chain's marks; no coin is planned or spent
+ * through it. A failure is final for the run (logged once): no design-2 ready, never an index twice. */
+static struct {
+    const secp256k1_context *secp;
+    gzw_network wnet;
+    uint32_t burial;
+    const char *url;   /* the chain server the scan reads; NULL with no chain (the receive chain invented) */
+    int state;         /* 0 not opened yet, 1 open, -1 refused */
+} pw;
+static gzp_wport_t *payout_wport_get(void *ctx)
+{
+    (void)ctx;
+    if (pw.state == 0) {
+        gzp_wport_rmarks_t rmarks = {receive_mark_load, receive_mark_save, wallet};
+        pw.state = -1;
+        if (gzp_wport_open(&wport, pw.secp, &unlock_tab, pw.wnet, pw.burial) != 0) {
+            gzp_log("member-payout-wallet unavailable why=open");
+            return NULL;
+        }
+        if (gzp_wport_set_receive_marks(&wport, &rmarks) != 0) {
+            gzp_log("member-payout-wallet unavailable why=receive-mark");
+            return NULL;
+        }
+        if (pw.url) gzp_wport_scan_start(&wport, pw.url, 20);
+        else gzp_wport_invent_receive(&wport);
+        gzp_log("member-payout-wallet opened");
+        pw.state = 1;
+    }
+    return pw.state == 1 ? &wport : NULL;
+}
+#endif
+
 /* The wallet port's change mark, kept sealed in the wallet's folder (M-3). */
 static int change_mark_load(void *ctx, uint32_t *mark, int *wide) { return gzp_wallet_change_mark_read(ctx, mark, wide); }
 #ifdef GZP_TEST_BUILD
@@ -113,8 +151,6 @@ static int change_mark_save(void *ctx, uint32_t mark, int wide)
     return r;
 }
 static gzp_keys_t keys;        /* the key port's keys (keys.h) */
-static gzp_unlock_t unlock_tab; /* the unlocked storage's unlock.h table: the key port's seed source */
-static gzp_wport_t wport;     /* host: the funding engine's wallet port (wport.h) */
 static gzp_pfile_t pfile;     /* member: the penalty file and the watcher's log (pfile.h, SL2-D1) */
 static gzp_lwatch_t lwatch;   /* member: the locked watcher (lwatch.h) */
 static const uint8_t *chain_genesis;
@@ -932,6 +968,18 @@ int main(int argc, char **argv)
         ex.wallet_port = &wport.port;
         ex.wport = &wport;
     }
+#ifdef GZP_TEST_BUILD
+    /* A member's receive allocator for design-2 payout indexes (B9-1): opened at the first take only (an
+     * INTERIM lobby never takes one), in test builds only until B9b turns switch S-A on (revb9a M-1). */
+    if (opt.role == GZP_ROLE_MEMBER && wallet) {
+        pw.secp = secp;
+        pw.wnet = wnet;
+        pw.burial = ex.funding_burial;
+        pw.url = chain.active ? opt.chain_urls[0] : NULL;
+        ex.payout_wport_get = payout_wport_get;
+        ex.payout_wport_ctx = &pw;
+    }
+#endif
 #ifdef GZP_TEST_BUILD
     /* --test-plan-once SAT: one plan paying the first address, its change
      * index and the mark printed, the plan released unsigned, then stop */

@@ -472,6 +472,7 @@ gz_lobby_test(test_lobby_sim     tests/lobby/test_lobby_sim.c)
 gz_lobby_test(test_lobby_v2      tests/lobby/test_lobby_v2.c)
 gz_lobby_test(test_lobby_hostile tests/lobby/test_lobby_hostile.c)
 gz_lobby_test(lobby_model_driver tests/lobby/model_driver.c)
+gz_lobby_test(test_lobby_d2      tests/lobby/test_lobby_d2.c)
 add_test(NAME lobby_vectors COMMAND test_lobby_vectors)
 add_test(NAME lobby COMMAND test_lobby)
 # Real stack frames, so a record byte left unwritten keeps the poison the test puts there.
@@ -482,6 +483,9 @@ add_test(NAME lobby_v2 COMMAND test_lobby_v2)
 # The engine rule under a hostile peer: 200,000 inputs to a host and as many
 # to a member, seed 1; every call GZ_OK, every restore and resume too.
 add_test(NAME lobby_hostile COMMAND test_lobby_hostile 200000 1)
+# B9-1 (docs/notes/d2-open.md 3.1): a design-2 seat's payout index and ready record 64, the host's rules
+# (reasons 5 and 130), the retirements, switch S-A, restarts and damaged records.
+add_test(NAME lobby_d2 COMMAND test_lobby_d2)
 # One host and 3 to 8 members: mixed faults, crashes only, network only, none.
 # 25 seeds per profile here (about two minutes under the sanitizers); the
 # reports quote runs of 100 seeds per profile, made by hand.

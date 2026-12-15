@@ -23,6 +23,9 @@
 typedef struct {
     uint8_t factory_key[33], contribution_key[33];
     uint8_t bind_by_contribution[64];   /* the factory key signs no binding (K1) */
+    /* Design-2 lobby: the member's payout script, fixed at its seat's first accepted ready (messages.md 6.4
+     * record 64; B9-1), for record 64 of the proposal; all zero for the host and in an INTERIM lobby. */
+    uint8_t payout_script[34];
 } gz_lobby_participant_t;
 
 /* What the lobby gives the signing engine when a round may begin. Pointers
@@ -69,6 +72,9 @@ typedef struct {
     const gz_terms_limits_t *limits;
     uint16_t min_members;
     const uint8_t *start_bytes; size_t start_len; /* member: the signed start, an envelope; none: NULL, 0 */
+    /* Member, design-2 lobby: the payout script its ready carried (record 64; B9-1), which the proposal must
+     * carry at its position (messages.md 7.2, reason 128). NULL: an INTERIM lobby, or the host. */
+    const uint8_t *payout_script;
     /* Host: the Unix ms at which the signing budget ends (terms.md 3: the
      * lobby's first start plus the budget). From the hand-off on the signing
      * engine alone owns the budget (composite-node.md 9.4). Member: 0. */

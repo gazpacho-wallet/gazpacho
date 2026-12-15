@@ -127,6 +127,7 @@ The round is `signing-round.md` 6's, with G1 and G2 (`DESIGN-2-BUILD.md` 4.1) an
 
 - **M-a. The payout index.** At the seat's first `ready` in a design-2 lobby, the member allocates its payout index from the one receive allocator (`exit.md` 3.4; `keys.md` 5 and 12.1, "one allocator").
   - It saves the index in the journal and as the guard's `payout_high` (`safety-rule.md` R6), in the batch before that `ready` is sent.
+  - *In code from B9-1:* the journal's `payout_index` record and the node's receive floor. The guard's `payout_high` is not written yet (D-b91-2). Writing it, in that same batch, is a precondition of B9b: S-A stays off until it is in (revb9a L-1, revb9b L-4).
   - It then sends `ready` with record 64 = the BIP 86 script at that index.
   - On `lobby_status` reason 130, the member retires the index and readies again with a fresh one (`messages.md` 6.4).
   - An index is never reused, including after reason 130 or a failed attempt.
@@ -427,7 +428,7 @@ The plan's split (D-sl2b9plan-1 (b)) stands, with two changes: B9a needs the rul
 | PR | Pieces | Turns on | Its multi-process regtest |
 |---|---|---|---|
 | B9a `d2-round` | Section 2; 3.1; 3.2 R1 to R4 with the `held` hook; `zbgate.c`; `channel_index` written at R3 and R4 | A design-2 round that fails closed: no `commit0` hook yet, so the hook answers no | T0 |
-| B9b `d2-open` | Sections 4, 5, 6, 7; the repository check of section 10 | Factories go live with channels at member balance 0; S-A | T1 to T5, T-S |
+| B9b `d2-open` | Sections 4, 5, 6, 7; the repository check of section 10; first, the guard's `payout_high` of 3.1 M-a | Factories go live with channels at member balance 0; S-A | T1 to T5, T-S |
 | B9c `d2-terms` | Section 8; the payment engine's stop-date stand-in and `path_seq1 = 0` removed (section 10) | The factory's terms and dates; still no balance (S-B, S-C hold) | T6, T7, T-S |
 | B9d `d2-balance` | Section 9; switches S-B, S-C | Balances up to `UNPROTECTED_MAX`, only with section 11's B9d rows closed | T8 to T16 of the plan |
 

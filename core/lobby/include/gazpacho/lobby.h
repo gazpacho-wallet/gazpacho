@@ -74,7 +74,9 @@
  * lobby sees only connections bound to it. */
 #define GZ_LOBBY_MAX_CONNS     64
 #define GZ_LOBBY_MAX_SAVED_MSG 384      /* a saved ready, start, ready_check or cancel, as an envelope (K1: a
-                                         * ready with its factory key and binding is 317 bytes at most) */
+                                         * ready with its factory key and binding is 317 bytes at most; with
+                                         * record 64, the payout script of a design-2 lobby, 353) */
+#define GZ_LOBBY_PAYOUT_SCRIPT 34u      /* record 64 of ready (messages.md 6.4): OP_1 0x20 <32 bytes> */
 #define GZ_LOBBY_STATUS_MAX    64       /* a lobby_status envelope: 38 + 3 + 3 + 6 + 4 + 4 + 4 */
 #define GZ_LOBBY_MAX_ADDRESS   64       /* a host address, "host:port" (GZ_CONNECT_MAX_ADDRESS) */
 
@@ -90,7 +92,8 @@
 #define GZ_LOBBY_REC_MAX_VERSION      (GZ_LOBBY_REC_SCOPE + GZ_LOBBY_FIELD(GZ_TERMS_CURRENT_MAX) + GZ_LOBBY_FIELD(64u))
 #define GZ_LOBBY_REC_MAX_SEAT         (GZ_LOBBY_REC_SCOPE + 2u * GZ_LOBBY_FIELD(33u) + GZ_LOBBY_FIELD(64u) + \
                                        GZ_LOBBY_FIELD(1u) + GZ_LOBBY_FIELD(2u) + GZ_LOBBY_FIELD(4u) + \
-                                       GZ_LOBBY_FIELD(8u) + GZ_LOBBY_FIELD(GZ_LOBBY_MAX_SAVED_MSG))
+                                       GZ_LOBBY_FIELD(8u) + GZ_LOBBY_FIELD(GZ_LOBBY_MAX_SAVED_MSG) + \
+                                       GZ_LOBBY_FIELD(GZ_LOBBY_PAYOUT_SCRIPT))
 #define GZ_LOBBY_REC_MAX_FREEZE       (GZ_LOBBY_REC_SCOPE + GZ_LOBBY_FIELD(32u) + GZ_LOBBY_FIELD(4u) + \
                                        GZ_LOBBY_FIELD(32u) + GZ_LOBBY_FIELD(GZ_LOBBY_MAX_SAVED_MSG))
 #define GZ_LOBBY_REC_MAX_ENDED        (GZ_LOBBY_REC_SCOPE + GZ_LOBBY_FIELD(1u) + GZ_LOBBY_FIELD(2u) + \
@@ -107,6 +110,8 @@
 #define GZ_LOBBY_REC_MAX_STATE        (GZ_LOBBY_REC_SCOPE + GZ_LOBBY_FIELD(1u) + GZ_LOBBY_FIELD(32u))
 #define GZ_LOBBY_REC_MAX_SEAT_KEY     (GZ_LOBBY_REC_SCOPE + GZ_LOBBY_FIELD(33u) + 2u * GZ_LOBBY_FIELD(4u) + GZ_LOBBY_FIELD(64u))
 #define GZ_LOBBY_REC_MAX_WATCH_DROPPED (GZ_LOBBY_REC_SCOPE + GZ_LOBBY_FIELD(33u) + GZ_LOBBY_FIELD(8u))
+#define GZ_LOBBY_REC_MAX_PAYOUT_INDEX (GZ_LOBBY_REC_SCOPE + GZ_LOBBY_FIELD(4u) + GZ_LOBBY_FIELD(GZ_LOBBY_PAYOUT_SCRIPT) + \
+                                       GZ_LOBBY_FIELD(4u))
 #define GZ_LOBBY_REC_MAX              GZ_LOBBY_REC_MAX_START_SENT   /* the largest of all (asserted) */
 /* The table itself, for readers and tests: `*n` rows of (type, largest size). */
 typedef struct { uint32_t type; uint32_t max; const char *name; } gz_lobby_rec_max_t;
@@ -124,6 +129,7 @@ int gz_lobby_rec_scope(const gz_record_t *rec, uint8_t scope[32]);
 #define GZ_LOBBY_KEY_HOST         1u
 #define GZ_LOBBY_KEY_CONTRIBUTION 2u
 #define GZ_LOBBY_KEY_FACTORY      3u
+#define GZ_LOBBY_KEY_PAYOUT       4u   /* not a key: the payout index a design-2 ready needs (B9-1) */
 
 typedef struct {
     /* 1 if `sig` is a valid BIP 340 signature of `msg` under the x coordinate
@@ -137,6 +143,12 @@ typedef struct {
      * never before (1, or 0: the port cannot give it now, and no ready is made). NULL: the config's
      * factory_key is the seat's (tests). */
     int (*factory_pub)(void *ctx, uint8_t pub[33]);
+    /* Member, B9-1 (exit.md 3.4; docs/notes/d2-open.md 3.1 M-a): a payout index of its own for the seat in a
+     * design-2 lobby, taken from the wallet's one receive allocator, whose mark is raised and kept before this
+     * answers, and never given again; `script` the BIP 86 output script at it (OP_1 0x20 <32 bytes>). Asked
+     * at the seat's first ready in a design-2 lobby and after a duplicate claim (reason 130), never in an
+     * INTERIM lobby. 1, or 0: none now, and no ready is made. NULL: a design-2 lobby is never readied for. */
+    int (*payout_take)(void *ctx, uint32_t *index, uint8_t script[34]);
     void *ctx;
 } gz_lobby_crypto_t;
 
@@ -212,6 +224,7 @@ typedef struct {
     size_t outer_len, current_len;
     /* join */
     const uint8_t *factory_key, *bind_by_contribution, *display_name;   /* ready's records 12, 14 (K1) */
+    const uint8_t *payout_script;    /* ready's record 64 (messages.md 6.4), 34 bytes; NULL: absent */
     size_t display_name_len;
     /* ready, ready_check, start */
     const uint8_t *outer_digest, *current_digest, *check_id;
@@ -300,6 +313,9 @@ enum { GZ_SEAT_NONE = 0, GZ_SEAT_JOINED, GZ_SEAT_READY, GZ_SEAT_CHOSEN, GZ_SEAT_
 #define GZ_REC_TERMS_VERSION  0x00010004u   /* host: a new current version, before it is sent */
 #define GZ_REC_LOBBY_STATE    0x00010018u   /* the signing outcome: host and member (new; docs/notes/lobby.md) */
 #define GZ_REC_SEAT_KEY       0x0001001cu   /* member: its seat's factory key, saved before the first ready (K1) */
+#define GZ_REC_PAYOUT_INDEX   0x0001001eu   /* member: the seat's payout index and script (journal.md 9.1; exit.md
+                                               3.4; B9-1), in the batch of the first ready carrying it: 4 index
+                                               (u32), 6 script (34), 8 the index it replaces (u32; after reason 130) */
 #define GZ_REC_WATCH_DROPPED  0x00010020u   /* member: the lobby no longer followed under the watch budget, and left
                                                (journal.md; safety-rule.md C7): 4 host key, 6 time (u64 ms) */
 
@@ -338,6 +354,8 @@ enum { GZ_SEAT_NONE = 0, GZ_SEAT_JOINED, GZ_SEAT_READY, GZ_SEAT_CHOSEN, GZ_SEAT_
 /* Host faults a member records (journal.md host_fault). */
 #define GZ_FAULT_TWO_VALUES   1      /* two current records under one version */
 #define GZ_FAULT_AFTER_FREEZE 2      /* a new version, or a check at other values, after the freeze */
+#define GZ_FAULT_PAYOUT_CLAIM 3      /* a third duplicate claim (reason 130) on the seat's payout scripts (exit.md 3.4:
+                                        at most 2 retirements; the next claim is the host's fault) */
 
 /* Timer identifiers used by the engines. */
 #define GZ_LOBBY_TIMER_DEADLINE 0x4c000001u
@@ -350,6 +368,11 @@ enum { GZ_SEAT_NONE = 0, GZ_SEAT_JOINED, GZ_SEAT_READY, GZ_SEAT_CHOSEN, GZ_SEAT_
  * (messages.md 6.1), so a reconnect within that second gets none. */
 #define GZ_LOBBY_HELLO_AGAIN_MS  1500
 #define GZ_LOBBY_HELLO_AGAIN_MAX 5
+/* A design-2 member whose allocator gave no payout index asks again on the retry timer (B9-1). */
+#define GZ_LOBBY_PAYOUT_AGAIN_MS 5000
+#define GZ_LOBBY_PAYOUT_AGAIN_MAX_MS 60000
+/* A payout index is a BIP 32 non-hardened index: below 2^31 (revb9b L-2). */
+#define GZ_LOBBY_PAYOUT_INDEX_END 0x80000000u
 /* 0x4c000005 was the host's idle timer: idle and unseated connections are
  * the node part's now (composite-node.md section 3). Not reused. */
 #define GZ_LOBBY_TIMER_BUDGET   0x4c000006u   /* host: the signing budget (terms.md 3) is spent, with no round in flight */
@@ -375,6 +398,9 @@ typedef struct {
 
 typedef struct {
     uint8_t ckey[33], fkey[33], bind_c[64];   /* fkey: all zero until the seat's first ready (K1) */
+    /* Design-2 lobby: the seat's payout script, fixed at its first accepted ready (record 64; messages.md 6.4;
+     * docs/notes/d2-open.md 3.1 H-a), all zero until then; saved in the seat record (field 22). */
+    uint8_t pscript[34];
     uint8_t state;
     uint16_t min_members;
     uint32_t ready_version;
@@ -585,6 +611,9 @@ typedef struct {
     int auto_join;
     uint32_t test_ready_cap;         /* tests only (the node sets it in test builds): see node.h */
     uint32_t max_tree_nodes;         /* as the host's: terms past it are refused before any seat */
+    /* Switch S-A (docs/notes/d2-open.md 10): 1, terms carrying type 40 (tree_design) are taken; 0, they are
+     * refused on receipt exactly as an unknown even record. The node sets it in test builds only until B9b. */
+    int accept_tree_design;
 } gz_lobby_member_config_t;
 
 typedef struct {
@@ -634,6 +663,18 @@ typedef struct {
     uint8_t seat_bind_c[64];         /* seat_key field 10: the first ready's bind_by_contribution, sent in every
                                       * later ready byte for byte (BD3, review H1) */
     uint32_t max_tree_nodes;         /* the config's (M2) */
+    int accept_tree_design;          /* the config's (switch S-A) */
+    /* B9-1, a design-2 lobby: the seat's payout index and script in force (the newest payout_index record),
+     * the number of payout_index records of the seat (at most 3: two retirements, exit.md 3.4), and a
+     * duplicate claim on it seen (reason 130): the next ready takes a fresh index. */
+    uint32_t payout_index; uint8_t payout_script[34]; uint8_t payout_records; int payout_retire;
+    int payout_fresh;                /* the index was taken in this run (the node logs it) */
+    int payout_wait;                 /* the allocator gave no index: ask again on the retry timer */
+    uint32_t payout_again_ms;        /* the last such wait (doubled each time, reset by an index) */
+    int payout_pending;              /* an index taken but not journaled yet (a key step refused): used next */
+    uint32_t pend_index; uint8_t pend_script[34];
+    uint8_t ready_sends;             /* sends of a ready on this connection since the last retirement */
+    uint8_t stale_claims;            /* reason 130 answers still due to sends of the retired script */
     int heard_here;                  /* the host sent this lobby a message on this connection */
     int hello_tries;                 /* hellos asked again on this connection, unanswered */
     int retry_join;                  /* the retry timer is for a join refused for a limit */
