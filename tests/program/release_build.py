@@ -34,7 +34,7 @@ import socket  # noqa: E402
 from gzp_harness import Checks, Proc, dump_journal, kill_all, peer_id, ping_payloads, run  # noqa: E402
 
 check = Checks()
-FORBIDDEN = re.compile(r"sim_rng|sim_chacha|gzp_testping|gzp_standin_fail_at|gzp_standin_put_restore|gzp_standin_test_hooks|gzp_keys_lobby_raw")
+FORBIDDEN = re.compile(r"sim_rng|sim_chacha|gzp_testping|gzp_standin_fail_at|gzp_standin_put_restore|gzp_standin_test_hooks|gzp_keys_lobby_raw|gz_sg_test_hold")
 # Each name the release check looks for, and that the test build does have, so
 # that each half of the check can fail (review of PR 27, M5).
 IN_TEST = ("gzp_keys_lobby_raw", "gzp_testping", "gzp_standin_fail_at", "gzp_standin_put_restore", "gzp_standin_test_hooks")

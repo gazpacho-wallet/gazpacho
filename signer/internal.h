@@ -44,6 +44,25 @@ typedef struct {
     sg_sw_out_t out[SG_SW_MAX_OUT];
 } sg_held_t;
 
+/* gz_sg_tree_hold's hold (hold.c; docs/notes/d2-open.md 7): one per scope,
+ * read from the signer's own build of the round's tree and payouts. */
+#define SG_HOLD_MAX GZ_SG_CH_MAX
+#define SG_HOLD_MAX_MEMBERS (GZ_SIGN_MAX_PARTICIPANTS - 1u)
+typedef struct {
+    int used;
+    gz_sg_slot_t slot;
+    uint8_t round_id[32];                /* the attempt it was built from */
+    uint32_t n_members;
+    uint32_t own;                        /* a member's own participant position (1 to n); 0 on a host */
+    uint32_t n_nodes, n_payouts;
+    uint8_t host_f[33];
+    uint8_t member_f[SG_HOLD_MAX_MEMBERS][33];
+    uint8_t kickoff[SG_HOLD_MAX_MEMBERS][32];   /* member i's leaf kickoff -> leaf pair */
+    uint8_t leaf[SG_HOLD_MAX_MEMBERS][32];
+    uint8_t tree_txid[GZ_SIGN_MAX_ITEMS][32];
+    uint8_t payout_txid[GZ_SIGN_MAX_ITEMS][32];
+} sg_hold_t;
+
 /* A bound channel (signer_channel.h, SL2-B3). */
 #define SG_CH_VN 4u                      /* verification nonces held at once */
 typedef struct {
@@ -84,6 +103,9 @@ struct gz_signer {
     /* gz_sg_sweep_hold's own rebuild of a tree (about 1.3 MB): all zero
      * between calls, so a refused hold leaves the signer's bytes unchanged */
     gz_tree_t work;
+    sg_hold_t holds[SG_HOLD_MAX];
+    gz_payouts_t hold_pay;               /* gz_sg_tree_hold's payouts, zero between calls */
+    uint8_t hold_buf[GZ_PAYOUT_TX_MAX];  /* a payout's bytes, zero between calls */
     sg_ch_t chans[GZ_SG_CH_MAX];
     gzt_tx ch_tx[2];                     /* gz_sg_ch_bind's parses, zero between calls */
     gz_ch_commit_t ch_commit;            /* chan_sign.c's builds, zero between calls */
@@ -104,9 +126,17 @@ gz_sg_err_t sg_sign32(const gz_signer_t *sg, const secp256k1_keypair *kp, const 
 /* This signer's factory key of `slot` (its role's branch, key_index + 1). */
 gz_sg_err_t sg_own_factory(const gz_signer_t *sg, const gz_sg_slot_t *slot, secp256k1_keypair *kp, uint8_t pub[33],
                            uint8_t xonly[32]);
-/* sweep.c's, for gz_sg_ch_bind (C569 (c), MT-54): 1 when no tree is held for
- * the scope, or both txids are transactions of the held one; 0 otherwise */
-int sg_held_names(const gz_signer_t *sg, const uint8_t scope[32], const uint8_t kickoff[32], const uint8_t leaf[32]);
+/* hold.c's, for gz_sg_ch_bind (TH-4): 1 only when a tree is held for the
+ * slot's scope and (kickoff, leaf) is the pair of the member's own leaf (a
+ * member) or of member `member` (the host), `other` the hold's key for the
+ * other side; 0 otherwise, a scope with no hold included */
+int sg_hold_names(const gz_signer_t *sg, const gz_sg_slot_t *slot, uint32_t member, const uint8_t other[33],
+                  const uint8_t kickoff[32], const uint8_t leaf[32]);
+/* hold.c's, for gz_sg_slot_drop: forget and wipe the scope's hold */
+void sg_hold_forget(gz_signer_t *sg, const uint8_t scope[32]);
+/* sweep.c's: core/tree's crypto provider on the signer's own context */
+typedef struct { const secp256k1_context *secp; } sg_crypto_ctx_t;
+void sg_tree_crypto(const gz_signer_t *sg, sg_crypto_ctx_t *cc, gz_tree_crypto_t *cr);
 /* sweep.c's, for gz_sg_slot_drop: forget and wipe the scope's held tree */
 void sg_sweep_forget(gz_signer_t *sg, const uint8_t scope[32]);
 /* chan_sign.c's: unbind every channel of the scope */

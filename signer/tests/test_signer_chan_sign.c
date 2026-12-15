@@ -219,8 +219,10 @@ static void bind_refusals(void)
     CHECK(chw_bind(&W, &W.member, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) == GZ_SG_OK);
 }
 
-/* ---- C569 (c), MT-54: with a tree held for the scope, the bind must name two
- * of its transactions; a foreign kickoff or leaf is refused, nothing bound ---- */
+/* ---- TH-4 (C569 (b), docs/notes/d2-open.md 7): a bind goes through the
+ * tree hold of its scope only, a kickoff -> leaf pair of it, on the host the
+ * pair of the member it names; with no hold, or a pair the hold does not
+ * have, nothing is bound (the hold itself: test_signer_hold) ---- */
 static int bound_channels(const gz_signer_t *sg)
 {
     int n = 0;
@@ -228,16 +230,37 @@ static int bound_channels(const gz_signer_t *sg)
     return n;
 }
 
-static void hold_txids(chw_party_t *p, const uint8_t *a, const uint8_t *b, const uint8_t *c)
+/* The host's hold for its scope, one pair at member position 1. */
+static void hold_pair(const uint8_t *kick, const uint8_t *leaf)
 {
-    sg_held_t *h = &p->sg->held[0];
+    sg_hold_t *h;
+    sg_hold_forget(W.host.sg, W.host.slot.scope);
+    h = &W.host.sg->holds[0];
     memset(h, 0, sizeof *h);
     h->used = 1;
-    h->slot = p->slot;
-    memcpy(h->txid[0], a, 32);
-    memcpy(h->txid[1], b, 32);
-    memcpy(h->txid[2], c, 32);
-    h->n_nodes = 3;
+    h->slot = W.host.slot;
+    h->n_members = 1;
+    memcpy(h->host_f, W.host.factory, 33);
+    memcpy(h->member_f[0], W.member.factory, 33);
+    memcpy(h->kickoff[0], kick, 32);
+    memcpy(h->leaf[0], leaf, 32);
+}
+
+/* The host binds the world's channel naming member `member`, with no stand-in hold. */
+static gz_sg_err_t host_bind(uint32_t member)
+{
+    gz_sg_ch_bind_t b;
+    memset(&b, 0, sizeof b);
+    b.c = CHW_C;
+    memcpy(b.other_factory, W.member.factory, 33);
+    b.kickoff = W.kickoff;
+    b.kickoff_len = W.klen;
+    b.leaf = W.leaf;
+    b.leaf_len = W.llen;
+    b.incarnation = W.incarnation;
+    b.own_completed = b.other_signed = GZ_SG_CH_NONE;
+    b.member = member;
+    return gz_sg_ch_bind(W.host.sg, &W.host.slot, &b, &W.host.h, NULL, NULL);
 }
 
 static void held_tree_bind(void)
@@ -251,34 +274,42 @@ static void held_tree_bind(void)
     gz_sg_ch_unbind(W.host.sg, W.host.h);
     W.host.h = 0;
     before = bound_channels(W.host.sg);
-    /* a held tree that holds the channel's kickoff and leaf: bound, the outpoint and amount the leaf's */
-    hold_txids(&W.host, foreign, W.kick_txid, W.funding_txid);
-    CHECK(chw_bind(&W, &W.host, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) == GZ_SG_OK && W.host.h != 0);
+    /* a hold with the channel's kickoff -> leaf pair: bound, the outpoint and amount the leaf's */
+    hold_pair(W.kick_txid, W.funding_txid);
+    CHECK(host_bind(1) == GZ_SG_OK && W.host.h != 0);
     CHECK(bound_channels(W.host.sg) == before + 1);
     gz_sg_ch_unbind(W.host.sg, W.host.h);
     W.host.h = 0;
-    /* the held tree holds the kickoff but another leaf: refused, nothing bound, nothing to sign with */
-    hold_txids(&W.host, foreign, W.kick_txid, foreign);
-    CHECK(chw_bind(&W, &W.host, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) == GZ_SG_E_OUTPOINT && W.host.h == 0);
-    CHECK(bound_channels(W.host.sg) == before);
+    /* no hold at all: refused (C569 (c), "no hold binds unchecked", is gone), nothing to sign with */
+    sg_hold_forget(W.host.sg, W.host.slot.scope);
+    CHECK(host_bind(1) == GZ_SG_E_HOLD && W.host.h == 0);
     CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, pub) == GZ_SG_E_ARG);
     CHECK(gz_sg_ch_vnonce(W.host.sg, old, 0, pub) == GZ_SG_E_ARG);
+    /* the hold has the kickoff but another leaf: refused */
+    hold_pair(W.kick_txid, foreign);
+    CHECK(host_bind(1) == GZ_SG_E_HOLD && W.host.h == 0);
     /* ... the leaf but another kickoff: refused */
-    hold_txids(&W.host, foreign, foreign, W.funding_txid);
-    CHECK(chw_bind(&W, &W.host, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) == GZ_SG_E_OUTPOINT && W.host.h == 0);
+    hold_pair(foreign, W.funding_txid);
+    CHECK(host_bind(1) == GZ_SG_E_HOLD && W.host.h == 0);
     /* a tree of another factory (neither): refused */
     {
         uint8_t f2[32];
         memset(f2, 0xa5, sizeof f2);
-        hold_txids(&W.host, foreign, f2, f2);
-        CHECK(chw_bind(&W, &W.host, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) == GZ_SG_E_OUTPOINT && W.host.h == 0);
+        hold_pair(f2, f2);
+        CHECK(host_bind(1) == GZ_SG_E_HOLD && W.host.h == 0);
     }
+    /* a hold for another scope does not answer for this one: refused (no hold for it) */
+    hold_pair(W.kick_txid, W.funding_txid);
+    W.host.sg->holds[0].slot.scope[0] ^= 1;
+    CHECK(host_bind(1) == GZ_SG_E_HOLD && W.host.h == 0);
+    /* the host naming no member, or one the hold does not have: refused */
+    hold_pair(W.kick_txid, W.funding_txid);
+    CHECK(host_bind(0) == GZ_SG_E_HOLD && W.host.h == 0);
+    CHECK(host_bind(2) == GZ_SG_E_HOLD && W.host.h == 0);
     CHECK(bound_channels(W.host.sg) == before);
-    /* a tree held for another scope does not answer for this one: bound (no tree held for it; C569 (b) later) */
-    hold_txids(&W.host, foreign, foreign, foreign);
-    W.host.sg->held[0].slot.scope[0] ^= 1;
-    CHECK(chw_bind(&W, &W.host, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) == GZ_SG_OK && W.host.h != 0);
-    memset(&W.host.sg->held[0], 0, sizeof W.host.sg->held[0]);
+    /* each refusal was the hold's: the same call binds */
+    CHECK(host_bind(1) == GZ_SG_OK && W.host.h != 0);
+    fresh_world();
 }
 
 /* ---- the bind's other refusals, each with its own answer, nothing bound
@@ -403,6 +434,9 @@ static void bind_c_once(gz_sg_role_t role)
             b.payout_script = W.payout;
             b.payout_len = 34;
         }
+        CHECK(gz_sg_test_hold_standin(p->sg, &p->slot, b.other_factory, b.kickoff, b.kickoff_len, b.leaf, b.leaf_len,
+                                      &b.member) == GZ_SG_OK);
+        if (role == GZ_SG_ROLE_MEMBER) b.member = 0;
         before = bound_channels(p->sg);
         b.c = CHW_C;
         CHECK(gz_sg_ch_bind(p->sg, &p->slot, &b, &h, txid2, &amount) == GZ_SG_E_SLOT && h == 0 && amount == 0);
@@ -437,6 +471,9 @@ static void bind_c_once(gz_sg_role_t role)
         b.payout_script = payout2;
         b.payout_len = 34;
     }
+    CHECK(gz_sg_test_hold_standin(p->sg, &s2, b.other_factory, b.kickoff, b.kickoff_len, b.leaf, b.leaf_len, &b.member) ==
+          GZ_SG_OK);
+    if (role == GZ_SG_ROLE_MEMBER) b.member = 0;
     before = bound_channels(p->sg);
     /* the first lobby's c: refused, nothing bound, nothing to sign with */
     b.c = CHW_C;

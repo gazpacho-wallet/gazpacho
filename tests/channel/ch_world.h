@@ -11,6 +11,7 @@
 #include "gazpacho/channel.h"
 #include "gazpacho/signer.h"
 #include "gazpacho/signer_channel.h"
+#include "standin_hold.h"   /* signer/tests: the stand-in hold, [MILESTONE-ONLY] MT-54 */
 
 #include <secp256k1.h>
 #include <secp256k1_extrakeys.h>
@@ -172,6 +173,11 @@ static inline gz_sg_err_t chw_bind(chw_t *w, chw_party_t *p, uint64_t own_done, 
         b.payout_script = w->payout;
         b.payout_len = 34;
     }
+    /* the stand-in leaf's pair, held for TH-4 (no proposal names it; [MILESTONE-ONLY] MT-54) */
+    if (gz_sg_test_hold_standin(p->sg, &p->slot, b.other_factory, w->kickoff, w->klen, w->leaf, w->llen, &b.member) !=
+        GZ_SG_OK)
+        return GZ_SG_E_INTERNAL;
+    if (p == &w->member) b.member = 0;
     e = gz_sg_ch_bind(p->sg, &p->slot, &b, &p->h, txid, &amount);
     if (e == GZ_SG_OK && (memcmp(txid, w->funding_txid, 32) != 0 || amount != CHW_FUNDING)) e = GZ_SG_E_INTERNAL;
     return e;
