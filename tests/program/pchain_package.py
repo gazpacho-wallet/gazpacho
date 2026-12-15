@@ -12,7 +12,14 @@ allows) with the recorded signet blocks, and runs the driver three times:
   2. a server without one (404 on both package paths): the fallback, two
      POST /tx, the parent first, and two results, both accepted;
   3. a server whose package endpoint refuses the pair: no fallback (the
-     endpoint exists), two results, both refused.
+     endpoint exists), two results, both refused, each refusal classed from
+     the transactions' own words (B0-1 fix round 3, revkp3a M1): a fee
+     refusal is class 1 (fee), though the pair's message is "transaction
+     failed"; also Bitcoin Core 29.2's own answers, as captured on regtest
+     (the relay floor, a package replacement paying too little) and a child
+     refused against a sibling while its parent is taken;
+  2c. the fallback's lone parent refused for its fee: class 4 (other), not
+     the child's fee (revkp3b M3).
 
 Standard library only."""
 import http.server
@@ -42,6 +49,24 @@ PARENT, CHILD = data("tx_a_hex.txt"), data("tx_spender_hex.txt")
 FIRST = data("tx_b_hex.txt")
 TX_B = "a8f29683fcf6687b0944580cca8ee91b44c7ce3fa79fddcafc3c33334e5f411f"
 MODE = {"m": "package"}
+# A package refused: the pair's message and each transaction's own error (None: taken), as Esplora passes on
+# Bitcoin Core's answer. "core292-floor" and "core292-rbf" are Bitcoin Core 29.2's own words, captured on regtest
+# (revkp3a): the anchor-only package under a 5 sat/vB relay floor (R-B0-1), and under the host's pinned leaf
+# transaction (RD2-15f (ii)); "sibling": the parent taken, the child refused against a sibling on its P2A.
+REFUSALS = {
+    "refuse": ("transaction failed", ["min relay fee not met", "min relay fee not met"]),
+    "core292-floor": ("transaction failed", ["min relay fee not met, 13 < 620", "min relay fee not met, 253 < 945"]),
+    "core292-rbf": ("package RBF failed: insufficient anti-DoS fees, rejecting replacement "
+                    "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0, less fees than conflicting "
+                    "txs; 0.00000253 < 0.00009517",
+                    ["insufficient fee, rejecting replacement "
+                     "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0, less fees than conflicting "
+                     "txs; 0.00000253 < 0.00009517", "bad-txns-inputs-missingorspent"]),
+    "sibling": ("transaction failed", [None, "insufficient fee, rejecting replacement "
+                                             "0f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f0; new "
+                                             "feerate 0.00002000 BTC/kvB <= old feerate 0.00009000 BTC/kvB"]),
+    "nonfinal": ("transaction failed", ["non-BIP68-final", "bad-txns-inputs-missingorspent"]),
+}
 posts = []
 lock = threading.Lock()
 failures = []
@@ -101,11 +126,12 @@ class H(http.server.BaseHTTPRequestHandler):
                 return self.reply(404, "Not Found")
             if json.loads(body) != [PARENT, CHILD]:
                 return self.reply(400, "unexpected package")
-            if MODE["m"] == "refuse":
+            if MODE["m"] in REFUSALS:
                 # as the real servers' electrs writes it: absent fields null
-                res = {t: {"txid": t, "other-wtxid": None, "vsize": None, "fees": None,
-                           "error": "min relay fee not met"} for t in (TX_A, TX_SP)}
-                return self.reply(200, json.dumps({"package_msg": "transaction failed", "tx-results": res,
+                msg, errs = REFUSALS[MODE["m"]]
+                res = {t: {"txid": t, "other-wtxid": None, "vsize": None if e else 61, "fees": None,
+                           "error": e} for t, e in zip((TX_A, TX_SP), errs)}
+                return self.reply(200, json.dumps({"package_msg": msg, "tx-results": res,
                                                     "replaced-transactions": []}), "application/json")
             res = {t: {"txid": t, "other-wtxid": None, "vsize": 61,
                        "fees": {"base": 2.4e-6, "effective-feerate": None, "effective-includes": None},
@@ -170,6 +196,9 @@ check(rc == 0, "2c: the driver ran")
 check(bodies == [PARENT], "2c: the parent only, no child after its refusal: %r" % bodies)
 check(res == [(TX_A, 2), (TX_SP, 2)], "2c: both refused, the parent's first: %r" % res)
 check("not sent: the parent was refused" in out, "2c: the child's refusal says why")
+classes = [l.split("class=")[1].split()[0] for l in out.splitlines() if "chain-refusal-class class=" in l]
+check(classes == ["4", "4"], "2c: the lone parent's fee refusal reaches the node as other, and the child's: %r" % classes)
+check("chain-refusal-fallback-parent" in out, "2c: the fallback's parent is named")
 check("outcome=refused reason=" in out and "min relay fee not met" in out,
       "2c: the refusal and the server's reason are written")
 
@@ -177,6 +206,18 @@ rc, res, paths, bodies, out = run("refuse")
 check(rc == 0, "3: the driver ran")
 check("/tx" not in paths, "3: no fallback when the endpoint answered: %r" % paths)
 check(res == [(TX_A, 2), (TX_SP, 2)], "3: two results, the parent's first, both refused: %r" % res)
+classes = [l.split("class=")[1].split()[0] for l in out.splitlines() if "chain-refusal-class class=" in l]
+check(classes == ["1", "1"], "3: a fee refusal under \"transaction failed\" is class 1 (fee): %r" % classes)
+
+for mode, want_res, want_cls in (("core292-floor", [(TX_A, 2), (TX_SP, 2)], ["1", "1"]),
+                                 ("core292-rbf", [(TX_A, 2), (TX_SP, 2)], ["1", "1"]),
+                                 ("sibling", [(TX_A, 1), (TX_SP, 2)], ["1"]),
+                                 ("nonfinal", [(TX_A, 2), (TX_SP, 2)], ["2", "2"])):
+    rc, res, paths, bodies, out = run(mode)
+    check(rc == 0 and "/tx" not in paths, "3 %s: the driver ran, no fallback" % mode)
+    check(res == want_res, "3 %s: the results: %r" % (mode, res))
+    classes = [l.split("class=")[1].split()[0] for l in out.splitlines() if "chain-refusal-class class=" in l]
+    check(classes == want_cls, "3 %s: the classes %r, want %r" % (mode, classes, want_cls))
 
 # L-b of the review of #130: more packages at once than the worker holds
 # (16) wait their turn instead of stopping the program; every one of them

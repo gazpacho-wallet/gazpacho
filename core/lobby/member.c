@@ -461,7 +461,7 @@ static gz_status_t on_terms(gz_lobby_member_t *m, const gz_lobby_msg_t *g, gz_ac
      * key, both signatures, the bounds, the current record against the outer. */
     gz_terms_err_t te = gz_terms_receive(g->outer, g->outer_len, g->outer_sig, g->current, g->current_len, g->current_sig,
                                          m->scope, m->host_key, gz_lobby_policy(), &tc, &t, od, &v, cd);
-    if (te == GZ_TERMS_OK && m->max_tree_nodes) te = gz_terms_check_tree_size(&t, m->max_tree_nodes);   /* M2 */
+    if (te == GZ_TERMS_OK && m->max_tree_nodes) te = gz_terms_check_tree_size(&t, m->max_tree_nodes);   /* M2: an item cap */
     /* Switch S-A (d2-open.md 10): until B9b a release member refuses type 40 as the unknown even record it was
      * before SL2-B9, so it is never seated in a design-2 lobby whose rounds cannot yet complete. */
     if (te == GZ_TERMS_OK && t.tree_design && !m->accept_tree_design) te = GZ_TERMS_E_UNKNOWN_EVEN;   /* RULE-LOBBY:S_A */

@@ -52,7 +52,9 @@ So under design 2, with T tree transactions and n members [I]:
 - payouts = 1 + (T − 1 − n) + 2n = T + n;
 - items = T + payouts = 2T + n.
 
-With the test's shape [4] for up to 16 members, T = 3n − 3 and items = 7n − 6: **64 items hold 10 members** (64 items exactly), 11 members need 71 [I]. With [8], items = 7n − 14, so 11 members [I]. Payout items are not yet built into `core/signing` on main or on the open design-2 branches (#193, #194, #205; checked by search 2026-12-10) [V]. When they are, M2 must count them, or a lobby that M2 accepted fails at signing (section 10, first line).
+With the test's shape [4] for up to 16 members, T = 3n − 3 and items = 7n − 6: **64 items hold 10 members** (64 items exactly), 11 members need 71 [I]. With [8], items = 7n − 14, so 11 members [I].
+
+**With the kickoff payout (B0-1, 2026-12-13; `exit.md` 3.1, owner OD-1 (a)).** The leaf kickoff's output into a one-member leaf now has a payout too, so every tree input below the root has one: payouts = 1 + (T − 1) + 2n = T + 2n, items = 2T + 2n. Shape [4]: items = 8n − 6, so **64 items hold 8 members** (58), and 9 need 66; 10 need 74 and 11 need 82. T1-4: 11 transactions, 19 payouts (15 before), 30 items. M2 counts exactly this under design 2 (`gz_tree_item_count`, `gz_terms_check_tree_items`; the test `tree_d2`, R-B0-2, reconciles it with the builder at every T1 size) [V]. Payout items are not yet built into `core/signing` on main or on the open design-2 branches (#193, #194, #205; checked by search 2026-12-10) [V]. When they are, M2 must count them, or a lobby that M2 accepted fails at signing (section 10, first line).
 
 ### 3.3 Every limit on the way to 127
 
@@ -290,7 +292,7 @@ Stage A: one 64-member factory at `channel_sat` 100,000 ties up 12,879,699 sat; 
 ## 11. Tests and signet proofs
 
 **Unit and simulator.**
-- M2 with payouts: at shape [4], 10 members accepted and 11 refused at a 64-item cap; after stage A, 64 accepted and 65 refused at the host's 64 term, and 231 refused by the stated maximum; each refusal before any seat, with no coin moved (assert the lobby's state and the host's coin unspent).
+- M2 with payouts: at shape [4], 10 members accepted and 11 refused at a 64-item cap (before the kickoff payout; with it, B0-1, 8 accepted and 9 refused, and 10 accepted at 74 items, 11 refused); after stage A, 64 accepted and 65 refused at the host's 64 term, and 231 refused by the stated maximum; each refusal before any seat, with no coin moved (assert the lobby's state and the host's coin unspent).
 - `tools/spec-vectors.py`: the 64-member design-2 funding 12,879,699 and its distribution (201,244; 201,237 × 63; fee 284); the 127-member design-2 funding 25,757,131 and every channel and spare amount of section 6.2; the INTERIM 25,692,363; the distribution's 127 outputs (201,343; 201,220 × 125; 402,493), fee 555, P2A 240.
 - The signing engine at 65 signers and 434 items (stage A), and at 128 signers and 843 items (stage B), in one process with test keys: every final signature verifies; every member's tree digest equal; the host's nonce count 843.
 - Message sizes: the encoder at 127 produces envelopes within the bounds of section 6.5.

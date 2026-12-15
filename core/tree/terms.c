@@ -250,13 +250,44 @@ static gz_terms_err_t check_fundable(const gz_terms_outer_t *t)
     return GZ_TERMS_OK;
 }
 
-gz_terms_err_t gz_terms_check_tree_size(const gz_terms_outer_t *t, uint32_t max_nodes)
+uint32_t gz_tree_item_count(const gz_tree_params_t *p, uint8_t profile)
+{
+    uint32_t t = gz_tree_node_count(p);
+    if (t == 0) return 0;
+    if (profile != GZ_TREE_PROFILE_D2) return t;
+    /* Design 2 (B0-2; signing-round.md 5: the creation tier holds every payout
+     * and the distribution): the distribution; a payout on each of the t - 1
+     * tree inputs below the root, since every child is fixed and every leaf
+     * has one member, so the leaf kickoff's output carries the kickoff payout
+     * (B0-1); a channel and a spare payout per member (the spare's counted
+     * even where it would pay below 546 and have none: one too many at most,
+     * refusing early, never late). */
+    return t + 1u + (t - 1u) + 2u * p->n_members;
+}
+
+gz_terms_err_t gz_terms_check_tree_items(const gz_terms_outer_t *t, uint8_t profile, uint32_t max_items)
 {
     gz_tree_params_t p;
     if (!t) return GZ_TERMS_E_ARGUMENT;
     /* the tree grows with the members: the target's is the largest */
-    if (gz_tree_params(t, t->target, &p) != GZ_TREE_P_OK) return GZ_TERMS_E_UNFUNDABLE;
-    return gz_tree_node_count(&p) > max_nodes ? GZ_TERMS_E_TREE_SIZE : GZ_TERMS_OK;
+    if (gz_tree_params_profile(t, t->target, profile, &p) != GZ_TREE_P_OK) return GZ_TERMS_E_UNFUNDABLE;
+    return gz_tree_item_count(&p, profile) > max_items ? GZ_TERMS_E_TREE_SIZE : GZ_TERMS_OK;
+}
+
+/* Here, not in propose.c, so the lobby's isolated core (which has terms.c
+ * but not propose.c) can count under it (B0-2). */
+uint8_t gz_tree_member_profile(const gz_terms_outer_t *o)
+{
+    (void)o;
+    return GZ_TREE_PROFILE_INTERIM;
+}
+
+gz_terms_err_t gz_terms_check_tree_size(const gz_terms_outer_t *t, uint32_t max_items)
+{
+    if (!t) return GZ_TERMS_E_ARGUMENT;
+    /* the profile a member signs these terms under: INTERIM until a design-2
+     * lobby profile exists, and then the payouts count too (B0-2) */
+    return gz_terms_check_tree_items(t, gz_tree_member_profile(t), max_items);
 }
 
 gz_terms_err_t gz_terms_check_outer(const gz_terms_outer_t *t, const gz_terms_policy_t *pol)

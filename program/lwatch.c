@@ -16,6 +16,7 @@
 #include "gazpacho/node.h"
 #include "gazpacho/runner.h"
 #include "gzp.h"
+#include "pchain.h"
 
 #define S3_TYPE 0x0005000cu
 
@@ -192,7 +193,7 @@ static void x_ended_note(uint32_t k)
 
 static void x_start(gzp_lwatch_t *w)
 {
-    static const gz_xe_port_t locked = { NULL, NULL, NULL, NULL };   /* signs nothing */
+    static const gz_xe_port_t locked = { NULL, NULL, NULL, NULL, NULL };   /* signs nothing */
     const char *why = NULL;
     size_t len = 0;
     uint8_t *c = gzp_bundle_read(w->pf, &len, &why);
@@ -674,13 +675,13 @@ static void test_line(gzp_lwatch_t *w, char *line)
         ev.u.chain.confirmations = a5 ? (uint32_t)strtoul(a5, NULL, 10) : 1;
         on_event(w, &ev);
     } else if (word && !strcmp(word, "result") && a1 && a2 && txid_disp(a1, ev.u.chain.txid)) {
-        /* "result TXID ok|nonfinal" */
+        /* "result TXID ok|fee|nonfinal|missing|other" */
         ev.u.chain.kind = GZ_CHAIN_BROADCAST_RESULT;
         ev.u.chain.outcome = !strcmp(a2, "ok") ? GZ_BROADCAST_ACCEPTED : GZ_BROADCAST_REFUSED;
         if (ev.u.chain.outcome == GZ_BROADCAST_REFUSED) {
             ev.u.chain.reason.data = (const uint8_t *)a2;
             ev.u.chain.reason.len = strlen(a2);
-            ev.u.chain.refusal = !strcmp(a2, "nonfinal") ? GZ_REFUSAL_NON_FINAL : GZ_REFUSAL_OTHER;
+            ev.u.chain.refusal = gzp_refusal_class(a2);   /* "fee", "nonfinal", "missing", else other */
         }
         on_event(w, &ev);
     }
