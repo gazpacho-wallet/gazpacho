@@ -284,8 +284,8 @@ Kind ranges are in section 10.1. "Acceptance rules" names the checks a receiver 
 | `gazpacho/card` | Was the digest of a signed host card | 5 | `discovery.md` 4 | **Reserved**: the card is withdrawn in draft 2; the tag is never reused |
 | `gazpacho/anchor` | A coin anchor statement | 5 | `discovery.md` 9.1 | Specified |
 | `gazpacho/beacon` | A lobby beacon; also its deduplication id | 5 | `discovery.md` 8.1 | Specified |
-| `gazpacho/ext-quote` | Digest the host's signature on a quote for a payment out covers | 4 | `payment.md` PW-3 | Specified (draft 1 of Part 2, 2026-12-15, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
-| `gazpacho/ext-invoice` | Digest the host's signature on a hold invoice it made for a member covers | 4 | `payment.md` PW-12 | Specified (draft 1 of Part 2, 2026-12-15, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/ext-quote` | Digest the host's signature on a quote for a payment out covers | 4 | `payment.md` PW-3 | Specified (draft 1 of Part 2, 2026-12-15, not reviewed; built on tentative owner decisions of 2026-12-07); vector PW-V1 (`tools/spec-vectors.py` section PW) |
+| `gazpacho/ext-invoice` | Digest the host's signature on a hold invoice it made for a member covers | 4 | `payment.md` PW-12 | Specified (draft 1 of Part 2, 2026-12-15, not reviewed; built on tentative owner decisions of 2026-12-07); vector PW-V2 (`tools/spec-vectors.py` section PW) |
 | `gazpacho/tower-session` | A member's session key binding itself to one tower, in `session_open` | tower | `watchtower.md` 3.2 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
 | `gazpacho/tower-store` | Digest a member's session signature on a stored blob covers | tower | `watchtower.md` 3.2 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
 | `gazpacho/tower-ack` | Digest a tower's acknowledgement of a stored blob covers | tower | `watchtower.md` 5 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |

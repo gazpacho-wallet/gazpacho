@@ -1399,7 +1399,7 @@ Nothing else, by design: CH-21 forbids any commitment or revocation number in it
 |---|---|---|---|---|
 | `ext_quote_request` (1054) | 2 | `channel_id` | 32 | Yes |
 | | 4 | `invoice` | 1 to 2,048 | Yes. The BOLT 11 string, ASCII |
-| | 6 | `fee_ceiling_msat` | `u64` | Yes. The person's routing limit on this amount (`payment.md` PW-4 step 4); the host may refuse a quote above it |
+| | 6 | `fee_ceiling_msat` | `u64` | Yes. The most the person will pay in fees on this amount, covering `route_fee_limit + host_fee` together (`payment.md` PW-4 step 4); the host may refuse a quote above it |
 | `ext_quote` (1056) | 2 | `channel_id` | 32 | Yes |
 | | 4 | `payment_hash` | 32 | Yes |
 | | 6 | `refusal` | `u16` | Present instead of fields 8 to 22: 1 no route, 2 invoice refused, 3 wider payments paused, 4 outside the host's limits |
@@ -1427,7 +1427,9 @@ Nothing else, by design: CH-21 forbids any commitment or revocation number in it
 | | 14 | `ext_node_id` | `point` | Yes unless `refusal` |
 | | 16 | `invoice_sig` | `sig` | Yes unless `refusal`. BIP 340 by the host's long-term key over `TH("gazpacho/ext-invoice", …)` as PW-12 lists |
 
-Tests owed (with the code): a vector of each kind (`tools/spec-vectors.py`, section CH-MSG), and each refused with no state change for a wrong direction, an unknown even record, `refusal` together with any of the figures, and a `quote_sig` or `invoice_sig` over other bytes.
+**Vectors** (fix round 1 of #264, review rev264 M-2): `tools/spec-vectors.py` section PW prints PW-V3 (1054), PW-V4 (1056) and PW-V4r (1056 with `refusal` 1), PW-V5 (1058) and PW-V6 (1060) as whole messages on the native carrier, and PW-V1 and PW-V2, the two signed byte strings (165 bytes; 115 bytes plus the invoice string), their tagged hashes and the signatures by the host's test key, each with a refused variant (one field changed under the same signature). The invoice strings in them are ASCII stand-ins, not valid BOLT 11.
+
+Tests owed (with the code): each refused with no state change for a wrong direction, an unknown even record, `refusal` together with any of the figures, and a `quote_sig` or `invoice_sig` over other bytes.
 
 ## 15. Factory life cycle after creation (kinds 256 to 319)
 

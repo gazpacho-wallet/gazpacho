@@ -4043,3 +4043,71 @@ _r = _sp.run([sys.executable, "-I", os.path.join(_ch, "channel-vectors.py"), "--
               os.path.join(os.path.dirname(_ch), "tests", "channel", "vectors.txt")], capture_output=True, text=True)
 print("  " + (_r.stdout.strip() or _r.stderr.strip()))
 assert _r.returncode == 0, "channel vectors"
+
+# ---------------------------------------------------- payment.md Part 2 (section PW) ---
+# The wider-network messages (messages.md 14.11) and the host's two signatures
+# (payment.md PW-3, PW-12). Fix round 1 of #264 (review rev264 M-2). The invoice
+# strings are ASCII stand-ins, not valid BOLT 11 invoices: these vectors fix the
+# encodings and the signed bytes only.
+print("\n== payment.md Part 2 (section PW): wider-network messages and signatures")
+PW_SCOPE = hashlib.sha256(b"gazpacho test lobby PW").digest()
+PW_CHAN = hashlib.sha256(b"gazpacho test channel PW").digest()
+PW_HASH = hashlib.sha256(hashlib.sha256(b"gazpacho test preimage PW").digest()).digest()
+PW_QUOTE_ID = hashlib.sha256(b"gazpacho test quote id PW").digest()
+PW_SECRET = hashlib.sha256(b"gazpacho test payment secret PW").digest()
+PW_NODE = compressed(test_key("host node PW"))
+PW_INV_OUT = b"lntbs-test-invoice-out-not-valid-bolt11"
+PW_INV_IN = b"lntbs-test-hold-invoice-not-valid-bolt11"
+
+
+def pw_msg(kind, records):
+    """A channel message on the native carrier with the lobby scope (messages.md 14.1)."""
+    return u16(custom_type) + MAGIC + u16(kind) + PW_SCOPE + records
+
+
+# PW-3: the quote's signed bytes, widths fixed: 32 + 32 + 32 + 8 + 8 + 8 + 4 + 8 + 33 = 165
+q_amt_out, q_fee_lim, q_host_fee, q_budget, q_expiry = 50_000_000, 60_000, 50_000, 288, 1_800_000_000
+quote_signed = (PW_CHAN + PW_QUOTE_ID + PW_HASH + u64(q_amt_out) + u64(q_fee_lim) + u64(q_host_fee)
+                + u32(q_budget) + u64(q_expiry) + PW_NODE)
+assert len(quote_signed) == 165
+quote_digest = tagged_hash("gazpacho/ext-quote", quote_signed)
+quote_sig = schnorr_sign(quote_digest, host_sk, AUX)
+assert schnorr_verify(quote_digest, xonly(host_sk), quote_sig)
+show("PW-V1 ext-quote signed bytes", quote_signed)
+print("PW-V1 TH('gazpacho/ext-quote', ...) =", quote_digest.hex())
+show("PW-V1 quote_sig (host test key)", quote_sig)
+# refuse: the same signature over host_fee + 1
+bad = quote_signed[:88] + u64(q_host_fee + 1) + quote_signed[96:]
+assert not schnorr_verify(tagged_hash("gazpacho/ext-quote", bad), xonly(host_sk), quote_sig)
+print("PW-V1r (refuse): host_fee 50,001 msat under the same quote_sig: signature fails")
+
+# PW-12: the hold invoice's signed bytes: 32 + 32 + 8 + 8 + 2 + 33 + the invoice string,
+# last and unprefixed (its length is the rest of the bytes)
+i_amt, i_fee, i_cext = 30_000_000, 0, 84
+inv_signed = PW_CHAN + PW_HASH + u64(i_amt) + u64(i_fee) + u16(i_cext) + PW_NODE + PW_INV_IN
+assert len(inv_signed) == 115 + len(PW_INV_IN)
+inv_digest = tagged_hash("gazpacho/ext-invoice", inv_signed)
+inv_sig = schnorr_sign(inv_digest, host_sk, AUX)
+assert schnorr_verify(inv_digest, xonly(host_sk), inv_sig)
+show("PW-V2 ext-invoice signed bytes", inv_signed)
+print("PW-V2 TH('gazpacho/ext-invoice', ...) =", inv_digest.hex())
+show("PW-V2 invoice_sig (host test key)", inv_sig)
+bad = PW_CHAN + PW_HASH + u64(i_amt) + u64(i_fee) + u16(i_cext - 1) + PW_NODE + PW_INV_IN
+assert not schnorr_verify(tagged_hash("gazpacho/ext-invoice", bad), xonly(host_sk), inv_sig)
+print("PW-V2r (refuse): c_ext 83 under the same invoice_sig: signature fails")
+
+# The four kinds (messages.md 14.11)
+m1054 = pw_msg(1054, tlv([(2, PW_CHAN), (4, PW_INV_OUT), (6, u64(110_000))]))
+m1056 = pw_msg(1056, tlv([(2, PW_CHAN), (4, PW_HASH), (8, PW_QUOTE_ID), (10, u64(q_amt_out)),
+                          (12, u64(q_fee_lim)), (14, u64(q_host_fee)), (16, u32(q_budget)),
+                          (18, u64(q_expiry)), (20, PW_NODE), (22, quote_sig)]))
+m1056r = pw_msg(1056, tlv([(2, PW_CHAN), (4, PW_HASH), (6, u16(1))]))
+m1058 = pw_msg(1058, tlv([(2, PW_CHAN), (4, PW_HASH), (6, u64(i_amt)), (8, u32(3600)), (10, u16(58)),
+                          (12, PW_SECRET)]))
+m1060 = pw_msg(1060, tlv([(2, PW_CHAN), (4, PW_HASH), (8, PW_INV_IN), (10, u64(i_fee)), (12, u16(i_cext)),
+                          (14, PW_NODE), (16, inv_sig)]))
+for name, m in (("PW-V3 ext_quote_request (1054)", m1054), ("PW-V4 ext_quote (1056)", m1056),
+                ("PW-V4r ext_quote (1056), refusal 1 no route", m1056r),
+                ("PW-V5 ext_invoice_request (1058)", m1058), ("PW-V6 ext_invoice (1060)", m1060)):
+    show(name, m)
+print("\n== PW done")

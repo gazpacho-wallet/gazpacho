@@ -2,7 +2,7 @@
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.**
 
-**Specification draft 1, 2026-12-15** (job s5spec; plan draft 5, Slice 5 spec step: "`payment.md` and `host-node.md`, two reviews"). Not itself reviewed. It decides when the host's own node pays, holds, settles and cancels, so it is SAFE-lane work: two reviews before any code is built from it. Rule numbers carry the prefix HN-.
+**Specification draft 1, 2026-12-15** (job s5spec; plan draft 5, Slice 5 spec step: "`payment.md` and `host-node.md`, two reviews"). **Fix round 1, 2026-12-15** (review rev264, NACK at `2d500031`): `K_out` beside `K_node` (H-1); the fake node's guards a separate switch (M-3); the network check names the host's own network only (L-3); tips 2 ahead and 2 behind tested (L-4). Not itself reviewed again. It decides when the host's own node pays, holds, settles and cancels, so it is SAFE-lane work: two reviews before any code is built from it. Rule numbers carry the prefix HN-.
 
 **What it is.** The host's Gazpacho program drives an ordinary Lightning node (LND first, `docs/HOST-NODES.md`) to pay and receive on the public network for its members (`payment.md` Part 2). This document fixes that link as a port of the host's program, alongside the chain and storage ports (`docs/notes/composite-node.md`): the operations, their inputs and outputs, idempotency, error classes, restart behaviour, and the first adapter's mapping onto LND. Only the host runs it. A member never talks to the node and never relies on it: every member check is in `payment.md` (PM-14, PM-16, PW-4, PW-13).
 
@@ -53,7 +53,7 @@ HN-6 is also a stream: the adapter reports every change of a held invoice's stat
 
 **HN-4a. Settle is idempotent.** `settle` on an already settled invoice returns `settled`. On a cancelled invoice it returns `failed(cancelled)`, which the engine journals as the host's loss (`payment.md` 25).
 
-**HN-7a. The node must match the wallet.** At start and before every `pay` and `hold_invoice`, the adapter checks with `info`: the node's network is the host's own (signet, testnet or regtest; anything else stops the port); the node is synced; and its tip is within 2 blocks of the host's counted tip (`exit.md` 4.6). Otherwise every operation but `track`, `held_status`, `settle` and `cancel` returns `failed(node_unready)`. The host never pays or holds against a node that disagrees with its own chain view.
+**HN-7a. The node must match the wallet.** At start and before every `pay` and `hold_invoice`, the adapter checks with `info`: the node's network is the host's own network, as the wallet's network setting names it (any other stops the port). This rule adds no refusal of its own for any network: which networks a host may run on is the wallet-wide bar alone (fix round 1, rev264 L-3); the node is synced; and its tip is within 2 blocks of the host's counted tip (`exit.md` 4.6). Otherwise every operation but `track`, `held_status`, `settle` and `cancel` returns `failed(node_unready)`. The host never pays or holds against a node that disagrees with its own chain view.
 
 **HN-7b. `ext_node_id` is stable.** The adapter reports the node key it finds. A change between two starts stops wider payments until the host operator confirms it; members refuse a changed key until it is signed anew (`payment.md` PW-OP-5).
 
@@ -102,11 +102,17 @@ First adapter (`docs/HOST-NODES.md` order). Every name is LND's published interf
 
 **Failure reasons** (`lnrpc.PaymentFailureReason`) [U]: `FAILURE_REASON_NO_ROUTE` and `FAILURE_REASON_INSUFFICIENT_BALANCE` → `no_route`; `FAILURE_REASON_TIMEOUT` → `timeout`; `FAILURE_REASON_INCORRECT_PAYMENT_DETAILS` → `payee_refused`; `FAILURE_REASON_ERROR` and `FAILURE_REASON_CANCELED` → `other`. A `SendPaymentV2` refused as already in flight or already succeeded → `already_paid`.
 
+**`K_out` for LND** is the node's outgoing broadcast delta (how many blocks before or after an outgoing HTLC's expiry LND goes on chain for it) plus the blocks its commitment and HTLC-timeout take to confirm at its fee policy; the next hop can claim with the secret until then [U]. `payment.md` PW-D12 uses 24 as a placeholder.
+
 **`K_node` for LND** is the margin at which LND stops holding an accepted HTLC of a hold invoice near its expiry, and goes on chain for it [U]. It is measured on regtest before code (HN-OP-2); `payment.md` uses 10 as a placeholder.
 
 ## 6. The fake node for tests
 
-**HN-9. A fake node implements the port** for the simulator: it keeps a ledger of the node's balance, the outside payee's and the route's, answers each operation from a script (success after n blocks, failure with a class, in flight forever, unknown, a cancel at `h_ext − K_node`, a crash between call and answer), and enforces HN-1a and HN-1b itself so that a test with a rule switched off in the engine shows the loss in the fake's ledger. The same tests run against LND on regtest (`payment.md` 28).
+**HN-9. A fake node implements the port** for the simulator: it keeps a ledger of the node's balance, the outside payee's and the route's, answers each operation from a script (success after n blocks, failure with a class, in flight forever, unknown, a cancel at `h_ext − K_node`, a crash between call and answer), and has its own copies of HN-1a and HN-1b as a **guard switch**, separate from the engine's rules (fix round 1, rev264 M-3):
+- **guard on** (the default, and every rule-on run): the fake refuses a second payment for one hash and any route above the fee or CLTV limit, as a real node is expected to;
+- **guard off** (every rule-off run: SIM-W2, SIM-W3, SIM-W4, SIM-W17, SIM-W18, HN-T1, HN-T2, HN-T3): the fake pays whatever it is asked, records each violation (a second payment for a hash, a fee or CLTV above the limit) in its ledger, and the test asserts the loss there. A rule-off run with the guard on proves nothing and is not a valid run of that test.
+
+The same tests run against LND on regtest (`payment.md` 28), where the node's own guards stay as LND has them.
 
 ## 7. Design decisions
 
@@ -119,7 +125,7 @@ First adapter (`docs/HOST-NODES.md` order). Every name is LND's published interf
 | # | Point | Owner | Recommendation |
 |---|---|---|---|
 | HN-OP-1 | Every LND name and behaviour of section 5 [U] | The adapter's code piece | Check against the pinned LND release's `.proto` files and a regtest run before merging the adapter |
-| HN-OP-2 | `K_node`, the longest hold, and held payments across an LND restart | Regtest measurement | Measure first; `Δ_ext` uses the measured `K_node` plus 2 |
+| HN-OP-2 | `K_node`, `K_out` (with LND's broadcast deltas and confirmation at the host's fee policy), the longest hold, and held payments across an LND restart | Regtest measurement | Measure first; `Δ_ext` and `Δ_pay` use the measured `K_node` and `K_out` plus 2 |
 | HN-OP-3 | Core Lightning adapter (a hold plugin), Nostr Wallet Connect, Eclair, LDK | Later | As `docs/HOST-NODES.md`'s order |
 
 ## 9. Tests
@@ -128,11 +134,11 @@ Each against the fake node in the simulator and, where marked, LND on regtest. E
 
 | # | Rule | Scenario | Pass when | Rule off shows |
 |---|---|---|---|---|
-| HN-T1 | HN-1a | `pay` called again after a restart for a hash in flight (fake and LND) | One payment; `track` consulted first | Two payments; the host's loss of one `amt_out` + route fee |
-| HN-T2 | HN-1b | Route needs fee limit + 1 msat; CLTV limit + 1 block | `failed(no_route)`; nothing paid | Paid above the quote; the host's loss of the excess |
+| HN-T1 | HN-1a | `pay` called again after a restart for a hash in flight (fake and LND) | One payment; `track` consulted first | Engine rule off and the fake's guard off (HN-9): two payments in the fake's ledger; the host's loss of one `amt_out` + route fee |
+| HN-T2 | HN-1b | Route needs fee limit + 1 msat; CLTV limit + 1 block | `failed(no_route)`; nothing paid | Limits not passed and the fake's guard off: paid above the quote, the violation recorded; the host's loss of the excess |
 | HN-T3 | HN-1c | The call's connection drops while the fake pays | Engine gets `unknown`, calls `track`, ends as the fake's answer | A failure while in flight: the host's loss (as `payment.md` SIM-W4) |
 | HN-T4 | HN-3b | The fake returns a hold invoice with `c_ext` − 1, another amount | Refused by the adapter; `ext_hold` ends cancelled | The member refuses it (PW-13); no loss, a refused receive |
 | HN-T5 | HN-4a, HN-5a | `settle` twice; `cancel` of unknown, settled, cancelled; `settle` after the fake's own cancel | Idempotent answers; the late settle reported `failed(cancelled)` and journaled as the host's loss | — |
-| HN-T6 | HN-7a | Node on another network; node 3 blocks behind; node not synced | `pay` and `hold_invoice` refused `node_unready`; `track`, `settle`, `cancel` still served | Payment against a lagging chain view |
+| HN-T6 | HN-7a | Node on another network; node 3 blocks behind; 3 ahead; not synced; then 2 ahead and 2 behind (fix round 1, rev264 L-4) | Off by 3 or unsynced: `pay` and `hold_invoice` refused `node_unready`, `track`, `settle`, `cancel` still served. Off by 2 either way: served, and `pay`'s CLTV limit counted from the later of the two tips (`payment.md` PW-8 step 5; SIM-W18) | Payment against a chain view 3 blocks off; with the later-tip rule off and the node 2 ahead, the node's expiry 2 blocks late (SIM-W18) |
 | HN-T7 | HN-9a | Credentials file world-readable; credentials given in the environment | The port refuses to start; nothing logged | — |
 | HN-T8 | HN-9b, section 4 | Member silent: the hold kept `hold_max_s` + 1 s; node restart with a held payment (LND regtest) | Cancelled at `hold_max_s`; after the restart nothing offered until `held_status` reports accepted | — |

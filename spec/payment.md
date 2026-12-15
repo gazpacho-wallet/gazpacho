@@ -348,7 +348,7 @@ Regtest: R2-1 to R2-8, R2-13 of `docs/SLICE-2-PLAN.md` 4.1, with this document's
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.**
 
-**Specification draft 1 of Part 2, 2026-12-15** (job s5spec; plan draft 5, Slice 5, "spec now; code after 2 and 3"; design proposal `docs/full-scope/06-wider-lightning.md` draft 2). Not itself reviewed. It moves money, so it is SAFE-lane work: two reviews before any code is built from it. Part 1 (sections 1 to 15) is unchanged except its scope lines (1.1, PM-OP-3, 12 row 2), which now point here. Rule numbers in this part carry the prefix PW-; the host's node port is `host-node.md` (prefix HN-).
+**Specification draft 1 of Part 2, 2026-12-15** (job s5spec; plan draft 5, Slice 5, "spec now; code after 2 and 3"; design proposal `docs/full-scope/06-wider-lightning.md` draft 2). **Fix round 1, 2026-12-15** (review rev264, NACK at `2d500031`): H-1, the pay-out side's own margin for the public peer's on-chain race, `K_out` and `Δ_pay` (PW-8, PW-9, PW-D12, SIM-W17); M-1, journal types moved off the test sentinel (`journal.md` 9.3); M-2, the signed byte layouts with widths and vectors PW-V1 to PW-V6 (PW-3, PW-12); M-3, the fake node's guard switch (`host-node.md` HN-9); L-1 to L-8 (PW-13's change from 06, PW-14 step 1 governing both bounds, PW-8 step 1a, P9's re-derived failure, the fee ceiling's scope, `fee_in` = 0 in SIM-W7 and W10, SIM-W18). Not itself reviewed again. It moves money, so it is SAFE-lane work: two reviews before any code is built from it. Part 1 (sections 1 to 15) is unchanged except its scope lines (1.1, PM-OP-3, 12 row 2), which now point here. Rule numbers in this part carry the prefix PW-; the host's node port is `host-node.md` (prefix HN-).
 
 **Two owner decisions are applied here as recommended, both TENTATIVE** (plan draft 5, 11.1 and 11.3; `docs/full-scope/README.md` 4 question 10):
 - **OD-15, the routing fee: a signed quote per payment; the member pays the quoted total** (section 18). Tentative until the owner answers OD-15.
@@ -395,6 +395,8 @@ Out: the member's channel, its transactions and limits (`channel.md`, unchanged:
 | `amt_in` | `amt_out + route_fee_limit + host_fee`: the member's payment on its channel, and all it can lose |
 | `cltv_budget` | Blocks: the largest total time lock the node may put on the public route, counted from the node's tip, the invoice's own `c` included |
 | `Δ_in(m)` | `(n(m) + 2)·A + (B − 1) + M_host`: Part 1's incoming delta (PM-10 step 7, PM-D8) at member m's held depth |
+| `K_out` | Blocks after the node's outgoing payment expires within which the next public hop can still claim it with the secret on chain: the node's outgoing broadcast delta plus the confirmation of its commitment and its HTLC-timeout under its own fee policy [U per node; measured with `K_node`, HN-OP-2]. Placeholder 24 |
+| `Δ_pay(m)` | `Δ_in(m) + K_out`: the host's delta between the member's payment out and the node's CLTV limit (PW-8 step 5; PW-D12) |
 | `c_m` | The member's own final delta: PM-2's `(n(m) + 1)·A + (B − 1) + M + FINAL_SLACK` |
 | `K_node` | Blocks before a held payment's expiry at which the node stops holding it on its own [U per node; HN-OP-2] |
 | `Δ_ext` | `A + (B − 1) + M_host + K_node`: the host's delta between a held public payment and its payment to the member (PW-14) |
@@ -402,7 +404,7 @@ Out: the member's channel, its transactions and limits (`channel.md`, unchanged:
 | `h_ext` | The `cltv_expiry` of the public payment the node holds |
 | `hold_max_s` | Seconds the host holds a public payment while the member does not answer (PW-16) |
 
-Signet worked values (constants of `exit.md` 4.3: A = 6, B = 3, M = 14, M_host = 8; d = 2, so n = 5): `c_m` = 58, `Δ_in` = 52; with `K_node` = 10 (a placeholder until measured), `Δ_ext` = 26 and `c_ext` = 84 [R].
+Signet worked values (constants of `exit.md` 4.3: A = 6, B = 3, M = 14, M_host = 8; d = 2, so n = 5): `c_m` = 58, `Δ_in` = 52; with `K_out` = 24 and `K_node` = 10 (placeholders until measured), `Δ_pay` = 76, `Δ_ext` = 26 and `c_ext` = 84 [R].
 
 ### 16.3 The designer's position, point by point
 
@@ -434,7 +436,7 @@ Quotes are at most 15 words.
 
 ## 17. Deltas from the held tree
 
-**PW-1. Every delta is computed from the tree the member holds, at the member's own depth, never a constant or a lobby term.** `n(m)` = d + 3 at the depth d of m's leaf in the held tree (`exit.md` 4.4, H18; `channel.md` CN-OP-14, gap G21, plan B0-8: "`min_expiry_delta` comes from the held tree"). This covers `c_m` (PM-2), `Δ_in(m)` (PM-10 step 7), the host's courtesy check toward the member (PM-10 step 7), and every value of this part built on them. The tip used is the counted, trusted tip (`exit.md` 4.6); an unknown tip fails closed: no quote is accepted, no invoice requested or issued, no payment offered or released.
+**PW-1. Every delta is computed from the tree the member holds, at the member's own depth, never a constant or a lobby term.** `n(m)` = d + 3 at the depth d of m's leaf in the held tree (`exit.md` 4.4, H18; `channel.md` CN-OP-14, gap G21, plan B0-8: "`min_expiry_delta` comes from the held tree"). This covers `c_m` (PM-2), `Δ_in(m)` (PM-10 step 7), `Δ_pay(m)` (PW-8 step 5), the host's courtesy check toward the member (PM-10 step 7), and every value of this part built on them. The tip used is the counted, trusted tip (`exit.md` 4.6); an unknown tip fails closed: no quote is accepted, no invoice requested or issued, no payment offered or released.
 
 **PW-2. Only paths with nSequence 1.** Part 1's PM-2 rule holds unchanged for wider payments: a member MUST NOT request an external invoice, and MUST fail back every external payment, on a channel whose path holds any relative delay above 1 (`safety-rule.md` C8). The designer's "total Decker-Wattenhofer `nSequence` locktimes" (1242/1:784) are then one block per step, inside `(n + 1)·A`. A timed layer would add its delays here first (`03-timed-levels.md`).
 
@@ -442,7 +444,7 @@ Quotes are at most 15 words.
 
 ## 18. Paying out: the signed quote (OD-15, TENTATIVE)
 
-**PW-3. The quote.** For a payment out the member first sends `ext_quote_request` (`messages.md` 14.11) with the invoice string and its fee ceiling. The host decodes the invoice with its node (HN-1's dry run, or its own decoder), checks it as PW-4 would, and answers with `ext_quote`:
+**PW-3. The quote.** For a payment out the member first sends `ext_quote_request` (`messages.md` 14.11) with the invoice string and its fee ceiling: the most the person will pay in fees on this amount, covering `route_fee_limit + host_fee` together (PW-4 step 4). The host decodes the invoice with its node (HN-1's dry run, or its own decoder), checks it as PW-4 would, and answers with `ext_quote`:
 
 | Field | Meaning |
 |---|---|
@@ -452,10 +454,10 @@ Quotes are at most 15 words.
 | `amt_out` | The invoice's amount, msat |
 | `route_fee_limit` | msat; the host chooses it (from a route probe or an estimate) |
 | `host_fee` | msat; the frozen terms' fee on `amt_out` (`terms.md` 66, 68). Never more |
-| `cltv_budget` | Blocks; at least the invoice's `c`, at most `CLTV_MAX − Δ_in(m) − PAY_PAD` |
+| `cltv_budget` | Blocks; at least the invoice's `c`, at most `CLTV_MAX − Δ_pay(m) − PAY_PAD` |
 | `quote_expiry` | Unix seconds; at most `QUOTE_TTL` = 60 s after issue [P] |
 | `ext_node_id` | The node's key (HN-7) |
-| `quote_sig` | BIP 340 by the host's long-term key over `TH("gazpacho/ext-quote", channel_id ‖ quote_id ‖ payment_hash ‖ amt_out ‖ route_fee_limit ‖ host_fee ‖ cltv_budget ‖ quote_expiry ‖ ext_node_id)`, integers big-endian as `messages.md` 1 |
+| `quote_sig` | BIP 340 by the host's long-term key over `TH("gazpacho/ext-quote", S)`, where S is exactly 165 bytes: `channel_id` (32) ‖ `quote_id` (32) ‖ `payment_hash` (32) ‖ `amt_out` (u64, 8) ‖ `route_fee_limit` (u64, 8) ‖ `host_fee` (u64, 8) ‖ `cltv_budget` (u32, 4) ‖ `quote_expiry` (u64, 8) ‖ `ext_node_id` (33, compressed); integers big-endian as `messages.md` 1. Vector PW-V1 (`tools/spec-vectors.py`, section PW; fix round 1, rev264 M-2) |
 
 Or, instead of the figures, a `refusal` code: 1 no route, 2 invoice refused (PW-4's list), 3 wider payments paused, 4 amount outside the host's limits.
 
@@ -468,26 +470,27 @@ The host (writer) MUST quote `host_fee` exactly as its frozen terms compute it, 
 4. `amt_in = amt_out + route_fee_limit + host_fee`, computed by the member, is at most its fee ceiling over `amt_out` (`route_fee_limit + host_fee` ≤ the person's routing limit, `over_routing_limit`) and at most `can_send_sat` (`not_enough_balance`); `amt_out` is within `payment_min_sat` and `payment_max_sat` (`terms.md` 4.6);
 5. `cltv_budget` ≥ the invoice's `c`, and `h_in` (PW-5) ≤ `tip + CLTV_MAX` (`not_an_invoice`);
 6. the quote is not past `quote_expiry` − 5 s at the wallet's clock (`quote_expired`);
-7. `tip < host_stop_credit(m)` and `h_in − Δ_in(m) ≤ host_force_by(m)`, from its own `exit_plan` (`too_close_to_end`).
+7. `tip < host_stop_credit(m)` and `h_in − Δ_in(m) ≤ host_force_by(m)`, from its own `exit_plan` (`too_close_to_end`). `h_in − Δ_in(m)` = `h_in − Δ_pay(m) + K_out` is the latest height at which the host may learn the secret (PW-9 step 5).
 
 **PW-5. The person confirms the total, once.** The wallet shows "Pay `amt_out`. Fees at most `route_fee_limit + host_fee`. Total `amt_in`." The person's confirmation (or a standing consent naming an amount, owner Q10 (a)) covers at most that total. A new quote for the same invoice is used without asking only when its total is at most the confirmed one; a higher total needs a new confirmation (`quote_above_confirmed`). The wallet never pays more than a signed quote's total.
 
-The member then sets `h_in = tip + cltv_budget + Δ_in(m) + PAY_PAD` (PM-6's `PAY_PAD` = 3).
+The member then sets `h_in = tip + cltv_budget + Δ_pay(m) + PAY_PAD` (PM-6's `PAY_PAD` = 3).
 
 **Rationale (OD-15, recommended, tentative).** The member sees and signs off one exact figure before anything moves; the host cannot take more, because the payment on the channel is exactly `amt_in`; the host bears a route above its own budget by failing, and keeps the unused budget. The signature binds the host to the figures the member kept (`payment_out` holds the quote), so a dispute is settled by the record, not by trust. The cost is one round trip before each payment (D17).
 
 ## 19. Paying out: the member, the host and the node
 
-**PW-6. The member's onion.** The payment is an ordinary `update_add_htlc` of `amt_in` with expiry `h_in` and a BOLT 4 onion of one hop, encrypted to the host's long-term key. Its payload: `amt_to_forward` = `amt_out`; `outgoing_cltv_value` = `h_in − Δ_in(m)`; and the TLV `gz_ext_quote_id` (type 65537, odd, 32 bytes, read only by a Gazpacho host) [P]. No `short_channel_id`: the host is the last hop of the member's onion and pays the invoice itself.
+**PW-6. The member's onion.** The payment is an ordinary `update_add_htlc` of `amt_in` with expiry `h_in` and a BOLT 4 onion of one hop, encrypted to the host's long-term key. Its payload: `amt_to_forward` = `amt_out`; `outgoing_cltv_value` = `h_in − Δ_pay(m)`; and the TLV `gz_ext_quote_id` (type 65537, odd, 32 bytes, read only by a Gazpacho host) [P]. No `short_channel_id`: the host is the last hop of the member's onion and pays the invoice itself.
 
 **PW-7. Sending.** As PM-8, with the quote: the member journals `payment_out` with the invoice and the signed quote (P2; `journal.md` 9.3) **before** the add, then runs the update. On the host's fulfil it checks SHA256(preimage) = `payment_hash` and journals it (P6). The preimage and the invoice are its proof of payment.
 
 **PW-8. The host's checks**, on an add irrevocably committed on the member's channel, in order; each failure fails the payment back with the code of section 24:
 1. PM-10 step 1 (the onion); the payload carries `gz_ext_quote_id`;
+1a. PM-10 step 3's payer side (fix round 1, rev264 L-6): the payer's channel is in a design-2 factory and its channel engine is not frozen, failed or leaving (`temporary_channel_failure`). The host's money only: a payment from a channel on its way out could be reclaimed while the node pays;
 2. the quote is one the host issued for this channel, not past `quote_expiry` + 30 s at the host's clock, and no `ext_pay` names it (one payment per quote);
 3. the add's `amount_msat` equals the quoted `amt_in`, its `payment_hash` the quoted hash, and the payload's `amt_to_forward` the quoted `amt_out`;
-4. the stop dates, PM-10 step 4 (b) and (c) with `h_out` read as `h_in − Δ_in(payer)`: `tip < host_stop_credit(payer)` and `h_in − Δ_in(payer) ≤ host_force_by(payer)`;
-5. PM-10 step 5a (`h_in ≤ tip + CLTV_MAX`) and the incoming delta: `node_cltv_limit = h_in − Δ_in(payer) − max(tip, the node's tip)` is at least the invoice's `c` + 1. The larger tip is used because the node counts its limit from its own tip, which may lead the host's by up to 2 blocks (`host-node.md` HN-7a); so the node's outgoing expiry is never after `h_in − Δ_in(payer)`;
+4. the stop dates, PM-10 step 4 (b) and (c) with `h_out` read as `h_in − Δ_in(payer)`, the latest height at which the host may learn the secret (the node's expiry `h_in − Δ_pay(payer)` plus `K_out`): `tip < host_stop_credit(payer)` and `h_in − Δ_in(payer) ≤ host_force_by(payer)`;
+5. PM-10 step 5a (`h_in ≤ tip + CLTV_MAX`) and the incoming delta: `node_cltv_limit = h_in − Δ_pay(payer) − max(tip, the node's tip)` is at least the invoice's `c` + 1. The larger tip is used because the node counts its limit from its own tip, which may lead the host's by up to 2 blocks (`host-node.md` HN-7a); so the node's outgoing expiry is never after `h_in − Δ_pay(payer)`;
 6. no other `ext_pay` for this `payment_hash` is pending or succeeded (the node never pays one hash twice; HN-2).
 
 **PW-9. Paying.** When every check passes:
@@ -495,7 +498,7 @@ The member then sets `h_in = tip + cltv_budget + Δ_in(m) + PAY_PAD` (PM-6's `PA
 2. It calls HN-1: pay the invoice, `amt_out`, fee limit `route_fee_limit`, CLTV limit `node_cltv_limit`, one part only.
 3. **On success** it journals `ext_pay_result` with the preimage and the actual route fee, anchored, **before** any message on the member's channel (P9), then fulfils (PM-11 step 4). It MUST fulfil at once.
 4. **On a final failure** it journals `ext_pay_result` with the class, then fails the payment back (section 24).
-5. **While the node's payment is in flight** (no final answer), the host MUST NOT fail the payment back, whatever the time. The node's CLTV limit bounds when the node itself learns the outcome, at the latest `h_in − Δ_in(payer)` plus one A on chain, which `Δ_in` covers (PM-12's reasoning, the node in the payee's place).
+5. **While the node's payment is in flight** (no final answer), the host MUST NOT fail the payment back, whatever the time. The node's CLTV limit bounds when the node itself learns the outcome: its outgoing payment expires by `h_in − Δ_pay(payer)` (PW-8 step 5), and the next public hop can claim it with the secret on chain until the node's HTLC-timeout confirms, at the latest `K_out` blocks later. From then the host needs `(n(payer) + 1)·A + (B − 1) + M_host` to claim on the member's path before `h_in` (PM-12's reasoning, the node in the payee's place). `Δ_pay = Δ_in + K_out` covers both, with Δ_in's extra A left as the adapter's time to notice (PW-D12). One A alone does not: the public race is the node's, measured by `K_out`, not the factory's A.
 6. If the member neither fulfils nor removes the payment, the host goes on chain for the member's channel by `go_on_chain_by(h_in)` at `M_host` (PM-13).
 
 The member has no deadline of its own (PM-9; D9). A host that never answers leaves the payment pending; the member reclaims `amt_in` after `h_in` on chain, or is paid its whole channel output at E under design 2 (`exit.md` P-1 step 6).
@@ -513,7 +516,7 @@ A member never forwards: it accepts an external payment only for an `invoice` re
 1. checks the member's channel as PM-10 steps 2 to 4 (live, design-2, not past `host_stop_credit(payee)`), and that `amt_ext − fee_in` fits the channel toward the member (PM-10 step 8), where `fee_in` is the frozen terms' fee on `amt_ext` (section 26, PW-D4);
 2. journals `ext_hold` (`journal.md` 9.3), anchored, **before** it calls the node (P10);
 3. calls HN-3: a hold invoice for `payment_hash`, `amt_ext`, the expiry, `min_final_cltv_expiry_delta` = `c_ext = c_m + Δ_ext`, private route hints of its node's own choosing, and the description hash; it records the string in `ext_hold`;
-4. answers `ext_invoice` with the string, `ext_node_id` and `invoice_sig`: BIP 340 by the host's long-term key over `TH("gazpacho/ext-invoice", channel_id ‖ payment_hash ‖ amt_ext ‖ fee_in ‖ c_ext ‖ ext_node_id ‖ invoice string)`.
+4. answers `ext_invoice` with the string, `ext_node_id` and `invoice_sig`: BIP 340 by the host's long-term key over `TH("gazpacho/ext-invoice", S)`, where S is `channel_id` (32) ‖ `payment_hash` (32) ‖ `amt_ext` (u64, 8) ‖ `fee_in` (u64, 8) ‖ `c_ext` (u16, 2) ‖ `ext_node_id` (33, compressed) ‖ the invoice string (ASCII bytes, no length prefix). The string is unprefixed only because it is the last field: its length is the rest of S (115 fixed bytes before it), so no two field lists give one S. Vector PW-V2 (fix round 1, rev264 M-2).
 
 **PW-13. The member's check of the hold invoice** (reader), before it shows anything. It MUST refuse (`bad_host_invoice`) and show nothing unless:
 1. the string decodes, its signature verifies, and its network is the wallet's own;
@@ -523,12 +526,14 @@ A member never forwards: it accepts an external payment only for an `invoice` re
 5. `fee_in` equals the frozen terms' fee on `amt_ext`, recomputed by the member; the wallet shows "The payer pays `amt_ext`. You receive `amt_ext − fee_in`".
 The member journals the checked string in its `invoice` record and only then shows it.
 
+**A change from design proposal 06** (fix round 1, rev264 L-1). 06 5.2 step 4 had the member check `c_ext ≥ c + Δ_ext`. PW-13 checks only `c_m < c_ext ≤ C_EXT_MAX`. `Δ_ext` protects the host's money only (PW-D5), and the member cannot know the host's `K_node`; the member's own safety is PM-14's L8 on the payment it is offered, which no value of `c_ext` weakens. A host that sets `c_ext` too small only loses payments it cannot forward.
+
 **Rationale.** The member keeps the secret, so neither the host nor its node can settle the public payment without paying the member first. The member's checks guard what it shows the person (amount, fee) and catch a host that hands out an invoice for another hash; they are not what keeps its money safe. That is PM-14 and PM-16 on the payment itself.
 
 ## 21. Receiving: the host and the member
 
 **PW-14. The host offers the payment.** When the node reports the held payment accepted (HN-6: amount at least `amt_ext`, expiry `h_ext`), the host:
-1. checks `h_out = h_ext − Δ_ext` against PM-10 step 7's outgoing check (`h_out ≥ tip + (n(payee) + 1)·A + (B − 1) + M`) and step 8's channel limits; otherwise it cancels at the node at once (HN-5);
+1. checks `h_out = h_ext − Δ_ext ≥ tip + c_m`, that is PM-10 step 7's outgoing check plus `FINAL_SLACK` (fix round 1, rev264 L-2: this stricter bound governs both here and PW-16's hold limit, so the host never offers a payment the member's L8 would refuse a few blocks later) and step 8's channel limits; otherwise it cancels at the node at once (HN-5);
 2. journals `ext_hold_add` (`h_ext`, the member's HTLC id, `h_out`), anchored, **before** the add (P11);
 3. offers `update_add_htlc` of `amt_ext − fee_in` with expiry `h_out` and an onion of one hop it builds for `node_key(ch)` (PM-6's hop 2: `amt_to_forward` = `amt_ext − fee_in`, `outgoing_cltv_value` = `h_out`, `payment_data` with the member's `payment_secret` and `total_msat` = `amt_to_forward`).
 
@@ -575,6 +580,7 @@ A request above either is refused before any message (`above_one_channel`), with
 
 | Case | Who | Code | Member's `reason` |
 |---|---|---|---|
+| The payer's channel frozen, failed or leaving (PW-8 step 1a) | Host | `temporary_channel_failure` 0x1007 | `failed` |
 | Quote unknown, used, or for another channel; amount or hash not the quote's (PW-8 steps 2, 3) | Host | `permanent_node_failure` 0x4002 | `failed` (a member bug or a replay) |
 | Quote past its expiry (PW-8 step 2) | Host | `temporary_node_failure` 0x2002 | `quote_expired` when the member's own record shows it past `quote_expiry`; else `failed` |
 | Stop dates (PW-8 step 4) | Host | `channel_disabled` 0x1014 | `too_close_to_end` |
@@ -598,7 +604,7 @@ In addition to Part 1's P1 to P7 and the channel's S1 to S5. Records are `journa
 | P1 | Member (payee) | `ext_invoice_request` | `invoice`, `kind` external (later: the checked string) | Yes |
 | P2 | Member (payer) | `update_add_htlc` | `payment_out` with the signed quote | Yes |
 | P8 | Host | calling HN-1 (pay) | `ext_pay`: the channel and HTLC id, the quote, the invoice, `node_cltv_limit` | Yes |
-| P9 | Host | any message on the member's channel about that payment | `ext_pay_result`: preimage and actual route fee, or the failure class | Yes for a preimage; no for a failure |
+| P9 | Host | any message on the member's channel about that payment | `ext_pay_result`: preimage and actual route fee, or the failure class. A failure record is not anchored: if a rollback loses it, the host re-derives it from `track` (HN-2) before anything else for that `ext_pay`, and HN-1a's "failed that the engine has journaled" includes a failure so re-derived (rev264 L-7) | Yes for a preimage; no for a failure |
 | P10 | Host | calling HN-3 (hold invoice) | `ext_hold`: the channel, hash, `amt_ext`, `fee_in`, `c_m`, `c_ext`, the member's `payment_secret`, expiry; then the string | Yes |
 | P11 | Host | the add toward the member | `ext_hold_add`: `h_ext`, the HTLC id, `h_out` | Yes |
 | P12 | Host | its record of any commitment containing the fulfil's removal; so before HN-4 (settle) | `ext_hold_end` with the preimage; or with the cancel reason before HN-5 | Yes with a preimage; no for a cancel |
@@ -626,6 +632,7 @@ In addition to Part 1's P1 to P7 and the channel's S1 to S5. Records are `journa
 - **PW-D9 [OPTIONS] The member's onion for a payment out** — designer silent — options: (a) a one-hop onion to the host with a quote TLV; (b) the member builds the onion past the host and the node forwards it raw; (c) trampoline — **(a)**: every listed node can pay an invoice; (b) needs a raw-onion send not confirmed for LND [U] — revisit with the built-in node.
 - **PW-D10 [UNCLEAR] Privacy toward the host** — designer silent — options: (a) accept and say so plainly at joining; (b) wait for raw-onion sending; (c) blinded paths — **(a)**: with an adapter on an ordinary node the host sees every destination and amount out, and the amount and member in — revisit when (b) is possible.
 - **PW-D11 [OPTIONS] The default routing limit** — register rows 142 (Phoenix's documented cap 5,000 sat or 50 %, its library's default 2,000 sat or 30 %) — options: a percentage only; a percentage with floor and cap — **1 % of the amount, at least 10 sat, at most 5,000 sat** [P], the person may change it — revisit with signet fee measurements. Row 143 (Phoenix's 25,920-block refund delay) concerns swap-in, not swap-out: read, no effect here.
+- **PW-D12 [CRITICAL] The host's delta toward the public network when paying out (the host's money; TENTATIVE, fix round 1, review rev264 H-1)** — designer: below the delays plus margin participants "***MUST*** drop the construction onchain" (1143/16:138-140); the margin is "needed by the node for downtime or forwarding purposes" (1143/21:5) — options: (a) Part 1's `Δ_in` alone, its extra A covering the race; (b) `Δ_pay = Δ_in + K_out`, `K_out` the node's outgoing broadcast delta plus the confirmation of its commitment and HTLC-timeout, measured per node; (c) `(n + 1)·A + (B − 1) + M_host + K_out`, without Δ_in's extra A — **(b)**, fail closed: on the public side the next hop can claim with the secret until the node's own HTLC-timeout confirms, which depends on the node's broadcast delta and on confirmation at the node's fee policy, not on our A; with (a) a public payee claiming late leaves the host paying `amt_out` + route fee while the member reclaims `amt_in` (SIM-W17). (b) keeps the extra A as the adapter's notice time; (c) would remove it to save A blocks of a public payment's lock — revisit when `K_out` is measured on LND (HN-OP-2), or if 6 blocks of public lock matter more than the margin.
 
 Decisions applied and not re-opened: S2-D3, S2-D7, S2-D8, S2-D9, PM-D3, PM-D5, PM-D8, PM-D10, PM-D11, PM-D12; owner Q10 (a) (automation); design 2 (2026-12-03).
 
@@ -634,7 +641,7 @@ Decisions applied and not re-opened: S2-D3, S2-D7, S2-D8, S2-D9, PM-D3, PM-D5, P
 | # | Point | Owner | Recommendation |
 |---|---|---|---|
 | PW-OP-1 | `local-api.md` 17 lacks the reasons `quote_mismatch`, `quote_expired`, `quote_above_confirmed`, `no_route_in_quote`, `payee_refused`, `bad_host_invoice`, `above_one_channel`, and the fields `max_send_sat`, `max_receive_sat` | `local-api.md` (FAST) | Add them with the code; until then `failed` |
-| PW-OP-2 | `K_node`, `hold_max_s` and LND's behaviour with a held payment across a restart | `host-node.md` HN-OP-2 | Measure on regtest before code; `Δ_ext` uses the measured value plus 2 |
+| PW-OP-2 | `K_node`, `K_out`, `hold_max_s` and LND's behaviour with a held payment across a restart | `host-node.md` HN-OP-2 | Measure on regtest before code; `Δ_ext` and `Δ_pay` use the measured values plus 2 |
 | PW-OP-3 | The `gz_ext_quote_id` onion TLV number 65537 is in BOLT 4's custom range and read only by a Gazpacho host | Protocol registry | Register it in `PROTOCOL.md` 10 with the code |
 | PW-OP-4 | Every BOLT 4 code value here [U] | SL2-C4a's successor | Re-read against the merged BOLTs before code |
 | PW-OP-5 | A host's node id changes (new node) | Host | The member refuses invoices naming a node other than the last signed `ext_node_id` until a new signed quote or invoice names it |
@@ -646,22 +653,24 @@ The simulator first, with a fake node behind the port of `host-node.md` (HN-9). 
 | # | Rule | Scenario | Pass when (rule on) | Rule off shows |
 |---|---|---|---|---|
 | SIM-W1 | PW-3 to PW-9 | Pay out 50,000 sat; quote `route_fee_limit` 60, `host_fee` 50; actual route fee 42 | Member −50,110; host's factory side +50,110; node −50,042; outside payee +50,000; route +42; host net +68; member holds the preimage | — |
-| SIM-W2 | PW-9 step 4, PW-22 | The route needs 61 sat | Failed back `no_route_in_quote`; every balance unchanged; node paid nothing | Node limit raised: node −50,061, host net +49 (the host's own loss of budget, never the member's) |
-| SIM-W3 | PW-9 step 1, 25 | Host killed after P8, before the node's answer; once per node answer (success, failure, in flight, unknown) | One node payment per hash; member ends `done` or `failed` as the node's answer; never both | P8 after the call: a crash between call and record pays the hash twice on restart (node −100,084) |
+| SIM-W2 | PW-9 step 4, PW-22 | The route needs 61 sat | Failed back `no_route_in_quote`; every balance unchanged; node paid nothing | Node limit raised and the fake node's guard off (HN-9): node −50,061, host net +49 (the host's own loss of budget, never the member's) |
+| SIM-W3 | PW-9 step 1, 25 | Host killed after P8, before the node's answer; once per node answer (success, failure, in flight, unknown) | One node payment per hash; member ends `done` or `failed` as the node's answer; never both | P8 after the call, with the fake node's guard off (`host-node.md` HN-9): a crash between call and record pays the hash twice on restart (node −100,084) |
 | SIM-W4 | PW-9 step 5 | The adapter is told to fail back while the node's payment is in flight; the node then succeeds | No failure until the node's answer; then `done` | The host's loss of 50,042 asserted: the member refunded 50,110, the payee paid |
 | SIM-W5 | PW-9, D9, D11 | Host silent with the payment pending, to `h_in` and, separately, to E | Member's timeout txid at `h_in` returns 50,110; at E the design-2 payout pays the whole channel output; host's node paid nothing | — (member safety needs no host rule) |
 | SIM-W6 | PW-13 | Hold invoices with a wrong hash, a wrong amount, a wrong description hash, `c_ext` = `c_m`, `c_ext` = 289, a payee other than `ext_node_id`, a bad `invoice_sig` | Each refused `bad_host_invoice`; nothing shown; no `invoice` string journaled | — |
-| SIM-W7 | PW-16, P12 | Receive 30,000; host killed after the member's fulfil, before P12; after P12, before HN-4 | Before: the member retransmits, the host journals and settles. After: settled on restart. Member +30,000, node +30,000 from the payer, host's factory side −30,000 | P12 after the settle call: the node's cancel during the crash leaves the host −30,000 |
+| SIM-W7 | PW-16, P12 | Receive 30,000 with `fee_in` = 0 (the signet terms, S2-D7); host killed after the member's fulfil, before P12; after P12, before HN-4 | Before: the member retransmits, the host journals and settles. After: settled on restart. Member +30,000, node +30,000 from the payer, host's factory side −30,000 | P12 after the settle call: the node's cancel during the crash leaves the host −30,000 |
 | SIM-W8 | PW-D5 | Receive; payer and member collude; the member claims on chain as late as it can | Host settles at the node before `h_ext − K_node`; loses nothing | `Δ_ext` one A short: host pays the member 30,000 and the node refunds the payer: loss asserted |
 | SIM-W9 | PW-17, PW-18 | Pay out `max_send_sat` + 1; ask for an invoice of `max_receive_sat` + 1 | Both refused `above_one_channel` before any message; limits shown; balances unchanged | Sent: the host fails it at step 8 after a round trip, or the node is asked to hold a payment no channel can take |
-| SIM-W10 | PW-17 | A public payer pays the hold invoice of 30,000 in two parts of 15,000; separately, only one part arrives | Two parts: one payment of 30,000 offered to the member, both parts settled, member +30,000. One part: nothing offered; the node's own MPP timeout refunds the payer; balances unchanged | — |
+| SIM-W10 | PW-17 | A public payer pays the hold invoice of 30,000 (`fee_in` = 0) in two parts of 15,000; separately, only one part arrives | Two parts: one payment of 30,000 offered to the member, both parts settled, member +30,000. One part: nothing offered; the node's own MPP timeout refunds the payer; balances unchanged | — |
 | SIM-W11 | PW-4, PW-5 | Quote total above the person's limit; a second quote for the same invoice 1 sat above the confirmed total; `host_fee` 1 msat above the terms; a quote signed by another key | Each refused (`over_routing_limit`, `quote_above_confirmed`, `quote_mismatch`); no add sent | The member pays the higher figure: its loss of the difference asserted |
 | SIM-W12 | PW-8 step 3, PW-10 | The host fulfils a payment whose add is 1 msat below the quote; the host's node pays above `route_fee_limit` by an adapter fault | The first failed `permanent_node_failure`, balances unchanged; in the second the member pays exactly `amt_in` and the host bears the excess | — |
 | SIM-W13 | PW-9 step 3, 1143/27 | The host's node succeeds; the host withholds the preimage from the member; the member forces its exit at `stuck` (`h_in − A`) | Either the host claims the payment output with the preimage on chain (member's outputs: its main balance exactly, 50,110 less than before) or it does not and the member's timeout reclaims 50,110; txids asserted; never more lost than `amt_in` | — |
 | SIM-W14 | PW-16, 25 | Crash mid-hold: the host killed after P11 and before the add; the member killed after its S2 with the payment committed, before release | Nothing lost: the host re-offers once or cancels; the member releases or fails back by L8's date; the node settles only after a release | P11 after the add: two offers for one held payment, the host's loss of one |
-| SIM-W15 | PW-1 | Members at d = 1 and d = 3 request invoices; the tip is unknown | `c_m` and `Δ_in` follow each depth (52 and 64 blocks for `c_m`); unknown tip: nothing requested, issued or accepted | A constant delta: the d = 3 member accepts a payment it cannot claim in time (L8 broken) |
+| SIM-W15 | PW-1 | Members at d = 1 and d = 3 request invoices; the tip is unknown | `c_m`, `Δ_in` and `Δ_pay` follow each depth (52 and 64 blocks for `c_m`; 70 and 82 for `Δ_pay` with `K_out` = 24); unknown tip: nothing requested, issued or accepted | A constant delta: the d = 3 member accepts a payment it cannot claim in time (L8 broken) |
 | SIM-W16 | PW-19, PW-20 | Drain to an outside node, then idle to E; a reverse-swap invoice held until the on-chain claim; one never claimed | Drain: member −`amt_in` exactly, balance 0, payout at E shown "not owed"; swap: `pending` with `back_by` = `h_in`, then `done`, or reclaimed at `h_in` exactly | — |
+| SIM-W17 | PW-8 step 5, PW-9 step 5, PW-D12 | Pay out 50,000 (quote 60 + 50); the public payee holds, the node's next hop goes silent, the node goes on chain at its broadcast delta, and the payee claims with the secret on chain one block before the node's HTLC-timeout confirms (`K_out` − 1 blocks after the node's expiry); the member silent | The host learns the secret from its node, forces the member's path by `go_on_chain_by(h_in)` and claims `amt_in` with the secret before `h_in`: txids asserted, host net +68 (less its on-chain fees), member −50,110 | `Δ_pay` set to `Δ_in` (the `K_out` term removed): the secret arrives too late, the member's timeout reclaims 50,110 at `h_in`, the node has paid 50,042: the host's loss of 50,042 asserted |
+| SIM-W18 | PW-8 step 5, HN-7a | The node's tip 2 blocks ahead of the host's counted tip; then 2 blocks behind; then 3 ahead | Ahead by 2: `node_cltv_limit` counted from the node's tip, the node's outgoing expiry exactly `h_in − Δ_pay(payer)` at most, paid. Behind by 2: counted from the host's tip, paid. Ahead by 3: `pay` refused `node_unready`, the member's payment failed back, balances unchanged | `max` replaced by the host's tip: with the node 2 ahead its expiry falls 2 blocks after `h_in − Δ_pay(payer)`, and SIM-W17's late claim by those 2 blocks shows the host's loss |
 
-**Regtest** (needs `GZ_BITCOIN_BIN` and an LND binary; three LND nodes as the public network): W1, W2, W5 (forced on chain, the member's timeout txid), W7, W8 (with the rule off, the loss on chain), W13 (the member's exit with the payment output spent by the host's preimage claim, or by the member's timeout), W14; every program killed at every P8 to P12.
+**Regtest** (needs `GZ_BITCOIN_BIN` and an LND binary; three LND nodes as the public network): W1, W2, W5 (forced on chain, the member's timeout txid), W7, W8 (with the rule off, the loss on chain), W13, W17 (the public peer's late claim on chain, the host's claim on the member's path) (the member's exit with the payment output spent by the host's preimage claim, or by the member's timeout), W14; every program killed at every P8 to P12.
 
 **Signet set** (plan draft 5): a payment both ways with an outside signet node we run, and a drain to it, at 0.1 sat/vB, every coin recovered and logged in the funds record.
