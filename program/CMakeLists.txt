@@ -10,7 +10,7 @@
 # The release binary's symbols are checked (program_release_build, T12).
 
 set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c exitport.c api_recover.c api_close.c testping.c
-                pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c)
+                pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c idlelock.c)
 
 foreach(variant release test off28)
   if(variant STREQUAL "release")
@@ -39,7 +39,7 @@ foreach(variant release test off28)
     # The channel port over the signer (SL2-E1a): channels open only through
     # the test build's command until the held tree's leaves are built (SL2-B9).
     add_library(${lib} STATIC ${GZP_SOURCES} journal_standin.c store_powercut.c keys_standin.c chan_signer.c)
-    target_link_libraries(${lib} PUBLIC gazpacho_signer)
+    target_link_libraries(${lib} PUBLIC gazpacho_signer gazpacho_signer_test_hold)
   endif()
   target_include_directories(${lib} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
   target_link_libraries(${lib} PUBLIC ${node} ${net} gazpacho_wallet_keys gazpacho_chain gazpacho_journal ${sc} gazpacho_api gazpacho_tree_import gazpacho_wallet_tx gazpacho_funding gazpacho_signer OpenSSL::Crypto)
@@ -147,6 +147,10 @@ if(Python3_Interpreter_FOUND)
   # clients that never read (review of PR 51).
   add_test(NAME program_api_limits
     COMMAND ${GZP_PY} ${GZP_T}/api_limits.py ${CMAKE_BINARY_DIR})
+  # The idle lock (local-api.md 4.10, T-B0-5 items 1, 2, 3, 5): the timer,
+  # use, the locked shape, the setting and its restart, the manual lock.
+  add_test(NAME program_idle_lock
+    COMMAND ${GZP_PY} ${GZP_T}/idle_lock.py ${CMAKE_BINARY_DIR})
   add_test(NAME program_two_process
     COMMAND ${GZP_PY} ${GZP_T}/two_process.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/two_process)
   # T6: slow and silent clients hold only their own slots.
@@ -234,6 +238,11 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_pay_live
     COMMAND ${GZP_PY} ${GZP_T}/pay_live.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/pay_live)
   set_tests_properties(program_pay_live PROPERTIES TIMEOUT 300)
+  # B10, the sealed deadline list (local-api.md 4.10 IL-8): a released payment's entry written with its
+  # release, and read by the locked watcher after a crash (T-B0-5's restart variant).
+  add_test(NAME program_b10_restart
+    COMMAND ${GZP_PY} ${GZP_T}/b10_restart.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/b10_restart)
+  set_tests_properties(program_b10_restart PROPERTIES TIMEOUT 300)
   # S5 and S6 in the program: the start order (locked until unlocked), the
   # passphrase layer's attempts, a damaged key file, the release program
   # staying locked without the local interface; kill -9 before every storage
@@ -390,6 +399,11 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_host_funds
     COMMAND ${GZP_PY} ${GZP_T}/host_funds.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/host_funds)
   set_tests_properties(program_host_funds PROPERTIES TIMEOUT 300 SKIP_RETURN_CODE 77)
+  # B9-1 (docs/notes/d2-open.md 2 item 5): a design-2 lobby's payout indexes and record 64 on regtest,
+  # kept over a restart; the round refused until B9-2; an INTERIM lobby takes none.
+  add_test(NAME program_d2_ready_regtest
+    COMMAND ${GZP_PY} ${GZP_T}/d2_ready_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/d2_ready)
+  set_tests_properties(program_d2_ready_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
   # B22, F22: a chain server that throttles (429, as public servers do) still gives the host its coins.
   add_test(NAME program_chain_throttle
     COMMAND ${GZP_PY} ${GZP_T}/chain_throttle.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/chain_throttle)
@@ -464,6 +478,27 @@ if(Python3_Interpreter_FOUND)
       COMMAND ${GZP_PY} ${GZP_T}/signet_dryrun.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/signet_dryrun
               $<TARGET_FILE:gz-chain-test>)
     set_tests_properties(program_signet_dryrun PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS "slow")
+    # The driver survives a chain server going away (D-signetrun-18, -19): a host's start refused
+    # (a server gone between the driver's check and the program's own), the lobby open answered
+    # coins_unknown, a ledger server that hangs; S1 still ends to the satoshi, the coin paid once.
+    add_test(NAME program_driver_retry
+      COMMAND ${GZP_PY} ${GZP_T}/driver_retry.py regtest $<TARGET_FILE:gazpacho-test>
+              ${CMAKE_CURRENT_BINARY_DIR}/driver_retry $<TARGET_FILE:gz-chain-test>)
+    set_tests_properties(program_driver_retry PROPERTIES TIMEOUT 2400 SKIP_RETURN_CODE 77)
+  endif()
+  # The signet driver's retries without a chain: --server lists, a refused start, the lobby open's
+  # coins_unknown, --start-gap-s (tests/program/driver_retry.py unit).
+  add_test(NAME program_driver_retry_unit
+    COMMAND ${GZP_PY} ${GZP_T}/driver_retry.py unit ${CMAKE_CURRENT_BINARY_DIR}/driver_retry_unit)
+  set_tests_properties(program_driver_retry_unit PROPERTIES TIMEOUT 300)
+  # docs/CHAIN-SERVERS.md "Our own signet server": the driver's --own-esplora (our mempool-electrs
+  # first, operator this-machine, the public servers after it), down to the real gz-chain's probe of
+  # look-alikes on this machine. No chain, no network.
+  if(TARGET gz-chain)
+    add_test(NAME program_signet_own_server
+      COMMAND ${GZP_PY} ${GZP_T}/signet_own_server.py $<TARGET_FILE:gz-chain>
+              ${CMAKE_CURRENT_BINARY_DIR}/signet_own_server)
+    set_tests_properties(program_signet_own_server PROPERTIES TIMEOUT 300)
   endif()
   # F13 (H3): the key routing follows the signing setting in force, not --member-signing; real signing.
   add_test(NAME program_keys_setting
@@ -506,7 +541,7 @@ if(Python3_Interpreter_FOUND)
   # T14: no core probes and no old names left.
   add_test(NAME program_no_probes
     COMMAND ${GZP_PY} ${GZP_T}/no_probes.py ${CMAKE_SOURCE_DIR})
-  set_tests_properties(program_api program_api_limits program_two_process program_slow_peers program_restore_counter program_networks
+  set_tests_properties(program_api program_api_limits program_idle_lock program_two_process program_slow_peers program_restore_counter program_networks
                        program_release_build program_storage_failure program_loop_liveness PROPERTIES TIMEOUT 300)
   # CI runs ctest in parallel (docs/notes/ci.md). These tests pick a port with
   # free_port() (tests/program/gzp_harness.py and two copies of it): it binds
@@ -519,7 +554,7 @@ if(Python3_Interpreter_FOUND)
   # the kernel gave them, so they need no lock.
   set_tests_properties(program_envelope program_links program_loop_liveness program_lobby program_queue_peers
                        program_refusals program_resend_on_connect program_restart_slots program_start_queue
-                       program_two_process program_api program_api_limits program_conditions_start
+                       program_two_process program_api program_api_limits program_idle_lock program_conditions_start
                        PROPERTIES RESOURCE_LOCK gzp_free_port)
   if(GZ_LIVE_TESTS AND TARGET gazpacho_chain_curl)
     # Read-only: the public signet servers' block 0 and tip, the wallet's

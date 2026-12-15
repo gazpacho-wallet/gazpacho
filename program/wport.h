@@ -277,6 +277,9 @@ size_t gzp_wport_snapshot(gzp_wport_t *w, gzt_coin *coins, uint32_t *heights, ui
                           uint32_t *tip, int *published);
 /* Test build, no chain: one invented coin paying the first receive address. */
 int gzp_wport_invent(gzp_wport_t *w);
+/* Test build, no chain, a member's receive allocator only (B9-1): the receive chain counts as read, with
+ * nothing used on it, so receive indexes may be taken from the kept mark. */
+int gzp_wport_invent_receive(gzp_wport_t *w);
 void gzp_wport_close(gzp_wport_t *w);
 
 #endif

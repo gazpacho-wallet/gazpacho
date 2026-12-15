@@ -20,6 +20,7 @@ static const gz_lobby_rec_max_t REC_MAX[] = {
     {GZ_REC_LOBBY_STATE, GZ_LOBBY_REC_MAX_STATE, "lobby_state"},
     {GZ_REC_SEAT_KEY, GZ_LOBBY_REC_MAX_SEAT_KEY, "seat_key"},
     {GZ_REC_WATCH_DROPPED, GZ_LOBBY_REC_MAX_WATCH_DROPPED, "watch_dropped"},
+    {GZ_REC_PAYOUT_INDEX, GZ_LOBBY_REC_MAX_PAYOUT_INDEX, "payout_index"},
 };
 #define N_REC_MAX (sizeof REC_MAX / sizeof REC_MAX[0])
 
@@ -29,7 +30,8 @@ _Static_assert(GZ_LOBBY_REC_MAX >= GZ_LOBBY_REC_MAX_OPENED && GZ_LOBBY_REC_MAX >
                GZ_LOBBY_REC_MAX >= GZ_LOBBY_REC_MAX_SEAT && GZ_LOBBY_REC_MAX >= GZ_LOBBY_REC_MAX_FREEZE &&
                GZ_LOBBY_REC_MAX >= GZ_LOBBY_REC_MAX_ENDED && GZ_LOBBY_REC_MAX >= GZ_LOBBY_REC_MAX_JOINED &&
                GZ_LOBBY_REC_MAX >= GZ_LOBBY_REC_MAX_READY_SENT && GZ_LOBBY_REC_MAX >= GZ_LOBBY_REC_MAX_HOST_FAULT &&
-               GZ_LOBBY_REC_MAX >= GZ_LOBBY_REC_MAX_START_RECEIVED && GZ_LOBBY_REC_MAX >= GZ_LOBBY_REC_MAX_STATE,
+               GZ_LOBBY_REC_MAX >= GZ_LOBBY_REC_MAX_START_RECEIVED && GZ_LOBBY_REC_MAX >= GZ_LOBBY_REC_MAX_STATE &&
+               GZ_LOBBY_REC_MAX >= GZ_LOBBY_REC_MAX_PAYOUT_INDEX,
                "GZ_LOBBY_REC_MAX is the largest record");
 _Static_assert(GZ_LOBBY_MAX_SEATS * GZ_LOBBY_START_ITEM <= 0xffffu, "a start_sent list fits a 16-bit length");
 /* journal.md 3: a batch is one journal entry of at most 8 MiB of payload. A lobby step saves no more than a
@@ -46,7 +48,8 @@ _Static_assert(GZ_LOBBY_MAX_ENV <= GZ_SEND_MAX_RECORDS, "an envelope's records f
 static const struct { uint32_t type, fields; } REC_FIELDS[] = {
     {GZ_REC_LOBBY_OPENED, FLD(4) | FLD(6) | FLD(8) | FLD(10)},
     {GZ_REC_TERMS_VERSION, FLD(4) | FLD(6)},
-    {GZ_REC_SEAT, FLD(4) | FLD(6) | FLD(10) | FLD(12) | FLD(14) | FLD(16) | FLD(18) | FLD(20)},   /* 8 gone (K1) */
+    {GZ_REC_SEAT, FLD(4) | FLD(6) | FLD(10) | FLD(12) | FLD(14) | FLD(16) | FLD(18) | FLD(20) | FLD(22)},   /* 8 gone (K1);
+                                                                         22 the payout script (B9-1) */
     {GZ_REC_FREEZE, FLD(4) | FLD(6) | FLD(8) | FLD(10)},
     {GZ_REC_LOBBY_ENDED, FLD(4) | FLD(6) | FLD(8) | FLD(10)},
     {GZ_REC_TERMS_RECEIVED, FLD(4) | FLD(6) | FLD(8) | FLD(10)},
@@ -58,6 +61,7 @@ static const struct { uint32_t type, fields; } REC_FIELDS[] = {
     {GZ_REC_LOBBY_STATE, FLD(4) | FLD(6)},
     {GZ_REC_SEAT_KEY, FLD(4) | FLD(6) | FLD(8) | FLD(10)},
     {GZ_REC_WATCH_DROPPED, FLD(4) | FLD(6)},
+    {GZ_REC_PAYOUT_INDEX, FLD(4) | FLD(6) | FLD(8)},
 };
 _Static_assert(sizeof REC_FIELDS / sizeof REC_FIELDS[0] == N_REC_MAX, "one row of fields for each record type");
 
@@ -85,6 +89,12 @@ uint32_t gz_lobby_rec_max(uint32_t type)
     for (i = 0; i < N_REC_MAX; i++)
         if (REC_MAX[i].type == type) return REC_MAX[i].max;
     return 0;
+}
+
+/* A payout script's form (messages.md 6.4 record 64): OP_1 0x20 <32 bytes>. */
+int gz_la_payout_form(const uint8_t s[34])
+{
+    return s[0] == 0x51 && s[1] == 0x20;                              /* RULE-LOBBY:PAYOUT_FORM */
 }
 
 /* ---- actions ------------------------------------------------------------ */

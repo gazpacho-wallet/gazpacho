@@ -303,6 +303,7 @@ void gz_sg_slot_drop(gz_signer_t *sg, const uint8_t scope[32])
     s = find(sg, scope);
     if (s) gzw_wipe(s, sizeof *s);
     sg_sweep_forget(sg, scope);   /* the held tree and its pin go with the slot */
+    sg_hold_forget(sg, scope);    /* and its design-2 tree hold */
     sg_ch_forget(sg, scope);      /* and its channels, with every secret nonce */
 }
 

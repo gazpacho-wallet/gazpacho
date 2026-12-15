@@ -423,6 +423,7 @@ int gz_journal_type_known(uint32_t type)
         0x00010002, 0x00010004, 0x00010006, 0x00010008, 0x0001000a, 0x0001000c, 0x0001000e,
         0x00010010, 0x00010012, 0x00010014, 0x00010016,
         0x0001001c, /* seat_key (K1, #95): the member's seat factory key, before its first ready */
+        0x0001001e, /* payout_index (journal.md 9.1; exit.md 3.4; B9-1): a design-2 seat's payout index, before its ready */
         0x00010020, /* watch_dropped (journal.md 9.1; re-reviews of #137, round 4): the watch budget's leave */
         0x00020002, 0x00020004, 0x00020006, 0x00020008, 0x0002000a, 0x0002000c, 0x0002000e,
         0x00020010, /* exposure_archived (journal.md 9): a watch-budget drop's archive, in the drop's batch */
@@ -455,7 +456,9 @@ int gz_journal_type_known(uint32_t type)
         /* Local API (journal.md 9, area 0x000d): the Slice 1 rows (#55 writes local_ids, pause and the
          * signing setting; #51's API the rest). */
         0x000d0002, 0x000d0004, 0x000d0006, 0x000d0008, 0x000d000a, 0x000d000c, 0x000d000e, 0x000d0010,
-        0x000d0012, 0x000d0014, 0x000d0016, 0x000d0024};
+        0x000d0012, 0x000d0014, 0x000d0016, 0x000d0024,
+        /* settings (journal.md 9.1): the idle lock's N (local-api.md 4.10 IL-2, 2026-12-12) */
+        0x000d001a};
     /* The test builds' areas (node.h, journal.md 6): the test engines
      * (0x7e57, 0x7e58), a test slot (0x7e59), the signing stand-in (0x7e5a). */
     if ((type >> 16) >= 0x7e57 && (type >> 16) <= 0x7e5a) return 1;

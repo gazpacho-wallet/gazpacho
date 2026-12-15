@@ -16,6 +16,7 @@
 #include "gazpacho/node.h"
 #include "gazpacho/runner.h"
 #include "gzp.h"
+#include "pchain.h"
 
 #define S3_TYPE 0x0005000cu
 
@@ -192,7 +193,7 @@ static void x_ended_note(uint32_t k)
 
 static void x_start(gzp_lwatch_t *w)
 {
-    static const gz_xe_port_t locked = { NULL, NULL, NULL, NULL };   /* signs nothing */
+    static const gz_xe_port_t locked = { NULL, NULL, NULL, NULL, NULL };   /* signs nothing */
     const char *why = NULL;
     size_t len = 0;
     uint8_t *c = gzp_bundle_read(w->pf, &len, &why);
@@ -209,6 +210,22 @@ static void x_start(gzp_lwatch_t *w)
     }
     contents.data = c;
     contents.len = len;
+    {   /* B10 (IL-8): the deadlines the watcher cannot derive alone; a list that does not read fails closed */
+        gz_xb_deadline_t dl[GZ_XB_MAX_DEADLINES];
+        size_t ndl = 0;
+        if (gz_xb_deadlines_get(contents, dl, GZ_XB_MAX_DEADLINES, &ndl) == 1) {
+            w->n_deadlines = (uint32_t)ndl;
+            w->n_payment_deadlines = 0;
+            for (size_t k = 0; k < ndl; k++)
+                if (dl[k].kind == GZ_XB_DL_PAYMENT) w->n_payment_deadlines++;
+            w->unlock_by = gz_xb_unlock_by(dl, ndl);
+            if (ndl) gzp_log("lwatch-deadlines n=%zu unlock_by=%u", ndl, (unsigned)w->unlock_by);
+        } else {
+            w->bundle_reason = "bundle_damaged";
+            w->bundle_bad = 1;
+            gzp_log("lwatch-deadlines refused");
+        }
+    }
     gz_action_list_init(&XL, XACT, sizeof XACT / sizeof XACT[0], XABYTES, sizeof XABYTES);
     (void)gz_runner_init(&XRUN, XSLOTS, sizeof XSLOTS / sizeof XSLOTS[0], XRBYTES, sizeof XRBYTES, ++X_INC, x_exec,
                          NULL);
@@ -555,6 +572,13 @@ static void on_event(gzp_lwatch_t *w, const gz_event_t *ev)
         int newer = ev->u.chain.height > w->tip;
         w->tip = ev->u.chain.height;
         if (newer) resend_all(w);   /* exit.md 5.4: every block until it confirms */
+        /* IL-8: until Q11 a diagnostic line, never called a reminder: at unlock_by - WAKE_LEAD and every 6 blocks
+         * [MILESTONE-ONLY] (Q11's notification replaces it) */
+        if (newer && w->unlock_by && w->tip + GZP_LW_WAKE_LEAD >= w->unlock_by &&
+            (!w->unlock_said_at || w->tip >= w->unlock_said_at + 6u)) {
+            w->unlock_said_at = w->tip;
+            gzp_log("unlock-needed unlock_by=%u tip=%u", (unsigned)w->unlock_by, (unsigned)w->tip);
+        }
         return;
     }
     if (ev->u.chain.kind != GZ_CHAIN_OUTPOINT_SPENT) return;
@@ -651,13 +675,13 @@ static void test_line(gzp_lwatch_t *w, char *line)
         ev.u.chain.confirmations = a5 ? (uint32_t)strtoul(a5, NULL, 10) : 1;
         on_event(w, &ev);
     } else if (word && !strcmp(word, "result") && a1 && a2 && txid_disp(a1, ev.u.chain.txid)) {
-        /* "result TXID ok|nonfinal" */
+        /* "result TXID ok|fee|nonfinal|missing|other" */
         ev.u.chain.kind = GZ_CHAIN_BROADCAST_RESULT;
         ev.u.chain.outcome = !strcmp(a2, "ok") ? GZ_BROADCAST_ACCEPTED : GZ_BROADCAST_REFUSED;
         if (ev.u.chain.outcome == GZ_BROADCAST_REFUSED) {
             ev.u.chain.reason.data = (const uint8_t *)a2;
             ev.u.chain.reason.len = strlen(a2);
-            ev.u.chain.refusal = !strcmp(a2, "nonfinal") ? GZ_REFUSAL_NON_FINAL : GZ_REFUSAL_OTHER;
+            ev.u.chain.refusal = gzp_refusal_class(a2);   /* "fee", "nonfinal", "missing", else other */
         }
         on_event(w, &ev);
     }

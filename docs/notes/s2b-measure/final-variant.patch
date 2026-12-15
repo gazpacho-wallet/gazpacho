@@ -1,0 +1,59 @@
+--- a/core/gazpacho/include/gazpacho/node.h
++++ b/core/gazpacho/include/gazpacho/node.h
+@@ -101,7 +101,7 @@
+ #include "gazpacho/ports.h"
+ 
+ /* The list one node call may fill, at most (see SIZING). */
+-#define GZ_NODE_LIST_ACTIONS 3008  /* with the signing engine's worst step (P4.3), the exit engines' (P5) and the channel part's (its tip rebroadcasts and its payments: SL2-E2b) */
++#define GZ_NODE_LIST_ACTIONS 8192  /* with the signing engine's worst step (P4.3), the exit engines' (P5) and the channel part's (its tip rebroadcasts and its payments: SL2-E2b) */
+ #define GZ_NODE_LIST_BYTES   (4608u * 1024u)   /* with the signing engine's worst step (P4.3), the exit engines' and the channel part's with its payments (test builds need 4,615,682) */
+ 
+ /* Timers the node may have set at once: the program's table holds this many.
+--- a/core/signing/include/gazpacho/round_msg.h
++++ b/core/signing/include/gazpacho/round_msg.h
+@@ -58,7 +58,7 @@
+ } gz_rmsg_err_t;
+ 
+ /* What this engine holds at most (the messages allow more). */
+-#define GZ_RMSG_MAX_PARTICIPANTS 32     /* GZ_SIGN_MAX_PARTICIPANTS */
++#define GZ_RMSG_MAX_PARTICIPANTS 65     /* GZ_SIGN_MAX_PARTICIPANTS */
+ #define GZ_RMSG_MAX_PAYOUT_SCRIPTS 230  /* round_propose record 64: 1 to 230 scripts of 34 bytes (7.2) */
+ #define GZ_RMSG_MAX_ENTRIES      256    /* nonces, partials, finals, items: messages.md bound */
+ 
+--- a/core/signing/include/gazpacho/signing.h
++++ b/core/signing/include/gazpacho/signing.h
+@@ -71,9 +71,9 @@
+ /* Limits. Participant and signer sets are uint32_t bit masks, so 32 is the
+  * ceiling; Slice 1's T1 at 16 members needs 17 participants and 45 items
+  * (docs/notes/slice1-attempt.md, mismatch 7). */
+-#define GZ_SIGN_MAX_PARTICIPANTS 32
+-#define GZ_SIGN_MAX_SIGNERS      32
+-#define GZ_SIGN_MAX_ITEMS        64
++#define GZ_SIGN_MAX_PARTICIPANTS 65
++#define GZ_SIGN_MAX_SIGNERS      65
++#define GZ_SIGN_MAX_ITEMS        512
+ #define GZ_SIGN_MAX_HELD_RECS    4        /* design 2 (G2): records the held hook may add to the ack's batch */
+ #define GZ_SIGN_MAX_TIERS        4
+ #define GZ_SIGN_MAX_TX           720     /* bytes of one unsigned transaction: core/tree's GZ_TREE_MAX_TX */
+--- a/core/node/internal.h
++++ b/core/node/internal.h
+@@ -255,7 +255,7 @@
+ /* Channels at once: one per live seat (member) or hosted leaf (host). The
+  * signer binds GZ_SG_CH_MAX (16); this table is smaller until the opening
+  * (SL2-B9) and the penalty file's storage (SL2-B7) set the real number. */
+-#define GZ_NODE_MAX_CHANNELS 4
++#define GZ_NODE_MAX_CHANNELS 64
+ /* Each channel's watches (7.2; rev2nd200 M-1): its funding output, and the
+  * input of every penalty it is sending (at most GZ_CH_MAX_PENALTY: the
+  * to_local, each payment output of the revoked commitment, each HTLC
+@@ -1055,8 +1055,8 @@
+  * lines (test builds check every step against it, handoff.c); and its
+  * bytes: a plan record of 64 nodes, a sweep saved and sent, every live sweep sent again
+  * (at most 3 x 64 inputs between them), the root kickoff and its child, lines. */
+-#define XS_STEP_ACTIONS (4u * GZ_SIGN_MAX_ITEMS + 4u * 1u + 16u + 4u + 4u)   /* + exit_hold, exit_destination, lines */
+-#define XS_STEP_BYTES (64u * 1024u)
++#define XS_STEP_ACTIONS (4u * 191u + 4u * 1u + 16u + 4u + 4u)   /* + exit_hold, exit_destination, lines */
++#define XS_STEP_BYTES (191u * 1024u)
+ _Static_assert(GZ_SIGN_MAX_ITEMS * 3u <= GZ_TREE_MAX_NODES, "a signed tree fits the exit engine");
+ _Static_assert(2u * GZ_SIGN_MAX_ITEMS + 2u * GZ_SIGN_MAX_PARTICIPANTS - 1u <= GZ_NODE_EXIT_HOST_WATCHES,
+                "a host exit engine's watches fit its budget (node.h)");
