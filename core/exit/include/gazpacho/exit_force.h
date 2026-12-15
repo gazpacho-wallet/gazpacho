@@ -22,7 +22,8 @@
  *       FORCE_NOTICE_LEAD blocks since it (never shortened), and
  *       host_spare_by(m) and E_wd reached; so a member is never told and
  *       forced out at end of life in the same block;
- *     - m asked to leave (CH-21): at once, no notice;
+ *     - m asked to leave (CH-21): at once, no notice, once the request is
+ *       saved in force_plan (gz_xf_request, below; H-4);
  *     - its channel failed (13.3): at once, the notice in the same block,
  *       before host_spare_by and E_wd too: the lead is for end-of-life
  *       forcing only, since the host's HTLC deltas toward m (H18,
@@ -38,6 +39,21 @@
  *     minus balance and the spare to m at E, H20); from host_force_by(m) + 1
  *     end_loss is the only act;
  *   - no new credit toward m from host_stop_credit(m) on.
+ *
+ * A member's close request (CH-21, H-4; Slice 3, docs/SLICE-3-PLAN.md S3-R1,
+ * piece S3-2): received at tip T_recv <= host_force_by(m), m and T_recv are
+ * saved in force_plan before the host's first broadcast for m, and only a
+ * saved request makes forcing start at once; the host must start no later
+ * than min(T_recv + CLOSE_ANSWER_BLOCKS - M_host - n_host(m)*A,
+ * host_force_by(m)), so that a commitment m has not revoked confirms by
+ * T_recv + CLOSE_ANSWER_BLOCKS. A request received after host_force_by(m)
+ * starts nothing and is not saved; one for a member already being forced
+ * changes nothing; one from a member with nothing at stake (balance 0,
+ * nothing in flight) is deferred to host_spare_by(m), H6's normal forcing.
+ * [MILESTONE-ONLY] MT-60: a close request is answered only by forcing m's
+ * path and the host's commitment. Real 1.0: early leave's cooperative
+ * answer (c1), the departing output at rotation (c2) and the stateless leaf
+ * release (b'), docs/full-scope/01-early-leave.md 4.3, 4.4.
  *
  * Pure core: strict C11, no allocation, no I/O, no writable data. The host
  * cannot be checked by a member; a member's safety never depends on this. */
@@ -83,6 +99,8 @@ typedef struct {
     uint32_t notice_at, spare_by, force_by, stop_credit;
     uint8_t notified;      /* the notice was saved (gz_xf_noticed), at notified_at */
     uint32_t notified_at;
+    uint8_t requested;     /* m's close request was saved (gz_xf_request), received at requested_at (T_recv) */
+    uint32_t requested_at;
 } gz_xf_member_t;
 
 /* force_plan (journal.md 9.1, 0x0007001c). Large: allocate it. */
@@ -96,7 +114,8 @@ typedef struct {
 } gz_xf_plan_t;
 
 /* The plan for n members of depths depth[i], with n_tree[i] tree steps of
- * each still unconfirmed (NULL: the whole path, d + 2). */
+ * each still unconfirmed (NULL: the whole path, d + 2). It starts with no
+ * notice and no request: a caller that rebuilds a plan carries both over. */
 gz_xf_err_t gz_xf_plan(const uint8_t scope[32], uint32_t end_height, uint32_t wind_down, const gz_xf_consts_t *k,
                        uint32_t n, const uint8_t *depth, const uint8_t *n_tree, gz_xf_plan_t *out);
 
@@ -104,15 +123,19 @@ gz_xf_err_t gz_xf_plan(const uint8_t scope[32], uint32_t end_height, uint32_t wi
  * constants B, A, M_host, S_spare, PAY_STOP, notice lead (6 x u32); 8 the
  * members, each: member (u32), d (u8), n_tree (u8), notice_at, spare_by,
  * force_by, stop_credit (u32 each); 10, only once a notice went out: the
- * notices, each: member (u32), the height it was saved at (u32). The
- * length, or 0 if cap is short. */
+ * notices, each: member (u32), the height it was saved at (u32); 12
+ * (appended, Slice 3), only once a close request was saved: the requests,
+ * each: member (u32), T_recv (u32). The length, or 0 if cap is short. */
 #define GZ_XF_NOTICE_LEN 8u
+#define GZ_XF_REQUEST_LEN 8u
 #define GZ_XF_MEMBER_LEN 22u
 size_t gz_xf_plan_encode(const gz_xf_plan_t *p, uint8_t *buf, size_t cap);
 /* 1, or 0 for a corrupt record: a field missing, short or unknown, no
  * member, members out of order or repeated, an n_tree above d + 2, a date
- * other than gz_xf_dates gives from the record's own constants, or a notice
- * for no member of the plan, out of order or repeated. */
+ * other than gz_xf_dates gives from the record's own constants, a notice
+ * for no member of the plan, out of order or repeated, or a request for no
+ * member of the plan, out of order, repeated, or received after that
+ * member's host_force_by (such a request is never saved). */
 int gz_xf_plan_decode(const uint8_t *bytes, size_t len, gz_xf_plan_t *out);
 
 /* What the host knows of member m now (from its other engines). */
@@ -124,7 +147,8 @@ enum {
 };
 typedef struct {
     uint8_t status;        /* GZ_XF_IN, ... */
-    uint8_t asked_leave;   /* m asked to be closed (CH-21): forcing may start before E_wd */
+    uint8_t zero_stake;    /* on the host's own records m's balance is 0 and nothing is in flight: a saved close
+                            * request is deferred to host_spare_by(m), H6's normal forcing (CH-21; D-s3spec-12) */
     uint8_t chan_failed;   /* its channel failed (13.3): likewise, and its notice is due at once */
     uint8_t forcing;       /* forcing started */
     uint8_t forced_out;    /* its path and the host's commitment are buried */
@@ -158,6 +182,27 @@ size_t gz_xf_due(const gz_xf_plan_t *p, const gz_xf_state_t *st, uint32_t tip, g
  * notice. GZ_XF_ARGUMENT if i is past the plan or m was already told (the
  * first notice's height stands). */
 gz_xf_err_t gz_xf_noticed(gz_xf_plan_t *p, uint32_t i, uint32_t tip);
+
+/* A close request (CH-21, H-4) for member p->m[i], received at tip t_recv,
+ * given st[i] (the caller's state for p->m[i]). */
+typedef enum {
+    GZ_XF_REQ_SAVE = 0,    /* recorded in p: save force_plan before the first broadcast for m (only then does
+                            * gz_xf_due start forcing) */
+    GZ_XF_REQ_HELD,        /* already saved: nothing changes, the first T_recv stands (a resend) */
+    GZ_XF_REQ_LATE,        /* t_recv after host_force_by(m): nothing recorded, nothing starts (H6) */
+    GZ_XF_REQ_NOTHING,     /* m is not in, or already being forced or forced out: nothing recorded */
+    GZ_XF_REQ_BAD          /* NULL, or i past the plan */
+} gz_xf_req_t;
+gz_xf_req_t gz_xf_request(gz_xf_plan_t *p, uint32_t i, const gz_xf_state_t *st, uint32_t t_recv);
+
+/* H-4's two dates for the saved request of p->m[i] (exit.md 4.4): start_by,
+ * the last tip at which the host may start answering, min(T_recv +
+ * CLOSE_ANSWER_BLOCKS - M_host - n_host(m)*A, host_force_by(m)); due, the
+ * tip by which a commitment m has not revoked is confirmed, T_recv +
+ * CLOSE_ANSWER_BLOCKS. GZ_XF_ARGUMENT if i is past the plan or no request
+ * is saved for m; GZ_XF_STEPS if m's path does not fit the deadline (the
+ * floor check, gz_exit_close_answer_ok, would have refused the factory). */
+gz_xf_err_t gz_xf_answer_dates(const gz_xf_plan_t *p, uint32_t i, uint32_t *start_by, uint32_t *due);
 
 /* May the host offer member p->m[i] new credit at tip? 0 from
  * host_stop_credit on (H6), and for any member not GZ_XF_IN or being forced. */

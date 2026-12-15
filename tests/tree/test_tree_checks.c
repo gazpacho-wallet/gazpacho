@@ -1502,6 +1502,20 @@ static void d2_c3(void)
     scenario(4, 2);                                     /* the INTERIM member has the same own floor */
     S.cond.min_tree_feerate = 101; EXPECT(GZ_CHK_C8_FEE_FLOOR, 9);
     S.cond.min_tree_feerate = 100; OK();
+    /* exit.md 4.3 (Slice 3, S3-R1): CLOSE_ANSWER_BLOCKS (144) at least (D + 3)A + M_host for the deepest leaf
+     * D: exactly at the floor accepted, one block over it refused (reason 9). Reached here only through a
+     * changed constant (M_host, which nothing else in C8 reads); signet's 8 leaves 106 blocks to spare at D = 2 */
+    scenario_d2(4, 2);
+    {
+        uint32_t D = 0;
+        for (uint32_t k = 0; k < 4; k++) if (S.prm.depth[k] > D) D = S.prm.depth[k];
+        CHECK(D == 2 && S.cond.exit.A == 6 && S.cond.exit.M_host == 8);
+        CHECK(GZ_EXIT_CLOSE_ANSWER_BLOCKS - (D + 3) * S.cond.exit.A - S.cond.exit.M_host == 106);
+        S.cond.exit.M_host = GZ_EXIT_CLOSE_ANSWER_BLOCKS - (D + 3) * S.cond.exit.A; OK();
+        S.cond.exit.M_host++; EXPECT(GZ_CHK_C8_CLOSE_ANSWER, 9);
+        CHECK(gz_tree_reason(GZ_CHK_C8_CLOSE_ANSWER) == 9);
+        S.cond.exit.M_host = 8; OK();
+    }
     /* The relay floor of 100 (terms.md 4.4): terms at 99 sat/kvB, which the
      * terms code accepts today, refused by a D2 member with no floor of its
      * own; the rule off (an INTERIM member) accepts them. */
@@ -1692,6 +1706,7 @@ static void names(void)
         {GZ_CHK_C8_CHANNEL_RESERVE, "c8_channel_reserve"},
         {GZ_CHK_C8_SPARE_DUST, "c8_spare_dust"},
         {GZ_CHK_C8_SCRIPT_PATH, "c8_script_path"},
+        {GZ_CHK_C8_CLOSE_ANSWER, "c8_close_answer"},
         {GZ_CHK_C2_PAYOUTS_MISSING, "c2_payouts_missing"},
         {GZ_CHK_C2_PAYOUT_SCRIPT, "c2_payout_script"},
         {GZ_CHK_C2_OWN_SCRIPT, "c2_own_script"},

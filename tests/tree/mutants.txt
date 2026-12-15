@@ -601,3 +601,8 @@ tree-design-any	core/tree/terms.c	    if (t->tree_design != 0 && t->tree_design 
 tree-design-zero-taken	core/tree/terms.c	t->tree_design = v[0]; if (!v[0]) return GZ_TERMS_E_TREE_DESIGN;	t->tree_design = v[0];
 tree-design-not-encoded	core/tree/terms.c	    if (t->tree_design) put_u8(&w, GZ_TT_TREE_DESIGN, t->tree_design);	    (void)0;
 tree-design-not-compared	core/tree/terms.c	|| a->tree_design != b->tree_design 	
+# --- Slice 3, piece S3-2: CLOSE_ANSWER_BLOCKS's floor (exit.md 4.3; killed by test_tree_exit and test_tree_checks)
+s3-close-answer-floor-off	core/tree/exit.c	return (uint64_t)blocks >= ((uint64_t)D + 3u) * c->A + c->M_host;	return 1;
+s3-close-answer-no-m-host	core/tree/exit.c	return (uint64_t)blocks >= ((uint64_t)D + 3u) * c->A + c->M_host;	return (uint64_t)blocks >= ((uint64_t)D + 3u) * c->A;
+s3-close-answer-two-steps	core/tree/exit.c	return (uint64_t)blocks >= ((uint64_t)D + 3u) * c->A + c->M_host;	return (uint64_t)blocks >= ((uint64_t)D + 2u) * c->A + c->M_host;
+s3-c8-close-answer-off	core/tree/checks.c	if (!gz_exit_close_answer_ok(deepest, &cond->exit, GZ_EXIT_CLOSE_ANSWER_BLOCKS)) {	if (0 && !gz_exit_close_answer_ok(deepest, &cond->exit, GZ_EXIT_CLOSE_ANSWER_BLOCKS)) {

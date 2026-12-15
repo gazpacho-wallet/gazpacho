@@ -26,6 +26,7 @@ uint16_t gz_tree_reason(gz_chk_t c)
     case GZ_CHK_C8_CHANNEL_TERMS: case GZ_CHK_C8_CHANNEL_OWN: case GZ_CHK_C6_TIERS:
     case GZ_CHK_C8_FEE_FLOOR: case GZ_CHK_C8_PAYOUT_MEMBERS: case GZ_CHK_C8_END_LOW: case GZ_CHK_C8_END_HIGH:
     case GZ_CHK_C8_CHANNEL_RESERVE: case GZ_CHK_C8_SPARE_DUST: case GZ_CHK_C8_SCRIPT_PATH:
+    case GZ_CHK_C8_CLOSE_ANSWER:
         return GZ_REASON_CONDITIONS;
     case GZ_CHK_C2_PAYOUT_SCRIPT: case GZ_CHK_C2_OWN_SCRIPT:
         return GZ_REASON_PAYOUT_SCRIPT;
@@ -110,6 +111,7 @@ static const char CHK_NAMES[] =
     "c8_channel_reserve\0"
     "c8_spare_dust\0"
     "c8_script_path\0"
+    "c8_close_answer\0"
     "c2_payouts_missing\0"
     "c2_payout_script\0"
     "c2_own_script\0"
@@ -900,6 +902,13 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
         if (E >= 500000000) { fail(v, GZ_CHK_C8_END_LOCKTIME, -1); return; }
         if ((c = gz_tree_d2_end_height((uint32_t)E, in->tip, prm.D, p->lstock_delay, o, cond)) != GZ_CHK_OK) {
             fail(v, c, -1);
+            return;
+        }
+        /* exit.md 4.3 (Slice 3): CLOSE_ANSWER_BLOCKS fits the deepest leaf's whole path and commitment */
+        uint32_t deepest = 0;
+        for (uint32_t dk = 0; dk < n; dk++) if (prm.depth[dk] > deepest) deepest = prm.depth[dk];
+        if (!gz_exit_close_answer_ok(deepest, &cond->exit, GZ_EXIT_CLOSE_ANSWER_BLOCKS)) {   /* RULE:S3_CLOSE_ANSWER_C8 */
+            fail(v, GZ_CHK_C8_CLOSE_ANSWER, -1);
             return;
         }
     } else {

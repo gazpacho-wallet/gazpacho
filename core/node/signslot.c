@@ -1055,6 +1055,15 @@ static gz_status_t sg_begin(void *ctx, const gz_lobby_handoff_t *h, gz_action_li
     p->nonces_due_ms = o->step_timeout_ms;
     p->sigs_due_ms = o->step_timeout_ms;
     if (!sg_tree(c, o, p, c->sg_tree)) return sg_refuse_begin(c, h, "sign-begin-refused-tree", out);
+    /* exit.md 4.3 (Slice 3, S3-R1): CLOSE_ANSWER_BLOCKS fits the deepest leaf's whole path and commitment;
+     * refused here as the member's C8 refuses it (gz_tree_check) */
+    {
+        gz_exit_consts_t xc = gz_exit_signet();
+        uint32_t deepest = 0;
+        for (size_t dk = 0; dk < n; dk++) if (prm.depth[dk] > deepest) deepest = prm.depth[dk];
+        if (!gz_exit_close_answer_ok(deepest, &xc, GZ_EXIT_CLOSE_ANSWER_BLOCKS))   /* RULE-NODE:S3_CLOSE_ANSWER_HOST */
+            return sg_refuse_begin(c, h, "sign-begin-refused-close-answer", out);
+    }
     p->tier_sizes[0] = c->sg_tree->n_nodes;
     if (sg_step_bytes(c->sg_tree, (uint32_t)n) > SG_MAX_STEP_BYTES - 128u * 1024u)
         return sg_refuse_begin(c, h, "sign-begin-refused-size", out);

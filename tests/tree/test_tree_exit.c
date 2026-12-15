@@ -117,11 +117,32 @@ static void signing_check_boundary(void)
     CHECK(!gz_exit_signing_check(10, 3, 0, C));
 }
 
+/* exit.md 4.3 (Slice 3, S3-R1): CLOSE_ANSWER_BLOCKS (144) against its floor (D + 3)A + M_host: 32, 38, 44, 50
+ * at D = 1 to 4 on signet, each accepted exactly at the floor and refused one block below; 144 holds to D = 19 */
+static void close_answer_floor(void)
+{
+    const uint32_t floor[4] = {32, 38, 44, 50};
+    gz_exit_consts_t c = *C;
+    CHECK(GZ_EXIT_CLOSE_ANSWER_BLOCKS == 144u);
+    for (uint32_t D = 1; D <= 4; D++) {
+        CHECK(gz_exit_close_answer_ok(D, C, floor[D - 1]));
+        CHECK(!gz_exit_close_answer_ok(D, C, floor[D - 1] - 1));
+    }
+    CHECK(gz_exit_close_answer_ok(19, C, GZ_EXIT_CLOSE_ANSWER_BLOCKS));
+    CHECK(!gz_exit_close_answer_ok(20, C, GZ_EXIT_CLOSE_ANSWER_BLOCKS));
+    c.M_host = 9;                                       /* M_host counts: 32 + 1 at D = 1 */
+    CHECK(!gz_exit_close_answer_ok(1, &c, 32) && gz_exit_close_answer_ok(1, &c, 33));
+    c.M_host = 8; c.A = 7;                              /* A counts per step: 4 x 7 + 8 = 36 */
+    CHECK(!gz_exit_close_answer_ok(1, &c, 35) && gz_exit_close_answer_ok(1, &c, 36));
+    CHECK(!gz_exit_close_answer_ok(1, NULL, 1000));
+}
+
 int main(void)
 {
     x1();
     x2();
     x3();
     signing_check_boundary();
+    close_answer_floor();
     return check_done();
 }
