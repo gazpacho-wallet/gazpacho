@@ -613,8 +613,25 @@ static int wait_unlocked(const gzp_options_t *o)
                 OPENSSL_cleanse(&bj, sizeof bj);
             }
             check_forged(o);
-            memset(&b0, 0, sizeof b0);
-            gzp_wallet_attempts(wallet, wall_ms(), &b0);
+            /* The delay is kept in whole seconds: it ends at the second after the
+             * wrong answer's, anywhere from a few ms to 1 s after it. A begin "at
+             * once" is inside it only with time to spare: an answer late in its
+             * second, or a slow moment between, and the begin is past the delay
+             * and is counted. So: begin with at least 300 ms of the delay left;
+             * otherwise wait it out (run_job's second), arm it again with another
+             * wrong CHECK and look again (each try's spare time is even, 0 to 1 s). */
+            for (int tries = 0;; tries++) {
+                int64_t now = wall_ms();
+                memset(&b0, 0, sizeof b0);
+                gzp_wallet_attempts(wallet, now, &b0);
+                int64_t left = b0.status == GZP_UNLOCK_BUSY ? (now / 1000 + (int64_t)b0.retry_after_s) * 1000 - now : 0;
+                if (left >= 300 || tries == 10) break;
+                memset(&bj, 0, sizeof bj);
+                bj.op = GZP_UNLOCK_OP_CHECK;
+                bj.passphrase = (const uint8_t *)bw;
+                bj.passphrase_len = sizeof bw - 1;
+                (void)run_job(&bj);
+            }
             memset(&bj, 0, sizeof bj);
             bj.op = GZP_UNLOCK_OP_CHECK;
             bj.passphrase = (const uint8_t *)bw;
