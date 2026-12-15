@@ -877,6 +877,9 @@ static gz_status_t save_seen(gz_xe_t *x, const gz_outpoint_t *o, const gz_xe_fac
 gz_status_t gz_xe_init(gz_xe_t *x, const uint8_t scope[32], const gz_xe_port_t *port)
 {
     if (!x || !scope) return GZ_ERR_ARGUMENT;
+    /* a port that bumps verifies (B0-1 follow-up, revkp6b L3, revkp5b L1): without verify every child read back
+     * at a start is dropped with its bid, so each start would set the bids back to the estimate's first */
+    if (port && port->bump && !port->verify) return GZ_ERR_ARGUMENT;
     memset(x, 0, sizeof *x);
     memcpy(x->scope, scope, 32);
     if (port) x->port = *port;
@@ -3551,7 +3554,9 @@ static int may_climb(const gz_xe_t *x, size_t j)
 /* Payout j is the spare payout racing the host's CSV sweep (B0-1 fix round 5, revkp5b M1; D-b012-27): the leaf
  * transaction confirmed at hl, and the next block cannot yet hold the sweep (its spare_csv blocks not past). Its
  * bid climbs on each fee refusal without A's stop, to its own cap (a tenth of its output less one sat): A pin on
- * its P2A anchor is beaten up to that cap. Once the CSV opens the stop of every payout applies again. */
+ * its P2A anchor is beaten up to that cap. Once the CSV opens the stop of every payout applies again. The host
+ * chooses hl, so from E the race lasts at most hl + csv - 1 - E tips; a leaf transaction confirmed within csv
+ * blocks before E shortens it (tentative; revkp6b L1, exit.md 6.4 step 3). */
 static int spare_racing(const gz_xe_t *x, size_t j)
 {
     size_t L;
