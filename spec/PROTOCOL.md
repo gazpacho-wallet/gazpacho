@@ -283,6 +283,8 @@ Kind ranges are in section 10.1. "Acceptance rules" names the checks a receiver 
 | `gazpacho/card` | Was the digest of a signed host card | 5 | `discovery.md` 4 | **Reserved**: the card is withdrawn in draft 2; the tag is never reused |
 | `gazpacho/anchor` | A coin anchor statement | 5 | `discovery.md` 9.1 | Specified |
 | `gazpacho/beacon` | A lobby beacon; also its deduplication id | 5 | `discovery.md` 8.1 | Specified |
+| `gazpacho/ext-quote` | Digest the host's signature on a quote for a payment out covers | 4 | `payment.md` PW-3 | Specified (draft 1 of Part 2, 2026-12-15, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/ext-invoice` | Digest the host's signature on a hold invoice it made for a member covers | 4 | `payment.md` PW-12 | Specified (draft 1 of Part 2, 2026-12-15, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
 | `gazpacho/tower-session` | A member's session key binding itself to one tower, in `session_open` | tower | `watchtower.md` 3.2 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
 | `gazpacho/tower-store` | Digest a member's session signature on a stored blob covers | tower | `watchtower.md` 3.2 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
 | `gazpacho/tower-ack` | Digest a tower's acknowledgement of a stored blob covers | tower | `watchtower.md` 5 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
@@ -401,7 +403,7 @@ Every number Slice 1 uses is unchanged. Each range holds odd and even kinds; eve
 | 704 to 767 | 3 | Watch hand-off | — | Reserved |
 | 768 to 831 | 3 | Backup | — | Reserved |
 | 832 to 1023 | 3 | Further SuperScalar operations | — | Reserved |
-| 1024 to 1151 | 4 | Channel inside a factory, native carrier (factory change with taproot nonces, early warning) | 1024 to 1052, even: the channel messages (`messages.md` 14; SL2-A5b, 2026-12-08, not reviewed) | 1024 to 1052 specified (draft); 1053 to 1151 reserved |
+| 1024 to 1151 | 4 | Channel inside a factory, native carrier (factory change with taproot nonces, early warning) | 1024 to 1052, even: the channel messages (`messages.md` 14; SL2-A5b, 2026-12-08, not reviewed); 1054 to 1060, even: the wider-network messages (`messages.md` 14.11; Slice 5, 2026-12-15, not reviewed) | 1024 to 1052 and 1054 to 1060 specified (draft); 1053 and 1061 to 1151 reserved |
 | 1152 to 32767 | — | Unallocated; allocated only through this registry | — | Reserved |
 | 32768 to 65535 | — | Private and experimental. Never part of the shared standard; never sent by a release build to another implementation | — | Reserved for experiments |
 

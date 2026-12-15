@@ -10,7 +10,7 @@ The owner calls today's build **the first milestone** and the full feature set *
 
 ## 1. The measures
 
-16 measures, 55 markers.
+17 measures, 56 markers.
 
 | Measure | Why it exists now | What replaces it in the real 1.0 | Designed in | Removed at | Register | Markers |
 |---|---|---|---|---|---|---|
@@ -30,6 +30,7 @@ The owner calls today's build **the first milestone** and the full feature set *
 | Payout to one wallet | Owner decision 6 staged derived per-factory addresses after the first milestone | derived addresses of the same wallet per factory (decision 6), if the owner folds 1.1.0 into the real 1.0 (README 5 (a)) | not yet designed | not scheduled | Owner decision 6 | MT-34 |
 | The channel bind checked against a held tree only when one is held | A member's signer holds no tree yet and the node's channels use a stand-in leaf until SL2-B9 (ruling C569 (c)); allowed only while the zero-balance gate keeps every member at zero | a tree hold in the signer for both roles, every bind checked against it, none held refused (C569 (b)) | not yet designed | SL2-B9, before any member balance (a balance-gate item) | row 591 | MT-54 |
 | Spare rule 0 kept for saved design-2 factories | Design-2 factories signed before spare rule 1 (`spec/terms.md` 4.2a, B0-3, 2026-12-12) keep the half split they were signed under; nothing signed is rebuilt under a new rule | spare rule 1 only for design-2 trees | `spec/terms.md` 4.2a | when no design-2 factory saved under rule 0 is live (rule 0 itself stays while INTERIM trees exist, MT-07) | OD-16 | MT-55 |
+| One channel per wider payment; no local multipath | No sales and K = 1 give a member one channel per factory, so a payment that one channel cannot carry has nowhere else to go (`spec/payment.md` PW-17, decision S2-D8 kept) | local multipath across one member's channels once sales give it several: every part or none, released only when every part is committed and passes L1 to L10 | `docs/full-scope/06-wider-lightning.md` 5.3 | Slice 6a (sales give a member a second channel) | plan draft 5, Slice 5 | MT-71 |
 
 ## 2. Every marked item
 
@@ -92,6 +93,7 @@ One row per marker. "Section" is the section the marker sits in.
 | MT-34 | `docs/DESIGN.md` section 13 | payout to one wallet | Payout to one wallet | Owner decision 6 staged derived per-factory addresses after the first milestone | derived addresses of the same wallet per factory (decision 6), if the owner folds 1.1.0 into the real 1.0 (README 5 (a)) | not yet designed | not scheduled | Owner decision 6 |
 | MT-54 | `spec/channel.md` section 2 | CN-3a: the signer's bind check while no member's signer holds a tree | The channel bind checked against a held tree only when one is held | A member's signer holds no tree yet and the node's channels use a stand-in leaf until SL2-B9 (ruling C569 (c)); allowed only while the zero-balance gate keeps every member at zero | a tree hold in the signer for both roles, every bind checked against it, none held refused (C569 (b)) | not yet designed | SL2-B9, before any member balance (a balance-gate item) | row 591 |
 | MT-55 | `spec/terms.md` section 4.2a | the rule-0 rows of 4.2a's table: design-2 factories saved before spare rule 1 keep the half split | Spare rule 0 kept for saved design-2 factories | Design-2 factories signed before spare rule 1 keep the half split they were signed under; nothing signed is rebuilt under a new rule | spare rule 1 only for design-2 trees | `spec/terms.md` 4.2a | when no design-2 factory saved under rule 0 is live | OD-16 |
+| MT-71 | `spec/payment.md` section 22 | PW-17 and PW-18, the per-payment limit of one channel | One channel per wider payment; no local multipath | No sales and K = 1 give a member one channel per factory, so a payment that one channel cannot carry has nowhere else to go | local multipath across one member's channels once sales give it several: every part or none, released only when every part is committed and passes L1 to L10 | `docs/full-scope/06-wider-lightning.md` 5.3 | Slice 6a | plan draft 5, Slice 5 |
 
 ## 3. Not marked here: places an open pull request rewrites
 
