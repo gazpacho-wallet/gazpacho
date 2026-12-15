@@ -95,9 +95,11 @@ TOOLS = {
     "s5s6": dict(script="tools/mutate-s5s6.py", list="tools/mutants-s5s6.txt", sep="\t", base="", esc="nt",
                  shards=3, prep="configure", cmd=["{src}", "{build}", "{work}"],
                  survivor=r"^\d+ mutants, \d+ survived: (.+)$", split=True),
+    # exit: the engine's mutants link test_exit_engine's object, the forcing scheduler's (h2-*,
+    # exit_force.c) test_exit_force's (cfg keys obj and force_obj); both are built first.
     "exit": dict(script="tools/mutate-exit.py", list="tests/exit/exit_mutants.txt", sep=" ## ", base="core/exit",
-                 esc="nl", shards=2, prep=["test_exit_engine", "test_exit_force"], cmd=["--cfg", "{build}/core/exit/exit_mutants.cfg",
-                                                                     "-j", "{jobs}"],
+                 esc="nl", shards=2, prep=["test_exit_engine", "test_exit_force"],
+                 cmd=["--cfg", "{build}/core/exit/exit_mutants.cfg", "-j", "{jobs}"],
                  survivor=r"^(\S+)\s+SURVIVED\b"),
     "funding": dict(script="tools/mutate-funding.py", list="tests/funding/funding_mutants.txt", sep=" ## ",
                     base="core/funding", esc="nl", shards=3, prep=None, cmd=["-j", "{jobs}"],
@@ -112,6 +114,9 @@ TOOLS = {
     "tower": dict(script="tools/mutate-tower.py", list="tests/tower/tower_mutants.txt", sep=" ## ", base="",
                   esc="nl", shards=2, prep=["test_tower_store"], cmd=["--build", "{build}", "-j", "{jobs}"],
                   survivor=r"^SURVIVED\s+(\S+)"),
+
+    "onion": dict(script="tools/mutate-onion.py", list="tests/onion/onion_mutants.txt", sep="\t", base="", esc="module",
+                  shards=2, prep=None, cmd=["{src}", "{work}", "-j", "{jobs}"], survivor=r"^SURVIVED (\S+)\s*$"),
     "lobby": dict(script="tools/lobby-mutate.py", list=None, shards=6, prep="secp", survivor=r"^SURVIVED (.+?) \| ",
                   generated=True),
     "journal": dict(script="tests/journal/mutate.py", list=None, shards=1, prep="full", whole=True,
@@ -141,6 +146,8 @@ TEST_FILES = {
                      "tests/payment/test_payment_lock.c", "tests/payment/sim_pay.h"],
     "signer": ["signer/tests/*", "tests/tools/test_check_*"],
     "tower": ["tests/tower/test_tower_*"],
+
+    "onion": ["tests/onion/*", "tests/onion/electrum/*"],
     "lobby": ["tests/lobby/*"],
     "journal": ["tests/journal/*", "tools/gz-journal.c"],
 }
