@@ -4,7 +4,22 @@
 
 Design proposal, draft 1, 2026-12-15. Not in force. For two reviews before any spec or code (keys are not touched, but the planner decides automatic payments and joins, so the SAFE lane applies). Due by 2027-01-31, at the acceptance of 4a's spec.
 
-**Status in one paragraph.** `docs/MULTI-FACTORY.md` (draft 1, 2026-11-12, never reviewed) describes a member holding several factories at once and moving its balance over Lightning before a factory ends, under standing rules. `docs/design-2026-12/LADDERING-DESIGN.md` (draft 2) has since taken over the same-host case, and design 2 changed what "doing nothing" pays (`spec/exit.md` 6.1). The re-slicing plan (draft 5, section 4, Slice 9) splits the work: **9a**, the planner, the simulator and the terms, from March 2027, with nothing moving live; **9b**, the live moves, after 4b and 5. **This file designs 9a in full and places 9b.** It covers `MULTI-FACTORY.md` 8.2's F1 to F12, its global checks G1 to G3 (2.5), its questions MF1 to MF14 (9) and decisions register row 186. It does not repeat `MULTI-FACTORY.md` or LADDERING-DESIGN; it says which of their parts stand, which design 2 and the owner's later decisions changed, and what 9a builds.
+**Status in one paragraph.** `docs/MULTI-FACTORY.md` (draft 1, 2026-11-12, never reviewed) describes a member holding several factories at once and moving its balance over Lightning before a factory ends, under standing rules. `docs/design-2026-12/LADDERING-DESIGN.md` (draft 2) has since taken over the same-host case, and design 2 changed what "doing nothing" pays (`spec/exit.md` 6.1). The re-slicing plan (draft 5, section 4, Slice 9) splits the work: **9a**, the planner, the simulator and the terms, from March 2027, with nothing moving live; **9b**, the live moves, after 4b and 5. **This file designs 9a in full and places 9b.** It covers `MULTI-FACTORY.md` 8.2's F1 to F12, its global checks G1 to G3 (2.5; renamed here **STK-1 to STK-3**, the stack checks, because `spec/safety-rule.md` already uses G2 for a build piece and `spec/channel.md` G21 for a gap), its questions MF1 to MF14 (9) and decisions register row 186. It does not repeat `MULTI-FACTORY.md` or LADDERING-DESIGN; it says which of their parts stand, which design 2 and the owner's later decisions changed, and what 9a builds.
+
+**Changes, fix round 1 (2026-12-15; review rev263 of #263, ACK with three Mediums).**
+
+| Finding | Change | Sections |
+|---|---|---|
+| M-1 | (I-tot) gains `payout_not_owed`: design 2's payout at E above the balance owed, named, with (I-nopo) catching a payout below it; P-1 and test T-P1-1 | 6.1, 6.2, 11 |
+| M-2 | Why types separate from 66/68; `spec/payment.md` added to the spec changes: an own-channel payment carries an `own_move` proof, and PM-10 step 6 checks it against `allowed`, not 66/68, so a same-host move is not failed back with `fee_insufficient`; D-p9adesign-16; T-F4-4 | 9.2, 9.7, 10.3, 11 |
+| M-3 | `allowed` defined for every path (A, B, C, D); path C from #264's signed quote (PW-3, PW-10) and receive fee (PW-D4); P-2 covers all paths | 6.1, 6.2, 11 |
+| L-1, L-2 | One unit (msat; sat terms × 1000); proportional parts rounded down, as PM-10 and BOLT 7; D-p9adesign-17; T-F4-5 | 6.1 |
+| L-3 | `successor_of` listed as even, fixed, optional, under its own heading | 9.2 |
+| L-4 | Consent expiry as a height: + 25,920 blocks (180 × 144) | 5.5 |
+| L-5 | F1's `host_spare_by`, route allowance, `move_by` and `give_up_by` computed; F1's E moved to 10,700 so the proposal fits; STK-1's example re-based | 6.2, 6.3, 11 |
+| L-6 | G1 to G3 renamed STK-1 to STK-3 | throughout |
+| L-7 | The README's totals state that row 12 is not in them | README |
+| L-8 | Open points for `planner.md`, the 1242 re-read first | 9.1 |
 
 **Marks** (as the folder's README): [V] checked against the named source; [U] taken from upstream, superscalar.win or a secondary note, not checked against the designer; [I] our inference or estimate; [P] proposal. Decision lines carry IDs `D-p9adesign-<n>`.
 
@@ -39,7 +54,7 @@ Read first-hand on 2026-12-15 from `delvingbitcoin.org/raw/1143/1`, `/1143/16`, 
 
 | Piece | State | What it means for 9a |
 |---|---|---|
-| `docs/MULTI-FACTORY.md` | Draft 1, unreviewed. Stack, paths A to E, dates, rules, F1 to F12, G1 to G3, MF1 to MF14 | The base. Section 4 below says which parts still stand |
+| `docs/MULTI-FACTORY.md` | Draft 1, unreviewed. Stack, paths A to E, dates, rules, F1 to F12, G1 to G3 (STK-1 to STK-3 here), MF1 to MF14 | The base. Section 4 below says which parts still stand |
 | `docs/design-2026-12/LADDERING-DESIGN.md` 1.1 | Supersedes, for the same host: 4.2 (the flow), 5.2 "roll forward" (now auto-renew, 6.2), 6.1 items 1 and 2 (now the day's lobby), MF7 (closing into is now the main path), and 4.5 item 3 and 4.6's automatic exit before `start_leaving_by` for design-2 factories | The planner must not grow a second same-host engine (D-p9adesign-2) |
 | `spec/exit.md` 6.1, 6.2, 6.5 | The wallet starts the payout at E without waiting for "any planner rule"; it "MUST NOT, under design 2, start leaving alone for the end date alone"; "The 1.1.0 planner may move funds out before any date; it never disables, postpones or re-times an exit or a payout" [V] | The planner's last resort is to stay, not to settle (D-p9adesign-1) |
 | Owner Q10 (2026-12-08) | The app acts alone only on an earlier consent with the amount or rule echoed, or under a fixed safety rule; every act writes an activity entry in the same journal batch; **never automatic:** unrelated spends, loosening conditions, turning watching off, exporting keys, words or backups, **leaving a design-2 factory because its end is near** | Forbidden proposals (5.4) |
@@ -49,7 +64,7 @@ Read first-hand on 2026-12-15 from `delvingbitcoin.org/raw/1143/1`, `/1143/16`, 
 | `spec/PROTOCOL.md` | Kinds 448 to 511 reserved for "Move to the next factory" (`move.md`); session kinds 35 to 63 reserved for invitations among others [V] | 9b's F2 and F3; nothing in 9a |
 | `spec/journal.md` | Records keyed per lobby; no stack, rule, proposal or move record | F1 and F5 add them (section 9) |
 | `sim/sim.c`, `sim/sim.h` | The deterministic simulator: N whole program nodes, pretend storage, network and chain; crashes at step boundaries and inside a release; restores from older backups; clock jumps; up to 8 added invariants (`sim_add_invariant`); a text trace with digests [V] | F12 runs here (D-p9adesign-3) |
-| Decisions register row 186 | Fee use across factories: "the order" (penalty, then payment claim, then payout, then exit step), one coin per concurrent child. **Update 2026-12-10:** "refuse a new join when the wallet cannot fund worst-case claims" was dropped (coinless wallets are not refused, owner decision 6) [V: register] | G1 is a count, not a coin test (D-p9adesign-6) |
+| Decisions register row 186 | Fee use across factories: "the order" (penalty, then payment claim, then payout, then exit step), one coin per concurrent child. **Update 2026-12-10:** "refuse a new join when the wallet cannot fund worst-case claims" was dropped (coinless wallets are not refused, owner decision 6) [V: register] | STK-1 is a count, not a coin test (D-p9adesign-6) |
 | Plan draft 5, section 5, release | SAFE code the public signet binary does not need, **"9a's planner"** among it, is compiled out, with a build check that its entry points are absent; audit B covers it [V: plan] | Section 9.6 |
 | Code | None for the stack, the planner, rules or moves | — |
 
@@ -118,15 +133,15 @@ A proposal outside this list is refused by the executor and is a simulator failu
 ### 5.5 Consent
 
 - A rule acts only after its **confirmation record** is saved: the rule as a sentence, its version, its bounds, its budget, the hosts it covers, the preview shown, and an expiry height. A rule-made join is consent only because of that record (`MULTI-FACTORY.md` 5.4; MF4).
-- **Expiry and re-confirmation** (owner refinement of Q12): a confirmation expires at its expiry height (default 180 days, D-p9adesign-10), and lapses at once when a host it covers changes a term the rule depends on (a move fee, an internal fee, `successor_of`). A lapsed rule stops and raises `rule_paused` with the reason.
+- **Expiry and re-confirmation** (owner refinement of Q12): a confirmation expires at its expiry height, saved in the record: the tip at confirmation + 25,920 blocks by default (180 days × 144 blocks a day; heights, not wall-clock time, as every date in `spec/exit.md`; D-p9adesign-10), and lapses at once when a host it covers changes a term the rule depends on (a move fee, an internal fee, `successor_of`). A lapsed rule stops and raises `rule_paused` with the reason.
 - **No auto-renewal with a host that misbehaved** (owner refinement): a host with a recorded refusal, a fee demand above its terms, or a stalled round in the rule's window is dropped from every rule until the person re-confirms it.
 
 ### 5.6 Paths for a proposal in 9a
 
 | # | Path | End state in 9a | End state in 9b |
 |---|---|---|---|
-| PL-1 | Proposal passes every check | Saved with its preview; Activity shows "would move 182,100 sats to F2 on block 10,210" | Executed |
-| PL-2 | A check refuses (room, fit, budget, limit, G1, G2, G3) | Saved with the refusing check and both numbers | Same; not executed |
+| PL-1 | Proposal passes every check | Saved with its preview; Activity shows "would move 182,100 sats to F2 on block 10,050" | Executed |
+| PL-2 | A check refuses (room, fit, budget, limit, STK-1, STK-2, STK-3) | Saved with the refusing check and both numbers | Same; not executed |
 | PL-3 | Crash between saving and the next step | On restart the planner reads the saved proposal and its jitter; the next plan equals the one before the crash (P-6) | Resumes, or waits for the payment to resolve; never pays twice (`MULTI-FACTORY.md` 3.5) |
 | PL-4 | Restore from an older backup | Proposals newer than the backup are gone; the planner re-plans from the restored stack; the budget ledger is the restored one, so a 9b move made after the backup **must** come back through the channel's own records before the planner runs (5.7) | As 9a, and the move record is rebuilt from the channel state |
 | PL-5 | Rule lapses (expiry or a term change) | `rule_paused`, no proposals from it | Same; a move already in flight finishes or fails back |
@@ -141,48 +156,76 @@ A restore can lose the journal's record of fees spent. The ledger is therefore r
 
 ### 6.1 The invariants
 
-For one member, at every step, in msat [P]:
+For one member, at every step [P]. **Every quantity is in msat.** A term given in sat in the terms or the conditions (`move_fee_sat`, `max_move_fee_sat`, `max_rule_fees_30d_sat`) enters as 1000 × its value (fix round 1, L-1).
 
 ```
 (I-tot)  Σ_f bal_f + Σ_moves in_flight + Σ chain_recovered
-           = T_0 + Σ received_from_outside − Σ sent_to_outside − Σ fees_recorded
-(I-fee)  for every recorded fee φ of a move from F to G by rule r:
-           φ ≤ allowed(F, G)  and  Σ_{30 days} φ_r ≤ max_rule_fees_30d_sat(r)  and  φ ≤ max_move_fee_sat
-allowed(F, G) = move_fee_sat(G) + min(internal_base(F), internal_base(G))
-                + ⌈amount × min(internal_ppm(F), internal_ppm(G)) / 10^6⌉       (path B)
+           = T_0 + Σ received_from_outside − Σ sent_to_outside − Σ fees_recorded + Σ payout_not_owed
+(I-fee)  for every recorded fee φ of a move from F to G by rule r, on path p:
+           φ ≤ allowed_p(F, G)  and  Σ_{30 days} φ_r ≤ 1000·max_rule_fees_30d_sat(r)  and  φ ≤ 1000·max_move_fee_sat
+(I-nopo) every payout_not_owed ≥ 0
 ```
 
-`MULTI-FACTORY.md` F12 says "the total never falls by more than agreed fees". (I-tot) makes it an equality with every fee named, and (I-fee) checks each named fee against what the member agreed; together they are stronger than the inequality, because an unexplained gain is also caught. `allowed` takes the **lower** of the two factories' frozen internal fees (D-p9adesign-7).
+**`payout_not_owed`** (fix round 1, M-1). Under design 2 a payout or the distribution transaction at E pays the member what its tree output holds, whatever the balance: on a drained seat, for example, 101,689 sat on a balance of 0 (`docs/SLICE-3-PLAN.md`, case (a), shown "as not owed"; `spec/exit.md` 6.1 "whatever the balance"). For each such payout to the member's payout script, `payout_not_owed` = the amount confirmed − the member's balance owed in that factory at the state the payout settles (its balance plus its pending payments that the payout ends), counted once, at one confirmation. It is the host's cost, not a gain to explain away: naming it keeps (I-tot) exact. (I-nopo) catches a payout that pays **less** than the balance owed, which is a loss and fails P-1. A member pushed out by the host before E is paid its balance exactly on the host's commitment (`spec/exit.md` H6), so its `payout_not_owed` is 0. The simulator's world port models payouts at E with this split and never as "the balance". It is still true that an unexplained gain fails P-1: every surplus must come from a payout record.
 
-### 6.2 Worked example (regtest heights; tip 10,000)
+**`allowed`, per path** (fix round 1, M-3, L-1, L-2). `a` is the amount the destination channel receives (`amt_out`, msat). Every proportional part rounds **down**, toward the member, as `spec/payment.md` PM-10 step 6 and BOLT 7 do (⌊…⌋). `base`, `ppm` are the frozen `internal_fee_base_msat`, `internal_fee_ppm` (9.2):
 
-**The stack.**
+| Path | `allowed_p(F, G)` | Source of each part |
+|---|---|---|
+| A: two channels in one factory F (with 6b's sales) | `base(F) + ⌊a · ppm(F) / 10^6⌋` | 9.2; no move fee (the member stays in F) |
+| B: same host, F to G | `1000·move_fee_sat(G) + min(base(F), base(G)) + ⌊a · min(ppm(F), ppm(G)) / 10^6⌋` | 9.2; D-p9adesign-7, D-p9adesign-9. Checked by the host at PM-10 step 6 for an own-channel payment instead of types 66/68 (9.7; D-p9adesign-16) |
+| C: host A's F to host B's G, through the wider network | `route_fee_limit + host_fee(F) + fee_in(G)`, where the first two are host A's signed quote for the payment out (`host_fee` = F's types 66/68 on `amt_out`) and `fee_in(G)` is G's types 66/68 on `amt_ext`, taken from what G's channel receives | PR #264 as proposed (Slice 5, `payment.md` Part 2): PW-3 (the quote), PW-10 (the unused route budget is the host's, so the member pays the whole `route_fee_limit`), PW-D4 (the receive fee taken from the amount received). No `move_fee_sat` and no internal fee: neither host can tell the payment is a move. If #264 changes these terms when it merges, this row follows it |
+| D: same host, carried by rotation | `1000·move_fee_sat(G)` | LADDERING-DESIGN 9 and R3: carried balance = b − `move_fee_sat` exactly |
+
+For path C the member's records hold the quote (`quote_sig`) and the receive terms (`invoice_sig`), so (I-fee) is checked against signed numbers, and the rule's own ceilings bound the quote: the planner refuses a quote whose `route_fee_limit + host_fee + fee_in(G)` is above `1000·max_move_fee_sat` or the rule's remaining budget. **P-2 checks (I-fee) for every path**; the world port models all four.
+
+`MULTI-FACTORY.md` F12 says "the total never falls by more than agreed fees". (I-tot) makes it an equality with every fee and every unowed payout named, and (I-fee) checks each named fee against what the member agreed. Together they are stronger than the inequality, because an unexplained gain is also caught. On path B `allowed` takes the **lower** of the two factories' frozen internal fees (D-p9adesign-7).
+
+### 6.2 Worked example (signet constants on regtest heights; tip 10,000)
+
+**The stack.** All three factories at depth d = 2, with `exit.md` 4.3's signet constants (A = 6, B = 3, M = 14, M_host = 8, S_spare = 144).
 
 | Factory | Host | Capacity | Balance | E | Terms (frozen) |
 |---|---|---|---|---|---|
-| F1 | A | 200,000 | 182,400 | 10,400 | `internal_fee_base_msat` 0, `internal_fee_ppm` 0, `move_fee_sat` 0 |
+| F1 | A | 200,000 | 182,400 | 10,700 | `internal_fee_base_msat` 0, `internal_fee_ppm` 0, `move_fee_sat` 0 |
 | F2 (A's successor of F1, live) | A | 200,000 | 0 | 14,720 | `internal_fee_base_msat` 1,000, `internal_fee_ppm` 100, `move_fee_sat` 300, `successor_of` [F1] |
-| F3 | B | 100,000 | 50,000 | 12,000 | — |
+| F3 | B | 100,000 | 50,000 | 12,000 | types 66/68: 1,000 msat and 1,000 ppm |
 
 Total T = 182,400 + 0 + 50,000 = **232,400** sat. Rule "roll forward, same host first"; `max_move_fee_sat` = 500; `max_rule_fees_30d_sat` = 2,000, none used.
 
-**The proposal on block 10,200** (inside F1's move window):
+**F1's dates** (fix round 1, L-5; `spec/exit.md` 4.4, d = 2):
+- `host_spare_by(F1)` = E − 184 = **10,516**. The placement puts the wind-down's end E_wd at or before it, here at 10,516.
+- The route allowance for path B is the expiry of the stuck outgoing HTLC, `h_in − tip`. `h_out = tip + c + PAY_PAD`, with `c` = (n + 1)·A + (B − 1) + M + `FINAL_SLACK` = 58 at d = 2, and `PAY_PAD` = 3. `h_in = h_out + max(fwd_delta, (n(payer) + 2)·A + (B − 1) + M_host)` = `h_out` + max(58, 52), with `fwd_delta` 58 at D_max = 3 (PM-6, PM-7). So the allowance is 58 + 3 + 58 = **119**.
+- `move_by(F1)` = 10,516 − 119 = **10,397**.
+- The rule's `give_up_by` = `move_by` − Z, with Z = 288 (2 days, MF6's same-host placeholder) = **10,109**.
 
-- `allowed(F1, F2)` = 300 + min(0, 1,000 msat) + ⌈amount × min(0, 100) / 10^6⌉ = **300 sat**. F2's own internal fee (100 ppm, 1 sat base) does not apply, because F1 froze 0 and the lower value binds.
-- Move `a` such that the member sends 182,400 out of F1 and F2 receives `a` = 182,400 − 300 = **182,100**. Room in F2: 200,000 − 0 = 200,000 ≥ 182,100 ✓. Fee 300 ≤ 500 ✓; 300 ≤ 2,000 − 0 ✓.
-- Path C to F3 instead: room 100,000 − 50,000 = 50,000 < 182,100: **refused, "room 50,000 sats, move 182,100 sats"** (PL-2).
-- Staying: paid by F1's payouts at E = 10,400, or pushed out earlier by host A; at least the balance (`spec/exit.md` 6.1). No move fee; the balance leaves Lightning.
-- Preview text: "Move 182,100 sats to F2 (Tomato Garden 14) on block 10,200. Fee 300 sats (budget left after: 1,700)."
+At these constants **`move_by` falls before E_wd**: a Lightning move out of F1 must happen during F1's active life, not in its dying period. LADDERING-DESIGN 4.4 and D12 reach the same conclusion. So the same-host rule's main path is the carry on a rotation day (path D). Path B is used only where the host runs no ladder, or before E_wd. The planner computes both and proposes the earlier of the two that fits.
 
-**After (9b; in 9a the same numbers are the preview).** In flight: F1 0, in flight 182,400; Σ = 0 + 182,400 + 50,000 = 232,400 = T − 0 ✓. Settled: 0 + 182,100 + 50,000 = 232,100 = 232,400 − 300 ✓ (I-tot), fee 300 ≤ allowed 300 ✓ (I-fee).
+**The proposal on block 10,050** (before `give_up_by` 10,109 ✓):
 
-**A host that asks more.** Host A answers the onion with a fee demand of 400. The member's route never offers more than `allowed`; it does not raise. The move fails back: F1 182,400, total 232,400, fee 0. Host A's health records `fee_above_terms`; the rule drops host A until re-confirmed (5.5). This is F4's test (11.1, T-F4-1).
+- `allowed_B(F1, F2)` = 1000·300 + min(0, 1,000) + ⌊a · min(0, 100) / 10^6⌋ = **300,000 msat = 300 sat**. F2's own internal fee (100 ppm, 1 sat base) does not apply, because F1 froze 0 and the lower value binds.
+- The member sends 182,400 out of F1, and F2 receives a = 182,400 − 300 = **182,100**. Room in F2: 200,000 − 0 = 200,000 ≥ 182,100 ✓. Fee 300 ≤ 500 ✓; 300 ≤ 2,000 − 0 ✓.
+- Path C to F3 instead: room 100,000 − 50,000 = 50,000 < 182,100, so it is **refused: "room 50,000 sats, move 182,100 sats"** (PL-2).
+- Staying: F1's payouts pay at E = 10,700 what F1's tree output holds for the member, or host A pushes the member out from `host_spare_by` 10,516 with its balance exactly. Either way the member gets at least its balance (`spec/exit.md` 6.1). There is no move fee, and the balance leaves Lightning.
+- Preview text: "Move 182,100 sats to F2 (Tomato Garden 14) on block 10,050. Fee 300 sats (budget left after: 1,700). Last day for this move: block 10,109."
 
-### 6.3 G1, the deadline load, worked
+**After (9b; in 9a the same numbers are the preview).**
+- In flight: F1 holds 0 and 182,400 is in flight. Σ = 0 + 182,400 + 50,000 = 232,400 = T − 0 ✓.
+- Settled: 0 + 182,100 + 50,000 = 232,100 = 232,400 − 300 ✓ (I-tot), and the fee of 300 is within `allowed` 300 ✓ (I-fee).
 
-G1 [P, D-p9adesign-6]: a join is refused if, with it, **any** window of 144 blocks contains more than `max_ends_per_144` (default 2) end heights E among the member's factories and joined lobbies. Checked by sorting the ends with the candidate's and counting, for each end e, the ends in [e, e + 143].
+**A host that asks more.** Host A answers the onion with a fee demand of 400. The member never offers more than `allowed`, and it does not raise. The move fails back: F1 holds 182,400, the total stays 232,400 and the fee is 0. Host A's health records `fee_above_terms`, and the rule drops host A until the person re-confirms it (5.5). This is F4's test (11.1, T-F4-1).
 
-Stack above plus a joined, not-started lobby L6 with E = 10,500. Candidate L4 with E = 10,450: ends sorted 10,400, 10,450, 10,500, 12,000, 14,720; the window from 10,400 holds 10,400, 10,450, 10,500 = **3 > 2**: refused, `deadline_clash`, naming F1 (10,400) and L6 (10,500). Candidate L5 with E = 12,100: the window from 12,000 holds 12,000 and 12,100 = 2 ✓: allowed.
+**A payout at E, for P-1** (M-1). Suppose instead that the member had moved everything out and F1 is left at balance 0. At E, F1's payout pays it 101,689 (the figure of `SLICE-3-PLAN.md`'s case (a)). Then `payout_not_owed` = 101,689 − 0 = 101,689. The total becomes 232,100 + 101,689 = 333,789 = 232,400 − 300 + 101,689 ✓.
+
+**The same move on path C** (illustration of `allowed_C`, if F2 were another host's factory with F3's receive terms). Take a quote of `route_fee_limit` 60,000 msat and `host_fee(F1)` = 0 (F1's 66/68 are 0). Then `fee_in(G)` = 1,000 + ⌊182,000,000 × 1,000 / 10^6⌋ = 1,000 + 182,000 = 183,000 msat on `amt_ext` = 182,000 sat. So `allowed_C` = 60,000 + 0 + 183,000 = **243,000 msat (243 sat)** ≤ 500 sat ✓.
+
+### 6.3 STK-1, the deadline load, worked
+
+STK-1 [P, D-p9adesign-6]: a join is refused if, with it, **any** window of 144 blocks contains more than `max_ends_per_144` (default 2) end heights E among the member's factories and joined lobbies. Checked by sorting the ends with the candidate's and counting, for each end e, the ends in [e, e + 143].
+
+Take the stack above, plus a joined, not-started lobby L6 with E = 10,750.
+- **Candidate L4, with E = 10,720.** The ends sorted are 10,700, 10,720, 10,750, 12,000, 14,720. The window from 10,700 holds 10,700, 10,720 and 10,750: **3 > 2**. Refused, `deadline_clash`, naming F1 (10,700) and L6 (10,750).
+- **Candidate L5, with E = 12,100.** The window from 10,700 holds 2 ends, and the window from 12,000 holds 12,000 and 12,100, also 2 ✓. Allowed.
 
 ## 7. What must be online when
 
@@ -204,7 +247,7 @@ Stack above plus a joined, not-started lobby L6 with E = 10,500. Candidate L4 wi
 | Hostile host | Advertises a low internal fee, then demands more at the move | Frozen terms; `allowed` takes the lower of both factories; the member never raises; health and rule drop (5.5) | T-F4-1 |
 | Hostile host | Claims `successor_of` another host's factory, to attract its members | `successor_of` counts only when the lobby's host key equals the named factory's host key; otherwise ignored and recorded | T-F4-3 |
 | Hostile host | Changes a term the rule depends on just before the window | The confirmation lapses at once (5.5); no proposal from that rule | T-R-4 |
-| Lobby spammer | Lists many fitting lobbies to make rules join them all | Stack limits, joined-not-started limit, rule budget per join, G1 | T-L-1 |
+| Lobby spammer | Lists many fitting lobbies to make rules join them all | Stack limits, joined-not-started limit, rule budget per join, STK-1 | T-L-1 |
 | Any host | Learns the member's rules | Nothing about rules leaves the wallet; hosts see joins and payments only (`MULTI-FACTORY.md` 5.6) | Code check: no rule field in any message builder |
 | Bug | Planner proposes an exit or a spend | Not in its vocabulary (5.1); executor refuses; invariant P-4 | Simulator |
 | Bug | Loop between two factories | 144-block guard, per-30-day budget, moves-per-day cap | P-5 |
@@ -216,20 +259,27 @@ Stack above plus a joined, not-started lobby L6 with E = 10,500. Candidate L4 wi
 
 ### 9.1 New `spec/planner.md` (F5; two reviews)
 
-Sections: the engine's contract (5.1); the vocabulary of proposals and the forbidden list (5.4); rules, composition and conflicts (5.2); dates (5.3); consent, expiry and re-confirmation (5.5); the dry-run and live executors; the budget ledger and its re-derivation after a restore (5.7); the invariants (6.1, section 11 P-1 to P-6); the activity entries (one per proposal carried out or refused, in the same journal batch as its record, plan draft 5 section 2 rule 9).
+Sections: the engine's contract (5.1); the vocabulary of proposals and the forbidden list (5.4); rules, composition and conflicts (5.2); dates (5.3); consent, expiry and re-confirmation (5.5); the dry-run and live executors; the budget ledger and its re-derivation after a restore (5.7); the invariants (6.1, section 11 P-1 to P-6) with `payout_not_owed` and `allowed` per path; the activity entries (one per proposal carried out or refused, in the same journal batch as its record, plan draft 5 section 2 rule 9).
+
+**Open points for `planner.md`** (fix round 1, L-8):
+1. Re-read the later posts of Delving Bitcoin topic 1242 for the "double account limit" that `MULTI-FACTORY.md` 2.1 cites, and either quote it first-hand or drop the citation (D-p9adesign-13). Nothing in this file relies on it.
+2. Re-check `allowed_C` against #264 as merged (6.1).
+3. The route allowance of 6.2 for depths and constants other than the example's, as a spec vector.
 
 ### 9.2 `spec/terms.md` (F4; two reviews)
 
-New **even, adjustable** types, ranges as every adjustable term (D-p9adesign-8):
+Three new **even, adjustable** types, with ranges like every adjustable term, and one new **even, fixed, optional** type (D-p9adesign-8):
 
-| Field | Unit | Meaning |
-|---|---|---|
-| `internal_fee_base_msat` | msat | Base fee for a payment between two channels of the same member with this host |
-| `internal_fee_ppm` | millionths | Proportional fee for the same |
-| `move_fee_sat` | sat | Flat fee per move into this factory, taken inside the move's payment or from the carried balance (LADDERING-DESIGN 9; D-p9adesign-9); never from a payout |
-| `successor_of` (fixed, optional) | list of outer digests | The host's own factories whose members this lobby is meant for |
+| Field | Kind | Unit | Meaning |
+|---|---|---|---|
+| `internal_fee_base_msat` | even, adjustable | msat | Base fee for a payment between two channels of the same member with this host |
+| `internal_fee_ppm` | even, adjustable | millionths | Proportional fee for the same |
+| `move_fee_sat` | even, adjustable | sat | Flat fee per move into this factory, taken inside the move's payment or from the carried balance (LADDERING-DESIGN 9; D-p9adesign-9); never from a payout |
+| `successor_of` | even, fixed, optional (a fixed term: the host cannot change it after the outer record is signed) | list of outer digests | The host's own factories whose members this lobby is meant for |
 
 **Type numbers are not taken in this file.** They are taken at the spec step, after the number check over `main` and every open branch, and named in that PR. Section 9 of `terms.md` (comparing conditions) gains fit rows for `max_move_fee_sat` against `move_fee_sat` and for the internal fees against a new condition `max_internal_fee_ppm`.
+
+**Why new types, and not types 66 and 68** (fix round 1, M-2). Types 66 and 68 (`fee_base_msat`, `fee_proportional_millionths`) price a payment between two members, and, with Slice 5, a payment to or from the wider network. A host is expected to charge **zero** for moving a member's own money between its own factories (`MULTI-FACTORY.md` 3.4: "Zero is allowed and expected") while still earning on routing. With one pair of terms, the host would have to choose between charging its members for rolling forward with it and giving up its routing fee. Today a same-host move would also be priced by the destination factory's 66/68 alone: PM-2's route hint carries the payee channel's frozen 66/68, and PM-10 step 6 checks against those values. That is why the move needs its own types, with the lower of the two factories' values binding (D-p9adesign-7).
 
 ### 9.3 `spec/journal.md` (F1, F5)
 
@@ -239,19 +289,27 @@ New records, numbers taken at the spec step (each new record type also goes into
 
 `GET /api/v1/stack` (strips, most urgent first, the timeline); `GET`/`PUT /api/v1/rules` and `POST /api/v1/rules/{id}/confirm`; `POST /api/v1/moves/preview` (9a); `POST /api/v1/moves` and `GET /api/v1/moves/{id}` (9b, absent in 9a). `GET /api/v1/planner/log` (the proposals with their verdicts). Attention codes: `deadline_clash`, `host_cap_reached`, `rule_paused`, `rule_budget_used`, `staying_until_end`; `move_failed` in 9b. `lobby_limit_reached` stays the code for the stack limits.
 
-### 9.5 `spec/safety-rule.md` (G1 to G3)
+### 9.5 `spec/safety-rule.md` (STK-1 to STK-3)
 
 A new section, "Checks over the whole stack":
-- **G1, the deadline load:** a count, as in 6.3; a hard refusal (MF12); **no coin-based override** (row 186's update: coinless wallets are not refused).
-- **G2, the safe absence:** the maximum safe absence shown is the minimum over every factory; a join that would lower it below the member's floor is refused (`MULTI-FACTORY.md` 2.5 item 3).
-- **G3, coverage:** no move may take a channel's balance above its covered amount unless the member holds the on-chain coin decision 5 requires (`MULTI-FACTORY.md` 2.5 item 4). With K = 1 leaves and no sales a balance cannot exceed capacity, so G3 is written and tested in 9a against the simulator's model of covered amounts, and becomes live with 6a's I1 (OD-40).
+- **STK-1, the deadline load:** a count, as in 6.3; a hard refusal (MF12); **no coin-based override** (row 186's update: coinless wallets are not refused).
+- **STK-2, the safe absence:** the maximum safe absence shown is the minimum over every factory; a join that would lower it below the member's floor is refused (`MULTI-FACTORY.md` 2.5 item 3).
+- **STK-3, coverage:** no move may take a channel's balance above its covered amount unless the member holds the on-chain coin decision 5 requires (`MULTI-FACTORY.md` 2.5 item 4). With K = 1 leaves and no sales a balance cannot exceed capacity, so STK-3 is written and tested in 9a against the simulator's model of covered amounts, and becomes live with 6a's I1 (OD-40).
 - The owed rule's rotation row generalised to a move between any two of the member's factories (`MULTI-FACTORY.md` 2.5 item 1).
 
 ### 9.6 Build and release
 
-The planner, its rules API and the dry-run executor sit behind one build option, off in the public signet binary's release build, with the build check of plan draft 5 section 5 asserting that the entry points are absent (D-p9adesign-12). The stack record, `GET /stack` and G1, G2 (refusals only, and they make a join safer) stay in the binary and are in audit A2's scope.
+The planner, its rules API and the dry-run executor sit behind one build option, off in the public signet binary's release build, with the build check of plan draft 5 section 5 asserting that the entry points are absent (D-p9adesign-12). The stack record, `GET /stack` and STK-1, STK-2 (refusals only, and they make a join safer) stay in the binary and are in audit A2's scope.
 
-### 9.7 Unchanged
+### 9.7 `spec/payment.md` (F4; with the terms change, two reviews)
+
+Added in fix round 1 (M-2). Without this change, a same-host move whose `allowed_B` is below the destination's 66/68 fee would fail back with `fee_insufficient` at PM-10 step 6.
+- **PM-4 and PM-6 (the payer):** for a move between two of the member's own channels with one host (path B, or path A), the payer offers `amt_in = amt_out + allowed_B` (or `allowed_A`), not the hint's 66/68 fee. It adds to the hop-1 payload an odd TLV `own_move`. That TLV is a BIP 340 signature by `node_key(ch_out)`, the destination channel's key, over a tagged hash of (`payment_hash`, `alias(ch_in)`, `amt_out`). The tag is registered in `spec/PROTOCOL.md` 8.2 at the spec step. It proves to the host that the payer, which is already authenticated on `ch_in`, also holds the destination channel.
+- **PM-10 step 6 (the host):** if the hop-1 payload carries a valid `own_move` for `ch_out`, the host checks `amt_in − amt_out ≥ allowed_B(ch_in's factory, ch_out's factory)`, or `allowed_A` when both channels are in one factory, computed in msat with the floor of 6.1, instead of 66/68. With no `own_move`, or an invalid one, it checks 66/68 as today. So an ordinary payment can never claim the internal price.
+- **The member's fallback:** a host that answers `fee_insufficient` to a valid `own_move` is treated as a fee demand above the terms (T-F4-1). The member does not raise its offer.
+- **Privacy:** `own_move` tells the host that two of its channels belong to one member. A member who prefers not to link its memberships sends an ordinary payment at the destination's 66/68 fee, within the rule's ceilings (D-p9adesign-16).
+
+### 9.8 Unchanged
 
 `spec/exit.md` 6.1, 6.2 and 6.5 already say what the planner may never do; they are cited by `planner.md`, not changed. `docs/MULTI-FACTORY.md` is not edited (older documents stay as written); this file records where it is superseded (section 10's table).
 
@@ -272,7 +330,7 @@ The planner, its rules API and the dry-run executor sit behind one build option,
 | MF9 | Standing invitations listed or private | Private; LADDERING-DESIGN 5.2 reserves seats for the host's own members | 9b, F3 |
 | MF10 | May the fallback exit be switched off | **Changed by design 2**: the protection is the payout at E plus `spec/exit.md`'s listed triggers, none switchable; there is no end-date exit to switch | No |
 | MF11 | Spread versus privacy | Open | Off by default (OD-12e) |
-| MF12 | G1 hard or warning | Open | Hard, count only (OD-12f) |
+| MF12 | STK-1 hard or warning | Open | Hard, count only (OD-12f) |
 | MF13 | Seats for zero-balance members in successor lobbies | Answered in substance by LADDERING-DESIGN 5.2 for the same host | Other hosts' policy, later |
 | MF14 | Phones | Owner Q16 (a), desktop first, tentative | As section 7 |
 
@@ -287,10 +345,10 @@ Plan draft 5 names **OD-12** ("Splicing and on-demand channels; MF1-MF14, with t
 | **OD-12c** | Expiry of a rule's confirmation | 90, 180 or 365 days; always lapse on a material term change | **180 days**, and lapse on any change to a term the rule uses | 90 days | 9a's spec step |
 | **OD-12d** | Moves to another host by default | (a) ask before the first move to each new host; (b) on inside conditions | **(a)** | (a) | 9b |
 | **OD-12e** | Spread rule's default | Off; on at N = 2 above a floor | **Off**; the preview says more hosts each see part | Off | 9a's spec step |
-| **OD-12f** | G1 | (a) hard refusal by count; (b) warning; (c) hard, loosened by wallet coins covering every exit in the window (`MULTI-FACTORY.md` 2.5) | **(a)** | (a) | 9a's spec step |
+| **OD-12f** | STK-1 | (a) hard refusal by count; (b) warning; (c) hard, loosened by wallet coins covering every exit in the window (`MULTI-FACTORY.md` 2.5) | **(a)** | (a) | 9a's spec step |
 | **OD-12g** | The planner's last resort under design 2 | (a) stay to the payout at E; (b) settle to chain before `start_leaving_by` (`MULTI-FACTORY.md` 4.5 item 3) | **(a)**: already required by `spec/exit.md` 6.1 and owner Q10; confirm only | (a) | Record only |
 
-Other owner decisions this file depends on: **OD-40** (I1 coverage + I2 ordering; until answered no K ≥ 2 sale is signed, so path A and G3's live form wait), **OD-4** (the timed layer: if taken in, members above coverage race a timed layer and the roll-forward rule must treat "above coverage" as a reason to move early, `MULTI-FACTORY.md` 7.7), **OD-39** (pre-signed claim fee levels: if (b) gives the wallet reserved coins, OD-12f (c) can be revisited).
+Other owner decisions this file depends on: **OD-40** (I1 coverage + I2 ordering; until answered no K ≥ 2 sale is signed, so path A and STK-3's live form wait), **OD-4** (the timed layer: if taken in, members above coverage race a timed layer and the roll-forward rule must treat "above coverage" as a reason to move early, `MULTI-FACTORY.md` 7.7), **OD-39** (pre-signed claim fee levels: if (b) gives the wallet reserved coins, OD-12f (c) can be revisited).
 
 ### 10.3 Decision lines
 
@@ -299,16 +357,18 @@ Other owner decisions this file depends on: **OD-40** (I1 coverage + I2 ordering
 - `D-p9adesign-3 [OPTIONS] Where F12 runs — plan draft 5 9a: "10,000 seeded steps with crashes"; MULTI-FACTORY 7.5 — options: (a) a model-only harness around the planner; (b) the existing simulator (sim/), member nodes running the real planner and journal, with a test-only world port standing in for hosts, lobbies and payments; (c) wait for full nodes with live payments (9b) — choice: (b): it reuses the simulator's crash-inside-a-release, restore-from-older-backup and clock-jump faults and its trace, which (a) would re-invent and (c) would delay past 9a; the world port is replaced by real nodes in 9b with the same invariants — revisit if the simulator's per-step cost makes 10,000-step runs with three factories per member too slow for nightly CI.`
 - `D-p9adesign-4 [OPTIONS] Randomness in the planner — MULTI-FACTORY 3.6: start moves at a random time in the window, for privacy — options: (a) no randomness (fully deterministic, timing linkable); (b) draw at each run; (c) draw from the node's random port and save the value in the proposal record before it is used — choice: (c): privacy kept, and a restart replays the saved value, so a crash cannot make two different decisions — revisit never.`
 - `D-p9adesign-5 [OPTIONS] Budgets — MULTI-FACTORY 5.2: per 30 days 0.5 % of the total moved; owner refinement of Q12: absolute fee caps on automatic spends — options: percentage; absolute sats; both — choice: absolute sats only (max_move_fee_sat per move, max_rule_fees_30d_sat per 30 days), failed attempts' fees counted — revisit never (owner rule).`
-- `D-p9adesign-6 [OPTIONS] G1, the deadline load — MULTI-FACTORY 2.5: refuse unless the member's fee funds cover every exit in the window; register row 186, update 2026-12-10: "refuse a new join when the wallet cannot fund worst-case claims" dropped, coinless wallets are not refused — options: (a) count only, hard; (b) warning; (c) count, loosened by coins — choice: (a) (OD-12f), because under design 2 the payouts at E need no member coin, the claims that do are bounded by the cycling cap and the fee order of row 186, and a coin test would refuse coinless wallets — revisit if OD-39 gives wallets reserved claim coins.`
+- `D-p9adesign-6 [OPTIONS] STK-1, the deadline load — MULTI-FACTORY 2.5: refuse unless the member's fee funds cover every exit in the window; register row 186, update 2026-12-10: "refuse a new join when the wallet cannot fund worst-case claims" dropped, coinless wallets are not refused — options: (a) count only, hard; (b) warning; (c) count, loosened by coins — choice: (a) (OD-12f), because under design 2 the payouts at E need no member coin, the claims that do are bounded by the cycling cap and the fee order of row 186, and a coin test would refuse coinless wallets — revisit if OD-39 gives wallets reserved claim coins.`
 - `D-p9adesign-7 [OPTIONS] Which internal fee binds a move — MULTI-FACTORY 3.4: "within the frozen internal_fee values of both factories' terms" — options: (a) the source's; (b) the destination's; (c) the lower of the two — choice: (c), the reading of "both" that never charges the member more than either term it signed; the member's route never offers more, so a host wanting more fails the move rather than taking it — revisit never.`
 - `D-p9adesign-8 [OPTIONS] The move-fee types' parity — MULTI-FACTORY 3.4: even, adjustable — options: even (a reader that does not know them refuses the record); odd — choice: even, since a member that ignored a move fee would accept a charge it never checked; numbers taken at the spec step after the cross-branch check — revisit never.`
 - `D-p9adesign-9 [OPTIONS] How move_fee_sat is collected — MULTI-FACTORY 3.4: "taken from the first payment received there"; LADDERING-DESIGN 9 and D9: from the carried balance or inside the payment across, never from a payout — options: as MULTI-FACTORY; as LADDERING — choice: LADDERING's, so the fee is visible in the move itself and (I-tot) names it — revisit with the owner's fee decision (OD-13).`
 - `D-p9adesign-10 [OPTIONS] Expiry of a rule's confirmation — owner refinement of Q12: standing consents "re-confirm on material term changes and expire", no length given — options: 90, 180, 365 days — choice: 180 days, and lapse at once on a change to any term the rule uses (OD-12c) — revisit after the first signet season shows how often people re-confirm.`
 - `D-p9adesign-11 [UNCLEAR] Stack limits in two specs — MULTI-FACTORY 2.3: 8 factories, 3 joined not started, 4 per host; local-api D22: max_joined 8, max_hosted 4 — options: (a) MULTI-FACTORY's, with factories-at-once equal to max_joined; (b) D22 only — choice: (a) (OD-12b), with lobby_limit_reached as the one code — revisit when the owner answers OD-12b or signet shows different needs.`
-- `D-p9adesign-12 [OPTIONS] What is compiled out of the public signet binary — plan draft 5 section 5: "9a's planner" compiled out with a build check — options: (a) everything of 9a; (b) the planner, rules API and dry-run executor out, the stack record, GET /stack, G1 and G2 in — choice: (b): G1 and G2 only refuse joins and make the binary safer, the stack view is needed once several lobbies are allowed (16b); they go into A2's scope — revisit if A2's auditor asks for less code in scope.`
+- `D-p9adesign-12 [OPTIONS] What is compiled out of the public signet binary — plan draft 5 section 5: "9a's planner" compiled out with a build check — options: (a) everything of 9a; (b) the planner, rules API and dry-run executor out, the stack record, GET /stack, STK-1 and STK-2 in — choice: (b): STK-1 and STK-2 only refuse joins and make the binary safer, the stack view is needed once several lobbies are allowed (16b); they go into A2's scope — revisit if A2's auditor asks for less code in scope.`
 - `D-p9adesign-13 [UNCLEAR] The "double account limit" source — MULTI-FACTORY 2.1 cites "topic 1242, later posts" for "the client temporarily has double its account limit"; the four posts read first-hand for this file do not contain it, and the fetched 1242/1 text was truncated — options: rely on it; re-read the later 1242 posts before planner.md — choice: planner.md does not rely on it (the owed rule's cross-factory row stands on spec/safety-rule.md 5 alone); the reviewer re-reads 1242's later posts at the spec step — revisit at planner.md's review.`
-- `D-p9adesign-14 [UNCLEAR] 9a's estimate — plan draft 5: 25-33 builder-days including this file; this file's breakdown (section 13): about 30-40 — options: keep the plan's figure; take this one — choice: this one, for the plan's next draft; the dates 2027-03-15 → 05-31 hold at the low end and slip about two weeks at the high end; 9a is off the critical path, so nothing else moves — revisit after planner.md's two reviews.`
+- `D-p9adesign-14 [UNCLEAR] 9a's estimate — plan draft 5: 25-33 builder-days including this file; this file's breakdown (section 13): about 31-42 (30-40 in draft 1, before fix round 1's own-channel pricing) — options: keep the plan's figure; take this one — choice: this one, for the plan's next draft; the dates 2027-03-15 → 05-31 hold at the low end and slip about two weeks at the high end; 9a is off the critical path, so nothing else moves — revisit after planner.md's two reviews.`
 - `D-p9adesign-15 [OPTIONS] Owner decision numbering — plan draft 5 has OD-1 to OD-45, and other drafts in flight may add more — options: new OD numbers; parts of OD-12 — choice: OD-12a to OD-12g, under the decision the plan already ties to this file, so no number can collide — revisit when the coordinator renumbers the plan.`
+- `D-p9adesign-16 [OPTIONS] How the host knows a payment is an own-channel move (fix round 1, M-2) — payment.md PM-10 step 6 checks types 66/68 on every forward; MULTI-FACTORY 3.4 recognises an internal payment only from the member's side — options: (a) an own_move proof in the hop-1 payload, a signature by the destination channel's key; (b) the host keeps a member identity across factories; (c) no internal price, so own moves pay 66/68 — choice: (a): it is per payment, needs no stored identity, and an ordinary payment cannot claim the internal price; it tells the host that the two channels belong to one member, so the member may decline it and pay 66/68 instead (MULTI-FACTORY 3.6 already accepts that path B reveals this) — revisit if fresh identities per lobby are later required to hide memberships from the same host.`
+- `D-p9adesign-17 [OPTIONS] Rounding of the proportional fee parts (fix round 1, L-2) — payment.md PM-6 and PM-10 step 6 and BOLT 7 round down; this file's draft 1 rounded up — options: up; down — choice: down (⌊…⌋), so the member never pays more than either signed term and the host's check matches PM-10 — revisit never.`
 
 ## 11. Tests and signet proofs
 
@@ -321,9 +381,9 @@ Every test asserts outcomes: amounts in msat, which factory holds what, which pr
 | T-F4-1 | Host fee demand 400 against `allowed` 300 (6.2): the move is refused; balances 182,400 / 0 / 50,000 unchanged; `fee_above_terms` recorded; host dropped from the rule |
 | T-F4-2 | `allowed` across the four combinations of zero and non-zero internal fees, with rounding up of the ppm part; at `allowed` exactly, accepted with the member's records showing the frozen values |
 | T-F4-3 | `successor_of` naming a factory of another host key: ignored and recorded; naming the same host's factory: honoured |
-| T-G1-1 | 6.3's example: L4 refused with `deadline_clash` naming 10,400 and 10,500; L5 accepted; boundary: ends 143 apart count together, 144 apart do not |
-| T-G2-1 | A join lowering the stack's maximum safe absence below the floor is refused with both numbers |
-| T-G3-1 | Model covered amount 100,000, balance 60,000, move 50,000 in: refused without the coin, allowed with it |
+| T-STK1-1 | 6.3's example: L4 refused with `deadline_clash` naming 10,700 and 10,750; L5 accepted; boundary: ends 143 apart count together, 144 apart do not |
+| T-STK2-1 | A join lowering the stack's maximum safe absence below the floor is refused with both numbers |
+| T-STK3-1 | Model covered amount 100,000, balance 60,000, move 50,000 in: refused without the coin, allowed with it |
 | T-R-1 | Rule composition: roll forward and a 50 % per-host cap disagree; roll forward wins; the cap's proposal is `outranked` naming it |
 | T-R-2 | Budget: `max_move_fee_sat` 1,000; three moves at 700 under a 2,000 budget per 30 days: the third is refused `rule_budget_used`; a failed attempt's fee counts |
 | T-R-3 | Expiry: a rule past its expiry height proposes nothing; `rule_paused` with `expired` |
@@ -332,7 +392,10 @@ Every test asserts outcomes: amounts in msat, which factory holds what, which pr
 | T-P-2 | Locked, paused: no proposal |
 | T-P-3 | Chain view `in_doubt`: no proposal; on return to trusted, the same proposals as an uninterrupted run |
 | T-L-1 | Twenty fitting lobbies listed: rules join at most the joined-not-started limit; the budget per join is charged |
-| T-E-1 | 6.2's preview numbers exactly: 182,100 to F2, fee 300, budget left 1,700; path C refused "room 50,000, move 182,100" |
+| T-E-1 | 6.2's preview numbers exactly: `host_spare_by` 10,516, route allowance 119, `move_by` 10,397, `give_up_by` 10,109; 182,100 to F2, fee 300, budget left 1,700; path C refused "room 50,000, move 182,100"; a proposal asked for at tip 10,110 is refused as past `give_up_by` |
+| T-F4-4 | PM-10 step 6 with `own_move`: a host fed `amt_in − amt_out` = `allowed_B` (0 + 300 sat move fee) below the destination's 66/68 fee forwards it; the same payment with no `own_move`, or with an `own_move` signed by another key, fails `fee_insufficient`; amounts exact |
+| T-F4-5 | `allowed` per path and its rounding: path A, B, C and D with 6.2's and 6.1's figures; a ppm part of 182,100,000 × 7 / 10^6 = 1,274.7 msat counts as 1,274 (floor), never 1,275 |
+| T-P1-1 | `payout_not_owed`: a drained F1 paid 101,689 at E: P-1 holds with the term; the same payout recorded as 0 not owed fails P-1; a payout below the balance owed fails (I-nopo) |
 
 ### 11.2 The simulator (F12)
 
@@ -340,8 +403,8 @@ Member nodes run the real planner, journal and schedule engine; a test-only worl
 
 | # | Invariant |
 |---|---|
-| P-1 | (I-tot) holds exactly, in msat, for every member, at every step |
-| P-2 | (I-fee) holds for every recorded fee |
+| P-1 | (I-tot) holds exactly, in msat, for every member, at every step, with every surplus explained by a `payout_not_owed` record; (I-nopo) holds |
+| P-2 | (I-fee) holds for every recorded fee, on every path A to D, against `allowed_p` of 6.1 |
 | P-3 | After every crash and every restore, the budget ledger is re-derived equal to the one the uninterrupted history implies, or larger (fail closed), never smaller |
 | P-4 | No proposal outside the vocabulary or on the forbidden list (5.4) is ever made |
 | P-5 | No move into a factory the same rule left in the last 144 blocks; moves per day under the cap |
@@ -368,7 +431,7 @@ As plan draft 5, 9b: kill during a move (no double payment); a host that refuses
 
 ## 13. Effort estimate
 
-SAFE lane (the planner decides automatic payments and joins; the safety rule gains G1 to G3).
+SAFE lane (the planner decides automatic payments and joins; the safety rule gains STK-1 to STK-3).
 
 | Piece | Builder-days [I] |
 |---|---|
@@ -378,9 +441,10 @@ SAFE lane (the planner decides automatic payments and joins; the safety rule gai
 | F1: stack record, `GET /stack`, limits | 4-5 |
 | F5: the planner engine, rules, consent and expiry, dry-run executor, proposal log, rules API, previews | 5-7 |
 | F6 to F8 as planner logic (caps, spread, rebalance, member ladder) | 3-4 |
-| G1 to G3 in the safety rule | 2-3 |
+| STK-1 to STK-3 in the safety rule | 2-3 |
 | Row 186's order as the planner's fee view | 1 |
+| `payment.md` own-channel pricing (`own_move`, PM-4, PM-6, PM-10 step 6), spec with F4 and code, tests T-F4-4, T-F4-5 (fix round 1) | 1.5-2 |
 | F12: the world port, six invariants, seeded runs, deep-check wiring | 4-5 |
 | R-9a-1 on regtest and the stack screen | 2-3 |
-| **9a total** | **about 30-40** (plan draft 5: 25-33; D-p9adesign-14) |
+| **9a total** | **about 31-42** (plan draft 5: 25-33; D-p9adesign-14) |
 | 9b (F2, F3, F9, MF6, live executor, signet), carried from the plan | 34-48 |
