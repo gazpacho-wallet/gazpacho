@@ -87,6 +87,12 @@ static gz_pset_t members_of(const gz_sign_round_t *r)
     gz_pset_del(&m, 0);
     return m;
 }
+/* No member of s is at or above n: every one is a participant of a round of n (fail closed at a start). */
+static int within_round(const gz_pset_t *s, unsigned n)
+{
+    gz_pset_t all = gz_pset_first(n), out = gz_pset_andnot(s, &all);
+    return gz_pset_empty(&out);
+}
 /* Every member of the round has acked. */
 static int all_acked(const gz_sign_round_t *r)
 {
@@ -2950,6 +2956,7 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
         if (e->cfg.host) {
             /* the pre-2b u32 is read as participants 0 .. 31 (SIGNING-64.md 7.6) */
             if (outcome != GZ_SIGN_END_FAILED || !g[3].present || !gz_pset_get(&r->blamed, g[3].v, g[3].len)) return 0;   /* RULE:ENDED_BLAMED_SET */
+            if (!within_round(&r->blamed, r->def.n_participants)) return 0;   /* RULE:ENDED_BLAMED_IN_ROUND (review A of #268, L-1) */
             r->state = GZ_SIGN_ROUND_FAILED;
             return 1;
         }

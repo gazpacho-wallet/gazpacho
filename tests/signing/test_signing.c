@@ -2885,10 +2885,12 @@ static void test_bad_ack_rate(void)
  * one participant missing and says whether the tier is the last; a member's
  * engine, another scope, the nonce step and a finished round answer 0. */
 /* E-SETS (SIGNING-64.md 7.1, 7.6, 8.1): the host's blamed set survives a start in both forms of
- * round_ended field 8. A round of 32 participants or fewer writes the pre-2b u32, byte for byte; a set with
- * members at or above 32 (participants 64 and 255 here, written into the record as the 2b engine writes
- * them) is saved as 32 bytes and read back as the same set; any other length, and a 32-byte form with no
- * member at or above 32 (never written), makes the start fail closed. */
+ * round_ended field 8. A round of 32 participants or fewer writes the pre-2b u32, byte for byte, and a start
+ * reads it back. A blamed member outside the round (at or above its n_participants: here 4) fails the start
+ * closed in either form (review A of #268, L-1): participant 4 in the u32, members 64 and 255 in the 32-byte
+ * form; participant 3, the round's last, is read. Any other length, and a 32-byte form with no member at or
+ * above 32 (never written), fail the start too. The 32-byte form read back as a set is test_pset's (the
+ * engine holds 32 participants until Slice 2b's piece 2, whose E-64 reads it through a start). */
 static const gz_rmsg_field_t ENDED_T[] = {{2, 1, GZ_RMSG_FIX, 32, 0, 0}, {4, 1, GZ_RMSG_FIX, 1, 0, 0}, {6, 1, GZ_RMSG_FIX, 2, 0, 0},
                                           {8, 0, GZ_RMSG_VAR, 0, 1, 64}, {10, 1, GZ_RMSG_FIX, 1, 0, 0}};
 
@@ -2943,16 +2945,25 @@ static void test_sets_saved(void)
     CHECK(h_restart(&h, 0) == GZ_OK);
     f = h_find(&h, 0, id);
     CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && SET_IS(f->blamed, 1u << 2));
-    /* the 32-byte form: members 2, 64 and 255 */
+    CHECK(f && f->def.n_participants == 4);
+    /* the round's last participant, 3, in the u32: read */
+    {
+        uint8_t u32_3[4] = {0, 0, 0, 8}, u32_4[4] = {0, 0, 0, 16};
+        CHECK(ended_rec(&h, id, &at, g));
+        ended_with(&h, at, u32_3, 4);
+        CHECK(h_restart(&h, 0) == GZ_OK);
+        f = h_find(&h, 0, id);
+        CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && SET_IS(f->blamed, 1u << 3));
+        /* participant 4, one past the round: refused */
+        ended_with(&h, at, u32_4, 4);
+        CHECK(h_restart(&h, 0) == GZ_ERR_CORRUPT);
+    }
+    /* the 32-byte form: members 2, 64 and 255, outside a round of 4: refused */
     gz_pset_clear(&want);
     gz_pset_add(&want, 2); gz_pset_add(&want, 64); gz_pset_add(&want, 255);
     CHECK(gz_pset_put(&want, set) == GZ_PSET_BYTES);
-    CHECK(ended_rec(&h, id, &at, g));
     ended_with(&h, at, set, GZ_PSET_BYTES);
-    CHECK(h_restart(&h, 0) == GZ_OK);
-    f = h_find(&h, 0, id);
-    CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && gz_pset_eq(&f->blamed, &want) && gz_pset_count(&f->blamed) == 3 &&
-          gz_pset_has(&f->blamed, 64) && gz_pset_has(&f->blamed, 255) && !gz_pset_has(&f->blamed, 63) && !gz_pset_has(&f->blamed, 32));
+    CHECK(h_restart(&h, 0) == GZ_ERR_CORRUPT);
     /* refused: 5 bytes, 31 bytes, and 32 bytes with no member at or above 32 (fail closed, never guessed) */
     memset(bad, 0, sizeof bad);
     bad[0] = 4;

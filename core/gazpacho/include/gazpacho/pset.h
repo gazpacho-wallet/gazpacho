@@ -12,15 +12,18 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #define GZ_PSET_BITS  256u
 #define GZ_PSET_BYTES (GZ_PSET_BITS / 8u)
 
 typedef struct { uint8_t b[GZ_PSET_BYTES]; } gz_pset_t;
 
+/* memset, not a loop: gcc 15 reads the inlined loop as a write past b (a -Wstringop-overflow false
+ * positive, review A of #268, B-1). */
 static inline void gz_pset_clear(gz_pset_t *s)
 {
-    for (unsigned k = 0; k < GZ_PSET_BYTES; k++) s->b[k] = 0;
+    memset(s->b, 0, sizeof s->b);
 }
 
 static inline void gz_pset_add(gz_pset_t *s, unsigned j)

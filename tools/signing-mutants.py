@@ -241,6 +241,8 @@ RULES = {
     # Slice 2b piece 1 (SIGNING-64.md 7.1, 7.6): the host's blamed set read back from round_ended field 8,
     # in either form; killed by test_signing's test_sets_saved
     "ENDED_BLAMED_SET": (" || !gz_pset_get(&r->blamed, g[3].v, g[3].len)) return 0;", ") return 0;"),
+    # review A of #268, L-1: a blamed member outside the round fails the start
+    "ENDED_BLAMED_IN_ROUND": ("if (!within_round(&r->blamed, r->def.n_participants)) return 0;", "(void)within_round;"),
 }
 
 
