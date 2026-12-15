@@ -490,30 +490,26 @@ static void sleep_ms(int64_t n)
 }
 
 /* --test-delay-boundary (storage 12.3, found in PR 262): a wrong CHECK begun
- * 900 ms into a second and answered within it, then a second wrong CHECK at
- * 5 ms into the next second, under 1 s after the first began (so under 1 s
- * after its answer). Where the derivation is slow (a sanitizer build) the
- * first begins earlier in its second: by twice the last answer's time: the attempts gate and begin both refuse it, and it is
- * not counted. With the delay's end rounded down the second was taken and
- * counted. A round whose timing a loaded server spoils (the answer past its
- * second, or the second try 1 s or more after the first began) is tried
- * again, at most 10 times. Statuses, counts and times only. */
+ * late in a second (900 ms in, or earlier where the derivation is slow, such
+ * as in a sanitizer build: by twice the last answer's time) and answered
+ * within it, then a second wrong CHECK 5 ms into the next second, under 1 s
+ * after the first began (so under 1 s after its answer). The attempts gate
+ * and begin both refuse the second, and it is not counted. With the delay's
+ * end rounded down the second was taken and counted. A round whose timing a
+ * loaded server spoils (the answer past its second, or the second try 1 s or
+ * more after the first began) is tried again, at most 20 times. Statuses,
+ * counts and times only. */
 static void delay_boundary(void)
 {
     static gzp_unlock_job_t j;
     static const char bw[] = "not this wallet's passphrase, at the second's edge";
     int64_t at = 900; /* ms into the second the first CHECK begins */
-    for (int round = 1; round <= 10; round++) {
+    for (int round = 1; round <= 20; round++) {
         gzp_unlock_result_t gate;
         int64_t t0, t1, t2, t3;
         int st1, st2;
         unsigned n1, n2;
-        for (int i = 0; i < 20; i++) { /* any delay before this round over */
-            memset(&gate, 0, sizeof gate);
-            gzp_wallet_attempts(wallet, wall_ms(), &gate);
-            if (gate.status != GZP_UNLOCK_BUSY) break;
-            sleep_ms((int64_t)gate.retry_after_s * 1000 + 50);
-        }
+        wait_gate(); /* any delay before this round over */
         t0 = wall_ms();
         sleep_ms((1000 + at - t0 % 1000) % 1000);
         t0 = wall_ms();
@@ -565,6 +561,74 @@ static void delay_boundary(void)
         return;
     }
     gzp_log("test-delay-boundary untimed");
+}
+
+/* The rearm (storage 12.3, review of PR 271, M-2): an attempt is counted
+ * before its check, with a delay from its begin; when the check says wrong
+ * the delay runs again from the answer, the later end kept. Here the
+ * derivation is held 1.6 s, so a wrong CHECK begun 50 ms into second X is
+ * answered in second X+1: its delay from the begin ends at X+2, the one from
+ * the answer at X+3. A second wrong CHECK at X+2.400, under 1 s after the
+ * answer, must be refused by the gate and by begin and not counted: it is
+ * taken if the answer's moment reaches the rearm in whole seconds, rounded
+ * down. Rounds a loaded server spoils are tried again, at most 10 times. */
+static void delay_rearm(void)
+{
+    static gzp_unlock_job_t j;
+    static const char bw[] = "not this wallet's passphrase, answered late";
+    for (int round = 1; round <= 10; round++) {
+        gzp_unlock_result_t gate, after;
+        int64_t t0, t1, t2, t3;
+        int st1, st2;
+        unsigned n1;
+        wait_gate();
+        t0 = wall_ms();
+        sleep_ms((1050 - t0 % 1000) % 1000);
+        t0 = wall_ms();
+        gzp_wallet_test_derive_delay(wallet, 1600);
+        memset(&j, 0, sizeof j);
+        j.op = GZP_UNLOCK_OP_CHECK;
+        j.passphrase = (const uint8_t *)bw;
+        j.passphrase_len = sizeof bw - 1;
+        gzp_wallet_begin(wallet, &j);
+        gzp_wallet_finish(wallet, &j, wall_ms());
+        gzp_wallet_test_derive_delay(wallet, 0);
+        t1 = wall_ms();
+        st1 = j.result.status;
+        n1 = j.result.wrong_in_row;
+        /* the begin early in X (its delay ends at X+2), the answer (at least
+         * t0 + 1.6 s, at most t1) in X+1 */
+        if (t0 % 1000 >= 400 || t1 / 1000 != t0 / 1000 + 1) {
+            gzp_log("test-delay-rearm round=%d retry begin_ms=%lld answer_ms=%lld", round, (long long)(t0 % 1000),
+                    (long long)(t1 - t0));
+            continue;
+        }
+        sleep_ms((t0 / 1000 + 2) * 1000 + 400 - wall_ms());
+        t2 = wall_ms();
+        memset(&gate, 0, sizeof gate);
+        gzp_wallet_attempts(wallet, t2, &gate);
+        memset(&j, 0, sizeof j);
+        j.op = GZP_UNLOCK_OP_CHECK;
+        j.passphrase = (const uint8_t *)bw;
+        j.passphrase_len = sizeof bw - 1;
+        gzp_wallet_begin(wallet, &j);
+        gzp_wallet_finish(wallet, &j, wall_ms());
+        t3 = wall_ms();
+        st2 = j.result.status;
+        memset(&after, 0, sizeof after);
+        gzp_wallet_attempts(wallet, wall_ms(), &after);
+        /* under 1 s after the answer's earliest moment, and past the begin's delay */
+        if (t3 >= t0 + 1600 + 1000 || t2 < (t0 / 1000 + 2) * 1000) {
+            gzp_log("test-delay-rearm round=%d retry since_begin_ms=%lld", round, (long long)(t3 - t0));
+            continue;
+        }
+        gzp_log("test-delay-rearm first=%s n=%u answer_second=%lld gate=%s begin=%s after=%u since_begin_ms=%lld",
+                gzp_unlock_status_name(st1), n1, (long long)(t1 / 1000 - t0 / 1000), gzp_unlock_status_name(gate.status),
+                gzp_unlock_status_name(st2), after.wrong_in_row, (long long)(t2 - t0));
+        OPENSSL_cleanse(&j, sizeof j);
+        return;
+    }
+    gzp_log("test-delay-rearm untimed");
 }
 #endif
 
@@ -678,7 +742,10 @@ static int wait_unlocked(const gzp_options_t *o)
         gzp_log("wallet state=%s", state_name(gzp_wallet_state(wallet)));
         if (o->test_reveal_check) reveal_check(o);
         if (o->test_seed_check) seed_check(1);
-        if (o->test_delay_boundary) delay_boundary();
+        if (o->test_delay_boundary) {
+            delay_boundary();
+            delay_rearm();
+        }
         if (o->test_check_forged) {
             /* review A's L3: right after check_forged's last wrong CHECK, begin
              * at once, inside that answer's delay */

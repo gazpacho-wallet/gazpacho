@@ -48,6 +48,7 @@ struct gzp_wallet {
     uint8_t test_entropy[32]; /* tests: a new wallet's entropy, fixed */
     int have_test_entropy;
     int cut_after_derive; /* tests: a power cut when the derivation says wrong, before finish writes */
+    int derive_delay_ms;  /* tests: the derivation answers this much later */
 #endif
 };
 
@@ -592,6 +593,12 @@ void gzp_wallet_begin(gzp_wallet_t *w, gzp_unlock_job_t *job)
     case GZP_UNLOCK_OP_START_AS_RESTORE:
     case GZP_UNLOCK_OP_CHECK:
         k->err = gz_sc_unlock_derive(&w->sc, job->passphrase, job->passphrase_len, &w->params, &k->u);
+#ifdef GZP_TEST_BUILD
+        if (w->derive_delay_ms > 0) {
+            struct timespec d = {w->derive_delay_ms / 1000, (long)(w->derive_delay_ms % 1000) * 1000000L};
+            nanosleep(&d, NULL);
+        }
+#endif
         k->answer_ms = wall_ms_now();
         map_err(&job->result, k->err);
         return;
@@ -1016,6 +1023,7 @@ int gzp_wallet_test_entropy(gzp_wallet_t *w, const char *hex)
     return 0;
 }
 void gzp_wallet_test_cut_after_derive(gzp_wallet_t *w) { w->cut_after_derive = 1; }
+void gzp_wallet_test_derive_delay(gzp_wallet_t *w, int ms) { w->derive_delay_ms = ms; }
 
 /* gazpacho-test (review B of PR 54, M1): keys.gzk replaced by a key file with
  * this wallet's chain and vault_id over another passphrase, MSK and seed, as
