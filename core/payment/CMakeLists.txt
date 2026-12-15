@@ -24,7 +24,7 @@ target_compile_options(gazpacho_payment PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedanti
 # these objects.
 function(gz_pay_test name src)
   add_executable(${name} ${GZ_PAY_TESTS}/${src})
-  target_link_libraries(${name} PRIVATE gazpacho_payment gazpacho_signer)
+  target_link_libraries(${name} PRIVATE gazpacho_payment gazpacho_signer gazpacho_signer_test_hold)
   target_include_directories(${name} PRIVATE ${GZ_PAY_TESTS} ${PROJECT_SOURCE_DIR}/tests/channel)
   target_compile_options(${name} PRIVATE ${GZ_NEW_CODE_WARNINGS})
   add_test(NAME ${name} COMMAND ${name})
@@ -33,7 +33,7 @@ function(gz_pay_test name src)
     set_target_properties(${name}_off${rule} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
     target_include_directories(${name}_off${rule} PRIVATE ${GZ_PAY_DIR}/include ${GZ_PAY_TESTS}
                                ${PROJECT_SOURCE_DIR}/tests/channel)
-    target_link_libraries(${name}_off${rule} PRIVATE gazpacho_channel gazpacho_onion gazpacho_signer)
+    target_link_libraries(${name}_off${rule} PRIVATE gazpacho_channel gazpacho_onion gazpacho_signer gazpacho_signer_test_hold)
     target_compile_definitions(${name}_off${rule} PRIVATE GZ_PAY_RULE_OFF=${rule} GZ_PAY_TEST_RULE_OFF_BUILD)
     target_compile_options(${name}_off${rule} PRIVATE ${GZ_NEW_CODE_WARNINGS})
     add_test(NAME ${name}_off${rule} COMMAND ${name}_off${rule})
@@ -58,3 +58,9 @@ endforeach()
 gz_pay_test(test_payment_onion test_payment_onion.c)
 gz_pay_test(test_payment_reuse test_payment_reuse.c 12)
 gz_pay_test(test_payment_deadline test_payment_deadline.c 13)
+# T-B0-5 items 7 to 9 (local-api.md 4.10, B0-4): the idle lock's controller
+# (core/lock) over the real engines; the freeze's rule-off build (15) shows the
+# release the freeze prevents
+gz_pay_test(test_payment_lock test_payment_lock.c 15)
+target_link_libraries(test_payment_lock PRIVATE gazpacho_lock)
+target_link_libraries(test_payment_lock_off15 PRIVATE gazpacho_lock)

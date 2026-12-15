@@ -27,6 +27,7 @@ against sections 9 and 9.1: no clash.
 | `0x00010014` | `start_sent` | Host | Listed |
 | `0x00010016` | `start_received` | Member | Listed |
 | `0x0001001c` | `seat_key` | Member | Listed (`journal.md` 9.1, BD3). The seat's factory key, saved in the batch of its first `ready` and never replaced |
+| `0x0001001e` | `payout_index` | Member | Listed (`journal.md` 9.1; B9-1, `docs/notes/d2-open.md` 2 item 5). A design-2 seat's payout index and script, saved in the batch of the first `ready` carrying it (record 64), before `ready_sent`; never reused |
 | `0x00010018` | `lobby_state` | Both | **New**, registered in `journal.md` 9.1. The signing engine's outcome. Host: the lobby moved to Open after a failed signing attempt (a retry), to Funding, or to Active; saved before the `lobby_status` that shows it. Member: its round's outcome, so that a restart never hands the finished check to the signing engine again (decision 29) |
 
 **Layouts** (contract v2, P4.2; `spec/journal.md` open point 3 is settled
@@ -41,7 +42,7 @@ field its type does not have, and a record over its largest size
 |---|---|
 | `lobby_opened` | 4 outer record, 6 outer signature (64), 8 current record, 10 current signature (64) |
 | `terms_version` | 4 current record, 6 its signature (64) |
-| `seat` | 4 contribution key (33), 6 factory key (33) and 10 `bind_by_contribution` (64), both from the seat's first `ready` and absent while it has only joined (BD; 8, `bind_by_factory`, is gone), 12 seat state (`u8`), 14 `min_members` (`u16`), 16 version readied for (`u32`), 18 join sequence (`u64`), 20 the seat's latest `ready` (absent: none) |
+| `seat` | 4 contribution key (33), 6 factory key (33) and 10 `bind_by_contribution` (64), both from the seat's first `ready` and absent while it has only joined (BD; 8, `bind_by_factory`, is gone), 12 seat state (`u8`), 14 `min_members` (`u16`), 16 version readied for (`u32`), 18 join sequence (`u64`), 20 the seat's latest `ready` (absent: none), 22 the seat's payout script (34; design 2 only: fixed at its first accepted `ready`, record 64) |
 | `freeze` | 4 `check_id` (32), 6 version (`u32`), 8 current digest (32), 10 the signed `ready_check`; read back only if that check names the same three values and the record's scope |
 | `lobby_ended` | 4 state (`u8`: 6 Cancelled, 7 Failed; 0 on the member when no cancel ended it), 6 reason (`u16`), 8 the signed `cancel` (absent: none), 10 how (`u8`, member, with state 0 only: absent its own leave, 1 removed by the host, 2 its join refused as invalid, 3 the terms refused before any seat) |
 | `terms_received` | as `lobby_opened` (the outer record, then the current record the member readies for) |
@@ -51,6 +52,7 @@ field its type does not have, and a record over its largest size
 | `start_sent` | 4 `check_id` (32), 6 the time the signing budget began (`u64`, Unix ms), 8 one or more of (contribution key (33), `u16` length, that seat's signed `start`) |
 | `start_received` | 4 the signed `start` |
 | `lobby_state` | 4 state (`u8`: 1 Open, 4 Funding, 5 Active); member, with state 1: 6 the spent check's `check_id` (32) |
+| `payout_index` | 4 the index (`u32`), 6 its payout script (34, `OP_1 0x20` and 32 bytes), 8 the index it replaces (`u32`, after a duplicate claim, reason 130); at most three a seat, the newest in force; the first has no field 8 and each later one names the index in force, otherwise damaged storage |
 | `seat_key` | 4 factory key (33), 6 key epoch (`u32`), 8 key index (`u32`), 10 the first `ready`'s `bind_by_contribution` (64), which every later `ready` sends byte for byte (review H1); a field 10 that does not verify is damaged storage |
 
 ## 2. Decisions to confirm or overrule

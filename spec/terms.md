@@ -45,6 +45,17 @@ Numbers: the reserve travels in `messages.md` 14.2 `accept_channel` record 34, `
 
 The owner adopted #215's kickoff payout on 2026-12-12 (OD-1 (a)), and #215 merged after this section's rule 1. 4.2a's B0-3 gate condition now names it as the M2 fix, landed as spec and not yet built; the gate is unchanged (no member balance in a rule-1 factory until the member holds that payout, fully signed). Test 30 (a) names it. #215's rule-0 figures listed in `exit.md`'s changes of 2026-12-12 are restated there (`exit.md` changes, 2026-12-13).
 
+## Changes, 2026-12-12: what makes a lobby design 2 (SL2-B9 spec pass)
+
+**SAFE lane. Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Not itself reviewed.** Source: `docs/notes/d2-open.md` 2 (planning review sl2b9plan, H-2, S-1). Same exception to the frozen proto specs as S3 above (D2B-19, row 227).
+
+| Change | Where |
+|---|---|
+| New outer term **40 `tree_design`**: 2 = design 2. Absent: INTERIM, never credits. Any other value refused. The host's proposal builder and the member's `gz_tree_member_profile` read it, and nothing else | 3 |
+| Vector **T1-D2** (T1 plus `tree_design` = 2) owed; T1 unchanged | 11 |
+
+Term 40 was free on main and on every open branch on 2026-12-12.
+
 ## Changes, 2026-12-12: the minimum spare (balance gate B0-3)
 
 **SAFE lane: it changes the tree's amounts, the funding formula and the member's checks.** Built on tentative owner decisions (OD-16, "minimum spare in K = 1 leaves": yes, plan draft 5; 2026-12-07); to be compared with the owner's final answers. Not itself reviewed, and the code is not yet built: until it is, every proposal is spare rule 0 and nothing below binds the code. Source: `docs/full-scope/02-liquidity-sales.md` C-13 and open point 9 below (verifyscope M7, G28). The job that measured the builder found that B0-3 is not a terms default: the half split is fixed in the builder and checked byte for byte, so a minimum spare changes the tree. **Same exception as S3 above:** this pass edits `spec/`, which governs the code.
@@ -222,6 +233,7 @@ Required unless marked. "Slice 1" says which values a Slice 1 app accepts; other
 | 32 | `tree_feerate` | `u32` | 100 to 1,000,000 satoshis per 1,000 vbytes | | Fee rate of the tree transactions and payouts (section 4.2), **chosen and paid by the host** from the funding (section 4.4); each tree transaction pays it for its own signed size, and `round_propose` carries it in record 30. The import also allows 0 (no fee and a zero-value anchor); these terms do not. Thousandths of a satoshi per vbyte are needed: the owner's test rate is 0.1 sat/vB, which is 100 here and the floor (Bitcoin Core's relay floor from 29.1). The ceiling, 1,000 sat/vB, is far above any fee seen |
 | 34 | `switches` | `u8` | Bit 0 names, bit 1 chat, bit 2 rule-change requests; other bits 0 | 0 | `LOBBY.md`: three host switches. A set unknown bit is refused, since this is an even record |
 | 38 | `invitation_only` | `u8` | 1 | Optional; refused by Slice 1 apps | Seats only with the host's invitation or approval (`messages.md` 6.3, 6.11; owner decision 10; SL2-A5f, 2026-12-08). Absent: open to anyone. 0 is refused (absent says it) |
+| 40 | `tree_design` | `u8` | 2 | Optional; refused by Slice 1 apps | **What makes a lobby design 2** (SL2-B9 spec pass, 2026-12-12; `docs/notes/d2-open.md` 2). 2: the lobby forms design-2 factories. The member's app takes its signing profile from this term alone (`gz_tree_member_profile`). A `ready` then carries record 64, and a proposal carries records 44, 52 (value 1) and 64 (`messages.md` 6.4, 7.2). Absent: INTERIM, whose factories never credit a member (`safety-rule.md` 12). Any other value is refused. The zero-balance gate still derives what is credited from the held set, never from this term |
 | 64 | `joining_fee_sat` | 16 | Range, `min` ≤ `max` ≤ 2,100,000,000,000,000 | | A flat joining fee, taken from the first payment the member receives (decision 2). Not collected in Slice 1 |
 | 66 | `fee_base_msat` | 16 | Range, `max` ≤ 4,294,967,295 | | The per-payment base fee. The ceiling is BOLT 7's `fee_base_msat` width (`u32`) |
 | 68 | `fee_proportional_millionths` | 16 | Range, `max` ≤ 4,294,967,295 | | The per-payment proportional fee, in BOLT 7's unit and width |
@@ -229,7 +241,9 @@ Required unless marked. "Slice 1" says which values a Slice 1 app accepts; other
 | 76 | `payment_max_sat` | 16 | Range, `min` at least 74's `max` when 74 is present, `max` ≤ `channel_sat` | Optional; refused by Slice 1 apps | The largest single payment (4.6) |
 | 78 | `max_in_flight_sat` | 16 | Range, `max` ≤ `channel_sat` | Optional; refused by Slice 1 apps | The most a member's channel carries in pending payments toward the member (4.6) |
 
-Reserved even types, not valid in draft 2: 70 a joining fee as a share of the chain cost with a ceiling (decision 2, proposed for 1.0.0, **(open)**); 72 the fee for extra receiving room (1.1.0, decision 3); 36 the share of seats for members who bring nothing. Type 38, invitation-only, is valid from Slice 2 (SL2-A5f, 2026-12-08), and so are 74, 76 and 78. An app that sees one refuses the lobby, which is the right default for a term it cannot judge.
+Reserved even types, not valid in draft 2: 70 a joining fee as a share of the chain cost with a ceiling (decision 2, proposed for 1.0.0, **(open)**); 72 the fee for extra receiving room (1.1.0, decision 3); 36 the share of seats for members who bring nothing. Type 38, invitation-only, is valid from Slice 2 (SL2-A5f, 2026-12-08), and so are 74, 76 and 78. Type 40, `tree_design`, is valid from SL2-B9 (2026-12-12). An app that sees one refuses the lobby, which is the right default for a term it cannot judge.
+
+[MILESTONE-ONLY] MT-56, INTERIM lobbies formed beside design-2 lobbies. Here: type 40's "absent: INTERIM": a lobby without it still forms, at zero balance, after design-2 lobbies exist. Real 1.0: every lobby design 2; a record without type 40 refused once the INTERIM branch retires. Designed: `docs/design-2026-12/DESIGN-2-BUILD.md` 2.4.
 
 Not in the record: anything about channels (revocation window, reserve, dust limit), timed layers, end-date payouts and deposits. They arrive with the slices that use them, as new even types. The tree settings that are the same for every attempt (spare-liquidity delay, layer step and states) stay proposal fields, as `signing-round.md` draft 4 section 4.1 decides; a member judges them at signing (C8).
 
@@ -627,6 +641,8 @@ outer_sig    = 0bb885ba5dbf0f21fda26a90c68d6736f71619b72583d8691581319efafdfeb5
                db7c87c85def6708994c5b78dc93be56fd9dd9f670147f353d74787d922bf54d
 ```
 
+**T1-D2. Outer rules, the design-2 example (owed; SL2-B9 spec pass, 2026-12-12).** T1 with record 40 `tree_design` = 2 inserted after record 38's place (type order), and its outer digest, current record and signatures. To be computed by `tools/spec-vectors.py` with B9a; T1 itself is unchanged.
+
 **T2. Current values, version 1:** joining fee 500, base 1,000, proportional 1,000.
 
 ```
@@ -677,7 +693,7 @@ current_sig    = 7a692794d41ad38a845e6533b2499b197a3d63d86f196d274a14d4aa33478bf
 | Distribution transaction (fee 26) | 101,689 to member 1, 101,688 to each other | |
 | Tree payouts | 101,562 each on a root output (two members), 101,309 on a depth-1 output | |
 | Channel payout, spare payout | 100,000 and 546 | the same |
-| Payouts in all | 15 (1 distribution, 6 tree, 4 channel, 4 spare), as under rule 0 | |
+| Payouts in all | 15 (1 distribution, 6 tree, 4 channel, 4 spare), as under rule 0; with the kickoff payout (B0-1, `exit.md` 3.1) 19: 4 kickoff payouts of 101,056 more | |
 
 Rule 0, for comparison (4.2 with the reserve): 804,835 at 3 or 4 members, every spare 100,253 at 4 members, spare payout 100,000.
 
@@ -722,7 +738,7 @@ Rule 0, for comparison (4.2 with the reserve): 804,835 at 3 or 4 members, every 
 26. **The spare's payout at E, regtest.** T1-4 under rule 1. The host leaves after publishing member 1's path to its leaf kickoff. Member 1 publishes its leaf transaction, then at E its channel payout and its spare payout. They confirm paying exactly 100,000 and 546 sat to member 1's payout script, and nothing to the host. The other members are paid by their tree payouts: 101,309 to member 2 and 101,562 each to members 3 and 4. Without E reached, neither payout is accepted by the node.
 27. **The host forces a member out (H-1), regtest.** T1-4 under rule 1, member 1's balance 30,000. The host forces member 1 out from `host_spare_by`, its commitment confirms, and it sweeps member 1's spare by its CSV leaf. Member 1 ends with 30,000. The host gets 69,996 from its commitment plus the 799 spare, 70,795 in all. At E, members 2 to 4 are paid 101,309, 101,562 and 101,562. The ledger sums to 407,019 (`tools/spec-vectors.py` section AS).
 28. **Old factories unaffected.** A design-2 factory signed and saved under rule 0 (no record 52, funding 804,835) is loaded by software with rule 1. Its rebuild gives the same txids as its saved round. The zero-balance gate still derives design 2, and no exact-amount check is applied to it. Its payouts at E pay 100,000 on each channel and 100,000 on each spare, as signed. Nothing is re-signed or rebroadcast early.
-29. **B0-2's count and rules removed.** T1-4 has 15 payouts under both rules (test 21's tree). Mutants: (a) step 4's exact-spare check weakened to "at least 546"; (b) the bottom-up sizing replaced by rule 0's equal split for rule-1 trees; (c) record 52 ignored on load, so a saved rule-0 factory is rebuilt under rule 1. Each must make a test above fail: (a) test 22 against a host whose builder is changed in step with both of the member's rebuilds, so only step 4 can catch it; (b) tests 21 and 24; (c) test 28.
+29. **B0-2's count and rules removed.** T1-4 has 15 payouts under both rules (test 21's tree), 19 with the kickoff payout (B0-1, 2026-12-13): M2 counts 11 transactions and 19 payouts, 30 items. Mutants: (a) step 4's exact-spare check weakened to "at least 546"; (b) the bottom-up sizing replaced by rule 0's equal split for rule-1 trees; (c) record 52 ignored on load, so a saved rule-0 factory is rebuilt under rule 1. Each must make a test above fail: (a) test 22 against a host whose builder is changed in step with both of the member's rebuilds, so only step 4 can catch it; (b) tests 21 and 24; (c) test 28.
 30. **D2-5 under rule 1 with a coinless member, regtest** (fix round 1, revspb M1). T1-4 under rule 1 at R = 0.1 sat/vB. Member 1 holds no wallet coin. The host publishes member 1's path down to its leaf kickoff and stops. The node's fee floor is then raised above the leaf transaction's anchor-only package rate.
    (a) **With the M2 fix (#215's kickoff payout, landed as spec 2026-12-13) built:** at E, member 1 broadcasts the leaf kickoff's payout with its anchor-only child. It confirms, paying exactly 101,056 sat (101,309 − 13 − 240) to member 1's payout script and nothing to the host. No wallet coin is used, and member 1's capacity, 100,000, is covered.
    (b) **Without it:** the zero-balance gate refused every credit in this factory (the gate condition of 4.2a), so member 1's balance is 0 on every commitment it signed. A payment toward member 1 is refused before release, and the factory's state is unchanged. The test asserts that the leaf transaction stays unconfirmed while the floor is above its package rate, and confirms once the floor drops (the freeze bound: delay only, no balance at stake).

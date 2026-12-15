@@ -209,20 +209,33 @@ def at_join_lock(exe, work):
         # Its 2nd command answered 200 is the ready (the 1st, the join).
         ms["m3"] = w.member("m3", "--member-signing", "at-join", "--tip", str(TIP), "--test-lock-after-command", "2", *tick)
         check(all(started(m) for m in ms.values()), "%s: three members start" % name)
-        for n in ("m1", "m2", "m3"):
-            w.join(ms[n], t)
+        # m3 alone first: its ready and lock come while the lobby cannot run a check (one seat of three).
+        # Were m1 and m2 seated and ready already, the host's check could reach m3 between its ready and
+        # its lock (the lock comes at m3's next loop turn, after the network's input of that turn): m3
+        # would answer it with its gate open, be chosen, and be unable to sign once locked (its secret
+        # wiped), the attempt failed and m3 left out of the next check (PR 258's clang ASan run).
+        w.join(ms["m3"], t)
         m3 = ms["m3"]
         check(m3.wait_for(r"lobby scope=%s role=member state=\d+ seat=\d+ joined=1" % t.tag, timeout=30) is not None,
               "%s: the AT_JOIN member is seated" % name)
         m3.send(cmd(lobby.READY, (12, t.scope), (14, bytes([1])), (16, lobby.th("gazpacho/terms/current", t.current))))
-        check(m3.wait_for(r"test-lock after-drop", timeout=30) is not None, "%s: readied with the passphrase, it locks" % name)
+        i_lock = m3.index_of(r"test-lock after-drop", timeout=30)
+        check(i_lock is not None, "%s: readied with the passphrase, it locks" % name)
         z = m3.wait_for(r"locked-memory node-zero=(\d) sign-zero=(\d)", timeout=20)
         check(z is not None and z.group(1) == "1" and z.group(2) == "1",
               "%s: while locked the node's and the signing engine's memory read zero (%s)" % (name, z.group(0) if z else None))
         check(m3.wait_for(r"ready incarnation=2 ", timeout=60) is not None, "%s: the unlock starts its node again" % name)
-        mk = m3.mark()
+        # From the lock on: every line after it is the new incarnation's (a mark taken after the wait could
+        # already be past the line, read in the same burst as "ready").
+        mk = i_lock + 1 if i_lock is not None else m3.mark()
         check(m3.wait_for(r"lobby scope=%s role=member state=1 .*ready=0" % t.tag, timeout=30, start=mk) is not None,
               "%s: after the unlock its gate is closed: not ready" % name)
+        # Now the two AUTO members: seated and ready, the lobby's minimum met but for m3, whose gate is closed.
+        hk = h.mark()
+        for n in ("m1", "m2"):
+            w.join(ms[n], t)
+        check(h.wait_for(r"lobby scope=%s role=host state=1 joined=3 ready=2\b" % t.tag, timeout=30, start=hk) is not None,
+              "%s: m1 and m2 seated and ready, m3 not counted ready" % name)
         time.sleep(3)
         check(m3.count(r"sign-begin scope=%s" % t.tag, start=mk) == 0,
               "%s: none of its rounds begins before it readies again (no key used)" % name)

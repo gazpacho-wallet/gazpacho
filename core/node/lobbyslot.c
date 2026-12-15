@@ -115,6 +115,21 @@ static int ls_factory_pub(void *ctx, uint8_t pub[33])
     return c->cfg.keys.pub(c->cfg.keys.ctx, s->key_epoch, s->key_index + 1, pub) == 1;
 }
 
+/* B9-1: a payout index for the seat of a design-2 lobby (exit.md 3.4), from the program's receive allocator,
+ * above every payout index the journal records. Asked by the member's lobby at the seat's first ready and after a
+ * duplicate claim, never in an INTERIM lobby. */
+static int ls_payout_take(void *ctx, uint32_t *index, uint8_t script[34])
+{
+    const slot_t *s = ctx;
+    gz_node_t *c = s->node;
+    if (s->host || !c->cfg.payout_take) return 0;
+    if (c->cfg.payout_take(c->cfg.payout_ctx, c->np.payout_next, index, script) != 1) return 0;
+    if (*index < c->np.payout_next) return 0;                       /* RULE-NODE:PAYOUT_ABOVE_FLOOR */
+    if (*index >= GZ_LOBBY_PAYOUT_INDEX_END) return 0;              /* non-hardened only, no wrap (revb9b L-2) */
+    c->np.payout_next = *index + 1;
+    return 1;
+}
+
 /* The watch budget (safety-rule.md C7, "No attempt after an abandonment"; re-review B of #137, round 4): the
  * member takes part in no further attempt of a lobby an attempt of which, with its partial signatures out, is
  * Abandoned, until every such attempt is Dead (the signing engine's fact). */
@@ -131,6 +146,9 @@ static int ls_may_answer(void *ctx, const uint8_t scope[32])
 {
     const slot_t *s = ctx;
     (void)scope;
+    /* the idle lock's freeze (local-api.md 4.10 IL-5 step 1): no new ready
+     * check is answered while the lock is due */
+    if (s->node->api.il_frozen) return 0;   /* RULE-NODE:IL_FREEZE_READY */
     switch (s->node->cfg.member_signing) {
     case GZ_MEMBER_SIGNING_AUTO: return 1;
     case GZ_MEMBER_SIGNING_WHEN_UNLOCKED: return s->node->unlocked;
@@ -306,12 +324,16 @@ int gz_ls_init(gz_node_t *c, int i)
     memcpy(mc.host_key, s->host_key.key, 33);
     memcpy(mc.ckey, ck, 33);
     cr.factory_pub = ls_factory_pub;                  /* mc.factory_key stays zero: no key before the first ready */
+    cr.payout_take = ls_payout_take;                  /* B9-1: a design-2 seat's payout index, at its first ready */
     memcpy(mc.address, s->address, s->address_len);
     mc.address_len = s->address_len;
     mc.key_epoch = s->key_epoch;
     mc.key_index = s->key_index;
 #ifdef GZ_TEST_KINDS
     mc.test_ready_cap = c->cfg.test_ready_cap;          /* tests only: an over-limit ready (K1) */
+    /* Switch S-A (docs/notes/d2-open.md 10): a design-2 lobby (term 40) is taken in test builds only until B9b;
+     * a release member refuses the term as an unknown even record. */
+    mc.accept_tree_design = 1;
 #endif
     mc.auto_join = s->auto_join;
     mc.max_tree_nodes = c->sign_on ? GZ_SIGN_MAX_ITEMS : 0;
@@ -730,6 +752,13 @@ gz_status_t gz_ls_load_record(gz_node_t *c, const gz_record_t *rec)
     int i;
     if (!gz_lobby_rec_scope(rec, scope)) return GZ_ERR_CORRUPT;
     if (rec->type == GZ_REC_WATCH_DROPPED) gz_fd_note_watch_dropped(c, scope, rec);   /* its notice, again at the start */
+    if (rec->type == GZ_REC_PAYOUT_INDEX) {
+        /* Every payout index the journal names, a closed lobby's too, stays below the receive floor (exit.md 3.4) */
+        gz_bytes_t ix;
+        if (gz_rec_find(rec->bytes, 4, &ix) != 1 || ix.len != 4 || gz_get_u32(ix.data) >= GZ_LOBBY_PAYOUT_INDEX_END)
+            return GZ_ERR_CORRUPT;                                  /* a wrapped floor would give an index twice */
+        if (gz_get_u32(ix.data) >= c->np.payout_next) c->np.payout_next = gz_get_u32(ix.data) + 1;   /* RULE-NODE:PAYOUT_FLOOR_LOAD */
+    }
     if ((i = lobby_slot_by_scope(c, scope)) < 0) return GZ_OK; /* a closed lobby's, or a slot left out */
     slot_t *s = &c->slots[i];
     if (rec->type == GZ_REC_LOBBY_ENDED && gz_lobby_rec_ended(rec, scope, &st8, &reason, &cancel, &cancel_len)) {
@@ -1261,6 +1290,19 @@ gz_status_t gz_ls_after(gz_node_t *c, int i, gz_action_list_t *out)
         s->bd5_mismatch = 0;
         if (s->lobby.m.ready && !s->lobby.m.ended) st = gz_c_slot_inline(c, ENG_SLOT0 + i, bd5_unready_inline, out);
     }
+    if (st == GZ_OK && !s->host && s->lobby.m.payout_fresh) {
+        char text[160];
+        size_t at = 0;
+        s->lobby.m.payout_fresh = 0;
+        text[0] = 0;
+        put_s(text, sizeof text, &at, "payout-index scope=");
+        put_h(text, sizeof text, &at, s->scope);
+        put_s(text, sizeof text, &at, " index=");
+        put_u(text, sizeof text, &at, s->lobby.m.payout_index);
+        put_s(text, sizeof text, &at, " records=");
+        put_u(text, sizeof text, &at, s->lobby.m.payout_records);
+        st = np_log(c, out, text);
+    }
     if (st == GZ_OK && !s->host && s->lobby.m.factory_fresh) {
         char text[128];
         size_t at = 0;
@@ -1772,6 +1814,11 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     if (!arg(cmd, 12, 0, &outer) || !arg(cmd, 14, 0, &current) || outer.len == 0 || current.len == 0 ||
         outer.len > GZ_TERMS_OUTER_MAX || current.len > GZ_TERMS_CURRENT_MAX)
         return np_command_result(out, cmd, 400, "bad_request");
+#ifndef GZ_TEST_KINDS
+    /* Switch S-A (docs/notes/d2-open.md 10): no design-2 lobby (term 40, any value) opens in a release build until
+     * B9b. Checked first, so a refusal takes no slot and derives no key. */
+    if (gz_rec_find(outer, GZ_TT_TREE_DESIGN, &v) == 1) return np_command_result(out, cmd, 400, "bad_terms");   /* RULE-NODE:S_A_HOST */
+#endif
     if ((i = free_slot(c)) < 0) return np_command_result(out, cmd, 409, "too_many_lobbies"); /* a ninth: refused */
     if (c->np.highest_index >= GZ_LS_KEY_INDEX_MAX) return np_command_result(out, cmd, 503, "no_key");   /* the next index would not load (#87, L1) */
     slot_t *s = &c->slots[i];
@@ -2145,4 +2192,38 @@ gz_status_t gz_ls_command(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action
     gz_ls_wipe32(old_secret);
     return refused ? np_command_result(out, cmd, 409, c->lc.refused ? "bad_values" : "refused_now")
                    : np_command_result_o(out, cmd, 200, NULL, NULL, s->view.local_id);
+}
+
+/* ---- the idle lock's holds (local-api.md 4.10 IL-4) ---- */
+
+void gz_ls_il_holds(const gz_node_t *c, gz_il_holds_t *h)
+{
+    for (int i = 0; i < GZ_NODE_MAX_SLOTS; i++) {
+        const slot_t *s = &c->slots[i];
+        if (s->state != SLOT_OPEN || s->kind != SLOT_KIND_LOBBY) continue;
+        if (s->host) {
+            /* H2: an Open hosted lobby (the manual lock refuses it), or a
+             * hosted lobby whose round or factory is under way: a host with
+             * live factories has duties with dates for their life (IL-D4) */
+            int st = s->lobby.h.state;
+            if (st == GZ_LOBBY_OPEN) {
+                if (h->n_host_open < GZ_IL_MAX_LOBBIES) memcpy(h->host_open[h->n_host_open], s->scope, 32);
+                h->n_host_open++;
+            } else if (st == GZ_LOBBY_READY_CHECK || st == GZ_LOBBY_SIGNING || st == GZ_LOBBY_FUNDING ||
+                       st == GZ_LOBBY_ACTIVE) {
+                h->n_host_duty++;
+            }
+            continue;
+        }
+        /* H1: a ready check this program answered, still under way, or
+         * partial signatures out in an unresolved round */
+        {
+            const gz_lobby_member_t *m = &s->lobby.m;
+            int answered = s->round_ok && !m->ended &&
+                           (m->lobby_state == GZ_LOBBY_READY_CHECK || m->lobby_state == GZ_LOBBY_SIGNING);
+            if (answered || gz_ls_partials_out(c, s->scope)) {
+                if (h->n_round < GZ_IL_MAX_LOBBIES) memcpy(h->round[h->n_round++], s->scope, 32);
+            }
+        }
+    }
 }

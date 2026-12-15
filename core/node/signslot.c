@@ -726,6 +726,14 @@ static uint16_t sg_build(void *ctx, const gz_sign_build_in_t *in, gz_sign_def_t 
     mi.own_contribution_key = in->own_contribution_key;
     mi.cond = &cond;
     mi.profile = gz_tree_member_profile(h.terms);   /* INTERIM until a design-2 lobby profile exists */
+    /* B9-1, until B9-2 (docs/notes/d2-open.md 2 item 3): a design-2 lobby signs only a design-2 proposal, which
+     * this build cannot check yet, so every proposal of one is refused, reason 9, before any nonce. */
+    if (h.terms->tree_design == 2) {                                                         /* RULE-NODE:D2_MEMBER_NOT_YET */
+        c->sg_refused++;
+        if (c->sg_out && c->sg_line_st == GZ_OK)
+            c->sg_line_st = sg_line(c, c->sg_out, "sign-refused-design2", scope, in->msg->check_id, " reason=", 9, NULL, 0);
+        return 9;
+    }
     mi.tip = c->tip;
     mi.exposures = in->exposures; mi.n_exposures = in->n_exposures;
     mi.unresolved = in->unresolved; mi.n_unresolved = in->n_unresolved;
@@ -979,6 +987,9 @@ static gz_status_t sg_begin(void *ctx, const gz_lobby_handoff_t *h, gz_action_li
     if (!c->cfg.host || !s->host || h->role != 1) return GZ_OK;
     if (!h->participants || h->n_participants < 2 || h->n_participants > GZ_SIGN_MAX_PARTICIPANTS || !o)
         return sg_refuse_begin(c, h, "sign-begin-refused-participants", out);
+    /* B9-1, until B9-2 builds design-2 rounds here (docs/notes/d2-open.md 3.2 R1): a design-2 lobby's round is
+     * refused before anything is proposed. It never forms an INTERIM factory from a design-2 lobby. */
+    if (o->tree_design == 2) return sg_refuse_begin(c, h, "sign-begin-refused-design2", out);   /* RULE-NODE:D2_ROUND_NOT_YET */
     n = (size_t)h->n_participants - 1;
     if (gz_tree_params(o, (uint32_t)n, &prm) != GZ_TREE_P_OK) return sg_refuse_begin(c, h, "sign-begin-refused-terms", out);
     if (!c->tip) return sg_refuse_begin(c, h, "sign-begin-refused-no-tip", out);

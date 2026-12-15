@@ -277,6 +277,9 @@ try:
           "1b: a real transaction queued to the worker")
     check(h.wait_for(r"chain-broadcast-result txid=%s outcome=refused reason=.*rejected by the stub" % TX_SP,
                      start=mk) is not None, "1b: refused by the server, with its reason")
+    # B0-1 fix round 2: the event carries the reason's class (4, other: not a fee refusal), not 0
+    check(h.wait_for(r"chain-refusal-class class=4", start=mk) is not None and
+          h.count(r"chain-refusal-class class=0") == 0, "1b: the refusal's class given, other")
     with lock:
         posts = list(state["posts"])
     check(any(b.decode(errors="replace").strip() == sp_hex for _, b in posts), "1b: the server was sent the transaction")
