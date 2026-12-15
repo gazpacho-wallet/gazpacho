@@ -8137,20 +8137,31 @@ static void test_dated_unprotected(void)
         CHECK(count_bcast_after(PLAN.step[0].child_txid, 0) >= 2);
         CHECK((unsigned long)X.port_refused == refused + (mode >= 2 ? 3u : 0u));
     }
-    /* a first share below the start fee: noted, yet the child goes at its start fee */
+    /* a first share below the start fee: noted, yet the child goes at its
+     * start fee, four start fees inside the late budget (D-cyc-9 as amended) */
     {
         uint32_t vs;
         uint64_t fp;
         fresh_member(4, 2, &m);
         dated_port();
-        EST = 20000; CHILD_MODE = 0; NCC = 0;
+        EST = 6000; CHILD_MODE = 0; NCC = 0;
         add_coin(500000);
-        dated_set(10000, TIP + 34, 0);                 /* the floor inside the room (D-cyc-9) */
+        dated_set(10000, TIP + 34, 0);
         begin(GZ_XE_WHY_USER);
         step_price(0, &vs, &fp);
-        CHECK(NCC == 1 && CC[0].fee == gz_xc_fee_at(20000, vs, fp));
+        CHECK(NCC == 1 && CC[0].fee == gz_xc_fee_at(6000, vs, fp));
+        CHECK(CC[0].fee > 10000 / 4 / 4 && 4 * CC[0].fee <= 9000);
         CHECK(count_log("exit_dated_unprotected") == 1);
         CHECK(dated_spends(NULL, NULL) == 1);
+        /* four start fees past the late budget: no wallet child at all */
+        fresh_member(4, 2, &m);
+        dated_port();
+        EST = 20000; CHILD_MODE = 0; NCC = 0;
+        add_coin(500000);
+        dated_set(10000, TIP + 34, 0);
+        begin(GZ_XE_WHY_USER);
+        CHECK(NCC == 0 && count_log("exit_dated_unprotected") == 1 && dated_spends(NULL, NULL) == 0);
+        EST = 0;
     }
     /* undated: nothing changes (the anchor-only child, no port call) */
     fresh_member(4, 2, &m);
@@ -8383,6 +8394,13 @@ static void test_dated_past(void)
     dated_set(100000, date + 1, 0);                    /* a new deadline, still out of reach */
     block();
     CHECK(count_log("exit_dated_past") == 2 && NCC == n);
+    /* rev260c L2: the stake cleared and the same path told again, each tip: not noted again */
+    for (int k = 0; k < 4; k++) {
+        dated_set(0, 0, 0);
+        dated_set(100000, date + 1, 0);
+        block();
+    }
+    CHECK(count_log("exit_dated_past") == 2 && NCC == n);
     HOLD_ON = 0;
 }
 
@@ -8409,11 +8427,90 @@ static uint64_t confirmed_children(uint32_t *k_out)
     return sum;
 }
 
-/* D-cyc-9 (rev260b H1's probe): an estimate of 281 sat/vB puts the start fee
- * near the whole late budget. The floor never takes the path past the late
- * budget less what it paid: the first step's child takes it, the others go
- * anchor-only and unprotected; the coin pays at most 90,000, never 347,908. */
+/* The wallet children asked for step s. */
+static size_t children_of(size_t s)
+{
+    size_t c = 0;
+    for (size_t k = 0; k < NCC; k++)
+        if (memcmp(CC[k].parent, step_txid(s), 32) == 0) c++;
+    return c;
+}
+
+/* Four steps, a 100,000 stake, the date 34 blocks on, the estimate setting
+ * step 0's start fee at `per_step`; step 0 held out of blocks for the first
+ * `hold` tips (a market that does not mine its anchor-only child), then run
+ * to the end. What the member's coin paid, and *k its children confirmed. */
+static uint64_t room_run(uint64_t per_step, int hold, uint32_t *k)
+{
+    int m;
+    uint32_t vs;
+    uint64_t fp;
+    fresh_member(4, 2, &m);
+    dated_port();
+    CHILD_MODE = 0; NCC = 0;
+    add_coin(10000000);
+    step_price(0, &vs, &fp);
+    EST = (uint32_t)((per_step + fp) * 1000u / vs);
+    dated_set(100000, TIP + 34, 0);
+    if (hold) {
+        memcpy(HOLD, step_txid(0), 32);
+        HOLD_ON = 1;
+    }
+    begin(GZ_XE_WHY_USER);
+    for (int b = 0; b < hold; b++) block();
+    HOLD_ON = 0;
+    for (int b = 0; b < 60 && gz_xe_step_state(&X, 3) < GZ_XE_ST_CONFIRMED; b++) block();
+    for (int b = 0; b < 4; b++) block();
+    CHECK(gz_xe_step_state(&X, 3) >= GZ_XE_ST_CONFIRMED);
+    EST = 0;
+    return confirmed_children(k);
+}
+
+/* D-cyc-9 as amended (rev260b H1's and rev260c H1's probes): a step is bid
+ * only while the whole remaining path fits, k start fees inside the late
+ * budget less paid, the step that completes it inside the stake less paid.
+ * The member completes the path for less than the stake or pays nothing,
+ * never part of it and then the stake. */
 static void test_dated_room(void)
+{
+    uint32_t k = 0;
+    uint64_t sum;
+    /* 281 sat/vB (90,000 a step), held as such a market holds an anchor-only
+     * child: the path cannot fit, nothing is paid (347,908 at review B's
+     * head, 90,000 and the stake at review C's) */
+    sum = room_run(90000, 40, &k);
+    CHECK(sum == 0 && k == 0 && NCC == 0);
+    CHECK(gz_xe_dated_path(&X) != NULL && gz_xe_dated_path(&X)->paid == 0);
+    CHECK(count_log("exit_dated_unprotected") == 1 && count_log("exit_dated_past") == 1);
+    CHECK(!has_log("exit_spend_asked"));
+    /* the same where the anchor-only steps are mined for nothing (the
+     * pretend chain, review C's R1): steps 0 to 2 get no wallet child; the
+     * last, completing the path, bids inside the stake less paid */
+    sum = room_run(90000, 0, &k);
+    CHECK(children_of(0) == 0 && children_of(1) == 0 && children_of(2) == 0 && children_of(3) >= 1);
+    CHECK(k == 1 && sum == 90000 && sum < 100000);
+    CHECK(gz_xe_dated_path(&X)->paid == sum && !has_log("exit_spend_asked"));
+    /* 75 sat/vB (24,000 a step; review C's R5): four start fees (96,000)
+     * pass the late budget, so step 0 gets none; once it is mined the three
+     * left fit: the path completes for less than the stake, never 68,777
+     * paid and then the stake lost */
+    sum = room_run(24000, 0, &k);
+    CHECK(children_of(0) == 0 && k == 3 && sum == 68777 && sum <= 90000);
+    CHECK(gz_xe_dated_path(&X)->paid == sum);
+    /* held: nothing at all */
+    sum = room_run(24000, 40, &k);
+    CHECK(sum == 0 && k == 0 && NCC == 0 && count_log("exit_dated_past") == 1);
+    /* 69 sat/vB (22,000 a step): the whole path fits; every step paid, the stake saved */
+    sum = room_run(22000, 0, &k);
+    CHECK(k == 4 && sum == 85046 && sum <= 90000 && children_of(0) >= 1);
+    CHECK(gz_xe_dated_path(&X)->paid == sum && !has_log("exit_dated_past"));
+}
+
+/* D-cyc-9 as amended: judged afresh at every tip, so a falling estimate bids
+ * again. Held at 75 sat/vB (the path does not fit): no wallet child. The
+ * estimate falls to 69: the next tip bids step 0 at its start fee, and the
+ * path completes inside the late budget. */
+static void test_dated_falling(void)
 {
     int m;
     uint32_t vs, k = 0;
@@ -8423,17 +8520,69 @@ static void test_dated_room(void)
     CHILD_MODE = 0; NCC = 0;
     add_coin(10000000);
     step_price(0, &vs, &fp);
-    EST = (uint32_t)(((uint64_t)90000 + fp) * 1000u / vs);
+    EST = (uint32_t)((24000 + fp) * 1000u / vs);
     dated_set(100000, TIP + 34, 0);
+    memcpy(HOLD, step_txid(0), 32);
+    HOLD_ON = 1;
     begin(GZ_XE_WHY_USER);
-    for (int b = 0; b < 40 && gz_xe_step_state(&X, 3) < GZ_XE_ST_CONFIRMED; b++) block();
+    for (int b = 0; b < 3; b++) block();
+    CHECK(NCC == 0 && count_log("exit_dated_unprotected") == 1);
+    EST = (uint32_t)((22000 + fp) * 1000u / vs);
+    block();
+    CHECK(NCC == 1 && CC[0].fee == gz_xc_fee_at(EST, vs, fp) && CC[0].tip == TIP);
+    HOLD_ON = 0;
+    for (int b = 0; b < 60 && gz_xe_step_state(&X, 3) < GZ_XE_ST_CONFIRMED; b++) block();
     for (int b = 0; b < 4; b++) block();
     CHECK(gz_xe_step_state(&X, 3) >= GZ_XE_ST_CONFIRMED);
+    /* the pretend chain mines step 0's earlier anchor-only child, so that
+     * step costs nothing; every later step bids, inside the late budget */
     sum = confirmed_children(&k);
-    CHECK(k == 1 && sum > 80000 && sum <= 90000);
+    CHECK(NCC == 4 && children_of(1) == 1 && children_of(2) == 1 && children_of(3) == 1);
+    CHECK(k == 3 && sum == 63046 && sum <= 90000);
     CHECK(gz_xe_dated_path(&X) != NULL && gz_xe_dated_path(&X)->paid == sum);
-    CHECK(count_log("exit_dated_unprotected") == 1);
-    CHECK(!has_log("exit_spend_asked"));
+    EST = 0;
+}
+
+/* D-cyc-9 as amended: the step that completes the path may bid up to the
+ * stake less paid. At the whole stake with nothing paid before, the cap's
+ * judge has no gain to rescue it, so past the cap it asks (review C: the
+ * refusal branch reached, here with a 1-sat cap): one exit_spend record and
+ * one exit_spend_asked for the step and fee however many tips, the
+ * anchor-only child instead, and nothing on the asked ring the sweeps and
+ * bumps share, then or after a restart (rev260b L2). */
+static void test_dated_asked(void)
+{
+    int m;
+    uint32_t vs;
+    uint64_t fp, stake, fee = 0;
+    uint8_t c[32];
+    gz_action_kind_t first[2];
+    fresh_member(4, 2, &m);
+    dated_port();
+    CHILD_MODE = 0; NCC = 0;
+    add_coin(10000000);
+    step_price(3, &vs, &fp);
+    EST = 75000;
+    stake = gz_xc_fee_at(EST, vs, fp);
+    gz_xe_set_fee_cap(&X, 1);
+    dated_set(stake, TIP + 34, 0);
+    memcpy(HOLD, step_txid(3), 32);
+    HOLD_ON = 1;
+    begin(GZ_XE_WHY_USER);
+    for (int b = 0; b < 20 && gz_xe_step_state(&X, 2) < GZ_XE_ST_CONFIRMED; b++) block();
+    CHECK(gz_xe_step_state(&X, 2) >= GZ_XE_ST_CONFIRMED);
+    for (int b = 0; b < 3; b++) block();
+    CHECK(children_of(0) == 0 && children_of(1) == 0 && children_of(2) == 0);
+    CHECK(children_of(3) >= 3);                        /* a child every tip, each at the whole stake */
+    for (size_t k = 0; k < NCC; k++) CHECK(CC[k].fee == stake);
+    CHECK(count_log("exit_spend_asked") == 1);         /* one record per step and fee, not one a tip */
+    CHECK(dated_spends(&fee, NULL) == 1 && fee == stake + fp);
+    CHECK(last_child(c) && memcmp(c, PLAN.step[3].child_txid, 32) == 0);   /* the anchor-only child instead */
+    CHECK(X.n_asked == 0);                             /* off the shared asked ring */
+    restart(first);
+    CHECK(X.n_asked == 0);                             /* nor put there at load */
+    HOLD_ON = 0;
+    EST = 0;
 }
 
 /* D-cyc-10 (rev260b M1's probe): sixty eviction reports with distinct
@@ -8714,6 +8863,8 @@ int main(void)
     test_dated_foreign();
     test_dated_past();
     test_dated_room();
+    test_dated_falling();
+    test_dated_asked();
     test_dated_flood();
     test_dated_infeasible();
     test_dated_unspent();

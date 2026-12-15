@@ -576,6 +576,7 @@ typedef struct {
     } dc[GZ_XE_MAX_STEPS];
     uint8_t unprot_noted;                      /* exit_dated_unprotected given this incarnation */
     uint8_t past_noted;                        /* exit_dated_past given for this deadline (D-cyc-8) */
+    uint32_t told_deadline;                    /* the last deadline told with a stake (rev260c L2) */
     uint8_t child_buf[GZ_XE_MAX_BUMP];
 } gz_xe_t;
 

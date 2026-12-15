@@ -83,12 +83,16 @@ int gz_xc_bid(const gz_xc_path_t *p, uint32_t tip, uint32_t k, uint32_t estimate
     share = gz_xc_share(p, tip, k);
     b->limit = share > reserve ? share - reserve : 0;               /* increments inside the share (rule 5) */
     if (b->limit < b->start_fee) b->limit = b->start_fee;           /* never below its start fee (terms) */
-    /* D-cyc-9: the floor never takes the path past what it may still spend,
-     * the late budget less what it paid (below the stake less it): not even
-     * the start fee fits, no bid (the anchor-only child, unprotected) */
+    /* D-cyc-9 as amended: bid only while the whole remaining path fits what
+     * it may still spend, k start fees at today's estimate inside the late
+     * budget less paid, judged afresh at every tip (a falling estimate bids
+     * again); the step that completes the path (k = 1) may spend up to the
+     * stake less paid. Otherwise no bid (the anchor-only child, unprotected):
+     * never part of the path paid and then dropped (rev260c H1) */
     late = p->stake / 100u * GZ_XC_LATE_PCT + p->stake % 100u * GZ_XC_LATE_PCT / 100u;
     room = late > p->paid ? late - p->paid : 0;
-    if (b->start_fee > room) return 0;
+    if (k == 1) room = p->stake > p->paid ? p->stake - p->paid : 0;
+    if (b->start_fee > room / k) return 0;
     b->fee = b->climb_fee > b->start_fee ? b->climb_fee : b->start_fee;
     b->at_limit = b->fee >= b->limit;
     if (b->fee > b->limit) b->fee = b->limit;                       /* a step spends at most its share */

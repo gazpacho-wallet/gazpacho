@@ -1227,12 +1227,13 @@ static void step_cost(gz_xe_t *x, size_t i, uint64_t *in, uint64_t *paid, uint64
 
 void gz_xe_set_dated(gz_xe_t *x, const gz_xe_dated_t *d)
 {
-    uint32_t was;
     if (!x) return;
-    was = x->dated.deadline;
     memset(&x->dated, 0, sizeof x->dated);
     if (d && d->stake) x->dated = *d;
-    if (x->dated.deadline != was) x->past_noted = 0;   /* re-told unchanged: not noted again (rev260b L1) */
+    /* re-told unchanged, even with the stake cleared between: not noted
+     * again (rev260b L1, rev260c L2); the last deadline told is kept apart */
+    if (x->dated.stake && x->dated.deadline != x->told_deadline) x->past_noted = 0;
+    if (x->dated.stake) x->told_deadline = x->dated.deadline;
     if (!x->dated.stake) { x->path_on = 0; return; }
     if (x->path_on) {                              /* a new stake or date: the climb and what was paid stay */
         x->path.stake = x->dated.stake;
@@ -1485,10 +1486,12 @@ static gz_status_t dated_push(gz_xe_t *x, size_t i, gz_action_list_t *out)
     }
     v = gz_fc_judge_bump(fp, fee, x->fee_cap, x->dated.stake);
     if (v == GZ_FC_ASK) {
-        /* Not reached while D-cyc-9 holds (every fee below the stake less
-         * paid, so the judge rescues); kept, failing closed: one record per
-         * step and fee, never one a tip for a fresh txid, and none in the
-         * asked ring the sweeps and bumps share (rev260b L2) */
+        /* Reached only when the step that completes the path bids the whole
+         * stake with nothing paid before it (D-cyc-9 as amended: every other
+         * fee is below the stake less paid, so the judge rescues) and the
+         * package passes the cap: one record per step and fee, never one a
+         * tip for a fresh txid, and none in the asked ring the sweeps and
+         * bumps share (rev260b L2; test_dated_asked) */
         if (x->dc[i].asked_fee != fee) {
             x->dc[i].asked_fee = fee;
             if ((st = spend_note(x, GZ_XE_SPEND_DATED, txid, back, gz_fc_package(fp, fee), GZ_FC_ASK, x->dated.stake,

@@ -17,7 +17,7 @@
  *     the honest side paying nothing: once the date can no longer be met
  *     the member stops (D-cyc-8 as amended); with ONE
  *     SHARED budget (a step may take all that is left: the rule switched off)
- *     the stake is stolen for 22,227 (the drain: ramp one step, release it,
+ *     the stake is stolen for 22,347 (the drain: ramp one step, release it,
  *     stall the rest), so the split is required; and with no climb at all
  *     (5.4 as first written: the estimate every block) it is stolen for
  *     1,829;
@@ -122,21 +122,38 @@ static void test_bid(void)
     {
         gz_xc_path_t q;
         CHECK(gz_xc_begin(&q, 10000, 1034, 6, 1000, 5, 0));
-        CHECK(gz_xc_bid(&q, 1000, 5, 10000, V, 17, 16, &b));     /* share 500, start 3,200 - 17 */
-        CHECK(b.start_fee == 3183 && b.limit == 3183 && b.fee == 3183 && b.at_limit);
-        CHECK(!gz_xc_protected(&q, 3183));
+        CHECK(gz_xc_bid(&q, 1000, 5, 5000, V, 17, 16, &b));      /* share 500, start 1,600 - 17 (x5 inside 9,000) */
+        CHECK(b.start_fee == 1583 && b.limit == 1583 && b.fee == 1583 && b.at_limit);
+        CHECK(!gz_xc_protected(&q, 1583));
         CHECK(gz_xc_protected(&q, 500));
         CHECK(!gz_xc_protected(&q, 501));
-        /* D-cyc-9: the floor never past what the path may still spend, the late
-         * budget (9,000) less paid; the stake (10,000) is not the bound */
+        /* D-cyc-9 as amended: a step is bid only while the whole remaining
+         * path fits, k start fees inside the late budget (9,000) less paid;
+         * never judged one step at a time (rev260c H1) */
         q.n = 4;
-        CHECK(gz_xc_bid(&q, 1000, 4, 28000, V, 17, 16, &b));     /* start 8,960 - 17 */
-        CHECK(b.start_fee == 8943 && b.fee == 8943);
-        CHECK(!gz_xc_bid(&q, 1000, 4, 30000, V, 17, 16, &b));    /* start 9,600 - 17: past 9,000 */
-        q.paid = 6000;                                           /* room 3,000 */
-        CHECK(!gz_xc_bid(&q, 1000, 4, 10000, V, 17, 16, &b));
-        q.paid = 5817;                                           /* room 3,183: the start fits */
-        CHECK(gz_xc_bid(&q, 1000, 4, 10000, V, 17, 16, &b) && b.fee == 3183);
+        CHECK(gz_xc_bid(&q, 1000, 4, 7000, V, 17, 16, &b));      /* start 2,240 - 17; x4 = 8,892 */
+        CHECK(b.start_fee == 2223 && b.fee == 2223);
+        CHECK(!gz_xc_bid(&q, 1000, 4, 7100, V, 17, 16, &b));     /* 2,255 x 4 = 9,020: past 9,000 */
+        CHECK(!gz_xc_bid(&q, 1000, 4, 7250, V, 17, 16, &b));     /* 2,303 x 4 = 9,212: inside the stake only */
+        CHECK(!gz_xc_bid(&q, 1000, 4, 28000, V, 17, 16, &b));    /* one step fits (8,943), the path does not */
+        CHECK(!gz_xc_bid(&q, 1000, 4, 30000, V, 17, 16, &b));
+        q.paid = 2223;                                           /* room 6,777: 3 x 2,223 = 6,669 fits */
+        CHECK(gz_xc_bid(&q, 1000, 3, 7000, V, 17, 16, &b) && b.fee == 2223);
+        q.paid = 2332;                                           /* room 6,668: one short */
+        CHECK(!gz_xc_bid(&q, 1000, 3, 7000, V, 17, 16, &b));
+        CHECK(gz_xc_bid(&q, 1000, 3, 6000, V, 17, 16, &b) && b.fee == 1903);   /* a falling estimate bids again */
+        /* the step that completes the path: up to the stake (10,000) less paid */
+        q.paid = 0;
+        CHECK(gz_xc_bid(&q, 1000, 1, 30000, V, 17, 16, &b) && b.fee == 9583);  /* past 9,000, inside the stake */
+        CHECK(gz_xc_bid(&q, 1000, 1, 31303, V, 17, 16, &b) && b.fee == 10000); /* the whole stake: the judge asks */
+        CHECK(!gz_xc_bid(&q, 1000, 1, 31306, V, 17, 16, &b));   /* 10,001 */
+        q.paid = 5000;                                           /* room 5,000 */
+        CHECK(gz_xc_bid(&q, 1000, 1, 15000, V, 17, 16, &b) && b.fee == 4783);
+        CHECK(!gz_xc_bid(&q, 1000, 1, 16000, V, 17, 16, &b));   /* 5,103 */
+        q.paid = 9500;                                           /* past the late budget, inside the stake */
+        CHECK(gz_xc_bid(&q, 1000, 1, 1600, V, 17, 16, &b) && b.fee == 495);
+        q.paid = 10000;
+        CHECK(!gz_xc_bid(&q, 1000, 1, 0, V, 17, 16, &b));       /* nothing left, not even 19 */
         CHECK(gz_xc_begin(&q, 1000, 1034, 6, 1000, 5, 0));
         CHECK(!gz_xc_bid(&q, 1000, 5, 10000, V, 17, 16, &b));    /* a small stake: not even the start */
     }
@@ -271,7 +288,7 @@ static void test_attack(void)
     CHECK(o.honest <= 90000);                       /* never past the late budget */
     /* one shared budget (the split switched off): the drain steals it */
     o = cheapest(100000, 34, RULE_SHARED, h);
-    CHECK(o.att == 22227 && o.honest == 89984);
+    CHECK(o.att == 22347 && o.honest == 89984);
     CHECK(h[0] == 8 && h[1] == 0 && h[2] == 21);
     CHECK(o.att < 100000);
     /* no climb (5.4 as first written): stolen for next to nothing */

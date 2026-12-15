@@ -94,9 +94,11 @@ typedef struct {
  * step's own fee. `reserve` is kept inside the share for the increments a
  * seen eviction may still add (5.4 rule 5). 1, or 0: bad arguments; tip + k
  * past the path's date, which it can then no longer meet (D-cyc-8, the dated
- * rule stops there); or the start fee above what the path may still spend,
- * the late budget less paid (D-cyc-9: fail closed). The limit is then never
- * above that room: the share is inside it, and the floor is checked. */
+ * rule stops there); or the remaining path not fitting what it may still
+ * spend: k start fees at this estimate above the late budget less paid, or
+ * for the step that completes the path (k = 1) its start fee above the stake
+ * less paid (D-cyc-9 as amended: fail closed). The fee is then never above
+ * that room: the share is inside it, and the floor is checked. */
 int gz_xc_bid(const gz_xc_path_t *p, uint32_t tip, uint32_t k, uint32_t estimate, uint32_t vsize, uint64_t parent_fee,
               uint64_t reserve, gz_xc_bid_t *b);
 

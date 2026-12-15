@@ -349,7 +349,7 @@ cyc-bid-past-date ## exit_cycle.c ## if ((uint64_t)tip + k > p->date) return 0; 
 cyc-bid-past-date-only ## exit_cycle.c ## if ((uint64_t)tip + k > p->date) return 0; ## if ((uint64_t)tip > p->date) return 0;
 cyc-climb-wraps ## exit_cycle.c ## climb > (RATE_CAP >> p->L) ## climb << p->L > RATE_CAP
 # review B of #260 (rev260b H1, M1-M3, L1-L4)
-cyc-room-ignored ## exit_cycle.c ## if (b->start_fee > room) return 0; ## (void)room;
+cyc-room-ignored ## exit_cycle.c ## if (b->start_fee > room / k) return 0; ## (void)room;
 cyc-room-stake ## exit_cycle.c ## room = late > p->paid ? late - p->paid : 0; ## room = p->stake > p->paid ? p->stake - p->paid : 0;
 cyc-room-unpaid ## exit_cycle.c ## room = late > p->paid ? late - p->paid : 0; ## room = late;
 dated-unspent-counted ## exit_engine.c ## if (!f->known) return f->watched && f->synced ? 0 : x->dc[i].max_fee; ## if (!f->known) return x->dc[i].max_fee;
@@ -362,8 +362,18 @@ dated-evict-at-unset ## exit_engine.c ## x->dc[i].evict_at = x->tip + 1u; ## (vo
 dated-due-ge ## exit_engine.c ## else if (h > due) { ## else if (h >= due) {
 dated-incr-fixed ## exit_engine.c ## incr = x->dated.incr_relay ? x->dated.incr_relay : GZ_XE_INCR_RELAY; ## incr = GZ_XE_INCR_RELAY;
 dated-past-plus1 ## exit_engine.c ## if ((uint64_t)x->tip + k > x->dated.deadline) return ## if ((uint64_t)x->tip + k > (uint64_t)x->dated.deadline + 1u) return
-dated-past-renoted ## exit_engine.c ## if (x->dated.deadline != was) x->past_noted = 0; ## x->past_noted = 0;
-dated-past-never-renoted ## exit_engine.c ## if (x->dated.deadline != was) x->past_noted = 0; ## (void)was;
+dated-past-renoted ## exit_engine.c ## if (x->dated.stake && x->dated.deadline != x->told_deadline) x->past_noted = 0; ## x->past_noted = 0;
+dated-past-never-renoted ## exit_engine.c ## if (x->dated.stake && x->dated.deadline != x->told_deadline) x->past_noted = 0; ## (void)0;
+# review C of #260 (rev260c H1, L2, the refusal branch)
+cyc-path-one-step ## exit_cycle.c ## if (b->start_fee > room / k) return 0; ## if (b->start_fee > room) return 0;
+cyc-path-ge ## exit_cycle.c ## if (b->start_fee > room / k) return 0; ## if (b->start_fee >= room / k) return 0;
+cyc-last-late ## exit_cycle.c ## if (k == 1) room = p->stake > p->paid ? p->stake - p->paid : 0; ## (void)0;
+cyc-last-every ## exit_cycle.c ## if (k == 1) room = p->stake ## if (k >= 1) room = p->stake
+cyc-last-unpaid ## exit_cycle.c ## if (k == 1) room = p->stake > p->paid ? p->stake - p->paid : 0; ## if (k == 1) room = p->stake;
+dated-past-cleared-renotes ## exit_engine.c ## if (x->dated.stake && x->dated.deadline != x->told_deadline) ## if (x->dated.deadline != x->told_deadline)
+dated-past-told-cleared ## exit_engine.c ## if (x->dated.stake) x->told_deadline = x->dated.deadline; ## x->told_deadline = x->dated.deadline;
+dated-asked-every ## exit_engine.c ## if (x->dc[i].asked_fee != fee) { ## if (1) {
+dated-load-ask-ring ## exit_engine.c ## if (!x->have_plan || v.data[0] == GZ_FC_ASK) return GZ_OK; ## if (v.data[0] == GZ_FC_ASK) (void)asked_before(x, id.data);\n            if (!x->have_plan || v.data[0] == GZ_FC_ASK) return GZ_OK;
 # --- B0-1: the kickoff payout in the walk, its budget, the spike bump
 b0-1-walk-skips-kp ## exit_engine.c ##     for (k = 0; k <= L; k++) {\n        if (node_conf(x, k) >= 1) continue; ##     for (k = 0; k < L; k++) {\n        if (node_conf(x, k) >= 1) continue;
 b0-1-below-not-kp ## exit_engine.c ## if (k + 1u == L && (j = pay_on_input(x, L)) >= 0) return x->held.p[j].own_amount; ## 
