@@ -866,15 +866,19 @@ static int FC_ON[NN];
 
 static int fc_point(uint8_t tag, uint32_t i, uint8_t out[33])
 {
-    uint8_t sk[32];
+    /* the generator times a fixed factor: public points only, no secret key here */
+    static const uint8_t g[33] = {0x02, 0x79, 0xbe, 0x66, 0x7e, 0xf9, 0xdc, 0xbb, 0xac, 0x55, 0xa0, 0x62, 0x95,
+                                  0xce, 0x87, 0x0b, 0x07, 0x02, 0x9b, 0xfc, 0xdb, 0x2d, 0xce, 0x28, 0xd9, 0x59,
+                                  0xf2, 0x81, 0x5b, 0x16, 0xf8, 0x17, 0x98};
+    uint8_t f[32];
     secp256k1_pubkey pk;
     size_t n = 33;
-    memset(sk, 0, sizeof sk);
-    sk[0] = 0x11;
-    sk[29] = tag;
-    sk[30] = (uint8_t)(i >> 8);
-    sk[31] = (uint8_t)(i + 1u);
-    if (!secp256k1_ec_pubkey_create(TCTX, &pk, sk)) return 0;
+    memset(f, 0, sizeof f);
+    f[0] = 0x11;
+    f[29] = tag;
+    f[30] = (uint8_t)(i >> 8);
+    f[31] = (uint8_t)(i + 1u);
+    if (!secp256k1_ec_pubkey_parse(TCTX, &pk, g, 33) || !secp256k1_ec_pubkey_tweak_mul(TCTX, &pk, f)) return 0;
     return secp256k1_ec_pubkey_serialize(TCTX, out, &n, &pk, SECP256K1_EC_COMPRESSED);
 }
 
