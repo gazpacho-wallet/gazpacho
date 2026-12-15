@@ -26,9 +26,15 @@ regtest (exits 77 without bitcoind): S1 at host + 3 through three faults:
   - beta holds every request of the final ledger unanswered for 20 s: each
     request is cut off at --ledger-timeout-s 3 and asked again of beta, and the
     ledger still needs both servers.
+  - alpha's tip held 4 blocks behind for 8 s from m2's start (F8, signet run
+    3: two blocks a minute apart): m2's start is refused "cannot read the
+    chain tip: servers-disagree" and started again.
   The run must pass with the coin asked for and paid once (one coin at the
   host's address, from the chain), and S1's amounts to the satoshi: 100,000 =
   16 + 17,173 change + 82,811; the two root-output spends return 82,528.
+  Then a second S1 whose alpha stays behind from m2's start on: the driver
+  gives up after its patience (NetworkDown) and stops the host and m1 it had
+  started; nothing of that run is left running, no member joined.
 """
 import importlib.util
 import json
@@ -221,8 +227,9 @@ count = os.path.join(os.path.dirname(os.path.abspath(__file__)), "starts")
 n = len(open(count).read().splitlines()) + 1 if os.path.exists(count) else 1
 open(count, "a").write("start\n")
 if n <= int(os.environ.get("REFUSE", "0")):
-    sys.stderr.write("gazpacho: cannot check the chain server http://127.0.0.1:1: unreachable\n")
-    sys.exit(4)
+    sys.stderr.write(os.environ.get("REFUSE_LINE", "gazpacho: cannot check the chain server http://127.0.0.1:1: "
+                                    "unreachable") + "\n")
+    sys.exit(5)
 if os.environ.get("OTHER"):
     sys.stderr.write("gazpacho: the chain server http://127.0.0.1:1 is on mainnet, not signet: refused\n")
     sys.exit(4)
@@ -294,6 +301,88 @@ def start_checks(d, work):
               "refused past the patience: NetworkDown (resumable), nothing left running (%s)" % down)
     finally:
         os.environ.pop("REFUSE", None)
+    tip_refusal_checks(d, work)
+    give_up_checks(d, work)
+
+
+def tip_refusal_checks(d, work):
+    """F8 (signet run 3): a start refused because the servers' first tip read disagreed (blocks a minute
+    apart) is started again like a server that did not answer; a tip read that failed for a lasting reason
+    is not."""
+    for verdict in ("servers-disagree", "no-quorum", "server-lagging", "unreachable"):
+        clear_starts(work)
+        rec = Rec()
+        chain = FakeChain(rec)
+        w = FakeWorld.make(d, work, chain, REFUSING)
+        os.environ.update(REFUSE="2", REFUSE_LINE="gazpacho: cannot read the chain tip: %s" % verdict)
+        try:
+            p = w._start("m2", "member", ())
+            ready = p.wait_for(r"ready incarnation=", timeout=10) is not None
+            refusals = rec.get("start_refusals", [])
+            with open(os.path.join(work, "starts")) as f:
+                starts = len(f.read().splitlines())
+            check(ready and starts == 3 and [r["try"] for r in refusals] == [1, 2]
+                  and all(r["who"] == "m2" and verdict in r["why"] for r in refusals) and w.procs == [p]
+                  and chain.ups == 3,
+                  "m2's start refused twice (cannot read the chain tip: %s): started again after the servers were "
+                  "asked again, the third start runs (%d starts)" % (verdict, starts))
+            p.stop()
+        finally:
+            os.environ.pop("REFUSE", None)
+            os.environ.pop("REFUSE_LINE", None)
+    for verdict in ("malformed", "wrong-network", "bad-proof"):
+        clear_starts(work)
+        rec = Rec()
+        w = FakeWorld.make(d, work, FakeChain(rec), REFUSING)
+        os.environ.update(REFUSE="1", REFUSE_LINE="gazpacho: cannot read the chain tip: %s" % verdict)
+        try:
+            p = w._start("m2", "member", ())
+            with open(os.path.join(work, "starts")) as f:
+                starts = len(f.read().splitlines())
+            check(starts == 1 and not rec.get("start_refusals") and p.exit_code(10) == 5,
+                  "a tip read refused for %s is not retried: started once, left to the caller's checks" % verdict)
+        finally:
+            os.environ.pop("REFUSE", None)
+            os.environ.pop("REFUSE_LINE", None)
+    clear_starts(work)
+
+
+def clear_starts(work):
+    try:
+        os.remove(os.path.join(work, "starts"))
+    except FileNotFoundError:
+        pass
+
+
+def give_up_checks(d, work):
+    """On giving up (a member refused past the patience), the driver stops every program it started:
+    the host already running is not left behind (F8 left the host and three members running)."""
+    del d.STARTED[:]
+    rec = Rec()
+    ch = FakeChain(rec)
+    ch.patience_s = 1
+    w = FakeWorld.make(d, work, ch, REFUSING)
+    h = w._start("host", "host", ())          # the first start runs (REFUSE not set)
+    m1 = w._start("m1", "member", ())
+    os.environ.update(REFUSE="99", REFUSE_LINE="gazpacho: cannot read the chain tip: servers-disagree")
+    try:
+        try:
+            w._start("m2", "member", ())
+            down = None
+        except d.NetworkDown as e:
+            down = str(e)
+    finally:
+        os.environ.pop("REFUSE", None)
+        os.environ.pop("REFUSE_LINE", None)
+    running = h.p.poll() is None and m1.p.poll() is None
+    n = d.stop_started(rec)
+    check(down is not None and "servers-disagree" in down and running and n == 2
+          and h.p.poll() is not None and m1.p.poll() is not None and not d.STARTED
+          and any("stopped the 2 programs it started" in x and "host-" in x and "m1-" in x for x in rec.lines),
+          "m2 refused past the patience: NetworkDown; the host and m1, still running, are stopped and named "
+          "(%s; stopped %d)" % (down, n))
+    check(d.stop_started(rec) == 0, "stopping again finds nothing left")
+    clear_starts(work)
 
 
 OPENER = r'''
@@ -398,6 +487,7 @@ def regtest(exe, work, gzc, bindir):
     a = [sys.executable, "-I", DRIVER, "--chain", "regtest", "--bitcoin-bin", bindir, "--program", exe,
          "--chain-tool", gzc, "--milestone", "s1", "--out", out,
          "--test-outage", "program-start-host:alpha:20", "--test-outage", "host-key:all:100",
+         "--test-behind", "program-start-m2:alpha:8",
          "--test-hang", "ledger-s1:beta:20", "--ledger-timeout-s", "3", "--ledger-retries", "6"]
     r = subprocess.run(a, capture_output=True, text=True, timeout=2400)
     try:
@@ -410,10 +500,15 @@ def regtest(exe, work, gzc, bindir):
                  % res["failures"][:3]):
         print((r.stdout + r.stderr)[-4000:])
     refusals = x.get("start_refusals", [])
-    check(len(refusals) >= 1 and all(e["who"] == "host" for e in refusals)
-          and all("cannot check the chain server" in e["why"] for e in refusals),
+    host = [e for e in refusals if e["who"] == "host"]
+    m2 = [e for e in refusals if e["who"] == "m2"]
+    check(len(host) >= 1 and all("cannot check the chain server" in e["why"] for e in host),
           "alpha gone between the driver's check and the host's own: the host's start refused %d time(s), started "
-          "again (%s)" % (len(refusals), [e["why"][:60] for e in refusals]))
+          "again (%s)" % (len(host), [e["why"][:60] for e in host]))
+    check(len(m2) >= 1 and all("cannot read the chain tip: servers-disagree" in e["why"] for e in m2)
+          and len(host) + len(m2) == len(refusals),
+          "alpha's tip 4 blocks behind as m2 starts (F8, signet run 3): m2's start refused %d time(s) for "
+          "servers-disagree, started again, and the run goes on (%s)" % (len(m2), [e["why"][:60] for e in m2]))
     check(x.get("open_refusals", 0) >= 1,
           "every server gone just after the host started: the lobby open answered coins_unknown %s time(s) and was "
           "sent again until it opened" % x.get("open_refusals"))
@@ -434,7 +529,70 @@ def regtest(exe, work, gzc, bindir):
           and all(s["locktime"] == x.get("L") for s in sw),
           "S1's amounts: coin 100,000 = change %s + factory %s (+ 16 fee); two spends at L return %s (82,811 - 17 - "
           "240 - 26)" % (x.get("change_sat"), x.get("amount"), back))
+    give_up_regtest(exe, work, gzc, bindir)
     return check.result("program_driver_retry", work)
+
+
+def running_under(folder):
+    """The processes whose command line names `folder` (the programs a driver started there)."""
+    found = []
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open("/proc/%s/cmdline" % pid, "rb") as f:
+                line = f.read().replace(b"\0", b" ").decode(errors="replace")
+        except OSError:
+            continue
+        if folder in line:
+            found.append((int(pid), line[:160]))
+    return found
+
+
+def give_up_regtest(exe, work, gzc, bindir):
+    """F8 (signet run 3): a member's start refused past the patience (alpha's tip held 4 blocks behind
+    from m2's start on): the driver fails closed with NetworkDown before any JOIN, and stops the host and
+    m1 it had started: nothing of the run is left running, nothing was signed or sent."""
+    out = os.path.join(work, "giveup")
+    a = [sys.executable, "-I", DRIVER, "--chain", "regtest", "--bitcoin-bin", bindir, "--program", exe,
+         "--chain-tool", gzc, "--milestone", "s1", "--out", out, "--net-patience-s", "40",
+         "--test-behind", "program-start-m2:alpha:900"]
+    r = subprocess.run(a, capture_output=True, text=True, timeout=1200)
+    try:
+        with open(os.path.join(out, "results.json")) as f:
+            res = json.load(f)
+    except (OSError, ValueError):
+        res = {"result": "missing", "failures": ["no results.json"], "values": {}}
+    left = running_under(out)
+    try:
+        with open(os.path.join(out, "WALKTHROUGH.md")) as f:
+            walk = f.read()
+    except OSError:
+        walk = ""
+    x = res["values"]
+    m2 = [e for e in x.get("start_refusals", []) if e["who"] == "m2"]
+    if not check(r.returncode == 1 and res["result"] == "fail"
+                 and any("NetworkDown" in f and "m2's start was refused" in f and "servers-disagree" in f
+                         for f in res["failures"]) and len(m2) >= 2,
+                 "m2 refused for servers-disagree past the patience (40 s, %d tries): the driver fails closed with "
+                 "NetworkDown (%s)" % (len(m2), res["failures"][-1:])):
+        print((r.stdout + r.stderr)[-3000:])
+    check(not left and "stopped the 2 programs it started that still ran" in walk and "host-1" in walk
+          and "m1-1" in walk,
+          "on giving up the driver stopped the host and m1 it had started: nothing of the run left running (%s)"
+          % (left[:3],))
+    try:
+        with open(os.path.join(out, "state.json")) as f:
+            steps = json.load(f).get("steps", {})
+    except (OSError, ValueError):
+        steps = {"unreadable": 1}
+    check("lobby-start" in steps and "joined" not in steps,
+          "the lobby started, the members' start failed closed before any JOIN (steps %s)" % sorted(steps))
+    for pid, _ in left:
+        try:
+            os.kill(pid, 9)
+        except OSError:
+            pass
 
 
 def main():

@@ -293,13 +293,39 @@ def lobby_port(seed, path=EPHEMERAL_RANGE):
     return None
 
 
-class PortBusy(RuntimeError):
-    pass
+# Every program this driver started (World._spawn), whichever World started it: whatever ends the
+# driver (a check that failed, NetworkDown past the patience, any exception), main() stops those still
+# running, so no host or member is left running without its driver (F8, signet run 3).
+STARTED = []
+
+
+def stop_started(rec):
+    """Stops every program this driver started that still runs; logs who. The number stopped."""
+    left = [p for p in STARTED if p and p.p.poll() is None]
+    if left:
+        kill_all(left)
+        for p in left:
+            try:
+                p.p.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                pass
+        try:
+            rec.log("driver", "stopped the %d program%s it started that still ran: %s" % (
+                len(left), "" if len(left) == 1 else "s", ", ".join(p.name for p in left)))
+        except OSError:
+            pass                # a closed terminal: the programs are stopped all the same
+    del STARTED[:]
+    return len(left)
 
 
 # A program's start refused because a chain server did not answer its first question (program/pchain.c,
-# client_open): nothing of the program ran, so it is started again. Any other refusal is not retried.
-REFUSED_START = r"gazpacho: cannot check the chain server "
+# client_open), or because its servers' first tip read gave a passing verdict (gzp_chain_open: the
+# servers' tips a block apart as one arrives, "servers-disagree"; too few answered, "no-quorum"; one
+# behind, "server-lagging"; none reached, "unreachable"): nothing of the program ran, so it is started
+# again (bounded by the backend's patience). Any other refusal (another network, a malformed answer) is
+# not retried.
+REFUSED_START = (r"gazpacho: (?:cannot check the chain server |cannot read the chain tip: "
+                 r"(?:servers-disagree|no-quorum|server-lagging|unreachable)\b)")
 COINS_UNKNOWN = r"command-result id=\S+ status=409 error=coins_unknown"
 OPEN_REFUSED = r"command-result id=\S+ status=4\d\d error=\S+"
 
@@ -452,6 +478,9 @@ class StartGate:
 # that says "busy" (rate limits and gateway errors). Any other answer (200, 400, 404) is the server's word.
 TRANSIENT_HTTP = (408, 425, 429, 500, 502, 503, 504)
 # gz-chain's verdicts that mean "not reached", not "refused" (ports/chain/chain.c).
+# --test-behind: how far a look-alike's tip is held back; more than the programs' allowed lag
+# (GZ_MULTI_LAG_MAX_BLOCKS, 3), so their first tip read says servers-disagree.
+BEHIND_BLOCKS = 4
 TRANSIENT_VERDICTS = ("unreachable", "no-quorum", "server-lagging")
 NODE_KEY = "node:"           # the sources' key of our own node (its RPC), beside the servers' URLs
 # The node's RPC methods the driver may call: reads, and sendrawtransaction (runbook 4: never a wallet call).
@@ -969,15 +998,20 @@ class RegtestBackend(Backend):
 
     def outage(self, who, seconds, how="drop"):
         """--test-outage: the look-alikes named (all, alpha or beta) drop every connection for `seconds`;
-        --test-hang (how "hang"): they hold every request unanswered for that long."""
+        --test-hang (how "hang"): they hold every request unanswered for that long; --test-behind (how
+        "behind"): they show a tip BEHIND_BLOCKS below the chain's (more than the programs' allowed lag, so
+        a program reading both tips then says servers-disagree, as two servers a block apart can)."""
         shims = [s for s in self.shims if who in ("all", s.operator)]
         for s in shims:
-            s.control(**{how: True if how == "drop" else seconds})
+            if how == "behind":
+                s.control(freeze_at=s.node.tip() - BEHIND_BLOCKS)
+            else:
+                s.control(**{how: True if how == "drop" else seconds})
         self.outages = getattr(self, "outages", 0) + 1
 
         def end():
             for s in shims:
-                s.control(**{how: None})
+                s.control(**{"freeze_at" if how == "behind" else how: None})
             self.outages -= 1
         t = threading.Timer(seconds, end)
         t.daemon = True
@@ -1214,6 +1248,7 @@ class World(lobby.World):
         self.runs[who] = self.runs.get(who, 0) + 1
         p = Proc("%s-%d" % (who, self.runs[who]), self.args(who, role) + list(extra), self.logs, stdin=True)
         self.procs.append(p)
+        STARTED.append(p)
         return p
 
     def _refused_again(self, who, line, start, n):
@@ -1388,7 +1423,12 @@ def start_lobby(ctx, n, fund_sat, host_extra=(), member_extra=None, life=(LIFETI
         names = ["m%d" % i for i in range(1, n + 1)]
         member_extra = member_extra or {}
         ms = {k: w.member(k, *(member_args(chain) + list(member_extra.get(k, ())))) for k in names}
-        rec.check(all(lobby.started(p) for p in ms.values()), "%d members start" % n)
+        if not rec.check(all(lobby.started(p) for p in ms.values()), "%d members start" % n):
+            # Nothing is joined to a member that did not start (a JOIN written to an ended program was
+            # F8's BrokenPipeError); main() stops the programs started so far. No round has begun: no
+            # coin is committed, the run is recovered as runbook 6 says.
+            raise RuntimeError("a member did not start (%s): nothing was joined, signed or sent" % ", ".join(
+                k for k in names if ms[k].p.poll() is not None or ms[k].find(r"ready incarnation=")[0] is None))
         for k in names:
             w.join(ms[k], t)
         rec.finish("joined", tag=t.tag, scope=t.scope.hex(), E_life=life[0] + life[1])
@@ -2827,8 +2867,8 @@ def hooks(rec, chain, outages, restart_after):
                 rec.state["values"]["test_outages_fired"] = sorted(fired)
                 rec.save()
                 rec.log("driver", "test: the servers %s %s for %d s, from now (after step %s)"
-                        % (who, "drop every connection" if how == "drop" else "hold every request unanswered",
-                           secs, step))
+                        % (who, {"drop": "drop every connection", "hang": "hold every request unanswered",
+                                 "behind": "show a tip %d blocks behind" % BEHIND_BLOCKS}[how], secs, step))
                 chain.outage(who, secs, how)
         if restart_after and step == restart_after:
             raise TestRestart()
@@ -2900,6 +2940,9 @@ def main():
     ap.add_argument("--test-hang", action="append", default=[], metavar="STEP:WHO:SECONDS",
                     help="regtest: once STEP is recorded, the look-alikes WHO (all, alpha, beta) hold every request "
                          "unanswered for SECONDS")
+    ap.add_argument("--test-behind", action="append", default=[], metavar="STEP:WHO:SECONDS",
+                    help="regtest: once STEP is recorded, the look-alikes WHO (all, alpha, beta) show a tip %d blocks "
+                         "behind for SECONDS (a program starting then is refused: servers-disagree)" % BEHIND_BLOCKS)
     ap.add_argument("--fee-rate", type=float, default=0.1, help="sat/vB; only 0.1 is accepted (the owner's rule)")
     args = ap.parse_args()
     if args.list:
@@ -2915,17 +2958,17 @@ def main():
     if args.test_interrupt_recover and (args.chain != "regtest" or args.milestone not in ("life", "wide")):
         ap.error("--test-interrupt-recover is for life and wide on regtest")
     if args.chain != "regtest" and (args.test_node_rpc or args.test_outage or args.test_restart_after
-                                    or args.test_resume_checked or args.test_hang):
-        ap.error("--test-node-rpc, --test-outage, --test-hang, --test-restart-after and --test-resume-checked are "
-                 "for regtest")
+                                    or args.test_resume_checked or args.test_hang or args.test_behind):
+        ap.error("--test-node-rpc, --test-outage, --test-hang, --test-behind, --test-restart-after and "
+                 "--test-resume-checked are for regtest")
     if args.funding_checked and not resumed_run(args.out):
         ap.error("--funding-checked resumes a run whose funding is in doubt: give its --out")
     outages = []
-    for how, opt in (("drop", args.test_outage), ("hang", args.test_hang)):
+    for how, opt in (("drop", args.test_outage), ("hang", args.test_hang), ("behind", args.test_behind)):
         for o in opt:
             x = o.split(":")
             if len(x) != 3 or x[1] not in ("all", "alpha", "beta") or not x[2].isdigit():
-                ap.error("--test-outage and --test-hang are STEP:all|alpha|beta:SECONDS")
+                ap.error("--test-outage, --test-hang and --test-behind are STEP:all|alpha|beta:SECONDS")
             outages.append((x[0], x[1], int(x[2]), how))
     servers = SIGNET_SERVERS
     if args.server:
@@ -3049,8 +3092,11 @@ def main():
         rec.failures.append(err)
         rec.log("driver", "STOPPED: %s" % err)
     finally:
-        if chain is not None:
-            chain.stop()
+        try:
+            stop_started(rec)       # before the chain: no program outlives its driver (F8, signet run 3)
+        finally:
+            if chain is not None:
+                chain.stop()
     ok = not rec.failures
     res = {"milestone": m.name, "chain": args.chain, "result": "pass" if ok else "fail", "failures": rec.failures,
            "program_sha256": prog_sha, "values": {k: v for k, v in rec.state["values"].items() if k != "tree"}}
