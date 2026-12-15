@@ -534,6 +534,15 @@ jobs:
           fi
           python3 -I tools/spec-vectors.py
 
+  # The handbook (docs/handbook.html) is generated from the Markdown files and
+  # committed. Since 2026-12-15 (ci-flow) a pull request does not commit it:
+  # every docs pull request that did conflicted with the next one on this one
+  # file. So on a pull request and in the merge queue this required check
+  # (its name kept: branch protection requires it) proves only that the
+  # generator still builds the page, and says in a notice whether the
+  # committed page is behind. The strict comparison runs on main's nightly
+  # run and on a dispatch, and fails there until the coordinator regenerates
+  # it with the one command in docs/notes/ci.md, "The handbook".
   handbook:
     name: handbook up to date
     runs-on: ubuntu-24.04
@@ -546,16 +555,26 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/hb"
           "$RUNNER_TEMP/hb/bin/python" -m pip install --quiet --require-hashes -r tools/handbook-requirements.txt
-      - name: Rebuild docs/handbook.html and compare
+      - name: Rebuild docs/handbook.html and compare (strict on the nightly run and a dispatch only)
         # The two lines that carry the build date are the only ones allowed to
-        # differ; everything else must match the committed page.
+        # differ; everything else must match the committed page. A failed
+        # build fails the check on every event.
+        env:
+          STRICT: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
         run: |
           "$RUNNER_TEMP/hb/bin/python" -I tools/build-handbook.py
-          git diff --exit-code \
+          if git diff --quiet \
             -I '^<p class="lead">Every project document in one file\.' \
             -I '^ "built": "[0-9-]*",$' \
-            -- docs/handbook.html \
-            || { echo "::error::docs/handbook.html is stale: run python tools/build-handbook.py and commit it."; exit 1; }
+            -- docs/handbook.html; then
+            echo "docs/handbook.html matches the documents"
+          elif [ "$STRICT" = true ]; then
+            git diff --stat -- docs/handbook.html
+            echo "::error::docs/handbook.html is behind the documents: regenerate it (docs/notes/ci.md, \"The handbook\")."
+            exit 1
+          else
+            echo "::notice::docs/handbook.html is behind the documents; the nightly run on main checks it strictly. Do not commit it in this pull request (CONTRIBUTING.md)."
+          fi
 
   clang:
     name: clang (${{ matrix.name }})
