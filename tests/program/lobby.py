@@ -108,11 +108,20 @@ def th(tag, data):
     return hashlib.sha256(t + t + data).digest()
 
 
+# The ready window: how long the host's check waits for its members' answers. A check
+# that ends with an answer missing fails, and the host runs the next only after a seat
+# event (decision 8), none of which comes in these runs: the lobby then waits for its
+# deadline. On a loaded server (load 8, four cores) a member took a check up to 1.8 s
+# after the host sent it (Release; the median 0.05 s), so 1 s windows failed (program_lobby
+# case 1's second lobby). 5 s leaves room for that and for a sanitizer build's slowness.
+WINDOW_MS = 5000
+
+
 class Terms:
     """T1 for this host's key with three seats, a deadline, a ready window
     and a signing budget of the test's choosing; and T2 for it."""
 
-    def __init__(self, hkey, deadline_in, window_ms=1000, budget_ms=60000):
+    def __init__(self, hkey, deadline_in, window_ms=WINDOW_MS, budget_ms=60000):
         change = {4: bytes.fromhex(hkey), 10: struct.pack(">H", 3), 12: struct.pack(">H", 3),
                   14: struct.pack(">Q", int(time.time()) + deadline_in), 18: struct.pack(">I", window_ms),
                   20: struct.pack(">I", budget_ms)}
@@ -400,9 +409,10 @@ def deadline_restart(exe, work):
         h = w.host("--test-sign-outcome", "unfinished")
         started(h)
         begun = time.time()
-        t, ms, ok = one_lobby(w, h, "unfinished", deadline_in=15)
-        check(ok and state(h, t, "host", 3, timeout=13), "5: the lobby is Signing before its deadline")
-        time.sleep(max(0.0, begun + 17 - time.time()))  # the deadline passes during the round
+        # the deadline leaves room for the members' starts and one ready window (WINDOW_MS)
+        t, ms, ok = one_lobby(w, h, "unfinished", deadline_in=30)
+        check(ok and state(h, t, "host", 3, timeout=28), "5: the lobby is Signing before its deadline")
+        time.sleep(max(0.0, begun + 32 - time.time()))  # the deadline passes during the round
         h.p.kill()
         h.exit_code(10)
         marks = {n: m.mark() for n, m in ms.items()}
