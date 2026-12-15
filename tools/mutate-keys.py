@@ -15,6 +15,8 @@ import os
 import shutil
 import subprocess
 import sys
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
+import mutant_lists  # noqa: E402
 
 TARGETS = ["test_program_keys", "test_program_keys_rare", "fuzz_keys", "test_program_net", "gazpacho-test"]
 TESTS = [  # name, argv (relative to the build), fast ones first
@@ -41,13 +43,12 @@ def unescape(t):
 
 def load(path):
     ms = []
-    with open(path) as f:
-        for line in f:
-            line = line.rstrip("\n")
-            if not line or line.startswith("#"):
-                continue
-            p = line.split("\t")
-            ms.append((p[0], p[1], unescape(p[2]), unescape(p[3]), int(p[4]) if len(p) > 4 else None))
+    for _, line in mutant_lists.lines(path, encoding=None):
+        line = line.rstrip("\n")
+        if not line or line.startswith("#"):
+            continue
+        p = line.split("\t")
+        ms.append((p[0], p[1], unescape(p[2]), unescape(p[3]), int(p[4]) if len(p) > 4 else None))
     return ms
 
 
