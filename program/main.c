@@ -458,9 +458,10 @@ static void check_forged(const gzp_options_t *o)
     job.passphrase = (const uint8_t *)forged;
     job.passphrase_len = sizeof forged - 1;
     st = run_job(&job);
-    memset(&a, 0, sizeof a);
-    gzp_wallet_attempts(wallet, wall_ms(), &a);
-    gzp_log("test-check forged status=%s wrong_in_row=%u", gzp_unlock_status_name(st), a.wrong_in_row);
+    /* The count as the answer gives it, from the attempts file: attempts() reports
+     * the count only while the delay runs, and the delay (whole seconds) can be
+     * over a few ms after the answer. */
+    gzp_log("test-check forged status=%s wrong_in_row=%u", gzp_unlock_status_name(st), job.result.wrong_in_row);
     OPENSSL_cleanse(&job, sizeof job);
 }
 #endif
