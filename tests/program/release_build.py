@@ -34,11 +34,11 @@ import socket  # noqa: E402
 from gzp_harness import Checks, Proc, dump_journal, kill_all, peer_id, ping_payloads, run  # noqa: E402
 
 check = Checks()
-FORBIDDEN = re.compile(r"sim_rng|sim_chacha|gzp_testping|gzp_standin_fail_at|gzp_standin_put_restore|gzp_standin_test_hooks|gzp_keys_lobby_raw")
+FORBIDDEN = re.compile(r"sim_rng|sim_chacha|gzp_testping|gzp_standin_fail_at|gzp_standin_put_restore|gzp_standin_test_hooks|gzp_keys_lobby_raw|gz_sg_test_hold")
 # Each name the release check looks for, and that the test build does have, so
 # that each half of the check can fail (review of PR 27, M5).
-IN_TEST = ("gzp_keys_lobby_raw", "gzp_testping", "gzp_standin_fail_at", "gzp_standin_put_restore", "gzp_standin_test_hooks")
-TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"key-secret epoch=", b"test-send kind=", b"--test-timer-ms", b"--test-start-delay-ms", b"--test-start-hold-file",b"--test-node-error-at",
+IN_TEST = ("gzp_keys_lobby_raw", "gzp_testping", "gzp_standin_fail_at", "gzp_standin_put_restore", "gzp_standin_test_hooks", "gz_sg_test_hold")
+TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"key-secret epoch=", b"test-send kind=", b"--test-timer-ms", b"--test-start-delay-ms", b"--test-start-hold-file", b"--test-node-error-at",
                 b"--test-drop-view", b"--test-funds", b"--test-idle-ms", b"--test-idle-lock-div", b"test-il-holds", b"--test-gate-failed",
                 b"tests only (gazpacho-test)", b"test-timer fired", b"payload=%s", b"ping-payload",
                 b"--test-plan-once", b"--test-cut-after-mark", b"test-plan ok=", b"test-cut after=",

@@ -48,6 +48,7 @@
 #define gz_sg_ch_check_secret gz_sgv_ch_check_secret
 #define gz_sg_ch_bind gz_sgv_ch_bind
 #define gz_sg_ch_unbind gz_sgv_ch_unbind
+#define gz_sg_tree_hold gz_sgv_tree_hold
 #define gz_sg_ch_vnonce gz_sgv_ch_vnonce
 #define gz_sg_ch_drop_nonces gz_sgv_ch_drop_nonces
 #define gz_sg_ch_sign_other gz_sgv_ch_sign_other

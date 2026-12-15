@@ -5,12 +5,6 @@
 #include "lobby_internal.h"
 #include <string.h>
 
-const gz_terms_policy_t *gz_lobby_policy(void)
-{
-    static const gz_terms_policy_t P = {1};
-    return &P;
-}
-
 /* ------------------------------------------------------------ comparison */
 
 /* The class the limits give when only the field of terms.md type `type` is
