@@ -463,5 +463,8 @@ s3-decode-requests-ignored ## exit_force.c ## if (r == 1) { ## if (0) { ## 2
 s3-rebuild-drops-requests ## exit_force.c ## carry[i].requested = prev->m[i].requested; ## carry[i].requested = 0;
 s3-rebuild-drops-t-recv ## exit_force.c ## carry[i].requested_at = prev->m[i].requested_at; ## carry[i].requested_at = 0;
 s3-rebuild-drops-notices ## exit_force.c ## carry[i].notified = prev->m[i].notified; ## carry[i].notified = 0;
-s3-rebuild-other-factory ## exit_force.c ## if (prev->n != n || memcmp(prev->scope, scope, 32) != 0 || prev->end_height != end_height || ## if (prev->n != n || prev->end_height != end_height ||
-s3-rebuild-late-carried ## exit_force.c ## if (m->requested && m->requested_at > m->force_by) return GZ_XF_CARRY; ## if (0) return GZ_XF_CARRY;
+s3-rebuild-other-factory ## exit_force.c ## if (prev->n != n || memcmp(prev->scope, sc, 32) != 0 || prev->end_height != end_height || ## if (prev->n != n || prev->end_height != end_height ||
+s3-rebuild-late-carried ## exit_force.c ## if (carry[i].requested && carry[i].requested_at > fb) return GZ_XF_CARRY; ## if (0) return GZ_XF_CARRY;
+s3-rebuild-member-id ## exit_force.c ## if (prev->m[i].member != i) return GZ_XF_CARRY; ## if (0) return GZ_XF_CARRY;
+s3-rebuild-in-place-wipe ## exit_force.c ##     /* every refusal before out is touched ##     memset(out, 0, sizeof *out);\n    /* every refusal before out is touched
+s3-rebuild-scope-alias ## exit_force.c ## memcpy(out->scope, sc, 32); ## memcpy(out->scope, scope, 32);

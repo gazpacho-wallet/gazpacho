@@ -39,12 +39,15 @@ gz_xf_err_t gz_xf_plan(const uint8_t scope[32], uint32_t end_height, uint32_t wi
                        uint32_t n, const uint8_t *depth, const uint8_t *n_tree, const gz_xf_plan_t *prev,
                        gz_xf_plan_t *out)
 {
-    /* what a rebuild carries over, by member (taken before out is cleared: prev may be out) */
+    /* what a rebuild carries over, by member (taken before out is written: prev may be out) */
     struct { uint8_t notified, requested; uint32_t notified_at, requested_at; } carry[GZ_TREE_MAX_MEMBERS];
     if (!scope || !k || !depth || !out || n == 0 || n > GZ_TREE_MAX_MEMBERS) return GZ_XF_ARGUMENT;
+    uint8_t sc[32];
+    gz_xf_consts_t kk = *k;                                     /* scope and k may point into out */
+    memcpy(sc, scope, 32);
     memset(carry, 0, sizeof carry);
     if (prev) {
-        if (prev->n != n || memcmp(prev->scope, scope, 32) != 0 || prev->end_height != end_height ||
+        if (prev->n != n || memcmp(prev->scope, sc, 32) != 0 || prev->end_height != end_height ||
             prev->wind_down != wind_down) return GZ_XF_CARRY;                                  /* RULE:H4_CARRY_SAME_FACTORY */
         for (uint32_t i = 0; i < n; i++) {
             if (prev->m[i].member != i) return GZ_XF_CARRY;
@@ -52,20 +55,25 @@ gz_xf_err_t gz_xf_plan(const uint8_t scope[32], uint32_t end_height, uint32_t wi
             carry[i].requested = prev->m[i].requested; carry[i].requested_at = prev->m[i].requested_at;   /* RULE:H4_CARRY_REQUESTS */
         }
     }
-    memset(out, 0, sizeof *out);
-    memcpy(out->scope, scope, 32);
-    out->end_height = end_height; out->wind_down = wind_down; out->k = *k; out->n = n;
+    /* every refusal before out is touched, so a refused rebuild in place leaves the old plan whole (rev266b M-1) */
     for (uint32_t i = 0; i < n; i++) {
-        gz_xf_member_t *m = &out->m[i];
+        uint32_t na, sb, fb, st;
         if (depth[i] == 0 || depth[i] >= GZ_TREE_MAX_DEPTH) return GZ_XF_ARGUMENT;
         uint8_t steps = n_tree ? n_tree[i] : (uint8_t)(depth[i] + 2u);                       /* the whole path missing */
         if (steps > depth[i] + 2u) return GZ_XF_STEPS;
-        m->member = i; m->depth = depth[i]; m->n_tree = steps;
-        gz_xf_err_t e = gz_xf_dates(end_height, steps, k, &m->notice_at, &m->spare_by, &m->force_by, &m->stop_credit);
+        gz_xf_err_t e = gz_xf_dates(end_height, steps, &kk, &na, &sb, &fb, &st);
         if (e != GZ_XF_OK) return e;
+        if (carry[i].requested && carry[i].requested_at > fb) return GZ_XF_CARRY;           /* RULE:H4_CARRY_IN_TIME */
+    }
+    memset(out, 0, sizeof *out);
+    memcpy(out->scope, sc, 32);
+    out->end_height = end_height; out->wind_down = wind_down; out->k = kk; out->n = n;
+    for (uint32_t i = 0; i < n; i++) {
+        gz_xf_member_t *m = &out->m[i];
+        m->member = i; m->depth = depth[i]; m->n_tree = n_tree ? n_tree[i] : (uint8_t)(depth[i] + 2u);
+        (void)gz_xf_dates(end_height, m->n_tree, &kk, &m->notice_at, &m->spare_by, &m->force_by, &m->stop_credit);
         m->notified = carry[i].notified; m->notified_at = carry[i].notified_at;
         m->requested = carry[i].requested; m->requested_at = carry[i].requested_at;
-        if (m->requested && m->requested_at > m->force_by) return GZ_XF_CARRY;                 /* RULE:H4_CARRY_IN_TIME */
     }
     return GZ_XF_OK;
 }

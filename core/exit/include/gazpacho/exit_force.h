@@ -125,10 +125,11 @@ typedef struct {
  * factory's first plan; for a rebuild (n_tree changed), the plan it
  * replaces, whose notices (field 10) and saved close requests (field 12)
  * are carried over member by member, so no rebuild ever drops one (rev266a
- * M-1). prev may be out itself. GZ_XF_CARRY, out undefined and prev
- * untouched unless it is out, if prev is another factory's plan or a saved
- * request would fall after its member's new host_force_by (the record could
- * not be read back); the caller keeps its old plan then. */
+ * M-1). prev may be out itself. GZ_XF_CARRY if prev is another factory's
+ * plan or a saved request would fall after its member's new host_force_by
+ * (the record could not be read back). On every error out is not written
+ * at all, so a refused rebuild in place keeps the old plan whole (rev266b
+ * M-1); the caller keeps using it. */
 gz_xf_err_t gz_xf_plan(const uint8_t scope[32], uint32_t end_height, uint32_t wind_down, const gz_xf_consts_t *k,
                        uint32_t n, const uint8_t *depth, const uint8_t *n_tree, const gz_xf_plan_t *prev,
                        gz_xf_plan_t *out);
