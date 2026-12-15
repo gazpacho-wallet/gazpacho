@@ -120,6 +120,10 @@ typedef struct {
      * are, until the signer reads it from the held set's terms. */
     const uint8_t *payout_script;
     size_t payout_len;
+    /* The host's: the participant position (1 to n) of the member whose
+     * channel this is, as its channel_index record names it (TH-4). A
+     * member signer binds only its own leaf of the hold and ignores it. */
+    uint32_t member;
 } gz_sg_ch_bind_t;
 
 /* Bind a channel of the held slot `slot`.
@@ -127,12 +131,79 @@ typedef struct {
  *   - c not bound to any live channel, of any lobby (G35)         GZ_SG_E_SLOT
  *   - both transactions parse, the leaf spends the kickoff, both outputs are
  *     the 2-of-2 key built here from this slot's own factory key  GZ_SG_E_OUTPOINT
+ *   - TH-4 (docs/notes/d2-open.md 7): a tree hold for the scope
+ *     (gz_sg_tree_hold), the kickoff and leaf txids a kickoff -> leaf
+ *     pair of it, on a member its own leaf, on the host the leaf of the
+ *     member `b->member` names, and `other_factory` the hold's key for
+ *     that other side. With no hold there is no bind, whatever the role GZ_SG_E_HOLD
  *   - room                                                        GZ_SG_E_SLOT
  * `funding_txid` and `amount`, when not NULL, receive what was derived. */
 gz_sg_err_t gz_sg_ch_bind(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg_ch_bind_t *b, gz_sg_ch_t *handle,
                           uint8_t funding_txid[32], uint64_t *amount);
 /* Forget a channel, erasing every secret nonce held for it. */
 void gz_sg_ch_unbind(gz_signer_t *sg, gz_sg_ch_t handle);
+
+/* ---- SL2-B9 piece B9-3: the signer's tree hold for both roles ----
+ * (docs/notes/d2-open.md 7, TH-1 to TH-6; C569 (b), register row 591;
+ * safety-rule.md C1). Built on tentative owner decisions (2026-12-07); to
+ * be compared with the owner's final answers.
+ *
+ * The node hands the round's inputs, never a tree. The node calls it at
+ * R3, before its party's first partial signature, and at every start for
+ * every round holding a channel_index reservation not ended by Dead
+ * (TH-3), before any gz_sg_ch_bind of the scope. */
+typedef struct {
+    const uint8_t *propose;          /* the saved round_propose: header, records, record 240 */
+    size_t propose_len;
+    const uint8_t *outer;            /* the scope's outer terms record, as stored */
+    size_t outer_len;
+    const uint8_t *outer_sig;        /* 64: the host's signature on its digest */
+    const uint8_t *current;          /* the frozen current terms record */
+    size_t current_len;
+    const uint8_t *current_sig;      /* 64 */
+    /* 32: the round_id its party signed at R3, from the round_signed
+     * record. [TENTATIVE] D-b93-1, [MILESTONE-ONLY] MT-69: until the signer makes the creation
+     * round's partial signatures itself (signer-process.md S1-9b), this is
+     * the node's journal word; then gz_sg_partial records it. */
+    const uint8_t *signed_round_id;
+    /* A member's: the wallet receive index its record-64 payout script was
+     * taken at (its first ready's, B9-1). The signer derives the script
+     * there itself and requires it at its own position. A host ignores it. */
+    uint32_t payout_index;
+} gz_sg_hold_in_t;
+
+/* Hold the design-2 creation tree of `slot`'s scope, built here.
+ *   - a live signer, every pointer                              GZ_SG_E_ARG
+ *   - the current epoch, not frozen; a held slot                GZ_SG_E_EPOCH, GZ_SG_E_SLOT
+ *   - TH-1: scope = the outer digest of `outer`, computed here, equal
+ *     to the slot's; the host key taken from those terms; both terms
+ *     signatures under it (terms.md 7); tree_design = 2; on a host, the
+ *     terms name its own long-term key                           GZ_SG_E_HOLD
+ *   - the proposal: a round_propose of that scope whose record-240
+ *     signature verifies under that key; purpose 1 (TH-6); its terms
+ *     digest the frozen record's                                 GZ_SG_E_HOLD
+ *   - its round_id is `signed_round_id`                         GZ_SG_E_ROUND
+ *   - record 64 passes gz_tree_d2_scripts (one key-path script per
+ *     member, pairwise distinct), on a member its own the BIP 86
+ *     receive script of its wallet at `payout_index`; and the
+ *     proposal's round_id is the one its tree gives (signing-round.md
+ *     3, gz_tree_d2_round_id over the signer's own build)        GZ_SG_E_HOLD
+ *   - participant 0 is this host's factory key for the slot, or this
+ *     member's factory key is exactly one participant's; record 64
+ *     holds one payout script per member                         GZ_SG_E_HOLD
+ *   - the tree and its payouts build by core/tree's rules, profile D2
+ *     (gz_tree_build, gz_tree_d2_tree_check, gz_tree_payouts), one
+ *     creation tier holding them all                             GZ_SG_E_HOLD
+ *   - one hold per scope: a hold of another attempt is replaced only
+ *     while no channel of the scope is bound; room                GZ_SG_E_SLOT
+ * It keeps, from its own build: every tree txid, every payout txid, each
+ * member's factory key and kickoff -> leaf pair, and on a member its own
+ * position. A hold that fails to build leaves no hold (TH-3): any earlier
+ * hold of the scope is forgotten, and while a channel of the scope is bound
+ * only which attempt it was is kept, so nothing more binds through it and
+ * no other attempt replaces it until that attempt's proposal is held again.
+ * gz_sg_slot_drop forgets it. */
+gz_sg_err_t gz_sg_tree_hold(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg_hold_in_t *in);
 
 /* CN-7: a verification nonce for this signer's own commitment n, sent in
  * advance. Drawing one again for the same n erases the earlier secret nonce

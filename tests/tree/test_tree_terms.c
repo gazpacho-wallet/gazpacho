@@ -846,9 +846,39 @@ static void names(void)
         {GZ_TERMS_E_CURRENT_SIG, "current_sig"},
         {GZ_TERMS_E_OUTER_DIGEST, "outer_digest"},
         {GZ_TERMS_E_ARGUMENT, "argument"},
+        {GZ_TERMS_E_TREE_SIZE, "tree_size"},
+        {GZ_TERMS_E_TREE_DESIGN, "tree_design"},
     };
     size_t i;
     for (i = 0; i < sizeof NAMES / sizeof NAMES[0]; i++) CHECK(strcmp(gz_terms_err_name(NAMES[i].e), NAMES[i].n) == 0);
+}
+
+/* Type 40, tree_design (SL2-B9 B9-1; terms.md 3; docs/notes/d2-open.md 2 item 1): 2 is design 2, absent is
+ * INTERIM, any other value or length refused; it round-trips through the encoder and the equality. */
+static void test_tree_design(void)
+{
+    rec_t r, plain;
+    static gz_terms_outer_t o, p;
+    uint8_t v[2] = {2, 0}, out[GZ_TERMS_OUTER_MAX];
+    size_t n;
+    t1_with(&plain, 0, NULL, 0, 0, NULL, 0);
+    CHECK(gz_terms_decode_outer(plain.b, plain.n, &SLICE1, &p) == GZ_TERMS_OK && p.tree_design == 0);
+    t1_with(&r, 0, NULL, 0, GZ_TT_TREE_DESIGN, v, 1);
+    CHECK(gz_terms_decode_outer(r.b, r.n, &SLICE1, &o) == GZ_TERMS_OK && o.tree_design == 2);
+    n = gz_terms_encode_outer(&o, out, sizeof out);
+    CHECK(n == r.n && memcmp(out, r.b, n) == 0);                       /* canonical: the same bytes */
+    CHECK(!gz_terms_outer_equal(&o, &p));
+    p.tree_design = 2;
+    CHECK(gz_terms_outer_equal(&o, &p));
+    v[0] = 3; t1_with(&r, 0, NULL, 0, GZ_TT_TREE_DESIGN, v, 1); CHECK(dec(&r, &SLICE1) == GZ_TERMS_E_TREE_DESIGN);
+    v[0] = 1; t1_with(&r, 0, NULL, 0, GZ_TT_TREE_DESIGN, v, 1); CHECK(dec(&r, &SLICE1) == GZ_TERMS_E_TREE_DESIGN);
+    v[0] = 0; t1_with(&r, 0, NULL, 0, GZ_TT_TREE_DESIGN, v, 1); CHECK(dec(&r, &SLICE1) == GZ_TERMS_E_TREE_DESIGN);
+    v[0] = 2; t1_with(&r, 0, NULL, 0, GZ_TT_TREE_DESIGN, v, 2); CHECK(dec(&r, &SLICE1) == GZ_TERMS_E_LENGTH);
+    /* a struct never decoded: the check alone refuses another value */
+    o.tree_design = 3;
+    CHECK(gz_terms_check_outer(&o, &SLICE1) == GZ_TERMS_E_TREE_DESIGN);
+    o.tree_design = 0;
+    CHECK(gz_terms_check_outer(&o, &SLICE1) == GZ_TERMS_OK);
 }
 
 /* Terms no member could ever sign (review A, S3), each at its boundary. */
@@ -1082,5 +1112,6 @@ int main(void)
     test_versions_and_classes();
     test_exit_cost_conditions();
     names();
+    test_tree_design();
     return check_done();
 }

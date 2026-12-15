@@ -209,7 +209,7 @@ policy-host-sweep	signer/policy.c	GZ_SG_SIGHASH_TREE_MUSIG | GZ_SG_SIGHASH_HOST_
 sweep-preview-args	signer/sweep.c	    if (!txid || !vsize) return GZ_SG_E_ARG;	    if (0) return GZ_SG_E_ARG;
 sweep-preview-fee	signer/sweep.c	    e = sweep_unsigned(sg, slot, inputs, n, locktime, wallet_index, reported_mark, fee, &tx, spent, leafh, &s, &h);\n    /* no signature	    e = sweep_unsigned(sg, slot, inputs, n, locktime, wallet_index, reported_mark, fee * 0, &tx, spent, leafh, &s, &h);\n    /* no signature
 sweep-preview-index	signer/sweep.c	    e = sweep_unsigned(sg, slot, inputs, n, locktime, wallet_index, reported_mark, fee, &tx, spent, leafh, &s, &h);\n    /* no signature	    e = sweep_unsigned(sg, slot, inputs, n, locktime, wallet_index + 2, reported_mark, fee, &tx, spent, leafh, &s, &h);\n    /* no signature
-# --- the channel signer (chan_sign.c, channel.c; signer.c's sg_own_factory; sweep.c's sg_held_names):
+# --- the channel signer (chan_sign.c, channel.c; signer.c's sg_own_factory):
 # killed by test_signer_chan_sign and test_signer_channel, run with the others since this list entry
 chan-own-key	signer/signer.c	slot->epoch,\n                        1u + slot->key_index	slot->epoch,\n                        3u + slot->key_index
 chan-own-branch	signer/signer.c	derive_lobby(sg, sg->cfg.role == GZ_SG_ROLE_HOST ? SG_BRANCH_HOST_LOBBY : SG_BRANCH_LOBBY, slot->epoch,	derive_lobby(sg, SG_BRANCH_LOBBY, slot->epoch,
@@ -243,9 +243,55 @@ bind-leaf-spends-kickoff	signer/chan_sign.c	L->n_in == 1 && memcmp(L->in[0].prev
 bind-kickoff-key	signer/chan_sign.c	L->in[0].prev_vout < K->n_out && is_spk(&K->out[L->in[0].prev_vout], t.spk) && L->n_out >= 1 &&	L->in[0].prev_vout < K->n_out && L->n_out >= 1 &&
 bind-leaf-key	signer/chan_sign.c	        is_spk(&L->out[0], t.spk) && L->out[0].value > 0 &&	        L->out[0].value > 0 &&
 bind-leaf-value	signer/chan_sign.c	        is_spk(&L->out[0], t.spk) && L->out[0].value > 0 &&	        is_spk(&L->out[0], t.spk) &&
-bind-held-tree	signer/chan_sign.c	    if (e == GZ_SG_OK && !sg_held_names(sg, slot->scope, ktxid, t.funding_txid)) e = GZ_SG_E_OUTPOINT;\n	
 bind-dup-funding	signer/chan_sign.c	        if (sg->chans[i].used && memcmp(sg->chans[i].funding_txid, t.funding_txid, 32) == 0) return GZ_SG_E_SLOT;\n	
-held-names-kickoff	signer/sweep.c	            if (memcmp(h->txid[j], kickoff, 32) == 0) k = 1;	            k = 1;
-held-names-leaf	signer/sweep.c	            if (memcmp(h->txid[j], leaf, 32) == 0) l = 1;	            l = 1;
-held-names-both	signer/sweep.c	        return k && l;	        return k || l;
-held-names-scope	signer/sweep.c	        if (!h->used || memcmp(h->slot.scope, scope, 32) != 0) continue;\n        for (j = 0; j < h->n_nodes	        if (!h->used) continue;\n        for (j = 0; j < h->n_nodes
+# --- the tree hold for both roles (hold.c; SL2-B9 B9-3, docs/notes/d2-open.md 7 TH-1 to TH-6, T4 at the signer).
+# Killed by signer/tests/test_signer_hold.c (and the bind ones also by test_signer_chan_sign). TH-5's list:
+# (c) restored is hold-none-binds, the own-leaf test hold-own-leaf, the pairing hold-pair, the scope from the
+# node hold-scope, another attempt's proposal hold-round.
+# untested th5-node-tree-bytes: TH-5's "hold built from node-supplied tree bytes" has no line to mutate: no
+# parameter of gz_sg_tree_hold carries a tree, and the bind compares the node's bytes' txids with the hold's (hold-pair)
+# untested th5-start-rebuild: TH-5's "start-time rebuild limited to acked or Live rounds" is the node's choice of
+# rounds at start (TH-3), wired with the opening in the creation round (B9-5); its mutant lands there
+hold-none-binds	signer/hold.c	    if (!h) return 0;\n    /* the member's own leaf	    if (!h) return 1;\n    /* the member's own leaf
+hold-own-leaf	signer/hold.c	    pos = sg->cfg.role == GZ_SG_ROLE_MEMBER ? h->own : member;	    pos = member;
+hold-pair	signer/hold.c	    if (memcmp(h->kickoff[pos - 1], kickoff, 32) != 0 || memcmp(h->leaf[pos - 1], leaf, 32) != 0) return 0;\n	
+hold-pair-leaf	signer/hold.c	memcmp(h->kickoff[pos - 1], kickoff, 32) != 0 || memcmp(h->leaf[pos - 1], leaf, 32) != 0) return 0;	memcmp(h->kickoff[pos - 1], kickoff, 32) != 0) return 0;
+# equivalent hold-pair-kickoff: the leaf's txid commits to the outpoint it spends, and the bind requires that outpoint to be the
+# kickoff's; with the leaf compared, a kickoff other than the hold's cannot pass
+# equivalent hold-other-key: the bind builds the 2-of-2 of its own factory key and `other_factory` and requires it on the leaf;
+# with the leaf compared, any other key gives another script (GZ_SG_E_OUTPOINT first)
+hold-scope	signer/hold.c	    if (memcmp(scope, s->slot.scope, 32) != 0) return GZ_SG_E_HOLD;\n	
+# hold-round is killed only against the node's input: until S1-9b `signed_round_id` is the node's journal word
+# (D-b93-1, [MILESTONE-ONLY] MT-69); then the signer records the round_id in gz_sg_partial and this mutant is
+# rewritten against the signer's own record (rev259a M-1)
+hold-round	signer/hold.c	    if (memcmp(m.round_id, in->signed_round_id, 32) != 0) return GZ_SG_E_ROUND;\n	
+hold-design2	signer/hold.c	    if (o.tree_design != 2) return GZ_SG_E_HOLD;\n	
+hold-host-own-key	signer/hold.c	(!sg->have_host || memcmp(sg->host_pub, o.host_key, 33) != 0)	(!sg->have_host)
+hold-proposal-sig	signer/hold.c	    if (!verify_by(sg, o.host_key, mh, m.sig)) return GZ_SG_E_HOLD;\n	
+# equivalent hold-proposal-scope: the record-240 signature is over the message hash, which covers the scope; a proposal of
+# another scope fails hold-proposal-sig's check under this scope
+hold-purpose	signer/hold.c	    if (m.p.purpose != 1 || memcmp	    if (memcmp
+hold-terms-digest	signer/hold.c	m.p.purpose != 1 || memcmp(m.p.terms_digest, cd, 32) != 0) return GZ_SG_E_HOLD;	m.p.purpose != 1) return GZ_SG_E_HOLD;
+hold-own-once	signer/hold.c	        if (found != 1) return GZ_SG_E_HOLD;	        if (found == 0) return GZ_SG_E_HOLD;
+hold-host-factory	signer/hold.c	        if (memcmp(m.p.participants[0].factory_key, own, 33) != 0) return GZ_SG_E_HOLD;\n	
+hold-replace-bound	signer/hold.c	if (h && memcmp(h->round_id, t.round_id, 32) != 0 && scope_bound(sg, scope)) {	if (0) {
+# rev259a L-1 and L-2: the record-64 count, a payout that does not build, a same-round re-hold while bound, the
+# bound check of this scope only, and TH-3's "a hold that fails to build leaves no hold" (rehold_while_bound,
+# two_lobbies, hold_refusals, two_processes)
+# equivalent hold-payout-count: gz_tree_d2_scripts (hold-scripts) refuses a record 64 whose count is not the
+# member count; the line stays as the guard before the host's read of the first script (rev259b round 2)
+# equivalent hold-payout-tx: gz_tree_d2_scripts refuses every script that is not OP_1 0x20 first, gz_payout_tx's
+# only other failures (argument, buffer) cannot follow gz_tree_payouts into GZ_PAYOUT_TX_MAX, and the round_id
+# recompute rebuilds every payout again
+# rev259b M-1 and L-2: the round_id recomputed from the signer's build (round_id_is_the_trees), record 64's
+# check, and the member's own script derived from its wallet (hold_refusals)
+hold-round-recompute	signer/hold.c	    if (e == GZ_SG_OK &&\n        (!gz_tree_d2_round_id(	    if (0 &&\n        (!gz_tree_d2_round_id(
+hold-scripts	signer/hold.c	    if (gz_tree_d2_scripts(	    if (0 && gz_tree_d2_scripts(
+hold-own-script	signer/hold.c	    else if (sg_receive_script(sg, in->payout_index, pscript) != GZ_SG_OK)	    else if (memcpy(pscript, m.p.payout_scripts[t->own - 1], 34) == NULL)
+hold-replace-same-round	signer/hold.c	if (h && memcmp(h->round_id, t.round_id, 32) != 0 && scope_bound(sg, scope)) {	if (h && scope_bound(sg, scope)) {
+hold-bound-scope	signer/hold.c	        if (sg->chans[i].used && memcmp(sg->chans[i].slot.scope, scope, 32) == 0) return 1;	        if (sg->chans[i].used) return 1;
+hold-refused-clears	signer/hold.c	        hold_refused(sg, s->slot.scope);	        (void)hold_refused;
+hold-refused-bound	signer/hold.c	    if (scope_bound(sg, scope)) {   /* keep	    if (0) {   /* keep
+# equivalent hold-d2-check: gz_tree_build with profile D2 builds only what gz_tree_d2_tree_check accepts (core/tree's own
+# d2c1-* mutants test the check); kept as defence in depth, as host_sweep keeps its shape checks
+hold-slot-drop	signer/signer.c	    sg_hold_forget(sg, scope);    /* and its design-2 tree hold */\n	

@@ -234,6 +234,7 @@ string(JOIN " " GZ_NODE_SCAN_FLAGS ${GZ_CORE_SCAN_FLAGS} -I${CMAKE_CURRENT_SOURC
        -I${CMAKE_CURRENT_SOURCE_DIR}/core/funding/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/channel/include
        -I${CMAKE_CURRENT_SOURCE_DIR}/core/payment/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/onion/include
        -I${CMAKE_CURRENT_SOURCE_DIR}/core/exit/include -I${CMAKE_CURRENT_SOURCE_DIR}/core/close/include
+       -I${CMAKE_CURRENT_SOURCE_DIR}/core/lock/include
        -I${secp256k1-zkp_SOURCE_DIR}/include)
 # With the signing engine (P4.3) the node calls into secp256k1-zkp: the
 # signing engine's exact list of calls, the channel library's public-key
@@ -471,6 +472,7 @@ gz_lobby_test(test_lobby_sim     tests/lobby/test_lobby_sim.c)
 gz_lobby_test(test_lobby_v2      tests/lobby/test_lobby_v2.c)
 gz_lobby_test(test_lobby_hostile tests/lobby/test_lobby_hostile.c)
 gz_lobby_test(lobby_model_driver tests/lobby/model_driver.c)
+gz_lobby_test(test_lobby_d2      tests/lobby/test_lobby_d2.c)
 add_test(NAME lobby_vectors COMMAND test_lobby_vectors)
 add_test(NAME lobby COMMAND test_lobby)
 # Real stack frames, so a record byte left unwritten keeps the poison the test puts there.
@@ -481,6 +483,9 @@ add_test(NAME lobby_v2 COMMAND test_lobby_v2)
 # The engine rule under a hostile peer: 200,000 inputs to a host and as many
 # to a member, seed 1; every call GZ_OK, every restore and resume too.
 add_test(NAME lobby_hostile COMMAND test_lobby_hostile 200000 1)
+# B9-1 (docs/notes/d2-open.md 3.1): a design-2 seat's payout index and ready record 64, the host's rules
+# (reasons 5 and 130), the retirements, switch S-A, restarts and damaged records.
+add_test(NAME lobby_d2 COMMAND test_lobby_d2)
 # One host and 3 to 8 members: mixed faults, crashes only, network only, none.
 # 25 seeds per profile here (about two minutes under the sanitizers); the
 # reports quote runs of 100 seeds per profile, made by hand.
@@ -659,9 +664,15 @@ add_subdirectory(core/channel)
 add_subdirectory(core/onion)
 add_subdirectory(core/payment)
 add_subdirectory(core/close)
+add_subdirectory(core/lock)
 
 # --- storage encryption (ports/storage/crypto): libsodium, outside the core ---
 add_subdirectory(ports/storage/crypto)
+
+# --- the key-less watchtower (core/tower, its tests and program/tower) ---
+add_subdirectory(core/tower)
+add_subdirectory(program/tower)
+add_subdirectory(tests/tower)
 
 # --- Signing engine: white-box tests of the guards no public input reaches ---
 # (tests/signing/test_signing_wb.c compiles core/signing/signing.c into itself),

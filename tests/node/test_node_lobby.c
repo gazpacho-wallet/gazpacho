@@ -795,6 +795,34 @@ static gz_status_t w_start(int n)
 
 static uint32_t W_TEST_ENGINES; /* test engines in the next w_node (test_index_unique) */
 
+/* B9-1: a member's receive allocator for design-2 payout indexes (node.h payout_take). PAYN[n] is the next index
+ * it gives; PAY_BELOW[n] makes it give one below the floor the node passed (an allocator rolled back); PAY_FLOOR[n]
+ * is the last floor passed; PAY_CALLS[n] counts the takes. W_PAYOUT: the next w_node has the allocator. */
+static uint32_t PAYN[NN], PAY_FLOOR[NN];
+static int PAY_BELOW[NN], PAY_CALLS[NN], W_PAYOUT;
+static void w_payout_script(int n, uint32_t index, uint8_t s[34])
+{
+    tr_sha256_t h;
+    char l[48];
+    snprintf(l, sizeof l, "payout node %d index %u", IDENT[n], (unsigned)index);
+    tr_sha256_init(&h);
+    tr_sha256_write(&h, (const uint8_t *)l, strlen(l));
+    tr_sha256_done(&h, s + 2);
+    s[0] = 0x51;
+    s[1] = 0x20;
+}
+static int w_payout_take(void *ctx, uint32_t floor, uint32_t *index, uint8_t script[34])
+{
+    int n = node_of(ctx);
+    PAY_CALLS[n]++;
+    PAY_FLOOR[n] = floor;
+    if (PAY_BELOW[n] && floor > 0) *index = floor - 1;
+    else *index = PAYN[n] > floor ? PAYN[n] : floor;
+    PAYN[n] = *index + 1;
+    w_payout_script(n, *index, script);
+    return 1;
+}
+
 static void w_node(int n, int ident, gz_member_signing_t signing, uint32_t outcome)
 {
     h_t *h = &N[n];
@@ -818,6 +846,10 @@ static void w_node(int n, int ident, gz_member_signing_t signing, uint32_t outco
     WWALLET[n].can_plan = w_can_plan;
     WWALLET[n].ctx = h;
     h->cfg.wallet = W_NO_WALLET ? NULL : &WWALLET[n];
+    if (W_PAYOUT && ident != 0) {
+        h->cfg.payout_take = w_payout_take;
+        h->cfg.payout_ctx = h;
+    }
     h_new_node(h);
 }
 
@@ -966,6 +998,7 @@ typedef struct {
 
 /* T1 with this world's host key, `target` seats and a deadline `plus` seconds
  * after T1's (a different lobby for each `plus`); T2 for it. */
+static uint8_t W_TREE_DESIGN;   /* B9-1: term 40 of the next make_terms (0: absent, INTERIM) */
 static void make_terms(terms_t *t, uint16_t target, uint16_t minimum, uint32_t plus)
 {
     uint8_t t1[512], t2[128], d1[32];
@@ -984,6 +1017,7 @@ static void make_terms(terms_t *t, uint16_t target, uint16_t minimum, uint32_t p
      * is offered up to the target (terms.md 4: valid for every n, each member's leaf in a binary split) */
     if (o.n_shapes && target > o.shapes[o.n_shapes - 1].max_members) o.shapes[o.n_shapes - 1].max_members = target;
     o.deadline += plus;
+    o.tree_design = W_TREE_DESIGN;
     t->on = gz_terms_encode_outer(&o, t->outer, sizeof t->outer);
     CHECK(t->on > 0);
     gz_terms_outer_digest(t->outer, t->on, t->scope);
@@ -6090,6 +6124,129 @@ static void test_begin_needs_tip(void)
     w_free(3);
 }
 
+/* B9-1 (docs/notes/d2-open.md 2 item 5; exit.md 3.4) in the composite: in a design-2 lobby (term 40 = 2) each
+ * member's node takes one payout index from the wallet's allocator, passing the floor (one past every index its
+ * journal names), saves it in its first ready's batch and readies; the host's engine refuses the round before
+ * anything is proposed (until B9-2). A restart takes no new index and raises the floor from the journal even
+ * when the allocator was rolled back; an allocator that gives an index below the floor is refused, so no index
+ * is ever given twice. Kills d2-round-not-yet, payout-above-floor, payout-floor-load. */
+static void test_d2_payout(void)
+{
+    terms_t t, tb, ti;
+    static const uint32_t pr[2] = {GZ_REC_PAYOUT_INDEX, GZ_REC_READY_SENT};
+    uint8_t want[34];
+    w_reset();
+    memset(PAYN, 0, sizeof PAYN);
+    memset(PAY_FLOOR, 0, sizeof PAY_FLOOR);
+    memset(PAY_BELOW, 0, sizeof PAY_BELOW);
+    memset(PAY_CALLS, 0, sizeof PAY_CALLS);
+    PAYN[1] = 5;   /* member 1's wallet gave receive addresses 0 to 4 before */
+    W_PAYOUT = 1;
+    w_node_engine(0, 0, GZ_MEMBER_SIGNING_AUTO, 0);
+    for (int n = 1; n <= 3; n++) w_node(n, n, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    W_PAYOUT = 0;
+    for (int n = 0; n <= 3; n++) CHECK(w_start(n) == GZ_OK);
+    W_TREE_DESIGN = 2;
+    make_terms(&t, 3, 3, 4200);
+    make_terms(&tb, 3, 3, 4201);
+    W_TREE_DESIGN = 0;
+    make_terms(&ti, 3, 3, 4202);
+    CHECK(host_open(&t, 0) == 200 && slot(0, &t) && slot(0, &t)->lobby.h.terms.tree_design == 2);
+    for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+    w_run(4000, 100);
+    CHECK(host_ready(&t) == 3);
+    for (int n = 1; n <= 3; n++) {
+        slot_t *s = slot(n, &t);
+        uint32_t exp = n == 1 ? 5 : 0;
+        w_payout_script(n, exp, want);
+        CHECK(PAY_CALLS[n] == 1 && PAY_FLOOR[n] == 0);
+        CHECK(s && s->lobby.m.payout_records == 1 && s->lobby.m.payout_index == exp &&
+              !memcmp(s->lobby.m.payout_script, want, 34));
+        CHECK(N[n].n->np.payout_next == exp + 1);
+        CHECK(batch_with(n, pr, 2) && h_records_of(&N[n], GZ_REC_PAYOUT_INDEX) == 1);
+        CHECK(said(n, 0, "payout-index scope=") == 1);
+    }
+    /* the host's seats hold the three scripts */
+    {
+        slot_t *hs = slot(0, &t);
+        int found = 0;
+        for (int n = 1; n <= 3 && hs; n++) {
+            w_payout_script(n, n == 1 ? 5 : 0, want);
+            for (uint16_t k = 0; k < hs->lobby.h.n_seats; k++) found += !memcmp(hs->lobby.h.seats[k].pscript, want, 34);
+        }
+        CHECK(found == 3);
+    }
+    w_run(60000, 500);   /* to the deadline: the start, the hand-off to the engine */
+    CHECK(said(0, 0, "sign-begin-refused-design2") >= 1);
+    CHECK(!said(0, 0, "sign-begin-refused-no-tip") && !said(0, 0, "sign-begin scope="));
+    /* a restart of member 1 with its allocator rolled back: no new take, the floor from the journal */
+    PAYN[1] = 0;
+    CHECK(w_restart(1) == GZ_OK);
+    CHECK(N[1].n->np.payout_next == 6);
+    w_run(4000, 100);
+    CHECK(PAY_CALLS[1] == 1 && h_records_of(&N[1], GZ_REC_PAYOUT_INDEX) == 1);
+    /* a second design-2 lobby: the allocator gives an index below the floor (5 again): refused, no ready */
+    CHECK(host_open(&tb, 0) == 200 && member_join(1, &tb) == 200);
+    PAY_BELOW[1] = 1;
+    w_run(3000, 100);
+    CHECK(PAY_CALLS[1] >= 2 && PAY_FLOOR[1] == 6);
+    CHECK(member_ready(1, &tb) == 0 && h_records_of(&N[1], GZ_REC_PAYOUT_INDEX) == 1);
+    CHECK(slot(1, &tb) && slot(1, &tb)->lobby.m.payout_records == 0);
+    /* the allocator mended: a fresh index above every one the journal names */
+    PAY_BELOW[1] = 0;
+    w_run(4000, 100);
+    CHECK(slot(1, &tb) && slot(1, &tb)->lobby.m.payout_records == 1 && slot(1, &tb)->lobby.m.payout_index == 6);
+    CHECK(member_ready(1, &tb) == 1 && N[1].n->np.payout_next == 7);
+    /* an INTERIM lobby: no take, no record */
+    {
+        int calls = PAY_CALLS[2];
+        CHECK(host_open(&ti, 0) == 200 && member_join(2, &ti) == 200);
+        w_run(4000, 100);
+        CHECK(member_ready(2, &ti) == 1 && PAY_CALLS[2] == calls && h_records_of(&N[2], GZ_REC_PAYOUT_INDEX) == 1);
+    }
+    /* revb9b L-2: an allocator that gives 2^31 (a hardened index) is refused: no ready, no record, the floor
+     * kept (RULE-NODE:PAYOUT_INDEX_RANGE) */
+    {
+        terms_t td;
+        int calls = PAY_CALLS[3];
+        W_TREE_DESIGN = 2;
+        make_terms(&td, 3, 3, 4203);
+        W_TREE_DESIGN = 0;
+        PAYN[3] = GZ_LOBBY_PAYOUT_INDEX_END;
+        CHECK(host_open(&td, 0) == 200 && member_join(3, &td) == 200);
+        w_run(4000, 100);
+        CHECK(PAY_CALLS[3] > calls && member_ready(3, &td) == 0);
+        CHECK(h_records_of(&N[3], GZ_REC_PAYOUT_INDEX) == 1 && N[3].n->np.payout_next == 1);
+        CHECK(slot(3, &td) && slot(3, &td)->lobby.m.payout_records == 0);
+    }
+    /* and a journal naming 2^31 or more is corrupt at load; 2^31 - 1 raises the floor to 2^31, no wrap
+     * (RULE-NODE:PAYOUT_INDEX_LOAD) */
+    {
+        const gz_record_t *pr1 = NULL;
+        uint8_t b[256];
+        gz_record_t r;
+        gz_bytes_t ix;
+        for (size_t i = 0; i < N[1].n_batches && !pr1; i++)
+            for (size_t k = 0; k < N[1].batches[i].n; k++)
+                if (N[1].batches[i].recs[k].type == GZ_REC_PAYOUT_INDEX) { pr1 = &N[1].batches[i].recs[k]; break; }
+        CHECK(pr1 && pr1->bytes.len <= sizeof b);
+        if (pr1 && pr1->bytes.len <= sizeof b) {
+            memcpy(b, pr1->bytes.data, pr1->bytes.len);
+            r.type = GZ_REC_PAYOUT_INDEX;
+            r.bytes.data = b;
+            r.bytes.len = pr1->bytes.len;
+            CHECK(gz_rec_find(r.bytes, 4, &ix) == 1 && ix.len == 4);
+            size_t off = (size_t)(ix.data - b);
+            gz_put_u32(b + off, GZ_LOBBY_PAYOUT_INDEX_END);
+            CHECK(gz_ls_load_record(N[1].n, &r) == GZ_ERR_CORRUPT && N[1].n->np.payout_next == 7);
+            gz_put_u32(b + off, 0xffffffffu);
+            CHECK(gz_ls_load_record(N[1].n, &r) == GZ_ERR_CORRUPT && N[1].n->np.payout_next == 7);
+            gz_put_u32(b + off, GZ_LOBBY_PAYOUT_INDEX_END - 1);
+            CHECK(gz_ls_load_record(N[1].n, &r) == GZ_OK && N[1].n->np.payout_next == GZ_LOBBY_PAYOUT_INDEX_END);
+        }
+    }
+    w_free(3);
+}
 
 /* A key port that hands out a host key to anyone who asks: a member's node
  * must still never take one (test_keys_own_role_only). */
@@ -8783,6 +8940,7 @@ int main(int argc, char **argv)
     test_gate_refused_ready();
     test_gate_bound_to_terms();
     test_begin_needs_tip();
+    test_d2_payout();
     test_exit_slots_at_open();
     test_keys_own_role_only();
     test_report_round_by_outpoint();

@@ -180,6 +180,7 @@ typedef struct {
 } gz_merge;
 
 /* ---- the server ---------------------------------------------------------------- */
+#define GZ_ENDED_MAX 16                  /* sessions ended with a reason, remembered in this run */
 struct gz_api_server {
     gz_api_config cfg;
     gz_api_limits lim;
@@ -248,6 +249,16 @@ struct gz_api_server {
     int done_pipe[2];
     int worker_quit;
     uint64_t generation;             /* under notify_mu (gz_api_server_new_generation) */
+    /* the idle lock (local-api.md 4.10): use (IL-3), counted; and the sessions
+     * that ended in this run with their reason (10.2 `ended`, 4.5) */
+    uint64_t use_seq;
+    struct {
+        int used;
+        uint8_t token[GZ_TOKEN_LEN];
+        char reason[24];
+        int64_t at;
+    } ended[GZ_ENDED_MAX];
+    int ended_next;
     /* events */
     gz_event ev[GZ_EVENTS_KEPT];
     uint64_t seq;
@@ -282,6 +293,10 @@ void gz_respond(gz_api_server *srv, gz_conn *c, int status, int kind, const char
                 const char *body, size_t len);
 void gz_respond_error(gz_api_server *srv, gz_conn *c, int status, const char *code, const char *field,
                       const char *params_json);
+/* session.c: the idle lock's session ends (local-api.md 4.10, 10.2) */
+void gz_sessions_end_reason(gz_api_server *srv, const char *reason, int bearer_streams);
+/* the reason and time a session token ended with in this run, or NULL */
+const char *gz_session_ended(gz_api_server *srv, const char *header, int64_t *at_ms);
 void gz_respond_json(gz_api_server *srv, gz_conn *c, int status, gz_jw *w, const char *extra);
 
 /* route.c */
