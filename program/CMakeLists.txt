@@ -240,6 +240,11 @@ if(Python3_Interpreter_FOUND)
   set_tests_properties(program_pay_live PROPERTIES TIMEOUT 300)
   # B10, the sealed deadline list (local-api.md 4.10 IL-8): a released payment's entry written with its
   # release, and read by the locked watcher after a crash (T-B0-5's restart variant).
+  # SL2-B9 B9-4 (docs/notes/d2-open.md 4.1): the channel_index record, the node's allocator and the
+  # signer's register, a host and a member program
+  add_test(NAME program_chan_index
+    COMMAND ${GZP_PY} ${GZP_T}/chan_index.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/chan_index)
+  set_tests_properties(program_chan_index PROPERTIES TIMEOUT 300)
   add_test(NAME program_b10_restart
     COMMAND ${GZP_PY} ${GZP_T}/b10_restart.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/b10_restart)
   set_tests_properties(program_b10_restart PROPERTIES TIMEOUT 300)

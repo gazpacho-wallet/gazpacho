@@ -381,8 +381,36 @@ typedef struct {
 #define CHP_PART_STEP_ACTIONS (CHP_MAX_STEP_ACTIONS + CHP_PAY_STEP_ACTIONS + 4u * GZ_NODE_MAX_CHANNELS)
 #define CHP_PART_STEP_BYTES (CHP_MAX_STEP_BYTES + CHP_PAY_STEP_BYTES + GZ_NODE_MAX_CHANNELS * 3072u)
 
+/* B9-4 (docs/notes/d2-open.md 4.1; journal.md 9.2): a channel_index
+ * reservation, loaded from the journal or put into a batch this run. The
+ * table is the allocator's state: an entry is never removed, so the next c
+ * is never lowered. */
+#define CHP_IDX_MAX 256u
+typedef struct {
+    uint8_t used;
+    uint8_t role;                   /* 1 host, 2 member (field 8) */
+    uint8_t state;                  /* 1 reserved, 2 used, 3 retired (field 18): states only rise */
+    uint8_t d;                      /* the member's leaf depth (field 20) */
+    uint8_t refused;                /* the signer refused to record it at this start: nothing of c is derived */
+    uint16_t pos;                   /* the member's participant position (field 16, host) */
+    uint32_t epoch, c, key_index;   /* fields 4, 6 and 14 (the slot's key index, D-b94-1) */
+    uint8_t channel_id[32];         /* field 2: the leaf txid of the proposal's tree */
+    uint8_t scope[32];              /* field 10 */
+    uint8_t round_id[32];           /* field 12 */
+} chp_idx_t;
+
+/* chp_index_reserve's answers */
+#define CHP_IDX_OK 0        /* reserved: the record is in `out`'s batch */
+#define CHP_IDX_SAME 1      /* the same (channel_id, round_id) holds it already: the same c, no new record */
+#define CHP_IDX_FULL 2      /* no room, or the epoch's indexes spent */
+#define CHP_IDX_DUP 3       /* the node-side check found c named already: a storage fault */
+#define CHP_IDX_REFUSED 4   /* the signer refused to record it */
+#define CHP_IDX_HOSTILE 5   /* channel_id reserved under another round_id, or retired */
+
 typedef struct {
     chp_chan_t ch[GZ_NODE_MAX_CHANNELS];
+    chp_idx_t idx[CHP_IDX_MAX];     /* B9-4: the channel_index reservations */
+    uint32_t idx_skip_epoch, idx_skip;   /* B9-4: the highest c skipped (signer refusal) this run, and its epoch */
     gz_che_out_t out;               /* scratch: one engine call's actions */
     gz_che_msg_t msg;               /* scratch: a decoded message */
     gz_ch_commit_t live[3];         /* scratch: the commitments not revoked (gz_chw_on_spend) */
@@ -433,6 +461,14 @@ _Static_assert(sizeof(chp_t) < 0x900000u, "the channel part's fields below 0x900
 
 const gz_engine_ops_t *gz_chp_ops(void);
 gz_status_t gz_chp_init(gz_node_t *c);
+/* B9-4 (docs/notes/d2-open.md 4.1): reserve the next channel index of
+ * want->epoch for the channel want->channel_id of attempt want->round_id
+ * (want's scope, key_index, pos and d; its c, role and state are set
+ * here), before any key of it is derived: the node-side checks, then the
+ * signer told (chan_port.h index), then the channel_index record put into
+ * `out`'s batch. *c_out the index (also for CHP_IDX_SAME), else 0; *why
+ * one of CHP_IDX_*. A refusal logs chan-index-refused and saves nothing. */
+gz_status_t chp_index_reserve(gz_node_t *c, const chp_idx_t *want, uint32_t *c_out, int *why, gz_action_list_t *out);
 int gz_chp_kind(uint16_t kind);
 
 typedef struct {

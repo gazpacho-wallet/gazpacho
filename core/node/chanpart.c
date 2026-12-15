@@ -72,6 +72,8 @@
 #define CHP_REC_STATUS  0x00050014u
 #define CHP_REC_SPEND   0x00050016u   /* chan_spend (row 234, SL2-E2b) */
 #define CHP_REC_LWCLAIM 0x00050018u   /* locked_claim (rev2nd203 M-6) */
+#define CHP_REC_INDEX   0x0005001cu   /* channel_index (journal.md 9.2; docs/notes/d2-open.md 4.1; B9-4) */
+#define CHP_IDX_LIMIT   0x80000000u   /* c is 1 to 2^31 - 1 (keys.md 12.2) */
 #define GZ_CHP_SPEND_ITEM 101u        /* chan_spend field 9: one penalty judged by the fee cap (save_spend) */
 _Static_assert(sizeof(((chp_t *)0)->spend_items) == GZ_CHP_SPEND_ITEM * GZ_CHW_MAX_ACT, "chan_spend field 9");
 
@@ -129,6 +131,7 @@ static uint64_t chp_fee_ceiling(const gz_node_t *c, const uint8_t scope[32])
 #define CHP_CMD_STATUS 0x7e93u
 #define CHP_CMD_ADD 0x7e94u
 #define CHP_CMD_GATE 0x7e95u
+#define CHP_CMD_RESERVE 0x7e96u   /* B9-4: chp_index_reserve, as the creation round will call it (B9-5) */
 
 static chp_t *P(gz_node_t *c) { return c->chp; }
 
@@ -439,6 +442,215 @@ static void config(gz_node_t *c, chp_chan_t *k, const gz_ch_basepoints_t *own, c
     cfg->gate_ctx = k;
     cfg->signer = *sg;
     cfg->ctx = c->cfg.secp;
+}
+
+/* ---- the channel index (B9-4; docs/notes/d2-open.md 4.1) ------------------- */
+
+static gz_status_t save_rec(gz_action_list_t *out, uint32_t type, const uint8_t *b, size_t n);
+
+static uint8_t idx_role(const gz_node_t *c) { return c->cfg.host ? 1u : 2u; }
+
+static chp_idx_t *idx_by_id(chp_t *p, const uint8_t id[32])
+{
+    for (uint32_t i = 0; i < CHP_IDX_MAX; i++)
+        if (p->idx[i].used && memcmp(p->idx[i].channel_id, id, 32) == 0) return &p->idx[i];
+    return NULL;
+}
+
+static chp_idx_t *idx_by_c(chp_t *p, uint32_t epoch, uint32_t ci)
+{
+    for (uint32_t i = 0; i < CHP_IDX_MAX; i++)
+        if (p->idx[i].used && p->idx[i].epoch == epoch && p->idx[i].c == ci) return &p->idx[i];
+    return NULL;
+}
+
+/* One past the highest c of `epoch` that any channel_index (every state)
+ * or channel_open record names, loaded or put into a batch this run, or
+ * that was skipped this run; 0 when the epoch's indexes are spent. Never
+ * taken from the signer's table. */
+static uint32_t idx_next(const chp_t *p, uint32_t epoch)
+{
+    uint32_t hi = p->idx_skip_epoch == epoch ? p->idx_skip : 0;
+    for (uint32_t i = 0; i < CHP_IDX_MAX; i++)
+        if (p->idx[i].used && p->idx[i].epoch == epoch && p->idx[i].c > hi) hi = p->idx[i].c;   /* RULE-NODE:IDX_ALL_STATES */
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++)
+        if (p->ch[i].used && p->ch[i].key_epoch == epoch && p->ch[i].c > hi) hi = p->ch[i].c;   /* RULE-NODE:IDX_OPEN_COUNTS */
+    return hi + 1u < CHP_IDX_LIMIT ? hi + 1u : 0;
+}
+
+/* The node-side check (4.1): 1 when c of `epoch` is named by a loaded
+ * channel_open, bound or not, or by any reservation, loaded or in a batch
+ * not yet confirmed. */
+static int idx_taken(chp_t *p, uint32_t epoch, uint32_t ci)
+{
+    if (idx_by_c(p, epoch, ci)) return 1;
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++)
+        if (p->ch[i].used && p->ch[i].key_epoch == epoch && p->ch[i].c == ci) return 1;
+    return 0;
+}
+
+static gz_status_t idx_line(gz_action_list_t *out, const char *what, const uint8_t scope[32], uint32_t epoch, uint32_t ci,
+                            const char *why)
+{
+    text_t t;
+    t.n = 0;
+    t.s[0] = 0;
+    t_str(&t, what);
+    t_str(&t, " c=");
+    t_u64(&t, ci);
+    t_str(&t, " epoch=");
+    t_u64(&t, epoch);
+    t_str(&t, " scope=");
+    t_hex(&t, scope, 8);
+    if (why) {
+        t_str(&t, " why=");
+        t_str(&t, why);
+    }
+    return log_text(out, &t);
+}
+
+static gz_status_t save_index(gz_node_t *c, const chp_idx_t *x, gz_action_list_t *out)
+{
+    uint8_t *b = P(c)->rec, u32[4], u16[2];
+    size_t at = 0;
+    gz_status_t st = GZ_OK;
+#define PUT(t, v, n) if (st == GZ_OK) st = gz_rec_put(b, CHP_REC_MAX, &at, (t), (v), (n))
+    PUT(2, x->channel_id, 32);
+    gz_put_u32(u32, x->epoch);
+    PUT(4, u32, 4);
+    gz_put_u32(u32, x->c);
+    PUT(6, u32, 4);
+    PUT(8, &x->role, 1);
+    PUT(10, x->scope, 32);
+    PUT(12, x->round_id, 32);
+    gz_put_u32(u32, x->key_index);
+    PUT(14, u32, 4);
+    if (x->role == 1u) {
+        gz_put_u16(u16, x->pos);
+        PUT(16, u16, 2);
+    }
+    PUT(18, &x->state, 1);
+    if (x->role == 2u) PUT(20, &x->d, 1);
+#undef PUT
+    return st == GZ_OK ? save_rec(out, CHP_REC_INDEX, b, at) : st;
+}
+
+/* A channel_index record (journal.md 9.2): this node's role only; a later
+ * record of a channel_id repeats its reservation with a state no lower; two
+ * channel_ids under one (epoch, c) are a corrupt journal. */
+static gz_status_t load_index(gz_node_t *c, const gz_record_t *rec)
+{
+    chp_t *p = P(c);
+    chp_idx_t x, *e;
+    gz_bytes_t v;
+    memset(&x, 0, sizeof x);
+    if (!fix(rec->bytes, 2, 32, &v)) return GZ_ERR_CORRUPT;
+    memcpy(x.channel_id, v.data, 32);
+    if (!fix(rec->bytes, 4, 4, &v)) return GZ_ERR_CORRUPT;
+    x.epoch = gz_get_u32(v.data);
+    if (!fix(rec->bytes, 6, 4, &v)) return GZ_ERR_CORRUPT;
+    x.c = gz_get_u32(v.data);
+    if (x.c == 0 || x.c >= CHP_IDX_LIMIT) return GZ_ERR_CORRUPT;
+    if (!fix(rec->bytes, 8, 1, &v) || v.data[0] != idx_role(c)) return GZ_ERR_CORRUPT;
+    x.role = v.data[0];
+    if (!fix(rec->bytes, 10, 32, &v)) return GZ_ERR_CORRUPT;
+    memcpy(x.scope, v.data, 32);
+    if (!fix(rec->bytes, 12, 32, &v)) return GZ_ERR_CORRUPT;
+    memcpy(x.round_id, v.data, 32);
+    if (!fix(rec->bytes, 14, 4, &v)) return GZ_ERR_CORRUPT;
+    x.key_index = gz_get_u32(v.data);
+    if (x.role == 1u) {
+        if (!fix(rec->bytes, 16, 2, &v)) return GZ_ERR_CORRUPT;
+        x.pos = gz_get_u16(v.data);
+    }
+    if (!fix(rec->bytes, 18, 1, &v) || v.data[0] < 1u || v.data[0] > 3u) return GZ_ERR_CORRUPT;
+    x.state = v.data[0];
+    if (x.role == 2u) {
+        if (!fix(rec->bytes, 20, 1, &v)) return GZ_ERR_CORRUPT;
+        x.d = v.data[0];
+    }
+    if ((e = idx_by_id(p, x.channel_id)) != NULL) {
+        if (e->epoch != x.epoch || e->c != x.c || e->key_index != x.key_index || e->pos != x.pos || e->d != x.d ||
+            memcmp(e->scope, x.scope, 32) != 0 || memcmp(e->round_id, x.round_id, 32) != 0 || x.state < e->state)
+            return GZ_ERR_CORRUPT;
+        e->state = x.state;
+        return GZ_OK;
+    }
+    if (idx_by_c(p, x.epoch, x.c)) return GZ_ERR_CORRUPT;   /* RULE-NODE:IDX_ONE_CHANNEL */
+    for (uint32_t i = 0; i < CHP_IDX_MAX; i++)
+        if (!p->idx[i].used) {
+            x.used = 1;
+            p->idx[i] = x;
+            return GZ_OK;
+        }
+    return GZ_ERR_CORRUPT;   /* more reservations than the node keeps: fail closed */
+}
+
+gz_status_t chp_index_reserve(gz_node_t *c, const chp_idx_t *want, uint32_t *c_out, int *why, gz_action_list_t *out)
+{
+    chp_t *p = P(c);
+    const gz_chan_port_t *port = c->cfg.chan;
+    chp_idx_t x, *e, *slot = NULL;
+    uint32_t ci;
+    *c_out = 0;
+    *why = CHP_IDX_FULL;
+    if (!p) return GZ_ERR_ARGUMENT;
+    if ((e = idx_by_id(p, want->channel_id)) != NULL) {
+        /* the same (channel_id, round_id): the same channel after a restart, its c again; any other match on
+         * channel_id alone is a corrupt or hostile state (revbsa L-3) */
+        if (e->state != 3u && memcmp(e->round_id, want->round_id, 32) == 0 && memcmp(e->scope, want->scope, 32) == 0 &&
+            e->epoch == want->epoch && e->key_index == want->key_index && !e->refused) {   /* RULE-NODE:IDX_SAME_CHANNEL */
+            *c_out = e->c;
+            *why = CHP_IDX_SAME;
+            return GZ_OK;
+        }
+        *why = CHP_IDX_HOSTILE;
+        return idx_line(out, "chan-index-refused", want->scope, want->epoch, e->c, "hostile");
+    }
+    ci = idx_next(p, want->epoch);
+    for (uint32_t i = 0; i < CHP_IDX_MAX && !slot; i++)
+        if (!p->idx[i].used) slot = &p->idx[i];
+    if (!ci || !slot) return idx_line(out, "chan-index-refused", want->scope, want->epoch, ci, "full");
+    if (idx_taken(p, want->epoch, ci)) {   /* RULE-NODE:IDX_DUP_CHECK: a storage fault, nothing derived */
+        *why = CHP_IDX_DUP;
+        return idx_line(out, "chan-index-refused", want->scope, want->epoch, ci, "dup");
+    }
+    if (!port->index || port->index(port->ctx, want->scope, want->epoch, want->key_index, ci) != 0) {
+        /* RULE-NODE:IDX_SIGNER_REFUSES: c is skipped, never given to another channel */
+        p->idx_skip_epoch = want->epoch;
+        p->idx_skip = ci;
+        *why = CHP_IDX_REFUSED;
+        return idx_line(out, "chan-index-refused", want->scope, want->epoch, ci, "signer");
+    }
+    x = *want;
+    x.used = 1;
+    x.c = ci;
+    x.role = idx_role(c);
+    x.state = 1;
+    x.refused = 0;
+    if (x.role == 1u) x.d = 0;
+    else x.pos = 0;
+    *slot = x;   /* RULE-NODE:IDX_ADVANCE_AT_BATCH: the allocator moves on now, whatever the batch becomes */
+    *c_out = ci;
+    *why = CHP_IDX_OK;
+    {
+        gz_status_t st = save_index(c, slot, out);
+        return st == GZ_OK ? idx_line(out, "chan-index-reserved", want->scope, want->epoch, ci, NULL) : st;
+    }
+}
+
+/* The signer told of c before any key of it (a test command's c, or a saved
+ * channel's at the start): refused when a reservation names it for another
+ * scope or channel, or when the signer refuses. 1 when it may be used. */
+static int idx_record(gz_node_t *c, const uint8_t scope[32], uint32_t epoch, uint32_t key_index, uint32_t ci,
+                      const uint8_t *channel_id)
+{
+    const gz_chan_port_t *port = c->cfg.chan;
+    chp_idx_t *e = idx_by_c(P(c), epoch, ci);
+    if (e && (memcmp(e->scope, scope, 32) != 0 || e->state == 3u || e->refused ||
+              (channel_id && memcmp(e->channel_id, channel_id, 32) != 0)))
+        return 0;   /* RULE-NODE:IDX_RECORD_OWNER */
+    return port->index && port->index(port->ctx, scope, epoch, key_index, ci) == 0;
 }
 
 /* Bind the signer and set the engine up: from the saved state if any. */
@@ -2710,6 +2922,11 @@ static gz_status_t cmd_keys(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     if (fix(cmd, 18, 4, &z)) epoch = gz_get_u32(z.data);
     memset(K, 0, sizeof K);
     memset(payout, 0, sizeof payout);
+    /* B9-4: c told to the signer for this scope before any key of it */
+    if (!idx_record(c, s.data, epoch, gz_get_u32(x.data), gz_get_u32(y.data), NULL)) {
+        if ((st = idx_line(out, "chan-index-refused", s.data, epoch, gz_get_u32(y.data), "keys")) != GZ_OK) return st;
+        return result(out, cmd, 409, "chan_index_refused");
+    }
     if (port->keys(port->ctx, s.data, epoch, gz_get_u32(x.data), gz_get_u32(y.data), factory, &bp, K, payout) != 0)
         return result(out, cmd, 409, "no_key");
     t.n = 0;
@@ -2724,6 +2941,35 @@ static gz_status_t cmd_keys(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     t_hex(&t, payout, 34);
     if ((st = log_text(out, &t)) != GZ_OK) return st;
     return result(out, cmd, 200, NULL);
+}
+
+/* CHP_CMD_RESERVE {12 scope, 14 key_index, 16 channel_id, 18 round_id[,
+ * 20 epoch][, 22 the member's position (u16, host)][, 24 the depth d (u8,
+ * member)]}: chp_index_reserve, as the creation round calls it (B9-5). 200
+ * with chan-index-reserved (or chan-index-same, the same channel's c);
+ * 409 with chan-index-refused and the reason otherwise. */
+static gz_status_t cmd_reserve(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
+{
+    static const char *const why_s[] = {"", "", "full", "dup", "signer", "hostile"};
+    gz_bytes_t s, x, id, rid, z;
+    chp_idx_t want;
+    uint32_t ci = 0;
+    int why = CHP_IDX_FULL;
+    gz_status_t st;
+    if (!fix(cmd, 12, 32, &s) || !fix(cmd, 14, 4, &x) || !fix(cmd, 16, 32, &id) || !fix(cmd, 18, 32, &rid))
+        return result(out, cmd, 400, "bad_request");
+    memset(&want, 0, sizeof want);
+    memcpy(want.scope, s.data, 32);
+    want.key_index = gz_get_u32(x.data);
+    memcpy(want.channel_id, id.data, 32);
+    memcpy(want.round_id, rid.data, 32);
+    if (fix(cmd, 20, 4, &z)) want.epoch = gz_get_u32(z.data);
+    if (fix(cmd, 22, 2, &z)) want.pos = gz_get_u16(z.data);
+    if (fix(cmd, 24, 1, &z)) want.d = z.data[0];
+    if ((st = chp_index_reserve(c, &want, &ci, &why, out)) != GZ_OK) return st;
+    if (why == CHP_IDX_SAME && (st = idx_line(out, "chan-index-same", want.scope, want.epoch, ci, NULL)) != GZ_OK) return st;
+    if (why == CHP_IDX_OK || why == CHP_IDX_SAME) return result(out, cmd, 200, NULL);
+    return result(out, cmd, 409, why_s[why]);
 }
 
 /* CHP_CMD_OPEN {12 peer key, 14 scope, 16 key_index, 18 c, 20 the other
@@ -2760,6 +3006,12 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     memcpy(k->other_bp.delayed, b.data + 66, 33);
     memcpy(k->other_bp.htlc, b.data + 99, 33);
     memcpy(k->other_bp.anchor, b.data + 132, 33);
+    /* B9-4: c told to the signer for this scope before any key of it */
+    if (!idx_record(c, k->scope, k->key_epoch, k->key_index, k->c, NULL)) {
+        if ((st = idx_line(out, "chan-index-refused", k->scope, k->key_epoch, k->c, "open")) != GZ_OK) return st;
+        memset(k, 0, sizeof *k);
+        return result(out, cmd, 409, "chan_index_refused");
+    }
     if (port->keys(port->ctx, k->scope, k->key_epoch, k->key_index, k->c, factory, &own, K, payout) != 0) {
         memset(k, 0, sizeof *k);
         return result(out, cmd, 409, "no_key");
@@ -2973,6 +3225,7 @@ static gz_status_t on_command(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *ou
     switch (code) {
     case CHP_CMD_KEYS: return cmd_keys(c, cmd, out);
     case CHP_CMD_OPEN: return cmd_open(c, cmd, out);
+    case CHP_CMD_RESERVE: return cmd_reserve(c, cmd, out);
     case CHP_CMD_FEE: return cmd_fee(c, cmd, out);
     case CHP_CMD_STATUS: return cmd_status(c, cmd, out);
     case CHP_CMD_ADD: return cmd_add(c, cmd, out);
@@ -2994,6 +3247,7 @@ static gz_status_t chp_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
     gz_node_t *c = e;
     (void)at;
     if (rec->type == CHP_REC_OPEN) return load_open(c, rec);
+    if (rec->type == CHP_REC_INDEX) return load_index(c, rec);
     switch (rec->type) {
     case CHP_REC_COMMIT0: case CHP_REC_S1: case CHP_REC_S2: case CHP_REC_S3: case CHP_REC_S4: case CHP_REC_LOCAL:
     case CHP_REC_STATUS:
@@ -3052,7 +3306,18 @@ static gz_status_t chp_resume(void *e, gz_action_list_t *out, int *more)
     gz_node_t *c = e;
     chp_t *p = P(c);
     gz_status_t st = GZ_OK;
+    const gz_chan_port_t *port = c->cfg.chan;
     *more = 0;
+    /* B9-4 (d2-open.md 4.1): every reservation not ended by Dead recorded with the signer at the start; a
+     * refused one derives nothing this run */
+    for (uint32_t i = 0; i < CHP_IDX_MAX && st == GZ_OK; i++) {
+        chp_idx_t *x = &p->idx[i];
+        if (!x->used || x->state == 3u) continue;   /* RULE-NODE:IDX_DEAD_NOT_RECORDED */
+        if (port->index(port->ctx, x->scope, x->epoch, x->key_index, x->c) != 0) {
+            x->refused = 1;
+            st = idx_line(out, "chan-index-refused", x->scope, x->epoch, x->c, "signer");
+        }
+    }
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++) {
         chp_chan_t *k = &p->ch[i];
         text_t t;
@@ -3067,6 +3332,11 @@ static gz_status_t chp_resume(void *e, gz_action_list_t *out, int *more)
         /* L-1: a revocation whose penalties did not fit is said, never dropped quietly; the
          * channel takes nothing more (full) */
         if (k->lost && (st = log_line(out, "chan-watch-lost", k, "what=load")) != GZ_OK) break;
+        /* B9-4: its c recorded first; refused, the channel stays inactive (nothing of c derived), watched */
+        if (!idx_record(c, k->scope, k->key_epoch, k->key_index, k->c, k->channel_id)) {
+            st = log_line(out, "chan-index-refused", k, "at=start");
+            continue;
+        }
         if (!activate(c, k, NULL)) {
             st = log_line(out, "chan-bind-refused", k, NULL);
             continue;
@@ -3180,7 +3450,7 @@ gz_status_t gz_chp_init(gz_node_t *c)
     if (!c->cfg.chan || !c->cfg.secp || !c->cfg.sign_mem || c->cfg.sign_mem_size < sizeof(sg_mem_t)) return GZ_OK;
     {
         const gz_chan_port_t *port = c->cfg.chan;
-        if (!port->keys || !port->bind || !port->unbind) return GZ_ERR_ARGUMENT;
+        if (!port->keys || !port->bind || !port->unbind || !port->index) return GZ_ERR_ARGUMENT;   /* B9-4: the register too */
     }
     c->chp = &((sg_mem_t *)c->cfg.sign_mem)->chan;
     memset(c->chp, 0, sizeof *c->chp);

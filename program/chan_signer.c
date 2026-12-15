@@ -123,14 +123,24 @@ static int p_keys(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t i
     memset(member_K, 0, 33);
     memset(payout, 0, 34);
     if (!ready(ch) || !slot_of(ch, scope, epoch, index, &slot, factory)) return -1;
-    /* B9-4 (d2-open.md 4.1): c recorded for the scope before any key of it (the stand-in K's c + 100 too) */
-    if (gz_sg_ch_index(ch->sg, &slot, c) != GZ_SG_OK || gz_sg_ch_basepoints(ch->sg, c, bp) != GZ_SG_OK) return -1;
+    /* c was told to the signer by the node first (p_index, B9-4); the stand-in K's c + 100 is recorded here */
+    if (gz_sg_ch_basepoints(ch->sg, c, bp) != GZ_SG_OK) return -1;
     if (ch->cfg.host) return 0;
     if (c >= 0x80000000u - 100u || gz_sg_ch_index(ch->sg, &slot, c + 100u) != GZ_SG_OK ||
         gz_sg_ch_basepoints(ch->sg, c + 100u, &k) != GZ_SG_OK)
         return -1;
     memcpy(member_K, k.delayed, 33);
     return gz_ch_bip86_script(ch->cfg.secp, factory, payout) == GZ_CH_OK ? 0 : -1;
+}
+
+/* B9-4 (docs/notes/d2-open.md 4.1): the signer's channel-index register. */
+static int p_index(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t index, uint32_t c)
+{
+    gzp_chan_t *ch = ctx;
+    gz_sg_slot_t slot;
+    uint8_t factory[33];
+    if (!ready(ch) || !slot_of(ch, scope, epoch, index, &slot, factory)) return -1;
+    return gz_sg_ch_index(ch->sg, &slot, c) == GZ_SG_OK ? 0 : -1;
 }
 
 /* ---- the engine's signer port, per binding ---- */
@@ -363,6 +373,7 @@ const gz_chan_port_t *gzp_chan_start(gzp_chan_t *ch, const gzp_chan_cfg_t *cfg)
     ch->port.keys = p_keys;
     ch->port.bind = p_bind;
     ch->port.unbind = p_unbind;
+    ch->port.index = p_index;
     ch->port.node_id = p_node_id;
     ch->port.onion_ecdh = p_onion_ecdh;
     ch->port.invoice = p_invoice;

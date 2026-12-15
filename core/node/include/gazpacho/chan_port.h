@@ -53,6 +53,15 @@ typedef struct {
                 uint64_t *amount);
     /* Forget a binding (its secret nonces erased). */
     void (*unbind)(void *ctx, gz_che_signer_t *signer);
+    /* B9-4 (docs/notes/d2-open.md 4.1; D-lobbykeys-4 (b)): tell the
+     * signer that channel index c of `epoch` is reserved for the slot
+     * (scope, epoch, index) (gz_sg_ch_index). The node calls it at every
+     * start for every channel_index reservation not ended by Dead and every
+     * channel_open, and before it derives or asks any key of a new c. The
+     * signer refuses a c recorded for another scope. 0 on success; any
+     * refusal stops that channel's operation (chan-index-refused) and
+     * nothing of c is derived. */
+    int (*index)(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t index, uint32_t c);
     /* The node key (SL2-E2b; docs/notes/keys.md 12.1): the member's per
      * channel index c, or the host's long-term key. All three NULL: no
      * payments run over the channels (the payment part stays off). 0 on
