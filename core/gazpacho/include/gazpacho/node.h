@@ -396,6 +396,9 @@ typedef struct {
     uint32_t test_ready_cap;           /* test builds only: a member's ready is built in this many bytes (0: the
                                         * whole GZ_LOBBY_MAX_SAVED_MSG), so that an over-limit ready, a bug, is
                                         * seen as the node error it is (K1) */
+    uint32_t test_close_answer_blocks; /* test builds only (GZ_TEST_KINDS): a host's CLOSE_ANSWER_BLOCKS for its
+                                        * proposal's floor check (exit.md 4.3; 0: the constant, 144), so that a
+                                        * test reaches the refusal (rev266a L-2) */
     uint32_t test_abort_after_partials;/* test builds only (GZ_TEST_KINDS): a host's node, once per
                                         * incarnation, does not
                                         * deliver the partial signatures that would complete a round and

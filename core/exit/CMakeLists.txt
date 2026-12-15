@@ -68,6 +68,13 @@ if(GZ_PYTHON3)
     COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/force_regtest.py $<TARGET_FILE:force_regtest>
             ${CMAKE_CURRENT_BINARY_DIR}/force_regtest_work)
   set_tests_properties(exit_force_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # Slice 3, piece S3-2 (H-4): the host answers a close request by forcing from T_recv; the member's output is
+  # max(b, 330) to the sat by T_recv + CLOSE_ANSWER_BLOCKS; kill points K-H1 to K-H3; a late request starts
+  # nothing (tests/regtest/answer_regtest.py, on the same driver)
+  add_test(NAME exit_answer_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/answer_regtest.py $<TARGET_FILE:force_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/answer_regtest_work)
+  set_tests_properties(exit_answer_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
 endif()
 
 # The mutants of tests/exit/exit_mutants.txt (reviews A and B of #104), each

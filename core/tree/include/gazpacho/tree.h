@@ -165,6 +165,16 @@ int64_t gz_exit_step_due(int64_t E, uint32_t d, uint32_t i, uint32_t n_missing, 
 int64_t gz_exit_host_force_by(int64_t E, uint32_t d, uint32_t n_host, const gz_exit_consts_t *c);
 /* exit.md 5.6: unlock_by while no tree step is late, and once one is. */
 int64_t gz_exit_unlock_by(int64_t E, uint32_t d, uint32_t n_missing, int tree_late, const gz_exit_consts_t *c);
+/* exit.md 4.3 CLOSE_ANSWER_BLOCKS (Slice 3, 2026-12-12, proposed; CH-21):
+ * blocks from the tip at which the host received a close_request to the
+ * confirmation of a commitment of that channel the member has not revoked.
+ * Its floor, checked when the host builds a proposal and when a member
+ * checks one (fail closed): at least (D + 3)A + M_host for the factory's
+ * deepest leaf D, so that every member's whole path and the commitment fit.
+ * 1 if `blocks` meets it. With 144 and D <= 4 it cannot fail; it guards a
+ * later change of A, M_host or the constant. */
+#define GZ_EXIT_CLOSE_ANSWER_BLOCKS 144u
+int gz_exit_close_answer_ok(uint32_t D, const gz_exit_consts_t *c, uint32_t blocks);
 /* exit.md 4.4, "Signing-time check": 1 if leave_by with all d + 3 steps
  * missing is at least funding_deadline + B + 1. */
 int gz_exit_signing_check(int64_t E, uint32_t d, int64_t funding_deadline, const gz_exit_consts_t *c);
@@ -488,6 +498,8 @@ typedef enum {
     GZ_CHK_C8_SPARE_DUST,         /* a spare-liquidity output below 546 (reason 9) */
     GZ_CHK_C8_SCRIPT_PATH,        /* a shared output with a timeout or other script path, or a key that is
                                      not BIP 86 of its signers' aggregate (D2-13R; reason 9) */
+    GZ_CHK_C8_CLOSE_ANSWER,       /* CLOSE_ANSWER_BLOCKS below (D + 3)A + M_host for the deepest leaf
+                                     (exit.md 4.3; Slice 3; reason 9) */
     GZ_CHK_C2_PAYOUTS_MISSING,    /* a design-2 member got no payout scripts (record 64; reason 1) */
     GZ_CHK_C2_PAYOUT_SCRIPT,      /* record 64: not one per member, or not OP_1 0x20 <32> (reason 128) */
     GZ_CHK_C2_OWN_SCRIPT,         /* the script at the member's position is not its ready's (reason 128) */
