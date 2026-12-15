@@ -156,8 +156,14 @@ typedef struct {
 
 /* The policy both sides apply: core/tree's Slice 1 column of terms.md 3
  * (signet, Standard, cancel on shortfall, switches 0, a fundable tree for
- * every member count). Networks are settled there, in gz_terms_policy_t. */
-const gz_terms_policy_t *gz_lobby_policy(void);
+ * every member count). Networks are settled there, in gz_terms_policy_t.
+ * Inline, so that the signer's tree hold (signer/hold.c) receives terms under
+ * this same policy without linking the lobby. */
+static inline const gz_terms_policy_t *gz_lobby_policy(void)
+{
+    static const gz_terms_policy_t P = {1};
+    return &P;
+}
 
 /* A member's conditions (terms.md section 9). Kept on the device; only
  * `min_members` is ever sent, as the hint of `ready`.

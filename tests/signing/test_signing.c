@@ -3283,6 +3283,26 @@ static void test_g1_payouts_signed(void)
     CHECK(gz_tree_d2_digest(t, ps, (const uint8_t (*)[34])scripts, hr->def.chain, hr->def.funding_txid, hr->def.funding_vout,
                             hr->def.funding_amount, hr->def.participants, hr->def.n_participants, D2W->buf, sizeof D2W->buf, d2));
     CHECK(memcmp(d2, hr->def.tree_digest, 32) == 0);
+    /* the round identifier rebuilt by the rules (gz_tree_d2_round_id, the signer's tree hold) is the engine's */
+    {
+        gz_rmsg_propose_t pm;
+        uint8_t rid[32];
+        uint16_t kind = 0;
+        const uint8_t *sc = NULL, *recs = NULL;
+        size_t rlen = 0;
+        memset(&pm, 0, sizeof pm);
+        CHECK(gz_rmsg_open(hr->proposal, hr->proposal_len, &kind, &sc, &recs, &rlen) == GZ_RMSG_OK &&
+              gz_rmsg_propose_decode(recs, rlen, &pm) == GZ_RMSG_OK && pm.host_random && pm.round_id);
+        if (pm.host_random && pm.round_id) {
+            CHECK(gz_tree_d2_round_id(t, ps, (const uint8_t (*)[34])scripts, hr->def.chain, hr->def.host_key,
+                                      hr->def.outer_digest, hr->def.terms_digest, hr->def.funding_txid, hr->def.funding_vout,
+                                      hr->def.funding_amount, hr->def.participants, hr->def.n_participants,
+                                      pm.host_random, D2W->buf, sizeof D2W->buf, rid));
+            CHECK(memcmp(rid, id, 32) == 0 && memcmp(pm.round_id, id, 32) == 0);
+            rid[0] ^= 1;
+            CHECK(memcmp(rid, id, 32) != 0);                                     /* the control */
+        }
+    }
     for (uint32_t g = 1; g <= members; g++) {
         const gz_sign_round_t *r = h_find(&h, g, id);
         const uint8_t *digest = NULL, *items = NULL;
