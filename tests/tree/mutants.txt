@@ -471,6 +471,7 @@ f1-step-pin-vb	core/tree/exit.c	pin = (r * (vsize + GZ_EXIT_COST_PIN_VB) + 999) 
 f1-step-evict-incremental	core/tree/exit.c	evict = pin + (GZ_EXIT_COST_INCREMENTAL * GZ_EXIT_COST_CHILD_VB + 999) / 1000;	evict = pin;
 f1-cost-min-members	core/tree/exit.c	lo = o->minimum < 3 ? 3 : o->minimum;	lo = o->target;
 f1-cost-last-member	core/tree/exit.c	for (m = 0; m < n; m++) {	for (m = 0; m + 1 < n; m++) {
+# equivalent f1-cost-last-member: the last member always has an earlier sibling under the same node with the same path or a deeper one (tr_children: a leaf split ends in a pair of 1 and 1, an interior split gives earlier children the larger share), so its path is never the only costliest; probed for 3 to 40 members over every shape of one and two interior levels
 f1-cost-rate-default	core/tree/exit.c	if (r == 0) r = GZ_EXIT_PLANNING_DEFAULT;	if (r == 0) r = 1000;
 f1-cost-end-leaf-outputs	core/tree/exit.c	out->at_end_date_sat = gz_exit_step_cost(R, r, gz_tree_vsize(2), 0)	out->at_end_date_sat = gz_exit_step_cost(R, r, gz_tree_vsize(1), 0)
 f1-worst-end-ignored	core/tree/exit.c	return c->at_end_date_sat > c->leave_alone_sat ? c->at_end_date_sat : c->leave_alone_sat;	return c->leave_alone_sat;
