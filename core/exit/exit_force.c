@@ -36,20 +36,44 @@ gz_xf_err_t gz_xf_dates(uint32_t end_height, uint8_t n_tree, const gz_xf_consts_
 }
 
 gz_xf_err_t gz_xf_plan(const uint8_t scope[32], uint32_t end_height, uint32_t wind_down, const gz_xf_consts_t *k,
-                       uint32_t n, const uint8_t *depth, const uint8_t *n_tree, gz_xf_plan_t *out)
+                       uint32_t n, const uint8_t *depth, const uint8_t *n_tree, const gz_xf_plan_t *prev,
+                       gz_xf_plan_t *out)
 {
+    /* what a rebuild carries over, by member (taken before out is written: prev may be out) */
+    struct { uint8_t notified, requested; uint32_t notified_at, requested_at; } carry[GZ_TREE_MAX_MEMBERS];
     if (!scope || !k || !depth || !out || n == 0 || n > GZ_TREE_MAX_MEMBERS) return GZ_XF_ARGUMENT;
-    memset(out, 0, sizeof *out);
-    memcpy(out->scope, scope, 32);
-    out->end_height = end_height; out->wind_down = wind_down; out->k = *k; out->n = n;
+    uint8_t sc[32];
+    gz_xf_consts_t kk = *k;                                     /* scope and k may point into out */
+    memcpy(sc, scope, 32);
+    memset(carry, 0, sizeof carry);
+    if (prev) {
+        if (prev->n != n || memcmp(prev->scope, sc, 32) != 0 || prev->end_height != end_height ||
+            prev->wind_down != wind_down) return GZ_XF_CARRY;                                  /* RULE:H4_CARRY_SAME_FACTORY */
+        for (uint32_t i = 0; i < n; i++) {
+            if (prev->m[i].member != i) return GZ_XF_CARRY;
+            carry[i].notified = prev->m[i].notified; carry[i].notified_at = prev->m[i].notified_at;
+            carry[i].requested = prev->m[i].requested; carry[i].requested_at = prev->m[i].requested_at;   /* RULE:H4_CARRY_REQUESTS */
+        }
+    }
+    /* every refusal before out is touched, so a refused rebuild in place leaves the old plan whole (rev266b M-1) */
     for (uint32_t i = 0; i < n; i++) {
-        gz_xf_member_t *m = &out->m[i];
+        uint32_t na, sb, fb, st;
         if (depth[i] == 0 || depth[i] >= GZ_TREE_MAX_DEPTH) return GZ_XF_ARGUMENT;
         uint8_t steps = n_tree ? n_tree[i] : (uint8_t)(depth[i] + 2u);                       /* the whole path missing */
         if (steps > depth[i] + 2u) return GZ_XF_STEPS;
-        m->member = i; m->depth = depth[i]; m->n_tree = steps;
-        gz_xf_err_t e = gz_xf_dates(end_height, steps, k, &m->notice_at, &m->spare_by, &m->force_by, &m->stop_credit);
+        gz_xf_err_t e = gz_xf_dates(end_height, steps, &kk, &na, &sb, &fb, &st);
         if (e != GZ_XF_OK) return e;
+        if (carry[i].requested && carry[i].requested_at > fb) return GZ_XF_CARRY;           /* RULE:H4_CARRY_IN_TIME */
+    }
+    memset(out, 0, sizeof *out);
+    memcpy(out->scope, sc, 32);
+    out->end_height = end_height; out->wind_down = wind_down; out->k = kk; out->n = n;
+    for (uint32_t i = 0; i < n; i++) {
+        gz_xf_member_t *m = &out->m[i];
+        m->member = i; m->depth = depth[i]; m->n_tree = n_tree ? n_tree[i] : (uint8_t)(depth[i] + 2u);
+        (void)gz_xf_dates(end_height, m->n_tree, &kk, &m->notice_at, &m->spare_by, &m->force_by, &m->stop_credit);
+        m->notified = carry[i].notified; m->notified_at = carry[i].notified_at;
+        m->requested = carry[i].requested; m->requested_at = carry[i].requested_at;
     }
     return GZ_XF_OK;
 }
@@ -93,16 +117,31 @@ size_t gz_xf_plan_encode(const gz_xf_plan_t *p, uint8_t *buf, size_t cap)
     /* field 10: the notices, only once one went out */
     size_t told = 0;
     for (uint32_t i = 0; i < p->n; i++) told += p->m[i].notified != 0;
-    if (!told) return at;
-    len = told * GZ_XF_NOTICE_LEN;
+    if (told) {
+        len = told * GZ_XF_NOTICE_LEN;
+        h = 1;
+        hdr[0] = 10;
+        h += gz_bigsize_put(len, hdr + 1);
+        if (cap - at < h + len || at > cap) return 0;
+        memcpy(buf + at, hdr, h);
+        q = buf + at + h;
+        for (uint32_t i = 0; i < p->n; i++)
+            if (p->m[i].notified) { gz_put_u32(q, p->m[i].member); gz_put_u32(q + 4, p->m[i].notified_at); q += GZ_XF_NOTICE_LEN; }
+        at += h + len;
+    }
+    /* field 12 (Slice 3): the saved close requests, only once one was saved */
+    size_t asked = 0;
+    for (uint32_t i = 0; i < p->n; i++) asked += p->m[i].requested != 0;
+    if (!asked) return at;
+    len = asked * GZ_XF_REQUEST_LEN;
     h = 1;
-    hdr[0] = 10;
+    hdr[0] = 12;
     h += gz_bigsize_put(len, hdr + 1);
     if (cap - at < h + len || at > cap) return 0;
     memcpy(buf + at, hdr, h);
     q = buf + at + h;
     for (uint32_t i = 0; i < p->n; i++)
-        if (p->m[i].notified) { gz_put_u32(q, p->m[i].member); gz_put_u32(q + 4, p->m[i].notified_at); q += GZ_XF_NOTICE_LEN; }
+        if (p->m[i].requested) { gz_put_u32(q, p->m[i].member); gz_put_u32(q + 4, p->m[i].requested_at); q += GZ_XF_REQUEST_LEN; }   /* RULE:H4_REQUEST_SAVED */
     return at + h + len;
 }
 
@@ -122,7 +161,7 @@ int gz_xf_plan_decode(const uint8_t *bytes, size_t len, gz_xf_plan_t *out)
     /* only the known fields */
     while (at < len) {
         size_t a = gz_bigsize_get(bytes + at, len - at, &type), b;
-        if (!a || type > 10 || (type & 1u)) return 0;
+        if (!a || type > 12 || (type & 1u)) return 0;
         b = gz_bigsize_get(bytes + at + a, len - at - a, &l);
         if (!b) return 0;
         at += a + b + (size_t)l;
@@ -169,12 +208,34 @@ int gz_xf_plan_decode(const uint8_t *bytes, size_t len, gz_xf_plan_t *out)
             out->m[j].notified_at = gz_get_u32(v.data + at2 + 4);
         }
     }
+    /* the close requests: each for a member of the plan, in member order, once each, never after its force_by */
+    r = gz_rec_find(s, 12, &v);
+    if (r < 0) return 0;
+    if (r == 1) {
+        if (v.len == 0 || v.len % GZ_XF_REQUEST_LEN) return 0;
+        size_t j = 0;
+        for (size_t at2 = 0; at2 < v.len; at2 += GZ_XF_REQUEST_LEN) {
+            uint32_t who = gz_get_u32(v.data + at2), when = gz_get_u32(v.data + at2 + 4);
+            while (j < n && out->m[j].member < who) j++;
+            if (j == n || out->m[j].member != who || out->m[j].requested) return 0;
+            if (when > out->m[j].force_by) return 0;                                           /* RULE:H4_LATE_NEVER_SAVED */
+            out->m[j].requested = 1;
+            out->m[j].requested_at = when;
+        }
+    }
     return 1;
 }
 
 /* ---- the schedule ---- */
 
 static int in(const gz_xf_state_t *s) { return s->status == GZ_XF_IN; }
+
+/* m asked to leave (CH-21): only a request saved in the plan counts, so forcing for it never starts before the
+ * save; deferred to H6's normal forcing while m has nothing at stake (D-s3spec-12) */
+static int asked(const gz_xf_member_t *m, const gz_xf_state_t *s, uint32_t tip)
+{
+    return m->requested && tip >= m->requested_at && !s->zero_stake;                         /* RULE:H4_ZERO_STAKE_DEFERRED */
+}
 
 size_t gz_xf_due(const gz_xf_plan_t *p, const gz_xf_state_t *st, uint32_t tip, gz_xf_act_t *out, size_t cap)
 {
@@ -185,12 +246,13 @@ size_t gz_xf_due(const gz_xf_plan_t *p, const gz_xf_state_t *st, uint32_t tip, g
         const gz_xf_member_t *m = &p->m[i];
         const gz_xf_state_t *s = &st[i];
         if (!in(s) || s->forced_out) continue;
+        int req = asked(m, s, tip);
         /* the advance notice, once, before forcing (owner row 240); none for a member that asked to leave */
-        if (!m->notified && !s->forcing && !s->asked_leave && (tip >= m->notice_at || s->chan_failed)) {  /* RULE:H6_NOTICE */
+        if (!m->notified && !s->forcing && !req && (tip >= m->notice_at || s->chan_failed)) {  /* RULE:H6_NOTICE */
             out[k].kind = GZ_XF_ACT_NOTICE; out[k].member = m->member; k++;
         }
         /* from host_spare_by, never before the wind-down ends unless m asked to leave or its channel failed */
-        int early_ok = s->asked_leave || s->chan_failed;
+        int early_ok = req || s->chan_failed;
         /* never after host_force_by: the commitment could no longer be buried before the payouts are valid */
         int in_time = tip <= m->force_by;                                                       /* RULE:H6_NO_START_AFTER_FORCE_BY */
         if (!s->forcing && in_time && (early_ok || (tip >= m->spare_by && tip >= p->wind_down))) { /* RULE:H6_FORCE_FROM_SPARE_BY */
@@ -199,7 +261,7 @@ size_t gz_xf_due(const gz_xf_plan_t *p, const gz_xf_state_t *st, uint32_t tip, g
             uint64_t ready = (uint64_t)m->notified_at + p->k.notice_lead;
             int told = m->notified && tip > m->notified_at;                                    /* RULE:H6_NOTICE_BEFORE_FORCE */
             int lead = told && tip >= ready;                                                   /* RULE:H6_NOTICE_LEAD */
-            int at_once = s->asked_leave || s->chan_failed;                                    /* RULE:H6_FAILED_AT_ONCE */
+            int at_once = req || s->chan_failed;                                               /* RULE:H6_FAILED_AT_ONCE */
             if (at_once || lead) {                                                              /* RULE:H6_ASKED_NO_NOTICE */
                 out[k].kind = GZ_XF_ACT_FORCE; out[k].member = m->member; k++;
             }
@@ -217,6 +279,33 @@ gz_xf_err_t gz_xf_noticed(gz_xf_plan_t *p, uint32_t i, uint32_t tip)
     if (!p || i >= p->n || p->m[i].notified) return GZ_XF_ARGUMENT;                         /* RULE:H6_NOTICE_ONCE */
     p->m[i].notified = 1;
     p->m[i].notified_at = tip;
+    return GZ_XF_OK;
+}
+
+gz_xf_req_t gz_xf_request(gz_xf_plan_t *p, uint32_t i, const gz_xf_state_t *st, uint32_t t_recv)
+{
+    if (!p || !st || i >= p->n || p->n > GZ_TREE_MAX_MEMBERS) return GZ_XF_REQ_BAD;
+    gz_xf_member_t *m = &p->m[i];
+    if (m->requested) return GZ_XF_REQ_HELD;                                                /* RULE:H4_T_RECV_NEVER_MOVED */
+    if (!in(st) || st->forcing || st->forced_out) return GZ_XF_REQ_NOTHING;                 /* RULE:H4_FORCING_UNCHANGED */
+    if (t_recv > m->force_by) return GZ_XF_REQ_LATE;                                        /* RULE:H4_LATE_STARTS_NOTHING */
+    m->requested = 1;
+    m->requested_at = t_recv;
+    return GZ_XF_REQ_SAVE;
+}
+
+gz_xf_err_t gz_xf_answer_dates(const gz_xf_plan_t *p, uint32_t i, uint32_t *start_by, uint32_t *due)
+{
+    if (!p || !start_by || !due || i >= p->n || !p->m[i].requested) return GZ_XF_ARGUMENT;
+    const gz_xf_member_t *m = &p->m[i];
+    uint64_t n_host = (uint64_t)m->n_tree + 1u;                                             /* the tree steps, then the commitment */
+    uint64_t need = n_host * p->k.A + p->k.M_host;
+    if (need > GZ_EXIT_CLOSE_ANSWER_BLOCKS) return GZ_XF_STEPS;                             /* RULE:H4_PATH_FITS */
+    uint64_t latest = (uint64_t)m->requested_at + GZ_EXIT_CLOSE_ANSWER_BLOCKS - need;      /* RULE:H4_START_BY */
+    uint64_t d = (uint64_t)m->requested_at + GZ_EXIT_CLOSE_ANSWER_BLOCKS;
+    if (d > UINT32_MAX) return GZ_XF_ARGUMENT;
+    *start_by = latest < m->force_by ? (uint32_t)latest : m->force_by;                     /* RULE:H4_START_BY_FORCE_BY */
+    *due = (uint32_t)d;
     return GZ_XF_OK;
 }
 

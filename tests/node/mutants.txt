@@ -911,6 +911,35 @@ pen-judge-unwired	core/node/chanpart.c	v = gz_fc_judge_penalty(q->fee, q->in_val
 pen-unrecorded	core/node/chanpart.c	if (st == GZ_OK && ni) st = gz_rec_put(b, CHP_REC_MAX, &at, 9, it, ni);	(void)ni;
 # untested pen-unrecorded: program_composite kills it (B0-10 'running': no activity entry for the penalty); these unit tests open no channel
 
+# --- the live-funding guard (spec/exit.md C-9, register row 232)
+guard-pay-reorg-ignored	core/node/fundslot.c	return g == GZ_FUND_G_REORGED || g == GZ_FUND_G_VOID || g == GZ_FUND_G_UNGUARDED;	return g == GZ_FUND_G_VOID || g == GZ_FUND_G_UNGUARDED;
+guard-pay-void-ignored	core/node/fundslot.c	return g == GZ_FUND_G_REORGED || g == GZ_FUND_G_VOID || g == GZ_FUND_G_UNGUARDED;	return g == GZ_FUND_G_REORGED || g == GZ_FUND_G_UNGUARDED;
+guard-pay-unguarded-ignored	core/node/fundslot.c	return g == GZ_FUND_G_REORGED || g == GZ_FUND_G_VOID || g == GZ_FUND_G_UNGUARDED;	return g == GZ_FUND_G_REORGED || g == GZ_FUND_G_VOID;
+guard-view-not-kept	core/node/fundslot.c	if (!g->used || (g->state != GZ_FUND_G_REORGED && g->state != GZ_FUND_G_VOID)) continue;	continue;
+guard-reorg-no-item	core/node/fundslot.c	return gz_view_attention_funding(c, fr, GZ_ATT_FUNDING_REORGANISED, s, rep->funding.txid, 0, 0, out);	return GZ_OK;
+guard-rebury-item-kept	core/node/fundslot.c	return gz_view_attention_funding(c, fr, GZ_ATT_FUNDING_REORGANISED, s, rep->funding.txid, 0, 1, out);	return GZ_OK;
+guard-void-exit-kept	core/node/fundslot.c	return fd_nested(c, ENG_EXIT, fd_void_call, (void *)rep->scope, out);	return (void)fd_void_call, GZ_OK;
+guard-lost-host-side	core/node/fundslot.c	return c->cfg.host ? 0 : gz_chp_member_held(c, scope);	return c->cfg.host ? 0 : 0u * gz_chp_member_held(c, scope);
+guard-void-exit-not-ended	core/node/exitslot.c	st = gz_xe_end_void(xs_at(c, (size_t)i), out, &refused);	st = GZ_OK;
+guard-pay-call-open	core/node/chanpart.c	if (gz_fd_payments_stopped(c, k->scope)) return "not_live";	(void)0;
+guard-credit-open	core/node/chanpart.c	if (owed_new > owed_held && gz_fd_payments_stopped(k->node, k->scope)) return 0;	(void)0;
+guard-credit-at-start	core/node/chanpart.c	gz_outpoint_t op;\n#ifdef GZ_TEST_KINDS	gz_outpoint_t op;\n    if (gz_fd_payments_stopped(c, k->scope)) return 0;\n#ifdef GZ_TEST_KINDS
+guard-held-counts-host	core/node/chanpart.c	if (!k->used || !k->active || k->role != GZ_CH_SIDE_MEMBER || memcmp(k->scope, scope, 32) != 0) continue;	if (!k->used || !k->active || memcmp(k->scope, scope, 32) != 0) continue;
+guard-lost-skips-offered	core/node/chanpart.c	if (!k->e.p.own_state.htlcs[j].offered_by_host)	if (0)
+guard-stopped-view-not-kept	core/node/fundslot.c	if (!t->used) continue;	continue;
+guard-unguarded-not-told	core/node/fundslot.c	gz_fund_guard_state(c->fund, rep->scope, NULL) == GZ_FUND_G_UNGUARDED) {	0) {
+guard-void-not-reended	core/node/fundslot.c	if (gz_xs_void_pending(c, scope))	if (0)
+guard-void-scan-not-armed	core/node/fundslot.c	c->fd_void_scan = 1;	(void)0;
+guard-void-pending-ignores-ended	core/node/exitslot.c	return i >= 0 && !xs_at(c, (size_t)i)->ended;	return i >= 0;
+guard-void-leave-open	core/node/exitslot.c	if (gz_fd_funding_void(c, scope.data)) return np_command_result(out, cmd, 409, "already_exiting");	(void)0;
+guard-unsure-pay-open	core/node/chanpart.c	if (gz_fd_payments_unsure(c, k->scope)) return "not_live";	(void)0;
+guard-unsure-ignored	core/node/fundslot.c	return !gz_fund_guard_answered(c->fund, scope);	return 0;
+# untested guard-pay-call-open: the node's unit tests have no channel to pay over; program_pay_reorg kills it (the payment while REORGANISED refused not_live, no balance moved)
+# untested guard-credit-at-start: needs a channel set up at a start while stopped; program_pay_reorg kills it (the payer restarted while REORGANISED pays once buried again)
+# untested guard-credit-open: the member's credit gate needs a running channel; program_pay_reorg kills it (4b: the payee alone REORGANISED, the payer's payment credits nothing)
+# untested guard-lost-skips-offered: needs a payment in flight; program_pay_reorg kills it (the payer's lost=296500 with 700 sat in flight)
+# untested guard-lost-host-side: needs channel balances; program_pay_reorg kills it (lost=296500 / lost=3500)
+# equivalent guard-held-counts-host: only a member asks (fd_lost answers 0 for a host before), and a member node's channels are all member-role; kept as defence in depth
 # --- the idle lock's H3 (b) and chain_in_doubt at their source (local-api.md 4.10; revlbb M1, D-235-2, D-235-4): test_node_exit (test_s2_end_to_end)
 il-h3b-gone	core/node/exitslot.c	if (!x->started || x->ended) continue;   /* RULE-IL:NODE_H3B */	continue;   /* RULE-IL:NODE_H3B */
 il-h3b-past-end	core/node/exitslot.c	if (!x->started || x->ended) continue;   /* RULE-IL:NODE_H3B */	if (!x->started) continue;   /* RULE-IL:NODE_H3B */
@@ -937,3 +966,5 @@ s2b-close-ready-any	core/node/closeslot.c	    if (!gz_pset_empty(&short_of)) ret
 s2b-close-ready-host	core/node/closeslot.c	    gz_pset_del(&all, 0);	    (void)0;
 s2b-close-answered-resends	core/node/closeslot.c	if (!gz_pset_has(&e->answered, j) && (st = host_send_check	if ((st = host_send_check
 s2b-h1-acked-off-by-one	core/node/fundslot.c	gz_pset_has(&r->acked, (unsigned)(j + 1))	gz_pset_has(&r->acked, (unsigned)j)
+# --- Slice 3 S3-2, fix round 1 of #266 (rev266a L-2): the host refuses a tree whose deepest path misses CLOSE_ANSWER_BLOCKS (killed by test_node_lobby test_begin_close_answer_floor)
+s3-host-close-answer-off	core/node/signslot.c	if (!gz_exit_close_answer_ok(deepest, &xc, blocks))	if (0 && !gz_exit_close_answer_ok(deepest, &xc, blocks))

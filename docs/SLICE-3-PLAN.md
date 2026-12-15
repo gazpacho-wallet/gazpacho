@@ -87,7 +87,7 @@ Each rule names where it is written and its tests (section 6).
 
 ### S3-R1. The host's deadline (`exit.md` 4.3, 4.4, CH-21)
 
-- `CLOSE_ANSWER_BLOCKS` = 144 on signet, proposed 144 on the main network; MUST be at least (D + 3)·A + M_host for the factory's deepest leaf D (32, 38, 44, 50 at D = 1 to 4 with A = 6, M_host = 8). An `exit_plan` that breaks it is refused when the host builds the proposal and when the member checks it at C11. With today's values the check cannot fire; it guards against a later change of A, M_host or the constant, and is an `exit_plan` check, not a numbered signing rule.
+- `CLOSE_ANSWER_BLOCKS` = 144 on signet, proposed 144 on the main network; MUST be at least (D + 3)·A + M_host for the factory's deepest leaf D (32, 38, 44, 50 at D = 1 to 4 with A = 6, M_host = 8). A tree that breaks it is refused when the host builds the proposal and when the member checks the proposal at C8, before it signs (`c8_close_answer`, reason 9; over every member's leaf). With today's values the check cannot fire; it guards against a later change of A, M_host or the constant, and is a check of the proposal's tree, not a numbered signing rule. (The draft said C11; the build checks at C8, earlier and before any signature: fix round 1 of #266, rev266a L-2.)
 - The host, on a valid request received at tip T_recv ≤ `host_force_by(m)`, saves m and T_recv in `force_plan` **before its first broadcast for m**, then runs H-1 for m (H-4), starting no later than min(T_recv + `CLOSE_ANSWER_BLOCKS` − M_host − n_host(m)·A, `host_force_by(m)`). No notice or lead applies (H6: a member that asked to leave needs none).
 - Received after `host_force_by(m)`: the host starts nothing (H6's "no start after"). A request for a member already being forced changes nothing.
 - **A member with nothing at stake:** on the host's own records balance 0 and nothing in flight. The host MAY defer the request to `host_spare_by(m)`, H6's normal forcing (D-s3spec-12). The member's wallet does not offer the person a request in that state (S3-R3). A restored wallet still sends one, since it cannot know its balance.
@@ -273,12 +273,25 @@ Every test asserts amounts to the sat and txids from the confirmed transactions,
 | S3-1 | This spec, two reviews | SAFE | 1 + reviews |
 | S3-2 | The host's answer path: `force_plan` entry, H-4 on H-1's engine, the start bound, "after `host_force_by` starts nothing" | SAFE | 2-3 |
 | S3-3 | The member's request: pre-freeze, save, resend, T_req, `close_answer_due`, `close_unanswered` and its offer | SAFE | 2-3 |
-| S3-4 | The screens and the local API: leave options, drained state, "not owed" line, dates (S3-R3, R6, R7) | FAST | 2 |
+| S3-4 | The screens and the local API: leave options, drained state, "not owed" line, dates (S3-R3, R6, R7); and the host program's wiring of H-4 (7.1, that part SAFE) | FAST; 7.1 SAFE | 2 + 1 |
 | S3-5 | The watch duty's end and return when drained | SAFE | 1 |
 | S3-6 | G19 | SAFE | 1 |
 | S3-7 | The regtests S3-T1 to S3-T14, the mutants and the signet runs S37, S38 | SAFE | 2-3 |
 
-Total about 11-14 bd [I]; the plan has 10-13. Order: S3-2 and S3-3 (one PR, one commit each), then S3-5, then S3-4; S3-6 at any time. **Depends on** Slice 2 (balances, the channel engine's commitments, H6's engine) and the balance gate: no test above `UNPROTECTED_MAX` before the gate closes (section 6: the tests run scaled below the cap until then).
+Total about 12-15 bd [I]; the plan has 10-13. Order: S3-2 and S3-3 (one PR, one commit each), then S3-5, then S3-4; S3-6 at any time. **Depends on** Slice 2 (balances, the channel engine's commitments, H6's engine) and the balance gate: no test above `UNPROTECTED_MAX` before the gate closes (section 6: the tests run scaled below the cap until then).
+
+### 7.1 The host program's wiring of H-4 (added by fix round 1 of #266, rev266a M-2)
+
+S3-2 (#266) built H-4 as the pure core `core/exit/exit_force.c` (`gz_xf_request`, `force_plan` field 12, `gz_xf_answer_dates`), driven only by the regtest driver `tests/regtest/force_regtest.c` (`host`). Today a host program that receives `close_request` (kind 1052) only stops the channel (`channel.md` 12.2); it does not call `gz_xf_request` and runs no forcing scheduler, so a request is answered only by the member's own exit or the payouts at E. The wiring, built with S3-4 and SAFE, MUST:
+
+1. **Bind the request to the sender's own channel.** Map a `close_request` to member m only from the authenticated connection's own channel (the channel whose `channel_id` belongs to that connection's member key), never from an index, id or `channel_id` of another leaf carried in the message; a `channel_id` that is not the sender's own is refused and changes nothing (CH-21: "a valid close_request for member m's channel").
+2. **Save before forcing.** On `GZ_XF_REQ_SAVE`, encode and durably save `force_plan`, and check that the save succeeded, before the next `gz_xf_due` on that plan; on a failed save, reload the last saved plan (it holds no request) and answer nothing until a resend is saved (`exit_force.h`, rev266a L-1).
+3. **Carry field 12 over.** Every rebuild of the plan (n_tree changed as the path confirms) passes the plan it replaces as `prev` to `gz_xf_plan`, which carries every notice and saved request over (rev266a M-1); a `GZ_XF_CARRY` refusal (or any other) leaves the old plan unchanged, also when rebuilding in place (rev266b M-1), and the host keeps forcing from it.
+4. **Fill `zero_stake` only from the host's own records**: the balance on the host's latest co-signed commitment and its own list of payments in flight, never from anything the member sends.
+
+Done when a program test (a host program and a member program on regtest) shows a request answered with S3-T1's amounts and txids, a request naming another member's channel refused with nothing saved, and a kill after the receipt and after the save resumed as K-H1 and K-H2.
+
+[MILESTONE-ONLY] MT-72, The host's answer to a close request is a pure core not yet run by the host program. Here: H-4 is built in `core/exit/exit_force.c` and driven only by the regtest driver; the host program stops the channel on `close_request` but neither saves the request nor forces, so the member is paid by its own exit or the payouts at E; allowed only while the zero-balance gate keeps every member at or below `UNPROTECTED_MAX`. Real 1.0: the host program routes every authenticated `close_request` into `gz_xf_request`, saves `force_plan` before forcing, carries it over every rebuild, and runs H-4 on H-1's engine (section 7.1's four rules), and with the cooperative answer (c1) beside it. Designed: `docs/SLICE-3-PLAN.md` 7.1; `spec/exit.md` 7.4.
 
 ## 8. Owner decisions
 
