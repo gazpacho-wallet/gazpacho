@@ -22,6 +22,8 @@ import shutil
 import subprocess
 import sys
 import time
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
+import mutant_lists  # noqa: E402
 
 TARGETS = ["test_tree_terms", "test_tree_exit", "test_tree_build", "test_tree_checks", "test_tree_d2", "test_tree_gate", "tree_model_driver",
            "fuzz_tree_terms", "fuzz_tree_tx", "gazpacho_tree"]
@@ -58,20 +60,19 @@ def unescape(text):
 
 def load(path):
     mutants, triaged = [], {}
-    with open(path, encoding="utf-8") as f:
-        for no, line in enumerate(f, 1):
-            line = line.rstrip("\n")
-            if line.startswith("# equivalent ") and ":" in line:
-                name, why = line[len("# equivalent "):].split(":", 1)
-                triaged[name.strip()] = why.strip()
-                continue
-            if not line or line.startswith("#"):
-                continue
-            parts = line.split("\t")
-            if len(parts) not in (4, 5):
-                sys.exit(f"{path}:{no}: expected 4 or 5 tab-separated fields")
-            nth = int(parts[4]) if len(parts) == 5 else 0
-            mutants.append((parts[0], parts[1], unescape(parts[2]), unescape(parts[3]), nth))
+    for where, line in mutant_lists.lines(path):
+        line = line.rstrip("\n")
+        if line.startswith("# equivalent ") and ":" in line:
+            name, why = line[len("# equivalent "):].split(":", 1)
+            triaged[name.strip()] = why.strip()
+            continue
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) not in (4, 5):
+            sys.exit(f"{where}: expected 4 or 5 tab-separated fields")
+        nth = int(parts[4]) if len(parts) == 5 else 0
+        mutants.append((parts[0], parts[1], unescape(parts[2]), unescape(parts[3]), nth))
     return mutants, triaged
 
 

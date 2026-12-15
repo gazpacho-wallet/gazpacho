@@ -21,6 +21,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
+import mutant_lists  # noqa: E402
 
 LIB = ["sc_core.c", "sc_keyfile.c", "sc_journal.c", "sc_export.c", "sc_misc.c", "sc_pass.c",
        "sc_wordlist.c", "sc_blocklist.c", "sc_kdf.c", "sc_files.c", "sc_counter.c"]
@@ -116,6 +118,26 @@ def build_and_test(work, deps):
     return "survived", ""
 
 
+def load(src):
+    """The mutants of SRC/tests/mutants.txt and of its folder SRC/tests/mutants.d/
+    (SRC: ports/storage/crypto), or None after printing a malformed line."""
+    mutants = []
+    for where, line in mutant_lists.lines(os.path.join(src, "tests", "mutants.txt"), encoding=None):
+        line = line.rstrip("\n")
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) == 3:  # NEW empty: the mutant deletes OLD
+            parts.append("")
+        if len(parts) not in (4, 5):
+            print("FAIL: %s: malformed line: %r" % (where, line))
+            return None
+        name, fname, old, new = parts[:4]
+        nth = int(parts[4]) if len(parts) == 5 else None
+        mutants.append((name, fname, unescape(old), unescape(new), nth))
+    return mutants
+
+
 def main():
     if len(sys.argv) < 3:
         print(__doc__)
@@ -134,22 +156,10 @@ def main():
         if not os.path.exists(deps[k]):
             print("FAIL: %s not found; build BUILD-DIR first" % deps[k])
             return 2
-    mutants = []
-    with open(os.path.join(src, "tests", "mutants.txt")) as f:
-        for line in f:
-            line = line.rstrip("\n")
-            if not line or line.startswith("#"):
-                continue
-            parts = line.split("\t")
-            if len(parts) == 3:  # NEW empty: the mutant deletes OLD
-                parts.append("")
-            if len(parts) not in (4, 5):
-                print("FAIL: malformed line: %r" % line)
-                return 2
-            name, fname, old, new = parts[:4]
-            nth = int(parts[4]) if len(parts) == 5 else None
-            if not only or name in only:
-                mutants.append((name, fname, unescape(old), unescape(new), nth))
+    mutants = load(src)
+    if mutants is None:
+        return 2
+    mutants = [m for m in mutants if not only or m[0] in only]
     work_root = tempfile.mkdtemp(prefix="gz-mutate-storage-")
     results = {"killed": [], "survived": [], "compile": [], "invalid": []}
     try:

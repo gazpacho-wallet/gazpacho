@@ -33,6 +33,11 @@ result.json, which the summary job merges.
   deep-checks.py regtest-tests BUILD SRC
       The regular expression of the CTest tests that run a script of SRC
       reading GZ_BITCOIN_BIN (the tests that need a Bitcoin Core node).
+  deep-checks.py queue --repo OWNER/REPO --run-id ID --event EVENT [--minutes M] [--poll S]
+      Wait for this run's turn (the plan's first step): one deep-checks run at
+      a time, in the order their attempts started. A schedule run (the nightly
+      run) never waits; every other run waits for it. Exits 0 when the run may
+      start, 1 after M minutes (270) of waiting. Uses gh (GH_TOKEN).
   deep-checks.py run NAME OUT [--budget MIN] -- COMMAND...
       Run any command with a log and a result.json.
   deep-checks.py summary DIR OUT [--needs JSON]
@@ -40,6 +45,10 @@ result.json, which the summary job merges.
       and OUT/survivors.txt. --needs: the workflow's needs context as a file;
       a job that did not succeed counts in the headline, even if it wrote no
       result.json.
+
+A tool's list is its main file, then the *.txt files of the folder named
+after it (tests/exit/exit_mutants.txt, then tests/exit/exit_mutants.d/*.txt in
+sorted order; list_files below, tools/mutant_lists.py for the tools).
 
 Standard library only. Builds nothing on its own except what a mutation tool
 needs before it starts.
@@ -196,26 +205,51 @@ def unescaper(src, tool):
     return mod.unescape
 
 
+def list_dir(lst):
+    """The per-feature folder of a list (from SRC): its name less .txt, plus .d."""
+    return os.path.splitext(lst)[0] + ".d"
+
+
+def list_files(src, lst):
+    """[LST, then the *.txt files of its folder in sorted order], from SRC.
+    Anything else in the folder raises ValueError: its mutants would never
+    run. The tools read their lists the same way (tools/mutant_lists.py,
+    which this file cannot import: the workflow checks it out alone)."""
+    d = list_dir(lst)
+    full = os.path.join(src, d)
+    if not os.path.isdir(full):
+        return [lst]
+    out = [lst]
+    for name in sorted(os.listdir(full)):
+        if not name.endswith(".txt") or name.startswith(".") or not os.path.isfile(os.path.join(full, name)):
+            raise ValueError("%s: only *.txt list files belong here, not %r" % (d, name))
+        out.append(d + "/" + name)
+    return out
+
+
 def list_entries(src, tool):
     """Every entry of a tool's list: dicts with name, path (from SRC), old,
-    nth (0: OLD must occur once) and line (in the list), or error."""
+    nth (0: OLD must occur once), list (the list file, from SRC) and line (in
+    that file), or error."""
     t = TOOLS[tool]
     un = unescaper(src, tool)
     out = []
-    with open(os.path.join(src, t["list"]), encoding="utf-8") as f:
-        for no, line in enumerate(f, 1):
-            line = line.rstrip("\n")
-            if not line.strip() or line.startswith("#"):
-                continue
-            parts = line.split(t["sep"])
-            if tool == "storage" and len(parts) == 3:   # NEW empty: the mutant deletes OLD
-                parts.append("")
-            if len(parts) not in (4, 5) or (len(parts) == 5 and not parts[4].strip().isdigit()):
-                out.append(dict(name=parts[0].strip(), line=no, error="malformed line (%d fields)" % len(parts)))
-                continue
-            out.append(dict(name=parts[0].strip(), path=os.path.join(t["base"], parts[1].strip()) if t["base"]
-                            else parts[1].strip(), old=un(parts[2]), nth=int(parts[4]) if len(parts) == 5 else 0,
-                            line=no))
+    for lst in list_files(src, t["list"]):
+        with open(os.path.join(src, lst), encoding="utf-8") as f:
+            for no, line in enumerate(f, 1):
+                line = line.rstrip("\n")
+                if not line.strip() or line.startswith("#"):
+                    continue
+                parts = line.split(t["sep"])
+                if tool == "storage" and len(parts) == 3:   # NEW empty: the mutant deletes OLD
+                    parts.append("")
+                if len(parts) not in (4, 5) or (len(parts) == 5 and not parts[4].strip().isdigit()):
+                    out.append(dict(name=parts[0].strip(), list=lst, line=no,
+                                    error="malformed line (%d fields)" % len(parts)))
+                    continue
+                out.append(dict(name=parts[0].strip(), path=os.path.join(t["base"], parts[1].strip()) if t["base"]
+                                else parts[1].strip(), old=un(parts[2]), nth=int(parts[4]) if len(parts) == 5 else 0,
+                                list=lst, line=no))
     return out
 
 
@@ -291,9 +325,9 @@ def mutant_places(src, tool):
         for e in list_entries(src, tool):
             where = None if "error" in e else locate(src, e["path"], e["old"], e["nth"])
             if isinstance(where, tuple):
-                out.append((e["name"], e["path"], where[0], where[1], t["list"], e["line"]))
+                out.append((e["name"], e["path"], where[0], where[1], e["list"], e["line"]))
             else:
-                out.append((e["name"], None, 0, 0, t["list"], e["line"]))
+                out.append((e["name"], None, 0, 0, e["list"], e["line"]))
     elif tool == "signing":
         for name, rel, _ in signing_module(src).mutant_variants(src):
             m = re.match(r"^(\S+):(\d+) ", name)
@@ -373,9 +407,13 @@ def changed_lines(src, base):
 
 
 def tests_changed(tool, changed):
-    """The changed files among the tests TOOL runs (its list file excluded)."""
+    """The changed files among the tests TOOL runs (its list files excluded:
+    the main list and everything in its folder, handled entry by entry)."""
     lst = TOOLS[tool].get("list")
-    return sorted(p for p in changed if p != lst and any(fnmatch.fnmatch(p, g) for g in TEST_FILES.get(tool, [])))
+    def is_list(p):
+        return lst is not None and (p == lst or p.startswith(list_dir(lst) + "/"))
+    return sorted(p for p in changed
+                  if not is_list(p) and any(fnmatch.fnmatch(p, g) for g in TEST_FILES.get(tool, [])))
 
 
 def select_changed(src, tool, changed):
@@ -520,10 +558,11 @@ def signing_rule_covered(src):
     if not os.path.exists(node):
         return {}
     triaged = set()
-    for line in open(node, encoding="utf-8"):
-        m = re.match(r"^# (?:equivalent|untested) ([^:\s]+):", line)
-        if m:
-            triaged.add(m.group(1))
+    for lst in list_files(src, TOOLS["node"]["list"]):
+        for line in open(os.path.join(src, lst), encoding="utf-8"):
+            m = re.match(r"^# (?:equivalent|untested) ([^:\s]+):", line)
+            if m:
+                triaged.add(m.group(1))
     out = {}
     entries = [e for e in list_entries(src, "node") if "error" not in e]
     for rule, (old, new) in mod.RULES.items():
@@ -553,15 +592,15 @@ def cmd_lists(args):
                 for e in entries:
                     checked += 1
                     if "error" in e:
-                        bad.append((tool, e["name"], "%s:%d: %s" % (t["list"], e["line"], e["error"])))
+                        bad.append((tool, e["name"], "%s:%d: %s" % (e["list"], e["line"], e["error"])))
                         continue
                     if e["name"] in seen:
-                        bad.append((tool, e["name"], "%s:%d: the name is used again (first on line %d)" %
-                                    (t["list"], e["line"], seen[e["name"]])))
-                    seen.setdefault(e["name"], e["line"])
+                        bad.append((tool, e["name"], "%s:%d: the name is used again (first at %s)" %
+                                    (e["list"], e["line"], seen[e["name"]])))
+                    seen.setdefault(e["name"], "%s:%d" % (e["list"], e["line"]))
                     where = locate(src, e["path"], e["old"], e["nth"])
                     if not isinstance(where, tuple):
-                        bad.append((tool, e["name"], "%s:%d: %s" % (t["list"], e["line"], where)))
+                        bad.append((tool, e["name"], "%s:%d: %s" % (e["list"], e["line"], where)))
                 lines.append("%-14s %d listed, %d do not apply" % (tool, len(entries), len(bad) - n0))
             elif tool == "signing-rules":
                 variants = signing_module(src).rule_variants(src)
@@ -651,6 +690,86 @@ def parse_opts(args, opts):
         else:
             pos.append(a)
     return pos, opts
+
+
+# --- the queue: one deep-checks run at a time ------------------------------------
+
+def queue_ahead(runs, me, event):
+    """The open deep-checks runs run ME (of EVENT) waits for, from RUNS (gh run
+    list --json databaseId,status,event,headBranch,startedAt).
+
+    The nightly run has a lane of its own: a schedule run waits for no one, so
+    it always runs, beside at most the one run already going. Every other run
+    waits for any open schedule run, and for every open run whose attempt
+    started before its own (startedAt, then the run id). startedAt is the
+    start of the run's latest attempt, so a re-run of an old run queues as a
+    new run would, behind the runs already waiting. The order is total and
+    the schedule run waits for nothing, so no two runs wait for each other.
+    Raises ValueError if ME is not in RUNS."""
+    if event == "schedule":
+        return []
+    mine = [r for r in runs if r.get("databaseId") == me]
+    if not mine:
+        raise ValueError("run %s is not among the deep-checks runs listed" % me)
+    key = (mine[0].get("startedAt") or "", me)
+    return [r for r in runs
+            if r.get("databaseId") != me and r.get("status") != "completed"
+            and (r.get("event") == "schedule" or ((r.get("startedAt") or "", r.get("databaseId")) < key))]
+
+
+def list_runs(repo):
+    """The latest 200 deep-checks runs, or None if gh fails."""
+    r = subprocess.run(["gh", "run", "list", "-R", repo, "--workflow", "deep-checks.yml", "--limit", "200",
+                        "--json", "databaseId,status,event,headBranch,startedAt"],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        return None
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        return None
+
+
+def cmd_queue(args):
+    _, o = parse_opts(args, {"repo": "", "run-id": "", "event": "", "minutes": 270, "poll": 60})
+    me, event = int(o["run-id"]), o["event"]
+    if event == "schedule":
+        print("the nightly run's own lane: it does not wait (every other run waits for it)")
+        return 0
+    errors, start, ahead, last = 0, time.time(), [], None
+    while True:
+        runs = list_runs(o["repo"])
+        try:
+            ahead = None if runs is None else queue_ahead(runs, me, event)
+        except ValueError as e:
+            print(e)
+            ahead = None
+        if ahead is None:
+            errors += 1
+            if errors >= 10:
+                print("::warning::cannot list the deep-checks runs (10 tries); starting without waiting")
+                return 0
+        else:
+            errors = 0
+            if not ahead:
+                waited = round((time.time() - start) / 60)
+                print("no earlier deep-checks run is open" + (" (waited %d min)" % waited if waited else ""))
+                step = os.environ.get("GITHUB_STEP_SUMMARY")
+                if step and waited:
+                    with open(step, "a") as f:
+                        f.write("Waited %d min for the earlier deep-checks runs\n" % waited)
+                return 0
+            line = "waiting for the earlier deep-checks runs: " + ", ".join(
+                "%s %s %s %s" % (r.get("databaseId"), r.get("event"), r.get("headBranch"), r.get("status"))
+                for r in ahead)
+            if line != last:   # only when the queue ahead changes
+                print(line, flush=True)
+                last = line
+        if time.time() - start >= o["minutes"] * 60:
+            print("::error::earlier deep-checks runs still open after %d min (%s); dispatch this one again later" % (
+                o["minutes"], ", ".join(str(r.get("databaseId")) for r in ahead or [])))
+            return 1
+        time.sleep(o["poll"])
 
 
 def cmd_run(args):
@@ -1028,7 +1147,8 @@ def main():
         sys.exit(__doc__)
     cmd, args = sys.argv[1], sys.argv[2:]
     fn = {"plan": cmd_plan, "lists": cmd_lists, "mutate": cmd_mutate, "tests": cmd_tests,
-          "regtest-tests": cmd_regtest_tests, "run": cmd_run, "summary": cmd_summary}.get(cmd)
+          "regtest-tests": cmd_regtest_tests, "run": cmd_run, "summary": cmd_summary,
+          "queue": cmd_queue}.get(cmd)
     if not fn:
         sys.exit(__doc__)
     return fn(args) or 0
