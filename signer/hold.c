@@ -16,14 +16,12 @@
  * A channel bind is checked against this hold only (gz_sg_ch_bind, TH-4):
  * with no hold there is no bind. */
 #include "internal.h"
+#include "gazpacho/lobby.h"
 #include "gazpacho/round_msg.h"
 
 #include <secp256k1_extrakeys.h>
 #include <secp256k1_schnorrsig.h>
 #include <string.h>
-
-/* What a member accepted the terms under: core/lobby's gz_lobby_policy(). */
-static const gz_terms_policy_t SG_HOLD_POLICY = {1};
 
 static sg_hold_t *hold_of(gz_signer_t *sg, const uint8_t scope[32])
 {
@@ -92,11 +90,33 @@ static gz_sg_err_t read_hold(gz_signer_t *sg, const gz_tree_proposal_t *p, uint3
     return GZ_SG_OK;
 }
 
-gz_sg_err_t gz_sg_tree_hold(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg_hold_in_t *in)
+/* TH-3: a hold of the scope that fails to build leaves no hold. While a
+ * channel of the scope is bound, only which attempt the hold was is kept, so
+ * that nothing binds through it (sg_hold_names finds no member) and another
+ * attempt still cannot take the scope; the bound channels themselves are
+ * unchanged. */
+static void hold_refused(gz_signer_t *sg, const uint8_t scope[32])
 {
-    static const sg_hold_t zero_hold;
-    sg_slot_t *s;
-    sg_hold_t t = zero_hold, *h;
+    sg_hold_t *h = hold_of(sg, scope);
+    gz_sg_slot_t sl;
+    uint8_t rid[32];
+    if (!h) return;
+    sl = h->slot;
+    memcpy(rid, h->round_id, 32);
+    gzw_wipe(h, sizeof *h);
+    if (scope_bound(sg, scope)) {   /* keep the attempt only, for the replacement rule */
+        h->used = 1;
+        h->slot = sl;
+        memcpy(h->round_id, rid, 32);
+    }
+    gzw_wipe(rid, sizeof rid);
+}
+
+/* gz_sg_tree_hold's checks and build, for the held slot `s`: the hold in
+ * `t` (all but used and slot) and the scope it computed in `scope`. */
+static gz_sg_err_t hold_build(gz_signer_t *sg, const sg_slot_t *s, const gz_sg_slot_t *slot, const gz_sg_hold_in_t *in,
+                              uint8_t scope[32], sg_hold_t *t)
+{
     gz_terms_outer_t o;
     gz_terms_current_t c;
     gz_rmsg_propose_t m;
@@ -105,19 +125,13 @@ gz_sg_err_t gz_sg_tree_hold(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_
     sg_crypto_ctx_t cc;
     gz_tree_crypto_t cr;
     secp256k1_keypair kp;
-    uint8_t scope[32], od[32], cd[32], mh[32], own[33], ox[32], keys[SG_HOLD_MAX_MEMBERS][33];
+    uint8_t od[32], cd[32], mh[32], own[33], ox[32], keys[SG_HOLD_MAX_MEMBERS][33];
     const uint8_t *mscope = NULL, *recs = NULL;
     size_t rlen = 0, i;
     uint16_t kind = 0;
     uint32_t n, found = 0;
     int32_t at = -1;
     gz_sg_err_t e;
-    if (!sg_live(sg) || !slot || !in || !in->propose || !in->outer || !in->outer_sig || !in->current ||
-        !in->current_sig || !in->signed_round_id)
-        return GZ_SG_E_ARG;
-    if (sg->cfg.frozen || slot->epoch != sg->cfg.epoch) return GZ_SG_E_EPOCH;
-    s = sg_find(sg, slot->scope);
-    if (!s || memcmp(&s->slot, slot, sizeof *slot) != 0) return GZ_SG_E_SLOT;
 
     /* TH-1: the scope is the signer's own computation, the outer digest of the terms bytes, and must be its slot's */
     gz_terms_outer_digest(in->outer, in->outer_len, scope);
@@ -126,7 +140,7 @@ gz_sg_err_t gz_sg_tree_hold(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_
     if (gz_terms_parse_outer(in->outer, in->outer_len, &o) != GZ_TERMS_OK) return GZ_SG_E_HOLD;
     sg_tree_crypto(sg, &cc, &cr);
     if (gz_terms_receive(in->outer, in->outer_len, in->outer_sig, in->current, in->current_len, in->current_sig, scope,
-                         o.host_key, &SG_HOLD_POLICY, &cr, &o, od, &c, cd) != GZ_TERMS_OK)
+                         o.host_key, gz_lobby_policy(), &cr, &o, od, &c, cd) != GZ_TERMS_OK)
         return GZ_SG_E_HOLD;
     /* a design-2 hold needs tree_design = 2 in the terms it was given */
     if (o.tree_design != 2) return GZ_SG_E_HOLD;
@@ -144,7 +158,11 @@ gz_sg_err_t gz_sg_tree_hold(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_
     if (!verify_by(sg, o.host_key, mh, m.sig)) return GZ_SG_E_HOLD;
     /* TH-6: creation trees only, on the frozen terms record it was given */
     if (m.p.purpose != 1 || memcmp(m.p.terms_digest, cd, 32) != 0) return GZ_SG_E_HOLD;
-    /* TH-1: only the attempt whose round_id this party signed */
+    /* TH-1: only the attempt whose round_id this party signed.
+     * [MILESTONE-ONLY] MT-69 (D-b93-1): until S1-9b the signer makes no
+     * creation-round partial signature, so `signed_round_id` is the node's
+     * journal word and this check holds only against it; S1-9b records the
+     * round_id in gz_sg_partial and removes the field (docs/notes/d2-open.md 7). */
     if (memcmp(m.round_id, in->signed_round_id, 32) != 0) return GZ_SG_E_ROUND;
 
     /* the participants: the host's factory key first; this signer's own factory key exactly once */
@@ -160,7 +178,7 @@ gz_sg_err_t gz_sg_tree_hold(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_
     } else {
         for (i = 1; i <= n; i++)
             if (memcmp(m.p.participants[i].factory_key, own, 33) == 0) {
-                t.own = (uint32_t)i;
+                t->own = (uint32_t)i;
                 found++;
             }
         if (found != 1) return GZ_SG_E_HOLD;   /* its own leaf, and only one */
@@ -187,18 +205,38 @@ gz_sg_err_t gz_sg_tree_hold(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_
     e = GZ_SG_E_HOLD;
     if (gz_tree_build(&bi, &cr, &sg->work) == GZ_TREE_B_OK && gz_tree_d2_tree_check(&sg->work, &bi, &cr, &at) == GZ_CHK_OK &&
         gz_tree_payouts(&sg->work, m.p.end_height, m.p.tree_feerate, &sg->hold_pay) == GZ_PAYOUT_OK)
-        e = read_hold(sg, &m.p, n, &t);
+        e = read_hold(sg, &m.p, n, t);
     memset(&sg->work, 0, sizeof sg->work);
     memset(&sg->hold_pay, 0, sizeof sg->hold_pay);
     memset(sg->hold_buf, 0, sizeof sg->hold_buf);
+    if (e == GZ_SG_OK) memcpy(t->round_id, m.round_id, 32);
+    return e;
+}
+
+gz_sg_err_t gz_sg_tree_hold(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg_hold_in_t *in)
+{
+    static const sg_hold_t zero_hold;
+    sg_slot_t *s;
+    sg_hold_t t = zero_hold, *h;
+    uint8_t scope[32];
+    size_t i;
+    gz_sg_err_t e;
+    if (!sg_live(sg) || !slot || !in || !in->propose || !in->outer || !in->outer_sig || !in->current ||
+        !in->current_sig || !in->signed_round_id)
+        return GZ_SG_E_ARG;
+    if (sg->cfg.frozen || slot->epoch != sg->cfg.epoch) return GZ_SG_E_EPOCH;
+    s = sg_find(sg, slot->scope);
+    if (!s || memcmp(&s->slot, slot, sizeof *slot) != 0) return GZ_SG_E_SLOT;
+    e = hold_build(sg, s, slot, in, scope, &t);
     if (e != GZ_SG_OK) {
         gzw_wipe(&t, sizeof t);
+        hold_refused(sg, s->slot.scope);
         return e;
     }
 
     /* one hold per scope: another attempt's replaces it only while no channel of the scope is bound */
     h = hold_of(sg, scope);
-    if (h && memcmp(h->round_id, m.round_id, 32) != 0 && scope_bound(sg, scope)) {
+    if (h && memcmp(h->round_id, t.round_id, 32) != 0 && scope_bound(sg, scope)) {
         gzw_wipe(&t, sizeof t);
         return GZ_SG_E_SLOT;
     }
@@ -210,7 +248,6 @@ gz_sg_err_t gz_sg_tree_hold(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_
     }
     t.used = 1;
     t.slot = s->slot;
-    memcpy(t.round_id, m.round_id, 32);
     *h = t;
     gzw_wipe(&t, sizeof t);
     return GZ_SG_OK;

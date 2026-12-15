@@ -731,6 +731,33 @@ static void hold_refusals(void)
         CHECK(hold(&m0, &TA, &P, NULL) == GZ_SG_E_HOLD);
         member_keys(mf, mc);
     }
+    /* record 64 with one payout script more, or one fewer, than members: refused, so a short record 64
+     * is never read past its last script */
+    {
+        uint8_t more[NM + 1][34];
+        gz_rmsg_propose_t d;
+        prop_build(&P, &TA, H.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc, "funding A", "R1");
+        memcpy(more, P.scripts, sizeof P.scripts);
+        memcpy(more[NM], P.scripts[0], 34);
+        more[NM][33] ^= 1;
+        P.p.payout_scripts = (const uint8_t(*)[34])more;
+        P.p.n_payout_scripts = NM + 1;
+        prop_sign_host(&P, &TA, &H);
+        memset(&d, 0, sizeof d);
+        CHECK(gz_rmsg_propose_decode(P.msg + P.hdr, P.msg_len - P.hdr, &d) == GZ_RMSG_OK && d.p.n_payout_scripts == NM + 1);
+        CHECK(hold(&m0, &TA, &P, NULL) == GZ_SG_E_HOLD);
+        prop_build(&P, &TA, H.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc, "funding A", "R1");
+        P.p.n_payout_scripts = NM - 1;
+        prop_sign_host(&P, &TA, &H);
+        memset(&d, 0, sizeof d);
+        CHECK(gz_rmsg_propose_decode(P.msg + P.hdr, P.msg_len - P.hdr, &d) == GZ_RMSG_OK && d.p.n_payout_scripts == NM - 1);
+        CHECK(hold(&m0, &TA, &P, NULL) == GZ_SG_E_HOLD);
+    }
+    /* a payout script that is not a key-path output: its payout does not build (gz_payout_tx), refused */
+    prop_build(&P, &TA, H.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc, "funding A", "R1");
+    P.scripts[1][0] = 0x00;   /* a version-0 witness program of 32 bytes */
+    prop_sign_host(&P, &TA, &H);
+    CHECK(hold(&m0, &TA, &P, NULL) == GZ_SG_E_HOLD);
     CHECK(held(&m0) == NULL);
     /* the same calls with PA hold: each refusal was its own check's */
     CHECK(hold(&m0, &TA, &PA, NULL) == GZ_SG_OK && held(&m0) != NULL);
@@ -779,6 +806,96 @@ static void hold_refusals(void)
         party_free(&m1);
     }
     prop_free(&P);
+}
+
+/* TH-3 while channels are bound: the round's own proposal holds again; a
+ * re-hold that fails leaves nothing to bind through, and still no other
+ * attempt takes the scope; with nothing bound a failed hold forgets it. */
+static void rehold_while_bound(void)
+{
+    party_t h0;
+    prop_t PB;
+    gz_sg_hold_in_t in;
+    uint8_t mf[NM][33], mc[NM][33], bad[MSG_CAP], txid[32];
+    gz_sg_ch_t x;
+    uint64_t a = 0;
+    memset(&PB, 0, sizeof PB);
+    member_keys(mf, mc);
+    prop_build(&PB, &TA, H.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc, "funding B", "R2");
+    prop_sign_host(&PB, &TA, &H);
+    party_init(&h0, GZ_SG_ROLE_HOST, "host");
+    party_slot(&h0, TA.od, 0);
+    CHECK(hold(&h0, &TA, &PA, NULL) == GZ_SG_OK);
+    CHECK(bind_on(&h0, 10, M[0].factory, PA.tree, 0, 1, NULL, 0, &x, txid, &a) == GZ_SG_OK && a == CHAN_T1D2);
+    /* the same proposal handed again while a channel is bound: held again, and the next channel binds */
+    CHECK(hold(&h0, &TA, &PA, NULL) == GZ_SG_OK && held(&h0) != NULL && held(&h0)->n_members == NM);
+    CHECK(bind_on(&h0, 11, M[1].factory, PA.tree, 1, 2, NULL, 0, &x, txid, &a) == GZ_SG_OK && a == CHAN_T1D2);
+    CHECK(bound(&h0) == 2);
+    /* PA changed on the way: the re-hold fails, and nothing more binds through the scope */
+    memcpy(bad, PA.msg, PA.msg_len);
+    bad[PA.hdr + 40] ^= 1;
+    in = hold_in(&TA, &PA, NULL);
+    in.propose = bad;
+    CHECK(gz_sg_tree_hold(h0.sg, &h0.slot, &in) == GZ_SG_E_HOLD);
+    a = 1;
+    CHECK(bind_on(&h0, 12, M[2].factory, PA.tree, 2, 3, NULL, 0, &x, txid, &a) == GZ_SG_E_HOLD && x == 0 && a == 0);
+    CHECK(bound(&h0) == 2);
+    /* another attempt still cannot take the scope while its channels are bound */
+    CHECK(hold(&h0, &TA, &PB, NULL) == GZ_SG_E_SLOT);
+    CHECK(bind_on(&h0, 12, M[2].factory, PB.tree, 2, 3, NULL, 0, &x, txid, &a) == GZ_SG_E_HOLD && x == 0);
+    /* the round's own proposal handed back: held again, member 3's channel binds */
+    CHECK(hold(&h0, &TA, &PA, NULL) == GZ_SG_OK);
+    CHECK(bind_on(&h0, 12, M[2].factory, PA.tree, 2, 3, NULL, 0, &x, txid, &a) == GZ_SG_OK && a == CHAN_T1D2);
+    CHECK(memcmp(txid, PA.tree->node[PA.tree->leaf_state[2]].txid, 32) == 0);
+    /* nothing bound: a failed hold forgets the scope's hold altogether, and another attempt may then hold */
+    for (uint32_t i = 1; i <= GZ_SG_CH_MAX; i++) gz_sg_ch_unbind(h0.sg, i);
+    CHECK(bound(&h0) == 0);
+    CHECK(gz_sg_tree_hold(h0.sg, &h0.slot, &in) == GZ_SG_E_HOLD && held(&h0) == NULL);
+    CHECK(bind_on(&h0, 10, M[0].factory, PA.tree, 0, 1, NULL, 0, &x, txid, &a) == GZ_SG_E_HOLD && x == 0);
+    CHECK(hold(&h0, &TA, &PB, NULL) == GZ_SG_OK && memcmp(held(&h0)->round_id, PB.round_id, 32) == 0);
+    party_free(&h0);
+    prop_free(&PB);
+}
+
+/* A host with two lobbies: a channel bound in lobby A does not hold lobby
+ * B's hold; B's next attempt replaces B's hold, A's stays. */
+static void two_lobbies(void)
+{
+    party_t h0;
+    terms_t TB;
+    prop_t P1, P2;
+    gz_sg_slot_t sa, sb;
+    uint8_t mf[NM][33], mc[NM][33], txid[32];
+    gz_sg_ch_t x;
+    uint64_t a = 0;
+    memset(&P1, 0, sizeof P1);
+    memset(&P2, 0, sizeof P2);
+    member_keys(mf, mc);
+    party_init(&h0, GZ_SG_ROLE_HOST, "host");
+    party_slot(&h0, TA.od, 0);
+    sa = h0.slot;
+    CHECK(hold(&h0, &TA, &PA, NULL) == GZ_SG_OK);
+    CHECK(bind_on(&h0, 10, M[0].factory, PA.tree, 0, 1, NULL, 0, &x, txid, &a) == GZ_SG_OK && a == CHAN_T1D2);
+    terms_make(&TB, HPUB, 2, "lobby E", &HKP, 1);
+    CHECK(memcmp(TB.od, TA.od, 32) != 0);
+    party_slot(&h0, TB.od, 2);
+    sb = h0.slot;
+    prop_build(&P1, &TB, h0.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc, "funding E", "R1");
+    prop_sign_host(&P1, &TB, &h0);
+    prop_build(&P2, &TB, h0.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc, "funding F", "R2");
+    prop_sign_host(&P2, &TB, &h0);
+    CHECK(hold(&h0, &TB, &P1, NULL) == GZ_SG_OK);
+    CHECK(hold(&h0, &TB, &P2, NULL) == GZ_SG_OK && memcmp(held(&h0)->round_id, P2.round_id, 32) == 0);
+    CHECK(bind_on(&h0, 20, M[0].factory, P2.tree, 0, 1, NULL, 0, &x, txid, &a) == GZ_SG_OK && a == CHAN_T1D2);
+    CHECK(memcmp(txid, P2.tree->node[P2.tree->leaf_state[0]].txid, 32) == 0);
+    /* now B is bound too: its other attempt is refused; A's hold is A's attempt still */
+    CHECK(hold(&h0, &TB, &P1, NULL) == GZ_SG_E_SLOT);
+    h0.slot = sa;
+    CHECK(held(&h0) != NULL && memcmp(held(&h0)->round_id, PA.round_id, 32) == 0);
+    h0.slot = sb;
+    party_free(&h0);
+    prop_free(&P1);
+    prop_free(&P2);
 }
 
 /* ---- a host and a member in two processes, exchanging only bytes ---- */
@@ -902,12 +1019,13 @@ static void two_processes(void)
     for (int i = 0; i < 8; i++) am |= (uint64_t)ans[34 + i] << (8 * i);
     CHECK(ans[0] == GZ_SG_OK && ans[1] == GZ_SG_OK);
     CHECK(memcmp(ans + 2, txid, 32) == 0 && memcmp(ans + 2, leaf_txid, 32) == 0 && am == CHAN_T1D2);
-    /* a proposal changed on the way (one byte of its records): no hold, no bind, in the other process too */
+    /* a proposal changed on the way (one byte of its records): no hold, no bind, in the other process too; the
+     * earlier hold of the scope is gone with the failed rebuild (TH-3), so the bind is refused */
     memcpy(bad, PA.msg, PA.msg_len);
     bad[PA.hdr + 40] ^= 1;
     CHECK(send_set(down[1], &TA, &PA, bad, PA.msg_len));
     CHECK(get(up[0], ans, sizeof ans) == sizeof ans);
-    CHECK(ans[0] == GZ_SG_E_HOLD);
+    CHECK(ans[0] == GZ_SG_E_HOLD && ans[1] == GZ_SG_E_HOLD);
     close(down[1]);
     CHECK(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0);
     close(up[0]);
@@ -950,6 +1068,8 @@ int main(void)
     no_hold_no_bind();
     binds_outside_the_hold();
     hold_refusals();
+    rehold_while_bound();
+    two_lobbies();
     two_processes_no_hold();
     two_processes();
     for (uint32_t i = 0; i < NM; i++) party_free(&M[i]);

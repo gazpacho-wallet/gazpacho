@@ -323,6 +323,8 @@ This is C569 (b), which `docs/MILESTONE-TEMPORARY.md` MT-54 lists as "not yet de
   T4 kills each of them (section 13).
 - **TH-6. Scope.** The hold covers creation trees only (purpose 1). Under K = 1 a factory has one channel per member, opened in its creation round (MT-57). The INTERIM sweep hold (`gz_sg_sweep_hold`) stays as it is for INTERIM factories.
 
+[MILESTONE-ONLY] MT-69, The signer takes the signed round_id from the node until S1-9b. Here: `gz_sg_tree_hold` compares the proposal's `round_id` with `gz_sg_hold_in_t.signed_round_id`, the node's journal word (D-b93-1, SL2-B9 B9-3), because the signer makes no creation-round partial signature before S1-9b (`docs/notes/signer-process.md`); TH-1's and TH-2's `round_id` check, and TH-5's mutant "a hold built from another attempt's proposal", hold only against the node's word until then; allowed only while the zero-balance gate keeps every member at zero. Real 1.0: as TH-1 says, the signer records the `round_id` when it makes the partial signatures (`gz_sg_partial`, S1-9b) and refuses a proposal of any other attempt; `signed_round_id` removed from `gz_sg_hold_in_t`. Designed: `docs/notes/d2-open.md` 7.
+
 ## 8. The channel's terms and dates from the factory (B0-8, M-7, S-5)
 
 **Source table.** Every channel term has exactly one source. "Refuses" names the side (reader) that refuses an opening otherwise.

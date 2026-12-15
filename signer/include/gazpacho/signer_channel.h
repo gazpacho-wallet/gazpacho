@@ -162,7 +162,7 @@ typedef struct {
     size_t current_len;
     const uint8_t *current_sig;      /* 64 */
     /* 32: the round_id its party signed at R3, from the round_signed
-     * record. [TENTATIVE] D-b93-1: until the signer makes the creation
+     * record. [TENTATIVE] D-b93-1, [MILESTONE-ONLY] MT-69: until the signer makes the creation
      * round's partial signatures itself (signer-process.md S1-9b), this is
      * the node's journal word; then gz_sg_partial records it. */
     const uint8_t *signed_round_id;
@@ -189,7 +189,10 @@ typedef struct {
  *     while no channel of the scope is bound; room                GZ_SG_E_SLOT
  * It keeps, from its own build: every tree txid, every payout txid, each
  * member's factory key and kickoff -> leaf pair, and on a member its own
- * position. A refusal leaves no new hold (any earlier one stays).
+ * position. A hold that fails to build leaves no hold (TH-3): any earlier
+ * hold of the scope is forgotten, and while a channel of the scope is bound
+ * only which attempt it was is kept, so nothing more binds through it and
+ * no other attempt replaces it until that attempt's proposal is held again.
  * gz_sg_slot_drop forgets it. */
 gz_sg_err_t gz_sg_tree_hold(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg_hold_in_t *in);
 
