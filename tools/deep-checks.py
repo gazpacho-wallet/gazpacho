@@ -33,6 +33,11 @@ result.json, which the summary job merges.
   deep-checks.py regtest-tests BUILD SRC
       The regular expression of the CTest tests that run a script of SRC
       reading GZ_BITCOIN_BIN (the tests that need a Bitcoin Core node).
+  deep-checks.py queue --repo OWNER/REPO --run-id ID --event EVENT [--minutes M] [--poll S]
+      Wait for this run's turn (the plan's first step): one deep-checks run at
+      a time, in the order their attempts started. A schedule run (the nightly
+      run) never waits; every other run waits for it. Exits 0 when the run may
+      start, 1 after M minutes (270) of waiting. Uses gh (GH_TOKEN).
   deep-checks.py run NAME OUT [--budget MIN] -- COMMAND...
       Run any command with a log and a result.json.
   deep-checks.py summary DIR OUT [--needs JSON]
@@ -687,6 +692,86 @@ def parse_opts(args, opts):
     return pos, opts
 
 
+# --- the queue: one deep-checks run at a time ------------------------------------
+
+def queue_ahead(runs, me, event):
+    """The open deep-checks runs run ME (of EVENT) waits for, from RUNS (gh run
+    list --json databaseId,status,event,headBranch,startedAt).
+
+    The nightly run has a lane of its own: a schedule run waits for no one, so
+    it always runs, beside at most the one run already going. Every other run
+    waits for any open schedule run, and for every open run whose attempt
+    started before its own (startedAt, then the run id). startedAt is the
+    start of the run's latest attempt, so a re-run of an old run queues as a
+    new run would, behind the runs already waiting. The order is total and
+    the schedule run waits for nothing, so no two runs wait for each other.
+    Raises ValueError if ME is not in RUNS."""
+    if event == "schedule":
+        return []
+    mine = [r for r in runs if r.get("databaseId") == me]
+    if not mine:
+        raise ValueError("run %s is not among the deep-checks runs listed" % me)
+    key = (mine[0].get("startedAt") or "", me)
+    return [r for r in runs
+            if r.get("databaseId") != me and r.get("status") != "completed"
+            and (r.get("event") == "schedule" or ((r.get("startedAt") or "", r.get("databaseId")) < key))]
+
+
+def list_runs(repo):
+    """The latest 200 deep-checks runs, or None if gh fails."""
+    r = subprocess.run(["gh", "run", "list", "-R", repo, "--workflow", "deep-checks.yml", "--limit", "200",
+                        "--json", "databaseId,status,event,headBranch,startedAt"],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        return None
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        return None
+
+
+def cmd_queue(args):
+    _, o = parse_opts(args, {"repo": "", "run-id": "", "event": "", "minutes": 270, "poll": 60})
+    me, event = int(o["run-id"]), o["event"]
+    if event == "schedule":
+        print("the nightly run's own lane: it does not wait (every other run waits for it)")
+        return 0
+    errors, start, ahead, last = 0, time.time(), [], None
+    while True:
+        runs = list_runs(o["repo"])
+        try:
+            ahead = None if runs is None else queue_ahead(runs, me, event)
+        except ValueError as e:
+            print(e)
+            ahead = None
+        if ahead is None:
+            errors += 1
+            if errors >= 10:
+                print("::warning::cannot list the deep-checks runs (10 tries); starting without waiting")
+                return 0
+        else:
+            errors = 0
+            if not ahead:
+                waited = round((time.time() - start) / 60)
+                print("no earlier deep-checks run is open" + (" (waited %d min)" % waited if waited else ""))
+                step = os.environ.get("GITHUB_STEP_SUMMARY")
+                if step and waited:
+                    with open(step, "a") as f:
+                        f.write("Waited %d min for the earlier deep-checks runs\n" % waited)
+                return 0
+            line = "waiting for the earlier deep-checks runs: " + ", ".join(
+                "%s %s %s %s" % (r.get("databaseId"), r.get("event"), r.get("headBranch"), r.get("status"))
+                for r in ahead)
+            if line != last:   # only when the queue ahead changes
+                print(line, flush=True)
+                last = line
+        if time.time() - start >= o["minutes"] * 60:
+            print("::error::earlier deep-checks runs still open after %d min (%s); dispatch this one again later" % (
+                o["minutes"], ", ".join(str(r.get("databaseId")) for r in ahead or [])))
+            return 1
+        time.sleep(o["poll"])
+
+
 def cmd_run(args):
     pos, o = parse_opts(args, {"budget": 330})
     name, out, cmd = pos[0], pos[1], pos[2:]
@@ -1062,7 +1147,8 @@ def main():
         sys.exit(__doc__)
     cmd, args = sys.argv[1], sys.argv[2:]
     fn = {"plan": cmd_plan, "lists": cmd_lists, "mutate": cmd_mutate, "tests": cmd_tests,
-          "regtest-tests": cmd_regtest_tests, "run": cmd_run, "summary": cmd_summary}.get(cmd)
+          "regtest-tests": cmd_regtest_tests, "run": cmd_run, "summary": cmd_summary,
+          "queue": cmd_queue}.get(cmd)
     if not fn:
         sys.exit(__doc__)
     return fn(args) or 0
