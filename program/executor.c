@@ -2213,6 +2213,12 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
         gzp_log("start-delay ms=%d", ex->opt->test_start_delay_ms);
         while (rc < 0 && gzp_mono_ms() < until) rc = turn(ex, fds, cap, until);
     }
+    /* ... or until the test lets it end (the file it names exists): what the test needs
+     * to happen during the start does, however slow the machine. */
+    if (!ex->fatal && ex->opt->test_start_hold_file) {
+        gzp_log("start-delay hold-file");
+        while (rc < 0 && access(ex->opt->test_start_hold_file, F_OK) != 0) rc = turn(ex, fds, cap, gzp_mono_ms() + 50);
+    }
 #endif
     if (rc < 0) start_node(ex);
     ex->starting = 0;
