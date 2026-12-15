@@ -457,8 +457,8 @@ The `max_feerate` ceiling is the signer's own (5.2 `config`, 6.4), never a reque
 
 | # | Function | Request | Reply |
 |---|---|---|---|
-| 0x0601 | `gz_sg_ch_basepoints` | `c` u32 | `basepoints` (`gz_ch_basepoints_t`: five [33]) |
-| 0x0602 | `gz_sg_ch_member_point` | `c` u32; `funding_txid` [32]; `vout` u32; `n` u64 | `point` [33] |
+| 0x0601 | `gz_sg_ch_basepoints` | `scope` [32]; `c` u32 | `basepoints` (`gz_ch_basepoints_t`: five [33]) |
+| 0x0602 | `gz_sg_ch_member_point` | `scope` [32]; `c` u32; `funding_txid` [32]; `vout` u32; `n` u64 | `point` [33] |
 | 0x0603 | `gz_sg_ch_host_secret` | — | `secret` [32]; `point` [33] (the host's random per-commitment secret, which the host journals, CH-OP-3: a named exception, section 8, D-s1design-22) |
 | 0x0604 | `gz_sg_ch_check_secret` | `point` [33]; `secret` [32] | — |
 | 0x0605 | `gz_sg_ch_bind` | `slot`; `c` u32; `other_factory` [33]; `kickoff` (bytes); `leaf` (bytes); `payout_index` u32 (member: the receive index of its `payout_script`, `keys.md` 5; host: 0) | `handle` u32; `funding_txid` [32]; `amount` u64; `payout_script` [34] (the script the signer derived and pinned) |
@@ -481,9 +481,10 @@ The `max_feerate` ceiling is the signer's own (5.2 `config`, 6.4), never a reque
 | 0x0616 | reserved: C12 exception 1, the earlier epoch's `5'` penalty (`keys.md` 12.2), mask `C12` | — | — |
 | 0x0617 | reserved: C12 exception 2, the sweep of a confirmed commitment after a restore (`keys.md` 12.2), mask `C12` | — | — |
 | 0x0618 | reserved: the host's mirror of 0x0617 (`keys.md` 12.2, an [UNCLEAR] there) | — | — |
-| 0x0701 | `gz_sg_ch_node_id` | `c` u32 | `id` [33] |
-| 0x0702 | `gz_sg_ch_onion_ecdh` | `c` u32; `point` [33] | `ss` [32] |
-| 0x0703 | `gz_sg_ch_invoice` | `c` u32; `inv` (`bolt11_invoice_t` fields, canonical) | `invoice` (bytes, at most 2,048) |
+| 0x0619 | `gz_sg_ch_index` | `slot`; `c` u32 (`d2-open.md` 4.1: the signer records c for the slot's scope; every per-c request above names the caller's `scope` and is refused for a c recorded for another) | — |
+| 0x0701 | `gz_sg_ch_node_id` | `scope` [32]; `c` u32 | `id` [33] |
+| 0x0702 | `gz_sg_ch_onion_ecdh` | `scope` [32]; `c` u32; `point` [33] | `ss` [32] |
+| 0x0703 | `gz_sg_ch_invoice` | `scope` [32]; `c` u32; `inv` (`bolt11_invoice_t` fields, canonical) | `invoice` (bytes, at most 2,048) |
 
 **What moves out of `gz_sg_ch_bind_t` in the process** (6.1):
 

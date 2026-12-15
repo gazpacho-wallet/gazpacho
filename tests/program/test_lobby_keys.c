@@ -187,8 +187,8 @@ static void lobby_keys(gzp_keys_t *k, gz_signer_t *sg, uint8_t tag, uint32_t epo
     CHECK(gz_sg_slot_add(sg, &slot, cpub, fpub) == GZ_SG_OK);
     CHECK(!memcmp(cpub, out->contribution, 33) && !memcmp(fpub, out->factory, 33));
     CHECK(gz_sg_ch_index(sg, &slot, c) == GZ_SG_OK);   /* B9-4: c recorded for the slot's scope */
-    CHECK(gz_sg_ch_basepoints(sg, c, &out->bp) == GZ_SG_OK);
-    CHECK(gz_sg_ch_node_id(sg, c, out->node_id) == GZ_SG_OK);
+    CHECK(gz_sg_ch_basepoints(sg, slot.scope, c, &out->bp) == GZ_SG_OK);
+    CHECK(gz_sg_ch_node_id(sg, slot.scope, c, out->node_id) == GZ_SG_OK);
 }
 
 static void add_lobby(keyset_t *s, const lobby_keys_t *l, const char *names[8])

@@ -409,9 +409,9 @@ static void bind_c_once(gz_sg_role_t role)
     chw_party_t *p = role == GZ_SG_ROLE_HOST ? &W.host : &W.member, *o = role == GZ_SG_ROLE_HOST ? &W.member : &W.host;
     gz_sg_slot_t s2 = p->slot, o2 = o->slot;
     gz_sg_ch_bind_t b;
-    gz_ch_basepoints_t bp1, bp2;
+    gz_ch_basepoints_t bp1, bp2, bp3;
     gz_sg_ch_t h = 0;
-    uint8_t pc[33], pf[33], oc[33], of[33], spk2[34], payout2[34], txid1[32], txid2[32], id1[33], id2[33];
+    uint8_t pc[33], pf[33], oc[33], of[33], spk2[34], payout2[34], txid1[32], txid2[32], id1[33], id2[33], id3[33];
     uint8_t zero[32] = {0};
     uint64_t amount = 0;
     int before;
@@ -491,7 +491,11 @@ static void bind_c_once(gz_sg_role_t role)
     CHECK(memcmp(txid2, W.funding_txid, 32) == 0 && memcmp(txid2, txid1, 32) != 0);
     CHECK(bound_channels(p->sg) == before + 1);
     /* ... with keys the first channel does not have */
-    CHECK(gz_sg_ch_basepoints(p->sg, CHW_C, &bp1) == GZ_SG_OK && gz_sg_ch_basepoints(p->sg, CHW_C + 2, &bp2) == GZ_SG_OK);
+    CHECK(gz_sg_ch_basepoints(p->sg, p->slot.scope, CHW_C, &bp1) == GZ_SG_OK &&
+          gz_sg_ch_basepoints(p->sg, s2.scope, CHW_C + 2, &bp2) == GZ_SG_OK);
+    /* each c answers only its own lobby (d2-open.md 4.1, rev270a M-1) */
+    CHECK(gz_sg_ch_basepoints(p->sg, s2.scope, CHW_C, &bp3) == GZ_SG_E_INDEX &&
+          gz_sg_ch_basepoints(p->sg, p->slot.scope, CHW_C + 2, &bp3) == GZ_SG_E_INDEX);
     CHECK(memcmp(&bp1, &bp2, sizeof bp1) != 0);
     CHECK(memcmp(bp1.revocation, bp2.revocation, 33) != 0 && memcmp(bp1.delayed, bp2.delayed, 33) != 0 &&
           memcmp(bp1.htlc, bp2.htlc, 33) != 0 && memcmp(bp1.anchor, bp2.anchor, 33) != 0);
@@ -499,7 +503,9 @@ static void bind_c_once(gz_sg_role_t role)
     if (role == GZ_SG_ROLE_HOST) CHECK(memcmp(bp1.payment, bp2.payment, 33) != 0);
     else CHECK(memcmp(bp1.payment, zero, 32) == 0 && memcmp(bp2.payment, zero, 32) == 0);
     if (role == GZ_SG_ROLE_MEMBER) {
-        CHECK(gz_sg_ch_node_id(p->sg, CHW_C, id1) == GZ_SG_OK && gz_sg_ch_node_id(p->sg, CHW_C + 2, id2) == GZ_SG_OK);
+        CHECK(gz_sg_ch_node_id(p->sg, p->slot.scope, CHW_C, id1) == GZ_SG_OK &&
+              gz_sg_ch_node_id(p->sg, s2.scope, CHW_C + 2, id2) == GZ_SG_OK);
+        CHECK(gz_sg_ch_node_id(p->sg, s2.scope, CHW_C, id3) == GZ_SG_E_INDEX && memcmp(id3, zero, 32) == 0);
         CHECK(memcmp(id1, id2, 33) != 0);
     }
     /* the first lobby's channel unbound frees its c (a restart binds it again) */

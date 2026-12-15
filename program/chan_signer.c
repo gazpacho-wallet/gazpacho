@@ -30,7 +30,7 @@ static int standin_keys(const secp256k1_context *secp, gz_signer_t *sg, const gz
 {
     gz_ch_basepoints_t k;
     if (c >= 0x80000000u - 100u || gz_sg_ch_index(sg, slot, c + 100u) != GZ_SG_OK ||
-        gz_sg_ch_basepoints(sg, c + 100u, &k) != GZ_SG_OK)
+        gz_sg_ch_basepoints(sg, slot->scope, c + 100u, &k) != GZ_SG_OK)
         return -1;
     memcpy(member_K, k.delayed, 33);
     return gz_ch_bip86_script(secp, factory, payout) == GZ_CH_OK ? 0 : -1;

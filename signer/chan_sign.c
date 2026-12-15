@@ -277,7 +277,7 @@ static gz_sg_err_t ch_state_ok(gz_signer_t *sg, const sg_ch_t *ch, const gz_ch_s
             st->funding_amount != ch->amount)
             return GZ_SG_E_OUTPOINT;
     }
-    e = gz_sg_ch_basepoints(sg, ch->c, &bp);
+    e = gz_sg_ch_basepoints(sg, ch->slot.scope, ch->c, &bp);
     if (e != GZ_SG_OK) return e;
     mine = sg->cfg.role == GZ_SG_ROLE_HOST ? &st->host : &st->member;
     if (memcmp(mine->revocation, bp.revocation, 33) != 0 || memcmp(mine->delayed, bp.delayed, 33) != 0 ||
@@ -582,7 +582,7 @@ gz_sg_err_t gz_sg_ch_penalties(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_s
         np == 0)
         goto done;
     /* BOLT 3's revocation private key */
-    e = gz_sg_ch_basepoints(sg, ch->c, &bp);
+    e = gz_sg_ch_basepoints(sg, ch->slot.scope, ch->c, &bp);
     if (e != GZ_SG_OK) goto done;
     e = sg_ch_secret(sg, ch->c, SG_CH_KEY_REV, rb_sk);
     if (e != GZ_SG_OK) goto done;

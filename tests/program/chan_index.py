@@ -10,8 +10,9 @@ journal and signer, as two processes over the transport.
      c = 2, distinct, each in a channel_index record (role 2, state 1, the
      depth d) saved before any key of it is derived.
   2. The same (channel_id, round_id) again is the same channel: c = 1 again,
-     no new record. The same channel_id under another round_id is refused as
-     hostile, nothing saved.
+     no new record. The same channel_id under another round_id, lobby, key
+     index, depth or (host) member position is refused as hostile, nothing
+     saved.
   3. The signer derives a reserved c's keys only for its own lobby: keys of
      c = 1 for lobby A are given, for lobby B refused (409, no key line);
      c = 2's keys for lobby B differ from c = 1's.
@@ -30,6 +31,11 @@ journal and signer, as two processes over the transport.
   7. The journals: the member's channel_index records are exactly c = 1, 2,
      4 and 8, with the lobby, the round, the key index and state 1 each; the
      host's c = 1 and 8 with role 1 and the position.
+  8. A second channel opened by the test command at lobby A's c = 1 (the
+     reservation names channel X1): after both restart, each side refuses
+     it at the start (chan-index-refused at=start) and does not resume it,
+     while the channel at c = 7 resumes (RULE-NODE:IDX_RECORD_OWNER).
+     It runs before 7's journal checks; it adds no channel_index record.
 
 Usage: chan_index.py <gazpacho-test> <workdir>"""
 import os
@@ -152,6 +158,13 @@ def run(exe, work, logs, procs):
     st = reserve(mc, A, 1, X1, R9)
     check(st[0] == 409 and st[1] == "hostile" and st[2] == ("refused", 1, "hostile"),
           "2: the same channel_id under another round_id is refused as hostile (%s)" % (st,))
+    # rev270a L-3: the same (channel_id, round_id) is the same channel only with the same lobby, key index and depth
+    for what, args in (("another lobby", (B, 1, X1, R1, ((24, bytes([3])),))),
+                       ("another key index", (A, 2, X1, R1, ((24, bytes([3])),))),
+                       ("another depth", (A, 1, X1, R1, ((24, bytes([4])),)))):
+        st = reserve(mc, *args)
+        check(st[0] == 409 and st[1] == "hostile" and st[2] == ("refused", 1, "hostile"),
+              "2: the same (channel_id, round_id) under %s is refused as hostile (%s)" % (what, st))
 
     # 3. a reserved c's keys for its own lobby only
     sa, _, ka = keys(mc, "member", A, 1, 1)
@@ -175,6 +188,9 @@ def run(exe, work, logs, procs):
     # 5. the host's own allocator: c = 1, role 1, the member's position
     st = reserve(hc, A, 0, X1, R1, ((22, struct.pack(">H", 1)),))
     check(st[0] == 200 and st[2] == ("reserved", 1, None), "5: the host's first reservation is its own c = 1 (%s)" % (st,))
+    st = reserve(hc, A, 0, X1, R1, ((22, struct.pack(">H", 2)),))
+    check(st[0] == 409 and st[1] == "hostile" and st[2] == ("refused", 1, "hostile"),
+          "5: the same channel under another member position is refused as hostile (%s)" % (st,))
 
     # 6. a channel at c = 7 on both sides, then both restart: the next c is 8
     mm = mc.mark()
@@ -225,6 +241,44 @@ def run(exe, work, logs, procs):
           "6: the host's next c is 8, above its reservation 1 and its channel's 7 (%s)" % (st,))
     st = reserve(mc, A, 1, X1, R1, ((24, bytes([3])),))
     check(st[0] == 200 and st[2] == ("same", 1, None), "6: after the restart lobby A's channel still has c = 1 (%s)" % (st,))
+
+    # 8. rev270a M-2 (RULE-NODE:IDX_RECORD_OWNER): a channel opened by the test command at c = 1 in lobby A,
+    # whose reservation names channel X1, is another channel: at the next start its c is refused on both
+    # sides (chan-index-refused at=start) and it is not resumed; the channel at c = 7 resumes
+    sh1, _, hk1 = keys(hc, "host", A, 0, 1)
+    sm1, _, mk1 = keys(mc, "member", A, 1, 1)
+    check(sh1 == 200 and sm1 == 200 and hk1 is not None and mk1 is not None, "8: both sides give c = 1's keys for lobby A")
+    if not (hk1 and mk1):
+        return
+    mm, hm = mc.mark(), hc.mark()
+    mc.send(cmd(C.CH_OPEN, (12, bytes.fromhex(hkey)), (14, A), (16, u32(1)), (18, u32(1)),
+                (20, bytes.fromhex(hk1["factory"])), (22, bp(hk1))))
+    mo1 = mc.wait_for(r"node-log chan-opened channel=(\w+) role=member funding=(\w+):0 amount=(\d+)", start=mm)
+    hc.send(cmd(C.CH_OPEN, (12, bytes.fromhex(mkey)), (14, A), (16, u32(0)), (18, u32(1)),
+                (20, bytes.fromhex(mk1["factory"])), (22, bp(mk1)), (24, bytes.fromhex(mk1["K"])),
+                (26, bytes.fromhex(mk1["payout"]))))
+    ho1 = hc.wait_for(r"node-log chan-opened channel=(\w+) role=host funding=(\w+):0 amount=(\d+)", start=hm)
+    check(mo1 is not None and ho1 is not None and mo1.group(1) != chan and mo1.group(2) == ho1.group(2),
+          "8: a second channel opens at lobby A's c = 1 on both sides (the test command names no channel_id)")
+    if not (mo1 and ho1):
+        return
+    chan1 = mo1.group(1)
+    mc.stop()
+    hc.stop()
+    hc = start_host()
+    hres = hc.wait_for(r"node-log chan-resumed channel=%s" % chan, timeout=20)
+    port = hc.wait_for(r"listening address=127\.0\.0\.1:(\d+)").group(1)
+    mc = start_member("member-3")
+    mres = mc.wait_for(r"node-log chan-resumed channel=%s" % chan, timeout=20)
+    for side, pr in (("member", mc), ("host", hc)):
+        check(pr.wait_for(r"node-log chan-index-refused channel=%s .*at=start" % chan1, timeout=20) is not None and
+              pr.find(r"node-log chan-resumed channel=%s" % chan1)[1] is None,
+              "8: the %s refuses the channel at lobby A's c = 1 that its reservation does not name: not resumed" % side)
+        check(pr.find(r"node-log chan-index-refused channel=%s" % chan)[1] is None,
+              "8: the %s's channel at c = 7 is not refused" % side)
+    check(hres is not None and mres is not None, "8: the channel at c = 7 resumes on both sides")
+    st = reserve(mc, A, 1, X1, R1, ((24, bytes([3])),))
+    check(st[0] == 200 and st[2] == ("same", 1, None), "8: lobby A's reservation keeps c = 1 (%s)" % (st,))
     mc.stop()
     hc.stop()
 

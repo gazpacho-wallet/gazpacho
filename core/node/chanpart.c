@@ -604,7 +604,8 @@ gz_status_t chp_index_reserve(gz_node_t *c, const chp_idx_t *want, uint32_t *c_o
         /* the same (channel_id, round_id): the same channel after a restart, its c again; any other match on
          * channel_id alone is a corrupt or hostile state (revbsa L-3) */
         if (e->state != 3u && memcmp(e->round_id, want->round_id, 32) == 0 && memcmp(e->scope, want->scope, 32) == 0 &&
-            e->epoch == want->epoch && e->key_index == want->key_index && !e->refused) {   /* RULE-NODE:IDX_SAME_CHANNEL */
+            e->epoch == want->epoch && e->key_index == want->key_index && e->pos == want->pos && e->d == want->d &&
+            !e->refused) {   /* RULE-NODE:IDX_SAME_CHANNEL */
             *c_out = e->c;
             *why = CHP_IDX_SAME;
             return GZ_OK;
@@ -1359,7 +1360,7 @@ static int pay_ecdh(void *ctx, uint32_t ch, const uint8_t point[33], uint8_t ss[
     gz_node_t *c = ctx;
     const gz_chan_port_t *port = c->cfg.chan;
     if (ch >= GZ_NODE_MAX_CHANNELS || !P(c)->ch[ch].used) return -1;
-    return port->onion_ecdh(port->ctx, P(c)->ch[ch].c, point, ss) == 0 ? 0 : -1;
+    return port->onion_ecdh(port->ctx, P(c)->ch[ch].scope, P(c)->ch[ch].c, point, ss) == 0 ? 0 : -1;
 }
 
 /* The batch port: each channel batch of a call, merged per channel. */
@@ -1422,7 +1423,7 @@ static void pay_chan(gz_node_t *c, chp_chan_t *k, gz_pay_chan_t *cc)
         cc->host_force_by = PAY_TEST_FORCE_BY;
     }
 #endif
-    if (port->node_id(port->ctx, k->c, own) != 0) memset(own, 0, 33);
+    if (port->node_id(port->ctx, k->scope, k->c, own) != 0) memset(own, 0, 33);
     if (k->role == GZ_CH_SIDE_MEMBER) {
         memcpy(cc->node_id, own, 33);
         memcpy(cc->host_id, k->peer.key, 33);   /* the host's long-term key, its BOLT 8 key */
@@ -1858,7 +1859,7 @@ static void sign_invoice(gz_node_t *c, uint32_t j)
     inv.fee_base_msat = cc->fee_base_msat;
     inv.fee_ppm = cc->fee_ppm;
     inv.cltv_expiry_delta = cc->fwd_delta;
-    if (port->invoice(port->ctx, p->ch[r->ch].c, &inv, p->inv_s[j], sizeof p->inv_s[j]) != 0) p->inv_s[j][0] = 0;
+    if (port->invoice(port->ctx, p->ch[r->ch].scope, p->ch[r->ch].c, &inv, p->inv_s[j], sizeof p->inv_s[j]) != 0) p->inv_s[j][0] = 0;
     p->inv_s[j][sizeof p->inv_s[j] - 1] = 0;
     wipe(&inv, sizeof inv);
 }
@@ -3334,9 +3335,15 @@ static gz_status_t chp_resume(void *e, gz_action_list_t *out, int *more)
     chp_t *p = P(c);
     gz_status_t st = GZ_OK;
     const gz_chan_port_t *port = c->cfg.chan;
+    uint8_t recorded[GZ_NODE_MAX_CHANNELS];
     *more = 0;
-    /* B9-4 (d2-open.md 4.1): every reservation not ended by Dead recorded with the signer at the start; a
-     * refused one derives nothing this run */
+    /* B9-4 (d2-open.md 4.1): every saved channel's c, then every reservation not ended by Dead, recorded
+     * with the signer at the start, before any bind. The channels come first (rev270a M-3): a signer short
+     * of slots refuses an old reservation, never a live channel's c. A refused one derives nothing this run */
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
+        chp_chan_t *k = &p->ch[i];
+        recorded[i] = (uint8_t)(k->used && idx_record(c, k->scope, k->key_epoch, k->key_index, k->c, k->channel_id));
+    }
     for (uint32_t i = 0; i < CHP_IDX_MAX && st == GZ_OK; i++) {
         chp_idx_t *x = &p->idx[i];
         if (!x->used || x->state == 3u) continue;   /* RULE-NODE:IDX_DEAD_NOT_RECORDED */
@@ -3359,8 +3366,8 @@ static gz_status_t chp_resume(void *e, gz_action_list_t *out, int *more)
         /* L-1: a revocation whose penalties did not fit is said, never dropped quietly; the
          * channel takes nothing more (full) */
         if (k->lost && (st = log_line(out, "chan-watch-lost", k, "what=load")) != GZ_OK) break;
-        /* B9-4: its c recorded first; refused, the channel stays inactive (nothing of c derived), watched */
-        if (!idx_record(c, k->scope, k->key_epoch, k->key_index, k->c, k->channel_id)) {
+        /* B9-4: its c recorded first (above); refused, the channel stays inactive (nothing of c derived), watched */
+        if (!recorded[i]) {
             st = log_line(out, "chan-index-refused", k, "at=start");
             continue;
         }

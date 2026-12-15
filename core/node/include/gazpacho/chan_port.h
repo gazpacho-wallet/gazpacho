@@ -66,14 +66,16 @@ typedef struct {
      * channel index c, or the host's long-term key. All three NULL: no
      * payments run over the channels (the payment part stays off). 0 on
      * success.
+     * `scope` is the channel's lobby: the signer derives a member's per-c
+     * key only for a c recorded for that scope (B9-4, d2-open.md 4.1).
      *   node_id     its public key, the one invoices and onions name;
      *   onion_ecdh  BOLT 4's shared secret with an onion's ephemeral key;
      *   invoice     the member's invoice for `inv` on channel c, signed (the
      *               signer refuses one outside the key's row), as a
      *               NUL-terminated string. */
-    int (*node_id)(void *ctx, uint32_t c, uint8_t id[33]);
-    int (*onion_ecdh)(void *ctx, uint32_t c, const uint8_t point[33], uint8_t ss[32]);
-    int (*invoice)(void *ctx, uint32_t c, const gz_pay_invoice_t *inv, char *out, size_t cap);
+    int (*node_id)(void *ctx, const uint8_t scope[32], uint32_t c, uint8_t id[33]);
+    int (*onion_ecdh)(void *ctx, const uint8_t scope[32], uint32_t c, const uint8_t point[33], uint8_t ss[32]);
+    int (*invoice)(void *ctx, const uint8_t scope[32], uint32_t c, const gz_pay_invoice_t *inv, char *out, size_t cap);
 } gz_chan_port_t;
 
 #ifdef __cplusplus

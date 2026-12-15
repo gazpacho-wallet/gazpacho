@@ -124,7 +124,7 @@ static int p_keys(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t i
     memset(payout, 0, 34);
     if (!ready(ch) || !slot_of(ch, scope, epoch, index, &slot, factory)) return -1;
     /* c was told to the signer by the node first (p_index): an unrecorded c derives nothing */
-    if (gz_sg_ch_basepoints(ch->sg, c, bp) != GZ_SG_OK) return -1;
+    if (gz_sg_ch_basepoints(ch->sg, scope, c, bp) != GZ_SG_OK) return -1;
     if (ch->cfg.host) return 0;
 #ifdef GZP_TEST_BUILD
     if (ch->standin && ch->standin->keys) return ch->standin->keys(ch->cfg.secp, ch->sg, &slot, factory, c, member_K, payout);
@@ -284,20 +284,20 @@ static void p_unbind(void *ctx, gz_che_signer_t *signer)
 
 /* ---- the node key (SL2-E2b; keys.md 12.1) ---- */
 
-static int p_node_id(void *ctx, uint32_t c, uint8_t id[33])
+static int p_node_id(void *ctx, const uint8_t scope[32], uint32_t c, uint8_t id[33])
 {
     gzp_chan_t *ch = ctx;
     memset(id, 0, 33);
     if (!ready(ch)) return -1;
-    return gz_sg_ch_node_id(ch->sg, c, id) == GZ_SG_OK ? 0 : -1;
+    return gz_sg_ch_node_id(ch->sg, scope, c, id) == GZ_SG_OK ? 0 : -1;
 }
 
-static int p_onion_ecdh(void *ctx, uint32_t c, const uint8_t point[33], uint8_t ss[32])
+static int p_onion_ecdh(void *ctx, const uint8_t scope[32], uint32_t c, const uint8_t point[33], uint8_t ss[32])
 {
     gzp_chan_t *ch = ctx;
     memset(ss, 0, 32);
     if (!ready(ch)) return -1;
-    return gz_sg_ch_onion_ecdh(ch->sg, c, point, ss) == GZ_SG_OK ? 0 : -1;
+    return gz_sg_ch_onion_ecdh(ch->sg, scope, c, point, ss) == GZ_SG_OK ? 0 : -1;
 }
 
 /* The wallet's own BOLT 11 network code (payment.md PM-2, PM-D6). */
@@ -316,7 +316,8 @@ static const char *bolt11_net(gzw_network n)
  * expires, not when it was made: the string says made one week before it
  * expires, with a week's expiry, so that it is the same string whenever it
  * is signed again (RFC 6979) and never dated in the future. */
-static int p_invoice(void *ctx, uint32_t c, const gz_pay_invoice_t *inv, char *out, size_t cap)
+static int p_invoice(void *ctx, const uint8_t scope[32], uint32_t c, const gz_pay_invoice_t *inv, char *out,
+                     size_t cap)
 {
     gzp_chan_t *ch = ctx;
     bolt11_invoice_t *b;
@@ -345,7 +346,7 @@ static int p_invoice(void *ctx, uint32_t c, const gz_pay_invoice_t *inv, char *o
     b->hints[0].hops[0].fee_base_msat = inv->fee_base_msat;
     b->hints[0].hops[0].fee_ppm = inv->fee_ppm;
     b->hints[0].hops[0].cltv_expiry_delta = (uint16_t)inv->cltv_expiry_delta;
-    r = gz_sg_ch_invoice(ch->sg, c, b, out, cap) == GZ_SG_OK ? 0 : -1;
+    r = gz_sg_ch_invoice(ch->sg, scope, c, b, out, cap) == GZ_SG_OK ? 0 : -1;
     OPENSSL_cleanse(b, sizeof *b);
     free(b);
     return r;
