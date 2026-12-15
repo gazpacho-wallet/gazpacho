@@ -414,6 +414,15 @@ gz_sg_err_t gz_sg_sign_envelope(gz_signer_t *sg, gz_sg_key_t key, const uint8_t 
 int sg_live(const gz_signer_t *sg) { return live(sg); }
 sg_slot_t *sg_find(gz_signer_t *sg, const uint8_t scope[32]) { return find(sg, scope); }
 gz_sg_err_t sg_master(const gz_signer_t *sg, gzw_xprv *m) { return master(sg, m); }
+gz_sg_err_t sg_walk(const gz_signer_t *sg, const uint32_t *tail, size_t n, gzw_xprv *out)
+{
+    return walk(sg, tail, n, out);
+}
+gz_sg_err_t sg_derive3(const gz_signer_t *sg, uint32_t branch, uint32_t epoch, uint32_t index, secp256k1_keypair *kp,
+                       uint8_t pub[33], uint8_t xonly[32])
+{
+    return derive_lobby(sg, branch, epoch, index, kp, pub, xonly);
+}
 
 gz_sg_err_t sg_own_factory(const gz_signer_t *sg, const gz_sg_slot_t *slot, secp256k1_keypair *kp, uint8_t pub[33],
                            uint8_t xonly[32])
