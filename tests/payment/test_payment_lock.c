@@ -513,6 +513,79 @@ static void both_freezes(void)
     sp_free(&S);
 }
 
+/* ---- CN-18 already on when the payment becomes irrevocable (D-235-merge-1;
+ * qrmerge M-1). both_freezes freezes the channel inside the release, after
+ * the payee has passed the idle lock's check, so it never reaches the order
+ * of the two blocks in pay_payee_step. Here the payee restarts with its gate
+ * failed (RULE-CH:CN18_START: frozen from the start) while an incoming
+ * payment of X is committed but not yet irrevocable. The idle lock becomes
+ * due, and at its freeze the payment becomes irrevocable: the payee's engine
+ * meets it on a channel CN-18 froze earlier, with the lock's freeze on.
+ * CN-18's keep runs first: X is kept (one release record with the invoice),
+ * never failed back or sent to the host, and the lock waits on exactly X,
+ * with the claim's deadline, and never fires while it is pending. With the
+ * blocks swapped (deep-checks il-cn18-order), the lock's fail-back takes it,
+ * the frozen channel refuses the fail, X is neither kept nor answered, and
+ * the lock fires with no hold for it. In the freeze's rule-off build the
+ * same holds: the keep is CN-18's. ---- */
+static void cn18_first(void)
+{
+    gz_il_t il;
+    gz_pay_hold_t ph;
+    const gz_pay_outp_t *o;
+    int64_t now;
+    int r, i;
+    uint32_t sv, kept = 0, sent = 0, k;
+    start();
+    stage(X, 1);
+    /* the payee crashes and starts again from its last batch, its factory
+     * failing the gate with a balance held: frozen before the payment is
+     * irrevocable; the host's revoke_and_ack sent again is still held */
+    S.payee.crashed = 1;
+    S.payee.ccfg[0].gate_failed = 1;
+    CHECK(sp_restart(&S, &S.payee));
+    CHECK(gz_che_frozen(S.payee.e[0]));
+    CHECK(sp_sync(&S) == 0);
+    CHECK(S.payee.in[0].head != S.payee.in[0].tail);   /* the revoke waits */
+    CHECK(released_on_record() == 0 && !S.payee.pay->frozen);
+    sv = S.payee.n_log;
+    /* the lock becomes due; at its freeze the payment becomes irrevocable */
+    T.moment = M_STEP1_2;
+    gz_il_init(&il, 900, DIV);
+    gz_il_unlocked(&il, 0);
+    now = gz_il_due_ms(&il);
+    r = run_lock(&il, &now);
+    CHECK(T.fired && S.payee.pay->frozen && gz_che_frozen(S.payee.e[0]));
+    /* kept: one release record with the invoice; no fulfil, no fail sent */
+    for (k = sv; k < S.payee.n_log; k++) {
+        const sp_log_t *l = &S.payee.log[k];
+        if (l->kind == GZ_PAY_ACT_SEND && (l->type == GZ_CHE_MSG_FULFILL || l->type == GZ_CHE_MSG_FAIL)) sent++;
+        if (l->kind == GZ_PAY_ACT_SAVE && (l->records & GZ_CHE_REC_S4) && (l->records & GZ_PAY_REC_PAYMENT_IN)) kept++;
+    }
+    CHECK(kept == 1 && sent == 0 && released_on_record() == 1);
+    CHECK(gz_pay_unreleased_in(S.payee.pay) == 0);
+    CHECK(sp_fails_with(&S.payee, 0, GZ_PAY_F_TEMPORARY_CHANNEL_FAILURE) == 0);
+    o = sp_payment(&S, 1);
+    CHECK(o && o->state == GZ_PAY_OUT_PENDING && !o->has_preimage);   /* the host was never told */
+    /* the lock waits on the kept payment, with the claim's deadline */
+    CHECK(r != GZ_IL_DROP && il.state == GZ_IL_S_WAITING);
+    CHECK(gz_pay_holds(S.payee.pay, &ph, 1) == 1 && ph.h > 0 && ph.amount_sat == X);
+    CHECK(ph.go_on_chain_by == gz_pay_go_on_chain_by(ph.h, SP_N, SP_A_, SP_B_, SP_M));
+    CHECK(il.last.n_items == 1 && il.last.items[0].kind == GZ_IL_K_PAYMENT_CLAIM);
+    CHECK(il.last.items[0].amount_sat == X && il.last.items[0].deadline == ph.go_on_chain_by);
+    /* and never fires while it is pending */
+    for (i = 0; i < 400; i++) {
+        now += gz_il_scaled_ms(&il, GZ_IL_CHECK_MS);
+        r = gz_il_check(&il, now, &PORT);
+        if (r == GZ_IL_DROP) break;
+    }
+    CHECK(r != GZ_IL_DROP && il.state == GZ_IL_S_WAITING);
+    CHECK(il.last.n_items == 1 && il.last.items[0].amount_sat == X && il.last.items[0].deadline == ph.go_on_chain_by);
+    CHECK(sp_sent(&S.payee, 0, GZ_CHE_MSG_FAIL) == 0 && sp_sent(&S.payee, 0, GZ_CHE_MSG_FULFILL) == 0);
+    CHECK(released_on_record() == 1);
+    sp_free(&S);
+}
+
 /* While frozen the payee's engine offers nothing (IL-5 step 1). */
 static void no_outgoing(void)
 {
@@ -537,6 +610,7 @@ int main(void)
     RUN_COUNTED(item9);
     RUN_COUNTED(no_outgoing);
     RUN_COUNTED(both_freezes);
+    RUN_COUNTED(cn18_first);
     secp256k1_context_destroy(ctx);
     return check_done();
 }
