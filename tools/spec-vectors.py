@@ -4077,7 +4077,9 @@ show("PW-V1 ext-quote signed bytes", quote_signed)
 print("PW-V1 TH('gazpacho/ext-quote', ...) =", quote_digest.hex())
 show("PW-V1 quote_sig (host test key)", quote_sig)
 # refuse: the same signature over host_fee + 1
-bad = quote_signed[:88] + u64(q_host_fee + 1) + quote_signed[96:]
+HF = 32 + 32 + 32 + 8 + 8                     # host_fee's offset: bytes 112 to 120 (fix round 2, rev264b L-b2)
+bad = quote_signed[:HF] + u64(q_host_fee + 1) + quote_signed[HF + 8:]
+assert bad[HF:HF + 8] == u64(q_host_fee + 1) and len(bad) == 165
 assert not schnorr_verify(tagged_hash("gazpacho/ext-quote", bad), xonly(host_sk), quote_sig)
 print("PW-V1r (refuse): host_fee 50,001 msat under the same quote_sig: signature fails")
 
