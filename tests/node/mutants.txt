@@ -935,7 +935,6 @@ guard-void-leave-open	core/node/exitslot.c	if (gz_fd_funding_void(c, scope.data)
 guard-unsure-pay-open	core/node/chanpart.c	if (gz_fd_payments_unsure(c, k->scope)) return "not_live";	(void)0;
 guard-unsure-ignored	core/node/fundslot.c	return !gz_fund_guard_answered(c->fund, scope);	return 0;
 # untested guard-pay-call-open: the node's unit tests have no channel to pay over; program_pay_reorg kills it (the payment while REORGANISED refused not_live, no balance moved)
-# untested guard-unsure-pay-open, guard-unsure-ignored: the unit tests have no channel to pay over; program_pay_reorg kills both (4a: the payee restarted while Live, its invoice refused not_live until the chain answers)
 # untested guard-credit-at-start: needs a channel set up at a start while stopped; program_pay_reorg kills it (the payer restarted while REORGANISED pays once buried again)
 # untested guard-credit-open: the member's credit gate needs a running channel; program_pay_reorg kills it (4b: the payee alone REORGANISED, the payer's payment credits nothing)
 # untested guard-lost-skips-offered: needs a payment in flight; program_pay_reorg kills it (the payer's lost=296500 with 700 sat in flight)
