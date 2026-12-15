@@ -193,7 +193,7 @@ Every stored blob carries `retain_until` (a block height). A tower MUST keep a b
 
 A tower is reached over Lightning's encrypted, authenticated connection (BOLT 8) with BOLT 1 framing, as in `transport.md`. The member pins the tower's static key from its address, `pubkey@host:port` (or an onion address). Tower messages use a message type of their own, chosen and registered as type 52791 was (`PROTOCOL.md` 10; open point WT-1).
 
-A **session** is a key the member's signer derives for one tower: the session key t at `m / 254315617' / net' / 9' / epoch' / t'` (every step hardened; `docs/notes/keys.md` 14, `docs/notes/signer-process.md` 5.9). It signs the session's requests, inside the signer only: the member's journal keeps the session number t and the public key, never the secret. It is not a key of any coin. After a restore the epoch is new, so the session keys are new and none can extend or delete the old blobs; backup blobs are read without a session (2.4).
+A **session** is a key the member's signer derives for one tower and one factory: the session key t at `m / 254315617' / net' / 9' / epoch' / t'` (every step hardened; `docs/notes/keys.md` 14, `docs/notes/signer-process.md` 5.9). It signs the session's requests, inside the signer only: the member's journal keeps the session number t and the public key, never the secret. It is not a key of any coin. After a restore the epoch is new, so the session keys are new and none can extend or delete the old blobs; backup blobs are read without a session (2.4).
 
 ### 3.2 The messages
 

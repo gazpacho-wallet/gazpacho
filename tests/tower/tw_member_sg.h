@@ -32,6 +32,7 @@ static uint32_t twms_next_t;
 #define TWMS_MAX_REC 64
 static gz_twm_session_rec twms_rec[TWMS_MAX_REC];
 static size_t twms_nrec;
+/* nonzero: the journal answers this value (not synced) and records nothing */
 static int twms_journal_fails;
 
 static int twms_seed_fn(void *ctx, uint8_t out[64])
@@ -100,7 +101,7 @@ static inline gz_signer_t *twms_signer(void)
 static int twms_journal(void *ctx, const gz_twm_session_rec *r)
 {
     (void)ctx;
-    if (twms_journal_fails) return -1;
+    if (twms_journal_fails) return twms_journal_fails;
     if (twms_nrec < TWMS_MAX_REC) twms_rec[twms_nrec++] = *r;
     return 0;
 }

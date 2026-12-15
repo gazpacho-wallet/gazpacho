@@ -868,9 +868,14 @@ static void test_sessions(void)
     twms_next_t = 0;
     n0 = twms_nrec;
     /* a journal that cannot sync: no session, nothing usable */
-    twms_journal_fails = 1;
+    twms_journal_fails = -1;
     CHECK(gz_twm_session_open(&s, sg, 0, tower_key, 1024, twms_journal, NULL) == -1);
     CHECK(s.sg == NULL && twms_nrec == n0);
+    CHECK(gz_twm_req_open(ctx, &s, 3, &q) != 0 && all_zero(q.signature, 64));
+    /* any nonzero answer is "not synced", a positive one too (review B Low-2) */
+    twms_journal_fails = 1;
+    CHECK(gz_twm_session_open(&s, sg, 0, tower_key, 1024, twms_journal, NULL) == -1);
+    CHECK(s.sg == NULL && twms_nrec == n0 && all_zero(s.pub, 32));
     CHECK(gz_twm_req_open(ctx, &s, 3, &q) != 0 && all_zero(q.signature, 64));
     twms_journal_fails = 0;
     /* no journal at all: refused */

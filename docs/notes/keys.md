@@ -27,7 +27,7 @@ m                                     BIP 32 master: HMAC-SHA512("Bitcoin seed",
 │       ├── 8'                        the tower backup root (section 13): never a signing key
 │       │   └── 0'                    backup_root = TH("gazpacho/tower-backup-root", this node's 32-byte secret)
 │       └── 9'                        a member's tower session keys (section 14): sign tower requests only
-│           └── epoch' / t'           the session key toward one tower; t the session number
+│           └── epoch' / t'           the session key toward one tower and one factory; t the session number
 └── 86'                               BIP 86: the on-chain wallet
     └── coin'                         0 mainnet, 1 every test network (BIP 44 coin type)
         └── 0'                        account 0
@@ -258,7 +258,7 @@ backup_root  = TH("gazpacho/tower-backup-root", k)
 **2026-12-15, B0-6. Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** The derivation is the one fixed by `docs/notes/signer-process.md` 5.9 (decision D-s1design-2), which its reviews accepted.
 
 ```
-session key (member, toward one tower) = the BIP 32 secret key at
+session key (member, toward one tower and one factory) = the BIP 32 secret key at
     m / 254315617' / net' / 9' / epoch' / t'          (every step hardened)
 t: the session number, 0 to 2^31 - 1
 ```
@@ -268,4 +268,4 @@ t: the session number, 0 to 2^31 - 1
 - **Held.** Only by the signer, derived per call and wiped. The program and its journal hold t and the public key (`core/tower` `gz_twm_session_rec`), never a secret byte.
 - **Vectors.** `tools/keys_ref.py` `tower_session`, written to `tests/program/keys_vectors.h` (`KV_TOWER_SESSION`) by `tools/keys-vectors.py` and checked against embit; `signer/tests/test_signer_tower_session.c` checks the signer against them.
 
-[MILESTONE-ONLY] MT-73, The program allocates the tower session number t. Here: the program allocates t, journals it before first use and never reuses it in an epoch, so a rolled-back journal can hand out a t already used and one session key then speaks to two towers, which links them (privacy, not money: the key signs only tower requests). Real 1.0: the signer allocates t per tower and keeps its high-water mark in `signer.gzs` (request 0x0804, piece S1-7). Designed: `docs/notes/signer-process.md` 5.9; `docs/notes/signer-process.md` 6.1.
+[MILESTONE-ONLY] MT-73, The program allocates the tower session number t. Here: the program allocates t, journals it before first use and never reuses it in an epoch, so a rolled-back journal can hand out a t already used and one session key then speaks to two towers, or to one tower for two factories, which links them (privacy, not money: the key signs only tower requests; at one tower the reused session also keeps its old state_blob_size, so stores of another size fail and the factory's acknowledgement never comes, which fails closed). Real 1.0: the signer allocates t per tower and factory and keeps its high-water mark in `signer.gzs` (request 0x0804, piece S1-7). Designed: `docs/notes/signer-process.md` 5.9; `docs/notes/signer-process.md` 6.1.

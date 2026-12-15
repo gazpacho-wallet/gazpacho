@@ -275,6 +275,14 @@ static void test_order(void)
     memset(x, 9, 32);
     CHECK(gz_sg_tw_session_pub(p.sg, 0, x, NULL) == GZ_SG_E_EPOCH);
     CHECK(memcmp(x, ZERO, 32) == 0);
+    /* locked and frozen: the seed is asked first, so locked wins (review B Low-3) */
+    p.seed.locked = 1;
+    memset(sig, 9, 64);
+    CHECK(gz_sg_tw_session_sign(p.sg, 0, GZ_SG_TW_STORE, pre, 53, sig) == GZ_SG_E_NO_SEED);
+    CHECK(memcmp(sig, ZERO, 64) == 0 && p.rnd.calls == 0);
+    memset(x, 9, 32);
+    CHECK(gz_sg_tw_session_pub(p.sg, 0, x, NULL) == GZ_SG_E_NO_SEED);
+    CHECK(memcmp(x, ZERO, 32) == 0);
     drop(&p);
 }
 

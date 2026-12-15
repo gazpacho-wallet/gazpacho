@@ -124,7 +124,7 @@ int gz_twm_scan(gz_twm_scan_state *st, int (*present)(void *ctx, uint64_t i), vo
 
 struct gz_signer;
 
-/* A member's session toward one tower (watchtower.md 3.1). Its key is the
+/* A member's session toward one tower and one factory (watchtower.md 3.1). Its key is the
  * wallet signer's session key t (gazpacho/signer_tower.h; signer-process.md
  * 5.9): derived at m/254315617'/net'/9'/epoch'/t' and used only inside the
  * signer. The session holds the signer's handle, t and the public key; no
@@ -155,8 +155,9 @@ typedef int (*gz_twm_session_journal_fn)(void *ctx, const gz_twm_session_rec *r)
  * session usable. t is allocated by the program, wallet-wide, and never
  * reused in an epoch. [MILESTONE-ONLY] MT-73 (docs/notes/keys.md 14): the
  * program allocates t until the signer keeps its own state; a rolled-back
- * journal can then reuse a t and link two towers (privacy, not money). Real
- * 1.0: the signer allocates t per tower (0x0804, S1-7).
+ * journal can then reuse a t and link two towers, or two factories at one
+ * tower (privacy, not money). Real 1.0: the signer allocates t per tower and
+ * factory (0x0804, S1-7).
  * -1, with *s zeroed, when the signer refuses (locked, frozen, t not below
  * 2^31), or the journal fails. */
 int gz_twm_session_open(gz_twm_session *s, struct gz_signer *sg, uint32_t t, const uint8_t tower_key[33],

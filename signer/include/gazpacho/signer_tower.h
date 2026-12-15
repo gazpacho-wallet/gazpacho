@@ -11,7 +11,7 @@
  *     gz_sg_tw_key_import from the tower's key file, in the gazpacho-tower
  *     service's own process, which holds no seed and no coins
  *     (docs/notes/signer-process.md 5.9, D-s1design-9);
- *   - a member's session key toward one tower (3.1): its session_open,
+ *   - a member's session key toward one tower and one factory (3.1): its session_open,
  *     store, extend, delete and query requests. Since B0-6 it is derived by
  *     the wallet's signer at m/254315617'/net'/9'/epoch'/t' (docs/notes/keys.md
  *     14) and used only by gz_sg_tw_session_sign: the program holds the
@@ -38,7 +38,7 @@ extern "C" {
 
 typedef enum {
     GZ_SG_TW_ROLE_TOWER = 1,     /* the tower's static key */
-    GZ_SG_TW_ROLE_SESSION = 2    /* a member's session key toward one tower */
+    GZ_SG_TW_ROLE_SESSION = 2    /* a member's session key toward one tower and factory */
 } gz_sg_tw_role;
 
 /* The message kinds, each with its tag (spec/PROTOCOL.md 8.2) and the exact
@@ -96,7 +96,7 @@ size_t gz_sg_tw_kind_len(gz_sg_tw_kind kind);
 /* ---- a member's session keys, on the wallet's signer (signer-process.md
  * 5.9, requests 0x0801 to 0x0803) ----
  *
- * session key (member, toward one tower) = the BIP 32 secret key at
+ * session key (member, toward one tower and one factory) = the BIP 32 secret key at
  *     m / 254315617' / net' / 9' / epoch' / t'          (every step hardened)
  * epoch is the signer's own restore epoch (gz_sg_config_t.epoch), so a
  * restore, which starts a new epoch, derives new session keys and none can
