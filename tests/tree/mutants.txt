@@ -606,3 +606,5 @@ s3-close-answer-floor-off	core/tree/exit.c	return (uint64_t)blocks >= ((uint64_t
 s3-close-answer-no-m-host	core/tree/exit.c	return (uint64_t)blocks >= ((uint64_t)D + 3u) * c->A + c->M_host;	return (uint64_t)blocks >= ((uint64_t)D + 3u) * c->A;
 s3-close-answer-two-steps	core/tree/exit.c	return (uint64_t)blocks >= ((uint64_t)D + 3u) * c->A + c->M_host;	return (uint64_t)blocks >= ((uint64_t)D + 2u) * c->A + c->M_host;
 s3-c8-close-answer-off	core/tree/checks.c	if (!gz_exit_close_answer_ok(deepest, &cond->exit, GZ_EXIT_CLOSE_ANSWER_BLOCKS)) {	if (0 && !gz_exit_close_answer_ok(deepest, &cond->exit, GZ_EXIT_CLOSE_ANSWER_BLOCKS)) {
+s3-c8-close-answer-first-member	core/tree/checks.c	if (prm.depth[dk] > deepest) deepest = prm.depth[dk];	if (dk == 0) deepest = prm.depth[dk];
+s3-c8-close-answer-own-depth	core/tree/checks.c	if (prm.depth[dk] > deepest) deepest = prm.depth[dk];	if (dk == own) deepest = prm.depth[dk];

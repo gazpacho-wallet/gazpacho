@@ -6097,6 +6097,47 @@ static void test_exit_slots_at_open(void)
     free(xm);
 }
 
+/* exit.md 4.3 (Slice 3, S3-R1; rev266a L-2): the host refuses to propose a tree whose deepest leaf's path and
+ * commitment do not fit CLOSE_ANSWER_BLOCKS, before any proposal leaves it. With the test switch at the floor
+ * (D + 3)A + M_host of the terms' tree the round begins; one block below, the host says
+ * sign-begin-refused-close-answer and never begins. */
+static void test_begin_close_answer_floor(void)
+{
+    static gz_tree_crypto_t cr;
+    if (!TCTX) TCTX = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
+    gz_tree_secp_crypto(TCTX, &cr);
+    for (int below = 0; below <= 1; below++) {
+        terms_t t;
+        gz_terms_outer_t o;
+        gz_tree_params_t prm;
+        uint32_t D = 0;
+        w_reset();
+        w_node_engine(0, 0, GZ_MEMBER_SIGNING_AUTO, 0);
+        for (int n = 1; n <= 3; n++) w_node(n, n, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+        for (int n = 0; n <= 3; n++) CHECK(w_start(n) == GZ_OK);
+        w_tip(0, 1001);
+        make_terms(&t, 3, 3, 11);
+        CHECK(lt_outer(t.outer, t.on, &o) && gz_tree_params(&o, 3, &prm) == GZ_TREE_P_OK);
+        for (uint32_t k = 0; k < 3; k++) if (prm.depth[k] > D) D = prm.depth[k];
+        CHECK(D >= 1);
+        N[0].n->cfg.test_close_answer_blocks = (D + 3) * 6 + 8 - (uint32_t)below;
+        N[0].n->cfg.tree_crypto = &cr;                    /* the host aggregates the funding key for real */
+        CHECK(host_open(&t, 0) == 200);
+        for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+        w_run(4000, 100);
+        CHECK(host_ready(&t) == 3);
+        w_run(60000, 500);   /* the ready window, the start, the hand-off to the engine */
+        if (below) CHECK(said(0, 0, "sign-begin-refused-close-answer") >= 1 && said(0, 0, "sign-begin scope=") == 0);
+        else CHECK(said(0, 0, "sign-begin-refused-close-answer") == 0 && said(0, 0, "sign-begin scope=") >= 1);
+        if (below ? !said(0, 0, "sign-begin-refused-close-answer") : !said(0, 0, "sign-begin scope=")) {   /* why not */
+            printf("  host state %d; its sign- lines:\n", host_state(&t));
+            for (size_t i = 0; i < N[0].n_log; i++)
+                if (N[0].log[i].a.kind == GZ_ACTION_NOTIFY && strstr(N[0].log[i].text, "sign")) printf("    %s\n", N[0].log[i].text);
+        }
+        w_free(3);
+    }
+}
+
 /* The real engine's begin at the host refuses with no chain tip (review of
  * #89, L1; kills sg-begin-no-tip). The host runs the signing engine itself
  * (outcome 0: no stand-in); the members need none, since the host stops
@@ -8940,6 +8981,7 @@ int main(int argc, char **argv)
     test_gate_refused_ready();
     test_gate_bound_to_terms();
     test_begin_needs_tip();
+    test_begin_close_answer_floor();
     test_d2_payout();
     test_exit_slots_at_open();
     test_keys_own_role_only();

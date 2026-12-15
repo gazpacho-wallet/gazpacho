@@ -421,7 +421,7 @@ static int due(int argc, char **argv)
     for (uint32_t i = 0; i < n; i++) depth[i] = (uint8_t)strtoul(argv[11 + i], NULL, 10);
     memset(scope, 0x5a, 32);
     gz_xf_consts_signet(&k, CSV);
-    if (gz_xf_plan(scope, E, ewd, &k, n, depth, NULL, &plan) != GZ_XF_OK) { fprintf(stderr, "no plan\n"); return 1; }
+    if (gz_xf_plan(scope, E, ewd, &k, n, depth, NULL, NULL, &plan) != GZ_XF_OK) { fprintf(stderr, "no plan\n"); return 1; }
     printf("plan notice %u spare_by %u force_by %u stop_credit %u lead %u\n", plan.m[0].notice_at, plan.m[0].spare_by,
            plan.m[0].force_by, plan.m[0].stop_credit, plan.k.notice_lead);
     if (told && gz_xf_noticed(&plan, 0, told_at) != GZ_XF_OK) return 1;
@@ -499,7 +499,7 @@ static int host(int argc, char **argv)
     if (r < 0) { fprintf(stderr, "force_plan corrupt\n"); return 1; }
     if (r == 0) {
         gz_xf_consts_signet(&k, CSV);
-        if (gz_xf_plan(scope, E, ewd, &k, n, depth, NULL, &plan) != GZ_XF_OK || !plan_save(path, &plan)) {
+        if (gz_xf_plan(scope, E, ewd, &k, n, depth, NULL, NULL, &plan) != GZ_XF_OK || !plan_save(path, &plan)) {
             fprintf(stderr, "no plan\n");
             return 1;
         }

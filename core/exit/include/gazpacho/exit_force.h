@@ -54,6 +54,11 @@
  * path and the host's commitment. Real 1.0: early leave's cooperative
  * answer (c1), the departing output at rotation (c2) and the stateless leaf
  * release (b'), docs/full-scope/01-early-leave.md 4.3, 4.4.
+ * [MILESTONE-ONLY] MT-72: this core is run only by the regtest driver; the
+ * host program does not yet route close_request into gz_xf_request. Real
+ * 1.0: the wiring of docs/SLICE-3-PLAN.md 7.1 (the request bound to the
+ * sender's own channel, the save checked before gz_xf_due, prev passed to
+ * every rebuild, zero_stake from the host's own records), with S3-4.
  *
  * Pure core: strict C11, no allocation, no I/O, no writable data. The host
  * cannot be checked by a member; a member's safety never depends on this. */
@@ -85,7 +90,9 @@ typedef enum {
     GZ_XF_OK = 0,
     GZ_XF_ARGUMENT,        /* NULL, no member, too many, a depth of 0 or past the tree's limit, a notice lead of 0 */
     GZ_XF_STEPS,           /* n_tree above d + 2 */
-    GZ_XF_TOO_EARLY        /* E too close to zero for the dates: no date may wrap */
+    GZ_XF_TOO_EARLY,       /* E too close to zero for the dates: no date may wrap */
+    GZ_XF_CARRY            /* a rebuild's prev is another factory's plan (scope, E, E_wd or member count), or a
+                            * saved request would fall after its member's new host_force_by */
 } gz_xf_err_t;
 
 /* H6's four dates for one member at end height E with n_tree missing tree steps. */
@@ -114,10 +121,17 @@ typedef struct {
 } gz_xf_plan_t;
 
 /* The plan for n members of depths depth[i], with n_tree[i] tree steps of
- * each still unconfirmed (NULL: the whole path, d + 2). It starts with no
- * notice and no request: a caller that rebuilds a plan carries both over. */
+ * each still unconfirmed (NULL: the whole path, d + 2). prev: NULL for the
+ * factory's first plan; for a rebuild (n_tree changed), the plan it
+ * replaces, whose notices (field 10) and saved close requests (field 12)
+ * are carried over member by member, so no rebuild ever drops one (rev266a
+ * M-1). prev may be out itself. GZ_XF_CARRY, out undefined and prev
+ * untouched unless it is out, if prev is another factory's plan or a saved
+ * request would fall after its member's new host_force_by (the record could
+ * not be read back); the caller keeps its old plan then. */
 gz_xf_err_t gz_xf_plan(const uint8_t scope[32], uint32_t end_height, uint32_t wind_down, const gz_xf_consts_t *k,
-                       uint32_t n, const uint8_t *depth, const uint8_t *n_tree, gz_xf_plan_t *out);
+                       uint32_t n, const uint8_t *depth, const uint8_t *n_tree, const gz_xf_plan_t *prev,
+                       gz_xf_plan_t *out);
 
 /* Fields (TLV, big-endian): 0 scope (32); 2 E (u32); 4 E_wd (u32); 6 the
  * constants B, A, M_host, S_spare, PAY_STOP, notice lead (6 x u32); 8 the
@@ -176,15 +190,20 @@ typedef struct {
  * before it sends the notice; it marks the others done in st once saved. */
 size_t gz_xf_due(const gz_xf_plan_t *p, const gz_xf_state_t *st, uint32_t tip, gz_xf_act_t *out, size_t cap);
 
-/* Mark the notice to p->m[i] saved at tip. gz_xf_plan starts with no
- * notice: a caller that rebuilds a plan (n_tree changed) carries every
- * member's notified and notified_at over, or forcing waits for a new
- * notice. GZ_XF_ARGUMENT if i is past the plan or m was already told (the
+/* Mark the notice to p->m[i] saved at tip. A first plan has no notice; a
+ * rebuild given its prev carries every notice over (gz_xf_plan).
+ * GZ_XF_ARGUMENT if i is past the plan or m was already told (the
  * first notice's height stands). */
 gz_xf_err_t gz_xf_noticed(gz_xf_plan_t *p, uint32_t i, uint32_t tip);
 
 /* A close request (CH-21, H-4) for member p->m[i], received at tip t_recv,
- * given st[i] (the caller's state for p->m[i]). */
+ * given st[i] (the caller's state for p->m[i]). The caller maps the request
+ * to i only from the authenticated connection's own channel (docs/
+ * SLICE-3-PLAN.md 7.1). On GZ_XF_REQ_SAVE the request is in p and
+ * gz_xf_due will force on it, so the caller MUST encode and durably save
+ * force_plan before it calls gz_xf_due on p again, and if the save fails it
+ * MUST reload p from the last saved record (which holds no request) before
+ * any gz_xf_due (rev266a L-1): a request is answered only once saved. */
 typedef enum {
     GZ_XF_REQ_SAVE = 0,    /* recorded in p: save force_plan before the first broadcast for m (only then does
                             * gz_xf_due start forcing) */

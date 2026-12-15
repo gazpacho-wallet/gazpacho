@@ -1059,9 +1059,12 @@ static gz_status_t sg_begin(void *ctx, const gz_lobby_handoff_t *h, gz_action_li
      * refused here as the member's C8 refuses it (gz_tree_check) */
     {
         gz_exit_consts_t xc = gz_exit_signet();
-        uint32_t deepest = 0;
+        uint32_t deepest = 0, blocks = GZ_EXIT_CLOSE_ANSWER_BLOCKS;
+#ifdef GZ_TEST_KINDS
+        if (c->cfg.test_close_answer_blocks) blocks = c->cfg.test_close_answer_blocks;
+#endif
         for (size_t dk = 0; dk < n; dk++) if (prm.depth[dk] > deepest) deepest = prm.depth[dk];
-        if (!gz_exit_close_answer_ok(deepest, &xc, GZ_EXIT_CLOSE_ANSWER_BLOCKS))   /* RULE-NODE:S3_CLOSE_ANSWER_HOST */
+        if (!gz_exit_close_answer_ok(deepest, &xc, blocks))   /* RULE-NODE:S3_CLOSE_ANSWER_HOST */
             return sg_refuse_begin(c, h, "sign-begin-refused-close-answer", out);
     }
     p->tier_sizes[0] = c->sg_tree->n_nodes;

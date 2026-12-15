@@ -288,20 +288,44 @@ def scenario(node, tool, work, mode):
     assert node.rpc("getblockcount") == E
     r = accept(node, f["chan"]["tx"])
     assert not r["allowed"] and r.get("reject-reason") in ("missing-inputs", "bad-txns-inputs-missingorspent"), r
-    ok = 0
+    # every payout, classified from the tree alone (rev266a L-3): its input spent by member 1's held path or
+    # commitment, its input's transaction never published, or its input live; then the chain must agree exactly
+    spent_by_path = {(int(nodes[i]["parent"]), int(nodes[i]["vout"])) for i in path} | {(path[-1], 0)}
+    want = {"spent": [], "unpublished": [], "live": []}
     for q in f["payouts"]:
-        if any(m == 0 for m, _, _ in q["pays"]):
-            continue
-        ptx = node.rpc("decoderawtransaction", q["tx"])
-        vin = ptx["vin"][0]
-        if node.rpc("gettxout", vin["txid"], vin["vout"], True) is None:
-            continue
+        at = (int(q["node"]), int(q["vout"]))
+        if at in spent_by_path or at[0] == -1:                    # the funding: spent by the root kickoff
+            want["spent"].append(q["txid"])
+        elif at[0] >= 0 and at[0] not in path:
+            want["unpublished"].append(q["txid"])
+        else:
+            want["live"].append(q["txid"])
+    got = {"spent": [], "unpublished": [], "live": []}
+    path_vins = set()
+    for t in sent:
+        for v in node.rpc("getrawtransaction", t, True)["vin"]:
+            path_vins.add((v["txid"], v["vout"]))
+    for q in f["payouts"]:
+        vin = node.rpc("decoderawtransaction", q["tx"])["vin"][0]
         r = accept(node, q["tx"])
-        assert r["allowed"] and r["txid"] == q["txid"], (q["txid"], r)
-        ok += 1
-    assert ok >= 2, ok                                          # member 2's depth-1 seat, members 3 and 4's branch
-    print(f"[answered] at tip E: member 1's channel payout refused (spent); {ok} sibling payouts on unspent outputs "
-          f"accepted with their held txids")
+        if (vin["txid"], vin["vout"]) in path_vins:
+            assert not r["allowed"] and r.get("reject-reason") in ("missing-inputs", "bad-txns-inputs-missingorspent"), r
+            got["spent"].append(q["txid"])
+        elif conf_height(node, vin["txid"]) is None:
+            assert not r["allowed"], r
+            got["unpublished"].append(q["txid"])
+        else:
+            assert node.rpc("gettxout", vin["txid"], vin["vout"], True) is not None, (q["txid"], "spent elsewhere")
+            assert r["allowed"] and r["txid"] == q["txid"], (q["txid"], r)
+            got["live"].append(q["txid"])
+    assert got == want, (got, want)
+    sib_live = [q["txid"] for q in f["payouts"] if q["txid"] in got["live"] and not any(m == 0 for m, _, _ in q["pays"])]
+    assert f["chan"]["txid"] in got["spent"]
+    assert len(sib_live) >= 2 and all(t in got["spent"] for t in want["spent"]), got   # members 2, 3, 4 have live seats
+    print(f"[answered] at tip E, all {len(f['payouts'])} payouts classified as the tree says: {len(got['spent'])} on "
+          f"outputs member 1's path or commitment spent (refused, the channel payout among them), "
+          f"{len(got['unpublished'])} on outputs never published, {len(got['live'])} on live outputs accepted with "
+          f"their held txids ({len(sib_live)} of them the siblings')")
 
 
 def main():

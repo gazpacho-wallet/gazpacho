@@ -93,7 +93,7 @@ static void plan_one(uint32_t E, uint32_t wd, uint8_t d)
     gz_xf_consts_t k;
     gz_xf_consts_signet(&k, 144);
     uint8_t depth[3] = {d, d, d};
-    CHECK(gz_xf_plan(SCOPE, E, wd, &k, 3, depth, NULL, &PLAN) == GZ_XF_OK);
+    CHECK(gz_xf_plan(SCOPE, E, wd, &k, 3, depth, NULL, NULL, &PLAN) == GZ_XF_OK);
 }
 
 /* First tip, scanning up from `from`, at which member i gets act `kind`, with st and PLAN as given (nothing marked
@@ -437,7 +437,7 @@ static void test_plan_record(void)
     gz_xf_consts_signet(&k, 144);
     uint8_t depth[16], steps[16];
     for (int i = 0; i < 16; i++) { depth[i] = (uint8_t)(1 + i % 3); steps[i] = (uint8_t)(i % (depth[i] + 3)); }
-    CHECK(gz_xf_plan(SCOPE, 4000, 3700, &k, 16, depth, steps, &PLAN) == GZ_XF_OK);
+    CHECK(gz_xf_plan(SCOPE, 4000, 3700, &k, 16, depth, steps, NULL, &PLAN) == GZ_XF_OK);
     size_t n = gz_xf_plan_encode(&PLAN, BUF, sizeof BUF);
     CHECK(n > 16 * GZ_XF_MEMBER_LEN);
     memset(&BACK, 0, sizeof BACK);
@@ -523,14 +523,14 @@ static void test_plan_record(void)
     uint8_t v = 0;
     CHECK(gz_rec_put(BUF, sizeof BUF, &at, 14, &v, 1) == GZ_OK && gz_xf_plan_decode(BUF, at, &BACK) == 0);
     /* arguments */
-    CHECK(gz_xf_plan(SCOPE, 4000, 0, &k, 0, depth, NULL, &PLAN) == GZ_XF_ARGUMENT);
-    CHECK(gz_xf_plan(SCOPE, 4000, 0, &k, GZ_TREE_MAX_MEMBERS + 1, depth, NULL, &PLAN) == GZ_XF_ARGUMENT);
+    CHECK(gz_xf_plan(SCOPE, 4000, 0, &k, 0, depth, NULL, NULL, &PLAN) == GZ_XF_ARGUMENT);
+    CHECK(gz_xf_plan(SCOPE, 4000, 0, &k, GZ_TREE_MAX_MEMBERS + 1, depth, NULL, NULL, &PLAN) == GZ_XF_ARGUMENT);
     depth[0] = 0;
-    CHECK(gz_xf_plan(SCOPE, 4000, 0, &k, 1, depth, NULL, &PLAN) == GZ_XF_ARGUMENT);
+    CHECK(gz_xf_plan(SCOPE, 4000, 0, &k, 1, depth, NULL, NULL, &PLAN) == GZ_XF_ARGUMENT);
     depth[0] = 2; steps[0] = 5;
-    CHECK(gz_xf_plan(SCOPE, 4000, 0, &k, 1, depth, steps, &PLAN) == GZ_XF_STEPS);
+    CHECK(gz_xf_plan(SCOPE, 4000, 0, &k, 1, depth, steps, NULL, &PLAN) == GZ_XF_STEPS);
     steps[0] = 4;
-    CHECK(gz_xf_plan(SCOPE, 4000, 0, &k, 1, depth, steps, &PLAN) == GZ_XF_OK);
+    CHECK(gz_xf_plan(SCOPE, 4000, 0, &k, 1, depth, steps, NULL, &PLAN) == GZ_XF_OK);
 }
 
 static void test_end_loss_record(void)
@@ -710,7 +710,7 @@ static void test_request_record(void)
     gz_xf_consts_signet(&k, 144);
     memset(st, 0, sizeof st);
     for (int i = 0; i < 16; i++) depth[i] = 2;
-    CHECK(gz_xf_plan(SCOPE, 4000, 3700, &k, 16, depth, NULL, &PLAN) == GZ_XF_OK);
+    CHECK(gz_xf_plan(SCOPE, 4000, 3700, &k, 16, depth, NULL, NULL, &PLAN) == GZ_XF_OK);
     CHECK(gz_xf_noticed(&PLAN, 5, 3500) == GZ_XF_OK);
     CHECK(gz_xf_request(&PLAN, 7, &st[7], 3400) == GZ_XF_REQ_SAVE);
     CHECK(gz_xf_request(&PLAN, 3, &st[3], 3500) == GZ_XF_REQ_SAVE);
@@ -749,6 +749,63 @@ static void test_request_record(void)
     CHECK(gz_xf_plan_encode(&PLAN, BUF, n - 1) == 0);
 }
 
+/* rev266a M-1: a rebuild (n_tree changed as the path confirms) keeps every saved close request and every notice,
+ * by member, with their heights, in place or into another plan; the rebuilt record reads back with them and the
+ * scheduler still forces from each T_recv. A rebuild from another factory's plan, or one that would put a saved
+ * request after its member's new host_force_by, is refused (GZ_XF_CARRY). */
+static void test_rebuild_carries(void)
+{
+    gz_xf_consts_t k;
+    gz_xf_state_t st[GZ_TREE_MAX_MEMBERS];
+    gz_xf_act_t a[3 * 16];
+    uint8_t depth[16], steps[16], other[32];
+    gz_xf_consts_signet(&k, 144);
+    memset(st, 0, sizeof st);
+    for (int i = 0; i < 16; i++) { depth[i] = 2; steps[i] = 4; }
+    CHECK(gz_xf_plan(SCOPE, 4000, 3700, &k, 16, depth, NULL, NULL, &PLAN) == GZ_XF_OK);
+    CHECK(gz_xf_noticed(&PLAN, 5, 3500) == GZ_XF_OK);
+    CHECK(gz_xf_request(&PLAN, 7, &st[7], 3400) == GZ_XF_REQ_SAVE);
+    CHECK(gz_xf_request(&PLAN, 3, &st[3], 3500) == GZ_XF_REQ_SAVE);
+    /* member 3's path confirmed down to the leaf transaction: n_tree 1, a later force_by */
+    steps[3] = 1;
+    CHECK(gz_xf_plan(SCOPE, 4000, 3700, &k, 16, depth, steps, &PLAN, &BACK) == GZ_XF_OK);
+    CHECK(BACK.m[3].n_tree == 1 && BACK.m[3].force_by == 4000 - 2 - 2 * 6 - 8 && PLAN.m[3].force_by == 3960);
+    for (int i = 0; i < 16; i++) {
+        CHECK(BACK.m[i].requested == (i == 3 || i == 7));
+        CHECK(BACK.m[i].requested_at == (i == 3 ? 3500u : i == 7 ? 3400u : 0u));
+        CHECK(BACK.m[i].notified == (i == 5) && BACK.m[i].notified_at == (i == 5 ? 3500u : 0u));
+    }
+    /* the rebuilt plan forces both at once, and reads back with both */
+    size_t n = gz_xf_due(&BACK, st, 3500, a, 3 * 16), forced = 0;
+    for (size_t j = 0; j < n; j++) forced += a[j].kind == GZ_XF_ACT_FORCE && (a[j].member == 3 || a[j].member == 7);
+    CHECK(forced == 2);
+    n = gz_xf_plan_encode(&BACK, BUF, sizeof BUF);
+    CHECK(n && gz_xf_plan_decode(BUF, n, &PLAN) == 1 && PLAN.m[3].requested_at == 3500 && PLAN.m[7].requested_at == 3400);
+    /* in place (out == prev) */
+    steps[7] = 2;
+    CHECK(gz_xf_plan(SCOPE, 4000, 3700, &k, 16, depth, steps, &PLAN, &PLAN) == GZ_XF_OK);
+    CHECK(PLAN.m[7].n_tree == 2 && PLAN.m[7].requested && PLAN.m[7].requested_at == 3400 && PLAN.m[3].requested_at == 3500);
+    CHECK(PLAN.m[5].notified && PLAN.m[5].notified_at == 3500 && !PLAN.m[0].requested);
+    /* a first plan (no prev) carries nothing */
+    CHECK(gz_xf_plan(SCOPE, 4000, 3700, &k, 16, depth, steps, NULL, &BACK) == GZ_XF_OK && !BACK.m[3].requested);
+    /* another factory's plan: scope, E, E_wd, member count */
+    memcpy(other, SCOPE, 32); other[31] ^= 1;
+    CHECK(gz_xf_plan(other, 4000, 3700, &k, 16, depth, steps, &PLAN, &BACK) == GZ_XF_CARRY);
+    CHECK(gz_xf_plan(SCOPE, 4001, 3700, &k, 16, depth, steps, &PLAN, &BACK) == GZ_XF_CARRY);
+    CHECK(gz_xf_plan(SCOPE, 4000, 3701, &k, 16, depth, steps, &PLAN, &BACK) == GZ_XF_CARRY);
+    CHECK(gz_xf_plan(SCOPE, 4000, 3700, &k, 15, depth, steps, &PLAN, &BACK) == GZ_XF_CARRY);
+    CHECK(PLAN.m[3].requested_at == 3500);                      /* prev untouched */
+    /* a request saved at 3970 under n_tree 1 (force_by 3978); a rebuild back to the whole path (force_by 3960)
+     * would put it after force_by: refused; at 3960 it is carried */
+    steps[3] = 1;
+    CHECK(gz_xf_plan(SCOPE, 4000, 3700, &k, 16, depth, steps, NULL, &PLAN) == GZ_XF_OK);
+    CHECK(gz_xf_request(&PLAN, 3, &st[3], 3970) == GZ_XF_REQ_SAVE);
+    steps[3] = 4;
+    CHECK(gz_xf_plan(SCOPE, 4000, 3700, &k, 16, depth, steps, &PLAN, &BACK) == GZ_XF_CARRY);
+    PLAN.m[3].requested_at = 3960;
+    CHECK(gz_xf_plan(SCOPE, 4000, 3700, &k, 16, depth, steps, &PLAN, &BACK) == GZ_XF_OK && BACK.m[3].requested_at == 3960);
+}
+
 int main(void)
 {
     test_dates_table();
@@ -762,5 +819,6 @@ int main(void)
     test_request();
     test_close_answer_floor();
     test_request_record();
+    test_rebuild_carries();
     return check_done();
 }

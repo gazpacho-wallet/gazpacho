@@ -1516,6 +1516,29 @@ static void d2_c3(void)
         CHECK(gz_tree_reason(GZ_CHK_C8_CLOSE_ANSWER) == 9);
         S.cond.exit.M_host = 8; OK();
     }
+    /* rev266a L-5: the floor is the factory's deepest leaf, not member 0's and not the checking member's own.
+     * A tree of uneven depths whose deepest leaf is neither: M_host at the deepest leaf's floor accepted, one
+     * over refused, although member 0's and the checker's own floors would still pass */
+    {
+        uint32_t found = 0;
+        for (uint32_t n = 3; n <= 40 && !found; n++) {
+            scenario_d2(n, 1);
+            uint32_t D = 0, at = 0, lo = 0;
+            for (uint32_t k = 0; k < n; k++) if (S.prm.depth[k] > D) { D = S.prm.depth[k]; at = k; }
+            if (at == 0 || S.prm.depth[0] >= D) continue;
+            for (lo = 1; lo < n && (lo == at || S.prm.depth[lo] >= D); lo++) {}
+            if (lo == n) continue;
+            scenario_d2(n, lo + 1);                         /* the checking member: shallower, not member 0 */
+            found = n;
+            CHECK(S.prm.depth[0] < D && S.prm.depth[lo] < D && at != lo);
+            S.cond.exit.M_host = GZ_EXIT_CLOSE_ANSWER_BLOCKS - (D + 3) * S.cond.exit.A; OK();
+            S.cond.exit.M_host++; EXPECT(GZ_CHK_C8_CLOSE_ANSWER, 9);
+            CHECK(gz_exit_close_answer_ok(S.prm.depth[0], &S.cond.exit, GZ_EXIT_CLOSE_ANSWER_BLOCKS));
+            CHECK(gz_exit_close_answer_ok(S.prm.depth[lo], &S.cond.exit, GZ_EXIT_CLOSE_ANSWER_BLOCKS));
+            S.cond.exit.M_host = 8; OK();
+        }
+        CHECK(found != 0);
+    }
     /* The relay floor of 100 (terms.md 4.4): terms at 99 sat/kvB, which the
      * terms code accepts today, refused by a D2 member with no floor of its
      * own; the rule off (an INTERIM member) accepts them. */

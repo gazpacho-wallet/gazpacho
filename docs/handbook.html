@@ -14506,6 +14506,15 @@ docs/      plan, assessment, user guides
 <td>MT-70</td>
 </tr>
 <tr>
+<td>MT-72</td>
+<td><code>docs/SLICE-3-PLAN.md</code> section 7.1</td>
+<td>H-4 built as a pure core (<code>exit_force.c</code>), run only by the regtest driver; the host program does not yet route <code>close_request</code> into it</td>
+<td>The host's answer to a close request not yet run by the host program</td>
+<td>Slice 3 builds the answer's core and its outcomes first (S3-2, #266); the program wiring carries four safety rules of its own (7.1) and comes with S3-4</td>
+<td>the host program routes every authenticated <code>close_request</code> into <code>gz_xf_request</code> (bound to the sender's own channel), saves <code>force_plan</code> before forcing, carries it over every rebuild, fills <code>zero_stake</code> from its own records and runs H-4 on H-1's engine</td>
+<td><code>docs/SLICE-3-PLAN.md</code> 7.1; <code>spec/exit.md</code> 7.4</td>
+</tr>
+<tr>
 <td>Spare rule 0 kept for saved design-2 factories</td>
 <td>Design-2 factories signed before spare rule 1 (<code>spec/terms.md</code> 4.2a, B0-3, 2026-12-12) keep the half split they were signed under; nothing signed is rebuilt under a new rule</td>
 <td>spare rule 1 only for design-2 trees</td>
