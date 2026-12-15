@@ -10,7 +10,7 @@ The owner calls today's build **the first milestone** and the full feature set *
 
 ## 1. The measures
 
-23 measures, 70 markers.
+24 measures, 71 markers.
 
 | Measure | Why it exists now | What replaces it in the real 1.0 | Designed in | Removed at | Register | Markers |
 |---|---|---|---|---|---|---|
@@ -38,6 +38,7 @@ The owner calls today's build **the first milestone** and the full feature set *
 | INTERIM lobbies formed beside design-2 lobbies | A lobby without outer term 40 is INTERIM (`spec/terms.md` 3); INTERIM factories still form at zero balance while the INTERIM branch exists (SL2-B9 spec pass, 2026-12-12) | every lobby design 2; a terms record without type 40 refused | `docs/design-2026-12/DESIGN-2-BUILD.md` 2.4 | with the INTERIM branch (MT-19) | Owner decision 1 | MT-56 |
 | One channel per member per factory, opened only in the creation round | K = 1 and no sales: each member's one channel is opened inside the creation round, its c reserved in that round's batch (`docs/notes/d2-open.md` 4.1) | liquidity sales opening further channels for a member in later rounds, each with a fresh c | `docs/full-scope/02-liquidity-sales.md` 4 | with sales | Owner decision 5 | MT-57 |
 | The payment stop stand-in kept as a second lock | From B9b to B9d a design-2 channel's payments stay refused by the L8 stand-in stop although the real stop dates are computed, so a member balance needs two independent changes (`docs/notes/d2-open.md` 10) | the factory's own `host_stop_credit` bounding payments, with no stand-in | `docs/notes/d2-open.md` 8 | B9d, with every balance-gate precondition | Owner decision 1 | MT-58 |
+| One channel per wider payment; no local multipath | No sales and K = 1 give a member one channel per factory, so a payment that one channel cannot carry has nowhere else to go (`spec/payment.md` PW-17, decision S2-D8 kept) | local multipath across one member's channels once sales give it several: every part or none, released only when every part is committed and passes L1 to L10 | `docs/full-scope/06-wider-lightning.md` 5.3 | Slice 6a (sales give a member a second channel) | plan draft 5, Slice 5 | MT-71 |
 
 ## 2. Every marked item
 
@@ -117,6 +118,7 @@ One row per marker. "Section" is the section the marker sits in.
 
 | MT-61 | `docs/design-2026-12/SIGNING-64.md` section 9 | section 3's round sizes and 7.2's engine ceilings, counted for one-member advanceless trees | One member per leaf (K = 1) | Owner decision 5 and 9: with no sales and every interior level fixed, a round signs only the creation tree and its payouts | item and slot counts with shared leaves (K > 1), their sale steps and the timed layer if taken in, recomputed before any K > 1 round | `docs/full-scope/02-liquidity-sales.md` 4; `docs/full-scope/03-timed-levels.md` 4 | Slice 6a's spec | Owner decision 5; Q21 (a), row 270 |
 | MT-62 | `docs/design-2026-12/SIGNING-64.md` section 7.8 | the host's term maximum and the member's accepted maximum held at the largest size proven on signet | Member cap of 23 (about 10 with payouts) | Plan draft 5, Slice 2b's interim cap (B-R2-L3): the engine supports 64 before any 64-member factory has run on signet | 64 members once Slice 7's signet run graduates; 127 only after its measurements | `docs/full-scope/05-member-cap.md` 11 | Slice 7's graduation | rows 19, 111, 117 |
+| MT-71 | `spec/payment.md` section 22 | PW-17 and PW-18, the per-payment limit of one channel | One channel per wider payment; no local multipath | No sales and K = 1 give a member one channel per factory, so a payment that one channel cannot carry has nowhere else to go | local multipath across one member's channels once sales give it several: every part or none, released only when every part is committed and passes L1 to L10 | `docs/full-scope/06-wider-lightning.md` 5.3 | Slice 6a | plan draft 5, Slice 5 |
 
 ## 3. Not marked here: places an open pull request rewrites
 
