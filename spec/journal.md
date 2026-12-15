@@ -587,6 +587,24 @@ Built on tentative owner decisions (2026-12-07); not itself reviewed; SAFE lane.
 
 **SL2-A7's additions to the Exit and Watch records** (register row 185). They follow DESIGN-2-BUILD S4's numbering of `exit_ended.ended_how` (values 1 to 15, pull request #167) and add one value: **16 `payment_on_chain`**, an exit that ended with the member's payment claimed on chain. If #167's numbering changes before merging, this is the next free value after it. `spend_seen` gains the classes **S10m** (the member's own claim of a payment output: its HTLC-success, or its direct claim on the host's commitment) and **S10p** (a second-stage output of a host HTLC transaction spent by the member's second-stage penalty, or by the host after its delay), as `exit.md` 8 defines them (SL2-A5e). S10p was first named S14; fix round 1 renamed it, since S14 is a scenario in `exit.md`'s test table (review rev178a N-3). The record layouts are unchanged.
 
+### 9.3 Wider-network payment records (Slice 5; `payment.md` Part 2, 2026-12-15)
+
+Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Specified with `payment.md` Part 2 draft 1, not itself reviewed; SAFE lane. Numbered in the Payment area 0x0006 after 9.2's last type (0x00060010). **`0x00060012` is skipped** (fix round 1, review rev264 M-1): it is the first-unknown sentinel of `tests/journal/test_journal_edges.c` (it asserts `gz_journal_type_known(0x00060012) == 0`), as #243 skipped `0x0005001a`. `0x00060014` to `0x0006001c` were checked unused on `main` and every open branch on 2026-12-15. The code piece adds them to `gz_journal_type_known` (`ports/storage/journal.c`) and leaves the sentinel where it is. A journal holding them, opened by an older binary, fails to load with `unknown_record`, which is closed; that downgrade is unsupported. Field numbers are fixed with the code tables, as 9.2's. Field 2 is the payment's own id, as 9.2's.
+
+| Type | Record | Kept by | Contents | Saved before | Anchored |
+|---|---|---|---|---|---|
+| `0x00060014` | `ext_pay` | Host | **P8**: the member's channel and HTLC id; the signed quote (`payment.md` PW-3); the invoice string; `payment_hash`; `node_cltv_limit` | Calling the node's `pay` (`host-node.md` HN-1) | Yes |
+| `0x00060016` | `ext_pay_result` | Host | **P9**: the `ext_pay` it ends; the preimage and the actual route fee, or the failure class (`host-node.md` 3) | Any message on the member's channel about that payment | Yes with a preimage; no for a failure |
+| `0x00060018` | `ext_hold` | Host | **P10**: the member's channel; `payment_hash`; `amt_ext`; `fee_in`; `c_m`; `c_ext`; the member's `payment_secret`; the expiry; once made, the hold invoice string | Calling the node's `hold_invoice` (HN-3) | Yes |
+| `0x0006001a` | `ext_hold_add` | Host | **P11**: the `ext_hold`; `h_ext`; the member's HTLC id; `h_out` | The `update_add_htlc` toward the member | Yes |
+| `0x0006001c` | `ext_hold_end` | Host | **P12**: the `ext_hold`; the preimage (settled) or the cancel reason | With a preimage: the host's record of any commitment containing the fulfil's removal, so also the node's `settle`; with a cancel: the node's `cancel` | Yes with a preimage; no for a cancel |
+
+**Fields added to 9.2's records** (odd, so an older reader ignores them): `invoice` gains `kind` (0 member-to-member, 1 external) and, for kind 1, the host's checked hold invoice string, `c_ext` and `fee_in`; `payment_out` gains the signed quote for a payment out (`payment.md` P2 of section 25).
+
+**Order rules.** `ext_pay_result` needs its `ext_pay`; `ext_hold_add` and `ext_hold_end` need their `ext_hold`. A second `ext_pay` for one `payment_hash`, or for one quote id, is a corrupt journal. An `ext_hold_end` with a preimage in a later batch than the host's S2 mirror of a commitment that removes its payment by a fulfil is a corrupt journal.
+
+**Compaction.** As 9.2's `forward` records: kept until the member's payment is resolved and every claim buried, and, for holds, until the node reports the invoice settled or cancelled.
+
 ## 10. What is never stored
 
 - **Secret nonces**, MuSig2 secret session state, and the randomness they were made from (`signing-round.md` section 8). Not in any record, not in a payload "for debugging", not in the clear and not encrypted. A node rebuilt from its journal can therefore never recreate one, and a round found in progress is never resumed: it becomes Aborted, or Unfinished if partial signatures were sent (`signing-round.md` section 7).
