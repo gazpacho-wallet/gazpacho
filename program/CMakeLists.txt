@@ -10,7 +10,8 @@
 # The release binary's symbols are checked (program_release_build, T12).
 
 set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c exitport.c api_recover.c api_close.c testping.c
-                pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c idlelock.c)
+                pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c idlelock.c
+                chan_port.c)   # the production channel port (SL2-B9 B9-4), release and test builds
 
 foreach(variant release test off28)
   if(variant STREQUAL "release")
@@ -36,8 +37,9 @@ foreach(variant release test off28)
     # The test build links the storage library's test entry point (the
     # parameter floor of --test-kdf-floor); the release build never does.
     set(sc gazpacho_storage_crypto_test)
-    # The channel port over the signer (SL2-E1a): channels open only through
-    # the test build's command until the held tree's leaves are built (SL2-B9).
+    # The stand-ins of the test build's channel command (CHP_CMD_OPEN) over the
+    # production port: K, the payout script and the stand-in hold (MT-54),
+    # until the opening runs inside the creation round (SL2-B9 B9-5).
     add_library(${lib} STATIC ${GZP_SOURCES} journal_standin.c store_powercut.c keys_standin.c chan_signer.c)
     target_link_libraries(${lib} PUBLIC gazpacho_signer gazpacho_signer_test_hold)
   endif()

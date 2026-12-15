@@ -49,6 +49,8 @@ static unsigned test_ok_results; /* commands answered 200 (--test-lock-after-com
 #include "chan_signer.h"
 #include "faults.h"
 #endif
+#include "chanport.h"
+
 
 /* ---- ports -------------------------------------------------------------- */
 
@@ -2119,9 +2121,10 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
         gzp_exitport_start(&ex->exitport, ex->net->secp, ex->keys, ex->wport);
         cfg.exit_port = &ex->exitport.port;
     }
-#ifdef GZP_TEST_BUILD
     {
-        /* The channel part's signer (SL2-E1a): channels open only through the test command until SL2-B9. */
+        /* The channel part's signer, the production port (SL2-E1a; SL2-B9 B9-4): no channel opens in a release
+         * program until the opening runs inside the creation round (B9-5); the test builds open stand-in
+         * channels through their command, over the stand-ins installed here. */
         gzp_chan_cfg_t cc;
         memset(&cc, 0, sizeof cc);
         cc.secp = ex->net->secp;
@@ -2131,8 +2134,10 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
         cc.incarnation = ex->incarnation;
         if (!ex->chan && !(ex->chan = gzp_chan_new())) abort();
         cfg.chan = gzp_chan_start((gzp_chan_t *)ex->chan, &cc);
-    }
+#ifdef GZP_TEST_BUILD
+        gzp_chan_set_standin((gzp_chan_t *)ex->chan, gzp_chan_standins());
 #endif
+    }
     cfg.funding_burial = ex->funding_burial; /* the wallet port was opened with the same B */
     cfg.member_signing = (gz_member_signing_t)ex->opt->member_signing; /* until the load: gz_node_member_signing */
     cfg.auto_fee_cap_sat = ex->opt->auto_fee_cap_sat;                  /* B0-10, row 239: 0 the default */
@@ -2273,9 +2278,7 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
 wipe:
     if (ex->node) OPENSSL_cleanse(ex->node, gz_node_size());
     if (ex->sign_mem) OPENSSL_cleanse(ex->sign_mem, gz_node_sign_size());
-#ifdef GZP_TEST_BUILD
     gzp_chan_wipe((gzp_chan_t *)ex->chan);
-#endif
     if (ex->exit_mem) OPENSSL_cleanse(ex->exit_mem, gz_node_exit_size());
     if (ex->close_mem) OPENSSL_cleanse(ex->close_mem, gz_node_close_size());
     gzp_exitport_end(&ex->exitport);
