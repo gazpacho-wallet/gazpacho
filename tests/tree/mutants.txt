@@ -312,7 +312,7 @@ recheck-gone	core/tree/checks.c	    if (!check_terms(in, v, &ro, &rc)) return;\n
 
 equal-channel	core/tree/terms.c	|| a->channel_sat != b->channel_sat	
 equal-salt	core/tree/terms.c	 || !tr_eq(a->lobby_salt, b->lobby_salt, 16)	
-equal-unknown-odd	core/tree/terms.c	        || a->n_unknown_odd != b->n_unknown_odd)	        )
+equal-unknown-odd	core/tree/terms.c	a->tree_design != b->tree_design || a->n_unknown_odd != b->n_unknown_odd)	a->tree_design != b->tree_design)
 equal-shape-width	core/tree/terms.c	            || !tr_eq(x->interior, y->interior, x->n_interior)	
 equal-adj-max	core/tree/terms.c	 || a->adj[i].max != b->adj[i].max) return 0;	) return 0;
 equal-value	core/tree/terms.c	 || a->val[i].value != b->val[i].value) return 0;	) return 0;

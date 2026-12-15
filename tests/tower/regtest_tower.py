@@ -524,6 +524,13 @@ def run(node):
     net.mine(1)
     c = tip()
     check(c < retain, "restart: T confirms at %d, inside the retention (until %d)" % (c, retain))
+    # The case is a restart mid-ladder: the tower must have armed T (which pins the blob past its
+    # retain_until, E5) before the chain moves past retain_until and the tower stops. Without this
+    # wait a tower still behind the node at the stop never saw T inside the retention, and at the
+    # start it rightly lets the blob expire (wt 2.5: the cover ends at retain_until): the deep-checks
+    # regtest job (ctest -j 2, Release) restarted it before it read block c.
+    wait(lambda: "armed trigger=%s" % T in tower.text().split("started")[-1],
+         "restart: T armed before the restart, inside the retention")
     for _ in range(5):
         net.mine(1)
     check(tip() > retain, "restart: the tip %d is past retain_until %d" % (tip(), retain))
