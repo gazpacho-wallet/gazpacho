@@ -207,7 +207,7 @@ class Prog:
             DUMP.append(raw.decode("utf-8", "replace"))
         self.answers.append(raw.decode("utf-8", "replace"))
         if isinstance(body, dict) and "passphrase" in body:
-            self.last_check = max(self.last_check, time.time())
+            self.last_check = max(getattr(self, "last_check", 0.0), time.time())   # some callers build a Prog without __init__
         try:
             j = json.loads(raw) if raw else None
         except ValueError:
@@ -220,7 +220,7 @@ class Prog:
         the check's answer + 1 s; the answer came before this test saw it, so the
         gate is clear from the first whole second at or after (the last answer seen
         + 1 s). Only for that one-second delay, not the longer ones after wrong ones."""
-        d = math.ceil(self.last_check + 1.0) - time.time() + 0.05
+        d = math.ceil(getattr(self, "last_check", 0.0) + 1.0) - time.time() + 0.05
         if d > 0:
             time.sleep(d)
 
