@@ -1567,6 +1567,18 @@ int gzp_wport_invent(gzp_wport_t *w)
     return 0;
 }
 
+#ifdef GZP_TEST_BUILD
+int gzp_wport_invent_receive(gzp_wport_t *w)
+{
+    pthread_mutex_lock(&w->mu);
+    w->recv_read = 1;   /* no chain: nothing is used on it, so the receive chain counts as read */
+    w->recv_left_out = 0;
+    pthread_mutex_unlock(&w->mu);
+    gzp_log("wallet-receive invented=1 (test build, no chain)");
+    return 0;
+}
+#endif
+
 void gzp_wport_close(gzp_wport_t *w)
 {
     if (w->th_on) {

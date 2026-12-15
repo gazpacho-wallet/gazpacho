@@ -182,6 +182,7 @@ gz_terms_err_t gz_terms_parse_outer(const uint8_t *b, size_t n, gz_terms_outer_t
         case GZ_TT_CHANNEL: FIX(8); t->channel_sat = tr_rd_be64(v); break;
         case GZ_TT_FEERATE: FIX(4); t->tree_feerate = tr_rd_be32(v); break;
         case GZ_TT_SWITCHES: FIX(1); t->switches = v[0]; break;
+        case GZ_TT_TREE_DESIGN: FIX(1); t->tree_design = v[0]; if (!v[0]) return GZ_TERMS_E_TREE_DESIGN; break;
 #undef FIX
         default:
             if (type % 2 == 0) return GZ_TERMS_E_UNKNOWN_EVEN;
@@ -282,6 +283,7 @@ gz_terms_err_t gz_terms_check_outer(const gz_terms_outer_t *t, const gz_terms_po
     if (t->channel_sat < GZ_TREE_DUST_SAT || t->channel_sat > SUPPLY_SAT) return GZ_TERMS_E_CHANNEL;
     if (t->tree_feerate < 1 || t->tree_feerate > 1000000) return GZ_TERMS_E_FEERATE;
     if (t->switches & ~7u) return GZ_TERMS_E_SWITCHES;
+    if (t->tree_design != 0 && t->tree_design != 2) return GZ_TERMS_E_TREE_DESIGN;   /* RULE-TERMS:TREE_DESIGN_2 */
     for (i = 0; i < t->n_adj; i++)
         if (t->adj[i].min > t->adj[i].max || t->adj[i].max > adj_ceiling(t->adj[i].type)) return GZ_TERMS_E_RANGE;
     if ((e = check_fundable(t)) != GZ_TERMS_OK) return e;
@@ -382,7 +384,7 @@ int gz_terms_outer_equal(const gz_terms_outer_t *a, const gz_terms_outer_t *b)
         || a->signing_budget_ms != b->signing_budget_ms || a->step_timeout_ms != b->step_timeout_ms
         || a->lifetime_blocks != b->lifetime_blocks || a->winddown_blocks != b->winddown_blocks
         || a->channel_sat != b->channel_sat || a->tree_feerate != b->tree_feerate || a->switches != b->switches
-        || a->n_unknown_odd != b->n_unknown_odd)
+        || a->tree_design != b->tree_design || a->n_unknown_odd != b->n_unknown_odd)
         return 0;
     for (i = 0; i < a->n_shapes; i++) {
         const gz_shape_entry_t *x = &a->shapes[i], *y = &b->shapes[i];
@@ -480,6 +482,7 @@ size_t gz_terms_encode_outer(const gz_terms_outer_t *t, uint8_t *out, size_t cap
     put_u64(&w, GZ_TT_CHANNEL, t->channel_sat);
     put_u32(&w, GZ_TT_FEERATE, t->tree_feerate);
     put_u8(&w, GZ_TT_SWITCHES, t->switches);
+    if (t->tree_design) put_u8(&w, GZ_TT_TREE_DESIGN, t->tree_design);   /* absent: INTERIM */
     for (i = 0; i < t->n_adj; i++) {
         uint8_t b[16];
         if (t->adj[i].type < 64 || t->adj[i].type > 127 || (i && t->adj[i].type <= t->adj[i - 1].type)) return 0;
@@ -653,13 +656,14 @@ static const char ERR_NAMES[] =
     "outer_digest\0"
     "argument\0"
     "tree_size\0"
+    "tree_design\0"
     ;
 
 const char *gz_terms_err_name(gz_terms_err_t e)
 {
     const char *p = ERR_NAMES;
     int i;
-    if ((int)e < (int)GZ_TERMS_OK || (int)e > (int)GZ_TERMS_E_TREE_SIZE) return "unknown";
+    if ((int)e < (int)GZ_TERMS_OK || (int)e > (int)GZ_TERMS_E_TREE_DESIGN) return "unknown";
     for (i = 0; i < (int)e; i++) {
         while (*p) p++;
         p++;

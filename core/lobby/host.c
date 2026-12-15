@@ -7,7 +7,8 @@
  *   TERMS_VERSION  4 current, 6 current_sig (64)
  *   SEAT           4 ckey (33), 6 fkey (33), 10 bind_c (64) (6 and 10 from the seat's first ready, K1),
  *                  12 state (u8), 14 min_members (u16), 16 ready_version (u32),
- *                  18 join_seq (u64), 20 the seat's latest ready (absent: none)
+ *                  18 join_seq (u64), 20 the seat's latest ready (absent: none),
+ *                  22 the payout script (34; a design-2 lobby's, from the seat's first accepted ready; B9-1)
  *   FREEZE         4 check_id (32), 6 version (u32), 8 digest (32), 10 the ready_check
  *   START_SENT     4 check_id (32), 6 budget (u64, Unix ms the signing budget
  *                  began), 8 one or more of (ckey 33, u16 len, start)
@@ -136,6 +137,14 @@ static gz_status_t broadcast(gz_lobby_host_t *h, gz_action_list_t *out)
     return wait ? gz_la_timer(out, GZ_LOBBY_TIMER_STATUS, 1000) : GZ_OK;
 }
 
+/* 1 once the seat's first accepted ready fixed its payout script (a design-2 lobby; B9-1). */
+static int has_pscript(const gz_lobby_seat_t *s)
+{
+    uint8_t acc = 0;
+    for (int i = 0; i < 34; i++) acc |= s->pscript[i];
+    return acc != 0;
+}
+
 /* 1 once the seat's first ready fixed its factory key (K1). */
 static int has_fkey(const gz_lobby_seat_t *s)
 {
@@ -159,6 +168,7 @@ static gz_status_t save_seat(const gz_lobby_host_t *h, const gz_lobby_seat_t *s,
     gz_lr_int(&w, 16, s->ready_version, 4);
     gz_lr_int(&w, 18, s->join_seq, 8);
     if (s->ready_len) gz_lr_put(&w, 20, s->ready_msg, s->ready_len);
+    if (has_pscript(s)) gz_lr_put(&w, 22, s->pscript, 34);          /* B9-1: fixed at the first accepted ready */
     return gz_lr_save(out, GZ_REC_SEAT, &w);
 }
 
@@ -396,6 +406,7 @@ static gz_status_t handoff(gz_lobby_host_t *h, int resume, gz_action_list_t *out
         memcpy(ps[i + 1].factory_key, order[i]->fkey, 33);
         memcpy(ps[i + 1].contribution_key, order[i]->ckey, 33);
         memcpy(ps[i + 1].bind_by_contribution, order[i]->bind_c, 64);
+        memcpy(ps[i + 1].payout_script, order[i]->pscript, 34);   /* B9-1: all zero in an INTERIM lobby */
     }
     ho.role = 1;
     ho.resume = resume;
@@ -733,6 +744,26 @@ static gz_status_t on_ready(gz_lobby_host_t *h, gz_lobby_conn_t *c, const gz_lob
         if (bad) return ready_refused(h, c, s, out);
         fix = 1;                                      /* fixed with the first ready taken, and saved with it */
     }
+    /* B9-1 (messages.md 6.4 record 64; docs/notes/d2-open.md 2 item 5, 3.1 H-a). A design-2 lobby's ready carries
+     * the member's payout script, of record 64's form; an INTERIM lobby's carries none: otherwise reason 5, the
+     * seat keeping its state. The script is fixed at the seat's first accepted ready and must not change; at
+     * that first ready a script another seat of this lobby already holds is refused with reason 130, and the
+     * member takes a fresh one. Record 64 of every proposal lists the fixed scripts. */
+    int pfix = 0;
+    if (h->terms.tree_design == 2) {
+        if (!m->payout_script || !gz_la_payout_form(m->payout_script))
+            return ready_refused(h, c, s, out);                                             /* RULE-LOBBY:D2_READY_NEEDS_64 */
+        if (has_pscript(s)) {
+            if (memcmp(s->pscript, m->payout_script, 34) != 0) return ready_refused(h, c, s, out);   /* RULE-LOBBY:PSCRIPT_FIXED */
+        } else {
+            for (uint16_t i = 0; i < h->n_seats; i++)
+                if (&h->seats[i] != s && memcmp(h->seats[i].pscript, m->payout_script, 34) == 0)
+                    return send_status(h, c, s->state, 1, 130, h->state, out);              /* RULE-LOBBY:PSCRIPT_DUP_130 */
+            pfix = 1;
+        }
+    } else if (m->payout_script) {
+        return ready_refused(h, c, s, out);                                                 /* RULE-LOBBY:INTERIM_NO_64 */
+    }
     len = gz_la_env(m->kind, m->scope, m->records, m->records_len, env, sizeof env);
     if (m->version == h->values.version && memcmp(m->current_digest, h->current_digest, 32) == 0 && len) {
         if (!is_ready(h, s) || s->min_members != mins) {
@@ -747,6 +778,7 @@ static gz_status_t on_ready(gz_lobby_host_t *h, gz_lobby_conn_t *c, const gz_lob
                 memcpy(s->fkey, m->factory_key, 33);
                 memcpy(s->bind_c, m->bind_by_contribution, 64);
             }
+            if (pfix) memcpy(s->pscript, m->payout_script, 34);
             s->ready_version = h->values.version;
             s->min_members = mins;
             memcpy(s->ready_msg, env, len);
@@ -1023,6 +1055,15 @@ gz_status_t gz_lobby_host_restore(gz_lobby_host_t *h, const gz_record_t *rec)
         if (s->join_seq > h->created) h->created = s->join_seq;
         if (an) memcpy(s->ready_msg, a, an);
         s->ready_len = an;
+        /* B9-1: the payout script, of record 64's form, in a design-2 lobby only; a Ready or Chosen seat of one
+         * has it. Fixed once: a later record naming another for the same seat is damaged storage. */
+        if (f.v[11] && (h->terms.tree_design != 2 || !gz_lf_fixed(&f, 22, 34) || !gz_la_payout_form(f.v[11]) ||
+                        (has_pscript(s) && memcmp(s->pscript, f.v[11], 34) != 0)))
+            return GZ_ERR_CORRUPT;
+        if (h->terms.tree_design == 2 && (s->state == GZ_SEAT_READY || s->state == GZ_SEAT_CHOSEN) && !f.v[11] &&
+            !has_pscript(s))
+            return GZ_ERR_CORRUPT;
+        if (f.v[11]) memcpy(s->pscript, f.v[11], 34);
         return GZ_OK;
     case GZ_REC_FREEZE:
         if (!gz_la_freeze_ok(&f) || gz_lw_get(f.v[3], 4) != h->values.version ||
