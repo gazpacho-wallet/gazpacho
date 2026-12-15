@@ -915,6 +915,25 @@ static void test_sessions(void)
     CHECK(!memcmp(s2.pub, want + 1, 32) && memcmp(s2.pub, s.pub, 32) != 0);
     CHECK(twms_nrec == n0 + 2 && twms_rec[n0 + 1].t == 1);
     gz_twm_session_wipe(&s2);
+    /* a restart resumes session 1 from its record (review A of #267, Minor-1):
+     * it is t = 1 again, and a request signed after the resume verifies under
+     * session 1's key, not session 0's */
+    {
+        gz_twm_session_rec r1 = twms_rec[n0 + 1];
+        uint8_t x0[32];
+        memcpy(x0, s.pub, 32);
+        CHECK(gz_twm_session_resume(&s2, sg, &r1) == 0);
+        CHECK(s2.t == 1 && !memcmp(s2.pub, r1.pub, 32) && !memcmp(s2.pub, want + 1, 32));
+        CHECK(!memcmp(s2.tower_key, tower_key, 33) && s2.state_blob_size == 1024);
+        CHECK(gz_twm_req_store(ctx, &s2, 1, loc, 150, blob, sizeof blob, &q) == 0);
+        gz_tw_digest_store(loc, 1, 150, h, d);
+        CHECK(gz_tw_verify(ctx, r1.pub, d, q.signature) == 0);
+        CHECK(gz_tw_verify(ctx, x0, d, q.signature) != 0);
+        gz_twm_req_open(ctx, &s2, 3, &q);
+        gz_tw_digest_session(tower_key, r1.pub, 1024, d);
+        CHECK(!memcmp(q.session, r1.pub, 32) && gz_tw_verify(ctx, r1.pub, d, q.signature) == 0);
+        gz_twm_session_wipe(&s2);
+    }
     /* a restart: the record gives the same session back */
     gz_twm_session_wipe(&s);
     CHECK(all_zero((const uint8_t *)&s, sizeof s));

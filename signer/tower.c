@@ -9,6 +9,7 @@
 #include <secp256k1_extrakeys.h>
 #include <secp256k1_schnorrsig.h>
 #include <sodium.h>
+#include <stdatomic.h>
 #include <string.h>
 
 struct gz_sg_tw_key {
@@ -17,14 +18,17 @@ struct gz_sg_tw_key {
     gz_sg_tw_role role;
     /* libsecp256k1's illegal-argument callback counts here instead of
      * aborting (docs/notes/signer-process.md 9, option (c)): an operation
-     * during which it fired refuses even when every call returned 1 */
-    unsigned long illegal;
+     * during which it fired refuses even when every call returned 1. Atomic,
+     * so one key used from two threads is free of data races (review A of
+     * #267, Note-3); a callback fired in one thread may then also refuse a
+     * call running at the same time in another, which fails closed. */
+    atomic_ulong illegal;
 };
 
 static void on_illegal(const char *msg, void *data)
 {
     (void)msg;
-    ++*(unsigned long *)data;
+    atomic_fetch_add((atomic_ulong *)data, 1);
 }
 
 static const struct {
@@ -148,7 +152,7 @@ int gz_sg_tw_sign(const gz_sg_tw_key *k, gz_sg_tw_kind kind, const uint8_t *pre,
     if (!k || !pre || !kind_known(kind)) return -1;
     if (len != KINDS[kind].len) return -1;
     if (KINDS[kind].role != k->role) return -1;
-    illegal = k->illegal;
+    illegal = atomic_load(&((gz_sg_tw_key *)k)->illegal);
     tagged(KINDS[kind].tag, pre, len, digest);
     /* 32 fresh bytes of aux_rand for every signature (decision K20;
      * signer-process.md 5.9): never the deterministic nonce */
@@ -158,7 +162,7 @@ int gz_sg_tw_sign(const gz_sg_tw_key *k, gz_sg_tw_kind kind, const uint8_t *pre,
     /* the signature verifies under the key's own x-only key before it leaves */
     if (ok) ok = secp256k1_keypair_xonly_pub(k->ctx, &pk, NULL, &k->kp);
     if (ok) ok = secp256k1_schnorrsig_verify(k->ctx, sig, digest, 32, &pk);
-    if (k->illegal != illegal) ok = 0;
+    if (atomic_load(&((gz_sg_tw_key *)k)->illegal) != illegal) ok = 0;
     if (!ok) memset(sig, 0, 64);
     return ok ? 0 : -1;
 }

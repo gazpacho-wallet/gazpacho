@@ -155,4 +155,5 @@ sg09-pubkeys-not-zeroed ## signer/tower.c ## if (xonly) memset(xonly, 0, 32);\n 
 # the member's sessions on the wallet signer (B0-6, signer-process.md 5.9): journalled before first use, resumed only under the same key
 tw-session-journal-ignored ## core/tower/member.c ## if (journal(journal_ctx, &r) != 0) { ## if (journal(journal_ctx, &r) != 0 && 0) {
 tw-session-resume-any-key ## core/tower/member.c ## if (gz_sg_tw_session_pub(sg, r->t, s->pub, NULL) != 0 || memcmp(s->pub, r->pub, 32) != 0) { ## if (gz_sg_tw_session_pub(sg, r->t, s->pub, NULL) != 0) {
+tw-session-resume-t-zero ## core/tower/member.c ## s->t = r->t; ## s->t = 0;
 tw-session-record-no-pub ## core/tower/member.c ## memcpy(r.pub, s->pub, 32); ## (void)0;
