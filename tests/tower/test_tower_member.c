@@ -6,6 +6,7 @@
 #include <sodium.h>
 
 #include "tw_test.h"
+#include "tw_member_sg.h"
 #include "gazpacho/tower_member.h"
 
 static secp256k1_context *ctx;
@@ -45,12 +46,6 @@ static const gz_tww_msg *rt(gz_tw_engine *e, const gz_tww_msg *q)
     if (corrupt_tower_sig && a.kind != GZ_TWW_K_REJECT) ans_buf[alen - 1] ^= 1;   /* the last record's last byte */
     if (gz_tww_decode(ans_buf, alen, &ans_m) != GZ_TWW_OK) abort();
     return &ans_m;
-}
-
-static void rnd(void *c, uint8_t *out, size_t n)
-{
-    (void)c;
-    randombytes_buf(out, n);
 }
 
 /* ------------------------------------------------------------- journal */
@@ -270,7 +265,7 @@ static void test_store_and_ack(void)
     gz_tw_engine_set_tip(e, 100, tip);
     memset(&j, 0, sizeof j);
     gz_twm_ledger_init(&l, jfn, &j);
-    CHECK(gz_twm_session_new(ctx, &s, tower_key, 1024, rnd, NULL) == 0);
+    CHECK(twms_open(&s, tower_key, 1024) == 0);
     /* terms */
     memset(&q, 0, sizeof q);
     q.kind = GZ_TWW_K_TERMS_REQUEST;
@@ -632,7 +627,7 @@ static void test_factory_blobs(void)
     scanctx sc;
     gz_tw_engine_set_tip(e, 100, tip);
     randombytes_buf(root, 32);
-    CHECK(gz_twm_session_new(ctx, &s, tower_key, 1024, rnd, NULL) == 0);
+    CHECK(twms_open(&s, tower_key, 1024) == 0);
     gz_twm_req_open(ctx, &s, 3, &q);
     CHECK(rt(e, &q)->kind == GZ_TWW_K_SESSION_OPENED);
     /* the seed-only scan: j 0 to 2 written, the scan finds them and says j 3 is next */
@@ -670,7 +665,7 @@ static void test_factory_blobs(void)
         sc.fails = 0;
     }
     /* a stale restore reused j = 1 under a new session: two blobs, both found and decrypted */
-    CHECK(gz_twm_session_new(ctx, &s2, tower_key, 1024, rnd, NULL) == 0);
+    CHECK(twms_open(&s2, tower_key, 1024) == 0);
     gz_twm_req_open(ctx, &s2, 3, &q);
     CHECK(rt(e, &q)->kind == GZ_TWW_K_SESSION_OPENED);
     store_fb(e, &s2, root, 1, GZ_TWM_FB_LIVE, 500, NULL, NULL);
@@ -696,7 +691,7 @@ static void test_factory_blobs(void)
         uint8_t loc[16];
         uint16_t reason;
         gz_twm_session s3;
-        CHECK(gz_twm_session_new(ctx, &s3, tower_key, 1024, rnd, NULL) == 0);
+        CHECK(twms_open(&s3, tower_key, 1024) == 0);
         gz_twm_req_open(ctx, &s3, 3, &q2);
         CHECK(rt(e, &q2)->kind == GZ_TWW_K_SESSION_OPENED);
         gz_tw_fb_locator(root, tower_key, 1, loc);
@@ -744,8 +739,8 @@ static void test_serve_refusals(void)
     const gz_tww_msg *a;
     uint8_t tip[32] = {3}, loc[16], blob[1040], ch[32];
     gz_tw_engine_set_tip(e, 100, tip);
-    CHECK(gz_twm_session_new(ctx, &s, tower_key, 1024, rnd, NULL) == 0);
-    CHECK(gz_twm_session_new(ctx, &stranger, tower_key, 1024, rnd, NULL) == 0);
+    CHECK(twms_open(&s, tower_key, 1024) == 0);
+    CHECK(twms_open(&stranger, tower_key, 1024) == 0);
     gz_twm_req_open(ctx, &s, 3, &q);
     CHECK(rt(e, &q)->kind == GZ_TWW_K_SESSION_OPENED);
     randombytes_buf(loc, 16);
@@ -798,6 +793,153 @@ static void test_serve_refusals(void)
     tws_engine_free(e);
 }
 
+/* ------------------------------------------------------------ sessions */
+
+static void unhex_n(const char *h, uint8_t *out, size_t n)
+{
+    size_t i;
+    for (i = 0; i < n; i++) {
+        unsigned v;
+        if (sscanf(h + 2 * i, "%2x", &v) != 1) abort();
+        out[i] = (uint8_t)v;
+    }
+}
+
+/* n - k, the other secret BIP 340 may sign with (an odd y). */
+static void negate(const uint8_t k[32], uint8_t out[32])
+{
+    static const uint8_t N[32] = {0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+                                  0xff, 0xff, 0xff, 0xff, 0xfe, 0xba, 0xae, 0xdc, 0xe6, 0xaf, 0x48,
+                                  0xa0, 0x3b, 0xbf, 0xd2, 0x5e, 0x8c, 0xd0, 0x36, 0x41, 0x41};
+    int i, borrow = 0;
+    for (i = 31; i >= 0; i--) {
+        int d = N[i] - k[i] - borrow;
+        borrow = d < 0;
+        out[i] = (uint8_t)(d + (borrow ? 256 : 0));
+    }
+}
+
+static int all_zero(const uint8_t *p, size_t n)
+{
+    size_t i;
+    for (i = 0; i < n; i++)
+        if (p[i]) return 0;
+    return 1;
+}
+
+static int holds(const void *mem, size_t n, const uint8_t k[32])
+{
+    const uint8_t *p = mem;
+    size_t i;
+    for (i = 0; i + 32 <= n; i++)
+        if (!memcmp(p + i, k, 32)) return 1;
+    return 0;
+}
+
+/* The KV_TOWER_SESSION row of the test seed on regtest at (epoch, t). */
+static size_t kv_row(uint32_t epoch, uint32_t t)
+{
+    size_t i;
+    for (i = 0; i < sizeof KV_TOWER_SESSION / sizeof KV_TOWER_SESSION[0]; i++)
+        if (KV_TOWER_SESSION[i].seed == 0 && KV_TOWER_SESSION[i].net == GZW_NET_REGTEST &&
+            KV_TOWER_SESSION[i].epoch == epoch && KV_TOWER_SESSION[i].t == t)
+            return i;
+    abort();
+}
+
+/* signer-process.md 5.9 (SP-8, B0-6): a session's key is the signer's
+ * session key t; the program holds t and the public key, journalled before
+ * first use, and never a secret byte of the key: not in the session, the
+ * journal record, the requests on the wire, nor the signer's memory after
+ * the call. A restore's new epoch gives other keys, and an old session does
+ * not resume under it. */
+static void test_sessions(void)
+{
+    gz_twm_session s, s2;
+    gz_twm_session_rec r;
+    gz_tww_msg q;
+    gz_signer_t *sg = twms_signer_at(0);
+    uint8_t sec[32], neg[32], want[33], loc[16], blob[64], h[32], d[32], wire[4096], sig1[64];
+    size_t i, n0, len;
+    size_t row = kv_row(0, 0);
+    unhex_n(KV_TOWER_SESSION[row].sec, sec, 32);
+    unhex_n(KV_TOWER_SESSION[row].pub, want, 33);
+    negate(sec, neg);
+    twms_next_t = 0;
+    n0 = twms_nrec;
+    /* a journal that cannot sync: no session, nothing usable */
+    twms_journal_fails = 1;
+    CHECK(gz_twm_session_open(&s, sg, 0, tower_key, 1024, twms_journal, NULL) == -1);
+    CHECK(s.sg == NULL && twms_nrec == n0);
+    CHECK(gz_twm_req_open(ctx, &s, 3, &q) != 0 && all_zero(q.signature, 64));
+    twms_journal_fails = 0;
+    /* no journal at all: refused */
+    CHECK(gz_twm_session_open(&s, sg, 0, tower_key, 1024, NULL, NULL) == -1);
+    /* a locked signer: no session, no record */
+    twms_seed.locked = 1;
+    CHECK(gz_twm_session_open(&s, sg, 0, tower_key, 1024, twms_journal, NULL) == -1 && twms_nrec == n0);
+    twms_seed.locked = 0;
+    /* t = 2^31: refused by the signer */
+    CHECK(gz_twm_session_open(&s, sg, 0x80000000u, tower_key, 1024, twms_journal, NULL) == -1 && twms_nrec == n0);
+    /* session 0: its record is t, the tower, the public key and the size */
+    CHECK(gz_twm_session_open(&s, sg, 0, tower_key, 1024, twms_journal, NULL) == 0);
+    CHECK(twms_nrec == n0 + 1);
+    r = twms_rec[n0];
+    CHECK(r.t == 0 && !memcmp(r.tower_key, tower_key, 33) && r.state_blob_size == 1024);
+    CHECK(!memcmp(r.pub, want + 1, 32) && !memcmp(s.pub, want + 1, 32));
+    /* requests: signed by session 0's key over their own digest; two of one store differ (K20) */
+    gz_twm_req_open(ctx, &s, 3, &q);
+    gz_tw_digest_session(tower_key, want + 1, 1024, d);
+    CHECK(gz_tw_verify(ctx, want + 1, d, q.signature) == 0);
+    CHECK(gz_tww_encode(&q, wire, sizeof wire, &len) == GZ_TWW_OK);
+    CHECK(!holds(wire, len, sec) && !holds(wire, len, neg));
+    memset(loc, 0x11, 16);
+    memset(blob, 0x22, sizeof blob);
+    gz_tw_sha256(blob, sizeof blob, h);
+    gz_tw_digest_store(loc, 1, 150, h, d);
+    CHECK(gz_twm_req_store(ctx, &s, 1, loc, 150, blob, sizeof blob, &q) == 0);
+    CHECK(gz_tw_verify(ctx, want + 1, d, q.signature) == 0);
+    memcpy(sig1, q.signature, 64);
+    CHECK(gz_tww_encode(&q, wire, sizeof wire, &len) == GZ_TWW_OK);
+    CHECK(!holds(wire, len, sec) && !holds(wire, len, neg));
+    CHECK(gz_twm_req_store(ctx, &s, 1, loc, 150, blob, sizeof blob, &q) == 0);
+    CHECK(memcmp(sig1, q.signature, 64) != 0 && gz_tw_verify(ctx, want + 1, d, q.signature) == 0);
+    /* the secret is nowhere the program can read: the session, the record,
+     * and the signer's own memory after the calls (derived per call, wiped) */
+    CHECK(!holds(&s, sizeof s, sec) && !holds(&s, sizeof s, neg));
+    CHECK(!holds(&r, sizeof r, sec) && !holds(&r, sizeof r, neg));
+    CHECK(!holds(sg, gz_signer_size(), sec) && !holds(sg, gz_signer_size(), neg));
+    /* session 1 toward the same tower: another key, its own record */
+    CHECK(gz_twm_session_open(&s2, sg, 1, tower_key, 1024, twms_journal, NULL) == 0);
+    unhex_n(KV_TOWER_SESSION[kv_row(0, 1)].pub, want, 33);
+    CHECK(!memcmp(s2.pub, want + 1, 32) && memcmp(s2.pub, s.pub, 32) != 0);
+    CHECK(twms_nrec == n0 + 2 && twms_rec[n0 + 1].t == 1);
+    gz_twm_session_wipe(&s2);
+    /* a restart: the record gives the same session back */
+    gz_twm_session_wipe(&s);
+    CHECK(all_zero((const uint8_t *)&s, sizeof s));
+    CHECK(gz_twm_session_resume(&s, sg, &r) == 0 && !memcmp(s.pub, r.pub, 32) && s.t == 0);
+    gz_twm_session_wipe(&s);
+    /* a record whose key is not the signer's: refused */
+    {
+        gz_twm_session_rec bad = r;
+        bad.pub[0] ^= 1;
+        CHECK(gz_twm_session_resume(&s, sg, &bad) == -1 && s.sg == NULL);
+        bad = r;
+        bad.t = 1;
+        CHECK(gz_twm_session_resume(&s, sg, &bad) == -1);
+    }
+    /* a restore: the new epoch derives other keys; the old session does not resume */
+    sg = twms_signer_at(1);
+    CHECK(gz_twm_session_resume(&s, sg, &r) == -1);
+    CHECK(gz_twm_session_open(&s, sg, 0, tower_key, 1024, twms_journal, NULL) == 0);
+    unhex_n(KV_TOWER_SESSION[kv_row(1, 0)].pub, want, 33);
+    CHECK(!memcmp(s.pub, want + 1, 32) && memcmp(s.pub, r.pub, 32) != 0);
+    gz_twm_session_wipe(&s);
+    twms_signer_at(0);
+    for (i = 0; i < 32; i++) sec[i] = neg[i] = 0;
+}
+
 int main(void)
 {
     if (sodium_init() < 0) return 1;
@@ -812,6 +954,7 @@ int main(void)
     test_light();
     test_factory_blobs();
     test_serve_refusals();
+    test_sessions();
     secp256k1_context_destroy(ctx);
     return tw_done("tower_member");
 }

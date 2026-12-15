@@ -3,6 +3,7 @@
  * (2026-12-07); to be compared with the owner's final answers. */
 
 #include "gazpacho/signer_tower.h"
+#include "tower_internal.h"
 
 #include <secp256k1.h>
 #include <secp256k1_extrakeys.h>
@@ -14,7 +15,17 @@ struct gz_sg_tw_key {
     secp256k1_context *ctx;
     secp256k1_keypair kp;
     gz_sg_tw_role role;
+    /* libsecp256k1's illegal-argument callback counts here instead of
+     * aborting (docs/notes/signer-process.md 9, option (c)): an operation
+     * during which it fired refuses even when every call returned 1 */
+    unsigned long illegal;
 };
+
+static void on_illegal(const char *msg, void *data)
+{
+    (void)msg;
+    ++*(unsigned long *)data;
+}
 
 static const struct {
     const char *tag;
@@ -64,13 +75,17 @@ gz_sg_tw_key *gz_sg_tw_key_import(gz_sg_tw_role role, const uint8_t secret[32])
 {
     gz_sg_tw_key *k;
     uint8_t seed[32];
-    if (!secret || (role != GZ_SG_TW_ROLE_TOWER && role != GZ_SG_TW_ROLE_SESSION)) return NULL;
+    /* only the tower's static key is imported: a member's session key is
+     * derived by the wallet's signer and never leaves it (signer-process.md
+     * 5.9, gz_sg_tw_session_sign) */
+    if (!secret || role != GZ_SG_TW_ROLE_TOWER) return NULL;
     if (sodium_init() < 0) return NULL;
     k = sodium_malloc(sizeof *k);
     if (!k) return NULL;
     memset(k, 0, sizeof *k);
     k->role = role;
     k->ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
+    if (k->ctx) secp256k1_context_set_illegal_callback(k->ctx, on_illegal, &k->illegal);
     randombytes_buf(seed, sizeof seed);
     if (!k->ctx || !secp256k1_context_randomize(k->ctx, seed) || !secp256k1_keypair_create(k->ctx, &k->kp, secret)) {
         sodium_memzero(seed, sizeof seed);
@@ -124,17 +139,36 @@ static void tagged(const char *tag, const uint8_t *pre, size_t len, uint8_t out[
 
 int gz_sg_tw_sign(const gz_sg_tw_key *k, gz_sg_tw_kind kind, const uint8_t *pre, size_t len, uint8_t sig[64])
 {
-    uint8_t digest[32];
+    uint8_t digest[32], aux[32];
+    secp256k1_xonly_pubkey pk;
+    unsigned long illegal;
     int ok;
     if (!sig) return -1;
     memset(sig, 0, 64);
     if (!k || !pre || !kind_known(kind)) return -1;
     if (len != KINDS[kind].len) return -1;
     if (KINDS[kind].role != k->role) return -1;
+    illegal = k->illegal;
     tagged(KINDS[kind].tag, pre, len, digest);
-    /* aux NULL: BIP 340's deterministic nonce, as the tower code signed
-     * before the move, so an answer re-signed after a restart is the same */
-    ok = secp256k1_schnorrsig_sign32(k->ctx, sig, digest, &k->kp, NULL);
+    /* 32 fresh bytes of aux_rand for every signature (decision K20;
+     * signer-process.md 5.9): never the deterministic nonce */
+    randombytes_buf(aux, sizeof aux);
+    ok = secp256k1_schnorrsig_sign32(k->ctx, sig, digest, &k->kp, aux);
+    sodium_memzero(aux, sizeof aux);
+    /* the signature verifies under the key's own x-only key before it leaves */
+    if (ok) ok = secp256k1_keypair_xonly_pub(k->ctx, &pk, NULL, &k->kp);
+    if (ok) ok = secp256k1_schnorrsig_verify(k->ctx, sig, digest, 32, &pk);
+    if (k->illegal != illegal) ok = 0;
     if (!ok) memset(sig, 0, 64);
     return ok ? 0 : -1;
+}
+
+void gz_sg_tw_tagged(gz_sg_tw_kind kind, const uint8_t *pre, size_t len, uint8_t out[32])
+{
+    tagged(KINDS[kind].tag, pre, len, out);
+}
+
+int gz_sg_tw_kind_is_session(gz_sg_tw_kind kind)
+{
+    return kind_known(kind) && KINDS[kind].role == GZ_SG_TW_ROLE_SESSION;
 }
