@@ -410,6 +410,10 @@ typedef struct {
     uint32_t test_gate_failed;         /* test builds only (GZ_TEST_KINDS): every channel's factory fails the
                                         * zero-balance gate, as after a restore or a builder change (CN-18): a
                                         * member holding a balance freezes. Never in a release. */
+
+    uint32_t test_pay_refuse;          /* test builds only (GZ_TEST_KINDS): the payment engine's start refuses
+                                        * its saved record, as a held engine's does (rev206b L-1), so the idle
+                                        * lock's holds from the saved record can be tested (revlbb N1) */
     uint32_t test_unfinished_ms;       /* test builds only (GZ_TEST_KINDS): a member's Unfinished round is
                                         * Abandoned after this long, not SG_UNFINISHED_MS (0: that) */
 } gz_node_config_t;

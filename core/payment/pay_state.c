@@ -102,3 +102,45 @@ void gz_pay_amounts(const gz_pay_t *p, uint32_t ch, uint64_t *can_send_sat, uint
     if (can_send_sat) *can_send_sat = pay_can_send(c->e);
     if (can_receive_sat) *can_receive_sat = pay_can_receive(c);
 }
+
+/* ---- the lock's freeze and holds (local-api.md 4.10; B0-4, B0-13) ---- */
+
+void gz_pay_freeze(gz_pay_t *p, int on)
+{
+    if (p) p->frozen = on ? 1u : 0u;
+}
+
+uint32_t gz_pay_holds(const gz_pay_t *p, gz_pay_hold_t *out, uint32_t cap)
+{
+    uint32_t i, n = 0;
+    if (!p || p->cfg.role != GZ_CH_SIDE_MEMBER) return 0;
+    for (i = 0; i < GZ_PAY_MAX_IN; i++) {
+        const gz_pay_in_t *r = &p->p.in[i];
+        const gz_pay_chan_t *c;
+        if (!r->used || r->state != GZ_PAY_IN_RELEASED || r->ch >= p->cfg.n_ch) continue;
+        c = &p->cfg.ch[r->ch];
+        if (out && n < cap) {
+            gz_pay_hold_t *h = &out[n];
+            memset(h, 0, sizeof *h);
+            h->ch = r->ch;
+            h->id = r->id;
+            h->amount_sat = r->amount;
+            h->h = r->cltv;
+            h->go_on_chain_by = gz_pay_go_on_chain_by(r->cltv, c->n, c->A, c->B, c->M);
+            memcpy(h->hash, r->hash, 32);
+        }
+        n++;
+    }
+    return n;
+}
+
+uint32_t gz_pay_unreleased_in(const gz_pay_t *p)
+{
+    uint32_t i, n = 0;
+    if (!p || p->cfg.role != GZ_CH_SIDE_MEMBER) return 0;
+    for (i = 0; i < GZ_PAY_MAX_IN; i++) {
+        const gz_pay_in_t *r = &p->p.in[i];
+        if (r->used && r->state != GZ_PAY_IN_RELEASED) n++;
+    }
+    return n;
+}
