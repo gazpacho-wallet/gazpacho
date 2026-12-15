@@ -1,1 +1,0 @@
-/usr/bin/gcc-13 -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/gz-wallet-keys.dir/link.d "CMakeFiles/gz-wallet-keys.dir/__/tools/gz-wallet-keys/main.c.o" -o gz-wallet-keys  libgazpacho_wallet_vectors.a libgazpacho_wallet_keys.a ../libgazpacho_superscalar.a ../_deps/secp256k1-zkp-build/src/libsecp256k1.a /usr/lib/x86_64-linux-gnu/libcrypto.so

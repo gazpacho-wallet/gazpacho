@@ -1,1 +1,0 @@
-/usr/bin/gcc-13 -g -fsanitize=address,undefined -Wl,--wrap=gz_noise_remote_static,--wrap=recv,--wrap=send -Wl,--dependency-file=CMakeFiles/test_net_conn_faults.dir/link.d CMakeFiles/test_net_conn_faults.dir/tests/net/test_conn_faults.c.o -o test_net_conn_faults  libgazpacho_net.a _deps/secp256k1-zkp-build/src/libsecp256k1.a /usr/lib/x86_64-linux-gnu/libcrypto.so

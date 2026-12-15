@@ -1,2 +1,0 @@
-/usr/bin/ar qc libgazpacho_sim.a CMakeFiles/gazpacho_sim.dir/sim/rng.c.o CMakeFiles/gazpacho_sim.dir/sim/sim.c.o
-/usr/bin/ranlib libgazpacho_sim.a

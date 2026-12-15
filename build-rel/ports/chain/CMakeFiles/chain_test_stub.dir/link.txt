@@ -1,1 +1,0 @@
-/usr/bin/gcc-13 -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/chain_test_stub.dir/link.d CMakeFiles/chain_test_stub.dir/tests/test_stub.c.o -o chain_test_stub  libgazpacho_chain_sim.a libgazpacho_chain_curl.a libgazpacho_chain_test_support.a libgazpacho_chain.a /usr/lib/x86_64-linux-gnu/libcrypto.so /usr/lib/x86_64-linux-gnu/libcurl.so /usr/lib/x86_64-linux-gnu/libcurl.so

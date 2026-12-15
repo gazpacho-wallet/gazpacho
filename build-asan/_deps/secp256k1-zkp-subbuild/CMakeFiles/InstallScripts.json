@@ -1,7 +1,0 @@
-{
-	"InstallScripts" : 
-	[
-		"/root/gz/coordmerge/250/build-asan/_deps/secp256k1-zkp-subbuild/cmake_install.cmake"
-	],
-	"Parallel" : false
-}

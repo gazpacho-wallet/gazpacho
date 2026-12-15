@@ -1,2 +1,0 @@
-/usr/bin/ar qc libgzw_bad_keeps_state.a CMakeFiles/gzw_bad_keeps_state.dir/tests/bad_libs/keeps_state.c.o
-/usr/bin/ranlib libgzw_bad_keeps_state.a

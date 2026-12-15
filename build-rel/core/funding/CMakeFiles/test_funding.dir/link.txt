@@ -1,1 +1,0 @@
-/usr/bin/gcc-13 -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/test_funding.dir/link.d CMakeFiles/test_funding.dir/__/__/tests/funding/test_funding.c.o -o test_funding  libgazpacho_funding.a ../../libgazpacho_core.a ../tree/libgazpacho_tree.a

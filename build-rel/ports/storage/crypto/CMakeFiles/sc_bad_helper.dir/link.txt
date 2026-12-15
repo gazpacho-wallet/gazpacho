@@ -1,1 +1,0 @@
-/usr/bin/gcc-13 -O3 -DNDEBUG -Wl,--dependency-file=CMakeFiles/sc_bad_helper.dir/link.d CMakeFiles/sc_bad_helper.dir/tests/bad_helper.c.o -o sc_bad_helper

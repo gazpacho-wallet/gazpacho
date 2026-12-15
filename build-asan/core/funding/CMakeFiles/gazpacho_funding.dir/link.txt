@@ -1,2 +1,0 @@
-/usr/bin/ar qc libgazpacho_funding.a CMakeFiles/gazpacho_funding.dir/funding.c.o CMakeFiles/gazpacho_funding.dir/txsize.c.o CMakeFiles/gazpacho_funding.dir/setaside.c.o CMakeFiles/gazpacho_funding.dir/speedup.c.o
-/usr/bin/ranlib libgazpacho_funding.a

@@ -1,2 +1,0 @@
-/usr/bin/ar qc libgazpacho_chain.a CMakeFiles/gazpacho_chain.dir/chain.c.o CMakeFiles/gazpacho_chain.dir/headers.c.o CMakeFiles/gazpacho_chain.dir/verify.c.o CMakeFiles/gazpacho_chain.dir/json.c.o CMakeFiles/gazpacho_chain.dir/esplora.c.o CMakeFiles/gazpacho_chain.dir/multi.c.o CMakeFiles/gazpacho_chain.dir/watch.c.o CMakeFiles/gazpacho_chain.dir/chainw.c.o
-/usr/bin/ranlib libgazpacho_chain.a

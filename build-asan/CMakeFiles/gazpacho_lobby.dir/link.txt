@@ -1,2 +1,0 @@
-/usr/bin/ar qc libgazpacho_lobby.a CMakeFiles/gazpacho_lobby.dir/core/lobby/act.c.o CMakeFiles/gazpacho_lobby.dir/core/lobby/fit.c.o CMakeFiles/gazpacho_lobby.dir/core/lobby/host.c.o CMakeFiles/gazpacho_lobby.dir/core/lobby/member.c.o CMakeFiles/gazpacho_lobby.dir/core/lobby/wire.c.o
-/usr/bin/ranlib libgazpacho_lobby.a

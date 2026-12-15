@@ -1,2 +1,0 @@
-/usr/bin/ar qc libgazpacho_llhttp.a CMakeFiles/gazpacho_llhttp.dir/third_party/llhttp/src/api.c.o CMakeFiles/gazpacho_llhttp.dir/third_party/llhttp/src/http.c.o CMakeFiles/gazpacho_llhttp.dir/third_party/llhttp/src/llhttp.c.o
-/usr/bin/ranlib libgazpacho_llhttp.a

@@ -1,2 +1,0 @@
-/usr/bin/ar qc libgzw_bad_reads_clock.a CMakeFiles/gzw_bad_reads_clock.dir/tests/bad_libs/reads_clock.c.o
-/usr/bin/ranlib libgzw_bad_reads_clock.a

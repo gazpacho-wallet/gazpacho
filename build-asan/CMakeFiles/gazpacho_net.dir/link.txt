@@ -1,2 +1,0 @@
-/usr/bin/ar qc libgazpacho_net.a CMakeFiles/gazpacho_net.dir/ports/net/noise.c.o CMakeFiles/gazpacho_net.dir/ports/net/frame.c.o CMakeFiles/gazpacho_net.dir/ports/net/conn.c.o CMakeFiles/gazpacho_net.dir/ports/net/wipe.c.o CMakeFiles/gazpacho_net.dir/ports/net/envelope.c.o CMakeFiles/gazpacho_net.dir/ports/net/lnmsg.c.o CMakeFiles/gazpacho_net.dir/ports/net/peers.c.o
-/usr/bin/ranlib libgazpacho_net.a

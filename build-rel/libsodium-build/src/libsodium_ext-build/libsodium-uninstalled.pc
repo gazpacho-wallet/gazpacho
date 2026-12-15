@@ -1,7 +1,0 @@
-Name: libsodium
-Version: 1.0.22
-Description: A modern and easy-to-use crypto library
-
-Libs: -L${pcfiledir}/src/libsodium -lsodium
-Libs.private: -lpthread -pthread 
-Cflags: -I${pcfiledir}/src/libsodium/include -I/root/gz/coordmerge/250/build-rel/libsodium-build/src/libsodium_ext/src/libsodium/include -I/root/gz/coordmerge/250/build-rel/libsodium-build/src/libsodium_ext/src/libsodium/include/sodium

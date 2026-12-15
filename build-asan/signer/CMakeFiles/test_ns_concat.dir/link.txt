@@ -1,2 +1,0 @@
-/usr/bin/ar qc libtest_ns_concat.a CMakeFiles/test_ns_concat.dir/vectors_aux.c.o
-/usr/bin/ranlib libtest_ns_concat.a

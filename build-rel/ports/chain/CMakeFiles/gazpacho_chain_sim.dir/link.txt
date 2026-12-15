@@ -1,2 +1,0 @@
-/usr/bin/ar qc libgazpacho_chain_sim.a CMakeFiles/gazpacho_chain_sim.dir/tests/sim.c.o
-/usr/bin/ranlib libgazpacho_chain_sim.a

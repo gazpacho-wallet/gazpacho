@@ -1,2 +1,0 @@
-/usr/bin/ar qc libgazpacho_signing.a CMakeFiles/gazpacho_signing.dir/core/signing/signing.c.o CMakeFiles/gazpacho_signing.dir/core/signing/sign_tx.c.o CMakeFiles/gazpacho_signing.dir/core/signing/round_msg.c.o
-/usr/bin/ranlib libgazpacho_signing.a

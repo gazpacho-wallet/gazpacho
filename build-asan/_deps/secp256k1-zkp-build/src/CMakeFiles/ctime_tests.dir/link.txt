@@ -1,1 +1,0 @@
-/usr/bin/gcc-13 -g -fsanitize=address,undefined -Wl,--dependency-file=CMakeFiles/ctime_tests.dir/link.d CMakeFiles/ctime_tests.dir/ctime_tests.c.o -o ctime_tests  libsecp256k1.a

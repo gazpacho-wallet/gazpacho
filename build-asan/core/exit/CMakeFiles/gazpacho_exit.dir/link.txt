@@ -1,2 +1,0 @@
-/usr/bin/ar qc libgazpacho_exit.a CMakeFiles/gazpacho_exit.dir/exit_engine.c.o CMakeFiles/gazpacho_exit.dir/exit_bundle.c.o CMakeFiles/gazpacho_exit.dir/exit_force.c.o
-/usr/bin/ranlib libgazpacho_exit.a

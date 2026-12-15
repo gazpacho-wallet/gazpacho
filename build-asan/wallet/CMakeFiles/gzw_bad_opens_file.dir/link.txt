@@ -1,2 +1,0 @@
-/usr/bin/ar qc libgzw_bad_opens_file.a CMakeFiles/gzw_bad_opens_file.dir/tests/bad_libs/opens_file.c.o
-/usr/bin/ranlib libgzw_bad_opens_file.a

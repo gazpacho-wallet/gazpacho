@@ -1,2 +1,0 @@
-/usr/bin/ar qc libgzw_bad_prints.a CMakeFiles/gzw_bad_prints.dir/tests/bad_libs/prints.c.o
-/usr/bin/ranlib libgzw_bad_prints.a

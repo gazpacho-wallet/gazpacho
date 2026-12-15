@@ -1,1 +1,0 @@
-/usr/bin/gcc-13 -O3 -DNDEBUG -Wl,--wrap=gz_net_wipe,--wrap=HMAC -Wl,--dependency-file=CMakeFiles/test_net_wipes.dir/link.d CMakeFiles/test_net_wipes.dir/tests/net/test_wipes.c.o -o test_net_wipes  libgazpacho_net.a _deps/secp256k1-zkp-build/src/libsecp256k1.a /usr/lib/x86_64-linux-gnu/libcrypto.so

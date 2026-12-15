@@ -1,2 +1,0 @@
-/usr/bin/ar qc libgazpacho_wallet_keys.a CMakeFiles/gazpacho_wallet_keys.dir/src/address.c.o CMakeFiles/gazpacho_wallet_keys.dir/src/bip32.c.o CMakeFiles/gazpacho_wallet_keys.dir/src/phrase.c.o CMakeFiles/gazpacho_wallet_keys.dir/src/taproot.c.o
-/usr/bin/ranlib libgazpacho_wallet_keys.a
