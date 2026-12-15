@@ -21,8 +21,10 @@ _Static_assert(GZ_SIGN_WORK_REC2 >= GZ_SIGN_REC_STARTED_MAX && GZ_SIGN_WORK_REC2
                GZ_SIGN_WORK_REC2 >= GZ_SIGN_REC_ENDED_MAX && GZ_SIGN_WORK_REC2 >= GZ_SIGN_REC_FUNDING_MAX &&
                GZ_SIGN_WORK_REC2 >= GZ_SIGN_FIELD(32u) + GZ_SIGN_FIELD(GZ_SIGN_MAX_SMALL_MSG),
                "a small record does not fit work_rec2");
-_Static_assert(GZ_SIGN_MAX_ITEMS <= GZ_RMSG_MAX_ENTRIES && GZ_SIGN_ARCHIVE_MAX <= GZ_RMSG_MAX_ENTRIES && GZ_SIGN_MAX_PARTICIPANTS <= 32 && GZ_SIGN_MAX_SIGNERS <= 32,
-               "the lists of a record or the bit masks are too small");
+_Static_assert(GZ_SIGN_MAX_ITEMS <= GZ_RMSG_MAX_ENTRIES && GZ_SIGN_ARCHIVE_MAX <= GZ_RMSG_MAX_ENTRIES,
+               "the lists of a record are too small");
+_Static_assert(GZ_SIGN_MAX_PARTICIPANTS <= GZ_PSET_BITS && GZ_SIGN_MAX_SIGNERS <= GZ_PSET_BITS,
+               "participant sets are 256 bits (SIGNING-64.md 7.1)");
 
 /* ---- small helpers ---- */
 
@@ -70,12 +72,27 @@ static int pos_of(const gz_sign_item_t *it, uint8_t participant)
     return -1;
 }
 
-/* Bit masks over at most 32 positions (participants or an item's signers). */
-static uint32_t bit(unsigned s) { return (uint32_t)1u << s; }
-static uint32_t mask_n(unsigned n) { return n >= 32 ? 0xffffffffu : bit(n) - 1u; }
-static uint32_t all_bits(const gz_sign_item_t *it) { return mask_n(it->n_signers); }
+/* Participant sets (gazpacho/pset.h; SIGNING-64.md 7.1), also used over an item's signer positions. */
+static gz_pset_t none(void) { gz_pset_t s; gz_pset_clear(&s); return s; }
+/* Every signer position of item it is in `have`, and no other. */
+static int all_signers(const gz_pset_t *have, const gz_sign_item_t *it)
+{
+    gz_pset_t all = gz_pset_first(it->n_signers);
+    return gz_pset_eq(have, &all);
+}
 /* Every member of the round (participant 0, the host, excluded). */
-static uint32_t members_mask(const gz_sign_round_t *r) { return mask_n(r->def.n_participants) & ~1u; }
+static gz_pset_t members_of(const gz_sign_round_t *r)
+{
+    gz_pset_t m = gz_pset_first(r->def.n_participants);
+    gz_pset_del(&m, 0);
+    return m;
+}
+/* Every member of the round has acked. */
+static int all_acked(const gz_sign_round_t *r)
+{
+    gz_pset_t m = members_of(r);
+    return gz_pset_eq(&r->acked, &m);
+}
 
 /* Items of participant j in tier t (t < 0: every tier). */
 static uint16_t count_items(const gz_sign_round_t *r, uint8_t j, int t)
@@ -628,7 +645,7 @@ static void keep_round(gz_sign_t *e, const gz_sign_round_t *r)
         if (r->tier_state[t] == GZ_SIGN_TIER_DONE) k->tiers_done |= (uint8_t)(1u << t);
     for (int i = 0; i < r->def.n_items; i++) {
         k->item_tier[i] = r->def.items[i].tier;
-        for (int s = 0; s < r->def.items[i].n_signers; s++) k->item_signers[i] |= bit(r->def.items[i].signers[s]);
+        for (int s = 0; s < r->def.items[i].n_signers; s++) gz_pset_add(&k->item_signers[i], r->def.items[i].signers[s]);
         memcpy(k->final_sig[i], r->final_sig[i], 64);
     }
     k->complete_len = r->complete_len;
@@ -1091,7 +1108,7 @@ static int make_nonce(gz_sign_t *e, gz_sign_round_t *r, int i)
     wr_t w = {pre, 0, sizeof e->work_pre};
     uint64_t counter;
     int ok;
-    if (s < 0 || r->secnonce_serial[i] || (r->have_nonce[i] >> s & 1u)) return 0;   /* RULE:S2_ONE_NONCE */
+    if (s < 0 || r->secnonce_serial[i] || gz_pset_has(&r->have_nonce[i], (unsigned)s)) return 0;   /* RULE:S2_ONE_NONCE */
     if (e->keys_held != KEYS_BOTH) return 0;               /* the caller took this party's keys for the round */
     e->ports.random.fill(e->ports.random.ctx, GZ_RANDOM_SECRET, rnd, sizeof e->work_rnd);
     counter = e->session_counter++;
@@ -1116,7 +1133,7 @@ static int make_nonce(gz_sign_t *e, gz_sign_round_t *r, int i)
     if (!ok) { wipe(&r->secnonce[i], sizeof r->secnonce[i]); return 0; }
     gz_rmsg_nonce_hash(r->id, it->tier, (uint32_t)i, r->nonce[i][s], d);   /* RULE:NONCE_SIG_COVERS_ITEM */
     sign_digest(e, r->def.outer_digest, d, r->nonce_sig[i][s], 0, e->cfg.host ? NULL : r->def.participants[r->me].contribution_key);
-    r->have_nonce[i] |= bit((unsigned)s);
+    gz_pset_add(&r->have_nonce[i], (unsigned)s);
     r->secnonce_serial[i] = ++e->next_serial;
     e->counters[GZ_SIGN_COUNT_NONCES_MADE]++;
     return 1;
@@ -1129,7 +1146,7 @@ static int make_session(gz_sign_t *e, gz_sign_round_t *r, int i)
     secp256k1_musig_pubnonce pn[GZ_SIGN_MAX_SIGNERS];
     const secp256k1_musig_pubnonce *ptrs[GZ_SIGN_MAX_SIGNERS];
     secp256k1_musig_aggnonce agg;
-    if (r->have_nonce[i] != all_bits(it)) return 0;                     /* RULE:NO_UNSET_SLOT */
+    if (!all_signers(&r->have_nonce[i], it)) return 0;                     /* RULE:NO_UNSET_SLOT */
     for (int s = 0; s < it->n_signers; s++) {
         if (!secp256k1_musig_pubnonce_parse(e->cfg.ctx, &pn[s], r->nonce[i][s])) return 0;
         ptrs[s] = &pn[s];
@@ -1148,7 +1165,7 @@ static int sign_item(gz_sign_t *e, gz_sign_round_t *r, int i, uint8_t out32[32])
 {
     secp256k1_musig_partial_sig ps;
     int s = pos_of(&r->def.items[i], r->me), ok;
-    if (s < 0 || !r->secnonce_serial[i] || (r->have_psig[i] >> s & 1u)) return 0;     /* RULE:S2_ONE_PARTIAL RULE:S2_PARTIAL_NEEDS_SECRET */
+    if (s < 0 || !r->secnonce_serial[i] || gz_pset_has(&r->have_psig[i], (unsigned)s)) return 0;     /* RULE:S2_ONE_PARTIAL RULE:S2_PARTIAL_NEEDS_SECRET */
     ok = e->keys_held == KEYS_BOTH && make_session(e, r, i) &&
          secp256k1_musig_partial_sign(e->cfg.ctx, &ps, &r->secnonce[i], &e->work_fkp, &r->cache[i], &r->session[i]) &&
          secp256k1_musig_partial_sig_serialize(e->cfg.ctx, out32, &ps);
@@ -1156,7 +1173,7 @@ static int sign_item(gz_sign_t *e, gz_sign_round_t *r, int i, uint8_t out32[32])
     r->secnonce_serial[i] = 0;
     if (!ok) return 0;
     memcpy(r->psig[i][s], out32, 32);
-    r->have_psig[i] |= bit((unsigned)s);
+    gz_pset_add(&r->have_psig[i], (unsigned)s);
     e->counters[GZ_SIGN_COUNT_PARTIALS_MADE]++;
     return 1;
 }
@@ -1275,7 +1292,7 @@ static void put_keys(gz_sign_t *e, int took) { if (took) drop_keys(e); }
 /* ---- outcomes (both roles: the lobby's) ---- */
 
 static void report(gz_sign_t *e, gz_sign_outcome_kind_t kind, gz_sign_round_t *r, int released, emit_t *em);
-static int commit0_ok(gz_sign_t *e, const gz_sign_round_t *r, uint32_t *missing);
+static int commit0_ok(gz_sign_t *e, const gz_sign_round_t *r, gz_pset_t *missing);
 static void member_refuse_ack(gz_sign_t *e, gz_sign_round_t *r, uint8_t why, emit_t *em);
 static void report_of(gz_sign_t *e, gz_sign_outcome_kind_t kind, const uint8_t scope[32], const uint8_t check[32],
                       uint16_t attempt, const gz_sign_round_t *r, int released, emit_t *em);
@@ -1372,16 +1389,17 @@ static void member_begin_tier(gz_sign_t *e, gz_sign_round_t *r, uint8_t t, emit_
 }
 
 /* round_ended: the outcome, its reason, and what goes with it. */
-static void save_ended_of(gz_sign_t *e, const uint8_t id[32], uint32_t blamed, uint8_t why, const uint8_t *tail, uint32_t tail_len,
+static void save_ended_of(gz_sign_t *e, const uint8_t id[32], const gz_pset_t *blamed, uint8_t why, const uint8_t *tail, uint32_t tail_len,
                           uint8_t outcome, uint16_t reason, emit_t *em)
 {
     gz_rmsg_wr_t w;
     gz_record_t rec;
+    uint8_t set[GZ_PSET_BYTES];
     gz_rmsg_wr_init(&w, e->work_rec2, sizeof e->work_rec2);
     gz_rmsg_put(&w, 2, id, 32);
     f8(&w, 4, outcome);
     f16(&w, 6, reason);
-    if (e->cfg.host) f32(&w, 8, blamed);
+    if (e->cfg.host) gz_rmsg_put(&w, 8, set, gz_pset_put(blamed, set));   /* the pre-2b u32 below 32, else 32 bytes */
     f8(&w, 10, why);
     if (outcome == GZ_SIGN_END_ABORTED && tail_len) gz_rmsg_put(&w, 12, tail, tail_len);
     if (rec_of(em, &rec, GZ_SIGN_REC_ROUND_ENDED, &w)) emit_batch(em, &rec, 1);
@@ -1389,7 +1407,7 @@ static void save_ended_of(gz_sign_t *e, const uint8_t id[32], uint32_t blamed, u
 
 static void save_ended(gz_sign_t *e, const gz_sign_round_t *r, uint8_t outcome, uint16_t reason, emit_t *em)
 {
-    save_ended_of(e, r->id, r->blamed, r->why, r->tail_msg, r->tail_len, outcome, reason, em);
+    save_ended_of(e, r->id, &r->blamed, r->why, r->tail_msg, r->tail_len, outcome, reason, em);
 }
 
 /* Something went wrong for a member's round: Aborted only while no partial
@@ -1607,7 +1625,7 @@ static void member_all_nonces(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_ms
         /* The others' nonce signatures are checked above and not kept: a member never sends them on,
          * and evidence (spec section 9) is not encoded in Slice 1. */
         for (int s = 0; s < r->def.items[i].n_signers; s++) memcpy(r->nonce[i][s], p + 6 + 130 * s, 66);
-        r->have_nonce[i] = all_bits(&r->def.items[i]);
+        r->have_nonce[i] = gz_pset_first(r->def.items[i].n_signers);
     }
     /* No partial signature without room for its exposure record (F2). */
     if (!exposure_room(e, r)) { member_fail(e, r, GZ_SIGN_WHY_CAPACITY, em); return; }
@@ -1753,12 +1771,12 @@ static void member_result(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
 
 /* Design 2 (G2): has commitment 0 been stored (the member: its own; the host: every member's, *missing
  * naming the others)? No hook: never, so a design-2 round is neither released nor acked. */
-static int commit0_ok(gz_sign_t *e, const gz_sign_round_t *r, uint32_t *missing)
+static int commit0_ok(gz_sign_t *e, const gz_sign_round_t *r, gz_pset_t *missing)
 {
-    uint32_t miss = 0;
+    gz_pset_t miss = none();
     int ok = e->cfg.commit0 ? e->cfg.commit0(e->cfg.hook_ctx, r, &miss) : 0;
-    if (!e->cfg.commit0) miss = members_mask(r);
-    if (missing) *missing = ok ? 0 : (miss ? miss : members_mask(r));
+    if (!e->cfg.commit0) miss = members_of(r);
+    if (missing) *missing = ok ? none() : (!gz_pset_empty(&miss) ? miss : members_of(r));
     return ok == 1;
 }
 
@@ -1961,17 +1979,24 @@ static void host_begin_tier(gz_sign_t *e, gz_sign_round_t *r, uint8_t t, emit_t 
  * with nothing in the tiers before: P4.3 item 9): the sessions, then each member's nonce set. */
 static int host_nonces_complete(gz_sign_t *e, gz_sign_round_t *r, emit_t *em);
 
-static uint32_t members_missing(const gz_sign_round_t *r, int psigs)
+static gz_pset_t members_missing(const gz_sign_round_t *r, int psigs)
 {
-    uint32_t miss = 0, have;
+    gz_pset_t miss = none();
     for (int i = 0; i < r->def.n_items; i++) {
         const gz_sign_item_t *it = &r->def.items[i];
+        const gz_pset_t *have = psigs ? &r->have_psig[i] : &r->have_nonce[i];
         if (it->tier != r->tier) continue;
-        have = psigs ? r->have_psig[i] : r->have_nonce[i];
         for (int s = 0; s < it->n_signers; s++)
-            if (!(have >> s & 1u) && it->signers[s] != 0) miss |= bit(it->signers[s]);
+            if (!gz_pset_has(have, (unsigned)s) && it->signers[s] != 0) gz_pset_add(&miss, it->signers[s]);
     }
     return miss;
+}
+
+/* No member of the round still owes what members_missing counts. */
+static int none_missing(const gz_sign_round_t *r, int psigs)
+{
+    gz_pset_t miss = members_missing(r, psigs);
+    return gz_pset_empty(&miss);
 }
 
 /* Every tier result held for participant j, then round_complete if sent. */
@@ -1992,7 +2017,7 @@ static void host_send_results(gz_sign_t *e, gz_sign_round_t *r, uint8_t j, emit_
 static size_t host_abort_for(gz_sign_t *e, const gz_sign_round_t *r, uint8_t j, uint8_t *buf, size_t cap)
 {
     uint16_t reason = gz_sign_reason(r->why, 0);
-    if (!(r->blamed >> j & 1u)) reason = 4;
+    if (!gz_pset_has(&r->blamed, j)) reason = 4;
     else if (reason == 4) reason = 7;
     return build_abort(e, NULL, r->id, r->def.outer_digest, reason, -1, 1, buf, cap);
 }
@@ -2025,21 +2050,21 @@ static void host_aborts(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
 /* An attempt fails: round_ended is saved, then the outcome goes to the lobby (whose save joins that
  * batch, with nothing outward between them: composite-node.md 8.1 and 7.4), then the aborts leave
  * (P4.3 item 11). `outcome` 0: the lobby is not told (it ended the round itself: a cancel). */
-static void host_fail_as(gz_sign_t *e, gz_sign_round_t *r, uint32_t blamed, uint8_t why, int outcome, emit_t *em)
+static void host_fail_as(gz_sign_t *e, gz_sign_round_t *r, gz_pset_t blamed, uint8_t why, int outcome, emit_t *em)
 {
     int released = may_have_released(r, why);
     wipe_secrets(r);
     r->state = GZ_SIGN_ROUND_FAILED; r->blamed = blamed; r->why = why;
     /* A fault the host saw itself, against a refusal or a silence it cannot show anyone. */
-    if (why == GZ_SIGN_WHY_DEADLINE || why == GZ_SIGN_WHY_MEMBER_ABORT) e->counters[GZ_SIGN_COUNT_BLAME_SILENT] += blamed != 0;
-    else e->counters[GZ_SIGN_COUNT_BLAME_FAULT] += blamed != 0;
+    if (why == GZ_SIGN_WHY_DEADLINE || why == GZ_SIGN_WHY_MEMBER_ABORT) e->counters[GZ_SIGN_COUNT_BLAME_SILENT] += !gz_pset_empty(&blamed);
+    else e->counters[GZ_SIGN_COUNT_BLAME_FAULT] += !gz_pset_empty(&blamed);
     save_ended(e, r, GZ_SIGN_END_FAILED, gz_sign_reason(why, 0), em);
     if (outcome == GZ_SIGN_OUTCOME_FAILED) report(e, GZ_SIGN_OUTCOME_FAILED, r, released, em);   /* the budget: no further attempt */
     else if (outcome) host_retry(e, r, released, em);                     /* RULE:FAIL_SAVE_REPORT_ABORTS */
     host_aborts(e, r, em);
 }
 
-static void host_fail(gz_sign_t *e, gz_sign_round_t *r, uint32_t blamed, uint8_t why, emit_t *em)
+static void host_fail(gz_sign_t *e, gz_sign_round_t *r, gz_pset_t blamed, uint8_t why, emit_t *em)
 {
     host_fail_as(e, r, blamed, why, GZ_SIGN_OUTCOME_RETRY, em);
 }
@@ -2071,17 +2096,17 @@ static void host_combine_held(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
     for (int i = 0; i < r->def.n_items; i++) {
         const gz_sign_item_t *it = &r->def.items[i];
         if (it->tier != t) continue;
-        if (!sign_item(e, r, i, mine) || r->have_psig[i] != all_bits(it)) { host_fail(e, r, 0, GZ_SIGN_WHY_BAD_PARTIAL, em); return; }
+        if (!sign_item(e, r, i, mine) || !all_signers(&r->have_psig[i], it)) { host_fail(e, r, none(), GZ_SIGN_WHY_BAD_PARTIAL, em); return; }
         for (int s = 0; s < it->n_signers; s++) {
-            if (!secp256k1_musig_partial_sig_parse(e->cfg.ctx, &ps[s], r->psig[i][s])) { host_fail(e, r, 0, GZ_SIGN_WHY_BAD_PARTIAL, em); return; }
+            if (!secp256k1_musig_partial_sig_parse(e->cfg.ctx, &ps[s], r->psig[i][s])) { host_fail(e, r, none(), GZ_SIGN_WHY_BAD_PARTIAL, em); return; }
             ptrs[s] = &ps[s];
         }
         if (!secp256k1_musig_partial_sig_agg(e->cfg.ctx, r->final_sig[i], &r->session[i], ptrs, it->n_signers)) {
-            host_fail(e, r, 0, GZ_SIGN_WHY_BAD_PARTIAL, em); return;
+            host_fail(e, r, none(), GZ_SIGN_WHY_BAD_PARTIAL, em); return;
         }
         len = gz_sign_tx_attach(it->tx, it->tx_len, r->final_sig[i], tx, sizeof e->work_tx);
         if (!len || !gz_sign_tx_verify(e->cfg.ctx, tx, len, it->spent_amount, it->spent_script)) {   /* RULE:HOST_VERIFY_FINAL */
-            host_fail(e, r, 0, GZ_SIGN_WHY_BAD_RESULT, em); return;
+            host_fail(e, r, none(), GZ_SIGN_WHY_BAD_RESULT, em); return;
         }
         e->counters[GZ_SIGN_COUNT_FINALS_VERIFIED]++;
         r->have_final[i] = 1;
@@ -2131,13 +2156,13 @@ static int host_may_release(gz_sign_t *e, const gz_sign_round_t *r)
 /* Every partial signature of the tier under way is in, and the host has not combined it. */
 static int host_waiting_release(const gz_sign_round_t *r)
 {
-    return r->state == GZ_SIGN_ROUND_ACTIVE && r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED && !members_missing(r, 1);
+    return r->state == GZ_SIGN_ROUND_ACTIVE && r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED && none_missing(r, 1);
 }
 
 static void host_combine(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
 {
     int took;
-    if (!hold_keys(e, r, 1, &took)) { host_fail(e, r, 0, GZ_SIGN_WHY_NOT_MY_KEY, em); return; }
+    if (!hold_keys(e, r, 1, &took)) { host_fail(e, r, none(), GZ_SIGN_WHY_NOT_MY_KEY, em); return; }
     host_combine_held(e, r, em);
     put_keys(e, took);
 }
@@ -2176,7 +2201,7 @@ static void host_nonces(gz_sign_t *e, gz_sign_round_t *r, uint8_t j, const gz_si
         e->counters[GZ_SIGN_COUNT_DUPLICATES]++;
         return;
     }
-    if (!exact_items(r, j, m)) { host_fail(e, r, bit(j), GZ_SIGN_WHY_BAD_MESSAGE, em); return; }
+    if (!exact_items(r, j, m)) { host_fail(e, r, gz_pset_one(j), GZ_SIGN_WHY_BAD_MESSAGE, em); return; }
     for (int k = 0; k < m->n; k++) {
         const uint8_t *p = m->entry[k], *nonce = p + 4, *sig = p + 70;
         uint32_t i = be32(p);
@@ -2184,24 +2209,24 @@ static void host_nonces(gz_sign_t *e, gz_sign_round_t *r, uint8_t j, const gz_si
         gz_rmsg_nonce_hash(r->id, m->tier, i, nonce, d);
         if (!verify33(e, r->def.participants[j].contribution_key, d, sig) ||
             !secp256k1_musig_pubnonce_parse(e->cfg.ctx, &pn, nonce)) {                      /* RULE:PARSE_NONCE_FIRST */
-            host_fail(e, r, bit(j), GZ_SIGN_WHY_BAD_NONCE, em); return;
+            host_fail(e, r, gz_pset_one(j), GZ_SIGN_WHY_BAD_NONCE, em); return;
         }
-        if (r->have_nonce[i] >> s & 1u) {                                                   /* RULE:SLOT_NONCE */
+        if (gz_pset_has(&r->have_nonce[i], (unsigned)s)) {                                                   /* RULE:SLOT_NONCE */
             if (same(r->nonce[i][s], nonce, 66)) { e->counters[GZ_SIGN_COUNT_DUPLICATES]++; continue; }
-            host_fail(e, r, bit(j), GZ_SIGN_WHY_EQUIVOCATION, em); return;
+            host_fail(e, r, gz_pset_one(j), GZ_SIGN_WHY_EQUIVOCATION, em); return;
         }
         memcpy(r->nonce[i][s], nonce, 66);
         memcpy(r->nonce_sig[i][s], sig, 64);
-        r->have_nonce[i] |= bit((unsigned)s);
+        gz_pset_add(&r->have_nonce[i], (unsigned)s);
     }
     if (!early) (void)host_nonces_complete(e, r, em);
 }
 
 static int host_nonces_complete(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
 {
-    if (r->tier_state[r->tier] != GZ_SIGN_TIER_NONCES || members_missing(r, 0)) return 0;
+    if (r->tier_state[r->tier] != GZ_SIGN_TIER_NONCES || !none_missing(r, 0)) return 0;
     for (int i = 0; i < r->def.n_items; i++)
-        if (r->def.items[i].tier == r->tier && !make_session(e, r, i)) { host_fail(e, r, 0, GZ_SIGN_WHY_BAD_NONCE, em); return 0; }
+        if (r->def.items[i].tier == r->tier && !make_session(e, r, i)) { host_fail(e, r, none(), GZ_SIGN_WHY_BAD_NONCE, em); return 0; }
     r->tier_state[r->tier] = GZ_SIGN_TIER_SIGNED;
     r->ticks = 0;
     for (uint8_t q = 1; q < r->def.n_participants; q++) host_distribute(e, r, q, em);
@@ -2214,30 +2239,30 @@ static void host_partials(gz_sign_t *e, gz_sign_round_t *r, uint8_t j, const gz_
     uint8_t sd[32];
     secp256k1_musig_partial_sig ps;
     secp256k1_musig_pubnonce pn;
-    if (!signed_by(e, m, r->def.participants[j].contribution_key)) { host_fail(e, r, bit(j), GZ_SIGN_WHY_BAD_MESSAGE, em); return; }
+    if (!signed_by(e, m, r->def.participants[j].contribution_key)) { host_fail(e, r, gz_pset_one(j), GZ_SIGN_WHY_BAD_MESSAGE, em); return; }
     if (m->tier != r->tier || r->tier_state[r->tier] != GZ_SIGN_TIER_SIGNED) { e->counters[GZ_SIGN_COUNT_DUPLICATES]++; return; }
-    if (!exact_items(r, j, m)) { host_fail(e, r, bit(j), GZ_SIGN_WHY_BAD_MESSAGE, em); return; }
+    if (!exact_items(r, j, m)) { host_fail(e, r, gz_pset_one(j), GZ_SIGN_WHY_BAD_MESSAGE, em); return; }
     if (!secp256k1_ec_pubkey_parse(e->cfg.ctx, &pk, r->def.participants[j].factory_key, 33)) return;
     for (int k = 0; k < m->n; k++) {
         const uint8_t *p = m->entry[k];
         uint32_t i = be32(p);
         int s = pos_of(&r->def.items[i], j);
-        if (r->have_psig[i] >> s & 1u) {                                                    /* RULE:SLOT_PSIG */
+        if (gz_pset_has(&r->have_psig[i], (unsigned)s)) {                                                    /* RULE:SLOT_PSIG */
             if (same(r->psig[i][s], p + 4, 32)) { e->counters[GZ_SIGN_COUNT_DUPLICATES]++; continue; }
-            host_fail(e, r, bit(j), GZ_SIGN_WHY_EQUIVOCATION, em); return;
+            host_fail(e, r, gz_pset_one(j), GZ_SIGN_WHY_EQUIVOCATION, em); return;
         }
         set_digest(r, (int)i, sd);
         if (!same(sd, p + 36, 32) ||
             !secp256k1_musig_partial_sig_parse(e->cfg.ctx, &ps, p + 4) ||                  /* RULE:PARSE_PSIG_FIRST */
             !secp256k1_musig_pubnonce_parse(e->cfg.ctx, &pn, r->nonce[i][s]) ||
             !secp256k1_musig_partial_sig_verify(e->cfg.ctx, &ps, &pn, &pk, &r->cache[i], &r->session[i])) {   /* RULE:VERIFY_PARTIAL */
-            host_fail(e, r, bit(j), GZ_SIGN_WHY_BAD_PARTIAL, em); return;
+            host_fail(e, r, gz_pset_one(j), GZ_SIGN_WHY_BAD_PARTIAL, em); return;
         }
         e->counters[GZ_SIGN_COUNT_PSIGS_VERIFIED]++;
         memcpy(r->psig[i][s], p + 4, 32);
-        r->have_psig[i] |= bit((unsigned)s);
+        gz_pset_add(&r->have_psig[i], (unsigned)s);
     }
-    if (!members_missing(r, 1) && host_may_release(e, r)) host_combine(e, r, em);
+    if (none_missing(r, 1) && host_may_release(e, r)) host_combine(e, r, em);
 }
 
 /* Whom a member's signed abort blames, while the host's attempt runs (after
@@ -2273,7 +2298,7 @@ static int holds_nonces_of(const gz_sign_round_t *r, uint8_t j)
     for (int i = 0; i < r->def.n_items; i++) {
         int s = pos_of(&r->def.items[i], j);
         if (r->def.items[i].tier != r->tier || s < 0) continue;
-        if (!(r->have_nonce[i] >> s & 1u)) return 0;
+        if (!gz_pset_has(&r->have_nonce[i], (unsigned)s)) return 0;
         any = 1;
     }
     return any;
@@ -2287,43 +2312,43 @@ static int excused_before(const gz_sign_t *e, const gz_sign_round_t *r, uint8_t 
     const uint8_t *key = r->def.participants[j].contribution_key;
     for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
         const gz_sign_round_t *o = &e->rounds[i];
-        if (o == r || o->state == GZ_SIGN_ROUND_FREE || !o->excused || !same(o->def.outer_digest, r->def.outer_digest, 32)) continue;
+        if (o == r || o->state == GZ_SIGN_ROUND_FREE || gz_pset_empty(&o->excused) || !same(o->def.outer_digest, r->def.outer_digest, 32)) continue;
         for (uint8_t q = 1; q < o->def.n_participants; q++)
-            if ((o->excused >> q & 1u) && same(o->def.participants[q].contribution_key, key, 33)) return 1;
+            if (gz_pset_has(&o->excused, q) && same(o->def.participants[q].contribution_key, key, 33)) return 1;
     }
     for (int k = 0; k < GZ_SIGN_MAX_KEPT; k++) {
         const gz_sign_kept_t *o = &e->kept[k];
-        if (!o->used || !o->excused || !same(o->scope, r->def.outer_digest, 32)) continue;
+        if (!o->used || gz_pset_empty(&o->excused) || !same(o->scope, r->def.outer_digest, 32)) continue;
         for (uint8_t q = 1; q < o->n_participants; q++)
-            if ((o->excused >> q & 1u) && same(o->ckeys[q], key, 33)) return 1;
+            if (gz_pset_has(&o->excused, q) && same(o->ckeys[q], key, 33)) return 1;
     }
     return 0;
 }
 
-static uint32_t abort_blame(gz_sign_t *e, gz_sign_round_t *r, uint8_t j, uint16_t reason)
+static gz_pset_t abort_blame(gz_sign_t *e, gz_sign_round_t *r, uint8_t j, uint16_t reason)
 {
     if (reason == 3) {
-        if (!holds_nonces_of(r, j)) return bit(j);                                   /* RULE:BLAME_RESTART_WITHOUT_NONCES */
-        if (excused_before(e, r, j)) return bit(j);                                  /* RULE:EXCUSE_RESTART_ONCE */
-        r->excused |= bit(j);
-        return 0;
+        if (!holds_nonces_of(r, j)) return gz_pset_one(j);                                   /* RULE:BLAME_RESTART_WITHOUT_NONCES */
+        if (excused_before(e, r, j)) return gz_pset_one(j);                                  /* RULE:EXCUSE_RESTART_ONCE */
+        gz_pset_add(&r->excused, j);
+        return none();
     }
-    if (reason == 4) return bit(j);                                                /* RULE:BLAME_EARLY_DEADLINE */
+    if (reason == 4) return gz_pset_one(j);                                                /* RULE:BLAME_EARLY_DEADLINE */
     if (reason == 6) {
         for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
             const gz_sign_round_t *o = &e->rounds[i];
             if (o != r && o->state != GZ_SIGN_ROUND_FREE && may_have_released(o, o->why) &&   /* RULE:EXCUSE_ONLY_RELEASED */
-                same(o->def.funding_txid, r->def.funding_txid, 32) && o->def.funding_vout == r->def.funding_vout) return 0;
+                same(o->def.funding_txid, r->def.funding_txid, 32) && o->def.funding_vout == r->def.funding_vout) return none();
         }
         /* and the rounds that left the slots, kept compactly (P4.3 item 8) */
         for (int k = 0; k < GZ_SIGN_MAX_KEPT; k++) {
             const gz_sign_kept_t *o = &e->kept[k];
             if (o->used && o->released && same(o->funding_txid, r->def.funding_txid, 32) &&   /* RULE:EXCUSE_KEPT */
-                o->funding_vout == r->def.funding_vout) return 0;
+                o->funding_vout == r->def.funding_vout) return none();
         }
-        return bit(j);                                                             /* RULE:BLAME_FALSE_SUPERSEDED */
+        return gz_pset_one(j);                                                             /* RULE:BLAME_FALSE_SUPERSEDED */
     }
-    return bit(j);
+    return gz_pset_one(j);
 }
 
 /* At most one answer to a member's status request, or to an ack that holds
@@ -2377,7 +2402,7 @@ static void host_message(gz_sign_t *e, const gz_link_t *link, const gz_sign_msg_
         return;
     }
     if (m->kind == GZ_SIGN_MSG_ACK) {
-        if ((r->state != GZ_SIGN_ROUND_COMPLETE && r->state != GZ_SIGN_ROUND_DONE) || (r->acked >> j & 1u)) return;
+        if ((r->state != GZ_SIGN_ROUND_COMPLETE && r->state != GZ_SIGN_ROUND_DONE) || gz_pset_has(&r->acked, j)) return;
         /* The ack is saved whole, and what is saved must be what a start reads back: an ack longer than its
          * record's field (a member may pad one with unknown odd records, under its own signature) is counted
          * and dropped before anything changes, never saved and never an error (review B, B1). */
@@ -2388,10 +2413,10 @@ static void host_message(gz_sign_t *e, const gz_link_t *link, const gz_sign_msg_
             if (answer_due(e, r, j)) host_send_results(e, r, j, em);
             return;
         }
-        r->acked |= bit(j);
+        gz_pset_add(&r->acked, j);
         ack_record(r, j, m->records - GZ_RMSG_HEADER, GZ_RMSG_HEADER + m->records_len, &wa, e->work_rec2, sizeof e->work_rec2);
         if (rec_of(em, &ra, GZ_SIGN_REC_ACK_RECEIVED, &wa)) emit_batch(em, &ra, 1);
-        if (r->acked == members_mask(r)) {
+        if (all_acked(r)) {
             r->state = GZ_SIGN_ROUND_DONE;
             report(e, GZ_SIGN_OUTCOME_FUNDING, r, 1, em);                    /* the lobby moves to Funding */
         }
@@ -2420,7 +2445,7 @@ static void kept_message(gz_sign_t *e, gz_sign_kept_t *k, const gz_link_t *link,
     for (uint8_t q = 1; q < k->n_participants; q++)
         if (same(link->local.key, k->ckeys[0], 33) && same(link->remote.key, k->ckeys[q], 33)) j = q;
     if (!j) return;
-    if (k->acked >> j & 1u && m->kind == GZ_SIGN_MSG_ACK) return;
+    if (gz_pset_has(&k->acked, j) && m->kind == GZ_SIGN_MSG_ACK) return;
     if (k->answered && e->tick + 1 < k->answered + every) { e->counters[GZ_SIGN_COUNT_DUPLICATES]++; return; }
     memset(r, 0, sizeof *r);
     memcpy(r->id, k->id, 32);
@@ -2431,7 +2456,7 @@ static void kept_message(gz_sign_t *e, gz_sign_kept_t *k, const gz_link_t *link,
         gz_sign_item_t *it = &r->def.items[i];
         it->tier = k->item_tier[i];
         for (int q = 0; q < k->n_participants; q++)
-            if (k->item_signers[i] >> q & 1u) it->signers[it->n_signers++] = (uint8_t)q;
+            if (gz_pset_has(&k->item_signers[i], (unsigned)q)) it->signers[it->n_signers++] = (uint8_t)q;
         memcpy(r->final_sig[i], k->final_sig[i], 64);
     }
     for (int t = 0; t < k->n_tiers; t++) r->tier_state[t] = (k->tiers_done >> t & 1u) ? GZ_SIGN_TIER_DONE : GZ_SIGN_TIER_NONE;
@@ -2557,7 +2582,7 @@ static void report_of(gz_sign_t *e, gz_sign_outcome_kind_t kind, const uint8_t s
     size_t n = 0;
     if (!e->cfg.outcome || em->st != GZ_OK) return;
     for (uint8_t j = 1; r && kind == GZ_SIGN_OUTCOME_RETRY && e->cfg.host && j < r->def.n_participants; j++)
-        if (r->blamed >> j & 1u) memcpy(keys[n++], r->def.participants[j].contribution_key, 33);
+        if (gz_pset_has(&r->blamed, j)) memcpy(keys[n++], r->def.participants[j].contribution_key, 33);
     memset(&o, 0, sizeof o);
     o.kind = kind; o.scope = scope; o.check_id = check; o.attempt = attempt;
     o.round_id = r ? r->id : NULL; o.released = released;
@@ -2595,22 +2620,22 @@ static int host_tick_due(gz_sign_t *e, gz_sign_round_t *r, uint64_t now_ms, int 
     /* The signing budget (9.4): from the hand-off on, the engine's. A Complete round waits for acks only;
      * it is past the budget's reach once every ack is in (Done), and fails at the budget otherwise. */
     if (r->budget_end_ms && now_ms >= r->budget_end_ms) {                         /* RULE:BUDGET_FAILS */
-        if (act) host_fail_as(e, r, 0, GZ_SIGN_WHY_BUDGET, GZ_SIGN_OUTCOME_FAILED, em);
+        if (act) host_fail_as(e, r, none(), GZ_SIGN_WHY_BUDGET, GZ_SIGN_OUTCOME_FAILED, em);
         return 1;
     }
     if (r->state == GZ_SIGN_ROUND_COMPLETE) {
         /* A member that withholds its ack costs the attempt (spec section 10). */
         if (r->ticks < e->cfg.deadline_ticks) return 0;
-        if (act) host_fail(e, r, (members_mask(r) & ~r->acked), GZ_SIGN_WHY_DEADLINE, em);
+        if (act) { gz_pset_t m = members_of(r); host_fail(e, r, gz_pset_andnot(&m, &r->acked), GZ_SIGN_WHY_DEADLINE, em); }
         return 1;
     }
     psigs = r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED;
     /* The nonce step ends at the proposal's nonces_due_ms, for the host and (with a margin) its members alike. */
     if (r->ticks < (psigs ? e->cfg.deadline_ticks : r->nonce_ticks)) return 0;   /* RULE:NONCE_DUE_FROM_PROPOSAL */
     if (act) {
-        uint32_t blamed = members_missing(r, psigs);
+        gz_pset_t blamed = members_missing(r, psigs);
         /* every partial signature in, held back for commitment 0 (G2): the members whose is not stored */
-        if (!blamed && psigs && r->def.design2) (void)commit0_ok(e, r, &blamed);
+        if (gz_pset_empty(&blamed) && psigs && r->def.design2) (void)commit0_ok(e, r, &blamed);
         host_fail(e, r, blamed, GZ_SIGN_WHY_DEADLINE, em);
     }
     return 1;
@@ -2626,12 +2651,12 @@ static int last_tier_of(const gz_sign_round_t *r, uint8_t j)
 
 static void host_tick_resend(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
 {
-    uint32_t miss;
+    gz_pset_t miss;
     size_t n;
     int psigs, t;
     if (r->state == GZ_SIGN_ROUND_COMPLETE) {
         for (uint8_t j = 1; j < r->def.n_participants; j++)
-            if (!(r->acked >> j & 1u)) host_send_results(e, r, j, em);
+            if (!gz_pset_has(&r->acked, j)) host_send_results(e, r, j, em);
         return;
     }
     if (r->state != GZ_SIGN_ROUND_ACTIVE) return;
@@ -2639,7 +2664,7 @@ static void host_tick_resend(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
     miss = members_missing(r, psigs);
     /* The step timer (contract v2 section 3): the only repair of the nonce phase. */
     for (uint8_t j = 1; j < r->def.n_participants; j++) {
-        if (!(miss >> j & 1u)) continue;
+        if (!gz_pset_has(&miss, j)) continue;
         if (psigs) host_distribute(e, r, j, em);
         else if (r->tier == 0) send_to(em, r, j, r->proposal, r->proposal_len);
         else if ((t = last_tier_of(r, j)) >= 0) {
@@ -2670,7 +2695,7 @@ static const gz_rmsg_field_t T_COMPLETED[] = {FX(2, 32), FV(4, GZ_RMSG_HEADER, G
                                               OV(6, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG), OX(8, 4),
                                               OV(10, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG), OX(12, 1)};
 static const gz_rmsg_field_t T_ACK[] = {FX(2, 32), FX(4, 33), FV(6, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG)};
-static const gz_rmsg_field_t T_ENDED[] = {FX(2, 32), FX(4, 1), FX(6, 2), OX(8, 4), FX(10, 1), OV(12, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG)};
+static const gz_rmsg_field_t T_ENDED[] = {FX(2, 32), FX(4, 1), FX(6, 2), OV(8, 4, GZ_PSET_BYTES), FX(10, 1), OV(12, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG)};
 static const gz_rmsg_field_t T_ARCHIVED[] = {FX(2, 32), FL(4, 32, 1, GZ_SIGN_ARCHIVE_MAX)};
 #define NFIELDS(a) (sizeof (a) / sizeof (a)[0])
 
@@ -2903,7 +2928,7 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
         for (uint8_t q = 1; q < r->def.n_participants; q++)
             if (same(r->def.participants[q].contribution_key, g[1].v, 33)) j = q;
         if (!j || !saved_msg(e, r, g[2].v, g[2].len, GZ_SIGN_MSG_ACK, j, &m)) return 0;
-        r->acked |= bit(j);
+        gz_pset_add(&r->acked, j);
         return 1;
     }
     case GZ_SIGN_REC_ROUND_ENDED: {
@@ -2923,8 +2948,9 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
         outcome = g[1].v[0];
         r->why = g[4].v[0];
         if (e->cfg.host) {
-            if (outcome != GZ_SIGN_END_FAILED || !g[3].present) return 0;
-            r->state = GZ_SIGN_ROUND_FAILED; r->blamed = be32(g[3].v);
+            /* the pre-2b u32 is read as participants 0 .. 31 (SIGNING-64.md 7.6) */
+            if (outcome != GZ_SIGN_END_FAILED || !g[3].present || !gz_pset_get(&r->blamed, g[3].v, g[3].len)) return 0;   /* RULE:ENDED_BLAMED_SET */
+            r->state = GZ_SIGN_ROUND_FAILED;
             return 1;
         }
         switch (outcome) {
@@ -3015,8 +3041,8 @@ gz_status_t gz_sign_resume(gz_sign_t *e, gz_action_list_t *out, int *more)
         size_t before = out->count;
         if (r->state == GZ_SIGN_ROUND_FREE || r->seq > e->resume_seq) continue;            /* RULE:RESUME_LOADED_ONLY */
         if (e->cfg.host) {
-            if (r->state == GZ_SIGN_ROUND_ACTIVE) host_fail(e, r, 0, GZ_SIGN_WHY_HOST_RESTART, &em);   /* H13 */
-            else if (r->state == GZ_SIGN_ROUND_COMPLETE && r->acked == members_mask(r)) r->state = GZ_SIGN_ROUND_DONE;
+            if (r->state == GZ_SIGN_ROUND_ACTIVE) host_fail(e, r, none(), GZ_SIGN_WHY_HOST_RESTART, &em);   /* H13 */
+            else if (r->state == GZ_SIGN_ROUND_COMPLETE && all_acked(r)) r->state = GZ_SIGN_ROUND_DONE;
             /* The host pushes nothing else at start: members ask (contract v2 section 3). */
         } else if (r->state == GZ_SIGN_ROUND_ACTIVE && r->tier_state[r->tier] == GZ_SIGN_TIER_NONCES) {
             member_fail(e, r, GZ_SIGN_WHY_RESTARTED, &em);                                          /* RULE:RESTART_ANSWERS_ABORT */
@@ -3271,7 +3297,7 @@ gz_status_t gz_sign_cancel(gz_sign_t *e, const uint8_t scope[32], gz_action_list
     e->no_key = 0;
     if (e->cfg.host) {
         /* A cancel never leaves a round running (A9): failed, no outcome (the lobby ended), then aborts. */
-        if ((r = active_in(e, scope)) != NULL) host_fail_as(e, r, 0, GZ_SIGN_WHY_CANCELLED, 0, &em);   /* RULE:CANCEL_FAILS_ROUND */
+        if ((r = active_in(e, scope)) != NULL) host_fail_as(e, r, none(), GZ_SIGN_WHY_CANCELLED, 0, &em);   /* RULE:CANCEL_FAILS_ROUND */
     } else {
         /* The member erases its secret nonces under the scope; its records stay, and a round with
          * partial signatures out stays unresolved. */
@@ -3292,7 +3318,7 @@ gz_status_t gz_sign_member_left(gz_sign_t *e, const uint8_t scope[32], const uin
     size_t count, used;
     emit_t em;
     gz_sign_round_t *r;
-    uint32_t owes;
+    gz_pset_t owes;
     uint8_t j = 0;
     if (!e || !scope || !ckey || !out) return GZ_ERR_ARGUMENT;
     if (e->failed) return GZ_ERR_FAILED;
@@ -3302,11 +3328,11 @@ gz_status_t gz_sign_member_left(gz_sign_t *e, const uint8_t scope[32], const uin
     if (!j) return GZ_OK;
     /* It still owes nonces or partial signatures in the tier under way: silent at once (R7). */
     owes = members_missing(r, r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED);
-    if (!(owes >> j & 1u)) return GZ_OK;                                             /* RULE:LEFT_ONLY_WHILE_OWING */
+    if (!gz_pset_has(&owes, j)) return GZ_OK;                                             /* RULE:LEFT_ONLY_WHILE_OWING */
     count = out->count; used = out->used;
     em.out = out; em.st = GZ_OK; em.e = e;
     e->no_key = 0;
-    host_fail(e, r, bit(j), GZ_SIGN_WHY_MEMBER_LEFT, &em);
+    host_fail(e, r, gz_pset_one(j), GZ_SIGN_WHY_MEMBER_LEFT, &em);
     drop_keys(e);
     if (em.st != GZ_OK) { out->count = count; out->used = used; return fail_engine(e, em.st); }
     return GZ_OK;
@@ -3420,7 +3446,7 @@ int gz_sign_partials_out(const gz_sign_t *e, const uint8_t scope[32])
 }
 
 /* Reads only: no state changes, nothing is sent (a test build's node uses it, signslot.c). */
-int gz_sign_partials_missing(const gz_sign_t *e, const uint8_t scope[32], uint32_t *missing, int *last_tier)
+int gz_sign_partials_missing(const gz_sign_t *e, const uint8_t scope[32], gz_pset_t *missing, int *last_tier)
 {
     if (!e || !scope || !missing || !last_tier || !e->cfg.host) return 0;   /* RULE:PARTIALS_MISSING_HOST */
     for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {

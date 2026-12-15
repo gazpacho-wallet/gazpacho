@@ -1561,6 +1561,53 @@ static void test_sweep_retry_same_dest(void)
     CHECK_NO_NODE_ERROR(&H);
 }
 
+/* SIGNING-64.md 7.1: H1 reads each member's ack from the round's participant set, member j as participant
+ * j + 1 (the host, participant 0, never acks). Every member acked passes; any one member's ack missing fails
+ * with ACK_MISSING, whichever it is; a set holding the host and every member but the last is not every ack. */
+static void test_h1_acked_by_participant(void)
+{
+    gz_sign_round_t *r;
+    gz_fund_factory_t *f;
+    gz_sign_outcome_t o;
+    uint8_t check[32];
+    size_t at = 0;
+    new_host(2);
+    make_factory(11);
+    put_lobby(0);
+    r = put_round(0);
+    memset(r->id, 0xa3, 32);
+    put_funding(0, 0);
+    f = &node()->fund->fac[0];
+    f->mode = GZ_HOST_FUNDING_AUTO;
+    f->prev[0].script_len = 34; f->prev[0].script[0] = 0x51; f->prev[0].script[1] = 0x20;   /* a P2TR coin */
+    /* the wallet's signed funding: FUND_TX with one 64-byte witness item (as test_refusal_stops_funding) */
+    memcpy(SIGNED_FUND, FUND_TX, 4); at = 4; SIGNED_FUND[at++] = 0; SIGNED_FUND[at++] = 1;
+    memcpy(SIGNED_FUND + at, FUND_TX + 4, FUND_TX_LEN - 8); at += FUND_TX_LEN - 8;
+    SIGNED_FUND[at++] = 1; SIGNED_FUND[at++] = 64; memset(SIGNED_FUND + at, 0x77, 64); at += 64;
+    memcpy(SIGNED_FUND + at, FUND_TX + FUND_TX_LEN - 4, 4); at += 4;
+    SIGNED_FUND_LEN = at;
+    memset(check, 0xa4, 32);
+    memset(&o, 0, sizeof o);
+    o.kind = GZ_SIGN_OUTCOME_FUNDING;
+    o.scope = SCOPE;
+    o.check_id = check;
+    o.attempt = 1;
+    o.round_id = r->id;
+    r->acked = gz_pset_first(NMEMBERS + 1);
+    gz_pset_del(&r->acked, 0);                                   /* participants 1 .. NMEMBERS */
+    CHECK(gz_fd_h1(node(), &o) == GZ_H1_OK);
+    for (unsigned j = 1; j <= NMEMBERS; j++) {
+        gz_pset_del(&r->acked, j);
+        CHECK(gz_fd_h1(node(), &o) == GZ_H1_ACK_MISSING);
+        gz_pset_add(&r->acked, j);
+    }
+    r->acked = gz_pset_first(NMEMBERS);                          /* the host and members 1 .. NMEMBERS - 1 */
+    CHECK(gz_fd_h1(node(), &o) == GZ_H1_ACK_MISSING);
+    gz_pset_clear(&r->acked);
+    CHECK(gz_fd_h1(node(), &o) == GZ_H1_ACK_MISSING);
+    CHECK_NO_NODE_ERROR(&H);
+}
+
 /* rev162 H1: a Funding outcome that passes H1 but whose exit plan is refused must not sign, save or broadcast
  * the funding (D33: no factory funded without a recovery plan). Driven through the signing engine's real
  * outcome hook (sg_outcome), so the refusal's effect on the funding engine is what is tested. */
@@ -1577,7 +1624,7 @@ static void test_refusal_stops_funding(void)
     put_lobby(0);
     r = put_round(0);
     memset(r->id, 0xa1, 32);
-    r->acked = 0xffffffffu;
+    r->acked = gz_pset_first(32);
     put_funding(0, 0);
     f = &node()->fund->fac[0];
     f->mode = GZ_HOST_FUNDING_AUTO;
@@ -1636,7 +1683,7 @@ static void test_refusal_drops_whatever_signed(void)
     node()->slots[1].scope[0] ^= 0xff;                            /* another lobby of the host's */
     r = put_round(0);
     memset(r->id, 0xb1, 32);
-    r->acked = 0xffffffffu;
+    r->acked = gz_pset_first(32);
     put_funding(0, 0);
     f = &node()->fund->fac[0];
     f->mode = GZ_HOST_FUNDING_AUTO;
@@ -1939,6 +1986,7 @@ int main(void)
     test_load_hold_damage();
     test_sweep_retry_same_dest();
     test_refusal_stops_funding();
+    test_h1_acked_by_participant();
     test_live_after_lobby_closed();
     test_refusal_drops_whatever_signed();
     test_live_broadcast_lobby_closed();

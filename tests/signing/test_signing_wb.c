@@ -83,7 +83,7 @@ static void test_one_nonce(void)
     deliver_until_sent(&h, 1, GZ_SIGN_MSG_NONCES);
     gz_sign_round_t *r = round_of(&h, 1);
     int s, i = r ? item_of(r, 1, &s) : -1;
-    CHECK(r && i >= 0 && r->secnonce_serial[i] && (r->have_nonce[i] >> s & 1u));
+    CHECK(r && i >= 0 && r->secnonce_serial[i] && gz_pset_has(&r->have_nonce[i], (unsigned)s));
     if (r && i >= 0) {
         uint8_t nonce[66], sn[132];
         uint64_t made = h.p[1].e->counters[GZ_SIGN_COUNT_NONCES_MADE], serial = r->secnonce_serial[i];
@@ -98,9 +98,9 @@ static void test_one_nonce(void)
         r->secnonce_serial[i] = 0;                                        /* the secret gone, the slot filled */
         CHECK(make_nonce(h.p[1].e, r, i) == 0 && memcmp(nonce, r->nonce[i][s], 66) == 0);
         r->secnonce_serial[i] = serial;
-        r->have_nonce[i] &= ~bit((unsigned)s);                           /* the slot empty, the secret held */
+        gz_pset_del(&r->have_nonce[i], (unsigned)s);                           /* the slot empty, the secret held */
         CHECK(make_nonce(h.p[1].e, r, i) == 0 && memcmp(sn, r->secnonce[i].data, 132) == 0);
-        r->have_nonce[i] |= bit((unsigned)s);
+        gz_pset_add(&r->have_nonce[i], (unsigned)s);
         CHECK(h.p[1].e->counters[GZ_SIGN_COUNT_NONCES_MADE] == made);
         put_keys(h.p[1].e, took);
     }
@@ -118,7 +118,7 @@ static void test_one_partial(void)
     deliver_until_sent(&h, 1, GZ_SIGN_MSG_PARTIALS);
     gz_sign_round_t *r = round_of(&h, 1);
     int s, i = r ? item_of(r, 1, &s) : -1;
-    CHECK(r && i >= 0 && (r->have_psig[i] >> s & 1u) && !r->secnonce_serial[i]);
+    CHECK(r && i >= 0 && gz_pset_has(&r->have_psig[i], (unsigned)s) && !r->secnonce_serial[i]);
     if (r && i >= 0) {
         uint8_t out[32], psig[32];
         int illegal = g_illegal;
@@ -133,10 +133,10 @@ static void test_one_partial(void)
         CHECK(g_illegal == illegal && memcmp(psig, r->psig[i][s], 32) == 0);
         CHECK(h.p[1].e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == made);
         r->secnonce_serial[i] = 0;
-        r->have_psig[i] &= ~bit((unsigned)s);                            /* no secret, the slot empty (review B, L5) */
+        gz_pset_del(&r->have_psig[i], (unsigned)s);                            /* no secret, the slot empty (review B, L5) */
         CHECK(sign_item(h.p[1].e, r, i, out) == 0 && g_illegal == illegal && memcmp(psig, r->psig[i][s], 32) == 0);
         CHECK(h.p[1].e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == made);
-        r->have_psig[i] |= bit((unsigned)s);
+        gz_pset_add(&r->have_psig[i], (unsigned)s);
         put_keys(h.p[1].e, took);
     }
     h_free(&h);
@@ -152,12 +152,12 @@ static void test_no_unset_slot(void)
     while (h.nq && h_newest(&h, 0)->tier_state[0] != GZ_SIGN_TIER_SIGNED) h_deliver(&h, 0, 0);
     gz_sign_round_t *r = round_of(&h, 0);
     int s, i = r ? item_of(r, 2, &s) : -1;
-    CHECK(r && i >= 0 && r->have_nonce[i] == all_bits(&r->def.items[i]));
+    CHECK(r && i >= 0 && all_signers(&r->have_nonce[i], &r->def.items[i]));
     if (r && i >= 0) {
         int illegal = g_illegal;
-        r->have_nonce[i] &= ~bit((unsigned)s);                           /* member 2's slot unset, its bytes valid */
+        gz_pset_del(&r->have_nonce[i], (unsigned)s);                           /* member 2's slot unset, its bytes valid */
         CHECK(make_session(h.p[0].e, r, i) == 0);
-        r->have_nonce[i] |= bit((unsigned)s);
+        gz_pset_add(&r->have_nonce[i], (unsigned)s);
         CHECK(make_session(h.p[0].e, r, i) == 1 && g_illegal == illegal); /* the control */
     }
     h_free(&h);
@@ -278,15 +278,39 @@ static void test_definition_lines(void)
     h_free(&h);
 }
 
-/* The masks at their width: 32 participants. */
+/* E-SETS (SIGNING-64.md 7.1, 8.1): the engine's set helpers at their width, past the old 32-bit masks. */
 static void test_masks(void)
 {
     gz_sign_item_t it;
+    gz_sign_round_t *r = calloc(1, sizeof *r);
+    gz_pset_t s;
+    CHECK(r != NULL);
+    if (!r) return;
     memset(&it, 0, sizeof it);
-    CHECK(mask_n(0) == 0 && mask_n(1) == 1 && mask_n(31) == 0x7fffffffu && mask_n(32) == 0xffffffffu);
-    CHECK(bit(31) == 0x80000000u);
     it.n_signers = 32;
-    CHECK(all_bits(&it) == 0xffffffffu);
+    s = gz_pset_first(32);
+    CHECK(all_signers(&s, &it));
+    gz_pset_add(&s, 32);                                   /* one more than the item's signers */
+    CHECK(!all_signers(&s, &it));
+    it.n_signers = 65;                                     /* the 2b ceiling: positions 0 .. 64 */
+    CHECK(!all_signers(&s, &it));
+    s = gz_pset_first(65);
+    CHECK(all_signers(&s, &it) && gz_pset_has(&s, 64) && !gz_pset_has(&s, 65));
+    gz_pset_del(&s, 64);
+    CHECK(!all_signers(&s, &it));
+    /* members_of: every participant but the host; all_acked compares with it exactly */
+    r->def.n_participants = 66;
+    s = members_of(r);
+    CHECK(gz_pset_count(&s) == 65 && !gz_pset_has(&s, 0) && gz_pset_has(&s, 1) && gz_pset_has(&s, 65) && !gz_pset_has(&s, 66));
+    r->acked = s;
+    CHECK(all_acked(r));
+    gz_pset_del(&r->acked, 64);
+    CHECK(!all_acked(r));
+    gz_pset_add(&r->acked, 64); gz_pset_add(&r->acked, 0);   /* the host is not a member */
+    CHECK(!all_acked(r));
+    s = none();
+    CHECK(gz_pset_empty(&s) && gz_pset_lowest(&s) == -1);
+    free(r);
 }
 
 /* ---- review A ---- */
@@ -623,10 +647,10 @@ static void test_padded_ack(void)
         CHECK(r != NULL);
         if (!r) { h_free(&h); continue; }
         if (fits) {
-            CHECK(r->acked == 2u && r->state == GZ_SIGN_ROUND_DONE && h.p[0].n_recs == recs + 1);
+            CHECK(SET_IS(r->acked, 2u) && r->state == GZ_SIGN_ROUND_DONE && h.p[0].n_recs == recs + 1);
             CHECK(h.p[0].recs[recs].type == GZ_SIGN_REC_ACK_RECEIVED && h.p[0].recs[recs].len <= GZ_SIGN_REC_ACK_MAX);
         } else {
-            CHECK(r->acked == 0 && r->state == GZ_SIGN_ROUND_COMPLETE && h.p[0].n_recs == recs);
+            CHECK(SET_IS(r->acked, 0) && r->state == GZ_SIGN_ROUND_COMPLETE && h.p[0].n_recs == recs);
             CHECK(h.p[0].e->counters[GZ_SIGN_COUNT_REJECTED] == rejected + 1);
         }
         CHECK(h_restart(&h, 0) == GZ_OK && !h.p[0].e->failed);                     /* a saved record is always loadable */
@@ -757,12 +781,13 @@ static void test_record_bounds(void)
         /* round_ended: a member's Aborted with its abort; the host's with whom it blames */
         gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
         em.out = &list; em.st = GZ_OK; em.e = e;
-        save_ended_of(e, r.id, 0xffffffffu, 1, msg, GZ_SIGN_MAX_SMALL_MSG, GZ_SIGN_END_ABORTED, 9, &em);
+        { gz_pset_t all = gz_pset_first(GZ_PSET_BITS);   /* the largest field 8: 32 bytes */
+          save_ended_of(e, r.id, &all, 1, msg, GZ_SIGN_MAX_SMALL_MSG, GZ_SIGN_END_ABORTED, 9, &em); }
         CHECK(em.st == GZ_OK && list.count == 1);
         if (em.st == GZ_OK && list.count == 1) {
             const gz_record_t *rec = list.slots[0].u.save.records;
             gz_rmsg_got_t got[8];
-            CHECK(rec[0].bytes.len == GZ_SIGN_REC_ENDED_MAX - (g ? GZ_SIGN_FIELD(4u) : 0) &&
+            CHECK(rec[0].bytes.len == GZ_SIGN_REC_ENDED_MAX - (g ? GZ_SIGN_FIELD(GZ_PSET_BYTES) : 0) &&
                   gz_rmsg_fields(rec[0].bytes.data, rec[0].bytes.len, T_ENDED, NFIELDS(T_ENDED), got, NULL) == GZ_RMSG_OK);
         }
     }
@@ -1515,9 +1540,9 @@ static void test_excuse_only_released(void)
         *o = *r;
         o->id[0] ^= 1; o->why = 0;
         for (int t = 0; t < o->def.n_tiers; t++) o->tier_state[t] = GZ_SIGN_TIER_NONCES;
-        CHECK(abort_blame(e, r, 1, 6) == bit(1));
+        CHECK(SET_IS(abort_blame(e, r, 1, 6), 2u));
         o->tier_state[0] = GZ_SIGN_TIER_SIGNED;
-        CHECK(abort_blame(e, r, 1, 6) == 0);
+        CHECK(SET_IS(abort_blame(e, r, 1, 6), 0));
         memset(o, 0, sizeof *o);
     }
     h_free(&h);

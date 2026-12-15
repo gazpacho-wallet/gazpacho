@@ -211,7 +211,7 @@ int gz_fd_h1(gz_node_t *c, const gz_sign_outcome_t *o)
     memset(&in, 0, sizeof in);
     memcpy(in.scope, o->scope, 32);
     in.n_members = (size_t)r->def.n_participants - 1;
-    for (size_t j = 0; j < in.n_members; j++) acked[j] = (uint8_t)((r->acked >> (j + 1)) & 1u);
+    for (size_t j = 0; j < in.n_members; j++) acked[j] = (uint8_t)gz_pset_has(&r->acked, (unsigned)(j + 1));
     in.acked = acked;
     in.n_nodes = r->def.n_items;
     for (size_t i = 0; i < in.n_nodes; i++) ok[i] = r->have_final[i] ? 1 : 0;

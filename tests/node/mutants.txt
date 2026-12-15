@@ -932,3 +932,8 @@ s-a-discovery	core/node/discovery.c	|| o.tree_design 	|| 0
 d2-round-not-yet	core/node/signslot.c	    if (o->tree_design == 2) return sg_refuse_begin(c, h, "sign-begin-refused-design2", out);	    (void)0;
 d2-member-not-yet	core/node/signslot.c	    if (h.terms->tree_design == 2) {	    if (0) {
 # untested d2-member-not-yet: reached only by a proposal in a design-2 lobby, which no host of this build sends (its own begin refuses, d2-round-not-yet); B9-2 builds the proposal and its test
+# --- Slice 2b piece 1 (SIGNING-64.md 7.1): participant sets in the node
+s2b-close-ready-any	core/node/closeslot.c	    if (!gz_pset_empty(&short_of)) return GZ_OK;	    (void)short_of;
+s2b-close-ready-host	core/node/closeslot.c	    gz_pset_del(&all, 0);	    (void)0;
+s2b-close-answered-resends	core/node/closeslot.c	if (!gz_pset_has(&e->answered, j) && (st = host_send_check	if ((st = host_send_check
+s2b-h1-acked-off-by-one	core/node/fundslot.c	gz_pset_has(&r->acked, (unsigned)(j + 1))	gz_pset_has(&r->acked, (unsigned)j)

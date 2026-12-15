@@ -1130,16 +1130,16 @@ static void sg_test_move(gz_node_t *c, gz_action_list_t *out, size_t from, size_
 
 static int sg_test_abort(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out, gz_status_t *st)
 {
-    uint32_t miss = 0;
+    gz_pset_t miss;
     int last = 0, j = 0;
     gz_sign_round_t *r = NULL;
     size_t n0, n1, n2, first_out;
     if (!c->cfg.test_abort_after_partials || c->sg_test_aborted || ev->kind != GZ_EVENT_MESSAGE_RECEIVED ||
         ev->u.message.kind != GZ_KIND_ROUND_PARTIAL_SIGS ||
-        !gz_sign_partials_missing(c->sign, ev->u.message.scope, &miss, &last) || !last || !miss ||
-        (miss & (miss - 1)) != 0)
+        !gz_sign_partials_missing(c->sign, ev->u.message.scope, &miss, &last) || !last ||
+        gz_pset_count(&miss) != 1)
         return 0;
-    while (!(miss >> j & 1u)) j++;
+    j = gz_pset_lowest(&miss);
     for (int k = 0; k < GZ_SIGN_MAX_ROUNDS && !r; k++)
         if (c->sign->rounds[k].state == GZ_SIGN_ROUND_ACTIVE &&
             memcmp(c->sign->rounds[k].def.outer_digest, ev->u.message.scope, 32) == 0)
@@ -1177,7 +1177,8 @@ static int sg_test_abort(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *o
                       r->attempt, NULL, 0);
     }
     if (*st == GZ_OK)
-        *st = sg_line(c, out, "test-abort-after-partials cancel", ev->u.message.scope, NULL, " missing=", miss, NULL, 0);
+        *st = sg_line(c, out, "test-abort-after-partials cancel", ev->u.message.scope, NULL, " missing=",
+                      j < 64 ? (uint64_t)1 << j : 0, " index=", (uint64_t)j);
     return 1;
 }
 #endif

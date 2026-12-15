@@ -187,10 +187,10 @@ static int d2w_verify(void *ctx, const uint8_t *signed_tx, size_t len, uint64_t 
 }
 
 /* commit0 (G2): the host's channel engine, and each member's. */
-static int d2w_commit0(w_builder_t *b, uint32_t g, const gz_sign_round_t *r, uint32_t *missing)
+static int d2w_commit0(w_builder_t *b, uint32_t g, const gz_sign_round_t *r, gz_pset_t *missing)
 {
     (void)b; (void)r;
-    if (g == 0) { *missing = D2W->host_missing; return D2W->host_missing == 0; }
+    if (g == 0) { *missing = gz_pset_of_u32(D2W->host_missing); return D2W->host_missing == 0; }
     uint32_t k = D2W->c0_calls[g]++;
     if (D2W->c0_no >> g & 1u) return 0;
     if (D2W->c0_late >> g & 1u) return k > 0;

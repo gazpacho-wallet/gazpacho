@@ -8,6 +8,7 @@
 #define GAZPACHO_NODE_EXIT_H
 
 #include "gazpacho/exit_engine.h"
+#include "gazpacho/pset.h"
 #include "gazpacho/tree.h"
 
 #include <stddef.h>
@@ -86,7 +87,7 @@ typedef struct {
     uint8_t check_id[32];
     int payments_paused;
     uint32_t n_members;
-    uint32_t ready, answered;  /* host: bit j for member j (1-based) */
+    gz_pset_t ready, answered; /* host: member j (1-based) is in the set */
     uint64_t feerate;          /* host: the check's rate, sat/kvB */
     uint64_t fee_sat;          /* host: the close's fee at that rate, once a check is out */
     uint32_t end_height;       /* E: the factory's end */

@@ -91,13 +91,13 @@ static void close_json(gz_jw *w, const gz_node_close_view_t *v)
         gz_jw_kint(w, "fee_sat", (int64_t)v->fee_sat);
         gz_jw_key(w, "members_ready");
         gz_jw_arr(w);
-        for (uint32_t j = 1; j <= v->n_members && j < 32; j++)
-            if (v->ready & (1u << j)) gz_jw_int(w, j);
+        for (uint32_t j = 1; j <= v->n_members && j < GZ_PSET_BITS; j++)
+            if (gz_pset_has(&v->ready, j)) gz_jw_int(w, j);
         gz_jw_end_arr(w);
         gz_jw_key(w, "members_not_ready");
         gz_jw_arr(w);
-        for (uint32_t j = 1; j <= v->n_members && j < 32; j++)
-            if ((v->answered & (1u << j)) && !(v->ready & (1u << j))) {
+        for (uint32_t j = 1; j <= v->n_members && j < GZ_PSET_BITS; j++)
+            if (gz_pset_has(&v->answered, j) && !gz_pset_has(&v->ready, j)) {
                 gz_jw_obj(w);
                 gz_jw_kint(w, "member", j);
                 gz_jw_knull(w, "reason");   /* the reason is in the host's output lines, not kept */
