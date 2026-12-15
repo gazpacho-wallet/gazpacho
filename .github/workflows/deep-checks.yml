@@ -31,7 +31,8 @@ name: Deep checks
 # queue. Within a run the suites run one after another (sanitizers and tsan,
 # valgrind and its constant-time job, OpenSSL then msan, fuzz, mutation,
 # regtest). A stage holds at most 3 runners in the nightly run, 2 in a
-# dispatched run and 1 in a pull request's smoke set.
+# dispatched run and 1 in a pull request's smoke set, and one deep-checks run
+# goes at a time, in the order they were made (see concurrency below).
 #
 # The nightly run is due at 05:17 UTC (00:17 in New York in winter), but
 # GitHub often starts scheduled runs hours late. It runs one share of the
@@ -96,22 +97,29 @@ on:
     paths:
       - .github/workflows/deep-checks.yml
       - tools/deep-checks.py
+      - tools/mutant_lists.py
 
 # Read-only token; no job uses a secret.
 permissions:
   contents: read
 
-# Three groups, each one run at a time, never cancelling a running one: the
-# nightly runs, the dispatched runs, and the smoke sets of pull requests. A
-# dispatch never waits behind a nightly run. GitHub keeps only one waiting run
-# per group, so a dispatch made while another dispatch waits replaces it (the
-# one replaced shows as cancelled). A nightly run holds at most 3 runners, a
-# dispatched run 2 and a smoke set 1, so the deep checks never hold more than
-# 6 of the 20, and CI and the merge queue always have 14.
+# One deep-checks run at a time, in the order they were made, none cancelled
+# (since 2026-12-15, ci-flow). Before, three groups (nightly, dispatch, smoke)
+# could run side by side, up to 6 runners, while the merge queue waited for
+# runners; and GitHub keeps only one waiting run per concurrency group, so a
+# dispatch made while another waited replaced it (13 of 53 dispatches from
+# 2026-12-10 to 12-15 show as cancelled). So GitHub's group is per smoke set
+# of one pull request (a newer push's smoke set waits there; a third replaces
+# the second, both made stale by the newest commit) and per run otherwise,
+# and the queue is the plan's first step, "Wait for the earlier deep-checks
+# runs": it waits, on one runner, until every deep-checks run made before
+# this one has finished. A run holds at most 3 runners (nightly), 2
+# (dispatch) or 1 (smoke) once it starts, plus one per run waiting behind it.
+# Revert: the group expression before this change, and drop that step.
 concurrency:
   group: >-
-    ${{ github.event_name == 'pull_request' && 'deep-checks-smoke'
-    || github.event_name == 'schedule' && 'deep-checks-nightly' || 'deep-checks-dispatch' }}
+    deep-checks-${{ github.event_name == 'pull_request'
+    && format('smoke-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: false
 
 # Every third-party action is pinned to a full commit SHA; the comment names
@@ -120,8 +128,10 @@ jobs:
   plan:
     name: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    # actions: read, for the nightly run to see whether merge-queue runs wait
+    # The queue (up to 4 h 30 min) and the merge-queue wait (up to 60 min), within
+    # GitHub's 6 h per job.
+    timeout-minutes: 355
+    # actions: read, to see the earlier deep-checks runs and whether merge-queue runs wait
     permissions:
       contents: read
       actions: read
@@ -140,6 +150,41 @@ jobs:
       mutation: ${{ steps.plan.outputs.mutation }}
       mutation_count: ${{ steps.plan.outputs.mutation_count }}
     steps:
+      - name: Wait for the earlier deep-checks runs (one run at a time, 4 h 30 min at most)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          # The queue: every deep-checks run made before this one (a smaller run
+          # id) and not completed is ahead of it, whatever its event or ref. The
+          # first in line never waits for a later one, so the queue cannot lock.
+          # A failed lookup is tried again; after 10 in a row the run goes ahead
+          # (with a warning) rather than hang. After 4 h 30 min it fails, saying
+          # so: it is never dropped silently.
+          errors=0
+          for i in $(seq 1 270); do
+            if ahead=$(gh run list -R "$GITHUB_REPOSITORY" --workflow deep-checks.yml --limit 200 \
+                 --json databaseId,status,event,headBranch \
+                 --jq "[.[] | select(.status != \"completed\" and .databaseId < $RUN_ID)]
+                       | map(\"\\(.databaseId) \\(.event) \\(.headBranch) \\(.status)\") | join(\", \")"); then
+              errors=0
+              if [ -z "$ahead" ]; then
+                [ "$i" -eq 1 ] && echo "no earlier deep-checks run is open" \
+                  || echo "Waited $(( i - 1 )) min for the earlier deep-checks runs" >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+              [ $(( (i - 1) % 10 )) -eq 0 ] && echo "waiting for the earlier deep-checks runs: $ahead"
+            else
+              errors=$(( errors + 1 ))
+              if [ "$errors" -ge 10 ]; then
+                echo "::warning::cannot list the deep-checks runs (10 tries); starting without waiting"
+                exit 0
+              fi
+            fi
+            sleep 60
+          done
+          echo "::error::earlier deep-checks runs still open after 4 h 30 min ($ahead); dispatch this one again later"
+          exit 1
       - name: Let a waiting merge queue go first (nightly run, 60 min at most)
         if: github.event_name == 'schedule'
         env:
@@ -166,6 +211,7 @@ jobs:
           SELECT: ${{ inputs.select || 'all' }}
           BASE: ${{ inputs.base || 'main' }}
           NAMES: ${{ inputs.names || '' }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           # The smoke set: a short fuzz run, one small mutation tool, regtest; 1 runner at a time.
           DEADLINE=
@@ -177,7 +223,11 @@ jobs:
             # and the deadline counts from the start, not from the clock.
             PAR=3; SHARDS=0; FUZZ_SECONDS=600; SELECT=all; NAMES=
             now=$(date -u +%s)
-            due=$(( now - (5 * 3600 + 17 * 60) ))
+            # The share counts from when GitHub made the run, not from the end of
+            # its wait for earlier deep-checks runs (the plan's first step).
+            made=$(gh run view "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" --json createdAt --jq .createdAt 2>/dev/null) \
+              && made=$(date -u -d "$made" +%s 2>/dev/null) && [ "$made" -le "$now" ] || made=$now
+            due=$(( made - (5 * 3600 + 17 * 60) ))
             night=$(( due / 86400 % 3 ))
             DEADLINE=$(( now + 390 * 60 ))
             case $night in
