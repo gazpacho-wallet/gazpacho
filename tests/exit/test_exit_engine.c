@@ -7036,7 +7036,7 @@ static void test_w3_deadlines(void)
     gz_xb_deadline_t dl[3], got[GZ_XB_MAX_DEADLINES], many[GZ_XB_MAX_DEADLINES + 1];
     size_t n = 0, len = 0, at;
     static const uint8_t FMT[1] = { GZ_XB_FORMAT };
-    static const gz_xe_port_t locked = { NULL, NULL, NULL, NULL };
+    static const gz_xe_port_t locked = { NULL, NULL, NULL, NULL, NULL };
     w3_bundle(1);
     memset(dl, 0, sizeof dl);
     dl[0] = (gz_xb_deadline_t){ GZ_XB_DL_PAYMENT, 51, 2, 900144, 900104 };
