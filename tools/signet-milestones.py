@@ -293,6 +293,58 @@ def lobby_port(seed, path=EPHEMERAL_RANGE):
     return None
 
 
+# ---------------------------------------------------------------- addresses (BIP 173, BIP 350)
+
+BECH32_CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
+BECH32M_CONST = 0x2BC830A3
+
+
+def _bech32_polymod(values):
+    gen = (0x3B6A57B2, 0x26508E6D, 0x1EA119FA, 0x3D4233DD, 0x2A1462B3)
+    chk = 1
+    for v in values:
+        b = chk >> 25
+        chk = (chk & 0x1FFFFFF) << 5 ^ v
+        for i in range(5):
+            chk ^= gen[i] if (b >> i) & 1 else 0
+    return chk
+
+
+def address_script(address, hrp):
+    """The output script a segwit address pays (BIP 173 for version 0, BIP 350 for 1 to 16), checked
+    against the network's prefix `hrp` ("tb" signet, "bcrt" regtest). ValueError for anything else: the
+    driver never guesses a script."""
+    a = address.lower()
+    if address != a and address != address.upper():
+        raise ValueError("mixed case address")
+    pos = a.rfind("1")
+    if a[:pos] != hrp or len(a) > 90 or len(a) - pos - 1 < 7:
+        raise ValueError("not a %s1 segwit address: %s" % (hrp, address))
+    try:
+        data = [BECH32_CHARSET.index(c) for c in a[pos + 1:]]
+    except ValueError:
+        raise ValueError("not a bech32 address: %s" % address)
+    const = _bech32_polymod([ord(c) >> 5 for c in hrp] + [0] + [ord(c) & 31 for c in hrp] + data)
+    ver, body = data[0], data[1:-6]
+    if ver > 16 or const != (1 if ver == 0 else BECH32M_CONST):
+        raise ValueError("bad checksum or version: %s" % address)
+    acc, bits, prog = 0, 0, []
+    for v in body:
+        acc, bits = (acc << 5) | v, bits + 5
+        while bits >= 8:
+            bits -= 8
+            prog.append((acc >> bits) & 0xFF)
+    if bits >= 5 or (acc & ((1 << bits) - 1)):
+        raise ValueError("bad padding: %s" % address)
+    if not 2 <= len(prog) <= 40 or (ver == 0 and len(prog) not in (20, 32)):
+        raise ValueError("bad witness program length: %s" % address)
+    return bytes([ver + 0x50 if ver else 0, len(prog)] + prog).hex()
+
+
+class PortBusy(RuntimeError):
+    pass
+
+
 # Every program this driver started (World._spawn), whichever World started it: whatever ends the
 # driver (a check that failed, NetworkDown past the patience, any exception), main() stops those still
 # running, so no host or member is left running without its driver (F8, signet run 3).
@@ -900,7 +952,12 @@ class Backend:
             time.sleep(pause)
 
     def coin_path(self, address, script):
-        return "/address/%s/utxo" % address
+        """The coin wait's question: /scripthash/H/utxo, the path the programs' chain port asks
+        (ports/chain/esplora.c), so every server that serves the programs serves the driver too (not
+        every Esplora server answers /address/: D-signetrun3-6). H is the script's sha256, reversed."""
+        if not script:
+            raise RuntimeError("the coin's script is unknown for %s: the coin wait needs it" % address)
+        return "/scripthash/%s/utxo" % hashlib.sha256(bytes.fromhex(script)).digest()[::-1].hex()
 
     fund_cmd, change, fund_timeout_s = "", None, 600
 
@@ -1089,9 +1146,6 @@ class RegtestBackend(Backend):
     def script_of(self, address):
         return self.nodes[0].script_of(address)
 
-    def coin_path(self, address, script):
-        return "/scripthash/%s/utxo" % hashlib.sha256(bytes.fromhex(script)).digest()[::-1].hex()
-
     def stop(self):
         for t in getattr(self, "timers", []):
             t.cancel()
@@ -1191,7 +1245,7 @@ class SignetBackend(Backend):
         return self.run_fund_cmd(address, sat)
 
     def script_of(self, address):
-        return None
+        return address_script(address, "tb")
 
     def stop(self):
         pass

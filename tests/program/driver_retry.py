@@ -465,6 +465,71 @@ def gate_checks(d, work):
         check(g.f is None, "no --start-gap-s: no gate (no lock taken)")
 
 
+def raw_tx(script_hex, value):
+    """A one-input, one-output transaction (no witness) paying `value` to the script: hex."""
+    out = value.to_bytes(8, "little") + bytes([len(script_hex) // 2]) + bytes.fromhex(script_hex)
+    return (b"\x02\x00\x00\x00" + b"\x01" + b"\x11" * 32 + b"\x00\x00\x00\x00" + b"\x00" + b"\xfd\xff\xff\xff"
+            + b"\x01" + out + b"\x00\x00\x00\x00").hex()
+
+
+def coin_checks(d, work):
+    """The coin wait asks /scripthash/H/utxo (the programs' chain port's path), on signet as on regtest:
+    a server that answers only that path (emzy.de answered /address/ with 404, D-signetrun3-6) serves
+    the driver too. The address's script is decoded from the address itself (BIP 173, BIP 350)."""
+    vectors = (("BC1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7KV8F3T4", "bc", "0014751e76e8199196d454941c45d1b3a323f1433bd6"),
+               ("tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7", "tb",
+                "00201863143c14c5166804bd19203356da136c985678cd4d27a1b8c6329604903262"),
+               ("tb1pqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesf3hn0c", "tb",
+                "5120000000c4a5cad46221b2a187905e5266362b99d5e91c6ce24d165dab93e86433"),
+               ("bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080", "bcrt", "0014751e76e8199196d454941c45d1b3a323f1433bd6"))
+    got = [d.address_script(a, h) for a, h, _ in vectors]
+    check(got == [x for _, _, x in vectors], "addresses to scripts: BIP 173 and BIP 350 vectors (%s)" % got)
+    for what, a, h in (("a version-0 address with a bech32m checksum",
+                        "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kvfeyt2", "tb"),   # not a valid address under either rule
+                       ("a version-1 address with a bech32 checksum (BIP 350 invalid)",
+                        "tb1pw508d6qejxtdg4y5r3zarqfsj6c3", "tb"),
+                       ("another network's address", "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", "tb"),
+                       ("mixed case", "tb1Qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7", "tb"),
+                       ("a changed character", "tb1pqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesf3hn0d", "tb")):
+        try:
+            d.address_script(a, h)
+            why = None
+        except ValueError as e:
+            why = str(e)
+        check(why is not None, "address refused: %s (%s)" % (what, why))
+    addr, script = vectors[2][0], vectors[2][2]
+    sh = d.hashlib.sha256(bytes.fromhex(script)).digest()[::-1].hex()
+    rec = Rec()
+    b = d.SignetBackend(work, rec, "", None, 120, 60, servers=(("https://a.example/api", "a.example"),
+                                                                 ("https://b.example/api", "b.example")))
+    raw = raw_tx(script, 100000)
+    txid = d.hashlib.sha256(d.hashlib.sha256(bytes.fromhex(raw)).digest()).digest()[::-1].hex()
+    asked = []
+
+    def ask(src, path, data=None):
+        asked.append((src, path))
+        if path == "/scripthash/%s/utxo" % sh:
+            return 200, json.dumps([{"txid": txid, "vout": 0, "value": 100000,
+                                     "status": {"confirmed": True, "block_height": 335323}}])
+        if path == "/tx/%s/hex" % txid:
+            return 200, raw
+        return 404, "<html>404 Not Found</html>"          # /address/...: what emzy.de's nginx answered
+    b._ask = ask
+    b.pause_s = 0.1
+    check(b.script_of(addr) == script and b.coin_path(addr, script) == "/scripthash/%s/utxo" % sh,
+          "signet: the coin's script from its address, its path /scripthash/H/utxo (H its sha256, reversed)")
+    coin = b.wait_coin(addr, b.script_of(addr), 100000)
+    check(coin == (txid, 0, script, ["a.example", "b.example"], 1)
+          and not any("/address/" in p for _, p in asked) and len({s for s, _ in asked}) == 2,
+          "signet: the coin found through /scripthash/ on both servers, /address/ never asked (%s)" % (coin,))
+    try:
+        b.coin_path(addr, None)
+        why = None
+    except RuntimeError as e:
+        why = str(e)
+    check(why is not None, "no script: the coin wait refuses to start (never asks /address/) (%s)" % why)
+
+
 def unit(work):
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
@@ -472,6 +537,7 @@ def unit(work):
     server_checks(d)
     ledger_checks(d, os.path.join(work, "ledger"))
     start_checks(d, os.path.join(work, "start"))
+    coin_checks(d, os.path.join(work, "coin"))
     open_checks(d, os.path.join(work, "open"))
     gate_checks(d, os.path.join(work, "gate"))
     return check.result("program_driver_retry", work)
