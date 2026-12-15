@@ -251,6 +251,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c16-code" title="Code">Code</a>
 <a class="sec" href="#c16-hand-over" title="Hand-over">Hand-over</a>
 <a class="sec" href="#c16-added-after-the-third-m1a-review" title="Added after the third M1a review">Added after the third M1a review</a>
+<a class="sec" href="#c16-added-after-the-2026-12-10-signet-stop" title="Added after the 2026-12-10 signet stop">Added after the 2026-12-10 signet stop</a>
+<a class="sec" href="#c16-added-with-replacement-cycling-2026-12-1" title="Added with replacement cycling (2026-12-10)">Added with replacement cycling (2026-12-10)</a>
 <a class="ch" href="#c17">Testing</a>
 <a class="sec" href="#c17-principles" title="Principles">Principles</a>
 <a class="sec" href="#c17-on-github-on-every-pull-request-and-ever" title="On GitHub, on every pull request and every push to `main`">On GitHub, on every pull request and every push to `main`</a>
@@ -826,6 +828,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li>The imported tree code still has open design issues upstream.</li>
 <li>Gathering many people to sign at once, with people who join and never sign.</li>
 <li>Privacy: a host sees all of its members' payments.</li>
+<li><strong>Replacement cycling</strong> (Antoine Riard's disclosure of 16 October 2023, which gives CVE-2023-40231 to CVE-2023-40234; those records are reserved, never published). An attacker evicts a deadline transaction's fee child, then double-spends the evicting transaction, every block until the deadline passes. Our defence: a fresh txid every block, a fee climb per payment across all its steps, starting at max(estimate, 0.11 sat/vB) and doubling per block lost (schedule C), with the budget split per step and each dated step held to its share; secret scanning; deadline margins; and a cap. A coin-holder's claim is protected against cycling up to about 390,000 sat (with a thin margin at that size), and against the keyless-anchor pin only from about 203,000 sat at d = 1, tested when the payment is accepted at <code>htlc_protect_rate</code> (10 sat/vB). Outside that range, and for any member without a coin, a claim counts toward <code>UNPROTECTED_MAX</code>. Griefing is cheap: it costs the attacker only about 0.3 to 0.4 times the fees it makes the honest party burn. Unattacked, a 4-step path costs about 126 sat. The risk is worst in an empty mempool at the 0.1 sat/vB floor and for a path started late. See <code>docs/THREAT-MODEL.md</code> 2.9 and <code>spec/exit.md</code> 5.4; for builders, <code>docs/ENGINEERING-CHECKLIST.md</code> items 35 to 37.</li>
+<li><strong>Public chain servers stop answering.</strong> On 2026-12-10 one stopped answering the build server mid-run (apparently a rate limit) and ended a signet run. Every network call retries, resumes and fails over (<code>docs/ENGINEERING-CHECKLIST.md</code> items 33 and 34).</li>
 </ol></div></details>
 <details id="c1-8-practical-facts"><summary>8. Practical facts</summary><div class="body"><ul>
 <li>Builds and tests run on Gazpacho's own build server, in one folder. The server used earlier is left to the SuperScalar session.</li>
@@ -10022,6 +10026,27 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
     a fault that exercises it.</p>
 </li>
 </ol></div></details>
+<details id="c16-added-after-the-2026-12-10-signet-stop"><summary>Added after the 2026-12-10 signet stop</summary><div class="body"><p>On 2026-12-10 the Slice 1.5 signet run stopped on day 1, before any factory formed (every coin was recovered). One public chain server stopped answering the build server mid-run, apparently a rate limit, and a single failed request ended every driver. The earlier run on 2026-12-09 had stopped at the same step for the same reason.</p>
+<ol>
+<li>
+<p><strong>Never depend on one public chain server.</strong> Every chain read and every broadcast has at least two servers of different operators configured, and a fallback order. A server that stops answering is a normal event, not a fatal one. Tools that poll keep their load low: a long poll interval, small scans, one run funded at a time.</p>
+</li>
+<li>
+<p><strong>Every network call retries, resumes and fails over.</strong> A timeout, a refused connection, an unreachable network or a server error (<code>URLError</code>, <code>OSError</code> and the like) means "ask again, later or elsewhere", with a bounded backoff. It never ends the run. A step that is interrupted can be resumed, and a record such as "started" is written only after the thing it records has happened. Each such path has a test with a server that drops connections for a while (a regtest look-alike), and the test asserts that the run finishes with the right amounts.</p>
+</li>
+</ol></div></details>
+<details id="c16-added-with-replacement-cycling-2026-12-1"><summary>Added with replacement cycling (2026-12-10)</summary><div class="body"><p>Owner decision C542: "record it all wherever it helps". The threat is <code>docs/THREAT-MODEL.md</code> 2.9, and the rules are <code>spec/exit.md</code> 5.4.</p>
+<ol>
+<li>
+<p><strong>A stuck transaction is never rebroadcast as identical bytes.</strong> A node that already knows a txid does not announce it again, so after a cycle the miner never sees it. Each block, and after each seen eviction, send a fresh txid to several operators.</p>
+</li>
+<li>
+<p><strong>Fee climbs belong to the payment, not to one step.</strong> The climb, the budget and the stake follow the whole dated path a payment's date depends on, from its first missing tree step to its claim. The climb starts at max(estimate, 0.11 sat/vB), doubles per block lost, and reads the estimate afresh every block; the budget is one per path with a rolling share (T − paid) / k per step, and a dated step never spends past its share, because one shared budget can be drained. Every output the code claims or times out is scanned in mempools, on servers outside the host's operator, for a revealed payment secret.</p>
+</li>
+<li>
+<p><strong>Fee and deadline code is tested against the attack.</strong> Any change to bumping, deadlines or claim caps runs the regtest cycling attacker (<code>spec/exit.md</code> 11.4, CYC-1 to CYC-6b) in an empty mempool at the 0.1 sat/vB floor, where the attack is cheapest, and asserts amounts: who paid what, and whether the stake was taken.</p>
+</li>
+</ol></div></details>
 </section>
 <section class="chapter" id="c17"><h2>Testing</h2><p class="desc">What runs today and where; then the plan, each item with its milestone.</p><p class="file">Testing · <code>docs/TESTING.md</code></p>
 <div class="intro"><p>How Gazpacho is shown to work. Two parts, kept apart on purpose:</p>
@@ -14295,7 +14320,7 @@ docs/      plan, assessment, user guides
 <p>The owner calls today's build <strong>the first milestone</strong> and the full feature set <strong>the real 1.0</strong> (tentative Q21 (a), 2026-12-09; <code>full-scope/README.md</code> 1.1). This file lists every measure of the specifications and design notes that exists only because of the first milestone's choices, every place it is marked, and what replaces it. The marker is defined in <code>spec/PROTOCOL.md</code> 14 and in <code>CONTRIBUTING.md</code>; <code>tools/check-milestone-marks.py</code> checks that every marker has its row in section 2 and every row its marker.</p>
 <p><strong>How to read a marker.</strong> The rule it marks stays in force for the first milestone. It is not a design for the real 1.0: a design for the real 1.0 starts from the file named under "Designed in", never from the marked text.</p>
 <p><strong>Old release names.</strong> "1.0.0" in the specifications means the first milestone; "1.1.0" names features now in the real 1.0. Where such a statement is itself a measure it is marked; the other mentions are labels (<code>spec/PROTOCOL.md</code> 14).</p></div>
-<details id="c31-1-the-measures"><summary>1. The measures</summary><div class="body"><p>21 measures, 66 markers.</p>
+<details id="c31-1-the-measures"><summary>1. The measures</summary><div class="body"><p>21 measures, 68 markers.</p>
 <div class="tw"><table>
 <thead>
 <tr>
@@ -14370,7 +14395,7 @@ docs/      plan, assessment, user guides
 <td><code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/04-rotation-laddering.md</code> 10</td>
 <td>K &gt; 1 sales (full-scope 02), spec first</td>
 <td>Owner decision 5; Q21 (a), row 270</td>
-<td>MT-14, MT-21, MT-22, MT-23, MT-49</td>
+<td>MT-14, MT-21, MT-22, MT-23, MT-49, MT-61</td>
 </tr>
 <tr>
 <td>No liquidity sales; receiving room fixed for the factory's life</td>
@@ -14433,7 +14458,7 @@ docs/      plan, assessment, user guides
 <td><code>docs/full-scope/05-member-cap.md</code> 6.2</td>
 <td>05's payout counting, then the 64-member stage</td>
 <td>—</td>
-<td>MT-32</td>
+<td>MT-32, MT-62</td>
 </tr>
 <tr>
 <td>Release names: "1.0.0" is the first milestone, "1.1.0" holds real-1.0 features</td>
@@ -15213,7 +15238,9 @@ docs/      plan, assessment, user guides
 </table></div>
 <p>| MT-56 | <code>spec/terms.md</code> section 3 | type 40's "absent: INTERIM": a lobby without term 40 still forms | INTERIM lobbies formed beside design-2 lobbies | INTERIM factories still form at zero balance while the INTERIM branch exists | every lobby design 2; a terms record without type 40 refused | <code>docs/design-2026-12/DESIGN-2-BUILD.md</code> 2.4 | with the INTERIM branch (MT-19) | Owner decision 1 |
 | MT-57 | <code>docs/notes/d2-open.md</code> section 4.1 | each member channel's c reserved in the creation round's batch; no later round opens a channel | One channel per member per factory, opened only in the creation round | K = 1 and no sales | liquidity sales opening further channels in later rounds, each with a fresh c | <code>docs/full-scope/02-liquidity-sales.md</code> 4 | with sales | Owner decision 5 |
-| MT-58 | <code>docs/notes/d2-open.md</code> section 10 | switch S-C: the L8 stand-in stop kept for payments from B9b to B9d | The payment stop stand-in kept as a second lock | Two independent changes before any member balance, while real factories hold real channels | the factory's own <code>host_stop_credit</code> bounding payments | <code>docs/notes/d2-open.md</code> 8 | B9d | Owner decision 1 |</p></div></details>
+| MT-58 | <code>docs/notes/d2-open.md</code> section 10 | switch S-C: the L8 stand-in stop kept for payments from B9b to B9d | The payment stop stand-in kept as a second lock | Two independent changes before any member balance, while real factories hold real channels | the factory's own <code>host_stop_credit</code> bounding payments | <code>docs/notes/d2-open.md</code> 8 | B9d | Owner decision 1 |</p>
+<p>| MT-61 | <code>docs/design-2026-12/SIGNING-64.md</code> section 9 | section 3's round sizes and 7.2's engine ceilings, counted for one-member advanceless trees | One member per leaf (K = 1) | Owner decision 5 and 9: with no sales and every interior level fixed, a round signs only the creation tree and its payouts | item and slot counts with shared leaves (K &gt; 1), their sale steps and the timed layer if taken in, recomputed before any K &gt; 1 round | <code>docs/full-scope/02-liquidity-sales.md</code> 4; <code>docs/full-scope/03-timed-levels.md</code> 4 | Slice 6a's spec | Owner decision 5; Q21 (a), row 270 |
+| MT-62 | <code>docs/design-2026-12/SIGNING-64.md</code> section 7.8 | the host's term maximum and the member's accepted maximum held at the largest size proven on signet | Member cap of 23 (about 10 with payouts) | Plan draft 5, Slice 2b's interim cap (B-R2-L3): the engine supports 64 before any 64-member factory has run on signet | 64 members once Slice 7's signet run graduates; 127 only after its measurements | <code>docs/full-scope/05-member-cap.md</code> 11 | Slice 7's graduation | rows 19, 111, 117 |</p></div></details>
 <details id="c31-3-not-marked-here-places-an-open-pull-re"><summary>3. Not marked here: places an open pull request rewrites</summary><div class="body"><p>Pull request #215 (the leaf-kickoff payout, proposed, draft) rewrites <code>spec/exit.md</code> 3.1, 3.3, 6.4 and 6.5 and <code>spec/safety-rule.md</code> C5 to C8. Markers there would collide with it, so these are listed in #215's body instead, to be marked when it merges (by #215 or the next pull request touching those sections), and numbered then:</p>
 <div class="tw"><table>
 <thead>
