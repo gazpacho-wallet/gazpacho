@@ -92,7 +92,8 @@ typedef struct {
 /* The bid for the next step at `tip`, with k levels still missing (k >= 1),
  * the estimate now, the package's vsize (the step and its child) and the
  * step's own fee. `reserve` is kept inside the share for the increments a
- * seen eviction may still add (5.4 rule 5). 1, or 0 for bad arguments. */
+ * seen eviction may still add (5.4 rule 5). 1, or 0 for bad arguments or a
+ * tip past the path's date (D-cyc-8: the dated rule stops there). */
 int gz_xc_bid(const gz_xc_path_t *p, uint32_t tip, uint32_t k, uint32_t estimate, uint32_t vsize, uint64_t parent_fee,
               uint64_t reserve, gz_xc_bid_t *b);
 

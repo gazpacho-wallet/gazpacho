@@ -140,6 +140,17 @@ static void test_bid(void)
     /* late: the share grows to 90% */
     CHECK(gz_xc_bid(&p, 1031, 4, 0, V, 17, 16, &b));
     CHECK(b.limit == 22500 - 16 && b.fee == 22484);
+    /* past the date the dated rule stops (D-cyc-8): a bid at the date, none after */
+    CHECK(gz_xc_bid(&p, 1034, 4, 0, V, 17, 16, &b));
+    CHECK(!gz_xc_bid(&p, 1035, 4, 0, V, 17, 16, &b));
+    /* a start rate so high that r0 x 2^L passes 64 bits: saturated, not wrapped (rev260a L2) */
+    {
+        gz_xc_path_t q;
+        CHECK(gz_xc_begin(&q, 100000, 1034, 6, 1000, 4, 0x80000000u));
+        q.L = 33;
+        CHECK(gz_xc_bid(&q, 1010, 4, 0, V, 17, 16, &b));
+        CHECK(b.rate == (uint64_t)1 << 40);
+    }
 }
 
 static void test_evict_and_servers(void)

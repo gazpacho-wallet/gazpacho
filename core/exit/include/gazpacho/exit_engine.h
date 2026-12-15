@@ -567,6 +567,7 @@ typedef struct {
         uint32_t n_ring;
     } dc[GZ_XE_MAX_STEPS];
     uint8_t unprot_noted;                      /* exit_dated_unprotected given this incarnation */
+    uint8_t past_noted;                        /* exit_dated_past given for this date (D-cyc-8) */
     uint8_t child_buf[GZ_XE_MAX_BUMP];
 } gz_xe_t;
 

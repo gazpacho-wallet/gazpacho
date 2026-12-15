@@ -1226,6 +1226,7 @@ void gz_xe_set_dated(gz_xe_t *x, const gz_xe_dated_t *d)
 {
     if (!x) return;
     memset(&x->dated, 0, sizeof x->dated);
+    x->past_noted = 0;
     if (d && d->stake) x->dated = *d;
     if (!x->dated.stake) { x->path_on = 0; return; }
     if (x->path_on) {                              /* a new stake or date: the climb and what was paid stay */
@@ -1268,7 +1269,9 @@ static uint32_t step_height(const gz_xe_t *x, size_t i)
 /* What step i's wallet children cost the path once the step is confirmed:
  * the fee of the child that confirmed it when it is one of ours; nothing when
  * the anchor-only child or another party's child did; the most any of ours
- * paid when that is not known (the path never under-counts what it spent). */
+ * paid when that is not known, or when the spender is not among the children
+ * remembered and more were sent (the ring wrapped: perhaps an older child of
+ * ours, rev260a M1), so the path never under-counts what it spent (D-cyc-4). */
 static uint64_t dated_paid_step(const gz_xe_t *x, size_t i)
 {
     const gz_xe_fact_t *f = &x->anchor[i];
@@ -1277,7 +1280,9 @@ static uint64_t dated_paid_step(const gz_xe_t *x, size_t i)
     if (!f->known || f->conf == 0) return x->dc[i].max_fee;
     for (uint32_t k = 0; k < n; k++)
         if (memcmp(x->dc[i].ring_txid[k], f->spender, 32) == 0) return x->dc[i].ring_fee[k];
-    return 0;                                      /* the anchor-only child, or a child not ours */
+    if (memcmp(f->spender, x->plan.step[i].child_txid, 32) == 0) return 0;   /* the anchor-only child */
+    if (x->dc[i].n_ring > GZ_XE_DATED_RING) return x->dc[i].max_fee;     /* out of the ring: counted as ours */
+    return 0;                                      /* a child not ours */
 }
 
 static int dated_ours(const gz_xe_t *x, size_t i, const uint8_t txid[32])
@@ -1337,6 +1342,7 @@ static int dated_child_ok(gz_xe_t *x, size_t i, const uint8_t *tx, size_t len, u
     uint8_t want[36];
     uint64_t sum = 0, v;
     const uint8_t *script;
+    if (tx_vsize(x, tx, len) > GZ_XC_CHILD_VSIZE) return 0;   /* the fee was sized on 153 vB (rev260a L5) */
     if (!gz_xe_strip_witness(tx, len, x->work2, sizeof x->work2, &bl, &wit) || !gz_tx_parse(x->work2, bl, &info)) return 0;
     if (info.version != 3 || info.locktime != lock || info.n_in < 2) return 0;
     outpoint_of(x, K_ANCHOR, i, &ao);
@@ -1392,6 +1398,23 @@ static gz_status_t dated_fallback(gz_xe_t *x, size_t i, gz_action_list_t *out)
     return GZ_OK;
 }
 
+/* Past the path's date (D-cyc-8): the dated rule stops, failing closed. The
+ * stake the path defended is lost or no longer this path's to defend, so no
+ * wallet child and no bid: the anchor-only child once a tip, as for an
+ * undated step, and exit_dated_past once. */
+static gz_status_t dated_past(gz_xe_t *x, size_t i, gz_action_list_t *out)
+{
+    gz_status_t st;
+    if (!x->past_noted) {
+        x->past_noted = 1;
+        if ((st = log_note(x, out, "exit_dated_past")) != GZ_OK) return st;
+    }
+    x->dc[i].pushed = 1;
+    x->dc[i].tip = x->tip;
+    if (!x->st[i].bcast_known || x->st[i].last_bcast != x->tip) return send_step(x, i, out);
+    return GZ_OK;
+}
+
 /* Step i of a dated path (5.4 rules 1 to 5): at each new tip a wallet child
  * with a fresh txid at the bid, and at once on a seen eviction. */
 static gz_status_t dated_push(gz_xe_t *x, size_t i, gz_action_list_t *out)
@@ -1408,6 +1431,7 @@ static gz_status_t dated_push(gz_xe_t *x, size_t i, gz_action_list_t *out)
     uint8_t txid[32];
     gz_status_t st;
     gz_action_t a;
+    if (x->tip > x->dated.date) return dated_past(x, i, out);
     if (!x->port.child || !pkg_paid(x, s->tx, s->len, in, 0, &outs) || !(anchor = anchor_value(x, i)))
         return dated_fallback(x, i, out);
     fp = in - outs;                                /* the step's own fee, its anchor not counted */

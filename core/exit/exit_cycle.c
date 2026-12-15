@@ -69,9 +69,10 @@ int gz_xc_bid(const gz_xc_path_t *p, uint32_t tip, uint32_t k, uint32_t estimate
 {
     uint64_t start, climb, share;
     if (!p || !b || k == 0 || vsize == 0 || p->stake == 0) return 0;
+    if (tip > p->date) return 0;                                    /* past the date: not dated (D-cyc-8) */
     start = gz_xc_start_rate(estimate);                             /* the estimate read afresh at every tip */
     climb = (uint64_t)gz_xc_start_rate(p->r0);
-    if (p->L >= GZ_XC_MAX_DOUBLE || climb << p->L > RATE_CAP) climb = RATE_CAP;
+    if (p->L >= GZ_XC_MAX_DOUBLE || climb > (RATE_CAP >> p->L)) climb = RATE_CAP;   /* saturates, never wraps */
     else climb <<= p->L;                                            /* x2 per block lost (schedule C) */
     if (start > climb) climb = start;
     b->rate = climb;

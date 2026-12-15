@@ -334,6 +334,19 @@ dated-no-rederive ## exit_engine.c ## if (dated(x) && x->path_on) { ## if (0) {
 dated-no-coin-counted ## exit_engine.c ## return dated_fallback(x, i, out);      /* no coin, or locked: an outcome */ ## { x->port_refused++; return dated_fallback(x, i, out); }
 dated-unprotected-silent ## exit_engine.c ## return log_note(x, out, "exit_dated_unprotected"); ## return GZ_OK;
 dated-first-anchor-only ## exit_engine.c ## return dated(x) ? dated_push(x, i, out) : send_step(x, i, out); ## return send_step(x, i, out);
+# review A of #260 (rev260a M1-M3, L1, L2, L5)
+dated-ring-wrap-zero ## exit_engine.c ## if (x->dc[i].n_ring > GZ_XE_DATED_RING) return x->dc[i].max_fee; ## if (0) return x->dc[i].max_fee;
+dated-foreign-max ## exit_engine.c ##     return 0;                                      /* a child not ours */ ##     return x->dc[i].max_fee;
+dated-k-noextra ## exit_engine.c ## *k = missing + x->dated.extra_levels; ## *k = missing;
+dated-lock-forward ## exit_engine.c ## lock--; ## lock++;
+dated-anchoronly-evicts ## exit_engine.c ## && memcmp(af->spender, s->child_txid, 32) != 0 && memcmp(af->spender, x->dc[i].evicted ## && memcmp(af->spender, x->dc[i].evicted
+dated-blocks-one ## exit_engine.c ## blocks = x->dated.date > x->tip ? x->dated.date - x->tip : 1u; ## blocks = 1u;
+dated-past-bids ## exit_engine.c ## if (x->tip > x->dated.date) return dated_past(x, i, out); ## if (0) return dated_past(x, i, out);
+dated-past-silent ## exit_engine.c ## if ((st = log_note(x, out, "exit_dated_past")) != GZ_OK) return st; ## (void)0;
+dated-past-every-tip ## exit_engine.c ##     if (!x->past_noted) {\n        x->past_noted = 1; ##     if (1) {\n        x->past_noted = 1;
+dated-child-vsize ## exit_engine.c ## if (tx_vsize(x, tx, len) > GZ_XC_CHILD_VSIZE) return 0; ## (void)0;
+cyc-bid-past-date ## exit_cycle.c ## if (tip > p->date) return 0; ## (void)0;
+cyc-climb-wraps ## exit_cycle.c ## climb > (RATE_CAP >> p->L) ## climb << p->L > RATE_CAP
 # --- B0-1: the kickoff payout in the walk, its budget, the spike bump
 b0-1-walk-skips-kp ## exit_engine.c ##     for (k = 0; k <= L; k++) {\n        if (node_conf(x, k) >= 1) continue; ##     for (k = 0; k < L; k++) {\n        if (node_conf(x, k) >= 1) continue;
 b0-1-below-not-kp ## exit_engine.c ## if (k + 1u == L && (j = pay_on_input(x, L)) >= 0) return x->held.p[j].own_amount; ## 
