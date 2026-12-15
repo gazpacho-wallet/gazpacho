@@ -300,6 +300,12 @@ b010-bump-child-only ## exit_engine.c ## vd = gz_fc_judge_bump(pfee, bid, x->fee
 b010-bump-no-gain-limit ## exit_engine.c ## vd = gz_fc_judge_bump(pfee, bid, x->fee_cap, gain); ## vd = gz_fc_judge_bump(pfee, bid, x->fee_cap, UINT64_MAX);
 b010-bump-never-refused ## exit_engine.c ##     if (vd == GZ_FC_ASK) {\n        /* asked once ##     if (0) {\n        /* asked once
 b010-bump-fee-child ## exit_engine.c ## gz_fc_package(pfee, bid), vd, gain, h->txid, ## bid, vd, gain, h->txid,
+
+# --- void_funding (spec/exit.md C-9, register row 232)
+void-end-twice ## exit_engine.c ## if (x->ended) { *refused = GZ_XE_REFUSED_STARTED; return GZ_OK; }               /* RULE-EXIT:VOID_END_ONCE */ ## (void)0;
+void-end-how-close ## exit_engine.c ## if ((st = ended_rec(x, GZ_XE_END_VOID_FUNDING, buf, sizeof buf, &r)) != GZ_OK ## if ((st = ended_rec(x, GZ_XE_END_ALL_SIGNED_CLOSE, buf, sizeof buf, &r)) != GZ_OK
+void-end-not-saved ## exit_engine.c ## if ((st = ended_rec(x, GZ_XE_END_VOID_FUNDING, buf, sizeof buf, &r)) != GZ_OK || (st = save(out, &r, 1)) != GZ_OK) ## if ((st = ended_rec(x, GZ_XE_END_VOID_FUNDING, buf, sizeof buf, &r)) != GZ_OK)
+void-load-needs-start ## exit_engine.c ## if (v.data[0] == GZ_XE_END_ALL_SIGNED_CLOSE || v.data[0] == GZ_XE_END_VOID_FUNDING) { ## if (v.data[0] == GZ_XE_END_ALL_SIGNED_CLOSE) {
 # --- B0-1: the kickoff payout in the walk, its budget, the spike bump
 b0-1-walk-skips-kp ## exit_engine.c ##     for (k = 0; k <= L; k++) {\n        if (node_conf(x, k) >= 1) continue; ##     for (k = 0; k < L; k++) {\n        if (node_conf(x, k) >= 1) continue;
 b0-1-below-not-kp ## exit_engine.c ## if (k + 1u == L && (j = pay_on_input(x, L)) >= 0) return x->held.p[j].own_amount; ## 

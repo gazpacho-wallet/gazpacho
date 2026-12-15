@@ -26,13 +26,14 @@ add_test(NAME funding_isolation
           --allow ${PROJECT_SOURCE_DIR}/tools/funding-allowed-calls.txt
           $<TARGET_FILE:gazpacho_funding> --sources ${CMAKE_C_COMPILER} ${GZ_FUNDING_SCAN_FLAGS} ${GZ_FUNDING_SOURCES})
 
-foreach(t test_funding test_funding_model)
+foreach(t test_funding test_funding_model test_funding_guard)
   add_executable(${t} ${GZ_FUNDING_TESTS}/${t}.c)
   target_link_libraries(${t} PRIVATE gazpacho_funding)
   target_compile_options(${t} PRIVATE ${GZ_NEW_CODE_WARNINGS})
 endforeach()
 add_test(NAME funding COMMAND test_funding)
 add_test(NAME funding_model COMMAND test_funding_model 300)
+add_test(NAME funding_guard COMMAND test_funding_guard)
 
 # Every decoder (the three records, a command, the chain events and the
 # transaction walker) under hostile bytes: never an error but CORRUPT at
