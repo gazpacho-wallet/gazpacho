@@ -350,8 +350,7 @@ cyc-bid-past-date-only ## exit_cycle.c ## if ((uint64_t)tip + k > p->date) retur
 cyc-climb-wraps ## exit_cycle.c ## climb > (RATE_CAP >> p->L) ## climb << p->L > RATE_CAP
 # review B of #260 (rev260b H1, M1-M3, L1-L4)
 cyc-room-ignored ## exit_cycle.c ## if (unit > room / k) return 0; ## (void)room;
-cyc-room-stake ## exit_cycle.c ## room = late > p->paid ? late - p->paid : 0; ## room = p->stake > p->paid ? p->stake - p->paid : 0;
-cyc-room-unpaid ## exit_cycle.c ## room = late > p->paid ? late - p->paid : 0; ## room = late;
+cyc-room-stake ## exit_cycle.c ## else room = late; ## else room = p->stake;
 dated-unspent-counted ## exit_engine.c ## if (!f->known) return f->watched && f->synced ? 0 : x->dc[i].max_fee; ## if (!f->known) return x->dc[i].max_fee;
 dated-ring-boundary ## exit_engine.c ## if (x->dc[i].n_ring > GZ_XE_DATED_RING) return x->dc[i].dropped_max; ## if (x->dc[i].n_ring > GZ_XE_DATED_RING + 1u) return x->dc[i].dropped_max;
 dated-ring-dearest ## exit_engine.c ## if (x->dc[i].n_ring > GZ_XE_DATED_RING) return x->dc[i].dropped_max; ## if (x->dc[i].n_ring > GZ_XE_DATED_RING) return x->dc[i].max_fee;
@@ -367,7 +366,7 @@ dated-past-never-renoted ## exit_engine.c ## if (x->dated.stake && x->dated.dead
 # review C of #260 (rev260c H1, L2, the refusal branch)
 cyc-path-one-step ## exit_cycle.c ## if (unit > room / k) return 0; ## if (unit > room) return 0;
 cyc-path-ge ## exit_cycle.c ## if (unit > room / k) return 0; ## if (unit >= room / k) return 0;
-cyc-last-late ## exit_cycle.c ## if (k == 1 || p->paid) room = p->stake > p->paid ? p->stake - p->paid : 0; ## (void)0;
+cyc-last-late ## exit_cycle.c ## if (k == 1 || p->paid) room = p->stake > p->paid ? p->stake - p->paid : 0; ## if (0) room = 0;
 cyc-last-every ## exit_cycle.c ## if (k == 1 || p->paid) room = p->stake ## if (k >= 1 || p->paid) room = p->stake
 cyc-last-unpaid ## exit_cycle.c ## if (k == 1 || p->paid) room = p->stake > p->paid ? p->stake - p->paid : 0; ## if (k == 1 || p->paid) room = p->stake;
 # Review D of #260: the sunk-cost room once anything is paid (H1), the k = 2 boundary before (L1), every level at the largest remaining start fee (L2).

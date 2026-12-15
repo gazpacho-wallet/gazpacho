@@ -93,8 +93,8 @@ int gz_xc_bid(const gz_xc_path_t *p, uint32_t tip, uint32_t k, uint32_t estimate
      * (the anchor-only child, unprotected): never part of the path paid and
      * then dropped while the rest still fits (rev260c H1, rev260d H1) */
     late = p->stake / 100u * GZ_XC_LATE_PCT + p->stake % 100u * GZ_XC_LATE_PCT / 100u;
-    room = late > p->paid ? late - p->paid : 0;
     if (k == 1 || p->paid) room = p->stake > p->paid ? p->stake - p->paid : 0;
+    else room = late;                                               /* nothing paid yet */
     unit = level_fee > b->start_fee ? level_fee : b->start_fee;
     if (unit > room / k) return 0;
     b->fee = b->climb_fee > b->start_fee ? b->climb_fee : b->start_fee;
