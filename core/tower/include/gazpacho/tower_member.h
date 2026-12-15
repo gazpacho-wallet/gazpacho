@@ -153,7 +153,7 @@ typedef int (*gz_twm_session_journal_fn)(void *ctx, const gz_twm_session_rec *r)
 /* A new session t toward tower_key: the public key comes from the signer,
  * the record is journalled (journal must not be NULL), and only then is the
  * session usable. t is allocated by the program, wallet-wide, and never
- * reused in an epoch. [MILESTONE-ONLY] MT-71 (docs/notes/keys.md 14): the
+ * reused in an epoch. [MILESTONE-ONLY] MT-73 (docs/notes/keys.md 14): the
  * program allocates t until the signer keeps its own state; a rolled-back
  * journal can then reuse a t and link two towers (privacy, not money). Real
  * 1.0: the signer allocates t per tower (0x0804, S1-7).

@@ -370,6 +370,11 @@ static int chp_gate(void *ctx, uint64_t owed_held, uint64_t owed_new)
     const chp_chan_t *k = ctx;
     gz_zb_t z;
     if (!k || !k->node) return 0;
+    /* spec/exit.md C-9: while the factory's funding is reorganised out or void, no update credits the member,
+     * the test build's stand-in gate included (one that moves only the host's side still passes). Asked here,
+     * per update, never in the gate at the open and at a start (gate_passed): a stop that a burial lifts must
+     * not leave the channel refused for good after a restart in the middle. */
+    if (owed_new > owed_held && gz_fd_payments_stopped(k->node, k->scope)) return 0;  /* RULE-NODE:GUARD_STOPS_CREDIT */
     z = chp_zb(k->node, k, owed_held, owed_new);
     if (z == GZ_ZB_GATE_FAILED && k->role == GZ_CH_SIDE_MEMBER) return GZ_CHE_GATE_FAILED;   /* RULE-NODE:CN18_GATE_ANSWER */
     return z == GZ_ZB_OK;
@@ -1794,6 +1799,25 @@ static gz_status_t refused(gz_action_list_t *out, gz_bytes_t cmd, const char *re
     return np_command_result_p(out, cmd, 409, "refused", params);
 }
 
+uint64_t gz_chp_member_held(gz_node_t *c, const uint8_t scope[32])
+{
+    chp_t *p;
+    uint64_t sum = 0;
+    if (!c->chp_on || !scope) return 0;
+    p = P(c);
+    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {
+        chp_chan_t *k = &p->ch[i];
+        if (!k->used || !k->active || k->role != GZ_CH_SIDE_MEMBER || memcmp(k->scope, scope, 32) != 0) continue;
+        /* its balance, and the payments it offered that are not resolved: still its own until fulfilled */
+        uint64_t b = gz_che_member_balance(&k->e);
+        for (uint32_t j = 0; j < k->e.p.own_state.n_htlcs && j < GZ_CH_MAX_HTLC; j++)
+            if (!k->e.p.own_state.htlcs[j].offered_by_host)                          /* RULE-NODE:LOST_COUNTS_OFFERED */
+                b = b + k->e.p.own_state.htlcs[j].amount < b ? UINT64_MAX : b + k->e.p.own_state.htlcs[j].amount;
+        sum = sum + b < sum ? UINT64_MAX : sum + b;
+    }
+    return sum;
+}
+
 /* The member's channel payments go over: the first bound one. */
 static chp_chan_t *pay_channel(chp_t *p)
 {
@@ -1811,6 +1835,9 @@ static const char *pay_gate(gz_node_t *c, chp_chan_t **kp)
     if (!p->pay_on || !k) return "no_channel";
     if (!paid_slot(p, k) || k->on_chain || k->e.p.failed || k->e.p.stopped) return "not_live";
     if (gz_che_frozen(&k->e)) return "not_live";   /* CN-18: payments stopped */   /* RULE-NODE:CN18_PAY_STOP */
+
+    if (gz_fd_payments_stopped(c, k->scope)) return "not_live";   /* spec/exit.md C-9: RULE-NODE:GUARD_STOPS_PAY_CALL */
+    if (gz_fd_payments_unsure(c, k->scope)) return "not_live";    /* after a start, the chain's first answer: RULE-NODE:GUARD_UNSURE_PAY */
     if (!k->have_link) return "host_offline";
     return NULL;
 }

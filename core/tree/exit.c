@@ -59,6 +59,12 @@ int64_t gz_exit_unlock_by(int64_t E, uint32_t d, uint32_t n_missing, int tree_la
     return gz_exit_leave_by(E, d, n_missing, c);
 }
 
+int gz_exit_close_answer_ok(uint32_t D, const gz_exit_consts_t *c, uint32_t blocks)
+{
+    if (!c) return 0;
+    return (uint64_t)blocks >= ((uint64_t)D + 3u) * c->A + c->M_host;                          /* RULE:S3_CLOSE_ANSWER_FLOOR */
+}
+
 int gz_exit_signing_check(int64_t E, uint32_t d, int64_t funding_deadline, const gz_exit_consts_t *c)
 {
     return gz_exit_leave_by(E, d, d + 3, c) >= funding_deadline + (int64_t)c->B + 1;

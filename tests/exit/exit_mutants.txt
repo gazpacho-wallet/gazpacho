@@ -177,7 +177,7 @@ j1-keep-dead ## exit_engine.c ##         return !factory_ended_or_dead; ##      
 # first also by RD2-4's spare assertion on regtest, DESIGN-2-BUILD.md 4.4 mutant 20).
 h2-force-from-force-by ## exit_force.c ## (early_ok || (tip >= m->spare_by && tip >= p->wind_down)) ## (early_ok || (tip >= m->force_by && tip >= p->wind_down))
 h2-wind-down-ignored ## exit_force.c ## (early_ok || (tip >= m->spare_by && tip >= p->wind_down)) ## (early_ok || (tip >= m->spare_by))
-h2-early-never ## exit_force.c ## int early_ok = s->asked_leave || s->chan_failed; ## int early_ok = 0;
+h2-early-never ## exit_force.c ## int early_ok = req || s->chan_failed; ## int early_ok = 0;
 h2-spare-by-no-s-spare ## exit_force.c ## (uint64_t)k->S_spare + n_host * k->A + k->M_host ## n_host * k->A + k->M_host ## 1
 h2-spare-by-no-sweep-allowance ## exit_force.c ## (uint64_t)k->S_spare + n_host * k->A + k->M_host ## (uint64_t)k->S_spare + (uint64_t)n_tree * k->A + k->M_host
 h2-spare-by-no-margin ## exit_force.c ## (uint64_t)k->S_spare + n_host * k->A + k->M_host ## (uint64_t)k->S_spare + n_host * k->A
@@ -197,15 +197,15 @@ h2-decode-dates-trusted ## exit_force.c ## na != m->notice_at || sb != m->spare_
 h2-decode-order ## exit_force.c ## if (i && m->member <= out->m[i - 1].member) return 0; ## (void)0;
 h2-decode-steps ## exit_force.c ## if (m->depth == 0 || m->depth >= GZ_TREE_MAX_DEPTH || m->n_tree > m->depth + 2u) return 0; ## if (m->depth == 0 || m->depth >= GZ_TREE_MAX_DEPTH) return 0;
 h2-wrap-unchecked ## exit_force.c ##     if (b > a) { *bad = 1; return 0; } ##     (void)bad;
-h2-notice-never ## exit_force.c ## if (!m->notified && !s->forcing && !s->asked_leave && (tip >= m->notice_at || s->chan_failed)) { ## if (0) {
+h2-notice-never ## exit_force.c ## if (!m->notified && !s->forcing && !req && (tip >= m->notice_at || s->chan_failed)) { ## if (0) {
 h2-notice-at-spare-by ## exit_force.c ## (tip >= m->notice_at || s->chan_failed)) { ## (tip >= m->spare_by || s->chan_failed)) {
-h2-notice-repeated ## exit_force.c ## if (!m->notified && !s->forcing && !s->asked_leave && ## if (!s->forcing && !s->asked_leave &&
-h2-notice-to-leaver ## exit_force.c ## if (!m->notified && !s->forcing && !s->asked_leave && ## if (!m->notified && !s->forcing &&
+h2-notice-repeated ## exit_force.c ## if (!m->notified && !s->forcing && !req && ## if (!s->forcing && !req &&
+h2-notice-to-leaver ## exit_force.c ## if (!m->notified && !s->forcing && !req && ## if (!m->notified && !s->forcing &&
 h2-notice-chan-failed-waits ## exit_force.c ## (tip >= m->notice_at || s->chan_failed)) { ## (tip >= m->notice_at)) {
 h2-force-without-notice ## exit_force.c ## int told = m->notified && tip > m->notified_at; ## int told = 1;
 h2-force-in-notice-block ## exit_force.c ## int told = m->notified && tip > m->notified_at; ## int told = m->notified && tip >= m->notified_at;
-h2-leaver-needs-notice ## exit_force.c ## int at_once = s->asked_leave || s->chan_failed; ## int at_once = s->chan_failed;
-h2-failed-waits-lead ## exit_force.c ## int at_once = s->asked_leave || s->chan_failed; ## int at_once = s->asked_leave;
+h2-leaver-needs-notice ## exit_force.c ## int at_once = req || s->chan_failed; ## int at_once = s->chan_failed;
+h2-failed-waits-lead ## exit_force.c ## int at_once = req || s->chan_failed; ## int at_once = req;
 h2-nobody-at-once ## exit_force.c ## if (at_once || lead) { ## if ((at_once && 0) || lead) {
 h2-notice-why-unchecked-enc ## exit_force.c ## if (!buf || why > GZ_XF_WHY_CHANNEL_FAILED || force_from > force_by) return 0; ## if (!buf || force_from > force_by) return 0;
 h2-notice-order-unchecked-enc ## exit_force.c ## if (!buf || why > GZ_XF_WHY_CHANNEL_FAILED || force_from > force_by) return 0; ## if (!buf || why > GZ_XF_WHY_CHANNEL_FAILED) return 0;
@@ -217,21 +217,21 @@ h2-cap-unchecked ## exit_force.c ## if (cap < 3u * (size_t)p->n) return 0; ## if
 h2-lead-zero ## exit_force.c ## || k->B == 0 || k->notice_lead == 0) ## || k->B == 0)
 h2-noticed-twice ## exit_force.c ## if (!p || i >= p->n || p->m[i].notified) return GZ_XF_ARGUMENT; ## if (!p || i >= p->n) return GZ_XF_ARGUMENT;
 h2-noticed-height ## exit_force.c ## p->m[i].notified_at = tip; ## p->m[i].notified_at = tip + 1;
-h2-encode-no-notices ## exit_force.c ## if (!told) return at; ## return at;
-h2-decode-notices-ignored ## exit_force.c ## if (r == 1) { ## if (0) {
+h2-encode-no-notices ## exit_force.c ## if (told) { ## if (0 && told) {
+h2-decode-notices-ignored ## exit_force.c ## if (r == 1) { ## if (0) { ## 1
 h2-decode-notice-member ## exit_force.c ## if (j == n || out->m[j].member != who || out->m[j].notified) return 0; ## if (j == n || out->m[j].notified) return 0;
 h2-decode-notice-repeat ## exit_force.c ## if (j == n || out->m[j].member != who || out->m[j].notified) return 0; ## if (j == n || out->m[j].member != who) return 0;
 h2-decode-notice-empty ## exit_force.c ## if (v.len == 0 || v.len % GZ_XF_NOTICE_LEN) return 0; ## if (v.len % GZ_XF_NOTICE_LEN) return 0;
 h2-decode-notice-ragged ## exit_force.c ## if (v.len == 0 || v.len % GZ_XF_NOTICE_LEN) return 0; ## if (v.len == 0) return 0;
-h2-decode-unknown-field ## exit_force.c ## if (!a || type > 10 || (type & 1u)) return 0; ## if (!a) return 0;
-h2-decode-field-12 ## exit_force.c ## if (!a || type > 10 || (type & 1u)) return 0; ## if (!a || type > 12 || (type & 1u)) return 0;
+h2-decode-unknown-field ## exit_force.c ## if (!a || type > 12 || (type & 1u)) return 0; ## if (!a) return 0;
+h2-decode-field-14 ## exit_force.c ## if (!a || type > 12 || (type & 1u)) return 0; ## if (!a || type > 14 || (type & 1u)) return 0;
 h2-end-loss-balance-enc ## exit_force.c ## if (!scope || !buf || balance > capacity) return 0; ## if (!scope || !buf) return 0;
 h2-end-loss-balance-dec ## exit_force.c ## if (*balance > *capacity) return 0; ## (void)0;
 h2-end-loss-no-balance ## exit_force.c ##     gz_put_u64(v, balance);\n    if (!put(buf, cap, &at, 6, v, 8)) return 0;\n ##     gz_put_u64(v, capacity);\n    if (!put(buf, cap, &at, 6, v, 8)) return 0;\n
 h2-start-after-force-by ## exit_force.c ## int in_time = tip <= m->force_by; ## int in_time = 1;
 h2-start-until-e ## exit_force.c ## int in_time = tip <= m->force_by; ## int in_time = tip < p->end_height;
 h2-no-start-at-force-by ## exit_force.c ## int in_time = tip <= m->force_by; ## int in_time = tip < m->force_by;
-h2-leaver-after-force-by ## exit_force.c ## if (!s->forcing && in_time && (early_ok ## if (!s->forcing && (in_time || s->asked_leave) && (early_ok
+h2-leaver-after-force-by ## exit_force.c ## if (!s->forcing && in_time && (early_ok ## if (!s->forcing && (in_time || req) && (early_ok
 h2-lead-ignored ## exit_force.c ## int lead = told && tip >= ready; ## int lead = told && (tip >= ready || 1);
 h2-lead-one-short ## exit_force.c ## int lead = told && tip >= ready; ## int lead = told && tip + 1 >= ready;
 h2-lead-shortened-at-force-by ## exit_force.c ## int lead = told && tip >= ready; ## int lead = told && (tip >= ready || tip >= m->force_by);
@@ -300,6 +300,12 @@ b010-bump-child-only ## exit_engine.c ## vd = gz_fc_judge_bump(pfee, bid, x->fee
 b010-bump-no-gain-limit ## exit_engine.c ## vd = gz_fc_judge_bump(pfee, bid, x->fee_cap, gain); ## vd = gz_fc_judge_bump(pfee, bid, x->fee_cap, UINT64_MAX);
 b010-bump-never-refused ## exit_engine.c ##     if (vd == GZ_FC_ASK) {\n        /* asked once ##     if (0) {\n        /* asked once
 b010-bump-fee-child ## exit_engine.c ## gz_fc_package(pfee, bid), vd, gain, h->txid, ## bid, vd, gain, h->txid,
+
+# --- void_funding (spec/exit.md C-9, register row 232)
+void-end-twice ## exit_engine.c ## if (x->ended) { *refused = GZ_XE_REFUSED_STARTED; return GZ_OK; }               /* RULE-EXIT:VOID_END_ONCE */ ## (void)0;
+void-end-how-close ## exit_engine.c ## if ((st = ended_rec(x, GZ_XE_END_VOID_FUNDING, buf, sizeof buf, &r)) != GZ_OK ## if ((st = ended_rec(x, GZ_XE_END_ALL_SIGNED_CLOSE, buf, sizeof buf, &r)) != GZ_OK
+void-end-not-saved ## exit_engine.c ## if ((st = ended_rec(x, GZ_XE_END_VOID_FUNDING, buf, sizeof buf, &r)) != GZ_OK || (st = save(out, &r, 1)) != GZ_OK) ## if ((st = ended_rec(x, GZ_XE_END_VOID_FUNDING, buf, sizeof buf, &r)) != GZ_OK)
+void-load-needs-start ## exit_engine.c ## if (v.data[0] == GZ_XE_END_ALL_SIGNED_CLOSE || v.data[0] == GZ_XE_END_VOID_FUNDING) { ## if (v.data[0] == GZ_XE_END_ALL_SIGNED_CLOSE) {
 # --- B0-1: the kickoff payout in the walk, its budget, the spike bump
 b0-1-walk-skips-kp ## exit_engine.c ##     for (k = 0; k <= L; k++) {\n        if (node_conf(x, k) >= 1) continue; ##     for (k = 0; k < L; k++) {\n        if (node_conf(x, k) >= 1) continue;
 b0-1-below-not-kp ## exit_engine.c ## if (k + 1u == L && (j = pay_on_input(x, L)) >= 0) return x->held.p[j].own_amount; ## 
@@ -438,3 +444,33 @@ xb-dl-merge-no-update ## exit_bundle.c ## if (j < n) out[j] = cur[k]; ## if (j <
 xb-dl-merge-no-add ## exit_bundle.c ## else if (n < cap) out[n++] = cur[k]; ## else (void)0;
 xb-dl-merge-same-by-a ## exit_bundle.c ## return x->kind == y->kind && x->a == y->a && x->b == y->b; ## return x->kind == y->kind && x->a == y->a;
 xb-dl-merge-past-cap ## exit_bundle.c ## for (size_t k = 0; old && k < n_old && n < cap; k++) { ## for (size_t k = 0; old && k < n_old; k++) {
+# Slice 3, piece S3-2 (H-4, CH-21; docs/SLICE-3-PLAN.md S3-T15): the host's answer to a close request
+# (exit_force.c; killed by test_exit_force's test_request and test_request_record, and on regtest by
+# tests/regtest/answer_regtest.py).
+s3-request-not-saved ## exit_force.c ## if (!asked) return at; ## if (1 || !asked) return at;
+s3-request-ignored ## exit_force.c ## int req = asked(m, s, tip); ## int req = 0;
+s3-force-before-t-recv ## exit_force.c ## return m->requested && tip >= m->requested_at && !s->zero_stake; ## return m->requested && !s->zero_stake;
+s3-zero-stake-forced ## exit_force.c ## return m->requested && tip >= m->requested_at && !s->zero_stake; ## return m->requested && tip >= m->requested_at;
+s3-t-recv-moved ## exit_force.c ## if (m->requested) return GZ_XF_REQ_HELD; ## if (0) return GZ_XF_REQ_HELD;
+s3-forcing-recorded ## exit_force.c ## if (!in(st) || st->forcing || st->forced_out) return GZ_XF_REQ_NOTHING; ## if (!in(st) || st->forced_out) return GZ_XF_REQ_NOTHING;
+s3-late-saved ## exit_force.c ## if (t_recv > m->force_by) return GZ_XF_REQ_LATE; ## if (t_recv > m->force_by + 1u) return GZ_XF_REQ_LATE;
+s3-at-force-by-late ## exit_force.c ## if (t_recv > m->force_by) return GZ_XF_REQ_LATE; ## if (t_recv >= m->force_by) return GZ_XF_REQ_LATE;
+s3-start-by-cab-minus-one ## exit_force.c ## (uint64_t)m->requested_at + GZ_EXIT_CLOSE_ANSWER_BLOCKS - need; ## (uint64_t)m->requested_at + GZ_EXIT_CLOSE_ANSWER_BLOCKS - 1u - need;
+s3-start-by-no-margin ## exit_force.c ## uint64_t need = n_host * p->k.A + p->k.M_host; ## uint64_t need = n_host * p->k.A;
+s3-start-by-not-min ## exit_force.c ## *start_by = latest < m->force_by ? (uint32_t)latest : m->force_by; ## *start_by = (uint32_t)latest;
+s3-path-fits-unchecked ## exit_force.c ## if (need > GZ_EXIT_CLOSE_ANSWER_BLOCKS) return GZ_XF_STEPS; ## (void)0;
+s3-due-from-t-recv-wrong ## exit_force.c ## uint64_t d = (uint64_t)m->requested_at + GZ_EXIT_CLOSE_ANSWER_BLOCKS; ## uint64_t d = (uint64_t)m->requested_at + GZ_EXIT_CLOSE_ANSWER_BLOCKS - 1u;
+s3-decode-late-request ## exit_force.c ## if (when > out->m[j].force_by) return 0; ## if (0) return 0;
+s3-decode-request-repeated ## exit_force.c ## if (j == n || out->m[j].member != who || out->m[j].requested) return 0; ## if (j == n || out->m[j].member != who) return 0;
+s3-decode-requests-dropped ## exit_force.c ## out->m[j].requested = 1;\n            out->m[j].requested_at = when; ## out->m[j].requested = 0;\n            out->m[j].requested_at = when;
+s3-decode-requests-ignored ## exit_force.c ## if (r == 1) { ## if (0) { ## 2
+# Fix round 1 of #266 (rev266a M-1): a rebuild carries every notice and saved request over (killed by
+# test_exit_force's test_rebuild_carries).
+s3-rebuild-drops-requests ## exit_force.c ## carry[i].requested = prev->m[i].requested; ## carry[i].requested = 0;
+s3-rebuild-drops-t-recv ## exit_force.c ## carry[i].requested_at = prev->m[i].requested_at; ## carry[i].requested_at = 0;
+s3-rebuild-drops-notices ## exit_force.c ## carry[i].notified = prev->m[i].notified; ## carry[i].notified = 0;
+s3-rebuild-other-factory ## exit_force.c ## if (prev->n != n || memcmp(prev->scope, sc, 32) != 0 || prev->end_height != end_height || ## if (prev->n != n || prev->end_height != end_height ||
+s3-rebuild-late-carried ## exit_force.c ## if (carry[i].requested && carry[i].requested_at > fb) return GZ_XF_CARRY; ## if (0) return GZ_XF_CARRY;
+s3-rebuild-member-id ## exit_force.c ## if (prev->m[i].member != i) return GZ_XF_CARRY; ## if (0) return GZ_XF_CARRY;
+s3-rebuild-in-place-wipe ## exit_force.c ##     /* every refusal before out is touched ##     memset(out, 0, sizeof *out);\n    /* every refusal before out is touched
+s3-rebuild-scope-alias ## exit_force.c ## memcpy(out->scope, sc, 32); ## memcpy(out->scope, scope, 32);

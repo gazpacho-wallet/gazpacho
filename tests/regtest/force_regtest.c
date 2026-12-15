@@ -6,8 +6,10 @@
  *
  *   force_regtest params
  *       -> "funding AMOUNT script HEX" (the T1-4 D2 funding at 100 sat/kvB)
- *   force_regtest build TXID VOUT AMOUNT E [X]
- *       TXID in display order. Builds the D2 tree with the rules (compared
+ *   force_regtest build TXID VOUT AMOUNT E [X] [bal=B]
+ *       TXID in display order. bal=B: member 1's balance b on the commitment
+ *       (default 30,000; Slice 3's answered close request runs at or below
+ *       UNPROTECTED_MAX, 1,000 and 200). Builds the D2 tree with the rules (compared
  *       with the import), every payout, member 1's host commitment and the
  *       host's spare sweep, all signed with the test keys. With X, the
  *       commitment also carries an HTLC of HTLC_SAT the host offered member 1
@@ -18,7 +20,8 @@
  *         "payout K kind KIND node I vout V first F count C txid T tx HEX"
  *         "pays K M AMOUNT SCRIPT"
  *         "member M depth D path N"           (N: its tree transactions)
- *         "commit txid T tx HEX member_vout V member_value X member_script S fee F"
+ *         "commit txid T tx HEX member_vout V member_value X member_script S fee F
+ *          host_value H topup U balance B channel C"  (member_vout -1: no output)
  *         "sweep txid T tx HEX csv S value X script S"
  *         "htlc txid T tx HEX vout V amount A expiry X child_txid C child HEX" (with X)
  *   force_regtest due E EWD TIP NOTIFIED FLAGS CAPACITY BALANCE SPARE MODE D1 .. Dn
@@ -33,6 +36,20 @@
  *         then one line per action due for member 1:
  *         "act NOTICE|FORCE|END_LOSS" (END_LOSS with
  *         " capacity C balance B spare S record HEX").
+ *   force_regtest host PLAN E EWD TIP FLAGS ASKED ZERO KILL D1 .. Dn
+ *       Slice 3, piece S3-2 (H-4): the host's scheduler with force_plan kept
+ *       in the file PLAN across runs (a restart reads it; made at the first
+ *       run). Member 1 is in, the others moved; FLAGS as for due (forcing,
+ *       forced out, end_loss saved, channel failed). ASKED 1: member 1's
+ *       close_request was received at TIP (gz_xf_request); a new request is
+ *       saved to PLAN before anything is due, so before any broadcast. ZERO
+ *       1: member 1 has nothing at stake. KILL "-", or "before_save" (exit 3
+ *       after the receipt, the plan not written: K-H1) or "after_save" (exit
+ *       3 once the plan is written, before any action: K-H2). A due notice
+ *       is saved to PLAN too. Prints
+ *         "request save|held|late|nothing|none"
+ *         "answer start_by S due D"        (once a request is saved)
+ *         "act NOTICE|FORCE|END_LOSS"      (for member 1)
  *   force_regtest how COMMIT_HEIGHT E
  *       The host's ended_how for member 1 whose host commitment confirmed at
  *       COMMIT_HEIGHT: forced_by_host (9) when it is buried (B = 3) by tip
@@ -48,7 +65,7 @@
 #define N_MEMBERS 4u
 #define RATE 100u
 #define CSV 144u
-#define BALANCE 30000u   /* b: member 1's balance on the host's latest commitment */
+#define BALANCE 30000u   /* b: member 1's balance on the host's latest commitment, by default */
 #define HTLC_SAT 10000u  /* the HTLC in flight on a failed channel (RD2-4 "failed") */
 
 static gz_tree_t TREE;
@@ -56,6 +73,7 @@ static gz_tree_import_t IMPORT;
 static gz_payouts_t PAY;
 static uint8_t HOST[33], MEMBERS[GZ_TREE_MAX_MEMBERS][33], SCRIPTS[GZ_TREE_MAX_MEMBERS][34];
 static secp256k1_pubkey PKS[GZ_TREE_MAX_MEMBERS + 1];
+static uint64_t BAL = BALANCE;
 
 static int hexbyte(const char *s, uint8_t *out)
 {
@@ -209,7 +227,7 @@ static int commitment(int leaf, uint64_t channel_amount, uint32_t htlc_expiry)
     test_pub("member 1 receive K", st.member_K);
     test_pub("host per-commitment point 0", st.pcp_host);
     test_pub("member 1 per-commitment point 0", st.pcp_member);
-    st.member_balance = BALANCE;
+    st.member_balance = BAL;
     st.commit_feerate = RATE;
     st.penalty_rate = GZ_CH_PROTECT_RATE;
     if (htlc_expiry) {
@@ -238,16 +256,27 @@ static int commitment(int leaf, uint64_t channel_amount, uint32_t htlc_expiry)
     uint64_t real = 0;
     if (gz_ch_tx_vsize(&c.tx, &real) != GZ_CH_OK || real != c.vsize) { fprintf(stderr, "commitment: size differs\n"); return 0; }
     if (gz_ch_tx_serialize(&c.tx, 1, buf, sizeof buf, &len) != GZ_CH_OK || gz_ch_tx_txid(&c.tx, txid) != GZ_CH_OK) return 0;
-    int mv = -1;
-    for (uint8_t o = 0; o < c.tx.n_out; o++) if (c.kind[o] == GZ_CH_OUT_TO_REMOTE) mv = o;
-    if (mv < 0 || c.tx.out[mv].value != BALANCE || c.member_main != BALANCE) { fprintf(stderr, "member output is not b\n"); return 0; }
+    int mv = -1, hv = -1;
+    for (uint8_t o = 0; o < c.tx.n_out; o++) {
+        if (c.kind[o] == GZ_CH_OUT_TO_REMOTE) mv = o;
+        if (c.kind[o] == GZ_CH_OUT_TO_LOCAL) hv = o;
+    }
+    /* channel.md 4.5: max(b, 330), none at b = 0 */
+    uint64_t want = BAL == 0 ? 0 : (BAL < GZ_CH_DUST ? GZ_CH_DUST : BAL);
+    if (hv < 0 || (want ? (mv < 0 || c.tx.out[mv].value != want) : mv >= 0) || c.member_main != want) {
+        fprintf(stderr, "member output is not max(b, 330)\n");
+        return 0;
+    }
     printf("commit txid ");
     print_txid(txid);
     printf(" tx ");
     print_hex(buf, len);
-    printf(" member_vout %d member_value %llu member_script ", mv, (unsigned long long)c.tx.out[mv].value);
-    print_hex(c.tx.out[mv].script, c.tx.out[mv].len);
-    printf(" fee %llu\n", (unsigned long long)c.fee);
+    printf(" member_vout %d member_value %llu member_script ", mv, (unsigned long long)(mv >= 0 ? c.tx.out[mv].value : 0));
+    if (mv >= 0) print_hex(c.tx.out[mv].script, c.tx.out[mv].len);
+    else printf("-");
+    printf(" fee %llu host_value %llu topup %llu balance %llu channel %llu\n", (unsigned long long)c.fee,
+           (unsigned long long)c.tx.out[hv].value, (unsigned long long)c.topup, (unsigned long long)BAL,
+           (unsigned long long)channel_amount);
     return !htlc_expiry || htlc_timeout(&st, &c);
 }
 
@@ -303,8 +332,12 @@ static int build(int argc, char **argv, const gz_tree_params_t *p, const uint8_t
 {
     gz_tree_crypto_t cr;
     gz_tree_build_in_t in;
-    if ((argc != 6 && argc != 7) || strlen(argv[2]) != 64) return 2;
-    uint32_t X = argc == 7 ? (uint32_t)strtoul(argv[6], NULL, 10) : 0;
+    if (argc < 6 || argc > 8 || strlen(argv[2]) != 64) return 2;
+    uint32_t X = 0;
+    for (int a = 6; a < argc; a++) {
+        if (strncmp(argv[a], "bal=", 4) == 0) BAL = strtoull(argv[a] + 4, NULL, 10);
+        else X = (uint32_t)strtoul(argv[a], NULL, 10);
+    }
     gz_tree_secp_crypto(test_ctx(), &cr);
     memset(&in, 0, sizeof in);
     for (int i = 0; i < 32; i++)
@@ -388,7 +421,7 @@ static int due(int argc, char **argv)
     for (uint32_t i = 0; i < n; i++) depth[i] = (uint8_t)strtoul(argv[11 + i], NULL, 10);
     memset(scope, 0x5a, 32);
     gz_xf_consts_signet(&k, CSV);
-    if (gz_xf_plan(scope, E, ewd, &k, n, depth, NULL, &plan) != GZ_XF_OK) { fprintf(stderr, "no plan\n"); return 1; }
+    if (gz_xf_plan(scope, E, ewd, &k, n, depth, NULL, NULL, &plan) != GZ_XF_OK) { fprintf(stderr, "no plan\n"); return 1; }
     printf("plan notice %u spare_by %u force_by %u stop_credit %u lead %u\n", plan.m[0].notice_at, plan.m[0].spare_by,
            plan.m[0].force_by, plan.m[0].stop_credit, plan.k.notice_lead);
     if (told && gz_xf_noticed(&plan, 0, told_at) != GZ_XF_OK) return 1;
@@ -421,6 +454,95 @@ static int due(int argc, char **argv)
     return 0;
 }
 
+/* force_plan in a file: read (1), absent (0) or corrupt (-1) */
+static int plan_load(const char *path, gz_xf_plan_t *p)
+{
+    static uint8_t b[64 * 1024];
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    size_t n = fread(b, 1, sizeof b, f);
+    fclose(f);
+    return gz_xf_plan_decode(b, n, p) ? 1 : -1;
+}
+
+/* written whole, then renamed over the old one: a crash leaves the old plan or the new one */
+static int plan_save(const char *path, const gz_xf_plan_t *p)
+{
+    static uint8_t b[64 * 1024];
+    char tmp[4096];
+    size_t n = gz_xf_plan_encode(p, b, sizeof b);
+    if (!n || snprintf(tmp, sizeof tmp, "%s.new", path) >= (int)sizeof tmp) return 0;
+    FILE *f = fopen(tmp, "wb");
+    if (!f) return 0;
+    int ok = fwrite(b, 1, n, f) == n;
+    ok = fclose(f) == 0 && ok;
+    return ok && rename(tmp, path) == 0;
+}
+
+static int host(int argc, char **argv)
+{
+    static gz_xf_plan_t plan;
+    static gz_xf_state_t st[GZ_TREE_MAX_MEMBERS];
+    gz_xf_consts_t k;
+    gz_xf_act_t acts[3 * GZ_TREE_MAX_MEMBERS];
+    uint8_t depth[GZ_TREE_MAX_MEMBERS], scope[32];
+    if (argc < 11 || strlen(argv[6]) != 4) return 2;
+    const char *path = argv[2], *kill = argv[9];
+    uint32_t E = (uint32_t)strtoul(argv[3], NULL, 10), ewd = (uint32_t)strtoul(argv[4], NULL, 10);
+    uint32_t tip = (uint32_t)strtoul(argv[5], NULL, 10);
+    int ask = strcmp(argv[7], "1") == 0, zero = strcmp(argv[8], "1") == 0;
+    uint32_t n = (uint32_t)(argc - 10);
+    if (n > GZ_TREE_MAX_MEMBERS) return 2;
+    for (uint32_t i = 0; i < n; i++) depth[i] = (uint8_t)strtoul(argv[10 + i], NULL, 10);
+    memset(scope, 0x5a, 32);
+    int r = plan_load(path, &plan);
+    if (r < 0) { fprintf(stderr, "force_plan corrupt\n"); return 1; }
+    if (r == 0) {
+        gz_xf_consts_signet(&k, CSV);
+        if (gz_xf_plan(scope, E, ewd, &k, n, depth, NULL, NULL, &plan) != GZ_XF_OK || !plan_save(path, &plan)) {
+            fprintf(stderr, "no plan\n");
+            return 1;
+        }
+    }
+    if (plan.n != n || plan.end_height != E || plan.wind_down != ewd || memcmp(plan.scope, scope, 32) != 0) {
+        fprintf(stderr, "another factory's plan\n");
+        return 1;
+    }
+    memset(st, 0, sizeof st);
+    for (uint32_t i = 1; i < n; i++) st[i].status = GZ_XF_MOVED;
+    st[0].status = GZ_XF_IN;
+    st[0].forcing = argv[6][0] == '1'; st[0].forced_out = argv[6][1] == '1'; st[0].loss_recorded = argv[6][2] == '1';
+    st[0].chan_failed = argv[6][3] == '1';
+    st[0].zero_stake = (uint8_t)zero;
+    st[0].capacity = 100000; st[0].balance = BAL;
+    if (ask) {
+        static const char *names[] = {"save", "held", "late", "nothing", "bad"};
+        gz_xf_req_t q = gz_xf_request(&plan, 0, &st[0], tip);
+        if (q == GZ_XF_REQ_BAD) return 1;
+        if (q == GZ_XF_REQ_SAVE && strcmp(kill, "before_save") == 0) return 3;       /* K-H1: never saved */
+        if (q == GZ_XF_REQ_SAVE && !plan_save(path, &plan)) { fprintf(stderr, "save failed\n"); return 1; }
+        if (strcmp(kill, "after_save") == 0) return 3;                               /* K-H2: before any broadcast */
+        printf("request %s\n", names[q]);
+    } else {
+        printf("request none\n");
+    }
+    uint32_t sb, due;
+    if (plan.m[0].requested) {
+        if (gz_xf_answer_dates(&plan, 0, &sb, &due) != GZ_XF_OK) return 1;
+        printf("answer start_by %u due %u t_recv %u\n", sb, due, plan.m[0].requested_at);
+    }
+    printf("plan notice %u spare_by %u force_by %u stop_credit %u lead %u\n", plan.m[0].notice_at, plan.m[0].spare_by,
+           plan.m[0].force_by, plan.m[0].stop_credit, plan.k.notice_lead);
+    size_t na = gz_xf_due(&plan, st, tip, acts, sizeof acts / sizeof acts[0]);
+    for (size_t i = 0; i < na; i++) {
+        static const char *names[] = {"", "NOTICE", "FORCE", "END_LOSS"};
+        if (acts[i].member != 0) { fprintf(stderr, "an action for a moved member\n"); return 1; }
+        if (acts[i].kind == GZ_XF_ACT_NOTICE && (gz_xf_noticed(&plan, 0, tip) != GZ_XF_OK || !plan_save(path, &plan))) return 1;
+        printf("act %s\n", names[acts[i].kind]);
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     gz_tree_crypto_t cr;
@@ -428,6 +550,7 @@ int main(int argc, char **argv)
     uint8_t internal[32], out_key[32];
     if (argc < 2) { fprintf(stderr, "usage: see the top of tests/regtest/force_regtest.c\n"); return 2; }
     if (strcmp(argv[1], "due") == 0) return due(argc, argv);
+    if (strcmp(argv[1], "host") == 0) return host(argc, argv);
     if (strcmp(argv[1], "how") == 0) {
         if (argc != 4) return 2;
         uint32_t ch = (uint32_t)strtoul(argv[2], NULL, 10), E = (uint32_t)strtoul(argv[3], NULL, 10);

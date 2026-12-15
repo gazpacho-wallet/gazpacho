@@ -238,6 +238,11 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_pay_live
     COMMAND ${GZP_PY} ${GZP_T}/pay_live.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/pay_live)
   set_tests_properties(program_pay_live PROPERTIES TIMEOUT 300)
+  # spec/exit.md C-9 (register row 232): payments stop when a Live funding is reorganised out, across a restart,
+  # resume once it is buried again, and stop for good when it is void, with the amount lost.
+  add_test(NAME program_pay_reorg
+    COMMAND ${GZP_PY} ${GZP_T}/pay_reorg.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/pay_reorg)
+  set_tests_properties(program_pay_reorg PROPERTIES TIMEOUT 300)
   # B10, the sealed deadline list (local-api.md 4.10 IL-8): a released payment's entry written with its
   # release, and read by the locked watcher after a crash (T-B0-5's restart variant).
   add_test(NAME program_b10_restart

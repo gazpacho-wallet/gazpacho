@@ -141,6 +141,7 @@ void gzp_usage(void)
         "  --test-crash-at-ping K        exit once the batch with the K-th ping record is durable\n"
         "  --test-storage-fail-at K      make the K-th journal append fail (first incarnation)\n"
         "  --test-start-delay-ms MS      keep the start open (inputs queued) this long\n"
+        "  --test-start-hold-file FILE   keep the start open (inputs queued) until FILE exists\n"
         "  --test-listen-during-start    host: listen before the start completes\n"
         "  --test-restore-from FILE      put FILE in place as the journal, as a restore\n"
         "  --test-entropy-hex HEX        a new wallet's 256 bits of entropy (64 hex digits)\n"
@@ -403,6 +404,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-crash-at-ping")) { ok = num(val, 1, 1000000, &v); o->test_crash_at_ping = (int)v; }
         else if (!strcmp(a, "--test-storage-fail-at")) { ok = num(val, 1, 1000000, &v); o->test_storage_fail_at = (int)v; }
         else if (!strcmp(a, "--test-start-delay-ms")) { ok = num(val, 0, 600000, &v); o->test_start_delay_ms = (int)v; }
+        else if (!strcmp(a, "--test-start-hold-file")) o->test_start_hold_file = val;
         else if (!strcmp(a, "--test-restore-from")) o->test_restore_from = val;
         else if (!strcmp(a, "--test-entropy-hex")) o->test_entropy_hex = val;
         else if (!strcmp(a, "--test-passphrase-file")) o->test_passphrase_file = val;
