@@ -900,6 +900,9 @@ static void run_job(gz_watch *e, bjob *j, uint64_t now) {
                                                     : pr.child.reason;
     if (r == GZ_CHAIN_UNSUPPORTED) why = "no chain server accepts transaction packages";
     copy_reason(b->reason, why);
+    /* each transaction's own words too: the program classes a refusal from them first (revkp3a M1) */
+    copy_reason(b->parent_reason, pr.parent.reason);
+    copy_reason(b->child_reason, pr.child.reason);
   }
   if (stopped(e)) return; /* cut short: it is tried again, and told then */
   b->detail = r;

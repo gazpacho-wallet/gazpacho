@@ -14,9 +14,11 @@ the node:
      and each root output's tree payout is accepted; one is mined, paying
      201,016 to each of its two members;
   3. member 1's path published down to its leaf transaction: the depth-1
-     output's payout is accepted; there is no payout of the leaf kickoff's
-     output; the channel and spare payouts are mined, each paying exactly
-     100,000 to member 1's payout script.
+     output's payout is accepted; the leaf kickoff's output has exactly one
+     payout, the kickoff payout (B0-1; exit.md 3.1, owner OD-1 (a)), paying
+     200,510 to member 1 alone, accepted before the leaf transaction spends
+     that output; the channel and spare payouts are mined, each paying
+     exactly 100,000 to member 1's payout script.
 Every signature is a MuSig2 key-path signature of the host and the members
 under the spent output, so the node itself confirms who can spend each one.
 
@@ -218,7 +220,9 @@ def main():
                 r = accept(node, q["tx"])
                 assert r["allowed"], r
         leaf_kickoff = int(nodes[int(chan["node"])]["parent"])
-        assert not [q for q in payouts if q["node"] == str(leaf_kickoff)], "a payout of the leaf kickoff's output"
+        kps = [q for q in payouts if q["node"] == str(leaf_kickoff)]
+        assert len(kps) == 1 and kps[0]["kind"] == "2" and kps[0]["vout"] == "0", kps       # accepted in the loop above
+        assert kps[0]["pays"] == [(0, 200510, chan["pays"][0][2])], kps[0]["pays"]           # member 1 alone, its script
         for q in (chan, spare):
             assert [a for _, a, _ in q["pays"]] == [100000]
             publish(node, addr, q["tx"], q["txid"])

@@ -3262,8 +3262,9 @@ static void test_g1_payouts_signed(void)
     if (!hr) { h_free(&h); return; }
     const gz_tree_t *t = &D2W->tree;
     const gz_payouts_t *ps = &D2W->pay;
-    /* T1-4 under design 2: the 7 nodes and 15 payouts (1 distribution, 6 tree, 4 channel, 4 spare) */
-    CHECK(hr->def.n_items == t->n_nodes + ps->n && ps->n > 9 && ps->p[0].kind == GZ_PAYOUT_DISTRIBUTION);
+    /* T1-4 under design 2: the 7 nodes and 19 payouts (1 distribution, 10 tree (4 of them the
+     * kickoff payouts, B0-1), 4 channel, 4 spare) */
+    CHECK(hr->def.n_items == t->n_nodes + ps->n && ps->n == 19 && ps->p[0].kind == GZ_PAYOUT_DISTRIBUTION);
     for (uint32_t m = 0; m < members; m++) d2w_script(m, scripts[m]);
     for (uint16_t j = 0; j < ps->n; j++) {
         const gz_sign_item_t *it = &hr->def.items[t->n_nodes + j];
@@ -3450,7 +3451,7 @@ static void g2_check_acked(const harness_t *h, uint32_t g, const uint8_t id[32])
     uint8_t want[34];
     d2w_script(m, want);
     const gz_tree_t *t = &D2W->tree;
-    CHECK(G2H->member == m && G2H->end_height == r->def.end_height && G2H->n == 5);
+    CHECK(G2H->member == m && G2H->end_height == r->def.end_height && G2H->n == 6);   /* with the kickoff payout (B0-1) */
     uint64_t dist = 0, tree = 0, chan = 0, spare = 0;
     static uint8_t signed_tx[GZ_SIGN_MAX_TX + 128];
     for (uint16_t i = 0; i < G2H->n; i++) {
@@ -3480,7 +3481,7 @@ static void g2_check_acked(const harness_t *h, uint32_t g, const uint8_t id[32])
         else if (hp->kind == GZ_PAYOUT_SPARE) spare += hp->own_amount;
     }
     CHECK(dist == (m == 0 ? 201143u : 201142u));
-    CHECK(tree == 201016u + 200763u);
+    CHECK(tree == 201016u + 200763u + 200510u);                                   /* root, depth 1, kickoff payout (B0-1) */
     CHECK(chan == 100000u && spare == 100000u);
     CHECK(G2H->leaf_len > 0);
 }

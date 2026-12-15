@@ -588,13 +588,13 @@ static gz_chk_t payout_bytes(const gz_tree_t *t, const gz_payouts_t *ps, const g
 gz_chk_t gz_tree_d2_payout_check(const gz_tree_t *t, const gz_payouts_t *ps, const uint8_t (*scripts)[34],
                                  uint32_t own, uint8_t *buf, size_t cap, int32_t *at)
 {
-    const gz_payout_t *p = NULL;
+    const gz_payout_t *p = NULL, *kp;
     const gz_tree_node_t *s;
     uint16_t path[GZ_TREE_MAX_DEPTH + 2];
     size_t n = 0, i;
-    int idx, want_spare;
+    int idx, want_spare, want_kp;
     uint32_t ch = 0, sp = 0, o;
-    uint64_t fee1, anchor;
+    uint64_t fee1, anchor, below;
     gz_chk_t c;
     int32_t dummy;
     if (!at) at = &dummy;
@@ -617,25 +617,52 @@ gz_chk_t gz_tree_d2_payout_check(const gz_tree_t *t, const gz_payouts_t *ps, con
     /* The distribution, on the funding output: every member. */
     if (payouts_on(ps, GZ_PAYOUT_DISTRIBUTION, -1, 0, &p) != 1) return GZ_CHK_C2_PAYOUT_PATH;
     if ((c = payout_bytes(t, ps, p, scripts, own, 0, t->n_members, buf, cap)) != GZ_CHK_OK) return c;
-    /* Every fixed kickoff's output on the path: the members under it. The
-     * leaf kickoff's output into the leaf transaction has none (D2-13R). */
+    /* Every fixed kickoff's output on the path: the members under it. */
     for (i = 2; i < n; i++) {
         const gz_tree_node_t *child = &t->node[path[i - 1]];
         *at = (int32_t)path[i];
         if (payouts_on(ps, GZ_PAYOUT_TREE, path[i], child->parent_vout, &p) != 1) return GZ_CHK_C2_PAYOUT_PATH;
         if ((c = payout_bytes(t, ps, p, scripts, own, child->first, child->count, buf, cap)) != GZ_CHK_OK) return c;
     }
-    if (payouts_on(ps, GZ_PAYOUT_TREE, path[1], 0, &p) != 0) { *at = (int32_t)path[1]; return GZ_CHK_C2_PAYOUT_DIFFERS; }
+    /* The leaf kickoff's output into the leaf transaction (B0-1; exit.md 3.1,
+     * safety-rule.md C8, owner OD-1 (a)): the kickoff payout exactly when its
+     * child is fixed with one member (gz_tree_payout_on_child), else none.
+     * Nothing else of kind TREE may spend any output of the leaf kickoff (the
+     * P2A, RD2-15e "vout 1"). The amount is checked below, with the invariant. */
+    *at = (int32_t)path[1];
+    want_kp = gz_tree_payout_on_child(t->node[path[1]].out_kind[s->parent_vout], s);
+    kp = NULL;
+    for (o = 0; o < t->node[path[1]].n_out; o++) {
+        const gz_payout_t *q = NULL;
+        int c1 = payouts_on(ps, GZ_PAYOUT_TREE, path[1], o, &q);
+        if (o == s->parent_vout && t->node[path[1]].out_kind[o] == GZ_OUT_STATE) {
+            if (c1 != want_kp) return want_kp ? GZ_CHK_C2_PAYOUT_PATH : GZ_CHK_C2_PAYOUT_DIFFERS;
+            kp = want_kp ? q : NULL;
+        } else if (c1 != 0) {
+            return GZ_CHK_C2_PAYOUT_DIFFERS;
+        }
+    }
+    if (want_kp && !kp) return GZ_CHK_C2_PAYOUT_PATH;
+    if (kp && (c = payout_bytes(t, ps, kp, scripts, own, own, 1, buf, cap)) != GZ_CHK_OK) return c;
     /* The channel, and the spare exactly when it pays 546 after fee and anchor. */
     *at = (int32_t)path[0];
     if (payouts_on(ps, GZ_PAYOUT_CHANNEL, path[0], ch, &p) != 1) return GZ_CHK_C2_PAYOUT_PATH;
     if ((c = payout_bytes(t, ps, p, scripts, own, own, 1, buf, cap)) != GZ_CHK_OK) return c;
+    below = gz_payout_amount(ps, p, own);
     fee1 = gz_tree_fee(ps->tree_feerate, 1);
     anchor = gz_tree_anchor(ps->tree_feerate);
     if (fee1 == GZ_TREE_FEE_INVALID) return GZ_CHK_ARGUMENT;
     want_spare = s->out_amount[sp] >= fee1 + anchor && s->out_amount[sp] - fee1 - anchor >= GZ_TREE_DUST_SAT;
     if (payouts_on(ps, GZ_PAYOUT_SPARE, path[0], sp, &p) != want_spare) return GZ_CHK_C2_PAYOUT_PATH;
     if (want_spare && (c = payout_bytes(t, ps, p, scripts, own, own, 1, buf, cap)) != GZ_CHK_OK) return c;
+    if (want_spare) below += gz_payout_amount(ps, p, own);
+    /* The payout invariant on the kickoff payout (exit.md 3.1, C8; KP draft 3):
+     * the only later state, the leaf transaction, pays the member at E its
+     * channel and spare payouts; the kickoff payout pays at least that. */
+    if (kp && !gz_payout_invariant_ok(gz_payout_amount(ps, kp, own), below)) {
+        *at = (int32_t)path[1];
+        return GZ_CHK_C2_CAPACITY;
+    }
     *at = -1;
     return GZ_CHK_OK;
 }
