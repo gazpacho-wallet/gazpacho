@@ -349,7 +349,7 @@ cyc-bid-past-date ## exit_cycle.c ## if ((uint64_t)tip + k > p->date) return 0; 
 cyc-bid-past-date-only ## exit_cycle.c ## if ((uint64_t)tip + k > p->date) return 0; ## if ((uint64_t)tip > p->date) return 0;
 cyc-climb-wraps ## exit_cycle.c ## climb > (RATE_CAP >> p->L) ## climb << p->L > RATE_CAP
 # review B of #260 (rev260b H1, M1-M3, L1-L4)
-cyc-room-ignored ## exit_cycle.c ## if (b->start_fee > room / k) return 0; ## (void)room;
+cyc-room-ignored ## exit_cycle.c ## if (unit > room / k) return 0; ## (void)room;
 cyc-room-stake ## exit_cycle.c ## room = late > p->paid ? late - p->paid : 0; ## room = p->stake > p->paid ? p->stake - p->paid : 0;
 cyc-room-unpaid ## exit_cycle.c ## room = late > p->paid ? late - p->paid : 0; ## room = late;
 dated-unspent-counted ## exit_engine.c ## if (!f->known) return f->watched && f->synced ? 0 : x->dc[i].max_fee; ## if (!f->known) return x->dc[i].max_fee;
@@ -365,11 +365,19 @@ dated-past-plus1 ## exit_engine.c ## if ((uint64_t)x->tip + k > x->dated.deadlin
 dated-past-renoted ## exit_engine.c ## if (x->dated.stake && x->dated.deadline != x->told_deadline) x->past_noted = 0; ## x->past_noted = 0;
 dated-past-never-renoted ## exit_engine.c ## if (x->dated.stake && x->dated.deadline != x->told_deadline) x->past_noted = 0; ## (void)0;
 # review C of #260 (rev260c H1, L2, the refusal branch)
-cyc-path-one-step ## exit_cycle.c ## if (b->start_fee > room / k) return 0; ## if (b->start_fee > room) return 0;
-cyc-path-ge ## exit_cycle.c ## if (b->start_fee > room / k) return 0; ## if (b->start_fee >= room / k) return 0;
-cyc-last-late ## exit_cycle.c ## if (k == 1) room = p->stake > p->paid ? p->stake - p->paid : 0; ## (void)0;
-cyc-last-every ## exit_cycle.c ## if (k == 1) room = p->stake ## if (k >= 1) room = p->stake
-cyc-last-unpaid ## exit_cycle.c ## if (k == 1) room = p->stake > p->paid ? p->stake - p->paid : 0; ## if (k == 1) room = p->stake;
+cyc-path-one-step ## exit_cycle.c ## if (unit > room / k) return 0; ## if (unit > room) return 0;
+cyc-path-ge ## exit_cycle.c ## if (unit > room / k) return 0; ## if (unit >= room / k) return 0;
+cyc-last-late ## exit_cycle.c ## if (k == 1 || p->paid) room = p->stake > p->paid ? p->stake - p->paid : 0; ## (void)0;
+cyc-last-every ## exit_cycle.c ## if (k == 1 || p->paid) room = p->stake ## if (k >= 1 || p->paid) room = p->stake
+cyc-last-unpaid ## exit_cycle.c ## if (k == 1 || p->paid) room = p->stake > p->paid ? p->stake - p->paid : 0; ## if (k == 1 || p->paid) room = p->stake;
+# Review D of #260: the sunk-cost room once anything is paid (H1), the k = 2 boundary before (L1), every level at the largest remaining start fee (L2).
+cyc-last-k2 ## exit_cycle.c ## if (k == 1 || p->paid) room ## if (k <= 2 || p->paid) room
+cyc-sunk-ignored ## exit_cycle.c ## if (k == 1 || p->paid) room ## if (k == 1) room
+cyc-sunk-only ## exit_cycle.c ## if (k == 1 || p->paid) room ## if (p->paid) room
+cyc-level-ignored ## exit_cycle.c ## unit = level_fee > b->start_fee ? level_fee : b->start_fee; ## unit = b->start_fee;
+cyc-level-only ## exit_cycle.c ## unit = level_fee > b->start_fee ? level_fee : b->start_fee; ## unit = level_fee;
+dated-level-none ## exit_engine.c ## if (f > *lvl) *lvl = f; ## (void)f;
+dated-level-not-passed ## exit_engine.c ## ((uint64_t)incr * GZ_XC_CHILD_VSIZE + 999u) / 1000u, lvl, &b)) ## ((uint64_t)incr * GZ_XC_CHILD_VSIZE + 999u) / 1000u, 0, &b))
 dated-past-cleared-renotes ## exit_engine.c ## if (x->dated.stake && x->dated.deadline != x->told_deadline) ## if (x->dated.deadline != x->told_deadline)
 dated-past-told-cleared ## exit_engine.c ## if (x->dated.stake) x->told_deadline = x->dated.deadline; ## x->told_deadline = x->dated.deadline;
 dated-asked-every ## exit_engine.c ## if (x->dc[i].asked_fee != fee) { ## if (1) {

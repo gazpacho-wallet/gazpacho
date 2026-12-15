@@ -1340,6 +1340,28 @@ static void dated_derive(gz_xe_t *x, uint32_t estimate, uint32_t *k)
     *k = missing + x->dated.extra_levels;
 }
 
+/* The largest start fee at `estimate` among the steps still missing, each
+ * with its wallet child: the price of every remaining level (D-cyc-9 as
+ * amended twice, review D of #260 L2), never one step's alone. The commitment
+ * and the claim (extra_levels) are not in the plan, so they take this price
+ * too (a known limit; spec/exit.md, owed). 0 if a step cannot be priced:
+ * then no bid (fail closed). */
+static int dated_level_fee(gz_xe_t *x, uint32_t estimate, uint64_t *lvl)
+{
+    const gz_xe_plan_t *p = &x->plan;
+    uint64_t rate = gz_xc_start_rate(estimate), outs, f;
+    *lvl = 0;
+    for (size_t j = 0; j < p->n_steps; j++) {
+        const gz_xe_step_t *s = &p->step[j];
+        uint64_t in = p->node[s->node].in_amount;
+        if (step_height(x, j) != 0) continue;
+        if (!pkg_paid(x, s->tx, s->len, in, 0, &outs)) return 0;
+        f = gz_xc_fee_at(rate, tx_vsize(x, s->tx, s->len) + GZ_XC_CHILD_VSIZE, in - outs);
+        if (f > *lvl) *lvl = f;
+    }
+    return 1;
+}
+
 /* The wallet child the port made, checked: version 3, lock time `lock`, the
  * step's anchor among its inputs, outputs worth anchor + coin - fee. 1 and
  * its txid and what it pays back, or 0. */
@@ -1434,7 +1456,7 @@ static gz_status_t dated_push(gz_xe_t *x, size_t i, gz_action_list_t *out)
     const gz_xe_step_t *s = &p->step[i];
     const gz_xe_node_t *nd = &p->node[s->node];
     const gz_xe_fact_t *af = &x->anchor[i];
-    uint64_t in = nd->in_amount, outs, fp, anchor, coin = 0, fee, back = 0, share;
+    uint64_t in = nd->in_amount, outs, fp, anchor, coin = 0, fee, back = 0, share, lvl;
     uint32_t vs, est, k, lock, incr, blocks;
     gz_xc_bid_t b;
     int evicted, v;
@@ -1451,8 +1473,8 @@ static gz_status_t dated_push(gz_xe_t *x, size_t i, gz_action_list_t *out)
     fp = in - outs;                                /* the step's own fee, its anchor not counted */
     vs = tx_vsize(x, s->tx, s->len) + GZ_XC_CHILD_VSIZE;
     incr = x->dated.incr_relay ? x->dated.incr_relay : GZ_XE_INCR_RELAY;
-    if (!gz_xc_bid(&x->path, x->tip, k, est, vs, fp,
-                   ((uint64_t)incr * GZ_XC_CHILD_VSIZE + 999u) / 1000u, &b))
+    if (!dated_level_fee(x, est, &lvl)
+        || !gz_xc_bid(&x->path, x->tip, k, est, vs, fp, ((uint64_t)incr * GZ_XC_CHILD_VSIZE + 999u) / 1000u, lvl, &b))
         return dated_fallback(x, i, out);
     if (!gz_xc_protected(&x->path, b.start_fee) && (st = dated_unprotected(x, out)) != GZ_OK) return st;
     /* An eviction: the anchor spent in a mempool by a child that is not one
@@ -1487,7 +1509,7 @@ static gz_status_t dated_push(gz_xe_t *x, size_t i, gz_action_list_t *out)
     v = gz_fc_judge_bump(fp, fee, x->fee_cap, x->dated.stake);
     if (v == GZ_FC_ASK) {
         /* Reached only when the step that completes the path bids the whole
-         * stake with nothing paid before it (D-cyc-9 as amended: every other
+         * stake with nothing paid before it (D-cyc-9 as amended twice: every other
          * fee is below the stake less paid, so the judge rescues) and the
          * package passes the cap: one record per step and fee, never one a
          * tip for a fresh txid, and none in the asked ring the sweeps and

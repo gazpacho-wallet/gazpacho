@@ -168,6 +168,11 @@ static uint64_t PIN_FEE, PIN_VS;
  * a 1,000-vB TRUC child paying SPIN_FEE: a package of it is taken only if its child evicts the pin (sibling
  * eviction: at least SPIN_FEE plus 1 sat/vB on its own size, at a higher rate); else both are refused, class fee. */
 static int SPIN_ON;
+/* With CHILD_RBF, a transaction that spends what one mempool transaction
+ * spends replaces it if it pays at least its fee plus 1 sat/vB on its own
+ * size, at a higher rate (BIP 125 rules 3 and 4), as a node takes a wallet
+ * child's replacement; else it is refused, class fee. Off: the first stays. */
+static int CHILD_RBF;
 static uint64_t SPIN_FEE;
 static uint8_t SPIN_TXID[32];
 /* B0-1 fix round 2 (revkp2b M1's probe): every package refused with class REFUSE_PKG_CLASS while TIP is
@@ -284,6 +289,7 @@ static int chain_try(const uint8_t *raw, size_t len, int ignore_floor, uint64_t 
     int wit;
     gz_tx_info_t info;
     uint64_t in_sum = 0, out_sum = 0;
+    int conf = -1;
     if (!gz_xe_strip_witness(raw, len, bare, sizeof bare, &bl, &wit)) return 0;
     if (!gz_tx_parse(bare, bl, &info) || info.n_in > GZ_XE_MAX_SWEEP_IN + 1) return 0;
     gz_tx_txid(bare, bl, txid);
@@ -301,7 +307,12 @@ static int chain_try(const uint8_t *raw, size_t len, int ignore_floor, uint64_t 
         const uint8_t *op;
         size_t sl;
         if (!gz_tx_input(bare, bl, &info, k, &op, &sl, &t->seq[k])) return 0;
-        if (out_height(op) < 0 || spender(op) >= 0) { LAST_CLASS = GZ_REFUSAL_MISSING_INPUTS; return 0; }
+        if (out_height(op) < 0) { LAST_CLASS = GZ_REFUSAL_MISSING_INPUTS; return 0; }
+        if (spender(op) >= 0) {
+            int c = spender(op);
+            if (!CHILD_RBF || T[c].height != 0 || (conf >= 0 && conf != c)) { LAST_CLASS = GZ_REFUSAL_MISSING_INPUTS; return 0; }
+            conf = c;
+        }
         memcpy(t->in[k], op, 36);
         in_sum += out_value(op);
     }
@@ -319,6 +330,10 @@ static int chain_try(const uint8_t *raw, size_t len, int ignore_floor, uint64_t 
     *fee = in_sum > out_sum ? in_sum - out_sum : 0;
     *vs = (3 * bl + len + 3) / 4;
     if (!ignore_floor && FLOOR && *fee * 1000 < FLOOR * *vs) return 2;
+    if (conf >= 0) {
+        if (*fee < T[conf].fee + *vs || *fee * T[conf].vs <= T[conf].fee * *vs) { LAST_CLASS = GZ_REFUSAL_FEE; return 0; }
+        evict(conf);
+    }
     t->fee = *fee;
     t->vs = *vs;
     memcpy(t->txid, txid, 32);
@@ -8585,6 +8600,96 @@ static void test_dated_asked(void)
     EST = 0;
 }
 
+/* A held market (every step needs its package at the market) of `before`
+ * a step until step 0 is mined, then `after` for good; the date tip + 34.
+ * What the member's coin paid, *k its children confirmed, *saved 1 if step 3
+ * confirmed by the date. */
+#define SUNK_RISE1 90777u
+#define SUNK_SPIKE1 86971u
+static uint64_t sunk_run(uint64_t before, uint64_t after, uint32_t *k, int *saved)
+{
+    int m;
+    uint32_t vs, date, done_at = 0;
+    uint64_t fp, sum;
+    fresh_member(4, 2, &m);
+    dated_port();
+    CHILD_MODE = 0; NCC = 0;
+    add_coin(10000000);
+    step_price(0, &vs, &fp);
+    NMKT = 0;
+    for (size_t s = 0; s < 4; s++) memcpy(MKT[NMKT++], step_txid(s), 32);
+    CHILD_RBF = 1;                       /* a dearer child replaces step 1's first */
+    date = TIP + 34;
+    EST = (uint32_t)((before + fp) * 1000u / vs);
+    MARKET = EST;
+    dated_set(100000, date, 0);
+    begin(GZ_XE_WHY_USER);
+    for (int b = 0; b < 40; b++) {
+        uint64_t per = gz_xe_step_state(&X, 0) >= GZ_XE_ST_CONFIRMED ? after : before;
+        EST = (uint32_t)((per + fp) * 1000u / vs);
+        MARKET = EST;
+        block();
+        if (!done_at && gz_xe_step_state(&X, 3) >= GZ_XE_ST_CONFIRMED) done_at = TIP;
+    }
+    *saved = done_at != 0 && done_at <= date;
+    sum = confirmed_children(k);
+    MARKET = 0; NMKT = 0; EST = 0; CHILD_RBF = 0;
+    return sum;
+}
+
+/* D-cyc-9 as amended twice (review D of #260, H1): once the path has paid,
+ * what it paid is sunk, so the rest may spend up to the stake less paid; a
+ * market that rises after step 0 no longer drops a path that still fits.
+ * RISE1: 69 sat/vB until step 0 is mined, then 75 (review D lost 122,000:
+ * 22,000 and the stake). SPIKE1: 1,000 a step for step 0, then 30,000 a step
+ * (review D lost 101,000). Both finish inside the stake and save it: 90,777
+ * and 86,971 (step 2 is the smaller). */
+static void test_dated_sunk(void)
+{
+    uint32_t k = 0;
+    int saved = 0;
+    uint64_t sum;
+    sum = sunk_run(22000, 24000, &k, &saved);
+    CHECK(saved && k == 4 && sum == SUNK_RISE1 && sum <= 100000);
+    CHECK(gz_xe_dated_path(&X) != NULL && gz_xe_dated_path(&X)->paid == sum);
+    CHECK(!has_log("exit_dated_past") && !has_log("exit_spend_asked"));
+    sum = sunk_run(1000, 30000, &k, &saved);
+    CHECK(saved && k == 4 && sum == SUNK_SPIKE1 && sum <= 100000);
+    CHECK(gz_xe_dated_path(&X)->paid == sum);
+    CHECK(!has_log("exit_dated_past") && !has_log("exit_spend_asked"));
+}
+
+/* Review D of #260, L2: every remaining level is priced at the largest
+ * remaining step's start fee, not the current step's. The anchor-only steps
+ * are mined for nothing; the estimate puts step 3 (167 vB) at 50,000 and the
+ * smaller step 2 (124 vB) below 45,000. Steps 0 and 1 cannot fit; at step 2,
+ * two levels at step 2's size would fit 90,000 but at step 3's do not, so
+ * step 2 gets no wallet child either; step 3 completes the path alone. */
+static void test_dated_level(void)
+{
+    int m;
+    uint32_t vs = 0, vs2 = 0, k = 0;
+    uint64_t fp = 0, fp2 = 0, sum;
+    fresh_member(4, 2, &m);
+    dated_port();
+    CHILD_MODE = 0; NCC = 0;
+    add_coin(10000000);
+    step_price(3, &vs, &fp);
+    step_price(2, &vs2, &fp2);
+    EST = (uint32_t)((50000 + fp) * 1000u / vs);
+    CHECK(2 * gz_xc_fee_at(EST, vs2, fp2) <= 90000 && 2 * gz_xc_fee_at(EST, vs, fp) > 90000);
+    dated_set(100000, TIP + 34, 0);
+    begin(GZ_XE_WHY_USER);
+    for (int b = 0; b < 60 && gz_xe_step_state(&X, 3) < GZ_XE_ST_CONFIRMED; b++) block();
+    for (int b = 0; b < 4; b++) block();
+    CHECK(gz_xe_step_state(&X, 3) >= GZ_XE_ST_CONFIRMED);
+    sum = confirmed_children(&k);
+    CHECK(children_of(0) == 0 && children_of(1) == 0 && children_of(2) == 0 && children_of(3) >= 1);
+    CHECK(k == 1 && sum == gz_xc_fee_at(EST, vs, fp) && sum <= 100000);
+    CHECK(gz_xe_dated_path(&X)->paid == sum);
+    EST = 0;
+}
+
 /* D-cyc-10 (rev260b M1's probe): sixty eviction reports with distinct
  * spenders in one tip push once, the incremental fee (here 0.5 sat/vB: 77
  * sat on 153 vB) higher, L unchanged; the engine's account stays the chain's. */
@@ -8865,6 +8970,8 @@ int main(void)
     test_dated_room();
     test_dated_falling();
     test_dated_asked();
+    test_dated_sunk();
+    test_dated_level();
     test_dated_flood();
     test_dated_infeasible();
     test_dated_unspent();

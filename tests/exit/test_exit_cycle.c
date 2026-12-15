@@ -100,29 +100,29 @@ static void test_bid(void)
     /* a T1 two-output kickoff, 167 vB, its own fee 17, with a 153-vB child */
     const uint32_t V = 167 + GZ_XC_CHILD_VSIZE;
     CHECK(gz_xc_begin(&p, 100000, 1034, 6, 1000, 4, 0));
-    CHECK(!gz_xc_bid(&p, 1000, 0, 0, V, 17, 16, &b));
-    CHECK(!gz_xc_bid(&p, 1000, 4, 0, 0, 17, 16, &b));
-    CHECK(!gz_xc_bid(NULL, 1000, 4, 0, V, 17, 16, &b));
-    CHECK(gz_xc_bid(&p, 1000, 4, 0, V, 17, 16, &b));
+    CHECK(!gz_xc_bid(&p, 1000, 0, 0, V, 17, 16, 0, &b));
+    CHECK(!gz_xc_bid(&p, 1000, 4, 0, 0, 17, 16, 0, &b));
+    CHECK(!gz_xc_bid(NULL, 1000, 4, 0, V, 17, 16, 0, &b));
+    CHECK(gz_xc_bid(&p, 1000, 4, 0, V, 17, 16, 0, &b));
     CHECK(b.rate == 110 && b.start_fee == 19 && b.climb_fee == 19 && b.fee == 19 && !b.at_limit);
     CHECK(b.limit == 6250 - 16);
     /* x2 per block lost */
     gz_xc_tip(&p, 1003, 0);
     CHECK(p.L == 3);
-    CHECK(gz_xc_bid(&p, 1003, 4, 0, V, 17, 16, &b));
+    CHECK(gz_xc_bid(&p, 1003, 4, 0, V, 17, 16, 0, &b));
     CHECK(b.rate == 880 && b.climb_fee == 282 - 17 && b.fee == 265);
     /* a fresh estimate above the climb wins: max(start(estimate), r0 x 2^L) */
-    CHECK(gz_xc_bid(&p, 1003, 4, 2000, V, 17, 16, &b));
+    CHECK(gz_xc_bid(&p, 1003, 4, 2000, V, 17, 16, 0, &b));
     CHECK(b.rate == 2000 && b.fee == 640 - 17 && b.start_fee == 623);
     /* the climb reaches the share less the reserve, and stops there */
     gz_xc_tip(&p, 1010, 0);
-    CHECK(gz_xc_bid(&p, 1010, 4, 0, V, 17, 16, &b));
+    CHECK(gz_xc_bid(&p, 1010, 4, 0, V, 17, 16, 0, &b));
     CHECK(b.rate == 110u << 10 && b.fee == 6234 && b.at_limit && b.limit == 6234);
     /* never below the start fee, even past the share: a small stake */
     {
         gz_xc_path_t q;
         CHECK(gz_xc_begin(&q, 10000, 1034, 6, 1000, 5, 0));
-        CHECK(gz_xc_bid(&q, 1000, 5, 5000, V, 17, 16, &b));      /* share 500, start 1,600 - 17 (x5 inside 9,000) */
+        CHECK(gz_xc_bid(&q, 1000, 5, 5000, V, 17, 16, 0, &b));      /* share 500, start 1,600 - 17 (x5 inside 9,000) */
         CHECK(b.start_fee == 1583 && b.limit == 1583 && b.fee == 1583 && b.at_limit);
         CHECK(!gz_xc_protected(&q, 1583));
         CHECK(gz_xc_protected(&q, 500));
@@ -131,56 +131,71 @@ static void test_bid(void)
          * path fits, k start fees inside the late budget (9,000) less paid;
          * never judged one step at a time (rev260c H1) */
         q.n = 4;
-        CHECK(gz_xc_bid(&q, 1000, 4, 7000, V, 17, 16, &b));      /* start 2,240 - 17; x4 = 8,892 */
+        CHECK(gz_xc_bid(&q, 1000, 4, 7000, V, 17, 16, 0, &b));      /* start 2,240 - 17; x4 = 8,892 */
         CHECK(b.start_fee == 2223 && b.fee == 2223);
-        CHECK(!gz_xc_bid(&q, 1000, 4, 7100, V, 17, 16, &b));     /* 2,255 x 4 = 9,020: past 9,000 */
-        CHECK(!gz_xc_bid(&q, 1000, 4, 7250, V, 17, 16, &b));     /* 2,303 x 4 = 9,212: inside the stake only */
-        CHECK(!gz_xc_bid(&q, 1000, 4, 28000, V, 17, 16, &b));    /* one step fits (8,943), the path does not */
-        CHECK(!gz_xc_bid(&q, 1000, 4, 30000, V, 17, 16, &b));
-        q.paid = 2223;                                           /* room 6,777: 3 x 2,223 = 6,669 fits */
-        CHECK(gz_xc_bid(&q, 1000, 3, 7000, V, 17, 16, &b) && b.fee == 2223);
-        q.paid = 2332;                                           /* room 6,668: one short */
-        CHECK(!gz_xc_bid(&q, 1000, 3, 7000, V, 17, 16, &b));
-        CHECK(gz_xc_bid(&q, 1000, 3, 6000, V, 17, 16, &b) && b.fee == 1903);   /* a falling estimate bids again */
+        CHECK(!gz_xc_bid(&q, 1000, 4, 7100, V, 17, 16, 0, &b));     /* 2,255 x 4 = 9,020: past 9,000 */
+        CHECK(!gz_xc_bid(&q, 1000, 4, 7250, V, 17, 16, 0, &b));     /* 2,303 x 4 = 9,212: inside the stake only */
+        CHECK(!gz_xc_bid(&q, 1000, 4, 28000, V, 17, 16, 0, &b));    /* one step fits (8,943), the path does not */
+        CHECK(!gz_xc_bid(&q, 1000, 4, 30000, V, 17, 16, 0, &b));
+        /* L2 of review D: every level at the larger of this step's start
+         * fee and the level fee (the largest remaining start fee) */
+        CHECK(gz_xc_bid(&q, 1000, 4, 7000, V, 17, 16, 2250, &b) && b.fee == 2223);   /* 4 x 2,250 = 9,000 */
+        CHECK(!gz_xc_bid(&q, 1000, 4, 7000, V, 17, 16, 2251, &b));                  /* 9,004 */
+        CHECK(gz_xc_bid(&q, 1000, 4, 7000, V, 17, 16, 100, &b) && b.fee == 2223);    /* this step's is larger */
+        /* the k = 2 boundary before anything is paid (review D, L1): 2 x
+         * 4,783 = 9,566 passes the late budget, inside the stake: no bid */
+        CHECK(!gz_xc_bid(&q, 1000, 2, 15000, V, 17, 16, 0, &b));
+        CHECK(!gz_xc_bid(&q, 1000, 3, 9500, V, 17, 16, 0, &b));  /* 3 x 3,023 = 9,069 */
+        /* D-cyc-9 as amended twice (review D, H1): once anything is paid it
+         * is sunk, and the rest may spend up to the stake less paid */
+        q.paid = 1;                                              /* room 9,999 */
+        CHECK(gz_xc_bid(&q, 1000, 2, 15000, V, 17, 16, 0, &b) && b.start_fee == 4783);
+        CHECK(gz_xc_bid(&q, 1000, 3, 9500, V, 17, 16, 0, &b) && b.start_fee == 3023);
+        CHECK(!gz_xc_bid(&q, 1000, 2, 16000, V, 17, 16, 0, &b)); /* 2 x 5,103 = 10,206 */
+        q.paid = 2223;                                           /* room 7,777: 3 x 2,223 = 6,669 fits */
+        CHECK(gz_xc_bid(&q, 1000, 3, 7000, V, 17, 16, 0, &b) && b.fee == 2223);
+        q.paid = 3332;                                           /* room 6,668: one short */
+        CHECK(!gz_xc_bid(&q, 1000, 3, 7000, V, 17, 16, 0, &b));
+        CHECK(gz_xc_bid(&q, 1000, 3, 6000, V, 17, 16, 0, &b) && b.fee == 1903);   /* a falling estimate bids again */
         /* the step that completes the path: up to the stake (10,000) less paid */
         q.paid = 0;
-        CHECK(gz_xc_bid(&q, 1000, 1, 30000, V, 17, 16, &b) && b.fee == 9583);  /* past 9,000, inside the stake */
-        CHECK(gz_xc_bid(&q, 1000, 1, 31303, V, 17, 16, &b) && b.fee == 10000); /* the whole stake: the judge asks */
-        CHECK(!gz_xc_bid(&q, 1000, 1, 31306, V, 17, 16, &b));   /* 10,001 */
+        CHECK(gz_xc_bid(&q, 1000, 1, 30000, V, 17, 16, 0, &b) && b.fee == 9583);  /* past 9,000, inside the stake */
+        CHECK(gz_xc_bid(&q, 1000, 1, 31303, V, 17, 16, 0, &b) && b.fee == 10000); /* the whole stake: the judge asks */
+        CHECK(!gz_xc_bid(&q, 1000, 1, 31306, V, 17, 16, 0, &b));   /* 10,001 */
         q.paid = 5000;                                           /* room 5,000 */
-        CHECK(gz_xc_bid(&q, 1000, 1, 15000, V, 17, 16, &b) && b.fee == 4783);
-        CHECK(!gz_xc_bid(&q, 1000, 1, 16000, V, 17, 16, &b));   /* 5,103 */
+        CHECK(gz_xc_bid(&q, 1000, 1, 15000, V, 17, 16, 0, &b) && b.fee == 4783);
+        CHECK(!gz_xc_bid(&q, 1000, 1, 16000, V, 17, 16, 0, &b));   /* 5,103 */
         q.paid = 9500;                                           /* past the late budget, inside the stake */
-        CHECK(gz_xc_bid(&q, 1000, 1, 1600, V, 17, 16, &b) && b.fee == 495);
+        CHECK(gz_xc_bid(&q, 1000, 1, 1600, V, 17, 16, 0, &b) && b.fee == 495);
         q.paid = 10000;
-        CHECK(!gz_xc_bid(&q, 1000, 1, 0, V, 17, 16, &b));       /* nothing left, not even 19 */
+        CHECK(!gz_xc_bid(&q, 1000, 1, 0, V, 17, 16, 0, &b));       /* nothing left, not even 19 */
         CHECK(gz_xc_begin(&q, 1000, 1034, 6, 1000, 5, 0));
-        CHECK(!gz_xc_bid(&q, 1000, 5, 10000, V, 17, 16, &b));    /* a small stake: not even the start */
+        CHECK(!gz_xc_bid(&q, 1000, 5, 10000, V, 17, 16, 0, &b));    /* a small stake: not even the start */
     }
     /* the rate saturates instead of wrapping at a very large L */
     p.L = 63;
-    CHECK(gz_xc_bid(&p, 1010, 4, 0, V, 17, 16, &b));
+    CHECK(gz_xc_bid(&p, 1010, 4, 0, V, 17, 16, 0, &b));
     CHECK(b.rate == (uint64_t)1 << 40 && b.fee == 6234);
     p.L = GZ_XC_MAX_DOUBLE - 1u;
-    CHECK(gz_xc_bid(&p, 1010, 4, 0, V, 17, 16, &b));
+    CHECK(gz_xc_bid(&p, 1010, 4, 0, V, 17, 16, 0, &b));
     CHECK(b.rate == (uint64_t)1 << 40);
     p.L = 20;                                       /* 110 x 2^20 is below the cap */
-    CHECK(gz_xc_bid(&p, 1010, 4, 0, V, 17, 16, &b));
+    CHECK(gz_xc_bid(&p, 1010, 4, 0, V, 17, 16, 0, &b));
     CHECK(b.rate == 110u << 20);
     /* late: the share grows to 90% (three levels left, so the date can still be met) */
-    CHECK(gz_xc_bid(&p, 1031, 3, 0, V, 17, 16, &b));
+    CHECK(gz_xc_bid(&p, 1031, 3, 0, V, 17, 16, 0, &b));
     CHECK(b.limit == 30000 - 16 && b.fee == 29984);
     /* D-cyc-8 as amended: the dated rule stops once tip + k passes the date */
-    CHECK(gz_xc_bid(&p, 1030, 4, 0, V, 17, 16, &b));
-    CHECK(!gz_xc_bid(&p, 1031, 4, 0, V, 17, 16, &b));
-    CHECK(gz_xc_bid(&p, 1033, 1, 0, V, 17, 16, &b));
-    CHECK(!gz_xc_bid(&p, 1034, 1, 0, V, 17, 16, &b));
+    CHECK(gz_xc_bid(&p, 1030, 4, 0, V, 17, 16, 0, &b));
+    CHECK(!gz_xc_bid(&p, 1031, 4, 0, V, 17, 16, 0, &b));
+    CHECK(gz_xc_bid(&p, 1033, 1, 0, V, 17, 16, 0, &b));
+    CHECK(!gz_xc_bid(&p, 1034, 1, 0, V, 17, 16, 0, &b));
     /* a start rate so high that r0 x 2^L passes 64 bits: saturated, not wrapped (rev260a L2) */
     {
         gz_xc_path_t q;
         CHECK(gz_xc_begin(&q, 100000, 1034, 6, 1000, 4, 0x80000000u));
         q.L = 33;
-        CHECK(gz_xc_bid(&q, 1010, 4, 0, V, 17, 16, &b));
+        CHECK(gz_xc_bid(&q, 1010, 4, 0, V, 17, 16, 0, &b));
         CHECK(b.rate == (uint64_t)1 << 40);
     }
 }
@@ -211,6 +226,18 @@ enum { RULE_SPLIT = 0, RULE_SHARED, RULE_NO_CLIMB };
 
 typedef struct { uint64_t att, honest; int confirmed; } outcome_t;
 
+/* The largest start fee at `est` among STEPS[i..n): the level fee, as the
+ * engine prices every remaining level (D-cyc-9 as amended twice). */
+static uint64_t level_fee(uint32_t est, uint32_t i, uint32_t n)
+{
+    uint64_t m = 0, f;
+    for (; i < n; i++) {
+        f = gz_xc_fee_at(gz_xc_start_rate(est), STEPS[i].vsize + GZ_XC_CHILD_VSIZE, STEPS[i].fee);
+        if (f > m) m = f;
+    }
+    return m;
+}
+
 /* The attacker holds step i for hold[i] blocks then releases it; the last is
  * stalled to the date. Every stall costs it the honest bid + 29; a release
  * confirms the step at the honest bid. Market 0.15 sat/vB (the estimate). */
@@ -227,7 +254,9 @@ static outcome_t attack(uint64_t S, uint32_t window, const uint32_t *hold, int r
         int stall;
         if (i == n) { o.confirmed = 1; break; }
         /* no bid: the date can no longer be met (D-cyc-8), so the member stops and the theft is done */
-        if (!gz_xc_bid(&p, tip, n - i, est, STEPS[i].vsize + GZ_XC_CHILD_VSIZE, STEPS[i].fee, reserve, &b)) break;
+        if (!gz_xc_bid(&p, tip, n - i, est, STEPS[i].vsize + GZ_XC_CHILD_VSIZE, STEPS[i].fee, reserve,
+                       level_fee(est, i, n), &b))
+            break;
         f = b.fee;
         if (rule == RULE_SHARED) {                  /* a step may take all that is left */
             uint64_t T = gz_xc_budget(&p, tip), left = T > p.paid ? T - p.paid : 0;
@@ -303,7 +332,8 @@ static void test_attack(void)
         CHECK(gz_xc_begin(&p, 100000, 34, 6, 0, 4, 150));
         for (uint32_t i = 0; i < 4; i++) {
             gz_xc_bid_t b;
-            CHECK(gz_xc_bid(&p, tip, 4 - i, 150, STEPS[i].vsize + GZ_XC_CHILD_VSIZE, STEPS[i].fee, 16, &b));
+            CHECK(gz_xc_bid(&p, tip, 4 - i, 150, STEPS[i].vsize + GZ_XC_CHILD_VSIZE, STEPS[i].fee, 16,
+                            level_fee(150, i, 4), &b));
             honest += b.fee;
             p.paid += b.fee;
             tip++;
