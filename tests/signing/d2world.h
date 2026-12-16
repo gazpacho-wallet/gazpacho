@@ -82,13 +82,14 @@ static int d2w_tree(const gz_tree_proposal_t *p)
     return gz_tree_payouts(&D2W->tree, p->end_height, p->tree_feerate, &D2W->pay) == GZ_PAYOUT_OK;
 }
 
-/* Item i of the definition: payout j of D2W, with the proposal's scripts. */
-static int d2w_payout_item(const gz_payout_t *py, const uint8_t (*scripts)[34], gz_sign_item_t *it)
+/* Item i of the definition: payout j of D2W, with the proposal's scripts, its bytes placed in the pool. */
+static int d2w_payout_item(const gz_payout_t *py, const uint8_t (*scripts)[34], gz_sign_def_t *d, uint16_t i)
 {
     size_t len;
-    uint8_t txid[32], sh[32];
+    uint8_t txid[32], sh[32], buf[GZ_SIGN_MAX_TX];
+    gz_sign_item_t *it = &d->items[i];
     if (1u + py->count > GZ_SIGN_MAX_SIGNERS ||
-        gz_payout_tx(&D2W->pay, py, scripts, it->tx, GZ_SIGN_MAX_TX, &len, txid, sh) != GZ_PAYOUT_OK) return 0;
+        gz_payout_tx(&D2W->pay, py, scripts, buf, sizeof buf, &len, txid, sh) != GZ_PAYOUT_OK) return 0;
     it->tier = 0;
     it->mode = GZ_SIGN_MODE_KEYPATH;
     it->has_merkle_root = py->has_merkle;
@@ -98,17 +99,16 @@ static int d2w_payout_item(const gz_payout_t *py, const uint8_t (*scripts)[34], 
     for (uint16_t k = 0; k < py->count; k++) it->signers[1 + k] = (uint8_t)(1u + py->first + k);
     it->spent_amount = py->spent_amount;
     memcpy(it->spent_script, py->spent_script, 34);
-    it->tx_len = (uint16_t)len;
-    return 1;
+    return gz_sign_item_set_tx(d, i, buf, len);
 }
 
 /* Member 1's channel payout, paying another script: the "one more" a host might ask for. */
-static int d2w_extra_item(const uint8_t (*scripts)[34], gz_sign_item_t *it)
+static int d2w_extra_item(const uint8_t (*scripts)[34], gz_sign_def_t *d, uint16_t i)
 {
     for (uint16_t j = 0; j < D2W->pay.n; j++)
         if (D2W->pay.p[j].kind == GZ_PAYOUT_CHANNEL && D2W->pay.p[j].first == 0) {
-            if (!d2w_payout_item(&D2W->pay.p[j], scripts, it)) return 0;
-            it->tx[4 + 1 + 41 + 1 + 8 + 1 + 2] ^= 1;   /* version, input count, input, output count, amount, length, OP_1 0x20 */
+            if (!d2w_payout_item(&D2W->pay.p[j], scripts, d, i)) return 0;
+            gz_sign_item_txw(d, i)[4 + 1 + 41 + 1 + 8 + 1 + 2] ^= 1;   /* version, input count, input, output count, amount, length, OP_1 0x20 */
             return 1;
         }
     return 0;
@@ -145,14 +145,13 @@ static uint16_t d2w_build(w_builder_t *b, const gz_sign_build_in_t *in, gz_sign_
         for (uint16_t k = 0; k < nd->count; k++) it->signers[1 + k] = (uint8_t)(1u + nd->first + k);
         it->spent_amount = nd->spent_amount;
         memcpy(it->spent_script, nd->spent_script, 34);
-        it->tx_len = nd->tx_len;
-        memcpy(it->tx, nd->tx, nd->tx_len);
+        if (!gz_sign_item_set_tx(d, i, nd->tx, nd->tx_len)) return 9;
     }
     d->n_items = t->n_nodes;
     for (uint16_t j = 0; !D2W->no_payouts && j < D2W->pay.n; j++)
-        if (!d2w_payout_item(&D2W->pay.p[j], p->payout_scripts, &d->items[d->n_items++])) return 9;
+        if (!d2w_payout_item(&D2W->pay.p[j], p->payout_scripts, d, d->n_items++)) return 9;
     if ((D2W->extra && host) || D2W->extra_members)
-        if (!d2w_extra_item(p->payout_scripts, &d->items[d->n_items++])) return 9;
+        if (!d2w_extra_item(p->payout_scripts, d, d->n_items++)) return 9;
     return 0;
 }
 

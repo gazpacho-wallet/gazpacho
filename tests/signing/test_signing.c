@@ -166,14 +166,15 @@ static void test_blocks(void)
     w_params(p, 1, 1, w_mask(3), 0);
     CHECK(w_build_params(p, &d, &f) && f);
     const gz_sign_item_t *it = &d.items[0];
-    CHECK(gz_sign_tx_parse(it->tx, it->tx_len, &tx) && !tx.witness_item);
-    CHECK(!gz_sign_tx_parse(it->tx, it->tx_len - 1, &tx));
+    const uint8_t *itx = gz_sign_item_tx(&d, 0);
+    CHECK(gz_sign_tx_parse(itx, it->tx_len, &tx) && !tx.witness_item);
+    CHECK(!gz_sign_tx_parse(itx, it->tx_len - 1, &tx));
     uint8_t bad[GZ_SIGN_MAX_TX + 8];
-    memcpy(bad, it->tx, it->tx_len); bad[it->tx_len] = 0;
+    memcpy(bad, itx, it->tx_len); bad[it->tx_len] = 0;
     CHECK(!gz_sign_tx_parse(bad, it->tx_len + 1u, &tx));                 /* trailing byte */
-    memcpy(bad, it->tx, it->tx_len); bad[4] = 2;
+    memcpy(bad, itx, it->tx_len); bad[4] = 2;
     CHECK(!gz_sign_tx_parse(bad, it->tx_len, &tx));                      /* two inputs */
-    memcpy(bad, it->tx, it->tx_len); bad[41] = 0xfd;
+    memcpy(bad, itx, it->tx_len); bad[41] = 0xfd;
     CHECK(!gz_sign_tx_parse(bad, it->tx_len, &tx));                      /* a non-minimal or overlong script length */
     factory_free(f); free(f);
 }
@@ -240,7 +241,7 @@ static void test_import_agrees(void)
     CHECK(memcmp(q, p, W_PARAMS) == 0 && w_build_params(p, &d, &f));
     for (size_t i = 0; f && i < f->n_nodes; i++) {
         uint8_t tx[GZ_SIGN_MAX_TX + 80];
-        size_t n = gz_sign_tx_attach(d.items[i].tx, d.items[i].tx_len, r->final_sig[i], tx, sizeof tx);
+        size_t n = gz_sign_tx_attach(gz_sign_item_tx(&d, (uint16_t)i), d.items[i].tx_len, r->final_sig[i], tx, sizeof tx);
         tx_buf_reset(&f->nodes[i].signed_tx);   /* the builder allocated it */
         tx_buf_write_bytes(&f->nodes[i].signed_tx, tx, n);
         f->nodes[i].is_signed = 1;
@@ -294,7 +295,7 @@ static void test_t1(void)
             CHECK(memcmp(q, p, W_PARAMS) == 0 && w_build_params(p, &d, &f));
             for (size_t i = 0; f && i < f->n_nodes; i++) {
                 uint8_t tx[GZ_SIGN_MAX_TX + 80];
-                size_t n = gz_sign_tx_attach(d.items[i].tx, d.items[i].tx_len, r->final_sig[i], tx, sizeof tx);
+                size_t n = gz_sign_tx_attach(gz_sign_item_tx(&d, (uint16_t)i), d.items[i].tx_len, r->final_sig[i], tx, sizeof tx);
                 tx_buf_reset(&f->nodes[i].signed_tx);
                 tx_buf_write_bytes(&f->nodes[i].signed_tx, tx, n);
                 f->nodes[i].is_signed = 1;
@@ -556,14 +557,17 @@ static void eng_init(gz_sign_t *e, w_builder_t *b, uint32_t g)
     CHECK(gz_sign_init(e, &c, &ports, 7) == GZ_OK);
 }
 
-/* The item's transaction grown to exactly `len` bytes with more outputs (it must still parse). */
-static void pad_tx(gz_sign_item_t *it, size_t len)
+/* The item's transaction grown to exactly `len` bytes with more outputs (it must still parse); past the
+ * item limit its bytes are not placed and only its length says so (refused before its bytes are read). */
+static void pad_tx(gz_sign_def_t *d, uint16_t i, size_t len)
 {
-    uint8_t t[GZ_SIGN_MAX_TX + 64];
+    static uint8_t t[GZ_SIGN_MAX_TX + 64];
+    gz_sign_item_t *it = &d->items[i];
+    const uint8_t *old = gz_sign_item_tx(d, i);
     gz_sign_tx_t tx;
-    if (!gz_sign_tx_parse(it->tx, it->tx_len, &tx) || tx.outputs_at < 1) abort();
+    if (!gz_sign_tx_parse(old, it->tx_len, &tx) || tx.outputs_at < 1 || len > sizeof t - 4) abort();
     size_t at = tx.outputs_end, add = len - it->tx_len;
-    memcpy(t, it->tx, at);
+    memcpy(t, old, at);
     while (add) {                                  /* outputs of at most 252 script bytes (a one-byte length) */
         size_t script = add - 9 > 252 ? (add - 9 - 252 < 9 ? add - 9 - 9 : 252) : add - 9;
         t[tx.outputs_at - 1]++;                    /* the output count (one byte here) */
@@ -572,8 +576,8 @@ static void pad_tx(gz_sign_item_t *it, size_t len)
         memset(t + at + 9, 0x6a, script);
         at += 9 + script; add -= 9 + script;
     }
-    memcpy(t + at, it->tx + it->tx_len - 4, 4);
-    if (len <= GZ_SIGN_MAX_TX) { memcpy(it->tx, t, len); it->tx_len = (uint16_t)len; }
+    memcpy(t + at, old + it->tx_len - 4, 4);
+    if (len <= GZ_SIGN_MAX_TX) { if (!w_item_replace_tx(d, i, t, len)) abort(); }
     else it->tx_len = (uint16_t)len;               /* past the limit: refused before its bytes are read */
 }
 
@@ -621,19 +625,19 @@ static void item_without_host(gz_sign_def_t *d)
         if (d->items[i].n_signers >= 3 && d->items[i].signers[0] == 0) x = i;
     if (x < 0) abort();
     gz_sign_item_t *it = &d->items[x];
-    for (int i = 0; i < d->n_items; i++) gz_sign_txid(d->items[i].tx, d->items[i].tx_len, before[i]);
+    for (int i = 0; i < d->n_items; i++) gz_sign_txid(gz_sign_item_tx(d, (uint16_t)i), d->items[i].tx_len, before[i]);
     memcpy(old, it->spent_script, 34);
     it->n_signers--;
     memmove(it->signers, it->signers + 1, it->n_signers);
     script_of(d, it, it->spent_script);
     for (int p = 0; p < d->n_items; p++)                       /* the parent: the item whose transaction it spends */
-        if (memcmp(it->tx + 5, before[p], 32) == 0) swap_bytes(d->items[p].tx, d->items[p].tx_len, old, it->spent_script, 34);
+        if (memcmp(gz_sign_item_tx(d, (uint16_t)x) + 5, before[p], 32) == 0) swap_bytes(gz_sign_item_txw(d, (uint16_t)p), d->items[p].tx_len, old, it->spent_script, 34);
     for (int pass = 0; pass < d->n_items; pass++)
         for (int j = 0; j < d->n_items; j++) {
-            gz_sign_txid(d->items[j].tx, d->items[j].tx_len, now);
+            gz_sign_txid(gz_sign_item_tx(d, (uint16_t)j), d->items[j].tx_len, now);
             if (memcmp(now, before[j], 32) == 0) continue;
             for (int i = 0; i < d->n_items; i++)
-                if (i != j && memcmp(d->items[i].tx + 5, before[j], 32) == 0) memcpy(d->items[i].tx + 5, now, 32);
+                if (i != j && memcmp(gz_sign_item_tx(d, (uint16_t)i) + 5, before[j], 32) == 0) memcpy(gz_sign_item_txw(d, (uint16_t)i) + 5, now, 32);
             memcpy(before[j], now, 32);
         }
 }
@@ -661,6 +665,7 @@ static void fill_own(gz_sign_def_t *d, int over)
 static void damage(gz_sign_def_t *d, int which)
 {
     gz_sign_item_t *it = &d->items[d->n_items - 1];
+    uint16_t last = (uint16_t)(d->n_items - 1);
     switch (which) {
     case 1: d->n_tiers = 0; break;
     case 2: d->n_tiers = GZ_SIGN_MAX_TIERS + 1; break;
@@ -681,17 +686,17 @@ static void damage(gz_sign_def_t *d, int which)
     case 14: it->spent_amount++; break;                                      /* not what its parent pays */
     case 15: { uint8_t s = it->signers[0]; it->signers[0] = it->signers[1]; it->signers[1] = s; break; }   /* host not first */
     case 16: d->host_key[1] ^= 1; break;                                     /* not participant 0's key */
-    case 17: it->tx[5] ^= 1; break;                                          /* spends an outpoint nothing makes */
+    case 17: gz_sign_item_txw(d, last)[5] ^= 1; break;                                          /* spends an outpoint nothing makes */
     case 18: it->mode = 1; break;                                            /* script path: not in Slice 1 */
     case 19: it->spent_script[5] ^= 1; break;                                /* not the aggregate */
-    case 20: d->items[0].tx[5] ^= 1; break;                                  /* the root does not spend the funding */
+    case 20: gz_sign_item_txw(d, 0)[5] ^= 1; break;                                  /* the root does not spend the funding */
     /* at the limits: accepted (21 to 23); one past them: refused (24, 25) */
     case 21: d->n_tiers = GZ_SIGN_MAX_TIERS;                               /* the items in reverse, so that children come first (C6) */
         for (int i = 0; i < d->n_items / 2; i++) { gz_sign_item_t t = d->items[i]; d->items[i] = d->items[d->n_items - 1 - i]; d->items[d->n_items - 1 - i] = t; }
         for (int i = 0; i < d->n_items; i++) d->items[i].tier = (uint8_t)(i * GZ_SIGN_MAX_TIERS / d->n_items);
         break;
     case 22: fill_own(d, 0); break;              /* a member signs I_m items (the items' ceiling I: E-64, test_signing_wide) */
-    case 23: case 24: pad_tx(it, which == 23 ? GZ_SIGN_MAX_TX : GZ_SIGN_MAX_TX + 1); break;   /* the last item: a leaf nobody spends */
+    case 23: case 24: pad_tx(d, last, which == 23 ? GZ_SIGN_MAX_TX : GZ_SIGN_MAX_TX + 1); break;   /* the last item: a leaf nobody spends */
     case 25: for (int i = d->n_items; i < GZ_SIGN_MAX_ITEMS; i++) d->items[i] = d->items[i % d->n_items];
         d->n_items = GZ_SIGN_MAX_ITEMS; d->items[GZ_SIGN_MAX_ITEMS - 1].tx_len = 0;
         break;
@@ -704,15 +709,15 @@ static void damage(gz_sign_def_t *d, int which)
         break;
     case 29: {                                   /* mutant D48: the last item (a leaf nobody spends) carries a witness */
         uint8_t t[GZ_SIGN_MAX_TX];
+        const uint8_t *old = gz_sign_item_tx(d, last);
         size_t n = it->tx_len;
         gz_sign_tx_t x;
         if (n + 68 > GZ_SIGN_MAX_TX) abort();
-        memcpy(t, it->tx, 4); t[4] = 0; t[5] = 1;
-        memcpy(t + 6, it->tx + 4, n - 8);
+        memcpy(t, old, 4); t[4] = 0; t[5] = 1;
+        memcpy(t + 6, old + 4, n - 8);
         t[n - 2] = 1; t[n - 1] = 64; memset(t + n, 0x11, 64);
-        memcpy(t + n + 64, it->tx + n - 4, 4);
-        if (!gz_sign_tx_parse(t, n + 68, &x) || !x.witness_item) abort();
-        memcpy(it->tx, t, n + 68); it->tx_len = (uint16_t)(n + 68);
+        memcpy(t + n + 64, old + n - 4, 4);
+        if (!gz_sign_tx_parse(t, n + 68, &x) || !x.witness_item || !w_item_replace_tx(d, last, t, n + 68)) abort();
         break;
     }
     case 30: fill_own(d, 1); break;              /* a member signs I_m + 1 items: refused (reason 9, SIGNING-64.md 7.2) */
@@ -920,7 +925,7 @@ static void test_definitions(int print)
                 const gz_sign_item_t *it = &r->def.items[i];
                 gz_sign_tx_t tx;
                 uint8_t sh[32], tw[32], ser[32];
-                CHECK(gz_sign_tx_parse(it->tx, it->tx_len, &tx));
+                CHECK(gz_sign_tx_parse(gz_sign_item_tx(&r->def, (uint16_t)i), it->tx_len, &tx));
                 w_wr32(b4, (uint32_t)i); gz_sign_sha256_write(&s, b4, 4);
                 gz_sign_sha256_write(&s, tx.outpoint, 32);
                 w_wr32(b4, (uint32_t)tx.outpoint[32] | (uint32_t)tx.outpoint[33] << 8 | (uint32_t)tx.outpoint[34] << 16 | (uint32_t)tx.outpoint[35] << 24);
@@ -3381,7 +3386,7 @@ static void test_g1_payouts_signed(void)
         /* every payout: the host and exactly its members sign it, and its final signature spends the shared output */
         CHECK(it->n_signers == 1u + ps->p[j].count && it->signers[0] == 0 && it->signers[1] == 1u + ps->p[j].first);
         CHECK(gz_payout_tx(ps, &ps->p[j], (const uint8_t (*)[34])scripts, D2W->buf, sizeof D2W->buf, &len, txid, sh) == GZ_PAYOUT_OK);
-        CHECK(len == it->tx_len && memcmp(D2W->buf, it->tx, len) == 0 && memcmp(hr->digest[t->n_nodes + j], sh, 32) == 0);
+        CHECK(len == it->tx_len && memcmp(D2W->buf, gz_sign_item_tx(&hr->def, (uint16_t)(t->n_nodes + j)), len) == 0 && memcmp(hr->digest[t->n_nodes + j], sh, 32) == 0);
         secp256k1_xonly_pubkey xk;
         CHECK(hr->have_final[t->n_nodes + j] && secp256k1_xonly_pubkey_parse(w_ctx(), &xk, it->spent_script + 2) &&
               secp256k1_schnorrsig_verify(w_ctx(), hr->final_sig[t->n_nodes + j], sh, 32, &xk));
@@ -3596,12 +3601,13 @@ static void g2_check_acked(const harness_t *h, uint32_t g, const uint8_t id[32])
             size_t spk_len = 0, sl;
             if (D2W->pay.p[j].spent_vout != hp->spent.vout || memcmp(D2W->pay.p[j].spent_txid, hp->spent.txid, 32) != 0) continue;
             found++;
-            gz_sign_txid(it->tx, it->tx_len, item_txid);
+            const uint8_t *itx = gz_sign_item_tx(&r->def, (uint16_t)(t->n_nodes + j));
+            gz_sign_txid(itx, it->tx_len, item_txid);
             CHECK(memcmp(item_txid, hp->txid, 32) == 0 && r->have_final[t->n_nodes + j] && D2W->pay.p[j].kind == hp->kind);
             /* exactly the round's bytes with its final signature */
-            sl = gz_sign_tx_attach(it->tx, it->tx_len, r->final_sig[t->n_nodes + j], signed_tx, sizeof signed_tx);
+            sl = gz_sign_tx_attach(itx, it->tx_len, r->final_sig[t->n_nodes + j], signed_tx, sizeof signed_tx);
             CHECK(sl == hp->len && memcmp(signed_tx, hp->tx, sl) == 0);
-            CHECK(gz_sign_tx_find_output(it->tx, it->tx_len, hp->own_index, &amt, &spk, &spk_len) && amt == hp->own_amount);
+            CHECK(gz_sign_tx_find_output(itx, it->tx_len, hp->own_index, &amt, &spk, &spk_len) && amt == hp->own_amount);
             CHECK(spk && spk_len == 34 && memcmp(spk, want, 34) == 0);                   /* its own payout script */
         }
         CHECK(found == 1);

@@ -574,8 +574,7 @@ static int sg_def(const gz_terms_outer_t *o, const uint8_t scope[32], const gz_t
         for (uint16_t k = 0; k < nd->count; k++) it->signers[1 + k] = (uint8_t)(1u + nd->first + k);
         it->spent_amount = nd->spent_amount;
         memcpy(it->spent_script, nd->spent_script, 34);
-        it->tx_len = nd->tx_len;
-        memcpy(it->tx, nd->tx, nd->tx_len);
+        if (!gz_sign_item_set_tx(d, i, nd->tx, nd->tx_len)) return 0;
     }
     return 1;
 }

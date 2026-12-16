@@ -98,7 +98,21 @@
 #define GZ_SIGN_MAX_TREE         (3 * GZ_SIGN_MAX_MEMBERS - 1 < GZ_SIGN_MAX_ITEMS ? 3 * GZ_SIGN_MAX_MEMBERS - 1 : GZ_SIGN_MAX_ITEMS)
 #define GZ_SIGN_MAX_HELD_RECS    4        /* design 2 (G2): records the held hook may add to the ack's batch */
 #define GZ_SIGN_MAX_TIERS        4
-#define GZ_SIGN_MAX_TX           720     /* bytes of one unsigned transaction: core/tree's GZ_TREE_MAX_TX */
+/* Transaction bytes (D-s2b-3-1, option b). An item's unsigned transaction lives in its definition's byte pool
+ * (gz_sign_def_t.tx_bytes) at tx_off, tx_len bytes, laid out item after item by gz_sign_item_set_tx; it is
+ * never on the wire or in the journal (every party rebuilds it from the terms), so the pool is memory only.
+ *   GZ_SIGN_MAX_TX, one item's transaction: one input and an output per participant and the anchor, as a
+ *     design-2 payout of every member (64 + 43 per output, core/tree/payout.c) or a cooperative close paying
+ *     every member and the host (close.h's GZ_CLOSE_MAX_TX at N): 66 + 43 P, the 66 taking a 3-byte output
+ *     count (2,861 at N = 64). A tree transaction is at most GZ_SIGN_TREE_TX (core/tree's GZ_TREE_MAX_TX).
+ *   GZ_SIGN_MAX_TX_BYTES, the pool: every tree transaction at its largest (T_max x 720), every item's fixed
+ *     part (64 x I), and 43 bytes per output for each participant on each item it signs (43 x P x I_m):
+ *     259,728 bytes at N = 64. The largest design-2 shape at 64 members uses far less (test_signing_wide
+ *     prints it). A definition past the pool is refused before any nonce (reason 9, RULE:TX_POOL_CEILING). */
+#define GZ_SIGN_TREE_TX          720
+#define GZ_SIGN_MAX_TX           (66 + 43 * GZ_SIGN_MAX_PARTICIPANTS)
+#define GZ_SIGN_MAX_TX_BYTES     (GZ_SIGN_MAX_TREE * GZ_SIGN_TREE_TX + 64 * GZ_SIGN_MAX_ITEMS + \
+                                  43 * GZ_SIGN_MAX_PARTICIPANTS * GZ_SIGN_MAX_OWN_ITEMS)
 #define GZ_SIGN_MAX_FUNDING_TX   8192    /* the funding transaction this engine holds (messages.md allows 100,000) */
 /* Rounds a party keeps in full: one Active round per scope (composite-node.md
  * 8.1, H8) for each of the node's 8 lobbies (core/node holds the two
@@ -317,8 +331,8 @@ typedef struct {
     uint8_t signers[GZ_SIGN_MAX_SIGNERS];   /* positions among the participants, strictly increasing; the host (0) first */
     uint64_t spent_amount;
     uint8_t spent_script[34];       /* must be the P2TR output of the tweaked aggregate */
-    uint16_t tx_len;
-    uint8_t tx[GZ_SIGN_MAX_TX];     /* unsigned, legacy serialisation, one input */
+    uint16_t tx_len;                /* its unsigned transaction (legacy serialisation, one input): tx_len bytes */
+    uint32_t tx_off;                /* at tx_off in the definition's tx_bytes; set by gz_sign_item_set_tx */
 } gz_sign_item_t;
 
 /* A round as one party built it. Items are in index order, tiers ascending
@@ -344,9 +358,30 @@ typedef struct {
     uint8_t n_tiers;
     uint16_t n_items;
     gz_sign_item_t items[GZ_SIGN_MAX_ITEMS];
+    /* The items' transactions, item after item (gz_sign_item_set_tx): tx_used bytes in use. A builder that
+     * ran past the pool leaves tx_used above GZ_SIGN_MAX_TX_BYTES, and the round is refused (reason 9). */
+    uint32_t tx_used;
+    uint8_t tx_bytes[GZ_SIGN_MAX_TX_BYTES];
     /* Computed by the engine: messages.md 7.12. */
     uint8_t tree_digest[32];
 } gz_sign_def_t;
+
+/* The builder helper: item i's transaction is these len bytes, placed after the bytes already in the
+ * definition's pool. 1 on success. 0 when len is over GZ_SIGN_MAX_TX or the pool has no room: nothing is
+ * written, item i is left empty and the definition is marked full (tx_used past the pool), so that the
+ * engine refuses it with reason 9 even if the builder goes on. Every builder places its items' transactions
+ * with this; check_def refuses an item whose bytes are not inside the bytes in use. */
+int gz_sign_item_set_tx(gz_sign_def_t *d, uint16_t i, const uint8_t *tx, size_t len);
+/* Item i's transaction bytes (tx_len of them). Within the pool only once check_def accepted the definition. */
+static inline const uint8_t *gz_sign_item_tx(const gz_sign_def_t *d, uint16_t i)
+{
+    return d->tx_bytes + d->items[i].tx_off;
+}
+/* The same, writable: for builders and tests that change bytes already placed. */
+static inline uint8_t *gz_sign_item_txw(gz_sign_def_t *d, uint16_t i)
+{
+    return d->tx_bytes + d->items[i].tx_off;
+}
 
 /* What a builder is given. */
 typedef struct {

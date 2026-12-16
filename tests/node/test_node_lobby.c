@@ -5640,8 +5640,7 @@ static int zb_round_of(gz_sign_round_t *r, const gz_tree_crypto_t *cr, gz_tree_t
         for (uint16_t k = 0; k < nd->count; k++) it->signers[1 + k] = (uint8_t)(1u + nd->first + k);
         it->spent_amount = nd->spent_amount;
         memcpy(it->spent_script, nd->spent_script, 34);
-        it->tx_len = nd->tx_len;
-        memcpy(it->tx, nd->tx, nd->tx_len);
+        if (!gz_sign_item_set_tx(&r->def, i, nd->tx, nd->tx_len)) return 0;
     }
     return 1;
 }
@@ -5729,12 +5728,12 @@ static void test_zero_balance_gate_composite(void)
     r->def.items[2].tx_len = GZ_TREE_MAX_TX + 1;
     CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
     r->def.items[2].tx_len = T.node[2].tx_len;
-    r->def.items[3].tx[10] ^= 1;   /* its outpoint names no item */
+    gz_sign_item_txw(&r->def, 3)[10] ^= 1;   /* its outpoint names no item */
     CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
-    r->def.items[3].tx[10] ^= 1;
-    r->def.items[1].tx[4] = 0;   /* no input: does not parse */
+    gz_sign_item_txw(&r->def, 3)[10] ^= 1;
+    gz_sign_item_txw(&r->def, 1)[4] = 0;   /* no input: does not parse */
     CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
-    r->def.items[1].tx[4] = 1;
+    gz_sign_item_txw(&r->def, 1)[4] = 1;
     r->def.n_items = 0;
     CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
     r->def.n_items = T.n_nodes;

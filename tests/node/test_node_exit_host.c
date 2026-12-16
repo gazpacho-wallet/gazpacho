@@ -458,8 +458,7 @@ static gz_sign_round_t *put_round(int i)
     r->def.end_height = END_HEIGHT;
     for (uint16_t k = 0; k < TREE.n_nodes; k++) {
         uint8_t msg[32];
-        r->def.items[k].tx_len = (uint16_t)TREE.node[k].tx_len;
-        memcpy(r->def.items[k].tx, TREE.node[k].tx, TREE.node[k].tx_len);
+        CHECK(gz_sign_item_set_tx(&r->def, k, TREE.node[k].tx, TREE.node[k].tx_len));
         CHECK(gz_tx_sighash1(TREE.node[k].tx, TREE.node[k].tx_len, TREE.node[k].spent_amount, TREE.node[k].spent_script, 34, msg));
         fk_sign(TREE.node[k].spent_script, msg, r->final_sig[k]);
         r->have_final[k] = 1;
@@ -686,9 +685,9 @@ static void test_check_before_funding(void)
     CHECK(gz_xs_find(node(), SCOPE) == NULL);
     r->final_sig[0][5] ^= 1;
     /* a transaction that is not the tree the lobby's terms give */
-    r->def.items[2].tx[10] ^= 1;
+    gz_sign_item_txw(&r->def, 2)[10] ^= 1;
     CHECK(is(check_saving(r), "exit-plan-refused-tree"));
-    r->def.items[2].tx[10] ^= 1;
+    gz_sign_item_txw(&r->def, 2)[10] ^= 1;
     /* a transaction with no final signature */
     r->have_final[0] = 0;
     CHECK(is(check_saving(r), "exit-plan-refused-tree"));

@@ -186,7 +186,17 @@ RULES = {
     "OWN_ITEMS_FIRST": ("if (own[j] > GZ_SIGN_MAX_OWN_ITEMS) return GZ_SIGN_WHY_CAPACITY;", "if (j > 1 && own[j] > GZ_SIGN_MAX_OWN_ITEMS) return GZ_SIGN_WHY_CAPACITY;"),
     "OWN_ITEMS_LAST": ("if (own[j] > GZ_SIGN_MAX_OWN_ITEMS) return GZ_SIGN_WHY_CAPACITY;", "if (j < d->n_participants - 1 && own[j] > GZ_SIGN_MAX_OWN_ITEMS) return GZ_SIGN_WHY_CAPACITY;"),
     "EXPOSURE_READER_OWN": ("FL(12, 72, 1, GZ_SIGN_MAX_OWN_ITEMS)", "FL(12, 72, 1, GZ_SIGN_MAX_ITEMS)"),
-    "TXID_CACHE_LEN_GUARD": ("e->work_txok[j] = d->items[j].tx_len <= GZ_SIGN_MAX_TX && gz_sign_tx_parse(", "e->work_txok[j] = gz_sign_tx_parse("),
+    # D-s2b-3-1, the transaction pool (the txid cache's own length guard is gone: the layout below comes first,
+    # test_signing_wb's L-1). The ceiling one past and one short (test_signing_wide's E-POOL at the bound and the
+    # bound + 1, reason 9; test_signing_wb's test_tx_pool); each layout clause (test_tx_pool, L-1); the builder
+    # helper's room, item limit and full mark (test_tx_pool, E-POOL).
+    "TX_POOL_CEILING": ("if (d->tx_used > GZ_SIGN_MAX_TX_BYTES) return GZ_SIGN_WHY_CAPACITY;", "if (d->tx_used > GZ_SIGN_MAX_TX_BYTES + 1u) return GZ_SIGN_WHY_CAPACITY;"),
+    "TX_POOL_ITEM_MAX": ("if (x->tx_len > GZ_SIGN_MAX_TX || ", "if ("),
+    "TX_POOL_OFF": ("x->tx_off > d->tx_used || x->tx_len", "x->tx_len"),
+    "TX_POOL_END": ("|| x->tx_len > d->tx_used - x->tx_off)", ")"),
+    "TX_POOL_SET_ROOM": ("|| len > GZ_SIGN_MAX_TX_BYTES - d->tx_used) {", ") {"),
+    "TX_POOL_SET_ITEM": ("if (len > GZ_SIGN_MAX_TX || d->tx_used", "if (d->tx_used"),
+    "TX_POOL_SET_FULL": ("d->tx_used = GZ_SIGN_MAX_TX_BYTES + 1u;", "(void)0;"),
     "FUNDING_INPUTS_CAP": ("> GZ_SIGN_MAX_FUNDING_INPUTS) return GZ_SIGN_WHY_CAPACITY;", "> 100000) return GZ_SIGN_WHY_CAPACITY;"),
     "RETRY_TOLD": ("if (kind == GZ_SIGN_OUTCOME_RETRY) r->retry_told = 1;", "(void)kind;"),
     "SUPERSEDE_OWN_CHECK": ("o->attempt < r->attempt;", "1;"),

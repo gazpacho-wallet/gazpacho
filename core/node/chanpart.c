@@ -348,7 +348,7 @@ static void chp_factory(const gz_node_t *c, const chp_chan_t *k, gz_outpoint_t *
         if (memcmp(r->def.outer_digest, k->scope, 32) != 0) continue;
         for (uint16_t j = 0; j < r->def.n_items && j < GZ_SIGN_MAX_ITEMS; j++) {
             const gz_sign_item_t *it = &r->def.items[j];
-            if (it->tx_len != k->leaf_len || memcmp(it->tx, k->leaf, k->leaf_len) != 0) continue;
+            if (it->tx_len != k->leaf_len || memcmp(gz_sign_item_tx(&r->def, j), k->leaf, k->leaf_len) != 0) continue;
             if (found) return;   /* two rounds hold it: which is the factory's is not ours to pick */
             found = r;
             break;

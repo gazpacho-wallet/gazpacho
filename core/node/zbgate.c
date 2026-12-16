@@ -63,7 +63,7 @@ static int zb_held_tree(const gz_sign_def_t *d, gz_tree_t *t)
         n->first = (uint16_t)(it->signers[1] - 1u);
         n->count = (uint16_t)(it->n_signers - 1u);
         n->tx_len = it->tx_len;
-        memcpy(n->tx, it->tx, it->tx_len);
+        memcpy(n->tx, gz_sign_item_tx(d, i), it->tx_len);
         gz_tx_txid(n->tx, n->tx_len, n->txid);
     }
     return 1;

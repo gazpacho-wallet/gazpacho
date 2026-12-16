@@ -279,12 +279,33 @@ static int w_build_tree(const w_tree_in_t *in, gz_sign_def_t *d, factory_t **kee
             memcpy(it->spent_script, o->script_pubkey, 34);
         }
         if ((in->damage & WF_BAD_SCRIPT) && i == f->n_nodes - 1) it->spent_script[5] ^= 1;
-        it->tx_len = (uint16_t)nd->unsigned_tx.len;
-        memcpy(it->tx, nd->unsigned_tx.data, nd->unsigned_tx.len);
+        if (!gz_sign_item_set_tx(d, (uint16_t)i, nd->unsigned_tx.data, nd->unsigned_tx.len)) { factory_free(f); free(f); return 0; }
     }
     if (keep) *keep = f;
     else { factory_free(f); free(f); }
     return 1;
+}
+
+/* Item i's transaction replaced by len bytes (a test's damage that changes its length): the pool laid out
+ * again, every other item's bytes kept. Off the stack: the copies are a pool each. 0 if past the pool. */
+static uint8_t W_POOL_COPY[GZ_SIGN_MAX_TX_BYTES], W_ONE_TX[GZ_SIGN_MAX_TX];
+__attribute__((unused)) static int w_item_replace_tx(gz_sign_def_t *d, uint16_t i, const uint8_t *tx, size_t len)
+{
+    static uint32_t off[GZ_SIGN_MAX_ITEMS];
+    static uint16_t lens[GZ_SIGN_MAX_ITEMS];
+    uint16_t n = d->n_items > i ? d->n_items : (uint16_t)(i + 1u);
+    int ok = 1;
+    if (len > sizeof W_ONE_TX || d->tx_used > GZ_SIGN_MAX_TX_BYTES || n > GZ_SIGN_MAX_ITEMS) return 0;
+    memcpy(W_ONE_TX, tx, len);
+    memcpy(W_POOL_COPY, d->tx_bytes, d->tx_used);
+    for (uint16_t k = 0; k < n; k++) {
+        off[k] = d->items[k].tx_off; lens[k] = d->items[k].tx_len;
+        if (off[k] > d->tx_used || lens[k] > d->tx_used - off[k]) { off[k] = 0; lens[k] = 0; }   /* not placed */
+    }
+    d->tx_used = 0;
+    for (uint16_t k = 0; k < n; k++)
+        ok &= k == i ? gz_sign_item_set_tx(d, k, W_ONE_TX, len) : gz_sign_item_set_tx(d, k, W_POOL_COPY + off[k], lens[k]);
+    return ok;
 }
 
 /* The tree inputs a proposal names. */

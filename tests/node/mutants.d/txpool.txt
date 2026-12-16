@@ -1,0 +1,14 @@
+# D-s2b-3-1, the transaction pool: the node's builders place each item's bytes with gz_sign_item_set_tx, and
+# its readers find them at the item's own offset. Each line below places the bytes without the helper, or reads
+# another item's bytes. Format: tests/node/mutants.txt. Built on tentative owner decisions (2026-12-07).
+txpool-sgdef-no-helper	core/node/signslot.c	        if (!gz_sign_item_set_tx(d, i, nd->tx, nd->tx_len)) return 0;	        d->items[i].tx_len = nd->tx_len;
+txpool-close-no-helper	core/node/closeslot.c	    if (!gz_sign_item_set_tx(out, 0, t->tx, t->len)) return 9;	    out->items[0].tx_len = (uint16_t)t->len;
+# untested txpool-sgdef-no-helper: no node unit test signs a creation round through sg_def (the node's builder
+# needs its lobby's held terms and the tree import); the regtest program tests do (program_slice1), and with the
+# fault every round is refused at check_def's layout (RULE:TX_POOL_END), as test_signing_wb shows for the engine.
+txpool-close-old-limit	core/node/closeslot.c	    if (t->len > GZ_SIGN_MAX_TX || b->n_parts > GZ_SIGN_MAX_SIGNERS) return 9;	    if (t->len > 720u || b->n_parts > GZ_SIGN_MAX_SIGNERS) return 9;
+# untested txpool-close-old-limit: the node's close pays no member yet (INTERIM, MT-26; close_member.c's CCL14_INTERIM
+# refuses any balance), so its close is 4 + 1 + 41 + 1 + 43 + 13 + 4 bytes whatever the member count, far under 720.
+# The engine's side of the same limit is killed by close_round_paid16 and close_round_paid64 (2,859 bytes).
+txpool-zb-item-offset	core/node/zbgate.c	        memcpy(n->tx, gz_sign_item_tx(d, i), it->tx_len);	        memcpy(n->tx, gz_sign_item_tx(d, 0), it->tx_len);
+txpool-exit-item-offset	core/node/exitslot.c	memcmp(m->tree.node[k].tx, gz_sign_item_tx(&r->def, k), r->def.items[k].tx_len) != 0)	memcmp(m->tree.node[k].tx, gz_sign_item_tx(&r->def, 0), r->def.items[k].tx_len) != 0)
