@@ -64,6 +64,9 @@ typedef struct {
     uint8_t cls;                   /* gz_hn_class_t, for GZ_HN_PAY_FAILED */
     uint8_t preimage[32];          /* GZ_HN_PAY_SUCCEEDED */
     uint64_t route_fee_msat;       /* GZ_HN_PAY_SUCCEEDED: the route fee actually paid */
+    uint8_t fee_over_limit;        /* gz_hn_pay: succeeded with a route fee above fee_limit_msat: the
+                                      adapter or node broke HN-1b; the excess is the host's loss (PW-10),
+                                      to be journaled as such (review B of #279, L-b3) */
 } gz_hn_pay_res_t;
 
 /* HN-6: a held invoice's state. */
@@ -114,7 +117,8 @@ typedef struct {
     /* HN-1: pay `invoice`; out->state SUCCEEDED, FAILED or IN_FLIGHT */
     int (*pay)(void *ctx, const char *invoice, uint64_t amt_msat, uint64_t fee_limit_msat, uint32_t cltv_limit,
                uint32_t max_parts, uint32_t timeout_s, gz_hn_pay_res_t *out);
-    /* HN-2: out->state SUCCEEDED, FAILED, IN_FLIGHT or UNKNOWN */
+    /* HN-2: out->state SUCCEEDED, FAILED, IN_FLIGHT or UNKNOWN. A SUCCEEDED
+     * whose SHA256(preimage) is not the hash is read as no answer (M-b2). */
     int (*track)(void *ctx, const uint8_t payment_hash[32], gz_hn_pay_res_t *out);
     /* HN-3: the invoice string in out (NUL-terminated) and *cls GZ_HN_OK, or *cls the failure */
     int (*hold_invoice)(void *ctx, const uint8_t payment_hash[32], uint64_t amt_msat, uint64_t expiry_s, uint32_t c_ext,
@@ -127,7 +131,8 @@ typedef struct {
     int (*held_status)(void *ctx, const uint8_t payment_hash[32], gz_hn_held_t *out);
     /* HN-7 */
     int (*info)(void *ctx, gz_hn_info_t *out);
-    /* HN-8: 0 with *out filled, or nonzero (no answer, or not an invoice) */
+    /* HN-8: 0 with *out filled; positive: the node answered, not an invoice it
+     * reads; negative: no answer (review B of #279, M-b1) */
     int (*decode)(void *ctx, const char *invoice, gz_hn_decoded_t *out);
 } gz_hn_port_t;
 
@@ -172,10 +177,12 @@ uint8_t gz_hn_ready(const gz_hn_t *h, uint32_t host_tip, gz_hn_info_t *info);
  *   - refused GZ_HN_NODE_UNREADY, nothing asked of the node, when the
  *     adapter cannot enforce the limits, the records are not proved current,
  *     gz_hn_ready fails, or the lowered limit would be 0;
+ *   - `track` first, always, before anything else that could fail: a
+ *     payment the node knows (in flight, succeeded or failed) is reported
+ *     and never started again; no answer: NO_ANSWER (review B, M-b1);
  *   - the invoice decoded by the node must name `payment_hash` and
- *     `amt_msat` on the wallet's network, else GZ_HN_INVOICE_REFUSED;
- *   - `track` first, always: a payment the node knows (in flight, succeeded
- *     or failed) is reported and never started again; no answer: NO_ANSWER;
+ *     `amt_msat` on the wallet's network, else GZ_HN_INVOICE_REFUSED; a
+ *     decode with no answer is NO_ANSWER;
  *   - then `pay`. No answer, `already_paid` or `node_unready` from the call:
  *     `track` decides. A failure is reported only when the node itself says
  *     the payment failed, or answered node_unready and then knows none.
@@ -183,16 +190,24 @@ uint8_t gz_hn_ready(const gz_hn_t *h, uint32_t host_tip, gz_hn_info_t *info);
  *     never UNKNOWN: the request may still reach the node late (review A of
  *     #279, L-1). The engine keeps tracking and neither fails the member
  *     back nor pays again until track answers or gz_hn_lost_pay_final.
+ * A SUCCEEDED answer counts only with SHA256(preimage) = payment_hash;
+ * otherwise `track` decides, and a wrong preimage there is NO_ANSWER
+ * (review B, M-b2). A SUCCEEDED with a route fee above fee_limit_msat sets
+ * fee_over_limit (L-b3).
  * The result is never FAILED for a payment the node may still make. */
 void gz_hn_pay(const gz_hn_t *h, uint32_t host_tip, uint32_t limit_tip, const uint8_t payment_hash[32],
                const char *invoice, uint64_t amt_msat, uint64_t fee_limit_msat, uint32_t cltv_limit,
                uint32_t timeout_s, gz_hn_pay_res_t *out);
-/* After a pay sent at `sent_at` got no answer: 1 once a track's `unknown`
- * means the node can no longer start it, that is when `now` is at least
- * GZ_HN_LATE_SLACK_S past both the invoice's expiry (`inv_expires_at`,
- * timestamp + expiry) and sent_at + timeout_s. A node refuses to start a
- * payment of an expired invoice [U, HN-OP-1]. */
-int gz_hn_lost_pay_final(uint64_t sent_at, uint32_t timeout_s, uint64_t inv_expires_at, uint64_t now);
+/* After a pay sent at `sent_at`, at host tip `sent_tip`, got no answer: 1
+ * once a track's `unknown` means the node can no longer start it, that is
+ * when `now` is at least GZ_HN_LATE_SLACK_S past both the invoice's expiry
+ * (`inv_expires_at`, timestamp + expiry) and sent_at + timeout_s, AND the
+ * chain has moved on with it: `tip` at least `sent_tip` + max(2, that span /
+ * 1,200 s), half the blocks the span should hold, so a wall clock jumping
+ * forward alone never makes it final (review B of #279, L-b2). A node
+ * refuses to start a payment of an expired invoice [U, HN-OP-1]. */
+int gz_hn_lost_pay_final(uint64_t sent_at, uint32_t sent_tip, uint32_t timeout_s, uint64_t inv_expires_at,
+                         uint64_t now, uint32_t tip);
 /* HN-2: as the node answers (NO_ANSWER when none). */
 void gz_hn_track(const gz_hn_t *h, const uint8_t payment_hash[32], gz_hn_pay_res_t *out);
 
@@ -203,7 +218,9 @@ void gz_hn_track(const gz_hn_t *h, const uint8_t payment_hash[32], gz_hn_pay_res
  * engine's, its timestamp at most `now` + GZ_HN_CLOCK_SLACK_S, the payee the
  * confirmed key and the network the wallet's; a refused one is cancelled at
  * the node at once, and so is one whose answer was lost (review A of #279,
- * L-3, L-4). GZ_HN_OK with `out` NUL-terminated; else the class (`out`
+ * L-3, L-4) while `held_status` shows it open or unknown; an accepted or
+ * settled hold for the hash is never cancelled here (review B, L-b1). The
+ * engine never asks again for a hash whose string it delivered. GZ_HN_OK with `out` NUL-terminated; else the class (`out`
  * emptied): GZ_HN_NODE_UNREADY when not ready (nothing asked) or no answer
  * came. */
 uint8_t gz_hn_hold_invoice(const gz_hn_t *h, uint32_t host_tip, uint64_t now, const uint8_t payment_hash[32],

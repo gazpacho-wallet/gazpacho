@@ -14,9 +14,9 @@ pay-node-hn-ready-behind	core/payment/pay_node.c	(uint64_t)host_tip > (uint64_t)
 pay-node-hn-track-badstate	core/payment/pay_node.c	r.state != GZ_HN_PAY_UNKNOWN)\n        return;	r.state != GZ_HN_PAY_UNKNOWN && 0)\n        return;
 pay-node-hn-pay-records	core/payment/pay_node.c	if (!h->records_current) return;	;
 pay-node-hn-pay-ready	core/payment/pay_node.c	if (gz_hn_ready(h, host_tip, &in) != GZ_HN_OK) return;	if (gz_hn_ready(h, host_tip, &in) != GZ_HN_OK && 0) return;
-pay-node-hn-pay-decode-hash	core/payment/pay_node.c	memcmp(d.payment_hash, payment_hash, 32) != 0 || d.amount_msat != amt_msat) {	d.amount_msat != amt_msat) {
-pay-node-hn-pay-decode-amt	core/payment/pay_node.c	|| d.amount_msat != amt_msat) {	) {
-pay-node-hn-pay-decode-net	core/payment/pay_node.c	h->port->decode(h->port->ctx, invoice, &d) != 0 || !net_eq(d.network, h->network) ||	h->port->decode(h->port->ctx, invoice, &d) != 0 ||
+pay-node-hn-pay-decode-hash	core/payment/pay_node.c	memcmp(d.payment_hash, payment_hash, 32) != 0 ||\n        d.amount_msat != amt_msat) {	d.amount_msat != amt_msat) {
+pay-node-hn-pay-decode-amt	core/payment/pay_node.c	||\n        d.amount_msat != amt_msat) {	) {
+pay-node-hn-pay-decode-net	core/payment/pay_node.c	if (drc != 0 || !net_eq(d.network, h->network) ||	if (drc != 0 ||
 pay-node-hn-pay-track-known	core/payment/pay_node.c	if (out->state != GZ_HN_PAY_UNKNOWN) return;	if (out->state == GZ_HN_PAY_SUCCEEDED) return;	1
 pay-node-hn-pay-parts	core/payment/pay_node.c	fee_limit_msat, cltv_limit, 1, timeout_s, &r);	fee_limit_msat, cltv_limit, 2, timeout_s, &r);
 pay-node-hn-pay-fee-limit	core/payment/pay_node.c	rc = h->port->pay(h->port->ctx, invoice, amt_msat, fee_limit_msat, cltv_limit,	rc = h->port->pay(h->port->ctx, invoice, amt_msat, fee_limit_msat + 1u, cltv_limit,
@@ -60,12 +60,34 @@ pay-node-hn-pay-lost-unknown	core/payment/pay_node.c	else if (GZ_PAY_RULE(GZ_PAY
 pay-node-hn-pay-lost-after-unready	core/payment/pay_node.c	if (out->state != GZ_HN_PAY_UNKNOWN) return;\n    if (rc == 0	if (0) return;\n    if (rc == 0
 pay-node-hn-pay-recount	core/payment/pay_node.c	cltv_limit -= in.tip - limit_tip;	;
 pay-node-hn-pay-recount-zero	core/payment/pay_node.c	if ((uint64_t)in.tip - limit_tip >= cltv_limit) return;	if ((uint64_t)in.tip - limit_tip > cltv_limit) return;
-pay-node-hn-hold-noanswer-cancel	core/payment/pay_node.c	(void)h->port->cancel(h->port->ctx, payment_hash, &ignored);	;	1
+pay-node-hn-hold-noanswer-cancel	core/payment/pay_node.c	(void)h->port->cancel(h->port->ctx, payment_hash, &ignored);	(void)ignored;	1
 pay-node-hn-hold-ts	core/payment/pay_node.c	|| d.timestamp > now + GZ_HN_CLOCK_SLACK_S;	;
 pay-node-hn-hold-ts-edge	core/payment/pay_node.c	|| d.timestamp > now + GZ_HN_CLOCK_SLACK_S;	|| d.timestamp > now + GZ_HN_CLOCK_SLACK_S + 1u;
 pay-node-hn-hold-ts-wrap	core/payment/pay_node.c	bad = bad || now > UINT64_MAX - GZ_HN_CLOCK_SLACK_S ||	bad = bad ||
-pay-node-hn-lost-final-edge	core/payment/pay_node.c	return now >= last + GZ_HN_LATE_SLACK_S;	return now > last + GZ_HN_LATE_SLACK_S;
+pay-node-hn-lost-final-edge	core/payment/pay_node.c	if (now < last + GZ_HN_LATE_SLACK_S) return 0;	if (now <= last + GZ_HN_LATE_SLACK_S) return 0;
 pay-node-hn-lost-final-expiry	core/payment/pay_node.c	if (inv_expires_at > last) last = inv_expires_at;	(void)inv_expires_at;
 pay-node-hn-lost-final-wrap1	core/payment/pay_node.c	if (last < sent_at) return 0;	;
 pay-node-hn-lost-final-wrap2	core/payment/pay_node.c	if (last > UINT64_MAX - GZ_HN_LATE_SLACK_S) return 0;	;
+# equivalent pay-node-hn-pay-recount-always: at equal tips the recount lowers the limit by 0
 # equivalent pay-node-hn-hold-ts-wrap: without the guard now + 30 wraps to a small bound, which refuses the invoice too (fail closed either way)
+# review B of #279: a lost decode, the preimage check, the recount edges, the lost-pay bound, the hold, the fee flag
+pay-node-hn-pay-decode-lost-fails	core/payment/pay_node.c	if (drc < 0) {\n        memset(out, 0, sizeof *out);	if (drc < 0) {\n        res_failed(out, GZ_HN_INVOICE_REFUSED);
+pay-node-hn-pay-decode-lost-falls	core/payment/pay_node.c	if (drc < 0) {	if (drc < -1) {
+pay-node-hn-track-preimage	core/payment/pay_node.c	if (r.state == GZ_HN_PAY_SUCCEEDED && !preimage_ok(r.preimage, hash)) return;	;
+pay-node-hn-pay-preimage	core/payment/pay_node.c	(r.state == GZ_HN_PAY_SUCCEEDED && preimage_ok(r.preimage, payment_hash))	r.state == GZ_HN_PAY_SUCCEEDED
+pay-node-hn-preimage-cmp	core/payment/pay_node.c	return memcmp(d, hash, 32) == 0;	return memcmp(d, hash, 32) != 0;
+pay-node-hn-preimage-len	core/payment/pay_node.c	gz_sign_sha256_write(&s, preimage, 32);	gz_sign_sha256_write(&s, preimage, 31);
+pay-node-hn-pay-recount-less	core/payment/pay_node.c	cltv_limit -= in.tip - limit_tip;	cltv_limit -= in.tip - limit_tip - 1u;
+pay-node-hn-pay-recount-late	core/payment/pay_node.c	&& in.tip > limit_tip) {	&& in.tip > limit_tip + 1u) {
+pay-node-hn-pay-recount-always	core/payment/pay_node.c	&& in.tip > limit_tip) {	&& in.tip >= limit_tip) {
+pay-node-hn-lost-final-rate	core/payment/pay_node.c	blocks = (last + GZ_HN_LATE_SLACK_S - sent_at) / 1200u;	blocks = (last + GZ_HN_LATE_SLACK_S - sent_at) / 2400u;
+pay-node-hn-lost-final-floor	core/payment/pay_node.c	if (blocks < 2u) blocks = 2u;	if (blocks < 1u) blocks = 1u;
+pay-node-hn-lost-final-notip	core/payment/pay_node.c	return (uint64_t)tip >= (uint64_t)sent_tip + blocks;	(void)tip;\n    (void)sent_tip;\n    return blocks > 0u;
+pay-node-hn-lost-final-tip-edge	core/payment/pay_node.c	return (uint64_t)tip >= (uint64_t)sent_tip + blocks;	return (uint64_t)tip > (uint64_t)sent_tip + blocks;
+pay-node-hn-lost-final-tip-wrap	core/payment/pay_node.c	return (uint64_t)tip >= (uint64_t)sent_tip + blocks;	return tip >= (uint32_t)(sent_tip + blocks);
+pay-node-hn-hold-lost-accepted	core/payment/pay_node.c	(st.state == GZ_HN_HELD_OPEN || st.state == GZ_HN_HELD_UNKNOWN))	st.state != 99)
+pay-node-hn-hold-lost-open	core/payment/pay_node.c	(st.state == GZ_HN_HELD_OPEN || st.state == GZ_HN_HELD_UNKNOWN))	st.state == GZ_HN_HELD_UNKNOWN)
+pay-node-hn-fee-flag	core/payment/pay_node.c	out->route_fee_msat > fee_limit_msat) out->fee_over_limit = 1;	out->route_fee_msat > fee_limit_msat) out->fee_over_limit = 0;
+pay-node-hn-fee-flag-edge	core/payment/pay_node.c	out->route_fee_msat > fee_limit_msat) out->fee_over_limit = 1;	out->route_fee_msat >= fee_limit_msat) out->fee_over_limit = 1;
+pay-node-hn-fee-flag-state	core/payment/pay_node.c	if (out->state == GZ_HN_PAY_SUCCEEDED && out->route_fee_msat	if (out->route_fee_msat
+pay-node-hn-fee-flag-stale	core/payment/pay_node.c	out->fee_over_limit = 0;\n	;\n

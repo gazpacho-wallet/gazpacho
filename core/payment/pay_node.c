@@ -5,6 +5,7 @@
 #include "gazpacho/payment.h"
 #include "gazpacho/payment_ext.h"
 #include "gazpacho/payment_rules.h"
+#include "gazpacho/signing.h"
 
 #include <string.h>
 
@@ -84,8 +85,21 @@ static void res_failed(gz_hn_pay_res_t *out, uint8_t cls)
     out->cls = cls;
 }
 
-/* the node's answer to track, or NO_ANSWER; a state outside the four is
- * read as no answer (never as a failure) */
+/* SHA256(preimage) = hash (review B, M-b2) */
+static int preimage_ok(const uint8_t preimage[32], const uint8_t hash[32])
+{
+    gz_sign_sha256_t s;
+    uint8_t d[32];
+    if (!GZ_PAY_RULE(GZ_PAY_RULE_HN_PREIMAGE)) return 1;
+    gz_sign_sha256_init(&s);
+    gz_sign_sha256_write(&s, preimage, 32);
+    gz_sign_sha256_done(&s, d);
+    return memcmp(d, hash, 32) == 0;
+}
+
+/* the node's answer to track, or NO_ANSWER; a state outside the four, or a
+ * success whose preimage is not the hash's, is read as no answer (never as
+ * a failure or a success) */
 static void track_now(const gz_hn_t *h, const uint8_t hash[32], gz_hn_pay_res_t *out)
 {
     gz_hn_pay_res_t r;
@@ -96,6 +110,7 @@ static void track_now(const gz_hn_t *h, const uint8_t hash[32], gz_hn_pay_res_t 
     if (r.state != GZ_HN_PAY_SUCCEEDED && r.state != GZ_HN_PAY_FAILED && r.state != GZ_HN_PAY_IN_FLIGHT &&
         r.state != GZ_HN_PAY_UNKNOWN)
         return;
+    if (r.state == GZ_HN_PAY_SUCCEEDED && !preimage_ok(r.preimage, hash)) return;
     *out = r;
 }
 
@@ -107,15 +122,14 @@ void gz_hn_track(const gz_hn_t *h, const uint8_t payment_hash[32], gz_hn_pay_res
     track_now(h, payment_hash, out);
 }
 
-void gz_hn_pay(const gz_hn_t *h, uint32_t host_tip, uint32_t limit_tip, const uint8_t payment_hash[32],
-               const char *invoice, uint64_t amt_msat, uint64_t fee_limit_msat, uint32_t cltv_limit,
-               uint32_t timeout_s, gz_hn_pay_res_t *out)
+static void pay_inner(const gz_hn_t *h, uint32_t host_tip, uint32_t limit_tip, const uint8_t payment_hash[32],
+                      const char *invoice, uint64_t amt_msat, uint64_t fee_limit_msat, uint32_t cltv_limit,
+                      uint32_t timeout_s, gz_hn_pay_res_t *out)
 {
     gz_hn_info_t in;
     gz_hn_decoded_t d;
     gz_hn_pay_res_t r;
-    int rc;
-    if (!out) return;
+    int rc, drc;
     res_failed(out, GZ_HN_NODE_UNREADY);
     if (!h || !h->port || !payment_hash || !invoice || !h->port->pay || !h->port->track || !h->port->decode) return;
     /* HN-1b: an adapter that cannot make the node enforce the limits does not pay */
@@ -130,17 +144,24 @@ void gz_hn_pay(const gz_hn_t *h, uint32_t host_tip, uint32_t limit_tip, const ui
         if ((uint64_t)in.tip - limit_tip >= cltv_limit) return;
         cltv_limit -= in.tip - limit_tip;
     }
-    /* the string is the engine's invoice: its hash and amount, on our network */
-    memset(&d, 0, sizeof d);
-    if (h->port->decode(h->port->ctx, invoice, &d) != 0 || !net_eq(d.network, h->network) ||
-        memcmp(d.payment_hash, payment_hash, 32) != 0 || d.amount_msat != amt_msat) {
-        res_failed(out, GZ_HN_INVOICE_REFUSED);
-        return;
-    }
-    /* HN-1a: track first; a payment the node knows is never started again */
+    /* HN-1a: track first, before anything else that could fail: a payment
+     * the node knows is never started again, nor reported failed (M-b1) */
     if (GZ_PAY_RULE(GZ_PAY_RULE_HN_TRACK)) {
         track_now(h, payment_hash, out);
         if (out->state != GZ_HN_PAY_UNKNOWN) return;   /* in flight, succeeded, failed, or no answer */
+    }
+    /* the string is the engine's invoice: its hash and amount, on our
+     * network; a decode with no answer is no answer (M-b1) */
+    memset(&d, 0, sizeof d);
+    drc = h->port->decode(h->port->ctx, invoice, &d);
+    if (drc < 0) {
+        memset(out, 0, sizeof *out);
+        return;
+    }
+    if (drc != 0 || !net_eq(d.network, h->network) || memcmp(d.payment_hash, payment_hash, 32) != 0 ||
+        d.amount_msat != amt_msat) {
+        res_failed(out, GZ_HN_INVOICE_REFUSED);
+        return;
     }
     memset(&r, 0, sizeof r);
     /* HN-1b: the limits as hard limits, one part */
@@ -148,7 +169,8 @@ void gz_hn_pay(const gz_hn_t *h, uint32_t host_tip, uint32_t limit_tip, const ui
         rc = h->port->pay(h->port->ctx, invoice, amt_msat, fee_limit_msat, cltv_limit, 1, timeout_s, &r);
     else
         rc = h->port->pay(h->port->ctx, invoice, amt_msat, UINT64_MAX, UINT32_MAX, 1, timeout_s, &r);
-    if (rc == 0 && (r.state == GZ_HN_PAY_SUCCEEDED || r.state == GZ_HN_PAY_IN_FLIGHT)) {
+    if (rc == 0 && ((r.state == GZ_HN_PAY_SUCCEEDED && preimage_ok(r.preimage, payment_hash)) ||
+                    r.state == GZ_HN_PAY_IN_FLIGHT)) {
         *out = r;
         return;
     }
@@ -169,13 +191,29 @@ void gz_hn_pay(const gz_hn_t *h, uint32_t host_tip, uint32_t limit_tip, const ui
         memset(out, 0, sizeof *out);           /* NO_ANSWER: the request may still arrive (L-1) */
 }
 
-int gz_hn_lost_pay_final(uint64_t sent_at, uint32_t timeout_s, uint64_t inv_expires_at, uint64_t now)
+void gz_hn_pay(const gz_hn_t *h, uint32_t host_tip, uint32_t limit_tip, const uint8_t payment_hash[32],
+               const char *invoice, uint64_t amt_msat, uint64_t fee_limit_msat, uint32_t cltv_limit,
+               uint32_t timeout_s, gz_hn_pay_res_t *out)
 {
-    uint64_t last = sent_at + timeout_s;
+    if (!out) return;
+    pay_inner(h, host_tip, limit_tip, payment_hash, invoice, amt_msat, fee_limit_msat, cltv_limit, timeout_s, out);
+    out->fee_over_limit = 0;
+    /* L-b3: a route fee above the limit is flagged, never accounted silently */
+    if (out->state == GZ_HN_PAY_SUCCEEDED && out->route_fee_msat > fee_limit_msat) out->fee_over_limit = 1;
+}
+
+int gz_hn_lost_pay_final(uint64_t sent_at, uint32_t sent_tip, uint32_t timeout_s, uint64_t inv_expires_at,
+                         uint64_t now, uint32_t tip)
+{
+    uint64_t last = sent_at + timeout_s, blocks;
     if (last < sent_at) return 0;
     if (inv_expires_at > last) last = inv_expires_at;
     if (last > UINT64_MAX - GZ_HN_LATE_SLACK_S) return 0;
-    return now >= last + GZ_HN_LATE_SLACK_S;
+    if (now < last + GZ_HN_LATE_SLACK_S) return 0;
+    /* L-b2: the chain moved on too, half the blocks of the span at least 2 */
+    blocks = (last + GZ_HN_LATE_SLACK_S - sent_at) / 1200u;
+    if (blocks < 2u) blocks = 2u;
+    return (uint64_t)tip >= (uint64_t)sent_tip + blocks;
 }
 
 uint8_t gz_hn_hold_invoice(const gz_hn_t *h, uint32_t host_tip, uint64_t now, const uint8_t payment_hash[32],
@@ -183,6 +221,7 @@ uint8_t gz_hn_hold_invoice(const gz_hn_t *h, uint32_t host_tip, uint64_t now, co
                            char *out, size_t cap)
 {
     gz_hn_decoded_t d;
+    gz_hn_held_t st;
     uint8_t cls = GZ_HN_OTHER, ignored;
     int bad;
     if (out && cap) out[0] = 0;
@@ -192,9 +231,13 @@ uint8_t gz_hn_hold_invoice(const gz_hn_t *h, uint32_t host_tip, uint64_t now, co
     if (!h->records_current || gz_hn_ready(h, host_tip, NULL) != GZ_HN_OK) return GZ_HN_NODE_UNREADY;
     if (h->port->hold_invoice(h->port->ctx, payment_hash, amt_msat, expiry_s, c_ext, description_hash, out, cap, &cls) !=
         0) {
-        /* no answer: the node may hold an open invoice for the hash; cancel it (L-3) */
+        /* no answer: the node may hold an open invoice for the hash; cancel
+         * it (L-3), unless a payer has already paid one for the hash (L-b1) */
         out[0] = 0;
-        (void)h->port->cancel(h->port->ctx, payment_hash, &ignored);
+        memset(&st, 0, sizeof st);
+        if (h->port->held_status && h->port->held_status(h->port->ctx, payment_hash, &st) == 0 &&
+            (st.state == GZ_HN_HELD_OPEN || st.state == GZ_HN_HELD_UNKNOWN))
+            (void)h->port->cancel(h->port->ctx, payment_hash, &ignored);
         return GZ_HN_NODE_UNREADY;
     }
     if (cls != GZ_HN_OK) {

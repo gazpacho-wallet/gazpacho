@@ -182,6 +182,10 @@ static int op_pay(void *ctx, const char *invoice, uint64_t amt_msat, uint64_t fe
         break;
     }
     res_of(f, p, out);
+    if (f->pay_lie && out->state == GZ_HN_PAY_SUCCEEDED) {
+        f->pay_lie = 0;
+        out->preimage[0] ^= 1;
+    }
     return lose_after ? -1 : 0;
 }
 
@@ -225,6 +229,10 @@ static int op_track(void *ctx, const uint8_t hash[32], gz_hn_pay_res_t *out)
         return 0;
     }
     res_of(f, p, out);
+    if (f->track_lie && out->state == GZ_HN_PAY_SUCCEEDED) {
+        f->track_lie = 0;
+        out->preimage[31] ^= 0x80;
+    }
     return 0;
 }
 
@@ -276,6 +284,10 @@ static int op_hold_invoice(void *ctx, const uint8_t hash[32], uint64_t amt_msat,
     if (f->lose_before) {
         f->lose_before = 0;
         return -1;
+    }
+    if (hold_of(f, hash) && f->hold_lose_after) {
+        f->hold_lose_after = 0;
+        return -1;   /* a repeated request, its answer lost */
     }
     if (hold_of(f, hash) || f->n_holds >= FN_MAX) {
         *cls = GZ_HN_INVOICE_REFUSED;
@@ -397,6 +409,10 @@ static int op_decode(void *ctx, const char *invoice, gz_hn_decoded_t *out)
     bolt11_invoice_t b;
     memset(out, 0, sizeof *out);
     if (f->unreachable) return -1;
+    if (f->decode_lost) {
+        f->decode_lost = 0;
+        return -1;
+    }
     if (!bolt11_decode(f->ctx, invoice, &b)) return 1;
     copy_net(out->network, b.network);
     memcpy(out->payment_hash, b.payment_hash, 32);

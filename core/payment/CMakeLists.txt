@@ -80,9 +80,10 @@ target_include_directories(gazpacho_payment_fake_node PUBLIC ${GZ_PAY_DIR}/inclu
 target_link_libraries(gazpacho_payment_fake_node PUBLIC gazpacho_signer_fake_node_keys gazpacho_superscalar gazpacho_signing
                       secp256k1)
 target_compile_options(gazpacho_payment_fake_node PRIVATE ${GZ_NEW_CODE_WARNINGS})
-gz_pay_test(test_payment_hnode test_payment_hnode.c 23 24 25 26 27 28)
+gz_pay_test(test_payment_hnode test_payment_hnode.c 23 24 25 26 27 28 29)
 foreach(t test_payment_hnode test_payment_hnode_off23 test_payment_hnode_off24 test_payment_hnode_off25
-          test_payment_hnode_off26 test_payment_hnode_off27 test_payment_hnode_off28)
+          test_payment_hnode_off26 test_payment_hnode_off27 test_payment_hnode_off28
+          test_payment_hnode_off29)
   target_link_libraries(${t} PRIVATE gazpacho_payment_fake_node)
 endforeach()
 gz_pay_test(test_payment_lock test_payment_lock.c 15)

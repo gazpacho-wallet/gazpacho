@@ -75,6 +75,8 @@ typedef struct {
     uint8_t pay_late;              /* the next pay gives no answer and takes effect only at fn_deliver_late */
     uint8_t hold_lose_after;       /* the next hold invoice is made, its answer lost */
     uint8_t hold_future_ts;        /* the next hold invoice dated 31 s after the fake's clock */
+    uint8_t decode_lost;           /* the next decode gives no answer (review B of #279, M-b1) */
+    uint8_t track_lie, pay_lie;    /* the next track's, or pay's, success carries a wrong preimage (M-b2) */
     uint8_t hold_add_dh, hold_other_dh;   /* the next hold invoice carries a description hash not asked, or another */
     /* the world */
     fn_payee_t payees[FN_MAX];
