@@ -648,8 +648,10 @@ gz_status_t chp_index_reserve(gz_node_t *c, const chp_idx_t *want, uint32_t *c_o
     *c_out = ci;
     *why = CHP_IDX_OK;
     {
-        gz_status_t st = save_index(c, slot, out);
-        return st == GZ_OK ? idx_line(out, "chan-index-reserved", want->scope, want->epoch, ci, NULL) : st;
+        /* the line before the save (B9-2): the save is then last, so the creation round's next save (the
+         * exposure record and the partial signatures, R3) is adjacent and joins its batch */
+        gz_status_t st = idx_line(out, "chan-index-reserved", want->scope, want->epoch, ci, NULL);
+        return st == GZ_OK ? save_index(c, slot, out) : st;
     }
 }
 
@@ -1218,7 +1220,10 @@ static const char *open_refused(chp_chan_t *k, uint16_t kind, gz_bytes_t r, int 
 #define NEED(t, n) if (!fix(r, (t), (n), &v)) return "malformed"
     NEED(20, 2);
     *malformed = 0;
-    if (gz_get_u16(v.data) != tm.delay) return kind == 1024 ? "W_host" : "W";          /* RULE-NODE:OPEN_DELAY */
+    /* rev280b L-1: record 20 is the sender's delay, W_host from the host (1024), W from the member (1026),
+     * compared with that same field of this side's terms, not with the receiver's own delay */
+    if (gz_get_u16(v.data) != (kind == 1024 ? k->e.cfg.base.W_host : k->e.cfg.base.W))   /* RULE-NODE:OPEN_DELAY */
+        return kind == 1024 ? "W_host" : "W";
     *malformed = 1;
     if (kind == 1024) {
         NEED(22, 4);

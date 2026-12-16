@@ -361,6 +361,9 @@ typedef struct w_builder {
      * NULL-hook behaviour: a design-2 round is neither released nor acked). */
     int (*commit0_hook)(struct w_builder *b, uint32_t g, const gz_sign_round_t *r, gz_pset_t *missing);
     size_t (*held_hook)(struct w_builder *b, uint32_t g, const gz_sign_round_t *r, gz_record_t *recs, size_t cap);
+    /* Design 2 (R3): the parties' reserve hook; NULL: reserved, nothing journaled. reserve_calls[g]: its calls. */
+    int (*reserve_hook)(struct w_builder *b, uint32_t g, const gz_sign_round_t *r, gz_action_list_t *out);
+    uint32_t reserve_calls[W_MAX_NODES];
     void *hook_data;
     /* Tests of more than 16 members (test_signing_wide): when not 0, parties 0 .. wide - 1 take part, in that
      * order, and the parameters' member mask is unused; the retry hook then keeps what it was told
@@ -486,12 +489,18 @@ static size_t w_held(void *ctx, const gz_sign_round_t *r, gz_record_t *recs, siz
     w_hctx_t *h = ctx;
     return h->b->held_hook ? h->b->held_hook(h->b, h->g, r, recs, cap) : 0;
 }
+static int w_reserve(void *ctx, const gz_sign_round_t *r, gz_action_list_t *out)
+{
+    w_hctx_t *h = ctx;
+    if (h->g < W_MAX_NODES) h->b->reserve_calls[h->g]++;
+    return h->b->reserve_hook ? h->b->reserve_hook(h->b, h->g, r, out) : 1;
+}
 
 /* The hooks of party h->g. `h` must outlive the engine. */
 static void w_hooks(w_hctx_t *h, gz_sign_config_t *c)
 {
     c->may_ack = w_may_ack; c->guard = w_guard; c->outcome = w_outcome; c->keys = w_key_hook; c->hook_ctx = h;
-    c->commit0 = w_commit0; c->held = w_held;
+    c->commit0 = w_commit0; c->held = w_held; c->reserve = w_reserve;
 }
 
 /* Test parameters into a proposal. 0 if they are not valid parameters. */

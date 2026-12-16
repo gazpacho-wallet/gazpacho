@@ -1,0 +1,50 @@
+# --- SL2-B9 B9-2: the design-2 round in the node (docs/notes/d2-open.md 2, 3.2; DESIGN-2-BUILD.md 4.1 G1, G2;
+# safety-rule.md 12). The round's builder, the member's check, the R3 reservation and the held hook run only with real
+# signatures between separate programs: program_d2_ready_regtest (T0) kills those marked untested here, which this
+# tool does not run. rev280b's Lows (W against W_host, the reservation the signer refused) are killed by
+# test_node_lobby (test_chan_open_terms, test_chan_open_reserved; the open command's reservation the signer refused is
+# caught by idx_record before the reservation is read, so the later x->refused test is not mutated: equivalent), the
+# zero-balance gate's design-2 split and B0-3 condition by test_zero_balance_gate_design2. R3's place in the engine
+# (RULE:D2_RESERVE_AT_R3) is in tools/signing-mutants.py, killed by test_signing (g1).
+b92-delay-own-field	core/node/chanpart.c	if (gz_get_u16(v.data) != (kind == 1024 ? k->e.cfg.base.W_host : k->e.cfg.base.W))	if (gz_get_u16(v.data) != (k->role == GZ_CH_SIDE_HOST ? k->e.cfg.base.W_host : k->e.cfg.base.W))
+b92-delay-swapped	core/node/chanpart.c	(kind == 1024 ? k->e.cfg.base.W_host : k->e.cfg.base.W))	(kind == 1024 ? k->e.cfg.base.W : k->e.cfg.base.W_host))
+b92-open-refused-reservation	core/node/chanpart.c	e->state == 3u || e->refused ||	e->state == 3u ||
+b92-zb-kickoff	core/node/zbgate.c	(!d2 || !zb_kickoff_held(c, r, n_nodes))	(!d2 || !(zb_kickoff_held(c, r, n_nodes) | 1))
+b92-zb-split	core/node/zbgate.c	zb_held_tree(&r->def, d2 ? n_nodes : r->def.n_items, c->sg_tree)	zb_held_tree(&r->def, r->def.n_items, c->sg_tree)
+b92-zb-d2-payouts	core/node/zbgate.c	            in.design2_payouts = gz_tree_held_d2_payouts;	            in.design2_payouts = NULL;
+# untested b92-d2-host-interim: killed by program_d2_ready_regtest (no design-2 round: no release-held line)
+b92-d2-host-interim	core/node/signslot.c	    d2 = gz_tree_member_profile(o) == GZ_TREE_PROFILE_D2;	    d2 = 0;
+b92-payout-items	core/node/signslot.c	    for (size_t k = 0; k < n_pay; k++) {	    for (size_t k = n_pay; k < n_pay; k++) {
+b92-reserve-depth	core/node/signslot.c	    want.d = depth;	    want.d = 0xff;
+# untested b92-release-said: killed by program_d2_ready_regtest (no release-held commit0 line)
+b92-release-said	core/node/signslot.c	    if (c->cfg.host && ok != 1 && !sg_same(c->sg_rh_round, r->id, 32)	    if (0 && c->cfg.host && ok != 1 && !sg_same(c->sg_rh_round, r->id, 32)
+# --- review A of #282: M-1 (the held hook), M-2 (the reservation's verdict and channel id), L-3 (both records or
+# neither), L-4 (another seat); test_node_lobby (zd_gate_at at seats 1 to 3, with real MuSig2 finals;
+# test_d2_design_check). The reviewer's mA and mK are equivalent, listed below with their reasons.
+b92-held-checked	core/node/signslot.c	&d->xh) != GZ_XE_HELD_OK)        /* RULE-NODE:D2_HELD_CHECKED */\n        return 0;	&d->xh) != GZ_XE_HELD_OK)        /* RULE-NODE:D2_HELD_CHECKED */\n        (void)0;
+b92-held-leaf-final	core/node/signslot.c	    if (leaf < 0 || !r->have_final[leaf]) return 0;	    if (leaf < 0) return 0;
+b92-reserve-verdict	core/node/signslot.c	    return why == CHP_IDX_OK || why == CHP_IDX_SAME;	    return (void)why, 1;
+b92-reserve-leaf	core/node/signslot.c	gz_tx_txid(c->sg_tree->node[leaf].tx, c->sg_tree->node[leaf].tx_len, want.channel_id);	gz_tx_txid(c->sg_tree->node[0].tx, c->sg_tree->node[0].tx_len, want.channel_id);
+b92-reserve-leaf-bytes	core/node/signslot.c	        !sg_same(r->def.items[leaf].tx, c->sg_tree->node[leaf].tx, c->sg_tree->node[leaf].tx_len))	        0)
+b92-design-one-record	core/node/signslot.c	if (any != both || d2 != both ||	if ((void)any, d2 != both ||
+b92-design-profile	core/node/signslot.c	if (any != both || d2 != both ||	if (any != both ||
+b92-d2-held-own	core/node/signslot.c	    d->held.own = (uint32_t)r->me - 1u;	    d->held.own = 0;
+# equivalent b92-kickoff-one-member: the held set's check (gz_tree_held_d2_payouts) has already matched every payout with the rules' own (ps2 is the rules' rebuild), and the rules give the leaf kickoff's payout to its one member, so first == own and count == 1 hold whenever the payout is found (review A of #282, mA)
+b92-kickoff-one-member	core/node/zbgate.c	            return q->first == own && q->count == 1 && n_nodes + j < r->def.n_items && r->have_final[n_nodes + j];	            return n_nodes + j < r->def.n_items && r->have_final[n_nodes + j];
+# equivalent b92-begin-four: gz_tree_d2_propose refuses fewer than 4 participants itself (GZ_D2H_ARGUMENT), so the host's begin is refused either way; kept so the refusal names design 2 (review A of #282, mK)
+b92-begin-four	core/node/signslot.c	if (d2 && (!c->sg_d2 || h->n_participants < 4))	if (d2 && (!c->sg_d2))
+# --- review B of #282: L-1 (the reservation's epoch at a rotated slot, epoch 3 at seat 2), L-2 (the payout items'
+# fields, by the builder's replay in zd_gate_at), L-3 (B1, B3, B4 and B5 equivalent, with the reviewer's reasons).
+b92-reserve-epoch	core/node/signslot.c	    want.epoch = s->key_epoch;	    want.epoch = 0;
+b92-payout-amount	core/node/signslot.c	        it->spent_amount = q->spent_amount;	        it->spent_amount = q->spent_amount + 1;
+b92-payout-merkle	core/node/signslot.c	        if (q->has_merkle) memcpy(it->merkle_root, q->merkle, 32);	        (void)0;
+b92-payout-signers	core/node/signslot.c	it->signers[1 + m] = (uint8_t)(1u + q->first + m);	it->signers[1 + m] = (uint8_t)(1u + m);
+b92-payout-script	core/node/signslot.c	        memcpy(it->spent_script, q->spent_script, 34);	        (void)0;
+# equivalent b92-held-count: the def was fixed by C1 (the rules' items), and gz_xe_held_make checks each final against the rebuilt payouts, so a count that differs fails there (review B of #282, B1)
+b92-held-count	core/node/signslot.c	!sg_tree(c, &s->lobby.m.terms, p, c->sg_tree) ||\n        (size_t)c->sg_tree->n_nodes + d->ps.n != r->def.n_items)	!sg_tree(c, &s->lobby.m.terms, p, c->sg_tree))
+# equivalent b92-d2held-nodes: the held check that follows needs n_held == n_nodes + ps.n with ps.n >= 1, so a tree as large as the round fails there (review B of #282, B3)
+b92-d2held-nodes	core/node/signslot.c	|| d->t2.n_nodes >= r->def.n_items) return 0;	) return 0;
+# equivalent b92-d2held-records: without record 64 the member's own script is zero, and gz_tree_d2_scripts refuses it, so the hook still answers 0 (fails closed; review B of #282, B4)
+b92-d2held-records	core/node/signslot.c	if (s->host || !s->lobby.m.have_terms || !s->lobby.m.payout_records) return 0;	if (s->host || !s->lobby.m.have_terms) return 0;
+# equivalent b92-tree-script-count: a member's C2 checks record 64's count before sg_tree runs, and the host builds its own proposal with one script per member (review B of #282, B5)
+b92-tree-script-count	core/node/signslot.c	p->n_payout_scripts == bi.n_members &&	1 &&

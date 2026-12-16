@@ -278,8 +278,8 @@ gz_terms_err_t gz_terms_check_tree_items(const gz_terms_outer_t *t, uint8_t prof
  * but not propose.c) can count under it (B0-2). */
 uint8_t gz_tree_member_profile(const gz_terms_outer_t *o)
 {
-    (void)o;
-    return GZ_TREE_PROFILE_INTERIM;
+    /* B9-2 (docs/notes/d2-open.md 2 item 3): term 40 alone, nothing else */
+    return o && o->tree_design == 2 ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM;   /* RULE-TERMS:PROFILE_FROM_TERM40 */
 }
 
 gz_terms_err_t gz_terms_check_tree_size(const gz_terms_outer_t *t, uint32_t max_items)

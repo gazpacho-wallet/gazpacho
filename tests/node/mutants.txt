@@ -666,8 +666,8 @@ zb-txid	core/node/zbgate.c	if (memcmp(r->def.funding_txid, funding->txid, 32) !=
 zb-vout	core/node/zbgate.c	|| r->def.funding_vout != funding->vout) continue;	) continue;
 zb-two-rounds	core/node/zbgate.c	        if (found) return NULL;\n	
 zb-two-rounds-last	core/node/zbgate.c	        if (found) return NULL;\n	        if (found) return found;\n
-zb-items-max	core/node/zbgate.c	if (d->n_items > GZ_NODE_MAX_TREE || d->n_participants	if (d->n_participants
-zb-participants-max	core/node/zbgate.c	|| d->n_participants > GZ_SIGN_MAX_PARTICIPANTS) return 0;	) return 0;
+zb-items-max	core/node/zbgate.c	if (d->n_items > GZ_NODE_MAX_TREE || n_nodes > d->n_items ||	if (n_nodes > d->n_items ||
+zb-participants-max	core/node/zbgate.c	||\n        d->n_participants > GZ_SIGN_MAX_PARTICIPANTS)\n        return 0;	)\n        return 0;
 zb-txlen	core/node/zbgate.c	if (it->tx_len > GZ_TREE_MAX_TX || it->n_signers	if (it->n_signers
 zb-signers-max	core/node/zbgate.c	|| it->n_signers > GZ_SIGN_MAX_SIGNERS ||	||
 zb-host-first	core/node/zbgate.c	|| it->signers[0] != 0) return 0;	) return 0;
@@ -679,8 +679,8 @@ zb-null-scope	core/node/zbgate.c	if (c && scope && funding &&	if (c && funding &
 zb-null-funding	core/node/zbgate.c	if (c && scope && funding &&	if (c && scope &&
 zb-host	core/node/zbgate.c	&& !c->cfg.host && c->sign_on	&& c->sign_on
 zb-sign-on	core/node/zbgate.c	&& c->sign_on && c->cfg.tree_crypto	&& c->cfg.tree_crypto
-zb-crypto	core/node/zbgate.c	&& c->cfg.tree_crypto &&\n	&&\n
-zb-busy	core/node/zbgate.c	        !c->busy[ENG_SIGN] && (r = zb_round	        (r = zb_round
+zb-crypto	core/node/zbgate.c	&& c->cfg.tree_crypto && !c->busy[ENG_SIGN] &&	&& !c->busy[ENG_SIGN] &&
+zb-busy	core/node/zbgate.c	c->cfg.tree_crypto && !c->busy[ENG_SIGN] &&	c->cfg.tree_crypto &&
 zb-end-height	core/node/zbgate.c	        in.end_height = r->def.end_height;\n	
 zb-funding-vout	core/node/zbgate.c	        in.funding_vout = r->def.funding_vout;\n	
 zb-null-profile	core/node/zbgate.c	    if (profile) *profile = p;\n	    *profile = p;\n
@@ -947,7 +947,7 @@ il-h3b-before-start	core/node/exitslot.c	if (!x->started || x->ended) continue; 
 il-doubt-gone	core/node/api.c	if (h->n_items) (void)gz_il_add(h, GZ_IL_K_CHAIN_IN_DOUBT);   /* RULE-IL:CHAIN_IN_DOUBT */	/* RULE-IL:CHAIN_IN_DOUBT */
 il-doubt-always	core/node/api.c	if (h->n_items) (void)gz_il_add(h, GZ_IL_K_CHAIN_IN_DOUBT);   /* RULE-IL:CHAIN_IN_DOUBT */	(void)gz_il_add(h, GZ_IL_K_CHAIN_IN_DOUBT);   /* RULE-IL:CHAIN_IN_DOUBT */
 
-# --- B9-1 (docs/notes/d2-open.md 2 item 5; exit.md 3.4): the payout floor, switch S-A at the host, design-2 rounds refused until B9-2
+# --- B9-1 (docs/notes/d2-open.md 2 item 5; exit.md 3.4): the payout floor, switch S-A at the host, design-2 rounds refused until B9-2 (those two entries left with B9-2: tests/node/mutants.d/b9-2.txt)
 payout-above-floor	core/node/lobbyslot.c	    if (*index < c->np.payout_next) return 0;	    (void)0;
 payout-next-not-raised	core/node/lobbyslot.c	    c->np.payout_next = *index + 1;\n    return 1;	    return 1;
 payout-floor-not-passed	core/node/lobbyslot.c	c->cfg.payout_take(c->cfg.payout_ctx, c->np.payout_next, index, script)	c->cfg.payout_take(c->cfg.payout_ctx, 0, index, script)
@@ -958,9 +958,6 @@ payout-index-range	core/node/lobbyslot.c	    if (*index >= GZ_LOBBY_PAYOUT_INDEX
 payout-index-load	core/node/lobbyslot.c	 || gz_get_u32(ix.data) >= GZ_LOBBY_PAYOUT_INDEX_END)	)
 s-a-member-release	core/node/lobbyslot.c	    mc.accept_tree_design = 1;\n#endif	#endif\n    mc.accept_tree_design = 1;
 s-a-discovery	core/node/discovery.c	|| o.tree_design 	|| 0 
-d2-round-not-yet	core/node/signslot.c	    if (o->tree_design == 2) return sg_refuse_begin(c, h, "sign-begin-refused-design2", out);	    (void)0;
-d2-member-not-yet	core/node/signslot.c	    if (h.terms->tree_design == 2) {	    if (0) {
-# untested d2-member-not-yet: reached only by a proposal in a design-2 lobby, which no host of this build sends (its own begin refuses, d2-round-not-yet); B9-2 builds the proposal and its test
 # --- SL2-B9 B9-4: the channel_index record and the node's allocator (chanpart.c; docs/notes/d2-open.md 4.1,
 # journal.md 9.2). Killed by program_chan_index (a host and a member program), which this tool does not run; each
 # was applied by hand on the build server and the test failed (PR body). The signer's side is signer/tests/mutants.txt idx-*.

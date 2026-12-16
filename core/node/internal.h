@@ -496,6 +496,28 @@ gz_status_t gz_chp_init(gz_node_t *c);
 gz_status_t chp_index_reserve(gz_node_t *c, const chp_idx_t *want, uint32_t *c_out, int *why, gz_action_list_t *out);
 int gz_chp_kind(uint16_t kind);
 
+/* B9-2 (docs/notes/d2-open.md 3.2; DESIGN-2-BUILD.md 4.1 G1): a design-2 round's payouts and the held set's
+ * work space, large, in the engine's memory. `ps` is the payouts of the tree in c->sg_tree after sg_tree built
+ * a design-2 proposal's tree; the rest is the zero-balance gate's (zbgate.c) and the held hook's. */
+typedef struct {
+    gz_payouts_t ps;                /* the payouts of the tree sg_tree built last (design 2) */
+    gz_tree_t t2;                   /* the held set's rebuild (gz_tree_held_d2_check) */
+    gz_payouts_t ps2;
+    uint8_t scripts[GZ_TREE_MAX_MEMBERS][34];   /* the payout scripts the held set's check reads back */
+    uint8_t buf[GZ_PAYOUT_TX_MAX];  /* one payout's bytes */
+    uint8_t rec44[4 + 255 * 43];    /* record 44 of the host's proposal */
+    const uint8_t *held_tx[GZ_SIGN_MAX_ITEMS];
+    size_t held_len[GZ_SIGN_MAX_ITEMS];
+    gz_tree_held_d2_t held;         /* the held set's check (gz_sg_d2_held) */
+    gz_tree_build_in_t bi;          /* its rules' inputs */
+    gz_tree_params_t prm;           /* the profile's parameters: bi.levels points into it */
+    uint8_t keys[GZ_TREE_MAX_MEMBERS][33];
+    gz_sign_msg_t msg;              /* a held round's proposal, read again */
+    gz_rmsg_propose_t prop;
+    gz_xe_held_t xh;                /* the held hook's set (gz_xe_held_make) */
+    uint8_t xh_rec[sizeof(gz_xe_held_t)];   /* payouts_held's bytes (gz_xe_held_encode), saved with the ack */
+} sg_d2_t;
+
 typedef struct {
     gz_fund_t fund;                 /* the funding engine (fundslot.c) */
     gz_tree_t tree;
@@ -504,6 +526,7 @@ typedef struct {
     /* Keeps chan past 0xa00000 without moving sign's fields (and their offsets) around. */
     uint8_t chan_pad[0x30000];
     chp_t chan;                     /* the channel part (chanpart.c) */
+    sg_d2_t d2;                     /* B9-2: the design-2 round's work space (signslot.c, zbgate.c) */
 } sg_mem_t;
 /* This covers sg_mem_t's own members only. Offsets deeper in (a field of the signing engine at a
  * large offset) can make the same constant: the real guard is the isolation check itself, run on
@@ -1107,6 +1130,9 @@ struct gz_node {
     gz_tree_proposal_t sg_prop;
     uint8_t sg_ftx[GZ_SIGN_MAX_FUNDING_TX]; /* the proposal's funding transaction: a real plan's, up to the engine's limit */
     gz_tree_t *sg_tree;             /* the builder's work space (large), in the engine's memory */
+    sg_d2_t *sg_d2;                 /* B9-2: the design-2 round's work space, in the engine's memory */
+    uint8_t sg_rh_round[32];        /* B9-2: the last round whose held-back release was said (release-held) */
+    uint8_t sg_pscripts[GZ_SIGN_MAX_PARTICIPANTS][34];   /* B9-2: the host's record 64, member order */
     gz_tree_import_t *sg_imp;
 
     /* one call */
@@ -1504,6 +1530,12 @@ int gz_ls_key_sign(const gz_node_t *c, int host, uint32_t epoch, uint32_t index,
 const gz_engine_ops_t *gz_sg_ops(void);
 /* The tree a proposal names, from the lobby's terms (signslot.c): 1, or 0. */
 int gz_sg_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, gz_tree_t *t);
+/* B9-2 (docs/notes/d2-open.md 3.2, zbgate.c reads a design-2 round; safety-rule.md 12): a member's held
+ * design-2 round r read for the zero-balance gate: its proposal read again, the rules' inputs from its lobby's
+ * terms, the held set c->sg_d2->held over every item (the tree's, then the payouts', G1) with the member's
+ * own payout script, and the tree's size by the rules into *n_nodes. 1, or 0 when any of it cannot be had
+ * (no lobby, no terms, no script, a proposal not design 2): the gate then answers UNKNOWN. */
+int gz_sg_d2_held(gz_node_t *c, const gz_sign_round_t *r, size_t *n_nodes);
 gz_status_t gz_sg_after(gz_node_t *c, gz_action_list_t *out);
 gz_status_t gz_sg_drain(gz_node_t *c, gz_action_list_t *out);
 void gz_sg_keyed_add(gz_node_t *c, const slot_t *s);

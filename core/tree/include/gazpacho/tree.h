@@ -281,9 +281,10 @@ typedef struct {
 #define GZ_TREE_PROFILE_INTERIM 1
 #define GZ_TREE_PROFILE_D2      2
 
-/* The profile a Gazpacho member signs for a lobby's outer rules: INTERIM
- * until a design-2 lobby profile exists (DESIGN-2-BUILD 4.1, H1 wired into
- * the signing start). The node's signing check and what the program shows
+/* The profile a Gazpacho member signs for a lobby's outer rules: D2 exactly
+ * when the outer terms carry tree_design = 2 (terms.md 3, type 40;
+ * docs/notes/d2-open.md 2 item 3, B9-2), INTERIM otherwise (NULL included).
+ * It reads nothing else: no flag, slice or saved value. The node's signing check and what the program shows
  * before joining (local-api 14.1 exit_cost, null unless D2) both follow it,
  * so a person is never shown a design-2 end-date payout its node would not
  * sign for (rev2nd194 M1). */

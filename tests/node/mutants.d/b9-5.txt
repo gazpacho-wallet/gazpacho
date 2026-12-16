@@ -14,7 +14,7 @@ b95-commit-for-0	core/channel/chan_engine.c	if (prev == GZ_CHE_NONE) return fail
 b95-s5-not-saved	core/channel/chan_engine.c	records | GZ_CHE_REC_COMMIT0;   /* RULE:CH_S5_BEFORE_SIGNED */	records;   /* RULE:CH_S5_BEFORE_SIGNED */
 b95-member-start-sends	core/channel/chan_engine.c	    if (me(e) == GZ_CH_SIDE_MEMBER) {   /* O2 answers O1 */\n        out_done(e, out);\n        return GZ_CHE_OK;\n    }\n	
 b95-abort-anytime	core/channel/chan_engine.c	    if (e->p.own_n != GZ_CHE_NONE) return GZ_CHE_E_STATE;   /* only an opening */\n	
-b95-open-delay	core/node/chanpart.c	if (gz_get_u16(v.data) != tm.delay) return	if (0) return
+b95-open-delay	core/node/chanpart.c	if (gz_get_u16(v.data) != (kind == 1024 ? k->e.cfg.base.W_host : k->e.cfg.base.W))	if (0)
 b95-open-feerate	core/node/chanpart.c	if (gz_get_u32(v.data) != tm.feerate || gz_get_u32(v.data) < k->e.cfg.tree_rate) {	if (gz_get_u32(v.data) < k->e.cfg.tree_rate) {
 b95-open-max-htlcs	core/node/chanpart.c	gz_get_u16(v.data) > GZ_CHE_MAX_EACH_WAY) {	gz_get_u16(v.data) > GZ_CHE_MAX_EACH_WAY + 1u) {
 b95-open-max-htlcs-zero	core/node/chanpart.c	if (gz_get_u16(v.data) == 0 || 	if (
