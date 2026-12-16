@@ -29,7 +29,9 @@ static inline int w_set_is(gz_pset_t s, uint32_t v)
 /* A set's participants 0 .. 31, for a trace line. */
 static inline uint32_t w_set_low(gz_pset_t s) { return gz_pset_low32(&s); }
 
+#ifndef W_MAX_NODES           /* test_signing_wide sets more: a round of 65 participants (SIGNING-64.md 8.1, E-64) */
 #define W_MAX_NODES 17         /* host and up to 16 members (T1 at its largest) */
+#endif
 #define W_PARAMS 12
 #define W_REC_RESTORED 0x00040006u /* journal.md 9, node area: `restored` */
 
@@ -359,6 +361,12 @@ typedef struct w_builder {
     int (*commit0_hook)(struct w_builder *b, uint32_t g, const gz_sign_round_t *r, gz_pset_t *missing);
     size_t (*held_hook)(struct w_builder *b, uint32_t g, const gz_sign_round_t *r, gz_record_t *recs, size_t cap);
     void *hook_data;
+    /* Tests of more than 16 members (test_signing_wide): when not 0, parties 0 .. wide - 1 take part, in that
+     * order, and the parameters' member mask is unused; the retry hook then keeps what it was told
+     * (wide_blamed, wide_retries) and begins no further attempt. */
+    uint32_t wide;
+    gz_pset_t wide_blamed;
+    uint64_t wide_retries;
 } w_builder_t;
 
 /* The hooks' context of one party: the shared builder, and who the party is
@@ -480,7 +488,9 @@ static int w_make_begin(w_builder_t *b, const uint8_t *p, size_t len, w_begin_t 
     memset(out, 0, sizeof *out);
     for (uint32_t g = 0; g < W_MAX_NODES; g++) {
         uint32_t ep = b && g ? b->epoch[g] : 0;
-        if (g && !(mask >> g & 1u)) continue;
+        if (b && b->wide) {
+            if (g >= b->wide) continue;
+        } else if (g && !(mask >> g & 1u)) continue;
         memcpy(out->parts[n].factory_key, w_keys_e((flags & WF_DUP_KEY) && g == 2 ? 1 : g, (flags & WF_DUP_KEY) && g == 2 ? 0 : ep)->f, 33);
         memcpy(out->parts[n].contribution_key, w_keys_e(g, ep)->c, 33);
         memcpy(keys[n], out->parts[n].factory_key, 33);
@@ -617,6 +627,7 @@ static int w_retry(void *ctx, const gz_sign_retry_in_t *in, gz_sign_begin_t *nex
     uint8_t p[W_PARAMS];
     const gz_sign_round_t *r = in->failed;
     b->retries++; b->last_released = in->released;
+    if (b->wide) { b->wide_blamed = in->blamed; b->wide_retries++; return 0; }
     w_params_of(r, p, b->flags);
     uint32_t mask = w_be32(p + 6), next_mask = 0;
     for (int j = 1; j < r->def.n_participants; j++) {

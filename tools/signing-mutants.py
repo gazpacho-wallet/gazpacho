@@ -9,8 +9,8 @@ usage:
 SRC is a checkout; each BUILD is a configured CMake build directory of its own
 copy of SRC (one per parallel worker: the copy is given as BUILD/../src).
 Every variant is written into a worker's copy, the engine's tests (test_signing,
-its white-box and vector tests, and test_close_round for the cooperative
-close's round, purpose 4) are rebuilt and run, and the original is put back. A
+its white-box and vector tests, test_close_round for the cooperative
+close's round, purpose 4, and test_signing_wide, the engine at 65 participants) are rebuilt and run, and the original is put back. A
 variant that does not compile is reported apart. Wrong versions live only
 here, never in the library.
 
@@ -308,7 +308,7 @@ def run_variant(build, rel, text, args, timeout):
     try:
         open(path, "w").write(text)
         b = subprocess.run(WRAP + ["cmake", "--build", build, "--target", "test_signing", "test_signing_wb", "test_round_msg", "test_bip341", "test_bip327",
-                                   "test_c7_audit", "test_close_round"],
+                                   "test_c7_audit", "test_close_round", "test_signing_wide"],
                            capture_output=True, timeout=3600)
         if b.returncode != 0:
             return "no-compile", ""
@@ -316,7 +316,7 @@ def run_variant(build, rel, text, args, timeout):
             env = dict(os.environ, GZ_STOP_ON_FAIL="1")
             # the standards' vectors and the white-box guards first (seconds), then the whole suite
             for exe, a in (("test_bip341", []), ("test_bip327", []), ("test_round_msg", []), ("test_signing_wb", []), ("test_close_round", []),
-                           ("test_signing", args), ("test_c7_audit", [])):
+                           ("test_signing", args), ("test_c7_audit", []), ("test_signing_wide", [])):
                 t = subprocess.run(WRAP + [os.path.join(build, exe)] + a, capture_output=True, timeout=timeout, env=env)
                 if t.returncode != 0:
                     fails = sorted(set(re.findall(r"FAIL \S+/(\w+\.[ch]:\d+)", t.stdout.decode(errors="replace"))))

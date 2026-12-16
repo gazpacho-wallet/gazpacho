@@ -595,7 +595,7 @@ exit-running-ended	core/node/exitslot.c	return c->xs_used[i] && xs_at(c, i)->hav
 exit-room-off-by-one	core/node/exitslot.c	return n + 1 <= c->n_exit;	return n <= c->n_exit;
 exit-room-counted-off-by-one	core/node/exitslot.c	if (same32(*set[k], scope)) return n <= c->n_exit;	if (same32(*set[k], scope)) return n < c->n_exit;
 exit-verify-any	core/node/exitslot.c	return secp256k1_schnorrsig_verify((const secp256k1_context *)c->cfg.secp, w + 2, msg, 32, &pk);	return 1;
-exit-same-tree-count	core/node/exitslot.c	if (m->tree.n_nodes != r->def.n_items || m->tree.n_nodes > GZ_SIGN_MAX_ITEMS)	if (m->tree.n_nodes > GZ_SIGN_MAX_ITEMS)
+exit-same-tree-count	core/node/exitslot.c	if (m->tree.n_nodes != r->def.n_items || m->tree.n_nodes > GZ_SIGN_MAX_TREE)	if (m->tree.n_nodes > GZ_SIGN_MAX_TREE)
 exit-same-tree-bytes	core/node/exitslot.c	memcmp(m->tree.node[k].tx, r->def.items[k].tx, r->def.items[k].tx_len) != 0)	0)
 exit-same-tree-final	core/node/exitslot.c	if (!r->have_final[k] || m->tree.node[k].tx_len	if (m->tree.node[k].tx_len
 exit-no-lobby	core/node/exitslot.c	    if (i < 0 || !c->slots[i].host || c->slots[i].kind != SLOT_KIND_LOBBY) return -1;	    if (i < 0) return -1;
@@ -666,7 +666,7 @@ zb-txid	core/node/zbgate.c	if (memcmp(r->def.funding_txid, funding->txid, 32) !=
 zb-vout	core/node/zbgate.c	|| r->def.funding_vout != funding->vout) continue;	) continue;
 zb-two-rounds	core/node/zbgate.c	        if (found) return NULL;\n	
 zb-two-rounds-last	core/node/zbgate.c	        if (found) return NULL;\n	        if (found) return found;\n
-zb-items-max	core/node/zbgate.c	if (d->n_items > GZ_SIGN_MAX_ITEMS || d->n_participants	if (d->n_participants
+zb-items-max	core/node/zbgate.c	if (d->n_items > GZ_SIGN_MAX_TREE || d->n_participants	if (d->n_participants
 zb-participants-max	core/node/zbgate.c	|| d->n_participants > GZ_SIGN_MAX_PARTICIPANTS) return 0;	) return 0;
 zb-txlen	core/node/zbgate.c	if (it->tx_len > GZ_TREE_MAX_TX || it->n_signers	if (it->n_signers
 zb-signers-max	core/node/zbgate.c	|| it->n_signers > GZ_SIGN_MAX_SIGNERS ||	||
@@ -686,7 +686,7 @@ zb-funding-vout	core/node/zbgate.c	        in.funding_vout = r->def.funding_vout
 zb-null-profile	core/node/zbgate.c	    if (profile) *profile = p;\n	    *profile = p;\n
 zb-decide-owed	core/node/zbgate.c	return gz_tree_zb_decide(p, owed_held, owed_new);	return gz_tree_zb_decide(p, 0, owed_new);
 zb-decide-new	core/node/zbgate.c	return gz_tree_zb_decide(p, owed_held, owed_new);	return gz_tree_zb_decide(p, owed_held, 0);
-# untested zb-items-max: a memory-safety bound; the signing engine never holds more than GZ_SIGN_MAX_ITEMS items, so no test can give a round more
+# untested zb-items-max: a memory-safety bound; the signing engine never holds more than GZ_SIGN_MAX_ITEMS items, which is GZ_SIGN_MAX_TREE until Slice 2b's slot pool raises the items to 8N, so no test can give a round more
 # untested zb-participants-max: a memory-safety bound; the signing engine never holds more than GZ_SIGN_MAX_PARTICIPANTS participants
 # untested zb-txlen: a memory-safety bound; past GZ_TREE_MAX_TX the bytes do not parse as a tree transaction, so the profile is UNKNOWN either way (ASan builds see the read)
 # untested zb-signers-max: a memory-safety bound; the engine holds at most GZ_SIGN_MAX_SIGNERS signers per item

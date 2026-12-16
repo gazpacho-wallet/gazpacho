@@ -236,12 +236,21 @@ enum {
 _Static_assert((uint64_t)GZ_NODE_MAX_SLOTS * SG_RESEND_MS < SG_STEP_MS,
                "a round's resend must come inside the step timeout with every slot's round in turn (R12)");
 _Static_assert(GZ_SIGN_MAX_ROUNDS >= GZ_NODE_MAX_SLOTS, "one Active round for each lobby (H8)");
+/* The participants of the node's rounds. The engine takes P = N + 1 (gazpacho/signing.h, SIGNING-64.md 7.2),
+ * but the node's lobbies seat at most GZ_LOBBY_MAX_SEATS members, and its exit watches and step budgets are
+ * sized for rounds of 32 participants. So the node's builder refuses a proposal of more (reason 9, before any
+ * nonce, as the decoder did while the engine's ceiling was 32), and so do its sign-begin, the exit plan and
+ * the close's basis: fail closed. The node's arrays stay at the engine's P. Slice 2b's piece 5 (7.7) raises
+ * the seats, the watches and the budgets together and sets this to GZ_SIGN_MAX_PARTICIPANTS. */
+#define GZ_NODE_MAX_PARTICIPANTS 32
+_Static_assert(GZ_NODE_MAX_PARTICIPANTS >= 2 && GZ_NODE_MAX_PARTICIPANTS <= GZ_SIGN_MAX_PARTICIPANTS,
+               "the node's rounds are rounds the engine takes");
 /* Its worst step (8.3): a message to every member and the saves, or a
  * failed attempt's aborts with one round's resends and the abandoned rounds
  * that left memory. 2 MB holds a tier's nonce sets to every member of a
  * 32-member tree; a host begins no round whose own steps could pass the
  * bytes (signslot.c, sg_step_bytes). */
-#define SG_MAX_STEP_ACTIONS (3u * GZ_SIGN_MAX_PARTICIPANTS + GZ_SIGN_MAX_ROUNDS + 8u)
+#define SG_MAX_STEP_ACTIONS (3u * GZ_NODE_MAX_PARTICIPANTS + GZ_SIGN_MAX_ROUNDS + 8u)
 #define SG_MAX_STEP_BYTES (2048u * 1024u)
 #define SG_MAX_QUEUED GZ_NODE_MAX_SLOTS     /* outcomes waiting for a lobby's call to return */
 
@@ -1066,14 +1075,14 @@ struct gz_node {
 /* ---- the exit table's host role (exitslot.c, P5) --------------------------- */
 
 /* One host engine's worst step in the composite: the engine's own bound (exit_engine.h, GZ_XE_MAX_STEP_ACTIONS) for a
- * tree of GZ_SIGN_MAX_ITEMS transactions and a host plan's one step (the root kickoff), with the composite's
- * lines (test builds check every step against it, handoff.c); and its
- * bytes: a plan record of 64 nodes, a sweep saved and sent, every live sweep sent again
- * (at most 3 x 64 inputs between them), the root kickoff and its child, lines. */
-#define XS_STEP_ACTIONS (4u * GZ_SIGN_MAX_ITEMS + 4u * 1u + 16u + 4u + 4u)   /* + exit_hold, exit_destination, lines */
-#define XS_STEP_BYTES (64u * 1024u)
-_Static_assert(GZ_SIGN_MAX_ITEMS * 3u <= GZ_TREE_MAX_NODES, "a signed tree fits the exit engine");
-_Static_assert(2u * GZ_SIGN_MAX_ITEMS + 2u * GZ_SIGN_MAX_PARTICIPANTS - 1u <= GZ_NODE_EXIT_HOST_WATCHES,
+ * tree of GZ_SIGN_MAX_TREE transactions (T_max: tree transactions, not items, SIGNING-64.md 7.2) and a host
+ * plan's one step (the root kickoff), with the composite's lines (test builds check every step against it,
+ * handoff.c); and its bytes: a plan record of T_max nodes, a sweep saved and sent, every live sweep sent again
+ * (at most 3 x T_max inputs between them), the root kickoff and its child, lines: 1 KiB a tree transaction. */
+#define XS_STEP_ACTIONS (4u * GZ_SIGN_MAX_TREE + 4u * 1u + 16u + 4u + 4u)   /* + exit_hold, exit_destination, lines */
+#define XS_STEP_BYTES (GZ_SIGN_MAX_TREE * 1024u)
+_Static_assert(GZ_SIGN_MAX_TREE * 3u <= GZ_TREE_MAX_NODES, "a signed tree's transactions fit the exit engine");
+_Static_assert(2u * GZ_SIGN_MAX_TREE + 2u * GZ_NODE_MAX_PARTICIPANTS - 1u <= GZ_NODE_EXIT_HOST_WATCHES,
                "a host exit engine's watches fit its budget (node.h)");
 /* The exit engine's worst step, the larger role's: GZ_NODE_MAX_EXITS member exits, or every host slot. */
 #define XS_ENGINE_STEP_ACTIONS \
@@ -1119,7 +1128,7 @@ typedef struct {
 struct xs_hmem {
     gz_tree_t tree;                 /* a plan's tree, rebuilt from the round (exitslot.c, xs_build) */
     uint8_t keys[GZ_SIGN_MAX_PARTICIPANTS][33];
-    uint8_t sigs[GZ_SIGN_MAX_ITEMS][64];
+    uint8_t sigs[GZ_SIGN_MAX_TREE][64];   /* a tree transaction's final signature */
     uint8_t owed[GZ_TREE_MAX_MEMBERS / 8];
     uint8_t work[GZ_XE_MAX_SIGNED];
     xs_hold_t hold;                 /* the build inputs of the plan's tree (xs_build) */

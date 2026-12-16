@@ -756,7 +756,11 @@ static void test_record_bounds(void)
         /* exposure (a member's) */
         CHECK(exposure_record(e, &r, 0, funding, GZ_SIGN_MAX_FUNDING_TX, &w));
         CHECK(fields_ok(&w, T_EXPOSURE, NFIELDS(T_EXPOSURE)) && w.n == GZ_SIGN_REC_EXPOSURE_MAX);
-        CHECK(exposure_record(e, &r, 0, funding, GZ_SIGN_MAX_FUNDING_TX + 1, &w) && !gz_rmsg_wr_ok(&w));   /* one byte more: no room */
+        /* one byte more: the reader's bound is the writer's (the start refuses such a record). The large area is
+         * the largest record of all (SIGNING-64.md 7.6): from P = 65 on the proposal's, which fills it exactly */
+        CHECK(exposure_record(e, &r, 0, funding, GZ_SIGN_MAX_FUNDING_TX + 1, &w) &&
+              !fields_ok(&w, T_EXPOSURE, NFIELDS(T_EXPOSURE)));
+        CHECK(GZ_SIGN_WORK_RECORDS == GZ_SIGN_REC_PROPOSAL_MAX && GZ_SIGN_REC_PROPOSAL_MAX > GZ_SIGN_REC_EXPOSURE_MAX);
         /* round_signed: a member's carries its result, the host's every item */
         gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
         em.out = &list; em.st = GZ_OK; em.e = e;

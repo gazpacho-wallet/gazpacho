@@ -1038,7 +1038,7 @@ static int xs_hold_dec(gz_bytes_t r, xs_hold_t *h)
     h->fixed_levels = v.data[0];
     if (!xs_field(r, 10, 33, &v)) return 0;
     memcpy(h->host_key, v.data, 33);
-    if (!xs_field(r, 12, 0, &v) || v.len == 0 || v.len % 33 || v.len / 33 > GZ_SIGN_MAX_PARTICIPANTS - 1) return 0;
+    if (!xs_field(r, 12, 0, &v) || v.len == 0 || v.len % 33 || v.len / 33 > GZ_NODE_MAX_PARTICIPANTS - 1) return 0;
     h->n_members = (uint32_t)(v.len / 33);
     memcpy(&h->member_keys[0][0], v.data, v.len);
     if (!xs_field(r, 14, 4, &v)) return 0;
@@ -1135,17 +1135,17 @@ static const char *xs_build(gz_node_t *c, const uint8_t scope[32], const gz_sign
         const gz_tree_proposal_t *p = NULL;
         int i = xs_lobby_of(c, scope);
         if (i < 0) return "exit-plan-refused-no-lobby";
-        if (!gz_fd_proposal(c, r, &p) || p->n_participants < 2 || p->n_participants > GZ_SIGN_MAX_PARTICIPANTS)
+        if (!gz_fd_proposal(c, r, &p) || p->n_participants < 2 || p->n_participants > GZ_NODE_MAX_PARTICIPANTS)
             return "exit-plan-refused-proposal";
         if (!xs_hold_from(&c->slots[i].lobby.h.terms, c->slots[i].key_epoch, c->slots[i].key_index, p, &prm, &m->hold))
             return "exit-plan-refused-tree";
     }
-    if (m->hold.n_members < 1 || m->hold.n_members > GZ_SIGN_MAX_PARTICIPANTS - 1) return "exit-plan-refused-proposal";
+    if (m->hold.n_members < 1 || m->hold.n_members > GZ_NODE_MAX_PARTICIPANTS - 1) return "exit-plan-refused-proposal";
     xs_hold_in(&m->hold, &bi);
     if (gz_tree_build(&bi, (const gz_tree_crypto_t *)c->cfg.tree_crypto, &m->tree) != GZ_TREE_B_OK)
         return "exit-plan-refused-tree";
     /* The tree the round signed, byte for byte, every transaction with its final signature. */
-    if (m->tree.n_nodes != r->def.n_items || m->tree.n_nodes > GZ_SIGN_MAX_ITEMS) return "exit-plan-refused-tree";   /* RULE-NODE:EXIT_SAME_TREE */
+    if (m->tree.n_nodes != r->def.n_items || m->tree.n_nodes > GZ_SIGN_MAX_TREE) return "exit-plan-refused-tree";   /* RULE-NODE:EXIT_SAME_TREE */
     for (uint16_t k = 0; k < m->tree.n_nodes; k++) {
         if (!r->have_final[k] || m->tree.node[k].tx_len != r->def.items[k].tx_len ||
             memcmp(m->tree.node[k].tx, r->def.items[k].tx, r->def.items[k].tx_len) != 0)

@@ -21,10 +21,25 @@ _Static_assert(GZ_SIGN_WORK_REC2 >= GZ_SIGN_REC_STARTED_MAX && GZ_SIGN_WORK_REC2
                GZ_SIGN_WORK_REC2 >= GZ_SIGN_REC_ENDED_MAX && GZ_SIGN_WORK_REC2 >= GZ_SIGN_REC_FUNDING_MAX &&
                GZ_SIGN_WORK_REC2 >= GZ_SIGN_FIELD(32u) + GZ_SIGN_FIELD(GZ_SIGN_MAX_SMALL_MSG),
                "a small record does not fit work_rec2");
-_Static_assert(GZ_SIGN_MAX_ITEMS <= GZ_RMSG_MAX_ENTRIES && GZ_SIGN_ARCHIVE_MAX <= GZ_RMSG_MAX_ENTRIES,
-               "the lists of a record are too small");
+/* The ceilings (SIGNING-64.md 7.2), one assertion each. Until the sparse slot pool (7.3) a member may sign
+ * every item, so one party's items are all the items. */
+_Static_assert(GZ_SIGN_MAX_ITEMS <= GZ_RMSG_MAX_ENTRIES, "one party's items fit one message's entry list");
 _Static_assert(GZ_SIGN_MAX_PARTICIPANTS <= GZ_PSET_BITS && GZ_SIGN_MAX_SIGNERS <= GZ_PSET_BITS,
                "participant sets are 256 bits (SIGNING-64.md 7.1)");
+_Static_assert(GZ_SIGN_MAX_ITEMS <= 65535, "n_items is a u16");
+_Static_assert(GZ_SIGN_ARCHIVE_MAX <= GZ_RMSG_MAX_ENTRIES, "exposure_archived's list fits one message's entry list");
+/* And what the ceilings are held in. */
+_Static_assert(GZ_SIGN_MAX_MEMBERS >= 1 && GZ_SIGN_MAX_PARTICIPANTS <= 255,
+               "n_participants, n_signers and a signer's position are u8");
+_Static_assert(GZ_RMSG_MAX_PARTICIPANTS == GZ_SIGN_MAX_PARTICIPANTS, "the decoder holds every participant the engine takes");
+_Static_assert(GZ_SIGN_MAX_TREE >= 1 && GZ_SIGN_MAX_TREE <= GZ_SIGN_MAX_ITEMS, "every tree transaction is an item");
+/* Each message bound against its limit (SIGNING-64.md 7.4): what a member sends fits one envelope (members
+ * never split, messages.md 5); what the host builds fits a reassembled message. */
+_Static_assert(GZ_SIGN_MAX_NONCES_MSG - GZ_RMSG_HEADER <= GZ_RMSG_MAX_RECORDS_ONE, "round_nonces fits one envelope");
+_Static_assert(GZ_SIGN_MAX_LIST68_MSG - GZ_RMSG_HEADER <= GZ_RMSG_MAX_RECORDS_ONE, "round_partial_sigs fits one envelope");
+_Static_assert(GZ_SIGN_MAX_SMALL_MSG - GZ_RMSG_HEADER <= GZ_RMSG_MAX_RECORDS_ONE, "the small messages fit one envelope");
+_Static_assert(GZ_SIGN_MAX_PROPOSAL <= GZ_RMSG_MAX_WHOLE && GZ_SIGN_MAX_MSG <= GZ_RMSG_MAX_WHOLE,
+               "the host's largest messages fit a reassembled message");
 
 /* ---- small helpers ---- */
 
