@@ -107,10 +107,33 @@ async function apiSession(request, p, pass) {
   return { ...h, 'X-Gazpacho-Session': (await s.json()).session };
 }
 
+// Sign in through the page, as a person does. One password check a second, a right one
+// included (local-api.md 4.3), and the delay's end is rounded up (storage 12.3), so a
+// sign-in within about 2 s of the setup's create can be refused with rate_limited. The
+// page must then say so and hold its button for retry_after_s (4.3); the person waits for
+// it and tries again. Any other refusal, or a page that does not hold the button for the
+// stated time, fails the test.
 async function signIn(page, p, pass) {
   await page.goto(p.url);
-  await page.getByLabel('Password', { exact: true }).fill(pass);
-  await page.getByRole('button', { name: /^(Unlock|Sign in)$/ }).click();
+  const go = page.getByRole('button', { name: /^(Unlock|Sign in)$/ });
+  for (let tries = 1; ; tries++) {
+    await page.getByLabel('Password', { exact: true }).fill(pass);
+    const answer = page.waitForResponse((r) => r.url() === p.url + 'api/v1/session' && r.request().method() === 'POST');
+    await go.click();
+    const r = await answer;
+    if (r.status() !== 429) break;
+    const seen = Date.now();
+    expect(tries, 'a sign-in refused for the one-a-second limit again and again').toBeLessThan(3);
+    const e = await r.json();
+    expect(e.code).toBe('rate_limited');
+    expect(e.params.retry_after_s).toBeGreaterThanOrEqual(1);
+    expect(e.params.retry_after_s).toBeLessThanOrEqual(2);
+    await expect(page.locator('[data-code="rate_limited"]')).toContainText(/Too many tries\. Wait \d+ seconds?/);
+    await expect(go).toBeDisabled();
+    await expect(go).toBeEnabled({ timeout: e.params.retry_after_s * 1000 + 5000 });
+    // held for the stated time (less the moment the answer took to reach the test)
+    expect(Date.now() - seen).toBeGreaterThanOrEqual(e.params.retry_after_s * 1000 - 500);
+  }
   await expect(page.locator('body')).toHaveAttribute('data-chrome', 'app');
 }
 

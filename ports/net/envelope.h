@@ -51,6 +51,8 @@
  * (SL2-E1a). */
 #define GZ_ENV_KIND_CH_OPEN        1024
 #define GZ_ENV_KIND_CH_ACCEPT      1026
+#define GZ_ENV_KIND_CH_CREATED     1028   /* funding_created (SL2-B9 B9-5) */
+#define GZ_ENV_KIND_CH_SIGNED      1030   /* funding_signed (SL2-B9 B9-5) */
 #define GZ_ENV_KIND_CH_READY       1032
 #define GZ_ENV_KIND_CH_ADD         1034
 #define GZ_ENV_KIND_CH_FULFILL     1036

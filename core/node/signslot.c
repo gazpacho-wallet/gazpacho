@@ -525,7 +525,7 @@ static int sg_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_propos
     gz_tree_params_t prm;
     gz_tree_build_in_t bi;
     uint32_t n;
-    if (!sg_crypto(c) || p->n_participants < 2 || p->n_participants > GZ_SIGN_MAX_PARTICIPANTS) return 0;
+    if (!sg_crypto(c) || p->n_participants < 2 || p->n_participants > GZ_NODE_MAX_PARTICIPANTS) return 0;
     n = (uint32_t)p->n_participants - 1;
     if (gz_tree_params(o, n, &prm) != GZ_TREE_P_OK) return 0;
     for (uint32_t i = 0; i < n; i++) memcpy(c->sg_keys[i], p->participants[i + 1].factory_key, 33);
@@ -555,7 +555,7 @@ int gz_sg_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t
  * root if any; signers participant 0, then participants 1 + first .. first + count; what it spends. */
 static int sg_def(const gz_terms_outer_t *o, const uint8_t scope[32], const gz_tree_t *t, gz_sign_def_t *d)
 {
-    if (t->n_nodes < 1 || t->n_nodes > GZ_SIGN_MAX_ITEMS) return 0;
+    if (t->n_nodes < 1 || t->n_nodes > GZ_SIGN_MAX_TREE) return 0;
     memcpy(d->chain, o->chain, 32);
     memcpy(d->host_key, o->host_key, 33);
     memcpy(d->outer_digest, scope, 32);
@@ -692,6 +692,8 @@ static uint16_t sg_build(void *ctx, const gz_sign_build_in_t *in, gz_sign_def_t 
     const gz_tree_proposal_t *p = &in->msg->p;
     const uint8_t *scope = in->scope ? in->scope : c->sg_begin_scope;
     if (p->purpose == GZ_SIGN_PURPOSE_CLOSE) return gz_cl_build(c, in, out);   /* RULE-NODE:CLOSE_BUILDER */
+    /* A round of more participants than the node's (internal.h): refused before any nonce, reason 9. */
+    if (p->n_participants > GZ_NODE_MAX_PARTICIPANTS) return 9;                 /* RULE-NODE:NODE_PARTICIPANTS */
     int i = sg_slot(c, scope);
     if (i < 0) return in->replay || c->cfg.host ? 1 : GZ_SIGN_BUILD_IGNORE;   /* no lobby for it: a member ignores it */
     slot_t *s = &c->slots[i];
@@ -831,7 +833,7 @@ gz_status_t gz_sg_close_enter(gz_node_t *c, int what, const void *arg, const uin
 /* The round's own facts, shared by both roles' basis. */
 static int sg_basis_round(gz_node_t *c, const uint8_t scope[32], const gz_sign_round_t *r, cl_basis_t *b)
 {
-    if (!r || r->def.purpose != 1 || r->def.n_participants < 2 || r->def.n_participants > GZ_SIGN_MAX_PARTICIPANTS) return 0;
+    if (!r || r->def.purpose != 1 || r->def.n_participants < 2 || r->def.n_participants > GZ_NODE_MAX_PARTICIPANTS) return 0;
     memset(b, 0, sizeof *b);
     memcpy(b->scope, scope, 32);
     memcpy(b->funding.txid, r->def.funding_txid, 32);
@@ -985,7 +987,7 @@ static gz_status_t sg_begin(void *ctx, const gz_lobby_handoff_t *h, gz_action_li
     size_t n;
     /* A member's round begins with the host's proposal; its hand-off is the accepted record (9.2). */
     if (!c->cfg.host || !s->host || h->role != 1) return GZ_OK;
-    if (!h->participants || h->n_participants < 2 || h->n_participants > GZ_SIGN_MAX_PARTICIPANTS || !o)
+    if (!h->participants || h->n_participants < 2 || h->n_participants > GZ_NODE_MAX_PARTICIPANTS || !o)
         return sg_refuse_begin(c, h, "sign-begin-refused-participants", out);
     /* B9-1, until B9-2 builds design-2 rounds here (docs/notes/d2-open.md 3.2 R1): a design-2 lobby's round is
      * refused before anything is proposed. It never forms an INTERIM factory from a design-2 lobby. */
@@ -1232,6 +1234,12 @@ void gz_sg_started(gz_node_t *c)
 }
 
 /* The engine, at the node's init: only with a secp256k1 context (node.h). */
+/* G2 (docs/notes/d2-open.md 3.2 R6; SL2-B9 B9-5): the channel part says whether commitment 0 is stored. */
+static int sg_commit0(void *ctx, const gz_sign_round_t *r, gz_pset_t *missing)
+{
+    return gz_chp_commit0((gz_node_t *)ctx, r, missing);
+}
+
 gz_status_t gz_sg_init(gz_node_t *c)
 {
     gz_sign_config_t sc;
@@ -1268,6 +1276,7 @@ gz_status_t gz_sg_init(gz_node_t *c)
     sc.guard = sg_guard;
     sc.outcome = sg_outcome;
     sc.may_sign = gz_cl_may_sign;   /* without close memory it refuses every close (reason 9) */
+    sc.commit0 = sg_commit0;        /* G2 (B9-5): the channel part's answer; design-2 rounds only */
     sc.hook_ctx = c;
     if (gz_sign_init(c->sign, &sc, &c->ports, c->incarnation) != GZ_OK) return GZ_ERR_ARGUMENT;
     c->sign_on = 1;
