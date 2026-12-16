@@ -100,6 +100,15 @@ target_include_directories(gazpacho_signer_onion_test_ecdh PUBLIC ${GZ_SIGNER_DI
 target_link_libraries(gazpacho_signer_onion_test_ecdh PUBLIC secp256k1)
 target_compile_options(gazpacho_signer_onion_test_ecdh PRIVATE ${GZ_NEW_CODE_WARNINGS})
 
+# The fake host node's invoice signing and test keys (tests/payment/fake_node.c,
+# spec/host-node.md HN-9), kept under signer/ (docs/notes/signer.md 7.1).
+# Linked by the payment tests only; never shipped.
+add_library(gazpacho_signer_fake_node_keys STATIC tests/fake_node_keys.c)
+set_target_properties(gazpacho_signer_fake_node_keys PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_include_directories(gazpacho_signer_fake_node_keys PUBLIC ${GZ_SIGNER_DIR}/tests)
+target_link_libraries(gazpacho_signer_fake_node_keys PUBLIC gazpacho_superscalar secp256k1)
+target_compile_options(gazpacho_signer_fake_node_keys PRIVATE ${GZ_NEW_CODE_WARNINGS})
+
 # test_signer: the production library (fresh aux_rand always).
 # test_signer_vectors: the vectors build, the deterministic vectors exactly.
 add_executable(test_signer tests/test_signer.c)

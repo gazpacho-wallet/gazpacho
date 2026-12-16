@@ -142,6 +142,11 @@ uint8_t gz_pw_quote_check(const secp256k1_context *ctx, const gz_pay_chan_t *c, 
     if (h_in > 0xffffffffu) return GZ_PAY_WHY_NOT_AN_INVOICE;
     /* step 6: not within 5 s of its expiry at the wallet's clock */
     if (now + GZ_PW_MEMBER_MARGIN_S > q->quote_expiry) return GZ_PW_WHY_QUOTE_EXPIRED;
+    /* D-273-2 (tentative, coordinator): and not longer than QUOTE_TTL plus
+     * the clock slack: a quote the host may not honour so long is not its */
+    if (now > UINT64_MAX - GZ_PW_QUOTE_TTL - GZ_PW_CLOCK_SLACK_S ||
+        q->quote_expiry > now + GZ_PW_QUOTE_TTL + GZ_PW_CLOCK_SLACK_S)
+        return GZ_PW_WHY_QUOTE_MISMATCH;
     /* step 7: the stop dates, the host learning the secret by h_in − Δ_in(m) */
     if (tip >= c->host_stop_credit || h_in - d_in > c->host_force_by) return GZ_PAY_WHY_TOO_CLOSE_TO_END;
     /* PW-5: never more than the total the person confirmed */
@@ -158,7 +163,7 @@ uint16_t gz_pw_host_check(const gz_pay_chan_t *c, const gz_pw_issued_t *iss, int
                           uint32_t *node_cltv_limit)
 {
     const gz_pw_quote_t *q;
-    int64_t d_in, limit;
+    int64_t d_in, limit, k_out, cap;
     uint32_t base;
     if (node_cltv_limit) *node_cltv_limit = 0;
     if (!c || !add || !node_cltv_limit || !iss) return GZ_PW_F_PERMANENT_NODE_FAILURE;
@@ -186,7 +191,12 @@ uint16_t gz_pw_host_check(const gz_pay_chan_t *c, const gz_pw_issued_t *iss, int
     if ((uint64_t)node_tip > (uint64_t)tip + GZ_PW_NODE_TIP_SKEW || (uint64_t)tip > (uint64_t)node_tip + GZ_PW_NODE_TIP_SKEW)
         return GZ_PW_F_TEMPORARY_NODE_FAILURE;
     base = GZ_PAY_RULE(GZ_PAY_RULE_NODE_TIP) && node_tip > tip ? node_tip : tip;
-    limit = (int64_t)add->cltv_expiry - d_in - (GZ_PAY_RULE(GZ_PAY_RULE_PAY_DELTA) ? (int64_t)K_out : 0) - base;
+    k_out = GZ_PAY_RULE(GZ_PAY_RULE_PAY_DELTA) ? (int64_t)K_out : 0;
+    limit = (int64_t)add->cltv_expiry - d_in - k_out - base;
+    /* D-273-1 (tentative, coordinator): never more than the route room the
+     * quote allowed, whatever h_in the member padded to */
+    cap = (int64_t)q->cltv_budget - k_out + GZ_PAY_PAD;
+    if (GZ_PAY_RULE(GZ_PAY_RULE_NODE_CAP) && limit > cap) limit = cap;
     if (limit < (int64_t)iss->inv_c + 1) return GZ_PAY_F_INCORRECT_CLTV_EXPIRY;
     /* step 6: the node never pays one hash twice */
     if (hash_busy) return GZ_PW_F_PERMANENT_NODE_FAILURE;

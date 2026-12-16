@@ -34,6 +34,7 @@ extern "C" {
 #define GZ_PW_QUOTE_TTL 60u           /* QUOTE_TTL, s (PW-3) */
 #define GZ_PW_MEMBER_MARGIN_S 5u      /* PW-4 step 6: refused from quote_expiry − 5 s */
 #define GZ_PW_HOST_GRACE_S 30u        /* PW-8 step 2: accepted until quote_expiry + 30 s */
+#define GZ_PW_CLOCK_SLACK_S 30u       /* PW-4 step 6, D-273-2 (tentative): quote_expiry at most now + QUOTE_TTL + 30 s */
 #define GZ_PW_NODE_TIP_SKEW 2u        /* host-node.md HN-7a: the node's tip within 2 of the host's */
 
 /* BOLT 4 codes of PW-22 beyond Part 1's (gazpacho/payment.h) [U, PW-OP-4] */
@@ -123,7 +124,9 @@ typedef struct {
  * reason, in PW-4's order. `channel_id` and `c` are the member's own channel;
  * `routing_limit_msat` the person's limit on fees for this amount;
  * `can_send_msat` what the channel can send; `confirmed_msat` the total the
- * person confirmed for this invoice (PW-5), 0 when none yet. */
+ * person confirmed for this invoice (PW-5), 0 when none yet. Step 6 also
+ * refuses (GZ_PW_WHY_QUOTE_MISMATCH) a quote_expiry past now + QUOTE_TTL +
+ * GZ_PW_CLOCK_SLACK_S (D-273-2, tentative, Slice 5 piece 2). */
 uint8_t gz_pw_quote_check(const secp256k1_context *ctx, const gz_pay_chan_t *c, const uint8_t channel_id[32],
                           const gz_pay_invoice_t *inv, const gz_pw_quote_t *q, uint64_t routing_limit_msat,
                           uint64_t can_send_msat, uint64_t confirmed_msat, uint32_t tip, uint64_t now,
@@ -150,7 +153,9 @@ typedef struct {
 /* The host's checks of an add carrying a quote id, PW-8 steps 2 to 6 (steps
  * 1 and 1a, the onion and the payer's channel engine, are the engine's):
  * 0 with *node_cltv_limit set (blocks from the node's tip, HN-1), or the
- * BOLT 4 code of PW-22 to fail it back with. `iss` is the host's record of
+ * BOLT 4 code of PW-22 to fail it back with. The limit is h_in − Δ_pay −
+ * max(tip, node_tip), capped at the quoted route room cltv_budget − K_out +
+ * PAY_PAD (D-273-1, tentative, Slice 5 piece 2), and at least c + 1. `iss` is the host's record of
  * the quote named (NULL: unknown); `quote_used` 1 when an ext_pay names it;
  * `hash_busy` 1 when another ext_pay for the hash is pending or succeeded;
  * `c` the payer's channel; `tip` the host's counted tip, `node_tip` its
