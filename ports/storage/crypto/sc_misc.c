@@ -12,6 +12,10 @@
 
 #define AT_MAGIC "GZTRIES1"
 #define STRICT_S 900u
+/* The strictest state's end, in whole seconds from the current one: the
+ * second under way may be nearly over, so 15 minutes from any moment within
+ * it end by now_s + 901 at the latest (rounded up, as every delay is). */
+#define STRICT_END_S (STRICT_S + 1u)
 
 /* ---- attempts.gza ---------------------------------------------------------- */
 static uint64_t sat_add(uint64_t a, uint64_t b)
@@ -60,7 +64,7 @@ int gz_sc_attempts_decode(const uint8_t chain[32], const uint8_t *data, size_t l
         a->counter = 0;
         a->wrong_in_a_row = 0;
         a->last_wrong_s = 0;
-        a->blocked_until_s = sat_add(now_s, STRICT_S);
+        a->blocked_until_s = sat_add(now_s, STRICT_END_S);
         return 0;
     }
     a->counter = sc_get64(data + 40);
@@ -70,10 +74,11 @@ int gz_sc_attempts_decode(const uint8_t chain[32], const uint8_t *data, size_t l
     /* Mode 1's check is unkeyed, so anyone who can write the folder can write
      * a valid file. That writer is out of 12.3's reach, but capping costs
      * nothing (review A, L1): the strictest state a file can impose is the
-     * strictest state itself, 15 minutes from now; no wrong attempt is in the
-     * future. */
-    if (a->blocked_until_s > sat_add(now_s, STRICT_S))
-        a->blocked_until_s = sat_add(now_s, STRICT_S);
+     * strictest state itself, 15 minutes from now (rounded up: a 15-minute
+     * delay set late in this second ends at now_s + 901, and is kept whole);
+     * no wrong attempt is in the future. */
+    if (a->blocked_until_s > sat_add(now_s, STRICT_END_S))
+        a->blocked_until_s = sat_add(now_s, STRICT_END_S);
     if (a->last_wrong_s > now_s)
         a->last_wrong_s = now_s;
     return 1;
@@ -94,27 +99,37 @@ static uint64_t delay_after(uint32_t wrong)
     return (uint64_t)1 << k;
 }
 
-void gz_sc_attempts_wrong(gz_sc_attempts_t *a, uint64_t now_s)
+/* The end of a delay of delay_s seconds from now_ms, in whole seconds and
+ * rounded up, so the delay lasts at least delay_s whatever the moment within
+ * the second: blocked while floor(now / 1000) < end, i.e. until end * 1000 ms
+ * >= now_ms + delay_s * 1000 (PR 262 found two tries a few ms apart across a
+ * second boundary when the end was rounded down). */
+static uint64_t end_after(uint64_t now_ms, uint64_t delay_s)
+{
+    return sat_add(sat_add(now_ms / 1000u, delay_s), now_ms % 1000u ? 1u : 0u);
+}
+
+void gz_sc_attempts_wrong_ms(gz_sc_attempts_t *a, uint64_t now_ms)
 {
     if (a->wrong_in_a_row < UINT32_MAX)
         a->wrong_in_a_row++;
-    a->last_wrong_s = now_s;
-    a->blocked_until_s = sat_add(now_s, delay_after(a->wrong_in_a_row));
+    a->last_wrong_s = now_ms / 1000u;
+    a->blocked_until_s = end_after(now_ms, delay_after(a->wrong_in_a_row));
     count_up(a);
 }
 
-void gz_sc_attempts_rearm(gz_sc_attempts_t *a, uint64_t now_s)
+void gz_sc_attempts_rearm_ms(gz_sc_attempts_t *a, uint64_t now_ms)
 {
-    uint64_t until = sat_add(now_s, delay_after(a->wrong_in_a_row));
-    a->last_wrong_s = now_s;
+    uint64_t until = end_after(now_ms, delay_after(a->wrong_in_a_row));
+    a->last_wrong_s = now_ms / 1000u;
     if (until > a->blocked_until_s)
         a->blocked_until_s = until;
 }
 
-void gz_sc_attempts_right(gz_sc_attempts_t *a, uint64_t now_s)
+void gz_sc_attempts_right_ms(gz_sc_attempts_t *a, uint64_t now_ms)
 {
     a->wrong_in_a_row = 0;
-    a->blocked_until_s = sat_add(now_s, 1); /* one attempt a second, right or wrong */
+    a->blocked_until_s = end_after(now_ms, 1); /* one attempt a second, right or wrong */
     count_up(a);
 }
 

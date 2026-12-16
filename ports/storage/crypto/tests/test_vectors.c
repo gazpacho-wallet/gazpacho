@@ -979,7 +979,7 @@ static void e12_to_e15(void)
            "e973988108000000000000000000000900000006000000006aee447600000000"
            "6aee449e02b9767c56a1c173e4d9560cc0e95af2fa");
     gz_sc_attempts_t a;
-    CHECK(gz_sc_attempts_decode(SIGNET, at, 85, 1794000000ull, &a) == 0 && a.blocked_until_s == 1794000900ull);
+    CHECK(gz_sc_attempts_decode(SIGNET, at, 85, 1794000000ull, &a) == 0 && a.blocked_until_s == 1794000901ull);
 
     /* E15: local-api.md 7.4's digest of the canonical bytes (the canonical
      * JSON itself is the local API's, stream S9). */

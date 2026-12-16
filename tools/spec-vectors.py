@@ -2481,7 +2481,7 @@ def attempts_file(counter, wrong, last_s, until_s, kb=None):
 
 
 def read_attempts(data, kb=None, counter_seen=0, now=1_794_000_000):
-    strict = ("strictest", now + 900)
+    strict = ("strictest", now + 901)   # 15 minutes from any moment in the second `now`, rounded up
     if len(data) != ATT_LEN or data[:8] != b"GZTRIES1" or data[8:40] != chain:
         return strict
     body, mode = data[:69], data[68]
@@ -2493,6 +2493,17 @@ def read_attempts(data, kb=None, counter_seen=0, now=1_794_000_000):
         return strict
     return int.from_bytes(data[48:52], "big"), int.from_bytes(data[60:68], "big")
 
+
+def attempts_end(now_ms, delay_s):
+    """12.3: a delay's end in whole seconds, rounded up from now_ms + the delay."""
+    return -(-(now_ms + delay_s * 1000) // 1000)
+
+
+# Refused while the current second is below the end: never less than the delay from the answer.
+assert attempts_end(1_794_000_000_999, 1) == 1_794_000_002
+assert attempts_end(1_794_000_000_000, 1) == 1_794_000_001
+assert all(attempts_end(t, d) * 1000 >= t + d * 1000 > (attempts_end(t, d) - 1) * 1000
+           for t in range(1_794_000_000_000, 1_794_000_002_000) for d in (1, 2, 900))
 
 at = attempts_file(9, 6, 1_793_999_990, 1_794_000_030, kb=KB)
 assert len(at) == ATT_LEN

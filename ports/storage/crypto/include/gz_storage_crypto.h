@@ -462,7 +462,8 @@ typedef struct {
 
 void gz_sc_attempts_encode(const uint8_t chain[32], const gz_sc_attempts_t *a, uint8_t out[GZ_SC_ATTEMPTS_LEN]);
 /* 1 if a valid mode 1 file of this chain; otherwise *a is the strictest state
- * (blocked until now + 900 s) and 0 is returned. data NULL: a missing file.
+ * (blocked until now_s + 901: 15 minutes from any moment in the second now_s,
+ * rounded up) and 0 is returned. data NULL: a missing file.
  * Nothing is read from a file that fails its check, the counter included
  * (review B, L2): a missing or damaged file's counter is 0 in mode 1, which
  * has no store record (mode 2 will continue from the store record's
@@ -472,13 +473,17 @@ void gz_sc_attempts_encode(const uint8_t chain[32], const gz_sc_attempts_t *a, u
 int gz_sc_attempts_decode(const uint8_t chain[32], const uint8_t *data, size_t len, uint64_t now_s,
                           gz_sc_attempts_t *a);
 /* local-api.md 4.3 (D15): one attempt a second; after 5 wrong in a row the
- * delay doubles with each further wrong one, up to 15 minutes. */
+ * delay doubles with each further wrong one, up to 15 minutes. now_s is the
+ * current whole second (the wall clock's ms / 1000, rounded down); the wait is
+ * then the remaining time in seconds, rounded up. */
 uint64_t gz_sc_attempts_wait(const gz_sc_attempts_t *a, uint64_t now_s); /* 0: may try now */
-void gz_sc_attempts_wrong(gz_sc_attempts_t *a, uint64_t now_s);
-void gz_sc_attempts_right(gz_sc_attempts_t *a, uint64_t now_s);
+/* now_ms is the wall clock in ms: the stored end (whole seconds) is rounded
+ * up, so every delay lasts at least its full length from now_ms (12.3). */
+void gz_sc_attempts_wrong_ms(gz_sc_attempts_t *a, uint64_t now_ms);
+void gz_sc_attempts_right_ms(gz_sc_attempts_t *a, uint64_t now_ms);
 /* An attempt counted before its check turned out wrong: its delay runs from
- * now, the larger of the two kept (12.3). */
-void gz_sc_attempts_rearm(gz_sc_attempts_t *a, uint64_t now_s);
+ * now_ms, the larger of the two kept (12.3). */
+void gz_sc_attempts_rearm_ms(gz_sc_attempts_t *a, uint64_t now_ms);
 
 /* ---- the socket token folder (12.2) -------------------------------------- */
 /* gazpacho-<first 16 hex digits of SHA-256(data_dir)> under $XDG_RUNTIME_DIR,
