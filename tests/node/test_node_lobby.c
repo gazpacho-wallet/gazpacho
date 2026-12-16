@@ -8356,6 +8356,25 @@ static void test_chan_open_terms(void)
             CHECK(h.n->chp->ch[0].open_force_by == 7 && h.n->chp->ch[0].open_stop_credit == 1);
         }
         ix_free(&h);
+        /* rev280b L-1: record 20 is the sender's delay: W_host in open_channel, W in accept_channel, each compared
+         * with that same field of this side's terms, never with the receiver's own delay. Here the two differ:
+         * the sender's value is taken and the receiver's own is refused. */
+        for (int own = 0; own <= 1; own++) {
+            ix_terms_t t = ok;
+            size_t n, m0;
+            ix_node(&h, host, 16);
+            ix_open(&h, 1, 0x44, 3, A, NULL, id);
+            CHECK(ix_start(&h) == GZ_OK);
+            if (host) h.n->chp->ch[0].e.cfg.base.W_host = 200;   /* the host's own; the member's W stays 144 */
+            else h.n->chp->ch[0].e.cfg.base.W = 200;             /* the member's own; the host's W_host stays 144 */
+            if (own) t.delay = 200;
+            n = ix_opening(msg, sizeof msg, !host, id, &t);
+            m0 = h_mark(&h);
+            CHECK(h_msg(&h, &l, kind, A, msg, n) == GZ_OK);
+            if (own) CHECK(ix_said_chan(&h, m0, "chan-open-refused", id) && h_said(&h, m0, host ? "why=W" : "why=W_host"));
+            else CHECK(!h_said(&h, m0, "chan-open-refused") && !h_said(&h, m0, "why=malformed"));
+            ix_free(&h);
+        }
         /* rev280a L-1 (H): the partial signature meant for the other side (funding_signed at the member,
          * funding_created at the host) is malformed: dropped, the channel not failed */
         ix_node(&h, host, 16);
@@ -8423,11 +8442,14 @@ static void test_chan_open_reserved(void)
     memcpy(id, h.n->chp->ch[0].channel_id, 32);
     ix_free(&h);
     {
-        static const struct { uint8_t state; uint32_t key_index; int other_round; int want; const char *what; } cs[] = {
-            {2, 1, 0, 409, "a reservation already used (G)"},
-            {1, 2, 0, 409, "another key index (P)"},
-            {1, 1, 1, 409, "another round"},
-            {1, 1, 0, 200, "the reservation itself"},
+        /* why: the reason the refusal line names; a reservation the signer refused is caught by the
+         * signer's record of c before the reservation is read (idx_record), so it says why=open */
+        static const struct { uint8_t state; uint32_t key_index; int other_round, refused; int want; const char *what, *why; } cs[] = {
+            {2, 1, 0, 0, 409, "a reservation already used (G)", "why=reservation"},
+            {1, 2, 0, 0, 409, "another key index (P)", "why=reservation"},
+            {1, 1, 1, 0, 409, "another round", "why=reservation"},
+            {1, 1, 0, 1, 409, "a reservation the signer refused at the start (rev280b L-4)", "why=open"},
+            {1, 1, 0, 0, 200, "the reservation itself", NULL},
         };
         for (size_t k = 0; k < sizeof cs / sizeof cs[0]; k++) {
             size_t m0;
@@ -8435,13 +8457,15 @@ static void test_chan_open_reserved(void)
             ix_node(&h, 0, 16);
             ix_rec(&h, 1, id, 5, 2, A, cs[k].state);
             CHECK(ix_start(&h) == GZ_OK);
+            if (cs[k].refused) h.n->chp->idx[0].refused = 1;   /* as the start leaves a c the signer would not record */
             m0 = h_mark(&h);
             st = ix_cmd_open(&h, cs[k].key_index, 5, A, cs[k].other_round ? rid2 : rid, op);
             CHECK(st == cs[k].want);
             if (st != cs[k].want) printf("  chan_open_reserved: %s answered %d\n", cs[k].what, st);
             if (cs[k].want == 409) {
-                CHECK(h_said(&h, m0, "why=reservation") && !h_said(&h, m0, "chan-opened"));
-                CHECK(!h.n->chp->ch[0].used && h.n->chp->idx[0].state == cs[k].state);
+                CHECK(h_said(&h, m0, cs[k].why) && h_said(&h, m0, "chan-index-refused") && !h_said(&h, m0, "chan-opened"));
+                CHECK(!h.n->chp->ch[0].used && h.n->chp->idx[0].state == cs[k].state && h.n->chp->idx[0].refused == cs[k].refused);
+                CHECK(!h_said(&h, m0, "chan-index-used"));
             } else {
                 CHECK(h_said(&h, m0, "chan-index-used") && h_said(&h, m0, "chan-opened"));
                 CHECK(h.n->chp->ch[0].used && h.n->chp->ch[0].have_fund_op && h.n->chp->idx[0].state == 2);

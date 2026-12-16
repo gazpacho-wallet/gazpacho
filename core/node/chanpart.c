@@ -1220,7 +1220,10 @@ static const char *open_refused(chp_chan_t *k, uint16_t kind, gz_bytes_t r, int 
 #define NEED(t, n) if (!fix(r, (t), (n), &v)) return "malformed"
     NEED(20, 2);
     *malformed = 0;
-    if (gz_get_u16(v.data) != tm.delay) return kind == 1024 ? "W_host" : "W";          /* RULE-NODE:OPEN_DELAY */
+    /* rev280b L-1: record 20 is the sender's delay, W_host from the host (1024), W from the member (1026),
+     * compared with that same field of this side's terms, not with the receiver's own delay */
+    if (gz_get_u16(v.data) != (kind == 1024 ? k->e.cfg.base.W_host : k->e.cfg.base.W))   /* RULE-NODE:OPEN_DELAY */
+        return kind == 1024 ? "W_host" : "W";
     *malformed = 1;
     if (kind == 1024) {
         NEED(22, 4);
