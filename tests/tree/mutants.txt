@@ -146,7 +146,7 @@ tx-varint-noncanonical	core/tree/model.c	    return !((f == 0xfd && *v < 0xfd) |
 digest-signers	core/tree/model.c	        for (k = 0; k < n->count; k++) w_u16(s, 1 + (uint32_t)n->first + k);	        for (k = 0; k < n->count; k++) w_u16(s, (uint32_t)n->first + k);
 digest-tweak	core/tree/model.c	        tr_sha256_write(s, n->tweak, 32);	        tr_sha256_write(s, n->merkle, 32);
 digest-vout-endian	core/tree/model.c	    w_u32(s, vout);                             /* big-endian here (messages.md section 1) */	    { uint8_t b[4]; tr_le32(b, vout); tr_sha256_write(s, b, 4); }
-round-id-no-random	core/tree/model.c	    tr_sha256_write(&s, host_random, 32);	    tr_sha256_write(&s, host_random, 0);
+round-id-no-random	core/tree/model.c	    tr_sha256_write(&s, host_random, 32);	    tr_sha256_write(&s, host_random, 0);	1
 round-id-no-contribution	core/tree/model.c	    for (i = 0; i < np; i++) tr_sha256_write(&s, ps[i].contribution_key, 33);	
 # --- checks.c (C1 to C11, H1)
 c8a-purpose	core/tree/checks.c	if (p->purpose != 1) { fail(v, GZ_CHK_C8A_PURPOSE, -1); return; }	
@@ -439,14 +439,14 @@ d2c3-interim-window	core/tree/checks.c	    if (d2) {\n        /* Design 2: E is 
 # --- G1 (DESIGN-2-BUILD.md 4.1): the design-2 tier and digest
 g1-c6-nodes-only	core/tree/checks.c	p->tier_sizes[0] != (uint32_t)t->n_nodes + (d2 ? in->payouts_out->n : 0u)	p->tier_sizes[0] != (uint32_t)t->n_nodes
 g1-c7-nodes-only	core/tree/checks.c	    if (!d2)\n        gz_tree_digest(t, o->chain	    if (1)\n        gz_tree_digest(t, o->chain
-g1-digest-no-payouts	core/tree/model.c	for (j = 0; j < ps->n; j++) {	for (j = 0; j < 0; j++) {
-g1-digest-count	core/tree/model.c	w_u32(&s, (uint32_t)t->n_nodes + ps->n);	w_u32(&s, (uint32_t)t->n_nodes);
+g1-digest-no-payouts	core/tree/model.c	for (j = 0; j < ps->n; j++) {	for (j = 0; j < 0; j++) {	1
+g1-digest-count	core/tree/model.c	w_u32(&s, (uint32_t)t->n_nodes + ps->n);	w_u32(&s, (uint32_t)t->n_nodes);	1
 g1-digest-index	core/tree/model.c	w_u32(&s, (uint32_t)t->n_nodes + j);	w_u32(&s, j);
 g1-digest-signer-count	core/tree/model.c	w_u16(&s, 1 + (uint32_t)p->count);	w_u16(&s, (uint32_t)p->count);
 g1-digest-no-host	core/tree/model.c	        w_u16(&s, 0);                           /* the host */\n        for (k = 0; k < p->count; k++)	        for (k = 0; k < p->count; k++)
 g1-digest-tweak	core/tree/model.c	tr_sha256_write(&s, p->tweak, 32);	tr_sha256_write(&s, p->internal, 32);
-g1-digest-tx-ignored	core/tree/model.c	if (gz_payout_tx(ps, p, scripts, buf, cap, &len, txid, sighash) != GZ_PAYOUT_OK) return 0;	(void)gz_payout_tx(ps, p, scripts, buf, cap, &len, txid, sighash);
-g1-digest-members-unchecked	core/tree/model.c	ps->n > GZ_PAYOUT_MAX || ps->n_members != t->n_members) return 0;	ps->n > GZ_PAYOUT_MAX) return 0;
+g1-digest-tx-ignored	core/tree/model.c	if (gz_payout_tx(ps, p, scripts, buf, cap, &len, txid, sighash) != GZ_PAYOUT_OK) return 0;	(void)gz_payout_tx(ps, p, scripts, buf, cap, &len, txid, sighash);	1
+g1-digest-members-unchecked	core/tree/model.c	ps->n > GZ_PAYOUT_MAX || ps->n_members != t->n_members) return 0;	ps->n > GZ_PAYOUT_MAX) return 0;	1
 # untested g1-c7-digest-fail-closed: checks.c's refusal when gz_tree_d2_digest fails is reached only if a payout's bytes cannot be made after C2 rebuilt and checked them with the same scripts; kept fail-closed
 # --- propose.c: the host's design-2 proposal (H1)
 h1-feerate-floor	core/tree/propose.c	if (o->tree_feerate < 100) return GZ_D2H_FEERATE;	if (o->tree_feerate < 99) return GZ_D2H_FEERATE;
@@ -471,6 +471,7 @@ f1-step-pin-vb	core/tree/exit.c	pin = (r * (vsize + GZ_EXIT_COST_PIN_VB) + 999) 
 f1-step-evict-incremental	core/tree/exit.c	evict = pin + (GZ_EXIT_COST_INCREMENTAL * GZ_EXIT_COST_CHILD_VB + 999) / 1000;	evict = pin;
 f1-cost-min-members	core/tree/exit.c	lo = o->minimum < 3 ? 3 : o->minimum;	lo = o->target;
 f1-cost-last-member	core/tree/exit.c	for (m = 0; m < n; m++) {	for (m = 0; m + 1 < n; m++) {
+# equivalent f1-cost-last-member: the last member always has an earlier sibling under the same node with the same path or a deeper one (tr_children: a leaf split ends in a pair of 1 and 1, an interior split gives earlier children the larger share), so its path is never the only costliest; probed for 3 to 40 members over every shape of one and two interior levels
 f1-cost-rate-default	core/tree/exit.c	if (r == 0) r = GZ_EXIT_PLANNING_DEFAULT;	if (r == 0) r = 1000;
 f1-cost-end-leaf-outputs	core/tree/exit.c	out->at_end_date_sat = gz_exit_step_cost(R, r, gz_tree_vsize(2), 0)	out->at_end_date_sat = gz_exit_step_cost(R, r, gz_tree_vsize(1), 0)
 f1-worst-end-ignored	core/tree/exit.c	return c->at_end_date_sat > c->leave_alone_sat ? c->at_end_date_sat : c->leave_alone_sat;	return c->leave_alone_sat;
