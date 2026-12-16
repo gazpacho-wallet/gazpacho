@@ -23,6 +23,8 @@ import os
 import shutil
 import subprocess
 import sys
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
+import mutant_lists  # noqa: E402
 
 TOOL_TESTS = {
     "tools/check-tags.py": "tests/tools/test_check_tags.py",
@@ -44,20 +46,19 @@ def unescape(text):
 
 def load(path):
     mutants, triaged = [], {}
-    with open(path, encoding="utf-8") as f:
-        for no, line in enumerate(f, 1):
-            line = line.rstrip("\n")
-            if line.startswith("# equivalent "):
-                name, _, why = line[len("# equivalent "):].partition(":")
-                triaged[name.strip()] = why.strip()
-                continue
-            if not line.strip() or line.startswith("#"):
-                continue
-            parts = line.split("\t")
-            if len(parts) not in (4, 5):
-                sys.exit("%s:%d: want NAME, FILE, OLD, NEW [, N]" % (path, no))
-            mutants.append((parts[0], parts[1], unescape(parts[2]), unescape(parts[3]),
-                            int(parts[4]) if len(parts) == 5 else 0))
+    for where, line in mutant_lists.lines(path):
+        line = line.rstrip("\n")
+        if line.startswith("# equivalent "):
+            name, _, why = line[len("# equivalent "):].partition(":")
+            triaged[name.strip()] = why.strip()
+            continue
+        if not line.strip() or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) not in (4, 5):
+            sys.exit("%s: want NAME, FILE, OLD, NEW [, N]" % where)
+        mutants.append((parts[0], parts[1], unescape(parts[2]), unescape(parts[3]),
+                        int(parts[4]) if len(parts) == 5 else 0))
     return mutants, triaged
 
 
@@ -96,7 +97,9 @@ def main(argv):
         dest = os.path.join(src, rel)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         shutil.copy2(os.path.join(source, rel), dest)
-    mutants, triaged = load(os.path.join(src, "signer", "tests", "mutants.txt"))
+    # From SOURCE, not the copy (tracked files only), so an untracked new file of
+    # signer/tests/mutants.d/ is read too.
+    mutants, triaged = load(os.path.join(source, "signer", "tests", "mutants.txt"))
     if only:
         mutants = [m for m in mutants if m[0] in only]
     need_build = any(m[1].startswith("signer/") for m in mutants)

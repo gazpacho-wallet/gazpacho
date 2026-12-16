@@ -18,6 +18,8 @@ import os
 import shutil
 import subprocess
 import sys
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
+import mutant_lists  # noqa: E402
 
 SRC, BUILD, WORK = (os.path.abspath(a) for a in sys.argv[1:4])
 ONLY = set(sys.argv[4:])
@@ -40,15 +42,20 @@ def run(cmd, cwd, timeout):
         return -1, "timeout"
 
 
-def main():
+def load(src):
+    """The mutants of tools/mutants-s5s6.txt and of its folder tools/mutants-s5s6.d/."""
     mutants = []
-    for line in open(os.path.join(SRC, "tools/mutants-s5s6.txt")):
+    for _, line in mutant_lists.lines(os.path.join(src, "tools/mutants-s5s6.txt"), encoding=None):
         if not line.strip() or line.startswith("#"):
             continue
         f = line.rstrip("\n").split("\t")
         name, path, old, new = f[0], f[1], unescape(f[2]), unescape(f[3]) if len(f) > 3 else ""
-        if not ONLY or name in ONLY:
-            mutants.append((name, path, old, new))
+        mutants.append((name, path, old, new))
+    return mutants
+
+
+def main():
+    mutants = [m for m in load(SRC) if not ONLY or m[0] in ONLY]
     os.makedirs(WORK, exist_ok=True)
     src = os.path.join(WORK, "src")
     bld = os.path.join(WORK, "build")

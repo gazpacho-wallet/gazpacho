@@ -139,10 +139,16 @@ jobs:
           elif suite == "mutants":
               if not names: err("suite mutants needs mutant names (suite heavy runs them all)")
               def listed(path):
-                  r = subprocess.run(["git", "show", "%s:%s" % (sha, path)], capture_output=True, text=True)
-                  if r.returncode != 0:
-                      return set()
-                  return {l.split("\t", 1)[0] for l in r.stdout.splitlines() if l.strip() and not l.startswith("#")}
+                  # The list, then the *.txt files of its folder (tests/node/mutants.d/; tools/mutant_lists.py).
+                  d = path[:-len(".txt")] + ".d/"
+                  t = subprocess.run(["git", "ls-tree", "--name-only", "%s:%s" % (sha, d)], capture_output=True, text=True)
+                  extra = sorted(d + n for n in t.stdout.splitlines() if n.endswith(".txt")) if t.returncode == 0 else []
+                  out = set()
+                  for p in [path] + extra:
+                      r = subprocess.run(["git", "show", "%s:%s" % (sha, p)], capture_output=True, text=True)
+                      if r.returncode == 0:
+                          out |= {l.split("\t", 1)[0] for l in r.stdout.splitlines() if l.strip() and not l.startswith("#")}
+                  return out
               node, signer = listed("tests/node/mutants.txt"), listed("signer/tests/mutants.txt")
               unknown = [n for n in names if n not in node and n not in signer]
               if unknown: err("no such mutant in tests/node/mutants.txt or signer/tests/mutants.txt: " + " ".join(unknown))
@@ -301,10 +307,15 @@ jobs:
               st=0
               check() { local n=$1; shift; if "$@"; then echo "$n  ok"; else echo "$n  FAILED"; st=1; fi; }
               handbook() {
+                # As ci.yml's "handbook up to date" on a pull request: the page must build; a page
+                # behind its documents is a notice (branches do not commit it; the nightly run on
+                # main checks it strictly; docs/notes/ci.md, "The handbook").
                 python3 -m venv "$RUNNER_TEMP/hb" &&
                   "$RUNNER_TEMP/hb/bin/python" -m pip install --quiet --require-hashes -r tools/handbook-requirements.txt &&
-                  "$RUNNER_TEMP/hb/bin/python" -I tools/build-handbook.py &&
-                  git diff --exit-code -I '^<p class="lead">Every project document in one file\.' -I '^ "built": "[0-9-]*",$' -- docs/handbook.html
+                  "$RUNNER_TEMP/hb/bin/python" -I tools/build-handbook.py || return 1
+                git diff --quiet -I '^<p class="lead">Every project document in one file\.' -I '^ "built": "[0-9-]*",$' -- docs/handbook.html ||
+                  echo "::notice::docs/handbook.html is behind the documents (not committed on branches; checked nightly on main)"
+                git checkout -q -- docs/handbook.html
               }
               signer_tools() {
                 python3 -I tests/tools/test_check_signer_boundary.py && python3 -I tests/tools/test_check_tags.py

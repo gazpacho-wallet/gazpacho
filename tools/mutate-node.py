@@ -28,6 +28,8 @@ import shutil
 import subprocess
 import sys
 import time
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
+import mutant_lists  # noqa: E402
 
 # A name with a folder is built there (the channel engine's zero-balance gate test, C513: the gate's mutants; the
 # payee's, CN-18's kept release in the payment engine).
@@ -55,25 +57,24 @@ def unescape(text):
 
 def load(path):
     mutants, triaged = [], {}
-    with open(path, encoding="utf-8") as f:
-        for no, line in enumerate(f, 1):
-            line = line.rstrip("\n")
-            if line.startswith("# equivalent ") and ":" in line:
-                name, why = line[len("# equivalent "):].split(":", 1)
-                triaged[name.strip()] = why.strip()
-                continue
-            if line.startswith("# untested ") and ":" in line:
-                # A real fault no test of this list reaches: named, with where it is tested or why not.
-                name, why = line[len("# untested "):].split(":", 1)
-                triaged[name.strip()] = "untested: " + why.strip()
-                continue
-            if not line or line.startswith("#"):
-                continue
-            parts = line.split("\t")
-            if len(parts) not in (4, 5):
-                sys.exit("%s:%d: expected 4 or 5 tab-separated fields" % (path, no))
-            nth = int(parts[4]) if len(parts) == 5 else 0
-            mutants.append((parts[0], parts[1], unescape(parts[2]), unescape(parts[3]), nth))
+    for where, line in mutant_lists.lines(path):
+        line = line.rstrip("\n")
+        if line.startswith("# equivalent ") and ":" in line:
+            name, why = line[len("# equivalent "):].split(":", 1)
+            triaged[name.strip()] = why.strip()
+            continue
+        if line.startswith("# untested ") and ":" in line:
+            # A real fault no test of this list reaches: named, with where it is tested or why not.
+            name, why = line[len("# untested "):].split(":", 1)
+            triaged[name.strip()] = "untested: " + why.strip()
+            continue
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) not in (4, 5):
+            sys.exit("%s: expected 4 or 5 tab-separated fields" % where)
+        nth = int(parts[4]) if len(parts) == 5 else 0
+        mutants.append((parts[0], parts[1], unescape(parts[2]), unescape(parts[3]), nth))
     return mutants, triaged
 
 

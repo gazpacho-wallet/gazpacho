@@ -24,6 +24,8 @@ import re
 import subprocess
 import sys
 import time
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
+import mutant_lists  # noqa: E402
 
 LIST = "tests/close/close_mutants.txt"
 BASE = "core/close"
@@ -35,18 +37,17 @@ NL = "\\n"
 
 def load(src):
     out = []
-    with open(os.path.join(src, LIST), encoding="utf-8") as f:
-        for no, line in enumerate(f, 1):
-            line = line.rstrip("\n")
-            if not line.strip() or line.startswith("#"):
-                continue
-            part = line.split(" ## ")
-            if len(part) != 4:
-                out.append(dict(name=part[0].strip(), error="line %d: expected NAME ## FILE ## OLD ## NEW" % no))
-                continue
-            name, path, old, new = part
-            out.append(dict(name=name.strip(), path=os.path.join(BASE, path.strip()),
-                            old=old.replace(NL, "\n"), new=new.replace(NL, "\n")))
+    for where, line in mutant_lists.lines(os.path.join(src, LIST)):
+        line = line.rstrip("\n")
+        if not line.strip() or line.startswith("#"):
+            continue
+        part = line.split(" ## ")
+        if len(part) != 4:
+            out.append(dict(name=part[0].strip(), error="%s: expected NAME ## FILE ## OLD ## NEW" % where))
+            continue
+        name, path, old, new = part
+        out.append(dict(name=name.strip(), path=os.path.join(BASE, path.strip()),
+                        old=old.replace(NL, "\n"), new=new.replace(NL, "\n")))
     return out
 
 
