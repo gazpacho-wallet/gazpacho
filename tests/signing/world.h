@@ -315,7 +315,8 @@ typedef struct {
 } w_begin_t;
 
 typedef struct w_builder {
-    gz_sign_def_t last;
+    uint64_t last_stamp;                        /* the fill of w_last_def this builder made (w_build) */
+    uint8_t last_digest[32];                    /* and the bytes it built then */
     w_tree_in_t last_in;
     gz_tree_participant_t last_parts[GZ_SIGN_MAX_PARTICIPANTS];
     int have_last;
@@ -368,6 +369,25 @@ typedef struct w_builder {
     gz_pset_t wide_blamed;
     uint64_t wide_retries;
 } w_builder_t;
+
+/* The definition a builder built last, kept here and not in w_builder_t: at I = 512 a definition is
+ * 455 KB, and every harness and world a test keeps on its stack holds a builder. Inlined into main under
+ * clang's ASan, which gives every local its own slot, that was a 21.6 MB frame (review B of #281, M-1).
+ * One copy for every builder, with the fill that made it; a builder that finds it refilled by another
+ * builds the same definition again (w_build_tree clears it first, so its bytes are a function of the
+ * input), checked against the digest it kept, and does not count it as a build. */
+static gz_sign_def_t w_last_def;
+static uint64_t w_last_stamp;
+static void w_def_digest(const gz_sign_def_t *d, uint8_t out[32])
+{
+    gz_sign_sha256_t s;
+    gz_sign_sha256_init(&s);
+    gz_sign_sha256_write(&s, (const uint8_t *)d, sizeof *d);
+    gz_sign_sha256_done(&s, out);
+}
+/* The guard: a builder stays small, so that a test's stack does not grow with I (W_STACK_MAX). */
+#define W_STACK_MAX (64u * 1024u)
+_Static_assert(sizeof(w_builder_t) <= W_STACK_MAX, "w_builder_t is kept on tests' stacks: keep definitions and rounds out of it");
 
 /* The hooks' context of one party: the shared builder, and who the party is
  * (the key hook gives party g's keys in its current epoch). */
@@ -594,10 +614,20 @@ static uint16_t w_build(void *ctx, const gz_sign_build_in_t *in, gz_sign_def_t *
     if (b->have_last && t.n == b->last_in.n && t.tiers == b->last_in.tiers && t.t1 == b->last_in.t1 && t.damage == b->last_in.damage &&
         memcmp(t.funding_txid, b->last_in.funding_txid, 32) == 0 && t.funding_amount == b->last_in.funding_amount &&
         t.funding_vout == b->last_in.funding_vout && memcmp(t.funding_script, b->last_in.funding_script, 34) == 0 &&
-        memcmp(t.parts, b->last_parts, t.n * sizeof *t.parts) == 0) { *out = b->last; return 0; }
+        memcmp(t.parts, b->last_parts, t.n * sizeof *t.parts) == 0) {
+        uint8_t dg[32];
+        if (b->last_stamp == w_last_stamp) { *out = w_last_def; return 0; }
+        /* another builder's since: built again, not counted as a build; the same bytes, or the test stops */
+        if (!w_build_tree(&t, out, NULL)) abort();
+        w_def_digest(out, dg);
+        if (memcmp(dg, b->last_digest, 32) != 0) abort();
+        w_last_def = *out; b->last_stamp = ++w_last_stamp;
+        return 0;
+    }
     if (!w_build_tree(&t, out, NULL)) return 1;
     b->builds++;
-    b->last = *out; b->last_in = t;
+    w_last_def = *out; b->last_stamp = ++w_last_stamp; w_def_digest(out, b->last_digest);
+    b->last_in = t;
     memcpy(b->last_parts, t.parts, t.n * sizeof *t.parts);
     b->last_in.parts = b->last_parts;
     b->have_last = 1;
@@ -820,6 +850,7 @@ struct world {
     uint32_t fuzz_pm;
     uint32_t max_attempts;      /* 0: 16 */
 };
+_Static_assert(sizeof(struct world) <= 2u * W_STACK_MAX, "a world is kept on tests' stacks: keep definitions and rounds out of it");
 
 /* Apply this program's fault to what it is about to hand over. */
 static uint64_t w_rand(world_t *w)

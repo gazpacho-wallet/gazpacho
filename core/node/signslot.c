@@ -555,7 +555,7 @@ int gz_sg_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t
  * root if any; signers participant 0, then participants 1 + first .. first + count; what it spends. */
 static int sg_def(const gz_terms_outer_t *o, const uint8_t scope[32], const gz_tree_t *t, gz_sign_def_t *d)
 {
-    if (t->n_nodes < 1 || t->n_nodes > GZ_SIGN_MAX_TREE) return 0;
+    if (t->n_nodes < 1 || t->n_nodes > GZ_NODE_MAX_TREE) return 0;
     memcpy(d->chain, o->chain, 32);
     memcpy(d->host_key, o->host_key, 33);
     memcpy(d->outer_digest, scope, 32);

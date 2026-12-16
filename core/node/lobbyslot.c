@@ -309,7 +309,7 @@ int gz_ls_init(gz_node_t *c, int i)
         memset(&hc, 0, sizeof hc);
         memcpy(hc.factory_key, fk, 33);
         hc.standbys = s->standbys;
-        hc.max_tree_nodes = c->sign_on ? GZ_SIGN_MAX_ITEMS : 0;   /* the engine signs at most so many (M2) */
+        hc.max_tree_nodes = c->sign_on ? GZ_NODE_MAX_TREE : 0;   /* the node's rounds sign at most so many (M2) */
         hc.listed = s->listed;
         hc.seat_room = ls_seat_room;
         hc.paused = ls_paused;
@@ -336,7 +336,7 @@ int gz_ls_init(gz_node_t *c, int i)
     mc.accept_tree_design = 1;
 #endif
     mc.auto_join = s->auto_join;
-    mc.max_tree_nodes = c->sign_on ? GZ_SIGN_MAX_ITEMS : 0;
+    mc.max_tree_nodes = c->sign_on ? GZ_NODE_MAX_TREE : 0;
     gate.may_answer = ls_may_answer;
     gate.ctx = s;
     memcpy(s->link.local.key, ck, 33);

@@ -245,6 +245,15 @@ _Static_assert(GZ_SIGN_MAX_ROUNDS >= GZ_NODE_MAX_SLOTS, "one Active round for ea
 #define GZ_NODE_MAX_PARTICIPANTS 32
 _Static_assert(GZ_NODE_MAX_PARTICIPANTS >= 2 && GZ_NODE_MAX_PARTICIPANTS <= GZ_SIGN_MAX_PARTICIPANTS,
                "the node's rounds are rounds the engine takes");
+/* The transactions of the node's trees, and so the items of its rounds (the node's builder signs the tree's
+ * transactions only, sg_def; its lobbies' M2 cap, lobbyslot.c). The engine takes I = 8N items and trees of
+ * T_max = 3N - 1 (gazpacho/signing.h, Slice 2b piece 3), but the node's exit budgets (XS_STEP_*, the host
+ * exit watches, xs_hmem.sigs) and its list constants (node.h, composite.c) are sized for trees of 64, the
+ * engine's item ceiling before piece 3. So the node keeps 64 until piece 5 (7.7) raises the list constants
+ * and the watches with the participants, and sets this to GZ_SIGN_MAX_TREE: sg_def, the exit plan, the
+ * zero-balance gate and M2 refuse a larger tree, as they did while I was 64 (fail closed). */
+#define GZ_NODE_MAX_TREE 64
+_Static_assert(GZ_NODE_MAX_TREE >= 1 && GZ_NODE_MAX_TREE <= GZ_SIGN_MAX_TREE, "the node's trees are trees the engine signs");
 /* Its worst step (8.3): a message to every member and the saves, or a
  * failed attempt's aborts with one round's resends and the abandoned rounds
  * that left memory. 2 MB holds a tier's nonce sets to every member of a
@@ -1118,14 +1127,14 @@ struct gz_node {
 /* ---- the exit table's host role (exitslot.c, P5) --------------------------- */
 
 /* One host engine's worst step in the composite: the engine's own bound (exit_engine.h, GZ_XE_MAX_STEP_ACTIONS) for a
- * tree of GZ_SIGN_MAX_TREE transactions (T_max: tree transactions, not items, SIGNING-64.md 7.2) and a host
+ * tree of GZ_NODE_MAX_TREE transactions (tree transactions, not items, SIGNING-64.md 7.2; T_max from piece 5) and a host
  * plan's one step (the root kickoff), with the composite's lines (test builds check every step against it,
  * handoff.c); and its bytes: a plan record of T_max nodes, a sweep saved and sent, every live sweep sent again
  * (at most 3 x T_max inputs between them), the root kickoff and its child, lines: 1 KiB a tree transaction. */
-#define XS_STEP_ACTIONS (4u * GZ_SIGN_MAX_TREE + 4u * 1u + 16u + 4u + 4u)   /* + exit_hold, exit_destination, lines */
-#define XS_STEP_BYTES (GZ_SIGN_MAX_TREE * 1024u)
-_Static_assert(GZ_SIGN_MAX_TREE * 3u <= GZ_TREE_MAX_NODES, "a signed tree's transactions fit the exit engine");
-_Static_assert(2u * GZ_SIGN_MAX_TREE + 2u * GZ_NODE_MAX_PARTICIPANTS - 1u <= GZ_NODE_EXIT_HOST_WATCHES,
+#define XS_STEP_ACTIONS (4u * GZ_NODE_MAX_TREE + 4u * 1u + 16u + 4u + 4u)   /* + exit_hold, exit_destination, lines */
+#define XS_STEP_BYTES (GZ_NODE_MAX_TREE * 1024u)
+_Static_assert(GZ_NODE_MAX_TREE * 3u <= GZ_TREE_MAX_NODES, "a signed tree's transactions fit the exit engine");
+_Static_assert(2u * GZ_NODE_MAX_TREE + 2u * GZ_NODE_MAX_PARTICIPANTS - 1u <= GZ_NODE_EXIT_HOST_WATCHES,
                "a host exit engine's watches fit its budget (node.h)");
 /* The exit engine's worst step, the larger role's: GZ_NODE_MAX_EXITS member exits, or every host slot. */
 #define XS_ENGINE_STEP_ACTIONS \
@@ -1171,7 +1180,7 @@ typedef struct {
 struct xs_hmem {
     gz_tree_t tree;                 /* a plan's tree, rebuilt from the round (exitslot.c, xs_build) */
     uint8_t keys[GZ_SIGN_MAX_PARTICIPANTS][33];
-    uint8_t sigs[GZ_SIGN_MAX_TREE][64];   /* a tree transaction's final signature */
+    uint8_t sigs[GZ_NODE_MAX_TREE][64];   /* a tree transaction's final signature */
     uint8_t owed[GZ_TREE_MAX_MEMBERS / 8];
     uint8_t work[GZ_XE_MAX_SIGNED];
     xs_hold_t hold;                 /* the build inputs of the plan's tree (xs_build) */

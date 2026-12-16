@@ -83,7 +83,7 @@ static void test_one_nonce(void)
     deliver_until_sent(&h, 1, GZ_SIGN_MSG_NONCES);
     gz_sign_round_t *r = round_of(&h, 1);
     int s, i = r ? item_of(r, 1, &s) : -1;
-    CHECK(r && i >= 0 && r->secnonce_serial[i] && gz_pset_has(&r->have_nonce[i], (unsigned)s));
+    CHECK(r && i >= 0 && r->secnonce_serial[i] && slot_has(r, i, s, GZ_SIGN_SLOT_NONCE));
     if (r && i >= 0) {
         uint8_t nonce[66], sn[132];
         uint64_t made = h.p[1].e->counters[GZ_SIGN_COUNT_NONCES_MADE], serial = r->secnonce_serial[i];
@@ -91,16 +91,16 @@ static void test_one_nonce(void)
          * line left between a second call and a second nonce is this rule's. */
         int took = 0;
         CHECK(hold_keys(h.p[1].e, r, 1, &took) && h.p[1].e->keys_held == KEYS_BOTH);
-        memcpy(nonce, r->nonce[i][s], 66); memcpy(sn, r->secnonce[i].data, 132);
+        memcpy(nonce, r->nonce[SLOT(r, i, s)], 66); memcpy(sn, r->secnonce[i].data, 132);
         CHECK(make_nonce(h.p[1].e, r, i) == 0);                          /* secret held, slot filled */
-        CHECK(memcmp(nonce, r->nonce[i][s], 66) == 0 && memcmp(sn, r->secnonce[i].data, 132) == 0);
+        CHECK(memcmp(nonce, r->nonce[SLOT(r, i, s)], 66) == 0 && memcmp(sn, r->secnonce[i].data, 132) == 0);
         CHECK(r->secnonce_serial[i] == serial && h.p[1].e->counters[GZ_SIGN_COUNT_NONCES_MADE] == made);
         r->secnonce_serial[i] = 0;                                        /* the secret gone, the slot filled */
-        CHECK(make_nonce(h.p[1].e, r, i) == 0 && memcmp(nonce, r->nonce[i][s], 66) == 0);
+        CHECK(make_nonce(h.p[1].e, r, i) == 0 && memcmp(nonce, r->nonce[SLOT(r, i, s)], 66) == 0);
         r->secnonce_serial[i] = serial;
-        gz_pset_del(&r->have_nonce[i], (unsigned)s);                           /* the slot empty, the secret held */
+        r->slot_have[SLOT(r, i, s)] &= (uint8_t)~GZ_SIGN_SLOT_NONCE;                           /* the slot empty, the secret held */
         CHECK(make_nonce(h.p[1].e, r, i) == 0 && memcmp(sn, r->secnonce[i].data, 132) == 0);
-        gz_pset_add(&r->have_nonce[i], (unsigned)s);
+        slot_add(r, i, s, GZ_SIGN_SLOT_NONCE);
         CHECK(h.p[1].e->counters[GZ_SIGN_COUNT_NONCES_MADE] == made);
         put_keys(h.p[1].e, took);
     }
@@ -118,25 +118,25 @@ static void test_one_partial(void)
     deliver_until_sent(&h, 1, GZ_SIGN_MSG_PARTIALS);
     gz_sign_round_t *r = round_of(&h, 1);
     int s, i = r ? item_of(r, 1, &s) : -1;
-    CHECK(r && i >= 0 && gz_pset_has(&r->have_psig[i], (unsigned)s) && !r->secnonce_serial[i]);
+    CHECK(r && i >= 0 && slot_has(r, i, s, GZ_SIGN_SLOT_PSIG) && !r->secnonce_serial[i]);
     if (r && i >= 0) {
         uint8_t out[32], psig[32];
         int illegal = g_illegal;
         uint64_t made = h.p[1].e->counters[GZ_SIGN_COUNT_PARTIALS_MADE];
         int took = 0;
-        memcpy(psig, r->psig[i][s], 32);
+        memcpy(psig, r->psig[SLOT(r, i, s)], 32);
         /* As in test_one_nonce: the keys held, so that only this rule stands in the way. */
         CHECK(hold_keys(h.p[1].e, r, 1, &took) && h.p[1].e->keys_held == KEYS_BOTH);
         CHECK(sign_item(h.p[1].e, r, i, out) == 0);                      /* no secret nonce */
         r->secnonce_serial[i] = 77;                                       /* a serial, the slot filled */
         CHECK(sign_item(h.p[1].e, r, i, out) == 0);
-        CHECK(g_illegal == illegal && memcmp(psig, r->psig[i][s], 32) == 0);
+        CHECK(g_illegal == illegal && memcmp(psig, r->psig[SLOT(r, i, s)], 32) == 0);
         CHECK(h.p[1].e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == made);
         r->secnonce_serial[i] = 0;
-        gz_pset_del(&r->have_psig[i], (unsigned)s);                            /* no secret, the slot empty (review B, L5) */
-        CHECK(sign_item(h.p[1].e, r, i, out) == 0 && g_illegal == illegal && memcmp(psig, r->psig[i][s], 32) == 0);
+        r->slot_have[SLOT(r, i, s)] &= (uint8_t)~GZ_SIGN_SLOT_PSIG;                            /* no secret, the slot empty (review B, L5) */
+        CHECK(sign_item(h.p[1].e, r, i, out) == 0 && g_illegal == illegal && memcmp(psig, r->psig[SLOT(r, i, s)], 32) == 0);
         CHECK(h.p[1].e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == made);
-        gz_pset_add(&r->have_psig[i], (unsigned)s);
+        slot_add(r, i, s, GZ_SIGN_SLOT_PSIG);
         put_keys(h.p[1].e, took);
     }
     h_free(&h);
@@ -152,12 +152,12 @@ static void test_no_unset_slot(void)
     while (h.nq && h_newest(&h, 0)->tier_state[0] != GZ_SIGN_TIER_SIGNED) h_deliver(&h, 0, 0);
     gz_sign_round_t *r = round_of(&h, 0);
     int s, i = r ? item_of(r, 2, &s) : -1;
-    CHECK(r && i >= 0 && all_signers(&r->have_nonce[i], &r->def.items[i]));
+    CHECK(r && i >= 0 && slots_full(r, i, GZ_SIGN_SLOT_NONCE));
     if (r && i >= 0) {
         int illegal = g_illegal;
-        gz_pset_del(&r->have_nonce[i], (unsigned)s);                           /* member 2's slot unset, its bytes valid */
+        r->slot_have[SLOT(r, i, s)] &= (uint8_t)~GZ_SIGN_SLOT_NONCE;                           /* member 2's slot unset, its bytes valid */
         CHECK(make_session(h.p[0].e, r, i) == 0);
-        gz_pset_add(&r->have_nonce[i], (unsigned)s);
+        slot_add(r, i, s, GZ_SIGN_SLOT_NONCE);
         CHECK(make_session(h.p[0].e, r, i) == 1 && g_illegal == illegal); /* the control */
     }
     h_free(&h);
@@ -315,6 +315,119 @@ static void test_items_ceiling(void)
     h_free(&h);
 }
 
+/* Each member's own items, counted as check_def counts them (every item it signs, the host's not counted). */
+static void own_counts(const gz_sign_def_t *d, uint16_t own[GZ_SIGN_MAX_PARTICIPANTS])
+{
+    memset(own, 0, GZ_SIGN_MAX_PARTICIPANTS * sizeof *own);
+    for (int i = 0; i < d->n_items; i++)
+        for (int s = 1; s < d->items[i].n_signers; s++) own[d->items[i].signers[s]]++;
+}
+
+/* `src` with copies of the item member j signs with the fewest others appended, until j signs I_m items
+ * (with `over`, I_m + 1). Returns 1 when every other member then signs at most I_m (each case's
+ * precondition: only j is past the ceiling). */
+static int fill_member(gz_sign_def_t *d, const gz_sign_def_t *src, int j, int over)
+{
+    uint16_t own[GZ_SIGN_MAX_PARTICIPANTS];
+    int pick = -1;
+    *d = *src;
+    for (int i = 0; i < d->n_items; i++) {
+        int has = 0;
+        for (int s = 1; s < d->items[i].n_signers; s++) has |= d->items[i].signers[s] == j;
+        if (has && (pick < 0 || d->items[i].n_signers < d->items[pick].n_signers)) pick = i;
+    }
+    if (pick < 0) return 0;
+    own_counts(d, own);
+    while (own[j] < GZ_SIGN_MAX_OWN_ITEMS + (over ? 1 : 0) && d->n_items < GZ_SIGN_MAX_ITEMS) {
+        d->items[d->n_items++] = src->items[pick];
+        own_counts(d, own);
+    }
+    if (own[j] != GZ_SIGN_MAX_OWN_ITEMS + (over ? 1 : 0)) return 0;
+    for (int k = 1; k < d->n_participants; k++) if (k != j && own[k] > GZ_SIGN_MAX_OWN_ITEMS) return 0;
+    return 1;
+}
+
+/* Review B of #281 (L-2, and review A's L1): check_def's own-item ceiling (RULE:OWN_ITEMS_CEILING) holds
+ * for every member, the first and the last: one member at I_m is taken, the same member at I_m + 1 is
+ * refused with reason 9 (capacity), every other member at or under I_m. Review A's L3: at I items with
+ * the last one empty (definition damage 25's shape) the refusal is the empty item's (invalid round),
+ * reached before the own-item count. Review B's L-1: an item longer than GZ_SIGN_MAX_TX is never parsed
+ * nor hashed for the txid cache: the last item of a definition that ends its allocation says 65,535
+ * bytes, and a parse of them would succeed (its one output's script runs to the end) and the hash read
+ * 64 KB past the allocation (ASan, or the end of the mapping, stops the test); the round is refused. */
+static void test_own_items_each(void)
+{
+    harness_t h;
+    static gz_sign_def_t d;
+    static gz_sign_round_t scratch;
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    gz_sign_round_t *r = round_of(&h, 0);
+    gz_sign_t *e = h.p[0].e;
+    CHECK(r && r->def.n_participants == 4 && r->def.n_tiers == 1);
+    if (r && r->def.n_participants == 4 && r->def.n_tiers == 1) {
+        const int last = r->def.n_participants - 1;
+        CHECK(take_keys(e, r->def.outer_digest, r->def.terms_digest, 1));
+        for (int pass = 0; pass < 2; pass++) {
+            const int j = pass ? last : 1;
+            for (int over = 0; over <= 1; over++) {
+                int ok = fill_member(&d, &r->def, j, over);
+                CHECK(ok);
+                if (!ok) continue;
+                memset(&scratch, 0, sizeof scratch);
+                uint8_t why = check_def(e, &d, &scratch);
+                if (why != (over ? GZ_SIGN_WHY_CAPACITY : GZ_SIGN_WHY_NONE))
+                    printf("  member %d at I_m%s: check_def gave %u\n", j, over ? " + 1" : "", (unsigned)why);
+                CHECK(why == (over ? GZ_SIGN_WHY_CAPACITY : GZ_SIGN_WHY_NONE));
+            }
+        }
+        /* L3: I copies, the last one empty: the empty item refuses (not the own-item ceiling, also passed) */
+        d = r->def;
+        for (int i = d.n_items; i < GZ_SIGN_MAX_ITEMS; i++) d.items[i] = d.items[i % r->def.n_items];
+        d.n_items = GZ_SIGN_MAX_ITEMS; d.items[GZ_SIGN_MAX_ITEMS - 1].tx_len = 0;
+        memset(&scratch, 0, sizeof scratch);
+        CHECK(check_def(e, &d, &scratch) == GZ_SIGN_WHY_INVALID_ROUND);
+        d.items[GZ_SIGN_MAX_ITEMS - 1] = d.items[0];                 /* the control: only the ceiling left */
+        memset(&scratch, 0, sizeof scratch);
+        CHECK(check_def(e, &d, &scratch) == GZ_SIGN_WHY_CAPACITY);
+        /* L-1: the cache's length guard */
+        {
+            gz_sign_def_t *hd = malloc(sizeof *hd);
+            gz_sign_item_t *it;
+            gz_sign_tx_t tx;
+            CHECK(hd != NULL);
+            if (hd) {
+                *hd = r->def;
+                for (int i = hd->n_items; i < GZ_SIGN_MAX_ITEMS; i++) hd->items[i] = hd->items[0];
+                hd->n_items = GZ_SIGN_MAX_ITEMS;
+                it = &hd->items[GZ_SIGN_MAX_ITEMS - 1];
+                memset(it->tx, 0, sizeof it->tx);
+                /* version, one input (outpoint, empty script, sequence), one output: amount and a script of
+                 * 0xfffd ... bytes, which with the locktime ends the transaction at 65,535 */
+                size_t at = 4 + 1 + 36 + 1 + 4 + 1 + 8;
+                it->tx[0] = 2; it->tx[4] = 1; it->tx[46] = 1;
+                size_t script = 65535u - (at + 3) - 4;
+                it->tx[at] = 0xfd; it->tx[at + 1] = (uint8_t)script; it->tx[at + 2] = (uint8_t)(script >> 8);
+                it->tx_len = 65535;
+                /* the precondition: the bytes would parse, and run past the allocation */
+                CHECK((size_t)(it->tx - (uint8_t *)hd) + it->tx_len > sizeof *hd);
+                {   /* parsed from a buffer of their own length: they parse */
+                    uint8_t *full = calloc(1, 65535);
+                    CHECK(full != NULL);
+                    if (full) { memcpy(full, it->tx, at + 3); CHECK(gz_sign_tx_parse(full, 65535, &tx) == 1); free(full); }
+                }
+                memset(&scratch, 0, sizeof scratch);
+                CHECK(check_def(e, hd, &scratch) == GZ_SIGN_WHY_INVALID_ROUND);
+                CHECK(e->work_txok[GZ_SIGN_MAX_ITEMS - 1] == 0);
+                free(hd);
+            }
+        }
+        drop_keys(e);
+    }
+    wipe_secrets(&scratch);
+    h_free(&h);
+}
+
 /* E-SETS (SIGNING-64.md 7.1, 8.1): the engine's set helpers at their width, past the old 32-bit masks. */
 static void test_masks(void)
 {
@@ -324,17 +437,23 @@ static void test_masks(void)
     CHECK(r != NULL);
     if (!r) return;
     memset(&it, 0, sizeof it);
-    it.n_signers = 32;
-    s = gz_pset_first(32);
-    CHECK(all_signers(&s, &it));
-    gz_pset_add(&s, 32);                                   /* one more than the item's signers */
-    CHECK(!all_signers(&s, &it));
-    it.n_signers = 65;                                     /* the 2b ceiling: positions 0 .. 64 */
-    CHECK(!all_signers(&s, &it));
-    s = gz_pset_first(65);
-    CHECK(all_signers(&s, &it) && gz_pset_has(&s, 64) && !gz_pset_has(&s, 65));
-    gz_pset_del(&s, 64);
-    CHECK(!all_signers(&s, &it));
+    (void)it;
+    /* slots_full over the slot pool (7.3), at 32 and at 65 signers: item 1's slots follow item 0's, and
+     * only an item's own slots count (a full neighbour does not fill it) */
+    r->def.n_items = 2;
+    r->def.items[0].n_signers = 32; r->first_slot[0] = 0;
+    r->def.items[1].n_signers = 65; r->first_slot[1] = 32;
+    for (int k = 0; k < 32; k++) r->slot_have[k] = GZ_SIGN_SLOT_NONCE;
+    CHECK(slots_full(r, 0, GZ_SIGN_SLOT_NONCE) && !slots_full(r, 0, GZ_SIGN_SLOT_PSIG) && !slots_full(r, 1, GZ_SIGN_SLOT_NONCE));
+    for (int k = 32; k < 32 + 64; k++) r->slot_have[k] = GZ_SIGN_SLOT_NONCE | GZ_SIGN_SLOT_PSIG;
+    CHECK(!slots_full(r, 1, GZ_SIGN_SLOT_NONCE) && !slots_full(r, 1, GZ_SIGN_SLOT_PSIG));   /* position 64 missing */
+    r->slot_have[32 + 64] = GZ_SIGN_SLOT_PSIG;
+    CHECK(!slots_full(r, 1, GZ_SIGN_SLOT_NONCE) && slots_full(r, 1, GZ_SIGN_SLOT_PSIG) && slot_has(r, 1, 64, GZ_SIGN_SLOT_PSIG));
+    r->slot_have[32 + 64] |= GZ_SIGN_SLOT_NONCE;
+    CHECK(slots_full(r, 1, GZ_SIGN_SLOT_NONCE) && SLOT(r, 1, 64) == 96);
+    r->slot_have[31] = 0;                                  /* item 0's last signer: item 1 unchanged */
+    CHECK(!slots_full(r, 0, GZ_SIGN_SLOT_NONCE) && slots_full(r, 1, GZ_SIGN_SLOT_NONCE));
+    memset(r, 0, sizeof *r);
     /* members_of: every participant but the host; all_acked compares with it exactly */
     r->def.n_participants = 66;
     s = members_of(r);
@@ -770,15 +889,18 @@ static void test_record_bounds(void)
         CHECK(r0 && sizeof e->work_records == GZ_SIGN_WORK_RECORDS && sizeof e->work_rec2 == GZ_SIGN_WORK_REC2);
         if (!r0) break;
         r = *r0;
-        for (int i = r.def.n_items; i < GZ_SIGN_MAX_ITEMS; i++) r.def.items[i] = r.def.items[i % r0->def.n_items];
-        r.def.n_items = GZ_SIGN_MAX_ITEMS; r.def.n_tiers = 1;
-        CHECK(count_items(&r, r.me, 0) == GZ_SIGN_MAX_ITEMS);
+        /* the host signs every item (I); a member at most its own I_m (SIGNING-64.md 7.2, 7.6) */
+        const int n_fill = g == 0 ? GZ_SIGN_MAX_ITEMS : GZ_SIGN_MAX_OWN_ITEMS;
+        const size_t own_dif = g == 0 ? 0 : GZ_SIGN_FIELD(4u * GZ_SIGN_MAX_ITEMS) - GZ_SIGN_FIELD(4u * GZ_SIGN_MAX_OWN_ITEMS);
+        for (int i = r.def.n_items; i < n_fill; i++) r.def.items[i] = r.def.items[i % r0->def.n_items];
+        r.def.n_items = (uint16_t)n_fill; r.def.n_tiers = 1;
+        CHECK(count_items(&r, r.me, 0) == n_fill);
         r.proposal_len = GZ_SIGN_MAX_PROPOSAL; r.proposal_saved = 0;
         r.partials_len[0] = r.result_len[0] = GZ_SIGN_MAX_LIST68_MSG;
         r.complete_len = r.tail_len = GZ_SIGN_MAX_SMALL_MSG;
         /* round_started, and round_proposal in its batch */
         started_record(e, &r, 0, &w, e->work_rec2, sizeof e->work_rec2);
-        CHECK(fields_ok(&w, T_STARTED, NFIELDS(T_STARTED)) && w.n == GZ_SIGN_REC_STARTED_MAX);
+        CHECK(fields_ok(&w, T_STARTED, NFIELDS(T_STARTED)) && w.n == GZ_SIGN_REC_STARTED_MAX - own_dif);
         gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
         em.out = &list; em.st = GZ_OK; em.e = e;
         save_started(e, &r, 0, &em);
@@ -788,16 +910,23 @@ static void test_record_bounds(void)
             gz_rmsg_got_t got[8];
             CHECK(rec[0].type == GZ_SIGN_REC_ROUND_PROPOSAL && rec[0].bytes.len == GZ_SIGN_REC_PROPOSAL_MAX &&
                   gz_rmsg_fields(rec[0].bytes.data, rec[0].bytes.len, T_PROPOSAL, NFIELDS(T_PROPOSAL), got, NULL) == GZ_RMSG_OK);
-            CHECK(rec[1].type == GZ_SIGN_REC_ROUND_STARTED && rec[1].bytes.len == GZ_SIGN_REC_STARTED_MAX);
+            CHECK(rec[1].type == GZ_SIGN_REC_ROUND_STARTED && rec[1].bytes.len == GZ_SIGN_REC_STARTED_MAX - own_dif);
         }
-        /* exposure (a member's) */
-        CHECK(exposure_record(e, &r, 0, funding, GZ_SIGN_MAX_FUNDING_TX, &w));
-        CHECK(fields_ok(&w, T_EXPOSURE, NFIELDS(T_EXPOSURE)) && w.n == GZ_SIGN_REC_EXPOSURE_MAX);
-        /* one byte more: the reader's bound is the writer's (the start refuses such a record). The large area is
-         * the largest record of all (SIGNING-64.md 7.6): from P = 65 on the proposal's, which fills it exactly */
-        CHECK(exposure_record(e, &r, 0, funding, GZ_SIGN_MAX_FUNDING_TX + 1, &w) &&
-              !fields_ok(&w, T_EXPOSURE, NFIELDS(T_EXPOSURE)));
-        CHECK(GZ_SIGN_WORK_RECORDS == GZ_SIGN_REC_PROPOSAL_MAX && GZ_SIGN_REC_PROPOSAL_MAX > GZ_SIGN_REC_EXPOSURE_MAX);
+        /* exposure (a member's, of its I_m own items) */
+        if (g) {
+            CHECK(exposure_record(e, &r, 0, funding, GZ_SIGN_MAX_FUNDING_TX, &w));
+            CHECK(fields_ok(&w, T_EXPOSURE, NFIELDS(T_EXPOSURE)) && w.n == GZ_SIGN_REC_EXPOSURE_MAX);
+            /* one byte more: the reader's bound is the writer's (the start refuses such a record) */
+            CHECK(exposure_record(e, &r, 0, funding, GZ_SIGN_MAX_FUNDING_TX + 1, &w) &&
+                  !fields_ok(&w, T_EXPOSURE, NFIELDS(T_EXPOSURE)));
+        } else {
+            /* a party of I items (more than I_m) never writes an exposure record the start takes */
+            CHECK(!exposure_record(e, &r, 0, funding, GZ_SIGN_MAX_FUNDING_TX, &w) || !fields_ok(&w, T_EXPOSURE, NFIELDS(T_EXPOSURE)));
+        }
+        /* The large area is the largest record of all (SIGNING-64.md 7.6): from I = 8N on round_signed's, the
+         * host's finals of every item, which fills it exactly */
+        CHECK(GZ_SIGN_WORK_RECORDS == GZ_SIGN_REC_SIGNED_MAX && GZ_SIGN_REC_SIGNED_MAX > GZ_SIGN_REC_PROPOSAL_MAX &&
+              GZ_SIGN_REC_SIGNED_MAX > GZ_SIGN_REC_EXPOSURE_MAX);
         /* round_signed: a member's carries its result, the host's every item */
         gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
         em.out = &list; em.st = GZ_OK; em.e = e;
@@ -806,7 +935,8 @@ static void test_record_bounds(void)
         if (em.st == GZ_OK && list.count == 1) {
             const gz_record_t *rec = list.slots[0].u.save.records;
             gz_rmsg_got_t got[8];
-            CHECK(rec[0].bytes.len == GZ_SIGN_REC_SIGNED_MAX - (g == 0 ? GZ_SIGN_FIELD(GZ_SIGN_MAX_LIST68_MSG) : 0) &&
+            CHECK(rec[0].bytes.len == (g == 0 ? GZ_SIGN_REC_SIGNED_MAX - GZ_SIGN_FIELD(GZ_SIGN_MAX_LIST68_MSG)
+                                              : GZ_SIGN_REC_SIGNED_MAX - GZ_SIGN_FIELD(68u * GZ_SIGN_MAX_ITEMS) + GZ_SIGN_FIELD(68u * GZ_SIGN_MAX_OWN_ITEMS)) &&
                   gz_rmsg_fields(rec[0].bytes.data, rec[0].bytes.len, T_SIGNED, NFIELDS(T_SIGNED), got, NULL) == GZ_RMSG_OK);
         }
         /* round_completed: a member's in the large area, the host's in the small one */
@@ -830,6 +960,51 @@ static void test_record_bounds(void)
             gz_rmsg_got_t got[8];
             CHECK(rec[0].bytes.len == GZ_SIGN_REC_ENDED_MAX - (g ? GZ_SIGN_FIELD(GZ_PSET_BYTES) : 0) &&
                   gz_rmsg_fields(rec[0].bytes.data, rec[0].bytes.len, T_ENDED, NFIELDS(T_ENDED), got, NULL) == GZ_RMSG_OK);
+        }
+    }
+    h_free(&h);
+}
+
+/* Review A of #281, L2 (D-s2b-3-3): an exposure record of I_m + 1 own items, as the engine's own writer
+ * writes it, is refused by the reader (field 12 is bounded by I_m), and a start whose journal holds it in
+ * place of the member's real exposure record fails closed; with the real record back it starts. */
+static void test_exposure_over_own(void)
+{
+    harness_t h;
+    static gz_sign_round_t r;
+    static uint8_t funding[60];
+    gz_rmsg_wr_t w;
+    h_init(&h, 1);
+    CHECK(h_begin(&h, 1, 1, 0) == GZ_OK);
+    h_flush(&h, 100000);
+    const gz_sign_round_t *r0 = h_newest(&h, 1);
+    long at = -1;
+    for (size_t i = 0; i < h.p[1].n_recs; i++)
+        if (h.p[1].recs[i].type == GZ_SIGN_REC_EXPOSURE) at = (long)i;
+    CHECK(r0 && at >= 0 && r0->def.n_tiers == 1);
+    if (r0 && at >= 0 && r0->def.n_tiers == 1) {
+        gz_sign_t *e = h.p[1].e;
+        r = *r0;
+        for (int over = 0; over <= 1; over++) {
+            const int n_fill = GZ_SIGN_MAX_OWN_ITEMS + over;
+            for (int i = r0->def.n_items; i < n_fill; i++) r.def.items[i] = r0->def.items[i % r0->def.n_items];
+            r.def.n_items = (uint16_t)n_fill;
+            CHECK(count_items(&r, r.me, 0) == n_fill);
+            CHECK(exposure_record(e, &r, 0, funding, sizeof funding, &w));
+            CHECK(fields_ok(&w, T_EXPOSURE, NFIELDS(T_EXPOSURE)) == !over);   /* I_m read back; I_m + 1 not */
+        }
+        /* the I_m + 1 record in the journal, in place of the member's own: the start fails closed */
+        h_rec_t keep = h.p[1].recs[at];
+        uint8_t *b = malloc(w.n);
+        CHECK(b != NULL);
+        if (b) {
+            memcpy(b, e->work_records, w.n);
+            h.p[1].recs[at].b = b; h.p[1].recs[at].len = w.n;
+            CHECK(h_restart(&h, 1) != GZ_OK);
+            free(b);
+            h.p[1].recs[at] = keep;
+            CHECK(h_restart(&h, 1) == GZ_OK);                     /* the control: the real record */
+            CHECK(h_newest(&h, 1) != NULL);
         }
     }
     h_free(&h);
@@ -1896,9 +2071,32 @@ static void test_partials_out_two_lobbies(void)
     h_free(&h);
 }
 
+/* MEM (SIGNING-64.md 8.1, 7.3), the engine's part: the ceilings of piece 3 and the memory they cost, against
+ * the sizes measured for it (gcc 13, x86-64), so that a dense table, or a bound that grows unnoticed, fails
+ * here. The engine was 11,598,784 bytes at P = 65 and I = 64 in dense tables, and would be 72.6 MB at I = 512
+ * (2.2); with the slot pool it is 16,909,864 (16,896 of it check_def's per-item txid cache), one round
+ * 1,144,272. */
+#define MEM_SIGN_MAX  16920000u
+#define MEM_ROUND_MAX 1150000u
+static void test_mem(void)
+{
+    printf("  gz_sign_t %zu, gz_sign_round_t %zu, gz_sign_def_t %zu, gz_sign_kept_t %zu\n", sizeof(gz_sign_t),
+           sizeof(gz_sign_round_t), sizeof(gz_sign_def_t), sizeof(gz_sign_kept_t));
+    CHECK(GZ_SIGN_MAX_MEMBERS == 64 && GZ_SIGN_MAX_PARTICIPANTS == 65 && GZ_SIGN_MAX_ITEMS == 512 && GZ_SIGN_MAX_SLOTS == 2048 &&
+          GZ_SIGN_MAX_OWN_ITEMS == 32 && GZ_SIGN_MAX_TREE == 191);
+    CHECK(sizeof(gz_sign_t) <= MEM_SIGN_MAX && sizeof(gz_sign_round_t) <= MEM_ROUND_MAX);
+    /* the pool, not a dense table: a round is below the dense table's nonces, nonce signatures and partial
+     * signatures alone (162 bytes per item and signer) */
+    CHECK(sizeof(gz_sign_round_t) < (size_t)GZ_SIGN_MAX_ITEMS * GZ_SIGN_MAX_SIGNERS * 162u);
+    /* the bounds of 7.4 and 7.6 at the ceilings, to the byte */
+    CHECK(GZ_SIGN_MAX_NONCES_MSG == 4390 && GZ_SIGN_MAX_LIST68_MSG == 2345 && GZ_SIGN_MAX_MSG == 270694 && GZ_SIGN_MAX_PROPOSAL == 22729);
+    CHECK(GZ_SIGN_REC_STARTED_MAX == 2169 && GZ_SIGN_REC_SIGNED_MAX == 37206 && GZ_SIGN_WORK_RECORDS == GZ_SIGN_REC_SIGNED_MAX);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
+    test_mem();
     test_masks();
     test_one_nonce();
     test_one_partial();
@@ -1907,6 +2105,7 @@ int main(void)
     test_wipe_after_sign();
     test_definition_lines();
     test_items_ceiling();
+    test_own_items_each();
     test_nospace_exposure();
     test_short_lists();
     test_evicted_unresolved();
@@ -1915,6 +2114,7 @@ int main(void)
     test_padded_ack();
     test_padded_proposal();
     test_record_bounds();
+    test_exposure_over_own();
     test_restart_after_padding();
     test_unfinished_across_restart();
     test_replay_filter_hit();

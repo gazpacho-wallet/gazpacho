@@ -1145,7 +1145,7 @@ static const char *xs_build(gz_node_t *c, const uint8_t scope[32], const gz_sign
     if (gz_tree_build(&bi, (const gz_tree_crypto_t *)c->cfg.tree_crypto, &m->tree) != GZ_TREE_B_OK)
         return "exit-plan-refused-tree";
     /* The tree the round signed, byte for byte, every transaction with its final signature. */
-    if (m->tree.n_nodes != r->def.n_items || m->tree.n_nodes > GZ_SIGN_MAX_TREE) return "exit-plan-refused-tree";   /* RULE-NODE:EXIT_SAME_TREE */
+    if (m->tree.n_nodes != r->def.n_items || m->tree.n_nodes > GZ_NODE_MAX_TREE) return "exit-plan-refused-tree";   /* RULE-NODE:EXIT_SAME_TREE */
     for (uint16_t k = 0; k < m->tree.n_nodes; k++) {
         if (!r->have_final[k] || m->tree.node[k].tx_len != r->def.items[k].tx_len ||
             memcmp(m->tree.node[k].tx, r->def.items[k].tx, r->def.items[k].tx_len) != 0)
