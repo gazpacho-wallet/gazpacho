@@ -481,6 +481,7 @@ gz_status_t np_resume(gz_node_t *c, gz_action_list_t *out)
 {
     (void)out;
     if (!c->np.have_epoch) c->np.epoch = 0;
+    if (c->cfg.payout_floor) c->cfg.payout_floor(c->cfg.payout_floor_ctx, c->np.payout_next);   /* RULE-NODE:PAYOUT_FLOOR_TOLD */
     return GZ_OK;
 }
 

@@ -160,6 +160,30 @@ run("only in a comment",
     {"docs/notes/d2-open.md": LOCK_NOTE,
      "core/node/chanpart.c": "    /* cc->design2 = 0; */\n    cfg->host_stop_credit = GZ_CH_STANDIN_STOP_UNKNOWN;\n"},
     [ROW58], 1, want=("no longer has 'cc->design2 = 0;'",))
+# rev286a L-3: only live code holds a lock; a marker moved away from its lock's file is a finding.
+run("only under #if 0, beside a live switch",
+    {"docs/notes/d2-open.md": LOCK_NOTE,
+     "core/node/chanpart.c": ("#if 0\n    cc->design2 = 0;\n#endif\n    cc->design2 = 1;\n"
+                              "    cfg->host_stop_credit = GZ_CH_STANDIN_STOP_UNKNOWN;\n")},
+    [ROW58], 1, want=("no longer has 'cc->design2 = 0;'",))
+run("only in the #else of #if 1, nested",
+    {"docs/notes/d2-open.md": LOCK_NOTE,
+     "core/node/chanpart.c": ("#if 1\n    cc->design2 = 1;\n#else\n#ifdef X\n#endif\n    cc->design2 = 0;\n#endif\n"
+                              "    cfg->host_stop_credit = GZ_CH_STANDIN_STOP_UNKNOWN;\n")},
+    [ROW58], 1, want=("no longer has 'cc->design2 = 0;'",))
+run("inside a block comment's middle line",
+    {"docs/notes/d2-open.md": LOCK_NOTE,
+     "core/node/chanpart.c": ("    /* was:\ncc->design2 = 0;\n    */ cc->design2 = 1;\n"
+                              "    cfg->host_stop_credit = GZ_CH_STANDIN_STOP_UNKNOWN;\n")},
+    [ROW58], 1, want=("no longer has 'cc->design2 = 0;'",))
+run("live after an #if 0 block and under an #ifdef",
+    {"docs/notes/d2-open.md": LOCK_NOTE,
+     "core/node/chanpart.c": ("#if 0\n    x = \"/*\";\n#endif\n#ifdef GZ_TEST\n" + BOTH + "#endif\n")},
+    [ROW58], 0, want=("1 marker(s), 0 finding(s)",))
+run("marker moved to another file",
+    {"docs/notes/other.md": "# Other\n\n" + LOCK_MARK + "\n", "core/node/chanpart.c": "    cc->design2 = 1;\n"},
+    ["| MT-58 | `docs/notes/other.md` 10 | stop |"], 1,
+    want=("MT-58 locks core/node/chanpart.c, but its marker is here, not in docs/notes/d2-open.md",))
 run("lock file missing",
     {"docs/notes/d2-open.md": LOCK_NOTE},
     [ROW58], 1, want=("MT-58 locks core/node/chanpart.c, which is missing",))

@@ -1115,6 +1115,16 @@ static uint32_t guard_payout_high(const uint8_t *g, size_t len)
  * batch's guard keeps payout_high 41, the payout floor is 42, so the allocator is never asked below it; a plain
  * restart reads it back from the journal's guard record alone. A format 1 file, and a file whose payout_high is
  * below the journal's, never lower it. Kills guard-payout-merge, payout-floor-guard, guard-payout-high. */
+/* rev286a M-1: the node's payout_floor hook, told at every resume */
+static uint32_t floor_told;
+static int floor_tells;
+static void floor_hook(void *ctx, uint32_t next)
+{
+    CHECK(ctx == &floor_told);
+    floor_told = next;
+    floor_tells++;
+}
+
 static void test_guard_payout_high(void)
 {
     h_t h;
@@ -1122,8 +1132,14 @@ static void test_guard_payout_high(void)
     size_t len;
     static const uint32_t ep[1][2] = {{0, 3}};
     h_init(&h, 1, 1);
+    h.cfg.payout_floor = floor_hook;
+    h.cfg.payout_floor_ctx = &floor_told;
+    floor_told = 77;
+    floor_tells = 0;
+    h_new_node(&h);   /* h_init made the node with the config before the hook */
     h_start(&h);
     CHECK(h.n->np.payout_high == 0 && h.n->np.payout_next == 0);
+    CHECK(floor_tells == 1 && floor_told == 0);   /* told even when there is none */
     h.guard_len = make_guard2(file, h.cfg.chain, 22, ep, 1, 7, 41);
     h.guard = file;
     h.restored = 1;
@@ -1131,11 +1147,13 @@ static void test_guard_payout_high(void)
     const uint8_t *g = last_guard(&h, &len);
     CHECK(guard_payout_high(g, len) == 41 && gz_get_u64(g + 40) == 23);
     CHECK(h.n->np.payout_high == 41 && h.n->np.payout_next == 42);
+    CHECK(floor_tells == 2 && floor_told == 42);  /* after the restore's merge, before anything resumes */
     h.restored = 0;
     h.guard = NULL;
     h.guard_len = 0;
     CHECK(h_restart(&h) == GZ_OK);   /* the journal's guard record alone */
     CHECK(h.n->np.payout_high == 41 && h.n->np.payout_next == 42);
+    CHECK(floor_tells == 3 && floor_told == 42);
     /* a newer file of format 1 (no payout_high), then one with a lower payout_high: 41 stays */
     h.guard_len = make_guard(file, h.cfg.chain, 30, ep, 1, 7);
     h.guard = file;
@@ -1159,6 +1177,17 @@ static void test_guard_payout_high(void)
         gz_put_u32(bad + 66, 100);
         CHECK(np_load(h.n, &r, at) == GZ_OK && h.n->np.payout_high == 100 && h.n->np.payout_next == 101);
     }
+    /* rev286a L-1: a backup one index stale (the journal's payout index 40, its floor 41) and the guard's
+     * payout_high 41: the floor is one past the guard's, 42 */
+    h.n->np.payout_high = 0;
+    h.n->np.payout_next = 0;
+    np_payout_high_raise(h.n, 40);
+    CHECK(h.n->np.payout_high == 40 && h.n->np.payout_next == 41);
+    np_payout_high_raise(h.n, 41);
+    CHECK(h.n->np.payout_high == 41 && h.n->np.payout_next == 42);
+    np_payout_high_raise(h.n, 0);                 /* none: nothing changes */
+    np_payout_high_raise(h.n, UINT32_MAX);        /* no index past it: the floor is not wrapped */
+    CHECK(h.n->np.payout_high == UINT32_MAX && h.n->np.payout_next == 42);
     CHECK_NO_NODE_ERROR(&h);
     h_free(&h);
 }

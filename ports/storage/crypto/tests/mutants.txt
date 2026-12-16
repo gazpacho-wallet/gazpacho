@@ -247,3 +247,5 @@ b9b_guard_writes_v1	sc_journal.c	static int guard_v1(const gz_sc_guard_t *g) { r
 b9b_guard_open_v2	sc_journal.c	(data[8] != 1 && data[8] != 2))	(data[8] != 1))
 b9b_guard_open_any	sc_journal.c	(data[8] != 1 && data[8] != 2))	(data[8] == 0))
 b9b_guard_format_byte	sc_journal.c	        out[8] = guard_v1(g) ? 1 : 2;	        out[8] = 2;
+b9b_guard_format_match	sc_journal.c	if (e == GZ_SC_OK && g->format != data[8]) {	if (e == GZ_SC_OK && 0) {
+b9b_guard_len_v1_strict	sc_journal.c	uint8_t format = len == 18 + 8 * (size_t)n ? 1	uint8_t format = len >= 18 + 8 * (size_t)n ? 1

@@ -444,6 +444,35 @@ static void journal_fields(void)
         memcpy(gx, gb, gn);
         gx[8] = 3;
         CHECK_ERR(gz_sc_guard_open(v, gx, gn, &g2), GZ_SC_NOT_THIS_FORMAT);
+        /* rev286a L-2: a writer that is itself wrong, sealing under its true key a head that says 1 over
+         * contents of format 2's length (and 2 over format 1's): the seal opens, the check after it refuses */
+        for (int say = 1; say <= 2; say++) {
+            sc_keypair_t kg = {NULL};
+            uint8_t cx[40];
+            size_t cxn;
+            g1.format = say == 1 ? 2 : 1;
+            CHECK_ERR(gz_sc_guard_contents(&g1, cx, sizeof cx, &cxn), GZ_SC_OK);
+            CHECK(cxn == (say == 1 ? 38u : 34u));
+            sodium_mprotect_readonly(v->seed);
+            CHECK_ERR(sc_keys(v->seed, 64, "guard", v->chain, 32, &kg), GZ_SC_OK);
+            sodium_mprotect_noaccess(v->seed);
+            memcpy(gx, gb, GZ_SC_GUARD_HEAD);
+            gx[8] = (uint8_t)say;
+            CHECK_ERR(sc_seal(&kg, cx, cxn, gx, GZ_SC_GUARD_HEAD, gx + GZ_SC_GUARD_HEAD), GZ_SC_OK);
+            sc_keys_free(&kg);
+            CHECK_ERR(gz_sc_guard_open(v, gx, GZ_SC_GUARD_HEAD + 40 + cxn, &g2), GZ_SC_DAMAGED);
+            CHECK(g2.n_epochs == 0 && g2.epochs == NULL && g2.counter == 0);   /* nothing of it is kept */
+            /* the same contents under their own format's byte open */
+            gx[8] = (uint8_t)(say == 1 ? 2 : 1);
+            sodium_mprotect_readonly(v->seed);
+            CHECK_ERR(sc_keys(v->seed, 64, "guard", v->chain, 32, &kg), GZ_SC_OK);
+            sodium_mprotect_noaccess(v->seed);
+            CHECK_ERR(sc_seal(&kg, cx, cxn, gx, GZ_SC_GUARD_HEAD, gx + GZ_SC_GUARD_HEAD), GZ_SC_OK);
+            sc_keys_free(&kg);
+            CHECK_ERR(gz_sc_guard_open(v, gx, GZ_SC_GUARD_HEAD + 40 + cxn, &g2), GZ_SC_OK);
+            CHECK(g2.format == gx[8] && g2.counter == 5);
+            gz_sc_guard_clear(&g2);
+        }
     }
     g.payout_high = 0;
     CHECK_ERR(gz_sc_guard_contents(&g, c, sizeof c, &cl), GZ_SC_OK);

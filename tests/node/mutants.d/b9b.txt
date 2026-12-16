@@ -15,3 +15,8 @@ b9b-index-load-raise	core/node/lobbyslot.c	        np_payout_high_raise(c, gz_ge
 # equivalent b9b-payout-guard-floor: every index the lobby hands ls_payout_guard came from ls_payout_take, which raised
 # payout_next past it (this run, or for a pending index an earlier attempt of this run); the test is defence in depth.
 b9b-payout-guard-floor	core/node/lobbyslot.c	index >= GZ_LOBBY_PAYOUT_INDEX_END || index >= c->np.payout_next) return 0;	index >= GZ_LOBBY_PAYOUT_INDEX_END) return 0;
+# rev286a L-1 and M-1: the one-index-stale backup (journal 40, guard 41: floor 42; test_guard_payout_high), and the
+# floor told at every resume, after the restore merge (floor_hook in test_guard_payout_high).
+b9b-payout-floor-boundary	core/node/nodepart.c	high + 1 > p->payout_next) p->payout_next	high > p->payout_next) p->payout_next
+b9b-payout-floor-told	core/node/nodepart.c	c->cfg.payout_floor(c->cfg.payout_floor_ctx, c->np.payout_next);	c->cfg.payout_floor(c->cfg.payout_floor_ctx, 0);
+b9b-payout-floor-told-off	core/node/nodepart.c	    if (c->cfg.payout_floor) c->cfg.payout_floor(	    if (0 && c->cfg.payout_floor) c->cfg.payout_floor(

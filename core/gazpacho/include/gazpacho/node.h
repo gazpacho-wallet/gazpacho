@@ -350,6 +350,12 @@ typedef struct {
      * (B9b; journal.md 8.3), so a restore from an older backup never gives an index twice. */
     int (*payout_take)(void *ctx, uint32_t floor, uint32_t *index, uint8_t script[34]);
     void *payout_ctx;
+    /* B9b, rev286a M-1 (exit.md 3.4; storage-encryption.md 10.5): told once per start, at the node part's
+     * resume (after the load and any restore batch, before any engine resumes), the payout floor: one past
+     * every payout index the journal records and the guard's payout_high. The program gives its receive
+     * allocator no index below it and reads the receive chain to it plus the gap. NULL: not told. */
+    void (*payout_floor)(void *ctx, uint32_t next);
+    void *payout_floor_ctx;
     /* The exit engines (core/exit; exitslot.c): ONE table of engines, keyed by
      * factory, in the caller's memory, at least gz_node_exit_size() bytes,
      * suitably aligned, for the node's whole life. NULL: no exit engine;
