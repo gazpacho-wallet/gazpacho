@@ -609,6 +609,8 @@ Built on tentative owner decisions (2026-12-07); to be compared with the owner's
 
 **Compaction.** As 9.2's `forward` records: kept until the member's payment is resolved and every claim buried, and, for holds, until the node reports the invoice settled or cancelled.
 
+**As built (Slice 5 piece 3).** Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. The engine saves its whole state (`gz_pay_persist_t`) on every SAVE. The record flags `GZ_PAY_REC_EXT_PAY`, `EXT_RESULT`, `EXT_HOLD`, `EXT_HOLD_ADD` and `EXT_HOLD_END` (`gazpacho/payment.h`) give the batch its type (`core/node/chanpart.c`), from `0x00060014` to `0x0006001c` in the order above. The fields live in `gz_pay_ext_t` (P8, P9) and `gz_pay_xhold_t` (P10 to P12). P8 also holds the invoice's expiry, `sent_at` and `sent_tip`, which give the bound of `host-node.md` HN-B1 L-1. The host's issued quotes (`gz_pay_quote_t`, PW-3) are saved before the quote is returned, in an untyped batch: they are not a 9.3 record. They are honoured until `quote_expiry` plus the host's grace and then dropped. `test_journal_edges` asserts that the five types are known and anchored, and that `0x00060012` and `0x0006001e` are unknown.
+
 ## 10. What is never stored
 
 - **Secret nonces**, MuSig2 secret session state, and the randomness they were made from (`signing-round.md` section 8). Not in any record, not in a payload "for debugging", not in the clear and not encrypted. A node rebuilt from its journal can therefore never recreate one, and a round found in progress is never resumed: it becomes Aborted, or Unfinished if partial signatures were sent (`signing-round.md` section 7).

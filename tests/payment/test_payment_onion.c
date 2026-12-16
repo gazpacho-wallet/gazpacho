@@ -203,6 +203,44 @@ static void other_hash(void)
     sp_free(&S);
 }
 
+/* ---- Slice 5 piece 3: the port's one-hop packet (the host's offer of a
+ * held payment, PW-14 step 3) ---- */
+
+static void one_hop(void)
+{
+    gz_pay_invoice_t inv;
+    gz_pay_hop_t h, hop;
+    uint8_t onion[GZ_PAY_ONION_LEN], next[GZ_PAY_ONION_LEN], other[32];
+    start_with_invoice(&inv);
+    memset(&h, 0, sizeof h);
+    h.amt_msat = 49950000u;   /* amt_ext - fee_in, whole sat */
+    h.cltv = 421;
+    h.final = 1;
+    h.has_secret = 1;
+    memcpy(h.secret, inv.secret, 32);
+    h.total_msat = h.amt_msat;
+    /* the host builds for the payer's key (node_key(ch) of ch_in) */
+    CHECK(NO[1].inner.build1(NO[1].inner.ctx, S.host.cfg.ch[SP_A].node_id, &h, inv.hash, onion) == 0);
+    memset(&hop, 0xee, sizeof hop);
+    CHECK(S.payer.cfg.onion.peel(S.payer.cfg.onion.ctx, 0, onion, inv.hash, &hop, next) == 0);
+    CHECK(hop.final && hop.amt_msat == 49950000u && hop.cltv == 421 && hop.has_secret &&
+          memcmp(hop.secret, inv.secret, 32) == 0 && hop.total_msat == 49950000u && !hop.has_quote);
+    /* bound to the hash: another hash fails the HMAC */
+    memcpy(other, inv.hash, 32);
+    other[0] ^= 1;
+    CHECK(S.payer.cfg.onion.peel(S.payer.cfg.onion.ctx, 0, onion, other, &hop, next) == GZ_PAY_F_INVALID_ONION_HMAC);
+    /* only the payer's key opens it: the payee cannot */
+    CHECK(S.payee.cfg.onion.peel(S.payee.cfg.onion.ctx, 0, onion, inv.hash, &hop, next) == GZ_PAY_F_INVALID_ONION_HMAC);
+    /* the quote TLV (PW-OP-3) is not in the codec: a quote hop is refused,
+     * as is a hop that is not final */
+    h.has_quote = 1;
+    CHECK(NO[1].inner.build1(NO[1].inner.ctx, S.host.cfg.ch[SP_A].node_id, &h, inv.hash, onion) != 0);
+    h.has_quote = 0;
+    h.final = 0;
+    CHECK(NO[1].inner.build1(NO[1].inner.ctx, S.host.cfg.ch[SP_A].node_id, &h, inv.hash, onion) != 0);
+    sp_free(&S);
+}
+
 /* ---- every node killed at each of its actions, with the real onion ---- */
 
 static void kills(void)
@@ -256,6 +294,7 @@ int main(void)
     paid();
     tampered();
     other_hash();
+    one_hop();
     kills();
     secp256k1_context_destroy(ctx);
     return check_done();

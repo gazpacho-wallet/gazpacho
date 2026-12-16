@@ -441,6 +441,9 @@ int gz_journal_type_known(uint32_t type)
          * (P3), forward_preimage (P4), forward_resolved (P7), payment_result (P6), and payment_state (a
          * payment-engine batch with none of these) */
         0x00060002, 0x00060004, 0x00060006, 0x00060008, 0x0006000a, 0x0006000c, 0x0006000e, 0x00060010,
+        /* journal.md 9.3 (Slice 5 piece 3): ext_pay (P8), ext_pay_result (P9), ext_hold (P10), ext_hold_add
+         * (P11), ext_hold_end (P12); 0x00060012 stays unknown (test_journal_edges.c's sentinel) */
+        0x00060014, 0x00060016, 0x00060018, 0x0006001a, 0x0006001c,
         /* Exit and Watch (journal.md 9.1; spec/exit.md 6.8): the exit engines (core/exit and
          * core/node/exitslot.c; member exits P4, the host's recovery P5): exit_plan, exit_started, exit_step,
          * exit_ended, exit_sweep, exit_sweep_done, exit_release and spend_seen, the types core/exit writes; the
@@ -485,6 +488,9 @@ int gz_journal_type_anchored(uint32_t type)
            type == 0x00050016u ||
            /* journal.md 9.2: P1, P2, P3, P4 */
            type == 0x00060002u || type == 0x00060004u || type == 0x00060008u || type == 0x0006000au ||
+           /* journal.md 9.3: P8 to P12 (P9 and P12 anchored for their preimage; a failure or a cancel
+            * anchored too, which only costs a sync) */
+           (type >= 0x00060014u && type <= 0x0006001cu && (type & 1u) == 0) ||
            type == 0x00050018u /* locked_claim: the log is reset once it is durable */ ||
            type == 0x0005001cu /* channel_index (journal.md 9.2, B9-4): c reserved before any key of it */;
 }

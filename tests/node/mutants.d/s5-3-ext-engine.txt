@@ -1,0 +1,63 @@
+# Slice 5 piece 3 (payment.md Part 2, host-node.md): the payment engine's wider-network payments,
+# core/payment/pay_extpay.c (P8 to P12, PW-3, PW-8, PW-9, PW-12 to PW-16, D-s5p2-7); killed by
+# core/payment/test_payment_extpay, and the extpay-onion-* ones by test_payment_onion (tools/mutate-node.py TESTS). Rules 30 to 32 are also proved by its
+# rule-off builds.
+extpay-quote-ready	core/payment/pay_extpay.c	    if (!host_ready(p) || !chan_ok(c) || gz_hn_ready(p->cfg.node, p->tip, NULL) != GZ_HN_OK) {\n        *refusal = GZ_PW_REFUSE_PAUSED;	    if (!chan_ok(c)) {\n        *refusal = GZ_PW_REFUSE_PAUSED;
+extpay-quote-hash	core/payment/pay_extpay.c	memcmp(d.payment_hash, a->payment_hash, 32) != 0 ||\n        d.amount_msat == 0	0 ||\n        d.amount_msat == 0
+extpay-quote-amount	core/payment/pay_extpay.c	d.amount_msat != a->amt_out_msat || d.c != a->c	d.c != a->c
+extpay-quote-expired	core/payment/pay_extpay.c	d.timestamp + d.expiry_s <= p->now || ext_by_hash	ext_by_hash
+extpay-quote-busy	core/payment/pay_extpay.c	d.timestamp + d.expiry_s <= p->now || ext_by_hash(p, a->payment_hash)) {	d.timestamp + d.expiry_s <= p->now) {
+extpay-quote-whole-sat	core/payment/pay_extpay.c	if ((q->amt_out_msat + q->route_fee_limit_msat + q->host_fee_msat) % 1000u) {	if (0) {
+extpay-quote-no-save	core/payment/pay_extpay.c	    pay_save(p, out, ch, 0);\n    act(out, GZ_PAY_ACT_RETURN, ch);\n    return GZ_PAY_OK;\n}\n\n/* ==== the host: paying out	    act(out, GZ_PAY_ACT_RETURN, ch);\n    return GZ_PAY_OK;\n}\n\n/* ==== the host: paying out
+extpay-check-hop	core/payment/pay_extpay.c	if (!hop->final || !hop->has_quote) return GZ_PAY_F_INVALID_ONION_PAYLOAD;	if (!hop->has_quote) return GZ_PAY_F_INVALID_ONION_PAYLOAD;
+extpay-check-chan	core/payment/pay_extpay.c	    if (!chan_ok(c)) return GZ_PAY_F_TEMPORARY_CHANNEL_FAILURE;\n    /* the node must match	    /* the node must match
+extpay-check-node-ready	core/payment/pay_extpay.c	if (gz_hn_ready(p->cfg.node, p->tip, &info) != GZ_HN_OK) return GZ_PW_F_TEMPORARY_NODE_FAILURE;	(void)gz_hn_ready(p->cfg.node, p->tip, &info);
+extpay-check-hash-busy	core/payment/pay_extpay.c	quote_used(p, hop->quote_id), ext_by_hash(p, r->hash) != NULL, &add,	quote_used(p, hop->quote_id), 0, &add,
+extpay-check-quote-used	core/payment/pay_extpay.c	quote_used(p, hop->quote_id), ext_by_hash(p, r->hash) != NULL, &add,	0 * quote_used(p, hop->quote_id), ext_by_hash(p, r->hash) != NULL, &add,
+extpay-check-limit-tip	core/payment/pay_extpay.c	*limit_tip = info.tip > p->tip ? info.tip : p->tip;	*limit_tip = p->tip;
+extpay-claim-irrevocable	core/payment/pay_extpay.c	if (!info.irrevocable || !pay_ch_live(p, r->ch)) continue;   /* nothing paid before (BOLT 2) */	if (!pay_ch_live(p, r->ch)) continue;
+extpay-claim-restart	core/payment/pay_extpay.c	if (ext_by_in(p, r->ch, r->id)) continue;   /* its ext_pay is on record (a restart) */	if (0 && ext_by_in(p, r->ch, r->id)) continue;
+extpay-claim-quote-once	core/payment/pay_extpay.c	memset(qs, 0, sizeof *qs);   /* one payment per quote	(void)qs;   /* one payment per quote
+extpay-claim-fresh	core/payment/pay_extpay.c	            p->ext_fresh[k] = 1;\n	
+extpay-claim-sent-tip	core/payment/pay_extpay.c	        x->sent_tip = p->tip;\n	
+extpay-call-track-after-restart	core/payment/pay_extpay.c	(p->ext_mine[i] && !p->ext_called[i])	!p->ext_called[i]
+extpay-call-pay-twice	core/payment/pay_extpay.c	(p->ext_mine[i] && !p->ext_called[i])	p->ext_mine[i]
+extpay-unknown-no-bound	core/payment/pay_extpay.c	if (gz_hn_lost_pay_final(x->sent_at, x->sent_tip, p->cfg.pay_timeout_s, x->inv_expires_at, p->now, p->tip)) {	if (1) {
+extpay-final-no-p9	core/payment/pay_extpay.c	pay_save(p, out, x->ch, GZ_PAY_REC_EXT_RESULT);   /* P9, before any message about it */	(void)0;
+extpay-final-preimage	core/payment/pay_extpay.c	        memcpy(x->preimage, res->preimage, 32);\n	
+extpay-resolve-success	core/payment/pay_extpay.c	if (x->result == GZ_HN_PAY_SUCCEEDED) {\n        if (gz_che_fulfill	if (0) {\n        if (gz_che_fulfill
+extpay-resolve-removal	core/payment/pay_extpay.c	if (!pay_ch_live(p, x->ch) || info.removal) return;	if (!pay_ch_live(p, x->ch)) return;
+extpay-deadline	core/payment/pay_extpay.c	p->tip >= go_on_chain_by(&p->cfg.ch[x->ch], x->h_in) &&	p->tip > go_on_chain_by(&p->cfg.ch[x->ch], x->h_in) + 1000u &&
+extpay-hold-req-amount	core/payment/pay_extpay.c	recv % 1000u || recv < 1000u * c->payment_min_sat	recv < 1000u * c->payment_min_sat
+extpay-hold-req-cext	core/payment/pay_extpay.c	r->c_m == 0 || c_ext > GZ_PW_C_EXT_MAX || r->expiry_s == 0	r->c_m == 0 || r->expiry_s == 0
+extpay-hold-req-once	core/payment/pay_extpay.c	if (xh_by_hash(p, r->payment_hash)) return GZ_PAY_OK;   /* asked once only, whatever its end */	
+extpay-hold-p10-fresh	core/payment/pay_extpay.c	    pay_save(p, out, ch, GZ_PAY_REC_EXT_HOLD);   /* P10, before the node is asked */\n    p->xh_fresh[h - p->p.xhold] = 1;	    pay_save(p, out, ch, GZ_PAY_REC_EXT_HOLD);   /* P10, before the node is asked */
+extpay-hold-amount-short	core/payment/pay_extpay.c	st.state != GZ_HN_HELD_ACCEPTED || st.amt_msat < h->amt_ext_msat	st.state != GZ_HN_HELD_ACCEPTED
+extpay-hold-due	core/payment/pay_extpay.c	if (gz_hn_hold_due(h->accepted_at, p->now, p->cfg.hold_max_s, p->tip, h->h_ext, delta_ext(p, c), h->c_m)) {	if (0) {
+extpay-hold-l8	core/payment/pay_extpay.c	return h->h_ext > dx && (uint64_t)h->h_ext - dx >= (uint64_t)p->tip + h->c_m && chan_ok(c)	return h->h_ext > dx && chan_ok(c)
+extpay-hold-h-out	core/payment/pay_extpay.c	h->h_out = h->h_ext - delta_ext(p, &p->cfg.ch[h->ch]);	h->h_out = h->h_ext;
+extpay-hold-fee-in	core/payment/pay_extpay.c	if (gz_che_add(e, (h->amt_ext_msat - h->fee_in_msat) / 1000u,	if (gz_che_add(e, h->amt_ext_msat / 1000u,
+extpay-hold-p11	core/payment/pay_extpay.c	pay_save(p, out, h->ch, GZ_PAY_REC_EXT_HOLD_ADD);   /* P11, before the add */	(void)0;
+extpay-hold-p12-receipt	core/payment/pay_extpay.c	pay_save(p, out, ch, GZ_PAY_REC_EXT_HOLD_END);   /* P12, anchored */	(void)out;
+extpay-hold-loss	core/payment/pay_extpay.c	if (r == GZ_HN_OK || r == GZ_HN_CANCELLED) {	if (r == GZ_HN_OK) {
+extpay-hold-readd-once	core/payment/pay_extpay.c	if (h->readded || gz_hn_held_status	if (gz_hn_held_status
+extpay-hold-cancel-committed	core/payment/pay_extpay.c	if (h->out_committed) {   /* failed or refused by the member	if (0) {   /* failed or refused by the member
+extpay-hold-cancel-due	core/payment/pay_extpay.c	if (h->cancel_due && gz_hn_cancel(p->cfg.node, h->hash) == GZ_HN_OK) {	if (0) {
+extpay-member-whole-sat	core/payment/pay_extpay.c	if (!w && pp.amt_in_msat % 1000u) w = GZ_PW_WHY_QUOTE_MISMATCH;	
+extpay-member-expired	core/payment/pay_extpay.c	    else if (p->now >= inv->expires_at) w = GZ_PAY_WHY_EXPIRED;\n	
+extpay-member-reason	core/payment/pay_extpay.c	case GZ_PAY_F_TEMPORARY_CHANNEL_FAILURE: return GZ_PW_WHY_NO_ROUTE_IN_QUOTE;	
+extpay-accept-amount	core/payment/pay_extpay.c	ok = ok && hi->d.amount_msat == r->amt_ext_msat && hi->d.has_description_hash == r->has_dh &&	ok = ok && hi->d.has_description_hash == r->has_dh &&
+extpay-accept-expiry	core/payment/pay_extpay.c	hi->d.timestamp + hi->d.expiry_s <= r->expires_at + GZ_HN_CLOCK_SLACK_S;	1;
+extpay-accept-sig	core/payment/pay_extpay.c	ok = ok && gz_pw_invoice_sig_ok(	ok = ok && 1 + 0 * gz_pw_invoice_sig_ok(
+extpay-accept-payee	core/payment/pay_extpay.c	hi->c_ext <= 0xffffu && memcmp(hi->d.payee_id, hi->ext_node_id, 33) == 0;	hi->c_ext <= 0xffffu;
+extpay-accept-cext	core/payment/pay_extpay.c	ok = ok && hi->c_ext > r->c && hi->c_ext <= GZ_PW_C_EXT_MAX && hi->d.c == hi->c_ext;	ok = ok && hi->c_ext <= GZ_PW_C_EXT_MAX && hi->d.c == hi->c_ext;
+extpay-accept-fee-in	core/payment/pay_extpay.c	ok = ok && hi->fee_in_msat == r->fee_in_msat;	
+extpay-accept-once	core/payment/pay_extpay.c	ok = r && r->kind == 1 && !r->ext_ok &&	ok = r && r->kind == 1 &&
+extpay-onion-quote-hop	core/payment/pay_onion.c	if (h->has_quote || !h->final) return 1;	if (!h->final) return 1;
+extpay-onion-secret	core/payment/pay_onion.c	    p1.has_payment_data = h->has_secret;\n    memcpy(p1.secret, h->secret, 32);\n    p1.total_msat = h->total_msat;\n    memcpy(hop.pubkey, id, 33);	    p1.has_payment_data = h->has_secret;\n    p1.total_msat = h->total_msat;\n    memcpy(hop.pubkey, id, 33);
+extpay-onion-cltv	core/payment/pay_onion.c	    p1.cltv = h->cltv;\n    p1.has_payment_data = h->has_secret;\n    memcpy(p1.secret, h->secret, 32);\n    p1.total_msat = h->total_msat;\n    memcpy(hop.pubkey, id, 33);	    p1.has_payment_data = h->has_secret;\n    memcpy(p1.secret, h->secret, 32);\n    p1.total_msat = h->total_msat;\n    memcpy(hop.pubkey, id, 33);
+# equivalent extpay-check-quote-used: a quote an ext_pay used names that ext_pay's hash, so hash_busy (PW-8 step 6, D-s5p2-8) refuses its reuse with the same code (test_payment_extpay hash_busy)
+# untested extpay-claim-quote-once: a quote kept after use is still refused by hash_busy and quote_used while its ext_pay holds a slot; only a reuse after 8 later payments recycled that slot would reach the node
+# equivalent extpay-claim-restart: P8 saves the in-record as IN_EXT in the same SAVE as ext_pay, so a restarted host never finds an IN_NEW add that has an ext_pay
+# equivalent extpay-resolve-removal: the channel engine refuses a second removal of one HTLC (gz_che_fail and gz_che_fulfill answer E_ARG on find_removal), so nothing is sent twice
+# equivalent extpay-hold-p10-fresh: gz_pay_ext_hold_request runs no step and the next call clears the flag first (pay_ext_begin); the node is asked at the next call either way (ask_hold asserts n_holds == 0 after P10)

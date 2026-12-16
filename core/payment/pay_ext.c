@@ -203,3 +203,42 @@ uint16_t gz_pw_host_check(const gz_pay_chan_t *c, const gz_pw_issued_t *iss, int
     *node_cltv_limit = (uint32_t)limit;
     return 0;
 }
+
+/* ---- the hold invoice's signature (PW-12 step 4, PW-V2; Slice 5 piece 3) ---- */
+
+void gz_pw_invoice_digest(const uint8_t channel_id[32], const uint8_t payment_hash[32], uint64_t amt_ext_msat,
+                          uint64_t fee_in_msat, uint16_t c_ext, const uint8_t ext_node_id[33], const char *inv,
+                          uint8_t out[32])
+{
+    uint8_t s[32 + 32 + 8 + 8 + 2 + 33], *p = s;
+    gz_sign_sha256_t h;
+    memcpy(p, channel_id, 32);
+    p += 32;
+    memcpy(p, payment_hash, 32);
+    p += 32;
+    p = put_be(p, amt_ext_msat, 8);
+    p = put_be(p, fee_in_msat, 8);
+    p = put_be(p, c_ext, 2);
+    memcpy(p, ext_node_id, 33);
+    gz_sign_tagged_init(&h, "gazpacho/ext-invoice");
+    gz_sign_sha256_write(&h, s, sizeof s);
+    {
+        size_t n = 0;   /* the core calls no libc string functions (core_isolation) */
+        while (inv[n]) n++;
+        gz_sign_sha256_write(&h, (const uint8_t *)inv, n);
+    }
+    gz_sign_sha256_done(&h, out);
+}
+
+int gz_pw_invoice_sig_ok(const secp256k1_context *ctx, const uint8_t host_id[33], const uint8_t channel_id[32],
+                         const uint8_t payment_hash[32], uint64_t amt_ext_msat, uint64_t fee_in_msat, uint16_t c_ext,
+                         const uint8_t ext_node_id[33], const char *inv, const uint8_t sig[64])
+{
+    secp256k1_xonly_pubkey pk;
+    uint8_t d[32];
+    if (!ctx || !host_id || !inv || !sig) return 0;
+    if (host_id[0] != 2 && host_id[0] != 3) return 0;   /* an even or odd key, as the quote's */
+    if (!secp256k1_xonly_pubkey_parse(ctx, &pk, host_id + 1)) return 0;
+    gz_pw_invoice_digest(channel_id, payment_hash, amt_ext_msat, fee_in_msat, c_ext, ext_node_id, inv, d);
+    return secp256k1_schnorrsig_verify(ctx, sig, d, 32, &pk) ? 1 : 0;
+}

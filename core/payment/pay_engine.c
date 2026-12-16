@@ -78,6 +78,7 @@ static int attach(gz_pay_t *p, uint32_t ch, gz_pay_wire_t *w)
 {
     w->has_onion = 1;
     if (p->cfg.role == GZ_CH_SIDE_MEMBER) return pay_payer_onion(p, ch, w->m.id, w->onion);
+    if (pay_ext_hold_onion(p, ch, w->m.id, w->onion)) return 1;   /* Part 2: an offer of a held payment (PW-14) */
     return pay_forward_onion(p, ch, w->m.id, w->onion);
 }
 
@@ -268,6 +269,7 @@ static void step(gz_pay_t *p, gz_pay_out_t *out)
         pay_payee_step(p, out);
         pay_payer_step(p, out);
     } else {
+        pay_ext_host_step(p, out);   /* Part 2: quoted payments out and held payments in, before the forwards */
         pay_back_late(p, out);
         pay_back_step(p, out);
         pay_forward_step(p, out);
@@ -307,6 +309,7 @@ gz_pay_err_t gz_pay_recv(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w, gz_ch
     if (che) *che = GZ_CHE_OK;
     if (!p || !w || !out || ch >= p->cfg.n_ch) return GZ_PAY_E_ARG;
     out_reset(out);
+    pay_ext_begin(p);
     if (h22_blocked(p)) return GZ_PAY_E_STATE;   /* H22: nothing signed or revoked (R2-1) */
     pay_back_late(p, out);
     r = gz_che_recv(p->cfg.ch[ch].e, &w->m, &p->scratch);
@@ -321,7 +324,7 @@ gz_pay_err_t gz_pay_recv(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w, gz_ch
     case GZ_CHE_MSG_ADD: on_add(p, ch, w); break;
     case GZ_CHE_MSG_FULFILL:
         if (p->cfg.role == GZ_CH_SIDE_MEMBER) pay_payer_on_fulfill(p, ch, w);
-        else pay_back_on_fulfill(p, ch, w, out);
+        else if (!pay_ext_on_fulfill(p, ch, w, out)) pay_back_on_fulfill(p, ch, w, out);   /* P12, or P4 */
         break;
     case GZ_CHE_MSG_FAIL:
         if (p->cfg.role == GZ_CH_SIDE_MEMBER) pay_payer_on_fail(p, ch, w);
@@ -341,6 +344,7 @@ gz_pay_err_t gz_pay_commit(gz_pay_t *p, uint32_t ch, gz_pay_out_t *out)
     gz_che_err_t r;
     if (!p || !out || ch >= p->cfg.n_ch) return GZ_PAY_E_ARG;
     out_reset(out);
+    pay_ext_begin(p);
     if (h22_blocked(p)) return GZ_PAY_E_STATE;   /* H22: nothing signed or revoked (R2-1) */
     pay_back_late(p, out);
     r = gz_che_commit(p->cfg.ch[ch].e, &p->scratch);
@@ -374,6 +378,7 @@ gz_pay_err_t gz_pay_tick(gz_pay_t *p, gz_pay_out_t *out)
 {
     if (!p || !out) return GZ_PAY_E_ARG;
     out_reset(out);
+    pay_ext_begin(p);
     pay_back_late(p, out);
     step(p, out);
     return GZ_PAY_OK;

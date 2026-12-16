@@ -1488,6 +1488,12 @@ static uint32_t pay_rec_type(uint32_t f)
     if (f & GZ_PAY_REC_FORWARD) return 0x00060008u;
     if (f & GZ_PAY_REC_PREIMAGE) return 0x0006000au;
     if (f & GZ_PAY_REC_RESOLVED) return 0x0006000cu;
+    /* journal.md 9.3 (Slice 5 piece 3) */
+    if (f & GZ_PAY_REC_EXT_PAY) return 0x00060014u;
+    if (f & GZ_PAY_REC_EXT_RESULT) return 0x00060016u;
+    if (f & GZ_PAY_REC_EXT_HOLD) return 0x00060018u;
+    if (f & GZ_PAY_REC_EXT_HOLD_ADD) return 0x0006001au;
+    if (f & GZ_PAY_REC_EXT_HOLD_END) return 0x0006001cu;
     return PAY_REC_STATE;
 }
 
@@ -3549,6 +3555,7 @@ static gz_status_t chp_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
     case CHP_REC_SPEND:
         return load_spend(c, rec);
     case 0x00060002u: case 0x00060004u: case 0x00060006u: case 0x00060008u: case 0x0006000au: case 0x0006000cu:
+    case 0x00060014u: case 0x00060016u: case 0x00060018u: case 0x0006001au: case 0x0006001cu:
     case PAY_REC_STATE:
         return load_pay(c, rec);
     case CHP_REC_LWCLAIM:

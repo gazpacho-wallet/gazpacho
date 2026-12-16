@@ -33,6 +33,7 @@
 #define GAZPACHO_PAYMENT_H
 
 #include "gazpacho/channel_engine.h"
+#include "gazpacho/host_node.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -48,6 +49,11 @@ extern "C" {
 #define GZ_PAY_CLTV_MAX 2016u      /* PM-D12 */
 #define GZ_PAY_PAD 3u              /* PAY_PAD (PM-6, PM-D9) */
 #define GZ_PAY_REQ_LEN 16u         /* a request_id */
+/* payment.md Part 2 (Slice 5 piece 3): payments to and from the wider network */
+#define GZ_PAY_INV_STR 1024u       /* a BOLT 11 string kept on record, NUL-terminated */
+#define GZ_PAY_MAX_QUOTE 8u        /* the host's quotes issued and not yet past PW-8 step 2's grace */
+#define GZ_PAY_MAX_EXT 8u          /* the host's ext_pay records (P8, P9) */
+#define GZ_PAY_MAX_XHOLD 8u        /* the host's ext_hold records (P10 to P12) */
 
 typedef enum {
     GZ_PAY_OK = 0,
@@ -107,6 +113,8 @@ typedef struct {
     uint8_t has_secret;              /* hop 2: payment_data present */
     uint8_t secret[32];              /* payment_secret */
     uint64_t total_msat;
+    uint8_t has_quote;               /* payment.md PW-6: the TLV gz_ext_quote_id (65537), the host's final hop */
+    uint8_t quote_id[32];
 } gz_pay_hop_t;
 
 typedef struct {
@@ -120,6 +128,12 @@ typedef struct {
      * `next` is the next layer (hop 1) */
     uint16_t (*peel)(void *ctx, uint32_t ch, const uint8_t onion[GZ_PAY_ONION_LEN], const uint8_t hash[32],
                      gz_pay_hop_t *hop, uint8_t next[GZ_PAY_ONION_LEN]);
+    /* Part 2, optional: an onion of one hop to `id` (PW-6: the member's to
+     * the host's long-term key, with the quote TLV; PW-14: the host's to
+     * node_key(ch), final with payment_data). 0 on success. NULL: no
+     * payment to or from the wider network (refused) */
+    int (*build1)(void *ctx, const uint8_t id[33], const gz_pay_hop_t *h, const uint8_t hash[32],
+                  uint8_t onion[GZ_PAY_ONION_LEN]);
 } gz_pay_onion_t;
 
 /* The randomness port's secret class (PM-2): preimages and payment secrets
@@ -147,6 +161,7 @@ typedef struct {
     uint8_t connected;               /* the host's: the member is connected */
     uint8_t node_id[33];             /* the member's node_key(ch) (the payee's invoice key) */
     uint8_t host_id[33];             /* the host's long-term key */
+    uint8_t channel_id[32];          /* Part 2: the channel_id a quote or hold invoice names (PW-3, PW-12) */
 } gz_pay_chan_t;
 
 /* The batch port (SL2-E2a): every channel batch the engine saves, given
@@ -169,7 +184,28 @@ typedef struct {
     gz_pay_batch_t batch;
     uint32_t n_ch;
     gz_pay_chan_t ch[GZ_PAY_MAX_CH];
+    /* Part 2, the host's: its Lightning node (gazpacho/host_node.h, started
+     * by the caller; NULL: no wider payment, every request refused) and the
+     * node's margins: K_out (PW-D12), K_node (PW-D5), hold_max_s (PW-16,
+     * never above 600 s), and the timeout of a pay call */
+    gz_hn_t *node;
+    uint32_t K_out, K_node, hold_max_s, pay_timeout_s;
 } gz_pay_config_t;
+
+/* The host's signed quote for one payment out (payment.md PW-3), its fields
+ * in the order of the signed bytes (gazpacho/payment_ext.h). */
+typedef struct {
+    uint8_t channel_id[32];
+    uint8_t quote_id[32];
+    uint8_t payment_hash[32];
+    uint64_t amt_out_msat;
+    uint64_t route_fee_limit_msat;
+    uint64_t host_fee_msat;
+    uint32_t cltv_budget;            /* blocks: the node's route room plus K_out (PW-D13) */
+    uint64_t quote_expiry;           /* Unix seconds */
+    uint8_t ext_node_id[33];
+    uint8_t sig[64];                 /* quote_sig */
+} gz_pw_quote_t;
 
 /* ---- the records (journal.md 9.2) ---- */
 
@@ -186,6 +222,16 @@ typedef struct {                     /* 0x00060002 invoice (P1) */
     uint8_t fails;                   /* payments of it failed back or refused, their removal
                                       * irrevocably committed (SL2-C5: `failed` from the journal) */
     uint16_t last_fail;              /* the last one's code */
+    /* Part 2 (journal.md 9.3, odd fields): kind 1, a payment from the wider
+     * network through the host's hold invoice (PW-11). amount_msat is then
+     * what the member receives, amt_ext − fee_in */
+    uint8_t kind;                    /* 0 member to member, 1 external */
+    uint8_t ext_ok;                  /* PW-13 passed: the host's checked string on record */
+    uint64_t amt_ext_msat, fee_in_msat;
+    uint32_t c_ext;
+    uint8_t has_dh, dh[32];          /* the description hash asked for */
+    uint8_t ext_node_id[33];
+    char ext_str[GZ_PAY_INV_STR];
 } gz_pay_inv_t;
 
 enum { GZ_PAY_OUT_PENDING = 1, GZ_PAY_OUT_DONE, GZ_PAY_OUT_FAILED };
@@ -209,9 +255,15 @@ typedef struct {                     /* 0x00060004 payment_out (P2) */
     uint8_t secret[32];
     uint64_t scid;
     uint8_t onion[GZ_PAY_ONION_LEN]; /* what was sent: a retransmission carries it unchanged */
+    /* Part 2 (P2 of payment.md 25): a payment out to the wider network, with
+     * the signed quote it pays (PW-7) */
+    uint8_t ext;
+    gz_pw_quote_t q;
 } gz_pay_outp_t;
 
-enum { GZ_PAY_IN_NEW = 1, GZ_PAY_IN_FORWARDED, GZ_PAY_IN_RELEASED, GZ_PAY_IN_FAILING };
+/* GZ_PAY_IN_EXT (the host's): a payment out to the wider network, its
+ * onion carrying a quote id (PW-6); its ext_pay decides */
+enum { GZ_PAY_IN_NEW = 1, GZ_PAY_IN_FORWARDED, GZ_PAY_IN_RELEASED, GZ_PAY_IN_FAILING, GZ_PAY_IN_EXT };
 
 typedef struct {                     /* 0x00060006 payment_in, the host's incoming add likewise */
     uint8_t used, state;
@@ -242,6 +294,66 @@ typedef struct {                     /* 0x00060008 forward (P3), 0x0006000a forw
     uint16_t fail_code;              /* the downstream failure, or the host's own */
 } gz_pay_fwd_t;
 
+/* ---- Part 2's records (journal.md 9.3), the host's ---- */
+
+typedef struct {                     /* a quote the host issued (PW-3), kept until PW-8 step 2's grace ends */
+    uint8_t used;
+    uint32_t ch;
+    gz_pw_quote_t q;                 /* as issued (the caller signs its digest) */
+    uint32_t inv_c;                  /* the invoice's c, which the signature does not carry */
+    uint64_t inv_expires_at;         /* the invoice's timestamp + expiry */
+    char inv[GZ_PAY_INV_STR];        /* the string the node will pay */
+} gz_pay_quote_t;
+
+enum { GZ_PAY_EXT_PAYING = 1, GZ_PAY_EXT_DONE };
+
+typedef struct {                     /* 0x00060014 ext_pay (P8); 0x00060016 ext_pay_result (P9) */
+    uint8_t used, state;             /* PAYING: P8 on record; DONE: P9 on record */
+    uint8_t result;                  /* DONE: GZ_HN_PAY_SUCCEEDED or GZ_HN_PAY_FAILED */
+    uint8_t cls;                     /* FAILED: the class (host-node.md 3) */
+    uint8_t fee_over;                /* SUCCEEDED above route_fee_limit: the excess is the host's loss (PW-10) */
+    uint8_t resolved;                /* the member's payment has left its channel */
+    uint32_t ch;
+    uint64_t id;                     /* the member's HTLC id */
+    gz_pw_quote_t q;
+    uint32_t inv_c;
+    uint64_t inv_expires_at;
+    char inv[GZ_PAY_INV_STR];
+    uint32_t h_in;
+    uint32_t node_cltv_limit, limit_tip;   /* PW-8 step 5, and the tip it was counted from */
+    uint64_t sent_at;                /* the record's time: the node may have been asked from then on */
+    uint32_t sent_tip;
+    uint8_t preimage[32];            /* SUCCEEDED, checked against the hash */
+    uint64_t route_fee_msat;
+    uint16_t fail_code;              /* FAILED: the code the member's payment is failed back with (PW-22) */
+} gz_pay_ext_t;
+
+enum { GZ_PAY_XH_ASKING = 1, GZ_PAY_XH_OPEN, GZ_PAY_XH_OFFERED, GZ_PAY_XH_END };
+enum { GZ_PAY_XH_END_SETTLED = 1, GZ_PAY_XH_END_REFUSED, GZ_PAY_XH_END_CANCELLED, GZ_PAY_XH_END_LOSS };
+
+typedef struct {                     /* 0x00060018 ext_hold (P10); 0x0006001a ext_hold_add (P11); 0x0006001c ext_hold_end (P12) */
+    uint8_t used, state;             /* ASKING: P10 on record, the node not yet asked; OPEN: the string on
+                                      * record; OFFERED: P11; END: P12 */
+    uint8_t end;                     /* END: GZ_PAY_XH_END_* */
+    uint8_t has_dh;
+    uint8_t has_preimage;            /* P12 with the preimage */
+    uint8_t settled;                 /* HN-4 answered settled */
+    uint8_t cancel_due;              /* END without a settle: HN-5 still to be called */
+    uint8_t readded;                 /* the offer re-added once after a reconnection forgot it */
+    uint8_t out_committed;           /* the offer is in a commitment of the member the host signed */
+    uint8_t ready;                   /* the string (or the refusal) is the caller's to send */
+    uint32_t ch;
+    uint8_t hash[32], secret[32], dh[32], preimage[32];
+    uint64_t amt_ext_msat, fee_in_msat;
+    uint32_t c_m, c_ext;
+    uint64_t expiry_s;
+    char inv[GZ_PAY_INV_STR];        /* the hold invoice string (HN-3), once made */
+    uint32_t h_ext, h_out;           /* P11 */
+    uint64_t accepted_at;            /* when the host saw the public payment accepted */
+    uint64_t id;                     /* P11: the HTLC id of the offer toward the member */
+    uint8_t onion[GZ_PAY_ONION_LEN]; /* the offer's onion: a retransmission carries it unchanged */
+} gz_pay_xhold_t;
+
 typedef struct {
     uint32_t magic;
     uint8_t role;
@@ -257,6 +369,10 @@ typedef struct {
     uint8_t h22_behind;              /* the bits a guard of this host proved behind: they stay set,
                                       * whatever guard is shown later */
     uint8_t instance[32];            /* the host's: drawn at gz_pay_init, names its records in its guard */
+    /* Part 2 (journal.md 9.3) */
+    gz_pay_quote_t quote[GZ_PAY_MAX_QUOTE];
+    gz_pay_ext_t ext[GZ_PAY_MAX_EXT];
+    gz_pay_xhold_t xhold[GZ_PAY_MAX_XHOLD];
 } gz_pay_persist_t;
 
 #define GZ_PAY_H22_RECORDS 0x80u
@@ -272,6 +388,12 @@ _Static_assert(GZ_PAY_MAX_CH <= 7u, "h22_stale has 7 channel bits");
 #define GZ_PAY_REC_FORWARD    0x0800u   /* P3 */
 #define GZ_PAY_REC_PREIMAGE   0x1000u   /* P4 */
 #define GZ_PAY_REC_RESOLVED   0x2000u   /* P7 */
+/* Part 2 (journal.md 9.3) */
+#define GZ_PAY_REC_EXT_PAY      0x4000u    /* P8, 0x00060014 */
+#define GZ_PAY_REC_EXT_RESULT   0x8000u    /* P9, 0x00060016 */
+#define GZ_PAY_REC_EXT_HOLD     0x10000u   /* P10, 0x00060018 */
+#define GZ_PAY_REC_EXT_HOLD_ADD 0x20000u   /* P11, 0x0006001a */
+#define GZ_PAY_REC_EXT_HOLD_END 0x40000u   /* P12, 0x0006001c */
 
 /* GZ_PAY_ACT_FORCE (the host, PM-13, PM-D10): channel `ch` has reached the
  * host's go-on-chain deadline for a payment it must resolve on chain. The
@@ -279,7 +401,10 @@ _Static_assert(GZ_PAY_MAX_CH <= 7u, "h22_stale has 7 channel bits");
  * engine; on-chain claims are SL2-D3b). Signalled at every step while the
  * condition holds (a restart loses nothing): the caller treats a repeat for
  * a channel it is already forcing as done. */
-enum { GZ_PAY_ACT_SAVE = 1, GZ_PAY_ACT_SEND, GZ_PAY_ACT_RETURN, GZ_PAY_ACT_FORCE };
+/* GZ_PAY_ACT_EXT (the host's, Part 2): a hold invoice the member asked for on
+ * channel `ch` is made, or refused (gz_pay_ext_hold_answer); the caller signs
+ * and sends ext_invoice. Its records were saved by an earlier SAVE. */
+enum { GZ_PAY_ACT_SAVE = 1, GZ_PAY_ACT_SEND, GZ_PAY_ACT_RETURN, GZ_PAY_ACT_FORCE, GZ_PAY_ACT_EXT };
 
 /* A channel message with what the channel engine's structure does not
  * carry: the onion (update_add_htlc) and the failure (update_fail_htlc; the
@@ -318,6 +443,13 @@ typedef struct {
     uint8_t late_pre[GZ_PAY_MAX_FWD];      /* 1 held, 2 its S2 passed: on record at the next call */
     uint64_t late_own_n[GZ_PAY_MAX_FWD];
     uint8_t late_val[GZ_PAY_MAX_FWD][32];
+    /* Part 2, memory only. A record saved in this call is not acted on
+     * before the caller has run the call's SAVE: the node is called at the
+     * next call (P8 before HN-1, P10 before HN-3, P12 before HN-4). An
+     * ext_pay is paid (HN-1) only by the run that made it; after a restart
+     * its payment is only tracked (D-s5p2-7) */
+    uint8_t ext_fresh[GZ_PAY_MAX_EXT], ext_mine[GZ_PAY_MAX_EXT], ext_called[GZ_PAY_MAX_EXT];
+    uint8_t xh_fresh[GZ_PAY_MAX_XHOLD];
     gz_che_out_t scratch;            /* one channel call's actions */
 } gz_pay_t;
 
