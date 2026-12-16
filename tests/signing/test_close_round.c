@@ -554,7 +554,7 @@ static void test_all_sign_paid(void)
         CHECK(stx[4] == 0 && stx[5] == 1 && stx[n - 70] == 1 && stx[n - 69] == 64);
         memcpy(bare, stx, 4);
         memcpy(bare + 4, stx + 6, n - 76);
-        memcpy(bare + n - 72, stx + n - 4, 4);
+        memcpy(bare + (n - 72), stx + (n - 4), 4);
         CHECK(memcmp(bare, want.tx, want.len) == 0);
     }
     for (int i = 0; i < CM; i++)

@@ -432,7 +432,7 @@ static uint8_t check_def(gz_sign_t *e, gz_sign_def_t *d, gz_sign_round_t *r)
     if (d->tx_used > GZ_SIGN_MAX_TX_BYTES) return GZ_SIGN_WHY_CAPACITY;              /* RULE:TX_POOL_CEILING */
     for (int j = 0; j < d->n_items; j++) {
         const gz_sign_item_t *x = &d->items[j];
-        if (x->tx_len > GZ_SIGN_MAX_TX || x->tx_off > d->tx_used || x->tx_len > d->tx_used - x->tx_off) return GZ_SIGN_WHY_INVALID_ROUND;   /* RULE:TX_POOL_ITEM_MAX RULE:TX_POOL_OFF RULE:TX_POOL_END */
+        if (x->tx_len > GZ_SIGN_MAX_TX || x->tx_off > d->tx_used || x->tx_len > d->tx_used - x->tx_off) return GZ_SIGN_WHY_INVALID_ROUND;   /* RULE:TX_POOL_ITEM_MAX RULE:TX_POOL_OFF RULE:TX_POOL_END RULE:TX_POOL_SUM */
     }
     /* Each item's transaction id, once (an item whose bytes do not parse has none), so that finding what an
      * item spends is not a hash of every other item per item: at I = 8N that was I^2 hashes a definition.

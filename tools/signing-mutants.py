@@ -194,6 +194,8 @@ RULES = {
     "TX_POOL_ITEM_MAX": ("if (x->tx_len > GZ_SIGN_MAX_TX || ", "if ("),
     "TX_POOL_OFF": ("x->tx_off > d->tx_used || x->tx_len", "x->tx_len"),
     "TX_POOL_END": ("|| x->tx_len > d->tx_used - x->tx_off)", ")"),
+    # review A of #283, L-1: the natural sum form, which wraps (test_tx_pool's wrapping offsets)
+    "TX_POOL_SUM": ("x->tx_off > d->tx_used || x->tx_len > d->tx_used - x->tx_off)", "(uint32_t)(x->tx_off + x->tx_len) > d->tx_used)"),
     "TX_POOL_SET_ROOM": ("|| len > GZ_SIGN_MAX_TX_BYTES - d->tx_used) {", ") {"),
     "TX_POOL_SET_ITEM": ("if (len > GZ_SIGN_MAX_TX || d->tx_used", "if (d->tx_used"),
     "TX_POOL_SET_FULL": ("d->tx_used = GZ_SIGN_MAX_TX_BYTES + 1u;", "(void)0;"),

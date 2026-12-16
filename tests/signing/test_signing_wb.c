@@ -364,6 +364,16 @@ static void test_tx_pool(void)
         d.tx_used = r->def.tx_used;                                                      /* in use: up to the gap */
         memset(&scratch, 0, sizeof scratch);
         CHECK(d.items[last].tx_off > d.tx_used && check_def(e, &d, &scratch) == GZ_SIGN_WHY_INVALID_ROUND);
+        /* review A of #283, L-1: offsets whose sum with the length wraps a u32 (to 0, and to 0 with one byte), which
+         * an "off + len > used" form of the layout check would take and then read about 4 GB past the pool */
+        d = r->def;
+        d.items[last].tx_off = 0u - (uint32_t)d.items[last].tx_len;
+        memset(&scratch, 0, sizeof scratch);
+        CHECK((uint32_t)(d.items[last].tx_off + d.items[last].tx_len) == 0u && check_def(e, &d, &scratch) == GZ_SIGN_WHY_INVALID_ROUND);
+        d = r->def;
+        d.items[last].tx_off = 0xffffffffu; d.items[last].tx_len = 1;
+        memset(&scratch, 0, sizeof scratch);
+        CHECK(check_def(e, &d, &scratch) == GZ_SIGN_WHY_INVALID_ROUND);
         /* the last item (a leaf nobody spends) grown with outputs to GZ_SIGN_MAX_TX bytes, placed by hand past the
          * bytes in use: taken; to GZ_SIGN_MAX_TX + 1 (bytes that parse, inside the bytes in use): refused */
         for (size_t want = GZ_SIGN_MAX_TX; want <= GZ_SIGN_MAX_TX + 1u; want++) {
