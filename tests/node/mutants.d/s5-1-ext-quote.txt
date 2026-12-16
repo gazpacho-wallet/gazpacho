@@ -39,7 +39,7 @@ pay-ext-host-cltvmax	core/payment/pay_ext.c	(uint64_t)add->cltv_expiry > (uint64
 pay-ext-host-skew-ahead	core/payment/pay_ext.c	(uint64_t)node_tip > (uint64_t)tip + GZ_PW_NODE_TIP_SKEW	(uint64_t)node_tip > (uint64_t)tip + GZ_PW_NODE_TIP_SKEW + 1u
 pay-ext-host-skew-behind	core/payment/pay_ext.c	(uint64_t)tip > (uint64_t)node_tip + GZ_PW_NODE_TIP_SKEW)	(uint64_t)tip > (uint64_t)node_tip + GZ_PW_NODE_TIP_SKEW + 1u)
 pay-ext-host-later-tip	core/payment/pay_ext.c	node_tip > tip ? node_tip : tip;	tip;
-pay-ext-host-kout	core/payment/pay_ext.c	 - (GZ_PAY_RULE(GZ_PAY_RULE_PAY_DELTA) ? (int64_t)K_out : 0) - base;	 - (GZ_PAY_RULE(GZ_PAY_RULE_PAY_DELTA) ? (int64_t)K_out * 0 : 0) - base;
+pay-ext-host-kout	core/payment/pay_ext.c	k_out = GZ_PAY_RULE(GZ_PAY_RULE_PAY_DELTA) ? (int64_t)K_out : 0;	k_out = GZ_PAY_RULE(GZ_PAY_RULE_PAY_DELTA) ? (int64_t)K_out * 0 : 0;
 pay-ext-host-floor	core/payment/pay_ext.c	if (limit < (int64_t)iss->inv_c + 1)	if (limit < (int64_t)iss->inv_c)
 pay-ext-host-busy	core/payment/pay_ext.c	if (hash_busy) return	if (hash_busy && 0) return
 pay-ext-bytes-expiry	core/payment/pay_ext.c	p = put_be(p, q->quote_expiry, 8);	p = put_be(p, q->quote_expiry + 1u, 8);
