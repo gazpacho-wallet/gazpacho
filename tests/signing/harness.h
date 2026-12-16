@@ -45,6 +45,7 @@ typedef struct harness {
     void (*watch)(struct harness *h, uint32_t party, const gz_action_t *a);
     void *watch_ctx;
 } harness_t;
+_Static_assert(sizeof(harness_t) <= 2u * W_STACK_MAX, "a harness is kept on tests' stacks (45 in test_signing_wb's main, inlined): keep definitions and rounds out of it");
 
 static void h_fill(void *ctx, gz_random_purpose_t purpose, uint8_t *out, size_t len)
 {
@@ -98,6 +99,18 @@ static void h_fold_set(harness_t *h, const gz_pset_t *s)
     h_fold_high(h, s);
 }
 
+/* Item i's signer positions whose slot holds `what` (GZ_SIGN_SLOT_NONCE or _PSIG): the per-item set the
+ * transcripts have folded since before the slot pool (SIGNING-64.md 7.3), rebuilt from the slots, so that
+ * every transcript stays the same bytes. */
+static gz_pset_t h_slots_of(const gz_sign_round_t *r, int i, uint8_t what)
+{
+    gz_pset_t s;
+    gz_pset_clear(&s);
+    for (int k = 0; k < r->def.items[i].n_signers; k++)
+        if (r->slot_have[r->first_slot[i] + k] & what) gz_pset_add(&s, (unsigned)k);
+    return s;
+}
+
 /* Every party's state, into the transcript. */
 static void h_snapshot(harness_t *h)
 {
@@ -117,8 +130,9 @@ static void h_snapshot(harness_t *h)
             h_fold(h, s, 8); h_fold(h, r->id, 4); h_fold_set(h, &r->blamed); h_fold64(h, r->seq); h_fold_set(h, &r->acked);
             h_fold64(h, r->nonces_len); h_fold64(h, r->tail_len);
             for (int i = 0; i < r->def.n_items; i++) {
-                h_fold64(h, (uint64_t)w_set_low(r->have_nonce[i]) | (uint64_t)w_set_low(r->have_psig[i]) << 32);
-                h_fold_high(h, &r->have_nonce[i]); h_fold_high(h, &r->have_psig[i]);
+                gz_pset_t hn = h_slots_of(r, i, GZ_SIGN_SLOT_NONCE), hp = h_slots_of(r, i, GZ_SIGN_SLOT_PSIG);
+                h_fold64(h, (uint64_t)w_set_low(hn) | (uint64_t)w_set_low(hp) << 32);
+                h_fold_high(h, &hn); h_fold_high(h, &hp);
                 h_fold64(h, (uint64_t)r->have_final[i] | (uint64_t)(r->secnonce_serial[i] != 0) << 8);
             }
         }

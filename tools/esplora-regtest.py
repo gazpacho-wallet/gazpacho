@@ -86,6 +86,11 @@ Options (docs/SLICE-1.5-PLAN.md, P7):
                                    answer, as a server that this machine
                                    cannot reach (an outage: the signet run of
                                    2026-12-10; the dry run's --test-outage)
+      "drop_paths": ["<part>", ...]  as drop, only for the requests whose path
+                                   holds one of these parts ("/outspend":
+                                   every spend lookup unanswered while the
+                                   tip still answers; program_recover_api's
+                                   chain view in doubt)
       "hang": S                    every request is held S seconds with no
                                    answer, then closed, as a server that
                                    accepts the connection and never answers
@@ -136,6 +141,7 @@ class Control:
         self.lie = {}
         self.refuse_post = False
         self.drop = False
+        self.drop_paths = ()
         self.hang = None
 
     def refresh(self):
@@ -182,6 +188,9 @@ class Control:
             drop = c.get("drop", False)
             if not isinstance(drop, bool):
                 raise ValueError("drop is not true or false")
+            drop_paths = c.get("drop_paths", [])
+            if not isinstance(drop_paths, list) or not all(isinstance(x, str) and x for x in drop_paths):
+                raise ValueError("drop_paths is not a list of path parts")
             hang = c.get("hang")
             if hang is not None and (isinstance(hang, bool) or not isinstance(hang, (int, float)) or hang <= 0):
                 raise ValueError("hang is not a number of seconds")
@@ -194,6 +203,7 @@ class Control:
             return
         self.package = package
         self.drop = drop
+        self.drop_paths = tuple(drop_paths)
         self.hang = hang
         self.hide = {t.lower() for t in hide}
         self.refuse = {t.lower() for t in refuse}
@@ -540,6 +550,7 @@ class H(BaseHTTPRequestHandler):
         with LOCK:
             CTL.refresh()
             drop, hang = CTL.drop, CTL.hang
+            drop = drop or any(x in self.path for x in CTL.drop_paths)
         if hang:
             # Outside the lock: the other requests hang too, each on its own, until the control clears or
             # S seconds pass.

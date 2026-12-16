@@ -46,6 +46,9 @@
 /* How soon the loop asks again while the backlog holds something. */
 #define GZP_CHAIN_RETRY_MS 50
 
+/* Headers fetched down in one watcher pass to link older confirmations (gz_chainw_config.link_step). */
+#define GZP_CHAIN_LINK_STEP 8u
+
 typedef struct gzp_chain_req gzp_chain_req_t;
 
 /* One chain client: the backends of every server and the comparing one,

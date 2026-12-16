@@ -21,9 +21,9 @@ _Static_assert(GZ_SIGN_WORK_REC2 >= GZ_SIGN_REC_STARTED_MAX && GZ_SIGN_WORK_REC2
                GZ_SIGN_WORK_REC2 >= GZ_SIGN_REC_ENDED_MAX && GZ_SIGN_WORK_REC2 >= GZ_SIGN_REC_FUNDING_MAX &&
                GZ_SIGN_WORK_REC2 >= GZ_SIGN_FIELD(32u) + GZ_SIGN_FIELD(GZ_SIGN_MAX_SMALL_MSG),
                "a small record does not fit work_rec2");
-/* The ceilings (SIGNING-64.md 7.2), one assertion each. Until the sparse slot pool (7.3) a member may sign
- * every item, so one party's items are all the items. */
-_Static_assert(GZ_SIGN_MAX_ITEMS <= GZ_RMSG_MAX_ENTRIES, "one party's items fit one message's entry list");
+/* The ceilings (SIGNING-64.md 7.2), one assertion each. A member's own items are bounded by I_m (check_def),
+ * and every message but the proposal carries one member's items. */
+_Static_assert(GZ_SIGN_MAX_OWN_ITEMS <= GZ_RMSG_MAX_ENTRIES, "one party's items fit one message's entry list");
 _Static_assert(GZ_SIGN_MAX_PARTICIPANTS <= GZ_PSET_BITS && GZ_SIGN_MAX_SIGNERS <= GZ_PSET_BITS,
                "participant sets are 256 bits (SIGNING-64.md 7.1)");
 _Static_assert(GZ_SIGN_MAX_ITEMS <= 65535, "n_items is a u16");
@@ -33,6 +33,9 @@ _Static_assert(GZ_SIGN_MAX_MEMBERS >= 1 && GZ_SIGN_MAX_PARTICIPANTS <= 255,
                "n_participants, n_signers and a signer's position are u8");
 _Static_assert(GZ_RMSG_MAX_PARTICIPANTS == GZ_SIGN_MAX_PARTICIPANTS, "the decoder holds every participant the engine takes");
 _Static_assert(GZ_SIGN_MAX_TREE >= 1 && GZ_SIGN_MAX_TREE <= GZ_SIGN_MAX_ITEMS, "every tree transaction is an item");
+/* The slot pool (7.3): a slot index is a u16, and a member's own items are some of the round's. */
+_Static_assert(GZ_SIGN_MAX_SLOTS <= 65535 && GZ_SIGN_MAX_SLOTS >= GZ_SIGN_MAX_SIGNERS, "a slot index is a u16, and the widest item fits");
+_Static_assert(GZ_SIGN_MAX_OWN_ITEMS >= 1 && GZ_SIGN_MAX_OWN_ITEMS <= GZ_SIGN_MAX_ITEMS, "a member's own items are items of the round");
 /* Each message bound against its limit (SIGNING-64.md 7.4): what a member sends fits one envelope (members
  * never split, messages.md 5); what the host builds fits a reassembled message. */
 _Static_assert(GZ_SIGN_MAX_NONCES_MSG - GZ_RMSG_HEADER <= GZ_RMSG_MAX_RECORDS_ONE, "round_nonces fits one envelope");
@@ -89,11 +92,16 @@ static int pos_of(const gz_sign_item_t *it, uint8_t participant)
 
 /* Participant sets (gazpacho/pset.h; SIGNING-64.md 7.1), also used over an item's signer positions. */
 static gz_pset_t none(void) { gz_pset_t s; gz_pset_clear(&s); return s; }
-/* Every signer position of item it is in `have`, and no other. */
-static int all_signers(const gz_pset_t *have, const gz_sign_item_t *it)
+/* The slot pool (signing.h, SIGNING-64.md 7.3): signer position s of item i is slot first_slot[i] + s. */
+#define SLOT(r, i, s) ((size_t)(r)->first_slot[(i)] + (size_t)(s))
+static int slot_has(const gz_sign_round_t *r, int i, int s, uint8_t what) { return (r->slot_have[SLOT(r, i, s)] & what) != 0; }
+static void slot_add(gz_sign_round_t *r, int i, int s, uint8_t what) { r->slot_have[SLOT(r, i, s)] |= what; }
+/* Every signer position of item i holds `what`. */
+static int slots_full(const gz_sign_round_t *r, int i, uint8_t what)
 {
-    gz_pset_t all = gz_pset_first(it->n_signers);
-    return gz_pset_eq(have, &all);
+    for (int s = 0; s < r->def.items[i].n_signers; s++)
+        if (!slot_has(r, i, s, what)) return 0;
+    return 1;
 }
 /* Every member of the round (participant 0, the host, excluded). */
 static gz_pset_t members_of(const gz_sign_round_t *r)
@@ -365,13 +373,15 @@ static uint8_t check_def(gz_sign_t *e, gz_sign_def_t *d, gz_sign_round_t *r)
     const secp256k1_pubkey *ptrs[GZ_SIGN_MAX_SIGNERS];
     secp256k1_xonly_pubkey agg, out_x;
     secp256k1_pubkey out_pk;
-    uint8_t ser[32], spent[36], txid[32];
+    uint8_t ser[32], spent[36];
     uint64_t amount;
     const uint8_t *script;
     size_t slen;
     gz_sign_tx_t ptx;
     gz_sign_tx_t tx;
     int me = -1, prev_tier = 0, roots = 0;
+    uint16_t own[GZ_SIGN_MAX_PARTICIPANTS] = {0};
+    size_t n_slots = 0;
     if (d->n_participants < 2 || d->n_participants > GZ_SIGN_MAX_PARTICIPANTS) return GZ_SIGN_WHY_INVALID_ROUND;
     if (d->n_tiers < 1 || d->n_tiers > GZ_SIGN_MAX_TIERS || d->n_items < 1 || d->n_items > GZ_SIGN_MAX_ITEMS) return GZ_SIGN_WHY_INVALID_ROUND;   /* RULE:ITEMS_CEILING */
     if (!same(d->host_key, d->participants[0].contribution_key, 33)) return GZ_SIGN_WHY_INVALID_ROUND;
@@ -395,6 +405,12 @@ static uint8_t check_def(gz_sign_t *e, gz_sign_def_t *d, gz_sign_round_t *r)
      * then the one beside it). */
     if (me < 0 || (me == 0) != (e->cfg.host != 0)) return GZ_SIGN_WHY_NOT_MY_KEY;    /* RULE:S5_CURRENT_KEY */
     r->me = (uint8_t)me;
+    /* Each item's transaction id, once (an item whose bytes do not parse has none), so that finding what an
+     * item spends is not a hash of every other item per item: at I = 8N that was I^2 hashes a definition. */
+    for (int j = 0; j < d->n_items; j++) {
+        e->work_txok[j] = d->items[j].tx_len <= GZ_SIGN_MAX_TX && gz_sign_tx_parse(d->items[j].tx, d->items[j].tx_len, &ptx);   /* RULE:TXID_CACHE_LEN_GUARD */
+        if (e->work_txok[j]) gz_sign_txid(d->items[j].tx, d->items[j].tx_len, e->work_txid[j]);
+    }
     for (int i = 0; i < d->n_items; i++) {
         gz_sign_item_t *it = &d->items[i];
         if (it->tier < prev_tier || it->tier > prev_tier + (i > 0) || it->tier >= d->n_tiers) return GZ_SIGN_WHY_INVALID_ROUND;
@@ -405,7 +421,13 @@ static uint8_t check_def(gz_sign_t *e, gz_sign_def_t *d, gz_sign_round_t *r)
             if (it->signers[s] >= d->n_participants) return GZ_SIGN_WHY_INVALID_ROUND;
             if (s > 0 && it->signers[s] <= it->signers[s - 1]) return GZ_SIGN_WHY_INVALID_ROUND;   /* RULE:DUPLICATE_SIGNERS */
             ptrs[s] = &pks[it->signers[s]];
+            own[it->signers[s]]++;
         }
+        /* The slot pool (7.3): this item's signers take the next slots; a round of more than the pool holds
+         * is refused before any nonce (reason 9). */
+        if (n_slots + it->n_signers > GZ_SIGN_MAX_SLOTS) return GZ_SIGN_WHY_CAPACITY;   /* RULE:SLOTS_CEILING */
+        r->first_slot[i] = (uint16_t)n_slots;
+        n_slots += it->n_signers;
         if (it->tx_len > GZ_SIGN_MAX_TX || !gz_sign_tx_parse(it->tx, it->tx_len, &tx) || tx.witness_item) return GZ_SIGN_WHY_INVALID_ROUND;
         if (!secp256k1_musig_pubkey_agg(ctx, NULL, &agg, &r->cache[i], ptrs, it->n_signers)) return GZ_SIGN_WHY_INVALID_ROUND;
         if (!secp256k1_xonly_pubkey_serialize(ctx, ser, &agg)) return GZ_SIGN_WHY_INVALID_ROUND;
@@ -426,9 +448,8 @@ static uint8_t check_def(gz_sign_t *e, gz_sign_def_t *d, gz_sign_round_t *r)
         } else {
             int found = 0;
             for (int j = 0; j < d->n_items && !found; j++) {
-                if (j == i || !gz_sign_tx_parse(d->items[j].tx, d->items[j].tx_len, &ptx)) continue;
-                gz_sign_txid(d->items[j].tx, d->items[j].tx_len, txid);
-                if (!same(txid, spent, 32)) continue;
+                if (j == i || !e->work_txok[j] || !same(e->work_txid[j], spent, 32)) continue;
+                if (!gz_sign_tx_parse(d->items[j].tx, d->items[j].tx_len, &ptx)) continue;
                 found = 1;
                 if (!gz_sign_tx_output(&ptx, be32(spent + 32), &amount, &script, &slen) ||
                     amount != it->spent_amount || slen != 34 || !same(script, it->spent_script, 34)) return GZ_SIGN_WHY_INVALID_ROUND;
@@ -442,6 +463,11 @@ static uint8_t check_def(gz_sign_t *e, gz_sign_def_t *d, gz_sign_round_t *r)
         gz_sign_tx_sighash(&tx, it->spent_amount, it->spent_script, r->digest[i]);
     }
     if (roots < 1 || prev_tier != d->n_tiers - 1) return GZ_SIGN_WHY_INVALID_ROUND;
+    /* I_m (7.2): no member signs more items than one member's messages hold (reason 9). The host signs
+     * every item and sends no list of its own. */
+    for (int j = 1; j < d->n_participants; j++)
+        if (own[j] > GZ_SIGN_MAX_OWN_ITEMS) return GZ_SIGN_WHY_CAPACITY;            /* RULE:OWN_ITEMS_CEILING RULE:OWN_ITEMS_FIRST RULE:OWN_ITEMS_LAST */
+    r->n_slots = (uint16_t)n_slots;
     gz_sign_tree_digest(d, (const uint8_t (*)[32])r->digest, (const uint8_t (*)[32])r->tweak, d->tree_digest);
     return GZ_SIGN_WHY_NONE;
 }
@@ -1131,7 +1157,7 @@ static int make_nonce(gz_sign_t *e, gz_sign_round_t *r, int i)
     wr_t w = {pre, 0, sizeof e->work_pre};
     uint64_t counter;
     int ok;
-    if (s < 0 || r->secnonce_serial[i] || gz_pset_has(&r->have_nonce[i], (unsigned)s)) return 0;   /* RULE:S2_ONE_NONCE */
+    if (s < 0 || r->secnonce_serial[i] || slot_has(r, i, s, GZ_SIGN_SLOT_NONCE)) return 0;   /* RULE:S2_ONE_NONCE */
     if (e->keys_held != KEYS_BOTH) return 0;               /* the caller took this party's keys for the round */
     e->ports.random.fill(e->ports.random.ctx, GZ_RANDOM_SECRET, rnd, sizeof e->work_rnd);
     counter = e->session_counter++;
@@ -1150,13 +1176,13 @@ static int make_nonce(gz_sign_t *e, gz_sign_round_t *r, int i)
                                        r->digest[i], &r->cache[i], extra);
         GZ_SIGN_DECLASSIFY(&ok, sizeof ok);                /* likewise */
     }
-    ok = ok && secp256k1_musig_pubnonce_serialize(e->cfg.ctx, r->nonce[i][s], &pub);
+    ok = ok && secp256k1_musig_pubnonce_serialize(e->cfg.ctx, r->nonce[SLOT(r, i, s)], &pub);
     wipe(rnd, sizeof e->work_rnd); wipe(sid, sizeof e->work_sid); wipe(pre, sizeof e->work_pre);   /* RULE:WIPE_NONCE_INPUTS */
     wipe(e->work_sk, sizeof e->work_sk);
     if (!ok) { wipe(&r->secnonce[i], sizeof r->secnonce[i]); return 0; }
-    gz_rmsg_nonce_hash(r->id, it->tier, (uint32_t)i, r->nonce[i][s], d);   /* RULE:NONCE_SIG_COVERS_ITEM */
-    sign_digest(e, r->def.outer_digest, d, r->nonce_sig[i][s], 0, e->cfg.host ? NULL : r->def.participants[r->me].contribution_key);
-    gz_pset_add(&r->have_nonce[i], (unsigned)s);
+    gz_rmsg_nonce_hash(r->id, it->tier, (uint32_t)i, r->nonce[SLOT(r, i, s)], d);   /* RULE:NONCE_SIG_COVERS_ITEM */
+    sign_digest(e, r->def.outer_digest, d, r->nonce_sig[SLOT(r, i, s)], 0, e->cfg.host ? NULL : r->def.participants[r->me].contribution_key);
+    slot_add(r, i, s, GZ_SIGN_SLOT_NONCE);
     r->secnonce_serial[i] = ++e->next_serial;
     e->counters[GZ_SIGN_COUNT_NONCES_MADE]++;
     return 1;
@@ -1169,9 +1195,9 @@ static int make_session(gz_sign_t *e, gz_sign_round_t *r, int i)
     secp256k1_musig_pubnonce pn[GZ_SIGN_MAX_SIGNERS];
     const secp256k1_musig_pubnonce *ptrs[GZ_SIGN_MAX_SIGNERS];
     secp256k1_musig_aggnonce agg;
-    if (!all_signers(&r->have_nonce[i], it)) return 0;                     /* RULE:NO_UNSET_SLOT */
+    if (!slots_full(r, i, GZ_SIGN_SLOT_NONCE)) return 0;                   /* RULE:NO_UNSET_SLOT */
     for (int s = 0; s < it->n_signers; s++) {
-        if (!secp256k1_musig_pubnonce_parse(e->cfg.ctx, &pn[s], r->nonce[i][s])) return 0;
+        if (!secp256k1_musig_pubnonce_parse(e->cfg.ctx, &pn[s], r->nonce[SLOT(r, i, s)])) return 0;
         ptrs[s] = &pn[s];
     }
     if (!secp256k1_musig_nonce_agg(e->cfg.ctx, &agg, ptrs, it->n_signers) ||
@@ -1181,22 +1207,22 @@ static int make_session(gz_sign_t *e, gz_sign_round_t *r, int i)
 
 static void set_digest(const gz_sign_round_t *r, int i, uint8_t out[32])
 {
-    gz_rmsg_nonceset_hash((const uint8_t (*)[66])r->nonce[i], r->def.items[i].n_signers, out);
+    gz_rmsg_nonceset_hash((const uint8_t (*)[66])r->nonce[SLOT(r, i, 0)], r->def.items[i].n_signers, out);
 }
 
 static int sign_item(gz_sign_t *e, gz_sign_round_t *r, int i, uint8_t out32[32])
 {
     secp256k1_musig_partial_sig ps;
     int s = pos_of(&r->def.items[i], r->me), ok;
-    if (s < 0 || !r->secnonce_serial[i] || gz_pset_has(&r->have_psig[i], (unsigned)s)) return 0;     /* RULE:S2_ONE_PARTIAL RULE:S2_PARTIAL_NEEDS_SECRET */
+    if (s < 0 || !r->secnonce_serial[i] || slot_has(r, i, s, GZ_SIGN_SLOT_PSIG)) return 0;     /* RULE:S2_ONE_PARTIAL RULE:S2_PARTIAL_NEEDS_SECRET */
     ok = e->keys_held == KEYS_BOTH && make_session(e, r, i) &&
          secp256k1_musig_partial_sign(e->cfg.ctx, &ps, &r->secnonce[i], &e->work_fkp, &r->cache[i], &r->session[i]) &&
          secp256k1_musig_partial_sig_serialize(e->cfg.ctx, out32, &ps);
     wipe(&r->secnonce[i], sizeof r->secnonce[i]);                       /* RULE:WIPE_AFTER_SIGN */
     r->secnonce_serial[i] = 0;
     if (!ok) return 0;
-    memcpy(r->psig[i][s], out32, 32);
-    gz_pset_add(&r->have_psig[i], (unsigned)s);
+    memcpy(r->psig[SLOT(r, i, s)], out32, 32);
+    slot_add(r, i, s, GZ_SIGN_SLOT_PSIG);
     e->counters[GZ_SIGN_COUNT_PARTIALS_MADE]++;
     return 1;
 }
@@ -1257,7 +1283,7 @@ static size_t build_all_nonces(const gz_sign_round_t *r, uint8_t tier, uint8_t j
         const gz_sign_item_t *it = &r->def.items[i];
         if (it->tier != tier || pos_of(it, j) < 0) continue;
         wr32(q, (uint32_t)i); q[4] = 0; q[5] = it->n_signers; q += 6;
-        for (int s = 0; s < it->n_signers; s++) { memcpy(q, r->nonce[i][s], 66); memcpy(q + 66, r->nonce_sig[i][s], 64); q += 130; }
+        for (int s = 0; s < it->n_signers; s++) { memcpy(q, r->nonce[SLOT(r, i, s)], 66); memcpy(q + 66, r->nonce_sig[SLOT(r, i, s)], 64); q += 130; }
     }
     return msg_end(&m);
 }
@@ -1400,7 +1426,7 @@ static void member_begin_tier(gz_sign_t *e, gz_sign_round_t *r, uint8_t t, emit_
         int s = pos_of(&r->def.items[i], r->me);
         if (r->def.items[i].tier != t || s < 0) continue;
         if (!make_nonce(e, r, i) || e->no_key) { put_keys(e, took); em->st = GZ_ERR_ARGUMENT; return; }
-        wr32(q, (uint32_t)i); memcpy(q + 4, r->nonce[i][s], 66); memcpy(q + 70, r->nonce_sig[i][s], 64); q += 134;
+        wr32(q, (uint32_t)i); memcpy(q + 4, r->nonce[SLOT(r, i, s)], 66); memcpy(q + 70, r->nonce_sig[SLOT(r, i, s)], 64); q += 134;
     }
     put_keys(e, took);
     len = msg_end(&m);
@@ -1637,7 +1663,7 @@ static void member_all_nonces(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_ms
             if (!verify33(e, r->def.participants[it->signers[s]].contribution_key, nd, sig)) {   /* RULE:CHECK_NONCE_SIGS */
                 member_fail(e, r, GZ_SIGN_WHY_BAD_NONCE, em); return;
             }
-            if (s == me && !same(nonce, r->nonce[i][s], 66)) { member_fail(e, r, GZ_SIGN_WHY_OWN_NONCE_CHANGED, em); return; }
+            if (s == me && !same(nonce, r->nonce[SLOT(r, i, s)], 66)) { member_fail(e, r, GZ_SIGN_WHY_OWN_NONCE_CHANGED, em); return; }
         }
     }
     n_mine = count_items(r, r->me, t);
@@ -1647,8 +1673,10 @@ static void member_all_nonces(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_ms
         uint32_t i = be32(p);
         /* The others' nonce signatures are checked above and not kept: a member never sends them on,
          * and evidence (spec section 9) is not encoded in Slice 1. */
-        for (int s = 0; s < r->def.items[i].n_signers; s++) memcpy(r->nonce[i][s], p + 6 + 130 * s, 66);
-        r->have_nonce[i] = gz_pset_first(r->def.items[i].n_signers);
+        for (int s = 0; s < r->def.items[i].n_signers; s++) {
+            memcpy(r->nonce[SLOT(r, i, s)], p + 6 + 130 * s, 66);
+            slot_add(r, (int)i, s, GZ_SIGN_SLOT_NONCE);
+        }
     }
     /* No partial signature without room for its exposure record (F2). */
     if (!exposure_room(e, r)) { member_fail(e, r, GZ_SIGN_WHY_CAPACITY, em); return; }
@@ -2014,10 +2042,10 @@ static gz_pset_t members_missing(const gz_sign_round_t *r, int psigs)
     gz_pset_t miss = none();
     for (int i = 0; i < r->def.n_items; i++) {
         const gz_sign_item_t *it = &r->def.items[i];
-        const gz_pset_t *have = psigs ? &r->have_psig[i] : &r->have_nonce[i];
+        uint8_t what = psigs ? GZ_SIGN_SLOT_PSIG : GZ_SIGN_SLOT_NONCE;
         if (it->tier != r->tier) continue;
         for (int s = 0; s < it->n_signers; s++)
-            if (!gz_pset_has(have, (unsigned)s) && it->signers[s] != 0) gz_pset_add(&miss, it->signers[s]);
+            if (!slot_has(r, i, s, what) && it->signers[s] != 0) gz_pset_add(&miss, it->signers[s]);
     }
     return miss;
 }
@@ -2126,9 +2154,9 @@ static void host_combine_held(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
     for (int i = 0; i < r->def.n_items; i++) {
         const gz_sign_item_t *it = &r->def.items[i];
         if (it->tier != t) continue;
-        if (!sign_item(e, r, i, mine) || !all_signers(&r->have_psig[i], it)) { host_fail(e, r, none(), GZ_SIGN_WHY_BAD_PARTIAL, em); return; }
+        if (!sign_item(e, r, i, mine) || !slots_full(r, i, GZ_SIGN_SLOT_PSIG)) { host_fail(e, r, none(), GZ_SIGN_WHY_BAD_PARTIAL, em); return; }
         for (int s = 0; s < it->n_signers; s++) {
-            if (!secp256k1_musig_partial_sig_parse(e->cfg.ctx, &ps[s], r->psig[i][s])) { host_fail(e, r, none(), GZ_SIGN_WHY_BAD_PARTIAL, em); return; }
+            if (!secp256k1_musig_partial_sig_parse(e->cfg.ctx, &ps[s], r->psig[SLOT(r, i, s)])) { host_fail(e, r, none(), GZ_SIGN_WHY_BAD_PARTIAL, em); return; }
             ptrs[s] = &ps[s];
         }
         if (!secp256k1_musig_partial_sig_agg(e->cfg.ctx, r->final_sig[i], &r->session[i], ptrs, it->n_signers)) {
@@ -2241,13 +2269,13 @@ static void host_nonces(gz_sign_t *e, gz_sign_round_t *r, uint8_t j, const gz_si
             !secp256k1_musig_pubnonce_parse(e->cfg.ctx, &pn, nonce)) {                      /* RULE:PARSE_NONCE_FIRST */
             host_fail(e, r, gz_pset_one(j), GZ_SIGN_WHY_BAD_NONCE, em); return;
         }
-        if (gz_pset_has(&r->have_nonce[i], (unsigned)s)) {                                                   /* RULE:SLOT_NONCE */
-            if (same(r->nonce[i][s], nonce, 66)) { e->counters[GZ_SIGN_COUNT_DUPLICATES]++; continue; }
+        if (slot_has(r, (int)i, s, GZ_SIGN_SLOT_NONCE)) {                                                    /* RULE:SLOT_NONCE */
+            if (same(r->nonce[SLOT(r, i, s)], nonce, 66)) { e->counters[GZ_SIGN_COUNT_DUPLICATES]++; continue; }
             host_fail(e, r, gz_pset_one(j), GZ_SIGN_WHY_EQUIVOCATION, em); return;
         }
-        memcpy(r->nonce[i][s], nonce, 66);
-        memcpy(r->nonce_sig[i][s], sig, 64);
-        gz_pset_add(&r->have_nonce[i], (unsigned)s);
+        memcpy(r->nonce[SLOT(r, i, s)], nonce, 66);
+        memcpy(r->nonce_sig[SLOT(r, i, s)], sig, 64);
+        slot_add(r, (int)i, s, GZ_SIGN_SLOT_NONCE);
     }
     if (!early) (void)host_nonces_complete(e, r, em);
 }
@@ -2277,20 +2305,20 @@ static void host_partials(gz_sign_t *e, gz_sign_round_t *r, uint8_t j, const gz_
         const uint8_t *p = m->entry[k];
         uint32_t i = be32(p);
         int s = pos_of(&r->def.items[i], j);
-        if (gz_pset_has(&r->have_psig[i], (unsigned)s)) {                                                    /* RULE:SLOT_PSIG */
-            if (same(r->psig[i][s], p + 4, 32)) { e->counters[GZ_SIGN_COUNT_DUPLICATES]++; continue; }
+        if (slot_has(r, (int)i, s, GZ_SIGN_SLOT_PSIG)) {                                                     /* RULE:SLOT_PSIG */
+            if (same(r->psig[SLOT(r, i, s)], p + 4, 32)) { e->counters[GZ_SIGN_COUNT_DUPLICATES]++; continue; }
             host_fail(e, r, gz_pset_one(j), GZ_SIGN_WHY_EQUIVOCATION, em); return;
         }
         set_digest(r, (int)i, sd);
         if (!same(sd, p + 36, 32) ||
             !secp256k1_musig_partial_sig_parse(e->cfg.ctx, &ps, p + 4) ||                  /* RULE:PARSE_PSIG_FIRST */
-            !secp256k1_musig_pubnonce_parse(e->cfg.ctx, &pn, r->nonce[i][s]) ||
+            !secp256k1_musig_pubnonce_parse(e->cfg.ctx, &pn, r->nonce[SLOT(r, i, s)]) ||
             !secp256k1_musig_partial_sig_verify(e->cfg.ctx, &ps, &pn, &pk, &r->cache[i], &r->session[i])) {   /* RULE:VERIFY_PARTIAL */
             host_fail(e, r, gz_pset_one(j), GZ_SIGN_WHY_BAD_PARTIAL, em); return;
         }
         e->counters[GZ_SIGN_COUNT_PSIGS_VERIFIED]++;
-        memcpy(r->psig[i][s], p + 4, 32);
-        gz_pset_add(&r->have_psig[i], (unsigned)s);
+        memcpy(r->psig[SLOT(r, i, s)], p + 4, 32);
+        slot_add(r, (int)i, s, GZ_SIGN_SLOT_PSIG);
     }
     if (none_missing(r, 1) && host_may_release(e, r)) host_combine(e, r, em);
 }
@@ -2328,7 +2356,7 @@ static int holds_nonces_of(const gz_sign_round_t *r, uint8_t j)
     for (int i = 0; i < r->def.n_items; i++) {
         int s = pos_of(&r->def.items[i], j);
         if (r->def.items[i].tier != r->tier || s < 0) continue;
-        if (!gz_pset_has(&r->have_nonce[i], (unsigned)s)) return 0;
+        if (!slot_has(r, i, s, GZ_SIGN_SLOT_NONCE)) return 0;
         any = 1;
     }
     return any;
@@ -2719,7 +2747,7 @@ static void host_tick_resend(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
 static const gz_rmsg_field_t T_STARTED[] = {FX(2, 32), FX(4, 36), FX(6, 1), FX(8, 2), FX(10, 1), FL(12, 4, 1, GZ_SIGN_MAX_ITEMS), FX(14, 33)};
 static const gz_rmsg_field_t T_PROPOSAL[] = {FX(2, 32), FV(4, GZ_RMSG_HEADER, GZ_SIGN_MAX_PROPOSAL)};
 static const gz_rmsg_field_t T_EXPOSURE[] = {FX(2, 32), FX(4, 1), FX(6, 36), FV(8, 60, GZ_SIGN_MAX_FUNDING_TX), FX(10, 32),
-                                             FL(12, 72, 1, GZ_SIGN_MAX_ITEMS), FX(14, 8), FV(16, GZ_RMSG_HEADER, GZ_SIGN_MAX_LIST68_MSG)};
+                                             FL(12, 72, 1, GZ_SIGN_MAX_OWN_ITEMS), FX(14, 8), FV(16, GZ_RMSG_HEADER, GZ_SIGN_MAX_LIST68_MSG)};   /* RULE:EXPOSURE_READER_OWN */
 static const gz_rmsg_field_t T_SIGNED[] = {FX(2, 32), FX(4, 1), FL(6, 68, 1, GZ_SIGN_MAX_ITEMS), OV(8, GZ_RMSG_HEADER, GZ_SIGN_MAX_LIST68_MSG)};
 static const gz_rmsg_field_t T_COMPLETED[] = {FX(2, 32), FV(4, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG),
                                               OV(6, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG), OX(8, 4),

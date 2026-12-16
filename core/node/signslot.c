@@ -658,7 +658,7 @@ int gz_sg_d2_held(gz_node_t *c, const gz_sign_round_t *r, size_t *n_nodes)
     const gz_tree_proposal_t *p;
     const slot_t *s;
     int i;
-    if (!d || !r || !r->def.design2 || r->me < 1 || r->me >= r->def.n_participants || r->def.n_items > GZ_SIGN_MAX_ITEMS) return 0;
+    if (!d || !r || !r->def.design2 || r->me < 1 || r->me >= r->def.n_participants || r->def.n_items > GZ_NODE_MAX_TREE) return 0;
     if ((i = sg_slot(c, r->def.outer_digest)) < 0) return 0;
     s = &c->slots[i];
     if (s->host || !s->lobby.m.have_terms || !s->lobby.m.payout_records) return 0;
@@ -705,7 +705,7 @@ static int sg_def(gz_node_t *c, const gz_terms_outer_t *o, const uint8_t scope[3
     const gz_payouts_t *ps = p->has_distribution && c->sg_d2 ? &c->sg_d2->ps : NULL;
     size_t n_pay = ps ? ps->n : 0;
     if (p->has_distribution && !ps) return 0;
-    if (t->n_nodes < 1 || t->n_nodes > GZ_SIGN_MAX_TREE || (size_t)t->n_nodes + n_pay > GZ_SIGN_MAX_ITEMS) return 0;
+    if (t->n_nodes < 1 || t->n_nodes > GZ_NODE_MAX_TREE || (size_t)t->n_nodes + n_pay > GZ_NODE_MAX_TREE) return 0;
     memcpy(d->chain, o->chain, 32);
     memcpy(d->host_key, o->host_key, 33);
     memcpy(d->outer_digest, scope, 32);
@@ -1293,7 +1293,7 @@ built:
             return sg_refuse_begin(c, h, "sign-begin-refused-close-answer", out);
     }
     if (!d2) p->tier_sizes[0] = c->sg_tree->n_nodes;
-    if ((size_t)p->tier_sizes[0] > GZ_SIGN_MAX_ITEMS) return sg_refuse_begin(c, h, "sign-begin-refused-size", out);
+    if ((size_t)p->tier_sizes[0] > GZ_NODE_MAX_TREE) return sg_refuse_begin(c, h, "sign-begin-refused-size", out);
     if (sg_step_bytes(c->sg_tree, d2 ? &c->sg_d2->ps : NULL, (uint32_t)n) > SG_MAX_STEP_BYTES - 128u * 1024u)
         return sg_refuse_begin(c, h, "sign-begin-refused-size", out);
     memset(&b, 0, sizeof b);

@@ -2057,6 +2057,28 @@ static void test_tree_cap(void)
     w_free(0);
 }
 
+/* Slice 2b piece 3 (SIGNING-64.md 7.2): the engine now signs I = 8N items, but the node keeps its own tree
+ * ceiling, GZ_NODE_MAX_TREE (64), until piece 5. A member node with the engine refuses on receipt terms whose
+ * target's tree passes it (24 members of T1's width-4 shape: 69 transactions), before any seat: no joined
+ * record, no seat. A member without the engine (the stand-in: no cap) takes the same terms and is seated. */
+static void test_tree_cap_member(void)
+{
+    terms_t t;
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);          /* the stand-in host: no cap at its open */
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node(2, 2, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 2; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 24, 3, 3000);
+    CHECK(host_open(&t, 0) == 200);
+    CHECK(member_join(1, &t) == 200 && member_join(2, &t) == 200);
+    w_run(3000, 100);
+    CHECK(h_records_of(&N[1], GZ_REC_JOINED) == 0 && (slot(1, &t) == NULL || !slot(1, &t)->lobby.m.joined));
+    CHECK(h_records_of(&N[2], GZ_REC_JOINED) >= 1 && slot(2, &t) && slot(2, &t)->lobby.m.joined);   /* the control */
+    no_errors(2);
+    w_free(2);
+}
+
 /* The setting at run time (open point 46, command 0x0403, P4.3): a locked
  * member set to AUTO readies; set back to WHEN_UNLOCKED it says unready and
  * leaves the count; a value out of range is refused and changes nothing. */
@@ -8969,12 +8991,33 @@ static void test_unsure_pay_node(void)
     CHECK(gz_fund_guard_state(c->fund, t.scope, NULL) == GZ_FUND_G_LIVE && !gz_fd_payments_stopped(c, t.scope));
     CHECK(gz_fd_payments_unsure(c, t.scope) == 1);                                       /* RULE-NODE:GUARD_UNSURE_WAITS */
     CHECK(fc_invoice_refused(1, "not_live"));                     /* not host_offline: RULE-NODE:GUARD_UNSURE_PAY */
-    /* the chain answers for the funding: the call passes the guard again */
+    /* the chain view tells the funding's watches pending (its block still being linked, link_step) and the tip
+     * synced without them (review A of #274, M-1): pending is no answer, so payments still wait, LIVE */
     ex_tip(ack_tip + 6);
+    memset(&ev.u.chain, 0, sizeof ev.u.chain);
+    ev.u.chain.kind = GZ_CHAIN_WATCH_PENDING;
+    ev.u.chain.is_tx = 1;
+    memcpy(ev.u.chain.txid, ftx, 32);
+    CHECK(w_event(1, &ev) == GZ_OK);
+    memset(&ev.u.chain, 0, sizeof ev.u.chain);
+    ev.u.chain.kind = GZ_CHAIN_WATCH_PENDING;
+    memcpy(ev.u.chain.outpoint.txid, in0, 32);
+    ev.u.chain.outpoint.vout = 1;
+    CHECK(w_event(1, &ev) == GZ_OK);
+    memset(&ev.u.chain, 0, sizeof ev.u.chain);
+    ev.u.chain.kind = GZ_CHAIN_TIP_SYNCED;
+    ev.u.chain.height = ack_tip + 6;
+    CHECK(w_event(1, &ev) == GZ_OK);
+    w_run(2000, 100);
+    CHECK(gz_fund_guard_state(c->fund, t.scope, NULL) == GZ_FUND_G_LIVE && !gz_fd_payments_stopped(c, t.scope));
+    CHECK(gz_fd_payments_unsure(c, t.scope) == 1);
+    CHECK(fc_invoice_refused(1, "not_live"));
+    /* the chain answers for the funding: the call passes the guard again */
+    ex_tip(ack_tip + 7);
     memset(&ev.u.chain, 0, sizeof ev.u.chain);
     ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
     memcpy(ev.u.chain.txid, ftx, 32);
-    ev.u.chain.confirmations = B + 1;
+    ev.u.chain.confirmations = B + 2;
     ev.u.chain.height = ack_tip + 3;
     CHECK(w_event(1, &ev) == GZ_OK);
     w_run(2000, 100);
@@ -10545,6 +10588,7 @@ int main(int argc, char **argv)
     test_join_ready_derive_fails();
     test_refused_ready_closes_gate();
     test_tree_cap();
+    test_tree_cap_member();
     test_may_ack_depth();
     test_route_held();
     test_node_participants_ceiling();

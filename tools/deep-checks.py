@@ -32,7 +32,9 @@ result.json, which the summary job merges.
       tools/valgrind-tests.py runs).
   deep-checks.py regtest-tests BUILD SRC
       The regular expression of the CTest tests that run a script of SRC
-      reading GZ_BITCOIN_BIN (the tests that need a Bitcoin Core node).
+      reading GZ_BITCOIN_BIN, itself or through a module it imports from its
+      own folder (the tests that need a Bitcoin Core node); never an opt-in
+      live test (GZ_LIVE_TESTS).
   deep-checks.py queue --repo OWNER/REPO --run-id ID --event EVENT [--minutes M] [--poll S]
       Wait for this run's turn (the plan's first step): one deep-checks run at
       a time, in the order their attempts started. A schedule run (the nightly
@@ -1057,17 +1059,45 @@ def cmd_tests(args):
     print("^(%s)$" % "|".join(re.escape(n) for n in mine) if mine else "")
 
 
+IMPORT_RX = re.compile(r"^[ \t]*(?:from[ \t]+([A-Za-z_][\w.]*)[ \t]+import\b|import[ \t]+([A-Za-z_][\w., \t]*))", re.M)
+
+
+def needs_node(script, src, seen=None):
+    """1 if test script `script` (a .py under src) needs a Bitcoin Core node: it reads GZ_BITCOIN_BIN itself, or
+    a module it imports from its own folder does (tower_regtest_late reads it through regtest_tower; recoverfix).
+    0 for an opt-in live test (GZ_LIVE_TESTS: the public signet, never a regtest run), and for anything else."""
+    seen = set() if seen is None else seen
+    path = os.path.abspath(script)
+    if path in seen or not path.startswith(src + os.sep) or not os.path.isfile(path):
+        return 0
+    seen.add(path)
+    with open(path, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    if "GZ_LIVE_TESTS" in text:
+        return 0
+    if "GZ_BITCOIN_BIN" in text:
+        return 1
+    for m in IMPORT_RX.finditer(text):
+        names = [m.group(1)] if m.group(1) else [x.strip().split()[0] for x in m.group(2).split(",") if x.strip()]
+        for n in names:
+            if needs_node(os.path.join(os.path.dirname(path), n.split(".")[0] + ".py"), src, seen):
+                return 1
+    return 0
+
+
+def regtest_names(tests, src):
+    """The names of the ctest tests (ctest_info's list) whose .py script needs a node (needs_node), sorted."""
+    names = []
+    for t in tests:
+        if any(a.endswith(".py") and needs_node(a, src) for a in t.get("command") or []):
+            names.append(t["name"])
+    return sorted(names)
+
+
 def cmd_regtest_tests(args):
     build, src = os.path.abspath(args[0]), os.path.abspath(args[1])
-    names = []
-    for t in ctest_info(build).get("tests", []):
-        for a in t.get("command") or []:
-            if a.endswith(".py") and os.path.abspath(a).startswith(src + os.sep) and os.path.isfile(a):
-                with open(a, encoding="utf-8", errors="replace") as f:
-                    if "GZ_BITCOIN_BIN" in f.read():
-                        names.append(t["name"])
-                        break
-    print("^(%s)$" % "|".join(re.escape(n) for n in sorted(names)) if names else "")
+    names = regtest_names(ctest_info(build).get("tests", []), src)
+    print("^(%s)$" % "|".join(re.escape(n) for n in names) if names else "")
 
 
 # --- summary ----------------------------------------------------------------------------

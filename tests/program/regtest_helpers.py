@@ -15,7 +15,8 @@ version a failure, not a narrower run. Exits 77 (skipped) with no bitcoind.
      and refused by the 1 sat/vB nodes for the floor.
   B. Look-alikes (Shim): each answers under its operator name; each reports
      its node's floor as the mempool minimum, so two of them differ (S7 d);
-     the mempool_min control overrides one and clearing it restores it.
+     the mempool_min control overrides one and clearing it restores it;
+     drop_paths drops only the requests on the paths named.
   C. Packages (S12, R8): per node, the zero-fee version-3 parent with its
      240-sat P2A is refused alone by POST /tx and accepted with its
      anchor-only child by POST /txs/package (Core's answer as the real
@@ -130,6 +131,21 @@ def case_shims(shims, specs):
           "B: the other look-alikes are unchanged")
     shims[0].set_mempool_min(None)
     check(abs(shims[0].mempool_min() - specs[0][1]) < 1e-9, "B: cleared, %s reports its node's minimum again" % shims[0].operator)
+    # drop_paths (program_recover_api): only the requests whose path holds a part listed are dropped
+    s = shims[0]
+    tip_hash = s.node.rpc("getbestblockhash")
+    coinbase = s.node.rpc("getblock", tip_hash)["tx"][0]
+    s.control(drop_paths=["/outspend"])
+    code, text, _ = s.get("/blocks/tip/height")
+    try:
+        dropped = s.get("/tx/%s/outspend/0" % coinbase)[0]
+    except OSError:   # closed with no answer
+        dropped = None
+    check(code == 200 and int(text) == s.node.tip() and dropped is None,
+          "B: drop_paths /outspend: the tip answers (%d), a spend lookup is dropped (%s)" % (code, dropped))
+    s.control(drop_paths=None)
+    code, _t, _ = s.get("/tx/%s/outspend/0" % coinbase)
+    check(code == 200, "B: drop_paths cleared, the spend lookup answers again (%d)" % code)
 
 
 def electrs_shape(text, ptxid, ctxid):
