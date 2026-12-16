@@ -276,12 +276,63 @@ static const char *fit_name(int c)
     return c == GZ_VFIT_FITS ? "fits" : c == GZ_VFIT_FITS_NOW_ONLY ? "fits_only_now" : "does_not_fit";
 }
 
-void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r)
+/* 1234567 as "1,234,567" (the plain sentences below). */
+static void sats_text(uint64_t v, char out[32])
+{
+    char d[24];
+    int n = snprintf(d, sizeof d, "%llu", (unsigned long long)v), i, j = 0;
+    for (i = 0; i < n; i++) {
+        if (i && (n - i) % 3 == 0) out[j++] = ',';
+        out[j++] = d[i];
+    }
+    out[j] = 0;
+}
+
+/* A rate in sat/kvB as sat/vB: 100 is "0.1", 10000 is "10". */
+static void rate_text(uint64_t kvb, char out[32])
+{
+    if (kvb % 1000 == 0) snprintf(out, 32, "%llu", (unsigned long long)(kvb / 1000));
+    else {
+        int n = snprintf(out, 32, "%llu.%03llu", (unsigned long long)(kvb / 1000), (unsigned long long)(kvb % 1000));
+        while (n > 0 && out[n - 1] == '0') out[--n] = 0;
+    }
+}
+
+/* One rate's figures (OD-16 (b); terms.md 4.2a "The display"). */
+static void cost_rate_json(gz_jw *w, const gz_exit_cost_rate_t *x)
+{
+    gz_jw_obj(w);
+    gz_jw_kint(w, "feerate", (int64_t)x->feerate);
+    gz_jw_kint(w, "end_date_own_leaf_sat", (int64_t)x->leaf_sat);
+    gz_jw_kint(w, "end_date_own_leaf_pinned_sat", (int64_t)x->leaf_pinned_sat);
+    gz_jw_kint(w, "end_date_shared_sat", (int64_t)x->factory_sat);
+    gz_jw_kint(w, "leave_now_sat", (int64_t)x->leave_now_sat);
+    gz_jw_end_obj(w);
+}
+
+void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uint32_t members, int full)
 {
     gz_exit_cost_t e;
+    gz_tree_t *tree = NULL;
+    gz_payouts_t *ps = NULL;
+    gz_exit_cost_rate_t x[1 + GZ_EXIT_COST_FIXED_RATES];
+    uint64_t rates[1 + GZ_EXIT_COST_FIXED_RATES];
+    uint32_t used = 0;
+    int have = 0;
+    size_t i;
     if (!o || !gz_exit_cost(o, r, &e)) {
         gz_jw_knull(w, "exit_cost");
         return;
+    }
+    if (full) {
+        /* OD-16 (b), 2026-12-13: display only; the tree is built with placeholder keys and dropped */
+        rates[0] = e.planning_feerate;
+        for (i = 0; i < GZ_EXIT_COST_FIXED_RATES; i++) rates[1 + i] = gz_exit_cost_fixed_rates[i];
+        tree = malloc(sizeof *tree);
+        ps = malloc(sizeof *ps);
+        have = tree && ps && gz_exit_cost_rates(o, members, rates, 1 + GZ_EXIT_COST_FIXED_RATES, tree, ps, x, &used);
+        free(tree);
+        free(ps);
     }
     gz_jw_key(w, "exit_cost");
     gz_jw_obj(w);
@@ -296,6 +347,51 @@ void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r)
     gz_jw_kint(w, "leave_alone_pinned_sat", (int64_t)e.leave_alone_pinned_sat);
     gz_jw_kint(w, "worst_sat", (int64_t)gz_exit_cost_worst(&e));
     gz_jw_kbool(w, "commitment_included", 0);
+    if (have) {
+        char a[32], b[32], c[32], rt[32], text[512];
+        /* OD-16 (b): the member's own figures at its planning rate, and at 1, 10 and 50 sat/vB */
+        gz_jw_kint(w, "end_date_own_leaf_sat", (int64_t)x[0].leaf_sat);
+        gz_jw_kint(w, "end_date_own_leaf_pinned_sat", (int64_t)x[0].leaf_pinned_sat);
+        gz_jw_kint(w, "end_date_shared_sat", (int64_t)x[0].factory_sat);
+        gz_jw_kint(w, "shared_members", used);
+        gz_jw_kint(w, "leave_now_sat", (int64_t)x[0].leave_now_sat);
+        gz_jw_kint(w, "receiving_room_sat", (int64_t)x[0].room_sat);
+        gz_jw_kint(w, "receiving_room_with_reserve_sat", (int64_t)x[0].room_with_reserve_sat);
+        gz_jw_kint(w, "host_reserve_sat", 0);          /* none by default (OD-16 (b)); the opt-in is not built */
+        gz_jw_kstr(w, "fees_paid_from", "member");
+        gz_jw_kbool(w, "fees_can_change", 1);
+        gz_jw_key(w, "by_rate");
+        gz_jw_arr(w);
+        for (i = 1; i <= GZ_EXIT_COST_FIXED_RATES; i++) cost_rate_json(w, &x[i]);
+        gz_jw_end_arr(w);
+        gz_jw_knull(w, "now");                          /* no fee estimate in this program yet */
+        gz_jw_kstr(w, "now_missing", "no_fee_estimate");
+        gz_jw_key(w, "plain");
+        gz_jw_arr(w);
+        rate_text(x[0].feerate, rt);
+        sats_text(x[0].leaf_sat, a);
+        sats_text(x[0].leaf_pinned_sat, b);
+        snprintf(text, sizeof text, "If the host leaves your part of the factory alone until the end date, collecting your "
+                 "money could cost you about %s sats in fees at %s sat/vB, taken from your payout (up to %s if someone "
+                 "deliberately delays it).", a, rt, b);
+        gz_jw_str(w, text);
+        sats_text(x[0].factory_sat, a);
+        snprintf(text, sizeof text, "If you alone have to push the shared levels above you, up to %s sats.", a);
+        gz_jw_str(w, text);
+        sats_text(x[0].leave_now_sat, a);
+        snprintf(text, sizeof text, "If you leave alone before the end date: about %s sats at %s sat/vB, which needs "
+                 "coins of yours on chain.", a, rt);
+        gz_jw_str(w, text);
+        sats_text(x[0].room_with_reserve_sat, a);
+        sats_text(x[0].room_sat, c);
+        snprintf(text, sizeof text, "The host keeps no reserve for these fees: they come from your own funds, and they "
+                 "change with the fee market. You can receive up to %s sats; with a host reserve (a join option not in this "
+                 "app yet) it would be %s.", c, a);
+        gz_jw_str(w, text);
+        gz_jw_str(w, "If the host does its duty (moves you, or closes your channel itself before the end date), this "
+                     "costs you nothing.");
+        gz_jw_end_arr(w);
+    }
     gz_jw_end_obj(w);
 }
 
@@ -490,7 +586,7 @@ void gzp_api_lobby_json(gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, int row
      * this node signs these terms as design 2, so no end-date payout is shown for a tree that
      * pays nobody at the end date (INTERIM, rev2nd194 M1). */
     gzp_api_exit_cost_json(w, t.ok && gz_tree_member_profile(&t.o) == GZ_TREE_PROFILE_D2 ? &t.o : NULL,
-                           gzp_api_planning_feerate(a));
+                           gzp_api_planning_feerate(a), 0, !row);
     if (a->answer_replayed) gz_jw_kbool(w, "replayed", 1);
     gz_jw_end_obj(w);
 }

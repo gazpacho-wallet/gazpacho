@@ -1098,6 +1098,88 @@ static void test_exit_cost_conditions(void)
     l.max_exit_cost = 0; CHECK(gz_terms_classify(&t, &c, &l) == GZ_TERMS_FITS);
 }
 
+/* OD-16 (b), 2026-12-13: the exit-cost display (terms.md 4.2a "The display",
+ * test 37; exit.md 5.10; channel.md 6.4). Display only: no fit, no reserve.
+ * The figures are the specs' (terms.md 4.2a's C_leaf 0 / 2,337 / 11,737;
+ * SPARE-LIQUIDITY.md 7's leaving alone 137 / 15,306 / 78,186; exit.md 5.10's
+ * 11,680 and 11,337 pins), and for C_factory an independent model of the
+ * builder and the payouts (funding 804,835 for T1-4, as test_close's VCL1). */
+static void test_exit_cost_display(void)
+{
+    gz_terms_outer_t t;
+    gz_tree_t *tree = malloc(sizeof *tree);
+    gz_payouts_t *ps = malloc(sizeof *ps);
+    gz_exit_cost_rate_t x[4];
+    uint64_t rates[4] = {1000, 10000, 50000, 0};
+    uint32_t used = 99;
+    CHECK(tree && ps);
+    if (!tree || !ps) { free(tree); free(ps); return; }
+    /* The pieces. C_leaf is the channel payout's bump; 0 where the anchor-only child reaches r
+     * (about 1.34 sat/vB on 124 vB: 1,338 sat/kvB reaches, 1,339 does not). */
+    CHECK(gz_exit_cost_leaf(100, 1000) == 0 && gz_exit_cost_leaf(100, 10000) == 2337 && gz_exit_cost_leaf(100, 50000) == 11737);
+    CHECK(gz_exit_cost_leaf(100, 1338) == 0 && gz_exit_cost_leaf(100, 1339) == 302);
+    CHECK(gz_exit_cost_bump(100, 10000, 167) == 2763 && gz_exit_cost_bump(100, 10000, 253) == 3614);
+    CHECK(gz_exit_cost_bump(100, 1000, 253) == 338 && gz_exit_cost_bump(100, 1000, 167) == 0);
+    /* The worst pin beside C_leaf: the host's pinned leaf transaction, 11,680 at 10 sat/vB, above a
+     * stranger's P2A pin (11,337); at 1 sat/vB the stranger's (1,221); none where R reaches r. */
+    CHECK(gz_exit_cost_leaf_pinned(100, 10000) == 11680 && gz_exit_step_cost(100, 10000, 124, 1) == 11337);
+    CHECK(gz_exit_cost_leaf_pinned(100, 50000) == 58360 && gz_exit_cost_leaf_pinned(100, 1000) == 1221);
+    CHECK(gz_exit_cost_leaf_pinned(100000, 10000) == 0);
+    /* channel.md 6.4: C_commit(r, 0) + C_sweep(r): 3,310 + 1,370 at 10 sat/vB; 0 + 137 at 1. */
+    CHECK(gz_exit_cost_commitment(100, 10000) == 3310 + 1370 && gz_exit_cost_commitment(100, 1000) == 137);
+    CHECK(gz_exit_cost_commitment(100, 50000) == 17950 + 6850);
+
+    /* T1-4 at 1, 10 and 50 sat/vB and the default r. */
+    t1_terms(&t);
+    t.minimum = 4; t.target = 4;
+    CHECK(gz_exit_cost_rates(&t, 0, rates, 4, tree, ps, x, &used) && used == 4);
+    CHECK(x[0].feerate == 1000 && x[0].leaf_sat == 0 && x[0].factory_sat == 0 && x[0].leave_now_sat == 137);
+    CHECK(x[1].leaf_sat == 2337 && x[1].leaf_pinned_sat == 11680 && x[1].factory_sat == 2337 && x[1].leave_now_sat == 15306);
+    CHECK(x[2].leaf_sat == 11737 && x[2].factory_sat == 11737 && x[2].leave_now_sat == 78186);
+    CHECK(x[3].feerate == 10000 && x[3].leaf_sat == 2337);            /* 0: the default planning rate */
+    /* The receiving room without the opt-in reserve and with it (channel_sat - C_leaf). */
+    CHECK(x[1].room_sat == 100000 && x[1].room_with_reserve_sat == 97663);
+    CHECK(x[0].room_sat == 100000 && x[0].room_with_reserve_sat == 100000);
+    /* The tree really is the one the member signs: T1-4's funding and its payouts' amounts. */
+    CHECK(tree->n_members == 4 && tree->node[0].spent_amount == 804835);
+    CHECK(gz_payout_amount(ps, &ps->p[0], 1) == 201142 && gz_payout_amount(ps, &ps->p[0], 0) == 201143);
+
+    /* A shared state above the member's own leaf: 23 members ([4, 3]) with 10,000-sat channels at
+     * 50 sat/vB. The distribution transaction (1,070 vB) pays each member only about 15,400 above
+     * its channel, so a member that pushes it alone is 43,556 short: C_factory, shown, while
+     * C_leaf (the reserve's figure) stays 11,737. At 10 sat/vB both are 2,337. */
+    t1_terms(&t);
+    t.n_shapes = 1;
+    t.shapes[0].max_members = 23; t.shapes[0].n_interior = 1; t.shapes[0].interior[0] = 4; t.shapes[0].leaf_kind = 3;
+    t.minimum = 23; t.target = 23; t.channel_sat = 10000;
+    CHECK(gz_exit_cost_rates(&t, 0, rates, 3, tree, ps, x, &used) && used == 23);
+    CHECK(tree->node[0].spent_amount == 679974);
+    CHECK(x[2].leaf_sat == 11737 && x[2].factory_sat == 43556 && x[1].factory_sat == 2337 && x[0].factory_sat == 0);
+    /* a reserve above the channel leaves no room, never a wrapped figure */
+    CHECK(x[2].room_with_reserve_sat == 0 && x[1].room_with_reserve_sat == 7663 && x[2].room_sat == 10000);
+    /* The same terms with 100,000-sat channels: the surplus covers every shared bump. */
+    t.channel_sat = 100000;
+    CHECK(gz_exit_cost_rates(&t, 0, rates, 3, tree, ps, x, &used) && used == 23 && tree->node[0].spent_amount == 6439974);
+    CHECK(x[2].factory_sat == 11737 && x[1].factory_sat == 2337);
+    /* The target (8 members, shape [4, 3]) by default; a live factory's own count when given. */
+    t1_terms(&t);
+    CHECK(gz_exit_cost_rates(&t, 0, rates + 1, 1, tree, ps, x, &used) && used == 8 && tree->node[0].spent_amount == 1609422);
+    CHECK(gz_exit_cost_rates(&t, 4, rates + 1, 1, tree, ps, x, &used) && used == 4 && tree->node[0].spent_amount == 804835);
+
+    /* No figure (zeroed) without a tree, with R or r out of bounds, or missing buffers. */
+    t1_terms(&t);
+    t.n_shapes = 0;
+    CHECK(!gz_exit_cost_rates(&t, 0, rates, 3, tree, ps, x, &used) && used == 0 && x[1].leaf_sat == 0 && x[1].room_sat == 0);
+    t1_terms(&t); t.tree_feerate = 0; CHECK(!gz_exit_cost_rates(&t, 0, rates, 3, tree, ps, x, &used));
+    t1_terms(&t);
+    rates[3] = GZ_EXIT_PLANNING_MAX + 1;
+    CHECK(!gz_exit_cost_rates(&t, 0, rates, 4, tree, ps, x, &used));
+    CHECK(!gz_exit_cost_rates(&t, 0, rates, 3, NULL, ps, x, &used) && !gz_exit_cost_rates(&t, 0, rates, 3, tree, NULL, x, &used));
+    CHECK(!gz_exit_cost_rates(NULL, 0, rates, 3, tree, ps, x, &used));
+    free(tree);
+    free(ps);
+}
+
 int main(void)
 {
     test_fundable();
@@ -1111,6 +1193,7 @@ int main(void)
     test_shapes();
     test_versions_and_classes();
     test_exit_cost_conditions();
+    test_exit_cost_display();
     names();
     test_tree_design();
     return check_done();

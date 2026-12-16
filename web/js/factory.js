@@ -4,7 +4,8 @@
    published funding is not live (spec/local-api.md 22). Slice 1.5 adds the
    host's recovery (15.6) and the member's leaving alone (16.3) as cards here;
    their previews are gz.screens.recover and gz.screens.leave (exits.js).
-   Calls: GET /factories, GET /factories/{id}, GET /factories/{id}/dates. */
+   Calls: GET /factories, GET /factories/{id}, GET /factories/{id}/dates.
+   A member's live factory shows its exit cost (OD-16 (b); exit_cost). */
 (function () {
   "use strict";
   var gz = window.gz, u = gz.util, h = u.h, W = gz.words, ui = gz.ui, api = gz.api;
@@ -72,6 +73,14 @@
       canLeave ? ui.actions(h("a", { class: "btn", href: "#/factory/" + f.id + "/leave", id: "leave-alone" }, "Leave alone")) : null);
   }
 
+  /* OD-16 (b), 2026-12-13: the member's own exit cost in its live factory,
+     the same card as the join screen's, with the current rate when the program
+     has one (16.1 exit_cost; gz.exitCost, lobbies.js). */
+  function exitCostCard(f) {
+    if (f.role === "host" || !f.exit_cost) return null;
+    return h("section", { class: "card", id: "factory-exit-cost" }, gz.exitCost(f.exit_cost, true));
+  }
+
   function trouble(f) {
     var out = [];
     (f.trouble || []).forEach(function (t) {
@@ -99,6 +108,7 @@
           f.role === "host" ? gz.exits.recoveryCard(f) : null,
           f.exit_progress ? gz.exits.leaveCard(f.id, f.exit_progress) : null,
           yours(f),
+          exitCostCard(f),
           h("section", { class: "card", id: "factory-dates" }, h("h2", {}, "Dates"), dates.length ? ui.dates(dates) : h("p", { class: "mute" }, "No dates."),
             doubt ? h("p", { class: "small" }, "Dates are worked out from the clock while the servers disagree, so they may come early, never late.") : null),
           h("section", { class: "card", id: "factory-funding" }, h("h2", {}, "Funding"), ui.facts([

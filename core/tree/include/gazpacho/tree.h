@@ -1004,6 +1004,78 @@ size_t gz_payout_tx_len(const gz_payout_t *p);
 gz_payout_err_t gz_payout_tx(const gz_payouts_t *ps, const gz_payout_t *p, const uint8_t (*scripts)[34], uint8_t *buf,
                              size_t cap, size_t *len, uint8_t txid[32], uint8_t sighash[32]);
 
+/* ----------------------- OD-16 (b): the exit-cost display (display only) */
+
+/* Owner decision OD-16 (b), 2026-12-13: no host reserve by default; the
+ * member's exit cost is shown before joining (terms.md 4.2a "The display";
+ * exit.md 5.10; docs/design-2026-12/SPARE-LIQUIDITY.md 6). These functions
+ * only compute figures to show: nothing here signs, refuses or sizes
+ * anything, and terms.md 9's max_exit_cost still compares gz_exit_cost_worst.
+ * Rates in sat/kvB; R is the terms' tree_feerate.
+ *
+ * A stall state is a point at which the host can stop publishing the
+ * member's path at E; the member then sends the payout (or the distribution
+ * transaction) of size V that pays it `pay`:
+ *   bump(V, r)  = 0 if the keyless anchor-only child (65 vB) on the 240-sat
+ *                 anchor reaches r: (ceil(R V / 1000) + 240) 1000 >= r (V + 65);
+ *                 else max(0, ceil(r (V + 111) / 1000) - ceil(R V / 1000))
+ *   short(s, r) = max(0, bump(V_s, r) - (pay_s - channel_sat))
+ *   C_leaf(r)   = max short over the states that pay this member alone
+ *               = bump(124, r), the channel payout's (it pays channel_sat exactly)
+ *   C_factory(r)= max short over every state, a shared one counted as if this
+ *                 member bumped it alone (fail closed): shown, never reserved
+ * Leaving alone now (U-1): the bumps of the d + 2 tree steps of the costliest
+ * path, plus channel.md 6.4's C_commit(r, 0) + C_sweep(r) at commit_feerate R
+ * (its floor, CN-15, so the largest C_commit).
+ * [MILESTONE-ONLY] MT-64: C_leaf counts the one-member (K = 1) leaf's own
+ * states against a fixed capacity. Real 1.0: in K > 1 leaves the member's
+ * figure is coverage I1 over every frontier of its path
+ * (docs/full-scope/02-liquidity-sales.md 6); C_leaf stays for K = 1 leaves. */
+#define GZ_EXIT_COST_ANCHOR_ONLY_VB   65   /* the keyless child spending the anchor alone */
+#define GZ_EXIT_COST_RELAY_INCR_29    100  /* sat/kvB: Core 29's incremental relay rate (the 11,680 pin) */
+#define GZ_EXIT_COST_COMMIT_VB        197  /* channel.md 6.4 V_cm(0) */
+#define GZ_EXIT_COST_COMMIT_AO_VB     82   /* V_ao */
+#define GZ_EXIT_COST_COMMIT_WC_VB     169  /* V_wc */
+#define GZ_EXIT_COST_COMMIT_ANCHOR    330  /* the member-keyed anchor */
+#define GZ_EXIT_COST_SWEEP_VB         137  /* V_sw */
+#define GZ_EXIT_COST_FIXED_RATES      3    /* 1, 10 and 50 sat/vB, the decision's columns */
+extern const uint64_t gz_exit_cost_fixed_rates[GZ_EXIT_COST_FIXED_RATES];
+
+/* bump(V, r) above, for one pre-signed transaction of `vsize` vB at R. */
+uint64_t gz_exit_cost_bump(uint64_t R, uint64_t r, uint32_t vsize);
+/* C_leaf(r) = bump(124, r). */
+uint64_t gz_exit_cost_leaf(uint64_t R, uint64_t r);
+/* C_leaf's worst pin, shown beside it: the larger of a stranger's P2A pin on
+ * the 124-vB payout (gz_exit_step_cost pinned, 11,337 at T1-4, 10 sat/vB)
+ * and the host's leaf transaction pinned just below r with a 1,000-vB child,
+ * which the kickoff payout's package must replace at Core 29's incremental
+ * rate (11,680); C_leaf itself when the payout's own rate reaches r. */
+uint64_t gz_exit_cost_leaf_pinned(uint64_t R, uint64_t r);
+/* channel.md 6.4: C_commit(r, 0) + C_sweep(r), with f_cm at R. */
+uint64_t gz_exit_cost_commitment(uint64_t R, uint64_t r);
+
+/* The figures at one rate. */
+typedef struct {
+    uint64_t feerate;               /* r */
+    uint64_t leaf_sat;              /* C_leaf: the host left the member's own leaf at E */
+    uint64_t leaf_pinned_sat;       /* its worst pin */
+    uint64_t factory_sat;           /* C_factory: the member alone pushes the shared levels at E */
+    uint64_t leave_now_sat;         /* leaving alone now: tree steps, commitment and sweep */
+    uint64_t room_sat;              /* receiving room without a reserve: channel_sat */
+    uint64_t room_with_reserve_sat; /* with the opt-in reserve C_leaf: channel_sat - C_leaf (0 below) */
+} gz_exit_cost_rate_t;
+
+/* The figures for terms `o` (a design-2 tree) at each of `rates[0..n)`, with
+ * C_factory over every member position of the tree the builder makes at
+ * `members` (0: the terms' target, or the largest count below it the shape
+ * table allows), built here with placeholder keys into the caller's `tree`
+ * and `ps` (amounts do not depend on keys; nothing built here is signed or
+ * kept). *members_used is that count. A rate of 0 is r's default. 1, or 0
+ * with every row zeroed if no tree builds, R is out of bounds or a rate is
+ * above GZ_EXIT_PLANNING_MAX. */
+int gz_exit_cost_rates(const gz_terms_outer_t *o, uint32_t members, const uint64_t *rates, size_t n,
+                       gz_tree_t *tree, gz_payouts_t *ps, gz_exit_cost_rate_t *out, uint32_t *members_used);
+
 /* ------------------------------ design 2: the member's checks (C1 to C3) */
 
 /* Built on tentative owner decisions (2026-12-07); DESIGN-2-BUILD.md 4.1
