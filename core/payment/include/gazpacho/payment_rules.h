@@ -36,8 +36,15 @@ enum {
     GZ_PAY_RULE_DEADLINE = 13,   /* PM-13, PM-D10 (F2): the host's go-on-chain deadlines signalled */
     GZ_PAY_RULE_CREDIT = 14,     /* PM-17, SL2-C5: the payee shows done only once the fulfil's removal is irrevocable
                                     (14, not 12: decision C486, numbers first come, never reused) */
-    GZ_PAY_RULE_FREEZE = 15      /* local-api.md 4.10 IL-5 step 1 (B0-4, B0-13): while the lock is due, no
+    GZ_PAY_RULE_FREEZE = 15,     /* local-api.md 4.10 IL-5 step 1 (B0-4, B0-13): while the lock is due, no
                                     secret is released and no payment is offered; new incoming ones are failed back */
+    /* payment.md Part 2, paying out to the wider network (gazpacho/payment_ext.h) */
+    GZ_PAY_RULE_QUOTE_SIG = 16,  /* PW-4 step 2: the quote verifies under the host's long-term key */
+    GZ_PAY_RULE_QUOTE_FEE = 17,  /* PW-4 step 3: host_fee is the frozen terms' fee, recomputed by the member */
+    GZ_PAY_RULE_QUOTE_TOTAL = 18,/* PW-5: never more than the total the person confirmed */
+    GZ_PAY_RULE_PAY_DELTA = 19,  /* PW-8 step 5, PW-D12: the node's limit leaves K_out before h_in − Δ_in */
+    GZ_PAY_RULE_NODE_TIP = 20,   /* PW-8 step 5, HN-7a: the node's limit counted from the later of the two tips */
+    GZ_PAY_RULE_QUOTE_AMT = 21   /* PW-8 step 3: the add's amount is exactly the quoted amt_in */
 };
 
 #endif

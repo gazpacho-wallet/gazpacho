@@ -9,7 +9,8 @@
 set(GZ_PAY_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_PAY_TESTS ${PROJECT_SOURCE_DIR}/tests/payment)
 set(GZ_PAY_SOURCES ${GZ_PAY_DIR}/pay_engine.c ${GZ_PAY_DIR}/pay_payee.c ${GZ_PAY_DIR}/pay_payer.c
-    ${GZ_PAY_DIR}/pay_forward.c ${GZ_PAY_DIR}/pay_back.c ${GZ_PAY_DIR}/pay_state.c ${GZ_PAY_DIR}/pay_onion.c)
+    ${GZ_PAY_DIR}/pay_forward.c ${GZ_PAY_DIR}/pay_back.c ${GZ_PAY_DIR}/pay_state.c ${GZ_PAY_DIR}/pay_onion.c
+    ${GZ_PAY_DIR}/pay_ext.c)
 
 add_library(gazpacho_payment STATIC ${GZ_PAY_SOURCES})
 set_target_properties(gazpacho_payment PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -61,6 +62,14 @@ gz_pay_test(test_payment_deadline test_payment_deadline.c 13)
 # T-B0-5 items 7 to 9 (local-api.md 4.10, B0-4): the idle lock's controller
 # (core/lock) over the real engines; the freeze's rule-off build (15) shows the
 # release the freeze prevents
+# Slice 5 piece 1 (payment.md Part 2): the signed quote and its arithmetic, a
+# payment out end to end through both sides' checks to a scripted node; the
+# quote is signed with the spec's host test key (signer/tests)
+gz_pay_test(test_payment_ext test_payment_ext.c 7 16 17 18 19 20 21)
+foreach(t test_payment_ext test_payment_ext_off7 test_payment_ext_off16 test_payment_ext_off17 test_payment_ext_off18
+          test_payment_ext_off19 test_payment_ext_off20 test_payment_ext_off21)
+  target_link_libraries(${t} PRIVATE gazpacho_signer_exit_test_keys)
+endforeach()
 gz_pay_test(test_payment_lock test_payment_lock.c 15)
 target_link_libraries(test_payment_lock PRIVATE gazpacho_lock)
 target_link_libraries(test_payment_lock_off15 PRIVATE gazpacho_lock)

@@ -1,0 +1,46 @@
+# Slice 5 piece 1 (payment.md Part 2): the signed quote and its arithmetic, core/payment/pay_ext.c,
+# killed by core/payment/test_payment_ext (tools/mutate-node.py TESTS).
+pay-ext-sig-skip	core/payment/pay_ext.c	!gz_pw_quote_sig_ok(ctx, c->host_id, q)) return	!gz_pw_quote_sig_ok(ctx, c->host_id, q) && 0) return
+pay-ext-chan-match	core/payment/pay_ext.c	memcmp(q->channel_id, channel_id, 32) != 0 ||	0 ||
+pay-ext-hash-match	core/payment/pay_ext.c	memcmp(q->payment_hash, inv->hash, 32) != 0 ||	0 ||
+pay-ext-amt-match	core/payment/pay_ext.c	q->amt_out_msat != inv->amount_msat)	0)
+pay-ext-fee-recompute	core/payment/pay_ext.c	q->host_fee_msat != gz_pay_fee_msat(inv->amount_msat	q->host_fee_msat < gz_pay_fee_msat(inv->amount_msat
+pay-ext-routing-limit	core/payment/pay_ext.c	if (fees > routing_limit_msat)	if (fees > routing_limit_msat + 1u)
+pay-ext-min	core/payment/pay_ext.c	q->amt_out_msat < msat_of(c->payment_min_sat)	q->amt_out_msat < c->payment_min_sat
+pay-ext-max	core/payment/pay_ext.c	q->amt_out_msat > msat_of(c->payment_max_sat)	q->amt_out_msat > msat_of(c->payment_max_sat) + 1000000u
+pay-ext-can-send	core/payment/pay_ext.c	if (amt_in > can_send_msat)	if (amt_in > can_send_msat + 1u)
+pay-ext-budget-floor	core/payment/pay_ext.c	(uint64_t)q->cltv_budget < (uint64_t)inv->c + 1u	(uint64_t)q->cltv_budget < (uint64_t)inv->c
+pay-ext-budget-ceiling	core/payment/pay_ext.c	(int64_t)q->cltv_budget > budget_max(c))	(int64_t)q->cltv_budget > budget_max(c) + 1)
+pay-ext-quote-expiry	core/payment/pay_ext.c	if (now + GZ_PW_MEMBER_MARGIN_S > q->quote_expiry)	if (now > q->quote_expiry)
+pay-ext-member-stop	core/payment/pay_ext.c	if (tip >= c->host_stop_credit || h_in - d_in	if (tip > c->host_stop_credit || h_in - d_in
+pay-ext-member-forceby	core/payment/pay_ext.c	h_in - d_in > c->host_force_by)	h_in - d_in > c->host_force_by + 1u)
+pay-ext-confirmed	core/payment/pay_ext.c	confirmed_msat && amt_in > confirmed_msat)	confirmed_msat && amt_in > confirmed_msat + 1000u)
+pay-ext-check-h-in-pad	core/payment/pay_ext.c	h_in = (uint64_t)tip + q->cltv_budget + d_in + GZ_PAY_PAD;	h_in = (uint64_t)tip + q->cltv_budget + d_in;
+pay-ext-outgoing	core/payment/pay_ext.c	out->outgoing_cltv = (uint32_t)(h_in - d_in);	out->outgoing_cltv = (uint32_t)(h_in - d_in - GZ_PAY_PAD);
+pay-ext-amt-in	core/payment/pay_ext.c	out->amt_in_msat = amt_in;	out->amt_in_msat = q->amt_out_msat + q->host_fee_msat;
+pay-ext-h-in-fn	core/payment/pay_ext.c	cltv_budget + gz_pay_in_delta(n, A, B, M_host) + GZ_PAY_PAD;	cltv_budget + gz_pay_in_delta(n, A, B, M_host);
+pay-ext-pay-delta-fn	core/payment/pay_ext.c	return gz_pay_in_delta(n, A, B, M_host) + K_out;	return gz_pay_in_delta(n, A, B, M_host) + 0 * K_out;
+pay-ext-make-hostfee	core/payment/pay_ext.c	q->host_fee_msat = gz_pay_fee_msat(a->amt_out_msat, c->fee_base_msat, c->fee_ppm);	q->host_fee_msat = gz_pay_fee_msat(a->amt_out_msat, c->fee_base_msat, c->fee_ppm) + 1u;
+pay-ext-make-floor	core/payment/pay_ext.c	if (a->route_cltv < a->c ||	if (a->route_cltv + 1u < a->c ||
+pay-ext-make-ceiling	core/payment/pay_ext.c	(int64_t)budget > budget_max(c)	(int64_t)budget > budget_max(c) + 1
+pay-ext-make-ttl	core/payment/pay_ext.c	q->quote_expiry = now + GZ_PW_QUOTE_TTL;	q->quote_expiry = now + GZ_PW_QUOTE_TTL + 1u;
+pay-ext-make-min	core/payment/pay_ext.c	a->amt_out_msat < msat_of(c->payment_min_sat)	a->amt_out_msat < c->payment_min_sat
+pay-ext-make-max	core/payment/pay_ext.c	a->amt_out_msat > msat_of(c->payment_max_sat)	a->amt_out_msat > msat_of(c->payment_max_sat) + 1000u
+pay-ext-make-budget	core/payment/pay_ext.c	budget = (uint64_t)a->route_cltv + a->K_out;	budget = (uint64_t)a->route_cltv;
+pay-ext-host-chan	core/payment/pay_ext.c	memcmp(q->channel_id, add->channel_id, 32) != 0 || quote_used	quote_used
+pay-ext-host-used	core/payment/pay_ext.c	|| quote_used) return	|| (quote_used && 0)) return
+pay-ext-host-grace	core/payment/pay_ext.c	now > q->quote_expiry + GZ_PW_HOST_GRACE_S)	now > q->quote_expiry + GZ_PW_HOST_GRACE_S + 1u)
+pay-ext-host-amt	core/payment/pay_ext.c	add->amount_msat != q->amt_out_msat	add->amount_msat < q->amt_out_msat
+pay-ext-host-hash	core/payment/pay_ext.c	memcmp(add->payment_hash, q->payment_hash, 32) != 0 ||	0 ||
+pay-ext-host-fwd	core/payment/pay_ext.c	add->amt_to_forward_msat != q->amt_out_msat)	0)
+pay-ext-host-stop	core/payment/pay_ext.c	(tip >= c->host_stop_credit || (int64_t)	(tip > c->host_stop_credit || (int64_t)
+pay-ext-host-forceby	core/payment/pay_ext.c	> (int64_t)c->host_force_by)	> (int64_t)c->host_force_by + 1)
+pay-ext-host-cltvmax	core/payment/pay_ext.c	(uint64_t)add->cltv_expiry > (uint64_t)tip + GZ_PAY_CLTV_MAX)	(uint64_t)add->cltv_expiry > (uint64_t)tip + GZ_PAY_CLTV_MAX + 1u)
+pay-ext-host-skew-ahead	core/payment/pay_ext.c	(uint64_t)node_tip > (uint64_t)tip + GZ_PW_NODE_TIP_SKEW	(uint64_t)node_tip > (uint64_t)tip + GZ_PW_NODE_TIP_SKEW + 1u
+pay-ext-host-skew-behind	core/payment/pay_ext.c	(uint64_t)tip > (uint64_t)node_tip + GZ_PW_NODE_TIP_SKEW)	(uint64_t)tip > (uint64_t)node_tip + GZ_PW_NODE_TIP_SKEW + 1u)
+pay-ext-host-later-tip	core/payment/pay_ext.c	node_tip > tip ? node_tip : tip;	tip;
+pay-ext-host-kout	core/payment/pay_ext.c	 - (GZ_PAY_RULE(GZ_PAY_RULE_PAY_DELTA) ? (int64_t)K_out : 0) - base;	 - (GZ_PAY_RULE(GZ_PAY_RULE_PAY_DELTA) ? (int64_t)K_out * 0 : 0) - base;
+pay-ext-host-floor	core/payment/pay_ext.c	if (limit < (int64_t)iss->inv_c + 1)	if (limit < (int64_t)iss->inv_c)
+pay-ext-host-busy	core/payment/pay_ext.c	if (hash_busy) return	if (hash_busy && 0) return
+pay-ext-bytes-expiry	core/payment/pay_ext.c	p = put_be(p, q->quote_expiry, 8);	p = put_be(p, q->quote_expiry + 1u, 8);
+pay-ext-digest-tag	core/payment/pay_ext.c	gz_sign_tagged_init(&h, "gazpacho/ext-quote");	gz_sign_tagged_init(&h, "gazpacho/ext-quot");
