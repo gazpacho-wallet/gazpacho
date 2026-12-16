@@ -3526,6 +3526,19 @@ static void test_preview_basic(void)
     e = preview(1);
     CHECK(e == GZ_XE_PV_ENDED);                                                 /* nothing_to_recover */
     CHECK(gz_xe_preview_host(NULL, TIP, 1, &PV) == GZ_XE_PV_ARGUMENT);
+    /* The tip synced while one of the engine's own watches (the funding's) is told pending, as after a restart
+     * with link_step (review B of #274, L-b1): still in doubt; once it answers, the preview. */
+    build(4);
+    host_plan(4, NULL);
+    PEND_OP = FUND;
+    PEND_ON = 1;
+    set_plan_only();
+    TIP++;
+    chain_ev(GZ_CHAIN_NEW_TIP, TIP, NULL, NULL, 0);
+    chain_ev(GZ_CHAIN_TIP_SYNCED, TIP, NULL, NULL, 0);
+    CHECK(X.tip_synced && X.n_unsynced == 1 && preview(1) == GZ_XE_PV_IN_DOUBT);
+    release_pending();
+    CHECK(X.n_unsynced == 0 && preview(1) == GZ_XE_PV_OK);
 }
 
 /* The preview against the engine over random trees and random member

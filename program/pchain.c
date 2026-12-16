@@ -805,6 +805,11 @@ int gzp_chain_open(gzp_chain_t *c, const char *const *urls, const char *const *o
     }
     c->max_watches = (uint32_t)wc.max_watches;
     wc.report_synced = true;   /* GZ_CHAIN_WATCH_SYNCED (action.h, WATCHES) */
+    /* Links down to older confirmations, a few headers a pass: a deep one (a guarded funding read again after a
+     * restart, spec/exit.md C-9) is told pending at once and holds back no other engine's synced tip, the exit
+     * engine's among them (the recovery preview, local-api.md 15.6). At the servers' pace (esplora.c,
+     * min_interval_ms) a pass of GZP_CHAIN_LINK_STEP headers takes a few seconds. */
+    wc.link_step = GZP_CHAIN_LINK_STEP;
     wc.interrupt = gz_http_curl_interrupt_hook;
     wc.interrupt_ctx = &c->worker.http;
     if (!(c->w = gz_chainw_new(&wc))) {
