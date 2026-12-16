@@ -14,7 +14,7 @@ b92-zb-split	core/node/zbgate.c	zb_held_tree(&r->def, d2 ? n_nodes : r->def.n_it
 b92-zb-d2-payouts	core/node/zbgate.c	            in.design2_payouts = gz_tree_held_d2_payouts;	            in.design2_payouts = NULL;
 # untested b92-d2-host-interim: killed by program_d2_ready_regtest (no design-2 round: no release-held line)
 b92-d2-host-interim	core/node/signslot.c	    d2 = gz_tree_member_profile(o) == GZ_TREE_PROFILE_D2;	    d2 = 0;
-b92-payout-items	core/node/signslot.c	    for (size_t k = 0; k < n_pay; k++) {	    for (size_t k = 0; k < 0; k++) {
+b92-payout-items	core/node/signslot.c	    for (size_t k = 0; k < n_pay; k++) {	    for (size_t k = n_pay; k < n_pay; k++) {
 b92-reserve-depth	core/node/signslot.c	    want.d = depth;	    want.d = 0xff;
 # untested b92-release-said: killed by program_d2_ready_regtest (no release-held commit0 line)
 b92-release-said	core/node/signslot.c	    if (c->cfg.host && ok != 1 && !sg_same(c->sg_rh_round, r->id, 32)	    if (0 && c->cfg.host && ok != 1 && !sg_same(c->sg_rh_round, r->id, 32)
