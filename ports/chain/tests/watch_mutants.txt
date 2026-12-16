@@ -129,3 +129,10 @@ e-minfee-unscaled ## esplora.c ## if (!gz_json_decimal_scaled(s, val, 3, &rate) 
 e-minfee-unwired ## esplora.c ## .mempool_min = es_mempool_min, ## .mempool_min = NULL,
 c-minfee-not-zeroed ## chain.c ## if (r != GZ_CHAIN_OK) *sat_per_kvb = 0; ## (void)0;
 c-minfee-no-op-invalid ## chain.c ## if (c->ops->mempool_min == NULL) return GZ_CHAIN_UNSUPPORTED; ## if (c->ops->mempool_min == NULL) return GZ_CHAIN_INVALID_ARG;
+w-link-step-per-watch ## watch.c ## e->link_left = e->cfg.link_step;\n    for (size_t k = 0; ## for (size_t k = 0;
+w-link-step-unspent ## watch.c ## if (e->cfg.link_step != 0) e->link_left -= n; ## ;
+w-link-pending-late ## watch.c ## if (r == R_LATER && e->link_waits && w->deferred < GZ_CHAINW_DEFER_PASSES - 1) ## if (0)
+w-link-waits-cut ## watch.c ## e->link_waits = e->cfg.link_step != 0; ## e->link_waits = false;
+w-link-step-unchecked ## watch.c ## if (cfg->link_step > cfg->max_catchup || (cfg->link_step != 0 && !cfg->report_synced)) return false; ## if (0) return false;
+w-link-step-needs-synced ## watch.c ## if (cfg->link_step > cfg->max_catchup || (cfg->link_step != 0 && !cfg->report_synced)) return false; ## if (cfg->link_step > cfg->max_catchup) return false;
+w-link-step-ignored ## watch.c ## if (e->cfg.link_step != 0 && n > e->link_left) n = e->link_left; ## ;
