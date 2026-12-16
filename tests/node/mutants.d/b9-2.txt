@@ -16,7 +16,6 @@ b92-zb-d2-payouts	core/node/zbgate.c	            in.design2_payouts = gz_tree_he
 b92-d2-host-interim	core/node/signslot.c	    d2 = gz_tree_member_profile(o) == GZ_TREE_PROFILE_D2;	    d2 = 0;
 # untested b92-payout-items: killed by program_d2_ready_regtest (the tier's items are the tree's alone: the proposal's tier size differs, every member refuses)
 b92-payout-items	core/node/signslot.c	    for (size_t k = 0; k < n_pay; k++) {	    for (size_t k = 0; k < 0; k++) {
-# untested b92-reserve-depth: killed by program_d2_ready_regtest (field 20 above 4 at T1-4's depths)
 b92-reserve-depth	core/node/signslot.c	    want.d = depth;	    want.d = 0xff;
 # untested b92-release-said: killed by program_d2_ready_regtest (no release-held commit0 line)
 b92-release-said	core/node/signslot.c	    if (c->cfg.host && ok != 1 && !sg_same(c->sg_rh_round, r->id, 32)	    if (0 && c->cfg.host && ok != 1 && !sg_same(c->sg_rh_round, r->id, 32)
@@ -28,7 +27,7 @@ b92-held-leaf-final	core/node/signslot.c	    if (leaf < 0 || !r->have_final[leaf
 b92-reserve-verdict	core/node/signslot.c	    return why == CHP_IDX_OK || why == CHP_IDX_SAME;	    return (void)why, 1;
 b92-reserve-leaf	core/node/signslot.c	gz_tx_txid(c->sg_tree->node[leaf].tx, c->sg_tree->node[leaf].tx_len, want.channel_id);	gz_tx_txid(c->sg_tree->node[0].tx, c->sg_tree->node[0].tx_len, want.channel_id);
 b92-reserve-leaf-bytes	core/node/signslot.c	        !sg_same(r->def.items[leaf].tx, c->sg_tree->node[leaf].tx, c->sg_tree->node[leaf].tx_len))	        0)
-b92-design-one-record	core/node/signslot.c	if (any != both || d2 != both ||	if (d2 != both ||
+b92-design-one-record	core/node/signslot.c	if (any != both || d2 != both ||	if ((void)any, d2 != both ||
 b92-design-profile	core/node/signslot.c	if (any != both || d2 != both ||	if (any != both ||
 b92-d2-held-own	core/node/signslot.c	    d->held.own = (uint32_t)r->me - 1u;	    d->held.own = 0;
 # equivalent b92-kickoff-one-member: the held set's check (gz_tree_held_d2_payouts) has already matched every payout with the rules' own (ps2 is the rules' rebuild), and the rules give the leaf kickoff's payout to its one member, so first == own and count == 1 hold whenever the payout is found (review A of #282, mA)
