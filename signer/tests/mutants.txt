@@ -295,3 +295,20 @@ hold-refused-bound	signer/hold.c	    if (scope_bound(sg, scope)) {   /* keep	   
 # equivalent hold-d2-check: gz_tree_build with profile D2 builds only what gz_tree_d2_tree_check accepts (core/tree's own
 # d2c1-* mutants test the check); kept as defence in depth, as host_sweep keeps its shape checks
 hold-slot-drop	signer/signer.c	    sg_hold_forget(sg, scope);    /* and its design-2 tree hold */\n	
+# B0-6: a member's tower session keys and the backup root on the wallet's signer (signer/tower_session.c;
+# docs/notes/signer-process.md 5.9, SP-8). Killed by test_signer_tower_session.
+tw-session-tower-kind	signer/tower_session.c	if (!gz_sg_tw_kind_is_session(kind)) return GZ_SG_E_KIND;	if (gz_sg_tw_kind_len(kind) == 0) return GZ_SG_E_KIND;
+tw-session-any-length	signer/tower_session.c	if (len != gz_sg_tw_kind_len(kind)) return GZ_SG_E_ARG;	if (len > GZ_SG_TW_PRE_MAX) return GZ_SG_E_ARG;
+tw-session-t-limit	signer/tower_session.c	    if (t >= GZ_SG_TW_T_LIMIT) return GZ_SG_E_ARG;	    if (0) return GZ_SG_E_ARG;
+tw-session-pub-t-limit	signer/tower_session.c	if (t >= GZ_SG_TW_T_LIMIT || (!xonly && !compressed))	if ((!xonly && !compressed))
+tw-session-frozen	signer/tower_session.c	if (sg->cfg.frozen) return GZ_SG_E_EPOCH;	if (0) return GZ_SG_E_EPOCH;
+tw-session-locked-late	signer/tower_session.c	    e = ready(sg);\n    if (e != GZ_SG_OK) return e;\n    if (!sig || !pre) return GZ_SG_E_ARG;	    if (!sig || !pre) return GZ_SG_E_ARG;\n    if (t >= GZ_SG_TW_T_LIMIT) return GZ_SG_E_ARG;\n    e = ready(sg);\n    if (e != GZ_SG_OK) return e;
+tw-session-branch-8	signer/tower_session.c	#define SG_BRANCH_TOWER_SESSION 9u	#define SG_BRANCH_TOWER_SESSION 8u
+tw-session-no-epoch	signer/tower_session.c	SG_BRANCH_TOWER_SESSION, sg->cfg.epoch, t,	SG_BRANCH_TOWER_SESSION, 0, t,
+tw-session-not-zeroed	signer/tower_session.c	    if (sig) memset(sig, 0, 64);\n	    (void)0;\n
+tw-session-pub-not-zeroed	signer/tower_session.c	    if (xonly) memset(xonly, 0, 32);\n    if (compressed) memset(compressed, 0, 33);\n    e = ready(sg);	    e = ready(sg);
+tw-session-frozen-first	signer/tower_session.c	    if (!sg_live(sg)) return GZ_SG_E_ARG;	    if (!sg_live(sg) || sg->cfg.frozen) return sg_live(sg) ? GZ_SG_E_EPOCH : GZ_SG_E_ARG;
+tw-root-epoch-frozen	signer/tower_session.c	    /* no epoch and no frozen check: the seed-only restore reads with it */\n	    if (sg->cfg.frozen) return GZ_SG_E_EPOCH;\n
+tw-root-tag	signer/tower_session.c	"gazpacho/tower-backup-root";	"gazpacho/tower-backup-rooT";
+tw-root-path	signer/tower_session.c	{SG_BRANCH_TOWER_ROOT, 0}	{SG_BRANCH_TOWER_ROOT, 1}
+tw-root-not-zeroed	signer/tower_session.c	    if (root) memset(root, 0, 32);\n	    (void)0;\n

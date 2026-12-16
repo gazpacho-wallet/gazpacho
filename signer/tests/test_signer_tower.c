@@ -1,9 +1,12 @@
 /* The tower keys behind the signer boundary (gazpacho/signer_tower.h;
  * spec/watchtower.md WT-8, gap G25). Outcomes: which keys import, the
- * public keys they give, which messages each role signs, and that every
+ * public keys they give, which messages the tower key signs, and that every
  * signature verifies under the key's x-only public key over the tagged hash
- * of exactly the given preimage (computed here independently). Every
- * refusal leaves a zeroed signature. TEST KEYS ONLY. */
+ * of exactly the given preimage (computed here independently), with fresh
+ * aux_rand (two signatures of one preimage differ: K20). A session key is
+ * never imported (signer-process.md 5.9: the wallet's signer derives it,
+ * test_signer_tower_session.c). Every refusal leaves a zeroed signature.
+ * TEST KEYS ONLY. */
 
 #include "gazpacho/signer_tower.h"
 
@@ -88,12 +91,14 @@ static void test_import(void)
     CHECK(gz_sg_tw_key_import(GZ_SG_TW_ROLE_TOWER, s) == NULL);
     unhex("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141", s, 32);   /* n */
     CHECK(gz_sg_tw_secret_ok(s) == 0);
-    CHECK(gz_sg_tw_key_import(GZ_SG_TW_ROLE_SESSION, s) == NULL);
+    CHECK(gz_sg_tw_key_import(GZ_SG_TW_ROLE_TOWER, s) == NULL);
     s[31] = 0x40;   /* n - 1 */
     CHECK(gz_sg_tw_secret_ok(s) == 1);
-    k = gz_sg_tw_key_import(GZ_SG_TW_ROLE_SESSION, s);
+    k = gz_sg_tw_key_import(GZ_SG_TW_ROLE_TOWER, s);
     CHECK(k != NULL);
     gz_sg_tw_key_free(k);
+    /* a session key is never imported, not even a valid one (5.9) */
+    CHECK(gz_sg_tw_key_import(GZ_SG_TW_ROLE_SESSION, s) == NULL);
     memset(s, 0xff, 32);
     CHECK(gz_sg_tw_secret_ok(s) == 0);
     CHECK(gz_sg_tw_secret_ok(NULL) == 0);
@@ -124,72 +129,59 @@ static void test_import(void)
     gz_sg_tw_key_free(NULL);
 }
 
-/* Each role signs its own kinds, at their exact lengths, and nothing else. */
+/* The tower key signs its three kinds, at their exact lengths, and nothing
+ * else: never a session kind. */
 static void test_sign(const secp256k1_context *ctx)
 {
-    uint8_t ts[32], ms[32], tx[32], mx[32], pre[GZ_SG_TW_PRE_MAX + 2], sig[64], sig2[64], d[32];
-    gz_sg_tw_key *tower, *member;
+    uint8_t ts[32], tx[32], pre[GZ_SG_TW_PRE_MAX + 2], sig[64], sig2[64], d[32];
+    gz_sg_tw_key *tower;
     unsigned kind;
     size_t i;
     for (i = 0; i < sizeof pre; i++) pre[i] = (uint8_t)(i * 7 + 1);
     memset(ts, 0, 32);
     ts[31] = 11;
-    memset(ms, 0, 32);
-    ms[31] = 12;
     tower = gz_sg_tw_key_import(GZ_SG_TW_ROLE_TOWER, ts);
-    member = gz_sg_tw_key_import(GZ_SG_TW_ROLE_SESSION, ms);
-    CHECK(tower && member);
-    CHECK(gz_sg_tw_key_pubkeys(tower, tx, NULL) == 0 && gz_sg_tw_key_pubkeys(member, mx, NULL) == 0);
+    CHECK(tower != NULL);
+    CHECK(gz_sg_tw_key_pubkeys(tower, tx, NULL) == 0);
     for (kind = 1; kind <= 8; kind++) {
         gz_sg_tw_kind k = (gz_sg_tw_kind)kind;
         size_t len = gz_sg_tw_kind_len(k);
-        int tower_kind = kind >= GZ_SG_TW_ACK;
-        gz_sg_tw_key *own = tower_kind ? tower : member, *other = tower_kind ? member : tower;
-        const uint8_t *own_x = tower_kind ? tx : mx;
         tagged(gz_sg_tw_kind_tag(k), pre, len, d);
-        /* the right key, the right length: a signature over TH(tag, pre) */
-        CHECK(gz_sg_tw_sign(own, k, pre, len, sig) == 0);
-        CHECK(verifies(ctx, own_x, d, sig));
-        /* deterministic, as before the move (an answer re-signed is the same) */
-        CHECK(gz_sg_tw_sign(own, k, pre, len, sig2) == 0 && memcmp(sig, sig2, 64) == 0);
-        /* not a signature over the bare preimage's first 32 bytes, nor under the other key */
-        CHECK(!verifies(ctx, own_x, pre, sig));
-        CHECK(!verifies(ctx, tower_kind ? mx : tx, d, sig));
-        /* the other role: refused, zeroed */
-        memset(sig, 9, 64);
-        CHECK(gz_sg_tw_sign(other, k, pre, len, sig) == -1);
-        CHECK(memcmp(sig, ZERO64, 64) == 0);
+        if (kind < GZ_SG_TW_ACK) {
+            /* a session kind under the tower key: refused, zeroed */
+            memset(sig, 9, 64);
+            CHECK(gz_sg_tw_sign(tower, k, pre, len, sig) == -1);
+            CHECK(memcmp(sig, ZERO64, 64) == 0);
+            continue;
+        }
+        /* the right length: a signature over TH(tag, pre) */
+        CHECK(gz_sg_tw_sign(tower, k, pre, len, sig) == 0);
+        CHECK(verifies(ctx, tx, d, sig));
+        /* fresh aux_rand: a second signature differs and verifies too (K20) */
+        CHECK(gz_sg_tw_sign(tower, k, pre, len, sig2) == 0 && memcmp(sig, sig2, 64) != 0);
+        CHECK(verifies(ctx, tx, d, sig2));
+        /* not a signature over the bare preimage's first 32 bytes */
+        CHECK(!verifies(ctx, tx, pre, sig));
         /* one byte short or long: refused, zeroed */
         memset(sig, 9, 64);
-        CHECK(gz_sg_tw_sign(own, k, pre, len - 1, sig) == -1);
+        CHECK(gz_sg_tw_sign(tower, k, pre, len - 1, sig) == -1);
         CHECK(memcmp(sig, ZERO64, 64) == 0);
         memset(sig, 9, 64);
-        CHECK(gz_sg_tw_sign(own, k, pre, len + 1, sig) == -1);
+        CHECK(gz_sg_tw_sign(tower, k, pre, len + 1, sig) == -1);
         CHECK(memcmp(sig, ZERO64, 64) == 0);
         /* a 32-byte "digest" is never signable as such */
-        CHECK(gz_sg_tw_sign(own, k, pre, 32, sig) == -1);
+        CHECK(gz_sg_tw_sign(tower, k, pre, 32, sig) == -1);
         /* no key, no preimage */
         CHECK(gz_sg_tw_sign(NULL, k, pre, len, sig) == -1);
-        CHECK(gz_sg_tw_sign(own, k, NULL, len, sig) == -1);
+        CHECK(gz_sg_tw_sign(tower, k, NULL, len, sig) == -1);
     }
     /* unknown kinds */
     memset(sig, 9, 64);
     CHECK(gz_sg_tw_sign(tower, (gz_sg_tw_kind)0, pre, 0, sig) == -1);
     CHECK(memcmp(sig, ZERO64, 64) == 0);
     CHECK(gz_sg_tw_sign(tower, (gz_sg_tw_kind)9, pre, 32, sig) == -1);
-    CHECK(gz_sg_tw_sign(member, (gz_sg_tw_kind)9, pre, 32, sig) == -1);
     CHECK(gz_sg_tw_sign(tower, GZ_SG_TW_ACK, pre, gz_sg_tw_kind_len(GZ_SG_TW_ACK), NULL) == -1);
-    /* the same secret under the two roles: one public key, disjoint kinds */
-    {
-        gz_sg_tw_key *as_session = gz_sg_tw_key_import(GZ_SG_TW_ROLE_SESSION, ts);
-        uint8_t sx[32];
-        CHECK(as_session && gz_sg_tw_key_pubkeys(as_session, sx, NULL) == 0 && memcmp(sx, tx, 32) == 0);
-        CHECK(gz_sg_tw_sign(as_session, GZ_SG_TW_ACK, pre, 89, sig) == -1);
-        CHECK(gz_sg_tw_sign(tower, GZ_SG_TW_STORE, pre, 53, sig) == -1);
-        gz_sg_tw_key_free(as_session);
-    }
     gz_sg_tw_key_free(tower);
-    gz_sg_tw_key_free(member);
 }
 
 int main(void)

@@ -1,13 +1,16 @@
 /* Test helpers: the tower tests' keys go through signer/ like the program's
  * (gazpacho/signer_tower.h, spec/watchtower.md WT-8). The tests keep raw
- * test secrets (TEST KEYS ONLY) and import them here; nothing in the tests
- * signs or makes a key outside signer/. A request's key is imported for the
- * one signature and freed. */
+ * test secrets (TEST KEYS ONLY): the tower's are imported here as the
+ * service imports its key; a member's requests are signed by signer/'s
+ * test-only library (signer/tests/tw_test_keys.h), since a real session key
+ * is the wallet signer's and is never imported (signer-process.md 5.9).
+ * Nothing in the tests signs or makes a key outside signer/. */
 #ifndef GZ_TESTS_TOWER_TW_SG_H
 #define GZ_TESTS_TOWER_TW_SG_H
 
 #include "gazpacho/signer_tower.h"
 #include "gazpacho/tower.h"
+#include "tw_test_keys.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -76,7 +79,7 @@ static inline void tws_engine_free(gz_tw_engine *e)
 /* The x-only and compressed public keys of a test secret; 0 on success. */
 static inline int tws_pubkeys(const uint8_t sk[32], uint8_t xonly[32], uint8_t compressed[33])
 {
-    gz_sg_tw_key *k = gz_sg_tw_key_import(GZ_SG_TW_ROLE_SESSION, sk);
+    gz_sg_tw_key *k = gz_sg_tw_key_import(GZ_SG_TW_ROLE_TOWER, sk);
     int r = k ? gz_sg_tw_key_pubkeys(k, xonly, compressed) : -1;
     gz_sg_tw_key_free(k);
     return r;
@@ -85,10 +88,7 @@ static inline int tws_pubkeys(const uint8_t sk[32], uint8_t xonly[32], uint8_t c
 /* A member's requests, signed by the session key of test secret sk. */
 static inline void tws_sign(const uint8_t sk[32], gz_sg_tw_kind kind, const uint8_t *pre, size_t len, uint8_t sig[64])
 {
-    gz_sg_tw_key *k = gz_sg_tw_key_import(GZ_SG_TW_ROLE_SESSION, sk);
-    int r = gz_sg_tw_sign(k, kind, pre, len, sig);
-    gz_sg_tw_key_free(k);
-    if (r) abort();
+    if (twtk_session_sign(sk, kind, pre, len, sig)) abort();
 }
 
 static inline void tws_session(const uint8_t sk[32], const uint8_t tower_key[33], const uint8_t session[32],
