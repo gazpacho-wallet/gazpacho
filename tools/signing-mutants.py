@@ -237,6 +237,9 @@ RULES = {
     "D2_ACK_HELD": ("if (n_held == 0 || n_held > GZ_SIGN_MAX_HELD_RECS) {", "if (0) {"),
     "D2_HELD_IN_ACK_BATCH": ("emit_batch(em, recs, 1 + n_held);", "emit_batch(em, recs, 1);"),
     "D2_HOST_RELEASE_ORDER": ("return !r->def.design2 || commit0_ok(e, r, NULL);", "return (void)e, (void)r, 1;"),
+    # SL2-B9 B9-2 (d2-open.md 3.2 R3): the member's channel index reserved before its first partial signature;
+    # killed by test_signing's test_g1_payouts_signed and test_g1_reserve_refused
+    "D2_RESERVE_AT_R3": ("if (r->def.design2 && r->def.purpose == GZ_SIGN_PURPOSE_CREATION && !r->ever_partial) {", "if (0) {"),
 
     # Slice 2b piece 1 (SIGNING-64.md 7.1, 7.6): the host's blamed set read back from round_ended field 8,
     # in either form; killed by test_signing's test_sets_saved

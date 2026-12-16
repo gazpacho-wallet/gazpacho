@@ -648,8 +648,10 @@ gz_status_t chp_index_reserve(gz_node_t *c, const chp_idx_t *want, uint32_t *c_o
     *c_out = ci;
     *why = CHP_IDX_OK;
     {
-        gz_status_t st = save_index(c, slot, out);
-        return st == GZ_OK ? idx_line(out, "chan-index-reserved", want->scope, want->epoch, ci, NULL) : st;
+        /* the line before the save (B9-2): the save is then last, so the creation round's next save (the
+         * exposure record and the partial signatures, R3) is adjacent and joins its batch */
+        gz_status_t st = idx_line(out, "chan-index-reserved", want->scope, want->epoch, ci, NULL);
+        return st == GZ_OK ? save_index(c, slot, out) : st;
     }
 }
 
