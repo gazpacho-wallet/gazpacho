@@ -1234,6 +1234,12 @@ void gz_sg_started(gz_node_t *c)
 }
 
 /* The engine, at the node's init: only with a secp256k1 context (node.h). */
+/* G2 (docs/notes/d2-open.md 3.2 R6; SL2-B9 B9-5): the channel part says whether commitment 0 is stored. */
+static int sg_commit0(void *ctx, const gz_sign_round_t *r, gz_pset_t *missing)
+{
+    return gz_chp_commit0((gz_node_t *)ctx, r, missing);
+}
+
 gz_status_t gz_sg_init(gz_node_t *c)
 {
     gz_sign_config_t sc;
@@ -1270,6 +1276,7 @@ gz_status_t gz_sg_init(gz_node_t *c)
     sc.guard = sg_guard;
     sc.outcome = sg_outcome;
     sc.may_sign = gz_cl_may_sign;   /* without close memory it refuses every close (reason 9) */
+    sc.commit0 = sg_commit0;        /* G2 (B9-5): the channel part's answer; design-2 rounds only */
     sc.hook_ctx = c;
     if (gz_sign_init(c->sign, &sc, &c->ports, c->incarnation) != GZ_OK) return GZ_ERR_ARGUMENT;
     c->sign_on = 1;

@@ -80,6 +80,197 @@ static void open_both(void)
     sim_free(&S);
 }
 
+/* ---- the opening's order (messages.md 14.2; docs/notes/d2-open.md 5; SL2-B9 B9-5) ---- */
+
+/* The next message queued for `nd`, without taking it. */
+static gz_che_msg_t *peek(sim_node_t *nd)
+{
+    return nd->in.head == nd->in.tail ? NULL : &nd->in.m[nd->in.head % SIM_QUEUE];
+}
+
+/* Start both sides and deliver until `nd` holds a message of `type` (not taken). */
+static gz_che_msg_t *open_until(sim_node_t *nd, uint8_t type)
+{
+    int guard = 0;
+    if (sim_call_start(&S, &S.host) != GZ_CHE_OK || sim_call_start(&S, &S.member) != GZ_CHE_OK) return NULL;
+    while (guard++ < 8) {
+        gz_che_msg_t *m = peek(nd);
+        if (m && m->type == type) return m;
+        if (peek(&S.host)) CHECK(sim_deliver(&S, &S.host) == GZ_CHE_OK);
+        else if (peek(&S.member)) CHECK(sim_deliver(&S, &S.member) == GZ_CHE_OK);
+        else return NULL;
+    }
+    return NULL;
+}
+
+static void open_order(void)
+{
+    gz_che_msg_t *m, bad;
+    const gz_che_persist_t *h, *mm;
+    uint32_t i, types[8];
+    gz_che_err_t r;
+    /* the transcript: the host O1, the member O2, the host O3, the member O4 and its ready, the host's ready;
+     * the member sends nothing at its start */
+    CHECK(sim_init(&S, ctx, 1, 1));
+    CHECK(sim_call_start(&S, &S.member) == GZ_CHE_OK && S.member.n_sent == 0 && S.member.n_saves == 0);
+    CHECK(sim_call_start(&S, &S.host) == GZ_CHE_OK && sim_settle(&S) == 0);
+    CHECK(S.host.n_sent == 3 && S.member.n_sent == 3);
+    if (S.host.n_sent == 3 && S.member.n_sent == 3) {
+        CHECK(S.host.sent[0].type == GZ_CHE_MSG_OPEN && S.host.sent[1].type == GZ_CHE_MSG_CREATED &&
+              S.host.sent[2].type == GZ_CHE_MSG_READY);
+        CHECK(S.member.sent[0].type == GZ_CHE_MSG_ACCEPT && S.member.sent[1].type == GZ_CHE_MSG_SIGNED &&
+              S.member.sent[2].type == GZ_CHE_MSG_READY);
+        CHECK(S.host.sent[1].n_htlc == 0 && S.member.sent[1].n_htlc == 0);
+    }
+    /* both commitments 0 complete, the same transactions on both sides; the host's balance the whole */
+    h = sim_last(&S.host);
+    mm = sim_last(&S.member);
+    CHECK(h && mm && h->own_n == 0 && mm->own_n == 0 && h->other_n == 0 && mm->other_n == 0);
+    if (h && mm) {
+        CHECK(memcmp(h->own_txid, mm->other_txid, 32) == 0 && memcmp(mm->own_txid, h->other_txid, 32) == 0);
+        CHECK(memcmp(h->own_txid, mm->own_txid, 32) != 0);
+        CHECK(h->own_state.member_balance == 0 && mm->own_state.member_balance == 0);
+    }
+    /* the member's saves: exactly one, S5 with S1 (its commitment 0 complete, the host's signed); the host's:
+     * its secrets, S1 at O2, S5 at O4 */
+    CHECK(S.member.n_saves == 1 && S.member.saves[0].records == (GZ_CHE_REC_COMMIT0 | GZ_CHE_REC_S1));
+    CHECK(S.host.n_saves == 3 && S.host.saves[0].records == GZ_CHE_REC_LOCAL &&
+          S.host.saves[1].records == GZ_CHE_REC_S1 && S.host.saves[2].records == GZ_CHE_REC_COMMIT0);
+    sim_free(&S);
+
+    /* S5 before funding_signed (OF-8): at O3 the member's call saves first, then sends O4, then ready */
+    CHECK(sim_init(&S, ctx, 1, 1));
+    m = open_until(&S.member, GZ_CHE_MSG_CREATED);
+    CHECK(m != NULL);
+    if (m) {
+        bad = *m;
+        r = gz_che_recv(S.member.e, &bad, &S.out);
+        CHECK(r == GZ_CHE_OK && S.out.n == 3);
+        for (i = 0; i < S.out.n && i < 8; i++) types[i] = S.out.act[i].kind == GZ_CHE_ACT_SAVE ? 0u : S.out.act[i].msg.type;
+        CHECK(S.out.n == 3 && S.out.act[0].kind == GZ_CHE_ACT_SAVE &&
+              S.out.act[0].records == (GZ_CHE_REC_COMMIT0 | GZ_CHE_REC_S1) && types[1] == GZ_CHE_MSG_SIGNED &&
+              types[2] == GZ_CHE_MSG_READY);
+        CHECK(S.out.snap.own_n == 0 && S.out.snap.other_n == 0);
+    }
+    sim_free(&S);
+
+    /* a commitment_signed that would complete commitment 0 (the old stand-in) fails the opening: nothing
+     * completed, nothing signed, nothing saved */
+    CHECK(sim_init(&S, ctx, 1, 1));
+    m = open_until(&S.member, GZ_CHE_MSG_CREATED);
+    CHECK(m != NULL);
+    if (m) {
+        bad = *m;
+        bad.type = GZ_CHE_MSG_COMMIT;
+        CHECK(gz_che_recv(S.member.e, &bad, &S.out) == GZ_CHE_E_FAILED && S.out.n == 0);
+        CHECK(S.member.e->p.failed && S.member.e->p.own_n == GZ_CHE_NONE && S.member.e->p.other_n == GZ_CHE_NONE);
+        /* failed: the real O3 is not taken either */
+        CHECK(gz_che_recv(S.member.e, m, &S.out) == GZ_CHE_E_STATE && S.member.e->p.own_n == GZ_CHE_NONE);
+    }
+    sim_free(&S);
+
+    /* a second open_channel (even the same) fails the member's opening */
+    CHECK(sim_init(&S, ctx, 1, 1));
+    m = open_until(&S.member, GZ_CHE_MSG_OPEN);
+    CHECK(m != NULL);
+    if (m) {
+        bad = *m;
+        CHECK(sim_deliver(&S, &S.member) == GZ_CHE_OK && S.member.n_sent == 1);
+        CHECK(gz_che_recv(S.member.e, &bad, &S.out) == GZ_CHE_E_FAILED && S.out.n == 0 && S.member.e->p.failed);
+    }
+    sim_free(&S);
+
+    /* out of order, each fails the opening with nothing signed: the member given funding_created before
+     * open_channel; the host given funding_signed before accept_channel, an open_channel, or a second
+     * accept_channel */
+    CHECK(sim_init(&S, ctx, 1, 1));
+    m = open_until(&S.member, GZ_CHE_MSG_OPEN);
+    CHECK(m != NULL);
+    if (m) {
+        bad = *m;
+        bad.type = GZ_CHE_MSG_CREATED;
+        CHECK(gz_che_recv(S.member.e, &bad, &S.out) == GZ_CHE_E_FAILED && S.member.e->p.own_n == GZ_CHE_NONE);
+    }
+    sim_free(&S);
+    for (i = 0; i < 3; i++) {
+        CHECK(sim_init(&S, ctx, 1, 1));
+        m = open_until(&S.host, GZ_CHE_MSG_ACCEPT);
+        CHECK(m != NULL);
+        if (m) {
+            bad = *m;
+            if (i == 0) bad.type = GZ_CHE_MSG_SIGNED;
+            if (i == 1) bad.type = GZ_CHE_MSG_OPEN;
+            if (i == 2) CHECK(sim_deliver(&S, &S.host) == GZ_CHE_OK);   /* the real one first */
+            CHECK(gz_che_recv(S.host.e, &bad, &S.out) == GZ_CHE_E_FAILED && S.out.n == 0 && S.host.e->p.failed);
+            CHECK(S.host.e->p.own_n == GZ_CHE_NONE);
+        }
+        sim_free(&S);
+    }
+
+    /* the node's refusal of the opening's terms (gz_che_abort): the channel fails before commitment 0; once
+     * commitment 0 is complete there is no opening left to abort */
+    CHECK(sim_init(&S, ctx, 1, 1));
+    m = open_until(&S.member, GZ_CHE_MSG_OPEN);
+    CHECK(m != NULL);
+    CHECK(gz_che_abort(S.member.e, &S.out) == GZ_CHE_E_FAILED && S.out.n == 0 && S.member.e->p.failed);
+    CHECK(sim_deliver(&S, &S.member) == GZ_CHE_E_STATE && S.member.n_sent == 0);   /* O1 not answered */
+    sim_free(&S);
+    CHECK(sim_init(&S, ctx, 1, 1));
+    CHECK(sim_open(&S));
+    CHECK(gz_che_abort(S.member.e, &S.out) == GZ_CHE_E_STATE && !S.member.e->p.failed);
+    CHECK(gz_che_abort(S.host.e, &S.out) == GZ_CHE_E_STATE && !S.host.e->p.failed);
+    sim_free(&S);
+
+    /* rev280a M-1 (A, B): a wrong partial signature in funding_created (at the member) or funding_signed (at
+     * the host) fails the opening: commitment 0 not completed, nothing saved, no funding_signed or ready */
+    for (i = 0; i < 2; i++) {
+        sim_node_t *nd;
+        uint32_t saves;
+        CHECK(sim_init(&S, ctx, 1, 1));
+        nd = i == 0 ? &S.member : &S.host;
+        m = open_until(nd, i == 0 ? GZ_CHE_MSG_CREATED : GZ_CHE_MSG_SIGNED);
+        CHECK(m != NULL);
+        if (m) {
+            saves = nd->n_saves;
+            bad = *m;
+            bad.psig[7] ^= 0x01;
+            CHECK(gz_che_recv(nd->e, &bad, &S.out) == GZ_CHE_E_FAILED && S.out.n == 0);
+            CHECK(nd->e->p.failed && nd->e->p.own_n == GZ_CHE_NONE && nd->n_saves == saves);
+            /* the real one afterwards is not taken either */
+            CHECK(gz_che_recv(nd->e, m, &S.out) == GZ_CHE_E_STATE && nd->e->p.own_n == GZ_CHE_NONE);
+        }
+        sim_free(&S);
+    }
+
+    /* rev280a L-3 (OF-5): an opening interrupted by a restart is aborted, never resumed. The member restarted
+     * between O2 and O3 (nothing of the opening saved) fails O3; the host restarted between O1 and O4 (its
+     * commitment-0 nonce lost) fails O4 and sends no second open_channel */
+    CHECK(sim_init(&S, ctx, 1, 1));
+    m = open_until(&S.member, GZ_CHE_MSG_CREATED);
+    CHECK(m != NULL && S.member.n_saves == 0);
+    if (m) {
+        bad = *m;
+        CHECK(sim_restart(&S, &S.member));
+        CHECK(gz_che_recv(S.member.e, &bad, &S.out) == GZ_CHE_E_FAILED && S.out.n == 0);
+        CHECK(S.member.e->p.own_n == GZ_CHE_NONE && S.member.n_saves == 0);
+    }
+    sim_free(&S);
+    CHECK(sim_init(&S, ctx, 1, 1));
+    m = open_until(&S.host, GZ_CHE_MSG_SIGNED);
+    CHECK(m != NULL);
+    if (m) {
+        uint32_t sent, saves;
+        bad = *m;
+        CHECK(sim_restart(&S, &S.host));
+        sent = S.host.n_sent;
+        saves = S.host.n_saves;
+        CHECK(gz_che_start(S.host.e, &S.out) == GZ_CHE_E_STATE && S.out.n == 0);   /* no O1 again */
+        CHECK(gz_che_recv(S.host.e, &bad, &S.out) == GZ_CHE_E_FAILED && S.out.n == 0);
+        CHECK(S.host.e->p.own_n == GZ_CHE_NONE && S.host.n_sent == sent && S.host.n_saves == saves);
+    }
+    sim_free(&S);
+}
+
 /* ---- the zero-balance gate (14): nothing credited before it ---- */
 static void gate(void)
 {
@@ -172,7 +363,7 @@ static int other_point(const sim_node_t *nd, uint64_t n, uint8_t pt[33])
     uint64_t k = 0;
     for (i = 0; i < nd->n_sent; i++) {
         const gz_che_msg_t *m = &nd->sent[i];
-        if (m->type == GZ_CHE_MSG_OPEN && n < 2) {
+        if ((m->type == GZ_CHE_MSG_OPEN || m->type == GZ_CHE_MSG_ACCEPT) && n < 2) {
             memcpy(pt, n == 0 ? m->point : m->point1, 33);
             return 1;
         }
@@ -204,7 +395,7 @@ static void after_crash(sim_node_t *nd)
     CHECK(can_close(nd));
     for (i = 0; i < nd->n_sent; i++) {
         const gz_che_msg_t *msg = &nd->sent[i];
-        if (msg->type == GZ_CHE_MSG_COMMIT) commits++;
+        if (msg->type == GZ_CHE_MSG_COMMIT || msg->type == GZ_CHE_MSG_CREATED || msg->type == GZ_CHE_MSG_SIGNED) commits++;
         /* S2 before revoke_and_ack: no secret sent of the latest journaled commitment */
         if (msg->type == GZ_CHE_MSG_REVOKE && p && p->own_n != GZ_CHE_NONE) {
             if (nd == &S.member) {
@@ -474,6 +665,7 @@ int main(void)
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
 #if GZ_CH_RULE_OFF == 0
     open_both();
+    open_order();
     gate();
     payment_round();
     payment_full();

@@ -29,15 +29,28 @@ journal and signer, as two processes over the transport.
      channel_index and channel_open record of the journal, the skipped and
      the reserved ones included.
   7. The journals: the member's channel_index records are exactly c = 1, 2,
-     4 and 8, with the lobby, the round, the key index and state 1 each; the
-     host's c = 1 and 8 with role 1 and the position.
+     4 and 8, with the lobby, the round, the key index and state 1 each, then
+     c = 9 at state 1 and at state 2; the host's c = 1 and 8 with role 1 and
+     the position, then c = 9 at states 1 and 2.
   8. A second channel opened by the test command at lobby A's c = 1 (the
-     reservation names channel X1): after both restart, each side refuses
-     it at the start (chan-index-refused at=start) and does not resume it,
-     while the channel at c = 7 resumes (RULE-NODE:IDX_RECORD_OWNER).
-     It runs before 7's journal checks; it adds no channel_index record.
+     reservation names channel X1) is refused at once on each side
+     (chan-index-refused why=owner, 409; B9-5, rev270a M-2): nothing saved,
+     no channel. Its start-time twin (RULE-NODE:IDX_RECORD_OWNER) is
+     test_node_lobby's crafted journal. It adds no channel_index record.
+  9. B9-5, the opening at its reservation (docs/notes/d2-open.md 4.1, 5):
+     the stand-in channel's id is computed here from the leaf the program
+     builds (its funding script read from case 6's kickoff), both sides
+     reserve it (c = 9 each), and both open it naming the round and the
+     funding outpoint. The four opening messages run (1024, 1026, 1028,
+     1030): commitment 0 is complete on both sides, the same transactions.
+     Each side saves its reservation at state 2 in the same batch as the
+     channel_open carrying the funding outpoint (journal.md 9.2), and the
+     member's commit0 (S5) in a later batch. An opening at a reservation of
+     another round is refused (why=reservation), and one without the
+     outpoint is a bad request. After both restart, the channel resumes.
 
 Usage: chan_index.py <gazpacho-test> <workdir>"""
+import hashlib
 import os
 import shutil
 import struct
@@ -48,8 +61,34 @@ import composite as C  # noqa: E402
 from gzp_harness import Checks, Proc, cmd, dump_journal, kill_all, peer_id  # noqa: E402
 
 check = Checks()
+P2A = bytes.fromhex("51024e73")
+
+
+def sha256d(b):
+    return hashlib.sha256(hashlib.sha256(b).digest()).digest()
+
+
+def ser_tx(ins, outs):
+    """A version-3 transaction without witness, as gz_ch_tx_serialize (witness 0): ins (txid, vout)."""
+    b = (3).to_bytes(4, "little") + bytes([len(ins)])
+    for t, v in ins:
+        b += t + v.to_bytes(4, "little") + b"\x00" + (0xFFFFFFFF).to_bytes(4, "little")
+    b += bytes([len(outs)])
+    for val, sc in outs:
+        b += val.to_bytes(8, "little") + bytes([len(sc)]) + sc
+    return b + (0).to_bytes(4, "little")
+
+
+def standin(spk, parent):
+    """chanpart.c standin_leaf over the kickoff's parent outpoint (txid, u32 big-endian vout): the kickoff,
+    the leaf, and the channel id (the leaf's txid, CN-1)."""
+    kick = ser_tx([(parent[:32], struct.unpack(">I", parent[32:])[0])], [(1000500 + 240, spk), (240, P2A)])
+    leaf = ser_tx([(sha256d(kick), 0)], [(1000500, spk), (240, P2A)])
+    return kick, leaf, sha256d(leaf)
 CH_RESERVE = 0x7e96
 REC_INDEX = 0x0005001c
+REC_OPEN = 0x00050002
+REC_COMMIT0 = 0x00050006
 u32 = lambda v: struct.pack(">I", v)  # noqa: E731
 
 
@@ -209,6 +248,7 @@ def run(exe, work, logs, procs):
     mc.send(cmd(C.CH_OPEN, (12, bytes.fromhex(hkey)), (14, E), (16, u32(11)), (18, u32(7)),
                 (20, bytes.fromhex(hk["factory"])), (22, bp(hk))))
     mo = mc.wait_for(r"node-log chan-opened channel=(\w+) role=member funding=(\w+):0 amount=(\d+)", start=mm)
+    std = mc.wait_for(r"node-log chan-standin channel=\w+ kickoff=([0-9a-f]+) leaf=([0-9a-f]+)", start=mm)
     hc.send(cmd(C.CH_OPEN, (12, bytes.fromhex(mkey)), (14, E), (16, u32(11)), (18, u32(7)),
                 (20, bytes.fromhex(mk["factory"])), (22, bp(mk)), (24, bytes.fromhex(mk["K"])),
                 (26, bytes.fromhex(mk["payout"]))))
@@ -242,9 +282,8 @@ def run(exe, work, logs, procs):
     st = reserve(mc, A, 1, X1, R1, ((24, bytes([3])),))
     check(st[0] == 200 and st[2] == ("same", 1, None), "6: after the restart lobby A's channel still has c = 1 (%s)" % (st,))
 
-    # 8. rev270a M-2 (RULE-NODE:IDX_RECORD_OWNER): a channel opened by the test command at c = 1 in lobby A,
-    # whose reservation names channel X1, is another channel: at the next start its c is refused on both
-    # sides (chan-index-refused at=start) and it is not resumed; the channel at c = 7 resumes
+    # 8. rev270a M-2 (B9-5): a channel opened by the test command at lobby A's c = 1, whose reservation names
+    # channel X1, is another channel: refused at once on both sides, nothing saved
     sh1, _, hk1 = keys(hc, "host", A, 0, 1)
     sm1, _, mk1 = keys(mc, "member", A, 1, 1)
     check(sh1 == 200 and sm1 == 200 and hk1 is not None and mk1 is not None, "8: both sides give c = 1's keys for lobby A")
@@ -253,48 +292,119 @@ def run(exe, work, logs, procs):
     mm, hm = mc.mark(), hc.mark()
     mc.send(cmd(C.CH_OPEN, (12, bytes.fromhex(hkey)), (14, A), (16, u32(1)), (18, u32(1)),
                 (20, bytes.fromhex(hk1["factory"])), (22, bp(hk1))))
-    mo1 = mc.wait_for(r"node-log chan-opened channel=(\w+) role=member funding=(\w+):0 amount=(\d+)", start=mm)
+    rm = mc.wait_for(r"command-result .*status=(\d+)(?: error=(\w+))?", start=mm, timeout=15)
     hc.send(cmd(C.CH_OPEN, (12, bytes.fromhex(mkey)), (14, A), (16, u32(0)), (18, u32(1)),
                 (20, bytes.fromhex(mk1["factory"])), (22, bp(mk1)), (24, bytes.fromhex(mk1["K"])),
                 (26, bytes.fromhex(mk1["payout"]))))
-    ho1 = hc.wait_for(r"node-log chan-opened channel=(\w+) role=host funding=(\w+):0 amount=(\d+)", start=hm)
-    check(mo1 is not None and ho1 is not None and mo1.group(1) != chan and mo1.group(2) == ho1.group(2),
-          "8: a second channel opens at lobby A's c = 1 on both sides (the test command names no channel_id)")
-    if not (mo1 and ho1):
+    rh = hc.wait_for(r"command-result .*status=(\d+)(?: error=(\w+))?", start=hm, timeout=15)
+    for side, pr, r, mark in (("member", mc, rm, mm), ("host", hc, rh, hm)):
+        check(r is not None and r.group(1) == "409" and r.group(2) == "chan_index_refused" and
+              pr.find(r"node-log chan-index-refused c=1 epoch=0 scope=41414141\w* why=owner", start=mark)[1] is not None
+              and pr.find(r"node-log chan-opened", start=mark)[1] is None,
+              "8: the %s refuses at once a channel at lobby A's c = 1 that its reservation does not name" % side)
+
+    # 9. B9-5: the opening at its reservation, the four messages, state 2 with channel_open in one batch
+    if not std or not mo:
+        check(False, "9: case 6's stand-in kickoff is known")
         return
-    chan1 = mo1.group(1)
+    kick6, leaf6 = bytes.fromhex(std.group(1)), bytes.fromhex(std.group(2))
+    spk = kick6[56:90]
+    check(ser_tx([(sha256d(kick6), 0)], [(1000500, spk), (240, P2A)]) == leaf6 and sha256d(leaf6).hex().startswith(chan),
+          "9: the test's serializer rebuilds case 6's leaf and channel id byte for byte")
+    parent9, parent10 = bytes([0x5a]) * 32 + u32(1), bytes([0x5b]) * 32 + u32(2)
+    fop = bytes([0x6b]) * 32 + u32(2)
+    _, _, chan9 = standin(spk, parent9)
+    _, _, chan10 = standin(spk, parent10)
+    R9x, R10x = bytes([0xd9]) * 32, bytes([0xda]) * 32
+    st = reserve(mc, E, 11, chan9, R9x, ((24, bytes([2])),))
+    check(st[0] == 200 and st[2] == ("reserved", 9, None), "9: the member reserves the channel: c = 9 (%s)" % (st,))
+    st = reserve(hc, E, 11, chan9, R9x, ((22, struct.pack(">H", 1)),))
+    check(st[0] == 200 and st[2] == ("reserved", 9, None), "9: the host reserves the channel: c = 9 (%s)" % (st,))
+    sh9, _, hk9 = keys(hc, "host", E, 11, 9)
+    sm9, _, mk9 = keys(mc, "member", E, 11, 9)
+    if not (hk9 and mk9):
+        check(False, "9: both sides give c = 9's keys")
+        return
+    check(hk9["factory"] == hk["factory"] and mk9["factory"] == mk["factory"],
+          "9: the factory keys are the slot's, so case 6's funding script stands")
+
+    def open9(pr, role, key, k, rnd, parent, extra=()):
+        mark = pr.mark()
+        recs = [(12, bytes.fromhex(key)), (14, E), (16, u32(11)), (18, u32(9)), (20, bytes.fromhex(k["factory"])),
+                (22, bp(k))]
+        if role == "host":
+            recs += [(24, bytes.fromhex(mk9["K"])), (26, bytes.fromhex(mk9["payout"]))]
+        recs += [(30, parent), (32, rnd)] + list(extra)
+        pr.send(cmd(C.CH_OPEN, *recs))
+        r = pr.wait_for(r"command-result .*status=(\d+)(?: error=(\w+))?", start=mark, timeout=15)
+        return mark, (r.group(1), r.group(2)) if r else None
+
+    # refused: another round's opening at this reservation; no funding outpoint
+    mark, r = open9(mc, "member", hkey, hk9, R10x, parent9, ((34, fop),))
+    check(r == ("409", "chan_index_refused") and
+          mc.find(r"node-log chan-index-refused c=9 epoch=0 scope=\w+ why=reservation", start=mark)[1] is not None,
+          "9: an opening naming another round is refused at the reservation (%s)" % (r,))
+    mark, r = open9(mc, "member", hkey, hk9, R9x, parent9)
+    check(r == ("400", "bad_request"), "9: an opening at a reservation without the funding outpoint is a bad request (%s)" % (r,))
+    mm, r9m = open9(mc, "member", hkey, hk9, R9x, parent9, ((34, fop),))
+    hm, r9h = open9(hc, "host", mkey, mk9, R9x, parent9, ((34, fop),))
+    c9 = chan9.hex()[:16]
+    check(r9m == ("200", None) and r9h == ("200", None) and
+          mc.find(r"node-log chan-opened channel=%s role=member" % c9, start=mm)[1] is not None and
+          hc.find(r"node-log chan-opened channel=%s role=host" % c9, start=hm)[1] is not None,
+          "9: both sides open the channel at its reservation, its id the leaf's txid (%s %s)" % (r9m, r9h))
+    for pr, mark in ((mc, mm), (hc, hm)):
+        check(pr.find(r"node-log chan-index-used c=9 epoch=0", start=mark)[1] is not None,
+              "9: %s: the reservation is used" % pr.name)
+    hown = hc.wait_for(r"node-log chan-own channel=%s n=0 txid=(\w+)" % c9, start=hm, timeout=20)
+    hoth = hc.wait_for(r"node-log chan-signed-other channel=%s n=0 txid=(\w+)" % c9, start=hm, timeout=20)
+    mown = mc.wait_for(r"node-log chan-own channel=%s n=0 txid=(\w+)" % c9, start=mm, timeout=20)
+    moth = mc.wait_for(r"node-log chan-signed-other channel=%s n=0 txid=(\w+)" % c9, start=mm, timeout=20)
+    check(hown and hoth and mown and moth and hown.group(1) == moth.group(1) and mown.group(1) == hoth.group(1) and
+          hown.group(1) != mown.group(1),
+          "9: commitment 0 complete on both sides: the host's own is the one the member signed, and the reverse")
+    check(not mc.find(r"node-log chan-(failed|drop|open-refused) channel=%s" % c9, start=mm)[1] and
+          not hc.find(r"node-log chan-(failed|drop|open-refused) channel=%s" % c9, start=hm)[1],
+          "9: nothing dropped or refused in the opening")
     mc.stop()
     hc.stop()
     hc = start_host()
-    hres = hc.wait_for(r"node-log chan-resumed channel=%s" % chan, timeout=20)
     port = hc.wait_for(r"listening address=127\.0\.0\.1:(\d+)").group(1)
+    hres = hc.wait_for(r"node-log chan-resumed channel=%s own_n=0 other_n=0" % c9, timeout=20)
     mc = start_member("member-3")
-    mres = mc.wait_for(r"node-log chan-resumed channel=%s" % chan, timeout=20)
-    for side, pr in (("member", mc), ("host", hc)):
-        check(pr.wait_for(r"node-log chan-index-refused channel=%s .*at=start" % chan1, timeout=20) is not None and
-              pr.find(r"node-log chan-resumed channel=%s" % chan1)[1] is None,
-              "8: the %s refuses the channel at lobby A's c = 1 that its reservation does not name: not resumed" % side)
-        check(pr.find(r"node-log chan-index-refused channel=%s" % chan)[1] is None,
-              "8: the %s's channel at c = 7 is not refused" % side)
-    check(hres is not None and mres is not None, "8: the channel at c = 7 resumes on both sides")
-    st = reserve(mc, A, 1, X1, R1, ((24, bytes([3])),))
-    check(st[0] == 200 and st[2] == ("same", 1, None), "8: lobby A's reservation keeps c = 1 (%s)" % (st,))
+    mres = mc.wait_for(r"node-log chan-resumed channel=%s own_n=0 other_n=0" % c9, timeout=20)
+    check(hres is not None and mres is not None, "9: after both restart the channel resumes at commitment 0")
     mc.stop()
     hc.stop()
+    for side in ("member", "host"):
+        batches = [e for e in dump_journal(os.path.join(work, side)) if e[0] == "BTCH"]
+        used = [i for i, e in enumerate(batches) for t, b in e[3]
+                if t == REC_INDEX and tlv_fields(b)[2] == chan9 and tlv_fields(b)[18] == b"\x02"]
+        opens = [i for i, e in enumerate(batches) for t, b in e[3]
+                 if t == REC_OPEN and tlv_fields(b)[2] == chan9 and tlv_fields(b).get(30) == fop]
+        c0 = [i for i, e in enumerate(batches) for t, b in e[3] if t == REC_COMMIT0 and tlv_fields(b)[2] == chan9]
+        check(len(used) == 1 and opens == used,
+              "9: %s: the reservation at state 2 and the channel_open with the funding outpoint, one batch (%s %s)"
+              % (side, used, opens))
+        check(len(c0) == 1 and used and c0[0] > used[0], "9: %s: one commit0 record, after the open (%s)" % (side, c0))
 
     # 7. the journals
     mr = index_records(os.path.join(work, "member"))
     got = [(struct.unpack(">I", r[6])[0], r[10], r[2], r[12], struct.unpack(">I", r[14])[0], r[8], r[18], r.get(20))
            for r in mr]
     want = [(1, A, X1, R1, 1, b"\x02", b"\x01", b"\x03"), (2, B, X2, R2, 3, b"\x02", b"\x01", b"\x02"),
-            (4, D, X3, R3, 7, b"\x02", b"\x01", b"\x00"), (8, F, X5, R5, 9, b"\x02", b"\x01", b"\x01")]
+            (4, D, X3, R3, 7, b"\x02", b"\x01", b"\x00"), (8, F, X5, R5, 9, b"\x02", b"\x01", b"\x01"),
+            (9, E, chan9, R9x, 11, b"\x02", b"\x01", b"\x02"), (9, E, chan9, R9x, 11, b"\x02", b"\x02", b"\x02")]
     check(got == want, "7: the member's journal holds exactly the channel_index records of c = 1, 2, 4 and 8, each "
-          "with its lobby, channel, round, key index, role 2, state 1 and depth (%s)" % (got,))
+          "with its lobby, channel, round, key index, role 2, state 1 and depth, then c = 9 at states 1 and 2 (%s)"
+          % (got,))
     check(all(struct.unpack(">I", r[4])[0] == 0 and 16 not in r for r in mr), "7: epoch 0; no position on a member")
     hr = index_records(os.path.join(work, "host"))
     got = [(struct.unpack(">I", r[6])[0], r[10], r[8], r[16], r[18], 20 in r) for r in hr]
-    check(got == [(1, A, b"\x01", b"\x00\x01", b"\x01", False), (8, F, b"\x01", b"\x00\x02", b"\x01", False)],
-          "7: the host's journal holds c = 1 and 8, role 1, the member's position, no depth (%s)" % (got,))
+    check(got == [(1, A, b"\x01", b"\x00\x01", b"\x01", False), (8, F, b"\x01", b"\x00\x02", b"\x01", False),
+                  (9, E, b"\x01", b"\x00\x01", b"\x01", False), (9, E, b"\x01", b"\x00\x01", b"\x02", False)],
+          "7: the host's journal holds c = 1 and 8, then 9 at states 1 and 2, role 1, the member's position, no depth "
+          "(%s)" % (got,))
 
 
 if __name__ == "__main__":

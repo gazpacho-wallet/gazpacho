@@ -606,8 +606,11 @@ gz_che_err_t gz_che_restore(gz_che_t *e, const gz_che_config_t *cfg, const gz_ch
     return GZ_CHE_OK;
 }
 
-/* The stand-in opening: points 0 and 1 (the host draws and journals its
- * secrets first), the verification nonce for commitment 0. */
+/* The opening (messages.md 14.2; docs/notes/d2-open.md 5, SL2-B9 B9-5): the
+ * host's open_channel (O1) carries its points 0 and 1 (it draws and journals
+ * its secrets first) and its verification nonce for commitment 0. The member
+ * takes no initiative: its accept_channel (O2) answers O1 (recv_open), so its
+ * start sends nothing. */
 gz_che_err_t gz_che_start(gz_che_t *e, gz_che_out_t *out)
 {
     gz_che_msg_t *m;
@@ -616,10 +619,12 @@ gz_che_err_t gz_che_start(gz_che_t *e, gz_che_out_t *out)
     out_reset(out);
     if (frozen(e)) return GZ_CHE_E_FROZEN;   /* CN-18, 13.2 */
     if (e->p.failed || (e->p.open_flags & 1)) return GZ_CHE_E_STATE;
-    if (me(e) == GZ_CH_SIDE_HOST) {
-        if (!host_draw(e, 0) || !host_draw(e, 1)) return GZ_CHE_E_SIGNER;
-        out_save(out, GZ_CHE_REC_LOCAL);
+    if (me(e) == GZ_CH_SIDE_MEMBER) {   /* O2 answers O1 */
+        out_done(e, out);
+        return GZ_CHE_OK;
     }
+    if (!host_draw(e, 0) || !host_draw(e, 1)) return GZ_CHE_E_SIGNER;
+    out_save(out, GZ_CHE_REC_LOCAL);
     if (e->cfg.signer.vnonce(e->cfg.signer.ctx, 0, vn) != 0) return GZ_CHE_E_SIGNER;
     m = out_send(out, GZ_CHE_MSG_OPEN);
     if (!point_of(e, me(e), 0, m->point) || !point_of(e, me(e), 1, m->point1)) return GZ_CHE_E_SIGNER;
@@ -627,6 +632,16 @@ gz_che_err_t gz_che_start(gz_che_t *e, gz_che_out_t *out)
     e->p.open_flags |= 1;
     out_done(e, out);
     return GZ_CHE_OK;
+}
+
+/* This side refuses the opening (channel.md 8.3; messages.md 7.9 reason
+ * 131): the channel fails (13.3), nothing more is signed or sent. */
+gz_che_err_t gz_che_abort(gz_che_t *e, gz_che_out_t *out)
+{
+    if (!e || !out) return GZ_CHE_E_ARG;
+    out_reset(out);
+    if (e->p.own_n != GZ_CHE_NONE) return GZ_CHE_E_STATE;   /* only an opening */
+    return fail(e, out);
 }
 
 /* Sign the other side's next commitment (CN-10, CN-12, CN-13): S1, then the
@@ -741,21 +756,132 @@ gz_che_err_t gz_che_add(gz_che_t *e, uint64_t amount, const uint8_t hash[32], ui
     return GZ_CHE_OK;
 }
 
+/* O1 at the member (messages.md 14.2): the host's points and verification
+ * nonce for its commitment 0; the answer, accept_channel (O2), carries the
+ * member's points 0 and 1 and its verification nonce for its own commitment
+ * 0. A host takes no open_channel; a second one fails the opening. */
 static gz_che_err_t recv_open(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
+{
+    gz_che_msg_t *a;
+    uint8_t vn[66];
+    if (me(e) != GZ_CH_SIDE_MEMBER || (e->p.open_flags & 2)) return fail(e, out);   /* RULE:CH_OPEN_ORDER */
+    memcpy(pt_put(e->p.their_pt, 0)->point, m->point, 33);
+    memcpy(pt_put(e->p.their_pt, 1)->point, m->point1, 33);
+    memcpy(e->p.their_vnonce, m->vnonce, 66);
+    e->p.have_vnonce = 1;
+    e->p.open_flags |= 3;
+    if (e->cfg.signer.vnonce(e->cfg.signer.ctx, 0, vn) != 0) return fail(e, out);
+    a = out_send(out, GZ_CHE_MSG_ACCEPT);
+    if (!point_of(e, me(e), 0, a->point) || !point_of(e, me(e), 1, a->point1)) return fail(e, out);
+    memcpy(a->vnonce, vn, 66);
+    out_done(e, out);
+    return GZ_CHE_OK;
+}
+
+/* O2 at the host: the member's points and nonce; then funding_created (O3),
+ * the host's partial signature on the member's commitment 0, after S1. */
+static gz_che_err_t recv_accept(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
 {
     uint32_t records = 0;
     gz_che_err_t r;
-    if (!(e->p.open_flags & 1) || (e->p.open_flags & 2)) return GZ_CHE_E_STATE;
+    if (me(e) != GZ_CH_SIDE_HOST || !(e->p.open_flags & 1) || (e->p.open_flags & 2))
+        return fail(e, out);   /* RULE:CH_OPEN_ORDER */
     memcpy(pt_put(e->p.their_pt, 0)->point, m->point, 33);
     memcpy(pt_put(e->p.their_pt, 1)->point, m->point1, 33);
     memcpy(e->p.their_vnonce, m->vnonce, 66);
     e->p.have_vnonce = 1;
     e->p.open_flags |= 2;
     out_save(out, 0);
-    r = sign_theirs(e, out, &records);   /* their commitment 0 */
+    r = sign_theirs(e, out, &records);   /* the member's commitment 0 */
     scratch_clear(e);
     if (r != GZ_CHE_OK) return fail(e, out);
     out->act[0].records = records;
+    out->act[out->n - 1].msg.type = GZ_CHE_MSG_CREATED;
+    out_done(e, out);
+    return GZ_CHE_OK;
+}
+
+/* Build this side's commitment n from its own log, check it and the other
+ * side's HTLC signatures, and complete it with the other side's partial
+ * signature (CN-8, CN-14). 1 with e->st, sig and txid set; 0 if any check
+ * or the signer refuses. */
+static int complete_own(gz_che_t *e, uint64_t n, const gz_che_msg_t *m, uint8_t sig[64], uint8_t txid[32])
+{
+    uint32_t nh = 0;
+    if (!build_state(e, me(e), n, &e->st) || gz_ch_check_floor(e->cfg.ctx, &e->st) != GZ_CH_OK ||
+        gz_ch_build_commitment(e->cfg.ctx, &e->st, me(e), &e->commit) != GZ_CH_OK ||
+        gz_ch_build_htlc_txs(e->cfg.ctx, &e->st, &e->commit, e->htlc, GZ_CH_MAX_HTLC, &nh) != GZ_CH_OK)
+        return 0;
+    if (gz_ch_check_rate(&e->commit, e->cfg.tree_rate) != GZ_CH_OK) return 0;   /* CN-15a */
+    if (m->n_htlc != nh ||
+        gz_ch_check_htlc_sigs(e->cfg.ctx, &e->commit, e->htlc, nh, (const uint8_t(*)[64])m->htlc_sig, m->n_htlc) !=
+            GZ_CH_OK)
+        return 0;
+    return e->cfg.signer.complete(e->cfg.signer.ctx, &e->st, n, m->psig, sig, txid) == 0;
+}
+
+/* Commitment n, completed: it replaces n - 1 (e->st holds it). */
+static void take_own(gz_che_t *e, uint64_t n, const gz_che_msg_t *m, const uint8_t sig[64], const uint8_t txid[32])
+{
+    uint32_t i;
+    for (i = 0; i < e->p.n_upd; i++)
+        if (incl(e, &e->p.upd[i], me(e))) e->p.upd[i].m_sig = 1;
+    if (e->p.own_n != GZ_CHE_NONE) memcpy(e->p.own_revoked_txid, e->p.own_txid, 32);
+    e->p.own_state = e->st;
+    memcpy(e->p.own_sig, sig, 64);
+    memcpy(e->p.own_txid, txid, 32);
+    e->p.own_n_htlc = m->n_htlc;
+    memcpy(e->p.own_htlc_sig, m->htlc_sig, sizeof m->htlc_sig);
+    e->p.own_n = n;
+    scratch_clear(e);
+}
+
+/* The nonce for commitment 1, after commitment 0 is complete (channel_ready). */
+static int send_ready(gz_che_t *e, gz_che_out_t *out)
+{
+    gz_che_msg_t *rd;
+    uint8_t vn[66];
+    if (e->cfg.signer.vnonce(e->cfg.signer.ctx, 1, vn) != 0) return 0;
+    rd = out_send(out, GZ_CHE_MSG_READY);
+    memcpy(rd->vnonce, vn, 66);
+    return 1;
+}
+
+/* O3 at the member: its commitment 0 completed with the host's partial
+ * signature, then the host's commitment 0 signed, both in one batch, S5
+ * (channel.md 9.4; d2-open.md OF-8): saved before funding_signed (O4) is
+ * sent, then channel_ready's nonce. */
+static gz_che_err_t recv_created(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
+{
+    uint8_t sig[64], txid[32];
+    uint32_t records = 0;
+    gz_che_err_t r;
+    if (me(e) != GZ_CH_SIDE_MEMBER || !(e->p.open_flags & 2) || e->p.own_n != GZ_CHE_NONE ||
+        e->p.other_n != GZ_CHE_NONE)
+        return fail(e, out);   /* RULE:CH_OPEN_ORDER */
+    if (!complete_own(e, 0, m, sig, txid)) return fail(e, out);
+    take_own(e, 0, m, sig, txid);
+    out_save(out, 0);
+    r = sign_theirs(e, out, &records);   /* the host's commitment 0 */
+    scratch_clear(e);
+    if (r != GZ_CHE_OK) return fail(e, out);
+    out->act[0].records = records | GZ_CHE_REC_COMMIT0;   /* RULE:CH_S5_BEFORE_SIGNED */
+    out->act[out->n - 1].msg.type = GZ_CHE_MSG_SIGNED;
+    if (!send_ready(e, out)) return fail(e, out);
+    out_done(e, out);
+    return GZ_CHE_OK;
+}
+
+/* O4 at the host: its commitment 0 completed and saved, then channel_ready. */
+static gz_che_err_t recv_signed(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
+{
+    uint8_t sig[64], txid[32];
+    if (me(e) != GZ_CH_SIDE_HOST || !(e->p.open_flags & 2) || e->p.own_n != GZ_CHE_NONE || e->p.other_n != 0)
+        return fail(e, out);   /* RULE:CH_OPEN_ORDER */
+    if (!complete_own(e, 0, m, sig, txid)) return fail(e, out);
+    take_own(e, 0, m, sig, txid);
+    out_save(out, GZ_CHE_REC_COMMIT0);
+    if (!send_ready(e, out)) return fail(e, out);
     out_done(e, out);
     return GZ_CHE_OK;
 }
@@ -854,48 +980,22 @@ static gz_che_err_t crossed_or_fail(gz_che_t *e, gz_che_out_t *out)
  * BOLT 2's order, our commitment_signed. */
 static gz_che_err_t recv_commit(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
 {
-    uint64_t n = e->p.own_n == GZ_CHE_NONE ? 0 : e->p.own_n + 1, prev = e->p.own_n;
-    uint32_t nh = 0, i, records;
+    uint64_t n, prev = e->p.own_n;
+    uint32_t i, records;
     uint8_t sig[64], txid[32];
     gz_che_msg_t *rv;
     gz_che_err_t r;
-    if (!(e->p.open_flags & 2) || (n == 0 && e->p.other_n == GZ_CHE_NONE)) return GZ_CHE_E_STATE;
-    if (!build_state(e, me(e), n, &e->st) || gz_ch_check_floor(e->cfg.ctx, &e->st) != GZ_CH_OK ||
-        gz_ch_build_commitment(e->cfg.ctx, &e->st, me(e), &e->commit) != GZ_CH_OK ||
-        gz_ch_build_htlc_txs(e->cfg.ctx, &e->st, &e->commit, e->htlc, GZ_CH_MAX_HTLC, &nh) != GZ_CH_OK)
-        return crossed_or_fail(e, out);
-    if (gz_ch_check_rate(&e->commit, e->cfg.tree_rate) != GZ_CH_OK) return crossed_or_fail(e, out);   /* CN-15a */
-    if (m->n_htlc != nh ||
-        gz_ch_check_htlc_sigs(e->cfg.ctx, &e->commit, e->htlc, nh, (const uint8_t(*)[64])m->htlc_sig, m->n_htlc) !=
-            GZ_CH_OK)
-        return crossed_or_fail(e, out);
-    if (e->cfg.signer.complete(e->cfg.signer.ctx, &e->st, n, m->psig, sig, txid) != 0) return crossed_or_fail(e, out);
+    /* messages.md 14.2: commitment 0 is signed only in funding_created and funding_signed; a
+     * commitment_signed that would complete it fails the opening */
+    if (prev == GZ_CHE_NONE) return fail(e, out);   /* RULE:CH_NO_COMMIT_FOR_0 */
+    n = prev + 1;
+    if (!complete_own(e, n, m, sig, txid)) return crossed_or_fail(e, out);
     /* 7.4: the commitment without the refused updates is complete */
     e->p.crossed = 0;
     drop_refused(e);
 
     /* complete: our commitment n replaces n - 1 */
-    for (i = 0; i < e->p.n_upd; i++)
-        if (incl(e, &e->p.upd[i], me(e))) e->p.upd[i].m_sig = 1;
-    if (prev != GZ_CHE_NONE) memcpy(e->p.own_revoked_txid, e->p.own_txid, 32);
-    e->p.own_state = e->st;
-    memcpy(e->p.own_sig, sig, 64);
-    memcpy(e->p.own_txid, txid, 32);
-    e->p.own_n_htlc = m->n_htlc;
-    memcpy(e->p.own_htlc_sig, m->htlc_sig, sizeof m->htlc_sig);
-    e->p.own_n = n;
-    scratch_clear(e);
-
-    if (n == 0) {   /* the opening's commitment 0 (S5), then the nonce for 1 */
-        gz_che_msg_t *rd;
-        uint8_t vn[66];
-        if (e->cfg.signer.vnonce(e->cfg.signer.ctx, 1, vn) != 0) return fail(e, out);
-        out_save(out, GZ_CHE_REC_COMMIT0);
-        rd = out_send(out, GZ_CHE_MSG_READY);
-        memcpy(rd->vnonce, vn, 66);
-        out_done(e, out);
-        return GZ_CHE_OK;
-    }
+    take_own(e, n, m, sig, txid);
 
     /* revoke_and_ack for prev: its secret, the point and the verification
      * nonce for our next commitment n + 1 */
@@ -1512,6 +1612,9 @@ gz_che_err_t gz_che_recv(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *out)
     case GZ_CHE_MSG_REFUSED: r = recv_refused(e, m, out); break;
     case GZ_CHE_MSG_REESTABLISH: r = recv_reestablish(e, m, out); break;
     case GZ_CHE_MSG_CLOSE: r = recv_close(e, out); break;
+    case GZ_CHE_MSG_ACCEPT: r = recv_accept(e, m, out); break;
+    case GZ_CHE_MSG_CREATED: r = recv_created(e, m, out); break;
+    case GZ_CHE_MSG_SIGNED: r = recv_signed(e, m, out); break;
     default: r = GZ_CHE_E_ARG; break;
     }
     scratch_clear(e);

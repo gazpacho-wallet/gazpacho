@@ -104,13 +104,21 @@ static const rule_t R_ACK[] = {FIX(2, 32, 1), FIX(4, 32, 1), SIG};
 static const rule_t R_ABORT[] = {FIX(2, 32, 1), FIX(4, 2, 1), RANGE(7, 1, 256, 0, CHK_ASCII), FIX(9, 1, 0),
                                  LIST(11, 4, 1, 256, 0), SIG};
 static const rule_t R_ROUND_ID[] = {FIX(2, 32, 1)};
-/* Channel messages (messages.md 14; SL2-E1a): the composite node's stand-in
- * encoding until the opening of messages.md 8.2 is built (core/node
- * chanpart.c). Record 2 the channel id in every one. */
+/* Channel messages (messages.md 14; SL2-E1a): the composite node's encoding
+ * (core/node chanpart.c). Record 2 the channel id in every one. The opening
+ * (14.2; SL2-B9 B9-5): open_channel's and accept_channel's terms, records 20
+ * to 38 (penalty_terms 5 to 41 bytes), and funding_created and
+ * funding_signed, a partial signature each. */
 static const rule_t R_CH_OPEN[] = {FIX(2, 32, 1),  FIX(4, 33, 1),  FIX(6, 33, 1),  FIX(8, 33, 1), FIX(10, 33, 1),
-                                   FIX(12, 33, 1), FIX(14, 33, 1), FIX(16, 33, 1), FIX(18, 66, 1)};
+                                   FIX(12, 33, 1), FIX(14, 33, 1), FIX(16, 33, 1), FIX(18, 66, 1), FIX(20, 2, 1),
+                                   FIX(22, 4, 1),  FIX(24, 2, 1),  FIX(26, 8, 1),
+                                   RANGE(30, 5, 41, 1, CHK_NONE),  FIX(32, 2, 1),  FIX(34, 8, 1), FIX(36, 4, 1),
+                                   FIX(38, 4, 1)};
 static const rule_t R_CH_ACCEPT[] = {FIX(2, 32, 1),  FIX(4, 33, 1),  FIX(8, 33, 1),  FIX(10, 33, 1),
-                                     FIX(12, 33, 1), FIX(14, 33, 1), FIX(16, 33, 1), FIX(18, 66, 1)};
+                                     FIX(12, 33, 1), FIX(14, 33, 1), FIX(16, 33, 1), FIX(18, 66, 1),
+                                     FIX(20, 2, 1),  FIX(24, 2, 1),  FIX(26, 8, 1),
+                                     RANGE(30, 5, 41, 1, CHK_NONE),  FIX(34, 8, 1),  FIX(36, 33, 1)};
+static const rule_t R_CH_PSIG[] = {FIX(2, 32, 1), FIX(4, 98, 1)};
 static const rule_t R_CH_READY[] = {FIX(2, 32, 1), FIX(6, 66, 1)};
 /* rev206b M-2: the payment part's extras (chanpart.c send_msg): an add's BOLT 4
  * onion (12, 1,366 bytes, messages.md 14.4) and the stand-in fail's failure
@@ -157,6 +165,8 @@ static const kind_t KINDS[] = {
     K(GZ_ENV_KIND_CLOSE_CANCEL, DIR_H2M, R_CLOSE_CANCEL),
     K(GZ_ENV_KIND_CH_OPEN, DIR_H2M, R_CH_OPEN),
     K(GZ_ENV_KIND_CH_ACCEPT, DIR_M2H, R_CH_ACCEPT),
+    K(GZ_ENV_KIND_CH_CREATED, DIR_H2M, R_CH_PSIG),
+    K(GZ_ENV_KIND_CH_SIGNED, DIR_M2H, R_CH_PSIG),
     K(GZ_ENV_KIND_CH_READY, DIR_EITHER, R_CH_READY),
     K(GZ_ENV_KIND_CH_ADD, DIR_EITHER, R_CH_ADD),
     K(GZ_ENV_KIND_CH_FULFILL, DIR_EITHER, R_CH_FULFILL),
@@ -178,7 +188,7 @@ static const kind_t KINDS[] = {
 FITS(R_PART); FITS(R_TERMS); FITS(R_JOIN); FITS(R_READY); FITS(R_REASON); FITS(R_STATUS); FITS(R_CHECK);
 FITS(R_START); FITS(R_CANCEL); FITS(R_PROPOSE); FITS(R_NONCES); FITS(R_ALL_NONCES); FITS(R_PARTIALS);
 FITS(R_TIER_RESULT); FITS(R_COMPLETE); FITS(R_ACK); FITS(R_ABORT); FITS(R_ROUND_ID);
-FITS(R_CH_OPEN); FITS(R_CH_ACCEPT); FITS(R_CH_READY); FITS(R_CH_ADD); FITS(R_CH_FULFILL); FITS(R_CH_FAIL);
+FITS(R_CH_OPEN); FITS(R_CH_ACCEPT); FITS(R_CH_PSIG); FITS(R_CH_READY); FITS(R_CH_ADD); FITS(R_CH_FULFILL); FITS(R_CH_FAIL);
 FITS(R_CH_FEE); FITS(R_CH_COMMIT); FITS(R_CH_REVOKE); FITS(R_CH_REESTABLISH); FITS(R_CH_REFUSED); FITS(R_CH_ID);
 
 static const kind_t *find_kind(uint16_t kind)
