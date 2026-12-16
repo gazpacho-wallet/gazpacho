@@ -539,6 +539,9 @@ if(Python3_FOUND)
   # The deep-checks queue (tools/deep-checks.py queue): the nightly run never waits, no two runs wait for each
   # other, a re-run queues by its new start; a dry run against a stand-in gh (GitHub is not called)
   add_test(NAME deep_checks_queue COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_queue.py)
+  # The deep checks' regtest selection (tools/deep-checks.py regtest-tests): a test needs a node when its script, or a
+  # module it imports from its folder, reads GZ_BITCOIN_BIN (tower_regtest_late); never an opt-in live test
+  add_test(NAME deep_checks_regtest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_regtest.py)
   # The zero-balance gate (safety-rule.md 12): its required tests stay, run here from this build and report at
   # least their floors of checks, and channel code lands only gated and with its INTERIM test; then the check
   # itself on throwaway trees.
