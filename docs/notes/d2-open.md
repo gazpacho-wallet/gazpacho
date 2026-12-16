@@ -172,6 +172,7 @@ The round is `signing-round.md` 6's, with G1 and G2 (`DESIGN-2-BUILD.md` 4.1) an
   | 8 | `u8` role (1 host, 2 member) |
   | 10 | `scope` (32) |
   | 12 | `round_id` (32) |
+  | 14 | `u32` the slot's key index: the signer's slot (`scope`, epoch, key index) that c is recorded under at every start (B9-4, D-b94-1; rev270a L-1) |
   | 16 | the member's participant position (`u16`, in the host's records) |
   | 18 | `u8` state: 1 reserved, 2 used (a `channel_open` names it), 3 retired (its attempt Dead, C4(d)). A later state is a new record of the same `channel_id`, and states only rise |
   | 20 | `u8` d: the member's own leaf depth, computed from the proposal checked at R1 (member records; section 8) |

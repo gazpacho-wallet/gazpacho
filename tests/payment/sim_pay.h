@@ -216,12 +216,12 @@ static inline int sp_world(chw_t *w, const secp256k1_context *ctx, const char *t
     if (chw_bind(w, &w->host, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) != GZ_SG_OK ||
         chw_bind(w, &w->member, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) != GZ_SG_OK)
         return 0;
-    if (gz_sg_ch_basepoints(w->host.sg, CHW_C, &w->host.bp) != GZ_SG_OK ||
-        gz_sg_ch_basepoints(w->member.sg, CHW_C, &w->member.bp) != GZ_SG_OK)
+    if (gz_sg_ch_basepoints(w->host.sg, w->host.slot.scope, CHW_C, &w->host.bp) != GZ_SG_OK ||
+        gz_sg_ch_basepoints(w->member.sg, w->member.slot.scope, CHW_C, &w->member.bp) != GZ_SG_OK)
         return 0;
     {
         gz_ch_basepoints_t other;
-        if (gz_sg_ch_basepoints(w->member.sg, CHW_C + 100u, &other) != GZ_SG_OK) return 0;
+        if (gz_sg_ch_basepoints(w->member.sg, w->member.slot.scope, CHW_C + 100u, &other) != GZ_SG_OK) return 0;
         memcpy(w->member_K, other.delayed, 33);
     }
     return 1;
@@ -716,7 +716,8 @@ static inline int sp_signer_restart(chw_t *w, chw_party_t *p, const gz_che_persi
     c.random.fill = chw_fill;
     c.random.ctx = &p->rnd;
     if (gz_signer_init(p->sg, gz_signer_size(), &c) != GZ_SG_OK ||
-        gz_sg_slot_add(p->sg, &p->slot, p->contribution, p->factory) != GZ_SG_OK)
+        gz_sg_slot_add(p->sg, &p->slot, p->contribution, p->factory) != GZ_SG_OK ||
+        gz_sg_ch_index(p->sg, &p->slot, CHW_C) != GZ_SG_OK || gz_sg_ch_index(p->sg, &p->slot, CHW_C + 100u) != GZ_SG_OK)
         return 0;
     w->incarnation++;
     return chw_bind(w, p, last->own_n, last->other_n, last->other_txid) == GZ_SG_OK;

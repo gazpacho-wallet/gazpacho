@@ -62,18 +62,58 @@ static gz_sg_err_t ch_point(const gz_signer_t *sg, const uint8_t key[32], uint8_
 }
 
 /* The checks every channel operation shares: a live signer of `role`, the
- * current epoch not frozen, a hardened channel index. */
-static gz_sg_err_t ch_gate(const gz_signer_t *sg, int role, uint32_t c)
+ * current epoch not frozen, a hardened channel index recorded for the
+ * caller's scope. */
+static gz_sg_err_t ch_gate(const gz_signer_t *sg, int role, const uint8_t *scope, uint32_t c)
 {
-    if (!sg_live(sg)) return GZ_SG_E_ARG;
+    if (!sg_live(sg) || !scope) return GZ_SG_E_ARG;
     if (c == 0 || c >= SG_CH_INDEX_LIMIT) return GZ_SG_E_ARG;
     if (role && (int)sg->cfg.role != role) return GZ_SG_E_KIND;
     if (sg->cfg.frozen) return GZ_SG_E_EPOCH;
     if (sg->cfg.epoch >= SG_CH_INDEX_LIMIT) return GZ_SG_E_INTERNAL;   /* init refused it */
+    /* B9-4 (d2-open.md 4.1): no key of a c not recorded for the caller's scope */
+    if (!sg_ch_recorded(sg, scope, c)) return GZ_SG_E_INDEX;   /* RULE-SG:CH_INDEX_CALLER_SCOPE */
     return GZ_SG_OK;
 }
 
-gz_sg_err_t gz_sg_ch_basepoints(gz_signer_t *sg, uint32_t c, gz_ch_basepoints_t *out)
+int sg_ch_recorded(const gz_signer_t *sg, const uint8_t *scope, uint32_t c)
+{
+    size_t i;
+    for (i = 0; i < GZ_SG_CH_INDEX_MAX; i++) {
+        const sg_ch_index_t *x = &sg->ch_index[i];
+        if (x->used && x->c == c) return !scope || memcmp(x->scope, scope, 32) == 0;   /* one scope per c */
+    }
+    return 0;
+}
+
+gz_sg_err_t gz_sg_ch_index(gz_signer_t *sg, const gz_sg_slot_t *slot, uint32_t c)
+{
+    sg_slot_t *held;
+    sg_ch_index_t *free_one = NULL;
+    size_t i;
+    if (!sg_live(sg) || !slot) return GZ_SG_E_ARG;
+    if (c == 0 || c >= SG_CH_INDEX_LIMIT) return GZ_SG_E_ARG;
+    if (sg->cfg.frozen || slot->epoch != sg->cfg.epoch) return GZ_SG_E_EPOCH;
+    held = sg_find(sg, slot->scope);
+    if (!held || memcmp(&held->slot, slot, sizeof *slot) != 0) return GZ_SG_E_SLOT;
+    for (i = 0; i < GZ_SG_CH_INDEX_MAX; i++) {
+        sg_ch_index_t *x = &sg->ch_index[i];
+        if (!x->used) {
+            if (!free_one) free_one = x;
+            continue;
+        }
+        if (x->c != c) continue;
+        /* RULE-SG:CH_INDEX_ONE_SCOPE (d2-open.md 4.1): one c, one scope */
+        return memcmp(x->scope, slot->scope, 32) == 0 ? GZ_SG_OK : GZ_SG_E_INDEX;
+    }
+    if (!free_one) return GZ_SG_E_SLOT;
+    free_one->used = 1;
+    free_one->c = c;
+    memcpy(free_one->scope, slot->scope, 32);
+    return GZ_SG_OK;
+}
+
+gz_sg_err_t gz_sg_ch_basepoints(gz_signer_t *sg, const uint8_t scope[32], uint32_t c, gz_ch_basepoints_t *out)
 {
     uint8_t key[32];
     uint32_t tail[4];
@@ -82,7 +122,7 @@ gz_sg_err_t gz_sg_ch_basepoints(gz_signer_t *sg, uint32_t c, gz_ch_basepoints_t 
     gz_sg_err_t e;
     if (out) memset(out, 0, sizeof *out);
     if (!out) return GZ_SG_E_ARG;
-    e = ch_gate(sg, 0, c);
+    e = ch_gate(sg, 0, scope, c);
     if (e != GZ_SG_OK) return e;
     if (sg->cfg.role == GZ_SG_ROLE_MEMBER) {
         fam = SG_CH_MEMBER;
@@ -152,15 +192,15 @@ void sg_ch_shachain(const uint8_t seed[32], uint64_t index, uint8_t out[32])
     }
 }
 
-gz_sg_err_t gz_sg_ch_member_point(gz_signer_t *sg, uint32_t c, const uint8_t funding_txid[32], uint32_t vout,
-                                  uint64_t n, uint8_t point[33])
+gz_sg_err_t gz_sg_ch_member_point(gz_signer_t *sg, const uint8_t scope[32], uint32_t c, const uint8_t funding_txid[32],
+                                  uint32_t vout, uint64_t n, uint8_t point[33])
 {
     uint8_t s3[32], seed[32], secret[32];
     uint32_t tail[4];
     gz_sg_err_t e;
     if (point) memset(point, 0, 33);
     if (!point || !funding_txid || n > GZ_SG_CH_MAX_N) return GZ_SG_E_ARG;
-    e = ch_gate(sg, GZ_SG_ROLE_MEMBER, c);
+    e = ch_gate(sg, GZ_SG_ROLE_MEMBER, scope, c);
     if (e != GZ_SG_OK) return e;
     tail[0] = SG_CH_MEMBER;
     tail[1] = sg->cfg.epoch;

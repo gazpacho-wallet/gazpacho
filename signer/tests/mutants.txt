@@ -213,7 +213,7 @@ sweep-preview-index	signer/sweep.c	    e = sweep_unsigned(sg, slot, inputs, n, l
 # killed by test_signer_chan_sign and test_signer_channel, run with the others since this list entry
 chan-own-key	signer/signer.c	slot->epoch,\n                        1u + slot->key_index	slot->epoch,\n                        3u + slot->key_index
 chan-own-branch	signer/signer.c	derive_lobby(sg, sg->cfg.role == GZ_SG_ROLE_HOST ? SG_BRANCH_HOST_LOBBY : SG_BRANCH_LOBBY, slot->epoch,	derive_lobby(sg, SG_BRANCH_LOBBY, slot->epoch,
-chan-gate-live	signer/channel.c	    if (!sg_live(sg)) return GZ_SG_E_ARG;\n    if (c == 0	    if (c == 0
+chan-gate-live	signer/channel.c	    if (!sg_live(sg) || !scope) return GZ_SG_E_ARG;\n    if (c == 0	    if (!scope) return GZ_SG_E_ARG;\n    if (c == 0
 chan-gate-c0	signer/channel.c	    if (c == 0 || c >= SG_CH_INDEX_LIMIT) return GZ_SG_E_ARG;\n    if (role	    if (c >= SG_CH_INDEX_LIMIT) return GZ_SG_E_ARG;\n    if (role
 chan-gate-hard	signer/channel.c	    if (c == 0 || c >= SG_CH_INDEX_LIMIT) return GZ_SG_E_ARG;\n    if (role	    if (c == 0) return GZ_SG_E_ARG;\n    if (role
 chan-gate-role	signer/channel.c	    if (role && (int)sg->cfg.role != role) return GZ_SG_E_KIND;	
@@ -228,7 +228,7 @@ bind-c-zero	signer/chan_sign.c	    if (b->c == 0 || b->c >= 0x80000000u) return 
 bind-c-hard	signer/chan_sign.c	    if (b->c == 0 || b->c >= 0x80000000u) return GZ_SG_E_ARG;	    if (b->c == 0) return GZ_SG_E_ARG;
 bind-frozen	signer/chan_sign.c	    if (sg->cfg.frozen || slot->epoch != sg->cfg.epoch) return GZ_SG_E_EPOCH;\n    held = sg_find	    if (slot->epoch != sg->cfg.epoch) return GZ_SG_E_EPOCH;\n    held = sg_find
 bind-epoch	signer/chan_sign.c	    if (sg->cfg.frozen || slot->epoch != sg->cfg.epoch) return GZ_SG_E_EPOCH;\n    held = sg_find	    if (sg->cfg.frozen) return GZ_SG_E_EPOCH;\n    held = sg_find
-bind-slot-same	signer/chan_sign.c	    if (!held || memcmp(&held->slot, slot, sizeof *slot) != 0) return GZ_SG_E_SLOT;\n    /* G35	    if (!held) return GZ_SG_E_SLOT;\n    /* G35
+bind-slot-same	signer/chan_sign.c	    if (!held || memcmp(&held->slot, slot, sizeof *slot) != 0) return GZ_SG_E_SLOT;\n    /* B9-4 (d2-open.md 4.1): c recorded	    if (!held) return GZ_SG_E_SLOT;\n    /* B9-4 (d2-open.md 4.1): c recorded
 bind-c-once	signer/chan_sign.c	        if (sg->chans[i].used && sg->chans[i].c == b->c) return GZ_SG_E_SLOT;	        if (sg->chans[i].used && sg->chans[i].c == b->c + 1u) return GZ_SG_E_SLOT;
 bind-c-other-scope	signer/chan_sign.c	        if (sg->chans[i].used && sg->chans[i].c == b->c) return GZ_SG_E_SLOT;	        if (sg->chans[i].used && sg->chans[i].c == b->c && memcmp(sg->chans[i].slot.scope, slot->scope, 32) != 0) return GZ_SG_E_SLOT;
 # equivalent bind-other-parse: the bind's parse of the other factory key is repeated by ch_keyagg, which answers the same GZ_SG_E_ARG before anything is bound (the own-equals-other test runs between them, and an unparseable key never equals the signer's own)
@@ -295,6 +295,21 @@ hold-refused-bound	signer/hold.c	    if (scope_bound(sg, scope)) {   /* keep	   
 # equivalent hold-d2-check: gz_tree_build with profile D2 builds only what gz_tree_d2_tree_check accepts (core/tree's own
 # d2c1-* mutants test the check); kept as defence in depth, as host_sweep keeps its shape checks
 hold-slot-drop	signer/signer.c	    sg_hold_forget(sg, scope);    /* and its design-2 tree hold */\n	
+# --- the channel-index register (channel.c, chan_pay.c, chan_sign.c; SL2-B9 B9-4, docs/notes/d2-open.md 4.1,
+# "The signer is told, and refuses a second scope"). Killed by test_signer_channel (index_register) and
+# test_signer_hold (index_binds); idx-pay-member also by test_signer_chan_pay. idx-gate-scope and idx-pay-scope
+# (rev270a M-1: a c recorded for another scope gives no key) by index_register and test_signer_chan_pay.
+idx-gate	signer/channel.c	    if (!sg_ch_recorded(sg, scope, c)) return GZ_SG_E_INDEX;   /* RULE-SG:CH_INDEX_CALLER_SCOPE */	    if (0) return GZ_SG_E_INDEX;   /* RULE-SG:CH_INDEX_CALLER_SCOPE */
+idx-gate-scope	signer/channel.c	    if (!sg_ch_recorded(sg, scope, c)) return GZ_SG_E_INDEX;   /* RULE-SG:CH_INDEX_CALLER_SCOPE */	    if (!sg_ch_recorded(sg, NULL, c)) return GZ_SG_E_INDEX;   /* RULE-SG:CH_INDEX_CALLER_SCOPE */
+idx-one-scope	signer/channel.c	        return memcmp(x->scope, slot->scope, 32) == 0 ? GZ_SG_OK : GZ_SG_E_INDEX;	        return GZ_SG_OK;
+idx-recorded-scope	signer/channel.c	        if (x->used && x->c == c) return !scope || memcmp(x->scope, scope, 32) == 0;	        if (x->used && x->c == c) return (void)scope, 1;
+idx-slot-held	signer/channel.c	    if (!held || memcmp(&held->slot, slot, sizeof *slot) != 0) return GZ_SG_E_SLOT;\n    for (i = 0; i < GZ_SG_CH_INDEX_MAX	    if (0 && (!held || memcmp(&held->slot, slot, sizeof *slot) != 0)) return GZ_SG_E_SLOT;\n    for (i = 0; i < GZ_SG_CH_INDEX_MAX
+idx-epoch	signer/channel.c	    if (sg->cfg.frozen || slot->epoch != sg->cfg.epoch) return GZ_SG_E_EPOCH;\n    held = sg_find(sg, slot->scope);\n    if (!held || memcmp(&held->slot, slot, sizeof *slot) != 0) return GZ_SG_E_SLOT;\n    for	    held = sg_find(sg, slot->scope);\n    if (!held || memcmp(&held->slot, slot, sizeof *slot) != 0) return GZ_SG_E_SLOT;\n    for
+idx-room	signer/channel.c	    if (!free_one) return GZ_SG_E_SLOT;\n    free_one->used = 1;	    if (!free_one) free_one = &sg->ch_index[0];\n    free_one->used = 1;
+idx-pay-member	signer/chan_pay.c	    if (sg->cfg.role == GZ_SG_ROLE_MEMBER && !sg_ch_recorded(sg, scope, c)) return GZ_SG_E_INDEX;	
+idx-pay-scope	signer/chan_pay.c	    if (sg->cfg.role == GZ_SG_ROLE_MEMBER && !sg_ch_recorded(sg, scope, c)) return GZ_SG_E_INDEX;	    if (sg->cfg.role == GZ_SG_ROLE_MEMBER && !sg_ch_recorded(sg, NULL, c)) return GZ_SG_E_INDEX;
+idx-bind-scope	signer/chan_sign.c	    if (!sg_ch_recorded(sg, slot->scope, b->c)) return GZ_SG_E_INDEX;	    if (!sg_ch_recorded(sg, NULL, b->c)) return GZ_SG_E_INDEX;
+idx-bind	signer/chan_sign.c	    if (!sg_ch_recorded(sg, slot->scope, b->c)) return GZ_SG_E_INDEX;	
 # B0-6: a member's tower session keys and the backup root on the wallet's signer (signer/tower_session.c;
 # docs/notes/signer-process.md 5.9, SP-8). Killed by test_signer_tower_session.
 tw-session-tower-kind	signer/tower_session.c	if (!gz_sg_tw_kind_is_session(kind)) return GZ_SG_E_KIND;	if (gz_sg_tw_kind_len(kind) == 0) return GZ_SG_E_KIND;

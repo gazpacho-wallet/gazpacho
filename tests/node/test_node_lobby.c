@@ -978,15 +978,31 @@ static int fc_bind(void *ctx, const gz_chan_bind_t *b, gz_che_signer_t *sg, uint
 }
 
 static void fc_unbind(void *ctx, gz_che_signer_t *sg) { (void)ctx; (void)sg; }
-static int fc_node_id(void *ctx, uint32_t c, uint8_t id[33]) { (void)ctx; return fc_point(9, c, id) ? 0 : 1; }
-static int fc_ecdh(void *ctx, uint32_t c, const uint8_t p[33], uint8_t ss[32]) { (void)ctx; (void)c; (void)p; (void)ss; return 1; }
-static int fc_invoice(void *ctx, uint32_t c, const gz_pay_invoice_t *inv, char *out, size_t cap)
+static int fc_node_id(void *ctx, const uint8_t scope[32], uint32_t c, uint8_t id[33])
 {
-    (void)ctx; (void)c; (void)inv; (void)out; (void)cap;
+    (void)ctx; (void)scope;
+    return fc_point(9, c, id) ? 0 : 1;
+}
+static int fc_ecdh(void *ctx, const uint8_t scope[32], uint32_t c, const uint8_t p[33], uint8_t ss[32])
+{
+    (void)ctx; (void)scope; (void)c; (void)p; (void)ss;
+    return 1;
+}
+static int fc_invoice(void *ctx, const uint8_t scope[32], uint32_t c, const gz_pay_invoice_t *inv, char *out, size_t cap)
+{
+    (void)ctx; (void)scope; (void)c; (void)inv; (void)out; (void)cap;
     return 1;
 }
 
-static const gz_chan_port_t FC_PORT = {NULL, fc_keys, fc_bind, fc_unbind, fc_node_id, fc_ecdh, fc_invoice};
+static int fc_index(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t index, uint32_t c)
+{
+    (void)ctx; (void)scope; (void)epoch; (void)index; (void)c;
+    return 0;
+}
+
+static const gz_chan_port_t FC_PORT = {.ctx = NULL, .keys = fc_keys, .bind = fc_bind, .unbind = fc_unbind,
+                                       .index = fc_index, .node_id = fc_node_id, .onion_ecdh = fc_ecdh,
+                                       .invoice = fc_invoice};
 
 static void w_node_engine(int n, int ident, gz_member_signing_t signing, uint32_t outcome)
 {

@@ -56,6 +56,36 @@ static void fill(void *c, gz_random_purpose_t purpose, uint8_t *out, size_t len)
 static seed_t g_seed;
 static rnd_t g_rnd;
 
+/* the scope record_all records under: the callers' lobby in every per-c call */
+static const uint8_t S_B9[32] = {0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9,
+                                 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9,
+                                 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9};
+
+/* B9-4 (d2-open.md 4.1): every per-c key needs c recorded for a scope the
+ * signer holds. A test signer gets a slot of its own and the indexes the
+ * cases use; a frozen one gets none (the epoch is refused first). */
+static int g_bare;   /* make() records nothing (index_register) */
+static void record_all(gz_signer_t *sg, uint32_t epoch)
+{
+    static const uint32_t cs[] = {1, 2, 3, 4, 5, 6, 9, 0x7FFFFFFFu};
+    gz_sg_slot_t slot;
+    uint8_t cp[33], fp[33];
+    size_t i;
+    memset(&slot, 0, sizeof slot);
+    memset(slot.scope, 0xB9, 32);
+    slot.epoch = epoch;
+    slot.key_index = 40;
+    if (gz_sg_slot_add(sg, &slot, cp, fp) != GZ_SG_OK) {
+        printf("slot add failed\n");
+        exit(2);
+    }
+    for (i = 0; i < sizeof cs / sizeof cs[0]; i++)
+        if (gz_sg_ch_index(sg, &slot, cs[i]) != GZ_SG_OK) {
+            printf("index failed\n");
+            exit(2);
+        }
+}
+
 static gz_signer_t *make(gz_sg_role_t role, gzw_network net, uint32_t epoch, int frozen)
 {
     gz_sg_config_t c;
@@ -75,6 +105,7 @@ static gz_signer_t *make(gz_sg_role_t role, gzw_network net, uint32_t epoch, int
         printf("signer init failed\n");
         exit(2);
     }
+    if (!frozen && !g_bare) record_all(sg, epoch);
     return sg;
 }
 
@@ -195,7 +226,7 @@ static void ckeys(void)
         if (!vec_is(i, &o, 7, "ckey", NULL)) continue;
         host = strcmp(o.w[2], "host") == 0;
         sg = make(host ? GZ_SG_ROLE_HOST : GZ_SG_ROLE_MEMBER, net_of(o.w[1]), (uint32_t)strtoul(o.w[3], NULL, 10), 0);
-        CHECK(gz_sg_ch_basepoints(sg, (uint32_t)strtoul(o.w[4], NULL, 10), &bp) == GZ_SG_OK);
+        CHECK(gz_sg_ch_basepoints(sg, S_B9, (uint32_t)strtoul(o.w[4], NULL, 10), &bp) == GZ_SG_OK);
         if (strcmp(o.w[5], "revocation") == 0) got = bp.revocation;
         else if (strcmp(o.w[5], "delayed") == 0) got = bp.delayed;
         else if (strcmp(o.w[5], "htlc") == 0) got = bp.htlc;
@@ -216,7 +247,7 @@ static void ckeys(void)
         gz_ch_basepoints_t a, b;
         const uint8_t *k[9];
         int x, y, distinct = 1;
-        CHECK(gz_sg_ch_basepoints(h, 1, &a) == GZ_SG_OK && gz_sg_ch_basepoints(m, 1, &b) == GZ_SG_OK);
+        CHECK(gz_sg_ch_basepoints(h, S_B9, 1, &a) == GZ_SG_OK && gz_sg_ch_basepoints(m, S_B9, 1, &b) == GZ_SG_OK);
         k[0] = a.revocation; k[1] = a.delayed; k[2] = a.htlc; k[3] = a.anchor; k[4] = a.payment;
         k[5] = b.revocation; k[6] = b.delayed; k[7] = b.htlc; k[8] = b.anchor;
         for (x = 0; x < 9; x++)
@@ -241,7 +272,7 @@ static void pcps(void)
         vec_unhex(o.w[4], txid, 32);
         vec_unhex(o.w[7], sec, 32);
         vec_unhex(o.w[8], want, 33);
-        CHECK(gz_sg_ch_member_point(sg, (uint32_t)strtoul(o.w[3], NULL, 10), txid, (uint32_t)strtoul(o.w[5], NULL, 10),
+        CHECK(gz_sg_ch_member_point(sg, S_B9, (uint32_t)strtoul(o.w[3], NULL, 10), txid, (uint32_t)strtoul(o.w[5], NULL, 10),
                                     strtoull(o.w[6], NULL, 10), got) == GZ_SG_OK);
         CHECK(memcmp(got, want, 33) == 0);
         /* the secret the member releases later (B4a2) is this point's */
@@ -266,42 +297,42 @@ static void refusals(void)
     memset(z32, 0, 32);
     /* the index: 1 to 2^31 - 1 */
     memset(&bp, 0xAA, sizeof bp);
-    CHECK(gz_sg_ch_basepoints(m, 0, &bp) == GZ_SG_E_ARG && memcmp(&bp, &zbp, sizeof bp) == 0);
-    CHECK(gz_sg_ch_basepoints(m, 0x80000000u, &bp) == GZ_SG_E_ARG);
-    CHECK(gz_sg_ch_basepoints(m, 0x7FFFFFFFu, &bp) == GZ_SG_OK);
-    CHECK(gz_sg_ch_basepoints(m, 1, NULL) == GZ_SG_E_ARG);
-    CHECK(gz_sg_ch_basepoints(NULL, 1, &bp) == GZ_SG_E_ARG);
+    CHECK(gz_sg_ch_basepoints(m, S_B9, 0, &bp) == GZ_SG_E_ARG && memcmp(&bp, &zbp, sizeof bp) == 0);
+    CHECK(gz_sg_ch_basepoints(m, S_B9, 0x80000000u, &bp) == GZ_SG_E_ARG);
+    CHECK(gz_sg_ch_basepoints(m, S_B9, 0x7FFFFFFFu, &bp) == GZ_SG_OK);
+    CHECK(gz_sg_ch_basepoints(m, S_B9, 1, NULL) == GZ_SG_E_ARG);
+    CHECK(gz_sg_ch_basepoints(NULL, S_B9, 1, &bp) == GZ_SG_E_ARG);
     /* frozen (C12, R3): no channel key */
     memset(&bp, 0xAA, sizeof bp);
-    CHECK(gz_sg_ch_basepoints(fz, 1, &bp) == GZ_SG_E_EPOCH && memcmp(&bp, &zbp, sizeof bp) == 0);
+    CHECK(gz_sg_ch_basepoints(fz, S_B9, 1, &bp) == GZ_SG_E_EPOCH && memcmp(&bp, &zbp, sizeof bp) == 0);
     memset(pt, 0xAA, 33);
-    CHECK(gz_sg_ch_member_point(fz, 1, txid, 0, 0, pt) == GZ_SG_E_EPOCH && memcmp(pt, z33, 33) == 0);
+    CHECK(gz_sg_ch_member_point(fz, S_B9, 1, txid, 0, 0, pt) == GZ_SG_E_EPOCH && memcmp(pt, z33, 33) == 0);
     CHECK(gz_sg_ch_host_secret(hfz, sec, pt) == GZ_SG_E_EPOCH && memcmp(sec, z32, 32) == 0);
     /* the role */
-    CHECK(gz_sg_ch_member_point(h, 1, txid, 0, 0, pt) == GZ_SG_E_KIND && memcmp(pt, z33, 33) == 0);
+    CHECK(gz_sg_ch_member_point(h, S_B9, 1, txid, 0, 0, pt) == GZ_SG_E_KIND && memcmp(pt, z33, 33) == 0);
     memset(sec, 0xAA, 32);
     CHECK(gz_sg_ch_host_secret(m, sec, pt) == GZ_SG_E_KIND && memcmp(sec, z32, 32) == 0);
     /* n: 0 to 2^48 - 1 */
-    CHECK(gz_sg_ch_member_point(m, 1, txid, 0, GZ_SG_CH_MAX_N, pt) == GZ_SG_OK);
-    CHECK(gz_sg_ch_member_point(m, 1, txid, 0, GZ_SG_CH_MAX_N + 1, pt) == GZ_SG_E_ARG);
-    CHECK(gz_sg_ch_member_point(m, 1, NULL, 0, 0, pt) == GZ_SG_E_ARG);
-    CHECK(gz_sg_ch_member_point(m, 0, txid, 0, 0, pt) == GZ_SG_E_ARG);
+    CHECK(gz_sg_ch_member_point(m, S_B9, 1, txid, 0, GZ_SG_CH_MAX_N, pt) == GZ_SG_OK);
+    CHECK(gz_sg_ch_member_point(m, S_B9, 1, txid, 0, GZ_SG_CH_MAX_N + 1, pt) == GZ_SG_E_ARG);
+    CHECK(gz_sg_ch_member_point(m, S_B9, 1, NULL, 0, 0, pt) == GZ_SG_E_ARG);
+    CHECK(gz_sg_ch_member_point(m, S_B9, 0, txid, 0, 0, pt) == GZ_SG_E_ARG);
     /* locked: no seed, nothing out */
     g_seed.locked = 1;
     memset(&bp, 0xAA, sizeof bp);
-    CHECK(gz_sg_ch_basepoints(m, 1, &bp) == GZ_SG_E_NO_SEED && memcmp(&bp, &zbp, sizeof bp) == 0);
+    CHECK(gz_sg_ch_basepoints(m, S_B9, 1, &bp) == GZ_SG_E_NO_SEED && memcmp(&bp, &zbp, sizeof bp) == 0);
     memset(pt, 0xAA, 33);
-    CHECK(gz_sg_ch_member_point(m, 1, txid, 0, 0, pt) == GZ_SG_E_NO_SEED && memcmp(pt, z33, 33) == 0);
+    CHECK(gz_sg_ch_member_point(m, S_B9, 1, txid, 0, 0, pt) == GZ_SG_E_NO_SEED && memcmp(pt, z33, 33) == 0);
     g_seed.locked = 0;
     /* the epoch is the signer's own: epoch 1's keys are not epoch 0's */
     {
         gz_signer_t *m1 = make(GZ_SG_ROLE_MEMBER, GZW_NET_SIGNET, 1, 0);
         gz_ch_basepoints_t a, b;
         uint8_t p0[33], p1[33];
-        CHECK(gz_sg_ch_basepoints(m, 5, &a) == GZ_SG_OK && gz_sg_ch_basepoints(m1, 5, &b) == GZ_SG_OK);
+        CHECK(gz_sg_ch_basepoints(m, S_B9, 5, &a) == GZ_SG_OK && gz_sg_ch_basepoints(m1, S_B9, 5, &b) == GZ_SG_OK);
         CHECK(memcmp(a.revocation, b.revocation, 33) != 0 && memcmp(a.delayed, b.delayed, 33) != 0);
-        CHECK(gz_sg_ch_member_point(m, 5, txid, 0, 0, p0) == GZ_SG_OK &&
-              gz_sg_ch_member_point(m1, 5, txid, 0, 0, p1) == GZ_SG_OK && memcmp(p0, p1, 33) != 0);
+        CHECK(gz_sg_ch_member_point(m, S_B9, 5, txid, 0, 0, p0) == GZ_SG_OK &&
+              gz_sg_ch_member_point(m1, S_B9, 5, txid, 0, 0, p1) == GZ_SG_OK && memcmp(p0, p1, 33) != 0);
         drop(m1);
     }
     /* check_secret: NULLs */
@@ -394,9 +425,9 @@ static void rule_pcs_seed(void)
     uint8_t txa[32], txb[32], pa[33], pb[33], pa1[33];
     memset(txa, 0x11, 32);
     memset(txb, 0x22, 32);
-    CHECK(gz_sg_ch_member_point(m, 1, txa, 0, 0, pa) == GZ_SG_OK);
-    CHECK(gz_sg_ch_member_point(m, 1, txb, 0, 0, pb) == GZ_SG_OK);
-    CHECK(gz_sg_ch_member_point(m, 1, txa, 1, 0, pa1) == GZ_SG_OK);
+    CHECK(gz_sg_ch_member_point(m, S_B9, 1, txa, 0, 0, pa) == GZ_SG_OK);
+    CHECK(gz_sg_ch_member_point(m, S_B9, 1, txb, 0, 0, pb) == GZ_SG_OK);
+    CHECK(gz_sg_ch_member_point(m, S_B9, 1, txa, 1, 0, pa1) == GZ_SG_OK);
     if (GZ_CH_RULE(GZ_CH_RULE_PCS_SEED)) {
         CHECK(memcmp(pa, pb, 33) != 0 && memcmp(pa, pa1, 33) != 0);
     } else {
@@ -404,6 +435,122 @@ static void rule_pcs_seed(void)
     }
     drop(m);
 }
+
+#if GZ_CH_RULE_OFF == 0 /* the rule-off builds run their rule's case only */
+/* ---- B9-4: the channel-index register (docs/notes/d2-open.md 4.1) ---- */
+static void slot_on(gz_signer_t *sg, gz_sg_slot_t *s, uint8_t fill_byte, uint32_t key_index)
+{
+    uint8_t cp[33], fp[33];
+    memset(s, 0, sizeof *s);
+    memset(s->scope, fill_byte, 32);
+    s->key_index = key_index;
+    CHECK(gz_sg_slot_add(sg, s, cp, fp) == GZ_SG_OK);
+}
+
+static void index_register(void)
+{
+    static const uint8_t G[33] = {0x02, 0x79, 0xBE, 0x66, 0x7E, 0xF9, 0xDC, 0xBB, 0xAC, 0x55, 0xA0,
+                                  0x62, 0x95, 0xCE, 0x87, 0x0B, 0x07, 0x02, 0x9B, 0xFC, 0xDB, 0x2D,
+                                  0xCE, 0x28, 0xD9, 0x59, 0xF2, 0x81, 0x5B, 0x16, 0xF8, 0x17, 0x98};
+    gz_signer_t *m, *h, *ref, *fz;
+    gz_sg_slot_t a, b, x;
+    gz_ch_basepoints_t bp, want, zbp;
+    uint8_t pt[33], id[33], ss[32], txid[32], z33[33], z32[32];
+    uint32_t c, n;
+    g_bare = 1;
+    m = make(GZ_SG_ROLE_MEMBER, GZW_NET_SIGNET, 0, 0);
+    h = make(GZ_SG_ROLE_HOST, GZW_NET_SIGNET, 0, 0);
+    g_bare = 0;
+    ref = make(GZ_SG_ROLE_MEMBER, GZW_NET_SIGNET, 0, 0);   /* the same seed, c recorded for its own scope */
+    fz = make(GZ_SG_ROLE_MEMBER, GZW_NET_SIGNET, 0, 1);
+    memset(&zbp, 0, sizeof zbp);
+    memset(z33, 0, 33);
+    memset(z32, 0, 32);
+    memset(txid, 7, 32);
+    /* nothing recorded: no key of any c, every output zeroed */
+    memset(&bp, 0xAA, sizeof bp);
+    CHECK(gz_sg_ch_basepoints(m, S_B9, 1, &bp) == GZ_SG_E_INDEX && memcmp(&bp, &zbp, sizeof bp) == 0);
+    memset(&bp, 0xAA, sizeof bp);
+    CHECK(gz_sg_ch_basepoints(h, S_B9, 1, &bp) == GZ_SG_E_INDEX && memcmp(&bp, &zbp, sizeof bp) == 0);
+    memset(pt, 0xAA, 33);
+    CHECK(gz_sg_ch_member_point(m, S_B9, 1, txid, 0, 0, pt) == GZ_SG_E_INDEX && memcmp(pt, z33, 33) == 0);
+    memset(id, 0xAA, 33);
+    CHECK(gz_sg_ch_node_id(m, S_B9, 1, id) == GZ_SG_E_INDEX && memcmp(id, z33, 33) == 0);
+    memset(ss, 0xAA, 32);
+    CHECK(gz_sg_ch_onion_ecdh(m, S_B9, 1, G, ss) == GZ_SG_E_INDEX && memcmp(ss, z32, 32) == 0);
+    /* the host's node key is its long-term key: c only names the channel */
+    CHECK(gz_sg_ch_node_id(h, S_B9, 1, id) == GZ_SG_OK && memcmp(id, z33, 33) != 0);
+
+    /* recorded for scope A: the keys are the index's own, as any signer of the seed derives them */
+    slot_on(m, &a, 0xA1, 10);
+    slot_on(m, &b, 0xB2, 20);
+    CHECK(gz_sg_ch_index(m, &a, 1) == GZ_SG_OK);
+    CHECK(gz_sg_ch_index(m, &a, 1) == GZ_SG_OK);   /* again: nothing changes */
+    CHECK(gz_sg_ch_basepoints(m, a.scope, 1, &bp) == GZ_SG_OK && gz_sg_ch_basepoints(ref, S_B9, 1, &want) == GZ_SG_OK);
+    CHECK(memcmp(&bp, &want, sizeof bp) == 0);
+    CHECK(gz_sg_ch_node_id(m, a.scope, 1, id) == GZ_SG_OK && memcmp(id, z33, 33) != 0);
+    CHECK(gz_sg_ch_member_point(m, a.scope, 1, txid, 0, 0, pt) == GZ_SG_OK && memcmp(pt, z33, 33) != 0);
+    CHECK(gz_sg_ch_onion_ecdh(m, a.scope, 1, G, ss) == GZ_SG_OK && memcmp(ss, z32, 32) != 0);
+    CHECK(sg_ch_recorded(m, a.scope, 1) && !sg_ch_recorded(m, b.scope, 1));
+    /* rev270a M-1: only for the caller's scope. Lobby B (a slot the signer
+     * holds) and an unknown scope get no key of A's c, every output zeroed */
+    {
+        uint8_t u[32];
+        memset(u, 0xC4, 32);
+        memset(&bp, 0xAA, sizeof bp);
+        CHECK(gz_sg_ch_basepoints(m, b.scope, 1, &bp) == GZ_SG_E_INDEX && memcmp(&bp, &zbp, sizeof bp) == 0);
+        CHECK(gz_sg_ch_basepoints(m, u, 1, &bp) == GZ_SG_E_INDEX && memcmp(&bp, &zbp, sizeof bp) == 0);
+        memset(pt, 0xAA, 33);
+        CHECK(gz_sg_ch_member_point(m, b.scope, 1, txid, 0, 0, pt) == GZ_SG_E_INDEX && memcmp(pt, z33, 33) == 0);
+        memset(id, 0xAA, 33);
+        CHECK(gz_sg_ch_node_id(m, b.scope, 1, id) == GZ_SG_E_INDEX && memcmp(id, z33, 33) == 0);
+        memset(ss, 0xAA, 32);
+        CHECK(gz_sg_ch_onion_ecdh(m, b.scope, 1, G, ss) == GZ_SG_E_INDEX && memcmp(ss, z32, 32) == 0);
+        CHECK(gz_sg_ch_basepoints(m, NULL, 1, &bp) == GZ_SG_E_ARG && memcmp(&bp, &zbp, sizeof bp) == 0);
+        CHECK(gz_sg_ch_node_id(m, NULL, 1, id) == GZ_SG_E_ARG && memcmp(id, z33, 33) == 0);
+        CHECK(gz_sg_ch_onion_ecdh(m, NULL, 1, G, ss) == GZ_SG_E_ARG);
+        CHECK(gz_sg_ch_member_point(m, NULL, 1, txid, 0, 0, pt) == GZ_SG_E_ARG);
+        /* the host's long-term node key: the scope only names the channel */
+        CHECK(gz_sg_ch_node_id(h, u, 1, id) == GZ_SG_OK && memcmp(id, z33, 33) != 0);
+    }
+
+    /* one c, one scope: B cannot take A's c, and A keeps it */
+    CHECK(gz_sg_ch_index(m, &b, 1) == GZ_SG_E_INDEX);
+    CHECK(sg_ch_recorded(m, a.scope, 1) && !sg_ch_recorded(m, b.scope, 1));
+    CHECK(gz_sg_ch_index(m, &b, 2) == GZ_SG_OK);
+    CHECK(gz_sg_ch_basepoints(m, b.scope, 2, &bp) == GZ_SG_OK && gz_sg_ch_basepoints(m, a.scope, 2, &bp) == GZ_SG_E_INDEX);
+    CHECK(sg_ch_recorded(m, b.scope, 2) && !sg_ch_recorded(m, a.scope, 2));
+    CHECK(gz_sg_ch_index(m, &a, 2) == GZ_SG_E_INDEX);
+
+    /* refusals, each recording nothing */
+    x = a;
+    x.key_index = 11;   /* not the held slot */
+    CHECK(gz_sg_ch_index(m, &x, 3) == GZ_SG_E_SLOT);
+    memset(x.scope, 0xC3, 32);   /* a scope it does not hold */
+    x.key_index = 10;
+    CHECK(gz_sg_ch_index(m, &x, 3) == GZ_SG_E_SLOT);
+    x = a;
+    x.epoch = 1;   /* another epoch */
+    CHECK(gz_sg_ch_index(m, &x, 3) == GZ_SG_E_EPOCH);
+    CHECK(gz_sg_ch_index(m, &a, 0) == GZ_SG_E_ARG);
+    CHECK(gz_sg_ch_index(m, &a, 0x80000000u) == GZ_SG_E_ARG);
+    CHECK(gz_sg_ch_index(m, NULL, 3) == GZ_SG_E_ARG);
+    CHECK(gz_sg_ch_index(NULL, &a, 3) == GZ_SG_E_ARG);
+    CHECK(gz_sg_ch_index(fz, &a, 3) == GZ_SG_E_EPOCH);   /* frozen */
+    CHECK(gz_sg_ch_basepoints(m, a.scope, 3, &bp) == GZ_SG_E_INDEX && !sg_ch_recorded(m, NULL, 3));
+
+    /* room: GZ_SG_CH_INDEX_MAX indexes in all, then refused, and nothing past it derives */
+    for (c = 3, n = 2; n < GZ_SG_CH_INDEX_MAX; c++, n++) CHECK(gz_sg_ch_index(m, &a, c) == GZ_SG_OK);
+    CHECK(gz_sg_ch_index(m, &a, c) == GZ_SG_E_SLOT);
+    CHECK(gz_sg_ch_basepoints(m, a.scope, c, &bp) == GZ_SG_E_INDEX);
+    CHECK(gz_sg_ch_basepoints(m, a.scope, c - 1, &bp) == GZ_SG_OK);
+    CHECK(gz_sg_ch_index(m, &a, 1) == GZ_SG_OK);   /* a recorded one still answers */
+    drop(m);
+    drop(h);
+    drop(ref);
+    drop(fz);
+}
+#endif
 
 int main(int argc, char **argv)
 {
@@ -423,6 +570,7 @@ int main(int argc, char **argv)
     host_secrets();
     rule_secret();
     rule_pcs_seed();
+    index_register();
 #else
     switch (GZ_CH_RULE_OFF) {
     case GZ_CH_RULE_SECRET: rule_secret(); break;

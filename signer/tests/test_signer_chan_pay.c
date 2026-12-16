@@ -37,6 +37,35 @@ static void fill(void *c, gz_random_purpose_t purpose, uint8_t *out, size_t len)
     for (size_t i = 0; i < len; i++) out[i] = (uint8_t)(++n);
 }
 
+/* the scope record_all records under: the callers' lobby in every per-c call */
+static const uint8_t S_B9[32] = {0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9,
+                                 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9,
+                                 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9, 0xB9};
+
+/* B9-4 (d2-open.md 4.1): every per-c key needs c recorded for a scope the
+ * signer holds. A test signer gets a slot of its own and the indexes the
+ * cases use; a frozen one gets none (the epoch is refused first). */
+static void record_all(gz_signer_t *sg, uint32_t epoch)
+{
+    static const uint32_t cs[] = {1, 2, 3, 4, 5, 6, 9, 0x7FFFFFFFu};
+    gz_sg_slot_t slot;
+    uint8_t cp[33], fp[33];
+    size_t i;
+    memset(&slot, 0, sizeof slot);
+    memset(slot.scope, 0xB9, 32);
+    slot.epoch = epoch;
+    slot.key_index = 40;
+    if (gz_sg_slot_add(sg, &slot, cp, fp) != GZ_SG_OK) {
+        printf("slot add failed\n");
+        exit(2);
+    }
+    for (i = 0; i < sizeof cs / sizeof cs[0]; i++)
+        if (gz_sg_ch_index(sg, &slot, cs[i]) != GZ_SG_OK) {
+            printf("index failed\n");
+            exit(2);
+        }
+}
+
 static gz_signer_t *make(gz_sg_role_t role, gzw_network net, uint32_t epoch, int frozen)
 {
     gz_sg_config_t c;
@@ -54,6 +83,7 @@ static gz_signer_t *make(gz_sg_role_t role, gzw_network net, uint32_t epoch, int
         printf("signer init failed\n");
         exit(2);
     }
+    if (!frozen) record_all(sg, epoch);
     return sg;
 }
 
@@ -114,7 +144,7 @@ static int ecdh_port(void *p, uint32_t ch, const uint8_t point[33], uint8_t ss[3
 {
     port_t *x = p;
     (void)ch;
-    return gz_sg_ch_onion_ecdh(x->sg, x->c, point, ss) == GZ_SG_OK ? 0 : -1;   /* 0 on success */
+    return gz_sg_ch_onion_ecdh(x->sg, S_B9, x->c, point, ss) == GZ_SG_OK ? 0 : -1;   /* 0 on success */
 }
 
 /* The member's node key is 4'/epoch'/c'/4', the host's its long-term key. */
@@ -125,20 +155,20 @@ static void keys(void)
     gz_signer_t *m = make(GZ_SG_ROLE_MEMBER, GZW_NET_SIGNET, 7, 0);
     gz_signer_t *h = make(GZ_SG_ROLE_HOST, GZW_NET_SIGNET, 7, 0);
     CHECK(walk(tail, 4, key, want));
-    CHECK(gz_sg_ch_node_id(m, 3, got) == GZ_SG_OK);
+    CHECK(gz_sg_ch_node_id(m, S_B9, 3, got) == GZ_SG_OK);
     CHECK(memcmp(got, want, 33) == 0);
     /* another channel, another key; never one of the channel's basepoints */
-    CHECK(gz_sg_ch_node_id(m, 4, other) == GZ_SG_OK && memcmp(other, got, 33) != 0);
+    CHECK(gz_sg_ch_node_id(m, S_B9, 4, other) == GZ_SG_OK && memcmp(other, got, 33) != 0);
     {
         gz_ch_basepoints_t bp;
-        CHECK(gz_sg_ch_basepoints(m, 3, &bp) == GZ_SG_OK);
+        CHECK(gz_sg_ch_basepoints(m, S_B9, 3, &bp) == GZ_SG_OK);
         CHECK(memcmp(bp.delayed, got, 33) && memcmp(bp.htlc, got, 33) && memcmp(bp.anchor, got, 33) &&
               memcmp(bp.revocation, got, 33));
     }
     /* the host: its long-term key, for every channel */
     CHECK(gz_sg_host_pub(h, want) == GZ_SG_OK);
-    CHECK(gz_sg_ch_node_id(h, 3, got) == GZ_SG_OK && memcmp(got, want, 33) == 0);
-    CHECK(gz_sg_ch_node_id(h, 9, got) == GZ_SG_OK && memcmp(got, want, 33) == 0);
+    CHECK(gz_sg_ch_node_id(h, S_B9, 3, got) == GZ_SG_OK && memcmp(got, want, 33) == 0);
+    CHECK(gz_sg_ch_node_id(h, S_B9, 9, got) == GZ_SG_OK && memcmp(got, want, 33) == 0);
     drop(m);
     drop(h);
 }
@@ -154,13 +184,13 @@ static void ecdh(void)
     memset(e, 0x41, 32);
     CHECK(secp256k1_ec_pubkey_create(ctx, &E, e));
     CHECK(secp256k1_ec_pubkey_serialize(ctx, Eb, &len, &E, SECP256K1_EC_COMPRESSED));
-    CHECK(gz_sg_ch_node_id(m, 5, id) == GZ_SG_OK);
+    CHECK(gz_sg_ch_node_id(m, S_B9, 5, id) == GZ_SG_OK);
     CHECK(secp256k1_ec_pubkey_parse(ctx, &N, id, 33));
     CHECK(secp256k1_ecdh(ctx, want, &N, e, NULL, NULL));
-    CHECK(gz_sg_ch_onion_ecdh(m, 5, Eb, ss) == GZ_SG_OK);
+    CHECK(gz_sg_ch_onion_ecdh(m, S_B9, 5, Eb, ss) == GZ_SG_OK);
     CHECK(memcmp(ss, want, 32) == 0);
     /* another channel's key gives another secret */
-    CHECK(gz_sg_ch_onion_ecdh(m, 6, Eb, ss) == GZ_SG_OK && memcmp(ss, want, 32) != 0);
+    CHECK(gz_sg_ch_onion_ecdh(m, S_B9, 6, Eb, ss) == GZ_SG_OK && memcmp(ss, want, 32) != 0);
     drop(m);
 }
 
@@ -191,8 +221,8 @@ static void onion_two_hops(void)
     p2.total_msat = 25000000;
     CHECK(gz_onion_payload_write(&p1, b1, &l1) == GZ_ONION_OK);
     CHECK(gz_onion_payload_write(&p2, b2, &l2) == GZ_ONION_OK);
-    CHECK(gz_sg_ch_node_id(h, 2, hops[0].pubkey) == GZ_SG_OK);
-    CHECK(gz_sg_ch_node_id(m, 2, hops[1].pubkey) == GZ_SG_OK);
+    CHECK(gz_sg_ch_node_id(h, S_B9, 2, hops[0].pubkey) == GZ_SG_OK);
+    CHECK(gz_sg_ch_node_id(m, S_B9, 2, hops[1].pubkey) == GZ_SG_OK);
     hops[0].payload = b1;
     hops[0].len = l1;
     hops[1].payload = b2;
@@ -222,8 +252,17 @@ static void invoice(void)
     char s[2048];
     uint8_t id[33];
     invoice_of(&inv, "tbs");
-    CHECK(gz_sg_ch_node_id(m, 2, id) == GZ_SG_OK);
-    CHECK(gz_sg_ch_invoice(m, 2, &inv, s, sizeof s) == GZ_SG_OK);
+    CHECK(gz_sg_ch_node_id(m, S_B9, 2, id) == GZ_SG_OK);
+    CHECK(gz_sg_ch_invoice(m, S_B9, 2, &inv, s, sizeof s) == GZ_SG_OK);
+    {
+        /* rev270a M-1: c = 2 is recorded for S_B9 only; another lobby's caller gets no invoice */
+        uint8_t other[32];
+        char o[2048];
+        memset(other, 0xC4, 32);
+        memset(o, 'x', sizeof o);
+        CHECK(gz_sg_ch_invoice(m, other, 2, &inv, o, sizeof o) == GZ_SG_E_INDEX && o[0] == 0);
+        CHECK(gz_sg_ch_invoice(m, NULL, 2, &inv, o, sizeof o) == GZ_SG_E_ARG && o[0] == 0);
+    }
     CHECK(strncmp(s, "lntbs", 5) == 0);
     CHECK(bolt11_decode(ctx, s, &dec) == 1);
     CHECK(memcmp(dec.payee_pubkey, id, 33) == 0);
@@ -232,10 +271,10 @@ static void invoice(void)
     CHECK(dec.min_final_cltv_expiry == 58 && dec.n_hints == 1 && dec.hints[0].hops[0].short_channel_id == 0x0000010000020003ull);
     /* naming its own key as payee is the same invoice */
     memcpy(inv.payee_pubkey, id, 33);
-    CHECK(gz_sg_ch_invoice(m, 2, &inv, s, sizeof s) == GZ_SG_OK);
+    CHECK(gz_sg_ch_invoice(m, S_B9, 2, &inv, s, sizeof s) == GZ_SG_OK);
     /* regtest's code on a regtest wallet */
     invoice_of(&inv, "bcrt");
-    CHECK(gz_sg_ch_invoice(r, 2, &inv, s, sizeof s) == GZ_SG_OK && strncmp(s, "lnbcrt", 6) == 0);
+    CHECK(gz_sg_ch_invoice(r, S_B9, 2, &inv, s, sizeof s) == GZ_SG_OK && strncmp(s, "lnbcrt", 6) == 0);
     drop(m);
     drop(r);
 }
@@ -251,34 +290,34 @@ static void refusals(void)
     invoice_of(&inv, "tbs");
     /* another network's code, both testnets' on signet, the unassigned ones */
     snprintf(inv.network, sizeof inv.network, "tb");
-    CHECK(gz_sg_ch_invoice(m, 2, &inv, s, sizeof s) == GZ_SG_E_KIND && s[0] == 0);
+    CHECK(gz_sg_ch_invoice(m, S_B9, 2, &inv, s, sizeof s) == GZ_SG_E_KIND && s[0] == 0);
     snprintf(inv.network, sizeof inv.network, "bs");
-    CHECK(gz_sg_ch_invoice(m, 2, &inv, s, sizeof s) == GZ_SG_E_KIND);
+    CHECK(gz_sg_ch_invoice(m, S_B9, 2, &inv, s, sizeof s) == GZ_SG_E_KIND);
     snprintf(inv.network, sizeof inv.network, "tb4");
-    CHECK(gz_sg_ch_invoice(m, 2, &inv, s, sizeof s) == GZ_SG_E_KIND);
+    CHECK(gz_sg_ch_invoice(m, S_B9, 2, &inv, s, sizeof s) == GZ_SG_E_KIND);
     /* no secret, no amount */
     invoice_of(&inv, "tbs");
     inv.has_payment_secret = 0;
-    CHECK(gz_sg_ch_invoice(m, 2, &inv, s, sizeof s) == GZ_SG_E_KIND);
+    CHECK(gz_sg_ch_invoice(m, S_B9, 2, &inv, s, sizeof s) == GZ_SG_E_KIND);
     invoice_of(&inv, "tbs");
     inv.has_amount = 0;
-    CHECK(gz_sg_ch_invoice(m, 2, &inv, s, sizeof s) == GZ_SG_E_KIND);
+    CHECK(gz_sg_ch_invoice(m, S_B9, 2, &inv, s, sizeof s) == GZ_SG_E_KIND);
     /* another channel's node key named as payee */
     invoice_of(&inv, "tbs");
-    CHECK(gz_sg_ch_node_id(m, 3, inv.payee_pubkey) == GZ_SG_OK);
-    CHECK(gz_sg_ch_invoice(m, 2, &inv, s, sizeof s) == GZ_SG_E_KIND);
+    CHECK(gz_sg_ch_node_id(m, S_B9, 3, inv.payee_pubkey) == GZ_SG_OK);
+    CHECK(gz_sg_ch_invoice(m, S_B9, 2, &inv, s, sizeof s) == GZ_SG_E_KIND);
     /* the host signs no invoice */
     invoice_of(&inv, "tbs");
-    CHECK(gz_sg_ch_invoice(h, 2, &inv, s, sizeof s) == GZ_SG_E_KIND);
+    CHECK(gz_sg_ch_invoice(h, S_B9, 2, &inv, s, sizeof s) == GZ_SG_E_KIND);
     /* frozen, c out of range, a short buffer, a bad point */
-    CHECK(gz_sg_ch_invoice(f, 2, &inv, s, sizeof s) == GZ_SG_E_EPOCH);
-    CHECK(gz_sg_ch_node_id(f, 2, id) == GZ_SG_E_EPOCH && id[0] == 0);
-    CHECK(gz_sg_ch_node_id(m, 0, id) == GZ_SG_E_ARG);
-    CHECK(gz_sg_ch_node_id(m, 0x80000000u, id) == GZ_SG_E_ARG);
-    CHECK(gz_sg_ch_invoice(m, 2, &inv, s, 100) == GZ_SG_E_ARG);
+    CHECK(gz_sg_ch_invoice(f, S_B9, 2, &inv, s, sizeof s) == GZ_SG_E_EPOCH);
+    CHECK(gz_sg_ch_node_id(f, S_B9, 2, id) == GZ_SG_E_EPOCH && id[0] == 0);
+    CHECK(gz_sg_ch_node_id(m, S_B9, 0, id) == GZ_SG_E_ARG);
+    CHECK(gz_sg_ch_node_id(m, S_B9, 0x80000000u, id) == GZ_SG_E_ARG);
+    CHECK(gz_sg_ch_invoice(m, S_B9, 2, &inv, s, 100) == GZ_SG_E_ARG);
     memset(bad, 0x05, 33);
     memset(ss, 0xee, 32);
-    CHECK(gz_sg_ch_onion_ecdh(m, 2, bad, ss) == GZ_SG_E_ARG && ss[0] == 0 && ss[31] == 0);
+    CHECK(gz_sg_ch_onion_ecdh(m, S_B9, 2, bad, ss) == GZ_SG_E_ARG && ss[0] == 0 && ss[31] == 0);
     drop(m);
     drop(h);
     drop(f);
@@ -295,7 +334,7 @@ static void rule_invoice(void)
     char s[2048];
     gz_sg_err_t e;
     invoice_of(&inv, "bcrt");
-    e = gz_sg_ch_invoice(m, 2, &inv, s, sizeof s);
+    e = gz_sg_ch_invoice(m, S_B9, 2, &inv, s, sizeof s);
 #if GZ_CH_RULE_OFF == 27
     /* the loss: the signet wallet's node key signs a regtest invoice, which
      * decodes, under that key, as a payee on another network */

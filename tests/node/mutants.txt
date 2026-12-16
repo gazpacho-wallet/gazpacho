@@ -961,6 +961,45 @@ s-a-discovery	core/node/discovery.c	|| o.tree_design 	|| 0
 d2-round-not-yet	core/node/signslot.c	    if (o->tree_design == 2) return sg_refuse_begin(c, h, "sign-begin-refused-design2", out);	    (void)0;
 d2-member-not-yet	core/node/signslot.c	    if (h.terms->tree_design == 2) {	    if (0) {
 # untested d2-member-not-yet: reached only by a proposal in a design-2 lobby, which no host of this build sends (its own begin refuses, d2-round-not-yet); B9-2 builds the proposal and its test
+# --- SL2-B9 B9-4: the channel_index record and the node's allocator (chanpart.c; docs/notes/d2-open.md 4.1,
+# journal.md 9.2). Killed by program_chan_index (a host and a member program), which this tool does not run; each
+# was applied by hand on the build server and the test failed (PR body). The signer's side is signer/tests/mutants.txt idx-*.
+# untested idx-next-ignores-reservations: killed by program_chan_index (lobby B's channel gets c = 1 again, case 1)
+# untested idx-next-ignores-opens: killed by program_chan_index (after the restart the member's next c is 5, not 8, case 6)
+# untested idx-skip-lost: killed by program_chan_index (the reservation after the signer's refusal offers 3 again, case 4)
+# untested idx-same-refused: killed by program_chan_index (the same (channel_id, round_id) is refused as hostile, case 2)
+# untested idx-round-ignored: killed by program_chan_index (another round on the channel gets its c, case 2)
+# untested idx-same-scope: killed by program_chan_index (the same channel under lobby B is "same", not hostile, case 2)
+# untested idx-same-key: killed by program_chan_index (the same channel under key index 2 is "same", case 2)
+# untested idx-same-pos: killed by program_chan_index (the host's same channel under position 2 is "same", case 5)
+# untested idx-same-depth: killed by program_chan_index (the same channel under depth 4 is "same", case 2)
+# untested idx-signer-skipped: killed by program_chan_index (c = 3 is reserved for lobby D although the signer holds it for C, case 4)
+# untested idx-channel-not-recorded: killed by program_chan_index (after the restart the channel's bind is refused, no chan-resumed, case 6)
+# untested idx-record-owner: killed by program_chan_index (the second channel at lobby A's c = 1 resumes, case 8; rev270a M-2)
+# equivalent idx-dup-check: the next c is above every c the check reads (idx_next reads the same tables), so the
+# check cannot fire; kept as the spec's storage-fault guard (4.1) and as defence in depth
+# untested idx-start-records: a reservation's c recorded with the signer at a start is first used by the opening
+# after a restart (B9-5); until then every key of c goes through idx_record, which records it again
+# untested idx-load-one-channel: a journal with two channel_ids under one (epoch, c) is written by no tool; the
+# writer never makes one (idx_next)
+# untested idx-states-rise: every record this build writes has state 1; B9-5 writes 2 and 3 (used, retired at
+# Dead), and its test of a lower state after a higher one kills this
+idx-next-ignores-reservations	core/node/chanpart.c	        if (p->idx[i].used && p->idx[i].epoch == epoch && p->idx[i].c > hi) hi = p->idx[i].c;	        if (0 && p->idx[i].used && p->idx[i].epoch == epoch && p->idx[i].c > hi) hi = p->idx[i].c;
+idx-next-ignores-opens	core/node/chanpart.c	        if (p->ch[i].used && p->ch[i].key_epoch == epoch && p->ch[i].c > hi) hi = p->ch[i].c;	        if (0 && p->ch[i].used && p->ch[i].key_epoch == epoch && p->ch[i].c > hi) hi = p->ch[i].c;
+idx-skip-lost	core/node/chanpart.c	        p->idx_skip = ci;\n	
+idx-same-refused	core/node/chanpart.c	            !e->refused) {   /* RULE-NODE:IDX_SAME_CHANNEL */	            0) {   /* RULE-NODE:IDX_SAME_CHANNEL */
+idx-same-scope	core/node/chanpart.c	memcmp(e->round_id, want->round_id, 32) == 0 && memcmp(e->scope, want->scope, 32) == 0 &&	memcmp(e->round_id, want->round_id, 32) == 0 &&
+idx-same-key	core/node/chanpart.c	            e->epoch == want->epoch && e->key_index == want->key_index && e->pos	            e->epoch == want->epoch && e->pos
+idx-same-pos	core/node/chanpart.c	e->key_index == want->key_index && e->pos == want->pos && e->d == want->d &&	e->key_index == want->key_index && e->d == want->d &&
+idx-same-depth	core/node/chanpart.c	e->pos == want->pos && e->d == want->d &&	e->pos == want->pos &&
+idx-round-ignored	core/node/chanpart.c	        if (e->state != 3u && memcmp(e->round_id, want->round_id, 32) == 0 &&	        if (e->state != 3u &&
+idx-signer-skipped	core/node/chanpart.c	    if (!port->index || port->index(port->ctx, want->scope, want->epoch, want->key_index, ci) != 0) {	    if (0 && (!port->index || port->index(port->ctx, want->scope, want->epoch, want->key_index, ci) != 0)) {
+idx-channel-not-recorded	core/node/chanpart.c	        recorded[i] = (uint8_t)(k->used && idx_record(c, k->scope, k->key_epoch, k->key_index, k->c, k->channel_id));	        recorded[i] = (uint8_t)k->used;
+idx-states-rise	core/node/chanpart.c	memcmp(e->round_id, x.round_id, 32) != 0 || x.state < e->state)	memcmp(e->round_id, x.round_id, 32) != 0)
+idx-dup-check	core/node/chanpart.c	    if (idx_taken(p, want->epoch, ci)) {	    if (0 && idx_taken(p, want->epoch, ci)) {
+idx-record-owner	core/node/chanpart.c	        return 0;   /* RULE-NODE:IDX_RECORD_OWNER */	        (void)0;   /* RULE-NODE:IDX_RECORD_OWNER */
+idx-start-records	core/node/chanpart.c	        if (port->index(port->ctx, x->scope, x->epoch, x->key_index, x->c) != 0) {	        if (0 && port->index(port->ctx, x->scope, x->epoch, x->key_index, x->c) != 0) {
+idx-load-one-channel	core/node/chanpart.c	    if (idx_by_c(p, x.epoch, x.c)) return GZ_ERR_CORRUPT;   /* RULE-NODE:IDX_ONE_CHANNEL */	
 # --- Slice 2b piece 1 (SIGNING-64.md 7.1): participant sets in the node
 s2b-close-ready-any	core/node/closeslot.c	    if (!gz_pset_empty(&short_of)) return GZ_OK;	    (void)short_of;
 s2b-close-ready-host	core/node/closeslot.c	    gz_pset_del(&all, 0);	    (void)0;

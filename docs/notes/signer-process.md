@@ -132,7 +132,7 @@ This is the inventory the plan asks for. "Library" means the operation exists in
 | Funding (host) | plan, sign, spend back, **adopt**, release | NOT_YET (shape fixed; `gz_sg_spend_back_fee_cap` built) | `program/wport.c` over `gzt_funding_build`, `gzt_funding_release`, `gzt_funding_spend_back`, `gzt_funding_adopt`, with a master key per call (`master_now`) | 0x0401 to 0x0403, 0x0405; adopt 0x0906 | adopt re-checks a plan from the journal after a restart (`signer.md` 2.3 `fund_adopt` checks 1-5). In the process the held plan is in the signer's own state (6.1), so adopt becomes a migration-only CONTROL request (5.10 P-3). Funding is bound to a round the signer opened (P-3) |
 | Sweeps | the host's timeout sweep: hold, pin, sweep, preview | built (`signer/sweep.c`) | `program/exitport.c`, `program/api_recover.c` | 0x0501 to 0x0504 | Milestone-only (MT-68): INTERIM trees only (MT-09, MT-29; the D38 fallback; the `sweep_hold` stand-in, `signer.md` 2.3). Replaced in the real 1.0 by the design-2 host recovery (`exit.md` 7.4, open point 40), a new typed operation in range 0x0Bxx |
 | Sweeps | test-only host sweep and the signet recovery's one-coin spend | — | `program/sweep.c`, **test build only** (`GZP_TEST_BUILD`; the release object is empty, `program_release_build`) | none | stays test-only. Never shipped, never a request |
-| Channel | basepoints, member point, host per-commitment secret, check secret | built (`signer/channel.c`) | `program/chan_signer.c`, **test build only**; the production port is SL2-B9's B9-4 (`program/chan_port.c`, `reviews/sl2b9plan.md`) | 0x0601 to 0x0604 | |
+| Channel | basepoints, member point, host per-commitment secret, check secret | built (`signer/channel.c`) | `program/chan_port.c`, the production port, release and test builds (SL2-B9 B9-4: the channel-index register `gz_sg_ch_index`, no K or payout stand-in); the test builds' stand-ins over it in `program/chan_signer.c`, **test build only** | 0x0601 to 0x0604 | |
 | Channel | bind, unbind, verification nonce, drop nonces, sign the other's commitment, complete our own, roll back, member secret, point | built (`signer/chan_sign.c`) | as above | 0x0605 to 0x0610 | CN-7 to CN-13, CH-1 |
 | Channel | **penalties** (the member's, against a revoked host commitment) | built (`gz_sg_ch_penalties`) | as above | 0x060B | the host's penalties against members (`exit.md` H14) are not built: reserved, 0x0611 |
 | Channel | the member's own claim: anchor-only child, HTLC-success and its child | built (`gz_sg_ch_sign_own`) | as above | 0x060C | the exit engine (`core/exit`) signs nothing itself today: tree and payout transactions are round items, claims are `sign_own`, the host's sweeps are `host_sweep` |
@@ -457,8 +457,8 @@ The `max_feerate` ceiling is the signer's own (5.2 `config`, 6.4), never a reque
 
 | # | Function | Request | Reply |
 |---|---|---|---|
-| 0x0601 | `gz_sg_ch_basepoints` | `c` u32 | `basepoints` (`gz_ch_basepoints_t`: five [33]) |
-| 0x0602 | `gz_sg_ch_member_point` | `c` u32; `funding_txid` [32]; `vout` u32; `n` u64 | `point` [33] |
+| 0x0601 | `gz_sg_ch_basepoints` | `scope` [32]; `c` u32 | `basepoints` (`gz_ch_basepoints_t`: five [33]) |
+| 0x0602 | `gz_sg_ch_member_point` | `scope` [32]; `c` u32; `funding_txid` [32]; `vout` u32; `n` u64 | `point` [33] |
 | 0x0603 | `gz_sg_ch_host_secret` | — | `secret` [32]; `point` [33] (the host's random per-commitment secret, which the host journals, CH-OP-3: a named exception, section 8, D-s1design-22) |
 | 0x0604 | `gz_sg_ch_check_secret` | `point` [33]; `secret` [32] | — |
 | 0x0605 | `gz_sg_ch_bind` | `slot`; `c` u32; `other_factory` [33]; `kickoff` (bytes); `leaf` (bytes); `payout_index` u32 (member: the receive index of its `payout_script`, `keys.md` 5; host: 0) | `handle` u32; `funding_txid` [32]; `amount` u64; `payout_script` [34] (the script the signer derived and pinned) |
@@ -481,9 +481,10 @@ The `max_feerate` ceiling is the signer's own (5.2 `config`, 6.4), never a reque
 | 0x0616 | reserved: C12 exception 1, the earlier epoch's `5'` penalty (`keys.md` 12.2), mask `C12` | — | — |
 | 0x0617 | reserved: C12 exception 2, the sweep of a confirmed commitment after a restore (`keys.md` 12.2), mask `C12` | — | — |
 | 0x0618 | reserved: the host's mirror of 0x0617 (`keys.md` 12.2, an [UNCLEAR] there) | — | — |
-| 0x0701 | `gz_sg_ch_node_id` | `c` u32 | `id` [33] |
-| 0x0702 | `gz_sg_ch_onion_ecdh` | `c` u32; `point` [33] | `ss` [32] |
-| 0x0703 | `gz_sg_ch_invoice` | `c` u32; `inv` (`bolt11_invoice_t` fields, canonical) | `invoice` (bytes, at most 2,048) |
+| 0x0619 | `gz_sg_ch_index` | `slot`; `c` u32 (`d2-open.md` 4.1: the signer records c for the slot's scope; every per-c request above names the caller's `scope` and is refused for a c recorded for another) | — |
+| 0x0701 | `gz_sg_ch_node_id` | `scope` [32]; `c` u32 | `id` [33] |
+| 0x0702 | `gz_sg_ch_onion_ecdh` | `scope` [32]; `c` u32; `point` [33] | `ss` [32] |
+| 0x0703 | `gz_sg_ch_invoice` | `scope` [32]; `c` u32; `inv` (`bolt11_invoice_t` fields, canonical) | `invoice` (bytes, at most 2,048) |
 
 **What moves out of `gz_sg_ch_bind_t` in the process** (6.1):
 

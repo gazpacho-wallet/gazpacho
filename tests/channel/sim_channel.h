@@ -390,8 +390,9 @@ static inline int sim_restart(sim_t *s, sim_node_t *nd)
     c.random.fill = chw_fill;
     c.random.ctx = &p->rnd;
     if (gz_signer_init(p->sg, gz_signer_size(), &c) != GZ_SG_OK ||
-        gz_sg_slot_add(p->sg, &p->slot, p->contribution, p->factory) != GZ_SG_OK)
-        return 0;
+        gz_sg_slot_add(p->sg, &p->slot, p->contribution, p->factory) != GZ_SG_OK ||
+        gz_sg_ch_index(p->sg, &p->slot, CHW_C) != GZ_SG_OK || gz_sg_ch_index(p->sg, &p->slot, CHW_C + 100u) != GZ_SG_OK)
+        return 0;   /* B9-4: c recorded again at the start */
     s->w.incarnation++;
     if (chw_bind(&s->w, p, last ? last->own_n : GZ_SG_CH_NONE, last ? last->other_n : GZ_SG_CH_NONE,
                  last ? last->other_txid : NULL) != GZ_SG_OK)
