@@ -6857,6 +6857,34 @@ static void test_d2_design_check(void)
  * and, with no tip in this world, proposes nothing. A restart takes no new index and raises the floor from the journal even
  * when the allocator was rolled back; an allocator that gives an index below the floor is refused, so no index
  * is ever given twice. Kills payout-above-floor, payout-floor-load. */
+/* B9b (journal.md 8.3; d2-open.md 3.1 M-a): the guard record in the batch of node n's payout_index record of
+ * `index`: format 2 (its length), payout_high equal to `index`, and a counter above every guard record of an
+ * earlier batch. 1 if so. */
+static int payout_batch_guard(int n, uint32_t index)
+{
+    uint64_t before = 0;
+    for (size_t i = 0; i < N[n].n_batches; i++) {
+        const gz_record_t *pi = NULL, *g = NULL;
+        for (size_t k = 0; k < N[n].batches[i].n; k++) {
+            const gz_record_t *r = &N[n].batches[i].recs[k];
+            gz_bytes_t ix;
+            if (r->type == GZ_REC_PAYOUT_INDEX && gz_rec_find(r->bytes, 4, &ix) == 1 && ix.len == 4 &&
+                gz_get_u32(ix.data) == index)
+                pi = r;
+            if (r->type == GZ_RECORD_GUARD) g = r;
+        }
+        if (!pi) {
+            if (g && g->bytes.len >= 50) before = gz_get_u64(g->bytes.data + 40);
+            continue;
+        }
+        if (!g || g->bytes.len < 58) return 0;
+        size_t ne = gz_get_u16(g->bytes.data + 48);
+        return g->bytes.len == 58 + 8 * ne + 4 && gz_get_u32(g->bytes.data + 58 + 8 * ne) == index &&
+               gz_get_u64(g->bytes.data + 40) > before;
+    }
+    return 0;
+}
+
 static void test_d2_payout(void)
 {
     terms_t t, tb, ti;
@@ -6892,6 +6920,7 @@ static void test_d2_payout(void)
         CHECK(N[n].n->np.payout_next == exp + 1);
         CHECK(batch_with(n, pr, 2) && h_records_of(&N[n], GZ_REC_PAYOUT_INDEX) == 1);
         CHECK(said(n, 0, "payout-index scope=") == 1);
+        CHECK(payout_batch_guard(n, exp) && N[n].n->np.payout_high == exp);   /* B9b: payout_high in that batch */
     }
     /* the host's seats hold the three scripts */
     {
@@ -6926,6 +6955,7 @@ static void test_d2_payout(void)
     w_run(4000, 100);
     CHECK(slot(1, &tb) && slot(1, &tb)->lobby.m.payout_records == 1 && slot(1, &tb)->lobby.m.payout_index == 6);
     CHECK(member_ready(1, &tb) == 1 && N[1].n->np.payout_next == 7);
+    CHECK(payout_batch_guard(1, 6) && N[1].n->np.payout_high == 6);
     /* an INTERIM lobby: no take, no record */
     {
         int calls = PAY_CALLS[2];

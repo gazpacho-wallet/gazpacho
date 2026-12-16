@@ -139,6 +139,18 @@ static void terms_record(const gz_lobby_member_t *m, gz_lr_t *w, uint8_t *buf, s
     gz_lr_put(w, 10, m->current_sig, 64);
 }
 
+/* No ready now for want of a payout index or its guard: asked again on the retry timer, each wait twice the
+ * last, up to GZ_LOBBY_PAYOUT_AGAIN_MAX_MS (revb9a N-3). */
+static gz_status_t payout_wait(gz_lobby_member_t *m, gz_action_list_t *out)
+{
+    m->payout_wait = 1;
+    m->payout_again_ms = !m->payout_again_ms ? GZ_LOBBY_PAYOUT_AGAIN_MS
+                         : m->payout_again_ms >= GZ_LOBBY_PAYOUT_AGAIN_MAX_MS / 2 ? GZ_LOBBY_PAYOUT_AGAIN_MAX_MS
+                                                                             : m->payout_again_ms * 2;
+    TRY(gz_la_timer(out, GZ_LOBBY_TIMER_RETRY, m->payout_again_ms));
+    return gz_la_no_key(out, GZ_LOBBY_KEY_PAYOUT);
+}
+
 /* Sign and send `ready` for the latest values, saving first the terms it
  * names (if not saved), the freeze (when answering the first check) and the
  * ready itself, in one batch. `check_msg` is the check's envelope. A port
@@ -148,11 +160,12 @@ static gz_status_t send_ready(gz_lobby_member_t *m, const uint8_t *check_id, con
 {
     uint8_t tr[GZ_LOBBY_REC_MAX_TERMS], fz[GZ_LOBBY_REC_MAX_FREEZE], rs[GZ_LOBBY_REC_MAX_READY_SENT];
     uint8_t sk[GZ_LOBBY_REC_MAX_SEAT_KEY], b[32], sc[64];
-    uint8_t pi[GZ_LOBBY_REC_MAX_PAYOUT_INDEX], ps[34];
+    uint8_t pi[GZ_LOBBY_REC_MAX_PAYOUT_INDEX], ps[34], gd[GZ_LOBBY_GUARD_MAX];
     uint8_t msg[GZ_LOBBY_MAX_SAVED_MSG];
     gz_lr_t wt, wf, wr, wk, wp;
-    gz_record_t recs[5];
-    size_t n = 0, len;
+    gz_record_t recs[6];
+    size_t n = 0, len, glen = 0;
+    uint32_t gtype = 0;
     gz_lobby_enc_t e;
     uint32_t pidx = 0;
     int d2 = design2(m), take = 0;
@@ -170,14 +183,8 @@ static gz_status_t send_ready(gz_lobby_member_t *m, const uint8_t *check_id, con
             if (!m->crypto.payout_take || m->crypto.payout_take(m->crypto.ctx, &pidx, ps) != 1 ||
                 pidx >= GZ_LOBBY_PAYOUT_INDEX_END || !gz_la_payout_form(ps)) {   /* RULE-LOBBY:PAYOUT_INDEX_RANGE */
                 /* No index now (the wallet locked, or its receive chain not read yet): try again on the retry
-                 * timer, so the seat readies once the allocator can give one (RULE-LOBBY:PAYOUT_RETRY); each
-                 * wait twice the last, up to GZ_LOBBY_PAYOUT_AGAIN_MAX_MS (revb9a N-3). */
-                m->payout_wait = 1;
-                m->payout_again_ms = !m->payout_again_ms ? GZ_LOBBY_PAYOUT_AGAIN_MS
-                                     : m->payout_again_ms >= GZ_LOBBY_PAYOUT_AGAIN_MAX_MS / 2 ? GZ_LOBBY_PAYOUT_AGAIN_MAX_MS
-                                                                                         : m->payout_again_ms * 2;
-                TRY(gz_la_timer(out, GZ_LOBBY_TIMER_RETRY, m->payout_again_ms));
-                return gz_la_no_key(out, GZ_LOBBY_KEY_PAYOUT);
+                 * timer, so the seat readies once the allocator can give one (RULE-LOBBY:PAYOUT_RETRY). */
+                return payout_wait(m, out);
             }
             m->payout_again_ms = 0;
             m->payout_pending = 1;
@@ -186,6 +193,12 @@ static gz_status_t send_ready(gz_lobby_member_t *m, const uint8_t *check_id, con
         } else {
             memcpy(ps, m->payout_script, 34);
         }
+        /* B9b: the guard's payout_high, in the batch of the payout_index record (journal.md 8.3), so a restore
+         * from an older backup still knows the index was handed out. Made before anything of the ready is
+         * built: none now means no ready, and the index stays pending for the next try. */
+        if (take && m->crypto.payout_guard &&
+            !(glen = m->crypto.payout_guard(m->crypto.ctx, pidx, &gtype, gd, sizeof gd)))   /* RULE-LOBBY:PAYOUT_GUARD */
+            return payout_wait(m, out);
     }
     /* K1: the seat's factory key, and the contribution key's binding of it in this lobby, in every ready;
      * the factory key itself signs nothing. The first ready signs the binding; every later one sends the
@@ -263,6 +276,11 @@ static gz_status_t send_ready(gz_lobby_member_t *m, const uint8_t *check_id, con
         recs[n].type = GZ_REC_PAYOUT_INDEX;
         recs[n].bytes.data = pi;
         recs[n++].bytes.len = gz_lr_done(&wp);
+        if (glen) {
+            recs[n].type = gtype;
+            recs[n].bytes.data = gd;
+            recs[n++].bytes.len = glen;
+        }
         m->payout_index = pidx;
         memcpy(m->payout_script, ps, 34);
         m->payout_pending = 0;                                            /* journaled in this batch */

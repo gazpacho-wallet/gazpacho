@@ -466,7 +466,7 @@ static void flow(void)
     }
     /* A guard newer than the journal's newest guard record: behind. */
     gz_sc_epoch_t ep = {0, 3};
-    gz_sc_guard_t g = {2, 1, &ep, 0};
+    gz_sc_guard_t g = {.counter = 2, .n_epochs = 1, .epochs = &ep, .rounds_started = 0};
     CHECK_ERR(gz_sc_guard_write(&s, u.vault, &g), GZ_SC_OK);
     gz_sc_journal_view_t j2 = J1;
     CHECK(start_of(&s, &u, &j2) == GZ_SC_START_BEHIND);
@@ -598,7 +598,7 @@ static void flow(void)
     CHECK(!u2.restore && start_of(&s, &u2, &EMPTY_J) == GZ_SC_START_RESTORE);
     {   /* The restore batch: journal, then its mark entry, then the guard. */
         gz_sc_epoch_t rep = {0x1234, 0};
-        gz_sc_guard_t rg = {1, 1, &rep, 0};
+        gz_sc_guard_t rg = {.counter = 1, .n_epochs = 1, .epochs = &rep, .rounds_started = 0};
         CHECK_ERR(gz_sc_anchor(&s, &u2, 1, 254), GZ_SC_OK);
         CHECK_ERR(gz_sc_guard_write(&s, u2.vault, &rg), GZ_SC_OK);
         gz_sc_journal_view_t jr = {1, mark_1_254, NULL, 1};
@@ -683,7 +683,7 @@ static void setup_over_a_wallet(void)
     gz_sc_unlocked_t u;
     CHECK_ERR(gz_sc_setup(&s, PWB(PW), &TP, ENT, SEED64, &u), GZ_SC_OK);
     gz_sc_epoch_t ep = {77, 9};
-    gz_sc_guard_t g = {5, 1, &ep, 0};
+    gz_sc_guard_t g = {.counter = 5, .n_epochs = 1, .epochs = &ep, .rounds_started = 0};
     CHECK_ERR(gz_sc_guard_write(&s, u.vault, &g), GZ_SC_OK);
     CHECK_ERR(gz_sc_anchor(&s, &u, 1, 254), GZ_SC_OK);
     gz_sc_unlocked_clear(&u);
@@ -733,7 +733,7 @@ static void setup_over_a_wallet(void)
     CHECK(!u.restore && start_of(&s, &u, &EMPTY_J) == GZ_SC_START_RESTORE);
     {   /* The restore batch carries the guard on: counter 6, epochs kept. */
         gz_sc_epoch_t eps[2] = {{77, 9}, {0x5150, 0}};
-        gz_sc_guard_t ng = {6, 2, eps, 0};
+        gz_sc_guard_t ng = {.counter = 6, .n_epochs = 2, .epochs = eps, .rounds_started = 0};
         CHECK_ERR(gz_sc_anchor(&s, &u, 1, 254), GZ_SC_OK);
         CHECK_ERR(gz_sc_guard_write(&s, u.vault, &ng), GZ_SC_OK);
         gz_sc_journal_view_t jr = {1, mark_1_254, NULL, 6};
@@ -781,7 +781,7 @@ static void done_with_fault(void)
      * confirmed on an unsynced folder, so there it stays a storage failure. */
     CHECK_ERR(gz_sc_unlock(&s, PWB(PW2), &TP, &u), GZ_SC_OK);
     {
-        gz_sc_guard_t gg = {1, 0, NULL, 0};
+        gz_sc_guard_t gg = {.counter = 1, .n_epochs = 0, .epochs = NULL, .rounds_started = 0};
         gz_sc_attempts_t aa = {1, 0, 0, 0};
         CHECK_ERR(gz_sc_guard_write(&fs, u.vault, &gg), GZ_SC_STORAGE_FAILED);
         CHECK_ERR(gz_sc_mark_restart(&fs, &u), GZ_SC_STORAGE_FAILED);
@@ -1152,7 +1152,7 @@ static void crashes(void)
         refused += st2 == GZ_SC_START_POSSIBLY_OLD || st2 == GZ_SC_START_BEHIND;
         if (st2 == GZ_SC_START_RESTORE && u.vault) {
             gz_sc_epoch_t rep = {77, 0};
-            gz_sc_guard_t rg = {1, 1, &rep, 0};
+            gz_sc_guard_t rg = {.counter = 1, .n_epochs = 1, .epochs = &rep, .rounds_started = 0};
             CHECK_ERR(gz_sc_anchor(&s, &u, 1, 254), GZ_SC_OK);
             CHECK_ERR(gz_sc_guard_write(&s, u.vault, &rg), GZ_SC_OK);
             gz_sc_journal_view_t jr = {1, mark_1_254, NULL, 1};
@@ -1234,7 +1234,7 @@ static void crashes(void)
         CHECK(start_of(&s, &uu, &EMPTY_J) == GZ_SC_START_BEHIND);
     }
     gz_sc_epoch_t ep = {0, 9};
-    gz_sc_guard_t g = {5, 1, &ep, 2};
+    gz_sc_guard_t g = {.counter = 5, .n_epochs = 1, .epochs = &ep, .rounds_started = 2};
     fault_reset(&f, &os, d, 0);
     s.os = &os;
     CHECK_ERR(gz_sc_guard_write(&s, uu.vault, &g), GZ_SC_OK);
@@ -1273,7 +1273,7 @@ static void restore_starts(void)
     gz_sc_unlocked_t u;
     CHECK_ERR(gz_sc_setup(&s, PWB(PW), &TP, ENT, SEED64, &u), GZ_SC_OK);
     gz_sc_epoch_t ep = {77, 9};
-    gz_sc_guard_t g = {5, 1, &ep, 0};
+    gz_sc_guard_t g = {.counter = 5, .n_epochs = 1, .epochs = &ep, .rounds_started = 0};
     CHECK_ERR(gz_sc_guard_write(&s, u.vault, &g), GZ_SC_OK);
     CHECK_ERR(gz_sc_anchor(&s, &u, 1, 254), GZ_SC_OK);
     gz_sc_unlocked_clear(&u);

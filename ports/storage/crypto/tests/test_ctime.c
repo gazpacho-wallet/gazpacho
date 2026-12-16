@@ -100,7 +100,7 @@ int main(void)
     size_t end;
     OK(gz_sc_mark_read(kh, mk, sizeof mk, chain, fid, &mi, &mo, &end) == GZ_SC_MARK_OK);
     gz_sc_epoch_t ep = {0, 1};
-    gz_sc_guard_t g = {1, 1, &ep, 0}, g2;
+    gz_sc_guard_t g = {.counter = 1, .n_epochs = 1, .epochs = &ep, .rounds_started = 0}, g2;
     uint8_t gb[200];
     size_t gl;
     OK(gz_sc_guard_seal(v, &g, gb, sizeof gb, &gl) == GZ_SC_OK);

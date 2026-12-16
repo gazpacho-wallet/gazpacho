@@ -1522,7 +1522,7 @@ int gz_journal_failed(const gz_journal_t *j) { return j->failed; }
 int gz_journal_soft_full(const gz_journal_t *j) { return j->end >= j->soft_limit; }
 uint64_t gz_journal_size(const gz_journal_t *j) { return j->end; }
 
-/* A guard record holds the guard file's contents without the check (spec 8.3). */
+/* A guard record holds the guard file's contents without the check (spec 8.3), format 1 or 2. */
 static int guard_valid(const gz_journal_t *j, const gz_record_t *r)
 {
     const uint8_t *b = r->bytes.data;
@@ -1530,7 +1530,8 @@ static int guard_valid(const gz_journal_t *j, const gz_record_t *r)
     if (len < GZ_GUARD_MIN_LEN || memcmp(b, GUARD_MAGIC, 8) != 0 || memcmp(b + 8, j->chain, 32) != 0)
         return 0;
     uint16_t n = (uint16_t)(b[48] << 8 | b[49]);
-    return len == GZ_GUARD_MIN_LEN + 8 * (size_t)n;
+    /* format 1, or format 2 with payout_high (u32) after rounds_started (B9b; journal.md 8.3) */
+    return len == GZ_GUARD_MIN_LEN + 8 * (size_t)n || len == GZ_GUARD_MIN_LEN + 8 * (size_t)n + 4;
 }
 
 /* Replace the guard file: temporary name, sync, rename, sync the folder. */
