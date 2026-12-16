@@ -302,6 +302,11 @@ typedef struct {
      * a gz_tree_import_t), both the program's. */
     const void *tree_crypto;
     int (*tree_import)(void *ctx, const void *in, void *out);
+    /* B9-2 (design 2): the import's distribution transaction a member's design-2 check compares with
+     * (gz_tree_import_distribution, tree_import.h: `in` a gz_tree_build_in_t), the program's, with
+     * tree_import_ctx. NULL: every design-2 proposal is refused (reason 9). */
+    int (*tree_import_dist)(void *ctx, const void *in, const uint8_t (*scripts)[34], uint32_t E, uint8_t *tx, size_t cap,
+                            size_t *len, uint8_t sighash[32]);
     void *tree_import_ctx;
     uint32_t tip;                      /* the tip to start from, until the chain reports one (0: none) */
     uint32_t sign_tick_ms;             /* the signing engine's tick (0: 1,000 ms; tests shorten it) */

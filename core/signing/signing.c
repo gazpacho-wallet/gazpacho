@@ -1707,6 +1707,13 @@ static void member_all_nonces(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_ms
     /* The factory key under the scope for these terms; none now (the gate's scoped secret is gone): this
      * party refuses the round (reason 12), never an error. */
     if (!hold_keys(e, r, 1, &took)) { member_fail(e, r, GZ_SIGN_WHY_NOT_MY_KEY, em); return; }
+    /* Design 2 (d2-open.md 3.2 R3, 4.1): the channel's index reserved in the batch of the first partial
+     * signatures, before any key of it can be sent; refused: the round is, before anything leaves. */
+    if (r->def.design2 && r->def.purpose == GZ_SIGN_PURPOSE_CREATION && !r->ever_partial) {   /* RULE:D2_RESERVE_AT_R3 */
+        int rv = e->cfg.reserve ? e->cfg.reserve(e->cfg.hook_ctx, r, em->out) : 0;
+        if (rv < 0) { put_keys(e, took); if (em->st == GZ_OK) em->st = GZ_ERR_FAILED; return; }
+        if (rv == 0) { put_keys(e, took); r->built = 9; member_fail(e, r, GZ_SIGN_WHY_BUILD, em); return; }
+    }
     /* Sign, then save the bytes, then send. */
     msg_begin(&w, r->partials_msg[t], sizeof r->partials_msg[t], GZ_SIGN_MSG_PARTIALS, r->def.outer_digest);
     w.ckey = r->def.participants[r->me].contribution_key;

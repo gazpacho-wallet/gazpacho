@@ -435,6 +435,10 @@ static void test_special_records(void)
         CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);
         n = build(k, 1, -1, -1, 0, 44);
         CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);
+        /* B9-2: record 64 (design 2's payout scripts) too: a release member knows neither (test_testkind.c:
+         * the test build's library delivers both) */
+        n = build(k, 1, -1, -1, 0, 64);
+        CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);
         /* The unspecified odd records of 7.6, 7.7 and 7.9 are skipped. */
         n = build(k, 1, -1, -1, 0, 0);
         CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_DELIVER);

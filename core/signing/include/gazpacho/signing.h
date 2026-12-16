@@ -488,6 +488,13 @@ typedef struct {
      * saved before the ack leaves. 0 (or more than cap): refused, no ack ever for this attempt (Abandoned at
      * its unfinished deadline; the host cannot fund without it, H1). NULL: every design-2 round refused. */
     size_t (*held)(void *ctx, const gz_sign_round_t *r, gz_record_t *recs, size_t cap);
+    /* reserve, member, a design-2 creation round (docs/notes/d2-open.md 3.2 R3 and 4.1; B9-2): before its first
+     * partial signature, the channel_index reservation of its channel, appended to `out` as a save that joins
+     * the batch of the exposure record and the partial signatures (nothing outward is appended between them).
+     * 1: reserved (or already, the same channel); 0: refused, and the round is refused before any partial
+     * signature leaves (GZ_SIGN_WHY_BUILD); -1: the embedding failed (the call fails). NULL: every design-2
+     * round refused so. */
+    int (*reserve)(void *ctx, const gz_sign_round_t *r, gz_action_list_t *out);
     /* Member, the watch budget (safety-rule.md C7), for a creation round, when its proposal is taken and again
      * before its first partial signature: 1 to go on, 0 to refuse it (reason 129) before any partial signature
      * leaves, as when nothing could follow its factory once acked. NULL: always. */
