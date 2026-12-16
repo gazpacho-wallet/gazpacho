@@ -6,3 +6,5 @@ w-link-waits-cut ## watch.c ## e->link_waits = e->cfg.link_step != 0; ## e->link
 w-link-step-unchecked ## watch.c ## if (cfg->link_step > cfg->max_catchup || (cfg->link_step != 0 && !cfg->report_synced)) return false; ## if (0) return false;
 w-link-step-needs-synced ## watch.c ## if (cfg->link_step > cfg->max_catchup || (cfg->link_step != 0 && !cfg->report_synced)) return false; ## if (cfg->link_step > cfg->max_catchup) return false;
 w-link-step-ignored ## watch.c ## if (e->cfg.link_step != 0 && n > e->link_left) n = e->link_left; ## ;
+w-link-boundary-unchecked ## watch.c ## if (!hash_eq(down[i], expect)) return GZ_CHAIN_BAD_PROOF; /* not the parent above */ ## if (i > 0 && !hash_eq(down[i], expect)) return GZ_CHAIN_BAD_PROOF;
+w-link-step-unchecked-parent ## watch.c ## if (!hash_eq(down[i], expect)) return GZ_CHAIN_BAD_PROOF; /* not the parent above */ ## if (e->cfg.link_step == 0 && !hash_eq(down[i], expect)) return GZ_CHAIN_BAD_PROOF;

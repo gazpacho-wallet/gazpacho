@@ -1892,6 +1892,30 @@ static void test_link_step(test_state *T) {
   SEQ(go(&f), "confirmed T n=7 at a5 buried | synced T");
   SEQ(go(&f), "");
   fx_close(&f);
+  /* (d) the walk crosses pass boundaries (review B of #274, M-b1): each pass's first header must be the parent the
+   * pass before saved (base_prev). Servers that serve another branch below 1009, where T is in b6, get no
+   * confirmation, only bad-proof; honest again, the walk goes on to a5. With link_step 1 every header fetched is
+   * the first of its pass. */
+  for (uint32_t step = 1; step <= 2; step++) {
+    static const char *const grafted[2][6] = {{"pending T", "", "sources bad-proof", "", "", ""},
+                                              {"pending T", "sources bad-proof", "", "", "", ""}};
+    static const char *const honest[2][5] = {{"sources ok", "", "", "confirmed T n=7 at a5 buried | synced T", ""},
+                                             {"sources ok", "confirmed T n=7 at a5 buried | synced T", "", "", ""}};
+    fx_open(&f);
+    f.cfg.report_synced = true;
+    f.cfg.header_window = 4;
+    f.cfg.max_catchup = 4;
+    f.cfg.link_step = step;
+    fx_start(&f);
+    both(&f, SIM_A, SIM_H0 + 11);
+    SEQ(go(&f), "tip 1011 | tip-synced 1011");
+    f.net.view[0].graft_below = f.net.view[1].graft_below = SIM_H0 + 9;
+    CHECK(gz_watch_tx(f.e, TXID(&f, SIM_T), 3, 0) == GZ_CHAINW_OK);
+    for (int q = 0; q < 6; q++) SEQ(go(&f), grafted[step - 1][q]);
+    f.net.view[0].graft_below = f.net.view[1].graft_below = 0;
+    for (int q = 0; q < 5; q++) SEQ(go(&f), honest[step - 1][q]);
+    fx_close(&f);
+  }
   CHECK(with_step > 0 && with_step * 2 < without_step);
   if (!(with_step * 2 < without_step)) fprintf(stderr, "  requests: %u with link_step 1, %u without\n", with_step, without_step);
 }
