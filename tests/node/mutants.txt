@@ -975,15 +975,10 @@ d2-member-not-yet	core/node/signslot.c	    if (h.terms->tree_design == 2) {	    
 # untested idx-same-depth: killed by program_chan_index (the same channel under depth 4 is "same", case 2)
 # untested idx-signer-skipped: killed by program_chan_index (c = 3 is reserved for lobby D although the signer holds it for C, case 4)
 # untested idx-channel-not-recorded: killed by program_chan_index (after the restart the channel's bind is refused, no chan-resumed, case 6)
-# untested idx-record-owner: killed by program_chan_index (the second channel at lobby A's c = 1 resumes, case 8; rev270a M-2)
 # equivalent idx-dup-check: the next c is above every c the check reads (idx_next reads the same tables), so the
 # check cannot fire; kept as the spec's storage-fault guard (4.1) and as defence in depth
-# untested idx-start-records: a reservation's c recorded with the signer at a start is first used by the opening
-# after a restart (B9-5); until then every key of c goes through idx_record, which records it again
-# untested idx-load-one-channel: a journal with two channel_ids under one (epoch, c) is written by no tool; the
-# writer never makes one (idx_next)
-# untested idx-states-rise: every record this build writes has state 1; B9-5 writes 2 and 3 (used, retired at
-# Dead), and its test of a lower state after a higher one kills this
+# B9-5: idx-record-owner, idx-start-records, idx-load-one-channel and idx-states-rise are killed by test_node_lobby
+# (test_chan_index_journal, crafted journals); idx-record-owner by program_chan_index too (case 8)
 idx-next-ignores-reservations	core/node/chanpart.c	        if (p->idx[i].used && p->idx[i].epoch == epoch && p->idx[i].c > hi) hi = p->idx[i].c;	        if (0 && p->idx[i].used && p->idx[i].epoch == epoch && p->idx[i].c > hi) hi = p->idx[i].c;
 idx-next-ignores-opens	core/node/chanpart.c	        if (p->ch[i].used && p->ch[i].key_epoch == epoch && p->ch[i].c > hi) hi = p->ch[i].c;	        if (0 && p->ch[i].used && p->ch[i].key_epoch == epoch && p->ch[i].c > hi) hi = p->ch[i].c;
 idx-skip-lost	core/node/chanpart.c	        p->idx_skip = ci;\n	

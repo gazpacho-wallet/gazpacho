@@ -34,7 +34,9 @@ import mutant_lists  # noqa: E402
 # A name with a folder is built there (the channel engine's zero-balance gate test, C513: the gate's mutants; the
 # payee's, CN-18's kept release in the payment engine).
 TESTS = ["node", "node_route", "node_conns", "node_timers", "node_handoff", "node_sizing", "node_hostile", "node_release", "node_exit", "node_exit_host", "action",
-         "node_lobby", "node_close", "core/channel/channel_interim", "core/payment/payment_payee",
+         "node_lobby", "node_close", "core/channel/channel_interim",
+         "core/payment/payment_payee",
+         "core/channel/channel_engine",   # SL2-B9 B9-5: the opening's order and S5 (chan_engine.c)
          "feecap",   # B0-10: the fee cap's rules (gazpacho/feecap.h)
          "core/payment/payment_ext"]   # Slice 5 piece 1: the wider network's signed quote (gazpacho/payment_ext.h)
 TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
