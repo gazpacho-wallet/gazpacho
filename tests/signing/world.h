@@ -6,6 +6,7 @@
 #define GZ_TEST_SIGNING_WORLD_H
 
 #include "gazpacho/signing.h"
+#include "gazpacho/pset.h"
 #include "gazpacho/tree.h"
 #include "sim.h"
 #include "superscalar/factory.h"
@@ -16,6 +17,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* Participant sets in the tests: equal, exactly, to a pre-2b mask (bit j = participant j); no member at
+ * or above 32 (SIGNING-64.md 7.1). */
+static inline int w_set_is(gz_pset_t s, uint32_t v)
+{
+    gz_pset_t t = gz_pset_of_u32(v);
+    return gz_pset_eq(&s, &t);
+}
+#define SET_IS(s, v) w_set_is((s), (uint32_t)(v))
+/* A set's participants 0 .. 31, for a trace line. */
+static inline uint32_t w_set_low(gz_pset_t s) { return gz_pset_low32(&s); }
 
 #define W_MAX_NODES 17         /* host and up to 16 members (T1 at its largest) */
 #define W_PARAMS 12
@@ -344,7 +356,7 @@ typedef struct w_builder {
     int (*begin_hook)(struct w_builder *b, w_begin_t *wb, int phase);
     /* Design 2 (G2): the parties' commit0 and held hooks, called with the party; NULL: no (the engine's
      * NULL-hook behaviour: a design-2 round is neither released nor acked). */
-    int (*commit0_hook)(struct w_builder *b, uint32_t g, const gz_sign_round_t *r, uint32_t *missing);
+    int (*commit0_hook)(struct w_builder *b, uint32_t g, const gz_sign_round_t *r, gz_pset_t *missing);
     size_t (*held_hook)(struct w_builder *b, uint32_t g, const gz_sign_round_t *r, gz_record_t *recs, size_t cap);
     void *hook_data;
 } w_builder_t;
@@ -436,7 +448,7 @@ static gz_status_t w_outcome(void *ctx, const gz_sign_outcome_t *o, gz_action_li
 }
 
 /* Design 2 (G2): the builder's commit0 and held hooks, when a test set them. */
-static int w_commit0(void *ctx, const gz_sign_round_t *r, uint32_t *missing)
+static int w_commit0(void *ctx, const gz_sign_round_t *r, gz_pset_t *missing)
 {
     w_hctx_t *h = ctx;
     return h->b->commit0_hook ? h->b->commit0_hook(h->b, h->g, r, missing) : 0;
@@ -609,7 +621,7 @@ static int w_retry(void *ctx, const gz_sign_retry_in_t *in, gz_sign_begin_t *nex
     uint32_t mask = w_be32(p + 6), next_mask = 0;
     for (int j = 1; j < r->def.n_participants; j++) {
         int g = w_party_of(r->def.participants[j].contribution_key);
-        if (g > 0 && g < W_MAX_NODES && !(in->blamed >> j & 1u)) next_mask |= (uint32_t)1u << g;
+        if (g > 0 && g < W_MAX_NODES && !gz_pset_has(&in->blamed, (unsigned)j)) next_mask |= (uint32_t)1u << g;
     }
     (void)mask;
     if (!next_mask) return 0;

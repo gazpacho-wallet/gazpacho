@@ -70,7 +70,7 @@ typedef struct {
     int hstate;
     uint8_t check_id[32];
     uint64_t due_ms, resend_ms;           /* the monotonic clock */
-    uint32_t ready, answered;             /* bit j: member j (1-based) */
+    gz_pset_t ready, answered;            /* member j (1-based) is in the set */
     uint16_t alen[GZ_SIGN_MAX_PARTICIPANTS];
     uint8_t answers[GZ_SIGN_MAX_PARTICIPANTS][CL_ANSWER_MAX];
     uint64_t plan[GZ_SIGN_MAX_PARTICIPANTS];
@@ -894,7 +894,7 @@ static gz_status_t host_recheck(gz_node_t *c, cl_t *e, gz_action_list_t *out)
     cl_basis_t *b = basis_of(c, e);
     gz_status_t st;
     e->hstate = CLH_CHECKING;
-    e->ready = e->answered = 0;
+    gz_pset_clear(&e->ready); gz_pset_clear(&e->answered);
     e->due_ms = mono(c) + CL_ANSWER_DUE_MS;
     e->resend_ms = mono(c);                                                           /* RULE-NODE:CLOSE_RECHECK_AFTER_ABORT */
     if ((st = cl_line(c, out, "close-recheck", b->scope, " attempt=", (uint64_t)e->attempt + 1u)) != GZ_OK) return st;
@@ -922,7 +922,7 @@ static gz_status_t host_answer(gz_node_t *c, const gz_event_t *ev, gz_action_lis
         ev->u.message.records.len > CL_ANSWER_MAX)                                     /* RULE-NODE:CLOSE_ANSWER_SIGNED */
         return cl_line(c, out, "close-drop bad-answer", b->scope, " member=", j);
     gz_close_outpoint(b->funding.txid, b->funding.vout, mine);
-    e->answered |= 1u << j;
+    gz_pset_add(&e->answered, j);
     if (!a.ready || !same(a.funding, mine, 36)) {                                     /* RULE-NODE:CLOSE_NOT_READY_CANCELS */
         if ((st = cl_line(c, out, "close-not-ready", b->scope, " member=", j)) != GZ_OK) return st;
         if ((st = cl_line(c, out, "close-not-ready-reason", b->scope, " reason=", a.reason)) != GZ_OK) return st;
@@ -941,11 +941,13 @@ static gz_status_t host_answer(gz_node_t *c, const gz_event_t *ev, gz_action_lis
         if ((st = cl_line(c, out, "close-answer-differs", b->scope, " member=", j)) != GZ_OK) return st;
         return host_cancel(c, e, GZ_CLOSE_C_REFUSED, out);
     }
-    e->ready |= 1u << j;
+    gz_pset_add(&e->ready, j);
     e->plan[j] = want;
     if ((st = cl_line(c, out, "close-ready", b->scope, " member=", j)) != GZ_OK) return st;
-    uint32_t all = ((b->n_parts >= 32 ? 0u : (1u << b->n_parts)) - 1u) & ~1u;
-    if ((e->ready & all) != all) return GZ_OK;
+    gz_pset_t all = gz_pset_first(b->n_parts), short_of;
+    gz_pset_del(&all, 0);
+    short_of = gz_pset_andnot(&all, &e->ready);
+    if (!gz_pset_empty(&short_of)) return GZ_OK;
     if (e->planned) return host_next(c, e, out);
     /* every member ready: the plan saved, then the proposal */
     {
@@ -1004,7 +1006,7 @@ static gz_status_t host_command(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *
         if (!port->dest_script(port->ctx, dest, e->host_script)) return np_command_result(out, cmd, 503, "close_unavailable");
     }
     e->feerate = rate;
-    e->ready = e->answered = 0;
+    gz_pset_clear(&e->ready); gz_pset_clear(&e->answered);
     /* a new check: its own plan (saved before its first proposal), its own attempts (revcl2b M2) */
     memset(e->plan, 0, sizeof e->plan);
     memset(e->alen, 0, sizeof e->alen);
@@ -1550,7 +1552,7 @@ gz_status_t gz_cl_timer(gz_node_t *c, gz_action_list_t *out)
         if (now >= e->resend_ms) {
             e->resend_ms = now + CL_RESEND_MS;
             for (uint32_t j = 1; j < b->n_parts; j++)
-                if (!(e->answered >> j & 1u) && (st = host_send_check(c, e, j, out)) != GZ_OK) return st;
+                if (!gz_pset_has(&e->answered, j) && (st = host_send_check(c, e, j, out)) != GZ_OK) return st;
         }
     }
     return again ? timer_arm(c, out) : GZ_OK;

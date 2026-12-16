@@ -30,8 +30,8 @@ RULES = {
     "H11_MEMBER": ("if (!shares_input((const uint8_t (*)[36])o->fin, o->n_fin, r)) return 1;", "(void)o;"),
     "H11_EXPOSED": ("if (!shares_input((const uint8_t (*)[36])x->fin, x->n_fin, r)) return 1;", "(void)x;"),
     "ACKED_ABORT_RETRY": ("report_of(e, GZ_SIGN_OUTCOME_RETRY, r->def.outer_digest, r->check_id, r->attempt, r, 1, em);", "{}"),
-    "S2_ONE_NONCE": ("if (s < 0 || r->secnonce_serial[i] || (r->have_nonce[i] >> s & 1u)) return 0;", "if (s < 0) return 0;"),
-    "S2_ONE_PARTIAL": ("if (s < 0 || !r->secnonce_serial[i] || (r->have_psig[i] >> s & 1u)) return 0;", "if (s < 0) return 0;"),
+    "S2_ONE_NONCE": ("if (s < 0 || r->secnonce_serial[i] || gz_pset_has(&r->have_nonce[i], (unsigned)s)) return 0;", "if (s < 0) return 0;"),
+    "S2_ONE_PARTIAL": ("if (s < 0 || !r->secnonce_serial[i] || gz_pset_has(&r->have_psig[i], (unsigned)s)) return 0;", "if (s < 0) return 0;"),
     "S2_PARTIAL_NEEDS_SECRET": ("if (s < 0 || !r->secnonce_serial[i] ||", "if (s < 0 ||"),   # review B, L5
     "S3_RESEND_SAVED": ("send_host(em, r, r->nonces_msg, r->nonces_len);", "{}"),
     "S4_FRESH_ID": ("gz_sign_sha256_write(&s, host_random, 32);", "(void)host_random;"),
@@ -41,8 +41,8 @@ RULES = {
     "SIGNED_NEVER_ABORTED": ("r->state = GZ_SIGN_ROUND_UNFINISHED;", "r->state = GZ_SIGN_ROUND_ABORTED;"),
     "NONCE_SIG_COVERS_ITEM": ("gz_rmsg_nonce_hash(r->id, it->tier, (uint32_t)i, r->nonce[i][s], d);", "gz_rmsg_nonce_hash(r->id, 0, 0, r->nonce[i][s], d);"),
     "CHECK_NONCE_SIGS": ("if (!verify33(e, r->def.participants[it->signers[s]].contribution_key, nd, sig)) {", "if ((void)nd, (void)sig, 0) {"),
-    "SLOT_NONCE": ("if (r->have_nonce[i] >> s & 1u) {", "if (0) {"),
-    "SLOT_PSIG": ("if (r->have_psig[i] >> s & 1u) {", "if (0) {"),
+    "SLOT_NONCE": ("if (gz_pset_has(&r->have_nonce[i], (unsigned)s)) {", "if (0) {"),
+    "SLOT_PSIG": ("if (gz_pset_has(&r->have_psig[i], (unsigned)s)) {", "if (0) {"),
     "PARSE_NONCE_FIRST": ("!secp256k1_musig_pubnonce_parse(e->cfg.ctx, &pn, nonce)) {", "((void)pn, 0)) {"),
     "PARSE_PSIG_FIRST": ("!secp256k1_musig_partial_sig_parse(e->cfg.ctx, &ps, p + 4) ||", ""),
     "VERIFY_PARTIAL": ("!secp256k1_musig_partial_sig_verify(e->cfg.ctx, &ps, &pn, &pk, &r->cache[i], &r->session[i])) {", "0) {"),
@@ -90,14 +90,14 @@ RULES = {
     "FUNDING_MATCH": ("if (it->spent_amount != d->funding_amount || !same(it->spent_script, d->funding_script, 34)) return GZ_SIGN_WHY_INVALID_ROUND;", ""),
     "HOST_SIG": ("if (!verify33(e, pr->p.participants[0].contribution_key, d32, pr->sig)) return GZ_SIGN_WHY_BAD_HOST_SIG;", ""),
     "FUNDING_TX": ("if (!same(d32, pr->p.funding_txid, 32) ||", "if (0 ||"),
-    "NO_UNSET_SLOT": ("if (r->have_nonce[i] != all_bits(it)) return 0;", ""),
+    "NO_UNSET_SLOT": ("if (!all_signers(&r->have_nonce[i], it)) return 0;", ""),
     # review A: F2 (refused identifiers beyond the exact list), F3 (eviction order), F1 (failed until a start)
     "KNOWN_FILTER": ("for (int k = 0; k < GZ_SIGN_KNOWN_FILTER_K; k++)", "for (int k = 0; k < GZ_SIGN_KNOWN_FILTER_K; k++) if (k >= 0) return 0; else"),
     "EVICT_SETTLED_FIRST": ("settled(r) > settled(best) ||", "0 ||"),
     "FAIL_ON_ERROR": ("e->failed = 1;", "(void)0;"),
     # review A: F7 (C1: the root needs everyone), F4 (who a member's abort blames)
     "C1_ROOT_ALL": ("if (it->n_signers != d->n_participants) return GZ_SIGN_WHY_INVALID_ROUND;", ""),
-    "BLAME_FALSE_SUPERSEDED": ("return bit(j);", "return 0;"),
+    "BLAME_FALSE_SUPERSEDED": ("return gz_pset_one(j);", "return none();"),
     # review A: F1 (the C7 set follows the save), F2 (room, never dropped), F3 (rounds that left memory)
     "C7_AFTER_SAVE": ("if (em->st == GZ_OK && !add_exposure(", "if (!add_exposure("),
     "EXPOSURE_ROOM": ("if (!exposure_room(e, r)) return GZ_SIGN_WHY_CAPACITY;", ""),
@@ -112,7 +112,7 @@ RULES = {
     "REPLAY_SUPERSEDES": ("{ o->state = GZ_SIGN_ROUND_UNFINISHED; o->why = GZ_SIGN_WHY_SUPERSEDED; }", "{ }"),
     # review B: B3 and B4 (blame), B9 (resends)
     "EXCUSE_ONLY_RELEASED": ("may_have_released(o, o->why) &&", ""),
-    "BLAME_EARLY_DEADLINE": ("if (reason == 4) return bit(j);", "if (reason == 4) return 0;"),
+    "BLAME_EARLY_DEADLINE": ("if (reason == 4) return gz_pset_one(j);", "if (reason == 4) return none();"),
     "NONCE_MARGIN": ("if (!e->cfg.host) t += e->cfg.deadline_ticks;", ""),
     "NONCE_DUE_FROM_PROPOSAL": ("(psigs ? e->cfg.deadline_ticks : r->nonce_ticks)", "e->cfg.deadline_ticks"),
     "ANSWER_RATE": ("if (r->status_tick[j] &&", "if (0 &&"),
@@ -189,8 +189,8 @@ RULES = {
     "WATCH_BUDGET_AT_SIGNING": ("member_fail(e, r, GZ_SIGN_WHY_WATCH_BUDGET, em); return;", "{}"),
     "FAIL_SAVE_REPORT_ABORTS": ("else if (outcome) host_retry(e, r, released, em);", "else if (0 && outcome) host_retry(e, r, released, em);"),
     "EARLY_NONCES": ("early = !count_items(r, j, t);", "early = !count_items(r, j, t) && 0;"),
-    "BLAME_RESTART_WITHOUT_NONCES": ("if (!holds_nonces_of(r, j)) return bit(j);", "if (0 && !holds_nonces_of(r, j)) return bit(j);"),
-    "EXCUSE_RESTART_ONCE": ("if (excused_before(e, r, j)) return bit(j);", "if (0 && excused_before(e, r, j)) return bit(j);"),
+    "BLAME_RESTART_WITHOUT_NONCES": ("if (!holds_nonces_of(r, j)) return gz_pset_one(j);", "if (0 && !holds_nonces_of(r, j)) return gz_pset_one(j);"),
+    "EXCUSE_RESTART_ONCE": ("if (excused_before(e, r, j)) return gz_pset_one(j);", "if (0 && excused_before(e, r, j)) return gz_pset_one(j);"),
     # audit e2e, H1: C7 for rounds in their nonce step, and again at signing (signing-round.md 6 step 5)
     "C7_NONCE_STEP": ("return GZ_SIGN_WHY_OTHER_TREE;", "continue;"),
     "C7_AT_SIGNING": ("member_fail(e, r, GZ_SIGN_WHY_OTHER_TREE, em); return;", ";"),
@@ -198,9 +198,9 @@ RULES = {
     "KEEP_HOST_RESULTS": (")) keep_round(e, best);", ") && 0) keep_round(e, best);"),
     "EXPOSURE_PER_ROUND": (" && same(e->exposed[i].round_id, round_id, 32)) break;", ") break;"),
     "RESUME_LOADED_ONLY": (" || r->seq > e->resume_seq) continue;", ") continue;"),
-    "CANCEL_FAILS_ROUND": ("host_fail_as(e, r, 0, GZ_SIGN_WHY_CANCELLED, 0, &em);", "(void)0;"),
+    "CANCEL_FAILS_ROUND": ("host_fail_as(e, r, none(), GZ_SIGN_WHY_CANCELLED, 0, &em);", "(void)0;"),
     "CANCEL_WIPES": ("wipe_secrets(&e->rounds[i]);", ""),
-    "LEFT_ONLY_WHILE_OWING": ("if (!(owes >> j & 1u)) return GZ_OK;", "(void)owes;"),
+    "LEFT_ONLY_WHILE_OWING": ("if (!gz_pset_has(&owes, j)) return GZ_OK;", "(void)owes;"),
     # #123's S9: the host's abort to a member in Signed, or holding the last result, makes it Unfinished
     "HOST_ABORT_SIGNED": (" || r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED ||", " ||"),
     "HOST_ABORT_RESULT_HELD": ("r->tier_state[r->tier] == GZ_SIGN_TIER_DONE))", "0))"),
@@ -237,6 +237,12 @@ RULES = {
     "D2_ACK_HELD": ("if (n_held == 0 || n_held > GZ_SIGN_MAX_HELD_RECS) {", "if (0) {"),
     "D2_HELD_IN_ACK_BATCH": ("emit_batch(em, recs, 1 + n_held);", "emit_batch(em, recs, 1);"),
     "D2_HOST_RELEASE_ORDER": ("return !r->def.design2 || commit0_ok(e, r, NULL);", "return (void)e, (void)r, 1;"),
+
+    # Slice 2b piece 1 (SIGNING-64.md 7.1, 7.6): the host's blamed set read back from round_ended field 8,
+    # in either form; killed by test_signing's test_sets_saved
+    "ENDED_BLAMED_SET": (" || !gz_pset_get(&r->blamed, g[3].v, g[3].len)) return 0;", ") return 0;"),
+    # review A of #268, L-1: a blamed member outside the round fails the start
+    "ENDED_BLAMED_IN_ROUND": ("if (!within_round(&r->blamed, r->def.n_participants)) return 0;", "(void)within_round;"),
 }
 
 

@@ -1000,5 +1000,10 @@ idx-dup-check	core/node/chanpart.c	    if (idx_taken(p, want->epoch, ci)) {	    
 idx-record-owner	core/node/chanpart.c	        return 0;   /* RULE-NODE:IDX_RECORD_OWNER */	        (void)0;   /* RULE-NODE:IDX_RECORD_OWNER */
 idx-start-records	core/node/chanpart.c	        if (port->index(port->ctx, x->scope, x->epoch, x->key_index, x->c) != 0) {	        if (0 && port->index(port->ctx, x->scope, x->epoch, x->key_index, x->c) != 0) {
 idx-load-one-channel	core/node/chanpart.c	    if (idx_by_c(p, x.epoch, x.c)) return GZ_ERR_CORRUPT;   /* RULE-NODE:IDX_ONE_CHANNEL */	
+# --- Slice 2b piece 1 (SIGNING-64.md 7.1): participant sets in the node
+s2b-close-ready-any	core/node/closeslot.c	    if (!gz_pset_empty(&short_of)) return GZ_OK;	    (void)short_of;
+s2b-close-ready-host	core/node/closeslot.c	    gz_pset_del(&all, 0);	    (void)0;
+s2b-close-answered-resends	core/node/closeslot.c	if (!gz_pset_has(&e->answered, j) && (st = host_send_check	if ((st = host_send_check
+s2b-h1-acked-off-by-one	core/node/fundslot.c	gz_pset_has(&r->acked, (unsigned)(j + 1))	gz_pset_has(&r->acked, (unsigned)j)
 # --- Slice 3 S3-2, fix round 1 of #266 (rev266a L-2): the host refuses a tree whose deepest path misses CLOSE_ANSWER_BLOCKS (killed by test_node_lobby test_begin_close_answer_floor)
 s3-host-close-answer-off	core/node/signslot.c	if (!gz_exit_close_answer_ok(deepest, &xc, blocks))	if (0 && !gz_exit_close_answer_ok(deepest, &xc, blocks))

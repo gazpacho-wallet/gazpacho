@@ -26,14 +26,23 @@ regtest (exits 77 without bitcoind): S1 at host + 3 through three faults:
   - beta holds every request of the final ledger unanswered for 20 s: each
     request is cut off at --ledger-timeout-s 3 and asked again of beta, and the
     ledger still needs both servers.
+  - alpha's tip held 4 blocks behind for 8 s from m2's start (F8, signet run
+    3: two blocks a minute apart): m2's start is refused "cannot read the
+    chain tip: servers-disagree" and started again.
   The run must pass with the coin asked for and paid once (one coin at the
   host's address, from the chain), and S1's amounts to the satoshi: 100,000 =
   16 + 17,173 change + 82,811; the two root-output spends return 82,528.
+  Then a second S1 whose alpha stays behind from m2's start on: the driver
+  gives up after its patience (NetworkDown) and stops the host and m1 it had
+  started; nothing of that run is left running, no member joined. And a
+  third S1 stopped by SIGTERM while its lobby is live: the same cleanup, the
+  stop recorded in results.json, state.json whole (rev272 M1).
 """
 import importlib.util
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -221,8 +230,9 @@ count = os.path.join(os.path.dirname(os.path.abspath(__file__)), "starts")
 n = len(open(count).read().splitlines()) + 1 if os.path.exists(count) else 1
 open(count, "a").write("start\n")
 if n <= int(os.environ.get("REFUSE", "0")):
-    sys.stderr.write("gazpacho: cannot check the chain server http://127.0.0.1:1: unreachable\n")
-    sys.exit(4)
+    sys.stderr.write(os.environ.get("REFUSE_LINE", "gazpacho: cannot check the chain server http://127.0.0.1:1: "
+                                    "unreachable") + "\n")
+    sys.exit(5)
 if os.environ.get("OTHER"):
     sys.stderr.write("gazpacho: the chain server http://127.0.0.1:1 is on mainnet, not signet: refused\n")
     sys.exit(4)
@@ -294,6 +304,88 @@ def start_checks(d, work):
               "refused past the patience: NetworkDown (resumable), nothing left running (%s)" % down)
     finally:
         os.environ.pop("REFUSE", None)
+    tip_refusal_checks(d, work)
+    give_up_checks(d, work)
+
+
+def tip_refusal_checks(d, work):
+    """F8 (signet run 3): a start refused because the servers' first tip read disagreed (blocks a minute
+    apart) is started again like a server that did not answer; a tip read that failed for a lasting reason
+    is not."""
+    for verdict in ("servers-disagree", "no-quorum", "server-lagging", "unreachable"):
+        clear_starts(work)
+        rec = Rec()
+        chain = FakeChain(rec)
+        w = FakeWorld.make(d, work, chain, REFUSING)
+        os.environ.update(REFUSE="2", REFUSE_LINE="gazpacho: cannot read the chain tip: %s" % verdict)
+        try:
+            p = w._start("m2", "member", ())
+            ready = p.wait_for(r"ready incarnation=", timeout=10) is not None
+            refusals = rec.get("start_refusals", [])
+            with open(os.path.join(work, "starts")) as f:
+                starts = len(f.read().splitlines())
+            check(ready and starts == 3 and [r["try"] for r in refusals] == [1, 2]
+                  and all(r["who"] == "m2" and verdict in r["why"] for r in refusals) and w.procs == [p]
+                  and chain.ups == 3,
+                  "m2's start refused twice (cannot read the chain tip: %s): started again after the servers were "
+                  "asked again, the third start runs (%d starts)" % (verdict, starts))
+            p.stop()
+        finally:
+            os.environ.pop("REFUSE", None)
+            os.environ.pop("REFUSE_LINE", None)
+    for verdict in ("malformed", "wrong-network", "bad-proof"):
+        clear_starts(work)
+        rec = Rec()
+        w = FakeWorld.make(d, work, FakeChain(rec), REFUSING)
+        os.environ.update(REFUSE="1", REFUSE_LINE="gazpacho: cannot read the chain tip: %s" % verdict)
+        try:
+            p = w._start("m2", "member", ())
+            with open(os.path.join(work, "starts")) as f:
+                starts = len(f.read().splitlines())
+            check(starts == 1 and not rec.get("start_refusals") and p.exit_code(10) == 5,
+                  "a tip read refused for %s is not retried: started once, left to the caller's checks" % verdict)
+        finally:
+            os.environ.pop("REFUSE", None)
+            os.environ.pop("REFUSE_LINE", None)
+    clear_starts(work)
+
+
+def clear_starts(work):
+    try:
+        os.remove(os.path.join(work, "starts"))
+    except FileNotFoundError:
+        pass
+
+
+def give_up_checks(d, work):
+    """On giving up (a member refused past the patience), the driver stops every program it started:
+    the host already running is not left behind (F8 left the host and three members running)."""
+    del d.STARTED[:]
+    rec = Rec()
+    ch = FakeChain(rec)
+    ch.patience_s = 1
+    w = FakeWorld.make(d, work, ch, REFUSING)
+    h = w._start("host", "host", ())          # the first start runs (REFUSE not set)
+    m1 = w._start("m1", "member", ())
+    os.environ.update(REFUSE="99", REFUSE_LINE="gazpacho: cannot read the chain tip: servers-disagree")
+    try:
+        try:
+            w._start("m2", "member", ())
+            down = None
+        except d.NetworkDown as e:
+            down = str(e)
+    finally:
+        os.environ.pop("REFUSE", None)
+        os.environ.pop("REFUSE_LINE", None)
+    running = h.p.poll() is None and m1.p.poll() is None
+    n = d.stop_started(rec)
+    check(down is not None and "servers-disagree" in down and running and n == 2
+          and h.p.poll() is not None and m1.p.poll() is not None and not d.STARTED
+          and any("stopped the 2 programs it started" in x and "host-" in x and "m1-" in x for x in rec.lines),
+          "m2 refused past the patience: NetworkDown; the host and m1, still running, are stopped and named "
+          "(%s; stopped %d)" % (down, n))
+    check(d.stop_started(rec) == 0, "stopping again finds nothing left")
+    clear_starts(work)
 
 
 OPENER = r'''
@@ -376,6 +468,98 @@ def gate_checks(d, work):
         check(g.f is None, "no --start-gap-s: no gate (no lock taken)")
 
 
+# Our own signet electrs' answers for one wallet address (recorded 2026-12-16, read only).
+REC_ADDRESS = "tb1p6qgkj4nlve3vfsacgwvuhvvq0s49eqp4qyvpgeh2vdndjz05v7lq80ta9g"
+REC_SCRIPT = "5120d01169567f6662c4c3b84399cbb1807c2a5c803501181466ea6366d909f467be"
+REC_SCRIPTHASH = "739056703641d499ad91fcddde5dc871f8f924f807cebb05ddc2f44cb2245765"
+REC_TXID = "6daa32f2c1d852b602256d3c846360e4143c981320f7ef270ef31f81c0e6f3fc"
+REC_UTXO = (
+    '[{"txid":"65010ba93bd3a42877ea2befa17b93e27b76887e4150a058c6e3e3e5162b526c","vout":0,"status":{"'
+    'confirmed":true,"block_height":335343,"block_hash":"0000001060cee678e549643d95099d4a0f86fca4958b'
+    '9c52935d5a5a1e4c1c5f","block_time":1797376251},"value":99976},{"txid":"6daa32f2c1d852b602256d3c8'
+    '46360e4143c981320f7ef270ef31f81c0e6f3fc","vout":0,"status":{"confirmed":true,"block_height":3353'
+    '43,"block_hash":"0000001060cee678e549643d95099d4a0f86fca4958b9c52935d5a5a1e4c1c5f","block_time":'
+    '1797376251},"value":82546},{"txid":"43cb0853245f05a943944f872273f35713fa40f73bad0ab835254e91489a'
+    '1a35","vout":0,"status":{"confirmed":true,"block_height":335343,"block_hash":"0000001060cee678e5'
+    '49643d95099d4a0f86fca4958b9c52935d5a5a1e4c1c5f","block_time":1797376251},"value":17161}]')
+REC_HEX = (
+    "0200000000010100fb1c59833fab993718a1ea3ba7146bdaa71a359e7f995b0316d601265bc93e0000000000fdffffff0172"
+    "42010000000000225120d01169567f6662c4c3b84399cbb1807c2a5c803501181466ea6366d909f467be01406a3d40aca67a"
+    "fea8c134ac7bb1cf3776ee35264c7a78d4480226b6a0e3f5ee19e407331c9c4bb0f2bdbae61b61de04aeb63b733794493c3b"
+    "5c88d4ab63a8f69900000000")
+
+
+def coin_checks(d, work):
+    """The coin wait asks /scripthash/H/utxo (the programs' chain port's path), on signet as on regtest:
+    a server that answers only that path (emzy.de answered /address/ with 404, D-signetrun3-6) serves
+    the driver too. The address's script is decoded from the address itself (BIP 173, BIP 350)."""
+    vectors = (("BC1QW508D6QEJXTDG4Y5R3ZARVARY0C5XW7KV8F3T4", "bc", "0014751e76e8199196d454941c45d1b3a323f1433bd6"),
+               ("tb1qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7", "tb",
+                "00201863143c14c5166804bd19203356da136c985678cd4d27a1b8c6329604903262"),
+               ("tb1pqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesf3hn0c", "tb",
+                "5120000000c4a5cad46221b2a187905e5266362b99d5e91c6ce24d165dab93e86433"),
+               ("bcrt1qw508d6qejxtdg4y5r3zarvary0c5xw7kygt080", "bcrt", "0014751e76e8199196d454941c45d1b3a323f1433bd6"))
+    got = [d.address_script(a, h) for a, h, _ in vectors]
+    check(got == [x for _, _, x in vectors], "addresses to scripts: BIP 173 and BIP 350 vectors (%s)" % got)
+    for what, a, h in (("a version-0 address with a bech32m checksum",
+                        "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kvfeyt2", "tb"),   # not a valid address under either rule
+                       ("a version-1 address with a bech32 checksum (BIP 350 invalid)",
+                        "tb1pw508d6qejxtdg4y5r3zarqfsj6c3", "tb"),
+                       ("another network's address", "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4", "tb"),
+                       ("mixed case", "tb1Qrp33g0q5c5txsp9arysrx4k6zdkfs4nce4xj0gdcccefvpysxf3q0sl5k7", "tb"),
+                       ("a changed character", "tb1pqqqqp399et2xygdj5xreqhjjvcmzhxw4aywxecjdzew6hylgvsesf3hn0d", "tb")):
+        try:
+            d.address_script(a, h)
+            why = None
+        except ValueError as e:
+            why = str(e)
+        check(why is not None, "address refused: %s (%s)" % (what, why))
+    # A recorded answer of our own signet electrs (2026-12-16, read only), for a wallet address that
+    # holds three coins: the coin wait must find the 82,546-sat one by its plain sha256 (rev272 H1: the
+    # reversed hash, Electrum's convention, finds nothing on any Esplora server).
+    addr = REC_ADDRESS
+    check(d.address_script(addr, "tb") == REC_SCRIPT, "a real signet address decoded to its script (%s)" % REC_SCRIPT[:16])
+    f10 = "512075ddc6e9a8e697459db53f4519906629c7d37642f051702cb97ef299fd58f8f3"   # F10's host output (run 3)
+    check(d.SignetBackend.coin_path(None, "x", f10)
+          == "/scripthash/ce567af287dcda482401512eb71ac7d6b053dee25b338d5f63a78645a9a49275/utxo"
+          and d.SignetBackend.coin_path(None, "x", REC_SCRIPT) == "/scripthash/%s/utxo" % REC_SCRIPTHASH,
+          "the coin path's hash as our electrs and mempool.space index it: F10's host script -> ce567af2..., "
+          "the recorded one -> %s... (plain sha256, never reversed)" % REC_SCRIPTHASH[:8])
+    rec = Rec()
+    b = d.SignetBackend(work, rec, "", None, 120, 60, servers=(("https://a.example/api", "a.example"),
+                                                                 ("https://b.example/api", "b.example")))
+    answers = {"/scripthash/%s/utxo" % REC_SCRIPTHASH: REC_UTXO, "/tx/%s/hex" % REC_TXID: REC_HEX}
+    asked = []
+
+    def ask(src, path, data=None):
+        asked.append((src, path))
+        if path in answers:
+            return 200, answers[path]
+        if path.startswith("/scripthash/"):
+            return 200, "[]"                   # an unknown scripthash: Esplora answers an empty list
+        return 404, "<html>404 Not Found</html>"          # /address/...: what emzy.de's nginx answered
+    b._ask = ask
+    b.pause_s = 0.1
+    check(b.script_of(addr) == REC_SCRIPT and b.coin_path(addr, REC_SCRIPT) == "/scripthash/%s/utxo" % REC_SCRIPTHASH,
+          "signet: the coin's script from its address, its path /scripthash/H/utxo (H its plain sha256, as the "
+          "chain port's es_script_outputs)")
+    got = []
+    t = threading.Thread(target=lambda: got.append(b.wait_coin(addr, b.script_of(addr), 82546)), daemon=True)
+    t.start()
+    t.join(20)
+    coin = got[0] if got else None
+    check(coin == (REC_TXID, 0, REC_SCRIPT, ["a.example", "b.example"], 1)
+          and not any("/address/" in p for _, p in asked) and len({s for s, _ in asked}) == 2,
+          "signet: the recorded coin %s:0 (82,546 sat) found through /scripthash/ on both servers, /address/ "
+          "never asked (%s)" % (REC_TXID[:16], coin,))
+    try:
+        b.coin_path(addr, None)
+        why = None
+    except RuntimeError as e:
+        why = str(e)
+    check(why is not None, "no script: the coin wait refuses to start (never asks /address/) (%s)" % why)
+
+
 def unit(work):
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
@@ -383,6 +567,7 @@ def unit(work):
     server_checks(d)
     ledger_checks(d, os.path.join(work, "ledger"))
     start_checks(d, os.path.join(work, "start"))
+    coin_checks(d, os.path.join(work, "coin"))
     open_checks(d, os.path.join(work, "open"))
     gate_checks(d, os.path.join(work, "gate"))
     return check.result("program_driver_retry", work)
@@ -398,6 +583,7 @@ def regtest(exe, work, gzc, bindir):
     a = [sys.executable, "-I", DRIVER, "--chain", "regtest", "--bitcoin-bin", bindir, "--program", exe,
          "--chain-tool", gzc, "--milestone", "s1", "--out", out,
          "--test-outage", "program-start-host:alpha:20", "--test-outage", "host-key:all:100",
+         "--test-behind", "program-start-m2:alpha:8",
          "--test-hang", "ledger-s1:beta:20", "--ledger-timeout-s", "3", "--ledger-retries", "6"]
     r = subprocess.run(a, capture_output=True, text=True, timeout=2400)
     try:
@@ -410,10 +596,15 @@ def regtest(exe, work, gzc, bindir):
                  % res["failures"][:3]):
         print((r.stdout + r.stderr)[-4000:])
     refusals = x.get("start_refusals", [])
-    check(len(refusals) >= 1 and all(e["who"] == "host" for e in refusals)
-          and all("cannot check the chain server" in e["why"] for e in refusals),
+    host = [e for e in refusals if e["who"] == "host"]
+    m2 = [e for e in refusals if e["who"] == "m2"]
+    check(len(host) >= 1 and all("cannot check the chain server" in e["why"] for e in host),
           "alpha gone between the driver's check and the host's own: the host's start refused %d time(s), started "
-          "again (%s)" % (len(refusals), [e["why"][:60] for e in refusals]))
+          "again (%s)" % (len(host), [e["why"][:60] for e in host]))
+    check(len(m2) >= 1 and all("cannot read the chain tip: servers-disagree" in e["why"] for e in m2)
+          and len(host) + len(m2) == len(refusals),
+          "alpha's tip 4 blocks behind as m2 starts (F8, signet run 3): m2's start refused %d time(s) for "
+          "servers-disagree, started again, and the run goes on (%s)" % (len(m2), [e["why"][:60] for e in m2]))
     check(x.get("open_refusals", 0) >= 1,
           "every server gone just after the host started: the lobby open answered coins_unknown %s time(s) and was "
           "sent again until it opened" % x.get("open_refusals"))
@@ -434,7 +625,129 @@ def regtest(exe, work, gzc, bindir):
           and all(s["locktime"] == x.get("L") for s in sw),
           "S1's amounts: coin 100,000 = change %s + factory %s (+ 16 fee); two spends at L return %s (82,811 - 17 - "
           "240 - 26)" % (x.get("change_sat"), x.get("amount"), back))
+    give_up_regtest(exe, work, gzc, bindir)
+    sigterm_regtest(exe, work, gzc, bindir)
     return check.result("program_driver_retry", work)
+
+
+def running_under(folder):
+    """The processes whose command line names `folder` (the programs a driver started there)."""
+    found = []
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open("/proc/%s/cmdline" % pid, "rb") as f:
+                line = f.read().replace(b"\0", b" ").decode(errors="replace")
+        except OSError:
+            continue
+        if folder in line:
+            found.append((int(pid), line[:160]))
+    return found
+
+
+def sigterm_regtest(exe, work, gzc, bindir):
+    """rev272 M1: the operator stops a driver with SIGTERM while its lobby is live (the host and m1 up,
+    m2 being refused): the driver stops the programs it started and its chain, records the stop in
+    results.json, and leaves state.json whole for the same command to resume (on signet)."""
+    out = os.path.join(work, "sigterm")
+    a = [sys.executable, "-I", DRIVER, "--chain", "regtest", "--bitcoin-bin", bindir, "--program", exe,
+         "--chain-tool", gzc, "--milestone", "s1", "--out", out, "--net-patience-s", "900",
+         "--test-behind", "program-start-m2:alpha:900"]
+    p = subprocess.Popen(a, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    state = os.path.join(out, "state.json")
+    refused = False
+    end = time.time() + 900
+    while time.time() < end and p.poll() is None and not refused:
+        time.sleep(2)
+        try:
+            with open(state) as f:
+                refused = any(e["who"] == "m2" for e in json.load(f)["values"].get("start_refusals", []))
+        except (OSError, ValueError, KeyError):
+            pass
+    live = running_under(out)
+    p.send_signal(signal.SIGTERM)
+    try:
+        rc = p.wait(120)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        rc = None
+    left = running_under(out)
+    try:
+        with open(os.path.join(out, "results.json")) as f:
+            res = json.load(f)
+    except (OSError, ValueError):
+        res = {"result": "missing", "failures": []}
+    try:
+        with open(state) as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        st = {}
+    try:
+        with open(os.path.join(out, "WALKTHROUGH.md")) as f:
+            walk = f.read()
+    except OSError:
+        walk = ""
+    check(refused and len(live) >= 3 and rc == 1 and res["result"] == "fail"
+          and any(f.startswith("Terminated: SIGTERM") for f in res["failures"]),
+          "SIGTERM while the host and m1 run and m2 is refused: the driver ends through its cleanup, the stop "
+          "recorded (exit %s, %s; %d processes of the run were up)" % (rc, res["failures"][-1:], len(live)))
+    check(not left and "stopped the 2 programs it started that still ran" in walk,
+          "after SIGTERM nothing of the run is left running: host and m1 stopped, the nodes and look-alikes too "
+          "(%s)" % (left[:3],))
+    check(st.get("milestone") == "s1" and "lobby-start" in st.get("steps", {}) and "joined" not in st.get("steps", {}),
+          "state.json whole after the SIGTERM (the steps done so far), the run resumable by the same command")
+    for pid, _ in left:
+        try:
+            os.kill(pid, 9)
+        except OSError:
+            pass
+
+
+def give_up_regtest(exe, work, gzc, bindir):
+    """F8 (signet run 3): a member's start refused past the patience (alpha's tip held 4 blocks behind
+    from m2's start on): the driver fails closed with NetworkDown before any JOIN, and stops the host and
+    m1 it had started: nothing of the run is left running, nothing was signed or sent."""
+    out = os.path.join(work, "giveup")
+    a = [sys.executable, "-I", DRIVER, "--chain", "regtest", "--bitcoin-bin", bindir, "--program", exe,
+         "--chain-tool", gzc, "--milestone", "s1", "--out", out, "--net-patience-s", "40",
+         "--test-behind", "program-start-m2:alpha:900"]
+    r = subprocess.run(a, capture_output=True, text=True, timeout=1200)
+    try:
+        with open(os.path.join(out, "results.json")) as f:
+            res = json.load(f)
+    except (OSError, ValueError):
+        res = {"result": "missing", "failures": ["no results.json"], "values": {}}
+    left = running_under(out)
+    try:
+        with open(os.path.join(out, "WALKTHROUGH.md")) as f:
+            walk = f.read()
+    except OSError:
+        walk = ""
+    x = res["values"]
+    m2 = [e for e in x.get("start_refusals", []) if e["who"] == "m2"]
+    if not check(r.returncode == 1 and res["result"] == "fail"
+                 and any("NetworkDown" in f and "m2's start was refused" in f and "servers-disagree" in f
+                         for f in res["failures"]) and len(m2) >= 2,
+                 "m2 refused for servers-disagree past the patience (40 s, %d tries): the driver fails closed with "
+                 "NetworkDown (%s)" % (len(m2), res["failures"][-1:])):
+        print((r.stdout + r.stderr)[-3000:])
+    check(not left and "stopped the 2 programs it started that still ran" in walk and "host-1" in walk
+          and "m1-1" in walk,
+          "on giving up the driver stopped the host and m1 it had started: nothing of the run left running (%s)"
+          % (left[:3],))
+    try:
+        with open(os.path.join(out, "state.json")) as f:
+            steps = json.load(f).get("steps", {})
+    except (OSError, ValueError):
+        steps = {"unreadable": 1}
+    check("lobby-start" in steps and "joined" not in steps,
+          "the lobby started, the members' start failed closed before any JOIN (steps %s)" % sorted(steps))
+    for pid, _ in left:
+        try:
+            os.kill(pid, 9)
+        except OSError:
+            pass
 
 
 def main():
