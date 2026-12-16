@@ -9,7 +9,7 @@
 b92-delay-own-field	core/node/chanpart.c	if (gz_get_u16(v.data) != (kind == 1024 ? k->e.cfg.base.W_host : k->e.cfg.base.W))	if (gz_get_u16(v.data) != (k->role == GZ_CH_SIDE_HOST ? k->e.cfg.base.W_host : k->e.cfg.base.W))
 b92-delay-swapped	core/node/chanpart.c	(kind == 1024 ? k->e.cfg.base.W_host : k->e.cfg.base.W))	(kind == 1024 ? k->e.cfg.base.W : k->e.cfg.base.W_host))
 b92-open-refused-reservation	core/node/chanpart.c	e->state == 3u || e->refused ||	e->state == 3u ||
-b92-zb-kickoff	core/node/zbgate.c	(!d2 || !zb_kickoff_held(c, r, n_nodes))	(!d2)
+b92-zb-kickoff	core/node/zbgate.c	(!d2 || !zb_kickoff_held(c, r, n_nodes))	(!d2 || !(zb_kickoff_held(c, r, n_nodes) | 1))
 b92-zb-split	core/node/zbgate.c	zb_held_tree(&r->def, d2 ? n_nodes : r->def.n_items, c->sg_tree)	zb_held_tree(&r->def, r->def.n_items, c->sg_tree)
 b92-zb-d2-payouts	core/node/zbgate.c	            in.design2_payouts = gz_tree_held_d2_payouts;	            in.design2_payouts = NULL;
 # untested b92-d2-host-interim: killed by program_d2_ready_regtest (no design-2 round: no release-held line)
