@@ -75,6 +75,7 @@ static void quote_signed_by(const uint8_t sec[32], gz_pw_quote_t *q)
 #define HOST_FEE 50000ull       /* the terms' 1,000 ppm on 50,000 sat */
 #define ROUTE_FEE 42000ull      /* what the route actually takes */
 #define INV_C 80u
+#define PW_TEST_MSAT_MAX 2100000000000000000ull   /* 21e6 BTC (pay_ext.c's PW_MSAT_MAX) */
 
 static gz_pay_chan_t chan_at(uint32_t d)
 {
@@ -503,6 +504,71 @@ static void sim_w12_host_checks(void)
     /* step 6: a second payment for the hash */
     CHECK(gz_pw_host_check(&c, &iss, 0, 1, &add, K_OUT, TIP, TIP, NOW, &limit) == GZ_PW_F_PERMANENT_NODE_FAILURE &&
           limit == 0);
+    /* step 5's floor below zero (review rev273b L-b1): an h_in under tip +
+     * Δ_pay gives a negative limit, refused; counted unsigned it would hand
+     * the node an unbounded limit on an add already past, and the host would
+     * pay while the member reclaims */
+    a2 = add;
+    a2.cltv_expiry = TIP + 52u + K_OUT - 1u;   /* limit −1 */
+    code = gz_pw_host_check(&c, &iss, 0, 0, &a2, K_OUT, TIP, TIP, NOW, &limit);
+    node_pays(&L, code, limit, RFL, ROUTE_FEE, 120, TIP);
+    CHECK(code == GZ_PAY_F_INCORRECT_CLTV_EXPIRY && limit == 0 && !L.paid && L.node == 0);
+    a2.cltv_expiry = 10;
+    code = gz_pw_host_check(&c, &iss, 0, 0, &a2, K_OUT, TIP, TIP, NOW, &limit);
+    node_pays(&L, code, limit, RFL, ROUTE_FEE, 120, TIP);
+    CHECK(code == GZ_PAY_F_INCORRECT_CLTV_EXPIRY && limit == 0 && !L.paid && L.node == 0);
+    /* step 3's bound (review rev273a L1): figures above 21e6 BTC whose sum
+     * wraps to the add's amount are refused, nothing paid */
+    other = iss;
+    other.q.host_fee_msat = 1ull << 63;
+    other.q.route_fee_limit_msat = (1ull << 63) + RFL + HOST_FEE;   /* the sum ≡ amt_in mod 2^64 */
+    code = gz_pw_host_check(&c, &other, 0, 0, &add, K_OUT, TIP, TIP, NOW, &limit);
+    CHECK(code == GZ_PW_F_PERMANENT_NODE_FAILURE && limit == 0);
+}
+
+/* ---- the overflow and defensive guards (review rev273a L1) ---- */
+
+static void overflow_guards(void)
+{
+    gz_pay_chan_t c = chan_at(2);
+    gz_pay_invoice_t inv = invoice();
+    gz_pw_issued_t iss = host_quote(&c, RFL, 184), x;
+    gz_pw_pay_t p;
+    gz_pw_quote_ask_t a;
+    gz_pw_quote_t q;
+    /* a signed route_fee_limit that wraps the member's fee sum: refused, not
+     * read as a fee of almost nothing */
+    x = iss;
+    x.q.route_fee_limit_msat = 0 - HOST_FEE + 1u;   /* 2^64 − host_fee + 1: the sum wraps to 1 */
+    quote_signed_by(host_sec, &x.q);
+    CHECK(member_with(&x.q, 500000, 0, &p) == GZ_PAY_WHY_OVER_ROUTING_LIMIT && p.amt_in_msat == 0);
+    x.q.route_fee_limit_msat = PW_TEST_MSAT_MAX + 1u;
+    quote_signed_by(host_sec, &x.q);
+    CHECK(member_with(&x.q, UINT64_MAX, 0, &p) == GZ_PAY_WHY_OVER_ROUTING_LIMIT);
+    /* h_in past 2^32 − 1 at a tip near the top: refused */
+    c.host_stop_credit = 0xffffffffu;
+    c.host_force_by = 0xffffffffu;
+    CHECK(gz_pw_quote_check(ctx, &c, chan_id, &inv, &iss.q, 500000, 100000000, 0, 0xffffffffu - 100u, NOW, &p) ==
+          GZ_PAY_WHY_NOT_AN_INVOICE && p.h_in == 0);
+    CHECK(gz_pw_h_in(0xffffffffu - 100u, 208, c.n, c.A, c.B, c.M_host) == 0);
+    CHECK(gz_pw_h_in(0xffffffffu - 263u, 208, c.n, c.A, c.B, c.M_host) == 0xffffffffu);
+    /* the host's quote refuses a route budget above 21e6 BTC */
+    memset(&a, 0, sizeof a);
+    memcpy(a.payment_hash, pay_hash, 32);
+    a.amt_out_msat = AMT_OUT;
+    a.c = INV_C;
+    a.route_cltv = 184;
+    a.K_out = K_OUT;
+    a.route_fee_limit_msat = PW_TEST_MSAT_MAX + 1u;
+    CHECK(gz_pw_quote_make(&c, chan_id, quote_id, node_id, NOW, &a, &q) == GZ_PW_REFUSE_NO_ROUTE);
+    a.route_fee_limit_msat = PW_TEST_MSAT_MAX;
+    CHECK(gz_pw_quote_make(&c, chan_id, quote_id, node_id, NOW, &a, &q) == 0);
+    /* the host's key must be a compressed key: another prefix is refused
+     * even when its x coordinate signs */
+    c = chan_at(2);
+    CHECK(gz_pw_quote_sig_ok(ctx, c.host_id, &iss.q) == 1);
+    c.host_id[0] = 4;
+    CHECK(gz_pw_quote_sig_ok(ctx, c.host_id, &iss.q) == 0);
 }
 
 /* ---- SIM-W15: the deltas follow the member's depth (PW-1) ---- */
@@ -621,6 +687,7 @@ int main(void)
         RUN_COUNTED(sim_w19_undersized_budget);
         RUN_COUNTED(member_edges);
         RUN_COUNTED(sim_w15_depths);
+        RUN_COUNTED(overflow_guards);
     }
     if (FOR_RULES(GZ_PAY_RULE_QUOTE_SIG, GZ_PAY_RULE_QUOTE_FEE) || FOR_RULES(GZ_PAY_RULE_QUOTE_TOTAL, 0))
         RUN_COUNTED(sim_w11);
