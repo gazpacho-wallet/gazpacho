@@ -1,0 +1,72 @@
+# --- SL2-B9 B9-5: the opening (messages.md 14.2; docs/notes/d2-open.md 4.1, 5, 6; channel.md 8.3). The engine's
+# order and S5 (chan_engine.c) are killed by test_channel_engine (open_order, open_both); chanpart.c's opening terms,
+# the order rule of channel_open's funding outpoint and the commit0 hook by test_node_lobby (test_chan_open_terms,
+# test_chan_index_journal, test_chan_commit0_hook). Each was applied by hand on the build server and the test failed
+# (PR body). The four marked untested are killed by program_chan_index, which this tool does not run.
+# untested b95-s5-record-type: killed by program_chan_index (the member's S5 batch typed signed_other: no commit0 record, case 9)
+# untested b95-open-owner: killed by program_chan_index (a channel at lobby A's c = 1 opens on both sides, case 8)
+# untested b95-open-reservation-round: killed by program_chan_index (the opening naming another round is taken, case 9)
+# untested b95-used-state: killed by program_chan_index (no state-2 record beside the channel_open, cases 9 and 7)
+b95-open-second-o1	core/channel/chan_engine.c	if (me(e) != GZ_CH_SIDE_MEMBER || (e->p.open_flags & 2)) return fail(e, out);	if (me(e) != GZ_CH_SIDE_MEMBER) return fail(e, out);
+b95-open-at-host	core/channel/chan_engine.c	if (me(e) != GZ_CH_SIDE_MEMBER || (e->p.open_flags & 2))	if ((e->p.open_flags & 2))
+b95-accept-second	core/channel/chan_engine.c	if (me(e) != GZ_CH_SIDE_HOST || !(e->p.open_flags & 1) || (e->p.open_flags & 2))	if (me(e) != GZ_CH_SIDE_HOST || !(e->p.open_flags & 1))
+b95-commit-for-0	core/channel/chan_engine.c	if (prev == GZ_CHE_NONE) return fail(e, out);   /* RULE:CH_NO_COMMIT_FOR_0 */	if (0) return fail(e, out);   /* RULE:CH_NO_COMMIT_FOR_0 */
+b95-s5-not-saved	core/channel/chan_engine.c	records | GZ_CHE_REC_COMMIT0;   /* RULE:CH_S5_BEFORE_SIGNED */	records;   /* RULE:CH_S5_BEFORE_SIGNED */
+b95-member-start-sends	core/channel/chan_engine.c	    if (me(e) == GZ_CH_SIDE_MEMBER) {   /* O2 answers O1 */\n        out_done(e, out);\n        return GZ_CHE_OK;\n    }\n	
+b95-abort-anytime	core/channel/chan_engine.c	    if (e->p.own_n != GZ_CHE_NONE) return GZ_CHE_E_STATE;   /* only an opening */\n	
+b95-open-delay	core/node/chanpart.c	if (gz_get_u16(v.data) != tm.delay) return	if (0) return
+b95-open-feerate	core/node/chanpart.c	if (gz_get_u32(v.data) != tm.feerate || gz_get_u32(v.data) < k->e.cfg.tree_rate) {	if (gz_get_u32(v.data) < k->e.cfg.tree_rate) {
+b95-open-max-htlcs	core/node/chanpart.c	gz_get_u16(v.data) > GZ_CHE_MAX_EACH_WAY) {	gz_get_u16(v.data) > GZ_CHE_MAX_EACH_WAY + 1u) {
+b95-open-max-htlcs-zero	core/node/chanpart.c	if (gz_get_u16(v.data) == 0 || 	if (
+b95-open-in-flight	core/node/chanpart.c	if (gz_get_u64(v.data) == 0) {	if (0) {
+b95-open-ladder-rungs	core/node/chanpart.c	v.data[0] != 1u ||	
+b95-open-ladder-rate	core/node/chanpart.c	gz_get_u32(v.data + 1) < GZ_CH_PROTECT_RATE ||	
+b95-open-ladder-len	core/node/chanpart.c	v.len != 5 || v.data[0] != 1u	v.data[0] != 1u
+b95-open-ladder-equal	core/node/chanpart.c	(kind == 1026 && memcmp(v.data, tm.ladder, 5) != 0)	0
+b95-open-fwd	core/node/chanpart.c	if (gz_get_u16(v.data) < tm.fwd_delta) {	if (0) {
+b95-open-reserve	core/node/chanpart.c	if (gz_get_u64(v.data) != (kind == 1024 ? 0u : k->e.cfg.host_reserve)) {	if (0) {
+b95-open-K	core/node/chanpart.c	if (memcmp(v.data, k->member_K, 33) != 0) {	if (0) {
+b95-open-refusal-ignored	core/node/chanpart.c	        if (why) {\n            text_t t;\n            t_head(&t, "chan-open-refused", k);	        if (0) {\n            text_t t;\n            t_head(&t, "chan-open-refused", k);
+b95-accept-basepoint	core/node/chanpart.c	if (kind == 1026 && gz_rec_find(r, 6, &v) != 0) return 0;	
+b95-stop-dates-lost	core/node/chanpart.c	dates[1] = gz_get_u32(v.data);	
+b95-open-needs-index	core/node/chanpart.c	if (v.len != 36 || !x || x->c != k->c || x->epoch != k->key_epoch || x->state < 2u)	if (v.len != 36 || (x && (x->c != k->c || x->epoch != k->key_epoch || x->state < 2u)))
+b95-open-needs-index-c	core/node/chanpart.c	x->c != k->c ||	
+b95-open-needs-index-state	core/node/chanpart.c	|| x->state < 2u)	)
+b95-commit0-own	core/node/chanpart.c	k->e.p.own_n != GZ_CHE_NONE &&	1 &&
+b95-commit0-failed	core/node/chanpart.c	return k && k->active && !k->e.p.failed &&	return k && k->active &&
+b95-commit0-other	core/node/chanpart.c	(!host || k->e.p.other_n != GZ_CHE_NONE)	1
+b95-commit0-pos	core/node/chanpart.c	(host && x->pos != j))	(host && x->pos != j && 0))
+b95-commit0-state	core/node/chanpart.c	x->state != 2u || x->refused ||	x->refused ||
+b95-commit0-refused	core/node/chanpart.c	x->state != 2u || x->refused ||	x->state != 2u ||
+b95-commit0-round	core/node/chanpart.c	memcmp(x->round_id, r->id, 32) != 0 ||	
+b95-commit0-no-member	core/node/chanpart.c	return ok && r->def.n_participants > 1;	return ok;
+b95-s5-record-type	core/node/chanpart.c	    if (flags & GZ_CHE_REC_COMMIT0) return CHP_REC_COMMIT0;\n    if (flags & GZ_CHE_REC_S3)	    if (flags & GZ_CHE_REC_S3)
+b95-open-owner	core/node/chanpart.c	if (x && memcmp(x->channel_id, k->channel_id, 32) != 0) why = "owner";	if (0) why = "owner";
+b95-open-reservation-round	core/node/chanpart.c	x->key_index != k->key_index || memcmp(x->round_id, rid.data, 32) != 0))	x->key_index != k->key_index))
+b95-used-state	core/node/chanpart.c	x->state = 2u;	x->state = 1u;
+# rev270b L-1 (review B of PR 270): the five guards its own mutants found untested, killed by test_node_lobby
+# (test_chan_index_journal): the channels-first order and the refused flag with a signer of one slot, state 3,
+# and load_index's role and range of c
+rv-order	core/node/chanpart.c	    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {\n        chp_chan_t *k = &p->ch[i];\n        recorded[i] = (uint8_t)(k->used && idx_record(c, k->scope, k->key_epoch, k->key_index, k->c, k->channel_id));\n    }\n    for (uint32_t i = 0; i < CHP_IDX_MAX && st == GZ_OK; i++) {\n        chp_idx_t *x = &p->idx[i];\n        if (!x->used || x->state == 3u) continue;   /* RULE-NODE:IDX_DEAD_NOT_RECORDED */\n        if (port->index(port->ctx, x->scope, x->epoch, x->key_index, x->c) != 0) {\n            x->refused = 1;\n            st = idx_line(out, "chan-index-refused", x->scope, x->epoch, x->c, "signer");\n        }\n    }\n	    for (uint32_t i = 0; i < CHP_IDX_MAX && st == GZ_OK; i++) {\n        chp_idx_t *x = &p->idx[i];\n        if (!x->used || x->state == 3u) continue;   /* RULE-NODE:IDX_DEAD_NOT_RECORDED */\n        if (port->index(port->ctx, x->scope, x->epoch, x->key_index, x->c) != 0) {\n            x->refused = 1;\n            st = idx_line(out, "chan-index-refused", x->scope, x->epoch, x->c, "signer");\n        }\n    }\n    for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {\n        chp_chan_t *k = &p->ch[i];\n        recorded[i] = (uint8_t)(k->used && idx_record(c, k->scope, k->key_epoch, k->key_index, k->c, k->channel_id));\n    }\n
+rv-state3	core/node/chanpart.c	e->state == 3u || e->refused ||	e->refused ||
+rv-refused-flag	core/node/chanpart.c	            x->refused = 1;\n	
+rv-role	core/node/chanpart.c	|| v.data[0] != idx_role(c)) return GZ_ERR_CORRUPT;	) return GZ_ERR_CORRUPT;
+rv-crange	core/node/chanpart.c	if (x.c == 0 || x.c >= CHP_IDX_LIMIT) return GZ_ERR_CORRUPT;	if (0) return GZ_ERR_CORRUPT;
+# --- fix round 1 of #280 (review rev280a): M-1 (A, B, C) and L-1 (F, G, P, K, H) and L-4; killed by
+# test_channel_engine (open_order: a wrong psig in O3 and O4) and test_node_lobby (test_chan_commit0_hook,
+# test_chan_index_journal, test_chan_open_reserved, test_chan_open_terms)
+# equivalent b95-open-reservation-scope: (rev280a O) cmd_open's idx_record refuses a reservation of another scope
+# first (RULE-NODE:IDX_RECORD_OWNER, why=open), so the scope term of OPEN_AT_RESERVATION cannot fire; kept for B9-2
+# equivalent b95-created-other-n: (rev280a J) recv_created's other_n check; open_flags bit 2 and own_n == NONE
+# already hold only before O3 at the member, when other_n is NONE
+b95-o3-psig-unchecked	core/channel/chan_engine.c	    if (!complete_own(e, 0, m, sig, txid)) return fail(e, out);\n    take_own(e, 0, m, sig, txid);\n    out_save(out, 0);\n	    (void)complete_own(e, 0, m, sig, txid);\n    take_own(e, 0, m, sig, txid);\n    out_save(out, 0);\n
+b95-o4-psig-unchecked	core/channel/chan_engine.c	    if (!complete_own(e, 0, m, sig, txid)) return fail(e, out);\n    take_own(e, 0, m, sig, txid);\n    out_save(out, GZ_CHE_REC_COMMIT0);\n	    (void)complete_own(e, 0, m, sig, txid);\n    take_own(e, 0, m, sig, txid);\n    out_save(out, GZ_CHE_REC_COMMIT0);\n
+b95-commit0-skips-member-1	core/node/chanpart.c	for (unsigned j = 1; j < r->def.n_participants; j++)	for (unsigned j = 2; j < r->def.n_participants; j++)
+b95-open-needs-index-epoch	core/node/chanpart.c	x->c != k->c || x->epoch != k->key_epoch || x->state < 2u)	x->c != k->c || x->state < 2u)
+b95-open-reservation-used	core/node/chanpart.c	(!x || x->state != 1u || x->refused ||	(!x || x->refused ||
+b95-open-reservation-key	core/node/chanpart.c	x->key_index != k->key_index || memcmp(x->round_id, rid.data, 32) != 0))	memcmp(x->round_id, rid.data, 32) != 0))
+b95-commit0-inactive	core/node/chanpart.c	return k && k->active && !k->e.p.failed &&	return k && !k->e.p.failed &&
+b95-psig-direction	core/node/chanpart.c	        if (kind != (k->role == GZ_CH_SIDE_HOST ? 1030 : 1028)) return 0;\n	
+b95-dates-any-o1	core/node/chanpart.c	kind == 1024 && k->role == GZ_CH_SIDE_MEMBER && !k->e.p.failed && !(k->e.p.open_flags & 2))	kind == 1024 && k->role == GZ_CH_SIDE_MEMBER)
+b95-open-reservation-scope	core/node/chanpart.c	x->refused || memcmp(x->scope, k->scope, 32) != 0 ||	x->refused ||
+b95-created-other-n	core/channel/chan_engine.c	 || e->p.own_n != GZ_CHE_NONE ||\n        e->p.other_n != GZ_CHE_NONE)\n	 || e->p.own_n != GZ_CHE_NONE)\n

@@ -48,8 +48,12 @@
  * could lead it to sign another host commitment (chan-watch-full), so no
  * revocation it cannot keep is ever accepted.
  *
- * NOT HERE YET: the opening inside the creation round (SL2-B9; until then a
- * test-build command opens a channel over a stand-in leaf, below), the
+ * The opening is messages.md 14.2's four messages (SL2-B9 B9-5: O1 to O4,
+ * their terms checked, S5 before funding_signed, the commit0 hook for the
+ * signing engine). NOT HERE YET: the creation round that starts it (B9-2;
+ * until then a test-build command opens a channel over a stand-in leaf, at a
+ * reserved c when it names the round, below), the factory's own terms
+ * (B9-6; this build's config() stands in), the
  * host's own watch and penalties (10.4), the claims' transactions (SL2-D3b:
  * reported here), the tower blobs (SL2-B7), the guard record of R6 (the
  * revoked_high is kept in the S3 record). The zero-balance gate (C513): the
@@ -333,6 +337,10 @@ static void chp_factory(const gz_node_t *c, const chp_chan_t *k, gz_outpoint_t *
 {
     const gz_sign_round_t *found = NULL;
     memset(op, 0, sizeof *op);
+    if (k->have_fund_op) {   /* B9-5 (e): opened at its reservation, the factory's own outpoint */
+        *op = k->fund_op;
+        return;
+    }
     if (!c->sign_on || !c->sign || k->leaf_len == 0) return;
     for (size_t i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
         const gz_sign_round_t *r = &c->sign->rounds[i];
@@ -743,6 +751,12 @@ static gz_status_t save_open(gz_node_t *c, const chp_chan_t *k, const gz_ch_base
     PUT(24, k->payout, 34);
     PUT(26, k->kickoff, k->kickoff_len);
     PUT(28, k->leaf, k->leaf_len);
+    if (k->have_fund_op) {   /* B9-5 (e): the funding outpoint, of a channel opened at its reservation */
+        uint8_t op[36];
+        memcpy(op, k->fund_op.txid, 32);
+        gz_put_u32(op + 32, k->fund_op.vout);
+        PUT(30, op, 36);
+    }
 #undef PUT
     return st == GZ_OK ? save_rec(out, CHP_REC_OPEN, b, at) : st;
 }
@@ -785,6 +799,16 @@ static gz_status_t load_open(gz_node_t *c, const gz_record_t *rec)
     if (gz_rec_find(rec->bytes, 28, &v) != 1 || v.len == 0 || v.len > sizeof k->leaf) return GZ_ERR_CORRUPT;
     memcpy(k->leaf, v.data, v.len);
     k->leaf_len = v.len;
+    /* journal.md 9.2's order rule: a channel_open with the funding outpoint needs a channel_index of its
+     * channel_id and c, in an earlier batch or its own */
+    if (gz_rec_find(rec->bytes, 30, &v) == 1) {
+        const chp_idx_t *x = idx_by_id(P(c), k->channel_id);
+        if (v.len != 36 || !x || x->c != k->c || x->epoch != k->key_epoch || x->state < 2u)   /* RULE-NODE:OPEN_NEEDS_INDEX */
+            return GZ_ERR_CORRUPT;
+        memcpy(k->fund_op.txid, v.data, 32);
+        k->fund_op.vout = gz_get_u32(v.data + 32);
+        k->have_fund_op = 1;
+    }
     k->used = 1;
     k->revoked_high = GZ_CHE_NONE;
     gz_chw_init(&k->file, k->channel_id, 0);
@@ -793,10 +817,11 @@ static gz_status_t load_open(gz_node_t *c, const gz_record_t *rec)
 
 static uint32_t rec_type(uint32_t flags)
 {
+    /* B9-5: the member's S5 batch also holds S1 (the host's commitment 0 signed): it is the commit0 record */
+    if (flags & GZ_CHE_REC_COMMIT0) return CHP_REC_COMMIT0;
     if (flags & GZ_CHE_REC_S3) return CHP_REC_S3;
     if (flags & GZ_CHE_REC_S2) return CHP_REC_S2;
     if (flags & GZ_CHE_REC_S1) return CHP_REC_S1;
-    if (flags & GZ_CHE_REC_COMMIT0) return CHP_REC_COMMIT0;
     if (flags & GZ_CHE_REC_S4) return CHP_REC_S4;
     if (flags & GZ_CHE_REC_LOCAL) return CHP_REC_LOCAL;
     return CHP_REC_STATUS;
@@ -871,7 +896,10 @@ static gz_status_t load_batch(gz_node_t *c, const gz_record_t *rec)
 static uint16_t kind_of(uint8_t type, uint8_t role)
 {
     switch (type) {
-    case GZ_CHE_MSG_OPEN: return role == GZ_CH_SIDE_HOST ? 1024 : 1026;
+    case GZ_CHE_MSG_OPEN: return role == GZ_CH_SIDE_HOST ? 1024 : 0;
+    case GZ_CHE_MSG_ACCEPT: return role == GZ_CH_SIDE_MEMBER ? 1026 : 0;
+    case GZ_CHE_MSG_CREATED: return role == GZ_CH_SIDE_HOST ? 1028 : 0;
+    case GZ_CHE_MSG_SIGNED: return role == GZ_CH_SIDE_MEMBER ? 1030 : 0;
     case GZ_CHE_MSG_READY: return 1032;
     case GZ_CHE_MSG_ADD: return 1034;
     case GZ_CHE_MSG_FULFILL: return 1036;
@@ -889,11 +917,44 @@ static uint16_t kind_of(uint8_t type, uint8_t role)
 int gz_chp_kind(uint16_t kind)
 {
     switch (kind) {
-    case 1024: case 1026: case 1032: case 1034: case 1036: case 1038: case 1042: case 1044: case 1046: case 1048:
+    case 1024: case 1026: case 1028: case 1030: case 1032: case 1034: case 1036: case 1038: case 1042: case 1044: case 1046: case 1048:
     case 1050: case 1052:
         return 1;
     }
     return 0;
+}
+
+/* The opening's terms (messages.md 14.2, records 20 to 38), this side's own (SL2-B9 B9-5). Until the
+ * factory's own reach the channel (B9-6; docs/notes/d2-open.md 8) they are the values the engine is set up
+ * with (config()), so both sides of one build send and expect the same: the commitments 0 they sign are built
+ * from them. The member's limits (L4's in-flight cap, the reserve) are its configuration's. */
+typedef struct {
+    uint16_t delay;                 /* 20: the host's W_host, the member's W */
+    uint32_t feerate;               /* 22 (host): commit_feerate, sat/kvB */
+    uint16_t max_htlcs;             /* 24 */
+    uint64_t in_flight_msat;        /* 26 */
+    uint8_t ladder[5];              /* 30: R_rungs = 1 and the one rate (10.3a) */
+    uint16_t fwd_delta;             /* 32 (host): PM-7's floor */
+    uint64_t reserve;               /* 34: the host's 0; the member's host_reserve */
+    uint32_t force_by, stop_credit; /* 36, 38 (host) */
+} chp_terms_t;
+
+static void own_terms(const chp_chan_t *k, chp_terms_t *t)
+{
+    const gz_che_config_t *g = &k->e.cfg;
+    uint64_t cap = g->max_in_flight ? g->max_in_flight : g->base.funding_amount;
+    memset(t, 0, sizeof *t);
+    t->delay = (uint16_t)(k->role == GZ_CH_SIDE_HOST ? g->base.W_host : g->base.W);
+    t->feerate = (uint32_t)g->base.commit_feerate;
+    t->max_htlcs = (uint16_t)GZ_CHE_MAX_EACH_WAY;
+    t->in_flight_msat = cap <= UINT64_MAX / 1000u ? cap * 1000u : UINT64_MAX;
+    t->ladder[0] = 1;
+    gz_put_u32(t->ladder + 1, (uint32_t)g->base.penalty_rate);
+    t->fwd_delta = (uint16_t)gz_pay_fwd_delta_min(PAY_D_MAX, PAY_A, PAY_B, PAY_M_HOST);
+    t->reserve = k->role == GZ_CH_SIDE_HOST ? 0u : g->host_reserve;
+    /* exit.md 4.4: host_stop_credit = host_force_by - 6 (B9-6 brings the host's force_plan) */
+    t->stop_credit = g->host_stop_credit;
+    t->force_by = g->host_stop_credit + 6u;
 }
 
 /* Encode `m` of channel k into p->send; 0 if it does not fit or has no kind. */
@@ -906,8 +967,12 @@ static size_t encode(chp_t *p, const chp_chan_t *k, const gz_che_msg_t *m, const
     PUT(2, k->channel_id, 32);
     switch (m->type) {
     case GZ_CHE_MSG_OPEN:
-        /* The stand-in opening (channel_engine.h): the sender's keys, its
-         * points 0 and 1 and the verification nonce for its commitment 0 */
+    case GZ_CHE_MSG_ACCEPT: {
+        /* open_channel (host) and accept_channel (member), messages.md 14.2: the sender's keys, its points 0
+         * and 1, the verification nonce for its commitment 0, and its terms. The member sends no record 6:
+         * K (record 36) is not a basepoint and is never tweaked */
+        chp_terms_t tm;
+        own_terms(k, &tm);
         PUT(4, own->revocation, 33);
         if (k->role == GZ_CH_SIDE_HOST) PUT(6, own->payment, 33);
         PUT(8, own->delayed, 33);
@@ -916,6 +981,38 @@ static size_t encode(chp_t *p, const chp_chan_t *k, const gz_che_msg_t *m, const
         PUT(14, m->point1, 33);
         PUT(16, own->anchor, 33);
         PUT(18, m->vnonce, 66);
+        gz_put_u16(u16, tm.delay);
+        PUT(20, u16, 2);
+        if (k->role == GZ_CH_SIDE_HOST) {
+            gz_put_u32(u32, tm.feerate);
+            PUT(22, u32, 4);
+        }
+        gz_put_u16(u16, tm.max_htlcs);
+        PUT(24, u16, 2);
+        gz_put_u64(u64, tm.in_flight_msat);
+        PUT(26, u64, 8);
+        PUT(30, tm.ladder, 5);
+        if (k->role == GZ_CH_SIDE_HOST) {
+            gz_put_u16(u16, tm.fwd_delta);
+            PUT(32, u16, 2);
+        }
+        gz_put_u64(u64, tm.reserve);
+        PUT(34, u64, 8);
+        if (k->role == GZ_CH_SIDE_HOST) {
+            gz_put_u32(u32, tm.force_by);
+            PUT(36, u32, 4);
+            gz_put_u32(u32, tm.stop_credit);
+            PUT(38, u32, 4);
+        } else {
+            PUT(36, k->member_K, 33);
+        }
+        break;
+    }
+    case GZ_CHE_MSG_CREATED:
+    case GZ_CHE_MSG_SIGNED:
+        /* funding_created and funding_signed: the partial signature on the other side's commitment 0 */
+        if (m->n_htlc) return 0;
+        PUT(4, m->psig, GZ_CHE_PSIG_LEN);
         break;
     case GZ_CHE_MSG_READY:
         PUT(6, m->vnonce, 66);
@@ -1011,7 +1108,8 @@ static int decode(chp_chan_t *k, uint16_t kind, gz_bytes_t r, gz_che_msg_t *m)
         if (memcmp(v.data, o->htlc, 33) != 0) return 0;
         NEED(16, 33);
         if (memcmp(v.data, o->anchor, 33) != 0) return 0;
-        m->type = GZ_CHE_MSG_OPEN;
+        if (kind == 1026 && gz_rec_find(r, 6, &v) != 0) return 0;   /* K is no basepoint: no record 6 */
+        m->type = kind == 1024 ? GZ_CHE_MSG_OPEN : GZ_CHE_MSG_ACCEPT;
         NEED(12, 33);
         memcpy(m->point, v.data, 33);
         NEED(14, 33);
@@ -1020,6 +1118,13 @@ static int decode(chp_chan_t *k, uint16_t kind, gz_bytes_t r, gz_che_msg_t *m)
         memcpy(m->vnonce, v.data, 66);
         return 1;
     }
+    case 1028:
+    case 1030:
+        if (kind != (k->role == GZ_CH_SIDE_HOST ? 1030 : 1028)) return 0;
+        m->type = kind == 1028 ? GZ_CHE_MSG_CREATED : GZ_CHE_MSG_SIGNED;
+        NEED(4, GZ_CHE_PSIG_LEN);
+        memcpy(m->psig, v.data, GZ_CHE_PSIG_LEN);
+        return 1;
     case 1032:
         m->type = GZ_CHE_MSG_READY;
         NEED(6, 66);
@@ -1100,6 +1205,74 @@ static int decode(chp_chan_t *k, uint16_t kind, gz_bytes_t r, gz_che_msg_t *m)
     return 0;
 }
 
+/* The reader's checks of the opening's terms (channel.md 8.3; messages.md 14.2; SL2-B9 B9-5): NULL when the
+ * other side's open_channel (member) or accept_channel (host) may be taken, else what fails. Every check
+ * compares with this side's own terms (own_terms): the commitments 0 are built from them. A missing or
+ * mis-sized record is malformed (decode). The member refuses no stop date (SD-1): it keeps them. */
+static const char *open_refused(chp_chan_t *k, uint16_t kind, gz_bytes_t r, int *malformed, uint32_t dates[2])
+{
+    chp_terms_t tm;
+    gz_bytes_t v;
+    *malformed = 1;
+    own_terms(k, &tm);
+#define NEED(t, n) if (!fix(r, (t), (n), &v)) return "malformed"
+    NEED(20, 2);
+    *malformed = 0;
+    if (gz_get_u16(v.data) != tm.delay) return kind == 1024 ? "W_host" : "W";          /* RULE-NODE:OPEN_DELAY */
+    *malformed = 1;
+    if (kind == 1024) {
+        NEED(22, 4);
+        if (gz_get_u32(v.data) != tm.feerate || gz_get_u32(v.data) < k->e.cfg.tree_rate) {   /* RULE-NODE:OPEN_FEERATE */
+            *malformed = 0;
+            return "commit_feerate";
+        }
+    }
+    NEED(24, 2);
+    if (gz_get_u16(v.data) == 0 || gz_get_u16(v.data) > GZ_CHE_MAX_EACH_WAY) {          /* RULE-NODE:OPEN_MAX_HTLCS */
+        *malformed = 0;
+        return "max_accepted_htlcs";
+    }
+    NEED(26, 8);
+    if (gz_get_u64(v.data) == 0) {
+        *malformed = 0;
+        return "in_flight";
+    }
+    /* 10.3a: exactly one rung, never below htlc_protect_rate; the host's own equal to the member's (8.3) */
+    if (gz_rec_find(r, 30, &v) != 1 || v.len != 5 || v.data[0] != 1u || gz_get_u32(v.data + 1) < GZ_CH_PROTECT_RATE ||
+        (kind == 1026 && memcmp(v.data, tm.ladder, 5) != 0)) {                          /* RULE-NODE:OPEN_LADDER */
+        *malformed = 0;
+        return "penalty_terms";
+    }
+    if (kind == 1024) {
+        NEED(32, 2);
+        if (gz_get_u16(v.data) < tm.fwd_delta) {                                          /* RULE-NODE:OPEN_FWD_DELTA */
+            *malformed = 0;
+            return "fwd_delta";
+        }
+    }
+    NEED(34, 8);
+    /* the host imposes no reserve on the member (7.1); the member's is the host's own expectation */
+    if (gz_get_u64(v.data) != (kind == 1024 ? 0u : k->e.cfg.host_reserve)) {           /* RULE-NODE:OPEN_RESERVE */
+        *malformed = 0;
+        return "reserve";
+    }
+    if (kind == 1024) {
+        NEED(36, 4);
+        dates[0] = gz_get_u32(v.data);
+        NEED(38, 4);
+        dates[1] = gz_get_u32(v.data);
+    } else {
+        NEED(36, 33);
+        if (memcmp(v.data, k->member_K, 33) != 0) {                                     /* RULE-NODE:OPEN_K */
+            *malformed = 0;
+            return "K";
+        }
+    }
+#undef NEED
+    *malformed = 0;
+    return NULL;
+}
+
 /* ---- the engine's actions ----------------------------------------------- */
 
 static int own_bp(gz_node_t *c, const chp_chan_t *k, gz_ch_basepoints_t *bp)
@@ -1115,7 +1288,8 @@ static gz_status_t send_msg(gz_node_t *c, chp_chan_t *k, const gz_che_msg_t *m, 
     gz_ch_basepoints_t bp;
     size_t n;
     memset(&bp, 0, sizeof bp);
-    if (m->type == GZ_CHE_MSG_OPEN && !own_bp(c, k, &bp)) return log_line(out, "chan-send-dropped", k, "why=keys");
+    if ((m->type == GZ_CHE_MSG_OPEN || m->type == GZ_CHE_MSG_ACCEPT) && !own_bp(c, k, &bp))
+        return log_line(out, "chan-send-dropped", k, "why=keys");
     if (!(n = encode(p, k, m, &bp))) return log_line(out, "chan-send-dropped", k, "why=encode");
     if (!k->have_link) return log_line(out, "chan-send-dropped", k, "why=no-link");
     gz_action_t a = {.kind = GZ_ACTION_SEND};
@@ -2012,6 +2186,38 @@ static gz_status_t refused(gz_action_list_t *out, gz_bytes_t cmd, const char *re
     return np_command_result_p(out, cmd, 409, "refused", params);
 }
 
+/* The reservation of round r (scope and round_id) at participant position j (host) or its own (member, j
+ * ignored), opened (state 2), and its channel's commitment 0 complete on this side; the host's also needs the
+ * member's commitment 0 it signed. */
+static int commit0_of(chp_t *p, const gz_sign_round_t *r, int host, unsigned j)
+{
+    for (uint32_t i = 0; i < CHP_IDX_MAX; i++) {
+        const chp_idx_t *x = &p->idx[i];
+        const chp_chan_t *k;
+        if (!x->used || x->state != 2u || x->refused || memcmp(x->round_id, r->id, 32) != 0 ||
+            memcmp(x->scope, r->def.outer_digest, 32) != 0 || (host && x->pos != j))
+            continue;
+        k = find_id(p, x->channel_id);
+        return k && k->active && !k->e.p.failed && k->e.p.own_n != GZ_CHE_NONE &&
+               (!host || k->e.p.other_n != GZ_CHE_NONE);                                      /* RULE-NODE:COMMIT0_STORED */
+    }
+    return 0;
+}
+
+int gz_chp_commit0(gz_node_t *c, const gz_sign_round_t *r, gz_pset_t *missing)
+{
+    chp_t *p = c && c->chp_on ? P(c) : NULL;
+    int ok = 1;
+    if (!r) return 0;
+    if (!c->cfg.host) return p && commit0_of(p, r, 0, 0);
+    for (unsigned j = 1; j < r->def.n_participants; j++)
+        if (!p || !commit0_of(p, r, 1, j)) {                                                   /* RULE-NODE:COMMIT0_EVERY_MEMBER */
+            ok = 0;
+            if (missing) gz_pset_add(missing, j);
+        }
+    return ok && r->def.n_participants > 1;
+}
+
 uint64_t gz_chp_member_held(gz_node_t *c, const uint8_t scope[32])
 {
     chp_t *p;
@@ -2267,10 +2473,30 @@ static gz_status_t on_message(gz_node_t *c, const gz_event_t *ev, gz_action_list
         k->dropped++;
         return log_line(out, "chan-watch-full", k, "what=message");
     }
-    /* The member opens on the host's open (the stand-in opening) */
-    if (m->type == GZ_CHE_MSG_OPEN && k->role == GZ_CH_SIDE_MEMBER && !k->started) {
-        k->started = 1;
-        if ((st = engine_result(c, k, gz_che_start(&k->e, &p->out), "start", out)) != GZ_OK) return st;
+    /* The opening's terms (channel.md 8.3; B9-5): a refusal fails the opening (reason 131 in the round) */
+    if (kind == 1024 || kind == 1026) {
+        int bad = 0;
+        uint32_t dates[2] = {0, 0};
+        const char *why = open_refused(k, kind, ev->u.message.records, &bad, dates);
+        if (why && bad) {
+            k->dropped++;
+            return log_line(out, "chan-drop", k, "why=malformed");
+        }
+        if (why) {
+            text_t t;
+            t_head(&t, "chan-open-refused", k);
+            t_str(&t, " why=");
+            t_str(&t, why);
+            if ((st = log_text(out, &t)) != GZ_OK) return st;
+            return engine_result(c, k, gz_che_abort(&k->e, &p->out), "open-refused", out);
+        }
+        /* rev280a L-4: the host's dates are kept only from the open_channel the engine takes, the first one
+         * (its order rule, RULE:CH_OPEN_ORDER); a later one fails the channel and changes nothing */
+        if (kind == 1024 && k->role == GZ_CH_SIDE_MEMBER && !k->e.p.failed && !(k->e.p.open_flags & 2)) {
+            k->open_force_by = dates[0];   /* RULE-NODE:OPEN_DATES_FIRST_O1 */
+            k->open_stop_credit = dates[1];
+        }
+        if (k->role == GZ_CH_SIDE_MEMBER) k->started = 1;   /* its accept_channel answers this open */
     }
     if (paid_slot(p, k)) {
         /* through the payment engine (SL2-E2b), with the onion and the failure code */
@@ -3004,8 +3230,17 @@ static gz_status_t cmd_reserve(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *o
  * side's factory key, 22 its basepoints (rev, pay, del, htlc, anchor), and
  * from the host 24 the member's K and 26 its payout script[, 28 epoch][,
  * 30 the kickoff's parent outpoint: txid (hashing order) and u32 vout, a
- * real keyless output on a regtest chain]}: a channel over the stand-in
- * leaf; the host sends its opening. */
+ * real keyless output on a regtest chain][, 32 round_id and 34 the funding
+ * outpoint (txid, u32 vout): the opening of a reserved channel]}: a channel
+ * over the stand-in leaf; the host sends its opening.
+ *
+ * B9-5 (docs/notes/d2-open.md 4.1; rev270a M-2): a c that a channel_index
+ * reservation names for another channel is refused at once (why=owner).
+ * With 32 and 34 the channel is opened at its reservation, as the creation
+ * round opens it: the reservation of this channel_id must name this lobby,
+ * key index, epoch, c and round, at state 1 (reserved) and not refused by
+ * the signer; its state 2 (used) and the channel_open with the funding
+ * outpoint are then saved in one batch. */
 static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
 {
     chp_t *p = P(c);
@@ -3070,6 +3305,30 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
             memset(k, 0, sizeof *k);
             return result(out, cmd, 409, "channel_exists");
         }
+    /* B9-5: the reservation of (epoch, c), if any, names this channel; an opening at it is checked whole */
+    {
+        chp_idx_t *x = idx_by_c(p, k->key_epoch, k->c);
+        gz_bytes_t rid, fop;
+        const char *why = NULL;
+        int reserved = fix(cmd, 32, 32, &rid);
+        if (x && memcmp(x->channel_id, k->channel_id, 32) != 0) why = "owner";               /* RULE-NODE:OPEN_IDX_OWNER */
+        else if (reserved && !fix(cmd, 34, 36, &fop)) {
+            memset(k, 0, sizeof *k);
+            return result(out, cmd, 400, "bad_request");
+        } else if (reserved && (!x || x->state != 1u || x->refused || memcmp(x->scope, k->scope, 32) != 0 ||
+                                x->key_index != k->key_index || memcmp(x->round_id, rid.data, 32) != 0))
+            why = "reservation";                                                                /* RULE-NODE:OPEN_AT_RESERVATION */
+        if (why) {
+            if ((st = idx_line(out, "chan-index-refused", k->scope, k->key_epoch, k->c, why)) != GZ_OK) return st;
+            memset(k, 0, sizeof *k);
+            return result(out, cmd, 409, "chan_index_refused");
+        }
+        if (reserved) {
+            memcpy(k->fund_op.txid, fop.data, 32);
+            k->fund_op.vout = gz_get_u32(fop.data + 32);
+            k->have_fund_op = 1;
+        }
+    }
     if (k->role == GZ_CH_SIDE_HOST) {
         if (!c->cfg.keys.host_pub || !c->cfg.keys.host_pub(c->cfg.keys.ctx, k->link.local.key)) {
             memset(k, 0, sizeof *k);
@@ -3096,7 +3355,14 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
         }
         k->e.p.member_base = gz_get_u64(z.data);
     }
+    if (k->have_fund_op) {
+        /* B9-5: the reservation used (state 2), then channel_open, consecutive: one batch (journal.md 9.2) */
+        chp_idx_t *x = idx_by_c(p, k->key_epoch, k->c);
+        x->state = 2u;                                                                          /* RULE-NODE:IDX_USED_AT_OPEN */
+        if ((st = save_index(c, x, out)) != GZ_OK) return st;
+    }
     if ((st = save_open(c, k, &own, out)) != GZ_OK) return st;
+    if (k->have_fund_op && (st = idx_line(out, "chan-index-used", k->scope, k->key_epoch, k->c, NULL)) != GZ_OK) return st;
     if (p->pay_on && !pay_setup(c, k) && (st = log_line(out, "pay-not-set-up", k, NULL)) != GZ_OK) return st;
     if (k->role == GZ_CH_SIDE_MEMBER && (st = watch_outpoint(k, out, k->channel_id, 0, CHP_BURY)) != GZ_OK) return st;
     t_head(&t, "chan-opened", k);

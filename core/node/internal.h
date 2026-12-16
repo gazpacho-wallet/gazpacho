@@ -327,6 +327,13 @@ typedef struct {
     uint8_t kickoff[512], leaf[512];
     size_t kickoff_len, leaf_len;
     uint64_t funding_amount;
+    /* B9-5 (d2-open.md 4.1; journal.md 9.2): the factory's funding outpoint, saved in channel_open's field 30
+     * for a channel opened at its channel_index reservation; the gate reads the factory from it (chp_factory) */
+    int have_fund_op;
+    gz_outpoint_t fund_op;
+    /* B9-5: the host's stop dates as its open_channel gave them (records 36, 38), the member's; the
+     * member refuses no value and clamps its L8 with them in B9-6 (docs/notes/d2-open.md 8, SD-1) */
+    uint32_t open_force_by, open_stop_credit;
     int have_snap;
     gz_che_persist_t snap;          /* the latest saved state (load) */
     gz_che_t e;
@@ -1421,6 +1428,12 @@ int gz_fd_payments_stopped(const gz_node_t *c, const uint8_t scope[32]);
 gz_status_t gz_fd_guard_view(gz_node_t *c, gz_action_list_t *out);
 /* What the member holds in factory `scope`'s channels, sat (chanpart.c): the guard's amount lost. */
 uint64_t gz_chp_member_held(gz_node_t *c, const uint8_t scope[32]);
+/* Design 2 (G2), the signing engine's commit0 hook (signing.h; docs/notes/d2-open.md 3.2 R6, SL2-B9 B9-5): has
+ * commitment 0 been stored for round r's channels? Member: its own channel, the one its channel_index
+ * reservation of r names, opened at it (state 2) and its commitment 0 complete. Host: every member's (by the
+ * participant position of its reservation), both commitments 0 complete; each member j whose is not is added
+ * to *missing (missing may be NULL). 1 yes, 0 no; no channel part: no. */
+int gz_chp_commit0(gz_node_t *c, const gz_sign_round_t *r, gz_pset_t *missing);
 /* The watch_dropped notice (re-reviews of #137, round 6, ruling 50): `count` lobbies dropped; the newest `n`, each its
  * local id (NULL or empty: none) and host key (NULL: none), the first named as the item's lobby; since `since`. */
 gz_status_t gz_view_attention_dropped(gz_node_t *c, const char *id, uint64_t count, const char *const *lobby,
