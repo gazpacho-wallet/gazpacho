@@ -7002,6 +7002,8 @@ static void test_d2_payout(void)
             CHECK(gz_ls_load_record(N[1].n, &r) == GZ_ERR_CORRUPT && N[1].n->np.payout_next == 7);
             gz_put_u32(b + off, GZ_LOBBY_PAYOUT_INDEX_END - 1);
             CHECK(gz_ls_load_record(N[1].n, &r) == GZ_OK && N[1].n->np.payout_next == GZ_LOBBY_PAYOUT_INDEX_END);
+            /* B9b: and payout_high with it, so the next guard written holds no less than the journal names */
+            CHECK(N[1].n->np.payout_high == GZ_LOBBY_PAYOUT_INDEX_END - 1);
         }
     }
     w_free(3);
