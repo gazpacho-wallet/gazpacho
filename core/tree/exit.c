@@ -140,7 +140,15 @@ uint64_t gz_exit_cost_worst(const gz_exit_cost_t *c)
 
 /* ---- OD-16 (b), 2026-12-13: the exit-cost display (tree.h; terms.md 4.2a "The display") ---- */
 
-const uint64_t gz_exit_cost_fixed_rates[GZ_EXIT_COST_FIXED_RATES] = {1000, 10000, 50000};
+uint64_t gz_exit_cost_fixed_rate(size_t i)
+{
+    switch (i) {
+    case 0: return 1000;
+    case 1: return 10000;
+    case 2: return 50000;
+    default: return 0;
+    }
+}
 
 static uint64_t ceil_k(uint64_t rate, uint64_t vsize)
 {
@@ -208,19 +216,20 @@ static uint64_t short_of(uint64_t R, uint64_t r, uint32_t vsize, uint64_t pay, u
 int gz_exit_cost_rates(const gz_terms_outer_t *o, uint32_t members, const uint64_t *rates, size_t n,
                        gz_tree_t *tree, gz_payouts_t *ps, gz_exit_cost_rate_t *out, uint32_t *members_used)
 {
-    static const uint8_t keys[GZ_TREE_MAX_MEMBERS][33];
-    static const uint8_t host[33];
+    uint8_t keys[GZ_TREE_MAX_MEMBERS][33], host[33];   /* placeholders on the stack: the core holds no data */
     gz_tree_crypto_t cr;
     gz_tree_params_t prm;
     gz_tree_build_in_t bi;
     uint8_t outs[GZ_TREE_MAX_DEPTH + 2], d;
     uint32_t lo, hi, cnt, m, k, used = 0;
-    uint64_t R, r, leave, best_leave;
+    uint64_t R, r, leave, pinned, best_leave, best_pinned;
     size_t i, j, len;
     if (members_used) *members_used = 0;
     if (!out) return 0;
     if (n) memset(out, 0, n * sizeof *out);
     if (!o || !rates || !n || !tree || !ps) return 0;
+    memset(keys, 0, sizeof keys);
+    memset(host, 0, sizeof host);
     R = o->tree_feerate;
     if (R == 0 || R > 1000000) return 0;
     for (i = 0; i < n; i++)
@@ -240,7 +249,7 @@ int gz_exit_cost_rates(const gz_terms_outer_t *o, uint32_t members, const uint64
         bi.fixed_levels = prm.D;
         bi.n_members = cnt;
         bi.host_key = host;
-        bi.member_keys = keys;
+        bi.member_keys = (const uint8_t (*)[33])keys;
         bi.tree_feerate = R;
         bi.funding_amount = prm.funding_amount;
         if (gz_tree_build(&bi, &cr, tree) != GZ_TREE_B_OK) continue;
@@ -265,16 +274,22 @@ int gz_exit_cost_rates(const gz_terms_outer_t *o, uint32_t members, const uint64
             }
         }
         /* leaving alone now: the costliest path of any count the member might be placed in */
-        best_leave = 0;
+        best_leave = best_pinned = 0;
         for (cnt = lo; cnt <= hi; cnt++) {
             if (gz_tree_params(o, cnt, &prm) != GZ_TREE_P_OK) continue;
             for (m = 0; m < cnt; m++) {
                 len = gz_tree_member_path(prm.levels, prm.n_levels, cnt, m, &d, outs);
-                for (leave = 0, k = 0; k < len; k++) leave += gz_exit_cost_bump(R, r, gz_tree_vsize(outs[k]));
+                for (leave = pinned = 0, k = 0; k < len; k++) {
+                    leave += gz_exit_cost_bump(R, r, gz_tree_vsize(outs[k]));
+                    pinned += gz_exit_step_cost(R, r, gz_tree_vsize(outs[k]), 1);
+                }
                 if (len && leave > best_leave) best_leave = leave;
+                if (len && pinned > best_pinned) best_pinned = pinned;
             }
         }
         out[i].leave_now_sat = best_leave + gz_exit_cost_commitment(R, r);
+        out[i].leave_now_pinned_sat = best_pinned + gz_exit_cost_commitment(R, r);
+        if (out[i].leave_now_pinned_sat < out[i].leave_now_sat) out[i].leave_now_pinned_sat = out[i].leave_now_sat;
         out[i].room_sat = o->channel_sat;
         out[i].room_with_reserve_sat = o->channel_sat > out[i].leaf_sat ? o->channel_sat - out[i].leaf_sat : 0;
     }

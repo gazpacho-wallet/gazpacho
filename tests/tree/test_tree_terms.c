@@ -1137,6 +1137,21 @@ static void test_exit_cost_display(void)
     CHECK(x[1].leaf_sat == 2337 && x[1].leaf_pinned_sat == 11680 && x[1].factory_sat == 2337 && x[1].leave_now_sat == 15306);
     CHECK(x[2].leaf_sat == 11737 && x[2].factory_sat == 11737 && x[2].leave_now_sat == 78186);
     CHECK(x[3].feerate == 10000 && x[3].leaf_sat == 2337);            /* 0: the default planning rate */
+    /* exit.md 5.10's worst pin on leaving alone (rev276a M2): every tree step pinned (46,626 at 10 sat/vB,
+     * as gz_exit_cost's leave_alone_pinned_sat) plus the commitment and sweep: 51,306; 5,138 and 256,426
+     * at 1 and 50 sat/vB. Never below the unpinned figure. */
+    CHECK(x[1].leave_now_pinned_sat == 46626 + 3310 + 1370 && x[0].leave_now_pinned_sat == 5138);
+    CHECK(x[2].leave_now_pinned_sat == 256426);
+    /* The fixed rates: a function, not an exported table (rev276a M1). */
+    CHECK(gz_exit_cost_fixed_rate(0) == 1000 && gz_exit_cost_fixed_rate(1) == 10000 && gz_exit_cost_fixed_rate(2) == 50000);
+    CHECK(gz_exit_cost_fixed_rate(GZ_EXIT_COST_FIXED_RATES) == 0);
+    /* The fake backend's "now" at 2 sat/vB (ports/api/fake): 457, pin 2,345, leaving 2,730, pinned 10,282. */
+    {
+        uint64_t two = 2000;
+        gz_exit_cost_rate_t y;
+        CHECK(gz_exit_cost_rates(&t, 0, &two, 1, tree, ps, &y, &used) && y.leaf_sat == 457 && y.leaf_pinned_sat == 2345);
+        CHECK(y.factory_sat == 457 && y.leave_now_sat == 2730 && y.leave_now_pinned_sat == 10282);
+    }
     /* The receiving room without the opt-in reserve and with it (channel_sat - C_leaf). */
     CHECK(x[1].room_sat == 100000 && x[1].room_with_reserve_sat == 97663);
     CHECK(x[0].room_sat == 100000 && x[0].room_with_reserve_sat == 100000);

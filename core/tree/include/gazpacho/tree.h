@@ -1039,7 +1039,11 @@ gz_payout_err_t gz_payout_tx(const gz_payouts_t *ps, const gz_payout_t *p, const
 #define GZ_EXIT_COST_COMMIT_ANCHOR    330  /* the member-keyed anchor */
 #define GZ_EXIT_COST_SWEEP_VB         137  /* V_sw */
 #define GZ_EXIT_COST_FIXED_RATES      3    /* 1, 10 and 50 sat/vB, the decision's columns */
-extern const uint64_t gz_exit_cost_fixed_rates[GZ_EXIT_COST_FIXED_RATES];
+/* The i-th fixed rate in sat/kvB (0: 1,000, 1: 10,000, 2: 50,000), 0 past the
+ * last. A function, not an exported table: the core holds no data object
+ * (tools/check-core-isolation.sh; a sanitizer build gives an exported const
+ * table a writable ODR indicator). */
+uint64_t gz_exit_cost_fixed_rate(size_t i);
 
 /* bump(V, r) above, for one pre-signed transaction of `vsize` vB at R. */
 uint64_t gz_exit_cost_bump(uint64_t R, uint64_t r, uint32_t vsize);
@@ -1061,6 +1065,8 @@ typedef struct {
     uint64_t leaf_pinned_sat;       /* its worst pin */
     uint64_t factory_sat;           /* C_factory: the member alone pushes the shared levels at E */
     uint64_t leave_now_sat;         /* leaving alone now: tree steps, commitment and sweep */
+    uint64_t leave_now_pinned_sat;  /* the same with exit.md 5.10's worst pin on every tree step
+                                     * (gz_exit_step_cost pinned; the commitment's pin is not modelled) */
     uint64_t room_sat;              /* receiving room without a reserve: channel_sat */
     uint64_t room_with_reserve_sat; /* with the opt-in reserve C_leaf: channel_sat - C_leaf (0 below) */
 } gz_exit_cost_rate_t;

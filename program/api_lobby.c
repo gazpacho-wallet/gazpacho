@@ -307,6 +307,7 @@ static void cost_rate_json(gz_jw *w, const gz_exit_cost_rate_t *x)
     gz_jw_kint(w, "end_date_own_leaf_pinned_sat", (int64_t)x->leaf_pinned_sat);
     gz_jw_kint(w, "end_date_shared_sat", (int64_t)x->factory_sat);
     gz_jw_kint(w, "leave_now_sat", (int64_t)x->leave_now_sat);
+    gz_jw_kint(w, "leave_now_pinned_sat", (int64_t)x->leave_now_pinned_sat);
     gz_jw_end_obj(w);
 }
 
@@ -327,7 +328,7 @@ void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uin
     if (full) {
         /* OD-16 (b), 2026-12-13: display only; the tree is built with placeholder keys and dropped */
         rates[0] = e.planning_feerate;
-        for (i = 0; i < GZ_EXIT_COST_FIXED_RATES; i++) rates[1 + i] = gz_exit_cost_fixed_rates[i];
+        for (i = 0; i < GZ_EXIT_COST_FIXED_RATES; i++) rates[1 + i] = gz_exit_cost_fixed_rate(i);
         tree = malloc(sizeof *tree);
         ps = malloc(sizeof *ps);
         have = tree && ps && gz_exit_cost_rates(o, members, rates, 1 + GZ_EXIT_COST_FIXED_RATES, tree, ps, x, &used);
@@ -355,10 +356,11 @@ void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uin
         gz_jw_kint(w, "end_date_shared_sat", (int64_t)x[0].factory_sat);
         gz_jw_kint(w, "shared_members", used);
         gz_jw_kint(w, "leave_now_sat", (int64_t)x[0].leave_now_sat);
+        gz_jw_kint(w, "leave_now_pinned_sat", (int64_t)x[0].leave_now_pinned_sat);
         gz_jw_kint(w, "receiving_room_sat", (int64_t)x[0].room_sat);
         gz_jw_kint(w, "receiving_room_with_reserve_sat", (int64_t)x[0].room_with_reserve_sat);
         gz_jw_kint(w, "host_reserve_sat", 0);          /* none by default (OD-16 (b)); the opt-in is not built */
-        gz_jw_kstr(w, "fees_paid_from", "member");
+        gz_jw_kstr(w, "fee_paid_from", "member");   /* 16.1's key (exit.fee_paid_from), one name */
         gz_jw_kbool(w, "fees_can_change", 1);
         gz_jw_key(w, "by_rate");
         gz_jw_arr(w);
@@ -379,8 +381,10 @@ void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uin
         snprintf(text, sizeof text, "If you alone have to push the shared levels above you, up to %s sats.", a);
         gz_jw_str(w, text);
         sats_text(x[0].leave_now_sat, a);
-        snprintf(text, sizeof text, "If you leave alone before the end date: about %s sats at %s sat/vB, which needs "
-                 "coins of yours on chain.", a, rt);
+        sats_text(x[0].leave_now_pinned_sat, b);
+        snprintf(text, sizeof text, "If you leave alone before the end date: about %s sats at %s sat/vB, up to %s if "
+                 "someone deliberately delays it. Above about 1.1 sat/vB this needs coins of yours on chain; below "
+                 "that only the final sweep is paid, from the swept amount itself.", a, rt, b);
         gz_jw_str(w, text);
         sats_text(x[0].room_with_reserve_sat, a);
         sats_text(x[0].room_sat, c);

@@ -287,7 +287,7 @@
     rows = [
       ["cost-row-end", "The host leaves you alone until the end date; you collect your payout yourself", "end_date_own_leaf_sat", "Taken from your payout; no coin of yours needed."],
       ["cost-row-shared", "As above, and you alone push the shared levels above you", "end_date_shared_sat", "Only if no other member does it first."],
-      ["cost-row-leave", "You leave alone before the end date", "leave_now_sat", "Needs coins of yours on chain."]
+      ["cost-row-leave", "You leave alone before the end date", "leave_now_sat", "Above about 1.1 sat/vB this needs coins of yours on chain; below that only the final sweep is paid, from the swept amount itself."]
     ];
     head = h("tr", {}, h("th", { scope: "col" }, "If"), cols.map(function (c) { return h("th", { scope: "col", "data-feerate": String(c.x.feerate || e.planning_feerate) }, c.label); }));
     body = rows.map(function (rw) {
@@ -302,6 +302,8 @@
       h("div", { class: "tablewrap" }, h("table", { id: "cost-table" }, h("caption", {}, "Fees you may pay, by fee rate"), h("thead", {}, head), h("tbody", {}, body))),
       h("p", { id: "cost-end", "data-sat": String(e.end_date_own_leaf_sat) }, "At your planning rate, collecting your money at the end date costs about " + ownLeaf +
         ", or up to " + u.sats(e.end_date_own_leaf_pinned_sat) + " if someone deliberately delays it."),
+      h("p", { id: "cost-leave", "data-sat": String(e.leave_now_sat) }, "Leaving alone at your planning rate costs about " + u.sats(e.leave_now_sat) +
+        ", or up to " + u.sats(e.leave_now_pinned_sat) + " if someone deliberately delays it."),
       h("p", { id: "cost-room" }, "You can receive up to " + u.sats(e.receiving_room_sat) + " in this channel. A host reserve, which would make the host carry about " + ownLeaf +
         " of these fees, would lower that to " + u.sats(e.receiving_room_with_reserve_sat) + "; requiring one when you join is not in this app yet."),
       live && !e.now ? h("p", { id: "cost-now-missing", class: "small" }, "The app has no current fee estimate yet, so only the fixed rates are shown.") : null,
@@ -331,8 +333,12 @@
     (l.fit && l.fit.rows ? l.fit.rows : []).forEach(function (row) {
       if (row.result !== "fails") return;
       if (row.term === "max_exit_cost_sat" && e) {
+        /* The limit is checked against max(C_E, C_leave) without the channel's own closing (exit.md 5.10,
+           terms.md 9): row.offered. The card's leaving figure adds that closing and its sweep (channel.md 6.4),
+           which the check does not count yet; both are said, so the two numbers on this screen agree. */
         out.push(h("p", { id: "refused-exit-cost" }, "At " + satVb(e.planning_feerate) + " sat/vB, leaving could cost " + u.sats(row.offered) +
-          ", above your limit of " + u.number(row.yours) + ". Gazpacho will not join."));
+          " before your channel's own closing, above your limit of " + u.number(row.yours) + ". Gazpacho will not join." +
+          (e.leave_now_sat && e.leave_now_sat !== row.offered ? " With the closing and its sweep it is " + u.sats(e.leave_now_sat) + ", as shown above; your limit is not yet checked against that figure." : "")));
       } else if (row.term === "tree_feerate_sat_per_kvb" && row.yours > row.offered) {
         out.push(h("p", { id: "refused-floor" }, "This host pre-pays " + satVb(row.offered) + " sat/vB; you asked for at least " + satVb(row.yours) + "."));
       }

@@ -60,6 +60,7 @@ int main(void)
     gz_jw w;
     const gz_json *e, *br, *row, *pl, *s;
     static const int64_t want_leaf[3] = {0, 2337, 11737}, want_leave[3] = {137, 15306, 78186};
+    static const int64_t want_pinned[3] = {5138, 51306, 256426};
     static const int64_t want_rate[3] = {1000, 10000, 50000};
     size_t i;
     memset(&doc, 0, sizeof doc);
@@ -74,10 +75,11 @@ int main(void)
         CHECK(num(e, "at_end_date_sat") == 5100 && num(e, "leave_alone_sat") == 10626 && num(e, "worst_sat") == 10626);
         CHECK(num(e, "end_date_own_leaf_sat") == 2337 && num(e, "end_date_own_leaf_pinned_sat") == 11680);
         CHECK(num(e, "end_date_shared_sat") == 2337 && num(e, "shared_members") == 4);
-        CHECK(num(e, "leave_now_sat") == 15306);
+        CHECK(num(e, "leave_now_sat") == 15306 && num(e, "leave_now_pinned_sat") == 51306);
         CHECK(num(e, "receiving_room_sat") == 100000 && num(e, "receiving_room_with_reserve_sat") == 97663);
         CHECK(num(e, "host_reserve_sat") == 0);                    /* OD-16 (b): none by default */
-        s = gz_json_get(e, "fees_paid_from");
+        CHECK(gz_json_get(e, "fees_paid_from") == NULL);          /* one name: 16.1's fee_paid_from */
+        s = gz_json_get(e, "fee_paid_from");
         CHECK(s && s->type == GZ_JSON_STR && strcmp(s->s, "member") == 0);
         s = gz_json_get(e, "fees_can_change");
         CHECK(s && s->type == GZ_JSON_BOOL && s->i == 1);
@@ -94,6 +96,7 @@ int main(void)
             CHECK(num(row, "end_date_own_leaf_sat") == want_leaf[i]);
             CHECK(num(row, "end_date_shared_sat") == want_leaf[i]);   /* T1-4's shared levels pay their own bump */
             CHECK(num(row, "leave_now_sat") == want_leave[i]);
+            CHECK(num(row, "leave_now_pinned_sat") == want_pinned[i]);
         }
         CHECK(i == 3);
         /* the plain sentences carry the figures, who pays and that fees change, and the duty sentence */
@@ -103,7 +106,9 @@ int main(void)
             CHECK(strstr(pl->child->s, "about 2,337 sats in fees at 10 sat/vB, taken from your payout") != NULL);
             CHECK(strstr(pl->child->s, "up to 11,680") != NULL);
             CHECK(strstr(pl->child->next->s, "up to 2,337 sats") != NULL);
-            CHECK(strstr(pl->child->next->next->s, "about 15,306 sats at 10 sat/vB") != NULL);
+            CHECK(strstr(pl->child->next->next->s, "about 15,306 sats at 10 sat/vB, up to 51,306 if someone deliberately delays it") != NULL);
+            CHECK(strstr(pl->child->next->next->s, "Above about 1.1 sat/vB this needs coins of yours on chain; below that only the "
+                                                   "final sweep is paid, from the swept amount itself.") != NULL);
             s = pl->child->next->next->next;
             CHECK(strstr(s->s, "they come from your own funds, and they change with the fee market") != NULL);
             CHECK(strstr(s->s, "up to 100,000 sats") != NULL && strstr(s->s, "it would be 97,663") != NULL);

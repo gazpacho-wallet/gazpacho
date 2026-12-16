@@ -198,7 +198,9 @@ test('join screen: the worst-case exit cost at the planning rate, and a limit be
   await expect(page.locator('#cost-row-shared td')).toHaveText(['2,337 sats', 'nothing', '2,337 sats', '11,737 sats']);
   await expect(page.locator('#cost-row-leave td')).toHaveText(['15,306 sats', '137 sats', '15,306 sats', '78,186 sats']);
   await expect(page.locator('#cost-row-end th')).toContainText('Taken from your payout; no coin of yours needed.');
-  await expect(page.locator('#cost-row-leave th')).toContainText('Needs coins of yours on chain.');
+  await expect(page.locator('#cost-row-leave th')).toContainText('Above about 1.1 sat/vB this needs coins of yours on chain; below that only the final sweep is paid, from the swept amount itself.');
+  // exit.md 5.10: leaving alone with its worst pin (rev276a M2)
+  await expect(page.locator('#cost-leave')).toHaveText('Leaving alone at your planning rate costs about 15,306 sats, or up to 51,306 sats if someone deliberately delays it.');
   await expect(page.locator('#cost-end')).toHaveText('At your planning rate, collecting your money at the end date costs about 2,337 sats, or up to 11,680 sats if someone deliberately delays it.');
   await expect(page.locator('#cost-room')).toContainText('You can receive up to 500,000 sats in this channel.');
   await expect(page.locator('#cost-room')).toContainText('would lower that to 497,663 sats; requiring one when you join is not in this app yet.');
@@ -207,7 +209,7 @@ test('join screen: the worst-case exit cost at the planning rate, and a limit be
   await expect(page.locator('#review')).toContainText('0.1 sat/vB on every pre-signed transaction');
   await expect(page.locator('#review')).toContainText('At the end date you are paid at least 500,000 sats.');
   // a cost is never "at most" without the rate beside it
-  for (const id of ['#cost-end', '#cost-table']) await expect(page.locator(id)).not.toContainText('at most');
+  for (const id of ['#cost-end', '#cost-leave', '#cost-table']) await expect(page.locator(id)).not.toContainText('at most');
   await expect(page.locator('#join')).toBeEnabled();
 
   // the conditions: the floor, the planning rate and the limit
@@ -224,7 +226,8 @@ test('join screen: the worst-case exit cost at the planning rate, and a limit be
   await page.goto(fake.url + '#/lobby/lob_7k2q');
   await expect(page.locator('#join')).toBeDisabled();
   await expect(page.locator('#review')).toContainText('Join is off: this lobby does not fit your conditions.');
-  await expect(page.locator('#refused-exit-cost')).toHaveText('At 10 sat/vB, leaving could cost 10,626 sats, above your limit of 10,625. Gazpacho will not join.');
+  // the compared figure (10,626, before the channel's own closing) and the card's full figure, both said (rev276a L1)
+  await expect(page.locator('#refused-exit-cost')).toHaveText('At 10 sat/vB, leaving could cost 10,626 sats before your channel\'s own closing, above your limit of 10,625. Gazpacho will not join. With the closing and its sweep it is 15,306 sats, as shown above; your limit is not yet checked against that figure.');
 });
 
 test('conditions: the live fit line, tightening leaves a lobby, loosening asks for the password; several lobbies at once', async ({ page }, info) => {

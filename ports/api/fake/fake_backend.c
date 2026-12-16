@@ -506,9 +506,9 @@ static void terms_change(gz_jw *w, gz_fake *f, const char *id)
  * channel. A member's live factory (16.1, `live`) also has the figures at the
  * current rate, 2 sat/vB here; the program has no fee estimate yet (null). */
 #define FAKE_EXIT_COST_RATES "\"by_rate\":[" \
-    "{\"feerate\":1000,\"end_date_own_leaf_sat\":0,\"end_date_own_leaf_pinned_sat\":1221,\"end_date_shared_sat\":0,\"leave_now_sat\":137}," \
-    "{\"feerate\":10000,\"end_date_own_leaf_sat\":2337,\"end_date_own_leaf_pinned_sat\":11680,\"end_date_shared_sat\":2337,\"leave_now_sat\":15306}," \
-    "{\"feerate\":50000,\"end_date_own_leaf_sat\":11737,\"end_date_own_leaf_pinned_sat\":58360,\"end_date_shared_sat\":11737,\"leave_now_sat\":78186}]"
+    "{\"feerate\":1000,\"end_date_own_leaf_sat\":0,\"end_date_own_leaf_pinned_sat\":1221,\"end_date_shared_sat\":0,\"leave_now_sat\":137,\"leave_now_pinned_sat\":5138}," \
+    "{\"feerate\":10000,\"end_date_own_leaf_sat\":2337,\"end_date_own_leaf_pinned_sat\":11680,\"end_date_shared_sat\":2337,\"leave_now_sat\":15306,\"leave_now_pinned_sat\":51306}," \
+    "{\"feerate\":50000,\"end_date_own_leaf_sat\":11737,\"end_date_own_leaf_pinned_sat\":58360,\"end_date_shared_sat\":11737,\"leave_now_sat\":78186,\"leave_now_pinned_sat\":256426}]"
 static void exit_cost_live(gz_jw *w, int live)
 {
     char buf[3072];
@@ -518,11 +518,11 @@ static void exit_cost_live(gz_jw *w, int live)
              "\"at_end_date_pinned_sat\":23100,\"leave_alone_sat\":10626,"
              "\"leave_alone_pinned_sat\":46626,\"worst_sat\":10626,\"commitment_included\":false,"
              "\"end_date_own_leaf_sat\":2337,\"end_date_own_leaf_pinned_sat\":11680,\"end_date_shared_sat\":2337,"
-             "\"shared_members\":4,\"leave_now_sat\":15306,\"receiving_room_sat\":500000,"
-             "\"receiving_room_with_reserve_sat\":497663,\"host_reserve_sat\":0,\"fees_paid_from\":\"member\","
+             "\"shared_members\":4,\"leave_now_sat\":15306,\"leave_now_pinned_sat\":51306,\"receiving_room_sat\":500000,"
+             "\"receiving_room_with_reserve_sat\":497663,\"host_reserve_sat\":0,\"fee_paid_from\":\"member\","
              "\"fees_can_change\":true," FAKE_EXIT_COST_RATES ",%s,\"plain\":[]}",
              live ? "\"now\":{\"feerate\":2000,\"end_date_own_leaf_sat\":457,\"end_date_own_leaf_pinned_sat\":2345,"
-                    "\"end_date_shared_sat\":457,\"leave_now_sat\":2730}"
+                    "\"end_date_shared_sat\":457,\"leave_now_sat\":2730,\"leave_now_pinned_sat\":10282}"
                   : "\"now\":null,\"now_missing\":\"no_fee_estimate\"");
     gz_jw_kraw(w, "exit_cost", buf);
 }
