@@ -9,13 +9,21 @@
  * says, in order, what to save and what to send: every save comes before
  * the sends that depend on it (9.4: S1 before `commitment_signed`, S2
  * before `revoke_and_ack`, S3 before anything that depends on a revocation,
- * S4 before `update_fulfill_htlc`, S5 before the first partial signature).
+ * S4 before `update_fulfill_htlc`, S5 before `funding_signed`).
  *
  * Messages are structures here; their TLV encodings are messages.md 14's
- * (CN-OP-1) and come with the program's wiring (SL2-E1a). The opening is a
- * minimal commitment-0 exchange (`open`, then `commitment_signed` for 0,
- * then `ready` with the verification nonce for 1); the opening proper, its
- * checks and the creation round are SL2-B9's.
+ * (CN-OP-1) and come with the program's wiring (SL2-E1a). The opening is
+ * messages.md 14.2's, strictly in order (SL2-B9 B9-5; docs/notes/d2-open.md
+ * 5): the host's `open_channel` (O1), the member's `accept_channel` (O2),
+ * the host's `funding_created` (O3, its partial signature on the member's
+ * commitment 0) and the member's `funding_signed` (O4, on the host's), then
+ * `ready` with the verification nonce for 1. Commitment 0 is signed only in
+ * O3 and O4: a `commitment_signed` that would complete it fails the channel,
+ * and so does any opening message out of order or a second O1. The member
+ * saves S5 (its commitment 0 complete, the host's commitment 0 signed)
+ * before O4 leaves. The opening's terms (records 20 to 38) and their checks
+ * are the node's (core/node/chanpart.c); the creation round around it is
+ * SL2-B9's.
  *
  * update_fail_htlc, update_fee (the host's only, CN-15) and update_refused
  * with its rollback (7.4) are SL2-B4b's.
@@ -111,7 +119,7 @@ typedef struct {
 /* ---- messages (9.1) ---- */
 
 enum {
-    GZ_CHE_MSG_OPEN = 1,      /* the stand-in opening: points 0 and 1, verification nonce 0 */
+    GZ_CHE_MSG_OPEN = 1,      /* open_channel (O1), the host's: points 0 and 1, verification nonce 0 */
     GZ_CHE_MSG_READY,         /* verification nonce for 1, after commitment 0 is complete */
     GZ_CHE_MSG_ADD,           /* update_add_htlc */
     GZ_CHE_MSG_FULFILL,       /* update_fulfill_htlc */
@@ -121,7 +129,10 @@ enum {
     GZ_CHE_MSG_FEE,           /* update_fee: the host's only (CN-15) */
     GZ_CHE_MSG_REFUSED,       /* update_refused (7.4, CN-OP-1): the member's */
     GZ_CHE_MSG_REESTABLISH,   /* channel_reestablish (12.1) */
-    GZ_CHE_MSG_CLOSE          /* close_request (CH-21): the channel stops; the host publishes */
+    GZ_CHE_MSG_CLOSE,         /* close_request (CH-21): the channel stops; the host publishes */
+    GZ_CHE_MSG_ACCEPT,        /* accept_channel (O2): the member's points 0 and 1, verification nonce 0 */
+    GZ_CHE_MSG_CREATED,       /* funding_created (O3): the host's psig on the member's commitment 0 */
+    GZ_CHE_MSG_SIGNED         /* funding_signed (O4): the member's psig on the host's commitment 0 */
 };
 
 /* update_refused's reasons (7.3's checks) */
@@ -146,20 +157,20 @@ typedef struct {
     uint32_t cltv;                     /* ADD */
     uint8_t hash[32];                  /* ADD */
     uint8_t preimage[32];              /* FULFILL */
-    uint8_t psig[GZ_CHE_PSIG_LEN];     /* COMMIT */
-    uint32_t n_htlc;                   /* COMMIT */
+    uint8_t psig[GZ_CHE_PSIG_LEN];     /* COMMIT, CREATED, SIGNED */
+    uint32_t n_htlc;                   /* COMMIT (CREATED and SIGNED: 0, commitment 0 has no payment) */
     uint8_t htlc_sig[GZ_CH_MAX_HTLC][64];
     uint8_t secret[32];                /* REVOKE: the revoked commitment's per-commitment secret;
                                           REESTABLISH: your_last_per_commitment_secret */
-    uint8_t point[33];                 /* REVOKE: the point for the sender's next commitment; OPEN: point 0 */
-    uint8_t point1[33];                /* OPEN: point 1 */
-    uint8_t vnonce[66];                /* REVOKE, OPEN, READY, REESTABLISH: a verification nonce for the
+    uint8_t point[33];                 /* REVOKE: the point for the sender's next commitment; OPEN, ACCEPT: point 0 */
+    uint8_t point1[33];                /* OPEN, ACCEPT: point 1 */
+    uint8_t vnonce[66];                /* REVOKE, OPEN, ACCEPT, READY, REESTABLISH: a verification nonce for the
                                           sender's next commitment (REESTABLISH: freshly drawn, CN-9) */
 } gz_che_msg_t;
 
 /* ---- the journal records (journal.md 9.2), as flags of one batch ---- */
 
-#define GZ_CHE_REC_COMMIT0  0x01u   /* 0x00050006 commit0, S5 */
+#define GZ_CHE_REC_COMMIT0  0x01u   /* 0x00050006 commit0, S5 (the member's with S1: the host's commitment 0 signed) */
 #define GZ_CHE_REC_S1       0x02u   /* 0x00050008 signed_other */
 #define GZ_CHE_REC_S2       0x04u   /* 0x0005000a own_commitment */
 #define GZ_CHE_REC_S3       0x08u   /* 0x0005000c revocation_in */
@@ -353,7 +364,13 @@ gz_che_err_t gz_che_init(gz_che_t *e, const gz_che_config_t *cfg);
  * bound again with own_n, other_n and other_txid (signer_channel.h). */
 gz_che_err_t gz_che_restore(gz_che_t *e, const gz_che_config_t *cfg, const gz_che_persist_t *saved);
 
+/* The opening (messages.md 14.2): the host sends open_channel (O1); the
+ * member sends nothing (its accept_channel answers O1). */
 gz_che_err_t gz_che_start(gz_che_t *e, gz_che_out_t *out);
+/* This side refuses the opening (channel.md 8.3: the node's checks of the
+ * opening's terms; messages.md 7.9 reason 131): the channel fails (13.3),
+ * nothing more is signed. GZ_CHE_E_STATE once its commitment 0 is complete. */
+gz_che_err_t gz_che_abort(gz_che_t *e, gz_che_out_t *out);
 gz_che_err_t gz_che_add(gz_che_t *e, uint64_t amount, const uint8_t hash[32], uint32_t cltv, gz_che_out_t *out);
 gz_che_err_t gz_che_commit(gz_che_t *e, gz_che_out_t *out);
 /* update_fulfill_htlc for the other side's payment `id` (CH-12): only once
