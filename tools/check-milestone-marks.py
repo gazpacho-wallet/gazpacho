@@ -19,6 +19,13 @@ design. This check makes the marker's form mechanical:
   4. docs/MILESTONE-TEMPORARY.md has one table row per MT number (first cell
      `MT-<nn>`), and that row's second cell names the marked file. A row with
      no marker, or a marker with no row, is a finding.
+  5. Code locks (LOCKS below). While a listed MT marker exists in its file,
+     each listed source file must still hold every listed line, so a lock
+     can be removed only in the change that removes its marker. MT-58
+     (docs/notes/d2-open.md 10, revbsb L-4): the member balance stays off
+     while core/node/chanpart.c keeps both `cc->design2 = 0` (switch S-B)
+     and the channel engine's stand-in stop (switch S-C); B9d removes them
+     and MT-58 in one change.
 
 Scans every .md file under spec/ and docs/, and the top-level .md files.
 Prints one line per finding (FILE:LINE: what) and exits 1 if there is any.
@@ -37,6 +44,11 @@ FORM = re.compile(
     r"^\[MILESTONE-ONLY\] (MT-\d{2,}), (?P<measure>[^.]\S.*?)\. Here: (?P<here>.+?) "
     r"Real 1\.0: (?P<real>.+?)\. Designed: (?P<designed>.+?)\.?\s*$")
 REF = re.compile(r"`([^`]+)`(?: (\d+(?:\.\d+)*))?")
+# (MT number, the file its marker must be in for the lock to hold, source file, lines it must contain)
+LOCKS = [
+    ("MT-58", "docs/notes/d2-open.md", "core/node/chanpart.c",
+     ("cc->design2 = 0;", "cfg->host_stop_credit = GZ_CH_STANDIN_STOP_UNKNOWN;")),
+]
 
 
 def md_files(root):
@@ -127,6 +139,25 @@ def register_rows(root):
     return rows, problems
 
 
+def check_locks(root, seen):
+    """Rule 5: each lock whose marker exists in its file needs every line in its source file."""
+    out = []
+    for mid, marked_in, src, lines in LOCKS:
+        if mid not in seen or seen[mid][0] != marked_in:
+            continue
+        try:
+            with open(os.path.join(root, src), encoding="utf-8", errors="replace") as fh:
+                code = [l.strip() for l in fh]
+        except OSError:
+            out.append("%s:%d: %s locks %s, which is missing" % (marked_in, seen[mid][1], mid, src))
+            continue
+        for want in lines:
+            if not any(l.startswith(want) for l in code):
+                out.append("%s:%d: %s locks %s, which no longer has '%s' (remove the lock and the marker "
+                           "together)" % (marked_in, seen[mid][1], mid, src, want))
+    return out
+
+
 def check(root):
     findings = []
     seen = {}
@@ -166,6 +197,7 @@ def check(root):
     for mid, (n, _) in sorted(rows.items()):
         if mid not in seen:
             findings.append("%s:%d: %s has no marker" % (REGISTER, n, mid))
+    findings += check_locks(root, seen)
     return findings, len(seen)
 
 

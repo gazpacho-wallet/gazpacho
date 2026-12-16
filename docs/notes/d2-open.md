@@ -403,7 +403,7 @@ No other commit of SL2-B9 changes either line. The B9d PR body lists, with PR nu
 
 T-S asserts at B9b and again at B9c that a host offer is failed back while the gate answers DESIGN2.
 
-**A repository check, not a test, guards the switch** (fix round 1, revbsb L-4): `tools/check-milestone-marks.py`, or a gate beside it, owed with B9b. While MT-58's marker exists in this note, `core/node/chanpart.c` must contain both `cc->design2 = 0` and the channel engine's `GZ_CH_STANDIN_STOP_UNKNOWN` assignment. Removing either therefore needs MT-58 removed in the same change, which is B9d's.
+**A repository check, not a test, guards the switch** (fix round 1, revbsb L-4): `tools/check-milestone-marks.py` rule 5 (built with B9b's first pieces, 2026-12-16). While MT-58's marker exists in this note, `core/node/chanpart.c` must contain both `cc->design2 = 0` and the channel engine's `GZ_CH_STANDIN_STOP_UNKNOWN` assignment. Removing either therefore needs MT-58 removed in the same change, which is B9d's.
 
 [MILESTONE-ONLY] MT-58, The payment stop stand-in kept as a second lock. Here: from B9b to B9d a design-2 channel's payments stay refused by the L8 stand-in stop although the real stop dates are computed, so a member balance needs two independent changes. Real 1.0: the factory's own `host_stop_credit` (min with the member's bound) bounds payments, with no stand-in. Designed: `docs/notes/d2-open.md` 8.
 

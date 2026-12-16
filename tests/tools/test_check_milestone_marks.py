@@ -137,6 +137,36 @@ r = subprocess.run([sys.executable, "-I", CHECK, "--root", d], capture_output=Tr
 if r.returncode != 1 or "docs/MILESTONE-TEMPORARY.md: missing" not in r.stdout:
     failures.append("no register: rc %d, output:\n%s" % (r.returncode, r.stdout))
 
+# 16-19. Rule 5, the code locks (MT-58; docs/notes/d2-open.md 10, revbsb L-4): while MT-58's marker is in
+# docs/notes/d2-open.md, core/node/chanpart.c keeps both lock lines.
+LOCK_MARK = (M + " MT-58, The payment stop stand-in kept. Here: two locks. Real 1.0: the factory's dates. "
+             "Designed: `docs/notes/d2-open.md` 8.")
+LOCK_NOTE = "# Open\n\n## 8. Terms\n\n" + LOCK_MARK + "\n"
+ROW58 = "| MT-58 | `docs/notes/d2-open.md` 10 | stop |"
+BOTH = ("    cfg->host_stop_credit = GZ_CH_STANDIN_STOP_UNKNOWN;\n"
+        "    cc->design2 = 0;     /* L1 */\n")
+run("locks held",
+    {"docs/notes/d2-open.md": LOCK_NOTE, "core/node/chanpart.c": BOTH},
+    [ROW58], 0, want=("1 marker(s), 0 finding(s)",))
+run("S-B removed under MT-58",
+    {"docs/notes/d2-open.md": LOCK_NOTE,
+     "core/node/chanpart.c": BOTH.replace("cc->design2 = 0;", "cc->design2 = derived;")},
+    [ROW58], 1, want=("MT-58 locks core/node/chanpart.c, which no longer has 'cc->design2 = 0;'",))
+run("S-C removed under MT-58",
+    {"docs/notes/d2-open.md": LOCK_NOTE,
+     "core/node/chanpart.c": BOTH.replace("GZ_CH_STANDIN_STOP_UNKNOWN", "stop_bound")},
+    [ROW58], 1, want=("which no longer has 'cfg->host_stop_credit = GZ_CH_STANDIN_STOP_UNKNOWN;'",))
+run("only in a comment",
+    {"docs/notes/d2-open.md": LOCK_NOTE,
+     "core/node/chanpart.c": "    /* cc->design2 = 0; */\n    cfg->host_stop_credit = GZ_CH_STANDIN_STOP_UNKNOWN;\n"},
+    [ROW58], 1, want=("no longer has 'cc->design2 = 0;'",))
+run("lock file missing",
+    {"docs/notes/d2-open.md": LOCK_NOTE},
+    [ROW58], 1, want=("MT-58 locks core/node/chanpart.c, which is missing",))
+run("marker and locks removed together",
+    {"docs/notes/d2-open.md": "# Open\n\n## 8. Terms\n", "core/node/chanpart.c": "    cc->design2 = derived;\n"},
+    [], 0, want=("0 marker(s), 0 finding(s)",))
+
 # 15. The repository itself is clean.
 r = subprocess.run([sys.executable, "-I", CHECK], capture_output=True, text=True)
 if r.returncode != 0:
