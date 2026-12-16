@@ -28,7 +28,7 @@ b95-open-reserve	core/node/chanpart.c	if (gz_get_u64(v.data) != (kind == 1024 ? 
 b95-open-K	core/node/chanpart.c	if (memcmp(v.data, k->member_K, 33) != 0) {	if (0) {
 b95-open-refusal-ignored	core/node/chanpart.c	        if (why) {\n            text_t t;\n            t_head(&t, "chan-open-refused", k);	        if (0) {\n            text_t t;\n            t_head(&t, "chan-open-refused", k);
 b95-accept-basepoint	core/node/chanpart.c	if (kind == 1026 && gz_rec_find(r, 6, &v) != 0) return 0;	
-b95-stop-dates-lost	core/node/chanpart.c	k->open_stop_credit = gz_get_u32(v.data);	
+b95-stop-dates-lost	core/node/chanpart.c	dates[1] = gz_get_u32(v.data);	
 b95-open-needs-index	core/node/chanpart.c	if (v.len != 36 || !x || x->c != k->c || x->epoch != k->key_epoch || x->state < 2u)	if (v.len != 36 || (x && (x->c != k->c || x->epoch != k->key_epoch || x->state < 2u)))
 b95-open-needs-index-c	core/node/chanpart.c	x->c != k->c ||	
 b95-open-needs-index-state	core/node/chanpart.c	|| x->state < 2u)	)
@@ -52,3 +52,21 @@ rv-state3	core/node/chanpart.c	e->state == 3u || e->refused ||	e->refused ||
 rv-refused-flag	core/node/chanpart.c	            x->refused = 1;\n	
 rv-role	core/node/chanpart.c	|| v.data[0] != idx_role(c)) return GZ_ERR_CORRUPT;	) return GZ_ERR_CORRUPT;
 rv-crange	core/node/chanpart.c	if (x.c == 0 || x.c >= CHP_IDX_LIMIT) return GZ_ERR_CORRUPT;	if (0) return GZ_ERR_CORRUPT;
+# --- fix round 1 of #280 (review rev280a): M-1 (A, B, C) and L-1 (F, G, P, K, H) and L-4; killed by
+# test_channel_engine (open_order: a wrong psig in O3 and O4) and test_node_lobby (test_chan_commit0_hook,
+# test_chan_index_journal, test_chan_open_reserved, test_chan_open_terms)
+# equivalent b95-open-reservation-scope: (rev280a O) cmd_open's idx_record refuses a reservation of another scope
+# first (RULE-NODE:IDX_RECORD_OWNER, why=open), so the scope term of OPEN_AT_RESERVATION cannot fire; kept for B9-2
+# equivalent b95-created-other-n: (rev280a J) recv_created's other_n check; open_flags bit 2 and own_n == NONE
+# already hold only before O3 at the member, when other_n is NONE
+b95-o3-psig-unchecked	core/channel/chan_engine.c	    if (!complete_own(e, 0, m, sig, txid)) return fail(e, out);\n    take_own(e, 0, m, sig, txid);\n    out_save(out, 0);\n	    (void)complete_own(e, 0, m, sig, txid);\n    take_own(e, 0, m, sig, txid);\n    out_save(out, 0);\n
+b95-o4-psig-unchecked	core/channel/chan_engine.c	    if (!complete_own(e, 0, m, sig, txid)) return fail(e, out);\n    take_own(e, 0, m, sig, txid);\n    out_save(out, GZ_CHE_REC_COMMIT0);\n	    (void)complete_own(e, 0, m, sig, txid);\n    take_own(e, 0, m, sig, txid);\n    out_save(out, GZ_CHE_REC_COMMIT0);\n
+b95-commit0-skips-member-1	core/node/chanpart.c	for (unsigned j = 1; j < r->def.n_participants; j++)	for (unsigned j = 2; j < r->def.n_participants; j++)
+b95-open-needs-index-epoch	core/node/chanpart.c	x->c != k->c || x->epoch != k->key_epoch || x->state < 2u)	x->c != k->c || x->state < 2u)
+b95-open-reservation-used	core/node/chanpart.c	(!x || x->state != 1u || x->refused ||	(!x || x->refused ||
+b95-open-reservation-key	core/node/chanpart.c	x->key_index != k->key_index || memcmp(x->round_id, rid.data, 32) != 0))	memcmp(x->round_id, rid.data, 32) != 0))
+b95-commit0-inactive	core/node/chanpart.c	return k && k->active && !k->e.p.failed &&	return k && !k->e.p.failed &&
+b95-psig-direction	core/node/chanpart.c	        if (kind != (k->role == GZ_CH_SIDE_HOST ? 1030 : 1028)) return 0;\n	
+b95-dates-any-o1	core/node/chanpart.c	kind == 1024 && k->role == GZ_CH_SIDE_MEMBER && !k->e.p.failed && !(k->e.p.open_flags & 2))	kind == 1024 && k->role == GZ_CH_SIDE_MEMBER)
+b95-open-reservation-scope	core/node/chanpart.c	x->refused || memcmp(x->scope, k->scope, 32) != 0 ||	x->refused ||
+b95-created-other-n	core/channel/chan_engine.c	 || e->p.own_n != GZ_CHE_NONE ||\n        e->p.other_n != GZ_CHE_NONE)\n	 || e->p.own_n != GZ_CHE_NONE)\n

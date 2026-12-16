@@ -7749,7 +7749,7 @@ static int fc_invoice_refused(int n, const char *reason)
  * whose signer register (ix_index) counts every (scope, c) it is told and refuses once it holds IX_LIMIT: a signer
  * short of slots. The journal is the test's, written as another program left it (h_add_batch). */
 static struct {
-    uint32_t n, limit;
+    uint32_t n, limit, epoch;   /* epoch: the one ix_rec writes (0 unless a test sets it) */
     uint8_t scope[16][32];
     uint32_t c[16];
 } IX;
@@ -7813,7 +7813,7 @@ static void ix_rec(h_t *h, uint64_t seq, const uint8_t id[32], uint32_t c, uint8
     size_t at = 0;
     memset(rid, 0xe1, 32);
     gz_rec_put(b, sizeof b, &at, 2, id, 32);
-    gz_put_u32(u, 0);
+    gz_put_u32(u, IX.epoch);
     gz_rec_put(b, sizeof b, &at, 4, u, 4);
     gz_put_u32(u, c);
     gz_rec_put(b, sizeof b, &at, 6, u, 4);
@@ -7971,8 +7971,10 @@ static void test_chan_index_journal(void)
     /* journal.md 9.2's order rule (RULE-NODE:OPEN_NEEDS_INDEX): a channel_open with the funding outpoint needs
      * its channel_index (same channel, same c, state 2 at least), in an earlier batch or its own */
     {
-        static const struct { int idx; uint32_t c; uint8_t state; gz_status_t want; } ord[] = {
-            {0, 0, 0, GZ_ERR_CORRUPT}, {1, 8, 1, GZ_ERR_CORRUPT}, {1, 7, 2, GZ_ERR_CORRUPT}, {1, 8, 2, GZ_OK},
+        static const struct { int idx; uint32_t c; uint8_t state; uint32_t epoch; gz_status_t want; } ord[] = {
+            {0, 0, 0, 0, GZ_ERR_CORRUPT}, {1, 8, 1, 0, GZ_ERR_CORRUPT}, {1, 7, 2, 0, GZ_ERR_CORRUPT},
+            {1, 8, 2, 1, GZ_ERR_CORRUPT},   /* rev280a L-1 (F): the reservation of another epoch */
+            {1, 8, 2, 0, GZ_OK},
         };
         for (size_t k = 0; k < sizeof ord / sizeof ord[0]; k++) {
             uint8_t idV[32], scratch[32], leaf[60], hh[32];
@@ -7981,7 +7983,9 @@ static void test_chan_index_journal(void)
             gz_ch_sha256(leaf, sizeof leaf, hh);
             gz_ch_sha256(hh, 32, idV);
             ix_node(&h, 0, 16);
+            IX.epoch = ord[k].epoch;
             if (ord[k].idx) ix_rec(&h, 1, idV, ord[k].c, 2, A, ord[k].state);
+            IX.epoch = 0;
             ix_open(&h, 2, 0x22, 8, A, op, scratch);
             m0 = h_mark(&h);
             CHECK(ix_start(&h) == ord[k].want);
@@ -8130,7 +8134,108 @@ static void test_chan_open_terms(void)
             CHECK(!h_said(&h, m0, "chan-open-refused") && !h_said(&h, m0, "why=malformed"));
             if (!host) CHECK(h.n->chp->ch[0].open_force_by == 7 && h.n->chp->ch[0].open_stop_credit == 1);
         }
+        if (!host) {   /* rev280a L-4: a second open_channel with other dates changes nothing */
+            ix_terms_t t2 = ok;
+            t2.force_by = 99;
+            t2.stop = 98;
+            size_t n = ix_opening(msg, sizeof msg, 1, id, &t2);
+            CHECK(h_msg(&h, &l, kind, A, msg, n) == GZ_OK);
+            CHECK(h.n->chp->ch[0].open_force_by == 7 && h.n->chp->ch[0].open_stop_credit == 1);
+        }
         ix_free(&h);
+        /* rev280a L-1 (H): the partial signature meant for the other side (funding_signed at the member,
+         * funding_created at the host) is malformed: dropped, the channel not failed */
+        ix_node(&h, host, 16);
+        ix_open(&h, 1, 0x44, 3, A, NULL, id);
+        CHECK(ix_start(&h) == GZ_OK);
+        {
+            uint8_t psig[GZ_CHE_PSIG_LEN];
+            size_t n = 0, m0 = h_mark(&h);
+            memset(psig, 0x5a, sizeof psig);
+            gz_rec_put(msg, sizeof msg, &n, 2, id, 32);
+            gz_rec_put(msg, sizeof msg, &n, 4, psig, sizeof psig);
+            CHECK(h_msg(&h, &l, host ? 1028 : 1030, A, msg, n) == GZ_OK);
+            CHECK(h_said(&h, m0, "why=malformed") && !h.n->chp->ch[0].e.p.failed);
+        }
+        ix_free(&h);
+    }
+}
+
+/* ---- rev280a L-1 (G, P): the test command's open at a reservation (cmd_open, RULE-NODE:OPEN_AT_RESERVATION) ----
+ * A member node whose journal holds only a channel_index at c = 5 (key index 1, round 0xe1...), given CHP_CMD_OPEN
+ * naming that round: taken only at a reservation still reserved (state 1), of the same key index and round. The
+ * channel id is the stand-in leaf's, the same for every key index here (fc_keys reads only c): learnt first. */
+static int ix_cmd_open(h_t *h, uint32_t key_index, uint32_t c, const uint8_t scope[32], const uint8_t *rid,
+                       const uint8_t *op)
+{
+    uint8_t peer[33], other[33], ki[4], ci[4], bps[5 * 33];
+    gz_ch_basepoints_t obp;
+    h_arg_t a[8];
+    size_t n = 0, mark = h_mark(h);
+    int status = 0;
+    if (!fc_point(20, 0, peer) || !fc_point(21, 0, other) || !fc_bp(22, 0, &obp)) return -1;
+    gz_put_u32(ki, key_index);
+    gz_put_u32(ci, c);
+    memcpy(bps, obp.revocation, 33);
+    memcpy(bps + 33, obp.payment, 33);
+    memcpy(bps + 66, obp.delayed, 33);
+    memcpy(bps + 99, obp.htlc, 33);
+    memcpy(bps + 132, obp.anchor, 33);
+    a[n++] = (h_arg_t){12, peer, 33};
+    a[n++] = (h_arg_t){14, scope, 32};
+    a[n++] = (h_arg_t){16, ki, 4};
+    a[n++] = (h_arg_t){18, ci, 4};
+    a[n++] = (h_arg_t){20, other, 33};
+    a[n++] = (h_arg_t){22, bps, sizeof bps};
+    if (rid) a[n++] = (h_arg_t){32, rid, 32};
+    if (op) a[n++] = (h_arg_t){34, op, 36};
+    if (h_cmd(h, 0x7e91, a, n) != GZ_OK) return -1;
+    for (size_t i = mark; i < h->n_log; i++)
+        if (h->log[i].a.kind == GZ_ACTION_NOTIFY && !strncmp(h->log[i].text, "result ", 7)) status = atoi(h->log[i].text + 7);
+    return status;
+}
+
+static void test_chan_open_reserved(void)
+{
+    static h_t h;
+    uint8_t A[32], id[32], rid[32], rid2[32], op[36];
+    memset(A, 0x41, 32);
+    memset(rid, 0xe1, 32);   /* ix_rec's round */
+    memset(rid2, 0xe2, 32);
+    memset(op, 0xc3, sizeof op);
+    /* the channel id the command makes at c = 5 */
+    ix_node(&h, 0, 16);
+    CHECK(ix_start(&h) == GZ_OK);
+    CHECK(ix_cmd_open(&h, 1, 5, A, NULL, NULL) == 200);
+    memcpy(id, h.n->chp->ch[0].channel_id, 32);
+    ix_free(&h);
+    {
+        static const struct { uint8_t state; uint32_t key_index; int other_round; int want; const char *what; } cs[] = {
+            {2, 1, 0, 409, "a reservation already used (G)"},
+            {1, 2, 0, 409, "another key index (P)"},
+            {1, 1, 1, 409, "another round"},
+            {1, 1, 0, 200, "the reservation itself"},
+        };
+        for (size_t k = 0; k < sizeof cs / sizeof cs[0]; k++) {
+            size_t m0;
+            int st;
+            ix_node(&h, 0, 16);
+            ix_rec(&h, 1, id, 5, 2, A, cs[k].state);
+            CHECK(ix_start(&h) == GZ_OK);
+            m0 = h_mark(&h);
+            st = ix_cmd_open(&h, cs[k].key_index, 5, A, cs[k].other_round ? rid2 : rid, op);
+            CHECK(st == cs[k].want);
+            if (st != cs[k].want) printf("  chan_open_reserved: %s answered %d\n", cs[k].what, st);
+            if (cs[k].want == 409) {
+                CHECK(h_said(&h, m0, "why=reservation") && !h_said(&h, m0, "chan-opened"));
+                CHECK(!h.n->chp->ch[0].used && h.n->chp->idx[0].state == cs[k].state);
+            } else {
+                CHECK(h_said(&h, m0, "chan-index-used") && h_said(&h, m0, "chan-opened"));
+                CHECK(h.n->chp->ch[0].used && h.n->chp->ch[0].have_fund_op && h.n->chp->idx[0].state == 2);
+                CHECK(memcmp(h.n->chp->ch[0].channel_id, id, 32) == 0);
+            }
+            ix_free(&h);
+        }
     }
 }
 
@@ -8179,6 +8284,10 @@ static void test_chan_commit0_hook(void)
         CHECK(gz_chp_commit0(h.n, &r, NULL) == 0);                     /* its c refused by the signer at the start */
         h.n->chp->idx[0].refused = 0;
         CHECK(gz_chp_commit0(h.n, &r, NULL) == 1);
+        k->active = 0;                                                 /* rev280a L-1 (K): not bound at the start */
+        CHECK(gz_chp_commit0(h.n, &r, NULL) == 0);
+        k->active = 1;
+        CHECK(gz_chp_commit0(h.n, &r, NULL) == 1);
     }
     ix_free(&h);
 
@@ -8212,6 +8321,18 @@ static void test_chan_commit0_hook(void)
         r.def.n_participants = 4;   /* a third member with no channel */
         gz_pset_clear(&miss);
         CHECK(gz_chp_commit0(h.n, &r, &miss) == 0 && gz_pset_has(&miss, 3) && !gz_pset_has(&miss, 2));
+        r.def.n_participants = 3;
+        /* rev280a M-1 (C): only member 1 incomplete, member 2 complete: no, and exactly member 1 missing */
+        k1->e.p.own_n = GZ_CHE_NONE;
+        gz_pset_clear(&miss);
+        CHECK(gz_chp_commit0(h.n, &r, &miss) == 0 && gz_pset_has(&miss, 1) && !gz_pset_has(&miss, 2));
+        k1->e.p.own_n = 0;
+        k1->e.p.other_n = GZ_CHE_NONE;   /* member 1's commitment 0 not signed by the host */
+        gz_pset_clear(&miss);
+        CHECK(gz_chp_commit0(h.n, &r, &miss) == 0 && gz_pset_has(&miss, 1) && !gz_pset_has(&miss, 2));
+        k1->e.p.other_n = 0;
+        gz_pset_clear(&miss);
+        CHECK(gz_chp_commit0(h.n, &r, &miss) == 1 && gz_pset_empty(&miss));
         r.def.n_participants = 1;   /* no member: never yes */
         CHECK(gz_chp_commit0(h.n, &r, NULL) == 0);
     }
@@ -9950,6 +10071,7 @@ int main(int argc, char **argv)
     test_chan_index_journal();
     test_chan_open_terms();
     test_chan_commit0_hook();
+    test_chan_open_reserved();
     test_unguarded_node();
     test_hostile(events, seed);
     test_ready_over_limit();

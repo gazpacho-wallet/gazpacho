@@ -1209,7 +1209,7 @@ static int decode(chp_chan_t *k, uint16_t kind, gz_bytes_t r, gz_che_msg_t *m)
  * other side's open_channel (member) or accept_channel (host) may be taken, else what fails. Every check
  * compares with this side's own terms (own_terms): the commitments 0 are built from them. A missing or
  * mis-sized record is malformed (decode). The member refuses no stop date (SD-1): it keeps them. */
-static const char *open_refused(chp_chan_t *k, uint16_t kind, gz_bytes_t r, int *malformed)
+static const char *open_refused(chp_chan_t *k, uint16_t kind, gz_bytes_t r, int *malformed, uint32_t dates[2])
 {
     chp_terms_t tm;
     gz_bytes_t v;
@@ -1258,9 +1258,9 @@ static const char *open_refused(chp_chan_t *k, uint16_t kind, gz_bytes_t r, int 
     }
     if (kind == 1024) {
         NEED(36, 4);
-        k->open_force_by = gz_get_u32(v.data);
+        dates[0] = gz_get_u32(v.data);
         NEED(38, 4);
-        k->open_stop_credit = gz_get_u32(v.data);
+        dates[1] = gz_get_u32(v.data);
     } else {
         NEED(36, 33);
         if (memcmp(v.data, k->member_K, 33) != 0) {                                     /* RULE-NODE:OPEN_K */
@@ -2476,7 +2476,8 @@ static gz_status_t on_message(gz_node_t *c, const gz_event_t *ev, gz_action_list
     /* The opening's terms (channel.md 8.3; B9-5): a refusal fails the opening (reason 131 in the round) */
     if (kind == 1024 || kind == 1026) {
         int bad = 0;
-        const char *why = open_refused(k, kind, ev->u.message.records, &bad);
+        uint32_t dates[2] = {0, 0};
+        const char *why = open_refused(k, kind, ev->u.message.records, &bad, dates);
         if (why && bad) {
             k->dropped++;
             return log_line(out, "chan-drop", k, "why=malformed");
@@ -2488,6 +2489,12 @@ static gz_status_t on_message(gz_node_t *c, const gz_event_t *ev, gz_action_list
             t_str(&t, why);
             if ((st = log_text(out, &t)) != GZ_OK) return st;
             return engine_result(c, k, gz_che_abort(&k->e, &p->out), "open-refused", out);
+        }
+        /* rev280a L-4: the host's dates are kept only from the open_channel the engine takes, the first one
+         * (its order rule, RULE:CH_OPEN_ORDER); a later one fails the channel and changes nothing */
+        if (kind == 1024 && k->role == GZ_CH_SIDE_MEMBER && !k->e.p.failed && !(k->e.p.open_flags & 2)) {
+            k->open_force_by = dates[0];   /* RULE-NODE:OPEN_DATES_FIRST_O1 */
+            k->open_stop_credit = dates[1];
         }
         if (k->role == GZ_CH_SIDE_MEMBER) k->started = 1;   /* its accept_channel answers this open */
     }

@@ -220,6 +220,55 @@ static void open_order(void)
     CHECK(gz_che_abort(S.member.e, &S.out) == GZ_CHE_E_STATE && !S.member.e->p.failed);
     CHECK(gz_che_abort(S.host.e, &S.out) == GZ_CHE_E_STATE && !S.host.e->p.failed);
     sim_free(&S);
+
+    /* rev280a M-1 (A, B): a wrong partial signature in funding_created (at the member) or funding_signed (at
+     * the host) fails the opening: commitment 0 not completed, nothing saved, no funding_signed or ready */
+    for (i = 0; i < 2; i++) {
+        sim_node_t *nd;
+        uint32_t saves;
+        CHECK(sim_init(&S, ctx, 1, 1));
+        nd = i == 0 ? &S.member : &S.host;
+        m = open_until(nd, i == 0 ? GZ_CHE_MSG_CREATED : GZ_CHE_MSG_SIGNED);
+        CHECK(m != NULL);
+        if (m) {
+            saves = nd->n_saves;
+            bad = *m;
+            bad.psig[7] ^= 0x01;
+            CHECK(gz_che_recv(nd->e, &bad, &S.out) == GZ_CHE_E_FAILED && S.out.n == 0);
+            CHECK(nd->e->p.failed && nd->e->p.own_n == GZ_CHE_NONE && nd->n_saves == saves);
+            /* the real one afterwards is not taken either */
+            CHECK(gz_che_recv(nd->e, m, &S.out) == GZ_CHE_E_STATE && nd->e->p.own_n == GZ_CHE_NONE);
+        }
+        sim_free(&S);
+    }
+
+    /* rev280a L-3 (OF-5): an opening interrupted by a restart is aborted, never resumed. The member restarted
+     * between O2 and O3 (nothing of the opening saved) fails O3; the host restarted between O1 and O4 (its
+     * commitment-0 nonce lost) fails O4 and sends no second open_channel */
+    CHECK(sim_init(&S, ctx, 1, 1));
+    m = open_until(&S.member, GZ_CHE_MSG_CREATED);
+    CHECK(m != NULL && S.member.n_saves == 0);
+    if (m) {
+        bad = *m;
+        CHECK(sim_restart(&S, &S.member));
+        CHECK(gz_che_recv(S.member.e, &bad, &S.out) == GZ_CHE_E_FAILED && S.out.n == 0);
+        CHECK(S.member.e->p.own_n == GZ_CHE_NONE && S.member.n_saves == 0);
+    }
+    sim_free(&S);
+    CHECK(sim_init(&S, ctx, 1, 1));
+    m = open_until(&S.host, GZ_CHE_MSG_SIGNED);
+    CHECK(m != NULL);
+    if (m) {
+        uint32_t sent, saves;
+        bad = *m;
+        CHECK(sim_restart(&S, &S.host));
+        sent = S.host.n_sent;
+        saves = S.host.n_saves;
+        CHECK(gz_che_start(S.host.e, &S.out) == GZ_CHE_E_STATE && S.out.n == 0);   /* no O1 again */
+        CHECK(gz_che_recv(S.host.e, &bad, &S.out) == GZ_CHE_E_FAILED && S.out.n == 0);
+        CHECK(S.host.e->p.own_n == GZ_CHE_NONE && S.host.n_sent == sent && S.host.n_saves == saves);
+    }
+    sim_free(&S);
 }
 
 /* ---- the zero-balance gate (14): nothing credited before it ---- */
