@@ -289,6 +289,12 @@ foreach(section blocks decoders golden model faults honest t1 crashes restores e
   add_test(NAME signing_${section} COMMAND test_signing ${section})
 endforeach()
 gz_add_test(round_msg tests/signing/test_round_msg.c gazpacho_signing)
+# The engine at 65 participants (Slice 2b piece 2: SIGNING-64.md 8.1, E-64's participants, E-65): 65 engines
+# of about 12 MB each in one process, so not under valgrind with test_signing's sections.
+add_executable(test_signing_wide tests/signing/test_signing_wide.c)
+target_link_libraries(test_signing_wide PRIVATE gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree gazpacho_tree_import gazpacho_exit)
+target_compile_options(test_signing_wide PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)
+add_test(NAME signing_wide COMMAND test_signing_wide)
 # fuzz_signing drives whole engines from generated journals and messages with
 # its own main; it is not a libFuzzer target (tools/run-fuzz.sh runs every
 # fuzz_* there is), so it is built only with the plain drivers.

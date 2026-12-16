@@ -9,7 +9,9 @@
 
 #include "world.h"
 
+#ifndef H_MAX
 #define H_MAX 9
+#endif
 
 typedef struct { uint32_t type; size_t len; uint8_t *b; uint64_t batch; } h_rec_t;
 typedef struct { uint32_t from, to; size_t len; uint8_t *b; } h_msg_t;
@@ -171,7 +173,7 @@ static void h_apply(harness_t *h, uint32_t g, const gz_action_list_t *list)
             s->b = malloc(s->len ? s->len : 1);
             if (!s->b) abort();
             memcpy(s->b, env, s->len);
-            if (peer < h->n && !(h->drop_to >> peer & 1u)) {
+            if (peer < h->n && !(peer < 32 && (h->drop_to >> peer & 1u))) {
                 if (h->nq == h->capq) {
                     h->capq = h->capq ? 2 * h->capq : 256;
                     h->q = realloc(h->q, h->capq * sizeof *h->q);

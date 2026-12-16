@@ -3112,6 +3112,55 @@ static void test_route_held(void)
     w_free(3);
 }
 
+/* Slice 2b piece 2 (SIGNING-64.md 7.2): the engine takes 65 participants, the node's rounds at most
+ * GZ_NODE_MAX_PARTICIPANTS (32) until its seats, watches and budgets are raised (7.7). The node's builder, the
+ * one every proposal of the node's lobbies goes through, refuses a proposal of more with reason 9, before
+ * anything else (nothing of the lobby is read); one of 32 goes on to the lobby's checks (here: a check the
+ * lobby never accepted, so ignored). */
+static void test_node_participants_ceiling(void)
+{
+    terms_t t;
+    static gz_rmsg_propose_t pm;
+    static gz_sign_def_t def;
+    static gz_tree_participant_t parts[GZ_SIGN_MAX_PARTICIPANTS];
+    uint8_t check[32];
+    gz_sign_build_in_t bin;
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node(2, 2, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node(3, 3, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 3; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 4, 4, 3000);
+    CHECK(host_open(&t, 0) == 200);
+    for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+    w_run(4000, 100);
+    gz_node_t *c = N[1].n;
+    CHECK(slot(1, &t) && c->sign_on && c->sign && c->sign->cfg.build);
+    if (!c->sign || !c->sign->cfg.build) { w_free(3); return; }
+    CHECK(GZ_NODE_MAX_PARTICIPANTS == 32 && GZ_SIGN_MAX_PARTICIPANTS == 65);
+    memset(check, 0x3c, 32);
+    memset(&pm, 0, sizeof pm);
+    pm.p.purpose = GZ_SIGN_PURPOSE_CREATION;
+    pm.p.participants = parts;
+    pm.check_id = check; pm.has_attempt = 1; pm.attempt = 1;
+    memset(&bin, 0, sizeof bin);
+    bin.msg = &pm; bin.scope = t.scope;
+    const uint32_t sizes[] = {33, 64, 65, 32, 2};
+    const uint16_t want[] = {9, 9, 9, GZ_SIGN_BUILD_IGNORE, GZ_SIGN_BUILD_IGNORE};
+    for (size_t k = 0; k < sizeof sizes / sizeof sizes[0]; k++) {
+        uint32_t refused0 = (uint32_t)c->sg_refused;
+        pm.p.n_participants = sizes[k];
+        memset(&def, 0, sizeof def);
+        uint16_t got = c->sign->cfg.build(c->sign->cfg.build_ctx, &bin, &def);
+        if (got != want[k]) printf("  node builder, %u participants: %u, want %u\n", (unsigned)sizes[k], (unsigned)got, (unsigned)want[k]);
+        CHECK(got == want[k] && def.n_items == 0);
+        CHECK((uint32_t)c->sg_refused == refused0);                  /* refused before the lobby's checks: no rule named */
+    }
+    no_errors(3);
+    w_free(3);
+}
+
 /* ---- review A of PR 55 ------------------------------------------------------------ */
 
 /* A field of node n's last command result, as text. */
@@ -10252,6 +10301,7 @@ int main(int argc, char **argv)
     test_tree_cap();
     test_may_ack_depth();
     test_route_held();
+    test_node_participants_ceiling();
     test_leave_partials_out();
     test_leave_after_funding_deadline();
     test_index();

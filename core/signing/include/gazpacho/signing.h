@@ -64,18 +64,29 @@
 #include "gazpacho/ports.h"
 #include "gazpacho/pset.h"
 #include "gazpacho/round_msg.h"
+#include "gazpacho/sign_ceiling.h"
 #include "gazpacho/signing_outcome.h"
 #include <secp256k1.h>
 #include <secp256k1_extrakeys.h>
 #include <secp256k1_musig.h>
 
 /* Limits. Participant and signer sets are 256-bit sets (gazpacho/pset.h,
- * SIGNING-64.md 7.1); the ceilings below are raised in Slice 2b's next piece
- * (7.2). Slice 1's T1 at 16 members needs 17 participants and 45 items
+ * SIGNING-64.md 7.1). The ceilings come from one build constant, N
+ * (GZ_SIGN_MAX_MEMBERS, gazpacho/sign_ceiling.h; SIGNING-64.md 7.2):
+ *   P, participants: N + 1, the host and N members (65 at N = 64); also the
+ *     most signers of one item;
+ *   I, items: 64 while every round holds a dense items x signers table. The
+ *     design's 8N (512) comes with the sparse slot pool (7.3, Slice 2b piece
+ *     3): 512 items in the dense table would make the engine 72.6 MB;
+ *   T_max, the transactions of one tree: 3N - 1 (the binary shape, terms.md
+ *     4.1), and never more than I, since every tree transaction is an item.
+ *     The node keys its exit bounds to it, not to I (7.2).
+ * Slice 1's T1 at 16 members needs 17 participants and 45 items
  * (docs/notes/slice1-attempt.md, mismatch 7). */
-#define GZ_SIGN_MAX_PARTICIPANTS 32
-#define GZ_SIGN_MAX_SIGNERS      32
+#define GZ_SIGN_MAX_PARTICIPANTS GZ_SIGN_CEIL_PARTICIPANTS
+#define GZ_SIGN_MAX_SIGNERS      GZ_SIGN_MAX_PARTICIPANTS
 #define GZ_SIGN_MAX_ITEMS        64
+#define GZ_SIGN_MAX_TREE         (3 * GZ_SIGN_MAX_MEMBERS - 1 < GZ_SIGN_MAX_ITEMS ? 3 * GZ_SIGN_MAX_MEMBERS - 1 : GZ_SIGN_MAX_ITEMS)
 #define GZ_SIGN_MAX_HELD_RECS    4        /* design 2 (G2): records the held hook may add to the ack's batch */
 #define GZ_SIGN_MAX_TIERS        4
 #define GZ_SIGN_MAX_TX           720     /* bytes of one unsigned transaction: core/tree's GZ_TREE_MAX_TX */
@@ -163,9 +174,16 @@
 /* exposure_archived names at most this many attempts: C7's 16 creations of one lobby that are not Dead. */
 #define GZ_SIGN_ARCHIVE_MAX          16u
 #define GZ_SIGN_REC_ARCHIVED_MAX     (GZ_SIGN_FIELD(32u) + GZ_SIGN_FIELD(32u * GZ_SIGN_ARCHIVE_MAX))
-/* The two work areas: the large records, and the small ones that share a batch with a large one. */
-#define GZ_SIGN_WORK_RECORDS         GZ_SIGN_REC_EXPOSURE_MAX
-#define GZ_SIGN_WORK_REC2            512u
+/* The two work areas: the large records, and the small ones that share a batch with a large one. Each is
+ * the largest record written in it (SIGNING-64.md 7.6), so that no ceiling can outgrow its area: with
+ * P = 65 the proposal record is the largest of the large ones, no longer the exposure record. */
+#define GZ_SIGN_MAX2(a, b)           ((a) > (b) ? (a) : (b))
+#define GZ_SIGN_WORK_RECORDS         GZ_SIGN_MAX2(GZ_SIGN_MAX2(GZ_SIGN_MAX2(GZ_SIGN_REC_PROPOSAL_MAX, GZ_SIGN_REC_EXPOSURE_MAX),     \
+                                                           GZ_SIGN_MAX2(GZ_SIGN_REC_SIGNED_MAX, GZ_SIGN_REC_COMPLETED_MAX)), \
+                                                  GZ_SIGN_REC_ARCHIVED_MAX)
+#define GZ_SIGN_WORK_REC2            GZ_SIGN_MAX2(GZ_SIGN_MAX2(GZ_SIGN_MAX2(GZ_SIGN_REC_STARTED_MAX, GZ_SIGN_REC_ACK_MAX),             \
+                                                           GZ_SIGN_MAX2(GZ_SIGN_REC_ENDED_MAX, GZ_SIGN_REC_FUNDING_MAX)),     \
+                                                  GZ_SIGN_FIELD(32u) + GZ_SIGN_FIELD(GZ_SIGN_MAX_SMALL_MSG))
 
 /* The one signing mode: key path (messages.md 7.1 mode 0), BIP 341 tweak of
  * the ordered aggregate key with the stated merkle root (or none: BIP 86),

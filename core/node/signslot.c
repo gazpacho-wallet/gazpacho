@@ -614,7 +614,7 @@ static int sg_build_in(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_pr
 {
     uint32_t n;
     uint8_t prof = p->has_distribution ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM;   /* RULE-NODE:D2_BUILD_FROM_44 */
-    if (!sg_crypto(c) || p->n_participants < 2 || p->n_participants > GZ_SIGN_MAX_PARTICIPANTS) return 0;
+    if (!sg_crypto(c) || p->n_participants < 2 || p->n_participants > GZ_NODE_MAX_PARTICIPANTS) return 0;
     n = (uint32_t)p->n_participants - 1;
     if (gz_tree_params_profile(o, n, prof, prm) != GZ_TREE_P_OK) return 0;
     for (uint32_t i = 0; i < n; i++) memcpy(c->sg_keys[i], p->participants[i + 1].factory_key, 33);
@@ -705,7 +705,7 @@ static int sg_def(gz_node_t *c, const gz_terms_outer_t *o, const uint8_t scope[3
     const gz_payouts_t *ps = p->has_distribution && c->sg_d2 ? &c->sg_d2->ps : NULL;
     size_t n_pay = ps ? ps->n : 0;
     if (p->has_distribution && !ps) return 0;
-    if (t->n_nodes < 1 || (size_t)t->n_nodes + n_pay > GZ_SIGN_MAX_ITEMS) return 0;
+    if (t->n_nodes < 1 || t->n_nodes > GZ_SIGN_MAX_TREE || (size_t)t->n_nodes + n_pay > GZ_SIGN_MAX_ITEMS) return 0;
     memcpy(d->chain, o->chain, 32);
     memcpy(d->host_key, o->host_key, 33);
     memcpy(d->outer_digest, scope, 32);
@@ -872,6 +872,8 @@ static uint16_t sg_build(void *ctx, const gz_sign_build_in_t *in, gz_sign_def_t 
     const gz_tree_proposal_t *p = &in->msg->p;
     const uint8_t *scope = in->scope ? in->scope : c->sg_begin_scope;
     if (p->purpose == GZ_SIGN_PURPOSE_CLOSE) return gz_cl_build(c, in, out);   /* RULE-NODE:CLOSE_BUILDER */
+    /* A round of more participants than the node's (internal.h): refused before any nonce, reason 9. */
+    if (p->n_participants > GZ_NODE_MAX_PARTICIPANTS) return 9;                 /* RULE-NODE:NODE_PARTICIPANTS */
     int i = sg_slot(c, scope);
     if (i < 0) return in->replay || c->cfg.host ? 1 : GZ_SIGN_BUILD_IGNORE;   /* no lobby for it: a member ignores it */
     slot_t *s = &c->slots[i];
@@ -1023,7 +1025,7 @@ gz_status_t gz_sg_close_enter(gz_node_t *c, int what, const void *arg, const uin
 /* The round's own facts, shared by both roles' basis. */
 static int sg_basis_round(gz_node_t *c, const uint8_t scope[32], const gz_sign_round_t *r, cl_basis_t *b)
 {
-    if (!r || r->def.purpose != 1 || r->def.n_participants < 2 || r->def.n_participants > GZ_SIGN_MAX_PARTICIPANTS) return 0;
+    if (!r || r->def.purpose != 1 || r->def.n_participants < 2 || r->def.n_participants > GZ_NODE_MAX_PARTICIPANTS) return 0;
     memset(b, 0, sizeof *b);
     memcpy(b->scope, scope, 32);
     memcpy(b->funding.txid, r->def.funding_txid, 32);
@@ -1181,7 +1183,7 @@ static gz_status_t sg_begin(void *ctx, const gz_lobby_handoff_t *h, gz_action_li
     int d2;
     /* A member's round begins with the host's proposal; its hand-off is the accepted record (9.2). */
     if (!c->cfg.host || !s->host || h->role != 1) return GZ_OK;
-    if (!h->participants || h->n_participants < 2 || h->n_participants > GZ_SIGN_MAX_PARTICIPANTS || !o)
+    if (!h->participants || h->n_participants < 2 || h->n_participants > GZ_NODE_MAX_PARTICIPANTS || !o)
         return sg_refuse_begin(c, h, "sign-begin-refused-participants", out);
     /* B9-2 (docs/notes/d2-open.md 2 item 4, 3.2 R1): a design-2 lobby (term 40) proposes a design-2 tree through
      * gz_tree_d2_propose, its payouts to the seats' record-64 scripts; it never forms an INTERIM factory. */

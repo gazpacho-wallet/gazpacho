@@ -337,7 +337,7 @@ static int basis_dec(gz_bytes_t r, cl_basis_t *b)
     b->amount = gz_get_u64(v.data);
     if (!fld(r, 8, 34, &v)) return 0;
     memcpy(b->script, v.data, 34);
-    if (!fld(r, 10, 0, &v) || v.len % 130 != 0 || v.len / 130 < 2 || v.len / 130 > GZ_SIGN_MAX_PARTICIPANTS) return 0;
+    if (!fld(r, 10, 0, &v) || v.len % 130 != 0 || v.len / 130 < 2 || v.len / 130 > GZ_NODE_MAX_PARTICIPANTS) return 0;
     b->n_parts = (uint32_t)(v.len / 130);
     for (uint32_t i = 0; i < b->n_parts; i++) {
         memcpy(b->parts[i].factory_key, v.data + 130 * i, 33);
@@ -1687,7 +1687,7 @@ static int cl_build_now(const cl_basis_t *b, const uint64_t *amounts, const uint
 {
     uint64_t zero[GZ_SIGN_MAX_PARTICIPANTS];
     gz_close_in_t in;
-    if (b->n_parts < 2 || b->n_parts > GZ_SIGN_MAX_PARTICIPANTS) return 0;
+    if (b->n_parts < 2 || b->n_parts > GZ_NODE_MAX_PARTICIPANTS) return 0;
     memset(zero, 0, sizeof zero);
     memset(&in, 0, sizeof in);
     memcpy(in.funding_txid, b->funding.txid, 32);
