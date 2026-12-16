@@ -154,6 +154,21 @@ static void open_order(void)
     }
     sim_free(&S);
 
+    /* rev280b L-3: S5 before the host's channel_ready (CN-8): at O4 the host's call saves its commitment 0
+     * first, then sends ready; nothing outward before that save */
+    CHECK(sim_init(&S, ctx, 1, 1));
+    m = open_until(&S.host, GZ_CHE_MSG_SIGNED);
+    CHECK(m != NULL);
+    if (m) {
+        bad = *m;
+        r = gz_che_recv(S.host.e, &bad, &S.out);
+        CHECK(r == GZ_CHE_OK && S.out.n == 2);
+        CHECK(S.out.n == 2 && S.out.act[0].kind == GZ_CHE_ACT_SAVE && S.out.act[0].records == GZ_CHE_REC_COMMIT0 &&
+              S.out.act[1].kind != GZ_CHE_ACT_SAVE && S.out.act[1].msg.type == GZ_CHE_MSG_READY);
+        CHECK(S.out.snap.own_n == 0 && S.out.snap.other_n == 0);
+    }
+    sim_free(&S);
+
     /* a commitment_signed that would complete commitment 0 (the old stand-in) fails the opening: nothing
      * completed, nothing signed, nothing saved */
     CHECK(sim_init(&S, ctx, 1, 1));

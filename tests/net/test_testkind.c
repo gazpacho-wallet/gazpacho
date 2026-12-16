@@ -104,6 +104,34 @@ int main(void)
     CHECK(gz_env_check(GZ_ENV_KIND_TEST, zero, rec, w.len, GZ_ENV_AT_HOST, NULL) == GZ_ENV_REFUSE);
     rec[0] = 1;
 
+    /* B9-2: a design-2 round_propose (records 44 and 64, between the creation set's), delivered in a test
+     * build only (test_envelope.c: the release library refuses each); their sizes still checked. */
+    {
+        static uint8_t pb[32768], v[12000];
+        static const uint16_t cre[] = {18, 24, 28, 30, 32, 34, 36, 38, 40, 42};
+        static const size_t cre_len[] = {60, 4, 1, 8, 4, 36, 1, 1, 2, 2};
+        static const struct { size_t d44, n64; gz_env_verdict_t want; } cs[] = {
+            {13, 3, GZ_ENV_DELIVER}, {4 + 255 * 43, 230, GZ_ENV_DELIVER}, {0, 0, GZ_ENV_DELIVER},
+            {12, 3, GZ_ENV_REFUSE}, {4 + 255 * 43 + 1, 3, GZ_ENV_REFUSE}, {13, 231, GZ_ENV_REFUSE}};
+        uint8_t one = 1;
+        gz_tlv_writer_t pw;
+        memset(v, 'A', sizeof v);
+        for (size_t c = 0; c < sizeof cs / sizeof cs[0]; c++) {
+            gz_tlv_writer_init(&pw, pb, sizeof pb);
+            gz_tlv_put(&pw, 2, v, 32); gz_tlv_put(&pw, 4, v, 32); gz_tlv_put(&pw, 6, &one, 1); gz_tlv_put(&pw, 8, v, 4);
+            gz_tlv_put(&pw, 10, v, 32); gz_tlv_put(&pw, 12, v, 36); gz_tlv_put(&pw, 14, v, 8); gz_tlv_put(&pw, 16, v, 34);
+            gz_tlv_put(&pw, cre[0], v, cre_len[0]);
+            gz_tlv_put(&pw, 20, v, 260); gz_tlv_put(&pw, 22, v, 4);
+            for (int i = 1; i < 10; i++) gz_tlv_put(&pw, cre[i], v, cre_len[i]);
+            if (cs[c].d44) gz_tlv_put(&pw, 44, v, cs[c].d44);
+            gz_tlv_put(&pw, 46, v, 32); gz_tlv_put(&pw, 48, v, 4); gz_tlv_put(&pw, 50, v, 4);
+            if (cs[c].n64) gz_tlv_put(&pw, 64, v, 34 * cs[c].n64);
+            gz_tlv_put(&pw, 240, v, 64);
+            CHECK(pw.err == GZ_FRAME_OK);
+            CHECK(gz_env_check(64, scope, pb, pw.len, GZ_ENV_AT_MEMBER, NULL) == cs[c].want);
+        }
+    }
+
     /* Through the transport, both ways, kind and scope intact. */
     host = mk(0x21);
     mem = mk(0x11);

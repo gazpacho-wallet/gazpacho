@@ -5,5 +5,5 @@
 # compile: composite.c's and internal.h's static assertions refuse it, which is what they are for.)
 s2b3-host-m2-engine-items	core/node/lobbyslot.c	hc.max_tree_nodes = c->sign_on ? GZ_NODE_MAX_TREE : 0;	hc.max_tree_nodes = c->sign_on ? GZ_SIGN_MAX_ITEMS : 0;
 s2b3-member-m2-engine-items	core/node/lobbyslot.c	mc.max_tree_nodes = c->sign_on ? GZ_NODE_MAX_TREE : 0;	mc.max_tree_nodes = c->sign_on ? GZ_SIGN_MAX_ITEMS : 0;
-s2b3-sgdef-engine-tree	core/node/signslot.c	if (t->n_nodes < 1 || t->n_nodes > GZ_NODE_MAX_TREE) return 0;	if (t->n_nodes < 1 || t->n_nodes > GZ_SIGN_MAX_TREE) return 0;
+s2b3-sgdef-engine-tree	core/node/signslot.c	if (t->n_nodes < 1 || t->n_nodes > GZ_NODE_MAX_TREE || (size_t)t->n_nodes + n_pay > GZ_NODE_MAX_TREE) return 0;	if (t->n_nodes < 1 || t->n_nodes > GZ_SIGN_MAX_TREE || (size_t)t->n_nodes + n_pay > GZ_SIGN_MAX_ITEMS) return 0;
 # untested s2b3-sgdef-engine-tree: a second line; M2 refuses a tree past GZ_NODE_MAX_TREE at the host's open (s2b3-host-m2-engine-items, test_tree_cap) and at a member's receipt (s2b3-member-m2-engine-items, test_tree_cap_member), and an attempt's target never grows, so no round reaches sg_def with more

@@ -228,6 +228,13 @@ static int port_tree_import(void *ctx, const void *in, void *out)
            GZ_TREE_I_OK;
 }
 
+static int port_tree_import_dist(void *ctx, const void *in, const uint8_t (*scripts)[34], uint32_t E, uint8_t *tx,
+                                 size_t cap, size_t *len, uint8_t sighash[32])
+{
+    return gz_tree_import_distribution((secp256k1_context *)ctx, (const gz_tree_build_in_t *)in, scripts, E, tx, cap,
+                                       len, sighash) == GZ_TREE_I_OK;
+}
+
 /* ---- helpers ------------------------------------------------------------ */
 
 static const char *status_name(gz_status_t st)
@@ -2095,6 +2102,7 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.secp = ex->net->secp;
     cfg.tree_crypto = &ex->tree_crypto;
     cfg.tree_import = port_tree_import;
+    cfg.tree_import_dist = port_tree_import_dist;   /* B9-2: a member's design-2 check */
     cfg.tree_import_ctx = (void *)ex->net->secp;
     /* The engine's memory, the program's for its whole run (node.h): one block, kept across in-process
      * restarts like the node itself. */

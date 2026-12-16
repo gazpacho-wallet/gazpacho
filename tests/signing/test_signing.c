@@ -3320,15 +3320,18 @@ static void test_ack_depth_field(void)
 /* ---- G1: design 2's payouts in the creation tier (DESIGN-2-BUILD.md 4.1; signing-round.md 5) ---- */
 
 /* Each party's first exposure save and first partial signatures, in the order the harness saw them. */
-static uint64_t g1_seq, g1_expo[H_MAX], g1_psig[H_MAX];
+static uint64_t g1_seq, g1_expo[H_MAX], g1_psig[H_MAX], g1_resv[H_MAX];
+#define G1_REC_RESERVED 0x7f00001cu        /* the test world's stand-in for the node's channel_index record */
 static void g1_watch(harness_t *h, uint32_t g, const gz_action_t *a)
 {
     (void)h;
     g1_seq++;
     if (g >= H_MAX) return;
     if (a->kind == GZ_ACTION_SAVE)
-        for (size_t r = 0; r < a->u.save.n_records; r++)
+        for (size_t r = 0; r < a->u.save.n_records; r++) {
             if (a->u.save.records[r].type == GZ_SIGN_REC_EXPOSURE && !g1_expo[g]) g1_expo[g] = g1_seq;
+            if (a->u.save.records[r].type == G1_REC_RESERVED && !g1_resv[g]) g1_resv[g] = g1_seq;
+        }
     if (a->kind == GZ_ACTION_SEND && a->u.send.kind == GZ_SIGN_MSG_PARTIALS && !g1_psig[g]) g1_psig[g] = g1_seq;
 }
 
@@ -3350,6 +3353,28 @@ static int g1_exposure(const harness_t *h, uint32_t g, const uint8_t **digest, c
     return found == 1;
 }
 
+static size_t g2_count(const harness_t *h, uint32_t g, uint32_t type, uint64_t *batch);
+
+/* reserve (R3): party g journals a stand-in reservation naming itself; refuses when bit g of
+ * g1_refuse is set, fails (an error) when bit g of g1_error is. */
+static uint32_t g1_refuse, g1_error;
+static uint8_t g1_resv_bytes[H_MAX][4];
+static gz_record_t g1_resv_rec[H_MAX];
+static int g1_reserve(w_builder_t *b, uint32_t g, const gz_sign_round_t *r, gz_action_list_t *out)
+{
+    gz_action_t a;
+    (void)b;
+    (void)r;
+    if (g >= H_MAX) return -1;
+    if (g1_error >> g & 1u) return -1;
+    if (g1_refuse >> g & 1u) return 0;
+    g1_resv_bytes[g][3] = (uint8_t)g;
+    g1_resv_rec[g].type = G1_REC_RESERVED; g1_resv_rec[g].bytes.data = g1_resv_bytes[g]; g1_resv_rec[g].bytes.len = 4;
+    memset(&a, 0, sizeof a);
+    a.kind = GZ_ACTION_SAVE; a.u.save.records = &g1_resv_rec[g]; a.u.save.n_records = 1;
+    return gz_action_list_add(out, &a) == GZ_OK ? 1 : -1;
+}
+
 /* Is member m (from 0) among payout py's? */
 static int g1_pays(const gz_payout_t *py, uint32_t m) { return m >= py->first && m < (uint32_t)py->first + py->count; }
 
@@ -3364,7 +3389,9 @@ static void test_g1_payouts_signed(void)
     size_t len;
     const uint32_t members = 4;
     d2w_init(&h, members);
-    memset(g1_expo, 0, sizeof g1_expo); memset(g1_psig, 0, sizeof g1_psig); g1_seq = 0;
+    memset(g1_expo, 0, sizeof g1_expo); memset(g1_psig, 0, sizeof g1_psig); memset(g1_resv, 0, sizeof g1_resv); g1_seq = 0;
+    g1_refuse = g1_error = 0;
+    h.builder.reserve_hook = g1_reserve;
     h.watch = g1_watch;
     CHECK(h_begin(&h, 1, members, 0) == GZ_OK);
     const gz_sign_round_t *hr = h_newest(&h, 0);
@@ -3429,6 +3456,9 @@ static void test_g1_payouts_signed(void)
         CHECK(memcmp(digest, d2, 32) == 0);
         /* saved before the first partial signature left */
         CHECK(g1_expo[g] && g1_psig[g] && g1_expo[g] < g1_psig[g]);
+        /* R3: the channel's index reserved once, before the exposure save and the first partial signature */
+        CHECK(h.builder.reserve_calls[g] == 1 && g2_count(&h, g, G1_REC_RESERVED, NULL) == 1);
+        CHECK(g1_resv[g] && g1_resv[g] < g1_expo[g] && g1_resv[g] < g1_psig[g]);
         for (uint16_t i = 0; i < t->n_nodes; i++) want += (size_t)(m >= t->node[i].first && m < (uint32_t)t->node[i].first + t->node[i].count);
         for (uint16_t j = 0; j < ps->n; j++) want_payouts += (size_t)g1_pays(&ps->p[j], m);
         want += want_payouts;
@@ -3458,8 +3488,55 @@ static void test_g1_payouts_signed(void)
             if (pos >= 0) CHECK((hr->slot_have[hr->first_slot[t->n_nodes + j] + pos] & GZ_SIGN_SLOT_PSIG) && (hr->slot_have[hr->first_slot[t->n_nodes + j] + pos] & GZ_SIGN_SLOT_NONCE));
         }
     }
+    CHECK(h.builder.reserve_calls[0] == 0 && g2_count(&h, 0, G1_REC_RESERVED, NULL) == 0);   /* the host reserves nothing here */
     CHECK(h.errors == 0);
     h_free(&h);
+}
+
+/* R3 (d2-open.md 3.2, 4.1): member 2's reservation refused (mode 0), or failing (mode 1), or no reserve
+ * hook at all (mode 2): member 2 sends no partial signature and saves no exposure record, and the round
+ * is never done at the host, so nothing is released or funded; the other members' reservations stand.
+ * The control (mode 3): every reservation made, the round is done. */
+static void test_g1_reserve_refused(void)
+{
+    for (int mode = 0; mode < 4; mode++) {
+        harness_t h;
+        uint8_t id[32];
+        d2w_init(&h, 4);
+        memset(g1_expo, 0, sizeof g1_expo); memset(g1_psig, 0, sizeof g1_psig); memset(g1_resv, 0, sizeof g1_resv); g1_seq = 0;
+        g1_refuse = mode == 0 ? 1u << 2 : 0; g1_error = mode == 1 ? 1u << 2 : 0;
+        h.builder.reserve_hook = g1_reserve;
+        h.watch = g1_watch;
+        if (mode == 2) h.p[2].e->cfg.reserve = NULL;   /* a node with no reserve hook */
+        CHECK(h_begin(&h, 1, 4, 0) == GZ_OK);
+        const gz_sign_round_t *hr = h_newest(&h, 0);
+        CHECK(hr != NULL);
+        if (!hr) { h_free(&h); continue; }
+        memcpy(id, hr->id, 32);
+        h_flush(&h, 100000);
+        h_host_settle(&h);
+        const gz_sign_round_t *done = h_find(&h, 0, id), *r2 = h_find(&h, 2, id);
+        if (mode == 3) {
+            CHECK(done && done->state == GZ_SIGN_ROUND_DONE && r2 && r2->state == GZ_SIGN_ROUND_COMPLETE);
+            CHECK(g2_count(&h, 2, G1_REC_RESERVED, NULL) == 1 && h_count_kind(&h, 2, GZ_SIGN_MSG_PARTIALS) >= 1);
+        } else {
+            CHECK(!done || done->state != GZ_SIGN_ROUND_DONE);
+            /* a later attempt may finish without member 2 (the host's retry drops whom it blames), never with it */
+            const gz_sign_round_t *last = h_newest(&h, 0);
+            CHECK(last && memcmp(last->id, id, 32) != 0);
+            if (last && last->state == GZ_SIGN_ROUND_DONE) CHECK(last->def.n_participants == 4);
+            if (done && done->state == GZ_SIGN_ROUND_FAILED) CHECK(SET_IS(done->blamed, 1u << 2));   /* member 2 alone blamed */
+            CHECK(g2_count(&h, 2, G1_REC_RESERVED, NULL) == 0 && g2_count(&h, 2, GZ_SIGN_REC_EXPOSURE, NULL) == 0);
+            CHECK(h_count_kind(&h, 2, GZ_SIGN_MSG_PARTIALS) == 0 && h_count_kind(&h, 2, GZ_SIGN_MSG_ACK) == 0);
+            CHECK(!r2 || r2->state != GZ_SIGN_ROUND_COMPLETE);
+            if (mode == 0) CHECK(h_count_kind(&h, 2, GZ_SIGN_MSG_ABORT) >= 1);
+        }
+        /* the others reserve once per attempt they reach R3 in (a retry is a new round), never more */
+        for (uint32_t g = 1; g <= 4; g++)
+            if (g != 2) CHECK(g2_count(&h, g, G1_REC_RESERVED, NULL) == h.builder.reserve_calls[g] && h.builder.reserve_calls[g] >= 1);
+        CHECK(h.errors == (mode == 1 ? 1u : 0u));                          /* mode 1: member 2's engine reports the hook's error */
+        h_free(&h);
+    }
 }
 
 /* A host whose definition asks member 1 for one more payout (a second spend of its channel output,
@@ -3874,7 +3951,7 @@ int main(int argc, char **argv)
     SECTION("t1", test_t1());
     SECTION("crashes", test_crashes());
     SECTION("restores", test_restores());
-    SECTION("g1", (test_g1_payouts_signed(), test_g1_one_more_refused()));
+    SECTION("g1", (test_g1_payouts_signed(), test_g1_one_more_refused(), test_g1_reserve_refused()));
     SECTION("g2", (test_g2_honest(), test_g2_withheld_payout(), test_g2_not_held(), test_g2_host_release_order(),
                    test_g2_member_release_order()));
     SECTION("errors", (test_errors(), test_eviction_order(), test_restart_keeps_unfinished(), test_handoff_calls(), test_key_gone_mid_round(), test_abort_blame(), test_result_foreign_item(), test_proposal_scope(),
