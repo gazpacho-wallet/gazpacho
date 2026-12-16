@@ -914,8 +914,9 @@ static uint16_t sg_build(void *ctx, const gz_sign_build_in_t *in, gz_sign_def_t 
      * or it is refused the same way (fail closed). */
     {
         int d2 = mi.profile == GZ_TREE_PROFILE_D2;
-        int has = p->has_distribution || p->n_payout_scripts;
-        if (d2 != has || (d2 && (!h.payout_script || !c->sg_d2 || !c->cfg.tree_import_dist))) {   /* RULE-NODE:D2_PROFILE_MATCH */
+        int any = p->has_distribution || p->n_payout_scripts, both = p->has_distribution && p->n_payout_scripts;
+        /* both records or neither (review A of #282, L-3): one alone is refused here, before the rules */
+        if (any != both || d2 != both || (d2 && (!h.payout_script || !c->sg_d2 || !c->cfg.tree_import_dist))) {   /* RULE-NODE:D2_PROFILE_MATCH */
             c->sg_refused++;
             if (c->sg_out && c->sg_line_st == GZ_OK)
                 c->sg_line_st = sg_line(c, c->sg_out, "sign-refused-design2", scope, in->msg->check_id, " reason=", 9,
