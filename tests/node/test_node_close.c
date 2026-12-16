@@ -36,6 +36,7 @@ static gz_tree_participant_t PARTS[NP];
 static void *SIGN_MEM[NP], *EXIT_MEM[NP], *CLOSE_MEM[NP];
 static int DROP_TO[NP];              /* messages to this party are lost */
 static uint16_t LOSE_KIND[NP];       /* messages of this kind to this party are lost (a member silent mid-round) */
+static size_t CHECKS_TO[NP];         /* close_checks the host sent this party, lost or not */
 static uint64_t FORGE_BAL[NP];   /* nonzero: this member's close_answers carry this balance, signed by it */
 static int DEST_OK = 1;
 
@@ -224,6 +225,7 @@ static void deliver(const wmsg_t *mp)
             if (memcmp(k, m.link.remote.key, 33) == 0) to = i;
         }
         CHECK(to < NP);
+        if (to < NP && m.kind == GZ_KIND_CLOSE_CHECK) CHECKS_TO[to]++;
         if (to >= NP || DROP_TO[to] || (LOSE_KIND[to] && LOSE_KIND[to] == m.kind)) return;
         if (m.kind == GZ_KIND_CLOSE_ANSWER && m.from < NP && FORGE_BAL[m.from]) forge_answer(&m);
         gz_link_t back = h_link(m.link.remote.key, m.link.local.key);
@@ -282,6 +284,7 @@ static size_t basis_rec(uint32_t me, uint8_t *o, size_t cap)
 static void world(void)
 {
     uint8_t t[32];
+    memset(CHECKS_TO, 0, sizeof CHECKS_TO);
     memset(SCOPE, 0x5c, 32);
     memset(FUND_TXID, 0xf7, 32);
     pub_of(HOST_IDX + 1, PARTS[0].factory_key);
@@ -562,7 +565,7 @@ static void test_all_sign(void)
     CHECK(strstr(result_of(0, m0), "result 202") != NULL);
     CHECK(NQ == NM);                                     /* a close_check to each member */
     CHECK(gz_node_close_view(H[0].n, SCOPE, &v) == 1 && v.host && v.state && strcmp(v.state, "asked") == 0);
-    CHECK(v.has_check && v.amount_sat == 99747u && v.fee_sat == 13u && v.ready == 0 && v.feerate == 100);
+    CHECK(v.has_check && v.amount_sat == 99747u && v.fee_sat == 13u && gz_pset_empty(&v.ready) && v.feerate == 100);
     CHECK(strcmp(gz_node_close_preview(H[0].n, SCOPE, 100, &pv), "already_closing") == 0);
     pump();
     CHECK(saved_of(0, GZ_CLOSE_REC_PLAN) == 1);
@@ -570,7 +573,8 @@ static void test_all_sign(void)
         CHECK(gz_node_close_view(H[i].n, SCOPE, &v) == 1 && v.state && strcmp(v.state, "broadcast") == 0);
         CHECK(v.has_txid && memcmp(v.txid, want.txid, 32) == 0 && v.amount_sat == (i == 0 ? 99747u : 0u));
     }
-    CHECK(gz_node_close_view(H[0].n, SCOPE, &v) == 1 && v.ready == 0x6u && v.answered == 0x6u);
+    CHECK(gz_node_close_view(H[0].n, SCOPE, &v) == 1 && gz_pset_low32(&v.ready) == 0x6u &&
+          gz_pset_count(&v.ready) == 2 && gz_pset_eq(&v.ready, &v.answered));
     /* every party holds the same signed close, and broadcast it */
     CHECK(NBC == NP);
     for (uint32_t i = 0; i < NP; i++) {
@@ -615,6 +619,34 @@ static void test_all_sign(void)
     free_all();
 }
 
+/* SIGNING-64.md 7.1: the host's `answered` set. A check is sent again only to a member whose answer has not
+ * come: member 2's checks are lost, so it alone is asked again at each resend; member 1, which answered
+ * ready, is never asked twice, and the view shows member 1 answered and ready, member 2 neither. */
+static void test_resend_to_unanswered_only(void)
+{
+    gz_node_close_view_t v;
+    world();
+    for (uint32_t i = 0; i < NP; i++) party(i);
+    start_all();
+    for (uint32_t j = 1; j <= NM; j++) CHECK(approve(j, GZ_CA_APPROVED) == GZ_OK);
+    LOSE_KIND[2] = GZ_KIND_CLOSE_CHECK;
+    CHECK(close_cmd() == GZ_OK);
+    pump();
+    CHECK(CHECKS_TO[1] == 1 && CHECKS_TO[2] == 1);
+    CHECK(gz_node_close_view(H[0].n, SCOPE, &v) == 1 && v.state && strcmp(v.state, "asked") == 0);
+    CHECK(gz_pset_has(&v.answered, 1) && gz_pset_has(&v.ready, 1) && !gz_pset_has(&v.answered, 2) &&
+          !gz_pset_has(&v.ready, 2) && gz_pset_count(&v.answered) == 1 && gz_pset_count(&v.ready) == 1);
+    for (int k = 0; k < 7; k++) tick();                                /* past two resends (CL_RESEND_MS 3 s) */
+    CHECK(CHECKS_TO[1] == 1 && CHECKS_TO[2] >= 3);
+    CHECK(saved_of(0, GZ_CLOSE_REC_PLAN) == 0);                        /* nothing planned without member 2 */
+    /* member 2's checks get through again: it answers, every member is ready, the plan is saved */
+    LOSE_KIND[2] = 0;
+    for (int k = 0; k < 4 && saved_of(0, GZ_CLOSE_REC_PLAN) == 0; k++) tick();
+    CHECK(CHECKS_TO[1] == 1);
+    CHECK(saved_of(0, GZ_CLOSE_REC_PLAN) == 1);
+    free_all();
+}
+
 /* ---- 2. a member declines: the check is cancelled, nothing proposed, signed or sent -------------- */
 
 static void test_member_refuses(void)
@@ -635,7 +667,7 @@ static void test_member_refuses(void)
         CHECK(gz_node_close_view(H[2].n, SCOPE, &v) == 1 && v.approval && strcmp(v.approval, "declined") == 0);
         CHECK(v.state == NULL && !v.payments_paused);                     /* the cancel ended m1's pause */
         CHECK(gz_node_close_view(H[1].n, SCOPE, &v) == 1 && v.state == NULL && !v.payments_paused);
-        CHECK(gz_node_close_view(H[0].n, SCOPE, &v) == 1 && v.state == NULL && (v.answered & 4u) && !(v.ready & 4u));
+        CHECK(gz_node_close_view(H[0].n, SCOPE, &v) == 1 && v.state == NULL && gz_pset_has(&v.answered, 2) && !gz_pset_has(&v.ready, 2));
     }
     CHECK(saved_of(0, GZ_CLOSE_REC_PLAN) == 0);
     for (uint32_t i = 0; i < NP; i++) CHECK(saved_of(i, GZ_CLOSE_REC_STATUS) == 0);
@@ -1973,6 +2005,7 @@ int main(void)
     Q = calloc(QMAX, sizeof *Q);
     test_all_sign();
     test_member_refuses();
+    test_resend_to_unanswered_only();
     test_underpay_refused();
     test_host_refuses_own();
     test_no_approval();

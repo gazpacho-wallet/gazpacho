@@ -29,6 +29,15 @@
 10. The attempt is counted before the passphrase is checked (storage 12.3):
    a power cut right after each of three wrong guesses (before anything
    else could be written) still leaves them counted.
+12. A delay lasts its full length, across a second boundary too (storage
+   12.3, found in PR 262): a wrong CHECK answered late in a second, then a
+   second wrong CHECK just after the next second starts, under 1 s after the
+   first: the attempts gate and begin refuse it and it is not counted (the
+   delay's end, kept in whole seconds, is rounded up, not down). And the
+   rearm (review of PR 271, M-2): a wrong CHECK whose derivation is held so
+   that its answer lands in the second after its begin; a second wrong CHECK
+   under 1 s after that answer, but after the delay counted from the begin, is
+   refused and not counted: the delay runs again from the answer, in ms.
 """
 import os
 import re
@@ -124,8 +133,11 @@ def main():
                 prev = n
         check(busy >= 1, "2: %d tries inside the delay, each refused and not counted" % busy)
         check([a for a, _ in seen] == [4, 3, 2, 1, 0, 0, 0], "2: attempts left 4, 3, 2, 1, 0, 0, 0: %s" % seen)
-        check(len(seen) == 7 and seen[4][1] >= 1 and seen[5][1] >= 2 * seen[4][1] and seen[6][1] >= 2 * seen[5][1],
-              "2: past five the delay doubles: %s" % seen)
+        # The delay after each: 1 s for the first five, then 2 and 4 s. Its end is
+        # kept in whole seconds, rounded up (storage 12.3), so the seconds told
+        # right after the answer are the delay or the delay + 1, never fewer.
+        check(len(seen) == 7 and all(d <= r <= d + 1 for (_, r), d in zip(seen, (1, 1, 1, 1, 1, 2, 4))),
+              "2: past five the delay doubles (1, 1, 1, 1, 1, 2, 4 s; told rounded up): %s" % seen)
         time.sleep((seen[-1][1] if seen else 1) + 0.2)
         code, m = attempt(_pass_file())
         check(code is None and m and m.group(1) == "ok", "2: the right passphrase opens the wallet after the delay")
@@ -216,6 +228,29 @@ def main():
         check(fg is not None and fg.group(1) == "wrong",
               "9: a forged key file with this wallet's vault_id: CHECK says wrong (%s)" % (fg.group(0) if fg else None))
         check(fg is not None and fg.group(2) == "2", "9: and it is counted, not reset (%s)" % (fg.group(0) if fg else None))
+        p.stop()
+
+        # 12. Two wrong answers never under the stated delay apart, across a second boundary.
+        # A fresh wallet: case 9 left this folder's key file forged.
+        shutil.rmtree(folder)
+        p, _ = start("--test-passphrase-file", _pass_file(), "--test-kdf-floor", "--test-delay-boundary")
+        db = p.wait_for(r"test-delay-boundary (untimed|first=(\S+) n=(\d+) gate=(\S+) begin=(\S+) after=(\d+) "
+                        r"apart_ms=(\d+) crossed=(\d))", timeout=90)
+        check(db is not None and db.group(1) != "untimed" and db.group(2) == "wrong" and int(db.group(3)) >= 1
+              and db.group(8) == "1" and int(db.group(7)) < 1000,
+              "12: a wrong CHECK late in a second, a second one after the boundary under 1 s later (%s)"
+              % (db.group(0) if db else None))
+        check(db is not None and db.group(4) == "busy" and db.group(5) == "busy" and db.group(6) == db.group(3),
+              "12: the second is refused by the gate and by begin, and not counted (%s)" % (db.group(0) if db else None))
+        dr = p.wait_for(r"test-delay-rearm (untimed|first=(\S+) n=(\d+) answer_second=(\d+) gate=(\S+) begin=(\S+) "
+                        r"after=(\d+) since_begin_ms=(\d+))", timeout=120)
+        check(dr is not None and dr.group(1) != "untimed" and dr.group(2) == "wrong" and int(dr.group(3)) >= 1
+              and dr.group(4) == "1" and 2000 <= int(dr.group(8)) < 2600,
+              "12: a wrong CHECK answered in the second after its begin, a second one after the begin's delay "
+              "but under 1 s after the answer (%s)" % (dr.group(0) if dr else None))
+        check(dr is not None and dr.group(5) == "busy" and dr.group(6) == "busy" and dr.group(7) == dr.group(3),
+              "12: the delay runs again from the answer: the second is refused and not counted (%s)"
+              % (dr.group(0) if dr else None))
         p.stop()
 
         # 11. An incarnation that fails after its node started (the listen port is

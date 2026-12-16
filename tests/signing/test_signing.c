@@ -67,7 +67,7 @@ static void dump(const world_t *w)
             const gz_sign_round_t *r = &e->rounds[k];
             if (r->state == GZ_SIGN_ROUND_FREE) continue;
             printf(" [seq %u id %02x st %u t %u ts %u%u why %u bl %x ep %u ack %x]", r->seq, r->id[0], r->state, r->tier,
-                   r->tier_state[0], r->tier_state[1], r->why, r->blamed, r->ever_partial, r->acked);
+                   r->tier_state[0], r->tier_state[1], r->why, w_set_low(r->blamed), r->ever_partial, w_set_low(r->acked));
         }
         printf("\n");
     }
@@ -282,8 +282,8 @@ static void test_t1(void)
         CHECK(o.done && o.members_complete == (int)m);
         CHECK(o.blame_fault == 0);
         CHECK(r && r->def.n_participants == m + 1 && r->def.n_items == t[z].items);
-        CHECK(r && r->def.items[0].n_signers == m + 1 && r->have_psig[0] == (m + 1 >= 32 ? 0xffffffffu : (1u << (m + 1)) - 1u));
-        CHECK(r && r->acked == ((((uint32_t)1u << (m + 1)) - 1u) & ~1u));
+        CHECK(r && r->def.items[0].n_signers == m + 1 && SET_IS(r->have_psig[0], (m + 1 >= 32 ? 0xffffffffu : (1u << (m + 1)) - 1u)));
+        CHECK(r && SET_IS(r->acked, ((((uint32_t)1u << (m + 1)) - 1u) & ~1u)));
         if (r) {
             gz_sign_def_t d;
             factory_t *f = NULL;
@@ -350,7 +350,7 @@ static void test_crashes(void)
             if (fr && node && o.members_in_round == 2 && ff && ff->why == GZ_SIGN_WHY_MEMBER_ABORT && ff->abort_reason == 3 &&
                 ff->abort_from > 0 && ff->abort_from < ff->def.n_participants &&
                 w_party_of(ff->def.participants[ff->abort_from].contribution_key) == (int)node &&
-                ff->blamed == (1u << ff->abort_from)) {
+                SET_IS(ff->blamed, (1u << ff->abort_from))) {
                 left_out = 1;
                 for (int j = 1; j < fr->def.n_participants; j++)
                     if (w_party_of(fr->def.participants[j].contribution_key) == (int)node) left_out = 0;
@@ -444,9 +444,9 @@ static void test_faults(void)
         outcome_t o = fault_run(&w, blamed[i].fault, blamed[i].node, 4, 0, &sim);
         const gz_sign_round_t *f = o.first_failed;
         /* participant index = party index here: the first attempt has every member */
-        if (!f || f->blamed != (1u << blamed[i].node) || f->why != blamed[i].why)
-            printf("  fault %d: blamed %x why %d\n", blamed[i].fault, f ? f->blamed : 0, f ? f->why : -1);
-        CHECK(f && f->blamed == (1u << blamed[i].node) && f->why == blamed[i].why);
+        if (!f || !SET_IS(f->blamed, (1u << blamed[i].node)) || f->why != blamed[i].why)
+            printf("  fault %d: blamed %x why %d\n", blamed[i].fault, f ? w_set_low(f->blamed) : 0, f ? f->why : -1);
+        CHECK(f && SET_IS(f->blamed, (1u << blamed[i].node)) && f->why == blamed[i].why);
         CHECK(o.done && o.members_in_round == 3 && o.members_complete == 3);   /* the next attempt, without it */
         CHECK(g_illegal == 0);
         sim_destroy(sim);
@@ -1220,7 +1220,7 @@ static void test_abort_blame(void)
     flush_but(&h, 3, 1);
     h_inject(&h, 1, 0, buf, make_abort(buf, id, 3, 1));                 /* party 1 is participant 1 */
     f = h_find(&h, 0, id);
-    CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && f->blamed == 0);
+    CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && SET_IS(f->blamed, 0));
     /* the retry, everyone kept: the same again, nonces then reason 3: blamed this time. A signed reason 3
      * is no proof of a restart; it is excused once per scope and key (review A of PR 52, H1) */
     r = h_newest(&h, 0);
@@ -1229,13 +1229,13 @@ static void test_abort_blame(void)
     flush_but(&h, 3, 1);
     h_inject(&h, 1, 0, buf, make_abort(buf, id, 3, 1));
     f = h_find(&h, 0, id);
-    CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && f->blamed == 2u);
+    CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && SET_IS(f->blamed, 2u));
     r = h_newest(&h, 0);                                                /* the retry leaves party 1 out */
     CHECK(r && r->state == GZ_SIGN_ROUND_ACTIVE && r->def.n_participants == 3 && w_party_of(r->def.participants[1].contribution_key) == 2);
     memcpy(id, r->id, 32);
     h_inject(&h, 2, 0, buf, make_abort(buf, id, 6, 2));                 /* no other round on its outpoint */
     f = h_find(&h, 0, id);
-    CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && f->blamed == 2u);
+    CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && SET_IS(f->blamed, 2u));
     h_free(&h);
     /* a restart before any of its nonces was held: blamed at once */
     h_init(&h, 3);
@@ -1243,7 +1243,7 @@ static void test_abort_blame(void)
     memcpy(id, h_newest(&h, 0)->id, 32);
     h_inject(&h, 1, 0, buf, make_abort(buf, id, 3, 1));
     f = h_find(&h, 0, id);
-    CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && f->blamed == 2u);
+    CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && SET_IS(f->blamed, 2u));
     h_free(&h);
     /* reason 6 while the host holds a finished round on the same outpoint: not blamed */
     h_init(&h, 3);
@@ -1255,7 +1255,7 @@ static void test_abort_blame(void)
     memcpy(id, r->id, 32);
     h_inject(&h, 1, 0, buf, make_abort(buf, id, 6, 1));
     f = h_find(&h, 0, id);
-    CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && f->blamed == 0);
+    CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && SET_IS(f->blamed, 0));
     h_free(&h);
     /* ... and once that finished round has left the slots, kept compactly (P4.3 item 8, RULE:EXCUSE_KEPT):
      * still not blamed */
@@ -1281,7 +1281,7 @@ static void test_abort_blame(void)
         memcpy(id, r->id, 32);
         h_inject(&h, 1, 0, buf, make_abort(buf, id, 6, 1));
         f = h_find(&h, 0, id);
-        CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && f->blamed == 0);
+        CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && SET_IS(f->blamed, 0));
         /* At a start, kept rounds of a scope whose lobby is gone are forgotten (review A of PR 52, L3) */
         int kept = 0;
         for (int k = 0; k < GZ_SIGN_MAX_KEPT; k++) kept += h.p[0].e->kept[k].used;
@@ -1588,8 +1588,8 @@ static void test_blame_across_attempts(void)
         f = h_find(&h, 0, id);
         CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && f->why == GZ_SIGN_WHY_MEMBER_ABORT);
         attempts++;
-        unblamed += f && f->blamed == 0;
-        if (k == 0) CHECK(f && f->blamed == 2u);                         /* reason 3 with no nonce of it held: blamed */
+        unblamed += f && SET_IS(f->blamed, 0);
+        if (k == 0) CHECK(f && SET_IS(f->blamed, 2u));                         /* reason 3 with no nonce of it held: blamed */
     }
     CHECK(attempts == 1 && unblamed == 0);
     flush_but(&h, 1, 1);                                                 /* the second attempt goes on without member 1 */
@@ -1608,8 +1608,8 @@ static void test_blame_across_attempts(void)
         flush_but(&h, 1, 1);
         h_inject(&h, 1, 0, buf, make_abort(buf, id, 3, 1));
         f = h_find(&h, 0, id);
-        CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && f->blamed == 2u);
-        unblamed += f && f->blamed == 0;
+        CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && SET_IS(f->blamed, 2u));
+        unblamed += f && SET_IS(f->blamed, 0);
     }
     CHECK(unblamed == 0);
     /* a member whose nonces the host holds is excused once in the scope, then blamed: nonces then a
@@ -1621,7 +1621,7 @@ static void test_blame_across_attempts(void)
         flush_but(&h, 3, 1);
         h_inject(&h, 2, 0, buf, make_abort(buf, id, 3, 2));
         f = h_find(&h, 0, id);
-        CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && f->blamed == (k == 0 ? 0u : 4u));
+        CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && SET_IS(f->blamed, (k == 0 ? 0u : 4u)));
     }
     h_free(&h);
     /* Reason 6 from an honest member: the host restarts after the nonce sets of attempt 1 went out, which
@@ -1636,14 +1636,14 @@ static void test_blame_across_attempts(void)
     while (h.nq) h_drop_msg(&h, 0);
     CHECK(h_restart(&h, 0) == GZ_OK);
     f = h_find(&h, 0, id);
-    CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && f->why == GZ_SIGN_WHY_HOST_RESTART && f->blamed == 0);
+    CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && f->why == GZ_SIGN_WHY_HOST_RESTART && SET_IS(f->blamed, 0));
     r = h_newest(&h, 0);                                                 /* the retry: the same outpoint */
     CHECK(r && f && r->state == GZ_SIGN_ROUND_ACTIVE && r->def.n_participants == 4 && memcmp(r->def.funding_txid, f->def.funding_txid, 32) == 0);
     if (r && r->state == GZ_SIGN_ROUND_ACTIVE) {
         memcpy(id, r->id, 32);
         h_inject(&h, 2, 0, buf, make_abort(buf, id, 6, 2));
         f = h_find(&h, 0, id);
-        CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && f->blamed == 0);
+        CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && SET_IS(f->blamed, 0));
     }
     h_free(&h);
 }
@@ -1683,7 +1683,7 @@ static void test_deadline_abort(void)
         flush_but(&h, 2, 1);
     }
     f = h_find(&h, 0, id);
-    CHECK(failed_at == 12 && f && f->why == GZ_SIGN_WHY_DEADLINE && f->blamed == 4u);   /* the silent one, at the host's deadline */
+    CHECK(failed_at == 12 && f && f->why == GZ_SIGN_WHY_DEADLINE && SET_IS(f->blamed, 4u));   /* the silent one, at the host's deadline */
     CHECK(h_find(&h, 1, id) && h_find(&h, 1, id)->nonce_ticks == 12 + h.p[1].e->cfg.deadline_ticks);   /* a whole step timeout of its own (R1) */
     f = h_newest(&h, 0);                                                 /* the retry keeps members 1 and 3 */
     CHECK(f && f->def.n_participants == 3 && w_party_of(f->def.participants[1].contribution_key) == 1 &&
@@ -1701,7 +1701,7 @@ static void test_deadline_abort(void)
     f = h_find(&h, 0, id);
     CHECK(f && f->state == GZ_SIGN_ROUND_ACTIVE && h_count_kind(&h, 1, GZ_SIGN_MSG_ABORT) == 0);
     h_flush(&h, 100000);
-    CHECK(f && f->state == GZ_SIGN_ROUND_DONE && f->blamed == 0);
+    CHECK(f && f->state == GZ_SIGN_ROUND_DONE && SET_IS(f->blamed, 0));
     for (uint32_t g = 1; g <= 3; g++) CHECK(h_count_kind(&h, g, GZ_SIGN_MSG_ABORT) == 0);
     CHECK(h.p[0].e->counters[GZ_SIGN_COUNT_BLAME_SILENT] == 0 && h.p[0].e->counters[GZ_SIGN_COUNT_BLAME_FAULT] == 0);
     h_free(&h);
@@ -1718,12 +1718,12 @@ static void test_deadline_abort(void)
         for (uint32_t t = 0; t < 12 + h.deadline_ticks - 1; t++) { h_tick(&h, 0); h_tick(&h, 1); while (h.nq) h_drop_msg(&h, 0); }
         f = h_find(&h, 1, id);
         CHECK(f && f->state == GZ_SIGN_ROUND_ACTIVE && h_count_kind(&h, 1, GZ_SIGN_MSG_ABORT) == 0);
-        CHECK(h_find(&h, 0, id)->state == GZ_SIGN_ROUND_FAILED && h_find(&h, 0, id)->blamed == 0xeu);   /* the host's deadline came first */
+        CHECK(h_find(&h, 0, id)->state == GZ_SIGN_ROUND_FAILED && SET_IS(h_find(&h, 0, id)->blamed, 0xeu));   /* the host's deadline came first */
         h_tick(&h, 1);
         CHECK(f && f->state == GZ_SIGN_ROUND_ABORTED && f->why == GZ_SIGN_WHY_DEADLINE);
         CHECK(check_abort(h_sent_kind(&h, 1, GZ_SIGN_MSG_ABORT, 0), 4, WHOLE, 0, NULL));
         h_flush(&h, 100000);                                             /* the member's abort reaches the host: nothing changes */
-        CHECK(h_find(&h, 0, id)->state == GZ_SIGN_ROUND_FAILED && h_find(&h, 0, id)->blamed == 0xeu && h_find(&h, 0, id)->why == GZ_SIGN_WHY_DEADLINE);
+        CHECK(h_find(&h, 0, id)->state == GZ_SIGN_ROUND_FAILED && SET_IS(h_find(&h, 0, id)->blamed, 0xeu) && h_find(&h, 0, id)->why == GZ_SIGN_WHY_DEADLINE);
     }
     h_free(&h);
     /* N1b, the reviewer's probe E1: member 1 sends its nonces and then, at once, a signed reason 4, while
@@ -1738,11 +1738,11 @@ static void test_deadline_abort(void)
         flush_but(&h, 2, 0);                                             /* members 1 and 3 delivered; member 2's nonces wait */
         h_inject(&h, 1, 0, buf, make_abort(buf, id, 4, 1));
         f = h_find(&h, 0, id);
-        CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && f->why == GZ_SIGN_WHY_MEMBER_ABORT && f->blamed == 2u);
-        unblamed += !f || f->blamed == 0;
+        CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && f->why == GZ_SIGN_WHY_MEMBER_ABORT && SET_IS(f->blamed, 2u));
+        unblamed += !f || SET_IS(f->blamed, 0);
         h_flush(&h, 100000);                                             /* member 2's nonces arrive: too late to change it */
         f = h_find(&h, 0, id);
-        CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && f->blamed == 2u && f->tier_state[0] == GZ_SIGN_TIER_NONCES);
+        CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && SET_IS(f->blamed, 2u) && f->tier_state[0] == GZ_SIGN_TIER_NONCES);
     }
     CHECK(unblamed == 0 && h.p[0].e->counters[GZ_SIGN_COUNT_BLAME_SILENT] == 6);
     h_free(&h);
@@ -1753,7 +1753,7 @@ static void test_deadline_abort(void)
     flush_but(&h, 2, 0);
     h_inject(&h, 1, 0, buf, make_abort(buf, id, 4, 1));
     f = h_find(&h, 0, id);
-    CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && f->blamed == 2u);
+    CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && SET_IS(f->blamed, 2u));
     h_flush(&h, 100000);
     f = h_newest(&h, 0);
     CHECK(f && f->state == GZ_SIGN_ROUND_DONE && f->def.n_participants == 3 && w_party_of(f->def.participants[1].contribution_key) == 2 &&
@@ -1767,7 +1767,7 @@ static void test_deadline_abort(void)
     CHECK(h_find(&h, 0, id)->tier_state[0] == GZ_SIGN_TIER_SIGNED);
     h_inject(&h, 3, 0, buf, make_abort(buf, id, 4, 3));
     f = h_find(&h, 0, id);
-    CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && f->why == GZ_SIGN_WHY_MEMBER_ABORT && f->blamed == 8u);
+    CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && f->why == GZ_SIGN_WHY_MEMBER_ABORT && SET_IS(f->blamed, 8u));
     h_free(&h);
 }
 
@@ -1820,15 +1820,15 @@ static void test_ack_signature(void)
         } else h_deliver(&h, 0, 0);
     }
     const gz_sign_round_t *r = h_newest(&h, 0);
-    CHECK(alen && r && r->state == GZ_SIGN_ROUND_COMPLETE && r->acked == 0xcu);
+    CHECK(alen && r && r->state == GZ_SIGN_ROUND_COMPLETE && SET_IS(r->acked, 0xcu));
     size_t recs = h.p[0].n_recs;
     memcpy(bad, ack, alen); bad[alen - 1] ^= 1;                          /* a damaged signature */
     h_inject(&h, 1, 0, bad, alen);
     memcpy(bad, ack, alen); w_resign(bad, alen, 2);                      /* another member's signature */
     h_inject(&h, 1, 0, bad, alen);
-    CHECK(r->state == GZ_SIGN_ROUND_COMPLETE && r->acked == 0xcu && h.p[0].n_recs == recs);
+    CHECK(r->state == GZ_SIGN_ROUND_COMPLETE && SET_IS(r->acked, 0xcu) && h.p[0].n_recs == recs);
     h_inject(&h, 1, 0, ack, alen);
-    CHECK(r->state == GZ_SIGN_ROUND_DONE && r->acked == 0xeu && h.p[0].n_recs == recs + 1);
+    CHECK(r->state == GZ_SIGN_ROUND_DONE && SET_IS(r->acked, 0xeu) && h.p[0].n_recs == recs + 1);
     h_free(&h);
 }
 
@@ -2201,7 +2201,7 @@ static void test_early_partials(void)
     CHECK(len && gz_sign_decode(b, len, &m) && m.kind == GZ_SIGN_MSG_PARTIALS && m.n == n);
     uint64_t dups = h.p[0].e->counters[GZ_SIGN_COUNT_DUPLICATES];
     h_inject(&h, 1, 0, b, len);
-    CHECK(r->state == GZ_SIGN_ROUND_ACTIVE && r->blamed == 0 && r->tier_state[0] == GZ_SIGN_TIER_NONCES);
+    CHECK(r->state == GZ_SIGN_ROUND_ACTIVE && SET_IS(r->blamed, 0) && r->tier_state[0] == GZ_SIGN_TIER_NONCES);
     CHECK(h.p[0].e->counters[GZ_SIGN_COUNT_DUPLICATES] == dups + 1 && h.p[0].e->counters[GZ_SIGN_COUNT_BLAME_FAULT] == 0);
     h_flush(&h, 100000);                                                 /* and the round completes */
     CHECK(r->state == GZ_SIGN_ROUND_DONE);
@@ -2874,7 +2874,7 @@ static void test_bad_ack_rate(void)
     h_tick(&h, 0);
     s0 = h.n_sent;
     for (int i = 0; i < 100; i++) h_inject(&h, 1, 0, ack, alen);
-    CHECK(h.n_sent == s0 + 2 && h_newest(&h, 0)->acked == 0);          /* the next tick: once more */
+    CHECK(h.n_sent == s0 + 2 && SET_IS(h_newest(&h, 0)->acked, 0));          /* the next tick: once more */
     h_free(&h);
 }
 
@@ -2884,17 +2884,107 @@ static void test_bad_ack_rate(void)
  * held back at each tier in turn. While held, the host's engine names exactly
  * one participant missing and says whether the tier is the last; a member's
  * engine, another scope, the nonce step and a finished round answer 0. */
-static int bits_set(uint32_t v)
+/* E-SETS (SIGNING-64.md 7.1, 7.6, 8.1): the host's blamed set survives a start in both forms of
+ * round_ended field 8. A round of 32 participants or fewer writes the pre-2b u32, byte for byte, and a start
+ * reads it back. A blamed member outside the round (at or above its n_participants: here 4) fails the start
+ * closed in either form (review A of #268, L-1): participant 4 in the u32, members 64 and 255 in the 32-byte
+ * form; participant 3, the round's last, is read. Any other length, and a 32-byte form with no member at or
+ * above 32 (never written), fail the start too. The 32-byte form read back as a set is test_pset's (the
+ * engine holds 32 participants until Slice 2b's piece 2, whose E-64 reads it through a start). */
+static const gz_rmsg_field_t ENDED_T[] = {{2, 1, GZ_RMSG_FIX, 32, 0, 0}, {4, 1, GZ_RMSG_FIX, 1, 0, 0}, {6, 1, GZ_RMSG_FIX, 2, 0, 0},
+                                          {8, 0, GZ_RMSG_VAR, 0, 1, 64}, {10, 1, GZ_RMSG_FIX, 1, 0, 0}};
+
+/* The host's newest round_ended of round `id`, parsed into g[5]; its index in *at. */
+static int ended_rec(harness_t *h, const uint8_t id[32], size_t *at, gz_rmsg_got_t g[5])
 {
-    int n = 0;
-    for (; v; v &= v - 1) n++;
-    return n;
+    for (size_t k = h->p[0].n_recs; k-- > 0;) {
+        h_rec_t *rec = &h->p[0].recs[k];
+        if (rec->type == GZ_SIGN_REC_ROUND_ENDED && gz_rmsg_fields(rec->b, rec->len, ENDED_T, 5, g, NULL) == GZ_RMSG_OK &&
+            memcmp(g[0].v, id, 32) == 0) { *at = k; return 1; }
+    }
+    return 0;
+}
+
+/* round_ended (outcome, reason, why taken from `old`) with field 8 replaced by `set` of `set_len` bytes. */
+static void ended_with(harness_t *h, size_t at, const uint8_t *set, size_t set_len)
+{
+    gz_rmsg_got_t g[5];
+    uint8_t out[256];
+    gz_rmsg_wr_t w;
+    h_rec_t *rec = &h->p[0].recs[at];
+    CHECK(gz_rmsg_fields(rec->b, rec->len, ENDED_T, 5, g, NULL) == GZ_RMSG_OK);
+    gz_rmsg_wr_init(&w, out, sizeof out);
+    gz_rmsg_put(&w, 2, g[0].v, 32); gz_rmsg_put(&w, 4, g[1].v, 1); gz_rmsg_put(&w, 6, g[2].v, 2);
+    gz_rmsg_put(&w, 8, set, set_len); gz_rmsg_put(&w, 10, g[4].v, 1);
+    CHECK(gz_rmsg_wr_ok(&w));
+    free(rec->b);
+    rec->b = malloc(w.n); rec->len = w.n;
+    if (!rec->b) abort();
+    memcpy(rec->b, out, w.n);
+}
+
+static void test_sets_saved(void)
+{
+    harness_t h;
+    uint8_t buf[512], id[32], set[GZ_PSET_BYTES], u32_2[4] = {0, 0, 0, 4}, bad[32];
+    gz_rmsg_got_t g[5];
+    const gz_sign_round_t *f;
+    gz_pset_t want;
+    size_t at = 0;
+    h_init(&h, 3);
+    h.max_attempts = 1;
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    memcpy(id, h_newest(&h, 0)->id, 32);
+    h_inject(&h, 2, 0, buf, make_abort(buf, id, 4, 2));                   /* reason 4 early: member 2 blamed */
+    f = h_find(&h, 0, id);
+    CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && SET_IS(f->blamed, 1u << 2) && gz_pset_count(&f->blamed) == 1);
+    /* saved in the pre-2b form: the u32 0x00000004, four bytes */
+    if (!ended_rec(&h, id, &at, g)) { CHECK(0); h_free(&h); return; }
+    CHECK(g[3].present && g[3].len == 4 && memcmp(g[3].v, u32_2, 4) == 0);
+    /* a start reads it back as the same set */
+    CHECK(h_restart(&h, 0) == GZ_OK);
+    f = h_find(&h, 0, id);
+    CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && SET_IS(f->blamed, 1u << 2));
+    CHECK(f && f->def.n_participants == 4);
+    /* the round's last participant, 3, in the u32: read */
+    {
+        uint8_t u32_3[4] = {0, 0, 0, 8}, u32_4[4] = {0, 0, 0, 16};
+        CHECK(ended_rec(&h, id, &at, g));
+        ended_with(&h, at, u32_3, 4);
+        CHECK(h_restart(&h, 0) == GZ_OK);
+        f = h_find(&h, 0, id);
+        CHECK(f && f->state == GZ_SIGN_ROUND_FAILED && SET_IS(f->blamed, 1u << 3));
+        /* participant 4, one past the round: refused */
+        ended_with(&h, at, u32_4, 4);
+        CHECK(h_restart(&h, 0) == GZ_ERR_CORRUPT);
+    }
+    /* the 32-byte form: members 2, 64 and 255, outside a round of 4: refused */
+    gz_pset_clear(&want);
+    gz_pset_add(&want, 2); gz_pset_add(&want, 64); gz_pset_add(&want, 255);
+    CHECK(gz_pset_put(&want, set) == GZ_PSET_BYTES);
+    ended_with(&h, at, set, GZ_PSET_BYTES);
+    CHECK(h_restart(&h, 0) == GZ_ERR_CORRUPT);
+    /* refused: 5 bytes, 31 bytes, and 32 bytes with no member at or above 32 (fail closed, never guessed) */
+    memset(bad, 0, sizeof bad);
+    bad[0] = 4;
+    ended_with(&h, at, bad, 5);
+    CHECK(h_restart(&h, 0) == GZ_ERR_CORRUPT);
+    ended_with(&h, at, bad, 31);
+    CHECK(h_restart(&h, 0) == GZ_ERR_CORRUPT);
+    ended_with(&h, at, bad, 32);
+    CHECK(h_restart(&h, 0) == GZ_ERR_CORRUPT);
+    /* and the pre-2b form again: started as before */
+    ended_with(&h, at, u32_2, 4);
+    CHECK(h_restart(&h, 0) == GZ_OK);
+    f = h_find(&h, 0, id);
+    CHECK(f && SET_IS(f->blamed, 1u << 2));
+    h_free(&h);
 }
 
 static void test_partials_missing(void)
 {
     harness_t h;
-    uint32_t miss = 0;
+    gz_pset_t miss;
     int last = -1, stalls = 0, stalls_last = 0, stalls_early = 0;
     uint8_t other[32];
     h_init(&h, 3);
@@ -2915,7 +3005,7 @@ static void test_partials_missing(void)
         /* only member 2's partial signatures are left: the host waits for them */
         stalls++;
         CHECK(gz_sign_partials_missing(h.p[0].e, scope, &miss, &last) == 1);
-        CHECK(bits_set(miss) == 1 && miss == (uint32_t)1u << 2);
+        CHECK(gz_pset_count(&miss) == 1 && SET_IS(miss, (uint32_t)1u << 2));
         CHECK(last == (r->tier + 1 == r->def.n_tiers));
         if (last) stalls_last++; else stalls_early++;
         CHECK(gz_sign_partials_missing(h.p[0].e, other, &miss, &last) == 0);
@@ -3147,7 +3237,7 @@ static void test_watch_budget_place(void)
                 CHECK(a >= 0);
                 if (a >= 0) h_deliver(&h, (size_t)a, 0);
                 const gz_sign_round_t *hr = h_find(&h, 0, id);
-                CHECK(hr && hr->state == GZ_SIGN_ROUND_FAILED && hr->why == GZ_SIGN_WHY_MEMBER_ABORT && hr->blamed == (1u << 2) &&
+                CHECK(hr && hr->state == GZ_SIGN_ROUND_FAILED && hr->why == GZ_SIGN_WHY_MEMBER_ABORT && SET_IS(hr->blamed, (1u << 2)) &&
                       hr->abort_from == 2 && hr->abort_reason == 129);
                 CHECK(h.p[0].e->counters[GZ_SIGN_COUNT_BLAME_SILENT] == silent + 1 && h.p[0].e->counters[GZ_SIGN_COUNT_BLAME_FAULT] == fault);
             }
@@ -3340,7 +3430,7 @@ static void test_g1_payouts_signed(void)
             const gz_sign_item_t *it = &r->def.items[t->n_nodes + j];
             for (int s = 0; s < it->n_signers; s++) if (it->signers[s] == g) pos = s;
             CHECK((pos >= 0) == g1_pays(&ps->p[j], m));
-            if (pos >= 0) CHECK((hr->have_psig[t->n_nodes + j] >> pos & 1u) && (hr->have_nonce[t->n_nodes + j] >> pos & 1u));
+            if (pos >= 0) CHECK(gz_pset_has(&hr->have_psig[t->n_nodes + j], (unsigned)pos) && gz_pset_has(&hr->have_nonce[t->n_nodes + j], (unsigned)pos));
         }
     }
     CHECK(h.errors == 0);
@@ -3524,10 +3614,10 @@ static void g2_check_refused(harness_t *h, uint32_t g, const uint8_t id[32], uin
 static void g2_check_host_unfunded(harness_t *h, const uint8_t id[32], uint32_t blamed)
 {
     const gz_sign_round_t *hr = h_find(h, 0, id);
-    CHECK(hr && hr->state != GZ_SIGN_ROUND_DONE && (hr->acked & blamed) == 0);
+    CHECK(hr && hr->state != GZ_SIGN_ROUND_DONE && (gz_pset_low32(&hr->acked) & blamed) == 0);
     h_host_settle(h);
     hr = h_find(h, 0, id);
-    CHECK(hr && hr->state == GZ_SIGN_ROUND_FAILED && hr->blamed == blamed);
+    CHECK(hr && hr->state == GZ_SIGN_ROUND_FAILED && SET_IS(hr->blamed, blamed));
 }
 
 /* The honest order: every member acks once its commitment 0 is stored and its payouts are journaled with the
@@ -3763,7 +3853,7 @@ int main(int argc, char **argv)
                    test_g2_member_release_order()));
     SECTION("errors", (test_errors(), test_eviction_order(), test_restart_keeps_unfinished(), test_handoff_calls(), test_key_gone_mid_round(), test_abort_blame(), test_result_foreign_item(), test_proposal_scope(),
                        test_blame_across_attempts(), test_deadline_abort(), test_proposal_too_long(), test_ack_signature(), test_acked_attempt_abandoned(), test_h11_member(), test_h11_unfinished(), test_h11_unparsable_inputs(), test_other_tree_on_unresolved(), test_released(), test_host_abort_after_partials(),
-                       test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_revived_round_funding(), test_h11_same_tx(), test_h11_same_tx_unresolved(), test_h11_at_signing(), test_ack_depth_saved(), test_h11_shared_input_settled(), test_archive_past_max(), test_h11_archived(), test_drop_scope_keeps_state(), test_funding_inputs_cap(), test_no_attempt_after_abandoned(), test_watch_budget_place(), test_ack_depth_field(), test_partials_missing(), test_many_rounds(g_quick ? 60 : 1000)));
+                       test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_revived_round_funding(), test_h11_same_tx(), test_h11_same_tx_unresolved(), test_h11_at_signing(), test_ack_depth_saved(), test_h11_shared_input_settled(), test_archive_past_max(), test_h11_archived(), test_drop_scope_keeps_state(), test_funding_inputs_cap(), test_no_attempt_after_abandoned(), test_watch_budget_place(), test_ack_depth_field(), test_partials_missing(), test_sets_saved(), test_many_rounds(g_quick ? 60 : 1000)));
     printf("  illegal-argument callbacks: %d\n", g_illegal);
     CHECK(g_illegal == 0);
     if (g_ctx) secp256k1_context_destroy(g_ctx);

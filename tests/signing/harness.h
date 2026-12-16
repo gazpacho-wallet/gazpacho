@@ -82,6 +82,19 @@ static void h_fold64(harness_t *h, uint64_t v)
     for (int i = 0; i < 8; i++) b[i] = (uint8_t)(v >> (8 * i));
     h_fold(h, b, 8);
 }
+/* A set's members at or above 32, only when there are any: a world of 32 participants or fewer folds as
+ * it did with uint32_t masks (SIGNING-64.md 7.1). */
+static void h_fold_high(harness_t *h, const gz_pset_t *s)
+{
+    uint8_t any = 0;
+    for (unsigned k = 4; k < GZ_PSET_BYTES; k++) any = (uint8_t)(any | s->b[k]);
+    if (any) h_fold(h, s->b + 4, GZ_PSET_BYTES - 4);
+}
+static void h_fold_set(harness_t *h, const gz_pset_t *s)
+{
+    h_fold64(h, gz_pset_low32(s));
+    h_fold_high(h, s);
+}
 
 /* Every party's state, into the transcript. */
 static void h_snapshot(harness_t *h)
@@ -95,14 +108,15 @@ static void h_snapshot(harness_t *h)
         for (int k = 0; k < GZ_SIGN_MAX_ROUNDS; k++) {
             const gz_sign_round_t *r = &e->rounds[k];
             if (r->state == GZ_SIGN_ROUND_FREE) { h_fold64(h, 0); continue; }
-            uint8_t s[8] = {r->state, r->tier, r->ever_partial, r->me, r->why, r->tier_state[0], r->tier_state[1], (uint8_t)r->acked};
+            uint8_t s[8] = {r->state, r->tier, r->ever_partial, r->me, r->why, r->tier_state[0], r->tier_state[1], (uint8_t)w_set_low(r->acked)};
             if (h_trace) fprintf(h_trace, "R %u %d st=%u tier=%u ep=%u me=%u why=%u ts=%u,%u acked=%llx blamed=%llx seq=%llu\n", (unsigned)g, k,
-                                 s[0], s[1], s[2], s[3], s[4], s[5], s[6], (unsigned long long)r->acked, (unsigned long long)r->blamed,
+                                 s[0], s[1], s[2], s[3], s[4], s[5], s[6], (unsigned long long)w_set_low(r->acked), (unsigned long long)w_set_low(r->blamed),
                                  (unsigned long long)r->seq);
-            h_fold(h, s, 8); h_fold(h, r->id, 4); h_fold64(h, r->blamed); h_fold64(h, r->seq); h_fold64(h, r->acked);
+            h_fold(h, s, 8); h_fold(h, r->id, 4); h_fold_set(h, &r->blamed); h_fold64(h, r->seq); h_fold_set(h, &r->acked);
             h_fold64(h, r->nonces_len); h_fold64(h, r->tail_len);
             for (int i = 0; i < r->def.n_items; i++) {
-                h_fold64(h, (uint64_t)r->have_nonce[i] | (uint64_t)r->have_psig[i] << 32);
+                h_fold64(h, (uint64_t)w_set_low(r->have_nonce[i]) | (uint64_t)w_set_low(r->have_psig[i]) << 32);
+                h_fold_high(h, &r->have_nonce[i]); h_fold_high(h, &r->have_psig[i]);
                 h_fold64(h, (uint64_t)r->have_final[i] | (uint64_t)(r->secnonce_serial[i] != 0) << 8);
             }
         }

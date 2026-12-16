@@ -84,7 +84,7 @@ int main(void)
             if ((s = pos_of(&scratch.def.items[k], scratch.me)) >= 0) i = k;
         CHECK(i >= 0);
         if (i >= 0) {
-            scratch.have_nonce[i] &= ~bit((unsigned)s);
+            gz_pset_del(&scratch.have_nonce[i], (unsigned)s);
             scratch.secnonce_serial[i] = 0;
             const secp256k1_context *saved = e1->cfg.ctx;
             CHECK(take_keys(e1, scratch.def.outer_digest, scratch.def.terms_digest, 1));
