@@ -47,6 +47,7 @@ import base64
 import hashlib
 import http.client
 import json
+import math
 import os
 import re
 import shutil
@@ -169,6 +170,7 @@ class Prog:
         self.t.start()
         self.session = None
         self.limited = 0
+        self.last_check = 0.0             # when the last call carrying the password was answered
 
     def _read(self):
         for line in self.p.stdout:
@@ -204,11 +206,23 @@ class Prog:
         if self.dump:
             DUMP.append(raw.decode("utf-8", "replace"))
         self.answers.append(raw.decode("utf-8", "replace"))
+        if isinstance(body, dict) and "passphrase" in body:
+            self.last_check = max(getattr(self, "last_check", 0.0), time.time())   # some callers build a Prog without __init__
         try:
             j = json.loads(raw) if raw else None
         except ValueError:
             j = None
         return r.status, j
+
+    def wait_gate(self):
+        """Until the wallet takes the next password check. The second after a check
+        (one check a second, storage 12.3) ends at a whole second, rounded up from
+        the check's answer + 1 s; the answer came before this test saw it, so the
+        gate is clear from the first whole second at or after (the last answer seen
+        + 1 s). Only for that one-second delay, not the longer ones after wrong ones."""
+        d = math.ceil(getattr(self, "last_check", 0.0) + 1.0) - time.time() + 0.05
+        if d > 0:
+            time.sleep(d)
 
     def pcall(self, method, path, body):
         """A call that carries the password: the wallet checks one password a second
@@ -591,11 +605,12 @@ def main():
               "open: the hosted lobby itself, with its id and stage", (st, op))
         # the limit holds (storage: one password check a second): a sign-in at once after
         # a check is refused 429 rate_limited with retry_after_s, never checked. The
-        # storage counts in whole seconds (blocked until the next second), so a sign-in
-        # that lands past a second boundary is rightly checked; the open's answer waits
-        # for its view object, which under load can cross that boundary (CI run
-        # 48758054832). An accepted sign-in is itself a fresh check: the next sign-in,
-        # sent at once, must be refused, unless that pair too straddles a boundary.
+        # storage keeps the delay's end in whole seconds, rounded up (12.3), so a
+        # sign-in under a second after the check is refused, and one that lands later
+        # is rightly checked; the open's answer waits for its view object, which under
+        # load can take that long (CI run 48758054832). An accepted sign-in is itself a
+        # fresh check: the next sign-in, sent at once, must be refused, unless that
+        # pair too is a second or more apart.
         # Five pairs cannot all do so; a limiter that never refuses still fails here.
         tries = []
         for _ in range(5):
@@ -651,8 +666,14 @@ def main():
             got = {}
 
             # one password check a second: the gate is clear before the first, and the retry
-            # comes a second after it, while the first still waits for its view (2 s)
-            time.sleep(1.1)
+            # comes after the first's second is over, while the first still waits for its
+            # view (2 s from after its check). The second's end is rounded up to a whole
+            # second (storage 12.3), so the first starts 0.6 s into a second: its check,
+            # answered within that second, keeps the gate shut until the second after the
+            # next, which the retry waits for; the first's own answer comes 0.6 s or more
+            # after that.
+            v.wait_gate()
+            time.sleep((1.6 - time.time() % 1.0) % 1.0)
             t0 = time.time()
 
             def first():
@@ -660,7 +681,7 @@ def main():
                 got["t"] = time.time()
             th = threading.Thread(target=first)
             th.start()
-            time.sleep(1.1)
+            time.sleep(max(0.0, math.floor(t0) + 2.02 - time.time()))
             st2, e2 = v.call("POST", "/host/lobbies", body)
             t2 = time.time()
             th.join(10)
@@ -678,7 +699,7 @@ def main():
             # many such waits leave no held call behind: the table is never full (no 429). The
             # replays carry the password, so they come a second after the last check (storage's
             # limit, checked above): a 429 here is the held table's, never the limit's
-            time.sleep(1.1)
+            v.wait_gate()
             codes = []
             for k in range(3):
                 st3, e3 = v.call("POST", "/host/lobbies", body)
@@ -692,7 +713,7 @@ def main():
         gate_after_seat_ends(exe_t)
 
         # 5. a wrong passphrase: when to try again, and how many in a row
-        time.sleep(1.2)
+        p.wait_gate()
         keep = p.session
         p.session = None
         st, e = p.call("POST", "/session", {"passphrase": "not the passphrase at all"})
@@ -743,7 +764,7 @@ def main():
               "lock wipes the transport's static key; no transport holds it")
         check(p.wait_line(r"ready incarnation=1 ") is not None and not can_connect(p.listen),
               "a locked program answers no host: its listener is closed")
-        time.sleep(1.2)
+        p.wait_gate()
         st, s = p.call("POST", "/session", {"passphrase": PASS})
         check(st == 200 and s and s.get("session"), "unlock", (st, s))
         p.session = s.get("session") if s else None

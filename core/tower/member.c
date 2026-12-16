@@ -284,41 +284,61 @@ int gz_twm_scan(gz_twm_scan_state *st, int (*present)(void *ctx, uint64_t i), vo
 
 /* ---------------------------------------------------------------- sessions */
 
-int gz_twm_session_load(const secp256k1_context *ctx, gz_twm_session *s, const uint8_t tower_key[33],
-                        const uint8_t secret[32], uint32_t state_blob_size)
+int gz_twm_session_open(gz_twm_session *s, struct gz_signer *sg, uint32_t t, const uint8_t tower_key[33],
+                        uint32_t state_blob_size, gz_twm_session_journal_fn journal, void *journal_ctx)
 {
-    (void)ctx;
+    gz_twm_session_rec r;
     memset(s, 0, sizeof *s);
-    memcpy(s->tower_key, tower_key, 33);
-    s->state_blob_size = state_blob_size;
-    s->key = gz_sg_tw_key_import(GZ_SG_TW_ROLE_SESSION, secret);
-    if (!s->key || gz_sg_tw_key_pubkeys(s->key, s->pub, NULL)) {
+    if (!sg || !tower_key || !journal) return -1;
+    if (gz_sg_tw_session_pub(sg, t, s->pub, NULL) != 0) {
         gz_twm_session_wipe(s);
         return -1;
     }
+    memset(&r, 0, sizeof r);
+    r.t = t;
+    memcpy(r.tower_key, tower_key, 33);
+    memcpy(r.pub, s->pub, 32);
+    r.state_blob_size = state_blob_size;
+    /* journalled before first use (signer-process.md 5.9) */
+    if (journal(journal_ctx, &r) != 0) {
+        gz_twm_session_wipe(s);
+        return -1;
+    }
+    s->sg = sg;
+    s->t = t;
+    memcpy(s->tower_key, tower_key, 33);
+    s->state_blob_size = state_blob_size;
     return 0;
 }
 
-int gz_twm_session_new(const secp256k1_context *ctx, gz_twm_session *s, const uint8_t tower_key[33],
-                       uint32_t state_blob_size, void (*rand)(void *ctx, uint8_t *out, size_t n), void *rand_ctx)
+int gz_twm_session_resume(gz_twm_session *s, struct gz_signer *sg, const gz_twm_session_rec *r)
 {
-    uint8_t sk[32];
-    int tries;
-    for (tries = 0; tries < 64; tries++) {
-        rand(rand_ctx, sk, 32);
-        if (gz_sg_tw_secret_ok(sk) && !gz_twm_session_load(ctx, s, tower_key, sk, state_blob_size)) {
-            sodium_memzero(sk, sizeof sk);
-            return 0;
-        }
+    memset(s, 0, sizeof *s);
+    if (!sg || !r) return -1;
+    if (gz_sg_tw_session_pub(sg, r->t, s->pub, NULL) != 0 || memcmp(s->pub, r->pub, 32) != 0) {
+        gz_twm_session_wipe(s);
+        return -1;
     }
-    sodium_memzero(sk, sizeof sk);
-    return -1;
+    s->sg = sg;
+    s->t = r->t;
+    memcpy(s->tower_key, r->tower_key, 33);
+    s->state_blob_size = r->state_blob_size;
+    return 0;
 }
 
 void gz_twm_session_wipe(gz_twm_session *s)
 {
-    gz_sg_tw_key_free(s->key);
     sodium_memzero(s, sizeof *s);
+}
+
+/* One request's signature by the session key, in the signer (5.9). */
+static int session_sign(const gz_twm_session *s, gz_sg_tw_kind kind, const uint8_t *pre, size_t len, uint8_t sig[64])
+{
+    if (!s->sg) {
+        memset(sig, 0, 64);
+        return -1;
+    }
+    return gz_sg_tw_session_sign(s->sg, s->t, kind, pre, len, sig) == 0 ? 0 : -1;
 }
 
 int gz_twm_terms_ok(const gz_tww_msg *t, uint8_t network, uint32_t state_blob_size)
@@ -347,7 +367,7 @@ int gz_twm_req_open(const secp256k1_context *ctx, const gz_twm_session *s, uint8
     gz_tww_set(m, GZ_TWW_R_STATE_BLOB_SIZE);
     gz_tww_set(m, GZ_TWW_R_NETWORK);
     (void)ctx;
-    return gz_sg_tw_sign(s->key, GZ_SG_TW_SESSION, pre, gz_tw_pre_session(s->tower_key, s->pub, s->state_blob_size, pre),
+    return session_sign(s, GZ_SG_TW_SESSION, pre, gz_tw_pre_session(s->tower_key, s->pub, s->state_blob_size, pre),
                          m->signature);
 }
 
@@ -367,7 +387,7 @@ int gz_twm_req_store(const secp256k1_context *ctx, const gz_twm_session *s, uint
     gz_tww_set(m, GZ_TWW_R_BLOB);
     gz_tw_sha256(blob, len, h);
     (void)ctx;
-    return gz_sg_tw_sign(s->key, GZ_SG_TW_STORE, pre, gz_tw_pre_store(loc, kind, retain_until, h, pre), m->signature);
+    return session_sign(s, GZ_SG_TW_STORE, pre, gz_tw_pre_store(loc, kind, retain_until, h, pre), m->signature);
 }
 
 int gz_twm_req_extend(const secp256k1_context *ctx, const gz_twm_session *s, const uint8_t loc[16],
@@ -380,7 +400,7 @@ int gz_twm_req_extend(const secp256k1_context *ctx, const gz_twm_session *s, con
     gz_tww_set(m, GZ_TWW_R_LOCATOR);
     gz_tww_set(m, GZ_TWW_R_RETAIN_UNTIL);
     (void)ctx;
-    return gz_sg_tw_sign(s->key, GZ_SG_TW_EXTEND, pre, gz_tw_pre_extend(s->tower_key, s->pub, loc, retain_until, pre),
+    return session_sign(s, GZ_SG_TW_EXTEND, pre, gz_tw_pre_extend(s->tower_key, s->pub, loc, retain_until, pre),
                          m->signature);
 }
 
@@ -394,7 +414,7 @@ int gz_twm_req_check(const secp256k1_context *ctx, const gz_twm_session *s, cons
     gz_tww_set(m, GZ_TWW_R_LOCATOR);
     gz_tww_set(m, GZ_TWW_R_CHALLENGE);
     (void)ctx;
-    return gz_sg_tw_sign(s->key, GZ_SG_TW_QUERY, pre, gz_tw_pre_query(s->tower_key, s->pub, challenge, loc, pre),
+    return session_sign(s, GZ_SG_TW_QUERY, pre, gz_tw_pre_query(s->tower_key, s->pub, challenge, loc, pre),
                          m->signature);
 }
 
@@ -406,7 +426,7 @@ int gz_twm_req_status(const secp256k1_context *ctx, const gz_twm_session *s, con
     memcpy(m->challenge, challenge, 32);
     gz_tww_set(m, GZ_TWW_R_CHALLENGE);
     (void)ctx;
-    return gz_sg_tw_sign(s->key, GZ_SG_TW_QUERY, pre, gz_tw_pre_query(s->tower_key, s->pub, challenge, zero, pre),
+    return session_sign(s, GZ_SG_TW_QUERY, pre, gz_tw_pre_query(s->tower_key, s->pub, challenge, zero, pre),
                          m->signature);
 }
 

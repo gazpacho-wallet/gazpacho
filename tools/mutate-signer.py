@@ -9,7 +9,8 @@ In OLD and NEW, \\n is a newline, \\t a tab and \\\\ a backslash.
 
 The repository's tracked files are copied to WORK/src once. A mutant of a
 file under signer/ rebuilds test_signer, test_signer_vectors, test_signer_sweep and test_signer_sweep_raw (host_sweep),
-test_signer_chan_sign and test_signer_channel (the channel signer)
+test_signer_chan_sign and test_signer_channel (the channel signer),
+test_signer_tower and test_signer_tower_session (the tower keys)
 incrementally in WORK/build (configured once, Release, GZ_MUTATION_BUILD) and runs them; a mutant of a file under tools/ runs
 that tool's own test (tests/tools/test_check_*.py) on the copy. The file is
 restored after each. A mutant that no test notices is a survivor; one that
@@ -23,6 +24,8 @@ import os
 import shutil
 import subprocess
 import sys
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
+import mutant_lists  # noqa: E402
 
 TOOL_TESTS = {
     "tools/check-tags.py": "tests/tools/test_check_tags.py",
@@ -44,20 +47,19 @@ def unescape(text):
 
 def load(path):
     mutants, triaged = [], {}
-    with open(path, encoding="utf-8") as f:
-        for no, line in enumerate(f, 1):
-            line = line.rstrip("\n")
-            if line.startswith("# equivalent "):
-                name, _, why = line[len("# equivalent "):].partition(":")
-                triaged[name.strip()] = why.strip()
-                continue
-            if not line.strip() or line.startswith("#"):
-                continue
-            parts = line.split("\t")
-            if len(parts) not in (4, 5):
-                sys.exit("%s:%d: want NAME, FILE, OLD, NEW [, N]" % (path, no))
-            mutants.append((parts[0], parts[1], unescape(parts[2]), unescape(parts[3]),
-                            int(parts[4]) if len(parts) == 5 else 0))
+    for where, line in mutant_lists.lines(path):
+        line = line.rstrip("\n")
+        if line.startswith("# equivalent "):
+            name, _, why = line[len("# equivalent "):].partition(":")
+            triaged[name.strip()] = why.strip()
+            continue
+        if not line.strip() or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) not in (4, 5):
+            sys.exit("%s: want NAME, FILE, OLD, NEW [, N]" % where)
+        mutants.append((parts[0], parts[1], unescape(parts[2]), unescape(parts[3]),
+                        int(parts[4]) if len(parts) == 5 else 0))
     return mutants, triaged
 
 
@@ -96,7 +98,9 @@ def main(argv):
         dest = os.path.join(src, rel)
         os.makedirs(os.path.dirname(dest), exist_ok=True)
         shutil.copy2(os.path.join(source, rel), dest)
-    mutants, triaged = load(os.path.join(src, "signer", "tests", "mutants.txt"))
+    # From SOURCE, not the copy (tracked files only), so an untracked new file of
+    # signer/tests/mutants.d/ is read too.
+    mutants, triaged = load(os.path.join(source, "signer", "tests", "mutants.txt"))
     if only:
         mutants = [m for m in mutants if m[0] in only]
     need_build = any(m[1].startswith("signer/") for m in mutants)
@@ -110,10 +114,14 @@ def main(argv):
     signer_tests += [[os.path.join(build, "signer", "test_signer_chan_sign")],
                      [os.path.join(build, "signer", "test_signer_hold")],
                      [os.path.join(build, "signer", "test_signer_channel"),
-                      os.path.join(src, "tests", "channel", "vectors.txt")]]
+                      os.path.join(src, "tests", "channel", "vectors.txt")],
+                     # a member's tower session keys and the backup root (signer-process.md 5.9, B0-6)
+                     [os.path.join(build, "signer", "test_signer_tower_session")],
+                     [os.path.join(build, "signer", "test_signer_tower")]]
     targets = ["--target", "test_signer", "--target", "test_signer_vectors", "--target", "test_signer_sweep",
                "--target", "test_signer_sweep_raw", "--target", "test_signer_chan_sign", "--target",
-               "test_signer_channel", "--target", "test_signer_hold"]
+               "test_signer_channel", "--target", "test_signer_hold", "--target", "test_signer_tower_session",
+               "--target", "test_signer_tower"]
     # The constant-time test too, under memcheck, where valgrind and its
     # headers are (review B of #71, M3): a secret-dependent branch changes no
     # result, so only this test can kill such a mutant.

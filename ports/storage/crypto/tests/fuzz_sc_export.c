@@ -51,7 +51,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         }
     }
     gz_sc_attempts_t a;
-    if (gz_sc_attempts_decode(CHAIN, data, size, 1000, &a) == 0 && a.blocked_until_s != 1900)
+    if (gz_sc_attempts_decode(CHAIN, data, size, 1000, &a) == 0 && a.blocked_until_s != 1901)
         abort();
 
     if (size >= 2 && data[0] == 'X') {

@@ -7,15 +7,17 @@
 set(GZ_SIGNER_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_ROOT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
-add_library(gazpacho_signer STATIC signer.c policy.c sweep.c hold.c channel.c chan_sign.c chan_pay.c)
+add_library(gazpacho_signer STATIC signer.c policy.c sweep.c hold.c channel.c chan_sign.c chan_pay.c tower_session.c)
 set_target_properties(gazpacho_signer PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_signer PUBLIC ${GZ_SIGNER_DIR}/include
   PRIVATE ${GZ_ROOT_DIR}/core/lobby/include)
 # gz_rmsg_hash (core/signing/round_msg.c), BIP 32 (wallet), the wallet's
 # transaction types (wallet/tx), core/tree's rules (gz_tree_build: host_sweep
 # rebuilds the tree it holds), secp256k1-zkp.
+# gazpacho_signer_tower: the tower kinds' table, for a member's session keys
+# (tower_session.c, signer-process.md 5.9).
 target_link_libraries(gazpacho_signer PUBLIC gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree
-                      gazpacho_channel gazpacho_superscalar secp256k1)
+                      gazpacho_channel gazpacho_superscalar gazpacho_signer_tower secp256k1)
 target_compile_options(gazpacho_signer PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedantic -Wvla)
 
 # The tower keys (gazpacho/signer_tower.h; spec/watchtower.md WT-8, gap G25):
@@ -32,6 +34,20 @@ add_executable(test_signer_tower tests/test_signer_tower.c)
 target_link_libraries(test_signer_tower PRIVATE gazpacho_signer_tower)
 target_compile_options(test_signer_tower PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME signer_tower COMMAND test_signer_tower)
+# Test-only: member requests signed by fixed test secrets, for tests/tower
+# (the engine, scheduler and store tests play many members). Never shipped.
+add_library(gazpacho_signer_tower_test_keys STATIC tests/tw_test_keys.c)
+set_target_properties(gazpacho_signer_tower_test_keys PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(gazpacho_signer_tower_test_keys PUBLIC ${GZ_SIGNER_DIR}/tests)
+target_link_libraries(gazpacho_signer_tower_test_keys PUBLIC gazpacho_signer_tower)
+target_compile_options(gazpacho_signer_tower_test_keys PRIVATE ${GZ_NEW_CODE_WARNINGS})
+# A member's session keys and the backup root on the wallet's signer
+# (signer-process.md 5.9, SP-8), against the key vectors of keys_ref.py.
+add_executable(test_signer_tower_session tests/test_signer_tower_session.c)
+target_link_libraries(test_signer_tower_session PRIVATE gazpacho_signer)
+target_include_directories(test_signer_tower_session PRIVATE ${GZ_ROOT_DIR}/tests/program)
+target_compile_options(test_signer_tower_session PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME signer_tower_session COMMAND test_signer_tower_session)
 
 # The vectors build: the same sources with GZ_SG_VECTORS (other entry-point
 # names) plus vectors_aux.c, the only source with a fixed-aux path, so that

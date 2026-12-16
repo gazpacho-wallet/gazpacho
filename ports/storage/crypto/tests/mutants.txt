@@ -81,7 +81,7 @@ attempts_check	sc_misc.c	ok = sodium_memcmp(h, data + 69, 16) == 0;	ok = 1;
 attempts_mode	sc_misc.c	memcmp(data + 8, chain, 32) == 0 &&\n        data[68] == 1) {	memcmp(data + 8, chain, 32) == 0) {
 attempts_free_five	sc_misc.c	if (wrong <= 5)	if (wrong <= 6)
 attempts_cap	sc_misc.c	if (k >= 10) /* 2^10 > 900 */	if (k >= 11)
-attempts_strict	sc_misc.c	a->blocked_until_s = sat_add(now_s, STRICT_S);	a->blocked_until_s = now_s;	1
+attempts_strict	sc_misc.c	a->blocked_until_s = sat_add(now_s, STRICT_END_S);	a->blocked_until_s = now_s;	1
 token_mode	sc_misc.c	if (!S_ISDIR(st.st_mode) || st.st_uid != getuid() || (st.st_mode & 07777) != 0700)	if (!S_ISDIR(st.st_mode) || st.st_uid != getuid())
 token_link	sc_misc.c	if (lstat(path, &st) != 0)	if (stat(path, &st) != 0)
 token_hash_len	sc_misc.c	sodium_bin2hex(hex, sizeof hex, h, 8);	sodium_bin2hex(hex, sizeof hex, h, 7);
@@ -131,7 +131,7 @@ m3_open_any_form	sc_files.c	    return sc_pass_is_nfc(pw, len) ? GZ_SC_OK : GZ_S
 m3_nfc_check	sc_pass.c	    return same ? GZ_SC_PASS_OK : GZ_SC_PASS_NOT_NFC;	    return GZ_SC_PASS_OK;
 m3_blocklist_off	sc_pass.c	if (blocklist ? in_list(f, fl, blocklist, n_block) : in_bundled(f, fl))	if (blocklist ? in_list(f, fl, blocklist, n_block) : 0)
 m3_blocklist_prefix	sc_pass.c	            c = wl < fl ? -1 : (wl > fl ? 1 : 0);	            c = 0;
-l1_cap_blocked	sc_misc.c	    if (a->blocked_until_s > sat_add(now_s, STRICT_S))	    if (0)
+l1_cap_blocked	sc_misc.c	    if (a->blocked_until_s > sat_add(now_s, STRICT_END_S))	    if (0)
 l1_cap_last_wrong	sc_misc.c	    if (a->last_wrong_s > now_s)	    if (0)
 l1_counter_wraps	sc_misc.c	    if (a->counter < UINT64_MAX)\n        a->counter++;	    a->counter++;
 l1_time_wraps	sc_misc.c	    return a > UINT64_MAX - b ? UINT64_MAX : a + b;	    return a + b;
@@ -234,3 +234,9 @@ bl4_unlock_no_floor	sc_keyfile.c	        sc_vault_set_kdf(*out, &p);	        (vo
 bl4_slot_wraps_bk	sc_export.c	e = chunk_root(profile, out, bk); /* the slot wraps XR, never BK */	e = GZ_SC_OK;
 bl4_words_open_bk	sc_export.c	e = chunk_root(info.profile, data, bk); /* the words give BK, then XR (profile 1) */	e = GZ_SC_OK;
 bl4_rewrap_lower	sc_keyfile.c	    if (new_params->t < sc_get32(old + 58) || new_params->m_kib < sc_get32(old + 62))\n        return GZ_SC_PARAMS_REFUSED;\n
+# --- the delay's end rounded up (2026-12-15, found in PR 262)
+round_down	sc_misc.c	now_ms % 1000u ? 1u : 0u);	0u);
+round_always	sc_misc.c	now_ms % 1000u ? 1u : 0u);	1u);
+strict_end_900	sc_misc.c	#define STRICT_END_S (STRICT_S + 1u)	#define STRICT_END_S (STRICT_S)
+rearm_shortens	sc_misc.c	    if (until > a->blocked_until_s)\n        a->blocked_until_s = until;	    a->blocked_until_s = until;
+right_rounds_down	sc_misc.c	    a->blocked_until_s = end_after(now_ms, 1); /* one attempt a second	    a->blocked_until_s = now_ms / 1000u + 1u; /* one attempt a second

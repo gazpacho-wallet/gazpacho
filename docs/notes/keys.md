@@ -24,8 +24,10 @@ m                                     BIP 32 master: HMAC-SHA512("Bitcoin seed",
 │       ├── 3'                        a member's process key (the transport's own key; never on the wire)
 │       │   └── k'                    k the first valid of 0, 1, 2, ...
 │       ├── 4' to 7'                  channel keys, revocation basepoints and node keys (section 12, Slice 2)
-│       └── 8'                        the tower backup root (section 13): never a signing key
-│           └── 0'                    backup_root = TH("gazpacho/tower-backup-root", this node's 32-byte secret)
+│       ├── 8'                        the tower backup root (section 13): never a signing key
+│       │   └── 0'                    backup_root = TH("gazpacho/tower-backup-root", this node's 32-byte secret)
+│       └── 9'                        a member's tower session keys (section 14): sign tower requests only
+│           └── epoch' / t'           the session key toward one tower and one factory; t the session number
 └── 86'                               BIP 86: the on-chain wallet
     └── coin'                         0 mainnet, 1 every test network (BIP 44 coin type)
         └── 0'                        account 0
@@ -39,6 +41,7 @@ m                                     BIP 32 master: HMAC-SHA512("Bitcoin seed",
 | Factory key of that lobby (member) | `m/254315617'/net'/0'/epoch'/(i+1)'` | every step | nobody between uses; per round (AUTO, WHEN_UNLOCKED) or scoped to one check (AT_JOIN) |
 | A host's own factory key in a lobby | `m/254315617'/net'/2'/epoch'/(i+1)'` | every step | nobody between uses; per round |
 | Host's long-term key | `m/254315617'/net'/1'/k'` | every step | the host's transport, for the node's life |
+| A member's tower session key (session t) | `m/254315617'/net'/9'/epoch'/t'` | every step | the signer only, for one call (section 14) |
 | Receive address and payout script | `m/86'/coin'/0'/0/j` | three hardened, then BIP 86's two public steps | nobody; derived per spend |
 | Change address | `m/86'/coin'/0'/1/j` | as above | as above |
 
@@ -249,3 +252,20 @@ backup_root  = TH("gazpacho/tower-backup-root", k)
 - **Per network.** `net'` separates signet, testnet4 and regtest, so one seed's towers see unrelated locators on each.
 - **Held.** Derived when needed (a backup blob, a factory blob, the restore scan) and wiped after; never stored, never shown, never in a log.
 - **An invalid child** at `8'` or `0'` (about 1 in 2^127 per step): no tower backups can be made from this seed; the wallet says so and counts no tower copy, so CH-20's cap holds (fail closed).
+
+## 14. A member's tower session keys (`spec/watchtower.md` 3.1; `docs/notes/signer-process.md` 5.9)
+
+**2026-12-15, B0-6. Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** The derivation is the one fixed by `docs/notes/signer-process.md` 5.9 (decision D-s1design-2), which its reviews accepted.
+
+```
+session key (member, toward one tower and one factory) = the BIP 32 secret key at
+    m / 254315617' / net' / 9' / epoch' / t'          (every step hardened)
+t: the session number, 0 to 2^31 - 1
+```
+
+- **Its own family.** `9'` is apart from every other branch, `8'` included: nothing else is derived under `9'`, and a session key is never a key of any coin. It signs only the five member kinds of `watchtower.md` 3.2 (`gazpacho/tower-session`, `-store`, `-extend`, `-delete`, `-query`), typed by kind and exact preimage length in the signer (`gz_sg_tw_session_sign`, `signer/tower_session.c`); a tower kind is refused under it.
+- **The epoch.** The signer's own restore epoch (`safety-rule.md` R2). A restore starts a new epoch, so it derives new session keys, and no session key of the new epoch can `extend` or `delete` the old blobs (`watchtower.md` 2.4.1); the backup blobs are still read without a session (2.4).
+- **Held.** Only by the signer, derived per call and wiped. The program and its journal hold t and the public key (`core/tower` `gz_twm_session_rec`), never a secret byte.
+- **Vectors.** `tools/keys_ref.py` `tower_session`, written to `tests/program/keys_vectors.h` (`KV_TOWER_SESSION`) by `tools/keys-vectors.py` and checked against embit; `signer/tests/test_signer_tower_session.c` checks the signer against them.
+
+[MILESTONE-ONLY] MT-73, The program allocates the tower session number t. Here: the program allocates t, journals it before first use and never reuses it in an epoch, so a rolled-back journal can hand out a t already used and one session key then speaks to two towers, or to one tower for two factories, which links them (privacy, not money: the key signs only tower requests; at one tower the reused session also keeps its old state_blob_size, so stores of another size fail and the factory's acknowledgement never comes, which fails closed). Real 1.0: the signer allocates t per tower and factory and keeps its high-water mark in `signer.gzs` (request 0x0804, piece S1-7). Designed: `docs/notes/signer-process.md` 5.9; `docs/notes/signer-process.md` 6.1.

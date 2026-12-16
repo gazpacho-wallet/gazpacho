@@ -128,6 +128,11 @@ struct gz_signer {
 int sg_live(const gz_signer_t *sg);
 sg_slot_t *sg_find(gz_signer_t *sg, const uint8_t scope[32]);
 gz_sg_err_t sg_master(const gz_signer_t *sg, gzw_xprv *m);
+/* m/254315617'/net'/tail..., every step hardened (at most 3 steps); `out` is the only result */
+gz_sg_err_t sg_walk(const gz_signer_t *sg, const uint32_t *tail, size_t n, gzw_xprv *out);
+/* the key pair at m/254315617'/net'/branch'/epoch'/index', with its compressed and x-only keys */
+gz_sg_err_t sg_derive3(const gz_signer_t *sg, uint32_t branch, uint32_t epoch, uint32_t index, secp256k1_keypair *kp,
+                       uint8_t pub[33], uint8_t xonly[32]);
 gz_sg_err_t sg_host_factory(const gz_signer_t *sg, const gz_sg_slot_t *slot, secp256k1_keypair *kp, uint8_t pub[33],
                             uint8_t xonly[32]);
 gz_sg_err_t sg_sign32(const gz_signer_t *sg, const secp256k1_keypair *kp, const uint8_t xonly[32],

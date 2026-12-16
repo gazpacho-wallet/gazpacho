@@ -629,7 +629,7 @@ static void flow(void)
 
     /* The attempts file. */
     gz_sc_attempts_t a;
-    CHECK(gz_sc_attempts_load(&s, 100, &a) == 0 && a.blocked_until_s == 1000);
+    CHECK(gz_sc_attempts_load(&s, 100, &a) == 0 && a.blocked_until_s == 1001);
     a.wrong_in_a_row = 3;
     CHECK_ERR(gz_sc_attempts_store(&s, &a), GZ_SC_OK);
     gz_sc_attempts_t b;

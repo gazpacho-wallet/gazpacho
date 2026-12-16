@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "tw_test.h"
+#include "tw_member_sg.h"
 #include "gazpacho/tower_member.h"
 #include "twlink.h"
 #include "twserve.h"
@@ -17,12 +18,6 @@
 static secp256k1_context *ctx;
 static uint8_t tower_sk[32], tower_key[33];
 static pthread_mutex_t elock = PTHREAD_MUTEX_INITIALIZER;
-
-static void rnd(void *c, uint8_t *out, size_t n)
-{
-    (void)c;
-    randombytes_buf(out, n);
-}
 
 static void quiet(const char *line)
 {
@@ -93,9 +88,9 @@ int main(void)
     CHECK(srv != NULL);
     if (!srv) return tw_done("tower_serve");
     port = gz_twsrv_port(srv);
-    gz_twm_session_new(ctx, &alice, tower_key, 1024, rnd, NULL);
-    gz_twm_session_new(ctx, &bob, tower_key, 1024, rnd, NULL);
-    gz_twm_session_new(ctx, &stranger, tower_key, 1024, rnd, NULL);
+    twms_open(&alice, tower_key, 1024);
+    twms_open(&bob, tower_key, 1024);
+    twms_open(&stranger, tower_key, 1024);
     /* the terms, then alice stores a state blob larger than one Lightning message would allow (parts) */
     CHECK_EQ(conn(&la, port, 3), 0);
     memset(&q, 0, sizeof q);
@@ -113,7 +108,7 @@ int main(void)
         gz_twm_session big_s;
         randombytes_buf(l2, 16);
         randombytes_buf(big, sizeof big);
-        gz_twm_session_new(ctx, &big_s, tower_key, 98304, rnd, NULL);
+        twms_open(&big_s, tower_key, 98304);
         CHECK_EQ(open_session(&la, &big_s), 0);                                                             /* 4 */
         gz_twm_req_store(ctx, &big_s, 1, l2, 150, big, sizeof big, &q);
         CHECK(gz_twl_ask(&la, &q, &a) == 0);                                                                /* 5 */
@@ -178,7 +173,7 @@ int main(void)
         {
             uint8_t ans[32], tsig[64], pre[GZ_SG_TW_PRE_MAX], sig[64];
             pthread_mutex_lock(&elock);
-            CHECK(gz_sg_tw_sign(alice.key, GZ_SG_TW_QUERY, pre, gz_tw_pre_query(tower_key, alice.pub, ch, loc, pre), sig) ==
+            CHECK(gz_sg_tw_session_sign(alice.sg, alice.t, GZ_SG_TW_QUERY, pre, gz_tw_pre_query(tower_key, alice.pub, ch, loc, pre), sig) ==
                   0);
             CHECK_EQ(gz_tw_check_blob(e, alice.pub, loc, ch, sig, ans, tsig), GZ_TW_OK);
             pthread_mutex_unlock(&elock);

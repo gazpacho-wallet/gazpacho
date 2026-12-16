@@ -619,36 +619,106 @@ static void exports(void)
     gz_sc_vault_free(v);
 }
 
+/* now_ms's second, as the program passes it to the load and the wait. */
+static uint64_t sec_of(uint64_t now_ms) { return now_ms / 1000; }
+
 static void attempts(void)
 {
     gz_sc_attempts_t a = {41, 0, 0, 0}, b;
     uint8_t f[GZ_SC_ATTEMPTS_LEN], bad[GZ_SC_ATTEMPTS_LEN];
     uint64_t now = 1000000;
+    /* The schedule, unchanged: 1 s for the first five, then 2, 4, ... up to
+     * 900 s. Each delay's end is rounded up to a whole second, so it lasts at
+     * least its full length from the answer and less than one second more; an
+     * answer on a whole second gets exactly its length. */
+    static const unsigned frac[15] = {0, 1, 300, 999, 500, 0, 998, 2, 777, 0, 999, 123, 1, 640, 0};
+    uint64_t now_ms = now * 1000;
     for (int i = 1; i <= 15; i++) {
-        CHECK(gz_sc_attempts_wait(&a, now) == 0);
-        gz_sc_attempts_wrong(&a, now);
-        uint64_t d = gz_sc_attempts_wait(&a, now);
+        now_ms = now_ms / 1000 * 1000 + frac[i - 1];
+        CHECK(gz_sc_attempts_wait(&a, sec_of(now_ms)) == 0);
+        gz_sc_attempts_wrong_ms(&a, now_ms);
         uint64_t want = i <= 5 ? 1 : (i - 5 >= 10 ? 900 : (1ull << (i - 5)));
         if (want > 900)
             want = 900;
-        CHECK(d == want);
-        now += d;
+        uint64_t end_ms = a.blocked_until_s * 1000;
+        CHECK(end_ms >= now_ms + want * 1000 && end_ms < now_ms + want * 1000 + 1000);
+        CHECK(frac[i - 1] != 0 || end_ms == now_ms + want * 1000);
+        CHECK(a.last_wrong_s == sec_of(now_ms));
+        /* refused 1 ms before the stated delay is over, taken at its end */
+        CHECK(gz_sc_attempts_wait(&a, sec_of(now_ms + want * 1000 - 1)) > 0);
+        CHECK(gz_sc_attempts_wait(&a, sec_of(end_ms)) == 0);
+        /* the wait told is the time left, in seconds rounded up */
+        CHECK(gz_sc_attempts_wait(&a, sec_of(now_ms)) == (end_ms - now_ms + 999) / 1000);
+        now_ms = end_ms;
     }
+    now = sec_of(now_ms);
     CHECK(a.wrong_in_a_row == 15 && a.counter == 56);
-    gz_sc_attempts_right(&a, now);
+    gz_sc_attempts_right_ms(&a, now * 1000);
     CHECK(a.wrong_in_a_row == 0 && gz_sc_attempts_wait(&a, now) == 1 && a.counter == 57);
     gz_sc_attempts_encode(SIGNET, &a, f);
     CHECK(gz_sc_attempts_decode(SIGNET, f, sizeof f, now, &b) == 1);
     CHECK(b.counter == a.counter && b.wrong_in_a_row == 0 && b.blocked_until_s == a.blocked_until_s);
+
+    /* Across a second boundary (PR 262): two wrong answers are never taken less
+     * than the stated delay apart, from any moment within a second. Before the
+     * end was rounded up, an answer at X.999 ended its 1 s delay at X+1.000,
+     * 1 ms later. */
+    for (uint64_t delay_i = 1; delay_i <= 7; delay_i += 6) { /* the 1 s and the 4 s delay */
+        for (uint64_t fr = 0; fr < 1000; fr++) {
+            gz_sc_attempts_t t = {1, (uint32_t)delay_i - 1, 0, 0};
+            uint64_t at = (uint64_t)2000000 * 1000 + fr, d = delay_i <= 5 ? 1 : 4;
+            gz_sc_attempts_wrong_ms(&t, at);
+            int ok = gz_sc_attempts_wait(&t, sec_of(at)) > 0 && gz_sc_attempts_wait(&t, sec_of(at + 1)) > 0 &&
+                     gz_sc_attempts_wait(&t, sec_of(at + d * 1000 - 1)) > 0 &&
+                     gz_sc_attempts_wait(&t, sec_of(at + d * 1000 + 999)) == 0;
+            /* a right answer's second, the same */
+            gz_sc_attempts_right_ms(&t, at);
+            ok = ok && gz_sc_attempts_wait(&t, sec_of(at + 999)) > 0 && gz_sc_attempts_wait(&t, sec_of(at + 1999)) == 0;
+            if (!ok) {
+                CHECK(ok);
+                break;
+            }
+        }
+    }
+    /* The worked case: wrong at X.999, a second try at X+1.000 and at X+1.998
+     * is refused; at X+2.000 it is taken. */
+    {
+        gz_sc_attempts_t t = {1, 0, 0, 0};
+        gz_sc_attempts_wrong_ms(&t, 3000999);
+        CHECK(t.blocked_until_s == 3002);
+        CHECK(gz_sc_attempts_wait(&t, sec_of(3001000)) == 1 && gz_sc_attempts_wait(&t, sec_of(3001998)) == 1);
+        CHECK(gz_sc_attempts_wait(&t, sec_of(3002000)) == 0);
+    }
+    /* An attempt counted before its check (rearm): the delay runs from the
+     * answer, rounded up, and the larger end is kept. */
+    {
+        gz_sc_attempts_t t = {1, 0, 0, 0};
+        gz_sc_attempts_wrong_ms(&t, 4000000);   /* counted at 4000.000: ends 4001 */
+        gz_sc_attempts_rearm_ms(&t, 4002999);   /* answered at 4002.999 */
+        CHECK(t.blocked_until_s == 4004 && t.last_wrong_s == 4002 && t.wrong_in_a_row == 1);
+        gz_sc_attempts_rearm_ms(&t, 4000000);   /* an earlier time never shortens it */
+        CHECK(t.blocked_until_s == 4004);
+    }
+    /* A 15-minute delay set late in its second survives a load in that second
+     * (the cap is the strictest state, now_s + 901). */
+    {
+        gz_sc_attempts_t t = {1, 30, 0, 0}, u;
+        gz_sc_attempts_wrong_ms(&t, 5000500);
+        CHECK(t.blocked_until_s == 5000 + 901);
+        gz_sc_attempts_encode(SIGNET, &t, f);
+        CHECK(gz_sc_attempts_decode(SIGNET, f, sizeof f, 5000, &u) == 1 && u.blocked_until_s == 5000 + 901);
+    }
+
     int fails = 0;
+    gz_sc_attempts_encode(SIGNET, &a, f);
     for (size_t i = 0; i < sizeof f; i++) {
         memcpy(bad, f, sizeof f);
         bad[i] ^= 0x01;
-        if (gz_sc_attempts_decode(SIGNET, bad, sizeof bad, now, &b) != 0 || b.blocked_until_s != now + 900)
+        if (gz_sc_attempts_decode(SIGNET, bad, sizeof bad, now, &b) != 0 || b.blocked_until_s != now + 901)
             fails++;
     }
     CHECK(fails == 0);
-    CHECK(gz_sc_attempts_decode(SIGNET, NULL, 0, now, &b) == 0 && b.blocked_until_s == now + 900);
+    CHECK(gz_sc_attempts_decode(SIGNET, NULL, 0, now, &b) == 0 && b.blocked_until_s == now + 901);
     CHECK(gz_sc_attempts_decode(SIGNET, f, sizeof f - 1, now, &b) == 0);
     uint8_t other[32] = {1};
     CHECK(gz_sc_attempts_decode(other, f, sizeof f, now, &b) == 0);
@@ -658,7 +728,7 @@ static void attempts(void)
     uint8_t h[32];
     crypto_hash_sha256(h, bad, 69);
     memcpy(bad + 69, h, 16);
-    CHECK(gz_sc_attempts_decode(SIGNET, bad, sizeof bad, now, &b) == 0 && b.blocked_until_s == now + 900);
+    CHECK(gz_sc_attempts_decode(SIGNET, bad, sizeof bad, now, &b) == 0 && b.blocked_until_s == now + 901);
     /* A damaged file of the right length: nothing of it is read, not even
      * its counter (review B, L2; probe S4: 85 bytes of 0xff must not pin the
      * counter at its cap). Mode 1 has no store record: the counter is 0. */
@@ -667,18 +737,21 @@ static void attempts(void)
     memcpy(bad, f, sizeof f);
     bad[80] ^= 1;
     CHECK(gz_sc_attempts_decode(SIGNET, bad, sizeof bad, now, &b) == 0 && b.counter == 0 &&
-          b.wrong_in_a_row == 0 && b.blocked_until_s == now + 900);
-    gz_sc_attempts_wrong(&b, now);
+          b.wrong_in_a_row == 0 && b.blocked_until_s == now + 901);
+    gz_sc_attempts_wrong_ms(&b, now * 1000);
     CHECK(b.counter == 1);
     memset(bad, 0xff, sizeof bad);
     CHECK(gz_sc_attempts_decode(SIGNET, bad, sizeof bad, now, &b) == 0 && b.counter == 0 &&
-          b.blocked_until_s == now + 900);
+          b.blocked_until_s == now + 901);
     /* Probe P1: a forged valid file cannot block longer than the strictest
      * state, nor date a wrong attempt in the future (review A, L1). */
     gz_sc_attempts_t forged = {7, 20, UINT64_MAX - 1, UINT64_MAX - 1};
     gz_sc_attempts_encode(SIGNET, &forged, f);
-    CHECK(gz_sc_attempts_decode(SIGNET, f, sizeof f, now, &b) == 1 && b.blocked_until_s == now + 900 &&
-          b.last_wrong_s == now && gz_sc_attempts_wait(&b, now) == 900);
+    CHECK(gz_sc_attempts_decode(SIGNET, f, sizeof f, now, &b) == 1 && b.blocked_until_s == now + 901 &&
+          b.last_wrong_s == now && gz_sc_attempts_wait(&b, now) == 901);
+    forged.blocked_until_s = now + 902;
+    gz_sc_attempts_encode(SIGNET, &forged, f);
+    CHECK(gz_sc_attempts_decode(SIGNET, f, sizeof f, now, &b) == 1 && b.blocked_until_s == now + 901);
     forged.blocked_until_s = now + 899;
     gz_sc_attempts_encode(SIGNET, &forged, f);
     CHECK(gz_sc_attempts_decode(SIGNET, f, sizeof f, now, &b) == 1 && b.blocked_until_s == now + 899);
@@ -686,14 +759,14 @@ static void attempts(void)
     gz_sc_attempts_t top = {UINT64_MAX, 0, 0, 0};
     gz_sc_attempts_encode(SIGNET, &top, f);
     CHECK(gz_sc_attempts_decode(SIGNET, f, sizeof f, now, &b) == 1 && b.counter == UINT64_MAX);
-    gz_sc_attempts_wrong(&b, now);
+    gz_sc_attempts_wrong_ms(&b, now * 1000);
     CHECK(b.counter == UINT64_MAX);
-    gz_sc_attempts_right(&b, now);
+    gz_sc_attempts_right_ms(&b, now * 1000);
     CHECK(b.counter == UINT64_MAX);
     /* The clock near its end: no wrap of blocked_until either. */
     gz_sc_attempts_t late = {1, 0, 0, 0};
-    gz_sc_attempts_wrong(&late, UINT64_MAX - 1);
-    CHECK(late.blocked_until_s == UINT64_MAX);
+    gz_sc_attempts_wrong_ms(&late, UINT64_MAX);
+    CHECK(late.blocked_until_s == UINT64_MAX / 1000 + 2 && late.blocked_until_s > late.last_wrong_s);
     CHECK(gz_sc_attempts_decode(SIGNET, NULL, 0, UINT64_MAX - 10, &b) == 0 && b.blocked_until_s == UINT64_MAX);
 }
 
