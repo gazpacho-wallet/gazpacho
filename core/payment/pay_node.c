@@ -107,10 +107,11 @@ void gz_hn_track(const gz_hn_t *h, const uint8_t payment_hash[32], gz_hn_pay_res
     track_now(h, payment_hash, out);
 }
 
-void gz_hn_pay(const gz_hn_t *h, uint32_t host_tip, const uint8_t payment_hash[32], const char *invoice,
-               uint64_t amt_msat, uint64_t fee_limit_msat, uint32_t cltv_limit, uint32_t timeout_s,
-               gz_hn_pay_res_t *out)
+void gz_hn_pay(const gz_hn_t *h, uint32_t host_tip, uint32_t limit_tip, const uint8_t payment_hash[32],
+               const char *invoice, uint64_t amt_msat, uint64_t fee_limit_msat, uint32_t cltv_limit,
+               uint32_t timeout_s, gz_hn_pay_res_t *out)
 {
+    gz_hn_info_t in;
     gz_hn_decoded_t d;
     gz_hn_pay_res_t r;
     int rc;
@@ -122,7 +123,13 @@ void gz_hn_pay(const gz_hn_t *h, uint32_t host_tip, const uint8_t payment_hash[3
     /* host-node.md 4, H22: nothing paid until the records are proved current */
     if (!h->records_current) return;
     /* HN-7a */
-    if (gz_hn_ready(h, host_tip, NULL) != GZ_HN_OK) return;
+    if (gz_hn_ready(h, host_tip, &in) != GZ_HN_OK) return;
+    /* the node counts the limit from its tip now: lowered by any blocks it
+     * moved past the tip the limit was counted from (L-2) */
+    if (GZ_PAY_RULE(GZ_PAY_RULE_HN_READY) && in.tip > limit_tip) {
+        if ((uint64_t)in.tip - limit_tip >= cltv_limit) return;
+        cltv_limit -= in.tip - limit_tip;
+    }
     /* the string is the engine's invoice: its hash and amount, on our network */
     memset(&d, 0, sizeof d);
     if (h->port->decode(h->port->ctx, invoice, &d) != 0 || !net_eq(d.network, h->network) ||
@@ -155,12 +162,25 @@ void gz_hn_pay(const gz_hn_t *h, uint32_t host_tip, const uint8_t payment_hash[3
     }
     /* HN-1c: no answer, already_paid or node_unready: track decides */
     track_now(h, payment_hash, out);
-    if (out->state == GZ_HN_PAY_UNKNOWN && rc == 0 && r.state == GZ_HN_PAY_FAILED && r.cls == GZ_HN_NODE_UNREADY)
+    if (out->state != GZ_HN_PAY_UNKNOWN) return;
+    if (rc == 0 && r.state == GZ_HN_PAY_FAILED && r.cls == GZ_HN_NODE_UNREADY)
         res_failed(out, GZ_HN_NODE_UNREADY);   /* refused before it started: nothing paid */
+    else if (GZ_PAY_RULE(GZ_PAY_RULE_HN_LOST))
+        memset(out, 0, sizeof *out);           /* NO_ANSWER: the request may still arrive (L-1) */
 }
 
-uint8_t gz_hn_hold_invoice(const gz_hn_t *h, uint32_t host_tip, const uint8_t payment_hash[32], uint64_t amt_msat,
-                           uint64_t expiry_s, uint32_t c_ext, const uint8_t *description_hash, char *out, size_t cap)
+int gz_hn_lost_pay_final(uint64_t sent_at, uint32_t timeout_s, uint64_t inv_expires_at, uint64_t now)
+{
+    uint64_t last = sent_at + timeout_s;
+    if (last < sent_at) return 0;
+    if (inv_expires_at > last) last = inv_expires_at;
+    if (last > UINT64_MAX - GZ_HN_LATE_SLACK_S) return 0;
+    return now >= last + GZ_HN_LATE_SLACK_S;
+}
+
+uint8_t gz_hn_hold_invoice(const gz_hn_t *h, uint32_t host_tip, uint64_t now, const uint8_t payment_hash[32],
+                           uint64_t amt_msat, uint64_t expiry_s, uint32_t c_ext, const uint8_t *description_hash,
+                           char *out, size_t cap)
 {
     gz_hn_decoded_t d;
     uint8_t cls = GZ_HN_OTHER, ignored;
@@ -172,7 +192,9 @@ uint8_t gz_hn_hold_invoice(const gz_hn_t *h, uint32_t host_tip, const uint8_t pa
     if (!h->records_current || gz_hn_ready(h, host_tip, NULL) != GZ_HN_OK) return GZ_HN_NODE_UNREADY;
     if (h->port->hold_invoice(h->port->ctx, payment_hash, amt_msat, expiry_s, c_ext, description_hash, out, cap, &cls) !=
         0) {
+        /* no answer: the node may hold an open invoice for the hash; cancel it (L-3) */
         out[0] = 0;
+        (void)h->port->cancel(h->port->ctx, payment_hash, &ignored);
         return GZ_HN_NODE_UNREADY;
     }
     if (cls != GZ_HN_OK) {
@@ -186,6 +208,7 @@ uint8_t gz_hn_hold_invoice(const gz_hn_t *h, uint32_t host_tip, const uint8_t pa
     bad = h->port->decode(h->port->ctx, out, &d) != 0;
     bad = bad || !net_eq(d.network, h->network) || memcmp(d.payment_hash, payment_hash, 32) != 0;
     bad = bad || d.amount_msat != amt_msat || d.c != c_ext || d.expiry_s > expiry_s;
+    bad = bad || now > UINT64_MAX - GZ_HN_CLOCK_SLACK_S || d.timestamp > now + GZ_HN_CLOCK_SLACK_S;
     bad = bad || memcmp(d.payee_id, h->node_id, 33) != 0;
     if (description_hash)
         bad = bad || !d.has_description_hash || memcmp(d.description_hash, description_hash, 32) != 0;

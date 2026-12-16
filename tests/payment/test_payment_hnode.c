@@ -12,7 +12,8 @@
  * hash), 24 the limits (paid above the quote), 25 no answer is not a failure
  * (the host pays the node and refunds the member), 26 the hold invoice read
  * back (a wrong invoice reaches the member), 27 the node's readiness (paid
- * against a chain view 3 blocks off). */
+ * against a chain view 3 blocks off), 28 a lost pay read as never started
+ * (the member refunded, a late request paid by the node). */
 #include "gazpacho/host_node.h"
 #include "gazpacho/payment_ext.h"
 #include "gazpacho/payment_rules.h"
@@ -173,7 +174,7 @@ static void sim_w1_through_node(void)
     CHECK(x.limit == 187u);
     start(&f, &h, 1);
     CHECK(fn_add_payee(&f, payee_sec, pre, AMT_OUT, INV_C, ROUTE_FEE, 120, FN_SUCCEED, 0, &inv) == 0);
-    gz_hn_pay(&h, TIP, hash, inv, AMT_OUT, x.iss.q.route_fee_limit_msat, x.limit, 60, &r);
+    gz_hn_pay(&h, TIP, TIP, hash, inv, AMT_OUT, x.iss.q.route_fee_limit_msat, x.limit, 60, &r);
     CHECK(r.state == GZ_HN_PAY_SUCCEEDED && r.route_fee_msat == ROUTE_FEE && memcmp(r.preimage, pre, 32) == 0);
     L = member_side(&r, hash);
     CHECK(L.member == -50110000 && L.host == 50110000);
@@ -203,7 +204,7 @@ static void sim_w2_limits(void)
     x = quoted(hash, TIP);
     start(&f, &h, guard);
     CHECK(fn_add_payee(&f, payee_sec, pre, AMT_OUT, INV_C, RFL + 1000u, 120, FN_SUCCEED, 0, &inv) == 0);
-    gz_hn_pay(&h, TIP, hash, inv, AMT_OUT, x.iss.q.route_fee_limit_msat, x.limit, 60, &r);
+    gz_hn_pay(&h, TIP, TIP, hash, inv, AMT_OUT, x.iss.q.route_fee_limit_msat, x.limit, 60, &r);
     L = member_side(&r, hash);
     if (GZ_PAY_RULE(GZ_PAY_RULE_HN_LIMITS)) {
         CHECK(r.state == GZ_HN_PAY_FAILED && r.cls == GZ_HN_NO_ROUTE);
@@ -220,15 +221,18 @@ static void sim_w2_limits(void)
     x = quoted(hash, TIP);
     start(&f, &h, guard);
     CHECK(fn_add_payee(&f, payee_sec, pre, AMT_OUT, INV_C, RFL + 1u, 120, FN_SUCCEED, 0, &inv) == 0);
-    gz_hn_pay(&h, TIP, hash, inv, AMT_OUT, RFL, x.limit, 60, &r);
+    gz_hn_pay(&h, TIP, TIP, hash, inv, AMT_OUT, RFL, x.limit, 60, &r);
     if (GZ_PAY_RULE(GZ_PAY_RULE_HN_LIMITS)) CHECK(r.state == GZ_HN_PAY_FAILED && r.cls == GZ_HN_NO_ROUTE && f.node == 0);
-    else CHECK(r.state == GZ_HN_PAY_SUCCEEDED && f.route == (int64_t)RFL + 1 && AMT_IN - AMT_OUT - RFL - 1u == 49999u);
+    else {
+        L = member_side(&r, hash);
+        CHECK(r.state == GZ_HN_PAY_SUCCEEDED && f.route == (int64_t)RFL + 1 && L.host + f.node == 49999);
+    }
     /* 1 block above the CLTV limit */
     preimage_of(4, pre, hash);
     x = quoted(hash, TIP);
     start(&f, &h, guard);
     CHECK(fn_add_payee(&f, payee_sec, pre, AMT_OUT, INV_C, ROUTE_FEE, x.limit + 1u, FN_SUCCEED, 0, &inv) == 0);
-    gz_hn_pay(&h, TIP, hash, inv, AMT_OUT, RFL, x.limit, 60, &r);
+    gz_hn_pay(&h, TIP, TIP, hash, inv, AMT_OUT, RFL, x.limit, 60, &r);
     if (GZ_PAY_RULE(GZ_PAY_RULE_HN_LIMITS)) {
         CHECK(r.state == GZ_HN_PAY_FAILED && r.cls == GZ_HN_NO_ROUTE && f.node == 0 && f.payee == 0);
     } else {
@@ -240,7 +244,7 @@ static void sim_w2_limits(void)
     x = quoted(hash, TIP);
     start(&f, &h, guard);
     CHECK(fn_add_payee(&f, payee_sec, pre, AMT_OUT, INV_C, RFL, x.limit, FN_SUCCEED, 0, &inv) == 0);
-    gz_hn_pay(&h, TIP, hash, inv, AMT_OUT, RFL, x.limit, 60, &r);
+    gz_hn_pay(&h, TIP, TIP, hash, inv, AMT_OUT, RFL, x.limit, 60, &r);
     CHECK(r.state == GZ_HN_PAY_SUCCEEDED && f.node == -50060000 && f.pays[0].expiry == x.add.cltv_expiry - 76u);
     CHECK(f.violations == 0);
     /* an adapter that cannot enforce the limits is not used to pay */
@@ -248,7 +252,7 @@ static void sim_w2_limits(void)
     start(&f, &h, guard);
     port.enforces_limits = 0;
     CHECK(fn_add_payee(&f, payee_sec, pre, AMT_OUT, INV_C, ROUTE_FEE, 120, FN_SUCCEED, 0, &inv) == 0);
-    gz_hn_pay(&h, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
+    gz_hn_pay(&h, TIP, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
     if (GZ_PAY_RULE(GZ_PAY_RULE_HN_LIMITS))
         CHECK(r.state == GZ_HN_PAY_FAILED && r.cls == GZ_HN_NODE_UNREADY && f.pay_calls == 0 && f.track_calls == 0 &&
               f.node == 0);
@@ -266,7 +270,7 @@ static void hn_t1_restart(void)
         {FN_SUCCEED, 0, GZ_HN_PAY_SUCCEEDED, GZ_HN_PAY_SUCCEEDED},
         {FN_FAIL, 0, GZ_HN_PAY_FAILED, GZ_HN_PAY_FAILED},
         {FN_IN_FLIGHT, 0, GZ_HN_PAY_IN_FLIGHT, GZ_HN_PAY_IN_FLIGHT},
-        {FN_SUCCEED, 1, GZ_HN_PAY_UNKNOWN, GZ_HN_PAY_SUCCEEDED},
+        {FN_SUCCEED, 1, GZ_HN_PAY_NO_ANSWER, GZ_HN_PAY_SUCCEEDED},   /* lost: never "unknown" (L-1) */
     };
     int guard;
     for (guard = 0; guard < 2; guard++) {
@@ -284,12 +288,12 @@ static void hn_t1_restart(void)
                   0);
             if (t[i].lose_before) f.lose_before = 1;
             else f.lose_after = 1;
-            gz_hn_pay(&h, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
+            gz_hn_pay(&h, TIP, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
             CHECK(r.state == t[i].first);   /* HN-1c: the lost answer read from track, never a failure of its own */
             if (t[i].script == FN_FAIL) CHECK(r.cls == GZ_HN_PAYEE_REFUSED);
             /* restart: a new link, the same node */
             CHECK(gz_hn_start(&h2, &port, NET, f.info.node_id, 1) == GZ_HN_OK);
-            gz_hn_pay(&h2, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
+            gz_hn_pay(&h2, TIP, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
             if (t[i].script == FN_IN_FLIGHT) fn_resolve(&f, hash, 1, 0);
             if (GZ_PAY_RULE(GZ_PAY_RULE_HN_TRACK) || t[i].lose_before) {
                 CHECK(r.state == t[i].second);
@@ -321,16 +325,112 @@ static void hn_t1_restart(void)
         preimage_of(20, pre, hash);
         start(&f, &h, 1);
         CHECK(fn_add_payee(&f, payee_sec, pre, AMT_OUT, INV_C, ROUTE_FEE, 120, FN_IN_FLIGHT, 0, &inv) == 0);
-        gz_hn_pay(&h, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
-        gz_hn_pay(&h, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
+        gz_hn_pay(&h, TIP, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
+        gz_hn_pay(&h, TIP, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
         CHECK(r.state == GZ_HN_PAY_IN_FLIGHT && f.pay_calls == 1);
         CHECK(f.n_log == 3 && f.calls_log[0] == 2 && f.calls_log[1] == 1 && f.calls_log[2] == 2);
         /* the node's own guard is a second guard: its already_paid answer is
          * read through track, never reported as a failure */
         fn_resolve(&f, hash, 0, GZ_HN_NO_ROUTE);
-        gz_hn_pay(&h, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
+        gz_hn_pay(&h, TIP, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
         CHECK(r.state == GZ_HN_PAY_FAILED && r.cls == GZ_HN_NO_ROUTE && f.pay_calls == 1);   /* PW-23: never again */
     }
+}
+
+/* ---- Review A of #279, M-2: a lost track answer stops the pay (HN-1a) ---- */
+
+static void hn_t1_track_lost(void)
+{
+    fake_node_t f;
+    gz_hn_t h, h2;
+    gz_hn_pay_res_t r;
+    const char *inv;
+    uint8_t pre[32], hash[32];
+    if (GZ_PAY_RULE(GZ_PAY_RULE_HN_TRACK)) {
+        /* a fresh hash: the track gives no answer, nothing is paid; the next call pays once */
+        preimage_of(90, pre, hash);
+        start(&f, &h, 0);
+        CHECK(fn_add_payee(&f, payee_sec, pre, AMT_OUT, INV_C, ROUTE_FEE, 120, FN_SUCCEED, 0, &inv) == 0);
+        f.track_lost = 1;
+        gz_hn_pay(&h, TIP, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
+        CHECK(r.state == GZ_HN_PAY_NO_ANSWER && f.pay_calls == 0 && f.node == 0);
+        gz_hn_pay(&h, TIP, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
+        CHECK(r.state == GZ_HN_PAY_SUCCEEDED && f.pay_calls == 1 && f.node == -50042000 && fn_paid_count(&f, hash) == 1);
+    }
+    /* paid before a restart; after it the first track is lost, the node's own
+     * guard off: the track-first rule alone keeps it to one payment */
+    preimage_of(91, pre, hash);
+    start(&f, &h, 0);
+    CHECK(fn_add_payee(&f, payee_sec, pre, AMT_OUT, INV_C, ROUTE_FEE, 120, FN_SUCCEED, 0, &inv) == 0);
+    gz_hn_pay(&h, TIP, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
+    CHECK(r.state == GZ_HN_PAY_SUCCEEDED && f.node == -50042000);
+    CHECK(gz_hn_start(&h2, &port, NET, f.info.node_id, 1) == GZ_HN_OK);
+    f.track_lost = 1;
+    gz_hn_pay(&h2, TIP, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
+    if (GZ_PAY_RULE(GZ_PAY_RULE_HN_TRACK)) {
+        CHECK(r.state == GZ_HN_PAY_NO_ANSWER && f.pay_calls == 1 && fn_paid_count(&f, hash) == 1);
+        CHECK(f.node == -50042000 && f.violations == 0);
+    } else {
+        /* the hash paid twice: the host's loss of 50,042 sat */
+        CHECK(f.pay_calls == 2 && fn_paid_count(&f, hash) == 2 && f.node == -100084000);
+    }
+}
+
+/* ---- Review A of #279, L-1: a pay request that arrives late ---- */
+
+static void hn_l1_late_pay(void)
+{
+    fake_node_t f;
+    gz_hn_t h;
+    gz_hn_pay_res_t r;
+    chan_ledger_t L = {0, 0};
+    const char *inv;
+    uint8_t pre[32], hash[32];
+    int failed_back = 0;
+    quoted_t x;
+    preimage_of(95, pre, hash);
+    x = quoted(hash, TIP);
+    start(&f, &h, 1);
+    CHECK(fn_add_payee(&f, payee_sec, pre, AMT_OUT, INV_C, ROUTE_FEE, 120, FN_SUCCEED, 0, &inv) == 0);
+    /* the request leaves, its answer is lost, the node has not seen it yet */
+    f.pay_late = 1;
+    gz_hn_pay(&h, TIP, TIP, hash, inv, AMT_OUT, RFL, x.limit, 60, &r);
+    CHECK(f.n_pays == 0 && f.late.pending);
+    /* the engine fails the member back on a failure or "never started";
+     * otherwise it waits and tracks again */
+    if (r.state == GZ_HN_PAY_FAILED || r.state == GZ_HN_PAY_UNKNOWN) failed_back = 1;
+    if (GZ_PAY_RULE(GZ_PAY_RULE_HN_LOST)) CHECK(r.state == GZ_HN_PAY_NO_ANSWER && !failed_back);
+    else CHECK(r.state == GZ_HN_PAY_UNKNOWN && failed_back);
+    /* the request reaches the node; the node pays */
+    CHECK(fn_deliver_late(&f) == 1 && f.node == -50042000 && f.payee == 50000000);
+    if (!failed_back) {
+        gz_hn_track(&h, hash, &r);
+        L = member_side(&r, hash);
+    }
+    if (GZ_PAY_RULE(GZ_PAY_RULE_HN_LOST)) {
+        CHECK(r.state == GZ_HN_PAY_SUCCEEDED && L.member == -50110000 && L.host + f.node == 68000);
+    } else {
+        /* the member refunded, the node paid: the host's loss of 50,042 sat */
+        CHECK(L.member == 0 && L.host + f.node == -50042000);
+    }
+    if (!GZ_PAY_RULE(GZ_PAY_RULE_HN_LOST)) return;
+    /* when "unknown" becomes final: the invoice expired and the call's
+     * timeout passed, plus GZ_HN_LATE_SLACK_S */
+    CHECK(gz_hn_lost_pay_final(NOW, 60, NOW + 3600u, NOW + 3600u + GZ_HN_LATE_SLACK_S - 1u) == 0);
+    CHECK(gz_hn_lost_pay_final(NOW, 60, NOW + 3600u, NOW + 3600u + GZ_HN_LATE_SLACK_S) == 1);
+    CHECK(gz_hn_lost_pay_final(NOW, 60, NOW + 10u, NOW + 60u + GZ_HN_LATE_SLACK_S - 1u) == 0);
+    CHECK(gz_hn_lost_pay_final(NOW, 60, NOW + 10u, NOW + 60u + GZ_HN_LATE_SLACK_S) == 1);
+    /* never by wrapping */
+    CHECK(gz_hn_lost_pay_final(UINT64_MAX - 10u, 60, 0, 1000) == 0);
+    CHECK(gz_hn_lost_pay_final(NOW, 60, UINT64_MAX - 100u, UINT64_MAX) == 0);
+    CHECK(gz_hn_lost_pay_final(NOW, 60, UINT64_MAX - GZ_HN_LATE_SLACK_S, UINT64_MAX) == 1);
+    /* the node refusing as unready, then knowing nothing: a failure (nothing started), not a lost request */
+    preimage_of(96, pre, hash);
+    start(&f, &h, 1);
+    CHECK(fn_add_payee(&f, payee_sec, pre, AMT_OUT, INV_C, ROUTE_FEE, 120, FN_SUCCEED, 0, &inv) == 0);
+    f.answer_node_unready = 1;
+    gz_hn_pay(&h, TIP, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
+    CHECK(r.state == GZ_HN_PAY_FAILED && r.cls == GZ_HN_NODE_UNREADY && f.node == 0);
 }
 
 /* ---- HN-T3, SIM-W4 at the port: no answer is never a failure (HN-1c) ---- */
@@ -349,7 +449,7 @@ static void hn_t3_no_answer(void)
     start(&f, &h, guard);
     CHECK(fn_add_payee(&f, payee_sec, pre, AMT_OUT, INV_C, ROUTE_FEE, 120, FN_SUCCEED, 0, &inv) == 0);
     f.lose_after = 1;
-    gz_hn_pay(&h, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
+    gz_hn_pay(&h, TIP, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
     L = member_side(&r, hash);
     if (GZ_PAY_RULE(GZ_PAY_RULE_HN_NO_ANSWER)) {
         CHECK(r.state == GZ_HN_PAY_SUCCEEDED && memcmp(r.preimage, pre, 32) == 0);
@@ -365,7 +465,7 @@ static void hn_t3_no_answer(void)
     start(&f, &h, guard);
     CHECK(fn_add_payee(&f, payee_sec, pre, AMT_OUT, INV_C, ROUTE_FEE, 120, FN_IN_FLIGHT, 0, &inv) == 0);
     f.lose_after = 1;
-    gz_hn_pay(&h, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
+    gz_hn_pay(&h, TIP, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
     if (GZ_PAY_RULE(GZ_PAY_RULE_HN_NO_ANSWER)) {
         CHECK(r.state == GZ_HN_PAY_IN_FLIGHT);
         fn_resolve(&f, hash, 1, 0);
@@ -389,16 +489,16 @@ static void hn_t3_no_answer(void)
     f.unreachable = 1;
     gz_hn_track(&h, hash, &r);
     CHECK(r.state == GZ_HN_PAY_NO_ANSWER);
-    gz_hn_pay(&h, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
+    gz_hn_pay(&h, TIP, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
     CHECK(r.state == GZ_HN_PAY_FAILED && r.cls == GZ_HN_NODE_UNREADY && f.pay_calls == 0);   /* nothing started */
     f.unreachable = 0;
     /* the node refuses as unready before starting: a failure, nothing paid */
     f.answer_node_unready = 1;
-    gz_hn_pay(&h, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
+    gz_hn_pay(&h, TIP, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
     CHECK(r.state == GZ_HN_PAY_FAILED && r.cls == GZ_HN_NODE_UNREADY && f.node == 0);
     CHECK(gz_hn_fail_code(r.cls) == GZ_PW_F_TEMPORARY_NODE_FAILURE);
     /* then it pays */
-    gz_hn_pay(&h, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
+    gz_hn_pay(&h, TIP, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
     CHECK(r.state == GZ_HN_PAY_SUCCEEDED && f.node == -50042000 && fn_paid_count(&f, hash) == 1);
     /* a track answer outside the four states is no answer, never a failure */
     port.track = odd_track;
@@ -411,14 +511,14 @@ static void hn_t3_no_answer(void)
     preimage_of(34, pre, hash);
     start(&f, &h, 1);
     CHECK(fn_add_payee(&f, payee_sec, pre, AMT_OUT, INV_C, ROUTE_FEE, 120, FN_IN_FLIGHT, 0, &inv) == 0);
-    gz_hn_pay(&h, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
+    gz_hn_pay(&h, TIP, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
     CHECK(r.state == GZ_HN_PAY_IN_FLIGHT && f.pay_calls == 1);
     f.track_blind = 1;
-    gz_hn_pay(&h, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
+    gz_hn_pay(&h, TIP, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
     CHECK(r.state == GZ_HN_PAY_IN_FLIGHT && f.pay_calls == 2 && f.n_pays == 1);   /* refused already_paid by the node */
     f.track_blind = 1;
     f.answer_node_unready = 1;
-    gz_hn_pay(&h, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
+    gz_hn_pay(&h, TIP, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
     CHECK(r.state == GZ_HN_PAY_IN_FLIGHT && f.n_pays == 1);
     fn_resolve(&f, hash, 1, 0);
     gz_hn_track(&h, hash, &r);
@@ -431,17 +531,17 @@ static void hn_t3_no_answer(void)
         uint8_t other[32];
         memcpy(other, hash, 32);
         other[0] ^= 1;
-        gz_hn_pay(&h, TIP, other, inv, AMT_OUT, RFL, 187, 60, &r);
+        gz_hn_pay(&h, TIP, TIP, other, inv, AMT_OUT, RFL, 187, 60, &r);
         CHECK(r.state == GZ_HN_PAY_FAILED && r.cls == GZ_HN_INVOICE_REFUSED && f.pay_calls == 0 && f.track_calls == 0);
-        gz_hn_pay(&h, TIP, hash, inv, AMT_OUT + 1u, RFL, 187, 60, &r);
+        gz_hn_pay(&h, TIP, TIP, hash, inv, AMT_OUT + 1u, RFL, 187, 60, &r);
         CHECK(r.state == GZ_HN_PAY_FAILED && r.cls == GZ_HN_INVOICE_REFUSED && f.pay_calls == 0);
-        gz_hn_pay(&h, TIP, hash, "lnbcrt1notaninvoice", AMT_OUT, RFL, 187, 60, &r);
+        gz_hn_pay(&h, TIP, TIP, hash, "lnbcrt1notaninvoice", AMT_OUT, RFL, 187, 60, &r);
         CHECK(r.state == GZ_HN_PAY_FAILED && r.cls == GZ_HN_INVOICE_REFUSED && f.pay_calls == 0 && f.node == 0);
         preimage_of(35, pre, hash);
         strcpy(f.info.network, "tb");   /* an outside invoice for another network */
         CHECK(fn_add_payee(&f, payee_sec, pre, AMT_OUT, INV_C, ROUTE_FEE, 120, FN_SUCCEED, 0, &inv) == 1);
         strcpy(f.info.network, NET);
-        gz_hn_pay(&h, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
+        gz_hn_pay(&h, TIP, TIP, hash, inv, AMT_OUT, RFL, 187, 60, &r);
         CHECK(r.state == GZ_HN_PAY_FAILED && r.cls == GZ_HN_INVOICE_REFUSED && f.pay_calls == 0 && f.node == 0);
     }
 }
@@ -462,7 +562,7 @@ static void hn_t4_readback(void)
     /* the honest hold: c_ext 84 = c_m 58 + Δ_ext 26 (signet's figures) */
     preimage_of(40, pre, hash);
     start(&f, &h, 1);
-    CHECK(gz_hn_hold_invoice(&h, TIP, hash, 30000000u, 600, 84, dh, inv, sizeof inv) == GZ_HN_OK);
+    CHECK(gz_hn_hold_invoice(&h, TIP, NOW, hash, 30000000u, 600, 84, dh, inv, sizeof inv) == GZ_HN_OK);
     CHECK(port.decode(port.ctx, inv, &d) == 0 && d.c == 84 && d.amount_msat == 30000000u && d.expiry_s == 600);
     CHECK(memcmp(d.payment_hash, hash, 32) == 0 && memcmp(d.payee_id, f.info.node_id, 33) == 0 && d.has_description_hash);
     CHECK(fn_hold(&f, hash)->state == GZ_HN_HELD_OPEN);
@@ -476,13 +576,13 @@ static void hn_t4_readback(void)
         if (k == 3) f.hold_long_expiry = 1;
         memset(inv, 'x', sizeof inv);
         if (GZ_PAY_RULE(GZ_PAY_RULE_HN_READBACK)) {
-            CHECK(gz_hn_hold_invoice(&h, TIP, hash, 30000000u, 600, 84, dh, inv, sizeof inv) == GZ_HN_INVOICE_REFUSED);
+            CHECK(gz_hn_hold_invoice(&h, TIP, NOW, hash, 30000000u, 600, 84, dh, inv, sizeof inv) == GZ_HN_INVOICE_REFUSED);
             /* refused, nothing returned, the hold ended cancelled at the node */
             CHECK(inv[0] == 0 && f.cancel_calls == 1 && fn_hold(&f, hash)->state == GZ_HN_HELD_CANCELLED);
         } else {
             /* the wrong invoice reaches the member (which PW-13 then refuses:
              * a refused receive, no loss) */
-            CHECK(gz_hn_hold_invoice(&h, TIP, hash, 30000000u, 600, 84, dh, inv, sizeof inv) == GZ_HN_OK);
+            CHECK(gz_hn_hold_invoice(&h, TIP, NOW, hash, 30000000u, 600, 84, dh, inv, sizeof inv) == GZ_HN_OK);
             CHECK(port.decode(port.ctx, inv, &d) == 0 && fn_hold(&f, hash)->state == GZ_HN_HELD_OPEN);
             if (k == 0) CHECK(d.c == 83);
         }
@@ -491,29 +591,49 @@ static void hn_t4_readback(void)
     /* the description hash: asked with one, or without: the invoice must match */
     preimage_of(46, pre, hash);
     start(&f, &h, 1);
-    CHECK(gz_hn_hold_invoice(&h, TIP, hash, 30000000u, 600, 84, NULL, inv, sizeof inv) == GZ_HN_OK);
+    CHECK(gz_hn_hold_invoice(&h, TIP, NOW, hash, 30000000u, 600, 84, NULL, inv, sizeof inv) == GZ_HN_OK);
     CHECK(port.decode(port.ctx, inv, &d) == 0 && !d.has_description_hash);
     /* a description hash not asked for, or another than asked: refused, cancelled */
     preimage_of(49, pre, hash);
     start(&f, &h, 1);
     f.hold_add_dh = 1;
-    CHECK(gz_hn_hold_invoice(&h, TIP, hash, 30000000u, 600, 84, NULL, inv, sizeof inv) == GZ_HN_INVOICE_REFUSED);
+    CHECK(gz_hn_hold_invoice(&h, TIP, NOW, hash, 30000000u, 600, 84, NULL, inv, sizeof inv) == GZ_HN_INVOICE_REFUSED);
     CHECK(inv[0] == 0 && fn_hold(&f, hash)->state == GZ_HN_HELD_CANCELLED);
     preimage_of(39, pre, hash);
     start(&f, &h, 1);
     f.hold_other_dh = 1;
-    CHECK(gz_hn_hold_invoice(&h, TIP, hash, 30000000u, 600, 84, dh, inv, sizeof inv) == GZ_HN_INVOICE_REFUSED);
+    CHECK(gz_hn_hold_invoice(&h, TIP, NOW, hash, 30000000u, 600, 84, dh, inv, sizeof inv) == GZ_HN_INVOICE_REFUSED);
     CHECK(inv[0] == 0 && fn_hold(&f, hash)->state == GZ_HN_HELD_CANCELLED);
     /* a node with another key than the one confirmed signs it: refused */
     preimage_of(47, pre, hash);
     start(&f, &h, 1);
     memcpy(f.node_sec, node2_sec, 32);   /* the node signs with a key other than the one it reports */
-    CHECK(gz_hn_hold_invoice(&h, TIP, hash, 30000000u, 600, 84, dh, inv, sizeof inv) == GZ_HN_INVOICE_REFUSED);
+    CHECK(gz_hn_hold_invoice(&h, TIP, NOW, hash, 30000000u, 600, 84, dh, inv, sizeof inv) == GZ_HN_INVOICE_REFUSED);
     CHECK(inv[0] == 0 && fn_hold(&f, hash)->state == GZ_HN_HELD_CANCELLED);
+    /* review A of #279, L-3: the hold made but its answer lost: cancelled at once */
+    preimage_of(37, pre, hash);
+    start(&f, &h, 1);
+    f.hold_lose_after = 1;
+    CHECK(gz_hn_hold_invoice(&h, TIP, NOW, hash, 30000000u, 600, 84, dh, inv, sizeof inv) == GZ_HN_NODE_UNREADY);
+    CHECK(inv[0] == 0 && f.cancel_calls == 1 && fn_hold(&f, hash)->state == GZ_HN_HELD_CANCELLED);
+    /* L-4: an invoice dated 31 s after the host's clock is refused and
+     * cancelled; with the host's clock 1 s later it is within the slack */
+    preimage_of(38, pre, hash);
+    start(&f, &h, 1);
+    f.hold_future_ts = 1;
+    CHECK(gz_hn_hold_invoice(&h, TIP, NOW, hash, 30000000u, 600, 84, dh, inv, sizeof inv) == GZ_HN_INVOICE_REFUSED);
+    CHECK(inv[0] == 0 && fn_hold(&f, hash)->state == GZ_HN_HELD_CANCELLED);
+    preimage_of(36, pre, hash);
+    f.hold_future_ts = 1;
+    CHECK(gz_hn_hold_invoice(&h, TIP, NOW + 1u, hash, 30000000u, 600, 84, dh, inv, sizeof inv) == GZ_HN_OK);
+    CHECK(port.decode(port.ctx, inv, &d) == 0 && d.timestamp == NOW + 31u);
+    preimage_of(35, pre, hash);   /* a clock at the top of 64 bits: refused, not wrapped */
+    CHECK(gz_hn_hold_invoice(&h, TIP, UINT64_MAX - 10u, hash, 30000000u, 600, 84, dh, inv, sizeof inv) ==
+          GZ_HN_INVOICE_REFUSED);
     /* a buffer too small for the string: the call fails, nothing returned */
     preimage_of(48, pre, hash);
     start(&f, &h, 1);
-    CHECK(gz_hn_hold_invoice(&h, TIP, hash, 30000000u, 600, 84, dh, inv, 64) == GZ_HN_NODE_UNREADY && inv[0] == 0);
+    CHECK(gz_hn_hold_invoice(&h, TIP, NOW, hash, 30000000u, 600, 84, dh, inv, 64) == GZ_HN_NODE_UNREADY && inv[0] == 0);
 }
 
 /* ---- HN-T5: settle and cancel are idempotent (HN-4a, HN-5a) ---- */
@@ -531,7 +651,7 @@ static void hn_t5_idempotent(void)
     preimage_of(52, pre3, hash3);
     memset(unknown, 0x77, 32);
     /* a public payer pays 30,000 sat; the member released; the host settles twice */
-    CHECK(gz_hn_hold_invoice(&h, TIP, hash, 30000000u, 600, 84, NULL, inv, sizeof inv) == GZ_HN_OK);
+    CHECK(gz_hn_hold_invoice(&h, TIP, NOW, hash, 30000000u, 600, 84, NULL, inv, sizeof inv) == GZ_HN_OK);
     CHECK(gz_hn_held_status(&h, hash, &st) == GZ_HN_OK && st.state == GZ_HN_HELD_OPEN);
     fn_hold_paid(&f, hash, 30000000u, TIP + 200u);
     CHECK(gz_hn_held_status(&h, hash, &st) == GZ_HN_OK && st.state == GZ_HN_HELD_ACCEPTED);
@@ -542,14 +662,14 @@ static void hn_t5_idempotent(void)
     CHECK(gz_hn_cancel(&h, hash) == GZ_HN_OK && f.payer == -30000000 && fn_hold(&f, hash)->state == GZ_HN_HELD_SETTLED);
     /* cancel of an unknown hash, and of one cancelled already */
     CHECK(gz_hn_cancel(&h, unknown) == GZ_HN_OK);
-    CHECK(gz_hn_hold_invoice(&h, TIP, hash2, 10000000u, 600, 84, NULL, inv, sizeof inv) == GZ_HN_OK);
+    CHECK(gz_hn_hold_invoice(&h, TIP, NOW, hash2, 10000000u, 600, 84, NULL, inv, sizeof inv) == GZ_HN_OK);
     fn_hold_paid(&f, hash2, 10000000u, TIP + 200u);
     CHECK(f.payer == -40000000);
     CHECK(gz_hn_cancel(&h, hash2) == GZ_HN_OK && f.payer == -30000000);
     CHECK(gz_hn_cancel(&h, hash2) == GZ_HN_OK && f.payer == -30000000 && f.node == 30000000);
     /* the node cancels on its own at h_ext − K_node; the late settle is the
      * host's loss, reported cancelled */
-    CHECK(gz_hn_hold_invoice(&h, TIP, hash3, 20000000u, 600, 84, NULL, inv, sizeof inv) == GZ_HN_OK);
+    CHECK(gz_hn_hold_invoice(&h, TIP, NOW, hash3, 20000000u, 600, 84, NULL, inv, sizeof inv) == GZ_HN_OK);
     fn_hold_paid(&f, hash3, 20000000u, TIP + 200u);
     fn_tip(&f, TIP + 189u);
     CHECK(fn_hold(&f, hash3)->state == GZ_HN_HELD_ACCEPTED);
@@ -573,13 +693,13 @@ static void hn_t5_idempotent(void)
         CHECK(gz_hn_start(&r, &port, NET, f.info.node_id, 0) == GZ_HN_OK);
         f.info.tip = TIP;
         CHECK(gz_hn_settle(&r, pre) == GZ_HN_NODE_UNREADY);
-        CHECK(gz_hn_hold_invoice(&r, TIP, unknown, 1000u, 600, 84, NULL, inv, sizeof inv) == GZ_HN_NODE_UNREADY);
-        gz_hn_pay(&r, TIP, hash4, oinv, AMT_OUT, RFL, 187, 60, &pr);
+        CHECK(gz_hn_hold_invoice(&r, TIP, NOW, unknown, 1000u, 600, 84, NULL, inv, sizeof inv) == GZ_HN_NODE_UNREADY);
+        gz_hn_pay(&r, TIP, TIP, hash4, oinv, AMT_OUT, RFL, 187, 60, &pr);
         CHECK(pr.state == GZ_HN_PAY_FAILED && pr.cls == GZ_HN_NODE_UNREADY && f.pay_calls == 0 && f.node == 30000000);
         CHECK(gz_hn_cancel(&r, unknown) == GZ_HN_OK);
         gz_hn_records_current(&r);
         CHECK(gz_hn_settle(&r, pre) == GZ_HN_OK);
-        gz_hn_pay(&r, TIP, hash4, oinv, AMT_OUT, RFL, 187, 60, &pr);
+        gz_hn_pay(&r, TIP, TIP, hash4, oinv, AMT_OUT, RFL, 187, 60, &pr);
         CHECK(pr.state == GZ_HN_PAY_SUCCEEDED && f.node == 30000000 - 50042000);
     }
 }
@@ -604,7 +724,7 @@ static void hn_t6_ready(void)
     start(&f, &h, guard);
     CHECK(fn_add_payee(&f, payee_sec, pre, AMT_OUT, INV_C, ROUTE_FEE, x.limit, FN_SUCCEED, 0, &oinv) == 0);
     f.info.tip = TIP + 3u;
-    gz_hn_pay(&h, TIP, hash, oinv, AMT_OUT, RFL, x.limit, 60, &r);
+    gz_hn_pay(&h, TIP, TIP, hash, oinv, AMT_OUT, RFL, x.limit, 60, &r);
     L = member_side(&r, hash);
     if (GZ_PAY_RULE(GZ_PAY_RULE_HN_READY)) {
         CHECK(r.state == GZ_HN_PAY_FAILED && r.cls == GZ_HN_NODE_UNREADY && f.pay_calls == 0);
@@ -620,6 +740,31 @@ static void hn_t6_ready(void)
         CHECK(secret_at > x.add.cltv_expiry - 52u && f.node == -50042000);
     }
     if (!GZ_PAY_RULE(GZ_PAY_RULE_HN_READY)) return;
+    /* review A of #279, L-2: the limit counted at equal tips (187), the
+     * node's tip 2 higher at the call: the limit handed over is 185, so the
+     * node's expiry stays at h_in − Δ_pay */
+    preimage_of(67, pre, hash);
+    x = quoted(hash, TIP);
+    start(&f, &h, 1);
+    CHECK(fn_add_payee(&f, payee_sec, pre, AMT_OUT, INV_C, ROUTE_FEE, x.limit, FN_SUCCEED, 0, &oinv) == 0);
+    f.info.tip = TIP + 2u;
+    gz_hn_pay(&h, TIP, TIP, hash, oinv, AMT_OUT, RFL, x.limit, 60, &r);
+    CHECK(r.state == GZ_HN_PAY_FAILED && r.cls == GZ_HN_NO_ROUTE && f.node == 0);   /* a route of 187 no longer fits */
+    preimage_of(68, pre, hash);
+    start(&f, &h, 1);
+    CHECK(fn_add_payee(&f, payee_sec, pre, AMT_OUT, INV_C, ROUTE_FEE, x.limit - 2u, FN_SUCCEED, 0, &oinv) == 0);
+    f.info.tip = TIP + 2u;
+    gz_hn_pay(&h, TIP, TIP, hash, oinv, AMT_OUT, RFL, x.limit, 60, &r);
+    CHECK(r.state == GZ_HN_PAY_SUCCEEDED && f.pays[0].expiry == x.add.cltv_expiry - 76u);
+    /* a limit the move would take to 0: refused, nothing asked */
+    preimage_of(69, pre, hash);
+    start(&f, &h, 1);
+    CHECK(fn_add_payee(&f, payee_sec, pre, AMT_OUT, INV_C, ROUTE_FEE, 1, FN_SUCCEED, 0, &oinv) == 0);
+    f.info.tip = TIP + 2u;
+    gz_hn_pay(&h, TIP, TIP, hash, oinv, AMT_OUT, RFL, 2, 60, &r);
+    CHECK(r.state == GZ_HN_PAY_FAILED && r.cls == GZ_HN_NODE_UNREADY && f.pay_calls == 0 && f.track_calls == 0);
+    gz_hn_pay(&h, TIP, TIP, hash, oinv, AMT_OUT, RFL, 3, 60, &r);
+    CHECK(r.state == GZ_HN_PAY_SUCCEEDED && f.pays[0].expiry == TIP + 3u);
     /* 3 behind, unsynced: pay and hold refused, track, settle, cancel served */
     {
         static const struct { int32_t skew; uint8_t synced; uint8_t ok; } t[] = {
@@ -644,7 +789,7 @@ static void hn_t6_ready(void)
             } else {
                 limit = 187;
             }
-            gz_hn_pay(&h, TIP, hash, oinv, AMT_OUT, RFL, limit, 60, &r);
+            gz_hn_pay(&h, TIP, f.info.tip > TIP ? f.info.tip : TIP, hash, oinv, AMT_OUT, RFL, limit, 60, &r);
             if (t[i].ok) {
                 CHECK(r.state == GZ_HN_PAY_SUCCEEDED && f.node == -50042000);
                 /* at the whole limit, the node's expiry never after h_in − Δ_pay */
@@ -652,7 +797,7 @@ static void hn_t6_ready(void)
                 if (t[i].skew > 0) CHECK(f.pays[0].expiry == x.add.cltv_expiry - 76u);
             } else {
                 CHECK(r.state == GZ_HN_PAY_FAILED && r.cls == GZ_HN_NODE_UNREADY && f.pay_calls == 0 && f.node == 0);
-                CHECK(gz_hn_hold_invoice(&h, TIP, hash, 1000u, 600, 84, NULL, inv, sizeof inv) == GZ_HN_NODE_UNREADY);
+                CHECK(gz_hn_hold_invoice(&h, TIP, NOW, hash, 1000u, 600, 84, NULL, inv, sizeof inv) == GZ_HN_NODE_UNREADY);
                 CHECK(f.n_holds == 0);
                 gz_hn_track(&h, hash, &r);
                 CHECK(r.state == GZ_HN_PAY_UNKNOWN);
@@ -668,14 +813,14 @@ static void hn_t6_ready(void)
     CHECK(fn_add_payee(&f, payee_sec, pre, AMT_OUT, INV_C, ROUTE_FEE, 120, FN_SUCCEED, 0, &oinv) == 0);
     CHECK(gz_hn_start(&h, &port, NET, NULL, 1) == GZ_HN_NODE_UNREADY && h.wrong_network);
     gz_hn_confirm_node_id(&h);   /* no confirmation lifts it */
-    gz_hn_pay(&h, TIP, hash, oinv, AMT_OUT, RFL, 187, 60, &r);
+    gz_hn_pay(&h, TIP, TIP, hash, oinv, AMT_OUT, RFL, 187, 60, &r);
     CHECK(r.state == GZ_HN_PAY_FAILED && r.cls == GZ_HN_NODE_UNREADY && f.pay_calls == 0 && f.track_calls == 0);
-    CHECK(gz_hn_hold_invoice(&h, TIP, hash, 1000u, 600, 84, NULL, inv, sizeof inv) == GZ_HN_NODE_UNREADY);
+    CHECK(gz_hn_hold_invoice(&h, TIP, NOW, hash, 1000u, 600, 84, NULL, inv, sizeof inv) == GZ_HN_NODE_UNREADY);
     /* the node switches networks after start: refused at the call */
     start(&f, &h, 1);
     CHECK(fn_add_payee(&f, payee_sec, pre, AMT_OUT, INV_C, ROUTE_FEE, 120, FN_SUCCEED, 0, &oinv) == 0);
     strcpy(f.info.network, "tb");
-    gz_hn_pay(&h, TIP, hash, oinv, AMT_OUT, RFL, 187, 60, &r);
+    gz_hn_pay(&h, TIP, TIP, hash, oinv, AMT_OUT, RFL, 187, 60, &r);
     CHECK(r.state == GZ_HN_PAY_FAILED && r.cls == GZ_HN_NODE_UNREADY && f.pay_calls == 0);
     /* HN-7b: the node's key changed between two starts: stopped until the
      * operator confirms; then served */
@@ -688,12 +833,12 @@ static void hn_t6_ready(void)
         CHECK(fn_add_payee(&f, payee_sec, pre, AMT_OUT, INV_C, ROUTE_FEE, 120, FN_SUCCEED, 0, &oinv) == 0);
         CHECK(gz_hn_start(&h, &port, NET, old_id, 1) == GZ_HN_NODE_UNREADY && h.id_changed);
         CHECK(memcmp(h.node_id, old_id, 33) == 0);
-        gz_hn_pay(&h, TIP, hash, oinv, AMT_OUT, RFL, 187, 60, &r);
+        gz_hn_pay(&h, TIP, TIP, hash, oinv, AMT_OUT, RFL, 187, 60, &r);
         CHECK(r.state == GZ_HN_PAY_FAILED && r.cls == GZ_HN_NODE_UNREADY && f.pay_calls == 0);
-        CHECK(gz_hn_hold_invoice(&h, TIP, hash, 1000u, 600, 84, NULL, inv, sizeof inv) == GZ_HN_NODE_UNREADY);
+        CHECK(gz_hn_hold_invoice(&h, TIP, NOW, hash, 1000u, 600, 84, NULL, inv, sizeof inv) == GZ_HN_NODE_UNREADY);
         gz_hn_confirm_node_id(&h);
         CHECK(memcmp(h.node_id, f.info.node_id, 33) == 0);
-        gz_hn_pay(&h, TIP, hash, oinv, AMT_OUT, RFL, 187, 60, &r);
+        gz_hn_pay(&h, TIP, TIP, hash, oinv, AMT_OUT, RFL, 187, 60, &r);
         CHECK(r.state == GZ_HN_PAY_SUCCEEDED && f.node == -50042000);
         /* a changed key stays stopped until confirmed, even if the node goes back to the old one */
         start(&f, &h, 1);
@@ -745,7 +890,7 @@ static void hn_t8_hold_due(void)
     /* the member silent: at hold_max_s the host cancels, the payer refunded */
     preimage_of(80, pre, hash);
     start(&f, &h, 1);
-    CHECK(gz_hn_hold_invoice(&h, TIP, hash, 30000000u, 600, 84, NULL, inv, sizeof inv) == GZ_HN_OK);
+    CHECK(gz_hn_hold_invoice(&h, TIP, NOW, hash, 30000000u, 600, 84, NULL, inv, sizeof inv) == GZ_HN_OK);
     fn_hold_paid(&f, hash, 30000000u, h_ext);
     CHECK(f.payer == -30000000 && fn_hold(&f, hash)->state == GZ_HN_HELD_ACCEPTED);
     if (gz_hn_hold_due(NOW, NOW + 61u, 60, TIP, h_ext, 26, 58)) CHECK(gz_hn_cancel(&h, hash) == GZ_HN_OK);
@@ -775,7 +920,11 @@ int main(void)
         RUN_COUNTED(hn_t5_idempotent);
     }
     if (FOR_RULE(GZ_PAY_RULE_HN_LIMITS)) RUN_COUNTED(sim_w2_limits);
-    if (FOR_RULE(GZ_PAY_RULE_HN_TRACK)) RUN_COUNTED(hn_t1_restart);
+    if (FOR_RULE(GZ_PAY_RULE_HN_TRACK)) {
+        RUN_COUNTED(hn_t1_restart);
+        RUN_COUNTED(hn_t1_track_lost);
+    }
+    if (FOR_RULE(GZ_PAY_RULE_HN_LOST)) RUN_COUNTED(hn_l1_late_pay);
     if (FOR_RULE(GZ_PAY_RULE_HN_NO_ANSWER)) RUN_COUNTED(hn_t3_no_answer);
     if (FOR_RULE(GZ_PAY_RULE_HN_READBACK)) RUN_COUNTED(hn_t4_readback);
     if (FOR_RULE(GZ_PAY_RULE_HN_READY)) RUN_COUNTED(hn_t6_ready);

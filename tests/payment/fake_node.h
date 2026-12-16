@@ -71,6 +71,10 @@ typedef struct {
     uint8_t hold_bad_c, hold_bad_amt, hold_bad_hash, hold_long_expiry;   /* the next hold invoice wrong */
     uint8_t answer_node_unready;   /* the next pay answers node_unready without starting */
     uint8_t track_blind;           /* the next track answers unknown whatever the node holds */
+    uint8_t track_lost;            /* the next track gives no answer and has no effect; pay still works */
+    uint8_t pay_late;              /* the next pay gives no answer and takes effect only at fn_deliver_late */
+    uint8_t hold_lose_after;       /* the next hold invoice is made, its answer lost */
+    uint8_t hold_future_ts;        /* the next hold invoice dated 31 s after the fake's clock */
     uint8_t hold_add_dh, hold_other_dh;   /* the next hold invoice carries a description hash not asked, or another */
     /* the world */
     fn_payee_t payees[FN_MAX];
@@ -84,6 +88,12 @@ typedef struct {
     /* counters */
     uint32_t violations;           /* guard off: what a real node would have refused */
     uint32_t pay_calls, track_calls, cancel_calls;
+    struct {                       /* the late request (pay_late) */
+        int pending;
+        char inv[FN_INV_LEN];
+        uint64_t amt_msat, fee_limit_msat;
+        uint32_t cltv_limit, max_parts;
+    } late;
     uint32_t calls_log[16];        /* the order of pay (1) and track (2) calls */
     uint32_t n_log;
 } fake_node_t;
@@ -98,6 +108,9 @@ gz_hn_port_t fn_port(fake_node_t *f);
 int fn_add_payee(fake_node_t *f, const uint8_t payee_sec[32], const uint8_t preimage[32], uint64_t amt_msat,
                  uint32_t c, uint64_t route_fee_msat, uint32_t route_cltv, uint8_t script, uint8_t fail_cls,
                  const char **inv);
+/* The request held back by pay_late reaches the node now and takes effect
+ * as a pay call would; 1 if there was one. */
+int fn_deliver_late(fake_node_t *f);
 /* An in-flight payment ends: succeeded (money moves) or failed with cls. */
 void fn_resolve(fake_node_t *f, const uint8_t hash[32], int succeed, uint8_t cls);
 /* The public payer pays hold invoice `hash` (amt_msat in total, lowest expiry h_ext). */

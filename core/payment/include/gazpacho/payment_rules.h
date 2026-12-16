@@ -52,7 +52,10 @@ enum {
     GZ_PAY_RULE_HN_LIMITS = 24,  /* HN-1b: the fee and CLTV limits passed as hard limits; no pay without them */
     GZ_PAY_RULE_HN_NO_ANSWER = 25, /* HN-1c: no answer is never a failure; track decides */
     GZ_PAY_RULE_HN_READBACK = 26,  /* HN-3b: the hold invoice read back, every field the engine's */
-    GZ_PAY_RULE_HN_READY = 27      /* HN-7a: the node on our network and key, synced, its tip within 2 blocks */
+    GZ_PAY_RULE_HN_READY = 27,     /* HN-7a: the node on our network and key, synced, its tip within 2 blocks; the
+                                      limit recounted from the node's tip at the call (review A of #279, L-2) */
+    GZ_PAY_RULE_HN_LOST = 28       /* review A of #279, L-1: a pay that got no answer is not "never started" on
+                                      track's unknown; a late request may still pay */
 };
 
 #endif

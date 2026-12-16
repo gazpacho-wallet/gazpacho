@@ -33,6 +33,8 @@ extern "C" {
 
 #define GZ_HN_TIP_SKEW 2u          /* HN-7a: the node's tip within 2 blocks of the host's counted tip */
 #define GZ_HN_HOLD_MAX_S 600u      /* HN-9b, payment.md PW-16: hold_max_s is never above 600 s */
+#define GZ_HN_CLOCK_SLACK_S 30u    /* HN-3b: a hold invoice's timestamp at most 30 s after the host's clock */
+#define GZ_HN_LATE_SLACK_S 600u    /* a lost pay request may still start until its invoice expired, plus 10 min [U] */
 #define GZ_HN_NETWORK_LEN 8u       /* the BOLT 11 currency prefix ("bc", "tb", "tbs", "bcrt", ...), NUL-terminated */
 
 /* host-node.md 3: the classes every node error maps to */
@@ -162,21 +164,35 @@ uint8_t gz_hn_ready(const gz_hn_t *h, uint32_t host_tip, gz_hn_info_t *info);
 
 /* HN-1 with HN-1a, HN-1b, HN-1c: pay `invoice` for `payment_hash`, exactly
  * `amt_msat`, within `fee_limit_msat` and `cltv_limit` (blocks from the
- * node's tip; payment.md PW-8 step 5), in one part. In order:
+ * node's tip; payment.md PW-8 step 5), in one part. `limit_tip` is the tip
+ * the limit was counted from (max(tip, node tip) at PW-8 step 5): if the
+ * node's tip has moved past it, the limit is lowered by the difference, so
+ * the node's expiry stays at most h_in − Δ_pay (review A of #279, L-2). In
+ * order:
  *   - refused GZ_HN_NODE_UNREADY, nothing asked of the node, when the
  *     adapter cannot enforce the limits, the records are not proved current,
- *     or gz_hn_ready fails;
+ *     gz_hn_ready fails, or the lowered limit would be 0;
  *   - the invoice decoded by the node must name `payment_hash` and
  *     `amt_msat` on the wallet's network, else GZ_HN_INVOICE_REFUSED;
  *   - `track` first, always: a payment the node knows (in flight, succeeded
  *     or failed) is reported and never started again; no answer: NO_ANSWER;
  *   - then `pay`. No answer, `already_paid` or `node_unready` from the call:
- *     `track` decides; a failure is reported only when the node itself says
- *     the payment failed, or that it never started one.
+ *     `track` decides. A failure is reported only when the node itself says
+ *     the payment failed, or answered node_unready and then knows none.
+ *     A pay that got no answer, followed by track's `unknown`, is NO_ANSWER,
+ *     never UNKNOWN: the request may still reach the node late (review A of
+ *     #279, L-1). The engine keeps tracking and neither fails the member
+ *     back nor pays again until track answers or gz_hn_lost_pay_final.
  * The result is never FAILED for a payment the node may still make. */
-void gz_hn_pay(const gz_hn_t *h, uint32_t host_tip, const uint8_t payment_hash[32], const char *invoice,
-               uint64_t amt_msat, uint64_t fee_limit_msat, uint32_t cltv_limit, uint32_t timeout_s,
-               gz_hn_pay_res_t *out);
+void gz_hn_pay(const gz_hn_t *h, uint32_t host_tip, uint32_t limit_tip, const uint8_t payment_hash[32],
+               const char *invoice, uint64_t amt_msat, uint64_t fee_limit_msat, uint32_t cltv_limit,
+               uint32_t timeout_s, gz_hn_pay_res_t *out);
+/* After a pay sent at `sent_at` got no answer: 1 once a track's `unknown`
+ * means the node can no longer start it, that is when `now` is at least
+ * GZ_HN_LATE_SLACK_S past both the invoice's expiry (`inv_expires_at`,
+ * timestamp + expiry) and sent_at + timeout_s. A node refuses to start a
+ * payment of an expired invoice [U, HN-OP-1]. */
+int gz_hn_lost_pay_final(uint64_t sent_at, uint32_t timeout_s, uint64_t inv_expires_at, uint64_t now);
 /* HN-2: as the node answers (NO_ANSWER when none). */
 void gz_hn_track(const gz_hn_t *h, const uint8_t payment_hash[32], gz_hn_pay_res_t *out);
 
@@ -184,12 +200,15 @@ void gz_hn_track(const gz_hn_t *h, const uint8_t payment_hash[32], gz_hn_pay_res
  * `payment_hash`, `amt_msat`, at most `expiry_s`, min_final_cltv_expiry_delta
  * exactly `c_ext`, `description_hash` (32 bytes, or NULL). The string the
  * node returns is decoded again and refused unless every field is the
- * engine's, the payee the confirmed key and the network the wallet's; a
- * refused one is cancelled at the node at once. GZ_HN_OK with `out`
- * NUL-terminated; else the class (`out` emptied): GZ_HN_NODE_UNREADY when
- * not ready (nothing asked) or no answer came. */
-uint8_t gz_hn_hold_invoice(const gz_hn_t *h, uint32_t host_tip, const uint8_t payment_hash[32], uint64_t amt_msat,
-                           uint64_t expiry_s, uint32_t c_ext, const uint8_t *description_hash, char *out, size_t cap);
+ * engine's, its timestamp at most `now` + GZ_HN_CLOCK_SLACK_S, the payee the
+ * confirmed key and the network the wallet's; a refused one is cancelled at
+ * the node at once, and so is one whose answer was lost (review A of #279,
+ * L-3, L-4). GZ_HN_OK with `out` NUL-terminated; else the class (`out`
+ * emptied): GZ_HN_NODE_UNREADY when not ready (nothing asked) or no answer
+ * came. */
+uint8_t gz_hn_hold_invoice(const gz_hn_t *h, uint32_t host_tip, uint64_t now, const uint8_t payment_hash[32],
+                           uint64_t amt_msat, uint64_t expiry_s, uint32_t c_ext, const uint8_t *description_hash,
+                           char *out, size_t cap);
 /* HN-4, HN-4a: GZ_HN_OK (settled, also when already settled), GZ_HN_CANCELLED
  * (the node had cancelled it: the host's loss, which the engine journals),
  * GZ_HN_NODE_UNREADY before the records are proved current or when no

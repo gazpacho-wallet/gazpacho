@@ -13,17 +13,17 @@ pay-node-hn-ready-ahead	core/payment/pay_node.c	if ((uint64_t)in.tip > (uint64_t
 pay-node-hn-ready-behind	core/payment/pay_node.c	(uint64_t)host_tip > (uint64_t)in.tip + GZ_HN_TIP_SKEW)	(uint64_t)host_tip > (uint64_t)in.tip + GZ_HN_TIP_SKEW + 1u)
 pay-node-hn-track-badstate	core/payment/pay_node.c	r.state != GZ_HN_PAY_UNKNOWN)\n        return;	r.state != GZ_HN_PAY_UNKNOWN && 0)\n        return;
 pay-node-hn-pay-records	core/payment/pay_node.c	if (!h->records_current) return;	;
-pay-node-hn-pay-ready	core/payment/pay_node.c	if (gz_hn_ready(h, host_tip, NULL) != GZ_HN_OK) return;\n    /* the string	if (gz_hn_ready(h, host_tip, NULL) != GZ_HN_OK && 0) return;\n    /* the string
+pay-node-hn-pay-ready	core/payment/pay_node.c	if (gz_hn_ready(h, host_tip, &in) != GZ_HN_OK) return;	if (gz_hn_ready(h, host_tip, &in) != GZ_HN_OK && 0) return;
 pay-node-hn-pay-decode-hash	core/payment/pay_node.c	memcmp(d.payment_hash, payment_hash, 32) != 0 || d.amount_msat != amt_msat) {	d.amount_msat != amt_msat) {
 pay-node-hn-pay-decode-amt	core/payment/pay_node.c	|| d.amount_msat != amt_msat) {	) {
 pay-node-hn-pay-decode-net	core/payment/pay_node.c	h->port->decode(h->port->ctx, invoice, &d) != 0 || !net_eq(d.network, h->network) ||	h->port->decode(h->port->ctx, invoice, &d) != 0 ||
-pay-node-hn-pay-track-known	core/payment/pay_node.c	if (out->state != GZ_HN_PAY_UNKNOWN) return;	if (out->state == GZ_HN_PAY_SUCCEEDED) return;
+pay-node-hn-pay-track-known	core/payment/pay_node.c	if (out->state != GZ_HN_PAY_UNKNOWN) return;	if (out->state == GZ_HN_PAY_SUCCEEDED) return;	1
 pay-node-hn-pay-parts	core/payment/pay_node.c	fee_limit_msat, cltv_limit, 1, timeout_s, &r);	fee_limit_msat, cltv_limit, 2, timeout_s, &r);
 pay-node-hn-pay-fee-limit	core/payment/pay_node.c	rc = h->port->pay(h->port->ctx, invoice, amt_msat, fee_limit_msat, cltv_limit,	rc = h->port->pay(h->port->ctx, invoice, amt_msat, fee_limit_msat + 1u, cltv_limit,
 pay-node-hn-pay-cltv-limit	core/payment/pay_node.c	amt_msat, fee_limit_msat, cltv_limit, 1,	amt_msat, fee_limit_msat, cltv_limit + 1u, 1,
 pay-node-hn-pay-already-final	core/payment/pay_node.c	r.cls != GZ_HN_ALREADY_PAID && r.cls != GZ_HN_NODE_UNREADY) {	r.cls != GZ_HN_NODE_UNREADY) {
 pay-node-hn-pay-unready-final	core/payment/pay_node.c	&& r.cls != GZ_HN_ALREADY_PAID && r.cls != GZ_HN_NODE_UNREADY) {	&& r.cls != GZ_HN_ALREADY_PAID) {
-pay-node-hn-pay-unready-track	core/payment/pay_node.c	if (out->state == GZ_HN_PAY_UNKNOWN && rc == 0 && r.state == GZ_HN_PAY_FAILED && r.cls == GZ_HN_NODE_UNREADY)	if (0)
+pay-node-hn-pay-unready-track	core/payment/pay_node.c	if (rc == 0 && r.state == GZ_HN_PAY_FAILED && r.cls == GZ_HN_NODE_UNREADY)\n        res_failed(out, GZ_HN_NODE_UNREADY);	if (0)\n        res_failed(out, GZ_HN_NODE_UNREADY);
 pay-node-hn-hold-records	core/payment/pay_node.c	if (!h->records_current || gz_hn_ready(h, host_tip, NULL) != GZ_HN_OK) return GZ_HN_NODE_UNREADY;	if (gz_hn_ready(h, host_tip, NULL) != GZ_HN_OK) return GZ_HN_NODE_UNREADY;
 pay-node-hn-hold-ready	core/payment/pay_node.c	if (!h->records_current || gz_hn_ready(h, host_tip, NULL) != GZ_HN_OK) return GZ_HN_NODE_UNREADY;	if (!h->records_current || (gz_hn_ready(h, host_tip, NULL) != GZ_HN_OK && 0)) return GZ_HN_NODE_UNREADY;
 pay-node-hn-hold-c	core/payment/pay_node.c	|| d.c != c_ext ||	||
@@ -33,7 +33,7 @@ pay-node-hn-hold-hash	core/payment/pay_node.c	!net_eq(d.network, h->network) || 
 pay-node-hn-hold-payee	core/payment/pay_node.c	bad = bad || memcmp(d.payee_id, h->node_id, 33) != 0;	;
 pay-node-hn-hold-dh	core/payment/pay_node.c	bad = bad || !d.has_description_hash || memcmp(d.description_hash, description_hash, 32) != 0;	;
 pay-node-hn-hold-nodh	core/payment/pay_node.c	        bad = bad || d.has_description_hash;	        bad = bad || 0;
-pay-node-hn-hold-cancel	core/payment/pay_node.c	(void)h->port->cancel(h->port->ctx, payment_hash, &ignored);	(void)ignored;
+pay-node-hn-hold-cancel	core/payment/pay_node.c	(void)h->port->cancel(h->port->ctx, payment_hash, &ignored);	(void)ignored;	2
 pay-node-hn-hold-clear	core/payment/pay_node.c	    out[0] = 0;\n    (void)h->port->cancel	    (void)h->port->cancel
 pay-node-hn-settle-records	core/payment/pay_node.c	!preimage || !h->records_current) return GZ_HN_NODE_UNREADY;	!preimage) return GZ_HN_NODE_UNREADY;
 pay-node-hn-settle-noanswer	core/payment/pay_node.c	if (h->port->settle(h->port->ctx, preimage, &cls) != 0) return GZ_HN_NODE_UNREADY;	if (h->port->settle(h->port->ctx, preimage, &cls) != 0) return GZ_HN_OK;
@@ -54,3 +54,18 @@ pay-node-ext-expiry-wrap	core/payment/pay_ext.c	if (now > UINT64_MAX - GZ_PW_QUO
 # equivalent pay-node-hn-confirm-wrongnet: gz_hn_ready refuses a port with wrong_network set whatever the confirmed key; the check in confirm is defence in depth
 # equivalent pay-node-ext-expiry-wrap: without the guard now + QUOTE_TTL + slack wraps to a small bound, which refuses the quote too (fail closed either way)
 # equivalent pay-node-hn-due-clock: with the clock before accepted_at the unsigned now − accepted_at wraps above any max_s, so the hold is due either way; the explicit test states the intent
+# Fix round 1 (review A of #279): M-2's lost track (the reviewer's m1), L-1's lost pay, L-2's recount, L-3, L-4.
+pay-node-hn-pay-track-noanswer-pays	core/payment/pay_node.c	if (out->state != GZ_HN_PAY_UNKNOWN) return;   /* in flight	if (out->state != GZ_HN_PAY_UNKNOWN && out->state != GZ_HN_PAY_NO_ANSWER) return;   /* in flight
+pay-node-hn-pay-lost-unknown	core/payment/pay_node.c	else if (GZ_PAY_RULE(GZ_PAY_RULE_HN_LOST))	else if (0)
+pay-node-hn-pay-lost-after-unready	core/payment/pay_node.c	if (out->state != GZ_HN_PAY_UNKNOWN) return;\n    if (rc == 0	if (0) return;\n    if (rc == 0
+pay-node-hn-pay-recount	core/payment/pay_node.c	cltv_limit -= in.tip - limit_tip;	;
+pay-node-hn-pay-recount-zero	core/payment/pay_node.c	if ((uint64_t)in.tip - limit_tip >= cltv_limit) return;	if ((uint64_t)in.tip - limit_tip > cltv_limit) return;
+pay-node-hn-hold-noanswer-cancel	core/payment/pay_node.c	(void)h->port->cancel(h->port->ctx, payment_hash, &ignored);	;	1
+pay-node-hn-hold-ts	core/payment/pay_node.c	|| d.timestamp > now + GZ_HN_CLOCK_SLACK_S;	;
+pay-node-hn-hold-ts-edge	core/payment/pay_node.c	|| d.timestamp > now + GZ_HN_CLOCK_SLACK_S;	|| d.timestamp > now + GZ_HN_CLOCK_SLACK_S + 1u;
+pay-node-hn-hold-ts-wrap	core/payment/pay_node.c	bad = bad || now > UINT64_MAX - GZ_HN_CLOCK_SLACK_S ||	bad = bad ||
+pay-node-hn-lost-final-edge	core/payment/pay_node.c	return now >= last + GZ_HN_LATE_SLACK_S;	return now > last + GZ_HN_LATE_SLACK_S;
+pay-node-hn-lost-final-expiry	core/payment/pay_node.c	if (inv_expires_at > last) last = inv_expires_at;	(void)inv_expires_at;
+pay-node-hn-lost-final-wrap1	core/payment/pay_node.c	if (last < sent_at) return 0;	;
+pay-node-hn-lost-final-wrap2	core/payment/pay_node.c	if (last > UINT64_MAX - GZ_HN_LATE_SLACK_S) return 0;	;
+# equivalent pay-node-hn-hold-ts-wrap: without the guard now + 30 wraps to a small bound, which refuses the invoice too (fail closed either way)

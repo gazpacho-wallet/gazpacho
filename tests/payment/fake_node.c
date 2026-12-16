@@ -3,6 +3,7 @@
  * owner's final answers. */
 #include "fake_node.h"
 #include "gazpacho/signing.h"
+#include "fake_node_keys.h"
 #include "superscalar/bolt11.h"
 
 #include <string.h>
@@ -17,13 +18,6 @@ static void sha(const uint8_t in[32], uint8_t out[32])
     gz_sign_sha256_done(&s, out);
 }
 
-static int pub_of(secp256k1_context *ctx, const uint8_t sec[32], uint8_t pub[33])
-{
-    secp256k1_pubkey pk;
-    size_t n = 33;
-    return secp256k1_ec_pubkey_create(ctx, &pk, sec) &&
-           secp256k1_ec_pubkey_serialize(ctx, pub, &n, &pk, SECP256K1_EC_COMPRESSED);
-}
 
 /* copy a network name into an 8-byte field, always NUL-terminated */
 static void copy_net(char dst[8], const char *src)
@@ -43,7 +37,7 @@ void fn_init(fake_node_t *f, secp256k1_context *ctx, const uint8_t node_sec[32],
     memset(f, 0, sizeof *f);
     f->ctx = ctx;
     memcpy(f->node_sec, node_sec, 32);
-    (void)pub_of(ctx, node_sec, f->info.node_id);
+    (void)gzst_fn_pub(ctx, node_sec, f->info.node_id);
     copy_net(f->info.network, network);
     f->info.tip = tip;
     f->info.synced = 1;
@@ -54,26 +48,8 @@ void fn_init(fake_node_t *f, secp256k1_context *ctx, const uint8_t node_sec[32],
 static int encode(fake_node_t *f, const uint8_t sec[32], const uint8_t hash[32], uint64_t amt, uint32_t c,
                   uint64_t expiry, const uint8_t *dh, char *out, size_t cap)
 {
-    bolt11_invoice_t b;
-    memset(&b, 0, sizeof b);
-    copy_net(b.network, f->info.network);
-    b.amount_msat = amt;
-    b.has_amount = amt != 0;
-    b.timestamp = FN_TIMESTAMP;
-    b.expiry = (uint32_t)expiry;
-    memcpy(b.payment_hash, hash, 32);
-    memset(b.payment_secret, 0x5a, 32);
-    b.has_payment_secret = 1;
-    b.features = (uint16_t)((1u << BOLT11_FEATURE_VAR_ONION) | (1u << BOLT11_FEATURE_PAYMENT_SECRET));
-    if (dh) {
-        b.has_description_hash = 1;
-        memcpy(b.description_hash, dh, 32);
-    } else {
-        strcpy(b.description, "fake node");
-    }
-    b.min_final_cltv_expiry = (int)c;
-    if (!pub_of(f->ctx, sec, b.payee_pubkey)) return 0;
-    return bolt11_encode(&b, sec, f->ctx, out, cap);
+    uint64_t ts = FN_TIMESTAMP + (f->hold_future_ts ? 31u : 0u);
+    return gzst_fn_invoice(f->ctx, sec, f->info.network, hash, amt, c, ts, expiry, dh, out, cap);
 }
 
 int fn_add_payee(fake_node_t *f, const uint8_t payee_sec[32], const uint8_t preimage[32], uint64_t amt_msat,
@@ -134,6 +110,18 @@ static int op_pay(void *ctx, const char *invoice, uint64_t amt_msat, uint64_t fe
     if (f->unreachable) return -1;
     if (f->lose_before) {
         f->lose_before = 0;
+        return -1;
+    }
+    if (f->pay_late) {
+        /* the request is in transit: no answer now, its effect later */
+        f->pay_late = 0;
+        if (strlen(invoice) >= sizeof f->late.inv) return -1;
+        f->late.pending = 1;
+        memcpy(f->late.inv, invoice, strlen(invoice) + 1u);
+        f->late.amt_msat = amt_msat;
+        f->late.fee_limit_msat = fee_limit_msat;
+        f->late.cltv_limit = cltv_limit;
+        f->late.max_parts = max_parts;
         return -1;
     }
     lose_after = f->lose_after;
@@ -197,12 +185,27 @@ static int op_pay(void *ctx, const char *invoice, uint64_t amt_msat, uint64_t fe
     return lose_after ? -1 : 0;
 }
 
+int fn_deliver_late(fake_node_t *f)
+{
+    gz_hn_pay_res_t r;
+    char inv[FN_INV_LEN];
+    if (!f->late.pending) return 0;
+    f->late.pending = 0;
+    memcpy(inv, f->late.inv, sizeof inv);
+    (void)op_pay(f, inv, f->late.amt_msat, f->late.fee_limit_msat, f->late.cltv_limit, f->late.max_parts, 60, &r);
+    return 1;
+}
+
 static int op_track(void *ctx, const uint8_t hash[32], gz_hn_pay_res_t *out)
 {
     fake_node_t *f = ctx;
     const fn_pay_t *p;
     memset(out, 0, sizeof *out);
     if (f->unreachable) return -1;
+    if (f->track_lost) {
+        f->track_lost = 0;
+        return -1;
+    }
     f->track_calls++;
     log_call(f, 2);
     if (f->track_blind) {
@@ -294,7 +297,11 @@ static int op_hold_invoice(void *ctx, const uint8_t hash[32], uint64_t amt_msat,
                 expiry_s + (f->hold_long_expiry ? 1u : 0u), dh, h->inv, sizeof h->inv) ||
         strlen(h->inv) + 1u > cap)
         return -1;
-    f->hold_bad_hash = f->hold_bad_amt = f->hold_bad_c = f->hold_long_expiry = 0;
+    f->hold_bad_hash = f->hold_bad_amt = f->hold_bad_c = f->hold_long_expiry = f->hold_future_ts = 0;
+    if (f->hold_lose_after) {
+        f->hold_lose_after = 0;
+        return -1;   /* made, the answer lost */
+    }
     f->hold_add_dh = f->hold_other_dh = 0;
     memcpy(out, h->inv, strlen(h->inv) + 1u);
     *cls = GZ_HN_OK;

@@ -69,6 +69,11 @@ HN-6 is also a stream: the adapter reports every change of a held invoice's stat
 - HN-7a, HN-7b: a node on another network stops the port at start; a node reporting another key than the one last confirmed is refused until the operator confirms it; both are re-checked before every `pay` and `hold_invoice`;
 - section 4, H22: `pay`, `hold_invoice` and `settle` wait until the restore guard proves the records current; `cancel`, `track` and `held_status` are always served;
 - HN-9b: a hold ends at `hold_max_s` (held to 600 s), at `tip > h_ext − Δ_ext − c_m`, or when the clock reads before its acceptance.
+- **Fix round 1 (review A of #279).**
+  - L-1: a `pay` that got no answer, followed by `track`'s `unknown`, is still "no answer", never "never started": the request may reach the node late. The engine must neither fail the member back nor pay again until `track` gives a final answer, or until the node can no longer start it: GZ_HN_LATE_SLACK_S (600 s) past both the invoice's expiry and the call's timeout (`gz_hn_lost_pay_final`; a node refuses an expired invoice [U, HN-OP-1]). Section 3's "track answers `unknown`" is read as: `unknown` when no `pay` was sent, or after that bound. `payment.md` 25's restart rule "unknown to the node: pay once more" is open on the same point (D-s5p2-7).
+  - L-2: `pay` is given the tip its limit was counted from (PW-8 step 5's `max(tip, node tip)`); if the node's tip has moved past it by the call, the limit is lowered by the difference.
+  - L-3: a `hold_invoice` whose answer was lost is cancelled at once.
+  - L-4: the read-back refuses an invoice dated more than 30 s after the host's clock.
 
 ## 3. Errors and classes
 
@@ -85,7 +90,7 @@ The adapter maps every node error to one class. The engine maps classes to the m
 | `cancelled` | A held invoice was cancelled (by the engine, or by the node near its expiry) |
 | `other` | Anything else; treated as a final failure only for `pay` answers the node itself marks final |
 
-`node_unready` for `pay` is not final: the engine fails the member's payment back only if no `pay` was started (its `ext_pay` record shows no call, or `track` answers `unknown`).
+`node_unready` for `pay` is not final: the engine fails the member's payment back only if no `pay` was started (its `ext_pay` record shows no call, or `track` answers `unknown`); after a `pay` with no answer, `unknown` counts only once the request can no longer start, HN-B1 L-1).
 
 ## 4. Restart and restore
 
