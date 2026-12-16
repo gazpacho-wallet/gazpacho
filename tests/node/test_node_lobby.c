@@ -8507,12 +8507,33 @@ static void test_unsure_pay_node(void)
     CHECK(gz_fund_guard_state(c->fund, t.scope, NULL) == GZ_FUND_G_LIVE && !gz_fd_payments_stopped(c, t.scope));
     CHECK(gz_fd_payments_unsure(c, t.scope) == 1);                                       /* RULE-NODE:GUARD_UNSURE_WAITS */
     CHECK(fc_invoice_refused(1, "not_live"));                     /* not host_offline: RULE-NODE:GUARD_UNSURE_PAY */
-    /* the chain answers for the funding: the call passes the guard again */
+    /* the chain view tells the funding's watches pending (its block still being linked, link_step) and the tip
+     * synced without them (review A of #274, M-1): pending is no answer, so payments still wait, LIVE */
     ex_tip(ack_tip + 6);
+    memset(&ev.u.chain, 0, sizeof ev.u.chain);
+    ev.u.chain.kind = GZ_CHAIN_WATCH_PENDING;
+    ev.u.chain.is_tx = 1;
+    memcpy(ev.u.chain.txid, ftx, 32);
+    CHECK(w_event(1, &ev) == GZ_OK);
+    memset(&ev.u.chain, 0, sizeof ev.u.chain);
+    ev.u.chain.kind = GZ_CHAIN_WATCH_PENDING;
+    memcpy(ev.u.chain.outpoint.txid, in0, 32);
+    ev.u.chain.outpoint.vout = 1;
+    CHECK(w_event(1, &ev) == GZ_OK);
+    memset(&ev.u.chain, 0, sizeof ev.u.chain);
+    ev.u.chain.kind = GZ_CHAIN_TIP_SYNCED;
+    ev.u.chain.height = ack_tip + 6;
+    CHECK(w_event(1, &ev) == GZ_OK);
+    w_run(2000, 100);
+    CHECK(gz_fund_guard_state(c->fund, t.scope, NULL) == GZ_FUND_G_LIVE && !gz_fd_payments_stopped(c, t.scope));
+    CHECK(gz_fd_payments_unsure(c, t.scope) == 1);
+    CHECK(fc_invoice_refused(1, "not_live"));
+    /* the chain answers for the funding: the call passes the guard again */
+    ex_tip(ack_tip + 7);
     memset(&ev.u.chain, 0, sizeof ev.u.chain);
     ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
     memcpy(ev.u.chain.txid, ftx, 32);
-    ev.u.chain.confirmations = B + 1;
+    ev.u.chain.confirmations = B + 2;
     ev.u.chain.height = ack_tip + 3;
     CHECK(w_event(1, &ev) == GZ_OK);
     w_run(2000, 100);

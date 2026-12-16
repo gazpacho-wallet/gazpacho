@@ -16,7 +16,8 @@
  *
  * Rule-off builds (gazpacho/payment_rules.h) assert the loss each rule
  * prevents: 7 the stop dates, 16 the signature, 17 the fee, 18 the confirmed
- * total, 19 K_out in the node's limit, 20 the later tip, 21 the exact amount.
+ * total, 19 K_out in the node's limit, 20 the later tip, 21 the exact amount,
+ * 22 the node's limit capped at the quote (D-273-1, Slice 5 piece 2).
  * The channel, the onion, the records and the node's port are later pieces;
  * the scripted node here stands in for host-node.md's fake (HN-9). */
 #include "gazpacho/payment_ext.h"
@@ -499,8 +500,8 @@ static void sim_w12_host_checks(void)
     a2 = add;
     a2.cltv_expiry = TIP + GZ_PAY_CLTV_MAX + 1u;
     CHECK(gz_pw_host_check(&c, &iss, 0, 0, &a2, K_OUT, TIP, TIP, NOW, &limit) == GZ_PAY_F_EXPIRY_TOO_FAR && limit == 0);
-    a2.cltv_expiry = TIP + GZ_PAY_CLTV_MAX;
-    CHECK(gz_pw_host_check(&c, &iss, 0, 0, &a2, K_OUT, TIP, TIP, NOW, &limit) == 0 && limit == GZ_PAY_CLTV_MAX - 76u);
+    a2.cltv_expiry = TIP + GZ_PAY_CLTV_MAX;   /* accepted, the node's limit capped at the quote (D-273-1) */
+    CHECK(gz_pw_host_check(&c, &iss, 0, 0, &a2, K_OUT, TIP, TIP, NOW, &limit) == 0 && limit == 187u);
     /* step 6: a second payment for the hash */
     CHECK(gz_pw_host_check(&c, &iss, 0, 1, &add, K_OUT, TIP, TIP, NOW, &limit) == GZ_PW_F_PERMANENT_NODE_FAILURE &&
           limit == 0);
@@ -569,6 +570,99 @@ static void overflow_guards(void)
     CHECK(gz_pw_quote_sig_ok(ctx, c.host_id, &iss.q) == 1);
     c.host_id[0] = 4;
     CHECK(gz_pw_quote_sig_ok(ctx, c.host_id, &iss.q) == 0);
+}
+
+/* ---- D-273-1 (tentative, Slice 5 piece 2): the node's limit at most the quoted route room ---- */
+
+static void node_cap_d273_1(void)
+{
+    /* A member pads h_in to tip + CLTV_MAX (the quote was for 184 blocks of
+     * route room) and an outside payee it colludes with asks for a route of
+     * 1,885 blocks, then holds the payment: the host's public liquidity is
+     * locked until the node's expiry. */
+    static const uint32_t pads[] = {0, 1, 2, GZ_PAY_CLTV_MAX - 263u};
+    gz_pay_chan_t c = chan_at(2);
+    gz_pay_invoice_t inv = invoice();
+    gz_pw_issued_t iss = host_quote(&c, RFL, 184);
+    gz_pw_pay_t p;
+    gz_pw_add_t add;
+    ledger_t L;
+    uint32_t limit;
+    uint16_t code;
+    size_t i;
+    CHECK(gz_pw_quote_check(ctx, &c, chan_id, &inv, &iss.q, 500000, 100000000, 0, TIP, NOW, &p) == GZ_PAY_WHY_NONE);
+    for (i = 0; i < sizeof pads / sizeof pads[0]; i++) {
+        add = add_of(&p);
+        add.cltv_expiry = p.h_in + pads[i];
+        code = gz_pw_host_check(&c, &iss, 0, 0, &add, K_OUT, TIP, TIP, NOW, &limit);
+        CHECK(code == 0);
+        node_pays(&L, code, limit, RFL, ROUTE_FEE, 1885u, TIP);
+        if (GZ_PAY_RULE(GZ_PAY_RULE_NODE_CAP)) {
+            /* the quote's 184 blocks plus PAY_PAD, whatever the padding: the
+             * long route is refused (HN-1b), nothing paid */
+            CHECK(limit == 187u && !L.paid && L.node == 0 && L.payee == 0);
+        } else {
+            /* the limit follows the padding: with the most padding the node
+             * pays and the liquidity is locked 1,885 blocks, ten times the
+             * quote's room */
+            CHECK(limit == 187u + pads[i]);
+            if (pads[i] == GZ_PAY_CLTV_MAX - 263u) {
+                CHECK(limit == GZ_PAY_CLTV_MAX - 76u && L.paid && L.node_expiry == TIP + 1885u);
+                CHECK(L.node == -50042000 && L.node_expiry - TIP > 10u * 184u);
+            }
+        }
+        /* the quoted route room is always served */
+        node_pays(&L, code, limit, RFL, ROUTE_FEE, 184u, TIP);
+        settle(&L, &c, add.cltv_expiry, p.amt_in_msat, K_OUT - 1u);
+        CHECK(L.paid && L.node_expiry == TIP + 184u && host_net(&L) == 68000);
+    }
+    /* the cap never lifts a limit: a member's tip 2 behind the host's (h_in
+     * 2 lower) gives 185, and the floor c + 1 still refuses below it */
+    add = add_of(&p);
+    add.cltv_expiry = p.h_in - 2u;
+    CHECK(gz_pw_host_check(&c, &iss, 0, 0, &add, K_OUT, TIP, TIP, NOW, &limit) == 0 && limit == 185u);
+    iss.q.cltv_budget = INV_C + K_OUT - 3u;   /* cap 80: below c + 1 whatever h_in */
+    add.cltv_expiry = TIP + GZ_PAY_CLTV_MAX;
+    code = gz_pw_host_check(&c, &iss, 0, 0, &add, K_OUT, TIP, TIP, NOW, &limit);
+    if (GZ_PAY_RULE(GZ_PAY_RULE_NODE_CAP)) CHECK(code == GZ_PAY_F_INCORRECT_CLTV_EXPIRY && limit == 0);
+    else CHECK(code == 0 && limit == GZ_PAY_CLTV_MAX - 76u);
+}
+
+/* ---- D-273-2 (tentative, Slice 5 piece 2): the member bounds quote_expiry ---- */
+
+static void quote_expiry_bound_d273_2(void)
+{
+    gz_pay_chan_t c = chan_at(2);
+    gz_pw_issued_t iss = host_quote(&c, RFL, 184), x;
+    gz_pw_pay_t p;
+    gz_pay_invoice_t inv = invoice();
+    /* the host's own quote: now + 60 */
+    CHECK(member_with(&iss.q, 500000, 0, &p) == GZ_PAY_WHY_NONE);
+    /* at now + QUOTE_TTL + 30 s: accepted (a wallet clock 30 s behind) */
+    x = iss;
+    x.q.quote_expiry = NOW + GZ_PW_QUOTE_TTL + GZ_PW_CLOCK_SLACK_S;
+    quote_signed_by(host_sec, &x.q);
+    CHECK(member_with(&x.q, 500000, 0, &p) == GZ_PAY_WHY_NONE && p.amt_in_msat == 50110000u);
+    /* one second more, or a year: refused, nothing paid */
+    x.q.quote_expiry++;
+    quote_signed_by(host_sec, &x.q);
+    CHECK(member_with(&x.q, 500000, 0, &p) == GZ_PW_WHY_QUOTE_MISMATCH && p.amt_in_msat == 0);
+    x.q.quote_expiry = NOW + 31536000u;
+    quote_signed_by(host_sec, &x.q);
+    CHECK(member_with(&x.q, 500000, 0, &p) == GZ_PW_WHY_QUOTE_MISMATCH && p.amt_in_msat == 0);
+    /* the wallet's clock 31 s behind the host's: refused; 30 s behind: accepted */
+    CHECK(gz_pw_quote_check(ctx, &c, chan_id, &inv, &iss.q, 500000, 100000000, 0, TIP, NOW - 31u, &p) ==
+          GZ_PW_WHY_QUOTE_MISMATCH);
+    CHECK(gz_pw_quote_check(ctx, &c, chan_id, &inv, &iss.q, 500000, 100000000, 0, TIP, NOW - 30u, &p) ==
+          GZ_PAY_WHY_NONE);
+    /* a clock at the top of 64 bits: refused, not wrapped */
+    CHECK(gz_pw_quote_check(ctx, &c, chan_id, &inv, &iss.q, 500000, 100000000, 0, TIP, UINT64_MAX - 80u, &p) ==
+          GZ_PW_WHY_QUOTE_EXPIRED);
+    x = iss;
+    x.q.quote_expiry = UINT64_MAX;
+    quote_signed_by(host_sec, &x.q);
+    CHECK(gz_pw_quote_check(ctx, &c, chan_id, &inv, &x.q, 500000, 100000000, 0, TIP, UINT64_MAX - 80u, &p) ==
+          GZ_PW_WHY_QUOTE_MISMATCH);
 }
 
 /* ---- SIM-W15: the deltas follow the member's depth (PW-1) ---- */
@@ -688,7 +782,9 @@ int main(void)
         RUN_COUNTED(member_edges);
         RUN_COUNTED(sim_w15_depths);
         RUN_COUNTED(overflow_guards);
+        RUN_COUNTED(quote_expiry_bound_d273_2);
     }
+    if (FOR_RULES(GZ_PAY_RULE_NODE_CAP, 0)) RUN_COUNTED(node_cap_d273_1);
     if (FOR_RULES(GZ_PAY_RULE_QUOTE_SIG, GZ_PAY_RULE_QUOTE_FEE) || FOR_RULES(GZ_PAY_RULE_QUOTE_TOTAL, 0))
         RUN_COUNTED(sim_w11);
     if (FOR_RULES(GZ_PAY_RULE_STOP_PAYER, GZ_PAY_RULE_QUOTE_AMT)) RUN_COUNTED(sim_w12_host_checks);

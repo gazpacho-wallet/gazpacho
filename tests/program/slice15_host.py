@@ -333,7 +333,20 @@ def s1(exe, work, rt):
         def progress():
             s, j = api.call("GET", base)
             return j if s == 200 else {}
-        g = progress()
+        # After a restart the host's own deep watches are linked a few headers a pass, and until they are
+        # answered the next height is not given (null): wait for it, and every answer meanwhile is still
+        # this unended host recovery.
+        seen = []
+
+        def next_known():
+            seen.append(progress())
+            return seen[-1].get("first_valid_height") is not None
+        wait(next_known, 120)
+        g = seen[-1]
+        check(all(s.get("started_by") == "host" and s.get("done") is False and
+                  s.get("first_valid_height") in (None, lock) for s in seen),
+              "%s 3: while the host reads the chain again, the recovery stays started and unended (%d reads)"
+              % (name, len(seen)))
         check(g.get("started_by") == "host" and g.get("first_valid_height") == lock and g.get("done") is False,
               "%s 3: still recovering, started by the host, next at %d (%s)" % (name, lock, g))
 

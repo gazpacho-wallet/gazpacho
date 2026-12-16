@@ -61,6 +61,27 @@ HN-6 is also a stream: the adapter reports every change of a held invoice's stat
 
 **HN-9b. Holding is short.** No held payment is kept past `hold_max_s` from acceptance (`payment.md` PW-16), whatever the node would allow.
 
+**HN-B1. How the engine's side applies these rules** (Slice 5 piece 2, `gazpacho/host_node.h`; tentative with the rest). The rules above are applied once, in a layer between the payment engine and any adapter, so no adapter has to get them right alone:
+- HN-1a: `track` is called before **every** `pay`, not only after a restart; a payment the node knows (in flight, succeeded or failed) is reported and never started again (`payment.md` PW-23);
+- HN-1c: "the node did not answer" is a state of its own, distinct from `track`'s `unknown` (the node has no payment for the hash). A `pay` that returns nothing, or returns `already_paid` or `node_unready`, is settled by `track`; only `track`'s `unknown` after a `node_unready` answer is reported as a failure (nothing started);
+- before `pay` (after the HN-1a `track`), the invoice string is decoded by the node (HN-8) and must name the engine's hash and amount on the wallet's network (`invoice_refused` otherwise, nothing asked of the node);
+- HN-3b: the read-back also checks the payee is the confirmed `ext_node_id`, the description hash (present and equal, or absent when none was asked) and the network; a refused hold invoice is cancelled at once;
+- HN-7a, HN-7b: a node on another network stops the port at start; a node reporting another key than the one last confirmed is refused until the operator confirms it; both are re-checked before every `pay` and `hold_invoice`;
+- section 4, H22: `pay`, `hold_invoice` and `settle` wait until the restore guard proves the records current; `cancel`, `track` and `held_status` are always served;
+- HN-9b: a hold ends at `hold_max_s` (held to 600 s), at `tip > h_ext − Δ_ext − c_m`, or when the clock reads before its acceptance.
+- **Fix round 1 (review A of #279).**
+  - L-1: a `pay` that got no answer, followed by `track`'s `unknown`, is still "no answer", never "never started": the request may reach the node late. The engine must neither fail the member back nor pay again until `track` gives a final answer, or until the node can no longer start it: GZ_HN_LATE_SLACK_S (600 s) past both the invoice's expiry and the call's timeout (`gz_hn_lost_pay_final`; a node refuses an expired invoice [U, HN-OP-1]). Section 3's "track answers `unknown`" is read as: `unknown` when no `pay` was sent, or after that bound. `payment.md` 25's restart rule "unknown to the node: pay once more" is open on the same point (D-s5p2-7).
+  - L-2: `pay` is given the tip its limit was counted from (PW-8 step 5's `max(tip, node tip)`); if the node's tip has moved past it by the call, the limit is lowered by the difference.
+  - L-3: a `hold_invoice` whose answer was lost is cancelled at once.
+  - L-4: the read-back refuses an invoice dated more than 30 s after the host's clock.
+- **Fix round 2 (review B of #279).**
+  - M-b1: the HN-1a `track` runs before the invoice is decoded, so a payment the node knows is reported whatever `decode` does. A `decode` that gives no answer is "no answer", never `invoice_refused` (the request may be a repeat of one the node is still making). The decode check above therefore happens after `track`, and only for a hash the node does not know.
+  - M-b2: a `succeeded` answer, from `pay` or `track`, counts only when SHA256(preimage) is the payment hash. Otherwise it is read as no answer, never as a success or a failure; the engine asks `track` again. A wrong preimage journaled as final would let the member refuse while the node has paid.
+  - M-b3: the L-2 recount is tested at a move of 1 and 2 blocks, at the limit and one under.
+  - L-b1: a `hold_invoice` whose answer was lost is cancelled only when `held_status` shows the hold OPEN or unknown; an accepted hold (a payer's money locked) is left alone. The engine never asks again for a hash whose string it delivered.
+  - L-b2: `gz_hn_lost_pay_final` also needs the chain to have moved: the tip at least one block per 20 minutes of the span past the tip at the send (half the expected rate), and at least 2 blocks, so a forward jump of the wall clock alone never makes a lost request final. A request that arrives late is counted by the node from its tip at arrival, so its expiry can land past `h_in − Δ_pay` by the blocks it was late; L-2 covers only the tip at the call, and Δ_in's extra A is what absorbs a late arrival.
+  - L-b3: a `succeeded` route fee above the fee limit is flagged (`fee_over_limit`) for the engine to log; the success itself stands, since the preimage is real.
+
 ## 3. Errors and classes
 
 The adapter maps every node error to one class. The engine maps classes to the member's failure codes (`payment.md` PW-22).
@@ -76,7 +97,7 @@ The adapter maps every node error to one class. The engine maps classes to the m
 | `cancelled` | A held invoice was cancelled (by the engine, or by the node near its expiry) |
 | `other` | Anything else; treated as a final failure only for `pay` answers the node itself marks final |
 
-`node_unready` for `pay` is not final: the engine fails the member's payment back only if no `pay` was started (its `ext_pay` record shows no call, or `track` answers `unknown`).
+`node_unready` for `pay` is not final: the engine fails the member's payment back only if no `pay` was started (its `ext_pay` record shows no call, or `track` answers `unknown`); after a `pay` with no answer, `unknown` counts only once the request can no longer start, HN-B1 L-1).
 
 ## 4. Restart and restore
 

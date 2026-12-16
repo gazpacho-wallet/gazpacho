@@ -243,6 +243,14 @@ typedef struct gz_chainw_config {
    * down toward an older confirmation; the rest follow in the next passes,
    * so that the checked chain never has a gap. 1..header_window. */
   uint32_t max_catchup;
+  /* With `report_synced`: most headers fetched down in one pass to link
+   * confirmations below the hashes held, shared by every watch of that pass
+   * (0..max_catchup; 0: max_catchup per watch, as before). A watch put off
+   * by such a link is told pending (GZ_CHAINW_WATCH_PENDING) in that same
+   * pass, so that a deep confirmation, such as a guarded funding read again
+   * after a restart, holds back TIP_SYNCED for no other watch: at the
+   * servers' pace a link of a hundred headers takes about a minute. */
+  uint32_t link_step;
   /* Most block hashes ever kept, which bounds how far below the tip a
    * confirmation can be linked to the checked chain before it counts:
    * header_window..10,000,000. A confirmation further down is not told, and
