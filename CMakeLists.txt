@@ -294,7 +294,8 @@ gz_add_test(round_msg tests/signing/test_round_msg.c gazpacho_signing)
 add_executable(test_signing_wide tests/signing/test_signing_wide.c)
 target_link_libraries(test_signing_wide PRIVATE gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree gazpacho_tree_import gazpacho_exit)
 target_compile_options(test_signing_wide PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)
-add_test(NAME signing_wide COMMAND test_signing_wide)
+add_test(NAME signing_wide COMMAND test_signing_wide participants)
+add_test(NAME signing_wide_items COMMAND test_signing_wide items)
 # fuzz_signing drives whole engines from generated journals and messages with
 # its own main; it is not a libFuzzer target (tools/run-fuzz.sh runs every
 # fuzz_* there is), so it is built only with the plain drivers.

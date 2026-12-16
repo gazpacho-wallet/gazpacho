@@ -207,13 +207,13 @@ static void honest_counts(harness_t *h, uint8_t tiers)
                 /* the nonce sent is the one the host holds for that signer, and the set digest is over the host's set */
                 int s = 0;
                 while (r->def.items[list[k]].signers[s] != j) s++;
-                CHECK(memcmp(mn.entry[k] + 4, r->nonce[list[k]][s], 66) == 0);
+                CHECK(memcmp(mn.entry[k] + 4, r->nonce[r->first_slot[list[k]] + s], 66) == 0);
                 gz_sign_sha256_t sd;
                 uint8_t d[32];
                 gz_sign_tagged_init(&sd, "gazpacho/nonceset");
-                for (int q = 0; q < r->def.items[list[k]].n_signers; q++) gz_sign_sha256_write(&sd, r->nonce[list[k]][q], 66);
+                for (int q = 0; q < r->def.items[list[k]].n_signers; q++) gz_sign_sha256_write(&sd, r->nonce[r->first_slot[list[k]] + q], 66);
                 gz_sign_sha256_done(&sd, d);
-                CHECK(memcmp(mp.entry[k] + 36, d, 32) == 0 && memcmp(mp.entry[k] + 4, r->psig[list[k]][s], 32) == 0);
+                CHECK(memcmp(mp.entry[k] + 36, d, 32) == 0 && memcmp(mp.entry[k] + 4, r->psig[r->first_slot[list[k]] + s], 32) == 0);
             }
         }
         /* the ack names what the member holds: TH(held, its items' u32 index || final signature) (7.8) */

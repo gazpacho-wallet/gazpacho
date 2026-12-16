@@ -30,8 +30,8 @@ RULES = {
     "H11_MEMBER": ("if (!shares_input((const uint8_t (*)[36])o->fin, o->n_fin, r)) return 1;", "(void)o;"),
     "H11_EXPOSED": ("if (!shares_input((const uint8_t (*)[36])x->fin, x->n_fin, r)) return 1;", "(void)x;"),
     "ACKED_ABORT_RETRY": ("report_of(e, GZ_SIGN_OUTCOME_RETRY, r->def.outer_digest, r->check_id, r->attempt, r, 1, em);", "{}"),
-    "S2_ONE_NONCE": ("if (s < 0 || r->secnonce_serial[i] || gz_pset_has(&r->have_nonce[i], (unsigned)s)) return 0;", "if (s < 0) return 0;"),
-    "S2_ONE_PARTIAL": ("if (s < 0 || !r->secnonce_serial[i] || gz_pset_has(&r->have_psig[i], (unsigned)s)) return 0;", "if (s < 0) return 0;"),
+    "S2_ONE_NONCE": ("if (s < 0 || r->secnonce_serial[i] || slot_has(r, i, s, GZ_SIGN_SLOT_NONCE)) return 0;", "if (s < 0) return 0;"),
+    "S2_ONE_PARTIAL": ("if (s < 0 || !r->secnonce_serial[i] || slot_has(r, i, s, GZ_SIGN_SLOT_PSIG)) return 0;", "if (s < 0) return 0;"),
     "S2_PARTIAL_NEEDS_SECRET": ("if (s < 0 || !r->secnonce_serial[i] ||", "if (s < 0 ||"),   # review B, L5
     "S3_RESEND_SAVED": ("send_host(em, r, r->nonces_msg, r->nonces_len);", "{}"),
     "S4_FRESH_ID": ("gz_sign_sha256_write(&s, host_random, 32);", "(void)host_random;"),
@@ -39,10 +39,10 @@ RULES = {
     "RESTART_ANSWERS_ABORT": ("member_fail(e, r, GZ_SIGN_WHY_RESTARTED, &em);", "member_begin_tier(e, r, r->tier, &em);"),
     "ABORT_ONLY_BEFORE_PARTIAL": ("if (!r->ever_partial) {", "if (1) {"),
     "SIGNED_NEVER_ABORTED": ("r->state = GZ_SIGN_ROUND_UNFINISHED;", "r->state = GZ_SIGN_ROUND_ABORTED;"),
-    "NONCE_SIG_COVERS_ITEM": ("gz_rmsg_nonce_hash(r->id, it->tier, (uint32_t)i, r->nonce[i][s], d);", "gz_rmsg_nonce_hash(r->id, 0, 0, r->nonce[i][s], d);"),
+    "NONCE_SIG_COVERS_ITEM": ("gz_rmsg_nonce_hash(r->id, it->tier, (uint32_t)i, r->nonce[SLOT(r, i, s)], d);", "gz_rmsg_nonce_hash(r->id, 0, 0, r->nonce[SLOT(r, i, s)], d);"),
     "CHECK_NONCE_SIGS": ("if (!verify33(e, r->def.participants[it->signers[s]].contribution_key, nd, sig)) {", "if ((void)nd, (void)sig, 0) {"),
-    "SLOT_NONCE": ("if (gz_pset_has(&r->have_nonce[i], (unsigned)s)) {", "if (0) {"),
-    "SLOT_PSIG": ("if (gz_pset_has(&r->have_psig[i], (unsigned)s)) {", "if (0) {"),
+    "SLOT_NONCE": ("if (slot_has(r, (int)i, s, GZ_SIGN_SLOT_NONCE)) {", "if (0) {"),
+    "SLOT_PSIG": ("if (slot_has(r, (int)i, s, GZ_SIGN_SLOT_PSIG)) {", "if (0) {"),
     "PARSE_NONCE_FIRST": ("!secp256k1_musig_pubnonce_parse(e->cfg.ctx, &pn, nonce)) {", "((void)pn, 0)) {"),
     "PARSE_PSIG_FIRST": ("!secp256k1_musig_partial_sig_parse(e->cfg.ctx, &ps, p + 4) ||", ""),
     "VERIFY_PARTIAL": ("!secp256k1_musig_partial_sig_verify(e->cfg.ctx, &ps, &pn, &pk, &r->cache[i], &r->session[i])) {", "0) {"),
@@ -90,7 +90,7 @@ RULES = {
     "FUNDING_MATCH": ("if (it->spent_amount != d->funding_amount || !same(it->spent_script, d->funding_script, 34)) return GZ_SIGN_WHY_INVALID_ROUND;", ""),
     "HOST_SIG": ("if (!verify33(e, pr->p.participants[0].contribution_key, d32, pr->sig)) return GZ_SIGN_WHY_BAD_HOST_SIG;", ""),
     "FUNDING_TX": ("if (!same(d32, pr->p.funding_txid, 32) ||", "if (0 ||"),
-    "NO_UNSET_SLOT": ("if (!all_signers(&r->have_nonce[i], it)) return 0;", ""),
+    "NO_UNSET_SLOT": ("if (!slots_full(r, i, GZ_SIGN_SLOT_NONCE)) return 0;", ""),
     # review A: F2 (refused identifiers beyond the exact list), F3 (eviction order), F1 (failed until a start)
     "KNOWN_FILTER": ("for (int k = 0; k < GZ_SIGN_KNOWN_FILTER_K; k++)", "for (int k = 0; k < GZ_SIGN_KNOWN_FILTER_K; k++) if (k >= 0) return 0; else"),
     "EVICT_SETTLED_FIRST": ("settled(r) > settled(best) ||", "0 ||"),
@@ -176,6 +176,11 @@ RULES = {
     "ITEMS_CEILING": ("d->n_items > GZ_SIGN_MAX_ITEMS)", "d->n_items > GZ_SIGN_MAX_ITEMS + 1)"),
     "BEGIN_PARTICIPANTS_CEILING": ("b->p->n_participants > GZ_SIGN_MAX_PARTICIPANTS ||", "b->p->n_participants > GZ_SIGN_MAX_PARTICIPANTS + 1 ||"),
     "BUILT_ITEMS_CAP": ("if (d->n_items > GZ_SIGN_MAX_ITEMS) return GZ_SIGN_WHY_CAPACITY;", "{}"),
+    # Slice 2b piece 3 (SIGNING-64.md 7.2, 7.3, 8.1 E-SLOTS): the slot pool's ceiling one past (killed by
+    # test_signing_wide's E-SLOTS: 2,049 slots signed), and a member's own items past I_m (killed by
+    # test_signing's definition damage 30)
+    "SLOTS_CEILING": ("if (n_slots + it->n_signers > GZ_SIGN_MAX_SLOTS) return GZ_SIGN_WHY_CAPACITY;", "if (n_slots + it->n_signers > GZ_SIGN_MAX_SLOTS + 1) return GZ_SIGN_WHY_CAPACITY;"),
+    "OWN_ITEMS_CEILING": ("if (own[j] > GZ_SIGN_MAX_OWN_ITEMS) return GZ_SIGN_WHY_CAPACITY;", "if (own[j] > GZ_SIGN_MAX_OWN_ITEMS + 1) return GZ_SIGN_WHY_CAPACITY;"),
     "FUNDING_INPUTS_CAP": ("> GZ_SIGN_MAX_FUNDING_INPUTS) return GZ_SIGN_WHY_CAPACITY;", "> 100000) return GZ_SIGN_WHY_CAPACITY;"),
     "RETRY_TOLD": ("if (kind == GZ_SIGN_OUTCOME_RETRY) r->retry_told = 1;", "(void)kind;"),
     "SUPERSEDE_OWN_CHECK": ("o->attempt < r->attempt;", "1;"),

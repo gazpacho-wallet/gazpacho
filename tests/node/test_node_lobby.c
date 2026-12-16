@@ -2041,6 +2041,28 @@ static void test_tree_cap(void)
     w_free(0);
 }
 
+/* Slice 2b piece 3 (SIGNING-64.md 7.2): the engine now signs I = 8N items, but the node keeps its own tree
+ * ceiling, GZ_NODE_MAX_TREE (64), until piece 5. A member node with the engine refuses on receipt terms whose
+ * target's tree passes it (24 members of T1's width-4 shape: 69 transactions), before any seat: no joined
+ * record, no seat. A member without the engine (the stand-in: no cap) takes the same terms and is seated. */
+static void test_tree_cap_member(void)
+{
+    terms_t t;
+    w_reset();
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);          /* the stand-in host: no cap at its open */
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node(2, 2, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 2; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 24, 3, 3000);
+    CHECK(host_open(&t, 0) == 200);
+    CHECK(member_join(1, &t) == 200 && member_join(2, &t) == 200);
+    w_run(3000, 100);
+    CHECK(h_records_of(&N[1], GZ_REC_JOINED) == 0 && (slot(1, &t) == NULL || !slot(1, &t)->lobby.m.joined));
+    CHECK(h_records_of(&N[2], GZ_REC_JOINED) >= 1 && slot(2, &t) && slot(2, &t)->lobby.m.joined);   /* the control */
+    no_errors(2);
+    w_free(2);
+}
+
 /* The setting at run time (open point 46, command 0x0403, P4.3): a locked
  * member set to AUTO readies; set back to WHEN_UNLOCKED it says unready and
  * leaves the count; a value out of range is refused and changes nothing. */
@@ -9467,6 +9489,7 @@ int main(int argc, char **argv)
     test_join_ready_derive_fails();
     test_refused_ready_closes_gate();
     test_tree_cap();
+    test_tree_cap_member();
     test_may_ack_depth();
     test_route_held();
     test_node_participants_ceiling();

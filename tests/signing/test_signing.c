@@ -282,7 +282,7 @@ static void test_t1(void)
         CHECK(o.done && o.members_complete == (int)m);
         CHECK(o.blame_fault == 0);
         CHECK(r && r->def.n_participants == m + 1 && r->def.n_items == t[z].items);
-        CHECK(r && r->def.items[0].n_signers == m + 1 && SET_IS(r->have_psig[0], (m + 1 >= 32 ? 0xffffffffu : (1u << (m + 1)) - 1u)));
+        CHECK(r && r->def.items[0].n_signers == m + 1 && SET_IS(h_slots_of(r, 0, GZ_SIGN_SLOT_PSIG), (m + 1 >= 32 ? 0xffffffffu : (1u << (m + 1)) - 1u)));
         CHECK(r && SET_IS(r->acked, ((((uint32_t)1u << (m + 1)) - 1u) & ~1u)));
         if (r) {
             gz_sign_def_t d;
@@ -638,6 +638,26 @@ static void item_without_host(gz_sign_def_t *d)
         }
 }
 
+/* Copies of the items, in order, until a member signs I_m of them (the most one member may sign,
+ * SIGNING-64.md 7.2), or I items; with `over`, one copy more, so that a member signs I_m + 1. */
+static void fill_own(gz_sign_def_t *d, int over)
+{
+    uint16_t n0 = d->n_items, own[GZ_SIGN_MAX_PARTICIPANTS] = {0}, top = 0;
+    for (int i = 0; i < n0; i++)
+        for (int s = 1; s < d->items[i].n_signers; s++) own[d->items[i].signers[s]]++;
+    for (int i = n0; i < GZ_SIGN_MAX_ITEMS; i++) {
+        const gz_sign_item_t c = d->items[i % n0];
+        int past = 0;
+        for (int s = 1; s < c.n_signers; s++) past |= own[c.signers[s]] + 1 > GZ_SIGN_MAX_OWN_ITEMS;
+        if (past && !over) break;
+        d->items[d->n_items++] = c;
+        for (int s = 1; s < c.n_signers; s++) own[c.signers[s]]++;
+        if (past) break;
+    }
+    for (int j = 1; j < GZ_SIGN_MAX_PARTICIPANTS; j++) if (own[j] > top) top = own[j];
+    if (top != GZ_SIGN_MAX_OWN_ITEMS + (over ? 1 : 0)) abort();        /* exactly at the limit, or one past it */
+}
+
 static void damage(gz_sign_def_t *d, int which)
 {
     gz_sign_item_t *it = &d->items[d->n_items - 1];
@@ -670,9 +690,7 @@ static void damage(gz_sign_def_t *d, int which)
         for (int i = 0; i < d->n_items / 2; i++) { gz_sign_item_t t = d->items[i]; d->items[i] = d->items[d->n_items - 1 - i]; d->items[d->n_items - 1 - i] = t; }
         for (int i = 0; i < d->n_items; i++) d->items[i].tier = (uint8_t)(i * GZ_SIGN_MAX_TIERS / d->n_items);
         break;
-    case 22: for (int i = d->n_items; i < GZ_SIGN_MAX_ITEMS; i++) d->items[i] = d->items[i % d->n_items];
-        d->n_items = GZ_SIGN_MAX_ITEMS;
-        break;
+    case 22: fill_own(d, 0); break;              /* a member signs I_m items (the items' ceiling I: E-64, test_signing_wide) */
     case 23: case 24: pad_tx(it, which == 23 ? GZ_SIGN_MAX_TX : GZ_SIGN_MAX_TX + 1); break;   /* the last item: a leaf nobody spends */
     case 25: for (int i = d->n_items; i < GZ_SIGN_MAX_ITEMS; i++) d->items[i] = d->items[i % d->n_items];
         d->n_items = GZ_SIGN_MAX_ITEMS; d->items[GZ_SIGN_MAX_ITEMS - 1].tx_len = 0;
@@ -697,6 +715,7 @@ static void damage(gz_sign_def_t *d, int which)
         memcpy(it->tx, t, n + 68); it->tx_len = (uint16_t)(n + 68);
         break;
     }
+    case 30: fill_own(d, 1); break;              /* a member signs I_m + 1 items: refused (reason 9, SIGNING-64.md 7.2) */
     default: break;
     }
 }
@@ -790,8 +809,9 @@ static void test_definitions(int print)
     }
     /* review A, F7: an item the host does not sign (26); a root without every participant, the
      * funding made to match (27, C1). Review B: a parent signed before its children (28, C6); an
-     * item with a witness (29). Each is consistent everywhere else. */
-    for (int which = 26; which <= 29; which++) {
+     * item with a witness (29). Slice 2b: a member's own items one past I_m (30), the round otherwise
+     * as 22's, which is accepted. Each is consistent everywhere else. */
+    for (int which = 26; which <= 30; which++) {
         b.which = which;
         b.mutate_proposal = which == 27 ? damage_proposal : NULL;
         size_t m = begin_proposal(&b, 1, other, sizeof other);
@@ -3312,7 +3332,7 @@ static int g1_exposure(const harness_t *h, uint32_t g, const uint8_t **digest, c
 {
     static const gz_rmsg_field_t T[] = {{2, 1, GZ_RMSG_FIX, 32, 0, 0}, {4, 1, GZ_RMSG_FIX, 1, 0, 0}, {6, 1, GZ_RMSG_FIX, 36, 0, 0},
                                         {8, 1, GZ_RMSG_VAR, 0, 60, GZ_SIGN_MAX_FUNDING_TX}, {10, 1, GZ_RMSG_FIX, 32, 0, 0},
-                                        {12, 1, GZ_RMSG_LIST, 72, 1, GZ_SIGN_MAX_ITEMS}, {14, 1, GZ_RMSG_FIX, 8, 0, 0},
+                                        {12, 1, GZ_RMSG_LIST, 72, 1, GZ_SIGN_MAX_OWN_ITEMS}, {14, 1, GZ_RMSG_FIX, 8, 0, 0},
                                         {16, 1, GZ_RMSG_VAR, 0, GZ_RMSG_HEADER, GZ_SIGN_MAX_LIST68_MSG}};
     gz_rmsg_got_t got[8];
     int found = 0;
@@ -3430,7 +3450,7 @@ static void test_g1_payouts_signed(void)
             const gz_sign_item_t *it = &r->def.items[t->n_nodes + j];
             for (int s = 0; s < it->n_signers; s++) if (it->signers[s] == g) pos = s;
             CHECK((pos >= 0) == g1_pays(&ps->p[j], m));
-            if (pos >= 0) CHECK(gz_pset_has(&hr->have_psig[t->n_nodes + j], (unsigned)pos) && gz_pset_has(&hr->have_nonce[t->n_nodes + j], (unsigned)pos));
+            if (pos >= 0) CHECK((hr->slot_have[hr->first_slot[t->n_nodes + j] + pos] & GZ_SIGN_SLOT_PSIG) && (hr->slot_have[hr->first_slot[t->n_nodes + j] + pos] & GZ_SIGN_SLOT_NONCE));
         }
     }
     CHECK(h.errors == 0);

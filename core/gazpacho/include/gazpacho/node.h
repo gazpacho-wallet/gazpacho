@@ -525,7 +525,7 @@ gz_status_t gz_node_error_status(const gz_node_t *node);
  *   txid watch a failed input adds, 3 (D + 2) at the deepest D;
  *   a host's (P5, D22 and D33): GZ_NODE_EXIT_HOST_WATCHES per slot, at most
  *   GZ_NODE_EXIT_SLOTS hosted factories planned or recovering at once, open
- *   hosted lobbies included. A tree is at most GZ_SIGN_MAX_TREE (64)
+ *   hosted lobbies included. A tree is at most GZ_NODE_MAX_TREE (64)
  *   transactions and the node's rounds at most GZ_NODE_MAX_PARTICIPANTS (32)
  *   participants (core/node/internal.h, which checks this budget), so one
  *   host engine watches at most 191 outpoints and transactions at once
