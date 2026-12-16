@@ -75,8 +75,10 @@ static const rule_t R_START[] = {FIX(2, 32, 1), FIX(4, 1, 1), FIX(6, 2, 1), SIG}
 static const rule_t R_CANCEL[] = {FIX(2, 2, 1), SIG};
 /* Section 7. Odd records whose encoding is still open (all_partials,
  * payouts, penalties, evidence) are not listed: they are skipped as unknown
- * odd records, as 7.6, 7.7 and 7.9 say. Record 44 (distribution) is not
- * listed: a slice 1 member refuses it as an unknown even record. */
+ * odd records, as 7.6, 7.7 and 7.9 say. Records 44 (distribution) and 64
+ * (payout scripts) of a design-2 proposal are listed in test builds only
+ * (B9-2; design-2 lobbies are test-only, switch S-A): a release member
+ * refuses them as unknown even records. */
 /* The creation records (18, 24 to 42) and the cooperative close's profile (90 to 96; close.md 6.3) are
  * optional here and required by purpose in gz_env_check (P_CREATION, P_CLOSE), as the core's decoder holds
  * them: purpose 4 needs the close's set, every other purpose the creation set and none of the close's. */
@@ -84,7 +86,14 @@ static const rule_t R_PROPOSE[] = {
     FIX(2, 32, 1), FIX(4, 32, 1), FIX(6, 1, 1), FIX(7, 2, 0), FIX(8, 4, 1), FIX(10, 32, 1), FIX(12, 36, 1),
     FIX(14, 8, 1), FIX(16, 34, 1), RANGE(18, 60, 100000, 0, CHK_NONE), LIST(20, 130, 2, 1001, 1),   /* BD: 130 per participant */
     LIST(22, 4, 1, 8, 1), FIX(24, 4, 0), FIX(28, 1, 0), FIX(30, 8, 0), FIX(32, 4, 0), LIST(34, 36, 0, 4096, 0),
-    FIX(36, 1, 0), FIX(38, 1, 0), FIX(40, 2, 0), FIX(42, 2, 0), FIX(46, 32, 1), FIX(48, 4, 1), FIX(50, 4, 1),
+    FIX(36, 1, 0), FIX(38, 1, 0), FIX(40, 2, 0), FIX(42, 2, 0),
+#ifdef GZ_TEST_KINDS
+    RANGE(44, 4 + 9, 4 + 255 * 43, 0, CHK_NONE),   /* B9-2: design 2's distribution, test builds only (switch S-A) */
+#endif
+    FIX(46, 32, 1), FIX(48, 4, 1), FIX(50, 4, 1),
+#ifdef GZ_TEST_KINDS
+    LIST(64, 34, 1, 230, 0),                       /* B9-2: design 2's payout scripts (round_msg.h, 230 at most) */
+#endif
     LIST(90, 8, 1, 1000, 0), FIX(92, 34, 0), FIX(94, 8, 0), RANGE(96, 0, 1000000, 0, CHK_NONE), SIG};
 /* The creation set and the close's, by record type (their bits in a kind's rules: rules_mask). */
 static const uint16_t P_CREATION[] = {18, 24, 28, 30, 32, 34, 36, 38, 40, 42};
