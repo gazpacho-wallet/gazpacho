@@ -6005,8 +6005,12 @@ static void zd_gate_at(uint32_t seat)
         const chp_idx_t *x;
         uint8_t cid[32];
         gz_tree_params_t pd;
+        uint32_t was_epoch = s->key_epoch;
         CHECK(gz_tree_params_profile(&s->lobby.m.terms, 3, GZ_TREE_PROFILE_D2, &pd) == GZ_TREE_P_OK);
         gz_tx_txid(ZD_T.node[leaf].tx, ZD_T.node[leaf].tx_len, cid);
+        /* review B of #282, L-1: at seat 2 the slot's keys are of a later epoch (a rotated slot), so the
+         * reservation's epoch is proven, not 0 by chance */
+        if (seat == 2) s->key_epoch = 3;
         /* the signer refuses to record c: refused, nothing reserved */
         ZD_IDX_REFUSE = 1;
         CHECK(zd_reserve(c, r, &na) == 0 && zd_reserved(c, t.scope) == NULL);
@@ -6015,6 +6019,7 @@ static void zd_gate_at(uint32_t seat)
         x = zd_reserved(c, t.scope);
         CHECK(x && x->state == 1 && x->role == 2 && !memcmp(x->channel_id, cid, 32) && !memcmp(x->round_id, r->id, 32));
         CHECK(x && x->d == pd.depth[seat - 1] && x->epoch == s->key_epoch && x->key_index == s->key_index);
+        CHECK(x && (seat != 2 || x->epoch == 3));
         /* and not another leaf's: the controls */
         for (uint32_t m = 0; m < 3; m++) {
             uint8_t other[32];
@@ -6032,6 +6037,42 @@ static void zd_gate_at(uint32_t seat)
         r->def.items[leaf].tx[r->def.items[leaf].tx_len - 1] ^= 1;
         CHECK(zd_reserve(c, r, &na) == 0 && na == 0);
         r->def.items[leaf].tx[r->def.items[leaf].tx_len - 1] ^= 1;
+        s->key_epoch = was_epoch;
+    }
+
+    /* ---- G1 (review B of #282, L-2): the node's own items for the held proposal (its builder's replay path,
+     * sg_tree and sg_def) are the rules' items, field by field: the tree's, then each payout with its signers,
+     * what it spends (amount, script, merkle root) and its bytes */
+    {
+        static gz_sign_msg_t m;
+        static gz_rmsg_propose_t pm;
+        static gz_sign_def_t def;
+        gz_sign_build_in_t bin;
+        memset(&pm, 0, sizeof pm);
+        memset(&def, 0, sizeof def);
+        CHECK(gz_sign_decode(r->proposal, r->proposal_len, &m) && gz_rmsg_propose_decode(m.records, m.records_len, &pm) == GZ_RMSG_OK);
+        memset(&bin, 0, sizeof bin);
+        bin.msg = &pm;
+        bin.scope = t.scope;
+        bin.replay = 1;
+        CHECK(c->sign->cfg.build(c->sign->cfg.build_ctx, &bin, &def) == 0);
+        CHECK(def.n_items == r->def.n_items && def.n_tiers == 1);
+        for (uint16_t i = 0; i < r->def.n_items && i < def.n_items; i++) {
+            const gz_sign_item_t *a = &def.items[i], *b = &r->def.items[i];
+            int same = a->tier == 0 && a->mode == GZ_SIGN_MODE_KEYPATH && a->n_signers == b->n_signers &&
+                       !memcmp(a->signers, b->signers, b->n_signers) && a->spent_amount == b->spent_amount &&
+                       !memcmp(a->spent_script, b->spent_script, 34) && a->has_merkle_root == b->has_merkle_root &&
+                       (!b->has_merkle_root || !memcmp(a->merkle_root, b->merkle_root, 32)) && a->tx_len == b->tx_len &&
+                       !memcmp(a->tx, b->tx, b->tx_len);
+            CHECK(same);
+            if (!same) printf("  zd_gate_at(%u): item %u differs\n", (unsigned)seat, (unsigned)i);
+        }
+        /* the payouts have merkle roots to check: at least one with, the controls */
+        {
+            int with = 0;
+            for (uint16_t j = 0; j < ZD_PS.n; j++) with += ZD_PS.p[j].has_merkle;
+            CHECK(with >= 1);
+        }
     }
 
     /* ---- G2 (review A of #282, M-1): the held hook saves exactly the member's path, every final checked */
