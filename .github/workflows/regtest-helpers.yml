@@ -9,7 +9,7 @@ name: Regtest helpers
 #
 # The host's recovery tests (program_recovery, program_recovery_restart, program_recover_api) run here too, also
 # on pull requests that touch the code they rest on: the chain watcher and its program side, the exit and funding
-# engines and their node slots, the recovery API. Pull requests and the merge queue never run tests that need a
+# engines and their node slots, the node's watch routing and payment gate, the program's executor, the recovery API. Pull requests and the merge queue never run tests that need a
 # node, and the deep checks' regtest share runs one night in three: #240 broke program_recover_api unseen
 # (the recoverfix job).
 #
@@ -56,6 +56,10 @@ on:
       - core/funding/funding.c
       - core/node/exitslot.c
       - core/node/fundslot.c
+      - core/node/chanpart.c
+      - core/node/composite.c
+      - core/node/watches.c
+      - program/executor.c
       - .github/workflows/regtest-helpers.yml
 
 permissions:

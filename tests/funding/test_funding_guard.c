@@ -325,6 +325,35 @@ static void test_restart_mid_reorg(void)
         free(u);
         free(t);
     }
+    /* (d) LIVE at the stop; after the start the chain view tells the funding's watches pending (its block still
+     * being linked, link_step; review A of #274, M-1) and the tip synced without them: pending is no answer, so
+     * nothing is decided and payments wait, LIVE, neither REORGANISED nor VOID; the real answer then settles it */
+    {
+        ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+        mf_t m = member_live(t, SCOPE_A, 0x63, 1003);
+        ft_t *u = ft_restart(t);
+        size_t recs = guard_records(u);
+        e = ev_tip(1170);
+        CHECK(ft_ev(u, &e) == GZ_OK);
+        e = ev_pending_tx(m.funding.txid);
+        CHECK(ft_ev(u, &e) == GZ_OK);
+        e = ev_pending_op(m.in0);
+        CHECK(ft_ev(u, &e) == GZ_OK);
+        e = ev_tip_synced(1170);
+        CHECK(ft_ev(u, &e) == GZ_OK);
+        drain(u);
+        CHECK(gz_fund_guard_answered(&u->f, SCOPE_A) == 0);                                    /* RULE:GUARD_UNANSWERED_WAITS */
+        CHECK(u->h.n == 0 && gz_fund_guard_state(&u->f, SCOPE_A, NULL) == GZ_FUND_G_LIVE && guard_records(u) == recs);
+        e = ev_conf(m.funding.txid, 168, 1003);
+        CHECK(ft_ev(u, &e) == GZ_OK);
+        e = ev_synced_tx(m.funding.txid);
+        CHECK(ft_ev(u, &e) == GZ_OK);
+        drain(u);
+        CHECK(gz_fund_guard_answered(&u->f, SCOPE_A) == 1 && reports_of(u, GZ_FUND_R_REORGED) == 0 &&
+              reports_of(u, GZ_FUND_R_VOID) == 0);
+        free(u);
+        free(t);
+    }
 }
 
 /* 4. FINAL at GZ_FUND_GUARD_FINAL confirmations. */

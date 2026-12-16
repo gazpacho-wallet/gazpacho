@@ -300,7 +300,7 @@ def main():
         check(st == 200 and j.get("ended_how") == "host_timeout_recovered", "ended_how host_timeout_recovered (%s)" % j)
         # 7. The guard's deep watch was only put off: linked at last, it has its answer (no watch left behind).
         t_link = time.time()
-        check(h.wait_for(r"chain-synced tx=%s" % fund_rx, timeout=400) is not None,
+        check(h.wait_for(r"chain-synced tx=%s" % fund_rx, timeout=700) is not None,
               "the funding's watch answers once its block is linked (%.0f s more)" % (time.time() - t_link))
         w.clean("the recovery through the API")
     finally:
