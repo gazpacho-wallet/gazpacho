@@ -408,7 +408,7 @@ static uint8_t check_def(gz_sign_t *e, gz_sign_def_t *d, gz_sign_round_t *r)
     /* Each item's transaction id, once (an item whose bytes do not parse has none), so that finding what an
      * item spends is not a hash of every other item per item: at I = 8N that was I^2 hashes a definition. */
     for (int j = 0; j < d->n_items; j++) {
-        e->work_txok[j] = d->items[j].tx_len <= GZ_SIGN_MAX_TX && gz_sign_tx_parse(d->items[j].tx, d->items[j].tx_len, &ptx);
+        e->work_txok[j] = d->items[j].tx_len <= GZ_SIGN_MAX_TX && gz_sign_tx_parse(d->items[j].tx, d->items[j].tx_len, &ptx);   /* RULE:TXID_CACHE_LEN_GUARD */
         if (e->work_txok[j]) gz_sign_txid(d->items[j].tx, d->items[j].tx_len, e->work_txid[j]);
     }
     for (int i = 0; i < d->n_items; i++) {
@@ -466,7 +466,7 @@ static uint8_t check_def(gz_sign_t *e, gz_sign_def_t *d, gz_sign_round_t *r)
     /* I_m (7.2): no member signs more items than one member's messages hold (reason 9). The host signs
      * every item and sends no list of its own. */
     for (int j = 1; j < d->n_participants; j++)
-        if (own[j] > GZ_SIGN_MAX_OWN_ITEMS) return GZ_SIGN_WHY_CAPACITY;            /* RULE:OWN_ITEMS_CEILING */
+        if (own[j] > GZ_SIGN_MAX_OWN_ITEMS) return GZ_SIGN_WHY_CAPACITY;            /* RULE:OWN_ITEMS_CEILING RULE:OWN_ITEMS_FIRST RULE:OWN_ITEMS_LAST */
     r->n_slots = (uint16_t)n_slots;
     gz_sign_tree_digest(d, (const uint8_t (*)[32])r->digest, (const uint8_t (*)[32])r->tweak, d->tree_digest);
     return GZ_SIGN_WHY_NONE;
@@ -2740,7 +2740,7 @@ static void host_tick_resend(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
 static const gz_rmsg_field_t T_STARTED[] = {FX(2, 32), FX(4, 36), FX(6, 1), FX(8, 2), FX(10, 1), FL(12, 4, 1, GZ_SIGN_MAX_ITEMS), FX(14, 33)};
 static const gz_rmsg_field_t T_PROPOSAL[] = {FX(2, 32), FV(4, GZ_RMSG_HEADER, GZ_SIGN_MAX_PROPOSAL)};
 static const gz_rmsg_field_t T_EXPOSURE[] = {FX(2, 32), FX(4, 1), FX(6, 36), FV(8, 60, GZ_SIGN_MAX_FUNDING_TX), FX(10, 32),
-                                             FL(12, 72, 1, GZ_SIGN_MAX_OWN_ITEMS), FX(14, 8), FV(16, GZ_RMSG_HEADER, GZ_SIGN_MAX_LIST68_MSG)};
+                                             FL(12, 72, 1, GZ_SIGN_MAX_OWN_ITEMS), FX(14, 8), FV(16, GZ_RMSG_HEADER, GZ_SIGN_MAX_LIST68_MSG)};   /* RULE:EXPOSURE_READER_OWN */
 static const gz_rmsg_field_t T_SIGNED[] = {FX(2, 32), FX(4, 1), FL(6, 68, 1, GZ_SIGN_MAX_ITEMS), OV(8, GZ_RMSG_HEADER, GZ_SIGN_MAX_LIST68_MSG)};
 static const gz_rmsg_field_t T_COMPLETED[] = {FX(2, 32), FV(4, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG),
                                               OV(6, GZ_RMSG_HEADER, GZ_SIGN_MAX_SMALL_MSG), OX(8, 4),

@@ -181,6 +181,12 @@ RULES = {
     # test_signing's definition damage 30)
     "SLOTS_CEILING": ("if (n_slots + it->n_signers > GZ_SIGN_MAX_SLOTS) return GZ_SIGN_WHY_CAPACITY;", "if (n_slots + it->n_signers > GZ_SIGN_MAX_SLOTS + 1) return GZ_SIGN_WHY_CAPACITY;"),
     "OWN_ITEMS_CEILING": ("if (own[j] > GZ_SIGN_MAX_OWN_ITEMS) return GZ_SIGN_WHY_CAPACITY;", "if (own[j] > GZ_SIGN_MAX_OWN_ITEMS + 1) return GZ_SIGN_WHY_CAPACITY;"),
+    # reviews of #281: the I_m ceiling for the first and the last member, the exposure reader's I_m bound,
+    # and the txid cache's length guard (test_signing_wb: test_own_items_each, test_exposure_over_own)
+    "OWN_ITEMS_FIRST": ("if (own[j] > GZ_SIGN_MAX_OWN_ITEMS) return GZ_SIGN_WHY_CAPACITY;", "if (j > 1 && own[j] > GZ_SIGN_MAX_OWN_ITEMS) return GZ_SIGN_WHY_CAPACITY;"),
+    "OWN_ITEMS_LAST": ("if (own[j] > GZ_SIGN_MAX_OWN_ITEMS) return GZ_SIGN_WHY_CAPACITY;", "if (j < d->n_participants - 1 && own[j] > GZ_SIGN_MAX_OWN_ITEMS) return GZ_SIGN_WHY_CAPACITY;"),
+    "EXPOSURE_READER_OWN": ("FL(12, 72, 1, GZ_SIGN_MAX_OWN_ITEMS)", "FL(12, 72, 1, GZ_SIGN_MAX_ITEMS)"),
+    "TXID_CACHE_LEN_GUARD": ("e->work_txok[j] = d->items[j].tx_len <= GZ_SIGN_MAX_TX && gz_sign_tx_parse(", "e->work_txok[j] = gz_sign_tx_parse("),
     "FUNDING_INPUTS_CAP": ("> GZ_SIGN_MAX_FUNDING_INPUTS) return GZ_SIGN_WHY_CAPACITY;", "> 100000) return GZ_SIGN_WHY_CAPACITY;"),
     "RETRY_TOLD": ("if (kind == GZ_SIGN_OUTCOME_RETRY) r->retry_told = 1;", "(void)kind;"),
     "SUPERSEDE_OWN_CHECK": ("o->attempt < r->attempt;", "1;"),

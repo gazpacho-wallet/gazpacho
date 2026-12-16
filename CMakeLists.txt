@@ -773,5 +773,17 @@ add_executable(test_c7_audit tests/signing/test_c7_audit.c)
 target_link_libraries(test_c7_audit PRIVATE gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree gazpacho_tree_import gazpacho_exit)
 add_test(NAME signing_c7_audit COMMAND test_c7_audit)
 
+# The signing tests keep harnesses and worlds on the stack, and compilers inline test functions into main:
+# under clang's ASan, which gives every local its own slot, test_signing_wb's main once needed 21.6 MB of
+# the default 8 MiB stack (review B of #281, M-1). No function of theirs may need more than 4 MiB, in any
+# build (tests/signing/world.h's W_STACK_MAX keeps the structures small).
+foreach(t test_signing test_signing_wide test_signing_wb test_close_round test_bip327 test_bip341 test_signing_ctime test_c7_audit
+          fuzz_signing fuzz_signing_replay fuzz_round_msg)
+  if(TARGET ${t})
+    target_compile_options(${t} PRIVATE "$<IF:$<C_COMPILER_ID:GNU>,-Werror=frame-larger-than=4194304,-Wframe-larger-than=4194304>"
+                                        "$<$<NOT:$<C_COMPILER_ID:GNU>>:-Werror=frame-larger-than>")
+  endif()
+endforeach()
+
 # --- K20 at configure time and in every shipped binary (review A of #71, H3, N1).
 include(${CMAKE_CURRENT_SOURCE_DIR}/signer/vectors_guard.cmake)

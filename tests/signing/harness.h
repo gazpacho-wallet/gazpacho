@@ -45,6 +45,7 @@ typedef struct harness {
     void (*watch)(struct harness *h, uint32_t party, const gz_action_t *a);
     void *watch_ctx;
 } harness_t;
+_Static_assert(sizeof(harness_t) <= 2u * W_STACK_MAX, "a harness is kept on tests' stacks (45 in test_signing_wb's main, inlined): keep definitions and rounds out of it");
 
 static void h_fill(void *ctx, gz_random_purpose_t purpose, uint8_t *out, size_t len)
 {

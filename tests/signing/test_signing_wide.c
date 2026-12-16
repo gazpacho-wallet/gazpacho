@@ -115,6 +115,17 @@ static void lay_slots(lay_t *L, unsigned slots)
     }
 }
 
+/* Review A of #281, L4: I items exactly (GZ_SIGN_MAX_ITEMS), item 0 signed by all, every other by the host
+ * and one member in turn: 1,087 slots, at most 9 items a member. */
+static void lay_items(lay_t *L)
+{
+    memset(L, 0, sizeof *L);
+    L->n = GZ_SIGN_MAX_ITEMS;
+    L->ns[0] = WIDE_PARTIES;
+    for (unsigned j = 0; j < WIDE_PARTIES; j++) L->who[0][j] = (uint8_t)j;
+    for (unsigned i = 1; i < GZ_SIGN_MAX_ITEMS; i++) { L->ns[i] = 2; L->who[i][0] = 0; L->who[i][1] = (uint8_t)(1u + (i - 1u) % 64u); }
+}
+
 /* Every party's builder: the three items from the proposal alone. */
 static unsigned g_wide_build_calls;
 static uint16_t wide_build(w_builder_t *b, const gz_sign_build_in_t *in, gz_sign_def_t *out)
@@ -724,10 +735,38 @@ static void test_e_slots(void)
     h_free(&h);
 }
 
+/* L4: a round of exactly I items signs end to end: Done at the host, every final verifies, Complete at
+ * every member with the host's tree digest (one past I is refused at the count: test_signing_wb's
+ * test_items_ceiling, before any item is read). */
+static void test_e_items_ceiling(void)
+{
+    harness_t h;
+    lay_items(&g_lay[0]);
+    g_lay_on = 1; g_lay_split = 0;
+    wide_init(&h);
+    CHECK(wide_begin(&h, NULL) == GZ_OK);
+    const gz_sign_round_t *hr = h_newest(&h, 0);
+    CHECK(hr && hr->def.n_items == GZ_SIGN_MAX_ITEMS && hr->n_slots == WIDE_PARTIES + 2u * (GZ_SIGN_MAX_ITEMS - 1u));
+    if (hr) {
+        uint8_t id[32];
+        memcpy(id, hr->id, 32);
+        h_flush(&h, 4000000);
+        hr = h_find(&h, 0, id);
+        CHECK(hr && hr->state == GZ_SIGN_ROUND_DONE && hr->def.n_items == GZ_SIGN_MAX_ITEMS);
+        if (hr) finals_verify(hr);
+        for (uint32_t g = 1; g < WIDE_PARTIES; g++) {
+            const gz_sign_round_t *r = h_find(&h, g, id);
+            CHECK(r && r->state == GZ_SIGN_ROUND_COMPLETE && hr && memcmp(r->def.tree_digest, hr->def.tree_digest, 32) == 0);
+        }
+    }
+    g_lay_on = 0;
+    h_free(&h);
+}
+
 int main(int argc, char **argv)
 {
     /* sections: "participants" (the 65-participant round, sets and refusals), "items" (E-64 at 498 and 510
-     * items, E-SLOTS); none: both */
+     * items, E-SLOTS, a round of exactly I items); none: both */
     int part = argc < 2 || strcmp(argv[1], "participants") == 0, items = argc < 2 || strcmp(argv[1], "items") == 0;
     setvbuf(stdout, NULL, _IONBF, 0);
     if (part) {
@@ -739,6 +778,7 @@ int main(int argc, char **argv)
     if (items) {
         test_e64_items();
         test_e_slots();
+        test_e_items_ceiling();
     }
     printf("  illegal-argument callbacks: %d\n", g_illegal);
     CHECK(g_illegal == 0);
