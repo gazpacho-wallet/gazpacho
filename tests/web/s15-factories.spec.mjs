@@ -55,6 +55,30 @@ test('a live member factory: nothing inside, the way out, and dates first with t
   await expect(ends).toContainText('The block is the authority; the time is an estimate, shown at its latest');
 });
 
+// OD-16 (b), 2026-12-13: in the wallet, the member's own exit cost in its live factory, with the
+// current rate first (2 sat/vB in the fake), then the planning rate and 1, 10 and 50 sat/vB; who pays
+// and that it changes. Not for the host's factory, nor an ended or exiting one.
+test('a live member factory: its exit cost now and at the fixed rates, paid from the member\'s own funds', async ({ page }, info) => {
+  await start15(page, info);
+  await page.goto(fake.url + '#/factory/fac_m015');
+  const card = page.locator('#factory-exit-cost');
+  await expect(card).toContainText('What getting out could cost you in fees');
+  await expect(card.locator('#cost-who-pays')).toContainText("These fees come from your own funds, not the host's, and they change with the fee market.");
+  await expect(card.locator('#cost-table thead th')).toHaveText(['If', 'Now, at 2 sat/vB', 'At 10 sat/vB (your planning rate)', '1 sat/vB', '10 sat/vB', '50 sat/vB']);
+  await expect(card.locator('#cost-row-end td')).toHaveText(['457 sats', '2,337 sats', 'nothing', '2,337 sats', '11,737 sats']);
+  await expect(card.locator('#cost-row-shared td')).toHaveText(['457 sats', '2,337 sats', 'nothing', '2,337 sats', '11,737 sats']);
+  await expect(card.locator('#cost-row-leave td')).toHaveText(['2,730 sats', '15,306 sats', '137 sats', '15,306 sats', '78,186 sats']);
+  await expect(card.locator('#cost-now-missing')).toHaveCount(0);
+  await expect(card.locator('#cost-leave')).toHaveText('Leaving alone at your planning rate costs about 15,306 sats, or up to 51,306 sats if someone deliberately delays it.');
+  await expect(card.locator('#cost-duty')).toHaveText('If the host does its duty (moves you, or closes your channel itself before the end date), this costs you nothing.');
+  // the host's factory and an ended one carry none
+  await page.goto(fake.url + '#/factory/fac_h015');
+  await expect(page.locator('#factory')).toHaveAttribute('data-state', 'live');
+  await expect(page.locator('#factory-exit-cost')).toHaveCount(0);
+  await page.goto(fake.url + '#/factory/fac_e015');
+  await expect(page.locator('#factory-exit-cost')).toHaveCount(0);
+});
+
 test('ended and never-funded factories say what happened and never "over" while still watched', async ({ page }, info) => {
   await start15(page, info);
   await page.goto(fake.url + '#/factory/fac_e015');
