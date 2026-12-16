@@ -395,6 +395,14 @@ _Static_assert(GZ_PAY_MAX_CH <= 7u, "h22_stale has 7 channel bits");
 #define GZ_PAY_REC_EXT_HOLD_ADD 0x20000u   /* P11, 0x0006001a */
 #define GZ_PAY_REC_EXT_HOLD_END 0x40000u   /* P12, 0x0006001c */
 
+/* The journal type of a batch whose SAVEs carried `records` (the OR of
+ * every SAVE of one call; journal.md 9.2, 9.3). A batch with any of P8 to
+ * P12 takes that record's type, before the unanchored payment_in and
+ * resolved, so it is always anchored (review A of #285, L-1); a batch with
+ * none of them maps as before 9.3. 0x00060010 (payment_state) when no
+ * P-record is in it. */
+uint32_t gz_pay_record_type(uint32_t records);
+
 /* GZ_PAY_ACT_FORCE (the host, PM-13, PM-D10): channel `ch` has reached the
  * host's go-on-chain deadline for a payment it must resolve on chain. The
  * caller starts the host's forced exit of that member at once (exit

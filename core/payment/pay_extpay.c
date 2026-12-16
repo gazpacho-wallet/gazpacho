@@ -282,7 +282,7 @@ static void ext_claim(gz_pay_t *p, gz_pay_out_t *out)
         code = ext_checks(p, r, &hop, &qs, &limit, &limit_tip);
         for (k = 0; !code && k < GZ_PAY_MAX_EXT && !x; k++)
             if (!p->p.ext[k].used) x = &p->p.ext[k];
-        for (k = 0; !code && k < GZ_PAY_MAX_EXT && !x; k++)   /* the oldest resolved one's slot */
+        for (k = 0; !code && k < GZ_PAY_MAX_EXT && !x; k++)   /* the first resolved slot (D-s5p2-8 holds while a hash keeps its slot) */
             if (p->p.ext[k].resolved) x = &p->p.ext[k];
         if (!code && !x) code = GZ_PAY_F_TEMPORARY_CHANNEL_FAILURE;
         if (code) {
@@ -435,7 +435,14 @@ gz_pay_err_t gz_pay_ext_hold_request(gz_pay_t *p, uint32_t ch, const gz_pw_hold_
     out->n = 0;
     pay_ext_begin(p);
     c = &p->cfg.ch[ch];
-    if (xh_by_hash(p, r->payment_hash)) return GZ_PAY_OK;   /* asked once only, whatever its end */
+    h = xh_by_hash(p, r->payment_hash);
+    if (h) {
+        /* asked once only, whatever its end; on another channel: refused,
+         * never the other member's hold (review A of #285, L-4) */
+        if (h->ch == ch) return GZ_PAY_OK;
+        *refusal = GZ_PW_REFUSE_INVOICE;
+        return GZ_PAY_E_REFUSED;
+    }
     /* PW-12 step 1: the channel (PM-10 steps 2 to 4), the node ready */
     if (!host_ready(p) || !chan_ok(c) || !pay_ch_live(p, ch) || p->tip >= c->host_stop_credit ||
         memcmp(r->channel_id, c->channel_id, 32) != 0 || gz_hn_ready(p->cfg.node, p->tip, NULL) != GZ_HN_OK) {

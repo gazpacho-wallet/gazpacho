@@ -241,8 +241,9 @@ gz_pay_err_t gz_pay_ext_quote(gz_pay_t *p, uint32_t ch, const char *invoice, con
 /* PW-12: the member asks for a hold invoice. Checks (step 1), then ext_hold
  * (P10) saved; the node is asked at the next call, and GZ_PAY_ACT_EXT says
  * when the answer is ready (gz_pay_ext_hold_answer). A request for a hash
- * already asked returns GZ_PAY_OK and does nothing (the engine never asks
- * the node twice for one hash). GZ_PAY_E_REFUSED with *refusal 3 or 4. */
+ * already asked on the same channel returns GZ_PAY_OK and does nothing (the
+ * engine never asks the node twice for one hash); on another channel it is
+ * refused with *refusal 2. GZ_PAY_E_REFUSED with *refusal 2, 3 or 4. */
 gz_pay_err_t gz_pay_ext_hold_request(gz_pay_t *p, uint32_t ch, const gz_pw_hold_req_t *r, uint8_t *refusal,
                                      gz_pay_out_t *out);
 /* The hold for `hash`: inv is the string to sign (gz_pw_invoice_digest) and

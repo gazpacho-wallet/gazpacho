@@ -523,7 +523,7 @@ static void d_s5p2_7_late(void)
     CHECK(sp_sync(&X->S) == 0);
     if (GZ_PAY_RULE(GZ_PAY_RULE_EXT_ONCE)) {
         CHECK(X->f.pay_calls == 0 && X->f.track_calls >= 4 && payment(1)->state == GZ_PAY_OUT_PENDING);
-        CHECK(sp_bal(&X->S.payer, 0) == ~0ull || sp_bal(&X->S.payer, 0) == SP_FUND - AMT_IN_SAT);
+        CHECK(sp_bal(&X->S.payer, 0) == SP_FUND - AMT_IN_SAT);   /* the add locked, both ends agreeing */
     }
     /* the late request lands */
     CHECK(fn_deliver_late(&X->f) == 1);
@@ -1024,6 +1024,11 @@ static void hold_refusals(void)
     CHECK(sp_sync(&X->S) == 0 && X->f.n_holds == 1);
     for (i = 0; i < GZ_PAY_MAX_XHOLD; i++) n += X->S.host.pay->p.xhold[i].used;
     CHECK(n == 1);
+    /* the same hash asked on the other member's channel: refused, never
+     * that member's hold (review A of #285, L-4) */
+    CHECK(gz_pay_ext_hold_request(X->S.host.pay, SP_A, &req, &refusal, X->S.out) == GZ_PAY_E_REFUSED &&
+          refusal == GZ_PW_REFUSE_INVOICE && X->S.out->n == 0);
+    CHECK(X->f.n_holds == 1 && gz_pay_ext_hold_answer(X->S.host.pay, req.payment_hash)->ch == SP_B);
     /* not whole satoshis toward the member: 30,000,001 msat − 30,000 */
     bad = req;
     bad.payment_hash[0] ^= 1;
@@ -1159,6 +1164,133 @@ static void hold_lost_offer(void)
     }
 }
 
+/* D-s5p3-4 (review A of #285, M-1): an offer the member's channel has
+ * committed is never cancelled at hold_max_s, however long the member is
+ * silent: it can still fulfil, and a cancel then would be the host's loss.
+ * The member stops before its release, comes back after hold_max_s and is
+ * paid; the hold settles once. */
+static void hold_offered_not_due(void)
+{
+    gz_pw_hold_req_t req;
+    const gz_pay_xhold_t *h;
+    CHECK(xs_init(FN_SUCCEED, ROUTE_FEE));
+    received(&req);
+    X->S.crash_rec = GZ_PAY_REC_PAYMENT_IN;   /* the member stops before saving its release */
+    X->S.crash_rec_nd = &X->S.payee;
+    CHECK(sp_sync(&X->S) == 0);
+    CHECK(X->S.payee.crashed);
+    X->S.payee.silent = 1;
+    CHECK(sp_sync(&X->S) == 0);
+    h = gz_pay_ext_hold_answer(X->S.host.pay, req.payment_hash);
+    CHECK(h->state == GZ_PAY_XH_OFFERED && h->out_committed && !h->has_preimage);
+    set_now(X->S.now + 61u + 600u);   /* past accepted_at + hold_max_s (60 s), and HN-9b's 600 s */
+    CHECK(sp_sync(&X->S) == 0);
+    h = gz_pay_ext_hold_answer(X->S.host.pay, req.payment_hash);
+    CHECK(h->state == GZ_PAY_XH_OFFERED && !h->cancel_due && X->S.host.forced[SP_B] == 0);
+    CHECK(fn_hold(&X->f, req.payment_hash)->state == GZ_HN_HELD_ACCEPTED && X->f.cancel_calls == 0);
+    /* the member comes back and releases: paid once, the hold settled */
+    X->S.payee.silent = 0;
+    CHECK(sp_restart(&X->S, &X->S.payee));
+    CHECK(sp_sync(&X->S) == 0);
+    settled_once(&req);
+    CHECK(no_violation());
+    xs_free();
+}
+
+/* P12 takes only the hold's own preimage (review A of #285, M-2): a
+ * member-to-member payment forwarded to the same member is fulfilled while
+ * the hold's offer is outstanding on that channel (the member releases the
+ * forward on the revoke that carries the offer): it is passed back to its
+ * payer as usual, and the hold settles once on its own fulfil. */
+#define FWD_SAT 10000u
+static void hold_and_forward(void)
+{
+    gz_pw_hold_req_t req;
+    gz_pay_invoice_t inv;
+    const gz_pay_xhold_t *h;
+    const gz_pay_outp_t *o;
+    uint8_t why = 0;
+    int k;
+    CHECK(xs_init(FN_SUCCEED, ROUTE_FEE));
+    h = ask_hold(&req);
+    {
+        gz_pw_hold_inv_t hi = host_answer(h);
+        CHECK(member_accept(&hi, &why) == GZ_PAY_OK);
+    }
+    CHECK(sp_invoice(&X->S, FWD_SAT * 1000ull, &inv, &why) == GZ_PAY_OK);
+    CHECK(sp_pay(&X->S, 2, &inv, 1000000, &why) == GZ_PAY_OK);
+    /* one message at a time until the forward's add has left on ch_out:
+     * the forward is the channel's first HTLC, the offer the second */
+    for (k = 0; k < 64 && sp_sent(&X->S.host, SP_B, GZ_CHE_MSG_ADD) == 0; k++) {
+        if (X->S.host.in[SP_A].head != X->S.host.in[SP_A].tail) CHECK(sp_deliver(&X->S, &X->S.host, SP_A) <= 0);
+        else if (X->S.payer.in[0].head != X->S.payer.in[0].tail) CHECK(sp_deliver(&X->S, &X->S.payer, 0) <= 0);
+        else if (gz_pay_commit(X->S.payer.pay, 0, X->S.out) == GZ_PAY_OK) sp_run(&X->S, &X->S.payer);
+        else CHECK(sp_tick(&X->S, &X->S.host) >= 0);
+    }
+    CHECK(sp_sent(&X->S.host, SP_B, GZ_CHE_MSG_ADD) == 1);
+    fn_hold_paid(&X->f, req.payment_hash, AMT_EXT, X->S.tip + 84u + 3u);   /* the public payer pays now */
+    CHECK(sp_sync(&X->S) == 0);
+    CHECK(sp_sent(&X->S.host, SP_B, GZ_CHE_MSG_ADD) == 2);
+    /* the forward: fulfilled upstream, the payer paid 10,000 sat + 10 sat fee */
+    o = payment(2);
+    CHECK(o && o->state == GZ_PAY_OUT_DONE && o->has_preimage && memcmp(o->hash, inv.hash, 32) == 0);
+    CHECK(sp_bal(&X->S.payer, 0) == SP_FUND - FWD_SAT - 10u);
+    /* the hold: its own preimage, settled once */
+    h = gz_pay_ext_hold_answer(X->S.host.pay, req.payment_hash);
+    CHECK(h->state == GZ_PAY_XH_END && h->end == GZ_PAY_XH_END_SETTLED && h->settled);
+    CHECK(memcmp(h->preimage, o->preimage, 32) != 0);
+    CHECK(fn_hold(&X->f, req.payment_hash)->state == GZ_HN_HELD_SETTLED && X->f.node == (int64_t)AMT_EXT &&
+          X->f.payer == -(int64_t)AMT_EXT);
+    CHECK(sp_bal(&X->S.payee, 0) == RECV_SAT + FWD_SAT);
+    CHECK(sp_distinct(&X->S.host, SP_B, GZ_CHE_MSG_FULFILL) == 0 && sp_distinct(&X->S.host, SP_A, GZ_CHE_MSG_FULFILL) == 1);
+    CHECK(no_violation());
+    xs_free();
+}
+
+/* Review A of #285, L-1: one call can save P8 to P12 with a forward's
+ * payment_in or resolved (P7) in the same batch. Every such batch takes the
+ * anchored 9.3 type; every batch without them maps as before 9.3, so a
+ * journal written before still loads (chanpart.c re-derives the type). */
+static uint32_t old_type(uint32_t f)
+{
+    if (f & GZ_PAY_REC_INVOICE) return 0x00060002u;
+    if (f & GZ_PAY_REC_PAYMENT) return 0x00060004u;
+    if (f & GZ_PAY_REC_PAYMENT_IN) return 0x00060006u;
+    if (f & GZ_PAY_REC_FORWARD) return 0x00060008u;
+    if (f & GZ_PAY_REC_PREIMAGE) return 0x0006000au;
+    if (f & GZ_PAY_REC_RESOLVED) return 0x0006000cu;
+    return 0x00060010u;
+}
+
+static void record_types(void)
+{
+    static const uint32_t flag[11] = {GZ_PAY_REC_INVOICE,     GZ_PAY_REC_PAYMENT,      GZ_PAY_REC_PAYMENT_IN,
+                                      GZ_PAY_REC_FORWARD,     GZ_PAY_REC_PREIMAGE,     GZ_PAY_REC_RESOLVED,
+                                      GZ_PAY_REC_EXT_PAY,     GZ_PAY_REC_EXT_RESULT,   GZ_PAY_REC_EXT_HOLD,
+                                      GZ_PAY_REC_EXT_HOLD_ADD, GZ_PAY_REC_EXT_HOLD_END};
+    const uint32_t ext = GZ_PAY_REC_EXT_PAY | GZ_PAY_REC_EXT_RESULT | GZ_PAY_REC_EXT_HOLD | GZ_PAY_REC_EXT_HOLD_ADD |
+                         GZ_PAY_REC_EXT_HOLD_END;
+    uint32_t m, k, bad = 0;
+    for (m = 0; m < (1u << 11); m++) {
+        uint32_t f = 0, t;
+        for (k = 0; k < 11; k++)
+            if (m & (1u << k)) f |= flag[k];
+        t = gz_pay_record_type(f | 0x01u);   /* a channel batch's low byte does not count */
+        if (!(f & ext)) {
+            if (t != old_type(f)) bad++;
+        } else if (!(f & (GZ_PAY_REC_INVOICE | GZ_PAY_REC_PAYMENT)) && !(t >= 0x00060014u && t <= 0x0006001cu && !(t & 1u))) {
+            bad++;
+        } else if (t == 0x00060006u || t == 0x0006000cu || t == 0x00060010u) {
+            bad++;   /* never an unanchored type with an ext record in the batch */
+        }
+    }
+    CHECK(bad == 0);
+    /* the case the review names: P9 with a forward's P7 */
+    CHECK(gz_pay_record_type(GZ_PAY_REC_EXT_RESULT | GZ_PAY_REC_RESOLVED) == 0x00060016u);
+    CHECK(gz_pay_record_type(GZ_PAY_REC_EXT_HOLD_END | GZ_PAY_REC_PAYMENT_IN) == 0x0006001cu);
+    CHECK(gz_pay_record_type(GZ_PAY_REC_EXT_PAY | GZ_PAY_REC_RESOLVED | GZ_PAY_REC_PAYMENT_IN) == 0x00060014u);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -1189,6 +1321,9 @@ int main(void)
         RUN_COUNTED(hold_member_fails);
         RUN_COUNTED(hold_loss);
         RUN_COUNTED(hold_lost_offer);
+        RUN_COUNTED(hold_offered_not_due);
+        RUN_COUNTED(hold_and_forward);
+        RUN_COUNTED(record_types);
     }
     if (FOR_RULE(GZ_PAY_RULE_P8)) RUN_COUNTED(sim_w3);
     if (FOR_RULE(GZ_PAY_RULE_EXT_ONCE)) RUN_COUNTED(d_s5p2_7_late);

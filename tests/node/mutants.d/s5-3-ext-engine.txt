@@ -30,7 +30,6 @@ extpay-resolve-removal	core/payment/pay_extpay.c	if (!pay_ch_live(p, x->ch) || i
 extpay-deadline	core/payment/pay_extpay.c	p->tip >= go_on_chain_by(&p->cfg.ch[x->ch], x->h_in) &&	p->tip > go_on_chain_by(&p->cfg.ch[x->ch], x->h_in) + 1000u &&
 extpay-hold-req-amount	core/payment/pay_extpay.c	recv % 1000u || recv < 1000u * c->payment_min_sat	recv < 1000u * c->payment_min_sat
 extpay-hold-req-cext	core/payment/pay_extpay.c	r->c_m == 0 || c_ext > GZ_PW_C_EXT_MAX || r->expiry_s == 0	r->c_m == 0 || r->expiry_s == 0
-extpay-hold-req-once	core/payment/pay_extpay.c	if (xh_by_hash(p, r->payment_hash)) return GZ_PAY_OK;   /* asked once only, whatever its end */	
 extpay-hold-p10-fresh	core/payment/pay_extpay.c	    pay_save(p, out, ch, GZ_PAY_REC_EXT_HOLD);   /* P10, before the node is asked */\n    p->xh_fresh[h - p->p.xhold] = 1;	    pay_save(p, out, ch, GZ_PAY_REC_EXT_HOLD);   /* P10, before the node is asked */
 extpay-hold-amount-short	core/payment/pay_extpay.c	st.state != GZ_HN_HELD_ACCEPTED || st.amt_msat < h->amt_ext_msat	st.state != GZ_HN_HELD_ACCEPTED
 extpay-hold-due	core/payment/pay_extpay.c	if (gz_hn_hold_due(h->accepted_at, p->now, p->cfg.hold_max_s, p->tip, h->h_ext, delta_ext(p, c), h->c_m)) {	if (0) {
@@ -56,8 +55,15 @@ extpay-accept-once	core/payment/pay_extpay.c	ok = r && r->kind == 1 && !r->ext_o
 extpay-onion-quote-hop	core/payment/pay_onion.c	if (h->has_quote || !h->final) return 1;	if (!h->final) return 1;
 extpay-onion-secret	core/payment/pay_onion.c	    p1.has_payment_data = h->has_secret;\n    memcpy(p1.secret, h->secret, 32);\n    p1.total_msat = h->total_msat;\n    memcpy(hop.pubkey, id, 33);	    p1.has_payment_data = h->has_secret;\n    p1.total_msat = h->total_msat;\n    memcpy(hop.pubkey, id, 33);
 extpay-onion-cltv	core/payment/pay_onion.c	    p1.cltv = h->cltv;\n    p1.has_payment_data = h->has_secret;\n    memcpy(p1.secret, h->secret, 32);\n    p1.total_msat = h->total_msat;\n    memcpy(hop.pubkey, id, 33);	    p1.has_payment_data = h->has_secret;\n    memcpy(p1.secret, h->secret, 32);\n    p1.total_msat = h->total_msat;\n    memcpy(hop.pubkey, id, 33);
+extpay-hold-req-once	core/payment/pay_extpay.c	        if (h->ch == ch) return GZ_PAY_OK;\n	        if (h->ch == ch && 0) return GZ_PAY_OK;\n
+extpay-hold-req-other-ch	core/payment/pay_extpay.c	        if (h->ch == ch) return GZ_PAY_OK;\n	        return GZ_PAY_OK;\n
+# review A of #285: m3 (an offered hold cancelled at hold_max_s, D-s5p3-4) and m11 (P12 taking any fulfil on the channel)
+extpay-hold-offered-due	core/payment/pay_extpay.c	        case GZ_PAY_XH_OFFERED:\n            if (h->has_preimage) {	        case GZ_PAY_XH_OFFERED:\n            if (!h->has_preimage && gz_hn_hold_due(h->accepted_at, p->now, p->cfg.hold_max_s, p->tip, h->h_ext, delta_ext(p, c), h->c_m)) {\n                xh_end(p, h, GZ_PAY_XH_END_CANCELLED, 1, out);\n                break;\n            }\n            if (h->has_preimage) {
+extpay-hold-p12-hash	core/payment/pay_extpay.c	if (!h->used || h->state != GZ_PAY_XH_OFFERED || h->ch != ch || h->has_preimage ||\n            memcmp(h->hash, h32, 32) != 0)	if (!h->used || h->state != GZ_PAY_XH_OFFERED || h->ch != ch || h->has_preimage)
+# review A of #285, L-1: a batch with P8 to P12 and a forward's P7 typed unanchored
+extpay-record-type-anchored	core/payment/pay_engine.c	    if (f & GZ_PAY_REC_PAYMENT) return 0x00060004u;\n    /* journal.md 9.3	    if (f & GZ_PAY_REC_PAYMENT) return 0x00060004u;\n    if (f & GZ_PAY_REC_RESOLVED) return 0x0006000cu;\n    /* journal.md 9.3
 # equivalent extpay-check-quote-used: a quote an ext_pay used names that ext_pay's hash, so hash_busy (PW-8 step 6, D-s5p2-8) refuses its reuse with the same code (test_payment_extpay hash_busy)
-# untested extpay-claim-quote-once: a quote kept after use is still refused by hash_busy and quote_used while its ext_pay holds a slot; only a reuse after 8 later payments recycled that slot would reach the node
+# untested extpay-claim-quote-once: a quote kept after use is still refused by hash_busy and quote_used while its ext_pay holds a slot; only a reuse after 8 later payments recycled that slot would reach the node, and there HN-1a's track-first still finds the node's payment (review A of #285, L-6; D-s5p2-8 holds while the hash keeps its slot)
 # equivalent extpay-claim-restart: P8 saves the in-record as IN_EXT in the same SAVE as ext_pay, so a restarted host never finds an IN_NEW add that has an ext_pay
 # equivalent extpay-resolve-removal: the channel engine refuses a second removal of one HTLC (gz_che_fail and gz_che_fulfill answer E_ARG on find_removal), so nothing is sent twice
 # equivalent extpay-hold-p10-fresh: gz_pay_ext_hold_request runs no step and the next call clears the flag first (pay_ext_begin); the node is asked at the next call either way (ask_hold asserts n_holds == 0 after P10)

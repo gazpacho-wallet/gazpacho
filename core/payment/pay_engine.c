@@ -7,6 +7,23 @@
 
 /* ---- formulas ---- */
 
+uint32_t gz_pay_record_type(uint32_t f)
+{
+    if (f & GZ_PAY_REC_INVOICE) return 0x00060002u;
+    if (f & GZ_PAY_REC_PAYMENT) return 0x00060004u;
+    /* journal.md 9.3 (Slice 5 piece 3): anchored, so ahead of payment_in and resolved */
+    if (f & GZ_PAY_REC_EXT_PAY) return 0x00060014u;
+    if (f & GZ_PAY_REC_EXT_RESULT) return 0x00060016u;
+    if (f & GZ_PAY_REC_EXT_HOLD) return 0x00060018u;
+    if (f & GZ_PAY_REC_EXT_HOLD_ADD) return 0x0006001au;
+    if (f & GZ_PAY_REC_EXT_HOLD_END) return 0x0006001cu;
+    if (f & GZ_PAY_REC_PAYMENT_IN) return 0x00060006u;
+    if (f & GZ_PAY_REC_FORWARD) return 0x00060008u;
+    if (f & GZ_PAY_REC_PREIMAGE) return 0x0006000au;
+    if (f & GZ_PAY_REC_RESOLVED) return 0x0006000cu;
+    return 0x00060010u;
+}
+
 uint32_t gz_pay_final_delta(uint32_t n, uint32_t A, uint32_t B, uint32_t M)
 {
     return (n + 1u) * A + (B ? B - 1u : 0u) + M;

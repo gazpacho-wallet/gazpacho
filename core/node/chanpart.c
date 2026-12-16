@@ -1487,19 +1487,7 @@ static gz_status_t commit_if_due(gz_node_t *c, chp_chan_t *k, gz_action_list_t *
 
 static uint32_t pay_rec_type(uint32_t f)
 {
-    if (f & GZ_PAY_REC_INVOICE) return 0x00060002u;
-    if (f & GZ_PAY_REC_PAYMENT) return 0x00060004u;
-    if (f & GZ_PAY_REC_PAYMENT_IN) return 0x00060006u;
-    if (f & GZ_PAY_REC_FORWARD) return 0x00060008u;
-    if (f & GZ_PAY_REC_PREIMAGE) return 0x0006000au;
-    if (f & GZ_PAY_REC_RESOLVED) return 0x0006000cu;
-    /* journal.md 9.3 (Slice 5 piece 3) */
-    if (f & GZ_PAY_REC_EXT_PAY) return 0x00060014u;
-    if (f & GZ_PAY_REC_EXT_RESULT) return 0x00060016u;
-    if (f & GZ_PAY_REC_EXT_HOLD) return 0x00060018u;
-    if (f & GZ_PAY_REC_EXT_HOLD_ADD) return 0x0006001au;
-    if (f & GZ_PAY_REC_EXT_HOLD_END) return 0x0006001cu;
-    return PAY_REC_STATE;
+    return gz_pay_record_type(f);   /* journal.md 9.2 and 9.3; PAY_REC_STATE when no P-record */
 }
 
 static void wipe(void *b, size_t n)
