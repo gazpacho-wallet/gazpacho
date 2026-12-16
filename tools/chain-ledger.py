@@ -28,6 +28,13 @@ For each transaction in the set, from every server:
   - each output's spender (/tx/T/outspend/N): every server must name the
     same confirmed spender, or none. With --follow the spender joins the set;
     with a list, an output spent by a transaction outside the list is refused.
+    A 240-sat pay-to-anchor output is anyone's to spend, so its spender is
+    ours only if every input it spends is an output of the set (our own
+    child on our anchors): with --follow only such a spender joins the set,
+    and with a list it must be listed. A spender that also spends anything
+    else (a stranger sweeping many parties' anchors) is not ours: the anchor
+    counts as left, in group "anchor", printed as taken by that transaction,
+    and none of that transaction's other inputs is counted.
 
 Then it prints every input and output, each transaction's fee (inputs less
 outputs) and size, and the totals:
@@ -476,8 +483,20 @@ class Chain:
 
 # ---- the ledger ----------------------------------------------------------
 
+def is_anchor(o):
+    """A 240-sat pay-to-anchor output: anyone may spend it."""
+    return o["script"] == P2A.hex() and o["value"] == ANCHOR_SAT
+
+
 def build(chain, txids, follow, allow_pending):
-    order, seen, spent_by = [], set(), {}
+    """(the set in order, {output: its spender in the set}, {anchor output: a stranger's spender}).
+
+    With --follow, a spender joins the set through any output but a 240-sat anchor. An anchor is
+    anyone's to spend: its spender joins only if every input it spends is an output of the set (our own
+    child on our anchors, however many). One that also spends anything else (a stranger's sweeper of
+    many parties' anchors) is not ours: the anchor ends there, as if left on chain, and none of that
+    transaction's other inputs is counted as ours (F10, signet run 3)."""
+    order, seen, spent_by, taken = [], set(), {}, {}
     if follow:
         root, vout = follow
         order.append(root)
@@ -486,32 +505,60 @@ def build(chain, txids, follow, allow_pending):
         t = chain.tx(root)
         if vout >= len(t["outputs"]):
             raise Mismatch("%s has no output %d" % (root, vout))
-        while queue:
-            txid, n = queue.pop(0)
-            sp = chain.outspend(txid, n, allow_pending)
-            if sp is None:
-                continue
-            child, vin = sp
-            ct = chain.tx(child)
-            if vin >= len(ct["inputs"]) or (ct["inputs"][vin]["prev_txid"], ct["inputs"][vin]["prev_vout"]) != (txid, n):
-                raise Mismatch("the servers' spender %s input %d does not spend %s:%d" % (child, vin, txid, n))
-            spent_by[(txid, n)] = (child, vin)
-            if child not in seen:
-                if len(order) >= MAX_TXS:
-                    raise Mismatch("more than %d transactions to follow" % MAX_TXS)
-                order.append(child)
-                seen.add(child)
-                queue.extend((child, i) for i in range(len(ct["outputs"])))
+        anchors = {}                     # anchor output -> (spender, input), its spender not yet in the set
+
+        def add(child, ct):
+            if len(order) >= MAX_TXS:
+                raise Mismatch("more than %d transactions to follow" % MAX_TXS)
+            order.append(child)
+            seen.add(child)
+            queue.extend((child, i) for i in range(len(ct["outputs"])))
+
+        while True:
+            while queue:
+                txid, n = queue.pop(0)
+                sp = chain.outspend(txid, n, allow_pending)
+                if sp is None:
+                    continue
+                child, vin = sp
+                ct = chain.tx(child)
+                if vin >= len(ct["inputs"]) or (ct["inputs"][vin]["prev_txid"], ct["inputs"][vin]["prev_vout"]) != (txid, n):
+                    raise Mismatch("the servers' spender %s input %d does not spend %s:%d" % (child, vin, txid, n))
+                if child not in seen and is_anchor(chain.tx(txid)["outputs"][n]):
+                    anchors[(txid, n)] = (child, vin)
+                    continue
+                spent_by[(txid, n)] = (child, vin)
+                if child not in seen:
+                    add(child, ct)
+            # Every non-anchor path is followed: an anchor's spender whose every input is now an output of
+            # the set is ours, and joins (its outputs followed in turn); the rest wait for the set to grow.
+            grew = False
+            for key in sorted(anchors):
+                child, vin = anchors[key]
+                if child not in seen:
+                    ct = chain.tx(child)
+                    if not all(x["prev_txid"] in seen for x in ct["inputs"]):
+                        continue
+                    add(child, ct)
+                    grew = True
+                spent_by[key] = anchors.pop(key)
+            if not grew and not queue:
+                break
+        taken = anchors
     else:
         for t in txids:
             if t not in seen:
                 order.append(t)
                 seen.add(t)
-    return order, spent_by
+    return order, spent_by, taken
 
 
-def ledger(chain, order, spent_by_follow, groups, listed=False, allow_pending=False, allow_unnamed=False):
+def ledger(chain, order, spent_by_follow, groups, listed=False, allow_pending=False, allow_unnamed=False,
+           taken=None):
+    """taken: {anchor output: (spender, input)} for 240-sat anchors spent by a transaction that is not
+    ours (build's third result; with a list, found here): each counts as left, group "anchor"."""
     inset = set(order)
+    taken = {} if taken is None else taken
     used = {}
     rows, fees, money_in, left, unnamed = [], {}, 0, {}, []
     for txid in order:
@@ -549,11 +596,20 @@ def ledger(chain, order, spent_by_follow, groups, listed=False, allow_pending=Fa
             if key in used:
                 o["spent_by"] = "%s:%d" % used[key]
                 continue
-            if listed and key not in spent_by_follow:
+            if listed and key not in spent_by_follow and key not in taken:
                 sp = chain.outspend(key[0], key[1], allow_pending)
                 if sp is not None:
-                    spent_by_follow[key] = sp
-            if key in spent_by_follow:
+                    ct = chain.tx(sp[0])
+                    if (sp[1] >= len(ct["inputs"])
+                            or (ct["inputs"][sp[1]]["prev_txid"], ct["inputs"][sp[1]]["prev_vout"]) != key):
+                        raise Mismatch("the servers' spender %s input %d does not spend %s:%d" % (sp[0], sp[1], key[0], key[1]))
+                    if is_anchor(o) and not all(x["prev_txid"] in inset for x in ct["inputs"]):
+                        taken[key] = sp            # a stranger's spend of our anchor: not ours to list
+                    else:
+                        spent_by_follow[key] = sp
+            if key in taken:
+                o["taken_by"] = "%s:%d" % taken[key]
+            elif key in spent_by_follow:
                 raise Mismatch("%s:%d is spent by %s, which is not in the set" % (key[0], key[1], spent_by_follow[key][0]))
             g = groups.get(o["script"])
             if g is None:
@@ -574,6 +630,7 @@ def ledger(chain, order, spent_by_follow, groups, listed=False, allow_pending=Fa
     if money_in != total_fees + sum(left.values()):     # cannot happen: every fee is inputs less outputs
         raise Mismatch("money in %d is not fees %d plus outputs left %d" % (money_in, total_fees, sum(left.values())))
     return {"transactions": rows, "money_in": money_in, "fees": total_fees, "groups": left,
+            "anchors_taken": sorted("%s:%d by %s:%d" % (k + v) for k, v in taken.items()),
             "tip": chain.tip_height()}
 
 
@@ -638,6 +695,8 @@ def print_text(result, out):
             out.write("  in  %d %s %d %s\n" % (i, x["prev"], x["value"], "money in" if x["external"] else "in the set"))
         for o in r["outputs"]:
             where = ("spent by " + o["spent_by"]) if "spent_by" in o else ("left, group " + o["group"])
+            if "taken_by" in o:
+                where += " (taken by %s, a transaction not ours: it spends inputs outside the set)" % o["taken_by"]
             out.write("  out %d %d %s %s\n" % (o["n"], o["value"], o["kind"], where))
         out.write("  fee %d\n" % r["fee"])
     out.write("money in %d\n" % result["money_in"])
@@ -810,11 +869,11 @@ def main(argv):
         a = parse_args(argv)
         servers = [Server(s, a["timeout"], a["retries"]) for s in a["servers"]]
         chain = Chain(servers, a["min_conf"])
-        order, spent_by = build(chain, a["txids"], a["follow"], a["pending"])
+        order, spent_by, taken = build(chain, a["txids"], a["follow"], a["pending"])
         if a["tree"] is not None:
             tree_checks(chain, order, a["tree"], a["follow"])
         result = ledger(chain, order, spent_by, a["groups"], listed=not a["follow"], allow_pending=a["pending"],
-                        allow_unnamed=a["unnamed"])
+                        allow_unnamed=a["unnamed"], taken=taken)
         if result["money_in"] != a["funding"]:
             raise Mismatch("money in %d is not the funding %d" % (result["money_in"], a["funding"]))
         result["funding"] = a["funding"]
