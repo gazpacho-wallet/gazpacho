@@ -34,12 +34,15 @@ regtest (exits 77 without bitcoind): S1 at host + 3 through three faults:
   16 + 17,173 change + 82,811; the two root-output spends return 82,528.
   Then a second S1 whose alpha stays behind from m2's start on: the driver
   gives up after its patience (NetworkDown) and stops the host and m1 it had
-  started; nothing of that run is left running, no member joined.
+  started; nothing of that run is left running, no member joined. And a
+  third S1 stopped by SIGTERM while its lobby is live: the same cleanup, the
+  stop recorded in results.json, state.json whole (rev272 M1).
 """
 import importlib.util
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -465,11 +468,25 @@ def gate_checks(d, work):
         check(g.f is None, "no --start-gap-s: no gate (no lock taken)")
 
 
-def raw_tx(script_hex, value):
-    """A one-input, one-output transaction (no witness) paying `value` to the script: hex."""
-    out = value.to_bytes(8, "little") + bytes([len(script_hex) // 2]) + bytes.fromhex(script_hex)
-    return (b"\x02\x00\x00\x00" + b"\x01" + b"\x11" * 32 + b"\x00\x00\x00\x00" + b"\x00" + b"\xfd\xff\xff\xff"
-            + b"\x01" + out + b"\x00\x00\x00\x00").hex()
+# Our own signet electrs' answers for one wallet address (recorded 2026-12-16, read only).
+REC_ADDRESS = "tb1p6qgkj4nlve3vfsacgwvuhvvq0s49eqp4qyvpgeh2vdndjz05v7lq80ta9g"
+REC_SCRIPT = "5120d01169567f6662c4c3b84399cbb1807c2a5c803501181466ea6366d909f467be"
+REC_SCRIPTHASH = "739056703641d499ad91fcddde5dc871f8f924f807cebb05ddc2f44cb2245765"
+REC_TXID = "6daa32f2c1d852b602256d3c846360e4143c981320f7ef270ef31f81c0e6f3fc"
+REC_UTXO = (
+    '[{"txid":"65010ba93bd3a42877ea2befa17b93e27b76887e4150a058c6e3e3e5162b526c","vout":0,"status":{"'
+    'confirmed":true,"block_height":335343,"block_hash":"0000001060cee678e549643d95099d4a0f86fca4958b'
+    '9c52935d5a5a1e4c1c5f","block_time":1797376251},"value":99976},{"txid":"6daa32f2c1d852b602256d3c8'
+    '46360e4143c981320f7ef270ef31f81c0e6f3fc","vout":0,"status":{"confirmed":true,"block_height":3353'
+    '43,"block_hash":"0000001060cee678e549643d95099d4a0f86fca4958b9c52935d5a5a1e4c1c5f","block_time":'
+    '1797376251},"value":82546},{"txid":"43cb0853245f05a943944f872273f35713fa40f73bad0ab835254e91489a'
+    '1a35","vout":0,"status":{"confirmed":true,"block_height":335343,"block_hash":"0000001060cee678e5'
+    '49643d95099d4a0f86fca4958b9c52935d5a5a1e4c1c5f","block_time":1797376251},"value":17161}]')
+REC_HEX = (
+    "0200000000010100fb1c59833fab993718a1ea3ba7146bdaa71a359e7f995b0316d601265bc93e0000000000fdffffff0172"
+    "42010000000000225120d01169567f6662c4c3b84399cbb1807c2a5c803501181466ea6366d909f467be01406a3d40aca67a"
+    "fea8c134ac7bb1cf3776ee35264c7a78d4480226b6a0e3f5ee19e407331c9c4bb0f2bdbae61b61de04aeb63b733794493c3b"
+    "5c88d4ab63a8f69900000000")
 
 
 def coin_checks(d, work):
@@ -497,31 +514,44 @@ def coin_checks(d, work):
         except ValueError as e:
             why = str(e)
         check(why is not None, "address refused: %s (%s)" % (what, why))
-    addr, script = vectors[2][0], vectors[2][2]
-    sh = d.hashlib.sha256(bytes.fromhex(script)).digest()[::-1].hex()
+    # A recorded answer of our own signet electrs (2026-12-16, read only), for a wallet address that
+    # holds three coins: the coin wait must find the 82,546-sat one by its plain sha256 (rev272 H1: the
+    # reversed hash, Electrum's convention, finds nothing on any Esplora server).
+    addr = REC_ADDRESS
+    check(d.address_script(addr, "tb") == REC_SCRIPT, "a real signet address decoded to its script (%s)" % REC_SCRIPT[:16])
+    f10 = "512075ddc6e9a8e697459db53f4519906629c7d37642f051702cb97ef299fd58f8f3"   # F10's host output (run 3)
+    check(d.SignetBackend.coin_path(None, "x", f10)
+          == "/scripthash/ce567af287dcda482401512eb71ac7d6b053dee25b338d5f63a78645a9a49275/utxo"
+          and d.SignetBackend.coin_path(None, "x", REC_SCRIPT) == "/scripthash/%s/utxo" % REC_SCRIPTHASH,
+          "the coin path's hash as our electrs and mempool.space index it: F10's host script -> ce567af2..., "
+          "the recorded one -> %s... (plain sha256, never reversed)" % REC_SCRIPTHASH[:8])
     rec = Rec()
     b = d.SignetBackend(work, rec, "", None, 120, 60, servers=(("https://a.example/api", "a.example"),
                                                                  ("https://b.example/api", "b.example")))
-    raw = raw_tx(script, 100000)
-    txid = d.hashlib.sha256(d.hashlib.sha256(bytes.fromhex(raw)).digest()).digest()[::-1].hex()
+    answers = {"/scripthash/%s/utxo" % REC_SCRIPTHASH: REC_UTXO, "/tx/%s/hex" % REC_TXID: REC_HEX}
     asked = []
 
     def ask(src, path, data=None):
         asked.append((src, path))
-        if path == "/scripthash/%s/utxo" % sh:
-            return 200, json.dumps([{"txid": txid, "vout": 0, "value": 100000,
-                                     "status": {"confirmed": True, "block_height": 335323}}])
-        if path == "/tx/%s/hex" % txid:
-            return 200, raw
+        if path in answers:
+            return 200, answers[path]
+        if path.startswith("/scripthash/"):
+            return 200, "[]"                   # an unknown scripthash: Esplora answers an empty list
         return 404, "<html>404 Not Found</html>"          # /address/...: what emzy.de's nginx answered
     b._ask = ask
     b.pause_s = 0.1
-    check(b.script_of(addr) == script and b.coin_path(addr, script) == "/scripthash/%s/utxo" % sh,
-          "signet: the coin's script from its address, its path /scripthash/H/utxo (H its sha256, reversed)")
-    coin = b.wait_coin(addr, b.script_of(addr), 100000)
-    check(coin == (txid, 0, script, ["a.example", "b.example"], 1)
+    check(b.script_of(addr) == REC_SCRIPT and b.coin_path(addr, REC_SCRIPT) == "/scripthash/%s/utxo" % REC_SCRIPTHASH,
+          "signet: the coin's script from its address, its path /scripthash/H/utxo (H its plain sha256, as the "
+          "chain port's es_script_outputs)")
+    got = []
+    t = threading.Thread(target=lambda: got.append(b.wait_coin(addr, b.script_of(addr), 82546)), daemon=True)
+    t.start()
+    t.join(20)
+    coin = got[0] if got else None
+    check(coin == (REC_TXID, 0, REC_SCRIPT, ["a.example", "b.example"], 1)
           and not any("/address/" in p for _, p in asked) and len({s for s, _ in asked}) == 2,
-          "signet: the coin found through /scripthash/ on both servers, /address/ never asked (%s)" % (coin,))
+          "signet: the recorded coin %s:0 (82,546 sat) found through /scripthash/ on both servers, /address/ "
+          "never asked (%s)" % (REC_TXID[:16], coin,))
     try:
         b.coin_path(addr, None)
         why = None
@@ -596,6 +626,7 @@ def regtest(exe, work, gzc, bindir):
           "S1's amounts: coin 100,000 = change %s + factory %s (+ 16 fee); two spends at L return %s (82,811 - 17 - "
           "240 - 26)" % (x.get("change_sat"), x.get("amount"), back))
     give_up_regtest(exe, work, gzc, bindir)
+    sigterm_regtest(exe, work, gzc, bindir)
     return check.result("program_driver_retry", work)
 
 
@@ -613,6 +644,64 @@ def running_under(folder):
         if folder in line:
             found.append((int(pid), line[:160]))
     return found
+
+
+def sigterm_regtest(exe, work, gzc, bindir):
+    """rev272 M1: the operator stops a driver with SIGTERM while its lobby is live (the host and m1 up,
+    m2 being refused): the driver stops the programs it started and its chain, records the stop in
+    results.json, and leaves state.json whole for the same command to resume (on signet)."""
+    out = os.path.join(work, "sigterm")
+    a = [sys.executable, "-I", DRIVER, "--chain", "regtest", "--bitcoin-bin", bindir, "--program", exe,
+         "--chain-tool", gzc, "--milestone", "s1", "--out", out, "--net-patience-s", "900",
+         "--test-behind", "program-start-m2:alpha:900"]
+    p = subprocess.Popen(a, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    state = os.path.join(out, "state.json")
+    refused = False
+    end = time.time() + 900
+    while time.time() < end and p.poll() is None and not refused:
+        time.sleep(2)
+        try:
+            with open(state) as f:
+                refused = any(e["who"] == "m2" for e in json.load(f)["values"].get("start_refusals", []))
+        except (OSError, ValueError, KeyError):
+            pass
+    live = running_under(out)
+    p.send_signal(signal.SIGTERM)
+    try:
+        rc = p.wait(120)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        rc = None
+    left = running_under(out)
+    try:
+        with open(os.path.join(out, "results.json")) as f:
+            res = json.load(f)
+    except (OSError, ValueError):
+        res = {"result": "missing", "failures": []}
+    try:
+        with open(state) as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        st = {}
+    try:
+        with open(os.path.join(out, "WALKTHROUGH.md")) as f:
+            walk = f.read()
+    except OSError:
+        walk = ""
+    check(refused and len(live) >= 3 and rc == 1 and res["result"] == "fail"
+          and any(f.startswith("Terminated: SIGTERM") for f in res["failures"]),
+          "SIGTERM while the host and m1 run and m2 is refused: the driver ends through its cleanup, the stop "
+          "recorded (exit %s, %s; %d processes of the run were up)" % (rc, res["failures"][-1:], len(live)))
+    check(not left and "stopped the 2 programs it started that still ran" in walk,
+          "after SIGTERM nothing of the run is left running: host and m1 stopped, the nodes and look-alikes too "
+          "(%s)" % (left[:3],))
+    check(st.get("milestone") == "s1" and "lobby-start" in st.get("steps", {}) and "joined" not in st.get("steps", {}),
+          "state.json whole after the SIGTERM (the steps done so far), the run resumable by the same command")
+    for pid, _ in left:
+        try:
+            os.kill(pid, 9)
+        except OSError:
+            pass
 
 
 def give_up_regtest(exe, work, gzc, bindir):

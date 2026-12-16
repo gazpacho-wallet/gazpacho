@@ -107,6 +107,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import socket
 import struct
 import subprocess
@@ -576,6 +577,18 @@ class FundDoubt(RuntimeError):
     never paid again by this driver (runbook 5: check the paying wallet)."""
 
 
+class Terminated(BaseException):
+    """SIGTERM to the driver (the operator's stop): raised where the driver is, so main() records it,
+    stops every program it started and the chain, and writes results.json. A BaseException, so no
+    "except Exception" on the way swallows it. state.json is only ever replaced whole, so the same
+    command resumes the run as before."""
+
+
+def on_sigterm(signum, frame):
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)     # once: a second SIGTERM never cuts the cleanup short
+    raise Terminated()
+
+
 class TestRestart(Exception):
     """--test-restart-after: the driver stops right after a step, as at a reboot, and starts again."""
 
@@ -953,11 +966,12 @@ class Backend:
 
     def coin_path(self, address, script):
         """The coin wait's question: /scripthash/H/utxo, the path the programs' chain port asks
-        (ports/chain/esplora.c), so every server that serves the programs serves the driver too (not
-        every Esplora server answers /address/: D-signetrun3-6). H is the script's sha256, reversed."""
+        (ports/chain/esplora.c, es_script_outputs), so every server that serves the programs serves the
+        driver too (not every Esplora server answers /address/: D-signetrun3-6). H is the script's sha256
+        in hex as it comes, NOT reversed (Esplora's convention; Electrum's reversed one finds nothing)."""
         if not script:
             raise RuntimeError("the coin's script is unknown for %s: the coin wait needs it" % address)
-        return "/scripthash/%s/utxo" % hashlib.sha256(bytes.fromhex(script)).digest()[::-1].hex()
+        return "/scripthash/%s/utxo" % hashlib.sha256(bytes.fromhex(script)).hexdigest()
 
     fund_cmd, change, fund_timeout_s = "", None, 600
 
@@ -3080,6 +3094,9 @@ def main():
     chain = None
     err = None
     try:
+        # From here a SIGTERM (the operator's stop) ends the driver through main()'s cleanup: the
+        # programs it started are stopped, not left running without it (F8, rev272 M1).
+        signal.signal(signal.SIGTERM, on_sigterm)
         if args.chain == "regtest":
             # A node pair of its own; runs started together can race for a free port: up to three tries.
             for k in range(3):
@@ -3143,6 +3160,10 @@ def main():
                 rec.log("driver", "resuming %s from state.json (test restart %d)" % (m.about, n))
     except Exception as e:  # noqa: BLE001 - recorded; the run fails
         err = "%s: %s" % (type(e).__name__, e)
+        rec.failures.append(err)
+        rec.log("driver", "STOPPED: %s" % err)
+    except Terminated:
+        err = "Terminated: SIGTERM; the programs it started are stopped; the same command resumes the run"
         rec.failures.append(err)
         rec.log("driver", "STOPPED: %s" % err)
     finally:

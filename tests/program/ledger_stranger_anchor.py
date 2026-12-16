@@ -15,14 +15,16 @@
    (Before the fix: "money in 100240 is not the funding 100000".)
 2. The driver's coin wait on signet asks /scripthash/H/utxo, as the programs'
    chain port does (D-signetrun3-6: a server that answers only that path).
-   The look-alikes (tools/esplora-regtest.py) answer /scripthash/ and not
-   /address/: the signet backend of tools/signet-milestones.py, given them as
+   The look-alikes (tools/esplora-regtest.py) answer /scripthash/ (either
+   byte order) and not /address/; the path asked must hold the script's plain
+   sha256, the real servers' convention (rev272 H1). The signet backend of tools/signet-milestones.py, given them as
    its two servers, finds a coin paid to a fresh bech32m address, its script
    decoded from the address (checked against the node's own), and never asks
    /address/.
 
 Exits 77 without bitcoind.
 """
+import hashlib
 import importlib.util
 import json
 import os
@@ -157,8 +159,11 @@ def coin_case(node, net, servers, work):
     coin = got[0] if got else None
     check(coin is not None and coin[0] == txid and coin[2] == script and coin[3] == ["alpha", "beta"] and coin[4] == 1,
           "the signet backend's coin wait over the two look-alikes: the coin found by both (%s)" % (coin,))
-    check(any(p.startswith("/scripthash/") for p in asked) and not any(p.startswith("/address/") for p in asked),
-          "asked /scripthash/H/utxo, never /address/ (%s)" % sorted({p.split("/")[1] for p in asked}))
+    plain = "/scripthash/%s/utxo" % hashlib.sha256(bytes.fromhex(script)).hexdigest()
+    check(plain in asked and all(p == plain for p in asked if p.startswith("/scripthash/"))
+          and not any(p.startswith("/address/") for p in asked),
+          "asked /scripthash/H/utxo with H the script's plain sha256 (the look-alikes accept either order, so "
+          "the path itself is checked), never /address/ (%s)" % sorted({p.split("/")[1] for p in asked}))
 
 
 def main():
