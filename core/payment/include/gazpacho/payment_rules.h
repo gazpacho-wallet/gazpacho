@@ -44,7 +44,15 @@ enum {
     GZ_PAY_RULE_QUOTE_TOTAL = 18,/* PW-5: never more than the total the person confirmed */
     GZ_PAY_RULE_PAY_DELTA = 19,  /* PW-8 step 5, PW-D12: the node's limit leaves K_out before h_in − Δ_in */
     GZ_PAY_RULE_NODE_TIP = 20,   /* PW-8 step 5, HN-7a: the node's limit counted from the later of the two tips */
-    GZ_PAY_RULE_QUOTE_AMT = 21   /* PW-8 step 3: the add's amount is exactly the quoted amt_in */
+    GZ_PAY_RULE_QUOTE_AMT = 21,  /* PW-8 step 3: the add's amount is exactly the quoted amt_in */
+    /* Slice 5 piece 2: the node's limit and the host's node port (gazpacho/host_node.h) */
+    GZ_PAY_RULE_NODE_CAP = 22,   /* PW-8 step 5, D-273-1 (tentative): the node's limit at most the quoted route
+                                    room, cltv_budget − K_out + PAY_PAD */
+    GZ_PAY_RULE_HN_TRACK = 23,   /* host-node.md HN-1a: track before every pay; a known payment never restarted */
+    GZ_PAY_RULE_HN_LIMITS = 24,  /* HN-1b: the fee and CLTV limits passed as hard limits; no pay without them */
+    GZ_PAY_RULE_HN_NO_ANSWER = 25, /* HN-1c: no answer is never a failure; track decides */
+    GZ_PAY_RULE_HN_READBACK = 26,  /* HN-3b: the hold invoice read back, every field the engine's */
+    GZ_PAY_RULE_HN_READY = 27      /* HN-7a: the node on our network and key, synced, its tip within 2 blocks */
 };
 
 #endif

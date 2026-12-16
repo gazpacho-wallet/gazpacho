@@ -36,7 +36,8 @@ import mutant_lists  # noqa: E402
 TESTS = ["node", "node_route", "node_conns", "node_timers", "node_handoff", "node_sizing", "node_hostile", "node_release", "node_exit", "node_exit_host", "action",
          "node_lobby", "node_close", "core/channel/channel_interim", "core/payment/payment_payee",
          "feecap",   # B0-10: the fee cap's rules (gazpacho/feecap.h)
-         "core/payment/payment_ext"]   # Slice 5 piece 1: the wider network's signed quote (gazpacho/payment_ext.h)
+         "core/payment/payment_ext",   # Slice 5 piece 1: the wider network's signed quote (gazpacho/payment_ext.h)
+         "core/payment/payment_hnode"]   # Slice 5 piece 2: the host's node port and its rules (gazpacho/host_node.h)
 TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
 
 

@@ -61,6 +61,15 @@ HN-6 is also a stream: the adapter reports every change of a held invoice's stat
 
 **HN-9b. Holding is short.** No held payment is kept past `hold_max_s` from acceptance (`payment.md` PW-16), whatever the node would allow.
 
+**HN-B1. How the engine's side applies these rules** (Slice 5 piece 2, `gazpacho/host_node.h`; tentative with the rest). The rules above are applied once, in a layer between the payment engine and any adapter, so no adapter has to get them right alone:
+- HN-1a: `track` is called before **every** `pay`, not only after a restart; a payment the node knows (in flight, succeeded or failed) is reported and never started again (`payment.md` PW-23);
+- HN-1c: "the node did not answer" is a state of its own, distinct from `track`'s `unknown` (the node has no payment for the hash). A `pay` that returns nothing, or returns `already_paid` or `node_unready`, is settled by `track`; only `track`'s `unknown` after a `node_unready` answer is reported as a failure (nothing started);
+- before `pay`, the invoice string is decoded by the node (HN-8) and must name the engine's hash and amount on the wallet's network (`invoice_refused` otherwise, nothing asked of the node);
+- HN-3b: the read-back also checks the payee is the confirmed `ext_node_id`, the description hash (present and equal, or absent when none was asked) and the network; a refused hold invoice is cancelled at once;
+- HN-7a, HN-7b: a node on another network stops the port at start; a node reporting another key than the one last confirmed is refused until the operator confirms it; both are re-checked before every `pay` and `hold_invoice`;
+- section 4, H22: `pay`, `hold_invoice` and `settle` wait until the restore guard proves the records current; `cancel`, `track` and `held_status` are always served;
+- HN-9b: a hold ends at `hold_max_s` (held to 600 s), at `tip > h_ext − Δ_ext − c_m`, or when the clock reads before its acceptance.
+
 ## 3. Errors and classes
 
 The adapter maps every node error to one class. The engine maps classes to the member's failure codes (`payment.md` PW-22).
