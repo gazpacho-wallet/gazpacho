@@ -54,12 +54,14 @@ static int wide_script(const gz_tree_proposal_t *p, const uint8_t *who, size_t n
 }
 
 /* Every party's builder: the three items from the proposal alone. */
+static unsigned g_wide_build_calls;
 static uint16_t wide_build(w_builder_t *b, const gz_sign_build_in_t *in, gz_sign_def_t *out)
 {
     const gz_tree_proposal_t *p = &in->msg->p;
     uint8_t all[256], s1[2] = {0, 64}, spk[2][34], txid0[32];
     uint64_t amt[2];
     (void)b;
+    g_wide_build_calls++;
     if (p->n_participants != WIDE_PARTIES || WIDE_PARTIES > GZ_SIGN_MAX_SIGNERS) return 9;
     for (uint32_t j = 0; j < WIDE_PARTIES; j++) all[j] = (uint8_t)j;
     w_chain(out->chain); w_outer(out->outer_digest);
@@ -235,19 +237,21 @@ static void test_wide_round(void)
         }
         CHECK(found);
     }
-    /* a start of the host: the round as it was, its acked set rebuilt from the saved acks */
+    /* a start of the host: the round as it was, in memory and Done, its acked set rebuilt from the saved
+     * acks and its signer lists (participant 64 included) read back from its records; nothing kept for it */
     CHECK(h_restart(&h, 0) == GZ_OK);
     hr = h_find(&h, 0, id);
-    CHECK(hr == NULL || gz_pset_eq(&hr->acked, &members));
-    {
-        const gz_sign_kept_t *kept = NULL;
-        for (int k = 0; k < GZ_SIGN_MAX_KEPT && !kept; k++)
-            if (h.p[0].e->kept[k].used && memcmp(h.p[0].e->kept[k].id, id, 32) == 0) kept = &h.p[0].e->kept[k];
-        CHECK((hr && hr->state == GZ_SIGN_ROUND_DONE) || (kept && gz_pset_eq(&kept->acked, &members)));
-        /* kept compactly: who signs what, participant 64 included */
-        if (kept) CHECK(gz_pset_count(&kept->item_signers[0]) == WIDE_PARTIES && gz_pset_has(&kept->item_signers[1], 64) &&
-                        gz_pset_count(&kept->item_signers[1]) == 2 && !gz_pset_has(&kept->item_signers[1], 1));
+    CHECK(hr && hr->state == GZ_SIGN_ROUND_DONE && gz_pset_eq(&hr->acked, &members));
+    if (hr) {
+        static const uint8_t s1[2] = {0, 64};
+        int all_in_order = hr->def.n_items == WIDE_ITEMS && hr->def.items[0].n_signers == WIDE_PARTIES;
+        for (uint32_t j = 0; all_in_order && j < WIDE_PARTIES; j++) all_in_order = hr->def.items[0].signers[j] == j;
+        CHECK(all_in_order);
+        CHECK(hr->def.items[1].n_signers == 2 && memcmp(hr->def.items[1].signers, s1, 2) == 0);
+        CHECK(hr->def.items[2].n_signers == 4 && memcmp(hr->def.items[2].signers, WIDE_SIGNERS_2, 4) == 0);
     }
+    for (int k = 0; k < GZ_SIGN_MAX_KEPT; k++)
+        CHECK(!(h.p[0].e->kept[k].used && memcmp(h.p[0].e->kept[k].id, id, 32) == 0));
     CHECK(h.errors == 0);
     h_free(&h);
 }
@@ -336,19 +340,25 @@ static void test_wide_excused(void)
     h_free(&h);
 }
 
-/* E-65: 66 participants refused before any nonce, on both sides. The host's own begin is refused with
- * nothing saved or sent. A member given a signed proposal of 66 (the host's 65 and one more) refuses it
- * with reason 9 and saves nothing; a definition of GZ_SIGN_MAX_ITEMS + 1 items is refused too. */
-static uint8_t g_wide_extra;
+/* E-65: 66 participants refused before any nonce, on both sides, at the engine's own ceilings.
+ *   The host's begin of 66: refused before its builder is asked (the builder here would accept it), with
+ *     nothing saved or sent. A refused hand-off is the outcome Failed and carries no reason (composite-node.md
+ *     8.1): the host has no peer to tell; reason 9 is what a member answers.
+ *   A member given a signed proposal of 66 (the host's 65 and one more) answers round_abort reason 9 and
+ *     saves nothing.
+ *   A member whose builder returns GZ_SIGN_MAX_ITEMS + 1 items answers reason 9 and saves nothing; the
+ *     host's begin with that builder is Failed. (check_def's own item ceiling: test_signing_wb.) */
+static uint8_t g_wide_extra;     /* 1: the host's proposal has 66 participants; 2: every builder returns I + 1 items */
 static void wide_one_more(gz_tree_proposal_t *p, int which)
 {
     (void)which;
-    if (g_wide_extra) p->n_participants = GZ_SIGN_MAX_PARTICIPANTS + 1;
+    if (g_wide_extra == 1) p->n_participants = GZ_SIGN_MAX_PARTICIPANTS + 1;
 }
 static uint16_t wide_build_items(w_builder_t *b, const gz_sign_build_in_t *in, gz_sign_def_t *out)
 {
+    if (g_wide_extra == 1) { g_wide_build_calls++; return 0; }   /* accepts anything: the engine must refuse first */
     uint16_t r = wide_build(b, in, out);
-    if (r || !g_wide_extra) return r;
+    if (r || g_wide_extra != 2) return r;
     out->n_items = GZ_SIGN_MAX_ITEMS + 1;       /* the count alone: the engine refuses it before reading an item */
     return 0;
 }
@@ -357,22 +367,25 @@ static void test_wide_refused(void)
     harness_t h;
     gz_action_list_t list;
     wide_init(&h);
-    /* the host: 66 participants */
+    h.builder.build_hook = wide_build_items;
+    /* the host: 66 participants, a builder that would take them */
     g_wide_extra = 1;
     h.builder.mutate_proposal = wide_one_more;
     size_t recs0 = h.p[0].n_recs, sent0 = h.n_sent, out0 = h.builder.n_outcomes;
-    /* a refused hand-off is the outcome Failed, never an error (composite-node.md 8.1): no action at all */
+    unsigned calls0 = g_wide_build_calls;
     CHECK(wide_begin(&h, &list) == GZ_OK && list.count == 0);
+    CHECK(g_wide_build_calls == calls0);                                    /* refused at the ceiling, not by the builder */
     CHECK(h.p[0].n_recs == recs0 && h.n_sent == sent0 && h_newest(&h, 0) == NULL);
     CHECK(h.builder.n_outcomes == out0 + 1 && h.builder.outcomes[out0] == GZ_SIGN_OUTCOME_FAILED);
     h.builder.mutate_proposal = NULL;
     /* the host: GZ_SIGN_MAX_ITEMS + 1 items */
-    h.builder.build_hook = wide_build_items;
+    g_wide_extra = 2;
+    calls0 = g_wide_build_calls;
     CHECK(wide_begin(&h, &list) == GZ_OK && list.count == 0);
+    CHECK(g_wide_build_calls == calls0 + 1);
     CHECK(h.p[0].n_recs == recs0 && h.n_sent == sent0 && h_newest(&h, 0) == NULL);
     CHECK(h.builder.n_outcomes == out0 + 2 && h.builder.outcomes[out0 + 1] == GZ_SIGN_OUTCOME_FAILED);
     g_wide_extra = 0;
-    h.builder.build_hook = wide_build;
     /* a member: the host's proposal of 65 again with a 66th participant, signed by the host */
     CHECK(wide_begin(&h, NULL) == GZ_OK);
     const h_sent_t *s = h_sent_kind(&h, 0, GZ_SIGN_MSG_PROPOSE, 0);
@@ -412,6 +425,20 @@ static void test_wide_refused(void)
     CHECK(h_count_kind(&h, 2, GZ_SIGN_MSG_ABORT) == m_aborts + 1);
     {
         const h_sent_t *a = h_sent_kind(&h, 2, GZ_SIGN_MSG_ABORT, m_aborts);
+        gz_sign_msg_t am;
+        CHECK(a && a->peer == 0 && gz_sign_decode(a->b, a->len, &am) && am.reason == 9);
+    }
+    /* member 3, the proposal of 65 as sent, its builder returning I + 1 items: reason 9, nothing saved */
+    size_t m3_recs = h.p[3].n_recs, m3_aborts = h_count_kind(&h, 3, GZ_SIGN_MSG_ABORT);
+    g_wide_extra = 2;
+    calls0 = g_wide_build_calls;
+    h_inject(&h, 0, 3, orig, orig_len);
+    g_wide_extra = 0;
+    CHECK(g_wide_build_calls == calls0 + 1);
+    CHECK(h.p[3].n_recs == m3_recs && h_count_kind(&h, 3, GZ_SIGN_MSG_NONCES) == 0 && h_newest(&h, 3) == NULL);
+    CHECK(h_count_kind(&h, 3, GZ_SIGN_MSG_ABORT) == m3_aborts + 1);
+    {
+        const h_sent_t *a = h_sent_kind(&h, 3, GZ_SIGN_MSG_ABORT, m3_aborts);
         gz_sign_msg_t am;
         CHECK(a && a->peer == 0 && gz_sign_decode(a->b, a->len, &am) && am.reason == 9);
     }

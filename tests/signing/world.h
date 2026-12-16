@@ -613,7 +613,7 @@ static inline size_t w_params_of(const gz_sign_round_t *r, uint8_t out[W_PARAMS]
     static gz_rmsg_propose_t pr;
     for (int j = 1; j < r->def.n_participants; j++) {
         int g = w_party_of(r->def.participants[j].contribution_key);
-        if (g > 0 && g < W_MAX_NODES) mask |= (uint32_t)1u << g;
+        if (g > 0 && g < W_MAX_NODES && g < 32) mask |= (uint32_t)1u << g;   /* the mask holds parties 1 to 31 */
     }
     if (gz_sign_decode(r->proposal, r->proposal_len, &m) && gz_rmsg_propose_decode(m.records, m.records_len, &pr) == GZ_RMSG_OK)
         attempt = pr.attempt;
@@ -632,7 +632,7 @@ static int w_retry(void *ctx, const gz_sign_retry_in_t *in, gz_sign_begin_t *nex
     uint32_t mask = w_be32(p + 6), next_mask = 0;
     for (int j = 1; j < r->def.n_participants; j++) {
         int g = w_party_of(r->def.participants[j].contribution_key);
-        if (g > 0 && g < W_MAX_NODES && !gz_pset_has(&in->blamed, (unsigned)j)) next_mask |= (uint32_t)1u << g;
+        if (g > 0 && g < W_MAX_NODES && g < 32 && !gz_pset_has(&in->blamed, (unsigned)j)) next_mask |= (uint32_t)1u << g;
     }
     (void)mask;
     if (!next_mask) return 0;

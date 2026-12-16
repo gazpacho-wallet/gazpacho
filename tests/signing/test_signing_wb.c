@@ -278,6 +278,43 @@ static void test_definition_lines(void)
     h_free(&h);
 }
 
+/* E-65 (SIGNING-64.md 8.1): check_def's item ceiling refuses GZ_SIGN_MAX_ITEMS + 1 items at the count,
+ * before it reads a key or an item (it sets the round's own position, r->me, only after the keys); at
+ * GZ_SIGN_MAX_ITEMS the count passes and the definition is refused later, at its first empty item.
+ * Its participant ceiling is a second line: host_begin refuses a begin of 66 before the builder
+ * (test_signing_wide) and the proposal decoder refuses 66 from a host, so no round reaches check_def with
+ * them; past it check_def would read and write past its arrays of GZ_SIGN_MAX_PARTICIPANTS, which no test
+ * can observe safely. It is checked here as an outcome only. */
+static void test_items_ceiling(void)
+{
+    harness_t h;
+    static gz_sign_def_t d;
+    static gz_sign_round_t scratch;
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    gz_sign_round_t *r = round_of(&h, 0);
+    gz_sign_t *e = h.p[0].e;
+    CHECK(r && r->def.n_items >= 1 && r->def.n_items < GZ_SIGN_MAX_ITEMS);
+    if (r && r->def.n_items >= 1 && r->def.n_items < GZ_SIGN_MAX_ITEMS) {
+        CHECK(take_keys(e, r->def.outer_digest, r->def.terms_digest, 1));
+        d = r->def;
+        memset(&scratch, 0, sizeof scratch); scratch.me = 0xEE;
+        CHECK(check_def(e, &d, &scratch) == GZ_SIGN_WHY_NONE && scratch.me == 0);           /* the control */
+        d = r->def; d.n_items = GZ_SIGN_MAX_ITEMS;                  /* at the ceiling: past the count, refused at an empty item */
+        memset(&scratch, 0, sizeof scratch); scratch.me = 0xEE;
+        CHECK(check_def(e, &d, &scratch) == GZ_SIGN_WHY_INVALID_ROUND && scratch.me == 0);
+        d = r->def; d.n_items = GZ_SIGN_MAX_ITEMS + 1;              /* one past it: refused at the count */
+        memset(&scratch, 0, sizeof scratch); scratch.me = 0xEE;
+        CHECK(check_def(e, &d, &scratch) == GZ_SIGN_WHY_INVALID_ROUND && scratch.me == 0xEE);
+        d = r->def; d.n_participants = GZ_SIGN_MAX_PARTICIPANTS + 1;   /* and 66 participants, at theirs */
+        memset(&scratch, 0, sizeof scratch); scratch.me = 0xEE;
+        CHECK(check_def(e, &d, &scratch) == GZ_SIGN_WHY_INVALID_ROUND && scratch.me == 0xEE);
+        drop_keys(e);
+    }
+    wipe_secrets(&scratch);
+    h_free(&h);
+}
+
 /* E-SETS (SIGNING-64.md 7.1, 8.1): the engine's set helpers at their width, past the old 32-bit masks. */
 static void test_masks(void)
 {
@@ -1869,6 +1906,7 @@ int main(void)
     test_host_verify_final();
     test_wipe_after_sign();
     test_definition_lines();
+    test_items_ceiling();
     test_nospace_exposure();
     test_short_lists();
     test_evicted_unresolved();

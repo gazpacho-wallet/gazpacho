@@ -172,6 +172,10 @@ RULES = {
     # see. tests/node/mutants.txt swallowed-funding-flag-gone (the same text) is killed by test_node_lobby, so this
     # rule shows SURVIVOR in a signing run by design.
     "SWALLOWED_FUNDING_FLAG": ("if (r->reported) e->acked_unreported = 1;", "(void)0;"),
+    # Slice 2b piece 2 (SIGNING-64.md 7.2, 8.1 E-65): each ceiling one past (review A of #275, R2 to R4)
+    "ITEMS_CEILING": ("d->n_items > GZ_SIGN_MAX_ITEMS)", "d->n_items > GZ_SIGN_MAX_ITEMS + 1)"),
+    "BEGIN_PARTICIPANTS_CEILING": ("b->p->n_participants > GZ_SIGN_MAX_PARTICIPANTS ||", "b->p->n_participants > GZ_SIGN_MAX_PARTICIPANTS + 1 ||"),
+    "BUILT_ITEMS_CAP": ("if (d->n_items > GZ_SIGN_MAX_ITEMS) return GZ_SIGN_WHY_CAPACITY;", "{}"),
     "FUNDING_INPUTS_CAP": ("> GZ_SIGN_MAX_FUNDING_INPUTS) return GZ_SIGN_WHY_CAPACITY;", "> 100000) return GZ_SIGN_WHY_CAPACITY;"),
     "RETRY_TOLD": ("if (kind == GZ_SIGN_OUTCOME_RETRY) r->retry_told = 1;", "(void)kind;"),
     "SUPERSEDE_OWN_CHECK": ("o->attempt < r->attempt;", "1;"),

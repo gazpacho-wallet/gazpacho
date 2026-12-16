@@ -373,7 +373,7 @@ static uint8_t check_def(gz_sign_t *e, gz_sign_def_t *d, gz_sign_round_t *r)
     gz_sign_tx_t tx;
     int me = -1, prev_tier = 0, roots = 0;
     if (d->n_participants < 2 || d->n_participants > GZ_SIGN_MAX_PARTICIPANTS) return GZ_SIGN_WHY_INVALID_ROUND;
-    if (d->n_tiers < 1 || d->n_tiers > GZ_SIGN_MAX_TIERS || d->n_items < 1 || d->n_items > GZ_SIGN_MAX_ITEMS) return GZ_SIGN_WHY_INVALID_ROUND;
+    if (d->n_tiers < 1 || d->n_tiers > GZ_SIGN_MAX_TIERS || d->n_items < 1 || d->n_items > GZ_SIGN_MAX_ITEMS) return GZ_SIGN_WHY_INVALID_ROUND;   /* RULE:ITEMS_CEILING */
     if (!same(d->host_key, d->participants[0].contribution_key, 33)) return GZ_SIGN_WHY_INVALID_ROUND;
     for (int i = 0; i < d->n_participants; i++) {
         const gz_tree_participant_t *p = &d->participants[i];
@@ -1041,6 +1041,8 @@ static uint8_t load_round(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
     if (r->built == GZ_SIGN_BUILD_IGNORE) return GZ_SIGN_WHY_IGNORE;
     if (r->built) return GZ_SIGN_WHY_BUILD;
     def_from_proposal(d, &pr->p);
+    /* More items than the engine holds: refused (reason 9) before anything reads them (SIGNING-64.md 8.1, E-65). */
+    if (d->n_items > GZ_SIGN_MAX_ITEMS) return GZ_SIGN_WHY_CAPACITY;                       /* RULE:BUILT_ITEMS_CAP */
     /* A close is one tier of one item that every participant signs, the host first (close.md 6.3). */
     if (close && (d->n_tiers != 1 || d->n_items != 1 || d->items[0].tier != 0 || d->items[0].n_signers != d->n_participants))
         return GZ_SIGN_WHY_INVALID_ROUND;                                                  /* RULE:CLOSE_ONE_ITEM */
@@ -2526,7 +2528,7 @@ static gz_status_t host_begin(gz_sign_t *e, const gz_sign_begin_t *b, emit_t *em
         }
     /* Refusals of the hand-off are outcomes, never errors (composite-node.md 8.1): Failed, nothing saved. */
     if (!b->has_attempt || b->p->n_lstock_hashes || (b->p->has_distribution != 0) != (b->p->distribution != NULL) ||
-        b->p->n_participants > GZ_SIGN_MAX_PARTICIPANTS ||
+        b->p->n_participants > GZ_SIGN_MAX_PARTICIPANTS ||                                      /* RULE:BEGIN_PARTICIPANTS_CEILING */
         b->p->nonces_due_ms < e->cfg.tick_ms ||                                                  /* RULE:NONCES_DUE_ONE_TICK */
         /* P4.3 item 13: a funding transaction past what members hold is refused here, as a member would
          * (reason 9); the funding engine (P4.5) caps its coin selection to stay within it. */
