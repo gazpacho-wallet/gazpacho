@@ -51,7 +51,7 @@ static const gz_sign_round_t *zb_round(const gz_node_t *c, const uint8_t scope[3
 static int zb_held_tree(const gz_sign_def_t *d, gz_tree_t *t)
 {
     memset(t, 0, sizeof *t);
-    if (d->n_items > GZ_SIGN_MAX_ITEMS || d->n_participants > GZ_SIGN_MAX_PARTICIPANTS) return 0;
+    if (d->n_items > GZ_SIGN_MAX_TREE || d->n_participants > GZ_SIGN_MAX_PARTICIPANTS) return 0;
     t->n_members = (uint32_t)d->n_participants - 1u;
     t->n_nodes = d->n_items;
     for (uint16_t i = 0; i < d->n_items; i++) {
