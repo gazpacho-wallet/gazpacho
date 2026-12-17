@@ -1,5 +1,5 @@
 {
- "about": "Seconds each node mutant takes in CI's node mutant shards (rebuild and tests; the median seen), from merge-queue runs 49971862343, 49986773711, 49999511001 and 50007742131. Refresh: python3 -I tools/node-mutant-weights.py --run RUN_ID. A mutant missing here counts as default_s, about the 90th percentile.",
+ "about": "Seconds each node mutant takes in CI's node mutant shards (rebuild and tests; the median seen), from merge-queue run 50116082851. Refresh: python3 -I tools/node-mutant-weights.py --run RUN_ID. A mutant missing here counts as default_s, about the 90th percentile.",
  "default_s": 20,
  "tests": {
   "a-fence-later-unchecked": 2.9,

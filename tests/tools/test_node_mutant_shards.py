@@ -7,7 +7,7 @@
    committed weights, at 1 to 8 shards, every mutant is in exactly one shard,
    each shard keeps list order, and the split is the same whatever order the
    list comes in.
-2. The committed weights at CI's 8 shards: no shard above 42 minutes of
+2. The committed weights at CI's 8 shards: no shard above 35 minutes of
    mutant time (with about 3 of setup and runners a fifth slower now and then,
    under the job's 60). When this fails, refresh the weights
    (tools/node-mutant-weights.py) or add a shard (docs/notes/ci.md).
@@ -77,7 +77,7 @@ def test_committed_weights():
     unweighed = [x for x in NAMES if x not in weights]
     print("     8 shards, minutes of mutant time: %s (%d mutants at the default %ss)" % (
         " ".join("%.1f" % (t / 60) for t in load), len(unweighed), default))
-    check(max(load) <= 42 * 60, "the committed weights: no shard of 8 above 42 minutes")
+    check(max(load) <= 35 * 60, "the committed weights: no shard of 8 above 35 minutes")
 
 
 def manifests(tmp, parts, selection, n=8):

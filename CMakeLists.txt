@@ -569,7 +569,7 @@ if(Python3_FOUND)
   # shards; stand-in ctest and valgrind, nothing built
   add_test(NAME memcheck_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_memcheck_shards.py)
   # CI's node mutant shards by measured time (tools/mutate-node.py --shard, tools/node-mutant-weights.json): each
-  # listed mutant in exactly one shard, the manifests check, the committed weights within 42 minutes a shard at 8
+  # listed mutant in exactly one shard, the manifests check, the committed weights within 35 minutes a shard at 8
   # shards, the weights refreshed from log time stamps; nothing built
   add_test(NAME node_mutant_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_node_mutant_shards.py)
   # The zero-balance gate (safety-rule.md 12): its required tests stay, run here from this build and report at
