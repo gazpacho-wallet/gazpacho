@@ -295,7 +295,7 @@ One frame is one seqpacket message:
 - **`GZ_SGP_MAX_FRAME`** is computed from that table: the largest encoded request or reply, rounded up to a power of two. A `_Static_assert` over every entry checks that it fits. The candidates for the largest message:
   - `sweep_hold`'s full tree (`GZ_TREE_MAX_NODES` 800 × `GZ_TREE_MAX_TX` 720);
   - `fund_plan` with `GZT_MAX_COINS` (4,096) coins;
-  - `round_open` (`GZ_SIGN_MAX_ITEMS` × `GZ_SIGN_MAX_TX`, with the proposal and terms bytes of 5.10).
+  - `round_open` (the definition's transaction pool, `GZ_SIGN_MAX_TX_BYTES`, 259,728 bytes at 64 members since D-s2b-3-1, with the proposal and terms bytes of 5.10).
 
   They come to about 1 MiB, so the constant is expected to be 1 MiB or 2 MiB, and the table decides. A frame above the limit, or one whose `length` does not match, is refused unread (`GZ_SG_E_ARG`) and the socket is closed.
 - **Why not the project's TLV record writer**, as `signer.md` 10 proposed: the record writer allows unknown odd records and any order. That is right for the wire between parties and wrong for a private interface where every byte is the signer's to check. A fixed layout gives one valid encoding per request (D-s1design-5).
