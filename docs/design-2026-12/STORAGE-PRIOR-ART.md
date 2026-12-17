@@ -12,6 +12,18 @@ Research note, 2026-12-17 (job storeprior). **Docs only**: nothing here changes 
   - A verdict on #302 and its step 1 (section 5).
   - Why nobody saw that a save writes everything, and the small rules that would have caught it (section 6).
 
+## Changes, fix round 1 (review revstore, 2026-12-17)
+
+| Finding | Change | Where |
+|---|---|---|
+| M1: (c) was refused first on bytes, which the note says do not matter; syncs, which it says do matter, favour SQLite | The reasons for not choosing (c) are now ranked as the analysis ranks them: sealing and rollback, then fit, then effort. Syncs are compared like for like, with and without a rollback mark, and SQLite is said to be ahead on them | 0, 4.3, 4.5, 4.6, D-storeprior-1 |
+| M2: our own compaction's writes were not counted; SQLite's checkpoint copy was counted at its upper bound | W2's amortised rewrite is added to (a) and (b); (c) is given as a range with checkpoint coalescing. Bytes no longer separate (a) from (c) | 4.1, 4.2, 4.3, 4.5 |
+| M3: R4 and R8 described our design, not the user's need; no effort or bug-risk row | R4 and R8 restated as outcomes. Effort and bug-risk rows added. The homegrown parts with no outside equivalent are named, each with its test. A residual-risk paragraph | 1, 4.5, 4.6 |
+| M4: "little of step 1 is thrown away" contradicted change 3 | Restated: once the versioned encoding lands, step 1's encoder, layout tag and CI check become a reader for legacy journals. What survives is W2-0. Step 1 is justified by urgency and low cost, not by reuse | 0, 5, D-storeprior-2 |
+| M5: raw structs are not portable, yet phones and backups are in scope | The versioned encoding is now a gate before any phone build and before any restore on another device, not only before a non-test network. Padding bytes noted | 0, 5, D-storeprior-5 |
+| L1 to L6 | "Largest vendored dependency" (OpenSSL is larger); LDK's mismatch check is the same kind as our mark; "larger per state", all but CLN are linear; syncs per channel and per process; the LND quote moved to the revocation log; 53 MB | 0, 2.2, 3.5, 3.6, 4.3, 4.5, 5 |
+| Process rules | P-1 waits for #300, keeps the test as the one source, and uses a ratchet near 1.2 × for bytes; P-2 exempts W2's checkpoint record | 6 |
+
 **Marks.** Every claim carries one of these:
 - **[V]** verified: read in the source at a pinned commit or tag, or on the page named, on 2026-12-17;
 - **[M]** measured: by #302's run (its appendix), re-checked by review revjca;
@@ -46,7 +58,7 @@ Each was read, never built or run. The designer's posts 1143/1, 1143/16, 1143/26
    - CLN: one row per HTLC for the channel's life, with no per-state rows at all;
    - revocation secrets: a fixed ~2 KB shachain store in all four.
 
-   Ours is larger and linear: about 400 B per revocation [M, I]. Two reasons, both deliberate:
+   All of these are linear in the number of states except CLN's. Ours is larger per state: about 400 B per revocation [M, I]. Two reasons, both deliberate:
    - the host's secrets are random (the designer advises "storing all the revocation keys", 1143/34 [V]);
    - we keep signed penalties for the locked watcher and the tower (CH-19, CH-20 option C [C]).
 
@@ -64,18 +76,24 @@ Each was read, never built or run. The designer's posts 1143/1, 1143/16, 1143/26
    - Changes:
      - make the payment records per payment and small, as spec 9.2 already says;
      - stop the host's per-batch payment snapshot, which exists only to carry H22's counter;
-     - give the snapshot a versioned encoding before any non-test network;
+     - give the snapshot a versioned encoding before any phone build and before any restore on another device (raw structs are not portable across ABIs);
      - drop W1c's XOR deltas in favour of those.
-6. **Step 1 (sparse whole snapshots) is safe to build now, and little of it is thrown away.**
+6. **Step 1 (sparse whole snapshots) is safe to build now. Most of it becomes legacy once the versioned encoding lands.**
    - It is additive and fail-closed, and it keeps records independent.
    - It removes 91 to 97 % of the bytes [M], and moves the limit from 649 to about 23,600 routed payments.
-   - Its codec stays useful as the encoding of W2's checkpoints.
-   - Only its layout-tag generator becomes obsolete when a versioned encoding arrives.
+   - When the versioned encoding arrives (change 3), the sparse encoder, the layout tag and its CI check stop writing anything. They remain only as a reader for journals written before it, until a W2 compaction rewrites those. W2-0 survives as a typed field.
+   - It is justified by urgency (the host stops at 649 routed payments today) and by being small, not by reuse.
    - Build it, with W2-0, then W2.
-7. **SQLite with page encryption (SQLCipher and the like) is not a better base for us** (section 4.3).
-   - It writes more bytes per payment, about 8 to 33 KB of file writes per small change [I].
-   - It adds about 277,000 lines of C [V].
-   - It weakens our sealing: page MACs bind the page number but no version, so pages or files from an older copy under the same key are accepted [V source, I consequence]. Our anti-rollback mark would then have to be rebuilt above it.
+7. **SQLite with page encryption (SQLCipher and the like) is not chosen, but it is deferred rather than refused** (sections 4.3 to 4.6). The fair comparison still favours our journal, but not on every axis.
+   - **Against it, in order:**
+     - sealing and rollback: page MACs bind the page number but no version, so pages or whole files from an older copy under the same key are accepted [V source, I consequence], and our anti-rollback would have to be rebuilt per row above it;
+     - fit: the core hands over record batches and replays them at start, so SQLite becomes either a log in a table or a port that interprets engine records;
+     - effort: a new port, a new sealing layer, and our crash and rollback tests redone.
+   - **Where SQLite is ahead:**
+     - syncs per payment, which set phone latency: about 6 and 11 in WAL with `FULL`, against our measured 31 and 49 [I, M];
+     - the maturity of its engine (100 % branch and MC/DC coverage, 590 × as much test code as library [V sqlite.org/testing.html]);
+     - a bounded file without our own compaction code.
+   - **Even:** bytes written per payment. (c) and (a) are in the same range once our own compaction is counted; (b) is lower than both [I].
 8. **Process** (section 6):
    - The spec described small records. The build saved whole structs as a stand-in "until open point 3" (SL2-E1a, `143a729d`, 2026-12-09) [C], and nothing measured it.
    - The 129 KB save was seen in review (rev285a L-2: "0.5 to 0.8 MB of journal per payment") and graded Low, "fine for signet".
@@ -90,11 +108,11 @@ Each was read, never built or run. The designer's posts 1143/1, 1143/16, 1143/26
 | R1 | **One writer.** One process, one file lock | `journal.md` 2 [C] |
 | R2 | **Save before send.** No message, broadcast or notice leaves before the save it rests on is durable | `DESIGN.md` 4; `journal.md` 4 step 5 [C] |
 | R3 | **Never lose a penalty.** Every revoked host state stays punishable for the channel's life, from the journal, from a backup and from the locked watcher; one (n, secret) entry per revocation, complete from 0 | CH-19, CH-20 option C, `exit.md` 10.1 [C] |
-| R4 | **Sealed at rest.** Every entry is AEAD-sealed and bound to its file and offset; a moved, spliced or altered entry is refused | storage 5.4, 5.6 [C] |
+| R4 | **Nothing stale, moved, spliced or altered is accepted, and nothing is readable at rest without the passphrase or the words.** Today: every entry is AEAD-sealed and bound to its file and offset | storage 5.4, 5.6 [C] |
 | R5 | **Rollback is detected where it can be.** A cut or older journal is caught by the mark file, guard and store record; a whole-folder rollback is a known residual | storage 6.2 to 6.4 [C] |
 | R6 | **Small changes.** What changes between two saves is a few hundred bytes to 1.5 KB | #302 section 2 [M] |
 | R7 | **Phones and desktops,** and a host with up to 64 members (tens of thousands of routed payments) | `SIGNING-64.md`; #302 section 9 [C] |
-| R8 | **Backups are the journal.** An export is the journal; the tower and the folder copy are written from the batches | `DESIGN.md` 9; storage 11 [C] |
+| R8 | **A backup restores the wallet's records, every penalty included, on this device or another; a backup older than the newest state is treated as a restore** (new epoch, no stale broadcast). Today: an export is the journal; the tower and the folder copy are written from the batches | `DESIGN.md` 9; storage 11; `journal.md` 8.2 [C] |
 | R9 | **Few dependencies.** Today libsodium, OpenSSL's libcrypto, libsecp256k1-zkp and llhttp; a new library needs the owner's yes | storage 2 and 13 [C] |
 
 What the designer says about storage [V, 1143/1, 1143/34, 1242/1]:
@@ -157,11 +175,11 @@ The designer prescribes no storage format. Everything else here is prior art, no
   - `AdvanceCommitChainTail` on receiving `revoke_and_ack`.
   Each rewrites only its keys.
 - Estimate: about 10 to 20 KB of logical writes for a one-HTLC payment, almost all overwritten. Only about 100 B per state remains [I, from the serializers].
-- The code's own note: "could make the deltas relative, would save space" (`channel.go:3588-3590`) [V].
 
 **The revocation log is the only append-only per-state structure** [V `channeldb/revocation_log.go:123-390`; PR #6347]:
 - Before 0.15, each entry was a full `ChannelCommitment` with every HTLC's 1,366-byte onion: 747,573 B per commitment at the HTLC maximum.
 - Since 0.15: the commitment txid, two output indexes, optional balances, and 19 to 58 B per non-dust HTLC (28,057 B at the maximum).
+- At the append of the old remote commitment to this log, the code notes: "could make the deltas relative, would save space, but then tradeoff for more disk-seeks" (`channel.go:3588-3590`) [V].
 - `--db.prune-revocation` converts old entries in chunks of 20,000.
 - `--db.no-rev-log-amt-data` drops the balances, and is refused when the watchtower client runs, because the tower needs them (`config.go:1253`).
 
@@ -340,7 +358,7 @@ The designer prescribes no storage format. Everything else here is prior art, no
   - a whole-folder rollback needs the witness we already have: the peer (`option_data_loss_protect`) and the chain;
   - storage 6.4 says exactly this [C].
 - No prior-art Lightning implementation does better locally:
-  - LDK has no rollback defence;
+  - LDK checks its manager against its monitors at load (`DangerousValue`, or a force-close; 2.1). That is the same kind of mismatched-pair check our mark gives, and it does not catch both rolled back together;
   - CLN's `data_version` detects a second writer, not an old file;
   - LND refuses only a newer schema [V].
 
@@ -352,7 +370,7 @@ The designer prescribes no storage format. Everything else here is prior art, no
   - ext4 journaling SQLite's journal was a known overhead.
 - **Android's SQLite** uses F2FS atomic-write ioctls in DELETE mode, and WAL adds 10 to 15 % writes there [V source.android.com compatibility-wal]. Our own journal cannot use those ioctls [I].
 - **Apple**: plain `fsync` neither guarantees durability nor order. `F_FULLFSYNC` does, and both our syncs already use it (`journal.md` 4) [V Apple fsync(2), C].
-- **Wear is not our problem at these sizes** [I]: 1,000 member payments at step 1's 53 KB is 53 MB written, far below any flash's endurance. Latency is set by our sync count: 31 syncs a member payment and 49 a routed payment [M, #302 LW-2], against about 8 for LDK (about 4 monitor writes × tmp sync + folder sync) and about 8 for LND (3 to 4 bbolt commits × 2) [I].
+- **Wear is not our problem at these sizes** [I]: 1,000 member payments at step 1's 53 KB is 53 MB written, far below any flash's endurance. Latency is set by the sync count: 31 syncs a member payment (one channel) and 49 a routed payment (the host, two channels), as #302 LW-2 states them [M]; this note did not re-count how they split. Per channel side and payment, LDK makes about 8 (about 4 monitor writes × a file sync and a folder sync) and LND about 6 to 8 (3 to 4 bbolt commits × 2) [I]. So a member makes about 4 times LDK's count, and the host about 3 times (about 16 for two channels).
 
 ### 3.7 The textbook answer for our case
 
@@ -375,7 +393,8 @@ All sizes are per member payment and per routed payment (one hop through the hos
 | | Member | Routed (host) | Basis |
 |---|---|---|---|
 | Written, step 1 | 53 KB | 45 KB | [M] |
-| Written, with W1c deltas | 5.8 KB | 7.1 KB | [M] |
+| Written, step 1, with W2's rewrite amortised | ~55–70 KB | ~47–60 KB | [I]: W2 compacts at 32 MiB and 4 × the retained size R. With R of 1.4 to 1.8 MB, a rewrite of R per ~30 MiB appended adds ~5 %; where the 4 × rule binds, at most R per 3R, so +33 % |
+| Written, with W1c deltas | 5.8 KB | 7.1 KB | [M], before W2's rewrite |
 | Limit before W2 | ~20,200 payments (the penalty cap of 2,048 comes first) | ~23,600 routed | [M] |
 | Retained after W2 | ~1.4 MB at 1,000 payments | ~0.3–1.8 MB, 4–64 members | [I, #302 §9] |
 | Syncs | 31 | 49 | [M] unchanged |
@@ -383,7 +402,7 @@ All sizes are per member payment and per routed payment (one hop through the hos
 - **For.**
   - Matches the textbook in W2: checkpoint, explicit evidence set, atomic switch, lineage, full-disk handling.
   - Step 1 is small, additive and fail-closed. Records stay independent.
-  - Two adversarial review rounds are done (revjca).
+  - It keeps the journal's existing tests: the memfs crash model (`tests/journal/test_journal_crash.c`), three fuzzers (`journal_fuzz_model`, `journal_fuzz_open`, `journal_fuzz_sealed`), the power-cut and kill program tests (`program_journal_powercut`, `program_journal_kill`), and an independent reader (`journal_crosscheck`) [C].
 - **Against.**
   - Every record is still an engine's whole raw C struct.
   - No prior-art implementation persists in-memory structs: all use versioned codecs or TLV with odd/even rules (LDK, Eclair, LND) or numbered schemas (CLN, LND) [V].
@@ -402,9 +421,10 @@ What spec 9.2 already describes [C]: each P- and S-record carries its own conten
 | | Member | Routed (host) | Basis |
 |---|---|---|---|
 | Written | ~4–8 KB | ~6–15 KB | [I]: see below; W1c's measured 5.8 / 7.1 KB bound the information that changes |
+| Written, with W2's rewrite amortised | ~4–11 KB | ~6–20 KB | [I]: the same +5 to +33 % as (a) |
 | Framing floor (entry, sync mark) | ~0.8 KB | ~1.4 KB | [M]: 6.2 and 11.4 batches a payment × (57 + 69) B |
 | Retained after compaction | as (a) | as (a) | The same evidence set |
-| Syncs | 31 | 49 | Unchanged unless the batching changes |
+| Syncs | 31 | 49 | [M] today; the floor with today's format is about 2 a batch, ~12 and ~23 [I], unless groups cover several batches |
 
 Where the estimate comes from [I, from spec 9.2's contents]:
 - S1: txids and signatures sent, plus the add's 1,366-byte onion until it is answered.
@@ -429,24 +449,41 @@ Where the estimate comes from [I, from spec 9.2's contents]:
 
 ### 4.3 (c) SQLite, encrypted, as the store, with our mark and guard on top
 
-- **Bytes written** [I, from the WAL format]:
-  - a small change dirties 1 to 4 pages of 4 KiB, appended to the WAL and copied again at checkpoint: 8 to 33 KB of file writes per change;
-  - 6 to 11 transactions a payment gives **~50–360 KB per payment** of device writes, against 45 to 53 KB for step 1 and ~4 to 15 KB for (b);
-  - the file stays bounded by its live size (pages are reused). That is its real advantage, and W2 gives the same.
-- **Syncs**: one per transaction in WAL with `FULL`, plus checkpoints [V]. Fewer than ours, but our count can be cut without SQLite (section 5, change 5).
-- **Sealing** [V source, I consequence]:
+In the order the analysis ranks them (revstore M1): sealing and rollback, fit, effort; then where SQLite is ahead, and then what is even.
+
+- **Sealing and rollback** [V source, I consequence]:
   - SQLCipher and SQLite3MultipleCiphers authenticate pages with the page number only, so pages or whole files from an older copy under the same key are accepted.
-  - We would lose today's property that every entry is valid only in its own file at its own offset (storage 5.4, E7c to E7e).
-  - Selective rollback becomes possible: a new counter page beside an old channel page.
-  - Closing that means sealing each row ourselves with its (table, key, version) as associated data, plus a database-wide high-water mark that the mark file anchors. That rebuilds our journal's sealing inside SQLite.
+  - R4 would be lost as page encryption gives it: a selective rollback becomes possible, such as a new counter page beside an old channel page.
+  - Closing that means sealing each row ourselves with its (table, key, version) as associated data, and keeping a database-wide high-water mark that our mark file anchors. That is our journal's sealing, rebuilt per row inside SQLite. It is homegrown in (c) as in (a).
   - The `-wal`, `-shm` and temp files are more paired files to roll back or lose. "How To Corrupt" lists separating a database from its WAL or journal [V].
-- **Licences** [V]: SQLite is public domain; SQLCipher community is BSD-style with attribution, using OpenSSL's libcrypto (already linked); SQLite3MultipleCiphers is MIT. All are compatible with MIT.
-- **Dependencies** [V size; C rule]: 277,000 lines of C, the largest dependency the project would have, needing the owner's yes (storage 13). Phones: Android's platform SQLite has no encryption, so we would bundle our own [I].
 - **Fit to the core's contract** [C]:
   - The core hands over typed record batches and, at start, takes "every stored record, oldest first" (`journal.md` 1).
   - SQLite as a log store gives a log in a table, which is our journal with more code.
   - SQLite as a state store means the port interprets the core's records into rows. That moves engine knowledge out of the core, against `DESIGN.md` 3.
-- **Effort** [I]: very large. A new storage port; the start rule, mark, guard and penalty file reconciled against a database; the crash and rollback test suites redone; the record-to-row mapping; the dependency review.
+- **Effort** [I]: very large.
+  - A new storage port, and the per-row sealing and high-water mark.
+  - The start rule, mark, guard and penalty-file reconciliation, all re-done against a database.
+  - The crash and rollback tests redone: the memfs crash model does not reach SQLite's file layer without a test VFS.
+  - The record-to-row mapping, and the dependency review with builds for three desktops and two phone platforms.
+  - Most of today's journal code and its tests would be retired.
+- **Where SQLite is ahead:**
+  - **Syncs per payment** [V for the rule, I for the counts]:
+    - WAL with `synchronous=FULL` syncs once per commit, about 6 a member payment and 11 a routed payment at our batch counts, plus checkpoints (amortised: about 2 per 1,000 pages);
+    - ours are 31 and 49 measured, and about 12 and 23 at the floor of today's format;
+    - with a rollback mark appended and synced per anchored transaction, as ours is, (c) pays the same floor of about 2 per transaction. SQLite's lead is then the gap between our measured count and that floor, which nothing in our plan has yet measured or closed.
+    - CLN's rollback-journal default costs 3 to 4 syncs per transaction [V Hwang et al. for the pattern], so the mode matters.
+  - **Maturity:** four independent test harnesses, 100 % branch and MC/DC coverage of the core library (TH3), crash, I/O-error and power-loss tests, fuzzing, and 590 times as much test code as library code [V sqlite.org/testing.html]. Nothing of ours compares. The encryption codecs on top do not share that record [I].
+  - **A bounded file** without compaction code of our own. Pages are reused; W2 gives the same, at the cost of building it.
+- **Even: bytes written** [I, from the WAL format]:
+  - A small change dirties 1 to 4 pages of 4 KiB, appended to the WAL with a 24-byte header each: 4 to 16.5 KB per commit.
+  - The checkpoint copies each distinct page once per checkpoint (by default every 1,000 frames). Hot pages, such as a channel's row and a payment row, are updated many times between checkpoints, so the copy costs between nearly 0 and 1 × the WAL bytes.
+  - That is 4 to 33 KB per commit, and **~25–360 KB per payment**, most likely ~25–100 KB. Compare (a)'s ~47–70 KB and (b)'s ~4–20 KB.
+  - Wear is not a constraint for any of them (3.6).
+- **Licences** [V]: SQLite is public domain; SQLCipher community is BSD-style with attribution, using OpenSSL's libcrypto (already linked); SQLite3MultipleCiphers is MIT. All are compatible with MIT.
+- **Dependencies** [V size; C rule]:
+  - 277,000 lines of C, which would be our largest vendored dependency (the system OpenSSL we link is larger).
+  - It needs the owner's yes (storage 13).
+  - Phones: Android's platform SQLite has no encryption, so we would bundle our own [I].
 - **Who does it** [V]: upstream SuperScalar, CLN, Eclair, LDK Node by default, and Bitcoin Core's wallet. None of them seals the whole database with an anti-rollback mark. Upstream and CLN leave metadata in the clear.
 
 ### 4.4 (d) Keep today's journal and only stop saving empty slots
@@ -465,12 +502,41 @@ This is step 1 alone, or its "used slots only" variant (125 KB and 141 KB [M]), 
 | Save durable before a message leaves (R2) | Unchanged | Unchanged | Needs `synchronous=FULL` (or EXTRA in rollback mode) [V] | Unchanged |
 | Never lose a penalty (R3) | Explicit stream (W2-0, `revocation_kept`) | Same | Rows; must be kept out of every cleanup | Nothing is dropped |
 | Sealing and rollback (R4, R5) | Unchanged | Unchanged | Weaker; must be rebuilt per row | Unchanged |
-| Phone latency | 31 / 49 syncs | Same unless batching changes | ~1 per transaction plus checkpoints | 31 / 49 |
-| Phone write volume per payment | 53 / 45 KB | ~4–15 KB | ~50–360 KB | 53 / 45 KB |
-| Backup or export size | Retained, ~1.4 MB member | Same | Live database, but must be copied with the online backup API [V] | Grows: 54 MB per 1,000 member payments |
+| Syncs per payment, member / host (phone latency) | 31 / 49 measured; floor ~12 / ~23 | Same | ~6 / ~11 without a rollback mark; ~12 / ~23 with one per anchored transaction, like ours | 31 / 49 |
+| Bytes written per payment, member / host, compaction or checkpoint included | ~55–70 / ~47–60 KB | ~4–11 / ~6–20 KB | ~25–360 KB, most likely ~25–100 KB | 53 / 45 KB, no rewrite |
+| Backup or export size | Retained, ~1.4 MB member | Same | Live database, but must be copied with the online backup API [V] | Grows: 53 MB per 1,000 member payments |
 | Peer storage (65,531 B, Phoenix) | Too big for the host's copy at any design: secrets and penalties grow per payment | Same | Same | Same |
 | Tower | Its own log (W5); unaffected | Unaffected | Unaffected | Unaffected |
-| Dependencies (R9) | None new | None new | +277k lines | None new |
+| Dependencies (R9) | None new | None new | +277k lines vendored | None new |
+| Effort [I] | Step 1: one PR. W2: two PRs, mostly crash and rollback tests | Large: 2 to 4 PRs on top of W2 | Very large: new port, per-row sealing, start rule against a database, tests redone, dependency review | Step 1 only |
+| Bug risk [I] | New recovery code of our own: W2's switch, completion rule, lineage and reserve. The base journal is already covered by a crash model, fuzzers and power-cut tests | (a)'s, plus every record's apply path (replay must equal the saved state) | The engine is the best-tested in the field. Our layer on top is new: per-row sealing, the database high-water mark, the start rule, backups. Anti-rollback stays homegrown | Lowest: the base journal plus one codec |
+
+### 4.6 Residual risk, and whether the comparison still favours the journal
+
+**The homegrown parts with no outside equivalent,** and the test that covers each (from #302; none is built yet):
+
+| Part | What it does | Test |
+|---|---|---|
+| W2's file switch and completion rule | Moves from F1 to F2 without a state judged "behind" | T2.3, a crash at every step under LOSE, KEEP and REORDER, including a dropped `.new` name; T2.4 rollback cases |
+| The lineage | Keeps positions in older journals valid for the bundle and the penalty file | T2.5, including 40 compactions |
+| The reserve file and ENOSPC handling | Lets a full journal compact | T2.10 |
+| The sparse codec and its layout tag | Byte-exact snapshots, refused on any other layout | T1.1, T1.6, the writer self-check |
+| (b)'s record appliers | Replay equals the state the engine held | A replay-equivalence test over every journal the tests produce (to be written) |
+
+**What this means.** With (a) and (b), we are building a small storage engine, and its recovery code is where its bugs will be. That is the strongest argument for (c). Two things weigh against it:
+- the anti-rollback layer is homegrown in every option, and in (c) it has to be rebuilt per row, which is less natural than per entry;
+- the journal's base (scan, torn tail, sealing) already exists with a crash model, three fuzzers and power-cut tests.
+
+So (c) would trade our compaction code for a new sealing layer, not remove our own recovery code.
+
+**Does the fair comparison still favour the journal?**
+- **Yes, on three grounds:** sealing and rollback, fit to the core's contract, and effort now.
+- **No, on two:**
+  - syncs per payment, where SQLite is ahead of our measured count and even with our floor;
+  - the maturity of the engine, where SQLite is far ahead.
+- **Even on bytes.**
+
+A reader who weights phone latency or the bug risk of new recovery code above sealing could reasonably choose (c). This note does not choose it, and does not refuse it: it is **deferred**, with the triggers in D-storeprior-1.
 
 ## 5. Verdict
 
@@ -484,12 +550,15 @@ This is step 1 alone, or its "used slots only" variant (125 KB and 141 KB [M]), 
    - The host saves its payment snapshot at every batch only because H22's guard counts the engine's `seq` (`chanpart.c:1778-1792`) [C].
    - An 8-byte counter record, or the counter in the batch's existing record, removes most of the host's 164 `payment_state` snapshots per 20 routed payments (21 MB of its 33 MB) [M].
    - This can come before change 1 and is small.
-3. **A versioned snapshot encoding** before any non-test network (D-jcompact-10).
+3. **A versioned snapshot encoding before any phone build, before any restore on another device, and before any non-test network** (D-jcompact-10; revstore M5).
+   - Raw structs are not portable. A journal written on one ABI or compiler (alignment, padding, a 32-bit target) is refused on another: with step 1's tag it fails closed, but the person cannot restore.
+   - Padding bytes are sealed into the records too. `chanpart.c`'s `memcmp` of the payment snapshot can therefore see a difference that is only padding. That costs at most an extra save, but it is not a sound equality.
    - The channel snapshot can stay whole per save, as Eclair's does, once it is a versioned codec with (version, minimum reader) and TLV odd/even, as LDK's is.
    - This replaces the layout tag, which then only guards old journals.
 4. **Drop W1c (XOR deltas).** Changes 1 to 3 give the same order of bytes without chaining records to raw struct bytes. Wear is not a constraint at these sizes (3.6).
 5. **A sync budget alongside the byte budget.**
-   - 31 and 49 syncs a payment are about 4 to 6 times LDK's and LND's [M, I].
+   - 31 syncs a member payment are about 4 times LDK's count for one channel; 49 for the host's two channels are about 3 times [M, I] (3.6).
+   - This is the metric on which SQLite is ahead (4.3).
    - The levers already exist: group syncing (`journal.md` 4), and one mark-file entry per group.
    - Measure on a phone before changing anything (#302 §13 already lists it).
 6. **Keep the evidence stream per revocation, not per HTLC per commitment.**
@@ -500,19 +569,20 @@ This is step 1 alone, or its "used slots only" variant (125 KB and 141 KB [M]), 
 **Is step 1 safe to build now, whatever the long-term answer?** Yes.
 - It changes no rule, keeps records independent, refuses any foreign layout (H3's fix), and self-checks before each save.
 - It is needed now: the host stops at 649 routed payments today [M].
-- What survives each future:
-  - under (b), the sparse codec encodes W2's checkpoints, and the whole-snapshot fields it replaces remain readable;
-  - under change 3, the layout tag still guards journals written before the versioned encoding;
-  - W2-0 is the first typed field of (b) itself;
-  - only the layout-tag generator and its CI check become legacy, at an estimated few hundred lines [I].
-- What would make it thrown-away work: choosing (c). This note recommends against (c).
+- **What is thrown away** (revstore M4), once change 3 lands:
+  - The sparse encoder, the layout tag, its generator and its CI check stop being written. W2's checkpoints are then written in the versioned encoding.
+  - What stays is a reader for journals written by step 1, kept until each such journal has been rewritten by a W2 compaction. On test networks it could instead be dropped and such journals refused, which is closed.
+  - W2-0 (S3's field 22) survives as a typed field.
+  - So most of step 1, an estimated few hundred lines of codec and generator plus their tests [I], is legacy within a few PRs.
+- **Why build it anyway:** the host stops at 649 routed payments today [M], step 1 is one PR, and the versioned encoding with per-payment records is several SAFE PRs. Building only change 2 (the H22 counter) first would leave the host at about 1,800 routed payments (11.9 MB of the 33.1 MB in the run is not `payment_state` [M], about 594 KB a routed payment) and members at 617 KB a payment. Not enough.
+- If (c) were chosen, all of step 1 but its lesson would be thrown away.
 
 **What to build, in order:**
 1. Step 1 with W2-0 (as #302's `JOURNAL-STEP1.md` 6).
 2. Change 2, the H22 counter: small.
 3. W2.
 4. Change 1, payment records, with the replay-equivalence test.
-5. Change 3, the versioned encoding, before any non-test network.
+5. Change 3, the versioned encoding, before any phone build or restore on another device.
 6. W3 to W7 as #302 plans.
 7. W1c dropped.
 
@@ -528,12 +598,14 @@ This is step 1 alone, or its "used slots only" variant (125 KB and 141 KB [M]), 
 7. The design of the store had no prior-art section. A five-minute look at LND's revocation-log migration (#6347, a 747 KB to 28 KB per-state lesson) or Eclair's `htlc_infos` cleaner would have put a number on our records.
 
 **Rules that would have caught it** (proposals, for the owner):
-- **P-1. A write budget per payment, checked in CI.**
-  - `program_resource_pay` (#300) asserts bytes written per member payment and per routed payment, and syncs per payment, against a budget table in `spec/journal.md` 7.
-  - A PR that raises a figure must change the table and say why in its body.
+- **P-1. A write budget per payment, checked in CI.** It waits for #300, which is still open.
+  - `program_resource_pay` (#300) asserts bytes written per member payment and per routed payment, and syncs per payment.
+  - The test is the one source of the figures. `spec/journal.md` 7 quotes it rather than keeping a second table.
+  - #300's ratchets fail at 1.5 × the recorded figure. That would have caught #285's doubling, but not growth of up to 50 % at a time, so use about 1.2 × for bytes.
+  - A PR that raises a figure must say why in its body.
   - Start at step 1's ratchets (64 KB and 56 KB, T1.5) and the measured 31 / 49 syncs. Lower them as changes 1 and 2 land.
   - Cost: one assertion block in an existing test, run in PR CI when `core/`, `ports/storage` or `program/` change.
-- **P-2. A record size table.** Every journal record type gets a maximum encoded size in `spec/journal.md` 9. A unit test saves each type from a full engine and asserts the size. A record above 4 KB, or one holding an engine's whole state, needs a line in the spec saying so and why. That would have flagged SL2-E1a on its first day.
+- **P-2. A record size table.** Every journal record type gets a maximum encoded size in `spec/journal.md` 9. A unit test saves each type from a full engine and asserts the size. A record above 4 KB, or one holding an engine's whole state, needs a line in the spec saying so and why. That would have flagged SL2-E1a on its first day. W2's checkpoint record holds an engine's whole state by design and is named as the exemption.
 - **P-3. A prior-art section in every storage, protocol or money design.**
   - At least two mature implementations, each pinned by version or commit.
   - What they write, what they keep, and how they fail.
@@ -552,11 +624,11 @@ This is step 1 alone, or its "used slots only" variant (125 KB and 141 KB [M]), 
 
 ## 8. Decisions
 
-- `[OPTIONS] D-storeprior-1 The long-term store — the designer prescribes no format; DESIGN.md 9 says "an append-only journal of typed records with periodic snapshots"; prior art uses rows or keyed records in SQLite, bbolt or a KV store, plus checkpoints — options: (a) #302 as designed; (b) typed small records plus W2's checkpoints; (c) SQLite encrypted under our mark; (d) sparse snapshots only — choice: (a)'s step 1 and W2, then (b) for the payment engine, then a versioned snapshot encoding (sections 4, 5). (c) is refused: more bytes written per payment, weaker sealing (page MACs without a version), and 277k lines of new dependency, to gain a bounded file, which W2 gives anyway. (d) is not enough for 64 members — revisit if W2's crash tests find a class SQLite solves and we do not, or if a phone measurement shows our sync count cannot be cut.`
-- `[OPTIONS] D-storeprior-2 Build step 1 now — options: build now; wait for (b) — choice: build now with W2-0. It is additive, fail-closed and independent, the host stops at 649 routed payments today, and its codec and W2-0 survive under (b) — revisit if the owner chooses (c).`
+- `[OPTIONS] D-storeprior-1 The long-term store — the designer prescribes no format; DESIGN.md 9 says "an append-only journal of typed records with periodic snapshots"; prior art uses rows or keyed records in SQLite, bbolt or a KV store, plus checkpoints — options: (a) #302 as designed; (b) typed small records plus W2's checkpoints; (c) SQLite encrypted under our mark; (d) sparse snapshots only — choice: (a)'s step 1 and W2, then (b) for the payment engine, then a versioned snapshot encoding (sections 4, 5). (c) is deferred, not refused: it is not shown better for us. It loses on sealing and rollback (page MACs without a version, so per-row sealing would be rebuilt above it), on fit to the core's record contract, and on effort now. It wins on syncs per payment and on the maturity of its engine, and it is even on bytes (revstore M1 to M3). (d) is not enough for 64 members — revisit if W2's crash tests find a class SQLite solves and we do not, if a phone measurement shows syncs dominate and group syncing cannot reach SQLite's count, or if W2's recovery code shows a bug rate that its tests did not catch.`
+- `[OPTIONS] D-storeprior-2 Build step 1 now — options: build now; wait for (b) — choice: build now with W2-0. It is additive, fail-closed and independent, and the host stops at 649 routed payments today. It is justified by urgency and low cost. Most of it becomes a legacy reader once the versioned encoding lands; W2-0 survives (revstore M4) — revisit if the owner chooses (c), or if the versioned encoding can land before a signet run needs more than 649 routed payments.`
 - `[DEVIATION] D-storeprior-3 Drop W1c (XOR deltas) from #302's plan — #302 D-jcompact-1 and D-jcompact-12 plan deltas for wear — options: keep W1c; replace it with per-payment records and the H22 counter record — choice: replace. No prior art chains whole-struct deltas, wear is not a constraint at 53 KB a payment, and typed records give the same bytes with versionable fields — revisit if typed payment records are measured above 15 KB a payment.`
 - `[OPTIONS] D-storeprior-4 The host's per-batch payment snapshot — chanpart.c saves the whole payment state at every host batch because H22's guard counts seq — options: keep; write seq as its own small record; put seq in the batch's existing record — choice: its own small record, anchored as today. It removes most of the host's snapshots while H22 reads the same number. It is a SAFE change of the H22 guard's input and needs its own review — revisit if H22's guard needs more than the counter.`
-- `[UNCLEAR] D-storeprior-5 Raw C structs as records (D-jcompact-10) — no prior-art implementation persists in-memory structs; all use versioned codecs or TLV with odd/even rules (LDK, Eclair, LND) or numbered schemas (CLN, LND) — options: keep for test networks with step 1's layout tag; a versioned encoding now; a versioned encoding before any non-test network — choice: the last, and raise it from "revisit at the next struct change" to a gate before any non-test network — revisit if a struct change refuses a signet user's journal before then.`
+- `[UNCLEAR] D-storeprior-5 Raw C structs as records (D-jcompact-10) — no prior-art implementation persists in-memory structs; all use versioned codecs or TLV with odd/even rules (LDK, Eclair, LND) or numbered schemas (CLN, LND) — options: keep for test networks with step 1's layout tag; a versioned encoding now; a versioned encoding before any non-test network; before any phone build or restore on another device — choice: the last (revstore M5, D-revstore-2). Raw structs are not portable across ABIs and compilers, and phones and portable backups are in scope (R7, R8). It is a gate, no longer "revisit at the next struct change" — revisit if exports are declared tied to one device.`
 - `[OPTIONS] D-storeprior-6 Evidence kept per revoked state — ours: secret plus signed penalties, about 400 B a revocation; LDK about 40 B + 51 B/HTLC, LND about 60 B + 19–58 B/HTLC, CLN nothing per state, all with a shachain — options: keep signed penalties; keep only secrets and rebuild penalties — choice: keep them. Random host secrets follow the designer (1143/34), and signed penalties serve the locked watcher and option C's tower. When the host's own penalties land, store per-HTLC data in CLN's interval form, not per commitment (Eclair's 250 M-row lesson) — revisit when channel.md 10.4 is designed.`
 - `[OPTIONS] D-storeprior-7 Process rules P-1 to P-5 — options: none; the CI write budget only; all five — choice: P-1, P-2 and P-3 now (small, mechanical), P-4 and P-5 for the owner — revisit after the next storage or protocol design that uses them.`
 
