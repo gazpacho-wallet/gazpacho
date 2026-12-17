@@ -2,7 +2,7 @@
 
 Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.
 
-Design note, 2026-12-17 (job jcompact), **fix rounds 1 and 2** after review revjca and its re-check. **Proposed, for two SAFE reviews before any code.**
+Design note, 2026-12-17 (job jcompact), **fix rounds 1 to 3** after review revjca, its two re-checks, and PR #308's prior-art verdict. **Proposed, for two SAFE reviews before any code.**
 - Lane: **SAFE** (the journal, storage and backups, the penalty file, the tower's blob logic).
 - Docs only: nothing here changes code, a record or a rule yet.
 - The record and field numbers named below are proposals, checked free on 2026-12-17. The code PR that takes one checks it again first.
@@ -12,6 +12,18 @@ Design note, 2026-12-17 (job jcompact), **fix rounds 1 and 2** after review revj
 This note answers one question: **why does one payment write over half a megabyte of journal, and what must change so that a host and its members can make tens of thousands of payments without stopping?** It starts from the limits PR #300 (branch `resource-limits-tests`) measured and from its first review (rev300a).
 
 Marks: **[M]** measured for this note (method in the appendix); **[C]** read from the code or a constant; **[I]** inferred or estimated; **[P]** proposed here; **[V]** checked against the designer's posts.
+
+## Changes, fix round 3 (revjca re-check 2; PR #308's verdict)
+
+| Source | Change | Where |
+|---|---|---|
+| revjca M4: the tag hashed names, type spellings and the target | The tag hashes only leaf offsets, sizes, counts and scalar classes; the generated header asserts every leaf's `offsetof` and `sizeof`, so any platform whose layout differs fails at build. A rename leaves the tag equal (T1.6) | `JOURNAL-STEP1.md` 3, 5 (D-jstep1-4) |
+| revjca M5: a tag mismatch was reported as corruption, whose remedy is a restore | New `GZ_ERR_VERSION` and start outcome `version_mismatch`: "written by another version", no file touched, no restore offered. CI refuses a tag change without an old-tag decoder or a labelled owner decision | `JOURNAL-STEP1.md` 3, 5 (D-jstep1-5) |
+| #308: order after step 1 | Step 1 (with W2-0), then **W1h, the host's H22 counter as its own small record**, then W2 compaction, then **W2p, typed per-payment records**, then **WV, a versioned encoding** (a gate before any phone build or restore on another device) | 0, 3.1 to 3.4, 11 |
+| #308: drop deltas | W1c is dropped; its tests, PR and D-jcompact-12 are withdrawn | 3, 10, 11, 12 |
+| #308: a CI budget | **WB**: bytes and syncs per payment as ratchets in `program_resource_pay` | 3.4, 10, 11 |
+| #308: prior art | New short section pointing to #308 | "Prior art" |
+| Step 1 kept small | `JOURNAL-STEP1.md` 8 lists what of it is later thrown away (about two thirds, as read-only legacy) | `JOURNAL-STEP1.md` 8 (D-jstep1-6) |
 
 ## Changes, revjca re-check (fix round 2)
 
@@ -54,26 +66,40 @@ Marks: **[M]** measured for this note (method in the appendix); **[C]** read fro
    - every other record, byte for byte.
 
    The files then switch at one rename, crash-safe at every byte, and a full disk is handled. A lineage record keeps the anti-rollback mark, the penalty file and the bundle consistent without rewriting them.
-4. **Then** (sections 5 to 8):
+4. **Between step 1 and W2, and after W2** (section 3, after PR #308's prior-art study): the host's H22 counter as its own small record (W1h); typed per-payment records (W2p); a versioned snapshot encoding (WV); a CI budget for bytes and syncs per payment (WB). XOR deltas (W1c) are dropped.
+5. **Then** (sections 5 to 8):
    - a start that streams the journal (start memory from up to 1.03 GiB to about 24 MiB);
    - the penalty file as an index in memory with the penalties on disk (no 2,048 cap; the designer's leaves allow "practically unlimited" updates [V]);
    - the tower's blobs on disk with an index in memory;
-   - deltas (W1c);
    - compaction while running;
    - retention rules for per-factory records.
 
 | Order | Work | Lane | What it lifts |
 |---|---|---|---|
 | (prerequisite, not this note) | LP-2: a paid invoice frees its slot (`core/payment/pay_payee.c`) | SAFE | A member receives more than 16 payments |
-| **W1** (`JOURNAL-STEP1.md`) | Sparse whole snapshots | SAFE | Member: 617 KB to 53 KB a payment. Host: 1,654 KB to 45 KB a routed payment |
+| **W1** (`JOURNAL-STEP1.md`) | Sparse whole snapshots: a stop-gap, mostly thrown away later (`JOURNAL-STEP1.md` 8) | SAFE | Member: 617 KB to 53 KB a payment. Host: 1,654 KB to 45 KB a routed payment |
 | W2-0 (in step 1's PR) | S3 writes CH-19's secret as its own field | SAFE | What compaction must keep exists as a field |
+| W1h | The host's H22 batch counter as its own small record (3.1) | SAFE | The host stops rewriting the payment snapshot at every batch only to carry the counter |
 | W2 | Compaction at a start: checkpoint plus tail, a new file and a switch | SAFE | The journal stays near what a start needs, at any number of payments |
+| W2p | Typed per-payment records, as `journal.md` 9.3 already says (3.2) | SAFE | The payment snapshot (85-88 % of the journal) goes; a payment writes its own small records |
+| WV | A versioned snapshot encoding for the channel state (3.3) | SAFE, spec review first | Portable journals: a **gate before any phone build and before any restore on another device** |
+| WB | A CI budget: bytes and syncs per payment (3.4) | FAST (a test) | Growth caught in review, not at "storage full" |
 | W3 | Streaming start | SAFE | Start memory bounded (about 24 MiB) |
 | W4 | Penalty file: index in memory, penalties on disk | SAFE | The 2,048-payment channel cap |
 | W5 | Tower: blobs on disk, index in memory | SAFE | Tower memory (LM-3) |
-| W1c | XOR deltas with keyframes and a writer self-check | SAFE | Member 5.8 KB, host 7.1 KB a payment: fewer bytes written (wear) |
+| ~~W1c~~ | XOR deltas: **dropped** (PR #308) | — | — |
 | W6 | Compaction while running (an in-process restart at a quiet point) | SAFE | Long runs without a restart |
 | W7 | Retention of per-factory records (lobbies, finished rounds, activity); the guard's supersession | SAFE | Growth with the number of factories |
+
+## Prior art (PR #308)
+
+This note was first designed from our own code alone. PR #308 (`docs/design-2026-12/STORAGE-PRIOR-ART.md`, job storeprior) compares it with LDK, LND, Core Lightning and Eclair, pinned to their current releases, and with general storage practice. In short:
+- **Nobody else saves the whole payment state at every save.** Payments are small per-payment rows or records everywhere. Ours is a 129 KB snapshot, 85-88 % of our journal. Hence W2p.
+- **Whole channel state per update has one precedent, Eclair**, but versioned and overwriting one row. Ours is a raw C struct appended forever. Hence WV and W2.
+- **What is kept per old state is small and explicit** (LND about 100 B, LDK 40-150 B, secrets about 2 KB a channel). Ours, about 400 B a revocation with signed penalties, is by design and stays (section 6).
+- **The textbook shape** (small records in a log, a periodic checkpoint, a new file switched in atomically, must-keep records carried forward) is W2's shape. None of the four seals its store against rollback; ours is stricter, and W2 keeps that.
+- **Syncs per payment**: ours 31 to 49, against about 8 for LDK and LND. Hence WB's budget.
+- **Verdict:** this note's architecture is right; the record content is what is wrong. Build order: step 1 with W2-0, then W1h, then W2, then W2p, then WV. Drop W1c. Encrypted SQLite is deferred, not refused (#308's decisions D-storeprior-1 to -7).
 
 ## 1. What PR #300 found, checked again
 
@@ -134,7 +160,7 @@ Each data folder was then dumped with the test build's `--test-dump-journal`.
   - the penalties: 41 for 40 revocations, signed transactions of 290 bytes on average, stored as 512-byte `gz_ch_penalty_signed_t` structs;
   - the host's revoked secret for each state. It is held only as `their_last_secret` inside each S3's snapshot. `save_batch` never writes it as a field, although `spec/journal.md` 9.2 says S3 holds "the `(n, secret)` entry of the penalty record" (revjca H1).
 
-## 3. Step 1, and deltas later
+## 3. Step 1, then the record changes
 
 **Step 1 (W1) is `JOURNAL-STEP1.md`: sparse whole snapshots.** Its section 2 compares four first steps on the same records:
 
@@ -145,14 +171,37 @@ Each data folder was then dumped with the test build's `--test-dump-journal`.
 | **Sparse whole snapshots** | **53 KB** | **45 KB** |
 | XOR deltas | 5.8 KB | 7.1 KB |
 
-It chooses sparse whole snapshots: the smallest safe step that reaches thousands of payments. Records stay independent, as today, and the encoder needs no struct knowledge.
+It chooses sparse whole snapshots: the smallest safe step that reaches thousands of payments. Records stay independent, as today, and the encoder needs no struct knowledge. It is a stop-gap: `JOURNAL-STEP1.md` 8 lists what of it is later thrown away (the sparse writer, and later the decoder and the layout tags; W2-0 and `GZ_ERR_VERSION` stay).
 
-**W1c, deltas, later** (D-jcompact-1). Writing each snapshot as the XOR of the previous one in the same stream and incarnation costs 9 and 6 times less again (5.8 KB and 7.1 KB [M]). It matters for wear (LW-1) and for a large host before W2 runs. It chains records, so it comes with three safeguards:
-- **a keyframe** (a sparse whole snapshot) as the first save of each stream in each incarnation, and every 64 saves;
-- **the writer's self-check**: decode against the held base and compare before the save is handed over;
-- **a 16-byte digest** of the result in each delta record.
+**W1c, deltas: dropped** (PR #308, D-storeprior-3; D-jcompact-1). XOR deltas would cost 9 and 6 times less again (5.8 KB and 7.1 KB [M]), but chain every record to the one before. W1h and W2p remove the big snapshot writes at their source instead, with independent records, and W2 bounds the journal. Channel fields 18 and 20 and payment fields 8 and 10 stay unused.
 
-Channel fields 18 and 20 and payment fields 8 and 10 are left for it. Its tests are T1c.1 to T1c.3 (section 10).
+### 3.1 W1h: the host's H22 counter as its own record [P]
+
+- **Why.** `pay_apply` (`core/node/chanpart.c`, the "1. the saves" block) skips an unchanged payment snapshot only on a member. The host writes the whole payment snapshot with **every** batch, because its restore guard (H22, `safety-rule.md`) counts the engine's batches in `gz_pay_persist_t.seq`. About 11 payment snapshots a routed payment, against about 4 on a member [M].
+- **The record.** `pay_seq` (`0x00060020` [P], to be checked again by its PR): field 2, `seq` (u64). Anchored as the payment record it replaces, in the same batch.
+- **Writing.** The host makes the member's comparison too (the snapshot with `seq` masked). When only `seq` changed, it writes `pay_seq` instead of the snapshot.
+- **Reading.** `load_pay` takes the newest payment snapshot, then the `seq` of the newest `pay_seq` after it, if any. A `pay_seq` whose `seq` is below the snapshot's is `GZ_ERR_CORRUPT` (it can only go up).
+- **Compaction (W2)** keeps only the newest `pay_seq` after the kept snapshot.
+- **Gain** [I]: the host's payment snapshots fall from about 11 to about 4 a routed payment; T1h.1 measures it and sets the ratchet. Alone, without step 1, it would lift the host from 649 to only about 1,800 routed payments (#308), which is why step 1 comes first.
+
+### 3.2 W2p: typed per-payment records [P]
+
+- `journal.md` 9.3 already describes per-payment records (P1 to P12). The build saves the whole engine instead (an unmarked stand-in since 2026-12-09, #308 "Why nobody saw it").
+- W2p writes each payment's own slot as its own record, keyed by payment, with the engine's small head (counters, `seq`) in its own record. A start rebuilds the engine from the newest record of each payment. Ended payments drop out at W2's compaction (proof of payment: D-jcompact-14).
+- It comes after W2, so the compactor exists to carry and drop per-payment records, and it replaces step 1's payment field 6. Its own design note, with a SAFE review before code.
+
+### 3.3 WV: a versioned snapshot encoding [P]
+
+- Raw C structs are not portable between compilers and platforms (D-jcompact-10). Step 1's layout tag makes a mismatch refuse safely (`version_mismatch`), but does not make the bytes portable.
+- WV encodes the channel state (and W2p's records) as versioned TLV, field by field. A start reads every version it knows; an unknown one stops with `version_mismatch`, as in step 1.
+- **Gate:** no phone build and no restore on another device (an export or the host's tower copy read by another build) before WV. Until then, step 1's offset asserts make any differing platform fail to build.
+- W2's compaction is where a journal migrates: it reads the old form and writes WV.
+
+### 3.4 WB: a CI budget for bytes and syncs per payment [P]
+
+- `program_resource_pay` (PR #300) reports, per member payment and per routed payment: journal bytes, records by type, and syncs (`fsync` and folder syncs).
+- Each is a ratchet (rev300a D-rev300a-1; #308 P-1): the measured value times about 1.2, raised only in a PR that says why. Bytes after step 1: 64 KB and 56 KB (T1.5). Syncs today: 31 and 49 (LW-2); the target, measured on a phone first, is #308's comparison of about 8.
+- A maximum size per record type (#308 P-2), checked in the same test; W2's checkpoint is exempt.
 
 ## 4. W2: compaction (checkpoint plus tail)
 
@@ -432,7 +481,7 @@ Each member makes 1,000 payments (sent or received, member to member through the
 
 **Host** (journal), and **tower** (one factory's blobs at 24,608 bytes a member payment [M in #300]):
 
-| n members | Host routes | Host journal today | After step 1 | After W1c (deltas) | After W2 (retained) | After W2, with the host's own penalties (10.4, not built) | Tower memory today | Tower memory after W5 | Tower on disk |
+| n members | Host routes | Host journal today | After step 1 | After W1c (deltas; dropped, for comparison) | After W2 (retained) | After W2, with the host's own penalties (10.4, not built) | Tower memory today | Tower memory after W5 | Tower on disk |
 |---|---|---|---|---|---|---|---|---|---|
 | 4 | 2,000 | 3.3 GB: **stops** after 649 routed | 91 MB | 14 MB | about 0.3 MB | about 3.5 MB | 100 MB | 2 MB | 98 MB |
 | 23 | 11,500 | 19 GB: **stops** | 522 MB | 82 MB | about 0.8 MB | about 19 MB | 573 MB | 12 MB | 566 MB |
@@ -448,12 +497,16 @@ Notes:
 
 Every test is written failing first; the fix flips it. Sizes and counts are asserted exactly where the run is deterministic, and as ratchets where they are measured (rev300a D-rev300a-1: the measured value plus a margin, raised only in a PR that says why).
 
-**Step 1:** T1.1 to T1.5 are in `JOURNAL-STEP1.md` 5.
+**Step 1:** T1.1 to T1.6 are in `JOURNAL-STEP1.md` 5.
 
-**W1c (deltas)**
-- T1c.1 Delta codec: round trips; a wrong base refused by the digest.
-- T1c.2 Replay at every batch boundary and every tail cut is byte-identical to sparse whole snapshots, across a keyframe and an in-process restart.
-- T1c.3 Rule off: the base not reset at an in-process restart, the self-check skipped, or the keyframe skipped, must each fail T1c.2.
+**W1c (deltas):** dropped with W1c (PR #308); T1c.1 to T1c.3 are withdrawn.
+
+**W1h (the H22 counter record)**
+- T1h.1 On a host routing 20 payments, the payment snapshots written a routed payment fall to the member's count (about 4 [I]); every other batch carries a `pay_seq` instead. Ratchet set from the run.
+- T1h.2 After a restart at every batch boundary, the host's `seq` equals the one before the cut, and H22's guard check (`pay_engine.c`, `g->seq > p->p.seq`) reports nothing behind.
+- T1h.3 Rule off: `load_pay` ignoring `pay_seq` must fail T1h.2 (the guard then reports the records behind); a `pay_seq` below the snapshot's `seq` must be refused.
+
+**W2p, WV, WB:** their tests are written in their own notes. WB's first test is T1.5's ratchets extended to syncs per payment and a maximum size per record type.
 
 **W2-0 and W2**
 - T2.0 Every S3, on each side, carries field 22, equal to the secret the counterparty's revocation carried. Rule off: field 22 from the wrong number must fail.
@@ -521,11 +574,15 @@ Every test is written failing first; the fix flips it. Sizes and counts are asse
 | 5 | W3: streaming start; T3.1 | — | SAFE | as above | `ports/storage/journal.c` |
 | 6 | W4: penalty index and source port; T4.1 to T4.3 | 4 | SAFE | as above, plus the nightly long run | `core/channel`, `program/pfile.c`, `program/lwatch.c` |
 | 7 | W5: tower blobs on disk; T5.1 to T5.3 | — | SAFE | as above | `core/tower/engine.c`, `program/tower/twstore.c` |
-| 8 | W1c: deltas with keyframes and the self-check; T1c.1 to T1c.3 | 1 | SAFE | as above | `core/node/chanpart.c` |
+| 8 | ~~W1c~~: dropped (PR #308) | — | — | — | — |
+| 11 | W1h: the `pay_seq` record; T1h.1 to T1h.3 | 1 | SAFE | as above | `core/node/chanpart.c`, `gz_journal_type_known`; `journal.md` 9.3 |
+| 12 | WB: bytes and syncs per payment as ratchets; record size caps | 1 (bytes), #300 | FAST (a test) | build, the test | `tests/program/resource_pay.py` |
+| 13 | W2p: typed per-payment records (own note and review first) | 4 | SAFE | as above | `core/payment`, `core/node/chanpart.c`; `journal.md` 9.3 |
+| 14 | WV: versioned snapshot encoding (own note and review first); a gate before phones and restores on another device | 4 | SAFE | as above | `core/node`; `journal.md` 9; D-jcompact-10 closed |
 | 9 | W6: compaction while running | 4 | SAFE | as above | `program` |
 | 10 | W7: per-factory retention (lobbies, finished rounds, `round_proposal` after its factory ends, activity under `local-api.md` 7.4); the guard's supersession | 4 | SAFE, with a spec review first | as above | `journal.md` 13 point 2 made code |
 
-Pieces 3 and 4 may be one PR with a commit each (the stack rule). Pieces 5 and 7 are independent of the rest and may run in parallel.
+**Order** (PR #308): 1, then 11 (W1h) and 12 (WB), then 3 and 4 (W2), then 13 (W2p), then 14 (WV). Pieces 3 and 4 may be one PR with a commit each (the stack rule). Pieces 5 and 7 are independent of the rest and may run in parallel. The table keeps its earlier numbers so reviews can refer to them.
 
 ## 12. Decisions
 
@@ -539,7 +596,7 @@ Each decision is written as: position — options — choice and reasoning — r
   - sparse whole snapshots: 53 KB and 45 KB;
   - XOR deltas: 5.8 KB and 7.1 KB;
   - field-level change records.
-- Choice: sparse whole snapshots as step 1 (`JOURNAL-STEP1.md`, D-jstep1-1), and deltas later as W1c, with keyframes, a self-check and a digest (revjca M1). Sparse is the smallest safe step to thousands of payments and keeps records independent; deltas then save wear.
+- Choice: sparse whole snapshots as step 1 (`JOURNAL-STEP1.md`, D-jstep1-1), a stop-gap; then the H22 counter record (W1h), compaction (W2) and typed per-payment records (W2p), as PR #308 recommends. Deltas (W1c) are dropped: they chain records, and W1h and W2p remove the big writes at their source.
 - Revisit: when the portable encoding of open point 3 is built (field-level records then).
 
 **`[OPTIONS] D-jcompact-2` The form of compaction.**
@@ -622,7 +679,7 @@ Each decision is written as: position — options — choice and reasoning — r
 - Options:
   - keep the structs, though a struct change such as #285's makes older journals refuse to load, and the bytes depend on the compiler's layout;
   - a versioned encoding of both snapshots.
-- Choice: keep them for the test networks and record the gap. From step 1 on, a sparse record carries its length and a generated layout tag and is refused on a mismatch (D-jstep1-3), so a struct change refuses older records instead of misreading them, even at the same size. W2's compaction is the natural point to migrate a journal when the encoding comes.
+- Choice: keep them for the test networks and record the gap, with a hard gate (PR #308, D-storeprior-5): **no phone build and no restore on another device before WV** (3.3). From step 1 on, a sparse record carries its length and a generated layout tag and is refused on a mismatch (D-jstep1-3), so a struct change refuses older records instead of misreading them, even at the same size. W2's compaction is the natural point to migrate a journal when the encoding comes.
 - Revisit: before any non-test network, or at the next struct change.
 
 **`[UNCLEAR] D-jcompact-11` The guard record at every revocation (R6, format 3) is not yet written by the channel part.**
@@ -633,7 +690,7 @@ Each decision is written as: position — options — choice and reasoning — r
 - Choice: flag it now. When it is built, it is written as a change, and the compactor keeps only the newest guard (`journal.md` 13 point 2 allows it).
 - Revisit: when R6's record is built in `core/node`.
 
-**`[OPTIONS] D-jcompact-12` The base of a W1c delta.**
+**`[OPTIONS] D-jcompact-12` The base of a W1c delta. Withdrawn with W1c (PR #308); kept for the record.**
 - Options:
   - any earlier snapshot of the stream;
   - the previous one in the same incarnation, with keyframes.
@@ -665,11 +722,25 @@ Each decision is written as: position — options — choice and reasoning — r
 - Choice: the explicit field, holding the counterparty's secret on each side (the host's on a member, the member's on the host), written last in S3 from W2-0 on (in step 1's PR) and checked against the snapshot at load. For journals written before W2-0, the compactor extracts and cross-checks it, refusing the compaction on a mismatch. This matches `journal.md` 9.2 and fails closed.
 - Revisit: never, while Poon-Dryja revocations exist.
 
+**`[OPTIONS] D-jcompact-16` The host's H22 counter as its own record (W1h; PR #308).**
+- Position: `safety-rule.md` H22 counts the payment engine's batches; the code carries the count inside the whole payment snapshot, so the host writes that snapshot at every batch.
+- Options:
+  - keep it in the snapshot (about 11 payment snapshots a routed payment);
+  - a small `pay_seq` record when only the counter changed;
+  - fold it into W2p's head record.
+- Choice: `pay_seq` now, right after step 1: small, independent, and it removes most of the host's extra snapshot writes before W2p exists. W2p later carries the counter in its head record, and `pay_seq` stays readable.
+- Revisit: if W2p is ready before W1h is built (then skip W1h).
+
+**`[OPTIONS] D-jcompact-17` The order after step 1 (PR #308).**
+- Options: W2 first; per-payment records first; #308's order.
+- Choice: #308's order: W1h, then W2, then W2p, then WV, with WB alongside. Each step is small and lifts a measured limit; compaction comes before per-payment records so they have a carrier and a migration point.
+- Revisit: if the owner's answers to D-storeprior-1 choose another long-term store (encrypted SQLite), which would replace W2p and WV.
+
 ## 13. What this note does not settle
 
 - **The compaction threshold** (32 MiB, and four times the last retained size) and the reserve's size (64 MiB) are guesses. W2's tests should measure them on a phone's flash (start time against size).
 - **The host's journal at 64 members** is projected from a two-channel host. The 64-member regtest (Slice 2b piece 5) should record it per process.
-- **The sync count per payment** (31 for a member payment, 49 for a routed payment; LW-2) is untouched. Group syncing (`journal.md` 4) is the lever if it is measured too slow.
+- **The sync count per payment** (31 for a member payment, 49 for a routed payment; LW-2) is untouched by W1 to W2. WB makes it a ratchet; group syncing (`journal.md` 4) is the lever if it is measured too slow on a phone.
 - **Backups' size.** An export after W2 is the retained journal. Carrying the host's copy within the peer-storage message limit stays with the backup specification (`journal.md` open point 4).
 
 ## Appendix: how the measurement was made

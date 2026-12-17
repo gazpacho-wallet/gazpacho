@@ -2,9 +2,9 @@
 
 Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.
 
-Design note, 2026-12-17 (job jcompact, fix rounds 1 and 2 after review revjca and its re-check). **Proposed, for two SAFE reviews; reviewable and buildable alone.** Lane: **SAFE** (the journal). Docs only: nothing here changes code yet. The field numbers below are proposals, checked free on 2026-12-17, to be checked again by the code PR that takes them.
+Design note, 2026-12-17 (job jcompact, fix rounds 1 to 3 after review revjca, its two re-checks, and PR #308's prior-art verdict). **Proposed, for two SAFE reviews; reviewable and buildable alone.** Lane: **SAFE** (the journal). Docs only: nothing here changes code yet. The field numbers below are proposals, checked free on 2026-12-17, to be checked again by the code PR that takes them.
 
-This note is the first step of `JOURNAL-COMPACTION.md` (W1 there), split out so it can be reviewed and built without the rest. It needs nothing from that note, and that note's later steps work with or without it.
+This note is the first step of `JOURNAL-COMPACTION.md` (W1 there), split out so it can be reviewed and built without the rest. It is a **stop-gap, kept as small as possible**: PR #308 (`STORAGE-PRIOR-ART.md`) finds that no other Lightning store saves whole payment states, and that the lasting fix is typed per-payment records and a versioned encoding. Step 1 is built for urgency and low cost, not for reuse; section 8 says which of its parts are later thrown away. It needs nothing from that note, and that note's later steps work with or without it.
 
 Marks: **[M]** measured (method in `JOURNAL-COMPACTION.md`, appendix); **[C]** read from the code; **[I]** inferred; **[P]** proposed.
 
@@ -34,7 +34,7 @@ Each figure re-encodes the same 20-payment journal [M]. Limits are the 1 GiB har
 - *Host-only arrays dropped:* half the member's bytes, nothing for the host, and a struct change. Rejected (revjca M1).
 - *Used slots only:* simple to explain and independent. But it saves 2.4 to 3 times more than the sparse form, because a used slot keeps its zero padding (a 1,024-byte invoice string, a 1,366-byte onion). It needs an encoder that knows every array of both structs, and must change with them. It is also exact only if an unused slot is all zero. The payment engine clears a slot when it is reused (`memset` in `pay_payer.c`, `pay_forward.c`, `pay_extpay.c`, `pay_state.c`), but a slot freed and not yet reused is not promised to be zero. A restore could then differ from the state that was saved.
 - *Sparse whole snapshots:* the same independence, smaller, no struct knowledge. Every record still carries its engine's whole state, so a bad record heals at the next save, exactly as today.
-- *Deltas:* 9 and 6 times smaller again, but every record depends on the one before. One writer bug (a base not reset, a base advanced for a step later rolled back) becomes a digest mismatch and a refused start (revjca M1). Deferred to W1c in `JOURNAL-COMPACTION.md`, with keyframes and a writer self-check.
+- *Deltas:* 9 and 6 times smaller again, but every record depends on the one before. One writer bug (a base not reset, a base advanced for a step later rolled back) becomes a digest mismatch and a refused start (revjca M1). Not taken: W1c is dropped (PR #308, D-storeprior-3); per-payment records and compaction give the same reach without chaining records.
 
 **[P] Sparse whole snapshots** (D-jstep1-1). It is the smallest safe step that reaches thousands of payments. A member channel reaches its penalty file's 2,048 payments first, with a journal of about 110 MB. A host routes about 23,600 payments before its hard limit: for example a 4-member factory at about 11,800 payments a member, or a 23-member one at about 2,000.
 
@@ -47,9 +47,13 @@ Each figure re-encodes the same 20-payment journal [M]. Limits are the 1 GiB har
 4. `runs` times: `skip` (BigSize, zero bytes), `len` (BigSize, at least 1), then `len` literal bytes;
 5. `tail` (BigSize): the zero bytes after the last run, always present (0 when the last run ends the struct).
 
-The caller passes the expected tag and `sizeof` of the struct it loads into. The decoder writes into a zeroed buffer of exactly that size, and returns `GZ_ERR_CORRUPT`, before writing a byte, for:
+The caller passes the expected tag and `sizeof` of the struct it loads into. The decoder writes into a zeroed buffer of exactly that size, and refuses before writing a byte. It returns two different statuses, because they need different remedies (revjca re-check 2, M5; D-jstep1-5):
+
+**`GZ_ERR_VERSION` (new status), "written by another version":**
 - a `layout` other than the expected tag;
-- a `size` other than the expected `sizeof` (smaller or larger);
+- a `size` other than the expected `sizeof` (smaller or larger).
+
+**`GZ_ERR_CORRUPT`, for a malformed encoding:**
 - a run, or the `tail`, that passes `size`;
 - a `len` of 0;
 - runs plus `tail` that do not end exactly at `size`;
@@ -58,12 +62,25 @@ The caller passes the expected tag and `sizeof` of the struct it loads into. The
 
 So a record written by a binary with a different struct (grown, shrunk, or reordered at the same size) is refused at the start, fail closed, instead of decoding into a shifted layout. The whole-snapshot fields (channel field 6, payment field 4) keep today's guard: `fix(…, sizeof)` refuses any other length.
 
-**How the layout tag is derived, so no struct change can forget it.** The tag is not a hand-raised constant.
-- It is the first 8 bytes of SHA-256 over a canonical description of the struct: the target (`x86_64` or `aarch64`, pointer size, byte order), then for the struct and, recursively, every member struct and array: the member's name, type, offset, size and element count.
-- `tools/gen-layout-tags.py` makes that description from clang's own record layout (`clang -Xclang -fdump-record-layouts`, over a small file that includes the two headers) and writes `core/gazpacho/include/gazpacho/layout_tags.h`: the two tags, and beside each `_Static_assert(sizeof(gz_che_persist_t) == 18200, …)` (and 129,272 for `gz_pay_persist_t`).
-- **A size change** fails the build at once, on any compiler, until the header is regenerated (which changes the tag).
-- **A change at the same size** (a member renamed, retyped, reordered, or an array resized against another) fails CI: a new check, `tools/check-layout-tags.py`, runs the generator in the gcc-13 and clang-18 jobs and fails when the committed header differs. It runs in PR CI whenever a file under `core/` changes, and in the merge queue.
-- The generator is the only writer of the header, so the tag changes whenever the layout does and never otherwise. A struct change therefore also makes older sparse records refuse to load, as whole records of another size do today (D-jcompact-10): the change must carry a migration or accept the refusal, and that is decided in its own PR.
+**What a person sees on `GZ_ERR_VERSION`.** It is not corruption: `journal.md` 5 step 4's remedy for corruption is a restore, which would mean a new epoch and every channel on the restored path (CN-9). So:
+- the start stops before anything is sent, written or renamed: no restore marker, no new epoch, no incarnation entry, no compaction;
+- the program says the journal was written by another version of Gazpacho, names the version that wrote it (the newest incarnation entry's program version), says that version opens it, and says nothing is lost;
+- it never offers or starts a restore. Going back to the older binary works, because that binary still matches the old tag;
+- the local API reports it as its own start state (`version_mismatch`), not as `corrupt`.
+- A bit flipped in a tag cannot come from the disk: the record is sealed (AEAD), so a damaged record fails its tag before decoding. A tag mismatch is therefore always another build.
+
+**How the layout tag is derived, so no struct change can forget it** (revjca re-check 2, M4; D-jstep1-4). The tag is not a hand-raised constant, and it hashes **only what changes the bytes' meaning**.
+- **The leaves.** Flatten the struct recursively (member structs and arrays expanded) into its leaves. Each leaf is: its offset, its size, its element count, and its scalar class: unsigned integer of n bytes, signed integer of n bytes, or byte array. Padding is not a leaf.
+- **The tag** is the first 8 bytes of SHA-256 over `sizeof` and the leaves in offset order. **No member names, no type spellings, no target.** A rename (`seq` to `batch_seq`), or `uint64_t` spelt `unsigned long long`, leaves the tag unchanged. A journal therefore moves between x86_64 and aarch64 builds as it does today, because their layouts are the same.
+- **The generator.** `tools/gen-layout-tags.py` reads the leaves from clang's own record layout (`clang -Xclang -fdump-record-layouts`, over a small file that includes the two headers). It writes `core/gazpacho/include/gazpacho/layout_tags.h` with the two tags and, beside each:
+  - `_Static_assert(sizeof(gz_che_persist_t) == 18200, …)` (and 129,272 for `gz_pay_persist_t`);
+  - **one `_Static_assert(offsetof(…) == …)` and one `sizeof` assert for every leaf** (a leaf inside an array asserted at its first element and its count).
+- **Every platform is covered at build time.** A compiler or platform whose layout differs (a 32-bit target where `uint64_t` aligns to 4, an ABI that pads differently) fails to build, never at a person's start. The tag only stays valid where every assert holds.
+- **A change in the code** to a leaf's offset or size fails the build until the header is regenerated, which changes the tag. A new member that fits in padding at the same size changes the leaf list: `tools/check-layout-tags.py` runs the generator in the gcc-13 and clang-18 jobs and fails when the committed header differs. It runs in PR CI whenever a file under `core/` changes, and in the merge queue.
+- **A tag change needs a migration or an owner decision** (M5). `check-layout-tags.py` refuses a PR whose tag differs from `main`'s unless the same PR either:
+  - adds a decoder for the old tag (old layout to new struct, with its own round-trip test), or
+  - carries the label `layout-break` with a linked owner decision that accepts "older journals stop with `version_mismatch` until a migration exists".
+- The generator is the only writer of the header, so the tag changes exactly when the bytes' meaning does.
 
 **Field order** (revjca re-check L6). `gz_rec_find` refuses fields that do not strictly ascend (`core/gazpacho/envelope.c:152`), so every writer emits fields in ascending order.
 
@@ -86,7 +103,7 @@ A sparse payment record is written field 2, then field 6 (field 4 absent), which
 **Numbers.**
 - Fields 16 (channel) and 6 (payment) are free on the records' only writers, on main and every branch (revjca "Numbers").
 - Both are even: a binary that predates this step refuses such a record at its start (`GZ_ERR_CORRUPT`), which is closed. That downgrade is unsupported, as for every recent record change.
-- Fields 18 and 20 (channel), and 8 and 10 (payment), are left for W1c's deltas.
+- Fields 18 and 20 (channel), and 8 and 10 (payment), were left for W1c's deltas. W1c is dropped (PR #308); they stay unused.
 - `tools/check-field-numbers.py` learns the new fields; `spec/journal.md` 9.2 and 9.3 gain them.
 
 ## 4. What it does not change
@@ -111,11 +128,14 @@ All of these fail before the change and pass after it.
   - the writer self-check skipped while the encoder drops the last run;
   - the decoder's `size` check removed (T1.6 must fail);
   - the decoder's `layout` check removed (T1.6 must fail);
+  - a `size` or `layout` mismatch returned as `GZ_ERR_CORRUPT` (T1.6 must fail on the status and on the restore marker);
   - the `tail` end check removed (T1.1's short fill must fail).
 - **T1.6 Another struct's record is refused (unit and simulator; revjca re-check H3).**
-  - Codec: a valid encoding with `size` = `sizeof - 8`, and one with `sizeof + 8`, are refused `GZ_ERR_CORRUPT`, and the output buffer is untouched. So is one with the right size and a tag with one bit flipped.
-  - Records: a journal whose newest S3 carries such a field 16, and one whose newest payment record carries such a field 6, are refused at the start (`GZ_ERR_CORRUPT`, no state loaded, no batch sent).
-  - Tag: `tools/check-layout-tags.py` run on a copy of the header with one member of `gz_pay_persist_t` moved (same size) reports a mismatch; the tag of the real headers equals the committed one.
+  - Codec: a valid encoding with `size` = `sizeof - 8`, and one with `sizeof + 8`, are refused **`GZ_ERR_VERSION`** (not `GZ_ERR_CORRUPT`), and the output buffer is untouched. So is one with the right size and a tag with one bit flipped. A malformed run is still `GZ_ERR_CORRUPT`.
+  - Records: a journal whose newest S3 carries such a field 16, and one whose newest payment record carries such a field 6, stop the start with `version_mismatch`: no state loaded, no batch sent, **no restore marker, no new epoch, no incarnation entry, and the journal, mark and guard files byte-identical before and after**. The same journal then opens with the binary whose tag matches.
+  - Tag, unchanged where the bytes mean the same (M4): renaming a member of `gz_pay_persist_t`, and respelling a `uint64_t` member as `unsigned long long`, leave the generated tag equal.
+  - Tag, changed where they do not: moving one member (same size) changes the tag, and `check-layout-tags.py` then fails, and passes only with an old-tag decoder or the `layout-break` label.
+  - Build: a copy of the header with one leaf's `offsetof` assert off by 8 fails to compile.
 - **T1.4 Mixed journal.** A journal written before this step (whole snapshots), followed by sparse records from a later incarnation, loads.
 - **T1.5 `program_resource_pay` ratchets** (rev300a D-rev300a-1).
   - Member at most 64 KB a payment; host at most 56 KB a routed payment. These fail today at 617 KB and 1,654 KB.
@@ -124,11 +144,13 @@ All of these fail before the change and pass after it.
 ## 6. Build plan
 
 **One PR, three commits, SAFE lane** (the re-check allows W2-0 to join).
-1. The codec, the layout tags (generator, header, CI check), T1.1 and T1.6's codec and tag parts.
-2. The channel part's writers and loaders, T1.2 to T1.5, T1.6's record part, and `spec/journal.md` 9.2 and 9.3.
+1. The codec, `GZ_ERR_VERSION`, the layout tags (generator, header with its offset asserts, CI check), T1.1 and T1.6's codec, tag and build parts.
+2. The channel part's writers and loaders, the start's `version_mismatch` path, T1.2 to T1.5, T1.6's record part, and `spec/journal.md` 5 (the new start outcome), 9.2 and 9.3.
 3. W2-0 (`JOURNAL-COMPACTION.md` 4.2): S3 writes field 22, the counterparty's secret for the revoked number, after field 16; checked at load against the snapshot's `their_last_secret`; T2.0 and its rule-off; `spec/journal.md` 9.2.
 
 **Gates:** the SAFE lane's, with mutants of `save_batch`, `load_batch`, `pay_save_record`, `load_pay`, the codec and the field-22 check.
+
+**Not in step 1, on purpose:** the H22 counter record, per-payment records, a versioned encoding and any delta. They are later steps (`JOURNAL-COMPACTION.md` 0), and keeping them out keeps this PR small.
 
 **LP-2** (a paid invoice frees its slot, `core/payment/pay_payee.c`) is a separate payment-engine PR. Only T1.5's long run needs it (D-jcompact-13).
 
@@ -144,13 +166,30 @@ Each member makes 1,000 payments, sent or received; the host routes 500 n.
 | Host journal, 64 members (32,000 routed) | 53 GB: stops | 1.45 GB: **stops at about 23,600 routed** (about 740 payments a member); needs W2 |
 | Start memory (member) | up to 1.03 GiB | about 62 MB |
 
-## 8. Decisions
+## 8. What of step 1 is later thrown away
+
+Step 1 is a stop-gap (PR #308, D-storeprior-2). When the later steps land (`JOURNAL-COMPACTION.md` 0):
+
+| Part | Fate |
+|---|---|
+| W2-0, S3 field 22 (the CH-19 secret) | **Kept.** Compaction and the per-payment records both need it as a field |
+| `GZ_ERR_VERSION` and the `version_mismatch` start outcome | **Kept.** The versioned encoding refuses an unknown version the same way |
+| The sparse writer (channel field 16, payment field 6) | **Replaced.** Per-payment records replace the payment snapshot; the versioned encoding replaces the channel snapshot. The writer is then deleted |
+| The sparse decoder, the layout tags, `gen-layout-tags.py`, `check-layout-tags.py` | **Read-only legacy.** Needed only to read journals written before the versioned encoding, and only until a compaction has rewritten them. Deleted after the owner decides that such journals need no longer open (D-jcompact-10) |
+| T1.1 to T1.6 | T1.1, T1.4 and T1.6 stay while the decoder stays; T1.2's replay becomes the versioned encoding's replay; T1.5's ratchets stay and tighten |
+
+About two thirds of step 1's code is therefore temporary. That is accepted: it is small (a pure codec of about 150 lines, two call sites, a generator), and without it the host stops at 649 routed payments until compaction lands. Fixing only the H22 counter would leave the host at about 1,800 (PR #308).
+
+## 9. Decisions
 
 - `[OPTIONS] D-jstep1-1 The first step — the spec (journal.md 9.2, 9.3) has each record hold its P- or S-content; the code saves whole engine states — options:`
   - `drop the host-only arrays on a member (358 KB, host unchanged);`
   - `save only used slots (125 KB and 141 KB; struct-aware; exact only if unused slots are zero);`
   - `sparse whole snapshots (53 KB and 45 KB; generic; byte-exact);`
   - `XOR deltas (5.8 KB and 7.1 KB; chained) —`
-  - `chose sparse whole snapshots: the smallest safe step that reaches thousands of payments, independent records, no struct knowledge, restore unchanged — revisit when a host needs more than about 23,000 routed payments before W2's compaction is built (then W1c's deltas, with keyframes and a writer self-check).`
+  - `chose sparse whole snapshots: the smallest safe step that reaches thousands of payments, independent records, no struct knowledge, restore unchanged — revisit when a host needs more than about 23,000 routed payments before W2's compaction is built (then the H22 counter record and compaction come first; deltas are dropped).`
 - `[CRITICAL] D-jstep1-3 A sparse snapshot carries its length and a layout tag, refused on any mismatch (revjca re-check H3, D-revjca-4) — today whole fields are refused at any other length; a sparse decoder filling a zeroed buffer would silently accept a smaller struct's record into a shifted layout — options: length only; length plus a hand-raised version constant; length plus a tag hashed from the compiler's record layout — chose length plus the generated tag, with a sizeof static assert that fails the build and a CI check that fails on any same-size change, so no struct change can forget it; fail closed at load — revisit when the versioned snapshot encoding (D-jcompact-10) replaces the raw structs, or if clang's layout dump changes format (then the generator, not the rule, changes).`
+- `[OPTIONS] D-jstep1-4 What the layout tag hashes (revjca re-check 2 M4, D-revjca-5) — options: the full clang dump with names, type spellings and target; leaf offsets, sizes, counts and scalar classes only — chose the leaves only, plus an offsetof and sizeof static assert for every leaf: the tag changes exactly when the bytes' meaning does, a rename changes nothing, journals still move between x86_64 and aarch64, and any platform whose layout differs fails at build, never at a start — revisit when the versioned encoding replaces the raw structs.`
+- `[CRITICAL] D-jstep1-5 A layout mismatch is not corruption (revjca re-check 2 M5, D-revjca-6) — journal.md 5: corruption is remedied by a restore — options: GZ_ERR_CORRUPT; a distinct GZ_ERR_VERSION that stops the start without touching any file or offering a restore — chose the distinct status, the version_mismatch start outcome, and a CI rule that a tag change needs an old-tag decoder or a labelled owner decision — revisit when journals migrate automatically (the versioned encoding).`
+- `[OPTIONS] D-jstep1-6 Step 1 is a stop-gap (PR #308) — options: skip step 1 and go straight to per-payment records; build step 1 now; fix only the H22 counter (host about 1,800 routed) — chose step 1 now, as small as possible, with what is thrown away stated (section 8): it lifts the host from 649 to about 23,600 routed payments at low cost while the lasting steps are built — revisit if per-payment records turn out to be ready before step 1 merges.`
 - `[OPTIONS] D-jstep1-2 A writer self-check before every save — options: trust the encoder, or decode and compare before handing the save over — chose the self-check: a codec bug then stops the node before anything is saved or sent, instead of making a journal its own start refuses — revisit if it is measured to cost more than 1 ms a save.`
