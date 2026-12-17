@@ -2189,6 +2189,7 @@ static const char *why_name(uint8_t why, const chp_chan_t *k)
     case GZ_PAY_WHY_ABOVE_RECEIVABLE: return "above_receivable";
     case GZ_PAY_WHY_ALREADY_PAID: return "already_paid";
     case GZ_PAY_WHY_LOCKING: return "wallet_locking";
+    case GZ_PAY_WHY_TOO_MANY_PENDING: return "too_many_pending";
     default: return "not_live";
     }
 }

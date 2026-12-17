@@ -93,7 +93,8 @@ enum {
     GZ_PAY_WHY_ABOVE_RECEIVABLE,   /* the payee's (PM-3) */
     GZ_PAY_WHY_PATH_DELAY,         /* the payee's: a path transaction with nSequence above 1 (PM-2) */
     GZ_PAY_WHY_ALREADY_PAID,       /* the payer's: one invoice is not paid twice (PM-4) */
-    GZ_PAY_WHY_LOCKING             /* the payer's: the wallet's lock is due (local-api.md 4.10 IL-5) */
+    GZ_PAY_WHY_LOCKING,            /* the payer's: the wallet's lock is due (local-api.md 4.10 IL-5) */
+    GZ_PAY_WHY_TOO_MANY_PENDING    /* the payer's: 4 of its payments still pending on the channel (7.5) */
 };
 
 /* ---- ports ---- */

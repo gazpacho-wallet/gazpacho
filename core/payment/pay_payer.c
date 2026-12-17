@@ -162,6 +162,9 @@ static uint8_t checks(const gz_pay_t *p, const gz_pay_chan_t *c, const gz_pay_in
     else if (inv->amount_msat < 1000u * c->payment_min_sat) w = GZ_PAY_WHY_BELOW_PAYMENT_MIN;
     else if (inv->amount_msat > 1000u * c->payment_max_sat) w = GZ_PAY_WHY_ABOVE_PAYMENT_MAX;
     else if (amt_in > can_send(c->e)) w = GZ_PAY_WHY_NOT_ENOUGH_BALANCE;
+    /* 7.5: 4 pending each way (the ladder profile, 10.3a); refused before
+     * anything is saved, never by the channel engine after it */
+    else if (gz_che_pending_way(c->e, GZ_CH_SIDE_MEMBER) >= GZ_CHE_MAX_EACH_WAY) w = GZ_PAY_WHY_TOO_MANY_PENDING;
     /* h_in ≤ tip + CLTV_MAX */
     else if ((uint64_t)in_delta + GZ_PAY_PAD >= GZ_PAY_CLTV_MAX || inv->c > GZ_PAY_CLTV_MAX - in_delta - GZ_PAY_PAD)
         w = GZ_PAY_WHY_NOT_AN_INVOICE;
