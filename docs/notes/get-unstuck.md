@@ -4,6 +4,8 @@ Design note, draft 1, 2026-12-17. **Design and docs only: no code, no new fee ru
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.**
 
+**Changes, review A (rev290a, 2026-12-17).** M1: the guide no longer promises that money is never lost; it names the three cases where it can be (a dated payment, nothing watching within the watch interval, the late-host penalty) and retitles "If you do nothing" to "If you can only wait". M2: MT-74 now holds a shared transaction as **published** for good, not only checked at the moment of sharing; 5.7 lists what must be decided before sales or replaceable leaves; the guide's promise is marked MT-75. L1: the guide's coin figures are ranges, per step, "at least", and the sender is told to pay a current fee. L2: concrete scam cases. L3: co-members' amounts and addresses are named on the confirmation page. L4: the designer's dated context and D-get-unstuck-9 [DEVIATION]; outgoing payments added as row 5b. L5: the helper's note names Core 29.2 and the wallet's anchor-only child. L6: the guide explains its terms. L7: the 1 sat/vB own-output figure is 0, as `local-api.md` 14.1.
+
 Owner idea, 2026-12-17: "do we need a destitute client's guide or something as well?". Marks as in `docs/design-2026-12/README.md`: [S] source read first-hand, [R] reasoning or arithmetic done here, [P] proposed.
 
 ## Contents
@@ -35,7 +37,7 @@ Owner idea, 2026-12-17: "do we need a destitute client's guide or something as w
 - **The host pays before the end date** (1143/26 [S]): "the LSP ***must*** initiate the unilateral exit itself, *and* pay for the confirmation of those nodes".
 - **The owner** (`docs/handoff/2026-11-12-tree-fees.md`): "if any person who is receiving sats has economic incentive to unstuck the closing tx, then they will do so, if not, they won't."
 
-**Reading** [R]. The designer offers the helper as a fallback for a client the host has abandoned, and says himself that it rests on trust. Gazpacho can make the **money** part of it safe (section 5); it cannot make the **timing** part trustless, and the screen says so.
+**Reading** [R]. In 1143/27 the competitor-LSP remedy answers one dated case: the LSP keeps forwarding after the client's offered HTLC has timed out, and the client needs its exit confirmed. Gazpacho uses the same idea more widely, as a fallback for any coinless member the host has abandoned, mostly for **undated** steps, since a helper is too slow to rely on before a date (row 5): D-get-unstuck-9 [DEVIATION]. He also says himself that it rests on trust. Gazpacho can make the **money** part of it safe (section 5); it cannot make the **timing** part trustless, and the screen says so.
 
 ## 3. Every stage where a coinless member can wait on fees
 
@@ -48,6 +50,7 @@ Shapes and sizes from `spec/exit.md` 3.1, 4.2 and 5.9 (T1, one member per leaf, 
 | 3 | Before E, **the leaf transaction** (167 vB) | Same | Delayed only. From E the kickoff payout (K = 1) pays the member without the leaf transaction (`KICKOFF-PAYOUT.md`) | None | Yes | Yes | Yes | **Yes**: P2A |
 | 4 | Before E, **the member's own commitment** (after it left alone) | The commitment: one pre-signed rate (`commit_feerate`), a **member-keyed** 330-sat anchor with a pre-signed anchor-only child (CH-2) | Delayed only, unless a payment is in flight (row 5) | None for the balance | Yes | The host can publish **its own** commitment, which pays the member its balance (H19) | Yes: a keyed child on its anchor and the coin | **No**: the anchor is keyed; no stranger can attach a child (that is the point of CH-2). Not shareable: it is revocable (5.3) |
 | 5 | Before E, **claims of payments in flight**: the member's HTLC-success, after its tree steps and commitment | The claim path | **At risk**: the payment returns to the payer if not claimed by `go_on_chain_by(h)` (4.4). Counted inside `UNPROTECTED_MAX` for a coinless or locked member (5.1, 5.4) | `go_on_chain_by(h)` | No: the date passes | Only if the host settles off chain | Yes, and only an unlocked wallet can use it (5.4 rule 6: a coin reserved for the path) | **Partly**: the tree steps above (rows 2 and 3); never the commitment or the HTLC transaction (keyed anchors, CH-25). Too slow to rely on before a date |
+| 5b | Before E, **outgoing payments in flight** (the member paid someone; the HTLC is on the member's commitment) | The amount stays locked until the payment's expiry; then the member's HTLC-timeout (keyed anchor, CH-25) returns it, unless the payee's secret settles it first | **Delayed only** [R]: either the payment completes (the member got what it paid for) or the amount returns. The host taking it with the secret is the payment succeeding, not a loss | The expiry is the host's date, not the member's | Yes | Yes | Yes, for the HTLC-timeout's keyed child | **Partly**: the tree steps above only (keyed anchors below) |
 | 6 | Before E, **the host forces the member out** (H6) | Nothing of the member's: the host pays. Its commitment pays the member its balance on a key-path output to the member's receive script (CN-D4) | — | — | — | — | — | — |
 | 7 | From E, **the payouts**: the distribution transaction (81 + 43·m vB), the payouts on the path, the kickoff payout and the channel payout (124 vB), the spare payout | Whichever payout is next on the member's payout path | **Delayed only** for the balance; the **late-host penalty** (capacity less balance, and the spare) is at risk if the host's commitment wins the race (B-28) | None for the balance | Yes: the locked watcher rebroadcasts with the anchor-only child every block | Yes: the host's commitment pays the balance | Not needed when unlocked: the own-output bump pays from the payout itself (2,337 sat at 10 sat/vB for a one-member payout) | **Yes**: P2A. Useful while the member is locked or away, or for the 16-member distribution transaction, whose anchor-only rate is only 0.38 sat/vB |
 | 8 | From E, **the leaf transaction** if the member's path was left there | Nothing needs it under K = 1: the kickoff payout replaces it (`KICKOFF-PAYOUT.md`) | — | — | — | — | — | — |
@@ -71,7 +74,7 @@ Shapes and sizes from `spec/exit.md` 3.1, 4.2 and 5.9 (T1, one member per leaf, 
 | Four-output root kickoff, 253 vB (26 sat) | 0.84 sat/vB | 380 / 330 | 4,034 / 3,794 | 20,274 / 20,034 | 81,174 / 80,934 | 12,417 / 62,537 / 250,487 |
 | 16-member distribution transaction, 769 vB (77 sat) | 0.38 sat/vB | 845 / 605 | 9,143 / 8,903 | 46,023 / 45,783 | 184,323 / 184,083 | 17,526 / 88,286 / 353,636 |
 
-All amounts in sat. A coin covers **one step**. A whole path is the sum over its missing steps, one confirmation each; `exit.md` 5.10's C_leave (10,626 sat at 10 sat/vB for T1-4, with a 111-vB child) is the same sum with the keyed child's size. For comparison, a payout bumped from its own output (no coin, unlocked) costs 222, 2,337, 11,737 and 46,987 sat at 1, 10, 50 and 200 sat/vB, paid from the payout.
+All amounts in sat. A coin covers **one step**. A whole path is the sum over its missing steps, one confirmation each; `exit.md` 5.10's C_leave (10,626 sat at 10 sat/vB for T1-4, with a 111-vB child) is the same sum with the keyed child's size. For comparison, a payout bumped from its own output (no coin, unlocked) costs **0** at 1 sat/vB (the anchor-only child already reaches 1.34 sat/vB, as `local-api.md` 14.1's C_leaf = 0), and 2,337, 11,737 and 46,987 sat at 10, 50 and 200 sat/vB, paid from the payout. (The formula alone would give 222 sat at 1 sat/vB; the wallet does not send that child when the anchor-only child suffices.)
 
 **Not a coin for the commitment or a claim here.** The member's commitment and HTLC transactions have keyed anchors and their own figures (`channel.md` 6.4, C_commit and C_sweep; `local-api.md` 14.1 `leave_now_sat`). The screen shows those figures from `exit_cost`; this note does not recompute them.
 
@@ -100,12 +103,14 @@ Exactly: the transaction's bytes (hex), which output is the P2A anchor (`51 02 4
 - **No other recipient.** Each signature commits to every input and output (key-path signatures under `SIGHASH_DEFAULT`, `exit.md` 4.2 for payouts). Any change to an amount or a script makes the transaction invalid. The helper can only add a child; the one output it can spend without a key is the 240-sat anchor, which any mempool observer can already spend [R]. Test GU-U3 asserts this on the bytes (a changed output fails verification).
 - **Never old, never wrong.** A transaction that is valid now but would cost the member money if sent later is exactly a **revoked commitment**: the host's penalty would then take the member's side of the channel. So:
   1. The share call reads **only** bundle kinds 1 to 5 (tree transactions and payouts). The member's commitment, HTLC transactions, penalties and sweeps are not in that set, and the call has no parameter that could name them; it takes a step of `exit_progress` (`local-api.md` 16.3) by txid, and refuses any step whose kind is not `tree`, `leaf_kickoff`, `leaf`, `payout` or `distribution` (`not_shareable`).
-  2. In 1.0.0 nothing in kinds 1 to 5 is ever superseded: the tree is advanceless with one version per output (no tree penalty, `exit.md` 1.1), and a payout, once signed, stays valid for good (the payout invariant, `exit.md` 3.1). There is no old version to send.
+  2. **In 1.0.0 only** (MT-74), nothing in kinds 1 to 5 is ever superseded: the tree is advanceless with one version per output (no tree penalty, `exit.md` 1.1), and a payout, once signed, stays valid for good (the payout invariant, `exit.md` 3.1). There is no old version to send.
   3. The call re-reads the bytes from the journal and checks that their txid equals the one the member verified at signing (`exit.md` 3.3) and that they spend an output on the member's own path or payout path; any mismatch answers `not_verified` and raises nothing new: it is a storage fault, which the existing checks already report.
   4. It refuses a step whose parent is not confirmed in the trusted view (`waiting`), and a payout before tip E (`not_valid_yet`). So the member hands out at most the one step the network can take now, not its whole path.
 - **Publishing early costs the member nothing.** Kinds 1 to 3 are the member's own exit path; anyone in the factory holds them already, and publishing one only moves the tree on chain, which the payouts still cover at E. Kinds 4 and 5 cannot confirm before E + 1.
 
-[MILESTONE-ONLY] MT-74, Only never-replaced transactions are shareable. Here: 5.3's rule that nothing in bundle kinds 1 to 5 is ever superseded, so no old transaction can be shared. Real 1.0: sales and a timed leaf create replaceable leaf states and poisonable old states; the share call must then refuse every state but the newest the member signed, and every payout the payout invariant no longer covers. Designed: `docs/design-2026-12/INVERSION-PLACEMENT.md` 5.2; `docs/design-2026-12/REAL-PAYOUT.md` 2.2.
+  5. **A shared transaction is held as published, for good** (review A, M2; fail closed by design, not only at the moment of sharing). The helper keeps the bytes and can send them at any later time, so the check of point 3 alone is not enough once states can be replaced. Before the bytes are shown, the wallet journals the shared txid (a new record, its number taken under the numbering rule when built) in the same batch as the activity row. From then on the member MUST refuse to co-sign any transaction that would spend the same output as a shared transaction, or the output of any of its ancestors, while leaving the shared one valid (a newer leaf state, a sale step, a re-signed payout). A spend that makes the shared transaction **invalid** (a cooperative close, a rotation close, or the shared transaction's own parent spent another way that the member already holds) stays allowed: invalid bytes cost nothing. The mark is cleared only when the shared transaction is confirmed and buried, or its input is spent by a transaction other than it and buried. In 1.0.0 nothing ever supersedes kinds 1 to 5 (point 2), so the rule costs nothing today; it exists so that sales or a timed leaf cannot quietly turn a shared transaction into an old one.
+
+[MILESTONE-ONLY] MT-74, Only never-replaced transactions are shareable. Here: 5.3 point 2's statement that nothing in bundle kinds 1 to 5 is ever superseded. Real 1.0: sales and a timed leaf create replaceable leaf states; point 5's hold then binds (a shared state blocks every superseding co-signature until it is spent or dead), no payout the payout invariant fails to cover (K ≥ 2, the `exit.md` 3.1 BLOCKER) is ever shareable, and the questions of 5.7 are decided first. Designed: `docs/notes/get-unstuck.md` 5.7; `docs/design-2026-12/INVERSION-PLACEMENT.md` 5.2.
 
 ### 5.4 What the helper learns (the privacy cost)
 
@@ -126,6 +131,15 @@ The bytes show: the amounts of every output; the member's **payout script**, whi
 - Pinning and replacement cycling: a helper with a coin is in the same place as a member with a coin (`exit.md` 5.5); it can out-pay a bounded pin, and cycling of an undated step is only a delay.
 - A step whose parent is not confirmed: TRUC allows one child per unconfirmed parent; the helper must wait for the level above, as the member would.
 
+### 5.7 What must be decided before sales or replaceable leaves
+
+Before the share call is allowed on any factory with K ≥ 2, sales or a timed leaf, the owner and the design for those features MUST decide [P]:
+1. **Whether leaf states may be shared at all.** Point 5's hold means sharing a leaf state freezes that leaf for the member: no sale, no advance, until the shared state is on chain or dead. The alternative is to allow only the fixed upper kickoffs and payouts that no state replaces, and none of a replaceable leaf.
+2. **Who else is frozen.** A shared state in a leaf with K ≥ 2 blocks co-members' sales in that leaf too. Whether one member may do that, and whether the host may refuse a member who has shared, is a fairness and griefing question.
+3. **Which payouts stay shareable.** Only those the payout invariant still covers (`exit.md` 3.1, the 1.1.0 BLOCKER); a creation-time kickoff payout in a leaf with sales is not.
+4. **Old-state poison.** With poison, an old state sent by a helper costs the member its share (`INVERSION-PLACEMENT.md` 5.2). Point 5 prevents the member from making a shared state old; the design must confirm no other path (the host's advance alone, a timed decay) can.
+5. **The guide's promise** (MT-75) is rewritten to say what sharing holds back.
+
 ## 6. The "Get unstuck" screen (mock text)
 
 Reached from the factory page and from the attention items `exit_needs_fee_coin` and `exit_step_held_back` (`local-api.md` 11.4). Words follow `docs/guides/get-unstuck.md`; the interface says "password" for the passphrase (`docs/ux/SLICE-1.5-2-UX.md`).
@@ -136,6 +150,7 @@ Reached from the factory page and from the attention items `exit_needs_fee_coin`
 
 **State: waiting on fees.**
 > **{amount} sats are late, not lost.**
+> {only when `at_risk_sat` > 0:} **{at_risk} sats are at risk:** {reason in words: "a payment that must be claimed by {date}"; "the host's late bonus, not your balance"}.
 > A transaction that pays you ({step in words: "step 2 of 4 of your way out"; "your end-date payout"}) needs a fee of about {rate} sat/vB to confirm now. It carries {rate it reaches}.
 > When the network gets cheaper, it will confirm by itself while Gazpacho is running. Last time fees were this low: {date, if known}.
 > **You can speed it up:**
@@ -156,6 +171,7 @@ Reached from the factory page and from the attention items `exit_needs_fee_coin`
 **Action 2: share this transaction.** First a confirmation page:
 > **Before you share**
 > The helper will see the amounts, where your money goes, and that it is yours.
+> {only when `reveals` holds `co_member_amounts`:} This transaction also shows **{n} other members'** amounts and addresses. The helper learns those too.
 > The helper **cannot** change who gets paid, take your money, or sign anything.
 > The helper **can** send it to the network, with or without a fee. You trust them to do it.
 > Paying a helper in advance is not safe. Pay afterwards, or ask someone you know.
@@ -163,7 +179,7 @@ Reached from the factory page and from the attention items `exit_needs_fee_coin`
 
 Then:
 > {hex} [Copy] [QR] [Save the helper's note]
-> **Helper's note** (plain text, saved with the transaction): "This is a fully signed Bitcoin {network} transaction, version 3 (TRUC). Its last output is a pay-to-anchor (P2A) of 240 sat. To speed it up, spend that output (empty witness) and one confirmed coin of yours in a version-3 child of at most 1,000 vB, and send both with `submitpackage` (Bitcoin Core 28 or later). It pays only its listed outputs; you cannot change them."
+> **Helper's note** (plain text, saved with the transaction): "This is a fully signed Bitcoin {network} transaction, version 3 (TRUC). Its last output is a pay-to-anchor (P2A) of 240 sat. To speed it up, spend that output (empty witness) and one confirmed coin of yours in a version-3 child of at most 1,000 vB, and send both with `submitpackage` (Bitcoin Core 29.2 or later). The anchor may already carry a small 240-sat child from the owner's wallet; yours replaces it if it pays more. It pays only its listed outputs; you cannot change them."
 
 **Always on the screen, in a box:**
 > **Nobody needs your 24 words or your password to help you. Ever.** Nobody needs to control your computer, or to be paid first to "unlock" your money. The only thing a helper ever needs is the one transaction shown here.
@@ -195,6 +211,9 @@ Rules [P]:
 - **D-get-unstuck-6 [OPTIONS] A held cooperative close** — `close.md` 8 — (a) exclude it from sharing; (b) allow it — **(a)**: its fee is the host's, it is not on the exit path, and its interplay with the channel state is not analysed here — revisit if a held close is ever found stuck on signet.
 - **D-get-unstuck-7 [OPTIONS] Ask for the password before showing the bytes** — (a) kind A fresh sign-in; (b) a plain confirm — **(a)**: the bytes are not secret, but showing them is a privacy act a remote "helper" might try to rush; the password step slows that down at no cost — revisit if it proves a barrier in user tests.
 - **D-get-unstuck-8 [CRITICAL] The money-rule hold** — owner, 2026-12-17: no new fee rule, budget or amount — the coin figures in 4 and the screen are display arithmetic of `exit.md` 5.3's formula; which figure is asked for, and any automatic spend, are Q1 to Q3 — chosen: nothing decided here — revisit at the owner's answers.
+
+- **D-get-unstuck-9 [DEVIATION] The helper beyond the designer's dated case** (review A, L4) — designer: the competitor-LSP remedy answers a client whose offered HTLC the LSP keeps forwarding after its timeout (1143/27) — (a) offer it only for dated claims; (b) offer it for any stuck tree step or payout — **(b)**, for undated steps mainly: a helper is too slow to rely on before a date, and the guide says so; the money side is safe either way (5.3) — revisit if helpers prove useless in practice or harmful to privacy.
+- **D-get-unstuck-10 [OPTIONS] Hold a shared transaction as published** (review A, M2) — (a) check only at the moment of sharing; (b) journal the share and refuse every superseding co-signature until it is spent or dead — **(b)**, fail closed: the helper keeps the bytes — revisit with 5.7's questions.
 
 ## 9. Questions for the owner (money-rule hold)
 
