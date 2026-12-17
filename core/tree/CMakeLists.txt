@@ -49,6 +49,9 @@ gz_tree_test(d2)
 # Experiment E1 (solo-leaf note): S against the import in capacity mode, cut at
 # the leaf pairs. An experiment for an owner decision; S is not adopted.
 gz_tree_test(solo_e1)
+# Experiment E2 (shared-leaf-slot note 1.3): shared slots and mixed trees against
+# the import's K-member leaves. An experiment for an owner decision.
+gz_tree_test(solo_e2)
 # The zero-balance gate (safety-rule.md 12). The test's name is required
 # (tools/check-zero-balance-gate.py): channel work keeps it.
 add_executable(test_tree_gate ${GZ_TREE_TESTS}/test_tree_gate.c)
