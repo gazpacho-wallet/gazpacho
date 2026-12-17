@@ -58,6 +58,10 @@ Marks, as in the specifications: **[S]** a primary source checked first-hand; **
 
 **B9-3 host proposal condition (2026-12-15, #259 fix round 2, rev259b M-2).** The host signer signs any well-formed `round_propose` its node asks for (`gz_sg_sign_envelope`, kind 64), so on the host the tree hold's host-signature check (`docs/notes/d2-open.md` 7, TH-2) binds the hold only to what the host's own node had signed. No member balance exceeds zero until the host signer signs a `round_propose` only when its tree is the one it rebuilt from its own terms (`docs/notes/signer-process.md` 5.10, P-1, the host's steps; MT-70 in `docs/MILESTONE-TEMPORARY.md`). This is a balance-gate item.
 
+**P-6 creation-checks condition (2026-12-17, `docs/notes/signer-process.md` fix round 1, revsgna M1).** Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Removing MT-69 and MT-70 does not by itself meet the two B9-3 conditions above: while the program holds the seed, a hacked program signs a tree itself and the signer's checks bind nothing. No signet member balance exceeds zero until S1-A's **A3** (A3a and A3b: the separate process, `program_release_build` asserting the client link, SP-1 green) **and A4** (the signer's records across a restart) have merged (`docs/notes/signer-process.md` 11.1). This is a balance-gate item. The roadmap's step P-6 (`docs/ROADMAP-1.0.md` on #294) should cite this item.
+
+**Signet cap condition, pending the owner (2026-12-17, `docs/notes/signer-process.md` D-signerspec-10, revsgna M4).** Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. The question to the owner: may signet members hold more than `UNPROTECTED_MAX` (i) when the balance gate closes, as approved; (ii) once S1-10's rest, S1-14 and S1-15 have merged; or (iii) only at gate (a)? Until the owner answers, every signet member stays at or below `UNPROTECTED_MAX`, fail closed, and the signer's sealed cap (S1-A's A5) enforces it. Test builds (roadmap step P-8) are not affected. This is a balance-gate item until the owner's answer replaces it.
+
 ---
 
 ## 1. Sources, and how each was read
