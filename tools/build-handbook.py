@@ -19,6 +19,7 @@ OUT = os.path.join(ROOT, "docs", "handbook.html")
 CHAPTERS = [
  ("Start here", "docs/KNOWLEDGE-BASE.md", "Terms, facts, decisions in force, and how sure we are of each claim."),
  ("Plan", "docs/PLAN.md", "The mission, the decisions in force in one table, and the milestones."),
+ ("Roadmap to 1.0", "docs/ROADMAP-1.0.md", "1.0 as the whole of SuperScalar: every feature, its status on main, its gate, the order, and the gates before real money."),
  ("Design", "docs/DESIGN.md", "The design currently in force, consolidated."),
  ("Safe-to-sign rule", "spec/safety-rule.md", "Specification: the checks run before every signature."),
  ("Signing round", "spec/signing-round.md", "Specification: messages, steps, one-time secrets, proving who broke a round."),
