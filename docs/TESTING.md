@@ -83,6 +83,18 @@ Run by a builder or reviewer when they choose; results are kept in review notes,
 - **Long fuzz runs** (millions of inputs per decoder), valgrind, `gcc -fanalyzer`.
 - **Comparing `python -I tools/spec-vectors.py` with the specifications.** CI runs the script and its self-checks, but nothing compares its output with the hex printed in the specifications; that was done by hand in the confirmation review.
 
+## Resource limits (added 2026-12-17)
+
+Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. What a member, the host and a tower grow by, against the limits proposed in `full-scope/05-member-cap.md` 11.4 (owner to confirm), so that no size of factory or number of payments overruns a small machine (4 GB of memory, 2 cores, a 32 GB disk).
+
+| Test | Runs | What it checks |
+|---|---|---|
+| `resource_sizes` | ctest, every build | The node's static parts, one save's records, the member's penalty-file cap (2,048 payments), and the tower's memory per stored blob (blobs read back with nothing persisted), each against its limit |
+| `program_resource_pay` | ctest, every build (20 payments, about 25 s) | Three real programs: per payment the folder, journal, bytes and calls written, processor time and peak memory of a member and the host, and a member's start before and after; projected to 3, 16, 32 and 64 members and 1,000 and 10,000 payments; every limit checked, or asserted still over where the code is known not to meet it |
+| `resource_pay.py --to-cap --batch 6` | Deep checks, regtest job (Release) | Payments until the first cap. Today a member's 16 invoice slots (a paid invoice never frees its slot, 05 11.4.2 item 8): it stops after 32 payments, asserted exactly. Once that is fixed, the penalty file (about 2,048 payments one at a time, about 2,380 with six in flight, since a commitment then carries several payments): a fail-closed refusal (`409 not_live`) at the projected count of about 2,048, the balances exact to the sat |
+
+Each limit is **checked** (a change that passes it fails the test), **known over** (the code is known not to meet it; the test asserts it is still over and names the fix, so a fix makes the test say "move it to checked"), or **projected** (the host holds 4 channels today, so host figures at 16 to 64 members are projections until 64-member factories run). The large-factory regtest (`program_big_factory`) should record, per process, peak memory, processor time and journal size once it runs at 64 (05 11.4.4).
+
 ## Not run anywhere today
 
 - No engine tests: no engine is merged.
@@ -158,7 +170,7 @@ Each runs through a Bitcoin node and again through an Electrum server. Until a n
 
 ## Sizes
 
-Routine runs use 4, 8 and 32 members. Nightly runs use 128 and 256. Release candidates run the target of 512. (Today: the simulator runs a placeholder; the one-process scale check runs up to 1,000 by hand.)
+Routine runs use 4, 8 and 32 members. Nightly runs use 128 and 256. Release candidates run the target of 512. Every size above 16 also records each program's peak memory, processor time, journal size and bytes written, against the resource limits of `full-scope/05-member-cap.md` 11.4 (planned with 64-member factories; the per-payment half runs today, Part 1, "Resource limits"). (Today: the simulator runs a placeholder; the one-process scale check runs up to 1,000 by hand.)
 
 ## Tooling, as planned
 

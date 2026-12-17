@@ -259,6 +259,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c17-on-github-on-every-pull-request-and-ever" title="On GitHub, on every pull request and every push to `main`">On GitHub, on every pull request and every push to `main`</a>
 <a class="sec" href="#c17-on-unmerged-branches" title="On unmerged branches">On unmerged branches</a>
 <a class="sec" href="#c17-on-the-build-server-by-hand" title="On the build server, by hand">On the build server, by hand</a>
+<a class="sec" href="#c17-resource-limits-added-2026-12-17" title="Resource limits (added 2026-12-17)">Resource limits (added 2026-12-17)</a>
 <a class="sec" href="#c17-not-run-anywhere-today" title="Not run anywhere today">Not run anywhere today</a>
 <a class="sec" href="#c17-levels" title="Levels">Levels</a>
 <a class="sec" href="#c17-the-simulator-as-planned" title="The simulator, as planned">The simulator, as planned</a>
@@ -10331,6 +10332,34 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li><strong>Long fuzz runs</strong> (millions of inputs per decoder), valgrind, <code>gcc -fanalyzer</code>.</li>
 <li><strong>Comparing <code>python -I tools/spec-vectors.py</code> with the specifications.</strong> CI runs the script and its self-checks, but nothing compares its output with the hex printed in the specifications; that was done by hand in the confirmation review.</li>
 </ul></div></details>
+<details id="c17-resource-limits-added-2026-12-17"><summary>Resource limits (added 2026-12-17)</summary><div class="body"><p>Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. What a member, the host and a tower grow by, against the limits proposed in <code>full-scope/05-member-cap.md</code> 11.4 (owner to confirm), so that no size of factory or number of payments overruns a small machine (4 GB of memory, 2 cores, a 32 GB disk).</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>Test</th>
+<th>Runs</th>
+<th>What it checks</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>resource_sizes</code></td>
+<td>ctest, every build</td>
+<td>The node's static parts, one save's records, the member's penalty-file cap (2,048 payments), and the tower's memory per stored blob (blobs read back with nothing persisted), each against its limit</td>
+</tr>
+<tr>
+<td><code>program_resource_pay</code></td>
+<td>ctest, every build (20 payments, about 25 s)</td>
+<td>Three real programs: per payment the folder, journal, bytes and calls written, processor time and peak memory of a member and the host, and a member's start before and after; projected to 3, 16, 32 and 64 members and 1,000 and 10,000 payments; every limit checked, or asserted still over where the code is known not to meet it</td>
+</tr>
+<tr>
+<td><code>resource_pay.py --to-cap --batch 6</code></td>
+<td>Deep checks, regtest job (Release)</td>
+<td>Payments until the first cap. Today a member's 16 invoice slots (a paid invoice never frees its slot, 05 11.4.2 item 8): it stops after 32 payments, asserted exactly. Once that is fixed, the penalty file (about 2,048 payments one at a time, about 2,380 with six in flight, since a commitment then carries several payments): a fail-closed refusal (<code>409 not_live</code>) at the projected count of about 2,048, the balances exact to the sat</td>
+</tr>
+</tbody>
+</table></div>
+<p>Each limit is <strong>checked</strong> (a change that passes it fails the test), <strong>known over</strong> (the code is known not to meet it; the test asserts it is still over and names the fix, so a fix makes the test say "move it to checked"), or <strong>projected</strong> (the host holds 4 channels today, so host figures at 16 to 64 members are projections until 64-member factories run). The large-factory regtest (<code>program_big_factory</code>) should record, per process, peak memory, processor time and journal size once it runs at 64 (05 11.4.4).</p></div></details>
 <details id="c17-not-run-anywhere-today"><summary>Not run anywhere today</summary><div class="body"><ul>
 <li>No engine tests: no engine is merged.</li>
 <li>No regtest: the project runs no Bitcoin node (owner's decision, <code>RECORD.md</code> section 25).</li>
@@ -10487,7 +10516,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li><strong>One supervised funding broadcast</strong> with <code>gz-wallet-tx</code> and <code>gz-chain</code>: done 2026-11-12. What it found is in <code>docs/notes/wallet-tx.md</code> section 10, fixed in PR 19.</li>
 <li>Slice 1, 2 and 3 runs by their walkthroughs (<code>SLICES.md</code>).</li>
 </ul></div></details>
-<details id="c17-sizes"><summary>Sizes</summary><div class="body"><p>Routine runs use 4, 8 and 32 members. Nightly runs use 128 and 256. Release candidates run the target of 512. (Today: the simulator runs a placeholder; the one-process scale check runs up to 1,000 by hand.)</p></div></details>
+<details id="c17-sizes"><summary>Sizes</summary><div class="body"><p>Routine runs use 4, 8 and 32 members. Nightly runs use 128 and 256. Release candidates run the target of 512. Every size above 16 also records each program's peak memory, processor time, journal size and bytes written, against the resource limits of <code>full-scope/05-member-cap.md</code> 11.4 (planned with 64-member factories; the per-payment half runs today, Part 1, "Resource limits"). (Today: the simulator runs a placeholder; the one-process scale check runs up to 1,000 by hand.)</p></div></details>
 <details id="c17-tooling-as-planned"><summary>Tooling, as planned</summary><div class="body"><div class="tw"><table>
 <thead>
 <tr>
