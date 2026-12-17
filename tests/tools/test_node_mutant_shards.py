@@ -7,12 +7,12 @@
    committed weights, at 1 to 8 shards, every mutant is in exactly one shard,
    each shard keeps list order, and the split is the same whatever order the
    list comes in.
-2. The committed weights at CI's 6 shards: no shard above 42 minutes of
+2. The committed weights at CI's 8 shards: no shard above 42 minutes of
    mutant time (with about 3 of setup and runners a fifth slower now and then,
    under the job's 60). When this fails, refresh the weights
    (tools/node-mutant-weights.py) or add a shard (docs/notes/ci.md).
 3. --check-manifests, the CLI CI's "node mutants" runs, on the real list:
-   six good manifests pass; it fails, naming the fault, when a shard is
+   eight good manifests pass; it fails, naming the fault, when a shard is
    missing or doubled, a mutant ran twice or not at all, a shard ran other
    mutants than it was given, or the selection is not the list (a mutant
    left out of every shard).
@@ -73,14 +73,14 @@ def test_pick():
 
 def test_committed_weights():
     weights, default = ts.load_weights(mn.WEIGHTS)
-    _, load = mn.pick(MUTANTS, 0, 6, weights, default)
+    _, load = mn.pick(MUTANTS, 0, 8, weights, default)
     unweighed = [x for x in NAMES if x not in weights]
-    print("     6 shards, minutes of mutant time: %s (%d mutants at the default %ss)" % (
+    print("     8 shards, minutes of mutant time: %s (%d mutants at the default %ss)" % (
         " ".join("%.1f" % (t / 60) for t in load), len(unweighed), default))
-    check(max(load) <= 42 * 60, "the committed weights: no shard of 6 above 42 minutes")
+    check(max(load) <= 42 * 60, "the committed weights: no shard of 8 above 42 minutes")
 
 
-def manifests(tmp, parts, selection, n=6):
+def manifests(tmp, parts, selection, n=8):
     paths = []
     for k, p in enumerate(parts):
         path = os.path.join(tmp, "m%d-%d.json" % (k, len(paths)))
@@ -97,19 +97,19 @@ def check_cli(paths):
 
 def test_manifests():
     weights, default = ts.load_weights(mn.WEIGHTS)
-    shards = [[m[0] for m in mn.pick(MUTANTS, k, 6, weights, default)[0]] for k in range(6)]
+    shards = [[m[0] for m in mn.pick(MUTANTS, k, 8, weights, default)[0]] for k in range(8)]
     good = [{"assigned": s, "ran": s} for s in shards]
     with tempfile.TemporaryDirectory() as tmp:
         code, out = check_cli(manifests(tmp, good, NAMES))
-        check(code == 0 and "6 shards ran each of the %d selected mutants exactly once" % len(NAMES) in out,
-              "six good manifests pass")
+        check(code == 0 and "8 shards ran each of the %d selected mutants exactly once" % len(NAMES) in out,
+              "eight good manifests pass")
 
         def fails(parts, selection, want, what):
             code, out = check_cli(manifests(tmp, parts, selection))
             check(code == 1 and want in out, what + " fails (%s)" % want)
 
-        fails(good[:5], NAMES, "want 0 to 5 once each", "a shard missing")
-        fails(good + [good[0]], NAMES, "want 0 to 5 once each", "a shard doubled")
+        fails(good[:7], NAMES, "want 0 to 7 once each", "a shard missing")
+        fails(good + [good[0]], NAMES, "want 0 to 7 once each", "a shard doubled")
         x = shards[1][0]
         twice = [dict(g) for g in good]
         twice[2] = {"assigned": shards[2] + [x], "ran": shards[2] + [x]}
