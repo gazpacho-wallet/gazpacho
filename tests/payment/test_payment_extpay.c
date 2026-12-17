@@ -102,6 +102,7 @@ typedef struct {
     /* faults of the wrapper */
     int crash_after_pay;             /* the host dies right after the node took the pay request */
     int settle_down;                 /* settle gets no answer */
+    int cancel_down;                 /* cancel gets no answer */
 } xs_t;
 
 static xs_t *X;
@@ -125,6 +126,12 @@ static int w_settle(void *c, const uint8_t preimage[32], uint8_t *cls)
 {
     if (X->settle_down) return -1;
     return X->real.settle(c, preimage, cls);
+}
+
+static int w_cancel(void *c, const uint8_t hash[32], uint8_t *cls)
+{
+    if (X->cancel_down) return -1;
+    return X->real.cancel(c, hash, cls);
 }
 
 static void set_tip(uint32_t tip)
@@ -157,6 +164,9 @@ static void cfg_ext(gz_pay_chan_t *c, uint32_t which)
 }
 
 static void cfg_conn(gz_pay_chan_t *c, uint32_t on) { c->connected = (uint8_t)on; }
+static void cfg_hsc(gz_pay_chan_t *c, uint32_t v) { c->host_stop_credit = v; }
+static void cfg_ppm(gz_pay_chan_t *c, uint32_t v) { c->fee_ppm = v; }
+static void cfg_base(gz_pay_chan_t *c, uint32_t v) { c->fee_base_msat = v; }
 
 static void host_link(gz_pay_config_t *cfg)
 {
@@ -186,6 +196,7 @@ static int xs_init(uint8_t script, uint64_t route_fee)
     X->port = X->real;
     X->port.pay = w_pay;
     X->port.settle = w_settle;
+    X->port.cancel = w_cancel;
     if (gz_hn_start(&X->hn, &X->port, NET, NULL, 1) != GZ_HN_OK) return 0;
     host_link(&S->host.cfg);
     host_link(&S->host.pay->cfg);
@@ -770,7 +781,7 @@ static void sim_w7_kills(void)
 static void sim_w6(void)
 {
     int k;
-    for (k = 0; k < 7; k++) {
+    for (k = 0; k < 8; k++) {
         gz_pw_hold_req_t req;
         const gz_pay_xhold_t *h;
         gz_pw_hold_inv_t hi;
@@ -788,6 +799,10 @@ static void sim_w6(void)
         case 4: hi.d.amount_msat += 1000u; break;   /* another amount */
         case 6: hi.d.expiry_s += 3600u; break;      /* an expiry longer than the member asked */
         case 5: hi.fee_in_msat += 1u; break;        /* fee_in above the terms' */
+        case 7:                                     /* decoded on another network (review B of #285, L-b1) */
+            memset(hi.d.network, 0, sizeof hi.d.network);
+            memcpy(hi.d.network, "tb", 2);
+            break;
         default: break;
         }
         if (k == 0 || k == 1 || k == 3 || k == 5) {   /* signed as altered: only the rule refuses it */
@@ -863,6 +878,24 @@ static void quote_refusals(void)
     a.payment_hash[0] ^= 1;
     CHECK(gz_pay_ext_quote(X->S.host.pay, SP_A, X->inv, &a, &q, &refusal, X->S.out) == GZ_PAY_E_REFUSED &&
           refusal == GZ_PW_REFUSE_INVOICE && X->S.out->n == 0);
+    /* an invoice on another network (HN-8; review B of #285, L-b1) */
+    {
+        char keep[sizeof X->f.info.network];
+        uint8_t pre2[32];
+        const char *inv2 = NULL;
+        int pi;
+        memcpy(keep, X->f.info.network, sizeof keep);
+        memset(X->f.info.network, 0, sizeof keep);
+        memcpy(X->f.info.network, "tb", 2);
+        memset(pre2, 0x6b, 32);
+        pi = fn_add_payee(&X->f, payee_sec, pre2, AMT_OUT, INV_C, ROUTE_FEE, 100, FN_SUCCEED, GZ_HN_NO_ROUTE, &inv2);
+        memcpy(X->f.info.network, keep, sizeof keep);
+        CHECK(pi >= 0 && inv2 && strncmp(inv2, "lntb", 4) == 0 && strncmp(inv2, "lntbs", 5) != 0);
+        a = ask();
+        sha(pre2, a.payment_hash);
+        CHECK(gz_pay_ext_quote(X->S.host.pay, SP_A, inv2, &a, &q, &refusal, X->S.out) == GZ_PAY_E_REFUSED &&
+              refusal == GZ_PW_REFUSE_INVOICE && X->S.out->n == 0);
+    }
     /* the invoice expired (dated 1,800,000,000, 3,600 s) */
     set_now(1800003600ull);
     a = ask();
@@ -1041,6 +1074,30 @@ static void hold_refusals(void)
     bad.c_m = GZ_PW_C_EXT_MAX - 26u + 1u;
     CHECK(gz_pay_ext_hold_request(X->S.host.pay, SP_B, &bad, &refusal, X->S.out) == GZ_PAY_E_REFUSED &&
           refusal == GZ_PW_REFUSE_AMOUNT && X->S.out->n == 0);
+    /* the member's channel past host_stop_credit, or another channel's id:
+     * paused (PW-12 step 1; review B of #285, L-b1) */
+    bad = req;
+    bad.payment_hash[0] ^= 4;
+    each_cfg(&X->S.host, SP_B, cfg_hsc, X->S.tip);
+    CHECK(gz_pay_ext_hold_request(X->S.host.pay, SP_B, &bad, &refusal, X->S.out) == GZ_PAY_E_REFUSED &&
+          refusal == GZ_PW_REFUSE_PAUSED && X->S.out->n == 0);
+    each_cfg(&X->S.host, SP_B, cfg_hsc, SP_HSC);
+    bad.channel_id[0] ^= 1;
+    CHECK(gz_pay_ext_hold_request(X->S.host.pay, SP_B, &bad, &refusal, X->S.out) == GZ_PAY_E_REFUSED &&
+          refusal == GZ_PW_REFUSE_PAUSED && X->S.out->n == 0);
+    /* terms above 1e6 ppm: refused before the fee, which would overflow:
+     * 15,758,568 ppm on 1,249,900,672,862,000,000 msat wraps to a fee that
+     * leaves exactly 29,970 sat (review B of #285, L-b4) */
+    bad = req;
+    bad.payment_hash[0] ^= 8;
+    bad.amt_ext_msat = 1249900672862000000ull;
+    each_cfg(&X->S.host, SP_B, cfg_ppm, 15758568u);
+    CHECK(gz_pay_ext_hold_request(X->S.host.pay, SP_B, &bad, &refusal, X->S.out) == GZ_PAY_E_REFUSED &&
+          refusal == GZ_PW_REFUSE_AMOUNT && X->S.out->n == 0);
+    each_cfg(&X->S.host, SP_B, cfg_ppm, 1000u);
+    CHECK(X->f.n_holds == 1);
+    bad = req;
+    bad.payment_hash[0] ^= 2;
     bad.c_m = GZ_PW_C_EXT_MAX - 26u;   /* 262: exactly 288, taken */
     CHECK(gz_pay_ext_hold_request(X->S.host.pay, SP_B, &bad, &refusal, X->S.out) == GZ_PAY_OK);
     sp_run(&X->S, &X->S.host);
@@ -1247,6 +1304,245 @@ static void hold_and_forward(void)
     xs_free();
 }
 
+/* One message at a time until the host's first add on ch_out (the forward's)
+ * has left: the forward is that channel's HTLC id 0. */
+static void fwd_add_first(void)
+{
+    int k;
+    for (k = 0; k < 64 && sp_sent(&X->S.host, SP_B, GZ_CHE_MSG_ADD) == 0; k++) {
+        if (X->S.host.in[SP_A].head != X->S.host.in[SP_A].tail) CHECK(sp_deliver(&X->S, &X->S.host, SP_A) <= 0);
+        else if (X->S.payer.in[0].head != X->S.payer.in[0].tail) CHECK(sp_deliver(&X->S, &X->S.payer, 0) <= 0);
+        else if (gz_pay_commit(X->S.payer.pay, 0, X->S.out) == GZ_PAY_OK) sp_run(&X->S, &X->S.payer);
+        else CHECK(sp_tick(&X->S, &X->S.host) >= 0);
+    }
+    CHECK(sp_sent(&X->S.host, SP_B, GZ_CHE_MSG_ADD) == 1);
+}
+
+/* Review B of #285, M-b1: two colluding members. The payer pays the member
+ * a member-to-member payment with the hold's own hash and payment_secret;
+ * the member fulfils that forward (HTLC id 0) and fails the hold's offer
+ * (id 1, its invoice now paid). The fulfil is the forward's, never the
+ * hold's: its preimage is kept (P4) and it is fulfilled upstream, the payer
+ * paying 29,970 sat + 30 sat fee. k = 0: the offer is out and the node
+ * cancels before any settle (HN-4a); k = 1: the forward arrives while the
+ * hold is still open at the node (the hold's id not yet given). Before the
+ * fix the host took it as the hold's fulfil and failed the forward back
+ * after paying the member: the host −29,970 sat. */
+static void hold_hash_forward(void)
+{
+    int k;
+    for (k = 0; k < 2; k++) {
+        gz_pw_hold_req_t req;
+        gz_pay_invoice_t inv;
+        const gz_pay_xhold_t *h;
+        const gz_pay_outp_t *o;
+        uint8_t why = 0, cls = 0;
+        int j;
+        CHECK(xs_init(FN_SUCCEED, ROUTE_FEE));
+        h = ask_hold(&req);
+        {
+            gz_pw_hold_inv_t hi = host_answer(h);
+            CHECK(member_accept(&hi, &why) == GZ_PAY_OK);
+        }
+        CHECK(sp_invoice(&X->S, FWD_SAT * 1000ull, &inv, &why) == GZ_PAY_OK);
+        memcpy(inv.hash, req.payment_hash, 32);
+        memcpy(inv.secret, X->S.payee.jp->inv[0].secret, 32);
+        inv.amount_msat = RECV_SAT * 1000ull;
+        CHECK(sp_pay(&X->S, 2, &inv, 1000000, &why) == GZ_PAY_OK);
+        fwd_add_first();
+        if (k == 0) {
+            fn_hold_paid(&X->f, req.payment_hash, AMT_EXT, X->S.tip + 84u + 3u);
+            for (j = 0; j < 64 && sp_sent(&X->S.host, SP_B, GZ_CHE_MSG_ADD) < 2; j++) CHECK(sp_tick(&X->S, &X->S.host) >= 0);
+            CHECK(sp_sent(&X->S.host, SP_B, GZ_CHE_MSG_ADD) == 2);
+            CHECK(X->real.cancel(X->real.ctx, req.payment_hash, &cls) == 0);   /* the node gives up before any settle */
+        }
+        CHECK(sp_sync(&X->S) == 0);
+        /* the forward: fulfilled upstream, its preimage kept */
+        o = payment(2);
+        CHECK(o && o->state == GZ_PAY_OUT_DONE && o->has_preimage && memcmp(o->hash, req.payment_hash, 32) == 0);
+        CHECK(sp_distinct(&X->S.host, SP_A, GZ_CHE_MSG_FULFILL) == 1 && sp_distinct(&X->S.host, SP_A, GZ_CHE_MSG_FAIL) == 0);
+        /* the money: payer −30,000 sat, member +29,970, the node nothing: host +30 */
+        CHECK(sp_bal(&X->S.payer, 0) == SP_FUND - RECV_SAT - 30u);
+        CHECK(sp_bal(&X->S.payee, 0) == RECV_SAT);
+        CHECK(X->f.node == 0 && X->f.payer == 0);
+        /* the hold: no preimage taken; k = 0 cancelled (its offer failed), k = 1 still open */
+        h = gz_pay_ext_hold_answer(X->S.host.pay, req.payment_hash);
+        CHECK(h && !h->has_preimage && !h->settled);
+        if (k == 0) CHECK(h->state == GZ_PAY_XH_END && h->end == GZ_PAY_XH_END_CANCELLED);
+        else CHECK(h->state == GZ_PAY_XH_OPEN && sp_sent(&X->S.host, SP_B, GZ_CHE_MSG_ADD) == 1);
+        CHECK(no_violation());
+        xs_free();
+    }
+}
+
+/* Review B of #285, M-b2: SIM-W8 (PW-16, PW-D5). A colluding payer and
+ * member: the member takes the offer into its commitment and then neither
+ * fulfils nor fails it, to claim it on chain once the public payer's hold
+ * is gone. The host goes on chain at go_on_chain_by(h_out), not a block
+ * later, and never cancels the node's hold meanwhile. SIM-W8's money end
+ * (the host's on-chain claim against the member's) waits for on-chain
+ * claims in the simulator (D-s5p3-9). */
+static void sim_w8(void)
+{
+    {
+        gz_pw_hold_req_t req;
+        const gz_pay_xhold_t *h;
+        const gz_pay_chan_t *c;
+        uint32_t by;
+        CHECK(xs_init(FN_SUCCEED, ROUTE_FEE));
+        received(&req);
+        X->S.crash_rec = GZ_PAY_REC_PAYMENT_IN;   /* the member signs the offer, then never answers */
+        X->S.crash_rec_nd = &X->S.payee;
+        CHECK(sp_sync(&X->S) == 0);
+        CHECK(X->S.payee.crashed);
+        X->S.payee.silent = 1;
+        CHECK(sp_sync(&X->S) == 0);
+        h = gz_pay_ext_hold_answer(X->S.host.pay, req.payment_hash);
+        CHECK(h->state == GZ_PAY_XH_OFFERED && !h->has_preimage && h->out_committed);
+        CHECK(sp_sent(&X->S.host, SP_B, GZ_CHE_MSG_ADD) == 1);
+        c = &X->S.host.pay->cfg.ch[SP_B];
+        by = h->h_out - gz_pay_final_delta(c->n, c->A, c->B, c->M_host);
+        CHECK(by > X->S.tip + 1u && by < h->h_ext - K_NODE);
+        set_tip(by - 1u);
+        X->f.info.tip = by - 1u;
+        CHECK(sp_sync(&X->S) == 0);
+        CHECK(X->S.host.forced[SP_B] == 0 && h->state == GZ_PAY_XH_OFFERED);
+        set_tip(by);
+        X->f.info.tip = by;
+        (void)sp_sync(&X->S);
+        CHECK(X->S.host.forced[SP_B] >= 1 && X->S.host.force_tip[SP_B] == by && X->S.host.forced[SP_A] == 0);
+        /* nothing given up meanwhile: the hold still held, the member unpaid off chain */
+        h = gz_pay_ext_hold_answer(X->S.host.pay, req.payment_hash);
+        CHECK(h->state == GZ_PAY_XH_OFFERED && !h->cancel_due && X->f.cancel_calls == 0);
+        CHECK(fn_hold(&X->f, req.payment_hash)->state == GZ_HN_HELD_ACCEPTED && X->f.node == 0);
+        CHECK(sp_bal(&X->S.payee, 0) == 0);
+        xs_free();
+    }
+}
+
+/* SIM-W8's other side: an offer the host has not yet signed into the
+ * member's commitment cannot be claimed on chain, so it is not forced even
+ * past go_on_chain_by(h_out); it is forced once the host has signed it.
+ * Here the hold's c_m is 40 and the public payer's expiry 200 blocks out, so
+ * L8 still passes at go_on_chain_by(h_out) (Δ 46) and the offer is made there. */
+static void sim_w8_unsigned(void)
+{
+    gz_pw_hold_req_t req;
+    const gz_pay_xhold_t *h;
+    const gz_pay_chan_t *c;
+    gz_che_htlc_t io;
+    uint8_t refusal = 0;
+    uint32_t by;
+    CHECK(xs_init(FN_SUCCEED, ROUTE_FEE));
+    (void)ask_hold(&req);
+    req.payment_hash[0] ^= 1;   /* a second hold, asked by the host's side only */
+    req.c_m = 40u;
+    CHECK(gz_pay_ext_hold_request(X->S.host.pay, SP_B, &req, &refusal, X->S.out) == GZ_PAY_OK);
+    sp_run(&X->S, &X->S.host);
+    CHECK(sp_sync(&X->S) == 0);
+    h = gz_pay_ext_hold_answer(X->S.host.pay, req.payment_hash);
+    CHECK(h && h->state == GZ_PAY_XH_OPEN);
+    X->S.payee.crashed = 1;   /* the member gone: nothing it receives is answered */
+    X->S.payee.silent = 1;
+    fn_hold_paid(&X->f, req.payment_hash, AMT_EXT, X->S.tip + 200u);
+    c = &X->S.host.pay->cfg.ch[SP_B];
+    by = X->S.tip + 200u - 26u - gz_pay_final_delta(c->n, c->A, c->B, c->M_host);
+    set_tip(by);
+    X->f.info.tip = by;
+    CHECK(sp_tick(&X->S, &X->S.host) >= 0);   /* the offer: P11 and the add, nothing signed yet */
+    CHECK(h->state == GZ_PAY_XH_OFFERED && h->h_out == by + 46u && sp_sent(&X->S.host, SP_B, GZ_CHE_MSG_ADD) == 1);
+    CHECK(sp_tick(&X->S, &X->S.host) >= 0);
+    CHECK(gz_che_htlc(c->e, GZ_CH_SIDE_HOST, h->id, &io) && !io.other_signed && !h->out_committed);
+    CHECK(X->S.host.forced[SP_B] == 0);
+    /* the host signs it: the member could now claim it on chain, so forced */
+    CHECK(gz_pay_commit(X->S.host.pay, SP_B, X->S.out) == GZ_PAY_OK);
+    sp_run(&X->S, &X->S.host);
+    CHECK(sp_tick(&X->S, &X->S.host) >= 0);
+    CHECK(h->out_committed && X->S.host.forced[SP_B] >= 1 && X->S.host.force_tip[SP_B] == by);
+    CHECK(fn_hold(&X->f, req.payment_hash)->state == GZ_HN_HELD_ACCEPTED && X->f.cancel_calls == 0);
+    xs_free();
+}
+
+/* Review B of #285, L-b1: the member's channel past host_stop_credit when
+ * the public payer pays: nothing offered (PW-14 step 1), the hold kept until
+ * hold_max_s, then cancelled; the public payer refunded. */
+static void hold_stop_credit(void)
+{
+    gz_pw_hold_req_t req;
+    const gz_pay_xhold_t *h;
+    CHECK(xs_init(FN_SUCCEED, ROUTE_FEE));
+    received(&req);
+    each_cfg(&X->S.host, SP_B, cfg_hsc, X->S.tip);
+    CHECK(sp_sync(&X->S) == 0);
+    h = gz_pay_ext_hold_answer(X->S.host.pay, req.payment_hash);
+    CHECK(h->state == GZ_PAY_XH_OPEN && sp_sent(&X->S.host, SP_B, GZ_CHE_MSG_ADD) == 0);
+    CHECK(fn_hold(&X->f, req.payment_hash)->state == GZ_HN_HELD_ACCEPTED);
+    set_now(X->S.now + 61u);
+    CHECK(sp_sync(&X->S) == 0);
+    CHECK(h->state == GZ_PAY_XH_END && h->end == GZ_PAY_XH_END_CANCELLED && !h->cancel_due);
+    CHECK(fn_hold(&X->f, req.payment_hash)->state == GZ_HN_HELD_CANCELLED && X->f.payer == 0 && X->f.node == 0);
+    CHECK(sp_sent(&X->S.host, SP_B, GZ_CHE_MSG_ADD) == 0 && sp_bal(&X->S.payee, 0) == 0);
+    xs_free();
+}
+
+/* Review B of #285, L-b3: the member asks for a hold whose fee_in takes the
+ * whole amount (base fee 30,000 sat, 0 ppm on 30,000 sat): refused below
+ * payment_min, nothing saved; one msat more is a 1-msat receive, not whole
+ * satoshis. */
+static void hold_fee_all(void)
+{
+    gz_pw_hold_req_t req;
+    uint8_t why = 0;
+    CHECK(xs_init(FN_SUCCEED, ROUTE_FEE));
+    each_cfg(&X->S.payee, 0, cfg_base, (uint32_t)AMT_EXT);
+    each_cfg(&X->S.payee, 0, cfg_ppm, 0);
+    CHECK(gz_pay_ext_invoice(X->S.payee.pay, 0, AMT_EXT, 3600, NULL, &req, &why, X->S.out) == GZ_PAY_E_REFUSED &&
+          why == GZ_PAY_WHY_BELOW_PAYMENT_MIN && X->S.out->n == 0);
+    CHECK(gz_pay_ext_invoice(X->S.payee.pay, 0, AMT_EXT + 1u, 3600, NULL, &req, &why, X->S.out) == GZ_PAY_E_ARG &&
+          X->S.out->n == 0);
+    CHECK(!X->S.payee.pay->p.inv[0].used);
+    xs_free();
+}
+
+/* Review B of #285, L-b2: a cancel the node does not answer stays due (the
+ * public payer's money is not left locked), and its slot is not reused while
+ * it is; once the node answers, the hold is cancelled once and the slot free. */
+static void hold_cancel_due(void)
+{
+    gz_pw_hold_req_t req, more;
+    const gz_pay_xhold_t *h;
+    uint8_t refusal = 0;
+    uint32_t i;
+    CHECK(xs_init(FN_SUCCEED, ROUTE_FEE));
+    received(&req);
+    each_cfg(&X->S.host, SP_B, cfg_conn, 0);   /* the member offline: cancelled at hold_max_s */
+    X->cancel_down = 1;
+    CHECK(sp_sync(&X->S) == 0);
+    CHECK(fn_hold(&X->f, req.payment_hash)->state == GZ_HN_HELD_ACCEPTED && X->f.cancel_calls == 0);
+    set_now(X->S.now + 61u);
+    CHECK(sp_sync(&X->S) == 0);
+    h = gz_pay_ext_hold_answer(X->S.host.pay, req.payment_hash);
+    CHECK(h->state == GZ_PAY_XH_END && h->end == GZ_PAY_XH_END_CANCELLED && h->cancel_due);
+    CHECK(fn_hold(&X->f, req.payment_hash)->state == GZ_HN_HELD_ACCEPTED);
+    each_cfg(&X->S.host, SP_B, cfg_conn, 1);
+    for (i = 1; i < GZ_PAY_MAX_XHOLD; i++) {
+        more = req;
+        more.payment_hash[0] ^= (uint8_t)i;
+        CHECK(gz_pay_ext_hold_request(X->S.host.pay, SP_B, &more, &refusal, X->S.out) == GZ_PAY_OK);
+        sp_run(&X->S, &X->S.host);
+    }
+    more = req;
+    more.payment_hash[1] ^= 1;
+    CHECK(gz_pay_ext_hold_request(X->S.host.pay, SP_B, &more, &refusal, X->S.out) == GZ_PAY_E_FULL);
+    CHECK(gz_pay_ext_hold_answer(X->S.host.pay, req.payment_hash) == h && h->cancel_due);
+    X->cancel_down = 0;
+    CHECK(sp_sync(&X->S) == 0);
+    CHECK(!h->cancel_due && fn_hold(&X->f, req.payment_hash)->state == GZ_HN_HELD_CANCELLED && X->f.payer == 0 &&
+          X->f.node == 0);
+    CHECK(gz_pay_ext_hold_request(X->S.host.pay, SP_B, &more, &refusal, X->S.out) == GZ_PAY_OK);
+    xs_free();
+}
+
 /* Review A of #285, L-1: one call can save P8 to P12 with a forward's
  * payment_in or resolved (P7) in the same batch. Every such batch takes the
  * anchored 9.3 type; every batch without them maps as before 9.3, so a
@@ -1324,6 +1620,12 @@ int main(void)
         RUN_COUNTED(hold_offered_not_due);
         RUN_COUNTED(hold_and_forward);
         RUN_COUNTED(record_types);
+        RUN_COUNTED(hold_hash_forward);
+        RUN_COUNTED(sim_w8);
+        RUN_COUNTED(sim_w8_unsigned);
+        RUN_COUNTED(hold_stop_credit);
+        RUN_COUNTED(hold_cancel_due);
+        RUN_COUNTED(hold_fee_all);
     }
     if (FOR_RULE(GZ_PAY_RULE_P8)) RUN_COUNTED(sim_w3);
     if (FOR_RULE(GZ_PAY_RULE_EXT_ONCE)) RUN_COUNTED(d_s5p2_7_late);

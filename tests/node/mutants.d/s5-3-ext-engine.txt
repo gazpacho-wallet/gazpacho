@@ -59,11 +59,31 @@ extpay-hold-req-once	core/payment/pay_extpay.c	        if (h->ch == ch) return G
 extpay-hold-req-other-ch	core/payment/pay_extpay.c	        if (h->ch == ch) return GZ_PAY_OK;\n	        return GZ_PAY_OK;\n
 # review A of #285: m3 (an offered hold cancelled at hold_max_s, D-s5p3-4) and m11 (P12 taking any fulfil on the channel)
 extpay-hold-offered-due	core/payment/pay_extpay.c	        case GZ_PAY_XH_OFFERED:\n            if (h->has_preimage) {	        case GZ_PAY_XH_OFFERED:\n            if (!h->has_preimage && gz_hn_hold_due(h->accepted_at, p->now, p->cfg.hold_max_s, p->tip, h->h_ext, delta_ext(p, c), h->c_m)) {\n                xh_end(p, h, GZ_PAY_XH_END_CANCELLED, 1, out);\n                break;\n            }\n            if (h->has_preimage) {
-extpay-hold-p12-hash	core/payment/pay_extpay.c	if (!h->used || h->state != GZ_PAY_XH_OFFERED || h->ch != ch || h->has_preimage ||\n            memcmp(h->hash, h32, 32) != 0)	if (!h->used || h->state != GZ_PAY_XH_OFFERED || h->ch != ch || h->has_preimage)
+extpay-hold-p12-hash	core/payment/pay_extpay.c	h->id != w->m.id || h->has_preimage ||\n            memcmp(h->hash, h32, 32) != 0)	h->id != w->m.id || h->has_preimage)
 # review A of #285, L-1: a batch with P8 to P12 and a forward's P7 typed unanchored
 extpay-record-type-anchored	core/payment/pay_engine.c	    if (f & GZ_PAY_REC_PAYMENT) return 0x00060004u;\n    /* journal.md 9.3	    if (f & GZ_PAY_REC_PAYMENT) return 0x00060004u;\n    if (f & GZ_PAY_REC_RESOLVED) return 0x0006000cu;\n    /* journal.md 9.3
+# review B of #285, M-b1: P12 taking a forward's fulfil with the hold's hash (any HTLC id, or a hold not offered)
+extpay-hold-p12-id	core/payment/pay_extpay.c	h->ch != ch || h->id != w->m.id || h->has_preimage	h->ch != ch || h->has_preimage
+extpay-hold-p12-state	core/payment/pay_extpay.c	if (!h->used || h->state != GZ_PAY_XH_OFFERED || h->ch != ch || h->id != w->m.id	if (!h->used || h->ch != ch || h->id != w->m.id
+# review B of #285, M-b2: SIM-W8, the offered hold's on-chain deadline (gone, a block late, without the member's commitment)
+extpay-hold-offered-deadline-gone	core/payment/pay_extpay.c	                if (GZ_PAY_RULE(GZ_PAY_RULE_DEADLINE) && h->out_committed && p->tip >= go_on_chain_by(c, h->h_out))\n                    force(out, h->ch);	                (void)go_on_chain_by;
+extpay-hold-offered-deadline-late	core/payment/pay_extpay.c	h->out_committed && p->tip >= go_on_chain_by(c, h->h_out)	h->out_committed && p->tip > go_on_chain_by(c, h->h_out)
+extpay-hold-offered-deadline-unsigned	core/payment/pay_extpay.c	GZ_PAY_RULE(GZ_PAY_RULE_DEADLINE) && h->out_committed && p->tip	GZ_PAY_RULE(GZ_PAY_RULE_DEADLINE) && p->tip
+# review B of #285, L-b1 to L-b4: refusals, the cancel kept due, the fee's overflow guard
+extpay-hold-offer-stop-credit	core/payment/pay_extpay.c	           pay_ch_live(p, h->ch) && p->tip < c->host_stop_credit;	           pay_ch_live(p, h->ch);
+extpay-hold-req-stop-credit	core/payment/pay_extpay.c	!pay_ch_live(p, ch) || p->tip >= c->host_stop_credit ||	!pay_ch_live(p, ch) ||
+extpay-hold-req-chanid	core/payment/pay_extpay.c	        memcmp(r->channel_id, c->channel_id, 32) != 0 || gz_hn_ready	        gz_hn_ready
+extpay-accept-network	core/payment/pay_extpay.c	         hi->decoded_ok && net_eq(hi->d.network, network);	         hi->decoded_ok;
+extpay-quote-network	core/payment/pay_extpay.c	if (drc > 0 || !net_eq(d.network, p->cfg.node->network) ||	if (drc > 0 ||
+extpay-hold-cancel-failed	core/payment/pay_extpay.c	if (h->cancel_due && gz_hn_cancel(p->cfg.node, h->hash) == GZ_HN_OK) {	if (h->cancel_due && (gz_hn_cancel(p->cfg.node, h->hash), 1)) {
+extpay-hold-slot-cancel-due	core/payment/pay_extpay.c	p->p.xhold[i].state == GZ_PAY_XH_END && !p->p.xhold[i].cancel_due &&	p->p.xhold[i].state == GZ_PAY_XH_END &&
+extpay-hold-req-fee-ppm	core/payment/pay_extpay.c	    if (c->fee_ppm > 1000000u) {\n        *refusal = GZ_PW_REFUSE_AMOUNT;	    if (0) {\n        *refusal = GZ_PW_REFUSE_AMOUNT;
+extpay-invoice-fee-ge	core/payment/pay_extpay.c	if (fee_in >= amt_ext_msat) {	if (fee_in > amt_ext_msat) {
+extpay-hold-offer-scratch-n	core/payment/pay_extpay.c	!= GZ_CHE_OK ||\n        p->scratch.n != 1) {	!= GZ_CHE_OK) {
 # equivalent extpay-check-quote-used: a quote an ext_pay used names that ext_pay's hash, so hash_busy (PW-8 step 6, D-s5p2-8) refuses its reuse with the same code (test_payment_extpay hash_busy)
 # untested extpay-claim-quote-once: a quote kept after use is still refused by hash_busy and quote_used while its ext_pay holds a slot; only a reuse after 8 later payments recycled that slot would reach the node, and there HN-1a's track-first still finds the node's payment (review A of #285, L-6; D-s5p2-8 holds while the hash keeps its slot)
 # equivalent extpay-claim-restart: P8 saves the in-record as IN_EXT in the same SAVE as ext_pay, so a restarted host never finds an IN_NEW add that has an ext_pay
 # equivalent extpay-resolve-removal: the channel engine refuses a second removal of one HTLC (gz_che_fail and gz_che_fulfill answer E_ARG on find_removal), so nothing is sent twice
 # equivalent extpay-hold-p10-fresh: gz_pay_ext_hold_request runs no step and the next call clears the flag first (pay_ext_begin); the node is asked at the next call either way (ask_hold asserts n_holds == 0 after P10)
+# untested extpay-hold-p12-hash: since review B's M-b1 the offer's HTLC id is matched too, and the channel engine accepts a fulfil only of a committed add with that add's preimage (recv_fulfill hash_ok), so the hash check is reached only if a committed add reused an OFFERED hold's stale id; ids are reused only for adds forgotten at a reconnection, and the host re-offers a forgotten hold (new id) in its step before any forward is added; kept as defence in depth
+# equivalent extpay-hold-offer-scratch-n: gz_che_add answers OK with exactly one action (the add); no other count reaches this line (review B of #285, L-b3)

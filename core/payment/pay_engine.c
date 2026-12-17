@@ -46,8 +46,10 @@ uint32_t gz_pay_fwd_delta_min(uint32_t d_max, uint32_t A, uint32_t B, uint32_t M
 
 uint64_t gz_pay_fee_msat(uint64_t amt_out_msat, uint32_t base_msat, uint32_t ppm)
 {
-    /* amounts are below 2^51 msat (21e6 BTC), ppm below 2^32: no overflow
-     * once split */
+    /* (amt / 1e6) * ppm stays below 2^64 only while ppm is at most about
+     * 8.7e6 for amounts up to 2.1e18 msat (21e6 BTC, about 2^61): callers
+     * whose amount comes from a peer bound ppm first (the hold request
+     * refuses ppm above 1e6, a fee above the amount; review B of #285, L-b4) */
     return (uint64_t)base_msat + (amt_out_msat / 1000000u) * ppm + ((amt_out_msat % 1000000u) * ppm) / 1000000u;
 }
 

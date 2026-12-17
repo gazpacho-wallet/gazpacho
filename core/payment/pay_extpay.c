@@ -450,7 +450,13 @@ gz_pay_err_t gz_pay_ext_hold_request(gz_pay_t *p, uint32_t ch, const gz_pw_hold_
         return GZ_PAY_E_REFUSED;
     }
     /* amt_ext − fee_in toward the member (PM-10 step 8's terms), whole
-     * satoshis; c_ext within C_EXT_MAX (PW-13 step 4) */
+     * satoshis; c_ext within C_EXT_MAX (PW-13 step 4). Terms above 1e6 ppm
+     * (a fee above the amount, nothing could pass) are refused before the
+     * fee, which could overflow for them (review B of #285, L-b4). */
+    if (c->fee_ppm > 1000000u) {
+        *refusal = GZ_PW_REFUSE_AMOUNT;
+        return GZ_PAY_E_REFUSED;
+    }
     fee_in = gz_pay_fee_msat(r->amt_ext_msat, c->fee_base_msat, c->fee_ppm);
     recv = r->amt_ext_msat > fee_in ? r->amt_ext_msat - fee_in : 0;
     c_ext = r->c_m + delta_ext(p, c);
@@ -552,7 +558,10 @@ static int xh_offer(gz_pay_t *p, gz_pay_xhold_t *h, gz_pay_out_t *out)
 }
 
 /* The member's fulfil of an offer: P12 with the preimage on receipt (the
- * same trigger as P4); the node settles at the next call. 1 if it was one. */
+ * same trigger as P4); the node settles at the next call. 1 if it was one.
+ * Matched by the offer's own HTLC id as well as the hash: a forward to the
+ * same member with the hold's hash (two colluding members) is a forward,
+ * its preimage kept by P4 (review B of #285, M-b1). */
 int pay_ext_on_fulfill(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w, gz_pay_out_t *out)
 {
     uint8_t h32[32];
@@ -560,7 +569,7 @@ int pay_ext_on_fulfill(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w, gz_pay_
     gz_ch_sha256(w->m.preimage, 32, h32);
     for (i = 0; i < GZ_PAY_MAX_XHOLD; i++) {
         gz_pay_xhold_t *h = &p->p.xhold[i];
-        if (!h->used || h->state != GZ_PAY_XH_OFFERED || h->ch != ch || h->has_preimage ||
+        if (!h->used || h->state != GZ_PAY_XH_OFFERED || h->ch != ch || h->id != w->m.id || h->has_preimage ||
             memcmp(h->hash, h32, 32) != 0)
             continue;
         memcpy(h->preimage, w->m.preimage, 32);
