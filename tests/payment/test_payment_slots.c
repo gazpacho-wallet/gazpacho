@@ -454,12 +454,22 @@ static void restart_around_free(void)
     sp_free(&S);
 }
 
-static void receipts_1000(void) { receipts(MAX_N); }
+/* "long": 1,000 receipts, or the number given after it (17 to 1,000). Memcheck gives 200
+ * (tools/ci-valgrind.py): the same code, receipt after receipt, about 36 times slower there. */
+static uint32_t long_n = MAX_N;
+static void receipts_1000(void) { receipts(long_n); }
 
 int main(int argc, char **argv)
 {
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     if (argc > 1 && strcmp(argv[1], "long") == 0) {
+        if (argc > 2) {
+            char *end = NULL;
+            unsigned long n = strtoul(argv[2], &end, 10);
+            CHECK(end != argv[2] && *end == 0 && n > GZ_PAY_MAX_INV && n <= MAX_N);
+            if (check_failures) return check_done();
+            long_n = (uint32_t)n;
+        }
         RUN_COUNTED(receipts_1000);
     } else {
         receipts(GZ_PAY_MAX_INV + 1u);

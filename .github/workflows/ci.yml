@@ -212,6 +212,13 @@ jobs:
           echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
           tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
           ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re"
+      - name: The payee's 1,000 receipts on one channel
+        # test_payment_slots_1000 is labelled slow, so no "Test" step runs it,
+        # and memcheck runs it at 200 receipts (tools/ci-valgrind.py). All
+        # 1,000 here, about a minute and a half; with ASan+UBSan and under
+        # memcheck at full size in the deep checks.
+        if: matrix.shard == 'serial'
+        run: ctest --test-dir build --output-on-failure --no-tests=error --timeout 1500 -R '^test_payment_slots_1000$'
       - name: Keep this shard's test list
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -699,8 +706,8 @@ jobs:
   # each test runs under valgrind exactly once. The job "valgrind" below is the
   # required check: it passes only if all four shards did and their manifests
   # show every selected test run exactly once.
-  # Four, not three (2026-12-17): the tests take about 354 minutes under
-  # memcheck in all, 4 at a time on a 4-core runner, so three shards are about
+  # Four, not three (2026-12-17): the tests took about 354 minutes under
+  # memcheck in all (299 by the later weights), 4 at a time on a 4-core runner, so three shards are about
   # 29.5 minutes of tests each plus 3.5 of build, too close to 35; four are
   # about 22, and the longest single test (program_wport, 17 to 27 minutes)
   # bounds a shard anyway, so a fifth runner would buy little.
