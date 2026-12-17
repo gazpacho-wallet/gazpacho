@@ -504,6 +504,47 @@ jobs:
       - name: The marker check itself
         run: python3 -I tests/tools/test_check_milestone_marks.py
 
+  # Every mutant list, in seconds and with nothing built (tools/check-mutant-lists.py;
+  # docs/notes/ci.md, "mutant lists apply"): each entry applies to one place, read
+  # by its runner's own loader; no orphaned triage note, and none in a form its
+  # runner does not read; and each mutant new since the base has a test its runner
+  # runs naming it, or a triage note. It fails a pull request before the merge
+  # queue's mutation runs (35 minutes a node shard) would. Every event; a candidate
+  # for a required check (branch protection is the owner's).
+  mutant-lists:
+    name: mutant lists apply
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # a pull request's merge commit and its first parent, the base
+          fetch-depth: 2
+      - name: Every list applies; notes; new mutants have a test or a note
+        env:
+          EVENT: ${{ github.event_name }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          # The base the new entries are compared with. Fails closed: a pull
+          # request or queue run whose base cannot be read fails here.
+          base=
+          case "$EVENT" in
+            pull_request)
+              git rev-parse --verify --quiet 'HEAD^2' >/dev/null ||
+                { echo "::error::HEAD is not the pull request's merge commit"; exit 1; }
+              base=$(git rev-parse 'HEAD^1') ;;
+            merge_group)
+              [ -n "$QUEUE_BASE" ] || { echo "::error::no merge_group.base_sha"; exit 1; }
+              git cat-file -e "$QUEUE_BASE^{commit}" 2>/dev/null ||
+                git fetch --no-tags --depth=1 origin "$QUEUE_BASE"
+              base=$QUEUE_BASE ;;
+          esac
+          echo "base: ${base:-none (only the lists and the notes are checked)}"
+          python3 -I tools/check-mutant-lists.py . ${base:+--base "$base"}
+      - name: The check itself
+        run: python3 -I tests/tools/test_check_mutant_lists.py
+
   zero-balance-gate:
     name: zero-balance gate kept and tested
     runs-on: ubuntu-24.04
