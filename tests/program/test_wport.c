@@ -2678,6 +2678,73 @@ static void test_receive_payout_floor(void)
     gzp_wport_close(&w);
 }
 
+/* rev286a M-1: an import or a restore on a new device lost receive.gzm, and the guard's payout_high (41) is past
+ * every receive index the chain shows. No address before the node told the floor at load; a read made before it
+ * stopped short of the floor plus the gap, so none until the chain is read again to there; then one past the
+ * coin paid within the gap past the floor, never an index promised as a payout script. */
+static void test_receive_floor_told_at_load(void)
+{
+    static gzp_wport_t w;
+    rmark_store rs;
+    fake_chain f;
+    gzt_coin c2, c43;
+    char a[GZW_ADDRESS_MAX];
+    memset(&rs, 0, sizeof rs);
+    memset(&f, 0, sizeof f);
+    rs.missing = 1;
+    open_rmarked(&w, &rs);
+    w.gap = 3;
+    gzp_wport_wait_payout_floor(&w);
+    c2 = coin(&w, 0, 2, 500000, 0x9b);
+    c43 = coin(&w, 0, 43, 70000, 0x9c);
+    fk_add(&f, &c2, 100);
+    fk_add(&f, &c43, 100);
+    CHECK(read_chain(&w, &f) == 1);           /* read before the floor is known: 0 plus the gap */
+    CHECK(w.n_coins == 1);
+    CHECK(gzp_wport_new_address(&w, a, sizeof a) == GZP_ADDR_BUSY);   /* was index 3 */
+    CHECK(rs.saves == 0);
+    w.rescan = 0;
+    gzp_wport_payout_floor_known(&w, 42);
+    CHECK(w.payout_floor == 42 && w.rescan == 1);   /* the read asked for again, to 42 plus the gap */
+    CHECK(gzp_wport_new_address(&w, a, sizeof a) == GZP_ADDR_BUSY);
+    CHECK(rs.saves == 0);
+    CHECK(read_chain(&w, &f) == 1);
+    CHECK(w.n_coins == 2);                     /* the coin at 43 is seen */
+    CHECK(gzp_wport_new_address(&w, a, sizeof a) == GZP_ADDR_OK);
+    CHECK(is_receive(&w, a, 44) && rs.v == 45);
+    gzp_wport_close(&w);
+
+    /* told before the read: the read reaches it at once, the floor itself is given */
+    memset(&rs, 0, sizeof rs);
+    memset(&f, 0, sizeof f);
+    rs.missing = 1;
+    open_rmarked(&w, &rs);
+    w.gap = 3;
+    gzp_wport_wait_payout_floor(&w);
+    gzp_wport_payout_floor_known(&w, 42);
+    CHECK(w.rescan == 0);
+    CHECK(read_chain(&w, &f) == 1);
+    CHECK(gzp_wport_new_address(&w, a, sizeof a) == GZP_ADDR_OK);
+    CHECK(is_receive(&w, a, 42) && rs.v == 43);
+    gzp_wport_close(&w);
+
+    /* a kept mark past the floor: the read made before it was told stands */
+    memset(&rs, 0, sizeof rs);
+    memset(&f, 0, sizeof f);
+    rs.v = 6;
+    open_rmarked(&w, &rs);
+    w.gap = 20;
+    gzp_wport_wait_payout_floor(&w);
+    CHECK(read_chain(&w, &f) == 1);
+    CHECK(gzp_wport_new_address(&w, a, sizeof a) == GZP_ADDR_BUSY);
+    w.rescan = 0;
+    gzp_wport_payout_floor_known(&w, 4);
+    CHECK(w.rescan == 0);
+    CHECK(gzp_wport_new_address(&w, a, sizeof a) == GZP_ADDR_OK);
+    CHECK(is_receive(&w, a, 6) && rs.v == 7);
+    gzp_wport_close(&w);
+}
+
 /* B M-2: a receive address left out of the read (refused again and again) hides
  * how far the chain is used: no address. */
 static void test_receive_left_out_busy(void)
@@ -2868,6 +2935,7 @@ int main(void)
     test_receive_past_paid();
     test_scan_reads_past_receive_mark();
     test_receive_payout_floor();
+    test_receive_floor_told_at_load();
     test_receive_left_out_busy();
     test_receive_unpaid_limit();
     test_receive_chain_full();

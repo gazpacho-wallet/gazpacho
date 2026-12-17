@@ -90,6 +90,17 @@ static int port_payout_take(void *ctx, uint32_t floor, uint32_t *index, uint8_t 
     return gzp_wport_receive_script(w, *index, script);
 }
 
+/* The payout floor told at the node's resume (rev286a M-1; node.h payout_floor): one past every payout index the
+ * journal records and the guard's payout_high. The host's wallet port gives no receive index until it is told, and
+ * reads the receive chain to it plus the gap, so an index promised as a payout script before a lost receive mark
+ * (an import, a restore on a new device) is never given again. A member passes it at each take (port_payout_take). */
+static void port_payout_floor(void *ctx, uint32_t next)
+{
+    gzp_exec_t *ex = ctx;
+    gzp_log("payout-floor-told next=%u", (unsigned)next);
+    if (ex->wport) gzp_wport_payout_floor_known(ex->wport, next);
+}
+
 /* The key port (ports.h; docs/notes/keys.md): per-lobby keys derived from
  * the seed under the current epoch only (keys.h's policy, through
  * gzp_net_key), the host key the transport's own. */
@@ -2128,6 +2139,9 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
         cfg.payout_take = port_payout_take;
         cfg.payout_ctx = ex;
     }
+    /* The payout floor at every start (rev286a M-1): the host's receive allocator waits for it. */
+    cfg.payout_floor = port_payout_floor;
+    cfg.payout_floor_ctx = ex;
     /* The host's role of the same exit table (spec/exit.md 6.8; P5 step 4): a host that funds plans each
      * factory's recovery before it signs the funding (D33), so every funding host has it. */
     if (cfg.host && ex->wallet_port) {
