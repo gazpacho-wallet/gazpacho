@@ -7004,6 +7004,13 @@ static void test_d2_payout(void)
             CHECK(gz_ls_load_record(N[1].n, &r) == GZ_OK && N[1].n->np.payout_next == GZ_LOBBY_PAYOUT_INDEX_END);
             /* B9b: and payout_high with it, so the next guard written holds no less than the journal names */
             CHECK(N[1].n->np.payout_high == GZ_LOBBY_PAYOUT_INDEX_END - 1);
+            /* a journal naming index 0 (no allocator of this program gives it, but the record allows it) still
+             * raises the floor past it, though payout_high 0 means none: 0 is never given again (kills
+             * payout-floor-load, which B9b's payout_high raise covers for every other index) */
+            N[1].n->np.payout_next = 0;
+            N[1].n->np.payout_high = 0;
+            gz_put_u32(b + off, 0);
+            CHECK(gz_ls_load_record(N[1].n, &r) == GZ_OK && N[1].n->np.payout_next == 1 && N[1].n->np.payout_high == 0);
         }
     }
     w_free(3);
