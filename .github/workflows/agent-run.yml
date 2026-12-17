@@ -134,7 +134,7 @@ jobs:
               jobs += [job("valgrind-%d" % i, "valgrind (shard %d of 4)" % i, "valgrind", "valgrind", shard="%d/4" % i) for i in range(4)]
               jobs.append(job("ctime-debug", "constant time (Debug build)", "ctime", "debug"))
               jobs.append(job("fuzz", "libFuzzer, 60 s per target", "fuzz", "fuzz"))
-              jobs += [job("node-mutants-%d" % i, "node mutants (shard %d of 6)" % i, "node-mutants", shard="%d/6" % i) for i in range(6)]
+              jobs += [job("node-mutants-%d" % i, "node mutants (shard %d of 8)" % i, "node-mutants", shard="%d/8" % i) for i in range(8)]
               jobs.append(job("signer-mutants", "signer mutants", "signer-mutants"))
           elif suite == "mutants":
               if not names: err("suite mutants needs mutant names (suite heavy runs them all)")
