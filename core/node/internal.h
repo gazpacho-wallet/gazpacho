@@ -394,12 +394,13 @@ typedef struct {
     uint64_t last;                  /* the view's hash */
 } chp_pview_t;
 /* Its worst step: one call's actions, a channel record per channel, the
- * payment record, a log line per channel batch, the views. */
-#define CHP_PAY_STEP_ACTIONS (GZ_PAY_MAX_ACT + 3u * GZ_NODE_MAX_CHANNELS + 8u + GZ_PAY_MAX_OUTP + GZ_PAY_MAX_INV)
+ * payment record, a log line per channel batch, the views (an invoice's, and
+ * the one its slot replaced, withdrawn: job invslots). */
+#define CHP_PAY_STEP_ACTIONS (GZ_PAY_MAX_ACT + 3u * GZ_NODE_MAX_CHANNELS + 8u + GZ_PAY_MAX_OUTP + 2u * GZ_PAY_MAX_INV)
 #define CHP_PAY_REC_MAX (sizeof(gz_pay_persist_t) + 64u)
 #define CHP_PAY_STEP_BYTES (GZ_NODE_MAX_CHANNELS * CHP_REC_MAX + CHP_PAY_REC_MAX + \
                             GZ_PAY_MAX_ACT * (GZ_PAY_ONION_LEN + 512u) + \
-                            (GZ_PAY_MAX_OUTP + GZ_PAY_MAX_INV + GZ_NODE_MAX_CHANNELS) * 1024u + 16384u)
+                            (GZ_PAY_MAX_OUTP + 2u * GZ_PAY_MAX_INV + GZ_NODE_MAX_CHANNELS) * 1024u + 16384u)
 /* The part's worst step, channel and payment paths together (8.3), with a
  * spend record and a channel view per channel (row 234), and CN-18's
  * gate_failed item and line per channel. */
