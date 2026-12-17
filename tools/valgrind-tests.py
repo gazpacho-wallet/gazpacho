@@ -42,74 +42,13 @@ import re
 import subprocess
 import sys
 import time
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/time_shards.py, under python3 -I too
+from time_shards import check_manifests, load_weights, split, write_manifest  # noqa: E402
 
 WEIGHTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "valgrind-weights.json")
 
 VALGRIND = ["valgrind", "--error-exitcode=99", "--leak-check=full",
             "--errors-for-leak-kinds=definite", "--track-origins=yes", "--quiet"]
-
-
-def load_weights(path):
-    with open(path) as f:
-        data = json.load(f)
-    default = data["default_s"]
-    tests = data["tests"]
-    if not isinstance(default, (int, float)) or default <= 0 or not all(
-            isinstance(v, (int, float)) and v >= 0 for v in tests.values()):
-        raise ValueError("%s: default_s must be > 0 and every weight >= 0" % path)
-    return tests, default
-
-
-def split(names, n, weights, default):
-    """The N shards of names, by time: longest first, each to the least loaded shard."""
-    shards, load = [[] for _ in range(n)], [0.0] * n
-    for name in sorted(names, key=lambda x: (-weights.get(x, default), x)):
-        k = min(range(n), key=lambda i: (load[i], i))
-        shards[k].append(name)
-        load[k] += weights.get(name, default)
-    # the proof that the split is a partition: every name once, in exactly one shard
-    count = {}
-    for sh in shards:
-        for name in sh:
-            count[name] = count.get(name, 0) + 1
-    bad = sorted(x for x in set(names) | set(count) if count.get(x, 0) != 1 or names.count(x) != 1)
-    if bad:
-        raise AssertionError("shards do not hold each test exactly once: %s" % ", ".join(bad))
-    return shards, load
-
-
-def check_manifests(paths):
-    """CI's proof across the shard jobs: one run's manifests cover the selection exactly once."""
-    ms = []
-    for path in paths:
-        with open(path) as f:
-            ms.append(json.load(f))
-    if not ms:
-        print("FAIL: no manifests")
-        return 1
-    n, selection = ms[0]["n"], ms[0]["selection"]
-    errors = []
-    if sorted(m["shard"] for m in ms) != list(range(n)):
-        errors.append("shards %s, want 0 to %d once each" % (sorted(m["shard"] for m in ms), n - 1))
-    for m in ms:
-        if m["n"] != n or m["selection"] != selection:
-            errors.append("shard %s saw another selection or shard count" % m["shard"])
-        if sorted(m["ran"]) != sorted(m["assigned"]):
-            errors.append("shard %s ran %d tests, was given %d" % (m["shard"], len(m["ran"]), len(m["assigned"])))
-    ran = {}
-    for m in ms:
-        for name in m["ran"]:
-            ran[name] = ran.get(name, 0) + 1
-    if len(set(selection)) != len(selection):
-        errors.append("the selection names a test twice")
-    for name in sorted(set(selection) | set(ran)):
-        if ran.get(name, 0) != 1:
-            errors.append("%s ran %d times across the shards, not once" % (name, ran.get(name, 0)))
-    if errors:
-        print("FAIL: the valgrind shards did not run each test exactly once:\n  " + "\n  ".join(errors))
-        return 1
-    print("PASS: %d shards ran each of the %d selected tests exactly once" % (n, len(selection)))
-    return 0
 
 
 def main():
@@ -213,9 +152,7 @@ def main():
 
     print("not run under valgrind (script tests): %s" % (", ".join(skipped) or "none"))
     if args.manifest:
-        with open(args.manifest, "w") as f:
-            json.dump({"shard": i, "n": n, "selection": selection, "assigned": sorted(mine),
-                       "ran": sorted(ran_names)}, f, indent=1)
+        write_manifest(args.manifest, i, n, selection, mine, ran_names)
     if failed:
         print("FAIL: %d of %d tests failed under valgrind: %s" % (len(failed), ran, ", ".join(failed)))
         return 1

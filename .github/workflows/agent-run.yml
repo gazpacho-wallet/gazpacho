@@ -197,6 +197,7 @@ jobs:
             tools/ci-summary.py
             tools/ci-valgrind.py
             tools/valgrind-tests.py
+            tools/time_shards.py
             tools/valgrind-weights.json
           sparse-checkout-cone-mode: false
       - name: Keep the tools' copy out of the tested tree

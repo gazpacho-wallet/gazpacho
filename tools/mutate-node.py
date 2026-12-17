@@ -17,11 +17,22 @@ see) or "# untested NAME: why" (a real fault these tests do not reach, with
 where it is covered or why not) has been triaged; the run exits 1 if any
 survivor is not triaged, or any mutant does not apply or compile.
 
-usage: tools/mutate-node.py SOURCE-DIR WORK-DIR [-j N] [--shard I/N] [NAME...]
+usage: tools/mutate-node.py SOURCE-DIR WORK-DIR [-j N] [--shard I/N] [--manifest FILE] [NAME...]
+       tools/mutate-node.py --check-manifests SOURCE-DIR FILE...
 
---shard I/N (I from 0) runs only every Nth mutant of the list, in file order,
-starting at the Ith: the N shards together run each mutant exactly once (CI's
-node-mutants job runs them in parallel).
+--shard I/N (I from 0) runs only the Ith of N shards of the selected mutants,
+split by measured time (tools/time_shards.py): tools/node-mutant-weights.json
+gives each mutant's seconds in CI (a mutant it does not list counts as its
+default_s), and the mutants are dealt longest first, each to the shard with
+the least time so far. Within a shard they run in list order (neighbours in
+the list mostly change the same file, which rebuilds less). Every shard
+computes the same split and checks, before running, that the N shards hold
+each selected mutant exactly once. --manifest FILE writes the selection, the
+shard, its mutants and the mutants it ran (each with a result line) to FILE.
+--check-manifests passes only if one run's N manifests have one selection,
+which is every mutant of SOURCE-DIR's list, are shards 0 to N-1 once each, and
+between them ran each mutant exactly once: CI's required job "node mutants"
+runs it. tools/node-mutant-weights.py refreshes the weights from a CI run.
 """
 import os
 import shutil
@@ -30,6 +41,9 @@ import sys
 import time
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
 import mutant_lists  # noqa: E402
+import time_shards  # noqa: E402
+
+WEIGHTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "node-mutant-weights.json")
 
 # A name with a folder is built there (the channel engine's zero-balance gate test, C513: the gate's mutants; the
 # payee's, CN-18's kept release in the payment engine).
@@ -98,6 +112,14 @@ def replaced(text, old, new, nth):
     return text[:at] + new + text[at + len(old):], None
 
 
+def pick(mutants, k, n, weights, default):
+    """Shard K of N by measured time, in list order, and each shard's seconds. split() raises unless the N
+    shards hold each mutant exactly once."""
+    shards, load_s = time_shards.split([m[0] for m in mutants], n, weights, default)
+    mine = set(shards[k])
+    return [m for m in mutants if m[0] in mine], load_s
+
+
 def run(cmd, cwd=None, timeout=600):
     try:
         r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout)
@@ -108,6 +130,12 @@ def run(cmd, cwd=None, timeout=600):
 
 def main():
     args = sys.argv[1:]
+    if args[:1] == ["--check-manifests"]:
+        if len(args) < 3:
+            sys.exit(__doc__)
+        mutants, _ = load(os.path.join(os.path.abspath(args[1]), "tests/node/mutants.txt"))
+        return time_shards.check_manifests(args[2:], "the node mutant shards", "mutant",
+                                           expect=[m[0] for m in mutants])
     jobs = "4"
     if "-j" in args:
         i = args.index("-j")
@@ -124,6 +152,13 @@ def main():
             sys.exit("--shard wants 0 <= I < N")
         shard = (k, n)
         del args[i:i + 2]
+    manifest = None
+    if "--manifest" in args:
+        i = args.index("--manifest")
+        if i + 1 >= len(args):
+            sys.exit("--manifest wants a file")
+        manifest = os.path.abspath(args[i + 1])
+        del args[i:i + 2]
     if len(args) < 2:
         sys.exit(__doc__)
     source, work, only = os.path.abspath(args[0]), os.path.abspath(args[1]), set(args[2:])
@@ -138,9 +173,18 @@ def main():
         print("ORPHAN   %s (a triage line with no such mutant)" % n, flush=True)
     if only:
         mutants = [m for m in mutants if m[0] in only]
+    selection = [m[0] for m in mutants]
+    k, n = shard or (0, 1)
+    weights, default = time_shards.load_weights(WEIGHTS)
+    mutants, load_s = pick(mutants, k, n, weights, default)
+    mine = set(m[0] for m in mutants)
     if shard:
-        mutants = [m for j, m in enumerate(mutants) if j % shard[1] == shard[0]]
-        print("shard %d of %d: %d mutants" % (shard[0], shard[1], len(mutants)), flush=True)
+        unweighed = [x for x in selection if x not in weights]
+        print("shards by measured time (%s), minutes of mutant time: %s" % (
+            os.path.basename(WEIGHTS), " ".join("%d:%.1f" % (j, t / 60) for j, t in enumerate(load_s))), flush=True)
+        if unweighed:
+            print("not in the weights file, counted as %ss each: %s" % (default, " ".join(unweighed)), flush=True)
+        print("shard %d of %d: %d mutants" % (k, n, len(mutants)), flush=True)
     shutil.rmtree(src, ignore_errors=True)
     os.makedirs(src)
     code, files = run(["git", "ls-files", "-co", "--exclude-standard"], cwd=source)
@@ -161,6 +205,8 @@ def main():
         code, out = run([test_exe(build, t)])
         if code:
             sys.exit("the unmutated tree fails test %s:\n%s" % (t, out[-2000:]))
+    # The line before the first mutant's: tools/node-mutant-weights.py times each mutant from the line before it.
+    print("unmutated tree built and its tests pass", flush=True)
     killed, survivors, broken = [], [], []
     start = time.time()
     for name, rel, old, new, nth in mutants:
@@ -201,6 +247,9 @@ def main():
             with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(original)
     run(make, timeout=1800)
+    if manifest:
+        ran = [b[0] for b in broken] + [x[0] for x in killed] + survivors
+        time_shards.write_manifest(manifest, k, n, selection, mine, ran)
     untriaged = [s for s in survivors if s not in triaged]
     print("mutants %d: killed %d, survived %d (triaged %d), not applied or not compiled %d, %.0f s"
           % (len(mutants), len(killed), len(survivors), len(survivors) - len(untriaged), len(broken),
