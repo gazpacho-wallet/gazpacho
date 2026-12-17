@@ -26,8 +26,8 @@
  * D-b03spec-8) is kept as a separate check on the answer: DESIGN2 stands
  * only while the member holds, fully signed, the kickoff payout of its own
  * leaf (#215; exit.md 3.1). It is asked of every design-2 factory, whatever
- * its spare rule: the builder here proposes no record 52 (D-b92-2), and the
- * stricter reading credits no factory without the payout. */
+ * its spare rule (record 52; rule 1 since B0-3, rule 0 for a factory saved
+ * before it): the stricter reading credits no factory without the payout. */
 #include "internal.h"
 #include <string.h>
 
@@ -70,7 +70,7 @@ static int zb_held_tree(const gz_sign_def_t *d, size_t n_nodes, gz_tree_t *t)
         n->first = (uint16_t)(it->signers[1] - 1u);
         n->count = (uint16_t)(it->n_signers - 1u);
         n->tx_len = it->tx_len;
-        memcpy(n->tx, it->tx, it->tx_len);
+        memcpy(n->tx, gz_sign_item_tx(d, i), it->tx_len);
         gz_tx_txid(n->tx, n->tx_len, n->txid);
     }
     return 1;

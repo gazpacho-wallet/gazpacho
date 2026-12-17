@@ -400,7 +400,7 @@ static int sg_reserve(void *ctx, const gz_sign_round_t *r, gz_action_list_t *out
         if (c->sg_tree->node[k].kind == GZ_NODE_LEAF_STATE && c->sg_tree->node[k].first == own) leaf = (int)k;
     /* the leaf the member signs is item `leaf` of the round, byte for byte (C1 at R1) */
     if (leaf < 0 || leaf >= r->def.n_items || r->def.items[leaf].tx_len != c->sg_tree->node[leaf].tx_len ||
-        !sg_same(r->def.items[leaf].tx, c->sg_tree->node[leaf].tx, c->sg_tree->node[leaf].tx_len))
+        !sg_same(gz_sign_item_tx(&r->def, (uint16_t)leaf), c->sg_tree->node[leaf].tx, c->sg_tree->node[leaf].tx_len))
         return 0;
     memset(&want, 0, sizeof want);
     gz_tx_txid(c->sg_tree->node[leaf].tx, c->sg_tree->node[leaf].tx_len, want.channel_id);   /* RULE-NODE:D2_RESERVE_LEAF */
@@ -614,9 +614,13 @@ static int sg_build_in(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_pr
 {
     uint32_t n;
     uint8_t prof = p->has_distribution ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM;   /* RULE-NODE:D2_BUILD_FROM_44 */
+    uint8_t rule;
     if (!sg_crypto(c) || p->n_participants < 2 || p->n_participants > GZ_NODE_MAX_PARTICIPANTS) return 0;
     n = (uint32_t)p->n_participants - 1;
-    if (gz_tree_params_profile(o, n, prof, prm) != GZ_TREE_P_OK) return 0;
+    /* B0-3: the spare rule from the saved, signed proposal's record 52 (absent: rule 0, a design-2 factory
+     * saved before rule 1), never from a software default (terms.md 4.2a) */
+    if (!gz_tree_proposal_rule(p, prof, &rule)) return 0;                                 /* RULE-NODE:R1_RULE_FROM_52 */
+    if (gz_tree_params_rule(o, n, prof, rule, prm) != GZ_TREE_P_OK) return 0;
     for (uint32_t i = 0; i < n; i++) memcpy(c->sg_keys[i], p->participants[i + 1].factory_key, 33);
     memset(bi, 0, sizeof *bi);
     bi->profile = prof;
@@ -633,6 +637,8 @@ static int sg_build_in(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_pr
     bi->funding_vout = p->funding_vout;
     bi->funding_amount = p->funding_amount;
     memcpy(bi->funding_script, p->funding_script, 34);
+    bi->spare_rule = prm->spare_rule;
+    bi->capacity = prm->capacity;
     return 1;
 }
 
@@ -674,7 +680,7 @@ int gz_sg_d2_held(gz_node_t *c, const gz_sign_round_t *r, size_t *n_nodes)
     if (gz_tree_build(&d->bi, sg_crypto(c), &d->t2) != GZ_TREE_B_OK || d->t2.n_nodes >= r->def.n_items) return 0;
     *n_nodes = d->t2.n_nodes;
     for (uint16_t k = 0; k < r->def.n_items; k++) {
-        d->held_tx[k] = r->def.items[k].tx;
+        d->held_tx[k] = gz_sign_item_tx(&r->def, k);
         d->held_len[k] = r->def.items[k].tx_len;
     }
     memset(&d->held, 0, sizeof d->held);
@@ -724,8 +730,7 @@ static int sg_def(gz_node_t *c, const gz_terms_outer_t *o, const uint8_t scope[3
         for (uint16_t k = 0; k < nd->count; k++) it->signers[1 + k] = (uint8_t)(1u + nd->first + k);
         it->spent_amount = nd->spent_amount;
         memcpy(it->spent_script, nd->spent_script, 34);
-        it->tx_len = nd->tx_len;
-        memcpy(it->tx, nd->tx, nd->tx_len);
+        if (!gz_sign_item_set_tx(d, i, nd->tx, nd->tx_len)) return 0;
     }
     for (size_t k = 0; k < n_pay; k++) {                                               /* RULE-NODE:D2_PAYOUT_ITEMS */
         const gz_payout_t *q = &ps->p[k];
@@ -745,8 +750,7 @@ static int sg_def(gz_node_t *c, const gz_terms_outer_t *o, const uint8_t scope[3
         for (uint16_t m = 0; m < q->count; m++) it->signers[1 + m] = (uint8_t)(1u + q->first + m);
         it->spent_amount = q->spent_amount;
         memcpy(it->spent_script, q->spent_script, 34);
-        it->tx_len = (uint16_t)len;
-        memcpy(it->tx, c->sg_d2->buf, len);
+        if (!gz_sign_item_set_tx(d, (uint16_t)(t->n_nodes + k), c->sg_d2->buf, len)) return 0;
     }
     return 1;
 }
@@ -1192,7 +1196,9 @@ static gz_status_t sg_begin(void *ctx, const gz_lobby_handoff_t *h, gz_action_li
     n = (size_t)h->n_participants - 1;
     if (d2 && (!c->sg_d2 || h->n_participants < 4))
         return sg_refuse_begin(c, h, "sign-begin-refused-design2", out);
-    if (gz_tree_params_profile(o, (uint32_t)n, d2 ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM, &prm) != GZ_TREE_P_OK)
+    /* B0-3: a new design-2 factory is spare rule 1, so its funding is R1(root) (terms.md 4.2a) */
+    if (gz_tree_params_rule(o, (uint32_t)n, d2 ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM,
+                            d2 ? GZ_TREE_SPARE_RULE_1 : GZ_TREE_SPARE_RULE_0, &prm) != GZ_TREE_P_OK)   /* RULE-NODE:R1_HOST_FUNDING */
         return sg_refuse_begin(c, h, "sign-begin-refused-terms", out);
     if (!c->tip) return sg_refuse_begin(c, h, "sign-begin-refused-no-tip", out);
     for (size_t k = 0; k < h->n_participants; k++) {
@@ -1250,8 +1256,8 @@ static gz_status_t sg_begin(void *ctx, const gz_lobby_handoff_t *h, gz_action_li
     p->sigs_due_ms = o->step_timeout_ms;
     if (d2) {
         /* B9-2: the design-2 proposal, self-checked as every member checks its path (gz_tree_d2_propose: E, the
-         * tree, its payouts and record 44; one tier, the tree's items then the payouts', G1). The spare rule it
-         * builds is the builder's, unchanged here (owner money-rule hold; D-b92-2). */
+         * tree, its payouts and record 44; one tier, the tree's items then the payouts', G1). B0-3 (owner
+         * approval of 2026-12-17): spare rule 1, record 52 = 1, the funding planned above at R1(root). */
         gz_tree_d2_host_in_t di;
         gz_tree_conditions_t fc;
         sg_exit_conditions(&fc);

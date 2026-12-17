@@ -5656,8 +5656,7 @@ static int zb_round_of(gz_sign_round_t *r, const gz_tree_crypto_t *cr, gz_tree_t
         for (uint16_t k = 0; k < nd->count; k++) it->signers[1 + k] = (uint8_t)(1u + nd->first + k);
         it->spent_amount = nd->spent_amount;
         memcpy(it->spent_script, nd->spent_script, 34);
-        it->tx_len = nd->tx_len;
-        memcpy(it->tx, nd->tx, nd->tx_len);
+        if (!gz_sign_item_set_tx(&r->def, i, nd->tx, nd->tx_len)) return 0;
     }
     return 1;
 }
@@ -5745,12 +5744,12 @@ static void test_zero_balance_gate_composite(void)
     r->def.items[2].tx_len = GZ_TREE_MAX_TX + 1;
     CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
     r->def.items[2].tx_len = T.node[2].tx_len;
-    r->def.items[3].tx[10] ^= 1;   /* its outpoint names no item */
+    gz_sign_item_txw(&r->def, 3)[10] ^= 1;   /* its outpoint names no item */
     CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
-    r->def.items[3].tx[10] ^= 1;
-    r->def.items[1].tx[4] = 0;   /* no input: does not parse */
+    gz_sign_item_txw(&r->def, 3)[10] ^= 1;
+    gz_sign_item_txw(&r->def, 1)[4] = 0;   /* no input: does not parse */
     CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
-    r->def.items[1].tx[4] = 1;
+    gz_sign_item_txw(&r->def, 1)[4] = 1;
     r->def.n_items = 0;
     CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
     r->def.n_items = T.n_nodes;
@@ -5819,8 +5818,7 @@ static size_t zd_items(gz_sign_round_t *r, const uint8_t (*scripts)[34])
         for (uint16_t k = 0; k < nd->count; k++) it->signers[1 + k] = (uint8_t)(1u + nd->first + k);
         it->spent_amount = nd->spent_amount;
         memcpy(it->spent_script, nd->spent_script, 34);
-        it->tx_len = nd->tx_len;
-        memcpy(it->tx, nd->tx, nd->tx_len);
+        if (!gz_sign_item_set_tx(&r->def, (uint16_t)n, nd->tx, nd->tx_len)) return 0;
     }
     for (uint16_t j = 0; j < ZD_PS.n; j++, n++) {
         const gz_payout_t *q = &ZD_PS.p[j];
@@ -5837,8 +5835,7 @@ static size_t zd_items(gz_sign_round_t *r, const uint8_t (*scripts)[34])
         for (uint16_t k = 0; k < q->count; k++) it->signers[1 + k] = (uint8_t)(1u + q->first + k);
         it->spent_amount = q->spent_amount;
         memcpy(it->spent_script, q->spent_script, 34);
-        it->tx_len = (uint16_t)len;
-        memcpy(it->tx, ZD_BUF, len);
+        if (!gz_sign_item_set_tx(&r->def, (uint16_t)n, ZD_BUF, len)) return 0;
     }
     return n;
 }
@@ -5917,7 +5914,8 @@ static void zd_gate_at(uint32_t seat)
         scripts[m][0] = 0x51; scripts[m][1] = 0x20;
         memcpy(scripts[m] + 2, parts[m + 1].factory_key + 1, 32);
     }
-    CHECK(gz_tree_params_profile(&s->lobby.m.terms, 3, GZ_TREE_PROFILE_D2, &prm) == GZ_TREE_P_OK);
+    /* a new design-2 proposal is spare rule 1 (B0-3): T1 at 3 members, R1(root) = 305,200 (terms.md 12 test 24) */
+    CHECK(gz_tree_params_rule(&s->lobby.m.terms, 3, GZ_TREE_PROFILE_D2, GZ_TREE_SPARE_RULE_1, &prm) == GZ_TREE_P_OK);
     memset(&pr, 0, sizeof pr);
     pr.purpose = 1;
     pr.participants = parts;
@@ -6034,9 +6032,9 @@ static void zd_gate_at(uint32_t seat)
         CHECK(zd_reserve(c, r, &na) == 0 && na == 0);
         r->id[0] ^= 1;
         /* its own leaf not the round's item (one byte): refused before any reservation */
-        r->def.items[leaf].tx[r->def.items[leaf].tx_len - 1] ^= 1;
+        gz_sign_item_txw(&r->def, (uint16_t)leaf)[r->def.items[leaf].tx_len - 1] ^= 1;
         CHECK(zd_reserve(c, r, &na) == 0 && na == 0);
-        r->def.items[leaf].tx[r->def.items[leaf].tx_len - 1] ^= 1;
+        gz_sign_item_txw(&r->def, (uint16_t)leaf)[r->def.items[leaf].tx_len - 1] ^= 1;
         s->key_epoch = was_epoch;
     }
 
@@ -6063,7 +6061,7 @@ static void zd_gate_at(uint32_t seat)
                        !memcmp(a->signers, b->signers, b->n_signers) && a->spent_amount == b->spent_amount &&
                        !memcmp(a->spent_script, b->spent_script, 34) && a->has_merkle_root == b->has_merkle_root &&
                        (!b->has_merkle_root || !memcmp(a->merkle_root, b->merkle_root, 32)) && a->tx_len == b->tx_len &&
-                       !memcmp(a->tx, b->tx, b->tx_len);
+                       !memcmp(gz_sign_item_tx(&def, i), gz_sign_item_tx(&r->def, i), b->tx_len);
             CHECK(same);
             if (!same) printf("  zd_gate_at(%u): item %u differs\n", (unsigned)seat, (unsigned)i);
         }
@@ -6139,13 +6137,14 @@ static void zd_gate_at(uint32_t seat)
     {
         static const struct { int item_from_end; size_t at; } bytes[] = {{1, 60}, {0, 0}, {-1, 50}};
         for (size_t b = 0; b < sizeof bytes / sizeof bytes[0]; b++) {
-            gz_sign_item_t *it = bytes[b].item_from_end > 0  ? &r->def.items[r->def.n_items - 1]
-                               : bytes[b].item_from_end == 0 ? &r->def.items[ZD_T.n_nodes]
-                                                             : &r->def.items[ZD_T.n_nodes - 1];
+            uint16_t ix = bytes[b].item_from_end > 0  ? (uint16_t)(r->def.n_items - 1)
+                        : bytes[b].item_from_end == 0 ? (uint16_t)ZD_T.n_nodes
+                                                      : (uint16_t)(ZD_T.n_nodes - 1);
+            gz_sign_item_t *it = &r->def.items[ix];
             size_t at = bytes[b].at ? bytes[b].at : (size_t)it->tx_len - 20u;
-            it->tx[at] ^= 1;
+            gz_sign_item_txw(&r->def, ix)[at] ^= 1;
             CHECK(gz_c_zb_credit(c, t.scope, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
-            it->tx[at] ^= 1;
+            gz_sign_item_txw(&r->def, ix)[at] ^= 1;
         }
     }
     CHECK(gz_c_zb_credit(c, t.scope, &fo, 0, 1, &p) == GZ_ZB_OK && p == GZ_PROFILE_DESIGN2);
@@ -6857,6 +6856,34 @@ static void test_d2_design_check(void)
  * and, with no tip in this world, proposes nothing. A restart takes no new index and raises the floor from the journal even
  * when the allocator was rolled back; an allocator that gives an index below the floor is refused, so no index
  * is ever given twice. Kills payout-above-floor, payout-floor-load. */
+/* B9b (journal.md 8.3; d2-open.md 3.1 M-a): the guard record in the batch of node n's payout_index record of
+ * `index`: format 2 (its length), payout_high equal to `index`, and a counter above every guard record of an
+ * earlier batch. 1 if so. */
+static int payout_batch_guard(int n, uint32_t index)
+{
+    uint64_t before = 0;
+    for (size_t i = 0; i < N[n].n_batches; i++) {
+        const gz_record_t *pi = NULL, *g = NULL;
+        for (size_t k = 0; k < N[n].batches[i].n; k++) {
+            const gz_record_t *r = &N[n].batches[i].recs[k];
+            gz_bytes_t ix;
+            if (r->type == GZ_REC_PAYOUT_INDEX && gz_rec_find(r->bytes, 4, &ix) == 1 && ix.len == 4 &&
+                gz_get_u32(ix.data) == index)
+                pi = r;
+            if (r->type == GZ_RECORD_GUARD) g = r;
+        }
+        if (!pi) {
+            if (g && g->bytes.len >= 50) before = gz_get_u64(g->bytes.data + 40);
+            continue;
+        }
+        if (!g || g->bytes.len < 58) return 0;
+        size_t ne = gz_get_u16(g->bytes.data + 48);
+        return g->bytes.len == 58 + 8 * ne + 4 && gz_get_u32(g->bytes.data + 58 + 8 * ne) == index &&
+               gz_get_u64(g->bytes.data + 40) > before;
+    }
+    return 0;
+}
+
 static void test_d2_payout(void)
 {
     terms_t t, tb, ti;
@@ -6892,6 +6919,7 @@ static void test_d2_payout(void)
         CHECK(N[n].n->np.payout_next == exp + 1);
         CHECK(batch_with(n, pr, 2) && h_records_of(&N[n], GZ_REC_PAYOUT_INDEX) == 1);
         CHECK(said(n, 0, "payout-index scope=") == 1);
+        CHECK(payout_batch_guard(n, exp) && N[n].n->np.payout_high == exp);   /* B9b: payout_high in that batch */
     }
     /* the host's seats hold the three scripts */
     {
@@ -6926,6 +6954,7 @@ static void test_d2_payout(void)
     w_run(4000, 100);
     CHECK(slot(1, &tb) && slot(1, &tb)->lobby.m.payout_records == 1 && slot(1, &tb)->lobby.m.payout_index == 6);
     CHECK(member_ready(1, &tb) == 1 && N[1].n->np.payout_next == 7);
+    CHECK(payout_batch_guard(1, 6) && N[1].n->np.payout_high == 6);
     /* an INTERIM lobby: no take, no record */
     {
         int calls = PAY_CALLS[2];
@@ -6972,6 +7001,15 @@ static void test_d2_payout(void)
             CHECK(gz_ls_load_record(N[1].n, &r) == GZ_ERR_CORRUPT && N[1].n->np.payout_next == 7);
             gz_put_u32(b + off, GZ_LOBBY_PAYOUT_INDEX_END - 1);
             CHECK(gz_ls_load_record(N[1].n, &r) == GZ_OK && N[1].n->np.payout_next == GZ_LOBBY_PAYOUT_INDEX_END);
+            /* B9b: and payout_high with it, so the next guard written holds no less than the journal names */
+            CHECK(N[1].n->np.payout_high == GZ_LOBBY_PAYOUT_INDEX_END - 1);
+            /* a journal naming index 0 (no allocator of this program gives it, but the record allows it) still
+             * raises the floor past it, though payout_high 0 means none: 0 is never given again (kills
+             * payout-floor-load, which B9b's payout_high raise covers for every other index) */
+            N[1].n->np.payout_next = 0;
+            N[1].n->np.payout_high = 0;
+            gz_put_u32(b + off, 0);
+            CHECK(gz_ls_load_record(N[1].n, &r) == GZ_OK && N[1].n->np.payout_next == 1 && N[1].n->np.payout_high == 0);
         }
     }
     w_free(3);

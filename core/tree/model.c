@@ -117,6 +117,8 @@ typedef struct {
     const gz_tree_crypto_t *cr;
     gz_tree_t *t;
     gz_tree_b_err_t err;
+    int rule1;                  /* spare rule 1 (terms.md 4.2a): sized bottom-up */
+    uint64_t stock;             /* its S_min(R) */
 } bld_t;
 
 static uint32_t height_less(uint32_t E, uint32_t off) { return E > off ? E - off : 0; }
@@ -188,7 +190,7 @@ static int subtree(bld_t *b, uint32_t first, uint32_t count, int parent, uint32_
     if (!leaf) {
         uint32_t sizes[16], k, j, off = first;
         int ko_idx, child_first[16];
-        uint64_t budget, per, rem;
+        uint64_t budget, per, rem, need[16];
         k = tr_children(in->levels, in->n_levels, count, depth, sizes);
         if (k == 0) { b->err = GZ_TREE_B_SPLIT; return 0; }
         /* Every interior node must be fixed (kickoff-only): fixed_levels = D. */
@@ -200,19 +202,34 @@ static int subtree(bld_t *b, uint32_t first, uint32_t count, int parent, uint32_
         budget = input - cost;
         per = budget / k;
         rem = budget - per * k;
+        if (b->rule1) {
+            /* Spare rule 1: output j is exactly R1(child j), and they add up
+             * to the budget exactly (the import's child_budgets_for). */
+            uint64_t sum = 0;
+            for (j = 0; j < k; j++) {
+                if (!tr_requirement_r1(in->levels, in->n_levels, sizes[j], depth + 1, in->capacity, b->stock, rate,
+                                       &need[j])) {
+                    b->err = GZ_TREE_B_RULE1_FUNDING;
+                    return 0;
+                }
+                sum += need[j];                      /* each at most 2.1e15 */
+            }
+            if (sum != budget) { b->err = GZ_TREE_B_RULE1_FUNDING; return 0; }
+        } else {
+            for (j = 0; j < k; j++) need[j] = per + (j == k - 1 ? rem : 0);
+        }
         for (j = 0; j < k; j++) {
             child_first[j] = t->n_nodes;
-            if (!subtree(b, off, sizes[j], ko_idx, j, depth + 1, per + (j == k - 1 ? rem : 0))) return 0;
+            if (!subtree(b, off, sizes[j], ko_idx, j, depth + 1, need[j])) return 0;
             off += sizes[j];
         }
         for (j = 0; j < k; j++)
-            add_output(&t->node[ko_idx], GZ_OUT_CHILD, per + (j == k - 1 ? rem : 0),
-                       t->node[child_first[j]].spent_script, 34);
+            add_output(&t->node[ko_idx], GZ_OUT_CHILD, need[j], t->node[child_first[j]].spent_script, 34);
         add_output(&t->node[ko_idx], GZ_OUT_ANCHOR, anchor, P2A, 4);
         return 1;
     } else {
         int ko_idx, st_idx;
-        uint64_t ko_out, total, per, leaf_cost;
+        uint64_t ko_out, total, per, leaf_cost, chan, spare;
         gz_tree_node_t *s;
         uint8_t lmerkle[32], linternal[32], lkey[32], lscript[34];
         uint32_t csv = in->lstock_csv ? in->lstock_csv : GZ_TREE_LSTOCK_DEFAULT;
@@ -230,7 +247,18 @@ static int subtree(bld_t *b, uint32_t first, uint32_t count, int parent, uint32_
         s->spent_amount = ko_out;
         total = ko_out > leaf_cost ? ko_out - leaf_cost : 0;
         per = total / 2;
-        if (per < GZ_TREE_DUST_SAT) { b->err = GZ_TREE_B_DUST; return 0; }
+        if (b->rule1) {
+            /* Spare rule 1: the channel exactly c, the spare the rest, which
+             * the bottom-up sizing makes S_min(R) (the import's
+             * leaf_output_amounts with member capacities: below 546 refused). */
+            if (total < in->capacity || total - in->capacity < GZ_TREE_DUST_SAT) { b->err = GZ_TREE_B_DUST; return 0; }
+            chan = in->capacity;
+            spare = total - in->capacity;
+        } else {
+            if (per < GZ_TREE_DUST_SAT) { b->err = GZ_TREE_B_DUST; return 0; }
+            chan = per;
+            spare = per + (total - per * 2);
+        }
         timelock_leaf(csv, 0xb2, in->host_key, lmerkle);
         if (!b->cr->agg_tweak(b->cr->ctx, in->host_key, in->member_keys + first, 1, lmerkle, linternal, lkey)
             || !tr_eq(linternal, s->internal, 32)) {
@@ -240,8 +268,8 @@ static int subtree(bld_t *b, uint32_t first, uint32_t count, int parent, uint32_
         p2tr(lscript, lkey);
         s->lstock_csv = csv;
         memcpy(s->lstock_merkle, lmerkle, 32);
-        add_output(s, GZ_OUT_CHANNEL, per, s->spent_script, 34);
-        add_output(s, GZ_OUT_LSTOCK, per + (total - per * 2), lscript, 34);
+        add_output(s, GZ_OUT_CHANNEL, chan, s->spent_script, 34);
+        add_output(s, GZ_OUT_LSTOCK, spare, lscript, 34);
         add_output(s, GZ_OUT_ANCHOR, anchor, P2A, 4);
         t->leaf_state[first] = (uint16_t)st_idx;
         return 1;
@@ -289,6 +317,12 @@ gz_tree_b_err_t gz_tree_build(const gz_tree_build_in_t *in, const gz_tree_crypto
         return GZ_TREE_B_ARGUMENT;
     if (in->profile != 0 && in->profile != GZ_TREE_PROFILE_INTERIM && in->profile != GZ_TREE_PROFILE_D2)
         return GZ_TREE_B_ARGUMENT;
+    /* Spare rule 1: design 2 only, every capacity at least 546 and at most the
+     * import's bound (factory_set_member_capacities). */
+    if (in->spare_rule != GZ_TREE_SPARE_RULE_0
+        && (in->spare_rule != GZ_TREE_SPARE_RULE_1 || in->profile != GZ_TREE_PROFILE_D2
+            || in->capacity < GZ_TREE_DUST_SAT || in->capacity > GZ_TREE_CAPACITY_MAX))
+        return GZ_TREE_B_ARGUMENT;
     memset(t, 0, sizeof *t);
     t->n_members = in->n_members;
     if (!gz_tree_split(in->levels, in->n_levels, in->n_members, depths)) return GZ_TREE_B_SPLIT;
@@ -306,6 +340,19 @@ gz_tree_b_err_t gz_tree_build(const gz_tree_build_in_t *in, const gz_tree_crypto
     if (!cr->agg_tweak(cr->ctx, in->host_key, in->member_keys, in->n_members, NULL, t->funding_internal, out_key))
         return GZ_TREE_B_CRYPTO;
     b.in = in; b.cr = cr; b.t = t; b.err = GZ_TREE_B_OK;
+    b.rule1 = in->spare_rule == GZ_TREE_SPARE_RULE_1;
+    b.stock = 0;
+    if (b.rule1) {
+        /* The funding output must be exactly what the root needs (the import's
+         * factory_build_tree with member capacities), checked before any node. */
+        uint64_t need;
+        b.stock = gz_tree_spare_min(in->tree_feerate);
+        if (b.stock == GZ_TREE_FEE_INVALID
+            || !tr_requirement_r1(in->levels, in->n_levels, in->n_members, 0, in->capacity, b.stock, in->tree_feerate,
+                                  &need)
+            || need != in->funding_amount)
+            return GZ_TREE_B_RULE1_FUNDING;
+    }
     if (!subtree(&b, 0, in->n_members, -1, 0, 0, in->funding_amount)) return b.err ? b.err : GZ_TREE_B_SPLIT;
     for (i = 0; i < t->n_nodes; i++) {
         gz_tree_node_t *n = &t->node[i];

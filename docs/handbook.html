@@ -63,6 +63,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c1-6-how-sure-we-are" title="6. How sure we are">6. How sure we are</a>
 <a class="sec" href="#c1-7-risks-we-are-carrying" title="7. Risks we are carrying">7. Risks we are carrying</a>
 <a class="sec" href="#c1-8-practical-facts" title="8. Practical facts">8. Practical facts</a>
+<a class="sec" href="#c1-9-end-date-races-who-can-spend-what-and-" title="9. End-date races: who can spend what, and what is at stake">9. End-date races: who can spend what, and what is at stake</a>
 <a class="ch" href="#c2">Plan</a>
 <a class="sec" href="#c2-mission" title="Mission">Mission</a>
 <a class="sec" href="#c2-what-it-is" title="What it is">What it is</a>
@@ -427,9 +428,9 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c31-4-permanent-rules-met-while-marking-left" title="4. Permanent rules met while marking, left unmarked">4. Permanent rules met while marking, left unmarked</a>
 <a class="sec" href="#c31-5-decisions" title="5. Decisions">5. Decisions</a></nav>
 <main>
-<p class="lead">Every project document in one file. Closed, it is a list of contents; open a line to read that part, or use "Open all" for the complete text. Built on 2026-12-16 from the repository's documents. The illustrated summary with diagrams is <a href="design.html">design.html</a>.</p>
+<p class="lead">Every project document in one file. Closed, it is a list of contents; open a line to read that part, or use "Open all" for the complete text. Built on 2026-12-17 from the repository's documents. The illustrated summary with diagrams is <a href="design.html">design.html</a>.</p>
 <section class="chapter" id="c1"><h2>Start here</h2><p class="desc">Terms, facts, decisions in force, and how sure we are of each claim.</p><p class="file">Gazpacho knowledge base · <code>docs/KNOWLEDGE-BASE.md</code></p>
-<div class="intro"><p>The single place to start. It gathers what has been learned and decided, says how sure we are of each thing, and points to the document that holds the detail. Updated 2026-11-12. Update it whenever a decision is made or a fact is checked.</p></div>
+<div class="intro"><p>The single place to start. It gathers what has been learned and decided, says how sure we are of each thing, and points to the document that holds the detail. Updated 2026-11-12; section 9 added 2026-12-17. Update it whenever a decision is made or a fact is checked.</p></div>
 <details id="c1-1-where-everything-is"><summary>1. Where everything is</summary><div class="body"><div class="tw"><table>
 <thead>
 <tr>
@@ -481,6 +482,10 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <tr>
 <td>The spare (the host's liquidity stock in a leaf): what it is for, how it works, who pays on every path, OD-16 (b)</td>
 <td><code>design-2026-12/SPARE-LIQUIDITY.md</code></td>
+</tr>
+<tr>
+<td>End-date races: which outputs two parties can spend after the end date, what is at stake, and what each fee bid risks</td>
+<td>Section 9 below</td>
 </tr>
 <tr>
 <td>How a factory forms</td>
@@ -640,7 +645,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li>The host funds everything. Members start at zero and are paid in over Lightning.</li>
 <li>A tree of pre-signed transactions gives each member an exit that needs nobody's help.</li>
 <li>Upper layers can be re-signed to move the host's spare liquidity between members. Leaves near the bottom need only a few members online to change.</li>
-<li>When a factory expires, members are meant to receive everything and the host nothing ("inversion of the timeout default"), which makes keeping the service running the host's financial duty.</li>
+<li>When a factory expires, members are meant to receive everything and the host nothing ("inversion of the timeout default"), which makes keeping the service running the host's financial duty. That applies to what the host has not resolved by then: an on-time host closes, rotates or forces members out before the end date and keeps its money. After the end date a late host's transactions and the members' payouts are both valid on the same outputs. The designer signs both on purpose; the race is his penalty on a late host, not a contest over a member's balance (section 9, checked first-hand 2026-12-17).</li>
 <li>Factories last about 30 days plus about 3 days of winding down. A new one starts daily. Members move to a new factory by paying across over Lightning.</li>
 <li>A payment's final deadline must be at least the tree's total exit delay plus a margin.</li>
 <li>Arity 2 is suggested near the leaves, wider higher up, and fixed (stateless) near the root.</li>
@@ -841,6 +846,132 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <li>Nothing is posted publicly, and nothing public is started, without the owner's say.</li>
 <li>The build server allows each agent one SSH connection per 60 seconds. Long jobs (mutation runs, scale checks) are started detached and their results read later, not held open over a connection. (Found 12 Nov)</li>
 </ul></div></details>
+<details id="c1-9-end-date-races-who-can-spend-what-and-"><summary>9. End-date races: who can spend what, and what is at stake</summary><div class="body"><p>Added 2026-12-17 (job kbclean). Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Checked first-hand against the designer's posts (<code>delvingbitcoin.org/raw/1143/26</code>, <code>/1143/16</code>, <code>/1242/1</code>, fetched 2026-12-17, cited as [S topic/post:line]) and against the exit engine on main (<code>core/exit/exit_engine.c</code>, <code>core/gazpacho/include/gazpacho/feecap.h</code>). Nothing here changes a rule; the rules are in <code>spec/exit.md</code> 3.1, 5.4, 6.4 and <code>spec/terms.md</code> 4.2a.</p>
+<p><strong>The short version.</strong>
+- <strong>Two valid spends of one output after the end date E are the designer's intent, not an accident.</strong> Instead of the host's <code>L &amp; CLTV</code> branch, "the signatories sign an <code>nLockTime</code>d transaction that sends the funds to the clients", so each such output has "<strong><em>two</em></strong> transactions signed" [S 1143/26:11-14]. He applies the same to the channel itself: the timeout transaction competes with the host's commitment and so "forces the LSP to publish its commitment transaction before the end-of-lifetime" [S 1242/1:424-442].
+- <strong>The race is a penalty on a late host.</strong> "the LSP <strong><em>must</em></strong> initiate the unilateral exit itself, <em>and</em> pay for the confirmation of those nodes, or else it risks loss of all funds still locked in that part of the sub-tree" [S 1143/26:18]. He expects members to win it from their own outputs: "they can trivially fee-bump this alternate timeout transaction to any level" [S 1143/26:16]. A punctual host has finished before block E + 1 (<code>spec/exit.md</code> 4.4), and then nothing overlaps.
+- <strong>A member's balance b is safe whoever wins an end-date race</strong>, before its own fees: the host's path ends in its current commitment, which pays b, and the payouts pay at least the capacity. What changes hands is the late host's penalty: the capacity less b, the spare, and the pre-signed fees saved [R; <code>spec/exit.md</code> 4.4 "Whom the end date deters"; <code>THREAT-MODEL-2.md</code> B-28].
+- <strong>Only two contests are over the member's own money</strong>, and both are Lightning's own: a revoked host commitment (answered by the penalty within the watch interval) and an incoming payment's output on chain (the claim against the host's timeout, where replacement cycling applies).
+- <strong>The spare is the host's money in substance</strong>, its liquidity stock [S 1242/1:173]. A member receives it only as part of a late host's penalty. Under spare rule 1 it is 799 sat, of which its payout pays 546 (<code>spec/terms.md</code> 4.2a); under rule 0, which the builder still uses until B0-3 is built, it copies the channel (100,253 sat in T1-4), which is what made its race worth fighting.</p>
+<p><strong>The table.</strong> T1-4 (4 members, <code>channel_sat</code> 100,000, depth 2, R = 0.1 sat/vB), spare rule 1 unless stated. "Bids against" says what a member's fee bid in that race can cost it, from the code on main.</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>#</th>
+<th>Output</th>
+<th>Spend 1 (who, from when)</th>
+<th>Spend 2 (who, from when)</th>
+<th>Both valid when</th>
+<th>At stake</th>
+<th>Designer has it?</th>
+<th>Member's bid on main</th>
+<th>Bids against</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>O1</td>
+<td>Funding output</td>
+<td>Root kickoff (anyone holding it, any time)</td>
+<td>Distribution transaction (any member, block E + 1)</td>
+<td>After E, nothing published</td>
+<td>The members' surplus above their capacities: the host's penalty</td>
+<td>Yes [S 1242/1:331-332, :351-384]</td>
+<td>The distribution or payout package; its child at most the gain over the next payout down (<code>pay_gain</code>), a few hundred sat</td>
+<td>The penalty only</td>
+</tr>
+<tr>
+<td>O2</td>
+<td>A kickoff output into a child kickoff</td>
+<td>Child kickoff (any time)</td>
+<td>Its payout (block E + 1)</td>
+<td>After E, the host stopped part way</td>
+<td>The same</td>
+<td>Yes on fixed levels, "at each transaction output of the tree" [S 1242/1:351]; none where a kickoff feeds a replaceable state [S 1242/1:692]. 1.0.0 has no replaceable states</td>
+<td>As O1</td>
+<td>The penalty only</td>
+</tr>
+<tr>
+<td>O3</td>
+<td>Leaf kickoff output (K = 1)</td>
+<td>Leaf transaction (host or member, any time)</td>
+<td>Kickoff payout (the member, block E + 1; OD-1 (a), <code>KICKOFF-PAYOUT.md</code>)</td>
+<td>After E, the host published down to the leaf kickoff and stopped, or races late</td>
+<td>101,056 − b, the host's penalty: if the leaf transaction wins the member still gets at least b</td>
+<td>Disputed: a deviation from his timed construction [S 1242/1:692]; his timeout-sig-tree rule [S 1242/1:351] for 1.0.0's fixed leaf (<code>INVERSION-PLACEMENT.md</code> 0). Q-KB-4</td>
+<td>Ceiling a quarter of the <strong>whole</strong> payout, 25,264 (<code>pay_vs_leaf</code>); the fee cap judges it against 101,056 − b (D-b012-14)</td>
+<td><strong>The penalty, and in two cases the member's own balance:</strong> with b known to the engine, only when b &gt; 91,069 (the penalty is then below the 9,987-sat bid the fee cap allows), by at most the cap less the penalty; for 75,792 &lt; b ≤ 91,069 a bid above the penalty is over the cap and the person is asked. With b unknown to the engine (after a start, until the channel tells it), when b &gt; 75,792, up to 25,264, over the cap too. Q-KB-1</td>
+</tr>
+<tr>
+<td>O4</td>
+<td>Channel output</td>
+<td>Host's current commitment (any time)</td>
+<td>Channel payout (the member, block E + 1)</td>
+<td>After E, the host forces late</td>
+<td>100,000 − b, the host's penalty: the commitment pays b</td>
+<td>Yes [S 1242/1:424-442]</td>
+<td>At most the gain, payout less b (<code>pay_gain</code>, K_CHAN); none while b is unknown</td>
+<td>The penalty only (up to all of it, unasked over the cap: Q-KB-3)</td>
+</tr>
+<tr>
+<td>O5</td>
+<td>The spare</td>
+<td>Host alone, 144 blocks after the leaf transaction confirms</td>
+<td>Spare payout (the member, block E + 1)</td>
+<td>Only when the leaf transaction confirmed after E − 144: a late host</td>
+<td>The spare: 546 (rule 1); 100,000 (rule 0)</td>
+<td>Yes: the stock is <code>A&amp;B&amp;L or (L&amp;CSV)</code> and a timeout transaction splits it among clients [S 1242/1:722-731, :802-816; 1242/1:615]</td>
+<td>From the spare payout's own output, at most a tenth of it (<code>pay_stuck</code>; D-b012-26 to 28): 9,999 under rule 0, never under rule 1 (its cap, 54, is below the 351-sat floor of <code>pay_stuck</code>)</td>
+<td>The spare only, never b. Q-KB-2</td>
+</tr>
+<tr>
+<td>O6</td>
+<td>Channel output, old state</td>
+<td>A revoked host commitment (any time)</td>
+<td>The member's penalty</td>
+<td>Whenever the host cheats</td>
+<td><strong>The member's own money</strong></td>
+<td>Lightning itself</td>
+<td>Pre-signed penalty rungs; live re-sign when unlocked (<code>spec/exit.md</code> 5.4 P1)</td>
+<td>Its own money, by necessity</td>
+</tr>
+<tr>
+<td>O7</td>
+<td>An incoming payment's output on chain</td>
+<td>Member's claim with the secret</td>
+<td>Host's timeout claim, after the payment's deadline</td>
+<td>When a payment in flight goes on chain</td>
+<td><strong>The member's own money</strong> (the payment); replacement cycling</td>
+<td>Lightning itself</td>
+<td>Proposed only (#260, open): 25% of the stake, 90% once late (<code>spec/exit.md</code> 5.4)</td>
+<td>Its own money, by necessity (Q-KB-5)</td>
+</tr>
+<tr>
+<td>O8</td>
+<td>Every 240-sat P2A anchor</td>
+<td>Anyone</td>
+<td>Anyone</td>
+<td>Always</td>
+<td>No value; time (a pin delays)</td>
+<td>Yes, the design relies on keyless anchors</td>
+<td>The anchor-only child, or the own-output bump</td>
+<td>Time only</td>
+</tr>
+</tbody>
+</table></div>
+<p>A cooperative close or a rotation before E needs everyone's signature, so it is never signed against anyone.</p>
+<p><strong>Misreadings to avoid</strong> (each corrected where it appeared, listed in the pull request that added this section):
+- "The designer intends no two valid spends of one output." Wrong: see O1, O2, O4, O5. What he excludes is an end-date spend on a kickoff output that feeds a replaceable state [S 1242/1:692].
+- "Fee wars over the member's own balance are inherent to the design." Wrong: end-date races are over the host's penalty; only O6 and O7 contest the member's money. One of our own rules can still spend the member's balance at O3 (Q-KB-1).
+- "The spare is the member's money." Wrong: it is the host's stock; a member gets it only from a late host. Under rule 1 it is 546 sat at its payout.
+- "The host has nothing to gain from stalling at the end date." Wrong: it keeps its penalty if its own transactions confirm first (<code>spec/exit.md</code> 5.5, corrected).
+- "The member then claims at least its capacity" when the host races (<code>THREAT-MODEL-2.md</code> B-12, corrected): at least b; the capacity only if no host commitment confirms.</p>
+<p><strong>Open questions for the owner (rule level; nothing changed here).</strong>
+- <strong>Q-KB-1.</strong> The kickoff payout's bid ceiling is a quarter of its whole value (<code>spec/exit.md</code> 6.4 step 2; <code>KICKOFF-PAYOUT.md</code> 4 (a)), not of the host's penalty (101,056 − b). It spends the member's own balance unasked in two cases. With b known to the engine: only for b &gt; 91,069 (101,056 less the 9,987-sat bid the 10,000-sat fee cap leaves after the payout's 13-sat fee), and by at most 9,987 − (101,056 − b); for 75,792 &lt; b ≤ 91,069 any bid above the penalty is over the cap and not below it, so the person is asked (FC-3). With b unknown to the engine (after a start, until the channel tells it): for b &gt; 75,792, up to 25,264, over the cap too, since the fee cap then judges against the whole payout. (Corrected in review rev288a M1.) Bound it by the penalty (the owner page's A1 (a))?
+- <strong>Q-KB-2.</strong> The spare's climbing bid (D-b012-26, -27, -28) spends up to 9,999 sat unasked to win a rule-0 spare and is inert under rule 1. Remove it once rule 1 is built (Decision C on the owner's page), or bound it by A1?
+- <strong>Q-KB-3.</strong> At O4 (and O1, O2) the bid may reach the whole penalty, unasked over the fee cap while below it (FC-2): up to 69,999 sat to win a 70,000 penalty at b = 30,000, leaving the member about b. No member money is lost, but sats are burned for little. A share limit (A1)?
+- <strong>Q-KB-4.</strong> Is the kickoff payout a deviation from the designer or his rule for a fixed leaf? <code>KICKOFF-PAYOUT.md</code> 2 and <code>INVERSION-PLACEMENT.md</code> 0 read it differently; the mechanics do not depend on it.
+- <strong>Q-KB-5.</strong> #260's 25% / 90% budget for payment claims is the one deliberate bid against the member's own money (Decision D on the owner's page).</p></div></details>
 </section>
 <section class="chapter" id="c2"><h2>Plan</h2><p class="desc">The mission, the decisions in force in one table, and the milestones.</p><p class="file">Gazpacho wallet: plan · <code>docs/PLAN.md</code></p>
 <div class="intro"><p>Updated 2026-11-12. This is the short plan. The reasoning and detail live in the documents listed at the end.</p></div>
@@ -7406,13 +7537,13 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <tr>
 <td>Spare rule 1, the minimum spare</td>
 <td><code>spec/terms.md</code> 4.2a; <code>spec/messages.md</code> 7.2 record 52; <code>spec/safety-rule.md</code> C8</td>
-<td>Spec merged (#234); code not built</td>
+<td>Spec merged (#234); built 2026-12-17 (B0-3's rule-1 pull request; owed: <code>terms.md</code> 12 tests 26, 27, 30 to 39)</td>
 <td>Slice 2, balance gate B0-3 (<code>docs/SLICE-2-PLAN.md</code> 0)</td>
 </tr>
 <tr>
 <td>#215's kickoff payout (the M2 fix, B0-3's gate)</td>
 <td><code>spec/exit.md</code> 3.1, 5.10; <code>KICKOFF-PAYOUT.md</code></td>
-<td>Spec merged, owner OD-1 (a); code not built</td>
+<td>Spec merged, owner OD-1 (a); built (B0-1, #247)</td>
 <td>Slice 2, with B0-3</td>
 </tr>
 <tr>
@@ -7750,7 +7881,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>B-12</td>
 <td>Host</td>
 <td><strong>Races the end-date payout</strong>: publishes the next tree transaction or its own commitment at E so the payout above it becomes invalid, hoping the member does not follow</td>
-<td>Every payout down the path is signed at setup (EX 3.1); the member's engine follows the path and claims at least its capacity (EX 11.1 items 1 and 2)</td>
+<td>Every payout down the path is signed at setup (EX 3.1); the member's engine follows the path and claims at least its balance b: its capacity when no host commitment confirms, b when the host's current commitment wins (EX 11.1 items 1 and 2; HH-7). What a winning host keeps is its own lateness penalty, the capacity less b and the spare (B-28); the member's balance is not at stake (kbclean, 2026-12-17: "at least its capacity" corrected)</td>
 <td>PLANNED (simulator tests, EX 11.1)</td>
 <td>before balances</td>
 <td>Critical if wrong</td>
@@ -9762,7 +9893,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <tr>
 <td><code>spec/exit.md</code> 5.5</td>
 <td>"the host has nothing to gain from stalling a member at the end date"</td>
-<td>True for the balance; add the late host outbidding or pinning the payout after E (B-28)</td>
+<td>True for the balance; add the late host outbidding or pinning the payout after E (B-28). <strong>Done</strong> (kbclean, 2026-12-17)</td>
 </tr>
 <tr>
 <td><code>docs/THREAT-MODEL.md</code> 2.4</td>
@@ -15388,7 +15519,7 @@ docs/      plan, assessment, user guides
 {
  "about": "Not displayed. Sources and conventions for readers working from this file alone. The full text of every document is in the page itself, inside the collapsed sections.",
  "repository": "https://github.com/gazpacho-wallet/gazpacho",
- "built": "2026-12-16",
+ "built": "2026-12-17",
  "wording": "Say host (the papers say LSP) and member (client). Never say staking; say hosting, providing liquidity, fees.",
  "authoritative": "The Markdown files in the repository. This page is generated from them by tools/build-handbook.py.",
  "chapters": [

@@ -22,7 +22,10 @@
 
 #include <secp256k1_schnorrsig.h>
 
+#ifndef CM                      /* the paid-close variants build with more (CMakeLists: close_round_paid16, 64) */
 #define CM 3                    /* members */
+#endif
+_Static_assert(CM + 1 <= H_MAX && CM + 1 <= W_MAX_NODES, "the harness holds every party");
 #define CP (CM + 1)
 
 /* The factory as every party holds it. */
@@ -208,8 +211,7 @@ static uint16_t c_def(const gz_rmsg_propose_t *pr, const gz_close_tx_t *t, gz_si
     for (uint8_t s = 0; s < it->n_signers; s++) it->signers[s] = s;
     it->spent_amount = pr->p.funding_amount;
     memcpy(it->spent_script, pr->p.funding_script, 34);
-    it->tx_len = (uint16_t)t->len;
-    memcpy(it->tx, t->tx, t->len);
+    if (!gz_sign_item_set_tx(out, 0, t->tx, t->len)) return 9;
     if (C_BAD_DEF == 2) {
         /* a second transaction for everyone to sign: it spends the close's output 0 */
         gz_close_in_t in2;
@@ -227,8 +229,7 @@ static uint16_t c_def(const gz_rmsg_propose_t *pr, const gz_close_tx_t *t, gz_si
         *i2 = *it;
         i2->spent_amount = t->host_sat;
         memcpy(i2->spent_script, pr->close_host_script, 34);
-        i2->tx_len = (uint16_t)t2.len;
-        memcpy(i2->tx, t2.tx, t2.len);
+        if (!gz_sign_item_set_tx(out, 1, t2.tx, t2.len)) return 9;
         out->n_items = 2;
     }
     return 0;
@@ -303,7 +304,7 @@ static uint16_t c_may_sign(void *ctx, const gz_sign_round_t *r)
     c_proposal(&pr, &q);
     uint16_t why = gz_close_member_check(&V[g].m, &q, &t, &cc);
     if (why) return why;
-    if (t.len != r->def.items[0].tx_len || memcmp(t.tx, r->def.items[0].tx, t.len) != 0) return 2;
+    if (t.len != r->def.items[0].tx_len || memcmp(t.tx, gz_sign_item_tx(&r->def, 0), t.len) != 0) return 2;
     return 0;
 }
 
@@ -401,7 +402,7 @@ static size_t c_signed(harness_t *h, uint16_t attempt, uint8_t *out, size_t cap)
 {
     gz_sign_round_t *r = c_round(h, 0, attempt);
     if (!r || r->state != GZ_SIGN_ROUND_DONE) return 0;
-    return gz_sign_tx_attach(r->def.items[0].tx, r->def.items[0].tx_len, r->final_sig[0], out, cap);
+    return gz_sign_tx_attach(gz_sign_item_tx(&r->def, 0), r->def.items[0].tx_len, r->final_sig[0], out, cap);
 }
 
 /* Output v of a transaction's bytes. */
@@ -453,7 +454,7 @@ static void test_all_sign_interim(void)
         CHECK(V[g].builds == 1 && V[g].may_signs == 1);
         /* every member signed the host's close byte for byte */
         CHECK(r && r->def.items[0].tx_len == c_round(&h, 0, 1)->def.items[0].tx_len &&
-              memcmp(r->def.items[0].tx, c_round(&h, 0, 1)->def.items[0].tx, r->def.items[0].tx_len) == 0);
+              memcmp(gz_sign_item_tx(&r->def, 0), gz_sign_item_tx(&c_round(&h, 0, 1)->def, 0), r->def.items[0].tx_len) == 0);
         CHECK(h_count_kind(&h, g, GZ_SIGN_MSG_ACK) == 0);   /* a close waits on no ack */
     }
     CHECK(all_out(&h));
@@ -512,6 +513,57 @@ static void test_all_sign_design2(void)
     CHECK(c_output(stx, n, 2, &a, spk, &sl) && a == C_FUNDING - 1000 - 2000 - 240 - 21 && memcmp(spk, C_HOST_SCRIPT, 34) == 0);
     CHECK(c_output(stx, n, 3, &a, spk, &sl) && a == 240);
     CHECK(!c_output(stx, n, 4, &a, spk, &sl));
+    for (uint32_t g = 1; g < CP; g++) CHECK(member_outcome(&h, g, GZ_SIGN_OUTCOME_CLOSE_HELD, NULL));
+    h_free(&h);
+}
+
+/* Review A of #281, M-pre-1 (D-s2b-3-1): a cooperative close paying every one of CM members (the paid-close
+ * builds: 16, the first count whose close, 64 + 43 x 17 = 795 bytes, was past an item's old 720, and 64, the
+ * engine's most, 64 + 43 x 65 = 2,859 bytes) is one item, and it signs. Asserted: the round Done at the host
+ * and the close held at every member; the signed close is the rules' close (gz_close_build of the same
+ * amounts, scripts and rate) byte for byte with one 64-byte witness, its final signature verifies against
+ * the funding output, its length is past the old limit, and it pays each member exactly its balance to its
+ * own payout script, the host the rest less the anchor's 240 and the fee. */
+static void test_all_sign_paid(void)
+{
+    harness_t h;
+    uint64_t b[CM], a, sum = 0;
+    uint8_t spk[34], bare[GZ_SIGN_MAX_TX];
+    static uint8_t stx[GZ_SIGN_MAX_TX + 80];
+    gz_close_in_t in;
+    gz_close_tx_t want;
+    size_t sl;
+    for (int i = 0; i < CM; i++) { b[i] = 400u + (uint64_t)i; sum += b[i]; }
+    c_world(b, 1);
+    memset(&in, 0, sizeof in);
+    memcpy(in.funding_txid, C_FUND_TXID, 32);
+    in.funding_vout = 0; in.funding_amount = C_FUNDING; in.n_members = CM; in.amounts = b;
+    in.payout_scripts = (const uint8_t (*)[34])C_PAYOUT;
+    memcpy(in.host_script, C_HOST_SCRIPT, 34);
+    in.feerate = 100;
+    CHECK(gz_close_build(&in, &want) == GZ_CLOSE_OK);
+    printf("  paid close at %d members: %zu bytes (an item's old limit 720, now %d)\n", CM, want.len, GZ_SIGN_MAX_TX);
+    CHECK(want.len == 64u + 43u * (CM + 1u) && want.len > 720u && want.len <= GZ_SIGN_MAX_TX);
+    c_init(&h);
+    CHECK(c_begin(&h, 1) == GZ_OK);
+    h_flush(&h, 4000000);
+    size_t n = c_signed(&h, 1, stx, sizeof stx);
+    CHECK(n == want.len + 68u && gz_sign_tx_verify(w_ctx(), stx, n, C_FUNDING, C_FUND_SCRIPT));
+    if (n == want.len + 68u) {
+        /* version, marker and flag, the body, the witness (1, 64, the signature), the lock time */
+        CHECK(stx[4] == 0 && stx[5] == 1 && stx[n - 70] == 1 && stx[n - 69] == 64);
+        memcpy(bare, stx, 4);
+        memcpy(bare + 4, stx + 6, n - 76);
+        memcpy(bare + (n - 72), stx + (n - 4), 4);
+        CHECK(memcmp(bare, want.tx, want.len) == 0);
+    }
+    for (int i = 0; i < CM; i++)
+        CHECK(c_output(stx, n, (uint32_t)i, &a, spk, &sl) && a == b[i] && sl == 34 && memcmp(spk, C_PAYOUT[i], 34) == 0);
+    CHECK(c_output(stx, n, CM, &a, spk, &sl) && a == want.host_sat && sl == 34 && memcmp(spk, C_HOST_SCRIPT, 34) == 0);
+    CHECK(want.k == CM + 1u && want.vsize == 81u + 43u * (CM + 1u) && want.fee == (want.vsize * 100u + 999u) / 1000u &&
+          want.host_sat + sum + 240u + want.fee == C_FUNDING);                         /* the fee: 0.1 sat/vB */
+    CHECK(c_output(stx, n, CM + 1, &a, spk, &sl) && a == 240u && sl == 4);
+    CHECK(!c_output(stx, n, CM + 2, &a, spk, &sl));
     for (uint32_t g = 1; g < CP; g++) CHECK(member_outcome(&h, g, GZ_SIGN_OUTCOME_CLOSE_HELD, NULL));
     h_free(&h);
 }
@@ -756,7 +808,7 @@ static void test_silent_then_identical_retry(void)
     for (uint32_t g = 1; g < CP; g++) {
         gz_sign_round_t *r1 = c_round(&h, g, 1), *r2 = c_round(&h, g, 2);
         CHECK(V[g].last_n_prior == 1 && r1 && V[g].prior0_len == r1->def.items[0].tx_len &&
-              memcmp(V[g].prior0, r1->def.items[0].tx, V[g].prior0_len) == 0);
+              memcmp(V[g].prior0, gz_sign_item_tx(&r1->def, 0), V[g].prior0_len) == 0);
         CHECK(r2 && r2->state == GZ_SIGN_ROUND_COMPLETE);
         CHECK(r1 && r1->state == GZ_SIGN_ROUND_UNFINISHED);   /* still held: either may confirm */
     }
@@ -767,8 +819,8 @@ static void test_silent_then_identical_retry(void)
         uint8_t s1[34], s2[34];
         size_t l1, l2;
         for (uint32_t v = 0; a1 && a2 && v < 3; v++) {
-            CHECK(c_output(a1->def.items[0].tx, a1->def.items[0].tx_len, v, &x1, s1, &l1) &&
-                  c_output(a2->def.items[0].tx, a2->def.items[0].tx_len, v, &x2, s2, &l2) && x1 == x2 && memcmp(s1, s2, 34) == 0);
+            CHECK(c_output(gz_sign_item_tx(&a1->def, 0), a1->def.items[0].tx_len, v, &x1, s1, &l1) &&
+                  c_output(gz_sign_item_tx(&a2->def, 0), a2->def.items[0].tx_len, v, &x2, s2, &l2) && x1 == x2 && memcmp(s1, s2, 34) == 0);
         }
     }
     h_free(&h);
@@ -1099,6 +1151,9 @@ static void test_h11_skips_close(int exposed)
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
+#ifdef C_PAID_ONLY
+    test_all_sign_paid();
+#else
     test_all_sign_interim();
     test_all_sign_design2();
     test_underpay_refused();
@@ -1125,6 +1180,7 @@ int main(void)
     test_rev_close_only_chain_resolves(DROP_LEFT);
     test_h11_skips_close(0);
     test_h11_skips_close(1);
+#endif
     printf("  illegal-argument callbacks: %d\n", g_illegal);
     CHECK(g_illegal == 0);
     if (g_ctx) secp256k1_context_destroy(g_ctx);

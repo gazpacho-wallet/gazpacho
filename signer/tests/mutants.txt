@@ -327,3 +327,8 @@ tw-root-epoch-frozen	signer/tower_session.c	    /* no epoch and no frozen check:
 tw-root-tag	signer/tower_session.c	"gazpacho/tower-backup-root";	"gazpacho/tower-backup-rooT";
 tw-root-path	signer/tower_session.c	{SG_BRANCH_TOWER_ROOT, 0}	{SG_BRANCH_TOWER_ROOT, 1}
 tw-root-not-zeroed	signer/tower_session.c	    if (root) memset(root, 0, 32);\n	    (void)0;\n
+# --- B0-3: the spare rule from record 52 (hold.c; terms.md 4.2a). Killed by signer/tests/test_signer_hold.c (r1-hold-rule1-always, test 29's mutant (c) here, by the proposal without record 52)
+r1-hold-rule-any	signer/hold.c	if (!gz_tree_proposal_rule(&m.p, GZ_TREE_PROFILE_D2, &rule) ||\n        gz_tree_params_rule	if (!(gz_tree_proposal_rule(&m.p, GZ_TREE_PROFILE_D2, &rule) || (rule = 1)) ||\n        gz_tree_params_rule
+r1-hold-rule0-always	signer/hold.c	gz_tree_params_rule(&o, n, GZ_TREE_PROFILE_D2, rule, &prm) != GZ_TREE_P_OK)	gz_tree_params_rule(&o, n, GZ_TREE_PROFILE_D2, 0, &prm) != GZ_TREE_P_OK)
+r1-hold-rule1-always	signer/hold.c	gz_tree_params_rule(&o, n, GZ_TREE_PROFILE_D2, rule, &prm) != GZ_TREE_P_OK)	gz_tree_params_rule(&o, n, GZ_TREE_PROFILE_D2, 1, &prm) != GZ_TREE_P_OK)
+r1-hold-capacity-unset	signer/hold.c	    bi.capacity = prm.capacity;\n	

@@ -31,7 +31,7 @@ Reason 131 and `open_channel` records 36 and 38 were free on main and on every o
 
 ## Changes, 2026-12-12: the minimum spare (balance gate B0-3)
 
-**Built on tentative owner decisions (OD-16, 2026-12-07); to be compared with the owner's final answers. Not itself reviewed.** SAFE lane. A marked, dated exception to the frozen proto specs (D2B-19). Source: `terms.md` 4.2a.
+**Built on tentative owner decisions (OD-16, 2026-12-07); to be compared with the owner's final answers. Not itself reviewed.** SAFE lane. A marked, dated exception to the frozen proto specs (D2B-19). Source: `terms.md` 4.2a. **Built 2026-12-17** (B0-3's rule-1 pull request): record 52 is encoded after record 50, decoded for purpose 1, and marks a purpose-4 stream as carrying creation records; test 65 is in `tests/signing/test_round_msg.c` (the wire) and `tests/tree/test_tree_checks.c` (the member's refusals).
 
 | Change | Where |
 |---|---|

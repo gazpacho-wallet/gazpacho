@@ -55,6 +55,30 @@ static int wide_script(const gz_tree_proposal_t *p, const uint8_t *who, size_t n
     return w_agg_script((const uint8_t (*)[33])keys, n, spk);
 }
 
+/* E-POOL (D-s2b-3-1): when not 0, the chain builder pads its items' transactions with zero-amount outputs
+ * so that they take exactly this many pool bytes in all (layout g_lay[0]: g_pool[0]; g_lay[1]: g_pool[1]). */
+static size_t g_pool[2];
+
+/* A wide_tx transaction (one input, its output count at byte 46) grown to exactly `want` bytes with more
+ * outputs of at most 252 script bytes before the lock time; 0 if it cannot be. */
+static size_t pad_outputs(uint8_t *tx, size_t len, size_t want)
+{
+    uint8_t lock[4];
+    size_t add = want - len, at = len - 4;
+    if (want < len || (add && add < 9) || want > GZ_SIGN_MAX_TX) return 0;
+    memcpy(lock, tx + len - 4, 4);
+    while (add) {
+        size_t script = add - 9 > 252 ? (add - 9 - 252 < 9 ? add - 9 - 9 : 252) : add - 9;
+        tx[46]++;
+        memset(tx + at, 0, 8);
+        tx[at + 8] = (uint8_t)script;
+        memset(tx + at + 9, 0x6a, script);
+        at += 9 + script; add -= 9 + script;
+    }
+    memcpy(tx + at, lock, 4);
+    return at + 4;
+}
+
 /* Rounds of a given signer layout (Slice 2b piece 3: E-64 and E-SLOTS, SIGNING-64.md 8.1). A layout is each
  * item's signers (positions, the host first); the round signs it as a chain: item 0 spends the funding
  * output and must be signed by every participant (C1), each next item spends output 0 of the one before,
@@ -67,8 +91,9 @@ static int g_lay_on, g_lay_split;
 static uint16_t wide_build_chain(const gz_sign_build_in_t *in, const lay_t *L, gz_sign_def_t *out)
 {
     const gz_tree_proposal_t *p = &in->msg->p;
-    uint8_t spk[34], txid[32];
+    uint8_t spk[34], txid[32], buf[GZ_SIGN_MAX_TX];
     uint64_t amt = p->funding_amount;
+    size_t pool = g_pool[L == &g_lay[0] ? 0 : 1];
     if (p->n_participants != WIDE_PARTIES || L->n < 1 || L->n > GZ_SIGN_MAX_ITEMS || L->ns[0] != WIDE_PARTIES) return 9;
     w_chain(out->chain); w_outer(out->outer_digest);
     memcpy(out->host_key, w_keys(0)->c, 33);
@@ -83,9 +108,11 @@ static uint16_t wide_build_chain(const gz_sign_build_in_t *in, const lay_t *L, g
         if (i == 0) memcpy(it->spent_script, p->funding_script, 34);
         else memcpy(it->spent_script, spk, 34);
         if (!wide_script(p, L->who[nx], L->ns[nx], spk)) return 9;
-        it->tx_len = (uint16_t)wide_tx(i == 0 ? p->funding_txid : txid, i == 0 ? p->funding_vout : 0, &next,
-                                       (const uint8_t (*)[34])spk, 1, it->tx);
-        gz_sign_txid(it->tx, it->tx_len, txid);
+        size_t len = wide_tx(i == 0 ? p->funding_txid : txid, i == 0 ? p->funding_vout : 0, &next,
+                             (const uint8_t (*)[34])spk, 1, buf);
+        if (pool && !(len = pad_outputs(buf, len, pool / L->n + (i < pool % L->n)))) return 9;
+        (void)gz_sign_item_set_tx(out, (uint16_t)i, buf, len);   /* past the pool: left to the engine (E-POOL) */
+        gz_sign_txid(buf, len, txid);
         amt = next;
     }
     return 0;
@@ -131,7 +158,7 @@ static unsigned g_wide_build_calls;
 static uint16_t wide_build(w_builder_t *b, const gz_sign_build_in_t *in, gz_sign_def_t *out)
 {
     const gz_tree_proposal_t *p = &in->msg->p;
-    uint8_t all[256], s1[2] = {0, 64}, spk[2][34], txid0[32];
+    uint8_t all[256], s1[2] = {0, 64}, spk[2][34], txid0[32], buf[GZ_SIGN_MAX_TX];
     uint64_t amt[2];
     (void)b;
     g_wide_build_calls++;
@@ -152,8 +179,8 @@ static uint16_t wide_build(w_builder_t *b, const gz_sign_build_in_t *in, gz_sign
     memcpy(it->spent_script, p->funding_script, 34);
     if (!wide_script(p, s1, 2, spk[0]) || !wide_script(p, WIDE_SIGNERS_2, 4, spk[1])) return 9;
     amt[0] = p->funding_amount / 2; amt[1] = p->funding_amount - amt[0] - 1000u;
-    it->tx_len = (uint16_t)wide_tx(p->funding_txid, p->funding_vout, amt, (const uint8_t (*)[34])spk, 2, it->tx);
-    gz_sign_txid(it->tx, it->tx_len, txid0);
+    if (!gz_sign_item_set_tx(out, 0, buf, wide_tx(p->funding_txid, p->funding_vout, amt, (const uint8_t (*)[34])spk, 2, buf))) return 9;
+    gz_sign_txid(gz_sign_item_tx(out, 0), it->tx_len, txid0);
     /* item 1: output 0, the host and member 64 */
     it = &out->items[1];
     it->n_signers = 2; it->signers[0] = 0; it->signers[1] = 64;
@@ -161,7 +188,7 @@ static uint16_t wide_build(w_builder_t *b, const gz_sign_build_in_t *in, gz_sign
     memcpy(it->spent_script, spk[0], 34);
     {
         uint64_t a = amt[0] - 500u;
-        it->tx_len = (uint16_t)wide_tx(txid0, 0, &a, (const uint8_t (*)[34])spk[0], 1, it->tx);
+        if (!gz_sign_item_set_tx(out, 1, buf, wide_tx(txid0, 0, &a, (const uint8_t (*)[34])spk[0], 1, buf))) return 9;
     }
     /* item 2: output 1, the host and members 1, 33 and 64 */
     it = &out->items[2];
@@ -171,7 +198,7 @@ static uint16_t wide_build(w_builder_t *b, const gz_sign_build_in_t *in, gz_sign
     memcpy(it->spent_script, spk[1], 34);
     {
         uint64_t a = amt[1] - 500u;
-        it->tx_len = (uint16_t)wide_tx(txid0, 1, &a, (const uint8_t (*)[34])spk[1], 1, it->tx);
+        if (!gz_sign_item_set_tx(out, 2, buf, wide_tx(txid0, 1, &a, (const uint8_t (*)[34])spk[1], 1, buf))) return 9;
     }
     return 0;
 }
@@ -536,7 +563,7 @@ static void finals_verify(const gz_sign_round_t *hr)
     size_t ok = 0;
     for (unsigned i = 0; i < hr->def.n_items; i++) {
         const gz_sign_item_t *it = &hr->def.items[i];
-        size_t len = hr->have_final[i] ? gz_sign_tx_attach(it->tx, it->tx_len, hr->final_sig[i], tx, sizeof tx) : 0;
+        size_t len = hr->have_final[i] ? gz_sign_tx_attach(gz_sign_item_tx(&hr->def, (uint16_t)i), it->tx_len, hr->final_sig[i], tx, sizeof tx) : 0;
         ok += len && gz_sign_tx_verify(w_ctx(), tx, len, it->spent_amount, it->spent_script);
     }
     CHECK(ok == hr->def.n_items);
@@ -544,7 +571,7 @@ static void finals_verify(const gz_sign_round_t *hr)
         uint8_t bad[64];
         const gz_sign_item_t *it = &hr->def.items[hr->def.n_items - 1];
         memcpy(bad, hr->final_sig[hr->def.n_items - 1], 64); bad[0] ^= 1;
-        size_t len = gz_sign_tx_attach(it->tx, it->tx_len, bad, tx, sizeof tx);
+        size_t len = gz_sign_tx_attach(gz_sign_item_tx(&hr->def, (uint16_t)(hr->def.n_items - 1)), it->tx_len, bad, tx, sizeof tx);
         CHECK(len && !gz_sign_tx_verify(w_ctx(), tx, len, it->spent_amount, it->spent_script));   /* the control */
     }
 }
@@ -552,7 +579,8 @@ static void finals_verify(const gz_sign_round_t *hr)
 /* The signer layout of the design-2 creation round of the host and 64 members by the rules, tree shape `lv`
  * (levels as gz_tree_levels gives them): gz_tree_build with profile D2 and gz_tree_payouts, with the kickoff
  * payouts of #215, the items in the order d2world signs them (the tree's transactions, then the payouts).
- * Also each item's transaction size: the largest, and how many pass GZ_SIGN_MAX_TX. 0 if the rules give none. */
+ * Also each item's transaction size: the largest, and how many pass a tree transaction's 720 (an item's limit
+ * before the pool, D-s2b-3-1). 0 if the rules give none. */
 static int lay_d2(lay_t *L, const uint8_t *lv, size_t nlv, size_t *largest_tx, unsigned *over_tx)
 {
     static gz_tree_participant_t parts[WIDE_PARTIES];
@@ -588,21 +616,23 @@ static int lay_d2(lay_t *L, const uint8_t *lv, size_t nlv, size_t *largest_tx, u
         for (uint16_t k = 0; k < py->count; k++) L->who[L->n][1 + k] = (uint8_t)(1u + py->first + k);
         if (gz_payout_tx(&D2W->pay, py, (const uint8_t (*)[34])scripts, D2W->buf, sizeof D2W->buf, &len, txid, sh) != GZ_PAYOUT_OK) return 0;
         if (len > *largest_tx) *largest_tx = len;
-        *over_tx += len > GZ_SIGN_MAX_TX;
+        *over_tx += len > GZ_SIGN_TREE_TX;
     }
     return 1;
 }
 
-/* E-64 (SIGNING-64.md 8.1) at the items' ceiling: the host and 64 members, each its own engine, sign a round
- * of the exact signer layout of the 64-member design-2 round by the rules (lay_d2), over chained transactions:
- * the real round's distribution and its widest tree payouts pay up to 64 members, more than an item's
- * GZ_SIGN_MAX_TX holds (D-s2b-3-1), and what the transactions pay changes neither the slots nor any message
- * size. Asserted: the item, tree and slot counts (section 3's table); the round Done at the host and
- * Complete at every member with the host's tree digest; the host made exactly one nonce per item; every
- * final signature verifies against its transaction's bytes; the slots laid out item by item; per member,
- * its items (at most I_m) and slots, its round_nonces and the host's round_all_nonces to it the exact
- * encoding of them, inside one envelope and inside section 3's model (its 102-byte envelope allowance); the
- * deepest member's items and slots, and the host's whole step inside the model's. */
+/* E-64 (SIGNING-64.md 8.1) at the items' ceiling: the host and 64 members, each its own engine, sign the real
+ * 64-member design-2 round: every party builds its definition from the proposal by the rules (d2world: the
+ * tree, then every payout of #215 with the proposal's payout scripts), so the distribution and the widest
+ * tree payouts, up to 2,816 bytes, are items in the transaction pool (D-s2b-3-1; review A of #281, L5).
+ * Asserted: the item, tree and slot counts (section 3's table, the layout lay_d2 reads from the rules); the
+ * round Done at the host and Complete at every member with the host's tree digest; the host made exactly
+ * one nonce per item; every item's bytes are the rules' transaction (the tree's, and gz_payout_tx's with its
+ * sighash), some past 720, inside the pool; every final signature verifies against those bytes; the slots
+ * laid out item by item; per member, its items (at most I_m) and slots, its round_nonces and the host's
+ * round_all_nonces to it the exact encoding of them, inside one envelope and inside section 3's model (its
+ * 102-byte envelope allowance); the deepest member's items and slots, and the host's whole step inside the
+ * model's. */
 static void e64_shape(const char *name, const uint8_t *lv, size_t nlv, unsigned want_items, unsigned want_tree, unsigned want_slots,
                       unsigned want_deep_items, unsigned want_deep_slots, size_t model_step)
 {
@@ -612,11 +642,12 @@ static void e64_shape(const char *name, const uint8_t *lv, size_t nlv, unsigned 
     size_t step = 0, n_all = 0, largest_tx = 0;
     CHECK(lay_d2(&g_lay[0], lv, nlv, &largest_tx, &over_tx));
     unsigned tree = D2W->tree.n_nodes;
-    printf("  E-64 %s: the rules give %u items (tree %u); payout transactions up to %zu bytes, %u past an item's %d\n",
-           name, (unsigned)g_lay[0].n, tree, largest_tx, over_tx, GZ_SIGN_MAX_TX);
-    CHECK(g_lay[0].n == want_items && tree == want_tree && over_tx >= 1);
-    wide_init(&h);
-    g_lay_on = 1; g_lay_split = 0;
+    printf("  E-64 %s: the rules give %u items (tree %u); payout transactions up to %zu bytes, %u past %d\n",
+           name, (unsigned)g_lay[0].n, tree, largest_tx, over_tx, GZ_SIGN_TREE_TX);
+    CHECK(g_lay[0].n == want_items && tree == want_tree && over_tx >= 1 && largest_tx > GZ_SIGN_TREE_TX);
+    d2w_init(&h, WIDE_PARTIES - 1u);                 /* the design-2 builder of every party, at 64 members */
+    D2W_LV = lv; D2W_NLV = nlv;
+    h.builder.wide = WIDE_PARTIES;
     CHECK(wide_begin(&h, NULL) == GZ_OK);
     const gz_sign_round_t *hr = h_newest(&h, 0);
     CHECK(hr && hr->def.n_participants == WIDE_PARTIES && hr->def.n_items == want_items);
@@ -629,6 +660,28 @@ static void e64_shape(const char *name, const uint8_t *lv, size_t nlv, unsigned 
     printf("  E-64 %s: %u items, %u slots\n", name, (unsigned)hr->def.n_items, (unsigned)hr->n_slots);
     CHECK(hr->n_slots == want_slots && hr->n_slots <= GZ_SIGN_MAX_SLOTS && hr->def.n_items <= GZ_SIGN_MAX_ITEMS);
     CHECK(h.p[0].e->counters[GZ_SIGN_COUNT_NONCES_MADE] == want_items);
+    {   /* the real transactions: the tree's bytes, then each payout gz_payout_tx's for the proposal's scripts */
+        static uint8_t scripts[WIDE_PARTIES][34];
+        uint8_t txid[32], sh[32];
+        size_t len, most = 0, same_tree = 0, same_pay = 0;
+        unsigned big = 0;
+        for (uint32_t m = 0; m < WIDE_PARTIES - 1u; m++) d2w_script(m, scripts[m]);
+        for (unsigned i = 0; i < tree && i < hr->def.n_items; i++)
+            same_tree += hr->def.items[i].tx_len == D2W->tree.node[i].tx_len &&
+                         memcmp(gz_sign_item_tx(&hr->def, (uint16_t)i), D2W->tree.node[i].tx, D2W->tree.node[i].tx_len) == 0;
+        for (uint16_t j = 0; j < D2W->pay.n && tree + j < hr->def.n_items; j++) {
+            const gz_sign_item_t *it = &hr->def.items[tree + j];
+            if (gz_payout_tx(&D2W->pay, &D2W->pay.p[j], (const uint8_t (*)[34])scripts, D2W->buf, sizeof D2W->buf, &len, txid, sh) != GZ_PAYOUT_OK) continue;
+            same_pay += len == it->tx_len && memcmp(D2W->buf, gz_sign_item_tx(&hr->def, (uint16_t)(tree + j)), len) == 0 &&
+                        memcmp(hr->digest[tree + j], sh, 32) == 0;
+            big += len > GZ_SIGN_TREE_TX;
+            if (len > most) most = len;
+        }
+        printf("  E-64 %s: real transactions, %u payouts past 720, the largest %zu bytes; the pool %u of %d bytes\n",
+               name, big, most, (unsigned)hr->def.tx_used, GZ_SIGN_MAX_TX_BYTES);
+        CHECK(same_tree == tree && same_pay == D2W->pay.n && tree + D2W->pay.n == hr->def.n_items);
+        CHECK(big == over_tx && most == largest_tx && hr->def.tx_used <= GZ_SIGN_MAX_TX_BYTES);
+    }
     finals_verify(hr);
     {
         unsigned at = 0, laid = 1;
@@ -664,16 +717,20 @@ static void e64_shape(const char *name, const uint8_t *lv, size_t nlv, unsigned 
            name, deep, k_of[deep], s_of[deep], n_all, step);
     CHECK(n_all == WIDE_PARTIES - 1u && step <= model_step);
     CHECK(k_of[deep] == want_deep_items && s_of[deep] == want_deep_slots);
-    g_lay_on = 0;
     h_free(&h);
 }
 
-static void test_e64_items(void)
+static void test_e64_items_8(void)
 {
-    static const uint8_t L8[2] = {8, 3}, L2[1] = {3};
+    static const uint8_t L8[2] = {8, 3};
     /* shape [8] with #215's kickoff payouts: section 3's 498 items, 185 tree transactions, 1,394 slots, the
      * deepest member 14 items and 176 slots, the host's round_all_nonces 1,476,224 bytes in the model */
     e64_shape("[8]", L8, 2, 498, 185, 1394, 14, 176, 1476224u);
+}
+
+static void test_e64_items_binary(void)
+{
+    static const uint8_t L2[1] = {3};
     /* the largest shape at 64 (no interior level, binary): 510 items and 191 tree transactions (T_max), and
      * the every-shape table's most slots (1,662) and most items of a member (18); 2,309,760 bytes */
     e64_shape("binary", L2, 1, 510, 191, 1662, 18, 276, 2309760u);
@@ -735,21 +792,38 @@ static void test_e_slots(void)
     h_free(&h);
 }
 
-/* L4: a round of exactly I items signs end to end: Done at the host, every final verifies, Complete at
- * every member with the host's tree digest (one past I is refused at the count: test_signing_wb's
- * test_items_ceiling, before any item is read). */
+/* L4 and E-POOL (D-s2b-3-1): a round of exactly I items whose transactions fill the pool exactly
+ * (GZ_SIGN_MAX_TX_BYTES, each item padded to its share) signs end to end: Done at the host, every final
+ * verifies, Complete at every member with the host's tree digest (one past I is refused at the count:
+ * test_signing_wb's test_items_ceiling, before any item is read). One byte past the pool is refused before
+ * any nonce (RULE:TX_POOL_CEILING, reason 9): the host's begin is Failed with nothing saved or sent, and a
+ * member whose own build is one byte past answers the host's proposal with round_abort reason 9, saving
+ * nothing; the control, its own build exactly at the pool, takes the same proposal. */
 static void test_e_items_ceiling(void)
 {
     harness_t h;
+    gz_action_list_t list;
+    static uint8_t orig[GZ_SIGN_MAX_PROPOSAL];
+    size_t orig_len = 0;
     lay_items(&g_lay[0]);
+    g_lay[1] = g_lay[0];
+    g_pool[0] = GZ_SIGN_MAX_TX_BYTES; g_pool[1] = GZ_SIGN_MAX_TX_BYTES + 1u;
     g_lay_on = 1; g_lay_split = 0;
     wide_init(&h);
     CHECK(wide_begin(&h, NULL) == GZ_OK);
     const gz_sign_round_t *hr = h_newest(&h, 0);
     CHECK(hr && hr->def.n_items == GZ_SIGN_MAX_ITEMS && hr->n_slots == WIDE_PARTIES + 2u * (GZ_SIGN_MAX_ITEMS - 1u));
+    CHECK(hr && hr->def.tx_used == GZ_SIGN_MAX_TX_BYTES);
     if (hr) {
         uint8_t id[32];
+        size_t sum = 0;
+        for (unsigned i = 0; i < hr->def.n_items; i++) sum += hr->def.items[i].tx_len;
+        CHECK(sum == GZ_SIGN_MAX_TX_BYTES);                                          /* every pool byte an item's */
         memcpy(id, hr->id, 32);
+        const h_sent_t *ps = h_sent_kind(&h, 0, GZ_SIGN_MSG_PROPOSE, 4);
+        orig_len = ps && ps->len <= sizeof orig ? ps->len : 0;
+        if (orig_len) memcpy(orig, ps->b, orig_len);
+        CHECK(orig_len && ps->peer == 5);                                            /* the proposal to member 5 */
         h_flush(&h, 4000000);
         hr = h_find(&h, 0, id);
         CHECK(hr && hr->state == GZ_SIGN_ROUND_DONE && hr->def.n_items == GZ_SIGN_MAX_ITEMS);
@@ -759,27 +833,71 @@ static void test_e_items_ceiling(void)
             CHECK(r && r->state == GZ_SIGN_ROUND_COMPLETE && hr && memcmp(r->def.tree_digest, hr->def.tree_digest, 32) == 0);
         }
     }
+    /* one byte past the pool at the host: Failed, nothing saved or sent */
+    size_t recs0 = h.p[0].n_recs, sent0 = h.n_sent, out0 = h.builder.n_outcomes;
+    g_pool[0] = GZ_SIGN_MAX_TX_BYTES + 1u;
+    CHECK(wide_begin(&h, &list) == GZ_OK && list.count == 0);
+    CHECK(h.p[0].n_recs == recs0 && h.n_sent == sent0 && h.builder.n_outcomes == out0 + 1 &&
+          h.builder.outcomes[out0] == GZ_SIGN_OUTCOME_FAILED);
+    CHECK(h_newest(&h, 0) && h_newest(&h, 0)->def.tx_used == GZ_SIGN_MAX_TX_BYTES);   /* the round before it */
+    h_free(&h);
+    /* one byte past at a member (a fresh world: member 5 never took the proposal) */
+    g_pool[0] = GZ_SIGN_MAX_TX_BYTES;
+    wide_init(&h);
+    g_lay_split = 1;
+    h_inject(&h, 0, 5, orig, orig_len);
+    CHECK(h.p[5].n_recs == 0 && h_newest(&h, 5) == NULL && h_count_kind(&h, 5, GZ_SIGN_MSG_NONCES) == 0);
+    {
+        const h_sent_t *a = h_sent_kind(&h, 5, GZ_SIGN_MSG_ABORT, 0);
+        gz_sign_msg_t am;
+        CHECK(a && a->peer == 0 && gz_sign_decode(a->b, a->len, &am) && am.reason == 9);
+    }
+    g_lay_split = 0;
+    h_inject(&h, 0, 5, orig, orig_len);
+    CHECK(h_newest(&h, 5) != NULL && h_newest(&h, 5)->def.tx_used == GZ_SIGN_MAX_TX_BYTES &&
+          h_count_kind(&h, 5, GZ_SIGN_MSG_NONCES) == 1);
+    g_pool[0] = g_pool[1] = 0;
     g_lay_on = 0;
     h_free(&h);
+}
+
+/* The items' cases, one CTest entry each (CMakeLists.txt registers signing_wide_items_<case> for every name
+ * in this line, read from this file): in one piece "items" took 46 minutes under valgrind, longer than any
+ * other test. "items" (and no argument) runs every case. Keep the list on one line. */
+static const char *const ITEMS_CASES[] = {"items-e64-8", "items-e64-binary", "items-slots", "items-ceiling"};
+static unsigned g_sections_run;
+/* Whether to run section `name`. An items case that is not in ITEMS_CASES would have no CTest entry and so
+ * never run: every run fails then, whatever its argument. */
+static int section(int argc, char **argv, const char *name)
+{
+    if (strncmp(name, "items-", 6) == 0) {
+        int listed = 0;
+        for (size_t i = 0; i < sizeof ITEMS_CASES / sizeof ITEMS_CASES[0]; i++) listed |= strcmp(name, ITEMS_CASES[i]) == 0;
+        CHECK(listed);
+    }
+    int on = argc < 2 || strcmp(argv[1], name) == 0 || (strncmp(name, "items-", 6) == 0 && strcmp(argv[1], "items") == 0);
+    g_sections_run += (unsigned)on;
+    return on;
 }
 
 int main(int argc, char **argv)
 {
     /* sections: "participants" (the 65-participant round, sets and refusals), "items" (E-64 at 498 and 510
-     * items, E-SLOTS, a round of exactly I items); none: both */
-    int part = argc < 2 || strcmp(argv[1], "participants") == 0, items = argc < 2 || strcmp(argv[1], "items") == 0;
+     * items, E-SLOTS, a round of exactly I items) or one of its four cases; none: all */
     setvbuf(stdout, NULL, _IONBF, 0);
-    if (part) {
+    if (section(argc, argv, "participants")) {
         test_wide_round();
         test_wide_blamed();
         test_wide_excused();
         test_wide_refused();
     }
-    if (items) {
-        test_e64_items();
-        test_e_slots();
-        test_e_items_ceiling();
-    }
+    if (section(argc, argv, "items-e64-8")) test_e64_items_8();
+    if (section(argc, argv, "items-e64-binary")) test_e64_items_binary();
+    if (section(argc, argv, "items-slots")) test_e_slots();
+    if (section(argc, argv, "items-ceiling")) test_e_items_ceiling();
+    /* an unknown argument, or a listed case with no section of its own, ran nothing: a failure, not a pass */
+    printf("  sections run: %u\n", g_sections_run);
+    CHECK(g_sections_run >= 1);
     printf("  illegal-argument callbacks: %d\n", g_illegal);
     CHECK(g_illegal == 0);
     if (g_ctx) secp256k1_context_destroy(g_ctx);

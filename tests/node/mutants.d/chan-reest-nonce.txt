@@ -1,0 +1,7 @@
+# --- rev285b (chan-reestablish-nonce): recv_reestablish keeps the verification nonce of the other side's
+# channel_reestablish when it resends its commitment_signed, so a refusal of a resent update (7.4) re-signs n under
+# the nonce the member holds (CN-8, CN-9). Killed by test_channel_reconnect (refused_after_resend: the member's
+# channel stays open and completes n once, after no restart, the member's and the host's).
+chf-reest-nonce-stale	core/channel/chan_engine.c	        memcpy(e->p.their_vnonce, m->vnonce, 66);\n        need_commit = 1;	        need_commit = 1;
+chf-reest-nonce-own	core/channel/chan_engine.c	        memcpy(e->p.their_vnonce, m->vnonce, 66);\n        need_commit = 1;	        memcpy(e->p.their_vnonce, e->p.reest_vnonce, 66);\n        need_commit = 1;
+chf-reest-nonce-half	core/channel/chan_engine.c	        memcpy(e->p.their_vnonce, m->vnonce, 66);\n        need_commit = 1;	        memcpy(e->p.their_vnonce, m->vnonce, 33);\n        need_commit = 1;
