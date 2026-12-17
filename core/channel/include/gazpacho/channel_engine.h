@@ -197,6 +197,7 @@ typedef struct {
     uint8_t fail_back;               /* the member fails it back once committed (7.4: L8, L1, L7) */
     uint8_t held_var;                /* the host's: in the member commitment held_n it signed and took back (7.4) */
     uint8_t released;                /* ADD from the other side: our secret for it left (S4; 13.3, final) */
+    uint8_t why;                     /* the member's: the GZ_CHE_WHY_* of its refusal, sent again (7.4, 12.1) */
 } gz_che_upd_t;
 
 typedef struct {

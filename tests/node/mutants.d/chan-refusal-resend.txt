@@ -1,0 +1,24 @@
+# --- fix round 1 of #287 (review rev287a M-1): a refusal lost with the connection. The member keeps its
+# refusal of a host add across a reconnection, sends it again after channel_reestablish and refuses the id again
+# if offered; the host takes a refusal it already acted on as nothing and retires an id it forgot. Killed by
+# test_channel_reconnect (refusal_lost, refusal_lost_unsigned): the channel stays open and the member is paid.
+chr-again-off	core/channel/chan_engine.c	if (k && refused(k) && m->amount != 0) {   /* RULE-CH:REFUSED_AGAIN */	if (0) {   /* RULE-CH:REFUSED_AGAIN */
+chr-again-next-id	core/channel/chan_engine.c	            if (m->id == e->p.their_next_id) e->p.their_next_id++;\n            e->p.crossed = 1;	            e->p.crossed = 1;
+chr-again-uncrossed	core/channel/chan_engine.c	            e->p.crossed = 1;\n            r = out_send(out, GZ_CHE_MSG_REFUSED);\n            r->id = k->id;	            r = out_send(out, GZ_CHE_MSG_REFUSED);\n            r->id = k->id;
+chr-again-why	core/channel/chan_engine.c	            r->amount = k->why;	            r->amount = 0;
+chr-again-above	core/channel/chan_engine.c	if (me(e) == GZ_CH_SIDE_MEMBER && m->id <= e->p.their_next_id) {	if (me(e) == GZ_CH_SIDE_MEMBER && m->id < e->p.their_next_id) {
+chr-why-unset	core/channel/chan_engine.c	            u->why = (uint8_t)why;\n	
+chr-dup-fails	core/channel/chan_engine.c	    if (a && a->refused && !find_removal(e, a)) {   /* RULE-CH:REFUSED_DUP */	    if (0) {   /* RULE-CH:REFUSED_DUP */
+chr-below-fails	core/channel/chan_engine.c	    if (!a && m->id < e->p.next_id) {\n        out_done(e, out);	    if (0) {\n        out_done(e, out);
+chr-retire-off	core/channel/chan_engine.c	    if (!a && m->id == e->p.next_id) {   /* RULE-CH:REFUSED_RETIRE */	    if (0) {   /* RULE-CH:REFUSED_RETIRE */
+chr-retire-no-step	core/channel/chan_engine.c	        e->p.next_id++;\n        out_save(out, 0);	        out_save(out, 0);
+chr-retire-any	core/channel/chan_engine.c	    if (!a && m->id == e->p.next_id) {   /* RULE-CH:REFUSED_RETIRE */	    if (!a && m->id >= e->p.next_id) {   /* RULE-CH:REFUSED_RETIRE */
+chr-reconnect-forgets	core/channel/chan_engine.c	        if (forget && me(e) == GZ_CH_SIDE_MEMBER && u->from == (uint8_t)them(e) && u->kind == GZ_CHE_ADD && refused(u))\n            forget = 0;\n	
+chr-resend-off	core/channel/chan_engine.c	    if (me(e) == GZ_CH_SIDE_MEMBER) {\n        /* 7.4 with 12.1 (rev287a M-1): every refusal still kept, sent again:	    if (0) {\n        /* 7.4 with 12.1 (rev287a M-1): every refusal still kept, sent again:
+chr-resend-why	core/channel/chan_engine.c	            x->amount = u->why;	            x->amount = 0;
+chr-drop-eager	core/channel/chan_engine.c	            (me(e) == GZ_CH_SIDE_MEMBER && !(any && e->p.upd[i].id < passed))) {	            0) {
+chr-drop-never	core/channel/chan_engine.c	            (me(e) == GZ_CH_SIDE_MEMBER && !(any && e->p.upd[i].id < passed))) {	            (me(e) == GZ_CH_SIDE_MEMBER)) {
+chr-drop-unsigned-counts	core/channel/chan_engine.c	!refused(u) && u->m_sig &&\n	!refused(u) &&\n
+chr-drop-before-take	core/channel/chan_engine.c	    take_own(e, n, m, sig, txid);\n    drop_refused(e);   /* after take_own: the adds it holds are marked (m_sig) */	    drop_refused(e);   /* after take_own: the adds it holds are marked (m_sig) */\n    take_own(e, n, m, sig, txid);
+# equivalent chr-drop-unsigned-counts: every host add the member has not refused is in its own commitment (incl), so
+# take_own marks it m_sig before drop_refused runs: the m_sig term never excludes one

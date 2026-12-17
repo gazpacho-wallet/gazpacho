@@ -389,8 +389,26 @@ static int expiry_ok(const gz_che_t *e, const gz_che_upd_t *u)
 static void drop_refused(gz_che_t *e)
 {
     uint32_t i = 0;
+    uint64_t passed = 0;
+    int any = 0;
+    /* the member (12.1, rev287a M-1): its record of a refusal is kept until
+     * the host has passed that id, a later add of the host's in a commitment
+     * the member completed. Until then the host may not have the refusal (it
+     * was lost with the connection) and may offer the id again: refused
+     * again, never a channel failure (recv_add) */
+    if (me(e) == GZ_CH_SIDE_MEMBER)
+        for (i = 0; i < e->p.n_upd; i++) {
+            const gz_che_upd_t *u = &e->p.upd[i];
+            if (u->kind == GZ_CHE_ADD && u->from == (uint8_t)them(e) && !refused(u) && u->m_sig &&
+                (!any || u->id > passed)) {
+                passed = u->id;
+                any = 1;
+            }
+        }
+    i = 0;
     while (i < e->p.n_upd) {
-        if (!refused(&e->p.upd[i]) || held(e, &e->p.upd[i])) {
+        if (!refused(&e->p.upd[i]) || held(e, &e->p.upd[i]) ||
+            (me(e) == GZ_CH_SIDE_MEMBER && !(any && e->p.upd[i].id < passed))) {
             i++;
             continue;
         }
@@ -923,6 +941,24 @@ static gz_che_err_t recv_add(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *o
     gz_che_upd_t *u;
     (void)out;
     if (e->p.own_n == GZ_CHE_NONE) return GZ_CHE_E_STATE;
+    /* 12.1 (rev287a M-1): an id the member refused, offered again by a host
+     * that never got the refusal (lost with the connection; resent with its
+     * commitment_signed, or forgotten and its id used again): refused again,
+     * nothing taken in, nothing signed; the commitment_signed crossing it is
+     * ignored once (CN-8). Its record is kept (drop_refused). */
+    if (me(e) == GZ_CH_SIDE_MEMBER && m->id <= e->p.their_next_id) {
+        gz_che_upd_t *k = find_add(e, them(e), m->id);
+        if (k && refused(k) && m->amount != 0) {   /* RULE-CH:REFUSED_AGAIN */
+            gz_che_msg_t *r;
+            if (m->id == e->p.their_next_id) e->p.their_next_id++;
+            e->p.crossed = 1;
+            r = out_send(out, GZ_CHE_MSG_REFUSED);
+            r->id = k->id;
+            r->amount = k->why;
+            out_done(e, out);
+            return GZ_CHE_OK;
+        }
+    }
     if (m->id != e->p.their_next_id || m->amount == 0 || m->amount > GZ_CH_MAX_AMOUNT || m->cltv == 0 ||
         m->cltv >= 500000000u)
         return fail(e, out);
@@ -949,6 +985,7 @@ static gz_che_err_t recv_add(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t *o
         if (why) {   /* 7.4: refused, never in a commitment the member signs */
             gz_che_msg_t *r;
             u->refused = 1;
+            u->why = (uint8_t)why;
             e->p.crossed = 1;   /* the host's commitment_signed may already be on its way */
             r = out_send(out, GZ_CHE_MSG_REFUSED);
             r->id = u->id;
@@ -992,10 +1029,10 @@ static gz_che_err_t recv_commit(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_t
     if (!complete_own(e, n, m, sig, txid)) return crossed_or_fail(e, out);
     /* 7.4: the commitment without the refused updates is complete */
     e->p.crossed = 0;
-    drop_refused(e);
 
     /* complete: our commitment n replaces n - 1 */
     take_own(e, n, m, sig, txid);
+    drop_refused(e);   /* after take_own: the adds it holds are marked (m_sig) */
 
     /* revoke_and_ack for prev: its secret, the point and the verification
      * nonce for our next commitment n + 1 */
@@ -1197,6 +1234,25 @@ static gz_che_err_t recv_refused(gz_che_t *e, const gz_che_msg_t *m, gz_che_out_
     int rolled = 0;
     if (me(e) != GZ_CH_SIDE_HOST) return fail(e, out);
     a = find_add(e, me(e), m->id);
+    /* 12.1 (rev287a M-1): the member sends its refusal again after every
+     * channel_reestablish, and refuses an id offered again. One already acted
+     * on (held, or taken out of the log) changes nothing; one for the id this
+     * side forgot at the reconnection (BOLT 2) and would offer next retires
+     * that id, as 7.4 says (never offered again). Nothing is signed. */
+    if (a && a->refused && !find_removal(e, a)) {   /* RULE-CH:REFUSED_DUP */
+        out_done(e, out);
+        return GZ_CHE_OK;
+    }
+    if (!a && m->id < e->p.next_id) {
+        out_done(e, out);
+        return GZ_CHE_OK;
+    }
+    if (!a && m->id == e->p.next_id) {   /* RULE-CH:REFUSED_RETIRE */
+        e->p.next_id++;
+        out_save(out, 0);
+        out_done(e, out);
+        return GZ_CHE_OK;
+    }
     if (!a || a->o_ack || a->refused || find_removal(e, a)) return fail(e, out);
     if (a->o_sig) {
         uint64_t n = a->o_sig_n;
@@ -1375,6 +1431,10 @@ gz_che_err_t gz_che_reconnect(gz_che_t *e, gz_che_out_t *out)
          * forgotten, as BOLT 2's other unsigned updates */
         if (forget && GZ_CH_RULE(GZ_CH_RULE_RELEASED) && u->from == (uint8_t)me(e) && u->kind == GZ_CHE_FULFILL)
             forget = 0;
+        /* the member's refusal of a host add: kept, the host may not have it
+         * (12.1, rev287a M-1); sent again after channel_reestablish */
+        if (forget && me(e) == GZ_CH_SIDE_MEMBER && u->from == (uint8_t)them(e) && u->kind == GZ_CHE_ADD && refused(u))
+            forget = 0;
         /* in the held version the member may publish: kept, as refused (H1) */
         if (forget && GZ_CH_RULE(GZ_CH_RULE_HOLD) && u->held_var && held_live(e)) {
             e->p.upd[i].refused = 1;
@@ -1503,7 +1563,8 @@ static gz_che_err_t recv_reestablish(gz_che_t *e, const gz_che_msg_t *m, gz_che_
         }
     } else if (nc == e->p.other_n && e->p.other_n > 0) {
         /* the nonce the resent commitment_signed uses below, and the only one
-         * the other side holds for n now (CN-9): a refusal of a resent update
+         * the other side holds for n now (CN-9: gz_che_reconnect calls
+         * drop_nonces before it draws it): a refusal of a resent update
          * (7.4) rolls n back and signs it again under it, as without the
          * reconnection; the other side has completed nothing with it (CN-8)
          * (rev285b) */
@@ -1563,6 +1624,21 @@ static gz_che_err_t recv_reestablish(gz_che_t *e, const gz_che_msg_t *m, gz_che_
             x = out_send(out, GZ_CHE_MSG_FULFILL);
             x->id = u->id;
             memcpy(x->preimage, u->preimage, 32);
+        }
+    }
+    if (me(e) == GZ_CH_SIDE_MEMBER) {
+        /* 7.4 with 12.1 (rev287a M-1): every refusal still kept, sent again:
+         * one lost with the connection reaches the host; the host takes one
+         * it already has as nothing (recv_refused). Nothing is signed. */
+        uint32_t i;
+        for (i = 0; i < e->p.n_upd; i++) {
+            const gz_che_upd_t *u = &e->p.upd[i];
+            gz_che_msg_t *x;
+            if (u->kind != GZ_CHE_ADD || u->from != (uint8_t)them(e) || !refused(u)) continue;
+            if (out->n + 1 >= GZ_CHE_MAX_ACT) return fail(e, out);
+            x = out_send(out, GZ_CHE_MSG_REFUSED);   /* RULE-CH:REFUSED_RESENT */
+            x->id = u->id;
+            x->amount = u->why;
         }
     }
     e->p.reest = 0;
