@@ -102,6 +102,8 @@ KNOWN_OVER = {
             "every batch (core/node/chanpart.c pay_apply: always for the host, H22)",
     "LM-1s": "the same compaction, or a start that does not hold the whole journal (ports/storage/journal.c "
              "read_device and the decryption buffer)",
+    "LW-1": "the payment record saved whole with every batch: 129,272 bytes since #285 (65,528 before, when a "
+            "member wrote 357 KB a payment); per-record saves or compaction",
     "LP-1": "penalty-file compaction or a larger file (channel_watch.h GZ_CHW_MAX_ENTRIES 4,096): "
             "the member's channel stops taking payments when it is full",
 }

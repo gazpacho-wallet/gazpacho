@@ -317,18 +317,18 @@ Added 2026-12-17 at the owner's request ("make sure we add checking those to our
 
 #### 11.4.1 What grows
 
-Per-payment figures are from `program_resource_pay` (three real programs, 20 payments of 1,000 sat alternating between two members, no chain) [M]; static sizes from `resource_sizes` [M, C].
+Per-payment figures are from `program_resource_pay` (three real programs, 20 payments of 1,000 sat alternating between two members, no chain) on main after #285 (merged 2026-12-17), with the figure before #285 where it changed [M]; static sizes from `resource_sizes` [M, C].
 
 | What | Member (one channel) | Host | Tower |
 |---|---|---|---|
-| **Disk: journal** | 355 KB a payment [M]: each save appends the whole channel record (`gz_che_persist_t`, 18,200 bytes) and, when the payment state changed, the whole payment record (`gz_pay_persist_t`, 65,528 bytes; 129,272 with #285) [C]. Append-only, no compaction (`spec/journal.md` open point 2) | 924 KB a **routed** payment [M]: the host saves its whole payment record with every batch, always (H22, `core/node/chanpart.c` `pay_apply`) [C] | — |
+| **Disk: journal** | 610 KB a payment [M] (355 KB before #285): each save appends the whole channel record (`gz_che_persist_t`, 18,200 bytes) and, when the payment state changed, the whole payment record (`gz_pay_persist_t`, 129,272 bytes since #285; 65,528 before) [C]. Append-only, no compaction (`spec/journal.md` open point 2) | 1,625 KB a **routed** payment [M] (924 KB before #285): the host saves its whole payment record with every batch, always (H22, `core/node/chanpart.c` `pay_apply`) [C] | — |
 | **Disk: penalty file** (`watch.gzp`) | One entry a host revocation, 2 a payment [M]; at most 4,096 entries, 5,120 penalties, 1 MiB of penalty bytes per channel (`channel_watch.h`) [C] | None | — |
 | **Disk: tower store** | — | — | Every blob: 2 a revocation, 4 a payment per member: 24,608 bytes a payment [M, C] (`tower.log`, expired blobs dropped at compaction) |
 | **Disk: per factory** | About 0.5 MB (proposal, exposure, payouts held; `journal.md` 7) [C] | About 1.5 MB per 64-member attempt of nonces and proposals (SIGNING-64 3) [I] | One factory blob per member |
-| **Memory: static** | 55.1 MB of node parts (`gz_node_size` + sign + exit + close) [M]; 78 MB peak resident with one channel [M] | The same, plus 1.94 MB a channel slot beyond 4 (`chp_chan_t`, 1.82 MB of it an unused penalty file on the host's side): 172 MB of parts at 64 [M, C] | 11,432 bytes of heap per stored 11,280-byte state blob [M]: **every blob is held in memory** (`core/tower/engine.c`) |
+| **Memory: static** | 54.3 MB of node parts (`gz_node_size` + sign + exit + close) [M]; 78 MB peak resident with one channel [M] | The same, plus 1.94 MB a channel slot beyond 4 (`chp_chan_t`, 1.82 MB of it an unused penalty file on the host's side): 171 MB of parts at 64 [M, C] | 11,432 bytes of heap per stored 11,280-byte state blob [M]: **every blob is held in memory** (`core/tower/engine.c`) |
 | **Memory: at a start** | Plus 2 × the journal: it is read whole, then decrypted into a buffer of the same size (`ports/storage/journal.c` `read_device`, `scan_buffer`) [C] | The same | Plus the whole store, replayed |
-| **Processor** | 21 ms a payment [M]; a signing attempt: at most 18 items (I_m 32) | 58 ms a routed payment [M]; a 64-member attempt: the host and 64 engines took 57 s in one process (E-64, #281) [M] | A signature check and a hash a store; trial decryption at a match |
-| **Writes a payment** | 357 KB in 31 write calls [M] | 928 KB in 49 write calls a routed payment [M] | 2 synced appends a revocation |
+| **Processor** | 41 ms a payment [M]; a signing attempt: at most 18 items (I_m 32) | 66 ms a routed payment [M]; a 64-member attempt: the host and 64 engines took 57 s in one process (E-64, #281) [M] | A signature check and a hash a store; trial decryption at a match |
+| **Writes a payment** | 612 KB in 31 write calls [M] (357 KB before #285) | 1,629 KB in 49 write calls a routed payment [M] | 2 synced appends a revocation |
 | **Traffic** | About 2.5 KB of channel messages a payment (`update_add_htlc` with its 1,366-byte onion, two commitment rounds) [I], plus 24,608 bytes to each tower [C]; per signing attempt at 64: `round_all_nonces` 23 KB + `round_propose` 23 KB [C, SIGNING-64 3] | Twice a member's channel traffic per routed payment [I]; per 64-member attempt about 1.5 MB of nonces plus 64 proposals [C] | Receives every member's uploads |
 | **Connections** | 1 to the host, 1 per tower | n + standbys; `GZ_NODE_MAX_CONNS` 64 [C] | One session per member channel; 20,000 blobs a session = 5,000 payments [C] |
 
@@ -336,21 +336,21 @@ Per-payment figures are from `program_resource_pay` (three real programs, 20 pay
 
 | n | P each | Member journal | Host routes | Host journal | Host written | Tower memory |
 |---|---|---|---|---|---|---|
-| 3 | 1,000 | 339 MiB | 1,500 | 1.3 GiB | 1.3 GiB | 71 MiB |
-| 16 | 1,000 | 339 MiB | 8,000 | 6.9 GiB | 6.9 GiB | 380 MiB |
-| 32 | 1,000 | 339 MiB | 16,000 | 13.8 GiB | 13.8 GiB | 761 MiB |
-| 64 | 1,000 | 339 MiB | 32,000 | 27.5 GiB | 27.6 GiB | 1.5 GiB |
-| 3 | 10,000 | 3.3 GiB | 15,000 | 12.9 GiB | 13.0 GiB | 713 MiB |
-| 64 | 10,000 | 3.3 GiB | 320,000 | 275 GiB | 276 GiB | 14.9 GiB |
+| 3 | 1,000 | 582 MiB | 1,500 | 2.3 GiB | 2.3 GiB | 71 MiB |
+| 16 | 1,000 | 582 MiB | 8,000 | 12.1 GiB | 12.1 GiB | 380 MiB |
+| 32 | 1,000 | 582 MiB | 16,000 | 24.2 GiB | 24.3 GiB | 761 MiB |
+| 64 | 1,000 | 582 MiB | 32,000 | 48.4 GiB | 48.5 GiB | 1.5 GiB |
+| 3 | 10,000 | 5.7 GiB | 15,000 | 22.7 GiB | 22.8 GiB | 713 MiB |
+| 64 | 10,000 | 5.7 GiB | 320,000 | 484 GiB | 485 GiB | 14.9 GiB |
 
 #### 11.4.2 What could hurt a small machine
 
-1. **The host's journal stops the host after about 1,160 routed payments, at any factory size** [M]. At 924 KB a routed payment it passes the soft limit (768 MiB: new lobbies refused) after about 870 and the hard limit (1 GiB: "storage full", the node stops) after about 1,160. A 3-member factory reaches it at about 775 payments each (the soft limit at about 580). Nothing is lost (`journal.md` 7: nothing unconfirmed was released), but the host stops serving. This binds long before any member count matters.
-2. **A member's channel stops at 2,048 payments** [M, C]: the penalty file holds 4,096 revoked host states, two a payment. Then the channel refuses payments (`409 not_live`, `chan-watch-full`), fail closed, nothing lost. The designer's Poon-Dryja leaves allow unbounded updates (1242/1).
-3. **A member's journal**: soft limit after about 2,270 payments, hard limit after about 3,020 [M]. Item 2 binds first today.
+1. **The host's journal stops the host after about 660 routed payments, at any factory size** [M]. At 1,625 KB a routed payment it passes the soft limit (768 MiB: new lobbies refused) after about 495 and the hard limit (1 GiB: "storage full", the node stops) after about 660 (before #285: 870 and 1,160). A 3-member factory reaches it at about 440 payments each (the soft limit at about 330). Nothing is lost (`journal.md` 7: nothing unconfirmed was released), but the host stops serving. This binds long before any member count matters.
+2. **A member's channel stops at 2,048 payments at most** [M, C]: the penalty file holds 4,096 revoked host states, two a payment. Then the channel refuses payments (`409 not_live`, `chan-watch-full`), fail closed, nothing lost. The designer's Poon-Dryja leaves allow unbounded updates (1242/1).
+3. **A member's journal stops the member after about 1,760 payments** [M]: the soft limit after about 1,320, the hard limit after about 1,760 (before #285: 2,270 and 3,020, when item 2 bound first). Since #285 the journal binds before the penalty file.
 4. **A start holds the journal twice** [C]: at the hard limit about 2.1 GB of a 4 GB machine, and the start time grows with it (the long run measures it).
 5. **A tower holds every blob in memory** [M]: one 64-member factory at 1,000 payments each needs about 1.5 GiB; the public tower's default budget (8 GiB) would need 8 GiB of memory.
-6. **Disk wear** [M]: a member writes 357 KB a payment (3.4 GB over 10,000), comfortably within a small flash disk's rated writes; the host writes 928 KB a routed payment (276 GiB at 64 × 10,000), fine for an SSD, heavy for an SD card or eMMC. The 31 write calls a member payment, each batch synced, cost more on slow flash than the bytes.
+6. **Disk wear** [M]: a member writes 612 KB a payment (6.1 GB over 10,000; 357 KB before #285), within a small flash disk's rated writes but over LW-1; the host writes 1.63 MB a routed payment (485 GiB at 64 × 10,000), fine for an SSD, heavy for an SD card or eMMC. The 31 write calls a member payment, each batch synced, cost more on slow flash than the bytes.
 7. **Tower sessions** [C]: 20,000 blobs a session is 5,000 payments; the member must then open another session.
 8. **A member can receive only 16 payments in its channel's life** [M, C]: it keeps 16 invoices (`GZ_PAY_MAX_INV`) and reuses only an unused slot or an expired unpaid one (`core/payment/pay_payee.c`), so a paid invoice holds its slot for good; the 17th invoice is refused `503 node_busy`. Not a resource limit but a cap found by these tests, and the one that binds first today: it stops the long run at 32 payments (16 received by each member). It is reported for a fix in the payment engine (SAFE lane), not changed here.
 
@@ -361,23 +361,23 @@ Each limit is per program, on the small machine. "Source" is why the number.
 | Id | Limit [P] | Source | Today |
 |---|---|---|---|
 | LM-1 | Member program peak resident memory ≤ 256 MiB | A wallet beside a browser on 4 GB; 3.3 × today's 78 MB | Within (78 MB) [M] |
-| LM-1s | The same at a start after 10,000 payments | Item 4 | **Known over** (about 7 GB projected) |
-| LM-2 | Host program ≤ 1 GiB at 64 members | A home host on a 4 GB machine keeps 3 GB for the OS and its Bitcoin node | Projected within (172 MB of static parts) |
+| LM-1s | The same at a start after 10,000 payments | Item 4 | **Known over** (about 12 GB projected) |
+| LM-2 | Host program ≤ 1 GiB at 64 members | A home host on a 4 GB machine keeps 3 GB for the OS and its Bitcoin node | Projected within (171 MB of static parts) |
 | LM-3 | Tower program ≤ 1 GiB whatever it stores | The same | **Known over** (item 5) |
-| LD-1 | Member data folder ≤ 512 MiB after 10,000 payments | 1.6 % of a 32 GB disk | **Known over** (3.3 GiB) |
+| LD-1 | Member data folder ≤ 512 MiB after 10,000 payments | 1.6 % of a 32 GB disk | **Known over** (5.7 GiB) |
 | LD-2 | Member journal below the soft limit for 10,000 payments | `journal.md` 7 | **Known over** |
 | LD-3 | Host journal below the soft limit at 64 × 1,000 | The same | **Known over** (item 1) |
-| LW-1 | Member writes ≤ 512 KiB a payment | Wear: 5 GB per 10,000 payments | Within (357 KB) |
+| LW-1 | Member writes ≤ 512 KiB a payment | Wear: 5 GB per 10,000 payments | **Known over since #285** (612 KB; 357 KB before): caught by `program_resource_pay` on the merge of #285 |
 | LW-2 | Member ≤ 200 write calls a payment | Latency on slow flash | Within (31) |
-| LT-1 | Member ≤ 100 ms processor a payment | One of two cores, 10 payments a second | Within (21 ms) |
-| LT-2 | Host ≤ 100 ms processor a routed payment | The same | Within (58 ms) |
+| LT-1 | Member ≤ 100 ms processor a payment | One of two cores, 10 payments a second | Within (41 ms) |
+| LT-2 | Host ≤ 100 ms processor a routed payment | The same | Within (66 ms) |
 | LT-3 | Member start ≤ 60 s after 10,000 payments | A person waits for the wallet to open | Reported today (0.5 s at a 7 MiB journal; too small to project); measured by the long run once LP-2 is fixed |
-| LS-1 | One payment call's records ≤ 256 KiB | Bounds a batch; holds with #285's 129 KB record | Within (152,680) [C] |
+| LS-1 | One payment call's records ≤ 256 KiB | Bounds a batch; holds with #285's 129 KB record | Within (216,424; 152,680 before #285) [C] |
 | LP-1 | A member channel carries ≥ 10,000 payments | The designer's unbounded Poon-Dryja leaves; a year of daily use | **Known over** (2,048, item 2) |
 | LR-1 | Tower upload ≤ 64 KiB a payment | Mobile data | Within (24,608) |
 | LP-2 | A member channel receives ≥ 10,000 payments | As LP-1 | **Known over** (16, item 8) |
 
-**Known over** limits are asserted to be still over by the tests: when a fix lands, the test fails until the entry moves to the checked set, here and in the test (never the other way). The fixes they wait for: journal compaction and snapshots (`journal.md` open point 2) and a host payment record saved per change, not whole (LD-1 to LD-3, LM-1s); penalty-file compaction or a larger file (LP-1); freeing a paid invoice's slot once it is resolved (LP-2); a disk-backed tower store (LM-3).
+**Known over** limits are asserted to be still over by the tests: when a fix lands, the test fails until the entry moves to the checked set, here and in the test (never the other way). The fixes they wait for: journal compaction and snapshots (`journal.md` open point 2) and a host payment record saved per change, not whole (LD-1 to LD-3, LM-1s); penalty-file compaction or a larger file (LP-1); freeing a paid invoice's slot once it is resolved (LP-2); saving the payment record per change rather than whole (LW-1, and most of LD-1 to LD-3); a disk-backed tower store (LM-3).
 
 #### 11.4.4 The tests
 
