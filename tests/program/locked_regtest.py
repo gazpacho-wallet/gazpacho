@@ -484,7 +484,9 @@ def market_run(market, member, node, net, c0, c0tx, revoked, chan, mkf, hc):
         lk = member(locked=True)
         check(lk.wait_for(r"lwatch state=watcher_locked", timeout=60) is not None,
               "late: the watcher starts locked 100 blocks after the breach")
-    rungs = rungs_of(lk, 0, revoked)
+    # a late watcher first links the breach's confirmation, 100 deep, to its checked chain
+    # (ports/chain link_step: about a minute for a hundred headers at the servers' pace)
+    rungs = rungs_of(lk, 0, revoked, timeout=300 if late else 60)
     if not check(rungs is not None, "the watcher sends the four rungs, lowest first (%s)" % (rungs,)):
         return
     for k, r in enumerate(rungs):
