@@ -1,6 +1,20 @@
 # The separate signer process (Track S, S1)
 
-Design note, draft 4, 2026-12-13: fix round 3 after round 3 of reviews revsp1a and revsp1b (both NACK on draft 3; section 13). **Not yet accepted: plan draft 5 asks for two reviews by 2027-01-10.** It is Track S part S1 of plan draft 5 (G34, RG7), which the owner adopted on 2026-12-12. The note changes no code. Paths and names refer to `main` at `ac7f794b` (Merge #237), and to the open drafts #184 (`tower-code`, `1a6b869a`), #196 (`tower-code-2`, `83f4563f`), #235 (`idle-lock`, `fab4a151`), #241 (`lobby-keys`, `f1f89d27`), #243 (`sl2b9-spec`, `b165cd01`) and #246 (`slice2b-spec`, `4a8db094`).
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.**
+
+Design note, **draft 5, 2026-12-17: ready to build, creation checks first.** Section 13 lists the changes.
+
+**Status.**
+- Draft 4 (`3aaaa930`) was ACKed by both reviews in their round 4, revsp1a and revsp1b. Every High and Medium of rounds 1 to 3 is fixed or reduced to a stated limit. The two reviews left eight Lows and a nit, none blocking.
+- Draft 5 fixes all of them (section 13). It brings the note up to date with `main` and adds the work the owner's ten-step plan of 2026-12-17 asks for in step P-6:
+  - the creation checks first, in a real separate process, before any signet member holds a balance (section 11.1);
+  - a per-check account of C1 to C11 (5.11);
+  - both tree shapes (5.12);
+  - crash, restart, upgrade, the locked wallet and the other platforms (7.7);
+  - an attack by a fully compromised program while the signer is alive (1.4).
+- It needs verify-only re-checks of the changes by the same two reviews, and then the coordinator's record that it is accepted.
+
+It is Track S part S1 of plan draft 5 (G34, RG7), which the owner adopted on 2026-12-12, and step P-6 and gate (a) of `docs/ROADMAP-1.0.md` 4.2 and 6.1 (PR #294, open). The note changes no code. Paths and names refer to `main` at `9d67a820` (Merge #285). The pull requests that draft 4 cited as open have since merged: #184 and #196 (the tower), #235 (the idle lock), #241 (lobby keys), #243 (the SL2-B9 spec), #246 (Slice 2b's spec), #259 and #282 (the signer's tree hold, `signer/hold.c`), and #267 (B0-6, the tower message of 5.9). Still open: #295 (`docs/notes/solo-leaf.md`, the solo leaf) and #301 (spare rule 1 in code). Section 5.12 covers both.
 
 **What plan draft 5 asks of this file:**
 
@@ -12,7 +26,9 @@ Design note, draft 4, 2026-12-13: fix round 3 after round 3 of reviews revsp1a a
 - **Row 229:** state option (a) and its limits (section 6.5).
 - **Slice 4a:** BIP 327 `DeterministicSign` and the pre-shared nonces "written to the S1 message set" (section 5.4).
 
-**The tower-signing message is fixed first, by 2026-12-20**, so that B0-6 is not left waiting (section 5.9). Section 5.9 stands on its own: nothing else in this note has to be accepted before it. Fix round 1 changed it only by stating one limit (L-6), and fix rounds 2 and 3 leave it unchanged (the tower identity that S1-7 will need comes as a separate request, 0x0804, outside 5.9: section 5.1). Code starts in January. The "S1 lands" checkpoint is 2027-04-10 at the latest. Slices 4b and 6a wait for it.
+- **Step P-6 (owner, 2026-12-17):** the separate signer repeats the factory-creation checks itself before any signet member holds a balance. That removes MT-69 and MT-70 (section 11.1, slice S1-A).
+
+**The tower-signing message** (section 5.9) was fixed first and is built: B0-6 merged as #267. 5.9 is unchanged since draft 1 apart from one stated limit (L-6). The tower identity that S1-7 needs comes as a separate request, 0x0804, outside 5.9 (section 5.1). The "S1 lands" checkpoint is 2027-04-10 at the latest. Slices 4b and 6a wait for it. **The creation slice S1-A comes before it, ahead of any signet balance (11.1).**
 
 This note builds on `docs/notes/signer.md` (the boundary: decisions D1 to D9, the typed operations of 2.3, the key table of 3.1, the CI checks of 7, the migration steps S0 to S6 of 9). Its section 10 sketched a 1.0.0 process, including "Checks that move in". This note replaces that sketch with a design that **keeps every one of those checks** (section 5.10). Where the two differ, this note says so and records the difference as a decision (section 12).
 
@@ -104,13 +120,47 @@ These limits are stated, not hidden. Each is a decision in section 12.
 
   The signer counts unexpected deaths, meaning any death not preceded by `lock` or `shutdown`, against the three-in-ten-minutes stop (7.4). Its unlock page says "the signer stopped unexpectedly" whenever the previous signer did not exit through `lock`.
 - **A program that can read the browser's memory** sees what the person types into any page, the signer's tab included. That needs `ptrace` of the browser: `kernel.yama.ptrace_scope` 0, or a browser the program started itself (the first run opens one, `local-api.md` 4.3). The help tells the person to use a browser they started themselves after the first run. On host servers, `gazpacho unlock` (3.4) avoids the browser altogether.
-- **A host's forwards that the program never settles upstream** (revsp1a R3-M2, revsp1b R3-M1). After a paired outgoing HTLC is fulfilled, the signer refuses any state that drops the incoming HTLC without its preimage (P-7). But a program that simply never claims the incoming HTLC, and lets it time out on chain, loses it: the member's HTLC-timeout uses a signature the host gave with the commitment. P-7 counts every such open exposure and refuses new forwards above the forwarding exposure limit, which only the signer's page sets. That limit is the most a compromised host program can lose this way at a time.
+- **A host's forwards that the program never settles upstream** (revsp1a R3-M2, revsp1b R3-M1). After a paired outgoing HTLC is fulfilled, the signer refuses any state that drops the incoming HTLC without its preimage (P-7). But a program that simply never claims the incoming HTLC, and lets it time out on chain, loses it: the member's HTLC-timeout uses a signature the host gave with the commitment. P-7 counts every such open exposure and refuses new forwards above the forwarding exposure limit, which only the signer's page sets (default 0). That limit is the most a compromised host program can lose this way at a time. **Until 0x0615 is built**, an honest host cannot claim on chain either, so the same bound applies to an honest host whose member force-closes mid-forward (revsp1b R4-L4).
 - **"Restore" and an empty `signer.gzs` are visible to the program** (revsp1a R2-L2, revsp1b R2-L1). The program can delete `signer.gzs` at any start. The signer then migrates from the program's journal (7.5), trusting it once. The `C12` mask and the freeze's lift are granted only after a restore the person started on the signer's page (`restore_begin` or `restore_start_begin`), never on a program flag. Whenever the signer starts from an empty file, its unlock page says "Gazpacho's signer is rebuilding its records from the wallet's files", so the person sees it before typing. The C12 requests pay only the signer's own scripts in any case.
 - **Another local process can hold the unlock page's connection** and delay the unlock (revsp1a R2-L1, revsp1b R2-L5). The signer cannot check the peer's OS user after seccomp. It allows a backlog of 4, and drops a connection that sends no byte within 2 s, so this denies nothing for long. The service of 3.4 limits its socket to the pinned users through the folder's mode.
 - **Rollback of the signer's file across a restart.** The program can replace `signer.gzs`, and every other file of the data folder, with older copies. While a signer runs, its high-water marks are in its own memory and cannot be moved. Across a restart the cross-check of 6.3 catches accidents (a restored or copied file) but **not a deliberate rollback by a compromised program**, which can roll back its own journal to match. Without an anchor outside the user's files (a separate OS user, or the OS key store at 1.0.0), the guards of 1.2 (CN-13, C10, the key index allocator, pins) hold **within one signer life**. Every unlock starts a new one (6.3, D-s1design-7).
 - **Payments the person confirms without reading.** Each payment's HTLC needs a confirmation on the signer's page that shows the amount, the fee cap and the invoice's payee and description, which the signer itself decoded (P-8). The person who confirms an attacker's invoice pays it. An allowance set on the signer's page lets payments below it leave without a confirmation (P-8, D-s1design-18). Within that allowance, an attacker's invoice is paid.
 - **The ECDH requests are oracles** (0x0301, 0x0702), as in `hsmd`. While unlocked, a compromised program can act as this node's transport and onion endpoint for the sessions it runs. It cannot sign with them.
 - **The words at set-up and at "show words".** They reach the browser through the signer's own page, not through the program (7.1). The person still writes them down outside any software.
+
+### 1.4 Attack: a fully compromised program, with the signer alive (draft 5)
+
+**The attacker** runs any code it likes in the program process, as the person's OS user, from some moment on. It holds everything section 8 lets the program hold:
+- the journal key and the journal;
+- the KB subkeys;
+- the transport;
+- the local API;
+- the browser's view of the program's origin.
+
+The signer is alive and unlocked, in the child mode, unless a row says otherwise. Two cases are distinguished:
+- **S1-A**, the creation slice of 11.1, with MT-76 and MT-77 in force;
+- **S1**, the whole of this note.
+
+| # | The attacker's move | S1-A | S1 |
+|---|---|---|---|
+| 1 | Have the member sign a tree that pays the host, or anyone, part of the member's leaf, payouts or distribution | **refused**: P-1a, 5.11 C1, C2, C8; SP-10b | refused |
+| 2 | Hand the signer forged terms, a proposal of another scope, or a real proposal of another attempt | **refused**: the scope check, the host signatures, the `round_id` and the C10 record (5.11) | refused |
+| 3 | A second tree on an outpoint the member already signed | **refused within the life** (C10); after a kill and an unlock, the sealed record (A4) still refuses, unless the attacker also rolls back `signer.gzs` (1.3, 6.3) | same; the service mode removes the rollback |
+| 4 | Make the signer reuse a contribution or factory key | refused: the signer allocates `key_index` (5.3) | refused |
+| 5 | Send a member's payouts or penalties to its own script | refused: the payout index and script are the signer's (5.3, P-4) | refused |
+| 6 | Host side: get the host signer to sign a `round_propose` of member keys it chose, or one paying a host destination outside its pins | refused: MT-70 removed (P-2, P-1a host steps); SP-10d | refused |
+| 7 | Lie about the tip, so a tree with an E too near is signed | **bounded**: the tip floor; under design 2 an early E ends the factory and pays at least the capacity (5.11 C5) | same; gate (a) adds a header proof (D-signerspec-5) |
+| 8 | Treat an unfunded factory as live and accept payments in it | **bounded**: payments received there are worthless; the member's other funds are untouched; `UNPROTECTED_MAX` and the invoice cap (5.11 C11) | same, until a header proof |
+| 9 | Ready an AT_JOIN lobby the person never approved | **bounded**: within `cond` and the host's signed terms; a creation takes no coin from the member (MT-76) | refused without the page confirmation (P-8) |
+| 10 | **Sign a channel state that moves the member's balance to the host**, a payment to the attacker's invoice, or a host's outgoing HTLC with nothing coming in | **NOT stopped**: P-5, P-7 and P-8 are S1-B's (11.1). A hacked member program colluding with the host can move the whole channel balance. This is why S1-A is enough only for test balances under the cap (D-signerspec-10) | refused, or within the allowance and the exposure limit (P-5, P-7, P-8) |
+| 11 | Spend the host's on-chain wallet | **NOT stopped**: the BIP 86 account key is in the program until S1-3 (MT-77) | refused without the host person's confirmation (P-3, P-8) |
+| 12 | **Kill the signer, wait for the person to unlock, and take the passphrase** | **NOT stopped**: with S1-A the passphrase passes through the program (MT-76). The person is warned that the signer stopped unexpectedly, and three deaths in ten minutes stop the restarts (7.4) | **child mode: not stopped either**: a look-alike page phishes it (1.3); the warning and the three-deaths stop are the only signs. **Service mode: stopped**, if the person types the passphrase only into the pinned tab or `gazpacho unlock` (3.4) |
+| 13 | With the passphrase from row 12, open `keys.gzk` and take the seed | everything | everything in the child mode. In the service mode row 12 fails, so there is no passphrase to use. But `keys.gzk` stays in the program's folder (`unlock_begin` carries its bytes), so an offline guess at a weak passphrase is open in every mode, as today (`storage-encryption.md` 3.3) |
+| 14 | Use the ECDH oracles (0x0301, 0x0702) as this node | allowed, as in `hsmd` (1.3): it can act as this node's transport and onion endpoint, but it cannot sign with them | same |
+| 15 | Deny service: withhold inputs, send malformed frames, flood the page port | liveness only: a malformed frame closes the socket, which means "signer gone" and Locked; a held page connection is dropped after 2 s | same |
+| 16 | Read the signer's memory | needs `ptrace` rights: `PR_SET_DUMPABLE` 0 stops the same user (3.3); root or `CAP_SYS_PTRACE` is out of scope (1.3) | same |
+
+**What this means for step P-6.** "A hacked wallet program cannot get a bad factory signed" is true for S1-A **while the signer it hacked alongside stays in one life** (rows 1 to 6), and across lives as long as the person does not unlock while the compromise is live (rows 12 and 13). It does **not** mean that a hacked program cannot lose a member's balance: row 10 needs S1-B. Section 11.1 orders the work so that S1-B lands before any balance above the signet cap (D-signerspec-10).
 
 ## 2. Where signing happens today: every operation
 
@@ -139,10 +189,12 @@ This is the inventory the plan asks for. "Library" means the operation exists in
 | Channel | **specified, not built** (`keys.md` 12.1, 12.2): the member's `to_local` and second-stage sweeps (delayed-payment basepoint); HTLC-timeout and direct claims (HTLC basepoint); the wallet-funded anchor child (anchor key and BIP 86 wallet inputs); C12's two post-restore exceptions, the earlier epoch's `5'` penalty and the sweep of a confirmed commitment; the host's mirror of each | — (`signer_channel.h:23-27`: "come with the penalties (SL2-B6) and the restore (SL2-B8)") | — | 0x0612 to 0x0618 | reserved, 5.8: each pays only the signer's own receive chain or the pinned `payout_script`; the two C12 exceptions only under the `C12` mask |
 | Payment | node id, onion ECDH (peel), invoice | built (`signer/chan_pay.c`) | as above | 0x0701 to 0x0703 | |
 | Payment | onion build (the payer's one-time session key) | — | `core/onion/onion.c`, `core/payment/pay_onion.c` | none | **stays in the program**, as a named exception (section 8; D-s1design-10) |
-| Tower | member session key: public key, sign the five session kinds | on #184/#196 only (`signer/tower.c`, `gazpacho/signer_tower.h`: `gz_sg_tw_key_import`, `_pubkeys`, `_sign`) | not on `main`. #196's `core/tower/member.c` keeps the session key in the journal and imports it | 0x0801, 0x0802 | fixed first, section 5.9 (B0-6) |
-| Tower | the tower's static key (the `gazpacho-tower` service) | on #184/#196 only | `program/tower/main.c` on #196, in the tower's own process | none | outside S1 (D-s1design-9) |
+| Tower | member session key: public key, sign the five session kinds | built: `signer/tower_session.c` (B0-6, #267, to 5.9's message) | the program holds `t` and the public key only | 0x0801, 0x0802 | section 5.9, built |
+| Tower | the tower's static key (the `gazpacho-tower` service) | built (`signer/tower.c`, #184, #196) | `program/tower/main.c`, in the tower's own process | none | outside S1 (D-s1design-9) |
+| Rounds | the design-2 tree hold, both roles (TH-1 to TH-6) | built: `gz_sg_tree_hold` (`signer/hold.c`; #259, #282) rebuilds the tree and payouts from the terms and proposal bytes, but **only to guard a channel bind**; it takes the signed `round_id` from the node (MT-69) | — | 0x0207 | S1-A's round checks reuse this rebuild (11.1, 5.11) |
+| Lobby | the host's `round_propose` signature | built (`gz_sg_sign_envelope`, kind 64 allowed by `signer/policy.c`) with no rebuild (MT-70) | `program/net.c` | 0x0108 | S1-A: signed only after the host signer's own rebuild (P-2, P-1a host steps) |
 | Tower | `backup_root` (symmetric; signs nothing) | — | #196: derived at `m/254315617'/net'/8'/0'` (`keys.md` 13 on that branch) | 0x0803 | D-s1design-8 |
-| Lock | the idle lock's and the manual lock's key wipe | `gz_signer_wipe`, `gz_sg_gate_close_all` (a stub), `gz_sg_ch_drop_nonces` | the drop of `storage-encryption.md` 8.1 (#54); the idle timer is on #235 (`local-api.md` 4.10 IL-5) | 0x0004 | section 7.3 |
+| Lock | the idle lock's and the manual lock's key wipe | `gz_signer_wipe`, `gz_sg_gate_close_all` (a stub), `gz_sg_ch_drop_nonces` | the drop of `storage-encryption.md` 8.1 (#54); the idle timer (#235, merged; `local-api.md` 4.10 IL-5) | 0x0004 | section 7.3 |
 | Unlock | the seed source and the derivation layer | `gz_sg_seed_source_t` (an input) | `program/store_unlock.c` (`gzw_phrase_to_seed`), `program/keys.c` (`gzw_bip32_master`, `gzw_bip32_child_priv`) | 0x0003 | section 7.1 |
 
 **Three findings from this inventory:**
@@ -168,7 +220,7 @@ This is the inventory the plan asks for. "Library" means the operation exists in
                                                       └──────────────────────────────┘
 ```
 
-- **Start.** The program does the following, then the child runs `execve(own path, "--gz-signer")`, exactly as the KDF helper runs today (`ports/storage/crypto/sc_kdf.c:207-241`: `socketpair`, `fork`, `execl(path, path, "--gz-kdf-helper")`). Using the program's own executable means one binary to ship and no path to plant.
+- **Start.** The program does the following, then the child runs `fexecve` on the descriptor of its own executable that the program opened once at its start (`O_RDONLY | O_CLOEXEC`; draft 5, 7.7: the upgrade case), with the argument `--gz-signer`, much as the KDF helper runs `execl` on its own path today (`ports/storage/crypto/sc_kdf.c:207-241`: `socketpair`, `fork`, `execl(path, path, "--gz-kdf-helper")`). Using the program's own executable means one binary to ship and no path to plant.
   - It makes two `socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC)`.
   - It opens (or creates) the signer's state file `signer.gzs` in the data folder (`O_RDWR | O_APPEND | O_CLOEXEC`, mode 0600).
   - It opens (or creates) the fixed lock file `signer.lck` in the data folder (mode 0600). It is never renamed or replaced.
@@ -193,9 +245,9 @@ This is the inventory the plan asks for. "Library" means the operation exists in
 
 `gazpacho_signer_client` (in `signer/client/`, linked by `program/` only) defines every function of `signer.h`, `signer_channel.h` and, after B0-6, `signer_tower.h`. Each one encodes its arguments (section 4), sends, waits, decodes, and returns the signer's code. Output buffers are zeroed first and filled only on `GZ_SG_OK`, the library's own rule (`signer.h:31-33`). The requests that 5.10 changes (fewer caller inputs: `payout_script`, the journal-supplied channel numbers, `key_index`) change the header too. Both implementations follow the new header.
 
-- **One header, two implementations.** A CMake option `GZ_SIGNER_PROCESS` (ON by default from the S1-8 piece on) chooses which one `gazpacho` links: `gazpacho_signer` (in the process) or `gazpacho_signer_client` (out of it). Every test that drives the signer through its header runs against both (section 10.2), so the two cannot drift apart.
+- **One header, two implementations.** A CMake option `GZ_SIGNER_PROCESS` (ON by default in every build from S1-A's A3 on, 11.1; draft 4 said S1-8) chooses which one `gazpacho` links: `gazpacho_signer` (in the process) or `gazpacho_signer_client` (out of it). Every test that drives the signer through its header runs against both (section 10.2), so the two cannot drift apart.
 
-[MILESTONE-ONLY] MT-67, The in-process signer link in the release build. Here: the release build may link `gazpacho_signer` in the process, until "S1 lands" (2027-04-10 latest). Real 1.0: the release build links only the client, `program_release_build` asserts it, and the in-process link stays for unit tests only. Designed: `docs/notes/signer-process.md` 3.2.
+[MILESTONE-ONLY] MT-67, The in-process signer link in the release build. Here: the release build may link `gazpacho_signer` in the process, until S1-A's A3 (11.1), and "S1 lands" (2027-04-10) at the latest. Real 1.0: the release build links only the client, `program_release_build` asserts it, and the in-process link stays for unit tests only. Designed: `docs/notes/signer-process.md` 3.2.
 - **What the client can still check without trusting the signer**, and does: reply lengths, and that a signature verifies under the public key the program already holds. A partial signature, for example, is verified by the engine as today (`signer.md` 2.3 `partial`).
 
 ### 3.3 Hardening of the signer process
@@ -207,7 +259,7 @@ At start, before it reads a byte from a socket, the signer:
    - 3 and 4 are seqpacket sockets;
    - 5 and 6 are regular files;
    - 7, if present, is an empty regular file;
-   - no other descriptor is open but 0-2;
+   - no other descriptor is open. 0 to 2 **may arrive open or closed**. 3.1's `close_range` closes them, so they normally arrive closed, but a builder's spawn code or a debugger may leave them open. They are not trusted either way: step 3 puts `/dev/null` on all three before anything else is read or written (draft 5; revsp1a R4-L3);
    - and it checks that it is not traced (`TracerPid` 0 in `/proc/self/status`, read after `PR_SET_DUMPABLE` 0, so no tracer can attach later) and that `LD_PRELOAD`, `LD_LIBRARY_PATH` and `LD_AUDIT` are unset;
 3. takes `flock(6, LOCK_EX | LOCK_NB)`, exiting 2 if it fails (3.1). It then puts `/dev/null` on 0-2 (and on 7 if absent), creates its unlock listener (`socket`, `bind` to `127.0.0.1` port 0, then `listen` with a backlog of 4; 7.1) and `dup2`s it to 9. (The service mode of 3.4 has its own descriptor table and filter.)
 4. keeps every secret in `sodium_malloc` memory: locked, guard pages, `MADV_DONTDUMP`, as `signer_tower.h` on #196 already does. **No `mlockall`.** The unlock's Argon2id fills 256 MiB (`storage-encryption.md` 4.2), and `mlockall(MCL_FUTURE)` would make that fail on the default `RLIMIT_MEMLOCK` of 8 MiB. This is a departure from `signer.md` 10 (D-s1design-4);
@@ -348,12 +400,13 @@ Request numbers are a new namespace, used only on these two sockets. They are no
 - **The order of checks.** The signer checks the mask against the type **before decoding the body**. A request outside the mask is refused with `GZ_SG_E_KIND`, and a counter of refusals by type is kept (in the `status` reply).
 - **While locked,** every WORK request is refused with `GZ_SG_E_NO_SEED`, and on CONTROL only `hello`, `status`, `unlock_begin`, `unlock_result`, `setup_begin`, `restore_begin`, `restore_start_begin`, `import_begin` and `shutdown` are served.
 - **A new refusal, `GZ_SG_E_CONFIRM` (102):** the request needs a confirmation the person typed on the signer's page (5.10 P-8), and none matching it is held. 102 is unused on `main`, on every open branch and in the local job clones (checked 2026-12-13).
+- **A new refusal, `GZ_SG_E_LIMIT` (103; draft 5):** a limit sealed in the signer would be exceeded, and only a settlement or a higher limit set on the signer's page lifts it (P-7's forwarding exposure limit). 103 is unused everywhere (checked 2026-12-17).
 
 ### 5.2 Life cycle (CONTROL)
 
 | # | Name | Request | Reply | Notes |
 |---|---|---|---|---|
-| 0x0001 | `hello` | `version` u8 (1) | `version` u8; `state` u8 (0 locked, 1 unlocked); `clean_exit` u8 (whether the previous signer left through `lock` or `shutdown`, from the cleartext head of `signer.gzs`, a hint only: 1.3); `unlock_port` u16 (7.1) | The first request on CONTROL. It checks nothing sealed, because nothing sealed can be read while locked (revsp1a L-1). The role, network and incarnation checks are in `unlock_result` |
+| 0x0001 | `hello` | `version` u8 (1); `build_id` [32] (7.7) | `version` u8; `build_id` [32], the signer's own, which the client compares with its own; `state` u8 (0 locked, 1 unlocked); `clean_exit` u8 (whether the previous signer left through `lock` or `shutdown`, from the cleartext head of `signer.gzs`, a hint only: 1.3); `unlock_port` u16 (7.1) | The first request on CONTROL. It checks nothing sealed, because nothing sealed can be read while locked (revsp1a L-1). The role, network and incarnation checks are in `unlock_result` |
 | 0x0002 | `status` | — | `state` u8; `seed_held` u8; counts: gates, rounds, secret nonces, bound channels, held trees, held plans, tower sessions (u16 each); `refused_by_mask` u32; `illegal_callbacks` u32 (section 9); `unexpected_deaths` u16 | Never returns a secret. Used by the tests of 10.1 |
 | 0x0003 | `unlock_begin` | `keyfile` (the bytes of `keys.gzk`, at most 4,096); `guard` (the bytes of `guard.gzg`, at most 65,536); `role` u8; `network` u8 (`gzw_network`) | `token` [16] | 7.1. Mainnet is refused before anything else. The signer keeps the two files' bytes and returns a one-time token that names the unlock page `http://127.0.0.1:<port>/u/<token hex>` for the program's frame. **No passphrase crosses this socket.** There is no restore flag (revsp1a R2-L2): a restore starts only on the signer's page (0x0904, 0x0912) |
 | 0x0004 | `lock` | `reason` u8 (1 manual, 2 idle, 3 shutdown) | `wiped`: the counts of `status` before the wipe | 7.3. The signer then writes the clean-exit mark and exits 0 |
@@ -368,7 +421,7 @@ Each row is the library function of the same name. Its checks and refusals are t
 | # | Function | Request | Reply |
 |---|---|---|---|
 | 0x0101 | `gz_sg_host_pub` | — | `pub` [33] |
-| 0x0102 | `gz_sg_slot_add` | `scope` [32]; `role` u8 (the member's `0'` or the host's own pairs at `2'`) | `epoch` u32; `key_index` u32; `contribution_pub` [33]; `factory_pub` [33] |
+| 0x0102 | `gz_sg_slot_add` | `scope` [32]; `role` u8 (the member's `0'` or the host's own pairs at `2'`) | `epoch` u32; `key_index` u32; `contribution_pub` [33]; `factory_pub` [33]; `receive_script` [34]: on the host, the scope's **host receive script** (P-1a, P-4), allocated and pinned in this same request; on a member, the scope's pinned `payout_script` (P-4), allocated by the signer in this same request (5.11 C2) |
 | 0x0103 | `gz_sg_slot_drop` | `scope` [32] | — |
 | 0x0104 | `gz_sg_gate_open` | `scope` [32]; `digest` [32]; `outer` and `current` (the host-signed terms records whose digest this is) | `factory_pub` [33]. **Refused with `GZ_SG_E_CONFIRM` unless the person confirmed this scope and digest on the signer's page** (5.10 P-8, the AT_JOIN ready; revsp1a R2-H1). The signer recomputes the digest from the terms bytes itself |
 | 0x0105 | `gz_sg_gate_close` | `scope` [32] | — |
@@ -387,6 +440,13 @@ Each row is the library function of the same name. Its checks and refusals are t
 - The node saves the returned `key_index` in its batch with the guard, as `journal.md` 8.3 already requires.
 - A request can never name an index, so neither a rolled-back journal nor a compromised program can make the signer reuse a contribution or factory key in one signer life. This follows the designer's "must select new keys at each timeout tree" (1242/1:412).
 - The epoch is the signer's own (7.1 step 3), not a request field.
+
+**`slot_add` also allocates the scope's receive script** (draft 5; revsp1a R4-L1, revsp1b R4-L2; D-signerspec-7).
+- On the host, the signer takes the next unused index of its own BIP 86 receive chain below `sweep_index_cap`, pins it to the scope, and returns the script. Every host payout, spare and `close_host_script` of the scope must equal it (P-1a, P-1b, P-4).
+- On a member, it does the same and returns the scope's `payout_script`: the member's payout index is the signer's, not the program's (5.11 C2).
+- The pin is saved before the reply (6.2), in the same record as the key-index high-water mark.
+- An honest program puts the returned script into record 64 (member) or into its proposal and record 92 (host). There is nothing it can name.
+- A second `slot_add` for a held scope is refused, as today (`GZ_SG_E_SLOT`). After a restart, the pins come back from `signer.gzs` (6.1), or from the migrated `payout_index` records (7.5).
 
 ### 5.4 Rounds (WORK, `ROUND`)
 
@@ -461,7 +521,7 @@ The `max_feerate` ceiling is the signer's own (5.2 `config`, 6.4), never a reque
 | 0x0602 | `gz_sg_ch_member_point` | `scope` [32]; `c` u32; `funding_txid` [32]; `vout` u32; `n` u64 | `point` [33] |
 | 0x0603 | `gz_sg_ch_host_secret` | — | `secret` [32]; `point` [33] (the host's random per-commitment secret, which the host journals, CH-OP-3: a named exception, section 8, D-s1design-22) |
 | 0x0604 | `gz_sg_ch_check_secret` | `point` [33]; `secret` [32] | — |
-| 0x0605 | `gz_sg_ch_bind` | `slot`; `c` u32; `other_factory` [33]; `kickoff` (bytes); `leaf` (bytes); `payout_index` u32 (member: the receive index of its `payout_script`, `keys.md` 5; host: 0) | `handle` u32; `funding_txid` [32]; `amount` u64; `payout_script` [34] (the script the signer derived and pinned) |
+| 0x0605 | `gz_sg_ch_bind` | `slot`; `c` u32; `other_factory` [33]; `kickoff` (bytes); `leaf` (bytes); `payout_index` u32 (draft 5: must equal the index the signer pinned at `slot_add`, 5.3, or 0xFFFFFFFF for "the pinned one"; a named index is kept only for scopes migrated from before S1, 7.5) | `handle` u32; `funding_txid` [32]; `amount` u64; `payout_script` [34] (the script the signer derived and pinned) |
 | 0x0606 | `gz_sg_ch_unbind` | `handle` u32 | — |
 | 0x0607 | `gz_sg_ch_vnonce` | `handle` u32; `n` u64 | `pubnonce` [66] |
 | 0x0608 | `gz_sg_ch_drop_nonces` | `handle` u32 | — |
@@ -583,14 +643,14 @@ Before it holds anything, the signer:
 
 1. recomputes `scope` as the outer digest of the terms bytes, as TH-1 does (#243). It must be the slot's scope.
 2. takes the host key from those terms, never from the program, and verifies the terms' signatures and the proposal's record-240 signature under it.
-3. checks that the terms are the ones the member accepted: under AT_JOIN, the gate's digest equals the current terms' digest, and the gate was opened only after the person confirmed that digest on the signer's page (P-8), so a compromised program cannot open it on terms the person never saw (revsp1a R2-H1); under AUTO and WHEN_UNLOCKED, the current values are within the outer ranges the member's seat binding committed to.
-4. rebuilds the round's whole tree and payouts with core/tree's own builders, linked into the signer as `gz_sg_sweep_hold`'s builder is today, from those terms, the proposal's fields and its own keys. For INTERIM that is `gz_tree_build`. For design 2 it is #243 TH-1's builder with core/tree's design-2 checks (`gz_tree_d2_tree_check`, `gz_tree_d2_amounts`, `gz_tree_d2_payout_check`, `core/tree/include/gazpacho/tree.h:982-989`). Draft 2's `gz_tree_d2_propose` does not exist (revsp1b nit).
-5. runs core/tree's member check (`gz_tree_member_check`) against the accepted terms. That checks the member's leaf, its channel output (2-of-2 of its own factory key and the host's), its payout to the member's pinned `payout_script` (P-4) and its amounts.
+3. checks that the terms are the ones the member accepted: the outer and current digests equal those of the member's own `ready`, which the signer itself signed and recorded (P-2, kind 22; C8a in 5.11); under AT_JOIN, the gate's digest equals the current terms' digest, and the gate was opened only after the person confirmed that digest on the signer's page (P-8), so a compromised program cannot open it on terms the person never saw (revsp1a R2-H1); under AUTO and WHEN_UNLOCKED, the current values are within the outer ranges the member's seat binding committed to. **Until S1-11** the person's AT_JOIN confirmation is the program's word (MT-76, 11.1).
+4. rebuilds the round's whole tree and payouts with core/tree's own builders, linked into the signer as `gz_sg_sweep_hold`'s builder is today, from those terms, the proposal's fields and its own keys. For INTERIM that is `gz_tree_build`. For design 2 it is the rebuild `signer/hold.c` already runs for the tree hold (`hold_build`: `gz_tree_params_profile`, `gz_tree_build`, `gz_tree_d2_tree_check`, `gz_tree_payouts`, `gz_tree_d2_round_id`), made one function that both `gz_sg_tree_hold` and `round_open` call, and widened with the checks `hold_build` does not run today: `gz_tree_d2_amounts`, `gz_tree_d2_payout_check`, `gz_tree_d2_end_height`, and under spare rule 1 (#301) record 52 = 1 required, `gz_tree_r1_amounts` and `gz_tree_r1_spare_payouts` (5.11, 5.12). The import's second rebuild stays in the program (D-signerspec-4).
+5. runs core/tree's member rules against the accepted terms: those of `gz_tree_member_check` that need no chain view and no import, check by check as 5.11 lists them. That checks the member's leaf, its channel output (2-of-2 of its own factory key and the host's), its payout to the member's pinned `payout_script` (P-4) and its amounts. Where `gz_tree_member_check` needs the import (`import_build`, `import_distribution`), the signer passes nothing and the call refuses unless core/tree gains a mode without them. S1-A adds that mode, `GZ_TREE_CHECK_NO_IMPORT`, used only by the signer; the program keeps calling with the import (D-signerspec-4).
 6. compares every item of the program's `def` with the rebuild, byte for byte: transactions, signers, merkle roots and spent outputs. Any difference refuses with `GZ_SG_E_ROUND`.
 
 Only then does it record the round (C10) and the `round_id`, and allow nonces. The host's `round_open` runs steps 1, 2, 4 and 6 against its own terms (the host built the proposal, so step 5's member check does not apply to it). That way a host signer also signs only the tree its terms give.
 
-**The host's own destinations in a creation round** (revsp1b R3-H1, last point). In its rebuild (step 4) the host signer derives every output that pays the host from its own keys: the host-only timeout leaves and the stock outputs from its slot keys at `2'`, and any key-path payout to the host (a design-2 payout item, a spare) from **the host's receive script for that scope**. That script is the BIP 86 script of the signer's own receive chain, at an index below `sweep_index_cap` that the signer allocates itself and pins per scope in `signer.gzs` at the scope's first round (P-4, host side). If the terms or the proposal carry a host script field, it must equal the pinned script; there is nothing the program can name. A change to `current` terms changes amounts, never a host destination. Its money effect reaches the chain only through `fund_sign`, which needs the host person's confirmation of the total and every member's opening balance (P-3, P-8 kind 3).
+**The host's own destinations in a creation round** (revsp1b R3-H1, last point). In its rebuild (step 4) the host signer derives every output that pays the host from its own keys: the host-only timeout leaves and the stock outputs from its slot keys at `2'`, and any key-path payout to the host (a design-2 payout item, a spare) from **the host's receive script for that scope**. That script is the BIP 86 script of the signer's own receive chain, at an index below `sweep_index_cap` that the signer allocates itself and pins per scope in `signer.gzs` at the scope's `slot_add`, which returns it (5.3; P-4, host side). If the terms or the proposal carry a host script field, it must equal the pinned script; there is nothing the program can name. A change to `current` terms changes amounts, never a host destination. Its money effect reaches the chain only through `fund_sign`, which needs the host person's confirmation of the total and every member's opening balance (P-3, P-8 kind 3).
 
 - Test SP-10: a fault-injected program hands `round_open` a `def` whose member leaf pays the host. The signer refuses, no nonce or `psig` leaves, and in the regtest run the member's balance output is unchanged to the satoshi.
 - Mutant `sg-c1-skip`.
@@ -611,7 +671,7 @@ The chain and time checks (CCL-3), the approval and gate (CCL-13) and the one-at
 **The host side of a close** (revsp1b R3-H1). `close.md` lets the host choose `close_host_script` (record 92, any `OP_1 0x20 <32 bytes>`, `close.md:253`), and the close pays the host "the rest" (`close.md:5`); in the Slice 1.5 form it pays the host alone (`close.md:84`). No member checks the host's output. So the host's `round_open` for purpose 4 runs, before it holds anything:
 
 - the same rebuild as the member (CCL-2, CCL-5, CCL-6), from the scope's held tree and the proposal, compared byte for byte with the `def`;
-- **`close_host_script`** must equal the host's receive script pinned for that scope (P-1a, the host's own destinations; P-4). The host engine asks the signer for it (`ch_bind`'s `payout_script` reply, or the slot's), so an honest program always proposes it;
+- **`close_host_script`** must equal the host's receive script pinned for that scope (P-1a, the host's own destinations; P-4). The host engine has it from `slot_add`'s `receive_script` reply (5.3), so an honest program always proposes it;
 - **every member output** pays that member's held `payout_script` with exactly that member's main balance from the last commitment pair **the host signer** completed on that channel (its own P-5 state), and no HTLC is pending on any channel of the scope;
 - **the host's amount** equals the funding amount, less the members' amounts, less C40's fee (CCL-10); in the Slice 1.5 form, the funding amount less the fee. The fee rate is within the signer's `max_feerate`;
 - no other output except the P2A anchor.
@@ -677,10 +737,10 @@ Before `sign_envelope` signs one of these kinds, the signer decodes its records 
 
 **P-4. Every penalty, sweep and claim pays only a script the signer derived and pinned** (revsp1a H-1 failure 2; revsp1b M4).
 
-- The member's `payout_script` (`exit.md` 3.4, CH-OP-1) is the BIP 86 key-path script of the receive chain at the index the program names (`keys.md` 5). The signer derives the script itself.
-- The index must be below `sweep_index_cap`. The script is **pinned per scope** in `signer.gzs` at its first use: the first `ch_bind`, or the C1 rebuild's payout check in P-1, whichever comes first. A later request for the scope with another index is refused (`GZ_SG_E_SWEEP_DEST`).
+- The member's `payout_script` (`exit.md` 3.4, CH-OP-1) is the BIP 86 key-path script of the receive chain (`keys.md` 5). Draft 5: **the signer chooses the index** at `slot_add` (5.3), below `sweep_index_cap`, and derives the script itself.
+- The script is **pinned per scope** in `signer.gzs` at that `slot_add`. A later request for the scope that names another index (`ch_bind`'s `payout_index`, kept only for migrated scopes, 7.5) is refused (`GZ_SG_E_SWEEP_DEST`).
 - The pinned script must equal the member's payout script in the held tree (P-1, TH-1).
-- **Host side** (revsp1b R3-H1): the host's receive script per scope is allocated by the signer from its own receive chain, below `sweep_index_cap`, and pinned at the scope's first round. It is the only host destination a creation, design-2 or close item may pay, besides outputs to the host's own slot keys (P-1a, P-1b).
+- **Host side** (revsp1b R3-H1): the host's receive script per scope is allocated by the signer from its own receive chain, below `sweep_index_cap`, and pinned at the scope's `slot_add`, which returns it (5.3). It is the only host destination a creation, design-2 or close item may pay, besides outputs to the host's own slot keys (P-1a, P-1b).
 - `ch_penalties`, `ch_sign_own`'s children and every reserved channel request of 5.8 pay only that script or the signer's own receive chain.
 - Test SP-13: a bind naming another index after the first is refused; a penalty's output script equals the pinned script; the regtest penalty pays it the swept amount less the fee, to the satoshi.
 - Mutant `sg-payout-from-caller`.
@@ -718,8 +778,12 @@ On a host, `ch_sign_other` for a state in which the host newly offers an HTLC to
 **After the outgoing HTLC is fulfilled** (P-5 saw its preimage, which the signer keeps with the pairing):
 
 - the host signer refuses any state on the incoming channel that removes the paired incoming HTLC other than by fulfilment with that preimage. On the host that adds a rule to P-5: a member-offered HTLC may be failed back only if it is not the incoming side of a pairing whose outgoing side was fulfilled;
-- the pairing counts as **open exposure** until the incoming HTLC's fulfilment is in a commitment the signer completed. The sum of open exposure must stay at or below the **forwarding exposure limit**, sealed in `signer.gzs`, set at the host's set-up and raised only on the signer's page (6.4). A new forward that could raise the open exposure above it, counting the new outgoing amount as if fulfilled, is refused with `GZ_SG_E_CONFIRM`;
-- the signer will also sign the host's HTLC-success claim for the incoming HTLC with that preimage (the host's mirror, 0x0615, under P-4's rules) whenever asked.
+- the pairing counts as **open exposure** until either:
+  - the incoming HTLC's fulfilment is in a commitment the signer completed; or
+  - the signer has signed the host's HTLC-success claim for that incoming HTLC with that preimage (0x0615). This is the honest on-chain path after a member's force-close, where no such commitment ever exists (draft 5; revsp1a R4-L2).
+
+  The sum of open exposure must stay at or below the **forwarding exposure limit**, sealed in `signer.gzs` and raised only on the signer's page (6.4). **Its default is 0**, at set-up and at migration (7.5): no forward is signed until the host person sets a limit, which fails closed (draft 5; revsp1b R4-L3). A new forward that could raise the open exposure above the limit, counting the new outgoing amount as if fulfilled, is refused with the new code **`GZ_SG_E_LIMIT` (103)**, not `GZ_SG_E_CONFIRM`, because no confirmation lifts it: only a settlement, or a higher limit set on the page. 103 is unused on `main`, on every open branch and in the local job clones (checked 2026-12-17);
+- the signer will also sign the host's HTLC-success claim for the incoming HTLC with that preimage (the host's mirror, 0x0615, under P-4's rules) whenever asked. **0x0615 is still reserved** (5.8). Until it is built, an honest host whose member force-closes after the outgoing HTLC was fulfilled cannot claim the incoming one on chain, and loses up to the exposure limit. So P-7's on-chain claim depends on 0x0615, and S1-10 builds 0x0615's HTLC-success part with P-7 (draft 5; revsp1b R4-L4).
 
 **What is left** (1.3). A compromised host program that never claims the incoming HTLC, on or off chain, lets it time out to the member, who takes it with the HTLC-timeout signature the host gave with the commitment. The signer cannot stop that. It loses at most the forwarding exposure limit, because no new forward is signed while that exposure is open.
 
@@ -731,8 +795,10 @@ A compromised host program can therefore move the host's own channel balance out
   - an unmatched host-offered HTLC of 10,000 sat is refused, no signature leaves, and the host's balance is unchanged to the satoshi;
   - a matched forward is signed, and the regtest payment settles with the host earning exactly its fee;
   - a second outgoing HTLC against the same incoming one is refused;
-  - **the drain:** the outgoing HTLC is fulfilled downstream, then the program asks for a state that fails the incoming one back. It is refused, and the host's balance summed across both channels is unchanged to the satoshi; the incoming HTLC is then fulfilled with the preimage and the host ends exactly its fee up;
-  - a forward that would take the open exposure above the limit is refused, and the host's balances are unchanged.
+  - **the drain:** the outgoing HTLC is fulfilled downstream, then the program asks for a state that fails the incoming one back. It is refused, no signature leaves, and **the incoming HTLC is still pending in the next signed state** (draft 5; revsp1b's round 4 nit). The incoming HTLC is then fulfilled with the preimage, and the host ends exactly its fee up, summed across both channels to the satoshi;
+  - a forward that would take the open exposure above the limit is refused with `GZ_SG_E_LIMIT`, and the host's balances are unchanged;
+  - with the default limit 0, the first forward is refused with `GZ_SG_E_LIMIT`;
+  - after a member's force-close, the host's signed HTLC-success claim clears the exposure, and a new forward of the same amount is then signed.
 - Mutants `sg-forward-unmatched`, `sg-forward-release-early`, `sg-forward-exposure-skip`.
 
 **P-8. The person's confirmations are the signer's** (revsp1a R2-H1; D-s1design-27).
@@ -774,6 +840,100 @@ Under `local-api.md` (N5 at `:324`; the `at_join` row at `:220`), every spend an
   - with confirmations the regtest payment settles, and SP-1's scan never finds the passphrase in the program, after an unlock, a sign-in, a ready or a payment confirmation.
 - Mutants `sg-confirm-skip`, `sg-confirm-reuse`, `sg-confirm-body-unbound`.
 
+### 5.11 The creation checks C1 to C11 in the signer, one by one (draft 5)
+
+P-1a says *that* the signer repeats the member's creation check. This section says, for each check of `spec/safety-rule.md` 3, what the signer has to be given, what it can verify alone, what it cannot, and how a lying program is caught or bounded. "Alone" means from bytes it checks itself (host-signed terms, the host-signed proposal, the funding transaction's bytes), its own keys and its own state (6.1). The signer has **no chain view, no trusted clock and no channel to other members**. Every fact of those three kinds reaches it only as the program's word.
+
+**What `round_open` carries for a creation round (purpose 1)**, besides draft 4's fields (5.4):
+- `funding_tx`: the funding transaction's bytes, which the member receives before it contributes (`signing-round.md` 4.1). The signer recomputes its txid and reads the named output.
+- `tip` u32: the member's counted tip (C5, C8).
+- `cond`: the member's conditions (`gz_tree_conditions_t`), which the signer **narrows only**. It starts from its own sealed values, the library's defaults at set-up, and takes the stricter of each value it is sent (as `config`, 6.4; D-signerspec-6).
+
+The signer records, sealed before the first partial signature leaves (6.2):
+- the funding outpoint;
+- the tree digest;
+- the `round_id`;
+- the funding transaction's input 0 outpoint.
+
+**Legend for the "lying program" column:**
+- *caught*: the signer refuses, and nothing is signed;
+- *bounded*: the signer signs, and the harm has a stated ceiling;
+- *program's*: the check protects liveness or bookkeeping, not what the member signs, and stays in the program.
+
+| Check | The signer needs to see | It verifies alone | It cannot verify | A lying program |
+|---|---|---|---|---|
+| **C1** rebuilt, not received | terms (outer, current) with the host's signatures; `round_propose`; `funding_tx`; its own keys | the scope; the host key from the terms; every signature; the whole rebuild (tree, payouts, distribution, `round_id`); every item byte for byte against `def`; fixed sighash and mode; no duplicate key; the funding script is the BIP 86 key of the participants' aggregate, read from the output `funding_tx` names, and `funding_tx`'s txid is the outpoint's | whether `funding_tx` will ever confirm (C11) | **caught** for any changed byte. A withheld input means no signature: liveness only. The import's second rebuild is the program's (D-signerspec-4): it guards against a Gazpacho builder bug, not against a hacked program |
+| **C2** own outputs by own keys | its own payout index (allocated at `slot_add`, 5.3); record 64 | its own script at its own position, derived by itself; the scripts pairwise distinct; every payout and the distribution pay its script; no output pays its factory key; on the host, every host destination is its pinned receive script or its slot keys (P-1a) | that a payout index was never used by another of its seats: the signer allocates indexes, so it holds within its own records (sealed from S1-A's A4) | **caught** |
+| **C3** value | the rebuild; `cond`; the opening credit (0 while the zero-balance gate holds) | under design 2, the structure that makes the value hold: every payout on its path pays at least its payout capacity (`gz_tree_d2_payout_check`), and its channel output is at least max(`channel_sat`, its minimum) + P(R) | the member's on-chain fee coins; its maximum safe absence; what it will later be owed | **bounded**: design 2's payout at E pays the member at least its capacity without a coin, so the bound is the member's balance above its capacity. The signer enforces CH-14 (balance ≤ capacity) on every channel state it signs, with P-5 (S1-10). Before that, the zero-balance gate and `UNPROTECTED_MAX` bound it |
+| **C4** every exposed transaction accounted for | its own C10/C7 records | class (a) for every design-2 tree item and payout, from the rebuild's structure; (b) for channel states, from its own completed pairs (P-5) | (d) Dead: a buried spend of a funding input; (c) the event height | **bounded**: a Dead claim never releases a record in the signer (C10 row), so a lie about (d) gains nothing there. (c) needs a chain fact, bounded as C5 |
+| **C5** time, from the scripts | the rebuild; `tip` | every spending way of every output on its path, from the scripts it built: no host-only path on a shared output, the leaf kickoff's output key-path only, nSequence 1 where C8 requires it | the tip; the real height of E against the chain | **bounded**. The signer keeps a tip floor: the highest `tip` it was sent, never lowered within a life and sealed from A4. It refuses a lower one. A program that reports a tip **below** the real one can get a tree signed whose E is nearer than the member's margin. Under design 2 that costs no money while the balance is at most the capacity, because the payout at E pays the capacity (C5, design-2 bullets): it ends the factory early. A tip **above** the real one only makes the signer refuse. D-signerspec-5 |
+| **C6** children before parents | the round's tiers (in `def`); the final signatures, for the ack | that creation is one tier (any other tier count refused); for `round_ack` (kind 76), that it holds and has verified every final signature of its own path under the aggregate key and sighash it computed, before it signs the ack (P-2) | — | **caught**: the signer signs no ack for a tree whose final signatures it lacks |
+| **C7** exposure recorded first | its own keys; `seat_key` | its own pair exactly once (BD4); its factory key equal to its `seat_key` (BD5); fresh key under its current epoch; **its own exposure record (outpoint, tree digest, `round_id`, input 0) sealed and synced before the first partial signature leaves** (6.2) | that the program also wrote *its* journal record before sending | **caught** for the signer's own record. A program that skips its journal record loses only its own bookkeeping. The watch budget (6/24 lobbies, 16 attempts) is the **program's**: it decides what the member follows, not what it signs |
+| **C8** parameters inside its own limits | the rebuild; terms; `cond`; `tip` | every row of C8's table that the bytes decide: shape and leaf kind, fixed levels, K = 1, fee rate between its floor and ceiling, nSequence, anchors, the split rule (rule 1's exact amounts, 5.12), channel amounts, script paths, payouts, the distribution's capacity branch, builder end height 0, funding amount R1(root); the terms against `gz_lobby_policy()` compiled into the signer | the end-height row's tip (as C5); whether `cond` is what the person chose (they can only be narrowed) | **caught** for the bytes; **bounded** as C5 for the tip. A program can only narrow `cond`, so it can make the member refuse, never accept more |
+| **C8a** frozen terms | terms; its own `ready` | the proposal's outer and current digests equal those of the `ready` the signer itself signed for that seat (P-2 kind 22 records them) | under AT_JOIN, that the person saw the terms: the page confirmation is S1-11's (P-8) | **caught** for the digests. Under AT_JOIN, **bounded until S1-11** (MT-76): a hacked program can ready terms the person never approved, but within the member's own `cond` and the host's signed terms, and a creation takes no coin from the member |
+| **C9** nothing stranded, channel quiet | its own channel state (P-5) | no HTLC pending on the channels a close or replacement touches (P-1b, CCL-4) | — | **caught** for closes (S1-A A1). A creation has no channel yet |
+| **C10** one open round per output | its own records | a second tree on an outpoint it signed, with another tree digest, is refused (reason 11 in the program's words; `GZ_SG_E_ROUND`); one close attempt per output unless its own output is identical (CCL-12) | when a record stops being "in progress" (Aborted, Live, Abandoned, Dead): chain and time facts | **caught**, and fail closed: the signer **never releases** a record on the program's word (D-signerspec-13). H11 (the same input 0 across a lobby's attempts) stays the **program's**: skipping it can at worst let two attempts of a lobby both be funded, which is the host's money and the C11 `lobby_two_live` alarm, not the member's |
+| **C11** live only when buried | — | nothing: burial is a chain fact | burial, its depth, the counted tip, reorganisations | **program's, bounded**. A hacked program can treat an unfunded factory as live and accept payments in it. Those payments are then worth nothing, and the member's existing funds are untouched: what is at risk is what the member is paid in that factory, bounded by `UNPROTECTED_MAX` and the invoice cap. The signer adds one guard: it binds a channel and signs commitment 0 only through a hold of the exact tree it rebuilt (TH-4), so a channel in a factory the member did not sign cannot exist. Revisit: a header-chain proof, below |
+
+**The host's creation steps** (P-1a, host side; MT-70). The host signer runs C1, C2 (host destinations) and C8's byte rows against its own terms. It refuses to sign `round_propose` (kind 64, P-2) or open the round for any proposal whose tree it did not rebuild from those terms. C3, C5, C8a and C11 are member checks and do not apply to it. P-3 binds the host's funding to that round (S1-3).
+
+**What would make chain facts the signer's own** (D-signerspec-5). The program would send, with `tip` and with every burial claim, the block headers from a checkpoint compiled into the signer and a merkle proof of the funding transaction. The signer would check them:
+- the proof of work;
+- on signet, the block signature against the network's challenge script, which needs the coinbase transaction and its merkle branch;
+- the funding transaction's merkle proof.
+
+It is not in S1-A. It is listed for gate (a), before real money, because only then does C11's bound stop being "test coins under a cap".
+
+**Tests first** (S1-A, A1 unless stated):
+- **SP-10**, as in P-1a.
+- **SP-10b:** the program's member check replaced by one that accepts everything (test fault). Then:
+  - a `def` whose leaf pays the host;
+  - one with a channel output 1 sat short;
+  - one with record 52 missing in a new design-2 proposal (once #301 merges);
+  - one whose funding script is not the participants' aggregate;
+  - one whose `funding_tx` txid is not the outpoint's.
+
+  Each is refused by the signer, no nonce or `psig` leaves, and on regtest the funding output stays unspent and the member's later balance output is unchanged to the satoshi. This is the outcome test of P-6: **the program's checks removed, the signer's still hold.**
+- **SP-10c (MT-69):** after the member signer partially signs attempt 1 of a scope, a hold or a `round_open` of attempt 2 on the same outpoint is refused, with no `signed_round_id` field in the request. A4 adds the case across a signer restart.
+- **SP-10d (MT-70):** a host program asks its signer to sign a `round_propose` whose tree swaps one member key for an outside key, and one whose member payout pays a host script. Both are refused, and no record-240 signature leaves.
+- **SP-10e (C5, C8):** a `tip` below the signer's floor is refused. A `cond` raising the member's fee ceiling above the sealed one is ignored, and a proposal at the raised ceiling is refused.
+- **SP-10f (C6):** `round_ack` before the final signatures of the member's path are held and verified is refused.
+- **Mutants:**
+  - `sg-c1-skip`;
+  - `sg-funding-tx-unchecked`;
+  - `sg-r1-amounts-skip`;
+  - `sg-tip-floor-skip`;
+  - `sg-cond-widen`;
+  - `sg-ack-before-final`;
+  - `sg-host-propose-unchecked` (MT-70);
+  - `sg-round-id-from-node` (MT-69).
+
+### 5.12 The tree shape: the leaf pair and the solo leaf (draft 5)
+
+The tree's shape is before the owner (`docs/ROADMAP-1.0.md` 4.1, step P-1):
+- **A, the leaf pair with spare rule 1:** today's design 2, with the leaf kickoff, the leaf transaction (channel, spare, anchor) and the kickoff payout. PR #301 brings rule 1 into code.
+- **B, the solo leaf:** PR #295, `docs/notes/solo-leaf.md`, candidate S. The member's channel output sits on the last tree node itself, with no leaf kickoff, no leaf transaction, no spare and no kickoff payout.
+
+**How the checks are written so that both hold.** The signer never decides the shape itself. It signs only the bytes its own builder produces for the **builder version that the signed proposal names**, under the profile that the signed outer terms name (term 40). Every rule that depends on the shape is a row of that builder version's own check in `core/tree`, which the signer links. So:
+- C1, C2, C6, C7, C8a, C9, C10 and C11 do not change between A and B. Each is about the round, the keys, the records or the chain, never the leaf's form;
+- C3, C5 and C8 keep their meaning, and only their shape rows differ (below);
+- **a builder version the signer does not have is refused** (fail closed). A signer built before B's code cannot be made to sign a B tree, or the reverse, by a proposal that names it. That is the purpose table's rule (P-1) applied to the builder version.
+
+**What changes from A to B**, from #295 3, 5.3 and RS-1 to RS-6:
+
+| Row | A (leaf pair, rule 1) | B (solo leaf) | In the signer |
+|---|---|---|---|
+| Gate on the proposal | record 52 = 1 required in a new design-2 proposal | the slot-kind record (all zeros in stage 1), builder version 3; record 52 present is refused | the version-3 check is new; record 52's rule is A's |
+| C8 split and amounts | leaf: exactly c to the channel, S_min(R) to the spare, 240 to the anchor; fixed nodes exactly R1(child) (`gz_tree_r1_amounts`) | the last node: one output of exactly c per member, then the anchor; no spare | a new amounts check for B: `gz_tree_r1_amounts` refuses B's last node as an unknown path, so B needs its own function |
+| C8 leaf kind | one-member pseudo-Spilman leaf | no leaf kickoff; a leaf kickoff is refused | B's builder check |
+| C5 and C8 script paths | none on a shared output, except the spare's 144-block relative delay; the leaf kickoff's output key-path only | none at all; the channel output key-path only (`KeyAgg(host, member)`, CN-2) | B drops the one exception |
+| C8 payouts | tree payouts, the kickoff payout, the spare payout, the distribution | tree payouts on the root's outputs, one channel payout per member, the distribution; no kickoff or spare payout, and either one present is refused | B's payout set |
+| C8 nSequence | 1 on tree transactions, payouts and the host's commitment; the member's own commitment 0xFFFFFFFE | 1 on every pre-signed spend of a last-node output, the member's own commitment included | the channel signer (`chan_sign.c`) takes the value from the held tree's builder version, never from the program (#295 RS-6, D-sololeaf-3) |
+| TH-4, the bind | a kickoff → leaf pair of the hold | the last node and the output index of the member's channel | `ch_bind`'s `kickoff` and `leaf` fields become "the node holding the channel output, and its index" under B; S1-A keeps A's fields and adds B's under the version check |
+| The import's second rebuild (program) | capacity mode | the prefix cut (#295 5.3) | not in the signer either way |
+
+**What the owner's answers change here.** If B is adopted (#295, D-sololeaf-7), A's rows above are removed with the leaf pair, and S1-A's code builds B's rows instead. If D-sololeaf-6 goes to its option (b) (a slot whose kind can change while the factory runs), every slot gets a kickoff and a timed state transaction. That is a third builder version, and the signer refuses it until its rows exist. The roadmap's "one leaf slot that holds either kind" (4.1) fits this rule: the slot kind is a per-member field of the proposal, and each kind is a row of one builder version. **What stays fixed whatever the owner decides:** the signer rebuilds, compares byte for byte, and refuses what it cannot rebuild.
+
 ## 6. The signer's own state
 
 ### 6.1 What it keeps
@@ -788,7 +948,7 @@ Under `local-api.md` (N5 at `:324`; the `at_join` row at `:220`), every spend an
 | the guard's counter, epoch list and highest index per epoch | `guard.gzg`, written by the program | 5.10 P-6 |
 | the lobby key index high-water mark per epoch and branch (`0'`, `2'`) | the node's journal and the guard | 5.3: the signer allocates `key_index` |
 | `seat_key` per scope | the node's journal (`seat_key` field 10) | BD5 across restarts |
-| the pinned `payout_script` index per scope | the program's `payout_index` record | 5.10 P-4 |
+| the pinned `payout_script` index per scope (allocated by the signer itself since draft 5: the row below) | the program's `payout_index` record | 5.10 P-4 |
 | held trees, per-scope sweep pin, milestone-only (MT-68; INTERIM; replaced in the real 1.0 by the design-2 recovery's pins) | program journal (`exit_destination`, `exit_hold`), passed back in `sweep_hold` | `signer.md` 2.3 check 8: "MUST be kept in the same durable store as the held tree"; row 229 (6.5) |
 | the design-2 tree hold, both roles (#243 TH-1, 0x0207) | — (TH-1: rebuilt at every start from the proposals the node hands back) | MT-54, C569 (b); row 229 (6.5) |
 | per channel: `c`, own completed, other signed and its txid, the last signed state's balances and HTLC set | the program journal, passed in `ch_bind` | CN-13; 5.10 P-5; the reason VLS keeps state |
@@ -800,7 +960,11 @@ Under `local-api.md` (N5 at `:324`; the `at_join` row at `:220`), every spend an
 | "partials complete" per funded round | — | 5.10 P-3, across a restart |
 | the host's forward pairings (incoming HTLC → outgoing HTLC) | — | 5.10 P-7 |
 | the payment and funding allowances and what each has spent in the last 24 hours; the host's forwarding exposure limit and its open exposure | — | 5.10 P-7, P-8 |
-| the host's receive script index per scope | — | 5.10 P-1a, P-1b, P-4 (host side) |
+| the host's receive script index per scope, and the member's payout index per scope, both allocated at `slot_add` (5.3) | the program's `payout_index` record (member) | 5.10 P-1a, P-1b, P-4; 5.11 C2 |
+| per creation round it partially signed: the funding outpoint, the tree digest, the `round_id` and input 0's outpoint; never released on the program's word | the node's journal (`exposure`), and `gz_sg_hold_in_t.signed_round_id` (MT-69) | 5.11 C7, C10; removes MT-69 |
+| the tip floor | — | 5.11 C5, C8 |
+| the member's conditions, narrowed only | the program's settings | 5.11 C8 |
+| the outer and current digests of each `ready` it signed, per seat | the node's journal | 5.11 C8a |
 | a restore marker, sealed only by a restore the person started on the signer's page | the program's restore marker | 1.3; the `C12` mask and the freeze (P-6) |
 
 **What it never keeps:**
@@ -877,7 +1041,11 @@ Row 229 ([CRITICAL]; owner, 2026-12-08: "go with (a) for now", tentative; "revis
 
 The passphrase and the words are never sent to the program (revsp1a M-1, R2-H1; the coordinator's fix-round instructions). The signer serves its own small page. In the child mode (3.1) the program's interface frames it. In the service mode (3.4) it is a top-level tab at the pinned port. Every place the person types the passphrase uses this page or the signer's terminal (7.6).
 
-1. **Its listener.** Before installing seccomp, the signer itself creates a TCP socket bound to `127.0.0.1`: port 0 in the child mode, the pinned port in the service mode. It listens with a backlog of 4, on descriptor 9 (3.1). The program never holds a copy of that descriptor, so it cannot accept the browser's connection in the signer's place. In the child mode the signer reports the port in `hello`'s reply (field `unlock_port` u16, after `clean_exit`).
+1. **Its listener.** The two modes differ (draft 5; revsp1b R4-L1):
+   - **Child mode:** before installing seccomp, the signer itself creates a TCP socket bound to `127.0.0.1` port 0, listening with a backlog of 4, on descriptor 9 (3.1). It reports the port in `hello`'s reply (field `unlock_port` u16, after `clean_exit`).
+   - **Service mode:** the signer **never binds a port**. It uses the page listener `systemd` hands it on descriptor 6 (3.4), and refuses to start without it.
+
+   In both modes the program never holds a copy of the listener, so it cannot accept the browser's connection in the signer's place.
 2. **The token.** The program sends `unlock_begin` (0x0003) with the bytes of `keys.gzk` and `guard.gzg`, the role and the network. The signer returns a one-time 16-byte token.
 3. **The page.** Child mode: the program's interface shows an iframe of `http://127.0.0.1:<port>/u/<token>`. Service mode: the interface tells the person to open their bookmarked signer tab, and the page there shows the unlock while one is open.
    - The page is the signer's: fixed bytes compiled in, a password field, and the label "Gazpacho signer".
@@ -927,7 +1095,7 @@ A wrong passphrase: the page says so, and `unlock_result` gives outcome 2. The p
 | 0x0909 | `export_begin` | `profile` u8 (1 or 2, `storage-encryption.md` 11); `export_id` [16] | `token` (profile 1) or none (profile 2) | revsp1a R2-M2, revsp1b R2-M2. Profile 1: the page takes the **export passphrase** twice and the choice whether the words go in. Neither comes from the program. Profile 2 opens only with the words, so it needs no page. The content then comes through 0x090E |
 | 0x090A | `show_words_begin` | — | `token` | the words appear only on the signer's page, after the passphrase typed there (7.6) |
 | 0x090B | `storage_result` | — | `outcome` u8; the sealed files to write (`keys.gzk`, `guard.gzg`, `starts.gzs`, the first journal header); for 0x0911, the sign-in outcome; for 0x0910, the opened entries | after a page-driven request |
-| 0x090C | `migrate` | the records of 7.5 | `counts` | once, while `signer.gzs` is empty (7.5) |
+| 0x090C | `migrate` | the records of 7.5 | `counts`; each held scope with its pinned receive script [34] | once, while `signer.gzs` is empty (7.5) |
 | 0x090D | `confirm_begin` | `kind` u8; `body` (bytes, at most the largest request it confirms) | `token` | 5.10 P-8. The page shows the summary the signer rendered and takes the passphrase |
 | 0x090E | `export_feed` | `export_id` [16]; `chunk` (bytes, at most 64 KiB); `last` u8 | on `last`: `export` (the sealed export, streamed back in 64 KiB chunks with 0x090F) | the program streams the guard contents and every journal entry in plaintext, which it already holds under KJ. The signer appends the words' entropy only if the page chose it, and seals with EK under XR, wrapped by PKx from the export passphrase (`storage-encryption.md` 11). BK, XR, EK and PKx stay in the signer |
 | 0x090F | `export_take` | `export_id` [16]; `offset` u32 | `chunk`; `last` u8 | the sealed export, in pieces |
@@ -991,7 +1159,7 @@ The first start under S1 finds an empty `signer.gzs` (revsp1a M-5).
    - per channel: `c`, own completed, other signed and txid, the last state's balances and HTLC set;
    - C10 records;
    - `exit_hold` records and the TH-1 proposals;
-   - the pins and `payout_index` records;
+   - the pins and `payout_index` records. A pre-S1 host has no pinned receive script, because design-2 creation items carry no host script (`exit.md` 3.3) and `close_host_script` is chosen only at a close. So the migration allocates one per held scope, as `slot_add` would (5.3), and `migrate`'s reply lists each scope with its script;
    - the highest key index per epoch and branch;
    - the tower session numbers used.
 
@@ -1040,6 +1208,18 @@ The first start under S1 finds an empty `signer.gzs` (revsp1a M-5).
 - the tunnel port: the unlock is not reachable through it (7.1).
 
 That PR is costed in S1-11.
+
+### 7.7 Crash, restart, upgrade, the locked wallet and other platforms (draft 5)
+
+| Event | What happens | What differs from today's in-process signer |
+|---|---|---|
+| **The signer crashes** (a fault, `SIGSYS` from the filter, the OOM killer) | "Signer gone" (7.4): kill and reap, every call refused, the program Locked, rounds end as a restart ends them (`RULE:RESTART_ANSWERS_ABORT`), secret nonces lost. A record whose sync finished stays. A signature whose guard record was not synced never left (6.2) | Today a crash takes the whole program down. Now the program stays up, Locked, with the watcher running. An unexpected death is counted and shown (7.4) |
+| **The program crashes** | The signer sees EOF on a socket and exits, without the clean-exit mark, so the next start shows "the signer stopped unexpectedly". **That is a false alarm**: the signer cannot tell a crash from a hostile close. The program's own crash marker (`starts.gzs`) lets the program word the notice as "Gazpacho stopped unexpectedly". The signer's page keeps its own hint (1.3) | Today both die together. Now only the cause of the warning differs |
+| **Restart** (of either, or of the machine; the server's daily reboot included) | A new signer life. The signer replays `signer.gzs` and runs 6.3's cross-check (an accident check in the child mode). The guards of 1.2 hold from the sealed state. Holds come back from `signer.gzs` from S1-7; before that, from the journal (row 229 (a), 6.5). The C10 records, pins, tip floor and `round_id`s come back from `signer.gzs` from S1-A's A4 | Within one life, unchanged. Across a restart, in the child mode, a deliberate rollback by a hacked program still passes (1.3). In the service mode (3.4) it cannot |
+| **Upgrade** | The program opens its own executable once at start, keeps that descriptor, and starts every signer from it with `fexecve`. So a binary replaced on disk mid-run is never paired with the running program. `hello` carries a **build id** compiled into both halves, and the client refuses a signer whose id differs (`GZ_SG_E_SIGNER_GONE`, then a restart of the program). `signer.gzs` has a format number in its head, and a newer signer migrates older records forward at unlock. The first S1 start migrates from the journal once (7.5). **A downgrade** below S1 brings back the in-process signer, which ignores `signer.gzs` and holds the seed in the program: nothing in one user's files can stop the same user from installing an old binary. The help says so, and the service mode is the answer on host servers. D-signerspec-9 | Today an upgrade replaces one binary. Now the two halves must match, and they do because both come from one file descriptor |
+| **The locked wallet** | The signer runs, locked, and serves only CONTROL's locked requests (5.1). The program holds only the KB subkeys and runs the watcher (`exit.md` W1). Nothing is signed: a member is offline for rounds, which the designer's mechanism tolerates (1242/1:17-18). A lock ends the signer process (7.3). With S1-A before S1-11, the unlock passes the passphrase through the program (MT-76, 11.1) | Unchanged for the person. The difference is that no key stays in any process while locked |
+| **Windows** | Not supported by S1. The program does not build there today (`fork` in `sc_kdf.c`). A port would use `CreateProcess` with inherited handles, message-mode named pipes in place of `SOCK_SEQPACKET`, and the process mitigation policies (no dynamic code, no child processes) in place of seccomp. **But a process of the same user can read the signer's memory** (`OpenProcess` with `PROCESS_VM_READ`); normal applications cannot become protected processes. On Windows the separation would therefore stop program bugs and memory disclosure, not a same-user attacker. D-s1design-20 | — |
+| **macOS** | Not supported by S1 (D-s1design-20). A port would use a `SOCK_DGRAM` socketpair, which keeps message boundaries on AF_UNIX, in place of `SOCK_SEQPACKET`. It would use the sandbox and the hardened runtime in place of seccomp, and `PT_DENY_ATTACH` and the absence of the `get-task-allow` entitlement in place of `PR_SET_DUMPABLE`: under the hardened runtime, `task_for_pid` on another process of the same user needs root or a debugging entitlement. No `systemd`, so the service mode would be a `launchd` daemon under its own user. CI has no macOS job | — |
 
 ## 8. What may remain in the program process
 
@@ -1161,7 +1341,7 @@ The tests assert outcomes (amounts, txids, who can spend), not only that a defen
   - WT-T11 still passes.
 - **SP-9, C12's boundary.** Every channel request at an earlier epoch is refused (`GZ_SG_E_EPOCH`), except 0x0616 and 0x0617 under the `C12` mask. Run with the check removed, the same test shows an old-epoch key derived (`keys.md` 12.5).
 - **SP-10 to SP-15,** the checks of 5.10:
-  - SP-10: the C1 rebuild;
+  - SP-10: the C1 rebuild; SP-10b to SP-10f, the creation checks of 5.11 with the program's own checks faked to accept (draft 5);
   - SP-11: record decoding;
   - SP-12: funding bound to a round, and `fund_adopt` limited;
   - SP-13: the payout pin;
@@ -1240,8 +1420,62 @@ The tests assert outcomes (amounts, txids, who can spend), not only that a defen
 | `sg-result-key-handle` (a repeatable result keyed by handle) | SP-3's `ch_complete` point |
 | `sg-partials-not-sealed` | SP-12's restart case |
 | `sg-restore-from-program` (the `C12` mask on a program request) | SP-16's deleted-file case |
+| `sg-funding-tx-unchecked`, `sg-r1-amounts-skip` (draft 5) | SP-10b |
+| `sg-round-id-from-node` (MT-69) | SP-10c |
+| `sg-host-propose-unchecked` (MT-70) | SP-10d |
+| `sg-tip-floor-skip`, `sg-cond-widen` | SP-10e |
+| `sg-ack-before-final` | SP-10f |
+| `sg-limit-default-open` (the exposure limit not 0 at set-up) | SP-21's default case |
+| `sg-exposure-claim-not-cleared` | SP-21's force-close case |
+| `client-build-id-unchecked` | a test: a signer of another build id is refused at `hello` |
 
 ## 11. The pieces and the estimate (for review)
+
+### 11.1 Creation first: slice S1-A, before any signet balance (draft 5)
+
+**What the owner asked** (ten-step plan, 2026-12-17, step P-6; `docs/ROADMAP-1.0.md` 6.1): the separate signing process repeats the factory-creation checks itself, so a hacked wallet program cannot get a bad factory signed, before any signet member holds a balance. MT-69 and MT-70 go with it.
+
+**Why S1-A is not just S1-9.** Draft 4 put the creation checks (S1-9) in the library, delivered in-process in its PR 1, with the process in a later PR. While the program can derive the factory key, a hacked program simply signs the tree itself, and a check in the library binds nothing. So **the smallest slice that meets P-6 must also take the seed, the master key and every factory, contribution and host key out of the program** (D-signerspec-1). That means the derivation layer (S1-1), the round operations (S1-2), the codec and the process (S1-4, S1-5), and the unlock and storage keys (part of S1-6). Two things that are not about creation wait for S1-B, each marked:
+
+[MILESTONE-ONLY] MT-76, The passphrase and the words pass through the program until S1-11. Here: in slice S1-A the program relays the passphrase in `unlock_begin`, and the words and new passphrase of set-up, restore and passphrase change in the matching CONTROL requests, to the signer, and wipes them at once; the person's AT_JOIN confirmation and every spend confirmation stay the program's word; a program that is compromised while the person types gets the passphrase, which in the child mode a look-alike page could get anyway (1.3). Real 1.0: every passphrase entry and confirmation is on the signer's own page or terminal (7.1, 7.6, P-8), and no request carries a passphrase. Designed: `docs/notes/signer-process.md` 7.6.
+
+[MILESTONE-ONLY] MT-77, The host's on-chain wallet account key in the program until S1-3. Here: in slice S1-A the signer gives the program, in `unlock_result`, the BIP 86 account key at `m/86'/coin'/0'` and nothing above it, and the funding wallet (`program/wport.c`) signs with it as it signs with the master key today; a hardened account node reaches no key under `m/254315617'`, so no factory, contribution or host key; a compromised program can still spend the on-chain wallet, as it can today. Real 1.0: the funding wallet runs over `gz_sg_fund_*` in the signer, bound to a round and confirmed by the host person (P-3, P-8), and the program holds no wallet key. Designed: `docs/notes/signer-process.md` 5.10.
+
+**The pieces of S1-A**, in order. Each is one PR with one commit per piece, SAFE, with two reviews (D-signerspec-12). The tests in each "tests first" list are written first and fail on `main`, and flipping them is the proof.
+
+| PR | Pieces | Files | Tests first | What it proves | Days |
+|---|---|---|---|---|---|
+| **A1** the round operations and the creation and close checks, in the library | S1-0 (row 170); S1-2's round operations; S1-9's purpose table, P-1a for both roles and both profiles, P-1b, and P-2 for kinds 22, 64, 70 and 76; 5.11's new inputs (`funding_tx`, `tip`, `cond`) and the signer's records in memory; `round_open` installs the TH-1 hold; the `round_id` recorded at `gz_sg_partial`; **MT-70 removed** | new `signer/round.c`, `signer/rebuild.c` (`hold_build` made shared), `signer/decode.c`; `signer/signer.c`, `hold.c`, `policy.c`, `internal.h`, `include/gazpacho/signer.h`; `core/tree/checks.c` (`GZ_TREE_CHECK_NO_IMPORT`); `core/signing/signing.c` (the key hook gone); `core/node/signslot.c`, `closeslot.c`; `program/executor.c`; `signer/tests/test_signer_round.c` (new), `signer/tests/mutants.txt`; `tools/signer-boundary-allowed.txt` (shrinks); `docs/MILESTONE-TEMPORARY.md` | SP-10, **SP-10b**, SP-10c (within a life), SP-10d, SP-10e, SP-10f, SP-18, SP-19, R170-1 to R170-3; the regtest creation and close with the program's member check faked to accept | the signer refuses every bad creation and close itself, with the program's checks switched off, and the member's outputs are unchanged to the satoshi; a host signer signs only proposals it rebuilt | 11.5-16 |
+| **A2** every key out of the program's code paths | S1-1: the derivation layer into `signer/`; the host, process and contribution keys' signatures (envelopes, terms, bindings); gates and seat keys; `slot_add` allocating `key_index` and the receive script (5.3); ECDH with the PROCESS kind; `account_xpub`; MT-77's account key | new `signer/keys.c` (from `program/keys.c`); `signer/signer.c`; `program/keys.c`, `net.c`, `executor.c`, `wport.c`; `ports/net/noise.c`, `peers.c`; `core/node/lobbyslot.c`; `core/lobby/host.c`, `member.c`; `tools/signer-boundary-allowed.txt` (the S3 block empty, S4 shrinks) | SP-15; SP-13's index case; a symbol test: no program object but `store_unlock.c` (the seed source, until A3) and `wport.c` (MT-77) references a private-derivation or key-pair symbol | no program code path derives or holds a factory, contribution, host or process key | 5-8 |
+| **A3** the separate process | S1-4 for every request S1-A uses (sections 5.2 to 5.8; the page requests 0x0903 to 0x0912 are not built, MT-76); S1-5; S1-6's split of `gz_sc_vault_t`, `file_keys`, `journal_header`, `guard_seal`, and the relayed set-up, restore and passphrase change (MT-76); `GZ_SIGNER_PROCESS` ON in every build, and `program_release_build` asserts the client link: **MT-67 removed** | new `signer/client/` (`sgp_table.h`, `sgp_def.c`, the client), `program/signer_main.c`; `ports/storage/crypto/sc_journal.c`, `sc_kdf.c`; `program/store_unlock.c`, `main.c`; `program/CMakeLists.txt`; `fuzz/corpus/sgp/` | **SP-1** (the scan: no seed, MSK, factory, contribution, host or process key in the program at the six points, with the positive control); SP-2; SP-3's mid-round, mid-unlock and stalled points; SP-4; SP-7; the codec round trips; the regtest creation of A1 run in process mode, with the same amounts and txids as in-process | a real separate process holds every key; the creation checks run in it; the program's memory holds none of them | 12-16 |
+| **A4** the signer's records for the creation checks | S1-7's file (KSS, head, records, chain, save before sign, the cross-check) with only these records: the creation records (outpoint, tree digest, `round_id`, input 0), key-index marks, receive and payout pins, seat keys, `ready` digests, the tip floor, `cond`, the last completed pair's main outputs per channel; S1-12's `migrate` for those records; **MT-69 removed** (`signed_round_id` gone from `gz_sg_hold_in_t`) | new `signer/state.c`; `signer/hold.c`; `signer/include/gazpacho/signer.h`; `core/node` (the hold's caller); `program/` (the state descriptor) | SP-10c across a signer restart; a second tree on a signed outpoint after a journal rollback, refused; SP-5; SP-16's creation case | the creation guards survive a restart; the signer no longer takes the `round_id` from the node | 4-6 |
+
+- **The order.** A1, then A2, then A3. A4 can start once A1 has merged, beside A2 and A3. A3's codec and process parts (S1-4, S1-5) depend on nothing and can start on day one. Its storage part needs A2.
+- **Estimate:** 32.5-46 days for one builder. **With two builders, about 22-32 days on the critical path** (A1, A2, A3's storage part, then integration), plus review rounds.
+- **2b.** Slice 2b's first piece (#283, `core/signing`'s per-definition pool) merged on 2026-12-17, so D-s1design-24's revisit is due. A1 builds on the engine as 2b leaves it and touches `core/signing` only to remove the key hook. A1's builder and 2b's coordinate through the coordinator.
+- **The boundary.** No piece adds a line to `tools/signer-boundary-allowed.txt`. A1 and A2 shrink it, and A3 leaves only the test targets, the onion exception and MT-77's `wport.c` lines. If MT-77 cannot be done within the existing lines' counts, S1-3 moves into S1-A instead (+3-5 days).
+
+**What S1-A does not do, and why that matters for balances.** It leaves the channel and payment rules (P-4, P-5, P-7, P-8), the host's funding (P-3) and the passphrase page out. 1.4 row 10: a hacked member program, colluding with the host, can still sign a channel state that hands the member's balance to the host. So **S1-A meets P-6 ("no bad factory") but not "no lost balance"**. D-signerspec-10 asks the owner to keep every signet member at or below `UNPROTECTED_MAX` until S1-B's first PR (P-4, P-5 and CH-14 in the signer) has merged.
+
+**S1-B: the rest of S1, before "S1 lands" and gate (a).**
+1. S1-10 first: P-4, P-5 with CH-14, P-7 with 0x0615's HTLC-success part. This is the balance PR.
+2. Then S1-3, which removes MT-77.
+3. Then S1-11 with its `local-api.md` amendment, which removes MT-76.
+4. Then the rest of S1-7 (repeatable results, sealed holds: row 229 (b)) and of S1-12.
+5. Then S1-13, which removes MT-66, and S1-8.
+
+These are draft 4's pieces (11.2), less what S1-A already did: about 33-43 days.
+
+### 11.2 The whole of S1 (draft 4's pieces)
+
+Draft 5 adds to draft 4's total:
+- 5.11's new inputs and checks: +2-3 days, in A1;
+- the import-free check mode: +1;
+- MT-76 and MT-77 and their removal: +1.5;
+- the build id and `fexecve`: +0.5;
+- if the solo leaf is adopted, its rows in the signer: +2-3.
+
+**Total: 65-89 days**, or 67-92 with the solo leaf. S1-A is 32.5-46 of them. The table below is draft 4's, kept for the pieces' contents. S1-9's row is now split between A1 (creation, close, decoding) and S1-B (nothing left but P-1c, which 4a builds).
 
 Plan draft 5 gives 22-33 days for S1, of which 2-3 are this file, "re-estimated at the review". Draft 1 re-estimated 27-38 days, because the library is not finished (section 2, finding 1). Draft 2 re-estimated 45-63 days, adding the checks of 5.10, the storage split, the unlock page, repeatable results and migration. Draft 3 re-estimated 58-81 days for fix round 2's work. **This draft re-estimates 60-83 days.** Fix round 3 adds:
 
@@ -1295,12 +1529,12 @@ Days are build-server working days of one builder, gates included, reviews not.
   - Seccomp surprises from OpenSSL or libsodium inside the signer (the S1-5 measurement).
   - The storage edge cases in S1-6: the start rule, guard merges.
   - The `local-api.md` amendment's review (7.6), which S1-11 depends on.
-- **Delivery.** Plan rule: one PR with one commit per piece. At 60-83 days that PR would be too large to review. **Recommendation:** five PRs, with the coordinator's agreement, each SAFE with two reviews (D-s1design-16):
-  1. S1-0 to S1-3 and S1-9;
-  2. S1-4, S1-5, S1-6 and S1-11, after the `local-api.md` amendment;
-  3. S1-7, S1-10 and S1-12;
-  4. S1-13;
-  5. S1-8.
+- **Delivery** (changed in draft 5). Plan rule: one PR with one commit per piece. At 65-89 days that PR would be too large to review. **Recommendation,** with the coordinator's agreement, each SAFE with two reviews (D-s1design-16, D-signerspec-12):
+  - S1-A as four PRs, A1 to A4 (11.1);
+  - S1-B as four PRs: S1-10; S1-3; S1-11 after the `local-api.md` amendment; then the rest of S1-7 and S1-12 with S1-13 and S1-8.
+
+  Draft 4's five-PR split is replaced, because its first PR put the checks in the library while the program still held the seed.
+- **The calendar** above is draft 4's and assumed a January start for all of S1. With S1-A first and two builders, the path to "S1 lands" is S1-A's 22-32 days, then about 17-22 for S1-B split across both, then S1-8: about 40-55 working days plus review rounds. Whether that meets the 2027-04-10 checkpoint depends on the start date, which the coordinator sets. Deferring S1-13 (MT-66) saves 4-6 days if it does not.
 
 ## 12. Decisions
 
@@ -1340,6 +1574,23 @@ Each line is in the register's form. IDs are D-s1design-n. Lines changed in fix 
 - `[OPTIONS] D-s1design-32 (changed in fix round 3) The host's outgoing HTLCs — VLS: forwards must be balanced, and an incoming HTLC is not released unpaid once its outgoing one is fulfilled; revsp1a R2-M1, R3-M2, revsp1b R3-M1 — options: no rule (draft 2); forwards paired until either side resolves (draft 3, drainable by fulfil downstream then fail back upstream); paired until the incoming HTLC settles, no fail-back after the outgoing one is fulfilled, and open exposure bounded by a limit set on the signer's page — choice: the last, plus confirmed or allowed own payments; residual: a program that never claims the incoming HTLC loses at most the limit — revisit if the host gains trampoline or multi-part forwarding (one incoming HTLC backing several outgoing ones), and at the wider-network slice (Slice 5, payment.md PM-OP-3), which needs a typed proof for an incoming HTLC from the host's outside node.`
 - `[OPTIONS] D-s1design-33 (new) Export and import through the signer's page — storage-encryption.md 11: profile 1 under an export passphrase, the words only if chosen; revsp1a R2-M2, revsp1b R2-M2 — options: a passphrase field and a words flag on the CONTROL request; a page-driven export with the content streamed by the program — choice: the page; the export passphrase and the words choice are typed only there, the program streams the plaintext it already holds, and an import of a profile 1 export with the words is a page flow too — revisit never.`
 - `[OPTIONS] D-s1design-34 (new) Who can start a restore — draft 2: the program's restore flag in unlock_begin; revsp1a R2-L2, revsp1b R2-L1 — options: the program's flag; only a page flow the person starts, with a notice on the unlock page whenever signer.gzs is empty — choice: the page; the C12 mask and the freeze's lift follow only a page-started restore, and the empty-state notice makes a deleted file visible; migration itself still trusts the journal once, stated in 1.3 — revisit with the signer service on desktops.`
+
+**Draft 5's decisions** carry the ID of the job that wrote them, D-signerspec-n. D-s1design-16 and D-s1design-24 are also updated by them.
+
+- `[CRITICAL] D-signerspec-1 The creation slice takes the seed out of the program — owner, 2026-12-17, step P-6: the signing process repeats the creation checks so a hacked wallet program cannot get a bad factory signed; draft 4 11: S1-9 in the library, in-process, in its first PR — options: (a) the checks in the in-process library only; (b) the checks in a process while the program keeps the seed; (c) a slice that also moves the derivation layer, the unlock and the storage keys into the signer (S1-A, 11.1) — choice: (c), because with the seed in the program a hacked program derives the factory key and signs without asking, so (a) and (b) stop bugs, not attackers; it costs 32.5-46 builder-days against 11.5-16 for (a) — revisit never.`
+- `[OPTIONS] D-signerspec-2 The passphrase relayed by the program until S1-11 (MT-76) — draft 4 7.1, 7.6: the passphrase only on the signer's page — options: build the page inside S1-A (+7-9 days on the critical path); relay it through the program and wipe it — choice: relay, because in the child mode a live compromised program can already phish at every passphrase entry (1.3, D-s1design-28); what the page adds is protection against a memory disclosure at the moment of typing and against forged confirmations, which matter for balances (S1-B) more than for creation — revisit if the owner wants the page in S1-A, or before any balance above UNPROTECTED_MAX.`
+- `[OPTIONS] D-signerspec-3 The host's on-chain wallet account key in the program until S1-3 (MT-77) — signer.md 2.3: funding through typed operations; draft 4 P-3 — options: S1-3 inside S1-A (+3-5 days); the BIP 86 account key m/86'/coin'/0' given to the program — choice: the account key, because the hardened account node reaches no key under 254315617', so no creation check is weakened, and the host wallet is no worse protected than today; if A2 cannot do it without new allow-list lines, S1-3 moves into S1-A — revisit at S1-3.`
+- `[OPTIONS] D-signerspec-4 The import's second rebuild stays in the program — safety-rule.md C8 split row: three ways under rule 1 (Gazpacho's rebuild, the import in capacity mode, the amounts on the bytes) — options: link the SuperScalar import into the signer; keep it in the program and run the other two in the signer — choice: the program, because the import is a second opinion against a bug in Gazpacho's builder, not against a hacked program, and linking it would add a large codebase with undefined behaviour on shapes the rules exclude (signing-round.md 12) to the process that holds the keys; core/tree gains GZ_TREE_CHECK_NO_IMPORT for the signer only — revisit if the owner wants all three ways inside the signer.`
+- `[UNCLEAR] D-signerspec-5 Chain and time facts are the program's word — safety-rule.md C5, C8 (the counted tip), C11 (burial), C4(d) (Dead) — options: (a) trust the program; (b) a tip floor in the signer, records never released, burial left to the program and bounded; (c) a header-chain proof from a compiled checkpoint (proof of work, signet's block signature, merkle proofs) — choice: (b) for S1-A and S1-B, bounded by design 2's capacity payouts and UNPROTECTED_MAX (5.11); (c) is listed for gate (a), before real money — revisit at gate (a), or if a balance above the cap is wanted on signet.`
+- `[OPTIONS] D-signerspec-6 The member's conditions in the signer — safety-rule.md C8: the member's own limits; today they are the program's settings — options: take them from the program each round; sealed in the signer, narrowed by the program, raised only on the signer's page — choice: the latter, as config (6.4), with the library's defaults until S1-11's settings page — revisit if the owner wants conditions the person can raise without the page.`
+- `[OPTIONS] D-signerspec-7 How the host learns its pinned receive script — revsp1a R4-L1, revsp1b R4-L2 — options: a new request; a reply field of ch_bind, round_open or hello; slot_add allocates, pins and returns it — choice: slot_add, for both roles (the member's payout index is the signer's too), so the script exists before the first proposal and no request can name an index — revisit never.`
+- `[OPTIONS] D-signerspec-8 The forwarding exposure limit's default, refusal and clearing — revsp1b R4-L3, revsp1a R4-L2 — options: a fixed default amount; 0 — choice: 0 at set-up and at migration (no forward until the host person sets one, fail closed); a new code GZ_SG_E_LIMIT (103); exposure also clears when the signer signs the incoming HTLC's HTLC-success claim, and 0x0615's HTLC-success part is built with P-7 in S1-10 (revsp1b R4-L4) — revisit if hosts find 0 too strict at set-up.`
+- `[OPTIONS] D-signerspec-9 Upgrades and the two halves — draft 4 3.1: execve of the program's own path — options: execve of the path; fexecve of a descriptor opened at the program's start, and a build id compared in hello — choice: the latter, so a binary replaced mid-run is never paired with the running program; a downgrade below S1 cannot be stopped within one user's files and is stated (7.7) — revisit with the Windows or macOS port.`
+- `[CRITICAL] D-signerspec-10 Creation checks are not balance checks — owner P-6: creation checks before any signet balance; P-8 then unlocks balances in test builds — options: (a) balances after S1-A as P-6 says; (b) every signet member at or below UNPROTECTED_MAX until S1-B's first PR (P-4, P-5, CH-14 in the signer) merges; (c) all of S1 before any balance — choice: (b), because after S1-A a hacked member program colluding with the host can still sign the member's balance away in a channel state (1.4 row 10); signet coins are test coins, but the claim "a hacked program cannot lose a member's money" needs S1-B — revisit: the owner's answer.`
+- `[OPTIONS] D-signerspec-11 Both tree shapes in one rule — ROADMAP-1.0 4.1, #295 (solo leaf, not approved), #301 (rule 1) — options: write the signer's checks for the leaf pair and rewrite them later; write them against the builder version the signed proposal names, with each shape's rows as that version's checks — choice: the latter; a builder version the signer does not have is refused; 5.12 lists every row that changes from A to B, and D-sololeaf-6 (b) would be a third version — revisit at the owner's solo-leaf decision (P-1).`
+- `[OPTIONS] D-signerspec-12 Delivery of S1-A — plan: one PR with one commit per piece; D-s1design-16: five PRs — options: one PR for S1-A; four (A1 to A4), each mergeable and tested on its own — choice: four, the coordinator's to confirm; each is SAFE with two reviews — revisit if the coordinator prefers otherwise.`
+- `[OPTIONS] D-signerspec-13 The signer never releases a creation record on the program's word — safety-rule.md C10: a record stops blocking when Aborted, Abandoned, Dead or Live, all chain or time facts — options: release on the program's word; never release — choice: never, because a funding outpoint whose round was abandoned or is Dead is never used again by an honest host (H11 puts each attempt on a new outpoint), so the cost is storage only, and compaction keeps the records; H11's same-input-0 check stays the program's, since skipping it risks the host's money, not the member's — revisit if the signer gains a header proof (D-signerspec-5).`
+- `[OPTIONS] D-signerspec-14 C6 and C11's "holds the whole signed tree" before the ack — safety-rule.md C6, C11; signing-round.md 7.6, 7.7 — options: the program checks it; the signer signs round_ack (kind 76) only after verifying every final signature of the member's path under keys and sighashes it computed — choice: the signer (P-2, SP-10f), because the ack is what lets the host fund — revisit never.`
 
 ## 13. Changes
 
@@ -1421,3 +1672,27 @@ Each line is in the register's form. IDs are D-s1design-n. Lines changed in fix 
   - **Lows and nits:** the service's descriptor table, filter and page paths (revsp1a R3-L1, revsp1b R3-L1); wider-network forwards stated and in D-s1design-32's revisit (revsp1a R3-L2); "in flight or fulfilled" for a payment confirmation, with a retry case in SP-20 (revsp1b R3-L2); the run-together seccomp items; 1.2's forward sentence.
   - **The estimate** is 60-83 days (section 11).
   - **5.9 (the tower message) is unchanged.**
+- **Draft 5 (2026-12-17): ready to build, creation checks first.** Draft 4 was ACKed by both reviews in round 4 (revsp1a, revsp1b).
+  - **What stopped draft 4 from being accepted:**
+    - no acceptance was recorded, and the header still read "not yet accepted";
+    - eight Lows and a nit were open. Two of them would have misled a builder: 7.1 had the service bind its own port, which would have reopened R3-M3; and no request returned the host's pinned receive script, so an honest host would have failed P-1a;
+    - the note was stale against `main`: B0-6, the tree hold (`signer/hold.c`), the idle lock and lobby keys had merged; MT-69 and MT-70 were missing; P-1a still pointed to "#243's builder";
+    - its order would have built the creation checks in-process, before the seed left the program, which binds nothing against a hacked program (D-signerspec-1);
+    - it had no check-by-check account of C1 to C11 and assumed one tree shape.
+  - **The round 4 Lows, fixed:**
+    - revsp1a R4-L1 and revsp1b R4-L2: `slot_add` allocates, pins and returns the scope's receive script, on the host and on a member (5.3, P-1a, P-1b, P-4, 7.5; D-signerspec-7);
+    - revsp1a R4-L2: open exposure also clears on the signed HTLC-success claim (P-7);
+    - revsp1a R4-L3: descriptors 0 to 2 may arrive open or closed, and get `/dev/null` either way (3.3);
+    - revsp1b R4-L1: the service mode never binds (7.1);
+    - revsp1b R4-L3: the exposure limit defaults to 0, with a new code `GZ_SG_E_LIMIT` (103) (5.1, P-7; D-signerspec-8);
+    - revsp1b R4-L4: P-7's dependency on 0x0615 is stated and built in S1-10 (1.3, P-7);
+    - revsp1b's nit: SP-21's drain case asserts the pending incoming HTLC.
+  - **New:**
+    - 1.4, the attack by a fully compromised program with the signer alive;
+    - 5.11, C1 to C11 one by one, with `funding_tx`, `tip` and `cond` added to `round_open`, the tip floor, records never released, the ack after the final signatures, and tests SP-10b to SP-10f;
+    - 5.12, the leaf pair and the solo leaf;
+    - 7.7, crash, restart, upgrade (`fexecve`, the build id in `hello`), the locked wallet, Windows and macOS;
+    - 11.1, slice S1-A (A1 to A4) before any signet balance, with MT-76 and MT-77; and S1-B;
+    - decisions D-signerspec-1 to 14.
+  - **Updated:** section 2's inventory (the tower, the hold, the host's proposal); P-1a's builder is `signer/hold.c`'s rebuild, widened with the rule-1 and design-2 checks it lacks; the estimate is 65-89 days (11.2).
+  - **5.9 (the tower message) is unchanged**, and built (#267).
