@@ -13,7 +13,7 @@ txpool-close-old-limit	core/node/closeslot.c	    if (t->len > GZ_SIGN_MAX_TX || 
 txpool-zb-item-offset	core/node/zbgate.c	        memcpy(n->tx, gz_sign_item_tx(d, i), it->tx_len);	        memcpy(n->tx, gz_sign_item_tx(d, 0), it->tx_len);
 txpool-exit-item-offset	core/node/exitslot.c	memcmp(m->tree.node[k].tx, gz_sign_item_tx(&r->def, k), r->def.items[k].tx_len) != 0)	memcmp(m->tree.node[k].tx, gz_sign_item_tx(&r->def, 0), r->def.items[k].tx_len) != 0)
 txpool-chanpart-item-offset	core/node/chanpart.c	memcmp(gz_sign_item_tx(&r->def, j), k->leaf, k->leaf_len)	memcmp(gz_sign_item_tx(&r->def, 0), k->leaf, k->leaf_len)
-# untested txpool-chanpart-item-offset (review A of #283, L-2): survives the node and channel unit tests and
+# untested txpool-chanpart-item-offset: (review A of #283, L-2) survives the node and channel unit tests and
 # program_composite. Since B9-5 the opening saves the factory's own outpoint (have_fund_op), and chp_factory returns it
 # before this lookup, so the leaf search is a fallback no test reaches. With the fault the search finds no round and the
 # gate answers UNKNOWN, refusing every credit (fail closed).
