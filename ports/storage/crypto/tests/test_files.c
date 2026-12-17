@@ -475,6 +475,18 @@ static void flow(void)
     /* Wrong passphrase; then the helper's failures, never "wrong". */
     CHECK_ERR(gz_sc_unlock(&s, PWB(PW2), &TP, &u2), GZ_SC_WRONG_PASSPHRASE);
     CHECK(u2.vault == NULL);
+    /* 8.2: a failed unlock leaves nothing of the key file behind: not the
+     * key file's salt, vault ids and parameters (u.info), not the helper's
+     * page-lock flag; the whole result is zero (job storagefix: the mutant
+     * unlock_drop_keys, the clear after gz_sc_unlock_derive's failure
+     * dropped, survived because only the vault was checked). */
+    {
+        gz_sc_unlocked_t zero;
+        memset(&zero, 0, sizeof zero);
+        CHECK(memcmp(&u2, &zero, sizeof zero) == 0);
+        CHECK_ERR(gz_sc_unlock_derive(&s, PWB(PW2), &TP, &u2), GZ_SC_WRONG_PASSPHRASE);
+        CHECK(memcmp(&u2, &zero, sizeof zero) == 0);
+    }
     const char *modes[] = {"crash", "short", "exit1", "garbage"};
     gz_sc_store_t bad = s;
     bad.kdf_ctx = (void *)GZ_SC_BAD_HELPER;
@@ -786,6 +798,17 @@ static void done_with_fault(void)
         CHECK_ERR(gz_sc_guard_write(&fs, u.vault, &gg), GZ_SC_STORAGE_FAILED);
         CHECK_ERR(gz_sc_mark_restart(&fs, &u), GZ_SC_STORAGE_FAILED);
         CHECK_ERR(gz_sc_attempts_store(&fs, &aa), GZ_SC_STORAGE_FAILED);
+        /* The restore marker for an imported journal too (job storagefix:
+         * the mutant bl1_guard_fault_confirmed had drifted onto this line
+         * and survived; it is bl1_restart_for_fault_confirmed now). */
+        size_t hl = 0;
+        uint8_t *hdr = slurp(&s, GZ_SC_FILE_JOURNAL, &hl);
+        CHECK(hdr != NULL && hl >= GZ_SC_JHEADER_LEN);
+        if (hdr) {
+            CHECK_ERR(gz_sc_mark_restart_for(&fs, &u, hdr, GZ_SC_JHEADER_LEN), GZ_SC_STORAGE_FAILED);
+            CHECK_ERR(gz_sc_mark_restart_for(&s, &u, hdr, GZ_SC_JHEADER_LEN), GZ_SC_OK); /* no fault: done */
+        }
+        free(hdr);
     }
     gz_sc_unlocked_clear(&u);
     /* A failure before the rename is still a failure, and nothing changed. */

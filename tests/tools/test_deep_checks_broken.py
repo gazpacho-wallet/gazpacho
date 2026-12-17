@@ -25,6 +25,10 @@ the summary job stayed green, so no storage mutant ran for a week unnoticed.
    source cannot be left out again); on a throwaway tree, a source added to
    GZ_SC_SOURCES is built; a missing file or an unreadable list stops it
    with a FAIL line that broken_runner() recognises.
+5. The storage list's triage lines ("# equivalent NAME: why", "# untested
+   NAME: why"): parsed up to the colon; none names a missing mutant; deep-
+   checks counts a triaged survivor as neither a survivor nor a problem, and
+   an orphaned triage line as a problem.
 Standard library only; nothing is built and GitHub is not called.
 """
 import contextlib
@@ -249,6 +253,25 @@ try:
     check(isinstance(bad, str) and dc.broken_runner(bad) is not None, "no GZ_SC_SOURCES: a broken runner: %r" % (bad,))
     bad = cmake(good.replace("foreach(f sc_x)", "foreach(g sc_x)"))
     check(isinstance(bad, str) and dc.broken_runner(bad) is not None, "no fuzz loop: a broken runner: %r" % (bad,))
+
+    # --- 5. the storage list's triage lines -------------------------------------------
+    with open(os.path.join(cdir, "tests", "mutants.txt"), "w") as f:
+        f.write("# equivalent m_eq: libsodium's bound is above ours\n# untested m_un (review): why\n"
+                "# untested m_ok: no allocator fault injection\n# a comment: not triage\n"
+                "m_eq\tsc_a.c\tx\ty\nm_ok\tsc_a.c\tx\tz\n")
+    tri = ms.triage(cdir)
+    check(tri == {"m_eq": "equivalent: libsodium's bound is above ours",
+                  "m_ok": "untested: no allocator fault injection"},
+          "triage lines: the name ends at the colon, a name with a space is not one: %r" % (tri,))
+    real = ms.triage(crypto)
+    names = {m[0] for m in ms.load(crypto)}
+    check(not [n for n in real if n not in names], "no triage line of the storage list names a missing mutant: %s" %
+          " ".join(n for n in real if n not in names))
+    check(not dc.PROBLEMS.search("TRIAGED  ceiling_memlimit                   equivalent: x\n") and
+          not dc.re.search(dc.TOOLS["storage"]["survivor"], "TRIAGED  ceiling_memlimit  equivalent: x", dc.re.M),
+          "a triaged survivor is neither a problem nor a survivor to deep-checks")
+    check(dc.PROBLEMS.search("ORPHAN   gone (a triage line with no such mutant)\n") is not None,
+          "an orphaned triage line is a problem to deep-checks")
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

@@ -12,7 +12,13 @@ and utf8proc of BUILD-DIR, and every test runs (the constant-time test under
 valgrind when it is installed). The library's sources and the fuzz targets are
 read from ports/storage/crypto/CMakeLists.txt, so they follow the build. A mutant that no test notices is a survivor;
 a mutant that does not compile is reported apart (it proves nothing).
-Survivors are triaged in docs/notes/storage-crypto.md.
+Survivors are triaged in docs/notes/storage-crypto.md, and in the list as
+    # equivalent NAME: why        or        # untested NAME: why
+(the name ends at the first colon). A triaged survivor prints "TRIAGED", not
+"SURVIVED"; a triaged mutant that is killed prints a NOTE (drop the line); in
+a run of the whole list a triage line naming no mutant prints "ORPHAN". The
+run exits 1 on an untriaged survivor, an orphan, or a mutant that does not
+apply or compile.
 
 usage: tools/mutate-storage.py SOURCE-DIR BUILD-DIR [NAME...]
 Standard library only.
@@ -139,6 +145,20 @@ def build_and_test(work, deps):
     return "survived", ""
 
 
+TRIAGE = re.compile(r"^# (equivalent|untested) ([^:\s]+):\s*(.*)$")
+
+
+def triage(src):
+    """{name: "equivalent: why" or "untested: why"} from the triage lines of
+    SRC/tests/mutants.txt and its folder."""
+    out = {}
+    for _, line in mutant_lists.lines(os.path.join(src, "tests", "mutants.txt"), encoding=None):
+        m = TRIAGE.match(line.rstrip("\n"))
+        if m:
+            out[m.group(2)] = "%s: %s" % (m.group(1), m.group(3))
+    return out
+
+
 def load(src):
     """The mutants of SRC/tests/mutants.txt and of its folder SRC/tests/mutants.d/
     (SRC: ports/storage/crypto), or None after printing a malformed line."""
@@ -185,6 +205,11 @@ def main():
     mutants = load(src)
     if mutants is None:
         return 2
+    triaged = triage(src)
+    orphans = sorted(n for n in triaged if n not in {m[0] for m in mutants})
+    if not only:
+        for n in orphans:
+            print("ORPHAN   %s (a triage line with no such mutant)" % n, flush=True)
     mutants = [m for m in mutants if not only or m[0] in only]
     work_root = tempfile.mkdtemp(prefix="gz-mutate-storage-")
     results = {"killed": [], "survived": [], "compile": [], "invalid": []}
@@ -206,7 +231,12 @@ def main():
                 continue
             status, err = build_and_test(work, deps)
             results[status].append(name)
+            if status == "survived" and name in triaged:
+                print("TRIAGED  %-34s %s" % (name, triaged[name]), flush=True)
+                continue
             print("%-8s %-34s %s" % (status.upper(), name, err.splitlines()[0] if err else ""), flush=True)
+            if status == "killed" and name in triaged:
+                print("NOTE     %s is killed but still triaged: drop its triage line" % name, flush=True)
     finally:
         shutil.rmtree(work_root, ignore_errors=True)
     total = len(mutants) - len(results["invalid"]) - len(results["compile"])
@@ -215,9 +245,12 @@ def main():
         len(results["invalid"])))
     if total:
         print("score: %.1f%% of compiling mutants killed" % (100.0 * len(results["killed"]) / total))
+    untriaged = [n for n in results["survived"] if n not in triaged]
     if results["survived"]:
-        print("survivors: " + ", ".join(results["survived"]))
-    return 1 if results["invalid"] or results["compile"] else 0
+        print("survivors: %s (untriaged: %s)" % (", ".join(results["survived"]), ", ".join(untriaged) or "none"))
+    if orphans and not only:
+        print("%d orphaned triage lines" % len(orphans))
+    return 1 if results["invalid"] or results["compile"] or untriaged or (orphans and not only) else 0
 
 
 if __name__ == "__main__":
