@@ -17,11 +17,15 @@ none:
      written "# not listed NAME:" passes;
   5. a note in a form the runner does not read fails ("# untested" in the
      tree list, "# equivalent" in the exit list), and so does one missing its
-     colon; the exit list's own "# survivor: NAME" passes;
+     colon or with text between the name and its colon (#283: the runner
+     reads "NAME (review A)" as the name, an orphan); the exit list's own
+     "# survivor: NAME" passes;
   6. with --base, a new entry fails unless it is triaged or named in a test
-     its runner runs (#286): named only in the list, or only in a test of
-     another runner, it still fails; named in tests/node/ it passes; the old
-     entries need no name; without --base nothing is asked of new entries;
+     its runner runs: named only in the list, or only in a test of another
+     runner, it still fails; named in tests/node/ it passes; the old entries
+     need no name; without --base nothing is asked of new entries. Whether
+     the named test kills it is not checked: an existing mutant that a code
+     change lets survive (#286) is seen only by running the mutants;
   7. a tracked *mutants*.txt no runner reads fails; a list its runner cannot
      parse fails; a runner reading a note form the check does not know stops
      it; an unknown --base stops the check; no bytecode is written;
@@ -163,7 +167,12 @@ case("5. '# equivalent NAME:' in the exit list fails (mutate-exit.py reads '# su
      ["exit e-1: tests/exit/exit_mutants.txt:3: a '# equivalent' note mutate-exit.py does not read"])
 case("5. a node note missing its colon fails (the runner skips it)",
      add("tests/node/mutants.txt", "# equivalent m-a the same\n"),
-     ["node -: tests/node/mutants.txt:3: a triage note no runner reads (the colon is missing)"])
+     ["node -: tests/node/mutants.txt:3: a malformed triage note (its colon must follow the name"])
+case("5. a node note with text between the name and its colon fails, by its line (#283)",
+     add("tests/node/mutants.txt", "# untested m-a (review A, L-2): reached by the program test only\n"),
+     ["node -: tests/node/mutants.txt:3: a malformed triage note (its colon must follow the name at once"])
+case("5. the same note with the reference after the colon passes",
+     add("tests/node/mutants.txt", "# untested m-a: reached by the program test only (review A, L-2)\n"), [])
 case("5. a node '# untested NAME:' note for a listed mutant passes",
      add("tests/node/mutants.txt", "# untested m-a: reached by the program test only\n"), [])
 
@@ -178,7 +187,7 @@ case("6. a new entry in the folder named in no test fails, by its own file and l
 case("6. naming it in the list's own comment does not count",
      add("tests/node/mutants.txt", "# m-new: killed, trust me\n" + NEW),
      ["node m-new: tests/node/mutants.txt:4: a new mutant with no test"], base=True)
-case("6. naming it in a test another runner runs does not count (#286)",
+case("6. naming it in a test another runner runs does not count",
      lambda t: (add("tests/node/mutants.txt", NEW)(t), put("tests/program/test_prog.c", "/* Kills m-new. */\n")(t)),
      ["node m-new: tests/node/mutants.txt:3: a new mutant with no test"], base=True)
 case("6. a longer name containing it does not count",

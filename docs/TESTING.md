@@ -62,6 +62,16 @@ The tests that `ctest` runs:
 
 **A gate.** Branch protection on `main` requires all 11 jobs on a branch up to date with `main`, for administrators too. A pull request with merge conflicts gets no run at all (PR 9 today), so it cannot merge until it is rebased.
 
+### Mutant lists: the conventions the CI check holds
+
+Every mutation runner reads its list (for example `tests/node/mutants.txt`, then `tests/node/mutants.d/*.txt`). The job `mutant lists apply` (`tools/check-mutant-lists.py`, about a second, nothing built) holds these conventions on every pull request and in the merge queue (`docs/notes/ci.md`, "mutant lists apply"; `CONTRIBUTING.md`, "Mutant lists"):
+
+- **Every entry applies** to exactly one place (or its Nth occurrence exists), read by its runner's own loader.
+- **A new mutant names its killing test, or is triaged.** Write `/* Kills NAME. */` beside the assertion that kills it, in a test its runner runs; or triage it with a note its runner reads: `# equivalent NAME: why`, `# untested NAME: why` or `# survivor: NAME why`. The colon follows the name at once; review references go after it.
+- **Every triage note names a listed mutant.** A record of a mutant deliberately not listed is written `# not listed NAME: why`, which no runner reads.
+
+The check runs no test. Whether a mutant is killed, including an existing one after a code change (#286), is shown only by the mutation runs: the queue's node and signer mutants, the exit list in ctest, and the deep checks. A pull-request job running only the mutants of changed lines is the planned follow-up.
+
 ## On unmerged branches
 
 These run in CI only on their own pull requests, and are not on `main`:

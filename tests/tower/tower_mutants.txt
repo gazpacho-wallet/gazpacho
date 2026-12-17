@@ -147,7 +147,7 @@ sg05-import-any-role ## signer/tower.c ## if (!secret || role != GZ_SG_TW_ROLE_T
 sg05b-import-session ## signer/tower.c ## if (!secret || role != GZ_SG_TW_ROLE_TOWER) return NULL; ## if (!secret || (role != GZ_SG_TW_ROLE_TOWER && role != GZ_SG_TW_ROLE_SESSION)) return NULL;
 sg06-refusal-not-zeroed ## signer/tower.c ## memset(sig, 0, 64);\n    if (!k || !pre ## if (!k || !pre
 sg07-secret-ok-always ## signer/tower.c ## ok = secp256k1_ec_seckey_verify(ctx, secret); ## ok = 1;
-# equivalent sg08-engine-any-role (removed with B0-6, signer-process.md 5.9): gz_sg_tw_key_import makes keys of
+# not listed sg08-engine-any-role: equivalent (removed with B0-6, signer-process.md 5.9), gz_sg_tw_key_import makes keys of
 # the tower role only, so every key the engine can be given is of that role; the engine's role check stays as
 # defence in depth, and sg05/sg05b test the import that makes it so
 tw-fixed-aux ## signer/tower.c ## randombytes_buf(aux, sizeof aux); ## memset(aux, 0, sizeof aux);

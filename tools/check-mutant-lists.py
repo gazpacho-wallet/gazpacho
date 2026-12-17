@@ -18,25 +18,34 @@ the check reads every line exactly as the runner will. Then:
   2. No orphaned triage note: every "# equivalent NAME:", "# untested NAME:"
      or "# survivor: NAME" line names a mutant of its own list, in a form its
      runner reads (a note the runner ignores leaves its survivor failing the
-     run), and no such line lacks its colon. A record of a mutant deliberately
-     not listed is written "# not listed NAME: why", which no runner reads.
+     run), no such line lacks its colon, and nothing stands between the name
+     and its colon ("# untested NAME (review A): why" is read as a note for
+     the mutant "NAME (review A)", an orphan: #283). A record of a mutant
+     deliberately not listed is written "# not listed NAME: why", which no
+     runner reads.
   3. With --base REV (the pull request's base, or the merge queue's): every
      entry whose name is not in REV's lists is either triaged (a note its
      runner reads) or named, as a whole word, in a test file its runner runs
      (deep-checks.py TEST_FILES, and the test programs and scripts the runner
      names). Naming the mutant beside the assertion that kills it ("Kills
-     NAME") is the convention. A mutant whose only killing test is one the
-     runner does not run (#286) has neither, and fails here.
+     NAME") is the convention. A new mutant named only in the list's own
+     comments, or only in a test another runner runs, fails here.
 
 Also: a tracked *mutants*.txt file no runner reads fails (its mutants would
 never run). Exits 1 on any problem, with every problem printed as
 "PROBLEM <tool> <name>: <file:line>: <why>". Standard library only.
 
-What this cannot see: whether the named test really kills the mutant. The
-mutation runs (merge queue, deep checks) decide that; this check only stops
-the four kinds of failure that cost a merge queue round in December 2026
-(#279, #283, #286): an entry that does not apply, an orphaned note, an
-unparsed note, and a new mutant with no test of its runner behind it.
+What this cannot see: whether a mutant is really killed. Neither a new
+mutant's named test, nor an existing mutant's test after a code change, is
+run here. The #286 queue failure was the second kind: payout-floor-load had
+been listed, and named by its killing test, for a long time; #286 added a
+second raise in the code, so that test stopped killing it. No static check
+sees that. Only running the mutants does: the merge queue's runs, the deep
+checks, and the follow-up this check leaves open, a pull-request job that
+runs only the mutants of the changed lines (deep-checks.py plan --select
+changed). This check stops the failures that can be seen without a build:
+an entry that does not apply (#279), an orphaned or unread note (#283), and
+a new mutant with no test of its runner named.
 """
 import contextlib
 import fnmatch
@@ -64,8 +73,10 @@ BASE_DIR = {"chain-watch": "ports/chain", "exit": "core/exit", "funding": "core/
 # "# untested NAME: why" (tools/mutate-node.py, mutate-onion.py, ...) and
 # "# survivor: NAME why" (mutate-exit.py, ...). Group 1: the kind, 2: the name.
 NOTE = re.compile(r"^# (?:(equivalent|untested) ([A-Za-z0-9][\w.+-]*):|(survivor): ([A-Za-z0-9][\w.+-]*)(?=\s|$))")
-# One that looks like a note but no runner reads it: a missing colon.
-NEAR = re.compile(r"^# (?:(?:equivalent|untested) [A-Za-z0-9][\w.+-]*(?:\s|$)(?!.*:)|survivor\s+[A-Za-z0-9])")
+# One that looks like a note but is read wrongly or not at all: a missing
+# colon, or text between the name and its colon (node and onion read the
+# name up to the first colon, so "NAME (review A)" names no mutant: #283).
+NEAR = re.compile(r"^# (?:(?:equivalent|untested) [A-Za-z0-9][\w.+-]*(?:\s|$)|survivor\s+[A-Za-z0-9])")
 # The note forms each runner reads (its load() returns them as triaged); a
 # runner not named reads none. Checked against the runner on every run: the
 # names its loader returns as triaged must be exactly the names of the notes
@@ -313,13 +324,15 @@ def check(src, base=None):
         # 2. triage notes: each names a mutant, in a form the runner reads
         notes = note_lines(src, lst)
         read = set(n for _, k, n in notes if k in READS.get(tool, ()))
-        if read != (triaged or set()):
+        malformed = any(k == "malformed" for _, k, _ in notes)   # reported by line below; it explains a difference
+        if read != (triaged or set()) and not malformed:
             problems.append((tool, "-", lst, "the runner's triaged names (%d) are not this check's reading of the "
                              "notes (%d): teach READS in tools/check-mutant-lists.py its note forms" % (
                                  len(triaged or ()), len(read))))
         for at, kind, name in notes:
             if kind == "malformed":
-                problems.append((tool, "-", at, "a triage note no runner reads (the colon is missing): %r" % name))
+                problems.append((tool, "-", at, "a malformed triage note (its colon must follow the name at once, "
+                                 "as in '# untested NAME: why (review A)'): %r" % name))
             elif name not in names:
                 problems.append((tool, name, at, "an orphaned triage note: no mutant of %s has this name (a record "
                                  "of a mutant deliberately not listed is written '%s')" % (tool, NOT_LISTED)))
