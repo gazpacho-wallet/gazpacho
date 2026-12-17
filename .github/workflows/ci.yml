@@ -693,16 +693,24 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  # Every compiled test under memcheck, in three shards over the same list
-  # (tools/valgrind-tests.py --shard I/3: by name order, every third test), so
+  # Every compiled test under memcheck, in four shards over the same list
+  # (tools/valgrind-tests.py --shard I/4: split by the measured times in
+  # tools/valgrind-weights.json, longest first to the least loaded shard), so
   # each test runs under valgrind exactly once. The job "valgrind" below is the
-  # required check: it passes only if all three shards did.
+  # required check: it passes only if all four shards did and their manifests
+  # show every selected test run exactly once.
+  # Four, not three (2026-12-17): the tests take about 354 minutes under
+  # memcheck in all, 4 at a time on a 4-core runner, so three shards are about
+  # 29.5 minutes of tests each plus 3.5 of build, too close to 35; four are
+  # about 22, and the longest single test (program_wport, 17 to 27 minutes)
+  # bounds a shard anyway, so a fifth runner would buy little.
   valgrind-shard:
-    name: valgrind (shard ${{ matrix.shard }} of 3)
+    name: valgrind (shard ${{ matrix.shard }} of 4)
     runs-on: ubuntu-24.04
-    # Raised from 35 to 60 on 2026-12-12: the slowest shard took 34.9, 31.4
-    # and 31.0 minutes on the last three green merge-queue runs (34.9 is 100%
-    # of 35); runner speed varies and the suite grows.
+    # Raised from 35 to 60 on 2026-12-12, when name-order shards took up to
+    # 34.9 minutes; by 2026-12-17 one took 51 to 60 (signing_wide_items, 46
+    # minutes alone, now four entries). The limit stays a safety margin: the
+    # shards are balanced to about 30 minutes, not fitted to it.
     timeout-minutes: 60
     # Heavy tier: the same condition as msan's (docs/notes/ci.md, "Tiers").
     if: >-
@@ -713,7 +721,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2]
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -729,8 +737,18 @@ jobs:
         # tools/ci-valgrind.py holds the shorter cases (200 simulator seeds
         # instead of 1,000, the signing sections' "tiny" sets, short fuzz
         # runs) and leaves out storage_vector_e2r (Argon2id at 256 MiB, E2's
-        # code at more memory); agent-run.yml uses the same list.
-        run: python3 -I tools/ci-valgrind.py build --shard ${{ matrix.shard }}/3
+        # code at more memory); agent-run.yml uses the same list. The manifest
+        # (the selection, this shard's tests and the ones that ran) goes to the
+        # job "valgrind", which checks that the shards ran each test once.
+        run: python3 -I tools/ci-valgrind.py build --shard ${{ matrix.shard }}/4 --manifest valgrind-manifest-${{ matrix.shard }}.json
+      - name: Keep the shard's manifest
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: valgrind-manifest-${{ matrix.shard }}
+          path: valgrind-manifest-${{ matrix.shard }}.json
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Storage and signing constant-time checks (secrets marked undefined, under memcheck)
         # Registered only where valgrind and its headers are installed: here.
         # Once, in the first shard.
@@ -799,12 +817,31 @@ jobs:
       contains(github.event.pull_request.labels.*.name, 'full-ci'))
     timeout-minutes: 5
     steps:
-      - name: All three shards passed
+      - name: All four shards passed
         env:
           RESULT: ${{ needs.valgrind-shard.result }}
         run: |
           echo "valgrind shards: $RESULT"
           [ "$RESULT" = success ] || { echo "::error::a valgrind shard failed or was cancelled ($RESULT)"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/valgrind-tests.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: valgrind-manifest-*
+          path: manifests
+          merge-multiple: true
+      - name: Every test ran under memcheck exactly once
+        # The shards' manifests: one selection, shards 0 to 3 once each, and
+        # between them each selected test run once (tools/valgrind-tests.py
+        # --check-manifests). A shard missing, a test run twice or not at all,
+        # or two shards that saw different selections fail the check.
+        run: |
+          set -- manifests/valgrind-manifest-*.json
+          [ "$#" = 4 ] && [ -e "$1" ] || { echo "::error::$# valgrind manifests, want 4"; exit 1; }
+          python3 -I tools/valgrind-tests.py --check-manifests "$@"
 
   fuzz:
     name: libFuzzer, 60 s per target

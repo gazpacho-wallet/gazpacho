@@ -295,7 +295,21 @@ add_executable(test_signing_wide tests/signing/test_signing_wide.c)
 target_link_libraries(test_signing_wide PRIVATE gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree gazpacho_tree_import gazpacho_exit)
 target_compile_options(test_signing_wide PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)
 add_test(NAME signing_wide COMMAND test_signing_wide participants)
-add_test(NAME signing_wide_items COMMAND test_signing_wide items)
+# The items section ("items": E-64 at 498 and 510 items, E-SLOTS, a round of exactly I items) as one entry
+# per case: in one piece it took 46 minutes under valgrind, longer than any other test. The cases are read
+# from the test's own list (ITEMS_CASES), so every case gets an entry; the program fails if one of its items
+# sections is missing from that list, or if its argument runs no section.
+file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/tests/signing/test_signing_wide.c gz_wide_cases_line REGEX "ITEMS_CASES\\[\\] = ")
+string(REGEX MATCHALL "\"items-[a-z0-9-]+\"" gz_wide_cases "${gz_wide_cases_line}")
+list(LENGTH gz_wide_cases gz_wide_n)
+if(gz_wide_n LESS 2)
+  message(FATAL_ERROR "tests/signing/test_signing_wide.c: ITEMS_CASES not found (${gz_wide_n} cases)")
+endif()
+foreach(c ${gz_wide_cases})
+  string(REPLACE "\"" "" arg "${c}")
+  string(REPLACE "-" "_" name "${arg}")
+  add_test(NAME signing_wide_${name} COMMAND test_signing_wide ${arg})
+endforeach()
 # fuzz_signing drives whole engines from generated journals and messages with
 # its own main; it is not a libFuzzer target (tools/run-fuzz.sh runs every
 # fuzz_* there is), so it is built only with the plain drivers.
@@ -550,6 +564,10 @@ if(Python3_FOUND)
   # The deep checks' regtest selection (tools/deep-checks.py regtest-tests): a test needs a node when its script, or a
   # module it imports from its folder, reads GZ_BITCOIN_BIN (tower_regtest_late); never an opt-in live test
   add_test(NAME deep_checks_regtest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_regtest.py)
+  # CI's valgrind shards by measured time (tools/valgrind-tests.py, tools/valgrind-weights.json): each test in
+  # exactly one shard, the shards' manifests checked, the committed weights within 30 minutes a shard at 4
+  # shards; stand-in ctest and valgrind, nothing built
+  add_test(NAME memcheck_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_memcheck_shards.py)
   # The zero-balance gate (safety-rule.md 12): its required tests stay, run here from this build and report at
   # least their floors of checks, and channel code lands only gated and with its INTERIM test; then the check
   # itself on throwaway trees.
