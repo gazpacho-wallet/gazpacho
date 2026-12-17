@@ -50,6 +50,7 @@ WEIGHTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "node-mutant-
 TESTS = ["node", "node_route", "node_conns", "node_timers", "node_handoff", "node_sizing", "node_hostile", "node_release", "node_exit", "node_exit_host", "action",
          "node_lobby", "node_close", "core/channel/channel_interim",
          "core/payment/payment_payee",
+         "core/payment/payment_slots",   # job invslots: the invoice slots (pay_payee.c inv_slot, payment.md PM-3a)
          "core/channel/channel_engine",   # SL2-B9 B9-5: the opening's order and S5 (chan_engine.c)
          "core/channel/channel_reconnect",   # rev285b: the channel_reestablish nonce kept for a resent commitment
          "feecap",   # B0-10: the fee cap's rules (gazpacho/feecap.h)

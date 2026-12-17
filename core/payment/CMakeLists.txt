@@ -59,6 +59,12 @@ endforeach()
 gz_pay_test(test_payment_onion test_payment_onion.c)
 gz_pay_test(test_payment_reuse test_payment_reuse.c 12)
 gz_pay_test(test_payment_deadline test_payment_deadline.c 13)
+# Job invslots (#300's LP-2): a paid or expired invoice's slot taken by a new
+# invoice, never a held or open one; 17 and 100 receipts, a late duplicate, a
+# restart and a reconnection at every step; 1,000 receipts as a test of its own
+gz_pay_test(test_payment_slots test_payment_slots.c)
+add_test(NAME test_payment_slots_1000 COMMAND test_payment_slots long)
+set_tests_properties(test_payment_slots_1000 PROPERTIES LABELS slow TIMEOUT 1500)
 # T-B0-5 items 7 to 9 (local-api.md 4.10, B0-4): the idle lock's controller
 # (core/lock) over the real engines; the freeze's rule-off build (15) shows the
 # release the freeze prevents

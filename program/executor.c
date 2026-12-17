@@ -554,7 +554,9 @@ static void show_notify(uint32_t code, gz_bytes_t b)
         for (i = 0; i < v.len; i++) id[i] = v.data[i] > 32 && v.data[i] < 127 ? (char)v.data[i] : '?';
         id[v.len] = 0;
         unsigned long long ver = gz_rec_find(b, GZ_VIEW_REC_VERSION, &w) == 1 && w.len == 8 ? gz_get_u64(w.data) : 0;
-        gzp_log("view kind=%u id=%s version=%llu", (unsigned)(code & 0xffffu), id, ver);
+        /* gone=1 last, on a withdrawn object only (an invoice whose slot was taken, an attention item ended) */
+        gzp_log("view kind=%u id=%s version=%llu%s", (unsigned)(code & 0xffffu), id, ver,
+                gz_rec_find(b, GZ_VIEW_REC_GONE, &w) == 1 ? " gone=1" : "");
     } else if ((code & 0xffffff00u) == 0x4c00u) {
         /* A lobby's notice (lobby.h, GZ_NOTE_*): its code and first bytes. */
         gzp_log("lobby-note code=0x%04x a=%u b=%u c=%u", (unsigned)code, b.len > 0 ? b.data[0] : 0u,
