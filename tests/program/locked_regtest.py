@@ -6,7 +6,7 @@ R2-16, in the form the program can run today: a channel with no payment).
 Built on tentative owner decisions (2026-12-07); to be compared with the
 owner's final answers.
 
-    python3 -I locked_regtest.py PATH_TO_GAZPACHO_TEST WORK_DIR
+    python3 -I locked_regtest.py PATH_TO_GAZPACHO_TEST WORK_DIR [MARKET]
 
 A Bitcoin Core regtest node at a 0.1 sat/vB relay floor, read by the
 program through tools/esplora-regtest.py. A host and a member program, made
@@ -40,6 +40,16 @@ design 2's tree (SL2-B9) a channel has no other path onto a chain.
      outpoint, and shows the claim as fact once the chain's report says the
      penalty spent it.
 
+Under the ladder profile (spec/channel.md 10.3a, SL2-B6c) the revoked
+to_local has four rungs, at 10, 20, 50 and 200 sat/vB, locked 0, 39, 78
+and 118 blocks: the watcher sends every rung, and the node refuses each
+until its lock. A third argument runs instead a MARKET (5, 15, 40 or 150
+sat/vB; "40late" for a watcher started 100 blocks after the breach): the
+node mines nothing below the market from the breach on (-blockmintxfee),
+and the rung the market lets through is mined exactly at its lock, never
+before, the member's payout script credited in - that rung's fee; at
+unlock the watcher's claim (rung 0's) is a fact by that rung's spend.
+
 What R2-9 and R2-16 also ask and this cannot do yet: payments on the
 revoked commitment (the program has no payment command) and the factory's
 end E (no factory under the stand-in leaf).
@@ -69,6 +79,8 @@ CHP_FUNDING = 1000500
 CHP_KICK = CHP_FUNDING + 240
 PARENT_FEE = 2000
 BURIAL = 3   # the locked watcher's burial depth (program/lwatch.c LW_BURIAL, B's default)
+RATES = [10, 20, 50, 200]   # sat/vB, the ladder profile's rungs (spec/channel.md 10.3a)
+LOCKS = [0, 39, 78, 118]    # floor(k L / 3), L = W - 26 = 118 at W = 144
 P2A = bytes.fromhex(K.P2A)
 OP_RETURN = "6a04677a7037"
 
@@ -143,6 +155,7 @@ def tweaked_secret(xh, xm, hf, mf):
 
 def main():
     exe, work = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+    market = sys.argv[3] if len(sys.argv) > 3 else None
     bins = K.core_bins()
     if not bins:
         print("skipped: no bitcoind (GZ_BITCOIN_BIN)")
@@ -158,7 +171,7 @@ def main():
         shim = K.Shim(node)
         coins = K.Coins(net)
         coins.split(2, 2000000)
-        run(exe, work, logs, procs, node, net, shim, coins)
+        run(exe, work, logs, procs, node, net, shim, coins, market)
     finally:
         for p in procs:
             try:
@@ -176,7 +189,7 @@ def main():
     return 0
 
 
-def run(exe, work, logs, procs, node, net, shim, coins):
+def run(exe, work, logs, procs, node, net, shim, coins, market=None):
     common = ["--test-regtest"] + shim.chain_args() + ["--chain-poll-ms", "250", "--no-interface", "--test-commands"]
     hc = Proc("host", [exe, "--data-dir", os.path.join(work, "host"), "--role", "host", "--name", "hostch",
                        "--listen", "127.0.0.1:0", "--test-entropy-hex", "00" * 32] + common, logs, stdin=True)
@@ -302,9 +315,13 @@ def run(exe, work, logs, procs, node, net, shim, coins):
     rv = mc.wait_for(r"node-log chan-revoked channel=%s n=0 txid=(\w+) penalties=(\d+)" % chan, start=mmark, timeout=30)
     if not check(rv is not None and rv.group(1) == revoked, "the member holds the revocation of the host's commitment 0"):
         return
+    check(rv.group(2) == "4", "10.3a: four rungs against the host's to_local (%s)" % rv.group(2))
     pf = mc.wait_for(r"pfile-append n=0 count=1 record_count=1", start=mmark, timeout=20)
-    check(pf is not None, "its penalty is in the member's penalty file, the store record's count raised")
+    check(pf is not None, "its entry (four rungs) is in the member's penalty file, the store record's count raised")
     mc.stop()
+    if market is not None:
+        market_run(market, member, node, net, c0, c0tx, revoked, chan, mkf, hc)
+        return
 
     # 2. locked, with the key store: the watcher on the chain
     lk = member(locked=True)
@@ -335,6 +352,9 @@ def run(exe, work, logs, procs, node, net, shim, coins):
                  ((pen.groups() if pen else None),)):
         return
     ptx = pen.group(1)
+    rungs = rungs_of(lk, mark, revoked)
+    check(rungs is not None and rungs[0]["txid"] == ptx,
+          "10.3a: the watcher answers with all four rungs, lowest first, each its rate's fee (%s)" % (rungs,))
     q1 = lk.wait_for(r"broadcast-queued id=(\d+) txid=%s" % ptx, start=mark, timeout=10)
     un1 = q1 and lk.wait_for(r"chain-broadcast id=%s outcome=unreachable" % q1.group(1), start=mark, timeout=60)
     check(un1 is not None, "the server is down: the chain port's broadcast of the penalty comes back unreachable")
@@ -351,6 +371,9 @@ def run(exe, work, logs, procs, node, net, shim, coins):
     acc = q2 and lk.wait_for(r"chain-broadcast id=%s outcome=accepted" % q2.group(1), start=mark, timeout=60)
     check(acc is not None, "M-2: the node accepts that second broadcast, the rebroadcast's own")
     check(K.wait_for(lambda: node.in_mempool(ptx), 60), "M-2: ... and this time the node has it")
+    if rungs:
+        check(all(not node.in_mempool(r["txid"]) and node.confirmations(r["txid"]) is None for r in rungs[1:]),
+              "10.3a: no rung before its lock: the node refuses rungs 1 to 3 (locks 39, 78, 118)")
     seen = lk.wait_for(r"lwatch-penalty-spend txid=%s spender=%s own=1 confirmations=0 buried=0" % (ptx, ptx),
                        start=mark, timeout=60)
     check(seen is not None and lk.count(r"lwatch-penalty-confirmed", start=mark) == 0,
@@ -412,6 +435,126 @@ def run(exe, work, logs, procs, node, net, shim, coins):
     check(fact is not None, "M-6: the chain shows the penalty spending what the node's own penalty spends: a fact")
     check(un.count(r"node-error") == 0 and hc.count(r"node-error") == 0, "no node-error line")
     un.stop()
+
+
+def rungs_of(p, start, revoked, timeout=60):
+    """The four target-0 rungs the watcher logged from `start`, lowest first, each with its
+    rate's fee on the swept value; None if not so."""
+    rx = r"lwatch-penalty target=0 txid=(\w+) spends=(\w+):(\d+) in=(\d+) out=(\d+) fee=(\d+) sent=(\d)"
+    if not K.wait_for(lambda: p.count(rx, start=start) >= 4, timeout):
+        return None
+    out, at = [], start
+    for _ in range(4):
+        i, m = p.find(rx, start=at)
+        out.append({"txid": m.group(1), "spends": m.group(2), "vout": int(m.group(3)), "in": int(m.group(4)),
+                    "out": int(m.group(5)), "fee": int(m.group(6))})
+        at = i + 1
+    if any(r["spends"] != revoked or r["in"] != out[0]["in"] or r["out"] != r["in"] - r["fee"] for r in out):
+        return None
+    if any(out[k]["fee"] <= out[k - 1]["fee"] for k in range(1, 4)):
+        return None
+    return out
+
+
+def market_run(market, member, node, net, c0, c0tx, revoked, chan, mkf, hc):
+    """The breach against a market: the node mines nothing below `market` sat/vB from the revoked
+    commitment on; the lowest rung at or above it is mined exactly at its lock."""
+    late = market.endswith("late")
+    rate = int(market[:-4] if late else market)
+    want = next(k for k, r in enumerate(RATES) if r >= rate)
+    lk = None
+    if not late:
+        lk = member(locked=True)
+        st = lk.wait_for(r"lwatch state=(\S+) reason=(\S+) channels=(\d+) entries=(\d+)", timeout=60)
+        check(st is not None and st.groups() == ("watcher_locked", "null", "1", "1"), "locked: the watcher runs")
+        time.sleep(1.0)
+    # the market: blocks take nothing below `rate` (relayed still from 0.1 sat/vB)
+    node.restart("-blockmintxfee=" + K.btc_kvb(rate))
+    try:
+        node.rpc("sendrawtransaction", c0.group(1))
+    except K.RPCError as e:
+        check(False, "the node takes the host's revoked commitment 0 (%s)" % e)
+        return
+    net.mine_only([revoked])
+    c = node.tip()
+    check(node.confirmations(revoked) == 1, "the host's revoked commitment 0 is confirmed at %d (market %d sat/vB)" % (c, rate))
+    start = c + 100 if late else c
+    if late:
+        net.mine(100)
+        lk = member(locked=True)
+        check(lk.wait_for(r"lwatch state=watcher_locked", timeout=60) is not None,
+              "late: the watcher starts locked 100 blocks after the breach")
+    rungs = rungs_of(lk, 0, revoked)
+    if not check(rungs is not None, "the watcher sends the four rungs, lowest first (%s)" % (rungs,)):
+        return
+    for k, r in enumerate(rungs):
+        tx = node.rpc("decoderawtransaction", node_raw(lk, r["txid"])) if node_raw(lk, r["txid"]) else None
+        check(tx is not None and r["fee"] == -(-RATES[k] * tx["vsize"] // 1) and tx["vin"][0]["sequence"] ==
+              (0xFFFFFFFF if k == 0 else LOCKS[k]),
+              "rung %d: %d sat/vB on its %s vB (fee %d), locked %d blocks" %
+              (k, RATES[k], tx and tx["vsize"], r["fee"], LOCKS[k]))
+    # the rung the market lets through, at its lock; for a late watcher, at once if unlocked
+    at = max(c + LOCKS[want], start + 1)
+    if at - 2 > node.tip():
+        net.mine(at - 2 - node.tip())
+    if at - 1 > node.tip():
+        # one block before the rung may enter a block: the node refuses it (non-final), nothing spends to_local
+        mark = lk.mark()
+        tip = node.tip()
+        lk.wait_for(r"lwatch-penalty-rebroadcast txid=%s tip=%d" % (rungs[want]["txid"], tip), start=0, timeout=60)
+        time.sleep(1.0)
+        check(not node.in_mempool(rungs[want]["txid"]) and node.confirmations(rungs[want]["txid"]) is None,
+              "no rung before its lock: at tip %d rung %d (lock %d) is refused" % (tip, want, LOCKS[want]))
+        check(all(node.confirmations(r["txid"]) in (None, 0) for r in rungs),
+              "below the market, nothing is mined before the rung's lock")
+        net.mine(1)
+    check(K.wait_for(lambda: node.in_mempool(rungs[want]["txid"]), 60),
+          "rung %d (%d sat/vB) is in the mempool for the block at %d" % (want, RATES[want], at))
+    net.mine(1)
+    ptx = rungs[want]["txid"]
+    check(node.confirmations(ptx) == 1 and node.tip() == at,
+          "market %d sat/vB: rung %d (%d sat/vB) is mined at %d = breach + %d%s" %
+          (rate, want, RATES[want], node.tip(), node.tip() - c, " (late watcher)" if late else ""))
+    for k, r in enumerate(rungs):
+        if k != want:
+            check(node.confirmations(r["txid"]) in (None, 0), "rung %d is not mined" % k)
+    tx = node.rpc("getrawtransaction", ptx, True)
+    outs = [(int(round(o["value"] * 1e8)), o["scriptPubKey"]["hex"]) for o in tx["vout"]]
+    vin = c0tx["outs"][rungs[want]["vout"]][0]
+    check(tx["vin"][0]["txid"] == revoked and vin == rungs[want]["in"] and
+          outs == [(vin - rungs[want]["fee"], mkf["payout"])],
+          "the member's payout script is credited %d sat = %d - fee %d, nothing else paid" %
+          (vin - rungs[want]["fee"], vin, rungs[want]["fee"]))
+    check(rungs[want]["fee"] <= vin // 2, "the fee is at most half the output")
+    net.mine(BURIAL - 1)
+    check(lk.wait_for(r"lwatch-penalty-confirmed txid=%s spender=%s confirmations=%d" % (ptx, ptx, BURIAL),
+                      timeout=60) is not None, "buried: the watcher takes rung %d as confirmed" % want)
+    if want:
+        check(lk.wait_for(r"lwatch-penalty-confirmed txid=%s spender=%s confirmations=%d" %
+                          (rungs[0]["txid"], ptx, BURIAL), timeout=30) is not None,
+              "rung 0's outpoint spent by rung %d: the member's own, not taken" % want)
+    check(lk.count(r"lwatch-penalty-outpoint-taken") == 0, "nothing reported taken")
+    claims = lk.count(r"lwatch-claim written=1 ")
+    check(claims == 1 and lk.count(r"lwatch-claim written=1 txid=%s" % rungs[0]["txid"]) == 1,
+          "one claim for the ladder, naming rung 0 (%d)" % claims)
+    lk.stop()
+    check(lk.find(r"lwatch stopped channels=1 pending=0 ")[1] is not None, "the watcher stops with nothing pending")
+    un = member()
+    fact = un.wait_for(r"node-log chan-lwclaim-checked channel=%s n=0 penalty=%s written_while_locked=1 "
+                       r"chain_checked=1 shown=fact" % (chan, rungs[0]["txid"]), timeout=60)
+    check(fact is not None, "at unlock the claim (rung 0) is a fact: rung %d of its ladder spent the output" % want)
+    check(un.count(r"node-error") == 0 and hc.count(r"node-error") == 0, "no node-error line")
+    un.stop()
+
+
+def node_raw(p, txid):
+    """The raw bytes the watcher sent for `txid` (test builds log them), as hex, or None."""
+    rx = re.compile(r"test-broadcast-raw len=\d+ hex=([0-9a-f]+)")
+    for line in list(p.lines):
+        m = rx.search(line)
+        if m and display(CR.txid(read_tx(bytes.fromhex(m.group(1))))) == txid:
+            return m.group(1)
+    return None
 
 
 if __name__ == "__main__":
