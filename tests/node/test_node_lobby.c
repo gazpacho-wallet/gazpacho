@@ -5917,7 +5917,8 @@ static void zd_gate_at(uint32_t seat)
         scripts[m][0] = 0x51; scripts[m][1] = 0x20;
         memcpy(scripts[m] + 2, parts[m + 1].factory_key + 1, 32);
     }
-    CHECK(gz_tree_params_profile(&s->lobby.m.terms, 3, GZ_TREE_PROFILE_D2, &prm) == GZ_TREE_P_OK);
+    /* a new design-2 proposal is spare rule 1 (B0-3): T1 at 3 members, R1(root) = 305,200 (terms.md 12 test 24) */
+    CHECK(gz_tree_params_rule(&s->lobby.m.terms, 3, GZ_TREE_PROFILE_D2, GZ_TREE_SPARE_RULE_1, &prm) == GZ_TREE_P_OK);
     memset(&pr, 0, sizeof pr);
     pr.purpose = 1;
     pr.participants = parts;

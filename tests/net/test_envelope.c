@@ -439,6 +439,9 @@ static void test_special_records(void)
          * the test build's library delivers both) */
         n = build(k, 1, -1, -1, 0, 64);
         CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);
+        /* B0-3: record 52 (design 2's spare rule) likewise, test builds only */
+        n = build(k, 1, -1, -1, 0, 52);
+        CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);
         /* The unspecified odd records of 7.6, 7.7 and 7.9 are skipped. */
         n = build(k, 1, -1, -1, 0, 0);
         CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_DELIVER);

@@ -75,8 +75,8 @@ static const rule_t R_START[] = {FIX(2, 32, 1), FIX(4, 1, 1), FIX(6, 2, 1), SIG}
 static const rule_t R_CANCEL[] = {FIX(2, 2, 1), SIG};
 /* Section 7. Odd records whose encoding is still open (all_partials,
  * payouts, penalties, evidence) are not listed: they are skipped as unknown
- * odd records, as 7.6, 7.7 and 7.9 say. Records 44 (distribution) and 64
- * (payout scripts) of a design-2 proposal are listed in test builds only
+ * odd records, as 7.6, 7.7 and 7.9 say. Records 44 (distribution), 52
+ * (spare rule) and 64 (payout scripts) of a design-2 proposal are listed in test builds only
  * (B9-2; design-2 lobbies are test-only, switch S-A): a release member
  * refuses them as unknown even records. */
 /* The creation records (18, 24 to 42) and the cooperative close's profile (90 to 96; close.md 6.3) are
@@ -92,6 +92,7 @@ static const rule_t R_PROPOSE[] = {
 #endif
     FIX(46, 32, 1), FIX(48, 4, 1), FIX(50, 4, 1),
 #ifdef GZ_TEST_KINDS
+    FIX(52, 1, 0),                                 /* B0-3: design 2's spare rule (messages.md 7.2), test builds only */
     LIST(64, 34, 1, 230, 0),                       /* B9-2: design 2's payout scripts (round_msg.h, 230 at most) */
 #endif
     LIST(90, 8, 1, 1000, 0), FIX(92, 34, 0), FIX(94, 8, 0), RANGE(96, 0, 1000000, 0, CHK_NONE), SIG};

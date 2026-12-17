@@ -48,3 +48,9 @@ b92-d2held-nodes	core/node/signslot.c	|| d->t2.n_nodes >= r->def.n_items) return
 b92-d2held-records	core/node/signslot.c	if (s->host || !s->lobby.m.have_terms || !s->lobby.m.payout_records) return 0;	if (s->host || !s->lobby.m.have_terms) return 0;
 # equivalent b92-tree-script-count: a member's C2 checks record 64's count before sg_tree runs, and the host builds its own proposal with one script per member (review B of #282, B5)
 b92-tree-script-count	core/node/signslot.c	p->n_payout_scripts == bi.n_members &&	1 &&
+# --- B0-3: spare rule 1 at the node (signslot.c; terms.md 4.2a). Killed by tests/node/test_node_lobby.c's design-2 rounds
+r1-node-rule0-always	core/node/signslot.c	    if (gz_tree_params_rule(o, n, prof, rule, prm) != GZ_TREE_P_OK) return 0;	    if (gz_tree_params_rule(o, n, prof, 0, prm) != GZ_TREE_P_OK) return 0;
+r1-node-rule1-always	core/node/signslot.c	    if (gz_tree_params_rule(o, n, prof, rule, prm) != GZ_TREE_P_OK) return 0;	    if (gz_tree_params_rule(o, n, prof, prof == GZ_TREE_PROFILE_D2 ? 1 : 0, prm) != GZ_TREE_P_OK) return 0;
+r1-node-capacity-unset	core/node/signslot.c	    bi->capacity = prm->capacity;\n	
+r1-node-host-rule0-funding	core/node/signslot.c	d2 ? GZ_TREE_SPARE_RULE_1 : GZ_TREE_SPARE_RULE_0, &prm) != GZ_TREE_P_OK)	GZ_TREE_SPARE_RULE_0, &prm) != GZ_TREE_P_OK)
+# untested r1-node-rule1-always: test 29's mutant (c) at the node (a saved rule-0 design-2 factory rebuilt under rule 1); no node test holds a design-2 round saved without record 52, since the host's builder proposes rule 1. The exit-engine regtests run rule-0 factories (d2_hostgone_regtest) but through exit_regtest, not the node. Owed: a node restore of a saved rule-0 round
