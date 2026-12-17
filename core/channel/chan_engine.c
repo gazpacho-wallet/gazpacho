@@ -1502,6 +1502,12 @@ static gz_che_err_t recv_reestablish(gz_che_t *e, const gz_che_msg_t *m, gz_che_
              * their revoke_and_ack is on its way after their own resend */
         }
     } else if (nc == e->p.other_n && e->p.other_n > 0) {
+        /* the nonce the resent commitment_signed uses below, and the only one
+         * the other side holds for n now (CN-9): a refusal of a resent update
+         * (7.4) rolls n back and signs it again under it, as without the
+         * reconnection; the other side has completed nothing with it (CN-8)
+         * (rev285b) */
+        memcpy(e->p.their_vnonce, m->vnonce, 66);
         need_commit = 1;
     } else {
         return fail(e, out);

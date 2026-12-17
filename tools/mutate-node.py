@@ -37,6 +37,7 @@ TESTS = ["node", "node_route", "node_conns", "node_timers", "node_handoff", "nod
          "node_lobby", "node_close", "core/channel/channel_interim",
          "core/payment/payment_payee",
          "core/channel/channel_engine",   # SL2-B9 B9-5: the opening's order and S5 (chan_engine.c)
+         "core/channel/channel_reconnect",   # rev285b: the channel_reestablish nonce kept for a resent commitment
          "feecap",   # B0-10: the fee cap's rules (gazpacho/feecap.h)
          "core/payment/payment_ext",   # Slice 5 piece 1: the wider network's signed quote (gazpacho/payment_ext.h)
          "core/payment/payment_hnode",   # Slice 5 piece 2: the host's node port and its rules (gazpacho/host_node.h)
