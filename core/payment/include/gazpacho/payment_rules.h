@@ -56,8 +56,14 @@ enum {
                                       limit recounted from the node's tip at the call (review A of #279, L-2) */
     GZ_PAY_RULE_HN_LOST = 28,      /* review A of #279, L-1: a pay that got no answer is not "never started" on
                                       track's unknown; a late request may still pay */
-    GZ_PAY_RULE_HN_PREIMAGE = 29   /* review B of #279, M-b2: a succeeded answer counts only when
+    GZ_PAY_RULE_HN_PREIMAGE = 29,  /* review B of #279, M-b2: a succeeded answer counts only when
                                       SHA256(preimage) is the payment hash */
+    /* Slice 5 piece 3: the engine's wider payments (gazpacho/payment_ext.h) */
+    GZ_PAY_RULE_EXT_ONCE = 30,     /* D-s5p2-7, payment.md 25: one pay call per ext_pay, by the run that made it;
+                                      after a restart, or a lost answer, only track; unknown fails back only once
+                                      gz_hn_lost_pay_final holds */
+    GZ_PAY_RULE_P8 = 31,           /* P8: ext_pay journaled before the node's pay */
+    GZ_PAY_RULE_EXT_IN_FLIGHT = 32 /* PW-9 step 5: no failure back while the node's payment is in flight */
 };
 
 #endif

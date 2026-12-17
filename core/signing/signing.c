@@ -27,6 +27,10 @@ _Static_assert(GZ_SIGN_MAX_OWN_ITEMS <= GZ_RMSG_MAX_ENTRIES, "one party's items 
 _Static_assert(GZ_SIGN_MAX_PARTICIPANTS <= GZ_PSET_BITS && GZ_SIGN_MAX_SIGNERS <= GZ_PSET_BITS,
                "participant sets are 256 bits (SIGNING-64.md 7.1)");
 _Static_assert(GZ_SIGN_MAX_ITEMS <= 65535, "n_items is a u16");
+_Static_assert(GZ_SIGN_MAX_TX <= 65535 && GZ_SIGN_MAX_TX >= GZ_SIGN_TREE_TX, "tx_len is a u16, and a tree transaction is an item");
+_Static_assert(GZ_SIGN_MAX_TX >= 64 + 43 * GZ_SIGN_MAX_PARTICIPANTS, "a design-2 payout or a close paying every participant is one item");
+_Static_assert(GZ_SIGN_MAX_TX_BYTES >= GZ_SIGN_MAX_TX && GZ_SIGN_MAX_TX_BYTES <= 0x7fffffff, "one largest item fits the pool, offsets are u32");
+_Static_assert(GZ_SIGN_MAX_TX_BYTES >= GZ_SIGN_MAX_TREE * GZ_SIGN_TREE_TX + GZ_SIGN_MAX_ITEMS * 64, "every tree transaction at its largest fits");
 _Static_assert(GZ_SIGN_ARCHIVE_MAX <= GZ_RMSG_MAX_ENTRIES, "exposure_archived's list fits one message's entry list");
 /* And what the ceilings are held in. */
 _Static_assert(GZ_SIGN_MAX_MEMBERS >= 1 && GZ_SIGN_MAX_PARTICIPANTS <= 255,
@@ -363,6 +367,23 @@ static void spent_of(const gz_sign_tx_t *tx, uint8_t out[36])
     wr32(out + 32, le32(tx->outpoint + 32));
 }
 
+int gz_sign_item_set_tx(gz_sign_def_t *d, uint16_t i, const uint8_t *tx, size_t len)
+{
+    if (i >= GZ_SIGN_MAX_ITEMS) return 0;
+    gz_sign_item_t *it = &d->items[i];
+    if (len > GZ_SIGN_MAX_TX || d->tx_used > GZ_SIGN_MAX_TX_BYTES || len > GZ_SIGN_MAX_TX_BYTES - d->tx_used) {   /* RULE:TX_POOL_SET_ROOM RULE:TX_POOL_SET_ITEM */
+        it->tx_off = 0;
+        it->tx_len = 0;
+        d->tx_used = GZ_SIGN_MAX_TX_BYTES + 1u;            /* full: check_def refuses (reason 9) RULE:TX_POOL_SET_FULL */
+        return 0;
+    }
+    it->tx_off = d->tx_used;
+    it->tx_len = (uint16_t)len;
+    if (len) memcpy(d->tx_bytes + d->tx_used, tx, len);
+    d->tx_used += (uint32_t)len;
+    return 1;
+}
+
 /* Check a definition and compute each item's key-aggregation cache (tweaked),
  * tweak and signature digest, and the tree digest. Every key is parsed here,
  * before any other call. Returns GZ_SIGN_WHY_NONE or why it is refused. */
@@ -405,11 +426,20 @@ static uint8_t check_def(gz_sign_t *e, gz_sign_def_t *d, gz_sign_round_t *r)
      * then the one beside it). */
     if (me < 0 || (me == 0) != (e->cfg.host != 0)) return GZ_SIGN_WHY_NOT_MY_KEY;    /* RULE:S5_CURRENT_KEY */
     r->me = (uint8_t)me;
-    /* Each item's transaction id, once (an item whose bytes do not parse has none), so that finding what an
-     * item spends is not a hash of every other item per item: at I = 8N that was I^2 hashes a definition. */
+    /* The transaction pool (D-s2b-3-1): a definition whose bytes did not fit is refused before any nonce
+     * (reason 9), and every item's bytes lie inside the bytes in use, so that no item is read past what
+     * its builder placed (an item may be moved, as a builder that reorders its items does). */
+    if (d->tx_used > GZ_SIGN_MAX_TX_BYTES) return GZ_SIGN_WHY_CAPACITY;              /* RULE:TX_POOL_CEILING */
     for (int j = 0; j < d->n_items; j++) {
-        e->work_txok[j] = d->items[j].tx_len <= GZ_SIGN_MAX_TX && gz_sign_tx_parse(d->items[j].tx, d->items[j].tx_len, &ptx);   /* RULE:TXID_CACHE_LEN_GUARD */
-        if (e->work_txok[j]) gz_sign_txid(d->items[j].tx, d->items[j].tx_len, e->work_txid[j]);
+        const gz_sign_item_t *x = &d->items[j];
+        if (x->tx_len > GZ_SIGN_MAX_TX || x->tx_off > d->tx_used || x->tx_len > d->tx_used - x->tx_off) return GZ_SIGN_WHY_INVALID_ROUND;   /* RULE:TX_POOL_ITEM_MAX RULE:TX_POOL_OFF RULE:TX_POOL_END RULE:TX_POOL_SUM */
+    }
+    /* Each item's transaction id, once (an item whose bytes do not parse has none), so that finding what an
+     * item spends is not a hash of every other item per item: at I = 8N that was I^2 hashes a definition.
+     * Every item's length is inside GZ_SIGN_MAX_TX and the pool's bytes in use (the layout above). */
+    for (int j = 0; j < d->n_items; j++) {
+        e->work_txok[j] = gz_sign_tx_parse(gz_sign_item_tx(d, (uint16_t)j), d->items[j].tx_len, &ptx);
+        if (e->work_txok[j]) gz_sign_txid(gz_sign_item_tx(d, (uint16_t)j), d->items[j].tx_len, e->work_txid[j]);
     }
     for (int i = 0; i < d->n_items; i++) {
         gz_sign_item_t *it = &d->items[i];
@@ -428,7 +458,7 @@ static uint8_t check_def(gz_sign_t *e, gz_sign_def_t *d, gz_sign_round_t *r)
         if (n_slots + it->n_signers > GZ_SIGN_MAX_SLOTS) return GZ_SIGN_WHY_CAPACITY;   /* RULE:SLOTS_CEILING */
         r->first_slot[i] = (uint16_t)n_slots;
         n_slots += it->n_signers;
-        if (it->tx_len > GZ_SIGN_MAX_TX || !gz_sign_tx_parse(it->tx, it->tx_len, &tx) || tx.witness_item) return GZ_SIGN_WHY_INVALID_ROUND;
+        if (!gz_sign_tx_parse(gz_sign_item_tx(d, (uint16_t)i), it->tx_len, &tx) || tx.witness_item) return GZ_SIGN_WHY_INVALID_ROUND;
         if (!secp256k1_musig_pubkey_agg(ctx, NULL, &agg, &r->cache[i], ptrs, it->n_signers)) return GZ_SIGN_WHY_INVALID_ROUND;
         if (!secp256k1_xonly_pubkey_serialize(ctx, ser, &agg)) return GZ_SIGN_WHY_INVALID_ROUND;
         gz_sign_taptweak(ser, it->has_merkle_root ? it->merkle_root : NULL, r->tweak[i]);
@@ -449,7 +479,7 @@ static uint8_t check_def(gz_sign_t *e, gz_sign_def_t *d, gz_sign_round_t *r)
             int found = 0;
             for (int j = 0; j < d->n_items && !found; j++) {
                 if (j == i || !e->work_txok[j] || !same(e->work_txid[j], spent, 32)) continue;
-                if (!gz_sign_tx_parse(d->items[j].tx, d->items[j].tx_len, &ptx)) continue;
+                if (!gz_sign_tx_parse(gz_sign_item_tx(d, (uint16_t)j), d->items[j].tx_len, &ptx)) continue;
                 found = 1;
                 if (!gz_sign_tx_output(&ptx, be32(spent + 32), &amount, &script, &slen) ||
                     amount != it->spent_amount || slen != 34 || !same(script, it->spent_script, 34)) return GZ_SIGN_WHY_INVALID_ROUND;
@@ -488,7 +518,7 @@ static void hash_items(gz_sign_sha256_t *s, const gz_sign_def_t *d, const uint8_
     for (int i = 0; i < d->n_items; i++) {
         const gz_sign_item_t *it = &d->items[i];
         memset(spent, 0, sizeof spent);
-        if (gz_sign_tx_parse(it->tx, it->tx_len, &tx)) spent_of(&tx, spent);
+        if (gz_sign_tx_parse(gz_sign_item_tx(d, (uint16_t)i), it->tx_len, &tx)) spent_of(&tx, spent);
         h32(s, (uint32_t)i);
         gz_sign_sha256_write(s, spent, 36);
         gz_sign_sha256_write(s, digest[i], 32);
@@ -1052,7 +1082,7 @@ static uint8_t load_round(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t 
             if (o->def.purpose != GZ_SIGN_PURPOSE_CLOSE || !same(o->def.outer_digest, m->scope, 32) || !o->def.n_items) continue;
             if (o->state != GZ_SIGN_ROUND_UNFINISHED && o->state != GZ_SIGN_ROUND_COMPLETE &&
                 !(o->state == GZ_SIGN_ROUND_ACTIVE && o->ever_partial)) continue;
-            in.prior_tx[in.n_prior] = o->def.items[0].tx; in.prior_len[in.n_prior] = o->def.items[0].tx_len; in.n_prior++;   /* RULE:CLOSE_PRIOR_LIST */
+            in.prior_tx[in.n_prior] = gz_sign_item_tx(&o->def, 0); in.prior_len[in.n_prior] = o->def.items[0].tx_len; in.n_prior++;   /* RULE:CLOSE_PRIOR_LIST */
         }
         for (size_t i = 0; i < e->n_exposures; i++) {
             const gz_sign_exposed_t *x = &e->exposed[i];
@@ -1594,7 +1624,7 @@ static int exposure_record(gz_sign_t *e, const gz_sign_round_t *r, uint8_t t, co
     if ((q = gz_rmsg_reserve(w, 12, 72u * n)) != NULL)
         for (int i = 0; i < r->def.n_items; i++) {
             if (r->def.items[i].tier != t || pos_of(&r->def.items[i], r->me) < 0) continue;
-            if (!gz_sign_tx_parse(r->def.items[i].tx, r->def.items[i].tx_len, &tx)) return 0;
+            if (!gz_sign_tx_parse(gz_sign_item_tx(&r->def, (uint16_t)i), r->def.items[i].tx_len, &tx)) return 0;
             wr32(q, (uint32_t)i); spent_of(&tx, q + 4); memcpy(q + 40, r->digest[i], 32); q += 72;
         }
     {
@@ -1615,7 +1645,7 @@ static void save_exposure(gz_sign_t *e, gz_sign_round_t *r, uint8_t t, emit_t *e
     gz_sign_msg_t *pm = &e->work_msg;       /* large and inlined: in the engine, not on the stack (isolation) */
     if (r->def.purpose == GZ_SIGN_PURPOSE_CLOSE) {
         /* journal.md exposure under purpose 4: the close's unsigned bytes in place of the funding transaction */
-        if (!exposure_record(e, r, t, r->def.items[0].tx, r->def.items[0].tx_len, &w)) { em->st = GZ_ERR_ARGUMENT; return; }
+        if (!exposure_record(e, r, t, gz_sign_item_tx(&r->def, 0), r->def.items[0].tx_len, &w)) { em->st = GZ_ERR_ARGUMENT; return; }
     } else if (!gz_sign_decode(r->proposal, r->proposal_len, pm) || gz_rmsg_propose_decode(pm->records, pm->records_len, pr) != GZ_RMSG_OK ||
         !exposure_record(e, r, t, pr->p.funding_tx, pr->p.funding_tx_len, &w)) {
         em->st = GZ_ERR_ARGUMENT; return;
@@ -1750,7 +1780,7 @@ static int check_result(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_t *m
         uint32_t i = be32(m->entry[k]);
         if (i >= r->def.n_items || seen[i] || r->def.items[i].tier != m->tier || pos_of(&r->def.items[i], r->me) < 0) return 0;
         const gz_sign_item_t *it = &r->def.items[i];
-        n = gz_sign_tx_attach(it->tx, it->tx_len, m->entry[k] + 4, e->work_tx, sizeof e->work_tx);
+        n = gz_sign_tx_attach(gz_sign_item_tx(&r->def, (uint16_t)i), it->tx_len, m->entry[k] + 4, e->work_tx, sizeof e->work_tx);
         if (!n || !gz_sign_tx_verify(e->cfg.ctx, e->work_tx, n, it->spent_amount, it->spent_script)) return 0;   /* RULE:VERIFY_FINAL */
         e->counters[GZ_SIGN_COUNT_FINALS_VERIFIED]++;
         seen[i] = 1;
@@ -2162,7 +2192,7 @@ static void host_combine_held(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
         if (!secp256k1_musig_partial_sig_agg(e->cfg.ctx, r->final_sig[i], &r->session[i], ptrs, it->n_signers)) {
             host_fail(e, r, none(), GZ_SIGN_WHY_BAD_PARTIAL, em); return;
         }
-        len = gz_sign_tx_attach(it->tx, it->tx_len, r->final_sig[i], tx, sizeof e->work_tx);
+        len = gz_sign_tx_attach(gz_sign_item_tx(&r->def, (uint16_t)i), it->tx_len, r->final_sig[i], tx, sizeof e->work_tx);
         if (!len || !gz_sign_tx_verify(e->cfg.ctx, tx, len, it->spent_amount, it->spent_script)) {   /* RULE:HOST_VERIFY_FINAL */
             host_fail(e, r, none(), GZ_SIGN_WHY_BAD_RESULT, em); return;
         }
@@ -2929,7 +2959,7 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
             const uint8_t *q = g[2].v + 68 * k;
             uint32_t i = be32(q);
             if (i >= r->def.n_items || r->def.items[i].tier != t || (e->cfg.host && r->have_final[i])) return 0;
-            n = gz_sign_tx_attach(r->def.items[i].tx, r->def.items[i].tx_len, q + 4, e->work_tx, sizeof e->work_tx);
+            n = gz_sign_tx_attach(gz_sign_item_tx(&r->def, (uint16_t)i), r->def.items[i].tx_len, q + 4, e->work_tx, sizeof e->work_tx);
             if (!n || !gz_sign_tx_verify(e->cfg.ctx, e->work_tx, n, r->def.items[i].spent_amount, r->def.items[i].spent_script)) return 0;
             if (!e->cfg.host && !same(r->final_sig[i], q + 4, 64)) return 0;
             memcpy(r->final_sig[i], q + 4, 64);

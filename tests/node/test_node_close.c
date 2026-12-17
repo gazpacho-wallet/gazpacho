@@ -485,7 +485,7 @@ static size_t close_rounds(uint32_t i, uint8_t state, const uint8_t **tx, size_t
         const gz_sign_round_t *r = &c->sign->rounds[k];
         if (r->state != state || r->def.purpose != GZ_SIGN_PURPOSE_CLOSE) continue;
         n++;
-        if (tx) *tx = r->def.items[0].tx;
+        if (tx) *tx = gz_sign_item_tx(&r->def, 0);
         if (len) *len = r->def.items[0].tx_len;
     }
     return n;

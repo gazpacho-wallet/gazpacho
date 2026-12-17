@@ -25,7 +25,7 @@ b92-held-checked	core/node/signslot.c	&d->xh) != GZ_XE_HELD_OK)        /* RULE-N
 b92-held-leaf-final	core/node/signslot.c	    if (leaf < 0 || !r->have_final[leaf]) return 0;	    if (leaf < 0) return 0;
 b92-reserve-verdict	core/node/signslot.c	    return why == CHP_IDX_OK || why == CHP_IDX_SAME;	    return (void)why, 1;
 b92-reserve-leaf	core/node/signslot.c	gz_tx_txid(c->sg_tree->node[leaf].tx, c->sg_tree->node[leaf].tx_len, want.channel_id);	gz_tx_txid(c->sg_tree->node[0].tx, c->sg_tree->node[0].tx_len, want.channel_id);
-b92-reserve-leaf-bytes	core/node/signslot.c	        !sg_same(r->def.items[leaf].tx, c->sg_tree->node[leaf].tx, c->sg_tree->node[leaf].tx_len))	        0)
+b92-reserve-leaf-bytes	core/node/signslot.c	        !sg_same(gz_sign_item_tx(&r->def, (uint16_t)leaf), c->sg_tree->node[leaf].tx, c->sg_tree->node[leaf].tx_len))	        0)
 b92-design-one-record	core/node/signslot.c	if (any != both || d2 != both ||	if ((void)any, d2 != both ||
 b92-design-profile	core/node/signslot.c	if (any != both || d2 != both ||	if (any != both ||
 b92-d2-held-own	core/node/signslot.c	    d->held.own = (uint32_t)r->me - 1u;	    d->held.own = 0;

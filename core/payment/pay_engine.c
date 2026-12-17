@@ -7,6 +7,23 @@
 
 /* ---- formulas ---- */
 
+uint32_t gz_pay_record_type(uint32_t f)
+{
+    if (f & GZ_PAY_REC_INVOICE) return 0x00060002u;
+    if (f & GZ_PAY_REC_PAYMENT) return 0x00060004u;
+    /* journal.md 9.3 (Slice 5 piece 3): anchored, so ahead of payment_in and resolved */
+    if (f & GZ_PAY_REC_EXT_PAY) return 0x00060014u;
+    if (f & GZ_PAY_REC_EXT_RESULT) return 0x00060016u;
+    if (f & GZ_PAY_REC_EXT_HOLD) return 0x00060018u;
+    if (f & GZ_PAY_REC_EXT_HOLD_ADD) return 0x0006001au;
+    if (f & GZ_PAY_REC_EXT_HOLD_END) return 0x0006001cu;
+    if (f & GZ_PAY_REC_PAYMENT_IN) return 0x00060006u;
+    if (f & GZ_PAY_REC_FORWARD) return 0x00060008u;
+    if (f & GZ_PAY_REC_PREIMAGE) return 0x0006000au;
+    if (f & GZ_PAY_REC_RESOLVED) return 0x0006000cu;
+    return 0x00060010u;
+}
+
 uint32_t gz_pay_final_delta(uint32_t n, uint32_t A, uint32_t B, uint32_t M)
 {
     return (n + 1u) * A + (B ? B - 1u : 0u) + M;
@@ -29,8 +46,10 @@ uint32_t gz_pay_fwd_delta_min(uint32_t d_max, uint32_t A, uint32_t B, uint32_t M
 
 uint64_t gz_pay_fee_msat(uint64_t amt_out_msat, uint32_t base_msat, uint32_t ppm)
 {
-    /* amounts are below 2^51 msat (21e6 BTC), ppm below 2^32: no overflow
-     * once split */
+    /* (amt / 1e6) * ppm stays below 2^64 only while ppm is at most about
+     * 8.7e6 for amounts up to 2.1e18 msat (21e6 BTC, about 2^61): callers
+     * whose amount comes from a peer bound ppm first (the hold request
+     * refuses ppm above 1e6, a fee above the amount; review B of #285, L-b4) */
     return (uint64_t)base_msat + (amt_out_msat / 1000000u) * ppm + ((amt_out_msat % 1000000u) * ppm) / 1000000u;
 }
 
@@ -78,6 +97,7 @@ static int attach(gz_pay_t *p, uint32_t ch, gz_pay_wire_t *w)
 {
     w->has_onion = 1;
     if (p->cfg.role == GZ_CH_SIDE_MEMBER) return pay_payer_onion(p, ch, w->m.id, w->onion);
+    if (pay_ext_hold_onion(p, ch, w->m.id, w->onion)) return 1;   /* Part 2: an offer of a held payment (PW-14) */
     return pay_forward_onion(p, ch, w->m.id, w->onion);
 }
 
@@ -268,6 +288,7 @@ static void step(gz_pay_t *p, gz_pay_out_t *out)
         pay_payee_step(p, out);
         pay_payer_step(p, out);
     } else {
+        pay_ext_host_step(p, out);   /* Part 2: quoted payments out and held payments in, before the forwards */
         pay_back_late(p, out);
         pay_back_step(p, out);
         pay_forward_step(p, out);
@@ -307,6 +328,7 @@ gz_pay_err_t gz_pay_recv(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w, gz_ch
     if (che) *che = GZ_CHE_OK;
     if (!p || !w || !out || ch >= p->cfg.n_ch) return GZ_PAY_E_ARG;
     out_reset(out);
+    pay_ext_begin(p);
     if (h22_blocked(p)) return GZ_PAY_E_STATE;   /* H22: nothing signed or revoked (R2-1) */
     pay_back_late(p, out);
     r = gz_che_recv(p->cfg.ch[ch].e, &w->m, &p->scratch);
@@ -321,7 +343,7 @@ gz_pay_err_t gz_pay_recv(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w, gz_ch
     case GZ_CHE_MSG_ADD: on_add(p, ch, w); break;
     case GZ_CHE_MSG_FULFILL:
         if (p->cfg.role == GZ_CH_SIDE_MEMBER) pay_payer_on_fulfill(p, ch, w);
-        else pay_back_on_fulfill(p, ch, w, out);
+        else if (!pay_ext_on_fulfill(p, ch, w, out)) pay_back_on_fulfill(p, ch, w, out);   /* P12, or P4 */
         break;
     case GZ_CHE_MSG_FAIL:
         if (p->cfg.role == GZ_CH_SIDE_MEMBER) pay_payer_on_fail(p, ch, w);
@@ -341,6 +363,7 @@ gz_pay_err_t gz_pay_commit(gz_pay_t *p, uint32_t ch, gz_pay_out_t *out)
     gz_che_err_t r;
     if (!p || !out || ch >= p->cfg.n_ch) return GZ_PAY_E_ARG;
     out_reset(out);
+    pay_ext_begin(p);
     if (h22_blocked(p)) return GZ_PAY_E_STATE;   /* H22: nothing signed or revoked (R2-1) */
     pay_back_late(p, out);
     r = gz_che_commit(p->cfg.ch[ch].e, &p->scratch);
@@ -374,6 +397,7 @@ gz_pay_err_t gz_pay_tick(gz_pay_t *p, gz_pay_out_t *out)
 {
     if (!p || !out) return GZ_PAY_E_ARG;
     out_reset(out);
+    pay_ext_begin(p);
     pay_back_late(p, out);
     step(p, out);
     return GZ_PAY_OK;
