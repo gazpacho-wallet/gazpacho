@@ -2,7 +2,7 @@
 
 Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.
 
-Design note, 2026-12-17 (job jcompact, fix round 1 after review revjca). **Proposed, for two SAFE reviews; reviewable and buildable alone.** Lane: **SAFE** (the journal). Docs only: nothing here changes code yet. The field numbers below are proposals, checked free on 2026-12-17, to be checked again by the code PR that takes them.
+Design note, 2026-12-17 (job jcompact, fix rounds 1 and 2 after review revjca and its re-check). **Proposed, for two SAFE reviews; reviewable and buildable alone.** Lane: **SAFE** (the journal). Docs only: nothing here changes code yet. The field numbers below are proposals, checked free on 2026-12-17, to be checked again by the code PR that takes them.
 
 This note is the first step of `JOURNAL-COMPACTION.md` (W1 there), split out so it can be reviewed and built without the rest. It needs nothing from that note, and that note's later steps work with or without it.
 
@@ -40,28 +40,46 @@ Each figure re-encodes the same 20-payment journal [M]. Limits are the 1 GiB har
 
 ## 3. The format [P]
 
-**The codec** (`core/gazpacho`, pure, no allocation): a sparse snapshot is a sequence of runs. Each run is:
-- `skip` (BigSize: zero bytes);
-- `len` (BigSize, at least 1);
-- `len` literal bytes.
+**The codec** (`core/gazpacho`, pure, no allocation). A sparse snapshot is, in this order, with nothing implied (revjca re-check H3, D-revjca-4):
+1. `layout` (8 bytes): the layout tag of the struct it holds (below);
+2. `size` (BigSize): the struct's length in bytes;
+3. `runs` (BigSize): the number of runs that follow;
+4. `runs` times: `skip` (BigSize, zero bytes), `len` (BigSize, at least 1), then `len` literal bytes;
+5. `tail` (BigSize): the zero bytes after the last run, always present (0 when the last run ends the struct).
 
-The decoder writes into a zeroed buffer of the snapshot's exact size. It returns `GZ_ERR_CORRUPT` for:
-- a run that passes the end of the buffer;
+The caller passes the expected tag and `sizeof` of the struct it loads into. The decoder writes into a zeroed buffer of exactly that size, and returns `GZ_ERR_CORRUPT`, before writing a byte, for:
+- a `layout` other than the expected tag;
+- a `size` other than the expected `sizeof` (smaller or larger);
+- a run, or the `tail`, that passes `size`;
 - a `len` of 0;
-- bytes left over after the last run;
-- runs that do not fill the buffer to exactly its size (a final `skip` may cover the tail).
+- runs plus `tail` that do not end exactly at `size`;
+- any byte left over after `tail`;
+- a BigSize that is not minimally encoded.
+
+So a record written by a binary with a different struct (grown, shrunk, or reordered at the same size) is refused at the start, fail closed, instead of decoding into a shifted layout. The whole-snapshot fields (channel field 6, payment field 4) keep today's guard: `fix(…, sizeof)` refuses any other length.
+
+**How the layout tag is derived, so no struct change can forget it.** The tag is not a hand-raised constant.
+- It is the first 8 bytes of SHA-256 over a canonical description of the struct: the target (`x86_64` or `aarch64`, pointer size, byte order), then for the struct and, recursively, every member struct and array: the member's name, type, offset, size and element count.
+- `tools/gen-layout-tags.py` makes that description from clang's own record layout (`clang -Xclang -fdump-record-layouts`, over a small file that includes the two headers) and writes `core/gazpacho/include/gazpacho/layout_tags.h`: the two tags, and beside each `_Static_assert(sizeof(gz_che_persist_t) == 18200, …)` (and 129,272 for `gz_pay_persist_t`).
+- **A size change** fails the build at once, on any compiler, until the header is regenerated (which changes the tag).
+- **A change at the same size** (a member renamed, retyped, reordered, or an array resized against another) fails CI: a new check, `tools/check-layout-tags.py`, runs the generator in the gcc-13 and clang-18 jobs and fails when the committed header differs. It runs in PR CI whenever a file under `core/` changes, and in the merge queue.
+- The generator is the only writer of the header, so the tag changes whenever the layout does and never otherwise. A struct change therefore also makes older sparse records refuse to load, as whole records of another size do today (D-jcompact-10): the change must carry a migration or accept the refusal, and that is decided in its own PR.
+
+**Field order** (revjca re-check L6). `gz_rec_find` refuses fields that do not strictly ascend (`core/gazpacho/envelope.c:152`), so every writer emits fields in ascending order.
 
 **Channel records** (the types `rec_type` gives in `core/node/chanpart.c`: `commit0`, S1 to S4, `local_secret`, `channel_status`): exactly one of
 - field 6, the whole snapshot (as written today, still read);
 - **new field 16**, the sparse snapshot.
 
-Fields 2, 4, 8, 10, 12 and 14 are unchanged.
+Fields 2, 4, 8, 10, 12 and 14 are unchanged. A sparse record is written 2, 4, then 8 to 14 where present, **then 16 last**: field 16 does not take field 6's place. With W2-0 in the same PR (section 6), an S3 then ends with field 22 after field 16.
 
 **Payment records** (`0x00060002` to `0x0006001c`, written by `pay_save_record`): exactly one of
 - field 4, whole (still read);
 - **new field 6**, sparse.
 
-**Writing.** Always the sparse field from this step on. **Writer self-check:** before the save action is handed to the runner, the writer decodes what it encoded and compares it with the snapshot. A mismatch is a bug (`gz_c_bug`): nothing is saved or sent, and the node stops (fail closed).
+A sparse payment record is written field 2, then field 6 (field 4 absent), which ascends.
+
+**Writing.** Always the sparse field from this step on, with the build's tag and `sizeof`. **Writer self-check:** before the save action is handed to the runner, the writer decodes what it encoded (through the same tag and length checks) and compares it with the snapshot. A mismatch is a bug (`gz_c_bug`): nothing is saved or sent, and the node stops (fail closed).
 
 **Reading.** `load_batch` and `load_pay` decode into the held snapshot (`chp_chan_t.snap`, `psnap`). Old journals with field 6 or 4 load unchanged, and a journal may mix the two.
 
@@ -77,7 +95,7 @@ Fields 2, 4, 8, 10, 12 and 14 are unchanged.
 - **What a record means:** every record still holds the engine's whole state, so a start still reads only the newest snapshot of each stream.
 - **The penalty file's reconciliation:** `gzp_lwatch_entry_of` (`program/lwatch.c`) reads S3's fields 2, 8 and 10, which stay.
 - **Readers of the old fields:** tests that read a channel's or the payment engine's snapshot from a dump (`gzp_harness.parse_journal`) learn the sparse fields; the code PR lists them.
-- **Struct layout:** the snapshots remain C structs as bytes (`JOURNAL-COMPACTION.md` D-jcompact-10): sparse encoding neither fixes nor worsens that.
+- **Struct layout:** the snapshots remain C structs as bytes (`JOURNAL-COMPACTION.md` D-jcompact-10). A whole record is refused at any other length; a sparse record carries its length and layout tag and is refused on either mismatch (section 3), which also catches a same-size reordering that today's whole records would accept. (The fix-round-1 text said sparse encoding "neither fixes nor worsens" this; without the length it would have removed the only guard: revjca re-check H3.)
 
 ## 5. Tests to write first
 
@@ -88,9 +106,16 @@ All of these fail before the change and pass after it.
 - **T1.2 `chanpart_sparse_replay` (simulator).**
   - The same payment run journaled whole and sparse.
   - At every batch boundary, and after a cut at every byte of the tail, these are byte-identical between the two: each channel's restored `gz_che_persist_t`, the `gz_pay_persist_t`, the penalty table and `revoked_high`.
-- **T1.3 Rule off (mutant list entries).** Each of these must fail T1.1 or T1.2:
+- **T1.3 Rule off (mutant list entries).** Each of these must fail T1.1, T1.2 or T1.6:
   - the decoder not zeroing its buffer first;
-  - the writer self-check skipped while the encoder drops the last run.
+  - the writer self-check skipped while the encoder drops the last run;
+  - the decoder's `size` check removed (T1.6 must fail);
+  - the decoder's `layout` check removed (T1.6 must fail);
+  - the `tail` end check removed (T1.1's short fill must fail).
+- **T1.6 Another struct's record is refused (unit and simulator; revjca re-check H3).**
+  - Codec: a valid encoding with `size` = `sizeof - 8`, and one with `sizeof + 8`, are refused `GZ_ERR_CORRUPT`, and the output buffer is untouched. So is one with the right size and a tag with one bit flipped.
+  - Records: a journal whose newest S3 carries such a field 16, and one whose newest payment record carries such a field 6, are refused at the start (`GZ_ERR_CORRUPT`, no state loaded, no batch sent).
+  - Tag: `tools/check-layout-tags.py` run on a copy of the header with one member of `gz_pay_persist_t` moved (same size) reports a mismatch; the tag of the real headers equals the committed one.
 - **T1.4 Mixed journal.** A journal written before this step (whole snapshots), followed by sparse records from a later incarnation, loads.
 - **T1.5 `program_resource_pay` ratchets** (rev300a D-rev300a-1).
   - Member at most 64 KB a payment; host at most 56 KB a routed payment. These fail today at 617 KB and 1,654 KB.
@@ -98,11 +123,12 @@ All of these fail before the change and pass after it.
 
 ## 6. Build plan
 
-**One PR, two commits, SAFE lane.**
-1. The codec and T1.1.
-2. The channel part's writers and loaders, T1.2 to T1.5, and `spec/journal.md` 9.2 and 9.3.
+**One PR, three commits, SAFE lane** (the re-check allows W2-0 to join).
+1. The codec, the layout tags (generator, header, CI check), T1.1 and T1.6's codec and tag parts.
+2. The channel part's writers and loaders, T1.2 to T1.5, T1.6's record part, and `spec/journal.md` 9.2 and 9.3.
+3. W2-0 (`JOURNAL-COMPACTION.md` 4.2): S3 writes field 22, the counterparty's secret for the revoked number, after field 16; checked at load against the snapshot's `their_last_secret`; T2.0 and its rule-off; `spec/journal.md` 9.2.
 
-**Gates:** the SAFE lane's, with mutants of `save_batch`, `load_batch`, `pay_save_record`, `load_pay` and the codec.
+**Gates:** the SAFE lane's, with mutants of `save_batch`, `load_batch`, `pay_save_record`, `load_pay`, the codec and the field-22 check.
 
 **LP-2** (a paid invoice frees its slot, `core/payment/pay_payee.c`) is a separate payment-engine PR. Only T1.5's long run needs it (D-jcompact-13).
 
@@ -126,4 +152,5 @@ Each member makes 1,000 payments, sent or received; the host routes 500 n.
   - `sparse whole snapshots (53 KB and 45 KB; generic; byte-exact);`
   - `XOR deltas (5.8 KB and 7.1 KB; chained) —`
   - `chose sparse whole snapshots: the smallest safe step that reaches thousands of payments, independent records, no struct knowledge, restore unchanged — revisit when a host needs more than about 23,000 routed payments before W2's compaction is built (then W1c's deltas, with keyframes and a writer self-check).`
+- `[CRITICAL] D-jstep1-3 A sparse snapshot carries its length and a layout tag, refused on any mismatch (revjca re-check H3, D-revjca-4) — today whole fields are refused at any other length; a sparse decoder filling a zeroed buffer would silently accept a smaller struct's record into a shifted layout — options: length only; length plus a hand-raised version constant; length plus a tag hashed from the compiler's record layout — chose length plus the generated tag, with a sizeof static assert that fails the build and a CI check that fails on any same-size change, so no struct change can forget it; fail closed at load — revisit when the versioned snapshot encoding (D-jcompact-10) replaces the raw structs, or if clang's layout dump changes format (then the generator, not the rule, changes).`
 - `[OPTIONS] D-jstep1-2 A writer self-check before every save — options: trust the encoder, or decode and compare before handing the save over — chose the self-check: a codec bug then stops the node before anything is saved or sent, instead of making a journal its own start refuses — revisit if it is measured to cost more than 1 ms a save.`

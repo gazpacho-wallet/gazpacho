@@ -2,7 +2,7 @@
 
 Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.
 
-Design note, 2026-12-17 (job jcompact), **fix round 1** after review revjca. **Proposed, for two SAFE reviews before any code.**
+Design note, 2026-12-17 (job jcompact), **fix rounds 1 and 2** after review revjca and its re-check. **Proposed, for two SAFE reviews before any code.**
 - Lane: **SAFE** (the journal, storage and backups, the penalty file, the tower's blob logic).
 - Docs only: nothing here changes code, a record or a rule yet.
 - The record and field numbers named below are proposals, checked free on 2026-12-17. The code PR that takes one checks it again first.
@@ -13,6 +13,16 @@ This note answers one question: **why does one payment write over half a megabyt
 
 Marks: **[M]** measured for this note (method in the appendix); **[C]** read from the code or a constant; **[I]** inferred or estimated; **[P]** proposed here; **[V]** checked against the designer's posts.
 
+## Changes, revjca re-check (fix round 2)
+
+| Finding | Change | Where |
+|---|---|---|
+| H3: a sparse record carried no length, so after a struct change it would decode silently into a shifted layout | Every sparse snapshot begins with a layout tag and its length; the grammar is pinned (run count, explicit tail); any mismatch is refused `GZ_ERR_CORRUPT` at load. The tag is generated from clang's record layout, with a `sizeof` static assert (build fails) and a CI check (same-size changes fail), so a struct change cannot forget it. New test T1.6 and rule-off entries | `JOURNAL-STEP1.md` 3, 4, 5, 8 (D-jstep1-3) |
+| L6: TLV fields must ascend (`envelope.c:152`) | Field 16 is written after fields 8 to 14, and field 22 after field 16 | `JOURNAL-STEP1.md` 3; 4.2 |
+| L7: on the host, S3 records the member's revocation | Field 22 is the **counterparty's** secret for n, on both sides: on a member the host's, on the host the member's. Both sides write it | 4.2, D-jcompact-15 |
+| W2-0 may join step 1 | Step 1's PR has three commits, the third W2-0 | `JOURNAL-STEP1.md` 6; 0; 11 |
+| Nit: 32 or 40 bytes a lineage generation | 40 bytes, everywhere | this table, below |
+
 ## Changes, revjca (fix round 1)
 
 | Finding | Change | Where |
@@ -21,7 +31,7 @@ Marks: **[M]** measured for this note (method in the appendix); **[C]** read fro
 | H2: no folder sync between writing `mark.gzm.new` and the journal's rename | Folder sync after both `.new` files are written, before the commit rename. T2.3 gains a REORDER case that drops a `.new` name | 4.4, 4.5, 10 |
 | M1: deltas are not the smallest safe first step | Step 1 is now **sparse whole snapshots**, compared honestly with "save only used slots and no host-only arrays" on the same records (125 KB and 141 KB, against sparse's 53 KB and 45 KB). It is split into `JOURNAL-STEP1.md`. Deltas become a later step, W1c, with keyframes and a writer self-check | 0, 3, `JOURNAL-STEP1.md` |
 | M2: a full disk was not designed | New 4.7. A write or sync error while compacting abandons it and starts on F1. A free-space check runs first. A reserve file can be released to make room. Compaction runs before F1's incarnation entry, so a journal at its hard limit can still compact. ENOSPC tests | 4.7, 10 |
-| M3: a lineage window of 16 generations could make a false "behind" | Every generation is kept (32 bytes each). Test across 40 compactions | 4.3, 4.4, 10 |
+| M3: a lineage window of 16 generations could make a false "behind" | Every generation is kept (40 bytes each). Test across 40 compactions | 4.3, 4.4, 10 |
 | L1: positions of kept records; the newest S3's penalties counted twice | Kept and replacement records stay at their source positions. The newest S3 is never also a `revocation_kept` | 4.3 |
 | L2: the lock stays on F1's inode after the rename | `journal.gzj.new` is locked before the rename | 4.5 |
 | L3: the completion rule changed evidence before the rest of the start rule passed | It renames only after the rest of storage 6.3 passes against F2 | 4.6 |
@@ -56,7 +66,7 @@ Marks: **[M]** measured for this note (method in the appendix); **[C]** read fro
 |---|---|---|---|
 | (prerequisite, not this note) | LP-2: a paid invoice frees its slot (`core/payment/pay_payee.c`) | SAFE | A member receives more than 16 payments |
 | **W1** (`JOURNAL-STEP1.md`) | Sparse whole snapshots | SAFE | Member: 617 KB to 53 KB a payment. Host: 1,654 KB to 45 KB a routed payment |
-| W2-0 | S3 writes CH-19's secret as its own field | SAFE | What compaction must keep exists as a field |
+| W2-0 (in step 1's PR) | S3 writes CH-19's secret as its own field | SAFE | What compaction must keep exists as a field |
 | W2 | Compaction at a start: checkpoint plus tail, a new file and a switch | SAFE | The journal stays near what a start needs, at any number of payments |
 | W3 | Streaming start | SAFE | Start memory bounded (about 24 MiB) |
 | W4 | Penalty file: index in memory, penalties on disk | SAFE | The 2,048-payment channel cap |
@@ -158,11 +168,15 @@ Channel fields 18 and 20 and payment fields 8 and 10 are left for it. Its tests 
 
 ### 4.2 W2-0: the secret as its own field [P]
 
-- **S3 adds field 22:** the host's per-commitment secret for the revoked number n (32 bytes; n is field 8). The channel engine already returns it (`gz_che_out_t.s3_secret`); `save_batch` writes it beside fields 8, 10 and 12.
+- **S3 adds field 22:** the **counterparty's** per-commitment secret for the revoked number n (32 bytes; n is field 8), the one its revocation carried (revjca re-check L7). S3 records the revocation a side *receives*, so:
+  - on a member, field 22 is the host's secret for the host's commitment n;
+  - on the host, field 22 is that member's secret for the member's commitment n.
+  - Both sides write it: each needs the other's secrets to punish the other's old commitments (CH-19 on each side). The channel engine already returns it (`gz_che_out_t.s3_secret`, copied from the received revocation, `chan_engine.c:1066`).
+- **Field order** (revjca re-check L6): `gz_rec_find` refuses fields that do not strictly ascend (`core/gazpacho/envelope.c:152`), so field 22 is written last, after fields 8 to 14 and step 1's field 16.
 - **Field 22 is even:** a binary that predates it refuses such a record (fail closed; the downgrade is unsupported).
 - **It is checked at load** against the snapshot's `their_last_secret` of the same record. A mismatch is `GZ_ERR_CORRUPT`.
-- **Its own small PR** (D-jcompact-15). It can go into step 1's PR if the coordinator prefers.
-- **Test T2.0:** every S3 record of a payment run carries field 22, equal to the secret that the host's revocation carried.
+- **In step 1's PR, as its third commit** (`JOURNAL-STEP1.md` 6; the re-check allows it). It needs nothing from step 1 and nothing from W2.
+- **Test T2.0:** every S3 record of a payment run, on the member and on the host, carries field 22, equal to the secret the counterparty's revocation carried.
 
 ### 4.3 What a compaction keeps [P]
 
@@ -442,7 +456,7 @@ Every test is written failing first; the fix flips it. Sizes and counts are asse
 - T1c.3 Rule off: the base not reset at an in-process restart, the self-check skipped, or the keyframe skipped, must each fail T1c.2.
 
 **W2-0 and W2**
-- T2.0 Every S3 carries field 22, equal to the secret the host's revocation carried. Rule off: field 22 from the wrong number must fail.
+- T2.0 Every S3, on each side, carries field 22, equal to the secret the counterparty's revocation carried. Rule off: field 22 from the wrong number must fail.
 - T2.1 Equivalence of the start. For every journal the program tests produce (resource, payment, reorg, breach and exit tests), the node state after a start from F1 equals the state after a start from its compaction:
   - every channel snapshot;
   - the payment snapshot;
@@ -500,9 +514,9 @@ Every test is written failing first; the fix flips it. Sizes and counts are asse
 
 | # | PR | Depends on | Lane | Gates beyond the build | What it changes |
 |---|---|---|---|---|---|
-| 1 | **Step 1** (`JOURNAL-STEP1.md` 6): the sparse codec, then the records, T1.1 to T1.5 | LP-2 only for T1.5's long run | SAFE | sanitizers, valgrind of T1.1 and T1.2, mutants of the codec, `save_batch`, `load_batch`, `pay_save_record` and `load_pay` | **The first step**: a signet run of thousands of payments |
-| 2 | W2-0: S3 field 22, T2.0 | — (may join PR 1) | SAFE | as above | `core/node/chanpart.c`; `journal.md` 9.2 |
-| 3 | W2a: the compactor as a pure core function; `revocation_kept` and `journal_lineage` (numbers re-checked); T2.1, T2.1b, T2.8 | 2 | SAFE | as above | `core/node`, `gz_journal_type_known` |
+| 1 | **Step 1** (`JOURNAL-STEP1.md` 6), three commits: the sparse codec with its length and layout tag; the records; W2-0 (S3 field 22). T1.1 to T1.6, T2.0 | LP-2 only for T1.5's long run | SAFE | sanitizers, valgrind of T1.1 and T1.2, mutants of the codec, `save_batch`, `load_batch`, `pay_save_record`, `load_pay` and the field-22 check | **The first step**: a signet run of thousands of payments; CH-19's secret as a field |
+| 2 | (merged into PR 1: W2-0) | — | — | — | — |
+| 3 | W2a: the compactor as a pure core function; `revocation_kept` and `journal_lineage` (numbers re-checked); T2.1, T2.1b, T2.8 | 1 | SAFE | as above | `core/node`, `gz_journal_type_known` |
 | 4 | W2b: the switch at a start, room, the completion rule, and the lineage in the start rule and in the penalty file's reconciliation; T2.2 to T2.7, T2.9, T2.10 | 3 | SAFE | as above, plus the regtest breach | `ports/storage`, `program`; `journal.md` 5, 7, 8.3, 13; storage 6.3, 7, 10.2 |
 | 5 | W3: streaming start; T3.1 | — | SAFE | as above | `ports/storage/journal.c` |
 | 6 | W4: penalty index and source port; T4.1 to T4.3 | 4 | SAFE | as above, plus the nightly long run | `core/channel`, `program/pfile.c`, `program/lwatch.c` |
@@ -608,7 +622,7 @@ Each decision is written as: position — options — choice and reasoning — r
 - Options:
   - keep the structs, though a struct change such as #285's makes older journals refuse to load, and the bytes depend on the compiler's layout;
   - a versioned encoding of both snapshots.
-- Choice: keep them for the test networks and record the gap. W2's compaction is the natural point to migrate a journal when the encoding comes.
+- Choice: keep them for the test networks and record the gap. From step 1 on, a sparse record carries its length and a generated layout tag and is refused on a mismatch (D-jstep1-3), so a struct change refuses older records instead of misreading them, even at the same size. W2's compaction is the natural point to migrate a journal when the encoding comes.
 - Revisit: before any non-test network, or at the next struct change.
 
 **`[UNCLEAR] D-jcompact-11` The guard record at every revocation (R6, format 3) is not yet written by the channel part.**
@@ -648,7 +662,7 @@ Each decision is written as: position — options — choice and reasoning — r
   - an explicit S3 field (field 22);
   - extracted from each snapshot by the compactor;
   - every S3 kept whole.
-- Choice: the explicit field, written from W2-0 on and checked against the snapshot at load. For journals written before W2-0, the compactor extracts and cross-checks it, refusing the compaction on a mismatch. This matches `journal.md` 9.2 and fails closed.
+- Choice: the explicit field, holding the counterparty's secret on each side (the host's on a member, the member's on the host), written last in S3 from W2-0 on (in step 1's PR) and checked against the snapshot at load. For journals written before W2-0, the compactor extracts and cross-checks it, refusing the compaction on a mismatch. This matches `journal.md` 9.2 and fails closed.
 - Revisit: never, while Poon-Dryja revocations exist.
 
 ## 13. What this note does not settle
