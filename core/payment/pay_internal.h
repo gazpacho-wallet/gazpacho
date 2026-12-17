@@ -46,6 +46,14 @@ void pay_back_on_refused(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w);
 void pay_back_late(gz_pay_t *p, gz_pay_out_t *out);
 void pay_back_step(gz_pay_t *p, gz_pay_out_t *out);
 
+/* Slice 5 piece 3, Part 2 (pay_extpay.c) */
+void pay_ext_begin(gz_pay_t *p);
+void pay_ext_host_step(gz_pay_t *p, gz_pay_out_t *out);
+int pay_ext_hold_onion(gz_pay_t *p, uint32_t ch, uint64_t id, uint8_t onion[GZ_PAY_ONION_LEN]);
+int pay_ext_on_fulfill(gz_pay_t *p, uint32_t ch, const gz_pay_wire_t *w, gz_pay_out_t *out);
+int pay_ext_member_onion(gz_pay_t *p, const gz_pay_outp_t *o, uint8_t onion[GZ_PAY_ONION_LEN]);
+uint8_t pay_ext_reason(const gz_pay_t *p, const gz_pay_outp_t *o);
+
 /* What the member can send (its balance net of the payments it offered),
  * and still receive (PM-3's room): gz_pay_amounts (SL2-E2b). */
 uint64_t pay_can_send(const gz_che_t *e);

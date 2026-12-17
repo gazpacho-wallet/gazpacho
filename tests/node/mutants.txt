@@ -596,7 +596,7 @@ exit-room-off-by-one	core/node/exitslot.c	return n + 1 <= c->n_exit;	return n <=
 exit-room-counted-off-by-one	core/node/exitslot.c	if (same32(*set[k], scope)) return n <= c->n_exit;	if (same32(*set[k], scope)) return n < c->n_exit;
 exit-verify-any	core/node/exitslot.c	return secp256k1_schnorrsig_verify((const secp256k1_context *)c->cfg.secp, w + 2, msg, 32, &pk);	return 1;
 exit-same-tree-count	core/node/exitslot.c	if (m->tree.n_nodes != r->def.n_items || m->tree.n_nodes > GZ_NODE_MAX_TREE)	if (m->tree.n_nodes > GZ_NODE_MAX_TREE)
-exit-same-tree-bytes	core/node/exitslot.c	memcmp(m->tree.node[k].tx, r->def.items[k].tx, r->def.items[k].tx_len) != 0)	0)
+exit-same-tree-bytes	core/node/exitslot.c	memcmp(m->tree.node[k].tx, gz_sign_item_tx(&r->def, k), r->def.items[k].tx_len) != 0)	0)
 exit-same-tree-final	core/node/exitslot.c	if (!r->have_final[k] || m->tree.node[k].tx_len	if (m->tree.node[k].tx_len
 exit-no-lobby	core/node/exitslot.c	    if (i < 0 || !c->slots[i].host || c->slots[i].kind != SLOT_KIND_LOBBY) return -1;	    if (i < 0) return -1;
 exit-terms-kept-gone	core/node/exitslot.c	i >= 0 && c->xh->h[i].hold_kept ? &c->xh->h[i].hold : NULL)	NULL)

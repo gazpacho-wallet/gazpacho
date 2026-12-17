@@ -5656,8 +5656,7 @@ static int zb_round_of(gz_sign_round_t *r, const gz_tree_crypto_t *cr, gz_tree_t
         for (uint16_t k = 0; k < nd->count; k++) it->signers[1 + k] = (uint8_t)(1u + nd->first + k);
         it->spent_amount = nd->spent_amount;
         memcpy(it->spent_script, nd->spent_script, 34);
-        it->tx_len = nd->tx_len;
-        memcpy(it->tx, nd->tx, nd->tx_len);
+        if (!gz_sign_item_set_tx(&r->def, i, nd->tx, nd->tx_len)) return 0;
     }
     return 1;
 }
@@ -5745,12 +5744,12 @@ static void test_zero_balance_gate_composite(void)
     r->def.items[2].tx_len = GZ_TREE_MAX_TX + 1;
     CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
     r->def.items[2].tx_len = T.node[2].tx_len;
-    r->def.items[3].tx[10] ^= 1;   /* its outpoint names no item */
+    gz_sign_item_txw(&r->def, 3)[10] ^= 1;   /* its outpoint names no item */
     CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
-    r->def.items[3].tx[10] ^= 1;
-    r->def.items[1].tx[4] = 0;   /* no input: does not parse */
+    gz_sign_item_txw(&r->def, 3)[10] ^= 1;
+    gz_sign_item_txw(&r->def, 1)[4] = 0;   /* no input: does not parse */
     CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
-    r->def.items[1].tx[4] = 1;
+    gz_sign_item_txw(&r->def, 1)[4] = 1;
     r->def.n_items = 0;
     CHECK(gz_c_zb_credit(c, scope, &fo, 0, 0, &p) == GZ_ZB_OK && p == GZ_PROFILE_UNKNOWN);
     r->def.n_items = T.n_nodes;
@@ -5819,8 +5818,7 @@ static size_t zd_items(gz_sign_round_t *r, const uint8_t (*scripts)[34])
         for (uint16_t k = 0; k < nd->count; k++) it->signers[1 + k] = (uint8_t)(1u + nd->first + k);
         it->spent_amount = nd->spent_amount;
         memcpy(it->spent_script, nd->spent_script, 34);
-        it->tx_len = nd->tx_len;
-        memcpy(it->tx, nd->tx, nd->tx_len);
+        if (!gz_sign_item_set_tx(&r->def, (uint16_t)n, nd->tx, nd->tx_len)) return 0;
     }
     for (uint16_t j = 0; j < ZD_PS.n; j++, n++) {
         const gz_payout_t *q = &ZD_PS.p[j];
@@ -5837,8 +5835,7 @@ static size_t zd_items(gz_sign_round_t *r, const uint8_t (*scripts)[34])
         for (uint16_t k = 0; k < q->count; k++) it->signers[1 + k] = (uint8_t)(1u + q->first + k);
         it->spent_amount = q->spent_amount;
         memcpy(it->spent_script, q->spent_script, 34);
-        it->tx_len = (uint16_t)len;
-        memcpy(it->tx, ZD_BUF, len);
+        if (!gz_sign_item_set_tx(&r->def, (uint16_t)n, ZD_BUF, len)) return 0;
     }
     return n;
 }
@@ -6034,9 +6031,9 @@ static void zd_gate_at(uint32_t seat)
         CHECK(zd_reserve(c, r, &na) == 0 && na == 0);
         r->id[0] ^= 1;
         /* its own leaf not the round's item (one byte): refused before any reservation */
-        r->def.items[leaf].tx[r->def.items[leaf].tx_len - 1] ^= 1;
+        gz_sign_item_txw(&r->def, (uint16_t)leaf)[r->def.items[leaf].tx_len - 1] ^= 1;
         CHECK(zd_reserve(c, r, &na) == 0 && na == 0);
-        r->def.items[leaf].tx[r->def.items[leaf].tx_len - 1] ^= 1;
+        gz_sign_item_txw(&r->def, (uint16_t)leaf)[r->def.items[leaf].tx_len - 1] ^= 1;
         s->key_epoch = was_epoch;
     }
 
@@ -6063,7 +6060,7 @@ static void zd_gate_at(uint32_t seat)
                        !memcmp(a->signers, b->signers, b->n_signers) && a->spent_amount == b->spent_amount &&
                        !memcmp(a->spent_script, b->spent_script, 34) && a->has_merkle_root == b->has_merkle_root &&
                        (!b->has_merkle_root || !memcmp(a->merkle_root, b->merkle_root, 32)) && a->tx_len == b->tx_len &&
-                       !memcmp(a->tx, b->tx, b->tx_len);
+                       !memcmp(gz_sign_item_tx(&def, i), gz_sign_item_tx(&r->def, i), b->tx_len);
             CHECK(same);
             if (!same) printf("  zd_gate_at(%u): item %u differs\n", (unsigned)seat, (unsigned)i);
         }
@@ -6139,13 +6136,14 @@ static void zd_gate_at(uint32_t seat)
     {
         static const struct { int item_from_end; size_t at; } bytes[] = {{1, 60}, {0, 0}, {-1, 50}};
         for (size_t b = 0; b < sizeof bytes / sizeof bytes[0]; b++) {
-            gz_sign_item_t *it = bytes[b].item_from_end > 0  ? &r->def.items[r->def.n_items - 1]
-                               : bytes[b].item_from_end == 0 ? &r->def.items[ZD_T.n_nodes]
-                                                             : &r->def.items[ZD_T.n_nodes - 1];
+            uint16_t ix = bytes[b].item_from_end > 0  ? (uint16_t)(r->def.n_items - 1)
+                        : bytes[b].item_from_end == 0 ? (uint16_t)ZD_T.n_nodes
+                                                      : (uint16_t)(ZD_T.n_nodes - 1);
+            gz_sign_item_t *it = &r->def.items[ix];
             size_t at = bytes[b].at ? bytes[b].at : (size_t)it->tx_len - 20u;
-            it->tx[at] ^= 1;
+            gz_sign_item_txw(&r->def, ix)[at] ^= 1;
             CHECK(gz_c_zb_credit(c, t.scope, &fo, 0, 1, &p) == GZ_ZB_REFUSED && p == GZ_PROFILE_UNKNOWN);
-            it->tx[at] ^= 1;
+            gz_sign_item_txw(&r->def, ix)[at] ^= 1;
         }
     }
     CHECK(gz_c_zb_credit(c, t.scope, &fo, 0, 1, &p) == GZ_ZB_OK && p == GZ_PROFILE_DESIGN2);

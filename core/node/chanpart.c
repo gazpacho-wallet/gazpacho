@@ -360,7 +360,7 @@ static void chp_factory(const gz_node_t *c, const chp_chan_t *k, gz_outpoint_t *
         if (memcmp(r->def.outer_digest, k->scope, 32) != 0) continue;
         for (uint16_t j = 0; j < r->def.n_items && j < GZ_SIGN_MAX_ITEMS; j++) {
             const gz_sign_item_t *it = &r->def.items[j];
-            if (it->tx_len != k->leaf_len || memcmp(it->tx, k->leaf, k->leaf_len) != 0) continue;
+            if (it->tx_len != k->leaf_len || memcmp(gz_sign_item_tx(&r->def, j), k->leaf, k->leaf_len) != 0) continue;
             if (found) return;   /* two rounds hold it: which is the factory's is not ours to pick */
             found = r;
             break;
@@ -1508,13 +1508,7 @@ static gz_status_t commit_if_due(gz_node_t *c, chp_chan_t *k, gz_action_list_t *
 
 static uint32_t pay_rec_type(uint32_t f)
 {
-    if (f & GZ_PAY_REC_INVOICE) return 0x00060002u;
-    if (f & GZ_PAY_REC_PAYMENT) return 0x00060004u;
-    if (f & GZ_PAY_REC_PAYMENT_IN) return 0x00060006u;
-    if (f & GZ_PAY_REC_FORWARD) return 0x00060008u;
-    if (f & GZ_PAY_REC_PREIMAGE) return 0x0006000au;
-    if (f & GZ_PAY_REC_RESOLVED) return 0x0006000cu;
-    return PAY_REC_STATE;
+    return gz_pay_record_type(f);   /* journal.md 9.2 and 9.3; PAY_REC_STATE when no P-record */
 }
 
 static void wipe(void *b, size_t n)
@@ -3575,6 +3569,7 @@ static gz_status_t chp_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
     case CHP_REC_SPEND:
         return load_spend(c, rec);
     case 0x00060002u: case 0x00060004u: case 0x00060006u: case 0x00060008u: case 0x0006000au: case 0x0006000cu:
+    case 0x00060014u: case 0x00060016u: case 0x00060018u: case 0x0006001au: case 0x0006001cu:
     case PAY_REC_STATE:
         return load_pay(c, rec);
     case CHP_REC_LWCLAIM:
