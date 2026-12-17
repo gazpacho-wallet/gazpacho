@@ -166,11 +166,12 @@ The leaves' spare outputs never reach the chain in a close: their value is insid
 | An Unfinished close | Wait: nothing is owed; it ends Dead when the host's recovery publishes the root kickoff, or Closed | An offer: leave now or wait (7.1) |
 | What a member risks by signing | Nothing (owed 0, C4(a)); the checks still bind, so that one code path, checked on regtest now, carries balances later | Nothing beyond the pause (5, "Why this is safe") |
 
-A member derives the form from its held tree's bytes (the profile of `safety-rule.md` 12, recorded at C11), never from a slice flag or the proposal.
+A member derives the form from its held tree's bytes (the profile of `safety-rule.md` 12, recorded at C11), never from a slice flag. For a design-2 factory that byte profile must also equal the tree form its saved, signed proposal's records give (`docs/design-2026-12/SOLO-TREE.md` 2); a disagreement refuses the factory and nothing is signed (2026-12-17, revssb M5).
 
 ### 3.2 The solo tree (2026-12-17)
 
 For a factory whose saved proposal carries record 54 = 1 (`terms.md` 4.2b), the close is the design-2 form of 3.1, unchanged: it spends the funding output, pays each member b to its payout script and the host the rest, and voids the tree and every payout. Restated for this tree:
+- **The form** is SOLO from both sources: the held bytes (`gz_tree_profile`'s SOLO profile) and record 54 of the saved proposal; any disagreement refuses (3.1's last paragraph).
 - **The held tree** compared at CCL-1 to CCL-3 is the solo tree: no leaf kickoff, leaf transaction or spare; its "tree transactions" are the root and every node down to each last tree transaction.
 - **"No tree transaction seen"** (C40) means no transaction of the held tree, the root included, in a block or a mempool the member watches. A sibling's commitment cannot appear before its last tree transaction confirms (`channel.md` CN-1b), so it implies one.
 - **The channel's funding outpoint** for CCL-4 (channel quiet) and for b is `channel.md` CN-1a's.

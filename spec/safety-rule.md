@@ -484,7 +484,7 @@ Built on tentative owner decisions (2026-12-07). A request on a factory whose sa
 - **C9, C10.** Unchanged.
 - **C11. Live only when the funding is buried,** and the member holds, fully signed, every tree transaction of its path, the distribution, every tree payout of its path and its channel payout.
 
-**The zero-balance gate (12) for a solo-tree factory.** It credits a member only when the member holds, fully signed and verified, the distribution, every tree payout on its path and its channel payout (`payouts_held`), and the held tree passes the checks above when re-run from the saved proposal. There is no kickoff-payout condition (B0-3's condition is for leaf-pair factories). It reads the tree form from the saved records, never from a software flag, and fails closed.
+**The zero-balance gate (12) for a solo-tree factory.** It credits a member only when the member holds, fully signed and verified, every tree transaction of its path, the distribution, every tree payout on its path and its channel payout (C11; `payouts_held`; revssb L3), and the held tree passes the checks above when re-run from the saved proposal. There is no kickoff-payout condition (B0-3's condition is for leaf-pair factories). It reads the tree form from the saved records and from the held bytes (`gz_tree_profile`'s SOLO profile), never from a software flag; the two must agree, else it credits nothing (revssb M5).
 
 ## 4. Tree changes and the channel
 

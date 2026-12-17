@@ -4276,7 +4276,9 @@ assert so_receipt_ok(lambda _n: [4, 4, 3], 1_630, 100, 64, 64) and not so_receip
 assert not so_receipt_ok(so_t1_shape, 100_000, 1_000_000, 3, 4)          # term 32's maximum
 assert so_receipt_ok(so_t1_shape, 100_000, 100, 3, 16)                   # T1 itself
 def so_maxrate(lv, n, channel_sat=100_000):
-    """The highest rate one member count accepts (the bound falls with the rate)."""
+    """The highest rate one member count accepts. Acceptance is NOT monotone in the
+    rate (the ceilings in fee(.) leave isolated refused rates, revssa L1), so this search
+    only finds a candidate; the exact scan below fixes the top and the gaps."""
     lo, hi = 100, 1_000_000
     while lo < hi:
         mid = (lo + hi + 1) // 2
@@ -4289,11 +4291,19 @@ def so_maxrate(lv, n, channel_sat=100_000):
 
 so_hi4, so_hi64 = so_maxrate([3], 4), so_maxrate([4, 4, 3], 64)
 assert (so_hi4, so_hi64) == (535_983, 442_991)                           # solo-leaf.md 6.1: about 536 and 443 sat/vB
-assert all(so_receipt_ok(lambda _n: [3], 100_000, r, 4, 4) == (r <= so_hi4) for r in range(so_hi4 - 3000, so_hi4 + 3000, 250))
+# Exact scan of every rate in the 20,000 sat/kvB below the top and 2,000 above: the
+# refused rates there are exactly these gaps (the check is evaluated at the terms' rate
+# exactly, never interpolated; terms.md 4.2b).
+SO_GAPS = {4: ([3], so_hi4, [535_976]), 64: ([4, 4, 3], so_hi64, [442_984])}
+for n_, (lv_, hi_, gaps_) in SO_GAPS.items():
+    refused = [r for r in range(hi_ - 20_000, hi_ + 2_001)
+               if not so_receipt_ok(lambda _n: lv_, 100_000, r, n_, n_)]
+    assert [r for r in refused if r <= hi_] == gaps_, (n_, refused[:5])
+    assert all(r > hi_ for r in refused if r not in gaps_)
 print("  SOLO-F vectors: T1 shapes, target 4: channel_sat 1,531 refused, 1,532 accepted (0.1 sat/vB);"
       " 3,349 refused, 3,350 accepted (10 sat/vB); [4,4,3] at 64: 1,629 refused, 1,630 accepted;"
       f" channel_sat 100,000 at 1,000,000 sat/kvB refused; accepted up to {so_hi4:,} sat/kvB at 4 members"
-      f" and {so_hi64:,} at 64")
+      f" and {so_hi64:,} at 64; not monotone: {SO_GAPS[4][2][0]:,} and {SO_GAPS[64][2][0]:,} are refused below those tops")
 
 
 # --- SOLO-P: the payouts of a solo tree ---
@@ -4592,18 +4602,18 @@ def so_at_rate(R):
     ch = c - so_fee(R, so_vsize(1)) - SO_ANCHOR
     return {"c": c, "funding": fund, "dist": d, "tree_payout": g[0], "tree_rem": grem, "channel_payout": ch,
             "reach_tree": so_reach(R, so_vsize(2)), "reach_channel": so_reach(R, so_vsize(1)),
-            "ceiling": g[0] // 4, "o_channel_at_10": so_bump_at(R, 10_000, so_vsize(1))}
+            "ceiling_tree": g[0] // 4, "ceiling_channel": ch // 4, "o_channel_at_10": so_bump_at(R, 10_000, so_vsize(1))}
 
 
 SO_RT = {100: {"c": 100_253, "funding": 401_783, "dist": [100_380, 100_379, 100_379, 100_379],
                "tree_payout": 100_253, "tree_rem": 0, "channel_payout": 100_000, "reach_tree": 1_107,
-               "reach_channel": 1_338, "ceiling": 25_063, "o_channel_at_10": 2_337},
+               "reach_channel": 1_338, "ceiling_tree": 25_063, "ceiling_channel": 25_000, "o_channel_at_10": 2_337},
          1_000: {"c": 100_365, "funding": 402_681, "dist": [100_547] * 4, "tree_payout": 100_365,
                  "tree_rem": 0, "channel_payout": 100_001, "reach_tree": 1_754, "reach_channel": 1_925,
-                 "ceiling": 25_091, "o_channel_at_10": 2_226},
+                 "ceiling_tree": 25_091, "ceiling_channel": 25_000, "o_channel_at_10": 2_226},
          10_000: {"c": 101_490, "funding": 411_690, "dist": [102_230] * 4, "tree_payout": 101_490,
                   "tree_rem": 0, "channel_payout": 100_010, "reach_tree": 8_232, "reach_channel": 7_830,
-                  "ceiling": 25_372, "o_channel_at_10": 1_110}}
+                  "ceiling_tree": 25_372, "ceiling_channel": 25_002, "o_channel_at_10": 1_110}}
 for R, want in SO_RT.items():
     got = so_at_rate(R)
     assert got == want, (R, got)
@@ -4611,7 +4621,8 @@ for R, want in SO_RT.items():
     print(f"  SOLO-RT R = {R:,} sat/kvB, T1-4: c {got['c']:,}, funding {got['funding']:,}, distribution"
           f" {got['dist']}, tree payout {got['tree_payout']:,}, channel payout {got['channel_payout']:,};"
           f" anchor alone reaches {got['reach_tree']:,} (tree payout) and {got['reach_channel']:,} (channel"
-          f" payout) sat/kvB; 25% ceiling {got['ceiling']:,}; o at 10 sat/vB on the channel payout"
+          f" payout) sat/kvB; 25% of the member's output: tree payout {got['ceiling_tree']:,}, channel payout"
+          f" {got['ceiling_channel']:,}; o at 10 sat/vB on the channel payout"
           f" {got['o_channel_at_10']:,}")
 assert so_at_rate(RATE_SO)["funding"] == so_fund                 # the T1 figures above are R = 100's row
 print("== SOLO done")
