@@ -1489,7 +1489,7 @@ static uint64_t sc_records(void)
 static void other_tree(gz_sign_def_t *dd, int which)
 {
     (void)which;
-    dd->items[dd->n_items - 1].tx[0] ^= 1;
+    gz_sign_item_txw(dd, (uint16_t)(dd->n_items - 1))[0] ^= 1;
 }
 
 /* Every member's unresolved rounds, past their step timeout, resolved Abandoned. */
