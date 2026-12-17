@@ -2,7 +2,7 @@
 
 Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.
 
-Design note, 2026-12-17 (job jcompact), **fix rounds 1 to 3** after review revjca, its two re-checks, and PR #308's prior-art verdict. **Proposed, for two SAFE reviews before any code.**
+Design note, 2026-12-17 (job jcompact), **fix rounds 1 to 4** after review revjca, its three re-checks, and PR #308's prior-art verdict. **Proposed, for two SAFE reviews before any code.**
 - Lane: **SAFE** (the journal, storage and backups, the penalty file, the tower's blob logic).
 - Docs only: nothing here changes code, a record or a rule yet.
 - The record and field numbers named below are proposals, checked free on 2026-12-17. The code PR that takes one checks it again first.
@@ -12,6 +12,14 @@ Design note, 2026-12-17 (job jcompact), **fix rounds 1 to 3** after review revjc
 This note answers one question: **why does one payment write over half a megabyte of journal, and what must change so that a host and its members can make tens of thousands of payments without stopping?** It starts from the limits PR #300 (branch `resource-limits-tests`) measured and from its first review (rev300a).
 
 Marks: **[M]** measured for this note (method in the appendix); **[C]** read from the code or a constant; **[I]** inferred or estimated; **[P]** proposed here; **[V]** checked against the designer's posts.
+
+## Changes, fix round 4 (revjca re-check 3)
+
+| Finding | Change | Where |
+|---|---|---|
+| M6: a whole record of the wrong length was still reported as corruption | It returns `GZ_ERR_VERSION` too (the AEAD rules out disk damage); whole records read as the base tag, so an old-layout decoder covers them; T1.6 whole-record case and a rule-off | `JOURNAL-STEP1.md` 3, 5 (D-jstep1-7) |
+| L8: the incarnation entry holds no program version | The message shows the found and expected layout tags, not a version; no new record | `JOURNAL-STEP1.md` 3 (D-jstep1-8) |
+| L9: decoding comes after step 5's writes | The claim is relaxed: only the start counter and the incarnation entry are written, as at any start; T1.6 asserts that and every other file unchanged. `local-api.md` added to commit 2 | `JOURNAL-STEP1.md` 3, 5, 6 |
 
 ## Changes, fix round 3 (revjca re-check 2; PR #308's verdict)
 
