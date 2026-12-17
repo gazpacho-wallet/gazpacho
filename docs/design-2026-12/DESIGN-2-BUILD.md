@@ -62,9 +62,9 @@ Line numbers of the Delving posts are those of the raw text as fetched on 2026-1
 
 **One place the designer contradicts himself.** The laddering text of the same post still says "Then the LSP can recover the funds from the terminating mechanism via the timeout branch" [Q, 1242/1 line 868], which is design 1's `L & CLTV`. Line 615 says not to build that branch. We read line 868 as left over from design 1 (decision D2B-17 in 5.2).
 
-### 1.2 The transactions of a 1.0.0 design-2 factory
+### 1.2 The transactions of a first-milestone design-2 factory
 
-The 1.0.0 shape (owner decision 9; `safety-rule.md` C8): advanceless (every interior level a fixed kickoff), one member per pseudo-Spilman leaf (K = 1), no timed layers, no sales, version 3 (TRUC) everywhere, P2A anchors. A member at depth d holds a path of n = d + 3 transactions: d fixed kickoffs, its leaf kickoff, its leaf transaction, and a commitment of its channel (`exit.md` 4.2).
+The first-milestone shape (owner decision 9; `safety-rule.md` C8): advanceless (every interior level a fixed kickoff), one member per pseudo-Spilman leaf (K = 1), no timed layers, no sales, version 3 (TRUC) everywhere, P2A anchors. A member at depth d holds a path of n = d + 3 transactions: d fixed kickoffs, its leaf kickoff, its leaf transaction, and a commitment of its channel (`exit.md` 4.2).
 
 [MILESTONE-ONLY] MT-48, Payouts placed only on the creation round's outputs; balance never above capacity. Here: 1.2's 1.0.0 shape and its payout placement: payouts only on the creation round's outputs. Real 1.0: payouts signed in every round that creates shared outputs (each sale step; each timed-layer state), a payout at E on the K > 1 leaf kickoff's output (C-16), and coverage counted for balances above capacity. Designed: `docs/full-scope/02-liquidity-sales.md` 6.3; `docs/full-scope/03-timed-levels.md` 4.
 
@@ -149,7 +149,7 @@ b is the member's balance in the channel (owed, after reserve), b ≤ capacity b
 
 ### 1.6 What design 2 does not change
 
-The member still needs, before E: its own exit when it wants one (U-1), Lightning's deadlines for payments in flight (`exit.md` 4.4, P-1, S2-D3), and a watcher for revoked states at every time. The tower holds penalties already; it does not hold payouts in 1.0.0 (`watchtower.md` 12; decision D2B-12 below).
+The member still needs, before E: its own exit when it wants one (U-1), Lightning's deadlines for payments in flight (`exit.md` 4.4, P-1, S2-D3), and a watcher for revoked states at every time. The tower holds penalties already; it does not hold payouts in the first milestone (`watchtower.md` 12; decision D2B-12 below).
 
 ## 2. Import or build
 
@@ -179,7 +179,7 @@ We import 17 translation units and their headers, not the daemons, the channel e
 | Members per payout | At most 230 (`FACTORY_MAX_DIST_CLIENTS`) | Same, C8 member-count row | Row 19 |
 | Host's commitment | Co-signed by the member at open and in every `REVOKE_AND_ACK`; forced exit by the daemon [PR] | The same rule (H19), in our own channel engine | `channel.md`; `exit.md` H19 |
 | Release order | Payouts sent only after every channel's host commitment 0 is co-signed (`FACTORY_PAYOUTS`) [PR] | Same: no final signature of the creation tier before commitment 0 is stored for every member | `exit.md` 3.3; `safety-rule.md` 4.3 |
-| Pseudo-Spilman extensions, sales, timed layers | Not covered [PR "Not in this PR"] | Not in 1.0.0 | Decisions 5, 9 |
+| Pseudo-Spilman extensions, sales, timed layers | Not covered [PR "Not in this PR"] | Not in the first milestone | Decisions 5, 9 |
 
 So #508 as it stands fails two of our member checks on every factory (nSequence, payout script): an honest Gazpacho member would refuse every #508 proposal.
 
@@ -228,7 +228,7 @@ Added 2026-12-10 at the owner's request. It records why Gazpacho builds its own 
   - **Timed (Decker-Wattenhofer) levels get payouts on state outputs only.** He puts the payout on "the transaction outputs of Decker-Wattenhofer **state** transactions" [Q, 1143/26 line 11]. He puts none on the output of a kickoff, which "***MUST*** be consumed by the latest state transaction" [Q, 1242/1 line 692; the same in 1143/1].
   - **What he means by a kickoff.** In his vocabulary a kickoff is the parent of a state transaction (1242/1 line 602).
   - **What he leaves open.** For the combined tree he leaves the inversion's shape open: "How this looks is left as an exercise to the reader." [Q, 1242/1 line 616]. So this placement is our reading of 351, 692, 971 and 1143/26:11 together [I]. `INVERSION-PLACEMENT.md` 0 and 3 rate it medium-high confidence.
-- **Where today's payouts stand.** Gazpacho 1.0.0 has no state transactions (owner decision 9). Every node that we and upstream call a "kickoff" is therefore, in his terms, a timeout-sig-tree node, and 351 applies to it, not 692 (`INVERSION-PLACEMENT.md` 4).
+- **Where today's payouts stand.** Gazpacho's first milestone has no state transactions (owner decision 9). Every node that we and upstream call a "kickoff" is therefore, in his terms, a timeout-sig-tree node, and 351 applies to it, not 692 (`INVERSION-PLACEMENT.md` 4).
   - **They match his construction.** That holds for the distribution transaction on the funding output, the payout on every output into a child fixed node, and the channel and spare payouts. #508 builds the same placement.
   - **Why the matching payouts are wanted.** They give every member a path at E: "without any funds going to the LSP" [Q, 1242/1 line 332], and no timeout favouring the host (1143/26 line 7). With them, the first unspent output on a member's path always has a payout to the members under it, however much of the tree is published (1.3, 1.5 D2-4). That closes the gap `design-compare-2026-12-02` found.
 - **Where today's build departs from the designer.** None of these departures moves a payout that is built.
@@ -478,21 +478,21 @@ MATCH: we do what the designer says. DEVIATION: we do otherwise (deliberately, w
 | 4 | Host stock "split evenly among all clients" (1143/26:14); the designer's own diagram pays only the members under each output (1242/1:351-380) | split within the subtree under the spent output (#508; C8) | MATCH with the diagram (rev158b L4); D2B-6 | none |
 | 5 | Signed with the tree (1242/1:384) | one creation tier (C6) | MATCH | now (G1) |
 | 6 | Channel payout; host must publish its latest commitment (1242/1:441-442) | H19 co-signed host commitment; channel payout | MATCH | now (channel engine, G2) |
-| 7 | Payouts on pseudo-Spilman extensions (1242/1:802) | no extensions in 1.0.0 | GAP (1.1.0, with sales) | later (1.1.0) |
+| 7 | Payouts on pseudo-Spilman extensions (1242/1:802) | no extensions in the first milestone | GAP (1.0, with sales) | later (1.0) |
 | 8 | No `L & CLTV` (1242/1:331) | C5, C8; but today's code builds it (`model.c:130`, `tree_import.c:117`) | MATCH (spec); code must change | now (B1, B2) |
 | 9 | Host must initiate the exit and pay (1143/26:18; 1242/1:393), resting on clients imposing a reserve on the LSP so it "always has something to lose" (1242/1:386) | H6, H7, H20; but b may reach the full capacity (CH-14), so the host can stand to lose nothing at E for a member and leave the fees above R to it (D2-5) | GAP (rev158b M2; D2B-21) | spec now (CH-2), code with the channel engine |
 | 10 | Timelock = active + dying + DW delay; close "early" (1143/21:7-9) | E placed `host_spare_by` after the wind-down (2b, 2c); #508 uses exit + 6 | MATCH with the designer; DEVIATION from #508, deliberate (2b, 2c) | now (H1) |
 | 11 | Clients bump their payout (1143/26:16) | P2A + own-output child (`exit.md` 5.3, 6.4) | MATCH | now (W1) |
 | 12 | Kickoff fee "reasonable for most times" (1242/1:701) | R, a lobby term, member floor (row 193) | MATCH | now (C3, F1) |
 | 13 | Cooperative exit by signature to the host (1242/1:396-398) | friendly close (E-1) excluded from Slice 1; no message for it (path audit gap 8) | GAP: the host's economics need it, a member's safety does not | later (before laddering; D2B-11) |
-| 14 | Cooperative exit by key handover (1242/1:399) | none in 1.0.0 | DEVIATION, deliberate (Q4) | none |
+| 14 | Cooperative exit by key handover (1242/1:399) | none in the first milestone | DEVIATION, deliberate (Q4) | none |
 | 15 | Coverage: no fractional reserve (1242/2:217, 227) | 2a; CH-14 cap; K = 1 | MATCH | now (channel engine CH-14) |
 | 16 | Laddering, dying period (1242/1:868-905) | planned, pulled forward (row 137, tentative) | GAP for this note; planned elsewhere | later (laddering track) |
 | 17 | Laddering recovers "via the timeout branch" (1242/1:868) | no timeout branch | MATCH with 1242/1:615; the designer's leftover (D2B-17) | none |
 | 18 | Decker-Wattenhofer layers, wide leaves | advanceless, one member per leaf | DEVIATION, deliberate (decisions 9, 5) | none |
 | 19 | nSequence: DW states count down; kickoffs silent | 1 on every tree transaction and payout | DEVIATION from upstream, deliberate (decision 3); designer silent for fixed kickoffs | now (B2) |
 | 20 | Payout "to the clients" (key unspecified); #508 pays the factory key | member's payout script | DEVIATION from upstream, deliberate (`exit.md` 3.4) | now (B4) |
-| 21 | Burn transaction on the stock (1143/16:259-266) | not used | DEVIATION, deliberate (no sales or advances in 1.0.0) | none |
+| 21 | Burn transaction on the stock (1143/16:259-266) | not used | DEVIATION, deliberate (no sales or advances in the first milestone) | none |
 | 22 | `L & CLTV` "a little later than the formal end" (1143/16:289) | superseded by the inversion; E after the wind-down | MATCH in intent | none |
 | 23 | One date for the whole tree (#508; implied by 1242/1:382 "The `TO`") | `exit.md` 4.1 | MATCH | now |
 | 24 | One TRUC payout per output (230 members) | C8 member-count row | MATCH | now (B3) |
@@ -542,7 +542,7 @@ Each in the form `[KIND] title — designer or docs position (route, quote) — 
 
 1. **Import or build (D2B-1)?** (a) import #508 as is, (b) wait for #508 fixed upstream (your decision 5), (c) build on the current pin with our own payout builder. **Recommend (c).** It starts now, meets decisions 3 and 2b, and keeps two independent builds of everything a member signs.
 2. **R and the member's floor (D2B-8).** R default 0.1 sat/vB (your rule); a member's floor default also 0.1 (no stricter); the join screen shows the worst-case cost at 10 sat/vB. **Recommend** these defaults, with a member's own `max_exit_cost` off by default.
-3. **Payouts on the tower in 1.0 (D2B-12)?** (a) no; (b) yes. **Recommend (b).**
+3. **Payouts on the tower in the first milestone (D2B-12)?** (a) no; (b) yes. **Recommend (b).**
 4. **The friendly close (D2B-11):** with laddering, or before Slice 2's signet milestone? **Recommend with laddering**; Slice 2's signet factories end by payouts at E to our own test wallets, every coin recovered and logged.
 5. **Signet coin movement.** A design-2 factory that ends by payouts sends the host's funding to the members' payout scripts (in T1-4 about 201,000 sat each). On signet all of those wallets are ours. **Recommend** treating this as a recovery under the standing approval, each payout and its sweep logged in FUNDS.md.
 6. **The host's reserve (D2B-21).** *Answered 2026-12-13 (OD-16 (b)): (b) by default, (a) as the member's opt-in; `SPARE-LIQUIDITY.md` 6.* (a) members require a host reserve ≥ the worst-case cost C_E; (b) accept that a host can leave the fees above R to the member. **Recommend (a)**: it is the designer's own assumption (1242/1:386) and costs the member only a little receiving room.

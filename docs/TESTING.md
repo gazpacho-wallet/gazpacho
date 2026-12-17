@@ -115,7 +115,7 @@ Each item names the milestone that adds it (`PLAN.md`). Where a milestone is not
 
 The main safety net. It is possible because the core does no input or output.
 
-- **Schedules:** a seeded generator picks operations for every party: join, pay, receive, rotate, close, exit (M1 to M4). Liquidity changes and layer updates come with 1.1.0 (owner decision 9).
+- **Schedules:** a seeded generator picks operations for every party: join, pay, receive, rotate, close, exit (M1 to M4). Liquidity changes and layer updates come with 1.0 (owner decision 9).
 - **Network faults:** each message may be dropped, delayed, duplicated or reordered. *Runs today for the placeholder node.*
 - **Crashes:** each party may be stopped at every point where it saves or sends, and restarted from what it saved. *Runs today for the placeholder node.*
 - **Cheating:** scripted dishonest hosts and members try each attack in the threat list (`THREAT-MODEL.md`): paying a close to themselves, shrinking a balance, publishing an old state, sending a bad partial signature, withholding a result, altering a nonce. M1 for the signing round; M2 and M3 for the rest.
@@ -144,7 +144,7 @@ Each runs through a Bitcoin node and again through an Electrum server. Until a n
 
 - Lobby fills to target; lobby starts at the deadline; lobby misses its minimum.
 - Join, receive, pay inside the factory, pay out through the host's Lightning node, receive from outside.
-- Rotation into a new factory; cooperative close. (Liquidity change and layer update: 1.1.0.)
+- Rotation into a new factory; cooperative close. (Liquidity change and layer update: 1.0.)
 - A member exits alone with the host gone, through to spendable coins.
 - The host publishes an old state; a member publishes an old state.
 - Restart of each program in the middle of each operation.

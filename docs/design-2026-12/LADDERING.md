@@ -2,7 +2,7 @@
 
 **Proposed, for review. Nothing here is built yet.** A review of [`docs/MULTI-FACTORY.md`](../MULTI-FACTORY.md) (draft 1, 2026-11-12, not reviewed) against the designer's own posts. It extends that document and edits nothing in it; draft 1 stays the plan until it is reviewed. Marks: [V] verified, [U] unverified, [I] inference, [P] proposed (see `README.md`).
 
-**Laddering is not new to Gazpacho.** It is core SuperScalar and is already planned for 1.1.0 in `MULTI-FACTORY.md` and `docs/DESIGN.md` line 85 ("At wind-down a member pays their balance into the next factory over Lightning, or co-signs a close that funds the next factory directly") [V]. What follows is how to build it well, and when.
+**Laddering is not new to Gazpacho.** It is core SuperScalar and is already planned for 1.0 in `MULTI-FACTORY.md` and `docs/DESIGN.md` line 85 ("At wind-down a member pays their balance into the next factory over Lightning, or co-signs a close that funds the next factory directly") [V]. What follows is how to build it well, and when.
 
 ## 1. What the designer says
 
@@ -40,7 +40,7 @@ The tree's timelock should be "active period + dying period (i.e. a grace period
 |---|---|---|---|---|
 | L-2 | 4.1, `factory_ends` | "about 4,320 + 432 **[V: topic 1143 post 1, `ladder.h`]**". The days (30 and 3) are the post's; the block counts (3 days × 144 = 432) are upstream's | Nit | Optionally say which source gives which. 4.4's citation of post 1 for 30 + 3 and 33 is correct (§1.1) |
 | L-3 | 4.5 item 2 | Says that until the payout lands, a member "must exit before `start_leaving_by`". Since then the zero-balance gate was added: no INTERIM factory may hold a balance at all (`spec/safety-rule.md` 12) [V] | Low (draft 1 predates the gate) | Under INTERIM there is nothing to move; laddering with balances starts with design 2 |
-| L-4 | 1.2, 3, 5 | Fees: the designer ties the fee to the monthly move (§1.1, §1.4). For 1.0.0 the owner chose "a per-payment fee plus an optional flat joining fee" [V: `docs/ux/decisions.md`, Q4, A]; a fee "Recurring, at each move to a new factory" is listed there as an option, not chosen [V]. Draft 1 does not say which applies to moves | A departure from the designer, already decided for 1.0.0 | State it: moves cost routing fees only in 1.0.0; the per-move fee is a 1.1.0 question for the owner |
+| L-4 | 1.2, 3, 5 | Fees: the designer ties the fee to the monthly move (§1.1, §1.4). For the first milestone the owner chose "a per-payment fee plus an optional flat joining fee" [V: `docs/ux/decisions.md`, Q4, A]; a fee "Recurring, at each move to a new factory" is listed there as an option, not chosen [V]. Draft 1 does not say which applies to moves | A departure from the designer, already decided for the first milestone | State it: moves cost routing fees only in the first milestone; the per-move fee is a 1.0 question for the owner |
 | L-5 | 4.4, member's ladder | Holding two or three factories at once with staggered ends is ours [P], not the designer's. He has each client in one factory, moving monthly | Not an error; label it | Keep, marked as our addition; default off as draft 1 has it |
 | L-6 | 4.2 | Describes upstream's rotation (key turnover, then close). Upstream's operator guide now says that rotation is "**Unsafe, testing only**": "the LSP closes the old factory with every output, members' balances included, paid to its own wallet, and the new factory reuses the same keys" [V: upstream `docs/lsp-operator-guide.md` at `50f7fa13`] | High if anyone imports it | Add: never import upstream's rotation; Gazpacho rotates by paying across (draft 1's plan), and hands over no key in 1.0 (owner decision Q4). Also: the imported upstream code under `core/superscalar/src` is all compiled, `ladder.c` included, although nothing calls it [V: `CMakeLists.txt` line 48 compiles every file there]; ban the `ladder_*` symbols outside the import, or compile only the units we use, before Slice 2 (the coordinator's trust audit, U-4) |
 | L-7 | 4.1, `move_by` | At draft 1's example mainnet constants, a same-host move through an HTLC does not fit a 432-block wind-down. Draft 1 already says "Open" | Open | Keep open; decide with the mainnet terms. Post 21's timelock rule (§1.3) gives the outer bound |
@@ -85,7 +85,7 @@ So Gazpacho cannot copy Ark's delegated renewal. It can copy Ark's user experien
 
 ## 6. The timing question
 
-`MULTI-FACTORY.md` plans laddering for 1.1.0. On 2026-12-07 the owner gave a **tentative yes** to pulling the host's automatic rotation and the member's automatic migration forward to alongside Slice 2, to be compared with the owner's final answer after review. Details in `ROADMAP.md` §3. The advice stands: review `MULTI-FACTORY.md` first, and build only the same-host path early.
+`MULTI-FACTORY.md` plans laddering for 1.0. On 2026-12-07 the owner gave a **tentative yes** to pulling the host's automatic rotation and the member's automatic migration forward to alongside Slice 2, to be compared with the owner's final answer after review. Details in `ROADMAP.md` §3. The advice stands: review `MULTI-FACTORY.md` first, and build only the same-host path early.
 
 ## 7. Design decisions raised here
 

@@ -53,7 +53,7 @@ The owner: "right after, get it on the roadmap for the next slice". It goes in t
 The idle lock shortens how long keys sit in memory. These follow it, in order:
 
 1. **Keys for one lobby only, before Slice 2.** An unlock opens the keys of the lobby that needs them, not the whole wallet's.
-2. **A separate signer, before 1.0.0.** Signing keys live in their own process, and the program never holds them. The signer boundary check (`tools/check-signer-boundary.sh`) already keeps secret-key symbols inside `signer/`.
+2. **A separate signer, before the first milestone.** Signing keys live in their own process, and the program never holds them. The signer boundary check (`tools/check-signer-boundary.sh`) already keeps secret-key symbols inside `signer/`.
 
 ## Slice 2: a payment
 
@@ -75,11 +75,13 @@ The owner's re-slicing plan (adopted 2026-12-12) narrows Slice 3 to "leaving, sm
 
 ## Later slices
 
-Rotation into the next factory (M4); paying and being paid across the wider Lightning network through the host's node; finding hosts through discovery (`spec/discovery.md`). Liquidity changes and timed levels are 1.1.0 (owner decision 9).
+1.0 is the whole of SuperScalar. The slices after Slice 3, their order, their gates and the status of each feature on `main` are in `ROADMAP-1.0.md`.
+
+Rotation into the next factory (M4); paying and being paid across the wider Lightning network through the host's node; finding hosts through discovery (`spec/discovery.md`). Liquidity changes and timed levels are 1.0 (owner decision 9).
 
 [MILESTONE-ONLY] MT-37, No liquidity sales; receiving room fixed for the factory's life. Here: "liquidity changes and timed levels are 1.1.0". Real 1.0: liquidity sales in K > 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15). Designed: `docs/full-scope/02-liquidity-sales.md` 4.
 
-**Many factories and rolling forward** (1.1.0, `MULTI-FACTORY.md`): one member in three factories with two hosts moves its balance from an ending factory into a live one over Lightning, by a standing rule and without anyone acting, and the app settles to chain by its own deadline when no lobby is available.
+**Many factories and rolling forward** (1.0, `MULTI-FACTORY.md`): one member in three factories with two hosts moves its balance from an ending factory into a live one over Lightning, by a standing rule and without anyone acting, and the app settles to chain by its own deadline when no lobby is available.
 
 ## The spare (owner, 2026-12-13; OD-16 (b))
 
@@ -149,6 +151,4 @@ An independent check of the full-scope feature list (`docs/reviews/verifyscope-2
 - **Slice 3's label for the payout at E** (gap G5): `spec/exit.md` puts the payouts at E in Slice 3, while the design-2 build needs them before Slice 2's balances above the cap. A label to correct in `exit.md`'s next pass.
 - **Leaving alone with a balance** (Slice 3; M2): the leaf kickoff's output has no payout, so a coinless member can be frozen in a fee spike if the host publishes the kickoff and stops (`spec/exit.md` open point 42).
 - **The watch interval** (M4): from the first balance, something holding the member's penalty file must run at least once per watch interval (121 blocks on signet), far stricter than the designer's "once in the lifetime of the factory"; the release must say so (`spec/exit.md` open point 43).
-- **The 1.0.0 build is a milestone** (item 12): advanceless, one member per leaf, with the end-date payout. Liquidity sales (H1, open point 45), one timed layer at most (open point 46) and rotation make the full design; the phone question (M8) is the owner's.
-
-[MILESTONE-ONLY] MT-38, Release names: "1.0.0" is the first milestone, "1.1.0" holds real-1.0 features. Here: the 1.0.0 build's shape (advanceless, K = 1). Real 1.0: the full set of `docs/full-scope/README.md` 1.1; the milestone renamed by the owner's choice (README 5). Designed: `docs/full-scope/README.md` 1.1.
+- **Today's build is a milestone** (item 12): advanceless, one member per leaf, with the end-date payout. Liquidity sales (H1, open point 45), one timed layer at most (open point 46) and rotation make the full design; the phone question (M8) is the owner's.

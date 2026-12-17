@@ -114,7 +114,7 @@ Short; each with options and a recommendation. Details are in the file named.
 
 ## 5. Proposed milestone renaming
 
-Today `PLAN.md` calls the current scope 1.0.0 and puts much of this folder in 1.1.0 and "Later". The owner's view is that the real 1.0 is the full set.
+Until 2026-12-17 `PLAN.md` called the current scope 1.0.0 and put much of this folder in 1.1.0 and "Later". The owner's view is that the real 1.0 is the full set. **Carried forward in `docs/ROADMAP-1.0.md` 1 and 7** (2026-12-17): option (a) is proposed there, and the plain documents now say "the first milestone" and "1.0"; the specifications follow at their next reviewed pass.
 
 | Option | Current scope | Full set |
 |---|---|---|

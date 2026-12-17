@@ -150,7 +150,7 @@ What can spend the leaf kickoff's output in the designer's construction: each ve
 **The rule.** `spec/exit.md` 3.1 at `8926cab6`: "a payout MUST be signed on a shared output only if, for every state that can later spend that output, the payout pays each member under it at least what that member would be paid at E under that state". AC6 case 2 shows that "later states" include every frontier below the output (the root payout is compared against 200,763, 200,510 and 200,000).
 
 **What it does in 02's own example.**
-- The payout of the output into the leaf kickoff (signed at creation, 1.0.0's tree payout, not #215's) pays B 200,381.
+- The payout of the output into the leaf kickoff (signed at creation, the first milestone's tree payout, not #215's) pays B 200,381.
 - After sale 2, the P₂ frontier pays B 221,733 at E (02 6.3).
 - The invariant therefore refuses that payout, and by the same arithmetic the funding distribution and every upper payout above any leaf with a sale.
 
@@ -169,7 +169,7 @@ What can spend the leaf kickoff's output in the designer's construction: each ve
 
 This is #222's D-inversiondeep-5 at `777d75c6` in substance. Draft 1 of this note had only the floor in (ii); the stock payouts were missing (2.2), and draft 2 still lacked the sub-factory outputs (revinva R3-M1).
 
-**Where #215's invariant still applies.** For 1.0.0 (K = 1, advanceless) it is equivalent to I1 + I2 and can stay. It is for that milestone only (its milestone marker belongs on #215's text in `exit.md` 3.1): in the real 1.0 it is replaced by I1 + I2.
+**Where #215's invariant still applies.** For the first milestone (K = 1, advanceless) it is equivalent to I1 + I2 and can stay. It is for that milestone only (its milestone marker belongs on #215's text in `exit.md` 3.1): in the real 1.0 it is replaced by I1 + I2.
 
 ### 2.4 Finding F-2, put to the owner: may coverage skip a "delay only" frontier?
 
@@ -390,7 +390,7 @@ The first transaction and P_{k+1} keep nSequence 1. Channel outputs keep nSequen
 ## 5. Recommendation, ranked
 
 1. **Build target, real 1.0:** (e) + (b) + (g) + (f2), with (d) as the display and C-5 kept.
-   - **Rules.** No payout on the timed leaf's kickoff output. Every version carries one keyed output per member, to the member's `payout_script` key, sized at the term `key_bump_rate` (proposed default 10 sat/vB, pin-proof sizing; the owner sets it, section 10). Each newer version carries a strictly higher pre-signed fee from the stock. A member refuses a version that breaks either rule (RP-12). Under the timed leaf, every end-date payout whose output a pre-signed transaction other than a channel's or a poison also spends (each sub-factory output, spent by its first transaction; each stock, spent by the next step) carries nSequence W (g); a member above coverage confirms its first transaction and each of its steps within W − 1 − M with its coin. **Coverage by-E** (the stall frontier counts 0) until the owner answers F-2, with the by-E guarantee and the worst-case wait shown. I1 + I2 replace #215's invariant for 1.1.0 (F-1).
+   - **Rules.** No payout on the timed leaf's kickoff output. Every version carries one keyed output per member, to the member's `payout_script` key, sized at the term `key_bump_rate` (proposed default 10 sat/vB, pin-proof sizing; the owner sets it, section 10). Each newer version carries a strictly higher pre-signed fee from the stock. A member refuses a version that breaks either rule (RP-12). Under the timed leaf, every end-date payout whose output a pre-signed transaction other than a channel's or a poison also spends (each sub-factory output, spent by its first transaction; each stock, spent by the next step) carries nSequence W (g); a member above coverage confirms its first transaction and each of its steps within W − 1 − M with its coin. **Coverage by-E** (the stall frontier counts 0) until the owner answers F-2, with the by-E guarantee and the worst-case wait shown. I1 + I2 replace #215's invariant for 1.0 (F-1).
    - **What it does not give.** With coverage by-E and no floor, a coinless member's coverage is 0: it keeps its creation balance (a delay in a spike, never a loss: its starting balance is within the loss-frontier minimum, 2.2) but cannot buy room without C-5's coin. Coinless sales need either F-2 (the owner's question B) or the floor (item 2).
    - **Why first.** It adds no way to lose money; it puts no payout where the designer puts none; it turns the M2 freeze into a delay that happens only above a stated rate. Its departures: the keyed outputs, an output type the designer never proposes, and (g)'s relative lock on the payouts below the version, which every option needs anyway.
 2. **Owner option on top: (a′), nSequence d_max + W.** It bounds the remaining delay at any fee rate, at almost no coverage cost (section 3 (a)), and it makes coinless sales possible without F-2: the stall frontier becomes a loss frontier at the creation split. Given (g), its only added departure is from 1242/1:692's `L & CLTV` sentence; its shape, an end-date transaction any client can confirm ordered after the Decker-Wattenhofer delays, follows his own stall answer (1143/16:274-291; 1143/21:9). **Recommended if the owner accepts that deviation**, with the four rules of INVERSION-PLACEMENT 5.4 at `777d75c6`:
@@ -450,9 +450,9 @@ A source marked `e5138b99` is where the claim was first read; each such claim is
 | 3 | A creation-time floor at E "cannot hurt anyone" / "does no harm" under the coverage invariant | IP `71a31eda` 5.4, D-4 | **Differs** (revinva M1, revinvb H1; withdrawn in the fix round): it races the relative lock (a0) |
 | 4 | The hazard on a kickoff output is the race with the child's relative lock, not irrevocability alone | IP `e5138b99` 5.2; revinvb H1, M1; coinlesscheck §2 (#508's reason) | **Agrees** |
 | 5 | Creation-time payouts above replaceable states (funding, upper outputs) are inherent to the inversion | IP `e5138b99` D-5; revinvb M1; 1242/2:244-249, :315-326 | **Agrees**; F-1 draws the consequence for #215's invariant |
-| 6 | #215's payout invariant: sign a payout only if it pays each member at least what any later state pays at E | `exit.md` 3.1 and C8 at `8926cab6`; revkicka R2-M1 and R3 (direction) | **Differs for the real 1.0**: it refuses every K ≥ 2 sale (F-1). Right for 1.0.0 only (a milestone-only rule) |
+| 6 | #215's payout invariant: sign a payout only if it pays each member at least what any later state pays at E | `exit.md` 3.1 and C8 at `8926cab6`; revkicka R2-M1 and R3 (direction) | **Differs for the real 1.0**: it refuses every K ≥ 2 sale (F-1). Right for the first milestone only (a milestone-only rule) |
 | 7 | "The same holds for the existing tree payouts on upper kickoff outputs once 1.1.0 changes any state under them" | `KICKOFF-PAYOUT.md`:141; revkicka M2 | **Agrees**, and adds: so every sale is blocked, not only C-16 |
-| 8 | K ≥ 2 sales are a 1.1.0 BLOCKER until C-16 is fixed | 02 status and C-16 as edited by #215 | **Differs in scope**: the block comes from the invariant, which also blocks the upper payouts. With I1 + I2, 02's fixed-leaf C-16 (a) is safe |
+| 8 | K ≥ 2 sales are a 1.0 BLOCKER until C-16 is fixed | 02 status and C-16 as edited by #215 | **Differs in scope**: the block comes from the invariant, which also blocks the upper payouts. With I1 + I2, 02's fixed-leaf C-16 (a) is safe |
 | 9 | Without C-16's payout the leaf-kickoff frontier pays 0, so every coverage is 0 | 02:242 | **Agrees by default** (by-E, fail closed). Whether the frontier may instead count as a delay is put to the owner (F-2, question B); not adopted here |
 | 10 | Below the kickoff a stall is a delay, not a loss | IP 5.3; coinlesscheck §2 (#508); 03:84; 02 C-1; this note's draft 1 | **Agrees only with (g)**. Without the stock payout lock, step-held credit races the stock payout after a late version (IP `e5138b99`; revinva R2-M1, revinvb H2). Draft 1 of this note was wrong here |
 | 11 | The absolute floor E_f (a″) "gaps if the kickoff confirms after E" | IP `e5138b99` 5.4 | **Agrees, narrowed**: the gap reaches only a member who already missed the kickoff deadline set by the upper payouts |
@@ -460,7 +460,7 @@ A source marked `e5138b99` is where the claim was first read; each such claim is
 | 13 | Under (a′) "a coinless member is still paid, a few days after E at worst" | IP `e5138b99` 0 | **Differed** at `e5138b99`; at `777d75c6` IP states the bound from the kickoff, both ways (row 35) |
 | 14 | The keyed output needs no deviation and helps before E | IP `e5138b99` (d); coinlesscheck F1 (a); revinvb M2; revinva L2 | **Agrees on placement only.** It adds an output type the designer never proposes (revpayb M2), a [DEVIATION] (D-realpayout-4). Adds: pin-proof sizing; the `payout_script` key; poison exception; refusal checks (RP-12) |
 | 15 | The keyed output costs 43 vB per member per version | IP `e5138b99` (d) | **Agrees** |
-| 16 | A member-keyed reserve is inferior to the payout | revkicka §4, revkickb §4 (for 1.0.0's fixed K = 1 leaf) | **Agrees there; differs here**: in a timed leaf the payout at E is unsafe, so the comparison turns |
+| 16 | A member-keyed reserve is inferior to the payout | revkicka §4, revkickb §4 (for the first milestone's fixed K = 1 leaf) | **Agrees there; differs here**: in a timed leaf the payout at E is unsafe, so the comparison turns |
 | 17 | The fee ladder is the second-safest option | coinlesscheck F1 (b) | **Differs**: × n_r signing including every channel update, and a griefing burn; 1143/21:21's incentive argument is for asymmetric commitments |
 | 18 | The fee ladder is a mitigation that multiplies signing | IP (c) (both heads) | **Agrees** |
 | 19 | A reserve coin above coverage is the designer's "unlimited deposit insurance" | 02 C-5; 1242/1:263-266; 1242/2:327-337 | **Agrees** |
@@ -491,7 +491,7 @@ A source marked `e5138b99` is where the claim was first read; each such claim is
 
 Both are appended as a new last section of each file, marked PROPOSED, so that they do not edit text that the open PRs #215 and #222 also change:
 - **`02-liquidity-sales.md` section 14:**
-  - F-1, the payout invariant replaced by I1 + I2 for 1.1.0;
+  - F-1, the payout invariant replaced by I1 + I2 for 1.0;
   - F-2 as an owner question: coverage stays by-E (fail closed) unless the owner switches on the loss-only reading, which RP-11 pins;
   - C-16 (a) safe for the fixed leaf under I1 + I2, and never carried into a timed leaf;
   - the full fail-closed position (no K ≥ 2 sale until I1 + I2 is accepted).

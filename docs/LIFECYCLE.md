@@ -59,7 +59,7 @@ Regtest tests need `GZ_BITCOIN_BIN`. Without it they are skipped.
 | 5 | Funding | "Waiting for funding"; a stuck-funding card if it stalls | COVERED |
 | 6 | Live | Factory card turns Live; dates shown | COVERED (INTERIM); SPEC ONLY (design-2 profile saved at Live) |
 | 7 | Channel opened | The channel and its capacity on the factory screen | SPEC ONLY |
-| 8 | Payments both ways | Receive, Pay, balances move | SPEC ONLY (payments, protection); MENTIONED ONLY (buying inbound liquidity, 1.1.0) |
+| 8 | Payments both ways | Receive, Pay, balances move | SPEC ONLY (payments, protection); MENTIONED ONLY (buying inbound liquidity, 1.0) |
 | 9 | Wind-down | "Renew by …", "Move now", dates | SPEC ONLY (dates, schedule, forcing scheduler); MENTIONED ONLY (host-to-member notices) |
 | 10 | Ending A: the cooperative close | "Your factory is closing; your balance will arrive on chain" | **MENTIONED ONLY** |
 | 11 | Ending B: rotation into the next factory | "Renewed until …" | MENTIONED ONLY (close-into-next, paying across); SPEC ONLY (left behind) |
@@ -274,8 +274,8 @@ Where it stands:
 - **Designer and superscalar.win:**
   - Ordinary payments never touch the tree. Same here.
   - The designer's normal life also has the member **buying inbound liquidity** from the host's liquidity stock (1143/1, post 16; 1242/1 sales). superscalar.win shows it in exhibit 2 as a just-in-time channel.
-  - Gazpacho defers sales to 1.1.0 (`spec/channel.md`; `docs/ux/decisions.md`). In 1.0.0 a member's room to receive is its leaf's initial allocation.
-- **Mark: SPEC ONLY** for payments and protection. **MENTIONED ONLY** for buying liquidity (1.1.0, by decision; not a gap for 1.0.0).
+  - Gazpacho defers sales to 1.0 (`spec/channel.md`; `docs/ux/decisions.md`). In the first milestone a member's room to receive is its leaf's initial allocation.
+- **Mark: SPEC ONLY** for payments and protection. **MENTIONED ONLY** for buying liquidity (1.0, by decision; not a gap for the first milestone).
 
 [MILESTONE-ONLY] MT-41, No liquidity sales; receiving room fixed for the factory's life. Here: receiving room fixed at the leaf's initial allocation; sales deferred. Real 1.0: liquidity sales in K > 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15). Designed: `docs/full-scope/02-liquidity-sales.md` 4.
 
@@ -373,7 +373,7 @@ Whatever is left at E is paid to the members by the pre-signed payouts (4.3). Fo
   - `spec/safety-rule.md` C7, C13, 5 (what is owed: "the balance, paid to a script the member's software derived"), 11 ("a withheld cooperative close") and 12;
   - `spec/signing-round.md` 5 and 10 ("one tier spends the funding output");
   - `spec/PROTOCOL.md` 8.1: purpose 4, kinds 512 to 575, "Reserved", in a `close.md` that does not exist;
-  - `spec/channel.md`: no cooperative close of the channel output in 1.0.0; the close is a factory operation;
+  - `spec/channel.md`: no cooperative close of the channel output in the first milestone; the close is a factory operation;
   - `specs/02-paths.md` PA-END4; `specs/03-transactions.md` TX-17;
   - `DESIGN-2-BUILD.md` D2-1 and D2B-11 (the gap is recognised, "recommend with laddering").
 - **What is missing:**
@@ -412,7 +412,7 @@ There are two ways, plus the case of a member who does not come (`spec/exit.md` 
 - **Designer and superscalar.win:**
   - Moving to the new factory is the normal monthly event; the maintenance fee is paid by moving (1242/2). The LSP funds the new factory from the dying one (1143/1).
   - superscalar.win shows a Lightning payment, a swap to on-chain, a key handover and "refresh in place".
-  - Gazpacho excludes key handover in 1.0 (owner decision Q4). Refresh in place conflicts with one tree per funding output (recorded in the 2026-12-06 docs comparison).
+  - Gazpacho excludes key handover in the first milestone (owner decision Q4). Refresh in place conflicts with one tree per funding output (recorded in the 2026-12-06 docs comparison).
 - **Slice:** M4, tentatively pulled forward alongside Slice 2 (owner, 2026-12-07; `docs/design-2026-12/ROADMAP.md` 3, option b). `SLICE-2-PLAN.md` track G defers to LADDERING-DESIGN.
 
 [MILESTONE-ONLY] MT-42, No key handover. Here: "excludes key handover in 1.0" (that is, the first milestone). Real 1.0: still excluded until revisited at the rotation build (owner Q17 (a), choice EL-C2), with the stateless leaf release (b') added beside cooperative signing. Designed: `docs/full-scope/01-early-leave.md` 4.3; `docs/full-scope/01-early-leave.md` 10.
@@ -482,7 +482,7 @@ Every step that is not COVERED, with the slice it belongs to and a recommendatio
 
 | Step | Mark | Belongs to | State | Recommendation |
 |---|---|---|---|---|
-| 2b Discovery beyond a known host | SPEC ONLY | Later slices (`SLICES.md`) | `spec/discovery.md` specified | Keep later; a known host is enough for 1.0 signet |
+| 2b Discovery beyond a known host | SPEC ONLY | Later slices (`SLICES.md`) | `spec/discovery.md` specified | Keep later; a known host is enough for the first milestone on signet |
 | 3b Design-2 checks and the join-screen cost | SPEC ONLY | Slice 2, `d2:` C1 to C4, F1, F2 | #175, #180, #193, #194 | On the critical path; merge in its order |
 | 4b Payouts and commitment 0 in the creation round | SPEC ONLY | Slice 2, `d2:` G1, G2 | #189, #205 | On the critical path |
 | 6b Design-2 profile at Live | SPEC ONLY | `d2:C4` | #193 | — |
@@ -490,7 +490,7 @@ Every step that is not COVERED, with the slice it belongs to and a recommendatio
 | 8a Payments both ways | SPEC ONLY | Slice 2, SL2-C, SL2-E | #201, #202, #206, #169 | — |
 | 8b Protection before a balance (tower, copies, cap) | SPEC ONLY | Before Slice 2 (`docs/design-2026-12/ROADMAP.md` 2.2 to 2.4) | #184, #196, #203, #207 | — |
 | W The watch duty (3.0): the interval told at joining and in the strip, the screen SC-18, a locked watcher or tower running it | SPEC ONLY | Before Slice 2 (`docs/design-2026-12/ROADMAP.md` 2.2, 2.4) | Tower #184, #196; locked watcher #203, #207; SC-18 not built; RD2-8 in no pull request | Build SC-18 with the tower, and give RD2-8 a piece. No balance above `UNPROTECTED_MAX` until something is watching |
-| 8c Buying inbound liquidity | MENTIONED ONLY | 1.1.0 by decision | — | None for 1.0. Say on the join screen that receiving room is fixed for the factory's life |
+| 8c Buying inbound liquidity | MENTIONED ONLY | 1.0 by decision | — | None for the first milestone. Say on the join screen that receiving room is fixed for the factory's life |
 | 9a Dates, schedule, what the person is told | SPEC ONLY (proposed) | Laddering track; #198 for the schedule | `LADDERING-DESIGN.md` 4.3, 4.4 unreviewed | Review LADDERING-DESIGN. Until then, show the end height E and "nothing to sign; keep the wallet or a watcher running at least once per watch interval" (`exit.md` 0, 4.4, O-1) |
 | 9b Host's forcing scheduler | SPEC ONLY | `d2:H2` | #205 | — |
 | 9c Host-to-member life-cycle notices and wake-up | MENTIONED ONLY | Unowned; kinds 256 to 319 reserved | — | Assign to the laddering track. Specify at least "dying period started", "close proposed", "rotation day open", and a push path (LSPS5 or the tower's notifications) |
@@ -505,7 +505,7 @@ Every step that is not COVERED, with the slice it belongs to and a recommendatio
 | 13c `close_request` | SPEC ONLY / MISSING | Slice 2 channel track | No code; no screen; `close_answer_blocks` missing (open point 39) | Add the deadline to `messages.md`; give it a screen, "Ask the host to close", beside "Leave alone", since it costs the member nothing |
 | 13e Leave on a rotation day | MENTIONED ONLY | Laddering | Proposed | With 11a |
 | 14 Coins back, activity, restore | SPEC ONLY | `d2:J1`; activity ledger | #189, #186; RD2-12 deferred by #199 (needs the restore gap scan) | Give the restore gap scan of `exit.md` 3.4 a piece, so RD2-12 can run |
-| Fee Members' fee for the service: the designer charges at migration (1143/1) and as a fixed monthly subscription (1242/1) | By decision, not a gap | 1.0 keeps seats free (register rows 7 and 160, `docs/SLICE-2-PLAN.md`) | — | None for 1.0. Revisit with laddering, where the move fee (`LADDERING-DESIGN.md` 9) is where a fee would sit |
+| Fee Members' fee for the service: the designer charges at migration (1143/1) and as a fixed monthly subscription (1242/1) | By decision, not a gap | The first milestone keeps seats free (register rows 7 and 160, `docs/SLICE-2-PLAN.md`) | — | None for 1.0. Revisit with laddering, where the move fee (`LADDERING-DESIGN.md` 9) is where a fee would sit |
 | Test plan index | — | `docs/TESTING.md` | Says "no regtest"; out of date | Update it to point at the S, RD2 and R2 lists and at this document |
 
 [MILESTONE-ONLY] MT-43, No liquidity sales; receiving room fixed for the factory's life. Here: row 8c, "receiving room is fixed for the factory's life". Real 1.0: liquidity sales in K > 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15). Designed: `docs/full-scope/02-liquidity-sales.md` 4.
@@ -544,10 +544,10 @@ Each in the form the project uses for design decisions.
   - Options: use it, wrap it, or build our own as for the payouts (`exit.md` 3.4 rationale).
   - Choice: fail closed. Never call it until the coopspec rules are written and it is checked against them (P2A anchor, nSequence 1, the member's own scripts, the host paying).
   - Revisit when: coopspec lands.
-- **L-7. [UNCLEAR] Receiving room is fixed for a factory's life in 1.0.**
-  - Position: the designer's normal life includes buying liquidity (1143/1, post 16). Gazpacho defers sales to 1.1.0.
+- **L-7. [UNCLEAR] Receiving room is fixed for a factory's life in the first milestone.**
+  - Position: the designer's normal life includes buying liquidity (1143/1, post 16). Gazpacho defers sales to 1.0.
   - Choice: keep the deferral, and say so on the join screen.
-  - Revisit when: 1.1.0 is planned.
+  - Revisit when: 1.0 is planned.
 - **L-8. [UNCLEAR] The host's design-2 recovery is one paragraph.**
   - Position: `spec/exit.md` E-5 (design 2): the host recovers by closes, rotation or forcing, then sweeps its commitment outputs and the spare (CSV 144) before E. Open point 40 says the INTERIM spare sweep cannot survive #508 unchanged.
   - Options: specify it with `d2:H2`, or leave it to the host's operator.

@@ -36,7 +36,7 @@ Confidence levels are **high** (the text says it directly), **medium-high** (two
 - psconform applied 351 to every output. That is right for fixed levels and wrong for real kickoffs.
 - revkick and qr220 applied 692 to every node that Gazpacho (following upstream) *calls* a kickoff. In the designer's terms, a node whose child is not a state transaction is not a kickoff. It is a timeout-sig-tree node, and 351 applies to it.
 
-**What Gazpacho does today, and how it compares.** Gazpacho 1.0.0 has no state transactions at all (owner decision 9). Its whole tree is therefore what he calls a timeout-sig-tree, which is his first, "lousy" SuperScalar of plain laddered timeout trees (1143/29:5).
+**What Gazpacho does today, and how it compares.** Gazpacho's first milestone has no state transactions at all (owner decision 9). Its whole tree is therefore what he calls a timeout-sig-tree, which is his first, "lousy" SuperScalar of plain laddered timeout trees (1143/29:5).
 - **His construction (medium-high confidence):** the distribution transaction on the funding output, the payout on every output into a fixed node, and the channel and spare payouts.
 - **The deviations are elsewhere:**
   - no state layers at all (decision 9);
@@ -253,7 +253,7 @@ A "timeout-sig-tree" is the structure of 2.2's first rows, with the host's timeo
 | Is 351 a rule for SuperScalar? | Yes, everywhere | No: plain timeout trees only | Yes for the timeout-sig-tree part (:971), no for DW kickoffs (:692) |
 | What is a kickoff? | Not discussed | Every node Gazpacho and upstream call a kickoff, every fixed node included | The parent of a state transaction (1242/1:82, :602). A node whose child is not a state transaction is a timeout-sig-tree node |
 | Does 1143/26:11 limit the inversion to state outputs? | Not cited | Yes | Yes for the Decker-Wattenhofer part of the tree. 1143/26 came after the root timeout-sig-tree text (1143/1:456, three weeks earlier) and does not discuss fixed levels. The funding output has an inverted transaction (1242/1:351) although it is not a state output, so :11 is not exhaustive [I] |
-| Do Gazpacho's tree payouts depart from him? | No | Yes, every one | **No for today's tree.** Gazpacho 1.0.0 has no state transactions, so its fixed nodes are timeout-sig-tree nodes and 351 is the rule for them. The departure is having no timed levels at all (owner decision 9), not where the payouts sit |
+| Do Gazpacho's tree payouts depart from him? | No | Yes, every one | **No for today's tree.** Gazpacho's first milestone has no state transactions, so its fixed nodes are timeout-sig-tree nodes and 351 is the rule for them. The departure is having no timed levels at all (owner decision 9), not where the payouts sit |
 | Is #215's leaf kickoff payout a departure? | (not discussed) | Yes (revkicka M1, revkickb M1) | **Not while the leaf transaction is fixed**: it is then a timeout-sig-tree output. **Yes once the leaf is a state transaction**: then :692 applies (section 5) |
 | Can a payout fixed at creation follow later states? | (not discussed) | No (revkicka M2, revkickb M2) | Agreed: 1242/2:244-249, :717. But his own funding and upper-state payouts are creation-time payouts above replaceable states too, so irrevocability alone is not what keeps them off kickoff outputs. What differs on a kickoff output is the race with the child state's **relative lock**: a payout there at E can be valid before the newest state can (5.2) |
 
@@ -268,7 +268,7 @@ Confidence in the verdict: **medium-high**. He never draws the inverted combined
 
 ## 4. Today's build (advanceless, K = 1, no state transactions)
 
-The 1.0.0 shape: every interior level fixed, one member per leaf, the leaf transaction never replaced, nSequence 1 everywhere [V `DESIGN-2-BUILD.md`:67; owner decision 9]. In the designer's taxonomy this whole tree is a timeout-sig-tree whose leaves are channel-plus-stock transactions: his "initial" SuperScalar of laddered timeout trees (1143/29:5), with the inversion.
+The first-milestone shape: every interior level fixed, one member per leaf, the leaf transaction never replaced, nSequence 1 everywhere [V `DESIGN-2-BUILD.md`:67; owner decision 9]. In the designer's taxonomy this whole tree is a timeout-sig-tree whose leaves are channel-plus-stock transactions: his "initial" SuperScalar of laddered timeout trees (1143/29:5), with the inversion.
 
 | Our payout [V] | Spends | His construction? | Basis |
 |---|---|---|---|

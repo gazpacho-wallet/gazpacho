@@ -318,13 +318,13 @@ The signer-boundary review of #66 (on `b76b9eb`) asked for three changes before 
 `gzp_net_sign_host` is gone (#53's `6e5b9d5`, merged: the host signs with `gzp_net_sign` at `GZP_NET_KEY_STATIC`,
 and an index of 2^31 or more is refused in `gzp_net_connect`, `port_pub`, `port_sign`'s lobby branch and
 `port_secret`); the wallet port keeps no master key (F20); `store_unlock.c`'s comment calls it the seed source, a
-reasoned exemption until 1.0.0's signer process. `gzp_net_sign` now uses fresh aux (F19). The allow list is #53's
+reasoned exemption until the first milestone's signer process. `gzp_net_sign` now uses fresh aux (F19). The allow list is #53's
 as merged, plus this branch's block, each file with its reason:
 
 | File | Uses | Why |
 |---|---|---|
 | `program/wport.c` | `gzw_bip32_master`, `gzt_funding_build`, `gzt_funding_release`, `gzt_funding_spend_back` (1 each) | The host's funding, its signature and its spend-backs, each with a master key derived for that operation and wiped at once (F20). To `signer/` at S5 |
-| `program/store_unlock.c` | `gzw_phrase_to_seed` | The seed source (storage 9.1), until 1.0.0's signer process |
+| `program/store_unlock.c` | `gzw_phrase_to_seed` | The seed source (storage 9.1), until the first milestone's signer process |
 | `program/sweep.c` | `secp256k1_keypair_create`, `gzw_bip32_master`, `gzw_bip86_tweaked_keypair`, `gzt_sign_keypath` | Test build only: the timeout sweep and the one-coin spend (section 9) |
 | `core/node/lobbyslot.c` | `gate_secret` 5 to 7, `hook:secret` 1 to 2 (raised in #52's S3 block) | #55's join-ready factory key (K1): derived at the ready or join with the passphrase, bound to the values seen, wiped when the gate closes or the seat ends. #55's own boundary review |
 | `tests/node/test_node_lobby.c` | `gate_secret` 3 | #55's tests of that gate |

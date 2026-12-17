@@ -29,7 +29,7 @@ All quoted and tabulated in `docs/design-2026-12/LADDERING-DESIGN.md` 2 [V]. The
 
 | Piece | State |
 |---|---|
-| `docs/MULTI-FACTORY.md` | Draft 1 (2026-11-12), unreviewed. Many factories, moves, standing rules, 1.1.0 |
+| `docs/MULTI-FACTORY.md` | Draft 1 (2026-11-12), unreviewed. Many factories, moves, standing rules, 1.0 |
 | `docs/design-2026-12/LADDERING-DESIGN.md` | Draft 2 (2026-12-07), two reviews' findings fixed; "Nothing here is in force until reviewed and accepted". Same-host ladder: daily window, check-in, combined close-and-fund transaction, the cut for absent signers, pre-shared nonces, the host as BIP 327's stateless last signer, `move_fee_sat`, 18 decisions D1 to D18, 12 spec amendments X1 to X12, tests R1 to R17 and R2a to R2h, an 11-PR plan |
 | `spec/close.md` (PR #210, draft 3) | The all-signed close, purpose 4; section 1.1 (D16): rotation's tier 2 **reuses** sections 3, 5, 6.1, 6.2, 6.5, 6.6, 7 and 8, with one more output (the new funding output) and a check for each moving member; purposes stay separate (4 close, 5 rotation) |
 | `spec/exit.md` | E-2 rotation by paying across (G), E-3 rotation by closing into the new factory (G), E-4 left behind; open point 11 "MUST be settled before rotation is built" (E-2 step 4) |
