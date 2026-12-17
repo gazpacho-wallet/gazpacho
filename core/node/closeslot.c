@@ -47,6 +47,11 @@
 #include <stdint.h>
 #include <string.h>
 
+/* A close paying every member and the host is one signing item (D-s2b-3-1; review A of #281, M-pre-1): the
+ * close at GZ_SIGN_MAX_MEMBERS members is GZ_CLOSE_MAX_TX less the outputs of the members past them. */
+_Static_assert(GZ_CLOSE_MAX_TX - 43u * (GZ_CLOSE_MAX_MEMBERS - GZ_SIGN_MAX_MEMBERS) <= GZ_SIGN_MAX_TX,
+               "a close of the most members the engine signs is one item");
+
 #define CL_MAX_ATTEMPTS 3u                /* a host's proposals of one check (GZ_CM_MAX_ATTEMPTS holds them) */
 #define CL_RESEND_MS 3000u                /* a check unanswered is sent again */
 #define CL_ANSWER_DUE_MS 20000u           /* the answers' deadline (close_check record 6) */
@@ -1112,8 +1117,7 @@ static uint16_t close_def(const cl_basis_t *b, const gz_close_tx_t *t, gz_sign_d
     for (uint8_t s = 0; s < it->n_signers; s++) it->signers[s] = s;
     it->spent_amount = b->amount;
     memcpy(it->spent_script, b->script, 34);
-    it->tx_len = (uint16_t)t->len;
-    memcpy(it->tx, t->tx, t->len);
+    if (!gz_sign_item_set_tx(out, 0, t->tx, t->len)) return 9;
     return 0;
 }
 
@@ -1235,7 +1239,7 @@ uint16_t gz_cl_may_sign(void *ctx, const gz_sign_round_t *r)
     proposal_of(&c->cl->pr, &q);
     uint16_t why = gz_close_member_check(&c->cl->view, &q, &c->cl->tx, &cc);          /* RULE-NODE:CLOSE_AT_SIGNING */
     if (why) return why;
-    if (c->cl->tx.len != r->def.items[0].tx_len || !same(c->cl->tx.tx, r->def.items[0].tx, c->cl->tx.len)) return 2;
+    if (c->cl->tx.len != r->def.items[0].tx_len || !same(c->cl->tx.tx, gz_sign_item_tx(&r->def, 0), c->cl->tx.len)) return 2;
     return 0;
 }
 
@@ -1254,9 +1258,9 @@ static gz_status_t on_held(gz_node_t *c, cl_t *e, const gz_sign_round_t *r, gz_a
     size_t n, join = last_save(c, out);
     uint64_t amount = 0;
     if (!r->have_final[0]) return gz_c_bug(c, ENG_EXIT);
-    n = gz_sign_tx_attach(r->def.items[0].tx, r->def.items[0].tx_len, r->final_sig[0], c->cl->signed_tx, sizeof c->cl->signed_tx);
+    n = gz_sign_tx_attach(gz_sign_item_tx(&r->def, 0), r->def.items[0].tx_len, r->final_sig[0], c->cl->signed_tx, sizeof c->cl->signed_tx);
     if (!n) return gz_c_bug(c, ENG_EXIT);
-    gz_tx_txid(r->def.items[0].tx, r->def.items[0].tx_len, txid);
+    gz_tx_txid(gz_sign_item_tx(&r->def, 0), r->def.items[0].tx_len, txid);
     if (b->host) {
         /* the host's own output: the close rebuilt from the round's proposal */
         if (gz_sign_decode(r->proposal, r->proposal_len, &c->cl->sm) &&
@@ -1411,7 +1415,7 @@ static gz_status_t resolve_left(gz_node_t *c, const uint8_t scope[32], const uin
         uint8_t id[32], t[32], how;
         if (r->state != GZ_SIGN_ROUND_UNFINISHED || r->def.purpose != GZ_SIGN_PURPOSE_CLOSE || !same(r->def.outer_digest, scope, 32))
             continue;
-        gz_tx_txid(r->def.items[0].tx, r->def.items[0].tx_len, t);
+        gz_tx_txid(gz_sign_item_tx(&r->def, 0), r->def.items[0].tx_len, t);
         memcpy(id, r->id, 32);
         how = txid && same(t, txid, 32) ? GZ_SIGN_END_LIVE : GZ_SIGN_END_DEAD;       /* RULE-NODE:CLOSE_RESOLVE_LEFT */
         if ((st = gz_sg_close_enter(c, 2, NULL, scope, id, how, out)) != GZ_OK) return st;
@@ -1463,7 +1467,7 @@ int gz_cl_spend_is_close(const gz_node_t *c, const gz_event_t *ev)
             (r->state != GZ_SIGN_ROUND_ACTIVE && r->state != GZ_SIGN_ROUND_UNFINISHED) ||
             !same(r->def.funding_txid, ev->u.chain.outpoint.txid, 32) || r->def.funding_vout != ev->u.chain.outpoint.vout)
             continue;
-        gz_tx_txid(r->def.items[0].tx, r->def.items[0].tx_len, t);
+        gz_tx_txid(gz_sign_item_tx(&r->def, 0), r->def.items[0].tx_len, t);
         if (same(t, ev->u.chain.txid, 32)) return 1;                                  /* RULE-NODE:CLOSE_SPEND_UNFINISHED */
     }
     return 0;
