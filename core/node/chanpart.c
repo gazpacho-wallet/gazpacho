@@ -1487,13 +1487,7 @@ static gz_status_t commit_if_due(gz_node_t *c, chp_chan_t *k, gz_action_list_t *
 
 static uint32_t pay_rec_type(uint32_t f)
 {
-    if (f & GZ_PAY_REC_INVOICE) return 0x00060002u;
-    if (f & GZ_PAY_REC_PAYMENT) return 0x00060004u;
-    if (f & GZ_PAY_REC_PAYMENT_IN) return 0x00060006u;
-    if (f & GZ_PAY_REC_FORWARD) return 0x00060008u;
-    if (f & GZ_PAY_REC_PREIMAGE) return 0x0006000au;
-    if (f & GZ_PAY_REC_RESOLVED) return 0x0006000cu;
-    return PAY_REC_STATE;
+    return gz_pay_record_type(f);   /* journal.md 9.2 and 9.3; PAY_REC_STATE when no P-record */
 }
 
 static void wipe(void *b, size_t n)
@@ -3554,6 +3548,7 @@ static gz_status_t chp_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
     case CHP_REC_SPEND:
         return load_spend(c, rec);
     case 0x00060002u: case 0x00060004u: case 0x00060006u: case 0x00060008u: case 0x0006000au: case 0x0006000cu:
+    case 0x00060014u: case 0x00060016u: case 0x00060018u: case 0x0006001au: case 0x0006001cu:
     case PAY_REC_STATE:
         return load_pay(c, rec);
     case CHP_REC_LWCLAIM:

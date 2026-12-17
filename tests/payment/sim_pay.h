@@ -106,12 +106,19 @@ typedef struct {
     int hguard_set;
     /* the payee's next revoke_and_ack stays queued (sp_deliver) */
     int hold_payee_revoke;
+    /* Part 2: GZ_PAY_ACT_EXT actions run (a hold invoice's answer ready),
+     * and what was on record when each wider payment's action ran */
+    int ext_ready;
+    int v_p9, v_p11;
+    /* a crash of `crash_rec_nd` before its first SAVE carrying a record of `crash_rec` */
+    uint32_t crash_rec;
+    sp_node_t *crash_rec_nd;
 } sp_t;
 
 /* ---- the onion stand-in ---- */
 
-#define SP_LAYER 160u
-#define SP_PL 66u   /* payload bytes */
+#define SP_LAYER 200u
+#define SP_PL 99u   /* payload bytes: Part 1's 66, then the quote TLV's flag and id (payment.md PW-6) */
 
 static inline void sp_tag(const uint8_t id[33], const uint8_t *payload, const uint8_t hash[32], uint8_t tag[32])
 {
@@ -149,6 +156,8 @@ static inline void sp_layer(uint8_t *out, const uint8_t id[33], const gz_pay_hop
     pl[25] = h->has_secret;
     memcpy(pl + 26, h->secret, 32);
     sp_put64(pl + 58, h->total_msat);
+    pl[66] = h->has_quote;
+    memcpy(pl + 67, h->quote_id, 32);
     sp_tag(id, pl, hash, out + 34 + SP_PL);
 }
 
@@ -159,6 +168,17 @@ static inline int sp_build(void *c, const uint8_t host_id[33], const gz_pay_hop_
     memset(onion, 0, GZ_PAY_ONION_LEN);
     sp_layer(onion, host_id, h1, hash);
     sp_layer(onion + SP_LAYER, payee_id, h2, hash);
+    return 0;
+}
+
+/* Part 2: one layer (the member's to the host with the quote id, PW-6; the
+ * host's offer of a held payment to node_key(ch), PW-14) */
+static inline int sp_build1(void *c, const uint8_t id[33], const gz_pay_hop_t *h, const uint8_t hash[32],
+                            uint8_t onion[GZ_PAY_ONION_LEN])
+{
+    (void)c;
+    memset(onion, 0, GZ_PAY_ONION_LEN);
+    sp_layer(onion, id, h, hash);
     return 0;
 }
 
@@ -181,6 +201,8 @@ static inline uint16_t sp_peel(void *c, uint32_t ch, const uint8_t onion[GZ_PAY_
     hop->has_secret = pl[25];
     memcpy(hop->secret, pl + 26, 32);
     hop->total_msat = sp_get64(pl + 58);
+    hop->has_quote = pl[66];
+    memcpy(hop->quote_id, pl + 67, 32);
     memset(next, 0, GZ_PAY_ONION_LEN);
     memcpy(next, onion + SP_LAYER, GZ_PAY_ONION_LEN - SP_LAYER);
     return 0;
@@ -359,6 +381,7 @@ static inline int sp_pay_init(sp_t *S, sp_node_t *nd)
     nd->cfg.onion.ctx = nd;
     nd->cfg.onion.build = sp_build;
     nd->cfg.onion.peel = sp_peel;
+    nd->cfg.onion.build1 = sp_build1;
     nd->cfg.random.ctx = nd;
     nd->cfg.random.fill = sp_secret;
     nd->cfg.n_ch = nd->n_ch;
@@ -398,6 +421,43 @@ static inline int sp_has_pre_out(const gz_pay_persist_t *p, uint32_t ch_out, uin
     return 0;
 }
 
+/* Part 2 (payment.md 25): the host's hold offer (P11) and the preimages it
+ * holds for a payment out (P9) or a held payment in (P12) */
+static inline int sp_has_xh_add(const gz_pay_persist_t *p, uint32_t ch, uint64_t id)
+{
+    uint32_t i;
+    for (i = 0; i < GZ_PAY_MAX_XHOLD; i++)
+        if (p->xhold[i].used && p->xhold[i].state >= GZ_PAY_XH_OFFERED && p->xhold[i].ch == ch && p->xhold[i].id == id)
+            return 1;
+    return 0;
+}
+
+static inline int sp_has_xh_pre(const gz_pay_persist_t *p, uint32_t ch, uint64_t id)
+{
+    uint32_t i;
+    for (i = 0; i < GZ_PAY_MAX_XHOLD; i++)
+        if (p->xhold[i].used && p->xhold[i].has_preimage && p->xhold[i].ch == ch && p->xhold[i].id == id) return 1;
+    return 0;
+}
+
+static inline int sp_has_ext_pre(const gz_pay_persist_t *p, uint32_t ch, uint64_t id)
+{
+    uint32_t i;
+    for (i = 0; i < GZ_PAY_MAX_EXT; i++)
+        if (p->ext[i].used && p->ext[i].state == GZ_PAY_EXT_DONE && p->ext[i].result == GZ_HN_PAY_SUCCEEDED &&
+            p->ext[i].ch == ch && p->ext[i].id == id)
+            return 1;
+    return 0;
+}
+
+static inline int sp_has_ext_fail(const gz_pay_persist_t *p, uint32_t ch, uint64_t id)
+{
+    uint32_t i;
+    for (i = 0; i < GZ_PAY_MAX_EXT; i++)
+        if (p->ext[i].used && p->ext[i].ch == ch && p->ext[i].id == id && p->ext[i].state != GZ_PAY_EXT_DONE) return 0;
+    return 1;
+}
+
 /* The checks of each action against the journal (the header's list). */
 static inline void sp_check_act(sp_t *S, sp_node_t *nd, const gz_pay_act_t *a)
 {
@@ -408,8 +468,8 @@ static inline void sp_check_act(sp_t *S, sp_node_t *nd, const gz_pay_act_t *a)
         const gz_che_persist_t *c = &nd->e[SP_B]->p;
         for (i = 0; i < c->n_upd; i++)
             if (c->upd[i].kind == GZ_CHE_FULFILL && c->upd[i].from == GZ_CH_SIDE_MEMBER && c->upd[i].m_sig &&
-                !sp_has_pre_out(&nd->pay->p, SP_B, c->upd[i].id))
-                S->v_p4++;
+                !sp_has_pre_out(&nd->pay->p, SP_B, c->upd[i].id) && !sp_has_xh_pre(&nd->pay->p, SP_B, c->upd[i].id))
+                S->v_p4++;   /* P4, or P12 for a held payment's offer */
     }
     if (a->kind != GZ_PAY_ACT_SEND) return;
     if (a->w.m.type == GZ_CHE_MSG_ADD && nd->role == GZ_CH_SIDE_MEMBER) {
@@ -420,6 +480,18 @@ static inline void sp_check_act(sp_t *S, sp_node_t *nd, const gz_pay_act_t *a)
                 ok = 1;
         if (!nd->saved || !ok) S->v_p2++;
     }
+    if (a->w.m.type == GZ_CHE_MSG_ADD && nd->role == GZ_CH_SIDE_HOST && sp_has_xh_add(&nd->pay->p, a->ch, a->w.m.id)) {
+        /* P11: a hold's offer has its ext_hold_add on record */
+        if (!nd->saved || !sp_has_xh_add(nd->jp, a->ch, a->w.m.id)) S->v_p11++;
+        return;
+    }
+    /* P9: the host's answer about a payment out has its ext_pay_result on record */
+    if (a->w.m.type == GZ_CHE_MSG_FULFILL && nd->role == GZ_CH_SIDE_HOST && sp_has_ext_pre(&nd->pay->p, a->ch, a->w.m.id)) {
+        if (!sp_has_ext_pre(nd->jp, a->ch, a->w.m.id)) S->v_p9++;
+        return;
+    }
+    if (a->w.m.type == GZ_CHE_MSG_FAIL && nd->role == GZ_CH_SIDE_HOST && !sp_has_ext_fail(nd->jp, a->ch, a->w.m.id))
+        S->v_p9++;
     if (a->w.m.type == GZ_CHE_MSG_ADD && nd->role == GZ_CH_SIDE_HOST && (!nd->saved || !sp_has_fwd(nd->jp, a->ch, a->w.m.id)))
         S->v_p3++;
     /* BOLT 2: the host forwards only a payment irrevocably committed on
@@ -482,6 +554,11 @@ static inline void sp_run(sp_t *S, sp_node_t *nd)
             nd->crash_at = -1;
             return;
         }
+        if (S->crash_rec && nd == S->crash_rec_nd && a->kind == GZ_PAY_ACT_SAVE && (a->records & S->crash_rec)) {
+            nd->crashed = 1;
+            S->crash_rec = 0;
+            return;
+        }
         nd->acts++;
         sp_check_act(S, nd, a);
         sp_logit(nd, a);
@@ -504,6 +581,8 @@ static inline void sp_run(sp_t *S, sp_node_t *nd)
                             S->hguard.own_n[k] = g.own_n[k];
                 }
             }
+        } else if (a->kind == GZ_PAY_ACT_EXT) {
+            S->ext_ready++;
         } else if (a->kind == GZ_PAY_ACT_FORCE) {
             if (a->ch < GZ_PAY_MAX_CH && nd->forced[a->ch]++ == 0) nd->force_tip[a->ch] = S->tip;
         } else if (a->kind == GZ_PAY_ACT_SEND) {

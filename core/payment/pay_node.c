@@ -27,7 +27,8 @@ uint8_t gz_hn_start(gz_hn_t *h, const gz_hn_port_t *port, const char *network, c
     if (!h) return GZ_HN_NODE_UNREADY;
     memset(h, 0, sizeof *h);
     if (!port || !port->info || !network) return GZ_HN_NODE_UNREADY;
-    n = strlen(network);
+    for (n = 0; n < GZ_HN_NETWORK_LEN && network[n]; n++) {
+    }   /* no libc string calls in the core (node_isolation) */
     if (n == 0 || n >= GZ_HN_NETWORK_LEN) return GZ_HN_NODE_UNREADY;
     h->port = port;
     memcpy(h->network, network, n + 1u);
