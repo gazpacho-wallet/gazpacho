@@ -568,6 +568,10 @@ if(Python3_FOUND)
   # exactly one shard, the shards' manifests checked, the committed weights within 30 minutes a shard at 4
   # shards; stand-in ctest and valgrind, nothing built
   add_test(NAME memcheck_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_memcheck_shards.py)
+  # CI's node mutant shards by measured time (tools/mutate-node.py --shard, tools/node-mutant-weights.json): each
+  # listed mutant in exactly one shard, the manifests check, the committed weights within 42 minutes a shard at 6
+  # shards, the weights refreshed from log time stamps; nothing built
+  add_test(NAME node_mutant_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_node_mutant_shards.py)
   # The zero-balance gate (safety-rule.md 12): its required tests stay, run here from this build and report at
   # least their floors of checks, and channel code lands only gated and with its INTERIM test; then the check
   # itself on throwaway trees.
