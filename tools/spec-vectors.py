@@ -4557,4 +4557,61 @@ print("  SOLO-R with reservations 2, 3, 4, 6 and 10 in place and no group: the r
       " byte for byte SOLO-X's, payout capacity is the channel output; #297's M4 (m1 and m2 sharing a"
       " 200,000 stock): funding 601,787, output into N_AB 400,767, its payout 200,255 each, stock payout 99,871;"
       " a group across two last nodes, or not contiguous, is refused")
+# --- SOLO-RT: what moves with the prepaid rate R (exit.md 6.4a, "R stays a term") ---
+# Every figure above is T1's, at R = 100 sat/kvB. Job claimsafe studies a higher R; these are the
+# same T1-4 figures at R = 1,000 and 10,000 sat/kvB. The anchor (240) and dust (546) do not move;
+# neither do TRUC's limits behind the free hold (1,000-vB child, 1,167-vB pin package).
+def so_split_at(R, amount_in, vsize, caps):
+    rest = amount_in - so_fee(R, vsize) - SO_ANCHOR - sum(caps)
+    assert rest >= 0
+    share = rest // len(caps)
+    return [cp + share for cp in caps], rest - share * len(caps)
+
+
+def so_bump_at(R, r, v):
+    """o(r) for a payout of v vB prepaid at R: 0 while its anchor alone reaches r."""
+    if so_fee(R, v) + SO_ANCHOR >= -(-r * (v + 65) // 1000):
+        return 0
+    return max(0, so_fee(r, v + 111) - so_fee(R, v))
+
+
+def so_reach(R, v):
+    """The highest market rate (sat/kvB) at which the payout needs its anchor only."""
+    r = 0
+    while so_bump_at(R, r + 1, v) == 0:
+        r += 1
+    return r
+
+
+def so_at_rate(R):
+    c = 100_000 + so_P(R)
+    fund = so_need(SO_T14, c, R)
+    d, drem = so_split_at(R, fund, so_vsize(4), [c] * 4)
+    d[0] += drem
+    g, grem = so_split_at(R, so_need(SO_T14[2][0], c, R), so_vsize(2), [c] * 2)
+    ch = c - so_fee(R, so_vsize(1)) - SO_ANCHOR
+    return {"c": c, "funding": fund, "dist": d, "tree_payout": g[0], "tree_rem": grem, "channel_payout": ch,
+            "reach_tree": so_reach(R, so_vsize(2)), "reach_channel": so_reach(R, so_vsize(1)),
+            "ceiling": g[0] // 4, "o_channel_at_10": so_bump_at(R, 10_000, so_vsize(1))}
+
+
+SO_RT = {100: {"c": 100_253, "funding": 401_783, "dist": [100_380, 100_379, 100_379, 100_379],
+               "tree_payout": 100_253, "tree_rem": 0, "channel_payout": 100_000, "reach_tree": 1_107,
+               "reach_channel": 1_338, "ceiling": 25_063, "o_channel_at_10": 2_337},
+         1_000: {"c": 100_365, "funding": 402_681, "dist": [100_547] * 4, "tree_payout": 100_365,
+                 "tree_rem": 0, "channel_payout": 100_001, "reach_tree": 1_754, "reach_channel": 1_925,
+                 "ceiling": 25_091, "o_channel_at_10": 2_226},
+         10_000: {"c": 101_490, "funding": 411_690, "dist": [102_230] * 4, "tree_payout": 101_490,
+                  "tree_rem": 0, "channel_payout": 100_010, "reach_tree": 8_232, "reach_channel": 7_830,
+                  "ceiling": 25_372, "o_channel_at_10": 1_110}}
+for R, want in SO_RT.items():
+    got = so_at_rate(R)
+    assert got == want, (R, got)
+    assert got["channel_payout"] >= 100_000 and min(got["dist"]) >= got["tree_payout"] >= got["channel_payout"]
+    print(f"  SOLO-RT R = {R:,} sat/kvB, T1-4: c {got['c']:,}, funding {got['funding']:,}, distribution"
+          f" {got['dist']}, tree payout {got['tree_payout']:,}, channel payout {got['channel_payout']:,};"
+          f" anchor alone reaches {got['reach_tree']:,} (tree payout) and {got['reach_channel']:,} (channel"
+          f" payout) sat/kvB; 25% ceiling {got['ceiling']:,}; o at 10 sat/vB on the channel payout"
+          f" {got['o_channel_at_10']:,}")
+assert so_at_rate(RATE_SO)["funding"] == so_fund                 # the T1 figures above are R = 100's row
 print("== SOLO done")

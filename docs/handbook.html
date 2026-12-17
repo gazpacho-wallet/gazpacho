@@ -244,7 +244,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c15-2-old-trees-how-each-is-told-apart-and-a" title="2. Old trees: how each is told apart, and a mismatch fails closed">2. Old trees: how each is told apart, and a mismatch fails closed</a>
 <a class="sec" href="#c15-3-the-reservations-for-shared-slots-each" title="3. The reservations for shared slots, each proved to leave all-solo bytes unchanged">3. The reservations for shared slots, each proved to leave all-solo bytes unchanged</a>
 <a class="sec" href="#c15-4-what-the-vectors-fix" title="4. What the vectors fix">4. What the vectors fix</a>
-<a class="sec" href="#c15-5-the-end-date-bid-where-it-goes-and-the" title="5. The end-date bid: where it goes, and the text in force">5. The end-date bid: where it goes, and the text in force</a>
+<a class="sec" href="#c15-5-the-end-date-bid-rule-iv-decided" title="5. The end-date bid: rule (iv), decided">5. The end-date bid: rule (iv), decided</a>
 <a class="sec" href="#c15-6-the-code-added-changed-and-deleted-in-" title="6. The code: added, changed and deleted, in small PRs, tests first">6. The code: added, changed and deleted, in small PRs, tests first</a>
 <a class="sec" href="#c15-7-298-and-the-code-of-247-and-261" title="7. #298, and the code of #247 and #261">7. #298, and the code of #247 and #261</a>
 <a class="sec" href="#c15-8-decisions" title="8. Decisions">8. Decisions</a>
@@ -7724,7 +7724,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <div class="intro"><p><strong>Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.</strong></p>
 <p>Specification pass, 2026-12-17, job <code>solospec</code>. <strong>SAFE lane</strong> (it changes the tree, the member's checks, the payouts, the exit engine, the channel's commitment and the journal's builder version). Specs and vectors only; no product code. It specifies what the owner approved on 2026-12-17 (question 1, "okay, yes on 1"): <strong>in every new design-2 factory a solo member's channel sits directly on the last tree transaction</strong>, with no leaf kickoff, leaf transaction, spare, kickoff payout or spare payout. A slot's kind is fixed when the factory is created. The same slot shape later takes a shared pair plus a stock.</p>
 <p>Sources, read in this order: the designer's posts (section 1); <code>docs/notes/solo-leaf.md</code> (#295, ACK) and <code>docs/notes/shared-leaf-slot.md</code> (#297, ACK, its sixteen reservations); the second review of #295 (revsolo2, ACK at its fourth round); experiments E1 (job soloe1: PASS, the measured floors) and E2 (job soloe2: two-member slots only, one per last transaction, few mixed layouts); #301 (spare rule 1, whose capacity-mode import glue and bottom-up sizing this reuses).</p>
-<p><strong>What is OPEN and not decided here:</strong> the end-date bid rule in a contest (owner question 7). Its place is <code>exit.md</code> 6.4a. The text in force there is the approved rule (i), marked <strong>[OPEN: owner question 7]</strong> (section 5).</p>
+<p><strong>The end-date bid rule (owner question 7) is decided</strong> (owner, 2026-12-17: "i'm fine with c and having an option in the user's wallet"): rule (iv) of #295 with its hard ceiling, in force in <code>exit.md</code> 6.4a step 3 (section 5). <strong>R stays a term</strong> everywhere: every figure here is T1's at R = 100 sat/kvB (0.1 sat/vB) unless marked; section 5a lists what moves with R.</p>
 <p>Where each rule lives:</p>
 <div class="tw"><table>
 <thead>
@@ -7999,13 +7999,64 @@ payouts at E: the distribution (253 vB: 100,380 / 100,379 / 100,379 / 100,379);
 <li>the distribution <code>37bdb22e0a649781179af81f4f46db8ce451e82cbff91616b5efee8cb5164a05</code>; the payout of N's output 0 <code>30f72bdcc137a474d0256462200b3537dc393c89900ef057f1bb0b1d716decbb</code>; m1's channel payout <code>f092fcbd9c9ba0fc412b47658e8019fb9ebd1dd01079ce864213e412744f53b4</code>.</li>
 <li><strong>SOLO-R</strong> the reservations (section 3).</li>
 </ul></div></details>
-<details id="c15-5-the-end-date-bid-where-it-goes-and-the"><summary>5. The end-date bid: where it goes, and the text in force</summary><div class="body"><p><strong>[OPEN: owner question 7]</strong> How much the wallet may spend automatically when its end-date payout is held back by a competitor or an occupant. #295 sections 4 to 4.3d set out six rules and the free hold that every capped rule allows; revsolo2's ACK closes the study. This pass decides nothing.</p>
+<details id="c15-5-the-end-date-bid-rule-iv-decided"><summary>5. The end-date bid: rule (iv), decided</summary><div class="body"><p><strong>Decided</strong> (owner, 2026-12-17, question 7: "i'm fine with c and having an option in the user's wallet"; read by the coordinator as rule (iv) of #295 with its hard ceiling). It replaces rule (i) and the old 25% bid for the solo tree; saved leaf-pair factories (rule 0 or 1, MT-78) stay on today's rule, <code>exit.md</code> 6.4 and 5.4 as built.</p>
 <ul>
-<li><strong>The place:</strong> <code>spec/exit.md</code> 6.4a, step "a contest at E".</li>
-<li><strong>The text in force:</strong> the approved rule (i), the bid against a competitor capped at the host's share, which is m's output in the payout less b, floored at 0 (owner, 2026-12-17). Against an occupant: the larger of the share and o(r), within 25% of the payout (D-sololeaf-11, written as #295's choice for every rule but (iv)). With no contest, the ordinary fee o(r) from 5.4's budget, as under every rule.</li>
-<li><strong>What the bid code needs under (i):</strong> the member's balance b. The program does not yet tell the exit engine b (<code>gz_xe_set_owed</code> is called only by tests, D-kickcap-2), so the share counts as 0 and (i) degenerates to the anchor alone. That fails toward waiting, never toward spending; the code PR wires b (section 6, piece solo-4).</li>
-<li><strong>Marked</strong> in <code>exit.md</code> 6.4a as <code>[OPEN: owner question 7]</code>. When the owner answers, only that step and its tests change; nothing else in this pass depends on the rule.</li>
-</ul></div></details>
+<li><strong>The place:</strong> <code>spec/exit.md</code> 6.4a step 3.</li>
+<li><strong>The rule:</strong> by itself the wallet never spends more <strong>in total</strong> than o(r), the ordinary fee it would pay at that moment with nobody attacking, against a competitor, against an occupant and with no contest, evictions and re-bids included; never the host's share. More only by the person's own action, on a screen that shows the cost (Y, about 1,167·r − 226 at the 0.1 relay floor, at most 25% of the payout) and the wait ("held until fees fall to about Z sat/vB") first.</li>
+<li><strong>The state:</strong> the Member record <code>payout_hold</code> (<code>0x0007002e</code>, <code>journal.md</code> 9.1 and 9.4): the contest, the competitor latch, the holder's highest rate Z, what the wallet spent by itself, the person's chosen amount. <code>exit_spend</code> field 2 value 5 marks the chosen child.</li>
+<li><strong>The API call:</strong> <code>GET /api/v1/factories/{id}/exit/held</code>, <code>POST …/exit/end-hold/preview</code> and <code>POST …/exit/end-hold</code> (kind A, <code>confirm_amount_sat</code>), and the attention code <code>exit_payout_held</code> (<code>local-api.md</code> 16.3a, 11.4).</li>
+<li><strong>b</strong> is no longer needed for the automatic limit; solo-4 still wires <code>gz_xe_set_owed</code> (D-kickcap-2) so the screen can show what the member gets in each outcome.</li>
+<li><strong>What a coinless person who is away can still suffer,</strong> stated in <code>exit.md</code> 6.4a: a free hold by anyone until fees fall to about a quarter of their highest level (indefinitely in steady or rising fees; 5 days in a calm week at the 0.1 floor; 3 days in #295's drop), with no balance lost and, when fees rose first, the higher ordinary fee of the later moment. An awake person ends it for Y, not within 25% above about 21.7 sat/vB. The channel level allows one more round.</li>
+</ul>
+<h4>5a. R stays a term (job claimsafe)</h4>
+<p>Job claimsafe studies prepaid fees above 0.1 sat/vB on every transaction. Nothing in this pass bakes R = 100 sat/kvB in: every formula takes R (<code>terms.md</code> 4.2b), every refusal is computed from the terms' rate, and the T1 figures are labelled as T1's. <strong>What moves with R:</strong> P(R) and so c; fee(k) and every tree transaction's fee; R_S and the funding; the distribution's and every payout's amounts; the receipt floor (SOLO-F, measured at 0.1, 1 and 10 sat/vB) and the highest accepted rate; C_E, C_leaf, C_factory and C_leave; the anchor alone's reach (where o(r) is still 0); o(r) itself; the 25% ceiling (25% of the payout); and the free hold's constant (226, 462), pins and days. <strong>What does not move:</strong> the anchor (240), dust (546), the vsizes, TRUC's 1,000-vB child and so the 1,167-vB holder package, the signing item counts and every date. <strong>Vector SOLO-RT</strong> gives T1-4 at R = 100, 1,000 and 10,000 sat/kvB:</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>R (sat/kvB)</th>
+<th>c</th>
+<th>Funding</th>
+<th>Tree payout</th>
+<th>Channel payout</th>
+<th>Anchor alone reaches (tree / channel payout, sat/kvB)</th>
+<th>25% ceiling</th>
+<th>o at 10 sat/vB, channel payout</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>100</td>
+<td>100,253</td>
+<td>401,783</td>
+<td>100,253</td>
+<td>100,000</td>
+<td>1,107 / 1,338</td>
+<td>25,063</td>
+<td>2,337</td>
+</tr>
+<tr>
+<td>1,000</td>
+<td>100,365</td>
+<td>402,681</td>
+<td>100,365</td>
+<td>100,001</td>
+<td>1,754 / 1,925</td>
+<td>25,091</td>
+<td>2,226</td>
+</tr>
+<tr>
+<td>10,000</td>
+<td>101,490</td>
+<td>411,690</td>
+<td>101,490</td>
+<td>100,010</td>
+<td>8,232 / 7,830</td>
+<td>25,372</td>
+<td>1,110</td>
+</tr>
+</tbody>
+</table></div>
+<p>At R above 100 the channel payout pays a few sat above <code>channel_sat</code> from P(R)'s rounding; the payout invariant (distribution ≥ tree payout ≥ channel payout ≥ <code>channel_sat</code>) is asserted at each R.</p></div></details>
 <details id="c15-6-the-code-added-changed-and-deleted-in-"><summary>6. The code: added, changed and deleted, in small PRs, tests first</summary><div class="body"><p>Six pieces. By the stacks rule they go as <strong>one PR with one commit per piece</strong>, unless the coordinator asks for separate PRs; each piece is small enough for its own PR. In every piece the tests below are written first and fail, then the code makes them pass. Every test asserts amounts, txids and who can spend, not only a refusal. Lanes: SAFE for solo-1 to solo-5, FAST for solo-6.</p>
 <p><strong>Nothing of the leaf-pair tree is deleted while a saved leaf-pair design-2 factory may be live</strong> (MT-78). Deleted now means: no longer reachable for a <strong>new</strong> factory.</p>
 <h4>solo-1: the format (records 54 and 56, builder version 3)</h4>
@@ -8041,11 +8092,17 @@ payouts at E: the distribution (253 vB: 100,380 / 100,379 / 100,379 / 100,379);
 <ul>
 <li><strong>Tests first.</strong></li>
 <li><strong>RS-1</strong> (regtest): the host publishes m's path to the last tree transaction and stops, during a spike; coinless m with b = 100,000 and no host commitment sends the channel payout with an own-output child of exactly ⌈10 × 235⌉ − 13 = 2,337 and nets exactly 97,663; no wallet input is spent.</li>
-<li><strong>RS-3</strong> (regtest), under the rule in force (i): at b = 30,000 m's root-output payout replaces the host's pin within the share and m gets exactly 100,253 less its child; at b = 100,000 m's wallet spends exactly the anchor, and after the pin mines m gets exactly 100,000. RS-3c to RS-3f (#295 4.7) are written for whichever rule the owner picks.</li>
+<li><strong>RS-3</strong> (regtest), rule (iv): with no contest, m's child takes exactly o(r) at its signing block from m's output; against a host pin, at b = 30,000 and at b = 100,000, m's wallet takes at most o(r) (here the anchor alone, o = 0 at the 0.1 floor in a calm market) and never the share; after the pin mines m gets exactly 100,000 from the channel payout.</li>
+<li><strong>RS-3c</strong> (regtest, #295 4.7), the fee drop, run at <code>-incrementalrelayfee</code>/<code>-minrelaytxfee</code> 0.1 and 1 sat/vB: each row of #295 4.3 under (iv) exactly: the block at which m is paid, m's spend, the host's spend.</li>
+<li><strong>RS-3d</strong> (regtest), an occupant: a stranger's 1,000-vB child on m's tree payout; m's limit is o(r), not the share; either the child is evicted within o(r), or the payout mines with it and pays m exactly 100,253 less m's child.</li>
+<li><strong>RS-3e</strong> (regtest), the ceiling under re-pins and a raised pin: b = 0, 50,000 and 100,000, a rise and a drop; the host re-pins after each eviction at least three times, then raises its pin ahead of m's bid each block; assert the raised pin holds at #295 4.3c's rate, the payout mines only when the market reaches it, the fee taken from m's output by the child that mines is at most o at its signing block, and no evicted child of m's is mined.</li>
+<li><strong>RS-3g</strong> (regtest and API), the person's choice: with a hold, nothing above o(r) is spent without a confirm; the preview's <code>end_now_sat</code> and <code>held_until_sat_vb</code> equal the calculator's Y and Z; a confirm spends exactly <code>confirm_amount_sat</code> from m's output and the hold ends; a confirm at a mismatched amount, an expired preview, a wrong password or a payout that confirmed meanwhile spends nothing; a pin raised above the chosen amount brings back <code>exit_payout_held</code> and the wallet does not climb; a restart after a confirm neither asks again nor spends twice; Y above 25% gives <code>possible</code> false and <code>not_possible</code>.</li>
+<li><strong>RS-3h</strong> (unit), the estimate: r is the highest of at least two servers not run by the host's operator; a low estimate from the host's server is ignored; with one such server the wallet bids the anchor alone and spends nothing.</li>
+<li><strong>RS-3i</strong> (regtest), a saved rule-1 factory: its bid is today's (6.4, 5.4 budget, #247's kickoff payout), unchanged by rule (iv); <code>payout_hold</code> is never written for it.</li>
 <li><strong>RS-4</strong> (regtest): a sibling's exit puts m's channel on chain; payments continue; at E, m gets exactly 100,000 from the channel payout, or exactly b from the host's forcing started before <code>host_force_by(m)</code> = E − 16 (T1-4).</li>
 <li><strong>The gate</strong> (unit): a solo factory credits only when the member holds, fully signed, the distribution, every tree payout of its path and its channel payout; a solo factory missing any one credits nothing.</li>
 <li>The RD2 host-gone regtests (<code>exit.md</code> 11.4) run under the solo tree; the rule-0 and rule-1 runs are kept for saved factories.</li>
-<li><strong>Changed.</strong> <code>core/exit/exit_engine.c</code>: the end-date walk of 6.4a (no leaf pair; the one contest rule of 6.4a at every shared payout; b told by the program, wiring <code>gz_xe_set_owed</code> from the channel's balance, D-kickcap-2). <code>core/exit/exit_force.c</code>: forcing starts at <code>host_force_by(m)</code> with the placement of 4.4a. <code>core/node/zbgate.c</code>: the gate condition of <code>safety-rule.md</code> 3a. <code>core/exit/exit_bundle.c</code>: no step kinds 2 and 3 for a solo factory.</li>
+<li><strong>Changed.</strong> <code>core/exit/exit_engine.c</code>: the end-date walk of 6.4a (no leaf pair; rule (iv) of 6.4a step 3 at every payout, its 5.4 climb capped at o(r); b told by the program for the screen, wiring <code>gz_xe_set_owed</code> from the channel's balance, D-kickcap-2). New: the <code>payout_hold</code> record (<code>0x0007002e</code>) in <code>ports/storage/journal.c</code> <code>gz_journal_type_known</code>; <code>exit_spend</code> what 5; the calls and attention code of <code>local-api.md</code> 16.3a in the program's API and the web screen. <code>core/exit/exit_force.c</code>: forcing starts at <code>host_force_by(m)</code> with the placement of 4.4a. <code>core/node/zbgate.c</code>: the gate condition of <code>safety-rule.md</code> 3a. <code>core/exit/exit_bundle.c</code>: no step kinds 2 and 3 for a solo factory.</li>
 <li><strong>Deleted for new factories.</strong> <code>pay_vs_leaf</code>, the spare's bid and publishing the leaf transaction (<code>exit_engine.c</code>); the spare sweep and <code>host_spare_by</code> (<code>exit_force.c</code>); the signer's spare sweep for design 2 (<code>signer/sweep.c</code>); the gate's kickoff-payout condition. Each stays reachable for a saved leaf-pair factory only.</li>
 </ul>
 <h4>solo-5: the round in the node and the program</h4>
@@ -8060,7 +8117,7 @@ payouts at E: the distribution (253 vB: 100,380 / 100,379 / 100,379 / 100,379);
 <li><strong>Changed.</strong> #276's formulas: <code>C_E</code> is the channel payout's bump; <code>C_leave</code> over two fewer steps; <code>C_factory</code> shown as <code>exit.md</code> 5.10a says.</li>
 </ul></div></details>
 <details id="c15-7-298-and-the-code-of-247-and-261"><summary>7. #298, and the code of #247 and #261</summary><div class="body"><ul>
-<li><strong>#298 (job kickcap, draft, not merged): do not merge it as it stands.</strong> It caps the bid at T's kickoff payout, an output no new factory has. Its limit is rule (i′) of question 7, not the approved (i). Its useful parts move into solo-4: the share as "m's output less b", the 25% ceiling, the occupant/competitor split, and its tests reworded for the solo tree's payouts. Wiring b (D-kickcap-2) is needed under any rule and is owed by solo-4. The coordinator closes or parks #298; this pass does not touch it (D-solospec-7).</li>
+<li><strong>#298 (job kickcap, draft, not merged): do not merge it as it stands.</strong> It caps the bid at T's kickoff payout, an output no new factory has. Its limit is rule (i′) of question 7, not the decided (iv). Its useful parts move into solo-4: the 25% ceiling (now the limit of the person's choice), the occupant/competitor split, and its tests reworded for the solo tree's payouts and rule (iv). Wiring b (D-kickcap-2) is owed by solo-4 for the screen. The coordinator closes or parks #298; this pass does not touch it (D-solospec-7).</li>
 <li><strong>#247 (merged: B0-1/B0-2, the kickoff payout and payouts in M2).</strong> Its kickoff payout (<code>payout.c</code>, <code>checks.c</code>, <code>exit_engine.c</code> <code>pay_vs_leaf</code>, the gate's condition) stays for saved leaf-pair factories and is never built for a new one (MT-78). Its generic parts stay and are reused: the end-date walk, the own-output bump, 5.4's budget, the payouts-in-M2 counting (smaller counts) and the chain watch and <code>pchain.c</code> work. It is deleted when MT-78 is removed.</li>
 <li><strong>#261 (merged: #247's Lows).</strong> Follows #247: its tests of the kickoff payout stay for saved trees; its exit-engine fixes in the generic walk stay.</li>
 <li><strong>#276 (exit-cost display).</strong> Stays; its formulas change in solo-6.</li>
@@ -8070,7 +8127,9 @@ payouts at E: the distribution (253 vB: 100,380 / 100,379 / 100,379 / 100,379);
 <li><code>D-solospec-1 [DEVIATION] The slot-kind record — #295 6.3: a slot-kind record required in every slot proposal; #297 1.2 item 1: a new leaf_kind value; the brief: the record absent means all solo — options: (a) record 54 leaf_form = 1 marks the solo tree and record 56 slot_kinds is absent for an all-solo factory, present refused in this stage even all zeros; (b) record 56 required, all zeros for all solo; (c) a leaf_kind value in the terms — choice: (a): the tree needs a positive marker distinct from rule 0's absence, and one all-solo tree keeps one encoding; old members refuse record 54 as unknown even, old hosts are refused for record 52 — revisit at stage 2's spec, which accepts record 56.</code></li>
 <li><code>D-solospec-2 [CRITICAL] The receipt floor — E1: the import's minimum funding binds first under the solo tree (1,470 to 1,630 sat at 0.1 sat/vB); terms.md 4.2a's "never binds" is false here — options: refuse on receipt for every member count from 3 to min(target, 230); a vector-only second build below the floor; ask upstream to size its minimum by capacity — choice: refuse on receipt, every subtraction checked, no fallback; vectors at E1's twelve measured points (SOLO-F) — revisit if upstream changes its minimum or small channels are wanted.</code></li>
 <li><code>D-solospec-3 [CRITICAL] nSequence 1 on every pre-signed spend of a channel outpoint, the member's commitment and the release included — a sibling's commitment at 0xFFFFFFFE could take the shared last transaction's one TRUC child — options: nSequence 1, derived per factory from the saved record 54 independently by channel engine and signer, a mismatch refused; accept a bounded pin — choice: nSequence 1 (exit.md 5.5 mitigation 1; no cost, CN-5 already waits for confirmation); departure D3 narrowed — revisit never while the solo tree stands.</code></li>
-<li><code>D-solospec-4 [UNCLEAR] The end-date bid in a contest — owner question 7 open; owner approved (i) on 2026-12-17 before the free hold was shown — options: #295's six rules and four structural options — choice: none; exit.md 6.4a keeps (i) as the text in force, marked [OPEN: owner question 7], with the occupant limit of D-sololeaf-11 — revisit at the owner's answer.</code></li>
+<li><code>D-solospec-4 [OPTIONS] The end-date bid in a contest — DECIDED by the owner on 2026-12-17 ("i'm fine with c and having an option in the user's wallet"): rule (iv) — options: #295's six rules and four structural options — choice: (iv) in exit.md 6.4a step 3: by itself the wallet never spends more in total than o(r) at the moment of signing, never the host's share; more only by the person's action through local-api.md 16.3a, on a screen showing the cost and the wait first; saved leaf-pair factories stay on today's rule; the free hold of an away coinless member is stated, not removed — revisit if the free hold is seen in use, or if a structural option of #295 4.3d (a coin for the member) is wanted.</code></li>
+<li><code>D-solospec-10 [OPTIONS] The state and the call for the person's choice — the owner: "an option in the user's wallet"; #295 4.6 item 7: the screen says what is known, never days — options: a new Member record payout_hold with a preview/confirm pair (kind A, exact amount); reuse exit_step and exit_step_held_back — choice: the new record and calls: the latch, the highest pin rate and the choice must survive a restart, and an exact-amount confirm keeps "more only by the person's action" true when the holder raises its pin (the wallet never climbs past the confirmed amount) — revisit if the screen's tests show the preview expiring too fast at one block.</code></li>
+<li><code>D-solospec-11 [UNCLEAR] Fewer than two independent fee estimates at E — #295 4.6 item 2 asks for the highest of at least two servers not run by the host's operator; nothing says what happens with one — options: the anchor alone (spend nothing automatically); trust one server; the host's estimate — choice: the anchor alone, fail closed toward waiting; the person may still choose through 16.3a, whose preview refuses with estimate_missing — revisit if the program's server list makes two independent answers rare.</code></li>
 <li><code>D-solospec-5 [OPTIONS] The spare-liquidity records in a solo proposal — records 32 and 34 are required and the import's prefix build reads its CSV for leaf states it then drops — options: fix 32 at 144 and 34 empty; drop both from the proposal — choice: fixed at 144 and empty (one tree, one encoding; the record table unchanged) — revisit when stocks are specified.</code></li>
 <li><code>D-solospec-6 [OPTIONS] The opt-in host reserve — OD-16 (b): 2,337 sat at 10 sat/vB, which is C_leaf; under the solo tree C_factory is 3,235 in T1-4 — options: keep the reserve at C_leaf and show C_factory (the owner's figure); raise it to C_factory — choice: keep C_leaf, show both before joining; the owner may raise it (D-sololeaf-5) — revisit at the owner's answer.</code></li>
 <li><code>D-solospec-7 [OPTIONS] #298 — options: merge it for saved leaf-pair trees; close it; fold its limit and tests into solo-4 — choice: fold, and park #298 unmerged (the coordinator's act): its rule is (i′), not the approved (i), and it guards an output no new factory has — revisit if saved leaf-pair factories are allowed balances before solo-4 lands.</code></li>
@@ -8079,7 +8138,8 @@ payouts at E: the distribution (253 vB: 100,380 / 100,379 / 100,379 / 100,379);
 </ul></div></details>
 <details id="c15-9-what-this-pass-did-not-do"><summary>9. What this pass did not do</summary><div class="body"><ul>
 <li><strong>No product code.</strong> E1's test is not yet on any pushed branch; solo-2 brings it.</li>
-<li><strong>No bid rule</strong> (section 5).</li>
+<li><strong>No code for rule (iv)</strong>: its state, call and tests are specified (section 5, solo-4), not built.</li>
+<li><strong>No structural answer to the free hold</strong> (#295 4.3d): it is stated, not removed.</li>
 <li><strong>Shared slots</strong> are reserved, not specified: record 56 is refused in this stage (MT-79).</li>
 <li><strong>Payouts and commitments</strong> still have no second build (#508's oracle, piece B5), as in the leaf-pair tree.</li>
 <li><strong>The SOLO-X vectors are unsigned.</strong> BIP 341 digests and signatures are owed with the product builder's test.</li>

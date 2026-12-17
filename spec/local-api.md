@@ -51,6 +51,16 @@ Added in draft 5 (checked 2026-11-16 against the document itself):
 |---|---|---|
 | HTML workers | HTML Living Standard, "Shared workers and the `SharedWorker` interface", https://html.spec.whatwg.org/multipage/workers.html | The constructor is `constructor((TrustedScriptURL or USVString) scriptURL, …)`, and its first step gets a Trusted Type compliant string for `TrustedScriptURL` with the sink name "SharedWorker constructor". Under the pages' `require-trusted-types-for 'script'; trusted-types 'none'` (5.4) no policy can make a `TrustedScriptURL`, so a page cannot create a shared worker; hence 10.3 has none |
 
+## Changes, 2026-12-17: ending a held payout by choice, solo tree (owner question 7, rule (iv))
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane: it lets the person spend above the automatic ceiling. Not itself reviewed; the code is not yet built (`docs/design-2026-12/SOLO-TREE.md` 6, solo-4). The owner decided on 2026-12-17 that by itself the wallet never spends more in total than the ordinary fee at that moment, and more only by the person's own action on a screen that shows the cost and the wait first (`exit.md` 6.4a step 3).
+
+| Change | Where |
+|---|---|
+| New attention code `exit_payout_held`: a solo-tree payout held at E by a competitor or an occupant | 11.4 |
+| New calls `GET /api/v1/factories/{id}/exit/held`, `POST …/exit/end-hold/preview` and `POST …/exit/end-hold` (kind A) | 16.3a |
+| `exit_step_held_back` stays for saved leaf-pair factories only | 11.4 |
+
 ## Changes, 2026-12-16: the exit-cost display (owner decision OD-16 (b))
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** FAST lane: display only. Not itself reviewed. Owner decision OD-16 (b), 2026-12-13: no host reserve by default in K = 1 leaves, and the member is shown its exit cost before joining (`terms.md` 4.2a "The display"; `exit.md` 5.10; `docs/design-2026-12/SPARE-LIQUIDITY.md` 6). No fee rule, budget, bid, fit or reserve changes: `max_exit_cost_sat` still compares `worst_sat`, and nothing here is declared to the host.
@@ -1983,7 +1993,8 @@ The example shows a 1.0.0 member with a live channel. **In Slice 1**, which has 
 | `exit_needs_fee_coin` | important while `leave_by` is more than `WARN_LEAD` away, `at_risk` after | `factory_id`, `fee_sat_estimate`: the path would not confirm at the mempool floor with anchor-only children and there is no on-chain coin (`spec/exit.md` 6.5) | 1.0.0 |
 | `payments_stopped_for_exit` | important | `factory_id`, `since_height`: `payments_stop_at` reached (`spec/exit.md` 4.4) | 1.0.0 |
 | `exit_step_late` | at_risk | `factory_id`, `step`, `due`, `helps` (`add_fee_coin`, `keep_app_running`): a step not confirmed by its `step_due` | 1.0.0 |
-| `exit_step_held_back` | at_risk | `factory_id`, `step`, `outbid_sat`: another party's child on the step's anchor that the member cannot out-pay (`spec/exit.md` 6.4 rule 5) | 1.0.0 |
+| `exit_step_held_back` | at_risk | `factory_id`, `step`, `outbid_sat`: another party's child on the step's anchor that the member cannot out-pay (`spec/exit.md` 6.4 rule 5); saved leaf-pair factories only (a solo-tree factory raises `exit_payout_held`) | 1.0.0 |
+| `exit_payout_held` | at_risk | `factory_id`, `payout_txid`, `contest` (`competitor`\|`occupant`), `since_height`, `held_until_sat_vb` (Z: about where the holder's highest pin sits), `end_now_sat` (Y, or `null` when ending now is above 25% of the payout), `spent_by_itself_sat`: a solo-tree payout held at E; the wallet waits and spends at most the ordinary fee by itself (`spec/exit.md` 6.4a step 3). Cleared when the payout confirms. Replaces `exit_step_held_back` for solo-tree factories | The solo tree's code (solo-4) |
 | `exit_fee_budget_reached` | act_now | `factory_id`, `due` (the step's due), `budget_sat` | 1.0.0 |
 | `exit_missed` | at_risk until seen | `factory_id`, `amount_lost_sat`: H_leaf + 1 passed without the commitment buried, and the host swept | 1.0.0 |
 | `funding_double_spent` | at_risk until seen | `factory_id`, `amount_lost_sat`: a funding input of a live factory spent by another buried transaction; the tree is void (`ended_how = void_funding`) | 1.0.0 |
@@ -3066,6 +3077,18 @@ The child spends the handle whole back to the wallet's own change chain. While a
 **The one list of step kinds and states** (`spec/exit.md` 2 cites it; cross-spec review D11). `kind`: `tree`, a fixed kickoff (the bundle's kind 1); `leaf_kickoff`, the leaf's kickoff (kind 2); `leaf`, the leaf transaction (kind 3); `channel`, the member's commitment (never in the bundle); `sweep`, the member's own sweeps and payment claims after the commitment; design 2 (S4, 2026-12-08; required by `spec/exit.md` 10.2): `payout`, a payout on a shared output (the bundle's kind 4), and `distribution`, the distribution transaction (kind 5). `state`: `pending`, the exit has not reached the step; `waiting`, reached, but its parent is not yet confirmed by any server, so it cannot be sent; `due`, its parent is confirmed and it is to be sent now; `sent`; `confirmed`; `buried`.
 
 `fee_cover` is how the API reports "coins for fees": no reserve is required or recommended in 1.0.0 (decision 6), but leaving alone still pays fees. Its exact rule against `safety-rule.md` C3 is **(open; critique H.7)**.
+
+### 16.3a Ending a held payout by choice (solo tree; 2026-12-17)
+
+For a solo-tree factory (`spec/exit.md` 6.4a step 3, rule (iv), owner 2026-12-17). The wallet by itself spends at most the ordinary fee o(r) on a payout; these calls are the person's only way to spend more. A host factory gets `host_factory`. Saved leaf-pair factories keep 16.3 and `exit_step_held_back`.
+
+| Call | Release | Request | Answer | Errors |
+|---|---|---|---|---|
+| `GET /api/v1/factories/{id}/exit/held` | The solo tree's code (solo-4) | | `{ "held": [ { "payout_txid", "kind": "tree"\|"channel"\|"distribution", "contest": "competitor"\|"occupant", "since_height", "held_until_sat_vb", "ordinary_fee_sat", "spent_by_itself_sat", "you_get_sat": { "if_you_wait", "if_you_pay_now" } } ] }`; `you_get_sat` needs b (`gz_xe_set_owed`) and is `null` until the program tells it | `host_factory` |
+| `POST /api/v1/factories/{id}/exit/end-hold/preview` | solo-4 | `{ "payout_txid" }` | `{ "preview_id", "payout_txid", "end_now_sat", "ordinary_fee_sat", "limit_sat", "possible", "held_until_sat_vb", "estimate_sat_kvb", "servers": 2, "expires_height", "plain": "…" }`. `end_now_sat` is Y, what a child must take from the member's output to end the hold at once at the estimate; `limit_sat` is 25% of the payout; `possible` is false when Y is above it, and the plain text then says the hold cannot be ended now. The plain text states the wait first: "Held until fees fall to about Z sat/vB, at no cost to your balance. Or pay Y sat now from this payout." It never names a number of days. Expires at the next block | `host_factory`, `not_held` (no contest recorded on that payout), `estimate_missing` (fewer than two servers not run by the host's operator answered) |
+| `POST /api/v1/factories/{id}/exit/end-hold` | solo-4 | `{ "request_id", "preview_id", "confirm": "end_hold", "confirm_amount_sat", "passphrase": "…" }` (4.8, kind A) | `202`, the payout's entry of `GET …/exit/held` with `chosen_sat`. The wallet signs one child on that payout taking exactly `confirm_amount_sat` from the member's output (the anchor and the own output), records the choice in `payout_hold` and the spend in `exit_spend` (`what` 5) in one batch before its first broadcast. It never spends above `confirm_amount_sat` on that payout: if the holder raises its pin above it, the attention code returns and the person is asked again | `preview_expired`, `confirm_mismatch` (`confirm_amount_sat` is not the preview's `end_now_sat`), `not_held` (the payout confirmed or the contest ended; nothing spent), `not_possible` (above `limit_sat`), `wrong_passphrase`, `wallet_restoring` |
+
+A start after a confirm reads the choice back from `payout_hold` and neither asks again nor spends it twice. Tests RS-3g (`docs/design-2026-12/SOLO-TREE.md` 6).
 
 ### 16.4 Moving to the next factory
 
