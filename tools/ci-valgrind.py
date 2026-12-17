@@ -8,8 +8,9 @@ used by ci.yml's valgrind shards and by agent-run.yml, so an agent's run is
 CI's. --shard and --manifest go to valgrind-tests.py (the shards are split by
 the measured times in tools/valgrind-weights.json). The 1,000-seed simulator
 run takes over eight minutes under valgrind; 200 seeds of the same length
-here, all 1,000 in every other build. So for the payee's 1,000 receipts on one
-channel: 47 minutes by itself under valgrind, 200 receipts here. storage_vector_e2r (Argon2id at 256 MiB)
+here, all 1,000 in every other build. The payee's 1,000 receipts on one channel
+took 47 minutes by itself: 200 receipts here, all 1,000 in the gcc build's shard
+"serial" and in the deep checks. storage_vector_e2r (Argon2id at 256 MiB)
 is E2's code at more memory and is always left out. The signing sections run
 their "tiny" sets (every path, fewer seeds) and the engine fuzzer a short run:
 the full sets take hours here.
