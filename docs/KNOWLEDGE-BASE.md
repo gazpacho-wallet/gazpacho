@@ -1,6 +1,6 @@
 # Gazpacho knowledge base
 
-The single place to start. It gathers what has been learned and decided, says how sure we are of each thing, and points to the document that holds the detail. Updated 2026-11-12. Update it whenever a decision is made or a fact is checked.
+The single place to start. It gathers what has been learned and decided, says how sure we are of each thing, and points to the document that holds the detail. Updated 2026-11-12; section 9 added 2026-12-17. Update it whenever a decision is made or a fact is checked.
 
 ## 1. Where everything is
 
@@ -17,6 +17,7 @@ The single place to start. It gathers what has been learned and decided, says ho
 | Reviews, and the ledger of every review round | `reviews/README.md` |
 | What is still undecided | `OPEN-QUESTIONS.md` |
 | The spare (the host's liquidity stock in a leaf): what it is for, how it works, who pays on every path, OD-16 (b) | `design-2026-12/SPARE-LIQUIDITY.md` |
+| End-date races: which outputs two parties can spend after the end date, what is at stake, and what each fee bid risks | Section 9 below |
 | How a factory forms | `LOBBY.md`, with research in `LOBBY-research.md` |
 | Lightning nodes a host can link to | `HOST-NODES.md` |
 | Public chain servers found to answer, and how they are used | `CHAIN-SERVERS.md` |
@@ -66,7 +67,7 @@ From ZmnSCPxj's posts on Delving Bitcoin (topics 1143 and 1242) as read in earli
 - The host funds everything. Members start at zero and are paid in over Lightning.
 - A tree of pre-signed transactions gives each member an exit that needs nobody's help.
 - Upper layers can be re-signed to move the host's spare liquidity between members. Leaves near the bottom need only a few members online to change.
-- When a factory expires, members are meant to receive everything and the host nothing ("inversion of the timeout default"), which makes keeping the service running the host's financial duty.
+- When a factory expires, members are meant to receive everything and the host nothing ("inversion of the timeout default"), which makes keeping the service running the host's financial duty. That applies to what the host has not resolved by then: an on-time host closes, rotates or forces members out before the end date and keeps its money. After the end date a late host's transactions and the members' payouts are both valid on the same outputs. The designer signs both on purpose; the race is his penalty on a late host, not a contest over a member's balance (section 9, checked first-hand 2026-12-17).
 - Factories last about 30 days plus about 3 days of winding down. A new one starts daily. Members move to a new factory by paying across over Lightning.
 - A payment's final deadline must be at least the tree's total exit delay plus a margin.
 - Arity 2 is suggested near the leaves, wider higher up, and fixed (stateless) near the root.
@@ -207,3 +208,43 @@ Newest first within each area. The date is when the owner decided.
 - Test transactions use a fee rate of 0.1 satoshi per virtual byte to preserve test coins (owner's instruction, 11 Nov). Anchor outputs for adding fees later are an accepted option. If a transaction at that rate does not spread, find out why before paying more.
 - Nothing is posted publicly, and nothing public is started, without the owner's say.
 - The build server allows each agent one SSH connection per 60 seconds. Long jobs (mutation runs, scale checks) are started detached and their results read later, not held open over a connection. (Found 12 Nov)
+
+## 9. End-date races: who can spend what, and what is at stake
+
+Added 2026-12-17 (job kbclean). Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Checked first-hand against the designer's posts (`delvingbitcoin.org/raw/1143/26`, `/1143/16`, `/1242/1`, fetched 2026-12-17, cited as [S topic/post:line]) and against the exit engine on main (`core/exit/exit_engine.c`, `core/gazpacho/include/gazpacho/feecap.h`). Nothing here changes a rule; the rules are in `spec/exit.md` 3.1, 5.4, 6.4 and `spec/terms.md` 4.2a.
+
+**The short version.**
+- **Two valid spends of one output after the end date E are the designer's intent, not an accident.** Instead of the host's `L & CLTV` branch, "the signatories sign an `nLockTime`d transaction that sends the funds to the clients", so each such output has "***two*** transactions signed" [S 1143/26:11-14]. He applies the same to the channel itself: the timeout transaction competes with the host's commitment and so "forces the LSP to publish its commitment transaction before the end-of-lifetime" [S 1242/1:424-442].
+- **The race is a penalty on a late host.** "the LSP ***must*** initiate the unilateral exit itself, *and* pay for the confirmation of those nodes, or else it risks loss of all funds still locked in that part of the sub-tree" [S 1143/26:18]. He expects members to win it from their own outputs: "they can trivially fee-bump this alternate timeout transaction to any level" [S 1143/26:16]. A punctual host has finished before block E + 1 (`spec/exit.md` 4.4), and then nothing overlaps.
+- **A member's balance b is safe whoever wins an end-date race**, before its own fees: the host's path ends in its current commitment, which pays b, and the payouts pay at least the capacity. What changes hands is the late host's penalty: the capacity less b, the spare, and the pre-signed fees saved [R; `spec/exit.md` 4.4 "Whom the end date deters"; `THREAT-MODEL-2.md` B-28].
+- **Only two contests are over the member's own money**, and both are Lightning's own: a revoked host commitment (answered by the penalty within the watch interval) and an incoming payment's output on chain (the claim against the host's timeout, where replacement cycling applies).
+- **The spare is the host's money in substance**, its liquidity stock [S 1242/1:173]. A member receives it only as part of a late host's penalty. Under spare rule 1 it is 799 sat, of which its payout pays 546 (`spec/terms.md` 4.2a); under rule 0, which the builder still uses until B0-3 is built, it copies the channel (100,253 sat in T1-4), which is what made its race worth fighting.
+
+**The table.** T1-4 (4 members, `channel_sat` 100,000, depth 2, R = 0.1 sat/vB), spare rule 1 unless stated. "Bids against" says what a member's fee bid in that race can cost it, from the code on main.
+
+| # | Output | Spend 1 (who, from when) | Spend 2 (who, from when) | Both valid when | At stake | Designer has it? | Member's bid on main | Bids against |
+|---|---|---|---|---|---|---|---|---|
+| O1 | Funding output | Root kickoff (anyone holding it, any time) | Distribution transaction (any member, block E + 1) | After E, nothing published | The members' surplus above their capacities: the host's penalty | Yes [S 1242/1:331-332, :351-384] | The distribution or payout package; its child at most the gain over the next payout down (`pay_gain`), a few hundred sat | The penalty only |
+| O2 | A kickoff output into a child kickoff | Child kickoff (any time) | Its payout (block E + 1) | After E, the host stopped part way | The same | Yes on fixed levels, "at each transaction output of the tree" [S 1242/1:351]; none where a kickoff feeds a replaceable state [S 1242/1:692]. 1.0.0 has no replaceable states | As O1 | The penalty only |
+| O3 | Leaf kickoff output (K = 1) | Leaf transaction (host or member, any time) | Kickoff payout (the member, block E + 1; OD-1 (a), `KICKOFF-PAYOUT.md`) | After E, the host published down to the leaf kickoff and stopped, or races late | 101,056 − b, the host's penalty: if the leaf transaction wins the member still gets at least b | Disputed: a deviation from his timed construction [S 1242/1:692]; his timeout-sig-tree rule [S 1242/1:351] for 1.0.0's fixed leaf (`INVERSION-PLACEMENT.md` 0). Q-KB-4 | Ceiling a quarter of the **whole** payout, 25,264 (`pay_vs_leaf`); the fee cap judges it against 101,056 − b (D-b012-14) | **The penalty, and in two cases the member's own balance:** with b known to the engine, only when b > 91,069 (the penalty is then below the 9,987-sat bid the fee cap allows), by at most the cap less the penalty; for 75,792 < b ≤ 91,069 a bid above the penalty is over the cap and the person is asked. With b unknown to the engine (after a start, until the channel tells it), when b > 75,792, up to 25,264, over the cap too. Q-KB-1 |
+| O4 | Channel output | Host's current commitment (any time) | Channel payout (the member, block E + 1) | After E, the host forces late | 100,000 − b, the host's penalty: the commitment pays b | Yes [S 1242/1:424-442] | At most the gain, payout less b (`pay_gain`, K_CHAN); none while b is unknown | The penalty only (up to all of it, unasked over the cap: Q-KB-3) |
+| O5 | The spare | Host alone, 144 blocks after the leaf transaction confirms | Spare payout (the member, block E + 1) | Only when the leaf transaction confirmed after E − 144: a late host | The spare: 546 (rule 1); 100,000 (rule 0) | Yes: the stock is `A&B&L or (L&CSV)` and a timeout transaction splits it among clients [S 1242/1:722-731, :802-816; 1242/1:615] | From the spare payout's own output, at most a tenth of it (`pay_stuck`; D-b012-26 to 28): 9,999 under rule 0, never under rule 1 (its cap, 54, is below the 351-sat floor of `pay_stuck`) | The spare only, never b. Q-KB-2 |
+| O6 | Channel output, old state | A revoked host commitment (any time) | The member's penalty | Whenever the host cheats | **The member's own money** | Lightning itself | Pre-signed penalty rungs; live re-sign when unlocked (`spec/exit.md` 5.4 P1) | Its own money, by necessity |
+| O7 | An incoming payment's output on chain | Member's claim with the secret | Host's timeout claim, after the payment's deadline | When a payment in flight goes on chain | **The member's own money** (the payment); replacement cycling | Lightning itself | Proposed only (#260, open): 25% of the stake, 90% once late (`spec/exit.md` 5.4) | Its own money, by necessity (Q-KB-5) |
+| O8 | Every 240-sat P2A anchor | Anyone | Anyone | Always | No value; time (a pin delays) | Yes, the design relies on keyless anchors | The anchor-only child, or the own-output bump | Time only |
+
+A cooperative close or a rotation before E needs everyone's signature, so it is never signed against anyone.
+
+**Misreadings to avoid** (each corrected where it appeared, listed in the pull request that added this section):
+- "The designer intends no two valid spends of one output." Wrong: see O1, O2, O4, O5. What he excludes is an end-date spend on a kickoff output that feeds a replaceable state [S 1242/1:692].
+- "Fee wars over the member's own balance are inherent to the design." Wrong: end-date races are over the host's penalty; only O6 and O7 contest the member's money. One of our own rules can still spend the member's balance at O3 (Q-KB-1).
+- "The spare is the member's money." Wrong: it is the host's stock; a member gets it only from a late host. Under rule 1 it is 546 sat at its payout.
+- "The host has nothing to gain from stalling at the end date." Wrong: it keeps its penalty if its own transactions confirm first (`spec/exit.md` 5.5, corrected).
+- "The member then claims at least its capacity" when the host races (`THREAT-MODEL-2.md` B-12, corrected): at least b; the capacity only if no host commitment confirms.
+
+**Open questions for the owner (rule level; nothing changed here).**
+- **Q-KB-1.** The kickoff payout's bid ceiling is a quarter of its whole value (`spec/exit.md` 6.4 step 2; `KICKOFF-PAYOUT.md` 4 (a)), not of the host's penalty (101,056 − b). It spends the member's own balance unasked in two cases. With b known to the engine: only for b > 91,069 (101,056 less the 9,987-sat bid the 10,000-sat fee cap leaves after the payout's 13-sat fee), and by at most 9,987 − (101,056 − b); for 75,792 < b ≤ 91,069 any bid above the penalty is over the cap and not below it, so the person is asked (FC-3). With b unknown to the engine (after a start, until the channel tells it): for b > 75,792, up to 25,264, over the cap too, since the fee cap then judges against the whole payout. (Corrected in review rev288a M1.) Bound it by the penalty (the owner page's A1 (a))?
+- **Q-KB-2.** The spare's climbing bid (D-b012-26, -27, -28) spends up to 9,999 sat unasked to win a rule-0 spare and is inert under rule 1. Remove it once rule 1 is built (Decision C on the owner's page), or bound it by A1?
+- **Q-KB-3.** At O4 (and O1, O2) the bid may reach the whole penalty, unasked over the fee cap while below it (FC-2): up to 69,999 sat to win a 70,000 penalty at b = 30,000, leaving the member about b. No member money is lost, but sats are burned for little. A share limit (A1)?
+- **Q-KB-4.** Is the kickoff payout a deviation from the designer or his rule for a fixed leaf? `KICKOFF-PAYOUT.md` 2 and `INVERSION-PLACEMENT.md` 0 read it differently; the mechanics do not depend on it.
+- **Q-KB-5.** #260's 25% / 90% budget for payment claims is the one deliberate bid against the member's own money (Decision D on the owner's page).
