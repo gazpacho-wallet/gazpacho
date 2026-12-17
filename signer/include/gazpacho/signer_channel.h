@@ -276,17 +276,19 @@ gz_sg_err_t gz_sg_ch_sign_other(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_
 gz_sg_err_t gz_sg_ch_complete(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, uint64_t n,
                               const uint8_t their_psig[GZ_SG_CH_PSIG_LEN], uint8_t sig[64], uint8_t txid[32]);
 
-/* 10.1, 10.3a (SL2-B6b): sign every penalty of the host's revoked
+/* 10.1, 10.3a (SL2-B6b, SL2-B6c): sign every penalty of the host's revoked
  * commitment of state `st` (its pcp_host the revoked number's point), with
  * the revocation private key of that number: BOLT 3's
  *   rb_secret x SHA256(rb || pcp) + secret x SHA256(pcp || rb),
  * rb this member's revocation basepoint (CH-18, current epoch). The signer
- * builds the penalties itself (gz_ch_penalties: one rung each at
- * penalty_rate, paying only the bound payout_script) and checks every
- * signature before it returns. Member only (GZ_SG_E_KIND). Refused:
+ * builds the penalties itself (gz_ch_penalties: the ladder profile's rungs,
+ * their rates and locks fixed in code, no fee above half the swept value,
+ * paying only the bound payout_script) and checks every signature before it
+ * returns. Member only (GZ_SG_E_KIND). Refused:
  *   - CH-1 or the member's own basepoints, as sign_other   GZ_SG_E_OUTPOINT, GZ_SG_E_KIND
  *   - `secret` not the secret of st->pcp_host (CH-23)       GZ_SG_E_SECRET
- *   - no payout_script bound, a state that does not build   GZ_SG_E_ARG
+ *   - no payout_script bound, a state that does not build,
+ *     or one outside the ladder profile                     GZ_SG_E_ARG
  * `out` holds GZ_CH_MAX_PENALTY entries; `n` receives the count. */
 gz_sg_err_t gz_sg_ch_penalties(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, const uint8_t secret[32],
                                gz_ch_penalty_signed_t *out, uint32_t *n);

@@ -184,9 +184,11 @@ static void test_sizes(void)
     /* A member's exit engines and channel part fit the same share (a host's channel part watches nothing). */
     CHECK(GZ_NODE_EXIT_WATCHES + CHP_MAX_WATCHES <= GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES);
     /* qrstack M-1: a channel's slots hold its funding output and every penalty input of a breach with the most
-     * payments, with the locked watcher's claims counted apart: claims never take a live penalty's slot. */
-    CHECK(CHP_CH_WATCHES == 1u + GZ_CH_MAX_PENALTY + CHP_LWC_MAX);
-    CHECK(CHP_MAX_WATCHES == GZ_NODE_MAX_CHANNELS * (1u + GZ_CH_MAX_PENALTY + CHP_LWC_MAX));
+     * payments, with the locked watcher's claims counted apart: claims never take a live penalty's slot. Under the
+     * ladder profile (10.3a) a ladder's rungs share their input's slot (watch_outpoint keys on the outpoint): the
+     * to_local, and each payment's output and its HTLC transaction's. */
+    CHECK(CHP_CH_WATCHES == 1u + 1u + 2u * GZ_CH_MAX_PENDING + CHP_LWC_MAX);
+    CHECK(CHP_MAX_WATCHES == GZ_NODE_MAX_CHANNELS * (1u + 1u + 2u * GZ_CH_MAX_PENDING + CHP_LWC_MAX));
     CHECK(GZ_NODE_MAX_WATCHES <= 1024);        /* the program's chain worker holds 1024 (GZP_MAX_WATCHES, P5) */
 }
 

@@ -3,7 +3,10 @@
  * one entry; chanpart.c's room() refuses every message but a revocation once
  * gz_chw_room(f, 2) fails. Asserted: a channel takes at least 1,000
  * revocations at zero payments, and at least 1,000 with two payments in
- * flight at each (five penalties each). */
+ * flight at each. Under the ladder profile (spec/channel.md 10.3a, SL2-B6c)
+ * an entry is what the member really holds: the to_local's four rungs (the
+ * script path, 297 bytes each), and per payment one first-stage rung and
+ * four second-stage rungs (the key path, 166 bytes each): 4 and 14 rungs. */
 #include "gazpacho/channel_watch.h"
 #include "../check.h"
 
@@ -12,32 +15,63 @@
 
 static gz_chw_file_t F;
 
-static uint32_t revocations_until_frozen(uint32_t per_entry)
+/* One rung of a ladder: a one-input segwit transaction's first 48 bytes
+ * (version, marker and flag, the outpoint, nSequence) as the file's shape
+ * check reads them, at its real signed length. */
+static void rung(gz_ch_penalty_signed_t *q, uint8_t target, uint8_t htlc, const uint8_t prev[32], uint32_t vout,
+                 uint32_t k, uint16_t len)
+{
+    uint32_t seq = k == 0 ? 0xFFFFFFFFu : 39u * k;
+    memset(q, 0, sizeof *q);
+    q->target = target;
+    q->htlc = htlc;
+    q->len = len;
+    memcpy(q->prev_txid, prev, 32);
+    q->prev_vout = vout;
+    q->in_value = 100000;
+    q->vsize = 150;
+    q->fee = 1500u << k;   /* 10, 20, 40, 80 sat/vB: rising, at most half */
+    q->out_value = q->in_value - q->fee;
+    q->raw[0] = 3;
+    q->raw[5] = 1;
+    q->raw[6] = 1;
+    memcpy(q->raw + 7, prev, 32);
+    q->raw[39] = (uint8_t)vout;
+    q->raw[44] = (uint8_t)seq;
+    q->raw[45] = (uint8_t)(seq >> 8);
+    q->raw[46] = (uint8_t)(seq >> 16);
+    q->raw[47] = (uint8_t)(seq >> 24);
+    q->raw[48] = (uint8_t)k;
+}
+
+static uint32_t revocations_until_frozen(uint32_t payments)
 {
     static gz_ch_penalty_signed_t p[GZ_CH_MAX_PENALTY];
-    uint8_t funding[32];
-    uint32_t i, k;
+    uint8_t funding[32], commit[32], htx[32];
+    uint32_t i, k, h, n;
     memset(funding, 0xf0, 32);
     gz_chw_init(&F, funding, 0);
     for (i = 0; gz_chw_room(&F, 2); i++) {
-        memset(p, 0, sizeof p);
-        for (k = 0; k < per_entry; k++) {
-            p[k].target = k == 0 ? 0 : (k % 2 ? 1 : 2);
-            p[k].htlc = (uint8_t)(k / 2);
-            p[k].len = 100;
-            p[k].prev_txid[0] = (uint8_t)i;
-            p[k].prev_txid[1] = (uint8_t)(i >> 8);
-            if (p[k].target == 2) p[k].prev_txid[2] = (uint8_t)(k + 1);
-            p[k].raw[0] = (uint8_t)k;
+        memset(commit, 0, 32);
+        commit[0] = (uint8_t)i;
+        commit[1] = (uint8_t)(i >> 8);
+        n = 0;
+        for (k = 0; k < GZ_CH_LADDER_RUNGS; k++) rung(&p[n++], 0, 0, commit, 0, k, 297);
+        for (h = 0; h < payments; h++) {
+            rung(&p[n++], 1, (uint8_t)h, commit, 2 + h, 0, 166);
+            memcpy(htx, commit, 32);
+            htx[2] = (uint8_t)(h + 1);
+            for (k = 0; k < GZ_CH_LADDER_RUNGS; k++) rung(&p[n++], 2, (uint8_t)h, htx, 0, k, 166);
         }
-        if (gz_chw_add(&F, i, p, per_entry) != GZ_CHW_OK) break;
+        if (gz_chw_add(&F, i, p, n) != GZ_CHW_OK) break;
     }
+    CHECK(!gz_chw_room(&F, 2));   /* ended by the room, never by a refused add */
     return i;
 }
 
 int main(void)
 {
-    uint32_t zero = revocations_until_frozen(1), two = revocations_until_frozen(5);
+    uint32_t zero = revocations_until_frozen(0), two = revocations_until_frozen(2);
     printf("revocations before the channel freezes: %u at zero payments, %u with two payments in flight\n", zero, two);
     CHECK(zero >= 1000);
     CHECK(two >= 1000);

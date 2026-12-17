@@ -7,13 +7,14 @@
  * output asks for.
  *
  *   - The funding output (the leaf's output 0, CN-1) spent by a revoked host
- *     commitment: every penalty of that commitment on its to_local and its
- *     payment outputs is broadcast at once, and each payment output is
+ *     commitment: every rung of that commitment's ladders on its to_local
+ *     and its payment outputs is broadcast, lowest first (a rung is refused
+ *     by the chain until its BIP 68 lock, 10.3), and each payment output is
  *     watched, so that the host's HTLC transaction, if it wins the race,
  *     meets its second-stage penalty.
  *   - A watched payment output of a revoked commitment spent by its HTLC
- *     transaction (the fixed txid the member journaled in S1): that output's
- *     second-stage penalty is broadcast.
+ *     transaction (the fixed txid the member journaled in S1): every rung of
+ *     that output's second-stage ladder is broadcast, lowest first.
  *   - The funding output spent by a commitment that is not revoked (the
  *     host's latest or the one before it while its revocation is still owed,
  *     or the member's own): a payment claim per payment output, for the
@@ -33,15 +34,20 @@
 extern "C" {
 #endif
 
-/* The penalty file's bounds (rev2nd200 M-2): a channel takes at least 1,000
- * revocations with two payments in flight at each (1,004), and 4,094 at
- * zero payments, before gz_chw_room refuses (the member then fails closed).
- * A penalty keeps its fixed fields here and its signed bytes in an arena, at
- * their own length. The penalty file's own storage (SL2-B7) replaces the
- * bound with a disk one. */
+/* The penalty file's bounds (rev2nd200 M-2), raised for the ladder
+ * profile (10.3a, SL2-B6c): a revocation with no payment takes 4 rungs
+ * (about 1,190 bytes), one with two payments above 44,400 sat 14 (about
+ * 2,850). At these bounds a channel takes at least 1,000 revocations either
+ * way before gz_chw_room refuses (the member then fails closed: no step
+ * that may sign); tests/channel/test_rev2nd200.c asserts both. The
+ * composite node holds its four files apart from the channel part
+ * (core/node/internal.h sg_mem_t.files), each below the isolation check's
+ * 0x900000 bytes. The penalty file's own storage (SL2-B7) replaces the
+ * bound with a disk one. A penalty keeps its fixed fields here and its
+ * signed bytes in an arena, at their own length. */
 #define GZ_CHW_MAX_ENTRIES 4096u          /* revoked host commitments held */
-#define GZ_CHW_MAX_PEN 5120u              /* their penalties, together */
-#define GZ_CHW_RAW_BYTES (1024u * 1024u)  /* their signed bytes, together */
+#define GZ_CHW_MAX_PEN 14336u             /* their penalties (rungs), together: 1,024 x 14 */
+#define GZ_CHW_RAW_BYTES (3u * 1024u * 1024u)  /* their signed bytes, together */
 
 typedef enum {
     GZ_CHW_OK = 0,
@@ -124,7 +130,7 @@ typedef struct {
     uint8_t hash[32];                /* CLAIM: payment_hash */
 } gz_chw_act_t;
 
-#define GZ_CHW_MAX_ACT (2u * GZ_CH_MAX_HTLC + 1u)
+#define GZ_CHW_MAX_ACT (GZ_CH_LADDER_RUNGS + 2u * GZ_CH_MAX_HTLC)
 
 typedef struct {
     uint8_t what;                    /* GZ_CHW_* */

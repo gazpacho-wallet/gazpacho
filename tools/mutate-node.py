@@ -39,7 +39,9 @@ TESTS = ["node", "node_route", "node_conns", "node_timers", "node_handoff", "nod
          "core/channel/channel_engine",   # SL2-B9 B9-5: the opening's order and S5 (chan_engine.c)
          "feecap",   # B0-10: the fee cap's rules (gazpacho/feecap.h)
          "core/payment/payment_ext",   # Slice 5 piece 1: the wider network's signed quote (gazpacho/payment_ext.h)
-         "core/payment/payment_hnode"]   # Slice 5 piece 2: the host's node port and its rules (gazpacho/host_node.h)
+         "core/payment/payment_hnode",   # Slice 5 piece 2: the host's node port and its rules (gazpacho/host_node.h)
+         "core/channel/channel_ladder", "core/channel/channel_penalty", "core/channel/channel_pfile",   # SL2-B6c: the ladders
+         "core/payment/payment_payer"]   # SL2-B6c: the payer's cap of 4 pending (too_many_pending)
 TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
 
 

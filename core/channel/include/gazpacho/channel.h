@@ -28,7 +28,8 @@ typedef enum {
     GZ_CH_OK = 0,
     GZ_CH_E_ARG,        /* NULL, a count or amount out of range, an unknown side */
     GZ_CH_E_KEY,        /* a malformed public key, or a derivation that fails */
-    GZ_CH_E_PROFILE,    /* outside the Slice 2 profile (10.3a): penalty_rate below htlc_protect_rate */
+    GZ_CH_E_PROFILE,    /* outside the ladder profile (10.3a): penalty_rate not htlc_protect_rate, W too short
+                           for the locks, or more pending payments than GZ_CH_MAX_PENDING */
     GZ_CH_E_BALANCE,    /* the balances and payments exceed the funding amount */
     GZ_CH_E_FLOOR,      /* the host's output would fall below its floor (7.1, L10) */
     GZ_CH_E_SIG,        /* a signature that does not verify under SIGHASH_ALL (CN-12, CN-14) */
@@ -47,7 +48,7 @@ typedef enum {
 #define GZ_CH_SEQ_MEMBER 0xFFFFFFFEu    /* the member's commitment's input */
 #define GZ_CH_SEQ_HTLC 0x00000001u      /* an HTLC transaction's input (5.1) */
 #define GZ_CH_SEQ_CHILD 0xFFFFFFFDu     /* an anchor-only child's input (4.4) */
-#define GZ_CH_MAX_HTLC 24u              /* 12 each way (7.5) */
+#define GZ_CH_MAX_HTLC 24u              /* the builders' room (the vectors' 12 + 12); a channel holds 4 + 4 (7.5) */
 #define GZ_CH_MAX_AMOUNT 2100000000000000ull
 
 /* ---- a transaction, sized for the channel's own ---- */
@@ -280,14 +281,40 @@ gz_ch_err_t gz_ch_htlc_finalize(const secp256k1_context *ctx, const gz_ch_commit
 gz_ch_err_t gz_ch_htlc_anchor_child(const gz_ch_htlc_tx_t *h, gz_ch_tx_t *child, uint64_t *vsize);
 
 /* ---- the member's penalties against a revoked host commitment (10.3,
- * 10.3a; SL2-B6b) ---- */
+ * 10.3a; SL2-B6b, SL2-B6c) ---- */
 
-#define GZ_CH_MAX_PENALTY (1u + 2u * GZ_CH_MAX_HTLC)
+/* The ladder profile (10.3a; owner 2026-12-17, the pensize study's option 7):
+ * four levels on targets 0 and 2, one on target 1 (best effort, exit.md P5),
+ * at most 4 pending payments each way. Built on tentative owner decisions
+ * (2026-12-07). */
+#define GZ_CH_LADDER_RUNGS 4u           /* R_rungs on targets 0 and 2 */
+#define GZ_CH_LADDER_T1_RUNGS 1u        /* target 1: rung 0 alone */
+#define GZ_CH_LADDER_RATES_INIT {GZ_CH_PROTECT_RATE, 20000u, 50000u, 200000u}   /* sat/kvB, rung 0 first */
+#define GZ_CH_MAX_PENDING 8u            /* untrimmed payments on one commitment: 4 each way (7.5) */
+/* exit.md 5.4: L = send_by_delta - ceil(A/2), send_by_delta = W - B - A - M,
+ * at exit.md 4.3's constants (B 3, A 6, M 14; gz_exit_signet). */
+#define GZ_CH_LADDER_BAM 23u            /* B + A + M */
+#define GZ_CH_LADDER_RUSH 3u            /* ceil(A/2) */
+#define GZ_CH_MAX_PENALTY (GZ_CH_LADDER_RUNGS + GZ_CH_MAX_PENDING * (GZ_CH_LADDER_T1_RUNGS + GZ_CH_LADDER_RUNGS))
 #define GZ_CH_PENALTY_RAW 400u
+
+/* exit.md 5.4's L for a channel whose host commitments carry delay W; 0 when
+ * W is too short for the profile's locks (L below R_rungs - 1). */
+uint32_t gz_ch_ladder_L(uint32_t W);
+
+/* 11.2: state_blob_size under the profile: the header, one to_local ladder
+ * of GZ_CH_LADDER_RUNGS rungs and, for each of GZ_CH_MAX_PENDING payment
+ * outputs, a target-1 ladder of one rung and a target-2 ladder of
+ * GZ_CH_LADDER_RUNGS, each rung at its largest signed size (a 34-byte
+ * payout script), rounded up to 1,024 bytes. 9,216. */
+uint32_t gz_ch_state_blob_size(void);
 
 typedef struct {
     uint8_t target;                  /* 0 to_local, 1 a payment output, 2 its HTLC transaction's output 0 */
     uint8_t htlc;                    /* targets 1, 2: the payment's index in the state */
+    uint8_t rung, n_rungs;           /* its place in its ladder, and the rungs that ladder kept (4.6) */
+    uint32_t lock;                   /* BIP 68 blocks, its input's nSequence (0: none, rung 0) */
+    uint64_t rate;                   /* sat/kvB it was built at (its fee may be lower: the half cap) */
     gz_ch_tx_t tx;                   /* unsigned until gz_ch_penalty_finalize */
     gz_ch_out_t spent;
     uint8_t txid[32];
@@ -311,16 +338,23 @@ typedef struct {
     uint8_t raw[GZ_CH_PENALTY_RAW];  /* with its witness */
 } gz_ch_penalty_signed_t;
 
-/* 10.3, 10.3a (the Slice 2 profile): every penalty of the host's revoked
- * commitment of state `st` (its pcp_host the revoked number's point), one
- * rung each at st->penalty_rate, no relative lock, version 3, one output to
- * `payout` (CH-OP-1), its fee ceil(penalty_rate x signed size) from the
- * swept value: target 0 (to_local by its revoke leaf; never dropped: below
- * F + 330 it pays all but 330 sat), then per untrimmed payment, in the
- * commitment's output order, target 1 and target 2 (its HTLC transaction's
- * fixed txid). `cap` at least 1 + 2 x the payments. `sc` is the caller's
- * work space (no static storage: the composite node's isolation check),
- * zero on return. */
+/* 10.3, 10.3a (the ladder profile): every penalty of the host's revoked
+ * commitment of state `st` (its pcp_host the revoked number's point), as
+ * ladders: version 3, one input, one output to `payout` (CH-OP-1), lock time
+ * 0, rung k at rate k of GZ_CH_LADDER_RATES_INIT with the fee
+ * ceil(rate x signed size) from the swept value, and rung k > 0 carrying the
+ * BIP 68 lock floor(k x L / (R' - 1)) (R' the rungs its ladder kept, L from
+ * gz_ch_ladder_L(st->W); rung 0 none, nSequence 0xFFFFFFFF). No fee is ever
+ * above half the swept value: a rung whose fee would be, or that would leave
+ * less than 330 sat, is dropped (4.6), except the to_local's rung 0, which is
+ * never dropped and pays at most half its value (and leaves 330). Order:
+ * target 0's rungs, then per untrimmed payment, in the commitment's output
+ * order, target 1's one rung and target 2's rungs (its HTLC transaction's
+ * fixed txid); each ladder lowest rung first. GZ_CH_E_PROFILE when
+ * st->penalty_rate is not GZ_CH_PROTECT_RATE (rule 22 on), L is 0, or the
+ * commitment has more than GZ_CH_MAX_PENDING payment outputs. `cap` at least
+ * GZ_CH_MAX_PENALTY. `sc` is the caller's work space (no static storage: the
+ * composite node's isolation check), zero on return. */
 typedef struct {
     gz_ch_commit_t c;
     gz_ch_htlc_tx_t h[GZ_CH_MAX_HTLC];
@@ -328,6 +362,18 @@ typedef struct {
 gz_ch_err_t gz_ch_penalties(const secp256k1_context *ctx, const gz_ch_state_t *st, const uint8_t *payout,
                             size_t payout_len, gz_ch_penalty_t *out, uint32_t cap, uint32_t *n,
                             gz_ch_penalty_scratch_t *sc);
+/* The shape of one revoked commitment's signed penalties (10.3a), as S3,
+ * the penalty file and the watch hold them: target 0's ladder first, then
+ * per payment (at most GZ_CH_MAX_PENDING, each once) its target-1 ladder of
+ * one rung and its target-2 ladder; every ladder 1 to GZ_CH_LADDER_RUNGS
+ * rungs on one outpoint and one input value, its first rung without a lock
+ * (nSequence 0xFFFFFFFF), each later one with a block lock above the rung
+ * below's (at most 0xFFFF), a fee above the rung below's at a higher rate,
+ * and no fee above half the input value (the to_local's rung 0 aside, which
+ * leaves 330); targets 0 and 1 spend one transaction. Each raw must be a
+ * well-formed one-input segwit transaction (the penalty file checks that
+ * first). 1 when it holds. */
+int gz_ch_ladders_ok(const gz_ch_penalty_signed_t *pen, uint32_t count);
 /* Put the signature (and for target 0 the leaf and control block) in. */
 gz_ch_err_t gz_ch_penalty_finalize(gz_ch_penalty_t *p, const uint8_t sig[64]);
 /* GZ_CH_OK when the finalized penalty spends its output (its signature
