@@ -1261,7 +1261,7 @@ BOLT 2's `shutdown`, `closing_complete`, `closing_sig`, `tx_*` and splicing mess
 | 22 | `commit_feerate` | `u32` | Yes. sat/kvB, at least R (CN-15) |
 | 24 | `max_accepted_htlcs` | `u16` | Yes. At most 12 (7.5) |
 | 26 | `max_htlc_value_in_flight_msat` | `u64` | Yes. The host's limit on payments the member offers |
-| 30 | `penalty_terms` | 5 to 41 | Yes. The host's own ladder for its penalties against the member's commitments: `R_rungs` (`u8`), then one rate (`u32`, sat/kvB) per rung, rising. Under `channel.md` 10.3a's Slice 2 profile exactly 5 bytes: `R_rungs` = 1 (owner decision 3; fix round 1). The member (reader) refuses any other length while the owner's question Q2 is open (register rows 209, 218). The encoding allows up to 8 rungs for a later profile |
+| 30 | `penalty_terms` | 5 to 41 | Yes. The host's own ladder for its penalties against the member's commitments: `R_rungs` (`u8`), then one rate (`u32`, sat/kvB) per rung, rising. Under `channel.md` 10.3a's ladder profile (2026-12-17) exactly 17 bytes: `R_rungs` = 4, then 10,000, 20,000, 50,000 and 200,000; the member (reader) refuses any other bytes, the one-rung profile's 5 among them. The encoding allows up to 8 rungs for a later profile |
 | 32 | `fwd_delta` | `u16` | Yes. The host's forwarding delta (`payment.md` PM-7), at least H18's largest value |
 | 34 | `channel_reserve_satoshis` | `u64` | Yes. **0**: the host imposes no reserve on the member (7.1) |
 | 36 | `host_force_by` | `u32` | Yes. The host's `host_force_by(m)` for this member, a height (`exit.md` 4.4), from its `force_plan`. The member refuses no value for its date: it clamps its L8 to its own bound (`docs/notes/d2-open.md` 8, SD-1; fix round 1, revbsa L-1, which withdrew a refusal) (SL2-B9 spec pass, 2026-12-12) |
@@ -1282,7 +1282,7 @@ BOLT 2's `shutdown`, `closing_complete`, `closing_sig`, `tx_*` and splicing mess
 | 20 | `to_self_delay` | `u16` | Yes. W, at least the member's own minimum (CH-15) |
 | 24 | `max_accepted_htlcs` | `u16` | Yes. At most 12 |
 | 26 | `max_htlc_value_in_flight_msat` | `u64` | Yes. L4 |
-| 30 | `penalty_terms` | 5 to 41 | Yes. The member's own ladder (CN-D14). Under `channel.md` 10.3a's Slice 2 profile exactly 5 bytes: `R_rungs` = 1 and `penalty_rate` ≥ `htlc_protect_rate` |
+| 30 | `penalty_terms` | 5 to 41 | Yes. The member's own ladder (CN-D14). Under `channel.md` 10.3a's ladder profile (2026-12-17) exactly the 17 bytes of the host's record 30 above (the payment-output penalty's one rung is the profile's, not a term); the host (reader) refuses any other bytes |
 | 34 | `channel_reserve_satoshis` | `u64` | Yes. `host_reserve` (`channel.md` 7.2): exactly the seat's `join` record 10, 0 when that record was absent (OD-16 (b), 2026-12-13; `terms.md` 4.2a "The opt-in host reserve"; `docs/design-2026-12/SPARE-LIQUIDITY.md` 6). Sent after every partial signature, so the host never aborts on it; a value other than record 10 is saved as evidence and routed by the larger |
 | 36 | `to_remote_key` | `point` | Yes. K, the CH-16 receive-chain key the member's output on the host's commitment pays to (4.3). Record 6 is **absent** from the member: K is not a basepoint and is never tweaked (UNCLEAR, changes section) |
 
