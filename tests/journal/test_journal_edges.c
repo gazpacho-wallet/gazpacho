@@ -94,6 +94,10 @@ static void test_constants(void)
     /* SL2-E2b: chan_spend and the payment records */
     CHECK(gz_journal_type_known(0x00050016) == 1);
     for (uint32_t t = 0x00060002; t <= 0x00060010; t += 2) CHECK(gz_journal_type_known(t) == 1);
+    /* journal.md 9.3 (Slice 5 piece 3): P8 to P12, every one anchored; 0x00060012 skipped */
+    for (uint32_t t = 0x00060014; t <= 0x0006001c; t += 2)
+        CHECK(gz_journal_type_known(t) == 1 && gz_journal_type_anchored(t) == 1);
+    CHECK(gz_journal_type_known(0x0006001e) == 0 && gz_journal_type_known(0x00060015) == 0);
     CHECK(gz_journal_type_anchored(0x00050016) == 1 && gz_journal_type_anchored(0x00060002) == 1 &&
           gz_journal_type_anchored(0x00060004) == 1 && gz_journal_type_anchored(0x00060008) == 1 &&
           gz_journal_type_anchored(0x0006000a) == 1);

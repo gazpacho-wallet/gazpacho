@@ -400,7 +400,7 @@ static int sg_reserve(void *ctx, const gz_sign_round_t *r, gz_action_list_t *out
         if (c->sg_tree->node[k].kind == GZ_NODE_LEAF_STATE && c->sg_tree->node[k].first == own) leaf = (int)k;
     /* the leaf the member signs is item `leaf` of the round, byte for byte (C1 at R1) */
     if (leaf < 0 || leaf >= r->def.n_items || r->def.items[leaf].tx_len != c->sg_tree->node[leaf].tx_len ||
-        !sg_same(r->def.items[leaf].tx, c->sg_tree->node[leaf].tx, c->sg_tree->node[leaf].tx_len))
+        !sg_same(gz_sign_item_tx(&r->def, (uint16_t)leaf), c->sg_tree->node[leaf].tx, c->sg_tree->node[leaf].tx_len))
         return 0;
     memset(&want, 0, sizeof want);
     gz_tx_txid(c->sg_tree->node[leaf].tx, c->sg_tree->node[leaf].tx_len, want.channel_id);   /* RULE-NODE:D2_RESERVE_LEAF */
@@ -674,7 +674,7 @@ int gz_sg_d2_held(gz_node_t *c, const gz_sign_round_t *r, size_t *n_nodes)
     if (gz_tree_build(&d->bi, sg_crypto(c), &d->t2) != GZ_TREE_B_OK || d->t2.n_nodes >= r->def.n_items) return 0;
     *n_nodes = d->t2.n_nodes;
     for (uint16_t k = 0; k < r->def.n_items; k++) {
-        d->held_tx[k] = r->def.items[k].tx;
+        d->held_tx[k] = gz_sign_item_tx(&r->def, k);
         d->held_len[k] = r->def.items[k].tx_len;
     }
     memset(&d->held, 0, sizeof d->held);
@@ -724,8 +724,7 @@ static int sg_def(gz_node_t *c, const gz_terms_outer_t *o, const uint8_t scope[3
         for (uint16_t k = 0; k < nd->count; k++) it->signers[1 + k] = (uint8_t)(1u + nd->first + k);
         it->spent_amount = nd->spent_amount;
         memcpy(it->spent_script, nd->spent_script, 34);
-        it->tx_len = nd->tx_len;
-        memcpy(it->tx, nd->tx, nd->tx_len);
+        if (!gz_sign_item_set_tx(d, i, nd->tx, nd->tx_len)) return 0;
     }
     for (size_t k = 0; k < n_pay; k++) {                                               /* RULE-NODE:D2_PAYOUT_ITEMS */
         const gz_payout_t *q = &ps->p[k];
@@ -745,8 +744,7 @@ static int sg_def(gz_node_t *c, const gz_terms_outer_t *o, const uint8_t scope[3
         for (uint16_t m = 0; m < q->count; m++) it->signers[1 + m] = (uint8_t)(1u + q->first + m);
         it->spent_amount = q->spent_amount;
         memcpy(it->spent_script, q->spent_script, 34);
-        it->tx_len = (uint16_t)len;
-        memcpy(it->tx, c->sg_d2->buf, len);
+        if (!gz_sign_item_set_tx(d, (uint16_t)(t->n_nodes + k), c->sg_d2->buf, len)) return 0;
     }
     return 1;
 }

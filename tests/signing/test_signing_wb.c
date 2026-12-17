@@ -315,6 +315,110 @@ static void test_items_ceiling(void)
     h_free(&h);
 }
 
+/* D-s2b-3-1, the transaction pool: check_def's ceiling and layout, and the builder helper, at their edges.
+ * A real round's definition is the control; each change is refused for its own reason, and the ceiling
+ * exactly is taken. */
+static void test_tx_pool(void)
+{
+    harness_t h;
+    static gz_sign_def_t d;
+    static gz_sign_round_t scratch;
+    static uint8_t big[GZ_SIGN_MAX_TX + 300];
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    gz_sign_round_t *r = round_of(&h, 0);
+    gz_sign_t *e = h.p[0].e;
+    CHECK(r && r->def.n_items >= 2 && r->def.tx_used > 0);
+    if (r && r->def.n_items >= 2) {
+        const uint16_t last = (uint16_t)(r->def.n_items - 1);
+        const gz_sign_item_t *li = &r->def.items[last];
+        uint32_t sum = 0;
+        for (int i = 0; i < r->def.n_items; i++) {                                      /* the builder's layout */
+            CHECK(r->def.items[i].tx_off == sum);
+            sum += r->def.items[i].tx_len;
+        }
+        CHECK(sum == r->def.tx_used);
+        CHECK(take_keys(e, r->def.outer_digest, r->def.terms_digest, 1));
+        /* the ceiling: bytes in use exactly the pool's, taken; one more, refused with reason 9 */
+        d = r->def; d.tx_used = GZ_SIGN_MAX_TX_BYTES;
+        memset(&scratch, 0, sizeof scratch);
+        CHECK(check_def(e, &d, &scratch) == GZ_SIGN_WHY_NONE);
+        d.tx_used = GZ_SIGN_MAX_TX_BYTES + 1u;
+        memset(&scratch, 0, sizeof scratch);
+        CHECK(check_def(e, &d, &scratch) == GZ_SIGN_WHY_CAPACITY && gz_sign_reason(GZ_SIGN_WHY_CAPACITY, 0) == 9);
+        /* an item's bytes ending exactly at the bytes in use: taken; one byte short of them: refused */
+        d = r->def;
+        memset(&scratch, 0, sizeof scratch);
+        CHECK(li->tx_off + li->tx_len == d.tx_used && check_def(e, &d, &scratch) == GZ_SIGN_WHY_NONE);
+        d.tx_used--;
+        memset(&scratch, 0, sizeof scratch);
+        CHECK(check_def(e, &d, &scratch) == GZ_SIGN_WHY_INVALID_ROUND);
+        /* an item placed wholly past the bytes in use (its bytes still there, valid): refused, though its length
+         * fits what the subtraction would wrap to */
+        d = r->def;
+        d.tx_used++;                                                                     /* a gap byte */
+        CHECK(gz_sign_item_set_tx(&d, last, gz_sign_item_tx(&r->def, last), li->tx_len) == 1);
+        CHECK(d.items[last].tx_off == r->def.tx_used + 1u);
+        memset(&scratch, 0, sizeof scratch);
+        CHECK(check_def(e, &d, &scratch) == GZ_SIGN_WHY_NONE);                            /* the control: moved, taken */
+        d.tx_used = r->def.tx_used;                                                      /* in use: up to the gap */
+        memset(&scratch, 0, sizeof scratch);
+        CHECK(d.items[last].tx_off > d.tx_used && check_def(e, &d, &scratch) == GZ_SIGN_WHY_INVALID_ROUND);
+        /* review A of #283, L-1: offsets whose sum with the length wraps a u32 (to 0, and to 0 with one byte), which
+         * an "off + len > used" form of the layout check would take and then read about 4 GB past the pool */
+        d = r->def;
+        d.items[last].tx_off = 0u - (uint32_t)d.items[last].tx_len;
+        memset(&scratch, 0, sizeof scratch);
+        CHECK((uint32_t)(d.items[last].tx_off + d.items[last].tx_len) == 0u && check_def(e, &d, &scratch) == GZ_SIGN_WHY_INVALID_ROUND);
+        d = r->def;
+        d.items[last].tx_off = 0xffffffffu; d.items[last].tx_len = 1;
+        memset(&scratch, 0, sizeof scratch);
+        CHECK(check_def(e, &d, &scratch) == GZ_SIGN_WHY_INVALID_ROUND);
+        /* the last item (a leaf nobody spends) grown with outputs to GZ_SIGN_MAX_TX bytes, placed by hand past the
+         * bytes in use: taken; to GZ_SIGN_MAX_TX + 1 (bytes that parse, inside the bytes in use): refused */
+        for (size_t want = GZ_SIGN_MAX_TX; want <= GZ_SIGN_MAX_TX + 1u; want++) {
+            gz_sign_tx_t tx;
+            size_t at, add = want - li->tx_len;
+            d = r->def;
+            CHECK(gz_sign_tx_parse(gz_sign_item_tx(&d, last), li->tx_len, &tx) && tx.outputs_at >= 1);
+            memcpy(big, gz_sign_item_tx(&d, last), tx.outputs_end);
+            at = tx.outputs_end;
+            while (add) {                              /* outputs of at most 252 script bytes (a one-byte length) */
+                size_t script = add - 9 > 252 ? (add - 9 - 252 < 9 ? add - 9 - 9 : 252) : add - 9;
+                big[tx.outputs_at - 1]++;
+                memset(big + at, 0, 8);
+                big[at + 8] = (uint8_t)script;
+                memset(big + at + 9, 0x6a, script);
+                at += 9 + script; add -= 9 + script;
+            }
+            memcpy(big + at, gz_sign_item_tx(&d, last) + li->tx_len - 4, 4);
+            CHECK(at + 4 == want && gz_sign_tx_parse(big, want, &tx));
+            memcpy(d.tx_bytes + d.tx_used, big, want);
+            d.items[last].tx_off = d.tx_used; d.items[last].tx_len = (uint16_t)want; d.tx_used += (uint32_t)want;
+            memset(&scratch, 0, sizeof scratch);
+            CHECK(check_def(e, &d, &scratch) == (want == GZ_SIGN_MAX_TX ? GZ_SIGN_WHY_NONE : GZ_SIGN_WHY_INVALID_ROUND));
+        }
+        drop_keys(e);
+    }
+    /* the helper: GZ_SIGN_MAX_TX bytes taken, one more not; the pool filled to the byte, then one byte past:
+     * nothing written, the item left empty, the definition marked full (and kept full) */
+    memset(&d, 0, sizeof d);
+    memset(big, 0x5a, sizeof big);
+    CHECK(gz_sign_item_set_tx(&d, 0, big, GZ_SIGN_MAX_TX) == 1 && d.items[0].tx_off == 0 && d.items[0].tx_len == GZ_SIGN_MAX_TX &&
+          d.tx_used == GZ_SIGN_MAX_TX && memcmp(gz_sign_item_tx(&d, 0), big, GZ_SIGN_MAX_TX) == 0);
+    CHECK(gz_sign_item_set_tx(&d, 1, big, GZ_SIGN_MAX_TX + 1u) == 0 && d.items[1].tx_len == 0 && d.tx_used > GZ_SIGN_MAX_TX_BYTES);
+    memset(&d, 0, sizeof d);
+    d.tx_used = GZ_SIGN_MAX_TX_BYTES - 10u;
+    CHECK(gz_sign_item_set_tx(&d, 3, big, 10) == 1 && d.items[3].tx_off == GZ_SIGN_MAX_TX_BYTES - 10u && d.tx_used == GZ_SIGN_MAX_TX_BYTES);
+    d.tx_bytes[GZ_SIGN_MAX_TX_BYTES - 1] = 0x11;
+    CHECK(gz_sign_item_set_tx(&d, 4, big, 1) == 0 && d.items[4].tx_len == 0 && d.items[4].tx_off == 0 &&
+          d.tx_used == GZ_SIGN_MAX_TX_BYTES + 1u && d.tx_bytes[GZ_SIGN_MAX_TX_BYTES - 1] == 0x11);
+    CHECK(gz_sign_item_set_tx(&d, 5, big, 0) == 0 && d.tx_used == GZ_SIGN_MAX_TX_BYTES + 1u);   /* full stays full */
+    CHECK(gz_sign_item_set_tx(&d, GZ_SIGN_MAX_ITEMS, big, 1) == 0);                          /* no such item */
+    wipe_secrets(&scratch);
+    h_free(&h);
+}
+
 /* Each member's own items, counted as check_def counts them (every item it signs, the host's not counted). */
 static void own_counts(const gz_sign_def_t *d, uint16_t own[GZ_SIGN_MAX_PARTICIPANTS])
 {
@@ -390,35 +494,45 @@ static void test_own_items_each(void)
         d.items[GZ_SIGN_MAX_ITEMS - 1] = d.items[0];                 /* the control: only the ceiling left */
         memset(&scratch, 0, sizeof scratch);
         CHECK(check_def(e, &d, &scratch) == GZ_SIGN_WHY_CAPACITY);
-        /* L-1: the cache's length guard */
+        /* L-1: the cache's length guard, and the pool's layout before it (D-s2b-3-1): an item whose length
+         * runs past the bytes in use is refused before any of its bytes are read */
         {
             gz_sign_def_t *hd = malloc(sizeof *hd);
             gz_sign_item_t *it;
             gz_sign_tx_t tx;
+            uint8_t head[4 + 1 + 36 + 1 + 4 + 1 + 8 + 3] = {0};
             CHECK(hd != NULL);
             if (hd) {
                 *hd = r->def;
                 for (int i = hd->n_items; i < GZ_SIGN_MAX_ITEMS; i++) hd->items[i] = hd->items[0];
                 hd->n_items = GZ_SIGN_MAX_ITEMS;
-                it = &hd->items[GZ_SIGN_MAX_ITEMS - 1];
-                memset(it->tx, 0, sizeof it->tx);
                 /* version, one input (outpoint, empty script, sequence), one output: amount and a script of
                  * 0xfffd ... bytes, which with the locktime ends the transaction at 65,535 */
                 size_t at = 4 + 1 + 36 + 1 + 4 + 1 + 8;
-                it->tx[0] = 2; it->tx[4] = 1; it->tx[46] = 1;
+                head[0] = 2; head[4] = 1; head[46] = 1;
                 size_t script = 65535u - (at + 3) - 4;
-                it->tx[at] = 0xfd; it->tx[at + 1] = (uint8_t)script; it->tx[at + 2] = (uint8_t)(script >> 8);
+                head[at] = 0xfd; head[at + 1] = (uint8_t)script; head[at + 2] = (uint8_t)(script >> 8);
+                hd->tx_used = (uint32_t)(GZ_SIGN_MAX_TX_BYTES - sizeof head);      /* the head is the pool's last bytes */
+                CHECK(gz_sign_item_set_tx(hd, GZ_SIGN_MAX_ITEMS - 1, head, sizeof head) == 1);
+                CHECK(hd->tx_used == GZ_SIGN_MAX_TX_BYTES);
+                it = &hd->items[GZ_SIGN_MAX_ITEMS - 1];
                 it->tx_len = 65535;
-                /* the precondition: the bytes would parse, and run past the allocation */
-                CHECK((size_t)(it->tx - (uint8_t *)hd) + it->tx_len > sizeof *hd);
+                /* the precondition: the bytes would parse, and run past the pool */
+                CHECK((size_t)it->tx_off + it->tx_len > sizeof hd->tx_bytes);
                 {   /* parsed from a buffer of their own length: they parse */
                     uint8_t *full = calloc(1, 65535);
                     CHECK(full != NULL);
-                    if (full) { memcpy(full, it->tx, at + 3); CHECK(gz_sign_tx_parse(full, 65535, &tx) == 1); free(full); }
+                    if (full) { memcpy(full, head, sizeof head); CHECK(gz_sign_tx_parse(full, 65535, &tx) == 1); free(full); }
                 }
                 memset(&scratch, 0, sizeof scratch);
+                e->work_txok[GZ_SIGN_MAX_ITEMS - 1] = 0xaa;                        /* not reached: the layout refuses first */
                 CHECK(check_def(e, hd, &scratch) == GZ_SIGN_WHY_INVALID_ROUND);
-                CHECK(e->work_txok[GZ_SIGN_MAX_ITEMS - 1] == 0);
+                CHECK(e->work_txok[GZ_SIGN_MAX_ITEMS - 1] == 0xaa);
+                /* inside the item limit but past the bytes in use: refused all the same */
+                it->tx_len = (uint16_t)(sizeof head + 1u);
+                memset(&scratch, 0, sizeof scratch);
+                CHECK(check_def(e, hd, &scratch) == GZ_SIGN_WHY_INVALID_ROUND);
+                CHECK(e->work_txok[GZ_SIGN_MAX_ITEMS - 1] == 0xaa);
                 free(hd);
             }
         }
@@ -2074,17 +2188,20 @@ static void test_partials_out_two_lobbies(void)
 /* MEM (SIGNING-64.md 8.1, 7.3), the engine's part: the ceilings of piece 3 and the memory they cost, against
  * the sizes measured for it (gcc 13, x86-64), so that a dense table, or a bound that grows unnoticed, fails
  * here. The engine was 11,598,784 bytes at P = 65 and I = 64 in dense tables, and would be 72.6 MB at I = 512
- * (2.2); with the slot pool it is 16,909,864 (16,896 of it check_def's per-item txid cache), one round
- * 1,144,272. */
-#define MEM_SIGN_MAX  16920000u
-#define MEM_ROUND_MAX 1150000u
+ * (2.2); with the slot pool it was 16,909,864 (16,896 of it check_def's per-item txid cache), one round
+ * 1,144,272. With the transaction pool (D-s2b-3-1: 259,728 bytes a definition in place of 512 x 720) it is
+ * 15,822,968, one round 1,035,368, one definition 346,264. */
+#define MEM_SIGN_MAX  15830000u
+#define MEM_ROUND_MAX 1040000u
+#define MEM_DEF_MAX   350000u
 static void test_mem(void)
 {
     printf("  gz_sign_t %zu, gz_sign_round_t %zu, gz_sign_def_t %zu, gz_sign_kept_t %zu\n", sizeof(gz_sign_t),
            sizeof(gz_sign_round_t), sizeof(gz_sign_def_t), sizeof(gz_sign_kept_t));
     CHECK(GZ_SIGN_MAX_MEMBERS == 64 && GZ_SIGN_MAX_PARTICIPANTS == 65 && GZ_SIGN_MAX_ITEMS == 512 && GZ_SIGN_MAX_SLOTS == 2048 &&
           GZ_SIGN_MAX_OWN_ITEMS == 32 && GZ_SIGN_MAX_TREE == 191);
-    CHECK(sizeof(gz_sign_t) <= MEM_SIGN_MAX && sizeof(gz_sign_round_t) <= MEM_ROUND_MAX);
+    CHECK(sizeof(gz_sign_t) <= MEM_SIGN_MAX && sizeof(gz_sign_round_t) <= MEM_ROUND_MAX && sizeof(gz_sign_def_t) <= MEM_DEF_MAX);
+    CHECK(GZ_SIGN_MAX_TX == 2861 && GZ_SIGN_MAX_TX_BYTES == 259728);   /* D-s2b-3-1: 66 + 43 P, and the pool's formula at N = 64 */
     /* the pool, not a dense table: a round is below the dense table's nonces, nonce signatures and partial
      * signatures alone (162 bytes per item and signer) */
     CHECK(sizeof(gz_sign_round_t) < (size_t)GZ_SIGN_MAX_ITEMS * GZ_SIGN_MAX_SIGNERS * 162u);
@@ -2105,6 +2222,7 @@ int main(void)
     test_wipe_after_sign();
     test_definition_lines();
     test_items_ceiling();
+    test_tx_pool();
     test_own_items_each();
     test_nospace_exposure();
     test_short_lists();
