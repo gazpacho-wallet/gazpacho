@@ -4623,17 +4623,16 @@ static void test_b01_spike(void)
     CHECK(first_bcast(PLAN.node[L].txid) < 0);
     HOLD_ON = 0;
     WALLET_RATE = 0;
-    /* The spare (B0-1 fix round 4; exit.md 6.4 step 3; revkp4a H1, revkp4b L1): held in a mempool, bumped from its
-     * own output as any payout, 2,337 at E + 1, but never past a tenth of that output less one sat, 9,999, so the
-     * output stays above ten times the child's fee (a quarter, 25,000, is the other payouts' ceiling; mutants
-     * b0-1-spare-never-bumped, b0-1-spare-quarter) */
+    /* The spare (exit.md 6.4 step 3; owner 2026-12-17, Q-KB-2, removing B0-1 fix rounds 4 and 5's bump of it): held
+     * in a mempool through a 10 and then a 10,000 sat/vB estimate, never bumped; sent again every tip at its
+     * pre-signed fee with its anchor-only child (mutant b0-1-spare-bumped) */
     d2_member(own, 1, 1);
     gz_xe_set_fee_cap(&X, 1000000);
     confirm_prefix((size_t)L + 1u);
     WALLET_RATE = 10000;
     {
         int js = w_pay(GZ_PAYOUT_SPARE, 0), jc = w_pay(GZ_PAYOUT_CHANNEL, 0);
-        uint64_t top = 0;
+        uint8_t ac[32];
         size_t ns = 0;
         CHECK(js >= 0 && jc >= 0);
         if (js < 0 || jc < 0) return;
@@ -4641,17 +4640,12 @@ static void test_b01_spike(void)
         memcpy(HOLD, J1H.p[js].txid, 32);
         HOLD_ON = 1;
         while (TIP < END + 1) block();
-        for (size_t k = 0; k < NBUMP; k++)
-            if (memcmp(BUMPS[k].txid, J1H.p[js].txid, 32) == 0) {
-                ns++;
-                CHECK(BUMPS[k].tip == END + 1 && BUMPS[k].fee == 2337 && BUMPS[k].vout == J1H.p[js].own_index);
-            }
-        CHECK(ns == 1 && first_bcast(J1H.p[js].txid) >= 0);
         WALLET_RATE = 10000000;
         while (TIP < END + 8) block();
         for (size_t k = 0; k < NBUMP; k++)
-            if (memcmp(BUMPS[k].txid, J1H.p[js].txid, 32) == 0 && BUMPS[k].fee > top) top = BUMPS[k].fee;
-        CHECK(top == 9999);
+            if (memcmp(BUMPS[k].txid, J1H.p[js].txid, 32) == 0) ns++;
+        w_child_txid((size_t)js, ac);
+        CHECK(ns == 0 && count_bcast_after(J1H.p[js].txid, 0) == 9 && count_bcast_after(ac, 0) == 9);   /* E .. E + 8 */
     }
     HOLD_ON = 0;
     WALLET_RATE = 0;
@@ -5736,6 +5730,7 @@ static void test_b01_small(void)
     D2_CHAN = 546;
     d2_member(own, 1, 1);
     gz_xe_set_fee_cap(&X, 300);
+    gz_xe_set_owed(&X, 0);                                       /* b = 0: the host's share is the whole 1,602 */
     L = (uint16_t)(PLAN.n_nodes - 1u);
     j = w_kp();
     jc = w_pay(GZ_PAYOUT_CHANNEL, 0);
@@ -5773,13 +5768,14 @@ static void test_b01_small(void)
     D2_CHAN = 0;
 }
 
-/* The spare payout against the host's CSV (revkp4a H1, revkp4b L1; fix round 4): the host confirms its leaf
- * transaction in block E - 10, so its 144-block CSV path on the spare output opens with block E + 134; the market,
- * 9.9 sat/vB, takes the member's payouts only with a child that brings them to it. At E both go with their
- * anchor-only children (253 sat over 189 vB, 1.34 sat/vB): not mined. At E + 1 each is bumped from its own output,
- * 2,337 (10 sat/vB), mined in block E + 2, the children in E + 3: the member keeps 97,663 + 97,663, and when the
- * host's CSV opens the spare output was spent long before. Locked (no bump port), the same market: the anchor-only
- * packages wait below it, and in block E + 134 the host's sweep takes the spare's 100,000. */
+/* The spare payout against the host's CSV (revkp4a H1, revkp4b L1; owner 2026-12-17, Q-KB-2): the host confirms
+ * its leaf transaction in block E - 10, so its 144-block CSV path on the spare output opens with block E + 134; the
+ * market, 9.9 sat/vB, takes the member's payouts only with a child that brings them to it. At E both go with their
+ * anchor-only children (253 sat over 189 vB, 1.34 sat/vB): not mined. Unlocked, at E + 1 the channel payout is
+ * bumped from its own output, 2,337 (10 sat/vB), mined in block E + 2, its child in E + 3: the member keeps 97,663,
+ * at least b less its ordinary fee whatever b is (b is at most 100,000). The spare, the host's stock, is never bumped
+ * (fix rounds 4 and 5 bumped it to 9,999): it waits below the market, and in block E + 134 the host's sweep takes
+ * its 100,000; the exit ends with the channel payout. Locked (no bump port): neither payout bumped. */
 static void test_b01_spare_race(void)
 {
     uint32_t own = 2, hl;
@@ -5814,20 +5810,21 @@ static void test_b01_spare_race(void)
         sp.vout = 1;
         op36(&sp, b);
         if (!locked) {
-            CHECK(NBUMP == 2 && BUMPS[0].tip == END + 1 && BUMPS[1].tip == END + 1);
-            CHECK(BUMPS[0].fee == 2337 && BUMPS[1].fee == 2337);
-            CHECK(mined_at(J1H.p[jc].txid) == END + 2 && mined_at(J1H.p[js].txid) == END + 2);
-            for (size_t k = 0; k < 2; k++) {
-                i = tx_find(BUMPS[k].child_txid);
-                CHECK(i >= 0 && T[i].height == END + 3 && T[i].n_in == 1 && T[i].outv[0] == 97663);
-            }
+            CHECK(NBUMP == 1 && BUMPS[0].tip == END + 1 && BUMPS[0].fee == 2337);
+            CHECK(memcmp(BUMPS[0].txid, J1H.p[jc].txid, 32) == 0);
+            CHECK(mined_at(J1H.p[jc].txid) == END + 2 && mined_at(J1H.p[js].txid) == 0);
+            i = tx_find(BUMPS[0].child_txid);
+            CHECK(i >= 0 && T[i].height == END + 3 && T[i].n_in == 1 && T[i].outv[0] == 97663);
+            while (TIP < hl + 143) block();
+            CHECK(tx_find(J1H.p[js].txid) >= 0 && mined_at(J1H.p[js].txid) == 0 && NBUMP == 1);
+            chain_force(&sp);                                                /* the host's CSV sweep */
+            block();
+            i = spender(b);
+            CHECK(i >= 0 && T[i].height == hl + 144 && memcmp(T[i].txid, J1H.p[js].txid, 32) != 0);
+            MARKET = 0;
             run_until_end(400);
             paid[0] = (size_t)jc;
-            paid[1] = (size_t)js;
-            CHECK(ended(&how) && how == GZ_XE_END_PAID_AT_END_DATE && ended_outputs(paid, 2, how, NULL) && NBUMP == 2);
-            while (TIP < hl + 144) block();                                  /* the host's CSV opens: spent */
-            i = spender(b);
-            CHECK(i >= 0 && T[i].height == END + 2 && memcmp(T[i].txid, J1H.p[js].txid, 32) == 0);
+            CHECK(ended(&how) && how == GZ_XE_END_PAID_AT_END_DATE && ended_outputs(paid, 1, how, NULL) && NBUMP == 1);
         } else {
             CHECK(NBUMP == 0 && tx_find(J1H.p[js].txid) >= 0 && mined_at(J1H.p[js].txid) == 0);
             while (TIP < hl + 143) block();
@@ -6057,54 +6054,37 @@ static size_t spare_pinned(uint64_t pin, uint64_t cap, int hl_off, uint64_t *bid
     return n;
 }
 
-/* B0-1 fix round 5 (revkp5b M1; D-b012-27): the spare's climb is not stopped at A while the host's CSV is shut.
- * Pins of 7,100 and 8,000: the bids 2,337, 2,921, 3,651, 4,563, 5,703, 7,128 refused (six, A), then 8,910 evicts
- * the pin and the spare is mined: the member keeps 100,000 - 8,910 = 91,090 (round 4 stopped at 7,128 and the host's
- * sweep took 100,000). A pin of 9,500: 8,910 refused, then 9,999, the cap (a tenth of the output less one sat),
- * kept 90,001; the same at the default fee cap, its package 10,012 over it but sent unasked (D-b012-28: judged
- * against the spare the sweep would take). The residual (D-b012-26, D-b012-27): eviction needs the pin plus 111, so
- * a pin of 9,888 is the most 9,999 evicts (kept 90,001), and one of 9,889 needs 10,000, over the cap: 9,999 refused,
- * no more bids, and the host's sweep takes the spare (B0-1 follow-up, revkp6a L4: the exact edge). With the CSV open
- * already (the leaf transaction confirmed at E - 150), A stops the climb at 7,128 again (mutants
- * b0-1-spare-climb-a-stop, b0-1-spare-climb-no-csv). The CSV's edge (B0-1 follow-up, revkp6a L2), a pin of 9,500
- * refusing every bid to 8,910, one bid a tip from E: the leaf transaction at E - 136, the sweep valid from E + 8,
- * so the tip E + 6 still races and its seventh bid, 8,910, goes; E + 7 does not (mutant
- * b0-1-spare-racing-one-long: 9,999 at E + 7, mined; b0-1-spare-racing-one-short: six bids). At E - 137 the sweep
- * is valid from E + 7, and A stops the climb at E + 6 (six bids; b0-1-spare-racing-one-long: seven). */
+/* The spare payout's P2A anchor pinned (revkp5b M1's probe; owner 2026-12-17, Q-KB-2, removing D-b012-26 to
+ * D-b012-28): no bid on the spare at any pin, cap or leaf height, none asked; the anchor-only package is refused
+ * against the pin and the host's CSV sweep takes the spare (rule 0's 100,000, the host's own stock); before, the
+ * member paid up to 9,999 of it to miners unasked (mutant b0-1-spare-bumped). */
 static void test_b01_spare_pin(void)
 {
-    static const uint64_t climb[] = { 2337, 2921, 3651, 4563, 5703, 7128, 8910, 9999 };
-    static const struct { uint64_t pin, cap; int hl; size_t n; uint64_t kept; } c[] = {
-        { 7100, 1000000, -10, 7, 91090 }, { 8000, 1000000, -10, 7, 91090 }, { 9500, 1000000, -10, 8, 90001 },
-        { 9500, 0, -10, 8, 90001 },       { 9888, 1000000, -10, 8, 90001 }, { 9889, 1000000, -10, 8, 0 },
-        { 7100, 1000000, -150, 6, 0 },    { 9500, 1000000, -136, 7, 0 },    { 9500, 1000000, -137, 6, 0 },
+    static const struct { uint64_t pin, cap; int hl; } c[] = {
+        { 7100, 1000000, -10 }, { 9500, 0, -10 }, { 9889, 1000000, -10 }, { 7100, 1000000, -150 },
     };
     for (size_t t = 0; t < sizeof c / sizeof c[0]; t++) {
         uint64_t bids[16], kept = 0;
         int swept = 0;
         size_t asks = 0, n = spare_pinned(c[t].pin, c[t].cap, c[t].hl, bids, &kept, &swept, &asks);
-        CHECK(n == c[t].n && kept == c[t].kept && swept == (c[t].kept == 0) && asks == 0);
-        for (size_t k = 0; k < n && k < 8; k++) CHECK(bids[k] == climb[k]);
+        CHECK(n == 0 && kept == 0 && swept && asks == 0);
     }
 }
 
-/* B0-1 fix round 5 (revkp5a L5, revkp5b L3; D-b012-28): the spare's bid over the fee cap. At a cap of 1,000 the
- * channel and spare payouts each need 2,337 (package 2,350): the stuck channel payout races nothing and is asked;
- * the spare races the host's CSV sweep, which would take all 100,000, so its bid goes unasked (FC-2), is mined,
- * and the member keeps 97,663 of it (mutant b0-1-spare-gain-zero: asked, and swept) */
+/* At a cap of 1,000 (owner 2026-12-17, Q-KB-2): the channel payout needs 2,337 (package 2,350), races nothing and
+ * is asked; the spare is never bumped, so nothing about it is asked, and the host's sweep takes it (before: its bid
+ * went over the cap unasked, D-b012-28). */
 static void test_b01_spare_cap(void)
 {
     uint64_t bids[16], kept = 0;
     int swept = 0;
     size_t asks = 0, n = spare_pinned(0, 1000, -10, bids, &kept, &swept, &asks);
-    CHECK(n == 1 && bids[0] == 2337 && kept == 97663 && !swept && asks == 1);
+    CHECK(n == 0 && kept == 0 && swept && asks == 1);
 }
 
-/* B0-1 follow-up (revkp6a L1, revkp6b L4): while racing the host's CSV the spare climbs only on a refusal for its
- * fee. The leaf transaction at E - 10, the estimate flat at 10 sat/vB, a market of 10.5 sat/vB, no pin: the spare's
- * 2,337 bid (10 sat/vB for the package) is taken at E + 1 and sits unmined; through E + 12 no other bid, none
- * refused. The market gone, it is mined and the member keeps 97,663 (mutant b0-1-spare-climb-no-refusal: 2,921 at
- * E + 2 and on, unasked, though nothing refused the first). */
+/* The spare in a market above its anchor-only package (owner 2026-12-17, Q-KB-2): the leaf transaction at E - 10,
+ * the estimate 10 sat/vB, a market of 10.5 sat/vB: through E + 12 no bid on the spare; the market gone, it is mined
+ * with its anchor-only child and the member gets its whole 100,000. */
 static void test_b01_spare_slow(void)
 {
     uint32_t own = 2;
@@ -6131,28 +6111,22 @@ static void test_b01_spare_slow(void)
     memcpy(MKT[1], J1H.p[js].txid, 32);
     NMKT = 2;
     while (TIP < END + 12) block();
-    for (size_t k = 0; k < NBUMP; k++) {
-        if (memcmp(BUMPS[k].txid, J1H.p[js].txid, 32) != 0) continue;
-        n++;
-        CHECK(BUMPS[k].fee == 2337 && BUMPS[k].tip == END + 1 && first_bcast(BUMPS[k].child_txid) >= 0);
-    }
-    CHECK(n == 1 && mined_at(J1H.p[js].txid) == 0 && X.pst[js].bids_refused == 0 && !X.pst[js].bump_refused);
+    for (size_t k = 0; k < NBUMP; k++)
+        if (memcmp(BUMPS[k].txid, J1H.p[js].txid, 32) == 0) n++;
+    CHECK(n == 0 && mined_at(J1H.p[js].txid) == 0);
     MARKET = 0;
     NMKT = 0;
     while (TIP < END + 15) block();
-    for (size_t k = 0; k < NBUMP; k++) {
-        if (memcmp(BUMPS[k].txid, J1H.p[js].txid, 32) != 0) continue;
-        i = tx_find(BUMPS[k].child_txid);
-        if (i >= 0 && T[i].height > 0 && T[i].n_in == 1) kept = T[i].outv[0];
-    }
-    CHECK(mined_at(J1H.p[js].txid) != 0 && kept == 97663 && count_log("exit_spend_asked") == 0);
+    i = tx_find(J1H.p[js].txid);
+    if (i >= 0) kept = T[i].outv[J1H.p[js].own_index];
+    CHECK(mined_at(J1H.p[js].txid) != 0 && kept == 100000 && count_log("exit_spend_asked") == 0);
+    for (size_t k = 0; k < NBUMP; k++) CHECK(memcmp(BUMPS[k].txid, J1H.p[js].txid, 32) != 0);
     WALLET_RATE = 0;
 }
 
-/* B0-1 follow-up (revkp6b L4): only the spare escapes A's stop while its CSV is shut. Every package refused for its
- * fee from E to E + 19, the leaf transaction at E - 10, at 10 sat/vB: the channel payout's bids 2,337 .. 7,128, one
- * a tip, stop at A (six); the spare's climb goes on to 9,999 (eight) (mutant b0-1-spare-racing-any-kind: the
- * channel payout climbs on, 8,910 at E + 6). */
+/* Every package refused for its fee from E to E + 19, the leaf transaction at E - 10, at 10 sat/vB: the channel
+ * payout's bids 2,337 .. 7,128, one a tip, stop at A (six); the spare never bids (owner 2026-12-17, Q-KB-2; before,
+ * its climb went on to 9,999). */
 static void test_b01_spare_race_chan(void)
 {
     static const uint64_t climb[] = { 2337, 2921, 3651, 4563, 5703, 7128, 8910, 9999 };
@@ -6186,19 +6160,20 @@ static void test_b01_spare_race_chan(void)
             ns++;
         }
     }
-    CHECK(nc == 6 && X.pst[jc].bids_refused == 6 && ns == 8);
+    CHECK(nc == 6 && X.pst[jc].bids_refused == 6 && ns == 0);
     REFUSE_PKG_UNTIL = 0;
     WALLET_RATE = 0;
 }
 
 /* The kickoff payout against the host's leaf transaction pinned by a 1,000-vB TRUC child paying `pin`, below a
- * market of `rate` sat/kvB, at fee cap `cap` (0: the default), b told when `owed` is not UINT64_MAX (KP 4 (a); B0-1
- * fix round 4 reverts round 3's D-b012-21, which bid at most 510 and waited). The anchor-only package is refused
- * for its fee at tip E; in that tip the payout with a child pricing the worst pin below the estimate, 17 +
- * ceil(rate x 1,167 / 1000) + 235 - 13, within 5.4's budget (50,127), replaces the host's package, unasked: its
- * package may be over the cap, but it rescues less than waiting could lose (FC-2). The bump's exit_spend records
- * that figure (field 14): 200,510 less b, b at most the channel payout, the spare never counted (`want_risk`). The
- * payout is mined in block E + 1 and the member keeps 200,510 less the bid; the host's leaf transaction can never
+ * market of `rate` sat/kvB, at fee cap `cap` (0: the default), b told as `owed` (KP 4 (a); B0-1 fix round 4 reverts
+ * round 3's D-b012-21, which bid at most 510 and waited; owner 2026-12-17, Q-KB-1: with b unknown no contest bid,
+ * test_b01_share). The anchor-only package is refused for its fee at tip E; in that tip the payout with a child
+ * pricing the worst pin below the estimate, 17 + ceil(rate x 1,167 / 1000) + 235 - 13, within the limit (a quarter,
+ * 50,127, below the host's share under rule 0), replaces the host's package, unasked: its package may be over the
+ * cap, but it is below the host's share (FC-2). The bump's exit_spend records that share (field 14): 200,510 less
+ * b, b at most the channel payout, the spare never counted (`want_risk`). The payout is mined in block E + 1 and
+ * the member keeps 200,510 less the bid, at least b; the host's leaf transaction can never
  * confirm (its input is spent), so neither its commitment nor the spare's 144-block CSV sweep exists (revkp4a H1's
  * attack: it would have waited, then confirmed its leaf transaction when it chose). */
 static void b01_pinned(uint64_t pin, uint32_t rate, uint64_t cap, uint64_t owed, uint64_t want_bid, uint64_t want_risk)
@@ -6212,7 +6187,7 @@ static void b01_pinned(uint64_t pin, uint32_t rate, uint64_t cap, uint64_t owed,
     int j, i, k;
     d2_member(own, 1, 1);
     if (cap) gz_xe_set_fee_cap(&X, cap);
-    if (owed != UINT64_MAX) gz_xe_set_owed(&X, owed);
+    gz_xe_set_owed(&X, owed);
     L = (uint16_t)(PLAN.n_nodes - 1u);
     j = w_kp();
     CHECK(j > 0);
@@ -6242,6 +6217,7 @@ static void b01_pinned(uint64_t pin, uint32_t rate, uint64_t cap, uint64_t owed,
     run_until_end(400);
     i = tx_find(BUMPS[0].child_txid);
     CHECK(i >= 0 && T[i].height > 0 && T[i].n_in == 1 && T[i].outv[0] == 200510 - want_bid);   /* no wallet coin */
+    CHECK(200510 - want_bid >= (owed < 100000 ? owed : 100000));             /* never below b */
     paid[0] = (size_t)j;
     CHECK(ended(&how) && how == GZ_XE_END_PAID_AT_END_DATE && ended_outputs(paid, 1, how, NULL) && NBUMP == 1);
     while (TIP < END + 150) block();                                         /* past any spare CSV */
@@ -6262,8 +6238,8 @@ static void b01_pinned(uint64_t pin, uint32_t rate, uint64_t cap, uint64_t owed,
  * paying 9,500 below a 10 sat/vB spike: the payout goes at tip E with an own-output child
  * pricing the worst pin, 17 + 11,670 + 235 - 13 = 11,909 (fix round 2, revkp2b L1), which
  * replaces the host's package (11,922 >= 9,517 + 235); the member keeps 188,601; the same
- * at the default fee cap, b = 30,000 told (what waiting could lose: 170,510, so sent
- * unasked); (v) pinned at 11,652, the most a pin below the market can pay, b = 150,000
+ * at the default fee cap, b = 30,000 told (the host's share: 170,510, so sent
+ * unasked; every pinned case tells b, owner 2026-12-17, Q-KB-1); (v) pinned at 11,652, the most a pin below the market can pay, b = 150,000
  * (above the channel payout: 100,510 at risk): replaced by 11,909 at tip E. revkp4a H1's
  * market of 5 sat/vB with b = 30,000: 6,074, 194,436 kept, where round 3 waited and the
  * host could then take 70,000 and race the spare. revkp4b M1's 289-sat pin (0.25 sat/vB,
@@ -6305,18 +6281,21 @@ static void test_b01_conflict(void)
     CHECK(ended(&how) && how == GZ_XE_END_PAID_AT_END_DATE && ended_outputs(paid, 1, how, NULL));
     HOLD_ON = 0;
     /* (ii), (ii) at the default cap with b told, (v), revkp4a H1's market, revkp4b M1's pin at 1 and 20 sat/vB, 8.3 */
-    b01_pinned(9500, 10000, 1000000, UINT64_MAX, 11909, 200510);
+    b01_pinned(9500, 10000, 1000000, 30000, 11909, 170510);
     b01_pinned(9500, 10000, 0, 30000, 11909, 170510);
     b01_pinned(11652, 10000, 0, 150000, 11909, 100510);
+    b01_pinned(9500, 10000, 0, 100000, 11909, 100510);                      /* a full channel: share 100,510 */
     b01_pinned(4000, 5000, 0, 30000, 6074, 170510);
-    b01_pinned(272, 1000, 0, UINT64_MAX, 1406, 200510);
-    b01_pinned(272, 20000, 0, UINT64_MAX, 23579, 200510);
-    b01_pinned(9000, 8300, 0, UINT64_MAX, 9926, 200510);
+    b01_pinned(272, 1000, 0, 0, 1406, 200510);
+    b01_pinned(272, 20000, 0, 30000, 23579, 170510);
+    b01_pinned(9000, 8300, 0, 30000, 9926, 170510);
     /* (iv) pinned at 12,000, above the estimate (12,017 over 1,167 vB, 10.3 sat/vB), at the default cap: at tip E
      * the anchor-only package and then the child of 11,909 are refused for their fee; at E + 1 the bid climbs past
      * the refused one whatever the estimate, 11,909 + 2,977 = 14,886 (its package 14,899 over the cap, sent: FC-2),
-     * which replaces the host's (14,899 >= 12,017 + 235); the member keeps 185,624 (mutant b0-1-leaf-no-climb) */
+     * which replaces the host's (14,899 >= 12,017 + 235); the member keeps 185,624 (mutant b0-1-leaf-no-climb);
+     * b = 30,000 told */
     d2_member(own, 1, 1);
+    gz_xe_set_owed(&X, 30000);
     RBF_ON = 1;
     PIN_FEE = 12000;
     PIN_VS = 1000;
@@ -6337,11 +6316,12 @@ static void test_b01_conflict(void)
     CHECK(i >= 0 && T[i].height > 0 && T[i].n_in == 1 && T[i].outv[0] == 185624);   /* 200,510 - 14,886 */
     CHECK(ended(&how) && how == GZ_XE_END_PAID_AT_END_DATE && NBUMP == 2);
     /* (iii) pinned at 90,000 in a 100 sat/vB spike, at the default cap: the bid stops at 5.4's budget, a quarter of
-     * 200,510 (50,127); its package is over the cap and goes all the same, as it rescues less than the 200,510
-     * waiting could lose (FC-2; mutant b0-1-leaf-cap-on-budget asks it); refused; nothing of the member's is
+     * 200,510 (50,127), b = 30,000 told; its package is over the cap and goes all the same, as it is below the
+     * host's share, 170,510 (FC-2; mutant b0-1-leaf-cap-on-budget asks it); refused; nothing of the member's is
      * spent; when the host's leaf transaction confirms, the member is paid its channel and spare payouts, 100,000
      * each (mutant b0-1-leaf-no-budget) */
     d2_member(own, 1, 1);
+    gz_xe_set_owed(&X, 30000);
     RBF_ON = 1;
     PIN_FEE = 90000;
     PIN_VS = 1000;
@@ -6368,8 +6348,10 @@ static void test_b01_conflict(void)
     /* (vii) a cheap pin, 250 sat (the host's package 267 over 1,167 vB, 0.229 sat/vB) above a 0.2 sat/vB market:
      * the first bid prices the worst pin, 17 + ceil(200 x 1,167 / 1000) + 235 - 13 = 473 (its package 486 <
      * 267 + 235), refused for its fee at tip E; climbed at E + 1 to 473 + 118 = 591, which replaces the host's
-     * package; the member keeps 199,919 (mutants b0-1-leaf-no-climb, b0-1-pin-ignored, b0-1-pin-no-leaf-vsize) */
+     * package; the member keeps 199,919 (mutants b0-1-leaf-no-climb, b0-1-pin-ignored, b0-1-pin-no-leaf-vsize);
+     * b = 30,000 told */
     d2_member(own, 1, 1);
+    gz_xe_set_owed(&X, 30000);
     RBF_ON = 1;
     PIN_FEE = 250;
     PIN_VS = 1000;
@@ -6387,8 +6369,9 @@ static void test_b01_conflict(void)
     CHECK(i >= 0 && T[i].height > 0 && T[i].n_in == 1 && T[i].outv[0] == 199919 && NBUMP == 2);
     CHECK(ended(&how) && how == GZ_XE_END_PAID_AT_END_DATE);
     /* (viii) a pin of 100 sat (117 over 1,167 vB): the first bid, 473, replaces it at tip E; the member keeps
-     * 200,037 */
+     * 200,037; b = 30,000 told */
     d2_member(own, 1, 1);
+    gz_xe_set_owed(&X, 30000);
     RBF_ON = 1;
     PIN_FEE = 100;
     PIN_VS = 1000;
@@ -6478,6 +6461,187 @@ static void test_b01_conflict(void)
     HOLD_ON = 0;
     RBF_ON = 0;
     PIN_FEE = 0;
+}
+
+/* The host's share (owner 2026-12-17, Q-KB-1) with spare rule 1's amounts, T1-4 at R = 0.1 sat/vB: the kickoff
+ * payout 101,056, the channel payout 100,000, a quarter 25,264 (KICKOFF-PAYOUT.md 12). The unit trees here are
+ * rule 0's, where the share (at least 100,510) never binds below the quarter, so the share's own edges are
+ * checked on the two functions the engine bids with. For every b from 0 to past the payout, known or not, and
+ * every uncontested bid `plain` the engine can make (0: none, else above the anchor-only child's 351), the member
+ * that wins keeps 101,056 less the limit: at least b (b at most the channel payout) when plain is 0, and never
+ * below b less plain otherwise; with b unknown, exactly 101,056 less plain (at most a quarter). */
+static void test_kp_share_limit(void)
+{
+    static const uint64_t plains[] = { 0, 352, 2337, 25264, 40000 };
+    const uint64_t kp = 101056, chan = 100000, q = 25264;
+    CHECK(gz_xe_host_share(kp, chan, 0, 30000) == 0);                       /* b unknown: no share */
+    CHECK(gz_xe_host_share(kp, chan, 1, 30000) == 71056);
+    CHECK(gz_xe_host_share(kp, chan, 1, 80000) == 21056);
+    CHECK(gz_xe_host_share(kp, chan, 1, 99000) == 2056);                    /* a nearly full channel */
+    CHECK(gz_xe_host_share(kp, chan, 1, 100000) == 1056);
+    CHECK(gz_xe_host_share(kp, chan, 1, 150000) == 1056);                   /* b above the channel payout */
+    CHECK(gz_xe_host_share(kp, UINT64_MAX, 1, 150000) == 0);                /* no channel payout: b itself */
+    CHECK(gz_xe_host_share(kp, chan, 1, 0) == kp);
+    CHECK(gz_xe_kp_bid_limit(kp, 71056, 0) == q);                           /* the quarter binds */
+    CHECK(gz_xe_kp_bid_limit(kp, 25265, 0) == q);                           /* b = 75,791 */
+    CHECK(gz_xe_kp_bid_limit(kp, 25264, 0) == q);                           /* b = 75,792: both */
+    CHECK(gz_xe_kp_bid_limit(kp, 25263, 0) == 25263);                       /* b = 75,793: the share */
+    CHECK(gz_xe_kp_bid_limit(kp, 21056, 0) == 21056);                       /* b = 80,000 */
+    CHECK(gz_xe_kp_bid_limit(kp, 2056, 0) == 2056);                         /* b = 99,000 */
+    CHECK(gz_xe_kp_bid_limit(kp, 1056, 0) == 1056);                         /* b = 100,000 */
+    CHECK(gz_xe_kp_bid_limit(kp, 2056, 2337) == 2337);                      /* the uncontested bid is more */
+    CHECK(gz_xe_kp_bid_limit(kp, 2056, 2055) == 2056);
+    CHECK(gz_xe_kp_bid_limit(kp, 0, 2337) == 2337);                         /* b unknown: uncontested only */
+    CHECK(gz_xe_kp_bid_limit(kp, 0, 0) == 0);
+    CHECK(gz_xe_kp_bid_limit(kp, 0, 40000) == q);                           /* that too at most a quarter */
+    CHECK(gz_xe_kp_bid_limit(kp, 71056, 40000) == q);
+    for (uint64_t b = 0; b <= kp + 1000u; b++)
+        for (size_t k = 0; k < sizeof plains / sizeof plains[0]; k++) {
+            uint64_t pl = plains[k], bc = b < chan ? b : chan, pq = pl < q ? pl : q;
+            uint64_t known = kp - gz_xe_kp_bid_limit(kp, gz_xe_host_share(kp, chan, 1, b), pl);
+            uint64_t unknown = kp - gz_xe_kp_bid_limit(kp, gz_xe_host_share(kp, chan, 0, b), pl);
+            if (pl == 0 && known < bc) { CHECK(0); return; }                /* b, whatever the host does */
+            if (known + pq < bc || unknown != kp - pq) { CHECK(0); return; }
+        }
+}
+
+/* The kickoff payout against the host's leaf transaction pinned by a 1,000-vB TRUC child (owner 2026-12-17,
+ * Q-KB-1): the bid never assumes a host's share it does not know. Rule-0 tree (kickoff payout 200,510, channel and
+ * spare payouts 100,000 each).
+ * (a) b unknown, pin 9,500, 10 sat/vB, cap 1,000,000: at tip E the anchor-only package refused, in that tip only
+ *     what an uncontested confirmation bids, ceil(10 x 235) - 13 = 2,337 (before: 11,909, the price of the worst
+ *     pin), refused (2,350 < 9,517 + 235); no other bid to E + 5, none asked (it never climbs on the pin's
+ *     refusals); the exit_spend records a share of 0; nothing of the member's spent. The host's leaf transaction
+ *     confirms and the member is paid 100,000 + 100,000.
+ * (b) b unknown, pin 272 at 1 sat/vB: the uncontested bid, 222, does not out-pay the anchor-only child: no bid at
+ *     all to E + 3, none asked; the host's package stays (the freeze, a delay). b = 30,000 told at E + 4: in that
+ *     tip the contest bid, 1,406, replaces it; the member keeps 199,104.
+ * (c) b unknown, pin 90,000 in a 100 sat/vB spike, the default cap: the uncontested bid, 23,487 (package 23,500),
+ *     is over the cap with no share to rescue: asked once, never sent (before: 50,127 unasked). The spike ends,
+ *     the host's leaf transaction confirms, the member is paid 100,000 + 100,000.
+ * (d) the edges at one satoshi: b unknown, pin 2,098 at 10 sat/vB: 2,337 replaces it (2,350 >= 2,115 + 235); the
+ *     member keeps 198,173, the payout less its ordinary uncontested fee. Pin 2,099: refused, no other bid. b =
+ *     30,000, pin 49,888 at 100 sat/vB: the limit, 50,127, replaces it; kept 150,383. Pin 49,889: refused, no
+ *     other bid.
+ * (e) a start: b = 30,000, pin 12,000 at 10 sat/vB, the default cap: 11,909 at E, refused. The program starts
+ *     again at E (b unknown until told): to E + 3 no bid; b told at E + 4: the bid climbs past the refused one,
+ *     14,886, replaces the host's package; kept 185,624. */
+static void b01_share_case(uint64_t pin, uint32_t rate, uint64_t cap, uint64_t owed, uint32_t until)
+{
+    uint64_t fee, vs;
+    uint16_t L;
+    d2_member(2, 1, 1);
+    if (cap) gz_xe_set_fee_cap(&X, cap);
+    if (owed != UINT64_MAX) gz_xe_set_owed(&X, owed);
+    L = (uint16_t)(PLAN.n_nodes - 1u);
+    RBF_ON = 1;
+    PIN_FEE = pin;
+    PIN_VS = 1000;
+    WALLET_RATE = rate;
+    confirm_prefix(L);
+    CHECK(chain_try(PLAN.step[L].tx, PLAN.step[L].len, 1, &fee, &vs) == 1 && fee == 17 && vs == 167);
+    CHECK(pin == 12000 || (17 + pin) * 1000 < (uint64_t)rate * (vs + 1000));   /* below the market, but (e)'s */
+    memcpy(HOLD, PLAN.node[L].txid, 32);
+    HOLD_ON = 1;
+    while (TIP < until) block();
+}
+
+/* The leaf transaction let go (its pin with it): mined, and the member paid its channel and spare payouts. */
+static void b01_share_leaf_wins(void)
+{
+    uint16_t L = (uint16_t)(PLAN.n_nodes - 1u);
+    uint8_t how = 0;
+    size_t paid[2];
+    int j = w_kp();
+    HOLD_ON = 0;
+    PIN_FEE = 0;
+    WALLET_RATE = 100;
+    run_until_end(400);
+    CHECK(mined_at(PLAN.node[L].txid) != 0 && tx_find(J1H.p[j].txid) < 0);
+    paid[0] = (size_t)w_pay(GZ_PAYOUT_CHANNEL, 0);
+    paid[1] = (size_t)w_pay(GZ_PAYOUT_SPARE, 0);
+    CHECK(J1H.p[paid[0]].own_amount == 100000 && J1H.p[paid[1]].own_amount == 100000);
+    CHECK(ended(&how) && how == GZ_XE_END_PAID_AT_END_DATE && ended_outputs(paid, 2, how, NULL));
+    RBF_ON = 0;
+    WALLET_RATE = 0;
+}
+
+/* The member's kickoff payout won with the last bid: kept exactly `kept`, its only input its own output. */
+static void b01_share_kp_wins(uint64_t kept)
+{
+    uint8_t how = 0;
+    size_t paid[1];
+    int j = w_kp(), i;
+    HOLD_ON = 0;
+    PIN_FEE = 0;
+    run_until_end(400);
+    i = NBUMP ? tx_find(BUMPS[NBUMP - 1].child_txid) : -1;
+    CHECK(i >= 0 && T[i].height > 0 && T[i].n_in == 1 && T[i].outv[0] == kept);
+    paid[0] = (size_t)j;
+    CHECK(ended(&how) && how == GZ_XE_END_PAID_AT_END_DATE && ended_outputs(paid, 1, how, NULL));
+    RBF_ON = 0;
+    WALLET_RATE = 0;
+}
+
+static void test_b01_share(void)
+{
+    gz_action_kind_t first[2];
+    uint16_t L;
+    uint8_t *v;
+    size_t len = 0;
+    int j, k;
+    /* (a) */
+    b01_share_case(9500, 10000, 1000000, UINT64_MAX, END + 5);
+    L = (uint16_t)(PLAN.n_nodes - 1u);
+    j = w_kp();
+    CHECK(j > 0);
+    if (j <= 0) return;
+    CHECK(NBUMP == 1 && BUMPS[0].tip == END && BUMPS[0].fee == 2337 && count_log("exit_spend_asked") == 0);
+    CHECK(tx_find(PLAN.node[L].txid) >= 0 && tx_find(J1H.p[j].txid) < 0);   /* the host's package stays */
+    k = bump_rec();
+    CHECK(k >= 0 && (v = rec_field((size_t)k, 14, &len)) != NULL && len == 8 && gz_get_u64(v) == 0);
+    b01_share_leaf_wins();
+    CHECK(NBUMP == 1);
+    /* (b) */
+    b01_share_case(272, 1000, 0, UINT64_MAX, END + 3);
+    CHECK(NBUMP == 0 && count_log("exit_spend_asked") == 0 && tx_find(PLAN.node[L].txid) >= 0);
+    gz_xe_set_owed(&X, 30000);
+    block();
+    CHECK(NBUMP == 1 && BUMPS[0].tip == END + 4 && BUMPS[0].fee == 1406);
+    CHECK(tx_find(PLAN.node[L].txid) < 0 && tx_find(J1H.p[j].txid) >= 0);   /* replaced */
+    b01_share_kp_wins(199104);
+    /* (c) */
+    b01_share_case(90000, 100000, 0, UINT64_MAX, END + 5);
+    CHECK(NBUMP == 1 && BUMPS[0].fee == 23487 && count_log("exit_spend_asked") == 1);
+    CHECK(first_bcast(BUMPS[0].child_txid) < 0 && tx_find(J1H.p[j].txid) < 0);
+    b01_share_leaf_wins();
+    CHECK(NBUMP == 1);
+    /* (d) */
+    b01_share_case(2098, 10000, 0, UINT64_MAX, END);
+    CHECK(NBUMP == 1 && BUMPS[0].fee == 2337 && tx_find(PLAN.node[L].txid) < 0);
+    b01_share_kp_wins(198173);
+    CHECK(NBUMP == 1);
+    b01_share_case(2099, 10000, 0, UINT64_MAX, END + 5);
+    CHECK(NBUMP == 1 && BUMPS[0].fee == 2337 && tx_find(PLAN.node[L].txid) >= 0 && tx_find(J1H.p[j].txid) < 0);
+    b01_share_leaf_wins();
+    b01_share_case(49888, 100000, 0, 30000, END);
+    CHECK(NBUMP == 1 && BUMPS[0].fee == 50127 && tx_find(PLAN.node[L].txid) < 0);
+    b01_share_kp_wins(150383);
+    b01_share_case(49889, 100000, 0, 30000, END + 5);
+    CHECK(NBUMP == 1 && BUMPS[0].fee == 50127 && tx_find(PLAN.node[L].txid) >= 0 && tx_find(J1H.p[j].txid) < 0);
+    b01_share_leaf_wins();
+    /* (e) */
+    b01_share_case(12000, 10000, 0, 30000, END);
+    CHECK(NBUMP == 1 && BUMPS[0].fee == 11909 && tx_find(PLAN.node[L].txid) >= 0);
+    RESTART_BUMP = 1;
+    restart(first);
+    while (TIP < END + 3) block();
+    CHECK(NBUMP == 1 && count_log("exit_spend_asked") == 0 && tx_find(PLAN.node[L].txid) >= 0);
+    gz_xe_set_owed(&X, 30000);
+    block();
+    CHECK(NBUMP == 2 && BUMPS[1].tip == END + 4 && BUMPS[1].fee == 14886 && tx_find(PLAN.node[L].txid) < 0);
+    RESTART_BUMP = 0;
+    b01_share_kp_wins(185624);
 }
 
 /* Each rule switched off: no payouts held, no start and nothing sent; the
@@ -7826,6 +7990,8 @@ int main(void)
     test_b01_walk();
     test_b01_spike();
     test_b01_conflict();
+    test_b01_share();
+    test_kp_share_limit();
     test_b01_floor();
     test_b01_raise();
     test_b01_ask();

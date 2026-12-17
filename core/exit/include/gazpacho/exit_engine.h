@@ -748,9 +748,9 @@ int gz_xe_keep_record(uint32_t type, int factory_ended_or_dead);
  * the last child or the node refused it for its fee (until A of its bids
  * were refused for their fee), max(estimate, a quarter more, the
  * last + the incremental relay fee on 111 vB); never above a quarter of the
- * member's amount; the spare only while its own output exceeds ten times
- * the child's fee (exit.md 6.4 step 3; B0-1 fix round 4: under rule 0 it
- * would otherwise sit at 1.34 sat/vB through the host's 144-block CSV).
+ * member's amount; never the spare, which goes at its pre-signed fee with
+ * its anchor-only child only (exit.md 6.4 step 3; owner 2026-12-17, Q-KB-2:
+ * the climbing bids of D-b012-26 to D-b012-28 removed).
  * Over the fee cap the child is asked
  * once per cap (FC-3) and the payout sent on as it is; a later bid within
  * the cap is sent. Each tip the payout goes
@@ -773,14 +773,13 @@ int gz_xe_keep_record(uint32_t type, int factory_ended_or_dead);
  * refused for its fee (a pinned leaf transaction), in the same tip a child
  * paying the leaf transaction's fee plus the estimate on its vsize and a
  * GZ_XE_PIN_VSIZE child's, plus the incremental relay fee on the package,
- * then a quarter more after each fee refusal, never above a quarter of the
- * whole payout (a ceiling, not the gain; B0-1 fix round 4 reverts round 3's
- * D-b012-21, which held it at 510); over the fee cap the bid is judged
- * against what waiting can lose, the kickoff payout less what the member
- * secures without the host once the leaf transaction confirms: b, what the
- * host's commitment pays it (gz_xe_set_owed; 0 unknown), at most the
- * channel payout, and never the spare payout (it races the host's CSV), so
- * the bid goes while it is below that and is asked once per cap otherwise.
+ * then a quarter more after each fee refusal, never above
+ * gz_xe_kp_bid_limit: the host's share (the kickoff payout less b, b at most
+ * the channel payout; gz_xe_set_owed) and a quarter of the payout, whichever
+ * is less, or what an uncontested confirmation would bid at the estimate when
+ * that is more; with b unknown no share at all (owner 2026-12-17, Q-KB-1).
+ * Over the fee cap the bid is judged against the host's share, so it goes
+ * while it is below that and is asked once per cap otherwise.
  * With
  * no gain nothing is sent and the competitor is left to confirm. Once every
  * payout ending the walk is buried (or its output went elsewhere, B deep):
@@ -792,6 +791,21 @@ int gz_xe_keep_record(uint32_t type, int factory_ended_or_dead);
  * exit_started), or GZ_XE_REFUSED_PAYOUTS (a host plan, payouts already held,
  * or not exactly the payouts of the held member plan's path). */
 gz_status_t gz_xe_set_payouts(gz_xe_t *x, const gz_xe_held_t *h, gz_action_list_t *out, int *refused);
+/* The host's share of the kickoff payout `kp` (owner 2026-12-17, Q-KB-1;
+ * D-b012-14): what a member that loses the race to the host's leaf
+ * transaction still secures without the host is b, what the host's
+ * commitment pays it, at most `chan` (its channel payout); the rest, kp less
+ * that, is the late host's penalty. With b unknown (`b_known` 0: after a
+ * start, until the channel side tells it) no bid may assume a share: 0. */
+uint64_t gz_xe_host_share(uint64_t kp, uint64_t chan, int b_known, uint64_t b);
+/* The most the kickoff payout's own-output child may ever bid against the
+ * host's leaf transaction, over all its replacements (only one of them can
+ * be mined): the host's share `share` or a quarter of `kp` (5.4's budget),
+ * whichever is less; or, when it is more, `plain`, what an uncontested
+ * confirmation bids at the wallet's estimate (0 when that would not out-pay
+ * the anchor-only child), itself at most a quarter of `kp`. So the member
+ * keeps at least kp - max(share, plain) >= min(b, chan) - plain. */
+uint64_t gz_xe_kp_bid_limit(uint64_t kp, uint64_t share, uint64_t plain);
 /* What the channel owes the member now (b; memory, set by the channel side
  * at every change, and again after every start). W2's gain on the channel
  * output is measured from it; never told since gz_xe_init, the gain is 0 and

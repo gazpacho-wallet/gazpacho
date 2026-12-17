@@ -309,12 +309,9 @@ void-load-needs-start ## exit_engine.c ## if (v.data[0] == GZ_XE_END_ALL_SIGNED_
 # --- B0-1: the kickoff payout in the walk, its budget, the spike bump
 b0-1-walk-skips-kp ## exit_engine.c ##     for (k = 0; k <= L; k++) {\n        if (node_conf(x, k) >= 1) continue; ##     for (k = 0; k < L; k++) {\n        if (node_conf(x, k) >= 1) continue;
 b0-1-below-not-kp ## exit_engine.c ## if (k + 1u == L && (j = pay_on_input(x, L)) >= 0) return x->held.p[j].own_amount; ## 
-b0-1-budget-is-gain ## exit_engine.c ## if (node == (size_t)x->plan.n_nodes - 1u) return mine / GZ_XE_PAY_BUDGET_DIV; ## 
 b0-1-locked-no-package ## exit_engine.c ## if (!x->port.bump || x->pst[j].state == 0) return pay_due(x, j, out); ## if (x->pst[j].state == 0) return pay_due(x, j, out);
 b0-1-stuck-never-bumped ## exit_engine.c ## if (f->conf == 0) return pay_stuck(x, j, out); ## if (f->conf == 0) return pay_due(x, j, out);
 b0-1-climb-now ## exit_engine.c ## x->pst[j].sent_tip) + GZ_XE_CLIMB) ## x->pst[j].sent_tip) + 0)
-b0-1-spare-never-bumped ## exit_engine.c ##     if (!x->port.bump || !x->port.fee_rate || x->pst[j].state == 0) return pay_due(x, j, out); ##     if (h->kind == GZ_PAYOUT_SPARE || !x->port.bump || !x->port.fee_rate || x->pst[j].state == 0) return pay_due(x, j, out);
-b0-1-spare-quarter ## exit_engine.c ##     if (h->kind == GZ_PAYOUT_SPARE && (h->own_amount ? (h->own_amount - 1u) / 10u : 0) < budget) ##     if (0)
 b0-1-no-quarter ## exit_engine.c ## uint64_t q = last / 4u, incr ## uint64_t q = 0, incr
 b0-1-stuck-no-budget ## exit_engine.c ##     if (bid > budget) bid = budget;\n    if (bid <= last || bid <= floor) ## \n    if (bid <= last || bid <= floor)
 b0-1-stuck-no-repeat-guard ## exit_engine.c ## if (bid <= last || bid <= floor) return pay_due(x, j, out); ## if (bid <= floor) return pay_due(x, j, out);
@@ -333,12 +330,11 @@ b0-1-ask-forever ## exit_engine.c ## return x->pst[j].asked && x->pst[j].asked_c
 b0-1-pin-ignored ## exit_engine.c ##  + (r * (GZ_XE_PIN_VSIZE + lvs) + 999u) / 1000u ##  + 0
 b0-1-leaf-bump-first ## exit_engine.c ## if (!x->port.bump || x->pst[j].state == 0) return pay_due(x, j, out); ## if (!x->port.bump) return pay_due(x, j, out);
 b0-1-leaf-waits ## exit_engine.c ## if (!now && last == 0 && x->tip < x->pst[j].sent_tip + GZ_XE_CLIMB) ## if (last == 0 && x->tip < x->pst[j].sent_tip + GZ_XE_CLIMB)
-b0-1-leaf-no-budget ## exit_engine.c ##     if (bid > budget) bid = budget;\n    if (bid <= last) return ## \n    if (bid <= last) return
-b0-1-leaf-no-climb ## exit_engine.c ##         if (bid < raise_of(last)) bid = raise_of(last);\n    }\n    if (bid > budget) bid = budget;\n    if (bid <= last) return ##     }\n    if (bid > budget) bid = budget;\n    if (bid <= last) return
+b0-1-leaf-no-climb ## exit_engine.c ##         if (bid < raise_of(last)) bid = raise_of(last);\n    }\n    /* what an uncontested ##     }\n    /* what an uncontested
 # --- B0-1 fix round 2 (revkp2a M1, L1, L2; revkp2b M1, M2, L1-L3): the cap judged on what is at risk, climbing
 # only on a fee refusal and not once held back, the backoff, the pin priced with the leaf's vsize, the bid read back
-b0-1-leaf-cap-on-budget ## exit_engine.c ## return pay_bump(x, j, bid, pay_risk(x, j), pfee, out); ## return pay_bump(x, j, bid, budget, pfee, out);
-b0-1-risk-whole ## exit_engine.c ## return mine > sure ? mine - sure : 0; ## return mine;
+b0-1-leaf-cap-on-budget ## exit_engine.c ## return pay_bump(x, j, bid, share, pfee, out); ## return pay_bump(x, j, bid, most, pfee, out);
+b0-1-risk-whole ## exit_engine.c ## return kp > b ? kp - b : 0; ## return kp;
 b0-1-pin-no-leaf-vsize ## exit_engine.c ## (r * (GZ_XE_PIN_VSIZE + lvs) + 999u) ## (r * (GZ_XE_PIN_VSIZE + 0) + 999u)
 b0-1-other-climbs ## exit_engine.c ## if (fee && x->pst[j].child_len && (is_pay || is_own)) { ## if (x->pst[j].child_len && (is_pay || is_own)) {
 b0-1-other-bids-at-once ## exit_engine.c ##         if (!fee) {\n ##         if (0) {\n
@@ -381,9 +377,8 @@ b0-1-anchor-child-unheard ## exit_engine.c ## if (!is_pay && !is_own && memcmp(a
 # it dropped with its bid (never the journal), an ask's count not counted twice after a start, a confirmation of an
 # input at the same height ending the backoff; the reviewers' survivors r4-child-two-outputs, r4-inheight-up-only,
 # r4-accept-child-ignored (= accepted-payout-only), stuck-floor-lt, child-any-version and ask-no-count, killed
-b0-1-risk-owed-ignored ## exit_engine.c ##     if (x->owed_known) {\n        sure = x->owed_sat; ##     if (0) {\n        sure = x->owed_sat;
-b0-1-risk-no-chan-min ## exit_engine.c ##         if (jc >= 0 && x->held.p[jc].own_amount < sure) sure = x->held.p[jc].own_amount; ##         (void)jc;
-b0-1-risk-spare-counted ## exit_engine.c ##     return mine > sure ? mine - sure : 0; ##     if ((jc = pay_of_kind(x, GZ_PAYOUT_SPARE)) >= 0) sure += x->held.p[jc].own_amount;\n    return mine > sure ? mine - sure : 0;
+b0-1-risk-owed-ignored ## exit_engine.c ##     if (!b_known) return 0;                                               /* no bid assumes a share */ ##     (void)b_known;
+b0-1-risk-no-chan-min ## exit_engine.c ##     if (b > chan) b = chan;                                               /* D-b012-14 */ ##     (void)chan;
 b0-1-load-unsigned ## exit_engine.c ## \n        || !child_signed(x, j, ch.data, ch.len)) { ## ) {
 b0-1-verify-absent-trusted ## exit_engine.c ##     if (!x->port.verify) return 0; ##     if (!x->port.verify) return 1;
 b0-1-load-drop-keeps-child ## exit_engine.c ##         x->pst[j].child_len = 0;                          /* dropped ##         (void)0;                          /* dropped
@@ -399,9 +394,6 @@ b0-1-ask-no-count ## exit_engine.c ## gain, h->txid, out->count, NULL, 0, &x->ps
 b0-1-load-refused-last ## exit_engine.c ##     if (n > x->pst[j].bids_refused) x->pst[j].bids_refused = n;\n    if ((r = gz_rec_find(s, XS_CHILD ##     if (r == 1) x->pst[j].bids_refused = n;\n    if ((r = gz_rec_find(s, XS_CHILD
 # survivor: b0-1-load-refused-last equivalent for every journal the engine writes: each exit_spend of a sent bump carries the engine's count of refused bids when it was written; within a run that count only rises (counted once per bid, never lowered), and a start begins from the highest count read back, so along the journal the field never falls and the last record's value is the highest (revkp4a's r4-load-refused-last, revkp4b's load-refused-assign); a lower value needs a journal writer, who can do worse
 # B0-1 fix round 5 (reviews revkp5a, revkp5b): the spare's climb (D-b012-27), its gain (D-b012-28), the reorganisation reset of every payout below, the drop's bid state, the load's count branches, the witness shape.
-b0-1-spare-climb-a-stop ## exit_engine.c ##     if (x->pst[j].bump_refused && spare_racing(x, j)) return 1; ##     if (0 && spare_racing(x, j)) return 1;
-b0-1-spare-climb-no-csv ## exit_engine.c ## return hl != 0 && csv != 0 && (uint64_t)x->tip + 1u < (uint64_t)hl + csv; ## return hl != 0 && csv != 0;
-b0-1-spare-gain-zero ## exit_engine.c ## h->kind == GZ_PAYOUT_SPARE ? h->own_amount : 0u ## 0u
 b0-1-unconf-no-chan ## exit_engine.c ##         if (i == L && (j = pay_of_kind(x, GZ_PAYOUT_CHANNEL)) >= 0) x->pst[j].in_height = 0;\n ## 
 b0-1-unconf-no-spare ## exit_engine.c ##         if (i == L && (j = pay_of_kind(x, GZ_PAYOUT_SPARE)) >= 0) x->pst[j].in_height = 0;\n ## 
 b0-1-unconf-first-only ## exit_engine.c ## for (size_t i = k; i <= L; i++) { ## for (size_t i = k; i <= k; i++) {
@@ -414,10 +406,6 @@ b0-1-signed-no-witness-shape ## exit_engine.c ##  || !wit || bl < 4u || len != b
 # The B0-1 follow-up (revkp6a L1-L4, revkp6b L3, L4): the racing guards, the CSV's edge, the witness checks, the port.
 # The witness checks are three (the total, the count, the item length), any two implying the third: dropping one is
 # equivalent; each pair dropped has its own killing case (test_b01_load_shape (i), (j), (k)).
-b0-1-spare-climb-no-refusal ## exit_engine.c ##     if (x->pst[j].bump_refused && spare_racing(x, j)) return 1; ##     if (spare_racing(x, j)) return 1;
-b0-1-spare-racing-any-kind ## exit_engine.c ##     if (x->held.p[j].kind != GZ_PAYOUT_SPARE || x->plan.n_nodes == 0) return 0; ##     if ((x->held.p[j].kind != GZ_PAYOUT_SPARE && 0) || x->plan.n_nodes == 0) return 0;
-b0-1-spare-racing-one-long ## exit_engine.c ## (uint64_t)x->tip + 1u < (uint64_t)hl + csv ## (uint64_t)x->tip + 1u <= (uint64_t)hl + csv
-b0-1-spare-racing-one-short ## exit_engine.c ## (uint64_t)x->tip + 1u < (uint64_t)hl + csv ## (uint64_t)x->tip + 2u < (uint64_t)hl + csv
 b0-1-witness-items-dropped ## exit_engine.c ## len != bl + 2u + 66u\n        || tx[bl - 4u + 2u] != 1u || tx[bl - 4u + 3u] != 64u) ## len != bl + 2u + 66u)
 b0-1-witness-count-only ## exit_engine.c ## len != bl + 2u + 66u\n        || tx[bl - 4u + 2u] != 1u || tx[bl - 4u + 3u] != 64u) ## tx[bl - 4u + 2u] != 1u)
 b0-1-witness-item-only ## exit_engine.c ## len != bl + 2u + 66u\n        || tx[bl - 4u + 2u] != 1u || tx[bl - 4u + 3u] != 64u) ## tx[bl - 4u + 3u] != 64u)
@@ -474,3 +462,29 @@ s3-rebuild-late-carried ## exit_force.c ## if (carry[i].requested && carry[i].re
 s3-rebuild-member-id ## exit_force.c ## if (prev->m[i].member != i) return GZ_XF_CARRY; ## if (0) return GZ_XF_CARRY;
 s3-rebuild-in-place-wipe ## exit_force.c ##     /* every refusal before out is touched ##     memset(out, 0, sizeof *out);\n    /* every refusal before out is touched
 s3-rebuild-scope-alias ## exit_force.c ## memcpy(out->scope, sc, 32); ## memcpy(out->scope, scope, 32);
+# Owner 2026-12-17 (job kickcap; Q-KB-1, Q-KB-2): the kickoff payout's bid at most the host's share (the payout less b,
+# b at most the channel payout; none with b unknown) or a quarter, whichever is less, or the uncontested bid when more;
+# the spare never bumped. Each names its killing test. The rule-0 unit trees never let the share bind below the
+# quarter, so the share's own edges are killed by test_kp_share_limit (rule 1's 101,056 / 100,000).
+b0-1-spare-bumped ## exit_engine.c ## if (h->kind == GZ_PAYOUT_SPARE || !x->port.bump || !x->port.fee_rate ## if (!x->port.bump || !x->port.fee_rate
+# killed by test_b01_spike (the spare, never bumped), test_b01_spare_race, test_b01_spare_pin, test_b01_spare_cap, test_b01_spare_slow, test_b01_spare_race_chan
+b0-1-leaf-no-limit ## exit_engine.c ##     if (bid > most) bid = most;\n ## \n
+# killed by test_b01_share (a): 11,909 with b unknown; test_b01_conflict (iii): 116,909 above the quarter
+b0-1-leaf-other-spender ## exit_engine.c ## if (memcmp(f->spender, x->plan.node[node].txid, 32) == 0) return pay_vs_leaf(x, j, node, f, out); ## return pay_vs_leaf(x, j, node, f, out);
+# killed by test_b01_conflict (a spender of the leaf kickoff's output that is not the leaf transaction: payout_conflict_kept)
+b0-1-share-unknown-whole ## exit_engine.c ##     if (!b_known) return 0;                                               /* no bid assumes a share */ ##     if (!b_known) return kp;
+# killed by test_b01_share (a), (c): a contest bid with b unknown; test_kp_share_limit
+b0-1-limit-no-share ## exit_engine.c ## most = share < q ? share : q; ## most = q;
+# killed by test_b01_share (a), (b): with b unknown (share 0) the quarter; test_kp_share_limit (b = 75,793, 80,000, 99,000)
+b0-1-limit-share-only ## exit_engine.c ## most = share < q ? share : q; ## most = share;
+# killed by test_kp_share_limit (b = 30,000: 71,056 above the quarter); test_b01_conflict (iii) with b told: 116,909
+b0-1-limit-no-plain ## exit_engine.c ## return plain > most ? plain : most; ## return most;
+# killed by test_b01_share (a), (d): no uncontested bid with b unknown; test_kp_share_limit
+b0-1-limit-plain-uncapped ## exit_engine.c ##     if (plain > q) plain = q;\n ## \n
+# killed by test_kp_share_limit (plain 40,000: 25,264); test_b01_share has no plain above the quarter
+b0-1-plain-no-floor ## exit_engine.c ##     if (plain <= floor) plain = 0; ##     (void)floor;
+# killed by test_b01_share (b): 222, which does not out-pay the anchor-only child, sent at E
+b0-1-plain-no-pfee ## exit_engine.c ##     plain = plain > pfee ? plain - pfee : 0; ##     (void)0;
+# killed by test_b01_share (a), (d): 2,350 in place of 2,337
+b0-1-share-gain-zero ## exit_engine.c ## return pay_bump(x, j, bid, share, pfee, out); ## return pay_bump(x, j, bid, 0, pfee, out);
+# killed by test_b01_conflict (b01_pinned at the default cap: 11,909 over the cap, asked; field 14 0)

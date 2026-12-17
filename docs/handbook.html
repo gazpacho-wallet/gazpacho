@@ -899,8 +899,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>After E, the host published down to the leaf kickoff and stopped, or races late</td>
 <td>101,056 − b, the host's penalty: if the leaf transaction wins the member still gets at least b</td>
 <td>Disputed: a deviation from his timed construction [S 1242/1:692]; his timeout-sig-tree rule [S 1242/1:351] for 1.0.0's fixed leaf (<code>INVERSION-PLACEMENT.md</code> 0). Q-KB-4</td>
-<td>Ceiling a quarter of the <strong>whole</strong> payout, 25,264 (<code>pay_vs_leaf</code>); the fee cap judges it against 101,056 − b (D-b012-14)</td>
-<td><strong>The penalty, and in two cases the member's own balance:</strong> with b known to the engine, only when b &gt; 91,069 (the penalty is then below the 9,987-sat bid the fee cap allows), by at most the cap less the penalty; for 75,792 &lt; b ≤ 91,069 a bid above the penalty is over the cap and the person is asked. With b unknown to the engine (after a start, until the channel tells it), when b &gt; 75,792, up to 25,264, over the cap too. Q-KB-1</td>
+<td>From 2026-12-17 (owner, Q-KB-1): at most the host's share 101,056 − b or the quarter 25,264, whichever is less; with b unknown only the uncontested bid at the estimate (<code>pay_vs_leaf</code>, <code>gz_xe_kp_bid_limit</code>); the fee cap judges it against the share</td>
+<td><strong>The penalty only</strong>, or the member's ordinary uncontested fee where that is more. (Before: the quarter of the whole payout, which could spend the member's own balance; Q-KB-1, decided)</td>
 </tr>
 <tr>
 <td>O4</td>
@@ -921,8 +921,8 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>Only when the leaf transaction confirmed after E − 144: a late host</td>
 <td>The spare: 546 (rule 1); 100,000 (rule 0)</td>
 <td>Yes: the stock is <code>A&amp;B&amp;L or (L&amp;CSV)</code> and a timeout transaction splits it among clients [S 1242/1:722-731, :802-816; 1242/1:615]</td>
-<td>From the spare payout's own output, at most a tenth of it (<code>pay_stuck</code>; D-b012-26 to 28): 9,999 under rule 0, never under rule 1 (its cap, 54, is below the 351-sat floor of <code>pay_stuck</code>)</td>
-<td>The spare only, never b. Q-KB-2</td>
+<td>None from 2026-12-17 (owner, Q-KB-2): the pre-signed fee and the anchor-only child only. (Before: from its own output up to a tenth of it, 9,999 under rule 0, D-b012-26 to 28)</td>
+<td>Nothing. Q-KB-2, decided</td>
 </tr>
 <tr>
 <td>O6</td>
@@ -962,13 +962,13 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <p>A cooperative close or a rotation before E needs everyone's signature, so it is never signed against anyone.</p>
 <p><strong>Misreadings to avoid</strong> (each corrected where it appeared, listed in the pull request that added this section):
 - "The designer intends no two valid spends of one output." Wrong: see O1, O2, O4, O5. What he excludes is an end-date spend on a kickoff output that feeds a replaceable state [S 1242/1:692].
-- "Fee wars over the member's own balance are inherent to the design." Wrong: end-date races are over the host's penalty; only O6 and O7 contest the member's money. One of our own rules can still spend the member's balance at O3 (Q-KB-1).
+- "Fee wars over the member's own balance are inherent to the design." Wrong: end-date races are over the host's penalty; only O6 and O7 contest the member's money. One of our own rules could spend the member's balance at O3 until the owner capped it at the host's share on 2026-12-17 (Q-KB-1).
 - "The spare is the member's money." Wrong: it is the host's stock; a member gets it only from a late host. Under rule 1 it is 546 sat at its payout.
 - "The host has nothing to gain from stalling at the end date." Wrong: it keeps its penalty if its own transactions confirm first (<code>spec/exit.md</code> 5.5, corrected).
 - "The member then claims at least its capacity" when the host races (<code>THREAT-MODEL-2.md</code> B-12, corrected): at least b; the capacity only if no host commitment confirms.</p>
 <p><strong>Open questions for the owner (rule level; nothing changed here).</strong>
-- <strong>Q-KB-1.</strong> The kickoff payout's bid ceiling is a quarter of its whole value (<code>spec/exit.md</code> 6.4 step 2; <code>KICKOFF-PAYOUT.md</code> 4 (a)), not of the host's penalty (101,056 − b). It spends the member's own balance unasked in two cases. With b known to the engine: only for b &gt; 91,069 (101,056 less the 9,987-sat bid the 10,000-sat fee cap leaves after the payout's 13-sat fee), and by at most 9,987 − (101,056 − b); for 75,792 &lt; b ≤ 91,069 any bid above the penalty is over the cap and not below it, so the person is asked (FC-3). With b unknown to the engine (after a start, until the channel tells it): for b &gt; 75,792, up to 25,264, over the cap too, since the fee cap then judges against the whole payout. (Corrected in review rev288a M1.) Bound it by the penalty (the owner page's A1 (a))?
-- <strong>Q-KB-2.</strong> The spare's climbing bid (D-b012-26, -27, -28) spends up to 9,999 sat unasked to win a rule-0 spare and is inert under rule 1. Remove it once rule 1 is built (Decision C on the owner's page), or bound it by A1?
+- <strong>Q-KB-1. Decided by the owner on 2026-12-17:</strong> the bid is capped at the host's share (with b unknown, no share: only the uncontested bid), built in <code>exit_engine.c</code> (<code>gz_xe_kp_bid_limit</code>) and <code>spec/exit.md</code> 6.4 step 2. The question as it was asked: the kickoff payout's bid ceiling is a quarter of its whole value (<code>spec/exit.md</code> 6.4 step 2; <code>KICKOFF-PAYOUT.md</code> 4 (a)), not of the host's penalty (101,056 − b). It spends the member's own balance unasked in two cases. With b known to the engine: only for b &gt; 91,069 (101,056 less the 9,987-sat bid the 10,000-sat fee cap leaves after the payout's 13-sat fee), and by at most 9,987 − (101,056 − b); for 75,792 &lt; b ≤ 91,069 any bid above the penalty is over the cap and not below it, so the person is asked (FC-3). With b unknown to the engine (after a start, until the channel tells it): for b &gt; 75,792, up to 25,264, over the cap too, since the fee cap then judges against the whole payout. (Corrected in review rev288a M1.) Bound it by the penalty (the owner page's A1 (a))?
+- <strong>Q-KB-2. Decided by the owner on 2026-12-17:</strong> removed; the spare payout goes at its pre-signed fee with its anchor-only child (<code>spec/exit.md</code> 6.4 step 3). The question as it was asked: the spare's climbing bid (D-b012-26, -27, -28) spends up to 9,999 sat unasked to win a rule-0 spare and is inert under rule 1. Remove it once rule 1 is built (Decision C on the owner's page), or bound it by A1?
 - <strong>Q-KB-3.</strong> At O4 (and O1, O2) the bid may reach the whole penalty, unasked over the fee cap while below it (FC-2): up to 69,999 sat to win a 70,000 penalty at b = 30,000, leaving the member about b. No member money is lost, but sats are burned for little. A share limit (A1)?
 - <strong>Q-KB-4.</strong> Is the kickoff payout a deviation from the designer or his rule for a fixed leaf? <code>KICKOFF-PAYOUT.md</code> 2 and <code>INVERSION-PLACEMENT.md</code> 0 read it differently; the mechanics do not depend on it.
 - <strong>Q-KB-5.</strong> #260's 25% / 90% budget for payment claims is the one deliberate bid against the member's own money (Decision D on the owner's page).</p></div></details>

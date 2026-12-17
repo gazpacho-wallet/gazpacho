@@ -3303,11 +3303,6 @@ static uint64_t pay_gain(const gz_xe_t *x, size_t j, int kind, size_t node, cons
          * rotation close at E-3, exit.md 3.1) that pays the member: no budget,
          * fail closed (rev2nd193 M1) */
         if (node >= (size_t)x->plan.n_nodes || memcmp(spender, x->plan.node[node].txid, 32) != 0) return 0;
-        /* The kickoff payout against the leaf transaction stuck in a mempool
-         * (B0-1; exit.md 6.4 step 2, KP): a competitor stuck in a mempool pays
-         * the member nothing while it is stuck, so 5.4's budget on the whole
-         * payout, a quarter of it, not the gain over the payouts below. */
-        if (node == (size_t)x->plan.n_nodes - 1u) return mine / GZ_XE_PAY_BUDGET_DIV;
         theirs = below_value(x, node);
     } else if (kind == K_CHAN) {
         /* the host's commitment pays the balance; unknown (never told since the
@@ -3318,27 +3313,30 @@ static uint64_t pay_gain(const gz_xe_t *x, size_t j, int kind, size_t node, cons
     return mine > theirs ? mine - theirs : 0;
 }
 
-/* What the member risks if the plan's leaf transaction wins the leaf
- * kickoff's output from kickoff payout j (B0-1 fix round 2, revkpa M1,
- * revkp2b M2; D-b012-14): what waiting for it can lose. Fix round 4
- * (revkp4a H1): the kickoff payout less only what the member secures without
- * the host once the leaf transaction confirms: b, what the host's commitment
- * pays it (unknown: nothing), never more than the channel payout; never the
- * spare payout, which races the host's 144-block CSV and whose anchor a host
- * can pin (revkp4b L1). Round 2's 510 (less the channel and spare payouts at
- * face value) counted the leaf's payouts as certain. 200,510 - 30,000 =
- * 170,510 at T1-4 with b = 30,000. The fee cap judges the bid against this,
- * not against 5.4's budget, which is only the bid's ceiling (FC-2: over the
- * cap only to rescue more than the fee). */
-static uint64_t pay_risk(const gz_xe_t *x, size_t j)
+uint64_t gz_xe_host_share(uint64_t kp, uint64_t chan, int b_known, uint64_t b)
 {
-    uint64_t mine = x->held.p[j].own_amount, sure = 0;
+    if (!b_known) return 0;                                               /* no bid assumes a share */
+    if (b > chan) b = chan;                                               /* D-b012-14 */
+    return kp > b ? kp - b : 0;
+}
+
+uint64_t gz_xe_kp_bid_limit(uint64_t kp, uint64_t share, uint64_t plain)
+{
+    uint64_t q = kp / GZ_XE_PAY_BUDGET_DIV, most = share < q ? share : q;
+    if (plain > q) plain = q;
+    return plain > most ? plain : most;
+}
+
+/* The host's share of kickoff payout j (owner 2026-12-17, Q-KB-1; B0-1 fix round 4, revkp4a H1; D-b012-14): the
+ * payout less b, what the member secures without the host once the leaf transaction confirms (the host's
+ * commitment pays it b), b at most the channel payout; never less the spare payout, which races the host's CSV and
+ * whose anchor a host can pin (revkp4b L1). With b unknown, 0: no bid assumes a share. 200,510 - 30,000 = 170,510
+ * at T1-4 under rule 0 with b = 30,000; 101,056 - 99,000 = 2,056 under rule 1 with b = 99,000. */
+static uint64_t host_share(const gz_xe_t *x, size_t j)
+{
     int jc = pay_of_kind(x, GZ_PAYOUT_CHANNEL);
-    if (x->owed_known) {
-        sure = x->owed_sat;
-        if (jc >= 0 && x->held.p[jc].own_amount < sure) sure = x->held.p[jc].own_amount;
-    }
-    return mine > sure ? mine - sure : 0;
+    return gz_xe_host_share(x->held.p[j].own_amount, jc >= 0 ? x->held.p[jc].own_amount : UINT64_MAX, x->owed_known,
+                            x->owed_sat);
 }
 
 /* The competitor's fee and virtual size when it is the path's own
@@ -3364,8 +3362,7 @@ static gz_status_t pay_bump(gz_xe_t *x, size_t j, uint64_t bid, uint64_t gain, u
 static uint64_t raise_of(uint64_t last);
 static int asked_still(const gz_xe_t *x, size_t j);
 static int may_climb(const gz_xe_t *x, size_t j);
-static gz_status_t pay_vs_leaf(gz_xe_t *x, size_t j, size_t node, const gz_xe_fact_t *f, uint64_t gain,
-                               gz_action_list_t *out);
+static gz_status_t pay_vs_leaf(gz_xe_t *x, size_t j, size_t node, const gz_xe_fact_t *f, gz_action_list_t *out);
 
 /* W2: payout j's output is spent only in a mempool by another transaction. */
 static gz_status_t pay_conflict(gz_xe_t *x, size_t j, int kind, size_t node, const gz_xe_fact_t *f,
@@ -3373,8 +3370,12 @@ static gz_status_t pay_conflict(gz_xe_t *x, size_t j, int kind, size_t node, con
 {
     const gz_xe_held_payout_t *h = &x->held.p[j];
     uint64_t gain = pay_gain(x, j, kind, node, f->spender), pfee, pv, cfee, need, bid;
-    /* The kickoff payout against the plan's leaf transaction (B0-1, KP 4) */
-    if (kind == K_IN && node == (size_t)x->plan.n_nodes - 1u && gain != 0) return pay_vs_leaf(x, j, node, f, gain, out);
+    /* The kickoff payout against the plan's leaf transaction (B0-1, KP 4); any other spender of the leaf
+     * kickoff's output gets no bid (pay_gain: 0, fail closed) */
+    if (kind == K_IN && node == (size_t)x->plan.n_nodes - 1u) {
+        if (memcmp(f->spender, x->plan.node[node].txid, 32) == 0) return pay_vs_leaf(x, j, node, f, out);
+        gain = 0;
+    }
     /* The spare is never bumped (6.4 step 3); a host spend of it ends it. No gain, no key: wait. */
     if (h->kind == GZ_PAYOUT_SPARE || gain == 0 || !x->port.bump) {
         if (x->pst[j].conflict_noted) return GZ_OK;
@@ -3407,19 +3408,23 @@ static gz_status_t pay_conflict(gz_xe_t *x, size_t j, int kind, size_t node, con
  * estimate is replaced at once (ii, v; D-b012-16). Then a new bid only when the
  * estimate needs more, or the node refused the last for its fee (raise_of,
  * D-b012-15), and no climb once A of its bids were refused for their fee.
- * Never above the `budget`, a quarter of the whole payout (iii: a pin above it
- * is left; the payouts below follow if it confirms). The fee cap judges the
- * bid against what waiting can lose (pay_risk), so over the cap it goes while
- * below that and is asked once per cap otherwise (D-b012-14). B0-1 fix round
- * 4 reverts round 3's D-b012-21, which held the bid at 510 and waited for the
- * leaf transaction (revkp4a H1: the host then chooses when it confirms, takes
- * the channel output above b and races the spare's CSV; revkp4b M1: a 289-sat
- * pin froze the member indefinitely). */
-static gz_status_t pay_vs_leaf(gz_xe_t *x, size_t j, size_t node, const gz_xe_fact_t *f, uint64_t budget,
-                               gz_action_list_t *out)
+ * Owner 2026-12-17 (Q-KB-1): never above gz_xe_kp_bid_limit, the host's share
+ * (the payout less b, b at most the channel payout) or a quarter of the
+ * payout, whichever is less, or what an uncontested confirmation bids at the
+ * estimate when that is more; with b unknown the share is 0, so only that.
+ * Every bid, refusals and a start included, stays at or under that limit, and
+ * only one of them can be mined: if it wins, the member keeps at least b, or
+ * the payout less its ordinary uncontested fee. A pin above the limit is left
+ * (a delay: if the host's leaf transaction confirms, the walk below pays the
+ * member at least b before its own fees). The fee cap judges the bid against
+ * the host's share, so over the cap it goes while below that and is asked
+ * once per cap otherwise (D-b012-14). Fix round 4's revert of D-b012-21 (the
+ * bid held at 510, revkp4a H1, revkp4b M1) stands for a member whose share is
+ * above the pin; below it the freeze revkp4b M1 found is the owner's choice. */
+static gz_status_t pay_vs_leaf(gz_xe_t *x, size_t j, size_t node, const gz_xe_fact_t *f, gz_action_list_t *out)
 {
     const gz_xe_held_payout_t *h = &x->held.p[j];
-    uint64_t pfee, pv, need, bid, r, lvs, cfee, last = x->pst[j].bump_fee;
+    uint64_t pfee, pv, need, bid, r, lvs, cfee, plain, share, floor, most, last = x->pst[j].bump_fee;
     int now = x->pst[j].again && x->pst[j].again_tip == x->tip;
     if (!x->port.bump || x->pst[j].state == 0) return pay_due(x, j, out);
     if (last != 0 && x->pst[j].bump_tip == x->tip) return pay_due(x, j, out);          /* one bid a tip */
@@ -3434,9 +3439,17 @@ static gz_status_t pay_vs_leaf(gz_xe_t *x, size_t j, size_t node, const gz_xe_fa
         if (bid <= last && !may_climb(x, j)) return pay_due(x, j, out);             /* the estimate met */
         if (bid < raise_of(last)) bid = raise_of(last);
     }
-    if (bid > budget) bid = budget;
-    if (bid <= last) return pay_due(x, j, out);                                      /* at the budget already */
-    return pay_bump(x, j, bid, pay_risk(x, j), pfee, out);
+    /* what an uncontested confirmation bids (pay_stuck's estimate, without its climb on refusals: here a refusal
+     * is the host's pin), none unless it out-pays the anchor-only child */
+    plain = (r * (pv + GZ_XE_CHILD_VSIZE) + 999u) / 1000u;
+    plain = plain > pfee ? plain - pfee : 0;
+    floor = GZ_TREE_ANCHOR_SAT + (GZ_XE_CHILD_VSIZE * GZ_XE_INCR_RELAY + 999u) / 1000u;
+    if (plain <= floor) plain = 0;
+    share = host_share(x, j);
+    most = gz_xe_kp_bid_limit(h->own_amount, share, plain);
+    if (bid > most) bid = most;
+    if (bid <= last) return pay_due(x, j, out);                                      /* at the limit already */
+    return pay_bump(x, j, bid, share, pfee, out);
 }
 
 /* The port's child for payout j (W2; B0-1): version 3, one input, the member's own output of the payout, one
@@ -3558,28 +3571,9 @@ static int asked_still(const gz_xe_t *x, size_t j)
 /* Payout j's next bid may climb past its last whatever the estimate: the node refused the last for its fee
  * (D-b012-15), and fewer than A of its bids were refused for their fee, in this run and before a start
  * (fix round 3, revkp3b M2; D-b012-20). */
-static int spare_racing(const gz_xe_t *x, size_t j);
 static int may_climb(const gz_xe_t *x, size_t j)
 {
-    if (x->pst[j].bump_refused && spare_racing(x, j)) return 1;           /* D-b012-27: no A stop */
     return x->pst[j].bump_refused && x->pst[j].bids_refused < (x->plan.c.A ? x->plan.c.A : 1u);
-}
-
-/* Payout j is the spare payout racing the host's CSV sweep (B0-1 fix round 5, revkp5b M1; D-b012-27): the leaf
- * transaction confirmed at hl, and the next block cannot yet hold the sweep (its spare_csv blocks not past). Its
- * bid climbs on each fee refusal without A's stop, to its own cap (a tenth of its output less one sat): A pin on
- * its P2A anchor is beaten up to that cap. Once the CSV opens the stop of every payout applies again. The host
- * chooses hl, so from E the race lasts at most hl + csv - 1 - E tips; a leaf transaction confirmed within csv
- * blocks before E shortens it (tentative; revkp6b L1, exit.md 6.4 step 3). */
-static int spare_racing(const gz_xe_t *x, size_t j)
-{
-    size_t L;
-    uint32_t hl, csv;
-    if (x->held.p[j].kind != GZ_PAYOUT_SPARE || x->plan.n_nodes == 0) return 0;
-    L = (size_t)x->plan.n_nodes - 1u;
-    hl = node_height(x, L);
-    csv = x->plan.node[L].spare_csv;
-    return hl != 0 && csv != 0 && (uint64_t)x->tip + 1u < (uint64_t)hl + csv;
 }
 
 /* Payout j, the member's own, sent and not mined: in a mempool, or refused
@@ -3597,16 +3591,16 @@ static int spare_racing(const gz_xe_t *x, size_t j)
  * a quarter of the member's amount (5.4); one bid a tip; over the fee cap
  * asked once per cap, and a bid within it sent whenever the estimate allows
  * one (fix round 3, revkp3b M1; D-b012-19). Otherwise sent again with its
- * last child. The spare (6.4 step 3) only while its own output exceeds ten
- * times the child's fee, so the bid at most a tenth of it less one sat (B0-1
- * fix round 4, revkp4a H1, revkp4b L1: never bumped before, under rule 0 it
- * sat at 1.34 sat/vB through the host's 144-block CSV; rule 1's 546 never). */
+ * last child. Never the spare (6.4 step 3; owner 2026-12-17, Q-KB-2: B0-1 fix
+ * rounds 4 and 5's bump of it, D-b012-26 to D-b012-28, removed): it goes at
+ * its pre-signed fee with its anchor-only child, sent again each tip. */
 static gz_status_t pay_stuck(gz_xe_t *x, size_t j, gz_action_list_t *out)
 {
     const gz_xe_held_payout_t *h = &x->held.p[j];
     uint64_t pfee, pv, need, bid, budget, floor, r, last = x->pst[j].bump_fee;
     int now = x->pst[j].again && x->pst[j].again_tip == x->tip;
-    if (!x->port.bump || !x->port.fee_rate || x->pst[j].state == 0) return pay_due(x, j, out);
+    if (h->kind == GZ_PAYOUT_SPARE || !x->port.bump || !x->port.fee_rate || x->pst[j].state == 0)
+        return pay_due(x, j, out);
     if (last != 0 && x->pst[j].bump_tip == x->tip) return pay_due(x, j, out);          /* one bid a tip */
     if (!now && x->tip < (last != 0 ? x->pst[j].bump_tip : x->pst[j].sent_tip) + GZ_XE_CLIMB)
         return pay_due(x, j, out);
@@ -3621,14 +3615,10 @@ static gz_status_t pay_stuck(gz_xe_t *x, size_t j, gz_action_list_t *out)
         if (bid < raise_of(last)) bid = raise_of(last);
     }
     budget = h->own_amount / GZ_XE_PAY_BUDGET_DIV;
-    if (h->kind == GZ_PAYOUT_SPARE && (h->own_amount ? (h->own_amount - 1u) / 10u : 0) < budget)
-        budget = h->own_amount ? (h->own_amount - 1u) / 10u : 0;                     /* output > 10 x fee */
     if (bid > budget) bid = budget;
     if (bid <= last || bid <= floor) return pay_due(x, j, out);                     /* at the budget already */
-    /* judged by the cap against what waiting loses: the spare, all of it, to the host's CSV sweep (fix round 5,
-     * revkp5b L3, revkp5a L5; D-b012-28), so a bid within its cap goes over the fee cap unasked (FC-2); any other
-     * stuck payout, nothing races it: 0, asked over the cap */
-    return pay_bump(x, j, bid, h->kind == GZ_PAYOUT_SPARE ? h->own_amount : 0u, pfee, out);
+    /* judged by the cap: nothing races a stuck payout, so 0, asked over the cap */
+    return pay_bump(x, j, bid, 0u, pfee, out);
 }
 
 /* One output of the walk: payout j on the output of fact f. *done is 1 when
