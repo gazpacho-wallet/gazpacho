@@ -14,6 +14,10 @@ Companion documents: `safety-rule.md`, `watchtower.md` (the tower, 2026-12-07), 
 
 **Requirement words.** MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in BOLT 0 (RFC 2119). "The writer" is the party that builds, signs or sends something; "the reader" is the party that receives, checks or watches it. Each section ends with its **rationale**.
 
+## Changes, 2026-12-17: the solo tree (job solospec; owner question 1, "okay, yes on 1")
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane; not itself reviewed; the code is not yet built (`docs/design-2026-12/SOLO-TREE.md` 6). Every new design-2 factory is the solo tree of `terms.md` 4.2b: each member's channel is an output of its last tree transaction. New sections: **3.1a** (spend rules and payouts at E), **4.4a** (dates: path n = d + 1, no `host_spare_by`, placement (B − 1) + (D + 1)·A + M_host), **5.10a** (the coinless member's costs, C_factory 3,235 at 10 sat/vB in T1-4) and **6.4a** (the payout procedure, with the contest step marked **[OPEN: owner question 7]**, rule (i) in force). Sections 3.1, 4.4, 5.10 and 6.4 stay for INTERIM and for design-2 factories saved under spare rule 0 or 1 (MT-78, `terms.md` 4.2b). Vectors: `tools/spec-vectors.py` section SOLO. Decisions D-solospec-3, -4, -6.
+
 ## Changes, 2026-12-13: OD-16 decided (b)
 
 Cross-references only, SAFE lane: 3.1 and 5.10 point to `docs/design-2026-12/SPARE-LIQUIDITY.md`, and 5.10 names the opt-in reserve, C_leaf and C_factory that `terms.md` 4.2a now specifies (OD-16 (b): no host reserve by default; the member may require one). C_E's formula is unchanged here; its redefinition over every stall state (review k1fees L4) is open. The reserve uses C_leaf, the member's own leaf's worst state, and the join screen also shows C_factory, the worst over every state (D-sparedoc-4, D-sparedoc-10; fix round 1 of #249, which also adds both figures to 5.10's MUST list).
@@ -552,6 +556,27 @@ So, under design 2, the host can take an output alone only through the spare liq
 
 **1.1.0 BLOCKER.** With K ≥ 2 and sales, a creation-time kickoff payout would pay creation shares at E and move part of a buyer's room to another member, possibly the host's sockpuppet. The note's example, 4 (a) "Irrevocable", and AC6 case 3: A buys 150,000 of a 200,000 stock; the kickoff payout pays A 200,255 where the sale state would pay it 274,616 at E, so B gains 75,639. K ≥ 2 leaves with sales therefore MUST NOT ship until M2 has another fix that keeps the invariant: a revocable or ordered payout, or none plus coverage with a reserve coin (`docs/full-scope/02-liquidity-sales.md` C-16). The same invariant binds the tree payouts on upper kickoff outputs once 1.1.0 changes any state under them.
 
+### 3.1a Spend rules, the solo tree (every new design-2 factory; 2026-12-17)
+
+Built on tentative owner decisions (2026-12-07). The tree is `terms.md` 4.2b's. Every tree transaction is as in 3.1: version 3, lock time 0, nSequence 1, a 240-sat P2A last, its fee at R for its own size. Every payout is as in 3.1: version 3, lock time E, one key-path input, nSequence 1, one output per member to its payout script (3.4), no host output, the P2A last.
+
+| Output | Spent with all signers (key path) by | From E, also by | Anyone alone |
+|---|---|---|---|
+| Funding output 0 | The root; the cooperative close (`close.md`); a rotation close | **The distribution transaction**, as 3.1: each member its payout capacity (its channel output, c) plus an equal share of the rest, the remainder to the first member; lock time E; nSequence 0xFFFFFFFE | — |
+| An output into a child node (k members under it) | That node | **Its tree payout**: each of the k members its payout capacity c plus an equal share of the rest, the remainder to the payout's fee | — |
+| **A member's channel output** (on its last tree transaction) | Either side's commitment (`channel.md` CN-1a, CN-1b); later the release (`channel.md` CN-1b) | **The channel payout** to the member: c less the payout's fee and anchor, which is `channel_sat` (100,000 at T1) | — |
+| Every P2A anchor (240 sat) | — | — | Anyone, no key, empty witness |
+
+There is no leaf kickoff, leaf transaction, spare, kickoff payout or spare payout, and **no output any party can spend alone**, with or without a time lock: the spare's CSV, the one exception of 3.1, is gone. Every output on a member's path has an end-date payout with an output of the member's own.
+
+**T1-4 at R = 0.1 sat/vB** [SOLO-P]: the distribution (253 vB) pays 100,380, 100,379, 100,379 and 100,379; each root output's payout (167 vB) pays its two members 100,253 each; each channel payout (124 vB) pays 100,000. The payout invariant (3.1) holds: each payout pays every member under it at least what any later state pays it at E (100,380 ≥ 100,253 ≥ 100,000).
+
+**The writer** (the host) MUST include, in the creation round, the distribution transaction, one tree payout on every output into a node and one channel payout on every channel output, and nothing else; there are 10 items in T1-4, 63 at 23 members ([4, 3]) and 170 at 64 ([4, 4, 3]) [SOLO-P]. **The reader** (the member) applies 3.3 with "the leaf transaction" read as "its last tree transaction", and refuses (reason 1) a proposal missing any payout of its path.
+
+**What goes** for a solo-tree factory: the leaf kickoff and its kickoff payout; the leaf transaction; the spare, its CSV, its payout, the host's spare sweep and `host_spare_by`; the spare's bid and its residuals D-b012-26 to D-b012-28; the leaf competitor of 6.4 step 2; Q-KB-1 (the kickoff payout's bid); the placement decision of 2026-11-17 and D-b03spec-6; step kinds 2 and 3 of the bundle (6.6). They stay only for factories saved under spare rule 0 or 1 (MT-78).
+
+**What stays:** "below b after fees" (D-215-2), wider by 1,309 sat at the shared stops (5.10a); the free hold of an away coinless member at E under every capped bid rule (`docs/notes/solo-leaf.md` 4.3c), whose rule is owner question 7 (6.4a).
+
 ### 3.2 Spend rules, INTERIM (the current import)
 
 | Output | Spent with all signers by | Host alone |
@@ -749,6 +774,32 @@ In T1 at d = 2 the payment allowance is 52 blocks [X4]. The `+ 1` is the claim o
 **Requirements.** The host MUST compute `host_spare_by(m)`, `host_force_by(m)` and `host_stop_credit(m)` for every member from its own constants and the member's held depth, and MUST NOT offer m a payment after `host_stop_credit(m)` unless m has been moved. The member's wallet MUST refuse a proposal that fails `messages.md` record 24's design-2 bounds (3.3), MUST compute the payment and penalty dates above, MUST refuse a channel whose W is below its own minimum, and MUST tell the person the watch interval: the longest the wallet and every watcher may all be off. The wallet MUST NOT start an exit merely because E is near.
 
 **Rationale.** Design 2 turns the end date into the host's deadline: "If the blockheight approaches the `nLockTime` of the tree, the LSP ***must*** initiate the unilateral exit itself, *and* pay for the confirmation of those nodes, or else it risks loss of all funds still locked in that part of the sub-tree" (topic 1143 post 26 [S]). The placement rule gives the host room to do that after the wind-down, including the spare liquidity's delay and the sweep's own allowance, so moving members in the wind-down and forcing the rest do not overlap and forcing costs the host only fees. The watch interval exists because H19 gives the host a commitment of its own: every revoked one is a valid spend for ever, and only a penalty answers it. The payment rules stay because a host's forced exit can put an unsettled payment on chain before E, and Lightning's own deadlines then apply.
+
+### 4.4a Solo-tree formulas (2026-12-17)
+
+As 4.4, for a factory of `terms.md` 4.2b. A member at depth d has d tree transactions on its path, so **n = d + 1** (d tree transactions and the commitment); n_host(m) counts m's missing tree steps plus the host's commitment (at most d + 1). There is no spare, so `host_spare_by` and S_spare do not exist:
+
+```
+host_force_by(m)    = E − (B − 1) − n_host(m)·A − M_host      the host starts forcing m here, and no later (H6)
+host_stop_credit(m) = host_force_by(m) − PAY_STOP
+host_notice_at(m)   = host_force_by(m) − FORCE_NOTICE_LEAD
+placement (signing) E − E_wd ≥ (B − 1) + (D + 1)·A + M_host
+move_by(m)          ≤ host_force_by(m) − (route allowance)
+min_final_cltv_delta ≥ (n + 1)·A + (B − 1) + M
+```
+
+The other lines of 4.4 (`host_last_safe`, `close_ask_by`, `close_answer_due`, the payment acceptance rule, `go_on_chain_by`, the penalty and watch dates, `unlock_by`) are unchanged with this n. `messages.md` record 24's design-2 bounds use X = (B − 1) + (D + 1)·A + M and an upper bound with (D + 1)·A and no S.
+
+Signet constants (B 3, A 6, M 14, M_host 8), whole path missing [SOLO-D]:
+
+| d | n | `host_force_by` | `host_stop_credit` | Placement E − E_wd (D = d) | `min_final_cltv_delta` |
+|---|---|---|---|---|---|
+| 1 | 2 | E − 22 | E − 28 | 22 | 34 |
+| 2 | 3 | E − 28 | E − 34 | 28 | 40 |
+| 3 | 4 | E − 34 | E − 40 | 34 | 46 |
+| 4 | 5 | E − 40 | E − 46 | 40 | 52 |
+
+**Rationale.** 4.4's placement waited S_spare blocks so that forced members would not be paid the spare for going silent. With no spare there is nothing to sweep, so forcing starts at `host_force_by` and E sits 28 blocks after the wind-down at depth 2 (against 184). The host's reorg margin M_host now carries all the slack; a late force is the host's risk only, since every competitor pays m at least b (`docs/notes/solo-leaf.md` 3.2, 10).
 
 ### 4.5 INTERIM formulas (the current import)
 
@@ -1104,6 +1155,33 @@ d is the depth of the deepest leaf the terms' shape table allows for the lobby's
 
 **Rationale.** R is the one fee every pre-signed transaction carries, chosen by the host and paid from its funding; above R the member pays only on the paths it starts itself or where the host left it to (D2-5). A member cannot check at joining what a host will do, but it can bound what that costs it, and decide before it joins. The figures use the no-pin column for the refusal because a pin costs its maker and ends at the first block that clears the pinned rate (EXIT-FEES 1.2); the worst-pin column is shown so that the person sees the bound. `DESIGN-2-BUILD.md` D2B-21 proposes, as `channel.md` CH-14's host reserve (S4), that the host carry C_E instead of the member.
 
+### 5.10a The member's worst-case exit cost, solo tree (2026-12-17)
+
+As 5.10, with the solo tree's states. At a planning rate r (sat/kvB), c_t(r) = max(0, ⌈r × (V_t + 111) / 1000⌉ − ⌈R × V_t / 1000⌉), 0 while the anchor-only child reaches r:
+
+```
+C_E(r)      = c_channel_payout(r)                        124 vB; paid from the payout itself, no wallet coin
+C_leave(r)  = Σ c_t(r) over the d tree transactions of the path, plus the commitment and its sweep (channel.md 6.4)
+C_leaf(r)   = C_E(r)                                     terms.md 4.2a's per-leaf figure, unchanged
+C_factory(r) = the largest, over every stop of every member's path (the distribution, each tree payout, the channel
+               payout), of the bump of what the member sends there less that payout's surplus above channel_sat
+```
+
+T1-4 at R = 0.1 sat/vB [SOLO-C; equal to `docs/notes/solo-leaf.md` 5.3]:
+
+| At 1 / 10 / 50 / 200 sat/vB | Solo tree | Leaf-pair tree, rule 1 (5.10) |
+|---|---|---|
+| C_E = C_leaf | 0 / 2,337 / 11,737 / 46,987 | the same |
+| The whole tree path | 0 / 5,526 / 27,766 / 111,166 | 0 / 10,626 / 53,386 / 213,736 |
+| C_leave, with the commitment and sweep | 137 / 10,206 / 52,566 / 211,416 | 137 / 15,306 / 78,186 / 313,986 |
+| C_factory, 4 members | 0 / **3,235** / 17,795 / 72,395 | 0 / 2,337 / 16,486 / 71,086 |
+| C_factory, 23 members ([4, 3]) | 613 / 11,242 / 58,482 / 235,632 | 0 / 9,933 / 57,173 / 234,323 |
+| C_factory, 64 members ([4, 4, 3]) | 2,202 / 28,698 / 146,458 / 588,058 | 893 / 27,389 / 145,149 / 586,749 |
+
+- **C_factory rises** by 1,309 sat at most stops, because the shared payouts carry the host's 1,309 sat less surplus per member. A coinless member that bumps the distribution alone at 10 sat/vB nets 96,765 (G0) and at a root output 97,490 (G1), against 98,074 and 98,799 under rule 1.
+- **The opt-in host reserve** (`terms.md` 4.2a) stays C_leaf, the owner's 2,337 sat at 10 sat/vB (OD-16 (b)); it then covers the member's own channel payout, not every shared stop. The join screen shows C_factory beside it (D-solospec-6).
+- The display requirements of 5.10 apply unchanged, with these figures.
+
 ## 6. The member's wallet: automatic actions
 
 ### 6.1 When it acts on its own
@@ -1169,6 +1247,30 @@ The member checks every 10 seconds or every block, whichever it has, whatever th
 **Requirements.** The writer (member's wallet or watcher) MUST broadcast only payouts it rebuilt and verified at signing, MUST rebroadcast every block until buried, and MUST NOT publish the root kickoff while the funding output is unspent. It SHOULD use one child per payout and SHOULD prefer the anchor-only child while no payment or penalty date depends on the payout. The reader (the host) MUST NOT treat a member's payout as a fault.
 
 **Rationale.** The payouts are the design's enforcement: a member that publishes them at E proves the end date was the host's to manage. Walking from the top, and publishing only what is unspent, is the cheapest way to be paid; voiding the distribution transaction by publishing the root would cost the member and its siblings fees for nothing.
+
+### 6.4a The payout procedure, solo tree (2026-12-17)
+
+From T_dl ≥ E, for each solo-tree factory in which the member's payout path has an unspent output:
+
+1. **Funding output unspent:** broadcast the distribution transaction and its anchor-only child (6.4 step 1).
+2. **Funding output spent by the root:** walk the path from the top. For each output on the path:
+   - **spent by a confirmed transaction of the path:** go down to that transaction's output on the path;
+   - **unspent:** broadcast its payout (the tree payout, or at the channel output the channel payout) with its anchor-only child, or a child on the member's own output in it (5.3) when unlocked and the anchor-only rate does not confirm, within 5.4's budget at the estimate (**o(r)**: the least that gets that payout mined at the current estimate r with nobody attacking);
+   - **a contest:** the step below.
+   - Every output on the path has a payout (3.1a); no pre-signed transaction of the path is ever published by the member at E.
+3. **A contest at E. [OPEN: owner question 7]** A contest is either a **competitor**, a conflicting spend of the output in a mempool (the host's next tree transaction, or at the channel output the host's commitment), or an **occupant**, a child already on the payout the member is pushing that the member's child must evict. **The share** is the member's output in that payout less b, floored at 0. **The text in force** (the approved rule (i), owner 2026-12-17; `docs/design-2026-12/SOLO-TREE.md` 5):
+   - **against a competitor**, the child takes from the member's output at most the share (rule (i));
+   - **against an occupant**, at most the larger of the share and o(r), within 25% of the payout (D-sololeaf-11);
+   - with no contest, o(r) as above, under every rule;
+   - once a competitor has been seen, its limit applies until that payout confirms, so the host cannot reset it by letting its pin drop;
+   - r is the highest estimate from at least two servers not run by the host's operator (5.4);
+   - if the competitor confirms first, go down (a tree transaction) or record the result (the host's commitment pays b, section 8 S4).
+
+   The wallet needs b for the share. Until the program tells the exit engine b (`gz_xe_set_owed`, D-kickcap-2), the share counts as 0, and the bid against a competitor is the anchor alone: the member waits, and spends nothing. **What the owner decides** replaces this step only: #295 4.2 to 4.3d's rules (i), (i′), (ii), (iii), (iv) and (iv-s) and the structural options. Under every rule the member keeps at least b once a competitor confirms; what differs is how long it waits and who pays the fee.
+4. Rebroadcast every block until each payout is confirmed and buried, then record the result (6.4 step 4). There is no spare payout (6.4 step 3 does not apply).
+5. Sweep the payout outputs to the payout destination when unlocked (6.4 step 5).
+
+The host (reader) MUST NOT treat a member's payout as a fault. Tests: `docs/design-2026-12/SOLO-TREE.md` 6, solo-4 (RS-1, RS-3, RS-4; RS-3c to RS-3f once the owner answers).
 
 ### 6.5 Pause and the planner
 

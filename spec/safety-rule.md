@@ -6,6 +6,10 @@ This document defines the check a member's software runs before it contributes t
 
 Companion documents: `signing-round.md` (draft 5), `messages.md` (draft 3), `terms.md` (draft 3) and `journal.md` (draft 4), all brought in line with this draft; `exit.md` (draft 4; draft 3 replaced draft 2's "no end-date payout in 1.0.0" with design 2's payouts on every shared output; draft 2 rules this document still cites are INTERIM there), `storage-encryption.md` (draft 3) and `local-api.md` (draft 6), which the alignment section below uses; `THREAT-MODEL.md` (`docs/`).
 
+## Changes, 2026-12-17: the solo tree (job solospec; owner question 1)
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane; not itself reviewed; the code is not yet built (`docs/design-2026-12/SOLO-TREE.md` 6). New section **3a**: C1 to C11 for a solo-tree factory (`terms.md` 4.2b), and the zero-balance gate's condition for it. Section 3's rows for the leaf kickoff, the leaf transaction, the spare, the kickoff payout and spare rule 1 stay for INTERIM and for design-2 factories saved under spare rule 0 or 1 (MT-78, `terms.md` 4.2b). Decisions D-solospec-2, -3, -8.
+
 ## Changes, 2026-12-13: the kickoff payout decided (OD-1 (a)) and restated under spare rule 1
 
 **The owner adopted option (a) on 2026-12-12 (OD-1).** SAFE lane. The KP rows below are decided; main merged into #215 after #234.
@@ -451,6 +455,36 @@ A timeout that is already past, or closer than the exit time plus margin, is ref
 **C40. The cooperative close** (2026-12-09; `close.md` 5, which this check is). A member signs a close round (purpose 4) only if every check CCL-1 to CCL-14 of `close.md` 5 holds, run on the proposal and again on `round_all_nonces` before the exposure record is saved. In short: the factory is Live with a current-epoch key and its gate still passes; the participants and funding equal the held tree's; T_dl < E, the funding output unspent and buried, no tree transaction seen, the person's approval recorded before E_life; the channel quiet; the close rebuilt by the member, version 3, lock time 0, one input with nSequence 1, the outputs in order with a 240-sat P2A last; **its own output exactly b** (the current commitment's main output, `channel.md` 4.5; 0 under the zero-balance gate, then no output) **to its own `payout_script`, once**, and no other output to a script of its own; every other output a P2TR of at least 330 sat to a held payout script or the host's script; the fee exactly at `close_feerate`, which is between max(R, its floor) and its ceiling; at most 10,000 vbytes; no other close attempt in progress unless its own output is identical; its gate open; and (draft 2 of `close.md`, CCL-14) **every** member's amount equal to that member's own signed `close_answer`, carried in the proposal, so a close underpaying any member is refused by every member. The close is then C4(a): it pays exactly what is owed to a key only the member holds, and leaves every held transaction valid while the funding output is unspent.
 
 If any check fails, the member's software sends nothing for that request, tells the host it refused, and keeps its sets unchanged.
+
+## 3a. The checks for the solo tree (every new design-2 factory; 2026-12-17)
+
+Built on tentative owner decisions (2026-12-07). A request on a factory whose saved proposal carries `round_propose` record 54 = 1 (`terms.md` 4.2b) is safe to sign only if section 3's checks hold as restated here. Any failure is reason 9 unless named, before any nonce. Which tree a saved factory is comes from its saved records alone; records that match no tree refuse the factory (fail closed, nothing signed; `docs/design-2026-12/SOLO-TREE.md` 2, D-solospec-8).
+
+- **C1. Rebuilt, not received.** The member builds the tree, the distribution transaction, every tree payout and every channel payout itself, from the frozen terms, the proposal and its keys, and signs only digests it computed. Its rebuild is compared byte for byte with **the import's prefix build** (`signing-round.md` 13a; `terms.md` 4.2b step 3) and checked on the bytes (step 4). The cut keeps every assertion of E1: each dropped node is a two-signer leaf kickoff under a kept node, or a leaf state under one; exactly n kickoffs are dropped; each spends exactly the solo tree's channel output at that position, with the same member, script and amount.
+- **C2. Own outputs by own keys.** The member's channel output is recognised by CN-2's script from its own factory key and the host's, at the position the split rule gives; every payout pays its own payout script (`exit.md` 3.4).
+- **C3. Value.** The exit value is at least the owed amount: every output on the path has a payout paying the member at least its capacity, and every competitor at E pays it at least b once it confirms (`docs/notes/solo-leaf.md` 3.2). No response needs a wallet coin: each payout is bumped from the member's own output (5.3).
+- **C4. Every exposed transaction accounted for.** The tree transactions, payouts and distribution are (a) harmless; a sibling's commitment and a sibling's exit are (a) (they put the member's channel on chain early, `channel.md` 2a); revoked host commitments are (b), as before.
+- **C5. Time, from the scripts.** On every output of the path the recognised ways are: everyone on the node signs (key path); the member alone on its own outputs; anyone, for a P2A's 240 sat. **No output carries any other way**, so the spare-liquidity row of C5's table does not apply: a host-alone path of any kind, with or without a time lock, on any output of a solo tree fails this check. The competing claims are the payouts' lock time E and any revoked host commitment, as under design 2.
+- **C6. Children before parents.** One creation tier: the tree, the distribution, every tree payout and every channel payout (10 items in T1-4; `exit.md` 3.1a).
+- **C7. Exposure recorded first.** Unchanged.
+- **C8. Parameters.** Section 3's C8 rows apply, with these replacing the leaf rows:
+
+| Setting | Rule |
+|---|---|
+| Tree form | Record 54 = 1; record 52 absent; record 56 absent (`messages.md` 7.2) |
+| **Leaf kind** | Every member's position under the split rule is a **channel output of its parent node**: a P2TR output with CN-2's key of the host and that member, BIP 86, no script path, of exactly c. The member's own factory key is in exactly one channel output. A leaf kickoff, a leaf transaction, a spare output or a stock output anywhere in the tree: refused |
+| Amounts | Every channel output exactly c; every output into a node exactly that node's R_S; funding R_S(root) (`terms.md` 4.2b) |
+| Spare records | Record 32 = 144, record 34 empty |
+| **nSequence** | 0x00000001 with version 3 on every tree transaction and every payout; the distribution 0xFFFFFFFE; **on every commitment of the member's channel, the member's own included, and on the release: 0x00000001** (`channel.md` CN-1b), derived from the saved record 54 by the signer itself and refused when a request carries another value |
+| Payouts | Exactly one payout on every output into a node and on every channel output, and the distribution; none on anything else (`exit.md` 3.1a) |
+| End height | `messages.md` record 24's solo bounds (X = (B − 1) + (D + 1)·A + M) |
+| Terms | `terms.md` 4.2b's receipt floor holds for this member count (it was checked on receipt for every count) |
+
+- **C8a. The frozen terms.** Unchanged.
+- **C9, C10.** Unchanged.
+- **C11. Live only when the funding is buried,** and the member holds, fully signed, every tree transaction of its path, the distribution, every tree payout of its path and its channel payout.
+
+**The zero-balance gate (12) for a solo-tree factory.** It credits a member only when the member holds, fully signed and verified, the distribution, every tree payout on its path and its channel payout (`payouts_held`), and the held tree passes the checks above when re-run from the saved proposal. There is no kickoff-payout condition (B0-3's condition is for leaf-pair factories). It reads the tree form from the saved records, never from a software flag, and fails closed.
 
 ## 4. Tree changes and the channel
 
