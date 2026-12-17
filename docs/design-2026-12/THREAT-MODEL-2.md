@@ -188,7 +188,7 @@ The owner approved a key-less tower on 2026-12-06: it holds only pre-signed tran
 | ID | Attacker | Gain | Defence | Status | Deadline | Sev. | Audit |
 |---|---|---|---|---|---|---|---|
 | DV-1 | A thief, device locked, or a copy of the folder | Keys and balances | Sealed files, Argon2id at 256 MiB in a helper process | DEFENDED (parameters "proposed", ST OP 1) | — | Low | D-1, K-11 |
-| DV-2 | A thief, device unlocked | Co-signs with the host and pays the balance out | Idle lock (Slice 1.5), one-lobby keys, signer process (the first milestone) | PLANNED (idle lock not coded) | before balances | High | K-9 |
+| DV-2 | A thief, device unlocked | Co-signs with the host and pays the balance out | Idle lock (Slice 1.5), one-lobby keys, signer process ("before 1.0.0", owner, 2026-11-26; gate (a) of `ROADMAP-1.0.md` 6.1) | PLANNED (idle lock not coded) | before balances | High | K-9 |
 | DV-3 | The user's own copy | Two devices run one key: a second tree on one outpoint, or a reused nonce | ST OP 7 (ask the host for the newest round and key index seen); a "running elsewhere?" warning | NOT PLANNED | before balances | High | X-2 |
 | DV-4 | A VM snapshot or fork of a running program | A secret nonce used twice reveals the key (1242/1's old-backup warning) | Say snapshots are unsafe; consider a monotonic counter | NOT PLANNED (accepted) | before mainnet | Medium | X-3 |
 | DV-5 | Whoever can write the folder | Journal cut or rolled back | The mark file and the guard; a journal behind is a restore under a new epoch | DEFENDED | — | Medium | D-3 |

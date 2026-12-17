@@ -79,7 +79,7 @@ The designer writes about the protocol, not about how software is released. He i
 
 "Every value except S_spare ... is **proposed, owner to confirm**" (`exit.md` 4.3). Open point 17: set "From signet and regtest measurements, before any mainnet build".
 
-**Other "before the main network" items already written down** [V]: compact block filters as the default private light mode, and reconsidering a version-3 funding (`docs/SLICES.md`); a separate signer process before the first milestone (`docs/SLICES.md`, "Key exposure, next steps"); `THREAT-MODEL-2.md`'s planning gaps marked "before mainnet" (Z-6, B-15, B-27, HO-3, HO-4, HO-5, HO-9, HO-10, HO-16, T-5, T-7, DV-4, DV-16, LN-1).
+**Other "before the main network" items already written down** [V]: compact block filters as the default private light mode, and reconsidering a version-3 funding (`docs/SLICES.md`); a separate signer process "before 1.0.0" (owner, 2026-11-26) [1.0.0 then meant the first release; see `ROADMAP-1.0.md` 6.1] (`docs/SLICES.md`, "Key exposure, next steps"); `THREAT-MODEL-2.md`'s planning gaps marked "before mainnet" (Z-6, B-15, B-27, HO-3, HO-4, HO-5, HO-9, HO-10, HO-16, T-5, T-7, DV-4, DV-16, LN-1).
 
 **What the audit would look at, by size** [V: line counts of non-test `.c` and `.h` files at `main` 9814e522]: `signer/` 1,814; `core/tree` 4,810; `core/signing` 5,164; `core/exit` 3,127; `core/superscalar` (imported) 16,023; `ports/storage` 18,839 (journal and storage crypto); `wallet` 4,358.
 

@@ -53,7 +53,7 @@ The owner: "right after, get it on the roadmap for the next slice". It goes in t
 The idle lock shortens how long keys sit in memory. These follow it, in order:
 
 1. **Keys for one lobby only, before Slice 2.** An unlock opens the keys of the lobby that needs them, not the whole wallet's.
-2. **A separate signer, before the first milestone.** Signing keys live in their own process, and the program never holds them. The signer boundary check (`tools/check-signer-boundary.sh`) already keeps secret-key symbols inside `signer/`.
+2. **A separate signer, before 1.0.0.** [1.0.0 then meant the first release; see `ROADMAP-1.0.md` 6.1] Signing keys live in their own process, and the program never holds them. The signer boundary check (`tools/check-signer-boundary.sh`) already keeps secret-key symbols inside `signer/`.
 
 ## Slice 2: a payment
 
