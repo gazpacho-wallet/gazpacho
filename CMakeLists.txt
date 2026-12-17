@@ -133,6 +133,16 @@ foreach(name node node_route node_conns node_timers node_handoff node_sizing nod
   target_include_directories(test_${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node)
   target_compile_definitions(test_${name} PRIVATE GZ_TEST_KINDS)
 endforeach()
+# Resource limits, the deterministic half (docs/full-scope/05-member-cap.md 11.4):
+# the node's static parts, one save's records, the member's penalty-file cap and
+# the tower's memory per blob, against the proposed limits. Its program half is
+# program_resource_pay (program/CMakeLists.txt).
+gz_add_test(resource_sizes tests/scale/test_resource_sizes.c gazpacho_node_test)
+target_include_directories(test_resource_sizes PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node
+                           ${CMAKE_CURRENT_SOURCE_DIR}/tests/tower)
+target_compile_definitions(test_resource_sizes PRIVATE GZ_TEST_KINDS)
+target_link_libraries(test_resource_sizes PRIVATE gazpacho_tower gazpacho_signer_tower_test_keys secp256k1)
+target_include_directories(test_resource_sizes PRIVATE ${secp256k1-zkp_SOURCE_DIR}/include)
 # The exit engines in the composite (P4, core half): a T1 tree built with the
 # test keys, so the import's crypto provider too.
 gz_add_test(node_exit tests/node/test_node_exit.c gazpacho_node_test)

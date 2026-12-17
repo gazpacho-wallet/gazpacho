@@ -242,6 +242,17 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_pay_live
     COMMAND ${GZP_PY} ${GZP_T}/pay_live.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/pay_live)
   set_tests_properties(program_pay_live PROPERTIES TIMEOUT 300)
+  # Resource limits, the program half (docs/full-scope/05-member-cap.md 11.4): 20 payments between two members
+  # through the host, each program's folder, journal, writes, processor time and peak memory per payment,
+  # projected to 3-64 members and 1,000-10,000 payments, against the proposed limits. The long run (to the
+  # member's penalty-file cap, --to-cap) is in the deep checks' regtest job.
+  add_test(NAME program_resource_pay
+    COMMAND ${GZP_PY} ${GZP_T}/resource_pay.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/resource_pay
+            --payments 20 --report ${CMAKE_CURRENT_BINARY_DIR}/resource_pay.md)
+  set_tests_properties(program_resource_pay PROPERTIES TIMEOUT 300)
+  if(GZ_SANITIZE OR CMAKE_C_FLAGS MATCHES "-fsanitize=")
+    set_tests_properties(program_resource_pay PROPERTIES ENVIRONMENT "GZ_RESOURCE_SANITIZED=1")
+  endif()
   # spec/exit.md C-9 (register row 232): payments stop when a Live funding is reorganised out, across a restart,
   # resume once it is buried again, and stop for good when it is void, with the amount lost.
   add_test(NAME program_pay_reorg
