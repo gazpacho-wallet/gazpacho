@@ -249,10 +249,17 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_resource_pay
     COMMAND ${GZP_PY} ${GZP_T}/resource_pay.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/resource_pay
             --payments 20 --report ${CMAKE_CURRENT_BINARY_DIR}/resource_pay.md)
-  set_tests_properties(program_resource_pay PROPERTIES TIMEOUT 300)
+  # Processor-time limits are checked on a Release build only, and nothing timed or sized in memory under
+  # sanitizers (rev300a M3): the build type and the sanitizers go to the test in its environment.
+  set(_gz_res_env "GZ_RESOURCE_BUILD=${CMAKE_BUILD_TYPE}")
   if(GZ_SANITIZE OR CMAKE_C_FLAGS MATCHES "-fsanitize=")
-    set_tests_properties(program_resource_pay PROPERTIES ENVIRONMENT "GZ_RESOURCE_SANITIZED=1")
+    list(APPEND _gz_res_env "GZ_RESOURCE_SANITIZED=1")
   endif()
+  set_tests_properties(program_resource_pay PROPERTIES TIMEOUT 300 ENVIRONMENT "${_gz_res_env}")
+  # The evaluation alone, on the figures recorded in resource_pay.py: every known-over limit has a ratchet,
+  # and a run 1.5 times worse than recorded fails (rev300a H1).
+  add_test(NAME program_resource_ratchet COMMAND ${GZP_PY} ${GZP_T}/resource_pay.py --self-test)
+  set_tests_properties(program_resource_ratchet PROPERTIES TIMEOUT 60)
   # spec/exit.md C-9 (register row 232): payments stop when a Live funding is reorganised out, across a restart,
   # resume once it is buried again, and stop for good when it is void, with the amount lost.
   add_test(NAME program_pay_reorg

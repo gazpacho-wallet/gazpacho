@@ -10348,18 +10348,23 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <td>The node's static parts, one save's records, the member's penalty-file cap (2,048 payments), and the tower's memory per stored blob (blobs read back with nothing persisted), each against its limit</td>
 </tr>
 <tr>
+<td><code>program_resource_ratchet</code></td>
+<td>ctest, every build (no programs, well under 1 s)</td>
+<td>The evaluation alone on the recorded figures: they pass, and figures 1.5 times worse (journal, folder, writes, revocations) fail their ratchets</td>
+</tr>
+<tr>
 <td><code>program_resource_pay</code></td>
 <td>ctest, every build (20 payments, about 25 s)</td>
-<td>Three real programs: per payment the folder, journal, bytes and calls written, processor time and peak memory of a member and the host, and a member's start before and after; projected to 3, 16, 32 and 64 members and 1,000 and 10,000 payments; every limit checked, or asserted still over where the code is known not to meet it</td>
+<td>Three real programs: per payment the folder, journal, bytes and calls written, processor time and peak memory of a member and the host, and a member's start before and after; projected to 3, 16, 32 and 64 members and 1,000 and 10,000 payments; every limit checked, or asserted still over and under its ratchet where the code is known not to meet it; processor time checked on Release builds only</td>
 </tr>
 <tr>
 <td><code>resource_pay.py --to-cap --batch 6</code></td>
 <td>Deep checks, regtest job (Release)</td>
-<td>Payments until the first cap. Today a member's 16 invoice slots (a paid invoice never frees its slot, 05 11.4.2 item 8): it stops after 32 payments, asserted exactly. Once that is fixed, the penalty file (about 2,048 payments one at a time, about 2,380 with six in flight, since a commitment then carries several payments): a fail-closed refusal (<code>409 not_live</code>) at the projected count of about 2,048, the balances exact to the sat</td>
+<td>Payments until the first cap, projected from the first 20, with a member restart at 90 % of it. Today a member's 16 invoice slots (a paid invoice never frees its slot, 05 11.4.2 item 8; job invslots fixes it): it stops after 32 payments, asserted exactly. Once that is fixed, the host's journal (about 660 routed payments; <code>fatal why=storage-failed</code>, fail closed, every sat in a balance or an HTLC of the last batch). The penalty file (about 2,048 payments one at a time, about 2,520 with six in flight) binds only after the journals are fixed</td>
 </tr>
 </tbody>
 </table></div>
-<p>Each limit is <strong>checked</strong> (a change that passes it fails the test), <strong>known over</strong> (the code is known not to meet it; the test asserts it is still over and names the fix, so a fix makes the test say "move it to checked"), or <strong>projected</strong> (the host holds 4 channels today, so host figures at 16 to 64 members are projections until 64-member factories run). The large-factory regtest (<code>program_big_factory</code>) should record, per process, peak memory, processor time and journal size once it runs at 64 (05 11.4.4).</p></div></details>
+<p>Each limit is <strong>checked</strong> (a change that passes it fails the test), <strong>known over</strong> (the code is known not to meet it; the test asserts it is still over and names the fix, so a fix makes the test say "move it to checked", and no worse than its ratchet, the value recorded plus about 10 %, raised only in a PR that says why), or <strong>projected</strong> (the host holds 4 channels today, so host figures at 16 to 64 members are projections until 64-member factories run). The large-factory regtest (<code>program_big_factory</code>) should record, per process, peak memory, processor time and journal size once it runs at 64 (05 11.4.4).</p></div></details>
 <details id="c17-not-run-anywhere-today"><summary>Not run anywhere today</summary><div class="body"><ul>
 <li>No engine tests: no engine is merged.</li>
 <li>No regtest: the project runs no Bitcoin node (owner's decision, <code>RECORD.md</code> section 25).</li>

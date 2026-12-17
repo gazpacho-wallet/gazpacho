@@ -14,7 +14,10 @@
  *   checked      the limit holds today; a change that passes it fails here;
  *   known over   the code is known not to meet it (each names the fix); the
  *                test asserts it is STILL over, so a fix fails here until the
- *                entry is moved to "checked" (here and in 05 11.4);
+ *                entry is moved to "checked" (here and in 05 11.4), and no
+ *                worse than its ratchet, the value recorded plus about 10 %
+ *                (rev300a H1): above it the test fails; raise a ratchet only
+ *                in a PR that says why;
  *   projected    for sizes the code cannot run yet (the host holds
  *                GZ_NODE_MAX_CHANNELS = 4 channels; 64-member factories
  *                wait for Slice 2b piece 5), the formula is printed and
@@ -59,8 +62,6 @@ static int failures;
 /* spec/channel.md 11.2 (the Slice 2 profile, R_rungs 1) and watchtower.md 2.4 */
 #define STATE_BLOB_SIZE 11264u
 #define BACKUP_BLOB_MIN 1024u
-/* program/tower/main.c and every deploy/ example config: the public tower's budget */
-#define TOWER_BUDGET_DEFAULT (8ull * GiB)
 #define TOWER_BLOBS_PER_SESSION 20000u
 
 static const unsigned MEMBERS[] = {3, 16, 32, 64};
@@ -73,6 +74,11 @@ static const unsigned PAYMENTS[] = {1000, 10000};
 #define LS_1 (256ull * KiB)   /* the records one payment-engine call appends (two channels and the payment record) */
 #define LP_1 10000u           /* payments a member channel carries before its penalty file is full */
 #define LR_1 (64ull * KiB)    /* tower bytes a member uploads per payment */
+
+/* ---- the ratchets of the known-over limits (rev300a H1): recorded 2026-12-17, plus about 10 % ---- */
+#define RATCHET_LP_1 1843u                  /* floor: recorded 2,048 payments */
+#define RATCHET_LM_3 9450000000ull          /* recorded 8 GiB (8,589,934,592), the tower's default budget */
+#define RATCHET_LM_3_64 1760000000ull       /* recorded 1,596,416,000 (glibc, 11,432 B of heap a state blob) */
 
 static void row(const char *name, const char *what, unsigned long long bound, unsigned long long value,
                 const char *result)
@@ -87,13 +93,68 @@ static void checked(const char *name, const char *what, unsigned long long bound
     row(name, what, bound, value, value <= bound ? "within" : "OVER");
 }
 
-/* a limit the code is known not to meet: assert it is still over */
+/* a limit the code is known not to meet: assert it is still over, and no
+ * worse than its ratchet (a ceiling; a floor where lower is worse) */
 static void known_over(const char *name, const char *what, unsigned long long bound, unsigned long long value,
-                       int over, const char *fix)
+                       unsigned long long ratchet, int lower_is_worse, const char *fix)
 {
+    int over = lower_is_worse ? value < bound : value > bound;
+    int worse = lower_is_worse ? value < ratchet : value > ratchet;
+    char res[320];
     CHECK(over, "%s (%s) is now met (%llu against %llu): move it to the checked limits here and in "
                 "05-member-cap.md 11.4", name, what, value, bound);
-    row(name, what, bound, value, over ? fix : "NOW MET: move it to checked");
+    CHECK(!worse, "%s (%s) is worse than recorded: %llu against the ratchet %llu; find the cause, or raise the "
+                  "ratchet in the same PR with the reason", name, what, value, ratchet);
+    snprintf(res, sizeof res, "%s (ratchet %llu)", !over ? "NOW MET: move it to checked" :
+             worse ? "WORSE THAN RECORDED" : fix, ratchet);
+    row(name, what, bound, value, res);
+}
+
+/* ---- the tower's default budget, read from the program itself (rev300a H1) ---- */
+
+static char *slurp(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    char *b;
+    long n;
+    if (!f) return NULL;
+    if (fseek(f, 0, SEEK_END) != 0 || (n = ftell(f)) < 0 || fseek(f, 0, SEEK_SET) != 0) {
+        fclose(f);
+        return NULL;
+    }
+    b = malloc((size_t)n + 1);
+    if (b && fread(b, 1, (size_t)n, f) != (size_t)n) {
+        free(b);
+        b = NULL;
+    }
+    if (b) b[n] = 0;
+    fclose(f);
+    return b;
+}
+
+/* program/tower/main.c's default: "c->terms.storage_budget = <n>ull << <s>;" (0: not found) */
+static unsigned long long budget_in_source(const char *path)
+{
+    char *b = slurp(path), *q;
+    unsigned long long n = 0, sh = 0, v = 0;
+    if (!b) return 0;
+    q = strstr(b, "c->terms.storage_budget = ");
+    if (q && sscanf(q, "c->terms.storage_budget = %llu ull << %llu;", &n, &sh) == 2 && sh < 63) v = n << sh;
+    else if (q && sscanf(q, "c->terms.storage_budget = %llu;", &n) == 1) v = n;
+    free(b);
+    return v;
+}
+
+/* a deploy example's "storage_budget=<n>" line (0: not found) */
+static unsigned long long budget_in_config(const char *path)
+{
+    char *b = slurp(path), *q;
+    unsigned long long v = 0;
+    if (!b) return 0;
+    q = strstr(b, "\nstorage_budget=");
+    if (q && sscanf(q + 1, "storage_budget=%llu", &v) != 1) v = 0;
+    free(b);
+    return v;
 }
 
 /* ---- the node: what each program holds whatever it does ---- */
@@ -152,7 +213,7 @@ static void test_penalty_file(void)
     unsigned v = cap < cap_pen ? cap : cap_pen;
     printf("| LP-1 detail | entries %u, penalties %u, bytes %u: %u payments by entries, %u by penalties | | | |\n",
            (unsigned)GZ_CHW_MAX_ENTRIES, (unsigned)GZ_CHW_MAX_PEN, (unsigned)GZ_CHW_RAW_BYTES, cap, cap_pen);
-    known_over("LP-1", "payments a member channel carries before its penalty file is full", LP_1, v, v < LP_1,
+    known_over("LP-1", "payments a member channel carries before its penalty file is full", LP_1, v, RATCHET_LP_1, 1,
                "known over: penalty-file compaction or a larger file (channel_watch.h)");
     CHECK(v == 2048u, "the cap is 4,096 revoked states, 2,048 payments (%u): resource_pay's long run asserts it", v);
 }
@@ -194,7 +255,7 @@ static unsigned long long tower_mem(unsigned n, unsigned P, unsigned long long s
     return revs * (state_heap + BACKUP_BLOB_MIN + GZ_TW_TAG_LEN);
 }
 
-static void test_tower_memory(void)
+static void test_tower_memory(int nfiles, char **files)
 {
     gz_tw_terms t;
     gz_tw_engine *e;
@@ -280,24 +341,34 @@ static void test_tower_memory(void)
                    tower_mem(MEMBERS[i], PAYMENTS[j], state_heap) / MiB);
     printf("\n| Limit | What | Bound | Value | Result |\n|---|---|---|---|---|\n");
     checked("LR-1", "tower bytes a member uploads per payment", LR_1, upload);
-    /* LM-3: a tower's memory at its own default budget, every byte held */
-    mem = TOWER_BUDGET_DEFAULT;
-    known_over("LM-3", "tower memory at the default storage budget (8 GiB, all held in memory)", LM_3, mem,
-               mem > LM_3, "known over: blobs held in memory (core/tower/engine.c); a disk-backed store, or a "
-                           "budget at most LM-3");
+    /* LM-3: a tower's memory at its own default budget, every byte held.
+     * The budget is read from the program (files[0], program/tower/main.c)
+     * and every deploy example (the rest), which must agree with it. */
+    mem = nfiles > 0 ? budget_in_source(files[0]) : 0;
+    CHECK(mem > 0, "the tower's default storage_budget read from program/tower/main.c (%s)",
+          nfiles > 0 ? files[0] : "no file given");
+    CHECK(nfiles > 1, "at least one deploy example config given (%d)", nfiles - 1);
+    for (int i = 1; i < nfiles; i++) {
+        unsigned long long c = budget_in_config(files[i]);
+        CHECK(c == mem, "%s: storage_budget=%llu, the program's default %llu", files[i], c, mem);
+    }
+    known_over("LM-3", "tower memory at the default storage budget (read from program/tower/main.c; all held in "
+                       "memory)", LM_3, mem, RATCHET_LM_3, 0,
+               "known over: blobs held in memory (core/tower/engine.c); a disk-backed store, or a budget at most LM-3");
     mem = tower_mem(64, 1000, state_heap);
     known_over("LM-3 at 64 x 1,000", "tower memory, one 64-member factory, 1,000 payments each", LM_3, mem,
-               mem > LM_3, "known over: the same");
+               RATCHET_LM_3_64, 0, "known over: the same");
     tws_engine_free(e);
 }
 
-int main(void)
+/* argv[1]: program/tower/main.c; argv[2...]: the tower's deploy example configs (CMakeLists.txt) */
+int main(int argc, char **argv)
 {
     if (sodium_init() < 0) return 2;
     printf("# resource_sizes (05-member-cap.md 11.4)\n");
     test_node_sizes();
     test_penalty_file();
-    test_tower_memory();
+    test_tower_memory(argc - 1, argv + 1);
     printf("\n%s: %d failure(s)\n", failures ? "FAIL" : "ok", failures);
     return failures ? 1 : 0;
 }

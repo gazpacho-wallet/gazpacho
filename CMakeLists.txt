@@ -136,8 +136,11 @@ endforeach()
 # Resource limits, the deterministic half (docs/full-scope/05-member-cap.md 11.4):
 # the node's static parts, one save's records, the member's penalty-file cap and
 # the tower's memory per blob, against the proposed limits. Its program half is
-# program_resource_pay (program/CMakeLists.txt).
-gz_add_test(resource_sizes tests/scale/test_resource_sizes.c gazpacho_node_test)
+# program_resource_pay (program/CMakeLists.txt). The tower's default budget is
+# read from the program's source and every deploy example (rev300a H1).
+file(GLOB _gz_tower_confs ${CMAKE_CURRENT_SOURCE_DIR}/program/tower/deploy/*.conf.example)
+gz_add_test(resource_sizes tests/scale/test_resource_sizes.c gazpacho_node_test
+            ${CMAKE_CURRENT_SOURCE_DIR}/program/tower/main.c ${_gz_tower_confs})
 target_include_directories(test_resource_sizes PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/node
                            ${CMAKE_CURRENT_SOURCE_DIR}/tests/tower)
 target_compile_definitions(test_resource_sizes PRIVATE GZ_TEST_KINDS)

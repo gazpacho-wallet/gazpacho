@@ -1056,8 +1056,9 @@ jobs:
                      if grep -q "\*\*\*Skipped" "$1"; then echo "FAIL: a hostile-host test was skipped"; exit 1; fi
                      exit $rc' bash "$RUNNER_TEMP/hostile-ctest.txt"
       # Resource limits, the long run (docs/full-scope/05-member-cap.md 11.4): payments between two members
-      # through the host until the member's penalty file is full (about 2,048), on the Release build, so the
-      # memory and processor figures are real; the report is kept with the run's results. Last, and run even
+      # through the host until the first cap projected from the first 20 (today the invoice slots, LP-2, at 32;
+      # after that fix the host's journal, about 660), with a member restart at 90 % of it, on the Release
+      # build, so the memory and processor figures are real; the report is kept with the run's results. Last, and run even
       # when a step above failed, so it never stops the regtest or hostile-host steps and they never hide it.
       - name: Resource limits, the long run (tests/program/resource_pay.py --to-cap)
         if: ${{ !cancelled() && steps.has.outputs.run == 'true' }}
@@ -1069,7 +1070,7 @@ jobs:
           [ -n "$pass" ] || { echo "::error::no test passphrase file in the build"; exit 1; }
           mkdir -p "$RUNNER_TEMP/out/resource"
           b=60; d=${GZ_DEADLINE:-}; [ -z "$d" ] || { l=$(( (d - $(date -u +%s)) / 60 )); [ "$l" -ge "$b" ] || b=$(( l > 1 ? l : 1 )); }   # the nightly deadline
-          GZP_TEST_PASSPHRASE_FILE="$pass" GZP_TEST_KDF_FLOOR=1 \
+          GZP_TEST_PASSPHRASE_FILE="$pass" GZP_TEST_KDF_FLOOR=1 GZ_RESOURCE_BUILD=Release \
             python3 -I ci/tools/deep-checks.py run "resource limits, long run" "$RUNNER_TEMP/out/resource" --budget "$b" -- \
             python3 -I src/tests/program/resource_pay.py "$exe" "$RUNNER_TEMP/resource-work" --to-cap --batch 6 \
               --report "$RUNNER_TEMP/out/resource/resource_pay.md"
