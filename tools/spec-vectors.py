@@ -4625,4 +4625,10 @@ for R, want in SO_RT.items():
           f" {got['ceiling_channel']:,}; o at 10 sat/vB on the channel payout"
           f" {got['o_channel_at_10']:,}")
 assert so_at_rate(RATE_SO)["funding"] == so_fund                 # the T1 figures above are R = 100's row
+
+# D-solospec-13's owner question (SOLO-TREE.md 5): o at 2 and 20 sat/vB, T1-4 at R = 100.
+SO_Q13 = {(2_000, 1): 457, (20_000, 1): 4_687, (2_000, 2): 539, (20_000, 2): 5_543}
+for (r_, k_), want in SO_Q13.items():
+    assert so_bump_at(100, r_, so_vsize(k_)) == want, (r_, k_)
+print("  SOLO-Q13 o on the channel payout 457 at 2 sat/vB, 4,687 at 20; on a tree payout 539 and 5,543")
 print("== SOLO done")
