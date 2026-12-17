@@ -46,6 +46,9 @@ gz_tree_test(exit)
 gz_tree_test(build ${PROJECT_SOURCE_DIR}/tests/reference/tree-from-terms-txids.txt)
 gz_tree_test(checks)
 gz_tree_test(d2)
+# Experiment E1 (solo-leaf note): S against the import in capacity mode, cut at
+# the leaf pairs. An experiment for an owner decision; S is not adopted.
+gz_tree_test(solo_e1)
 # The zero-balance gate (safety-rule.md 12). The test's name is required
 # (tools/check-zero-balance-gate.py): channel work keeps it.
 add_executable(test_tree_gate ${GZ_TREE_TESTS}/test_tree_gate.c)
