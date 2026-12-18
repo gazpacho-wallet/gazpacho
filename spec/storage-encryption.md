@@ -685,7 +685,7 @@ The records are `spec/exit.md` 5.6's ("Bundle records"), whose TLV table is norm
 - B9 holds txids only;
 - B10 holds heights and local numbers only (2026-12-11).
 
-No version of the files ever holds anything whose publication lets anyone take a penalty against the member, or start a race against a newer state. **Before any item that can become revoked or superseded may enter the bundle** (a completed own commitment; a 1.1.0 timed-layer state, `safety-rule.md` 8; the leaf change of `safety-rule.md` 4.2; a state carried into the next factory), T no longer holds: the design must first add KB rotation at every rewrite with the old KB destroyed in the OS store, and section 8.7.5 must be redone.
+No version of the files ever holds anything whose publication lets anyone take a penalty against the member, or start a race against a newer state. **Before any item that can become revoked or superseded may enter the bundle** (a completed own commitment; a timed-layer state of the receiving-room phase of 1.0, `safety-rule.md` 8; the leaf change of `safety-rule.md` 4.2; a state carried into the next factory), T no longer holds: the design must first add KB rotation at every rewrite with the old KB destroyed in the OS store, and section 8.7.5 must be redone.
 
 #### 8.7.3 The bundle key KB and the store record
 

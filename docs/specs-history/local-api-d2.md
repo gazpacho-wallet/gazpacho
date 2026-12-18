@@ -2,6 +2,8 @@
 
 Specification draft 2, 2026-11-12. Draft 1 (`8447ea3`) was reviewed independently (`docs/reviews/review-local-api-d1.md`, verdict "ready after listed changes"); this draft answers every finding and every Slice 1 gap of that review, and has not itself been reviewed. Draft 1 is kept unchanged at `docs/specs-history/local-api-d1.md`. The table "Changes from draft 1", below, maps each finding to its change.
 
+**Superseded (owner, 2026-12-09 and 2026-12-17):** there is no 1.1; 1.0 is the whole SuperScalar and today's build is its first milestone (`docs/SLICES.md`). Mentions of 1.1 or 1.1.0 below are history.
+
 It replaces the prototype's proposal (`web/API.md` on branch `ui-prototype`), which was written from the screens' side and left the start-up token, paging and the restored wallet undesigned.
 
 This is the interface between the `gazpacho` program (C; host and member in one, with no role question, owner decision 4) and its local web interface (concept H, `docs/ux/concept-h-recommended.html`). The program serves the interface and answers this API. Nothing else talks to it in 1.0.0 except the program's own command line and the test harness.
