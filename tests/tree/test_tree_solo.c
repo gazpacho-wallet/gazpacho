@@ -716,6 +716,12 @@ static void rs5(void)
         P2 = PAY; memcpy(P2.p[0].internal, TREE.node[1].internal, 32);
         CHECK(gz_tree_solo_payout_check(&TREE, &P2, (const uint8_t(*)[34])PAYS, REC44, n44, BUF, sizeof BUF, &at)
               == GZ_CHK_C2_PAYOUT_PATH);
+        /* m1's channel payout paying m3 under m3's own channel key (rev320a RM1): m3's channel is also output 0, of
+         * N:2, so only the node the channel sits on tells it apart */
+        CHECK(TREE.chan_vout[2] == c1->vout && TREE.leaf_state[2] != (uint16_t)c1->node);
+        P2 = PAY; P2.p[ic1].first = 2; memcpy(P2.p[ic1].internal, TREE.chan_internal[2], 32);
+        CHECK(gz_tree_solo_payout_check(&TREE, &P2, (const uint8_t(*)[34])PAYS, REC44, n44, BUF, sizeof BUF, &at)
+              == GZ_CHK_C2_PAYOUT_PATH && at == ic1);
     }
     /* a tree that is not the rebuild (rev320a L2): m4's channel output marked an anchor and its payout left out;
      * the payouts then cover every other output, but one member has no channel payout */
@@ -733,6 +739,51 @@ static void rs5(void)
     }
     CHECK(gz_tree_solo_payout_check(&TREE, &P2, (const uint8_t(*)[34])PAYS, REC44, n44, BUF, sizeof BUF, &at)
           == GZ_CHK_C2_CAPACITY);
+    /* a skewed distribution (rev320a RM2): exit.md 3.1a gives each member c plus the equal share, the remainder to
+     * the first (SOLO-P: 100,380, 100,379 x 3). A share of 0 sends the whole surplus to m0 (100,758, the others
+     * 100,253), refused with or without a record 44 rebuilt from the same bytes; so is one sat less of share */
+    P2 = PAY;
+    CHECK(gz_payout_amount(&P2, &P2.p[0], 0) == 100380 && gz_payout_amount(&P2, &P2.p[0], 1) == 100379
+          && gz_payout_amount(&P2, &P2.p[0], 3) == 100379);
+    P2.p[0].share = 0;
+    CHECK(gz_payout_amount(&P2, &P2.p[0], 0) == 100758 && gz_payout_amount(&P2, &P2.p[0], 1) == 100253
+          && gz_payout_amount(&P2, &P2.p[0], 3) == 100253);
+    CHECK(gz_tree_solo_payout_check(&TREE, &P2, (const uint8_t(*)[34])PAYS, NULL, 0, BUF, sizeof BUF, &at)
+          == GZ_CHK_C2_PAYOUT_DIFFERS && at == 0);
+    {
+        static uint8_t r44[GZ_PAYOUT_TX_MAX];
+        size_t nk = rec44_of(&P2, r44);
+        CHECK(nk > 0);
+        CHECK(gz_tree_solo_payout_check(&TREE, &P2, (const uint8_t(*)[34])PAYS, r44, nk, BUF, sizeof BUF, &at)
+              == GZ_CHK_C2_PAYOUT_DIFFERS && at == 0);
+    }
+    P2 = PAY; P2.p[0].share -= 1;
+    CHECK(gz_payout_amount(&P2, &P2.p[0], 0) == 100383 && gz_payout_amount(&P2, &P2.p[0], 1) == 100378);
+    CHECK(gz_tree_solo_payout_check(&TREE, &P2, (const uint8_t(*)[34])PAYS, NULL, 0, BUF, sizeof BUF, &at)
+          == GZ_CHK_C2_PAYOUT_DIFFERS && at == 0);
+    /* amounts whose sum wraps 2^64 back to the spent amount less the fee: the distribution on a funding one sat
+     * short of the capacities, fee and anchor (its share then wraps too), and N:0's tree payout with 2^63 more share */
+    P2 = PAY;
+    {
+        uint64_t caps = 0, f4 = gz_tree_fee(P2.tree_feerate, 4);
+        gz_payout_t *tp;
+        uint32_t m;
+        for (m = 0; m < 4; m++) caps += P2.capacity[m];
+        P2.p[0].spent_amount = caps + f4 + GZ_TREE_ANCHOR_SAT - 1;
+        /* with the rebuild's share, m0's wrapped remainder pays it less than c: refused as a short funding first */
+        CHECK(gz_tree_solo_payout_check(&TREE, &P2, (const uint8_t(*)[34])PAYS, NULL, 0, BUF, sizeof BUF, &at)
+              == GZ_CHK_C2_PAYOUT_DIFFERS && at == 0);
+        P2.p[0].share = UINT64_MAX / 4;
+        CHECK(gz_tree_solo_payout_check(&TREE, &P2, (const uint8_t(*)[34])PAYS, NULL, 0, BUF, sizeof BUF, &at)
+              == GZ_CHK_C2_PAYOUT_DIFFERS && at == 0);
+        P2 = PAY;
+        tp = (gz_payout_t *)payout_on(&P2, GZ_PAYOUT_TREE, 0, 0);
+        CHECK(tp != NULL && tp->count == 2);
+        if (!tp) abort();
+        tp->share += 1ull << 63;
+        CHECK(gz_tree_solo_payout_check(&TREE, &P2, (const uint8_t(*)[34])PAYS, NULL, 0, BUF, sizeof BUF, &at)
+              == GZ_CHK_C2_PAYOUT_DIFFERS && at == (int32_t)(tp - P2.p));
+    }
     /* a payout paying the host: record 44 with the host's key in member 2's place, or one more output */
     {
         uint8_t host_spk[34], internal[32];

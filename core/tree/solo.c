@@ -302,11 +302,23 @@ gz_chk_t gz_tree_solo_payout_check(const gz_tree_t *t, const gz_payouts_t *ps, c
     if (want != ps->n || chans != t->n_members) return want < ps->n ? GZ_CHK_C2_PAYOUT_DIFFERS : GZ_CHK_C2_PAYOUT_PATH;
     /* each payout's bytes: the members under it, each its own script, in order, then the 240-sat P2A; lock time
      * E; nSequence 1 (the distribution 0xFFFFFFFE); each member paid at least its capacity, the channel payout
-     * exactly c less its fee and anchor; every satoshi accounted for */
+     * exactly c less its fee and anchor, the distribution exactly its capacity plus the equal share; every satoshi
+     * accounted for */
     for (j = 0; j < ps->n; j++) {
         const gz_payout_t *p = &ps->p[j];
-        uint64_t out_sum = 0;
+        uint64_t out_sum = 0, caps = 0, share = 0, rem = 0;
         *at = (int32_t)j;
+        /* the distribution's equal share (exit.md 3.1a; rev320a RM2): what the funding holds beyond the members'
+         * capacities, its fee and its anchor, divided equally, the remainder to the first member */
+        if (p->kind == GZ_PAYOUT_DISTRIBUTION) {
+            fee = gz_tree_fee(ps->tree_feerate, p->count);
+            for (m = 0; m < p->count; m++) caps += ps->capacity[m];       /* at most 256 x 2^51: no overflow */
+            if (fee == GZ_TREE_FEE_INVALID || p->spent_amount < caps
+                || p->spent_amount - caps < fee + GZ_TREE_ANCHOR_SAT)
+                return GZ_CHK_C2_PAYOUT_DIFFERS;
+            share = (p->spent_amount - caps - fee - GZ_TREE_ANCHOR_SAT) / p->count;
+            rem = p->spent_amount - caps - fee - GZ_TREE_ANCHOR_SAT - share * p->count;
+        }
         if (gz_payout_tx(ps, p, scripts, buf, cap, &len, txid, sighash) != GZ_PAYOUT_OK || !gz_tx_parse(buf, len, &info)
             || info.n_out != (size_t)p->count + 1 || info.locktime != ps->end_height)
             return GZ_CHK_C2_PAYOUT_DIFFERS;
@@ -330,8 +342,12 @@ gz_chk_t gz_tree_solo_payout_check(const gz_tree_t *t, const gz_payouts_t *ps, c
                         return GZ_CHK_C2_CAPACITY;
                 } else if (amount < ps->capacity[m]) {
                     return GZ_CHK_C2_CAPACITY;
+                } else if (p->kind == GZ_PAYOUT_DISTRIBUTION && amount != ps->capacity[m] + share + (k == 0 ? rem : 0)) {
+                    return GZ_CHK_C2_PAYOUT_DIFFERS;
                 }
             }
+            /* no sum past the spent amount, so none wraps 2^64 back below it */
+            if (amount > p->spent_amount - out_sum) return GZ_CHK_C2_PAYOUT_DIFFERS;
             out_sum += amount;
         }
         fee = gz_tree_fee(ps->tree_feerate, p->count);

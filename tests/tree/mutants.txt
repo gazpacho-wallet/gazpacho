@@ -791,6 +791,16 @@ solo-end-low-leq	core/tree/checks.c	    if ((int64_t)E <= T + X + 6) return GZ_C
 solo-end-high-off	core/tree/checks.c	o->winddown_blocks + X + 6)\n        return GZ_CHK_C8_END_HIGH;\n    return GZ_CHK_OK;\n}\n\ngz_chk_t gz_tree_d2_scripts	o->winddown_blocks + X + 7)\n        return GZ_CHK_C8_END_HIGH;\n    return GZ_CHK_OK;\n}\n\ngz_chk_t gz_tree_d2_scripts
 solo-end-spare-delay	core/tree/checks.c	o->winddown_blocks + X + 6)\n        return GZ_CHK_C8_END_HIGH;\n    return GZ_CHK_OK;\n}\n\ngz_chk_t gz_tree_d2_scripts	o->winddown_blocks + X + 144 + 6)\n        return GZ_CHK_C8_END_HIGH;\n    return GZ_CHK_OK;\n}\n\ngz_chk_t gz_tree_d2_scripts
 solo-end-no-tip	core/tree/checks.c	    if (tip == 0) return GZ_CHK_C8_END_LOW;          /* no counted tip: refused */\n    /* the solo path	    /* the solo path
+# --- solo-2 fix round 2 (rev320a RM1, RM2): the channel binding's node term; the distribution's equal share
+rev-chan-leafstate-any	core/tree/solo.c	 || t->leaf_state[p->first] != i\n	\n
+payouts-dist-equal-any	core/tree/solo.c	                } else if (p->kind == GZ_PAYOUT_DISTRIBUTION && amount != ps->capacity[m] + share + (k == 0 ? rem : 0)) {\n                    return GZ_CHK_C2_PAYOUT_DIFFERS;\n                }	                }
+payouts-dist-rem-second	core/tree/solo.c	share + (k == 0 ? rem : 0)) {	share + (k == 1 ? rem : 0)) {
+payouts-dist-rem-none	core/tree/solo.c	share + (k == 0 ? rem : 0)) {	share) {
+payouts-dist-share-floor	core/tree/solo.c	share = (p->spent_amount - caps - fee - GZ_TREE_ANCHOR_SAT) / p->count;	share = (p->spent_amount - caps - fee - GZ_TREE_ANCHOR_SAT) / p->count - 1;
+payouts-dist-caps-one-less	core/tree/solo.c	for (m = 0; m < p->count; m++) caps += ps->capacity[m];	for (m = 1; m < p->count; m++) caps += ps->capacity[m];
+payouts-dist-fee-two	core/tree/solo.c	            fee = gz_tree_fee(ps->tree_feerate, p->count);\n            for (m = 0	            fee = gz_tree_fee(ps->tree_feerate, p->count + 1);\n            for (m = 0
+payouts-dist-guard-off	core/tree/solo.c	            if (fee == GZ_TREE_FEE_INVALID || p->spent_amount < caps\n                || p->spent_amount - caps < fee + GZ_TREE_ANCHOR_SAT)\n                return GZ_CHK_C2_PAYOUT_DIFFERS;\n	
+payouts-sum-wraps	core/tree/solo.c	            if (amount > p->spent_amount - out_sum) return GZ_CHK_C2_PAYOUT_DIFFERS;\n	
 # equivalent cut-skip-state-parent: a leaf state's parent must be labelled a leaf kickoff, and the cut keeps only fixed nodes, so map[par] >= 0 cannot hold there; defence in depth
 # equivalent cut-slot-any-kind: the member lookup that follows finds a member only on a channel output (leaf_state and chan_vout are set for channels alone), so any other slot is refused there
 # equivalent tree-fee-any: every output is checked against its exact R_S or c and the funding against R_S(root), and each node's input is its parent's checked output, so input - outputs - anchor is fee(k) by construction; the check is defence in depth (and backs tree-funding-any)
