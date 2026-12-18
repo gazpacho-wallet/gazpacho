@@ -601,7 +601,7 @@ The host answers a revoked member commitment the same way, with its own ladders 
 |---|---|---|
 | Opening (once per factory and tower) | `session_open` with `state_blob_size` (11.2) | — |
 | `commitment_signed` either way, the member's own revocations, `update_fee` | nothing: no host state has been revoked | nothing |
-| Host `revoke_and_ack` for n | a **state blob** for host commitment n: locator from its txid T_n, the header, and the target 0, 1 and 2 ladders in `watchtower.md` 2.2's canonical order; and a **backup blob** with every record entry this tower has not acknowledged (`watchtower.md` 2.4) | the record entries not yet acknowledged and the state's penalty-file entry (every ladder of that state, CH-19), as one copy item (`watchtower.md` 2.4.2; SL2-B7) |
+| Host `revoke_and_ack` for n | a **state blob** for host commitment n: locator from its txid T_n, the header, and the target 0, 1 and 2 ladders in `watchtower.md` 2.2's canonical order; and a **backup blob** with every record entry this tower has not acknowledged (`watchtower.md` 2.4) | the newest record entries not yet acknowledged (at most 8) and the state's penalty-file entry (every ladder of that state, CH-19), as one copy item of one fixed size (`watchtower.md` 2.4.2; SL2-B7) |
 | Every run while the channel output is unspent | `extend` of `retain_until` where due (`watchtower.md` 2.5) | — |
 | The channel output spent by a payout or a current commitment | nothing more; blobs expire | — |
 | After a restore | reads only (`backup_read`); no write for a pre-restore channel (`watchtower.md` 2.4) | reads only |
