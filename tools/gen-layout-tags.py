@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Write core/gazpacho/include/gazpacho/layout_tags.h: the layout tags of the
 structs the journal saves as bytes, and a static assert for every leaf of each
-(spec/journal.md 9.4; docs/design-2026-12/JOURNAL-STEP1.md 3, D-jstep1-3 and
+(spec/journal.md 9.5; docs/design-2026-12/JOURNAL-STEP1.md 3, D-jstep1-3 and
 D-jstep1-4).
 
 Built on tentative owner decisions (2026-12-07); to be compared with the
@@ -21,7 +21,7 @@ between x86_64 and aarch64. A member renamed changes it unless RENAMES maps
 the new path to the old one (a rename that keeps the meaning). Moving,
 resizing, adding or swapping members changes it. The tag covers the layout,
 not the meaning: an enum renumbered or a field's unit changed keeps it, and
-is a change the reviewer must catch (spec/journal.md 9.4).
+is a change the reviewer must catch (spec/journal.md 9.5).
 
 The header holds, for each struct: the tag, the base tag (the tag of the
 struct when the journal first saved sparse records: a whole record, which
@@ -268,7 +268,7 @@ def header_text(result):
            " * owner's final answers.",
            " *",
            " * The layout tags of the structs the journal saves as bytes (spec/journal.md",
-           " * 9.4): a sparse snapshot carries its struct's tag and size and is refused",
+           " * 9.5): a sparse snapshot carries its struct's tag and size and is refused",
            " * (GZ_ERR_VERSION) on either mismatch. A whole snapshot carries no tag: it is",
            " * read as having the base tag. Every leaf is asserted below, so a compiler or",
            " * platform whose layout differs fails to build, never at a person's start. */",

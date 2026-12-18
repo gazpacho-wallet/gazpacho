@@ -1,4 +1,4 @@
-# Mutants for tools/mutate-node.py (format: tests/node/mutants.txt). Journal step 1 (spec/journal.md 9.4;
+# Mutants for tools/mutate-node.py (format: tests/node/mutants.txt). Journal step 1 (spec/journal.md 9.5;
 # docs/design-2026-12/JOURNAL-STEP1.md 5, T1.3): each rule off, and the test that must fail. Built on tentative
 # owner decisions (2026-12-07); to be compared with the owner's final answers.
 # --- the codec (core/gazpacho/sparse.c). Killed by test_sparse unless said otherwise.

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The layout tags stay true (spec/journal.md 9.4; docs/design-2026-12/
+"""The layout tags stay true (spec/journal.md 9.5; docs/design-2026-12/
 JOURNAL-STEP1.md 3, D-jstep1-3 to D-jstep1-5).
 
 Built on tentative owner decisions (2026-12-07); to be compared with the

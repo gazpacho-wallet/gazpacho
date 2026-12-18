@@ -281,7 +281,7 @@ static void fail(gzp_exec_t *ex, const char *why)
 }
 
 /* The start met a record another version of Gazpacho wrote (spec/journal.md
- * 5 step 7, 9.4; JOURNAL-STEP1 D-jstep1-5): not corruption, so no restore is
+ * 5 step 7, 9.5; JOURNAL-STEP1 D-jstep1-5): not corruption, so no restore is
  * offered or started, and no restart: nothing more is written (the start
  * counter and the incarnation entry, step 5, are already), the node stops and
  * the API says why (version_mismatch). The version that wrote the journal

@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: MIT */
-/* Sparse snapshots (gazpacho/sparse.h; spec/journal.md 9.4;
+/* Sparse snapshots (gazpacho/sparse.h; spec/journal.md 9.5;
  * docs/design-2026-12/JOURNAL-STEP1.md 5): T1.1, the codec's round trips and
  * every malformed input refused GZ_ERR_CORRUPT, and T1.6's codec part,
  * another struct's encoding refused GZ_ERR_VERSION with the output untouched.

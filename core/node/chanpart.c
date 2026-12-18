@@ -854,7 +854,7 @@ static int pay_snap_type(uint32_t t)
     return 0;
 }
 
-/* ---- the snapshots (spec/journal.md 9.4; JOURNAL-STEP1.md 3) ----------- *
+/* ---- the snapshots (spec/journal.md 9.5; JOURNAL-STEP1.md 3) ----------- *
  * A channel or payment record holds its engine's whole state, as before, in
  * exactly one field: whole (as written before journal step 1, still read) or
  * sparse (written from step 1 on: its zero bytes skipped, its layout tag and
@@ -927,7 +927,7 @@ static gz_status_t put_snap(gz_node_t *c, uint8_t *b, size_t cap, size_t *at, ui
 
 /* 1 if every even field of a record is one of known[0..nk): channel and
  * payment records follow the journal's rule, "it's OK to be odd" (spec/journal.md
- * 9.4; D-jstep1-16): an even field this build does not know was written by a
+ * 9.5; D-jstep1-16): an even field this build does not know was written by a
  * later version, which needs it read, so the record is not this build's to
  * load. The stream is well formed (gz_rec_valid). */
 static int even_known(gz_bytes_t b, const uint8_t *known, size_t nk, uint64_t *unknown)
@@ -956,7 +956,7 @@ static const uint8_t CHF_KNOWN[] = {CHF_ID, CHF_FLAGS, CHF_WHOLE, CHF_S3_N, CHF_
 static const uint8_t PRF_KNOWN[] = {PRF_FLAGS, PRF_WHOLE, PRF_SPARSE};
 
 /* Whether a channel or payment record is this build's to read (spec/journal.md
- * 5 step 7 and 9.4), reading only:
+ * 5 step 7 and 9.5), reading only:
  *   GZ_OK, with its one snapshot field in *snapv (*whole 1 for field 6 or 4);
  *   GZ_ERR_VERSION: another version wrote it: an even field this build does
  *     not know, or a snapshot of another layout tag or length; the first such
@@ -3935,7 +3935,7 @@ static gz_status_t chp_resume(void *e, gz_action_list_t *out, int *more)
         t_str(&t, " entries=");
         t_u64(&t, k->file.n_entries);
 #ifdef GZ_TEST_KINDS
-        /* tests (spec/journal.md 9.4, T1.2): the snapshot the start restored, by its digest, for a test to compare
+        /* tests (spec/journal.md 9.5, T1.2): the snapshot the start restored, by its digest, for a test to compare
          * with the journal's newest record decoded by its own reader */
         if (k->have_snap) {
             t_str(&t, " restored=");

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """T1.6's tag and build parts (docs/design-2026-12/JOURNAL-STEP1.md 5;
-spec/journal.md 9.4): tools/gen-layout-tags.py and tools/check-layout-tags.py
+spec/journal.md 9.5): tools/gen-layout-tags.py and tools/check-layout-tags.py
 on copies of the payment engine's header, nothing built.
 
 Built on tentative owner decisions (2026-12-07); to be compared with the

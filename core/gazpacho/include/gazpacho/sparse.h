@@ -1,4 +1,4 @@
-/* Sparse snapshots (spec/journal.md 9.4; docs/design-2026-12/JOURNAL-STEP1.md
+/* Sparse snapshots (spec/journal.md 9.5; docs/design-2026-12/JOURNAL-STEP1.md
  * 3): a struct saved as bytes, its zero bytes skipped. Pure: no allocation,
  * no state.
  *
@@ -53,7 +53,7 @@ gz_status_t gz_sparse_decode(gz_bytes_t enc, uint64_t layout, uint8_t *out, size
  * shorter than its tag or its size is not a minimal BigSize. */
 gz_status_t gz_sparse_header(gz_bytes_t enc, uint64_t *layout, uint64_t *size);
 
-/* The writer's self-check (spec/journal.md 9.4): GZ_OK if `enc` is a valid
+/* The writer's self-check (spec/journal.md 9.5): GZ_OK if `enc` is a valid
  * encoding of tag `layout` and length `size` that decodes to exactly
  * ref[0..size); otherwise what gz_sparse_decode returns for it, or
  * GZ_ERR_CORRUPT if it decodes to other bytes. Writes nothing. */

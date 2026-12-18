@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Journal step 1 on the real programs (spec/journal.md 5 and 9.4;
+"""Journal step 1 on the real programs (spec/journal.md 5 and 9.5;
 docs/design-2026-12/JOURNAL-STEP1.md 5): T1.2, T1.4, T1.6's record part,
 a crash after every kind of save, and W2-0's T2.0.
 

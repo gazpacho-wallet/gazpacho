@@ -5,7 +5,7 @@
  * owner's final answers.
  *
  * The layout tags of the structs the journal saves as bytes (spec/journal.md
- * 9.4): a sparse snapshot carries its struct's tag and size and is refused
+ * 9.5): a sparse snapshot carries its struct's tag and size and is refused
  * (GZ_ERR_VERSION) on either mismatch. A whole snapshot carries no tag: it is
  * read as having the base tag. Every leaf is asserted below, so a compiler or
  * platform whose layout differs fails to build, never at a person's start. */
