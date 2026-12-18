@@ -142,7 +142,7 @@ All of these fail before the change and pass after it.
 - **T1.4 Mixed journal.** A journal written before this step (whole snapshots), followed by sparse records from a later incarnation, loads.
 - **T1.5 `program_resource_pay` ratchets** (rev300a D-rev300a-1).
   - Member at most 64 KB a payment; host at most 56 KB a routed payment. These fail today at 617 KB and 1,654 KB.
-  - The long run (nightly, after LP-2) goes past 2,000 payments and stops at the member's penalty file (`409 not_live`, `chan-watch-full`), with all four channel ends exact to the sat.
+  - The long run (nightly; LP-2 is built, #304) goes past 2,000 payments and stops at the member's penalty file (`409 not_live`, `chan-watch-full`), with all four channel ends exact to the sat.
 
 ## 6. Build plan
 
@@ -155,7 +155,7 @@ All of these fail before the change and pass after it.
 
 **Not in step 1, on purpose:** the H22 counter record, per-payment records, a versioned encoding and any delta. They are later steps (`JOURNAL-COMPACTION.md` 0), and keeping them out keeps this PR small.
 
-**LP-2** (a paid invoice frees its slot, `core/payment/pay_payee.c`) is a separate payment-engine PR. Only T1.5's long run needs it (D-jcompact-13).
+**LP-2** (a paid or expired invoice's slot is freed for a new invoice, `core/payment/pay_payee.c`) was a separate payment-engine PR, now merged as #304 (`payment.md` PM-3a). Only T1.5's long run needed it (D-jcompact-13, closed).
 
 ## 7. Sizes per 1,000 payments each (after this step alone)
 

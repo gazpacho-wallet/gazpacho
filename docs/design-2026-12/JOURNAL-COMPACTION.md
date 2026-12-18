@@ -84,7 +84,7 @@ Marks: **[M]** measured for this note (method in the appendix); **[C]** read fro
 
 | Order | Work | Lane | What it lifts |
 |---|---|---|---|
-| (prerequisite, not this note) | LP-2: a paid invoice frees its slot (`core/payment/pay_payee.c`) | SAFE | A member receives more than 16 payments |
+| (built: #304, `payment.md` PM-3a; not this note) | LP-2: a paid or expired invoice's slot is freed for a new invoice (`core/payment/pay_payee.c`) | SAFE | A member receives more than 16 payments |
 | **W1** (`JOURNAL-STEP1.md`) | Sparse whole snapshots: a stop-gap, mostly thrown away later (`JOURNAL-STEP1.md` 8) | SAFE | Member: 617 KB to 53 KB a payment. Host: 1,654 KB to 45 KB a routed payment |
 | W2-0 (in step 1's PR) | S3 writes CH-19's secret as its own field | SAFE | What compaction must keep exists as a field |
 | W1h | The host's H22 batch counter as its own small record (3.1) | SAFE | The host stops rewriting the payment snapshot at every batch only to carry the counter |
@@ -252,7 +252,7 @@ Each kept or replacement record stands where its source record stood (revjca L1)
 | Every other earlier channel record (S1, S2, S4, `local_secret`, `channel_status`) | Dropped |
 | `channel_open` (`0x00050002`), `penalty_record` (`0x00050004`), `commit0` (`0x00050006`), `refused` (`0x00050012`), `chan_spend` (`0x00050016`), `locked_claim` (`0x00050018`), `channel_index` (`0x0005001c`) | Kept byte for byte (the first `commit0` too) |
 | The newest payment record | Kept, its snapshot sparse, as type `payment_state` with flags 0, so it is not a P-record whose order rules would ask for a dropped partner |
-| Every earlier payment record | Dropped |
+| Every earlier payment record | Dropped. This meets `journal.md` 9.2's compaction rule as #304 words it: an invoice still in the table is in the newest snapshot, and one whose slot was taken under `payment.md` PM-3a may be dropped at compaction |
 | Every other record (Node, Lobby, Round, Funding, Exit, Watch, Local API, the test areas) | **Kept byte for byte, in order** |
 | First, a new record **`journal_lineage`** (`0x00040012` [P]) | **Every** journal this one descends from, newest first (revjca M3). Each entry gives the `file_id`, its newest sync mark (incarnation, offset) and the mark file's newest entry as read: 40 bytes a generation. Also the start counter, and this journal's retained size (for the next threshold) |
 
@@ -575,7 +575,7 @@ Every test is written failing first; the fix flips it. Sizes and counts are asse
 
 | # | PR | Depends on | Lane | Gates beyond the build | What it changes |
 |---|---|---|---|---|---|
-| 1 | **Step 1** (`JOURNAL-STEP1.md` 6), three commits: the sparse codec with its length and layout tag; the records; W2-0 (S3 field 22). T1.1 to T1.6, T2.0 | LP-2 only for T1.5's long run | SAFE | sanitizers, valgrind of T1.1 and T1.2, mutants of the codec, `save_batch`, `load_batch`, `pay_save_record`, `load_pay` and the field-22 check | **The first step**: a signet run of thousands of payments; CH-19's secret as a field |
+| 1 | **Step 1** (`JOURNAL-STEP1.md` 6), three commits: the sparse codec with its length and layout tag; the records; W2-0 (S3 field 22). T1.1 to T1.6, T2.0 | — (T1.5's long run needed LP-2, built by #304) | SAFE | sanitizers, valgrind of T1.1 and T1.2, mutants of the codec, `save_batch`, `load_batch`, `pay_save_record`, `load_pay` and the field-22 check | **The first step**: a signet run of thousands of payments; CH-19's secret as a field |
 | 2 | (merged into PR 1: W2-0) | — | — | — | — |
 | 3 | W2a: the compactor as a pure core function; `revocation_kept` and `journal_lineage` (numbers re-checked); T2.1, T2.1b, T2.8 | 1 | SAFE | as above | `core/node`, `gz_journal_type_known` |
 | 4 | W2b: the switch at a start, room, the completion rule, and the lineage in the start rule and in the penalty file's reconciliation; T2.2 to T2.7, T2.9, T2.10 | 3 | SAFE | as above, plus the regtest breach | `ports/storage`, `program`; `journal.md` 5, 7, 8.3, 13; storage 6.3, 7, 10.2 |
@@ -705,13 +705,13 @@ Each decision is written as: position — options — choice and reasoning — r
 - Choice: the same incarnation, with a keyframe first and every 64 saves. Every chain then stays short and inside one incarnation, so a restore, an import or a compaction never meets a delta without its base.
 - Revisit: never, unless starts become very frequent on a large host.
 
-**`[UNCLEAR] D-jcompact-13` The first step's long run needs LP-2.**
-- Position: the payment engine keeps a paid invoice's slot for good, so a member receives at most 16 payments (rev300a rank 1).
+**`[UNCLEAR] D-jcompact-13` The first step's long run needs LP-2. Closed: LP-2 is built (#304).**
+- Position: the payment engine kept a paid invoice's slot for good, so a member received at most 16 payments (rev300a rank 1). Since #304 (`payment.md` PM-3a), a paid or expired unpaid invoice's slot is taken for a new invoice when no payment for its hash is on record, so a member is no longer limited to 16 payments.
 - Options:
   - fold the fix into step 1;
   - keep it with the payment engine's owner.
-- Choice: keep it apart (a payment-engine rule, with its own SAFE review), and make T1.5's long run depend on it.
-- Revisit: if LP-2 has no owner when step 1 lands.
+- Choice: kept apart (a payment-engine rule, with its own SAFE review); #304 built it, so T1.5's long run has nothing left to wait for.
+- Revisit: never; PM-3a's own revisit (`payment.md` PM-D13) covers the rule.
 
 **`[OPTIONS] D-jcompact-14` Proof of payment after a compaction** (revjca L4).
 - Position: the preimages of settled payments live only in superseded records. They are not needed for funds, and the wallet already stops showing them once a slot is reused.
