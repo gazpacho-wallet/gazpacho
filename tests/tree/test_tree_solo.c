@@ -222,6 +222,13 @@ static void solo_x(void)
     CHECK(gz_tree_build(&bi, &CR, &T2) == GZ_TREE_B_SOLO_FUNDING);
     bi.funding_amount = 401784;
     CHECK(gz_tree_build(&bi, &CR, &T2) == GZ_TREE_B_SOLO_FUNDING);
+    /* ... checked before any node is built (rev320a L1; the root's own budget check would refuse later with the
+     * same code, after building the root) */
+    T2 = TREE;
+    CHECK(gz_tree_build(&bi, &CR, &T2) == GZ_TREE_B_SOLO_FUNDING && T2.n_nodes == 0);
+    bi.funding_amount = 401782;
+    T2 = TREE;
+    CHECK(gz_tree_build(&bi, &CR, &T2) == GZ_TREE_B_SOLO_FUNDING && T2.n_nodes == 0);
     bi.funding_amount = 401783;
     /* a solo tree only under design 2 and spare rule 0 */
     bi.spare_rule = GZ_TREE_SPARE_RULE_1;
@@ -394,6 +401,16 @@ static void floors(void)
         CHECK(!gz_tree_solo_floor_ok(L3, 1, 4, GZ_TREE_CAPACITY_MAX, 100));
         /* channel_sat at the top of the range: c = channel_sat + 253 would wrap */
         CHECK(!gz_tree_solo_floor_ok(L3, 1, 4, UINT64_MAX, 100) && !gz_tree_solo_floor_ok(L3, 1, 4, UINT64_MAX - 252u, 100));
+        /* every channel_sat whose c would wrap, at 100,000 sat/kvB (P = 12,740; rev320b L2): a wrapped c is below
+         * P(R), and P(R) < fee(1) + fee(2) + 1,572 at every rate, so c' refuses each even without the bound */
+        {
+            uint64_t P = gz_tree_payout_reserve(100000), k;
+            uint32_t accepted = 0;
+            CHECK(P == 12740);
+            for (k = 0; k < P; k++) accepted += gz_tree_solo_floor_ok(L3, 1, 2, UINT64_MAX - k, 100000);
+            CHECK(accepted == 0);
+            CHECK(!gz_tree_solo_floor_ok(L3, 1, 2, GZ_TREE_CAPACITY_MAX + 1, 100000));
+        }
         /* where c' >= 546 binds before the import's minimum: above about 60,000 sat/kvB. At 100,000 and two
          * members c = channel_sat + 12,740, and c' = c - 546 - 12,400 - 16,700 - 480 */
         CHECK(gz_tree_solo_import_capacity(30672, 100000) == 546 && gz_tree_solo_import_capacity(30671, 100000) == 0);
@@ -653,6 +670,60 @@ static void rs5(void)
     P2 = PAY; P2.p[P2.n] = P2.p[P2.n - 1]; P2.n++;
     CHECK(gz_tree_solo_payout_check(&TREE, &P2, (const uint8_t(*)[34])PAYS, REC44, n44, BUF, sizeof BUF, &at)
           == GZ_CHK_C2_PAYOUT_DIFFERS);
+    /* each payout bound to the members under its output (RS-5; rev320a H1): every member's c is the same, so
+     * only the members and the key tell these apart from the rebuild */
+    {
+        const gz_payout_t *t0 = payout_on(&PAY, GZ_PAYOUT_TREE, 0, 0), *c1 = payout_on(&PAY, GZ_PAYOUT_CHANNEL, 1, 0),
+                          *c2 = payout_on(&PAY, GZ_PAYOUT_CHANNEL, 1, 1);
+        int32_t it0, ic1, ic2;
+        CHECK(t0 && c1 && c2 && t0->first == 0 && t0->count == 2 && c1->first == 0 && c2->first == 1);
+        if (!t0 || !c1 || !c2) abort();
+        it0 = (int32_t)(t0 - PAY.p); ic1 = (int32_t)(c1 - PAY.p); ic2 = (int32_t)(c2 - PAY.p);
+        /* m1's and m2's channel payouts with their members swapped */
+        P2 = PAY; P2.p[ic1].first = 1; P2.p[ic2].first = 0;
+        CHECK(gz_tree_solo_payout_check(&TREE, &P2, (const uint8_t(*)[34])PAYS, REC44, n44, BUF, sizeof BUF, &at)
+              == GZ_CHK_C2_PAYOUT_PATH && at == ic1);
+        /* ... and with their keys swapped too */
+        memcpy(P2.p[ic1].internal, TREE.chan_internal[1], 32); memcpy(P2.p[ic2].internal, TREE.chan_internal[0], 32);
+        CHECK(gz_tree_solo_payout_check(&TREE, &P2, (const uint8_t(*)[34])PAYS, REC44, n44, BUF, sizeof BUF, &at)
+              == GZ_CHK_C2_PAYOUT_PATH && at == ic1);
+        /* m1's channel payout paying m3 (m1 and the host would sign it; at E m1's c goes to m3) */
+        P2 = PAY; P2.p[ic1].first = 2;
+        CHECK(gz_tree_solo_payout_check(&TREE, &P2, (const uint8_t(*)[34])PAYS, REC44, n44, BUF, sizeof BUF, &at)
+              == GZ_CHK_C2_PAYOUT_PATH && at == ic1);
+        /* m1's channel payout under m3's channel key, or paying m1 and m2 */
+        P2 = PAY; memcpy(P2.p[ic1].internal, TREE.chan_internal[2], 32);
+        CHECK(gz_tree_solo_payout_check(&TREE, &P2, (const uint8_t(*)[34])PAYS, REC44, n44, BUF, sizeof BUF, &at)
+              == GZ_CHK_C2_PAYOUT_PATH && at == ic1);
+        P2 = PAY; P2.p[ic1].count = 2;
+        CHECK(gz_tree_solo_payout_check(&TREE, &P2, (const uint8_t(*)[34])PAYS, REC44, n44, BUF, sizeof BUF, &at)
+              == GZ_CHK_C2_PAYOUT_PATH && at == ic1);
+        /* N:0's tree payout paying m3 and m4 instead of m1 and m2 */
+        P2 = PAY; P2.p[it0].first = 2;
+        CHECK(gz_tree_solo_payout_check(&TREE, &P2, (const uint8_t(*)[34])PAYS, REC44, n44, BUF, sizeof BUF, &at)
+              == GZ_CHK_C2_PAYOUT_PATH && at == it0);
+        /* ... paying m1 only, under N.1's key, or with a script path */
+        P2 = PAY; P2.p[it0].count = 1;
+        CHECK(gz_tree_solo_payout_check(&TREE, &P2, (const uint8_t(*)[34])PAYS, REC44, n44, BUF, sizeof BUF, &at)
+              == GZ_CHK_C2_PAYOUT_PATH && at == it0);
+        P2 = PAY; memcpy(P2.p[it0].internal, TREE.node[2].internal, 32);
+        CHECK(gz_tree_solo_payout_check(&TREE, &P2, (const uint8_t(*)[34])PAYS, REC44, n44, BUF, sizeof BUF, &at)
+              == GZ_CHK_C2_PAYOUT_PATH && at == it0);
+        P2 = PAY; P2.p[it0].has_merkle = 1;
+        CHECK(gz_tree_solo_payout_check(&TREE, &P2, (const uint8_t(*)[34])PAYS, REC44, n44, BUF, sizeof BUF, &at)
+              == GZ_CHK_C2_PAYOUT_PATH && at == it0);
+        /* the distribution under another key */
+        P2 = PAY; memcpy(P2.p[0].internal, TREE.node[1].internal, 32);
+        CHECK(gz_tree_solo_payout_check(&TREE, &P2, (const uint8_t(*)[34])PAYS, REC44, n44, BUF, sizeof BUF, &at)
+              == GZ_CHK_C2_PAYOUT_PATH);
+    }
+    /* a tree that is not the rebuild (rev320a L2): m4's channel output marked an anchor and its payout left out;
+     * the payouts then cover every other output, but one member has no channel payout */
+    T2 = TREE; T2.node[2].out_kind[1] = GZ_OUT_ANCHOR;
+    P2 = PAY; P2.n--;
+    CHECK(P2.p[P2.n].kind == GZ_PAYOUT_CHANNEL && P2.p[P2.n].first == 3);
+    CHECK(gz_tree_solo_payout_check(&T2, &P2, (const uint8_t(*)[34])PAYS, NULL, 0, BUF, sizeof BUF, &at)
+          == GZ_CHK_C2_PAYOUT_PATH);
     /* a channel payout a sat short; a tree payout taking a sat from its fee */
     P2 = PAY;
     {
@@ -731,6 +802,49 @@ static void rs5(void)
     pr.n_lstock_hashes = 1;
     CHECK(gz_tree_solo_records(&pr) == GZ_CHK_C8_HASHES);
     CHECK(gz_tree_solo_records(NULL) == GZ_CHK_ARGUMENT);
+}
+
+/* ---------------------------------------------------------- end height */
+
+/* safety-rule.md 3a's solo end-height row: record 24's solo bounds (messages.md 7.2), with SOLO-D's lower bound
+ * X = 28 / 34 / 40 / 46 at depth 1 to 4 (signet constants B 3, A 6, M 14), the upper bound with no spare delay,
+ * and the host's placement of exit.md 4.4a accepted (rev320b M1) */
+static void end_height(void)
+{
+    static const int64_t XS[4] = {28, 34, 40, 46};
+    const uint32_t T = 250000, F = 36;
+    gz_terms_outer_t o;
+    gz_tree_conditions_t c;
+    uint8_t D;
+    memset(&o, 0, sizeof o);
+    memset(&c, 0, sizeof c);
+    o.lifetime_blocks = 144; o.winddown_blocks = 36;
+    c.exit.B = 3; c.exit.A = 6; c.exit.M = 14; c.exit.M_host = 8;
+    c.funding_deadline_blocks = F;
+    for (D = 1; D <= 4; D++) {
+        uint32_t X = (uint32_t)XS[D - 1], lo = T + X + 6, hi = T + F + 144 + 36 + X + 6;
+        uint32_t wd = T + F + 144 + 36, place = wd + (3 - 1) + (D + 1u) * 6 + 8;
+        CHECK(gz_tree_solo_end_height(lo, T, D, &o, &c) == GZ_CHK_C8_END_LOW);
+        CHECK(gz_tree_solo_end_height(lo + 1, T, D, &o, &c) == GZ_CHK_OK);
+        CHECK(gz_tree_solo_end_height(hi, T, D, &o, &c) == GZ_CHK_OK);
+        CHECK(gz_tree_solo_end_height(hi + 1, T, D, &o, &c) == GZ_CHK_C8_END_HIGH);
+        /* the host's placement (SOLO-D: E - E_wd >= (B - 1) + (D + 1) A + M_host), with the member's tip up to
+         * M - M_host + 6 = 12 blocks behind the host's */
+        CHECK(gz_tree_solo_end_height(place, T, D, &o, &c) == GZ_CHK_OK);
+        CHECK(gz_tree_solo_end_height(place, T - 12, D, &o, &c) == GZ_CHK_OK);
+        CHECK(gz_tree_solo_end_height(place, T - 13, D, &o, &c) == GZ_CHK_C8_END_HIGH);
+        /* the leaf-pair bound differs at both ends: (D + 3) A and the spare delay are not the solo tree's */
+        CHECK(gz_tree_d2_end_height(lo + 1, T, D, 144, &o, &c) == GZ_CHK_C8_END_LOW);
+        CHECK(gz_tree_d2_end_height(hi + 1, T, D, 144, &o, &c) == GZ_CHK_OK);
+    }
+    /* the bound moves with the member's F; no counted tip is refused; no conditions */
+    c.funding_deadline_blocks = F + 1;
+    CHECK(gz_tree_solo_end_height(T + F + 180 + 34 + 7, T, 2, &o, &c) == GZ_CHK_OK);
+    c.funding_deadline_blocks = F;
+    CHECK(gz_tree_solo_end_height(T + 100, 0, 2, &o, &c) == GZ_CHK_C8_END_LOW);
+    CHECK(gz_tree_solo_end_height(T + 100, T, 2, NULL, &c) == GZ_CHK_ARGUMENT);
+    CHECK(gz_tree_solo_end_height(T + 100, T, 2, &o, NULL) == GZ_CHK_ARGUMENT);
+    CHECK(gz_tree_reason(GZ_CHK_C8_END_LOW) == GZ_REASON_CONDITIONS && gz_tree_reason(GZ_CHK_C8_END_HIGH) == GZ_REASON_CONDITIONS);
 }
 
 /* ------------------------------------------------------------- profile */
@@ -903,6 +1017,7 @@ int main(void)
     floors();
     prefix();
     rs5();
+    end_height();
     profile();
     return check_done();
 }

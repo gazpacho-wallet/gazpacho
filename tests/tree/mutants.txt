@@ -718,7 +718,7 @@ tree-missing-node-ok	core/tree/solo.c	    if (w->next >= t->n_nodes) return sw_f
 tree-any-form	core/tree/solo.c	    if (bi->leaf_form != GZ_TREE_LEAF_FORM_SOLO || bi->profile != GZ_TREE_PROFILE_D2) return GZ_CHK_C8_TREE_FORM;	
 payouts-missing-ok	core/tree/solo.c	if (want != ps->n || chans != t->n_members) return want < ps->n ? GZ_CHK_C2_PAYOUT_DIFFERS : GZ_CHK_C2_PAYOUT_PATH;	if (want < ps->n) return GZ_CHK_C2_PAYOUT_DIFFERS;
 payouts-extra-ok	core/tree/solo.c	if (want != ps->n || chans != t->n_members) return want < ps->n ? GZ_CHK_C2_PAYOUT_DIFFERS : GZ_CHK_C2_PAYOUT_PATH;	if (want > ps->n || chans != t->n_members) return GZ_CHK_C2_PAYOUT_PATH;
-payouts-order-any	core/tree/solo.c	|| ps->p[want].node != (int16_t)i || ps->p[want].vout != o	
+payouts-order-any	core/tree/solo.c	 || p->node != (int16_t)i || p->vout != o	
 payouts-host-output	core/tree/solo.c	                if (sl != 34 || !tr_eq(sc, scripts[m], 34)) return GZ_CHK_C2_HOST_OUTPUT;	
 payouts-channel-short	core/tree/solo.c	if (f1 == GZ_TREE_FEE_INVALID || amount + f1 + GZ_TREE_ANCHOR_SAT != ps->capacity[m])	if (f1 == GZ_TREE_FEE_INVALID || amount + f1 + GZ_TREE_ANCHOR_SAT + 1 < ps->capacity[m])
 rec44-host-any	core/tree/solo.c	                    return GZ_CHK_C2_HOST_OUTPUT;\n                at44 += 9 + l;	                    {}\n                at44 += 9 + l;
@@ -772,17 +772,34 @@ import-solo-no-capacities	core/tree/import/tree_import.c	if ((in->spare_rule == 
 import-solo-any-rule	core/tree/import/tree_import.c	            && (in->leaf_form != GZ_TREE_LEAF_FORM_SOLO || in->profile != GZ_TREE_PROFILE_D2\n                || in->spare_rule != GZ_TREE_SPARE_RULE_0)))	            && (in->leaf_form != GZ_TREE_LEAF_FORM_SOLO || in->profile != GZ_TREE_PROFILE_D2)))
 member-solo-build-error	core/tree/checks.c	    case GZ_TREE_B_SOLO_FUNDING: fail(v, GZ_CHK_C8_SOLO_AMOUNT, -1); return;	    case GZ_TREE_B_SOLO_FUNDING: break;
 member-leaf-form-solo	core/tree/checks.c	    bi.leaf_form = GZ_TREE_LEAF_FORM_PAIR;                            /* record 54 is refused above until solo-6 */	    bi.leaf_form = GZ_TREE_LEAF_FORM_SOLO;
+# --- solo-2 fix round 1 (rev320a H1, rev320b M1): each payout bound to the members under its output; the solo
+# end height (safety-rule.md 3a; messages.md 7.2 record 24's solo bounds)
+rev-tree-payout-first	core/tree/payout.c	    return split(out, p, t->node[j].first, t->node[j].count, 0);	    return split(out, p, t->node[i].first, t->node[j].count, 0);
+solo-channel-payout-first	core/tree/payout.c	                p->first = (uint16_t)off;	                p->first = (uint16_t)(off ^ 1u);
+payouts-dist-key-any	core/tree/solo.c	 || ps->p[0].has_merkle || !tr_eq(ps->p[0].internal, t->funding_internal, 32))	)
+payouts-merkle-any	core/tree/solo.c	|| !tr_eq(p->spent_script, n->out_script[o], 34) || p->has_merkle)	|| !tr_eq(p->spent_script, n->out_script[o], 34))
+payouts-tree-first-any	core/tree/solo.c	if (j == t->n_nodes || p->first != t->node[j].first || p->count != t->node[j].count	if (j == t->n_nodes || p->count != t->node[j].count
+payouts-tree-count-any	core/tree/solo.c	if (j == t->n_nodes || p->first != t->node[j].first || p->count != t->node[j].count	if (j == t->n_nodes || p->first != t->node[j].first
+payouts-tree-key-any	core/tree/solo.c	\n                    || !tr_eq(p->internal, t->node[j].internal, 32))	)
+payouts-tree-child-any	core/tree/solo.c	if (t->node[j].parent == (int16_t)i && t->node[j].parent_vout == o) break;	if (t->node[j].parent == (int16_t)i) break;
+payouts-chan-count-any	core/tree/solo.c	} else if (p->count != 1 || p->first >= t->n_members	} else if (p->first >= t->n_members
+payouts-chan-member-any	core/tree/solo.c	 || t->leaf_state[p->first] != i\n                       || t->chan_vout[p->first] != o ||	\n                       ||
+payouts-chan-vout-any	core/tree/solo.c	|| t->chan_vout[p->first] != o ||	||
+payouts-chan-key-any	core/tree/solo.c	 || !tr_eq(p->internal, t->chan_internal[p->first], 32)) {	) {
+solo-end-leaf-pair-x	core/tree/checks.c	((int64_t)D + 1) * cond->exit.A + cond->exit.M;	((int64_t)D + 3) * cond->exit.A + cond->exit.M;
+solo-end-low-leq	core/tree/checks.c	    if ((int64_t)E <= T + X + 6) return GZ_CHK_C8_END_LOW;\n    if ((int64_t)E > T + cond->funding_deadline_blocks + o->lifetime_blocks + o->winddown_blocks + X + 6)	    if ((int64_t)E < T + X + 6) return GZ_CHK_C8_END_LOW;\n    if ((int64_t)E > T + cond->funding_deadline_blocks + o->lifetime_blocks + o->winddown_blocks + X + 6)
+solo-end-high-off	core/tree/checks.c	o->winddown_blocks + X + 6)\n        return GZ_CHK_C8_END_HIGH;\n    return GZ_CHK_OK;\n}\n\ngz_chk_t gz_tree_d2_scripts	o->winddown_blocks + X + 7)\n        return GZ_CHK_C8_END_HIGH;\n    return GZ_CHK_OK;\n}\n\ngz_chk_t gz_tree_d2_scripts
+solo-end-spare-delay	core/tree/checks.c	o->winddown_blocks + X + 6)\n        return GZ_CHK_C8_END_HIGH;\n    return GZ_CHK_OK;\n}\n\ngz_chk_t gz_tree_d2_scripts	o->winddown_blocks + X + 144 + 6)\n        return GZ_CHK_C8_END_HIGH;\n    return GZ_CHK_OK;\n}\n\ngz_chk_t gz_tree_d2_scripts
+solo-end-no-tip	core/tree/checks.c	    if (tip == 0) return GZ_CHK_C8_END_LOW;          /* no counted tip: refused */\n    /* the solo path	    /* the solo path
 # equivalent cut-skip-state-parent: a leaf state's parent must be labelled a leaf kickoff, and the cut keeps only fixed nodes, so map[par] >= 0 cannot hold there; defence in depth
 # equivalent cut-slot-any-kind: the member lookup that follows finds a member only on a channel output (leaf_state and chan_vout are set for channels alone), so any other slot is refused there
 # equivalent tree-fee-any: every output is checked against its exact R_S or c and the funding against R_S(root), and each node's input is its parent's checked output, so input - outputs - anchor is fee(k) by construction; the check is defence in depth (and backs tree-funding-any)
 # equivalent tree-funding-any: the root's fee check refuses any funding other than R_S(root), since its outputs and anchor are each exact (and the funding check backs tree-fee-any)
-# equivalent payouts-missing-ok: the loop over the tree's outputs refuses a missing payout at its place first (want >= ps->n); the count after it is defence in depth for a tree that is not the rebuild
 # equivalent payouts-order-any: each payout's spent outpoint and script are compared with that output's (spent_txid, spent_vout, spent_script), which names the node and output already
-# equivalent payouts-host-output: the payout bytes are built here (gz_payout_tx) from the member's own `scripts`, so each member output is scripts[m] by construction; the host's own outputs are judged on record 44 (rec44-host-any)
+# equivalent payouts-host-output: the payout bytes are built here (gz_payout_tx) from the member's own `scripts` at [first, first + count), and first and count are now bound to the members under the payout's output with its key (rev320a H1: payouts-tree-first-any, payouts-chan-member-any), so each member output is the right member's script by construction; the host's own outputs are judged on record 44 (rec44-host-any)
 # equivalent rec44-locktime-any: the whole record 44 is then compared with the rebuild's, whose lock time is E (rec44-unequal-ok)
-# equivalent build-solo-funding-unchecked: below a wrong funding the root's children cannot add up to its budget, so solo_node refuses with the same GZ_TREE_B_SOLO_FUNDING (and the funding check backs build-solo-sum-unchecked)
 # equivalent build-solo-sum-unchecked: gz_tree_build checks R_S(root) against the funding before any node, and below the root every budget is then R_S of the node by construction
 # equivalent rs-capacity-any: a channel's c above 2.1e15 makes its parent's sum exceed the bound, refused there; no channel is the root
 # equivalent floor-min-members: a one-member root is refused by R_S itself (a channel needs a parent; a wider level has no split of one member), and n = 0 is refused as m == 0
-# equivalent floor-c-max: a channel_sat above 2.1e15 gives a c above it, which R_S refuses; one that wraps c gives c <= 252, which the c' check refuses
+# equivalent floor-c-max: a channel_sat above 2.1e15 that does not wrap gives a c above it, which R_S refuses; one that wraps gives c < P(R) = ceil(125R/1000) + 240, and c' >= 546 needs c >= fee(1) + fee(2) + 1,572 > P(R) at every rate (fee(1) + fee(2) is 291R/1000 rounded up), so c' refuses it; test_tree_solo's floors() tries every wrapping channel_sat at 100,000 sat/kvB (rev320b L2's example, 2^64 + 17,932, is not a u64)
 # equivalent member-solo-build-error: unreachable before the switch (solo-6): the member's check refuses record 54 first and builds with leaf_form 0, so gz_tree_build never returns GZ_TREE_B_SOLO_FUNDING there

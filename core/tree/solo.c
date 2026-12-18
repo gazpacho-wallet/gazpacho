@@ -264,20 +264,36 @@ gz_chk_t gz_tree_solo_payout_check(const gz_tree_t *t, const gz_payouts_t *ps, c
     /* exactly the distribution, one tree payout on every output into a node and one channel payout on every
      * channel output, in that order (exit.md 3.1a); none on anything else */
     if (ps->n < 1 || ps->p[0].kind != GZ_PAYOUT_DISTRIBUTION || ps->p[0].node != -1 || ps->p[0].first != 0
-        || ps->p[0].count != t->n_members)
+        || ps->p[0].count != t->n_members || ps->p[0].has_merkle || !tr_eq(ps->p[0].internal, t->funding_internal, 32))
         return GZ_CHK_C2_PAYOUT_PATH;
     for (i = 0; i < t->n_nodes; i++) {
         const gz_tree_node_t *n = &t->node[i];
         for (o = 0; o < n->n_out; o++) {
             uint8_t kind = n->out_kind[o] == GZ_OUT_CHILD ? GZ_PAYOUT_TREE
                          : n->out_kind[o] == GZ_OUT_CHANNEL ? GZ_PAYOUT_CHANNEL : 0;
+            const gz_payout_t *p;
             if (n->out_kind[o] == GZ_OUT_ANCHOR) continue;
             *at = (int32_t)want;
             if (!kind) return GZ_CHK_C5_UNKNOWN_PATH;
-            if (want >= ps->n || ps->p[want].kind != kind || ps->p[want].node != (int16_t)i || ps->p[want].vout != o
-                || ps->p[want].spent_amount != n->out_amount[o] || !tr_eq(ps->p[want].spent_txid, n->txid, 32)
-                || ps->p[want].spent_vout != o || !tr_eq(ps->p[want].spent_script, n->out_script[o], 34))
+            if (want >= ps->n) return GZ_CHK_C2_PAYOUT_PATH;
+            p = &ps->p[want];
+            if (p->kind != kind || p->node != (int16_t)i || p->vout != o || p->spent_amount != n->out_amount[o]
+                || !tr_eq(p->spent_txid, n->txid, 32) || p->spent_vout != o
+                || !tr_eq(p->spent_script, n->out_script[o], 34) || p->has_merkle)
                 return GZ_CHK_C2_PAYOUT_PATH;
+            /* the members under this output and their key (RS-5): a tree payout pays exactly the members of the
+             * node spending (i, o), signed by that node's key; a channel payout pays the one member whose
+             * channel this is, signed by the channel's key */
+            if (kind == GZ_PAYOUT_TREE) {
+                for (j = i + 1; j < t->n_nodes; j++)
+                    if (t->node[j].parent == (int16_t)i && t->node[j].parent_vout == o) break;
+                if (j == t->n_nodes || p->first != t->node[j].first || p->count != t->node[j].count
+                    || !tr_eq(p->internal, t->node[j].internal, 32))
+                    return GZ_CHK_C2_PAYOUT_PATH;
+            } else if (p->count != 1 || p->first >= t->n_members || t->leaf_state[p->first] != i
+                       || t->chan_vout[p->first] != o || !tr_eq(p->internal, t->chan_internal[p->first], 32)) {
+                return GZ_CHK_C2_PAYOUT_PATH;
+            }
             chans += kind == GZ_PAYOUT_CHANNEL;
             want++;
         }

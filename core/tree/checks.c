@@ -639,6 +639,20 @@ gz_chk_t gz_tree_d2_end_height(uint32_t E, uint32_t tip, uint8_t D, uint32_t lst
     return GZ_CHK_OK;
 }
 
+gz_chk_t gz_tree_solo_end_height(uint32_t E, uint32_t tip, uint8_t D, const gz_terms_outer_t *o,
+                                 const gz_tree_conditions_t *cond)
+{
+    int64_t T = tip, X;
+    if (!o || !cond) return GZ_CHK_ARGUMENT;
+    if (tip == 0) return GZ_CHK_C8_END_LOW;          /* no counted tip: refused */
+    /* the solo path: D tree transactions then the commitment, D + 1 allowances; no spare delay */
+    X = ((int64_t)cond->exit.B - 1) + ((int64_t)D + 1) * cond->exit.A + cond->exit.M;
+    if ((int64_t)E <= T + X + 6) return GZ_CHK_C8_END_LOW;
+    if ((int64_t)E > T + cond->funding_deadline_blocks + o->lifetime_blocks + o->winddown_blocks + X + 6)
+        return GZ_CHK_C8_END_HIGH;
+    return GZ_CHK_OK;
+}
+
 gz_chk_t gz_tree_d2_scripts(const uint8_t (*scripts)[34], size_t n_scripts, uint32_t n_members, uint32_t own,
                             const uint8_t *own_script, int32_t *at)
 {

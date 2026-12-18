@@ -559,7 +559,15 @@ typedef enum {
 } gz_tree_version_t;
 /* A start's check of the saved `tree_profile` version against the version
  * the saved records give (gz_tree_saved_form). Either way nothing is
- * written and the factory is not loaded unless GZ_TREE_V_OK. */
+ * written and the factory is not loaded unless GZ_TREE_V_OK.
+ * NOT WIRED (D-solocode-17, [CRITICAL] for solo-4): today's writer
+ * (funding.c, GZ_FUND_BUILDER_VERSION) saves 1 for every design-2 factory,
+ * rule 1 included, while gz_tree_saved_form gives 2 for record 52 = 1, so
+ * wiring this check as it stands refuses every rule-1 factory saved before
+ * the writer is fixed. solo-4 must first make the writer save the version
+ * the records give (2 for rule 1, 3 for solo) and accept a saved 1 beside
+ * record 52 = 1 as the pre-fix legacy row, with a load test of such a
+ * factory, before it wires this at start. */
 gz_tree_version_t gz_tree_builder_version_check(uint32_t saved, uint32_t from_records);
 
 /* The spare rule a proposal's tree is built under (messages.md 7.2 record
@@ -809,7 +817,12 @@ gz_chk_t gz_tree_solo_tree_check(const gz_tree_t *t, const gz_tree_build_in_t *b
 /* Step 5 (exit.md 3.1a): `ps` is exactly the distribution, one tree payout
  * on every output into a node and one channel payout on every channel, in
  * gz_tree_payouts' order (C2_PAYOUT_PATH when one is missing or out of
- * place, C2_PAYOUT_DIFFERS when one is extra); each payout's bytes pay the
+ * place, C2_PAYOUT_DIFFERS when one is extra); each payout bound to the
+ * members under its output (C2_PAYOUT_PATH otherwise): the distribution all
+ * members under the funding key, a tree payout exactly the members of the
+ * node spending its output under that node's key, a channel payout the one
+ * member whose channel it is under the channel's key, none with a script
+ * path; each payout's bytes pay the
  * members' own `scripts` and the P2A only (C2_HOST_OUTPUT), the channel
  * payout exactly c - fee(1) - 240 and every other at least each member's c
  * (C2_CAPACITY), with exactly its fee. `rec44` (when not NULL) is the
@@ -1366,6 +1379,16 @@ gz_chk_t gz_tree_r1_spare_payouts(const gz_tree_t *t, const gz_payouts_t *ps, ui
  * refused before (GZ_CHK_C8_END_ZERO, GZ_CHK_C8_END_LOCKTIME). */
 gz_chk_t gz_tree_d2_end_height(uint32_t E, uint32_t tip, uint8_t D, uint32_t lstock_delay,
                                const gz_terms_outer_t *o, const gz_tree_conditions_t *cond);
+
+/* solo-2 (safety-rule.md 3a, the solo end-height row; messages.md 7.2 record
+ * 24's solo bounds; exit.md 4.4a): as gz_tree_d2_end_height for a solo tree,
+ * with no spare delay and the solo path's D + 1 allowances: E > T + X + 6
+ * with X = (B - 1) + (D + 1) A + M, else GZ_CHK_C8_END_LOW; E <= T + F +
+ * lifetime + wind-down + X + 6, else GZ_CHK_C8_END_HIGH; no counted tip (T
+ * 0) GZ_CHK_C8_END_LOW. E 0 and Unix times are the caller's, as for the
+ * design-2 bound. Not called before solo-6 (record 54 is refused first). */
+gz_chk_t gz_tree_solo_end_height(uint32_t E, uint32_t tip, uint8_t D, const gz_terms_outer_t *o,
+                                 const gz_tree_conditions_t *cond);
 
 /* C2 on record 64: exactly n_members scripts (GZ_CHK_C2_PAYOUTS_MISSING
  * when none), each OP_1 0x20 <32 bytes> (GZ_CHK_C2_PAYOUT_SCRIPT, reason
