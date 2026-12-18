@@ -246,8 +246,8 @@ Read first-hand from the raw posts, 2026-12-13. Each line is a short quote with 
 
 | Piece | Where specified | State (2026-12-13) | When (the plan in force, `docs/SLICES.md` "The spare"; slice names of the re-slicing proposal draft 5 are proposed) |
 |---|---|---|---|
-| Spare rule 1, the minimum spare | `spec/terms.md` 4.2a; `spec/messages.md` 7.2 record 52; `spec/safety-rule.md` C8 | Spec merged (#234); code not built | Slice 2, balance gate B0-3 (`docs/SLICE-2-PLAN.md` 0) |
-| #215's kickoff payout (the M2 fix, B0-3's gate) | `spec/exit.md` 3.1, 5.10; `KICKOFF-PAYOUT.md` | Spec merged, owner OD-1 (a); code not built | Slice 2, with B0-3 |
+| Spare rule 1, the minimum spare | `spec/terms.md` 4.2a; `spec/messages.md` 7.2 record 52; `spec/safety-rule.md` C8 | Spec merged (#234); built 2026-12-17 (B0-3's rule-1 pull request; owed: `terms.md` 12 tests 26, 27, 30 to 39) | Slice 2, balance gate B0-3 (`docs/SLICE-2-PLAN.md` 0) |
+| #215's kickoff payout (the M2 fix, B0-3's gate) | `spec/exit.md` 3.1, 5.10; `KICKOFF-PAYOUT.md` | Spec merged, owner OD-1 (a); built (B0-1, #247) | Slice 2, with B0-3 |
 | OD-16 (b): no default reserve; the opt-in `require_host_reserve`; the exit-cost display | `spec/terms.md` 4.2a "OD-16 decided", 9; `spec/channel.md` 7.2, L2a; `spec/exit.md` 5.10 | Decided 2026-12-13; spec in this pull request (`spec/messages.md` 6.3 record 10 and reason 20 added in fix round 1). Code: L2a is already in the channel engine with 0 meaning none (its default stays 0); the setting, C_leaf, record 10, record 34's value and the display are not built | Slice 2, with the B0-3 / rule-1 code and the channel engine's CH-14 checks (SL2-B5) |
 | The host's sweep leaving a small spare | `spec/terms.md` D-b03spec-11, test 31 | Spec merged | With the host's design-2 recovery |
 | The spare as liquidity stock for K > 1 sales | `docs/full-scope/02-liquidity-sales.md` 4 to 6 (C-1, C-13, C-15, C-16); `spec/sale.md` to write | Designed, not specified; blocked on OD-40 (I1 + I2 in place of #215's invariant) and OD-4 | Slice 6a (shared leaves without sales), Slice 6b (the sale round) |

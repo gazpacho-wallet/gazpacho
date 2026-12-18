@@ -845,6 +845,21 @@ ch-cn18-reest-resends	core/channel/chan_engine.c	    if (frozen(e)) {   /* CN-18
 pay-cn18-frozen-step	core/payment/pay_payee.c	        if (gz_che_frozen(e)) {\n            /* CN-18 (D-cn18-1)	        if (0) {\n            /* CN-18 (D-cn18-1)
 pay-cn18-gate-asked	core/payment/pay_payee.c	(!frozen && !c->e->cfg.gate_passed)	((void)frozen, !c->e->cfg.gate_passed)
 pay-cn18-no-invoice-record	core/payment/pay_payee.c	                p->scratch.act[0].records |= GZ_PAY_REC_PAYMENT_IN;   /* RULE-PAY:CN18_KEEP */	                (void)0;   /* RULE-PAY:CN18_KEEP */
+# job invslots (payment.md PM-3a): a paid or expired invoice's slot taken by a new invoice, never a held or open one,
+# never one with a payment on record; killed by test_payment_slots (receipts: the 17th refused, or the newest not kept;
+# open_full: the 17th of 16 open or 15 open and 1 held; pending_pins_slot; expired_paid_late: the expired slot first)
+slot-paid-never-taken	core/payment/pay_payee.c	    else if (v->state == GZ_PAY_INV_PAID) cls = 2;	    else if (0) cls = 2;
+slot-held-taken	core/payment/pay_payee.c	    else if (v->state == GZ_PAY_INV_PAID) cls = 2;	    else if (v->state != GZ_PAY_INV_OPEN) cls = 2;
+slot-paid-as-expired	core/payment/pay_payee.c	    else if (v->state == GZ_PAY_INV_PAID) cls = 2;	    else if (v->state == GZ_PAY_INV_PAID) cls = 1;
+slot-open-before-expiry	core/payment/pay_payee.c	if (v->state == GZ_PAY_INV_OPEN && p->now >= v->expires_at) cls = 1;	if (v->state == GZ_PAY_INV_OPEN) cls = 1;
+slot-expiry-off-by-one	core/payment/pay_payee.c	if (v->state == GZ_PAY_INV_OPEN && p->now >= v->expires_at) cls = 1;	if (v->state == GZ_PAY_INV_OPEN && p->now + 1u >= v->expires_at) cls = 1;
+slot-pending-ignored	core/payment/pay_payee.c	memcmp(p->p.in[k].hash, v->hash, 32) == 0) return -1;	memcmp(p->p.in[k].hash, v->hash, 32) == 0) (void)0;
+slot-pending-any-hash	core/payment/pay_payee.c	p->p.in[k].ch == v->ch && memcmp(p->p.in[k].hash, v->hash, 32) == 0) return -1;	p->p.in[k].ch == v->ch) return -1;
+slot-newest-taken	core/payment/pay_payee.c	a->held_id != b->held_id) return a->held_id < b->held_id;	a->held_id != b->held_id) return a->held_id > b->held_id;
+slot-first-not-best	core/payment/pay_payee.c	if (cls < best_cls || (cls == best_cls && cls && inv_older(v, best, cls))) {	if (cls < best_cls || (cls == best_cls && cls && 0 && inv_older(v, best, cls))) {
+chp-inv-gone-dropped	core/node/chanpart.c	    if (was[0] && memcmp(was, pv->id, sizeof was) != 0) {	    if (0) {
+# equivalent slot-held-taken: a held invoice always has its payment_in on record (HELD is set with it, and becomes PAID or OPEN as that record goes), so the pending check refuses it as well; the state check is the second guard
+# untested chp-inv-gone-dropped: killed by program_pay_slots (a gone=1 line per taken invoice, in order); this runner runs unit tests only
 xs-cn18-begin-skipped	core/node/exitslot.c	if ((st = gz_xe_begin(x, NULL, GZ_XE_WHY_GATE_FAILED, 0, out, &refused)) != GZ_OK) break;   /* RULE-NODE:CN18_BEGIN */	if (0) break;   /* RULE-NODE:CN18_BEGIN */
 xs-cn18-wrong-reason	core/node/exitslot.c	gz_xe_begin(x, NULL, GZ_XE_WHY_GATE_FAILED, 0, out, &refused)	gz_xe_begin(x, NULL, GZ_XE_WHY_USER, 0, out, &refused)
 xs-cn18-no-tip-call	core/node/exitslot.c	            return xs_gate_failed_leave(c, out);	            return (void)xs_gate_failed_leave, GZ_OK;

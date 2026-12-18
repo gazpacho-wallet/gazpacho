@@ -1994,8 +1994,19 @@ static gz_status_t view_invoice(gz_node_t *c, uint32_t j, int force, gz_action_l
     chp_pview_t *pv = &p->pv_inv[j];
     vf_t w = {{0}, 0, 0};
     gz_pay_view_t v;
-    if (gz_pay_view_received(&p->pay, inv->hash, &v) != GZ_PAY_OK) memset(&v, 0, sizeof v);
+    char was[sizeof pv->id];
+    memcpy(was, pv->id, sizeof was);
     hex8(pv->id, "inv_", inv->hash);
+    if (was[0] && memcmp(was, pv->id, sizeof was) != 0) {
+        /* the slot's earlier invoice, its slot taken by this one (pay_payee.c
+         * inv_slot): its object withdrawn, so the program's view stays
+         * bounded (GZP_VIEW_MAX) however many invoices are issued */
+        uint64_t gone_last = 0;
+        gz_status_t st = gz_view_emit(c, GZ_VIEW_INVOICE, was, NULL, 0, 1, &gone_last, 1, out);
+        if (st != GZ_OK) return st;
+        pv->last = 0;
+    }
+    if (gz_pay_view_received(&p->pay, inv->hash, &v) != GZ_PAY_OK) memset(&v, 0, sizeof v);
     vput8(&w, GZ_VIN_STATE, v.state);
     vput64(&w, GZ_VIN_AMOUNT, inv->amount_msat / 1000u);
     vput64(&w, GZ_VIN_EXPIRES, inv->expires_at);

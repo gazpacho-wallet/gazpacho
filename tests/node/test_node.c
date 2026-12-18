@@ -131,17 +131,17 @@ static void test_restore_batch(void)
     uint32_t epoch1 = gz_get_u32(v.data);
     /* The guard record as storage reads it (journal.md 8.3): the magic, the
      * chain, counter 1, two epochs (installation's 0, then the new one), no
-     * round started. */
+     * round started, and (format 2, B9b) payout_high 0. */
     const uint8_t *g = b->recs[2].bytes.data;
-    CHECK(b->recs[2].bytes.len == 58 + 16 && !memcmp(g, "GZGUARD1", 8) && !memcmp(g + 8, h.cfg.chain, 32));
+    CHECK(b->recs[2].bytes.len == 58 + 16 + 4 && !memcmp(g, "GZGUARD1", 8) && !memcmp(g + 8, h.cfg.chain, 32));
     CHECK(gz_get_u64(g + 40) == 1 && gz_get_u16(g + 48) == 2);
     CHECK(gz_get_u32(g + 50) == 0 && gz_get_u32(g + 54) == 0 && gz_get_u32(g + 58) == epoch1);
-    CHECK(gz_get_u32(g + 62) == 0 && gz_get_u64(g + 66) == 0);
+    CHECK(gz_get_u32(g + 62) == 0 && gz_get_u64(g + 66) == 0 && gz_get_u32(g + 74) == 0);
     /* A second restore: a third epoch after the first two, counter 2. */
     CHECK(h_restart(&h) == GZ_OK);
     b = &h.batches[h.n_batches - 1];
     g = b->recs[2].bytes.data;
-    CHECK(b->n == 3 && b->recs[2].type == GZ_RECORD_GUARD && b->recs[2].bytes.len == 58 + 24);
+    CHECK(b->n == 3 && b->recs[2].type == GZ_RECORD_GUARD && b->recs[2].bytes.len == 58 + 24 + 4);
     CHECK(gz_get_u64(g + 40) == 2 && gz_get_u16(g + 48) == 3 && gz_get_u32(g + 50) == 0);
     CHECK(gz_get_u32(g + 58) == epoch1 && gz_get_u32(g + 66) != epoch1 && gz_get_u32(g + 66) != 0);
     CHECK(gz_rec_find(b->recs[0].bytes, 2, &v) == 1 && gz_get_u32(v.data) == gz_get_u32(g + 66));
@@ -1018,7 +1018,7 @@ static void test_restore_epoch_redraw(void)
     uint64_t draws = h.draws;
     CHECK(h_restart(&h) == GZ_OK && h.incarnation == 2);
     const uint8_t *g = last_guard(&h, &len);
-    CHECK(len == 58 + 16 && gz_get_u16(g + 48) == 2 && guard_epoch(g, 0) == 0 && guard_epoch(g, 1) != 0);
+    CHECK(len == 58 + 16 + 4 && gz_get_u16(g + 48) == 2 && guard_epoch(g, 0) == 0 && guard_epoch(g, 1) != 0);
     CHECK(h.draws == draws + 2); /* the first draw was refused, the second taken */
     uint32_t first = guard_epoch(g, 1);
     /* The port repeats the epoch the node is in: drawn again. */
@@ -1059,7 +1059,7 @@ static void test_guard_forgets_the_oldest_epoch(void)
         CHECK(h_restart(&h) == GZ_OK);
         const uint8_t *g = last_guard(&h, &len);
         size_t n = gz_get_u16(g + 48), want = r + 1 > 16 ? 16 : (size_t)r + 1;
-        CHECK(n == want && len == 58 + 8 * n && gz_get_u64(g + 40) == (uint64_t)r);
+        CHECK(n == want && len == 58 + 8 * n + 4 && gz_get_u64(g + 40) == (uint64_t)r);
         epochs[r] = guard_epoch(g, n - 1);
         CHECK(epochs[r] != 0);
         /* Exactly the newest `n`, oldest first. */
@@ -1094,6 +1094,104 @@ static size_t make_guard(uint8_t *out, const uint8_t chain[32], uint64_t counter
     return 58 + 8 * n;
 }
 
+/* The same in format 2 (B9b; journal.md 8.3): payout_high appended. */
+static size_t make_guard2(uint8_t *out, const uint8_t chain[32], uint64_t counter, const uint32_t (*epochs)[2],
+                          size_t n, uint64_t rounds, uint32_t payout_high)
+{
+    size_t len = make_guard(out, chain, counter, epochs, n, rounds);
+    gz_put_u32(out + len, payout_high);
+    return len + 4;
+}
+
+/* payout_high of a format 2 guard record, or UINT32_MAX for any other. */
+static uint32_t guard_payout_high(const uint8_t *g, size_t len)
+{
+    size_t n = len >= 58 ? gz_get_u16(g + 48) : 0;
+    return len == 58 + 8 * n + 4 ? gz_get_u32(g + 58 + 8 * n) : UINT32_MAX;
+}
+
+/* B9b (d2-open.md 3.1 M-a; journal.md 8.3; exit.md 3.4): a restore from a backup older than the newest payout
+ * index. The journal names no payout index; the guard file (format 2) says 41 were handed out. The restore
+ * batch's guard keeps payout_high 41, the payout floor is 42, so the allocator is never asked below it; a plain
+ * restart reads it back from the journal's guard record alone. A format 1 file, and a file whose payout_high is
+ * below the journal's, never lower it. Kills guard-payout-merge, payout-floor-guard, guard-payout-high. */
+/* rev286a M-1: the node's payout_floor hook, told at every resume */
+static uint32_t floor_told;
+static int floor_tells;
+static void floor_hook(void *ctx, uint32_t next)
+{
+    CHECK(ctx == &floor_told);
+    floor_told = next;
+    floor_tells++;
+}
+
+static void test_guard_payout_high(void)
+{
+    h_t h;
+    uint8_t file[58 + 8 * 40 + 4];
+    size_t len;
+    static const uint32_t ep[1][2] = {{0, 3}};
+    h_init(&h, 1, 1);
+    h.cfg.payout_floor = floor_hook;
+    h.cfg.payout_floor_ctx = &floor_told;
+    floor_told = 77;
+    floor_tells = 0;
+    h_new_node(&h);   /* h_init made the node with the config before the hook */
+    h_start(&h);
+    CHECK(h.n->np.payout_high == 0 && h.n->np.payout_next == 0);
+    CHECK(floor_tells == 1 && floor_told == 0);   /* told even when there is none */
+    h.guard_len = make_guard2(file, h.cfg.chain, 22, ep, 1, 7, 41);
+    h.guard = file;
+    h.restored = 1;
+    CHECK(h_restart(&h) == GZ_OK);
+    const uint8_t *g = last_guard(&h, &len);
+    CHECK(guard_payout_high(g, len) == 41 && gz_get_u64(g + 40) == 23);
+    CHECK(h.n->np.payout_high == 41 && h.n->np.payout_next == 42);
+    CHECK(floor_tells == 2 && floor_told == 42);  /* after the restore's merge, before anything resumes */
+    h.restored = 0;
+    h.guard = NULL;
+    h.guard_len = 0;
+    CHECK(h_restart(&h) == GZ_OK);   /* the journal's guard record alone */
+    CHECK(h.n->np.payout_high == 41 && h.n->np.payout_next == 42);
+    CHECK(floor_tells == 3 && floor_told == 42);
+    /* a newer file of format 1 (no payout_high), then one with a lower payout_high: 41 stays */
+    h.guard_len = make_guard(file, h.cfg.chain, 30, ep, 1, 7);
+    h.guard = file;
+    h.restored = 1;
+    CHECK(h_restart(&h) == GZ_OK);
+    g = last_guard(&h, &len);
+    CHECK(guard_payout_high(g, len) == 41 && h.n->np.payout_next == 42);
+    h.guard_len = make_guard2(file, h.cfg.chain, 40, ep, 1, 7, 9);
+    CHECK(h_restart(&h) == GZ_OK);
+    g = last_guard(&h, &len);
+    CHECK(guard_payout_high(g, len) == 41 && h.n->np.payout_next == 42);
+    /* a guard record of neither format's length is corrupt at load */
+    {
+        uint8_t bad[58 + 8 + 4];
+        gz_record_t r = {GZ_RECORD_GUARD, {bad, 58 + 8 + 2}};
+        gz_batch_id_t at;
+        memset(&at, 0, sizeof at);
+        make_guard(bad, h.cfg.chain, 50, ep, 1, 7);
+        CHECK(np_load(h.n, &r, at) == GZ_ERR_CORRUPT);
+        r.bytes.len = 58 + 8 + 4;
+        gz_put_u32(bad + 66, 100);
+        CHECK(np_load(h.n, &r, at) == GZ_OK && h.n->np.payout_high == 100 && h.n->np.payout_next == 101);
+    }
+    /* rev286a L-1: a backup one index stale (the journal's payout index 40, its floor 41) and the guard's
+     * payout_high 41: the floor is one past the guard's, 42 */
+    h.n->np.payout_high = 0;
+    h.n->np.payout_next = 0;
+    np_payout_high_raise(h.n, 40);
+    CHECK(h.n->np.payout_high == 40 && h.n->np.payout_next == 41);
+    np_payout_high_raise(h.n, 41);
+    CHECK(h.n->np.payout_high == 41 && h.n->np.payout_next == 42);
+    np_payout_high_raise(h.n, 0);                 /* none: nothing changes */
+    np_payout_high_raise(h.n, UINT32_MAX);        /* no index past it: the floor is not wrapped */
+    CHECK(h.n->np.payout_high == UINT32_MAX && h.n->np.payout_next == 42);
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
+}
+
 /* A restore of a stale backup must not write over a newer guard file with
  * the backup's shorter list and lower counter (journal.md 8.3; review A F7,
  * review B 4). The node is given the file with the restore marker and its
@@ -1115,7 +1213,7 @@ static void test_guard_file_is_not_overwritten_with_less(void)
     CHECK(h_restart(&h) == GZ_OK);
     const uint8_t *g = last_guard(&h, &len);
     CHECK(len && gz_get_u64(g + 40) == 23);               /* above the file's 22 and the backup's 0 */
-    CHECK(gz_get_u16(g + 48) == 5 && len == 58 + 40);
+    CHECK(gz_get_u16(g + 48) == 5 && len == 58 + 40 + 4);   /* format 2 (B9b) */
     for (size_t i = 0; i < 4; i++)                        /* every epoch of the file, in its order, with its index */
         CHECK(guard_epoch(g, i) == later[i][0] && gz_get_u32(g + 54 + 8 * i) == later[i][1]);
     uint32_t fresh = guard_epoch(g, 4);
@@ -1224,6 +1322,7 @@ int main(void)
     test_restore_epoch_redraw();
     test_guard_forgets_the_oldest_epoch();
     test_guard_file_is_not_overwritten_with_less();
+    test_guard_payout_high();
     test_reserved_kind();
     return check_done();
 }

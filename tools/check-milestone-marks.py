@@ -19,6 +19,16 @@ design. This check makes the marker's form mechanical:
   4. docs/MILESTONE-TEMPORARY.md has one table row per MT number (first cell
      `MT-<nn>`), and that row's second cell names the marked file. A row with
      no marker, or a marker with no row, is a finding.
+  5. Code locks (LOCKS below). While a listed MT marker exists in its file,
+     each listed source file must still hold every listed line, so a lock
+     can be removed only in the change that removes its marker. MT-58
+     (docs/notes/d2-open.md 10, revbsb L-4): the member balance stays off
+     while core/node/chanpart.c keeps both `cc->design2 = 0` (switch S-B)
+     and the channel engine's stand-in stop (switch S-C); B9d removes them
+     and MT-58 in one change. Only live code counts (rev286a L-3): comments
+     and lines under `#if 0` (or the `#else` of `#if 1`) are not code, and a
+     marker moved to another file than its lock names is a finding (move the
+     lock with it).
 
 Scans every .md file under spec/ and docs/, and the top-level .md files.
 Prints one line per finding (FILE:LINE: what) and exits 1 if there is any.
@@ -37,6 +47,11 @@ FORM = re.compile(
     r"^\[MILESTONE-ONLY\] (MT-\d{2,}), (?P<measure>[^.]\S.*?)\. Here: (?P<here>.+?) "
     r"Real 1\.0: (?P<real>.+?)\. Designed: (?P<designed>.+?)\.?\s*$")
 REF = re.compile(r"`([^`]+)`(?: (\d+(?:\.\d+)*))?")
+# (MT number, the file its marker must be in for the lock to hold, source file, lines it must contain)
+LOCKS = [
+    ("MT-58", "docs/notes/d2-open.md", "core/node/chanpart.c",
+     ("cc->design2 = 0;", "cfg->host_stop_credit = GZ_CH_STANDIN_STOP_UNKNOWN;")),
+]
 
 
 def md_files(root):
@@ -127,6 +142,90 @@ def register_rows(root):
     return rows, problems
 
 
+def live_code(text):
+    """The stripped lines of C source that are code: comments blanked (strings and character constants kept as
+    they are), and every line under `#if 0`, or under the `#else` of `#if 1`, dropped with its nested blocks.
+    Other conditions are not evaluated: their lines count as live."""
+    out, buf, i, n = [], [], 0, len(text)
+    state = None   # None, "block", "line", '"' or "'"
+    while i < n:
+        ch = text[i]
+        if state is None:
+            if text.startswith("/*", i):
+                state, i = "block", i + 2
+                buf.append(" ")
+                continue
+            if text.startswith("//", i):
+                state, i = "line", i + 2
+                continue
+            if ch in "\"'":
+                state = ch
+            buf.append(ch)
+        elif state == "block":
+            if text.startswith("*/", i):
+                state, i = None, i + 2
+                continue
+            if ch == "\n":
+                buf.append(ch)
+        elif state == "line":
+            if ch == "\n":
+                state = None
+                buf.append(ch)
+        else:
+            buf.append(ch)
+            if ch == "\\" and i + 1 < n:
+                buf.append(text[i + 1])
+                i += 1
+            elif ch == state or ch == "\n":
+                state = None
+        i += 1
+    stack = []   # per open #if: (dead before it, dead now, dead in its #else)
+    dead = False
+    for line in "".join(buf).split("\n"):
+        t = line.strip()
+        d = re.match(r"#\s*(if|ifdef|ifndef|elif|else|endif)\b\s*(.*)$", t)
+        if d:
+            kw, arg = d.group(1), d.group(2).strip()
+            if kw in ("if", "ifdef", "ifndef"):
+                now = dead or (kw == "if" and arg == "0")
+                alt = dead or (kw == "if" and arg == "1")
+                stack.append((dead, now, alt))
+                dead = now
+            elif kw in ("elif", "else") and stack:
+                before, _, alt = stack[-1]
+                dead = alt if kw == "else" else before
+                stack[-1] = (before, dead, alt)
+            elif kw == "endif" and stack:
+                dead = stack.pop()[0]
+            continue
+        if not dead:
+            out.append(t)
+    return out
+
+
+def check_locks(root, seen):
+    """Rule 5: each lock whose marker exists in its file needs every line in its source file's live code."""
+    out = []
+    for mid, marked_in, src, lines in LOCKS:
+        if mid not in seen:
+            continue
+        if seen[mid][0] != marked_in:
+            out.append("%s:%d: %s locks %s, but its marker is here, not in %s (move the lock with the marker)"
+                       % (seen[mid][0], seen[mid][1], mid, src, marked_in))
+            continue
+        try:
+            with open(os.path.join(root, src), encoding="utf-8", errors="replace") as fh:
+                code = live_code(fh.read())
+        except OSError:
+            out.append("%s:%d: %s locks %s, which is missing" % (marked_in, seen[mid][1], mid, src))
+            continue
+        for want in lines:
+            if not any(l.startswith(want) for l in code):
+                out.append("%s:%d: %s locks %s, which no longer has '%s' (remove the lock and the marker "
+                           "together)" % (marked_in, seen[mid][1], mid, src, want))
+    return out
+
+
 def check(root):
     findings = []
     seen = {}
@@ -166,6 +265,7 @@ def check(root):
     for mid, (n, _) in sorted(rows.items()):
         if mid not in seen:
             findings.append("%s:%d: %s has no marker" % (REGISTER, n, mid))
+    findings += check_locks(root, seen)
     return findings, len(seen)
 
 

@@ -1,5 +1,7 @@
 # Mutants of ports/storage/crypto, run by tools/mutate-storage.py.
 # NAME	FILE	OLD	NEW	[N]   (tab-separated; \n newline, \t tab)
+# A survivor is triaged with "# equivalent NAME: why" or "# untested NAME: why"
+# just above it (the name ends at the colon; tools/mutate-storage.py).
 # Spec 16's break-checks are among them: offset dropped from the associated
 # data (bc_offset), hedged nonce replaced by a counter-like fixed input
 # (bc_hedge_*), key commitment check dropped (bc_commitment), key file with
@@ -21,12 +23,14 @@ ceiling_t	sc_core.c	if (p->t < floor_t || p->t > 16)	if (p->t < floor_t || p->t 
 floor_m	sc_core.c	if (p->m_kib < floor_m || p->m_kib > 4194304u)	if (p->m_kib + 1 < floor_m || p->m_kib > 4194304u)
 ceiling_m	sc_core.c	if (p->m_kib < floor_m || p->m_kib > 4194304u)	if (p->m_kib < floor_m || p->m_kib > 4194305u)
 ceiling_phys	sc_core.c	if (phys != 0 && bytes > phys / 2)	if (phys != 0 && bytes > phys)
+# equivalent ceiling_memlimit: on 64-bit builds libsodium's memlimit_max is 4 TiB, above the fixed 4 GiB ceiling; it binds only on 32-bit builds, which no CI job has (docs/notes/storage-crypto.md, Mutation)
 ceiling_memlimit	sc_core.c	if (bytes > (uint64_t)SIZE_MAX || bytes > (uint64_t)crypto_pwhash_memlimit_max())	if (bytes > (uint64_t)SIZE_MAX)
 kdf_id	sc_core.c	if (p->kdf != 1 || p->p != 1)	if (p->kdf > 1 || p->p != 1)
 lanes	sc_core.c	if (p->kdf != 1 || p->p != 1)	if (p->kdf != 1 || p->p > 4)
 new_wrap_t	sc_core.c	if (stored->t > out->t)	if (stored->t < out->t)
 new_wrap_halving	sc_core.c	out->m_kib /= 2;	out->m_kib = out->m_kib;
 same_msk	sc_core.c	int same = sodium_memcmp(v->msk, msk, 32) == 0;	int same = sodium_memcmp(v->msk, msk, 16) == 0;
+# untested version_pin: telling it needs a second libsodium build; the build-time header check stays (docs/notes/storage-crypto.md, Mutation)
 version_pin	sc_core.c	if (strcmp(sodium_version_string(), GZ_SC_SODIUM_PINNED) != 0)\n        return GZ_SC_LIBRARY;
 #
 # --- the key file (sc_keyfile.c)
@@ -63,7 +67,7 @@ start_sync_mark	sc_journal.c	if (!(mark_inc == 0 && mark_off == 0) && !j->has_sy
 start_setup_entry	sc_journal.c	if (!(mark_inc == 0 && mark_off == 0) && !j->has_sync_mark(j->ctx, mark_inc, mark_off))	if (!(mark_inc == 0) && !j->has_sync_mark(j->ctx, mark_inc, mark_off))
 start_guard_counter	sc_journal.c	if (guard_counter > j->newest_guard_counter)	if (guard_counter > j->newest_guard_counter + 1)
 start_damaged_mark	sc_journal.c	|| mark == GZ_SC_MARK_DAMAGED)	)
-guard_len_strict	sc_journal.c	if (len != 18 + 8 * (size_t)n)	if (len < 18 + 8 * (size_t)n)
+guard_len_strict	sc_journal.c	len == 22 + 8 * (size_t)n ? 2 : 0;	len >= 22 + 8 * (size_t)n ? 2 : 0;
 #
 # --- exports (sc_export.c)
 chunk_index	sc_export.c	sc_put64(ad + plen, i);\n        ad[plen + 8] = 1;	sc_put64(ad + plen, 0);\n        ad[plen + 8] = 1;
@@ -73,6 +77,7 @@ needs_words	sc_export.c	if (info.profile == 2 && pkx)\n        return GZ_SC_NEED
 export_commitment	sc_export.c	if (!sc_commitment_ok(pkx, "backup commitment", ctx, sizeof ctx, data, 84, data + 84)) {	if (0) {
 p2_no_words	sc_export.c	if ((flags & ~1u) || (profile == 2 && (flags & 1)))	if (flags & ~1u)
 export_params	sc_export.c	if (e != GZ_SC_OK)\n            return e; /* before any derivation (F9) */
+# equivalent chunk_min: a chunk below 40 bytes cannot carry a tag, so it fails to open and is damaged either way (review A, L8)
 chunk_min	sc_export.c	if (n < CHUNK_MIN || n > CHUNK_MAX) {	if (n > CHUNK_MAX) {
 body_entries_strict	sc_export.c	if (r < 0) {\n        memset(out, 0, sizeof *out);	if (r < -1) {\n        memset(out, 0, sizeof *out);
 #
@@ -99,6 +104,7 @@ modulo_bias	sc_pass.c	reject = v >= 62208u; /* 8 x 7776: no modulo bias */	rejec
 helper_params	sc_kdf.c	if (gz_sc_params_check(&p) != GZ_SC_OK || pw_len > GZ_SC_PASS_IN_MAX) {	if (pw_len > GZ_SC_PASS_IN_MAX) {
 helper_exit_status	sc_kdf.c	if (ok && exited_ok) {	if (ok) {
 helper_status_byte	sc_kdf.c	} else if (ans[0] == 1) {	} else if (ans[0] != 0) {
+# untested helper_no_dumps: needs a test that reads the helper's /proc status or forces a dump while it runs (spec test 12's dump part; a listed gap)
 helper_no_dumps	sc_kdf.c	no_dumps();\n    uint8_t head	uint8_t head
 #
 # --- files (sc_files.c)
@@ -120,6 +126,7 @@ name_spaces	sc_pass.c	return (c >= '0' \&\& c <= '9') || c == ' ';	return c >= '
 # --- review A's findings (PR 25, second commit): the fixes' own mutants
 m1_mark_readfail_old	sc_files.c	        return e; /* a read error is a storage failure, never "possibly old" (M1) */	        ms = GZ_SC_MARK_NOT_A_MARK_FILE;
 m1_guard_readfail	sc_files.c	    if (gs != GZ_SC_OK && gs != GZ_SC_MISSING)\n        return gs;\n
+# untested m1_guard_nomem: needs a failing allocator; out of memory would read as possibly old instead of a failure (one line, reviewed)
 m1_guard_nomem	sc_files.c	        if (gs == GZ_SC_NOMEM)\n            return gs;\n
 m2_body_heap	sc_export.c	uint8_t *out = sodium_malloc(len - plen + 1), *ad = malloc(plen + 9);	uint8_t *out = malloc(len - plen + 1), *ad = malloc(plen + 9);
 m2_words_from_body	sc_export.c	            src = entropy + (off - WORDS_AT);	            src = body + off;
@@ -196,6 +203,7 @@ A_p_nophys	sc_core.c	if (phys != 0 && bytes > phys / 2)	if (0)
 A_p_overflow32	sc_core.c	uint64_t bytes = (uint64_t)p->m_kib * 1024u;	uint64_t bytes = (uint32_t)(p->m_kib * 1024u);
 A_p_kdf_any	sc_core.c	if (p->kdf != 1 || p->p != 1)	if (p->p != 1)
 A_p_parent_nocheck	sc_kdf.c	gz_sc_err_t e = gz_sc_params_check(params);\n    if (e != GZ_SC_OK)\n        return e;\n    int sv[2];	gz_sc_err_t e;\n    int sv[2];
+# equivalent A_p_setup_nocheck: the KDF refuses the same parameters before deriving (review A's triage)
 A_p_setup_nocheck	sc_files.c	if ((e = gz_sc_params_check(params)) != GZ_SC_OK)\n        return e;\n    uint8_t *msk	uint8_t *msk
 A_p_newwrap_below_stored	sc_core.c	(!stored || out->m_kib / 2 >= stored->m_kib))	(1))
 A_p_newwrap_ignore_stored_m	sc_core.c	if (stored->m_kib > out->m_kib)	if (0)
@@ -225,7 +233,8 @@ bm2_restart_no_marker	sc_files.c	gz_sc_err_t e = gz_sc_mark_new_restore(u->kh, s
 bm2_marker_offset	sc_journal.c	return mark_first(kh, chain, GZ_SC_MARK_RESTORE_OFF, out);	return mark_first(kh, chain, 0, out);
 bl1_replace_fails_after_rename	sc_files.c	return sync_dir(s) == GZ_SC_OK ? GZ_SC_OK : GZ_SC_DONE_WITH_FAULT;	return sync_dir(s);
 bl1_setup_fails_after_commit	sc_files.c	        if (committed)\n            e = GZ_SC_DONE_WITH_FAULT;	        if (0)\n            e = GZ_SC_DONE_WITH_FAULT;
-bl1_guard_fault_confirmed	sc_files.c	    return e == GZ_SC_DONE_WITH_FAULT ? GZ_SC_STORAGE_FAILED : e;\n}\n\ngz_sc_err_t gz_sc_mark_restart	    return e;\n}\n\ngz_sc_err_t gz_sc_mark_restart
+bl1_guard_fault_confirmed	sc_files.c	    return e == GZ_SC_DONE_WITH_FAULT ? GZ_SC_STORAGE_FAILED : e;\n}\n\n/* The restore marker for the journal	    return e;\n}\n\n/* The restore marker for the journal
+bl1_restart_for_fault_confirmed	sc_files.c	    return e == GZ_SC_DONE_WITH_FAULT ? GZ_SC_STORAGE_FAILED : e;\n}\n\ngz_sc_err_t gz_sc_mark_restart(	    return e;\n}\n\ngz_sc_err_t gz_sc_mark_restart(
 bl3_unassigned	sc_pass.c	        if (utf8proc_category(cp) == UTF8PROC_CATEGORY_CN)\n            return GZ_SC_PASS_UNASSIGNED;\n
 bl3_nul	sc_pass.c	        if (cp == 0)\n            return GZ_SC_PASS_NUL;\n
 bl4_export_floor	sc_export.c	if (e == GZ_SC_OK && v->has_kdf && (kdf->t < v->kdf.t || kdf->m_kib < v->kdf.m_kib))	if (0)
@@ -240,3 +249,12 @@ round_always	sc_misc.c	now_ms % 1000u ? 1u : 0u);	1u);
 strict_end_900	sc_misc.c	#define STRICT_END_S (STRICT_S + 1u)	#define STRICT_END_S (STRICT_S)
 rearm_shortens	sc_misc.c	    if (until > a->blocked_until_s)\n        a->blocked_until_s = until;	    a->blocked_until_s = until;
 right_rounds_down	sc_misc.c	    a->blocked_until_s = end_after(now_ms, 1); /* one attempt a second	    a->blocked_until_s = now_ms / 1000u + 1u; /* one attempt a second
+# --- B9b: the guard's format 2, payout_high (10.1; d2-open.md 3.1 M-a). test_formats kills them.
+b9b_guard_payout_put	sc_journal.c	        sc_put32(out + 18 + 8 * (size_t)g->n_epochs, g->payout_high); /* B9b: format 2 */	        sc_put32(out + 18 + 8 * (size_t)g->n_epochs, 0);
+b9b_guard_payout_get	sc_journal.c	    g->payout_high = format == 2 ? sc_get32(c + 18 + 8 * (size_t)n) : 0;	    g->payout_high = 0;
+b9b_guard_writes_v1	sc_journal.c	static int guard_v1(const gz_sc_guard_t *g) { return g->format == 1; }	static int guard_v1(const gz_sc_guard_t *g) { return g->format != 2; }
+b9b_guard_open_v2	sc_journal.c	(data[8] != 1 && data[8] != 2))	(data[8] != 1))
+b9b_guard_open_any	sc_journal.c	(data[8] != 1 && data[8] != 2))	(data[8] == 0))
+b9b_guard_format_byte	sc_journal.c	        out[8] = guard_v1(g) ? 1 : 2;	        out[8] = 2;
+b9b_guard_format_match	sc_journal.c	if (e == GZ_SC_OK && g->format != data[8]) {	if (e == GZ_SC_OK && 0) {
+b9b_guard_len_v1_strict	sc_journal.c	uint8_t format = len == 18 + 8 * (size_t)n ? 1	uint8_t format = len >= 18 + 8 * (size_t)n ? 1
