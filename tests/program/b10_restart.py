@@ -45,7 +45,13 @@ lost connection), so the payment never settles in this fixture.
      journal gains one incarnation entry and no batch. The keys are dropped;
      the locked watcher runs from the bundle (B10, unlock_by = the
      deadline); status answers node_stopped / version_mismatch with the
-     watcher's unlock_by; a stop exits 9.
+     watcher's unlock_by; an unlock with the right passphrase is refused with
+     the same answer and nothing unlocks (review A of #315, re-check 1, L7);
+     a stop exits 9.
+  6. (review A of #315, re-check 1, L8; review B, L-R1) a copy of that
+     folder and key store with no penalty entry (its penalty file removed),
+     headless: the locked watcher holds no channel but the bundle's deadline,
+     and the program stays up until the stop, which exits 9.
 
 Usage: b10_restart.py <gazpacho-test> <workdir>"""
 import hashlib
@@ -58,7 +64,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import composite as C  # noqa: E402
-from gzp_harness import Checks, Proc, cmd, dump_journal, free_port, kill_all, peer_id  # noqa: E402
+from gzp_harness import TEST_PASSPHRASE, Checks, Proc, cmd, dump_journal, free_port, kill_all, peer_id  # noqa: E402
 
 check = Checks()
 FUND = 300000
@@ -112,6 +118,22 @@ def locked_status(port, timeout=20):
             pass
         time.sleep(0.2)
     return None
+
+
+def api_post(port, path, body):
+    """POST /api/v1<path> with no session; (status, JSON or None)."""
+    import http.client
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=120)
+    c.request("POST", "/api/v1" + path, json.dumps(body),
+              {"Host": "127.0.0.1:%d" % port, "Origin": "http://127.0.0.1:%d" % port, "Sec-Fetch-Site": "same-origin",
+               "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty", "Content-Type": "application/json"})
+    r = c.getresponse()
+    raw = r.read()
+    c.close()
+    try:
+        return r.status, (json.loads(raw) if raw else None)
+    except ValueError:
+        return r.status, None
 
 
 def main():
@@ -320,6 +342,10 @@ def run(exe, work, logs, procs):
         if at is not None else None
     check(got is not None and got.groups() == ("1", str(by)),
           "5: the locked watcher runs from the bundle: one entry, unlock_by %d (%s)" % (by, got.groups() if got else None))
+    src = vm.wait_for(r"lwatch state=\S+ .* source=(\S+)", start=(at or 0) + 1, timeout=10) if at is not None else None
+    check(src is not None and src.group(1) == "penalty_file" and vm.count(r"version-penalties") == 0,
+          "5: with a key store the watcher runs from the penalty file, never from the journal (%s)"
+          % (src.group(1) if src else None,))
     st = locked_status(vm_port) or {}
     doing = st.get("doing") or {}
     check(st.get("wallet") == "node_stopped" and doing.get("code") == "node_stopped" and
@@ -327,6 +353,15 @@ def run(exe, work, logs, procs):
           "5: status: node_stopped, reason version_mismatch (%s, %s)" % (st.get("wallet"), doing))
     check(((st.get("watching") or {}).get("unlock_by") or {}).get("height") == by,
           "5: status serves the watcher's unlock_by %d" % by)
+    # review A of #315, re-check 1, L7: an unlock with the right passphrase is refused, and nothing unlocks
+    mark = vm.mark()
+    us, uj = api_post(vm_port, "/session", {"passphrase": TEST_PASSPHRASE})
+    check(us == 503 and (uj or {}).get("code") == "node_stopped" and
+          ((uj or {}).get("params") or {}).get("reason") == "version_mismatch",
+          "5: an unlock with the right passphrase: 503 node_stopped, version_mismatch (%s %s)" % (us, uj))
+    time.sleep(1.0)
+    check(vm.count(r"wallet state=unlocked", start=mark) == 0 and vm.find(r"lwatch stopped", start=mark)[0] is None,
+          "5: nothing unlocks, and the watcher keeps running")
     check(vm.find(r"start-storage-corrupt|restore-marker|chan-resumed|bundle-written|pfile-append|pfile-merged|"
                   r"pfile state=|ready incarnation")[0] is None,
           "5: nothing resumed, no bundle or penalty-file write, never ready")
@@ -338,6 +373,29 @@ def run(exe, work, logs, procs):
     check([e for e in ja if e[0] == "BTCH"] == [e for e in jb if e[0] == "BTCH"] and
           len([e for e in ja if e[0] == "INCN"]) == len([e for e in jb if e[0] == "INCN"]) + 1,
           "5: the journal gains one incarnation entry and no batch")
+
+    # 6. (review A of #315, re-check 1, L8; review B, L-R1) headless, a bundle with a deadline and no penalty
+    # entry: the watcher has something to watch, so the program stays up until the stop. A copy of the payee's
+    # folder and key store, its penalty file removed (the start makes an empty one, as for a new channel).
+    f6, s6 = os.path.join(work, "payee-nopen"), os.path.join(work, "payee-nopen-keystore")
+    shutil.copytree(folder, f6)
+    shutil.copytree(store, s6)
+    os.remove(os.path.join(f6, "watch.gzp"))
+    hl = member_proc("payee-headless", "payee-nopen", ("--test-key-store", s6, "--test-layout-skew", "smaller"))
+    check(hl.wait_for(r"start-version-mismatch record=0x[0-9a-f]{8} field=0 ", timeout=30) is not None,
+          "6: the start stops with version_mismatch")
+    at = hl.index_of(r"node-stopped-version incarnation=", timeout=10)
+    lw = hl.wait_for(r"lwatch state=\S+ reason=\S+ channels=(\d+) entries=(\d+)", start=(at or 0) + 1, timeout=20) \
+        if at is not None else None
+    dl6 = hl.wait_for(r"lwatch-deadlines n=(\d+) unlock_by=(\d+)", start=(at or 0) + 1, timeout=20) \
+        if at is not None else None
+    check(lw is not None and lw.groups() == ("0", "0") and dl6 is not None and dl6.groups() == ("1", str(by)),
+          "6: the watcher holds no penalty and the bundle's deadline, unlock_by %d (%s %s)"
+          % (by, lw.groups() if lw else None, dl6.groups() if dl6 else None))
+    time.sleep(2.0)
+    check(hl.p.poll() is None, "6: headless, with the bundle's deadline to watch, the program stays up")
+    code = hl.stop()
+    check(code == EXIT_VERSION, "6: a stop exits %d (%s)" % (EXIT_VERSION, code))
 
     # 3. heights and local numbers only
     lines = [l for p in (pb, lk) for l in p.lines if "deadline" in l]

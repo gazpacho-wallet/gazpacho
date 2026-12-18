@@ -269,6 +269,13 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_b10_restart
     COMMAND ${GZP_PY} ${GZP_T}/b10_restart.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/b10_restart)
   set_tests_properties(program_b10_restart PROPERTIES TIMEOUT 300)
+  # spec/journal.md 5 step 7: a member stopped on version_mismatch with no key store (every release build)
+  # runs the locked watcher from its journal's penalties, in the test build and in the release program
+  # (reviews A and B of #315, re-check 1)
+  add_test(NAME program_version_watch
+    COMMAND ${GZP_PY} ${GZP_T}/version_watch.py $<TARGET_FILE:gazpacho> $<TARGET_FILE:gazpacho-test>
+            ${CMAKE_CURRENT_BINARY_DIR}/version_watch)
+  set_tests_properties(program_version_watch PROPERTIES TIMEOUT 600)
   # S5 and S6 in the program: the start order (locked until unlocked), the
   # passphrase layer's attempts, a damaged key file, the release program
   # staying locked without the local interface; kill -9 before every storage

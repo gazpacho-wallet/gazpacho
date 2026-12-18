@@ -94,7 +94,10 @@ static void pp_op(void *be, gz_api_pp_job *job)
         return;
     }
     if (u->op == GZP_UNLOCK_OP_UNLOCK && a->stopped_reason) {
-        /* version_mismatch: this version opens no node on this journal, so it takes no keys (local-api.md 4.7) */
+        /* version_mismatch: this version opens no node on this journal, so it takes no keys (local-api.md 4.7).
+         * No op: pp_done then neither finishes an unlock that never began nor maps its empty result over this
+         * answer (which turned the refusal into 200 and a session; found by program_version_watch). */
+        u->op = 0;
         job->result = GZ_API_PPR_NODE_STOPPED;
         job->reason = a->stopped_reason;
         return;

@@ -280,6 +280,8 @@ static void fail(gzp_exec_t *ex, const char *why)
     }
 }
 
+static void version_penalties(gzp_exec_t *ex);
+
 /* The start met a record another version of Gazpacho wrote (spec/journal.md
  * 5 step 7, 9.4; JOURNAL-STEP1 D-jstep1-5): not corruption, so no restore is
  * offered or started, and no restart: nothing more is written (the start
@@ -299,10 +301,14 @@ static void version_stop(gzp_exec_t *ex)
      * only the locked watcher (penalties) watches (reviews A and B of #315, M3; D-jstep1-11) */
     fprintf(stderr, "gazpacho: this wallet's journal was written by another version of Gazpacho (layout %016llx of "
             "%llu bytes, field %llu; this version reads layout %016llx of %llu bytes). This version changed nothing "
-            "in it and does not restore. While it is stopped it runs no channel, payment or exit for this wallet: "
-            "only the watcher a locked wallet runs (penalties) watches, and only where the wallet has one. Go back "
-            "to the version used before now, before any unlock_by deadline.\n", (unsigned long long)ft,
-            (unsigned long long)fs, (unsigned long long)fd, (unsigned long long)wt, (unsigned long long)ws);
+            "in it and does not restore. While it is stopped it runs no channel, payment or exit for this wallet. "
+            "%s Go back to the version used before now, before any unlock_by deadline.\n", (unsigned long long)ft,
+            (unsigned long long)fs, (unsigned long long)fd, (unsigned long long)wt, (unsigned long long)ws,
+            ex->opt->role == GZP_ROLE_HOST
+                ? "A host has no locked watcher: nothing is watched, and no penalty is sent against a member."
+                : "Only the watcher a locked wallet runs watches: it sends a penalty if the host publishes an old "
+                  "state, and nothing else (no exit, no payment).");
+    version_penalties(ex);
     fail(ex, "start-version-mismatch");
     ex->version_stop = 1;
 }
@@ -1640,6 +1646,31 @@ static int pf_from_journal(gzp_exec_t *ex)
     return 0;
 }
 
+/* A member's version_mismatch stop with no penalty file (no key store: every release build today; reviews A and
+ * B of #315, re-check 1, D-rev315a-3 and L-R2): the journal's penalties for the locked watcher, read while the
+ * journal is still open and before the keys drop. Fields 2, 8 and 10 of each S3 record (gzp_lwatch_entry_of), never
+ * the snapshot whose layout stopped the start; nothing is written (lwatch.h). */
+static void version_penalties(gzp_exec_t *ex)
+{
+    gzp_batch_t sb;
+    size_t i;
+    uint32_t ch = 0;
+    uint64_t entries = 0, missed = 0;
+    if (ex->opt->role == GZP_ROLE_HOST || !ex->lw || !ex->pf || ex->pf->state != GZP_PF_OFF) return;
+    gzp_lwatch_journal_begin();
+    ex->store.ops->rewind(ex->store.ctx);
+    while (ex->store.ops->next(ex->store.ctx, &sb))
+        for (i = 0; i < sb.n_records; i++) {
+            int r = gzp_lwatch_entry_of(&sb.records[i], &pf_entry);
+            if (r < 0) gzp_lwatch_journal_missed();
+            else if (r == 1) gzp_lwatch_journal_add(&pf_entry);
+        }
+    ex->store.ops->rewind(ex->store.ctx);
+    (void)gzp_lwatch_journal_held(&ch, &entries, &missed);
+    gzp_log("version-penalties source=journal channels=%u entries=%llu missed=%llu", (unsigned)ch,
+            (unsigned long long)entries, (unsigned long long)missed);
+}
+
 /* The claims gzp_lwatch_claims_load read, as one GZ_CMD_CHAN_LOCKED_CLAIMS. */
 static void lwatch_claims_give(gzp_exec_t *ex)
 {
@@ -2006,10 +2037,11 @@ int gzp_exec_wait_version(gzp_exec_t *ex)
     gzp_log("node-stopped-version incarnation=%llu", (unsigned long long)ex->incarnation);
     /* The locked watcher (SL2-D1), as at a lock: from the penalty file and the watch bundle alone, which no
      * snapshot layout touches. It sends penalties and the bundle's exits, nothing to a peer (reviews A and B
-     * of #315, M3; D-jstep1-11). */
+     * of #315, M3; D-jstep1-11). With no penalty file (no key store: every release build), from the journal's
+     * penalties version_penalties read before the keys dropped: penalties only (lwatch.h). */
     if (ex->lw) {
         gzp_chain_restart(ex->chain);
-        (void)gzp_lwatch_start(ex->lw, ex->pf, ex->chain, ex->opt->test_commands);
+        (void)gzp_lwatch_start_journal(ex->lw, ex->pf, ex->chain, ex->opt->test_commands);
         if (ex->api) {
             ex->api->lw_runs = ex->lw->status_runs;
             ex->api->lw_reason = ex->lw->status_reason;
@@ -2021,7 +2053,10 @@ int gzp_exec_wait_version(gzp_exec_t *ex)
     }
     for (;;) {
         size_t m = 0;
-        int serve = ex->api && ex->api->srv, watch = ex->lw && ex->lw->running && ex->lw->n_ch > 0;
+        /* something to watch: a channel's penalties, or the bundle's exits or deadlines (review A of #315, L8;
+         * review B, L-R1) */
+        int serve = ex->api && ex->api->srv,
+            watch = ex->lw && ex->lw->running && (ex->lw->n_ch > 0 || ex->lw->n_exits > 0 || ex->lw->n_deadlines > 0);
         if (*ex->stop) break;
         if (!serve && !watch) break;   /* nothing to answer and nothing to watch: the exit says why */
         /* no unlock is taken in this state (api.c pp_op); a wallet unlocked anyway is locked again */
@@ -2389,7 +2424,9 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     }
     while (rc < 0) rc = turn(ex, fds, cap, 0);
     free(fds);
-    if (rc == GZP_RUN_RESTART && ex->version_stop && !gzp_store_poisoned(&ex->store)) {
+    /* a stop asked for while the incarnation ends on a mismatch is still that outcome: the keys drop, and the
+     * program exits with its own code, never 0 (journal.md 5 step 7) */
+    if ((rc == GZP_RUN_RESTART || rc == GZP_RUN_STOP) && ex->version_stop && !gzp_store_poisoned(&ex->store)) {
         gzp_log("stopping why=%s: the version that wrote this journal opens it; this one changed nothing in it",
                 ex->fatal_why);
         rc = GZP_RUN_VERSION;
