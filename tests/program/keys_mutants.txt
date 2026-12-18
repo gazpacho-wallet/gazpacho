@@ -163,3 +163,31 @@ exec-grant-missing	program/executor.c	if (gate == 2 && ok && gzp_keys_grant_join
 exec-grant-on-error	program/executor.c	if (gate == 2 && ok && gzp_keys_grant_join(ex->keys))	if (gate == 2 && gzp_keys_grant_join(ex->keys))
 exec-gate-close-keeps-grant	program/executor.c	    gzp_keys_drop_grant(ex->keys, scope);\n	
 grant-forget-drops	program/keys.c	    if (k && scope && (s = find_scope(k, scope)) != NULL) gzw_wipe(s, sizeof *s);\n}\n\nvoid gzp_keys_drop_grant(	    if (k && scope && (s = find_scope(k, scope)) != NULL) gzw_wipe(s, sizeof *s);\n    gzp_keys_drop_grant(k, scope);\n}\n\nvoid gzp_keys_drop_grant(
+#
+# Triage, 2026-12-18, of the survivors of the nightly mutation run of 2026-12-16:
+#   killed: main-role and exec-gate-close-keeps-grant, by T13 (derived_keys.py)
+#     steps 6 and 12. main-role: the walk of a host's journal (the first start
+#     step) derives its open lobby's contribution and factory keys before the
+#     executor sets the key routing, so main.c's role is the one in force there;
+#     step 6 restarts the host with its lobby open, then requires every seat,
+#     the member made from the same words included, to be accepted and the lobby
+#     to reach Funding (on 0' that member's keys would be the host's).
+#     exec-gate-close-keeps-grant: step 12 closes a
+#     gate by a signing lock while the lobby stays (a leave closes the slot, and
+#     gzp_keys_drop_slot takes the grant with it), then asks for the factory key.
+#   equivalent: exec-grant-on-error. ok is 0 only with the incarnation's fatal
+#     error set (deliver: the node-error path, or !ex->fatal after submit).
+#     From then on nothing reaches the node (deliver and read_commands check
+#     fatal), and port_secret, the grant's only consumer, is the node's hook and
+#     the test command's. The next incarnation's keys_from_storage clears every
+#     slot, and its grant with it, before any key is asked; on the node-error
+#     path the list was reset, so no slot of the join is even noted.
+#   equivalent by H3 (review A of PR 55): main-scoped-only. The executor sets
+#     the key routing from the signing setting in force at the end of every
+#     incarnation's first start step (executor.c, start_node), never from the
+#     option alone, and the gate reads scoped_only only on a command, after it.
+#     main.c's value lives through the first incarnation's first step only, and
+#     there the node asks for no member factory key under AT_JOIN (signslot.c,
+#     RULE-NODE:AT_JOIN_SCOPED takes the gate's own secret). With --member-signing
+#     at-join and a saved auto setting, the mutant follows the setting in force
+#     where the original follows the option: no test can require the original.
