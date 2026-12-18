@@ -530,7 +530,7 @@ drop-needed-exposed-ignored	core/node/fundslot.c	if (c->sign->exposed[i].has_sco
 drop-needed-unset	core/node/fundslot.c	gz_fund_member_set_drop_needed(c->fund, gz_fd_drop_needed, c);	(void)0;
 drop-one-factory-nested	core/node/fundslot.c	return gz_fund_member_drop_lobby(c->fund, d->scope, out, NULL);	return gz_fund_member_drop(c->fund, d->scope, &d->funding, out);
 drop-one-factory-pass	core/node/fundslot.c	st = own ? gz_fund_member_drop_lobby(c->fund, d.scope, out, NULL)	st = own ? gz_fund_member_drop(c->fund, d.scope, &d.funding, out)
-drop-scope-empty	core/signing/signing.c	        wipe_secrets(r);                                                   /* RULE:STALE_SCOPE_DROPPED */\n        memset(r, 0, sizeof *r);	
+drop-scope-empty	core/signing/signing.c	        wipe_secrets(e, r);                                                   /* RULE:STALE_SCOPE_DROPPED */\n        memset(r, 0, sizeof *r);	
 # --- reviews A and B of #115: the final epoch at load, the stale seat left out at load, the drop by state, its save
 keys-host-only	core/node/signslot.c	    if (!host) {\n        if (!c->loaded) {	    if (1) {\n        if (!c->loaded) {
 keys-restore-run	core/node/signslot.c	        if (c->restored && !c->resume_restore_done) return 0;	        if (c->restored) return 0;

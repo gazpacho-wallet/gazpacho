@@ -104,6 +104,16 @@ target_include_directories(gazpacho_signer_onion_test_ecdh PUBLIC ${GZ_SIGNER_DI
 target_link_libraries(gazpacho_signer_onion_test_ecdh PUBLIC secp256k1)
 target_compile_options(gazpacho_signer_onion_test_ecdh PRIVATE ${GZ_NEW_CODE_WARNINGS})
 
+# The signing engine's signer port for the engine's own tests (sign_standin.h,
+# S1-A A1a part 2): nonces, partials and envelope signatures behind
+# core/signing's gz_sign_signer_t, kept under signer/ (docs/notes/signer.md
+# 7.1). Linked by test_signing_port and fuzz_signing_port only; never shipped.
+add_library(gazpacho_signer_sign_standin STATIC tests/sign_standin.c)
+set_target_properties(gazpacho_signer_sign_standin PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(gazpacho_signer_sign_standin PUBLIC ${GZ_SIGNER_DIR}/tests)
+target_link_libraries(gazpacho_signer_sign_standin PUBLIC gazpacho_signing secp256k1)
+target_compile_options(gazpacho_signer_sign_standin PRIVATE ${GZ_NEW_CODE_WARNINGS})
+
 # The fake host node's invoice signing and test keys (tests/payment/fake_node.c,
 # spec/host-node.md HN-9), kept under signer/ (docs/notes/signer.md 7.1).
 # Linked by the payment tests only; never shipped.

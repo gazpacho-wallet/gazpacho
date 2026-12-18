@@ -274,7 +274,7 @@ static void test_definition_lines(void)
         CHECK(check_def(e, &d, &scratch) == GZ_SIGN_WHY_INVALID_ROUND);
         drop_keys(e);
     }
-    wipe_secrets(&scratch);
+    wipe_secrets(h.p[0].e, &scratch);
     h_free(&h);
 }
 
@@ -311,7 +311,7 @@ static void test_items_ceiling(void)
         CHECK(check_def(e, &d, &scratch) == GZ_SIGN_WHY_INVALID_ROUND && scratch.me == 0xEE);
         drop_keys(e);
     }
-    wipe_secrets(&scratch);
+    wipe_secrets(h.p[0].e, &scratch);
     h_free(&h);
 }
 
@@ -415,7 +415,7 @@ static void test_tx_pool(void)
           d.tx_used == GZ_SIGN_MAX_TX_BYTES + 1u && d.tx_bytes[GZ_SIGN_MAX_TX_BYTES - 1] == 0x11);
     CHECK(gz_sign_item_set_tx(&d, 5, big, 0) == 0 && d.tx_used == GZ_SIGN_MAX_TX_BYTES + 1u);   /* full stays full */
     CHECK(gz_sign_item_set_tx(&d, GZ_SIGN_MAX_ITEMS, big, 1) == 0);                          /* no such item */
-    wipe_secrets(&scratch);
+    wipe_secrets(h.p[0].e, &scratch);
     h_free(&h);
 }
 
@@ -538,7 +538,7 @@ static void test_own_items_each(void)
         }
         drop_keys(e);
     }
-    wipe_secrets(&scratch);
+    wipe_secrets(h.p[0].e, &scratch);
     h_free(&h);
 }
 

@@ -147,6 +147,29 @@ RULES = {
     "REPORT_ONCE": ("if (r->reported) return;", ""),
     # review of #133: a round given up (Retry told) and then acked still tells its lobby Funding
     "REVIVED_REPORTS_FUNDING": ("if (r->retry_told)", "if (0)"),
+    # S1-A A1a part 2 (D-s1a1b-7): the engine on the signer port (test_signing_port)
+    "SIGNER_REFUSED_IS_1": ("case GZ_SIGN_WHY_SIGNER: return 1;", "case GZ_SIGN_WHY_SIGNER: return 4;"),
+    "PORT_PUBLIC_ONLY": ("if (PORT(e)) {", "if (0) {"),
+    "PORT_SAME_CONTRIBUTION": ("ok = (!expect || same(e->work_ckey, expect, 33)) &&", "ok = (!expect || 1) &&"),
+    "PORT_CLOSE_ON_WIPE": ("if (PORT(e)) e->cfg.signer.close(e->cfg.signer.ctx, r->sg_handle);", "(void)e;"),
+    "PORT_OPEN_REFUSES": ("if (e->cfg.signer.open(e->cfg.signer.ctx, r, &h) != 1 || !h) return 0;", "e->cfg.signer.open(e->cfg.signer.ctx, r, &h);"),
+    "PORT_NONCE": ("e->cfg.signer.nonce(e->cfg.signer.ctx, r->sg_handle, (uint16_t)i, own, att) != 1) {", "(e->cfg.signer.nonce(e->cfg.signer.ctx, r->sg_handle, (uint16_t)i, own, att), 0)) {"),
+    "PORT_NONCE_CHECKED": ("if (!secp256k1_musig_pubnonce_parse(e->cfg.ctx, &pub, own) || !verify33(e, ck, d, att)) {", "if (!secp256k1_musig_pubnonce_parse(e->cfg.ctx, &pub, own) || !ck) {"),
+    "PORT_PARTIAL": ("r->def.items[i].n_signers, out32) == 1 &&", "r->def.items[i].n_signers, out32) + 1 &&"),
+    "PORT_PARTIAL_CHECKED": ("secp256k1_musig_partial_sig_verify(e->cfg.ctx, &ps, &pn, &fpk, &r->cache[i], &r->session[i]);", "1;"),
+    "PORT_NONCE_REFUSED": ("if (e->port_refused) {", "if (0) {"),
+    "PORT_MEMBER_OPEN": ("if (!port_open(e, r)) {", "if ((port_open(e, r), 0)) {"),
+    "PORT_PARTIAL_REFUSED": ("e->port_refused ? GZ_SIGN_WHY_SIGNER : GZ_SIGN_WHY_BAD_NONCE", "GZ_SIGN_WHY_BAD_NONCE"),
+    "PORT_REOPEN_FOR_NONCE": ("if (!port_open(e, r) || !r->sg_handle || i > 0xffff ||", "if (!r->sg_handle || i > 0xffff ||"),
+    "PORT_REOPEN_FOR_ACK": ("int fin = port_open(e, r) && r->sg_handle != 0;", "int fin = r->sg_handle != 0;"),
+    "PORT_FINALS_BEFORE_ACK": ("e->cfg.signer.final(e->cfg.signer.ctx, r->sg_handle, (uint16_t)i, r->final_sig[i]) != 1) fin = 0;", "(e->cfg.signer.final(e->cfg.signer.ctx, r->sg_handle, (uint16_t)i, r->final_sig[i]), 0)) fin = 0;"),
+    # Equivalent, so SURVIVOR in a signing run by design: sign_env zeroes the signature it refuses, and the host's
+    # read-back of its own proposal (load_round, as a member reads it) verifies that signature under the host's
+    # key, so the round is refused there too. The check stays as the first word; test_port_refused (the host's
+    # signer refusing with a good signature written out) holds the behaviour.
+    "HOST_PROPOSE_SIGNED": ("if (!sign_env(e, r->def.outer_digest, GZ_SIGN_MSG_PROPOSE, e->scratch + h, n, sig, 0, NULL)) {", "if ((sign_env(e, r->def.outer_digest, GZ_SIGN_MSG_PROPOSE, e->scratch + h, n, sig, 0, NULL), 0)) {"),
+    "PORT_HOST_OPEN": ("if (!port_open(e, r)) {", "if ((port_open(e, r), 0)) {"),
+    "PORT_WHOLE": ("if (port ? !(sp->pubs && sp->sign_msg && sp->nonce && sp->partial && sp->final && sp->close)", "if (port ? !(sp->pubs)"),
     "REVIVED_RELEASED": ("r->check_id, r->attempt, r, 1, em);", "r->check_id, r->attempt, r, 0, em);"),
     # review B of #137: H11 against another output of the same funding transaction; the funding input cap
     "H11_SAME_TX": ("if (same(o->def.funding_txid, r->def.funding_txid, 32)) return 1;", "{}"),
@@ -226,7 +249,7 @@ RULES = {
     "EXPOSURE_PER_ROUND": (" && same(e->exposed[i].round_id, round_id, 32)) break;", ") break;"),
     "RESUME_LOADED_ONLY": (" || r->seq > e->resume_seq) continue;", ") continue;"),
     "CANCEL_FAILS_ROUND": ("host_fail_as(e, r, none(), GZ_SIGN_WHY_CANCELLED, 0, &em);", "(void)0;"),
-    "CANCEL_WIPES": ("wipe_secrets(&e->rounds[i]);", ""),
+    "CANCEL_WIPES": ("wipe_secrets(e, &e->rounds[i]);", ""),
     "LEFT_ONLY_WHILE_OWING": ("if (!gz_pset_has(&owes, j)) return GZ_OK;", "(void)owes;"),
     # #123's S9: the host's abort to a member in Signed, or holding the last result, makes it Unfinished
     "HOST_ABORT_SIGNED": (" || r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED ||", " ||"),
@@ -338,15 +361,17 @@ def run_variant(build, rel, text, args, timeout):
     try:
         open(path, "w").write(text)
         b = subprocess.run(WRAP + ["cmake", "--build", build, "--target", "test_signing", "test_signing_wb", "test_round_msg", "test_bip341", "test_bip327",
-                                   "test_c7_audit", "test_close_round", "test_signing_wide"],
+                                   "test_c7_audit", "test_close_round", "test_signing_wide", "test_signing_port"],
                            capture_output=True, timeout=3600)
         if b.returncode != 0:
             return "no-compile", ""
         try:
             env = dict(os.environ, GZ_STOP_ON_FAIL="1")
             # the standards' vectors and the white-box guards first (seconds), then the whole suite
+            # the signer port's own section (seconds) early; the whole suite on the port last
             for exe, a in (("test_bip341", []), ("test_bip327", []), ("test_round_msg", []), ("test_signing_wb", []), ("test_close_round", []),
-                           ("test_signing", args), ("test_c7_audit", []), ("test_signing_wide", [])):
+                           ("test_signing_port", ["port"]), ("test_signing", args), ("test_c7_audit", []), ("test_signing_wide", []),
+                           ("test_signing_port", args)):
                 t = subprocess.run(WRAP + [os.path.join(build, exe)] + a, capture_output=True, timeout=timeout, env=env)
                 if t.returncode != 0:
                     fails = sorted(set(re.findall(r"FAIL \S+/(\w+\.[ch]:\d+)", t.stdout.decode(errors="replace"))))

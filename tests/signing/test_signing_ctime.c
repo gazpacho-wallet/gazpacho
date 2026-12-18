@@ -101,7 +101,7 @@ int main(void)
             printf("  make_nonce: ok %d, reports %lu\n", ok, after - before);
             CHECK(ok && after == before);
             before = VALGRIND_COUNT_ERRORS;
-            wipe_secrets(&scratch);
+            wipe_secrets(e1, &scratch);
             after = VALGRIND_COUNT_ERRORS;
             printf("  wipe_secrets: reports %lu\n", after - before);
             CHECK(after == before);

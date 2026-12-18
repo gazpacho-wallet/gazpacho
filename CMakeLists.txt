@@ -288,6 +288,15 @@ target_compile_options(test_signing PRIVATE ${GZ_NEW_CODE_WARNINGS})
 foreach(section blocks decoders golden model faults honest t1 crashes restores errors g1 g2)
   add_test(NAME signing_${section} COMMAND test_signing ${section})
 endforeach()
+# The same engine tests on the engine's signer port (S1-A A1a part 2): every nonce and signature behind the
+# port, made by the signer's stand-in (gazpacho_signer_sign_standin), with no key hook at all.
+add_executable(test_signing_port tests/signing/test_signing.c)
+target_compile_definitions(test_signing_port PRIVATE W_SIGNER_PORT)
+target_link_libraries(test_signing_port PRIVATE gazpacho_signer_sign_standin gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree gazpacho_tree_import gazpacho_exit)
+target_compile_options(test_signing_port PRIVATE ${GZ_NEW_CODE_WARNINGS})
+foreach(section blocks decoders golden model faults honest t1 crashes restores errors g1 g2 port)
+  add_test(NAME signing_port_${section} COMMAND test_signing_port ${section})
+endforeach()
 gz_add_test(round_msg tests/signing/test_round_msg.c gazpacho_signing)
 # The engine at 65 participants (Slice 2b piece 2: SIGNING-64.md 8.1, E-64's participants, E-65): 65 engines
 # of about 12 MB each in one process, so not under valgrind with test_signing's sections.
@@ -318,6 +327,13 @@ if(NOT GZ_LIBFUZZER)
   target_link_libraries(fuzz_signing PRIVATE gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree)
   target_compile_options(fuzz_signing PRIVATE ${GZ_NEW_CODE_WARNINGS})
   add_test(NAME signing_fuzz COMMAND fuzz_signing 20000 20)
+  # R170-3 (docs/notes/signer-process.md 9): the same fuzzing, and its count that the library's
+  # illegal-argument callback never fires, with the engine on its signer port (the stand-in signer).
+  add_executable(fuzz_signing_port tests/signing/fuzz_signing.c)
+  target_compile_definitions(fuzz_signing_port PRIVATE W_SIGNER_PORT)
+  target_link_libraries(fuzz_signing_port PRIVATE gazpacho_signer_sign_standin gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree)
+  target_compile_options(fuzz_signing_port PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  add_test(NAME signing_fuzz_port COMMAND fuzz_signing_port 20000 20)
 endif()
 # Every round message decoder (messages.md 7), with libFuzzer or the plain driver.
 if(GZ_LIBFUZZER)
