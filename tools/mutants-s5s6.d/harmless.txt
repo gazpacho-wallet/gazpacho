@@ -5,8 +5,6 @@
 # still fail: view_inc (its triage names a case that behaves differently and
 # asks for a test), setup_no_counter (killed only by program_journal_kill, which
 # the default set does not run), and every survivor with no triage.
-# harmless append_no_flush: complete() flushes before it reports any batch and the executor confirms only through it; only when a failed sync is reported changes
-# harmless settle_newer: a guard record newer than guard.gzg no longer replaces the file; the next anchored batch writes it
 # harmless view_kept: frame_mark_candidate and entry_at check the length again; the removed bound is redundant
 # harmless frame_small_len: post-authentication check; only a holder of the keys can make a frame that fails it (defence in depth)
 # harmless counter_format: post-authentication check; only a holder of the keys can make a counter that fails it (defence in depth)
