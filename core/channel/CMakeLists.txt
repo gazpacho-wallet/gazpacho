@@ -143,7 +143,8 @@ target_compile_options(test_channel_penalty PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME channel_penalty COMMAND test_channel_penalty)
 # SL2-B6c: the ladder profile's sizes, ladders and chain race
 add_executable(test_channel_ladder ${GZ_CH_TESTS}/test_channel_ladder.c)
-target_link_libraries(test_channel_ladder PRIVATE gazpacho_channel gazpacho_signer gazpacho_signer_test_hold gazpacho_tower)
+target_link_libraries(test_channel_ladder PRIVATE gazpacho_channel gazpacho_signer gazpacho_signer_test_hold gazpacho_tower
+                      gazpacho_tower_member)
 target_include_directories(test_channel_ladder PRIVATE ${GZ_CH_TESTS})
 target_compile_options(test_channel_ladder PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME channel_ladder COMMAND test_channel_ladder)

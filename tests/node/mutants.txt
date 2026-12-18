@@ -1048,3 +1048,7 @@ pay-cap-other-way	core/payment/pay_payer.c	gz_che_pending_way(c->e, GZ_CH_SIDE_M
 pay-cap-edge	core/payment/pay_payer.c	gz_che_pending_way(c->e, GZ_CH_SIDE_MEMBER) >= GZ_CHE_MAX_EACH_WAY	gz_che_pending_way(c->e, GZ_CH_SIDE_MEMBER) > GZ_CHE_MAX_EACH_WAY
 chp-open-ladder-rung-count-only	core/node/chanpart.c	memcmp(v.data, tm.ladder, CHP_LADDER_LEN) != 0) {	memcmp(v.data, tm.ladder, 1) != 0) {
 chp-ladder-terms-one-rate	core/node/chanpart.c	gz_put_u32(out + 1 + 4 * i, (uint32_t)rates[i]);	gz_put_u32(out + 1 + 4 * i, (uint32_t)rates[0]);
+# --- SL2-B6c fix round 1 (rev306a L1): no rung below the relay floor. Killed by test_channel_ladder (relay_floor, watch_and_shape).
+lad-rung0-below-relay	core/channel/chan_penalty.c	if (fee[0] < fee_at(GZ_CH_RELAY_RATE, out[0].vsize)) return GZ_CH_E_ARG;	if (0) return GZ_CH_E_ARG;
+ok-relay-floor	core/channel/chan_penalty.c	if (p->fee < fee_at(GZ_CH_RELAY_RATE, p->vsize)) return 0;	if (0) return 0;
+ok-relay-floor-edge	core/channel/chan_penalty.c	if (p->fee < fee_at(GZ_CH_RELAY_RATE, p->vsize)) return 0;	if (p->fee <= fee_at(GZ_CH_RELAY_RATE, p->vsize)) return 0;

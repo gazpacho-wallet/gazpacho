@@ -43,6 +43,7 @@ typedef enum {
 #define GZ_CH_ANCHOR_HOST 240u          /* the P2A on the host's commitment (4.4) */
 #define GZ_CH_HTLC_ANCHOR 330u          /* each HTLC transaction's keyed anchor, host-funded (5.3) */
 #define GZ_CH_PROTECT_RATE 10000u       /* htlc_protect_rate, 10 sat/vB (CH-25 (iii)) */
+#define GZ_CH_RELAY_RATE 100u           /* 0.1 sat/vB: Bitcoin Core's default relay floor; every penalty rung pays it */
 #define GZ_CH_FEERATE_MAX 100000000u    /* 100,000 sat/vB: keeps every product in range */
 #define GZ_CH_SEQ_HOST 0x00000001u      /* the host's commitment's input (safety-rule.md C8) */
 #define GZ_CH_SEQ_MEMBER 0xFFFFFFFEu    /* the member's commitment's input */
@@ -347,7 +348,10 @@ typedef struct {
  * gz_ch_ladder_L(st->W); rung 0 none, nSequence 0xFFFFFFFF). No fee is ever
  * above half the swept value: a rung whose fee would be, or that would leave
  * less than 330 sat, is dropped (4.6), except the to_local's rung 0, which is
- * never dropped and pays at most half its value (and leaves 330). Order:
+ * never dropped and pays at most half its value (and leaves 330), and never
+ * less than the relay floor (GZ_CH_RELAY_RATE x its vsize, rounded up):
+ * GZ_CH_E_ARG for a to_local too small for both (below 345 sat, which no
+ * state that passes gz_ch_check_floor has, 10.3a). Order:
  * target 0's rungs, then per untrimmed payment, in the commitment's output
  * order, target 1's one rung and target 2's rungs (its HTLC transaction's
  * fixed txid); each ladder lowest rung first. GZ_CH_E_PROFILE when
@@ -369,8 +373,9 @@ gz_ch_err_t gz_ch_penalties(const secp256k1_context *ctx, const gz_ch_state_t *s
  * rungs on one outpoint and one input value, its first rung without a lock
  * (nSequence 0xFFFFFFFF), each later one with a block lock above the rung
  * below's (at most 0xFFFF), a fee above the rung below's at a higher rate,
- * and no fee above half the input value (the to_local's rung 0 aside, which
- * leaves 330); targets 0 and 1 spend one transaction. Each raw must be a
+ * no fee above half the input value (the to_local's rung 0 aside, which
+ * leaves 330), and no fee below the relay floor (GZ_CH_RELAY_RATE x its
+ * vsize, rounded up); targets 0 and 1 spend one transaction. Each raw must be a
  * well-formed one-input segwit transaction (the penalty file checks that
  * first). 1 when it holds. */
 int gz_ch_ladders_ok(const gz_ch_penalty_signed_t *pen, uint32_t count);

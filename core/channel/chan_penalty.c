@@ -89,6 +89,9 @@ static gz_ch_err_t ladder(const gz_ch_penalty_t *tmpl, const uint8_t prev_txid[3
          * the to_local's rung 0 pays what it may: half, leaving 330 */
         if (!to_local) return GZ_CH_E_ARG;
         fee[0] = half < v - GZ_CH_DUST ? half : v - GZ_CH_DUST;
+        /* below the relay floor it could never be sent; no state that passes
+         * the host's floor on both commitments (7.1, L10) gets here */
+        if (fee[0] < fee_at(GZ_CH_RELAY_RATE, out[0].vsize)) return GZ_CH_E_ARG;
         kept = 1;
     }
     for (k = 0; k < kept; k++) {
@@ -125,7 +128,7 @@ gz_ch_err_t gz_ch_penalties(const secp256k1_context *ctx, const gz_ch_state_t *s
      * opening's terms, 8.3). Rule 22 off: rung 0 at r_min, 0.1 sat/vB */
     e = GZ_CH_E_PROFILE;
     if (GZ_CH_RULE(GZ_CH_RULE_PENALTY_RATE) && st->penalty_rate != GZ_CH_PROTECT_RATE) goto fail;
-    rate = GZ_CH_RULE(GZ_CH_RULE_PENALTY_RATE) ? st->penalty_rate : 100;
+    rate = GZ_CH_RULE(GZ_CH_RULE_PENALTY_RATE) ? st->penalty_rate : GZ_CH_RELAY_RATE;
     if ((L = gz_ch_ladder_L(st->W)) == 0) goto fail;
     e = gz_ch_build_commitment(ctx, st, GZ_CH_SIDE_HOST, &sc->c);
     if (e != GZ_CH_OK) goto fail;
@@ -281,6 +284,8 @@ int gz_ch_ladders_ok(const gz_ch_penalty_signed_t *pen, uint32_t count)
             }
             /* CH-25 (ii): never above half the value; the to_local's rung 0 leaves 330 */
             if (p->fee > p->in_value / 2u || p->out_value < GZ_CH_DUST) return 0;
+            /* and never below the relay floor: such a rung could not be sent */
+            if (p->fee < fee_at(GZ_CH_RELAY_RATE, p->vsize)) return 0;
         }
         i += j;
     }

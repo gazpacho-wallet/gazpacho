@@ -6,8 +6,10 @@
  *   1. sizes: state_blob_size is 9,216 bytes (the owner's hard condition:
  *      at most 10,240), the fullest revoked state's ladders fit it as the
  *      tower's own builder encodes them and pass the tower's checks, and
- *      1,000 ordinary payments, counted as the simulator revokes them, store
- *      at most 20.5 MB of state blobs on a tower;
+ *      1,000 ordinary payments, counted as the simulator revokes them (20,
+ *      scaled), store at most 20.5 MB of state blobs on a tower; with the
+ *      backup blobs the tower client seals, 20,544,000 bytes in all (above
+ *      that line, stated for the owner, D-penladder-4);
  *   2. the ladders of the fullest state: rates, fees, locks, the half cap,
  *      every signature, the order the watch and the tower use;
  *   3. the half-value cut at its edges (to_local and payment outputs);
@@ -32,6 +34,7 @@
 #include "gazpacho/channel_pfile.h"
 #include "gazpacho/channel_watch.h"
 #include "gazpacho/tower.h"
+#include "gazpacho/tower_member.h"
 #include "../check.h"
 #include "sim_channel.h"
 
@@ -228,13 +231,55 @@ static void fullest(void)
 }
 
 /* ---- 1: 1,000 ordinary payments on a tower ---- */
+
+/* The backup blob a revocation stores (watchtower.md 2.4), sealed by the
+ * tower client's own code: the channel's CH-19 fixed fields as 2.4 lists
+ * them (150 bytes) and `n` entries the tower has not acknowledged. Returns
+ * the bytes the tower keeps (ciphertext and tag), 0 on a failure. */
+static size_t backup_bytes_of(const gz_che_t *e, size_t n)
+{
+    static gz_twm_secret_entry ents[64];
+    gz_che_record_t r;
+    gz_twm_bk b;
+    uint8_t fixed[160], root[32], tower_key[33], loc[16], *blob = NULL;
+    size_t o = 0, len = 0, i;
+    gz_che_record(e, &r);
+    memcpy(fixed + o, &r.chan_index, 4), o += 4;
+    memcpy(fixed + o, &r.epoch, 4), o += 4;
+    memcpy(fixed + o, r.host_delayed, 33), o += 33;
+    memcpy(fixed + o, r.host_payment, 33), o += 33;
+    fixed[o++] = r.use_revocation_leaf;
+    memcpy(fixed + o, &r.to_self_delay, 4), o += 4;
+    memcpy(fixed + o, r.funding_txid, 32), o += 32;
+    memcpy(fixed + o, &r.funding_vout, 4), o += 4;
+    fixed[o++] = r.payout_len;
+    memcpy(fixed + o, r.payout_script, 34), o += 34;
+    memset(&b, 0, sizeof b);
+    memset(root, 1, sizeof root);
+    memset(tower_key, 2, sizeof tower_key);
+    tower_key[0] = 2;
+    b.fixed = fixed;
+    b.fixed_len = o;
+    for (i = 0; i < n && i < 64; i++) {
+        ents[i].number = i;
+        memset(ents[i].secret, (int)i, 32);
+    }
+    b.n = n;
+    b.e = ents;
+    b.highest = n;
+    if (o != 150 || n > 64 || gz_twm_bk_seal(root, tower_key, 0, &b, &blob, &len, loc) != 0) len = 0;
+    free(blob);
+    return len;
+}
+
 static void thousand(void)
 {
     static gz_tw_record_in recs[64];
     static uint8_t blob[16384];
     uint8_t pre[32], hs[32];
     uint32_t before, revoked, i, k, size = gz_ch_state_blob_size();
-    uint64_t state_bytes, backup_bytes;
+    uint64_t state_bytes, backup_bytes, total;
+    size_t backup1, grow;
     gz_tw_header hd = {1, SEND_BY, RUSH};
     const uint32_t P = 20;
     CHECK(sim_init(&S, ctx, 1, 1));
@@ -256,22 +301,97 @@ static void thousand(void)
         size_t nr = to_records(&tmp, recs);
         CHECK(gz_tw_blob_build(&hd, recs, nr, size, blob) == 0);
     }
-    /* the owner's hard condition (2026-12-17): 1,000 ordinary payments store
-     * at most 20.5 MB of state blobs on a tower (each state_blob_size plus
-     * its 16-byte tag; the study's 18.4 MB counted the plaintext) */
+    /* What a tower stores per 1,000 payments, measured over 20 (the rate of
+     * revocations per payment above, times 1,000), every byte it keeps:
+     *   - one state blob per revocation: state_blob_size plus its 16-byte tag;
+     *   - one backup blob per revocation (watchtower.md 2.4), sealed here by
+     *     the tower client's own code with one unacknowledged entry, as an
+     *     acknowledging tower leaves it: 1,024 bytes padded plus the tag. It
+     *     is the smallest a backup blob gets: with 19 entries unacknowledged
+     *     it is still 1,040, from 20 it is 2,064 (the next power of two).
+     * The owner's hard condition (2026-12-17, "about 20 MB"), as this PR
+     * reads it, is 20.5 MB of state blobs; the line is kept. The total,
+     * backup blobs included, is above it by 44,000 bytes (0.2 %): stated for
+     * the owner (D-penladder-4), held here exactly so that any growth fails. */
+    backup1 = backup_bytes_of(S.member.e, 1);
+    CHECK(backup1 == 1024u + GZ_TW_TAG_LEN);
+    CHECK(backup_bytes_of(S.member.e, 20) == 1024u + GZ_TW_TAG_LEN);
+    grow = backup_bytes_of(S.member.e, 21);
+    CHECK(grow == 2048u + GZ_TW_TAG_LEN);
     state_bytes = (uint64_t)revoked / P * 1000u * (size + GZ_TW_TAG_LEN);
+    backup_bytes = (uint64_t)revoked / P * 1000u * backup1;
+    total = state_bytes + backup_bytes;
     CHECK(state_bytes == 18464000u && state_bytes <= 20500000u);
-    /* stated, not part of the condition (D-penladder-4): each revocation
-     * also stores one backup blob (watchtower.md 2.4), at least 1,024 bytes
-     * padded plus its tag, whatever the channel; with it 20.54 MB */
-    backup_bytes = (uint64_t)revoked / P * 1000u * (1024u + GZ_TW_TAG_LEN);
-    CHECK(state_bytes + backup_bytes == 20544000u);
-    printf("tower bytes per 1,000 payments: state blobs %llu, with backup blobs %llu\n",
-           (unsigned long long)state_bytes, (unsigned long long)(state_bytes + backup_bytes));
+    CHECK(backup_bytes == 2080000u);
+    CHECK(total == 20544000u);
+    printf("tower bytes per 1,000 payments: state blobs %llu (line 20,500,000), backup blobs %llu, "
+           "total %llu (%s the line by %lld)\n",
+           (unsigned long long)state_bytes, (unsigned long long)backup_bytes, (unsigned long long)total,
+           total > 20500000u ? "above" : "within",
+           (long long)total - 20500000ll);
     sim_free(&S);
 }
 
 /* ---- 3: the half-value cut at its edges ---- */
+
+/* rev306a L1: no rung pays below the relay floor (0.1 sat/vB). A rung 0
+ * that pays half and leaves 330 clears it from a to_local of 345 sat. With
+ * P(r) below 330 (253 sat at R = 0.1 sat/vB) a state that holds the host's
+ * floor on both commitments (L10, gz_ch_check_floor) still never comes
+ * near: the host's output on the member's commitment is the smaller one (the
+ * member's 330-sat keyed anchor against the host's 240-sat P2A, and a larger
+ * commitment fee). Behind that, a to_local of 344 on the host's commitment
+ * alone (a state the member never signs) gets no penalty at all rather than
+ * one that cannot be sent, and 345 gets a rung 0 of 15 sat that leaves 330. */
+static void host_alone(gz_ch_state_t *st, uint64_t to_local)
+{
+    static gz_ch_commit_t c;
+    st->member_balance = 1000;
+    CHECK(gz_ch_build_commitment(ctx, st, GZ_CH_SIDE_HOST, &c) == GZ_CH_OK);
+    st->member_balance = 1000 + c.host_main - to_local;
+    CHECK(gz_ch_build_commitment(ctx, st, GZ_CH_SIDE_HOST, &c) == GZ_CH_OK && c.host_main == to_local);
+}
+
+static void relay_floor(void)
+{
+    static gz_ch_penalty_t pen[GZ_CH_MAX_PENALTY];
+    static gz_ch_commit_t c;
+    gz_ch_state_t st;
+    uint8_t secret[32], point[33];
+    uint32_t np = 7;
+    uint64_t least;
+    CHECK(chw_init(&S.w, ctx));
+    CHECK(gz_sg_ch_host_secret(S.w.host.sg, secret, point) == GZ_SG_OK);
+    chw_state(&S.w, &st, 1000);
+    memcpy(st.pcp_host, point, 33);
+    memcpy(st.pcp_member, point, 33);
+    st.payout_reserve = 253;
+    /* the least host to_local of any state that passes the floor: the
+     * host's output on the member's commitment exactly at 330 */
+    CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_MEMBER, &c) == GZ_CH_OK);
+    st.member_balance += c.host_main - 330;
+    CHECK(gz_ch_check_floor(ctx, &st) == GZ_CH_OK);
+    CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_HOST, &c) == GZ_CH_OK);
+    least = c.host_main;
+    printf("the least host to_local of a state within the floor: %llu sat\n", (unsigned long long)least);
+    CHECK(least >= 330u + 90u && least >= 345u);
+    CHECK(gz_ch_penalties(ctx, &st, S.w.payout, 34, pen, GZ_CH_MAX_PENALTY, &np, &pen_sc) == GZ_CH_OK);
+    CHECK(np >= 1 && pen[0].target == 0 && pen[0].fee * 1000u >= GZ_CH_RELAY_RATE * pen[0].vsize);
+    st.member_balance++;
+    CHECK(gz_ch_check_floor(ctx, &st) == GZ_CH_E_FLOOR);   /* one sat more: L10 refuses it */
+    /* the host's commitment alone at 345: rung 0 pays 15 sat at 145 vB, leaves 330 */
+    host_alone(&st, 345);
+    CHECK(gz_ch_check_floor(ctx, &st) == GZ_CH_E_FLOOR);   /* not a state the member signs */
+    CHECK(gz_ch_penalties(ctx, &st, S.w.payout, 34, pen, GZ_CH_MAX_PENALTY, &np, &pen_sc) == GZ_CH_OK && np == 1);
+    CHECK(pen[0].target == 0 && pen[0].n_rungs == 1 && pen[0].vsize == 145 && pen[0].fee == 15 &&
+          pen[0].fee == fee_at(GZ_CH_RELAY_RATE, pen[0].vsize) && pen[0].tx.out[0].value == 330);
+    /* at 344 and 330: no rung could relay and leave 330, so none is built */
+    host_alone(&st, 344);
+    CHECK(gz_ch_penalties(ctx, &st, S.w.payout, 34, pen, GZ_CH_MAX_PENALTY, &np, &pen_sc) == GZ_CH_E_ARG && np == 0);
+    host_alone(&st, 330);
+    CHECK(gz_ch_penalties(ctx, &st, S.w.payout, 34, pen, GZ_CH_MAX_PENALTY, &np, &pen_sc) == GZ_CH_E_ARG && np == 0);
+    chw_free(&S.w);
+}
 
 static gz_ch_err_t build_one(uint64_t to_local_target, uint64_t pay, gz_ch_penalty_t *pen, uint32_t *np)
 {
@@ -653,6 +773,14 @@ static void watch_and_shape(void)
     bad[3].fee = bad[3].in_value / 2 + 1;
     bad[3].out_value = bad[3].in_value - bad[3].fee;   /* above half the value */
     CHECK(!gz_ch_ladders_ok(bad, pf->count));
+    /* a rung below the relay floor (0.1 sat/vB), refused; exactly at it, taken */
+    memcpy(bad, pf->pen, sizeof bad);
+    bad[0].fee = fee_at(GZ_CH_RELAY_RATE, bad[0].vsize) - 1;
+    bad[0].out_value = bad[0].in_value - bad[0].fee;
+    CHECK(!gz_ch_ladders_ok(bad, pf->count));
+    bad[0].fee++;
+    bad[0].out_value--;
+    CHECK(gz_ch_ladders_ok(bad, pf->count));
     memcpy(bad, pf->pen, sizeof bad);
     bad[0].raw[44] = 0x10;   /* rung 0 with a lock */
     CHECK(!gz_ch_ladders_ok(bad, pf->count));
@@ -706,6 +834,7 @@ int main(void)
     RUN_COUNTED(fullest);
     RUN_COUNTED(thousand);
     RUN_COUNTED(half_cut);
+    RUN_COUNTED(relay_floor);
     RUN_COUNTED(chain_race);
     RUN_COUNTED(watch_and_shape);
     secp256k1_context_destroy(ctx);
