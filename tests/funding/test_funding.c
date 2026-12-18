@@ -3265,10 +3265,16 @@ static void test_corrupt(void)
     uint8_t buf[256];
     size_t at = 0;
     uint8_t scope[32] = { 1 }, id[32] = { 2 }, st = 4, h[4] = { 0 };
-    r.type = 0x00030008u;
     r.bytes.data = buf;
     r.bytes.len = 0;
-    CHECK(gz_fund_load(&t->f, &r, b) == GZ_ERR_CORRUPT);    /* a type of the area nobody knows */
+    /* A type of the area nobody knows, even or odd: refused (every type of the
+     * area must be understood). 0x00030008 used to be such a type and is now
+     * the tree profile, so the test no longer saw this refusal: types far
+     * past the ones in use, so the next record type does not take them. */
+    r.type = 0x0003fffeu;
+    CHECK(gz_fund_load(&t->f, &r, b) == GZ_ERR_CORRUPT);
+    r.type = 0x0003ffffu;
+    CHECK(gz_fund_load(&t->f, &r, b) == GZ_ERR_CORRUPT);
     gz_rec_put(buf, sizeof buf, &at, 2, scope, 32);
     gz_rec_put(buf, sizeof buf, &at, 4, id, 32);
     gz_rec_put(buf, sizeof buf, &at, 6, &st, 1);
@@ -3305,18 +3311,36 @@ static void test_corrupt(void)
         r.bytes.len = at40;
         CHECK(gz_fund_load(&t->f, &r, b) == GZ_ERR_CORRUPT);    /* field 40 outside a first status */
     }
-    gz_rec_put(buf, sizeof buf, &at, 42, h, 4);
-    r.bytes.len = at;
-    CHECK(gz_fund_load(&t->f, &r, b) == GZ_ERR_CORRUPT);    /* an unknown even field */
-    st = 10;   /* round 4: 9 is now a member's "dropped"; 10 is the first state nobody knows */
-    at = 0;
-    gz_rec_put(buf, sizeof buf, &at, 2, scope, 32);
-    gz_rec_put(buf, sizeof buf, &at, 4, id, 32);
-    gz_rec_put(buf, sizeof buf, &at, 6, &st, 1);
-    gz_rec_put(buf, sizeof buf, &at, 8, h, 4);
-    gz_rec_put(buf, sizeof buf, &at, 10, h, 4);
-    r.bytes.len = at;
-    CHECK(gz_fund_load(&t->f, &r, b) == GZ_ERR_CORRUPT);
+    {   /* An unknown even field: refused. Field 42 used to be one and is now
+         * the "funded, not live" why, refused here for another reason, so
+         * the test no longer saw this refusal; and an unknown odd one is
+         * skipped (the same status loads). */
+        size_t at_odd = at;
+        gz_rec_put(buf, sizeof buf, &at, 254, h, 4);
+        r.bytes.len = at;
+        CHECK(gz_fund_load(&t->f, &r, b) == GZ_ERR_CORRUPT);
+        at = at_odd;
+        gz_rec_put(buf, sizeof buf, &at, 255, h, 4);
+        r.bytes.len = at;
+        CHECK(gz_fund_load(&t->f, &r, b) == GZ_OK);
+    }
+    {   /* A state nobody knows, below the first and above the last: refused.
+         * 10 used to be the first unknown one and is now "funded, not live",
+         * refused here only for its missing why, so the test no longer saw
+         * this refusal. A known state in the same record loads. */
+        static const uint8_t states[] = { 0, GZ_FUND_ST_NOT_LIVE + 1, 0x80, 0xff, GZ_FUND_ST_LIVE };
+        for (size_t i = 0; i < sizeof states; i++) {
+            st = states[i];
+            at = 0;
+            gz_rec_put(buf, sizeof buf, &at, 2, scope, 32);
+            gz_rec_put(buf, sizeof buf, &at, 4, id, 32);
+            gz_rec_put(buf, sizeof buf, &at, 6, &st, 1);
+            gz_rec_put(buf, sizeof buf, &at, 8, h, 4);
+            gz_rec_put(buf, sizeof buf, &at, 10, h, 4);
+            r.bytes.len = at;
+            CHECK(gz_fund_load(&t->f, &r, b) == (st == GZ_FUND_ST_LIVE ? GZ_OK : GZ_ERR_CORRUPT));
+        }
+    }
     free(t);
 }
 
