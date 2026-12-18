@@ -132,6 +132,8 @@ blob_i          = ChaCha20-Poly1305(key_i, nonce = 12 zero bytes, no associated 
 
 **The bytes** (draft 2.2, TB-S2; big-endian; built on tentative owner decisions of 2026-12-07): `version` (u8, 1) ‖ `ref` (8) ‖ `factory_id` (32) ‖ `channel` (u32, the channel index) ‖ `fixed_len` (u16, at most 4,096) ‖ the CH-19 fixed fields as the channel engine encodes them ‖ `n` (u32, at most 4,096) ‖ n × (`commitment number` (u64) ‖ `secret` (32)) ‖ `highest` (u64) ‖ zero bytes to the padded size. A reader refuses any other version, a length past the end, a `ref` other than the one it asked for, and padding that is not zero or not to the next power of two of at least 1,024 bytes (`core/tower/member.c`).
 
+**The CH-19 fixed fields** (SL2-B7, 2026-12-18; built on tentative owner decisions of 2026-12-07): `fixed_len` = 150, and the bytes are, big-endian, `chan_index` (u32, the revocation basepoint's index of CH-18) ‖ `epoch` (u32, its restore epoch) ‖ the host's delayed-payment basepoint (33) ‖ its payment basepoint (33) ‖ `use_revocation_leaf` (u8, = 1, `channel.md` 10.2) ‖ `to_self_delay` (u32) ‖ the channel output's txid (32) ‖ its index (u32) ‖ `payout_len` (u8, 1 to 34) ‖ the `payout_script`, zero-filled to 34 bytes. A reader refuses any other length, `use_revocation_leaf` other than 1, a basepoint whose first byte is not 2 or 3, a `payout_len` out of range and a non-zero fill (`gz_twc_fixed_decode`, `core/tower/chan.c`). `ref` and `channel` are the fixed fields' own epoch and index.
+
 **Requirements on the member.**
 - It MUST NOT use a counter value twice with different plaintexts for one tower. It journals the counter **and the ciphertext** in one batch before sending the blob, and only ever resends the journaled bytes, so a crash between building and an acknowledgement cannot produce a second plaintext under the same key (review of #145, A-L1). It MAY drop a channel's journaled ciphertexts once the channel has left the guard table (`safety-rule.md` R6) and every one of its blobs is past `retain_until`, at every tower; the counter record stays (round 2, R2-N1).
 - It MUST give every backup blob of a channel, at every tower, the same `retain_until`, and extend them together (2.5), so a channel's blobs expire together and never leave a gap in its counter.
@@ -170,6 +172,27 @@ The plaintext holds `version` (u8, = 1); `j` (u64); a `status` (u8: 1 = live, 2 
 **Requirements on the tower.** None beyond a backup blob's: it cannot tell a factory blob from any other backup blob. The random `check` of 6 draws from these blobs too, so a tower that drops one is caught as lost data.
 
 **Rationale.** A wallet-wide counter is the one name a seed-only restore can enumerate. The random nonce makes a `j` reused after a stale restore harmless, where 2.4's zero nonce relies on a counter never reused. Keeping the whole sequence alive, backfilling and re-storing byte for byte keep the scan's gap rule from stopping before the live factories, at the cost of one small blob per factory ever made (the build plan's WTB-28, WTB-29).
+
+### 2.4.2 The folder copy: the same blobs, and each state's ladders (SL2-B7)
+
+(2026-12-18, `docs/SLICE-2-PLAN.md` SL2-B7 and SL2-D2. Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Decisions D-sl2b7-1 and D-sl2b7-2.)
+
+A folder the person chose (`exit.md` CH-20) is written with this section's encodings, so a tower and a folder hold one format and a restore reads both with one reader. The folder takes the place of a tower key with a **folder key**: `folder_key` = 0x00 ‖ `folder_id`, `folder_id` 32 random bytes drawn when the folder is set up, journaled, and written in the clear in the folder, where a restore reads it. No compressed key starts with 0x00, so no folder key is a tower's, and no derivation of 2.4 or 2.4.1 under a folder key meets one under a tower key.
+
+- **The factory blob**: 2.4.1's blob, sealed under `folder_key` in the place of `tower_key`: `d2:JR-1`'s `payouts_held` byte for byte, with the member's leaf transaction in its field 10, and the index to the channel's items.
+- **One copy item per revoked host state**, under the channel's backup counter i (2.4):
+
+```
+locator_i = TH("gazpacho/folder-copy-locator", backup_root || folder_key || ref || u64(i))[0..16]
+key_i     = TH("gazpacho/folder-copy-key",     backup_root || folder_key || ref || u64(i))
+item_i    = ChaCha20-Poly1305(key_i, nonce = 12 zero bytes, no associated data, plaintext_i)
+```
+
+  The plaintext (big-endian): `version` (u8, 1) ‖ `ref` (8) ‖ `factory_id` (32) ‖ `channel` (u32) ‖ `fixed_len` (u16, 150) ‖ the CH-19 fixed fields (2.4) ‖ `n` (u32) ‖ n × (`commitment number` (u64) ‖ `secret` (32)), the entries this folder has not acknowledged ‖ `highest` (u64), the state this item is for ‖ `pen_len` (u32) ‖ **that state's penalty-file entry**, byte for byte as the penalty file holds it (`channel_pfile.h`: every ladder of the state, `exit.md` CH-19) ‖ zero bytes to the next power of two of at least 1,024. A reader refuses another version, fixed fields that do not decode or whose epoch and index are not `ref`'s and `channel`'s, entries not strictly ascending or above `highest`, a penalty-file entry that does not decode, is not the entry of `highest`, or is of another channel output, and padding that is not zero or not to the padded size (`gz_twc_copy_decode`). The tags are their own, so no key of 2.4 ever encrypts this second plaintext; 2.4's rules on the counter (journaled with the ciphertext before the write, only those bytes ever written again, no write for a pre-restore channel) apply unchanged.
+- **Counting** (`exit.md` CH-20, SL2-D2 `gz_chc_ack`): a folder counts for state n once, read back after its sync, it holds the factory blob whose `payouts_held` is the wallet's (and so its leaf transaction), every record entry from 0 to n, and **every state's own item from 0 to n**. A lost write of state k is repaired for the record by the next item, which carries entry k, but not for k's ladders, which only item k holds: the folder then counts through k − 1 until item k is written again from the journaled bytes.
+- **Sizes** (measured, `tests/channel/test_channel_blob.c`): the factory blob of a four-member design-2 factory 4,136 bytes; a state's item 2,064 bytes with nothing in flight and 16,400 bytes at the fullest state (8 payments, 44 rungs). The item's padded size shows how many payments were in flight to whoever can list the folder; the folder is the person's own (D-sl2b7-3).
+
+**Rationale.** `exit.md` CH-19 asks a folder write to carry the state's ladders, so a restore from the folder alone answers every output, not only `to_local`. The state blob of 2.1 cannot serve: its key is the revoked commitment's txid, which a restored wallet does not know before a breach, and a locked watcher needs the ladders before one. Sealing the penalty-file entry under `backup_root` lets a seed-only restore read it, and rebuild from it byte for byte the state blob a tower holds (6's check).
 
 ### 2.5 Retention
 
