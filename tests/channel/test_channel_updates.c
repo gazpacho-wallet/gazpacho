@@ -393,7 +393,7 @@ static void sim_ch_20(void)
 }
 
 #if GZ_CH_RULE_OFF == 0
-/* ---- SIM-CH-22 (L3): a 13th payment toward the member is refused ---- */
+/* ---- SIM-CH-22 (L3; 7.5 under the ladder profile): a 5th payment toward the member is refused ---- */
 static void sim_ch_22(void)
 {
     uint8_t pre[32], hs[32];
@@ -401,12 +401,13 @@ static void sim_ch_22(void)
     int k;
     CHECK(sim_init(&S, ctx, 1, 1));
     CHECK(sim_open(&S));
-    for (k = 0; k < 12; k++) {
+    CHECK(GZ_CHE_MAX_EACH_WAY == 4);
+    for (k = 0; k < 4; k++) {
         hash_of(pre, hs, 40 + k);
         CHECK(sim_call_add(&S, &S.host, 5000, hs, 700) == GZ_CHE_OK);
     }
     CHECK(sim_sync(&S) == 0);
-    CHECK(S.member.e->p.own_state.n_htlcs == 12);
+    CHECK(S.member.e->p.own_state.n_htlcs == 4);
     hash_of(pre, hs, 60);
     CHECK(sim_call_add(&S, &S.host, 5000, hs, 700) == GZ_CHE_E_REFUSED);   /* the host keeps to it */
     memset(&m, 0, sizeof m);   /* a host that does not */
@@ -417,7 +418,7 @@ static void sim_ch_22(void)
     memcpy(m.hash, hs, 32);
     CHECK(inject(&S.member, &m) == GZ_CHE_OK);
     CHECK(S.out.n == 1 && S.out.act[0].msg.type == GZ_CHE_MSG_REFUSED && S.out.act[0].msg.amount == GZ_CHE_WHY_COUNT);
-    CHECK(S.member.e->p.own_state.n_htlcs == 12);
+    CHECK(S.member.e->p.own_state.n_htlcs == 4);
     /* rev2nd197 L-2: a payment whose fulfil is not committed yet still has
      * its output on both commitments: it counts */
     hash_of(pre, hs, 40);

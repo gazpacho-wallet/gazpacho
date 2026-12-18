@@ -4,7 +4,8 @@
  * (2026-12-07); to be compared with the owner's final answers.
  *
  * The member's penalty file `watch.gzp` holds one entry per revoked host
- * commitment: every penalty of it, fully signed, one rung each (10.3a). The
+ * commitment: every penalty of it, fully signed, every rung of its ladders
+ * (10.3a). The
  * locked program reads it with the bundle key alone, so the locked watcher
  * answers an old state without the journal and without any key that signs.
  * This header is the entry's payload: a TLV stream, decoded strictly. The
@@ -67,9 +68,10 @@ gz_chpf_err_t gz_chpf_penalty_check(const gz_ch_penalty_signed_t *p);
 
 /* The checks gz_chpf_encode and gz_chpf_decode make on an entry, for one read
  * some other way (the locked watcher's journal read on a version_mismatch,
- * program/lwatch.c): one commitment's penalties, target 0 first, targets 0
- * and 1 spending the trigger, no target above 2, and every penalty passing
- * gz_chpf_penalty_check. GZ_CHPF_E_ARG or GZ_CHPF_E_FORMAT otherwise. */
+ * program/lwatch.c): one commitment's ladders (gz_ch_ladders_ok, 10.3a),
+ * target 0 first, targets 0 and 1 spending the trigger, and every rung
+ * passing gz_chpf_penalty_check. GZ_CHPF_E_ARG or GZ_CHPF_E_FORMAT
+ * otherwise. */
 gz_chpf_err_t gz_chpf_entry_check(const gz_chpf_entry_t *e);
 
 /* ---- the locked watcher's claims (watch.gzl) ---- */
@@ -108,8 +110,9 @@ typedef struct {
 /* 1 when the claim may be shown as fact: the claimed penalty is a penalty
  * of the entry for that commitment (`e`, from the penalty file the unlocked
  * node rebuilt from its journal, never from the claim) and the chain shows
- * it confirmed, spending the output that penalty spends. 0 otherwise: the
- * claim stays "reported while locked, not yet checked". */
+ * it, or another rung of its ladder in `e` (10.3a), confirmed, spending the
+ * output that penalty spends. 0 otherwise: the claim stays "reported while
+ * locked, not yet checked". */
 int gz_chpf_claim_fact(const gz_chpf_claim_t *c, const gz_chpf_entry_t *e, const gz_chpf_seen_t *seen);
 
 #ifdef __cplusplus

@@ -511,14 +511,38 @@ static int send_pen(gzp_lwatch_t *w, const gz_chw_file_t *f, uint32_t i)
     return gzp_chain_broadcast(w->chain, raw, p->len, NULL) == 0;
 }
 
+/* 1 when penalty i opens its ladder: the one before it in the file (if
+ * any) spends another output. A ladder's rungs are contiguous, lowest first
+ * (gz_ch_ladders_ok). */
+static int first_rung(const gz_chw_file_t *f, uint32_t i)
+{
+    const gz_chw_pen_t *p = &f->pen[i], *q;
+    if (i == 0) return 1;
+    q = &f->pen[i - 1];
+    return q->target != p->target || q->htlc != p->htlc || q->prev_vout != p->prev_vout ||
+           memcmp(q->prev_txid, p->prev_txid, 32) != 0;
+}
+
+/* 1 when a pending penalty already spends this outpoint (another rung of
+ * its ladder): the outpoint is watched once. */
+static int outpoint_pending(const gzp_lwatch_t *w, const uint8_t txid[32], uint32_t vout)
+{
+    uint32_t i;
+    for (i = 0; i < w->n_pending; i++)
+        if (!memcmp(PENDING[i].prev_txid, txid, 32) && PENDING[i].prev_vout == vout) return 1;
+    return 0;
+}
+
 static void pend(gzp_lwatch_t *w, uint32_t ch, uint32_t pen, const gz_chw_pen_t *p)
 {
     char a[65];
+    int watched;
     if (is_pending(w, p->txid)) return;
     if (w->n_pending == LW_MAX_PENDING) {
         gzp_log("lwatch-pending-full");
         return;
     }
+    watched = outpoint_pending(w, p->prev_txid, p->prev_vout);
     PENDING[w->n_pending].ch = ch;
     PENDING[w->n_pending].pen = pen;
     memcpy(PENDING[w->n_pending].txid, p->txid, 32);
@@ -526,7 +550,7 @@ static void pend(gzp_lwatch_t *w, uint32_t ch, uint32_t pen, const gz_chw_pen_t 
     PENDING[w->n_pending].prev_vout = p->prev_vout;
     PENDING[w->n_pending].done = 0;
     w->n_pending++;
-    if (w->no_chain) return;
+    if (w->no_chain || watched) return;   /* 10.3a: one watch per ladder's outpoint */
     gzp_hex(p->prev_txid, 32, a);
     gzp_log("lwatch-watch-outpoint txid=%s vout=%u", a, (unsigned)p->prev_vout);
     /* watched to LW_BURIAL: its spend is reported at each depth up to buried */
@@ -566,7 +590,8 @@ static void pending_spent(gzp_lwatch_t *w, const gz_chain_event_t *ce)
         if (PENDING[i].done || memcmp(PENDING[i].prev_txid, ce->outpoint.txid, 32) != 0 ||
             PENDING[i].prev_vout != ce->outpoint.vout)
             continue;
-        own = memcmp(PENDING[i].txid, ce->txid, 32) == 0;
+        /* its own, or another rung of its ladder (10.3a): the member's penalty either way */
+        own = memcmp(PENDING[i].txid, ce->txid, 32) == 0 || is_pending(w, ce->txid);
         hex_rev(PENDING[i].txid, a);
         hex_rev(ce->txid, b);
         if (ce->confirmations < LW_BURIAL) {
@@ -612,6 +637,9 @@ static void act_on(gzp_lwatch_t *w, uint32_t fi, const gz_chain_event_t *ce)
                     (unsigned)p->prev_vout, (unsigned long long)p->in_value, (unsigned long long)p->out_value,
                     (unsigned long long)p->fee, sent);
             pend(w, fi, x->pen, p);
+            /* one claim per ladder, naming its rung 0: any rung of it confirmed proves it
+             * (gz_chpf_claim_fact), and the node holds CHP_LWC_MAX claims */
+            if (!first_rung(f, x->pen)) continue;
             memset(&c, 0, sizeof c);
             c.kind = o.what == GZ_CHW_SECOND_STAGE ? GZ_CHPF_CLAIM_SECOND : GZ_CHPF_CLAIM_BREACH;
             memcpy(c.funding_txid, f->funding_txid, 32);

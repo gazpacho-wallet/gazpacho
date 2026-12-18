@@ -135,7 +135,7 @@ jobs:
               jobs.append(job("ctime-debug", "constant time (Debug build)", "ctime", "debug"))
               jobs.append(job("fuzz", "libFuzzer, 60 s per target", "fuzz", "fuzz"))
               jobs += [job("node-mutants-%d" % i, "node mutants (shard %d of 12)" % i, "node-mutants", shard="%d/12" % i) for i in range(12)]
-              jobs.append(job("signer-mutants", "signer mutants", "signer-mutants"))
+              jobs += [job("signer-mutants-%d" % i, "signer mutants (shard %d of 3)" % i, "signer-mutants", shard="%d/3" % i) for i in range(3)]
           elif suite == "mutants":
               if not names: err("suite mutants needs mutant names (suite heavy runs them all)")
               def listed(path):
@@ -292,7 +292,9 @@ jobs:
               [ -n "$SHARD" ] && a+=(--shard "$SHARD")
               python3 -I tools/mutate-node.py "${a[@]}" $NAMES ;;
             signer-mutants)
-              python3 -I tools/mutate-signer.py . "$RUNNER_TEMP/signer-mutants" -j "$(nproc)" $NAMES ;;
+              a=(. "$RUNNER_TEMP/signer-mutants" -j "$(nproc)")
+              [ -n "$SHARD" ] && a+=(--shard "$SHARD")
+              python3 -I tools/mutate-signer.py "${a[@]}" $NAMES ;;
             playwright)
               st=0
               export GZ_API_FAKE="$GITHUB_WORKSPACE/build/ports/api/gz-api-fake"
