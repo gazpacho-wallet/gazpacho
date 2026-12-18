@@ -121,6 +121,7 @@ static gz_sg_err_t hold_build(gz_signer_t *sg, const sg_slot_t *s, const gz_sg_s
     gz_terms_current_t c;
     gz_rmsg_propose_t m;
     gz_tree_params_t prm;
+    uint8_t rule = 0;
     gz_tree_build_in_t bi;
     sg_crypto_ctx_t cc;
     gz_tree_crypto_t cr;
@@ -197,7 +198,10 @@ static gz_sg_err_t hold_build(gz_signer_t *sg, const sg_slot_t *s, const gz_sg_s
         return GZ_SG_E_HOLD;
 
     /* the tree and its payouts, built here by core/tree's rules (profile D2) */
-    if (gz_tree_params_profile(&o, n, GZ_TREE_PROFILE_D2, &prm) != GZ_TREE_P_OK) return GZ_SG_E_HOLD;
+    /* B0-3: the spare rule from the proposal's record 52 (absent: rule 0, a factory saved before rule 1) */
+    if (!gz_tree_proposal_rule(&m.p, GZ_TREE_PROFILE_D2, &rule) ||
+        gz_tree_params_rule(&o, n, GZ_TREE_PROFILE_D2, rule, &prm) != GZ_TREE_P_OK)
+        return GZ_SG_E_HOLD;
     for (i = 0; i < n; i++) memcpy(keys[i], m.p.participants[i + 1].factory_key, 33);
     memset(&bi, 0, sizeof bi);
     bi.profile = GZ_TREE_PROFILE_D2;
@@ -214,6 +218,8 @@ static gz_sg_err_t hold_build(gz_signer_t *sg, const sg_slot_t *s, const gz_sg_s
     bi.funding_vout = m.p.funding_vout;
     bi.funding_amount = m.p.funding_amount;
     memcpy(bi.funding_script, m.p.funding_script, 34);
+    bi.spare_rule = prm.spare_rule;
+    bi.capacity = prm.capacity;
     e = GZ_SG_E_HOLD;
     if (gz_tree_build(&bi, &cr, &sg->work) == GZ_TREE_B_OK && gz_tree_d2_tree_check(&sg->work, &bi, &cr, &at) == GZ_CHK_OK &&
         gz_tree_payouts(&sg->work, m.p.end_height, m.p.tree_feerate, &sg->hold_pay) == GZ_PAYOUT_OK)

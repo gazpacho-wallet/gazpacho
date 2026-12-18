@@ -142,4 +142,12 @@ if(GZ_PYTHON3)
     COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/d2_hostgone_regtest.py $<TARGET_FILE:exit_regtest>
             ${CMAKE_CURRENT_BINARY_DIR}/d2_hostgone_work)
   set_tests_properties(d2_hostgone_regtest PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77)
+  # The same scenarios on the factory the host's builder proposes since B0-3: spare rule 1 (terms.md 4.2a;
+  # funding 407,019, every spare 799), every amount T8's. The run above stays: rule 0 is what a design-2
+  # factory saved before rule 1 keeps for its life (MT-55).
+  add_test(NAME d2_hostgone_rule1_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/d2_hostgone_regtest.py $<TARGET_FILE:exit_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/d2_hostgone_rule1_work)
+  set_tests_properties(d2_hostgone_rule1_regtest PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77
+                       ENVIRONMENT "GZ_TEST_SPARE_RULE=1")
 endif()

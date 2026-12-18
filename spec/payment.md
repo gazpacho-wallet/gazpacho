@@ -88,6 +88,12 @@ So the payer's checks of PM-4 are Gazpacho's, outside the import.
 
 The payee MUST NOT issue an invoice for a channel that fails L1 (not a design-2 factory, `channel.md` 14) or when the amount plus its balance and pending incoming payments would break L2, L2a or L5 at the time of issue (`local-api.md` 17 `above_receivable`). These checks are repeated when the payment arrives (PM-14); the early one only spares the payer a failure.
 
+**PM-3a. The invoice table, and when an invoice leaves it** (job invslots, 2026-12-17; #300's LP-2; decision PM-D13). The payee keeps at most `GZ_PAY_MAX_INV` = 16 invoices per wallet. A new invoice takes the slot of one whose payment is over for good, and only then:
+- an invoice that **expired unpaid**, or one that is **paid**: credited under PM-17, its fulfil's removal irrevocably committed on both sides; and
+- **no payment for its hash is on record** (`payment_in`, any state). Such a payment may still need the invoice: its secret for a fulfil sent again after a reconnection (section 9), PM-14's checks, its failure's count, its state shown.
+
+An invoice that is open and not yet expired, or held (a payment of it released or about to be, CN-18's kept payment included), is never taken. With every slot open or held, `POST /invoices` is refused (`503 node_busy`) and nothing is saved. Of the invoices that may be taken, an expired unpaid one goes first (the earliest expiry first), then a paid one (the oldest payment first, by the channel's HTLC id), so the newest stay shown. A payment that arrives later for a taken invoice's hash finds no invoice. PM-14 check 3 fails it back `incorrect_or_unknown_payment_details`, the code a paid or expired invoice gets: it is never credited, and the secret is never sent again. The taking is saved in the same whole-record batch as the new invoice (P1), so a restart finds the old invoice or the new one, never a mix. The old `invoice` record stays in the journal's earlier batches until the journal is compacted (`journal.md` 9.2, compaction). The secret a claim on chain needs is in the channel's own release record (S4), not in the invoice. The person's view of a taken invoice is withdrawn when its slot is taken, so the program's view store stays bounded. A durable record of every payment received is the activity ledger's `received` entry (`local-api.md` 19, release 1.0.0), not built yet (PM-OP-6).
+
 **Rationale.** The import's codec is already pinned and fuzzed with the tree code. The two facts that would bite are a missing `payment_secret`, which BOLT 11 makes mandatory, and the silent default of 18 blocks for `c`, far below L8. Both are closed at the edges: the payer refuses the first (PM-4), and the payee checks its own `c` (PM-2). The per-channel node key keeps the factory-level BOLT 8 key out of invoices, which a payer may pass on.
 
 ## 3. The route and the onion
@@ -310,6 +316,10 @@ Added in fix round 1 (2026-12-08, reviews rev178a and rev178b):
 - **PM-D11 [UNCLEAR] P4's trigger** — S2-D4: "before the host's next revoke_and_ack or commitment_signed"; BOLT 2 retransmission is driven by stored commitment numbers [U] — options: (a) as S2-D4 words it; (b) no later than the host's record of the commitment containing the fulfil — **(b)**, fail closed (PM-11 step 3). It implies (a) — revisit never — code: SL2-C3a.
 - **PM-D12 [OPTIONS] An upper bound on expiries** — BOLT 2: `cltv_expiry` below 500,000,000 [U]; BOLT 4's `expiry_too_far` — options: none; `CLTV_MAX` = 2,016 at payer, host and payee — **`CLTV_MAX` = 2,016**: an invoice cannot lock a payer's payment for more than about two weeks — revisit if a factory's remaining life makes 2,016 too long or too short — code: SL2-C1 to SL2-C3a.
 
+Added by job invslots (2026-12-17; #300's LP-2):
+
+- **PM-D13 [OPTIONS] When an invoice's slot is freed** — designer silent; BOLT 11 and BOLT 4 [U]: a final node fails an unknown or already-paid hash with the same code; `journal.md` 9.2's compaction keeps `invoice` "until it has expired and is not pending" — options: (a) free a slot only after the invoice expires (paid or not); (b) free a paid invoice at once, when its payment is credited; (c) take a paid or expired unpaid invoice's slot only when a new invoice needs one, and never while a payment for its hash is on record — **(c)** (PM-3a): (a) keeps a member at 16 receipts per expiry period (an hour to a week), and (b) loses the newest history for nothing. Under (c) the 16 newest stay visible, and a late duplicate fails exactly as it does today. The journal keeps the old record until compaction — revisit when the activity ledger's `received` entry or compaction is built (PM-OP-6), or if the table grows — code: `core/payment/pay_payee.c` `inv_slot`, `core/node/chanpart.c` `view_invoice`; tests `test_payment_slots`, `program_pay_slots`.
+
 Decisions this document applies and does not re-open: S2-D3, S2-D4, S2-D6, S2-D7, S2-D8, S2-D9, S2-D16 (`docs/SLICE-2-PLAN.md` 7); register rows 171, 183, 184, 206, 207.
 
 ## 14. Open points
@@ -321,6 +331,7 @@ Decisions this document applies and does not re-open: S2-D3, S2-D4, S2-D6, S2-D7
 | PM-OP-3 | Payments to and from the wider network (the host's own node, PM-5) | Part 2 (Slice 5) | Specified in Part 2, draft 1 (2026-12-15), not reviewed |
 | PM-OP-4 | Invoices of a channel left by laddering (PM-D1) | Track G | Fail them with `incorrect_or_unknown_payment_details` after the move |
 | PM-OP-5 | `channel.md` draft 1.3, 7.3 ("the host's own timing") computes the host's incoming delta with M, and PM-10 step 7 with `M_host` (58 against 52 blocks at `D_max` = 3 before PM-D8) | `channel.md` (#176 or its successor) | Use `M_host` in both: it is the host's own margin. Until aligned, the host (writer) uses the larger of the two (fail closed) |
+| PM-OP-6 | PM-3a: a taken invoice leaves the person's view; the payer's own table (`GZ_PAY_MAX_OUTP` = 16 payments out, never freed) caps payments sent the same way | `local-api.md` 19 (`received`, 1.0.0); a payer-slot piece (SAFE: PM-4's "not paid twice" and PM-8's `request_id` rest on those records) | Write the `received` activity entry with the credit; free a payer slot under rules of its own |
 
 ## 15. Tests
 
@@ -341,6 +352,7 @@ The simulator first, as `channel.md` 19. Each asserts outcomes: balances to the 
 | SIM-PM-10 | Every cell of `docs/SLICE-2-PLAN.md` 4.2 | As that table says |
 | SIM-PM-11 | PM-D10: payer and payee collude; the payee holds the payment and claims with the secret on chain as late as it can | The host goes on chain for `ch_out` by `go_on_chain_by(h_out)`, claims upstream before `h_in`, and loses nothing. With the outgoing deadline removed (the host waits for `h_out`): the payee claims about `n(payee)·A` blocks after `h_out`, the payer reclaims after `h_in`, and the host's loss of `amt_out` is asserted to the satoshi. With PM-D8's extra A removed and the host's timeout racing the payee's claim for one A: the same loss |
 | SIM-PM-12 | A path with a transaction whose nSequence is above 1 | The payee issues no invoice and fails back a payment on that channel; nothing released |
+| SIM-PM-13 | PM-3a: 17, 100 and 1,000 receipts on one channel; a late duplicate of a taken invoice and of a paid one still in its slot; a duplicate on record while a new invoice is issued; an expired invoice paid late; 16 open invoices, and 15 open with 1 held; a reconnection, and a crash and restart of the payee, at every step around the taking | Every receipt credited once, to the satoshi (payer, payee, host's fee); the 16 newest kept, paid; the duplicates and the late payment failed `incorrect_or_unknown_payment_details` with no fulfil sent; a slot with a payment on record or a held invoice never taken; the 17th of 16 open or held refused with nothing saved (`test_payment_slots`, `test_payment_slots_1000`; end to end `program_pay_slots`) |
 
 Regtest: R2-1 to R2-8, R2-13 of `docs/SLICE-2-PLAN.md` 4.1, with this document's codes.
 

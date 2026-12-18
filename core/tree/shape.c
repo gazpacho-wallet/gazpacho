@@ -145,6 +145,43 @@ int gz_tree_requirement(const uint8_t *levels, size_t n_levels, uint32_t n_membe
     return requirement(levels, n_levels, n_members, 0, channel_sat, feerate, out);
 }
 
+/* terms.md 4.2a, spare rule 1: R1 of a node of m members at depth d, every
+ * capacity c and every leaf's stock S. Bounded by GZ_TREE_CAPACITY_MAX at
+ * every step, so no sum can wrap. */
+int tr_requirement_r1(const uint8_t *levels, size_t nl, uint32_t m, uint32_t d, uint64_t capacity, uint64_t stock,
+                      uint64_t rate, uint64_t *out)
+{
+    uint32_t sizes[16], n, i;
+    uint64_t sum = 0, r, x;
+    if (d > GZ_TREE_MAX_DEPTH || m == 0 || capacity > GZ_TREE_CAPACITY_MAX || stock > GZ_TREE_CAPACITY_MAX) return 0;
+    if (tr_level(levels, nl, d) == GZ_TERMS_LEAF_PS && m == 1) {
+        /* R1(leaf) = c + S + fee(1) + anchor (its kickoff) + fee(2) + anchor (the leaf transaction) */
+        if (!cost_ok(rate, 1, &x) || !add_ok(capacity + stock, x, &r) || !cost_ok(rate, 2, &x) || !add_ok(r, x, &r)
+            || r > GZ_TREE_CAPACITY_MAX)
+            return 0;
+        *out = r;
+        return 1;
+    }
+    n = tr_children(levels, nl, m, d, sizes);
+    if (n == 0) return 0;
+    for (i = 0; i < n; i++) {
+        if (!tr_requirement_r1(levels, nl, sizes[i], d + 1, capacity, stock, rate, &r)) return 0;
+        sum += r;                                       /* each at most 2.1e15, at most 16 of them */
+        if (sum > GZ_TREE_CAPACITY_MAX) return 0;
+    }
+    /* R1(node with k children) = the sum of R1(child) + fee(k) + anchor */
+    if (!cost_ok(rate, n, &x) || !add_ok(sum, x, &r) || r > GZ_TREE_CAPACITY_MAX) return 0;
+    *out = r;
+    return 1;
+}
+
+int gz_tree_requirement_r1(const uint8_t *levels, size_t n_levels, uint32_t n_members, uint64_t capacity,
+                           uint64_t stock, uint64_t feerate, uint64_t *out)
+{
+    if (!levels_ok(levels, n_levels) || !out) return 0;
+    return tr_requirement_r1(levels, n_levels, n_members, 0, capacity, stock, feerate, out);
+}
+
 static uint32_t max_children(const uint8_t *levels, size_t nl, uint32_t m, uint32_t d)
 {
     uint32_t sizes[16], n, i, best;
@@ -182,11 +219,20 @@ gz_tree_p_err_t gz_tree_params(const gz_terms_outer_t *t, uint32_t n, gz_tree_pa
 
 gz_tree_p_err_t gz_tree_params_profile(const gz_terms_outer_t *t, uint32_t n, uint8_t profile, gz_tree_params_t *p)
 {
+    return gz_tree_params_rule(t, n, profile, GZ_TREE_SPARE_RULE_0, p);
+}
+
+gz_tree_p_err_t gz_tree_params_rule(const gz_terms_outer_t *t, uint32_t n, uint8_t profile, uint8_t spare_rule,
+                                    gz_tree_params_t *p)
+{
     const gz_shape_entry_t *e;
     uint32_t i;
-    uint64_t channel, reserve;
+    uint64_t channel, reserve, stock;
     if (!t || !p) return GZ_TREE_P_COUNT;
     memset(p, 0, sizeof *p);
+    /* Rule 1 exists for design-2 trees only (terms.md 4.2a's table). */
+    if (spare_rule != GZ_TREE_SPARE_RULE_0 && (spare_rule != GZ_TREE_SPARE_RULE_1 || profile != GZ_TREE_PROFILE_D2))
+        return GZ_TREE_P_RULE;
     if (n < 3 || n > GZ_TREE_MAX_MEMBERS) return GZ_TREE_P_COUNT;
     e = gz_tree_shape_for(t, n);
     if (!e) return GZ_TREE_P_NO_SHAPE;
@@ -206,6 +252,16 @@ gz_tree_p_err_t gz_tree_params_profile(const gz_terms_outer_t *t, uint32_t n, ui
         channel += reserve;
     } else if (profile != 0 && profile != GZ_TREE_PROFILE_INTERIM) {
         return GZ_TREE_P_COUNT;
+    }
+    p->spare_rule = spare_rule;
+    p->capacity = channel;
+    if (spare_rule == GZ_TREE_SPARE_RULE_1) {
+        /* terms.md 4.2a: c and R1(root) at most 2.1e15 (the import's capacity bound). */
+        stock = gz_tree_spare_min(p->tree_feerate);
+        if (channel > GZ_TREE_CAPACITY_MAX || stock == GZ_TREE_FEE_INVALID
+            || !gz_tree_requirement_r1(p->levels, p->n_levels, n, channel, stock, p->tree_feerate, &p->funding_amount))
+            return GZ_TREE_P_OVERFLOW;
+        return GZ_TREE_P_OK;
     }
     if (!gz_tree_requirement(p->levels, p->n_levels, n, channel, p->tree_feerate, &p->funding_amount))
         return GZ_TREE_P_OVERFLOW;

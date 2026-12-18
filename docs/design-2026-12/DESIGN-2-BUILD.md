@@ -492,7 +492,7 @@ MATCH: we do what the designer says. DEVIATION: we do otherwise (deliberately, w
 | 18 | Decker-Wattenhofer layers, wide leaves | advanceless, one member per leaf | DEVIATION, deliberate (decisions 9, 5) | none |
 | 19 | nSequence: DW states count down; kickoffs silent | 1 on every tree transaction and payout | DEVIATION from upstream, deliberate (decision 3); designer silent for fixed kickoffs | now (B2) |
 | 20 | Payout "to the clients" (key unspecified); #508 pays the factory key | member's payout script | DEVIATION from upstream, deliberate (`exit.md` 3.4) | now (B4) |
-| 21 | Burn transaction on the stock (1143/16:259-266) | not used | DEVIATION, deliberate (no sales or advances in 1.0.0) | none |
+| 21 | Burn transaction on the stock (1143/16:259-266) | not used | DEVIATION, deliberate (no sales or advances in 1.0.0); kbsources, 2026-12-17, description only: his own full write-up (1242/1, 2024-11-04) has no burn and splits the stock among clients at E instead (1242/1:615, :799-826), as our spare payout does | none |
 | 22 | `L & CLTV` "a little later than the formal end" (1143/16:289) | superseded by the inversion; E after the wind-down | MATCH in intent | none |
 | 23 | One date for the whole tree (#508; implied by 1242/1:382 "The `TO`") | `exit.md` 4.1 | MATCH | now |
 | 24 | One TRUC payout per output (230 members) | C8 member-count row | MATCH | now (B3) |

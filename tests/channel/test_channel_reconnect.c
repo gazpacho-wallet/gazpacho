@@ -7,6 +7,10 @@
  *
  * A released secret is final across a reconnection (rev2nd197 H-1).
  *
+ * A refusal (7.4) of an update resent after a reconnection, with or without
+ * a restart: the host signs the member's commitment again under the nonce
+ * of the member's channel_reestablish, and the channel goes on (rev285b).
+ *
  * Built again as test_channel_reconnect_offN with rule N off (15 BEHIND:
  * SIM-CH-16's member-behind case; 24 RELEASED: the released fulfil), where
  * it runs that scenario and asserts the loss.
@@ -370,6 +374,94 @@ static void released_then_failed(void)
     CHECK(gz_che_fail(S.member.e, id, &S.out) != GZ_CHE_OK);
     sim_free(&S);
 }
+
+/* ---- 12.1 with 7.4 (rev285b): the host's update_add_htlc and its
+ * commitment_signed for the member's n are lost; a reconnection (`who`: 0
+ * none restarts, 1 the member, 2 the host). The host resends both, signed
+ * under the verification nonce of the member's channel_reestablish; the
+ * member refuses the add (L4) and ignores that commitment_signed (CN-8: no
+ * nonce used). The host rolls back and signs n again: under the same
+ * channel_reestablish nonce, the only one the member holds since the
+ * reconnection (CN-9). Before the fix it signed under the member's nonce
+ * from before the reconnection, which the member no longer holds: the
+ * commitment did not verify and the member failed its channel. ---- */
+static void refused_after_resend(int who)
+{
+    uint8_t pre[32], hs[32], pre2[32], hs2[32], pre3[32], hs3[32], refused_txid[32], sig[64], txid[32];
+    gz_che_msg_t lost;
+    gz_ch_state_t variant;
+    const gz_che_msg_t *resent = NULL, *second = NULL;
+    uint64_t n, id2;
+    uint32_t i, first_h, first_m, refusals = 0, s2_for_n = 0;
+    hash_of(pre, hs, 50);
+    hash_of(pre2, hs2, 51);
+    hash_of(pre3, hs3, 52);
+    CHECK(sim_init(&S, ctx, 1, 1));
+    S.member.e->cfg.max_in_flight = S.member.cfg.max_in_flight = 60000;   /* L4 */
+    CHECK(sim_open(&S));
+    CHECK(sim_call_add(&S, &S.host, 50000, hs, 700) == GZ_CHE_OK);
+    CHECK(sim_sync(&S) == 0);
+    n = S.member.e->p.own_n + 1;
+    id2 = S.host.e->p.next_id;
+    CHECK(sim_call_add(&S, &S.host, 20000, hs2, 700) == GZ_CHE_OK);   /* 70,000 in flight: L4 refuses it */
+    CHECK(sim_call_add(&S, &S.host, 5000, hs3, 700) == GZ_CHE_OK);    /* 55,000: taken */
+    CHECK(sim_call_commit(&S, &S.host) == GZ_CHE_OK);
+    lost = S.host.sent[S.host.n_sent - 1];
+    variant = S.host.e->p.other_state;
+    memcpy(refused_txid, S.host.e->p.other_txid, 32);
+    CHECK(lost.type == GZ_CHE_MSG_COMMIT && lost.n_htlc == 3 && S.host.e->p.other_n == n);
+    if (who == 1) CHECK(sim_restart(&S, &S.member));
+    if (who == 2) CHECK(sim_restart(&S, &S.host));
+    first_h = S.host.n_sent;
+    first_m = S.member.n_sent;
+    CHECK(sim_reconnect_send(&S) == 0);   /* the add and commitment_signed dropped with the queues */
+    CHECK(sim_sync(&S) == 0);
+    /* the channel stays open on both sides, n completed without the refused payment */
+    CHECK(!S.host.e->p.failed && !S.member.e->p.failed && !S.host.e->p.stopped && !S.member.e->p.stopped);
+    for (i = first_m; i < S.member.n_sent; i++)
+        refusals += S.member.sent[i].type == GZ_CHE_MSG_REFUSED && S.member.sent[i].id == id2 &&
+                    S.member.sent[i].amount == GZ_CHE_WHY_IN_FLIGHT;
+    CHECK(refusals == 1);
+    CHECK(S.member.e->p.own_n == n && S.member.e->p.own_state.n_htlcs == 2 &&
+          S.member.e->p.own_state.htlcs[0].amount == 5000 && S.member.e->p.own_state.htlcs[1].amount == 50000 &&
+          memcmp(S.member.e->p.own_txid, refused_txid, 32) != 0);
+    CHECK(agree());
+    /* the host's two signatures for n after the reconnection: the resent one
+     * (the refused version, CN-13's same txid) and the new one without it,
+     * each under its own signing nonce */
+    for (i = first_h; i < S.host.n_sent; i++) {
+        if (S.host.sent[i].type != GZ_CHE_MSG_COMMIT) continue;
+        if (!resent) resent = &S.host.sent[i];
+        else if (!second) second = &S.host.sent[i];
+        else CHECK(0);
+    }
+    CHECK(resent && second);
+    if (!resent || !second) {
+        sim_free(&S);
+        return;
+    }
+    CHECK(resent->n_htlc == 3 && second->n_htlc == 2);
+    CHECK(memcmp(resent->psig + 32, second->psig + 32, 66) != 0 && memcmp(resent->psig + 32, lost.psig + 32, 66) != 0);
+    /* CN-8: the member completed n once; its secret nonce is gone: neither
+     * the refused version nor the lost signature completes now */
+    for (i = 0; i < S.member.n_saves; i++)
+        if ((S.member.saves[i].records & GZ_CHE_REC_S2) && S.member.saves[i].snap.own_n == n) s2_for_n++;
+    CHECK(s2_for_n == 1);
+    CHECK(gz_sg_ch_complete(S.w.member.sg, S.w.member.h, &variant, n, resent->psig, sig, txid) != GZ_SG_OK);
+    CHECK(gz_sg_ch_complete(S.w.member.sg, S.w.member.h, &variant, n, lost.psig, sig, txid) != GZ_SG_OK);
+    CHECK(can_close(&S.member) && can_close(&S.host));
+    /* qr197 H1: the host holds the refused payment until n is revoked; the
+     * channel goes on and the member is paid the 50,000 and the 5,000 */
+    CHECK(gz_che_held(S.host.e, id2));
+    CHECK(sim_call_fulfill(&S, &S.member, id2 - 1, pre) == GZ_CHE_OK);
+    CHECK(sim_sync(&S) == 0);   /* committed first: the 50,000 released, then L7's budget has room */
+    CHECK(sim_call_fulfill(&S, &S.member, id2 + 1, pre3) == GZ_CHE_OK);
+    CHECK(sim_sync(&S) == 0);
+    CHECK(S.member.e->p.own_state.member_balance == 55000 && S.host.e->p.own_state.member_balance == 55000 && agree());
+    CHECK(S.member.e->p.own_state.n_htlcs == 0 && !gz_che_held(S.host.e, id2));
+    CHECK(!S.host.e->p.failed && !S.member.e->p.failed && can_close(&S.member) && can_close(&S.host));
+    sim_free(&S);
+}
 #endif
 
 int main(void)
@@ -384,6 +476,9 @@ int main(void)
     released_kept();
     released_then_failed();
     own_secret_missing();
+    refused_after_resend(0);
+    refused_after_resend(1);
+    refused_after_resend(2);
 #else
     switch (GZ_CH_RULE_OFF) {
     case GZ_CH_RULE_BEHIND: member_behind(); break;
