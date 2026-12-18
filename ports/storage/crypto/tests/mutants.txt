@@ -63,7 +63,7 @@ start_sync_mark	sc_journal.c	if (!(mark_inc == 0 && mark_off == 0) && !j->has_sy
 start_setup_entry	sc_journal.c	if (!(mark_inc == 0 && mark_off == 0) && !j->has_sync_mark(j->ctx, mark_inc, mark_off))	if (!(mark_inc == 0) && !j->has_sync_mark(j->ctx, mark_inc, mark_off))
 start_guard_counter	sc_journal.c	if (guard_counter > j->newest_guard_counter)	if (guard_counter > j->newest_guard_counter + 1)
 start_damaged_mark	sc_journal.c	|| mark == GZ_SC_MARK_DAMAGED)	)
-guard_len_strict	sc_journal.c	if (len != 18 + 8 * (size_t)n)	if (len < 18 + 8 * (size_t)n)
+guard_len_strict	sc_journal.c	len == 22 + 8 * (size_t)n ? 2 : 0;	len >= 22 + 8 * (size_t)n ? 2 : 0;
 #
 # --- exports (sc_export.c)
 chunk_index	sc_export.c	sc_put64(ad + plen, i);\n        ad[plen + 8] = 1;	sc_put64(ad + plen, 0);\n        ad[plen + 8] = 1;
@@ -240,3 +240,12 @@ round_always	sc_misc.c	now_ms % 1000u ? 1u : 0u);	1u);
 strict_end_900	sc_misc.c	#define STRICT_END_S (STRICT_S + 1u)	#define STRICT_END_S (STRICT_S)
 rearm_shortens	sc_misc.c	    if (until > a->blocked_until_s)\n        a->blocked_until_s = until;	    a->blocked_until_s = until;
 right_rounds_down	sc_misc.c	    a->blocked_until_s = end_after(now_ms, 1); /* one attempt a second	    a->blocked_until_s = now_ms / 1000u + 1u; /* one attempt a second
+# --- B9b: the guard's format 2, payout_high (10.1; d2-open.md 3.1 M-a). test_formats kills them.
+b9b_guard_payout_put	sc_journal.c	        sc_put32(out + 18 + 8 * (size_t)g->n_epochs, g->payout_high); /* B9b: format 2 */	        sc_put32(out + 18 + 8 * (size_t)g->n_epochs, 0);
+b9b_guard_payout_get	sc_journal.c	    g->payout_high = format == 2 ? sc_get32(c + 18 + 8 * (size_t)n) : 0;	    g->payout_high = 0;
+b9b_guard_writes_v1	sc_journal.c	static int guard_v1(const gz_sc_guard_t *g) { return g->format == 1; }	static int guard_v1(const gz_sc_guard_t *g) { return g->format != 2; }
+b9b_guard_open_v2	sc_journal.c	(data[8] != 1 && data[8] != 2))	(data[8] != 1))
+b9b_guard_open_any	sc_journal.c	(data[8] != 1 && data[8] != 2))	(data[8] == 0))
+b9b_guard_format_byte	sc_journal.c	        out[8] = guard_v1(g) ? 1 : 2;	        out[8] = 2;
+b9b_guard_format_match	sc_journal.c	if (e == GZ_SC_OK && g->format != data[8]) {	if (e == GZ_SC_OK && 0) {
+b9b_guard_len_v1_strict	sc_journal.c	uint8_t format = len == 18 + 8 * (size_t)n ? 1	uint8_t format = len >= 18 + 8 * (size_t)n ? 1

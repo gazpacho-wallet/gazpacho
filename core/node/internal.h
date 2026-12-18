@@ -394,12 +394,13 @@ typedef struct {
     uint64_t last;                  /* the view's hash */
 } chp_pview_t;
 /* Its worst step: one call's actions, a channel record per channel, the
- * payment record, a log line per channel batch, the views. */
-#define CHP_PAY_STEP_ACTIONS (GZ_PAY_MAX_ACT + 3u * GZ_NODE_MAX_CHANNELS + 8u + GZ_PAY_MAX_OUTP + GZ_PAY_MAX_INV)
+ * payment record, a log line per channel batch, the views (an invoice's, and
+ * the one its slot replaced, withdrawn: job invslots). */
+#define CHP_PAY_STEP_ACTIONS (GZ_PAY_MAX_ACT + 3u * GZ_NODE_MAX_CHANNELS + 8u + GZ_PAY_MAX_OUTP + 2u * GZ_PAY_MAX_INV)
 #define CHP_PAY_REC_MAX (sizeof(gz_pay_persist_t) + 64u)
 #define CHP_PAY_STEP_BYTES (GZ_NODE_MAX_CHANNELS * CHP_REC_MAX + CHP_PAY_REC_MAX + \
                             GZ_PAY_MAX_ACT * (GZ_PAY_ONION_LEN + 512u) + \
-                            (GZ_PAY_MAX_OUTP + GZ_PAY_MAX_INV + GZ_NODE_MAX_CHANNELS) * 1024u + 16384u)
+                            (GZ_PAY_MAX_OUTP + 2u * GZ_PAY_MAX_INV + GZ_NODE_MAX_CHANNELS) * 1024u + 16384u)
 /* The part's worst step, channel and payment paths together (8.3), with a
  * spend record and a channel view per channel (row 234), and CN-18's
  * gate_failed item and line per channel. */
@@ -910,6 +911,11 @@ enum {
  * (journal.md 8.3). Past this many the oldest is forgotten. */
 #define NP_MAX_OLD_EPOCHS 15
 #define NP_GUARD_HEAD 58        /* magic 8, chain 32, counter 8, count 2, rounds started 8 */
+/* B9b (d2-open.md 3.1 M-a; journal.md 8.3): the guard's format 2 appends payout_high (u32) after rounds
+ * started. A record of NP_GUARD_HEAD + 8 n bytes is format 1 (payout_high read as 0); the node writes
+ * format 2 only. */
+#define NP_GUARD_PAYOUT 4
+#define NP_GUARD_MAX (NP_GUARD_HEAD + 8 * (NP_MAX_OLD_EPOCHS + 1) + NP_GUARD_PAYOUT)
 
 typedef struct {
     uint32_t epoch;
@@ -923,6 +929,7 @@ typedef struct {
      * epochs, oldest first. */
     int have_file;
     uint64_t file_counter, file_rounds;
+    uint32_t file_payout_high;      /* B9b: the file's payout_high (0 in format 1) */
     uint32_t file_epochs[NP_MAX_OLD_EPOCHS + 1][2];
     uint32_t n_file_epochs;
     uint64_t newest_incarnation;    /* of the newest batch storage held at load */
@@ -930,6 +937,10 @@ typedef struct {
     /* B9-1 (exit.md 3.4): one past the highest payout index any payout_index record of the journal names, and
      * any index taken in this run; the floor the program's receive allocator is given at each take. */
     uint32_t payout_next;
+    /* B9b (journal.md 8.3; exit.md 3.4): the highest payout index ever handed out, as the newest guard record
+     * (or, at a restore, the guard file) says, and every index taken in this run; written in every guard
+     * record, and kept below payout_next. 0: none. */
+    uint32_t payout_high;
     np_conn_t conns[NP_MAX_CONNS];
     uint64_t idle_due_ms;           /* 0: the idle timer is not set (the monotonic clock) */
     int idle_check;                 /* a seat was given up in this bracket: look at the idle timer at its end */
@@ -1123,7 +1134,7 @@ struct gz_node {
     int sg_test_aborted;            /* test_abort_after_partials has cancelled its round (once per incarnation) */
 #endif
     uint8_t sg_begin_scope[32];
-    uint8_t sg_guard[NP_GUARD_HEAD + 8 * (NP_MAX_OLD_EPOCHS + 1)];
+    uint8_t sg_guard[NP_GUARD_MAX];
     uint8_t sg_blamed[GZ_SIGN_MAX_PARTICIPANTS * 33];
     uint8_t sg_keys[GZ_SIGN_MAX_PARTICIPANTS][33];
     gz_tree_participant_t sg_parts[GZ_SIGN_MAX_PARTICIPANTS];
@@ -1573,6 +1584,11 @@ const uint8_t *gz_fd_exposed_of_funding(const gz_node_t *c, const uint8_t scope[
 /* The member's round a funding report resolves (fd_report's choice): 1 and its identifier, or 0. */
 int gz_fd_report_round(const gz_node_t *c, const gz_fund_report_t *rep, uint8_t id[32]);
 size_t np_guard_for_round(gz_node_t *c, uint8_t *buf);
+/* B9b: the guard record for the batch of a payout_index record (journal.md 8.3): `index` handed out, a new
+ * counter. `buf` holds NP_GUARD_MAX bytes. */
+size_t np_guard_for_payout(gz_node_t *c, uint32_t index, uint8_t *buf);
+/* B9b: payout_high raised to `high`, and the payout floor to one past it. */
+void np_payout_high_raise(gz_node_t *c, uint32_t high);
 /* The zero-balance gate (zbgate.c; safety-rule.md 12): put every change to what this member is owed in factory
  * `funding` of lobby `scope` (owed_held now, owed_new after) to it first, and make the change only on GZ_ZB_OK.
  * The profile is derived again from the held round's bytes on each call (to *profile when not NULL); a round

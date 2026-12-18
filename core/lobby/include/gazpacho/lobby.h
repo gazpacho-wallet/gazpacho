@@ -149,8 +149,14 @@ typedef struct {
      * at the seat's first ready in a design-2 lobby and after a duplicate claim (reason 130), never in an
      * INTERIM lobby. 1, or 0: none now, and no ready is made. NULL: a design-2 lobby is never readied for. */
     int (*payout_take)(void *ctx, uint32_t *index, uint8_t script[34]);
+    /* Member, B9b (journal.md 8.3; d2-open.md 3.1 M-a): the guard record that goes in the batch of the
+     * payout_index record of `index`, its payout_high at least `index`: its type in *type and its bytes in
+     * `buf` (at most `cap`, GZ_LOBBY_GUARD_MAX); the length, or 0: none can be made now, and no ready is
+     * made. NULL: the batch carries no guard (the lobby library's own tests; the node always sets it). */
+    size_t (*payout_guard)(void *ctx, uint32_t index, uint32_t *type, uint8_t *buf, size_t cap);
     void *ctx;
 } gz_lobby_crypto_t;
+#define GZ_LOBBY_GUARD_MAX 256u
 
 /* ---------------------------------------------------- terms (core/tree) */
 

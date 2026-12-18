@@ -302,6 +302,11 @@ NAMED = [
      "if (take && m->payout_pending) {", "if (take && 0) {"),
     ("member.c", "d2: an index of 2^31 or more taken",
      "pidx >= GZ_LOBBY_PAYOUT_INDEX_END || !gz_la_payout_form(ps)", "!gz_la_payout_form(ps)"),
+    # B9b: the guard's payout_high in the payout_index batch (test_lobby_d2 test_payout_guard)
+    ("member.c", "b9b: the guard left out of the payout_index batch",
+     "        if (glen) {\n            recs[n].type = gtype;", "        if (0) {\n            recs[n].type = gtype;"),
+    ("member.c", "b9b: a ready without the guard the port refused",
+     "!(glen = m->crypto.payout_guard(m->crypto.ctx, pidx, &gtype, gd, sizeof gd)))", "!(glen = m->crypto.payout_guard(m->crypto.ctx, pidx, &gtype, gd, sizeof gd)) && 0)"),
     ("member.c", "no index: asked again every 5 s, no back-off",
      "m->payout_again_ms = !m->payout_again_ms ? GZ_LOBBY_PAYOUT_AGAIN_MS", "m->payout_again_ms = 1 ? GZ_LOBBY_PAYOUT_AGAIN_MS"),
     ("member.c", "restore: an index of 2^31 or more",

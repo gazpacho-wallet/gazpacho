@@ -203,12 +203,21 @@ def run(exe, work, rt):
               "%s: the host saved no tier result and no round_completed: nothing combined or released" % name)
         w.clean(name)
 
-        # 2: a restart keeps the index and the script.
+        # 2: a restart keeps the index and the script. rev286a M-1: m1's receive mark is lost (an import or a
+        # restore on a new device): the node tells the payout floor at load, one past the index it took.
         name = "2 restart"
+        mark = os.path.join(w.work, "m1", "receive.gzm")
+        check(os.path.exists(mark), "%s: m1 kept a receive mark" % name)
+        if os.path.exists(mark):
+            os.remove(mark)
         h = w.host(*tick)
         check(started(h), "%s: the host starts again" % name)
+        check(h.wait_for(r"payout-floor-told next=0\b", timeout=30) is not None,
+              "%s: the host's node tells its wallet the payout floor at load (none: 0)" % name)
         m1 = member(w, "m1", tick)
         check(started(m1), "%s: m1 starts again on its folder" % name)
+        check("m1" in idx and m1.wait_for(r"payout-floor-told next=%d\b" % (idx.get("m1", -2) + 1), timeout=30)
+              is not None, "%s: m1's node tells the floor one past its payout index, its receive mark lost" % name)
         m1.wait_for(r"$^", timeout=8)
         check(not has(m1, r"payout-index-take") and not has(m1, r"payout-index scope="),
               "%s: m1 takes and saves no new index" % name)

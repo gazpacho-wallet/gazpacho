@@ -720,12 +720,17 @@ static void e64_shape(const char *name, const uint8_t *lv, size_t nlv, unsigned 
     h_free(&h);
 }
 
-static void test_e64_items(void)
+static void test_e64_items_8(void)
 {
-    static const uint8_t L8[2] = {8, 3}, L2[1] = {3};
+    static const uint8_t L8[2] = {8, 3};
     /* shape [8] with #215's kickoff payouts: section 3's 498 items, 185 tree transactions, 1,394 slots, the
      * deepest member 14 items and 176 slots, the host's round_all_nonces 1,476,224 bytes in the model */
     e64_shape("[8]", L8, 2, 498, 185, 1394, 14, 176, 1476224u);
+}
+
+static void test_e64_items_binary(void)
+{
+    static const uint8_t L2[1] = {3};
     /* the largest shape at 64 (no interior level, binary): 510 items and 191 tree transactions (T_max), and
      * the every-shape table's most slots (1,662) and most items of a member (18); 2,309,760 bytes */
     e64_shape("binary", L2, 1, 510, 191, 1662, 18, 276, 2309760u);
@@ -856,23 +861,43 @@ static void test_e_items_ceiling(void)
     h_free(&h);
 }
 
+/* The items' cases, one CTest entry each (CMakeLists.txt registers signing_wide_items_<case> for every name
+ * in this line, read from this file): in one piece "items" took 46 minutes under valgrind, longer than any
+ * other test. "items" (and no argument) runs every case. Keep the list on one line. */
+static const char *const ITEMS_CASES[] = {"items-e64-8", "items-e64-binary", "items-slots", "items-ceiling"};
+static unsigned g_sections_run;
+/* Whether to run section `name`. An items case that is not in ITEMS_CASES would have no CTest entry and so
+ * never run: every run fails then, whatever its argument. */
+static int section(int argc, char **argv, const char *name)
+{
+    if (strncmp(name, "items-", 6) == 0) {
+        int listed = 0;
+        for (size_t i = 0; i < sizeof ITEMS_CASES / sizeof ITEMS_CASES[0]; i++) listed |= strcmp(name, ITEMS_CASES[i]) == 0;
+        CHECK(listed);
+    }
+    int on = argc < 2 || strcmp(argv[1], name) == 0 || (strncmp(name, "items-", 6) == 0 && strcmp(argv[1], "items") == 0);
+    g_sections_run += (unsigned)on;
+    return on;
+}
+
 int main(int argc, char **argv)
 {
     /* sections: "participants" (the 65-participant round, sets and refusals), "items" (E-64 at 498 and 510
-     * items, E-SLOTS, a round of exactly I items); none: both */
-    int part = argc < 2 || strcmp(argv[1], "participants") == 0, items = argc < 2 || strcmp(argv[1], "items") == 0;
+     * items, E-SLOTS, a round of exactly I items) or one of its four cases; none: all */
     setvbuf(stdout, NULL, _IONBF, 0);
-    if (part) {
+    if (section(argc, argv, "participants")) {
         test_wide_round();
         test_wide_blamed();
         test_wide_excused();
         test_wide_refused();
     }
-    if (items) {
-        test_e64_items();
-        test_e_slots();
-        test_e_items_ceiling();
-    }
+    if (section(argc, argv, "items-e64-8")) test_e64_items_8();
+    if (section(argc, argv, "items-e64-binary")) test_e64_items_binary();
+    if (section(argc, argv, "items-slots")) test_e_slots();
+    if (section(argc, argv, "items-ceiling")) test_e_items_ceiling();
+    /* an unknown argument, or a listed case with no section of its own, ran nothing: a failure, not a pass */
+    printf("  sections run: %u\n", g_sections_run);
+    CHECK(g_sections_run >= 1);
     printf("  illegal-argument callbacks: %d\n", g_illegal);
     CHECK(g_illegal == 0);
     if (g_ctx) secp256k1_context_destroy(g_ctx);
