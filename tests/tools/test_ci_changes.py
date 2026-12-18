@@ -168,8 +168,16 @@ with tempfile.TemporaryDirectory() as tmp:
 # Scripts that read documents but run only in jobs every merge group still
 # runs (handbook, no addresses, signer boundary), never under ctest.
 CHEAP_ONLY = {"tools/build-handbook.py", "tools/check-milestone-marks.py", "tools/check-tags.py"}
-JOIN = re.compile(r"""["'](spec|docs|specs)["']\s*,\s*["']([^"']+)["']""")
+# A joined path's next part is one path component (letters, digits, _ . -), so
+# out("docs", "documents only", ...) is not taken for docs/documents only.
+JOIN = re.compile(r"""["'](spec|docs|specs)["']\s*,\s*["']([A-Za-z0-9_.-]+)["']""")
 LIT = re.compile(r"""["']((?:spec|docs|specs)/[A-Za-z0-9_./-]+\.[A-Za-z]+)["']""")
+joined = lambda s: {m.group(1) + "/" + m.group(2) for m in JOIN.finditer(s)}
+check(joined('os.path.join(ROOT, "spec", "journal.md")') == {"spec/journal.md"}, "scan: a joined path is found")
+check(joined("os.path.join(d, 'docs', 'notes', 'signer.md')") == {"docs/notes"}, "scan: a joined path in single quotes is found")
+check(joined('out("docs", "documents only", interface="false")') == set(), "scan: a mode name and a message are not a path")
+check(joined('out("docs", "documents only")\nos.path.join(r, "spec", "messages.md")') == {"spec/messages.md"},
+      "scan: a message beside a real path leaves only the path")
 CMAKE = re.compile(r"\$\{[A-Za-z0-9_]+\}/((?:spec|docs|specs)/[^\s)\"]+|[^\s)\"]*\.md)\b")
 tracked = subprocess.run(["git", "-C", ROOT, "ls-files"], capture_output=True, text=True).stdout.split()
 check(len(tracked) > 100, "the scan sees the tree's files")
