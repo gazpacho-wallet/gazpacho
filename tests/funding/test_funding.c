@@ -1834,6 +1834,86 @@ static void test_member_late_too_late(void)
     }
 }
 
+/* A burial after the deadline, with the engine's depth above the member's B (RULE:MEMBER_DEPTH: burial 6, B 3).
+ * C11 counts the funding buried at B confirmations and judges a late one by its late branch; the engine counts it
+ * buried only at its own depth, and judges a late one by its own late branch, the seat first (safety-rule.md C11,
+ * section 2). Between the two depths the funding is seen late but not yet buried: no verdict may be live then, and
+ * once buried at the engine's depth the late branch decides: funded, not live (left, or not held), or live late. */
+static void test_member_late_depth_above_b(void)
+{
+    /* which: 0 seat closed, whole tree held; 1 seat open, whole tree not held; 2 seat open, held */
+    for (int which = 0; which < 3; which++) {
+        ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+        uint8_t tx[400];
+        size_t len;
+        gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len);   /* exit B 3, deadline 1036 */
+        gz_event_t e;
+        int why = -1, live = 0;
+        t->f.cfg.burial = 6;
+        t->h.seat_closed = which == 0;
+        if (which == 1) a.whole_tree = 0;
+        CHECK(a.exit.B == 3 && gz_exit_leave_by(a.end_height, a.own_depth, (uint32_t)a.own_depth + 3, &a.exit) > 1046);
+        ft_reset(t);
+        CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
+        e = ev_tip(1001);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        drain(t);
+        CHECK(t->h.n == 0);
+        /* Confirmed at 1040: B deep at 1042, the engine's depth at 1045, both past the deadline. */
+        for (uint32_t n = 1; n < 6; n++) {
+            e = ev_conf(a.funding.txid, n, 1040);
+            CHECK(ft_ev(t, &e) == GZ_OK);
+            drain(t);
+            for (size_t i = 0; i < t->h.n; i++) live |= t->h.r[i].kind == GZ_FUND_R_LIVE || t->h.r[i].kind == GZ_FUND_R_FUNDED_LATE;
+            live |= gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_LIVE;
+        }
+        CHECK(!live);   /* not buried at the engine's depth: no live verdict, on time or late */
+        CHECK(last_status(t, a.funding.txid, NULL) != GZ_FUND_ST_LIVE && last_status(t, a.funding.txid, NULL) != GZ_FUND_ST_LIVE_LATE);
+        if (which == 1)   /* C11: seen late without the whole tree, abandoned (G-1); never live */
+            CHECK(t->h.n == 1 && t->h.r[0].kind == GZ_FUND_R_ABANDONED &&
+                  gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_ABANDONED);
+        else
+            CHECK(t->h.n == 0 && gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_OPEN);
+        /* Buried at the engine's depth: the late branch. */
+        e = ev_conf(a.funding.txid, 6, 1040);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        drain(t);
+        CHECK(t->h.n >= 1);
+        if (which == 2) {
+            CHECK(t->h.r[t->h.n - 1].kind == GZ_FUND_R_FUNDED_LATE);
+            CHECK(last_status(t, a.funding.txid, &why) == GZ_FUND_ST_LIVE_LATE && why == 0);
+            CHECK(gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_LIVE);
+        } else {
+            int want = which == 0 ? GZ_FUND_NL_LEFT : GZ_FUND_NL_NOT_HELD;
+            CHECK(t->h.r[t->h.n - 1].kind == GZ_FUND_R_NOT_LIVE && t->h.r[t->h.n - 1].why == want);
+            CHECK(last_status(t, a.funding.txid, &why) == GZ_FUND_ST_NOT_LIVE && why == want);
+            CHECK(gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_DEAD);
+        }
+        free(t);
+    }
+    {   /* The boundary: buried at the engine's depth exactly at the deadline is on time, live at B as before. */
+        ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+        uint8_t tx[400];
+        size_t len;
+        gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len);
+        gz_event_t e;
+        int why = -1;
+        t->f.cfg.burial = 6;
+        t->h.seat_closed = 1;   /* on time: the seat is not the question */
+        ft_reset(t);
+        CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
+        e = ev_tip(1001);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        drain(t);
+        e = ev_conf(a.funding.txid, 3, 1031);   /* the engine's depth at 1036, the deadline */
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        drain(t);
+        CHECK(t->h.n == 1 && t->h.r[0].kind == GZ_FUND_R_LIVE);
+        CHECK(last_status(t, a.funding.txid, &why) == GZ_FUND_ST_LIVE && why == 0);
+        free(t);
+    }
+}
+
 static void test_member_shared_input(void)
 {
     /* Two attempts of one lobby share input 0 (H11): one watch for it. */
@@ -3831,6 +3911,7 @@ int main(void)
     test_member();
     test_tree_profile_c4();
     test_member_late_too_late();
+    test_member_late_depth_above_b();
     test_member_shared_input();
     test_member_table_full();
     test_member_evict();
