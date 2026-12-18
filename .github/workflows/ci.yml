@@ -7,8 +7,9 @@ on:
   # The merge queue: every required check runs on the queue's merge commit,
   # heavy tier included.
   merge_group:
-  # Nightly, heavy tier, on main; nightly.yml starts the same full run on the
-  # other long-lived branches.
+  # Nightly, heavy tier, on main. (nightly.yml, which started the same run on
+  # integration-slice1 and composite-p6a, was removed on 2026-12-18: both are
+  # fully merged into main and were 1,100 to 1,600 commits behind it.)
   schedule:
     - cron: "23 2 * * *"
   # Called by ci-label.yml when full-ci or signer-boundary-growth is added
@@ -655,7 +656,7 @@ jobs:
     # timeout.
     timeout-minutes: 75
     # Heavy tier (docs/notes/ci.md, "Tiers"): the merge queue, main, the
-    # nightly run (which also covers integration-slice1 and composite-p6a), a
+    # nightly run, a
     # dispatch with tier=full, and pull requests labelled full-ci. Pull
     # requests into the long-lived feature branches run the fast tier only:
     # the heavy tier runs on those branches nightly and in the merge queue
