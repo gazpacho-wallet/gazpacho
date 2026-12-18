@@ -45,6 +45,9 @@ typedef struct {
     secp256k1_musig_secnonce sec;        /* SECRET, memory only, wiped when used */
 } sg_ritem_t;
 
+/* Row 170, R170-2's test hook (round.c, GZ_SG_TEST_HOOKS builds only): the operation that fires it. */
+enum { SG_AT_OPEN = 1, SG_AT_NONCE, SG_AT_PARTIAL };
+
 /* An open round (round.c; signer-process.md 5.4). */
 typedef struct {
     int used;
@@ -56,6 +59,7 @@ typedef struct {
     uint8_t input0[36];                  /* the funding transaction's input 0 (5.11, C7) */
     uint32_t first, n;                   /* its items: sg->ritems[first .. first + n) */
     int recorded;                        /* its C7/C10 record is held */
+    uint32_t tip;                        /* a member's tip at open: the floor rises to it at the first partial (C5) */
 } sg_round_t;
 
 /* C7 and C10 (5.11): a creation round this signer partially signed, in
@@ -207,6 +211,7 @@ struct gz_signer {
     uint8_t round_digest[GZ_SIGN_MAX_ITEMS][32], round_tweak[GZ_SIGN_MAX_ITEMS][32];
 #ifdef GZ_SG_TEST_HOOKS
     int test_poison_partial;             /* R170-2: the next partial passes a zeroed session (tests only) */
+    int test_illegal_at;                 /* R170-2: fire one callback, its 0 unread, in this operation (round.c) */
 #endif
 };
 
@@ -259,6 +264,8 @@ int sg_rec_other(const gz_signer_t *sg, const uint8_t funding_txid[32], uint32_t
  * commits to (C8a): its version, current digest and payout script, when the records decode as a ready of
  * the slot's scope naming the slot's own factory key */
 void sg_ready_record(sg_slot_t *s, const uint8_t *records, size_t len);
+/* C5's plausibility ceiling (round.c): 1 and *ceiling, or *none on regtest; 0 with no clock or network. */
+int sg_tip_ceiling(const gz_signer_t *sg, uint32_t *ceiling, int *none);
 
 /* 1. scope = the outer digest of `outer`, which must be `scope`; 2. the host key from those terms, both
  * terms signatures and the proposal's record 240 under it; a round_propose of that scope. `bad` on any

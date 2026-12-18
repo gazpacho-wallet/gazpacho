@@ -41,6 +41,7 @@
 
 static secp256k1_context *ctx;
 static gz_tree_crypto_t CR;
+static uint32_t PTIP = TIP;      /* the tip the host's builder places a new proposal's E from */
 #define PIDX 7u                  /* each member's payout index: record 64 holds its wallet's script there */
 static uint8_t PSCR[NM][34];
 
@@ -300,7 +301,7 @@ static void prop_build(prop_t *P, const terms_t *t, const uint8_t host_f[33], co
     P->p.sigs_due_ms = 30000;
     memset(&h, 0, sizeof h);
     h.outer = &t->o;
-    h.tip = TIP;
+    h.tip = PTIP;
     h.consts = gz_exit_signet();
     h.funding_deadline_blocks = 36;
     h.payout_scripts = (const uint8_t(*)[34])P->scripts;
@@ -992,19 +993,6 @@ static void member_inputs(void)
     gz_sg_round_close(M[0].sg, h);
     CHECK(M[0].sg->tip_floor == TIP);   /* never lowered */
     in.tip = TIP;
-    /* C5: the plausibility ceiling, from the signet genesis at one block a minute (white box: the network and
-     * clock of a running signer changed) */
-    M[0].sg->cfg.network = GZW_NET_SIGNET;
-    M[0].sg->cfg.clock.now_ms = NULL;
-    REFUSED(&M[0], &in, GZ_SG_E_ROUND);             /* no clock: no ceiling, refused */
-    M[0].sg->cfg.clock.now_ms = now_fn;
-    NOW_S = 1598918400ull + 60ull * TIP - 1;         /* ceiling TIP - 1 */
-    REFUSED(&M[0], &in, GZ_SG_E_ROUND);
-    NOW_S += 1;                                      /* ceiling TIP */
-    CHECK(open_on(&M[0], &in, &h) == GZ_SG_OK);
-    gz_sg_round_close(M[0].sg, h);
-    M[0].sg->cfg.network = GZW_NET_REGTEST;
-    M[0].sg->cfg.clock.now_ms = NULL;
     /* C8: a request narrows the signer's conditions, never widens them */
     memset(&cond, 0, sizeof cond);
     in.cond = &cond;
@@ -1032,6 +1020,282 @@ static void member_inputs(void)
     CHECK(ready_sign(&M[0], &TA, 1, TA.cd, PSCR[0]) == GZ_SG_OK);
     CHECK(open_on(&M[0], &in, &h) == GZ_SG_OK);
     gz_sg_round_close(M[0].sg, h);
+    /* C8a (fix round 1 L-1): a later kind 22 that records nothing (it names another factory key, or is too
+     * long to decode) still replaces the last ready; the round on the older ready is refused */
+    CHECK(ready_as(&M[0], &TA, 1, TA.cd, PSCR[0], M[1].factory) == GZ_SG_OK);
+    REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+    CHECK(ready_sign(&M[0], &TA, 1, TA.cd, PSCR[0]) == GZ_SG_OK);
+    CHECK(open_on(&M[0], &in, &h) == GZ_SG_OK);
+    gz_sg_round_close(M[0].sg, h);
+    {
+        static uint8_t big[600];
+        sg_slot_t *sl = sg_find(M[0].sg, TA.od);
+        uint8_t sig[64];
+        big[0] = 101;                                /* one odd record of 596 bytes: well formed, too long to keep */
+        big[1] = 0xfd;
+        big[2] = (uint8_t)(596 >> 8);                /* BigSize: big-endian */
+        big[3] = (uint8_t)(596 & 0xff);
+        CHECK(sl && sl->have_ready);
+        CHECK(gz_sg_sign_envelope(M[0].sg, GZ_SG_KEY_CONTRIBUTION, TA.od, GZ_KIND_READY, big, sizeof big, sig) ==
+              GZ_SG_OK);
+        CHECK(sl && !sl->have_ready);
+        REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+    }
+    CHECK(ready_sign(&M[0], &TA, 1, TA.cd, PSCR[0]) == GZ_SG_OK);
+    CHECK(open_on(&M[0], &in, &h) == GZ_SG_OK);
+    gz_sg_round_close(M[0].sg, h);
+}
+
+/* ---- C5: the plausibility ceiling, a checkpoint per network (D-s1a1-4; fix round 1) ----
+ * White box: the network and clock of a running signer changed. The signer's checkpoints, restated. */
+#define CP_SIGNET_H 330000u
+#define CP_SIGNET_T 1794172626ull
+#define CP_SIGNET_S 150u
+#define CP_T4_H 160000u
+#define CP_T4_T 1794198924ull
+#define CP_T4_S 60u
+
+/* A proposal of PX placed from tip `tip`, at that tip, on member 0 under network `net`. */
+static gz_sg_err_t open_at(gzw_network net, uint32_t tip, const char *fund)
+{
+    gz_sg_round_in_t in;
+    gz_sg_round_t h = 0;
+    gz_sg_err_t e;
+    st_t b = st_of(&M[0]), a;
+    PTIP = tip;
+    px_honest(fund);
+    PTIP = TIP;
+    px_seal();
+    in = rin(&TA, &PX, DX, tip);
+    M[0].sg->cfg.network = net;
+    e = open_on(&M[0], &in, &h);
+    if (e == GZ_SG_OK) gz_sg_round_close(M[0].sg, h);
+    a = st_of(&M[0]);
+    CHECK(st_same(&b, &a));   /* an open moves nothing, the floor included */
+    return e;
+}
+
+static void tip_ceiling(void)
+{
+    gz_sg_round_in_t in;
+    px_honest("funding C");
+    px_seal();
+    in = rin(&TA, &PX, DX, TIP);
+    M[0].sg->cfg.network = GZW_NET_SIGNET;
+    M[0].sg->cfg.clock.now_ms = NULL;
+    REFUSED(&M[0], &in, GZ_SG_E_ROUND);              /* no clock: no ceiling, refused */
+    M[0].sg->cfg.clock.now_ms = now_fn;
+    NOW_S = 1;                                       /* a clock before the checkpoint: its height */
+    CHECK(open_at(GZW_NET_SIGNET, CP_SIGNET_H, "funding C0") == GZ_SG_OK);
+    CHECK(open_at(GZW_NET_SIGNET, CP_SIGNET_H + 1, "funding C1") == GZ_SG_E_ROUND);
+    /* signet: 100 blocks over the checkpoint once 100 x 150 s have passed, not a second before */
+    NOW_S = CP_SIGNET_T + 100ull * CP_SIGNET_S - 1;
+    CHECK(open_at(GZW_NET_SIGNET, CP_SIGNET_H + 100, "funding C2") == GZ_SG_E_ROUND);
+    NOW_S += 1;
+    CHECK(open_at(GZW_NET_SIGNET, CP_SIGNET_H + 100, "funding C2") == GZ_SG_OK);
+    /* testnet4 and testnet3 (the ceiling itself: under another network the member's payout script, from
+     * its wallet's path, is not the one its ready names): testnet4 one block a minute from its checkpoint,
+     * testnet3 from its genesis */
+    {
+        uint32_t c = 0;
+        int none = 1;
+        M[0].sg->cfg.network = GZW_NET_TESTNET4;
+        NOW_S = CP_T4_T + 100ull * CP_T4_S - 1;
+        CHECK(sg_tip_ceiling(M[0].sg, &c, &none) && !none && c == CP_T4_H + 99);
+        NOW_S += 1;
+        CHECK(sg_tip_ceiling(M[0].sg, &c, &none) && !none && c == CP_T4_H + 100);
+        NOW_S = 1;
+        CHECK(sg_tip_ceiling(M[0].sg, &c, &none) && !none && c == CP_T4_H);
+        M[0].sg->cfg.network = GZW_NET_TESTNET;
+        NOW_S = 1296688602ull + 60ull * TIP - 1;
+        CHECK(sg_tip_ceiling(M[0].sg, &c, &none) && !none && c == TIP - 1);
+        NOW_S = 1797578368ull;
+        CHECK(sg_tip_ceiling(M[0].sg, &c, &none) && !none && c == (uint32_t)((1797578368ull - 1296688602ull) / 60u));
+        CHECK(c > 5417424u);                         /* above testnet3's real tip that day */
+        M[0].sg->cfg.network = GZW_NET_SIGNET;
+        CHECK(sg_tip_ceiling(M[0].sg, &c, &none) && !none && c == 352704u);
+        M[0].sg->cfg.network = GZW_NET_REGTEST;
+        CHECK(sg_tip_ceiling(M[0].sg, &c, &none) && none);
+        M[0].sg->cfg.network = (gzw_network)99;
+        CHECK(!sg_tip_ceiling(M[0].sg, &c, &none));
+    }
+    /* a realistic clock: signet on 2026-12-18, its real tip that day (335,698) signs; the ceiling is
+     * 330,000 + 3,405,742 s / 150 = 352,704, so one false tip of 352,705 is refused and moves nothing */
+    NOW_S = 1797578368ull;
+    CHECK(open_at(GZW_NET_SIGNET, 335698u, "funding C4") == GZ_SG_OK);
+    CHECK(open_at(GZW_NET_SIGNET, 352705u, "funding C5") == GZ_SG_E_ROUND);
+    CHECK(open_at(GZW_NET_SIGNET, 352704u, "funding C6") == GZ_SG_OK);
+    CHECK(M[0].sg->tip_floor == TIP);
+    M[0].sg->cfg.network = GZW_NET_REGTEST;
+    M[0].sg->cfg.clock.now_ms = NULL;
+}
+
+/* ---- C8: a request only narrows the signer's own conditions (D-s1a1-5, fix round 1 H-1) ---- */
+
+/* The signer's own conditions, as the library's defaults are documented (signer/round.c, cond_of). */
+static void cond_defaults(gz_tree_conditions_t *c)
+{
+    memset(c, 0, sizeof *c);
+    c->exit = gz_exit_signet();
+    c->funding_deadline_blocks = 36;
+    c->end_window = 6;
+    c->max_tree_feerate = 1000;   /* party_init's max_feerate */
+    c->min_tree_feerate = 100;
+    c->min_lstock_delay = c->max_lstock_delay = GZ_TREE_LSTOCK_DEFAULT;
+    c->min_members = 1;
+    c->max_members = GZ_TREE_MAX_MEMBERS;
+}
+
+/* Record 24's design-2 upper bound on E at `tip` under the signer's own conditions, computed here and
+ * confirmed with core/tree's own bound (E accepted, E + 1 END_HIGH). */
+static uint32_t end_high(const terms_t *t, uint32_t tip)
+{
+    gz_tree_params_t prm;
+    gz_tree_conditions_t c;
+    uint32_t e;
+    cond_defaults(&c);
+    CHECK(gz_tree_params_rule(&t->o, NM, GZ_TREE_PROFILE_D2, GZ_TREE_SPARE_RULE_1, &prm) == GZ_TREE_P_OK);
+    e = tip + c.funding_deadline_blocks + t->o.lifetime_blocks + t->o.winddown_blocks + (c.exit.B - 1) +
+        (prm.D + 3u) * c.exit.A + c.exit.M + GZ_TREE_LSTOCK_DEFAULT + 6u;
+    CHECK(gz_tree_d2_end_height(e, tip, prm.D, GZ_TREE_LSTOCK_DEFAULT, &t->o, &c) == GZ_CHK_OK);
+    CHECK(gz_tree_d2_end_height(e + 1, tip, prm.D, GZ_TREE_LSTOCK_DEFAULT, &t->o, &c) == GZ_CHK_C8_END_HIGH);
+    return e;
+}
+
+/* PX on fresh funding `fund` with end height `e`: the host's own builder places E from a tip it claims
+ * (`e` less the builder's own distance), so every record, record 44 included, is consistent; host-signed. */
+static void px_end(const char *fund, uint32_t e)
+{
+    uint32_t off;
+    PTIP = TIP;
+    px_honest(fund);
+    off = PX.p.end_height - TIP;
+    PTIP = e - off;
+    px_honest(fund);
+    PTIP = TIP;
+    CHECK(PX.p.end_height == e);
+    px_seal();
+}
+
+enum {
+    CF_MIN_OWN, CF_MAX_FEE, CF_MIN_LSTOCK, CF_MAX_LSTOCK, CF_MIN_MEMBERS, CF_MAX_MEMBERS, CF_A, CF_B, CF_M,
+    CF_M_HOST, CF_DEADLINE, CF_WINDOW, CF_MIN_FEE, CF_ALL, CF_N
+};
+static const char *const CF_NAME[CF_N] = {"min_own_channel_sat", "max_tree_feerate", "min_lstock_delay",
+                                          "max_lstock_delay", "min_members", "max_members", "exit.A", "exit.B",
+                                          "exit.M", "exit.M_host", "funding_deadline_blocks", "end_window",
+                                          "min_tree_feerate", "every field"};
+
+/* A request that widens field f as far as it goes the loose way: for the end height's own constants, the
+ * values that move record 24's upper bound past `over` blocks (core/tree's END_HIGH grows with A, B, M and
+ * the funding deadline); for every other field its loosest value. */
+static void cond_wide(gz_tree_conditions_t *c, int f, uint32_t over)
+{
+    gz_exit_consts_t x = gz_exit_signet();
+    if (f != CF_ALL) memset(c, 0, sizeof *c);
+    switch (f) {
+    case CF_MIN_OWN: c->min_own_channel_sat = 0; break;
+    case CF_MAX_FEE: c->max_tree_feerate = 1000000; break;
+    case CF_MIN_LSTOCK: c->min_lstock_delay = 1; break;
+    case CF_MAX_LSTOCK: c->max_lstock_delay = 0xffff; break;
+    case CF_MIN_MEMBERS: c->min_members = 0; break;
+    case CF_MAX_MEMBERS: c->max_members = 0xffffffffu; break;
+    case CF_A: c->exit.A = x.A + over; break;
+    case CF_B: c->exit.B = x.B + over; break;
+    case CF_M: c->exit.M = x.M + over; break;
+    case CF_M_HOST: c->exit.M_host = 0; break;
+    case CF_DEADLINE: c->funding_deadline_blocks = 36 + over; break;
+    case CF_WINDOW: c->end_window = 0xffffffffu; break;
+    case CF_MIN_FEE: c->min_tree_feerate = 0; break;
+    case CF_ALL:
+        memset(c, 0, sizeof *c);
+        for (int g = 0; g < CF_ALL; g++) {
+            gz_tree_conditions_t one;
+            cond_wide(&one, g, over);
+            if (g == CF_MIN_OWN) c->min_own_channel_sat = one.min_own_channel_sat;
+            if (g == CF_MAX_FEE) c->max_tree_feerate = one.max_tree_feerate;
+            if (g == CF_MIN_LSTOCK) c->min_lstock_delay = one.min_lstock_delay;
+            if (g == CF_MAX_LSTOCK) c->max_lstock_delay = one.max_lstock_delay;
+            if (g == CF_MIN_MEMBERS) c->min_members = one.min_members;
+            if (g == CF_MAX_MEMBERS) c->max_members = one.max_members;
+            if (g == CF_A) c->exit.A = one.exit.A;
+            if (g == CF_B) c->exit.B = one.exit.B;
+            if (g == CF_M) c->exit.M = one.exit.M;
+            if (g == CF_M_HOST) c->exit.M_host = one.exit.M_host;
+            if (g == CF_DEADLINE) c->funding_deadline_blocks = one.funding_deadline_blocks;
+            if (g == CF_WINDOW) c->end_window = one.end_window;
+            if (g == CF_MIN_FEE) c->min_tree_feerate = one.min_tree_feerate;
+        }
+        break;
+    default: break;
+    }
+}
+
+/* A request narrower than the signer's own value in field f, which the honest round PX does not meet. */
+static int cond_narrow(gz_tree_conditions_t *c, int f)
+{
+    gz_exit_consts_t x = gz_exit_signet();
+    memset(c, 0, sizeof *c);
+    switch (f) {
+    case CF_MIN_OWN: c->min_own_channel_sat = CHAN_T1D2 + 1; return 1;
+    case CF_MAX_FEE: c->max_tree_feerate = 99; return 1;
+    case CF_MIN_LSTOCK: c->min_lstock_delay = GZ_TREE_LSTOCK_DEFAULT + 1; return 1;
+    case CF_MAX_LSTOCK: c->max_lstock_delay = GZ_TREE_LSTOCK_DEFAULT - 1; return 1;
+    case CF_MIN_MEMBERS: c->min_members = NM + 1; return 1;
+    case CF_MAX_MEMBERS: c->max_members = NM - 1; return 1;
+    case CF_A: c->exit.A = x.A + 200; return 1;    /* END_LOW */
+    case CF_B: c->exit.B = x.B + 2000; return 1;   /* END_LOW */
+    case CF_M: c->exit.M = x.M + 2000; return 1;   /* END_LOW */
+    case CF_M_HOST: c->exit.M_host = GZ_EXIT_CLOSE_ANSWER_BLOCKS; return 1;   /* the close answer no longer fits */
+    case CF_MIN_FEE: c->min_tree_feerate = 101; return 1;
+    default: return 0;   /* the funding deadline and the end window narrow only INTERIM's checks (5.12) */
+    }
+}
+
+static void cond_narrows_only(void)
+{
+    gz_sg_round_in_t in;
+    gz_tree_conditions_t cond;
+    gz_sg_round_t h = 0;
+    uint32_t hi = end_high(&TA, TIP);
+    /* the control: E exactly at the signer's own upper bound signs, with and without a request */
+    px_end("funding W0", hi);
+    in = rin(&TA, &PX, DX, TIP);
+    CHECK(open_on(&M[0], &in, &h) == GZ_SG_OK);
+    gz_sg_round_close(M[0].sg, h);
+    memset(&cond, 0, sizeof cond);
+    in.cond = &cond;
+    CHECK(open_on(&M[0], &in, &h) == GZ_SG_OK);
+    gz_sg_round_close(M[0].sg, h);
+    /* a request narrower than the signer in each field refuses the honest round */
+    for (int f = 0; f < CF_ALL; f++) {
+        if (!cond_narrow(&cond, f)) continue;
+        st_t b = st_of(&M[0]), a;
+        gz_sg_err_t e = open_on(&M[0], &in, &h);
+        a = st_of(&M[0]);
+        if (e != GZ_SG_E_ROUND) printf("  narrowing %s: got %d\n", CF_NAME[f], (int)e);
+        CHECK(e == GZ_SG_E_ROUND && h == 0 && st_same(&b, &a));
+        if (e == GZ_SG_OK) gz_sg_round_close(M[0].sg, h);
+    }
+    /* one block past it, and 20,000 blocks past it: refused under the signer's own conditions, and under a
+     * request that widens any one field, or every field at once (H-1: a request only narrows) */
+    for (int k = 0; k < 2; k++) {
+        uint32_t over = k == 0 ? 1u : 20000u;
+        px_end(k == 0 ? "funding W1" : "funding W2", hi + over);
+        in = rin(&TA, &PX, DX, TIP);
+        REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+        in.cond = &cond;
+        for (int f = 0; f < CF_N; f++) {
+            st_t b = st_of(&M[0]), a;
+            cond_wide(&cond, f, over);
+            h = 0;
+            gz_sg_err_t e = open_on(&M[0], &in, &h);
+            a = st_of(&M[0]);
+            if (e != GZ_SG_E_ROUND) printf("  widening %s by %u: got %d\n", CF_NAME[f], (unsigned)over, (int)e);
+            CHECK(e == GZ_SG_E_ROUND && h == 0 && st_same(&b, &a));
+            if (e == GZ_SG_OK) gz_sg_round_close(M[0].sg, h);
+        }
+    }
 }
 
 /* ---- SP-10g: the host's own steps ---- */
@@ -1093,7 +1357,10 @@ static void one_tree_per_outpoint(void)
     in.payout_index = M[0].sg->cfg.sweep_index_cap;    /* P-4: no pin yet; the index within the cap */
     REFUSED(&M[0], &in, GZ_SG_E_SWEEP_DEST);
     in.payout_index = PIDX;
-    CHECK(open_on(&M[0], &in, &h) == GZ_SG_OK);         /* A4 refuses this */
+    /* Part 1's limit (D-s1a1-9; MT-69 stays): attempt 2 opens after a restart. Safe only while nothing
+     * calls these operations (part 2 wires them); piece A4 seals the records and flips this to
+     * GZ_SG_E_ROUND, and no member balance goes above the cap before it (MT-69 stays). */
+    CHECK(open_on(&M[0], &in, &h) == GZ_SG_OK);
     gz_sg_round_close(M[0].sg, h);
     /* C10 at the partial: both attempts open before either is signed; the first partial records its round,
      * the other's partial is refused, and its secret nonce is gone */
@@ -1148,22 +1415,94 @@ static void one_tree_per_outpoint(void)
 
 /* ---- C5: the floor rises with each round accepted, and never falls (member 1) ---- */
 
+/* One partial signature by member party p (participant k) on round handle h, item `nth` of those it shares
+ * with the host alone; the host's nonce made here (the member's partial reads only that it parses). */
+static gz_sg_err_t member_partial(party_t *p, uint8_t k, gz_sg_round_t h, int nth)
+{
+    uint8_t nn[2][66], att[64], ps[32], sk[32];
+    secp256k1_keypair kp;
+    secp256k1_pubkey pk;
+    secp256k1_musig_secnonce sn;
+    secp256k1_musig_pubnonce pn;
+    uint16_t j = 0xffff;
+    gz_sg_err_t e;
+    for (uint16_t i = 0; i < DA->n_items && j == 0xffff; i++)
+        if (DA->items[i].n_signers == 2 && DA->items[i].signers[1] == k && nth-- == 0) j = i;
+    if (j == 0xffff) return GZ_SG_E_ARG;
+    label32("a host nonce", sk);
+    if (!secp256k1_keypair_create(ctx, &kp, sk) || !secp256k1_keypair_pub(ctx, &pk, &kp) ||
+        !secp256k1_musig_nonce_gen(ctx, &sn, &pn, sk, sk, &pk, NULL, NULL, NULL) ||
+        !secp256k1_musig_pubnonce_serialize(ctx, nn[0], &pn))
+        return GZ_SG_E_ARG;
+    e = gz_sg_nonce(p->sg, h, j, nn[1], att);
+    if (e == GZ_SG_OK) e = gz_sg_partial(p->sg, h, j, (const uint8_t(*)[66])nn, 2, ps);
+    memset(&sn, 0, sizeof sn);
+    memset(&kp, 0, sizeof kp);
+    return e;
+}
+
 static void floor_rises(void)
 {
     gz_sg_round_in_t in = rin(&TA, &PA, DA, TIP + 10);
     gz_sg_round_t h = 0;
+    CHECK(M[1].sg->have_floor && M[1].sg->tip_floor == TIP);
+    /* opened at a higher tip and closed unsigned: the floor stays (D-s1a1-4) */
     CHECK(open_on(&M[1], &in, &h) == GZ_SG_OK);
     gz_sg_round_close(M[1].sg, h);
+    CHECK(M[1].sg->tip_floor == TIP);
+    /* its first partial raises the floor to the round's tip */
+    CHECK(open_on(&M[1], &in, &h) == GZ_SG_OK);
+    CHECK(M[1].sg->tip_floor == TIP);
+    CHECK(member_partial(&M[1], 2, h, 0) == GZ_SG_OK);
     CHECK(M[1].sg->tip_floor == TIP + 10);
+    gz_sg_round_close(M[1].sg, h);
     in.tip = TIP + 3;
     REFUSED(&M[1], &in, GZ_SG_E_ROUND);
     in.tip = TIP + 4;
     CHECK(open_on(&M[1], &in, &h) == GZ_SG_OK);
+    CHECK(member_partial(&M[1], 2, h, 0) == GZ_SG_OK);   /* signed at a lower tip: never lowered */
     gz_sg_round_close(M[1].sg, h);
     CHECK(M[1].sg->tip_floor == TIP + 10);
 }
 
 /* ---- row 170 (option (c)): the signer's own context and its illegal-argument callback ---- */
+
+/* The program's callback (option (b), program/main.c): report and return. */
+static uint32_t PROGRAM_ILLEGAL;
+static void program_illegal(const char *msg, void *data)
+{
+    (void)msg;
+    (void)data;
+    PROGRAM_ILLEGAL++;
+}
+
+/* The host's nonce for member 0's item j, made here (the member's partial reads only that it parses), in
+ * nn[0]; the member's own in nn[1] from gz_sg_nonce. */
+static gz_sg_err_t member_partial_nonce(party_t *p, gz_sg_round_t h, uint16_t j, uint8_t own[66])
+{
+    uint8_t att[64];
+    return gz_sg_nonce(p->sg, h, j, own, att);
+}
+
+static gz_sg_err_t member_partial_sign(party_t *p, gz_sg_round_t h, uint16_t j, const uint8_t own[66])
+{
+    uint8_t nn[2][66], ps[32], sk[32];
+    secp256k1_keypair kp;
+    secp256k1_pubkey pk;
+    secp256k1_musig_secnonce sn;
+    secp256k1_musig_pubnonce pn;
+    gz_sg_err_t e = GZ_SG_E_ARG;
+    label32("a host nonce", sk);
+    if (secp256k1_keypair_create(ctx, &kp, sk) && secp256k1_keypair_pub(ctx, &pk, &kp) &&
+        secp256k1_musig_nonce_gen(ctx, &sn, &pn, sk, sk, &pk, NULL, NULL, NULL) &&
+        secp256k1_musig_pubnonce_serialize(ctx, nn[0], &pn)) {
+        memcpy(nn[1], own, 66);
+        e = gz_sg_partial(p->sg, h, j, (const uint8_t(*)[66])nn, 2, ps);
+    }
+    memset(&sn, 0, sizeof sn);
+    memset(&kp, 0, sizeof kp);
+    return e;
+}
 
 static void row_170(void)
 {
@@ -1171,24 +1510,48 @@ static void row_170(void)
     gz_sg_round_t h0 = 0, h1 = 0;
     uint8_t nonces[2][66], att[64], ps[32];
     uint32_t c0;
-    uint16_t j = 0xffff;
-    /* R170-1: the signer's context is its own, not the caller's; its callback counts */
+    uint16_t j = 0xffff, j2 = 0xffff;
+    /* R170-1 (signer-process.md 9): an all-zero session, key-aggregation cache and secret nonce passed to
+     * musig_partial_sign returns 0 with exactly one callback and no abort, and writes no signature: on a
+     * context with the program's callback (option (b): report and return), and on the signer's own, which
+     * is not the caller's */
     CHECK(M[0].sg->cfg.secp != ctx);
     c0 = gz_sg_illegal_callbacks(M[0].sg);
     CHECK(c0 == 0);
-    {   /* an ARG_CHECK (a serialisation flag that is no flag): counted, no abort */
-        secp256k1_pubkey pk;
-        uint8_t out[65];
-        size_t n = sizeof out;
-        CHECK(secp256k1_ec_pubkey_parse(ctx, &pk, M[0].factory, 33));
-        CHECK(!secp256k1_ec_pubkey_serialize(M[0].sg->cfg.secp, out, &n, &pk, 0));
+    for (int on_signer = 0; on_signer < 2; on_signer++) {
+        secp256k1_context *pc = on_signer ? NULL : secp256k1_context_create(SECP256K1_CONTEXT_NONE);
+        const secp256k1_context *use = on_signer ? M[0].sg->cfg.secp : pc;
+        secp256k1_musig_session session;
+        secp256k1_musig_keyagg_cache cache;
+        secp256k1_musig_secnonce sec;
+        secp256k1_musig_partial_sig out;
+        secp256k1_keypair kp;
+        static const secp256k1_musig_partial_sig zero;
+        uint8_t sk[32];
+        uint32_t before = on_signer ? gz_sg_illegal_callbacks(M[0].sg) : 0;
+        if (pc) secp256k1_context_set_illegal_callback(pc, program_illegal, NULL);
+        PROGRAM_ILLEGAL = 0;
+        label32("R170-1", sk);
+        CHECK(secp256k1_keypair_create(ctx, &kp, sk));
+        memset(&session, 0, sizeof session);
+        memset(&cache, 0, sizeof cache);
+        memset(&sec, 0, sizeof sec);
+        memset(&out, 0, sizeof out);
+        CHECK(secp256k1_musig_partial_sign(use, &out, &sec, &kp, &cache, &session) == 0);
+        CHECK(memcmp(&out, &zero, sizeof out) == 0);
+        if (on_signer) CHECK(gz_sg_illegal_callbacks(M[0].sg) == before + 1 && PROGRAM_ILLEGAL == 0);
+        else CHECK(PROGRAM_ILLEGAL == 1);
+        if (pc) secp256k1_context_destroy(pc);
+        memset(&kp, 0, sizeof kp);
     }
-    CHECK(gz_sg_illegal_callbacks(M[0].sg) == c0 + 1);
     /* R170-2: an ARG_CHECK inside a partial signature that would else return: the partial is refused */
-    for (uint16_t k = 0; k < DA->n_items && j == 0xffff; k++)
-        if (DA->items[k].n_signers == 2 && DA->items[k].signers[1] == 1) j = k;
-    CHECK(j != 0xffff);
-    if (j == 0xffff) return;
+    for (uint16_t k = 0; k < DA->n_items; k++)
+        if (DA->items[k].n_signers == 2 && DA->items[k].signers[1] == 1) {
+            if (j == 0xffff) j = k;
+            else if (j2 == 0xffff) j2 = k;
+        }
+    CHECK(j != 0xffff && j2 != 0xffff);
+    if (j == 0xffff || j2 == 0xffff) return;
     CHECK(open_on(&H, &in, &h0) == GZ_SG_OK && open_on(&M[0], &in, &h1) == GZ_SG_OK);
     CHECK(gz_sg_nonce(H.sg, h0, j, nonces[0], att) == GZ_SG_OK && gz_sg_nonce(M[0].sg, h1, j, nonces[1], att) == GZ_SG_OK);
     c0 = gz_sg_illegal_callbacks(M[0].sg);
@@ -1196,10 +1559,61 @@ static void row_170(void)
     memset(ps, 0xff, sizeof ps);
     CHECK(gz_sg_partial(M[0].sg, h1, j, (const uint8_t(*)[66])nonces, 2, ps) == GZ_SG_E_INTERNAL);
     for (size_t i = 0; i < 32; i++) CHECK(ps[i] == 0);
-    CHECK(gz_sg_illegal_callbacks(M[0].sg) > c0);
+    CHECK(gz_sg_illegal_callbacks(M[0].sg) == c0 + 1);
     CHECK(gz_sg_partial(M[0].sg, h1, j, (const uint8_t(*)[66])nonces, 2, ps) == GZ_SG_E_NONCE);   /* used up */
+    CHECK(gz_sg_illegal_callbacks(M[0].sg) == c0 + 1);
     gz_sg_round_close(H.sg, h0);
     gz_sg_round_close(M[0].sg, h1);
+    /* R170-2, the flag alone: one callback in a call whose 0 nothing reads, at the last step of round_open,
+     * gz_sg_nonce and gz_sg_partial, while every call the operation looks at says yes. Each is refused with
+     * GZ_SG_E_INTERNAL, its outputs zeroed and its secret nonce gone; the next request starts clean. */
+    c0 = gz_sg_illegal_callbacks(M[0].sg);
+    M[0].sg->test_illegal_at = SG_AT_OPEN;
+    REFUSED(&M[0], &in, GZ_SG_E_INTERNAL);
+    CHECK(gz_sg_illegal_callbacks(M[0].sg) == c0 + 1);
+    CHECK(open_on(&H, &in, &h0) == GZ_SG_OK && open_on(&M[0], &in, &h1) == GZ_SG_OK);   /* the flag reset */
+    CHECK(member_partial_nonce(&M[0], h1, j2, nonces[1]) == GZ_SG_OK);
+    {
+        sg_round_t *rd = NULL;
+        sg_ritem_t *x = NULL;
+        static const secp256k1_musig_secnonce zsec;
+        uint8_t pn[66], at[64];
+        for (size_t i = 0; i < GZ_SG_ROUNDS; i++)
+            if (M[0].sg->rounds[i].used && M[0].sg->rounds[i].handle == h1) rd = &M[0].sg->rounds[i];
+        for (uint32_t k = 0; rd && k < rd->n; k++)
+            if (M[0].sg->ritems[rd->first + k].index == j) x = &M[0].sg->ritems[rd->first + k];
+        CHECK(x != NULL);
+        if (!x) return;
+        c0 = gz_sg_illegal_callbacks(M[0].sg);
+        M[0].sg->test_illegal_at = SG_AT_NONCE;
+        memset(pn, 0xff, sizeof pn);
+        memset(at, 0xff, sizeof at);
+        CHECK(gz_sg_nonce(M[0].sg, h1, j, pn, at) == GZ_SG_E_INTERNAL);
+        for (size_t i = 0; i < 66; i++) CHECK(pn[i] == 0);
+        for (size_t i = 0; i < 64; i++) CHECK(at[i] == 0);
+        CHECK(memcmp(&x->sec, &zsec, sizeof zsec) == 0 && x->state == SG_RI_NONE);
+        CHECK(gz_sg_illegal_callbacks(M[0].sg) == c0 + 1);
+        /* the next request starts clean, with the flag still set: a fresh nonce for j; then, with a stale flag
+         * left set by hand (white box), item j2's partial */
+        CHECK(gz_sg_nonce(M[0].sg, h1, j, pn, at) == GZ_SG_OK);
+        M[0].sg->illegal_flag = 1;
+        CHECK(member_partial_sign(&M[0], h1, j2, nonces[1]) == GZ_SG_OK);
+        CHECK(gz_sg_nonce(H.sg, h0, j, nonces[0], att) == GZ_SG_OK);
+        memcpy(nonces[1], pn, 66);
+        c0 = gz_sg_illegal_callbacks(M[0].sg);
+        M[0].sg->test_illegal_at = SG_AT_PARTIAL;
+        memset(ps, 0xff, sizeof ps);
+        CHECK(gz_sg_partial(M[0].sg, h1, j, (const uint8_t(*)[66])nonces, 2, ps) == GZ_SG_E_INTERNAL);
+        for (size_t i = 0; i < 32; i++) CHECK(ps[i] == 0);
+        CHECK(gz_sg_illegal_callbacks(M[0].sg) == c0 + 1);
+        CHECK(memcmp(&x->sec, &zsec, sizeof zsec) == 0);
+        CHECK(gz_sg_partial(M[0].sg, h1, j, (const uint8_t(*)[66])nonces, 2, ps) == GZ_SG_E_NONCE);   /* used up */
+    }
+    gz_sg_round_close(H.sg, h0);
+    gz_sg_round_close(M[0].sg, h1);
+    CHECK(open_on(&M[0], &in, &h1) == GZ_SG_OK);   /* round_open starts clean too */
+    gz_sg_round_close(M[0].sg, h1);
+    CHECK(gz_sg_illegal_callbacks(M[0].sg) == c0 + 1);
 }
 
 int main(void)
@@ -1213,6 +1627,8 @@ int main(void)
     RUN_COUNTED(creation_checks);
     RUN_COUNTED(purposes);
     RUN_COUNTED(member_inputs);
+    RUN_COUNTED(tip_ceiling);
+    RUN_COUNTED(cond_narrows_only);
     RUN_COUNTED(host_steps);
     RUN_COUNTED(row_170);
     RUN_COUNTED(one_tree_per_outpoint);

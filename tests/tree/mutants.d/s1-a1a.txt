@@ -7,3 +7,4 @@ tree-noimport-dist-absent	core/tree/checks.c	    } else if (!p->has_distribution
 tree-noimport-dist-import	core/tree/checks.c	    if (!(in->flags & GZ_TREE_CHECK_NO_IMPORT)) {   /* the signer's mode	    if (0) {   /* the signer's mode
 tree-noimport-leafkind-skip	core/tree/checks.c	    if (no_import ? !check_leaf_kind(t, v) : !check_import(in, &bi, t, v)) return;	    if (!no_import && !check_import(in, &bi, t, v)) return;
 # equivalent tree-noimport-leafkind-skip: the rules' own build (gz_tree_build) makes one leaf per member signed by the host and that member only, so the leaf kind holds on every tree the signer rebuilds; it stays as check_import's C8 leaf-kind row in the signer's mode
+tree-import-flags-cleared	core/tree/import/tree_import.c	        in->flags = 0;   /* the program	        (void)0;   /* the program

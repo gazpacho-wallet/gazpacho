@@ -1,6 +1,7 @@
 /* The signer, stage 1: state, derivation, slots and message signatures.
  * See gazpacho/signer.h and docs/notes/signer.md. */
 #include "internal.h"
+#include "gazpacho/lobby.h"
 #include "gazpacho/round_msg.h"
 
 #include <secp256k1_extrakeys.h>
@@ -54,7 +55,11 @@ static int live(const gz_signer_t *sg) { return sg && sg->magic == SG_MAGIC; }
  * context counts every illegal-argument callback and sets the request's
  * flag, which every round operation checks after its last library call, so
  * a callback refuses the request even when the failing call's 0 is not
- * looked at. Nothing aborts; the signer stays up. */
+ * looked at. Nothing aborts; the signer stays up. [DEVIATION] D-s1a1-14:
+ * section 9 (c) asks every operation to check the flag; in part 1 only the
+ * four round operations do. The channel, sweep, hold, envelope and ECDH
+ * operations count the callback and refuse on the failing call's 0, as
+ * option (b) would; part 2 of A1a adds the flag check to each of them. */
 static void illegal_cb(const char *msg, void *data)
 {
     gz_signer_t *sg = data;
@@ -446,7 +451,7 @@ gz_sg_err_t gz_sg_sign_envelope(gz_signer_t *sg, gz_sg_key_t key, const uint8_t 
     } else {
         e = sign32(sg, &s->contribution_kp, s->contribution_xonly, h, sig);
         /* P-2, kind 22 (A1a part 1): what the member's ready commits it to, for round_open's C8a */
-        if (e == GZ_SG_OK && kind == 22) sg_ready_record(s, records, len);
+        if (e == GZ_SG_OK && kind == GZ_KIND_READY) sg_ready_record(s, records, len);
     }
     return e;
 }

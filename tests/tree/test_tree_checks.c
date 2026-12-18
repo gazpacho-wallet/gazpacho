@@ -1881,6 +1881,13 @@ static void signer_mode(void)
         S.p.spare_rule = 0;
         v = run_signer_mode(GZ_TREE_CHECK_NO_IMPORT, 1); CHECK(v.check == GZ_CHK_C8_SPARE_RULE);
         S.p.spare_rule = 1;
+        /* the program's path always runs the import, whatever flags its caller left (fix round 1 of #316):
+         * without record 44 the signer's mode refuses, the import's accepts */
+        S.p.has_distribution = 0;
+        S.in.flags = GZ_TREE_CHECK_NO_IMPORT;
+        v = run();
+        CHECK(v.check == GZ_CHK_OK && S.in.flags == 0);
+        S.p.has_distribution = 1;
     }
     /* an INTERIM round in the signer's mode */
     scenario(4, 2);

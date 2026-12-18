@@ -22,8 +22,16 @@ void sg_ready_record(sg_slot_t *s, const uint8_t *records, size_t len)
 {
     uint8_t buf[SG_READY_MAX + 66];
     gz_lobby_msg_t m;
+    if (!s) return;
+    /* every kind 22 signed for the slot replaces the last ready, even one that does not decode or name its
+     * own key: C8a then has none and refuses, never an older ready's terms (fail closed; fix round 1 L-1) */
+    s->have_ready = 0;
+    s->ready_version = 0;
+    memset(s->ready_current, 0, sizeof s->ready_current);
+    s->ready_has_payout = 0;
+    memset(s->ready_payout, 0, sizeof s->ready_payout);
     /* the lobby's own decoder needs record 240, which the signer appends after signing: a zero stand-in */
-    if (!s || (!records && len) || len > SG_READY_MAX) return;
+    if ((!records && len) || len > SG_READY_MAX) return;
     if (len) memcpy(buf, records, len);
     buf[len] = 0xf0;
     buf[len + 1] = 64;

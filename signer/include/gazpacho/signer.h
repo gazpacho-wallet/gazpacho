@@ -110,7 +110,7 @@ typedef struct {
 
 typedef struct {
     /* Made with secp256k1_context_create(SECP256K1_CONTEXT_NONE) and
-     * randomised by the caller; required, but no longer used for signing:
+     * randomised by the caller; required (non-NULL) but not used at all:
      * since row 170's decision (signer-process.md 9, option (c); S1-A A1a)
      * gz_signer_init makes the signer's own context in the signer's memory,
      * randomised from the random port, with an illegal-argument callback that
@@ -147,7 +147,10 @@ typedef struct {
 /* The bound on max_feerate: 5 sat/vB, fifty times the owner's 0.1 sat/vB. */
 #define GZ_SG_FEERATE_HARD_MAX 5000u
 
-/* Bytes the caller allocates for one signer. */
+/* Bytes the caller allocates for one signer. The signer's own libsecp256k1
+ * context lives inside these bytes and its callback points at them (row
+ * 170): once gz_signer_init has run, the state must never be moved or
+ * copied to another address and used there. */
 size_t gz_signer_size(void);
 /* Make a signer in `mem` (`size` >= gz_signer_size(), suitably aligned, as
  * malloc returns, in pages the program locks or marks MADV_DONTDUMP:
@@ -336,7 +339,9 @@ typedef struct {
  *     these digests; its payout pin; the tip within [floor - 6, ceiling]
  *     (C5); then core/tree's member check in the signer's mode
  *     (gz_tree_member_check, GZ_TREE_CHECK_NO_IMPORT) on the signer's own
- *     keys, its narrowed conditions and its own C7 records   GZ_SG_E_ROUND
+ *     keys and its own C7 records, twice: under the signer's own conditions
+ *     and under those with `cond` merged in, both passing, so `cond` can
+ *     only narrow                                  GZ_SG_E_ROUND
  *   - a host: the tree and payouts rebuilt by core/tree's rules from its
  *     own terms (P-1a, the host's steps 1, 2, 4 and 6)        GZ_SG_E_ROUND
  *   - `def` is exactly the signer's own build of the round, item by item
@@ -346,8 +351,9 @@ typedef struct {
  *     on the same funding outpoint, in this signer life (A4 makes it
  *     durable)                                     GZ_SG_E_ROUND
  *   - room                                         GZ_SG_E_SLOT
- * On success *handle names the round (never 0). The tip floor is raised to
- * `tip` (a member). Nothing else changes until the first partial. */
+ * On success *handle names the round (never 0). Nothing else changes
+ * until the first partial, which raises a member's tip floor to `tip`
+ * (the floor only rises). */
 gz_sg_err_t gz_sg_round_open(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg_round_in_t *in,
                              gz_sg_round_t *handle);
 /* The public nonce for item `item` of the round (one per item, ever) and
@@ -367,7 +373,8 @@ gz_sg_err_t gz_sg_nonce(gz_signer_t *sg, gz_sg_round_t handle, uint16_t item, ui
  * its own public nonce is not the one it gave. GZ_SG_E_INTERNAL: a library
  * call failed, or the illegal-argument callback fired during the request
  * (signer-process.md 9, option (c)). The partial is verified before it
- * leaves. */
+ * leaves. Row 170's flag is checked by the four round operations only, in
+ * part 1 (D-s1a1-14); the other operations get it in part 2. */
 gz_sg_err_t gz_sg_partial(gz_signer_t *sg, gz_sg_round_t handle, uint16_t item, const uint8_t (*nonces)[66],
                           uint8_t n, uint8_t psig[32]);
 /* Forget the round and wipe its secret nonces. Its C7/C10 record stays. */

@@ -27,29 +27,63 @@
 #include <secp256k1_schnorrsig.h>
 #include <string.h>
 
-/* ---- the C5 plausibility ceiling's checkpoints (5.11 C5; fix round 1, revsgna L1) ----
- * One block a minute at most since a checkpoint compiled into the signer. The checkpoints are each
- * network's genesis block (height 0 and its time): honest whatever the chain's real height, and enough to
- * stop one false tip of 0xFFFFFFFF from blocking every later creation. A later checkpoint only tightens
- * it (S1-14 brings proven headers). Regtest has no ceiling. */
-#define SG_GENESIS_TESTNET3 1296688602u
-#define SG_GENESIS_TESTNET4 1714777860u
-#define SG_GENESIS_SIGNET   1598918400u
-
-static int ceiling_of(const gz_signer_t *sg, uint32_t *ceiling, int *none)
+/* Row 170 (c), R170-2 (signer-process.md 9): in test builds only, one illegal-argument callback fired in
+ * a library call whose 0 the operation does not look at, at the named operation's last step, so only the
+ * sticky flag can refuse the request. No library build has GZ_SG_TEST_HOOKS. */
+#ifdef GZ_SG_TEST_HOOKS
+static void test_fire(gz_signer_t *sg, int at)
 {
-    uint64_t t0, now;
+    secp256k1_pubkey pk;
+    unsigned char out[65];
+    size_t n = sizeof out;
+    int r;
+    if (sg->test_illegal_at != at) return;
+    sg->test_illegal_at = 0;
+    memset(&pk, 0, sizeof pk);
+    r = secp256k1_ec_pubkey_serialize(sg->cfg.secp, out, &n, &pk, 0);   /* flags 0: an ARG_CHECK */
+    (void)r;
+}
+#define SG_TEST_FIRE(sg, at) test_fire((sg), (at))
+#else
+#define SG_TEST_FIRE(sg, at) ((void)0)
+#endif
+
+/* ---- the C5 plausibility ceiling's checkpoints (5.11 C5; D-s1a1-4, fix round 1 of #316) ----
+ * The ceiling is a block compiled into the signer, (height, time), plus at most one block per `secs`
+ * seconds of the signer's clock since that time; before that time, the checkpoint's height. A false tip
+ * above it is refused, so it cannot raise the floor past what the chain can have reached.
+ * - Signet: block 330,000 (2026-11-10). Signet's blocks come from its signers, regularly: 300,000 to
+ *   330,000 took 601 seconds a block. One block per 150 seconds (four times that rate) leaves an honest
+ *   tip far below the ceiling: about 22,700 blocks of room on 2026-12-18, against about 5,700 real ones.
+ * - Testnet4: block 160,000 (2026-11-10); 150,000 to 160,000 took 635 seconds a block. BIP 94 keeps it
+ *   from testnet3's block storms, but its 20-minute rule still lets bursts through: one block a minute.
+ * - Testnet3: its genesis at one block a minute. Its block storms have taken it to about 5.4 million
+ *   blocks, near one every 92 seconds over its life, so no tighter rate is honest; it is retired.
+ * Regtest has no ceiling. A later checkpoint only tightens it (S1-14 brings proven headers). */
+typedef struct {
+    uint32_t height;
+    uint64_t time;
+    uint32_t secs;
+} sg_checkpoint_t;
+
+int sg_tip_ceiling(const gz_signer_t *sg, uint32_t *ceiling, int *none)
+{
+    static const sg_checkpoint_t signet = {330000u, 1794172626u, 150u}, testnet4 = {160000u, 1794198924u, 60u},
+                                 testnet3 = {0u, 1296688602u, 60u};
+    const sg_checkpoint_t *cp;
+    uint64_t now, c;
     *none = 0;
     switch (sg->cfg.network) {
     case GZW_NET_REGTEST: *none = 1; return 1;
-    case GZW_NET_TESTNET: t0 = SG_GENESIS_TESTNET3; break;
-    case GZW_NET_TESTNET4: t0 = SG_GENESIS_TESTNET4; break;
-    case GZW_NET_SIGNET: t0 = SG_GENESIS_SIGNET; break;
+    case GZW_NET_TESTNET: cp = &testnet3; break;
+    case GZW_NET_TESTNET4: cp = &testnet4; break;
+    case GZW_NET_SIGNET: cp = &signet; break;
     default: return 0;
     }
     if (!sg->cfg.clock.now_ms) return 0;   /* no clock, no ceiling: fail closed */
     now = sg->cfg.clock.now_ms(sg->cfg.clock.ctx) / 1000u;
-    *ceiling = now <= t0 ? 0u : (now - t0) / 60u > 0xffffffffu ? 0xffffffffu : (uint32_t)((now - t0) / 60u);
+    c = cp->height + (now <= cp->time ? 0u : (now - cp->time) / cp->secs);
+    *ceiling = c > 0xffffffffu ? 0xffffffffu : (uint32_t)c;
     return 1;
 }
 
@@ -59,17 +93,22 @@ static gz_sg_err_t tip_check(const gz_signer_t *sg, uint32_t tip)
     uint32_t ceiling = 0;
     int none = 0;
     if (sg->have_floor && (uint64_t)tip + GZ_SG_TIP_REORG < sg->tip_floor) return GZ_SG_E_ROUND;
-    if (!ceiling_of(sg, &ceiling, &none)) return GZ_SG_E_ROUND;
+    if (!sg_tip_ceiling(sg, &ceiling, &none)) return GZ_SG_E_ROUND;
     if (!none && tip > ceiling) return GZ_SG_E_ROUND;
     return GZ_SG_OK;
 }
 
-/* ---- C8: the member's conditions, narrowed only (5.11; D-signerspec-6) ----
+/* ---- C8: the member's conditions, narrowed only (5.11; D-signerspec-6; D-s1a1-5) ----
  * The signer's own values, the library's defaults until the signer's page can set them (S1-11): the
  * signet exit constants, a funding deadline of 36 blocks and an end window of 6 (safety-rule.md 12), its
  * own max_feerate as the tree's fee-rate ceiling, the design-2 floor of 100 sat/kvB, the spare delay of
- * the import's default, any member count core/tree allows. A request's value is taken only where it is
- * stricter. */
+ * the import's default, any member count core/tree allows.
+ *
+ * A request merged here takes each field's larger or smaller value, but a larger value is not stricter
+ * for every rule that reads it: design 2's upper bound on E (record 24, END_HIGH) grows with the exit
+ * constants A, B and M and with the funding deadline. So the member check runs twice, under the
+ * signer's own conditions and under the merged ones, and the round opens only if both pass: a request
+ * can then only narrow, for every present and future rule (fix round 1 of #316, H-1). */
 static uint64_t max64(uint64_t a, uint64_t b) { return a > b ? a : b; }
 static uint32_t max32(uint32_t a, uint32_t b) { return a > b ? a : b; }
 static uint32_t min32(uint32_t a, uint32_t b) { return a < b ? a : b; }
@@ -200,33 +239,15 @@ static int keys_distinct(const gz_sign_def_t *d)
     return 1;
 }
 
-/* The member's own checks: C8a against its own ready, its payout pin (P-4), the tip (C5), and core/tree's
- * member rules in the signer's mode, on its own keys, records and narrowed conditions (P-1a steps 3 to 5). */
-static gz_sg_err_t member_checks(gz_signer_t *sg, sg_slot_t *s, const gz_sg_round_in_t *in, const sg_inputs_t *r,
-                                 uint8_t profile, uint8_t pscript[34])
+/* core/tree's member rules in the signer's mode under conditions `cond`: 1 if they pass. */
+static int member_rules(gz_signer_t *sg, sg_slot_t *s, const gz_sg_round_in_t *in, const sg_inputs_t *r,
+                        uint8_t profile, uint8_t pscript[34], const gz_tree_conditions_t *cond)
 {
     gz_tree_member_in_t mi;
-    gz_tree_conditions_t cond;
     gz_tree_verdict_t v;
     sg_crypto_ctx_t cc;
     gz_tree_crypto_t cr;
     size_t i, n = 0;
-    gz_sg_err_t e;
-    /* C8a: the frozen terms are those of the member's own last ready, which this signer signed (P-2 kind 22) */
-    if (!s->have_ready) return GZ_SG_E_ROUND;
-    /* P-4: the payout index is pinned to the scope at its first round; its script is derived here */
-    if (s->have_pin && s->pin_index != in->payout_index) return GZ_SG_E_SWEEP_DEST;
-    memset(pscript, 0, 34);
-    if (profile == GZ_TREE_PROFILE_D2) {
-        if (in->payout_index >= sg->cfg.sweep_index_cap) return GZ_SG_E_SWEEP_DEST;
-        e = sg_receive_script(sg, in->payout_index, pscript);
-        if (e != GZ_SG_OK) return e;
-        if (s->ready_has_payout && memcmp(s->ready_payout, pscript, 34) != 0) return GZ_SG_E_ROUND;
-    }
-    /* C5: the program's tip, within the floor's reorganisation allowance and the plausibility ceiling */
-    e = tip_check(sg, in->tip);
-    if (e != GZ_SG_OK) return e;
-    cond_of(sg, in->cond, &cond);
     /* C7 (one tree per funding output): the signer's own records, never the program's */
     for (i = 0; i < GZ_SG_RECORDS; i++)
         if (sg->recs[i].used) {
@@ -250,7 +271,7 @@ static gz_sg_err_t member_checks(gz_signer_t *sg, sg_slot_t *s, const gz_sg_roun
     mi.ready_current_digest = s->ready_current;
     mi.own_factory_key = s->factory_pub;
     mi.own_contribution_key = s->contribution_pub;
-    mi.cond = &cond;
+    mi.cond = cond;
     mi.tip = in->tip;
     mi.exposures = n ? sg->round_exp : NULL;
     mi.n_exposures = n;
@@ -263,7 +284,36 @@ static gz_sg_err_t member_checks(gz_signer_t *sg, sg_slot_t *s, const gz_sg_roun
     }
     mi.flags = GZ_TREE_CHECK_NO_IMPORT;
     gz_tree_member_check(&mi, &r->m.p, &sg->work, &v);
-    return v.check == GZ_CHK_OK ? GZ_SG_OK : GZ_SG_E_ROUND;
+    return v.check == GZ_CHK_OK;
+}
+
+/* The member's own checks: C8a against its own ready, its payout pin (P-4), the tip (C5), and core/tree's
+ * member rules in the signer's mode, on its own keys, records and narrowed conditions (P-1a steps 3 to 5). */
+static gz_sg_err_t member_checks(gz_signer_t *sg, sg_slot_t *s, const gz_sg_round_in_t *in, const sg_inputs_t *r,
+                                 uint8_t profile, uint8_t pscript[34])
+{
+    gz_tree_conditions_t own, cond;
+    gz_sg_err_t e;
+    /* C8a: the frozen terms are those of the member's own last ready, which this signer signed (P-2 kind 22) */
+    if (!s->have_ready) return GZ_SG_E_ROUND;
+    /* P-4: the payout index is pinned to the scope at its first round; its script is derived here */
+    if (s->have_pin && s->pin_index != in->payout_index) return GZ_SG_E_SWEEP_DEST;
+    memset(pscript, 0, 34);
+    if (profile == GZ_TREE_PROFILE_D2) {
+        if (in->payout_index >= sg->cfg.sweep_index_cap) return GZ_SG_E_SWEEP_DEST;
+        e = sg_receive_script(sg, in->payout_index, pscript);
+        if (e != GZ_SG_OK) return e;
+        if (s->ready_has_payout && memcmp(s->ready_payout, pscript, 34) != 0) return GZ_SG_E_ROUND;
+    }
+    /* C5: the program's tip, within the floor's reorganisation allowance and the plausibility ceiling */
+    e = tip_check(sg, in->tip);
+    if (e != GZ_SG_OK) return e;
+    /* C8: the signer's own conditions, then the request's merged in; both must pass (H-1). The second run
+     * rebuilds the same tree and payouts into the same work areas, from the same proposal. */
+    cond_of(sg, NULL, &own);
+    cond_of(sg, in->cond, &cond);
+    if (!member_rules(sg, s, in, r, profile, pscript, &own)) return GZ_SG_E_ROUND;
+    return member_rules(sg, s, in, r, profile, pscript, &cond) ? GZ_SG_OK : GZ_SG_E_ROUND;
 }
 
 /* The host's own steps (P-1a, host side: steps 1, 2, 4 and 6; SP-10g): its own terms, and participant 0
@@ -301,7 +351,7 @@ static void open_wipe(gz_signer_t *sg)
 
 /* Keep the round: its own items, with their digests and tweaked key aggregation, from the signer's build. */
 static gz_sg_err_t keep_round(gz_signer_t *sg, const sg_slot_t *s, const sg_inputs_t *r, int me,
-                              const uint8_t tree_digest[32], gz_sg_round_t *handle)
+                              const uint8_t tree_digest[32], uint32_t tip, gz_sg_round_t *handle)
 {
     const gz_sign_def_t *d = &sg->round_def;
     sg_round_t *rd = NULL;
@@ -338,8 +388,10 @@ static gz_sg_err_t keep_round(gz_signer_t *sg, const sg_slot_t *s, const sg_inpu
         int pos = -1;
         for (s2 = 0; s2 < it->n_signers; s2++) {
             if (it->signers[s2] == me) pos = s2;
-            if (!secp256k1_ec_pubkey_parse(sg->cfg.secp, &pks[s2], d->participants[it->signers[s2]].factory_key, 33))
+            if (!secp256k1_ec_pubkey_parse(sg->cfg.secp, &pks[s2], d->participants[it->signers[s2]].factory_key, 33)) {
+                gzw_wipe(&sg->ritems[first], k * sizeof sg->ritems[0]);
                 return GZ_SG_E_ROUND;
+            }
             ptrs[s2] = &pks[s2];
         }
         if (pos < 0) continue;
@@ -368,6 +420,7 @@ static gz_sg_err_t keep_round(gz_signer_t *sg, const sg_slot_t *s, const sg_inpu
     memcpy(rd->input0, ins[0], 36);
     rd->first = first;
     rd->n = mine;
+    rd->tip = sg->cfg.role == GZ_SG_ROLE_MEMBER ? tip : 0;
     *handle = rd->handle;
     return GZ_SG_OK;
 }
@@ -434,21 +487,16 @@ gz_sg_err_t gz_sg_round_open(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz
             if (me < 0) e = GZ_SG_E_ROUND;
         }
     }
-    if (e == GZ_SG_OK) e = keep_round(sg, s, r, me, td, handle);
+    if (e == GZ_SG_OK) e = keep_round(sg, s, r, me, td, in->tip, handle);
+    SG_TEST_FIRE(sg, SG_AT_OPEN);
     if (e == GZ_SG_OK && sg->illegal_flag) e = GZ_SG_E_INTERNAL;   /* row 170: a callback during the checks */
     if (e != GZ_SG_OK) {
         sg_round_t *rd = round_of(sg, *handle);
         if (rd) round_wipe(sg, rd);
         *handle = 0;
-    } else if (sg->cfg.role == GZ_SG_ROLE_MEMBER) {
-        if (!s->have_pin && profile == GZ_TREE_PROFILE_D2) {   /* P-4: pinned by the first round accepted */
-            s->have_pin = 1;
-            s->pin_index = in->payout_index;
-        }
-        if (!sg->have_floor || in->tip > sg->tip_floor) {      /* C5: the floor only rises */
-            sg->have_floor = 1;
-            sg->tip_floor = in->tip;
-        }
+    } else if (sg->cfg.role == GZ_SG_ROLE_MEMBER && !s->have_pin && profile == GZ_TREE_PROFILE_D2) {
+        s->have_pin = 1;                                       /* P-4: pinned by the first round accepted */
+        s->pin_index = in->payout_index;
     }
     open_wipe(sg);
     return e;
@@ -523,7 +571,6 @@ gz_sg_err_t gz_sg_nonce(gz_signer_t *sg, gz_sg_round_t handle, uint16_t item, ui
     gzw_wipe(sk, sizeof sk);
     gzw_wipe(pre, sizeof pre);
     gzw_wipe(sid, sizeof sid);
-    if (ok && sg->illegal_flag) ok = 0;                                    /* row 170 (c) */
     if (!ok) {
         gzw_wipe(&x->sec, sizeof x->sec);
         return GZ_SG_E_INTERNAL;
@@ -534,7 +581,8 @@ gz_sg_err_t gz_sg_nonce(gz_signer_t *sg, gz_sg_round_t handle, uint16_t item, ui
         e = sg->have_host ? sg_sign32(sg, &sg->host_kp, sg->host_xonly, att, attest_sig) : GZ_SG_E_INTERNAL;
     else
         e = sg_sign32(sg, &s->contribution_kp, s->contribution_xonly, att, attest_sig);
-    if (e == GZ_SG_OK && sg->illegal_flag) e = GZ_SG_E_INTERNAL;
+    SG_TEST_FIRE(sg, SG_AT_NONCE);
+    if (e == GZ_SG_OK && sg->illegal_flag) e = GZ_SG_E_INTERNAL;          /* row 170 (c), after the last call */
     if (e != GZ_SG_OK) {
         gzw_wipe(&x->sec, sizeof x->sec);
         memset(attest_sig, 0, 64);
@@ -565,6 +613,12 @@ static gz_sg_err_t record_round(gz_signer_t *sg, sg_round_t *r)
         memcpy(c->tree_digest, r->tree_digest, 32);
         memcpy(c->round_id, r->round_id, 32);
         memcpy(c->input0, r->input0, 36);
+    }
+    /* C5: the floor rises to the tip of a round the member signs, at its first partial (D-s1a1-4), never
+     * at open: a round opened on a false tip and never signed moves nothing; the floor only rises */
+    if (sg->cfg.role == GZ_SG_ROLE_MEMBER && (!sg->have_floor || r->tip > sg->tip_floor)) {
+        sg->have_floor = 1;
+        sg->tip_floor = r->tip;
     }
     r->recorded = 1;
     return GZ_SG_OK;
@@ -620,6 +674,7 @@ gz_sg_err_t gz_sg_partial(gz_signer_t *sg, gz_sg_round_t handle, uint16_t item, 
         if (ok) ok = secp256k1_musig_partial_sig_verify(sg->cfg.secp, &ps, &pn[x->pos], &pk, &x->cache, &session);
         if (ok) ok = secp256k1_musig_partial_sig_serialize(sg->cfg.secp, psig, &ps);
         if (!ok) e = GZ_SG_E_INTERNAL;
+        SG_TEST_FIRE(sg, SG_AT_PARTIAL);
     }
     gzw_wipe(&kp, sizeof kp);
     gzw_wipe(&x->sec, sizeof x->sec);                                   /* used once, whatever happened */
