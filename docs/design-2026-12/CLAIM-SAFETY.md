@@ -1,6 +1,6 @@
 # Claim safety: an incoming payment a thieving host cannot keep, for a member with no coin
 
-Design study, **draft 3**, 2026-12-17 (job claimsafe; fix round 1 answered reviews revcsa and revcsb, section 15; fix round 2 answers their re-checks, section 16). **SAFE lane, documents only.** No spec text changed. Proposed, for review and the owner.
+Design study, **draft 3**, 2026-12-17 (job claimsafe; fix round 1 answered reviews revcsa and revcsb, section 15; fix round 2 answers their re-checks, section 16; 2026-12-18: 9.6 (b′) brings payers' lock to the ≈ 380 the re-check asked for, matching 1.4). **SAFE lane, documents only.** No spec text changed. Proposed, for review and the owner.
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.**
 
@@ -122,7 +122,7 @@ Then, case by case, after the member has released and the host withholds its rev
 
 **A spike that tops up a natural high (RC-L1).** The bound above assumes a calm market. A host that waits for a natural stretch near a rung only has to lift blocks the rest of the way, and one lift serves every victim below it. The 2× margin in p_min covers natural levels up to half the top rung. Lifting a block from r/2 to r still costs about 10⁶ × r/2, so the victim count stays above about 237,000.
 
-**What it costs the host and payers.** The host must go on chain for a silent member before its own upstream expiry and wait D. So its `cltv_expiry_delta` toward members grows by D. Draft 2's "about one day longer" understated the payers' total lock (revcsa RC-M2). Section 9.6 gives the real figure, about 524 blocks on the last two hops as drafted, and how to cut it to about 380, or about 260.
+**What it costs the host and payers.** The host must go on chain for a silent member before its own upstream expiry and wait D. So its `cltv_expiry_delta` toward members grows by D. Draft 2's "about one day longer" understated the payers' total lock (revcsa RC-M2). Section 9.6 gives the real figure, about 524 blocks on the last two hops as drafted, and how to cut it to about 386 by default (9.6 (b′)), or about 256 at the host's choice.
 
 **The designer.** His answer to a coinless client stuck in a fee spike is the inverted timeout default: "forces the LSP to publish tree nodes … the combination of both schemes covers that weakness" [S 1242/1:701-706]. It covers balances, not a payment whose expiry is before E (revcsa M3). The host-goes-first change **extends his backstop to payments in flight**: the host must publish before E, and once it does, D gives the member the first move.
 
@@ -591,7 +591,7 @@ The HTLC-success fee uses V_htlc = 219 vB (revcsa L1).
    - nothing more released after an unsettled payment;
    - the release-check fix.
 9. **Dropped for payments above p_min:** A5_min, the 390,000 cap and the reserved coin. The ladder is the "bump from the payment itself" on which revcsb's D-revcsb-1 conditioned the drop. `UNPROTECTED_MAX` stays for trimmed payments, payments below p_min, releases without towers, and backups (L5).
-10. **The window (revcsb L2, revcsa RC-M2).** L8 serves only the own route below p_min, so it drops M_spike: `h ≥ tip + (n + 1)·A + (B − 1) + M_safe + M_lag`. The own route is refused when less than its window is left; such a payment then waits for the host like a large one. No own-route release after `go_on_chain_by(h)`. The host's route-hint delta carries D (9.6).
+10. **The window (revcsb L2, revcsa RC-M2).** L8 serves only the own route below p_min, so it drops M_spike: `h ≥ tip + (n + 1)·A + (B − 1) + M_safe + M_lag`. The own route is refused when less than its window is left; such a payment then waits for the host like a large one. No own-route release after `go_on_chain_by(h)`. The host's route-hint delta carries D. The invoice's `c` is the tree window plus `FINAL_SLACK`, without M (9.6 (b′)).
 
 ### 9.2 What changes
 
@@ -656,6 +656,15 @@ Real-factory figures, with (n + 1)·A + (B − 1) ≈ 46, M_spike = 144, M_safe 
 | **(b) Final delta without M_spike** (the own route is only below p_min, 9.1 item 10) | ≈ 334 | 46 + 14 + FINAL_SLACK ≈ 66 | **≈ 400** |
 | (c) (b), and the host's hint without M_spike (the host has coins; its margin is its own risk) | 46 + 14 + 144 ≈ 204 | ≈ 66 | ≈ 270 |
 | (d) (c) with D = 72 | ≈ 132 | ≈ 66 | ≈ 200 |
+| **(b′) `c` at the tree window plus margin** (L8's M_safe + M_lag become the own route's entry test, not part of `c`: 9.1 item 10) | ≈ 334 | 46 + FINAL_SLACK ≈ 52 | **≈ 386** |
+| (c′) (b′), and the host's hint without M_spike | ≈ 204 | ≈ 52 | ≈ 256 |
+| (d′) (c′) with D = 72 | ≈ 132 | ≈ 52 | ≈ 184 |
+
+**Why (b′) is safe (fix round 2, revcsa RC-M2's ≈ 380).**
+- `c` still covers the tree path's whole nSequence total, plus `FINAL_SLACK` as the margin. That keeps the designer's raised final delta, "the total Decker-Wattenhofer `nSequence` locktimes, plus margin" [S 1242/1] (`payment.md` PM-2, row 3).
+- M_safe + M_lag serve only the member's own route, which now exists only below p_min (5.3). At commit, L8 with M_safe + M_lag becomes the test for that route, not a refusal. A payment that fails it is still accepted. It waits for the host like a large one, and below p_min it counts in `UNPROTECTED_MAX` as before.
+- **What (b′) costs:** a small payment whose h leaves less than about 14 blocks beyond the tree window has no own route. Payments of at least p_min lose nothing, since the host goes first for them under every option.
+- **What changes in the spec:** PM-2's `c` drops M; `channel.md` L8 stops refusing at commit and gates only the own route; PM-14 step 6 does the same at the final hop.
 
 Today's wallets ask 18 to 144 for the final hop and 34 to 80 per routing hop.
 
@@ -663,10 +672,11 @@ Today's wallets ask 18 to 144 for the final hop and 34 to 80 per routing hop.
 - LDK's `max_total_cltv_expiry_delta` is 1,008. Eclair's default path-finding limit is also 1,008 by our reading. LND and Core Lightning allow 2,016.
 - **Under (a)** an LDK or Eclair payer has 484 blocks left for the rest of the route: 6 hops at LND's default 80. Longer routes fail to find a path.
 - **Under (b)** it has about 608 (7 hops at 80, 17 at 34). **Under (c)** about 738.
+- **Under (b′)** about 622 (7 hops at 80, 18 at 34). **Under (c′)** about 752.
 - Payers that rank routes by time lock (LND's time preference, Core Lightning's riskfactor) rank these routes lower under any option.
 - Phoenix pays through its LSP's trampoline, whose limits were not checked.
 
-**Recommended: (b) by default; (c) as the host's own choice** (D-claimsafe-5, revised).
+**Recommended: (b′) by default; (c′) as the host's own choice; (b) if the owner wants every small payment to keep its own route** (D-claimsafe-5, revised in fix round 2).
 
 ### 9.7 The pieces, small, each with its tests first
 
@@ -712,8 +722,10 @@ Each piece is one commit in one PR, as the stack rule says. Every test asserts a
 - **J-1 (journal).** Records for the ladder, the seal and the acknowledgements, saved before what they cover is sent. They are added to `gz_journal_type_known`.
 
 **The invoice (`core/payment/pay_payee.c`, `payment.md` PM-1, `c`):**
-- **I-1.** The final delta `c` without M_spike (9.6 (b)). The host's route-hint `cltv_expiry_delta` (`fwd_delta`) ≥ (n + 1)·A + (B − 1) + M + D.
-  - Tests first: invoice vectors for `c` and the hint; a host forwarding check refusing a member-bound HTLC whose delta is below the hint.
+- **I-1.** The final delta `c` = (n + 1)·A + (B − 1) + `FINAL_SLACK` (9.6 (b′)). The host's route-hint `cltv_expiry_delta` (`fwd_delta`) ≥ (n + 1)·A + (B − 1) + M + D.
+  - Tests first: invoice vectors for `c` and the hint (fail today: PM-2 adds M); a host forwarding check refusing a member-bound HTLC whose delta is below the hint.
+- **I-2.** L8 at commit and at the final hop (PM-14 step 6) gates only the own route.
+  - Tests first (simulator): a payment below p_min with h between `c` and L8's window is accepted, has no own route, and counts in `UNPROTECTED_MAX` (fails today: refused); the same payment at or above p_min is accepted and protected by the ladder.
 
 ## 10. Prior art
 
@@ -784,7 +796,7 @@ Links:
 - **D-claimsafe-2** `[OPTIONS] R for real factories — project: 0.1 on signet; designer: "reasonable for most times" — options: fixed 5/10/20; the draft-1 rule uncapped (p90 130 and 406, max 920: 8); the rule with a ceiling 20; 0.1 everywhere (incoming payments no longer need R) — choice: min(20, max(5, 2 × 90-day q90)); R now serves exits, the end-date hold and the member's own route; owner decides — revisit with the owner's answer.`
 - **D-claimsafe-3** `[DEVIATION] HTLC transactions pay commit_feerate inside, host-funded — BOLT 3: zero-fee HTLC transactions; CN-12: fee 0; designer 1143/21: dependent transactions at the commitment's rate, funded by the commitment's holder (endogenous) — options: keep zero; from the payment; from the host — choice: from the host, for the member's own route only; it departs from 1143/21's funding direction (host-funded where he has the holder pay), and lets a member burn the host's prepaid fee by forcing out (the host's cost, term 70) — revisit if the owner drops the member's own route.`
 - **D-claimsafe-4** `[OPTIONS] The release checks — options: draft 1's "estimate ≤ R/2"; this draft's two tower acknowledgements, D checked, p ≥ p_min or within L6, the estimate known — choice: the latter; "≤ R/2" applies only to the member's own route — revisit with the tower's build.`
-- **D-claimsafe-5** `[OPTIONS] The window and payers' lock (revised, RC-M2) — options: (a) L8 with M_spike plus D on the hint, ≈ 524 on the last two hops; (b) the final delta without M_spike, ≈ 400; (c) also the host's hint without M_spike, ≈ 270; (d) D = 72, ≈ 200 — choice: (b) by default, (c) the host's choice; payers capped at 1,008 (LDK, Eclair by our reading) keep about 608 blocks for the route — revisit if payers fail to route.`
+- **D-claimsafe-5** `[OPTIONS] The window and payers' lock (revised, RC-M2) — options: (a) L8 with M_spike plus D on the hint, ≈ 524 on the last two hops; (b) the final delta without M_spike, ≈ 400; (b′) the final delta at the tree window plus FINAL_SLACK, with L8 gating only the own route, ≈ 386; (c) and (c′) also the host's hint without M_spike, ≈ 270 and ≈ 256; (d) and (d′) D = 72, ≈ 200 and ≈ 184 — choice: (b′) by default, (c′) the host's choice, (b) the owner's if small payments must keep their own route; payers capped at 1,008 (LDK, Eclair by our reading) keep about 622 blocks for the route — revisit if payers fail to route.`
 - **D-claimsafe-6** `[UNCLEAR] A tree rate fixed for a factory's life — choice: accept it, now harmless for incoming payments; re-priced at each laddered factory — revisit for exits if refusal time matters to the owner.`
 - **D-claimsafe-7** `[OPTIONS] What is dropped — revcsb D-revcsb-1: keep a coinless cap until a bump from the payment exists — choice: the ladder is that bump; drop A5_min, the 390,000 cap and the reserved coin for payments above p_min; keep UNPROTECTED_MAX for trimmed, below-p_min and no-tower payments and backups. If the owner rejects D, keep C4 instead — revisit never for the kept rules.`
 - **D-claimsafe-8** `[OPTIONS] Signet — choice: R = 0.1, D = 36 on signet; regtest proves D = 144 — revisit if signet gains a fee market.`
@@ -866,7 +878,7 @@ The data are mempool.space's `/api/v1/mining/blocks/fee-rates/{3m,3y,all}`, fetc
 | revcsb R-L2: the trapped balance | 1.6: how often, how long, what can be done; D-claimsafe-19 |
 | revcsb R-M1: the hand-off order | 6.1: sealed blob, seal after two acknowledgements, release counted from the first seal; one tower down; D-claimsafe-18 |
 | revcsb R-M2: the burn | 4.3: rungs ×1.5, the burn bound per life since 2017, the host's own cost, the p/2 option |
-| revcsa RC-M2: payers' lock | 9.6: ≈ 524 as drafted; ≈ 400 by default; ≈ 270 at the host's choice; who could not pay |
+| revcsa RC-M2: payers' lock | 9.6: ≈ 524 as drafted; ≈ 386 by default (b′: `c` at the tree window plus margin, L8 gating only the own route); ≈ 256 at the host's choice; who could not pay; piece I-2 |
 | revcsa RC-M3: the floor since 2017 | 4.6: the owner's options with what each leaves exposed and counts as unprotected |
 | revcsb R-L1: measuring p_min | 4.6: two counted servers' block fee history, else 150,000 |
 | revcsa RC-L1: the top-up spike | 1.4 |
