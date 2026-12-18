@@ -575,6 +575,10 @@ if(Python3_FOUND)
   # listed mutant in exactly one shard, the manifests check, the committed weights within 35 minutes a shard at 12
   # shards, the weights refreshed from log time stamps; nothing built
   add_test(NAME node_mutant_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_node_mutant_shards.py)
+  # CI's "which checks?" (tools/ci-changes.py): the pull request classes, the docs-only merge group (heavy tier
+  # skipped), every error running everything, the documents ctests read, and the workflows' draft and heavy
+  # conditions; throwaway git repositories, nothing built
+  add_test(NAME ci_changes COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_changes.py)
   # The zero-balance gate (safety-rule.md 12): its required tests stay, run here from this build and report at
   # least their floors of checks, and channel code lands only gated and with its INTERIM test; then the check
   # itself on throwaway trees.
