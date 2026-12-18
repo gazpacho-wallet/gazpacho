@@ -659,8 +659,8 @@ jobs:
     # nightly run, a
     # dispatch with tier=full, and pull requests labelled full-ci. Pull
     # requests into the long-lived feature branches run the fast tier only:
-    # the heavy tier runs on those branches nightly and in the merge queue
-    # when they go to main. Skipped by this if on pull requests, which
+    # the heavy tier runs on those branches in the merge queue when they go
+    # to main (no longer nightly: nightly.yml was removed on 2026-12-18). Skipped by this if on pull requests, which
     # GitHub reports as a pass; the merge queue then runs it for real.
     if: >-
       github.event_name == 'merge_group' || github.event_name == 'push' ||
