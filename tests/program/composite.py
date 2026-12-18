@@ -124,6 +124,15 @@ IL_K_FEE_SHORT, IL_K_CHAIN_IN_DOUBT = 3, 4   # gz_il_kind_t
 BURIAL = 3   # the locked watcher's burial depth: B's default (program/lwatch.c LW_BURIAL)
 
 
+def K_wait(cond, timeout=10.0):
+    """cond() true within timeout seconds."""
+    end = time.time() + timeout
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.05)
+    return cond()
+
 def results_since(p, mark):
     """(status, error) of every command-result line from `mark` on."""
     out = []
@@ -378,13 +387,14 @@ def channel_cases(exe, work, logs, procs, rule_off=0):
     hc.send(cmd(CH_FEE, (12, bytes.fromhex(chan)), (14, struct.pack(">I", 150))))
     rv = mc.wait_for(r"node-log chan-revoked channel=%s n=0 txid=(\w+) penalties=(\d+)" % chan, start=mmark, timeout=20)
     h1 = hc.wait_for(r"node-log chan-own channel=%s n=1 txid=(\w+)" % chan, start=hmark, timeout=20)
-    check(rv is not None and rv.group(1) == revoked and rv.group(2) == "1",
-          "13: the member holds the revocation of the host's commitment 0, one penalty (the zero-balance to_local)")
+    check(rv is not None and rv.group(1) == revoked and rv.group(2) == "4",
+          "13: the member holds the revocation of the host's commitment 0, the zero-balance to_local's ladder of "
+          "four rungs (10.3a)")
     check(h1 is not None and h1.group(1) != revoked, "13: the host completes its commitment 1")
     ms, hs = status(mc), status(hc)
     check(ms.get("other_n") == "1" and ms.get("other_revoked") == "0" and ms.get("entries") == "1" and
-          ms.get("penalties") == "1" and ms.get("revoked_high") == "0" and ms.get("failed") == "0",
-          "13: the member's channel: other_n 1, 0 revoked, one entry and its penalty (%s)" % ms)
+          ms.get("penalties") == "4" and ms.get("revoked_high") == "0" and ms.get("failed") == "0",
+          "13: the member's channel: other_n 1, 0 revoked, one entry and its four rungs (%s)" % ms)
     check(ms.get("member_balance") == "0" and hs.get("member_balance") == "0",
           "13: no member balance is credited (member %s, host %s)" % (ms.get("member_balance"), hs.get("member_balance")))
     # C513: the channel part asks the node's zero-balance gate at the open and at every credit. A stand-in
@@ -571,7 +581,7 @@ def channel_cases(exe, work, logs, procs, rule_off=0):
         check(n1 == 0, "fix round: a penalty whose input it spends with a confirmation is not sent again (%d)" % n1)
         input_spent(mc, first, 0)
         n2 = tips(mc, (206, 207))
-        check(n2 == 2, "fix round: taken back by a reorganisation, it is sent at every tip again (%d)" % n2)
+        check(n2 == 2 * 4, "fix round: taken back by a reorganisation, its four rungs are sent at every tip again (%d)" % n2)
         # The funding output's spender replaced by the host's latest commitment (M-1): the breach is over,
         # its input watch freed, nothing sent at the tips.
         mark = mc.mark()
@@ -586,7 +596,7 @@ def channel_cases(exe, work, logs, procs, rule_off=0):
         again1 = breach(mc, "after the replacement", entry=False)
         check(again1 is not None and again1[0] == first, "fix round: the same penalty when the breach comes back")
         n4 = tips(mc, (210,))
-        check(n4 == 1, "fix round: and sent at the next tip (%d)" % n4)
+        check(n4 == 4, "fix round: and its four rungs sent at the next tip (%d)" % n4)
         mark = input_spent(mc, first, 6)
         check(mc.wait_for(r"node-log chan-penalty-done channel=%s target=0 by=penalty" % chan, start=mark, timeout=10)
               is not None and
@@ -610,7 +620,7 @@ def channel_cases(exe, work, logs, procs, rule_off=0):
     again = breach(mr, "restarted", cap=100, entry=False)
     check(first is not None and again is not None and again[0] == first, "14: the same penalty after the restart")
     n6 = tips(mr, (213, 214))
-    check(n6 == 2, "fix round: after a restart the penalty is sent at every tip again (%d)" % n6)
+    check(n6 == 2 * 4, "fix round: after a restart the four rungs are sent at every tip again (%d)" % n6)
     rs = status(mr)
     check(rs.get("member_balance") == "0", "13: still no member balance after the restart")
     check(rs.get("gate") == "0" and rs.get("credit_gate") == "0",
@@ -641,7 +651,7 @@ def channel_cases(exe, work, logs, procs, rule_off=0):
     if rule_off == 28:
         # rule 28 off: the penalty is broadcast and the channel shown with its
         # balance before the spend is on record; a crash then loses the record
-        check(crash is not None and bc == 1 and vw == 1,
+        check(crash is not None and bc == 4 and vw == 1,
               "19: rule 28 off: the penalty broadcast (%d) and the channel shown (%d) before chan_spend is durable"
               % (bc, vw))
     else:
@@ -788,6 +798,8 @@ def locked_cases(exe, work, start_member, chan, funding, revoked, latest, mk, fi
               "15: it pays only the member's payout script: %d of %d sat, fee %d" % (vout_v, vin, fee))
     check(claim is not None and claim.group(1) == "1" and pen is not None and claim.group(2) == pen.group(1),
           "15: the watcher's log holds the claim, written while locked")
+    check(lk.count(r"lwatch-penalty target=0 ", start=mark) == 4 and lk.count(r"lwatch-claim ", start=mark) == 1,
+          "15: 10.3a: four rungs answer the breach, and one claim names the ladder's rung 0")
     # M-2 (exit.md 5.4): pending until its outpoint is spent; every new tip sends it again
     if pen:
         mark = lk.mark()
@@ -795,6 +807,8 @@ def locked_cases(exe, work, start_member, chan, funding, revoked, latest, mk, fi
         rb = lk.wait_for(r"lwatch-penalty-rebroadcast txid=(\w+) tip=900001 sent=(\d)", start=mark, timeout=10)
         check(rb is not None and rb.group(1) == pen.group(1),
               "15: M-2: the next block sends the pending penalty again (%s)" % ((rb.groups() if rb else None),))
+        check(K_wait(lambda: lk.count(r"lwatch-penalty-rebroadcast txid=\w+ tip=900001 ", start=mark) == 4),
+              "15: 10.3a: ... every rung of its ladder (%d)" % lk.count(r"lwatch-penalty-rebroadcast txid=\w+ tip=900001 ", start=mark))
         mark = lk.mark()
         lk.send("tip 900001")
         time.sleep(0.5)
@@ -839,8 +853,8 @@ def locked_cases(exe, work, start_member, chan, funding, revoked, latest, mk, fi
         time.sleep(0.3)
         check(lk.count(r"lwatch-penalty-rebroadcast", start=mark) == 0, "15: M-2: and no rebroadcast after it")
     lk.stop()
-    check(lk.find(r"lwatch stopped channels=1 pending=0 rebroadcasts=5")[1] is not None,
-          "15: the watcher stops with nothing pending, after five sends again")
+    check(lk.find(r"lwatch stopped channels=1 pending=0 rebroadcasts=20")[1] is not None,
+          "15: the watcher stops with nothing pending, after five sends again of the four rungs")
 
     # 15b. The loss with the watcher off: no key store, nobody watches -------
     off = start_member("member-ch-locked-off", locked=True, store=False)

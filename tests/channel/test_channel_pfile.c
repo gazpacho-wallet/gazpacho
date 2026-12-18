@@ -167,7 +167,7 @@ static void pf1_through_the_file(void)
     uint32_t i, k, b = 0, w = 0, tip;
     n = two_payments_revoked();
     pf = pf_of(n);
-    CHECK(pf != NULL && pf->count == 5);
+    CHECK(pf != NULL && pf->count == 14);   /* 10.3a: 4 on the to_local, 1 + 4 per payment */
     if (!pf) {
         sim_free(&S);
         return;
@@ -183,7 +183,7 @@ static void pf1_through_the_file(void)
      * output is spent). */
     for (tip = 0; tip < 3; tip++) {
         gz_chw_on_spend(&F, NULL, 0, S.w.funding_txid, 0, pf->txid, &o);
-        CHECK(o.what == GZ_CHW_BREACH && o.n == n && o.n_act == 5);
+        CHECK(o.what == GZ_CHW_BREACH && o.n == n && o.n_act == 8);
     }
     for (i = 0; i < o.n_act; i++) {
         if (o.act[i].kind == GZ_CHW_ACT_BROADCAST) {
@@ -194,16 +194,20 @@ static void pf1_through_the_file(void)
             CHECK(pays_member(p, &v) && v == p->out_value && v + p->fee == p->in_value);
             CHECK(gz_chpf_penalty_check(p) == GZ_CHPF_OK);
             CHECK(memcmp(p->prev_txid, cn.txid, 32) == 0 && p->target != 2);
-            swept += p->in_value;
-            paid += v;
-            fees += p->fee;
+            CHECK(p->fee <= p->in_value / 2);   /* whichever rung confirms: at most half */
+            /* rung 0 of each output's ladder: what a market at 10 sat/vB pays */
+            if (o.act[i].pen == 0 || F.pen[o.act[i].pen - 1].target != p->target || F.pen[o.act[i].pen - 1].htlc != p->htlc) {
+                swept += p->in_value;
+                paid += v;
+                fees += p->fee;
+            }
         } else if (o.act[i].kind == GZ_CHW_ACT_WATCH) {
             w++;
         }
     }
-    CHECK(b == 3 && w == 2);
+    CHECK(b == 4 + 2 && w == 2);
     /* who ends with which sats: every satoshi of the host's to_local and of
-     * both payment outputs goes to the member, less the three penalty fees */
+     * both payment outputs goes to the member, less the three rung-0 fees */
     CHECK(swept == want && paid + fees == want && paid > want - 3 * 2000);
     printf("PF-1: breach answered from the file's bytes: %llu swept, %llu to the member, %llu in fees\n",
            (unsigned long long)swept, (unsigned long long)paid, (unsigned long long)fees);
@@ -215,18 +219,21 @@ static void pf1_through_the_file(void)
         uint32_t k2 = 0;
         uint64_t v;
         if (o.act[i].kind != GZ_CHW_ACT_WATCH) continue;
+        /* this commitment's (the file holds earlier revoked states too); its
+         * second-stage ladder follows it (gz_ch_ladders_ok) */
         for (k = 0; k < F.n_pen; k++)
-            if (F.pen[k].target == 1 && F.pen[k].prev_vout == o.act[i].vout) t1 = &F.pen[k];
-        for (k = 0; t1 && k < F.n_pen; k++)
-            if (F.pen[k].target == 2 && F.pen[k].htlc == t1->htlc) {
-                k2 = k;
-                t2 = as_signed(&F, k, &T2);
-            }
+            if (F.pen[k].target == 1 && F.pen[k].prev_vout == o.act[i].vout && memcmp(F.pen[k].prev_txid, cn.txid, 32) == 0)
+                t1 = &F.pen[k];
+        if (t1 && t1 + 1 < F.pen + F.n_pen && t1[1].target == 2 && t1[1].htlc == t1->htlc) {
+            k2 = (uint32_t)(t1 - F.pen) + 1u;
+            t2 = as_signed(&F, k2, &T2);
+        }
         CHECK(t1 != NULL && t2 != NULL);
         if (!t2) continue;
         gz_chw_on_spend(&F, NULL, 0, o.act[i].txid, o.act[i].vout, t2->prev_txid, &o2);
-        CHECK(o2.what == GZ_CHW_SECOND_STAGE && o2.n_act == 1 && o2.act[0].kind == GZ_CHW_ACT_BROADCAST &&
-              o2.act[0].pen == k2);
+        CHECK(o2.what == GZ_CHW_SECOND_STAGE && o2.n_act == 4);
+        for (k = 0; k < o2.n_act; k++)
+            CHECK(o2.act[k].kind == GZ_CHW_ACT_BROADCAST && o2.act[k].pen == k2 + k);
         CHECK(pays_member(t2, &v) && v == t2->out_value && v + t2->fee == t2->in_value);
         break;
     }
@@ -370,6 +377,29 @@ static void pf3_claims(void)
     }
     /* confirmed, spending what the file's penalty spends: a fact */
     CHECK(gz_chpf_claim_fact(&c, &E, &seen) == 1);
+    /* 10.3a: the claim names rung 0, and a higher rung of the same ladder
+     * confirmed (the watcher sent every rung): still the member's penalty, a fact */
+    CHECK(E.n_pen > 1 && E.pen[1].target == 0 && memcmp(E.pen[1].txid, E.pen[0].txid, 32) != 0);
+    memcpy(seen.txid, E.pen[1].txid, 32);
+    CHECK(gz_chpf_claim_fact(&c, &E, &seen) == 1);
+    /* the same output spent by a transaction that is none of its rungs (the
+     * host's delayed path, say): not a fact, the member was not paid */
+    memset(seen.txid, 0xd1, 32);
+    CHECK(gz_chpf_claim_fact(&c, &E, &seen) == 0);
+    /* a rung of another ladder in the entry, said to spend this output: not a fact */
+    {
+        uint32_t i, other = E.n_pen;
+        for (i = 0; i < E.n_pen; i++)
+            if (E.pen[i].target != 0) {
+                other = i;
+                break;
+            }
+        CHECK(other < E.n_pen);
+        if (other < E.n_pen) {
+            memcpy(seen.txid, E.pen[other].txid, 32);
+            CHECK(gz_chpf_claim_fact(&c, &E, &seen) == 0);
+        }
+    }
 #endif
     sim_free(&S);
 }

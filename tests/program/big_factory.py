@@ -54,7 +54,8 @@ Recorded per size, in WORK_DIR/big-factory.json: tree depth and transaction
 count, the funding amount and fee, the exit paths' fees and anchors, the
 host's sweep fees, the blocks each exit took against its minimum and the
 terms' bounds (exit.md 4.3, 4.4) and BOLT's 2,016-block ceiling, the signing
-round's time, the memory of every process, and the signing messages' sizes
+round's time, the memory of every process (each peak, and their sum, checked
+against PROC_HWM_KB a process), and the signing messages' sizes
 against the engine's limits (computed from signing.h's formulas, not taken
 from the wire). THE ONE-PROCESS KEYS ARE TEST KEYS.
 """
@@ -86,6 +87,13 @@ BOLT_MAX_DELAY = 2016            # BOLT 2: the largest to_self_delay a node acce
 EXIT_B, EXIT_A, EXIT_M_HOST, EXIT_S_SPARE = 3, 6, 8, 144
 # The ramp's gate (owner, 2026-12-09).
 GATE_LOAD, GATE_AVAIL_MB, STOP_AVAIL_MB, GATE_WAIT_S, GATE_TRIES, BATCH = 6.0, 4096, 2048, 120, 5, 8
+# Each node process's peak memory (VmHWM), checked (rev306a L3; the owner's
+# storage checks in the large-factory tests, 2026-12-17): the signing memory
+# tests/node/test_node_sizing.c bounds at 48 MiB (43.65 MB measured under the
+# ladder profile), plus 16 MiB for the rest (a member peaked at 44 MB with
+# 31 MB of signing memory on 2026-12-09). The factory's total is checked
+# against the same bound times its processes.
+PROC_HWM_KB = 64 * 1024
 MB = 1024
 
 
@@ -518,7 +526,17 @@ def program_size(exe, tool, work, rt, n, guard, report):
                             "member_rss_mean": sum(mem[m.name][0] for m in ms.values()) // max(1, len(ms)),
                             "member_rss_max": max(mem[m.name][0] for m in ms.values()),
                             "member_hwm_max": max(mem[m.name][1] for m in ms.values()),
-                            "all_rss_sum": sum(v[0] for v in mem.values())}
+                            "all_rss_sum": sum(v[0] for v in mem.values()),
+                            "all_hwm_sum": sum(v[1] for v in mem.values())}
+        hwm_max = max(v[1] for v in mem.values())
+        print("%s: peak memory per process (kB): %s; largest %d, total %d for %d processes"
+              % (name, " ".join("%s=%d" % (k, v[1]) for k, v in sorted(mem.items())), hwm_max,
+                 rec["memory_kb"]["all_hwm_sum"], len(mem)), flush=True)
+        check(0 < hwm_max <= PROC_HWM_KB and all(v[1] > 0 for v in mem.values()),
+              "%s: every process's peak memory at most %d kB (largest %d kB)" % (name, PROC_HWM_KB, hwm_max))
+        check(rec["memory_kb"]["all_hwm_sum"] <= len(mem) * PROC_HWM_KB,
+              "%s: the factory's %d processes peak at most %d kB together (%d kB)"
+              % (name, len(mem), len(mem) * PROC_HWM_KB, rec["memory_kb"]["all_hwm_sum"]))
         rec["lowest_available_mb"] = guard.low
         if refuse:
             # The finding: where the program refuses. Clean: no funding, the coin unspent, nobody Live.
