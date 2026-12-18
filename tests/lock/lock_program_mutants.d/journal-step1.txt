@@ -1,0 +1,28 @@
+# Journal step 1 (spec/journal.md 5 and 9.4; docs/design-2026-12/JOURNAL-STEP1.md 5, T1.3): the channel part's
+# writers and loaders and the program's version_mismatch stop, each rule off, built into the whole program, killed by
+# the program test named. This list sits with the lock's because tools/mutate-lock-program.py is the runner that
+# builds the program and runs a chosen ctest per file. Built on tentative owner decisions (2026-12-07); to be
+# compared with the owner's final answers.
+# tests: ^program_journal_sparse$
+# js-whole-wrong-length-corrupt: a whole field 6 or 4 of the wrong length returned as corrupt, as before step 1: T1.6 payer smaller and larger (exit 9, no restart)
+js-whole-wrong-length-corrupt	core/node/chanpart.c	        st = (base == tag && w.len == n) ? GZ_OK : GZ_ERR_VERSION;   /* RULE-SPARSE:WHOLE_VERSION */	        st = (base == tag && w.len == n) ? GZ_OK : GZ_ERR_CORRUPT;
+# js-whole-tag-ignored: whole records read under any tag: T1.6 payer tag
+js-whole-tag-ignored	core/node/chanpart.c	        st = (base == tag && w.len == n) ? GZ_OK : GZ_ERR_VERSION;   /* RULE-SPARSE:WHOLE_VERSION */	        st = (w.len == n) ? GZ_OK : GZ_ERR_VERSION;
+# js-sparse-mismatch-unrecorded: the node's own check gone (the codec still refuses, but the tags found are not reported): T1.6 payee's found and expected sizes
+js-sparse-mismatch-unrecorded	core/node/chanpart.c	        if (st == GZ_OK && (found != tag || fsize != n)) st = GZ_ERR_VERSION;\n	
+# js-version-restarts: a version mismatch handled as any failed start (restarts, each a new incarnation): T1.6 (exit 9, one incarnation entry)
+js-version-restarts	program/executor.c	            if (st == GZ_ERR_VERSION) {\n                version_stop(ex);\n                break;\n            }\n	
+# js-version-not-stopped: the mismatch restarting from storage: T1.6 (exit 9, one incarnation entry, no restart line)
+js-version-not-stopped	program/executor.c	        rc = GZP_RUN_VERSION;\n	
+# js-pay-tag-of-channel: the payment snapshot written under the channel's tag: every later start stops (T1.2 and T1.4 steps)
+js-pay-tag-of-channel	core/node/chanpart.c	&p->pay.p, sizeof p->pay.p, GZ_LAYOUT_PAY);	&p->pay.p, sizeof p->pay.p, GZ_LAYOUT_CHE);
+# js-whole-in-release: this build writing no snapshot: T1.4's mixed journal, and every later start
+js-whole-in-release	core/node/chanpart.c	    if (st == GZ_OK && !c->cfg.test_whole_snapshots)\n	    if (st == GZ_OK && c->cfg.test_whole_snapshots)\n
+# js-get-snap-both: neither snapshot field accepted (a record with none loads a stale state): # survivor below
+js-get-snap-both	core/node/chanpart.c	    if (hw < 0 || hs < 0 || hw + hs != 1) return GZ_ERR_CORRUPT;	    if (hw < 0 || hs < 0) return GZ_ERR_CORRUPT;
+# js-encode-last-run-dropped: a codec fault: the writer's self-check stops the node at its first save (node-error), so the payments of T1.4 fail
+js-encode-last-run-dropped	core/gazpacho/sparse.c	    for (pos = 0; next_run(in, size, pos, &s, &e); pos = e) runs++;	    for (pos = 0; next_run(in, size, pos, &s, &e); pos = e) runs++;\n    if (runs) runs--;
+# js-self-check-off: the writer's self-check skipped: # survivor below
+js-self-check-off	core/node/chanpart.c	    if (gz_sparse_check((gz_bytes_t){b + *at + nt + nl, len}, tag, snap, n) != GZ_OK)\n        return gz_c_bug(c, ENG_CHAN);\n	
+# survivor: js-get-snap-both no writer writes a record without a snapshot field and the test cannot make one; the codec reads it as nothing to load, and every record still carries the whole state
+# survivor: js-self-check-off equivalent while the codec is right; js-encode-last-run-dropped shows the check stopping the node on a codec fault (test_sparse kills the same fault in the codec)

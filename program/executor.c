@@ -280,6 +280,29 @@ static void fail(gzp_exec_t *ex, const char *why)
     }
 }
 
+/* The start met a record another version of Gazpacho wrote (spec/journal.md
+ * 5 step 7, 9.4; JOURNAL-STEP1 D-jstep1-5): not corruption, so no restore is
+ * offered or started, and no restart: nothing more is written (the start
+ * counter and the incarnation entry, step 5, are already), the node stops and
+ * the API says why (version_mismatch). The version that wrote the journal
+ * still opens it. The tags are shown so support can tell which release wrote
+ * it (each release's notes list its tags; D-jstep1-8). */
+static void version_stop(gzp_exec_t *ex)
+{
+    uint32_t type = 0;
+    uint64_t ft = 0, fs = 0, wt = 0, ws = 0;
+    (void)gz_node_version_mismatch(ex->node, &type, &ft, &fs, &wt, &ws);
+    gzp_log("start-version-mismatch record=0x%08x found-layout=%016llx found-size=%llu this-layout=%016llx "
+            "this-size=%llu", (unsigned)type, (unsigned long long)ft, (unsigned long long)fs, (unsigned long long)wt,
+            (unsigned long long)ws);
+    fprintf(stderr, "gazpacho: this wallet's journal was written by another version of Gazpacho (layout %016llx of "
+            "%llu bytes; this version reads layout %016llx of %llu bytes). Nothing is lost and nothing was changed: "
+            "the version used before still opens it. No restore is needed.\n", (unsigned long long)ft,
+            (unsigned long long)fs, (unsigned long long)wt, (unsigned long long)ws);
+    fail(ex, "start-version-mismatch");
+    ex->version_stop = 1;
+}
+
 /* A fatal error that no restart from storage can fix: the incarnation ends
  * and the program stops (GZP_RUN_LIMIT), instead of restarting into it. */
 static void fail_stop(gzp_exec_t *ex, const char *why)
@@ -1719,6 +1742,10 @@ static void start_node(gzp_exec_t *ex)
         }
         if (st != GZ_OK) {
             gzp_log("node-error engine=0x%04x status=%s", (unsigned)gz_node_error_area(ex->node), status_name(st));
+            if (st == GZ_ERR_VERSION) {
+                version_stop(ex);
+                break;
+            }
             fail(ex, st == GZ_ERR_CORRUPT ? "start-storage-corrupt" : "start-failed");
             break;
         }
@@ -1957,6 +1984,30 @@ int gzp_exec_wait_unlocked(gzp_exec_t *ex)
     return rc;
 }
 
+int gzp_exec_wait_version(gzp_exec_t *ex)
+{
+    size_t cap = 1 + (ex->api ? gzp_api_max_fds(ex->api) : 0), n;
+    struct pollfd *fds = calloc(cap, sizeof *fds);
+    int t;
+    if (!fds) abort();
+    if (ex->api) gzp_api_node_stopped(ex->api, "version_mismatch");
+    gzp_log("node-stopped-version incarnation=%llu", (unsigned long long)ex->incarnation);
+    while (ex->api && ex->api->srv && !*ex->stop) {   /* with no interface there is nothing to answer */
+        fds[0].fd = ex->stop_fd;
+        fds[0].events = POLLIN;
+        fds[0].revents = 0;
+        n = gzp_api_pollfds(ex->api, fds + 1, cap - 1, &t);
+        if (poll(fds, (nfds_t)(1 + n), t) < 0 && errno != EINTR) {
+            gzp_log("poll-failed errno=%d", errno);
+            break;
+        }
+        if (fds[0].revents) break;
+        gzp_api_dispatch(ex->api, fds + 1, n);
+    }
+    free(fds);
+    return GZP_RUN_STOP;
+}
+
 int gzp_exec_test_memory_zero(const gzp_exec_t *ex, int *node_zero, int *sign_zero)
 {
 #ifdef GZP_TEST_BUILD
@@ -2001,6 +2052,7 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     ex->incarnation = 0;
     ex->fatal = 0;
     ex->fatal_stop = 0;
+    ex->version_stop = 0;
     ex->fatal_why = NULL;
     ex->storage_broken = 0;
     ex->starting = 0;
@@ -2187,6 +2239,8 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.test_abort_after_partials = (uint32_t)ex->opt->test_abort_after_partials;   /* P6e */
     cfg.test_unfinished_ms = (uint32_t)ex->opt->test_unfinished_ms;
     cfg.test_pay_live = (uint32_t)ex->opt->test_pay_live;   /* rev206b M-2 */
+    cfg.test_whole_snapshots = (uint32_t)ex->opt->test_whole_snapshots;   /* journal step 1, T1.2 and T1.4 */
+    cfg.test_layout_skew = (uint32_t)ex->opt->test_layout_skew;           /* journal step 1, T1.6 */
     cfg.test_gate_failed = (uint32_t)ex->opt->test_gate_failed;   /* CN-18 */
 
     cfg.test_pay_refuse = (uint32_t)ex->opt->test_pay_refuse;   /* revlbb N1 */
@@ -2295,6 +2349,10 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     }
     while (rc < 0) rc = turn(ex, fds, cap, 0);
     free(fds);
+    if (rc == GZP_RUN_RESTART && ex->version_stop && !gzp_store_poisoned(&ex->store)) {
+        gzp_log("stopping why=%s: the version that wrote this journal opens it; nothing was changed", ex->fatal_why);
+        rc = GZP_RUN_VERSION;
+    }
     if (rc == GZP_RUN_RESTART && ex->fatal_stop && !gzp_store_poisoned(&ex->store)) {
         gzp_log("stopping why=%s: a restart from storage cannot fix it", ex->fatal_why);
         rc = GZP_RUN_LIMIT;

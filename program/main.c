@@ -1288,6 +1288,17 @@ int main(int argc, char **argv)
             rc = GZP_EXIT_LIMIT;
             break;
         }
+        if (r == GZP_RUN_VERSION) {
+            /* spec/journal.md 5 (version_mismatch): no restart and no restore; every connection closes, the API
+             * answers why until a stop, and the program exits with its own code. Nothing more is written. */
+            if (gzp_net_reset(&net) != 0) {
+                rc = GZP_EXIT_FAILED;
+                break;
+            }
+            (void)gzp_exec_wait_version(&ex);
+            rc = GZP_EXIT_VERSION;
+            break;
+        }
         if (r == GZP_RUN_LOCKED) {
             /* unlock.h: the node stops on lock and starts again on unlock, in a new
              * incarnation. A locked program answers no host (4.7): every

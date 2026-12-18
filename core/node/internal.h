@@ -15,6 +15,7 @@
 #include "gazpacho/exit_engine.h"
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
+#include "gazpacho/sparse.h"
 #include "gazpacho/node.h"
 #include "gazpacho/node_lock.h"
 #include "gazpacho/view.h"
@@ -303,7 +304,11 @@ _Static_assert(CHP_MAX_WATCHES == GZ_NODE_CHAN_WATCHES, "the channel part's watc
  * penalty-file entry per save, the messages, the broadcasts. */
 #define CHP_MAX_STEP_ACTIONS (4u * GZ_CHE_MAX_ACT + 4u * GZ_CH_MAX_PENALTY + \
                               GZ_NODE_MAX_CHANNELS * (GZ_CH_MAX_PENALTY + 1u) + 16u)
-#define CHP_REC_MAX (sizeof(gz_che_persist_t) + GZ_CH_MAX_PENALTY * sizeof(gz_ch_penalty_signed_t) + 256u)
+/* A channel record: the snapshot (sparse, or whole in an older journal; spec/journal.md 9.4: at most
+ * GZ_SPARSE_MAX of it, which also holds a test build's skewed whole field), the penalty-file entry, the small
+ * fields. */
+#define CHP_REC_MAX (GZ_SPARSE_MAX(sizeof(gz_che_persist_t) + 8u) + GZ_CH_MAX_PENALTY * sizeof(gz_ch_penalty_signed_t) + \
+                     256u)
 #define CHP_MAX_STEP_BYTES (2u * CHP_REC_MAX + 2u * GZ_CHE_MAX_ACT * 2048u + \
                             (GZ_NODE_MAX_CHANNELS + 1u) * GZ_CH_MAX_PENALTY * (GZ_CH_PENALTY_RAW + 512u) + 16384u)
 #define CHP_OPEN_MAX 1024u          /* the channel_open record */
@@ -397,7 +402,7 @@ typedef struct {
  * payment record, a log line per channel batch, the views (an invoice's, and
  * the one its slot replaced, withdrawn: job invslots). */
 #define CHP_PAY_STEP_ACTIONS (GZ_PAY_MAX_ACT + 3u * GZ_NODE_MAX_CHANNELS + 8u + GZ_PAY_MAX_OUTP + 2u * GZ_PAY_MAX_INV)
-#define CHP_PAY_REC_MAX (sizeof(gz_pay_persist_t) + 64u)
+#define CHP_PAY_REC_MAX (GZ_SPARSE_MAX(sizeof(gz_pay_persist_t) + 8u) + 64u)
 #define CHP_PAY_STEP_BYTES (GZ_NODE_MAX_CHANNELS * CHP_REC_MAX + CHP_PAY_REC_MAX + \
                             GZ_PAY_MAX_ACT * (GZ_PAY_ONION_LEN + 512u) + \
                             (GZ_PAY_MAX_OUTP + 2u * GZ_PAY_MAX_INV + GZ_NODE_MAX_CHANNELS) * 1024u + 16384u)
@@ -463,6 +468,10 @@ typedef struct {
     chp_pb_t pb[GZ_NODE_MAX_CHANNELS];
     gz_ch_penalty_signed_t pb_pen[GZ_NODE_MAX_CHANNELS][GZ_CH_MAX_PENALTY];
     uint8_t prec[CHP_PAY_REC_MAX];  /* scratch: the payment record */
+    /* the record another version wrote that stopped this start (GZ_ERR_VERSION, gz_node_version_mismatch) */
+    int ver_have;
+    uint32_t ver_type;
+    uint64_t ver_found, ver_want, ver_found_size, ver_want_size;
     chp_pview_t pv_out[GZ_PAY_MAX_OUTP], pv_inv[GZ_PAY_MAX_INV];
     char inv_s[GZ_PAY_MAX_INV][1024]; /* each invoice's string, signed at its issue and again at a start */
     uint64_t secret_n;              /* the payment secrets drawn this run (mixed into each) */

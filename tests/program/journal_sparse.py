@@ -1,0 +1,453 @@
+#!/usr/bin/env python3
+"""Journal step 1 on the real programs (spec/journal.md 5 and 9.4;
+docs/design-2026-12/JOURNAL-STEP1.md 5): T1.2, T1.4, T1.6's record part,
+and a crash after every kind of save.
+
+Built on tentative owner decisions (2026-12-07); to be compared with the
+owner's final answers.
+
+Three programs, as pay_live.py: a payer, the host and a payee, every channel
+taken past the gate (--test-pay-live), no chain.
+
+1. The payer and the host journal WHOLE snapshots (--test-whole-snapshots,
+   as every journal before step 1); the payee journals as a build whose
+   structs are 8 bytes smaller (--test-layout-skew smaller), sparse. Two
+   payments. Every channel and payment record of the payer and the host holds
+   the whole field (6, 4) and not the sparse one (16, 6); the payee's hold the
+   sparse field, of the smaller size.
+2. T1.6, whole records (M6): the payer's journal, all whole, opened by a build
+   whose structs are 8 bytes smaller, then one 8 bytes larger: each stops with
+   version_mismatch (exit 9), never corrupt, nothing restored or offered;
+   the journal gains one incarnation entry and no batch, and the mark, guard,
+   change and receive files are byte for byte as before.
+3. T1.6, sparse records: the payee's journal opened by this build: the same.
+   The build that wrote it opens it again and pays.
+4. T1.4 and T1.2: the payer and the host restart as this build (sparse
+   writer) over their whole journals: each channel's and the payment engine's
+   restored snapshot is byte for byte the newest whole record (an FNV-1a
+   digest the start logs, against this test's own reading of the journal).
+   Two payments, exact on all four ends.
+5. A crash after every kind of save a payment makes (each record type the
+   payer and the host wrote in step 4, --test-crash-after-record): the
+   program exits once that batch is durable, restarts, and its restored
+   snapshots are the newest records, sparse ones decoded by this test's own
+   decoder (an independent reading of gazpacho/sparse.h). The money stays
+   exact: both ends of both channels agree and the total is unchanged.
+6. The journals now mix whole and sparse records (T1.4), and every sparse
+   one decodes, with its tag and size, to a struct of the size the whole ones
+   have.
+
+Usage: journal_sparse.py <gazpacho-test> <workdir>"""
+import hashlib
+import os
+import shutil
+import struct
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import composite as C  # noqa: E402
+from gzp_harness import Checks, Proc, cmd, dump_journal, kill_all, peer_id  # noqa: E402
+
+check = Checks()
+FUND = 300000
+u64 = lambda v: struct.pack(">Q", v)  # noqa: E731
+
+CHE_SIZE, PAY_SIZE = 18200, 129272          # gazpacho/layout_tags.h GZ_LAYOUT_CHE_SIZE, GZ_LAYOUT_PAY_SIZE
+CHAN_TYPES = set(range(0x00050006, 0x00050016, 2))   # commit0 .. channel_status (chanpart.c rec_type)
+PAY_TYPES = {0x00060002, 0x00060004, 0x00060006, 0x00060008, 0x0006000a, 0x0006000c, 0x00060010,
+             0x00060014, 0x00060016, 0x00060018, 0x0006001a, 0x0006001c}
+EXIT_VERSION = 9                             # program/gzp.h GZP_EXIT_VERSION
+SAME_FILES = ("mark.gzm", "guard.gzg", "change.gzm", "receive.gzm", "keys.gzk", "identity")
+
+
+# ---- this test's own reading of the records (TLV, BigSize, sparse) ----
+
+def bigsize(b, at):
+    if at >= len(b):
+        raise ValueError("short")
+    v = b[at]
+    if v < 0xfd:
+        return v, at + 1
+    n = {0xfd: 2, 0xfe: 4, 0xff: 8}[v]
+    if at + 1 + n > len(b):
+        raise ValueError("short")
+    x = int.from_bytes(b[at + 1:at + 1 + n], "big")
+    if x < {2: 0xfd, 4: 0x10000, 8: 0x100000000}[n]:
+        raise ValueError("not minimal")
+    return x, at + 1 + n
+
+
+def tlv(b):
+    out, at = {}, 0
+    while at < len(b):
+        t, at = bigsize(b, at)
+        n, at = bigsize(b, at)
+        out[t] = b[at:at + n]
+        at += n
+    return out
+
+
+def sparse(b):
+    """(tag, size, bytes) of a sparse snapshot."""
+    tag = int.from_bytes(b[:8], "big")
+    size, at = bigsize(b, 8)
+    runs, at = bigsize(b, at)
+    out = bytearray(size)
+    pos = 0
+    for _ in range(runs):
+        skip, at = bigsize(b, at)
+        n, at = bigsize(b, at)
+        if n == 0 or pos + skip + n > size:
+            raise ValueError("bad run")
+        pos += skip
+        out[pos:pos + n] = b[at:at + n]
+        pos += n
+        at += n
+    tail, at = bigsize(b, at)
+    if pos + tail != size or at != len(b):
+        raise ValueError("bad tail")
+    return tag, size, bytes(out)
+
+
+def fnv(b):
+    h = 0xcbf29ce484222325
+    for x in b:
+        h = ((h ^ x) * 0x100000001b3) & 0xffffffffffffffff
+    return "%016x" % h
+
+
+def snapshot(t, f):
+    """(form, bytes) of a channel or payment record's snapshot."""
+    whole, sp = (6, 16) if t in CHAN_TYPES else (4, 6)
+    if (whole in f) == (sp in f):
+        raise ValueError("record 0x%08x: not exactly one snapshot field" % t)
+    if whole in f:
+        return "whole", f[whole]
+    return "sparse", sparse(f[sp])[2]
+
+
+def newest(journal, upto):
+    """Each channel's (by id) and the payment engine's newest snapshot in the batches of incarnations up to `upto`."""
+    ch, pay = {}, None
+    for e in journal:
+        if e[0] != "BTCH" or e[1] > upto:
+            continue
+        for t, b in e[3]:
+            if t in CHAN_TYPES:
+                f = tlv(b)
+                ch[f[2].hex()[:16]] = snapshot(t, f)[1]
+            elif t in PAY_TYPES:
+                pay = snapshot(t, tlv(b))[1]
+    return ch, pay
+
+
+def files(folder):
+    out = {}
+    for n in SAME_FILES:
+        p = os.path.join(folder, n)
+        if os.path.exists(p):
+            with open(p, "rb") as fh:
+                out[n] = hashlib.sha256(fh.read()).hexdigest()
+    return out
+
+
+def main():
+    exe, work = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+    shutil.rmtree(work, ignore_errors=True)
+    logs = os.path.join(work, "logs")
+    os.makedirs(logs)
+    procs = []
+    try:
+        run(exe, work, logs, procs)
+    finally:
+        kill_all(procs)
+    return check.result("journal_sparse", logs)
+
+
+def run(exe, work, logs, procs):
+    common = ["--no-chain", "--no-interface", "--test-commands", "--test-pay-live"]
+
+    def host_proc(name, extra=(), port="0"):
+        p = Proc(name, [exe, "--data-dir", os.path.join(work, "host"), "--role", "host", "--listen",
+                        "127.0.0.1:%s" % port, "--name", "hostjs"] + common + list(extra), logs, stdin=True)
+        procs.append(p)
+        return p
+
+    hc = host_proc("host", ["--test-whole-snapshots"])
+    hkey = hc.wait_for(r"host key=([0-9a-f]{66})").group(1)
+    port = hc.wait_for(r"listening address=127\.0\.0\.1:(\d+)").group(1)
+
+    def member_args(folder, extra=()):
+        return [exe, "--data-dir", os.path.join(work, folder), "--role", "member", "--name", folder] + common + \
+            ["--reconnect-ms", "100", "--connect", "%s@127.0.0.1:%s" % (hkey, port)] + list(extra)
+
+    def member_proc(name, folder, extra=()):
+        p = Proc(name, member_args(folder, extra), logs, stdin=True)
+        procs.append(p)
+        check(p.wait_for(r"connected peer=%s" % peer_id(hkey), timeout=20) is not None, "%s connects" % name)
+        return p
+
+    pa = member_proc("payer", "payer", ["--test-whole-snapshots"])
+    pb = member_proc("payee", "payee", ["--test-layout-skew", "smaller"])
+    skew = {"payer": ["--test-whole-snapshots"], "payee": ["--test-layout-skew", "smaller"]}
+
+    def keys(p, role, scope, index, c):
+        mark = p.mark()
+        p.send(cmd(C.CH_KEYS, (12, scope), (14, index), (16, c)))
+        m = p.wait_for(r"node-log (chan-keys role=%s .*)" % role, start=mark)
+        return C.fields(m.group(1)) if m else None
+
+    def bp(k):
+        return bytes.fromhex(k["rev"] + k["pay"] + k["del"] + k["htlc"] + k["anchor"])
+
+    def open_channel(mp, name, scope, c, fund):
+        index, cc = struct.pack(">I", 3), struct.pack(">I", c)
+        hk, mk = keys(hc, "host", scope, index, cc), keys(mp, "member", scope, index, cc)
+        mkey = mp.wait_for(r"member key=([0-9a-f]{66})").group(1)
+        mm = mp.mark()
+        mp.send(cmd(C.SET_CONDITIONS, (12, struct.pack(">BHQIIIHBB", 0, 0, 0, C.FEE_CAP, 0, 0, 0, 0, 0)),
+                    (14, struct.pack(">I", 0))))
+        check(mp.wait_for(r"command-result .*status=200", start=mm, timeout=10) is not None,
+              "%s saves conditions" % name)
+        extra = [(30, u64(fund))] if fund else []
+        mm, hm = mp.mark(), hc.mark()
+        mp.send(cmd(C.CH_OPEN, (12, bytes.fromhex(hkey)), (14, scope), (16, index), (18, cc),
+                    (20, bytes.fromhex(hk["factory"])), (22, bp(hk)), *extra))
+        mo = mp.wait_for(r"node-log chan-opened channel=(\w+) role=member", start=mm)
+        hc.send(cmd(C.CH_OPEN, (12, bytes.fromhex(mkey)), (14, scope), (16, index), (18, cc),
+                    (20, bytes.fromhex(mk["factory"])), (22, bp(mk)), (24, bytes.fromhex(mk["K"])),
+                    (26, bytes.fromhex(mk["payout"])), *extra))
+        if not mo:
+            check(False, "%s's channel opens" % name)
+            return None
+        chan = mo.group(1)
+        ok = hc.wait_for(r"node-log chan-own channel=%s n=0" % chan, start=hm, timeout=20) is not None and \
+            mp.wait_for(r"node-log chan-signed-other channel=%s n=0" % chan, start=mm, timeout=20) is not None
+        check(ok, "%s's channel: commitment 0 on both sides" % name)
+        return chan
+
+    ca = open_channel(pa, "payer", bytes([0x41]) * 32, 7, FUND)
+    cb = open_channel(pb, "payee", bytes([0x41]) * 32, 8, 0)
+    if not (ca and cb):
+        return
+    state = {"hc": hc, "pa": pa, "pb": pb}
+
+    def status(p, chan):
+        mark = p.mark()
+        p.send(cmd(C.CH_STATUS, (12, bytes.fromhex(chan))))
+        m = p.wait_for(r"node-log (chan-status .*)", start=mark, timeout=10)
+        C.wait_results(p, mark, 1)
+        return C.fields(m.group(1)) if m else {}
+
+    def balances():
+        h = state["hc"]
+        return (int(status(state["pa"], ca).get("member_balance", -1)), int(status(h, ca).get("member_balance", -1)),
+                int(status(state["pb"], cb).get("member_balance", -1)), int(status(h, cb).get("member_balance", -1)))
+
+    def settled(timeout=30):
+        """The balances once both ends of both channels agree and no payment is in flight (every sat back on one
+        side or the other)."""
+        end, got = time.time() + timeout, None
+        while time.time() < end:
+            got = balances()
+            if got[0] == got[1] and got[2] == got[3] and got[0] + got[2] == FUND:
+                return got
+            time.sleep(0.3)
+        return got
+
+    def call(p, code, *args):
+        mark = p.mark()
+        p.send(cmd(code, *args))
+        r = C.wait_results(p, mark, 1)
+        return mark, (r[0] if r else None)
+
+    def pay(n, amount, before, expect=True):
+        """Payment n, payer to payee; with expect, it must arrive."""
+        end = time.time() + 20
+        while True:   # after a restart, until the channels are back (pay-refused host_offline)
+            im, r = call(state["pb"], C.PAY_INVOICE, (12, u64(amount)), (14, u64(3600)))
+            if not state["pb"].wait_for(r"node-log pay-refused reason=host_offline", start=im, timeout=0.5) or \
+                    time.time() > end:
+                break
+            time.sleep(0.5)
+        dec = state["pb"].wait_for(r"node-log pay-test-invoice decoded=([0-9a-f]{342})", start=im, timeout=5)
+        if not (r and r[0] == 201 and dec):
+            check(not expect, "%s: the payee issues an invoice (%s)" % (n, r))
+            return before
+        inv = bytes.fromhex(dec.group(1))
+        end = time.time() + 20
+        while True:
+            sm, r = call(state["pa"], C.PAY_SEND, (12, inv), (14, u64(10000)), (16, u64(amount)), (18, u64(amount + 10)))
+            if not state["pa"].wait_for(r"node-log pay-refused reason=host_offline", start=sm, timeout=0.5) or \
+                    time.time() > end:
+                break
+            time.sleep(0.5)
+        if not expect:
+            return before
+        check(r is not None and r[0] == 202, "%s: the payer sends it (%s)" % (n, r))
+        want = (before[0] - amount, before[1] - amount, before[2] + amount, before[3] + amount)
+        end, got = time.time() + 30, None
+        while time.time() < end:
+            got = balances()
+            if got == want:
+                break
+            time.sleep(0.3)
+        check(got == want, "%s: paid exactly, all four ends (%s, wanted %s)" % (n, got, want))
+        return got
+
+    now = settled()
+    check(now == (FUND, FUND, 0, 0), "1: the opening balances (%s)" % (now,))
+    now = pay("1.1", 1000, now)
+    now = pay("1.2", 1500, now)
+
+    def stop_all():
+        for k in ("pa", "pb", "hc"):
+            state[k].stop()
+
+    def dump(folder):
+        return dump_journal(os.path.join(work, folder), exe)
+
+    # 1. the forms written
+    stop_all()
+    j = {f: dump(f) for f in ("payer", "host", "payee")}
+    for f, (w, s, sz) in (("payer", (6, 16, CHE_SIZE)), ("host", (6, 16, CHE_SIZE))):
+        recs = [(t, tlv(b)) for e in j[f] if e[0] == "BTCH" for t, b in e[3] if t in CHAN_TYPES | PAY_TYPES]
+        check(len(recs) > 4 and all((6 in x if t in CHAN_TYPES else 4 in x) and 16 not in x and
+                                    not (t in PAY_TYPES and 6 in x) for t, x in recs),
+              "1: %s: every snapshot record whole (%d records)" % (f, len(recs)))
+        check(all(len(x[6]) == CHE_SIZE for t, x in recs if t in CHAN_TYPES) and
+              all(len(x[4]) == PAY_SIZE for t, x in recs if t in PAY_TYPES), "1: %s: whole fields of the structs' sizes" % f)
+    recs = [(t, tlv(b)) for e in j["payee"] if e[0] == "BTCH" for t, b in e[3] if t in CHAN_TYPES | PAY_TYPES]
+    check(len(recs) > 2 and all(sparse(x[16 if t in CHAN_TYPES else 6])[1] ==
+                                (CHE_SIZE if t in CHAN_TYPES else PAY_SIZE) - 8 for t, x in recs),
+          "1: payee (a build 8 bytes smaller): every snapshot sparse, of its own size")
+
+    # 2 and 3. T1.6: another build's records stop the start, nothing touched
+    def mismatch(folder, extra, why):
+        before_files, before_j = files(os.path.join(work, folder)), dump(folder)
+        p = Proc("%s-%s" % (folder, why), member_args(folder, extra), logs, stdin=True)
+        procs.append(p)
+        m = p.wait_for(r"start-version-mismatch record=0x([0-9a-f]{8}) found-layout=([0-9a-f]{16}) "
+                       r"found-size=(\d+) this-layout=([0-9a-f]{16}) this-size=(\d+)", timeout=30)
+        code = p.exit_code(30)
+        check(m is not None and code == EXIT_VERSION,
+              "T1.6 %s %s: the start stops with version_mismatch, exit %d (%s)" % (folder, why, EXIT_VERSION, code))
+        check(p.find(r"start-storage-corrupt|restore-marker|start-as-restore|restart-from-storage|chan-resumed|"
+                     r"node-log ")[0] is None,
+              "T1.6 %s %s: not corrupt, no restore, no restart, nothing resumed or logged by the node" % (folder, why))
+        after_j = dump(folder)
+        b0 = [e for e in before_j if e[0] == "BTCH"]
+        b1 = [e for e in after_j if e[0] == "BTCH"]
+        i0 = [e for e in before_j if e[0] == "INCN"]
+        i1 = [e for e in after_j if e[0] == "INCN"]
+        check(b0 == b1 and len(i1) == len(i0) + 1,
+              "T1.6 %s %s: the journal gains one incarnation entry and no batch (%d/%d batches, %d/%d incarnations)"
+              % (folder, why, len(b0), len(b1), len(i0), len(i1)))
+        check(files(os.path.join(work, folder)) == before_files,
+              "T1.6 %s %s: the mark, guard, change and receive files byte for byte as before" % (folder, why))
+        return m
+
+    m = mismatch("payer", ["--test-layout-skew", "smaller"], "smaller")
+    check(m and int(m.group(3)) in (CHE_SIZE, PAY_SIZE) and int(m.group(5)) == int(m.group(3)) - 8,
+          "T1.6 payer smaller: a whole record of the size 8 above this build's (%s)" % (m.groups() if m else None,))
+    m = mismatch("payer", ["--test-layout-skew", "larger"], "larger")
+    check(m and int(m.group(5)) == int(m.group(3)) + 8, "T1.6 payer larger: a whole record 8 below this build's")
+    m = mismatch("payer", ["--test-layout-skew", "tag"], "tag")
+    check(m and m.group(2) != m.group(4) and m.group(3) == m.group(5),
+          "T1.6 payer tag: whole records, read as the base tag, refused by a build of another tag")
+    m = mismatch("payee", [], "this-build")
+    check(m and int(m.group(3)) == int(m.group(5)) - 8 and m.group(2) == m.group(4),
+          "T1.6 payee: a sparse record of the same layout tag, 8 bytes smaller (%s)" % (m.groups() if m else None,))
+    m = mismatch("payee", ["--test-layout-skew", "tag"], "tag")
+    check(m and m.group(2) != m.group(4), "T1.6 payee: a build with another tag refuses it too")
+
+    # 4. T1.4, T1.2: this build over the whole journals; the payee as the build that wrote it
+    def restored(p, journal, who):
+        upto = max(e[1] for e in journal if e[0] == "BTCH")
+        ch, paysnap = newest(journal, upto)
+        for cid, snap in ch.items():
+            m = p.wait_for(r"node-log chan-resumed channel=%s .*restored=([0-9a-f]{16})" % cid, timeout=30)
+            check(m is not None and m.group(1) == fnv(snap),
+                  "T1.2 %s: channel %s restored byte for byte as its newest record (%s, %s)"
+                  % (who, cid, m.group(1) if m else None, fnv(snap)))
+        if paysnap is not None:
+            m = p.wait_for(r"node-log pay-restored digest=([0-9a-f]{16})", timeout=30)
+            check(m is not None and m.group(1) == fnv(paysnap),
+                  "T1.2 %s: the payment engine restored byte for byte as its newest record" % who)
+
+    hj = dump("host")
+    state["hc"] = host_proc("host-sparse", port=port)
+    restored(state["hc"], hj, "host (whole journal, T1.4)")
+    state["pa"] = member_proc("payer-sparse", "payer")
+    restored(state["pa"], j["payer"], "payer (whole journal, T1.4)")
+    state["pb"] = member_proc("payee-again", "payee", skew["payee"])
+    check(state["pb"].find(r"start-version-mismatch")[0] is None, "T1.6: the build that wrote the payee's journal opens it")
+    now = settled()
+    check(now[0] + now[2] == FUND, "4: after the restarts, every sat accounted for (%s)" % (now,))
+    now = pay("4.1", 700, now)
+    now = pay("4.2", 900, now)
+
+    # 5. a crash after every kind of save
+    stop_all()
+    seen = {}
+    for f in ("payer", "host"):
+        jj = dump(f)
+        last_inc = max(e[1] for e in jj if e[0] == "BTCH")
+        seen[f] = sorted({t for e in jj if e[0] == "BTCH" and e[1] == last_inc for t, _ in e[3]
+                          if t in CHAN_TYPES | PAY_TYPES})
+    check(len(seen["payer"]) >= 3 and len(seen["host"]) >= 3,
+          "5: the payments wrote several kinds of record (payer %s, host %s)"
+          % ([hex(t) for t in seen["payer"]], [hex(t) for t in seen["host"]]))
+    state["hc"] = host_proc("host-5", port=port)
+    state["pa"] = member_proc("payer-5", "payer")
+    state["pb"] = member_proc("payee-5", "payee", skew["payee"])
+    now = settled()
+    n = 0
+    for f in ("payer", "host"):
+        for t in seen[f]:
+            n += 1
+            key = "pa" if f == "payer" else "hc"
+            marks = (state["pa"].mark(), state["pb"].mark())
+            state[key].stop()
+            crash = ["--test-crash-after-record", "%08x" % t]
+            state[key] = host_proc("host-crash-%08x" % t, crash, port) if f == "host" else \
+                member_proc("payer-crash-%08x" % t, "payer", crash)
+            if f == "host":   # both members back on the restarted host before the payment
+                state["pa"].wait_for(r"connected peer=%s" % peer_id(hkey), start=marks[0], timeout=20)
+                state["pb"].wait_for(r"connected peer=%s" % peer_id(hkey), start=marks[1], timeout=20)
+            time.sleep(0.5)
+            try:
+                pay("5.%d" % n, 300 + n, now, expect=False)
+            except (BrokenPipeError, OSError):
+                pass   # it saved that record and stopped before the payment was asked for (a reconnection's save)
+            code = state[key].exit_code(30)
+            check(code == 70, "5: %s exits once a 0x%08x record is durable (exit %s)" % (f, t, code))
+            jj = dump(f)
+            state[key] = host_proc("host-after-%08x" % t, port=port) if f == "host" else \
+                member_proc("payer-after-%08x" % t, "payer")
+            restored(state[key], jj, "%s after a crash at 0x%08x" % (f, t))
+            got = settled(60)
+            check(got[0] == got[1] and got[2] == got[3] and got[0] + got[2] == FUND,
+                  "5: after the crash at 0x%08x, both ends agree and every sat is there (%s)" % (t, got))
+            now = got
+    now = pay("5.end", 400, now)
+
+    # 6. mixed journals
+    stop_all()
+    for f in ("payer", "host"):
+        jj = dump(f)
+        forms = {}
+        for e in jj:
+            if e[0] != "BTCH":
+                continue
+            for t, b in e[3]:
+                if t in CHAN_TYPES | PAY_TYPES:
+                    form, snap = snapshot(t, tlv(b))
+                    forms.setdefault(form, set()).add(len(snap))
+        check(set(forms) == {"whole", "sparse"} and forms["sparse"] <= {CHE_SIZE, PAY_SIZE},
+              "T1.4 %s: the journal mixes whole and sparse records, every one of a struct's size (%s)" % (f, forms))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

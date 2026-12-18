@@ -38,6 +38,8 @@
 #define GZP_RUN_POISONED 3  /* a failed append could not be undone (store.h): exit, never restart */
 #define GZP_RUN_LIMIT   4   /* a fatal error no restart can fix (the chain worker's watch set): exit */
 #define GZP_RUN_LOCKED  5   /* the wallet was locked: the node stops until it is unlocked (unlock.h) */
+#define GZP_RUN_VERSION 6   /* the journal holds a record another version of Gazpacho wrote (version_mismatch,
+                               spec/journal.md 5): no restart, nothing touched; the API answers until a stop */
 
 /* The node fills at most one list of GZ_NODE_LIST_ACTIONS actions and
  * GZ_NODE_LIST_BYTES bytes per call (node.h, SIZING); the runner holds two
@@ -102,6 +104,7 @@ typedef struct {
     int fatal;               /* set anywhere; the loop returns GZP_RUN_RESTART */
     const char *fatal_why;
     int fatal_stop;          /* the fatal error is one no restart can fix: GZP_RUN_LIMIT */
+    int version_stop;        /* the start met a record another version wrote: GZP_RUN_VERSION */
     int storage_broken;      /* an append failed inside the executor callback */
     uint64_t pings_saved;    /* ping records made durable (tests) */
     uint64_t delivered;      /* events given to the node (tests: --test-node-error-at) */
@@ -125,6 +128,11 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number);
  * unlocked (GZP_RUN_RESTART: start a new incarnation) or a stop is asked for
  * (GZP_RUN_STOP). */
 int gzp_exec_wait_unlocked(gzp_exec_t *ex);
+/* After GZP_RUN_VERSION, with the connections closed: only the stop pipe and
+ * the API server are served (no node, no peer, no timer, nothing written),
+ * the wallet reported node_stopped with reason version_mismatch, until a stop
+ * is asked for. Returns GZP_RUN_STOP. */
+int gzp_exec_wait_version(gzp_exec_t *ex);
 /* After GZP_RUN_STOP, once the connections are closed. */
 void gzp_exec_close_storage(gzp_exec_t *ex);
 

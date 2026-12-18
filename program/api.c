@@ -161,7 +161,7 @@ static int status(void *be, gz_api_status_facts *f)
               : w == GZ_API_WALLET_LOCKED ? GZ_API_STW_LOCKED
               : !a->node_running ? GZ_API_STW_NODE_STOPPED
               : a->setup_done ? GZ_API_STW_READY : GZ_API_STW_CREATED_NOT_FINISHED;
-    if (f->wallet == GZ_API_STW_NODE_STOPPED) f->wallet_reason = "rebuilding";
+    if (f->wallet == GZ_API_STW_NODE_STOPPED) f->wallet_reason = a->stopped_reason ? a->stopped_reason : "rebuilding";
     /* The chain view, honestly: the program asks one server, so a known tip is
      * one source, never "agree" (11.2's table). */
     if (!a->chain || !a->chain->active) f->chain_state = GZ_API_CHAIN_UNREACHABLE;
@@ -700,7 +700,18 @@ void gzp_api_node_starting(gzp_api_t *a)
     a->node_running = 0;
     gzp_view_clear(&a->view);
     for (i = 0; i < GZP_API_HELD; i++) a->held[i].used = 0;
+    a->stopped_reason = NULL;
     if (a->srv) gz_api_server_node_stopped(a->srv, "rebuilding");
+}
+
+void gzp_api_node_stopped(gzp_api_t *a, const char *reason)
+{
+    int i;
+    a->node_running = 0;
+    gzp_view_clear(&a->view);
+    for (i = 0; i < GZP_API_HELD; i++) a->held[i].used = 0;
+    a->stopped_reason = reason;
+    if (a->srv) gz_api_server_node_stopped(a->srv, reason);
 }
 
 int gzp_api_lock_pending(const gzp_api_t *a)

@@ -587,7 +587,7 @@ if(Python3_FOUND)
   # No two fields of one record type share a number (C428, after C365's record codes): every field table
   # in the sources, and the check itself on throwaway trees.
   add_test(NAME journal_fields_unique COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-field-numbers.py
-           ${CMAKE_CURRENT_SOURCE_DIR} --expect T_PROFILE --expect P_RELEASED --expect S1_TX)
+           ${CMAKE_CURRENT_SOURCE_DIR} --expect T_PROFILE --expect P_RELEASED --expect S1_TX --expect CHF_SPARSE --expect PRF_SPARSE)
   # The layout tags (spec/journal.md 9.4; JOURNAL-STEP1 D-jstep1-3, D-jstep1-4): the committed
   # gazpacho/layout_tags.h is what tools/gen-layout-tags.py writes from clang's record layout; and T1.6's tag and
   # build parts on copies of the payment header. CI runs the check again against the base branch (--base-ref).

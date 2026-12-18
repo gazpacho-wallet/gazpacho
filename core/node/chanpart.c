@@ -64,6 +64,7 @@
 #include "gazpacho/channel_rules.h"
 #include "gazpacho/channel_standin.h"
 #include "gazpacho/feecap.h"
+#include "gazpacho/layout_tags.h"
 #include <string.h>
 
 #define CHP_REC_OPEN    0x00050002u
@@ -186,6 +187,19 @@ static void t_hex(text_t *t, const uint8_t *b, size_t n)
     }
     t->s[t->n] = 0;
 }
+
+#ifdef GZ_TEST_KINDS
+/* Tests: 64-bit FNV-1a of n bytes, as 16 hex digits. */
+static void t_digest(text_t *t, const void *b, size_t n)
+{
+    const uint8_t *q = b;
+    uint64_t h = 0xcbf29ce484222325u;
+    uint8_t d[8];
+    for (size_t i = 0; i < n; i++) h = (h ^ q[i]) * 0x100000001b3u;
+    gz_put_u64(d, h);
+    t_hex(t, d, 8);
+}
+#endif
 
 /* A txid as the chain shows it (reversed). */
 static void t_txid(text_t *t, const uint8_t txid[32])
@@ -817,6 +831,128 @@ static gz_status_t load_open(gz_node_t *c, const gz_record_t *rec)
     return GZ_OK;
 }
 
+/* ---- the snapshots (spec/journal.md 9.4; JOURNAL-STEP1.md 3) ----------- *
+ * A channel or payment record holds its engine's whole state, as before, in
+ * exactly one field: whole (as written before journal step 1, still read) or
+ * sparse (written from step 1 on: its zero bytes skipped, its layout tag and
+ * length carried). Another layout or length is a record another version
+ * wrote: GZ_ERR_VERSION, never corruption (D-jstep1-5, D-jstep1-7). */
+enum {   /* a channel record's fields (0x00050006 .. 0x00050014) */
+    CHF_ID = 2,
+    CHF_FLAGS = 4,
+    CHF_WHOLE = 6,       /* gz_che_persist_t as bytes: older journals */
+    CHF_S3_N = 8,
+    CHF_PEN = 10,
+    CHF_HIGH = 12,
+    CHF_S4 = 14,
+    CHF_SPARSE = 16      /* gz_che_persist_t, sparse (gazpacho/sparse.h) */
+};
+enum {   /* a payment record's fields (0x00060002 .. 0x0006001c, 0x00060010) */
+    PRF_FLAGS = 2,
+    PRF_WHOLE = 4,       /* gz_pay_persist_t as bytes: older journals */
+    PRF_SPARSE = 6       /* gz_pay_persist_t, sparse */
+};
+
+/* The tag and size this build writes and expects for a struct of `size` bytes
+ * and tag `tag`: its own, or (test builds) another build's. */
+static void snap_shape(const gz_node_t *c, uint64_t *tag, size_t *size)
+{
+#ifdef GZ_TEST_KINDS
+    if (c->cfg.test_layout_skew == GZ_TEST_SKEW_TAG) *tag ^= 1u;
+    if (c->cfg.test_layout_skew == GZ_TEST_SKEW_SMALLER) *size -= 8u;
+    if (c->cfg.test_layout_skew == GZ_TEST_SKEW_LARGER) *size += 8u;
+#else
+    (void)c;
+    (void)tag;
+    (void)size;
+#endif
+}
+
+/* The snapshot as the field this build writes, after the fields before it:
+ * sparse, encoded in place and checked against the snapshot before the save
+ * is handed over (D-jstep1-2, RULE-SPARSE:SELF_CHECK: a codec fault stops the
+ * node before anything is saved or sent). */
+static gz_status_t put_snap(gz_node_t *c, uint8_t *b, size_t cap, size_t *at, uint64_t whole_t, uint64_t sparse_t,
+                            const void *snap, size_t size, uint64_t tag)
+{
+    uint8_t t[9], l[9];
+    size_t n = size, nt, nl, body, len = 0;
+    snap_shape(c, &tag, &n);
+    if (n > size) return gz_c_bug(c, ENG_CHAN);   /* a test build pretending to be larger only reads */
+#ifdef GZ_TEST_KINDS
+    if (c->cfg.test_whole_snapshots) return gz_rec_put(b, cap, at, whole_t, snap, n);
+#else
+    (void)whole_t;
+#endif
+    nt = gz_bigsize_put(sparse_t, t);
+    if (*at > cap || nt + 9u > cap - *at) return GZ_ERR_NO_SPACE;
+    body = *at + nt + 9u;
+    if (gz_sparse_encode(tag, snap, n, b + body, cap - body, &len) != GZ_OK) return gz_c_bug(c, ENG_CHAN);
+    nl = gz_bigsize_put(len, l);
+    memmove(b + *at + nt + nl, b + body, len);
+    memcpy(b + *at, t, nt);
+    memcpy(b + *at + nt, l, nl);
+    if (gz_sparse_check((gz_bytes_t){b + *at + nt + nl, len}, tag, snap, n) != GZ_OK)
+        return gz_c_bug(c, ENG_CHAN);
+    *at += nt + nl + len;
+    return GZ_OK;
+}
+
+/* The snapshot of a record, whole or sparse (exactly one), into out[0..size);
+ * out untouched unless GZ_OK. */
+static gz_status_t get_snap(gz_node_t *c, const gz_record_t *rec, uint64_t whole_t, uint64_t sparse_t, void *out,
+                            size_t size, uint64_t tag, uint64_t base)
+{
+    chp_t *p = P(c);
+    gz_bytes_t w, sp;
+    int hw = gz_rec_find(rec->bytes, whole_t, &w), hs = gz_rec_find(rec->bytes, sparse_t, &sp);
+    size_t n = size;
+    uint64_t found = base, fsize = 0;
+    gz_status_t st;
+    if (hw < 0 || hs < 0 || hw + hs != 1) return GZ_ERR_CORRUPT;
+    snap_shape(c, &tag, &n);
+    if (hw) {
+        /* a whole record carries no tag: it is the base layout's, at its length (M6) */
+        fsize = w.len;
+        st = (base == tag && w.len == n) ? GZ_OK : GZ_ERR_VERSION;   /* RULE-SPARSE:WHOLE_VERSION */
+    } else {
+        st = gz_sparse_header(sp, &found, &fsize);
+        if (st == GZ_OK && (found != tag || fsize != n)) st = GZ_ERR_VERSION;
+    }
+    if (st == GZ_ERR_VERSION && !p->ver_have) {
+        p->ver_have = 1;
+        p->ver_type = rec->type;
+        p->ver_found = found;
+        p->ver_found_size = fsize;
+        p->ver_want = tag;
+        p->ver_want_size = n;
+    }
+    if (st != GZ_OK) return st;
+    if (n > size) return GZ_ERR_BUG;   /* a test build pretending to be larger: never written (put_snap) */
+    if (hw) {
+        memcpy(out, w.data, n);
+    } else if ((st = gz_sparse_decode(sp, tag, out, n, NULL, NULL)) != GZ_OK) {
+        return st;
+    }
+    if (n < size) memset((uint8_t *)out + n, 0, size - n);
+    return GZ_OK;
+}
+
+int gz_node_version_mismatch(const gz_node_t *c, uint32_t *type, uint64_t *found_tag, uint64_t *found_size,
+                             uint64_t *want_tag, uint64_t *want_size)
+{
+    const chp_t *p;
+    if (!c || !c->chp_on) return 0;
+    p = (const chp_t *)P((gz_node_t *)c);
+    if (!p->ver_have) return 0;
+    if (type) *type = p->ver_type;
+    if (found_tag) *found_tag = p->ver_found;
+    if (found_size) *found_size = p->ver_found_size;
+    if (want_tag) *want_tag = p->ver_want;
+    if (want_size) *want_size = p->ver_want_size;
+    return 1;
+}
+
 static uint32_t rec_type(uint32_t flags)
 {
     /* B9-5: the member's S5 batch also holds S1 (the host's commitment 0 signed): it is the commit0 record */
@@ -837,22 +973,32 @@ static gz_status_t save_batch(gz_node_t *c, const chp_chan_t *k, uint32_t flags,
     size_t at = 0;
     gz_status_t st = GZ_OK;
 #define PUT(t, v, n) if (st == GZ_OK) st = gz_rec_put(b, CHP_REC_MAX, &at, (t), (v), (n))
-    PUT(2, k->channel_id, 32);
+    PUT(CHF_ID, k->channel_id, 32);
     gz_put_u32(u32, flags);
-    PUT(4, u32, 4);
-    PUT(6, (const uint8_t *)snap, sizeof *snap);
+    PUT(CHF_FLAGS, u32, 4);
+    /* fields ascend (envelope.c): the whole snapshot of a test build in its place, 6; the sparse one after 14 */
+#ifdef GZ_TEST_KINDS
+    if (st == GZ_OK && c->cfg.test_whole_snapshots)
+        st = put_snap(c, b, CHP_REC_MAX, &at, CHF_WHOLE, CHF_SPARSE, snap, sizeof *snap, GZ_LAYOUT_CHE);
+#endif
     if (o && (flags & GZ_CHE_REC_S3)) {
         gz_put_u64(u64, o->s3_n);
-        PUT(8, u64, 8);
-        if (o->n_pen) PUT(10, (const uint8_t *)o->pen, o->n_pen * sizeof o->pen[0]);
+        PUT(CHF_S3_N, u64, 8);
+        if (o->n_pen) PUT(CHF_PEN, (const uint8_t *)o->pen, o->n_pen * sizeof o->pen[0]);
         gz_put_u64(u64, o->revoked_high);
-        PUT(12, u64, 8);
+        PUT(CHF_HIGH, u64, 8);
     }
     if (o && (flags & GZ_CHE_REC_S4)) {
         gz_put_u64(u64, o->s4_id);
-        PUT(14, u64, 8);
+        PUT(CHF_S4, u64, 8);
     }
 #undef PUT
+#ifdef GZ_TEST_KINDS
+    if (st == GZ_OK && !c->cfg.test_whole_snapshots)
+#else
+    if (st == GZ_OK)
+#endif
+        st = put_snap(c, b, CHP_REC_MAX, &at, CHF_WHOLE, CHF_SPARSE, snap, sizeof *snap, GZ_LAYOUT_CHE);
     return st == GZ_OK ? save_rec(out, rec_type(flags), b, at) : st;
 }
 
@@ -861,22 +1007,23 @@ static gz_status_t load_batch(gz_node_t *c, const gz_record_t *rec)
     chp_chan_t *k;
     gz_bytes_t v;
     uint32_t flags;
-    if (!fix(rec->bytes, 2, 32, &v) || !(k = find_id(P(c), v.data))) return GZ_ERR_CORRUPT;
-    if (!fix(rec->bytes, 4, 4, &v)) return GZ_ERR_CORRUPT;
+    gz_status_t st;
+    if (!fix(rec->bytes, CHF_ID, 32, &v) || !(k = find_id(P(c), v.data))) return GZ_ERR_CORRUPT;
+    if (!fix(rec->bytes, CHF_FLAGS, 4, &v)) return GZ_ERR_CORRUPT;
     flags = gz_get_u32(v.data);
     if (rec_type(flags) != rec->type) return GZ_ERR_CORRUPT;
-    if (!fix(rec->bytes, 6, sizeof k->snap, &v)) return GZ_ERR_CORRUPT;
-    memcpy(&k->snap, v.data, sizeof k->snap);
+    st = get_snap(c, rec, CHF_WHOLE, CHF_SPARSE, &k->snap, sizeof k->snap, GZ_LAYOUT_CHE, GZ_LAYOUT_CHE_BASE);
+    if (st != GZ_OK) return st;
     if (k->snap.role != k->role) return GZ_ERR_CORRUPT;
     k->have_snap = 1;
     if (flags & GZ_CHE_REC_S3) {
         uint64_t n, high;
-        if (!fix(rec->bytes, 8, 8, &v)) return GZ_ERR_CORRUPT;
+        if (!fix(rec->bytes, CHF_S3_N, 8, &v)) return GZ_ERR_CORRUPT;
         n = get64(v.data);
-        if (!fix(rec->bytes, 12, 8, &v)) return GZ_ERR_CORRUPT;
+        if (!fix(rec->bytes, CHF_HIGH, 8, &v)) return GZ_ERR_CORRUPT;
         high = get64(v.data);
         if (high != GZ_CHE_NONE) k->revoked_high = high;
-        if (gz_rec_find(rec->bytes, 10, &v) == 1) {
+        if (gz_rec_find(rec->bytes, CHF_PEN, &v) == 1) {
             gz_ch_penalty_signed_t *pen = P(c)->pen;
             size_t cnt = v.len / sizeof pen[0];
             if (k->role != GZ_CH_SIDE_MEMBER || v.len % sizeof pen[0] || cnt == 0 || cnt > GZ_CH_MAX_PENALTY)
@@ -1721,8 +1868,9 @@ static gz_status_t pay_save_record(gz_node_t *c, uint32_t flags, gz_action_list_
     size_t at = 0;
     gz_status_t st;
     gz_put_u32(u32, flags);
-    st = gz_rec_put(p->prec, sizeof p->prec, &at, 2, u32, 4);
-    if (st == GZ_OK) st = gz_rec_put(p->prec, sizeof p->prec, &at, 4, (const uint8_t *)&p->pay.p, sizeof p->pay.p);
+    st = gz_rec_put(p->prec, sizeof p->prec, &at, PRF_FLAGS, u32, 4);
+    if (st == GZ_OK)
+        st = put_snap(c, p->prec, sizeof p->prec, &at, PRF_WHOLE, PRF_SPARSE, &p->pay.p, sizeof p->pay.p, GZ_LAYOUT_PAY);
     return st == GZ_OK ? save_rec(out, pay_rec_type(flags), p->prec, at) : st;
 }
 
@@ -1730,9 +1878,10 @@ static gz_status_t load_pay(gz_node_t *c, const gz_record_t *rec)
 {
     chp_t *p = P(c);
     gz_bytes_t v;
-    if (!fix(rec->bytes, 2, 4, &v) || pay_rec_type(gz_get_u32(v.data)) != rec->type) return GZ_ERR_CORRUPT;
-    if (!fix(rec->bytes, 4, sizeof p->psnap, &v)) return GZ_ERR_CORRUPT;
-    memcpy(&p->psnap, v.data, sizeof p->psnap);
+    gz_status_t st;
+    if (!fix(rec->bytes, PRF_FLAGS, 4, &v) || pay_rec_type(gz_get_u32(v.data)) != rec->type) return GZ_ERR_CORRUPT;
+    st = get_snap(c, rec, PRF_WHOLE, PRF_SPARSE, &p->psnap, sizeof p->psnap, GZ_LAYOUT_PAY, GZ_LAYOUT_PAY_BASE);
+    if (st != GZ_OK) return st;
     p->have_psnap = 1;
     p->psnap_restores = c->np.restores_loaded;
     return GZ_OK;
@@ -3666,8 +3815,28 @@ static gz_status_t chp_resume(void *e, gz_action_list_t *out, int *more)
         t_n(&t, k->e.p.other_revoked);
         t_str(&t, " entries=");
         t_u64(&t, k->file.n_entries);
+#ifdef GZ_TEST_KINDS
+        /* tests (spec/journal.md 9.4, T1.2): the snapshot the start restored, by its digest, for a test to compare
+         * with the journal's newest record decoded by its own reader */
+        if (k->have_snap) {
+            t_str(&t, " restored=");
+            t_digest(&t, &k->snap, sizeof k->snap);
+            t_str(&t, " high=");
+            t_n(&t, k->revoked_high);
+        }
+#endif
         st = log_text(out, &t);
     }
+#ifdef GZ_TEST_KINDS
+    if (st == GZ_OK && P(c)->have_psnap) {
+        text_t t;
+        t.n = 0;
+        t.s[0] = 0;
+        t_str(&t, "pay-restored digest=");
+        t_digest(&t, &P(c)->psnap, sizeof P(c)->psnap);
+        st = log_text(out, &t);
+    }
+#endif
     if (st == GZ_OK) st = pay_resume(c, out);
     return st;
 }
