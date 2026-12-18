@@ -19,6 +19,13 @@ The transactions built here are serialised by this file's own code, not the
 tool's parser. Every case writes two fixture files, one per "server", and
 mutates one or both of them. The outspend answers are built here too.
 
+Section 10 replays signet run 3's F4, F7 and F10 from their recorded answers
+(tests/tools/data/ledger-signet-run3.json): a stranger's sweeper took each
+run's 240-sat anchor together with anchors that are not ours. Each balances
+to the satoshi with the anchor counted as taken, and thefts of a factory
+output built on the same real transactions still fail. To see a case fail on
+another copy of the tool (the one before a fix), set CHAIN_LEDGER_TOOL to it.
+
 Every imbalance case of section 8 gives no --expect: the tool must refuse it
 by itself (an unknown spend, a satoshi moved, a tree transaction outside the
 host's set, an output left to a script nobody named).
@@ -38,7 +45,9 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-TOOL = os.path.join(os.path.dirname(os.path.dirname(HERE)), "tools", "chain-ledger.py")
+# CHAIN_LEDGER_TOOL: another copy of the tool to test (to show a case fails on an older one).
+TOOL = (os.environ.get("CHAIN_LEDGER_TOOL")
+        or os.path.join(os.path.dirname(os.path.dirname(HERE)), "tools", "chain-ledger.py"))
 failures = []
 
 # ---- recorded signet answers (2026-11-25; identical on both operators) ----
@@ -198,6 +207,180 @@ def mutate(**changes):
         else:
             p[path] = {"status": 200, "body": v}
     return p
+
+
+# ---- 10. signet run 3, recorded: F4, F7 and F10 (tests/tools/data/ledger-signet-run3.json) ----
+#
+# In each run a stranger's anchor sweeper (OP_RETURN "everything's fine | On signet we learn.") spent
+# our 240-sat anchor together with anchors that are not the run's: F4's root anchor and F10's close
+# anchor with two foreign ones in one sweep (26e6f6f1...), F7's root anchor with two foreign ones
+# (6f07081d...). The tool counted those foreign inputs as money in. The answers here are the real ones;
+# the thefts below are built on the same real transactions.
+
+RUN3 = os.path.join(HERE, "data", "ledger-signet-run3.json")
+RUN3_SWEEP_TEXT = "6a2765766572797468696e6727732066696e65207c204f6e207369676e6574207765206c6561726e2e"
+F7_FOREIGN = [("43acacf2b2c2240d14af6ce83b8282ce3f003a18ff43900094753a908bb2ac92", 11),
+              ("43acacf2b2c2240d14af6ce83b8282ce3f003a18ff43900094753a908bb2ac92", 9)]
+F10_FOREIGN = [("3e3d5d7e67ed10bb1d0aba4b61bc39d8d14003d1ae938df7d8f6de507824f624", 11),
+               ("3e3d5d7e67ed10bb1d0aba4b61bc39d8d14003d1ae938df7d8f6de507824f624", 9)]
+F4_ROOT = "2237676aa737c36b4023ac2728ca7fba95365377bbe4696175662467097ca932"
+F7_ROOT = "b3a7df70ab3a8d279ad7b0556d7ad7ba4f7a7ecbb319ff0732e2e2341d9cf5a4"
+F10_CLOSE = "3ec95b2601d616035b997f9e351aa7da6b14a73beaa1183799ab3f83591cfb00"
+# The stranger's sweeps: one took F4's and F10's anchors, the other F7's.
+SWEEP_F4_F10 = "26e6f6f11807feaafa441b730a4fd316ff2cb0027e481734b884df7178977290"
+SWEEP_F7 = "6f07081dd8632790fccef460de6b050a522af3914422c58e4207fd4e08b462cf"
+# Each run's set, its fees and the anchor the stranger took (output, the sweeper's input), from the
+# runs' by-hand ledgers (signet run 3 results, F4, F7, F10).
+RUN3_EXPECT = {
+    "f4": {"set": ["191de4516371401fb6acfddfb6696a9c1c6b5587b92b2cc57e5ceee17799358e", F4_ROOT,
+                   "1feffea7b9b92af258f5babbb43a68d1616ef4d1397673d5efb588dfcb8db62c",
+                   "7cb03c7909ef7758425d26b58b1878f2c1527cb69644a44c67e427e02a2a370c"],
+           "fees": [16, 17, 13, 13], "taken": "%s:2 by %s:2" % (F4_ROOT, SWEEP_F4_F10),
+           "old_in": 100720},
+    "f7": {"set": ["a0e4d0ba9eeee18d863cbd08c46f28f77ad7fa87e52b824df4128e2238b8f533", F7_ROOT,
+                   "28208f3e96ccd50e82cc6958a9c6c6e405d930f738c742fb71376b52061aa544",
+                   "9f61e40f94995c0ca25aed7046e96512f81292d633efa7e63c33563f654328d9"],
+           "fees": [16, 17, 13, 13], "taken": "%s:2 by %s:2" % (F7_ROOT, SWEEP_F7),
+           "old_in": 100480},
+    "f10": {"set": ["c067a307b7db1a14efc039d5d3feec09688c6b8c040d5c6ce04dc1e6c7b26910", F10_CLOSE],
+            "fees": [16, 13], "taken": "%s:1 by %s:0" % (F10_CLOSE, SWEEP_F4_F10),
+            "old_in": 100720},
+}
+
+
+def run3_args(m, follow=True):
+    a = ["--follow", m["follow"]] if follow else []
+    a += ["--funding", "100000", "--group", "host=" + m["host"], "--expect", "host=%d" % m["host_sat"],
+          "--group", "change=" + m["change"], "--expect", "change=17173"]
+    for t in m["tree"]:
+        a += ["--tree", t]
+    return a
+
+
+def run3_paths(runs, name):
+    """The run's own recorded answers, plus any transaction's bytes recorded for another run."""
+    p = json.loads(json.dumps(runs[name]["paths"]))
+    for other in runs.values():
+        for k, v in other["paths"].items():
+            if k.endswith("/hex") and k not in p:
+                p[k] = v
+    return p
+
+
+def run3_theft(p, sweeper, ins, spends):
+    """A stranger's transaction in the sweeper's shape (version 2, nSequence 0xfffffffd, the same
+    OP_RETURN, the same block) spending ins; spends: {(txid, vout): its input} rewritten as spent by it.
+    The transaction the real chain shows spending an output there is then never reached."""
+    t_txid, t_hex = serialise(2, [(t, v, 0xfffffffd) for t, v in ins], [(0, RUN3_SWEEP_TEXT)], 335502,
+                              [[bytes([0x40 + i]) * 64] for i in range(len(ins))])
+    st = json.loads(p["/tx/%s/status" % sweeper]["body"])
+    p["/tx/%s/hex" % t_txid] = {"status": 200, "body": t_hex}
+    p["/tx/%s/status" % t_txid] = {"status": 200, "body": json.dumps(st)}
+    p["/tx/%s/outspend/0" % t_txid] = {"status": 200, "body": UNSPENT}
+    for (txid, vout), vin in spends.items():
+        p["/tx/%s/outspend/%d" % (txid, vout)] = {
+            "status": 200, "body": json.dumps({"spent": True, "txid": t_txid, "vin": vin, "status": st})}
+    return t_txid
+
+
+def signet_run3(work):
+    with open(RUN3, encoding="utf-8") as f:
+        runs = json.load(f)["runs"]
+
+    # 10a. Each run as its driver asked (followed from the factory output): the anchor ends at the
+    # stranger's spend; money in is the funding, nothing of the sweeper counted.
+    for name in ("f4", "f7", "f10"):
+        m, e = runs[name], RUN3_EXPECT[name]
+        p = run3_paths(runs, name)
+        c, out, err = run(work, "run3-" + name, p, p, run3_args(m) + ["--expect", "anchor=240", "--json"])
+        try:
+            j = json.loads(out)
+            ok = (c == 0 and j["money_in"] == 100000 and j["fees"] == sum(e["fees"])
+                  and j["groups"] == {"host": m["host_sat"], "change": 17173, "anchor": 240}
+                  and [t["txid"] for t in j["transactions"]] == e["set"]
+                  and [t["fee"] for t in j["transactions"]] == e["fees"]
+                  and j["anchors_taken"] == [e["taken"]]
+                  and [(t["txid"], x["value"]) for t in j["transactions"] for x in t["inputs"] if x["external"]]
+                  == [(e["set"][0], 100000)])
+        except (ValueError, KeyError, TypeError, IndexError):
+            ok = False
+        check(ok, "signet run 3 %s, real answers: 100,000 = fees %d + host %d + change 17,173 + anchor 240 "
+              "(taken by %s), the set exactly the run's, money in only the funding"
+              % (name.upper(), sum(e["fees"]), m["host_sat"], e["taken"].split(" by ")[1][:8]), out[-600:] + err)
+        # The same set as a list of txids: the stranger's spend of the anchor is not refused.
+        c, out, err = run(work, "run3-%s-list" % name, p, p, e["set"] + run3_args(m, follow=False))
+        check(c == 0 and "balance 100000 = %d (fees) + 240 (anchor)" % sum(e["fees"]) in out
+              and ("taken by %s" % e["taken"].split(" by ")[1]) in out,
+              "signet run 3 %s given as a list: the same balance, the anchor taken by the sweeper" % name.upper(),
+              out[-400:] + err)
+        # What the tool counted before (the sweeper's foreign anchors as money in) now fails.
+        c, out, err = run(work, "run3-%s-old-in" % name, p, p,
+                          run3_args(m)[:2] + ["--funding", str(e["old_in"])] + run3_args(m)[4:])
+        check(c == 1 and ("money in 100000 is not the funding %d" % e["old_in"]) in err,
+              "signet run 3 %s: a caller who expects the old count (%d) is refused: the foreign anchors are not "
+              "ours" % (name.upper(), e["old_in"]), err)
+        # Off by one in the host's total, on the real answers: still exit 1.
+        bad = run3_args(m)
+        bad[bad.index("host=%d" % m["host_sat"])] = "host=%d" % (m["host_sat"] + 1)
+        c, out, err = run(work, "run3-%s-host-off" % name, p, p, bad)
+        check(c == 1 and ("host is %d, expected %d" % (m["host_sat"], m["host_sat"] + 1)) in err,
+              "signet run 3 %s: the host's total one satoshi off: exit 1" % name.upper(), err)
+
+    # 10b. Theft, on the real transactions: a stranger in the sweeper's very shape (OP_RETURN, foreign
+    # anchors) also takes a factory output. Each must fail, whatever the anchor rule.
+    # F7: the root kickoff's branch 0 (41,277), with our anchor and the two foreign anchors.
+    m = runs["f7"]
+    p = run3_paths(runs, "f7")
+    thief = run3_theft(p, SWEEP_F7,
+                       F7_FOREIGN + [(F7_ROOT, 2), (F7_ROOT, 0)], {(F7_ROOT, 2): 2, (F7_ROOT, 0): 3})
+    c, out, err = run(work, "run3-f7-theft", p, p, run3_args(m))
+    check(c == 1 and "money in 100480 is not the funding 100000" in err,
+          "F7: a stranger's sweep that also takes the root's branch 0: followed through it, its foreign anchors "
+          "break the funding, exit 1", err)
+    funded = run3_args(m)
+    funded[funded.index("100000")] = "100480"
+    c, out, err = run(work, "run3-f7-theft-funded", p, p, funded)
+    check(c == 1 and "host is 41264, expected 82528" in err,
+          "F7: the same theft with the funding the tool saw (100,480): the host's total is short, exit 1", err)
+    f7_list = RUN3_EXPECT["f7"]["set"][:2] + RUN3_EXPECT["f7"]["set"][3:]      # without 28208f3e (branch 0's)
+    c, out, err = run(work, "run3-f7-theft-list", p, p, f7_list + run3_args(m, follow=False))
+    check(c == 1 and ("is spent by %s, which is not in the set" % thief) in err,
+          "F7 as a list without the thief: the branch spent outside the set, exit 1", err)
+    c, out, err = run(work, "run3-f7-theft-listed", p, p, f7_list + [thief] + run3_args(m, follow=False))
+    check(c == 1 and "money in 100480 is not the funding 100000" in err,
+          "F7 as a list with the thief listed: its foreign anchors break the funding, exit 1", err)
+
+    # F7 again: the thief takes the branch and our anchor only, nothing foreign (all to the fee).
+    p = run3_paths(runs, "f7")
+    run3_theft(p, SWEEP_F7,
+               [(F7_ROOT, 2), (F7_ROOT, 0)], {(F7_ROOT, 2): 0, (F7_ROOT, 0): 1})
+    c, out, err = run(work, "run3-f7-theft-alone", p, p, run3_args(m))
+    check(c == 1 and "host is 41264, expected 82528" in err,
+          "F7: a thief of the branch and our anchor alone, no foreign input: the host's total is short, exit 1", err)
+
+    # F10: the close's output to the host (82,558), taken with the anchors of the real sweep.
+    m = runs["f10"]
+    p = run3_paths(runs, "f10")
+    run3_theft(p, SWEEP_F4_F10,
+               [(F10_CLOSE, 1), F10_FOREIGN[0], (F4_ROOT, 2), F10_FOREIGN[1], (F10_CLOSE, 0)],
+               {(F10_CLOSE, 1): 0, (F10_CLOSE, 0): 4})
+    c, out, err = run(work, "run3-f10-theft", p, p, run3_args(m))
+    check(c == 1 and "money in 100720 is not the funding 100000" in err,
+          "F10: the real sweep's anchors plus the close's host output: followed, money in 100,720, exit 1", err)
+
+    # F4: the root's branch 1 taken by the sweep instead of the host's timeout spend.
+    m = runs["f4"]
+    p = run3_paths(runs, "f4")
+    thief = run3_theft(p, SWEEP_F4_F10,
+                       [(F10_CLOSE, 1), F10_FOREIGN[0], (F4_ROOT, 2), F10_FOREIGN[1], (F4_ROOT, 1)],
+                       {(F4_ROOT, 2): 2, (F4_ROOT, 1): 4})
+    c, out, err = run(work, "run3-f4-theft", p, p, run3_args(m))
+    check(c == 1 and "money in 100720 is not the funding 100000" in err,
+          "F4: the real sweep plus the root's branch 1: its three foreign anchors break the funding, exit 1", err)
+    c, out, err = run(work, "run3-f4-theft-list", p, p,
+                      RUN3_EXPECT["f4"]["set"][:3] + run3_args(m, follow=False))
+    check(c == 1 and ("is spent by %s, which is not in the set" % thief) in err,
+          "F4 as a list without the thief: branch 1 spent outside the set, exit 1", err)
 
 
 def main():
@@ -650,6 +833,8 @@ def main():
             r = subprocess.run([sys.executable, "-I", TOOL, "--server", "fixture:" + fa, "--server", "fixture:" + fa]
                                + args, capture_output=True, text=True, timeout=60)
             check(r.returncode == 2 and words in r.stderr, "%s: usage, exit 2" % name, r.stderr)
+
+        signet_run3(work)
 
     print("%d failed" % len(failures))
     return 1 if failures else 0
