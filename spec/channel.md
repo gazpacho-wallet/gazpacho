@@ -24,6 +24,10 @@ Companion documents: `exit.md` (sections 3 to 7 and 10.1: CH-1 to CH-25, CH-OP-1
 
 **Requirement words.** MUST, MUST NOT, SHOULD, SHOULD NOT and MAY as in BOLT 0 (RFC 2119). "The member" is the member's wallet; "the host" is the host's program. Where a rule binds only one side it says "the member (reader)" or "the host (writer)" as `exit.md` does. Every section ends with its **rationale**.
 
+## Changes, 2026-12-17: the solo tree's channel (job solospec; owner question 1)
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane; not itself reviewed; the code is not yet built (`docs/design-2026-12/SOLO-TREE.md` 6, piece solo-3). In every new design-2 factory (`terms.md` 4.2b) the channel output is an output of the member's last tree transaction, a transaction its siblings share. New section **2a**: CN-1a (the outpoint), **CN-1b (nSequence 1 on every pre-signed spend of the channel outpoint, the member's own commitment included, derived per factory from the saved record 54, a mismatch refused)**, CN-1c (the channel index and keys). Departure D3 (15) is narrowed: the member's commitment keeps 0xFFFFFFFE only in factories saved under spare rule 0 or 1 and INTERIM ones (MT-78). Decision D-solospec-3.
+
 ## Changes, 2026-12-13: the host reserve decided (OD-16 (b); fix round 1 of #249)
 
 SAFE lane. Not itself reviewed. Was: `host_reserve` ≥ C_E (5,100 sat in T1-4), proposed, pending owner question 6, and the host could refuse the open. Now: 0 by default; with the member's `require_host_reserve` on, C_leaf at its `join` rate (2,337 sat at 10 sat/vB), at most ⌊`channel_sat` / 2⌋, declared in `join` record 10 and refused there before signing; the host accepts any value within the bound and never aborts on record 34 (`terms.md` 4.2a; `messages.md` 6.3, 7.9).
@@ -180,6 +184,24 @@ Out, and where it lives:
 
 **Rationale.** Simple taproot channels sort the two keys (`KeySort`) and use a separate `funding_pubkey` [S: `bolt-simple-taproot.md`, "Funding Transactions"]. In 1.0.0 the funding output is built by the imported tree from each party's one factory key in signer order [C: upstream `channel_init` tries both orders to match it]. With one member per leaf it is still a two-party MuSig2 key, so the channel fits; separate funding keys would need a tree change for no gain while the output never moves (CH-22). This is departure D1 (15). The groundwork's recommendation of a standard funding output (groundwork 2.2, decision 1) is kept as the 1.1.0 direction, when outputs move (CN-OP-4).
 
+## 2a. The solo tree's channel (every new design-2 factory; 2026-12-17)
+
+Built on tentative owner decisions (2026-12-07). For a factory whose saved proposal carries `round_propose` record 54 = 1 (`terms.md` 4.2b). CN-1 to CN-6 apply with the changes below; for every other factory they apply unchanged.
+
+**CN-1a. Which output.** The channel's funding outpoint is (txid of the member's last tree transaction, the index of the member's channel output on it), and its amount is exactly c = `channel_sat` + P(R). The index is the member's position among that transaction's outputs, in member order (in T1-4: m1 (N.0, 0), m2 (N.0, 1), m3 (N.1, 0), m4 (N.1, 1), `tools/spec-vectors.py` SOLO-X); with 3 members, member 1's channel is output 0 of the root itself. Both sides compute it from the tree they hold; neither sends it. Its `channel_id` is BOLT 2's: that txid XOR the output index (CN-6). CN-2's script is unchanged: `KeyAgg(host factory key, member factory key)`, BIP 86, no script path. **CN-3a's second output is gone:** no other output carries that key, so the signing round signs exactly one transaction under it, the channel payout (`exit.md` 3.1a), and the channel engine signs only commitments.
+
+**CN-1b. nSequence 1 on every pre-signed spend of the channel outpoint** (D-solospec-3). The last tree transaction is shared with siblings, and under TRUC it may have only one unconfirmed child (`exit.md` 4.2). A member's commitment at 0xFFFFFFFE is valid as soon as that transaction is in a mempool, so a sibling could broadcast its own pre-signed commitment as that child and take the slot another member's anchor child needs (`exit.md` 5.5, mitigation 1). nSequence 1 stops pre-signed commitments only: the host with a sockpuppet sibling holds the whole key of that sibling's channel output and can sign a fresh spend at nSequence 0, which is no worse than the anchor pin anyone can place and is evicted the same way (`docs/design-2026-12/SOLO-TREE.md` RS-2c; revssb L1). So, in a solo-tree factory:
+- **the member's commitment** has input nSequence **0x00000001** (4.1's table, the member's column, reads 1 for this factory);
+- the host's commitment keeps 0x00000001; the channel payout has nSequence 1 and lock time E (`exit.md` 3.1a);
+- **the release** (the stateless leaf release b′ of `docs/full-scope/01-early-leave.md` 4.3, when it is specified) spends the channel outpoint and has nSequence 1;
+- the HTLC transactions spend commitments, not the channel outpoint, and are unchanged.
+
+**Where the value comes from.** The channel engine and the signer each derive it **independently** from the saved, signed proposal they hold for the factory: 1 when its record 54 is 1, 0xFFFFFFFE otherwise. Neither takes it from the other or from a default. The signer refuses to sign a commitment whose nSequence differs from its own derivation, and nothing is signed (test RS-6). It costs nothing: CN-5 already broadcasts a commitment only after the transaction that creates its funding output has confirmed. Departure D3 (15) is narrowed accordingly.
+
+**CN-1c. The channel index and keys.** The member's channel keys are those of 3.1 under (restore epoch, channel index c), the member's channel family `…/4'/epoch'/c'` (`docs/notes/keys.md` 12), and the host's under `6'`. The original channel of a factory is the one channel index reserved before use in the creation round (`docs/notes/d2-open.md` 4.1), unchanged. Every stored format keys the channel by that index (`journal.md` 9.4), so that a member with several channels in one factory (shared slots, later) needs no format change. A sibling's channel is never signed under the member's keys: each channel output carries its own member's aggregate key.
+
+**What does not change.** CN-4 (signing), CN-5 (never on chain by the channel engine), CN-6 (no short channel id), commitments, HTLCs, penalties, the in-flight cap, the zero-balance gate (14) and the watchtower's blobs. **When a sibling's exit puts the channel output on chain early** (the shared last transaction confirms), the channel keeps working on the confirmed outpoint; its dates move as `exit.md` 4.4a counts missing steps (`docs/notes/solo-leaf.md` 3.4).
+
 ## 3. Keys, per-commitment secrets and nonces
 
 ### 3.1 Basepoints
@@ -242,7 +264,7 @@ Each commitment needs two nonces per side, as simple taproot channels [S: "Nonce
 |---|---|---|
 | version | 3 (TRUC) | 3 (TRUC) |
 | input | the funding outpoint (CN-1), empty scriptSig | the same |
-| input nSequence | **0x00000001** (`safety-rule.md` C8, owner decision 3) | 0xFFFFFFFE |
+| input nSequence | **0x00000001** (`safety-rule.md` C8, owner decision 3) | 0xFFFFFFFE; **0x00000001 in a solo-tree factory** (CN-1b) |
 | lock time | 0 | 0 |
 | witness | one 64-byte MuSig2 signature, `SIGHASH_DEFAULT` | the same |
 | outputs | 4.2 | 4.2 |
@@ -662,7 +684,7 @@ Each row is a [DEVIATION] in the tagged form of section 16 where it is new in th
 |---|---|---|---|---|
 | D1 | Simple taproot channels, funding | Funding key = tree's MuSig2 of the two factory keys in signer order, not `KeySort` of separate `funding_pubkey`s | The leaf's output is built by the tree; it never moves in 1.0.0 | CN-2; decision CN-D2 |
 | D2 | Simple taproot channels (version 2) | Commitments and HTLC transactions are version 3 (TRUC) | Anchors and one-parent-one-child packages; no pin on the member's child slot | CH-2, CH-23, CH-25 |
-| D3 | BOLT 3 | No obscured commitment number; lock time 0; nSequence 0xFFFFFFFE, and 1 on the host's commitment | C8 nSequence rule; the number is found by txid or by `to_local` | CH-23; C8 |
+| D3 | BOLT 3 | No obscured commitment number; lock time 0; nSequence 0xFFFFFFFE, and 1 on the host's commitment; in a solo-tree factory 1 on both (CN-1b, 2026-12-17) | C8 nSequence rule; the number is found by txid or by `to_local` | CH-23; C8 |
 | D4 | BOLT 3 (BIP 69 order of all outputs) | `to_local` first, `to_remote` second, payments sorted as BOLT 3, anchor last | CH-23's fixed positions | CH-23 |
 | D5 | Simple taproot channels, `to_remote` | On the host's commitment, the member's output is a key-path-only BIP 86 receive-chain script, the same in every state, with no `1 OP_CHECKSEQUENCEVERIFY` | A restored wallet finds it by its gap-limit scan; closes `exit.md` open point 33 | CH-16; decision CN-D4 |
 | D6 | Simple taproot channels, anchors | Member's commitment: one member-keyed 330-sat anchor, key path only (no `OP_16 OP_CHECKSEQUENCEVERIFY` leaf, BOLT 3 `option_anchors`' 16-block path by which anyone may sweep the anchor once the commitment is buried; dropped so that only the member can ever spend it, revchb N1), present in every state; host's commitment: a keyless 240-sat P2A; no anchor for the other side | A coinless member's commitment cannot be pinned; the host's is the host's risk | CH-2; `exit.md` P2 |

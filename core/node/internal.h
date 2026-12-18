@@ -304,7 +304,7 @@ _Static_assert(CHP_MAX_WATCHES == GZ_NODE_CHAN_WATCHES, "the channel part's watc
  * penalty-file entry per save, the messages, the broadcasts. */
 #define CHP_MAX_STEP_ACTIONS (4u * GZ_CHE_MAX_ACT + 4u * GZ_CH_MAX_PENALTY + \
                               GZ_NODE_MAX_CHANNELS * (GZ_CH_MAX_PENALTY + 1u) + 16u)
-/* A channel record: the snapshot (sparse, or whole in an older journal; spec/journal.md 9.4: at most
+/* A channel record: the snapshot (sparse, or whole in an older journal; spec/journal.md 9.5: at most
  * GZ_SPARSE_MAX of it, which also holds a test build's skewed whole field), the penalty-file entry, the small
  * fields. */
 #define CHP_REC_MAX (GZ_SPARSE_MAX(sizeof(gz_che_persist_t) + 8u) + GZ_CH_MAX_PENALTY * sizeof(gz_ch_penalty_signed_t) + \

@@ -1,4 +1,4 @@
-# Journal step 1 (spec/journal.md 5 and 9.4; docs/design-2026-12/JOURNAL-STEP1.md 5, T1.3): the channel part's
+# Journal step 1 (spec/journal.md 5 and 9.5; docs/design-2026-12/JOURNAL-STEP1.md 5, T1.3): the channel part's
 # writers and loaders and the program's version_mismatch stop, each rule off, built into the whole program, killed by
 # the program test named. This list sits with the lock's because tools/mutate-lock-program.py is the runner that
 # builds the program and runs a chosen ctest per file. Built on tentative owner decisions (2026-12-07); to be

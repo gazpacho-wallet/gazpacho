@@ -423,7 +423,7 @@ typedef struct {
     uint32_t test_whole_snapshots;     /* test builds only (GZ_TEST_KINDS): channel and payment snapshots are
                                         * written whole (channel field 6, payment field 4), as before journal
                                         * step 1, so a test journals the same run both ways (spec/journal.md
-                                        * 9.4; JOURNAL-STEP1 T1.2, T1.4) */
+                                        * 9.5; JOURNAL-STEP1 T1.2, T1.4) */
     uint32_t test_layout_skew;         /* test builds only (GZ_TEST_KINDS): GZ_TEST_SKEW_*: snapshots written and
                                         * expected as another build's would be, so a test makes the journal an
                                         * older or newer program left (T1.6) */
@@ -537,7 +537,7 @@ uint16_t gz_node_error_area(const gz_node_t *node);
 gz_status_t gz_node_version_scan(gz_node_t *node, const gz_storage_reader_t *storage);
 
 /* After gz_node_version_scan or a start returned GZ_ERR_VERSION (spec/journal.md
- * 5 and 9.4): a record another version of Gazpacho wrote. 1 and, for the first
+ * 5 and 9.5): a record another version of Gazpacho wrote. 1 and, for the first
  * such record, its type, the unknown even field that stopped it (0 if the
  * snapshot did), the layout tag and struct size it carries (a whole snapshot,
  * which carries no tag, as the base tag and its field's length) and the ones
@@ -548,7 +548,7 @@ int gz_node_version_mismatch(const gz_node_t *node, uint32_t *type, uint64_t *fi
 
 /* Whether a channel record (0x0005xxxx) is this build's to read field by
  * field, reading only: 1 when its stream is well formed and every even field
- * in it is one this build knows ("it's OK to be odd", spec/journal.md 9.4;
+ * in it is one this build knows ("it's OK to be odd", spec/journal.md 9.5;
  * D-jstep1-16); 0 otherwise, with *unknown (if not NULL) the first unknown
  * even field, or 0 for a malformed stream. The snapshot's layout is not
  * judged here. For the locked watcher's journal read on a version_mismatch

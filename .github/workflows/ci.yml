@@ -7,8 +7,9 @@ on:
   # The merge queue: every required check runs on the queue's merge commit,
   # heavy tier included.
   merge_group:
-  # Nightly, heavy tier, on main; nightly.yml starts the same full run on the
-  # other long-lived branches.
+  # Nightly, heavy tier, on main. (nightly.yml, which started the same run on
+  # integration-slice1 and composite-p6a, was removed on 2026-12-18: both are
+  # fully merged into main and were 1,100 to 1,600 commits behind it.)
   schedule:
     - cron: "23 2 * * *"
   # Called by ci-label.yml when full-ci or signer-boundary-growth is added
@@ -627,7 +628,7 @@ jobs:
         if: env.SKIP != 'true'
         run: ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)"
       - name: The journal's layout tags against the base branch
-        # spec/journal.md 9.4 (JOURNAL-STEP1 D-jstep1-5): a struct the journal saves as bytes changed its tag only
+        # spec/journal.md 9.5 (JOURNAL-STEP1 D-jstep1-5): a struct the journal saves as bytes changed its tag only
         # with a decoder of the old layout, or with the layout-break label and a linked owner decision. Every
         # build's ctest (layout_tags_current) checks the committed header is the generated one.
         if: env.SKIP != 'true' && matrix.name == 'plain' && github.event_name == 'pull_request'
@@ -667,11 +668,11 @@ jobs:
     # timeout.
     timeout-minutes: 75
     # Heavy tier (docs/notes/ci.md, "Tiers"): the merge queue, main, the
-    # nightly run (which also covers integration-slice1 and composite-p6a), a
+    # nightly run, a
     # dispatch with tier=full, and pull requests labelled full-ci. Pull
     # requests into the long-lived feature branches run the fast tier only:
-    # the heavy tier runs on those branches nightly and in the merge queue
-    # when they go to main. Skipped by this if on pull requests, which
+    # the heavy tier runs on those branches in the merge queue when they go
+    # to main (no longer nightly: nightly.yml was removed on 2026-12-18). Skipped by this if on pull requests, which
     # GitHub reports as a pass; the merge queue then runs it for real.
     if: >-
       github.event_name == 'merge_group' || github.event_name == 'push' ||

@@ -8,6 +8,10 @@ Companion changes in the same pull request: `exit.md` (E-1, 6.1, 8, open point 1
 
 **Marks**, as `exit.md`: **[S]** a primary source (a design post, a BIP, Bitcoin Core), **[C]** read in the imported code at the pin `50f7fa13`, **[R]** reasoning, not checked by a source or a test, **[V]** a vector owed to `tools/spec-vectors.py` section CL (computed by hand here, 11). **Requirement words** as BOLT 0 (RFC 2119). Each section ends with its rationale.
 
+## Changes, 2026-12-17: the solo tree (job solospec)
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Not itself reviewed. New section **3.2**: the cooperative close of a solo-tree factory (`terms.md` 4.2b). The close spends the funding output, so its transaction, messages and checks are unchanged; only what the member compares with its held tree and what "a tree transaction seen" means are restated.
+
 ## Changes after review (draft 3, 2026-12-09)
 
 Reviews of draft 2 at `4036616c`: **A** (revclosea: M1 to M3, L1 to L9, N1 to N3) and **B** (revcloseb: M1 to M4, L1 to L6, N1 to N4). Duplicates are merged; each row names every finding it answers.
@@ -162,7 +166,16 @@ The leaves' spare outputs never reach the chain in a close: their value is insid
 | An Unfinished close | Wait: nothing is owed; it ends Dead when the host's recovery publishes the root kickoff, or Closed | An offer: leave now or wait (7.1) |
 | What a member risks by signing | Nothing (owed 0, C4(a)); the checks still bind, so that one code path, checked on regtest now, carries balances later | Nothing beyond the pause (5, "Why this is safe") |
 
-A member derives the form from its held tree's bytes (the profile of `safety-rule.md` 12, recorded at C11), never from a slice flag or the proposal.
+A member derives the form from its held tree's bytes (the profile of `safety-rule.md` 12, recorded at C11), never from a slice flag. For a design-2 factory that byte profile must also equal the tree form its saved, signed proposal's records give (`docs/design-2026-12/SOLO-TREE.md` 2); a disagreement refuses the factory and nothing is signed (2026-12-17, revssb M5).
+
+### 3.2 The solo tree (2026-12-17)
+
+For a factory whose saved proposal carries record 54 = 1 (`terms.md` 4.2b), the close is the design-2 form of 3.1, unchanged: it spends the funding output, pays each member b to its payout script and the host the rest, and voids the tree and every payout. Restated for this tree:
+- **The form** is SOLO from both sources: the held bytes (`gz_tree_profile`'s SOLO profile) and record 54 of the saved proposal; any disagreement refuses (3.1's last paragraph).
+- **The held tree** compared at CCL-1 to CCL-3 is the solo tree: no leaf kickoff, leaf transaction or spare; its "tree transactions" are the root and every node down to each last tree transaction.
+- **"No tree transaction seen"** (C40) means no transaction of the held tree, the root included, in a block or a mempool the member watches. A sibling's commitment cannot appear before its last tree transaction confirms (`channel.md` CN-1b), so it implies one.
+- **The channel's funding outpoint** for CCL-4 (channel quiet) and for b is `channel.md` CN-1a's.
+- **A proposal carrying record 54 or 56** in purpose 4 is refused (reason 9), as for every tree-building record (`messages.md` 7.2).
 
 ## 4. Who proposes, and when
 

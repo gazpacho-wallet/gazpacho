@@ -125,7 +125,7 @@ gz_add_test(action    tests/core/test_action.c    gazpacho_core)
 gz_add_test(runner    tests/core/test_runner.c    gazpacho_core)
 gz_add_test(feecap    tests/core/test_feecap.c    gazpacho_core)   # B0-10, row 239
 gz_add_test(pset      tests/core/test_pset.c      gazpacho_core)   # SIGNING-64.md 7.1, E-SETS
-# Sparse snapshots (spec/journal.md 9.4, JOURNAL-STEP1 T1.1 and T1.6's codec part): the codec's round trips, every
+# Sparse snapshots (spec/journal.md 9.5, JOURNAL-STEP1 T1.1 and T1.6's codec part): the codec's round trips, every
 # malformed input refused corrupt, another struct's refused version; with the two saved structs and their layout tags.
 gz_add_test(sparse    tests/core/test_sparse.c    gazpacho_core)
 target_link_libraries(test_sparse PRIVATE gazpacho_payment gazpacho_channel)
@@ -566,6 +566,9 @@ if(Python3_FOUND)
   # The deep-checks queue (tools/deep-checks.py queue): the nightly run never waits, no two runs wait for each
   # other, a re-run queues by its new start; a dry run against a stand-in gh (GitHub is not called)
   add_test(NAME deep_checks_queue COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_queue.py)
+  # A mutation runner that runs no mutant (its baseline or preparation failed) is a "broken" shard, named first in the
+  # summary, which then fails; the storage runner builds the sources and fuzz targets the storage CMake file lists
+  add_test(NAME deep_checks_broken COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_broken.py)
   # The deep checks' regtest selection (tools/deep-checks.py regtest-tests): a test needs a node when its script, or a
   # module it imports from its folder, reads GZ_BITCOIN_BIN (tower_regtest_late); never an opt-in live test
   add_test(NAME deep_checks_regtest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_regtest.py)
@@ -588,7 +591,7 @@ if(Python3_FOUND)
   # in the sources, and the check itself on throwaway trees.
   add_test(NAME journal_fields_unique COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-field-numbers.py
            ${CMAKE_CURRENT_SOURCE_DIR} --expect T_PROFILE --expect P_RELEASED --expect S1_TX --expect CHF_SPARSE --expect PRF_SPARSE --expect CHF_SECRET)
-  # The layout tags (spec/journal.md 9.4; JOURNAL-STEP1 D-jstep1-3, D-jstep1-4): the committed
+  # The layout tags (spec/journal.md 9.5; JOURNAL-STEP1 D-jstep1-3, D-jstep1-4): the committed
   # gazpacho/layout_tags.h is what tools/gen-layout-tags.py writes from clang's record layout; and T1.6's tag and
   # build parts on copies of the payment header. CI runs the check again against the base branch (--base-ref).
   find_program(GZ_LAYOUT_CLANG NAMES clang clang-18 clang-19 clang-20 clang-21)
