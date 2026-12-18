@@ -46,16 +46,6 @@ static int scope_bound(const gz_signer_t *sg, const uint8_t scope[32])
     return 0;
 }
 
-/* BIP 340 under the x-only form of a compressed key. */
-static int verify_by(const gz_signer_t *sg, const uint8_t key33[33], const uint8_t msg[32], const uint8_t sig[64])
-{
-    secp256k1_pubkey pk;
-    secp256k1_xonly_pubkey x;
-    return secp256k1_ec_pubkey_parse(sg->cfg.secp, &pk, key33, 33) &&
-           secp256k1_xonly_pubkey_from_pubkey(sg->cfg.secp, &x, NULL, &pk) &&
-           secp256k1_schnorrsig_verify(sg->cfg.secp, sig, msg, 32, &x);
-}
-
 /* What the hold keeps, read from the signer's own build (sg->work and
  * sg->hold_pay): every tree txid, every payout txid (with the proposal's
  * record-64 scripts), each member's factory key and kickoff -> leaf pair. */
@@ -113,74 +103,62 @@ static void hold_refused(gz_signer_t *sg, const uint8_t scope[32])
 }
 
 /* gz_sg_tree_hold's checks and build, for the held slot `s`: the hold in
- * `t` (all but used and slot) and the scope it computed in `scope`. */
+ * `t` (all but used and slot) and the scope it computed in `scope`. The
+ * inputs' check and the rebuild are rebuild.c's, shared with round_open
+ * (docs/notes/signer-process.md 5.10 P-1a: "made one function that both
+ * gz_sg_tree_hold and round_open call"). */
 static gz_sg_err_t hold_build(gz_signer_t *sg, const sg_slot_t *s, const gz_sg_slot_t *slot, const gz_sg_hold_in_t *in,
                               uint8_t scope[32], sg_hold_t *t)
 {
-    gz_terms_outer_t o;
-    gz_terms_current_t c;
-    gz_rmsg_propose_t m;
-    gz_tree_params_t prm;
-    uint8_t rule = 0;
-    gz_tree_build_in_t bi;
-    sg_crypto_ctx_t cc;
-    gz_tree_crypto_t cr;
+    sg_inputs_t *r = &sg->hold_in;
+    const gz_tree_proposal_t *p = &r->m.p;
     secp256k1_keypair kp;
-    uint8_t od[32], cd[32], mh[32], own[33], ox[32], keys[SG_HOLD_MAX_MEMBERS][33], rid[32], pscript[34];
-    const uint8_t *mscope = NULL, *recs = NULL;
-    size_t rlen = 0, i;
-    uint16_t kind = 0;
+    uint8_t own[33], ox[32], rid[32], pscript[34];
+    size_t i;
     uint32_t n, found = 0;
     int32_t at = -1;
     gz_sg_err_t e;
 
-    /* TH-1: the scope is the signer's own computation, the outer digest of the terms bytes, and must be its slot's */
-    gz_terms_outer_digest(in->outer, in->outer_len, scope);
-    if (memcmp(scope, s->slot.scope, 32) != 0) return GZ_SG_E_HOLD;
-    /* the host key from those terms, never from the node; both terms signatures under it (terms.md 7) */
-    if (gz_terms_parse_outer(in->outer, in->outer_len, &o) != GZ_TERMS_OK) return GZ_SG_E_HOLD;
-    sg_tree_crypto(sg, &cc, &cr);
-    if (gz_terms_receive(in->outer, in->outer_len, in->outer_sig, in->current, in->current_len, in->current_sig, scope,
-                         o.host_key, gz_lobby_policy(), &cr, &o, od, &c, cd) != GZ_TERMS_OK)
-        return GZ_SG_E_HOLD;
+    /* TH-1: the scope from the terms bytes, the slot's; the host key from those terms; both terms signatures and
+     * the proposal's record 240 under it (rebuild.c) */
+    e = sg_read_inputs(sg, s->slot.scope, in->outer, in->outer_len, in->outer_sig, in->current, in->current_len,
+                       in->current_sig, in->propose, in->propose_len, r, GZ_SG_E_HOLD);
+    if (e != GZ_SG_OK) return e;
+    memcpy(scope, r->od, 32);
     /* a design-2 hold needs tree_design = 2 in the terms it was given */
-    if (o.tree_design != 2) return GZ_SG_E_HOLD;
+    if (r->o.tree_design != 2) return GZ_SG_E_HOLD;
     /* a host holds only its own lobbies: the terms name its long-term key */
-    if (sg->cfg.role == GZ_SG_ROLE_HOST && (!sg->have_host || memcmp(sg->host_pub, o.host_key, 33) != 0))
+    if (sg->cfg.role == GZ_SG_ROLE_HOST && (!sg->have_host || memcmp(sg->host_pub, r->o.host_key, 33) != 0))
         return GZ_SG_E_HOLD;
-
-    /* the proposal: a round_propose of this scope, signed by that host key (record 240) */
-    if (gz_rmsg_open(in->propose, in->propose_len, &kind, &mscope, &recs, &rlen) != GZ_RMSG_OK ||
-        kind != GZ_KIND_ROUND_PROPOSE || memcmp(mscope, scope, 32) != 0)
-        return GZ_SG_E_HOLD;
-    memset(&m, 0, sizeof m);
-    if (gz_rmsg_propose_decode(recs, rlen, &m) != GZ_RMSG_OK || !m.sig || !m.round_id || !m.host_random) return GZ_SG_E_HOLD;
-    gz_rmsg_hash(kind, scope, recs, m.signed_len, mh);
-    if (!verify_by(sg, o.host_key, mh, m.sig)) return GZ_SG_E_HOLD;
     /* TH-6: creation trees only, on the frozen terms record it was given */
-    if (m.p.purpose != 1 || memcmp(m.p.terms_digest, cd, 32) != 0) return GZ_SG_E_HOLD;
+    if (p->purpose != 1 || memcmp(p->terms_digest, r->cd, 32) != 0) return GZ_SG_E_HOLD;
     /* TH-1: only the attempt whose round_id this party signed.
      * [MILESTONE-ONLY] MT-69 (D-b93-1): until S1-9b the signer makes no
      * creation-round partial signature, so `signed_round_id` is the node's
      * journal word and this check holds only against it; S1-9b records the
      * round_id in gz_sg_partial, keeps it durably, and removes the field
      * (docs/notes/d2-open.md 7). The proposal's own round_id is recomputed
-     * below from the signer's build, so record 2 cannot name another tree. */
-    if (memcmp(m.round_id, in->signed_round_id, 32) != 0) return GZ_SG_E_ROUND;
+     * below from the signer's build, so record 2 cannot name another tree.
+     * From S1-A piece A1a the signer's own record holds as well, within one
+     * signer life: a hold of another attempt on an outpoint this signer
+     * partially signed is refused (SP-10c); piece A4 makes it durable and
+     * removes the field. */
+    if (memcmp(r->m.round_id, in->signed_round_id, 32) != 0) return GZ_SG_E_ROUND;
+    if (sg_rec_other(sg, p->funding_txid, p->funding_vout, r->m.round_id)) return GZ_SG_E_ROUND;
 
     /* the participants: the host's factory key first; this signer's own factory key exactly once */
-    if (m.p.n_participants < 2 || m.p.n_participants - 1u > SG_HOLD_MAX_MEMBERS || !m.p.participants) return GZ_SG_E_HOLD;
-    n = (uint32_t)m.p.n_participants - 1u;
-    if (!m.p.payout_scripts || m.p.n_payout_scripts != n) return GZ_SG_E_HOLD;   /* record 64 */
+    if (p->n_participants < 2 || p->n_participants - 1u > SG_HOLD_MAX_MEMBERS || !p->participants) return GZ_SG_E_HOLD;
+    n = (uint32_t)p->n_participants - 1u;
+    if (!p->payout_scripts || p->n_payout_scripts != n) return GZ_SG_E_HOLD;   /* record 64 */
     memset(&kp, 0, sizeof kp);
     e = sg_own_factory(sg, slot, &kp, own, ox);
     gzw_wipe(&kp, sizeof kp);
     if (e != GZ_SG_OK) return e;
     if (sg->cfg.role == GZ_SG_ROLE_HOST) {
-        if (memcmp(m.p.participants[0].factory_key, own, 33) != 0) return GZ_SG_E_HOLD;
+        if (memcmp(p->participants[0].factory_key, own, 33) != 0) return GZ_SG_E_HOLD;
     } else {
         for (i = 1; i <= n; i++)
-            if (memcmp(m.p.participants[i].factory_key, own, 33) == 0) {
+            if (memcmp(p->participants[i].factory_key, own, 33) == 0) {
                 t->own = (uint32_t)i;
                 found++;
             }
@@ -190,52 +168,29 @@ static gz_sg_err_t hold_build(gz_signer_t *sg, const sg_slot_t *s, const gz_sg_s
      * its wallet's receive script at the node's payout index, derived here, so no payout of its path
      * pays anyone else. The host has no script in record 64. */
     if (sg->cfg.role == GZ_SG_ROLE_HOST)
-        memcpy(pscript, m.p.payout_scripts[0], 34);
+        memcpy(pscript, p->payout_scripts[0], 34);
     else if (sg_receive_script(sg, in->payout_index, pscript) != GZ_SG_OK)
         return GZ_SG_E_HOLD;
-    if (gz_tree_d2_scripts(m.p.payout_scripts, m.p.n_payout_scripts, n, sg->cfg.role == GZ_SG_ROLE_HOST ? 0 : t->own - 1,
+    if (gz_tree_d2_scripts(p->payout_scripts, p->n_payout_scripts, n, sg->cfg.role == GZ_SG_ROLE_HOST ? 0 : t->own - 1,
                            pscript, &at) != GZ_CHK_OK)
         return GZ_SG_E_HOLD;
 
-    /* the tree and its payouts, built here by core/tree's rules (profile D2) */
-    /* B0-3: the spare rule from the proposal's record 52 (absent: rule 0, a factory saved before rule 1) */
-    if (!gz_tree_proposal_rule(&m.p, GZ_TREE_PROFILE_D2, &rule) ||
-        gz_tree_params_rule(&o, n, GZ_TREE_PROFILE_D2, rule, &prm) != GZ_TREE_P_OK)
-        return GZ_SG_E_HOLD;
-    for (i = 0; i < n; i++) memcpy(keys[i], m.p.participants[i + 1].factory_key, 33);
-    memset(&bi, 0, sizeof bi);
-    bi.profile = GZ_TREE_PROFILE_D2;
-    bi.levels = prm.levels;
-    bi.n_levels = prm.n_levels;
-    bi.fixed_levels = m.p.fixed_levels;
-    bi.n_members = n;
-    bi.host_key = m.p.participants[0].factory_key;
-    bi.member_keys = (const uint8_t(*)[33])keys;
-    bi.end_height = 0;   /* under D2 E enters only the payouts */
-    bi.tree_feerate = m.p.tree_feerate;
-    bi.lstock_csv = m.p.lstock_delay;
-    memcpy(bi.funding_txid, m.p.funding_txid, 32);
-    bi.funding_vout = m.p.funding_vout;
-    bi.funding_amount = m.p.funding_amount;
-    memcpy(bi.funding_script, m.p.funding_script, 34);
-    bi.spare_rule = prm.spare_rule;
-    bi.capacity = prm.capacity;
+    /* the tree and its payouts, built here by core/tree's rules (profile D2; B0-3: the spare rule from the
+     * proposal's record 52, absent: rule 0, a factory saved before rule 1) */
     e = GZ_SG_E_HOLD;
-    if (gz_tree_build(&bi, &cr, &sg->work) == GZ_TREE_B_OK && gz_tree_d2_tree_check(&sg->work, &bi, &cr, &at) == GZ_CHK_OK &&
-        gz_tree_payouts(&sg->work, m.p.end_height, m.p.tree_feerate, &sg->hold_pay) == GZ_PAYOUT_OK)
-        e = read_hold(sg, &m.p, n, t);
+    if (sg_rebuild(sg, r, GZ_TREE_PROFILE_D2)) e = read_hold(sg, p, n, t);
     /* TH-1, TH-2 (rev259b M-1): the proposal's round_id is the one its own tree gives (signing-round.md 3),
      * recomputed from this build, so no other attempt can carry the round_id of the attempt signed */
     if (e == GZ_SG_OK &&
-        (!gz_tree_d2_round_id(&sg->work, &sg->hold_pay, m.p.payout_scripts, o.chain, o.host_key, od, cd, m.p.funding_txid,
-                              m.p.funding_vout, m.p.funding_amount, m.p.participants, m.p.n_participants, m.host_random,
-                              sg->hold_buf, sizeof sg->hold_buf, rid) ||
-         memcmp(rid, m.round_id, 32) != 0))
+        (!gz_tree_d2_round_id(&sg->work, &sg->hold_pay, p->payout_scripts, r->o.chain, r->o.host_key, r->od, r->cd,
+                              p->funding_txid, p->funding_vout, p->funding_amount, p->participants, p->n_participants,
+                              r->m.host_random, sg->hold_buf, sizeof sg->hold_buf, rid) ||
+         memcmp(rid, r->m.round_id, 32) != 0))
         e = GZ_SG_E_HOLD;
     memset(&sg->work, 0, sizeof sg->work);
     memset(&sg->hold_pay, 0, sizeof sg->hold_pay);
     memset(sg->hold_buf, 0, sizeof sg->hold_buf);
-    if (e == GZ_SG_OK) memcpy(t->round_id, m.round_id, 32);
+    if (e == GZ_SG_OK) memcpy(t->round_id, r->m.round_id, 32);
     return e;
 }
 
@@ -254,6 +209,7 @@ gz_sg_err_t gz_sg_tree_hold(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_
     s = sg_find(sg, slot->scope);
     if (!s || memcmp(&s->slot, slot, sizeof *slot) != 0) return GZ_SG_E_SLOT;
     e = hold_build(sg, s, slot, in, scope, &t);
+    memset(&sg->hold_in, 0, sizeof sg->hold_in);
     if (e != GZ_SG_OK) {
         gzw_wipe(&t, sizeof t);
         hold_refused(sg, s->slot.scope);

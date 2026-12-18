@@ -316,6 +316,22 @@ static int check_import(const gz_tree_member_in_t *in, const gz_tree_build_in_t 
     return 1;
 }
 
+/* C8's leaf kind from the rules' own tree, in the signer's mode
+ * (GZ_TREE_CHECK_NO_IMPORT): one leaf transaction per member, each signed
+ * by the host and exactly one member, as check_import reads it from the
+ * import's. */
+static int check_leaf_kind(const gz_tree_t *t, gz_tree_verdict_t *v)
+{
+    uint32_t i, leaves = 0;
+    for (i = 0; i < t->n_nodes; i++) {
+        if (t->node[i].kind != GZ_NODE_LEAF_STATE) continue;
+        if (t->node[i].count != 1) return fail(v, GZ_CHK_C8_LEAF_KIND, (int32_t)i);
+        leaves++;
+    }
+    if (leaves != t->n_members) return fail(v, GZ_CHK_C8_LEAF_KIND, -1);
+    return 1;
+}
+
 /* C5 on the member's path: every output of every transaction on it is one the
  * module recognises (tree.h GZ_OUT_*), each spent output carries exactly the
  * timeout exit.md 4.1 says, and the channel output copies the leaf
@@ -847,11 +863,15 @@ static int check_distribution(const gz_tree_member_in_t *in, const gz_tree_propo
         return fail(v, GZ_CHK_C2_PAYOUT_DIFFERS, -1);
     len = im->rules_len;
     im->dist_len = 0;
-    if (!in->import_distribution(in->import_ctx, bi, p->payout_scripts, E, im->dist_tx, sizeof im->dist_tx,
-                                 &im->dist_len, im->dist_sighash))
-        return fail(v, GZ_CHK_C1_IMPORT_FAILED, -1);
-    if (im->dist_len != len || !tr_eq(im->dist_tx, im->rules_tx, len) || !tr_eq(im->dist_sighash, im->rules_sighash, 32))
-        return fail(v, GZ_CHK_C1_IMPORT_DIFFERS, -1);
+    if (!(in->flags & GZ_TREE_CHECK_NO_IMPORT)) {   /* the signer's mode: record 44 only (D-signerspec-4) */
+        if (!in->import_distribution(in->import_ctx, bi, p->payout_scripts, E, im->dist_tx, sizeof im->dist_tx,
+                                     &im->dist_len, im->dist_sighash))
+            return fail(v, GZ_CHK_C1_IMPORT_FAILED, -1);
+        if (im->dist_len != len || !tr_eq(im->dist_tx, im->rules_tx, len) || !tr_eq(im->dist_sighash, im->rules_sighash, 32))
+            return fail(v, GZ_CHK_C1_IMPORT_DIFFERS, -1);
+    } else if (!p->has_distribution) {
+        return fail(v, GZ_CHK_C2_PAYOUT_DIFFERS, -1);   /* nothing to compare the rebuild with: fail closed */
+    }
     if (p->has_distribution) {
         im->rec44_len = gz_tree_record44(im->rules_tx, len, im->rec44, sizeof im->rec44);
         if (im->rec44_len == 0 || p->distribution_len != im->rec44_len
@@ -894,7 +914,7 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
     d2_checked_t c2ok = { NULL, NULL, 0 };
     uint32_t n, own = 0, i, found = 0, leaves_of_mine = 0;
     int64_t expect, E;
-    int d2;
+    int d2, no_import;
     gz_chk_t c;
     int32_t at;
     if (!v) return;
@@ -904,17 +924,20 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
         || !in->ready_outer_digest || !in->ready_current_digest || !in->cond || !in->crypto
         || !in->outer_rec || !in->outer_sig || !in->frozen_rec || !in->frozen_sig || !in->host_pinned_key || !in->policy
         || !in->crypto->point_valid || !in->crypto->verify || !in->crypto->agg_tweak
-        || !in->import_build || !in->import_out
+        || (in->flags & ~GZ_TREE_CHECK_NO_IMPORT) != 0
+        || (!(in->flags & GZ_TREE_CHECK_NO_IMPORT) && !in->import_build) || !in->import_out
         || (in->n_exposures && !in->exposures) || (in->n_unresolved && !in->unresolved)
         || (in->profile != 0 && in->profile != GZ_TREE_PROFILE_INTERIM && in->profile != GZ_TREE_PROFILE_D2)
         || (in->profile == GZ_TREE_PROFILE_D2
-            && (!in->own_payout_script || !in->payouts_out || !in->import_distribution))) {
+            && (!in->own_payout_script || !in->payouts_out
+                || (!(in->flags & GZ_TREE_CHECK_NO_IMPORT) && !in->import_distribution)))) {
         fail(v, GZ_CHK_ARGUMENT, -1);
         return;
     }
     o = in->outer;
     cond = in->cond;
     d2 = in->profile == GZ_TREE_PROFILE_D2;
+    no_import = (in->flags & GZ_TREE_CHECK_NO_IMPORT) != 0;
 
     /* C8a: the frozen terms, as named in the member's own ready. */
     if (p->purpose != 1) { fail(v, GZ_CHK_C8A_PURPOSE, -1); return; }
@@ -1083,7 +1106,7 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
     case GZ_TREE_B_ARGUMENT: fail(v, GZ_CHK_ARGUMENT, -1); return;
     case GZ_TREE_B_RULE1_FUNDING: fail(v, GZ_CHK_C8_FUNDING_RULE, -1); return;
     }
-    if (!check_import(in, &bi, t, v)) return;
+    if (no_import ? !check_leaf_kind(t, v) : !check_import(in, &bi, t, v)) return;
 
     /* C2 and C8: the member's own leaf, found from its own key. */
     for (i = 0; i < n; i++) {
