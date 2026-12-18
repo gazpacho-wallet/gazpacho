@@ -23,8 +23,10 @@ sparse-trailing-taken	core/gazpacho/sparse.c	    return at == enc.len;	    retur
 # sparse-encode-last-run-dropped: test_sparse test_round_trips (and the writer's self-check in every node test that saves)
 sparse-encode-last-run-dropped	core/gazpacho/sparse.c	    for (pos = 0; next_run(in, size, pos, &s, &e); pos = e) runs++;	    for (pos = 0; next_run(in, size, pos, &s, &e); pos = e) runs++;\n    if (runs) runs--;
 # sparse-check-gap-unchecked: test_sparse test_check: a nonzero byte inside a skipped gap
-sparse-check-gap-unchecked	core/gazpacho/sparse.c	        if (ref && (!zero(ref + pos, skip) || memcmp(	        if (ref && (0 || memcmp(
+sparse-check-gap-unchecked	core/gazpacho/sparse.c	        if (ref && !zero(ref + pos, skip)) return 0;\n	
 # sparse-check-literals-unchecked: test_sparse test_check: a byte of a run
-sparse-check-literals-unchecked	core/gazpacho/sparse.c	|| memcmp(ref + pos + skip, enc.data + at, (size_t)n) != 0)) return 0;	)) return 0;
+sparse-check-literals-unchecked	core/gazpacho/sparse.c	        if (ref && memcmp(ref + pos, enc.data + at, (size_t)n) != 0) return 0;\n	
+# sparse-decode-copy-shifted: the copy one byte off (the compare and the copy at one position, review B of #315 L3): test_sparse test_round_trips
+sparse-decode-copy-shifted	core/gazpacho/sparse.c	        if (out) memcpy(out + pos, enc.data + at, (size_t)n);	        if (out) memcpy(out + pos + (pos > 0), enc.data + at, (size_t)n);
 # sparse-check-tail-unchecked: test_sparse test_check: a nonzero byte in the tail
 sparse-check-tail-unchecked	core/gazpacho/sparse.c	    if (ref && !zero(ref + pos, tail)) return 0;\n	

@@ -472,7 +472,7 @@ typedef struct {
     /* the record another version wrote that stopped this start (GZ_ERR_VERSION, gz_node_version_mismatch) */
     int ver_have;
     uint32_t ver_type;
-    uint64_t ver_found, ver_want, ver_found_size, ver_want_size;
+    uint64_t ver_field, ver_found, ver_want, ver_found_size, ver_want_size;
     chp_pview_t pv_out[GZ_PAY_MAX_OUTP], pv_inv[GZ_PAY_MAX_INV];
     char inv_s[GZ_PAY_MAX_INV][1024]; /* each invoice's string, signed at its issue and again at a start */
     uint64_t secret_n;              /* the payment secrets drawn this run (mixed into each) */
@@ -497,6 +497,8 @@ _Static_assert(sizeof(chp_t) < 0x900000u, "the channel part's fields below 0x900
 
 const gz_engine_ops_t *gz_chp_ops(void);
 gz_status_t gz_chp_init(gz_node_t *c);
+/* One record in gz_node_version_scan's read-only pass (chanpart.c). */
+gz_status_t gz_chp_version_scan(gz_node_t *c, const gz_record_t *rec);
 /* B9-4 (docs/notes/d2-open.md 4.1): reserve the next channel index of
  * want->epoch for the channel want->channel_id of attempt want->round_id
  * (want's scope, key_index, pos and d; its c, role and state are set

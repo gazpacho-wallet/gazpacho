@@ -18,8 +18,8 @@
 #include "gazpacho/payment.h"
 
 /* gz_che_persist_t: 18200 bytes, 169 leaves */
-#define GZ_LAYOUT_CHE UINT64_C(0xe6b189783c969abe)
-#define GZ_LAYOUT_CHE_BASE UINT64_C(0xe6b189783c969abe)
+#define GZ_LAYOUT_CHE UINT64_C(0xf78f2ecf4f094bb6)
+#define GZ_LAYOUT_CHE_BASE UINT64_C(0xf78f2ecf4f094bb6)
 #define GZ_LAYOUT_CHE_SIZE 18200u
 _Static_assert(sizeof(gz_che_persist_t) == 18200, "gz_che_persist_t: the layout the tag names");
 _Static_assert(offsetof(gz_che_persist_t, magic) == 0 && sizeof(((gz_che_persist_t *)0)->magic) == 4, "magic");
@@ -207,8 +207,8 @@ _Static_assert(offsetof(gz_che_persist_t, held_state.penalty_rate) == 18160 && s
 _Static_assert(offsetof(gz_che_persist_t, held_txid) == 18168 && sizeof(((gz_che_persist_t *)0)->held_txid) == 32, "held_txid");
 
 /* gz_pay_persist_t: 129272 bytes, 157 leaves */
-#define GZ_LAYOUT_PAY UINT64_C(0x22730963b87a0bf4)
-#define GZ_LAYOUT_PAY_BASE UINT64_C(0x22730963b87a0bf4)
+#define GZ_LAYOUT_PAY UINT64_C(0x10aaf9c2a3280118)
+#define GZ_LAYOUT_PAY_BASE UINT64_C(0x10aaf9c2a3280118)
 #define GZ_LAYOUT_PAY_SIZE 129272u
 _Static_assert(sizeof(gz_pay_persist_t) == 129272, "gz_pay_persist_t: the layout the tag names");
 _Static_assert(offsetof(gz_pay_persist_t, magic) == 0 && sizeof(((gz_pay_persist_t *)0)->magic) == 4, "magic");

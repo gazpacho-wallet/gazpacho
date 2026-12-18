@@ -78,6 +78,7 @@
 #define CHP_REC_SPEND   0x00050016u   /* chan_spend (row 234, SL2-E2b) */
 #define CHP_REC_LWCLAIM 0x00050018u   /* locked_claim (rev2nd203 M-6) */
 #define CHP_REC_INDEX   0x0005001cu   /* channel_index (journal.md 9.2; docs/notes/d2-open.md 4.1; B9-4) */
+#define PAY_REC_STATE   0x00060010u   /* payment_state: a batch with no P-record (this part's, journal.md open point 3) */
 #define CHP_IDX_LIMIT   0x80000000u   /* c is 1 to 2^31 - 1 (keys.md 12.2) */
 #define GZ_CHP_SPEND_ITEM 101u        /* chan_spend field 9: one penalty judged by the fee cap (save_spend) */
 _Static_assert(sizeof(((chp_t *)0)->spend_items) == GZ_CHP_SPEND_ITEM * GZ_CHW_MAX_ACT, "chan_spend field 9");
@@ -831,6 +832,28 @@ static gz_status_t load_open(gz_node_t *c, const gz_record_t *rec)
     return GZ_OK;
 }
 
+/* The record types holding a channel's snapshot (load_batch), and the payment engine's (load_pay). */
+static int chan_snap_type(uint32_t t)
+{
+    switch (t) {
+    case CHP_REC_COMMIT0: case CHP_REC_S1: case CHP_REC_S2: case CHP_REC_S3: case CHP_REC_S4: case CHP_REC_LOCAL:
+    case CHP_REC_STATUS:
+        return 1;
+    }
+    return 0;
+}
+
+static int pay_snap_type(uint32_t t)
+{
+    switch (t) {
+    case 0x00060002u: case 0x00060004u: case 0x00060006u: case 0x00060008u: case 0x0006000au: case 0x0006000cu:
+    case 0x00060014u: case 0x00060016u: case 0x00060018u: case 0x0006001au: case 0x0006001cu:
+    case PAY_REC_STATE:
+        return 1;
+    }
+    return 0;
+}
+
 /* ---- the snapshots (spec/journal.md 9.4; JOURNAL-STEP1.md 3) ----------- *
  * A channel or payment record holds its engine's whole state, as before, in
  * exactly one field: whole (as written before journal step 1, still read) or
@@ -878,6 +901,7 @@ static gz_status_t put_snap(gz_node_t *c, uint8_t *b, size_t cap, size_t *at, ui
 {
     uint8_t t[9], l[9];
     size_t n = size, nt, nl, body, len = 0;
+    gz_bytes_t v;
     snap_shape(c, &tag, &n);
     if (n > size) return gz_c_bug(c, ENG_CHAN);   /* a test build pretending to be larger only reads */
 #ifdef GZ_TEST_KINDS
@@ -893,60 +917,137 @@ static gz_status_t put_snap(gz_node_t *c, uint8_t *b, size_t cap, size_t *at, ui
     memmove(b + *at + nt + nl, b + body, len);
     memcpy(b + *at, t, nt);
     memcpy(b + *at + nt, l, nl);
-    if (gz_sparse_check((gz_bytes_t){b + *at + nt + nl, len}, tag, snap, n) != GZ_OK)
+    /* checked as the field the load will find, framing and all (review A of #315, L3) */
+    if (gz_rec_find((gz_bytes_t){b, *at + nt + nl + len}, sparse_t, &v) != 1 || v.data != b + *at + nt + nl ||
+        v.len != len || gz_sparse_check(v, tag, snap, n) != GZ_OK)
         return gz_c_bug(c, ENG_CHAN);
     *at += nt + nl + len;
     return GZ_OK;
 }
 
-/* The snapshot of a record, whole or sparse (exactly one), into out[0..size);
- * out untouched unless GZ_OK. */
-static gz_status_t get_snap(gz_node_t *c, const gz_record_t *rec, uint64_t whole_t, uint64_t sparse_t, void *out,
-                            size_t size, uint64_t tag, uint64_t base)
+/* 1 if every even field of a record is one of known[0..nk): channel and
+ * payment records follow the journal's rule, "it's OK to be odd" (spec/journal.md
+ * 9.4; D-jstep1-16): an even field this build does not know was written by a
+ * later version, which needs it read, so the record is not this build's to
+ * load. The stream is well formed (gz_rec_valid). */
+static int even_known(gz_bytes_t b, const uint8_t *known, size_t nk, uint64_t *unknown)
+{
+    size_t at = 0;
+    while (at < b.len) {
+        uint64_t t, l;
+        size_t n = gz_bigsize_get(b.data + at, b.len - at, &t), i;
+        if (!n) return 0;
+        at += n;
+        n = gz_bigsize_get(b.data + at, b.len - at, &l);
+        if (!n || l > b.len - at - n) return 0;
+        at += n + (size_t)l;
+        if (t & 1) continue;
+        for (i = 0; i < nk && known[i] != t; i++) {}
+        if (i == nk) {
+            *unknown = t;
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static const uint8_t CHF_KNOWN[] = {CHF_ID, CHF_FLAGS, CHF_WHOLE, CHF_S3_N, CHF_PEN, CHF_HIGH, CHF_S4, CHF_SPARSE,
+                                    CHF_SECRET};
+static const uint8_t PRF_KNOWN[] = {PRF_FLAGS, PRF_WHOLE, PRF_SPARSE};
+
+/* Whether a channel or payment record is this build's to read (spec/journal.md
+ * 5 step 7 and 9.4), reading only:
+ *   GZ_OK, with its one snapshot field in *snapv (*whole 1 for field 6 or 4);
+ *   GZ_ERR_VERSION: another version wrote it: an even field this build does
+ *     not know, or a snapshot of another layout tag or length; the first such
+ *     record is noted for gz_node_version_mismatch;
+ *   GZ_ERR_CORRUPT: malformed, or not exactly one snapshot field.
+ * The start's read-only pass (gz_chp_version_scan) and every load call it. */
+static gz_status_t snap_version(gz_node_t *c, const gz_record_t *rec, int pay, gz_bytes_t *snapv, int *whole)
 {
     chp_t *p = P(c);
+    uint64_t whole_t = pay ? PRF_WHOLE : CHF_WHOLE, sparse_t = pay ? PRF_SPARSE : CHF_SPARSE;
+    uint64_t tag = pay ? GZ_LAYOUT_PAY : GZ_LAYOUT_CHE, base = pay ? GZ_LAYOUT_PAY_BASE : GZ_LAYOUT_CHE_BASE;
+    size_t n = pay ? sizeof(gz_pay_persist_t) : sizeof(gz_che_persist_t);
     gz_bytes_t w, sp;
-    int hw = gz_rec_find(rec->bytes, whole_t, &w), hs = gz_rec_find(rec->bytes, sparse_t, &sp);
-    size_t n = size;
-    uint64_t found = base, fsize = 0;
+    int hw, hs;
+    uint64_t found = base, fsize = 0, field = 0;
     gz_status_t st;
-    if (hw < 0 || hs < 0 || hw + hs != 1) return GZ_ERR_CORRUPT;
+    if (!gz_rec_valid(rec->bytes)) return GZ_ERR_CORRUPT;
     snap_shape(c, &tag, &n);
-    if (hw) {
-        /* a whole record carries no tag: it is the base layout's, at its length (M6) */
-        fsize = w.len;
-        st = (base == tag && w.len == n) ? GZ_OK : GZ_ERR_VERSION;   /* RULE-SPARSE:WHOLE_VERSION */
+    if (!even_known(rec->bytes, pay ? PRF_KNOWN : CHF_KNOWN, pay ? sizeof PRF_KNOWN : sizeof CHF_KNOWN, &field)) {
+        found = 0;
+        st = GZ_ERR_VERSION;   /* RULE-SPARSE:EVEN_UNKNOWN */
     } else {
-        st = gz_sparse_header(sp, &found, &fsize);
-        if (st == GZ_OK && (found != tag || fsize != n)) st = GZ_ERR_VERSION;
+        hw = gz_rec_find(rec->bytes, whole_t, &w);
+        hs = gz_rec_find(rec->bytes, sparse_t, &sp);
+        if (hw < 0 || hs < 0 || hw + hs != 1) return GZ_ERR_CORRUPT;
+        if (hw) {
+            /* a whole record carries no tag: it is the base layout's, at its length (M6) */
+            fsize = w.len;
+            st = (base == tag && w.len == n) ? GZ_OK : GZ_ERR_VERSION;   /* RULE-SPARSE:WHOLE_VERSION */
+        } else {
+            st = gz_sparse_header(sp, &found, &fsize);
+            if (st == GZ_OK && (found != tag || fsize != n)) st = GZ_ERR_VERSION;
+        }
+        if (st == GZ_OK) {
+            *snapv = hw ? w : sp;
+            *whole = hw;
+        }
     }
     if (st == GZ_ERR_VERSION && !p->ver_have) {
         p->ver_have = 1;
         p->ver_type = rec->type;
+        p->ver_field = field;
         p->ver_found = found;
         p->ver_found_size = fsize;
         p->ver_want = tag;
         p->ver_want_size = n;
     }
+    return st;
+}
+
+/* The snapshot of a record, whole or sparse (exactly one), into out[0..size);
+ * out untouched unless GZ_OK. *whole: 1 for a whole record. */
+static gz_status_t get_snap(gz_node_t *c, const gz_record_t *rec, int pay, void *out, size_t size, int *whole)
+{
+    uint64_t tag = pay ? GZ_LAYOUT_PAY : GZ_LAYOUT_CHE;
+    size_t n = size;
+    gz_bytes_t v;
+    gz_status_t st = snap_version(c, rec, pay, &v, whole);
     if (st != GZ_OK) return st;
+    snap_shape(c, &tag, &n);
     if (n > size) return GZ_ERR_BUG;   /* a test build pretending to be larger: never written (put_snap) */
-    if (hw) {
-        memcpy(out, w.data, n);
-    } else if ((st = gz_sparse_decode(sp, tag, out, n, NULL, NULL)) != GZ_OK) {
+    if (*whole) {
+        memcpy(out, v.data, n);
+    } else if ((st = gz_sparse_decode(v, tag, out, n, NULL, NULL)) != GZ_OK) {
         return st;
     }
     if (n < size) memset((uint8_t *)out + n, 0, size - n);
     return GZ_OK;
 }
 
-int gz_node_version_mismatch(const gz_node_t *c, uint32_t *type, uint64_t *found_tag, uint64_t *found_size,
-                             uint64_t *want_tag, uint64_t *want_size)
+/* The start's read-only pass (spec/journal.md 5 step 7): GZ_ERR_VERSION for
+ * a channel or payment record another version wrote, else GZ_OK (anything
+ * else is the load's to judge). Nothing is loaded or changed but the note
+ * gz_node_version_mismatch reads. */
+gz_status_t gz_chp_version_scan(gz_node_t *c, const gz_record_t *rec)
+{
+    gz_bytes_t v;
+    int whole, pay = pay_snap_type(rec->type);
+    if (!pay && !chan_snap_type(rec->type)) return GZ_OK;
+    return snap_version(c, rec, pay, &v, &whole) == GZ_ERR_VERSION ? GZ_ERR_VERSION : GZ_OK;
+}
+
+int gz_node_version_mismatch(const gz_node_t *c, uint32_t *type, uint64_t *field, uint64_t *found_tag,
+                             uint64_t *found_size, uint64_t *want_tag, uint64_t *want_size)
 {
     const chp_t *p;
     if (!c || !c->chp_on) return 0;
     p = (const chp_t *)P((gz_node_t *)c);
     if (!p->ver_have) return 0;
     if (type) *type = p->ver_type;
+    if (field) *field = p->ver_field;
     if (found_tag) *found_tag = p->ver_found;
     if (found_size) *found_size = p->ver_found_size;
     if (want_tag) *want_tag = p->ver_want;
@@ -1000,8 +1101,17 @@ static gz_status_t save_batch(gz_node_t *c, const chp_chan_t *k, uint32_t flags,
     if (st == GZ_OK)
 #endif
         st = put_snap(c, b, CHP_REC_MAX, &at, CHF_WHOLE, CHF_SPARSE, snap, sizeof *snap, GZ_LAYOUT_CHE);
-    /* W2-0 (JOURNAL-COMPACTION.md 4.2): the secret the counterparty's revocation of n carried, last */
+    /* W2-0 (JOURNAL-COMPACTION.md 4.2): the secret the counterparty's revocation of n carried, last; the
+     * snapshot's own, or the node stops before saving (the load's check, review A of #315, L1). A test build
+     * writing whole snapshots writes the record as before W2-0, without it (review B of #315, M4). */
+    if (st == GZ_OK && o && (flags & GZ_CHE_REC_S3) &&
+        (o->s3_n != snap->other_revoked || memcmp(o->s3_secret, snap->their_last_secret, 32) != 0))
+        st = gz_c_bug(c, ENG_CHAN);
+#ifdef GZ_TEST_KINDS
+    if (st == GZ_OK && o && (flags & GZ_CHE_REC_S3) && !c->cfg.test_whole_snapshots)
+#else
     if (st == GZ_OK && o && (flags & GZ_CHE_REC_S3))
+#endif
         st = gz_rec_put(b, CHP_REC_MAX, &at, CHF_SECRET, o->s3_secret, 32);
     return st == GZ_OK ? save_rec(out, rec_type(flags), b, at) : st;
 }
@@ -1009,16 +1119,20 @@ static gz_status_t save_batch(gz_node_t *c, const chp_chan_t *k, uint32_t flags,
 static gz_status_t load_batch(gz_node_t *c, const gz_record_t *rec)
 {
     chp_chan_t *k;
-    gz_bytes_t v;
+    gz_bytes_t v, sec;
     uint32_t flags;
     gz_status_t st;
+    int whole, has_secret;
     if (!fix(rec->bytes, CHF_ID, 32, &v) || !(k = find_id(P(c), v.data))) return GZ_ERR_CORRUPT;
     if (!fix(rec->bytes, CHF_FLAGS, 4, &v)) return GZ_ERR_CORRUPT;
     flags = gz_get_u32(v.data);
     if (rec_type(flags) != rec->type) return GZ_ERR_CORRUPT;
-    st = get_snap(c, rec, CHF_WHOLE, CHF_SPARSE, &k->snap, sizeof k->snap, GZ_LAYOUT_CHE, GZ_LAYOUT_CHE_BASE);
+    st = get_snap(c, rec, 0, &k->snap, sizeof k->snap, &whole);
     if (st != GZ_OK) return st;
     if (k->snap.role != k->role) return GZ_ERR_CORRUPT;
+    /* W2-0: field 22 belongs to S3 alone (review A of #315, L2) */
+    if ((has_secret = gz_rec_find(rec->bytes, CHF_SECRET, &sec)) < 0) return GZ_ERR_CORRUPT;
+    if (has_secret && !(flags & GZ_CHE_REC_S3)) return GZ_ERR_CORRUPT;
     k->have_snap = 1;
     if (flags & GZ_CHE_REC_S3) {
         uint64_t n, high;
@@ -1027,15 +1141,12 @@ static gz_status_t load_batch(gz_node_t *c, const gz_record_t *rec)
         if (!fix(rec->bytes, CHF_HIGH, 8, &v)) return GZ_ERR_CORRUPT;
         high = get64(v.data);
         if (high != GZ_CHE_NONE) k->revoked_high = high;
-        /* W2-0: the revoked secret, when the record has it (not before W2-0), is the snapshot's own
-         * (RULE-W20:SECRET_MATCHES) */
-        switch (gz_rec_find(rec->bytes, CHF_SECRET, &v)) {
-        case 0: break;
-        case 1:
-            if (v.len != 32 || memcmp(v.data, k->snap.their_last_secret, 32) != 0) return GZ_ERR_CORRUPT;
-            break;
-        default: return GZ_ERR_CORRUPT;
-        }
+        /* W2-0: the revoked secret is the snapshot's own, for this record's n (RULE-W20:SECRET_MATCHES). A
+         * whole record without it is one written before W2-0; every sparse S3 has it (RULE-W20:SPARSE_HAS) */
+        if (!has_secret && !whole) return GZ_ERR_CORRUPT;
+        if (has_secret &&
+            (sec.len != 32 || memcmp(sec.data, k->snap.their_last_secret, 32) != 0 || k->snap.other_revoked != n))
+            return GZ_ERR_CORRUPT;
         if (gz_rec_find(rec->bytes, CHF_PEN, &v) == 1) {
             gz_ch_penalty_signed_t *pen = P(c)->pen;
             size_t cnt = v.len / sizeof pen[0];
@@ -1642,9 +1753,6 @@ static gz_status_t commit_if_due(gz_node_t *c, chp_chan_t *k, gz_action_list_t *
  * terms (SL2-B9); the host's guard copy (H22) is not kept, so a restored
  * host's payment engine is blocked whole (gz_pay_restored with none). */
 
-#define PAY_REC_STATE 0x00060010u   /* payment_state: a batch with no P-record (this part's, journal.md open point 3) */
-
-
 static uint32_t pay_rec_type(uint32_t f)
 {
     return gz_pay_record_type(f);   /* journal.md 9.2 and 9.3; PAY_REC_STATE when no P-record */
@@ -1894,7 +2002,8 @@ static gz_status_t load_pay(gz_node_t *c, const gz_record_t *rec)
     gz_bytes_t v;
     gz_status_t st;
     if (!fix(rec->bytes, PRF_FLAGS, 4, &v) || pay_rec_type(gz_get_u32(v.data)) != rec->type) return GZ_ERR_CORRUPT;
-    st = get_snap(c, rec, PRF_WHOLE, PRF_SPARSE, &p->psnap, sizeof p->psnap, GZ_LAYOUT_PAY, GZ_LAYOUT_PAY_BASE);
+    int whole;
+    st = get_snap(c, rec, 1, &p->psnap, sizeof p->psnap, &whole);
     if (st != GZ_OK) return st;
     p->have_psnap = 1;
     p->psnap_restores = c->np.restores_loaded;
@@ -3716,16 +3825,11 @@ static gz_status_t chp_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
     (void)at;
     if (rec->type == CHP_REC_OPEN) return load_open(c, rec);
     if (rec->type == CHP_REC_INDEX) return load_index(c, rec);
+    if (chan_snap_type(rec->type)) return load_batch(c, rec);
+    if (pay_snap_type(rec->type)) return load_pay(c, rec);
     switch (rec->type) {
-    case CHP_REC_COMMIT0: case CHP_REC_S1: case CHP_REC_S2: case CHP_REC_S3: case CHP_REC_S4: case CHP_REC_LOCAL:
-    case CHP_REC_STATUS:
-        return load_batch(c, rec);
     case CHP_REC_SPEND:
         return load_spend(c, rec);
-    case 0x00060002u: case 0x00060004u: case 0x00060006u: case 0x00060008u: case 0x0006000au: case 0x0006000cu:
-    case 0x00060014u: case 0x00060016u: case 0x00060018u: case 0x0006001au: case 0x0006001cu:
-    case PAY_REC_STATE:
-        return load_pay(c, rec);
     case CHP_REC_LWCLAIM:
         return load_lwc(c, rec);
     }

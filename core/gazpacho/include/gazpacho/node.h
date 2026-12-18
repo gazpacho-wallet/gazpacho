@@ -527,14 +527,24 @@ gz_status_t gz_node_handle(gz_node_t *node, const gz_event_t *event,
  * error. For the program's `node-error engine=0x0002 status=...` line. */
 uint16_t gz_node_error_area(const gz_node_t *node);
 
-/* After a start that returned GZ_ERR_VERSION (spec/journal.md 5 and 9.4): a
- * record another version of Gazpacho wrote. 1 and, for the first such record,
- * its type, the layout tag and struct size it carries (a whole snapshot, which
- * carries no tag, as the base tag and its field's length) and the ones this
- * build expects; 0 if the start met none. Nothing was loaded, saved or sent
- * for it: the version that wrote the journal still opens it. */
-int gz_node_version_mismatch(const gz_node_t *node, uint32_t *type, uint64_t *found_tag, uint64_t *found_size,
-                             uint64_t *want_tag, uint64_t *want_size);
+/* Before a start (spec/journal.md 5 step 7): one read-only walk of storage
+ * for a record another version of Gazpacho wrote (a snapshot of another
+ * layout or length, or an even field this build does not know). GZ_OK when
+ * there is none (anything else wrong is the start's to find), GZ_ERR_VERSION
+ * when there is one (gz_node_version_mismatch says which), GZ_ERR_ARGUMENT.
+ * The program calls it before it writes anything the journal feeds (the
+ * penalty file, the watch bundle). Storage is rewound after. */
+gz_status_t gz_node_version_scan(gz_node_t *node, const gz_storage_reader_t *storage);
+
+/* After gz_node_version_scan or a start returned GZ_ERR_VERSION (spec/journal.md
+ * 5 and 9.4): a record another version of Gazpacho wrote. 1 and, for the first
+ * such record, its type, the unknown even field that stopped it (0 if the
+ * snapshot did), the layout tag and struct size it carries (a whole snapshot,
+ * which carries no tag, as the base tag and its field's length) and the ones
+ * this build expects; 0 if none was met. Nothing was loaded, saved or sent for
+ * it: the version that wrote the journal still opens it. */
+int gz_node_version_mismatch(const gz_node_t *node, uint32_t *type, uint64_t *field, uint64_t *found_tag,
+                             uint64_t *found_size, uint64_t *want_tag, uint64_t *want_size);
 
 /* test_layout_skew (test builds only): the build a test pretends to be. */
 #define GZ_TEST_SKEW_TAG 1u           /* the layout tag with its lowest bit flipped */

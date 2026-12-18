@@ -14,7 +14,10 @@
  *           len literal bytes;
  *   tail    BigSize: the zero bytes after the last run (0 when the last run
  *           ends the struct).
- * Every BigSize is minimally encoded. */
+ * Every BigSize is minimally encoded. The encoder never writes a skip of 0
+ * between runs, a zero byte in a run where a gap of 3 or more would do, or a
+ * gap shorter than that; the decoder accepts them, as they still describe
+ * every byte exactly (nothing truncated or misplaced; review B of #315, N2). */
 #ifndef GAZPACHO_SPARSE_H
 #define GAZPACHO_SPARSE_H
 

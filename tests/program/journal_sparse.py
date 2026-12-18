@@ -36,10 +36,20 @@ taken past the gate (--test-pay-live), no chain.
 6. The journals now mix whole and sparse records (T1.4), and every sparse
    one decodes, with its tag and size, to a struct of the size the whole ones
    have.
-7. T2.0 (W2-0): every S3 record, on the payer, the host and the payee,
-   carries field 22: the counterparty's secret for the revoked number n,
-   equal to the snapshot's their_last_secret and to the secret of the point
-   the counterparty gave for n (checked with tools/keys_ref.py's curve).
+7. T2.0 (W2-0): every sparse S3 record, on the payer, the host and the
+   payee, carries field 22: the counterparty's secret for the revoked number
+   n, equal to the snapshot's their_last_secret (its other_revoked n) and to
+   the secret of the point the counterparty gave for n (checked with
+   tools/keys_ref.py's curve). The whole S3s of step 1 have none, as every
+   S3 before W2-0 (review B of #315, M4), and step 4 loads them.
+8. The load's checks on a record this build did not write (reviews A and B
+   of #315: A M2, B L1, L2, M5): on copies of the payer's folder, the newest
+   S3 appended again (through the sealed store, --test-append-batch),
+   altered: field 22 with a bit flipped, of 31 and of 33 bytes, holding the
+   previous S3's secret, removed, or for another n; field 22 on a record that
+   is not S3; each stops the start as corrupt, while the record unchanged
+   (and each control) starts. An unknown even field stops it with
+   version_mismatch (field named); an unknown odd one is skipped.
 
 Usage: journal_sparse.py <gazpacho-test> <workdir>"""
 import hashlib
@@ -62,7 +72,9 @@ CHAN_TYPES = set(range(0x00050006, 0x00050016, 2))   # commit0 .. channel_status
 PAY_TYPES = {0x00060002, 0x00060004, 0x00060006, 0x00060008, 0x0006000a, 0x0006000c, 0x00060010,
              0x00060014, 0x00060016, 0x00060018, 0x0006001a, 0x0006001c}
 EXIT_VERSION = 9                             # program/gzp.h GZP_EXIT_VERSION
-SAME_FILES = ("mark.gzm", "guard.gzg", "change.gzm", "receive.gzm", "keys.gzk", "identity")
+SAME_FILES = ("mark.gzm", "guard.gzg", "change.gzm", "receive.gzm", "keys.gzk", "identity", "watch.gzp", "watch.gzw",
+              "watch.gzl", "watch.gzp.newer")
+REC_S3 = 0x08                                # gazpacho/channel_engine.h GZ_CHE_REC_S3
 
 
 # ---- this test's own reading of the records (TLV, BigSize, sparse) ----
@@ -112,6 +124,30 @@ def sparse(b):
     if pos + tail != size or at != len(b):
         raise ValueError("bad tail")
     return tag, size, bytes(out)
+
+
+def enc_bigsize(v):
+    if v < 0xfd:
+        return bytes([v])
+    if v < 0x10000:
+        return b"\xfd" + v.to_bytes(2, "big")
+    if v < 0x100000000:
+        return b"\xfe" + v.to_bytes(4, "big")
+    return b"\xff" + v.to_bytes(8, "big")
+
+
+def enc_tlv(f):
+    """A record's fields, ascending, minimal BigSize (envelope.c's form)."""
+    return b"".join(enc_bigsize(t) + enc_bigsize(len(v)) + v for t, v in sorted(f.items()))
+
+
+def chan_rec_type(flags):
+    """chanpart.c rec_type."""
+    for bit, t in ((0x01, 0x00050006), (0x08, 0x0005000c), (0x04, 0x0005000a), (0x02, 0x00050008),
+                   (0x10, 0x0005000e), (0x20, 0x00050010)):
+        if flags & bit:
+            return t
+    return 0x00050014
 
 
 def fnv(b):
@@ -320,6 +356,9 @@ def run(exe, work, logs, procs):
         check(len(recs) > 4 and all((6 in x if t in CHAN_TYPES else 4 in x) and 16 not in x and
                                     not (t in PAY_TYPES and 6 in x) for t, x in recs),
               "1: %s: every snapshot record whole (%d records)" % (f, len(recs)))
+        s3 = [x for t, x in recs if t in CHAN_TYPES and struct.unpack(">I", x[4])[0] & REC_S3]
+        check(len(s3) >= 2 and all(22 not in x for x in s3),
+              "1: %s: every whole S3 (%d) is as before W2-0, without field 22 (review B of #315, M4)" % (f, len(s3)))
         check(all(len(x[6]) == CHE_SIZE for t, x in recs if t in CHAN_TYPES) and
               all(len(x[4]) == PAY_SIZE for t, x in recs if t in PAY_TYPES), "1: %s: whole fields of the structs' sizes" % f)
     recs = [(t, tlv(b)) for e in j["payee"] if e[0] == "BTCH" for t, b in e[3] if t in CHAN_TYPES | PAY_TYPES]
@@ -332,9 +371,12 @@ def run(exe, work, logs, procs):
         before_files, before_j = files(os.path.join(work, folder)), dump(folder)
         p = Proc("%s-%s" % (folder, why), member_args(folder, extra), logs, stdin=True)
         procs.append(p)
-        m = p.wait_for(r"start-version-mismatch record=0x([0-9a-f]{8}) found-layout=([0-9a-f]{16}) "
+        m = p.wait_for(r"start-version-mismatch record=0x([0-9a-f]{8}) field=0 found-layout=([0-9a-f]{16}) "
                        r"found-size=(\d+) this-layout=([0-9a-f]{16}) this-size=(\d+)", timeout=30)
-        code = p.exit_code(30)
+        check(p.wait_for(r"version-mismatch keys-dropped wallet-unlocked=0 transport-key-zero=1", timeout=10)
+              is not None, "T1.6 %s %s: the keys are dropped" % (folder, why))
+        p.wait_for(r"node-stopped-version", timeout=10)
+        code = p.stop(30)   # stays while its locked watcher has something to watch
         check(m is not None and code == EXIT_VERSION,
               "T1.6 %s %s: the start stops with version_mismatch, exit %d (%s)" % (folder, why, EXIT_VERSION, code))
         check(p.find(r"start-storage-corrupt|restore-marker|start-as-restore|restart-from-storage|chan-resumed|"
@@ -349,7 +391,7 @@ def run(exe, work, logs, procs):
               "T1.6 %s %s: the journal gains one incarnation entry and no batch (%d/%d batches, %d/%d incarnations)"
               % (folder, why, len(b0), len(b1), len(i0), len(i1)))
         check(files(os.path.join(work, folder)) == before_files,
-              "T1.6 %s %s: the mark, guard, change and receive files byte for byte as before" % (folder, why))
+              "T1.6 %s %s: the mark, guard, change, receive and watch files byte for byte as before" % (folder, why))
         return m
 
     m = mismatch("payer", ["--test-layout-skew", "smaller"], "smaller")
@@ -454,6 +496,73 @@ def run(exe, work, logs, procs):
         t20(jj, f)
     t20(dump("payee"), "payee")
 
+    # 8. the load's checks on records this build did not write
+    forged(exe, work, logs, procs, member_args)
+
+
+def forged(exe, work, logs, procs, member_args):
+    src = os.path.join(work, "payer")
+    jj = dump_journal(src, exe)
+    s3 = [tlv(b) for e in jj if e[0] == "BTCH" for t, b in e[3] if t == 0x0005000c and 16 in tlv(b)]
+    if not check(len(s3) >= 2, "8: the payer has two sparse S3s (%d)" % len(s3)):
+        return
+    f, prev = s3[-1], s3[-2]
+    n = int.from_bytes(f[8], "big")
+
+    def with_(**kw):
+        g = dict(f)
+        for k, v in kw.items():
+            t = int(k[1:])
+            if v is None:
+                g.pop(t, None)
+            else:
+                g[t] = v
+        return g
+    sec = f[22]
+    flags = struct.unpack(">I", f[4])[0] & ~REC_S3
+    not_s3 = with_(f4=struct.pack(">I", flags), f8=None, f10=None, f12=None, f22=None)
+    cases = [
+        ("control", 0x0005000c, f, "start"),
+        ("flip", 0x0005000c, with_(f22=bytes([sec[0] ^ 1]) + sec[1:]), "corrupt"),
+        ("short", 0x0005000c, with_(f22=sec[:31]), "corrupt"),
+        ("long", 0x0005000c, with_(f22=sec + b"\x00"), "corrupt"),
+        ("previous", 0x0005000c, with_(f22=prev[22]), "corrupt"),
+        ("removed", 0x0005000c, with_(f22=None), "corrupt"),
+        ("n-control", 0x0005000c, with_(f10=None), "start"),
+        ("other-n", 0x0005000c, with_(f10=None, f8=(n + 1).to_bytes(8, "big")), "corrupt"),
+        ("not-s3-control", chan_rec_type(flags), not_s3, "start"),
+        ("not-s3", chan_rec_type(flags), {**not_s3, 22: sec}, "corrupt"),
+        ("odd", 0x0005000c, {**f, 23: b"\x01"}, "start"),
+        ("even", 0x0005000c, {**f, 24: b"\x01"}, "version"),
+    ]
+    for why, typ, rec, want in cases:
+        folder = "payer-f-%s" % why
+        dst = os.path.join(work, folder)
+        shutil.rmtree(dst, ignore_errors=True)
+        shutil.copytree(src, dst)
+        C.append_batch(os.path.join(dst, "journal.standin"), [(typ, enc_tlv(rec))])
+        before = files(dst)
+        p = Proc(folder, member_args(folder), logs, stdin=True)
+        procs.append(p)
+        if want == "start":
+            ok = p.wait_for(r"start steps=\d+", timeout=30) is not None and \
+                p.find(r"chan-resumed")[0] is not None and p.find(r"start-storage-corrupt")[0] is None
+            check(ok, "8 %s: the record (0x%08x) loads and the start finishes" % (why, typ))
+        elif want == "corrupt":
+            m = p.wait_for(r"node-error engine=0x[0-9a-f]{4} status=corrupt", timeout=30)
+            check(m is not None and p.wait_for(r"start-storage-corrupt", timeout=10) is not None,
+                  "8 %s: the start stops as corrupt" % why)
+            check(p.find(r"ready incarnation|start-version-mismatch|chan-resumed")[0] is None,
+                  "8 %s: not ready, not a version mismatch, nothing resumed" % why)
+        else:
+            m = p.wait_for(r"start-version-mismatch record=0x0005000c field=24 ", timeout=30)
+            code = p.stop(30)
+            check(m is not None and code == EXIT_VERSION,
+                  "8 %s: an unknown even field: version_mismatch naming field 24, exit %d (%s)" % (why, EXIT_VERSION, code))
+            check(files(dst) == before, "8 %s: nothing touched" % why)
+        p.stop()
+        shutil.rmtree(dst, ignore_errors=True)
+
 
 def t20(journal, who):
     """T2.0 (JOURNAL-COMPACTION.md 4.2, W2-0): every S3 carries field 22, the secret the counterparty's
@@ -475,7 +584,7 @@ def t20(journal, who):
                 ent = snap[7376 + 88 * i:7376 + 88 * (i + 1)]
                 if ent[0]:
                     points[(f[2], int.from_bytes(ent[8:16], "little"))] = ent[16:49]
-            if t == 0x0005000c:
+            if struct.unpack(">I", f[4])[0] & REC_S3 and 16 in f:   # by the flag (review B of #315, N1)
                 s3.append((f, snap))
     good = 0
     for f, snap in s3:
@@ -483,11 +592,12 @@ def t20(journal, who):
         n = int.from_bytes(f[8], "big")
         pt = points.get((f[2], n))
         if sec is not None and len(sec) == 32 and sec == snap[102:134] and pt is not None and \
+                int.from_bytes(snap[176:184], "little") == n and \
                 K.ser33(K.mul(int.from_bytes(sec, "big"))) == pt:
             good += 1
     check(len(s3) >= 2 and good == len(s3),
-          "T2.0 %s: every S3 (%d) carries field 22, the snapshot's revoked secret and the secret of the "
-          "counterparty's point for n (%d good)" % (who, len(s3), good))
+          "T2.0 %s: every sparse S3 (%d) carries field 22, the snapshot's revoked secret (other_revoked n) and the "
+          "secret of the counterparty's point for n (%d good)" % (who, len(s3), good))
 
 
 if __name__ == "__main__":

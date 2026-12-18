@@ -8,8 +8,11 @@ owner's final answers.
 
 - The committed header is what the generator writes (the check passes).
 - Unchanged where the bytes mean the same: a member of gz_pay_persist_t
-  renamed, and a uint64_t member spelt unsigned long long, leave the tag equal.
-- Changed where they do not: a member moved (same size) changes the tag; the
+  renamed with its RENAMES entry, and a uint64_t member spelt unsigned long
+  long, leave the tag equal.
+- Changed where they do not: a member moved (same size) changes the tag; two
+  members of one type and size swapped change it (review B of #315, M2); a
+  rename without its RENAMES entry changes it (fail closed); the
   check then fails, and passes only with an old-tag decoder (and its test) or
   the layout-break label. A base tag never changes.
 - Build: a copy of the header with one leaf's offsetof assert off by 8 fails
@@ -68,7 +71,7 @@ def flags(extra):
     return ["-I" + d for d in extra] + base + ["-I" + d for d in inc]
 
 
-def with_payment_h(edit):
+def with_payment_h(edit, renames=None):
     """The generator's result with payment.h edited (a copy, first on the path)."""
     with open(PAY_H) as fh:
         text = fh.read()
@@ -79,7 +82,7 @@ def with_payment_h(edit):
         os.makedirs(os.path.join(d, "gazpacho"))
         with open(os.path.join(d, "gazpacho", "payment.h"), "w") as fh:
             fh.write(new)
-        return gen.generate(CC, flags([d]))
+        return gen.generate(CC, flags([d]), renames=renames)
     finally:
         shutil.rmtree(d)
 
@@ -112,8 +115,10 @@ def main():
     check(pay == chk.tags(committed)["PAY"], "the PAY tag is the committed one")
 
     # unchanged where the bytes mean the same
-    renamed = with_payment_h(lambda t: in_struct(t, "    uint64_t seq;", "    uint64_t batch_seq;"))
-    check(tag(renamed, "PAY") == pay, "a member renamed (seq to batch_seq): the tag is equal")
+    ren = lambda t: in_struct(t, "    uint64_t seq;", "    uint64_t batch_seq;")  # noqa: E731
+    renamed = with_payment_h(ren, {"gz_pay_persist_t": {"batch_seq": "seq"}, "gz_che_persist_t": {}})
+    check(tag(renamed, "PAY") == pay, "a member renamed (seq to batch_seq) with its RENAMES entry: the tag is equal")
+    check(tag(with_payment_h(ren), "PAY") != pay, "a member renamed without a RENAMES entry: the tag changes")
     respelt = with_payment_h(lambda t: in_struct(t, "    uint64_t seq;", "    unsigned long long seq;"))
     check(tag(respelt, "PAY") == pay, "uint64_t spelt unsigned long long: the tag is equal")
     check(tag(renamed, "CHE") == tag(now, "CHE"), "the channel's tag does not move with the payment header")
@@ -123,6 +128,16 @@ def main():
         line = re.search(r"\n    uint64_t seq;[^\n]*\n", t).group(0)
         t = in_struct(t, line, "\n")
         return in_struct(t, "    uint8_t instance[32];", "    uint8_t instance[32];\n    uint64_t seq;")
+    # two members of one type and size swapped (h22_stale and h22_behind, uint8_t each): no offset, size or
+    # class changes, only which member sits where
+    def swap(t):
+        t = in_struct(t, "    uint8_t h22_stale;", "    uint8_t h22_SWAP;")
+        t = in_struct(t, "    uint8_t h22_behind;", "    uint8_t h22_stale;")
+        return in_struct(t, "    uint8_t h22_SWAP;", "    uint8_t h22_behind;")
+    swapped = with_payment_h(swap)
+    check([r for r in swapped if r[1] == "PAY"][0][3] == [r for r in now if r[1] == "PAY"][0][3],
+          "the swapped struct has the same size")
+    check(tag(swapped, "PAY") != pay, "two members of one type and size swapped: the tag changes")
     moved = with_payment_h(move)
     msize = [r for r in moved if r[1] == "PAY"][0][3]
     check(msize == [r for r in now if r[1] == "PAY"][0][3], "the moved struct has the same size")

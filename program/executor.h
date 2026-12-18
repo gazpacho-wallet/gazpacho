@@ -128,10 +128,12 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number);
  * unlocked (GZP_RUN_RESTART: start a new incarnation) or a stop is asked for
  * (GZP_RUN_STOP). */
 int gzp_exec_wait_unlocked(gzp_exec_t *ex);
-/* After GZP_RUN_VERSION, with the connections closed: only the stop pipe and
- * the API server are served (no node, no peer, no timer, nothing written),
- * the wallet reported node_stopped with reason version_mismatch, until a stop
- * is asked for. Returns GZP_RUN_STOP. */
+/* After GZP_RUN_VERSION, with the connections closed and the keys dropped:
+ * the locked watcher runs (penalties and the bundle's exits, from the penalty
+ * file and the bundle) and the API is served, the wallet reported
+ * node_stopped with reason version_mismatch and no unlock taken (no node, no
+ * peer), until a stop is asked for; with neither an API nor anything to
+ * watch, at once. Returns GZP_RUN_STOP. */
 int gzp_exec_wait_version(gzp_exec_t *ex);
 /* After GZP_RUN_STOP, once the connections are closed. */
 void gzp_exec_close_storage(gzp_exec_t *ex);

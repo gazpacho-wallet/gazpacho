@@ -93,6 +93,12 @@ static void pp_op(void *be, gz_api_pp_job *job)
         job->result = GZ_API_PPR_NOT_FILES_BEHIND;
         return;
     }
+    if (u->op == GZP_UNLOCK_OP_UNLOCK && a->stopped_reason) {
+        /* version_mismatch: this version opens no node on this journal, so it takes no keys (local-api.md 4.7) */
+        job->result = GZ_API_PPR_NODE_STOPPED;
+        job->reason = a->stopped_reason;
+        return;
+    }
     u->passphrase = job->passphrase;
     u->passphrase_len = job->passphrase_len;
     for (i = 0; i < GZ_API_WORDS && i < GZP_UNLOCK_WORDS; i++) memcpy(u->words[i], job->words[i], GZP_UNLOCK_WORD_MAX);
@@ -157,7 +163,9 @@ static int status(void *be, gz_api_status_facts *f)
     int w = wallet_state(a);
     f->network = a->network;
     f->test_coins = 1;
+    /* version_mismatch: node_stopped, with the keys dropped (local-api.md 4.7 step 3) */
     f->wallet = w == GZ_API_WALLET_NONE ? GZ_API_STW_NONE
+              : a->stopped_reason ? GZ_API_STW_NODE_STOPPED
               : w == GZ_API_WALLET_LOCKED ? GZ_API_STW_LOCKED
               : !a->node_running ? GZ_API_STW_NODE_STOPPED
               : a->setup_done ? GZ_API_STW_READY : GZ_API_STW_CREATED_NOT_FINISHED;

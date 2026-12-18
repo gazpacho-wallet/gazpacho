@@ -90,8 +90,11 @@ static int walk(gz_bytes_t enc, size_t at, uint64_t runs, size_t size, uint8_t *
         if (n == 0) return 0;                                   /* RULE-SPARSE:LEN_NONZERO */
         if (skip > size - pos || n > size - pos - skip) return 0; /* RULE-SPARSE:RUN_INSIDE */
         if (n > enc.len - at) return 0;
-        if (ref && (!zero(ref + pos, skip) || memcmp(ref + pos + skip, enc.data + at, (size_t)n) != 0)) return 0;
+        if (ref && !zero(ref + pos, skip)) return 0;
         pos += skip;
+        /* the compare and the copy at one position, so the writer's self-check also checks the reader's
+         * arithmetic (review B of #315, L3) */
+        if (ref && memcmp(ref + pos, enc.data + at, (size_t)n) != 0) return 0;
         if (out) memcpy(out + pos, enc.data + at, (size_t)n);
         pos += n;
         at += (size_t)n;

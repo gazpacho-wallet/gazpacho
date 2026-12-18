@@ -13,9 +13,15 @@ its leaves: member structs expanded, arrays of structs expanded once with
 their count and stride. A leaf is its offset, its size, its element count and
 its scalar class (u: unsigned integer, s: signed integer, b: byte array).
 Padding is not a leaf. The tag is the first 8 bytes of SHA-256 over the
-struct's size and its leaves in offset order: no member names, no type
-spellings, no target. So a rename, or uint64_t spelt unsigned long long,
-leaves it equal; moving, resizing or adding a member changes it.
+struct's size and its leaves in offset order, each with its member path
+(review B of #315, M2: two members of one type and size swapped change no
+offset, size or class, only which name sits where). No type spellings and no
+target: uint64_t spelt unsigned long long leaves it equal, and journals move
+between x86_64 and aarch64. A member renamed changes it unless RENAMES maps
+the new path to the old one (a rename that keeps the meaning). Moving,
+resizing, adding or swapping members changes it. The tag covers the layout,
+not the meaning: an enum renumbered or a field's unit changed keeps it, and
+is a change the reviewer must catch (spec/journal.md 9.4).
 
 The header holds, for each struct: the tag, the base tag (the tag of the
 struct when the journal first saved sparse records: a whole record, which
@@ -49,8 +55,15 @@ STRUCTS = [
 # when step 1 merged. Never changed: a whole record (channel field 6, payment
 # field 4) is read as having it, so a decoder of a base-tag layout reads them.
 BASE = {
-    "gz_che_persist_t": 0xe6b189783c969abe,
-    "gz_pay_persist_t": 0x22730963b87a0bf4,
+    "gz_che_persist_t": 0xf78f2ecf4f094bb6,
+    "gz_pay_persist_t": 0x10aaf9c2a3280118,
+}
+
+# Renames that keep a member's meaning: {struct: {new path: old path}}. The tag
+# hashes the old path, so it stays equal (and the static asserts use the new).
+RENAMES = {
+    "gz_che_persist_t": {},
+    "gz_pay_persist_t": {},
 }
 
 SIGNED = {"signed char": 1, "short": 2, "int": 4, "long": 8, "long long": 8}
@@ -188,15 +201,16 @@ class Flattener:
         return out
 
 
-def tag_of(size, leaves):
+def tag_of(size, leaves, renames=None):
+    renames = renames or {}
     h = hashlib.sha256()
-    h.update(b"gazpacho layout tag v1\n")
+    h.update(b"gazpacho layout tag v2\n")
     h.update(("size %d\n" % size).encode())
-    for off, esz, n, cls, arrays, _, _ in sorted(leaves, key=lambda x: (x[0], x[3] == "r" and 0 or 1, -x[6])):
+    for off, esz, n, cls, arrays, cpath, _ in sorted(leaves, key=lambda x: (x[0], x[3] == "r" and 0 or 1, -x[6])):
         if cls == "r":
             continue  # its leaves are hashed; its count and stride go with them
         arr = "".join("[%d/%d]" % a for a in arrays)
-        h.update(("%d %d %d %s%s\n" % (off, esz, n, cls, arr)).encode())
+        h.update(("%d %d %d %s%s %s\n" % (off, esz, n, cls, arr, renames.get(cpath, cpath))).encode())
     return int.from_bytes(h.digest()[:8], "big")
 
 
@@ -219,7 +233,8 @@ def enum_probe(cc, flags, headers, names, unknown):
     return out
 
 
-def generate(cc, flags, structs=STRUCTS, base=BASE):
+def generate(cc, flags, structs=STRUCTS, base=BASE, renames=None):
+    renames = RENAMES if renames is None else renames
     headers = [h for _, _, h in structs]
     names = [s for s, _, _ in structs]
     signed, unsigned = scalar_sizes(cc, flags)
@@ -241,7 +256,7 @@ def generate(cc, flags, structs=STRUCTS, base=BASE):
             raise LayoutError("no layout for %s" % sname)
         size = recs[sname][0]
         leaves = fl.leaves(sname)
-        result.append((sname, stem, header, size, leaves, tag_of(size, leaves), base.get(sname, 0)))
+        result.append((sname, stem, header, size, leaves, tag_of(size, leaves, renames.get(sname)), base.get(sname, 0)))
     return result
 
 
