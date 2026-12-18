@@ -307,29 +307,29 @@ static void cross_lobby(void)
     lobby_keys(&k, sg, 0xa1, 0, 1, 1, &a);
     lobby_keys(&k, sg, 0xb2, 0, 3, 2, &b);
 
-    /* an envelope (kind 22, a member's) in lobby A: signed with A's
+    /* an envelope (kind 78, a member's round_abort; a ready, kind 22, is decoded first since S1-A A1a part 2) in lobby A: signed with A's
      * contribution key, and it does not verify under B's */
-    CHECK(gz_sg_sign_envelope(sg, GZ_SG_KEY_CONTRIBUTION, a.scope, 22, rec, 0, sig) == GZ_SG_OK);
-    gz_rmsg_hash(22, a.scope, rec, 0, ha);
-    gz_rmsg_hash(22, b.scope, rec, 0, hb);
+    CHECK(gz_sg_sign_envelope(sg, GZ_SG_KEY_CONTRIBUTION, a.scope, 78, rec, 0, sig) == GZ_SG_OK);
+    gz_rmsg_hash(78, a.scope, rec, 0, ha);
+    gz_rmsg_hash(78, b.scope, rec, 0, hb);
     CHECK(verifies(a.contribution, ha, sig));
     CHECK(!verifies(b.contribution, ha, sig));
     CHECK(!verifies(a.factory, ha, sig) && !verifies(b.factory, ha, sig));
     /* the same in lobby B: B's key, not A's, and A's message is not B's */
-    CHECK(gz_sg_sign_envelope(sg, GZ_SG_KEY_CONTRIBUTION, b.scope, 22, rec, 0, sig) == GZ_SG_OK);
+    CHECK(gz_sg_sign_envelope(sg, GZ_SG_KEY_CONTRIBUTION, b.scope, 78, rec, 0, sig) == GZ_SG_OK);
     CHECK(verifies(b.contribution, hb, sig) && !verifies(a.contribution, hb, sig));
     CHECK(!verifies(b.contribution, ha, sig));
     /* a lobby this signer does not hold: nothing signed */
     scope_of(0xc3, scope_c);
     memset(sig, 0xff, sizeof sig);
-    CHECK(gz_sg_sign_envelope(sg, GZ_SG_KEY_CONTRIBUTION, scope_c, 22, rec, 0, sig) == GZ_SG_E_SLOT);
+    CHECK(gz_sg_sign_envelope(sg, GZ_SG_KEY_CONTRIBUTION, scope_c, 78, rec, 0, sig) == GZ_SG_E_SLOT);
     CHECK(!memcmp(sig, zero, 64));
     /* the factory key signs no envelope, in any lobby */
-    CHECK(gz_sg_sign_envelope(sg, GZ_SG_KEY_FACTORY, a.scope, 22, rec, 0, sig) == GZ_SG_E_KIND);
+    CHECK(gz_sg_sign_envelope(sg, GZ_SG_KEY_FACTORY, a.scope, 78, rec, 0, sig) == GZ_SG_E_KIND);
     /* a dropped lobby signs nothing more, and the other lobby still signs */
     gz_sg_slot_drop(sg, a.scope);
-    CHECK(gz_sg_sign_envelope(sg, GZ_SG_KEY_CONTRIBUTION, a.scope, 22, rec, 0, sig) == GZ_SG_E_SLOT);
-    CHECK(gz_sg_sign_envelope(sg, GZ_SG_KEY_CONTRIBUTION, b.scope, 22, rec, 0, sig) == GZ_SG_OK &&
+    CHECK(gz_sg_sign_envelope(sg, GZ_SG_KEY_CONTRIBUTION, a.scope, 78, rec, 0, sig) == GZ_SG_E_SLOT);
+    CHECK(gz_sg_sign_envelope(sg, GZ_SG_KEY_CONTRIBUTION, b.scope, 78, rec, 0, sig) == GZ_SG_OK &&
           verifies(b.contribution, hb, sig));
     signer_free(sg);
     gzp_keys_free(&k);

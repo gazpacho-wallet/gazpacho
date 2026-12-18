@@ -237,7 +237,7 @@ static void test_init(void)
         CHECK(gz_signer_init(sg, gz_signer_size(), NULL) == GZ_SG_E_ARG);
         CHECK(same(sg, before));
         memset(sig, 0xff, 64);
-        CHECK(gz_sg_sign_envelope(sg, GZ_SG_KEY_CONTRIBUTION, s.scope, 22, NULL, 0, sig) == GZ_SG_OK);
+        CHECK(gz_sg_sign_envelope(sg, GZ_SG_KEY_CONTRIBUTION, s.scope, 78, NULL, 0, sig) == GZ_SG_OK);
     }
     gz_signer_wipe(sg);
     free(sg);
@@ -678,7 +678,15 @@ static void test_envelope(void)
 
     /* a member: its contribution key over the vector's hash */
     vhex("msg_hash_22", want_h, 32);
-    CHECK(gz_sg_sign_envelope(m, GZ_SG_KEY_CONTRIBUTION, scope, 22, rec, 8, sig) == GZ_SG_OK);
+    {   /* kind 22's hash is the vector's; a ready is decoded before it is signed (P-2, S1-A A1a part 2), so
+         * the member's signature over these records is shown on kind 78, which A1a does not decode */
+        uint8_t h22[32];
+        gz_rmsg_hash(22, scope, rec, 8, h22);
+        CHECK(memcmp(h22, want_h, 32) == 0);
+        ENV_REFUSED(m, GZ_SG_KEY_CONTRIBUTION, scope, 22, rec, 8, GZ_SG_E_KIND);
+        gz_rmsg_hash(78, scope, rec, 8, want_h);
+    }
+    CHECK(gz_sg_sign_envelope(m, GZ_SG_KEY_CONTRIBUTION, scope, 78, rec, 8, sig) == GZ_SG_OK);
     vhex("member_contribution_pub", cpub, 33);
     CHECK(memcmp(cpub, mp, 33) == 0 && verify(sig, want_h, cpub));
     CHECK(!verify(sig, want_h, hp));
@@ -709,7 +717,7 @@ static void test_envelope(void)
     ENV_REFUSED(m, GZ_SG_KEY_CONTRIBUTION, scope, 32767, rec, 8, GZ_SG_E_KIND);
     /* 3. (there is no fixed-aux mode to refuse: the parameter is gone, K20) */
     /* 4. length: one envelope's records, or a reassembled host round message */
-    CHECK(gz_sg_sign_envelope(m, GZ_SG_KEY_CONTRIBUTION, scope, 22, big, one_record(big, GZ_RMSG_MAX_RECORDS_ONE),
+    CHECK(gz_sg_sign_envelope(m, GZ_SG_KEY_CONTRIBUTION, scope, 78, big, one_record(big, GZ_RMSG_MAX_RECORDS_ONE),
                               sig) == GZ_SG_OK);
     ENV_REFUSED(m, GZ_SG_KEY_CONTRIBUTION, scope, 22, big, one_record(big, GZ_RMSG_MAX_RECORDS_ONE + 1), GZ_SG_E_ARG);
     ENV_REFUSED(m, GZ_SG_KEY_CONTRIBUTION, scope, 70, big, one_record(big, GZ_RMSG_MAX_RECORDS_ONE + 1), GZ_SG_E_ARG);
@@ -734,7 +742,7 @@ static void test_envelope(void)
         big[0] = 2; big[1] = 0xfd; big[2] = 0x00; big[3] = 0xfc;
         ENV_REFUSED(m, GZ_SG_KEY_CONTRIBUTION, scope, 22, big, 4 + 0xfc, GZ_SG_E_ARG);
         big[3] = 0xfd;
-        CHECK(gz_sg_sign_envelope(m, GZ_SG_KEY_CONTRIBUTION, scope, 22, big, 4 + 0xfd, sig) == GZ_SG_OK);
+        CHECK(gz_sg_sign_envelope(m, GZ_SG_KEY_CONTRIBUTION, scope, 78, big, 4 + 0xfd, sig) == GZ_SG_OK);
         /* 4 bytes: 0xffff is not minimal there, 0x10000 is (a host round kind, for the size) */
         memset(big, 0x5a, 6 + 0x10000);
         big[0] = 2; big[1] = 0xfe; big[2] = 0x00; big[3] = 0x00; big[4] = 0xff; big[5] = 0xff;
@@ -781,9 +789,9 @@ static void test_envelope(void)
         ENV_REFUSED(m, GZ_SG_KEY_CONTRIBUTION, scope, 22, wide8_len, sizeof wide8_len, GZ_SG_E_ARG);
         ENV_REFUSED(m, GZ_SG_KEY_CONTRIBUTION, scope, 22, no_len, sizeof no_len, GZ_SG_E_ARG);
         ENV_REFUSED(h, GZ_SG_KEY_HOST, scope, 72, sig240, sizeof sig240, GZ_SG_E_ARG);
-        CHECK(gz_sg_sign_envelope(m, GZ_SG_KEY_CONTRIBUTION, scope, 22, t239, sizeof t239, sig) == GZ_SG_OK);
-        CHECK(gz_sg_sign_envelope(m, GZ_SG_KEY_CONTRIBUTION, scope, 22, zero_type, sizeof zero_type, sig) == GZ_SG_OK);
-        CHECK(gz_sg_sign_envelope(m, GZ_SG_KEY_CONTRIBUTION, scope, 22, rec, 0, sig) == GZ_SG_OK);
+        CHECK(gz_sg_sign_envelope(m, GZ_SG_KEY_CONTRIBUTION, scope, 78, t239, sizeof t239, sig) == GZ_SG_OK);
+        CHECK(gz_sg_sign_envelope(m, GZ_SG_KEY_CONTRIBUTION, scope, 78, zero_type, sizeof zero_type, sig) == GZ_SG_OK);
+        CHECK(gz_sg_sign_envelope(m, GZ_SG_KEY_CONTRIBUTION, scope, 78, rec, 0, sig) == GZ_SG_OK);
     }
     /* 6. a held slot */
     ENV_REFUSED(h, GZ_SG_KEY_HOST, other, 72, rec, 8, GZ_SG_E_SLOT);

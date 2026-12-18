@@ -22,10 +22,7 @@ sg-tip-floor-skip	signer/round.c	    if (sg->have_floor && (uint64_t)tip + GZ_SG
 sg-tip-floor-edge	signer/round.c	(uint64_t)tip + GZ_SG_TIP_REORG < sg->tip_floor	(uint64_t)tip + GZ_SG_TIP_REORG <= sg->tip_floor
 sg-tip-ceiling-skip	signer/round.c	    if (!none && tip > ceiling) return GZ_SG_E_ROUND;\n	
 sg-tip-ceiling-noclock	signer/round.c	    if (!sg->cfg.clock.now_ms) return 0;	    if (!sg->cfg.clock.now_ms) { *none = 1; return 1; }
-sg-ceiling-signet-rate	signer/round.c	{330000u, 1794172626u, 150u}	{330000u, 1794172626u, 60u}
-sg-ceiling-signet-height	signer/round.c	{330000u, 1794172626u, 150u}	{0u, 1794172626u, 150u}
-sg-ceiling-testnet4	signer/round.c	{160000u, 1794198924u, 60u}	{0u, 1714777860u, 60u}
-sg-ceiling-before	signer/round.c	(now <= cp->time ? 0u :	(now <= cp->time ? 0u - cp->height :
+# sg-ceiling-* moved to s1-a1b.txt (the checkpoints changed in part 2, D-s1a1b-1)
 sg-floor-raise	signer/round.c	(!sg->have_floor || r->tip > sg->tip_floor)	(!sg->have_floor)
 sg-floor-lower	signer/round.c	(!sg->have_floor || r->tip > sg->tip_floor)	(1)
 sg-floor-role	signer/round.c	    if (sg->cfg.role == GZ_SG_ROLE_MEMBER && (!sg->have_floor	    if (0 && (!sg->have_floor
