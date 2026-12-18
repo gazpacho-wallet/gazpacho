@@ -25,7 +25,8 @@ result.json, which the summary job merges.
       Prepare and run one shard of one mutation tool. Exits 0 when the tool
       passes, 3 when its only complaint is surviving mutants, 1 otherwise (a
       failed preparation or baseline, a mutant that did not apply or build, a
-      crash, a timeout).
+      crash, a timeout). A failed preparation or baseline is recorded with
+      status "broken" in result.json.
   deep-checks.py tests BUILD SHARD OF [--compiled]
       The regular expression that selects this shard's CTest tests (empty if
       none). --compiled: only tests whose program is built in BUILD (the ones
@@ -46,7 +47,9 @@ result.json, which the summary job merges.
       Merge every result.json and survivors.txt under DIR into OUT/summary.md
       and OUT/survivors.txt. --needs: the workflow's needs context as a file;
       a job that did not succeed counts in the headline, even if it wrote no
-      result.json.
+      result.json. A broken runner (a shard whose tool ran no mutant: its
+      preparation or its unmutated baseline failed) is named first, as an
+      error annotation too, and makes the summary exit 1.
 
 A tool's list is its main file, then the *.txt files of the folder named
 after it (tests/exit/exit_mutants.txt, then tests/exit/exit_mutants.d/*.txt in
@@ -892,8 +895,8 @@ def cmd_mutate(args):
             log.write("\nFAILED before the run: %s\n" % e.code)
         open(os.path.join(out, "survivors.txt"), "a").close()
         write_result(out, name="%s %d/%d" % (tool, shard + 1, of), kind="mutation", tool=tool, shard=shard, of=of,
-                     status="failed", exit=None, mutants=None, survivors=0, seconds=round(time.time() - start),
-                     note=str(e.code))
+                     status="broken", exit=None, mutants=None, survivors=0, seconds=round(time.time() - start),
+                     note="the runner ran no mutant: FAILED before the run: %s" % e.code)
         return 1
 
 
@@ -998,8 +1001,15 @@ def mutate(src, tool, shard, of, out, o):
     problems = other_problems(log_text + "\n" + text, t.get("generated", False))
     # A tool that passes may still print untriaged survivors (one that only
     # reports them, such as signing-mutants.py or the journal's).
+    broken = None
+    if rc is not None and rc != 0 and not surv:
+        broken = broken_runner(log_text + "\n" + text) or broken_runner(tool_output(log_text), names)
+    if broken:
+        note = ("the runner ran no mutant: " + broken + ("; " + note if note else ""))
     if rc is None:
         status = "timeout"
+    elif broken:
+        status = "broken"
     elif problems or (rc != 0 and not surv):
         status = "failed"
     elif surv:
@@ -1025,6 +1035,42 @@ PROBLEMS = re.compile(
     r"does not apply|does not compile|fails before any mutant)\b|\b[1-9][0-9]* not applied\b",
     re.M)
 GENERATED_OK = ("no-compile", "build-error", "invalid")
+# A runner that ran no mutant at all: its preparation failed, or the unmutated
+# code does not build or pass (each tool's own words). Such a shard is
+# "broken", not "failed": it proves nothing about any mutant, and the summary
+# names it at the top and fails (job storagefix: the storage runner's baseline
+# stopped linking on 2026-12-09 and its red shards went unseen for a week
+# among the nightly run's other failures, while the summary job stayed green).
+BROKEN = re.compile(
+    r"^\s*(?:FAILED before the run|FAIL: the unmutated|FAIL: cannot read|BASELINE FAILS|baseline build failed|"
+    r"baseline: test .* fails without any mutant|baseline: .* does not (?:build|link|compile))"
+    r"|\bthe unmutated (?:code|tests?|tree|build|journal) (?:does not|do not|fails?)\b"
+    r"|\bfails on the unmutated\b", re.M)
+
+
+def broken_runner(text, names=None):
+    """The first line of TEXT saying the runner ran no mutant (BROKEN), or
+    None. With NAMES (the shard's mutants) and TEXT the tool's own output, a
+    crash (a Python traceback) before any of them was named counts too: the
+    journal tool once died compiling its common objects."""
+    m = BROKEN.search(text)
+    if m:
+        end = text.find("\n", m.start())
+        return text[text.rfind("\n", 0, m.start()) + 1:end if end >= 0 else len(text)].strip()[:300]
+    if names and "Traceback (most recent call last)" in text and not any(n in text for n in names):
+        last = [l.strip() for l in text.splitlines() if l.strip()]
+        return ("crashed before any mutant: " + (last[-1] if last else "?"))[:300]
+    return None
+
+
+def tool_output(log_text):
+    """The part of a shard's log the tool itself wrote: after the last
+    command line run_logged wrote ("$ ...")."""
+    i = log_text.rfind("\n$ ")
+    if i < 0:
+        return log_text if log_text.startswith("$ ") else ""
+    j = log_text.find("\n", i + 1)
+    return log_text[j + 1:] if j >= 0 else ""
 SURVIVORS_ONLY = 3
 
 
@@ -1134,8 +1180,18 @@ def cmd_summary(args):
     jobs_bad = sorted(k for k, v in needs.items() if v.get("result") not in ("success", "skipped"))
     lines = ["# Deep checks", ""]
     only = [r for r in bad if r.get("status") == "survivors"]
-    lines.append("%d shards: %d ok, %d with surviving mutants only, %d failed or stopped; %d surviving mutants." % (
-        len(results), len(results) - len(bad), len(only), len(bad) - len(only), len(survivors)))
+    broken = [r for r in results if r.get("status") == "broken"]
+    if broken:
+        tools = sorted({r.get("tool") or r.get("name") for r in broken})
+        lines += ["**BROKEN RUNNERS: %s ran no mutant at all.** Their lists are untested until the runner is fixed "
+                  "(the summary fails):" % ", ".join(tools), ""]
+        lines += ["- %s: %s" % (r.get("name"), r.get("note") or "no reason recorded") for r in broken] + [""]
+        for t in tools:   # an annotation on the run's page, not only in the table
+            first = next(r for r in broken if (r.get("tool") or r.get("name")) == t)
+            print("::error title=broken mutation runner %s::%s" % (t, (first.get("note") or "")[:200]))
+    lines.append("%d shards: %d ok, %d with surviving mutants only, %d failed or stopped (%d of them broken "
+                 "runners); %d surviving mutants." % (len(results), len(results) - len(bad), len(only),
+                                                      len(bad) - len(only), len(broken), len(survivors)))
     if jobs_bad:
         lines.append("")
         lines.append("**Not successful: %s.** A job that fails before it writes a result (in Configure or Build, "
@@ -1169,7 +1225,7 @@ def cmd_summary(args):
         with open(step, "a") as f:
             f.write(text)
     print(text)
-    return 1 if unproven else 0
+    return 1 if unproven or broken else 0
 
 
 def main():
