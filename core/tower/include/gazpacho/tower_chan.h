@@ -21,8 +21,9 @@
  *
  * and d2:JR-1's payouts_held (with the member's leaf transaction in its
  * field 10) goes to both as 2.4.1's factory backup blob, the folder's sealed
- * under the folder's own key (D-sl2b7-2). gz_twc_tally reads a folder copy
- * back into what gazpacho/channel_copy.h counts (SL2-D2).
+ * under the folder's own key, derived from the backup root (D-sl2b7-2).
+ * gz_twc_tally reads a folder copy back into what gazpacho/channel_copy.h
+ * counts (SL2-D2), with 2.4.1's gap rule on the factory blobs.
  *
  * What a holder learns. A tower holding a state blob holds a fixed-size
  * ciphertext under a key it can compute only once T is on the chain; a
@@ -114,10 +115,17 @@ int gz_twc_backup(const gz_che_record_t *r, const uint8_t factory_id[32], const 
 
 /* ------------------------------------------------ the folder copy */
 
-/* A folder's key in the place of a tower's: 0x00 ‖ folder_id. folder_id is
- * 32 random bytes chosen when the folder is set up, journaled, and written
- * in the clear in the folder, so a restore reads it there. No compressed
- * key starts with 0x00, so no folder key is ever a tower's. */
+/* folder_id = TH("gazpacho/folder-id", backup_root ‖ u32(k)), k the folder
+ * index: a wallet-wide counter, one value per folder set up, journaled,
+ * below GZ_TWC_FOLDERS_MAX. Nothing of it is written in the folder: a
+ * seed-only restore tries every k (watchtower.md 2.4.2). -1 when k is out
+ * of range. */
+#define GZ_TWC_FOLDERS_MAX 64u
+int gz_twc_folder_id(const uint8_t root[32], uint32_t k, uint8_t folder_id[32]);
+
+/* A folder's key in the place of a tower's: 0x00 ‖ folder_id (the spec's
+ * copy_folder_key). No compressed key starts with 0x00, so no folder key is
+ * ever a tower's. */
 void gz_twc_folder_key(const uint8_t folder_id[32], uint8_t key[GZ_TW_TOWER_KEY_LEN]);
 
 /* The copy item of one revoked state. */
@@ -127,12 +135,23 @@ typedef struct gz_twc_copy {
     size_t pen_len;                /* ... at most GZ_CHPF_MAX_ENTRY */
 } gz_twc_copy;
 
+/* An item carries at most this many record entries: the newest the folder
+ * has not acknowledged, its own (highest) last. */
+#define GZ_TWC_COPY_ENTRIES 8u
+
+/* Every item's plaintext is this size, whatever was in flight (D-sl2b7-3,
+ * [OPTIONS]): the fullest state's item with GZ_TWC_COPY_ENTRIES entries,
+ * the penalty-file entry bounded through gz_ch_state_blob_size, rounded up
+ * to a multiple of 1,024 (15,360 bytes under the ladder profile). */
+size_t gz_twc_copy_size(void);
+
 /* Bytes (big-endian): version (u8, 1) ‖ ref (8) ‖ factory_id (32) ‖ channel
- * (u32) ‖ fixed_len (u16, = 150) ‖ fixed ‖ n (u32) ‖ n × (number (u64) ‖
- * secret (32)) ‖ highest (u64) ‖ pen_len (u32) ‖ the penalty-file entry ‖
- * zero bytes to the next power of two of at least 1,024. */
+ * (u32) ‖ fixed_len (u16, = 150) ‖ fixed ‖ n (u32, at most
+ * GZ_TWC_COPY_ENTRIES) ‖ n × (number (u64) ‖ secret (32)) ‖ highest (u64) ‖
+ * pen_len (u32) ‖ the penalty-file entry ‖ zero bytes to gz_twc_copy_size().
+ * -1 when an item would not fit, or as the decoder refuses. */
 int gz_twc_copy_encode(const gz_twc_copy *c, uint8_t *out, size_t cap, size_t *len);
-/* Strict: the version; the fixed fields as gz_twc_fixed_decode (into *rec)
+/* Strict: exactly gz_twc_copy_size() bytes; the version; the fixed fields as gz_twc_fixed_decode (into *rec)
  * and the ref and channel theirs; entries strictly ascending, none above
  * highest; the penalty-file entry decodes (into *pe) and is the entry of
  * highest on the record's channel output; the padding. out->bk.e points
@@ -149,24 +168,32 @@ void gz_twc_copy_locator(const uint8_t root[32], const uint8_t folder_id[32], co
 int gz_twc_copy_seal(const uint8_t root[32], const uint8_t folder_id[32], uint64_t i, const gz_twc_copy *c,
                      uint8_t **blob, size_t *len, uint8_t loc[GZ_TW_LOCATOR_LEN]);
 /* Opens and decodes (as gz_twc_copy_decode) an item read under locator_i of
- * channel ref; -1 when it does not authenticate or decode, or names another
- * ref. *pt is malloc'd and holds what out points into. */
+ * channel ref; -1 when it does not authenticate or decode, or its ref is
+ * not `ref`. *pt is malloc'd and holds what out points into. */
 int gz_twc_copy_open(const uint8_t root[32], const uint8_t folder_id[32], const uint8_t ref[8], uint64_t i,
                      const uint8_t *blob, size_t len, gz_twc_copy *out, gz_twm_secret_entry *entries, size_t cap,
                      gz_che_record_t *rec, gz_chpf_entry_t *pe, uint8_t **pt);
 
-/* What a folder copy read back holds, for gz_chc_ack (SL2-D2): held, the
- * payouts_held bytes of the folder's factory blob (NULL when it has none);
- * items, the copy items read for one channel (every one of the same ref).
- * Sets has_payouts and payouts_hash (SHA-256 of held), has_leaf and
- * leaf_txid (the leaf transaction's, read by gz_xe_held_decode: a record
- * that does not decode gives neither), and record_n (the union of the
- * items' entries) and penalty_n (the items' penalty-file entries), each
- * ascending without repeats, in the caller's arrays of rcap and pcap. The
- * copy's own state (off_device, synced, failed) is the caller's and is left
- * 0. -1 when items name more than one channel or an array is short. */
-int gz_twc_tally(const uint8_t *held, size_t held_len, const gz_twc_copy *items, size_t n_items, uint64_t *record_n,
-                 size_t rcap, uint64_t *penalty_n, size_t pcap, gz_chc_copy_t *out);
+/* What a folder copy read back holds for channel ref, for gz_chc_ack
+ * (SL2-D2; watchtower.md 2.4.2's counting rule):
+ *   fbs    the folder's factory blobs read back for j = 0 .. n_fb - 1, in
+ *          order, each as gz_twm_fb_open decoded it; a j read as missing
+ *          is all zero (status 0)
+ *   items  the copy items read back for ref
+ * The payouts are those of the lowest j whose blob is live and lists ref,
+ * and only when every lower j was read back as a blob or a tombstone (2.4.1:
+ * a seed-only restore stops at a gap, so a blob above one is not
+ * restorable): has_payouts and payouts_hash (SHA-256 of its held bytes,
+ * set even when they do not decode, which no wallet's hash matches),
+ * has_leaf and leaf_txid (the leaf transaction's, read by
+ * gz_xe_held_decode: a record that does not decode gives no leaf). Then
+ * record_n (the union of the items' entries) and penalty_n (the items'
+ * penalty-file entries), each ascending without repeats, in the caller's
+ * arrays of rcap and pcap. The copy's own state (off_device, synced,
+ * failed) is the caller's and is left 0. -1 when an item is of another ref
+ * or an array is short. */
+int gz_twc_tally(const uint8_t ref[8], const gz_twm_fb *fbs, size_t n_fb, const gz_twc_copy *items, size_t n_items,
+                 uint64_t *record_n, size_t rcap, uint64_t *penalty_n, size_t pcap, gz_chc_copy_t *out);
 
 #ifdef __cplusplus
 }

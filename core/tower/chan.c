@@ -224,6 +224,17 @@ int gz_twc_backup(const gz_che_record_t *r, const uint8_t factory_id[32], const 
 
 /* -------------------------------------------------------- the folder copy */
 
+int gz_twc_folder_id(const uint8_t root[32], uint32_t k, uint8_t folder_id[32])
+{
+    uint8_t pre[36];
+    if (!root || !folder_id || k >= GZ_TWC_FOLDERS_MAX) return -1;
+    memcpy(pre, root, 32);
+    put(pre + 32, k, 4);
+    gz_tw_tagged("gazpacho/folder-id", pre, sizeof pre, folder_id);
+    sodium_memzero(pre, sizeof pre);
+    return 0;
+}
+
 void gz_twc_folder_key(const uint8_t folder_id[32], uint8_t key[GZ_TW_TOWER_KEY_LEN])
 {
     key[0] = 0;
@@ -231,6 +242,18 @@ void gz_twc_folder_key(const uint8_t folder_id[32], uint8_t key[GZ_TW_TOWER_KEY_
 }
 
 #define COPY_HEAD (1u + 8u + 32u + 4u + 2u)   /* version, ref, factory_id, channel, fixed_len */
+
+size_t gz_twc_copy_size(void)
+{
+    /* the penalty-file entry: its 128-byte head, 112 bytes per rung beside
+     * the rung's own bytes, and the rungs' bytes, which the state blob's
+     * size already bounds (gz_ch_state_blob_size: each at its largest) */
+    size_t blob = gz_ch_state_blob_size(), pen, used;
+    if (blob == 0) return 0;
+    pen = 128u + (size_t)GZ_CH_MAX_PENALTY * 112u + blob;
+    used = COPY_HEAD + GZ_TWC_FIXED_LEN + 4u + GZ_TWC_COPY_ENTRIES * 40u + 8u + 4u + pen;
+    return (used + 1023u) / 1024u * 1024u;
+}
 
 static size_t copy_used(const gz_twc_copy *c)
 {
@@ -247,7 +270,7 @@ static int copy_ok(const gz_twc_copy *c, gz_che_record_t *rec, gz_chpf_entry_t *
     gz_twc_ref(rec, ref);
     put(ch, rec->chan_index, 4);
     if (memcmp(ref, c->bk.ref, 8) != 0 || memcmp(ch, c->bk.channel, 4) != 0) return 0;
-    if (c->bk.n > GZ_TWM_MAX_ENTRIES || !entries_ok(c->bk.e, c->bk.n, c->bk.highest, 0)) return 0;
+    if (c->bk.n > GZ_TWC_COPY_ENTRIES || !entries_ok(c->bk.e, c->bk.n, c->bk.highest, 0)) return 0;
     if (!c->pen || gz_chpf_decode(c->pen, c->pen_len, pe) != GZ_CHPF_OK) return 0;
     return pe->n == c->bk.highest && memcmp(pe->funding_txid, rec->funding_txid, 32) == 0 &&
            pe->funding_vout == rec->funding_vout;
@@ -257,7 +280,7 @@ int gz_twc_copy_encode(const gz_twc_copy *c, uint8_t *out, size_t cap, size_t *l
 {
     gz_che_record_t rec;
     gz_chpf_entry_t *pe;
-    size_t o = 0, i, used, padded;
+    size_t o = 0, i, used, size;
     int ok;
     if (len) *len = 0;
     if (!c || !out || !len) return -1;
@@ -266,8 +289,8 @@ int gz_twc_copy_encode(const gz_twc_copy *c, uint8_t *out, size_t cap, size_t *l
     free(pe);
     if (!ok) return -1;
     used = copy_used(c);
-    padded = gz_twm_pad_size(used);
-    if (!padded || cap < padded) return -1;
+    size = gz_twc_copy_size();
+    if (!size || used > size || cap < size) return -1;
     out[o++] = GZ_TWM_VERSION;
     memcpy(out + o, c->bk.ref, 8), o += 8;
     memcpy(out + o, c->bk.factory_id, 32), o += 32;
@@ -283,8 +306,8 @@ int gz_twc_copy_encode(const gz_twc_copy *c, uint8_t *out, size_t cap, size_t *l
     put(out + o, c->bk.highest, 8), o += 8;
     put(out + o, c->pen_len, 4), o += 4;
     memcpy(out + o, c->pen, c->pen_len), o += c->pen_len;
-    memset(out + o, 0, padded - o);
-    *len = padded;
+    memset(out + o, 0, size - o);
+    *len = size;
     return 0;
 }
 
@@ -295,7 +318,7 @@ int gz_twc_copy_decode(const uint8_t *pt, size_t len, gz_twc_copy *out, gz_twm_s
     if (!out) return -1;
     memset(out, 0, sizeof *out);
     if (!pt || !rec || !pe || (cap && !entries)) return -1;
-    if (len < COPY_HEAD || pt[0] != GZ_TWM_VERSION) goto bad;
+    if (len != gz_twc_copy_size() || len < COPY_HEAD || pt[0] != GZ_TWM_VERSION) goto bad;
     o = 1;
     memcpy(out->bk.ref, pt + o, 8), o += 8;
     memcpy(out->bk.factory_id, pt + o, 32), o += 32;
@@ -319,7 +342,6 @@ int gz_twc_copy_decode(const uint8_t *pt, size_t len, gz_twc_copy *out, gz_twm_s
     out->pen = pt + o;
     out->pen_len = pl;
     o += pl;
-    if (len != gz_twm_pad_size(o)) goto bad;
     for (i = o; i < len; i++)
         if (pt[i]) goto bad;
     if (!copy_ok(out, rec, pe)) goto bad;
@@ -362,7 +384,7 @@ int gz_twc_copy_seal(const uint8_t root[32], const uint8_t folder_id[32], uint64
     if (blob) *blob = NULL;
     if (len) *len = 0;
     if (!root || !folder_id || !c || !blob || !len || !loc) return -1;
-    cap = gz_twm_pad_size(copy_used(c));
+    cap = gz_twc_copy_size();
     if (!cap || !(pt = malloc(cap))) return -1;
     if (gz_twc_copy_encode(c, pt, cap, &pl) != 0 || !(*blob = malloc(pl + GZ_TW_TAG_LEN))) {
         free(pt);
@@ -387,9 +409,11 @@ int gz_twc_copy_open(const uint8_t root[32], const uint8_t folder_id[32], const 
     *pt = NULL;
     if (!root || !folder_id || !ref || !blob || !out || len < GZ_TW_TAG_LEN || !(*pt = malloc(len))) return -1;
     copy_th("gazpacho/folder-copy-key", root, folder_id, ref, i, key);
-    /* an item of another ref is under another key: it does not open */
+    /* an item of another ref is under another key: it does not open; and
+     * one that names another ref is refused (2.4's reader) */
     if (gz_tw_open_zero(key, blob, len, *pt) != 0 ||
-        gz_twc_copy_decode(*pt, len - GZ_TW_TAG_LEN, out, entries, cap, rec, pe) != 0) {
+        gz_twc_copy_decode(*pt, len - GZ_TW_TAG_LEN, out, entries, cap, rec, pe) != 0 ||
+        memcmp(out->bk.ref, ref, 8) != 0) {
         sodium_memzero(key, sizeof key);
         sodium_memzero(*pt, len);
         free(*pt);
@@ -420,15 +444,32 @@ static size_t uniq(uint64_t *v, size_t n)
     return k + 1;
 }
 
-int gz_twc_tally(const uint8_t *held, size_t held_len, const gz_twc_copy *items, size_t n_items, uint64_t *record_n,
-                 size_t rcap, uint64_t *penalty_n, size_t pcap, gz_chc_copy_t *out)
+/* The factory blob whose payouts count for channel ref: the lowest j whose
+ * blob is live and lists ref, provided every lower j was read back as a
+ * blob or a tombstone (2.4.1's gap rule, 2.4.2). NULL when there is none. */
+static const gz_twm_fb *counting_fb(const uint8_t ref[8], const gz_twm_fb *fbs, size_t n_fb)
+{
+    size_t x, c;
+    for (x = 0; x < n_fb; x++) {
+        const gz_twm_fb *f = &fbs[x];
+        if (f->j != x || (f->status != GZ_TWM_FB_LIVE && f->status != GZ_TWM_FB_ENDED)) return NULL;
+        if (f->status != GZ_TWM_FB_LIVE || !f->held || !f->held_len) continue;
+        for (c = 0; c < f->n_chan && c < GZ_TWM_MAX_CHAN; c++)
+            if (memcmp(f->chan[c].ref, ref, 8) == 0) return f;
+    }
+    return NULL;
+}
+
+int gz_twc_tally(const uint8_t ref[8], const gz_twm_fb *fbs, size_t n_fb, const gz_twc_copy *items, size_t n_items,
+                 uint64_t *record_n, size_t rcap, uint64_t *penalty_n, size_t pcap, gz_chc_copy_t *out)
 {
     size_t i, k, nr = 0, np = 0;
+    const gz_twm_fb *fb;
     if (!out) return -1;
     memset(out, 0, sizeof *out);
-    if ((n_items && !items) || (held_len && !held)) return -1;
+    if (!ref || (n_items && !items) || (n_fb && !fbs)) return -1;
     for (i = 0; i < n_items; i++) {
-        if (memcmp(items[i].bk.ref, items[0].bk.ref, 8) != 0 || (items[i].bk.n && !items[i].bk.e)) goto bad;
+        if (memcmp(items[i].bk.ref, ref, 8) != 0 || (items[i].bk.n && !items[i].bk.e)) goto bad;
         for (k = 0; k < items[i].bk.n; k++) {
             if (nr == rcap || !record_n) goto bad;
             record_n[nr++] = items[i].bk.e[k].number;
@@ -442,11 +483,11 @@ int gz_twc_tally(const uint8_t *held, size_t held_len, const gz_twc_copy *items,
     out->n_record = (uint32_t)nr;
     out->penalty_n = penalty_n;
     out->n_penalty = (uint32_t)np;
-    if (held && held_len) {
+    if ((fb = counting_fb(ref, fbs, n_fb)) != NULL) {
         gz_xe_held_t *h = calloc(1, sizeof *h);
         out->has_payouts = 1;
-        gz_tw_sha256(held, held_len, out->payouts_hash);
-        if (h && gz_xe_held_decode(held, held_len, h) == 1) {
+        gz_tw_sha256(fb->held, fb->held_len, out->payouts_hash);
+        if (h && gz_xe_held_decode(fb->held, fb->held_len, h) == 1) {
             gz_tw_tx tx;
             if (gz_tw_tx_parse(h->leaf, h->leaf_len, &tx) == 0) {
                 out->has_leaf = 1;

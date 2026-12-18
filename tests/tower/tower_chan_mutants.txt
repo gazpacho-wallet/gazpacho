@@ -25,8 +25,7 @@ s04-locks-unchecked ## core/tower/chan.c ## if (!locks_ok(&r->ladder, &h) || gz_
 s05-lock-place ## core/tower/chan.c ## gz_tw_lock(k, l->n_rungs, ## gz_tw_lock(k, 4u,
 s06-shape-unchecked ## core/tower/chan.c ## || !gz_ch_ladders_ok(e->pen, e->n_pen)) return -1; ## ) return -1;
 s08-structure-unchecked ## core/tower/chan.c ## || gz_tw_check_structure(&r->ladder, e->trigger) != GZ_TW_CHECK_OK) goto out; ## ) goto out;
-# equivalent: in the profile's order (gz_ch_ladders_ok) a payment's target-1 ladder always comes between two target-2 ladders, so no two ladders of one target are adjacent
-# s09-ladder-split-htlc ## core/tower/chan.c ## e->pen[i].target == a->target && e->pen[i].htlc == a->htlc ## e->pen[i].target == a->target
+s09-ladder-split-htlc ## core/tower/chan.c ## e->pen[i].target == a->target && e->pen[i].htlc == a->htlc ## e->pen[i].target == a->target
 s10-ladder-split-target ## core/tower/chan.c ## e->pen[i].target == a->target && e->pen[i].htlc == a->htlc ## e->pen[i].htlc == a->htlc
 s11-size ## core/tower/chan.c ## rc = gz_tw_blob_build(&h, recs, nr, gz_ch_state_blob_size(), pt) ## rc = gz_tw_blob_build(&h, recs, nr, gz_ch_state_blob_size() - 1024u, pt)
 s13-key-not-T ## core/tower/chan.c ## gz_tw_state_seal(e->trigger, pt, size, blob); ## gz_tw_state_seal(e->funding_txid, pt, size, blob);
@@ -52,34 +51,60 @@ f04-copy-no-counter ## core/tower/chan.c ## put(pre + 73, i, 8); ## put(pre + 73
 f05-copy-no-folder ## core/tower/chan.c ## gz_twc_folder_key(folder_id, pre + 32); ## memset(pre + 32, 0, 33);
 f07-ok-ref ## core/tower/chan.c ## if (memcmp(ref, c->bk.ref, 8) != 0 || memcmp(ch, c->bk.channel, 4) != 0) return 0; ## if (memcmp(ch, c->bk.channel, 4) != 0) return 0;
 f08-ok-channel ## core/tower/chan.c ## if (memcmp(ref, c->bk.ref, 8) != 0 || memcmp(ch, c->bk.channel, 4) != 0) return 0; ## if (memcmp(ref, c->bk.ref, 8) != 0) return 0;
-f09-ok-entries ## core/tower/chan.c ## if (c->bk.n > GZ_TWM_MAX_ENTRIES || !entries_ok(c->bk.e, c->bk.n, c->bk.highest, 0)) return 0; ## (void)0;
+f09-ok-entries ## core/tower/chan.c ## if (c->bk.n > GZ_TWC_COPY_ENTRIES || !entries_ok(c->bk.e, c->bk.n, c->bk.highest, 0)) return 0; ## (void)0;
+f10-ok-entries-cap ## core/tower/chan.c ## if (c->bk.n > GZ_TWC_COPY_ENTRIES || ## if (c->bk.n > GZ_TWM_MAX_ENTRIES ||
 # equivalent: gz_chpf_decode zeroes the entry on a refusal, and a zeroed entry never names the record's channel output, so copy_ok refuses it anyway
 # f11-ok-pen-decode ## core/tower/chan.c ## if (gz_chpf_decode(c->pen, c->pen_len, pe) != GZ_CHPF_OK) return 0; ## (void)gz_chpf_decode(c->pen, c->pen_len, pe);
 f12-ok-pen-n ## core/tower/chan.c ## return pe->n == c->bk.highest && memcmp ## return memcmp
 f13-ok-pen-funding ## core/tower/chan.c ## memcmp(pe->funding_txid, rec->funding_txid, 32) == 0 &&\n ## \n
 f14-ok-pen-vout ## core/tower/chan.c ## pe->funding_vout == rec->funding_vout; ## 1;
 f15-encode-no-check ## core/tower/chan.c ## if (!ok) return -1;\n    used ## used
-f17-encode-cap ## core/tower/chan.c ## if (!padded || cap < padded) return -1; ## if (!padded) return -1;
-f18-encode-pad ## core/tower/chan.c ## memset(out + o, 0, padded - o);\n    *len = padded; ## *len = padded;
-f19-decode-version ## core/tower/chan.c ## if (len < COPY_HEAD || pt[0] != GZ_TWM_VERSION) goto bad; ## if (len < COPY_HEAD) goto bad;
+f17-encode-cap ## core/tower/chan.c ## if (!size || used > size || cap < size) return -1; ## if (!size || used > size) return -1;
+# equivalent: unreachable; copy_ok holds n to 8, and every penalty-file entry gz_chpf_decode accepts is at most the
+# 128-byte head, 112 bytes per rung beside its bytes, and its rungs' bytes, which gz_ch_state_blob_size bounds; kept
+# as the bound before the padding's memset
+# f16-encode-fits ## core/tower/chan.c ## if (!size || used > size || cap < size) return -1; ## if (!size || cap < size) return -1;
+f18-encode-pad ## core/tower/chan.c ## memset(out + o, 0, size - o);\n    *len = size; ## *len = size;
+f19-decode-version ## core/tower/chan.c ## || len < COPY_HEAD || pt[0] != GZ_TWM_VERSION) goto bad; ## || len < COPY_HEAD) goto bad;
 f21-decode-cap ## core/tower/chan.c ## if (n > GZ_TWM_MAX_ENTRIES || n > cap || n * 40 > len - o) goto bad; ## if (n > GZ_TWM_MAX_ENTRIES || n * 40 > len - o) goto bad;
-# equivalent: kept as a bound before the pointer moves; a length past the end makes o exceed len, and the padded-size check then refuses
+# equivalent in a test without a sanitizer: kept as the bound before the pointer moves (it cannot wrap: pl is at most
+# 2^32 - 1 and size_t is 64-bit on every target built); without it a pen_len past the end hands gz_chpf_decode bytes
+# past the item, which it refuses as malformed, so the outcome is the same; test_channel_blob's pen_len-past-the-end
+# case, in a buffer of exactly the item's size, is what ASan catches
 # f22-decode-pl ## core/tower/chan.c ## if (pl > len - o) goto bad; ## if (0) goto bad;
-f23-decode-padsize ## core/tower/chan.c ## if (len != gz_twm_pad_size(o)) goto bad; ## if (len < o) goto bad;
+f23-decode-size ## core/tower/chan.c ## if (len != gz_twc_copy_size() || len < COPY_HEAD ## if (len < COPY_HEAD
 f24-decode-padzero ## core/tower/chan.c ## if (pt[i]) goto bad;\n    if (!copy_ok ## if (0) goto bad;\n    if (!copy_ok
 f25-decode-no-check ## core/tower/chan.c ## if (!copy_ok(out, rec, pe)) goto bad; ## (void)copy_ok(out, rec, pe);
+f26-open-ref ## core/tower/chan.c ## out, entries, cap, rec, pe) != 0 ||\n        memcmp(out->bk.ref, ref, 8) != 0) { ## out, entries, cap, rec, pe) != 0) {
 f27-open-key ## core/tower/chan.c ## copy_th("gazpacho/folder-copy-key", root, folder_id, ref, i, key); ## copy_th("gazpacho/folder-copy-key", root, folder_id, ref, 0, key);
 # the tally
-t01-tally-ref ## core/tower/chan.c ## if (memcmp(items[i].bk.ref, items[0].bk.ref, 8) != 0 || ## if (
+t01-tally-ref ## core/tower/chan.c ## if (memcmp(items[i].bk.ref, ref, 8) != 0 || ## if (
+t01b-tally-ref-first ## core/tower/chan.c ## if (memcmp(items[i].bk.ref, ref, 8) != 0 || ## if (memcmp(items[i].bk.ref, items[0].bk.ref, 8) != 0 ||
 t02-tally-rcap ## core/tower/chan.c ## if (nr == rcap || !record_n) goto bad; ## if (!record_n) goto bad;
 t03-tally-pcap ## core/tower/chan.c ## if (np == pcap || !penalty_n) goto bad; ## if (!penalty_n) goto bad;
 t04-tally-pen-n ## core/tower/chan.c ## penalty_n[np++] = items[i].bk.highest; ## penalty_n[np++] = items[i].bk.n ? items[i].bk.e[0].number : items[i].bk.highest;
 t05-tally-no-uniq ## core/tower/chan.c ## nr = uniq(record_n, nr); ## (void)0;
 t06-uniq-dup ## core/tower/chan.c ## if (v[i] != v[k]) v[++k] = v[i]; ## v[++k] = v[i];
-t07-tally-hash ## core/tower/chan.c ## gz_tw_sha256(held, held_len, out->payouts_hash); ## gz_tw_sha256(held, held_len - 1, out->payouts_hash);
+t07-tally-hash ## core/tower/chan.c ## gz_tw_sha256(fb->held, fb->held_len, out->payouts_hash); ## gz_tw_sha256(fb->held, fb->held_len - 1, out->payouts_hash);
 # equivalent: gz_xe_held_decode copies the leaf transaction only as its last step, after every
 # check (core/exit/exit_engine.c), and h is zeroed, so a refused record leaves no leaf to read
-# t08-tally-leaf-unchecked ## core/tower/chan.c ## if (h && gz_xe_held_decode(held, held_len, h) == 1) { ## if (h) { (void)gz_xe_held_decode(held, held_len, h);
+# t08-tally-leaf-unchecked ## core/tower/chan.c ## if (h && gz_xe_held_decode(fb->held, fb->held_len, h) == 1) { ## if (h) { (void)gz_xe_held_decode(fb->held, fb->held_len, h);
 t09-tally-leaf-txid ## core/tower/chan.c ## memcpy(out->leaf_txid, tx.txid, 32); ## memcpy(out->leaf_txid, out->payouts_hash, 32);
 t10-tally-payouts ## core/tower/chan.c ## out->has_payouts = 1;\n ## out->has_payouts = 0;\n
 t11-cmp ## core/tower/chan.c ## return x < y ? -1 : x > y; ## return x > y ? -1 : x < y;
+# the factory blobs' gap rule (watchtower.md 2.4.1, 2.4.2; fix round 1)
+t12-fb-gap ## core/tower/chan.c ## if (f->j != x || (f->status != GZ_TWM_FB_LIVE && f->status != GZ_TWM_FB_ENDED)) return NULL; ## if (f->j != x) continue;
+t13-fb-j ## core/tower/chan.c ## if (f->j != x || (f->status ## if ((f->status
+t14-fb-status-any ## core/tower/chan.c ## (f->status != GZ_TWM_FB_LIVE && f->status != GZ_TWM_FB_ENDED) ## (f->status == 0)
+t15-fb-live-only ## core/tower/chan.c ## if (f->status != GZ_TWM_FB_LIVE || !f->held || !f->held_len) continue; ## if (!f->held || !f->held_len) continue;
+t16-fb-held-empty ## core/tower/chan.c ## if (f->status != GZ_TWM_FB_LIVE || !f->held || !f->held_len) continue; ## if (f->status != GZ_TWM_FB_LIVE || !f->held) continue;
+t17-fb-listed ## core/tower/chan.c ## if (memcmp(f->chan[c].ref, ref, 8) == 0) return f; ## return f;
+t18-fb-first-listed ## core/tower/chan.c ## for (c = 0; c < f->n_chan && c < GZ_TWM_MAX_CHAN; c++) ## for (c = 0; c < 1 && c < GZ_TWM_MAX_CHAN; c++)
+t19-fb-highest ## core/tower/chan.c ## for (x = 0; x < n_fb; x++) { ## for (x = n_fb; x-- > 0;) {
+t20-fb-none ## core/tower/chan.c ## if ((fb = counting_fb(ref, fbs, n_fb)) != NULL) { ## if ((fb = counting_fb(ref, fbs, n_fb)) != NULL || n_fb) { if (!fb) fb = fbs;
+# the folder id and the item size (fix round 1)
+f30-folder-id-k ## core/tower/chan.c ## put(pre + 32, k, 4); ## put(pre + 32, 0, 4);
+f31-folder-id-bound ## core/tower/chan.c ## k >= GZ_TWC_FOLDERS_MAX) return -1; ## k > GZ_TWC_FOLDERS_MAX) return -1;
+f32-folder-id-root ## core/tower/chan.c ## memcpy(pre, root, 32);\n    put(pre + 32, k, 4); ## memset(pre, 0, 32);\n    put(pre + 32, k, 4);
+f34-size-round ## core/tower/chan.c ## return (used + 1023u) / 1024u * 1024u; ## return gz_twm_pad_size(used);
+f35-size-pen ## core/tower/chan.c ## pen = 128u + (size_t)GZ_CH_MAX_PENALTY * 112u + blob; ## pen = blob;
