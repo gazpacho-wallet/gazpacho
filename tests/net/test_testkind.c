@@ -110,9 +110,11 @@ int main(void)
         static uint8_t pb[32768], v[12000];
         static const uint16_t cre[] = {18, 24, 28, 30, 32, 34, 36, 38, 40, 42};
         static const size_t cre_len[] = {60, 4, 1, 8, 4, 36, 1, 1, 2, 2};
-        static const struct { size_t d44, n64; gz_env_verdict_t want; } cs[] = {
-            {13, 3, GZ_ENV_DELIVER}, {4 + 255 * 43, 230, GZ_ENV_DELIVER}, {0, 0, GZ_ENV_DELIVER},
-            {12, 3, GZ_ENV_REFUSE}, {4 + 255 * 43 + 1, 3, GZ_ENV_REFUSE}, {13, 231, GZ_ENV_REFUSE}};
+        /* B0-3: record 52 (spare rule, one byte) after 50: delivered at length 1, refused at 0 or 2 (l52: length + 1) */
+        static const struct { size_t d44, n64, l52; gz_env_verdict_t want; } cs[] = {
+            {13, 3, 0, GZ_ENV_DELIVER}, {4 + 255 * 43, 230, 0, GZ_ENV_DELIVER}, {0, 0, 0, GZ_ENV_DELIVER},
+            {12, 3, 0, GZ_ENV_REFUSE}, {4 + 255 * 43 + 1, 3, 0, GZ_ENV_REFUSE}, {13, 231, 0, GZ_ENV_REFUSE},
+            {13, 3, 2, GZ_ENV_DELIVER}, {13, 3, 1, GZ_ENV_REFUSE}, {13, 3, 3, GZ_ENV_REFUSE}};
         uint8_t one = 1;
         gz_tlv_writer_t pw;
         memset(v, 'A', sizeof v);
@@ -125,6 +127,7 @@ int main(void)
             for (int i = 1; i < 10; i++) gz_tlv_put(&pw, cre[i], v, cre_len[i]);
             if (cs[c].d44) gz_tlv_put(&pw, 44, v, cs[c].d44);
             gz_tlv_put(&pw, 46, v, 32); gz_tlv_put(&pw, 48, v, 4); gz_tlv_put(&pw, 50, v, 4);
+            if (cs[c].l52) gz_tlv_put(&pw, 52, v, cs[c].l52 - 1);   /* l52 - 1 bytes; 0: absent */
             if (cs[c].n64) gz_tlv_put(&pw, 64, v, 34 * cs[c].n64);
             gz_tlv_put(&pw, 240, v, 64);
             CHECK(pw.err == GZ_FRAME_OK);

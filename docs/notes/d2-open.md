@@ -127,7 +127,7 @@ The round is `signing-round.md` 6's, with G1 and G2 (`DESIGN-2-BUILD.md` 4.1) an
 
 - **M-a. The payout index.** At the seat's first `ready` in a design-2 lobby, the member allocates its payout index from the one receive allocator (`exit.md` 3.4; `keys.md` 5 and 12.1, "one allocator").
   - It saves the index in the journal and as the guard's `payout_high` (`safety-rule.md` R6), in the batch before that `ready` is sent.
-  - *In code from B9-1:* the journal's `payout_index` record and the node's receive floor. The guard's `payout_high` is not written yet (D-b91-2). Writing it, in that same batch, is a precondition of B9b: S-A stays off until it is in (revb9a L-1, revb9b L-4).
+  - *In code from B9-1:* the journal's `payout_index` record and the node's receive floor. *From B9b's first piece (2026-12-16):* the guard's `payout_high` too, in that same batch (the guard's format 2, `storage-encryption.md` 10.1), and the node's receive floor is one past it after a restore from an older backup (D-b91-2 closed; revb9a L-1, revb9b L-4). The node tells that floor to the program at every start (`node.h` `payout_floor`); the wallet's receive allocator gives no address before it, nor below it, and reads the receive chain to it plus the gap, so an import or a restore that lost `receive.gzm` never hands out an index promised as a payout script (rev286a M-1). Format 3 (the channel list) is still not built.
   - It then sends `ready` with record 64 = the BIP 86 script at that index.
   - On `lobby_status` reason 130, the member retires the index and readies again with a fresh one (`messages.md` 6.4).
   - An index is never reused, including after reason 130 or a failed attempt.
@@ -403,7 +403,7 @@ No other commit of SL2-B9 changes either line. The B9d PR body lists, with PR nu
 
 T-S asserts at B9b and again at B9c that a host offer is failed back while the gate answers DESIGN2.
 
-**A repository check, not a test, guards the switch** (fix round 1, revbsb L-4): `tools/check-milestone-marks.py`, or a gate beside it, owed with B9b. While MT-58's marker exists in this note, `core/node/chanpart.c` must contain both `cc->design2 = 0` and the channel engine's `GZ_CH_STANDIN_STOP_UNKNOWN` assignment. Removing either therefore needs MT-58 removed in the same change, which is B9d's.
+**A repository check, not a test, guards the switch** (fix round 1, revbsb L-4): `tools/check-milestone-marks.py` rule 5 (built with B9b's first pieces, 2026-12-16). While MT-58's marker exists in this note, `core/node/chanpart.c` must contain both `cc->design2 = 0` and the channel engine's `GZ_CH_STANDIN_STOP_UNKNOWN` assignment. Removing either therefore needs MT-58 removed in the same change, which is B9d's.
 
 [MILESTONE-ONLY] MT-58, The payment stop stand-in kept as a second lock. Here: from B9b to B9d a design-2 channel's payments stay refused by the L8 stand-in stop although the real stop dates are computed, so a member balance needs two independent changes. Real 1.0: the factory's own `host_stop_credit` (min with the member's bound) bounds payments, with no stand-in. Designed: `docs/notes/d2-open.md` 8.
 
