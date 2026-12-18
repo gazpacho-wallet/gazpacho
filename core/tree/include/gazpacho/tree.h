@@ -465,13 +465,59 @@ typedef struct {
     /* 52, design 2 (B0-3; messages.md 7.2): the spare rule, when present. */
     uint8_t has_spare_rule;
     uint8_t spare_rule;
+    /* 54 and 56 (solo-1; messages.md 7.2, terms.md 4.2b): the leaf form, and
+     * one slot kind per member in participant order (the host excluded), when
+     * present. The decoder judges neither value. */
+    uint8_t has_leaf_form;
+    uint8_t leaf_form;
+    uint8_t has_slot_kinds;
+    const uint8_t *slot_kinds;
+    size_t n_slot_kinds;
 } gz_tree_proposal_t;
+
+/* The solo tree (terms.md 4.2b; docs/design-2026-12/SOLO-TREE.md). Record
+ * 54's value: each member's channel an output of its last tree transaction,
+ * with no leaf kickoff, leaf transaction or spare. PAIR is every older tree
+ * (INTERIM, spare rules 0 and 1), whose proposals carry no record 54. */
+#define GZ_TREE_LEAF_FORM_PAIR  0
+#define GZ_TREE_LEAF_FORM_SOLO  1
+
+/* The four trees a saved proposal can name (SOLO-TREE.md 2's table), and
+ * the `tree_profile` builder version each gives (journal.md 9.4). */
+enum {
+    GZ_TREE_FORM_NONE = 0,      /* the records match no row: refused (D-solospec-8) */
+    GZ_TREE_FORM_INTERIM = 1,   /* no record 52, 54 or 56; version 1 */
+    GZ_TREE_FORM_D2_RULE0 = 2,  /* design 2 saved before rule 1 (no 52, or 52 = 0); version 1 */
+    GZ_TREE_FORM_D2_RULE1 = 3,  /* design 2, record 52 = 1; version 2 */
+    GZ_TREE_FORM_SOLO = 4       /* design 2, record 54 = 1, no 52, no 56; version 3 */
+};
+/* Which tree a SAVED proposal is, from its records and the profile alone
+ * (never a flag): 1 with *form and *version set, or 0 (fail closed, *form
+ * NONE, *version 0) when the records match no row: 52 beside 54, 56 present
+ * (refused in this stage even all zeros, [MILESTONE-ONLY] MT-79), 54 of a value other than 1,
+ * 54 or 56 under INTERIM, 52 under INTERIM or of a value other than 0 or 1. */
+int gz_tree_saved_form(const gz_tree_proposal_t *p, uint8_t profile, uint8_t *form, uint32_t *version);
+
+/* The highest `tree_profile` builder version this software loads (journal.md
+ * 9.4): 2 until the solo tree's exit piece (solo-4) loads version 3. */
+#define GZ_TREE_BUILDER_VERSION_MAX 2u
+typedef enum {
+    GZ_TREE_V_OK = 0,
+    GZ_TREE_V_NEWER,            /* either version above GZ_TREE_BUILDER_VERSION_MAX: "this factory needs newer software" */
+    GZ_TREE_V_MISMATCH          /* the saved version is not the one the saved records give: refused */
+} gz_tree_version_t;
+/* A start's check of the saved `tree_profile` version against the version
+ * the saved records give (gz_tree_saved_form). Either way nothing is
+ * written and the factory is not loaded unless GZ_TREE_V_OK. */
+gz_tree_version_t gz_tree_builder_version_check(uint32_t saved, uint32_t from_records);
 
 /* The spare rule a proposal's tree is built under (messages.md 7.2 record
  * 52; terms.md 4.2a "Which rule a tree uses"), for a REBUILD of a saved,
  * signed proposal: under D2, record 52's value (0 or 1) or rule 0 when
  * absent (a factory saved before rule 1); under INTERIM rule 0, and record
- * 52 present is refused. Returns 1 and writes *rule, or 0 (fail closed) for
+ * 52 present is refused. Record 54 or 56 present is refused under both
+ * (solo-1): until the solo tree's exit piece (solo-4) no build loads or
+ * rebuilds a solo-tree factory (SOLO-TREE.md 6, the order rule). Returns 1 and writes *rule, or 0 (fail closed) for
  * any other value. The member's check of a NEW proposal is stricter (rule 1
  * required, gz_tree_member_check). */
 int gz_tree_proposal_rule(const gz_tree_proposal_t *p, uint8_t profile, uint8_t *rule);
@@ -575,7 +621,12 @@ typedef enum {
     GZ_CHK_C5_UNKNOWN_PATH,       /* an output on the path with a way to spend it the module does not know (reason 1) */
     GZ_CHK_ZB_BALANCE,            /* the zero-balance gate: a credit in a tree that is not design 2 (reason 1) */
     GZ_CHK_CRYPTO,                /* the provider failed (reason 1) */
-    GZ_CHK_ARGUMENT               /* a NULL input (reason 1) */
+    GZ_CHK_ARGUMENT,              /* a NULL input (reason 1) */
+    /* The solo tree (solo-1, solo-2; safety-rule.md 3a), appended so no earlier value moves */
+    GZ_CHK_C8_TREE_FORM,          /* records 54 or 56 where this software accepts neither, or a mix that is
+                                     no tree (messages.md 7.2; reason 9) */
+    GZ_CHK_C8_SOLO_AMOUNT         /* terms.md 4.2b step 4: an amount on a solo tree's bytes that is not
+                                     exactly c, a node's R_S, or its outputs + fee + anchor (reason 9) */
 } gz_chk_t;
 
 uint16_t gz_tree_reason(gz_chk_t c);

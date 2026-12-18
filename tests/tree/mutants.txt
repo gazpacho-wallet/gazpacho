@@ -658,3 +658,21 @@ r1-requirement-sum-cap	core/tree/shape.c	        if (sum > GZ_TREE_CAPACITY_MAX)
 # equivalent r1-seen-children: a fixed node whose P2TR outputs are not all spent by children fails the input check first (its input pays every output and the fee; need[i] sums only the children walked), so the seen-bitmask is defence in depth
 # equivalent r1-build-sum-unchecked: gz_tree_build checks R1(root) against the funding before any node, and below the root every budget is then R1 of the node by construction
 # equivalent r1-requirement-sum-cap: the final r > GZ_TREE_CAPACITY_MAX refuses the same sums, and 16 children of at most 2.1e15 cannot wrap
+# --- solo-1 (messages.md 7.2 records 54 and 56; SOLO-TREE.md 2 and 6): a solo-tree proposal neither loaded nor
+# accepted before its pieces; the saved-records rows and the builder version.
+solo-loaded	core/tree/checks.c	    if (p->has_leaf_form || p->has_slot_kinds) return 0;                /* RULE:SOLO_NOT_LOADED */	
+solo-loaded-54	core/tree/checks.c	    if (p->has_leaf_form || p->has_slot_kinds) return 0;                /* RULE:SOLO_NOT_LOADED */	    if (p->has_slot_kinds) return 0;
+solo-accepted	core/tree/checks.c	    if (p->has_leaf_form || p->has_slot_kinds) { fail(v, GZ_CHK_C8_TREE_FORM, -1); return; }   /* RULE:SOLO_NOT_YET */	
+solo-accepted-56	core/tree/checks.c	    if (p->has_leaf_form || p->has_slot_kinds) { fail(v, GZ_CHK_C8_TREE_FORM, -1); return; }   /* RULE:SOLO_NOT_YET */	    if (p->has_leaf_form) { fail(v, GZ_CHK_C8_TREE_FORM, -1); return; }
+form-56-ok	core/tree/checks.c	    if (p->has_slot_kinds) return 0;                    /* [MILESTONE-ONLY] MT-79: no shared slot yet */\n	
+form-interim-54	core/tree/checks.c	        if (profile != GZ_TREE_PROFILE_INTERIM || p->has_spare_rule || p->has_leaf_form) return 0;	        if (profile != GZ_TREE_PROFILE_INTERIM || p->has_spare_rule) return 0;
+form-interim-52	core/tree/checks.c	        if (profile != GZ_TREE_PROFILE_INTERIM || p->has_spare_rule || p->has_leaf_form) return 0;	        if (profile != GZ_TREE_PROFILE_INTERIM || p->has_leaf_form) return 0;
+form-solo-with-52	core/tree/checks.c	        if (p->has_spare_rule || p->leaf_form != GZ_TREE_LEAF_FORM_SOLO) return 0;	        if (p->leaf_form != GZ_TREE_LEAF_FORM_SOLO) return 0;
+form-solo-any-value	core/tree/checks.c	        if (p->has_spare_rule || p->leaf_form != GZ_TREE_LEAF_FORM_SOLO) return 0;	        if (p->has_spare_rule) return 0;
+form-solo-version	core/tree/checks.c	        *version = 3;	        *version = 2;
+form-rule1-version	core/tree/checks.c	        *form = GZ_TREE_FORM_D2_RULE1;\n        *version = 2;	        *form = GZ_TREE_FORM_D2_RULE1;\n        *version = 1;
+form-rule2-ok	core/tree/checks.c	    if (p->has_spare_rule && p->spare_rule != GZ_TREE_SPARE_RULE_0) return 0;\n    *form = GZ_TREE_FORM_D2_RULE0;	    *form = GZ_TREE_FORM_D2_RULE0;
+version-newer-ok	core/tree/checks.c	    if (saved > GZ_TREE_BUILDER_VERSION_MAX || from_records > GZ_TREE_BUILDER_VERSION_MAX) return GZ_TREE_V_NEWER;	    if (saved > GZ_TREE_BUILDER_VERSION_MAX + 1 || from_records > GZ_TREE_BUILDER_VERSION_MAX + 1) return GZ_TREE_V_NEWER;
+version-records-newer	core/tree/checks.c	    if (saved > GZ_TREE_BUILDER_VERSION_MAX || from_records > GZ_TREE_BUILDER_VERSION_MAX) return GZ_TREE_V_NEWER;	    if (saved > GZ_TREE_BUILDER_VERSION_MAX) return GZ_TREE_V_NEWER;
+version-zero-ok	core/tree/checks.c	    return saved != 0 && saved == from_records ? GZ_TREE_V_OK : GZ_TREE_V_MISMATCH;	    return saved == from_records ? GZ_TREE_V_OK : GZ_TREE_V_MISMATCH;
+version-any-ok	core/tree/checks.c	    return saved != 0 && saved == from_records ? GZ_TREE_V_OK : GZ_TREE_V_MISMATCH;	    return saved != 0 ? GZ_TREE_V_OK : GZ_TREE_V_MISMATCH;

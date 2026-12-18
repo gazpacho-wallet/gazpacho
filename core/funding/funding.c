@@ -1498,6 +1498,8 @@ static gz_status_t load_profile(gz_fund_t *f, gz_bytes_t s)
         return GZ_ERR_CORRUPT;
     if (pr.data[0] < 1 || pr.data[0] > 2 || memcmp(pin.data, BUILDER_PIN, 20) != 0 || gz_get_u32(ver.data) == 0)
         return GZ_ERR_CORRUPT;
+    /* solo-1: a version above this software's own needs newer software (journal.md 9.4): not loaded */
+    if (gz_get_u32(ver.data) > GZ_FUND_BUILDER_VERSION_MAX) return GZ_ERR_CORRUPT;      /* RULE:BUILDER_NEWER */
     return GZ_OK;
 }
 
