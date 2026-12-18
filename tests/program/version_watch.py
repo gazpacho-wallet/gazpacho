@@ -334,6 +334,32 @@ def run(rel, tst, work, logs, procs, stub):
               "A: the penalty spends the revoked commitment's output")
         check(outs == [(vout_v, bytes.fromhex(mkf["payout"]))] and vin == vout_v + fee and vout_v > 0,
               "A: it pays only the member's payout script: %d of %d sat" % (vout_v, vin))
+    # the penalty ladder (#306, channel.md 10.3a): the stopped member sends every rung of the to_local's ladder
+    # its journal holds for commitment 0, not one penalty. The rungs are read from S3 field 10 itself (each a
+    # gz_ch_penalty_signed_t: target, htlc, txid[32] ...), so the check does not take the watcher's own count.
+    ladder = []
+    size = len(JS.tlv(s3[-1][1])[10]) // npen   # the last S3 (n 1) holds npen penalties
+    for r in s3:
+        f = JS.tlv(r[1])
+        if 10 in f and struct.unpack(">Q", f[8])[0] == 0:
+            ladder = [f[10][i:i + size][2:34][::-1].hex() for i in range(0, len(f[10]), size)
+                      if f[10][i] == 0]
+            break
+    rx0 = r"lwatch-penalty target=0 txid=(\w+) spends=%s:" % revoked[0]
+    end = time.time() + 10
+    while time.time() < end and a.count(rx0, start=mark) < len(ladder):
+        time.sleep(0.2)
+    sent0 = []
+    i = mark
+    while True:
+        i, m = a.find(rx0, start=i)
+        if m is None:
+            break
+        sent0.append(m.group(1))
+        i += 1
+    check(len(ladder) > 1 and sorted(sent0) == sorted(ladder),
+          "A: every rung of the to_local's ladder in the journal is sent, not one penalty (journal %d, sent %d)"
+          % (len(ladder), len(sent0)))
     cl = a.wait_for(r"lwatch-claim written=(\d)", start=mark, timeout=10)
     check(cl is not None and cl.group(1) == "0", "A: no key store, no watcher's log: the claim is not written")
     code = a.stop()
