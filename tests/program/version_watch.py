@@ -22,13 +22,21 @@ journal holds two S3 records with their penalties (fields 2, 8 and 10).
   B. The RELEASE binary (gazpacho) on a copy of the same folder, against a local Esplora stub on loopback
      serving recorded signet headers, with its local interface: the passphrase over the API; then
      version_mismatch, the keys dropped, and the locked watcher running from the journal's penalties
-     (watcher_locked, reason null, source=journal), asking the chain server about the channel output.
-     GET /status: node_stopped, reason version_mismatch, watching.state watcher_locked. An unlock with the
-     right passphrase is refused 503 node_stopped / version_mismatch and nothing unlocks (review A of #315,
-     re-check 1, L7). A stop exits 9.
+     (watcher_locked, reason penalties_only: no exit, no unlock_by; source=journal), asking the chain server
+     about the channel output. The stub then reports the channel output spent by the host's revoked
+     commitment 0 (its bytes from the host's test log), and the release binary sends the penalty: the body of
+     its POST /tx spends that commitment and pays only the member's payout script (reviews A and B of #319,
+     L2). GET /status: node_stopped, reason version_mismatch, watching.state watcher_locked, reason and
+     headline penalties_only (L1). An unlock with the right passphrase is refused 503 node_stopped /
+     version_mismatch and nothing unlocks (review A of #315, re-check 1, L7). No file of the folder but the
+     journal changes. A stop exits 9.
  B2. The same on another copy with one more S3 appended whose penalty field (10) does not read: one entry
      counted missed, and the watcher runs from the rest with reason penalty_file_short (some answers missing),
      in its log and in status.
+ B3. Two S3s appended (reviews A and B of #319, M1), each refused and counted missed (missed=2,
+     penalty_file_short): one (n 7) whose field 10 has the right length but whose penalties' prev_txid no
+     longer match their own bytes, refused by the penalty file's own checks (penalty_check); and the last S3
+     again, its penalties sound, with an unknown even field 24, another version's to read (even_field).
 
   H. The host (its snapshots also of another tag) started by this build: version_mismatch, and exactly as
      before this change: no locked watcher (nobody_locked, no_key_store), no penalty read from its journal,
@@ -71,6 +79,8 @@ class Stub:
         hashes = {h: data("block_hash_%d.txt" % h) for h in (329437, 329438)}
         headers = {hashes[h]: data("header_%d.txt" % h) for h in hashes}
         self.paths = []
+        self.posts = []     # the bodies of POST /tx
+        self.spend = None   # (outpoint txid, spender txid, spender hex), display order: the outpoint reported spent
         stub = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -88,6 +98,12 @@ class Stub:
                     body = hashes.get(int(self.path.rsplit("/", 1)[1]))
                 elif self.path.startswith("/block/") and self.path.endswith("/header"):
                     body = headers.get(self.path[7:71])
+                elif stub.spend and self.path == "/tx/%s/outspend/0" % stub.spend[0]:
+                    # spent by the revoked commitment, not yet confirmed (no proof asked for)
+                    body = json.dumps({"spent": True, "txid": stub.spend[1], "vin": 0,
+                                       "status": {"confirmed": False}})
+                elif stub.spend and self.path == "/tx/%s/hex" % stub.spend[1]:
+                    body = stub.spend[2]
                 if body is None:
                     self.send_response(404)
                     self.end_headers()
@@ -101,6 +117,9 @@ class Stub:
 
             def do_POST(self):
                 stub.paths.append("POST " + self.path)
+                n = int(self.headers.get("Content-Length") or 0)
+                if self.path == "/tx":
+                    stub.posts.append(self.rfile.read(n).decode(errors="replace"))
                 self.send_response(400)
                 self.end_headers()
 
@@ -222,7 +241,16 @@ def run(rel, tst, work, logs, procs, stub):
           "commitment 0 completes")
 
     revoked = []
+    raw0 = None
     for n, rate in ((0, 150), (1, 200)):
+        # the host takes an update_fee only once its own commitment n is complete: waited for, not slept on
+        # (reviews A and B of #319, L4: under ASan the host answered 409 before its chan-own n=0)
+        ho = hc.wait_for(r"node-log chan-own channel=%s n=%d txid=" % (chan, n), start=hm, timeout=30)
+        if not check(ho is not None, "the host's own commitment %d is complete" % n):
+            return
+        if n == 0:
+            r0 = hc.wait_for(r"node-log chan-own-raw channel=%s n=0 hex=([0-9a-f]+)" % chan, start=hm, timeout=10)
+            raw0 = r0.group(1) if r0 else None
         mm = mc.mark()
         hc.send(cmd(C.CH_FEE, (12, bytes.fromhex(chan)), (14, struct.pack(">I", rate))))
         rv = mc.wait_for(r"node-log chan-revoked channel=%s n=%d txid=(\w+) penalties=(\d+)" % (chan, n), start=mm,
@@ -231,6 +259,9 @@ def run(rel, tst, work, logs, procs, stub):
                      % (rate, n)):
             return
         revoked.append(rv.group(1))
+        npen = int(rv.group(2))
+    check(raw0 is not None and C.parse_tx(bytes.fromhex(raw0))[0] == revoked[0],
+          "the host's commitment 0, as it would publish it, is the one the member revoked")
     lt = mc.wait_for(r"node-log chan-signed-other channel=%s n=2 txid=(\w+)" % chan, timeout=30)
     latest = lt.group(1) if lt else None
     check(latest is not None and latest not in revoked, "the host's commitment 2 is the latest, not revoked")
@@ -315,7 +346,8 @@ def run(rel, tst, work, logs, procs, stub):
           "A: the journal gains one incarnation entry and no batch")
 
     # B. the release binary
-    release_run(rel, work, logs, procs, stub, copy, hkey, port, funding, "B", 0)
+    release_run(rel, work, logs, procs, stub, copy, hkey, port, funding, "B", 0,
+                breach=(revoked[0], raw0, mkf["payout"]))
 
     # B2. an S3 whose penalty field does not read (field 10 one byte short), appended to another copy: counted
     # missed, and the watcher says penalty_file_short (some answers missing), running from what it holds
@@ -326,10 +358,39 @@ def run(rel, tst, work, logs, procs, stub):
     C.append_batch(os.path.join(copy2, "journal.standin"), [(0x0005000c, JS.enc_tlv(f))])
     release_run(rel, work, logs, procs, stub, copy2, hkey, port, funding, "B2", 1)
 
+    # B3 (reviews A and B of #319, M1): two S3s appended, each refused for its own reason
+    f10 = JS.tlv(s3[-1][1])[10]
+    size = len(f10) // npen
+    check(npen >= 1 and size * npen == len(f10), "the S3's field 10 holds %d penalties of %d bytes" % (npen, size))
 
-def release_run(rel, work, logs, procs, stub, copy, hkey, port, funding, tag, missed):
-    """The release binary on `copy`, unlocked over its API: version_mismatch and the watcher from the journal."""
-    reason = "penalty_file_short" if missed else "null"
+    # (one release run for both: each run is one full-strength key derivation, slow under the sanitizers)
+    wrong = JS.tlv(s3[-1][1])   # n 7, the right length, but no penalty's prev_txid is what its bytes spend
+    wrong[8] = struct.pack(">Q", 7)
+    b = bytearray(wrong[10])
+    for i in range(npen):
+        for k in range(34, 66):   # gz_ch_penalty_signed_t: target, htlc, txid[32], prev_txid[32]
+            b[i * size + k] ^= 0x5a
+    wrong[10] = bytes(b)
+    # the last S3 again, sound, with an unknown even field 24: only the even-field rule refuses it (without it,
+    # the watcher takes it as the same entry loaded again: entries=3)
+    even = JS.tlv(s3[-1][1])
+    even[24] = b"\x01"
+    c = os.path.join(work, "member-b3")
+    shutil.copytree(folder, c)
+    C.append_batch(os.path.join(c, "journal.standin"),
+                   [(0x0005000c, JS.enc_tlv(wrong)), (0x0005000c, JS.enc_tlv(even))])
+    release_run(rel, work, logs, procs, stub, c, hkey, port, funding, "B3", 2,
+                refused=[("penalty_check", 0), ("even_field", 24)])
+
+
+def release_run(rel, work, logs, procs, stub, copy, hkey, port, funding, tag, missed, breach=None, refused=None):
+    """The release binary on `copy`, unlocked over its API: version_mismatch and the watcher from the journal.
+    breach: (revoked commitment txid, its hex, the member's payout script) the stub reports spending the channel
+    output, so the penalty must reach POST /tx. refused: (reason, field) of the one S3 refused."""
+    reason = "penalty_file_short" if missed else "penalties_only"
+    before = folder_files(copy)
+    stub.spend = None
+    del stub.posts[:]
     iport = free_port()
     env_rt = os.environ.get("XDG_RUNTIME_DIR")
     os.environ["XDG_RUNTIME_DIR"] = work
@@ -361,6 +422,15 @@ def release_run(rel, work, logs, procs, stub, copy, hkey, port, funding, tag, mi
     check(vp is not None and vp.groups() == ("1", "2", str(missed)),
           "%s: the release build reads the journal's penalties: one channel, two entries, %d missed (%s)"
           % (tag, missed, vp.groups() if vp else None))
+    if refused:
+        got, at = [], 0
+        while True:
+            i, m = b.find(r"version-penalties-refused reason=(\S+) field=(\d+)", start=at)
+            if m is None:
+                break
+            got.append((m.group(1), int(m.group(2))))
+            at = i + 1
+        check(got == refused, "%s: the appended S3s are refused, each for its reason: %s (%s)" % (tag, refused, got))
     at = b.index_of(r"node-stopped-version incarnation=", timeout=10)
     st = b.wait_for(r"lwatch state=(\S+) reason=(\S+) channels=(\d+) entries=(\d+) .* bundle=(\S+) take_out=\d "
                     r"source=(\S+)", start=(at or 0) + 1, timeout=10) if at is not None else None
@@ -375,6 +445,31 @@ def release_run(rel, work, logs, procs, stub, copy, hkey, port, funding, tag, mi
     check(any(funding in p for p in stub.paths),
           "%s: the release build asks the chain server about the channel output (%s)"
           % (tag, [p for p in stub.paths if "/tx/" in p][:3]))
+    if breach:
+        # the host publishes its revoked commitment 0: the release binary answers it with the penalty
+        stub.spend = (funding, breach[0], breach[1])
+        end = time.time() + 60
+        while time.time() < end and not stub.posts:
+            time.sleep(0.2)
+        pen = b.find(r"lwatch-penalty target=0 txid=(\w+) spends=(\w+):(\d+) in=(\d+) out=(\d+) fee=(\d+)")[1]
+        check(pen is not None and pen.group(2) == breach[0],
+              "%s: the release binary answers the revoked commitment 0 (%s)" % (tag, pen.groups() if pen else None))
+        sent = None
+        for body in stub.posts:
+            try:
+                sent = C.parse_tx(bytes.fromhex(body.strip()))
+            except (ValueError, IndexError):
+                continue
+            if pen and sent[0] == pen.group(1):
+                break
+            sent = None
+        check(sent is not None and len(sent[1]) == 1 and sent[1][0][0] == breach[0],
+              "%s: the penalty reaches the chain server (POST /tx) and spends the revoked commitment (%s)"
+              % (tag, sent[1] if sent else [p[:80] for p in stub.posts][:2]))
+        check(sent is not None and pen is not None and
+              sent[2] == [(int(pen.group(5)), bytes.fromhex(breach[2]))] and int(pen.group(5)) > 0,
+              "%s: it pays only the member's payout script (%s)" % (tag, sent[2] if sent else None))
+        stub.spend = None
     s, j = api(iport, "GET", "/status")
     j = j or {}
     doing, watching = j.get("doing") or {}, j.get("watching") or {}
@@ -382,9 +477,12 @@ def release_run(rel, work, logs, procs, stub, copy, hkey, port, funding, tag, mi
           "version_mismatch", "%s: status: node_stopped, reason version_mismatch (%s %s)" % (tag, j.get("wallet"), doing))
     # watching.reason, the first that applies (local-api.md 4.7): penalty_file_short, else chain_in_doubt (one
     # chain server is one source, 11.2)
-    sreason = "penalty_file_short" if missed else "chain_in_doubt"
+    # penalties_only before chain_in_doubt: what the watcher cannot do whatever the chain view (#319, L1)
+    sreason = "penalty_file_short" if missed else "penalties_only"
     check(watching.get("state") == "watcher_locked" and watching.get("reason") == sreason,
           "%s: status: watching.state watcher_locked, reason %s (%s)" % (tag, sreason, watching))
+    hl = (watching.get("headline") or {}).get("code")
+    check(hl == sreason, "%s: status: the headline is %s, never nothing_needs_you (%s)" % (tag, sreason, hl))
     mark = b.mark()
     time.sleep(1.5)   # past the one-a-second window, so the answer is the refusal itself
     s, j = api(iport, "POST", "/session", {"passphrase": TEST_PASSPHRASE})
@@ -400,6 +498,9 @@ def release_run(rel, work, logs, procs, stub, copy, hkey, port, funding, tag, mi
           "%s: still node_stopped (%s)" % (tag, (j or {}).get("wallet")))
     code = b.stop()
     check(code == EXIT_VERSION, "%s: a stop exits %d (%s)" % (tag, EXIT_VERSION, code))
+    after = folder_files(copy)
+    check(after == before, "%s: no file of the data folder but the journal changed (changed: %s)"
+          % (tag, sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k))))
 
 if __name__ == "__main__":
     sys.exit(main())

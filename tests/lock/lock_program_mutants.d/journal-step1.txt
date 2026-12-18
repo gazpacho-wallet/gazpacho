@@ -61,13 +61,21 @@ js-no-watcher	program/executor.c	        (void)gzp_lwatch_start_journal(ex->lw, 
 # jw-no-journal-watch: the watcher started as at a lock, from the (absent) penalty file: A and B (no_key_store, exits at once)
 jw-no-journal-watch	program/executor.c	(void)gzp_lwatch_start_journal(ex->lw,	(void)gzp_lwatch_start(ex->lw,
 # jw-penalties-not-read: the journal's penalties never read: A and B (no version-penalties line, no watcher)
-jw-penalties-not-read	program/executor.c	    version_penalties(ex);\n    fail(ex, "start-version-mismatch");	    (void)version_penalties;\n    fail(ex, "start-version-mismatch");
-# jw-entry-dropped: an S3's entry read but not held: A (entries=0, the breach unanswered)
-jw-entry-dropped	program/executor.c	            else if (r == 1) gzp_lwatch_journal_add(&pf_entry);\n	
+jw-penalties-not-read	program/executor.c	    version_penalties(ex);\n    {\n	    if (0) version_penalties(ex);\n    {\n
+# jw-entry-dropped: an S3's entry read and checked but not held: A (entries=0, the breach unanswered)
+jw-entry-dropped	program/lwatch.c	    } else if (add_entry(&J.n_ch, &J.entries, &J_ENTRY) != 0) {\n        why = "no_room";\n    }\n	    }\n
 # jw-missed-uncounted: an S3 whose penalty field does not read passed over silently: B2 (missed=1, penalty_file_short)
-jw-missed-uncounted	program/executor.c	            if (r < 0) gzp_lwatch_journal_missed();\n            else if (r == 1)	            if (r == 1)
+jw-missed-uncounted	program/lwatch.c	    } else if (got < 0) {\n        why = "unreadable";\n	    } else if (got < 0) {\n        return;\n
 # jw-missed-no-reason: a missed entry not said: B2 (reason penalty_file_short, in the log and in status)
-jw-missed-no-reason	program/lwatch.c	        if (J.missed) w->reason = "penalty_file_short";\n	
+jw-missed-no-reason	program/lwatch.c	        w->reason = J.missed ? "penalty_file_short" : "penalties_only";	        w->reason = "penalties_only";
+# jw-even-field-read: an S3 with an even field this build does not know read field by field (reviews A and B of #319, M1): B4 (entries=3, missed=0)
+jw-even-field-read	program/lwatch.c	    if (!gz_node_chan_fields_known(r, &unknown)) {	    if (0) {
+# jw-penalty-unchecked: penalties held without the penalty file's own checks (#319, M1): B3 (entries=3, missed=0)
+jw-penalty-unchecked	program/lwatch.c	    } else if (gz_chpf_entry_check(&J_ENTRY) != GZ_CHPF_OK) {	    } else if (0) {
+# jw-penalties-only-unsaid: the journal watch reported as fully covered, reason null (#319, L1): B (penalties_only, in the log, status and headline)
+jw-penalties-only-unsaid	program/lwatch.c	        w->reason = J.missed ? "penalty_file_short" : "penalties_only";	        w->reason = J.missed ? "penalty_file_short" : NULL;
+# jw-headline-penalties-only: the penalties_only headline gone, so status reads "nothing needs you" (#319, L1): B (headline)
+jw-headline-penalties-only	ports/api/status.c	    if (f->watching_reason && strcmp(f->watching_reason, "penalties_only") == 0 && !nobody) return "penalties_only";	
 # jw-journal-ignored: the journal's entries begun but the start taking the penalty-file path: A and B (no_key_store)
 jw-journal-ignored	program/lwatch.c	    if (journal) {   /* no penalty file	    if (0) {   /* no penalty file
 # jw-host-reads-journal: a host's mismatch read as a member's: H (version-penalties on a host; the host unchanged)

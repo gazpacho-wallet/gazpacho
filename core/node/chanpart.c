@@ -955,6 +955,14 @@ static const uint8_t CHF_KNOWN[] = {CHF_ID, CHF_FLAGS, CHF_WHOLE, CHF_S3_N, CHF_
                                     CHF_SECRET};
 static const uint8_t PRF_KNOWN[] = {PRF_FLAGS, PRF_WHOLE, PRF_SPARSE};
 
+int gz_node_chan_fields_known(const gz_record_t *rec, uint64_t *unknown)
+{
+    uint64_t u = 0;
+    int ok = rec && gz_rec_valid(rec->bytes) && even_known(rec->bytes, CHF_KNOWN, sizeof CHF_KNOWN, &u);
+    if (unknown) *unknown = u;
+    return ok;
+}
+
 /* Whether a channel or payment record is this build's to read (spec/journal.md
  * 5 step 7 and 9.4), reading only:
  *   GZ_OK, with its one snapshot field in *snapv (*whole 1 for field 6 or 4);

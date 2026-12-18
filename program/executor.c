@@ -297,18 +297,37 @@ static void version_stop(gzp_exec_t *ex)
     gzp_log("start-version-mismatch record=0x%08x field=%llu found-layout=%016llx found-size=%llu "
             "this-layout=%016llx this-size=%llu", (unsigned)type, (unsigned long long)fd, (unsigned long long)ft,
             (unsigned long long)fs, (unsigned long long)wt, (unsigned long long)ws);
-    /* not "nothing is lost": while it is stopped, this version runs no channel, no exit and no payment, and
-     * only the locked watcher (penalties) watches (reviews A and B of #315, M3; D-jstep1-11) */
-    fprintf(stderr, "gazpacho: this wallet's journal was written by another version of Gazpacho (layout %016llx of "
-            "%llu bytes, field %llu; this version reads layout %016llx of %llu bytes). This version changed nothing "
-            "in it and does not restore. While it is stopped it runs no channel, payment or exit for this wallet. "
-            "%s Go back to the version used before now, before any unlock_by deadline.\n", (unsigned long long)ft,
-            (unsigned long long)fs, (unsigned long long)fd, (unsigned long long)wt, (unsigned long long)ws,
-            ex->opt->role == GZP_ROLE_HOST
-                ? "A host has no locked watcher: nothing is watched, and no penalty is sent against a member."
-                : "Only the watcher a locked wallet runs watches: it sends a penalty if the host publishes an old "
-                  "state, and nothing else (no exit, no payment).");
+    /* What still watches, said once it is known (reviews A and B of #319, L1 and N2): not "nothing is lost":
+     * while it is stopped, this version runs no channel, no exit of the node and no payment (#315, M3) */
     version_penalties(ex);
+    {
+        uint32_t ch = 0;
+        uint64_t entries = 0, missed = 0;
+        char what[400];
+        int journal = gzp_lwatch_journal_held(&ch, &entries, &missed);
+        if (ex->opt->role == GZP_ROLE_HOST)
+            snprintf(what, sizeof what, "A host has no locked watcher: nothing is watched, and no penalty is sent "
+                                        "against a member.");
+        else if (!journal)
+            snprintf(what, sizeof what, "Only the locked watcher runs, from the penalty file and the watch bundle: "
+                                        "it sends a penalty if the host publishes an old state, and runs the "
+                                        "bundle's exits and deadlines.");
+        else if (entries)
+            snprintf(what, sizeof what, "Only the locked watcher runs, from the %llu penalties of the journal this "
+                     "version can read%s: it sends one if the host publishes an old state, while a chain server "
+                     "answers. It publishes no exit, and this version does not know the unlock_by deadline.",
+                     (unsigned long long)entries, missed ? " (some it cannot: answers are missing)" : "");
+        else
+            snprintf(what, sizeof what, "Nothing is watched: this version holds no penalty it can send%s, publishes "
+                     "no exit and does not know the unlock_by deadline.",
+                     missed ? " (the journal's could not be read)" : "");
+        fprintf(stderr, "gazpacho: this wallet's journal was written by another version of Gazpacho (layout %016llx "
+                "of %llu bytes, field %llu; this version reads layout %016llx of %llu bytes). This version changed "
+                "nothing in it and does not restore. While it is stopped it runs no channel, payment or exit for "
+                "this wallet. %s Go back to the version used before now, before any unlock_by deadline.\n",
+                (unsigned long long)ft, (unsigned long long)fs, (unsigned long long)fd, (unsigned long long)wt,
+                (unsigned long long)ws, what);
+    }
     fail(ex, "start-version-mismatch");
     ex->version_stop = 1;
 }
@@ -1649,7 +1668,9 @@ static int pf_from_journal(gzp_exec_t *ex)
 /* A member's version_mismatch stop with no penalty file (no key store: every release build today; reviews A and
  * B of #315, re-check 1, D-rev315a-3 and L-R2): the journal's penalties for the locked watcher, read while the
  * journal is still open and before the keys drop. Fields 2, 8 and 10 of each S3 record (gzp_lwatch_entry_of), never
- * the snapshot whose layout stopped the start; nothing is written (lwatch.h). */
+ * the snapshot; an S3 with an even field this build does not know, or a penalty that fails the penalty file's own
+ * checks, is refused and counted missed (gzp_lwatch_journal_record; reviews A and B of #319, M1). Nothing is
+ * written (lwatch.h). */
 static void version_penalties(gzp_exec_t *ex)
 {
     gzp_batch_t sb;
@@ -1660,11 +1681,7 @@ static void version_penalties(gzp_exec_t *ex)
     gzp_lwatch_journal_begin();
     ex->store.ops->rewind(ex->store.ctx);
     while (ex->store.ops->next(ex->store.ctx, &sb))
-        for (i = 0; i < sb.n_records; i++) {
-            int r = gzp_lwatch_entry_of(&sb.records[i], &pf_entry);
-            if (r < 0) gzp_lwatch_journal_missed();
-            else if (r == 1) gzp_lwatch_journal_add(&pf_entry);
-        }
+        for (i = 0; i < sb.n_records; i++) gzp_lwatch_journal_record(&sb.records[i]);
     ex->store.ops->rewind(ex->store.ctx);
     (void)gzp_lwatch_journal_held(&ch, &entries, &missed);
     gzp_log("version-penalties source=journal channels=%u entries=%llu missed=%llu", (unsigned)ch,

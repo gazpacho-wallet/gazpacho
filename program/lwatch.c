@@ -333,12 +333,34 @@ void gzp_lwatch_journal_begin(void)
     J.on = 1;
 }
 
-void gzp_lwatch_journal_add(const gz_chpf_entry_t *e)
-{
-    if (add_entry(&J.n_ch, &J.entries, e) != 0) J.missed++;
-}
+/* One record of the journal (lwatch.h). An S3 this build must not read field by field (an even field it does
+ * not know: the very field another version may have changed field 10's meaning with), one whose penalty fields
+ * do not read, and one whose penalties are not each the transaction their bytes are (the penalty file's own
+ * checks, gz_chpf_entry_check), is refused, counted missed and logged; never held (reviews A and B of #319,
+ * M1). */
+static gz_chpf_entry_t J_ENTRY;   /* scratch: an entry is too large for the stack */
 
-void gzp_lwatch_journal_missed(void) { J.missed++; }
+void gzp_lwatch_journal_record(const gz_record_t *r)
+{
+    uint64_t unknown = 0;
+    int got;
+    const char *why = NULL;
+    if (!J.on || r->type != S3_TYPE) return;
+    if (!gz_node_chan_fields_known(r, &unknown)) {
+        why = "even_field";
+    } else if ((got = gzp_lwatch_entry_of(r, &J_ENTRY)) == 0) {
+        return;   /* no penalty field (the host's S3) */
+    } else if (got < 0) {
+        why = "unreadable";
+    } else if (gz_chpf_entry_check(&J_ENTRY) != GZ_CHPF_OK) {
+        why = "penalty_check";
+    } else if (add_entry(&J.n_ch, &J.entries, &J_ENTRY) != 0) {
+        why = "no_room";
+    }
+    if (!why) return;
+    J.missed++;
+    gzp_log("version-penalties-refused reason=%s field=%llu", why, (unsigned long long)unknown);
+}
 
 int gzp_lwatch_journal_held(uint32_t *channels, uint64_t *entries, uint64_t *missed)
 {
@@ -392,7 +414,8 @@ static int lw_start(gzp_lwatch_t *w, gzp_pfile_t *pf, gzp_chain_t *chain, int te
     if (journal) {   /* no penalty file: the journal's penalties, held since gzp_lwatch_journal_begin */
         w->n_ch = J.n_ch;
         w->entries = J.entries;
-        if (J.missed) w->reason = "penalty_file_short";
+        /* some answers missing; else penalties only: no bundle, so no exit and no unlock_by (D-jwatch-4) */
+        w->reason = J.missed ? "penalty_file_short" : "penalties_only";
     } else if (!pf || pf->state == GZP_PF_OFF) {
         w->reason = "no_key_store";
         gzp_log("lwatch state=nobody_locked reason=no_key_store");
@@ -452,6 +475,7 @@ void gzp_lwatch_stop(gzp_lwatch_t *w)
                 (unsigned)still_pending(w), (unsigned long long)w->rebroadcasts, (unsigned)N_XS, (unsigned)w->watch_refused);
     memset(FILES, 0, sizeof FILES);
     memset(PENDING, 0, sizeof PENDING);
+    memset(&J, 0, sizeof J);   /* the journal's entries were FILES': none is kept for a later start */
     for (uint32_t k = 0; k < GZ_XB_MAX_FACTORIES; k++) {
         free(XS[k]);
         XS[k] = NULL;

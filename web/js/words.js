@@ -418,6 +418,7 @@
     publishing_tree_steps: "Locked and leaving a factory alone. The last step needs your password. Unlock soon.",
     tree_step_late: "Unlock now. Leaving a factory is behind and needs a higher fee, which Gazpacho can only pay once unlocked.",
     penalty_file_short: "Unlock now. Some of Gazpacho's answers to your host's old states are missing from this computer.",
+    penalties_only: "Go back to the version of Gazpacho you used before, now. This version only answers your host's old states: it leaves no factory and does not know your deadline.",
     old_state_answered: "Locked. The host published an old state and Gazpacho answered it. Unlock to see.",
     host_closed: "The host closed this channel. Your balance waits for you; unlock to collect it.",
     second_stage_after_breach: "Unlock now. The host published an old state; answering it fully needs your password.",

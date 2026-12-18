@@ -138,6 +138,9 @@ const char *gz_headline(const gz_api_status_facts *f, const char **tier)
     if (x & GZ_API_LF_PUBLISHING) return "publishing_tree_steps";
     if (f->watching_reason && strcmp(f->watching_reason, "penalty_file_short") == 0 && !nobody)
         return "penalty_file_short";
+    /* the watcher holds penalties only: no exit is published and no unlock_by is known (a version_mismatch with
+     * no key store; reviews A and B of #319, L1, D-jwatch-4) */
+    if (f->watching_reason && strcmp(f->watching_reason, "penalties_only") == 0 && !nobody) return "penalties_only";
     if (x & GZ_API_LF_OLD_STATE_ANSWERED) return "old_state_answered";
     if (f->wallet == GZ_API_STW_FILES_BEHIND) return "files_behind";
     if (nobody && (x & GZ_API_LF_SOMETHING_TO_TAKE_OUT)) return "nobody_watching_at_risk";
