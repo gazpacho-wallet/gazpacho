@@ -1115,6 +1115,7 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
     memcpy(bi.funding_script, p->funding_script, 34);
     bi.spare_rule = prm.spare_rule;                                   /* the member's own reading of record 52 */
     bi.capacity = prm.capacity;
+    bi.leaf_form = GZ_TREE_LEAF_FORM_PAIR;                            /* record 54 is refused above until solo-6 */
     be = gz_tree_build(&bi, in->crypto, t);
     switch (be) {
     case GZ_TREE_B_OK: break;
@@ -1126,6 +1127,8 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
     case GZ_TREE_B_CRYPTO: fail(v, GZ_CHK_CRYPTO, -1); return;
     case GZ_TREE_B_ARGUMENT: fail(v, GZ_CHK_ARGUMENT, -1); return;
     case GZ_TREE_B_RULE1_FUNDING: fail(v, GZ_CHK_C8_FUNDING_RULE, -1); return;
+    /* unreachable before solo-6: record 54 is refused above and bi.leaf_form stays 0 */
+    case GZ_TREE_B_SOLO_FUNDING: fail(v, GZ_CHK_C8_SOLO_AMOUNT, -1); return;
     }
     if (!check_import(in, &bi, t, v)) return;
 
