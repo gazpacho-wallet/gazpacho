@@ -20,6 +20,7 @@ These documents close out the design before review. Code will be built from them
 | [INVERSION-PLACEMENT.md](INVERSION-PLACEMENT.md) | Where the end-date payouts (the inversion) belong, from the designer's own words: today's build and the real 1.0 | Research note, 2026-12-10; for review |
 | [REAL-PAYOUT.md](REAL-PAYOUT.md) | The real 1.0's payouts at the leaf kickoff above a timed leaf, and the coinless member frozen there: the designer's baseline, every candidate (floor payouts, member-keyed bump outputs, fee ladders, reserve coins) checked against the study, and the payout invariant for sales | PROPOSED, 2026-12-10; for two reviews and the owner |
 | [SIGNING-64.md](SIGNING-64.md) | Slice 2b's design pass: what changes in the signing engine for a 64-member factory (sets, ceilings, a sparse slot pool, message bounds, M2 at the open, timeouts, kill points, the channel table), with measurements of today's code and the 64-process regtest | PROPOSED, 2026-12-12; for two SAFE reviews before code |
+| [STORAGE-PRIOR-ART.md](STORAGE-PRIOR-ART.md) | How LDK, LND, Core Lightning and Eclair store channel and payment state, what storage practice says about our case, four designs compared with sizes, a verdict on the journal design of PR #302, and rules that would have caught the whole-state saves | Research note, 2026-12-17; built on tentative owner decisions (2026-12-07); for the owner and review |
 
 ## What changed on 2026-12-06 and 2026-12-07, and why
 
