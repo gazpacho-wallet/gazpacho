@@ -128,6 +128,11 @@ TOOLS = {
     "tower": dict(script="tools/mutate-tower.py", list="tests/tower/tower_mutants.txt", sep=" ## ", base="",
                   esc="nl", shards=2, prep=["test_tower_store"], cmd=["--build", "{build}", "-j", "{jobs}"],
                   survivor=r"^SURVIVED\s+(\S+)"),
+    # tower-chan: a channel's blobs (core/tower/chan.c, SL2-B7); the mutated file is relinked into
+    # test_channel_blob from the build's own link line.
+    "tower-chan": dict(script="tools/mutate-tower-chan.py", list="tests/tower/tower_chan_mutants.txt", sep=" ## ",
+                       base="", esc="nl", shards=1, prep=["test_channel_blob"],
+                       cmd=["--build", "{build}", "-j", "{jobs}"], survivor=r"^(\S+)\s+SURVIVED\b"),
 
     "onion": dict(script="tools/mutate-onion.py", list="tests/onion/onion_mutants.txt", sep="\t", base="", esc="module",
                   shards=2, prep=None, cmd=["{src}", "{work}", "-j", "{jobs}"], survivor=r"^SURVIVED (\S+)\s*$"),
@@ -160,6 +165,7 @@ TEST_FILES = {
                      "tests/payment/test_payment_lock.c", "tests/payment/sim_pay.h"],
     "signer": ["signer/tests/*", "tests/tools/test_check_*"],
     "tower": ["tests/tower/test_tower_*"],
+    "tower-chan": ["tests/channel/test_channel_blob.c", "tests/channel/sim_channel.h", "tests/channel/ch_world.h"],
 
     "onion": ["tests/onion/*", "tests/onion/electrum/*"],
     "lobby": ["tests/lobby/*"],

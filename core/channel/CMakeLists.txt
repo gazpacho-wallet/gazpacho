@@ -144,10 +144,17 @@ add_test(NAME channel_penalty COMMAND test_channel_penalty)
 # SL2-B6c: the ladder profile's sizes, ladders and chain race
 add_executable(test_channel_ladder ${GZ_CH_TESTS}/test_channel_ladder.c)
 target_link_libraries(test_channel_ladder PRIVATE gazpacho_channel gazpacho_signer gazpacho_signer_test_hold gazpacho_tower
-                      gazpacho_tower_member)
+                      gazpacho_tower_member gazpacho_tower_chan)
 target_include_directories(test_channel_ladder PRIVATE ${GZ_CH_TESTS})
 target_compile_options(test_channel_ladder PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME channel_ladder COMMAND test_channel_ladder)
+# SL2-B7: the state blobs, backup blobs and folder copy, and a member restored from the folder
+add_executable(test_channel_blob ${GZ_CH_TESTS}/test_channel_blob.c)
+target_link_libraries(test_channel_blob PRIVATE gazpacho_tower_chan gazpacho_channel gazpacho_signer gazpacho_signer_test_hold
+                      gazpacho_exit gazpacho_tree gazpacho_tree_import)
+target_include_directories(test_channel_blob PRIVATE ${GZ_CH_TESTS})
+target_compile_options(test_channel_blob PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME channel_blob COMMAND test_channel_blob)
 foreach(rule 22)
   add_executable(test_channel_penalty_off${rule} ${GZ_CH_TESTS}/test_channel_penalty.c ${GZ_CH_DIR}/chan_penalty.c)
   target_link_libraries(test_channel_penalty_off${rule} PRIVATE gazpacho_channel gazpacho_signer gazpacho_signer_test_hold)

@@ -19,3 +19,13 @@ add_library(gazpacho_tower_member STATIC member.c)
 set_target_properties(gazpacho_tower_member PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_link_libraries(gazpacho_tower_member PUBLIC gazpacho_tower gazpacho_signer)
 target_compile_options(gazpacho_tower_member PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedantic -Wvla)
+
+# A channel's blobs for the tower and the folder copy (tower_chan.h; SL2-B7):
+# the penalty-file entry's state blob, the backup blob's CH-19 fields, the
+# folder copy's items, and the tally SL2-D2's rule counts. Pure; it links the
+# channel core for the penalty file's format and the exit core for
+# payouts_held's reader.
+add_library(gazpacho_tower_chan STATIC chan.c)
+set_target_properties(gazpacho_tower_chan PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_link_libraries(gazpacho_tower_chan PUBLIC gazpacho_tower_member gazpacho_channel gazpacho_exit)
+target_compile_options(gazpacho_tower_chan PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedantic -Wvla)
