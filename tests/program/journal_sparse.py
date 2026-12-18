@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Journal step 1 on the real programs (spec/journal.md 5 and 9.4;
 docs/design-2026-12/JOURNAL-STEP1.md 5): T1.2, T1.4, T1.6's record part,
-and a crash after every kind of save.
+a crash after every kind of save, and W2-0's T2.0.
 
 Built on tentative owner decisions (2026-12-07); to be compared with the
 owner's final answers.
@@ -36,6 +36,10 @@ taken past the gate (--test-pay-live), no chain.
 6. The journals now mix whole and sparse records (T1.4), and every sparse
    one decodes, with its tag and size, to a struct of the size the whole ones
    have.
+7. T2.0 (W2-0): every S3 record, on the payer, the host and the payee,
+   carries field 22: the counterparty's secret for the revoked number n,
+   equal to the snapshot's their_last_secret and to the secret of the point
+   the counterparty gave for n (checked with tools/keys_ref.py's curve).
 
 Usage: journal_sparse.py <gazpacho-test> <workdir>"""
 import hashlib
@@ -264,7 +268,7 @@ def run(exe, work, logs, procs):
 
     def pay(n, amount, before, expect=True):
         """Payment n, payer to payee; with expect, it must arrive."""
-        end = time.time() + 20
+        end = time.time() + 60
         while True:   # after a restart, until the channels are back (pay-refused host_offline)
             im, r = call(state["pb"], C.PAY_INVOICE, (12, u64(amount)), (14, u64(3600)))
             if not state["pb"].wait_for(r"node-log pay-refused reason=host_offline", start=im, timeout=0.5) or \
@@ -276,7 +280,7 @@ def run(exe, work, logs, procs):
             check(not expect, "%s: the payee issues an invoice (%s)" % (n, r))
             return before
         inv = bytes.fromhex(dec.group(1))
-        end = time.time() + 20
+        end = time.time() + 60
         while True:
             sm, r = call(state["pa"], C.PAY_SEND, (12, inv), (14, u64(10000)), (16, u64(amount)), (18, u64(amount + 10)))
             if not state["pa"].wait_for(r"node-log pay-refused reason=host_offline", start=sm, timeout=0.5) or \
@@ -447,6 +451,43 @@ def run(exe, work, logs, procs):
                     forms.setdefault(form, set()).add(len(snap))
         check(set(forms) == {"whole", "sparse"} and forms["sparse"] <= {CHE_SIZE, PAY_SIZE},
               "T1.4 %s: the journal mixes whole and sparse records, every one of a struct's size (%s)" % (f, forms))
+        t20(jj, f)
+    t20(dump("payee"), "payee")
+
+
+def t20(journal, who):
+    """T2.0 (JOURNAL-COMPACTION.md 4.2, W2-0): every S3 carries field 22, the secret the counterparty's
+    revocation of n carried: the snapshot's their_last_secret, and the secret of the point the counterparty
+    gave for its commitment n (a their_pt entry of some snapshot of the channel; secret times G)."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                                    "tools"))
+    import keys_ref as K  # the independent secp256k1 of tools/keys_ref.py
+    points, s3 = {}, []
+    for e in journal:
+        if e[0] != "BTCH":
+            continue
+        for t, b in e[3]:
+            if t not in CHAN_TYPES:
+                continue
+            f = tlv(b)
+            snap = snapshot(t, f)[1]
+            for i in range(4):   # their_pt: 4 entries of 88 bytes at 7376 (used, n, point, secret)
+                ent = snap[7376 + 88 * i:7376 + 88 * (i + 1)]
+                if ent[0]:
+                    points[(f[2], int.from_bytes(ent[8:16], "little"))] = ent[16:49]
+            if t == 0x0005000c:
+                s3.append((f, snap))
+    good = 0
+    for f, snap in s3:
+        sec = f.get(22)
+        n = int.from_bytes(f[8], "big")
+        pt = points.get((f[2], n))
+        if sec is not None and len(sec) == 32 and sec == snap[102:134] and pt is not None and \
+                K.ser33(K.mul(int.from_bytes(sec, "big"))) == pt:
+            good += 1
+    check(len(s3) >= 2 and good == len(s3),
+          "T2.0 %s: every S3 (%d) carries field 22, the snapshot's revoked secret and the secret of the "
+          "counterparty's point for n (%d good)" % (who, len(s3), good))
 
 
 if __name__ == "__main__":

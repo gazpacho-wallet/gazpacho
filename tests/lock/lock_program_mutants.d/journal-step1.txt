@@ -26,3 +26,12 @@ js-encode-last-run-dropped	core/gazpacho/sparse.c	    for (pos = 0; next_run(in,
 js-self-check-off	core/node/chanpart.c	    if (gz_sparse_check((gz_bytes_t){b + *at + nt + nl, len}, tag, snap, n) != GZ_OK)\n        return gz_c_bug(c, ENG_CHAN);\n	
 # survivor: js-get-snap-both no writer writes a record without a snapshot field and the test cannot make one; the codec reads it as nothing to load, and every record still carries the whole state
 # survivor: js-self-check-off equivalent while the codec is right; js-encode-last-run-dropped shows the check stopping the node on a codec fault (test_sparse kills the same fault in the codec)
+# --- W2-0 (JOURNAL-COMPACTION.md 4.2): S3's field 22. Killed by the same test's T2.0 and its restarts.
+# js-secret-wrong-number: the payment path's S3 written with the secret of no revocation (the batch port not
+# carrying it): T2.0 on every side, and the next start refuses the record (the load check)
+js-secret-wrong-number	core/node/chanpart.c	        memcpy(b->s3_secret, o->s3_secret, 32);\n	
+# js-secret-not-written: T2.0 (every S3 carries field 22)
+js-secret-not-written	core/node/chanpart.c	    if (st == GZ_OK && o && (flags & GZ_CHE_REC_S3))\n        st = gz_rec_put(b, CHP_REC_MAX, &at, CHF_SECRET, o->s3_secret, 32);\n	
+# js-secret-load-unchecked: the load check off
+js-secret-load-unchecked	core/node/chanpart.c	            if (v.len != 32 || memcmp(v.data, k->snap.their_last_secret, 32) != 0) return GZ_ERR_CORRUPT;\n	
+# survivor: js-secret-load-unchecked no writer of this build writes a field 22 other than the snapshot's (T2.0 shows it, and js-secret-wrong-number shows a wrong one caught by T2.0 before any start reads it); the check guards journals of other builds

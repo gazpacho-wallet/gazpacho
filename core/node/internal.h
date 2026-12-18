@@ -392,6 +392,7 @@ typedef struct {
     uint32_t flags;
     gz_che_persist_t snap;
     uint64_t s3_n, revoked_high, s4_id;
+    uint8_t s3_secret[32];          /* the S3's revoked secret (W2-0, field 22) */
     uint32_t n_pen;
 } chp_pb_t;
 typedef struct {

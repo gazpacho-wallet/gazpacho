@@ -845,7 +845,8 @@ enum {   /* a channel record's fields (0x00050006 .. 0x00050014) */
     CHF_PEN = 10,
     CHF_HIGH = 12,
     CHF_S4 = 14,
-    CHF_SPARSE = 16      /* gz_che_persist_t, sparse (gazpacho/sparse.h) */
+    CHF_SPARSE = 16,     /* gz_che_persist_t, sparse (gazpacho/sparse.h) */
+    CHF_SECRET = 22      /* S3: the counterparty's per-commitment secret for n (W2-0, CH-19's entry) */
 };
 enum {   /* a payment record's fields (0x00060002 .. 0x0006001c, 0x00060010) */
     PRF_FLAGS = 2,
@@ -999,6 +1000,9 @@ static gz_status_t save_batch(gz_node_t *c, const chp_chan_t *k, uint32_t flags,
     if (st == GZ_OK)
 #endif
         st = put_snap(c, b, CHP_REC_MAX, &at, CHF_WHOLE, CHF_SPARSE, snap, sizeof *snap, GZ_LAYOUT_CHE);
+    /* W2-0 (JOURNAL-COMPACTION.md 4.2): the secret the counterparty's revocation of n carried, last */
+    if (st == GZ_OK && o && (flags & GZ_CHE_REC_S3))
+        st = gz_rec_put(b, CHP_REC_MAX, &at, CHF_SECRET, o->s3_secret, 32);
     return st == GZ_OK ? save_rec(out, rec_type(flags), b, at) : st;
 }
 
@@ -1023,6 +1027,15 @@ static gz_status_t load_batch(gz_node_t *c, const gz_record_t *rec)
         if (!fix(rec->bytes, CHF_HIGH, 8, &v)) return GZ_ERR_CORRUPT;
         high = get64(v.data);
         if (high != GZ_CHE_NONE) k->revoked_high = high;
+        /* W2-0: the revoked secret, when the record has it (not before W2-0), is the snapshot's own
+         * (RULE-W20:SECRET_MATCHES) */
+        switch (gz_rec_find(rec->bytes, CHF_SECRET, &v)) {
+        case 0: break;
+        case 1:
+            if (v.len != 32 || memcmp(v.data, k->snap.their_last_secret, 32) != 0) return GZ_ERR_CORRUPT;
+            break;
+        default: return GZ_ERR_CORRUPT;
+        }
         if (gz_rec_find(rec->bytes, CHF_PEN, &v) == 1) {
             gz_ch_penalty_signed_t *pen = P(c)->pen;
             size_t cnt = v.len / sizeof pen[0];
@@ -1705,6 +1718,7 @@ static void pay_port(void *ctx, uint32_t ch, uint32_t records, const gz_che_out_
         }
         b->s3 = 1;
         b->s3_n = o->s3_n;
+        memcpy(b->s3_secret, o->s3_secret, 32);
         b->revoked_high = o->revoked_high;
         b->n_pen = o->n_pen;
         if (o->n_pen) memcpy(p->pb_pen[ch], o->pen, o->n_pen * sizeof o->pen[0]);
@@ -1895,6 +1909,7 @@ static void pb_out(chp_t *p, int i)
     x->n = 0;
     x->snap = b->snap;
     x->s3_n = b->s3_n;
+    memcpy(x->s3_secret, b->s3_secret, 32);
     x->revoked_high = b->s3 ? b->revoked_high : GZ_CHE_NONE;
     x->n_pen = b->s3 ? b->n_pen : 0;
     if (x->n_pen) memcpy(x->pen, p->pb_pen[i], x->n_pen * sizeof x->pen[0]);
