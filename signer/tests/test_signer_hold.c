@@ -28,10 +28,10 @@
 
 #define NM 4u                    /* members */
 #define TIP 290000u
-/* T1-D2 at 4 members, R = 100 sat/kvB, as main's builder funds it today: spare rule 0, the spare equal to
- * the channel (terms.md 4.2a, T8's rule-0 figure). d2-open.md 13's 407,019 is spare rule 1's, owed by B0-3's
- * builder; the channels are 100,253 under both rules. */
-#define FUNDING_T1D2 804835u
+/* T1-D2 at 4 members, R = 100 sat/kvB, as the host's builder funds it since B0-3: spare rule 1 (terms.md
+ * 4.2a, T8: 407,019, each spare 799; rule 0's half split funded 804,835). The channels are 100,253 under
+ * both rules. */
+#define FUNDING_T1D2 407019u
 #define CHAN_T1D2 100253u        /* each channel's capacity: 100,000 + P(R) 253 */
 #define MSG_CAP 16384u
 
@@ -251,7 +251,7 @@ static void prop_build(prop_t *P, const terms_t *t, const uint8_t host_f[33], co
         memcpy(keys[k], mf[k], 33);
         memcpy(P->scripts[k], PSCR[k], 34);   /* each member's own payout script (record 64): its wallet's at PIDX */
     }
-    CHECK(gz_tree_params_profile(&t->o, NM, GZ_TREE_PROFILE_D2, &prm) == GZ_TREE_P_OK);
+    CHECK(gz_tree_params_rule(&t->o, NM, GZ_TREE_PROFILE_D2, GZ_TREE_SPARE_RULE_1, &prm) == GZ_TREE_P_OK);
     CHECK(prm.funding_amount == FUNDING_T1D2);
     /* the funding output: BIP 86 of the MuSig2 key of every participant, host first */
     if (!CR.agg_tweak(CR.ctx, host_f, (const uint8_t(*)[33])keys, NM, NULL, internal, q)) abort();
@@ -799,6 +799,18 @@ static void hold_refusals(void)
         CHECK(hold(&m0, &TA, &P, NULL) == GZ_SG_E_HOLD);
         member_keys(mf, mc);
     }
+    /* B0-3, record 52 (terms.md 4.2a): a rule the signer does not know (2) is refused; without record 52 the
+     * signer reads rule 0, whose tree at 407,019 is not the one the round_id names, so it is refused too */
+    prop_build(&P, &TA, H.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc, "funding A", "R1");
+    CHECK(P.p.has_spare_rule == 1 && P.p.spare_rule == 1);
+    P.p.spare_rule = 2;
+    prop_sign_host(&P, &TA, &H);
+    CHECK(hold(&m0, &TA, &P, NULL) == GZ_SG_E_HOLD && held(&m0) == NULL);
+    prop_build(&P, &TA, H.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc, "funding A", "R1");
+    P.p.has_spare_rule = 0;
+    P.p.spare_rule = 0;
+    prop_sign_host(&P, &TA, &H);
+    CHECK(hold(&m0, &TA, &P, NULL) == GZ_SG_E_HOLD && held(&m0) == NULL);
     /* record 64 with one payout script more, or one fewer, than members: refused, so a short record 64
      * is never read past its last script */
     {

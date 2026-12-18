@@ -42,8 +42,10 @@ gz_d2h_err_t gz_tree_d2_propose(const gz_tree_d2_host_in_t *in, gz_tree_proposal
     n = (uint32_t)p->n_participants - 1;
     /* R: the terms' rate, never below the relay floor every design-2 member requires. */
     if (o->tree_feerate < 100) return GZ_D2H_FEERATE;
-    if (gz_tree_params_profile(o, n, GZ_TREE_PROFILE_D2, &prm) != GZ_TREE_P_OK) return GZ_D2H_TERMS;
-    /* terms.md 4.4: every channel channel_sat + P(R), so R(root) grows by it. */
+    /* B0-3 (terms.md 4.2a): every new design-2 tree is spare rule 1, the
+     * funding R1(root): every channel exactly c = channel_sat + P(R), every
+     * spare exactly S_min(R), sized bottom-up. */
+    if (gz_tree_params_rule(o, n, GZ_TREE_PROFILE_D2, GZ_TREE_SPARE_RULE_1, &prm) != GZ_TREE_P_OK) return GZ_D2H_TERMS;
     if (p->funding_amount != prm.funding_amount) return GZ_D2H_FUNDING;
     /* record 64: one P2TR script per member, pairwise distinct (C2). */
     if (gz_tree_d2_scripts(in->payout_scripts, n, n, 0, in->payout_scripts[0], &at) != GZ_CHK_OK) return GZ_D2H_SCRIPTS;
@@ -62,6 +64,8 @@ gz_d2h_err_t gz_tree_d2_propose(const gz_tree_d2_host_in_t *in, gz_tree_proposal
     p->placement = 0;
     p->payout_scripts = in->payout_scripts;
     p->n_payout_scripts = n;
+    p->has_spare_rule = 1;                     /* record 52 (messages.md 7.2) */
+    p->spare_rule = GZ_TREE_SPARE_RULE_1;
 
     /* The tree by the rules, as every member rebuilds it. */
     memset(&bi, 0, sizeof bi);
@@ -77,11 +81,16 @@ gz_d2h_err_t gz_tree_d2_propose(const gz_tree_d2_host_in_t *in, gz_tree_proposal
     bi.funding_vout = p->funding_vout;
     bi.funding_amount = p->funding_amount;
     memcpy(bi.funding_script, p->funding_script, 34);
+    bi.spare_rule = prm.spare_rule;
+    bi.capacity = prm.capacity;
     if (gz_tree_build(&bi, in->crypto, in->tree) != GZ_TREE_B_OK) return GZ_D2H_TREE;
     if (gz_tree_payouts(in->tree, E, p->tree_feerate, in->payouts) != GZ_PAYOUT_OK) return GZ_D2H_PAYOUTS;
 
     /* The host's own fail-closed check: what every member checks on its path. */
-    if (gz_tree_d2_tree_check(in->tree, &bi, in->crypto, &at) != GZ_CHK_OK) return GZ_D2H_SELF_CHECK;
+    if (gz_tree_d2_tree_check(in->tree, &bi, in->crypto, &at) != GZ_CHK_OK
+        || gz_tree_r1_amounts(in->tree, prm.capacity, p->tree_feerate, p->funding_amount, &at) != GZ_CHK_OK
+        || gz_tree_r1_spare_payouts(in->tree, in->payouts, p->tree_feerate, &at) != GZ_CHK_OK)
+        return GZ_D2H_SELF_CHECK;
     for (m = 0; m < n; m++) {
         if (gz_tree_d2_amounts(in->tree, o->channel_sat, 0, m, p->tree_feerate, &at) != GZ_CHK_OK
             || gz_tree_d2_payout_check(in->tree, in->payouts, in->payout_scripts, m, in->buf, in->buf_cap, &at)

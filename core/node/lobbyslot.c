@@ -130,6 +130,19 @@ static int ls_payout_take(void *ctx, uint32_t *index, uint8_t script[34])
     return 1;
 }
 
+/* B9b (journal.md 8.3; d2-open.md 3.1 M-a; D-b91-2 closed): the guard record for the batch of the seat's
+ * payout_index record, payout_high raised to `index`. Only for an index the node's floor already passed (one
+ * taken by ls_payout_take, this run or an earlier attempt's pending one). */
+_Static_assert(NP_GUARD_MAX <= GZ_LOBBY_GUARD_MAX, "the lobby's guard buffer holds the node's guard record");
+static size_t ls_payout_guard(void *ctx, uint32_t index, uint32_t *type, uint8_t *buf, size_t cap)
+{
+    const slot_t *s = ctx;
+    gz_node_t *c = s->node;
+    if (s->host || cap < NP_GUARD_MAX || index >= GZ_LOBBY_PAYOUT_INDEX_END || index >= c->np.payout_next) return 0;
+    *type = GZ_RECORD_GUARD;
+    return np_guard_for_payout(c, index, buf);
+}
+
 /* The watch budget (safety-rule.md C7, "No attempt after an abandonment"; re-review B of #137, round 4): the
  * member takes part in no further attempt of a lobby an attempt of which, with its partial signatures out, is
  * Abandoned, until every such attempt is Dead (the signing engine's fact). */
@@ -325,6 +338,7 @@ int gz_ls_init(gz_node_t *c, int i)
     memcpy(mc.ckey, ck, 33);
     cr.factory_pub = ls_factory_pub;                  /* mc.factory_key stays zero: no key before the first ready */
     cr.payout_take = ls_payout_take;                  /* B9-1: a design-2 seat's payout index, at its first ready */
+    cr.payout_guard = ls_payout_guard;                /* B9b: the guard's payout_high in that ready's batch */
     memcpy(mc.address, s->address, s->address_len);
     mc.address_len = s->address_len;
     mc.key_epoch = s->key_epoch;
@@ -758,6 +772,7 @@ gz_status_t gz_ls_load_record(gz_node_t *c, const gz_record_t *rec)
         if (gz_rec_find(rec->bytes, 4, &ix) != 1 || ix.len != 4 || gz_get_u32(ix.data) >= GZ_LOBBY_PAYOUT_INDEX_END)
             return GZ_ERR_CORRUPT;                                  /* a wrapped floor would give an index twice */
         if (gz_get_u32(ix.data) >= c->np.payout_next) c->np.payout_next = gz_get_u32(ix.data) + 1;   /* RULE-NODE:PAYOUT_FLOOR_LOAD */
+        np_payout_high_raise(c, gz_get_u32(ix.data));   /* B9b: the next guard holds no less than the journal names */
     }
     if ((i = lobby_slot_by_scope(c, scope)) < 0) return GZ_OK; /* a closed lobby's, or a slot left out */
     slot_t *s = &c->slots[i];

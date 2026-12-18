@@ -29,6 +29,13 @@ uint64_t gz_tree_payout_reserve(uint64_t feerate)
     return (feerate * 125 + 999) / 1000 + gz_tree_anchor(feerate);
 }
 
+uint64_t gz_tree_spare_min(uint64_t feerate)
+{
+    /* terms.md 4.2a: S_min(R) = P(R) + 546, so the spare payout pays at least 546 at every rate. */
+    uint64_t p = gz_tree_payout_reserve(feerate);
+    return p == GZ_TREE_FEE_INVALID ? GZ_TREE_FEE_INVALID : p + GZ_TREE_DUST_SAT;
+}
+
 static void taptweak(const uint8_t internal[32], const uint8_t *merkle, uint8_t out[32])
 {
     tr_sha256_t s;

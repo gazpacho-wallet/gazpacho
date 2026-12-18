@@ -346,3 +346,6 @@ mbC-testkind-split	ports/net/peers.c	    if (kind == GZ_ENV_KIND_TEST) return se
 #   deterministic test); the reasons still hold. They stay listed and run, so every full
 #   run shows them as survivors.
 b91-ready-payout-unknown	ports/net/envelope.c	FIX(14, 64, 1), FIX(64, 34, 0), SIG};	FIX(14, 64, 1), SIG};
+# --- B0-3: record 52 in round_propose's envelope (test builds; killed by test_testkind, and the release refusal by test_envelope)
+r1-env-52-gone	ports/net/envelope.c	    FIX(52, 1, 0),                                 /* B0-3: design 2's spare rule (messages.md 7.2), test builds only */\n	
+r1-env-52-two-bytes	ports/net/envelope.c	    FIX(52, 1, 0),	    FIX(52, 2, 0),

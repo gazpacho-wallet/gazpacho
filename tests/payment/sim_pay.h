@@ -41,7 +41,12 @@
 #define SP_FWD 58u          /* fwd_delta at D_max = 3 (PM-7) */
 #define SP_TIP 100u
 #define SP_NOW 1000000u
-#define SP_FUND 200000u     /* the payer's opening balance (tests only) */
+#ifndef SP_FUND
+#define SP_FUND 200000u     /* the payer's opening balance (tests only); a test may set its own before the include */
+#endif
+#ifndef SP_PAY_MIN
+#define SP_PAY_MIN 1000u    /* payment_min_sat on every channel; a test may set its own before the include */
+#endif
 
 typedef struct {
     gz_pay_wire_t *m;
@@ -311,7 +316,7 @@ static inline void sp_chan(gz_pay_chan_t *c, gz_che_t *e, uint64_t alias, const 
     c->fwd_delta = SP_FWD;
     c->fee_base_msat = 1000;    /* 1 sat */
     c->fee_ppm = 1000;          /* 0.1 % */
-    c->payment_min_sat = 1000;
+    c->payment_min_sat = SP_PAY_MIN;
     c->payment_max_sat = 500000;
     c->max_in_flight_sat = 900000;
     c->design2 = 1;

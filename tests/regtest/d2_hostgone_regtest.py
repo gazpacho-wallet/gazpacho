@@ -56,6 +56,15 @@ The program-level form (separate gazpacho-test processes running the
 lobby, the signing round and the wallet) needs G2 (the node holding
 design-2 rounds and their payouts) and is not built; see the PR.
 
+Spare rule 1 (terms.md 4.2a, B0-3): with GZ_TEST_SPARE_RULE=1 in the
+environment the driver builds the factory the host's builder proposes since
+B0-3 (funding 407,019, every spare 799) and every scenario asserts rule 1's
+amounts (terms.md T8; exit.md 11.4): RD2-1 101,689 + 3 x 101,688; RD2-2
+101,562 each; RD2-3 m1's kickoff payout 101,056, m2 101,309, m3 and m4
+101,562; RD2-15f's budget 25,264 (a quarter of 101,056), (ii) m1 89,147
+(101,056 - 11,909), (iii) m1 100,000 + 546. Without it, rule 0 (a
+design-2 factory saved before rule 1), the figures above.
+
 usage: d2_hostgone_regtest.py EXIT_REGTEST WORKDIR [SCENARIO ...]
 Exit 77 (skipped) without GZ_BITCOIN_BIN.
 """
@@ -70,10 +79,20 @@ import exit_regtest as xr  # noqa: E402  (the driver's protocol, the chain view)
 
 N = 4
 RATE = 100
-FUNDING = 804835
 S_SPARE = 144            # the driver's spare delay S_spare (exit_regtest's lstock_csv)
 P2A = "51024e73"
-DIST = [201143, 201142, 201142, 201142]
+# T1-4 at R = 100 under each spare rule (terms.md 4.2 and 4.2a, T8): the funding, the distribution, a root
+# output's payout per member, a depth-1 output's payout, the kickoff payout (B0-1) and the spare payout.
+RULE = 1 if os.environ.get("GZ_TEST_SPARE_RULE") == "1" else 0
+FIG = {0: dict(funding=804835, dist=[201143, 201142, 201142, 201142], root=201016, d1=200763, kp=200510,
+               spare=100000),
+       1: dict(funding=407019, dist=[101689, 101688, 101688, 101688], root=101562, d1=101309, kp=101056,
+               spare=546)}[RULE]
+FUNDING = FIG["funding"]
+DIST = FIG["dist"]
+ROOT_PAY, D1_PAY, KP, SPARE_PAY = FIG["root"], FIG["d1"], FIG["kp"], FIG["spare"]
+BUDGET = KP // 4         # 25% of the kickoff payout (exit.md 5.4): 50,127 under rule 0, 25,264 under rule 1
+PIN_BID = 17 + 11670 + 235 - 13                       # RD2-15f (ii): the worst pin's price, 11,909
 
 
 class Node(xr.Node):
@@ -291,7 +310,8 @@ def rd2_1(A, B, addr, tool, work):
     fees, n = f.account({i: DIST[i] for i in range(N)})
     assert fees == 26 + 240 and f.unspent_anchors == 0, fees                                # the distribution's fee and its anchor child's
     print(f"   tip {f.E - 1}: refused non-final; tip {f.E}: every member sends it; mined at {conf_h}, buried at "
-          f"{conf_h + f.Bdepth - 1}; ledger: 201,143 + 3 x 201,142 to the members, fee 26, anchor 240, the host 0")
+          f"{conf_h + f.Bdepth - 1}; ledger: {DIST[0]:,} + 3 x {DIST[1]:,} to the members, fee 26, anchor 240, "
+          f"the host 0 (spare rule {RULE})")
     f.quit()
 
 
@@ -306,13 +326,13 @@ def rd2_2(A, B, addr, tool, work):
     assert not r["allowed"], r                                  # the distribution is dead
     for i, mb in enumerate(f.m):
         tp = f.held(i, 2, (root, i // 2))
-        assert tp and tp["amount"] == 201016, tp
+        assert tp and tp["amount"] == ROOT_PAY, tp
         assert mb.view.packages and mb.view.packages[0][1] == tp["txid"], mb.view.packages
     f.until_all_end()
     for mb in f.m:
         assert mb.view.ended == 10, mb.view.ended
-    f.account({i: 201016 for i in range(N)})
-    print(f"   each member exactly 201,016 from its root output's payout; the distribution dead; the ledger closes "
+    f.account({i: ROOT_PAY for i in range(N)})
+    print(f"   each member exactly {ROOT_PAY:,} from its root output's payout; the distribution dead; the ledger closes "
           f"(an unspent anchor of {f.unspent_anchors} sat: the root kickoff's, sent alone by the host)")
     f.quit()
 
@@ -333,7 +353,7 @@ def rd2_3_and_9(A, B, addr, tool, work):
     kin = A.rpc("decoderawtransaction", m1.eng.nodes[L]["tx"])["vin"][0]
     kick = ((kin["txid"], kin["vout"]),)                         # the leaf kickoff's output into the leaf transaction
     kp = f.held(0, 2, kick[0])                                   # its kickoff payout (B0-1)
-    assert kp and kp["amount"] == 200510, kp
+    assert kp and kp["amount"] == KP, kp
     # rev158a L-1: nothing of m1's (the leaf transaction above all) before E - S_spare + B, which must lie
     # after the path's last transaction confirmed, or the check cannot fail
     bound = f.E - S_SPARE + f.Bdepth
@@ -385,15 +405,15 @@ def rd2_3_and_9(A, B, addr, tool, work):
     assert mine == {kp["txid"]}, mine                            # m1 sent its kickoff payout (and its child), nothing else
     assert A.rpc("getrawtransaction", kp["txid"], True)["confirmations"] >= f.Bdepth
     assert not xr.in_chain_or_pool(A, leaf), "the leaf transaction reached the chain"
-    expected = {0: 200510}
+    expected = {0: KP}
     for i in range(1, N):
         own = [h for h in f.m[i].eng.held
                if xr.in_chain_or_pool(A, h["txid"]) and A.rpc("getrawtransaction", h["txid"], True).get("confirmations", 0)]
         expected[i] = sum(h["amount"] for h in own)
-    assert expected[1] == 200763 and expected[2] == expected[3] == 201016, expected
+    assert expected[1] == D1_PAY and expected[2] == expected[3] == ROOT_PAY, expected
     f.account(expected)
-    print(f"   m1: nothing before E; its kickoff payout at {sent_at}, 200,510, never the leaf transaction, nothing "
-          f"else; m2 {expected[1]:,}, m3 and m4 201,016; the ledger closes. RD2-9: {n9} host-alone spends refused "
+    print(f"   m1: nothing before E; its kickoff payout at {sent_at}, {KP:,}, never the leaf transaction, nothing "
+          f"else; m2 {expected[1]:,}, m3 and m4 {ROOT_PAY:,}; the ledger closes. RD2-9: {n9} host-alone spends refused "
           f"for their signature ({tried[0]} at E - 1, {tried[1]} at E, {tried[2]} at E + 1, the leaf kickoff's "
           f"output among them before E + 1)")
     f.quit()
@@ -496,7 +516,7 @@ def rd2_15f(A, B, addr, tool, work):
         leaf_hex, leaf = m1.eng.nodes[L]["tx"], m1.eng.nodes[L]["txid"]
         kin = A.rpc("decoderawtransaction", leaf_hex)["vin"][0]
         kp = f.held(0, 2, (kin["txid"], kin["vout"]))
-        assert kp and kp["amount"] == 200510, kp
+        assert kp and kp["amount"] == KP, kp
         m1.eng.cmd(f"rate {rate}")                                   # m1's wallet estimate
         f.to(f.E - 3)
         pin = None
@@ -521,9 +541,9 @@ def rd2_15f(A, B, addr, tool, work):
         if name == "i":
             assert not m1.view.bumps, m1.view.bumps                   # the anchor-only package alone
         elif name == "ii":
-            assert m1.view.bumps == [(f.E, 17 + 11670 + 235 - 13)], m1.view.bumps   # at tip E, the worst pin's price
+            assert m1.view.bumps == [(f.E, PIN_BID)], m1.view.bumps   # at tip E, the worst pin's price
         else:
-            assert m1.view.bumps == [(f.E, 50127)], m1.view.bumps     # the budget: 200,510 / 4
+            assert m1.view.bumps == [(f.E, BUDGET)], m1.view.bumps    # the budget: the kickoff payout / 4
             assert leaf in A.rpc("getrawmempool") and pin in A.rpc("getrawmempool")
         if name in ("i", "ii"):
             own_child = mine_[-1][2]
@@ -533,14 +553,14 @@ def rd2_15f(A, B, addr, tool, work):
             f.tick(f.m[1:])
             f.step(spike=spike)                                       # E + 1
             t = A.rpc("getrawtransaction", kp["txid"], True)
-            assert t.get("confirmations", 0) == 1 and [xr.sats(o["value"]) for o in t["vout"]] == [200510, 240], t
+            assert t.get("confirmations", 0) == 1 and [xr.sats(o["value"]) for o in t["vout"]] == [KP, 240], t
             c = A.rpc("getrawtransaction", own_child, True)
             assert c.get("confirmations", 0) == 1, c
             if name == "ii":
                 assert [(v["txid"], v["vout"]) for v in c["vin"]] == [(kp["txid"], 0)], c["vin"]
-                assert [xr.sats(o["value"]) for o in c["vout"]] == [188601], c["vout"]   # 200,510 - 11,909
+                assert [xr.sats(o["value"]) for o in c["vout"]] == [KP - PIN_BID], c["vout"]   # KP - 11,909
                 assert c["vout"][0]["scriptPubKey"]["hex"] == t["vout"][0]["scriptPubKey"]["hex"]
-            m1_gets = 200510 if name == "i" else 188601
+            m1_gets = KP if name == "i" else KP - PIN_BID
             f.until_all_end()
         else:
             f.tick(f.m[1:])
@@ -548,7 +568,7 @@ def rd2_15f(A, B, addr, tool, work):
                 f.step(spike=spike)                                   # E + 1 .. E + 3: the pin holds
             assert not xr.in_chain_or_pool(A, kp["txid"]) and not xr.in_chain_or_pool(B, kp["txid"])
             assert leaf in A.rpc("getrawmempool") and pin in A.rpc("getrawmempool")
-            assert m1.view.bumps == [(f.E, 50127)], m1.view.bumps     # no bid above the budget
+            assert m1.view.bumps == [(f.E, BUDGET)], m1.view.bumps    # no bid above the budget
             assert not [l for l in m1.view.logs if l.startswith("exit_spend_asked")], m1.view.logs
             m1.eng.cmd("rate 100")                                    # the spike ends
             f.step()
@@ -556,27 +576,27 @@ def rd2_15f(A, B, addr, tool, work):
             assert t.get("confirmations", 0) == 1, "the host's leaf transaction did not confirm"
             f.until_all_end()
             chan, spare = f.held(0, 3), f.held(0, 4)
-            for h in (chan, spare):
+            for h, want in ((chan, 100000), (spare, SPARE_PAY)):
                 ht = A.rpc("getrawtransaction", h["txid"], True)
-                assert ht.get("confirmations", 0) >= 1 and xr.sats(ht["vout"][h["own"]]["value"]) == 100000, ht
+                assert ht.get("confirmations", 0) >= 1 and xr.sats(ht["vout"][h["own"]]["value"]) == want, ht
             assert not xr.in_chain_or_pool(A, kp["txid"]), "the kickoff payout reached the chain"
-            m1_gets = 200000
+            m1_gets = 100000 + SPARE_PAY
         assert m1.view.ended is not None
         expected = {0: m1_gets}
         for i in range(1, N):
             own = [h for h in f.m[i].eng.held
                    if xr.in_chain_or_pool(A, h["txid"]) and A.rpc("getrawtransaction", h["txid"], True).get("confirmations", 0)]
             expected[i] = sum(h["amount"] for h in own)
-        assert expected[1] == 200763 and expected[2] == expected[3] == 201016, expected
+        assert expected[1] == D1_PAY and expected[2] == expected[3] == ROOT_PAY, expected
         fees, _ = f.account(expected, stop=(pin,) if pin else ())
         print(f"   tip E: " + {"i": "the kickoff payout with its anchor-only child replaced the leaf transaction",
-                               "ii": "the anchor-only package refused; in the same tip the bid of 11,909, over the "
-                                     "default cap and unasked (it rescues less than the 200,510 waiting could lose), "
-                                     "replaced the host's package, in the miner's mempool by relay",
-                               "iii": "the bid stopped at the budget, 50,127, sent unasked and refused; the host's "
-                                      "package confirmed when the spike ended; m1 paid its channel and spare "
-                                      "payouts"}[name] +
-              f"; m1 {m1_gets:,}; m2 200,763, m3 and m4 201,016; the ledger closes")
+                               "ii": f"the anchor-only package refused; in the same tip the bid of {PIN_BID:,}, over "
+                                     f"the default cap and unasked (it rescues less than the {KP:,} waiting could "
+                                     f"lose), replaced the host's package, in the miner's mempool by relay",
+                               "iii": f"the bid stopped at the budget, {BUDGET:,}, sent unasked and refused; the "
+                                      f"host's package confirmed when the spike ended; m1 paid its channel and spare "
+                                      f"payouts"}[name] +
+              f"; m1 {m1_gets:,}; m2 {D1_PAY:,}, m3 and m4 {ROOT_PAY:,}; the ledger closes (spare rule {RULE})")
         f.quit()
 
 
