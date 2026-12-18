@@ -1078,7 +1078,7 @@ jobs:
       - name: Every check of signer/ and of the two S1 tools is killed by a test
         run: python3 -I tools/mutate-signer.py . "$RUNNER_TEMP/signer-mutants" -j "$(nproc)"
 
-  # The stable name for the eight node mutant shards: like "valgrind", it passes only if every one
+  # The stable name for the twelve node mutant shards: like "valgrind", it passes only if every one
   # of its jobs passed, and is skipped with them outside the heavy tier.
   # A required check on main (owner's decision after #96).
   node-mutants:
@@ -1121,7 +1121,7 @@ jobs:
         # not the list fail the check.
         run: |
           set -- manifests/node-mutants-manifest-*.json
-          [ "$#" = 8 ] && [ -e "$1" ] || { echo "::error::$# node mutant manifests, want 8"; exit 1; }
+          [ "$#" = 12 ] && [ -e "$1" ] || { echo "::error::$# node mutant manifests, want 12"; exit 1; }
           python3 -I tools/mutate-node.py --check-manifests . "$@"
 
   # The stable name for the signer mutants: like "valgrind", it passes only if every one

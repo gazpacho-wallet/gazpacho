@@ -108,7 +108,7 @@ def test_manifests():
             code, out = check_cli(manifests(tmp, parts, selection))
             check(code == 1 and want in out, what + " fails (%s)" % want)
 
-        fails(good[:7], NAMES, "want 0 to 11 once each", "a shard missing")
+        fails(good[:11], NAMES, "want 0 to 11 once each", "a shard missing")
         fails(good + [good[0]], NAMES, "want 0 to 11 once each", "a shard doubled")
         x = shards[1][0]
         twice = [dict(g) for g in good]
