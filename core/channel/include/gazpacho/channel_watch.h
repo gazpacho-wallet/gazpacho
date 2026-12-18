@@ -39,7 +39,11 @@ extern "C" {
  * (about 1,190 bytes), one with two payments above 44,400 sat 14 (about
  * 2,850). At these bounds a channel takes at least 1,000 revocations either
  * way before gz_chw_room refuses (the member then fails closed: no step
- * that may sign); tests/channel/test_rev2nd200.c asserts both. The
+ * that may sign); tests/channel/test_rev2nd200.c asserts both. With 4
+ * payments in flight each way at every revocation (44 rungs an entry) the
+ * rung bound binds after exactly 324 (asserted there too; rev306a L4,
+ * D-penladder-11): the channel is then frozen, its money safe and watched,
+ * until the member leaves or the factory ends (channel.md 10.3a). The
  * composite node holds its four files apart from the channel part
  * (core/node/internal.h sg_mem_t.files), each below the isolation check's
  * 0x900000 bytes. The penalty file's own storage (SL2-B7) replaces the
