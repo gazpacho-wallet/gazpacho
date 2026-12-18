@@ -136,7 +136,7 @@ The bytes show: the amounts of every output; the member's **payout script**, whi
 Before the share call is allowed on any factory with K ≥ 2, sales or a timed leaf, the owner and the design for those features MUST decide [P]:
 1. **Whether leaf states may be shared at all.** Point 5's hold means sharing a leaf state freezes that leaf for the member: no sale, no advance, until the shared state is on chain or dead. The alternative is to allow only the fixed upper kickoffs and payouts that no state replaces, and none of a replaceable leaf.
 2. **Who else is frozen.** A shared state in a leaf with K ≥ 2 blocks co-members' sales in that leaf too. Whether one member may do that, and whether the host may refuse a member who has shared, is a fairness and griefing question.
-3. **Which payouts stay shareable.** Only those the payout invariant still covers (`exit.md` 3.1, the 1.1.0 BLOCKER); a creation-time kickoff payout in a leaf with sales is not.
+3. **Which payouts stay shareable.** Only those the payout invariant still covers (`exit.md` 3.1, the BLOCKER for shared leaves with sales); a creation-time kickoff payout in a leaf with sales is not.
 4. **Old-state poison.** With poison, an old state sent by a helper costs the member its share (`INVERSION-PLACEMENT.md` 5.2). Point 5 prevents the member from making a shared state old; the design must confirm no other path (the host's advance alone, a timed decay) can.
 5. **The guide's promise** (MT-75) is rewritten to say what sharing holds back.
 
