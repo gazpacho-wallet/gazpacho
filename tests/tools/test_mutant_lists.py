@@ -19,6 +19,10 @@ throwaway trees:
      and an entry of the folder that does not apply; select=changed takes the
      one entry whose folder line changed (and a changed folder file is not
      counted as a changed test, which would select every mutant).
+  4. the "# harmless NAME: why" triage lines (tools/mutant_lists.py, read by
+     the keys, net and s5s6 runners): read from the list and its folder, a
+     malformed or repeated one stops the tool, and only a listed survivor is
+     left out of the untriaged ones; an orphan counts in a whole run only.
 Standard library only; nothing is built.
 """
 import contextlib
@@ -205,6 +209,52 @@ with tempfile.TemporaryDirectory() as src:
     with contextlib.redirect_stdout(io.StringIO()) as log:
         rc = dc.cmd_lists([src, out])
     check(rc == 1 and "stray.tx" in log.getvalue(), "deep-checks lists: a stray file in the folder fails the check")
+
+
+# --- 4. harmless triage lines ------------------------------------------------------
+
+with tempfile.TemporaryDirectory() as tmp:
+    main = os.path.join(tmp, "tests", "h", "h_mutants.txt")
+    write(main, "# harmless m-a: equivalent, the value is public\n# triage in prose: m-b\nm-a\tf\to\tn\n")
+    write(os.path.join(tmp, "tests", "h", "h_mutants.d", "harmless.txt"), "# harmless m-c: defence in depth\n")
+    got = ml.harmless(main)
+    check(got == {"m-a": "equivalent, the value is public", "m-c": "defence in depth"},
+          "harmless(): the list's and the folder's lines, nothing from prose")
+    with contextlib.redirect_stdout(io.StringIO()) as log:
+        untriaged, orphans = ml.triage_report(["m-a", "m-b", "m-c", "m-d"], ["m-c"], ["m-a", "m-b"], got, True)
+    check(untriaged == ["m-b"] and orphans == [], "triage_report(): a survivor triaged only in prose still counts")
+    check("NOTE        m-c is killed" in log.getvalue(), "triage_report(): a killed mutant still triaged is noted")
+    with contextlib.redirect_stdout(io.StringIO()) as log:
+        untriaged, orphans = ml.triage_report(["m-a"], [], ["m-a"], got, True)
+    check(untriaged == [] and orphans == ["m-c"] and "ORPHAN" in log.getvalue(),
+          "triage_report(): a triage line with no mutant is an orphan in a whole run")
+    with contextlib.redirect_stdout(io.StringIO()):
+        check(ml.triage_report(["m-a"], [], ["m-a"], got, False)[1] == [], "triage_report(): no orphans in a selection")
+    for bad in ("# harmless m-e\n", "# harmless m-e:   \n", "# harmless two words: why\n", "# harmless m-a: again\n"):
+        write(os.path.join(tmp, "tests", "h", "h_mutants.d", "z-bad.txt"), bad)
+        try:
+            ml.harmless(main)
+            stopped = False
+        except SystemExit:
+            stopped = True
+        check(stopped, "harmless(): %r stops the tool" % bad.strip())
+# The runners' TRIAGED lines are not survivors to tools/deep-checks.py; their SURVIVED lines are.
+check(dc.survivors_of("keys", "pub-wipe                                 TRIAGED (harmless: x)\n"
+                              "main-role                                SURVIVED\n") == ["main-role"],
+      "deep-checks: keys' TRIAGED line is not a survivor")
+check(dc.survivors_of("net", "TRIAGED     peers-ping-same-length       harmless: x\n"
+                             "SURVIVED    peers-max-conns-off          ports/net/peers.c: ...\n") == ["peers-max-conns-off"],
+      "deep-checks: net's TRIAGED line is not a survivor")
+check(dc.survivors_of("s5s6", "TRIAGED view_kept harmless: x\n17 mutants, 1 survived: mark_restart\n") == ["mark_restart"]
+      and dc.survivors_of("s5s6", "TRIAGED view_kept harmless: x\n17 mutants, 0 survived: \n") == [],
+      "deep-checks: s5s6's survivors line names only the untriaged")
+check(not dc.other_problems("TRIAGED view_kept harmless: x\nNOTE        m is killed but still triaged harmless\n", False),
+      "deep-checks: TRIAGED and NOTE lines are not problems")
+for lst in ("tests/program/keys_mutants.txt", "tests/net/mutants.txt", "tools/mutants-s5s6.txt"):
+    listed = {l.split("\t")[0] for _, l in ml.lines(os.path.join(ROOT, lst), encoding=None)
+              if l.strip() and not l.startswith("#")}
+    tri = ml.harmless(os.path.join(ROOT, lst))
+    check(tri and set(tri) <= listed, "%s: every harmless line names a listed mutant" % lst)
 
 if failures:
     print("%d FAILED" % len(failures))
