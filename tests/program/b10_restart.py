@@ -314,7 +314,10 @@ def run(exe, work, logs, procs):
     kd = vm.wait_for(r"version-mismatch keys-dropped wallet-unlocked=(\d) transport-key-zero=(\d)", timeout=10)
     check(kd is not None and kd.groups() == ("0", "1"), "5: the keys and the transport key are dropped (%s)"
           % (kd.groups() if kd else None,))
-    got = vm.wait_for(r"lwatch-deadlines n=(\d+) unlock_by=(\d+)", timeout=20)
+    # after the stop: the boot-time watcher (before the unlock) logs the same line
+    at = vm.index_of(r"node-stopped-version incarnation=", timeout=10)
+    got = vm.wait_for(r"lwatch-deadlines n=(\d+) unlock_by=(\d+)", start=(at or 0) + 1, timeout=20) \
+        if at is not None else None
     check(got is not None and got.groups() == ("1", str(by)),
           "5: the locked watcher runs from the bundle: one entry, unlock_by %d (%s)" % (by, got.groups() if got else None))
     st = locked_status(vm_port) or {}

@@ -47,7 +47,7 @@ taken past the gate (--test-pay-live), no chain.
    S3 appended again (through the sealed store, --test-append-batch),
    altered: field 22 with a bit flipped, of 31 and of 33 bytes, holding the
    previous S3's secret, removed, or for another n; field 22 on a record that
-   is not S3; each stops the start as corrupt, while the record unchanged
+   is not S3; both snapshot fields; each stops the start as corrupt, while the record unchanged
    (and each control) starts. An unknown even field stops it with
    version_mismatch (field named); an unknown odd one is skipped.
 
@@ -528,6 +528,7 @@ def forged(exe, work, logs, procs, member_args):
         ("long", 0x0005000c, with_(f22=sec + b"\x00"), "corrupt"),
         ("previous", 0x0005000c, with_(f22=prev[22]), "corrupt"),
         ("removed", 0x0005000c, with_(f22=None), "corrupt"),
+        ("both-snapshots", 0x0005000c, with_(f6=sparse(f[16])[2]), "corrupt"),
         ("n-control", 0x0005000c, with_(f10=None), "start"),
         ("other-n", 0x0005000c, with_(f10=None, f8=(n + 1).to_bytes(8, "big")), "corrupt"),
         ("not-s3-control", chan_rec_type(flags), not_s3, "start"),

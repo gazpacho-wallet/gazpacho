@@ -969,7 +969,7 @@ static gz_status_t snap_version(gz_node_t *c, const gz_record_t *rec, int pay, g
     uint64_t whole_t = pay ? PRF_WHOLE : CHF_WHOLE, sparse_t = pay ? PRF_SPARSE : CHF_SPARSE;
     uint64_t tag = pay ? GZ_LAYOUT_PAY : GZ_LAYOUT_CHE, base = pay ? GZ_LAYOUT_PAY_BASE : GZ_LAYOUT_CHE_BASE;
     size_t n = pay ? sizeof(gz_pay_persist_t) : sizeof(gz_che_persist_t);
-    gz_bytes_t w, sp;
+    gz_bytes_t w = {NULL, 0}, sp = {NULL, 0};   /* gz_rec_find sets a value only when it finds it */
     int hw, hs;
     uint64_t found = base, fsize = 0, field = 0;
     gz_status_t st;

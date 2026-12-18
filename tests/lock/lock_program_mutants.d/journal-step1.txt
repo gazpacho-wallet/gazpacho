@@ -20,13 +20,12 @@ js-keys-kept	program/main.c	            gzp_net_forget_key(&net);\n            g
 js-pay-tag-of-channel	core/node/chanpart.c	&p->pay.p, sizeof p->pay.p, GZ_LAYOUT_PAY);	&p->pay.p, sizeof p->pay.p, GZ_LAYOUT_CHE);
 # js-whole-in-release: this build writing no snapshot: T1.4's mixed journal, and every later start
 js-whole-in-release	core/node/chanpart.c	    if (st == GZ_OK && !c->cfg.test_whole_snapshots)\n	    if (st == GZ_OK && c->cfg.test_whole_snapshots)\n
-# js-get-snap-both: neither snapshot field accepted (a record with none loads a stale state): # survivor below
+# js-get-snap-both: both snapshot fields accepted (the whole one read): step 8 both-snapshots
 js-get-snap-both	core/node/chanpart.c	        if (hw < 0 || hs < 0 || hw + hs != 1) return GZ_ERR_CORRUPT;	        if (hw < 0 || hs < 0) return GZ_ERR_CORRUPT;
 # js-encode-last-run-dropped: a codec fault: the writer's self-check stops the node at its first save (node-error), so the payments of T1.4 fail
 js-encode-last-run-dropped	core/gazpacho/sparse.c	    for (pos = 0; next_run(in, size, pos, &s, &e); pos = e) runs++;	    for (pos = 0; next_run(in, size, pos, &s, &e); pos = e) runs++;\n    if (runs) runs--;
 # js-self-check-off: the writer's self-check skipped: # survivor below
 js-self-check-off	core/node/chanpart.c	        v.len != len || gz_sparse_check(v, tag, snap, n) != GZ_OK)	        v.len != len)
-# survivor: js-get-snap-both no writer writes a record without a snapshot field and step 8 does not make one; under the mutant a record with neither field reaches get_snap's decode with no field found (review A of #315: a test for it is a blank to fill)
 # survivor: js-self-check-off equivalent while the codec is right; js-encode-last-run-dropped shows the check stopping the node on a codec fault (test_sparse kills the same fault in the codec)
 # --- W2-0 (JOURNAL-COMPACTION.md 4.2): S3's field 22. Killed by the same test's T2.0 and its restarts.
 # js-secret-wrong-number: the payment path's S3 written with the secret of no revocation (the batch port not
