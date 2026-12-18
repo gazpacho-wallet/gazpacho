@@ -1,0 +1,30 @@
+# Mutants for tools/mutate-node.py (format: tests/node/mutants.txt). Journal step 1 (spec/journal.md 9.4;
+# docs/design-2026-12/JOURNAL-STEP1.md 5, T1.3): each rule off, and the test that must fail. Built on tentative
+# owner decisions (2026-12-07); to be compared with the owner's final answers.
+# --- the codec (core/gazpacho/sparse.c). Killed by test_sparse unless said otherwise.
+# sparse-decode-not-zeroed: test_sparse test_round_trips: decoded into a buffer of 0xaa
+sparse-decode-not-zeroed	core/gazpacho/sparse.c	    memset(out, 0, size);                                        /* RULE-SPARSE:ZEROED */\n	
+# sparse-size-unchecked: test_sparse test_version (T1.6): sizeof - 8 and sizeof + 8 refused version, the output untouched
+sparse-size-unchecked	core/gazpacho/sparse.c	    if (sz != (uint64_t)size) return GZ_ERR_VERSION;\n	
+# sparse-layout-unchecked: test_sparse test_version (T1.6): every tag bit flipped refused version
+sparse-layout-unchecked	core/gazpacho/sparse.c	    if (tag != layout) return GZ_ERR_VERSION;\n	
+# sparse-size-as-corrupt: test_sparse test_version (T1.6): the status is version, not corrupt
+sparse-size-as-corrupt	core/gazpacho/sparse.c	    if (sz != (uint64_t)size) return GZ_ERR_VERSION;	    if (sz != (uint64_t)size) return GZ_ERR_CORRUPT;
+# sparse-layout-as-corrupt: test_sparse test_version (T1.6): the status is version, not corrupt
+sparse-layout-as-corrupt	core/gazpacho/sparse.c	    if (tag != layout) return GZ_ERR_VERSION;	    if (tag != layout) return GZ_ERR_CORRUPT;
+# sparse-tail-unchecked: test_sparse test_malformed: the short fill
+sparse-tail-unchecked	core/gazpacho/sparse.c	    if (tail != size - pos) return 0;	    if (tail > size - pos) return 0;
+# sparse-len-zero: test_sparse test_malformed: a len of 0
+sparse-len-zero	core/gazpacho/sparse.c	        if (n == 0) return 0;                                   /* RULE-SPARSE:LEN_NONZERO */\n	
+# sparse-run-past-end: test_sparse test_malformed: a run one byte past the end
+sparse-run-past-end	core/gazpacho/sparse.c	n > size - pos - skip) return 0;	n > size - pos - skip + 1) return 0;
+# sparse-trailing-taken: test_sparse test_malformed: a byte left after the tail
+sparse-trailing-taken	core/gazpacho/sparse.c	    return at == enc.len;	    return at <= enc.len;
+# sparse-encode-last-run-dropped: test_sparse test_round_trips (and the writer's self-check in every node test that saves)
+sparse-encode-last-run-dropped	core/gazpacho/sparse.c	    for (pos = 0; next_run(in, size, pos, &s, &e); pos = e) runs++;	    for (pos = 0; next_run(in, size, pos, &s, &e); pos = e) runs++;\n    if (runs) runs--;
+# sparse-check-gap-unchecked: test_sparse test_check: a nonzero byte inside a skipped gap
+sparse-check-gap-unchecked	core/gazpacho/sparse.c	        if (ref && (!zero(ref + pos, skip) || memcmp(	        if (ref && (0 || memcmp(
+# sparse-check-literals-unchecked: test_sparse test_check: a byte of a run
+sparse-check-literals-unchecked	core/gazpacho/sparse.c	|| memcmp(ref + pos + skip, enc.data + at, (size_t)n) != 0)) return 0;	)) return 0;
+# sparse-check-tail-unchecked: test_sparse test_check: a nonzero byte in the tail
+sparse-check-tail-unchecked	core/gazpacho/sparse.c	    if (ref && !zero(ref + pos, tail)) return 0;\n	

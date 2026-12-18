@@ -263,6 +263,7 @@ static const char *status_name(gz_status_t st)
     case GZ_ERR_CORRUPT: return "corrupt";
     case GZ_WAITING: return "waiting";
     case GZ_ERR_BUG: return "bug";
+    case GZ_ERR_VERSION: return "version";
     }
     return "unknown";
 }

@@ -57,7 +57,8 @@ TESTS = ["node", "node_route", "node_conns", "node_timers", "node_handoff", "nod
          "core/payment/payment_ext",   # Slice 5 piece 1: the wider network's signed quote (gazpacho/payment_ext.h)
          "core/payment/payment_hnode",   # Slice 5 piece 2: the host's node port and its rules (gazpacho/host_node.h)
          "core/payment/payment_extpay",   # Slice 5 piece 3: the engine's wider-network payments (pay_extpay.c)
-         "core/payment/payment_onion"]   # Slice 5 piece 3: the port's one-hop packet (pay_onion.c build1)
+         "core/payment/payment_onion",   # Slice 5 piece 3: the port's one-hop packet (pay_onion.c build1)
+         "sparse"]   # journal step 1: the sparse snapshot codec (core/gazpacho/sparse.c, T1.1, T1.6)
 TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
 
 

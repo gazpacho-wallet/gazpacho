@@ -626,6 +626,18 @@ jobs:
         # The slow wallet break-checks run in the gcc build only.
         if: env.SKIP != 'true'
         run: ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)"
+      - name: The journal's layout tags against the base branch
+        # spec/journal.md 9.4 (JOURNAL-STEP1 D-jstep1-5): a struct the journal saves as bytes changed its tag only
+        # with a decoder of the old layout, or with the layout-break label and a linked owner decision. Every
+        # build's ctest (layout_tags_current) checks the committed header is the generated one.
+        if: env.SKIP != 'true' && matrix.name == 'plain' && github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.base_ref }}
+          GZ_LAYOUT_BREAK: ${{ contains(github.event.pull_request.labels.*.name, 'layout-break') && '1' || '0' }}
+        run: |
+          git fetch --no-tags --depth=1 origin "+refs/heads/$BASE:refs/remotes/origin/$BASE"
+          python3 -I tools/check-layout-tags.py --base-ref "origin/$BASE" --cc clang-18 \
+            -I build/_deps/secp256k1-zkp-src/include
       - name: The exit mutation list ran here
         # The MSan build no longer defines exit_mutants (core/exit/CMakeLists.txt);
         # this un-instrumented build, with "build (OFF)", is where it must run.

@@ -19,10 +19,15 @@ typedef enum {
     GZ_ERR_CORRUPT,         /* storage does not hold the journal the contract describes */
     GZ_WAITING,             /* not an error: nothing can be done until one of the node's
                                batches is confirmed; nothing was appended (node.h) */
-    GZ_ERR_BUG              /* the composite node caught one of its engines breaking a rule
+    GZ_ERR_BUG,             /* the composite node caught one of its engines breaking a rule
                                it checks (a timer id too large, a broadcast from the wrong
                                engine, a bracket or re-entry check in a test build): a bug,
                                fatal for the node (node.h) */
+    GZ_ERR_VERSION          /* storage holds a record another version of Gazpacho wrote (a
+                               snapshot of another layout or length, JOURNAL-STEP1.md 3):
+                               not corruption, and never remedied by a restore; the start
+                               stops (version_mismatch) and the version that wrote it
+                               still opens it */
 } gz_status_t;
 
 /* Identifier of one save batch. Issued by the runner, never by a node, and
