@@ -6,7 +6,7 @@ Sizes (vbytes), from spec/exit.md 4.2, 5.9, spec/channel.md 6.4 and the solo-lea
   T (today's tree): tree vbytes per member about 416 (T1-4: 1,665 / 4) to 432 (16: 6,913 / 16);
      taken as 430 for 23 and 64 members [R]; the deepest path at T1-4 is 625 vB of tree
      transactions; 64 members 6 tree transactions on a path.
-  Solo (PR #295): T1-4 tree 501 vB (167 x 3); path 2 transactions (334 vB);
+  Solo (PR #309): T1-4 tree 501 vB (167 x 3); path 2 transactions (334 vB);
      64 members about 84 vB per member (21 four-output nodes of 253 vB) [R].
   Commitment V_cm(1) = 240 vB (channel.md 6.4).  HTLC-success V_htlc = 180 vB (assumed, V-CH-14 owed).
   Channel payout 125 vB (P(R) = 125 R + 240).
