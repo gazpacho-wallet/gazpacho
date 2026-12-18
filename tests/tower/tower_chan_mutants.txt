@@ -75,7 +75,7 @@ f21-decode-cap ## core/tower/chan.c ## if (n > GZ_TWM_MAX_ENTRIES || n > cap || 
 f23-decode-size ## core/tower/chan.c ## if (len != gz_twc_copy_size() || len < COPY_HEAD ## if (len < COPY_HEAD
 f24-decode-padzero ## core/tower/chan.c ## if (pt[i]) goto bad;\n    if (!copy_ok ## if (0) goto bad;\n    if (!copy_ok
 f25-decode-no-check ## core/tower/chan.c ## if (!copy_ok(out, rec, pe)) goto bad; ## (void)copy_ok(out, rec, pe);
-f26-open-ref ## core/tower/chan.c ## out, entries, cap, rec, pe) != 0 ||\n        memcmp(out->bk.ref, ref, 8) != 0) { ## out, entries, cap, rec, pe) != 0) {
+f26-open-ref ## core/tower/chan.c ## memcmp(out->bk.ref, ref, 8) != 0 || out->bk.highest != i) { ## out->bk.highest != i) {
 f27-open-key ## core/tower/chan.c ## copy_th("gazpacho/folder-copy-key", root, folder_id, ref, i, key); ## copy_th("gazpacho/folder-copy-key", root, folder_id, ref, 0, key);
 # the tally
 t01-tally-ref ## core/tower/chan.c ## if (memcmp(items[i].bk.ref, ref, 8) != 0 || ## if (
@@ -108,3 +108,11 @@ f31-folder-id-bound ## core/tower/chan.c ## k >= GZ_TWC_FOLDERS_MAX) return -1; 
 f32-folder-id-root ## core/tower/chan.c ## memcpy(pre, root, 32);\n    put(pre + 32, k, 4); ## memset(pre, 0, 32);\n    put(pre + 32, k, 4);
 f34-size-round ## core/tower/chan.c ## return (used + 1023u) / 1024u * 1024u; ## return gz_twm_pad_size(used);
 f35-size-pen ## core/tower/chan.c ## pen = 128u + (size_t)GZ_CH_MAX_PENALTY * 112u + blob; ## pen = blob;
+# an item's counter is its state's commitment number (fix round 2, rev327a R1-M1)
+f36-seal-counter ## core/tower/chan.c ## if (c->bk.highest != i) return -1; ## (void)0;
+f37-seal-counter-below ## core/tower/chan.c ## if (c->bk.highest != i) return -1; ## if (c->bk.highest > i) return -1;
+f38-open-counter ## core/tower/chan.c ## memcmp(out->bk.ref, ref, 8) != 0 || out->bk.highest != i) { ## memcmp(out->bk.ref, ref, 8) != 0) {
+f39-open-counter-below ## core/tower/chan.c ## memcmp(out->bk.ref, ref, 8) != 0 || out->bk.highest != i) { ## memcmp(out->bk.ref, ref, 8) != 0 || out->bk.highest > i) {
+t21-tally-counter ## core/tower/chan.c ## if (items[i].bk.highest != item_i[i]) goto bad; ## (void)0;
+t22-tally-counter-below ## core/tower/chan.c ## if (items[i].bk.highest != item_i[i]) goto bad; ## if (items[i].bk.highest > item_i[i]) goto bad;
+t23-tally-counters-null ## core/tower/chan.c ## (n_items && (!items || !item_i)) ## (n_items && !items)

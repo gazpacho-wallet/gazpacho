@@ -801,6 +801,7 @@ typedef struct {
     gz_che_record_t rec[MAXR];
     gz_chpf_entry_t pe[MAXR];
     gz_twm_secret_entry ent[MAXR][MAXR];
+    uint64_t at[MAXR];       /* the counter each item was read under */
     size_t n_items;
 } restored_t;
 
@@ -827,6 +828,7 @@ static int read_item(const uint8_t root[32], const uint8_t fid[32], const uint8_
         gz_twc_copy_open(root, fid, ref, i, f->blob, f->len, &R->item[k], R->ent[k], MAXR, &R->rec[k], &R->pe[k],
                          &R->pt[k]) != 0)
         return 0;
+    R->at[k] = i;
     R->n_items++;
     return 1;
 }
@@ -857,7 +859,7 @@ static void restore(const uint8_t root[32], restored_t *R)
         R->n_fb = (size_t)i;
         gz_twc_ref(&REC, ref);
         if (R->live && R->live->n_chan >= 1) memcpy(ref, R->live->chan[0].ref, 8);
-        for (i = 0, missing = 0; missing < 8 && R->n_items < MAXR; i++) missing = read_item(root, fid, ref, i, R) ? 0 : missing + 1;
+        for (i = 0, missing = 0; missing < GZ_TWC_ITEM_GAP && R->n_items < MAXR; i++) missing = read_item(root, fid, ref, i, R) ? 0 : missing + 1;
         if (R->live || R->n_items) {
             R->k = k;
             return;
@@ -905,7 +907,7 @@ static int tally_ack(const restored_t *R, uint64_t *through, gz_chc_why_t *why)
     int any = 0;
     need_of(&need);
     gz_twc_ref(&REC, ref);
-    if (gz_twc_tally(ref, R->fb, R->n_fb, R->item, R->n_items, rn, MAXR * MAXR, pn, MAXR, &copy) != 0) return -1;
+    if (gz_twc_tally(ref, R->fb, R->n_fb, R->item, R->at, R->n_items, rn, MAXR * MAXR, pn, MAXR, &copy) != 0) return -1;
     copy.off_device = 1;
     copy.synced = 1;
     *why = gz_chc_ack(&need, &copy, &any, through);
@@ -1099,6 +1101,88 @@ static void folder_copy(void)
     folder_clear();
 }
 
+/* An item sealed for its state under counter i whatever that is, the
+ * writer's checks bypassed: 2.4.2's derivation, by hand. */
+static void hand_seal(const uint8_t fid[32], uint64_t i, const gz_twc_copy *c, uint8_t **blob, size_t *len,
+                      uint8_t loc[16])
+{
+    static uint8_t ipt[1u << 16];
+    uint8_t pre[32 + 33 + 8 + 8], key[32], ref[8];
+    size_t il = 0, b;
+    *blob = NULL;
+    *len = 0;
+    CHECK(gz_twc_copy_encode(c, ipt, sizeof ipt, &il) == 0);
+    gz_twc_ref(&REC, ref);
+    memcpy(pre, ROOT, 32);
+    gz_twc_folder_key(fid, pre + 32);
+    memcpy(pre + 65, ref, 8);
+    for (b = 0; b < 8; b++) pre[73 + b] = (uint8_t)(i >> (56 - 8 * b));
+    gz_tw_tagged("gazpacho/folder-copy-key", pre, sizeof pre, key);
+    gz_twc_copy_locator(ROOT, fid, ref, i, loc);
+    if (!il || !(*blob = malloc(il + 16u))) return;
+    gz_tw_seal_zero(key, ipt, il, *blob);
+    *len = il + 16u;
+}
+
+/* rev327a R1-M1: an item's counter is its state's commitment number. A
+ * writer whose counter drifts puts state 0 at counter 0 and state n at
+ * n + GZ_TWC_ITEM_GAP: a seed-only restore stops after counters 1 to 8 and
+ * finds one item, so the folder must not count past state 0. The writer
+ * refuses such a counter, the reader refuses such an item, and the tally
+ * refuses an item read under another counter. */
+static void counter_bound(void)
+{
+    static restored_t R;
+    static uint8_t enc[GZ_CHPF_MAX_ENTRY];
+    uint8_t fixed[GZ_TWC_FIXED_LEN], fid[32], fkey[33], loc[16], ref[8], *blob;
+    uint64_t through = 0, at[MAXR], acked = GZ_CHE_NONE;
+    gz_chc_why_t why;
+    size_t len, el, first, n;
+    uint32_t s;
+    CHECK(make_held());
+    memset(ROOT, 0x52, 32);
+    CHECK(gz_twc_folder_id(ROOT, 0, fid) == 0);
+    gz_twc_folder_key(fid, fkey);
+    gz_twc_ref(&REC, ref);
+    WROTE_J = -1;
+    write_fb(fkey, 0, 1, 0);
+    for (s = 0; s < NENT; s++) {
+        gz_che_record_t r = REC;
+        gz_twc_copy c;
+        at[s] = s ? s + GZ_TWC_ITEM_GAP : 0;
+        r.revoked_high = s;
+        n = gz_twc_unacked(SEC, s + 1u, acked, &first);
+        if (n > GZ_TWC_COPY_ENTRIES) first += n - GZ_TWC_COPY_ENTRIES, n = GZ_TWC_COPY_ENTRIES;
+        memset(&c, 0, sizeof c);
+        CHECK(gz_twc_backup(&r, FACTORY, SEC + first, n, fixed, &c.bk) == 0);
+        CHECK(gz_chpf_encode(&ENT[s], enc, sizeof enc, &el) == GZ_CHPF_OK);
+        c.pen = enc;
+        c.pen_len = el;
+        blob = NULL;
+        /* the writer: only under the state's own counter */
+        CHECK((gz_twc_copy_seal(ROOT, fid, at[s], &c, &blob, &len, loc) == 0) == (s == 0));
+        CHECK((blob != NULL) == (s == 0));
+        free(blob);
+        hand_seal(fid, at[s], &c, &blob, &len, loc);
+        if (blob) folder_put(loc, blob, len);
+        acked = s;
+    }
+    /* the writer's read-back by its journaled counters: only item 0 opens */
+    memset(&R, 0, sizeof R);
+    CHECK(read_fb(ROOT, fkey, 0, &R) == 1);
+    R.n_fb = 1;
+    for (s = 0; s < NENT; s++) CHECK(read_item(ROOT, fid, ref, at[s], &R) == (s == 0));
+    CHECK(R.n_items == 1);
+    CHECK(tally_ack(&R, &through, &why) == 1 && why == GZ_CHC_COUNTS && through == 0);
+    restored_free(&R);
+    /* the seed-only restore: the same one item, the same count */
+    restore(ROOT, &R);
+    CHECK(R.k == 0 && R.live && R.n_items == 1);
+    CHECK(tally_ack(&R, &through, &why) == 1 && why == GZ_CHC_COUNTS && through == 0);
+    restored_free(&R);
+    folder_clear();
+}
+
 /* ---- 4. the copy item's decoder, and the tally's refusals ---- */
 
 static void copy_refusals(void)
@@ -1220,26 +1304,27 @@ static void copy_refusals(void)
     /* sealed: its own key; another ref, counter or folder does not open it */
     memset(ROOT, 0x52, 32);
     CHECK(gz_twc_folder_id(ROOT, 0, FID) == 0);
-    CHECK(gz_twc_copy_seal(ROOT, FID, 9, &c, &blob, &len, loc) == 0);
+    CHECK(gz_twc_copy_seal(ROOT, FID, s + 1u, &c, &blob, &len, loc) != 0 && !blob);   /* only under its state */
+    CHECK(gz_twc_copy_seal(ROOT, FID, s, &c, &blob, &len, loc) == 0);
     gz_twc_ref(&REC, ref);
-    gz_twc_copy_locator(ROOT, FID, ref, 9, loc2);
+    gz_twc_copy_locator(ROOT, FID, ref, s, loc2);
     CHECK(memcmp(loc, loc2, 16) == 0);
     ref[7] ^= 1;   /* another channel, the same counter */
-    gz_twc_copy_locator(ROOT, FID, ref, 9, loc2);
+    gz_twc_copy_locator(ROOT, FID, ref, s, loc2);
     CHECK(memcmp(loc, loc2, 16) != 0);
     ref[7] ^= 1;
     /* not the tower's backup-blob locator or key for the same folder key, ref and counter */
     gz_twc_folder_key(FID, fkey);
     CHECK(fkey[0] == 0 && memcmp(fkey + 1, FID, 32) == 0);
-    gz_tw_backup_locator(ROOT, fkey, ref, 9, loc2);
+    gz_tw_backup_locator(ROOT, fkey, ref, s, loc2);
     CHECK(memcmp(loc, loc2, 16) != 0);
     {
         gz_twm_bk bk;
         uint8_t *bpt = NULL;
-        CHECK(gz_twm_bk_open(ROOT, fkey, ref, 9, blob, len, &bk, got, MAXR, &bpt) != 0);
+        CHECK(gz_twm_bk_open(ROOT, fkey, ref, s, blob, len, &bk, got, MAXR, &bpt) != 0);
         free(bpt);
     }
-    CHECK(gz_twc_copy_open(ROOT, FID, ref, 9, blob, len, &back, got, MAXR, &rec, &pe, &opt) == 0 && opt);
+    CHECK(gz_twc_copy_open(ROOT, FID, ref, s, blob, len, &back, got, MAXR, &rec, &pe, &opt) == 0 && opt);
     free(opt);
     opt = NULL;
     {
@@ -1260,25 +1345,26 @@ static void copy_refusals(void)
         memcpy(pre + 32, fkey, 33);
         memcpy(pre + 65, ref, 8);
         memset(pre + 73, 0, 8);
-        pre[80] = 9;
+        pre[80] = (uint8_t)s;
         gz_tw_tagged("gazpacho/folder-copy-key", pre, sizeof pre, key);
         gz_tw_seal_zero(key, ipt, il, iblob);
-        CHECK(gz_twc_copy_open(ROOT, FID, ref, 9, iblob, il + 16u, &back, got, MAXR, &rec, &pe, &opt) != 0 && !opt);
+        CHECK(gz_twc_copy_open(ROOT, FID, ref, s, iblob, il + 16u, &back, got, MAXR, &rec, &pe, &opt) != 0 && !opt);
         free(opt);
         opt = NULL;
     }
-    CHECK(gz_twc_copy_open(ROOT, FID, ref, 8, blob, len, &back, got, MAXR, &rec, &pe, &opt) != 0 && !opt);
+    CHECK(gz_twc_copy_open(ROOT, FID, ref, s + 1u, blob, len, &back, got, MAXR, &rec, &pe, &opt) != 0 && !opt);
     ref[7] ^= 1;
-    CHECK(gz_twc_copy_open(ROOT, FID, ref, 9, blob, len, &back, got, MAXR, &rec, &pe, &opt) != 0 && !opt);
+    CHECK(gz_twc_copy_open(ROOT, FID, ref, s, blob, len, &back, got, MAXR, &rec, &pe, &opt) != 0 && !opt);
     ref[7] ^= 1;
     FID[5] ^= 1;
-    CHECK(gz_twc_copy_open(ROOT, FID, ref, 9, blob, len, &back, got, MAXR, &rec, &pe, &opt) != 0 && !opt);
+    CHECK(gz_twc_copy_open(ROOT, FID, ref, s, blob, len, &back, got, MAXR, &rec, &pe, &opt) != 0 && !opt);
     FID[5] ^= 1;
     free(blob);
     /* the tally: an item of another channel, arrays too short */
     {
         static gz_twm_fb fbs[3];
         gz_twc_copy two[2];
+        uint64_t ti[2] = {s, s};
         gz_chc_need_t need;
         uint8_t ref2[8];
         need_of(&need);
@@ -1288,16 +1374,21 @@ static void copy_refusals(void)
         two[0] = c;
         two[1] = c;
         two[1].bk.ref[7] ^= 1;
-        CHECK(gz_twc_tally(ref, NULL, 0, two, 2, rn, MAXR, pn, MAXR, &copy) != 0);
-        CHECK(gz_twc_tally(ref2, NULL, 0, two + 1, 1, rn, MAXR, pn, MAXR, &copy) == 0);
-        CHECK(gz_twc_tally(ref2, NULL, 0, two, 1, rn, MAXR, pn, MAXR, &copy) != 0);   /* every item, the asked ref */
+        CHECK(gz_twc_tally(ref, NULL, 0, two, ti, 2, rn, MAXR, pn, MAXR, &copy) != 0);
+        CHECK(gz_twc_tally(ref2, NULL, 0, two + 1, ti + 1, 1, rn, MAXR, pn, MAXR, &copy) == 0);
+        CHECK(gz_twc_tally(ref2, NULL, 0, two, ti, 1, rn, MAXR, pn, MAXR, &copy) != 0);   /* every item, the asked ref */
         two[1] = c;
-        CHECK(gz_twc_tally(ref, NULL, 0, two, 2, rn, 1, pn, MAXR, &copy) != 0);
-        two[1].bk.highest = s + 1u;   /* a second state: two penalty-file entries */
-        CHECK(gz_twc_tally(ref, NULL, 0, two, 2, rn, MAXR, pn, 1, &copy) != 0);
-        CHECK(gz_twc_tally(ref, NULL, 0, two, 2, rn, MAXR, pn, 2, &copy) == 0 && copy.n_penalty == 2);
+        CHECK(gz_twc_tally(ref, NULL, 0, two, ti, 2, rn, 1, pn, MAXR, &copy) != 0);
+        two[1].bk.highest = s + 1u;   /* a second state: two penalty-file entries ... */
+        CHECK(gz_twc_tally(ref, NULL, 0, two, ti, 2, rn, MAXR, pn, 2, &copy) != 0);   /* ... read under s */
+        ti[1] = s + 1u;
+        CHECK(gz_twc_tally(ref, NULL, 0, two, ti, 2, rn, MAXR, pn, 1, &copy) != 0);
+        CHECK(gz_twc_tally(ref, NULL, 0, two, ti, 2, rn, MAXR, pn, 2, &copy) == 0 && copy.n_penalty == 2);
         two[1] = c;
-        CHECK(gz_twc_tally(ref, NULL, 0, two, 2, rn, MAXR, pn, MAXR, &copy) == 0);
+        CHECK(gz_twc_tally(ref, NULL, 0, two, ti, 2, rn, MAXR, pn, MAXR, &copy) != 0);   /* s read under s + 1 */
+        CHECK(gz_twc_tally(ref, NULL, 0, two, NULL, 2, rn, MAXR, pn, MAXR, &copy) != 0); /* no counters */
+        ti[1] = s;
+        CHECK(gz_twc_tally(ref, NULL, 0, two, ti, 2, rn, MAXR, pn, MAXR, &copy) == 0);
         CHECK(copy.n_record == 2 && rn[0] == 2 && rn[1] == 3 && copy.n_penalty == 1 && pn[0] == s);
         CHECK(!copy.has_payouts && !copy.has_leaf && !copy.off_device && !copy.synced && !copy.failed);
         /* the factory blobs: the payouts of the lowest live j listing the channel, with no gap below */
@@ -1305,47 +1396,47 @@ static void copy_refusals(void)
         fbs[0].j = 0, fbs[0].status = GZ_TWM_FB_LIVE, fbs[0].held = HELDREC, fbs[0].held_len = HELDLEN;
         fbs[0].n_chan = 1;
         memcpy(fbs[0].chan[0].ref, ref, 8);
-        CHECK(gz_twc_tally(ref, fbs, 1, two, 1, rn, MAXR, pn, MAXR, &copy) == 0 && copy.has_payouts && copy.has_leaf);
+        CHECK(gz_twc_tally(ref, fbs, 1, two, ti, 1, rn, MAXR, pn, MAXR, &copy) == 0 && copy.has_payouts && copy.has_leaf);
         CHECK(memcmp(copy.payouts_hash, need.payouts_hash, 32) == 0 && memcmp(copy.leaf_txid, need.leaf_txid, 32) == 0);
         fbs[0].held_len = HELDLEN - 1u;   /* cut short: hashed, no leaf */
-        CHECK(gz_twc_tally(ref, fbs, 1, two, 1, rn, MAXR, pn, MAXR, &copy) == 0 && copy.has_payouts && !copy.has_leaf);
+        CHECK(gz_twc_tally(ref, fbs, 1, two, ti, 1, rn, MAXR, pn, MAXR, &copy) == 0 && copy.has_payouts && !copy.has_leaf);
         fbs[0].held_len = 0;              /* live with no record: none */
-        CHECK(gz_twc_tally(ref, fbs, 1, two, 1, rn, MAXR, pn, MAXR, &copy) == 0 && !copy.has_payouts);
+        CHECK(gz_twc_tally(ref, fbs, 1, two, ti, 1, rn, MAXR, pn, MAXR, &copy) == 0 && !copy.has_payouts);
         fbs[0].held_len = HELDLEN;
-        CHECK(gz_twc_tally(ref2, fbs, 1, NULL, 0, rn, MAXR, pn, MAXR, &copy) == 0 && !copy.has_payouts); /* not listed */
+        CHECK(gz_twc_tally(ref2, fbs, 1, NULL, NULL, 0, rn, MAXR, pn, MAXR, &copy) == 0 && !copy.has_payouts); /* not listed */
         fbs[0].n_chan = 2;                /* listed second */
         memcpy(fbs[0].chan[1].ref, ref2, 8);
-        CHECK(gz_twc_tally(ref2, fbs, 1, NULL, 0, rn, MAXR, pn, MAXR, &copy) == 0 && copy.has_payouts);
+        CHECK(gz_twc_tally(ref2, fbs, 1, NULL, NULL, 0, rn, MAXR, pn, MAXR, &copy) == 0 && copy.has_payouts);
         fbs[0].n_chan = 1;
         fbs[0].j = 1;                     /* a blob that is not its j's */
-        CHECK(gz_twc_tally(ref, fbs, 1, two, 1, rn, MAXR, pn, MAXR, &copy) == 0 && !copy.has_payouts);
+        CHECK(gz_twc_tally(ref, fbs, 1, two, ti, 1, rn, MAXR, pn, MAXR, &copy) == 0 && !copy.has_payouts);
         /* j = 0 missing, the live blob at j = 1: a gap */
         fbs[1] = fbs[0];
         memset(&fbs[0], 0, sizeof fbs[0]);
-        CHECK(gz_twc_tally(ref, fbs, 2, two, 1, rn, MAXR, pn, MAXR, &copy) == 0 && !copy.has_payouts);
+        CHECK(gz_twc_tally(ref, fbs, 2, two, ti, 1, rn, MAXR, pn, MAXR, &copy) == 0 && !copy.has_payouts);
         fbs[0].status = 7;                /* neither live nor a tombstone */
-        CHECK(gz_twc_tally(ref, fbs, 2, two, 1, rn, MAXR, pn, MAXR, &copy) == 0 && !copy.has_payouts);
+        CHECK(gz_twc_tally(ref, fbs, 2, two, ti, 1, rn, MAXR, pn, MAXR, &copy) == 0 && !copy.has_payouts);
         fbs[0].status = GZ_TWM_FB_ENDED;  /* a tombstone below: it counts */
-        CHECK(gz_twc_tally(ref, fbs, 2, two, 1, rn, MAXR, pn, MAXR, &copy) == 0 && copy.has_payouts);
+        CHECK(gz_twc_tally(ref, fbs, 2, two, ti, 1, rn, MAXR, pn, MAXR, &copy) == 0 && copy.has_payouts);
         CHECK(memcmp(copy.payouts_hash, need.payouts_hash, 32) == 0);
-        CHECK(gz_twc_tally(ref, fbs, 1, two, 1, rn, MAXR, pn, MAXR, &copy) == 0 && !copy.has_payouts); /* not read back */
+        CHECK(gz_twc_tally(ref, fbs, 1, two, ti, 1, rn, MAXR, pn, MAXR, &copy) == 0 && !copy.has_payouts); /* not read back */
         /* two live blobs listing the channel: the lower one's */
         fbs[2] = fbs[1];
         fbs[2].j = 2;
         fbs[2].held_len = HELDLEN - 1u;
-        CHECK(gz_twc_tally(ref, fbs, 3, two, 1, rn, MAXR, pn, MAXR, &copy) == 0 && copy.has_payouts && copy.has_leaf &&
+        CHECK(gz_twc_tally(ref, fbs, 3, two, ti, 1, rn, MAXR, pn, MAXR, &copy) == 0 && copy.has_payouts && copy.has_leaf &&
               memcmp(copy.payouts_hash, need.payouts_hash, 32) == 0);
         /* a tombstone is never the payouts, whatever it carries */
         fbs[2] = fbs[1];
         fbs[2].j = 2;
         fbs[1].status = GZ_TWM_FB_ENDED;
         fbs[1].held_len = HELDLEN - 1u;
-        CHECK(gz_twc_tally(ref, fbs, 3, two, 1, rn, MAXR, pn, MAXR, &copy) == 0 && copy.has_payouts && copy.has_leaf);
+        CHECK(gz_twc_tally(ref, fbs, 3, two, ti, 1, rn, MAXR, pn, MAXR, &copy) == 0 && copy.has_payouts && copy.has_leaf);
         fbs[1] = fbs[2];
         fbs[1].j = 1;
         /* a gap above the live blob does not matter */
         memset(&fbs[2], 0, sizeof fbs[2]);
-        CHECK(gz_twc_tally(ref, fbs, 3, two, 1, rn, MAXR, pn, MAXR, &copy) == 0 && copy.has_payouts);
+        CHECK(gz_twc_tally(ref, fbs, 3, two, ti, 1, rn, MAXR, pn, MAXR, &copy) == 0 && copy.has_payouts);
     }
 }
 
@@ -1362,6 +1453,7 @@ int main(void)
         RUN_COUNTED(backup_blobs);
         RUN_COUNTED(folder_copy);
         RUN_COUNTED(copy_refusals);
+        RUN_COUNTED(counter_bound);
     }
     sim_free(&S);
     free(ENT);

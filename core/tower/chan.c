@@ -241,6 +241,12 @@ void gz_twc_folder_key(const uint8_t folder_id[32], uint8_t key[GZ_TW_TOWER_KEY_
     memcpy(key + 1, folder_id, 32);
 }
 
+/* D-sl2b7-6: an entry is lost from a folder only when the next
+ * GZ_TWC_COPY_ENTRIES items are all missing, past which a restore's scan
+ * has already stopped; that holds only while the cap is at least the scan's
+ * stopping point (watchtower.md 2.4.2, rev327a R1-N1). */
+_Static_assert(GZ_TWC_COPY_ENTRIES >= GZ_TWC_ITEM_GAP, "an item carries at least the restore's stopping point of entries");
+
 #define COPY_HEAD (1u + 8u + 32u + 4u + 2u)   /* version, ref, factory_id, channel, fixed_len */
 
 size_t gz_twc_copy_size(void)
@@ -384,6 +390,8 @@ int gz_twc_copy_seal(const uint8_t root[32], const uint8_t folder_id[32], uint64
     if (blob) *blob = NULL;
     if (len) *len = 0;
     if (!root || !folder_id || !c || !blob || !len || !loc) return -1;
+    /* the item of state n only under counter n, which a restore's scan reaches (rev327a R1-M1) */
+    if (c->bk.highest != i) return -1;
     cap = gz_twc_copy_size();
     if (!cap || !(pt = malloc(cap))) return -1;
     if (gz_twc_copy_encode(c, pt, cap, &pl) != 0 || !(*blob = malloc(pl + GZ_TW_TAG_LEN))) {
@@ -410,10 +418,11 @@ int gz_twc_copy_open(const uint8_t root[32], const uint8_t folder_id[32], const 
     if (!root || !folder_id || !ref || !blob || !out || len < GZ_TW_TAG_LEN || !(*pt = malloc(len))) return -1;
     copy_th("gazpacho/folder-copy-key", root, folder_id, ref, i, key);
     /* an item of another ref is under another key: it does not open; and
-     * one that names another ref is refused (2.4's reader) */
+     * one that names another ref is refused (2.4's reader), as is one
+     * whose state is not its counter (rev327a R1-M1) */
     if (gz_tw_open_zero(key, blob, len, *pt) != 0 ||
         gz_twc_copy_decode(*pt, len - GZ_TW_TAG_LEN, out, entries, cap, rec, pe) != 0 ||
-        memcmp(out->bk.ref, ref, 8) != 0) {
+        memcmp(out->bk.ref, ref, 8) != 0 || out->bk.highest != i) {
         sodium_memzero(key, sizeof key);
         sodium_memzero(*pt, len);
         free(*pt);
@@ -460,16 +469,17 @@ static const gz_twm_fb *counting_fb(const uint8_t ref[8], const gz_twm_fb *fbs, 
     return NULL;
 }
 
-int gz_twc_tally(const uint8_t ref[8], const gz_twm_fb *fbs, size_t n_fb, const gz_twc_copy *items, size_t n_items,
-                 uint64_t *record_n, size_t rcap, uint64_t *penalty_n, size_t pcap, gz_chc_copy_t *out)
+int gz_twc_tally(const uint8_t ref[8], const gz_twm_fb *fbs, size_t n_fb, const gz_twc_copy *items,
+                 const uint64_t *item_i, size_t n_items, uint64_t *record_n, size_t rcap, uint64_t *penalty_n, size_t pcap, gz_chc_copy_t *out)
 {
     size_t i, k, nr = 0, np = 0;
     const gz_twm_fb *fb;
     if (!out) return -1;
     memset(out, 0, sizeof *out);
-    if (!ref || (n_items && !items) || (n_fb && !fbs)) return -1;
+    if (!ref || (n_items && (!items || !item_i)) || (n_fb && !fbs)) return -1;
     for (i = 0; i < n_items; i++) {
         if (memcmp(items[i].bk.ref, ref, 8) != 0 || (items[i].bk.n && !items[i].bk.e)) goto bad;
+        if (items[i].bk.highest != item_i[i]) goto bad;   /* read under another counter (rev327a R1-M1) */
         for (k = 0; k < items[i].bk.n; k++) {
             if (nr == rcap || !record_n) goto bad;
             record_n[nr++] = items[i].bk.e[k].number;

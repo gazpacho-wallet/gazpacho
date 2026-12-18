@@ -139,6 +139,13 @@ typedef struct gz_twc_copy {
  * has not acknowledged, its own (highest) last. */
 #define GZ_TWC_COPY_ENTRIES 8u
 
+/* A seed-only restore reads a channel's items by counter from i = 0 and
+ * stops once this many in a row are missing (watchtower.md 2.4.2). An entry
+ * k is lost from a folder only when items k to k + GZ_TWC_COPY_ENTRIES - 1
+ * are all missing, so the cap above must stay at least this stopping point
+ * (D-sl2b7-6): chan.c checks it at compile time. */
+#define GZ_TWC_ITEM_GAP 8u
+
 /* Every item's plaintext is this size, whatever was in flight (D-sl2b7-3,
  * [OPTIONS]): the fullest state's item with GZ_TWC_COPY_ENTRIES entries,
  * the penalty-file entry bounded through gz_ch_state_blob_size, rounded up
@@ -162,14 +169,15 @@ int gz_twc_copy_decode(const uint8_t *pt, size_t len, gz_twc_copy *out, gz_twm_s
 /* Sealed with the zero nonce under
  *   key_i     = TH("gazpacho/folder-copy-key",     backup_root ‖ folder_key ‖ ref ‖ u64(i))
  *   locator_i = TH("gazpacho/folder-copy-locator", backup_root ‖ folder_key ‖ ref ‖ u64(i))[0..16]
- * i the channel's backup counter (2.4). *blob is malloc'd. */
+ * i the channel's backup counter (2.4), which is the state's commitment
+ * number: seal refuses an item whose highest is not i. *blob is malloc'd. */
 void gz_twc_copy_locator(const uint8_t root[32], const uint8_t folder_id[32], const uint8_t ref[8], uint64_t i,
                          uint8_t loc[GZ_TW_LOCATOR_LEN]);
 int gz_twc_copy_seal(const uint8_t root[32], const uint8_t folder_id[32], uint64_t i, const gz_twc_copy *c,
                      uint8_t **blob, size_t *len, uint8_t loc[GZ_TW_LOCATOR_LEN]);
 /* Opens and decodes (as gz_twc_copy_decode) an item read under locator_i of
- * channel ref; -1 when it does not authenticate or decode, or its ref is
- * not `ref`. *pt is malloc'd and holds what out points into. */
+ * channel ref; -1 when it does not authenticate or decode, its ref is
+ * not `ref`, or its highest is not i (rev327a R1-M1). *pt is malloc'd and holds what out points into. */
 int gz_twc_copy_open(const uint8_t root[32], const uint8_t folder_id[32], const uint8_t ref[8], uint64_t i,
                      const uint8_t *blob, size_t len, gz_twc_copy *out, gz_twm_secret_entry *entries, size_t cap,
                      gz_che_record_t *rec, gz_chpf_entry_t *pe, uint8_t **pt);
@@ -179,7 +187,9 @@ int gz_twc_copy_open(const uint8_t root[32], const uint8_t folder_id[32], const 
  *   fbs    the folder's factory blobs read back for j = 0 .. n_fb - 1, in
  *          order, each as gz_twm_fb_open decoded it; a j read as missing
  *          is all zero (status 0)
- *   items  the copy items read back for ref
+ *   items  the copy items read back for ref, item_i[k] the counter
+ *          items[k] was read under, which must be its highest: a seed-only
+ *          restore reads by counter, so an item elsewhere is not restorable
  * The payouts are those of the lowest j whose blob is live and lists ref,
  * and only when every lower j was read back as a blob or a tombstone (2.4.1:
  * a seed-only restore stops at a gap, so a blob above one is not
@@ -191,9 +201,9 @@ int gz_twc_copy_open(const uint8_t root[32], const uint8_t folder_id[32], const 
  * penalty-file entries), each ascending without repeats, in the caller's
  * arrays of rcap and pcap. The copy's own state (off_device, synced,
  * failed) is the caller's and is left 0. -1 when an item is of another ref
- * or an array is short. */
-int gz_twc_tally(const uint8_t ref[8], const gz_twm_fb *fbs, size_t n_fb, const gz_twc_copy *items, size_t n_items,
-                 uint64_t *record_n, size_t rcap, uint64_t *penalty_n, size_t pcap, gz_chc_copy_t *out);
+ * or was read under a counter other than its highest, or an array is short. */
+int gz_twc_tally(const uint8_t ref[8], const gz_twm_fb *fbs, size_t n_fb, const gz_twc_copy *items,
+                 const uint64_t *item_i, size_t n_items, uint64_t *record_n, size_t rcap, uint64_t *penalty_n, size_t pcap, gz_chc_copy_t *out);
 
 #ifdef __cplusplus
 }
