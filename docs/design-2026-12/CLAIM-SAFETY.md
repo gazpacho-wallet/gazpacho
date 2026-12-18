@@ -1,6 +1,6 @@
 # Claim safety: an incoming payment a thieving host cannot keep, for a member with no coin
 
-Design study, **draft 3**, 2026-12-17 (job claimsafe; fix round 1 answered reviews revcsa and revcsb, section 15; fix round 2 answers their re-checks, section 16; 2026-12-18: 9.6 (b′) brings payers' lock to the ≈ 380 the re-check asked for, matching 1.4). **SAFE lane, documents only.** No spec text changed. Proposed, for review and the owner.
+Design study, **draft 3.2**, 2026-12-18 (job claimsafe; fix round 1 answered reviews revcsa and revcsb, section 15; fix round 2 answers their re-checks, section 16; draft 3.1, 2026-12-18: 9.6 (b′) brings payers' lock near the ≈ 380 the re-check asked for; draft 3.2 answers their third re-checks, section 17). **SAFE lane, documents only.** No spec text changed. Proposed, for review and the owner.
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.**
 
@@ -18,13 +18,13 @@ The owner rejected a trust allowance on 2026-12-17, and asked: "why would we tru
 
 **Draft 2 makes the host go first.** Two small changes do it:
 1. **The member co-signs the host's HTLC-timeout only with input nSequence D** (D = 144 on real factories). BIP 68 then keeps the host from timing out a payment until D blocks after its own commitment confirms, whatever h is. Scripts are unchanged.
-2. **At release the member signs a fee ladder from the payment itself**, for its direct claim on the host's commitment. The rungs double from 0.11 sat/vB up to the whole payment less 330 sat. Each rung carries a BIP 68 lock, so nobody holding the ladder can skip ahead. **At least two towers** and the locked watcher must acknowledge the ladder before the secret goes to the host. The ladder spends only the host's commitment and pays only the member, so it is never a weapon. `exit.md` W2 (no member commitment outside the journal) stays.
+2. **At release the member signs a fee ladder from the payment itself**, for its direct claim on the host's commitment. The rungs rise by half from 0.11 sat/vB, and each by at least the relay rule's minimum step, up to the whole payment less 330 sat (5.1). Each rung carries a BIP 68 lock, so nobody holding the ladder can skip ahead. **At least two towers** and the locked watcher must acknowledge the ladder before the secret goes to the host. The ladder spends only the host's commitment and pays only the member, so it is never a weapon. `exit.md` W2 (no member commitment outside the journal) stays.
 
 **Why that is enough.** Design 2 already pays the member everything at E from a channel output still unspent at E, payments in flight included (`exit.md` 4.4) [C]. So a host that keeps a released payment must close the channel before E. Its only unrevoked commitment then carries the payment. The towers broadcast the ladder, and for D blocks only the member can spend that output (section 1.4).
 
 **Draft 3 closes the two openings the re-checks found** (section 16):
 - **One ladder, one host commitment (R-H1).** The member sends its fulfil before any further `commitment_signed`, and releases only on a quiet channel. So every host commitment it signs after the ladder lacks the payment (6.7).
-- **The member's own commitment stays off chain (R-H2, RC-M1).** While a released, unsettled payment of at least p_min is on it, no automatic path and no default button publishes it. Leaving goes as far as the channel output and waits for the host's commitment or E. Every path in the specs and the code is listed in 1.5.
+- **The member's own commitment stays off chain (R-H2, RC-M1, RC3-M1).** While a released, unsettled payment whose own route is not open is on it (every payment of at least p_min, and a small one with no window left or fees above R/2), no automatic path and no default button publishes it. Leaving goes as far as the channel output and waits for the host's commitment or E. Every path in the specs and the code is listed in 1.5.
 - **Sealed hand-off (R-M1).** The towers get the ladder sealed. The seal follows only after two have acknowledged, and the release counts from the first seal sent (6.1).
 
 **What a thief host can still do** (section 4.4):
@@ -34,15 +34,20 @@ The owner rejected a trust allowance on 2026-12-17, and asked: "why would we tru
 
 **What still depends on something, plainly.**
 1. **One honest, running tower** (or the member's own device online once in D blocks after the host's close). The member picks the towers, and a tower run by the host does not count (`watchtower.md` 7.2).
-2. **Small payments.** The host can wait, until E, for a natural fee stretch in which a small payment's whole value does not pay its 152-vB claim. In 2024–2026 a payment of 10,000 sat was exposed in 17% of 30-day factory lives, 50,000 sat in 5.7%, and 100,000 sat in none. Since 2017 the figures are 37%, 7.1% and 2.5% [M, 4.2]. The member counts payments below a floor p_min in `UNPROTECTED_MAX`: by default max(50,000, twice the recent level), or 150,000 without server history (4.6).
-3. **Time.** A withholding host keeps the payment, and the whole channel balance, out of reach until it closes, at the latest E (1.6): liveness, not money. It can also choose the moment, and so the fee the member's claim pays: at worst about 115,000 sat in 2024–2026 and 212,000 since 2017, never more than the payment, and costing the host more (4.3).
+2. **Small payments.** The host can wait, until E, for a natural fee stretch in which a small payment's whole value does not pay its 152-vB claim. In 2024–2026 a payment of 10,000 sat was exposed in 17% of 30-day factory lives, 50,000 sat in 5.7%, and 100,000 sat in none. Since 2017 the figures are 37%, 7.1% and 2.5% [M, 4.2]. The member counts payments below a floor p_min in `UNPROTECTED_MAX`: by default max(50,000, twice the recent level), or 150,000 without server history (4.6). Under the recommended (b′) most small payments arrive with no own route (9.6). They are held like large ones (1.5), and lost exactly in those stretches.
+3. **p_min looks backward.** It is set from the last 90 days, so in some lives it is below what that life turns out to need. Under the recommended rule that happened in 1.6% of factory lives since 2017 and 3.0% in 2024–2026 (4.6). In those lives a payment between p_min and the life's floor can be waited out like a small one.
+4. **Time.** A withholding host keeps the payment, and the whole channel balance, out of reach until it closes, at the latest E (1.6): liveness, not money.
+5. **The burn the host chooses.** The host picks the moment, and so the fee the member's claim pays: at worst about 115,000 sat in 2024–2026 and 212,000 since 2017, never more than the payment less 330. Near p_min that is most of the payment: about 75% at the 90-day level p_min was set from, and up to p − 330 in a life worse than its history. The host cannot steal it, but the member does not receive it. Doing it costs the host more than it burns (4.3).
 
 **Against ordinary Lightning** (section 11):
-- For payments above p_min the member is as safe as a Lightning receiver holding a coin, without the coin: its bid comes from the payment, and it gets an uncontested window of D blocks.
+- Above the life's floor, a thief cannot keep the payment, as for a Lightning receiver holding a coin, without the coin: its bid comes from the payment.
 - It is safer than Phoenix, whose claim depends on the commitment rate its LSP sets and on being online before the expiry.
-- It is weaker in two places:
-  - the host, not the payment's expiry, chooses when the claim window opens (section 7);
-  - a withholding host can hold the money up to E.
+- It is weaker in five places:
+  - the host, not the payment's expiry, chooses when the claim window opens, and so how much the claim burns (section 7);
+  - a withholding host can hold the money up to E;
+  - p_min misses the life's floor in about 2–3% of lives;
+  - payers lock about 394 blocks on the last two hops (9.6), against 52 to 288 with today's wallets' defaults;
+  - the floor below which a payment is only counted, not enforced, is 50,000 to about 284,000 sat (4.6). A Lightning receiver with a coin enforces any payment worth more than its claim at the market of its own window: about 3,200 sat at 10 sat/vB.
 
 **R is no longer what protects an incoming payment.** It stays a factory term (PR #309 5a) for:
 - the member's own exits;
@@ -112,23 +117,32 @@ Then, case by case, after the member has released and the host withholds its rev
 | Publishes a revoked commitment | The penalty takes everything (the towers hold it today) |
 | Publishes the tree but no commitment, or pins its own commitment | E arrives: as row 1 |
 
-**Pins and cycling on the claim.** The host's commitment is confirmed before the claim enters the mempool. During those D blocks no other spend of the payment output is valid (the revocation path needs a secret only the member holds for a current state). So there is nothing to pin with and nothing to cycle against. Replacing one rung by the next obeys the replacement rules, because each rung raises both the rate and the absolute fee by half, far above the incremental relay fee.
+**Pins and cycling on the claim.** The host's commitment is confirmed before the claim enters the mempool. During those D blocks no other spend of the payment output is valid (the revocation path needs a secret only the member holds for a current state). So there is nothing to pin with and nothing to cycle against. Each rung is a valid replacement of the one before under Bitcoin Core's rules at its current defaults: each raises the rate, and the absolute fee by at least the incremental relay fee times the rung's size (5.1 gives the numbers, and what older nodes do). Package RBF is not involved: the claim's only parent is already confirmed.
 
 **Timelock bribery.** For a miner to skip the claim, it must expect more from the host's timeout D blocks later than from the claim now. During the top-rung half of D the claim pays about p. So the bribe B must satisfy α × B > p for the smallest active miner, which means B > p/α > p, more than the host gains.
 
 **A spike.** The claim enters any block whose clearing rate is at or below its current rung. To deny it, the host must keep every block of the D-block window above the rung of that moment. The top rung alone gives the lower bound: D/2 × 10⁶ × (p − 330)/152 sat. **One spike robs every member whose top-rung rate is below the spike rate.** So it pays only when the victims' payments together exceed its cost: N × p > D/2 × 10⁶ × p/152, that is N > 473,700 members at D = 144, all released and all closed at the same moment. Each of those closes first needs about 300 vB of the host's own transactions confirmed, about 142 full blocks for 473,700 members. **No R appears.**
 
-**What the member must not do: publish its own commitment.** On its own commitment the host's direct timeout has `1 CSV` (script). A member that publishes its own commitment for a released payment re-enters 1.3 items 5 and 6. A host withholding from many members at once can drive them there at a moment it chose, then buy one spike (revcsb R-H2). So for a released, unsettled payment **of at least p_min**, nothing publishes the member's own commitment (1.5). The optional own route of 5.3 is kept only **below p_min**, where the ladder cannot help anyway.
+**What the member must not do: publish its own commitment.** On its own commitment the host's direct timeout has `1 CSV` (script). A member that publishes its own commitment for a released payment re-enters 1.3 items 5 and 6. A host withholding from many members at once can drive them there at a moment it chose, then buy one spike (revcsb R-H2). And for a small payment with less than its window left, the host's direct timeout (`1 CSV` after h) wins outright (revcsa RC3-M1). So for a released, unsettled payment **whose own route is not open**, nothing publishes the member's own commitment (1.5). The optional own route of 5.3 is kept only **below p_min**, and only while it is open: the window left and fees at or below R/2.
 
 **A spike that tops up a natural high (RC-L1).** The bound above assumes a calm market. A host that waits for a natural stretch near a rung only has to lift blocks the rest of the way, and one lift serves every victim below it. The 2× margin in p_min covers natural levels up to half the top rung. Lifting a block from r/2 to r still costs about 10⁶ × r/2, so the victim count stays above about 237,000.
 
-**What it costs the host and payers.** The host must go on chain for a silent member before its own upstream expiry and wait D. So its `cltv_expiry_delta` toward members grows by D. Draft 2's "about one day longer" understated the payers' total lock (revcsa RC-M2). Section 9.6 gives the real figure, about 524 blocks on the last two hops as drafted, and how to cut it to about 386 by default (9.6 (b′)), or about 256 at the host's choice.
+**What it costs the host and payers.** The host must go on chain for a silent member before its own upstream expiry and wait D. So its `cltv_expiry_delta` toward members grows by D. Draft 2's "about one day longer" understated the payers' total lock (revcsa RC-M2). Section 9.6 gives the real figure, about 546 blocks on the last two hops as drafted, and how to cut it to about 394 by default (9.6 (b′)), or about 250 at the host's choice. The price of (b′): most payments below p_min then have no own route (9.6).
 
 **The designer.** His answer to a coinless client stuck in a fee spike is the inverted timeout default: "forces the LSP to publish tree nodes … the combination of both schemes covers that weakness" [S 1242/1:701-706]. It covers balances, not a payment whose expiry is before E (revcsa M3). The host-goes-first change **extends his backstop to payments in flight**: the host must publish before E, and once it does, D gives the member the first move.
 
-### 1.5 The member's own commitment stays off chain (R-H2, RC-M1)
+**A departure from his MUST.** He writes: "if the remaining time in a pending HTLC or PTLC is less than the current Decker-Wattenhofer locktime plus margin, participants ***MUST*** drop the construction onchain" [S 1143/16:138-140]. Under the hold (1.5) a member with a held payment does not go on chain when that time runs short. The reason: D moves the deadline. The host's timeout is valid only at max(h, its commitment's confirmation + D), so h no longer bounds the member's claim, and the ladder answers the host's commitment whenever it comes. Tagged D-claimsafe-20.
 
-**The hold.** While the member's latest commitment carries a released, unsettled payment of at least p_min, the member's wallet MUST NOT publish that commitment, by any path:
+### 1.5 The member's own commitment stays off chain (R-H2, RC-M1, RC3-M1)
+
+**The own route is open** for a released, unsettled payment only while all of these hold:
+- p < p_min;
+- the tip is before `go_on_chain_by(h)`, that is, L8's own-route window (9.1 item 10) is still left;
+- the estimate (9.1 item 6) is at most R/2.
+
+A payment of at least p_min never has an open own route.
+
+**The hold.** While the member's latest commitment carries a released, unsettled payment whose own route is not open, the member's wallet MUST NOT publish that commitment, by any path:
 - not automatically;
 - not by a default button;
 - not on a deadline;
@@ -137,16 +151,24 @@ Then, case by case, after the member has released and the host withholds its rev
 Leaving alone runs **only as far as the channel output**: the tree path, which is the host's prepaid cost and harmless to the member. Then it waits. The hold ends when any of these happens:
 - the payment is settled (the host revokes the commitment carrying it);
 - the host's commitment confirms (the ladder claims);
-- the payouts at E spend the channel output.
+- the payouts at E spend the channel output;
+- for a payment below p_min, its own route opens (fees fall to R/2 or below before `go_on_chain_by(h)`) while the host is **withholding**: its revocation has not arrived one block after the fulfil (a grace, proposed, D-claimsafe-23). P-1 then publishes at once (5.3).
 
-Below p_min, today's rules stay (the own route, 5.3).
+So the hold covers every payment of at least p_min; every small payment admitted with less than its window left (piece I-2, which under (b′) is most of them, 9.6); and every small payment while fees are above R/2. P-1 never fires on the host's timing: it fires only when the own route is open, never at `go_on_chain_by(h)` with fees above R/2, and never after it (revcsa RC3-M1).
+
+**What a held small payment waits for, and what it can lose.**
+- **It waits for** the first of: the host's revocation (settled); the host's commitment confirming (the ladder claims it, 5.1); the payouts at E (they pay it with the balance, `exit.md` 4.4); or, while its window is left, fees falling to R/2 (its own route).
+- **It can lose the payment itself, whole**, if the host publishes its commitment in a natural stretch where the market stays above the top rung's rate, (p − 330)/152 sat/vB, for D/2 blocks. Then the host's HTLC-timeout wins after D. That happened in 17% of 30-day lives for 10,000 sat and 5.7% for 50,000 in 2024–2026, and in 37% and 7.1% since 2017 (4.2). The payment is already counted in `UNPROTECTED_MAX`.
+- **Its claim can burn up to p − 330** in a stretch below that rate, at the host's choice (4.3).
+- **It loses time:** the whole channel balance, not only the payment, until the host acts or until E (1.6).
+- Without the hold it would be lost at once and for certain: P-1 would publish the member's commitment at the host's moment, and with less than its window left the member's path could not finish before h, after which the host's direct timeout (`1 CSV` and lock time h) wins.
 
 **Every path that can publish the member's own commitment** (main at `9d67a820`; specs and code):
 
 | Where | Path today | Under the hold |
 |---|---|---|
-| `exit.md` 6.1 `payment_on_chain`, P-1 | Leave alone at `go_on_chain_by(h)` for a released, unremoved payment | Not a trigger for payments ≥ p_min; P-1 applies only below p_min |
-| `exit.md` 4.4 `unlock_by` (design 2), bundle item B10; 10.x headline "Unlock … before block `unlock_by`, or a payment you received may be lost" | `go_on_chain_by(h)` of each released payment is a deadline; the locked watcher drives the person to unlock | Payments ≥ p_min leave `unlock_by`. The headline becomes "<host> has not settled a payment you received; it stays claimable; nothing to do" |
+| `exit.md` 6.1 `payment_on_chain`, P-1 | Leave alone at `go_on_chain_by(h)` for a released, unremoved payment | Not a trigger for a held payment. P-1 fires only for a withheld payment below p_min whose own route is open, and then at once, not at the date |
+| `exit.md` 4.4 `unlock_by` (design 2), bundle item B10; 10.x headline "Unlock … before block `unlock_by`, or a payment you received may be lost" | `go_on_chain_by(h)` of each released payment is a deadline; the locked watcher drives the person to unlock | Held payments leave `unlock_by`; a small payment's date counts only while its own route is open. The headline becomes "<host> has not settled a payment you received; it stays claimable; nothing to do" |
 | `exit.md` 6.1 `host_fault` | Leave alone | Leave alone to the channel output, then wait |
 | `exit.md` 6.1 `round_unfinished` | Leave alone, or an offer | The same, to the channel output |
 | `exit.md` 6.1 `host_silent` (`HOST_SILENT_OFFER`) | Offer leaving now | The offer names the held payment. "Leaving now" goes to the channel output; waiting is the default |
@@ -157,17 +179,17 @@ Below p_min, today's rules stay (the own route, 5.3).
 | `channel.md` 12.1 ("claimed on chain by `go_on_chain_by`") and 13.3 (failing the channel) | Claims released payments on chain by `go_on_chain_by` | Claimed from the host's commitment (the ladder) or at E |
 | `payment.md` 9 (the payee's restart: "goes on chain at once") and PM-16 | Go on chain at `go_on_chain_by(h)` | As `payment_on_chain` |
 | `exit.md` 6.7 (restore: `close_request` only), 12.2 (behind: never broadcast) | Already never publish the own commitment | Unchanged |
-| Code: `core/channel/chan_claim.c` `gz_chcl_released` (its `due` at `go_on_chain_by`) and `gz_chcl_package` (own commitment and HTLC-success; built, not yet wired, SL2-D3a/b) | Builds the own-commitment claim | `due` only below p_min; the package refuses under the hold (a new `GZ_CHCL_E_HELD`) |
+| Code: `core/channel/chan_claim.c` `gz_chcl_released` (its `due` at `go_on_chain_by`) and `gz_chcl_package` (own commitment and HTLC-success; built, not yet wired, SL2-D3a/b) | Builds the own-commitment claim | `due` only while the own route is open; the package refuses under the hold (a new `GZ_CHCL_E_HELD`) |
 | Code: `core/node/exitslot.c` `gz_xe_begin` with `GZ_XE_WHY_USER` (local-api leave) and `GZ_XE_WHY_GATE_FAILED` | Publishes the tree path today; the channel half arrives with SL2-D3a | The channel half is held under the hold |
-| Code: `core/node/chanpart.c` H3 items (`it->deadline = go_on_chain_by`), `core/exit/exit_bundle.c` `gz_xb_unlock_by`, `program/api.h` `lw_unlock_by` | A released payment's date counts toward `unlock_by` | Held payments ≥ p_min report no deadline |
+| Code: `core/node/chanpart.c` H3 items (`it->deadline = go_on_chain_by`), `core/exit/exit_bundle.c` `gz_xb_unlock_by`, `program/api.h` `lw_unlock_by` | A released payment's date counts toward `unlock_by` | Held payments report no deadline |
 
-**What the person loses by waiting.** No money: the payment stays claimable from the host's commitment, and the balance is paid by that commitment or at E. They lose **time**, and with it the channel: a withholding host keeps the whole channel balance (revcsb R-L2), not only the payment, out of reach until it publishes its commitment or until E, plus the end-date hold if fees are then above R.
+**What the person loses by waiting, for a payment of at least p_min.** No money, in a life whose floor p_min covers (4.6): the payment stays claimable from the host's commitment, and the balance is paid by that commitment or at E. They lose **time**, and with it the channel: a withholding host keeps the whole channel balance (revcsb R-L2), not only the payment, out of reach until it publishes its commitment or until E, plus the end-date hold if fees are then above R.
 
 ### 1.6 A withheld payment traps the balance: how often, how long, what can be done
 
 - **How often.**
   - An honest host withholds only if it stops between the member's fulfil and its own revocation, a window of one round trip per payment. It then settles when it restarts: its software MUST revoke on reestablish before anything else (new host rule, 9.7 piece CE-2).
-  - A dishonest host can withhold whenever it likes. It gains nothing above p_min, loses the customer and the payment's routing fee, and shows its hand: the member's wallet sees the missing revocation within seconds.
+  - A dishonest host can withhold whenever it likes. It gains nothing above the life's floor (4.6), loses the customer and the payment's routing fee, and shows its hand: the member's wallet sees the missing revocation within seconds.
 - **How long.**
   - Until the host publishes its commitment, or until E.
   - For a payment at a random time in a 30-day life, that is 15 days on average and 30 at most, plus the designer's 3-day dying period [S 1242/1:868-870].
@@ -262,10 +284,12 @@ Share of 30-day factory lives in which a payment of each size could be lost. Thi
 - in 2024–2026: about 1,400 sat in a median life, 28,000 at the 90th percentile, 77,000 at the worst;
 - since 2017: 4,600 / 34,700 / 142,000 sat.
 
-A payment above the life's floor cannot be lost to the market. This holds for any R, any number of victims, and any path length k. The member does not know the coming month's floor. So 9.1 item 5 sets p_min from the recent past with a margin, and counts what is below it in `UNPROTECTED_MAX`.
+A payment above the life's floor cannot be stolen by waiting for the market. This holds for any R, any number of victims, and any path length k. The member does not know the coming month's floor. So 9.1 item 5 sets p_min from the recent past with a margin, and counts what is below it in `UNPROTECTED_MAX`. That margin misses the life's floor in about 2–3% of lives (4.6). And "cannot be stolen" is not "arrives whole": the host can make the claim burn up to p − 330 (4.3).
+
+**The window is longer than 30 days (revcsa RC3-L3).** While the end-date hold keeps fees above R after E, the payouts at E may not confirm, and the host can still confirm its commitment n with its anchor. So the host chooses its moment from the rest of the life plus the hold's ceiling (PR #309 5), not from 30 days alone. 4.2, 4.3 and 4.6 model 30 days, so they understate the exposure and the burn by that much. Not re-modelled in this draft.
 
 **Compared with draft 1:**
-- no refusals for large payments, at any fee level;
+- no refusals for large payments, at any fee level (the claim's cost is the burn of 4.3);
 - no shared spike;
 - no bribe;
 - no need to be awake;
@@ -286,16 +310,18 @@ A payment above the life's floor cannot be lost to the market. This holds for an
 
 (Each value is capped at p − 330 for the payment at hand.)
 
+**Near p_min this is most of the payment (revcsa RC3-M2).** p_min is 330 + 152 × 2L (9.1 item 5). A stretch at the level L it was set from makes the confirming rung at most 1.5 × L × 152 vB, that is about 75% of p_min − 330. In a life worse than its history the rung can reach the top, p − 330. The host cannot take that money, but the member does not receive it.
+
 What bounds it further:
 1. **The host pays more.** To open the window at that stretch, the host must confirm its own commitment there. With its anchor child that is about 380 vB at the same level or above: at least about 1.7 times the member's burn, plus its path. A mining host gets back its share α of both.
 2. **An awake member re-signs a rung live** at the estimate (as `exit.md` P1 lets a penalty), removing the step's overshoot.
 3. **The owner may cap the ladder at p/2** (D-claimsafe-13, revised options). That halves the worst burn. A bribe still costs more than the payment for any miner below half the hash rate, and a spike still needs more than about 236,000 victims. The price is that p_min doubles.
 
-The host gains nothing from the burn and loses the customer. Lightning's force-close griefing is of the same kind, but there the closing side's timing is limited by the HTLC's expiry. Here it is limited by E.
+The host gains nothing from the burn and loses the customer. Lightning's force-close griefing is of the same kind, and Lightning receivers also let a claim spend up to the payment (Core Lightning, Eclair) or half of it (LND) (7). There the closing side's timing is limited by the HTLC's expiry. Here it is limited by E, plus the end-date hold (4.2).
 
 **A coinless member therefore loses:**
-- nothing on payments above the floor;
-- on payments below it, at most one per channel per event (one release at a time), and only in a natural high-fee stretch the host waits for;
+- nothing to theft on payments above the life's floor, though up to p − 330 to a burn the host chooses;
+- on payments below it, at most one per channel per event (one release at a time), and only in a natural high-fee stretch the host waits for (the hold of 1.5 keeps the host from forcing any other moment);
 - trimmed payments, as in Lightning (`UNPROTECTED_MAX`).
 
 ### 4.4 One spike against many
@@ -351,12 +377,17 @@ In 2024–2026 alone, max(50,000, own × 2) left 3.0% of lives under-protected, 
 ### 5.1 The host's commitment: the ladder
 
 The member's direct claim on the host's commitment is its own transaction: single key, the secret, `1 CSV` (`channel.md` 4.3). So the member can set any fee up to the payment. It cannot sign live while asleep, so it **pre-signs a ladder at release**:
-- **Rung j** pays a rate r_j = 0.11 × 1.5^j sat/vB, up to the top rung, whose fee is p − 330. Draft 2 doubled at each rung; draft 3 steps by 1.5, to bound the overshoot a host can make the member pay (4.3, R-M2).
+- **Rung j** pays the fee f_j = max(⌈0.11 × 1.5^j × V⌉, f_{j−1} + ⌈I × V⌉) sat, with V the claim's size in vB and I = 0.1 sat/vB, up to the top rung, whose fee is p − 330. Draft 2 doubled at each rung; draft 3 steps by 1.5, to bound the overshoot a host can make the member pay (4.3, R-M2).
   - 0.11 is `exit.md`'s start rate, owner decision C542.
-  - The top rung always leaves the member a 330-sat output, never dust.
+  - The top rung always leaves the member a 330-sat output, never dust. A rung whose fee would come within ⌈I × V⌉ of p − 330 is left out, so the top rung is also a valid replacement.
+- **Each rung replaces the one before (revcsb RC3-L2).** Bitcoin Core accepts a replacement only if it pays a higher rate and adds at least the incremental relay fee times its own size (BIP 125 rule 4, kept under full RBF). Current Core's default incremental relay fee and minimum relay fee are 0.1 sat/vB (Core 30, per reviewer B; not re-checked here). With V = 152 that is a step of at least 15.2 sat.
+  - Draft 3's pure ×1.5 failed it at the bottom: rung 1 added 8.4 sat (16.7 → 25.1) and rung 2 added 12.5 sat (25.1 → 37.6).
+  - The max() fixes it. The fees become 17, 33, 49, 65, 85, 127 sat, then ×1.5 as before. Only rungs 1 to 3 change; the rung counts below and every rung from 4 up are unchanged [R, computed].
+  - Package RBF does not apply: each rung is one transaction whose parent is confirmed.
+- **Nodes on the earlier defaults** (minimum relay and incremental relay fee 1 sat/vB). There rungs 0 to 5 (below 1 sat/vB) do not relay at all, and a rung replaces the one before only from rung 9 (a step of at least 152 sat). So the tower, or watcher, broadcasts the **highest rung that has matured**, and when a node refuses one (too low a fee, or not a valid replacement), it waits and tries the next matured rung. Every rung spends the same output, so skipping forward is always allowed, and it costs no more than the BIP 68 schedule already allows. This is why the ladder is not shaped for 1 sat/vB nodes: doing so would raise the bottom rate tenfold and overpay in every calm market.
 - **Rung j's input nSequence** is 1 + 2j: a rung every 2 blocks, so even the largest ladder (34 rungs) reaches its top by block 67, and the claim holds its top rate for at least the second half of D = 144. For a smaller D (signet), the step widens until the top still matures by D/2.
 - This is the reviewed pattern of our penalty ladders: "every penalty rung k carries a BIP 68 relative lock … so no holder of the ladder can skip to the top rung" (`exit.md` CH-17, review of #145 A-M1) [C].
-- A tower or watcher broadcasts rung 0 once the host's commitment has one confirmation. It then broadcasts each next rung as it matures, while the previous one is unconfirmed.
+- A tower or watcher broadcasts rung 0 once the host's commitment has one confirmation. It then broadcasts each next rung as it matures, while the previous one is unconfirmed, skipping forward past any rung a node refuses (above).
 
 **Sizes** [R]:
 - A claim is 152 vB, 325 bytes: one input spending the success leaf (63-byte script, a 65-byte control block), one P2TR output.
@@ -400,7 +431,7 @@ The member's direct claim on the host's commitment is its own transaction: singl
 | **Fee inside at `commit_feerate`, host-funded** (the payment output carries amount + 330 + fee) | R, alone | The host locks R × 219 sat per pending payment: 1,095 sat at R = 5. Fixed txid kept. `htlc_min` unchanged |
 | Fee inside, from the payment | R | Raises `htlc_min` by about R × 219: small payments trimmed |
 
-**Kept: the fee inside, host-funded** (D-claimsafe-3), for **payments below p_min only** (draft 3; revcsb D-revcsb-4). An awake member that sees the host withhold such a payment may go first while fees are at or below R/2, before `go_on_chain_by(h)`. That denies the host its choice of moment (section 7). Above p_min the own route is closed (1.5). Draft 2 allowed it up to the bribe size, and the re-check showed a host could drive many members onto it at once and buy one spike.
+**Kept: the fee inside, host-funded** (D-claimsafe-3), for **payments below p_min only** (draft 3; revcsb D-revcsb-4). An awake member that sees the host withhold such a payment goes first (P-1) as soon as its own route is open and the host has withheld past the one-block grace: fees at or below R/2, before `go_on_chain_by(h)` (1.5). That denies the host its choice of moment (section 7). Otherwise the payment is held and waits for the host (1.5). Above p_min the own route is closed. Under the recommended (b′) most small payments arrive with at most a block or two of window, so in practice this route is rare (9.6). Draft 2 allowed it up to the bribe size, and the re-check showed a host could drive many members onto it at once and buy one spike.
 
 No siphoning: the 2020 attack needed `SIGHASH_SINGLE|ANYONECANPAY` [P Riard 2020; BOLT PR #824], and both reviews confirm `SIGHASH_ALL` has none.
 
@@ -414,14 +445,14 @@ No siphoning: the 2020 attack needed `SIGHASH_SINGLE|ANYONECANPAY` [P Riard 2020
    - the estimate is known (9.1 item 6);
    - p ≥ p_min, or p fits in L6;
    - no other released payment is unsettled (C2);
-   - L8 holds.
+   - the tip is before the **release deadline** h − A, for every payment (revcsb RC3-L4; D-claimsafe-21). Under (b′) L8 no longer gates the release: it only says whether the own route is open (1.5, 9.1 item 10). The deadline leaves A blocks before h for the hand-off, the fulfil and the host's revocation, so an honest host is never asked to settle at or after the expiry it forwarded.
 3. **Sign the ladder** for host commitment n (5.1), secret inside. Journal it with a **seal** s before anything is sent (S1). s is 32 bytes derived from a journal key, the channel and the payment hash, so a restart re-derives it. The payment is **not yet released**: nothing readable has left.
 4. **Sealed hand-off.**
    - Encrypt one claim blob under SHA256(txid of n ‖ s), with locator = the first 16 bytes of n's txid.
    - Send it to every tower, and put the ladder, unsealed, in the locked watcher's bundle.
    - Wait for **signed acknowledgements of the blob from at least two counting towers** (`watchtower.md` 5, 7.2).
    - **No tower can open the blob**, not even one run by the host that knows n's txid, because it lacks s.
-   - If two acknowledgements do not arrive, nothing has leaked. The member does not release, retries until L8's date, and then fails the payment back. Fail closed, at no cost: this is the check revcsb R-M1 asked for, made free by the seal.
+   - If two acknowledgements do not arrive, nothing has leaked. The member does not release, retries until the **release deadline**, and then fails the payment back. Fail closed, at no cost: this is the check revcsb R-M1 asked for, made free by the seal.
 5. **Unseal.** Send s to each tower that acknowledged, all at once.
    - **The payment counts as released from the moment the first seal leaves**, since a host-run tower could now open the blob.
    - When two counting towers acknowledge the seal, go on.
@@ -521,15 +552,15 @@ No siphoning: the 2020 attack needed `SIGHASH_SINGLE|ANYONECANPAY` [P Riard 2020
   - Here the host chooses when to publish its commitment, any time before E. So a small payment faces the worst D/2-block stretch of the remaining life, not of a fixed window.
 - **Mitigations:**
   - the floor p_min and the budget (C1);
-  - an awake member's own route, which takes the moment back whenever fees are at or below R/2 (5.3);
+  - an awake member's own route, which takes the moment back whenever fees are at or below R/2 and its window is left (5.3; under (b′) rarely, 9.6);
   - a wider D (4.2: 17% to 9.7% for 10,000 sat in 2024–2026).
 
 | | Payments it can enforce | What is left |
 |---|---|---|
 | Today, R = 0.1, coinless | none against an attacker | everything is trusted (rescuelimit) |
 | Draft 1, coinless | every payment ≥ `htlc_min` while fees stay at or below R/2 at release and below R after | spikes priced per host; bribes above about 200·f; asleep members; months of refusals |
-| **Draft 2, coinless** | **every payment above p_min, any market, asleep or not, with one honest tower** | below p_min: `UNPROTECTED_MAX`; time until the host closes (≤ E) |
-| Draft 2, with a coin | the same; the coin is not needed for incoming payments | — |
+| **Draft 3.2, coinless** | **against theft, every payment above the life's floor, asleep or not, with one honest tower**; p_min misses that floor in about 2–3% of lives (4.6) | below p_min: `UNPROTECTED_MAX`; a burn up to p − 330 at the host's moment (4.3); time until the host closes (≤ E, plus the end-date hold) |
+| Draft 3.2, with a coin | the same; the coin is not needed for incoming payments | — |
 
 ## 8. What R costs, including extreme months
 
@@ -571,7 +602,7 @@ The HTLC-success fee uses V_htlc = 219 vB (revcsa L1).
 
 1. **The host goes first** (1.4). The member signs the host's HTLC-timeout only with nSequence D. `claim_delay` D = 144 on real factories. On signet, 36 is proposed, because signet has no fee market and tests wait less. Regtest asserts D = 144.
 2. **The claim ladder** (5.1). Signed at release, journaled, acknowledged by two counting towers, and held by the locked watcher before `update_fulfill_htlc` (6.1).
-3. **The hold (1.5).** For a released, unsettled payment of at least p_min, nothing publishes the member's own commitment. Every path of 1.5's table stops at the channel output. Below p_min the own route remains: before `go_on_chain_by(h)`, with the estimate at most R/2.
+3. **The hold (1.5).** For a released, unsettled payment whose own route is not open, nothing publishes the member's own commitment: every payment of at least p_min, and a small one with no window left or with the estimate above R/2. Every path of 1.5's table stops at the channel output. Below p_min the own route remains, and P-1 takes it only while it is open: before `go_on_chain_by(h)`, with the estimate at most R/2.
    Also **the ordering rule (6.7)**, quiet channel before release, and **the sealed hand-off (6.1)**.
 4. **R per factory:** R = min(20, max(5, 2 × the 90-day q90 of block medians)) on real factories; 0.1 on signet. The member checks it against its own floor computed the same way (SR-5). With no chain view of its own it uses an owner-set default. **The owner chooses** (D-claimsafe-2).
 5. **The small-payment floor p_min** = max(50,000, 330 + 152 × 2 × L).
@@ -591,7 +622,7 @@ The HTLC-success fee uses V_htlc = 219 vB (revcsa L1).
    - nothing more released after an unsettled payment;
    - the release-check fix.
 9. **Dropped for payments above p_min:** A5_min, the 390,000 cap and the reserved coin. The ladder is the "bump from the payment itself" on which revcsb's D-revcsb-1 conditioned the drop. `UNPROTECTED_MAX` stays for trimmed payments, payments below p_min, releases without towers, and backups (L5).
-10. **The window (revcsb L2, revcsa RC-M2).** L8 serves only the own route below p_min, so it drops M_spike: `h ≥ tip + (n + 1)·A + (B − 1) + M_safe + M_lag`. The own route is refused when less than its window is left; such a payment then waits for the host like a large one. No own-route release after `go_on_chain_by(h)`. The host's route-hint delta carries D. The invoice's `c` is the tree window plus `FINAL_SLACK`, without M (9.6 (b′)).
+10. **The window (revcsb L2, revcsa RC-M2).** L8 serves only the own route below p_min, so it drops M_spike: `h ≥ tip + (n + 1)·A + (B − 1) + M_safe + M_lag`. The own route is refused when less than its window is left; such a payment is then held (1.5) and waits for the host like a large one. No own route after `go_on_chain_by(h)`. Every release, own route or not, ends at the release deadline h − A (6.1). The host's route-hint delta carries D. The invoice's `c` is the tree window plus `FINAL_SLACK`, without M (9.6 (b′)). **Under (b′) a late small payment is the normal case:** `c` is 52 blocks and the own route needs 54 (9.6), so most small payments are held from the start.
 
 ### 9.2 What changes
 
@@ -629,6 +660,8 @@ Each asserts amounts, txids and who can spend. The member is coinless unless sta
 11. **CS-21, reconnects** at each point of 6.7's table: the fulfil is sent before any `commitment_signed`; amounts asserted.
 12. **CS-22, several payments**: a new incoming payment during an unsettled release; only n carries the released one; the second is released only after the first settles.
 13. **CS-23, the hold** (revcsa RC-M1, revcsb R-H2): one run per trigger of 1.5's table with a released payment ≥ p_min and a withholding host that ignores `close_request`. The member's own commitment never appears; the payment reaches the member by the ladder after the host's commitment, or at E; amounts asserted.
+    - **CS-23b, a small payment without its own route** (revcsa RC3-M1). A payment below p_min, admitted with h between `c` and L8's window, released; the host withholds. Assert: `payment_on_chain` does not fire, at `go_on_chain_by(h)` or later; the member's own commitment never appears. Run 1: the host publishes its commitment in a calm market, and the ladder pays the member p less the confirming rung. Run 2: the host never publishes, and the payout at E pays p with the balance. Fails today: P-1 publishes the member's commitment at once, and the host's direct timeout takes p.
+    - **CS-23c, the own route opens late.** A payment below p_min with its window left, released while the estimate is above R/2; the host withholds. Assert: nothing is published while the estimate stays above R/2; when it falls to R/2 before `go_on_chain_by(h)`, P-1 publishes at once (the grace long past) and the HTLC-success pays the member p; if it does not fall in time, the payment stays held as in CS-23b. Fails today: P-1 publishes at `go_on_chain_by(h)` whatever the fees.
 14. **CS-24, the seal** (revcsb R-M1): a tower that knows n's txid cannot open the blob before the seal; with one counting tower down before the blob acknowledgements, the payment is failed back and nothing leaked; with one down after its blob acknowledgement, the payment counts in `UNPROTECTED_MAX` until a second tower holds the seal.
 15. **CS-1 to CS-10 of draft 1** stay for the member's own route (5.3): plain claim, pins, cycling, the host's commitment first, a shared step, the market above R, the end date, the HTLC fee vectors, a late start and small payments. CS-6's forced release now expects the host-commitment route to recover the payment.
 
@@ -648,35 +681,50 @@ This study's effect on it:
 
 ### 9.6 What payers lock, and how to cut it (RC-M2)
 
-Real-factory figures, with (n + 1)·A + (B − 1) ≈ 46, M_spike = 144, M_safe + M_lag ≈ 14 and D = 144 (revcsa's arithmetic):
+Real-factory figures, with (n + 1)·A + (B − 1) ≈ 46, M_safe + M_lag = 8 (`exit.md` 4.3 on main: 6 + 2), M_spike = 144, so M = 152, `FINAL_SLACK` = A = 6 (`payment.md` PM-2) and D = 144. Draft 3.1 used 14 for M_safe + M_lag and left M_safe + M_lag out of the hint; both are corrected here (revcsa RC3-L1).
 
-| Option | Host's route-hint delta | Invoice final delta | Last two hops |
+| Option | Host's route-hint delta | Invoice final delta `c` | Last two hops |
 |---|---|---|---|
-| (a) Draft 2 | 46 + 144 + 144 ≈ 334 | 46 + 144 ≈ 190 | **≈ 524 (3.6 days)** |
-| **(b) Final delta without M_spike** (the own route is only below p_min, 9.1 item 10) | ≈ 334 | 46 + 14 + FINAL_SLACK ≈ 66 | **≈ 400** |
-| (c) (b), and the host's hint without M_spike (the host has coins; its margin is its own risk) | 46 + 14 + 144 ≈ 204 | ≈ 66 | ≈ 270 |
-| (d) (c) with D = 72 | ≈ 132 | ≈ 66 | ≈ 200 |
-| **(b′) `c` at the tree window plus margin** (L8's M_safe + M_lag become the own route's entry test, not part of `c`: 9.1 item 10) | ≈ 334 | 46 + FINAL_SLACK ≈ 52 | **≈ 386** |
-| (c′) (b′), and the host's hint without M_spike | ≈ 204 | ≈ 52 | ≈ 256 |
-| (d′) (c′) with D = 72 | ≈ 132 | ≈ 52 | ≈ 184 |
+| (a) Draft 2 (PM-2 as on main) | 46 + 152 + 144 = 342 | 46 + 152 + 6 = 204 | **546 (3.8 days)** |
+| (b) `c` without M_spike (the own route is only below p_min, 9.1 item 10) | 342 | 46 + 8 + 6 = 60 | **402** |
+| (c) (b), and the host's hint without M_spike (the host has coins; its margin is its own risk) | 46 + 8 + 144 = 198 | 60 | 258 |
+| (d) (c) with D = 72 | 126 | 60 | 186 |
+| **(b′) `c` at the tree window plus `FINAL_SLACK`** (L8's M_safe + M_lag become the own route's entry test, not part of `c`: 9.1 item 10) | 342 | 46 + 6 = 52 | **394** |
+| (c′) (b′), and the host's hint without M_spike | 198 | 52 | 250 |
+| (d′) (c′) with D = 72 | 126 | 52 | 178 |
 
 **Why (b′) is safe (fix round 2, revcsa RC-M2's ≈ 380).**
 - `c` still covers the tree path's whole nSequence total, plus `FINAL_SLACK` as the margin. That keeps the designer's raised final delta, "the total Decker-Wattenhofer `nSequence` locktimes, plus margin" [S 1242/1] (`payment.md` PM-2, row 3).
-- M_safe + M_lag serve only the member's own route, which now exists only below p_min (5.3). At commit, L8 with M_safe + M_lag becomes the test for that route, not a refusal. A payment that fails it is still accepted. It waits for the host like a large one, and below p_min it counts in `UNPROTECTED_MAX` as before.
-- **What (b′) costs:** a small payment whose h leaves less than about 14 blocks beyond the tree window has no own route. Payments of at least p_min lose nothing, since the host goes first for them under every option.
+- M_safe + M_lag serve only the member's own route, which now exists only below p_min (5.3). At commit, L8 with M_safe + M_lag becomes the test for that route, not a refusal. A payment that fails it is still accepted, held (1.5), and waits for the host like a large one. Below p_min it counts in `UNPROTECTED_MAX` as before.
+- Payments of at least p_min lose nothing, since the host goes first for them under every option.
+
+**What (b′) really costs: a late small payment is the normal case (revcsb RC3-L1, revcsa).**
+- `c` is 52 blocks; the own route needs h ≥ tip + 54 at commit and again at release (L8, PM-16).
+- A payer writes h at its own tip + `c` + its pad: Gazpacho's `PAY_PAD` is 3, LND adds 3 (`payment.md` PM-6), and a payer may add nothing.
+- So a small payment has an own route only if at most one block passes between the payer reading its tip and the release, counting the payer's view lag. Even then `go_on_chain_by(h)` falls about a block after the release, so the route is open for about one block.
+- **In practice, under (b′), no payment below p_min has an own route.** Every one is held (1.5) and protected only by the ladder. It is lost whole if the host waits for a natural stretch above (p − 330)/152 sat/vB lasting D/2 blocks: in 2024–2026, 17% of 30-day lives for 10,000 sat and 5.7% for 50,000; since 2017, 37% and 7.1% (4.2). Its claim can also burn up to p − 330 (4.3). All of it is inside `UNPROTECTED_MAX`, which already counts these payments.
+- **(b) keeps the route** for 8 more blocks of payers' lock (402 against 394). It is then open for up to about 9 blocks after the payer's tip (`FINAL_SLACK` + `PAY_PAD`), about an hour and a half, while fees are at or below R/2.
 - **What changes in the spec:** PM-2's `c` drops M; `channel.md` L8 stops refusing at commit and gates only the own route; PM-14 step 6 does the same at the final hop.
 
-Today's wallets ask 18 to 144 for the final hop and 34 to 80 per routing hop.
+Today's wallets ask 18 to 144 for the final hop and 34 to 144 per routing hop.
 
-**Who could not pay** (payer-side limits on a route's total time lock) [P; LDK's from revcsa, the rest from the projects' defaults as we know them, not re-fetched this round]:
-- LDK's `max_total_cltv_expiry_delta` is 1,008. Eclair's default path-finding limit is also 1,008 by our reading. LND and Core Lightning allow 2,016.
-- **Under (a)** an LDK or Eclair payer has 484 blocks left for the rest of the route: 6 hops at LND's default 80. Longer routes fail to find a path.
-- **Under (b)** it has about 608 (7 hops at 80, 17 at 34). **Under (c)** about 738.
-- **Under (b′)** about 622 (7 hops at 80, 18 at 34). **Under (c′)** about 752.
+**Who could not pay** (payer-side limits on a route's total time lock) [P, fetched 2026-12-18 from each project's main branch, revcsa RC3-L2, revcsb RC3-L5]:
+
+| Payer | Route total cap (default) | Its routing delta | Blocks left under (b′), (c′) | Hops at 72 / 80 / 34 / 144 under (b′) |
+|---|---|---|---|---|
+| LDK | 1,008 (`DEFAULT_MAX_TOTAL_CLTV_EXPIRY_DELTA`, `lightning/src/routing/router.rs`) | 72 (`cltv_expiry_delta` 6 × 12, `util/config.rs`) | 614, 758 | 8 / 7 / 18 / 4 |
+| Eclair | 2,016 (`path-finding` `max-cltv`, `eclair-core/src/main/resources/reference.conf`) | 144 (`expiry-delta-blocks`) | 1,622, 1,766 | 22 / 20 / 47 / 11 |
+| LND | 2,016 (`MaxTotalTimelock` = `DefaultMaxOutgoingCltvExpiry`, `htlcswitch/link.go`, `rpcserver.go`) | 80 (`DefaultBitcoinTimeLockDelta`) | 1,622, 1,766 | 22 / 20 / 47 / 11 |
+| Core Lightning | 2,016 (`xpay` `maxdelay`, `plugins/xpay/xpay.c`) | 34 (`cltv-delta`, `lightningd/options.c`) | 1,622, 1,766 | 22 / 20 / 47 / 11 |
+| Phoenix | its LSP's trampoline: **not checked** | — | — | — |
+
+- **Eclair's cap is 2,016 on its main branch, not 1,008** as draft 3.1 and both re-checks read. The 1,008 case is LDK's: an LDK payer has 614 blocks left under (b′), which is **only about 4 hops through Eclair nodes at Eclair's default delta of 144**, 7 at LND's 80, 8 at LDK's 72 or 18 at Core Lightning's 34. An Eclair payer whose operator sets `max-cltv` to 1,008 is in the same place.
+- Under (a) an LDK payer has 462 blocks left (3 hops at 144, 5 at 80); under (b) 606; under (c) 750.
+- Eclair's first path-finding pass also limits routes to 6 hops (`max-route-length`), whatever the time lock.
 - Payers that rank routes by time lock (LND's time preference, Core Lightning's riskfactor) rank these routes lower under any option.
-- Phoenix pays through its LSP's trampoline, whose limits were not checked.
+- **Phoenix** pays through its LSP's trampoline, whose time-lock budget was not checked. A Phoenix payer may not reach a member at all; the routing test of piece I-1 must include one.
 
-**Recommended: (b′) by default; (c′) as the host's own choice; (b) if the owner wants every small payment to keep its own route** (D-claimsafe-5, revised in fix round 2).
+**Recommended: (b′) by default; (c′) as the host's own choice; (b) if the owner wants small payments to keep an own route of about an hour and a half** (D-claimsafe-5, revised in fix rounds 2 and 4).
 
 ### 9.7 The pieces, small, each with its tests first
 
@@ -696,9 +744,11 @@ Each piece is one commit in one PR, as the stack rule says. Every test asserts a
    - Change: `chan_engine.c`, the release state "ladder journaled", which blocks the member's `commitment_signed` until its fulfil or fail is queued; reestablish order; quiescence before release.
 3. **CE-3, the hold** (1.5).
    - Tests first: CS-23, simulator and regtest, one run per trigger: `payment_on_chain`, `host_fault`, `host_silent` accepted, `close_unanswered` accepted, `gate_failed`, `user` leave, channel failure, payee restart. For each, the member's own commitment never appears, and the payment reaches the member by the host's commitment or at E, amounts asserted. Fails today for `payment_on_chain` and the restart path.
-   - Change: `chan_claim.c` (`due` and `GZ_CHCL_E_HELD`), `exitslot.c`'s begin paths, `chanpart.c`'s H3 deadlines, `exit_bundle.c`'s `unlock_by`, the attention code `payment_unsettled`, the local-api leave response.
+   - Also, failing first (revcsa RC3-M1): **CS-23b**, a payment below p_min admitted without its window (h between `c` and L8's window), released, host withholding: `payment_on_chain` never fires and the member's own commitment never appears; the ladder pays p less the confirming rung after the host's commitment, or the payout at E pays p (fails today: P-1 publishes at once and the host's direct timeout takes p). **CS-23c**, a payment below p_min with its window left and the estimate above R/2: nothing is published until the estimate falls to R/2, then P-1 publishes at once (fails today: P-1 fires at `go_on_chain_by(h)` whatever the fees).
+   - And the release deadline: a release attempted at h − A is refused and the payment failed back (fails today: L8's date is the only limit).
+   - Change: `chan_claim.c` (`due` only while the own route is open, and `GZ_CHCL_E_HELD`), `exitslot.c`'s begin paths, `chanpart.c`'s H3 deadlines, `exit_bundle.c`'s `unlock_by`, the attention code `payment_unsettled`, the local-api leave response.
 4. **CE-4, the ladder** (5.1).
-   - Tests first: unit tests on rung count, rates ×1.5, nSequence schedule, top fee p − 330, outputs to the member's key; vectors.
+   - Tests first: unit tests on rung count, rates ×1.5, each fee at least the previous plus ⌈0.1 × V⌉ (the fees 17, 33, 49, 65, 85, 127 at V = 152; fails against draft 3's pure ×1.5), no rung within ⌈0.1 × V⌉ of the top, nSequence schedule, top fee p − 330, outputs to the member's key; vectors. A regtest check (in CS-13) that each rung replaces the one before in Bitcoin Core's mempool at its default relay settings, and that a tower skips forward past a refused rung.
    - Change: `chan_claim.c` `gz_chcl_ladder`.
 5. **CE-5, the release checks.**
    - Tests first: CS-16, CS-17, CS-19 (no towers, estimate unknown, below p_min).
@@ -723,9 +773,10 @@ Each piece is one commit in one PR, as the stack rule says. Every test asserts a
 
 **The invoice (`core/payment/pay_payee.c`, `payment.md` PM-1, `c`):**
 - **I-1.** The final delta `c` = (n + 1)·A + (B − 1) + `FINAL_SLACK` (9.6 (b′)). The host's route-hint `cltv_expiry_delta` (`fwd_delta`) ≥ (n + 1)·A + (B − 1) + M + D.
-  - Tests first: invoice vectors for `c` and the hint (fail today: PM-2 adds M); a host forwarding check refusing a member-bound HTLC whose delta is below the hint.
+  - Tests first: invoice vectors for `c` = 52 and the hint 342 at the 9.6 constants (fail today: PM-2 adds M); a host forwarding check refusing a member-bound HTLC whose delta is below the hint.
+  - A routing check on regtest or testnet (revcsa RC3-L2): an LDK payer (cap 1,008) reaches a member through the host over 4 Eclair-style hops of 144, and fails at 5; LND, Core Lightning and Eclair payers at their defaults; and a Phoenix-style trampoline payer, whose budget is not yet known.
 - **I-2.** L8 at commit and at the final hop (PM-14 step 6) gates only the own route.
-  - Tests first (simulator): a payment below p_min with h between `c` and L8's window is accepted, has no own route, and counts in `UNPROTECTED_MAX` (fails today: refused); the same payment at or above p_min is accepted and protected by the ladder.
+  - Tests first (simulator): a payment below p_min with h between `c` and L8's window is accepted, has no own route, is held (CS-23b), and counts in `UNPROTECTED_MAX` (fails today: refused); the same payment at or above p_min is accepted and protected by the ladder.
 
 ## 10. Prior art
 
@@ -772,22 +823,25 @@ Links:
 
 **Enforceable with no trust in the host** (advanceless design-2 tree, this design, with the ordering rule, the hold and the sealed hand-off of draft 3):
 - the member's balance: penalties, and the payouts at E;
-- **every incoming payment above p_min**, released or not, whether the member is awake or asleep, at any fee level and at any R;
+- **against theft, every incoming payment above the life's floor**, released or not, whether the member is awake or asleep, at any R. p_min is the member's estimate of that floor from the last 90 days; it misses it in about 2–3% of lives (4.6), and in those lives a payment between p_min and the floor can be waited out;
 - no spike, bribe, pin, cycle or shared step pays for the host.
 
 **Still depends on something:**
 1. **On a tower or the member's own device.** At least one copy of the ladder must be broadcast within D blocks after the host's commitment confirms. That needs one of the member's counting towers to be honest and running, or the member's device to run once in that time. The member chooses whom to rely on. A tower can fail it; it cannot rob it.
-2. **On the market, for small payments only.** Below the floor p_min, a host that waits for a natural fee stretch can keep the payment. These count in `UNPROTECTED_MAX`, as trimmed payments do.
+2. **On the market, for small payments only.** Below the floor p_min, a host that waits for a natural fee stretch can keep the payment. These count in `UNPROTECTED_MAX`, as trimmed payments do. Under (b′) almost none of them has an own route (9.6); they are held (1.5), so the host gets no other moment.
 3. **On the fee estimate's servers** (two, not the host's), for p_min and the start rung only. A wrong estimate can expose small payments; it cannot expose large ones.
 4. **On time.** A withholding host keeps a payment, and the whole channel balance, out of reach until it closes, at the latest E, plus the end-date hold if fees are above R (1.6). The money is delayed, not lost.
-4a. **On the burn the host chooses.** A withholding host can make the member's claim pay at the worst 72-block stretch of the remaining life: up to 19,380 sat in a 90th-percentile life of 2024–2026, and 212,496 in the worst since 2017, capped at the payment. Doing so costs the host more (4.3).
+4a. **On the burn the host chooses.** A withholding host can make the member's claim pay at the worst 72-block stretch of the remaining life: up to 19,380 sat in a 90th-percentile life of 2024–2026, and 212,496 in the worst since 2017, capped at p − 330. For a payment near p_min that is most of it: about 75% at the level p_min was set from, more in a worse life. The member keeps the rest; the burn goes to miners, not the host. Doing so costs the host more (4.3).
 5. **On miners** not censoring a claim that pays up to the payment's value for D/2 blocks. Lightning assumes the same.
 6. **On the tree being advanceless.** Stage 2's timed states need their own study.
 
 **Compared with an ordinary Lightning channel:**
-- **With a coin:** equal for payments above p_min, and better in two ways: no coin, and an uncontested window of D blocks.
-  - Worse: the host, not the expiry, picks when the window opens, so small payments face the worst stretch of the life.
-  - Worse: a withholding host can hold the channel up to E, where a Lightning peer's force-close resolves in hours to days.
+- **With a coin:** about equal against theft above the life's floor, and better in one way: no coin. The D-block window is not an extra: a Lightning receiver with a coin is also uncontested until h. D only stops the host from shortening the window.
+  - Worse: the host, not the expiry, picks when the window opens, so small payments face the worst stretch of the life, and any payment's claim can be made to burn up to p − 330. A Lightning receiver's claim can also spend up to p (Core Lightning, Eclair) or p/2 (LND), but in a window the payer fixed.
+  - Worse: a withholding host can hold the channel up to E, plus the end-date hold, where a Lightning peer's force-close resolves in hours to days.
+  - Worse: p_min misses the life's floor in about 2–3% of lives (4.6).
+  - Worse: **payers lock longer.** About 394 blocks on the last two hops under (b′) (9.6), against 52 to 288 with today's wallets' defaults; an LDK payer then has about 4 hops left through nodes at Eclair's default delta.
+  - Worse: **a higher floor.** Below p_min, 50,000 to about 284,000 sat (4.6), a payment is counted, not enforced. A Lightning receiver with a coin enforces any payment worth more than its claim of about 316 vB at the market of its own window: about 3,200 sat at 10 sat/vB.
 - **Without a coin** (Phoenix): better. Phoenix must be online before the expiry, and it has no tower for incoming payments. Its claim on the LSP's commitment bids from the HTLC at a fast rate, but its claim through its own commitment confirms only at the rate the LSP set (RC-L2: draft 2 gave only the second reason).
 
 ## 12. Decisions
@@ -796,7 +850,7 @@ Links:
 - **D-claimsafe-2** `[OPTIONS] R for real factories — project: 0.1 on signet; designer: "reasonable for most times" — options: fixed 5/10/20; the draft-1 rule uncapped (p90 130 and 406, max 920: 8); the rule with a ceiling 20; 0.1 everywhere (incoming payments no longer need R) — choice: min(20, max(5, 2 × 90-day q90)); R now serves exits, the end-date hold and the member's own route; owner decides — revisit with the owner's answer.`
 - **D-claimsafe-3** `[DEVIATION] HTLC transactions pay commit_feerate inside, host-funded — BOLT 3: zero-fee HTLC transactions; CN-12: fee 0; designer 1143/21: dependent transactions at the commitment's rate, funded by the commitment's holder (endogenous) — options: keep zero; from the payment; from the host — choice: from the host, for the member's own route only; it departs from 1143/21's funding direction (host-funded where he has the holder pay), and lets a member burn the host's prepaid fee by forcing out (the host's cost, term 70) — revisit if the owner drops the member's own route.`
 - **D-claimsafe-4** `[OPTIONS] The release checks — options: draft 1's "estimate ≤ R/2"; this draft's two tower acknowledgements, D checked, p ≥ p_min or within L6, the estimate known — choice: the latter; "≤ R/2" applies only to the member's own route — revisit with the tower's build.`
-- **D-claimsafe-5** `[OPTIONS] The window and payers' lock (revised, RC-M2) — options: (a) L8 with M_spike plus D on the hint, ≈ 524 on the last two hops; (b) the final delta without M_spike, ≈ 400; (b′) the final delta at the tree window plus FINAL_SLACK, with L8 gating only the own route, ≈ 386; (c) and (c′) also the host's hint without M_spike, ≈ 270 and ≈ 256; (d) and (d′) D = 72, ≈ 200 and ≈ 184 — choice: (b′) by default, (c′) the host's choice, (b) the owner's if small payments must keep their own route; payers capped at 1,008 (LDK, Eclair by our reading) keep about 622 blocks for the route — revisit if payers fail to route.`
+- **D-claimsafe-5** `[OPTIONS] The window and payers' lock (revised, RC-M2, RC3-L1) — with M_safe + M_lag = 8 as on main: options: (a) L8 with M_spike plus D on the hint, 546 on the last two hops; (b) the final delta without M_spike, 402; (b′) the final delta at the tree window plus FINAL_SLACK, with L8 gating only the own route, 394; (c) and (c′) also the host's hint without M_spike, 258 and 250; (d) and (d′) D = 72, 186 and 178 — choice: (b′) by default, (c′) the host's choice, (b) the owner's if small payments must keep an own route. Under (b′) a late small payment is the normal case: c = 52 against 54 needed, so in practice no payment below p_min has an own route; all are held (1.5) and rely on the ladder, lost in the 4.2 stretches within UNPROTECTED_MAX. (b) keeps a route of up to about 9 blocks for 8 more blocks of lock. LDK payers (cap 1,008) keep 614 blocks: about 4 hops through Eclair nodes at 144; Eclair, LND and Core Lightning cap at 2,016 (fetched 2026-12-18); Phoenix's trampoline is unchecked — revisit if payers fail to route (piece I-1's routing check).`
 - **D-claimsafe-6** `[UNCLEAR] A tree rate fixed for a factory's life — choice: accept it, now harmless for incoming payments; re-priced at each laddered factory — revisit for exits if refusal time matters to the owner.`
 - **D-claimsafe-7** `[OPTIONS] What is dropped — revcsb D-revcsb-1: keep a coinless cap until a bump from the payment exists — choice: the ladder is that bump; drop A5_min, the 390,000 cap and the reserved coin for payments above p_min; keep UNPROTECTED_MAX for trimmed, below-p_min and no-tower payments and backups. If the owner rejects D, keep C4 instead — revisit never for the kept rules.`
 - **D-claimsafe-8** `[OPTIONS] Signet — choice: R = 0.1, D = 36 on signet; regtest proves D = 144 — revisit if signet gains a fee market.`
@@ -809,9 +863,13 @@ Links:
 - **D-claimsafe-15** `[UNCLEAR] Scope — the result rests on one tree version per output and the end-date backstop — choice: the claims are narrowed to the advanceless design-2 trees (T, #309's solo tree), the first milestone's; stage 2's timed states need their own study. No [MILESTONE-ONLY] marker is added here, since nothing in the spec changes yet: the spec pass that adopts this design adds one with an MT number — revisit at stage 2.`
 
 - **D-claimsafe-16** `[CRITICAL] One ladder per host commitment (revcsb R-H1, D-revcsb-3) — options: a fresh, acknowledged ladder for every host commitment carrying a released payment; sign nothing new for the host until the fulfil is covered; the ordering rule CN-R1 (the fulfil before any commitment_signed after the ladder, release only on a quiet channel) — choice: CN-R1. It refuses no host update, so it cannot deadlock, and needs no tower replacement; fresh ladders are the fallback — revisit if a BOLT 2 retransmission case cannot keep the order.`
-- **D-claimsafe-17** `[CRITICAL] The hold on the member's own commitment (revcsb R-H2, D-revcsb-4; revcsa RC-M1, D-revcsa-4) — options: the own route up to the bribe size (draft 2); only below p_min, with every automatic trigger suspended for payments ≥ p_min; drop the own route — choice: only below p_min; every path in 1.5's table stops at the channel output; publishing the own commitment above p_min is not offered by default, and is the owner's choice as an explicit confirm — revisit at stage 2.`
+- **D-claimsafe-17** `[CRITICAL] The hold on the member's own commitment (revcsb R-H2, D-revcsb-4; revcsa RC-M1, D-revcsa-4; revised for revcsa RC3-M1, D-revcsa-7) — options: the own route up to the bribe size (draft 2); hold only payments ≥ p_min and keep P-1 at go_on_chain_by(h) below (draft 3: a small payment admitted without its window is then lost at once and for certain); hold every released payment whose own route is not open (p < p_min, window left, estimate ≤ R/2), P-1 firing only while it is open; drop the own route — choice: hold every payment without an open own route; every path in 1.5's table stops at the channel output; a held small payment is lost only in a natural stretch the host waits for, within UNPROTECTED_MAX; publishing the own commitment while held is not offered by default, and is the owner's choice as an explicit confirm — revisit at stage 2, or if the owner picks (b) and wants P-1 back at the date.`
 - **D-claimsafe-18** `[OPTIONS] The hand-off order when a tower is down (revcsb R-M1) — options: send the readable blob and count the release from the ladder (draft 2); check the towers first with a dummy blob; seal the blob and send the seal after two acknowledgements — choice: seal. Before the seal nothing leaks, so a missing acknowledgement costs nothing; a missing seal acknowledgement is an accepted, counted overrun of UNPROTECTED_MAX — revisit if the tower protocol cannot carry a second message cheaply.`
 - **D-claimsafe-19** `[UNCLEAR] The trapped balance (revcsb R-L2) — under the hold a withholding host keeps the whole channel balance until it closes or E (15 days on average, 30 at most, plus the hold after E) — options: accept, with the attention code and close_request; let the person publish anyway by confirm — choice: accept; the confirm is off by default — revisit with the owner.`
+- **D-claimsafe-20** `[DEVIATION] No drop on chain when a held payment's time runs short (revcsb RC3-L3) — designer: "if the remaining time in a pending HTLC or PTLC is less than the current Decker-Wattenhofer locktime plus margin, participants MUST drop the construction onchain" (1143/16:138-140) — options: follow it (P-1 at go_on_chain_by(h), which under host-goes-first hands the host its moment and, without the window, the payment); hold and let the ladder answer the host's commitment — choice: hold; D moves the receiver's deadline from h to the host's commitment + D, so the MUST's reason (the HTLC expiring before the member can claim) no longer applies to a held payment — revisit if D is rejected, or at stage 2.`
+- **D-claimsafe-21** `[UNCLEAR] The release deadline (revcsb RC3-L4) — under (b′) L8 gates only the own route, so 6.1 step 4's "until L8's date" no longer bounds a release — options: no release at or after h; at or after h − A; at L8's date for every payment (gives back what (b′) gained) — choice: h − A, leaving A blocks for the hand-off, the fulfil and the host's revocation before the expiry the host forwarded — revisit with measured hand-off times on signet.`
+- **D-claimsafe-22** `[OPTIONS] The ladder's bottom rungs and the replacement rule (revcsb RC3-L2) — draft 3's ×1.5 rungs 1 and 2 add 8.4 and 12.5 sat, below the 15.2 sat that a 0.1 sat/vB incremental relay fee requires of a 152-vB replacement — options: each fee at least the previous plus ⌈0.1 × V⌉ (17, 33, 49, 65, 85, 127 sat, rung counts unchanged); start the ladder at 1 sat/vB for nodes on the earlier defaults (overpays tenfold in calm markets); the tower skips a refused rung — choice: the step rule plus skip-forward for nodes on the earlier defaults — revisit if Bitcoin Core's relay defaults change, or when cluster mempool's replacement rules are released.`
+- **D-claimsafe-23** `[UNCLEAR] When P-1 takes an open own route (revcsa RC3-M1) — P-1 today waits for go_on_chain_by(h), which lets the host pick the fees; firing the moment the route is open would publish while an honest host is seconds from revoking — options: a grace of one block after the fulfil; a grace in seconds; the date only (draft 3) — choice: one block, then at once whenever the route is open — revisit with measured settle times on signet.`
 
 The reviewers' decisions:
 - D-revcsa-1 is answered by 1.4 and 4.4 (the bound per host, with no cap needed above p_min);
@@ -822,7 +880,9 @@ The reviewers' decisions:
 - D-revcsb-3 by D-claimsafe-16;
 - D-revcsb-4 and D-revcsa-4 by D-claimsafe-17;
 - D-revcsa-5 by D-claimsafe-5 (revised);
-- D-revcsa-6 by D-claimsafe-14 (revised).
+- D-revcsa-6 by D-claimsafe-14 (revised);
+- D-revcsa-7 by D-claimsafe-17 (revised: hold every payment without an open own route);
+- D-revcsa-8 by D-claimsafe-5 (revised: (b′) recommended, its cost stated; (b) the owner's alternative).
 
 ## 13. What this study did not check
 
@@ -832,6 +892,9 @@ The reviewers' decisions:
 - Whether wallets' chain servers expose the mempool histogram everywhere (Esplora does; Electrum servers do not).
 - Stage 2.
 - Phoenix's FAQ wording and current lightning-kmp channel types (revcsa L5).
+- Phoenix's trampoline time-lock budget (9.6).
+- Bitcoin Core's current relay defaults (0.1 sat/vB minimum and incremental relay fee) at their source; taken from reviewer B (5.1).
+- The host's choice of moment past E, during the end-date hold: 4.2, 4.3 and 4.6 still model 30 days (4.2).
 
 ## 14. Reproducing
 
@@ -885,3 +948,20 @@ The data are mempool.space's `/api/v1/mining/blocks/fee-rates/{3m,3y,all}`, fetc
 | revcsa RC-L2: Phoenix's reason | 11 |
 | revcsa RC-L3: tests not run | 9.7: the pieces and their failing tests first |
 | The pieces for #309, the channel engine, the signer, the tower and the invoice | 9.7 |
+
+## 17. Changes, third re-checks (fix round 4)
+
+| Finding | Where answered |
+|---|---|
+| revcsa RC3-M1: a small payment without its own route was not held, so P-1 let the host take it at once | 1.5: the hold covers every released payment whose own route is not open; P-1 fires only while it is open; what a held small payment waits for and can lose; 1.4, 5.3, 9.1 items 3 and 10; tests CS-23b and CS-23c (9.3, 9.7 CE-3); D-claimsafe-17 revised |
+| revcsa RC3-M2: "every payment above p_min, at any fee level" overclaimed | Sections 0, 4.2, 4.3, 7 and 11: p_min misses the life's floor in about 2–3% of lives; the griefing burn near p_min (about 75% at the 90-day level, up to p − 330), at a higher cost to the host; Lightning's own claim limits beside it; D's window is not an extra over a Lightning receiver with a coin |
+| revcsb RC3-L1, revcsa: under (b′) a late small payment is the normal case | 9.6 (its real cost), and wherever (b′) is described: 0, 1.4, 1.5, 5.3, 7, 9.1 item 10, 11, D-claimsafe-5 |
+| revcsa RC3-L1: M_safe + M_lag is 8, not 14 | 9.6 recomputed: 546 / 402 / 394 / 258 / 250 / 186 / 178 blocks; 1.4 and section 0 follow |
+| revcsb RC3-L2: the bottom rungs failed the replacement rule | 5.1: each fee at least the previous plus ⌈0.1 × V⌉ (17, 33, 49, 65, 85, 127 sat); the top rung kept clear; skip-forward for nodes on the earlier 1 sat/vB defaults, with why the ladder is not shaped for them; 1.4 corrected; D-claimsafe-22; CE-4's tests |
+| revcsb RC3-L3: the designer's MUST departed from without a tag | 1.4 quotes 1143/16:138-140; D-claimsafe-20 |
+| revcsb RC3-L4: no release deadline under (b′) | 6.1 steps 2 and 4: h − A for every payment; D-claimsafe-21; CE-3's test |
+| revcsb RC3-L5, revcsa RC3-L2: payers' limits unverified, Eclair's 144 missing, Phoenix | 9.6: fetched from each project's main branch with the source names. Eclair's own cap is 2,016, not 1,008; an LDK payer (1,008) keeps about 4 hops through Eclair nodes at 144. Phoenix's trampoline is unchecked. A routing check added to piece I-1 |
+| revcsa RC3-L3: the host's moment can extend past E | 4.2: stated, the figures understate it; not re-modelled (13) |
+| Comparison with an ordinary channel | Sections 0 and 11: the payers' longer lock and the higher floor added as worse points |
+| revcsa RC3-N1, revcsb N1 | The header; section 0 no longer says the rungs double |
+
