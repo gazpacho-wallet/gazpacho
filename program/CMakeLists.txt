@@ -599,7 +599,7 @@ if(Python3_Interpreter_FOUND)
     # Read-only: the public signet servers' block 0 and tip, the wallet's
     # first address, and a refusal of a mainnet server. Needs the network.
     add_test(NAME program_signet_check
-      COMMAND ${GZP_PY} ${GZP_T}/signet_check.py $<TARGET_FILE:gazpacho> ${CMAKE_CURRENT_BINARY_DIR}/signet_check)
+      COMMAND ${GZP_PY} ${GZP_T}/signet_check.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/signet_check)
     set_tests_properties(program_signet_check PROPERTIES TIMEOUT 300 LABELS "live")
   endif()
 endif()
