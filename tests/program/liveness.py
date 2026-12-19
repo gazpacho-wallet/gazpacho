@@ -10,11 +10,13 @@ M1, M4, M5, L6).
      the flood, and a SIGTERM 3 s in stops it within 1 s.
   2. An idle program's poll timeout honours its timers: a 200 ms test timer
      fires about ten times in 2 s with nothing else to wake the loop.
-  3. Listening only after the start, seen from outside: a TCP connect to the
-     host's port is refused for the whole of a start held 2 s; when one is
-     first accepted, "ready" has been written and the host listens on the
-     port. An attempt whose port another process took (the host cannot bind
-     it) runs again on a new port, at most three times.
+  3. Listening only after the start, seen from outside: while a start is
+     held open (at least 2 s and 15 probes) every TCP connect to the host's
+     port is refused; once the start is let end, a connect is accepted by the
+     host itself (it logs closing that connection), after "ready", with the
+     host listening on the port. An attempt in which another process owns the
+     port (it accepts a connect the host did not, or the host cannot bind
+     the port) runs again on a new port, at most three times.
   4. SIGPIPE: the reader of the host's standard output goes away; the host
      carries on and stops cleanly on SIGTERM.
 """
@@ -32,18 +34,39 @@ from gzp_harness import Checks, Proc, free_port, kill_all, parse_journal, peer_i
 check = Checks()
 
 
-def probe(port):
-    """True when a listener on 127.0.0.1:`port` accepts a connect. A connect
-    that met itself (nothing listens) is a refusal."""
+def connect(port):
+    """An open socket connected to 127.0.0.1:`port`, or None when refused. A
+    connect that met itself (nothing listens) is a refusal."""
     s = socket.socket()
     s.settimeout(0.5)
     try:
         s.connect(("127.0.0.1", port))
-        return s.getsockname() != s.getpeername()
+        if s.getsockname() != s.getpeername():
+            return s
     except OSError:
-        return False
-    finally:
-        s.close()
+        pass
+    s.close()
+    return None
+
+
+def reached_host(proc, s, mark, timeout=5.0):
+    """True when the connection `s` (open, nothing sent yet) was accepted by
+    `proc` itself, not by another process listening on its port: it gets a
+    bad BOLT 8 act one (50 zero bytes, no valid key), and the host must log
+    that it closed a connection for a refused handshake (after line `mark`,
+    taken before the connect; nothing else connects to this host) and close
+    it from its end. Another listener cannot write the host's log. (The
+    socket's owner cannot be read from /proc/PID/fd: the program makes itself
+    non-dumpable, storage 8.3.)"""
+    try:
+        s.settimeout(timeout)
+        s.sendall(bytes(50))
+        closed = s.recv(1) == b""
+    except OSError as e:
+        closed = not isinstance(e, socket.timeout)
+    logged = proc.wait_for(r"closed conn=\d+ why=handshake-refused was_connected=0", timeout=timeout,
+                           start=mark) is not None
+    return closed and logged
 
 
 def main():
@@ -110,52 +133,80 @@ def main():
         # process (a parallel test) can take it in between: in a merge queue
         # run (2026-12-19) a connect was accepted 0.70 s into the held start,
         # and the host, after "ready", logged that it could not listen on the
-        # port. An attempt in which the host could not bind its port says
-        # nothing about the host (whatever accepted was not it), so it is run
-        # again on a new port, at most three times. In the attempt that counts
-        # the host must bind the port ("listening address"), and every check
-        # below holds unchanged. A connect that meets itself (its source port
-        # the same as the port, possible when nothing listens) is a refusal.
+        # port. So every accepted connect is traced to the process that
+        # accepted it: the test sends a bad handshake, and only the host
+        # itself can log closing that connection (reached_host). The start is
+        # held by a file, not a delay: for at least 2 s and 15 probes every
+        # connect must be refused; then the file lets the start end, and the
+        # first connect accepted must be accepted by the host itself, after
+        # "ready" and with the host listening on that port. An attempt in
+        # which another process owns the port (it accepts a connect the host
+        # did not, or the host cannot bind the port) says nothing about the
+        # host: it is run again on a new port, at most three times. A connect
+        # the host accepts during its start fails the test at once. A connect
+        # that meets itself (its source port the same as the port, possible
+        # when nothing listens) is a refusal.
         verdict, collisions = None, []
         for attempt in range(3):
             p3 = free_port()
+            hold = os.path.join(work, "late%d.hold" % attempt)
             late = Proc("late-listen-%d" % attempt,
                         [exe, "--data-dir", os.path.join(work, "late%d" % attempt), "--role", "host", "--listen",
-                         "127.0.0.1:%d" % p3, "--name", "late", "--test-start-delay-ms", "2000"] + base, logs)
+                         "127.0.0.1:%d" % p3, "--name", "late", "--test-start-hold-file", hold] + base, logs)
             procs.append(late)
-            held = late.wait_for(r"start-delay ms=2000") is not None
-            # Wait for the listener itself (a connect that succeeds), not for the
-            # "ready" line: the program writes "ready" and then listens, so when a
-            # connect first succeeds, "ready" is already in the pipe, however far
-            # behind this test's reader is (review B of PR 27, B3: reading the
-            # line first raced with the reader thread).
+            held = late.wait_for(r"start-delay hold-file") is not None
             t_held = time.time()
-            refused, t_open = 0, None
-            while held and late.p.poll() is None and time.time() < t_held + 30:
-                if probe(p3):
-                    t_open = time.time()
+            refused, early, foreign = 0, None, None
+            while held and late.p.poll() is None and (time.time() < t_held + 2.0 or refused < 15):
+                mark = late.mark()
+                s = connect(p3)
+                if s is not None:
+                    if reached_host(late, s, mark):
+                        early = "the host accepted a connect during its start"
+                    else:
+                        foreign = "another process accepted a connect during the host's start"
+                    s.close()
                     break
                 refused += 1
                 time.sleep(0.1)
-            ready_seen = held and late.wait_for(r"ready incarnation", timeout=5.0) is not None
-            bind = late.wait_for(r"listening address=|cannot listen on", timeout=5.0) if ready_seen else None
+            held_for = time.time() - t_held
+            alive = late.p.poll() is None
+            open(hold, "w").close()
+            t_open, who = None, None
+            if held and alive and early is None and foreign is None:
+                while late.p.poll() is None and time.time() < t_held + 60:
+                    mark = late.mark()
+                    s = connect(p3)
+                    if s is not None:
+                        t_open = time.time()
+                        who = "host" if reached_host(late, s, mark) else "other"
+                        s.close()
+                        break
+                    time.sleep(0.05)
+            ready_seen = late.wait_for(r"ready incarnation", timeout=5.0) is not None if held else False
+            bind = late.wait_for(r"listening address=127\.0\.0\.1:%d\b|cannot listen on" % p3,
+                                 timeout=5.0) if ready_seen else None
             late.stop()
-            if bind is not None and bind.group(0).startswith("cannot listen"):
-                collisions.append("port %d: another process took it (%d refused, then one accepted %.2f s in), "
-                                  "the host could not bind it" % (p3, refused, (t_open or 0) - t_held))
+            cannot = bind is not None and bind.group(0).startswith("cannot listen")
+            if early is None and (foreign or cannot or who == "other"):
+                collisions.append("port %d: %s" % (p3, foreign or ("the host could not bind it" if cannot else
+                                  "another process accepted the connect after the start")))
                 continue
-            verdict = (held, refused, t_open, t_held, ready_seen, bind is not None)
+            verdict = (held, alive, refused, held_for, early, t_open, who, ready_seen, bind is not None)
             break
         if collisions:
             print("     attempts run again: %s" % "; ".join(collisions))
-        check(verdict is not None and verdict[0], "a host holds its start 2 s, on a port it can bind (%d of 3 "
-              "attempts lost to a taken port)" % len(collisions))
+        check(verdict is not None and verdict[0] and verdict[1],
+              "a host holds its start until a file exists, on a port no other process owns (%d of 3 attempts lost "
+              "to a port another process owned)" % len(collisions))
         if verdict is not None:
-            held, refused, t_open, t_held, ready_seen, bound = verdict
-            check(t_open is not None and refused >= 5 and t_open - t_held >= 1.0 and ready_seen and bound,
-                  "connects are refused until the start is over: %d refused, the first accepted %.2f s into a "
-                  "2 s held start, \"ready\" already written then (%s), the host listening on the port (%s)"
-                  % (refused, (t_open or 0) - t_held, ready_seen, bound))
+            held, alive, refused, held_for, early, t_open, who, ready_seen, bound = verdict
+            check(held and early is None and refused >= 15 and held_for >= 2.0,
+                  "connects are refused until the start is over: %d refused in %.2f s of a held start (%s)"
+                  % (refused, held_for, early or "none accepted"))
+            check(t_open is not None and who == "host" and ready_seen and bound,
+                  "after the start the host itself accepts a connect (%s), \"ready\" written (%s), the host "
+                  "listening on the port (%s)" % (who, ready_seen, bound))
 
         # 4. SIGPIPE on standard output ---------------------------------------------
         p = subprocess.Popen([exe, "--data-dir", os.path.join(work, "pipe"), "--role", "host", "--listen",
