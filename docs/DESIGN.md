@@ -83,7 +83,7 @@ The full definition is `spec/safety-rule.md`. In brief:
 - One member per leaf (K = 1). The designer's pseudo-Spilman leaf shares the host's liquidity among several members; with one member it is a plain leaf, and the pseudo-Spilman form arrives with shared leaves and sales, in the receiving-room phase of 1.0 (`spec/exit.md` open point 45). *Changed 2026-12-10 (independent verification, N1): this line said "Pseudo-Spilman leaves, one member per leaf".* Payments never change the tree. In the first milestone nothing changes the tree after creation; liquidity changes arrive in the receiving-room phase of 1.0.
 - One funder per factory: the host. Members start at zero and are paid in over Lightning.
 - The tree's shape for each size is fixed by the host's terms; members are placed in an agreed order, host first.
-- Shape rules, from the scale check: a level is at most 15 wide; a wide level is used only where every subtree under it has more members than the width; two-way trees are not used at size (27 days to exit at 512 members); each timed level adds 3 days to an exit, so in 1.0.0 every level is fixed. Small factories (4, 8, 32) have their own shapes.
+- Shape rules, from the scale check: a level is at most 15 wide; a wide level is used only where every subtree under it has more members than the width; two-way trees are not used at size (27 days to exit at 512 members); each timed level adds 3 days to an exit, so in the first milestone every level is fixed. Small factories (4, 8, 32) have their own shapes.
 - Payment deadlines are computed from the factory's exit time plus a margin; payments with less headroom are refused.
 - A member's software exits automatically before expiry if nothing else has happened.
 - At wind-down a member pays their balance into the next factory over Lightning, or co-signs a close that funds the next factory directly.
@@ -137,8 +137,8 @@ Full detail in `docs/LOBBY.md`.
 - Listings carry fixed terms, ranges, size and start time. Live details come from the host.
 - **Terms** (owner decision 1, `spec/terms.md`): a lobby's outer rules are fixed when it opens; adjustable terms move only inside signed ranges; values freeze at the ready check; the outer rules' digest is the rules fingerprint and the lobby's identity. Changing an outer rule makes a new lobby.
 - **Several lobbies at once** per wallet from Slice 1 (owner decision 16b).
-- **Member signing modes** (owner decision 16d): A signs automatically; B asks for the passphrase when the lobby fills; C unlocks that lobby's keys once at join, signs only that factory within the approved terms, then wipes them (the default, owner confirmed; members and hosts can still choose A or B); D, watchtower services, is the fourth way to take part, after 1.2.0: D1 passive third party with no keys, D2 passive run yourself, D3 a keyed home node run yourself, D4 keyed third party, which is custody and is never offered, since today's Bitcoin cannot restrict a key to one destination. The built-in locked watcher stays in 1.0.0. 1.0.0 meets six requirements so D is not blocked later (`ux/decisions.md` 16h). In B and C, "not unlocked" counts as not answering the ready check. The ready check closes as soon as every seat has answered.
-- **Understudies** in 1.0.0 (owner decision 16e): standby seats that answered the ready check replace a no-show, or a member who drops mid-signing. A mid-signing swap is a new attempt with fresh nonces from everyone, and every member's limits are re-checked against the new set.
+- **Member signing modes** (owner decision 16d): A signs automatically; B asks for the passphrase when the lobby fills; C unlocks that lobby's keys once at join, signs only that factory within the approved terms, then wipes them (the default, owner confirmed; members and hosts can still choose A or B); D, watchtower services, is the fourth way to take part, after 1.0: D1 passive third party with no keys, D2 passive run yourself, D3 a keyed home node run yourself, D4 keyed third party, which is custody and is never offered, since today's Bitcoin cannot restrict a key to one destination. The built-in locked watcher stays in the first milestone. The first-milestone meets six requirements so D is not blocked later (`ux/decisions.md` 16h). In B and C, "not unlocked" counts as not answering the ready check. The ready check closes as soon as every seat has answered.
+- **Understudies** in the first milestone (owner decision 16e): standby seats that answered the ready check replace a no-show, or a member who drops mid-signing. A mid-signing swap is a new attempt with fresh nonces from everyone, and every member's limits are re-checked against the new set.
 
 ## 12. The host
 
@@ -148,7 +148,7 @@ Full detail in `docs/LOBBY.md`.
 - Publishes signed, versioned terms. May publish its funded factories as a track record.
 - **Fees in 1.0.0** (proposed after the owner's direction, decision 2; owner to confirm): a per-payment fee (a base amount plus a proportion), and an optional joining fee taken from the first payment received. The fee for extra receiving room comes with the receiving-room phase of 1.0. A host cannot take any charge the member has not signed.
 - **Funding is automatic** (owner decision 16a): once H1 passes, the host broadcasts the funding transaction without asking. Consent is given at opening the lobby and at the start.
-- **Accountability in 1.0.0** (owner decision 16c): signed seat receipts; the signer-choice rule in the outer terms; removals always signed, with a reason; signed lobby-wide counts, including seats it removed, with no identities.
+- **Accountability in the first milestone** (owner decision 16c): signed seat receipts; the signer-choice rule in the outer terms; removals always signed, with a reason; signed lobby-wide counts, including seats it removed, with no identities.
 
 ## 13. The user's side
 
@@ -185,7 +185,7 @@ SuperScalar Improvement Proposals, `docs/sips/`. Request in a set format, open d
 
 [MILESTONE-ONLY] MT-35, Release names: "1.0.0" in older text is the first milestone; the rest of 1.0 follows in the owner's build order. Here: this table's "first milestone" in M4. Real 1.0: the full set of `docs/full-scope/README.md` 1.1, built in the owner's order (`docs/PLAN.md`, "What 1.0 is, and the build order"). Designed: `docs/full-scope/README.md` 1.1.
 
-Slices are defined in `docs/SLICES.md`.
+Slices are defined in `docs/SLICES.md`. **1.0 is the whole of SuperScalar** (owner, 2026-12-09 and 2026-12-17); every feature of it, with its status on `main`, its gate and its place in the order, is in `docs/ROADMAP-1.0.md`. This table's milestones build the first milestone, which the owner named 0.9 "Timeout tree" (`ROADMAP-1.0.md` 1).
 
 ## 17. Not designed yet
 

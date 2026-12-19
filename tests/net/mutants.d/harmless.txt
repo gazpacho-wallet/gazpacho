@@ -1,0 +1,9 @@
+# Survivors the triage in mutants.txt (2026-11-12, after review A of PR 23, and
+# 2026-12-10) already calls equivalent, restated in the form tools/mutate-net.py
+# reads (tools/mutant_lists.py): these print TRIAGED and do not fail the run.
+# Not restated, so it still fails: peers-max-conns-off (triaged there as "not
+# reachable by a deterministic test", a memory guard, not as equivalent).
+# harmless peers-ping-same-length: equivalent; with one ping outstanding and BOLT 8 delivering in order a late pong cannot arrive
+# harmless env-part-odd-type-kept: equivalent; odd types 1 to 11 would be stored in slots that are never read
+# harmless env-part-capped-again: equivalent as written; it counts only the six required types, so it never reaches its cap of 8
+# harmless env-lazy-release-gone: equivalent now; peers.c releases a delivered transfer at once, the later release is a backstop

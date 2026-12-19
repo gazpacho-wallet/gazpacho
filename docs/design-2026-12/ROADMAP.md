@@ -1,6 +1,6 @@
 # Roadmap, December 2026
 
-Proposed, for review. Nothing here is built yet. Extends [`docs/SLICES.md`](../SLICES.md) and [`docs/DESIGN.md`](../DESIGN.md) section 16; edits neither. Marks: [V] verified, [U] unverified, [I] inference, [P] proposed (see `README.md`).
+Proposed, for review. Nothing here is built yet. **For 1.0 as the whole of SuperScalar (every feature, its status on `main`, the order and the gates), see `docs/ROADMAP-1.0.md`;** this file keeps its December 2026 scope: the must-haves before Slice 2. Extends [`docs/SLICES.md`](../SLICES.md) and [`docs/DESIGN.md`](../DESIGN.md) section 16; edits neither. Marks: [V] verified, [U] unverified, [I] inference, [P] proposed (see `README.md`).
 
 ## 1. Where we are
 
@@ -58,13 +58,13 @@ A copy of the member's penalty record that the host does not choose. See `BACKUP
 
 Laddering is the host running many factories with staggered end dates, and members moving from a dying factory into a new one. It is core SuperScalar [V: Delving topic 1143 post 1, "## Laddering"; topic 1242 post 1, "## Laddering"]. Gazpacho planned it for **1.1.0** (as written 2026-12-07; superseded: there is no 1.1, 1.0 is the whole SuperScalar and renewal is step 3 of the owner's build order, owner 2026-12-09 and 2026-12-17, `docs/PLAN.md`) in [`docs/MULTI-FACTORY.md`](../MULTI-FACTORY.md) (draft 1, 2026-11-12, not reviewed) and `docs/DESIGN.md` line 85 [V]. Rotation into the next factory is milestone M4, listed before M6, the first release candidate on signet [V: `docs/DESIGN.md` section 16].
 
-Without laddering in 1.0.0, every factory end pays its members out on chain through design 2's payouts [I: follows from `spec/exit.md` 3.1].
+Without laddering in the first milestone, every factory end pays its members out on chain through design 2's payouts [I: follows from `spec/exit.md` 3.1].
 
 **[OPTIONS] The choice.** On 2026-12-07 the owner gave a **tentative yes to (b)**, pulling laddering forward alongside Slice 2, to be compared with the owner's final answer after review:
 
 | Option | What it means | For | Against |
 |---|---|---|---|
-| (a) Keep 1.1.0, as planned | 1.0.0 has rotation by paying across (M4) but no automatic moves | Smaller first release; `MULTI-FACTORY.md` gets its review first | Every member must act by hand each month, or is paid out on chain at the end |
+| (a) Keep 1.0, as planned | The first milestone has rotation by paying across (M4) but no automatic moves | Smaller first release; `MULTI-FACTORY.md` gets its review first | Every member must act by hand each month, or is paid out on chain at the end |
 | (b) Pull forward, alongside Slice 2 | The host's automatic rotation (a successor lobby per ending factory) and the member's automatic migration (on app open, within the member's rules) ship with payments | Matches the designer's model, where moving is the normal monthly event [V: topic 1242 post 2, "paying the monthly maintenance fee is actually moving from an old, dying SuperScalar"] | More to build and review before Slice 2; needs two live factories per member in the core (`MULTI-FACTORY.md` P1) |
 
 **Recommendation [P]:** work proceeds on (b), as the tentative decision says. Review `MULTI-FACTORY.md` first, since it is unreviewed. Build only the host's successor lobby and the member's "roll forward with the same host" rule early; leave cross-host moves, caps and the member's own ladder for later in 1.0, after that path (renewal, step 3 of the owner's build order). Details in `LADDERING.md`.
@@ -87,7 +87,7 @@ All three are needed. None is done.
 2. **An independent audit.** The owner accepted independent verification once design 2 lands (owner decision 6). Scope and auditor are not chosen. Its date follows the threat model's SC-5: before a public signet binary (PR #146, `THREAT-MODEL-2.md`), which also puts it before release and mainnet (§6).
 3. **The owner's timing decision.** The programs refuse mainnet today [V: `docs/SLICES.md`, rule 3]. Only the owner decides when that changes.
 
-Also listed as "before mainnet" in older documents, unchanged here: compact block filters as the default private light mode, and reconsidering a version-3 funding [V: `docs/SLICES.md`, "Chain sources" and "A stuck funding"]; a separate signer process before 1.0.0 [V: `docs/SLICES.md`, "Key exposure, next steps"].
+Also listed as "before mainnet" in older documents, unchanged here: compact block filters as the default private light mode, and reconsidering a version-3 funding [V: `docs/SLICES.md`, "Chain sources" and "A stuck funding"]; a separate signer process before the first milestone [V: `docs/SLICES.md`, "Key exposure, next steps"].
 
 ## 6. Before release: the software supply chain
 

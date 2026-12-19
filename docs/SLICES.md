@@ -53,7 +53,7 @@ The owner: "right after, get it on the roadmap for the next slice". It goes in t
 The idle lock shortens how long keys sit in memory. These follow it, in order:
 
 1. **Keys for one lobby only, before Slice 2.** An unlock opens the keys of the lobby that needs them, not the whole wallet's.
-2. **A separate signer, before 1.0.0.** Signing keys live in their own process, and the program never holds them. The signer boundary check (`tools/check-signer-boundary.sh`) already keeps secret-key symbols inside `signer/`.
+2. **A separate signer, before 1.0.0.** [1.0.0 then meant the first release; see `ROADMAP-1.0.md` 6.1] Signing keys live in their own process, and the program never holds them. The signer boundary check (`tools/check-signer-boundary.sh`) already keeps secret-key symbols inside `signer/`.
 
 ## Slice 2: a payment
 
@@ -81,6 +81,8 @@ The owner's re-slicing plan (adopted 2026-12-12) narrows Slice 3 to "leaving, sm
 2. safe exits (Slice 3);
 3. renewal: rotation into the next factory (M4), then many factories and rolling forward (below);
 4. the receiving-room phase (`full-scope/13-receiving-room.md`): JIT channels first, as a rare fallback every wallet and host supports, then shared leaves and liquidity sales (with timed levels only if needed; owner decision 9 kept them out of the first milestone).
+
+The first milestone is named 0.9 "Timeout tree" (owner). The status of each feature on `main`, its gate and its place in this order: `ROADMAP-1.0.md`.
 
 Solo leaves (K = 1) are the first stage of 1.0, not a separate mode. Alongside: paying and being paid across the wider Lightning network through the host's node; finding hosts through discovery (`spec/discovery.md`).
 

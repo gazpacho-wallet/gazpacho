@@ -33,7 +33,9 @@ on:
       fill:
         description: "Filler rate in sat/vB (0: no filler, anchor-only children)"
         default: "2"
+  # Drafts run nothing; marking one ready runs it (owner, 2026-12-18).
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - tools/regtest-mass-exit.py
       - tools/core-floor.py
@@ -56,6 +58,8 @@ concurrency:
 jobs:
   plan:
     name: plan
+    # a draft: no plan, so mass-exit (needs: plan) skips too
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:

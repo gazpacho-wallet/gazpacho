@@ -442,6 +442,12 @@ static void test_special_records(void)
         /* B0-3: record 52 (design 2's spare rule) likewise, test builds only */
         n = build(k, 1, -1, -1, 0, 52);
         CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);
+        /* solo-1: records 54 (leaf_form) and 56 (slot_kinds) of a design-2 proposal likewise, test builds only
+         * (test_testkind.c: the test build's library delivers them at their sizes) */
+        n = build(k, 1, -1, -1, 0, 54);
+        CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);
+        n = build(k, 1, -1, -1, 0, 56);
+        CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);
         /* The unspecified odd records of 7.6, 7.7 and 7.9 are skipped. */
         n = build(k, 1, -1, -1, 0, 0);
         CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_DELIVER);

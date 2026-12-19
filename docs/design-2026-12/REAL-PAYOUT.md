@@ -150,7 +150,7 @@ What can spend the leaf kickoff's output in the designer's construction: each ve
 **The rule.** `spec/exit.md` 3.1 at `8926cab6`: "a payout MUST be signed on a shared output only if, for every state that can later spend that output, the payout pays each member under it at least what that member would be paid at E under that state". AC6 case 2 shows that "later states" include every frontier below the output (the root payout is compared against 200,763, 200,510 and 200,000).
 
 **What it does in 02's own example.**
-- The payout of the output into the leaf kickoff (signed at creation, 1.0.0's tree payout, not #215's) pays B 200,381.
+- The payout of the output into the leaf kickoff (signed at creation, the first milestone's tree payout, not #215's) pays B 200,381.
 - After sale 2, the P₂ frontier pays B 221,733 at E (02 6.3).
 - The invariant therefore refuses that payout, and by the same arithmetic the funding distribution and every upper payout above any leaf with a sale.
 
@@ -169,7 +169,7 @@ What can spend the leaf kickoff's output in the designer's construction: each ve
 
 This is #222's D-inversiondeep-5 at `777d75c6` in substance. Draft 1 of this note had only the floor in (ii); the stock payouts were missing (2.2), and draft 2 still lacked the sub-factory outputs (revinva R3-M1).
 
-**Where #215's invariant still applies.** For 1.0.0 (K = 1, advanceless) it is equivalent to I1 + I2 and can stay. It is for that milestone only (its milestone marker belongs on #215's text in `exit.md` 3.1): in the real 1.0 it is replaced by I1 + I2.
+**Where #215's invariant still applies.** For the first milestone (K = 1, advanceless) it is equivalent to I1 + I2 and can stay. It is for that milestone only (its milestone marker belongs on #215's text in `exit.md` 3.1): in the real 1.0 it is replaced by I1 + I2.
 
 ### 2.4 Finding F-2, put to the owner: may coverage skip a "delay only" frontier?
 
@@ -460,7 +460,7 @@ A source marked `e5138b99` is where the claim was first read; each such claim is
 | 13 | Under (a′) "a coinless member is still paid, a few days after E at worst" | IP `e5138b99` 0 | **Differed** at `e5138b99`; at `777d75c6` IP states the bound from the kickoff, both ways (row 35) |
 | 14 | The keyed output needs no deviation and helps before E | IP `e5138b99` (d); coinlesscheck F1 (a); revinvb M2; revinva L2 | **Agrees on placement only.** It adds an output type the designer never proposes (revpayb M2), a [DEVIATION] (D-realpayout-4). Adds: pin-proof sizing; the `payout_script` key; poison exception; refusal checks (RP-12) |
 | 15 | The keyed output costs 43 vB per member per version | IP `e5138b99` (d) | **Agrees** |
-| 16 | A member-keyed reserve is inferior to the payout | revkicka §4, revkickb §4 (for 1.0.0's fixed K = 1 leaf) | **Agrees there; differs here**: in a timed leaf the payout at E is unsafe, so the comparison turns |
+| 16 | A member-keyed reserve is inferior to the payout | revkicka §4, revkickb §4 (for the first milestone's fixed K = 1 leaf) | **Agrees there; differs here**: in a timed leaf the payout at E is unsafe, so the comparison turns |
 | 17 | The fee ladder is the second-safest option | coinlesscheck F1 (b) | **Differs**: × n_r signing including every channel update, and a griefing burn; 1143/21:21's incentive argument is for asymmetric commitments |
 | 18 | The fee ladder is a mitigation that multiplies signing | IP (c) (both heads) | **Agrees** |
 | 19 | A reserve coin above coverage is the designer's "unlimited deposit insurance" | 02 C-5; 1242/1:263-266; 1242/2:327-337 | **Agrees** |

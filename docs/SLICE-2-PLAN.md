@@ -90,9 +90,9 @@ Each point: the designer's words (route, at most 15 words), ours (specification 
 |---|---|---|---|
 | 1 | 1143/1: "`B`, `C`, and `D` can still transact HTLCs on their respective channels" (channels inside the tree are ordinary Lightning channels with the LSP) | One Poon-Dryja channel per leaf between host and member, BOLT 2 flow (`channel.md` 0, 9) | MATCH |
 | 2 | 1242/1 "Necessary BOLT Extensions": a factory TLV in `open_channel`, `option_zeroconf`, `push_msat`, a plugin or side-daemon split | BOLT 2 messages inside Gazpacho's own type, no factory TLV, no `push_msat`, one program on both sides (`channel.md` D20) | DEVIATION, deliberate (D20) |
-| 3 | 1242/1: "the LSP and client now have to implement local multipath" (once a client has several channels) | One member per leaf, no sales in 1.0.0, so one channel per member per factory (`channel.md` D22; rows 116, 124). With laddering pulled forward (row 137), a member holds channels in two factories of one host during a move | GAP: no multipath rule for two factories (decision S2-D8) |
+| 3 | 1242/1: "the LSP and client now have to implement local multipath" (once a client has several channels) | One member per leaf, no sales in the first milestone, so one channel per member per factory (`channel.md` D22; rows 116, 124). With laddering pulled forward (row 137), a member holds channels in two factories of one host during a move | GAP: no multipath rule for two factories (decision S2-D8) |
 | 4 | 1143/16: "forwarded HTLCs from the LSP to client may need to be split at that hop" | As 3 | Same GAP |
-| 5 | 1143/16: "any hosted HTLCs would need to be put in the same single new channel" (cut-through) | No cut-through in 1.0.0; the funding output never moves (`exit.md` CH-22) | DEVIATION, deliberate (row 124, owner decision 9) |
+| 5 | 1143/16: "any hosted HTLCs would need to be put in the same single new channel" (cut-through) | No cut-through in the first milestone; the funding output never moves (`exit.md` CH-22) | DEVIATION, deliberate (row 124, owner decision 9) |
 | 6 | Upstream: the LSP forwards with `lsp_validate_cltv_for_forward` and a crash-checkpoint harness [C: upstream `src/lsp_channels.c:1301-1316`, `src/crash_inject.c:51`] | No payment engine specified (`channel.md` CN-OP-10) | GAP (piece SL2-A5a) |
 
 ### 2.2 Deadlines and margins

@@ -212,6 +212,12 @@ gz_terms_err_t gz_terms_check_tree_size(const gz_terms_outer_t *t, uint32_t max_
  * this under the profile the member signs the terms under
  * (gz_tree_member_profile). */
 gz_terms_err_t gz_terms_check_tree_items(const gz_terms_outer_t *t, uint8_t profile, uint32_t max_items);
+/* solo-2: terms.md 4.2b's receipt floor (gz_tree_solo_floor_ok) for every
+ * member count from 3 to min(target, 230), at exactly the terms' rate, each
+ * count under its own shape entry. 1 if every count passes. Not yet called
+ * on receipt: it binds a member that signs solo trees, which no member does
+ * before the switch (solo-6; SOLO-TREE.md 6, the order rule). */
+int gz_terms_solo_floor_ok(const gz_terms_outer_t *t);
 
 struct gz_tree_crypto;  /* tree.h */
 
