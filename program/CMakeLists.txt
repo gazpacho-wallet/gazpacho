@@ -123,6 +123,8 @@ gz_add_test(program_wport ${CMAKE_SOURCE_DIR}/tests/program/test_wport.c gazpach
 # The host's exit port over the real signer: nine factories live and ended in one run, every one held
 # (an ended factory's tree given back; rev2nd181 M2).
 gz_add_test(program_exitport ${CMAKE_SOURCE_DIR}/tests/program/test_exitport.c gazpacho_program_test)
+# The channel port's node-key ECDH and its secret-scan record (8.3; rev211m M1).
+gz_add_test(program_chan_port ${CMAKE_SOURCE_DIR}/tests/program/test_chan_port.c gazpacho_program_test)
 # P8, the key port (docs/notes/keys.md 10): vectors, policy, the scoped table;
 # BIP 32's rare cases forced and the wipes recorded (HMAC and gzw_wipe
 # wrapped at link time); a randomized run of the interface; under valgrind;
@@ -200,9 +202,11 @@ if(Python3_Interpreter_FOUND)
   # The secret scan (spec/diagnostics.md 8.3, DG-T2) and the secrets flag's
   # guards (DG-T18): every secret a regtest host and member handled, in every
   # encoding and 8-byte window, in no trace, output or raw folder; both
-  # planted controls found.
+  # planted controls found. Its channel leg (chan_port.c's secrets) always runs; its exit leg (the exit
+  # signer's draws) runs with GZ_BITCOIN_BIN, as the nightly regtest job gives it.
   add_test(NAME program_diag_secrets
     COMMAND ${GZP_PY} ${GZP_T}/diag_secrets.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_secrets)
+  set_tests_properties(program_diag_secrets PROPERTIES TIMEOUT 1200)
   # DG-T6: the mode's overhead, per step and per journal append, within 5 %.
   # Slow: it runs nightly on GitHub's runners, not per PR.
   add_test(NAME program_diag_overhead

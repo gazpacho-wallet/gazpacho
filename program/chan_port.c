@@ -22,6 +22,7 @@
  * factory key, the stand-in hold) are installed over this port by the
  * executor, in test builds only. */
 #include "chanport.h"
+#include "gzp.h"
 
 #include "gazpacho/signer_channel.h"
 
@@ -178,6 +179,7 @@ static int s_complete(void *c, const gz_ch_state_t *st, uint64_t n, const uint8_
 static int s_check(void *c, const uint8_t pt[33], const uint8_t sec[32])
 {
     gzp_chan_bnd_t *b = c;
+    GZP_SECRET("channel_secret_received", sec, 32); /* the peer's revealed per-commitment secret (8.3), test build */
     return (int)gz_sg_ch_check_secret(b->owner->sg, pt, sec);
 }
 
@@ -190,13 +192,17 @@ static int s_point(void *c, uint64_t n, uint8_t pt[33])
 static int s_msecret(void *c, uint64_t n, uint8_t s[32])
 {
     gzp_chan_bnd_t *b = c;
-    return (int)gz_sg_ch_member_secret(b->owner->sg, b->h, n, s);
+    int r = (int)gz_sg_ch_member_secret(b->owner->sg, b->h, n, s);
+    if (r == 0) GZP_SECRET("channel_secret_member", s, 32); /* a per-commitment secret (8.3), test build */
+    return r;
 }
 
 static int s_hsecret(void *c, uint8_t s[32], uint8_t pt[33])
 {
     gzp_chan_bnd_t *b = c;
-    return (int)gz_sg_ch_host_secret(b->owner->sg, s, pt);
+    int r = (int)gz_sg_ch_host_secret(b->owner->sg, s, pt);
+    if (r == 0) GZP_SECRET("channel_secret_host", s, 32); /* a per-commitment secret (8.3), test build */
+    return r;
 }
 
 static int s_rollback(void *c, uint64_t n, const uint8_t prev[32])
@@ -209,6 +215,7 @@ static int s_penalties(void *c, const gz_ch_state_t *st, const uint8_t secret[32
                        uint32_t *n)
 {
     gzp_chan_bnd_t *b = c;
+    GZP_SECRET("channel_secret_penalty", secret, 32); /* the revealed secret a penalty is made with (8.3), test build */
     return (int)gz_sg_ch_penalties(b->owner->sg, b->h, st, secret, out, n);
 }
 
@@ -297,7 +304,9 @@ static int p_onion_ecdh(void *ctx, const uint8_t scope[32], uint32_t c, const ui
     gzp_chan_t *ch = ctx;
     memset(ss, 0, 32);
     if (!ready(ch)) return -1;
-    return gz_sg_ch_onion_ecdh(ch->sg, scope, c, point, ss) == GZ_SG_OK ? 0 : -1;
+    if (gz_sg_ch_onion_ecdh(ch->sg, scope, c, point, ss) != GZ_SG_OK) return -1;
+    GZP_SECRET("onion_shared_secret", ss, 32); /* the node key's ECDH (8.3), test build */
+    return 0;
 }
 
 /* The wallet's own BOLT 11 network code (payment.md PM-2, PM-D6). */
@@ -336,6 +345,7 @@ static int p_invoice(void *ctx, const uint8_t scope[32], uint32_t c, const gz_pa
     memcpy(b->payment_hash, inv->hash, 32);
     memcpy(b->payment_secret, inv->secret, 32);
     b->has_payment_secret = inv->has_secret ? 1 : 0;
+    if (inv->has_secret) GZP_SECRET("payment_secret", inv->secret, 32); /* 8.3, test build */
     b->features = (uint16_t)((1u << BOLT11_FEATURE_VAR_ONION) | (1u << BOLT11_FEATURE_PAYMENT_SECRET));
     b->min_final_cltv_expiry = (int)inv->c;
     memcpy(b->payee_pubkey, inv->payee_id, 33);
