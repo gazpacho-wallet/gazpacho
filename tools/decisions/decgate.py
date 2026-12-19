@@ -4,10 +4,11 @@
     python3 -I tools/decisions/decgate.py PR_NUMBER [REGISTER] [--body-file FILE]
 
 Reads the pull request body with `gh pr view PR_NUMBER --repo gazpacho-wallet/gazpacho --json body` (or from
-FILE, for offline use), and lists every decision label in it: the ID written
-first on a line tagged [DEVIATION], [UNCLEAR], [OPTIONS] or [CRITICAL], with
-its tags. Lines in HTML comments and fenced code are skipped, as in
-tools/check-decision-ids.py.
+FILE, for offline use), and lists every decision label in it: the ID that
+opens a line tagged [DEVIATION], [UNCLEAR], [OPTIONS] or [CRITICAL], with
+its tags. An ID that a tagged line only cites mid-sentence, and no line
+defines, is listed too, marked "cited only". Lines in HTML comments and
+fenced code are skipped, as in PR #219's check.
 
 Given REGISTER (the private markdown register), it also names the labels no
 register row holds (a row's range D-x-3..7 holds D-x-3 to D-x-7).
@@ -61,7 +62,8 @@ def main(argv):
             else:
                 state = "  MISSING"
                 missing.append(d["label"])
-        print(f"{d['label']}  {' '.join('[' + t + ']' for t in d['tags'])}  (line {d['line']}){state}")
+        where = f"line {d['line']}" if d["defined"] else f"line {d['line']}, cited only"
+        print(f"{d['label']}  {' '.join('[' + t + ']' for t in d['tags'])}  ({where}){state}")
     for no, _ in unlabelled:
         print(f"warning: line {no}: a tagged line without a decision ID")
     summary = f"PR #{pr}: {len(labelled)} decision labels, {len(unlabelled)} tagged lines without an ID"

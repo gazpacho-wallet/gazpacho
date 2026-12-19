@@ -251,9 +251,139 @@ def test_dectrack(tmp):
     expect("dectrack: usage exits 2", rc == 2, out + err)
 
 
+def write(path, text, newline="\n"):
+    with open(path, "w", encoding="utf-8", newline=newline) as f:
+        f.write(text)
+    return path
+
+
+def labels_of(out):
+    return [x.split()[0] for x in out.splitlines() if x.startswith("D-")]
+
+
+def test_hyphen_slugs(tmp):
+    body = write(os.path.join(tmp, "body.md"),
+                 "- D-api-check-flake-1 `[OPTIONS]` How positions are drawn.\n"
+                 "- D-get-unstuck-3 [UNCLEAR] Paying a helper (section 9.1, D-claimsafe-1).\n"
+                 "- D-claim-safety-10 `[OPTIONS]` A claim window (D-claimsafe-5).\n"
+                 "- D-221-5 [DEVIATION] A numeric source.\n"
+                 "- D-s1a1b-10 [UNCLEAR] Letters and digits.\n"
+                 "- D-refusal-reconnect-2 [CRITICAL] Not in the register.\n"
+                 "- [OPTIONS] XD-glued-thing-1 is glued to a word.\n")
+    reg = write(os.path.join(tmp, "reg.md"),
+                "| # | Decision |\n|---|---|\n"
+                "| 1 | D-api-check-flake-1 [OPTIONS] x |\n"
+                "| 2 | D-get-unstuck-1..5 (#290) |\n"
+                "| 3 | D-claimsafe-1 D-claimsafe-5 D-claim-safety-10 |\n"
+                "| 4 | D-221-5 and D-s1a1b-10 |\n")
+    rc, out, err = run("decgate", "42", reg, "--body-file", body)
+    expect("hyphen: labels with hyphenated sources, citations not labels",
+           labels_of(out) == ["D-api-check-flake-1", "D-get-unstuck-3", "D-claim-safety-10",
+                              "D-221-5", "D-s1a1b-10", "D-refusal-reconnect-2"], out)
+    expect("hyphen: a hyphenated range in the register holds its numbers",
+           any(x.startswith("D-get-unstuck-3 ") and x.endswith("in register") for x in out.splitlines()), out)
+    expect("hyphen: missing hyphenated label fails the gate",
+           rc == 1 and any(x.startswith("D-refusal-reconnect-2 ") and x.endswith("MISSING") for x in out.splitlines())
+           and "6 decision labels, 1 tagged lines without an ID, 1 not in the register" in out, out + err)
+    rc, out, err = run("dectrack", reg)
+    for want in ("D-get-unstuck  5", "D-api-check-flake  1", "D-claim-safety  1", "D-claimsafe  2", "D-221  1"):
+        expect(f"hyphen: dectrack prefix {want!r}", want in out, out)
+
+
+def test_citation_first(tmp):
+    body = write(os.path.join(tmp, "body.md"),
+                 "- **Step 3:** the hook is gone (D-cit-2 [CRITICAL]); see also (D-cit-1).\n"
+                 "- Later prose mentions D-cit-1 [UNCLEAR] in passing.\n"
+                 "- Note: see D-cit-9 [OPTIONS] mid-sentence, defined nowhere.\n"
+                 "\n"
+                 "- `[DEVIATION] D-cit-1 The first decision.`\n"
+                 "- `[CRITICAL] D-cit-2 The second decision | with a pipe.`\n"
+                 "| D-cit-3 | [OPTIONS] A table row |\n"
+                 "- **RESOLVED (piece 5)**: `[UNCLEAR] D-cit-4 Defined after a lead-in.`\n")
+    reg = write(os.path.join(tmp, "reg.md"),
+                "| 5 | see text | D-old-1 [OPTIONS] t | As the PR states | PR #9 (x) | no | no | ok | 2026-12-18 |\n")
+    rc, out, err = run("decgate", "42", reg, "--body-file", body)
+    lines = out.splitlines()
+    expect("citation: labels in the order of their defining lines",
+           labels_of(out) == ["D-cit-9", "D-cit-1", "D-cit-2", "D-cit-3", "D-cit-4"], out)
+    expect("citation: the defining line, not the earlier citation",
+           any(x.startswith("D-cit-2  [CRITICAL]  (line 6)") for x in lines)
+           and any(x.startswith("D-cit-1  [DEVIATION] [UNCLEAR]  (line 5)") for x in lines), out)
+    expect("citation: a label only cited is still checked",
+           rc == 1 and any(x.startswith("D-cit-9 ") and "cited only" in x and x.endswith("MISSING") for x in lines), out)
+    rc, out, err = run("regdoc", "42", reg, "--body-file", body, "--today", "2026-12-19", cwd=tmp)
+    rows = [cells(x) for x in out.splitlines() if x.startswith("|")]
+    texts = [r[2] for r in rows if len(r) > 2]
+    expect("citation: regdoc row text is the defining line",
+           rc == 0 and len(texts) == 4
+           and texts[0] == "[DEVIATION] D-cit-1 The first decision."
+           and texts[1] == "[CRITICAL] D-cit-2 The second decision \\| with a pipe."
+           and "D-cit-3" in texts[2] and "A table row" in texts[2]
+           and "D-cit-4 Defined after a lead-in." in texts[3]
+           and "Step 3" not in out and "in passing" not in out, out + err)
+    expect("citation: no row for a label only cited; named on stderr",
+           "D-cit-9" not in out and "D-cit-9 (line 3) is only cited" in err, out + err)
+
+
+def test_crlf(tmp):
+    sys.path.insert(0, TOOLS)
+    for name, text in (("crlf.md", "# Register\r\n\r\n| # | Decision |\r\n|---|---|\r\n| 1 | D-alpha-1 [OPTIONS] x |\r\n"),
+                       ("crlf-open.md", "| # | Decision |\r\n|---|---|\r\n| 1 | D-alpha-1 [OPTIONS] x |"),
+                       ("lf.md", "| # | Decision |\n|---|---|\n| 1 | D-alpha-1 [OPTIONS] x |\n")):
+        reg = os.path.join(tmp, name)
+        with open(reg, "wb") as f:
+            f.write(text.encode())
+        orig = text.encode()
+        eol = b"\r\n" if b"\r\n" in orig else b"\n"
+        rc, out, err = run("regdoc", "42", reg, "--write", "--body-file", BODY, "--today", "2026-12-19", cwd=tmp)
+        with open(reg, "rb") as f:
+            got = f.read()
+        prefix = orig if orig.endswith(eol) else orig + eol
+        tail = got[len(prefix):]
+        expect(f"crlf: {name}: existing bytes kept, only lines appended",
+               rc == 0 and got.startswith(prefix) and tail.count(eol) == 3, repr(got[-300:]) + err)
+        expect(f"crlf: {name}: appended lines use the file's line ending",
+               tail.endswith(eol) and tail.replace(eol, b"").count(b"\n") == 0
+               and tail.replace(eol, b"").count(b"\r") == 0, repr(tail))
+    # A register edited between the read and the write is not overwritten.
+    import declib
+    import regdoc
+    reg = os.path.join(tmp, "raced.md")
+    write(reg, "| # | Decision |\r\n|---|---|\r\n", newline="")
+    r = declib.read_register(reg)
+    write(reg, "| # | Decision |\r\n|---|---|\r\n| 1 | added meanwhile |\r\n", newline="")
+    try:
+        regdoc.append(reg, r, ["| 2 | x |"])
+        refused = False
+    except OSError:
+        refused = True
+    with open(reg, "rb") as f:
+        expect("crlf: a register changed since the read is refused",
+               refused and f.read().endswith(b"added meanwhile |\r\n"))
+
+
+def test_split_rows(tmp):
+    reg = write(os.path.join(tmp, "reg.md"),
+                "| # | Decision |\n|---|---|\n| 1 | D-a-1 |\n| 2a | x |\n| 2b | y |\n| 2c | z |\n"
+                "| 2d | w |\n| 3 | D-a-3 |\n| 2b | again |\n")
+    rc, out, err = run("dectrack", reg, "--strict")
+    expect("split: split rows reported", "split rows: 1 row numbers split" in out
+           and "row 2 split into 2a, 2b, 2c, 2d (lines 4, 5, 6, 7)" in out, out)
+    expect("split: a reused split number is a duplicate",
+           rc == 1 and "row 2b: lines 5, 9" in out and "1 row numbers used twice" in out, out + err)
+    clean = write(os.path.join(tmp, "clean.md"), "| # | Decision |\n|---|---|\n| 1 | x |\n| 2a | y |\n| 2b | z |\n")
+    rc, out, err = run("dectrack", clean, "--strict")
+    expect("split: split rows alone are not findings",
+           rc == 0 and "row 2 split into 2a, 2b" in out and "0 row numbers used twice" in out, out + err)
+    rc, out, err = run("regdoc", "42", clean, "--body-file", BODY, "--today", "2026-12-19", cwd=tmp)
+    expect("split: regdoc numbers after the largest row, split rows included",
+           rc == 0 and cells([x for x in out.splitlines() if x.startswith("|")][0])[0] == "3", out + err)
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
-        for t in (test_decgate, test_regdoc, test_dectrack):
+        for t in (test_decgate, test_regdoc, test_dectrack, test_hyphen_slugs,
+                  test_citation_first, test_crlf, test_split_rows):
             sub = os.path.join(tmp, t.__name__)
             os.makedirs(sub)
             t(sub)

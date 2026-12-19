@@ -12,8 +12,15 @@ number is the largest in the register plus one; other cells say "see text".
 The label cell is the decision line itself, pipes escaped and anything that
 looks like a credential redacted.
 
+A label the body only cites mid-sentence, with no line defining it, gets no
+row: it is named on standard error instead, since a citation is not the
+decision's text.
+
 Prints the rows. Only with --write does it append them to the end of
-REGISTER (written whole to a temporary file, then renamed). It refuses to
+REGISTER: the file's bytes are kept as they are and the new rows use its
+own line ending (CRLF or LF); the whole is written to a temporary file and
+renamed, and the write is refused if the file changed since it was read.
+It refuses to
 write a register inside a git work tree: the register is private and must
 never be committed. Never writes to GitHub.
 
@@ -144,14 +151,19 @@ def inside_git(path):
         d = up
 
 
-def append(path, text, rows):
-    if text and not text.endswith("\n"):
-        text += "\n"
-    new = text + "".join(r + "\n" for r in rows)
+def append(path, reg, rows):
+    """Append rows after the register's bytes, which are kept unchanged."""
+    raw, eol = reg["raw"], reg["eol"]
+    with open(path, "rb") as f:
+        if f.read() != raw:
+            raise OSError("the register changed since it was read; run regdoc again")
+    if raw and not raw.endswith((b"\n", b"\r")):
+        raw += eol.encode()
+    new = raw + "".join(r + eol for r in rows).encode("utf-8")
     d = os.path.dirname(os.path.realpath(path))
     fd, tmp = tempfile.mkstemp(dir=d, prefix=".regdoc-")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        with os.fdopen(fd, "wb") as f:
             f.write(new)
             f.flush()
             os.fsync(f.fileno())
@@ -170,21 +182,28 @@ def main(argv):
         body = declib.load_body(pr, body_file)
         labelled, _ = declib.decisions_in_body(body)
         known = declib.register_ids(reg)
-        missing = [d for d in labelled if d["label"] not in known]
+        missing = [d for d in labelled if d["label"] not in known and d["defined"]]
+        cited_only = [d for d in labelled if d["label"] not in known and not d["defined"]]
         rows = build_rows(reg, missing, pr, today) if missing else []
         if write and rows and inside_git(register):
             raise ValueError("refusing to write a register inside a git work tree (it must never be committed)")
     except (ValueError, RuntimeError, OSError) as e:
         print("regdoc: " + declib.redact(str(e)), file=sys.stderr)
         return 2
+    for d in cited_only:
+        print(f"regdoc: {d['label']} (line {d['line']}) is only cited, never defined; no row built",
+              file=sys.stderr)
     for r in rows:
         print(r)
     if not rows:
-        print(f"PR #{pr}: every decision label is already in the register")
+        if cited_only:
+            print(f"PR #{pr}: no rows built; {len(cited_only)} cited-only labels need a defining line")
+        else:
+            print(f"PR #{pr}: every decision label is already in the register")
         return 0
     if write:
         try:
-            append(register, reg["text"], rows)
+            append(register, reg, rows)
         except OSError as e:
             print("regdoc: " + declib.redact(str(e)), file=sys.stderr)
             return 2

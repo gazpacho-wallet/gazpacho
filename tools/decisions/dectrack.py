@@ -10,7 +10,11 @@ names the rows that look malformed:
 
 - a column count other than the header's (the commonest count when there
   is no header);
-- a row number used by more than one row.
+- a row number used by more than one row (split numbers such as 2a count
+  as written, so a second 2a is caught).
+
+Split rows (2a, 2b, ... under row 2) are listed for information; they are
+not findings.
 
 Prints counts, line numbers and row numbers only, never a row's text.
 
@@ -45,13 +49,22 @@ def summarize(reg):
         expect = counts.most_common(1)[0][0] if counts else 0
     wrong_cols = [(r["line"], len(r["cells"])) for r in rows if len(r["cells"]) != expect]
     seen = collections.defaultdict(list)
+    split = collections.defaultdict(list)
     for r in rows:
-        n = declib.row_number(r["cells"])
-        if n is not None:
-            seen[n].append(r["line"])
-    dups = sorted((n, lines) for n, lines in seen.items() if len(lines) > 1)
+        k = declib.row_key(r["cells"])
+        if k is None:
+            continue
+        if k not in seen and not k.isdigit():
+            split[declib.row_number(r["cells"])].append((k, r["line"]))
+        seen[k].append(r["line"])
+
+    def order(k):
+        return (int(k.rstrip("abcdefghijklmnopqrstuvwxyz")), k)
+    dups = sorted(((k, lines) for k, lines in seen.items() if len(lines) > 1), key=lambda kv: order(kv[0]))
+    splits = sorted(split.items())
     return {"rows": len(rows), "by_tag": by_tag, "untagged": untagged, "ids": len(ids),
-            "by_prefix": by_prefix, "expect": expect, "wrong_cols": wrong_cols, "dups": dups}
+            "by_prefix": by_prefix, "expect": expect, "wrong_cols": wrong_cols, "dups": dups,
+            "splits": splits}
 
 
 def main(argv):
@@ -82,6 +95,10 @@ def main(argv):
         print(f"  line {line}: {n} columns")
     for num, lines in s["dups"]:
         print(f"  row {num}: lines {', '.join(str(x) for x in lines)}")
+    print(f"split rows: {len(s['splits'])} row numbers split into lettered rows")
+    for num, parts in s["splits"]:
+        print(f"  row {num} split into {', '.join(k for k, _ in parts)} "
+              f"(lines {', '.join(str(x) for _, x in parts)})")
     return 1 if strict and (s["wrong_cols"] or s["dups"]) else 0
 
 

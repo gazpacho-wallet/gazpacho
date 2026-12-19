@@ -2,9 +2,9 @@
 
 A decision line is a line with one of the four tags [DEVIATION], [UNCLEAR],
 [OPTIONS] or [CRITICAL] (CONTRIBUTING.md, "Reporting decisions"). Its label
-is the decision ID written first on it, D-<source>-<n>: the pull request's
-number or a job name in letters and digits, then a count from 1. Other IDs
-on the same line are citations, not labels.
+is the decision ID that opens it, D-<source>-<n>: the pull request's
+number or a job name (letters and digits, words joined by hyphens, as in
+D-api-check-flake-1), then a count from 1. Other IDs are citations.
 
 The register is a private markdown file of table rows, one row per decision.
 It is never part of the repository; these tools only read it, and regdoc
@@ -20,9 +20,18 @@ TAGS = ("DEVIATION", "UNCLEAR", "OPTIONS", "CRITICAL")
 TAG = re.compile(r"\[(DEVIATION|UNCLEAR|OPTIONS|CRITICAL)\]")
 _B = r"(?<![A-Za-z0-9-])"
 _E = r"(?![A-Za-z0-9-])"
-DECISION_ID = re.compile(_B + r"D-([A-Za-z0-9]+)-([0-9]+)" + _E)
+# The source may hold hyphens (D-get-unstuck-3); the last hyphen-and-digits
+# group is the count, so D-221-5 is source 221, count 5.
+_SLUG = r"([A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)"
+DECISION_ID = re.compile(_B + r"D-" + _SLUG + r"-([0-9]+)" + _E)
 # A range written in the register, D-b012-14..28: every number from 14 to 28.
-ID_RANGE = re.compile(_B + r"D-([A-Za-z0-9]+)-([0-9]+)\.\.([0-9]+)" + _E)
+ID_RANGE = re.compile(_B + r"D-" + _SLUG + r"-([0-9]+)\.\.([0-9]+)" + _E)
+# A line that defines a decision opens with its ID: after an optional list
+# marker, quote or table pipe, an optional short lead-in ending in a colon
+# ("New:", "**RESOLVED in piece 5**:"), any backticks or bold, and any tags.
+_LEAD = r"[`*_>|#\s]|\[(?:DEVIATION|UNCLEAR|OPTIONS|CRITICAL)\]"
+DEFINING = re.compile(r"^\s*(?:(?:[-*+]|[0-9]+[.)])\s+)?(?:[^:\n]{1,60}:)?(?:" + _LEAD + r")*"
+                      + _B + r"(D-" + _SLUG + r"-[0-9]+)" + _E)
 # A range is expanded only up to this many numbers, so a typo cannot make a huge set.
 MAX_RANGE = 200
 
@@ -75,29 +84,47 @@ def body_lines(body):
 def decisions_in_body(body):
     """-> (labelled, unlabelled).
 
-    labelled: [{"label", "tags", "line", "text"}], one per label, first line
-    wins (a later line citing the same label adds its tags). unlabelled:
-    [(line number, text)] of tagged lines with no ID.
+    labelled: [{"label", "tags", "line", "text", "defined"}], one per label,
+    in body order. A tagged line that opens with an ID (DEFINING) defines
+    that label; the first such line gives its line and text. A tagged line
+    whose first ID sits mid-sentence only cites it: its tags join the label,
+    and a label that is only ever cited is still listed (so the gate checks
+    it) with "defined" False, its line and text those of the first citation.
+    Tags of defining lines come first, then tags only citations add.
+    unlabelled: [(line number, text)] of tagged lines with no ID.
     """
-    labelled = {}
-    order = []
+    defined = {}
+    cited = {}
+    tags_of = {}  # label -> (tags of defining lines, tags of citations)
     unlabelled = []
     for no, text in body_lines(body):
         tags = TAG.findall(text)
         if not tags:
             continue
-        m = DECISION_ID.search(text)
-        if not m:
-            unlabelled.append((no, text.strip()))
-            continue
-        label = m.group(0)
-        if label not in labelled:
-            labelled[label] = {"label": label, "tags": [], "line": no, "text": text.strip()}
-            order.append(label)
+        m = DEFINING.match(text)
+        if m:
+            label, into = m.group(1), defined
+        else:
+            m = DECISION_ID.search(text)
+            if not m:
+                unlabelled.append((no, text.strip()))
+                continue
+            label, into = m.group(0), cited
+        if label not in into:
+            into[label] = {"label": label, "line": no, "text": text.strip()}
+        lt = tags_of.setdefault(label, ([], []))[0 if into is defined else 1]
         for t in tags:
-            if t not in labelled[label]["tags"]:
-                labelled[label]["tags"].append(t)
-    return [labelled[k] for k in order], unlabelled
+            if t not in lt:
+                lt.append(t)
+    out = []
+    for label in tags_of:
+        d = dict(defined.get(label) or cited[label])
+        d["defined"] = label in defined
+        own, more = tags_of[label]
+        d["tags"] = own + [t for t in more if t not in own]
+        out.append(d)
+    out.sort(key=lambda d: d["line"])
+    return out, unlabelled
 
 
 def split_row(line):
@@ -120,8 +147,9 @@ def read_register(path):
     The header is the first table row followed by a separator row. Separator
     rows and the header are not rows.
     """
-    with open(path, encoding="utf-8") as f:
-        text = f.read()
+    with open(path, "rb") as f:
+        raw = f.read()
+    text = raw.decode("utf-8")
     lines = text.splitlines()
     header = None
     header_at = None
@@ -137,7 +165,7 @@ def read_register(path):
                 rows = [r for r in rows if r["line"] != i]  # the header was taken as a row
             continue
         rows.append({"line": i + 1, "cells": cells, "raw": line})
-    return {"text": text, "lines": lines, "header": header, "header_line": header_at, "rows": rows}
+    return {"raw": raw, "eol": line_ending(raw), "text": text, "lines": lines, "header": header, "header_line": header_at, "rows": rows}
 
 
 def ids_in_text(text):
@@ -160,10 +188,23 @@ def register_ids(reg):
     return out
 
 
-def row_number(cells):
-    if cells and re.fullmatch(r"[0-9]+", cells[0]):
-        return int(cells[0])
+def line_ending(raw):
+    """The file's line ending, taken from its first line: CRLF, CR or LF."""
+    m = re.search(rb"\r\n|\r|\n", raw)
+    return m.group(0).decode() if m else "\n"
+
+
+def row_key(cells):
+    """A row's number as written, digits with an optional split letter (2, 2a)."""
+    if cells and re.fullmatch(r"[0-9]+[a-z]?", cells[0]):
+        return cells[0]
     return None
+
+
+def row_number(cells):
+    """The row's number without a split letter (2a gives 2)."""
+    k = row_key(cells)
+    return int(k.rstrip("abcdefghijklmnopqrstuvwxyz")) if k else None
 
 
 def check_pr(pr):
