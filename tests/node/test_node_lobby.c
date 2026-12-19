@@ -8617,7 +8617,7 @@ typedef struct {
     uint16_t delay, max_htlcs, fwd;
     uint32_t feerate, force_by, stop;
     uint64_t in_flight, reserve;
-    uint8_t ladder[6];
+    uint8_t ladder[18];
     size_t ladder_len;
     int no_stop, with_pay, K_off;
 } ix_terms_t;
@@ -8682,11 +8682,14 @@ static void test_chan_open_terms(void)
         memset(&ok, 0, sizeof ok);
         ok.delay = 144;
         ok.feerate = 100;
-        ok.max_htlcs = 12;
+        ok.max_htlcs = 4;   /* 7.5 under the ladder profile: 4 each way */
         ok.in_flight = 1000500u * 1000u;
-        ok.ladder[0] = 1;
+        ok.ladder[0] = 4;   /* 10.3a: R_rungs 4 at 10, 20, 50, 200 sat/vB (sat/kvB on the wire) */
         gz_put_u32(ok.ladder + 1, 10000);
-        ok.ladder_len = 5;
+        gz_put_u32(ok.ladder + 5, 20000);
+        gz_put_u32(ok.ladder + 9, 50000);
+        gz_put_u32(ok.ladder + 13, 200000);
+        ok.ladder_len = 17;
         ok.fwd = fwd;
         ok.reserve = 0;
         ok.force_by = 7;
@@ -8698,12 +8701,14 @@ static void test_chan_open_terms(void)
         BAD(host ? "why=W" : "why=W_host", 0, 0, t->delay = 145);
         BAD("why=commit_feerate", 1, 0, t->feerate = 101);
         BAD("why=commit_feerate", 1, 0, t->feerate = 99);
-        BAD("why=max_accepted_htlcs", 0, 0, t->max_htlcs = 13);
+        BAD("why=max_accepted_htlcs", 0, 0, t->max_htlcs = 5);
         BAD("why=max_accepted_htlcs", 0, 0, t->max_htlcs = 0);
         BAD("why=in_flight", 0, 0, t->in_flight = 0);
         BAD("why=penalty_terms", 0, 0, t->ladder[0] = 2);
         BAD("why=penalty_terms", 0, 0, gz_put_u32(t->ladder + 1, 9999));
-        BAD("why=penalty_terms", 0, 0, t->ladder_len = 6);
+        BAD("why=penalty_terms", 0, 0, t->ladder_len = 18);
+        BAD("why=penalty_terms", 0, 0, (t->ladder[0] = 1, t->ladder_len = 5));   /* the one-rung profile's 5 bytes */
+        BAD("why=penalty_terms", 0, 0, gz_put_u32(t->ladder + 13, 100000));      /* a lower top rung */
         BAD("why=penalty_terms", 0, 1, gz_put_u32(t->ladder + 1, 20000));   /* the host's: equal to its own */
         BAD("why=fwd_delta", 1, 0, t->fwd = (uint16_t)(fwd - 1));
         BAD("why=reserve", 0, 0, t->reserve = 1);

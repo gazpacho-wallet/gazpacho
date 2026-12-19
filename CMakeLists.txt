@@ -561,6 +561,9 @@ if(Python3_FOUND)
   # The deep-checks queue (tools/deep-checks.py queue): the nightly run never waits, no two runs wait for each
   # other, a re-run queues by its new start; a dry run against a stand-in gh (GitHub is not called)
   add_test(NAME deep_checks_queue COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_queue.py)
+  # A mutation runner that runs no mutant (its baseline or preparation failed) is a "broken" shard, named first in the
+  # summary, which then fails; the storage runner builds the sources and fuzz targets the storage CMake file lists
+  add_test(NAME deep_checks_broken COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_broken.py)
   # The deep checks' regtest selection (tools/deep-checks.py regtest-tests): a test needs a node when its script, or a
   # module it imports from its folder, reads GZ_BITCOIN_BIN (tower_regtest_late); never an opt-in live test
   add_test(NAME deep_checks_regtest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_regtest.py)
@@ -569,9 +572,13 @@ if(Python3_FOUND)
   # shards; stand-in ctest and valgrind, nothing built
   add_test(NAME memcheck_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_memcheck_shards.py)
   # CI's node mutant shards by measured time (tools/mutate-node.py --shard, tools/node-mutant-weights.json): each
-  # listed mutant in exactly one shard, the manifests check, the committed weights within 35 minutes a shard at 8
+  # listed mutant in exactly one shard, the manifests check, the committed weights within 35 minutes a shard at 12
   # shards, the weights refreshed from log time stamps; nothing built
   add_test(NAME node_mutant_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_node_mutant_shards.py)
+  # CI's signer mutant shards, the same way (tools/mutate-signer.py --shard, tools/signer-mutant-weights.json): each
+  # listed mutant in exactly one shard, one shard count across the workflows, the committed weights within 25 minutes
+  # a shard, the manifests check, the tool run on the check-tags.py mutants (no build)
+  add_test(NAME signer_mutant_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_signer_mutant_shards.py)
   # The zero-balance gate (safety-rule.md 12): its required tests stay, run here from this build and report at
   # least their floors of checks, and channel code lands only gated and with its INTERIM test; then the check
   # itself on throwaway trees.

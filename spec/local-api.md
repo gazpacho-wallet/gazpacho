@@ -51,6 +51,16 @@ Added in draft 5 (checked 2026-11-16 against the document itself):
 |---|---|---|
 | HTML workers | HTML Living Standard, "Shared workers and the `SharedWorker` interface", https://html.spec.whatwg.org/multipage/workers.html | The constructor is `constructor((TrustedScriptURL or USVString) scriptURL, …)`, and its first step gets a Trusted Type compliant string for `TrustedScriptURL` with the sink name "SharedWorker constructor". Under the pages' `require-trusted-types-for 'script'; trusted-types 'none'` (5.4) no policy can make a `TrustedScriptURL`, so a page cannot create a shared worker; hence 10.3 has none |
 
+## Changes, 2026-12-17: ending a held payout by choice, solo tree (owner question 7, rule (iv))
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane: it lets the person spend above the automatic ceiling. Not itself reviewed; the code is not yet built (`docs/design-2026-12/SOLO-TREE.md` 6, solo-4). The owner decided on 2026-12-17 that by itself the wallet never spends more in total than the ordinary fee at that moment, and more only by the person's own action on a screen that shows the cost and the wait first (`exit.md` 6.4a step 3).
+
+| Change | Where |
+|---|---|
+| New attention code `exit_payout_held`: a solo-tree payout held at E by a competitor or an occupant | 11.4 |
+| New calls `GET /api/v1/factories/{id}/exit/held`, `POST …/exit/end-hold/preview` and `POST …/exit/end-hold` (kind A) | 16.3a |
+| `exit_step_held_back` stays for saved leaf-pair factories only | 11.4 |
+
 ## Changes, 2026-12-16: the exit-cost display (owner decision OD-16 (b))
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** FAST lane: display only. Not itself reviewed. Owner decision OD-16 (b), 2026-12-13: no host reserve by default in K = 1 leaves, and the member is shown its exit cost before joining (`terms.md` 4.2a "The display"; `exit.md` 5.10; `docs/design-2026-12/SPARE-LIQUIDITY.md` 6). No fee rule, budget, bid, fit or reserve changes: `max_exit_cost_sat` still compares `worst_sat`, and nothing here is declared to the host.
@@ -469,10 +479,10 @@ Every call and every reserved field carries one mark.
 | **S1** | Slice 1's minimum. The program and the interface build these first. Slice 1 is done when one host and at least three members, each a separate process, form a factory on signet twice from a clean start, and a member whose conditions are not met is seen to refuse (`SLICES.md`). **Slice 1 ships with the interface** (owner decision 11, 2026-11-12): every Slice 1 action (creating or restoring a wallet, the backup check, conditions, finding and joining a lobby, hosting a lobby, the signing moment and refusals, the live factory) is done through these calls from the interface. The command line is for start-up and diagnostics only |
 | **S1.5** | Slice 1.5's additions (the exit engine's tree half: the member's path and the host's recovery). Every S1.5 value of the host's recovery (15.6) is also **INTERIM** (`spec/exit.md` 1.2): it exists only while the tree carries host-only timeout leaves, and is removed at the re-import of #508 |
 | **1.0.0** | In the first release, after Slice 1. Built with the engine that needs it (payments with Slice 2, leaving alone with Slice 3, rotation with M4) |
-| **1.1.0 reserved** | Path and field names are fixed now, so the interface can keep its hidden place for them (decision 3). The program answers `501` with code `not_in_this_release` and `params.release = "1.1.0"` |
-| **later reserved** | As 1.1.0, with `params.release = "later"` |
+| **Later-1.0 reserved** | Reserved for later in 1.0, mostly its receiving-room phase (after renewal, in the owner's build order). Earlier drafts called this mark "1.1.0 reserved"; there is no 1.1. The program still sends the old wire label `"1.1.0"` for it: a label, not a release. Path and field names are fixed now, so the interface can keep its hidden place for them (decision 3). The program answers `501` with code `not_in_this_release` and `params.release = "1.1.0"` |
+| **later reserved** | As Later-1.0, with `params.release = "later"` |
 
-[MILESTONE-ONLY] MT-28, Release names: "1.0.0" is the first milestone, "1.1.0" holds real-1.0 features. Here: the "1.1.0 reserved" tier: sales of receiving room, `covered_sat`, `channels`, `timed` levels and the derived payout address. Real 1.0: the full set of `docs/full-scope/README.md` 1.1; the milestone renamed by the owner's choice (README 5). Designed: `docs/full-scope/README.md` 1.1.
+[MILESTONE-ONLY] MT-28, Release names: "1.0.0" in older text is the first milestone; the rest of 1.0 follows in the owner's build order. Here: the "Later-1.0 reserved" tier (formerly "1.1.0 reserved"; wire label `"1.1.0"`): sales of receiving room, `covered_sat`, `channels`, `timed` levels and the derived payout address. Real 1.0: the full set of `docs/full-scope/README.md` 1.1; built in the owner's order (`docs/PLAN.md`, "What 1.0 is, and the build order"). Designed: `docs/full-scope/README.md` 1.1.
 
 ### 2.1 The Slice 1 subset in one table
 
@@ -1581,7 +1591,7 @@ A failed call answers a non-2xx status with:
 | 409 | `coins_unknown` | A host's open or start: the program cannot yet tell what coins the wallet holds, because its coin list is still being read or reading it keeps failing (`status.coins`, 11.2). Not a locked wallet (`no_wallet`) and not too few coins (`funds_short`). `params`: the coin list's `state`, `reason`, `params` and `attempts` |
 | 411, 413, 415, 421, 431 | `length_required`, `too_large`, `bad_content_type`, `bad_host`, `headers_too_large` | Sections 3, 5 |
 | 429 | `rate_limited` | `params.retry_after_s` |
-| 501 | `not_in_this_release` | `params.release`: `1.1.0` or `later` |
+| 501 | `not_in_this_release` | `params.release`: `1.1.0` (the wire label of Later-1.0, section 2; not a release) or `later` |
 | 503 | `node_stopped` | The core stopped after a storage failure or a refused step, and is being rebuilt from storage (`DESIGN.md` section 4), or an unlock found the journal corrupt or storage failing (4.7, step 3; the wallet stays locked). `params.reason`: `storage_failed`, `storage_full`, `journal_corrupt`, `rebuilding`; `stopping` while the program shuts down (contract-v2 section 4) |
 | 503 | `node_busy` | An acting call had no outcome within 30 s: its save is not confirmed yet, and the command may still be alive. Retry with the same `request_id` (7.4): a retry while the first is pending is held for the same outcome (contract-v2 section 11) |
 | 500 | `internal` | A bug. The log has a reference number; `params.ref` gives it |
@@ -1892,7 +1902,7 @@ The example shows a 1.0.0 member with a live channel. **In Slice 1**, which has 
 | `inside_factories_sat` | The member's balance in **live** factories | `0` |
 | `forming_sat` | The member's balance in factories that are `awaiting_funding` (C11: not live, no paying or receiving). Never added to `can_send_sat` or `inside_factories_sat` | `0` |
 | `hosted_factories_sat` | The host's own coins in factories it hosts, from broadcast of the funding on, until they come back. Never part of the member's figures | The funding amount |
-| `covered_sat` | **1.1.0 reserved**: the covered amount under limited coverage (decision 5). Always `null` in 1.0.0 | `null` |
+| `covered_sat` | **Later-1.0 reserved**: the covered amount under limited coverage (decision 5). Always `null` in 1.0.0 | `null` |
 | `as_of_height` | The chain height these figures are for | |
 | `chain_view` | `trusted` or `in_doubt`, by the table above. When `in_doubt` the figures are the last trusted ones, and the interface must not say that money "has not moved" (critique, section 4) | |
 
@@ -1983,7 +1993,8 @@ The example shows a 1.0.0 member with a live channel. **In Slice 1**, which has 
 | `exit_needs_fee_coin` | important while `leave_by` is more than `WARN_LEAD` away, `at_risk` after | `factory_id`, `fee_sat_estimate`: the path would not confirm at the mempool floor with anchor-only children and there is no on-chain coin (`spec/exit.md` 6.5) | 1.0.0 |
 | `payments_stopped_for_exit` | important | `factory_id`, `since_height`: `payments_stop_at` reached (`spec/exit.md` 4.4) | 1.0.0 |
 | `exit_step_late` | at_risk | `factory_id`, `step`, `due`, `helps` (`add_fee_coin`, `keep_app_running`): a step not confirmed by its `step_due` | 1.0.0 |
-| `exit_step_held_back` | at_risk | `factory_id`, `step`, `outbid_sat`: another party's child on the step's anchor that the member cannot out-pay (`spec/exit.md` 6.4 rule 5) | 1.0.0 |
+| `exit_step_held_back` | at_risk | `factory_id`, `step`, `outbid_sat`: another party's child on the step's anchor that the member cannot out-pay (`spec/exit.md` 6.4 rule 5); saved leaf-pair factories only (a solo-tree factory raises `exit_payout_held`) | 1.0.0 |
+| `exit_payout_held` | at_risk | Raised only for a conflict two servers report alike (`spec/exit.md` 6.4a step 3). `factory_id`, `payout_txid`, `contest` (`competitor`\|`occupant`), `since_height`, `held_until_sat_vb` (Z: about where the holder's highest pin sits), `end_now_sat` (Y, or `null` when ending now is above 25% of the member's output or fewer than two fee servers answered), `automatic_most_sat` (H): a solo-tree payout held at E by a live conflict; the wallet waits and spends by itself at most min(o(r), 25%) (`spec/exit.md` 6.4a step 3). A sibling's child that gets the payout mined at the estimate raises nothing, unless two servers report it and it stays unmined for 2 blocks (`CLIMB`): then it is raised as a hold the person can end. Cleared when the payout confirms. Replaces `exit_step_held_back` for solo-tree factories | The solo tree's code (solo-4) |
 | `exit_fee_budget_reached` | act_now | `factory_id`, `due` (the step's due), `budget_sat` | 1.0.0 |
 | `exit_missed` | at_risk until seen | `factory_id`, `amount_lost_sat`: H_leaf + 1 passed without the commitment buried, and the host swept | 1.0.0 |
 | `funding_double_spent` | at_risk until seen | `factory_id`, `amount_lost_sat`: a funding input of a live factory spent by another buried transaction; the tree is void (`ended_how = void_funding`) | 1.0.0 |
@@ -2285,7 +2296,7 @@ Two sides of one comparison (options map, scopes 1 and 2). They are never editab
 - **Presets** (concept H: `cautious`, `everyday`, `wide`) are starting sets for the member's conditions. "Profile" means only the host's lobby type (`safety`, `standard`, `starter`, `circle`). Changing any number makes `preset` `custom`. The numbers behind each preset are **(open; critique question 13)**; the program is their one source.
 - `compare_with`: `whole_range` (default, decision 1) or `current_value` (the looser choice: ready while the current value fits; un-ready when it moves outside).
 - `editable` is `true` in S1. A change is refused with `signing_now` only when it would leave a lobby whose round is on (its start held, or its partial signatures out), and the answer names those lobbies; every other change, also while some lobby signs, is saved at once (review of #77). So the interface never greys the form out; it shows the refusal and the lobbies when one comes.
-- Fields marked 1.1.0 (`max_receiving_room_fee_ppm`) or open (`max_move_fee_sat`, `seat_cost`, `host_proof_required`) are present and `null` or default. S1 compares `profiles`, `min_members`, `min_channel_sat`, `max_joining_fee_sat`, `max_fee_base_msat`, `max_fee_ppm`, `min_life_blocks`, `max_life_blocks`, `max_exit_blocks` and `min_confirmations`: the terms Slice 1's record carries (`terms.md` section 3).
+- Fields marked Later-1.0 (`max_receiving_room_fee_ppm`) or open (`max_move_fee_sat`, `seat_cost`, `host_proof_required`) are present and `null` or default. S1 compares `profiles`, `min_members`, `min_channel_sat`, `max_joining_fee_sat`, `max_fee_base_msat`, `max_fee_ppm`, `min_life_blocks`, `max_life_blocks`, `max_exit_blocks` and `min_confirmations`: the terms Slice 1's record carries (`terms.md` section 3).
 - `min_tree_feerate` (sat/kvB, default 100), `planning_feerate` (sat/kvB, default 10,000) and `max_exit_cost_sat` (default `null`, none) are `terms.md` section 9's `min_tree_feerate`, `planning_feerate` and `max_exit_cost` (S3, 2026-12-08; register row 193): a lobby whose R (term 32) is below `max(100, min_tree_feerate)`, or whose worst-case exit cost without a pin at `planning_feerate` exceeds `max_exit_cost_sat`, is `does_not_fit`, with that condition named in its `fit.rows`. Slice 2.
 - `max_channel_feerate` (sat per 1,000 vB, 100 to 1,000,000, default `null`; decision C463, tentative): the highest commitment fee rate the member accepts from the host's `update_fee` on its channel (`channel.md` 6.2 CN-15). `null` means the member's `max_tree_feerate` (its cap on term 32) is the ceiling. **With neither set, the member's app opens no channel (fail closed)**: there is no hidden default. Raising it, or removing it so that a higher or no ceiling is in force, is a loosening (13.2). It is never sent to the host.
 - `people_blocked`, `hosts_trusted`, `hosts_avoided`, `appear_as`: 1.0.0. `appear_as`: `temporary_name`, `nostr_key` (later reserved), `free_text` (later reserved).
@@ -2371,8 +2382,8 @@ Returned with every lobby and every saved copy.
 | Field | Values |
 |---|---|
 | `class` | `fits`, `fits_only_now`, `does_not_fit` (`terms.md` section 9). `fits_only_now` is listed with the lobbies that do not fit and is not counted in `fit_summary.fit` (decision 6) |
-| `rows[].result` | `fits`, `fits_now_only` (the current value fits; the range does not), `fails`, `not_compared` (a 1.1.0 or open term absent from these terms) |
-| `rows[].term` | `profile`, `members` (compared with the signed **minimum**, critique question 5), `channel_sat`, `joining_fee_sat`, `fee` (base and proportion together), `life_blocks`, `exit_blocks`, `confirmations`, `payment_sizes`, `host_record`, `host_avoided`, `people_blocked`, `move_fee`, `seat_cost`, `receiving_room_fee` (1.1.0) |
+| `rows[].result` | `fits`, `fits_now_only` (the current value fits; the range does not), `fails`, `not_compared` (a Later-1.0 or open term absent from these terms) |
+| `rows[].term` | `profile`, `members` (compared with the signed **minimum**, critique question 5), `channel_sat`, `joining_fee_sat`, `fee` (base and proportion together), `life_blocks`, `exit_blocks`, `confirmations`, `payment_sizes`, `host_record`, `host_avoided`, `people_blocked`, `move_fee`, `seat_cost`, `receiving_room_fee` (Later-1.0) |
 | `counted_from` | The number of ready members from which this member is counted: the larger of the lobby's minimum and the member's own |
 
 ---
@@ -2819,8 +2830,8 @@ The automatic start needs no fresh sign-in: the person consented to the spend, w
 | `POST /api/v1/host/factories/{id}/wind-down` | 1.0.0 | With rotation (M4) |
 | `POST /api/v1/host/factories/{id}/force-close` | 1.0.0 | Preview, then `{ "preview_id", "confirm_cost_sat", "passphrase" }` (4.8, kind A) |
 | `POST /api/v1/host/factories/{id}/recover/preview`, `POST …/recover`, `GET …/recover` | S1.5, INTERIM | The host's recovery: 15.6 |
-| `POST /api/v1/host/factories/{id}/sell-room` | 1.1.0 reserved | Sales of receiving room |
-| `GET /api/v1/host/earnings` | 1.0.0 | `?period=30d\|factory\|all`. Fees received, on-chain costs, idle funds. "Spare liquidity not yet sold" is a 1.1.0 field, `null` in 1.0.0 |
+| `POST /api/v1/host/factories/{id}/sell-room` | Later-1.0 reserved | Sales of receiving room |
+| `GET /api/v1/host/earnings` | 1.0.0 | `?period=30d\|factory\|all`. Fees received, on-chain costs, idle funds. "Spare liquidity not yet sold" is a Later-1.0 field, `null` in the first milestone |
 | `GET /api/v1/host/setup`, `PATCH /api/v1/host/setup` | 1.0.0 | Host name, publish record, contact address, funds limits (`max_per_factory_sat`, `max_total_sat`), public address, saved terms templates. The host key cannot change while a lobby or factory is open (`key_in_use`). Raising a funds limit or changing the key needs a fresh sign-in and the new values echoed (4.8) |
 | `PUT /api/v1/host/node`, `POST /api/v1/host/node/test`, `DELETE /api/v1/host/node` | 1.0.0 | The host's Lightning node, under the rules of 15.5. Fresh sign-in. Not in Slice 1 |
 | `PUT /api/v1/host/schedule` | later reserved | Open a lobby by itself on a schedule |
@@ -3041,9 +3052,9 @@ The child spends the handle whole back to the wallet's own change chain. While a
 - **`exit`** (1.0.0): `transactions` is the path's length n = d + 3 (`spec/exit.md` 4.2: d fixed kickoffs, the leaf kickoff, the leaf transaction, the commitment), counting steps already on chain; `blocks` is the lead E − `leave_by` (`spec/exit.md` 4.4). The example is depth 2 under T1 on signet: 5 transactions, 66 blocks (`spec/exit.md` 4.6; cross-spec review D9).
 - **Slice 1 values** (review gap G5): `channel` is `null` (no channels); `exit` is `null` (nothing of the member's to take out); `exit_progress`, `move` are `null`; `dates` holds `factory_ends` and, while awaiting funding, `funding_deadline`; for the host, `host_view` holds the tree (below) and the funding.
 - `funding.state`: `not_broadcast`, `broadcast`, `seen`, `confirming`, `buried`, `reorganised_away`, `input_spent_elsewhere` (`journal.md` record `funding_status`).
-- `tree.levels[].kind` is always `fixed` in 1.0.0 (decision 9: advanceless). `timed` is a 1.1.0 value.
-- `channels` is **1.1.0 reserved**: several channels in one factory (decision 5). `null` in 1.0.0; `channel` holds the one channel. Slice 1 has no channels: `channel` is `null`.
-- `covered_sat`: 1.1.0 reserved, `null`.
+- `tree.levels[].kind` is always `fixed` in 1.0.0 (decision 9: advanceless). `timed` is a Later-1.0 value.
+- `channels` is **Later-1.0 reserved**: several channels in one factory (decision 5). `null` in 1.0.0; `channel` holds the one channel. Slice 1 has no channels: `channel` is `null`.
+- `covered_sat`: Later-1.0 reserved, `null`.
 - `trouble[]`: `{ "code", "at", "params" }` with `code` `old_state_published` (`answer`: `sent`, `confirmed`, `buried`), `host_caught_cheating`, `branch_partly_on_chain`, `funding_reorganised`, `host_fault_evidence` (two values under one version, or a version after the freeze). Answering is not winning: `answer` says how far it got.
 - `close` (the cooperative close piece; `close.md`): `null`, or `{ "state": "asked"|"signing"|"unfinished"|"held"|"broadcast"|"confirming"|"buried"|"dead", "amount_sat", "txid", "check_id", "proposed_at", "approval": "not_needed"|"needed"|"given"|"declined", "payments_paused": true|false }`. `amount_sat` is b, what the close pays this member (0: no output); for the host, `host_view.close` adds `{ "host_sat", "fee_sat", "members_ready", "members_not_ready": [ { "member", "reason" } ] }`.
 - `unfinished_round`: `null`, or `{ "purpose": "start"\|"move", "sent_at", "last_heard_at", "checked_to_height", "both_outcomes_watched": true, "deadline": { a date }, "payments_paused": true }`.
@@ -3066,6 +3077,18 @@ The child spends the handle whole back to the wallet's own change chain. While a
 **The one list of step kinds and states** (`spec/exit.md` 2 cites it; cross-spec review D11). `kind`: `tree`, a fixed kickoff (the bundle's kind 1); `leaf_kickoff`, the leaf's kickoff (kind 2); `leaf`, the leaf transaction (kind 3); `channel`, the member's commitment (never in the bundle); `sweep`, the member's own sweeps and payment claims after the commitment; design 2 (S4, 2026-12-08; required by `spec/exit.md` 10.2): `payout`, a payout on a shared output (the bundle's kind 4), and `distribution`, the distribution transaction (kind 5). `state`: `pending`, the exit has not reached the step; `waiting`, reached, but its parent is not yet confirmed by any server, so it cannot be sent; `due`, its parent is confirmed and it is to be sent now; `sent`; `confirmed`; `buried`.
 
 `fee_cover` is how the API reports "coins for fees": no reserve is required or recommended in 1.0.0 (decision 6), but leaving alone still pays fees. Its exact rule against `safety-rule.md` C3 is **(open; critique H.7)**.
+
+### 16.3a Ending a held payout by choice (solo tree; 2026-12-17)
+
+For a solo-tree factory (`spec/exit.md` 6.4a step 3, rule (iv), owner 2026-12-17). The wallet by itself spends on a payout at most L = min(o(r), 25% of the member's output in it), bounded in total by the highest L it ever signed at; these calls are the person's only way to spend more. A host factory gets `host_factory`. Saved leaf-pair factories keep 16.3 and `exit_step_held_back`.
+
+| Call | Release | Request | Answer | Errors |
+|---|---|---|---|---|
+| `GET /api/v1/factories/{id}/exit/held` | The solo tree's code (solo-4) | | `{ "held": [ { "payout_txid", "kind": "tree"\|"channel"\|"distribution", "contest": "competitor"\|"occupant", "live": true\|false, "since_height", "held_until_sat_vb", "ordinary_fee_sat", "automatic_limit_sat", "automatic_most_sat", "chosen_most_sat", "you_get_sat": { "if_you_wait", "if_you_pay_now" } } ] }`; `automatic_most_sat` is H, the most any automatic child already signed can take; `chosen_most_sat` the highest amount the person confirmed (0 if none); `live` false means the history only (the conflict is gone); `you_get_sat` needs b (`gz_xe_set_owed`) and is `null` until the program tells it | `host_factory` |
+| `POST /api/v1/factories/{id}/exit/end-hold/preview` | solo-4 | `{ "payout_txid" }` | `{ "preview_id", "payout_txid", "end_now_sat", "ordinary_fee_sat", "limit_sat", "possible", "held_until_sat_vb", "estimate_sat_kvb", "servers", "expires_height", "plain": "…" }`. `end_now_sat` is Y, computed from the live conflicting package at this moment (`spec/exit.md` 6.4a step 3), the second highest of the values of the servers that report the same conflicting transaction, or `null` when fewer than two fee servers answered; `limit_sat` is 25% of the member's output in the payout; `possible` is false when Y is above it, and the plain text then says the hold cannot be ended now. The plain text states the wait first: "Held until fees fall to about Z sat/vB, at no cost to your balance. Or pay Y sat now from this payout." It adds that the payment may prove unnecessary if the holder drops its pin, and that an earlier child may be mined instead. It never names a number of days. Expires at the next block | `host_factory`, `not_held` (no live conflict on that payout now: fewer than two servers report the same conflicting transaction; the history alone is not a hold) |
+| `POST /api/v1/factories/{id}/exit/end-hold` | solo-4 | `{ "request_id", "preview_id", "confirm": "end_hold", "confirm_amount_sat", "passphrase": "…" }` (4.8, kind A) | `202`, the payout's entry of `GET …/exit/held`. The wallet signs one child on that payout taking exactly `confirm_amount_sat` from the member's output (the anchor and the own output), raises `payout_hold` field 12 to it if higher and records the spend in `exit_spend` (`what` 5) in one batch before its first broadcast. A later confirm on the same payout replaces this one; the wallet never climbs past the highest amount confirmed by itself: if the holder raises its pin above it, the attention code returns and the person is asked again | `preview_expired`, `confirm_mismatch` (`confirm_amount_sat` is not the preview's `end_now_sat`; when the preview had no Y, any amount from 1 to `limit_sat` the person entered is accepted), `not_held` (the payout confirmed or no live conflict remains; nothing spent), `not_possible` (above `limit_sat`), `wrong_passphrase`, `wallet_restoring` |
+
+A start after a confirm reads the choice back from `payout_hold` and neither asks again nor spends it twice. Tests RS-3g (`docs/design-2026-12/SOLO-TREE.md` 6).
 
 ### 16.4 Moving to the next factory
 
@@ -3093,7 +3116,7 @@ The person is never asked to confirm an amount: the wallet signs only a close pa
 
 ## 17. Payments
 
-All **1.0.0** (Slice 2), except buying receiving room (**1.1.0 reserved**).
+All **1.0.0** (Slice 2), except buying receiving room (**Later-1.0 reserved**).
 
 | Call | Request | Answer | Errors |
 |---|---|---|---|
@@ -3103,9 +3126,9 @@ All **1.0.0** (Slice 2), except buying receiving room (**1.1.0 reserved**).
 | `GET /api/v1/payments/{id}` | | The payment | `not_found` |
 | `POST /api/v1/invoices` | `{ "request_id", "amount_sat", "note", "expires_in_s": 3600\|86400\|604800 }` | `{ "id", "invoice", "amount_sat", "state", "expires": { a date } }` | `no_channel`, `host_offline`, `bad_amount`, `above_receivable` (with both numbers), `not_live` |
 | `GET /api/v1/invoices/{id}` | | The invoice | |
-| `POST /api/v1/receiving-room/quote`, `POST /api/v1/receiving-room/buy`, `GET`/`PUT /api/v1/receiving-room/auto` | | `501`, `not_in_this_release`, release `1.1.0` | |
+| `POST /api/v1/receiving-room/quote`, `POST /api/v1/receiving-room/buy`, `GET`/`PUT /api/v1/receiving-room/auto` | | `501`, `not_in_this_release`, release `1.1.0` (the wire label of Later-1.0) | |
 
-- `reason` (why it cannot be paid): `empty`, `not_an_invoice`, `wrong_network`, `expired`, `no_channel`, `not_live`, `host_offline`, `not_enough_balance`, `too_close_to_end` (the deadline would pass the exit time plus margin, `safety-rule.md` section 7), `above_payment_max`, `below_payment_min`, `over_routing_limit` (with `fee_sat` and `limit_sat`), `payments_paused_by_host`, `round_unfinished` (payments paused while a round is unsettled), `chain_in_doubt`, `wallet_restoring`.
+- `reason` (why it cannot be paid): `empty`, `not_an_invoice`, `wrong_network`, `expired`, `no_channel`, `not_live`, `host_offline`, `not_enough_balance`, `too_close_to_end` (the deadline would pass the exit time plus margin, `safety-rule.md` section 7), `above_payment_max`, `below_payment_min`, `over_routing_limit` (with `fee_sat` and `limit_sat`), `payments_paused_by_host`, `round_unfinished` (payments paused while a round is unsettled), `chain_in_doubt`, `wallet_restoring`, `too_many_pending` (4 of this wallet's payments are still on their way on the channel, the most it may have at once, `channel.md` 7.5; shown as "4 payments are still on their way; wait for one to finish"; refused before anything is signed or saved; 2026-12-17).
 - Payment `state`: `pending`, `done`, `failed`, `stuck` (held past its expected time). A pending or stuck payment carries `back_by` and `may_need_chain: true` when the host does not cooperate (critique question 14: no return date is promised beyond that).
 - The routing limit (most the member pays to route one payment) is in Settings, Wallet. The host's payment fee is a condition. The two never share a field name.
 - The interface must say that receiving needs the app open; `POST /invoices` returns `needs: ["app_running"]`.
@@ -3123,7 +3146,7 @@ All **1.0.0** (Slice 2), except buying receiving room (**1.1.0 reserved**).
 | `POST /api/v1/wallet/send/preview` | 1.0.0 | `{ "address", "amount_sat"\|"all": true, "fee_rate_sat_per_kvb": null }` | `{ "review_id", "amount_sat", "fee_sat", "fee_rate_sat_per_kvb", "left_free_sat", "touches_set_aside": false }` | `bad_address`, `wrong_network`, `not_enough`, `would_use_set_aside` |
 | `POST /api/v1/wallet/send` | 1.0.0 | `{ "request_id", "review_id", "confirm_amount_sat", "confirm_address", "passphrase": "…" }` (4.8, kind A) | `202`, `{ "txid" }` | `review_expired`, `confirm_mismatch`, `chain_in_doubt`, `wrong_passphrase` |
 | `POST /api/v1/wallet/transactions/{txid}/speed-up/preview`, `POST …/speed-up` | 1.0.0 | `{ "fee_rate_sat_per_kvb" }`, then `{ "request_id", "review_id", "confirm_fee_sat", "passphrase": "…" }` (kind A) | Child pays through the pay-to-anchor output | `no_anchor`, `already_confirmed` |
-| `PUT /api/v1/wallet/payout` | 1.1.0 reserved | Per-factory derived address (decision 6) | | |
+| `PUT /api/v1/wallet/payout` | Later-1.0 reserved | Per-factory derived address (decision 6) | | |
 | `PUT /api/v1/wallet/payout/outside` | later reserved | Outside wallet, proven before use | | |
 
 The default fee rate on test networks is 0.1 sat/vB (`100`), set in Settings, Wallet (1.0.0). **The host's recovery sweeps** (15.6, S1.5) pay a receive index taken from the receive mark just before the factory's first sweep is signed, and the wallet does not spend a sweep's output until it is confirmed (a version-3 output, `spec/exit.md` 6.8); an index handed back unpaid is reused only by a later recovery, never by `POST /api/v1/wallet/address`. **Slice 1** uses 100 sat/kvB, fixed, for the funding transaction and every wallet transaction (review gap G8), and the terms' `tree_feerate_sat_per_kvb` defaults to 100 in the host preview. The program never spends set-aside coins for anything but the lobby they are held for.
@@ -3196,7 +3219,7 @@ What happened, newest first: payments, and everything the app did by itself, wit
 | `funding_speed_up` (host; the funding's fee raised) (ledger edit 2026-12-08) | reserved, with the funding speed-up |
 | `wallet_locked` (2026-12-11; `params.how`: `idle` with `who_decided: the_app` and `rule.code: idle_lock`, `manual`, or `manual_with_deadline` with `items`, `amount_sat` and `deadline_height`; 4.10 IL-1, IL-7). Saved before the keys drop | Slice 2 (B0-4, B0-13) |
 | `old_state_answered` (member: a penalty), `exit_step_sent`, `payout_sent` (member, design 2), `fee_bumped` (member, design 2), `host_recovery_swept` (host), `spend_asked` (2026-12-12; 19.2) | Slice 2 (B0-10) |
-| `room_bought` | 1.1.0 reserved |
+| `room_bought` | Later-1.0 reserved |
 
 Entries and their saved copies are saved in the journal as section 7.5 says, in the same batch as the record of the event they describe; `journal.md` lists them under its open point "API needs" until their record types are numbered (Slice 1 input W3). `nothing_signed` in `params` is computed by the rule of 14.1, from the member's own round records: the core decides it at the refusal and saves it in the entry; when it cannot be known it is `null`, never `true` (second review of #186, L1).
 
@@ -3217,7 +3240,7 @@ Built on tentative owner decisions (2026-12-07); to be compared with the owner's
 
 | Spend | `kind` | Rule | `amount_sat` | `fee_sat` | At risk (`at_risk_sat`) |
 |---|---|---|---|---|---|
-| A penalty against a revoked commitment (`channel.md` 10.3) | `old_state_answered` | FC-1/2/3, deadline-bound (the revoked output's delay) | What it pays the member | Its own | The penalty's input: never refused while it pays the member anything |
+| A penalty against a revoked commitment (`channel.md` 10.3) | `old_state_answered`, one per output answered: a ladder's further rungs (10.3a, 2026-12-17) spend the same output and add no entry; the entry is rung 0's | FC-1/2/3, deadline-bound (the revoked output's delay) | What rung 0 pays the member (a higher rung, if it is the one mined, pays at most half the output in fee) | Its own | The penalty's input: never refused while it pays the member anything |
 | A tree transaction of an exit, with its anchor-only child (`exit.md` 5.2) | `exit_step_sent` | FC-0: fixed at signing | All it pays out (the anchor left out) | The input less that | The step's input, all owners' (every member below and the host's) |
 | A design-2 payout at E (`exit.md` 6.4) | `payout_sent` | FC-0: fixed at signing | The member's own output | The input less all it pays out (the anchor left out; with a bump child, the anchor stays and is not fee) | The input it spends |
 | W2's fee bump on a payout | `fee_bumped` | Package against the cap; bid against the gain | The child's output | The package's: the payout's fee plus the bid | The gain (6.4): the member's amount less what the competitor pays it |

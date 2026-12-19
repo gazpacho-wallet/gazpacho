@@ -6,6 +6,10 @@ Conventions (integers, `point`, `sig`, `TH`) are those of `messages.md` section 
 
 **Re-import of SuperScalar `50f7fa13` (2026-11-16).** Tree transactions are version 3 (TRUC), and each pays the tree fee rate for its own exact signed size instead of one fee for every transaction. Section 4.2's fee and funding rules, its build table and T7 changed with it; T1 to T6 did not.
 
+## Changes, 2026-12-17: the solo tree (job solospec; owner question 1, "okay, yes on 1")
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane; not itself reviewed; the code is not yet built (`docs/design-2026-12/SOLO-TREE.md` 6); until it is, new design-2 proposals follow 4.2 or 4.2a as the code builds them, and nothing in 4.2b binds the code. The owner approved on 2026-12-17 that in every new design-2 factory a solo member's channel sits directly on the last tree transaction (`docs/notes/solo-leaf.md`, #295). New section **4.2b**: the shape, the amounts (bottom-up, every channel output exactly c), the `round_propose` records that mark it (54 `leaf_form`, 56 `slot_kinds`, absent meaning every member solo), and **the receipt floor** that E1 measured (the import's minimum funding binds first under this tree, so 4.2a's "never binds" does not hold here). Section 7 step 5 reads 4.2b's floor for a member that signs solo trees. Spare rules 0 and 1 (4.2, 4.2a) stay for INTERIM and for design-2 factories saved under them (MT-55, MT-78). Vectors: `tools/spec-vectors.py` section SOLO. Decisions D-solospec-1, -2, -5 (`SOLO-TREE.md` 8). Numbers taken: `round_propose` records 54 and 56 (free on main and on every remote branch and local clone on 2026-12-17).
+
 ## Changes, 2026-12-13: OD-16 decided (b), and the opt-in host reserve
 
 **The owner decided OD-16 on 2026-12-13: option (b).** SAFE lane: it settles what a member checks and what the host must accept. Not itself reviewed. The whole design, the designer's statements and who pays on every path are in `docs/design-2026-12/SPARE-LIQUIDITY.md`, which this section specifies; the review behind it is k1fees (2026-12-13, local notes), whose findings M2 and L2 are answered here.
@@ -241,7 +245,7 @@ Required unless marked. "Slice 1" says which values a Slice 1 app accepts; other
 | 76 | `payment_max_sat` | 16 | Range, `min` at least 74's `max` when 74 is present, `max` ≤ `channel_sat` | Optional; refused by Slice 1 apps | The largest single payment (4.6) |
 | 78 | `max_in_flight_sat` | 16 | Range, `max` ≤ `channel_sat` | Optional; refused by Slice 1 apps | The most a member's channel carries in pending payments toward the member (4.6) |
 
-Reserved even types, not valid in draft 2: 70 a joining fee as a share of the chain cost with a ceiling (decision 2, proposed for 1.0.0, **(open)**); 72 the fee for extra receiving room (1.1.0, decision 3); 36 the share of seats for members who bring nothing. Type 38, invitation-only, is valid from Slice 2 (SL2-A5f, 2026-12-08), and so are 74, 76 and 78. Type 40, `tree_design`, is valid from SL2-B9 (2026-12-12). An app that sees one refuses the lobby, which is the right default for a term it cannot judge.
+Reserved even types, not valid in draft 2: 70 a joining fee as a share of the chain cost with a ceiling (decision 2, proposed for 1.0.0, **(open)**); 72 the fee for extra receiving room (the receiving-room phase of 1.0, decision 3); 36 the share of seats for members who bring nothing. Type 38, invitation-only, is valid from Slice 2 (SL2-A5f, 2026-12-08), and so are 74, 76 and 78. Type 40, `tree_design`, is valid from SL2-B9 (2026-12-12). An app that sees one refuses the lobby, which is the right default for a term it cannot judge.
 
 [MILESTONE-ONLY] MT-56, INTERIM lobbies formed beside design-2 lobbies. Here: type 40's "absent: INTERIM": a lobby without it still forms, at zero balance, after design-2 lobbies exist. Real 1.0: every lobby design 2; a record without type 40 refused once the INTERIM branch retires. Designed: `docs/design-2026-12/DESIGN-2-BUILD.md` 2.4.
 
@@ -365,7 +369,7 @@ The split rule, the shapes, D, the fees, the anchors, the scripts and every tran
 - **Why bottom-up.** Rule 0 splits each node's coins equally between its children, so the leaves of a smaller subtree get more (open point 6; T1 at 3 members: member 1's channel output 200,889). With a fixed minimum spare that excess would have to go to the channel (unequal channels) or to the spare (no longer minimal). Rule 1 sizes every output at exactly what its subtree needs, so no excess exists. Every leaf is then identical and computable from the terms alone. This is SuperScalar's capacity mode (#495, in the import since `50f7fa13`): `factory_set_member_capacities` with every capacity c, `factory_set_leaf_stock(S_min)`, and `factory_capacity_funding_amount` = R1(root) [C at `50f7fa13`: `src/factory.c` `capacity_subtree_input`, `leaf_output_amounts`, `child_budgets_for`; `factory_build_tree` refuses a funding output that differs from the root's need].
 - **Channels.** Every channel output is exactly c. A member whose own minimum channel is above `channel_sat` does not fit the lobby (9, compared exactly under rule 1).
 - **Bounds** (fix round 1). Under rule 1 a reader refuses on receipt (7, step 5) terms whose c = `channel_sat` + P(R) exceeds 2,100,000,000,000,000 (the import's capacity bound, `factory_set_member_capacities`) or whose R1(root) at `target` members does; no such tree can be built or funded. The capacity of decision 5 and `exit.md` CH-14 is c − P(R) = `channel_sat` for every member.
-- **The import's minimum** (4.2) never binds under rule 1. Every count from 3 to 16 under T1's shapes, at `channel_sat` 546 and rates 100 to 100,000, funds above it (`tools/spec-vectors.py` section AS). Under rule 0, `channel_sat` must be at least 638 or 685.
+- **The import's minimum** (4.2) never binds under rule 1 (it does bind under the solo tree, 4.2b). Every count from 3 to 16 under T1's shapes, at `channel_sat` 546 and rates 100 to 100,000, funds above it (`tools/spec-vectors.py` section AS). Under rule 0, `channel_sat` must be at least 638 or 685.
 
 **How the member verifies it, byte for byte** (`safety-rule.md` C8; any failure is reason 9 unless named, before any nonce is sent):
 
@@ -455,6 +459,65 @@ The spare at its minimum in every first-milestone leaf is registered as MT-63 (m
 
 **Old saved factories are unaffected.** Nothing already signed is rebuilt under rule 1, re-signed or moved. A design-2 factory saved before rule 1 has no record 52 in its saved proposal. It keeps rule 0's amounts and checks (channel output at least c, spare at least 546, 4.4), and its txids, payouts and bundle do not change. The journal's `tree_profile` record (`journal.md`) still names the builder pin under which its bytes were compared. The exact-amount check of step 4 applies only to rule-1 trees.
 
+### 4.2b The solo tree (every new design-2 factory; owner question 1, 2026-12-17)
+
+Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. Not itself reviewed. Why, the designer's sources and the code plan: `docs/design-2026-12/SOLO-TREE.md`.
+
+**Which tree a proposal builds.** A new design-2 creation proposal carries `round_propose` record 54 `leaf_form` = 1 and no record 52 (`messages.md` 7.2). It builds the solo tree below. Record 56 `slot_kinds` absent means every member is solo; in this stage its presence is refused (reason 9), even with every entry 0, so that an all-solo tree has one encoding (MT-79 below). How saved trees of other kinds are told apart, and why a mismatch fails closed: `SOLO-TREE.md` 2.
+
+[MILESTONE-ONLY] MT-79, Solo slots only; `slot_kinds` refused. Here: record 56 present is refused, so every member of a new design-2 factory is solo. Real 1.0: shared slots (#297) of two members, a group's channels and its stock as siblings on one last tree transaction, beside solo ones, with sales; slot layouts the import cannot check are refused unless the owner accepts vectors (E2). Designed: `docs/design-2026-12/SOLO-TREE.md` 3.
+
+**The shape.** The split rule of 4.2 is unchanged, with one difference: where it meets a node of **one member under the leaf kind 3**, that member is not a leaf pair but **a channel output of the parent node**. So every last tree transaction pays its members' channels directly, in member order, with the P2A last. D, the depth of the deepest channel, is computed as 4.2's D and is still record 36's `fixed_levels`; every interior node is fixed. A member at depth d has d tree transactions on its path (the root at depth 0 to its last node at depth d − 1). There is no leaf kickoff, no leaf transaction, no spare and no spare payout. The shape check of 4.3 is unchanged.
+
+**The amounts.** With R = `tree_feerate` (term 32), P(R) of 4.4 and fee(k) = ⌈R × (81 + 43·k) / 1000⌉:
+
+```
+c                       = channel_sat + P(R)                     every channel output, exactly
+R_S(channel)            = c
+R_S(node with k outputs) = Σ R_S(child) + fee(k) + 240            each output exactly its child's R_S
+funding_amount          = R_S(root)
+```
+
+T1 at 100 sat/kvB (P = 253, c = 100,253): 301,273 at 3 members, **401,783 at 4**, 501,788 at 5, 803,318 at 8, 1,607,398 at 16; with the illustration shapes of `docs/notes/solo-leaf.md`, 2,310,968 at 23 ([4, 3]) and 6,429,858 at 64 ([4, 4, 3], 53 tree transactions) [SOLO-A]. Against spare rule 1 (407,019 at T1-4) the host locks 1,309 sat less per member at this rate.
+
+- Every channel output is exactly c, whatever the member's position; a member whose own minimum channel is above `channel_sat` does not fit (9, compared exactly).
+- The capacity of decision 5 and `exit.md` CH-14 is c − P(R) = `channel_sat`.
+- `round_propose` record 32 (`lstock_delay`) MUST be 144 and record 34 (`lstock_hashes`) empty: the tree has no spare, and the import's prefix build (below) needs a value for the leaf states it then drops (D-solospec-5). Any other value is refused (reason 9).
+
+**How the member verifies it** (`safety-rule.md` 3a; any failure is reason 9 unless named, before any nonce):
+
+1. Record 54 is 1, record 52 absent, record 56 absent.
+2. From the frozen terms, the member count and the proposal alone it computes c, R_S of every node and every output's amount. Record 14 and the funding output of record 18 both equal R_S(root).
+3. It builds the tree with Gazpacho's builder, and **the import's prefix build** (`signing-round.md` 13a): the import in capacity mode with every member capacity c′ = c − 546 − fee(1) − fee(2) − 480 and leaf stock 546, then the leaf pairs cut with exact assertions, then today's nSequence and outpoint patches and the byte compare. The two must agree byte for byte; every transaction it signs is its own rebuild (C1). At T1 c′ = 99,197.
+4. On the bytes it signs, independently of both builders: every channel output is exactly c with CN-2's script; every output into a node is exactly that node's R_S; every input equals its outputs plus its fee and anchor.
+5. The payouts are rebuilt as `exit.md` 3.1a says.
+
+**The receipt floor (refused on receipt, section 7 step 5; D-solospec-2).** The prefix build in step 3 runs the import, which refuses a funding amount below its own minimum, 2 × (2n − 1) × (fee(1) + 240) + 1,092 × n for n members (4.2), sized for leaf pairs. The solo tree funds about 1,300 sat less per member, so this minimum binds before any other bound, and 4.2a's "the import's minimum never binds" does **not** hold for the solo tree. A reader that signs solo trees MUST refuse, on receipt, terms for which any of these fails for **every** member count n from 3 to min(`target`, 230), each subtraction checked for underflow (an underflow is a failure):
+
+```
+c  = channel_sat + P(R)                   ≤ 2,100,000,000,000,000
+c′ = c − 546 − fee(1) − fee(2) − 480      ≥ 546                   (the import's capacity bound)
+R_S(root at n)                            ≥ 2 × (2n − 1) × (fee(1) + 240) + 1,092 × n
+R_S(root at n)                            ≤ 2,100,000,000,000,000
+```
+
+It never falls back to skipping the import. Otherwise a factory would fail only at signing, after `join`. The lowest `channel_sat` accepted, each also refused one sat below (E1's measurements, reproduced by SOLO-F):
+
+| Members, shape | 0.1 sat/vB | 1 sat/vB | 10 sat/vB |
+|---|---|---|---|
+| 2, [3] (illustration; terms allow 3 and up) | 1,470 | 1,616 | 3,087 |
+| 4, [3] | 1,532 | 1,696 | 3,350 |
+| 23, [4, 3] | 1,606 | 1,794 | 3,696 |
+| 64, [4, 4, 3] | 1,630 | 1,828 | 3,827 |
+
+Vectors [SOLO-F]: T1's shape table with `target` 4: `channel_sat` 1,531 refused and 1,532 accepted at 100 sat/kvB; 3,349 refused and 3,350 accepted at 10,000; [4, 4, 3] at 64 members: 1,629 refused, 1,630 accepted; `channel_sat` 100,000 at 1,000,000 sat/kvB refused; at `channel_sat` 100,000 the highest rate accepted is 535,983 sat/kvB at 4 members and 442,991 at 64. **Acceptance is not monotone in the rate** (the ceilings in fee(·)): 535,976 is refused at 4 members and 442,984 at 64, below those tops. So the check is evaluated exactly at the terms' rate, never interpolated, searched or cached across rates (revssa L1). T1 itself (100,000 at 100) is accepted at every count to 16.
+
+**R stays a term** (2026-12-17; job claimsafe studies prepaid fees above 0.1 sat/vB; #310 may raise it and add tower duties, which this section leaves room for and does not adopt). Every amount above is a formula in R; the figures named T1's are at R = 100 sat/kvB. With R move: P(R) and c, every fee(k), R_S and the funding, the distribution's and payouts' amounts, the receipt floor and the highest accepted rate, and every exit cost of `exit.md` 5.10a and 6.4a. The anchor (240), dust (546), the vsizes, the item counts and the dates do not. Vectors [SOLO-RT]: T1-4 at R = 1,000 sat/kvB: c 100,365, funding 402,681, tree payout 100,365, channel payout 100,001; at R = 10,000: c 101,490, funding 411,690, tree payout 101,490, channel payout 100,010.
+
+**Old trees.** Spare rules 0 and 1 (4.2, 4.2a) and their leaf pairs stay for INTERIM factories and for design-2 factories saved under them; their saved proposals carry no record 54, and every rebuild reads the rule from them (MT-78 below). Nothing already signed is rebuilt under 4.2b.
+
+[MILESTONE-ONLY] MT-78, Leaf-pair design-2 trees kept for saved factories. Here: design-2 factories saved under spare rule 0 or 1 keep their leaf kickoff, leaf transaction, spare, kickoff payout and spare payout, and the builder, checks, exit and signer code for them stay. Real 1.0: the solo tree (and its shared slots) only for design-2 factories; the leaf-pair design-2 code is removed once no factory saved under rule 0 or 1 is live (INTERIM's own leaf pairs go with MT-07). Designed: `spec/terms.md` 4.2b; `docs/design-2026-12/SOLO-TREE.md` 6.
+
 ### 4.3 What a reader checks
 
 On receipt of the outer record (section 7, step 5), for every entry and every n from the previous entry's `max_members` + 1 (or 3, for the first entry) to its own `max_members`: the split rule never meets a node at an interior depth with m ≤ a. So every leaf comes from the leaf kind, with one member. A shape that fails for any n in its range is refused before the member joins. That is at most 1,000 small simulations per record.
@@ -539,7 +602,7 @@ In this order; any failure refuses the offer and saves nothing.
 2. `TH("gazpacho/terms/outer", outer)` equals the message's `scope`.
 3. `host_key` equals the pinned BOLT 8 key; both signatures verify under it.
 4. `chain` is the member's own network (signet or testnet4).
-5. Every bound in sections 3 and 4, including the shape check of section 4.3, and, for a member that signs design-2 trees, 4.2a's bounds on c and R1(root).
+5. Every bound in sections 3 and 4, including the shape check of section 4.3, and, for a member that signs design-2 trees, 4.2a's bounds on c and R1(root); for a member whose software signs solo trees (every new design-2 factory), 4.2b's receipt floor instead, for every member count from 3 to min(`target`, 230).
 5a. A member whose own software signs design-2 factories (`exit.md` 1.2) accepts only a `target` of at most 230 (`safety-rule.md` C8), so it never joins a lobby whose full count it would refuse; section 4.3's check of every member count then runs for n up to min(target, 230).
 6. The current record's `outer_digest` equals the computed outer digest; it has exactly the outer record's adjustable types; each value is inside its range.
 7. Its `version` is higher than any accepted for this lobby, or equal with identical bytes (a duplicate). Equal with different bytes is the host signing two values under one version: keep both as evidence and leave.

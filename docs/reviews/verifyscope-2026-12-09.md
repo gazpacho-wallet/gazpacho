@@ -4,6 +4,8 @@
 
 **This published copy** (2026-12-10) carries the review as written, with three edits: one gap item that concerns the repository's commit metadata, not the design, is left out; references to the coordinator's notes outside the repository are named in words instead of by file; and the section "Where each finding is recorded" is added at the end. Line numbers cite `main` at `9814e522` and the branches named, and may have moved since.
 
+**Superseded (owner, 2026-12-09 and 2026-12-17):** there is no 1.1; 1.0 is the whole SuperScalar and today's build is its first milestone (`docs/SLICES.md`). Mentions of 1.1 or 1.1.0 below are history.
+
 **What I read.**
 - **The designer's posts, first-hand** (raw markdown fetched this session): Delving 1143/1, 1143/16, 1143/26, every other ZmnSCPxj reply in 1143 (3, 5, 7, 9, 11, 12, 13, 15, 19, 21, 22, 25, 27, 29, 31, 34), 1242/1, 1242/2, and topic 2705 (post 1 is upstream's implementation report; post 2 is the designer's two-line reply).
 - **Our sources.** `main` at `9814e522`: `docs/DESIGN.md`, `docs/LIFECYCLE.md`, `docs/design-2026-12/*`, `spec/exit.md`, `specs/02-paths.md`, `docs/notes/big-factory.md`, `spec/discovery.md`, `docs/HOST-NODES.md`. On branches: `spec/close.md` (`coop-close-spec`, #210), `core/exit/exit_force.h` (`d2-g2h2`, #205), and `core/tower/*` (`tower-code`, `tower-code-2`).
