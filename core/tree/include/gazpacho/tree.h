@@ -285,6 +285,19 @@ uint64_t gz_exit_step_cost(uint64_t R, uint64_t r, uint32_t vsize, int pinned);
  * *out zeroed if no member count of the terms gives a tree, R or r is out of
  * bounds (R 0 or above 1,000,000; r above GZ_EXIT_PLANNING_MAX). */
 int gz_exit_cost(const gz_terms_outer_t *o, uint64_t r, gz_exit_cost_t *out);
+/* Solo tree, piece 5 (exit.md 5.10a; SOLO-TREE.md 6 solo-5): the figures
+ * for a factory of leaf form `form`. GZ_TREE_LEAF_FORM_PAIR is gz_exit_cost
+ * exactly. GZ_TREE_LEAF_FORM_SOLO: the counts gz_tree_params_solo builds;
+ *   C_E(r)     = c_channel_payout(r) alone (124 vB), 5.10a's c_t: 0 while the
+ *                anchor-only child reaches r (gz_exit_cost_bump);
+ *   C_leave(r) = the d tree transactions of the path (two fewer steps than
+ *                the leaf pair's d + 2: no leaf kickoff, no leaf transaction),
+ *                each 5.10a's c_t; the pinned figures are 5.10's pin on the
+ *                same steps (D-solo5-2). host_prepaid_sat over those d steps.
+ * Any other form: 0 with *out zeroed. Display and terms.md 9's comparison
+ * only; until the switch (solo-6) nothing calls it with the solo form for a
+ * real factory (the order rule, D-solospec-12). */
+int gz_exit_cost_form(const gz_terms_outer_t *o, uint64_t r, uint8_t form, gz_exit_cost_t *out);
 /* max(C_E, C_leave) without a pin: what terms.md 9's max_exit_cost compares. */
 uint64_t gz_exit_cost_worst(const gz_exit_cost_t *c);
 
@@ -1325,6 +1338,19 @@ typedef struct {
  * above GZ_EXIT_PLANNING_MAX. */
 int gz_exit_cost_rates(const gz_terms_outer_t *o, uint32_t members, const uint64_t *rates, size_t n,
                        gz_tree_t *tree, gz_payouts_t *ps, gz_exit_cost_rate_t *out, uint32_t *members_used);
+/* Solo tree, piece 5 (exit.md 5.10a): as gz_exit_cost_rates for a factory
+ * of leaf form `form` (PAIR: gz_exit_cost_rates exactly). SOLO: the solo
+ * tree solo-2 builds (gz_tree_params_solo, spare rule 0); C_leaf = C_E, the
+ * channel payout's bump, still the opt-in reserve's figure (D-solospec-6);
+ * its pin a stranger's P2A pin on the channel payout, there being no leaf
+ * transaction for the host to pin (D-solo5-2); C_factory over every stop of
+ * every member's path (the distribution, each tree payout, the channel
+ * payout), 5.10a's formula, which is 5.10's over the solo tree's payouts;
+ * leaving alone now over the d tree transactions plus the commitment and its
+ * sweep. Any other form: 0, rows zeroed. Not called with SOLO for a real
+ * factory before solo-6. */
+int gz_exit_cost_rates_form(const gz_terms_outer_t *o, uint32_t members, const uint64_t *rates, size_t n, uint8_t form,
+                            gz_tree_t *tree, gz_payouts_t *ps, gz_exit_cost_rate_t *out, uint32_t *members_used);
 
 /* ------------------------------ design 2: the member's checks (C1 to C3) */
 
