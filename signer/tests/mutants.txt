@@ -329,9 +329,10 @@ tw-root-path	signer/tower_session.c	{SG_BRANCH_TOWER_ROOT, 0}	{SG_BRANCH_TOWER_R
 tw-root-not-zeroed	signer/tower_session.c	    if (root) memset(root, 0, 32);\n	    (void)0;\n
 # --- B0-3: the spare rule from record 52 (hold.c; terms.md 4.2a). Killed by signer/tests/test_signer_hold.c (r1-hold-rule1-always, test 29's mutant (c) here, by the proposal without record 52)
 r1-hold-rule-any	signer/hold.c	if (!gz_tree_proposal_rule(&m.p, GZ_TREE_PROFILE_D2, &rule) ||\n        gz_tree_params_rule	if (!(gz_tree_proposal_rule(&m.p, GZ_TREE_PROFILE_D2, &rule) || (rule = 1)) ||\n        gz_tree_params_rule
+# equivalent r1-hold-rule-any: since solo-3 gz_tree_saved_form runs first on this path and refuses every proposal gz_tree_proposal_rule refuses (record 54 not 1 or beside 52, record 56, record 52 not 0 or 1), and a solo form has left by then, so gz_tree_proposal_rule returns 1 here; kept as defence in depth (the mirror of solo3-form-unread)
 r1-hold-rule0-always	signer/hold.c	gz_tree_params_rule(&o, n, GZ_TREE_PROFILE_D2, rule, &prm) != GZ_TREE_P_OK)	gz_tree_params_rule(&o, n, GZ_TREE_PROFILE_D2, 0, &prm) != GZ_TREE_P_OK)
 r1-hold-rule1-always	signer/hold.c	gz_tree_params_rule(&o, n, GZ_TREE_PROFILE_D2, rule, &prm) != GZ_TREE_P_OK)	gz_tree_params_rule(&o, n, GZ_TREE_PROFILE_D2, 1, &prm) != GZ_TREE_P_OK)
-r1-hold-capacity-unset	signer/hold.c	    bi.capacity = prm.capacity;\n	
+r1-hold-capacity-unset	signer/hold.c	    bi.spare_rule = prm.spare_rule;\n    bi.capacity = prm.capacity;\n	    bi.spare_rule = prm.spare_rule;\n
 # --- solo-3 (SOLO-TREE.md 6; channel.md CN-1a, CN-1b): the solo tree's hold, bind and commitment nSequence.
 # Killed by signer/tests/test_signer_hold.c (order_rule, product build), the same file built as
 # test_signer_hold_solo (rs6), signer/tests/test_signer_chan_sign.c (cn_1b_pair), and for core/channel
