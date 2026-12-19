@@ -27,8 +27,11 @@ CHAPTERS = [
  ("Chain servers", "docs/CHAIN-SERVERS.md", "Public chain servers found to answer, and how Gazpacho uses them."),
  ("While you are away", "docs/AWAY.md", "Reminders, and ways to act when the member is not at the app."),
  ("Vertical slices", "docs/SLICES.md", "What each runnable slice shows, what it needs, and when it is done."),
+ ("The happy path", "docs/LIFECYCLE.md", "One factory's normal life end to end, each step marked by how far it is specified, built and tested, and the gaps."),
  ("Slice 1 board", "docs/SLICE1-WORK.md", "The live board: every Slice 1 piece with its state, branch or pull request, dependencies, next step and reviews."),
  ("Threat model", "docs/THREAT-MODEL.md", "Who can attack what, and which rule answers each attack."),
+ ("The spare", "docs/design-2026-12/SPARE-LIQUIDITY.md", "The host's liquidity stock in a leaf: what it is for, how it works, who pays on every path, and owner decision OD-16 (b)."),
+ ("The solo tree", "docs/design-2026-12/SOLO-TREE.md", "A solo member's channel on the last tree transaction: prior art, how old trees are told apart, the reservations for shared slots, the open bid rule and the code plan."),
  ("Threat model 2", "docs/design-2026-12/THREAT-MODEL-2.md", "Every point of view with status and deadline, the threat-to-test matrix, the hostile-host suite and the experiments."),
  ("Engineering checklist", "docs/ENGINEERING-CHECKLIST.md", "What every piece of work must satisfy before review, drawn from what reviews found."),
  ("Testing", "docs/TESTING.md", "What runs today and where; then the plan, each item with its milestone."),
@@ -45,6 +48,7 @@ CHAPTERS = [
  ("Record", "docs/RECORD.md", "Background: the dated history of drafts, findings, reviews and decisions. Earlier sections are superseded where later ones differ."),
  ("Lobby research", "docs/LOBBY-research.md", "Background: how comparable systems gather people and handle those who stall, with sources."),
  ("Starting assessment", "docs/ASSESSMENT.md", "Background: what existed at the start. Its estimates are superseded."),
+ ("Milestone-only measures", "docs/MILESTONE-TEMPORARY.md", "Every measure that exists only for the first milestone, where it is marked, and what replaces it in the real 1.0."),
 ]
 
 SOURCES = [

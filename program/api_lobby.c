@@ -11,15 +11,19 @@
 
 #include <openssl/sha.h>
 
+#include "gazpacho/api_exit.h"
 #include "gazpacho/api_json.h"
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
+#include "gazpacho/exit_engine.h"
 #include "gazpacho/lobby.h"
 #include "gazpacho/node.h"
 #include "gazpacho/terms.h"
 #include "gazpacho/view.h"
+#include "activity.h"
 #include "api.h"
 #include "api_lobby.h"
+#include "gazpacho/tree.h"
 
 /* ---- reading a view object -------------------------------------------------- */
 
@@ -272,9 +276,133 @@ static const char *fit_name(int c)
     return c == GZ_VFIT_FITS ? "fits" : c == GZ_VFIT_FITS_NOW_ONLY ? "fits_only_now" : "does_not_fit";
 }
 
+/* 1234567 as "1,234,567" (the plain sentences below). */
+static void sats_text(uint64_t v, char out[32])
+{
+    char d[24];
+    int n = snprintf(d, sizeof d, "%llu", (unsigned long long)v), i, j = 0;
+    for (i = 0; i < n; i++) {
+        if (i && (n - i) % 3 == 0) out[j++] = ',';
+        out[j++] = d[i];
+    }
+    out[j] = 0;
+}
+
+/* A rate in sat/kvB as sat/vB: 100 is "0.1", 10000 is "10". */
+static void rate_text(uint64_t kvb, char out[32])
+{
+    if (kvb % 1000 == 0) snprintf(out, 32, "%llu", (unsigned long long)(kvb / 1000));
+    else {
+        int n = snprintf(out, 32, "%llu.%03llu", (unsigned long long)(kvb / 1000), (unsigned long long)(kvb % 1000));
+        while (n > 0 && out[n - 1] == '0') out[--n] = 0;
+    }
+}
+
+/* One rate's figures (OD-16 (b); terms.md 4.2a "The display"). */
+static void cost_rate_json(gz_jw *w, const gz_exit_cost_rate_t *x)
+{
+    gz_jw_obj(w);
+    gz_jw_kint(w, "feerate", (int64_t)x->feerate);
+    gz_jw_kint(w, "end_date_own_leaf_sat", (int64_t)x->leaf_sat);
+    gz_jw_kint(w, "end_date_own_leaf_pinned_sat", (int64_t)x->leaf_pinned_sat);
+    gz_jw_kint(w, "end_date_shared_sat", (int64_t)x->factory_sat);
+    gz_jw_kint(w, "leave_now_sat", (int64_t)x->leave_now_sat);
+    gz_jw_kint(w, "leave_now_pinned_sat", (int64_t)x->leave_now_pinned_sat);
+    gz_jw_end_obj(w);
+}
+
+void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uint32_t members, int full)
+{
+    gz_exit_cost_t e;
+    gz_tree_t *tree = NULL;
+    gz_payouts_t *ps = NULL;
+    gz_exit_cost_rate_t x[1 + GZ_EXIT_COST_FIXED_RATES];
+    uint64_t rates[1 + GZ_EXIT_COST_FIXED_RATES];
+    uint32_t used = 0;
+    int have = 0;
+    size_t i;
+    if (!o || !gz_exit_cost(o, r, &e)) {
+        gz_jw_knull(w, "exit_cost");
+        return;
+    }
+    if (full) {
+        /* OD-16 (b), 2026-12-13: display only; the tree is built with placeholder keys and dropped */
+        rates[0] = e.planning_feerate;
+        for (i = 0; i < GZ_EXIT_COST_FIXED_RATES; i++) rates[1 + i] = gz_exit_cost_fixed_rate(i);
+        tree = malloc(sizeof *tree);
+        ps = malloc(sizeof *ps);
+        have = tree && ps && gz_exit_cost_rates(o, members, rates, 1 + GZ_EXIT_COST_FIXED_RATES, tree, ps, x, &used);
+        free(tree);
+        free(ps);
+    }
+    gz_jw_key(w, "exit_cost");
+    gz_jw_obj(w);
+    gz_jw_kint(w, "capacity_sat", (int64_t)e.capacity_sat);
+    gz_jw_kint(w, "exit_fee_rate", e.exit_fee_rate);
+    gz_jw_kint(w, "host_prepaid_sat", (int64_t)e.host_prepaid_sat);
+    gz_jw_kint(w, "planning_feerate", (int64_t)e.planning_feerate);
+    gz_jw_kint(w, "depth", e.depth);
+    gz_jw_kint(w, "at_end_date_sat", (int64_t)e.at_end_date_sat);
+    gz_jw_kint(w, "at_end_date_pinned_sat", (int64_t)e.at_end_date_pinned_sat);
+    gz_jw_kint(w, "leave_alone_sat", (int64_t)e.leave_alone_sat);
+    gz_jw_kint(w, "leave_alone_pinned_sat", (int64_t)e.leave_alone_pinned_sat);
+    gz_jw_kint(w, "worst_sat", (int64_t)gz_exit_cost_worst(&e));
+    gz_jw_kbool(w, "commitment_included", 0);
+    if (have) {
+        char a[32], b[32], c[32], rt[32], text[512];
+        /* OD-16 (b): the member's own figures at its planning rate, and at 1, 10 and 50 sat/vB */
+        gz_jw_kint(w, "end_date_own_leaf_sat", (int64_t)x[0].leaf_sat);
+        gz_jw_kint(w, "end_date_own_leaf_pinned_sat", (int64_t)x[0].leaf_pinned_sat);
+        gz_jw_kint(w, "end_date_shared_sat", (int64_t)x[0].factory_sat);
+        gz_jw_kint(w, "shared_members", used);
+        gz_jw_kint(w, "leave_now_sat", (int64_t)x[0].leave_now_sat);
+        gz_jw_kint(w, "leave_now_pinned_sat", (int64_t)x[0].leave_now_pinned_sat);
+        gz_jw_kint(w, "receiving_room_sat", (int64_t)x[0].room_sat);
+        gz_jw_kint(w, "receiving_room_with_reserve_sat", (int64_t)x[0].room_with_reserve_sat);
+        gz_jw_kint(w, "host_reserve_sat", 0);          /* none by default (OD-16 (b)); the opt-in is not built */
+        gz_jw_kstr(w, "fee_paid_from", "member");   /* 16.1's key (exit.fee_paid_from), one name */
+        gz_jw_kbool(w, "fees_can_change", 1);
+        gz_jw_key(w, "by_rate");
+        gz_jw_arr(w);
+        for (i = 1; i <= GZ_EXIT_COST_FIXED_RATES; i++) cost_rate_json(w, &x[i]);
+        gz_jw_end_arr(w);
+        gz_jw_knull(w, "now");                          /* no fee estimate in this program yet */
+        gz_jw_kstr(w, "now_missing", "no_fee_estimate");
+        gz_jw_key(w, "plain");
+        gz_jw_arr(w);
+        rate_text(x[0].feerate, rt);
+        sats_text(x[0].leaf_sat, a);
+        sats_text(x[0].leaf_pinned_sat, b);
+        snprintf(text, sizeof text, "If the host leaves your part of the factory alone until the end date, collecting your "
+                 "money could cost you about %s sats in fees at %s sat/vB, taken from your payout (up to %s if someone "
+                 "deliberately delays it).", a, rt, b);
+        gz_jw_str(w, text);
+        sats_text(x[0].factory_sat, a);
+        snprintf(text, sizeof text, "If you alone have to push the shared levels above you, up to %s sats.", a);
+        gz_jw_str(w, text);
+        sats_text(x[0].leave_now_sat, a);
+        sats_text(x[0].leave_now_pinned_sat, b);
+        snprintf(text, sizeof text, "If you leave alone before the end date: about %s sats at %s sat/vB, up to %s if "
+                 "someone deliberately delays it. Above about 1.1 sat/vB this needs coins of yours on chain; below "
+                 "that only the final sweep is paid, from the swept amount itself.", a, rt, b);
+        gz_jw_str(w, text);
+        sats_text(x[0].room_with_reserve_sat, a);
+        sats_text(x[0].room_sat, c);
+        snprintf(text, sizeof text, "The host keeps no reserve for these fees: they come from your own funds, and they "
+                 "change with the fee market. You can receive up to %s sats; with a host reserve (a join option not in this "
+                 "app yet) it would be %s.", c, a);
+        gz_jw_str(w, text);
+        gz_jw_str(w, "If the host does its duty (moves you, or closes your channel itself before the end date), this "
+                     "costs you nothing.");
+        gz_jw_end_arr(w);
+    }
+    gz_jw_end_obj(w);
+}
+
 static const char *term_name(uint8_t t)
 {
     switch (t) {
+    case GZ_TT_FIT_EXIT_COST: return "max_exit_cost_sat";
     case GZ_TT_PROFILE: return "profile";
     case GZ_TT_MINIMUM: return "members";
     case GZ_TT_LIFETIME: return "lifetime_blocks";
@@ -283,6 +411,8 @@ static const char *term_name(uint8_t t)
     default: return adj_name(t);
     }
 }
+
+static void fit_rows(gz_jw *w, int cls, uint8_t term, uint64_t yours, uint64_t offered, const terms_t *t);
 
 /* fit (13.4), from GZ_VLB_FIT: the class, and the deciding term with both values. */
 static void fit_json(gz_jw *w, const gzp_view_obj_t *o, const terms_t *t)
@@ -297,6 +427,11 @@ static void fit_json(gz_jw *w, const gzp_view_obj_t *o, const terms_t *t)
         yours = gz_get_u64(v.data + 2);
         offered = gz_get_u64(v.data + 10);
     }
+    fit_rows(w, cls, term, yours, offered, t);
+}
+
+static void fit_rows(gz_jw *w, int cls, uint8_t term, uint64_t yours, uint64_t offered, const terms_t *t)
+{
     gz_jw_obj(w);
     gz_jw_kstr(w, "class", fit_name(cls));
     gz_jw_kstr(w, "compared_with", "whole_range");
@@ -313,6 +448,46 @@ static void fit_json(gz_jw *w, const gzp_view_obj_t *o, const terms_t *t)
     gz_jw_end_arr(w);
     gz_jw_kint(w, "counted_from", t->ok ? t->o.minimum : 0);
     gz_jw_end_obj(w);
+}
+
+/* The saved copy's terms (activity.c): from the outer and current records as the entry holds them; the
+ * current record alone (values moved) is shown against no outer rules, as its raw values. */
+void gzp_api_terms_bytes_json(gz_jw *w, const uint8_t *outer, size_t outer_len, const uint8_t *current,
+                              size_t current_len)
+{
+    terms_t t;
+    memset(&t, 0, sizeof t);
+    if (outer_len && gz_terms_decode_outer(outer, outer_len, policy(), &t.o) == GZ_TERMS_OK) {
+        gz_terms_outer_digest(outer, outer_len, t.od);
+        if (current_len && gz_terms_decode_current(current, current_len, &t.o, &t.c) == GZ_TERMS_OK) {
+            gz_terms_current_digest(current, current_len, t.cd);
+            t.ok = 1;
+        }
+    }
+    if (t.ok) {
+        terms_json(w, &t);
+        return;
+    }
+    gz_jw_obj(w);                     /* not readable as terms now: the bytes, kept as they were */
+    char *hx = malloc(2 * (outer_len + current_len) + 1);
+    if (hx && outer_len) {
+        hex(outer, outer_len, hx);
+        gz_jw_kstr(w, "outer_hex", hx);
+    }
+    if (hx && current_len) {
+        hex(current, current_len, hx);
+        gz_jw_kstr(w, "current_hex", hx);
+    }
+    free(hx);
+    gz_jw_end_obj(w);
+}
+
+void gzp_api_fit18_json(gz_jw *w, const uint8_t f[18], const uint8_t *outer, size_t outer_len)
+{
+    terms_t t;
+    memset(&t, 0, sizeof t);
+    if (outer_len && gz_terms_decode_outer(outer, outer_len, policy(), &t.o) == GZ_TERMS_OK) t.ok = 1;
+    fit_rows(w, f[0], f[1], gz_get_u64(f + 2), gz_get_u64(f + 10), &t);
 }
 
 static void lobby_name(gz_jw *w, const terms_t *t)
@@ -335,7 +510,6 @@ void gzp_api_lobby_json(gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, int row
     gz_bytes_t v;
     char hk[67], fp[65];
     int seat = f8(o, GZ_VLB_SEAT, GZ_VSEAT_NONE), stage = f8(o, GZ_VLB_STAGE, 0);
-    (void)a;
     terms_of(o, GZ_VLB_OUTER, GZ_VLB_CURRENT, &t);
     gz_jw_obj(w);
     gz_jw_kstr(w, "id", o->id);
@@ -412,6 +586,11 @@ void gzp_api_lobby_json(gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, int row
         gz_jw_knull(w, "factory_id");
         gz_jw_knull(w, "terms_change");
     }
+    /* exit.md 5.10 (S3): shown before joining, at the member's own planning rate; null unless
+     * this node signs these terms as design 2, so no end-date payout is shown for a tree that
+     * pays nobody at the end date (INTERIM, rev2nd194 M1). */
+    gzp_api_exit_cost_json(w, t.ok && gz_tree_member_profile(&t.o) == GZ_TREE_PROFILE_D2 ? &t.o : NULL,
+                           gzp_api_planning_feerate(a), 0, !row);
     if (a->answer_replayed) gz_jw_kbool(w, "replayed", 1);
     gz_jw_end_obj(w);
 }
@@ -520,6 +699,92 @@ int gzp_api_scope_of(gzp_api_t *a, const char *id, int host, uint8_t scope[32], 
     if (!o || !field(o, host ? GZ_VHL_FINGERPRINT : GZ_VLB_FINGERPRINT, &v) || v.len != 32) return 0;
     memcpy(scope, v.data, 32);
     return 1;
+}
+
+int gzp_api_factory_scope(gzp_api_t *a, const char *id, uint8_t scope[32])
+{
+    const gzp_view_obj_t *o = gzp_api_find(a, GZ_VIEW_FACTORY, id);
+    gz_bytes_t v;
+    if (!o || !field(o, GZ_VFA_FINGERPRINT, &v) || v.len != 32) return 0;
+    memcpy(scope, v.data, 32);
+    return 1;
+}
+
+/* The factory object of a lobby id, or of its own id. */
+static const gzp_view_obj_t *factory_of(gzp_api_t *a, const char *id)
+{
+    const gzp_view_obj_t *o = gzp_api_find(a, GZ_VIEW_FACTORY, id);
+    return o;
+}
+
+/* The names come from the API's list (api_exit.h), indexed by the engine's
+ * numbers; these say the numbers still agree, so neither list can drift. */
+_Static_assert(GZ_VFA_KIND_TREE == GZ_API_XK_TREE && GZ_VFA_KIND_LEAF_KICKOFF == GZ_API_XK_LEAF_KICKOFF &&
+               GZ_VFA_KIND_LEAF == GZ_API_XK_LEAF && GZ_VFA_KIND_CHANNEL == GZ_API_XK_CHANNEL &&
+               GZ_VFA_KIND_SWEEP == GZ_API_XK_SWEEP, "step kinds: view.h and api_exit.h differ");
+_Static_assert(GZ_XE_ST_PENDING == GZ_API_XS_PENDING && GZ_XE_ST_WAITING == GZ_API_XS_WAITING &&
+               GZ_XE_ST_DUE == GZ_API_XS_DUE && GZ_XE_ST_SENT == GZ_API_XS_SENT &&
+               GZ_XE_ST_CONFIRMED == GZ_API_XS_CONFIRMED && GZ_XE_ST_BURIED == GZ_API_XS_BURIED,
+               "step states: exit_engine.h and api_exit.h differ");
+_Static_assert(GZ_XE_END_TREE_PATH_DONE == GZ_API_XE_TREE_PATH_DONE && GZ_XE_END_HOST_TIMEOUT == GZ_API_XE_HOST_TIMEOUT &&
+               GZ_XE_END_UNEXPLAINED == GZ_API_XE_UNEXPLAINED && GZ_XE_END_HOST_RECOVERED == GZ_API_XE_HOST_RECOVERED &&
+               GZ_XE_END_FUNDING_SPENT == GZ_API_XE_FUNDING_SPENT, "ended_how: exit_engine.h and api_exit.h differ");
+_Static_assert(GZ_XE_END_ALL_SIGNED_CLOSE == GZ_API_XE_ALL_SIGNED_CLOSE && GZ_XE_END_MOVED == GZ_API_XE_MOVED &&
+               GZ_XE_END_LEFT_ALONE == GZ_API_XE_LEFT_ALONE && GZ_XE_END_FORCED_BY_HOST == GZ_API_XE_FORCED_BY_HOST &&
+               GZ_XE_END_PAID_AT_END_DATE == GZ_API_XE_PAID_AT_END_DATE && GZ_XE_END_DISTRIBUTION == GZ_API_XE_DISTRIBUTION &&
+               GZ_XE_END_HOST_AFTER_END == GZ_API_XE_HOST_AFTER_END && GZ_XE_END_PENALTY_TAKEN == GZ_API_XE_PENALTY_TAKEN &&
+               GZ_XE_END_VOID_FUNDING == GZ_API_XE_VOID_FUNDING && GZ_XE_END_MIXED == GZ_API_XE_MIXED,
+               "ended_how (design 2): exit_engine.h and api_exit.h differ");
+/* ... and a value added to the engine is added to the list too (second review of #198, R2-M1); a value
+ * added without moving its *_LAST (GZ_XE_END_MAX) is caught by tests/web/check_static.py, which reads every define. */
+_Static_assert(GZ_VFA_KIND_LAST + 1 == GZ_API_XK_N, "a step kind was added to view.h but not to api_exit.h");
+_Static_assert(GZ_XE_ST_LAST + 1 == GZ_API_XS_N, "a step state was added to exit_engine.h but not to api_exit.h");
+_Static_assert(GZ_XE_END_MAX + 1 == GZ_API_XE_N, "an ended_how was added to exit_engine.h but not to api_exit.h");
+
+int gzp_api_exit_progress_json(gzp_api_t *a, gz_jw *w, const char *id)
+{
+    const gzp_view_obj_t *o = factory_of(a, id);
+    gz_bytes_t v, st;
+    int state;
+    if (!o || !field(o, GZ_VFA_EXIT, &v) || v.len != 1) return 404;
+    state = v.data[0];
+    gz_jw_obj(w);
+    if (state == GZ_VFA_EXIT_READY) {
+        gz_jw_knull(w, "exit_progress");
+        gz_jw_end_obj(w);
+        return 200;
+    }
+    gz_jw_key(w, "exit_progress");
+    gz_jw_obj(w);
+    if (field(o, GZ_VFA_EXIT_STARTED, &v) && v.len == 4) gz_jw_kint(w, "started_height", gz_get_u32(v.data));
+    else gz_jw_knull(w, "started_height");
+    gz_jw_knull(w, "amount_sat");             /* the tree half: nothing of the member's to take out (Slice 1.5) */
+    if (field(o, GZ_VFA_EXIT_FEE_SO_FAR, &v) && v.len == 8) gz_jw_kint(w, "fee_sat_so_far", (int64_t)gz_get_u64(v.data));
+    if (field(o, GZ_VFA_EXIT_BLOCKS_LEFT, &v) && v.len == 4) gz_jw_kint(w, "blocks_left", gz_get_u32(v.data));
+    else gz_jw_kint(w, "blocks_left", 0);
+    gz_jw_key(w, "steps");
+    gz_jw_arr(w);
+    if (field(o, GZ_VFA_EXIT_STEPS, &st) && st.len % 34 == 0) {
+        for (size_t i = 0; i < st.len / 34; i++) {
+            const uint8_t *s = st.data + i * 34;
+            uint8_t disp[32];
+            char tx[65];
+            for (int k = 0; k < 32; k++) disp[k] = s[2 + 31 - k];   /* txids are shown reversed (display order) */
+            hex(disp, 32, tx);
+            gz_jw_obj(w);
+            gz_jw_kstr(w, "kind", gz_api_exit_name(gz_api_exit_kind, GZ_API_XK_N, s[0], "tree"));
+            gz_jw_kstr(w, "state", gz_api_exit_name(gz_api_exit_state, GZ_API_XS_N, s[1], "pending"));
+            gz_jw_kstr(w, "txid", tx);
+            gz_jw_end_obj(w);
+        }
+    }
+    gz_jw_end_arr(w);
+    gz_jw_kbool(w, "done", state == GZ_VFA_EXIT_ENDED);
+    if (field(o, GZ_VFA_EXIT_ENDED_HOW, &v) && v.len == 1) gz_jw_kstr(w, "ended_how", gz_api_exit_name(gz_api_exit_ended, GZ_API_XE_N, v.data[0], "unknown"));
+    gz_jw_kbool(w, "at_risk", field(o, GZ_VFA_EXIT_AT_RISK, &v) && v.len == 1 && v.data[0]);
+    gz_jw_end_obj(w);
+    gz_jw_end_obj(w);
+    return 200;
 }
 
 int gzp_api_parse_host(const char *s, uint8_t key[33], char *addr, size_t cap)

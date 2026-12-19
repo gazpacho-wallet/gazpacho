@@ -37,10 +37,19 @@ CODE_RE = re.compile(r"^([a-z][a-z0-9_]*):([A-Z][A-Z0-9_]*)$")
 ARG_RE = re.compile(r"^([a-z][a-z0-9_]*):([a-z_]+)$")
 COLUMNS = ["No.", "Name", "Side", "Spec", "Verdicts", "Wire", "Args", "Gate", "Code", "Reach", "Since", "Retired"]
 ENGINE_COLUMNS = ["Engine", "Area", "Scope", "From", "To", "Explained"]
+PROFILE_COLUMNS = ["Gate", "Profile", "Value", "Spec"]
+GATE_RE = re.compile(r"^([a-z][a-z0-9]*\.[a-z0-9_]+)(?:\s*\(([a-z0-9_, ]+)\))?$")
+PROFILE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 
 
 class RegistryError(Exception):
     pass
+
+
+class Engines(dict):
+    """The engines table, name -> dict; `.profiles` is the gate-profiles
+    table, gate name -> {profile name: value}."""
+    profiles = None
 
 
 def _cells(line):
@@ -58,8 +67,9 @@ def _plain(cell):
 
 
 def parse_registry(text):
-    """Return (engines, rows). engines: name -> dict; rows: list of dicts in file order."""
-    engines, rows = {}, []
+    """Return (engines, rows). engines: name -> dict; rows: list of dicts in file order.
+    engines.profiles: the gate-profiles table, gate name -> {profile name: value}."""
+    engines, rows, profiles = Engines(), [], {}
     header = None
     for n, line in enumerate(text.splitlines(), 1):
         cells = _cells(line)
@@ -71,12 +81,30 @@ def parse_registry(text):
             if "No." in header and header != COLUMNS:
                 raise RegistryError("line %d: a rule table's header must be %r" % (n, COLUMNS))
             continue
-        if header not in (COLUMNS, ENGINE_COLUMNS):
+        if header not in (COLUMNS, ENGINE_COLUMNS, PROFILE_COLUMNS):
             continue  # another table (the column list)
         if all(set(c) <= set("-: ") for c in cells):
             continue
         if len(cells) != len(header):
             raise RegistryError("line %d: %d cells, header has %d" % (n, len(cells), len(header)))
+        if header == PROFILE_COLUMNS:
+            g = dict(zip(header, cells))
+            gate, prof = _plain(g["Gate"]), _plain(g["Profile"])
+            if not NAME_RE.match(gate) or not PROFILE_RE.match(prof):
+                raise RegistryError("line %d: gate profile %r %r" % (n, gate, prof))
+            try:
+                val = int(_plain(g["Value"]))
+            except ValueError:
+                raise RegistryError("line %d: profile value %r" % (n, g["Value"]))
+            if not 0 < val < 256:
+                raise RegistryError("line %d: profile value %d (1 to 255)" % (n, val))
+            if not _plain(g["Spec"]):
+                raise RegistryError("line %d: a profile never lacks a source (Spec)" % n)
+            ps = profiles.setdefault(gate, {})
+            if prof in ps or val in ps.values():
+                raise RegistryError("line %d: profile %s of %s twice" % (n, prof, gate))
+            ps[prof] = val
+            continue
         if header == ENGINE_COLUMNS:
             e = dict(zip(header, cells))
             name = _plain(e["Engine"])
@@ -140,7 +168,18 @@ def parse_registry(text):
             raise RegistryError("line %d: a passed row's first argument is ran:count" % n)
         if "state" in row["verdicts"] and [a[0] for a in row["args"][:2]] != ["before", "after"]:
             raise RegistryError("line %d: a state row's first arguments are before, after" % n)
-        row["gate"] = _plain(r["Gate"])
+        row["gate"], row["profiles"] = "", []
+        gcell = _plain(r["Gate"])
+        if gcell:
+            m = GATE_RE.match(gcell)
+            if not m:
+                raise RegistryError("line %d: gate %r (name, or name (profile, ...))" % (n, gcell))
+            row["gate"] = m.group(1)
+            if m.group(2) is not None:
+                row["profiles"] = [x.strip() for x in m.group(2).split(",")]
+                if not all(PROFILE_RE.match(x) for x in row["profiles"]) or \
+                        len(set(row["profiles"])) != len(row["profiles"]):
+                    raise RegistryError("line %d: gate profiles %r" % (n, gcell))
         row["codes"] = []
         for c in _plain(r["Code"]).split():
             m = CODE_RE.match(c)
@@ -173,6 +212,12 @@ def parse_registry(text):
         if not row["reach"] and not row["retired"]:
             raise RegistryError("line %d: %s has no reach (fail closed, 6.5)" % (n, row["name"]))
     by_name = {r["name"]: r for r in rows}
+    for gate, ps in profiles.items():
+        g = by_name.get(gate)
+        if not g or "passed" not in g["verdicts"]:
+            raise RegistryError("gate profiles: %s is not a passed row" % gate)
+        if len(g["args"]) < 2 or g["args"][1] != ("profile", "enum"):
+            raise RegistryError("line %d: a gate with profiles has profile:enum as its second argument" % g["line"])
     for row in rows:
         if row["gate"]:
             g = by_name.get(row["gate"])
@@ -180,6 +225,18 @@ def parse_registry(text):
                 raise RegistryError("line %d: gate %s is not a passed row" % (row["line"], row["gate"]))
             if row["verdicts"] == ["passed"] and row["gate"] == row["name"]:
                 raise RegistryError("line %d: a gate is not its own member" % row["line"])
+            ps = profiles.get(row["gate"])
+            if ps is None and row["profiles"]:
+                raise RegistryError("line %d: gate %s has no profiles" % (row["line"], row["gate"]))
+            if ps is not None:
+                for x in row["profiles"]:
+                    if x not in ps:
+                        raise RegistryError("line %d: %s is not a profile of %s" % (row["line"], x, row["gate"]))
+                if not row["profiles"] and "acted" not in row["verdicts"]:
+                    raise RegistryError("line %d: a check of %s names its profiles" % (row["line"], row["gate"]))
+        elif row["profiles"]:
+            raise RegistryError("line %d: profiles without a gate" % row["line"])
+    engines.profiles = profiles
     return engines, rows
 
 
@@ -192,10 +249,11 @@ def cname(name):
     return name.replace(".", "_").upper()
 
 
-def gate_members(rows, gate):
-    """The rows a gate's `registered` count counts: refused or dropped rows naming it."""
+def gate_members(rows, gate, profile=None):
+    """The rows a gate's `registered` count counts: refused or dropped rows naming
+    it; for a gate with profiles, those naming `profile`."""
     return [r for r in rows if r["gate"] == gate and not r["retired"] and r["verdicts"] != ["acted"]
-            and "acted" not in r["verdicts"]]
+            and "acted" not in r["verdicts"] and (profile is None or profile in r["profiles"])]
 
 
 def helper_list(row):
@@ -231,9 +289,18 @@ def gen_header(engines, rows):
     w("")
     w("#define GZ_RULE_COUNT %du" % len(rows))
     w("")
+    profiles = engines.profiles
     for e in engines.values():
         w("#define GZ_RULES_%s_FIRST %du" % (e["name"].upper(), e["from"]))
         w("#define GZ_RULES_%s_LAST %du" % (e["name"].upper(), e["to"]))
+        w("#define GZ_RULES_%s_BYTES %du /* a bitset of the range, one bit per number */" % (
+            e["name"].upper(), (e["to"] - e["from"]) // 8 + 1))
+    w("")
+    w("/* The profiles of gates that have them (spec/rules.md, gate profiles): the")
+    w(" * value a gate's `passed` record carries as its second argument. */")
+    for gate, ps in profiles.items():
+        for prof, val in ps.items():
+            w("#define GZ_RULE_PROFILE_%s_%s %du" % (cname(gate), prof.upper(), val))
     w("")
     w("/* 1 if `rule` is a registered number (retired ones included). */")
     w("static inline int gz_rule_known(uint16_t rule)")
@@ -281,10 +348,73 @@ def gen_header(engines, rows):
     table_fn("uint16_t", "gz_rule_gate", "For a check, the gate it belongs to; for an `acted` row, the gate that "
              "must have passed in the same step and scope (6.3 item 6). 0 for none.",
              lambda r: ("GZ_RULE_%s" % cname(r["gate"])) if r["gate"] else "0")
-    table_fn("uint32_t", "gz_rule_gate_registered", "For a gate, the number of rows naming it (2.2): `ran` must "
-             "equal it. 0 for a rule that is not a gate.",
-             lambda r: (str(len(gate_members(rows, r["name"])) or 0) + "u") if "passed" in r["verdicts"] else "0",
-             "0")
+    table_fn("uint8_t", "gz_rule_is_gate", "1 for a gate (a `passed` row).",
+             lambda r: "1" if "passed" in r["verdicts"] else "0")
+    table_fn("uint8_t", "gz_rule_gate_n_profiles", "For a gate with profiles, how many (the gate-profiles table); "
+             "its `passed` record's second argument names one. 0 otherwise.",
+             lambda r: str(len(profiles.get(r["name"], {}))))
+    gates = [r for r in rows if "passed" in r["verdicts"]]
+    w("/* For a gate, the number of its checks registered for `profile` (2.2): `ran`")
+    w(" * must equal it. A gate without profiles ignores `profile`. 0 for a rule that")
+    w(" * is not a gate, and for a profile its gate does not have. */")
+    w("static inline uint32_t gz_rule_gate_registered(uint16_t rule, uint8_t profile)")
+    w("{")
+    w("    switch (rule) {")
+    for g in gates:
+        w("    case GZ_RULE_%s:" % cname(g["name"]))
+        ps = profiles.get(g["name"])
+        if ps is None:
+            w("        (void)profile;")
+            w("        return %du;" % len(gate_members(rows, g["name"])))
+            continue
+        w("        switch (profile) {")
+        for prof, val in ps.items():
+            w("        case GZ_RULE_PROFILE_%s_%s:" % (cname(g["name"]), prof.upper()))
+            w("            return %du;" % len(gate_members(rows, g["name"], prof)))
+        w("        default:")
+        w("            return 0;")
+        w("        }")
+    w("    default:")
+    w("        return 0;")
+    w("    }")
+    w("}")
+    w("")
+    w("/* 1 if `rule` is one of the checks registered for `gate` under `profile`:")
+    w(" * the set every pass of the gate must have run, rule by rule. */")
+    w("static inline int gz_rule_gate_has(uint16_t gate, uint8_t profile, uint16_t rule)")
+    w("{")
+    w("    switch (gate) {")
+    for g in gates:
+        w("    case GZ_RULE_%s:" % cname(g["name"]))
+        ps = profiles.get(g["name"])
+        def members(lst, ind):
+            if not lst:
+                w(ind + "(void)rule;")
+                w(ind + "return 0;")
+                return
+            w(ind + "switch (rule) {")
+            for r in lst:
+                w(ind + "case GZ_RULE_%s:" % cname(r["name"]))
+            w(ind + "    return 1;")
+            w(ind + "default:")
+            w(ind + "    return 0;")
+            w(ind + "}")
+        if ps is None:
+            w("        (void)profile;")
+            members(gate_members(rows, g["name"]), "        ")
+            continue
+        w("        switch (profile) {")
+        for prof, val in ps.items():
+            w("        case GZ_RULE_PROFILE_%s_%s:" % (cname(g["name"]), prof.upper()))
+            members(gate_members(rows, g["name"], prof), "            ")
+        w("        default:")
+        w("            return 0;")
+        w("        }")
+    w("    default:")
+    w("        return 0;")
+    w("    }")
+    w("}")
+    w("")
     w("/* Explained areas (6.3): the engines whose every decision point and action")
     w(" * is checked in test builds. */")
     ex = [e for e in engines.values() if e["explained"]]

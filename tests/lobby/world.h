@@ -17,6 +17,7 @@
 #include "lobby_test.h"
 #include "gazpacho/runner.h"
 #include "rng.h"
+#include <stddef.h>
 #include <stdlib.h>
 
 #define W_MAX 9                      /* node 0 is the host */
@@ -35,6 +36,8 @@ typedef struct {
     uint32_t version;
     size_t start_len;
     uint64_t budget_end_ms; uint32_t attempt;  /* host: first start + the terms' budget; 1 */
+    uint8_t payout[GZ_LOBBY_MAX_SEATS + 1][34];/* host: each participant's payout script (B9-1) */
+    uint8_t own_payout[34]; int has_own_payout;/* member: the script its ready carried (B9-1) */
 } w_handoff_t;
 
 typedef struct world world_t;
@@ -65,7 +68,18 @@ typedef struct {
     int seated[W_MAX];
     int n_seat_actions, n_connects, n_refusals;
     int dead;                                  /* never restarts */
+    /* Member, B9-1: its payout port, a stand-in for the wallet's receive allocator. pay_next is the kept mark
+     * (it survives crashes: the mark is saved before an index is given); pay_group names whose chain the
+     * scripts come from (0: its own; another member's index: the same scripts, so duplicates are real;
+     * -1: always member 1's script at index 0); pay_off: the port gives nothing; pay_calls: indexes given. */
+    uint32_t pay_next; int pay_group, pay_off, pay_calls;
+    /* B9b: the guard port (lobby.h payout_guard), set only with guard_on; guard_fail: it makes none;
+     * guard_asks: times asked; guard_last: the index of the last one made. */
+    int guard_on, guard_fail, guard_asks; uint32_t guard_last;
 } w_node_t;
+/* The record type the world's guard port answers with: the node's guard (node.h GZ_RECORD_GUARD), which
+ * the lobby never reads back, so the replay skips it. */
+#define W_GUARD_TYPE 0x0004000au
 
 struct world {
     int n;                                     /* members */
@@ -81,6 +95,7 @@ struct world {
     unsigned long drops, dups, reorders, crashes, cuts, sent, delivered, failures;
     uint8_t outer[512], current[128]; size_t outer_len, current_len;
     uint16_t standbys;
+    int accept_d2;                             /* members take term 40 (switch S-A; the node's test builds) */
     /* the wire log, for invariants: `b` is the envelope */
     void (*on_wire)(world_t *w, int from, int to, const uint8_t *b, size_t n);
 };
@@ -162,7 +177,49 @@ static inline gz_status_t w_begin(void *ctx, const gz_lobby_handoff_t *h, gz_act
     x->layer_step = h->layer_step; x->layer_states = h->layer_states; x->min_members = h->min_members;
     x->version = h->version; x->start_len = h->start_len;
     x->budget_end_ms = h->budget_end_ms; x->attempt = h->attempt;
+    for (i = 0; h->participants && i < h->n_participants && i <= GZ_LOBBY_MAX_SEATS; i++)
+        memcpy(x->payout[i], h->participants[i].payout_script, 34);
+    if (h->payout_script) { memcpy(x->own_payout, h->payout_script, 34); x->has_own_payout = 1; }
     return GZ_OK;
+}
+
+/* The payout script of chain `group` at index `i` (B9-1's stand-in for BIP 86): OP_1 0x20 SHA-256(...). */
+static inline void w_payout_script(int group, uint32_t i, uint8_t s[34])
+{
+    uint8_t m[12] = {'p', 'a', 'y', 'o', 'u', 't', 0, 0, 0, 0, 0, 0};
+    m[6] = (uint8_t)group;
+    m[8] = (uint8_t)(i >> 24); m[9] = (uint8_t)(i >> 16); m[10] = (uint8_t)(i >> 8); m[11] = (uint8_t)i;
+    s[0] = 0x51; s[1] = 0x20;
+    {
+        tr_sha256_t h;
+        tr_sha256_init(&h);
+        tr_sha256_write(&h, m, sizeof m);
+        tr_sha256_done(&h, s + 2);
+    }
+}
+
+static inline int w_payout_take(void *ctx, uint32_t *index, uint8_t script[34])
+{
+    w_node_t *d = (w_node_t *)(void *)((char *)ctx - offsetof(w_node_t, keys));
+    if (d->pay_off) return 0;
+    *index = d->pay_next++;
+    d->pay_calls++;
+    if (d->pay_group < 0) w_payout_script(1, 0, script);
+    else w_payout_script(d->pay_group ? d->pay_group : d->idx, *index, script);
+    return 1;
+}
+
+static inline size_t w_payout_guard(void *ctx, uint32_t index, uint32_t *type, uint8_t *buf, size_t cap)
+{
+    w_node_t *d = (w_node_t *)(void *)((char *)ctx - offsetof(w_node_t, keys));
+    d->guard_asks++;
+    if (d->guard_fail || cap < 8) return 0;
+    *type = W_GUARD_TYPE;
+    memcpy(buf, "GD", 2);
+    buf[2] = buf[3] = 0;
+    buf[4] = (uint8_t)(index >> 24); buf[5] = (uint8_t)(index >> 16); buf[6] = (uint8_t)(index >> 8); buf[7] = (uint8_t)index;
+    d->guard_last = index;
+    return 8;
 }
 
 /* The signing engine finished a check (it routes the outcome to the lobby). */
@@ -259,7 +316,8 @@ static inline void w_execute(void *ctx, const gz_action_t *a)
         for (i = 0; i < a->u.save.n_records; i++) {
             w_rec_t *r;
             /* no record the engine saves is larger than its row of the table */
-            if (!lt_rec_fits(a->u.save.records[i].type, a->u.save.records[i].bytes.len)) {
+            if (a->u.save.records[i].type != W_GUARD_TYPE &&
+                !lt_rec_fits(a->u.save.records[i].type, a->u.save.records[i].bytes.len)) {
                 w->oversize++;
                 w->failures++;
                 printf("node %d: record %x of %zu bytes is over its largest size\n", d->idx,
@@ -411,6 +469,8 @@ static inline void w_boot(w_node_t *d)
     gz_lobby_signing_t sg;
     gz_action_list_t l;
     size_t i;
+    if (d->idx) cr.payout_take = w_payout_take;      /* B9-1: asked only in a design-2 lobby */
+    if (d->idx && d->guard_on) cr.payout_guard = w_payout_guard;   /* B9b */
     sg.begin = w_begin; sg.cancel = w_cancel; sg.member_left = w_left; sg.ctx = d;
     d->incarnation++;
     gz_runner_init(&d->runner, d->slots, 512, d->rbytes, 1 << 20, d->incarnation, w_execute, d);
@@ -448,9 +508,11 @@ static inline void w_boot(w_node_t *d)
         if (lt_member_init(d->mem, &p, &cr, &sg, d->gate_on ? &d->gate : NULL, &d->cond, scope,
                            w->node[0].keys.key[1].pub, d->keys.key[2].pub, d->keys.key[3].pub, 1) != GZ_OK)
             { w->failures++; printf("member init failed\n"); }
+        d->mem->accept_tree_design = w->accept_d2;   /* switch S-A, as the node sets it in test builds */
         for (i = 0; i < d->n_recs; i++) {
             gz_record_t r;
             r.type = d->recs[i].type; r.bytes.data = d->recs[i].b; r.bytes.len = d->recs[i].n;
+            if (r.type == W_GUARD_TYPE) continue;        /* the node's, not the lobby's */
             if (gz_lobby_member_restore(d->mem, &r) != GZ_OK) { w->failures++; printf("member restore failed\n"); }
         }
         if (gz_lobby_member_resume(d->mem, &l) != GZ_OK) { w->failures++; printf("member resume failed\n"); }

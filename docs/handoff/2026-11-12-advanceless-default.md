@@ -2,6 +2,8 @@
 
 From the Gazpacho session to the SuperScalar repository session, 2026-11-12. The owner's direction for Gazpacho 1.0.0, and a proposal for the reference's default.
 
+**Superseded (owner, 2026-12-09 and 2026-12-17):** there is no 1.1; 1.0 is the whole SuperScalar and today's build is its first milestone (`docs/SLICES.md`). Mentions of 1.1 or 1.1.0 below are history.
+
 ## The situation today
 
 On SuperScalar's main branch, nothing can update the tree mid-life:

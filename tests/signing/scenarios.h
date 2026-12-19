@@ -120,7 +120,7 @@ static size_t entry_size(const uint8_t *b, size_t len, const gz_sign_msg_t *m, i
 }
 
 /* What a party holds of each round, in a form that must survive a restart. */
-typedef struct { uint8_t id[32]; uint8_t state, ts0, ts1; uint32_t acked; uint8_t finals[GZ_SIGN_MAX_ITEMS][64]; uint32_t tail; } held_t;
+typedef struct { uint8_t id[32]; uint8_t state, ts0, ts1; gz_pset_t acked; uint8_t finals[GZ_SIGN_MAX_ITEMS][64]; uint32_t tail; } held_t;
 static size_t held_view(const harness_t *h, uint32_t g, held_t *out)
 {
     size_t n = 0;
@@ -173,7 +173,7 @@ static void honest_counts(harness_t *h, uint8_t tiers)
     const gz_sign_round_t *r = h_newest(h, 0);
     int items = r->def.n_items, psigs = 0;
     for (int i = 0; i < items; i++) psigs += r->def.items[i].n_signers - 1;
-    CHECK(r->state == GZ_SIGN_ROUND_DONE && r->acked == ((h->n >= 32 ? 0xffffffffu : ((uint32_t)1u << h->n) - 1u) & ~1u));
+    CHECK(r->state == GZ_SIGN_ROUND_DONE && SET_IS(r->acked, ((h->n >= 32 ? 0xffffffffu : ((uint32_t)1u << h->n) - 1u) & ~1u)));
     const uint64_t *c = h->p[0].e->counters;
     CHECK(c[GZ_SIGN_COUNT_NONCES_MADE] == (uint64_t)items && c[GZ_SIGN_COUNT_PARTIALS_MADE] == (uint64_t)items);
     CHECK(c[GZ_SIGN_COUNT_PSIGS_VERIFIED] == (uint64_t)psigs && c[GZ_SIGN_COUNT_FINALS_VERIFIED] == (uint64_t)items);
@@ -207,13 +207,13 @@ static void honest_counts(harness_t *h, uint8_t tiers)
                 /* the nonce sent is the one the host holds for that signer, and the set digest is over the host's set */
                 int s = 0;
                 while (r->def.items[list[k]].signers[s] != j) s++;
-                CHECK(memcmp(mn.entry[k] + 4, r->nonce[list[k]][s], 66) == 0);
+                CHECK(memcmp(mn.entry[k] + 4, r->nonce[r->first_slot[list[k]] + s], 66) == 0);
                 gz_sign_sha256_t sd;
                 uint8_t d[32];
                 gz_sign_tagged_init(&sd, "gazpacho/nonceset");
-                for (int q = 0; q < r->def.items[list[k]].n_signers; q++) gz_sign_sha256_write(&sd, r->nonce[list[k]][q], 66);
+                for (int q = 0; q < r->def.items[list[k]].n_signers; q++) gz_sign_sha256_write(&sd, r->nonce[r->first_slot[list[k]] + q], 66);
                 gz_sign_sha256_done(&sd, d);
-                CHECK(memcmp(mp.entry[k] + 36, d, 32) == 0 && memcmp(mp.entry[k] + 4, r->psig[list[k]][s], 32) == 0);
+                CHECK(memcmp(mp.entry[k] + 36, d, 32) == 0 && memcmp(mp.entry[k] + 4, r->psig[r->first_slot[list[k]] + s], 32) == 0);
             }
         }
         /* the ack names what the member holds: TH(held, its items' u32 index || final signature) (7.8) */
@@ -341,7 +341,7 @@ static uint64_t sc_member_restart_nonces(void)
     h_flush(&h, 100000);
     h_ticks(&h, 2);
     const gz_sign_round_t *hr = h_find(&h, 0, id1);
-    CHECK(hr && hr->state == GZ_SIGN_ROUND_FAILED && hr->why == GZ_SIGN_WHY_MEMBER_ABORT && hr->blamed == 0);
+    CHECK(hr && hr->state == GZ_SIGN_ROUND_FAILED && hr->why == GZ_SIGN_WHY_MEMBER_ABORT && SET_IS(hr->blamed, 0));
     CHECK(h.p[0].e->attempts == 2 && h_newest(&h, 0)->state == GZ_SIGN_ROUND_DONE);
     CHECK(h_count_kind(&h, 2, GZ_SIGN_MSG_PARTIALS) == 1);                 /* only in the second attempt */
     for (uint32_t j = 1; j <= 3; j += 2) {                             /* the others signed attempt 1, then were superseded */
@@ -430,7 +430,7 @@ static uint64_t sc_host_restarts(void)
     flush_until(&h, 3, GZ_SIGN_MSG_NONCES, 1);
     CHECK(h_restart(&h, 0) == GZ_OK);
     const gz_sign_round_t *r = h_find(&h, 0, id1);
-    CHECK(r && r->state == GZ_SIGN_ROUND_FAILED && r->why == GZ_SIGN_WHY_HOST_RESTART && r->blamed == 0);
+    CHECK(r && r->state == GZ_SIGN_ROUND_FAILED && r->why == GZ_SIGN_WHY_HOST_RESTART && SET_IS(r->blamed, 0));
     CHECK(h.p[0].e->attempts == 2 && memcmp(h_newest(&h, 0)->id, id1, 32) != 0);
     CHECK(h.p[0].recs[h.p[0].n_recs - 1].type == GZ_SIGN_REC_GUARD && h.p[0].recs[h.p[0].n_recs - 2].type == GZ_SIGN_REC_ROUND_STARTED &&
           h.p[0].recs[h.p[0].n_recs - 3].type == GZ_SIGN_REC_ROUND_PROPOSAL);
@@ -463,7 +463,7 @@ static uint64_t sc_host_restarts(void)
     CHECK(h_newest(&h, 0)->state == GZ_SIGN_ROUND_COMPLETE && h.p[0].e->attempts == 1);
     CHECK(h_count_kind(&h, 0, GZ_SIGN_MSG_RESULT) == results && h_count_kind(&h, 0, GZ_SIGN_MSG_COMPLETE) == 3);
     h_flush(&h, 100000);
-    CHECK(h_newest(&h, 0)->state == GZ_SIGN_ROUND_DONE && h_newest(&h, 0)->acked == 0xe);
+    CHECK(h_newest(&h, 0)->state == GZ_SIGN_ROUND_DONE && SET_IS(h_newest(&h, 0)->acked, 0xe));
     check_restart_keeps(&h);
     CHECK(h_newest(&h, 0)->state == GZ_SIGN_ROUND_DONE);
     /* a status request now: every result and the complete, to that member only */
@@ -490,7 +490,7 @@ static uint64_t sc_timers(void)
     CHECK(h_find(&h, 0, id1)->state == GZ_SIGN_ROUND_ACTIVE);             /* one tick before the deadline */
     h_ticks(&h, 1);
     const gz_sign_round_t *r = h_find(&h, 0, id1);
-    CHECK(r->state == GZ_SIGN_ROUND_FAILED && r->why == GZ_SIGN_WHY_DEADLINE && r->blamed == 1u << 3);
+    CHECK(r->state == GZ_SIGN_ROUND_FAILED && r->why == GZ_SIGN_WHY_DEADLINE && SET_IS(r->blamed, 1u << 3));
     CHECK(h.p[0].e->counters[GZ_SIGN_COUNT_BLAME_SILENT] == 1 && h.p[0].e->counters[GZ_SIGN_COUNT_BLAME_FAULT] == 0);
     size_t to3 = 0;
     for (size_t i = 0; i < h.n_sent; i++) to3 += h.sent[i].party == 0 && h.sent[i].peer == 3 && h.sent[i].kind == GZ_SIGN_MSG_PROPOSE;
@@ -509,7 +509,7 @@ static uint64_t sc_timers(void)
     h_flush(&h, 100000);
     for (int t = 0; t < 12; t++) h_ticks(&h, 1);
     r = h_newest(&h, 0);
-    CHECK(r->state == GZ_SIGN_ROUND_FAILED && r->why == GZ_SIGN_WHY_DEADLINE && r->blamed == 0xe && h.p[0].e->attempts == 1);
+    CHECK(r->state == GZ_SIGN_ROUND_FAILED && r->why == GZ_SIGN_WHY_DEADLINE && SET_IS(r->blamed, 0xe) && h.p[0].e->attempts == 1);
     CHECK(h_count_kind(&h, 0, GZ_SIGN_MSG_RESULT) == 3 + 3 * 3);           /* first, then at ticks 3, 6 and 9 */
     for (uint32_t j = 1; j <= 3; j++) CHECK(h_newest(&h, j)->state == GZ_SIGN_ROUND_COMPLETE);
     CHECK(h_count_kind(&h, 1, GZ_SIGN_MSG_ACK) == 1 + 3);                 /* the ack again for each result set */
@@ -607,9 +607,9 @@ static uint64_t sc_host_faults(void)
         deliver_edited(&h, q_find(&h, 2, 0, cases[c].kind), cases[c].edit, cases[c].resign ? 2 : -1);
         const gz_sign_round_t *r = h_find(&h, 0, id);
         if (cases[c].blame) {
-            if (!(r->state == GZ_SIGN_ROUND_FAILED && r->why == cases[c].why && r->blamed == 1u << 2))
-                printf("  host fault %zu: state %u why %u blamed %x\n", c, r->state, r->why, r->blamed);
-            CHECK(r->state == GZ_SIGN_ROUND_FAILED && r->why == cases[c].why && r->blamed == 1u << 2);
+            if (!(r->state == GZ_SIGN_ROUND_FAILED && r->why == cases[c].why && SET_IS(r->blamed, 1u << 2)))
+                printf("  host fault %zu: state %u why %u blamed %x\n", c, r->state, r->why, w_set_low(r->blamed));
+            CHECK(r->state == GZ_SIGN_ROUND_FAILED && r->why == cases[c].why && SET_IS(r->blamed, 1u << 2));
             CHECK(h.p[0].e->counters[GZ_SIGN_COUNT_BLAME_FAULT] == 1);
             for (uint32_t j = 1; j <= 3; j++) CHECK(h_count_kind(&h, 0, GZ_SIGN_MSG_ABORT) == 3);
             CHECK(check_abort(h_sent_to(&h, 0, 2, GZ_SIGN_MSG_ABORT, 0), R(cases[c].why), WHOLE, 0, NULL));   /* the blamed member: the fault */
@@ -649,12 +649,12 @@ static uint64_t sc_host_faults(void)
     memcpy(bad, ack->b, ack->len);
     bad[GZ_RMSG_HEADER + 36] ^= 1;                                /* the held digest (record 4) */
     w_resign(bad, ack->len, 1);
-    r->acked &= ~2u; r->state = GZ_SIGN_ROUND_COMPLETE;           /* pretend member 1's ack has not come */
+    gz_pset_del(&r->acked, 1); r->state = GZ_SIGN_ROUND_COMPLETE;           /* pretend member 1's ack has not come */
     size_t recs = h.p[0].n_recs;
     h_inject(&h, 1, 0, bad, ack->len);
-    CHECK(!(r->acked & 2u) && h.p[0].n_recs == recs);
+    CHECK(!gz_pset_has(&r->acked, 1) && h.p[0].n_recs == recs);
     h_inject(&h, 1, 0, ack->b, ack->len);
-    CHECK(r->acked == 0xe && r->state == GZ_SIGN_ROUND_DONE && h.p[0].n_recs == recs + 1);
+    CHECK(SET_IS(r->acked, 0xe) && r->state == GZ_SIGN_ROUND_DONE && h.p[0].n_recs == recs + 1);
     h_inject(&h, 1, 0, ack->b, ack->len);
     CHECK(h.p[0].n_recs == recs + 1);
     d ^= h_digest(&h);
@@ -1489,7 +1489,7 @@ static uint64_t sc_records(void)
 static void other_tree(gz_sign_def_t *dd, int which)
 {
     (void)which;
-    dd->items[dd->n_items - 1].tx[0] ^= 1;
+    gz_sign_item_txw(dd, (uint16_t)(dd->n_items - 1))[0] ^= 1;
 }
 
 /* Every member's unresolved rounds, past their step timeout, resolved Abandoned. */

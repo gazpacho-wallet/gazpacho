@@ -15,7 +15,8 @@ check-signer-boundary.sh does. Fails if:
       (the enclosing function found by brace depth); the one exception is
       the journal library's own push mode (ports/storage/journal.c
       flush_once), which the program never uses: H4 requires every program
-      open to set .pull = 1;
+      open to set .pull = 1; and, pending-6.3, the locked watcher's own
+      runner (program/lwatch.c x_submit), which runs only while locked;
   H2  gzd_begin, gzd_end or gzp_diag_emit is called outside the boundary
       files (program/diag*.c, executor.c, net.c, pchain.c, store_journal.c,
       store_unlock.c, main.c, ports/api/*.c, ports/net/peers.c);
@@ -32,7 +33,8 @@ check-signer-boundary.sh does. Fails if:
       (`if (!os)` or `->os ?` followed by POSIX_OS);
   H6  a function of the ports/net public API (gz_peers_*, gz_conn_* as
       declared in ports/net/peers.h and conn.h) is called outside ports/net,
-      program/net.c, tools/gz-net and tests; gz_peers_send_raw anywhere but
+      program/net.c, tools/gz-net, the tower's own program (program/tower)
+      and tests; gz_peers_send_raw anywhere but
       gzp_net_test_raw() and DG-T1's planted bypass gzp_net_test_bypass()
       (program/net.c, test build only);
   H7  in ports/net/peers.c (B15b), q_msg( is called anywhere but q_own(),
@@ -71,7 +73,11 @@ POSIX_OK = ("ports/storage/*", "program/store_journal.c", "program/store_unlock.
 JOURNAL_TABLE_ARG = {"gz_journal_import": 2, "gz_journal_import_sealed": 2, "gz_journal_mark_restored": 2,
                      "gz_journal_mark_restored_sealed": 2}
 JOURNAL_CFG = ("gz_journal_open", "gz_journal_open_sealed")
-NET_OK = ("ports/net/*", "program/net.c", "tools/gz-net/*")
+# program/tower/* is the tower's own program and test client (gazpacho-tower,
+# gz-tower-client), which the wallet program does not link: not the wallet's
+# net boundary, as tools/gz-net is not. Revisit when the wallet links
+# gazpacho_tower_link.
+NET_OK = ("ports/net/*", "program/net.c", "tools/gz-net/*", "program/tower/*")
 
 
 def is_test(rel):
@@ -221,6 +227,13 @@ def check(root):
                 fn = enclosing(funcs, m.start())
                 if rel == "ports/storage/journal.c" and fn == "flush_once" and m.group(1) == "gz_runner_confirm":
                     continue  # push mode only; H4 holds the program to pull mode
+                if rel == "program/lwatch.c" and fn == "x_submit" and \
+                        m.group(1) in ("gz_runner_submit", "gz_runner_confirm"):
+                    # pending-6.3: the locked watcher's own runner of exit
+                    # engines (SL2-D1) runs only while the wallet is locked,
+                    # when the trace waits for the unlock (diagnostics 3.1);
+                    # its steps are not traced yet. Goes when they are.
+                    continue
                 if not (rel == "program/executor.c" and fn == CORE_CALLS[m.group(1)]):
                     errors.append("H1 %s:%d: %s called in %s(); only program/executor.c %s() may" %
                                   (rel, line_of(text, m.start()), m.group(1), fn, CORE_CALLS[m.group(1)]))

@@ -27,11 +27,14 @@ cat "$T/member" "$T/host"
 [ $rc -eq 0 ] || { echo "FAIL: member exit $rc"; fails=$((fails + 1)); }
 [ $hrc -eq 0 ] || { echo "FAIL: host exit $hrc"; fails=$((fails + 1)); }
 grep -q '^status$' "$T/member" || { echo "FAIL: no status"; fails=$((fails + 1)); }
-# The stay lasted at least SECS seconds, with pings each way: at least a
-# third of the pings a fully idle connection would need.
+# The stay lasted at least SECS seconds, kept alive by pings: at least a
+# third of the pings a fully idle connection would need, counting the pongs
+# each side received. messages.md section 2 asks a side to ping after 15 s
+# of silence, so the host's pings may be the only ones: a member that
+# answers them is never silent that long.
 [ $((end - start)) -ge "$SECS" ] || { echo "FAIL: stay too short"; fails=$((fails + 1)); }
 want=$((SECS * 1000 / PING / 3))
-mp=$(sed -n 's/^ok pings=[0-9]* pongs=\([0-9]*\)$/\1/p' "$T/member")
+mp=$(sed -n 's/^ok pings=[0-9]* pongs=\([0-9]*\) answered=[0-9]*$/\1/p' "$T/member")
 hp=$(sed -n 's/^done pings_sent=[0-9]* pongs_received=\([0-9]*\) .*/\1/p' "$T/host")
 total=$(( ${mp:-0} + ${hp:-0} ))
 [ "$total" -ge "$want" ] || { echo "FAIL: $total pongs in all, wanted $want"; fails=$((fails + 1)); }

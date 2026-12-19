@@ -72,6 +72,15 @@ static void test_drops_by_kind(void)
     size_t m = h_mark(&h);
     h_test_msg(&h, &l, "GZPI", (const uint8_t *)"x", 1, GZ_AREA_TEST2);
     CHECK(h_said(&h, m, "drop why=kind") && h_records_of(&h, 0x7e570001u) == 0);
+    /* A broadcast result with neither the funding nor the exit engine to take it: dropped
+     * and counted, no engine called (as on main before the exit engines). */
+    CHECK(!h.n->fund_on && !gz_xs_on(h.n));
+    uint64_t before = h.n->np.drops[DROP_NO_ENGINE];
+    gz_event_t br = {.kind = GZ_EVENT_CHAIN};
+    br.u.chain.kind = GZ_CHAIN_BROADCAST_RESULT;
+    m = h_mark(&h);
+    CHECK(h_event(&h, &br) == GZ_OK);
+    CHECK(h_said(&h, m, "drop why=no-engine") && h.n->np.drops[DROP_NO_ENGINE] == before + 1);
     CHECK_NO_NODE_ERROR(&h);
     h_free(&h);
 }

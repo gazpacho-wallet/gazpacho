@@ -7,28 +7,107 @@
 set(GZ_SIGNER_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_ROOT_DIR ${CMAKE_CURRENT_SOURCE_DIR}/..)
 
-add_library(gazpacho_signer STATIC signer.c policy.c sweep.c)
+add_library(gazpacho_signer STATIC signer.c policy.c sweep.c hold.c channel.c chan_sign.c chan_pay.c tower_session.c)
 set_target_properties(gazpacho_signer PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_signer PUBLIC ${GZ_SIGNER_DIR}/include
   PRIVATE ${GZ_ROOT_DIR}/core/lobby/include)
 # gz_rmsg_hash (core/signing/round_msg.c), BIP 32 (wallet), the wallet's
 # transaction types (wallet/tx), core/tree's rules (gz_tree_build: host_sweep
 # rebuilds the tree it holds), secp256k1-zkp.
+# gazpacho_signer_tower: the tower kinds' table, for a member's session keys
+# (tower_session.c, signer-process.md 5.9).
 target_link_libraries(gazpacho_signer PUBLIC gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree
-                      secp256k1)
+                      gazpacho_channel gazpacho_superscalar gazpacho_signer_tower secp256k1)
 target_compile_options(gazpacho_signer PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedantic -Wvla)
+
+# The tower keys (gazpacho/signer_tower.h; spec/watchtower.md WT-8, gap G25):
+# the tower's static key and a member's session keys sign tower messages
+# here only, typed by kind and role. Its own small library, so the tower
+# program and core/tower link it without the wallet's signer: secp256k1 and
+# libsodium only.
+add_library(gazpacho_signer_tower STATIC tower.c)
+set_target_properties(gazpacho_signer_tower PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(gazpacho_signer_tower PUBLIC ${GZ_SIGNER_DIR}/include)
+target_link_libraries(gazpacho_signer_tower PUBLIC secp256k1 gz_sodium)
+target_compile_options(gazpacho_signer_tower PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedantic -Wvla)
+add_executable(test_signer_tower tests/test_signer_tower.c)
+target_link_libraries(test_signer_tower PRIVATE gazpacho_signer_tower)
+target_compile_options(test_signer_tower PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME signer_tower COMMAND test_signer_tower)
+# Test-only: member requests signed by fixed test secrets, for tests/tower
+# (the engine, scheduler and store tests play many members). Never shipped.
+add_library(gazpacho_signer_tower_test_keys STATIC tests/tw_test_keys.c)
+set_target_properties(gazpacho_signer_tower_test_keys PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(gazpacho_signer_tower_test_keys PUBLIC ${GZ_SIGNER_DIR}/tests)
+target_link_libraries(gazpacho_signer_tower_test_keys PUBLIC gazpacho_signer_tower)
+target_compile_options(gazpacho_signer_tower_test_keys PRIVATE ${GZ_NEW_CODE_WARNINGS})
+# A member's session keys and the backup root on the wallet's signer
+# (signer-process.md 5.9, SP-8), against the key vectors of keys_ref.py.
+add_executable(test_signer_tower_session tests/test_signer_tower_session.c)
+target_link_libraries(test_signer_tower_session PRIVATE gazpacho_signer)
+target_include_directories(test_signer_tower_session PRIVATE ${GZ_ROOT_DIR}/tests/program)
+target_compile_options(test_signer_tower_session PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME signer_tower_session COMMAND test_signer_tower_session)
 
 # The vectors build: the same sources with GZ_SG_VECTORS (other entry-point
 # names) plus vectors_aux.c, the only source with a fixed-aux path, so that
 # test vectors compare byte for byte. Linked by tests only (review B of #71, M2).
-add_library(gazpacho_signer_vectors STATIC signer.c policy.c sweep.c vectors_aux.c)
+add_library(gazpacho_signer_vectors STATIC signer.c policy.c sweep.c hold.c channel.c chan_sign.c vectors_aux.c)
 set_target_properties(gazpacho_signer_vectors PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_signer_vectors PUBLIC ${GZ_SIGNER_DIR}/include
   PRIVATE ${GZ_ROOT_DIR}/core/lobby/include)
 target_compile_definitions(gazpacho_signer_vectors PRIVATE GZ_SG_VECTORS GZ_SG_VECTORS_BUILD_TARGET)
 target_link_libraries(gazpacho_signer_vectors PUBLIC gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx
-                      gazpacho_tree secp256k1)
+                      gazpacho_tree gazpacho_channel secp256k1)
 target_compile_options(gazpacho_signer_vectors PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedantic -Wvla)
+
+# Test signing for tests/regtest/exit_regtest.c (core/exit): the test keys of
+# terms.md 11 and every signature that regtest driver needs, kept under
+# signer/ (docs/notes/signer.md 7.1). Linked by that test only; never shipped.
+add_library(gazpacho_signer_exit_test_keys STATIC tests/exit_test_keys.c)
+set_target_properties(gazpacho_signer_exit_test_keys PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(gazpacho_signer_exit_test_keys PUBLIC ${GZ_SIGNER_DIR}/tests)
+target_link_libraries(gazpacho_signer_exit_test_keys PUBLIC gazpacho_superscalar secp256k1)
+target_compile_options(gazpacho_signer_exit_test_keys PRIVATE ${GZ_NEW_CODE_WARNINGS})
+
+# The stand-in tree hold (tests/standin_hold.h; [MILESTONE-ONLY] MT-54): the
+# channel tests' stand-in leaves and the test program's stand-in opening hold
+# their one pair for the bind's TH-4 check until the opening runs inside the
+# creation round (SL2-B9 B9-5). Test builds only; never shipped
+# (tests/program/release_build.py).
+add_library(gazpacho_signer_test_hold STATIC tests/standin_hold.c)
+set_target_properties(gazpacho_signer_test_hold PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(gazpacho_signer_test_hold PUBLIC ${GZ_SIGNER_DIR}/tests
+  PRIVATE ${GZ_SIGNER_DIR} ${GZ_ROOT_DIR}/core/lobby/include)
+target_link_libraries(gazpacho_signer_test_hold PUBLIC gazpacho_signer)
+target_compile_options(gazpacho_signer_test_hold PRIVATE ${GZ_NEW_CODE_WARNINGS})
+
+# Test checks for tests/program/test_lobby_keys.c (G35, B0-5): a secret's
+# public key and the seed's master key, kept under signer/ (docs/notes/signer.md
+# 7.1). Linked by that test only; never shipped.
+add_library(gazpacho_signer_lobby_test_keys STATIC tests/lobby_test_keys.c)
+set_target_properties(gazpacho_signer_lobby_test_keys PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(gazpacho_signer_lobby_test_keys PUBLIC ${GZ_SIGNER_DIR}/tests)
+target_link_libraries(gazpacho_signer_lobby_test_keys PUBLIC gazpacho_wallet_keys secp256k1)
+target_compile_options(gazpacho_signer_lobby_test_keys PRIVATE ${GZ_NEW_CODE_WARNINGS})
+
+# The node-key ECDH for the onion differential (tests/onion/onion_diff_tool.c,
+# gate B0-9), kept under signer/ (docs/notes/signer.md 7.1). Linked by that
+# tool only; never shipped.
+add_library(gazpacho_signer_onion_test_ecdh STATIC tests/onion_test_ecdh.c)
+set_target_properties(gazpacho_signer_onion_test_ecdh PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(gazpacho_signer_onion_test_ecdh PUBLIC ${GZ_SIGNER_DIR}/tests)
+target_link_libraries(gazpacho_signer_onion_test_ecdh PUBLIC secp256k1)
+target_compile_options(gazpacho_signer_onion_test_ecdh PRIVATE ${GZ_NEW_CODE_WARNINGS})
+
+# The fake host node's invoice signing and test keys (tests/payment/fake_node.c,
+# spec/host-node.md HN-9), kept under signer/ (docs/notes/signer.md 7.1).
+# Linked by the payment tests only; never shipped.
+add_library(gazpacho_signer_fake_node_keys STATIC tests/fake_node_keys.c)
+set_target_properties(gazpacho_signer_fake_node_keys PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_include_directories(gazpacho_signer_fake_node_keys PUBLIC ${GZ_SIGNER_DIR}/tests)
+target_link_libraries(gazpacho_signer_fake_node_keys PUBLIC gazpacho_superscalar secp256k1)
+target_compile_options(gazpacho_signer_fake_node_keys PRIVATE ${GZ_NEW_CODE_WARNINGS})
 
 # test_signer: the production library (fresh aux_rand always).
 # test_signer_vectors: the vectors build, the deterministic vectors exactly.
@@ -56,12 +135,12 @@ add_test(NAME signer_sweep COMMAND test_signer_sweep ${GZ_SIGNER_DIR}/tests/vect
 # The checks behind the hold's rebuild (the profile, the 5% share and the
 # dust limit on a changed tree, the tree's shape, the key's self-check),
 # white box: the signer's sources compiled in, as test_signer_ctime does.
-add_executable(test_signer_sweep_raw tests/test_signer_sweep_raw.c policy.c)
+add_executable(test_signer_sweep_raw tests/test_signer_sweep_raw.c policy.c hold.c channel.c chan_sign.c)
 set_target_properties(test_signer_sweep_raw PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
 target_include_directories(test_signer_sweep_raw PRIVATE ${GZ_SIGNER_DIR}/include ${GZ_ROOT_DIR}/core/lobby/include
                            ${GZ_ROOT_DIR}/wallet/include)
 target_link_libraries(test_signer_sweep_raw PRIVATE gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx
-                      gazpacho_tree_import secp256k1)
+                      gazpacho_tree_import gazpacho_channel secp256k1)
 target_compile_options(test_signer_sweep_raw PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)
 add_test(NAME signer_sweep_raw COMMAND test_signer_sweep_raw)
 
@@ -73,6 +152,67 @@ add_test(NAME signer_sweep_raw COMMAND test_signer_sweep_raw)
 add_executable(signer_sweep_regtest tests/sweep_regtest.c)
 target_link_libraries(signer_sweep_regtest PRIVATE gazpacho_signer gazpacho_tree_import)
 target_compile_options(signer_sweep_regtest PRIVATE ${GZ_NEW_CODE_WARNINGS})
+
+# The channel's keys and secrets (SL2-B2, channel.md 3.1 to 3.3, keys.md 12):
+# white box, channel.c compiled in with the production library's other
+# sources, against core/channel's vectors (tools/channel-vectors.py). The
+# rule-off builds (channel_rules.h: 6 SECRET, 7 PCS_SEED) show each loss.
+set(GZ_SG_CH_SRC signer.c policy.c sweep.c hold.c channel.c chan_sign.c chan_pay.c tests/standin_hold.c)
+add_executable(test_signer_channel tests/test_signer_channel.c ${GZ_SG_CH_SRC})
+set_target_properties(test_signer_channel PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_include_directories(test_signer_channel PRIVATE ${GZ_SIGNER_DIR} ${GZ_SIGNER_DIR}/include ${GZ_SIGNER_DIR}/tests
+                           ${GZ_ROOT_DIR}/core/lobby/include ${GZ_ROOT_DIR}/tests ${GZ_ROOT_DIR}/tests/channel)
+target_link_libraries(test_signer_channel PRIVATE gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree
+                      gazpacho_channel secp256k1)
+target_compile_options(test_signer_channel PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME signer_channel COMMAND test_signer_channel ${GZ_ROOT_DIR}/tests/channel/vectors.txt)
+foreach(rule 6 7)
+  add_executable(test_signer_channel_off${rule} tests/test_signer_channel.c ${GZ_SG_CH_SRC})
+  set_target_properties(test_signer_channel_off${rule} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+  target_include_directories(test_signer_channel_off${rule} PRIVATE ${GZ_SIGNER_DIR} ${GZ_SIGNER_DIR}/include ${GZ_SIGNER_DIR}/tests
+                             ${GZ_ROOT_DIR}/core/lobby/include ${GZ_ROOT_DIR}/tests ${GZ_ROOT_DIR}/tests/channel)
+  target_link_libraries(test_signer_channel_off${rule} PRIVATE gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx
+                        gazpacho_tree gazpacho_channel secp256k1)
+  target_compile_options(test_signer_channel_off${rule} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  target_compile_definitions(test_signer_channel_off${rule} PRIVATE GZ_CH_RULE_OFF=${rule} GZ_CH_TEST_RULE_OFF_BUILD)
+  add_test(NAME signer_channel_off${rule} COMMAND test_signer_channel_off${rule} ${GZ_ROOT_DIR}/tests/channel/vectors.txt)
+endforeach()
+
+# The commitments' MuSig2 signatures (SL2-B3: CN-7 to CN-10, CN-13, CH-1),
+# white box, with rules 8 CH1, 9 NONCE_ONCE and 10 REVEAL each built off.
+foreach(rule 0 8 9 10)
+  if(rule EQUAL 0)
+    set(t test_signer_chan_sign)
+  else()
+    set(t test_signer_chan_sign_off${rule})
+  endif()
+  add_executable(${t} tests/test_signer_chan_sign.c ${GZ_SG_CH_SRC})
+  set_target_properties(${t} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+  target_include_directories(${t} PRIVATE ${GZ_SIGNER_DIR} ${GZ_SIGNER_DIR}/include ${GZ_SIGNER_DIR}/tests
+                             ${GZ_ROOT_DIR}/core/lobby/include ${GZ_ROOT_DIR}/tests ${GZ_ROOT_DIR}/tests/channel)
+  target_link_libraries(${t} PRIVATE gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree
+                        gazpacho_channel secp256k1)
+  target_compile_options(${t} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  if(NOT rule EQUAL 0)
+    target_compile_definitions(${t} PRIVATE GZ_CH_RULE_OFF=${rule} GZ_CH_TEST_RULE_OFF_BUILD)
+  endif()
+  add_test(NAME ${t} COMMAND ${t})
+endforeach()
+
+# The tree hold for both roles (SL2-B9 B9-3; docs/notes/d2-open.md 7, TH-1
+# to TH-6, test T4 at the signer): a design-2 creation round's proposal and
+# terms, built and signed by a host signer, held by the host and four member
+# signers, rebuilt by the test with core/tree; every bind through it, each
+# TH refusal, a restart, and a host and a member in two processes exchanging
+# only bytes. White box, the signer's sources compiled in.
+add_executable(test_signer_hold tests/test_signer_hold.c ${GZ_SG_CH_SRC})
+set_target_properties(test_signer_hold PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_include_directories(test_signer_hold PRIVATE ${GZ_SIGNER_DIR} ${GZ_SIGNER_DIR}/include ${GZ_SIGNER_DIR}/tests
+                           ${GZ_ROOT_DIR}/core/lobby/include ${GZ_ROOT_DIR}/tests)
+target_link_libraries(test_signer_hold PRIVATE gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree
+                      gazpacho_tree_import gazpacho_channel gazpacho_onion gazpacho_superscalar secp256k1)
+target_compile_options(test_signer_hold PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME signer_hold COMMAND test_signer_hold)
 
 # The vectors the test reads, recomputed by an independent pure-Python
 # implementation (tools/signer-vectors.py).
@@ -93,12 +233,12 @@ endif()
 include(CheckIncludeFile)
 check_include_file(valgrind/memcheck.h GZ_SIGNER_HAVE_MEMCHECK_H)
 if(GZ_SIGNER_HAVE_MEMCHECK_H)
-  add_executable(test_signer_ctime tests/test_signer_ctime.c tests/ctime_bip32.c policy.c)
+  add_executable(test_signer_ctime tests/test_signer_ctime.c tests/ctime_bip32.c policy.c hold.c channel.c chan_sign.c)
   set_target_properties(test_signer_ctime PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS ON)
   target_include_directories(test_signer_ctime PRIVATE ${GZ_SIGNER_DIR}/include ${GZ_ROOT_DIR}/core/lobby/include
                              ${GZ_ROOT_DIR}/wallet/include)
   target_link_libraries(test_signer_ctime PRIVATE gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx secp256k1
-                        gazpacho_tree_import)
+                        gazpacho_tree_import gazpacho_channel)
   target_compile_options(test_signer_ctime PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)
   if(GZ_VALGRIND AND NOT GZ_SANITIZE AND NOT CMAKE_C_FLAGS MATCHES "-fsanitize")
     add_test(NAME signer_ctime COMMAND ${GZ_VALGRIND} --quiet --error-exitcode=9 --track-origins=yes
@@ -142,4 +282,28 @@ foreach(ns test_ns_var test_ns_glob test_ns_concat test_ns_paste)
   target_compile_definitions(${ns} PRIVATE GZ_SG_VECTORS GZ_SG_VECTORS_BUILD_TARGET)
   add_test(NAME signer_never_ship_fixture_${ns}
     COMMAND sh ${GZ_SIGNER_DIR}/tests/never_ship.sh --expect-marker $<TARGET_FILE:${ns}>)
+endforeach()
+
+# The node key (SL2-E2a, keys.md 12.1): the member's per channel and the
+# host's long-term key; BOLT 4's shared secret and a two-hop onion peeled by
+# both signers (core/onion); the member's invoice through the import's
+# bolt11_encode. Rule 27 (INVOICE) off shows the key signing outside its row.
+foreach(rule 0 27)
+  if(rule EQUAL 0)
+    set(_t test_signer_chan_pay)
+  else()
+    set(_t test_signer_chan_pay_off${rule})
+  endif()
+  add_executable(${_t} tests/test_signer_chan_pay.c ${GZ_SG_CH_SRC})
+  set_target_properties(${_t} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+  target_include_directories(${_t} PRIVATE ${GZ_SIGNER_DIR} ${GZ_SIGNER_DIR}/include ${GZ_SIGNER_DIR}/tests
+                             ${GZ_ROOT_DIR}/core/lobby/include ${GZ_ROOT_DIR}/tests)
+  target_link_libraries(${_t} PRIVATE gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree
+                        gazpacho_channel gazpacho_onion gazpacho_superscalar secp256k1)
+  target_compile_options(${_t} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  if(NOT rule EQUAL 0)
+    target_compile_definitions(${_t} PRIVATE GZ_CH_RULE_OFF=${rule} GZ_CH_TEST_RULE_OFF_BUILD)
+  endif()
+  string(REPLACE "test_" "" _n ${_t})
+  add_test(NAME ${_n} COMMAND ${_t})
 endforeach()

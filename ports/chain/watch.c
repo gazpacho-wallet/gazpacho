@@ -102,6 +102,8 @@ struct gz_watch {
   uint8_t *incoming;              /* max_catchup headers, before they are accepted */
   bool catching_up;  /* the servers are further ahead than one pass follows */
   bool descending;   /* a confirmation below the hashes held is being linked */
+  uint32_t link_left; /* with link_step: headers this pass may still fetch down */
+  bool link_waits;    /* with link_step: the watch just asked waits for a link */
   size_t next_watch; /* where the next pass starts, after one that ended early */
   bool network_ok;
   bool tell_tip;
@@ -180,6 +182,7 @@ bool gz_watch_config_valid(const gz_watch_config *cfg) {
   if (cfg->header_window < 4 || cfg->header_window > 100000) return false;
   if (cfg->max_catchup == 0 || cfg->max_catchup > cfg->header_window) return false;
   if (cfg->max_link < cfg->header_window || cfg->max_link > 10000000) return false;
+  if (cfg->link_step > cfg->max_catchup || (cfg->link_step != 0 && !cfg->report_synced)) return false;
   return true;
 }
 
@@ -554,8 +557,10 @@ static gz_chain_result sync_headers(gz_watch *e) {
  * Is block `block` at `height` on the checked chain? A block below the
  * hashes held is first linked to them: the headers in between are fetched
  * from the top down, each the parent of the one above it, at most
- * max_catchup in one pass (R_LATER until the block is reached). A block more
- * than max_link below the tip is not followed (GZ_CHAIN_TOO_LARGE).
+ * max_catchup in one pass (R_LATER until the block is reached); with
+ * link_step, at most link_left more in this pass, shared by its watches, and
+ * link_waits set for the watch that waits for the link. A block more than
+ * max_link below the tip is not followed (GZ_CHAIN_TOO_LARGE).
  */
 static gz_chain_result place(gz_watch *e, uint32_t height, const uint8_t block[GZ_HASH_LEN]) {
   uint32_t top = top_height(e);
@@ -563,6 +568,8 @@ static gz_chain_result place(gz_watch *e, uint32_t height, const uint8_t block[G
   if (top - height + 1 > e->cfg.max_link) return R_TOO_DEEP;
   if (height < e->hbase) {
     uint32_t n = e->hbase - height;
+    /* the pass's budget for links, shared (link_step): spent, nothing is fetched and the link goes on next pass */
+    if (e->cfg.link_step != 0 && n > e->link_left) n = e->link_left;
     if (n > e->cfg.max_catchup) n = e->cfg.max_catchup;
     uint8_t (*down)[GZ_HASH_LEN] = (uint8_t (*)[GZ_HASH_LEN])(void *)e->incoming;
     uint8_t expect[GZ_HASH_LEN];
@@ -582,8 +589,10 @@ static gz_chain_result place(gz_watch *e, uint32_t height, const uint8_t block[G
     memcpy(e->base_prev, expect, GZ_HASH_LEN);
     e->hbase -= n;
     e->hn += n;
+    if (e->cfg.link_step != 0) e->link_left -= n;
     if (height < e->hbase) {
       e->descending = true;
+      e->link_waits = e->cfg.link_step != 0;
       return R_LATER;
     }
   }
@@ -900,6 +909,9 @@ static void run_job(gz_watch *e, bjob *j, uint64_t now) {
                                                     : pr.child.reason;
     if (r == GZ_CHAIN_UNSUPPORTED) why = "no chain server accepts transaction packages";
     copy_reason(b->reason, why);
+    /* each transaction's own words too: the program classes a refusal from them first (revkp3a M1) */
+    copy_reason(b->parent_reason, pr.parent.reason);
+    copy_reason(b->child_reason, pr.child.reason);
   }
   if (stopped(e)) return; /* cut short: it is tried again, and told then */
   b->detail = r;
@@ -1015,6 +1027,7 @@ gz_chain_result gz_watch_step(gz_watch *e) {
     size_t start = e->next_watch < e->cfg.max_watches ? e->next_watch : 0;
     e->descending = false;
     e->next_watch = 0;
+    e->link_left = e->cfg.link_step;
     for (size_t k = 0; k < e->cfg.max_watches && !ended_early; k++) {
       size_t i = (start + k) % e->cfg.max_watches;
       watch *w = &e->w[i];
@@ -1025,6 +1038,7 @@ gz_chain_result gz_watch_step(gz_watch *e) {
       bool ask = w->fresh || w->recheck || (synced && w->state != ST_CONFIRMED);
       if (!ask && !(synced && w->state == ST_CONFIRMED && w->linked)) continue;
       bool was_fresh = w->fresh;
+      e->link_waits = false;
       gz_chain_result r = w->kind == KIND_TX ? poll_tx(e, w, ask) : poll_outpoint(e, w, ask);
       if (stopped(e)) return GZ_CHAIN_OK;
       if (ask) asked = true;
@@ -1065,6 +1079,9 @@ gz_chain_result gz_watch_step(gz_watch *e) {
          * told pending, once, so that it holds back TIP_SYNCED only for its
          * own factory (review B of PR 56, third confirmation). */
         retry_soon = true;
+        /* waiting for a link (link_step): pending now, the link takes passes */
+        if (r == R_LATER && e->link_waits && w->deferred < GZ_CHAINW_DEFER_PASSES - 1)
+          w->deferred = GZ_CHAINW_DEFER_PASSES - 1;
         if (!w->pending_told && ++w->deferred >= GZ_CHAINW_DEFER_PASSES) {
           gz_chainw_event ev;
           watch_event(w, &ev, GZ_CHAINW_WATCH_PENDING);

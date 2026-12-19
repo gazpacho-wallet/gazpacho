@@ -138,13 +138,29 @@ static int explained(uint16_t area, const uint16_t *areas, size_t n)
     return 0;
 }
 
+/* A gate's `passed` record ran every check registered for it: `ran` (its
+ * first argument) equals the registered count, for a gate with profiles the
+ * count of the profile its second argument names (an unknown or missing
+ * profile has none registered, so it never passes). */
+static int gate_ran_all(const gz_explain_t *r)
+{
+    uint8_t profile = 0;
+    if (r->n_args < 1) return 0;
+    if (gz_rule_gate_n_profiles(r->rule)) {
+        if (r->n_args < 2 || r->args[1] == 0 || r->args[1] > 0xff) return 0;
+        profile = (uint8_t)r->args[1];
+        if (gz_rule_gate_registered(r->rule, profile) == 0) return 0;
+    }
+    return r->args[0] == gz_rule_gate_registered(r->rule, profile);
+}
+
 /* A `passed` record of `gate` with ran == registered, for this scope. */
 static int gate_passed(const gz_explain_list_t *x, uint16_t gate, const gz_explain_t *at)
 {
     for (size_t i = 0; i < x->count; i++) {
         const gz_explain_t *r = &x->recs[i];
         if (r->rule == gate && r->verdict == GZ_V_PASSED && r->scope_kind == at->scope_kind &&
-            !memcmp(r->scope, at->scope, 32) && r->n_args >= 1 && r->args[0] == gz_rule_gate_registered(gate))
+            !memcmp(r->scope, at->scope, 32) && gate_ran_all(r))
             return 1;
     }
     return 0;
@@ -173,8 +189,8 @@ int gz_x_check(const gz_action_list_t *out, size_t from, const uint16_t *areas, 
         /* 4 and 6 hold in every area: a gate and what it guards are the
          * registry's, whether or not the engine's area is explained yet. */
         /* 4. Every gate ran every check. */
-        if (r->verdict == GZ_V_PASSED && gz_rule_gate_registered(r->rule) &&
-            (r->n_args < 1 || r->args[0] != gz_rule_gate_registered(r->rule)))
+        if (r->verdict == GZ_V_PASSED && gz_rule_is_gate(r->rule) &&
+            (gz_rule_gate_n_profiles(r->rule) || gz_rule_gate_registered(r->rule, 0)) && !gate_ran_all(r))
             return 4;
         /* 6. Every release is behind its gate. */
         if (r->verdict == GZ_V_ACTED && gz_rule_gate(r->rule) && !gate_passed(x, gz_rule_gate(r->rule), r))

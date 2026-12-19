@@ -9,7 +9,8 @@
 
 set(GZ_EXIT_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_EXIT_TESTS ${PROJECT_SOURCE_DIR}/tests/exit)
-set(GZ_EXIT_SOURCES ${GZ_EXIT_DIR}/exit_engine.c ${GZ_EXIT_DIR}/exit_rules.c)
+set(GZ_EXIT_SOURCES ${GZ_EXIT_DIR}/exit_engine.c ${GZ_EXIT_DIR}/exit_bundle.c ${GZ_EXIT_DIR}/exit_force.c
+                    ${GZ_EXIT_DIR}/exit_rules.c)
 
 add_library(gazpacho_exit STATIC ${GZ_EXIT_SOURCES})
 set_target_properties(gazpacho_exit PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -35,6 +36,47 @@ target_compile_options(test_exit_engine_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_executable(test_exit_engine $<TARGET_OBJECTS:test_exit_engine_obj>)
 target_link_libraries(test_exit_engine PRIVATE gazpacho_exit gazpacho_tree_import)
 add_test(NAME exit_engine COMMAND test_exit_engine)
+# W3 with rule 1 (PAYOUTS) off: the locked watcher's engine without the
+# bundle's payouts; its case alone, showing the member unpaid past E.
+add_executable(test_exit_bundle_off1 ${GZ_EXIT_TESTS}/test_exit_engine.c ${GZ_EXIT_DIR}/exit_bundle.c)
+target_link_libraries(test_exit_bundle_off1 PRIVATE gazpacho_exit gazpacho_tree_import)
+target_compile_definitions(test_exit_bundle_off1 PRIVATE GZ_XB_RULE_OFF=1)
+target_compile_options(test_exit_bundle_off1 PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME exit_bundle_off1 COMMAND test_exit_bundle_off1)
+
+# The host's forcing scheduler (design 2, piece H2): H6's dates, the schedule,
+# force_plan and end_loss.
+add_library(test_exit_force_obj OBJECT ${GZ_EXIT_TESTS}/test_exit_force.c)
+target_link_libraries(test_exit_force_obj PRIVATE gazpacho_exit)
+target_compile_options(test_exit_force_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_executable(test_exit_force $<TARGET_OBJECTS:test_exit_force_obj>)
+target_link_libraries(test_exit_force PRIVATE gazpacho_exit)
+add_test(NAME exit_force COMMAND test_exit_force)
+
+# RD2-4 on regtest (piece H2; the driver is in tests/regtest/force_regtest.c).
+# The T1-4 D2 tree, member 1's host commitment and the host's spare sweep,
+# signed with the test keys; the host forces member 1 out when the
+# scheduler says (GZ_BITCOIN_BIN: the folder holding bitcoind; skipped
+# without it). Also runs the schedule switched off (forcing from
+# host_force_by) and requires the spare to be lost then.
+add_executable(force_regtest ${PROJECT_SOURCE_DIR}/tests/regtest/force_regtest.c)
+# the test keys and every signature: gazpacho_signer_exit_test_keys (signer/CMakeLists.txt; docs/notes/signer.md 7.1)
+target_link_libraries(force_regtest PRIVATE gazpacho_exit gazpacho_channel gazpacho_tree_import
+                      gazpacho_signer_exit_test_keys)
+target_compile_options(force_regtest PRIVATE ${GZ_NEW_CODE_WARNINGS})
+if(GZ_PYTHON3)
+  add_test(NAME exit_force_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/force_regtest.py $<TARGET_FILE:force_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/force_regtest_work)
+  set_tests_properties(exit_force_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # Slice 3, piece S3-2 (H-4): the host answers a close request by forcing from T_recv; the member's output is
+  # max(b, 330) to the sat by T_recv + CLOSE_ANSWER_BLOCKS; kill points K-H1 to K-H3; a late request starts
+  # nothing (tests/regtest/answer_regtest.py, on the same driver)
+  add_test(NAME exit_answer_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/answer_regtest.py $<TARGET_FILE:force_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/answer_regtest_work)
+  set_tests_properties(exit_answer_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+endif()
 
 # DG-2 (docs/notes/diag-explain.md 5.6, 6.4): the plan and preview errors'
 # registry rows, with explanations off and on.
@@ -49,16 +91,73 @@ set_tests_properties(exit_rules_explained PROPERTIES ENVIRONMENT "GZ_TEST_EXPLAI
 # compiled into the engine alone and linked with what the build made; every
 # one must be killed by exit_engine. Plain builds on Linux only: a sanitizer
 # or fuzzer build would need its runtime on the link line too.
-if(GZ_PYTHON3 AND NOT GZ_SANITIZE AND NOT GZ_LIBFUZZER AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
-   AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+# A sanitizer passed in CMAKE_C_FLAGS rather than GZ_SANITIZE counts too (the
+# same test as the top-level CMakeLists.txt). Until 2026-12-14 it did not, so
+# the MemorySanitizer build (.github/actions/gz-build/configs.sh: msan) ran this
+# list with every mutant instrumented: 939, 943 and 649 s on the last three
+# green merge-queue runs (ci.yml, "clang MemorySanitizer"), then a timeout at
+# the 1200 s limit with 403 of 405 mutants done (run 49192855795). A mutant
+# under MSan proves nothing the plain run does not: the same list runs
+# un-instrumented in the required checks "build (OFF)" (gcc, 150 to 269 s)
+# and "clang (plain)" (173 to 315 s) on every merge-queue run, and sharded in
+# the nightly deep checks (tools/deep-checks.py, "exit"); exit_engine itself
+# still runs under MSan.
+if(GZ_PYTHON3 AND NOT GZ_SANITIZE AND NOT GZ_LIBFUZZER AND NOT CMAKE_C_FLAGS MATCHES "-fsanitize="
+   AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
   string(REPLACE " " ";" GZ_EXIT_MUT_FLAGS "${CMAKE_C_FLAGS} ${CMAKE_C_FLAGS_${GZ_BUILD_TYPE_UPPER}}")
   file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/exit_mutants.cfg CONTENT
 "cc=${CMAKE_C_COMPILER}
 flags=${GZ_EXIT_MUT_FLAGS}
 obj=$<JOIN:$<TARGET_OBJECTS:test_exit_engine_obj>,;>
+force_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_force_obj>,;>
 lib=$<TARGET_LINKER_FILE:gazpacho_tree_import>;$<TARGET_LINKER_FILE:gazpacho_superscalar>;$<TARGET_LINKER_FILE:gazpacho_tree>;$<TARGET_LINKER_FILE:gazpacho_core>;$<TARGET_LINKER_FILE:secp256k1>;$<TARGET_LINKER_FILE:OpenSSL::Crypto>
 ")
   add_test(NAME exit_mutants
     COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tools/mutate-exit.py --cfg ${CMAKE_CURRENT_BINARY_DIR}/exit_mutants.cfg)
   set_tests_properties(exit_mutants PROPERTIES TIMEOUT 1200)
+endif()
+
+# The member's exit engine on its design-2 payouts against a real Bitcoin Core
+# regtest node (GZ_BITCOIN_BIN: the folder holding bitcoind; skipped without
+# it; DESIGN-2-BUILD.md 4.1 pieces W1 and W2): RD2-1 (the distribution at E),
+# RD2-2 (the root kickoff published: the tree payout below it), RD2-3 (the
+# path to the leaf kickoff: the leaf transaction, then the channel and spare
+# payouts) and RD2-6 (the host's commitment in the mempool: replaced by the
+# channel payout and its child within the gain, and not beyond it).
+add_executable(exit_regtest ${PROJECT_SOURCE_DIR}/tests/regtest/exit_regtest.c)
+# the test keys and every signature: gazpacho_signer_exit_test_keys (signer/CMakeLists.txt; docs/notes/signer.md 7.1)
+target_link_libraries(exit_regtest PRIVATE gazpacho_exit gazpacho_tree_import gazpacho_storage_crypto
+                      gazpacho_signer_exit_test_keys)
+target_compile_options(exit_regtest PRIVATE ${GZ_NEW_CODE_WARNINGS})
+# W3 with rule 1 (PAYOUTS) off: the locked watcher without the bundle's payouts (the loss, on regtest).
+add_executable(exit_regtest_off1 ${PROJECT_SOURCE_DIR}/tests/regtest/exit_regtest.c ${GZ_EXIT_DIR}/exit_bundle.c)
+target_link_libraries(exit_regtest_off1 PRIVATE gazpacho_exit gazpacho_tree_import gazpacho_storage_crypto
+                      gazpacho_signer_exit_test_keys)
+target_compile_definitions(exit_regtest_off1 PRIVATE GZ_XB_RULE_OFF=1)
+target_compile_options(exit_regtest_off1 PRIVATE ${GZ_NEW_CODE_WARNINGS})
+if(GZ_PYTHON3)
+  add_test(NAME exit_payout_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/exit_regtest.py $<TARGET_FILE:exit_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/exit_regtest_work $<TARGET_FILE:exit_regtest_off1>
+            $<TARGET_FILE:gazpacho-test>)
+  set_tests_properties(exit_payout_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+endif()
+
+# DESIGN-2-BUILD.md 4.1 T1 and part of T2 at the engine level: every member of a
+# T1-4 design-2 factory runs its own exit engine (exit_regtest, its own process
+# and journal) against two regtest nodes; RD2-1, RD2-2, RD2-3, RD2-9 and RD2-11,
+# with a chain ledger of the whole funding.
+if(GZ_PYTHON3)
+  add_test(NAME d2_hostgone_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/d2_hostgone_regtest.py $<TARGET_FILE:exit_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/d2_hostgone_work)
+  set_tests_properties(d2_hostgone_regtest PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77)
+  # The same scenarios on the factory the host's builder proposes since B0-3: spare rule 1 (terms.md 4.2a;
+  # funding 407,019, every spare 799), every amount T8's. The run above stays: rule 0 is what a design-2
+  # factory saved before rule 1 keeps for its life (MT-55).
+  add_test(NAME d2_hostgone_rule1_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/d2_hostgone_regtest.py $<TARGET_FILE:exit_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/d2_hostgone_rule1_work)
+  set_tests_properties(d2_hostgone_rule1_regtest PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77
+                       ENVIRONMENT "GZ_TEST_SPARE_RULE=1")
 endif()

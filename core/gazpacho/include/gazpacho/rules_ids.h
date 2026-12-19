@@ -71,6 +71,28 @@ typedef enum {
     GZ_RULE_TREE_C5_UNKNOWN_PATH = 155,
     GZ_RULE_TREE_CRYPTO = 156,
     GZ_RULE_TREE_ARGUMENT = 157,
+    GZ_RULE_TREE_C8_FEE_FLOOR = 158,
+    GZ_RULE_TREE_C8_PAYOUT_MEMBERS = 159,
+    GZ_RULE_TREE_C8_END_LOW = 160,
+    GZ_RULE_TREE_C8_END_HIGH = 161,
+    GZ_RULE_TREE_C8_CHANNEL_RESERVE = 162,
+    GZ_RULE_TREE_C8_SPARE_DUST = 163,
+    GZ_RULE_TREE_C8_SCRIPT_PATH = 164,
+    GZ_RULE_TREE_C8_CLOSE_ANSWER = 165,
+    GZ_RULE_TREE_C2_PAYOUTS_MISSING = 166,
+    GZ_RULE_TREE_C2_PAYOUT_SCRIPT = 167,
+    GZ_RULE_TREE_C2_OWN_SCRIPT = 168,
+    GZ_RULE_TREE_C2_DUPLICATE_SCRIPT = 169,
+    GZ_RULE_TREE_C2_PAYOUT_PATH = 170,
+    GZ_RULE_TREE_C2_PAYOUT_DIFFERS = 171,
+    GZ_RULE_TREE_C2_HOST_OUTPUT = 172,
+    GZ_RULE_TREE_C2_CAPACITY = 173,
+    GZ_RULE_TREE_C8_SPARE_RULE = 174,
+    GZ_RULE_TREE_C8_RULE1_AMOUNT = 175,
+    GZ_RULE_TREE_C2_SPARE_PAYOUT = 176,
+    GZ_RULE_TREE_ZB_BALANCE = 177,
+    GZ_RULE_TREE_C8_TREE_FORM = 178,
+    GZ_RULE_TREE_C8_SOLO_AMOUNT = 179,
     GZ_RULE_TREE_CHECKS = 199,
     GZ_RULE_SIGNING_BUILD = 701,
     GZ_RULE_SIGNING_INVALID_ROUND = 702,
@@ -101,6 +123,8 @@ typedef enum {
     GZ_RULE_SIGNING_H11 = 727,
     GZ_RULE_SIGNING_WATCH_BUDGET = 728,
     GZ_RULE_SIGNING_STALE_EPOCH = 729,
+    GZ_RULE_SIGNING_D2_ORDER = 730,
+    GZ_RULE_SIGNING_D2_NOT_HELD = 731,
     GZ_RULE_SIGNING_RELEASE_NONCES = 780,
     GZ_RULE_SIGNING_RELEASE_PARTIALS = 781,
     GZ_RULE_SIGNING_RESEND_SAVED = 782,
@@ -143,24 +167,37 @@ typedef enum {
     GZ_RULE_TEST_STATE = 60007,
 } gz_rule_t;
 
-#define GZ_RULE_COUNT 128u
+#define GZ_RULE_COUNT 152u
 
 #define GZ_RULES_NODE_FIRST 1u
 #define GZ_RULES_NODE_LAST 99u
+#define GZ_RULES_NODE_BYTES 13u /* a bitset of the range, one bit per number */
 #define GZ_RULES_TREE_FIRST 100u
 #define GZ_RULES_TREE_LAST 299u
+#define GZ_RULES_TREE_BYTES 25u /* a bitset of the range, one bit per number */
 #define GZ_RULES_SAFETY_FIRST 300u
 #define GZ_RULES_SAFETY_LAST 499u
+#define GZ_RULES_SAFETY_BYTES 25u /* a bitset of the range, one bit per number */
 #define GZ_RULES_LOBBY_FIRST 500u
 #define GZ_RULES_LOBBY_LAST 699u
+#define GZ_RULES_LOBBY_BYTES 25u /* a bitset of the range, one bit per number */
 #define GZ_RULES_SIGNING_FIRST 700u
 #define GZ_RULES_SIGNING_LAST 899u
+#define GZ_RULES_SIGNING_BYTES 25u /* a bitset of the range, one bit per number */
 #define GZ_RULES_FUNDING_FIRST 900u
 #define GZ_RULES_FUNDING_LAST 1099u
+#define GZ_RULES_FUNDING_BYTES 25u /* a bitset of the range, one bit per number */
 #define GZ_RULES_EXIT_FIRST 1100u
 #define GZ_RULES_EXIT_LAST 1399u
+#define GZ_RULES_EXIT_BYTES 38u /* a bitset of the range, one bit per number */
 #define GZ_RULES_TEST_FIRST 60000u
 #define GZ_RULES_TEST_LAST 65535u
+#define GZ_RULES_TEST_BYTES 692u /* a bitset of the range, one bit per number */
+
+/* The profiles of gates that have them (spec/rules.md, gate profiles): the
+ * value a gate's `passed` record carries as its second argument. */
+#define GZ_RULE_PROFILE_TREE_CHECKS_INTERIM 1u
+#define GZ_RULE_PROFILE_TREE_CHECKS_D2 2u
 
 /* 1 if `rule` is a registered number (retired ones included). */
 static inline int gz_rule_known(uint16_t rule)
@@ -224,6 +261,28 @@ static inline int gz_rule_known(uint16_t rule)
     case 155:
     case 156:
     case 157:
+    case 158:
+    case 159:
+    case 160:
+    case 161:
+    case 162:
+    case 163:
+    case 164:
+    case 165:
+    case 166:
+    case 167:
+    case 168:
+    case 169:
+    case 170:
+    case 171:
+    case 172:
+    case 173:
+    case 174:
+    case 175:
+    case 176:
+    case 177:
+    case 178:
+    case 179:
     case 199:
     case 701:
     case 702:
@@ -254,6 +313,8 @@ static inline int gz_rule_known(uint16_t rule)
     case 727:
     case 728:
     case 729:
+    case 730:
+    case 731:
     case 780:
     case 781:
     case 782:
@@ -339,6 +400,18 @@ static inline uint16_t gz_rule_wire_reason(uint16_t rule)
     case GZ_RULE_TREE_C8_CHANNEL_TERMS:
     case GZ_RULE_TREE_C8_CHANNEL_OWN:
     case GZ_RULE_TREE_C6_TIERS:
+    case GZ_RULE_TREE_C8_FEE_FLOOR:
+    case GZ_RULE_TREE_C8_PAYOUT_MEMBERS:
+    case GZ_RULE_TREE_C8_END_LOW:
+    case GZ_RULE_TREE_C8_END_HIGH:
+    case GZ_RULE_TREE_C8_CHANNEL_RESERVE:
+    case GZ_RULE_TREE_C8_SPARE_DUST:
+    case GZ_RULE_TREE_C8_SCRIPT_PATH:
+    case GZ_RULE_TREE_C8_CLOSE_ANSWER:
+    case GZ_RULE_TREE_C8_SPARE_RULE:
+    case GZ_RULE_TREE_C8_RULE1_AMOUNT:
+    case GZ_RULE_TREE_C8_TREE_FORM:
+    case GZ_RULE_TREE_C8_SOLO_AMOUNT:
     case GZ_RULE_SIGNING_CAPACITY:
     case GZ_RULE_TEST_REFUSED_LIMIT:
         return 9;
@@ -360,6 +433,13 @@ static inline uint16_t gz_rule_wire_reason(uint16_t rule)
     case GZ_RULE_TREE_C5_UNKNOWN_PATH:
     case GZ_RULE_TREE_CRYPTO:
     case GZ_RULE_TREE_ARGUMENT:
+    case GZ_RULE_TREE_C2_PAYOUTS_MISSING:
+    case GZ_RULE_TREE_C2_PAYOUT_PATH:
+    case GZ_RULE_TREE_C2_PAYOUT_DIFFERS:
+    case GZ_RULE_TREE_C2_HOST_OUTPUT:
+    case GZ_RULE_TREE_C2_CAPACITY:
+    case GZ_RULE_TREE_C2_SPARE_PAYOUT:
+    case GZ_RULE_TREE_ZB_BALANCE:
     case GZ_RULE_SIGNING_BUILD:
     case GZ_RULE_SIGNING_INVALID_ROUND:
     case GZ_RULE_LOBBY_UNREADY_CONDITIONS:
@@ -373,6 +453,8 @@ static inline uint16_t gz_rule_wire_reason(uint16_t rule)
     case GZ_RULE_SIGNING_EQUIVOCATION:
     case GZ_RULE_SIGNING_BAD_RESULT:
     case GZ_RULE_SIGNING_BAD_MESSAGE:
+    case GZ_RULE_SIGNING_D2_ORDER:
+    case GZ_RULE_SIGNING_D2_NOT_HELD:
         return 5;
     case GZ_RULE_TREE_C7_NOT_MY_KEY:
     case GZ_RULE_SIGNING_NOT_MY_KEY:
@@ -386,6 +468,11 @@ static inline uint16_t gz_rule_wire_reason(uint16_t rule)
     case GZ_RULE_TREE_C7_OTHER_TREE:
     case GZ_RULE_SIGNING_OTHER_TREE:
         return 11;
+    case GZ_RULE_TREE_C2_PAYOUT_SCRIPT:
+    case GZ_RULE_TREE_C2_OWN_SCRIPT:
+        return 128;
+    case GZ_RULE_TREE_C2_DUPLICATE_SCRIPT:
+        return 130;
     case GZ_RULE_SIGNING_ID_MISMATCH:
     case GZ_RULE_LOBBY_UNREADY_USER:
     case GZ_RULE_LOBBY_LEAVE_USER:
@@ -475,6 +562,28 @@ static inline uint16_t gz_rule_area(uint16_t rule)
     case GZ_RULE_TREE_C5_UNKNOWN_PATH:
     case GZ_RULE_TREE_CRYPTO:
     case GZ_RULE_TREE_ARGUMENT:
+    case GZ_RULE_TREE_C8_FEE_FLOOR:
+    case GZ_RULE_TREE_C8_PAYOUT_MEMBERS:
+    case GZ_RULE_TREE_C8_END_LOW:
+    case GZ_RULE_TREE_C8_END_HIGH:
+    case GZ_RULE_TREE_C8_CHANNEL_RESERVE:
+    case GZ_RULE_TREE_C8_SPARE_DUST:
+    case GZ_RULE_TREE_C8_SCRIPT_PATH:
+    case GZ_RULE_TREE_C8_CLOSE_ANSWER:
+    case GZ_RULE_TREE_C2_PAYOUTS_MISSING:
+    case GZ_RULE_TREE_C2_PAYOUT_SCRIPT:
+    case GZ_RULE_TREE_C2_OWN_SCRIPT:
+    case GZ_RULE_TREE_C2_DUPLICATE_SCRIPT:
+    case GZ_RULE_TREE_C2_PAYOUT_PATH:
+    case GZ_RULE_TREE_C2_PAYOUT_DIFFERS:
+    case GZ_RULE_TREE_C2_HOST_OUTPUT:
+    case GZ_RULE_TREE_C2_CAPACITY:
+    case GZ_RULE_TREE_C8_SPARE_RULE:
+    case GZ_RULE_TREE_C8_RULE1_AMOUNT:
+    case GZ_RULE_TREE_C2_SPARE_PAYOUT:
+    case GZ_RULE_TREE_ZB_BALANCE:
+    case GZ_RULE_TREE_C8_TREE_FORM:
+    case GZ_RULE_TREE_C8_SOLO_AMOUNT:
     case GZ_RULE_TREE_CHECKS:
     case GZ_RULE_SIGNING_BUILD:
     case GZ_RULE_SIGNING_INVALID_ROUND:
@@ -505,6 +614,8 @@ static inline uint16_t gz_rule_area(uint16_t rule)
     case GZ_RULE_SIGNING_H11:
     case GZ_RULE_SIGNING_WATCH_BUDGET:
     case GZ_RULE_SIGNING_STALE_EPOCH:
+    case GZ_RULE_SIGNING_D2_ORDER:
+    case GZ_RULE_SIGNING_D2_NOT_HELD:
     case GZ_RULE_SIGNING_RELEASE_NONCES:
     case GZ_RULE_SIGNING_RELEASE_PARTIALS:
     case GZ_RULE_SIGNING_RESEND_SAVED:
@@ -629,6 +740,28 @@ static inline uint8_t gz_rule_verdicts(uint16_t rule)
     case GZ_RULE_TREE_C5_UNKNOWN_PATH:
     case GZ_RULE_TREE_CRYPTO:
     case GZ_RULE_TREE_ARGUMENT:
+    case GZ_RULE_TREE_C8_FEE_FLOOR:
+    case GZ_RULE_TREE_C8_PAYOUT_MEMBERS:
+    case GZ_RULE_TREE_C8_END_LOW:
+    case GZ_RULE_TREE_C8_END_HIGH:
+    case GZ_RULE_TREE_C8_CHANNEL_RESERVE:
+    case GZ_RULE_TREE_C8_SPARE_DUST:
+    case GZ_RULE_TREE_C8_SCRIPT_PATH:
+    case GZ_RULE_TREE_C8_CLOSE_ANSWER:
+    case GZ_RULE_TREE_C2_PAYOUTS_MISSING:
+    case GZ_RULE_TREE_C2_PAYOUT_SCRIPT:
+    case GZ_RULE_TREE_C2_OWN_SCRIPT:
+    case GZ_RULE_TREE_C2_DUPLICATE_SCRIPT:
+    case GZ_RULE_TREE_C2_PAYOUT_PATH:
+    case GZ_RULE_TREE_C2_PAYOUT_DIFFERS:
+    case GZ_RULE_TREE_C2_HOST_OUTPUT:
+    case GZ_RULE_TREE_C2_CAPACITY:
+    case GZ_RULE_TREE_C8_SPARE_RULE:
+    case GZ_RULE_TREE_C8_RULE1_AMOUNT:
+    case GZ_RULE_TREE_C2_SPARE_PAYOUT:
+    case GZ_RULE_TREE_ZB_BALANCE:
+    case GZ_RULE_TREE_C8_TREE_FORM:
+    case GZ_RULE_TREE_C8_SOLO_AMOUNT:
     case GZ_RULE_SIGNING_BUILD:
     case GZ_RULE_SIGNING_INVALID_ROUND:
     case GZ_RULE_SIGNING_ID_MISMATCH:
@@ -657,6 +790,8 @@ static inline uint8_t gz_rule_verdicts(uint16_t rule)
     case GZ_RULE_SIGNING_H11:
     case GZ_RULE_SIGNING_WATCH_BUDGET:
     case GZ_RULE_SIGNING_STALE_EPOCH:
+    case GZ_RULE_SIGNING_D2_ORDER:
+    case GZ_RULE_SIGNING_D2_NOT_HELD:
     case GZ_RULE_SAFETY_GN_ROUND_ACCEPTED:
     case GZ_RULE_SAFETY_GN_KEY_HELD:
     case GZ_RULE_SAFETY_GP_MESSAGE_SHAPE:
@@ -759,6 +894,28 @@ static inline uint8_t gz_rule_scope_kind(uint16_t rule)
     case GZ_RULE_TREE_C5_UNKNOWN_PATH:
     case GZ_RULE_TREE_CRYPTO:
     case GZ_RULE_TREE_ARGUMENT:
+    case GZ_RULE_TREE_C8_FEE_FLOOR:
+    case GZ_RULE_TREE_C8_PAYOUT_MEMBERS:
+    case GZ_RULE_TREE_C8_END_LOW:
+    case GZ_RULE_TREE_C8_END_HIGH:
+    case GZ_RULE_TREE_C8_CHANNEL_RESERVE:
+    case GZ_RULE_TREE_C8_SPARE_DUST:
+    case GZ_RULE_TREE_C8_SCRIPT_PATH:
+    case GZ_RULE_TREE_C8_CLOSE_ANSWER:
+    case GZ_RULE_TREE_C2_PAYOUTS_MISSING:
+    case GZ_RULE_TREE_C2_PAYOUT_SCRIPT:
+    case GZ_RULE_TREE_C2_OWN_SCRIPT:
+    case GZ_RULE_TREE_C2_DUPLICATE_SCRIPT:
+    case GZ_RULE_TREE_C2_PAYOUT_PATH:
+    case GZ_RULE_TREE_C2_PAYOUT_DIFFERS:
+    case GZ_RULE_TREE_C2_HOST_OUTPUT:
+    case GZ_RULE_TREE_C2_CAPACITY:
+    case GZ_RULE_TREE_C8_SPARE_RULE:
+    case GZ_RULE_TREE_C8_RULE1_AMOUNT:
+    case GZ_RULE_TREE_C2_SPARE_PAYOUT:
+    case GZ_RULE_TREE_ZB_BALANCE:
+    case GZ_RULE_TREE_C8_TREE_FORM:
+    case GZ_RULE_TREE_C8_SOLO_AMOUNT:
     case GZ_RULE_TREE_CHECKS:
     case GZ_RULE_SIGNING_BUILD:
     case GZ_RULE_SIGNING_INVALID_ROUND:
@@ -789,6 +946,8 @@ static inline uint8_t gz_rule_scope_kind(uint16_t rule)
     case GZ_RULE_SIGNING_H11:
     case GZ_RULE_SIGNING_WATCH_BUDGET:
     case GZ_RULE_SIGNING_STALE_EPOCH:
+    case GZ_RULE_SIGNING_D2_ORDER:
+    case GZ_RULE_SIGNING_D2_NOT_HELD:
     case GZ_RULE_SIGNING_RELEASE_NONCES:
     case GZ_RULE_SIGNING_RELEASE_PARTIALS:
     case GZ_RULE_SIGNING_RESEND_SAVED:
@@ -841,14 +1000,14 @@ static inline uint8_t gz_rule_n_args(uint16_t rule)
 {
     switch (rule) {
     case GZ_RULE_TREE_CHECKS:
+    case GZ_RULE_TEST_REFUSED_LIMIT:
+    case GZ_RULE_TEST_STATE:
+        return 2;
     case GZ_RULE_SAFETY_GATE_NONCE:
     case GZ_RULE_SAFETY_GATE_PARTIAL:
     case GZ_RULE_TEST_GATE:
     case GZ_RULE_TEST_WAIT:
         return 1;
-    case GZ_RULE_TEST_REFUSED_LIMIT:
-    case GZ_RULE_TEST_STATE:
-        return 2;
     default:
         return 0;
     }
@@ -913,6 +1072,27 @@ static inline uint16_t gz_rule_gate(uint16_t rule)
     case GZ_RULE_TREE_C8_CHANNEL_OWN:
     case GZ_RULE_TREE_C6_TIERS:
     case GZ_RULE_TREE_C5_UNKNOWN_PATH:
+    case GZ_RULE_TREE_C8_FEE_FLOOR:
+    case GZ_RULE_TREE_C8_PAYOUT_MEMBERS:
+    case GZ_RULE_TREE_C8_END_LOW:
+    case GZ_RULE_TREE_C8_END_HIGH:
+    case GZ_RULE_TREE_C8_CHANNEL_RESERVE:
+    case GZ_RULE_TREE_C8_SPARE_DUST:
+    case GZ_RULE_TREE_C8_SCRIPT_PATH:
+    case GZ_RULE_TREE_C8_CLOSE_ANSWER:
+    case GZ_RULE_TREE_C2_PAYOUTS_MISSING:
+    case GZ_RULE_TREE_C2_PAYOUT_SCRIPT:
+    case GZ_RULE_TREE_C2_OWN_SCRIPT:
+    case GZ_RULE_TREE_C2_DUPLICATE_SCRIPT:
+    case GZ_RULE_TREE_C2_PAYOUT_PATH:
+    case GZ_RULE_TREE_C2_PAYOUT_DIFFERS:
+    case GZ_RULE_TREE_C2_HOST_OUTPUT:
+    case GZ_RULE_TREE_C2_CAPACITY:
+    case GZ_RULE_TREE_C8_SPARE_RULE:
+    case GZ_RULE_TREE_C8_RULE1_AMOUNT:
+    case GZ_RULE_TREE_C2_SPARE_PAYOUT:
+    case GZ_RULE_TREE_ZB_BALANCE:
+    case GZ_RULE_TREE_C8_TREE_FORM:
         return GZ_RULE_TREE_CHECKS;
     case GZ_RULE_SIGNING_RELEASE_NONCES:
     case GZ_RULE_SAFETY_GN_ROUND_ACCEPTED:
@@ -937,17 +1117,247 @@ static inline uint16_t gz_rule_gate(uint16_t rule)
     }
 }
 
-/* For a gate, the number of rows naming it (2.2): `ran` must equal it. 0 for a rule that is not a gate. */
-static inline uint32_t gz_rule_gate_registered(uint16_t rule)
+/* 1 for a gate (a `passed` row). */
+static inline uint8_t gz_rule_is_gate(uint16_t rule)
 {
     switch (rule) {
     case GZ_RULE_TREE_CHECKS:
-        return 55u;
     case GZ_RULE_SAFETY_GATE_NONCE:
+    case GZ_RULE_SAFETY_GATE_PARTIAL:
     case GZ_RULE_TEST_GATE:
+        return 1;
+    default:
+        return 0;
+    }
+}
+
+/* For a gate with profiles, how many (the gate-profiles table); its `passed` record's second argument names one. 0 otherwise. */
+static inline uint8_t gz_rule_gate_n_profiles(uint16_t rule)
+{
+    switch (rule) {
+    case GZ_RULE_TREE_CHECKS:
+        return 2;
+    default:
+        return 0;
+    }
+}
+
+/* For a gate, the number of its checks registered for `profile` (2.2): `ran`
+ * must equal it. A gate without profiles ignores `profile`. 0 for a rule that
+ * is not a gate, and for a profile its gate does not have. */
+static inline uint32_t gz_rule_gate_registered(uint16_t rule, uint8_t profile)
+{
+    switch (rule) {
+    case GZ_RULE_TREE_CHECKS:
+        switch (profile) {
+        case GZ_RULE_PROFILE_TREE_CHECKS_INTERIM:
+            return 59u;
+        case GZ_RULE_PROFILE_TREE_CHECKS_D2:
+            return 73u;
+        default:
+            return 0;
+        }
+    case GZ_RULE_SAFETY_GATE_NONCE:
+        (void)profile;
         return 2u;
     case GZ_RULE_SAFETY_GATE_PARTIAL:
+        (void)profile;
         return 8u;
+    case GZ_RULE_TEST_GATE:
+        (void)profile;
+        return 2u;
+    default:
+        return 0;
+    }
+}
+
+/* 1 if `rule` is one of the checks registered for `gate` under `profile`:
+ * the set every pass of the gate must have run, rule by rule. */
+static inline int gz_rule_gate_has(uint16_t gate, uint8_t profile, uint16_t rule)
+{
+    switch (gate) {
+    case GZ_RULE_TREE_CHECKS:
+        switch (profile) {
+        case GZ_RULE_PROFILE_TREE_CHECKS_INTERIM:
+            switch (rule) {
+            case GZ_RULE_TREE_C8A_PURPOSE:
+            case GZ_RULE_TREE_C8A_VERSION:
+            case GZ_RULE_TREE_C8A_DIGEST:
+            case GZ_RULE_TREE_C8A_READY_OUTER:
+            case GZ_RULE_TREE_C8A_TERMS_BOUNDS:
+            case GZ_RULE_TREE_C8A_FROZEN_VALUES:
+            case GZ_RULE_TREE_C8A_TERMS_RECORD:
+            case GZ_RULE_TREE_C8A_TERMS_DIFFER:
+            case GZ_RULE_TREE_C1_PARTICIPANTS:
+            case GZ_RULE_TREE_C1_DUPLICATE_KEY:
+            case GZ_RULE_TREE_C1_BAD_KEY:
+            case GZ_RULE_TREE_C1_HOST_KEY:
+            case GZ_RULE_TREE_C1_FUNDING_TX:
+            case GZ_RULE_TREE_C1_FUNDING_TXID:
+            case GZ_RULE_TREE_C1_FUNDING_VOUT:
+            case GZ_RULE_TREE_C1_FUNDING_AMOUNT:
+            case GZ_RULE_TREE_C1_FUNDING_SCRIPT_LEN:
+            case GZ_RULE_TREE_C1_FUNDING_SCRIPT:
+            case GZ_RULE_TREE_C1_NOT_AGGREGATE:
+            case GZ_RULE_TREE_C1_IMPORT_DIFFERS:
+            case GZ_RULE_TREE_C1_IMPORT_FAILED:
+            case GZ_RULE_TREE_BINDING:
+            case GZ_RULE_TREE_C7_NOT_MY_KEY:
+            case GZ_RULE_TREE_C10_BUSY:
+            case GZ_RULE_TREE_C7_OTHER_TREE:
+            case GZ_RULE_TREE_C8_PLACEMENT:
+            case GZ_RULE_TREE_C8_ANCHORS:
+            case GZ_RULE_TREE_C8_K:
+            case GZ_RULE_TREE_C8_LAYER_STEP:
+            case GZ_RULE_TREE_C8_LAYER_STATES:
+            case GZ_RULE_TREE_C8_HASHES:
+            case GZ_RULE_TREE_C8_DISTRIBUTION:
+            case GZ_RULE_TREE_C8_DEADLINES:
+            case GZ_RULE_TREE_C8_MEMBERS_TERMS:
+            case GZ_RULE_TREE_C8_MEMBERS_OWN:
+            case GZ_RULE_TREE_C8_NO_SHAPE:
+            case GZ_RULE_TREE_C8_SHAPE:
+            case GZ_RULE_TREE_C8_FIXED_LEVELS:
+            case GZ_RULE_TREE_C8_FEE_RULE:
+            case GZ_RULE_TREE_C8_FEE_CEILING:
+            case GZ_RULE_TREE_C8_FUNDING_RULE:
+            case GZ_RULE_TREE_C8_LSTOCK_DELAY:
+            case GZ_RULE_TREE_C8_END_ZERO:
+            case GZ_RULE_TREE_C8_END_WINDOW:
+            case GZ_RULE_TREE_C8_END_LOCKTIME:
+            case GZ_RULE_TREE_C8_EXIT_TIME:
+            case GZ_RULE_TREE_C8_UNDERFUNDED:
+            case GZ_RULE_TREE_C8_DUST:
+            case GZ_RULE_TREE_C8_IMPORT_MINIMUM:
+            case GZ_RULE_TREE_C8_LEAF_KIND:
+            case GZ_RULE_TREE_C8_OWN_LEAF:
+            case GZ_RULE_TREE_C8_CHANNEL_TERMS:
+            case GZ_RULE_TREE_C8_CHANNEL_OWN:
+            case GZ_RULE_TREE_C6_TIERS:
+            case GZ_RULE_TREE_C5_UNKNOWN_PATH:
+            case GZ_RULE_TREE_C8_FEE_FLOOR:
+            case GZ_RULE_TREE_C8_SPARE_RULE:
+            case GZ_RULE_TREE_ZB_BALANCE:
+            case GZ_RULE_TREE_C8_TREE_FORM:
+                return 1;
+            default:
+                return 0;
+            }
+        case GZ_RULE_PROFILE_TREE_CHECKS_D2:
+            switch (rule) {
+            case GZ_RULE_TREE_C8A_PURPOSE:
+            case GZ_RULE_TREE_C8A_VERSION:
+            case GZ_RULE_TREE_C8A_DIGEST:
+            case GZ_RULE_TREE_C8A_READY_OUTER:
+            case GZ_RULE_TREE_C8A_TERMS_BOUNDS:
+            case GZ_RULE_TREE_C8A_FROZEN_VALUES:
+            case GZ_RULE_TREE_C8A_TERMS_RECORD:
+            case GZ_RULE_TREE_C8A_TERMS_DIFFER:
+            case GZ_RULE_TREE_C1_PARTICIPANTS:
+            case GZ_RULE_TREE_C1_DUPLICATE_KEY:
+            case GZ_RULE_TREE_C1_BAD_KEY:
+            case GZ_RULE_TREE_C1_HOST_KEY:
+            case GZ_RULE_TREE_C1_FUNDING_TX:
+            case GZ_RULE_TREE_C1_FUNDING_TXID:
+            case GZ_RULE_TREE_C1_FUNDING_VOUT:
+            case GZ_RULE_TREE_C1_FUNDING_AMOUNT:
+            case GZ_RULE_TREE_C1_FUNDING_SCRIPT_LEN:
+            case GZ_RULE_TREE_C1_FUNDING_SCRIPT:
+            case GZ_RULE_TREE_C1_NOT_AGGREGATE:
+            case GZ_RULE_TREE_C1_IMPORT_DIFFERS:
+            case GZ_RULE_TREE_C1_IMPORT_FAILED:
+            case GZ_RULE_TREE_BINDING:
+            case GZ_RULE_TREE_C7_NOT_MY_KEY:
+            case GZ_RULE_TREE_C10_BUSY:
+            case GZ_RULE_TREE_C7_OTHER_TREE:
+            case GZ_RULE_TREE_C8_PLACEMENT:
+            case GZ_RULE_TREE_C8_ANCHORS:
+            case GZ_RULE_TREE_C8_K:
+            case GZ_RULE_TREE_C8_LAYER_STEP:
+            case GZ_RULE_TREE_C8_LAYER_STATES:
+            case GZ_RULE_TREE_C8_HASHES:
+            case GZ_RULE_TREE_C8_DEADLINES:
+            case GZ_RULE_TREE_C8_MEMBERS_TERMS:
+            case GZ_RULE_TREE_C8_MEMBERS_OWN:
+            case GZ_RULE_TREE_C8_NO_SHAPE:
+            case GZ_RULE_TREE_C8_SHAPE:
+            case GZ_RULE_TREE_C8_FIXED_LEVELS:
+            case GZ_RULE_TREE_C8_FEE_RULE:
+            case GZ_RULE_TREE_C8_FEE_CEILING:
+            case GZ_RULE_TREE_C8_FUNDING_RULE:
+            case GZ_RULE_TREE_C8_LSTOCK_DELAY:
+            case GZ_RULE_TREE_C8_END_ZERO:
+            case GZ_RULE_TREE_C8_END_LOCKTIME:
+            case GZ_RULE_TREE_C8_UNDERFUNDED:
+            case GZ_RULE_TREE_C8_DUST:
+            case GZ_RULE_TREE_C8_IMPORT_MINIMUM:
+            case GZ_RULE_TREE_C8_LEAF_KIND:
+            case GZ_RULE_TREE_C8_OWN_LEAF:
+            case GZ_RULE_TREE_C8_CHANNEL_TERMS:
+            case GZ_RULE_TREE_C8_CHANNEL_OWN:
+            case GZ_RULE_TREE_C6_TIERS:
+            case GZ_RULE_TREE_C5_UNKNOWN_PATH:
+            case GZ_RULE_TREE_C8_FEE_FLOOR:
+            case GZ_RULE_TREE_C8_PAYOUT_MEMBERS:
+            case GZ_RULE_TREE_C8_END_LOW:
+            case GZ_RULE_TREE_C8_END_HIGH:
+            case GZ_RULE_TREE_C8_CHANNEL_RESERVE:
+            case GZ_RULE_TREE_C8_SPARE_DUST:
+            case GZ_RULE_TREE_C8_SCRIPT_PATH:
+            case GZ_RULE_TREE_C8_CLOSE_ANSWER:
+            case GZ_RULE_TREE_C2_PAYOUTS_MISSING:
+            case GZ_RULE_TREE_C2_PAYOUT_SCRIPT:
+            case GZ_RULE_TREE_C2_OWN_SCRIPT:
+            case GZ_RULE_TREE_C2_DUPLICATE_SCRIPT:
+            case GZ_RULE_TREE_C2_PAYOUT_PATH:
+            case GZ_RULE_TREE_C2_PAYOUT_DIFFERS:
+            case GZ_RULE_TREE_C2_HOST_OUTPUT:
+            case GZ_RULE_TREE_C2_CAPACITY:
+            case GZ_RULE_TREE_C8_SPARE_RULE:
+            case GZ_RULE_TREE_C8_RULE1_AMOUNT:
+            case GZ_RULE_TREE_C2_SPARE_PAYOUT:
+            case GZ_RULE_TREE_ZB_BALANCE:
+            case GZ_RULE_TREE_C8_TREE_FORM:
+                return 1;
+            default:
+                return 0;
+            }
+        default:
+            return 0;
+        }
+    case GZ_RULE_SAFETY_GATE_NONCE:
+        (void)profile;
+        switch (rule) {
+        case GZ_RULE_SAFETY_GN_ROUND_ACCEPTED:
+        case GZ_RULE_SAFETY_GN_KEY_HELD:
+            return 1;
+        default:
+            return 0;
+        }
+    case GZ_RULE_SAFETY_GATE_PARTIAL:
+        (void)profile;
+        switch (rule) {
+        case GZ_RULE_SAFETY_GP_MESSAGE_SHAPE:
+        case GZ_RULE_SAFETY_GP_NONCE_SIGS:
+        case GZ_RULE_SAFETY_GP_OWN_NONCE:
+        case GZ_RULE_SAFETY_GP_EXPOSURE_ROOM:
+        case GZ_RULE_SAFETY_GP_C7_OTHER_TREE:
+        case GZ_RULE_SAFETY_GP_H11:
+        case GZ_RULE_SAFETY_GP_WATCH_BUDGET:
+        case GZ_RULE_SAFETY_GP_KEY_HELD:
+            return 1;
+        default:
+            return 0;
+        }
+    case GZ_RULE_TEST_GATE:
+        (void)profile;
+        switch (rule) {
+        case GZ_RULE_TEST_REFUSED_LIMIT:
+        case GZ_RULE_TEST_REFUSED_OTHER:
+            return 1;
+        default:
+            return 0;
+        }
     default:
         return 0;
     }
@@ -1019,7 +1429,29 @@ static inline uint32_t gz_rule_gate_registered(uint16_t rule)
     X(GZ_CHK_C6_TIERS, GZ_RULE_TREE_C6_TIERS) \
     X(GZ_CHK_C5_UNKNOWN_PATH, GZ_RULE_TREE_C5_UNKNOWN_PATH) \
     X(GZ_CHK_CRYPTO, GZ_RULE_TREE_CRYPTO) \
-    X(GZ_CHK_ARGUMENT, GZ_RULE_TREE_ARGUMENT)
+    X(GZ_CHK_ARGUMENT, GZ_RULE_TREE_ARGUMENT) \
+    X(GZ_CHK_C8_FEE_FLOOR, GZ_RULE_TREE_C8_FEE_FLOOR) \
+    X(GZ_CHK_C8_PAYOUT_MEMBERS, GZ_RULE_TREE_C8_PAYOUT_MEMBERS) \
+    X(GZ_CHK_C8_END_LOW, GZ_RULE_TREE_C8_END_LOW) \
+    X(GZ_CHK_C8_END_HIGH, GZ_RULE_TREE_C8_END_HIGH) \
+    X(GZ_CHK_C8_CHANNEL_RESERVE, GZ_RULE_TREE_C8_CHANNEL_RESERVE) \
+    X(GZ_CHK_C8_SPARE_DUST, GZ_RULE_TREE_C8_SPARE_DUST) \
+    X(GZ_CHK_C8_SCRIPT_PATH, GZ_RULE_TREE_C8_SCRIPT_PATH) \
+    X(GZ_CHK_C8_CLOSE_ANSWER, GZ_RULE_TREE_C8_CLOSE_ANSWER) \
+    X(GZ_CHK_C2_PAYOUTS_MISSING, GZ_RULE_TREE_C2_PAYOUTS_MISSING) \
+    X(GZ_CHK_C2_PAYOUT_SCRIPT, GZ_RULE_TREE_C2_PAYOUT_SCRIPT) \
+    X(GZ_CHK_C2_OWN_SCRIPT, GZ_RULE_TREE_C2_OWN_SCRIPT) \
+    X(GZ_CHK_C2_DUPLICATE_SCRIPT, GZ_RULE_TREE_C2_DUPLICATE_SCRIPT) \
+    X(GZ_CHK_C2_PAYOUT_PATH, GZ_RULE_TREE_C2_PAYOUT_PATH) \
+    X(GZ_CHK_C2_PAYOUT_DIFFERS, GZ_RULE_TREE_C2_PAYOUT_DIFFERS) \
+    X(GZ_CHK_C2_HOST_OUTPUT, GZ_RULE_TREE_C2_HOST_OUTPUT) \
+    X(GZ_CHK_C2_CAPACITY, GZ_RULE_TREE_C2_CAPACITY) \
+    X(GZ_CHK_C8_SPARE_RULE, GZ_RULE_TREE_C8_SPARE_RULE) \
+    X(GZ_CHK_C8_RULE1_AMOUNT, GZ_RULE_TREE_C8_RULE1_AMOUNT) \
+    X(GZ_CHK_C2_SPARE_PAYOUT, GZ_RULE_TREE_C2_SPARE_PAYOUT) \
+    X(GZ_CHK_ZB_BALANCE, GZ_RULE_TREE_ZB_BALANCE) \
+    X(GZ_CHK_C8_TREE_FORM, GZ_RULE_TREE_C8_TREE_FORM) \
+    X(GZ_CHK_C8_SOLO_AMOUNT, GZ_RULE_TREE_C8_SOLO_AMOUNT)
 #define GZ_RULES_MAP_WHY(X) \
     X(GZ_SIGN_WHY_BUILD, GZ_RULE_SIGNING_BUILD) \
     X(GZ_SIGN_WHY_INVALID_ROUND, GZ_RULE_SIGNING_INVALID_ROUND) \
@@ -1049,7 +1481,9 @@ static inline uint32_t gz_rule_gate_registered(uint16_t rule)
     X(GZ_SIGN_WHY_MEMBER_LEFT, GZ_RULE_SIGNING_MEMBER_LEFT) \
     X(GZ_SIGN_WHY_H11, GZ_RULE_SIGNING_H11) \
     X(GZ_SIGN_WHY_WATCH_BUDGET, GZ_RULE_SIGNING_WATCH_BUDGET) \
-    X(GZ_SIGN_WHY_STALE_EPOCH, GZ_RULE_SIGNING_STALE_EPOCH)
+    X(GZ_SIGN_WHY_STALE_EPOCH, GZ_RULE_SIGNING_STALE_EPOCH) \
+    X(GZ_SIGN_WHY_D2_ORDER, GZ_RULE_SIGNING_D2_ORDER) \
+    X(GZ_SIGN_WHY_D2_NOT_HELD, GZ_RULE_SIGNING_D2_NOT_HELD)
 #define GZ_RULES_MAP_PLAN(X) \
     X(GZ_XE_PLAN_ARGUMENT, GZ_RULE_EXIT_PLAN_ARGUMENT) \
     X(GZ_XE_PLAN_NOT_OURS, GZ_RULE_EXIT_PLAN_NOT_OURS) \

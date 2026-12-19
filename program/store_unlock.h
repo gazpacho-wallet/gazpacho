@@ -124,6 +124,9 @@ int gzp_wallet_test_entropy(gzp_wallet_t *w, const char *hex);
 /* gazpacho-test: when the derivation says wrong, a power cut (the power-cut
  * model of store.h) and SIGKILL, before finish writes anything. */
 void gzp_wallet_test_cut_after_derive(gzp_wallet_t *w);
+/* Tests: each passphrase derivation answers ms later (0: at once), so its
+ * answer can land in a later second than its begin (12.3's rearm). */
+void gzp_wallet_test_derive_delay(gzp_wallet_t *w, int ms);
 /* gazpacho-test: keys.gzk forged with this wallet's ids over passphrase pw. */
 int gzp_wallet_test_forge_keyfile(gzp_wallet_t *w, const uint8_t *pw, size_t len);
 #endif

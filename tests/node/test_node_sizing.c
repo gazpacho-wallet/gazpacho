@@ -15,6 +15,23 @@ _Static_assert(NP_MAX_STEP_BYTES + GZ_NODE_N_TEST * TE_MAX_STEP_BYTES + NP_MAX_L
                "the list's bytes");
 _Static_assert(TE_MAX_SEND + 1024 <= TE_MAX_STEP_BYTES, "a test SEND fits one step");
 _Static_assert(TE_CHUNK_BYTES + 4096 <= TE_MAX_STEP_BYTES, "a resend chunk fits one step");
+/* Resources (SL2-B6c): every node process holds one sg_mem_t, the four
+ * penalty files (sg_mem_t.files) most of its growth under the ladder profile:
+ * 43,650,064 bytes when measured (each file 4,948,016; 31,159,936 before the
+ * ladders). A bound, so that a larger file or a fifth channel is a choice
+ * made here, not found later in a large factory's memory. */
+_Static_assert(sizeof(gz_chw_file_t) <= 5u * 1024u * 1024u, "one penalty file within 5 MiB");
+_Static_assert(sizeof(sg_mem_t) <= 48u * 1024u * 1024u, "a node's signing memory within 48 MiB");
+/* A large factory multiplies it (rev306a L3; the owner's storage checks in
+ * the large-factory tests, 2026-12-17): one node process per participant,
+ * each with its own sg_mem_t. At the program's ceiling (GZ_SIGN_MAX_PARTICIPANTS,
+ * 65 processes) 2,837,254,160 bytes when measured; at the 127-member
+ * exhibition (128 processes) 5,587,208,192, about 1.6 GB more than before
+ * the ladders. tests/program/big_factory.py checks each process's measured
+ * peak against 64 MiB (this 48 MiB plus 16 MiB for the rest). */
+_Static_assert((unsigned long long)GZ_SIGN_MAX_PARTICIPANTS * sizeof(sg_mem_t) <= 2900000000ull,
+               "a factory at the program's ceiling within 2.9 GB of signing memory");
+_Static_assert(128ull * sizeof(sg_mem_t) <= 5600000000ull, "a 127-member factory within 5.6 GB of signing memory");
 
 static void test_room(void)
 {

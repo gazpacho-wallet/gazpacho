@@ -9,7 +9,9 @@ OLD must occur exactly once in FILE (a path under core/exit), or N says which
 occurrence (1-based). Each mutant is applied to a scratch copy (never to the
 source tree), the engine alone is compiled with the C compiler, and linked
 with the test's object and the libraries the build already made (named in
-the configuration file CMake writes); then test_exit_engine runs. A mutant the
+the configuration file CMake writes); then test_exit_engine runs. A mutant of
+exit_force.c (the host's forcing scheduler, piece H2) is linked with
+test_exit_force's object instead (cfg key force_obj), and that test runs. A mutant the
 test does not notice is a survivor; one that does not compile tests nothing
 and is reported apart. Every survivor must be triaged in
 tests/exit/exit_mutants.txt (a "# survivor: NAME why" note) or killed by a test.
@@ -24,6 +26,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
+import mutant_lists  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXIT = os.path.join(ROOT, "core", "exit")
@@ -34,19 +38,18 @@ NL = chr(92) + "n"
 
 def load():
     out, triaged = [], set()
-    with open(LIST) as f:
-        for n, line in enumerate(f, 1):
-            line = line.rstrip("\n")
-            if line.startswith("# survivor:"):
-                triaged.add(line.split()[2])
-                continue
-            if not line or line.startswith("#"):
-                continue
-            part = line.split(" ## ")
-            if len(part) not in (4, 5):
-                sys.exit("exit_mutants.txt:%d: expected NAME ## FILE ## OLD ## NEW [## N]" % n)
-            name, path, old, new = part[:4]
-            out.append((name, path, old.replace(NL, "\n"), new.replace(NL, "\n"), int(part[4]) if len(part) == 5 else 0))
+    for where, line in mutant_lists.lines(LIST, encoding=None):
+        line = line.rstrip("\n")
+        if line.startswith("# survivor:"):
+            triaged.add(line.split()[2])
+            continue
+        if not line or line.startswith("#"):
+            continue
+        part = line.split(" ## ")
+        if len(part) not in (4, 5):
+            sys.exit("%s: expected NAME ## FILE ## OLD ## NEW [## N]" % where)
+        name, path, old, new = part[:4]
+        out.append((name, path, old.replace(NL, "\n"), new.replace(NL, "\n"), int(part[4]) if len(part) == 5 else 0))
     return out, triaged
 
 
@@ -58,7 +61,7 @@ def config(path):
             if "=" in line:
                 k, v = line.split("=", 1)
                 cfg[k] = [x for x in v.split(";") if x]
-    for k in ("cc", "obj", "lib"):
+    for k in ("cc", "obj", "lib", "force_obj"):
         if not cfg.get(k):
             sys.exit("%s: no %s" % (path, k))
     return cfg
@@ -81,15 +84,22 @@ def run_one(m, cfg):
         for _ in range(which or 1):
             pos = text.index(old, pos + 1)
         open(target, "w").write(text[:pos] + new + text[pos + len(old):])
-        obj = os.path.join(work, "exit_engine.o")
-        exe = os.path.join(work, "test_exit_engine")
+        unit = "exit_force" if path == "exit_force.c" else "exit_engine"
+        exe = os.path.join(work, "test_" + unit)
+        test_obj = cfg["force_obj"] if unit == "exit_force" else cfg["obj"]
         cc = cfg["cc"][0]
         flags = cfg.get("flags", [])
-        r = subprocess.run([cc] + flags + ["-std=c11", "-O1", "-w", "-c", "-o", obj, "-I" + os.path.join(src, "include")] + INC +
-                           [os.path.join(src, "exit_engine.c")], capture_output=True)
-        if r.returncode != 0:
-            return name, "no-compile"
-        r = subprocess.run([cc] + flags + ["-o", exe, obj] + cfg["obj"] + ["-Wl,--start-group"] + cfg["lib"] +
+        objs = []
+        # every source of the exit core (the engine, the bundle (W3) and the forcing
+        # scheduler (H2)), the mutated one among them; the test of the mutated unit
+        for c in sorted(f for f in os.listdir(src) if f.endswith(".c")):
+            obj = os.path.join(work, c[:-2] + ".o")
+            r = subprocess.run([cc] + flags + ["-std=c11", "-O1", "-w", "-c", "-o", obj, "-I" + os.path.join(src, "include")] +
+                               INC + [os.path.join(src, c)], capture_output=True)
+            if r.returncode != 0:
+                return name, "no-compile"
+            objs.append(obj)
+        r = subprocess.run([cc] + flags + ["-o", exe] + objs + test_obj + ["-Wl,--start-group"] + cfg["lib"] +
                            ["-Wl,--end-group", "-lpthread", "-ldl", "-lm"], capture_output=True)
         if r.returncode != 0:
             return name, "no-link: " + r.stderr.decode(errors="replace")[-300:]

@@ -140,17 +140,15 @@ static int is_leaf(const gz_signer_t *sg, const uint8_t key33[33], int kind, uin
  * gz_tree_build aggregates every key set of the tree with it (BIP 327
  * KeyAgg in the given order, then BIP 341's TapTweak), as the import's
  * provider does (core/tree/import/tree_import.c), without allocating. */
-typedef struct { const secp256k1_context *secp; } sw_crypto_t;
-
 static int sw_point_valid(void *ctx, const uint8_t pub[33])
 {
     secp256k1_pubkey pk;
-    return secp256k1_ec_pubkey_parse(((sw_crypto_t *)ctx)->secp, &pk, pub, 33);
+    return secp256k1_ec_pubkey_parse(((sg_crypto_ctx_t *)ctx)->secp, &pk, pub, 33);
 }
 
 static int sw_verify(void *ctx, const uint8_t msg[32], const uint8_t pub[33], const uint8_t sig[64])
 {
-    const secp256k1_context *c = ((sw_crypto_t *)ctx)->secp;
+    const secp256k1_context *c = ((sg_crypto_ctx_t *)ctx)->secp;
     secp256k1_pubkey pk;
     secp256k1_xonly_pubkey x;
     return secp256k1_ec_pubkey_parse(c, &pk, pub, 33) && secp256k1_xonly_pubkey_from_pubkey(c, &x, NULL, &pk) &&
@@ -160,7 +158,7 @@ static int sw_verify(void *ctx, const uint8_t msg[32], const uint8_t pub[33], co
 static int sw_agg_tweak(void *ctx, const uint8_t first[33], const uint8_t (*rest)[33], size_t n_rest,
                         const uint8_t *merkle, uint8_t internal[32], uint8_t output[32])
 {
-    const secp256k1_context *c = ((sw_crypto_t *)ctx)->secp;
+    const secp256k1_context *c = ((sg_crypto_ctx_t *)ctx)->secp;
     secp256k1_pubkey pks[GZ_TREE_MAX_MEMBERS + 1], tw;
     const secp256k1_pubkey *ptrs[GZ_TREE_MAX_MEMBERS + 1];
     secp256k1_xonly_pubkey agg, outx;
@@ -179,6 +177,16 @@ static int sw_agg_tweak(void *ctx, const uint8_t first[33], const uint8_t (*rest
     return secp256k1_tagged_sha256(c, tweak, (const unsigned char *)"TapTweak", 8, buf, merkle ? 64u : 32u) &&
            secp256k1_xonly_pubkey_tweak_add(c, &tw, &agg, tweak) &&
            secp256k1_xonly_pubkey_from_pubkey(c, &outx, NULL, &tw) && secp256k1_xonly_pubkey_serialize(c, output, &outx);
+}
+
+void sg_tree_crypto(const gz_signer_t *sg, sg_crypto_ctx_t *cc, gz_tree_crypto_t *cr)
+{
+    memset(cr, 0, sizeof *cr);
+    cc->secp = sg->cfg.secp;
+    cr->ctx = cc;
+    cr->point_valid = sw_point_valid;
+    cr->verify = sw_verify;
+    cr->agg_tweak = sw_agg_tweak;
 }
 
 /* 1 if the program's copy `t` is exactly the signer's rebuild `own`: the
@@ -269,7 +277,7 @@ gz_sg_err_t gz_sg_sweep_hold(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz
 {
     sg_slot_t *s;
     sg_held_t *h = NULL;
-    sw_crypto_t cc;
+    sg_crypto_ctx_t cc;
     gz_tree_crypto_t cr;
     gz_sg_err_t e;
     size_t i;
@@ -285,11 +293,7 @@ gz_sg_err_t gz_sg_sweep_hold(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz
     /* 4. this slot's factory: participant 0 is the slot's own factory key */
     if (memcmp(terms->host_key, s->factory_pub, 33) != 0) return GZ_SG_E_SWEEP_TREE;
     /* 5. the complete tree, built here by core/tree's rules; 6. the program's copy is exactly it */
-    cc.secp = sg->cfg.secp;
-    cr.ctx = &cc;
-    cr.point_valid = sw_point_valid;
-    cr.verify = sw_verify;
-    cr.agg_tweak = sw_agg_tweak;
+    sg_tree_crypto(sg, &cc, &cr);
     e = GZ_SG_E_SWEEP_TREE;
     if (gz_tree_build(terms, &cr, &sg->work) == GZ_TREE_B_OK && same_tree(tree, &sg->work))
         e = read_tree(sg, s, &sg->work, h);   /* an unused entry is all zero */
@@ -454,6 +458,65 @@ static gz_sg_err_t destination(const gz_signer_t *sg, uint32_t index, uint8_t sc
     return e;
 }
 
+gz_sg_err_t sg_receive_script(const gz_signer_t *sg, uint32_t index, uint8_t script[34])
+{
+    return destination(sg, index, script);
+}
+
+/* The checks and the unsigned build shared by host_sweep and its preview: the
+ * slot, checks 4 and 1, build (checks 1 to 10) and the destination. */
+static gz_sg_err_t sweep_unsigned(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg_sweep_in_t *inputs, size_t n,
+                                  uint32_t locktime, uint32_t wallet_index, uint32_t reported_mark, uint64_t fee,
+                                  gzt_tx *tx, gzt_spent_output *spent, uint8_t (*leafh)[32], sg_slot_t **s,
+                                  sg_held_t **h)
+{
+    gz_sg_err_t e;
+    size_t i, j;
+    if (!sg_live(sg) || !slot || !inputs) return GZ_SG_E_ARG;
+    if ((e = named_slot(sg, slot, s)) != GZ_SG_OK) return e;
+    /* 4. one to 32 inputs, no outpoint twice */
+    if (n == 0 || n > GZ_SG_SWEEP_MAX_IN) return GZ_SG_E_ARG;
+    for (i = 0; i < n; i++)
+        for (j = i + 1; j < n; j++)
+            if (inputs[i].vout == inputs[j].vout && memcmp(inputs[i].txid, inputs[j].txid, 32) == 0)
+                return GZ_SG_E_ARG;
+    /* 1. a tree held for the scope, the signer's own rebuild: until one is, not yet (D3) */
+    *h = held_of(sg, slot->scope);
+    if (!*h) return GZ_SG_E_NOT_YET;
+    memset(spent, 0, GZ_SG_SWEEP_MAX_IN * sizeof *spent);
+    e = build(sg, *s, *h, inputs, n, locktime, wallet_index, reported_mark, fee, tx, spent, leafh);
+    if (e == GZ_SG_OK) e = destination(sg, wallet_index, tx->out[0].script);
+    return e;
+}
+
+gz_sg_err_t gz_sg_host_sweep_preview(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg_sweep_in_t *inputs,
+                                     size_t n, uint32_t locktime, uint32_t wallet_index, uint32_t reported_mark,
+                                     uint64_t fee, uint8_t txid[32], uint64_t *vsize)
+{
+    static const gzt_tx zero_tx;
+    gzt_tx tx = zero_tx;
+    gzt_spent_output spent[GZ_SG_SWEEP_MAX_IN];
+    uint8_t leafh[GZ_SG_SWEEP_MAX_IN][32];
+    uint64_t weight = 0;
+    sg_slot_t *s;
+    sg_held_t *h;
+    gz_sg_err_t e;
+    if (txid) memset(txid, 0, 32);
+    if (vsize) *vsize = 0;
+    if (!txid || !vsize) return GZ_SG_E_ARG;
+    e = sweep_unsigned(sg, slot, inputs, n, locktime, wallet_index, reported_mark, fee, &tx, spent, leafh, &s, &h);
+    /* no signature: the txid does not cover the witness, and the size counts 64-byte signatures */
+    if (e == GZ_SG_OK && (gzt_tx_txid(&tx, txid) != GZT_OK || gzt_tx_weight(&tx, &weight, vsize) != GZT_OK))
+        e = GZ_SG_E_INTERNAL;
+    if (e != GZ_SG_OK) {
+        memset(txid, 0, 32);
+        *vsize = 0;
+    }
+    (void)s;
+    (void)h;
+    return e;
+}
+
 gz_sg_err_t gz_sg_host_sweep(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg_sweep_in_t *inputs, size_t n,
                              uint32_t locktime, uint32_t wallet_index, uint32_t reported_mark, uint64_t fee,
                              uint8_t *out, size_t cap, size_t *len)
@@ -466,23 +529,11 @@ gz_sg_err_t gz_sg_host_sweep(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz
     sg_slot_t *s;
     sg_held_t *h;
     gz_sg_err_t e;
-    size_t i, j, written = 0;
+    size_t i, written = 0;
     if (out) memset(out, 0, cap);
     if (len) *len = 0;
-    if (!sg_live(sg) || !slot || !inputs || !out || !len) return GZ_SG_E_ARG;
-    if ((e = named_slot(sg, slot, &s)) != GZ_SG_OK) return e;
-    /* 4. one to 32 inputs, no outpoint twice */
-    if (n == 0 || n > GZ_SG_SWEEP_MAX_IN) return GZ_SG_E_ARG;
-    for (i = 0; i < n; i++)
-        for (j = i + 1; j < n; j++)
-            if (inputs[i].vout == inputs[j].vout && memcmp(inputs[i].txid, inputs[j].txid, 32) == 0)
-                return GZ_SG_E_ARG;
-    /* 1. a tree held for the scope, the signer's own rebuild: until one is, not yet (D3) */
-    h = held_of(sg, slot->scope);
-    if (!h) return GZ_SG_E_NOT_YET;
-    memset(spent, 0, sizeof spent);
-    e = build(sg, s, h, inputs, n, locktime, wallet_index, reported_mark, fee, &tx, spent, leafh);
-    if (e == GZ_SG_OK) e = destination(sg, wallet_index, tx.out[0].script);
+    if (!out || !len) return GZ_SG_E_ARG;
+    e = sweep_unsigned(sg, slot, inputs, n, locktime, wallet_index, reported_mark, fee, &tx, spent, leafh, &s, &h);
     if (e != GZ_SG_OK) return e;
 
     /* 9. BIP 340 by the slot's own factory key over each input's script-path

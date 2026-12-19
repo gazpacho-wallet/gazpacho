@@ -191,6 +191,25 @@ static void test_terms(lt_signer_t *host)
     CHECK(gz_lobby_classify(&o, &c, &cond, &term) == GZ_FIT_YES);
     cond = lt_cond_fits(); LT_ADJ(cond, 2) = 1000; LT_ADJ(cond, 1) = 1000;   /* 68 within now only */
     CHECK(gz_lobby_classify(&o, &c, &cond, &term) == GZ_FIT_NOW && term == 68);
+    /* Design 2 (terms.md 9, S3; piece F1): the member's floor on R decides
+     * as term 32, and never readies; T1's R is 100. */
+    cond = lt_cond_fits(); cond.limits.min_tree_feerate = 101;
+    CHECK(gz_lobby_classify(&o, &c, &cond, &term) == GZ_FIT_NO && term == 32 && !gz_lobby_ready_ok(GZ_FIT_NO, &cond));
+    cond.limits.min_tree_feerate = 100;
+    CHECK(gz_lobby_classify(&o, &c, &cond, &term) == GZ_FIT_YES && term == 0);
+    /* The worst-case exit cost (exit.md 5.10): T1 (3 to 8 members) at r =
+     * 10 sat/vB, 11,477 sat on the 8-member path. At the limit it fits; one
+     * below it does not, named GZ_TT_FIT_EXIT_COST, before an adjustable term. */
+    cond = lt_cond_fits(); cond.limits.max_exit_cost = 11477;
+    CHECK(gz_lobby_classify(&o, &c, &cond, &term) == GZ_FIT_YES);
+    cond.limits.max_exit_cost = 11476;
+    CHECK(gz_lobby_classify(&o, &c, &cond, &term) == GZ_FIT_NO && term == GZ_TT_FIT_EXIT_COST);
+    CHECK(!gz_lobby_ready_ok(GZ_FIT_NO, &cond));
+    LT_ADJ(cond, 2) = 999;
+    CHECK(gz_lobby_classify(&o, &c, &cond, &term) == GZ_FIT_NO && term == GZ_TT_FIT_EXIT_COST);
+    LT_ADJ(cond, 2) = 1000;
+    cond.limits.planning_feerate = 9990;                    /* a lower r: 11,468, under the limit */
+    CHECK(gz_lobby_classify(&o, &c, &cond, &term) == GZ_FIT_NOW && term == 68);
 
     /* T7: the shape the hand-off carries, from core/tree's parameters */
     for (i = 3; i <= 16; i++) {

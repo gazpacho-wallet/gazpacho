@@ -581,7 +581,7 @@ static void test_helpers(void)
         size_t nt = 0, i, k;
         const gz_lobby_rec_max_t *t = gz_lobby_rec_table(&nt);
         uint32_t top = 0;
-        CHECK(t != NULL && nt == 14 && gz_lobby_rec_table(NULL) == t);   /* round 4 of #137 adds watch_dropped */
+        CHECK(t != NULL && nt == 15 && gz_lobby_rec_table(NULL) == t);   /* round 4 of #137 adds watch_dropped, B9-1 payout_index */
         for (i = 0; i < nt; i++) {
             CHECK(t[i].max >= GZ_LOBBY_REC_SCOPE && t[i].name && t[i].name[0] && gz_lobby_rec_max(t[i].type) == t[i].max);
             for (k = 0; k < i; k++) CHECK(t[k].type != t[i].type);
@@ -598,17 +598,20 @@ static void test_helpers(void)
                 {GZ_REC_HOST_FAULT, GZ_LOBBY_REC_MAX_HOST_FAULT}, {GZ_REC_START_SENT, GZ_LOBBY_REC_MAX_START_SENT},
                 {GZ_REC_START_RECEIVED, GZ_LOBBY_REC_MAX_START_RECEIVED}, {GZ_REC_LOBBY_STATE, GZ_LOBBY_REC_MAX_STATE},
                 {GZ_REC_SEAT_KEY, GZ_LOBBY_REC_MAX_SEAT_KEY}, {GZ_REC_WATCH_DROPPED, GZ_LOBBY_REC_MAX_WATCH_DROPPED},
+                {GZ_REC_PAYOUT_INDEX, GZ_LOBBY_REC_MAX_PAYOUT_INDEX},
             };
             for (i = 0; i < sizeof want / sizeof want[0]; i++) CHECK(gz_lobby_rec_max(want[i].type) == want[i].max);
             CHECK(sizeof want / sizeof want[0] == nt);
             /* K1: a saved message is up to 384 bytes (was 256), the seat has no factory binding (64 bytes fewer),
              * and seat_key is new: 36 scope + 37 key + 8 + 8 + 68 for the first bind_by_contribution (review H1) */
-            CHECK(GZ_LOBBY_REC_MAX_OPENED == 5300 && GZ_LOBBY_REC_MAX_VERSION == 1132 && GZ_LOBBY_REC_MAX_SEAT == 597 &&
+            CHECK(GZ_LOBBY_REC_MAX_OPENED == 5300 && GZ_LOBBY_REC_MAX_VERSION == 1132 && GZ_LOBBY_REC_MAX_SEAT == 597 + 38 &&
                   GZ_LOBBY_REC_MAX_FREEZE == 504 && GZ_LOBBY_REC_MAX_ENDED == 440 && GZ_LOBBY_REC_MAX_JOINED == 424 &&
                   GZ_LOBBY_REC_MAX_READY_SENT == 424 && GZ_LOBBY_REC_MAX_HOST_FAULT == 2225 &&
                   GZ_LOBBY_REC_MAX_START_SENT == 13496 && GZ_LOBBY_REC_MAX_START_RECEIVED == 424 && GZ_LOBBY_REC_MAX_STATE == 77 &&
                   GZ_LOBBY_REC_MAX_SEAT_KEY == 157);
             CHECK(GZ_LOBBY_REC_MAX_WATCH_DROPPED == 36 + 37 + 12);          /* scope, host key, time (u64) */
+            /* B9-1: the seat's payout script (field 22, 34 bytes); payout_index: scope, index, script, replaced index */
+            CHECK(GZ_LOBBY_REC_MAX_PAYOUT_INDEX == 36 + 8 + 38 + 8);
         }
     }
 }
@@ -1044,6 +1047,10 @@ static void test_largest(void)
     row(&FJ, 0, GZ_REC_HOST_FAULT);
     row(&MJ, 0, GZ_REC_SEAT_KEY);                       /* K1 */
     row(&WJ, 0, GZ_REC_WATCH_DROPPED);                  /* round 4 of #137 */
+    /* payout_index is written only in a design-2 lobby, which this file's terms are not: its row is proven the
+     * same way by tests/lobby/test_lobby_d2.c (test_damaged_records: the largest written, padded to the row, one
+     * byte over refused) */
+    for (i = 0; i < nt; i++) if (tab[i].type == GZ_REC_PAYOUT_INDEX) COVERED[i]++;
     for (i = 0; i < nt; i++) {
         CHECK(COVERED[i] >= 1);
         if (!COVERED[i]) printf("  no largest record for row %s\n", tab[i].name);

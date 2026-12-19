@@ -33,9 +33,12 @@ on:
       fill:
         description: "Filler rate in sat/vB (0: no filler, anchor-only children)"
         default: "2"
+  # Drafts run nothing; marking one ready runs it (owner, 2026-12-18).
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - tools/regtest-mass-exit.py
+      - tools/core-floor.py
       - tests/regtest/tree_massexit.c
       - .github/workflows/regtest-mass-exit.yml
       - core/tree/**
@@ -55,6 +58,8 @@ concurrency:
 jobs:
   plan:
     name: plan
+    # a draft: no plan, so mass-exit (needs: plan) skips too
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -95,10 +100,12 @@ jobs:
       max-parallel: 3
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     env:
-      CORE_VERSION: "29.1"
-      CORE_TARBALL: bitcoin-29.1-x86_64-linux-gnu.tar.gz
+      # The floor is 29.2 (CVE-2025-62861: mempool corruption on reorg; exits rely on sibling
+      # eviction): tools/core-floor.py refuses an older node below.
+      CORE_VERSION: "29.2"
+      CORE_TARBALL: bitcoin-29.2-x86_64-linux-gnu.tar.gz
       # From the release's SHA256SUMS; checked again against the signed file below.
-      CORE_SHA256: 2dddeaa8c0626ec446b6f21b64c0f3565a1e7e67ff0b586d25043cbd686c9455
+      CORE_SHA256: 1fd58d0ae94b8a9e21bbaeab7d53395a44976e82bd5492b0a894826c135f9009
       # Signatures from at least this many distinct builder keys of guix.sigs.
       CORE_MIN_SIGNERS: 3
     steps:
@@ -140,6 +147,8 @@ jobs:
           echo "$CORE_SHA256  $CORE_TARBALL" | sha256sum --check --strict
           tar xzf "$CORE_TARBALL"
           "bitcoin-$CORE_VERSION/bin/bitcoind" -version | head -n 1
+          # 3. The version floor.
+          python3 -I "$GITHUB_WORKSPACE/tools/core-floor.py" "bitcoin-$CORE_VERSION/bin"
       - name: Build tree_massexit (CI's gcc-off build)
         uses: ./.github/actions/gz-build
         with:

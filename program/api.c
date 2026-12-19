@@ -191,9 +191,29 @@ static int status(void *be, gz_api_status_facts *f)
     f->pause_state = "off";
     f->memory_locked = 0;
     f->has_something_to_watch = 0;
-    f->lock_since = "start";
-    f->watcher_runs = 0;
-    f->watching_reason = "no_bundle";
+    f->lock_since = a->lock_since ? a->lock_since : "start";
+    f->locked_since_at = a->locked_since_at;
+    /* The locked watcher (SL2-D1, local-api.md 4.7): watcher_locked while it
+     * runs, with penalty_file_short when the file is short (rule 7);
+     * otherwise nobody watches while locked, and why. */
+    f->watcher_runs = a->lw_runs;
+    f->watching_reason = a->lw_reason ? a->lw_reason : a->lw_runs ? NULL : "no_bundle";
+    if (a->lw_runs && a->lw_watching) f->has_something_to_watch = 1;
+    /* rev207b M-4: a bundle refused, damaged or gone: nothing pays at E while locked (at_risk headline) */
+    if (a->lw_take_out) f->locked_flags |= GZ_API_LF_SOMETHING_TO_TAKE_OUT;
+    /* the design-2 unlock_by from B10 (local-api.md 4.10 IL-8, exit.md 4.4) */
+    if (a->lw_unlock_by) {
+        f->unlock_by_height = a->lw_unlock_by;
+        /* the time estimate at 600 s a block from the tip, when there is one */
+        f->unlock_by_at = (int64_t)(gzp_wall_ms() / 1000u) +
+                          (f->chain_height && a->lw_unlock_by > f->chain_height
+                               ? ((int64_t)a->lw_unlock_by - f->chain_height) * 600 : 0);
+        f->has_something_to_watch = 1;
+    }
+    /* a released payment on B10 while locked: the headline names its
+     * deadline, at_risk (4.7, IL-8, IL-D17; revlba M-3). Before Q11 it is
+     * the only thing that says to unlock before go_on_chain_by(h) */
+    if (a->lw_payment_secret && a->lw_unlock_by) f->locked_flags |= GZ_API_LF_PAYMENT_SECRET;   /* RULE-IL:HEADLINE */
     f->as_of_height = f->chain_height;
     /* 11.4: the core's attention items (kind 7), with their lobby's role */
     if (w == GZ_API_WALLET_UNLOCKED) {
@@ -213,6 +233,8 @@ static int status(void *be, gz_api_status_facts *f)
             }
         }
     }
+    /* the idle lock (local-api.md 4.10 IL-6): its object, and its attention items */
+    if (w == GZ_API_WALLET_UNLOCKED) gzp_il_facts(a, f);
     /* The host's coin list (11.2 coins; review of PR 88, M-1): its state, and
      * coins_incomplete while it cannot be read or was published without an
      * address (11.4), after the core's items. */
@@ -718,13 +740,46 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
         return 200;
     }
     case GZ_API_C_FACTORIES:
-    case GZ_API_C_ACTIVITY:
-        /* Factories (P4.5) and activity entries (P6b) are not in the view yet. */
+        /* Factories (P4.5) are not in the view yet. */
         empty_page(w, a);
         return 200;
+    case GZ_API_C_ACTIVITY: {
+        /* The ledger as the journal holds it (activity.h; local-api.md 19, 9). */
+        const char *show = NULL, *cursor = NULL, *bad = NULL;
+        int64_t limit = 0;
+        for (int i = 0; i < c->nquery; i++) {
+            const char *k = c->query_name[i], *v = c->query_value[i] ? c->query_value[i] : "";
+            if (strcmp(k, "show") == 0) show = v;
+            else if (strcmp(k, "cursor") == 0) cursor = v;
+            else if (strcmp(k, "limit") == 0) {
+                char *end = NULL;
+                long long n = strtoll(v, &end, 10);
+                if (!*v || !end || *end || n < 1) limit = -1;
+                else limit = n;
+            }
+        }
+        int code = gzp_activity_page(&a->activity, w, show, cursor, limit, &bad);
+        if (code != 200) {
+            /* A query field, named as the router names them. The error keeps the pointer, not a copy: a
+             * string that outlives the call (never a buffer on this stack). */
+            const char *at = "?query";
+            if (bad && strcmp(bad, "show") == 0) at = "?show";
+            else if (bad && strcmp(bad, "cursor") == 0) at = "?cursor";
+            else if (bad && strcmp(bad, "limit") == 0) at = "?limit";
+            gz_api_err_set(err, "bad_value", at, NULL);
+        }
+        return code;
+    }
+    case GZ_API_C_ACTIVITY_ONE:
+        if (c->path_id && gzp_activity_one(&a->activity, w, c->path_id)) return 200;
+        gz_api_err_set(err, "not_found", NULL, NULL);
+        return 404;
+    case GZ_API_C_LEAVE_PROGRESS:
+        if (gzp_api_exit_progress_json(a, w, c->path_id) == 200) return 200;
+        gz_api_err_set(err, "no_such_factory", NULL, NULL);
+        return 404;
     case GZ_API_C_FACTORY:
     case GZ_API_C_FACTORY_DATES:
-    case GZ_API_C_ACTIVITY_ONE:
         gz_api_err_set(err, "not_found", NULL, NULL);
         return 404;
     case GZ_API_C_WALLET:
@@ -745,13 +800,9 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
             gz_api_err_set(err, "confirm_mismatch", "/confirm", "{\"expected\":\"lock_wallet\"}");
             return 409;
         }
-        a->unlock.lock(a->unlock.ctx);
-        a->lock_pending = 1;                           /* the loop stops the node next (unlock.h) */
-        *effect = GZ_API_EFFECT_LOCKED;
-        gz_jw_obj(w);
-        gz_jw_kstr(w, "wallet", "locked");
-        gz_jw_end_obj(w);
-        return 202;
+        /* local-api.md 4.10 IL-5 and IL-7: freeze, check, then drop (in this
+         * turn of the loop, gzp_il_turn), wait, or refuse */
+        return gzp_il_manual_lock(a, err, w, effect);
     }
     case GZ_API_C_WALLET_ADDRESS: {
         char addr[GZW_ADDRESS_MAX];
@@ -822,6 +873,14 @@ static gz_api_backend gzp_backend = {
 
 /* ---- held calls and the node's notices ---------------------------------------- */
 
+/* How long a held call waits for its object to reach the view: 2 s; under
+ * --test-hold-request, until a retry was told 409, or GZP_API_HELD_MS from
+ * the core's result when none comes. */
+static uint64_t view_wait_ms(const gzp_api_t *a, int i)
+{
+    return a->held[i].hold ? GZP_API_HELD_MS : 2000;
+}
+
 int gzp_api_send_command(gzp_api_t *a, const gz_api_call *c, uint16_t code, const uint8_t *args, size_t args_len,
                          gz_api_error *err)
 {
@@ -844,6 +903,12 @@ int gzp_api_send_command(gzp_api_t *a, const gz_api_call *c, uint16_t code, cons
      * that try is answered from the replay table. */
     for (i = 0; i < GZP_API_HELD; i++)
         if (a->held[i].used && !strcmp(a->held[i].request_id, c->request_id)) {
+#ifdef GZP_TEST_BUILD
+            if (a->held[i].hold) {        /* --test-hold-request: the first's 2 s start now */
+                a->held[i].hold = 0;
+                a->held[i].waiting_since = gzp_mono_ms();
+            }
+#endif
             gz_api_err_set(err, "request_in_progress", NULL, "{\"request_id\":\"%s\"}", c->request_id);
             return 409;
         }
@@ -872,11 +937,19 @@ int gzp_api_send_command(gzp_api_t *a, const gz_api_call *c, uint16_t code, cons
     a->held[slot].held_since = gzp_mono_ms();
     a->held[slot].step_seq = a->held[slot].step_corr = 0;
     (void)gzpc_take_command_step();
+    a->held[slot].hold = 0;
+#ifdef GZP_TEST_BUILD
+    /* --test-hold-request: a retry must land while this call waits for its
+     * view, whatever the machine's speed; its wait starts at that retry's 409. */
+    if (a->opt && a->opt->test_hold_request && !a->test_hold_done && !strcmp(c->request_id, a->opt->test_hold_request))
+        a->held[slot].hold = 1;
+#endif
     a->held[slot].sending = 1;
     rc = rc && a->command(a->command_ctx, buf, at) == 0;
     a->held[slot].sending = 0;
     if (!rc) {
         a->held[slot].used = 0;
+        a->held[slot].hold = 0;
         free(buf);
         gz_api_err_set(err, "node_stopped", NULL, "{\"reason\":\"rebuilding\"}");
         return 503;
@@ -886,6 +959,7 @@ int gzp_api_send_command(gzp_api_t *a, const gz_api_call *c, uint16_t code, cons
         a->held[slot].step_seq = s.seq;
         a->held[slot].step_corr = s.corr;
     }
+    if (a->held[slot].hold) a->test_hold_done = 1;   /* sent: the hook is spent */
     free(buf);
     return GZ_API_HELD;
 }
@@ -908,7 +982,9 @@ static void finish_held(gzp_api_t *a, int i)
     a->held[i].used = 0;
     a->held[i].waiting = 0;
     gz_jw_init(&w);
+    a->answer_rid = a->held[i].request_id;
     gzp_api_answer(a, a->held[i].call, a->held[i].object[0] ? a->held[i].object : NULL, a->held[i].params, &w);
+    a->answer_rid = NULL;
     body = malloc(w.len + 1);
     if (!body) abort();
     if (w.len) memcpy(body, w.buf, w.len);
@@ -1110,6 +1186,14 @@ void gzp_api_close(gzp_api_t *a)
         a->srv = NULL;
     }
     gzp_view_clear(&a->view);
+    gzp_activity_clear(&a->activity);
+}
+
+void gzp_api_activity_reset(gzp_api_t *a) { gzp_activity_clear(&a->activity); }
+
+void gzp_api_activity_record(gzp_api_t *a, const gz_record_t *r, int live)
+{
+    if (gzp_activity_note(&a->activity, r) == 1 && live && a->srv) gz_api_notify(a->srv, "activity", NULL);
 }
 
 size_t gzp_api_max_fds(const gzp_api_t *a)
@@ -1127,7 +1211,7 @@ size_t gzp_api_pollfds(gzp_api_t *a, struct pollfd *fds, size_t cap, int *timeou
     /* The loop wakes when a waiting answer's 2 s are up (gzp_api_dispatch). */
     for (int i = 0; i < GZP_API_HELD; i++)
         if (a->held[i].used) {
-            uint64_t due = a->held[i].waiting ? a->held[i].waiting_since + 2000 : a->held[i].held_since + GZP_API_HELD_MS;
+            uint64_t due = a->held[i].waiting ? a->held[i].waiting_since + view_wait_ms(a, i) : a->held[i].held_since + GZP_API_HELD_MS;
             int t = due > now ? (int)(due - now) : 0;
             if (*timeout_ms < 0 || t < *timeout_ms) *timeout_ms = t;
         }
@@ -1155,7 +1239,7 @@ void gzp_api_dispatch(gzp_api_t *a, const struct pollfd *fds, size_t n)
             held_done(a, i, 503, NULL, &e);
         }
     for (int i = 0; a->srv && i < GZP_API_HELD; i++)
-        if (a->held[i].used && a->held[i].waiting && gzp_mono_ms() - a->held[i].waiting_since >= 2000) {
+        if (a->held[i].used && a->held[i].waiting && gzp_mono_ms() - a->held[i].waiting_since >= view_wait_ms(a, i)) {
             gz_api_error e;
             memset(&e, 0, sizeof e);
             gz_api_err_set(&e, "view_pending", NULL, "{\"request_id\":\"%s\"}", a->held[i].request_id);

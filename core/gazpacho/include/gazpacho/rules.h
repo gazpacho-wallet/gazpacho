@@ -480,12 +480,188 @@ static inline uint16_t gz_x_tree_argument(gz_action_list_t *out, const uint8_t *
     return 1;
 }
 
+/* tree.c8_fee_floor (refused): safety-rule.md C8; terms.md 4.4 (row 193); wire round_abort 9 */
+static inline uint16_t gz_x_tree_c8_fee_floor(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_TREE_C8_FEE_FLOOR, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 9;
+}
+
+/* tree.c8_payout_members (refused): safety-rule.md C8; exit.md 3.4 (at most 230 under one payout); wire round_abort 9 */
+static inline uint16_t gz_x_tree_c8_payout_members(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_TREE_C8_PAYOUT_MEMBERS, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 9;
+}
+
+/* tree.c8_end_low (refused): safety-rule.md C8; messages.md 7.2 record 24 (design 2); wire round_abort 9 */
+static inline uint16_t gz_x_tree_c8_end_low(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_TREE_C8_END_LOW, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 9;
+}
+
+/* tree.c8_end_high (refused): safety-rule.md C8; messages.md 7.2 record 24 (design 2); wire round_abort 9 */
+static inline uint16_t gz_x_tree_c8_end_high(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_TREE_C8_END_HIGH, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 9;
+}
+
+/* tree.c8_channel_reserve (refused): safety-rule.md C8; terms.md 4.4; wire round_abort 9 */
+static inline uint16_t gz_x_tree_c8_channel_reserve(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_TREE_C8_CHANNEL_RESERVE, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 9;
+}
+
+/* tree.c8_spare_dust (refused): safety-rule.md C8; terms.md 4.4; wire round_abort 9 */
+static inline uint16_t gz_x_tree_c8_spare_dust(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_TREE_C8_SPARE_DUST, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 9;
+}
+
+/* tree.c8_script_path (refused): safety-rule.md C8; exit.md 3.3 (D2-13R); wire round_abort 9 */
+static inline uint16_t gz_x_tree_c8_script_path(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_TREE_C8_SCRIPT_PATH, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 9;
+}
+
+/* tree.c8_close_answer (refused): safety-rule.md C8; exit.md 4.3; wire round_abort 9 */
+static inline uint16_t gz_x_tree_c8_close_answer(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_TREE_C8_CLOSE_ANSWER, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 9;
+}
+
+/* tree.c2_payouts_missing (refused): safety-rule.md C2; messages.md 7.2 record 64; wire round_abort 1 */
+static inline uint16_t gz_x_tree_c2_payouts_missing(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_TREE_C2_PAYOUTS_MISSING, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 1;
+}
+
+/* tree.c2_payout_script (refused): safety-rule.md C2; messages.md 7.2 record 64; wire round_abort 128 */
+static inline uint16_t gz_x_tree_c2_payout_script(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_TREE_C2_PAYOUT_SCRIPT, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 128;
+}
+
+/* tree.c2_own_script (refused): safety-rule.md C2; messages.md 7.2 record 64; wire round_abort 128 */
+static inline uint16_t gz_x_tree_c2_own_script(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_TREE_C2_OWN_SCRIPT, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 128;
+}
+
+/* tree.c2_duplicate_script (refused): safety-rule.md C2; messages.md 7.9 reason 130; wire round_abort 130 */
+static inline uint16_t gz_x_tree_c2_duplicate_script(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_TREE_C2_DUPLICATE_SCRIPT, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 130;
+}
+
+/* tree.c2_payout_path (refused): safety-rule.md C2; exit.md 3.4; wire round_abort 1 */
+static inline uint16_t gz_x_tree_c2_payout_path(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_TREE_C2_PAYOUT_PATH, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 1;
+}
+
+/* tree.c2_payout_differs (refused): safety-rule.md C2; exit.md 3.4; messages.md 7.2 record 44; wire round_abort 1 */
+static inline uint16_t gz_x_tree_c2_payout_differs(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_TREE_C2_PAYOUT_DIFFERS, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 1;
+}
+
+/* tree.c2_host_output (refused): safety-rule.md C2; exit.md 3.4; wire round_abort 1 */
+static inline uint16_t gz_x_tree_c2_host_output(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_TREE_C2_HOST_OUTPUT, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 1;
+}
+
+/* tree.c2_capacity (refused): safety-rule.md C2; exit.md 3.4; wire round_abort 1 */
+static inline uint16_t gz_x_tree_c2_capacity(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_TREE_C2_CAPACITY, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 1;
+}
+
+/* tree.c8_spare_rule (refused): safety-rule.md C8; terms.md 4.2a; messages.md 7.2 record 52; wire round_abort 9 */
+static inline uint16_t gz_x_tree_c8_spare_rule(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_TREE_C8_SPARE_RULE, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 9;
+}
+
+/* tree.c8_rule1_amount (refused): safety-rule.md C8; terms.md 4.2a steps 4 and 5; wire round_abort 9 */
+static inline uint16_t gz_x_tree_c8_rule1_amount(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_TREE_C8_RULE1_AMOUNT, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 9;
+}
+
+/* tree.c2_spare_payout (refused): safety-rule.md C2; terms.md 4.2a step 5; wire round_abort 1 */
+static inline uint16_t gz_x_tree_c2_spare_payout(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_TREE_C2_SPARE_PAYOUT, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 1;
+}
+
+/* tree.zb_balance (refused): safety-rule.md 12 (the zero-balance gate); wire round_abort 1 */
+static inline uint16_t gz_x_tree_zb_balance(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_TREE_ZB_BALANCE, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 1;
+}
+
+/* tree.c8_tree_form (refused): safety-rule.md C8; messages.md 7.2 records 54 and 56; wire round_abort 9 */
+static inline uint16_t gz_x_tree_c8_tree_form(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_TREE_C8_TREE_FORM, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 9;
+}
+
+/* tree.c8_solo_amount (refused): safety-rule.md 3a; terms.md 4.2b step 4; wire round_abort 9 */
+static inline uint16_t gz_x_tree_c8_solo_amount(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_TREE_C8_SOLO_AMOUNT, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 9;
+}
+
 /* tree.checks (passed): safety-rule.md 3 (every check before signing); signing-round.md 4.1 */
-static inline uint16_t gz_x_tree_checks(gz_action_list_t *out, const uint8_t *scope, uint32_t item, uint64_t ran)
+static inline uint16_t gz_x_tree_checks(gz_action_list_t *out, const uint8_t *scope, uint32_t item, uint64_t ran, uint64_t profile)
 {
     if (out && out->explain) {
-        const uint64_t a_[1] = {ran};
-        gz_x_record(out, GZ_RULE_TREE_CHECKS, GZ_V_PASSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 1, a_);
+        const uint64_t a_[2] = {ran, profile};
+        gz_x_record(out, GZ_RULE_TREE_CHECKS, GZ_V_PASSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 2, a_);
     }
     return 0;
 }
@@ -720,6 +896,22 @@ static inline uint16_t gz_x_signing_stale_epoch(gz_action_list_t *out, const uin
     if (out && out->explain)
         gz_x_record(out, GZ_RULE_SIGNING_STALE_EPOCH, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
     return 12;
+}
+
+/* signing.d2_order (refused): exit.md 3.3; docs/design-2026-12/DESIGN-2-BUILD.md 4.1 G2 (final signatures before the member's commitment 0 was stored); wire round_abort 5 */
+static inline uint16_t gz_x_signing_d2_order(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_D2_ORDER, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 5;
+}
+
+/* signing.d2_not_held (refused): exit.md 3.3; docs/design-2026-12/DESIGN-2-BUILD.md 4.1 G2 (not every payout of its path, its distribution and its leaf transaction held); wire round_abort 5 */
+static inline uint16_t gz_x_signing_d2_not_held(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_D2_NOT_HELD, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 5;
 }
 
 /* safety.gate_nonce (passed): the gate before the member's nonces leave (signing-round.md 6 step 2) */

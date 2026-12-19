@@ -14,6 +14,7 @@
 #include "gazpacho/envelope.h"
 #include "gazpacho/node.h"
 #include "gazpacho/test_engine.h"
+#include "gazpacho/view.h"
 
 #define H_MAX_BATCHES 4096
 #define H_MAX_LOG 8192
@@ -22,6 +23,7 @@ typedef struct {
     gz_batch_id_t id;
     size_t n;
     gz_record_t *recs;
+    int injected;              /* put in by the test (h_add_batch), not saved by the node */
 } h_batch_t;
 
 typedef struct {
@@ -72,6 +74,11 @@ typedef struct {
      * storage between two walks of one start step). */
     void (*on_rewind)(void *h);
     int rewinds;
+    /* Called for each view NOTIFY, if set, with its kind and bytes (valid
+     * only during the call) and the log index it was given. */
+    void (*on_view)(void *h, uint32_t kind, gz_bytes_t bytes, size_t at);
+    /* Called for every action carried out, if set (its bytes valid only during the call). */
+    void (*on_action)(void *h, const gz_action_t *a);
 } h_t;
 
 static inline void h_key(uint8_t tag, uint32_t i, uint8_t out[33])
@@ -161,6 +168,7 @@ static inline void h_add_batch(h_t *h, uint64_t incarnation, uint64_t sequence, 
     if (len) memcpy(c, bytes, len);
     b->id.incarnation = incarnation;
     b->id.sequence = sequence;
+    b->injected = 1;
     b->n = 1;
     b->recs = calloc(1, sizeof *b->recs);
     b->recs[0].type = type;
@@ -236,6 +244,7 @@ static inline void h_execute(h_t *h, const gz_action_list_t *l)
 {
     for (size_t i = 0; i < l->count; i++) {
         const gz_action_t *a = &l->slots[i];
+        if (h->on_action) h->on_action(h, a);
         h_log_t *g = !h->mute && h->n_log < H_MAX_LOG ? &h->log[h->n_log++] : NULL;
         if (g) {
             memset(g, 0, sizeof *g);
@@ -247,6 +256,7 @@ static inline void h_execute(h_t *h, const gz_action_list_t *l)
             h_batch_t *b = &h->batches[h->n_batches++];
             b->id.incarnation = h->incarnation;
             b->id.sequence = ++h->seq;
+            b->injected = 0;
             b->n = a->u.save.n_records;
             b->recs = calloc(b->n ? b->n : 1, sizeof *b->recs);
             for (size_t k = 0; k < b->n; k++) {
@@ -283,6 +293,8 @@ static inline void h_execute(h_t *h, const gz_action_list_t *l)
             if (g) g->timer = a->u.cancel_timer.timer_id;
             break;
         case GZ_ACTION_NOTIFY:
+            if (h->on_view && (a->u.notify.code >> 16) == 1)
+                h->on_view(h, a->u.notify.code & 0xffffu, a->u.notify.bytes, h->n_log);
             if (!g) break;
             if (a->u.notify.code == GZ_NOTIFY_LOG) h_text(a->u.notify.bytes, 0, g->text, sizeof g->text);
             else if (a->u.notify.code == GZ_NOTIFY_COMMAND_RESULT) {
@@ -290,8 +302,13 @@ static inline void h_execute(h_t *h, const gz_action_list_t *l)
                 char err[64];
                 unsigned st = 0;
                 if (gz_rec_find(a->u.notify.bytes, 2, &v) == 1 && v.len == 2) st = gz_get_u16(v.data);
+                char prm[160];
                 h_text(a->u.notify.bytes, 4, err, sizeof err);
-                snprintf(g->text, sizeof g->text, "result %u %s", st, err);
+                h_text(a->u.notify.bytes, 8, prm, sizeof prm);   /* the answer's params (JSON), when any */
+                /* Bounded to the log's 160: an error code is at most 22 characters, a
+                 * preview's params 106 (format-truncation at -O0 sees the buffers). */
+                if (prm[0]) snprintf(g->text, sizeof g->text, "result %hu %.32s %.112s", (unsigned short)st, err, prm);
+                else snprintf(g->text, sizeof g->text, "result %hu %.32s", (unsigned short)st, err);
             } else if ((a->u.notify.code >> 16) == 1) {
                 gz_bytes_t v;
                 unsigned long long ver = 0;
@@ -516,6 +533,53 @@ static inline uint64_t h_last_timer(const h_t *h, size_t from)
     for (size_t i = from; i < h->n_log; i++)
         if (h->log[i].a.kind == GZ_ACTION_SET_TIMER) t = h->log[i].timer;
     return t;
+}
+
+/* B0-10 (row 234): the n-th activity entry of `kind` the node saved (0 the first), its batch's index in
+ * *batch (when not NULL); NULL if there is none. */
+static inline const gz_record_t *h_activity(const h_t *h, uint8_t kind, size_t n, size_t *batch)
+{
+    for (size_t i = 0; i < h->n_batches; i++)
+        for (size_t k = 0; k < h->batches[i].n; k++) {
+            const gz_record_t *r = &h->batches[i].recs[k];
+            gz_bytes_t v;
+            if (r->type != GZ_RECORD_ACTIVITY || gz_rec_find(r->bytes, GZ_ACTF_KIND, &v) != 1 || v.len != 1 ||
+                v.data[0] != kind || n-- != 0)
+                continue;
+            if (batch) *batch = i;
+            return r;
+        }
+    return NULL;
+}
+
+/* A field of an activity entry (`fact` 0) or one of its facts: u8, u32 or u64; UINT64_MAX if absent. */
+static inline uint64_t h_act_u(const gz_record_t *r, uint64_t field, uint64_t fact)
+{
+    gz_bytes_t b, v;
+    if (!r) return UINT64_MAX;
+    b = r->bytes;
+    if (fact) {
+        if (gz_rec_find(b, GZ_ACTF_FACTS, &b) != 1) return UINT64_MAX;
+        field = fact;
+    }
+    if (gz_rec_find(b, field, &v) != 1) return UINT64_MAX;
+    return v.len == 1 ? v.data[0] : v.len == 4 ? gz_get_u32(v.data) : v.len == 8 ? gz_get_u64(v.data) : UINT64_MAX;
+}
+
+/* Whether an activity entry's fact `fact` holds the 32 bytes `want`. */
+static inline int h_act_is32(const gz_record_t *r, uint64_t fact, const uint8_t want[32])
+{
+    gz_bytes_t b, v;
+    return r && gz_rec_find(r->bytes, GZ_ACTF_FACTS, &b) == 1 && gz_rec_find(b, fact, &v) == 1 && v.len == 32 &&
+           memcmp(v.data, want, 32) == 0;
+}
+
+/* Whether batch i holds a record of `type`. */
+static inline int h_batch_has(const h_t *h, size_t i, uint32_t type)
+{
+    for (size_t k = 0; i < h->n_batches && k < h->batches[i].n; k++)
+        if (h->batches[i].recs[k].type == type) return 1;
+    return 0;
 }
 
 /* No node error anywhere: every test asserts it (composite-node.md 15). */

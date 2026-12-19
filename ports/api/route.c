@@ -46,8 +46,12 @@ struct gz_route {
 static const field S_NONE[] = {{NULL, 0, 0}};
 static const field S_PASS[] = {{"passphrase", T_STR, 1}, {NULL, 0, 0}};
 static const field S_START[] = {{"start_token", T_STR, 0}, {"code", T_STR, 0}, {NULL, 0, 0}};
+/* IL-7's echoes are accepted and ignored before Q11: the refusal is the
+ * same whatever the request confirms (revlbb L2) */
 static const field S_LOCK[] = {{"confirm", T_STR, 1}, {"confirm_locked", T_STR, 0},
-                               {"confirm_unlock_by_height", T_INT, 0}, {NULL, 0, 0}};
+                               {"confirm_unlock_by_height", T_INT, 0}, {"confirm_deadline_amount_sat", T_INT, 0},
+                               {"confirm_deadline_height", T_INT, 0}, {"confirm_deadline_items_digest", T_STR, 0},
+                               {NULL, 0, 0}};
 static const field S_CONFIRM[] = {{"confirm", T_STR, 1}, {NULL, 0, 0}};
 static const field S_CONFIRM_PASS[] = {{"confirm", T_STR, 1}, {"passphrase", T_STR, 1}, {NULL, 0, 0}};
 static const field S_PAUSE[] = {{"on", T_BOOL, 1}, {"confirm", T_STR, 0}, {"based_on_version", T_INT, 0}, {NULL, 0, 0}};
@@ -80,6 +84,24 @@ static const field S_LOBBIES_READY[] = {{"request_id", T_STR, 1}, {"passphrase",
 static const field S_SIGNING[] = {{"based_on_version", T_INT, 1}, {"member_signing", T_STR, 1},
                                   {"confirm_member_signing", T_STR, 0}, {"host_funding", T_STR, 0}, {NULL, 0, 0}};
 static const field S_RID[] = {{"request_id", T_STR, 1}, {NULL, 0, 0}};
+static const field S_RECOVER_PREVIEW[] = {{"fee_rate_sat_per_kvb", T_INT, 0}, {NULL, 0, 0}};
+static const field S_RECOVER[] = {{"request_id", T_STR, 1}, {"preview_id", T_STR, 1}, {"confirm", T_STR, 1},
+                                  {"confirm_back_sat", T_INT, 1}, {"passphrase", T_STR, 1}, {NULL, 0, 0}};
+/* Leaving alone (16.3): the person confirms the words and the amount it showed. */
+static const field S_LEAVE[] = {{"request_id", T_STR, 1}, {"preview_id", T_STR, 1}, {"confirm", T_STR, 1},
+                                {"confirm_amount_sat_estimate", T_INT, 1}, {"passphrase", T_STR, 1},
+                                {"insist", T_BOOL, 0}, {NULL, 0, 0}};
+/* The cooperative close (16.5). */
+static const field S_CLOSE_APPROVE[] = {{"request_id", T_STR, 1}, {"confirm", T_STR, 1}, {"passphrase", T_STR, 1},
+                                        {NULL, 0, 0}};
+static const field S_CLOSE_PREVIEW[] = {{"feerate_sat_kvb", T_INT, 0}, {NULL, 0, 0}};
+static const field S_CLOSE[] = {{"request_id", T_STR, 1}, {"preview_id", T_STR, 1}, {"confirm", T_STR, 1},
+                                {NULL, 0, 0}};
+/* A stuck funding's child (15.7): the rate asked for, then the preview's fee echoed. */
+static const field S_SPEED_PREVIEW[] = {{"fee_rate_sat_per_kvb", T_INT, 1}, {NULL, 0, 0}};
+static const field S_SPEED[] = {{"request_id", T_STR, 1}, {"preview_id", T_STR, 1}, {"confirm_fee_sat", T_INT, 1},
+                                {NULL, 0, 0}};
+static const field S_HOST_SETUP[] = {{"based_on_version", T_INT, 1}, {"speed_up_output", T_STR, 1}, {NULL, 0, 0}};
 static const field S_DRAFT[] = {
     {"name", T_STR, 0}, {"description", T_STR, 0}, {"profile", T_STR, 0}, {"target", T_INT, 0},
     {"minimum", T_INT, 0}, {"deadline_at", T_INT, 0}, {"on_shortfall", T_STR, 0}, {"ready_window_ms", T_INT, 0},
@@ -93,6 +115,14 @@ static const field S_HOST_START[] = {{"request_id", T_STR, 1}, {"confirm_funding
                                      {NULL, 0, 0}};
 static const field S_SEAT[] = {{"request_id", T_STR, 1}, {"confirm_seat", T_STR, 1}, {"reason", T_STR, 0},
                                {NULL, 0, 0}};
+/* The idle lock's setting (4.10 IL-2), the one field built before 1.0.0's
+ * settings call; 20.4's other fields are accepted here so that the call
+ * answers them 501 not_in_this_release (4.10; D-lockbuild-8). Type 0: a
+ * number or null. */
+static const field S_SETTINGS_APP[] = {
+    {"request_id", T_STR, 0}, {"wallet_lock_after_idle_s", 0, 0}, {"confirm_wallet_lock_after_idle_s", 0, 0},
+    {"units", 0, 0}, {"fiat", 0, 0}, {"theme", 0, 0}, {"language", 0, 0}, {"sign_out_after_idle_s", 0, 0},
+    {"interface", 0, 0}, {"hosting_place_on_phones", 0, 0}, {NULL, 0, 0}};
 
 #define S1(m, p, h, call, fl, sc, q) {m, p, R_S1, h, call, fl, sc, q}
 #define RES(m, p, rel) {m, p, rel, H_RESERVED, 0, 0, NULL, NULL}
@@ -167,6 +197,18 @@ static const gz_route ROUTES[] = {
     S1(M_GET, "/api/v1/factories", H_CALL, GZ_API_C_FACTORIES, 0, NULL, "cursor,limit"),
     S1(M_GET, "/api/v1/factories/{fac}", H_CALL, GZ_API_C_FACTORY, 0, NULL, NULL),
     S1(M_GET, "/api/v1/factories/{fac}/dates", H_CALL, GZ_API_C_FACTORY_DATES, 0, NULL, NULL),
+    /* the host's recovery (15.6; S1.5, INTERIM): {fac} is the hosted lobby's id until factories have their own */
+    S1(M_POST, "/api/v1/host/factories/{fac}/recover/preview", H_CALL, GZ_API_C_RECOVER_PREVIEW, 0, S_RECOVER_PREVIEW, NULL),
+    S1(M_POST, "/api/v1/host/factories/{fac}/recover", H_HOST_OPEN, GZ_API_C_RECOVER, F_RID | F_KINDA | F_ACT, S_RECOVER, NULL),
+    S1(M_GET, "/api/v1/host/factories/{fac}/recover", H_CALL, GZ_API_C_RECOVER_GET, 0, NULL, NULL),
+    /* the dates and what the app will do by itself (16.2; pulled to S1.5 by the UX plan, UX-S5) */
+    S1(M_GET, "/api/v1/schedule", H_CALL, GZ_API_C_SCHEDULE, 0, NULL, NULL),
+    /* a stuck funding (15.7, S1.5): a child on the speed-up handle; kind B, it pays a fee */
+    S1(M_POST, "/api/v1/host/lobbies/{lob}/speed-up/preview", H_CALL, GZ_API_C_SPEED_UP_PREVIEW, 0, S_SPEED_PREVIEW, NULL),
+    S1(M_POST, "/api/v1/host/lobbies/{lob}/speed-up", H_CALL, GZ_API_C_SPEED_UP, F_RID | F_FRESH | F_ACT, S_SPEED, NULL),
+    /* the host's setup (15.7: speed_up_output); moves no coin, so no fresh sign-in */
+    S1(M_GET, "/api/v1/host/setup", H_CALL, GZ_API_C_HOST_SETUP_GET, 0, NULL, NULL),
+    S1(M_PUT, "/api/v1/host/setup", H_CALL, GZ_API_C_HOST_SETUP_PUT, F_ACT, S_HOST_SETUP, NULL),
     /* funding (18) */
     S1(M_GET, "/api/v1/wallet", H_CALL, GZ_API_C_WALLET, 0, NULL, NULL),
     S1(M_POST, "/api/v1/wallet/address", H_CALL, GZ_API_C_WALLET_ADDRESS, 0, S_NONE, NULL),
@@ -205,12 +247,20 @@ static const gz_route ROUTES[] = {
     RES(M_GET, "/api/v1/payments/{x}", R_100),
     RES(M_POST, "/api/v1/invoices", R_100),
     RES(M_GET, "/api/v1/invoices/{x}", R_100),
-    RES(M_POST, "/api/v1/factories/{x}/leave-alone/preview", R_100),
-    RES(M_POST, "/api/v1/factories/{x}/leave-alone", R_100),
-    RES(M_GET, "/api/v1/factories/{x}/leave-alone", R_100),
+    S1(M_POST, "/api/v1/factories/{fac}/leave-alone/preview", H_CALL, GZ_API_C_LEAVE_PREVIEW, 0, NULL, NULL),
+    /* kind A (4.8): every other check, then the passphrase, then the act (H_HOST_OPEN's path) */
+    S1(M_POST, "/api/v1/factories/{fac}/leave-alone", H_HOST_OPEN, GZ_API_C_LEAVE_ALONE, F_RID | F_KINDA | F_ACT, S_LEAVE, NULL),
+    S1(M_GET, "/api/v1/factories/{fac}/leave-alone", H_CALL, GZ_API_C_LEAVE_PROGRESS, 0, NULL, NULL),
+    /* the cooperative close (16.5; close.md): the member's approval and decline, the host's preview and close */
+    S1(M_GET, "/api/v1/factories/{fac}/close", H_CALL, GZ_API_C_CLOSE_GET, 0, NULL, NULL),
+    S1(M_POST, "/api/v1/factories/{fac}/close/approve", H_HOST_OPEN, GZ_API_C_CLOSE_APPROVE, F_RID | F_KINDA | F_ACT,
+       S_CLOSE_APPROVE, NULL),
+    S1(M_POST, "/api/v1/factories/{fac}/close/decline", H_CALL, GZ_API_C_CLOSE_DECLINE, F_RID | F_ACT, S_RID, NULL),
+    S1(M_POST, "/api/v1/factories/{fac}/close/preview", H_CALL, GZ_API_C_CLOSE_PREVIEW, 0, S_CLOSE_PREVIEW, NULL),
+    /* the host's close: kind B, a fresh sign-in (16.5) */
+    S1(M_POST, "/api/v1/factories/{fac}/close", H_CALL, GZ_API_C_CLOSE, F_RID | F_FRESH | F_ACT, S_CLOSE, NULL),
     RES(M_GET, "/api/v1/factories/{x}/move", R_100),
     RES(M_POST, "/api/v1/factories/{x}/move", R_100),
-    RES(M_GET, "/api/v1/schedule", R_100),
     RES(M_POST, "/api/v1/backup/export", R_100),
     RES(M_POST, "/api/v1/backup/import", R_100),
     RES(M_POST, "/api/v1/backup/ask-host", R_100),
@@ -224,14 +274,21 @@ static const gz_route ROUTES[] = {
     RES(M_GET, "/api/v1/settings/watching", R_100),
     RES(M_PATCH, "/api/v1/settings/watching", R_100),
     RES(M_POST, "/api/v1/settings/watching/offline", R_100),
+    /* the towers (20.2.1, the tower build's TB-M6) */
+    RES(M_GET, "/api/v1/settings/watching/towers", R_100),
+    RES(M_POST, "/api/v1/settings/watching/towers", R_100),
+    RES(M_POST, "/api/v1/settings/watching/towers/check", R_100),
+    RES(M_PATCH, "/api/v1/settings/watching/towers/{x}", R_100),
+    RES(M_DELETE, "/api/v1/settings/watching/towers/{x}", R_100),
     RES(M_PATCH, "/api/v1/settings/connections", R_100),
     RES(M_POST, "/api/v1/settings/connections/servers", R_100),
     RES(M_DELETE, "/api/v1/settings/connections/servers/{x}", R_100),
     RES(M_POST, "/api/v1/settings/connections/check", R_100),
     RES(M_POST, "/api/v1/settings/connections/hosts", R_100),
     RES(M_DELETE, "/api/v1/settings/connections/hosts", R_100),
-    RES(M_GET, "/api/v1/settings/application", R_100),
-    RES(M_PATCH, "/api/v1/settings/application", R_100),
+    /* the idle lock's setting alone until the 1.0.0 settings call (local-api.md 4.10 IL-2; B0-4) */
+    S1(M_GET, "/api/v1/settings/application", H_CALL, GZ_API_C_SETTINGS_APP_GET, 0, NULL, NULL),
+    S1(M_PATCH, "/api/v1/settings/application", H_CALL, GZ_API_C_SETTINGS_APP_PATCH, F_ACT, S_SETTINGS_APP, NULL),
     RES(M_GET, "/api/v1/about", R_100),
     RES(M_GET, "/api/v1/logs", R_100),
     RES(M_GET, "/api/v1/discovery", R_100),
@@ -254,7 +311,6 @@ static const gz_route ROUTES[] = {
     RES(M_POST, "/api/v1/host/factories/{x}/force-close/preview", R_100),
     RES(M_POST, "/api/v1/host/factories/{x}/force-close", R_100),
     RES(M_GET, "/api/v1/host/earnings", R_100),
-    RES(M_GET, "/api/v1/host/setup", R_100),
     RES(M_PATCH, "/api/v1/host/setup", R_100),
     RES(M_PUT, "/api/v1/host/node", R_100),
     RES(M_POST, "/api/v1/host/node/test", R_100),
@@ -575,6 +631,20 @@ static int answer(gz_api_server *srv, gz_conn *c, int status, const char *code, 
     return 1;
 }
 
+/* A refusal for a request whose session token ended in this run: params
+ * `ended` (4.5, 10.2), so the sign-in page words the reason. */
+static int answer_ended(gz_api_server *srv, gz_conn *c, int status, const char *code)
+{
+    int64_t at = 0;
+    const char *why = c->req.session_count == 1 ? gz_session_ended(srv, c->req.session, &at) : NULL;
+    char params[96];
+    if (!why) return answer(srv, c, status, code, NULL);
+    snprintf(params, sizeof params, "{\"ended\":{\"reason\":\"%s\",\"at\":%lld}}", why, (long long)(at / 1000));
+    c->close_after = 1;
+    gz_respond_error(srv, c, status, code, NULL, params);
+    return 1;
+}
+
 static int wallet_state(gz_api_server *srv) { return srv->be->wallet_state(srv->bectx); }
 
 /* The session, bearer or tokenless rules (3.2, 4.2-4.7). 0 to go on. */
@@ -615,10 +685,10 @@ static int authorize(gz_api_server *srv, gz_conn *c)
     if (rt->handler == H_STATUS && !s &&
         (ws == GZ_API_WALLET_LOCKED || ws == GZ_API_WALLET_FILES_BEHIND))
         return 0;                                       /* the locked shape, to anyone who passed the walls */
-    if (ws == GZ_API_WALLET_LOCKED) return answer(srv, c, 423, "wallet_locked", NULL);
+    if (ws == GZ_API_WALLET_LOCKED) return answer_ended(srv, c, 423, "wallet_locked");
     if (!s) {
         if (ws == GZ_API_WALLET_FILES_BEHIND) return answer(srv, c, 423, "wallet_locked", NULL);
-        return answer(srv, c, 401, "not_signed_in", NULL);
+        return answer_ended(srv, c, 401, "not_signed_in");
     }
     if (s->kind == SK_SETUP && !(rt->flags & F_SETUP)) return answer(srv, c, 403, "not_setup_call", NULL);
     if (s->kind == SK_FILES_BEHIND && !(rt->flags & F_FB))
@@ -935,6 +1005,10 @@ static void session_fields(gz_api_server *srv, gz_jw *w, const gz_session *s)
         gz_jw_kint(w, "started_at", s->started / 1000);
     }
     gz_jw_kbool(w, "handover", srv->cfg.tunnel_port == 0);
+    /* the idle lock (4.10 IL-6): the whole object with a session, the kinds
+     * only without one */
+    if (s) gz_jw_kraw(w, "idle_lock", f.idle_lock_json ? f.idle_lock_json : "null");
+    else gz_jw_kraw(w, "idle_lock", f.idle_lock_kinds_json ? f.idle_lock_kinds_json : "null");
     if (s) {
         gz_jw_key(w, "lock");
         if (f.lock_state) {
@@ -1094,6 +1168,8 @@ void gz_job_finished(gz_api_server *srv, gz_job *j)
     count_result(srv, pp, mono);
     if (pp->result == GZ_API_PPR_OK || pp->result == GZ_API_PPR_WORDS_DIFFER || pp->result == GZ_API_PPR_FILES_BEHIND)
         verified = 1;
+    /* a right passphrase is use (4.10 IL-3) */
+    if (verified) srv->use_seq++;
     if (pp->result == GZ_API_PPR_WRONG) {
         if (c) {
             /* when the next attempt is taken, and how many wrong in a row (local-api.md 4.3, 8.1;
@@ -1392,7 +1468,7 @@ struct gz_cmd {
     uint64_t handle;
     int status;
     char *body;
-    char code[48], field[80], params[768], reason[40];
+    char code[48], field[80], params[8192], reason[40];
     struct gz_cmd *next;
 };
 
@@ -1478,13 +1554,25 @@ void gz_cmds_free(gz_api_server *srv)
 
 void gz_api_locked(gz_api_server *srv)
 {
+    gz_api_locked_reason(srv, "locked");
+}
+
+void gz_api_locked_reason(gz_api_server *srv, const char *reason)
+{
     gz_api_server_new_generation(srv);                   /* jobs in flight are discarded (contract-v2 4, review B1) */
-    gz_sessions_end_all(srv);                            /* sessions end when the key is dropped (4.9) */
+    gz_sessions_end_reason(srv, reason, 1);              /* sessions end when the key is dropped (4.9) */
     gz_socket_token_drop(srv);
     gz_events_notify(srv, "status", NULL);
 }
 
 void gz_api_unlocked(gz_api_server *srv) { unlocked_now(srv); }
+void gz_api_end_sessions(gz_api_server *srv, const char *reason)
+{
+    gz_sessions_end_reason(srv, reason, 0);              /* the socket token is kept (4.10 IL-5 step 5) */
+    gz_events_notify(srv, "status", NULL);
+}
+
+uint64_t gz_api_use_seq(const gz_api_server *srv) { return srv->use_seq; }
 
 /* ---- dispatch: the body is complete ---------------------------------------------------------- */
 static void handle(gz_api_server *srv, gz_conn *c);
@@ -1530,8 +1618,13 @@ void gz_route_dispatch(gz_api_server *srv, gz_conn *c)
     if (s) {
         int64_t now = gz_now_ms(srv);
         s->last_used = now;
-        if (strcmp(r->user, "1") == 0) s->last_input = now;
+        if (strcmp(r->user, "1") == 0) {
+            s->last_input = now;
+            srv->use_seq++;   /* the idle lock's use (4.10 IL-3) */
+        }
         if (s->tunnel && gz_tunnel_host(srv, r->host)) s->tunnel_last = now;
+    } else if (r->bearer && strcmp(r->user, "1") == 0) {
+        srv->use_seq++;       /* a command line run from a terminal (4.10 IL-3) */
     }
     /* 7.4: request ids. The server checks the form and computes the digest
      * (RFC 8785 without the passphrase); the engine owns the id: the 409s and

@@ -31,6 +31,7 @@ enum {
     GZ_TT_SHORTFALL = 16, GZ_TT_READY_WINDOW = 18, GZ_TT_SIGNING_BUDGET = 20, GZ_TT_STEP_TIMEOUT = 22,
     GZ_TT_SHAPES = 24, GZ_TT_LIFETIME = 26, GZ_TT_WINDDOWN = 28, GZ_TT_CHANNEL = 30,
     GZ_TT_FEERATE = 32, GZ_TT_SWITCHES = 34,
+    GZ_TT_TREE_DESIGN = 40,                     /* tree_design (SL2-B9; docs/notes/d2-open.md 2) */
     GZ_TT_JOINING_FEE = 64, GZ_TT_FEE_BASE = 66, GZ_TT_FEE_PROP = 68,
     GZ_TC_OUTER_DIGEST = 2, GZ_TC_VERSION = 4     /* in the current record */
 };
@@ -91,7 +92,8 @@ typedef enum {
     GZ_TERMS_E_CURRENT_SIG,       /* step 3 */
     GZ_TERMS_E_OUTER_DIGEST,      /* step 6: the current record names another outer digest */
     GZ_TERMS_E_ARGUMENT,          /* a NULL pointer or a buffer too small */
-    GZ_TERMS_E_TREE_SIZE          /* the target's tree has more transactions than the signer signs (gz_terms_check_tree_size; last: the numbers above are unchanged) */
+    GZ_TERMS_E_TREE_SIZE,         /* the target's tree has more transactions than the signer signs (gz_terms_check_tree_size; the numbers above are unchanged) */
+    GZ_TERMS_E_TREE_DESIGN        /* type 40 present with a value other than 2 (SL2-B9; last: the numbers above are unchanged) */
 } gz_terms_err_t;
 
 typedef struct {
@@ -126,6 +128,10 @@ typedef struct {
     uint64_t channel_sat;
     uint32_t tree_feerate;        /* satoshis per 1,000 vbytes */
     uint8_t switches;
+    /* Type 40 (terms.md 3; docs/notes/d2-open.md 2; SL2-B9): 2, the lobby forms design-2 factories; 0,
+     * absent: INTERIM, whose factories never credit a member. The decoder refuses any other value. Which
+     * readers accept the term at all is the lobby's switch S-A (d2-open.md 10), not the decoder's. */
+    uint8_t tree_design;
     uint8_t n_adj;                /* adjustable ranges, in type order */
     gz_terms_range_t adj[GZ_TERMS_MAX_ADJ];
     /* Odd types of 1..63 this app does not know (section 2 rule 4): skipped,
@@ -194,10 +200,24 @@ void gz_terms_current_digest(const uint8_t *current, size_t n, uint8_t out[32]);
 
 /* The section 4.3 check alone, on a decoded table (used by the decoder). */
 gz_terms_err_t gz_terms_check_shapes(const gz_shape_entry_t *e, size_t n_entries, uint16_t target);
-/* GZ_TERMS_E_TREE_SIZE if the target's tree needs more than `max_nodes` transactions: a signer that
+/* GZ_TERMS_E_TREE_SIZE if the target's tree needs more than `max_items` items (B0-2: its transactions,
+ * and under the design-2 profile its payouts and distribution too, gz_tree_item_count): a signer that
  * signs at most so many refuses such terms when the lobby opens and when a member receives them, never
  * at the first check (review A of PR 52, M2). Run after the terms' own checks. */
-gz_terms_err_t gz_terms_check_tree_size(const gz_terms_outer_t *t, uint32_t max_nodes);
+gz_terms_err_t gz_terms_check_tree_size(const gz_terms_outer_t *t, uint32_t max_items);
+/* B0-2 (docs/full-scope/05-member-cap.md section 3, step 1): the same count
+ * in ITEMS, the group-signature items one creation round signs, under a tree
+ * profile (GZ_TREE_PROFILE_*): the tree's transactions, and under D2 also
+ * every payout and the distribution (gz_tree_item_count). The check above is
+ * this under the profile the member signs the terms under
+ * (gz_tree_member_profile). */
+gz_terms_err_t gz_terms_check_tree_items(const gz_terms_outer_t *t, uint8_t profile, uint32_t max_items);
+/* solo-2: terms.md 4.2b's receipt floor (gz_tree_solo_floor_ok) for every
+ * member count from 3 to min(target, 230), at exactly the terms' rate, each
+ * count under its own shape entry. 1 if every count passes. Not yet called
+ * on receipt: it binds a member that signs solo trees, which no member does
+ * before the switch (solo-6; SOLO-TREE.md 6, the order rule). */
+int gz_terms_solo_floor_ok(const gz_terms_outer_t *t);
 
 struct gz_tree_crypto;  /* tree.h */
 
@@ -233,7 +253,27 @@ typedef struct {
     uint8_t profiles;                  /* bit p = profile p accepted (0: any) */
     uint8_t n_max;                     /* adjustable limits: the value the member accepts at most */
     struct { uint8_t type; uint64_t max; } max[GZ_TERMS_MAX_ADJ];
+    /* Design 2 (S3, 2026-12-08; register row 193; built on tentative owner
+     * decisions of 2026-12-07): */
+    uint32_t min_tree_feerate;         /* the floor on R, sat/kvB: term 32 below max(100, it) does not
+                                          fit (0: no floor of the member's own, and none of 100) */
+    uint32_t planning_feerate;         /* r for the worst-case exit cost, sat/kvB (0: 10,000) */
+    uint64_t max_exit_cost;            /* sat: terms whose max(C_E, C_leave) at r without a pin is
+                                          above it do not fit (exit.md 5.10; 0: none) */
 } gz_terms_limits_t;
+
+/* The floor on R a member's limits give (terms.md 9): max(100,
+ * min_tree_feerate), or none (0) when no floor is set or no limits. */
+static inline uint32_t gz_terms_floor(const gz_terms_limits_t *l)
+{
+    if (!l || !l->min_tree_feerate) return 0;
+    return l->min_tree_feerate > 100 ? l->min_tree_feerate : 100u;
+}
+
+/* Not a record type: the code under which the lobby's comparison names the
+ * worst-case exit cost (max_exit_cost and planning_feerate), after every
+ * type of the records. */
+#define GZ_TT_FIT_EXIT_COST 0xf0
 
 typedef enum {
     GZ_TERMS_FITS = 0,              /* every fixed term and every whole range fits */
@@ -242,7 +282,9 @@ typedef enum {
 } gz_terms_class_t;
 /* Every adjustable term of draft 2 is a fee, so the value a member likes
  * least is the range's maximum (section 9). An adjustable type the limits do
- * not name has no limit. */
+ * not name has no limit. Term 32 below the member's floor, and with
+ * max_exit_cost set a worst-case exit cost above it (or terms for which no
+ * cost can be computed: fail closed), do not fit. */
 gz_terms_class_t gz_terms_classify(const gz_terms_outer_t *outer, const gz_terms_current_t *current,
                                    const gz_terms_limits_t *limits);
 

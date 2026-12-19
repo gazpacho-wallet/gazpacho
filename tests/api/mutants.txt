@@ -28,7 +28,7 @@ peercred-not-compared	ports/api/peer.c	return (int64_t)cr.uid == srv->expect_uid
 proc-ports-swapped	ports/api/peer.c	ph, pport, lh, lport);	lh, lport, ph, pport);
 session-host-unbound	ports/api/session.c	if (strcmp(match->host, host) != 0) return NULL;	
 idle-sign-out-off	ports/api/session.c	if (now - s->last_input >= srv->lim.idle_sign_out_ms) return 1;	
-events-keep-session-awake	ports/api/route.c	if (strcmp(r->user, "1") == 0) s->last_input = now;	s->last_input = now;
+events-keep-session-awake	ports/api/route.c	if (strcmp(r->user, "1") == 0) {\n            s->last_input = now;	s->last_input = now;\n        if (strcmp(r->user, "1") == 0) {
 ninth-ends-newest	ports/api/session.c	if (!oldest || srv->sess[i].last_used < oldest->last_used)	if (!oldest || srv->sess[i].last_used > oldest->last_used)
 fresh-window-ignored	ports/api/route.c	if ((r->route->flags & F_FRESH) && !r->fresh && !r->bearer) {	if (0) {
 fresh-forever	ports/api/session.c	return s && gz_now_ms(srv) < s->fresh_until;	return s != NULL;
@@ -151,3 +151,8 @@ fix-run-keeps-stop	ports/api/server.c	while (!atomic_exchange_explicit(&srv->sto
 # Not run: the /proc bound (F5.4) needs a table of over 32 MiB to show (the kernel's TIME-WAIT
 # limit keeps real ones near 10 MB); the netlink lookup answers first wherever it exists.
 # fix-proc-unbounded	ports/api/peer.c	while (total < PROC_MAX_BYTES) {	for (;;) {
+# Triage of the deep run's api survivors (2026-12-10): proc-ports-swapped, peer-time-wait-served
+# and proc-time-wait-served lived because test_peer's second-account cases need root and the
+# mutation runners are not root. own_orphan (test_peer.c) now kills all three from the test's
+# own account: an orphaned connection is a TIME-WAIT socket (uid 0, no inode), and the swapped
+# needle finds the server's own accepted socket, owned by this account.

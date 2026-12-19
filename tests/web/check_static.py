@@ -19,7 +19,15 @@ Fails if any file under web/:
     except identifier-shaped strings (lower case, digits, "_" and "/" only:
     the API's field names, error codes and paths, which are protocol);
 and if index.html loads a file the server does not embed, the server embeds
-a file index.html does not load, or the word lists differ from the program's.
+a file index.html does not load, or the word lists differ from the program's;
+and if js/words.js has no words for a value the program can send: every name
+in the exit engine's lists (ports/api/exit_names.c: step kinds, step states,
+how an exit ended; the program and the test backend both write from them),
+and if the exit engine defines a value those lists do not hold (core/exit and
+view.h's GZ_XE_ST_*, GZ_XE_END_*, GZ_VFA_KIND_*, each with its *_LAST or *_MAX),
+and every attention code the program sends (program/view.c) or the exit
+engine notes (core/exit/exit_engine.c) that the tier table (ports/api/status.c)
+holds.
 Standard library only.
 """
 import os
@@ -58,6 +66,76 @@ def files():
         for n in sorted(names):
             out.append(os.path.relpath(os.path.join(base, n), WEB).replace(os.sep, "/"))
     return sorted(out)
+
+
+def table_keys(js, name):
+    """The keys of `var NAME = { ... };` in words.js (one level, keys as written)."""
+    m = re.search(r"var %s = \{(.*?)\n  \};" % re.escape(name), js, re.S)
+    if not m:
+        return None
+    body = re.sub(r'"(?:[^"\\]|\\.)*"|\[[^\]]*\]', '""', m.group(1))   # values out: strings, [..] lists
+    return set(re.findall(r"(?:^|[{,\s])([a-z][a-z0-9_]*)\s*:", body))
+
+
+def program_words():
+    """Words for every value the program can send that the interface names."""
+    bad = []
+    js = code_only(open(os.path.join(WEB, "js", "words.js"), encoding="utf-8").read())
+    names = open(os.path.join(ROOT, "ports", "api", "exit_names.c"), encoding="utf-8").read()
+    lists = {}
+    for m in re.finditer(r"gz_api_exit_(kind|state|ended)\[GZ_API_X[KSE]_N\] = \{(.*?)\};", names, re.S):
+        lists[m.group(1)] = set(re.findall(r'"([a-z_]+)"', m.group(2)))
+    if set(lists) != {"kind", "state", "ended"}:
+        return ["ports/api/exit_names.c: the three exit lists were not found"]
+    # every value the engine defines is in the list, and nothing more (second review of #198, R2-M1): the
+    # list's names are indexed by the engine's numbers, so its length is the highest value plus one
+    raw = {}
+    for m in re.finditer(r"gz_api_exit_(kind|state|ended)\[GZ_API_X[KSE]_N\] = \{(.*?)\};", names, re.S):
+        raw[m.group(1)] = re.findall(r'"([a-z_]+)"', m.group(2))
+    engine_h = {"kind": ("core/gazpacho/include/gazpacho/view.h", "GZ_VFA_KIND_"),
+                "state": ("core/exit/include/gazpacho/exit_engine.h", "GZ_XE_ST_"),
+                "ended": ("core/exit/include/gazpacho/exit_engine.h", "GZ_XE_END_")}
+    for lst, (hdr, prefix) in engine_h.items():
+        text = open(os.path.join(ROOT, *hdr.split("/")), encoding="utf-8").read()
+        defs = dict((n, int(v, 0)) for n, v in re.findall(r"#define\s+%s(\w+)\s+(\w+)" % prefix, text))
+        top = "LAST" if "LAST" in defs else "MAX"        # exit_engine.h names ended_how's highest GZ_XE_END_MAX
+        last = defs.pop(top, None)
+        values = sorted(defs.values())
+        n = len(raw.get(lst, []))
+        if last is None:
+            bad.append("%s: no %sLAST (or %sMAX)" % (hdr, prefix, prefix))
+        elif not values or last != max(values):
+            bad.append("%s: %s%s is %s, the highest %s* is %s" % (hdr, prefix, top, last, prefix, max(values) if values else None))
+        if values != list(range(1, n)):
+            bad.append("%s: the %s* values %s are not exactly 1 to %d, the indexes of ports/api/exit_names.c's %s list "
+                       "(add the new value's name there, in api_exit.h and in js/words.js)" % (hdr, prefix, values, n - 1, lst))
+    for lst, tables in (("kind", ["exitKinds"]), ("state", ["exitSteps"]), ("ended", ["exitEnded", "leaveEnded"])):
+        for t in tables:
+            keys = table_keys(js, t)
+            if keys is None:
+                bad.append("js/words.js: no table %s" % t)
+                continue
+            for v in sorted(lists[lst] - keys - ({"unknown"} if t == "exitEnded" else set())):
+                bad.append("js/words.js: %s has no words for the exit engine's %s %s" % (t, lst, v))
+    status = open(os.path.join(ROOT, "ports", "api", "status.c"), encoding="utf-8").read()
+    m = re.search(r"ATTENTION\[\]\[2\] = \{(.*?)\n\};", status, re.S)
+    codes = set(re.findall(r'\{"([a-z_]+)",\s*"[a-z_]+"\}', m.group(1))) if m else set()
+    keys = table_keys(js, "attention") or set()
+    if not codes:
+        bad.append("ports/api/status.c: the attention tier table was not found")
+    # the codes the program sends (program/view.c att_code), and the exit engine's notes that are attention codes
+    view = open(os.path.join(ROOT, "program", "view.c"), encoding="utf-8").read()
+    m = re.search(r"static const char \*att_code\(.*?\n\}", view, re.S)
+    sent = set(re.findall(r'return "([a-z_]+)";', m.group(0))) if m else set()
+    engine = open(os.path.join(ROOT, "core", "exit", "exit_engine.c"), encoding="utf-8").read()
+    notes = set(w for n in re.findall(r'log_note\(x, out, "([a-z_ ]+)"\)', engine) for w in n.split())
+    if not sent or not notes:
+        bad.append("program/view.c or core/exit/exit_engine.c: the codes were not found")
+    for c in sorted(sent - codes):
+        bad.append("ports/api/status.c: no tier for %s, which the program sends" % c)
+    for c in sorted(((sent | notes) & codes) - keys):
+        bad.append("js/words.js: attention has no words for %s (ports/api/status.c)" % c)
+    return bad
 
 
 def main():
@@ -114,6 +192,7 @@ def main():
     for ref in refs:
         if ref.startswith("//") or not (ref.startswith("/") or ref.startswith("#")):
             bad.append("index.html: %s is not a path on this origin" % ref)
+    bad += program_words()
     rc = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "gen-interface-wordlists.py"), "--check"],
                         capture_output=True, text=True)
     if rc.returncode != 0:
