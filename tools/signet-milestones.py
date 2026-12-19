@@ -11,6 +11,15 @@ operators. The runbook is docs/runbooks/slice-1.5-signet.md.
     python3 -I tools/signet-milestones.py --chain signet --standing-approval \\
         --program BUILD/program/gazpacho-test --chain-tool BUILD/ports/chain/gz-chain \\
         --milestone NAME --out DIR [--fund-cmd 'COMMAND {address} {sat} {change}' --change-index N]
+        [--host-config FILE]
+
+This host's settings (tools/signet_host.py, docs/runbooks/signet-new-host.md;
+--host-config or $GZ_SIGNET_HOST_CONF, each key overridable by its variable),
+on signet only: our own node's RPC and cookie (--node-rpc, --node-cookie),
+--own-esplora and --server where no flag names them; the run area, where a
+bare --out NAME goes; and the paying wallet's phrase file, which {phrase_file}
+in --fund-cmd stands for (its place and permissions are checked; the driver
+never opens it, and no path of this host is written into the run's folder).
 
 Milestones (the plan's order, 6.1: S12 first):
   s12   S12, packages and TRUC (2.12): the package-endpoint probe on every
@@ -125,6 +134,8 @@ from gzp_harness import Proc, cmd, kill_all, passphrase_file  # noqa: E402
 import lobby  # noqa: E402
 import regtest_kit as rk  # noqa: E402
 import slice1  # noqa: E402
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import signet_host  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("chain_ledger", os.path.join(ROOT, "tools", "chain-ledger.py"))
 ledger_mod = importlib.util.module_from_spec(_spec)
@@ -973,7 +984,7 @@ class Backend:
             raise RuntimeError("the coin's script is unknown for %s: the coin wait needs it" % address)
         return "/scripthash/%s/utxo" % hashlib.sha256(bytes.fromhex(script)).hexdigest()
 
-    fund_cmd, change, fund_timeout_s = "", None, 600
+    fund_cmd, change, fund_timeout_s, phrase_file, run_area = "", None, 600, "", ""
 
     def fund_fields(self):
         return {}
@@ -985,6 +996,13 @@ class Backend:
         if "{change}" in self.fund_cmd and self.change is None:
             raise RuntimeError("--fund-cmd names {change}: give --change-index (FUNDS.md: the next unused one)")
         fields = dict(self.fund_fields(), address=address, sat=str(sat), change=str(self.change), out=self.out)
+        if "{phrase_file}" in self.fund_cmd:
+            # main() checked it before anything was written; checked again (its place and permissions only,
+            # never opened by the driver), so a file moved or opened up since is refused before the command runs.
+            why = signet_host.phrase_file_problem(self.phrase_file, self.run_area)
+            if why:
+                raise RuntimeError("--fund-cmd names {phrase_file}: %s" % why)
+            fields["phrase_file"] = self.phrase_file
         argv = []
         for a in shlex.split(self.fund_cmd):
             for k, v in fields.items():
@@ -2949,6 +2967,37 @@ def listing(chain):
         print("%-5s %-45s %s" % (k, m.about, "ready" if ready else "NOT on %s: %s" % (chain, m.why)))
 
 
+def host_settings(args, error):
+    """This host's settings (tools/signet_host.py), applied to args before anything is written: on signet
+    a bare --out NAME goes in the run area, and the node's RPC, our own server and the public servers come
+    from the host config where no flag names them; a --fund-cmd naming {phrase_file} needs the configured
+    phrase file in a private place (its path is checked, never opened). A regtest run reads none of it.
+    The settings (signet_host.HostConfig), or error(text), which does not return."""
+    host = signet_host.HostConfig()
+    if args.chain != "signet":
+        if args.host_config:
+            error("--host-config is for signet (a regtest run never reads this host's node or wallet)")
+        if "{phrase_file}" in args.fund_cmd:
+            error("{phrase_file} in --fund-cmd is for signet")
+        return host
+    try:
+        host = signet_host.load(args.host_config or None)
+    except (signet_host.ConfigError, OSError) as e:
+        error("--host-config: %s" % e)
+    args.out = signet_host.resolve_out(args.out, host)
+    if not args.node_rpc and not args.node_cookie and host.node_rpc:
+        args.node_rpc, args.node_cookie = host.node_rpc, host.node_cookie
+    if not args.own_esplora and host.own_esplora:
+        args.own_esplora = host.own_esplora
+    if not args.server and host.server_list():
+        args.server = host.server_list()
+    if "{phrase_file}" in args.fund_cmd:
+        why = signet_host.phrase_file_problem(host.phrase_file, host.run_area)
+        if why:
+            error("--fund-cmd names {phrase_file}: %s" % why)
+    return host
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--chain", choices=("regtest", "signet"), default="regtest")
@@ -3012,10 +3061,15 @@ def main():
                     help="regtest: once STEP is recorded, the look-alikes WHO (all, alpha, beta) show a tip %d blocks "
                          "behind for SECONDS (a program starting then is refused: servers-disagree)" % BEHIND_BLOCKS)
     ap.add_argument("--fee-rate", type=float, default=0.1, help="sat/vB; only 0.1 is accepted (the owner's rule)")
+    ap.add_argument("--host-config", default="", metavar="FILE",
+                    help="signet: this host's settings (tools/signet_host.py; default $%s): the node's RPC, the "
+                         "run area a bare --out NAME goes in, and the phrase file {phrase_file} in --fund-cmd "
+                         "stands for; a flag given here wins" % signet_host.CONFIG_ENV)
     args = ap.parse_args()
     if args.list:
         listing(args.chain)
         return 0
+    host = host_settings(args, ap.error)
     if not (args.milestone and args.program and args.chain_tool and args.out):
         ap.error("--milestone, --program, --chain-tool and --out are needed")
     if args.fee_rate != 0.1:
@@ -3126,6 +3180,12 @@ def main():
             chain.patience_s = args.net_patience_s
         chain.out, chain.fund_cmd, chain.change, chain.fund_timeout_s = (args.out, args.fund_cmd, args.change_index,
                                                                         args.fund_timeout_s)
+        chain.phrase_file, chain.run_area = host.phrase_file, host.run_area
+        if host.file or any(host.source[k] != "default" for k in signet_host.KEYS):
+            # Which settings came from the host config, by name and source only: a run's folder is its
+            # public proof, so no path, port or file name of this host is written into it.
+            rec.log("driver", "host settings: %s" % ", ".join(
+                "%s (%s)" % (k, host.source[k]) for k in signet_host.KEYS if host.source[k] != "default"))
         hooks(rec, chain, outages, args.test_restart_after)
         while True:
             try:
