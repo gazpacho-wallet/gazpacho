@@ -35,6 +35,7 @@
 #include "gazpacho/channel_watch.h"
 #include "gazpacho/tower.h"
 #include "gazpacho/tower_member.h"
+#include "gazpacho/tower_chan.h"
 #include "../check.h"
 #include "sim_channel.h"
 
@@ -241,33 +242,22 @@ static size_t backup_bytes_of(const gz_che_t *e, size_t n)
     static gz_twm_secret_entry ents[64];
     gz_che_record_t r;
     gz_twm_bk b;
-    uint8_t fixed[160], root[32], tower_key[33], loc[16], *blob = NULL;
-    size_t o = 0, len = 0, i;
+    uint8_t fixed[GZ_TWC_FIXED_LEN], root[32], tower_key[33], factory[32], loc[16], *blob = NULL;
+    size_t len = 0, i;
     gz_che_record(e, &r);
-    memcpy(fixed + o, &r.chan_index, 4), o += 4;
-    memcpy(fixed + o, &r.epoch, 4), o += 4;
-    memcpy(fixed + o, r.host_delayed, 33), o += 33;
-    memcpy(fixed + o, r.host_payment, 33), o += 33;
-    fixed[o++] = r.use_revocation_leaf;
-    memcpy(fixed + o, &r.to_self_delay, 4), o += 4;
-    memcpy(fixed + o, r.funding_txid, 32), o += 32;
-    memcpy(fixed + o, &r.funding_vout, 4), o += 4;
-    fixed[o++] = r.payout_len;
-    memcpy(fixed + o, r.payout_script, 34), o += 34;
-    memset(&b, 0, sizeof b);
     memset(root, 1, sizeof root);
     memset(tower_key, 2, sizeof tower_key);
+    memset(factory, 3, sizeof factory);
     tower_key[0] = 2;
-    b.fixed = fixed;
-    b.fixed_len = o;
     for (i = 0; i < n && i < 64; i++) {
         ents[i].number = i;
         memset(ents[i].secret, (int)i, 32);
     }
-    b.n = n;
-    b.e = ents;
-    b.highest = n;
-    if (o != 150 || n > 64 || gz_twm_bk_seal(root, tower_key, 0, &b, &blob, &len, loc) != 0) len = 0;
+    /* SL2-B7's builder: the fixed fields as the member encodes them */
+    r.revoked_high = n ? n - 1u : GZ_CHE_NONE;
+    if (n > 64 || gz_twc_backup(&r, factory, ents, n, fixed, &b) != 0 ||
+        gz_twm_bk_seal(root, tower_key, 0, &b, &blob, &len, loc) != 0)
+        len = 0;
     free(blob);
     return len;
 }
