@@ -1237,9 +1237,199 @@ static void step_cost(gz_xe_t *x, size_t i, uint64_t *in, uint64_t *paid, uint64
     *fee = *in - *paid;
 }
 
+/* ---- B0-15: a step's wallet child, a fresh txid every tip (exit.md 5.4 as reworked) ----
+ * REPLACEMENT-CYCLING.md 7.3 (PR #333): no engine climbs. A member never
+ * spends its own money against cycling (D-cycle-3, MT-81); the host's
+ * climb, on its own coins under its operator's budget, is
+ * gazpacho/exit_hostpath.h. What stays here, for any started plan whose
+ * port has a `child`: at every tip a wallet child at the estimate, a fresh
+ * txid, and at once on a seen eviction the incremental relay fee higher. */
+
+/* A started plan whose port can make a wallet child. */
+static int pushes(const gz_xe_t *x)
+{
+    return x->port.child != NULL && x->started;
+}
+
+/* A signed transaction's vsize. */
+static uint32_t tx_vsize(gz_xe_t *x, const uint8_t *tx, size_t len)
+{
+    size_t bl;
+    int wit;
+    if (!gz_xe_strip_witness(tx, len, x->work2, sizeof x->work2, &bl, &wit)) return (uint32_t)len;
+    return (uint32_t)((bl * 3u + len + 3u) / 4u);
+}
+
+static int child_ours(const gz_xe_t *x, size_t i, const uint8_t txid[32])
+{
+    uint32_t n = x->dc[i].n_ring < GZ_XE_CHILD_RING ? x->dc[i].n_ring : GZ_XE_CHILD_RING;
+    for (uint32_t k = 0; k < n; k++)
+        if (memcmp(x->dc[i].ring_txid[k], txid, 32) == 0) return 1;
+    return 0;
+}
+
+static void child_remember(gz_xe_t *x, size_t i, const uint8_t txid[32])
+{
+    if (child_ours(x, i, txid)) return;
+    memcpy(x->dc[i].ring_txid[x->dc[i].n_ring % GZ_XE_CHILD_RING], txid, 32);
+    x->dc[i].n_ring++;
+}
+
+/* The wallet child the port made, checked: version 3, lock time `lock`, the
+ * step's anchor among its inputs, outputs worth anchor + coin - fee, at most
+ * the 153 vB its fee was sized on. 1 and its txid and what it pays back, or 0. */
+static int child_bytes_ok(gz_xe_t *x, size_t i, const uint8_t *tx, size_t len, uint32_t lock, uint64_t anchor,
+                          uint64_t coin, uint64_t fee, uint8_t txid[32], uint64_t *back)
+{
+    gz_tx_info_t info;
+    gz_outpoint_t ao;
+    size_t bl, sl;
+    int wit, found = 0;
+    uint8_t want[36];
+    uint64_t sum = 0, v;
+    const uint8_t *script;
+    if (tx_vsize(x, tx, len) > GZ_XC_CHILD_VSIZE) return 0;   /* the fee was sized on 153 vB (rev260a L5) */
+    if (!gz_xe_strip_witness(tx, len, x->work2, sizeof x->work2, &bl, &wit) || !gz_tx_parse(x->work2, bl, &info)) return 0;
+    if (info.version != 3 || info.locktime != lock || info.n_in < 2) return 0;
+    outpoint_of(x, K_ANCHOR, i, &ao);
+    op_bytes(&ao, want);
+    for (size_t k = 0; k < info.n_in; k++) {
+        const uint8_t *op;
+        uint32_t seq;
+        if (!gz_tx_input(x->work2, bl, &info, k, &op, &sl, &seq)) return 0;
+        if (memcmp(op, want, 36) == 0) found = 1;
+    }
+    if (!found || anchor > UINT64_MAX - coin || anchor + coin < fee) return 0;
+    for (size_t o = 0; o < info.n_out; o++) {
+        if (!gz_tx_output(x->work2, bl, &info, o, &v, &script, &sl) || v > UINT64_MAX - sum) return 0;
+        sum += v;
+    }
+    if (sum != anchor + coin - fee) return 0;
+    gz_tx_txid(x->work2, bl, txid);
+    *back = sum;
+    return 1;
+}
+
+/* The step's anchor value: its last output's. */
+static uint64_t anchor_value(gz_xe_t *x, size_t i)
+{
+    const gz_xe_step_t *s = &x->plan.step[i];
+    gz_tx_info_t info;
+    size_t bl, sl;
+    int wit;
+    uint64_t v = 0;
+    const uint8_t *script;
+    if (!gz_xe_strip_witness(s->tx, s->len, x->work2, sizeof x->work2, &bl, &wit) || !gz_tx_parse(x->work2, bl, &info)
+        || info.n_out == 0 || !gz_tx_output(x->work2, bl, &info, info.n_out - 1u, &v, &script, &sl))
+        return 0;
+    return v;
+}
+
+/* The anchor-only child instead (no coin, locked, a child refused, or asked
+ * of the person): once a tip, as with no child port; exit_child_none once. */
+static gz_status_t child_fallback(gz_xe_t *x, size_t i, gz_action_list_t *out)
+{
+    gz_status_t st;
+    if (!x->child_none_noted) {
+        x->child_none_noted = 1;
+        if ((st = log_note(x, out, "exit_child_none")) != GZ_OK) return st;
+    }
+    x->dc[i].pushed = 1;                           /* tried at this tip: the port is asked once a tip */
+    x->dc[i].tip = x->tip;
+    if (!x->st[i].bcast_known || x->st[i].last_bcast != x->tip) return send_step(x, i, out);
+    return GZ_OK;
+}
+
+/* Step i with a wallet child (5.4 rules 1, 2, 3, 5 without the climb): at
+ * each new tip a child at the estimate with a fresh txid, and at once on a
+ * seen eviction the incremental relay fee higher, once a tip (D-cyc-10). */
+static gz_status_t child_push(gz_xe_t *x, size_t i, gz_action_list_t *out)
+{
+    const gz_xe_plan_t *p = &x->plan;
+    const gz_xe_step_t *s = &p->step[i];
+    const gz_xe_node_t *nd = &p->node[s->node];
+    const gz_xe_fact_t *af = &x->anchor[i];
+    uint64_t in = nd->in_amount, outs, fp, anchor, coin = 0, fee, back = 0;
+    uint32_t vs, est;
+    const uint32_t lock = x->tip;
+    int evicted, v;
+    size_t len = 0;
+    uint8_t txid[32];
+    gz_status_t st;
+    gz_action_t a;
+    est = x->port.estimate ? x->port.estimate(x->port.ctx, p->c.A ? p->c.A : 1u) : 0;
+    if (!pkg_paid(x, s->tx, s->len, in, 0, &outs) || !(anchor = anchor_value(x, i))) return child_fallback(x, i, out);
+    fp = in - outs;                                /* the step's own fee, its anchor not counted */
+    vs = tx_vsize(x, s->tx, s->len) + GZ_XC_CHILD_VSIZE;
+    /* An eviction: the anchor spent in a mempool by a child that is not one
+     * of ours (nor the anchor-only child), not yet pushed against. */
+    evicted = x->dc[i].fee && af->known && af->conf == 0 && !child_ours(x, i, af->spender)
+              && memcmp(af->spender, s->child_txid, 32) != 0 && memcmp(af->spender, x->dc[i].evicted, 32) != 0;
+    if (x->dc[i].pushed && x->dc[i].tip == x->tip) {
+        /* one push a tip, and one eviction push a tip (D-cyc-10) */
+        if (!evicted || x->dc[i].evict_at == x->tip + 1u) return GZ_OK;
+        x->dc[i].evict_at = x->tip + 1u;
+        fee = gz_xc_evict_fee(x->dc[i].fee, GZ_XE_INCR_RELAY, GZ_XC_CHILD_VSIZE, UINT64_MAX);
+    } else {
+        fee = gz_xc_fee_at(gz_xc_start_rate(est), vs, fp);   /* the estimate, every block, never a climb */
+    }
+    if (evicted) memcpy(x->dc[i].evicted, af->spender, 32);
+    for (int round = 0; round < 3; round++) {
+        if (!x->port.child(x->port.ctx, x->scope, nd->txid, nd->n_out - 1u, anchor, fee, lock, x->child_buf,
+                           sizeof x->child_buf, &len, &coin))
+            return child_fallback(x, i, out);      /* no coin, or locked: an outcome */
+        if (len > sizeof x->child_buf || !child_bytes_ok(x, i, x->child_buf, len, lock, anchor, coin, fee, txid, &back)) {
+            x->port_refused++;                     /* the port got it wrong: counted, never sent */
+            return child_fallback(x, i, out);
+        }
+        if (!child_ours(x, i, txid)) break;        /* a fresh txid (rule 1, rule 5) */
+        if (round == 2) return GZ_OK;              /* nothing fresh to send */
+        fee++;                                     /* the same child at the same tip (a restart): one sat more
+                                                      (D-rework260-5; a block back would be the last tip's) */
+    }
+    /* The child's fee comes from another wallet coin of the person, never
+     * out of the step's own input (the node's input is other members' money
+     * too), and a member's exit has no deadline (REPLACEMENT-CYCLING.md 1.2):
+     * gain 0, so over the person's absolute cap it is asked, never sent
+     * (feecap.h FC-3; rev260a H1, rev260b H1; D-rework260-6) */
+    v = gz_fc_judge_bump(fp, fee, x->fee_cap, 0);
+    if (v == GZ_FC_ASK) {
+        /* past the person's fee cap: never sent; one record per step and
+         * fee, never one a tip for a fresh txid (rev260b L2) */
+        if (x->dc[i].asked_fee != fee) {
+            x->dc[i].asked_fee = fee;
+            if ((st = spend_note(x, GZ_XE_SPEND_CHILD, txid, back, gz_fc_package(fp, fee), GZ_FC_ASK, 0, nd->txid,
+                                 out->count, out)) != GZ_OK
+                || (st = log_note(x, out, "exit_spend_asked")) != GZ_OK)
+                return st;
+        }
+        return child_fallback(x, i, out);
+    }
+    /* recorded before it is sent: a restart knows its children */
+    if ((st = spend_note(x, GZ_XE_SPEND_CHILD, txid, back, gz_fc_package(fp, fee), v, 0, nd->txid, out->count, out))
+        != GZ_OK)
+        return st;
+    child_remember(x, i, txid);
+    memcpy(x->work, s->tx, s->len);
+    memcpy(x->work + s->len, x->child_buf, len);
+    memset(&a, 0, sizeof a);
+    a.kind = GZ_ACTION_BROADCAST_PACKAGE;
+    a.u.broadcast_package.txs.data = x->work;
+    a.u.broadcast_package.txs.len = (size_t)s->len + len;
+    a.u.broadcast_package.parent_len = s->len;
+    if ((st = add(out, &a)) != GZ_OK) return st;
+    x->dc[i].fee = fee;
+    x->dc[i].tip = x->tip;
+    x->dc[i].pushed = 1;
+    x->st[i].last_bcast = x->tip;
+    x->st[i].bcast_known = 1;
+    return GZ_OK;
+}
+
 /* Step i is due: send it, or send it again at a new tip. Its first send is
  * judged by the fee cap: a tree step's fee was fixed at signing, so it is
- * never refused (FC-0), only recorded over the cap, at risk its input. */
+ * never refused (FC-0), only recorded over the cap, at risk its input. With
+ * a child port the step goes with a wallet child instead (5.4). */
 static gz_status_t step_due(gz_xe_t *x, size_t i, gz_action_list_t *out)
 {
     gz_status_t st;
@@ -1251,8 +1441,9 @@ static gz_status_t step_due(gz_xe_t *x, size_t i, gz_action_list_t *out)
         if ((st = spend_note(x, GZ_XE_SPEND_STEP, txid, paid, fee, gz_fc_judge_fixed(fee, x->fee_cap), in, NULL,
                              out->count - 1u, out)) != GZ_OK)
             return st;
-        return send_step(x, i, out);
+        return pushes(x) ? child_push(x, i, out) : send_step(x, i, out);
     }
+    if (pushes(x)) return child_push(x, i, out);
     if (!x->st[i].bcast_known || x->st[i].last_bcast != x->tip) return send_step(x, i, out);
     return GZ_OK;
 }
@@ -2183,6 +2374,14 @@ gz_status_t gz_xe_load(void *e, const gz_record_t *rec, gz_batch_id_t at)
     if (memcmp(v.data, x->scope, 32) != 0) return GZ_OK;         /* another factory's */
     if (rec->type == GZ_XE_REC_SPEND) {                          /* B0-10: a refusal is remembered (revfcb L-1) */
         if (!field(s, XS_TXID, 32, &id) || !field(s, XS_VERDICT, 1, &v) || v.data[0] > GZ_FC_ASK) return GZ_ERR_CORRUPT;
+        if (field(s, XS_WHAT, 1, &sp) && sp.data[0] == GZ_XE_SPEND_CHILD) {
+            if (!x->have_plan || v.data[0] == GZ_FC_ASK) return GZ_OK;   /* a refusal: off the asked ring (L2) */
+            /* B0-15: a step's wallet child, so a start never sends it again as fresh */
+            if (!field(s, XS_CARRIES, 32, &tp) || !field(s, XS_FEE, 8, &v)) return GZ_ERR_CORRUPT;
+            for (size_t i = 0; i < x->plan.n_steps; i++)
+                if (memcmp(x->plan.node[x->plan.step[i].node].txid, tp.data, 32) == 0) child_remember(x, i, id.data);
+            return GZ_OK;
+        }
         if (v.data[0] == GZ_FC_ASK) (void)asked_before(x, id.data);
         return load_bid(x, s, v.data[0], id.data);
     }

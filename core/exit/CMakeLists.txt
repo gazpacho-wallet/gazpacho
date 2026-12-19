@@ -9,7 +9,8 @@
 
 set(GZ_EXIT_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_EXIT_TESTS ${PROJECT_SOURCE_DIR}/tests/exit)
-set(GZ_EXIT_SOURCES ${GZ_EXIT_DIR}/exit_engine.c ${GZ_EXIT_DIR}/exit_bundle.c ${GZ_EXIT_DIR}/exit_force.c)
+set(GZ_EXIT_SOURCES ${GZ_EXIT_DIR}/exit_engine.c ${GZ_EXIT_DIR}/exit_bundle.c ${GZ_EXIT_DIR}/exit_force.c
+                     ${GZ_EXIT_DIR}/exit_cycle.c ${GZ_EXIT_DIR}/exit_hostpath.c)
 
 add_library(gazpacho_exit STATIC ${GZ_EXIT_SOURCES})
 set_target_properties(gazpacho_exit PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -51,6 +52,29 @@ target_compile_options(test_exit_force_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_executable(test_exit_force $<TARGET_OBJECTS:test_exit_force_obj>)
 target_link_libraries(test_exit_force PRIVATE gazpacho_exit)
 add_test(NAME exit_force COMMAND test_exit_force)
+
+# Replacement cycling (exit.md 5.4; B0-14, B0-15), the host's own defence
+# (REPLACEMENT-CYCLING.md 7.3): schedule C's climb under the operator's
+# budget, the split budget and the push, to the satoshi, and the attacker's
+# cheapest hold-and-release theft over every hold pattern (the split defends
+# a 100,000-sat stake; one shared budget or no climb does not).
+add_library(test_exit_cycle_obj OBJECT ${GZ_EXIT_TESTS}/test_exit_cycle.c)
+target_link_libraries(test_exit_cycle_obj PRIVATE gazpacho_exit)
+target_compile_options(test_exit_cycle_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_executable(test_exit_cycle $<TARGET_OBJECTS:test_exit_cycle_obj>)
+target_link_libraries(test_exit_cycle PRIVATE gazpacho_exit)
+add_test(NAME exit_cycle COMMAND test_exit_cycle)
+# The host's path (the router path's commitment and HTLC-timeout; its forced
+# exit): the triggers (a foreign spend of a keyless anchor or of the member's
+# to_remote; a conflicting spend of the HTLC-timeout's input), the secret
+# from the conflict's witness, the carried climb across a lock wait, alerts
+# on chain facts only, a restart.
+add_library(test_exit_hostpath_obj OBJECT ${GZ_EXIT_TESTS}/test_exit_hostpath.c)
+target_link_libraries(test_exit_hostpath_obj PRIVATE gazpacho_exit)
+target_compile_options(test_exit_hostpath_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_executable(test_exit_hostpath $<TARGET_OBJECTS:test_exit_hostpath_obj>)
+target_link_libraries(test_exit_hostpath PRIVATE gazpacho_exit)
+add_test(NAME exit_hostpath COMMAND test_exit_hostpath)
 
 # RD2-4 on regtest (piece H2; the driver is in tests/regtest/force_regtest.c).
 # The T1-4 D2 tree, member 1's host commitment and the host's spare sweep,
@@ -100,6 +124,8 @@ if(GZ_PYTHON3 AND NOT GZ_SANITIZE AND NOT GZ_LIBFUZZER AND NOT CMAKE_C_FLAGS MAT
 flags=${GZ_EXIT_MUT_FLAGS}
 obj=$<JOIN:$<TARGET_OBJECTS:test_exit_engine_obj>,;>
 force_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_force_obj>,;>
+cycle_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_cycle_obj>,;>
+hostpath_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_hostpath_obj>,;>
 lib=$<TARGET_LINKER_FILE:gazpacho_tree_import>;$<TARGET_LINKER_FILE:gazpacho_superscalar>;$<TARGET_LINKER_FILE:gazpacho_tree>;$<TARGET_LINKER_FILE:gazpacho_core>;$<TARGET_LINKER_FILE:secp256k1>;$<TARGET_LINKER_FILE:OpenSSL::Crypto>
 ")
   add_test(NAME exit_mutants
@@ -150,4 +176,26 @@ if(GZ_PYTHON3)
             ${CMAKE_CURRENT_BINARY_DIR}/d2_hostgone_rule1_work)
   set_tests_properties(d2_hostgone_rule1_regtest PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77
                        ENVIRONMENT "GZ_TEST_SPARE_RULE=1")
+endif()
+
+# Replacement cycling on regtest (exit.md 5.4 and 11.4 as reworked by REPLACEMENT-CYCLING.md 7.3;
+# B0-14, B0-15). CI ONLY (written without bitcoind; skipped without GZ_BITCOIN_BIN).
+# exit_cycle_regtest: a member's exit, a busy miner at 0.15 sat/vB, the member's engine pushing
+# wallet children at the estimate, an attacker evicting and double-spending them before every
+# block: every push a fresh txid (CYC-3), never a climb (members never climb, D-cycle-3).
+# exit_hostpath_regtest (CYC-6b): the classic attack on the host's HTLC-timeout; with the
+# operator's budget the attacker spends more than the stake and the timeout confirms by its
+# deadline; with none it is stalled past it; the secret from the first conflict either way.
+add_executable(hostpath_regtest ${PROJECT_SOURCE_DIR}/tests/regtest/hostpath_regtest.c)
+target_link_libraries(hostpath_regtest PRIVATE gazpacho_exit)
+target_compile_options(hostpath_regtest PRIVATE ${GZ_NEW_CODE_WARNINGS})
+if(GZ_PYTHON3)
+  add_test(NAME exit_hostpath_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/hostpath_regtest.py $<TARGET_FILE:hostpath_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/hostpath_regtest_work)
+  set_tests_properties(exit_hostpath_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+  add_test(NAME exit_cycle_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/cycle_regtest.py $<TARGET_FILE:exit_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/cycle_regtest_work)
+  set_tests_properties(exit_cycle_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
 endif()
