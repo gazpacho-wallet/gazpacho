@@ -120,7 +120,7 @@ Both files are checked in, so a reviewer sees the diff. `tools/check-rules.py` r
 | 1100–1399 | `exit` |
 | 1400–1699 | `channel` (Slice 2) |
 | 1700–1899 | `payment` (Slice 2) |
-| 1900–2099 | `tower` (1.0.0) |
+| 1900–2099 | `tower` (the first milestone) |
 | 60000–65535 | test engines only (`core/node/test_engine.c`); refused by the writer outside a test build |
 
 ### 2.5 Stable across versions
@@ -287,7 +287,7 @@ For each engine: the decisions it makes today, the vocabulary it already has, wh
 - **DG-2:** a row per drop and per command outcome; `ignored` for the reports the engines no longer need (`action.h`: "an engine must ignore reports it no longer needs"). The composite also carries the two test-build invariants of 6.3.
 - **State:** the pause (`GZ_PAUSE_*`), the gates (`GZ_GATE_*`).
 
-### 5.8 Channel and payment (Slice 2), tower (1.0.0)
+### 5.8 Channel and payment (Slice 2), tower (the first milestone)
 
 Not on `main` yet; their specs are (`channel.md`; `payment.md`; `watchtower.md`). **Registry first:** each engine's first PR brings its rows, tags its spec's MUSTs (6.7) and is explained from its first commit; no engine is ever added unexplained and fixed later. For the channel, the obvious rows are CN-2 (rebuild the script), CN-3a (never sign another outpoint under the key), CN-15 (the fee floor), the per-commitment secret check (CH-23) and every refusal of an update; for the tower, each blob accepted or refused and each penalty published (with `watcher.check` and `watcher.publish` of `diagnostics.md` 5.9).
 
@@ -437,7 +437,7 @@ PR #188 lists them as not built (`diag_check_schema` fails when one is built unt
 ### 9.3 `program.recovery`
 
 - **Fields** (5.9): `found` (`torn_tail`, `restore_marker`, `bundle_newer`, `penalty_file_short`, `setup_marker`, `node_rebuilt`); `why`.
-- **Where:** at each place the start finds one: the journal scan's cut of a torn tail (`journal.start` already counts `torn_tail_cut_bytes`; this says the start acted on it), the restore marker and the set-up marker in `store_journal.c` and `store_unlock.c`, the node rebuilt from the journal (`main.c`). `bundle_newer` and `penalty_file_short` belong to the exit bundle and the tower's penalty file (1.0.0) and are written when those exist. One entry per finding per start, `cause` = `program.start`.
+- **Where:** at each place the start finds one: the journal scan's cut of a torn tail (`journal.start` already counts `torn_tail_cut_bytes`; this says the start acted on it), the restore marker and the set-up marker in `store_journal.c` and `store_unlock.c`, the node rebuilt from the journal (`main.c`). `bundle_newer` and `penalty_file_short` belong to the exit bundle and the tower's penalty file (the first milestone) and are written when those exist. One entry per finding per start, `cause` = `program.start`.
 - **Test:** a journal cut mid-batch, a restore marker left, a set-up marker left: one entry each, with the `found` value, and none on a clean start.
 
 ### 9.4 `clock.jump`
@@ -456,7 +456,7 @@ PR #188 lists them as not built (`diag_check_schema` fails when one is built unt
 
 ### 9.6 Not in the brief, for completeness
 
-`watcher.check` and `watcher.publish` (1.0.0, the locked watcher) come with the watcher. The missing **fields** PR #188 lists (`journal.batch` `sync_us` and others) are each a line or two where the value already exists, except `chain.broadcast`'s fee, which needs the builder to pass it with the request; they are blanks to fill, not designs.
+`watcher.check` and `watcher.publish` (the first milestone, the locked watcher) come with the watcher. The missing **fields** PR #188 lists (`journal.batch` `sync_us` and others) are each a line or two where the value already exists, except `chain.broadcast`'s fee, which needs the builder to pass it with the request; they are blanks to fill, not designs.
 
 ---
 
@@ -497,13 +497,13 @@ So a wall clock moved back after the choice can extend the time on by at most ho
 
 **The bound actually given, stated** (revdg2 L6). The limit holds per start, not in total: someone who sets the device's wall clock back to just after `set_at_ms` before each start gets up to `duration_ms` again at every start, without end. That someone controls the device and could turn the mode on anyway, so it is accepted; but DG-T5's wording ("a timed on ends at 60 min whatever the wall clock does") holds only within one run, and the spec must say so. Section 11 changes DG-T5 to "within one run, a timed on ends at its duration whatever the wall clock does; across restarts it ends at `until` on the wall clock, and at most `duration` after each start", and adds the case to `diagnostics.md` 7.
 
-Before unlock nothing can be read from the journal; until `diag.gzk` (1.0.0, KB) exists, the build default decides until unlock, and the timed choice from then. With the build default on (development), nothing is lost; with it off (at launch), a locked period after a restart is not recorded, which fails toward off and is said in `diagnostics.md` 7.
+Before unlock nothing can be read from the journal; until `diag.gzk` (the first milestone, KB) exists, the build default decides until unlock, and the timed choice from then. With the build default on (development), nothing is lost; with it off (at launch), a locked period after a restart is not recorded, which fails toward off and is said in `diagnostics.md` 7.
 
 A timed choice made by the **command line** (`--diagnostics=1h`) is for its run only and is not saved. [UNCLEAR U4]
 
 ### 10.4 The rest of DG-4 PR #188 lists
 
-`cap_bytes` and `keep_days` kept (they belong to the 1.0.0 `settings` record; until then the defaults, said in the `GET`); `settings_changed` activity entries (one per `PATCH` that changes the mode, `params.scope = "diagnostics"`, saved in the same batch as `diag_mode`); `/about` `diagnostics_default` (with the 1.0.0 route); `oldest_at` (the oldest segment's first `t_ms`, from the reader's index); `based_on_version` (the version of the last `diag_mode` record, checked as every other scope does).
+`cap_bytes` and `keep_days` kept (they belong to the first-milestone `settings` record; until then the defaults, said in the `GET`); `settings_changed` activity entries (one per `PATCH` that changes the mode, `params.scope = "diagnostics"`, saved in the same batch as `diag_mode`); `/about` `diagnostics_default` (with the first-milestone route); `oldest_at` (the oldest segment's first `t_ms`, from the reader's index); `based_on_version` (the version of the last `diag_mode` record, checked as every other scope does).
 
 ### 10.5 Tests (DG-T5, extended)
 
