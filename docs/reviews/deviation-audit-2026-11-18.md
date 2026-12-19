@@ -2,6 +2,8 @@
 
 Independent audit, 2026-11-18. Read-only. Nothing was posted, and nothing on the build server was touched.
 
+**Superseded (owner, 2026-12-09 and 2026-12-17):** there is no 1.1; 1.0 is the whole SuperScalar and today's build is its first milestone (`docs/SLICES.md`). Mentions of 1.1 or 1.1.0 below are history.
+
 **Sources read**
 - Delving Bitcoin topics [1143](https://delvingbitcoin.org/t/1143) (posts 1, 13, 16, 26, 34), [1242](https://delvingbitcoin.org/t/1242) (post 1 and its sections "Inversion of Timeout Default" and "Old State Poisoning"; post 2) and [2705](https://delvingbitcoin.org/t/2705) (the implementation report).
 - The import at `origin/main:core/superscalar/` (pin `50f7fa13`, `IMPORT.md`).
