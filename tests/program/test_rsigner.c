@@ -101,9 +101,20 @@ int main(void)
     CHECK(gzp_rsigner_ready(&r, 0, 1, a, bad_ready, sizeof bad_ready, sig) == 0 && zero64(sig));
     CHECK(r.on && r.frozen == 1 && !held(&r, a) && !held(&r, b));
     /* the restore batch drew epoch 7: made again under it; a slot of the old epoch is refused, the new one held */
-    KEYS.frozen = 0;
-    KEYS.epoch = 7;
-    CHECK(gzp_rsigner_ready(&r, 0, 1, a, bad_ready, sizeof bad_ready, sig) == 0);
+    {
+        /* a handle carries the signer it came from (review A of #329, L2): one given before the signer is made
+         * again is refused after, never taken for the new signer's round of the same number */
+        gz_sg_round_t sr = 9;
+        uint32_t g0 = r.gen, hd = gzp_rsigner_handle(&r, 5);
+        CHECK(g0 > 0 && hd != 0 && (hd >> 24) == (g0 & 0xffu) && gzp_rsigner_round_of(&r, hd, &sr) == 1 && sr == 5);
+        CHECK(gzp_rsigner_handle(&r, 0) == 0 && gzp_rsigner_handle(&r, 0x1000000u) == 0 && gzp_rsigner_handle(&r, 0xffffffu) != 0);
+        CHECK(gzp_rsigner_round_of(&r, 5, &sr) == 0 && sr == 0 && gzp_rsigner_round_of(&r, hd & 0xff000000u, &sr) == 0);
+        KEYS.frozen = 0;
+        KEYS.epoch = 7;
+        CHECK(gzp_rsigner_ready(&r, 0, 1, a, bad_ready, sizeof bad_ready, sig) == 0);
+        CHECK(r.gen == g0 + 1 && gzp_rsigner_round_of(&r, hd, &sr) == 0 && sr == 0);
+        CHECK(gzp_rsigner_handle(&r, 5) != hd && gzp_rsigner_round_of(&r, gzp_rsigner_handle(&r, 5), &sr) == 1 && sr == 5);
+    }
     CHECK(r.on && r.epoch == 7 && !r.frozen && !held(&r, a));
     CHECK(gzp_rsigner_ready(&r, 7, 1, a, bad_ready, sizeof bad_ready, sig) == 0 && held(&r, a));
     /* another epoch alone, with no freeze between: made again all the same */

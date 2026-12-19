@@ -130,7 +130,7 @@ RULES = {
     # P4.3 (notes/p4-3-signing-changes.md): keys through the hook, outcomes, the check and its attempts,
     # links, the budget, results kept, the hand-off's begin/cancel/left
     "WIPE_KEYS": ("wipe(&e->work_fkp, sizeof e->work_fkp);", ""),
-    "KEYS_FOR_PROPOSAL": ("!take_keys(e, m->scope, e->prop.p.terms_digest, 1)) {", "0) {"),
+    "KEYS_FOR_PROPOSAL": ("!take_keys(e, m->scope, e->prop.p.terms_digest, 1, purpose)) {", "0) {"),
     "KEYS_STILL_ROUNDS": ("{ drop_keys(e); return 0; }", "{ }"),
     # each half of the comparison alone (test_keys_still_rounds: the factory key, the contribution key)
     "KEYS_SAME_CONTRIBUTION": ("if (!same(e->work_ckey, r->def.participants[r->me].contribution_key, 33) ||", "if (0 ||"),
@@ -175,10 +175,20 @@ RULES = {
     "ROUTE_CLOSE_ON_KEYS": ("!(e->cfg.close_on_keys && purpose == GZ_SIGN_PURPOSE_CLOSE) &&", ""),
     # D-s1a1b-19 (INTERIM until A4): the ack of a creation round whose partials no open signer round made
     "ROUTE_HOOK_PURPOSE": ("!(e->cfg.rebuilt_ack_on_keys && purpose == ROUTE_HOOK);", "1;"),
-    "ROUTE_REBUILT_ACK": ("int ack_hook = e->cfg.rebuilt_ack_on_keys && via_port(e, r->def.purpose) && !r->sg_partial;", "int ack_hook = 0;"),
-    "ROUTE_REBUILT_ACK_ONLY": ("&& !r->sg_partial;", ";"),
+    "ROUTE_REBUILT_ACK": ("int ack_hook = e->cfg.rebuilt_ack_on_keys && via_port(e, r->def.purpose) && r->sg_rebuilt &&", "int ack_hook = 0 &&"),
+    "ROUTE_REBUILT_ACK_ONLY": ("!r->sg_partial;", "1;"),
+    # review of #329, H1: the hook only for a round read back at a start (test_revived_ack_route and
+    # test_revived_round_funding, per case, in test_signing_route's errors section); the signer round of a round that
+    # may still be acked stays open (test_revived_ack_route in test_signing_port and test_signing_route)
+    "ROUTE_REBUILT_AT_START": ("&& r->sg_rebuilt &&", "&&"),
+    "REBUILT_FLAG": ("r->sg_rebuilt = 1;", "(void)0;"),
+    "PORT_KEEP_REVIVABLE": ("if (r->ever_partial) wipe_nonces(r);", "if (0) wipe_nonces(r);"),
     "ROUTE_ACK_NEEDS_BOTH": ("if (cfg->rebuilt_ack_on_keys && !cfg->close_on_keys) return GZ_ERR_ARGUMENT;", "{}"),
     "PORT_PARTIAL_MADE": ("if (e->keys_port) r->sg_partial = 1;", "(void)0;"),
+    # Equivalent since review of #329 (H1), so SURVIVOR in a signing run by design: wipe_secrets now runs only for a
+    # round that leaves memory (memset after it), is settled (resolve, abandoned, failed, aborted, the engine wiped),
+    # or was cancelled with no partial out (its secret nonces gone, it can make none), none of which is acked again; a round that may still be acked keeps its signer round and sg_partial
+    # (wipe_failed, PORT_KEEP_REVIVABLE). The line keeps "no handle, no partial made" true as hygiene.
     "PORT_WIPE_MADE": ("r->sg_partial = 0;", "(void)0;"),
     "ROUTE_OPEN": ("if (!via_port(e, r->def.purpose) || r->sg_handle) return 1;", "if (!PORT(e) || r->sg_handle) return 1;"),
     "ROUTE_ABORT": ("m.purpose = purpose;", "(void)purpose;"),
@@ -264,7 +274,7 @@ RULES = {
     "EXPOSURE_PER_ROUND": (" && same(e->exposed[i].round_id, round_id, 32)) break;", ") break;"),
     "RESUME_LOADED_ONLY": (" || r->seq > e->resume_seq) continue;", ") continue;"),
     "CANCEL_FAILS_ROUND": ("host_fail_as(e, r, none(), GZ_SIGN_WHY_CANCELLED, 0, &em);", "(void)0;"),
-    "CANCEL_WIPES": ("wipe_secrets(e, &e->rounds[i]);", ""),
+    "CANCEL_WIPES": ("wipe_failed(e, &e->rounds[i]);", ""),
     "LEFT_ONLY_WHILE_OWING": ("if (!gz_pset_has(&owes, j)) return GZ_OK;", "(void)owes;"),
     # #123's S9: the host's abort to a member in Signed, or holding the last result, makes it Unfinished
     "HOST_ABORT_SIGNED": (" || r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED ||", " ||"),

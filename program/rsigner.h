@@ -55,6 +55,9 @@ typedef struct {
     int frozen;
     gz_clock_port_t clock;    /* the wall clock, for round_open's tip ceiling (5.11 C5) */
     gzp_rsigner_slot_t slots[GZ_SG_MAX_SLOTS];
+    uint32_t gen;             /* how many times the signer was made this incarnation: the high byte of every
+                                 handle given out, so that a handle of a signer made before is refused, never
+                                 taken for a round of the new one (review A of #329, L2) */
 } gzp_rsigner_t;
 
 /* A new incarnation: nothing is made until the first use. `clock` is the program's wall clock. */
@@ -69,6 +72,11 @@ int gzp_rsigner_ready(gzp_rsigner_t *r, uint32_t epoch, uint32_t key_index, cons
  * refused (the signer's reason logged, outputs zeroed). `host` must be the program's role; the slot is the
  * node's (epoch, index) under `scope`, registered at its first use. */
 void gzp_rsigner_port(gzp_rsigner_t *r, gz_node_round_signer_t *out);
+/* The node's handle of the signer's round `h` (its low 24 bits) under the signer made now (the high byte); 0
+ * if there is none to give (no signer, or `h` past 24 bits). And back: 1 with the signer's round in *h, or 0
+ * for a handle of a signer made before (or none). */
+uint32_t gzp_rsigner_handle(const gzp_rsigner_t *r, gz_sg_round_t h);
+int gzp_rsigner_round_of(const gzp_rsigner_t *r, uint32_t handle, gz_sg_round_t *h);
 /* The node's slot of `scope` closed: its keys, recorded ready and open rounds wiped in the signer. Unknown
  * scopes are ignored. */
 void gzp_rsigner_drop(gzp_rsigner_t *r, const uint8_t scope[32]);

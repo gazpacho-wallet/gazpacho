@@ -683,10 +683,29 @@ static int settled(const gz_sign_round_t *r)
            r->state == GZ_SIGN_ROUND_LIVE || r->state == GZ_SIGN_ROUND_DEAD || r->state == GZ_SIGN_ROUND_NOT_LIVE;
 }
 
-static void wipe_secrets(gz_sign_t *e, gz_sign_round_t *r)
+static void wipe_secrets(gz_sign_t *e, gz_sign_round_t *r);
+
+/* The engine's own secret nonces of round r. Its signer round (if any) stays: with them gone the engine asks
+ * it for no partial again (S2_PARTIAL_NEEDS_SECRET), only for the finals and the ack. */
+static void wipe_nonces(gz_sign_round_t *r)
 {
     wipe(r->secnonce, sizeof r->secnonce);           /* RULE:WIPE_ON_ABORT */
     memset(r->secnonce_serial, 0, sizeof r->secnonce_serial);
+}
+
+/* A round that fails or is cancelled while it may still be taken up again and acked: one with partial
+ * signatures out (member_result revives an Unfinished round). Its signer round stays open until the round
+ * leaves memory or is settled (wipe_secrets), so that the signer, which made its partials, checks its ack
+ * (C6); only its secret nonces go now. Any other round: everything goes (review of #329, H1). */
+static void wipe_failed(gz_sign_t *e, gz_sign_round_t *r)
+{
+    if (r->ever_partial) wipe_nonces(r);              /* RULE:PORT_KEEP_REVIVABLE */
+    else wipe_secrets(e, r);
+}
+
+static void wipe_secrets(gz_sign_t *e, gz_sign_round_t *r)
+{
+    wipe_nonces(r);
     if (r->sg_handle) {                               /* the signer forgets the round and wipes its nonces */
         if (PORT(e)) e->cfg.signer.close(e->cfg.signer.ctx, r->sg_handle);   /* RULE:PORT_CLOSE_ON_WIPE */
         r->sg_handle = 0;
@@ -1606,7 +1625,7 @@ static void member_fail(gz_sign_t *e, gz_sign_round_t *r, uint8_t why, emit_t *e
 {
     size_t n;
     uint16_t reason = gz_sign_reason(why, r->built);
-    wipe_secrets(e, r);                  /* the signer round too: opened again if this round is acked after all */
+    wipe_failed(e, r);                   /* with partials out, the signer round stays for an ack after all */
     r->nonces_len = 0;
     r->why = why;
     e->counters[GZ_SIGN_COUNT_REJECTED]++;
@@ -2061,10 +2080,14 @@ static void member_complete(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_
      * item of this party's, under its own build. A round rebuilt at a start has no signer round: it is
      * opened again, and the signer checks it again in full (it makes no nonce for it: the engine asks for
      * none). Refused (a signer that cannot check it again, D-s1a1b-5): no ack now, as with no key. With
-     * rebuilt_ack_on_keys (INTERIM until A4, D-s1a1b-19), an ack whose partials no open signer round made
-     * (the signer, which keeps rounds in memory only, would refuse it) is the key hook's instead; the finals
-     * it commits to are the engine's own, verified (6.6). */
-    int ack_hook = e->cfg.rebuilt_ack_on_keys && via_port(e, r->def.purpose) && !r->sg_partial;   /* RULE:ROUTE_REBUILT_ACK RULE:ROUTE_REBUILT_ACK_ONLY */
+     * rebuilt_ack_on_keys (INTERIM until A4, D-s1a1b-19), the ack of a round read back from the journal at a
+     * start with its partials out (sg_rebuilt), which no signer round of this life made a partial of (the
+     * signer, which keeps rounds in memory only, would refuse it), is the key hook's instead; the finals it
+     * commits to are the engine's own, verified (6.6). Never a round of this life: its signer round stays
+     * open while it may be acked (wipe_failed), and a round whose signer forgot it gets no ack (review of
+     * #329, H1). */
+    int ack_hook = e->cfg.rebuilt_ack_on_keys && via_port(e, r->def.purpose) && r->sg_rebuilt &&   /* RULE:ROUTE_REBUILT_ACK RULE:ROUTE_REBUILT_AT_START */
+                   !r->sg_partial;                                                               /* RULE:ROUTE_REBUILT_ACK_ONLY */
     if (via_port(e, r->def.purpose) && !ack_hook) {
         int fin = port_open(e, r) && r->sg_handle != 0;                              /* RULE:PORT_REOPEN_FOR_ACK */
         for (int i = 0; fin && i < r->def.n_items; i++)
@@ -3093,6 +3116,7 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
         if (t >= r->def.n_tiers || g[7].len > sizeof r->partials_msg[t] || !same(g[4].v, r->def.tree_digest, 32) ||
             !saved_msg(e, r, g[7].v, g[7].len, GZ_SIGN_MSG_PARTIALS, r->me, &m) || m.tier != t) return 0;
         r->tier_state[t] = GZ_SIGN_TIER_SIGNED; r->ever_partial = 1; r->tier = t;
+        r->sg_rebuilt = 1;                            /* its partials came from a signer before this start; RULE:REBUILT_FLAG */
         memcpy(r->partials_msg[t], g[7].v, g[7].len); r->partials_len[t] = (uint32_t)g[7].len;
         return 1;
     }
@@ -3555,7 +3579,7 @@ gz_status_t gz_sign_cancel(gz_sign_t *e, const uint8_t scope[32], gz_action_list
          * partial signatures out stays unresolved. */
         for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++)
             if (e->rounds[i].state != GZ_SIGN_ROUND_FREE && same(e->rounds[i].def.outer_digest, scope, 32)) {
-                wipe_secrets(e, &e->rounds[i]);                                         /* RULE:CANCEL_WIPES */
+                wipe_failed(e, &e->rounds[i]);                                          /* RULE:CANCEL_WIPES */
                 e->rounds[i].nonces_len = 0;
                 e->rounds[i].reported = 1;   /* the lobby has ended: nothing more to tell it */
             }

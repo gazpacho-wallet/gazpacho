@@ -2092,6 +2092,45 @@ static void test_round_signer_port(void)
     r.proposal_len = sizeof recs;
     memcpy(r.proposal, recs, sizeof recs);
     CHECK(e->cfg.signer.open(x, &r, &h) == 0 && h == 0 && RS_OPENS[1] == 0);
+    /* a creation proposal that reads, for a check and attempt the lobby did not accept: refused, nothing asked
+     * (review A of #329, L3; RULE-NODE:PORT_OPEN_ACCEPTED) */
+    {
+        static uint8_t ftx[60];
+        static gz_tree_proposal_t pp;
+        static gz_tree_participant_t pa[2];
+        gz_rmsg_propose_in_t pin;
+        gz_rmsg_wr_t pw;
+        uint8_t rid[32], chk[32], rnd[32], psig[64];
+        size_t n, k;
+        memset(&pp, 0, sizeof pp); memset(pa, 0, sizeof pa); memset(&pin, 0, sizeof pin);
+        memset(rid, 0x21, 32); memset(chk, 0x22, 32); memset(rnd, 0x23, 32); memset(psig, 0x24, 64);
+        pp.purpose = GZ_SIGN_PURPOSE_CREATION;
+        memcpy(pp.terms_digest, d, 32);
+        pp.funding_script_len = 34;
+        pp.funding_tx = ftx; pp.funding_tx_len = sizeof ftx;
+        pp.participants = pa; pp.n_participants = 2;
+        pp.n_tiers = 1; pp.tier_sizes[0] = 1;
+        pin.round_id = rid; pin.check_id = chk; pin.host_random = rnd; pin.p = &pp;
+        n = gz_rmsg_header(r.proposal, sizeof r.proposal, GZ_KIND_ROUND_PROPOSE, t.scope);
+        k = n ? gz_rmsg_propose_encode(&pin, r.proposal + n, sizeof r.proposal - n) : 0;
+        CHECK(k > 0);
+        gz_rmsg_wr_init(&pw, r.proposal + n + k, sizeof r.proposal - n - k);
+        gz_rmsg_put(&pw, GZ_RMSG_SIG_TYPE, psig, 64);
+        CHECK(gz_rmsg_wr_ok(&pw));
+        r.proposal_len = (uint32_t)(n + k + pw.n);
+        memcpy(r.check_id, chk, 32);
+        r.attempt = 1;
+        CHECK(!gz_lobby_member_accepted(&s->lobby.m, r.check_id, r.attempt, NULL));
+        h = 9;
+        CHECK(e->cfg.signer.open(x, &r, &h) == 0 && h == 0 && RS_OPENS[1] == 0);
+    }
+    /* the key hook beside the round signer: a factory key only for a close's basis, which this lobby has none of;
+     * the contribution key alone (the rebuilt ack's) is given (review A of #329, L1) */
+    {
+        secp256k1_keypair kf, kk;
+        CHECK(gz_sg_keys(N[1].n, t.scope, d, &kf, &kk) == 0);
+        CHECK(gz_sg_keys(N[1].n, t.scope, d, NULL, &kk) == 1);
+    }
     /* a lock closes the gate: no factory key any more; the contribution key stays */
     CHECK(w_cmd(1, GZ_CMD_SIGNING_LOCK, NULL, 0) == 200);
     w_run(1000, 100);

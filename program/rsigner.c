@@ -50,6 +50,7 @@ static int rs_signer(gzp_rsigner_t *r)
         return 0;
     }
     r->on = 1;
+    r->gen++;                                        /* handles of the signer made before are refused from now */
     r->epoch = r->keys->epoch;
     r->frozen = r->keys->frozen;
     return 1;
@@ -154,6 +155,20 @@ static int rs_sign_msg(void *ctx, int host, uint32_t epoch, uint32_t index, cons
     return 1;
 }
 
+uint32_t gzp_rsigner_handle(const gzp_rsigner_t *r, gz_sg_round_t h)
+{
+    if (!r->on || h == 0 || h > 0xffffffu) return 0;
+    return (r->gen & 0xffu) << 24 | h;
+}
+
+int gzp_rsigner_round_of(const gzp_rsigner_t *r, uint32_t handle, gz_sg_round_t *h)
+{
+    *h = 0;
+    if (!r->on || (handle >> 24) != (r->gen & 0xffu) || !(handle & 0xffffffu)) return 0;   /* a signer made before */
+    *h = handle & 0xffffffu;
+    return 1;
+}
+
 static int rs_open(void *ctx, int host, uint32_t epoch, uint32_t index, const uint8_t scope[32],
                    const gz_node_round_open_t *in, uint32_t *handle)
 {
@@ -179,15 +194,20 @@ static int rs_open(void *ctx, int host, uint32_t epoch, uint32_t index, const ui
         gzp_log("round-signer-open-refused err=%d scope=%02x%02x%02x%02x", (int)e, scope[0], scope[1], scope[2], scope[3]);
         return 0;
     }
+    if (!(*handle = gzp_rsigner_handle(r, h))) {      /* past 24 bits: no handle to give, the round closed */
+        gz_sg_round_close(r->sg, h);
+        gzp_log("round-signer-open-refused err=handle scope=%02x%02x%02x%02x", scope[0], scope[1], scope[2], scope[3]);
+        return 0;
+    }
     gzp_log("round-signer-open scope=%02x%02x%02x%02x", scope[0], scope[1], scope[2], scope[3]);
-    *handle = h;
     return 1;
 }
 
 static int rs_nonce(void *ctx, uint32_t handle, uint16_t item, uint8_t pubnonce[66], uint8_t attest[64])
 {
     gzp_rsigner_t *r = ctx;
-    gz_sg_err_t e = r->on ? gz_sg_nonce(r->sg, handle, item, pubnonce, attest) : GZ_SG_E_ROUND;
+    gz_sg_round_t h;
+    gz_sg_err_t e = gzp_rsigner_round_of(r, handle, &h) ? gz_sg_nonce(r->sg, h, item, pubnonce, attest) : GZ_SG_E_ROUND;
     if (e == GZ_SG_OK) return 1;
     memset(pubnonce, 0, 66);
     memset(attest, 0, 64);
@@ -198,7 +218,8 @@ static int rs_nonce(void *ctx, uint32_t handle, uint16_t item, uint8_t pubnonce[
 static int rs_partial(void *ctx, uint32_t handle, uint16_t item, const uint8_t (*nonces)[66], uint8_t n, uint8_t psig[32])
 {
     gzp_rsigner_t *r = ctx;
-    gz_sg_err_t e = r->on ? gz_sg_partial(r->sg, handle, item, nonces, n, psig) : GZ_SG_E_ROUND;
+    gz_sg_round_t h;
+    gz_sg_err_t e = gzp_rsigner_round_of(r, handle, &h) ? gz_sg_partial(r->sg, h, item, nonces, n, psig) : GZ_SG_E_ROUND;
     if (e == GZ_SG_OK) return 1;
     memset(psig, 0, 32);
     gzp_log("round-signer-refused what=partial item=%u err=%d", (unsigned)item, (int)e);
@@ -208,7 +229,8 @@ static int rs_partial(void *ctx, uint32_t handle, uint16_t item, const uint8_t (
 static int rs_final(void *ctx, uint32_t handle, uint16_t item, const uint8_t sig[64])
 {
     gzp_rsigner_t *r = ctx;
-    gz_sg_err_t e = r->on ? gz_sg_round_final(r->sg, handle, item, sig) : GZ_SG_E_ROUND;
+    gz_sg_round_t h;
+    gz_sg_err_t e = gzp_rsigner_round_of(r, handle, &h) ? gz_sg_round_final(r->sg, h, item, sig) : GZ_SG_E_ROUND;
     if (e == GZ_SG_OK) return 1;
     gzp_log("round-signer-refused what=final item=%u err=%d", (unsigned)item, (int)e);
     return 0;
@@ -217,7 +239,8 @@ static int rs_final(void *ctx, uint32_t handle, uint16_t item, const uint8_t sig
 static void rs_close(void *ctx, uint32_t handle)
 {
     gzp_rsigner_t *r = ctx;
-    if (r->on) gz_sg_round_close(r->sg, handle);
+    gz_sg_round_t h;
+    if (gzp_rsigner_round_of(r, handle, &h)) gz_sg_round_close(r->sg, h);   /* never a round of a newer signer */
 }
 
 void gzp_rsigner_port(gzp_rsigner_t *r, gz_node_round_signer_t *out)

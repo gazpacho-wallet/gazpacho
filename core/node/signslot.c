@@ -206,9 +206,10 @@ static int sg_bd5(gz_node_t *c, int slot, const uint8_t scope[32], const uint8_t
 
 /* THE KEY HOOK. With the round signer set (gz_node_config_t.round_signer), the engine asks it for
  * cooperative-close rounds only (signing.h, close_on_keys): INTERIM until A1b moves the close to the
- * signer and this hook goes (D-s1a1b-13); and for the ack of a creation round whose partials an earlier
- * signer made (rebuilt_ack_on_keys): INTERIM until A4 (D-s1a1b-19). Without one, for every round (tests,
- * the simulator). */
+ * signer and this hook goes (D-s1a1b-13); and for the contribution key of the ack of a creation round
+ * read back at a start after its partials went out (rebuilt_ack_on_keys): INTERIM until A4
+ * (D-s1a1b-19). The hook itself then gives a factory key only for a scope with a close basis. Without
+ * one, for every round (tests, the simulator). */
 int gz_sg_keys(void *ctx, const uint8_t scope[32], const uint8_t *terms_digest, secp256k1_keypair *f,
                secp256k1_keypair *kc)
 {
@@ -223,6 +224,14 @@ int gz_sg_keys(void *ctx, const uint8_t scope[32], const uint8_t *terms_digest, 
         if (!gz_cl_scope_keys(c, scope, &host, &epoch, &index)) return 0;
     }
     if (!sg_keys_given(c, host, epoch)) return 0;
+    /* With the round signer set, a factory key only for a scope with a close basis (the cooperative close, until
+     * A1b): a creation round's factory key is the signer's alone, whatever the engine's routing asks (defence in
+     * depth; review A of #329, L1). The rebuilt ack (D-s1a1b-19) takes the contribution key only. */
+    if (f && c->cfg.round_signer.open) {
+        int bh;
+        uint32_t be, bi;
+        if (!gz_cl_scope_keys(c, scope, &bh, &be, &bi)) return 0;                      /* RULE-NODE:HOOK_FACTORY_CLOSE_ONLY */
+    }
     if (kc) {
         /* the host's long-term key, or the member's contribution key of the lobby */
         int got = host ? (c->cfg.keys.host_secret && c->cfg.keys.host_secret(c->cfg.keys.ctx, sec) == 1)
@@ -335,6 +344,7 @@ static int sgp_open(void *ctx, const gz_sign_round_t *r, uint32_t *handle)
         const gz_lobby_member_t *lm = &c->slots[slot].lobby.m;
         if (c->cfg.member_signing == GZ_MEMBER_SIGNING_AT_JOIN && !sg_gate_ok(c, slot, r->def.terms_digest))
             return 0;                                                                  /* RULE-NODE:PORT_OPEN_AT_JOIN */
+        memset(&h, 0, sizeof h);                      /* never an unset hand-off past this line (review A of #329, L3) */
         if (!gz_lobby_member_accepted(lm, r->check_id, r->attempt, &h)) return 0;     /* RULE-NODE:PORT_OPEN_ACCEPTED */
         gz_node_sign_conditions(&h, &cond);
         in.outer = h.outer; in.outer_len = h.outer_len; in.outer_sig = h.outer_sig;

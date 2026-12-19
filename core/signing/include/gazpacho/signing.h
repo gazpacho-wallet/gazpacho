@@ -564,9 +564,11 @@ typedef struct {
      * the close to the signer and removes this and the key hook. */
     uint8_t close_on_keys;
     /* INTERIM until A4 (D-s1a1b-19): 1, with close_on_keys, signs on the
-     * key hook the round_ack of a creation round whose own partials no open
-     * signer round made: one rebuilt at a start or after an unlock, after
-     * its partials went out. The signer keeps its rounds in memory only and
+     * key hook the round_ack of a creation round read back from the journal
+     * at a start after its partials went out (gz_sign_round_t.sg_rebuilt),
+     * and whose partials no signer round of this life made. Never a round
+     * of the running engine's: its signer round stays open while it may be
+     * acked (review of #329, H1). The signer keeps its rounds in memory only and
      * signs an ack only for a round whose partials it made (C6), so such a
      * member could never ack and the factory would wait on it (Slice 1
      * blocker C1). Its finals are verified by the engine as before; nothing
@@ -708,6 +710,9 @@ struct gz_sign_round {
                                        host's abort in Signed); memory only, as `reported` */
     uint32_t sg_handle;             /* the signer port's round (0: none open); memory only */
     uint8_t sg_partial;             /* that round made a partial of this party's; memory only */
+    uint8_t sg_rebuilt;             /* read back from the journal at a start with partials of this party's out
+                                       (round_partial_sigs): only such a round's ack may go to the key hook
+                                       (rebuilt_ack_on_keys); memory only */
 };
 
 /* Host: a round that left the full slots, compactly (GZ_SIGN_MAX_KEPT): what
