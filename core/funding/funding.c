@@ -1498,6 +1498,8 @@ static gz_status_t load_profile(gz_fund_t *f, gz_bytes_t s)
         return GZ_ERR_CORRUPT;
     if (pr.data[0] < 1 || pr.data[0] > 2 || memcmp(pin.data, BUILDER_PIN, 20) != 0 || gz_get_u32(ver.data) == 0)
         return GZ_ERR_CORRUPT;
+    /* solo-1: a version above this software's own needs newer software (journal.md 9.4): not loaded */
+    if (gz_get_u32(ver.data) > GZ_FUND_BUILDER_VERSION_MAX) return GZ_ERR_CORRUPT;      /* RULE:BUILDER_NEWER */
     return GZ_OK;
 }
 
@@ -2386,6 +2388,13 @@ static gz_status_t step_member(gz_fund_t *f, gz_fund_factory_t *x, gz_action_lis
         else
             return end_with(f, x, GZ_FUND_ST_LIVE_LATE, GZ_FUND_R_FUNDED_LATE, out);   /* RULE:LATE_LIVE */
         return end_with(f, x, GZ_FUND_ST_NOT_LIVE, GZ_FUND_R_NOT_LIVE, out);           /* RULE:LATE_NOT_LIVE */
+    }
+    /* A burial after the deadline, seen at the member's B but not yet at the engine's depth (above B,
+     * RULE:MEMBER_DEPTH): C11's LIVE here is its late branch's, judged without the seat. A late burial is
+     * the late branch's above, the seat first, once buried at the engine's depth; nothing before. */
+    if (v == GZ_C11_LIVE && c.buried_at > x->deadline) {                               /* RULE:LATE_AT_DEPTH */
+        *did = 0;
+        return GZ_OK;
     }
     if (v == GZ_C11_LIVE) return end_with(f, x, GZ_FUND_ST_LIVE, GZ_FUND_R_LIVE, out);
     if ((v == GZ_C11_ABANDONED || x->failed) && x->state == GZ_FUND_ST_ACKED && facts_back(f, x)) {   /* G-1 */

@@ -48,7 +48,8 @@ m25-no-shuffle ## core/tower/sched.c ## shuffle(first, n_first, &st);\n        s
 m25b-rung0-not-first ## core/tower/sched.c ## out = (want == 0 && x->l.target != GZ_TW_TARGET_SECOND) ? &first[n_first++] : &rest[n_rest++]; ## out = &first[n_first++];
 m26-stop-at-any-depth ## core/tower/sched.c ## if ((uint64_t)tip + 1 >= (uint64_t)sh + s->bury) { ## if (1) {
 m27-second-stage-unseen ## core/tower/sched.c ## else if (x->l.target == GZ_TW_TARGET_PAYMENT && is_second_stage(s, x, sp)) ## else if (0)
-m28-member-unseen ## core/tower/sched.c ## else if (pays_payout(x, sraw, sraw_len)) x->stop = GZ_TW_STOP_MEMBER; ## (void)sraw_len;
+# m28: its first NEW, "(void)sraw_len;", left the next "else" with no "if" and never compiled; the same fault, retargeted.
+m28-member-unseen ## core/tower/sched.c ## else if (pays_payout(x, sraw, sraw_len)) x->stop = GZ_TW_STOP_MEMBER; ## else if (0) x->stop = GZ_TW_STOP_MEMBER;
 m29-bad-blob-runs ## core/tower/sched.c ## x->stop = GZ_TW_STOP_BAD_RECORD;\n        x->check = GZ_TW_CHECK_EMPTY; ## x->check = GZ_TW_CHECK_EMPTY;
 m30-sibling-stop-ignored ## core/tower/sched.c ## if (x->l.target == GZ_TW_TARGET_SECOND && i > 0 && ## if (0 && i > 0 &&
 # the key file and the log (WTB-26, 5)

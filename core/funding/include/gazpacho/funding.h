@@ -157,6 +157,11 @@ _Static_assert(GZ_FUND_MAX_WATCHES <= GZ_NODE_FUNDING_WATCHES, "the funding engi
  * (u32), 12 the tip (u32). One per live factory, never replaced. */
 #define GZ_FUND_REC_PROFILE 0x00030008u
 #define GZ_FUND_BUILDER_VERSION 1u         /* Gazpacho's design-2 payout builder (core/tree/payout.c) */
+/* The highest builder version a start loads (journal.md 9.4; gz_tree.h's
+ * GZ_TREE_BUILDER_VERSION_MAX): a record above it is "this factory needs
+ * newer software", refused and nothing written. 2 until the solo tree's exit
+ * piece (solo-4) loads its version 3. */
+#define GZ_FUND_BUILDER_VERSION_MAX 2u
 /* funding_guard (journal.md 9; spec/exit.md C-9; register row 232), both roles: the live-funding guard's entry
  * for one Live factory, saved at each change. Fields: 2 scope (32), 4 the funding outpoint (36), 6 state (u8,
  * GZ_FUND_G_*), 8 the watched inputs (36 each, 1 or 2), 10 the burial depth (u32), 12 the tip (u32), 14 the
