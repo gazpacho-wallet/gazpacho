@@ -160,7 +160,7 @@ gz_rmsg_err_t gz_rmsg_fields(const uint8_t *records, size_t len, const gz_rmsg_f
 enum {
     P_ROUND_ID, P_CHECK_ID, P_PURPOSE, P_ATTEMPT, P_TERMS_VERSION, P_TERMS_DIGEST, P_FUNDING, P_AMOUNT,
     P_SCRIPT, P_FUNDING_TX, P_PARTICIPANTS, P_TIERS, P_END, P_ANCHORS, P_FEE, P_DELAY, P_HASHES,
-    P_FIXED, P_K, P_STEP, P_STATES, P_DIST, P_RANDOM, P_NONCES_DUE, P_SIGS_DUE, P_SPARE, P_SCRIPTS, P_CL_AMOUNTS, P_CL_SCRIPT,
+    P_FIXED, P_K, P_STEP, P_STATES, P_DIST, P_RANDOM, P_NONCES_DUE, P_SIGS_DUE, P_SPARE, P_LEAF, P_SLOTS, P_SCRIPTS, P_CL_AMOUNTS, P_CL_SCRIPT,
     P_CL_RATE, P_CL_ANSWERS, P_SIG, P_N
 };
 static const fld_t PROPOSE[P_N] = {
@@ -172,6 +172,7 @@ static const fld_t PROPOSE[P_N] = {
     {40, OPT, F_FIX, 2, 0, 0}, {42, OPT, F_FIX, 2, 0, 0}, {44, OPT, F_VAR, 0, 4 + 9, 4 + 255 * 43},
     {46, REQ, F_FIX, 32, 0, 0}, {48, REQ, F_FIX, 4, 0, 0}, {50, REQ, F_FIX, 4, 0, 0},
     {52, OPT, F_FIX, 1, 0, 0},
+    {54, OPT, F_FIX, 1, 0, 0}, {56, OPT, F_LIST, 1, 1, 1000},   /* solo-1: leaf_form, slot_kinds (7.2) */
     {64, OPT, F_LIST, 34, 1, GZ_RMSG_MAX_PAYOUT_SCRIPTS},
     {90, OPT, F_LIST, 8, 1, 1000}, {92, OPT, F_FIX, 34, 0, 0}, {94, OPT, F_FIX, 8, 0, 0}, {96, OPT, F_VAR, 0, 0, 1000000},
     {240, REQ, F_FIX, 64, 0, 0},
@@ -208,7 +209,8 @@ gz_rmsg_err_t gz_rmsg_propose_decode(const uint8_t *records, size_t len, gz_rmsg
             if (!g[CLOSE_FIELDS[i]].present) return GZ_RMSG_E_MISSING;
         for (size_t i = 0; i < NF(CREATION_FIELDS); i++)
             if (g[CREATION_FIELDS[i]].present) m->creation_records = 1;
-        if (g[P_DIST].present || g[P_SCRIPTS].present || g[P_SPARE].present) m->creation_records = 1;
+        if (g[P_DIST].present || g[P_SCRIPTS].present || g[P_SPARE].present || g[P_LEAF].present || g[P_SLOTS].present)
+            m->creation_records = 1;
     } else {
         /* every other purpose as before: the creation set required, the close profile an unknown even type */
         for (size_t i = 0; i < NF(CREATION_FIELDS); i++)
@@ -274,6 +276,13 @@ gz_rmsg_err_t gz_rmsg_propose_decode(const uint8_t *records, size_t len, gz_rmsg
      * on a rebuild, gz_tree_proposal_rule's, not the decoder's */
     p->has_spare_rule = (uint8_t)g[P_SPARE].present;
     p->spare_rule = g[P_SPARE].present ? g[P_SPARE].v[0] : 0;
+    /* records 54 and 56 (solo-1): any value; the member's check refuses them until the switch (solo-6),
+     * and a rebuild reads them through gz_tree_saved_form, not the decoder */
+    p->has_leaf_form = (uint8_t)g[P_LEAF].present;
+    p->leaf_form = g[P_LEAF].present ? g[P_LEAF].v[0] : 0;
+    p->has_slot_kinds = (uint8_t)g[P_SLOTS].present;
+    p->slot_kinds = g[P_SLOTS].present ? g[P_SLOTS].v : NULL;
+    p->n_slot_kinds = g[P_SLOTS].present ? g[P_SLOTS].len : 0;
     m->signed_len = signed_len;
     return GZ_RMSG_OK;
 }
@@ -287,7 +296,9 @@ size_t gz_rmsg_propose_encode(const gz_rmsg_propose_in_t *in, uint8_t *out, size
     if (!close && (!p->funding_tx || p->funding_tx_len < 60 || p->funding_tx_len > 100000)) return 0;
     if (close && (!in->close_amounts || !in->n_close_amounts || in->n_close_amounts > 1000 || !in->close_host_script ||
                   (in->close_answers_len && !in->close_answers) || in->close_answers_len > 1000000 || in->distribution || p->n_payout_scripts ||
-                  p->has_spare_rule)) return 0;
+                  p->has_spare_rule || p->has_leaf_form || p->has_slot_kinds)) return 0;
+    if (p->has_slot_kinds && (!p->slot_kinds || p->n_slot_kinds < 1 || p->n_slot_kinds > GZ_RMSG_MAX_PARTICIPANTS - 1 ||
+                              p->n_slot_kinds > 1000)) return 0;
     if (!p->participants || p->n_participants < 2 || p->n_participants > 1001) return 0;
     if (p->n_tiers < 1 || p->n_tiers > 8 || p->n_lstock_hashes > 4096 || (p->n_lstock_hashes && !in->lstock_hashes)) return 0;
     if (in->distribution && !distribution_ok(in->distribution, in->distribution_len)) return 0;
@@ -331,6 +342,8 @@ size_t gz_rmsg_propose_encode(const gz_rmsg_propose_in_t *in, uint8_t *out, size
     wr32(b, p->nonces_due_ms); gz_rmsg_put(&w, 48, b, 4);
     wr32(b, p->sigs_due_ms); gz_rmsg_put(&w, 50, b, 4);
     if (!close && p->has_spare_rule) gz_rmsg_put(&w, 52, &p->spare_rule, 1);
+    if (!close && p->has_leaf_form) gz_rmsg_put(&w, 54, &p->leaf_form, 1);
+    if (!close && p->has_slot_kinds) gz_rmsg_put(&w, 56, p->slot_kinds, p->n_slot_kinds);
     if (close) {
         gz_rmsg_put(&w, 90, in->close_amounts, 8 * in->n_close_amounts);
         gz_rmsg_put(&w, 92, in->close_host_script, 34);

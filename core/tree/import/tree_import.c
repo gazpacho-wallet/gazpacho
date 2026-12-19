@@ -78,16 +78,21 @@ void gz_tree_secp_crypto(secp256k1_context *ctx, gz_tree_crypto_t *out)
 
 /* ------------------------------------------------------------- the build */
 
-/* Capacity mode for spare rule 1: every member's capacity in->capacity, the
- * leaf stock S_min(R). 1 if the import took both. */
+/* Capacity mode. Spare rule 1: every member's capacity in->capacity, the
+ * leaf stock S_min(R). The solo tree's prefix check (signing-round.md 13a,
+ * solo-2): every capacity c' = c - 546 - fee(1) - fee(2) - 480, every leaf
+ * stock 546, so that the import's output into each one-member leaf pair is
+ * exactly the solo tree's channel of c (E1). 1 if the import took both. */
 static int set_capacities(factory_t *f, const gz_tree_build_in_t *in)
 {
-    uint64_t *caps, stock = gz_tree_spare_min(in->tree_feerate);
+    int solo = in->leaf_form == GZ_TREE_LEAF_FORM_SOLO;
+    uint64_t *caps, stock = solo ? GZ_TREE_DUST_SAT : gz_tree_spare_min(in->tree_feerate);
+    uint64_t cap = solo ? gz_tree_solo_import_capacity(in->capacity, in->tree_feerate) : in->capacity;
     int ok;
-    if (stock == GZ_TREE_FEE_INVALID) return 0;
+    if (stock == GZ_TREE_FEE_INVALID || cap == 0) return 0;
     caps = calloc(in->n_members, sizeof *caps);
     if (!caps) return 0;
-    for (uint32_t i = 0; i < in->n_members; i++) caps[i] = in->capacity;
+    for (uint32_t i = 0; i < in->n_members; i++) caps[i] = cap;
     ok = factory_set_member_capacities(f, caps, in->n_members) && factory_set_leaf_stock(f, stock);
     free(caps);
     return ok;
@@ -107,7 +112,10 @@ static gz_tree_i_err_t build_factory(secp256k1_context *ctx, const gz_tree_build
         || in->n_levels > GZ_TREE_MAX_LEVELS || in->n_members < 1 || in->n_members > GZ_TREE_MAX_MEMBERS
         || (in->profile != 0 && in->profile != GZ_TREE_PROFILE_INTERIM && in->profile != GZ_TREE_PROFILE_D2)
         || (in->spare_rule != GZ_TREE_SPARE_RULE_0
-            && (in->spare_rule != GZ_TREE_SPARE_RULE_1 || in->profile != GZ_TREE_PROFILE_D2)))
+            && (in->spare_rule != GZ_TREE_SPARE_RULE_1 || in->profile != GZ_TREE_PROFILE_D2))
+        || (in->leaf_form != GZ_TREE_LEAF_FORM_PAIR
+            && (in->leaf_form != GZ_TREE_LEAF_FORM_SOLO || in->profile != GZ_TREE_PROFILE_D2
+                || in->spare_rule != GZ_TREE_SPARE_RULE_0)))
         return GZ_TREE_I_ARGUMENT;
     n = (size_t)in->n_members + 1;
     pks = calloc(n, sizeof *pks);
@@ -144,7 +152,11 @@ static gz_tree_i_err_t build_factory(secp256k1_context *ctx, const gz_tree_build
      * every member's capacity c, every leaf's stock S_min(R); the tree is then
      * sized bottom-up and factory_build_tree refuses a funding output other
      * than the root's need. Both setters refuse a value out of range. */
-    if (in->spare_rule == GZ_TREE_SPARE_RULE_1 && !set_capacities(f, in)) { err = GZ_TREE_I_REFUSED; goto done; }
+    /* The solo tree's prefix check: the same capacity mode with c' and stock 546 (signing-round.md 13a). */
+    if ((in->spare_rule == GZ_TREE_SPARE_RULE_1 || in->leaf_form == GZ_TREE_LEAF_FORM_SOLO) && !set_capacities(f, in)) {
+        err = GZ_TREE_I_REFUSED;
+        goto done;
+    }
     /* A script that is not a 34-byte P2TR is refused here, and one that is
      * not the root's aggregate by factory_build_tree. */
     if (!factory_set_funding(f, in->funding_txid, in->funding_vout, in->funding_amount, in->funding_script, 34)) {
@@ -185,7 +197,8 @@ gz_tree_i_err_t gz_tree_import_capacity_funding(secp256k1_context *ctx, const gz
     *out = 0;
     if (!ctx || !in || !in->levels || !in->host_key || !in->member_keys || in->n_levels < 1
         || in->n_levels > GZ_TREE_MAX_LEVELS || in->n_members < 1 || in->n_members > GZ_TREE_MAX_MEMBERS
-        || in->profile != GZ_TREE_PROFILE_D2 || in->spare_rule != GZ_TREE_SPARE_RULE_1)
+        || in->profile != GZ_TREE_PROFILE_D2 || in->spare_rule != GZ_TREE_SPARE_RULE_1
+        || in->leaf_form != GZ_TREE_LEAF_FORM_PAIR)
         return GZ_TREE_I_ARGUMENT;
     n = (size_t)in->n_members + 1;
     pks = calloc(n, sizeof *pks);
@@ -285,8 +298,14 @@ gz_tree_i_err_t gz_tree_import_distribution(secp256k1_context *ctx, const gz_tre
      * capacity c + its leaf's whole stock (K = 1) + an equal share of the
      * rest, the remainder and the anchor on output 0. Every leaf's stock is
      * the same S_min(R), so that is the rules' split (payout.c: each channel
-     * output + an equal share), compared byte for byte below. */
-    if ((f->member_capacity != NULL) != (in->spare_rule == GZ_TREE_SPARE_RULE_1)) goto done;
+     * output + an equal share), compared byte for byte below.
+     * The solo tree (solo-2): the same capacity branch, each c' + 546 + an
+     * equal share. c' + 546 is c less the same constant for every member, so
+     * the shares and the remainder are the solo tree's c + an equal share
+     * (exit.md 3.1a), compared byte for byte likewise (E1). */
+    if ((f->member_capacity != NULL)
+        != (in->spare_rule == GZ_TREE_SPARE_RULE_1 || in->leaf_form == GZ_TREE_LEAF_FORM_SOLO))
+        goto done;
     if (factory_compute_distribution_outputs_balanced(f, outs, n, factory_distribution_fee(f, n), NULL, 0) != n)
         goto done;
     /* The member's payout script in place of the import's factory-key script. */
