@@ -110,3 +110,14 @@ node_mem_not_wiped	program/executor.c	    if (ex->node) OPENSSL_cleanse(ex->node
 sign_mem_not_wiped	program/executor.c	    if (ex->sign_mem) OPENSSL_cleanse(ex->sign_mem, gz_node_sign_size());	    (void)0;
 # --- program/store_unlock.c: the delay from the clock in ms (2026-12-15, found in PR 262)
 rearm_whole_second	program/store_unlock.c	    gz_sc_attempts_rearm_ms(&a, ms(now_ms));	    gz_sc_attempts_rearm_ms(&a, secs(now_ms) * 1000u);
+# --- Triage, 2026-12-18, of the survivors of the nightly mutation run of 2026-12-16:
+#   equivalent in the program: wrong_not_counted and wrong_not_counted_check.
+#     Both are on gzp_wallet_finish's path for a wrong passphrase that was not
+#     counted before its check (k->precounted == 0). gzp_wallet_begin counts
+#     every UNLOCK, START_AS_RESTORE, CHECK, REVEAL and WORDS_CHECK durably
+#     before the check (precount), or refuses it there (BUSY or
+#     STORAGE_FAILED, never WRONG), unless READ_ONLY_UNLOCK(w), which is 0
+#     outside GZP_TEST_BUILD: the release program never takes these branches,
+#     and its wrong passphrases are counted by precount (precount_skipped is
+#     killed by program_unlock). Only gazpacho-test's --test-dump-journal
+#     (keys_only) reaches them, a reading tool of the tests.
