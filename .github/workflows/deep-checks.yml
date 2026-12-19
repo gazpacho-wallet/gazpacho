@@ -93,7 +93,9 @@ on:
         type: string
   schedule:
     - cron: "17 5 * * *"   # due 05:17 UTC; often started hours late (see "Runners" above)
+  # Drafts run nothing; marking one ready runs it (owner, 2026-12-18).
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - .github/workflows/deep-checks.yml
       - tools/deep-checks.py
@@ -131,6 +133,8 @@ concurrency:
 jobs:
   plan:
     name: plan
+    # a draft: no plan, so every later job (each reads the plan) skips too
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     # The queue (up to 4 h 30 min; not the nightly run) or the nightly run's
     # merge-queue wait (up to 60 min), within GitHub's 6 h per job.
