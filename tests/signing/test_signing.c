@@ -1029,7 +1029,29 @@ static void test_definitions(int print)
  * round (Active, then Unfinished with why host abort) and its one Retry outcome. Re-pinned for #137's
  * round 3: a member's round_completed carries field 12, the leaf depth its ack was judged with; with that
  * field's writes disabled, every scenario gives its earlier pin again (golden-print on the build server). */
-#ifdef W_SIGNER_PORT
+#if defined(W_SIGNER_PORT) && defined(W_ROUTE)
+/* The routing build (close_on_keys and rebuilt_ack_on_keys, as the node sets them; INTERIM): the port's pins,
+ * but for the three scenarios that restart a member after its partials, whose ack goes to the key hook
+ * (D-s1a1b-19; "test_signing_route golden-print"). */
+static const uint64_t SC_KNOWN[N_SCENARIOS] = {
+    0x1ee7a412894b5c6dull, /* honest-1 */
+    0x74107f1d7c5437f1ull, /* honest-2 */
+    0x27cd96b855a94e07ull, /* duplicates */
+    0x12bf8c82a6c03b09ull, /* member-restart-nonces */
+    0xcbb385a30a727807ull, /* member-restart-signed: its ack, of a round rebuilt after its partials, by the key hook */
+    0x6f8be4e42027f29cull, /* tier-abort */
+    0x3a38f39fda94940eull, /* host-restarts */
+    0x62e9fb4517f21effull, /* timers */
+    0x848d7587d0285f54ull, /* host-faults */
+    0x9eff60e56d397532ull, /* member-faults */
+    0x841567421ce5df4aull, /* proposals */
+    0x12e08d122159a0b6ull, /* journal */
+    0xaec93c7fb62ddce5ull, /* edges */
+    0xd431a6b5f4c5e64full, /* reconnect */
+    0x088ca7390fac6d56ull, /* records */
+    0xe8eddca1cd771727ull, /* exposure */
+};
+#elif defined(W_SIGNER_PORT)
 /* The same scenarios on the signer port, pinned apart ("test_signing_port golden-print"): every nonce and
  * signature is the stand-in signer's, from its own generator. */
 static const uint64_t SC_KNOWN[N_SCENARIOS] = {
@@ -4000,6 +4022,19 @@ static void test_port_init(void)
     CHECK(gz_sign_init(&e, &c, &ports, 7) == GZ_OK);                      /* the key hook alone */
     gz_sst_port(s, &c.signer); c.signer.open = NULL;
     CHECK(gz_sign_init(&e, &c, &ports, 7) == GZ_ERR_ARGUMENT);            /* the key hook with half a port */
+    /* routing by purpose (close_on_keys, INTERIM until A1b): only with the whole port and the key hook */
+    gz_sst_port(s, &c.signer); c.close_on_keys = 1;
+    CHECK(gz_sign_init(&e, &c, &ports, 7) == GZ_OK);                      /* both */
+    c.keys = NULL;
+    CHECK(gz_sign_init(&e, &c, &ports, 7) == GZ_ERR_ARGUMENT);            /* the port alone */
+    c.keys = w_key_hook; memset(&c.signer, 0, sizeof c.signer);
+    CHECK(gz_sign_init(&e, &c, &ports, 7) == GZ_ERR_ARGUMENT);            /* the key hook alone */
+    /* the rebuilt round's ack on the key hook (rebuilt_ack_on_keys, INTERIM until A4): only with close_on_keys */
+    gz_sst_port(s, &c.signer); c.close_on_keys = 1; c.rebuilt_ack_on_keys = 1;
+    CHECK(gz_sign_init(&e, &c, &ports, 7) == GZ_OK);
+    c.close_on_keys = 0;
+    CHECK(gz_sign_init(&e, &c, &ports, 7) == GZ_ERR_ARGUMENT);
+    c.rebuilt_ack_on_keys = 0;
     gz_sign_wipe(&e);
     gz_sst_free(s);
 }
@@ -4155,19 +4190,41 @@ int main(int argc, char **argv)
     SECTION("golden", test_golden(0));
     SECTION("model", test_model(g_quick > 1 ? 4 : g_quick ? 20 : 120));
     SECTION("faults", test_faults());
+    unsigned long hook0 = W_KEY_HOOK_CALLS;
     SECTION("honest", test_honest());
+    unsigned long hook_honest = W_KEY_HOOK_CALLS - hook0;
     SECTION("t1", test_t1());
+    hook0 = W_KEY_HOOK_CALLS;
     SECTION("crashes", test_crashes());
+    unsigned long hook_crashes = W_KEY_HOOK_CALLS - hook0, hook_port = 0;
     SECTION("restores", test_restores());
     SECTION("g1", (test_g1_payouts_signed(), test_g1_one_more_refused(), test_g1_reserve_refused()));
     SECTION("g2", (test_g2_honest(), test_g2_withheld_payout(), test_g2_not_held(), test_g2_host_release_order(),
                    test_g2_member_release_order()));
 #ifdef W_SIGNER_PORT
+    hook0 = W_KEY_HOOK_CALLS;
     SECTION("port", (test_port_init(), test_port_honest(), test_port_refused(), test_port_faults(), test_port_own_key()));
+    hook_port = W_KEY_HOOK_CALLS - hook0;
 #endif
     SECTION("errors", (test_errors(), test_eviction_order(), test_restart_keeps_unfinished(), test_handoff_calls(), test_key_gone_mid_round(), test_abort_blame(), test_result_foreign_item(), test_proposal_scope(),
                        test_blame_across_attempts(), test_deadline_abort(), test_proposal_too_long(), test_ack_signature(), test_acked_attempt_abandoned(), test_h11_member(), test_h11_unfinished(), test_h11_unparsable_inputs(), test_other_tree_on_unresolved(), test_released(), test_host_abort_after_partials(),
                        test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_revived_round_funding(), test_h11_same_tx(), test_h11_same_tx_unresolved(), test_h11_at_signing(), test_ack_depth_saved(), test_h11_shared_input_settled(), test_archive_past_max(), test_h11_archived(), test_drop_scope_keeps_state(), test_funding_inputs_cap(), test_no_attempt_after_abandoned(), test_watch_budget_place(), test_ack_depth_field(), test_partials_missing(), test_sets_saved(), test_many_rounds(g_quick ? 60 : 1000)));
+#ifdef W_ROUTE
+    /* Routing by purpose: every round of these sections is a creation round, so with the key hook set
+     * beside the port it signs through the port (signing.h, close_on_keys). The one exception is the ack of
+     * a round rebuilt at a start after its partials went out, which the signer would refuse (C6) and which
+     * goes to the hook (rebuilt_ack_on_keys, D-s1a1b-19): never in an honest run or the port section, a
+     * contribution key only, and the stand-in never refused an ack. The crashes section has such acks
+     * (33 in a full run). */
+    printf("  key hook calls: %lu (honest %lu, crashes %lu, port %lu; factory keys %lu), acks refused: %llu\n",
+           W_KEY_HOOK_CALLS, hook_honest, hook_crashes, hook_port, W_KEY_HOOK_FACTORY,
+           (unsigned long long)w_acks_refused());
+    CHECK(hook_honest == 0 && hook_port == 0 && W_KEY_HOOK_FACTORY == 0 && w_acks_refused() == 0);
+    CHECK(w_port_total() > 0 || !strcmp(only, "decoders"));          /* the decoders make no engine */
+    if (!g_quick && (!*only || !strcmp(only, "crashes"))) CHECK(hook_crashes > 0);   /* quick runs reach none */
+#else
+    (void)hook_honest; (void)hook_crashes; (void)hook_port;
+#endif
     printf("  illegal-argument callbacks: %d\n", g_illegal);
     CHECK(g_illegal == 0);
     if (g_ctx) secp256k1_context_destroy(g_ctx);

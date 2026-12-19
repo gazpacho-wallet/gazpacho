@@ -7,6 +7,10 @@
  * outlives it; a slot is registered once and dropped with its lobby; a ready the signer refuses gives no
  * signature.
  *
+ * The node's round signer (gzp_rsigner_port; step 2): keys are the slot's own, registered at their first use and
+ * again after a drop, never under another pair for the same lobby, never for the other role; a round the signer
+ * does not open gets no handle; a nonce, partial or final for no open round is refused with nothing written.
+ *
  * Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. */
 #include <stdlib.h>
 #include <string.h>
@@ -70,13 +74,13 @@ int main(void)
     memset(&h, 0, sizeof h);
 
     /* a host signs no ready: refused before any signer is made */
-    gzp_rsigner_start(&h, test_ctx(), &KEYS, 1);
+    gzp_rsigner_start(&h, test_ctx(), &KEYS, 1, NULL);
     memset(sig, 0x55, sizeof sig);
     CHECK(gzp_rsigner_ready(&h, 0, 1, a, bad_ready, sizeof bad_ready, sig) == 0 && zero64(sig) && !h.on);
     gzp_rsigner_end(&h);
 
     /* a member: nothing made before the first ready */
-    gzp_rsigner_start(&r, test_ctx(), &KEYS, 0);
+    gzp_rsigner_start(&r, test_ctx(), &KEYS, 0, NULL);
     CHECK(!r.on && !held(&r, a));
     /* a ready the signer refuses (P-2): no signature, but the lobby's slot is registered */
     memset(sig, 0x55, sizeof sig);
@@ -107,14 +111,71 @@ int main(void)
     CHECK(gzp_rsigner_ready(&r, 8, 3, b, bad_ready, sizeof bad_ready, sig) == 0);
     CHECK(r.on && r.epoch == 8 && !held(&r, a) && held(&r, b));
     /* a new incarnation while the signer is on: every byte of the old one wiped first */
-    gzp_rsigner_start(&r, test_ctx(), &KEYS, 0);
+    gzp_rsigner_start(&r, test_ctx(), &KEYS, 0, NULL);
     CHECK(!r.on && r.sg && zeroed(r.sg, gz_signer_size()) && !held(&r, b));
     CHECK(gzp_rsigner_ready(&r, 8, 3, b, bad_ready, sizeof bad_ready, sig) == 0 && r.on && held(&r, b));
+
+    /* the node's round signer: a member's keys are its slot's own pair, registered at the first use */
+    {
+        gz_node_round_signer_t p;
+        gz_node_round_open_t in;
+        static gz_sign_def_t def;
+        uint8_t c[33], f[33], c2[33], f2[33], hp[33], nonce[66], att[64], psig[32], ns[2][66];
+        uint32_t hd = 5;
+        static const uint8_t recs[] = {0x02, 0x01, 0x07};
+        gzp_rsigner_port(&r, &p);
+        CHECK(p.pubs && p.sign_msg && p.open && p.nonce && p.partial && p.final && p.close && p.ctx == &r);
+        CHECK(p.pubs(p.ctx, 0, 8, 5, a, c, f) == 1 && held(&r, a) && memcmp(c, f, 33) != 0);
+        CHECK(p.pubs(p.ctx, 0, 8, 5, a, c2, NULL) == 1 && !memcmp(c, c2, 33));            /* the same slot again */
+        memset(c2, 0x55, 33); memset(f2, 0x55, 33);
+        CHECK(p.pubs(p.ctx, 0, 8, 7, a, c2, f2) == 0);                                      /* another pair: refused */
+        CHECK(!memcmp(c2, (const uint8_t[33]){0}, 33) && !memcmp(f2, (const uint8_t[33]){0}, 33));
+        CHECK(p.pubs(p.ctx, 1, 8, 5, a, c2, f2) == 0);                                      /* the host's role: refused */
+        /* a member's round envelope (kind 78, not decoded until A1b) by the slot's contribution key */
+        CHECK(p.sign_msg(p.ctx, 0, 8, 5, a, 78, recs, sizeof recs, sig) == 1 && !zero64(sig));
+        CHECK(p.sign_msg(p.ctx, 1, 8, 5, a, 78, recs, sizeof recs, sig) == 0 && zero64(sig));
+        /* the signer's own refusal: a round_ack (kind 76) of no round it made partials for (C6) */
+        memset(sig, 0x55, 64);
+        CHECK(p.sign_msg(p.ctx, 0, 8, 5, a, 76, recs, sizeof recs, sig) == 0 && zero64(sig));
+        /* dropped with its lobby, registered again at the next use: the same keys */
+        gzp_rsigner_drop(&r, a);
+        CHECK(!held(&r, a) && p.pubs(p.ctx, 0, 8, 5, a, c2, f2) == 1 && !memcmp(c, c2, 33) && !memcmp(f, f2, 33) &&
+              held(&r, a));
+        /* a round the signer does not open (no proposal of it): no handle */
+        memset(&in, 0, sizeof in);
+        in.propose = recs; in.propose_len = sizeof recs;
+        in.outer = recs; in.outer_len = sizeof recs; in.outer_sig = sig;
+        in.current = recs; in.current_len = sizeof recs; in.current_sig = sig;
+        def.purpose = 1;
+        in.def = &def; in.round_id = recs; in.host_random = recs;
+        CHECK(p.open(p.ctx, 0, 8, 5, a, &in, &hd) == 0 && hd == 0);
+        CHECK(p.open(p.ctx, 1, 8, 5, a, &in, &hd) == 0 && hd == 0);
+        /* nothing for a handle the signer never gave */
+        memset(nonce, 0x55, sizeof nonce); memset(att, 0x55, sizeof att); memset(psig, 0x55, sizeof psig);
+        memset(ns, 2, sizeof ns);
+        CHECK(p.nonce(p.ctx, 77, 0, nonce, att) == 0 && zero64(att) && zero64(nonce) && !nonce[64] && !nonce[65]);
+        CHECK(p.partial(p.ctx, 77, 0, (const uint8_t(*)[66])ns, 2, psig) == 0 && !memcmp(psig, (const uint8_t[32]){0}, 32));
+        CHECK(p.final(p.ctx, 77, 0, sig) == 0);
+        p.close(p.ctx, 77);
+        /* a host's: its long-term key as the contribution key, and the lobby's own factory key */
+        gzp_rsigner_start(&h, test_ctx(), &KEYS, 1, NULL);
+        gzp_rsigner_port(&h, &p);
+        /* no signer made yet: refused, every output zero */
+        memset(nonce, 0x55, sizeof nonce); memset(att, 0x55, sizeof att); memset(psig, 0x55, sizeof psig);
+        CHECK(!h.on && p.nonce(p.ctx, 1, 0, nonce, att) == 0 && zero64(att) && zero64(nonce) && !nonce[64] && !nonce[65]);
+        CHECK(p.partial(p.ctx, 1, 0, (const uint8_t(*)[66])ns, 2, psig) == 0 && !memcmp(psig, (const uint8_t[32]){0}, 32));
+        CHECK(p.final(p.ctx, 1, 0, sig) == 0 && !h.on);
+        CHECK(p.pubs(p.ctx, 0, 8, 5, b, c, f) == 0 && !h.on);                               /* a member's role: refused */
+        CHECK(p.pubs(p.ctx, 1, 8, 5, b, c, f) == 1 && h.on);
+        CHECK(gz_sg_host_pub(h.sg, hp) == GZ_SG_OK && !memcmp(c, hp, 33) && memcmp(f, hp, 33) != 0);
+        CHECK(p.sign_msg(p.ctx, 1, 8, 5, b, 30, recs, sizeof recs, sig) == 1 && !zero64(sig));   /* a host's kind */
+        gzp_rsigner_end(&h);
+    }
 
     /* the incarnation ends: wiped; a new one starts with nothing */
     gzp_rsigner_end(&r);
     CHECK(!r.on && zeroed(r.sg, gz_signer_size()));
-    gzp_rsigner_start(&r, test_ctx(), &KEYS, 0);
+    gzp_rsigner_start(&r, test_ctx(), &KEYS, 0, NULL);
     CHECK(!r.on && !held(&r, a));
     gzp_rsigner_end(&r);
     free(r.sg);

@@ -159,19 +159,10 @@ static int sg_scope_keys(const gz_node_t *c, const uint8_t scope[32], int *host,
 
 /* ---- the engine's hooks ------------------------------------------------------- */
 
-int gz_sg_keys(void *ctx, const uint8_t scope[32], const uint8_t *terms_digest, secp256k1_keypair *f,
-               secp256k1_keypair *kc)
+/* Whether this node gives a key of (host, epoch) at all, the key hook and the round signer alike: its own
+ * role, and BD2's epoch rules. */
+static int sg_keys_given(const gz_node_t *c, int host, uint32_t epoch)
 {
-    gz_node_t *c = ctx;
-    const secp256k1_context *secp = c->cfg.secp;
-    uint8_t sec[32];
-    uint32_t epoch, index;
-    int host, slot, ok = 1;
-    if (!sg_scope_keys(c, scope, &host, &epoch, &index, &slot)) {
-        /* a close of a factory whose lobby has left memory: the keys its basis names (closeslot.c) */
-        slot = -1;
-        if (!gz_cl_scope_keys(c, scope, &host, &epoch, &index)) return 0;
-    }
     if (host != (c->cfg.host != 0)) return 0;
     /* BD2 (review A of #98, M1; review A of #115, H1): a member's keys of an older epoch than the node's are
      * never given, for a slot or an ended lobby's entry alike: nothing is derived under a saved epoch that a
@@ -188,6 +179,50 @@ int gz_sg_keys(void *ctx, const uint8_t scope[32], const uint8_t *terms_digest, 
         /* ... and none before the restore batch has drawn the new epoch. */
         if (c->restored && !c->resume_restore_done) return 0;                          /* RULE-NODE:KEYS_NOT_BEFORE_RESTORE */
     }
+    return 1;
+}
+
+/* AT_JOIN (composite-node.md 12.2): a member's factory key only while its lobby's gate is open for exactly
+ * the round's terms digest, the one the person's ready opened it for. */
+static int sg_gate_ok(const gz_node_t *c, int slot, const uint8_t *terms_digest)
+{
+    const slot_t *s = slot >= 0 ? &c->slots[slot] : NULL;
+    return s && s->gate_have && terms_digest && sg_same(terms_digest, s->gate_digest, 32);
+}
+
+/* BD5 (messages.md 6.4, signing-round.md 2): a member's factory key derived now must be the seat's saved
+ * one (seat_key). A different one (another seed or passphrase than at the first ready) gives no key: the
+ * engine aborts with reason 12 before any nonce, the lobby keeps the seat (a Retry), and the person is told
+ * plainly, once per derivation. 1 if `pub` may be used. */
+static int sg_bd5(gz_node_t *c, int slot, const uint8_t scope[32], const uint8_t pub[33])
+{
+    if (slot < 0 || !c->slots[slot].lobby.m.seat_key_saved) return 1;
+    if (sg_same(pub, c->slots[slot].lobby.m.factory_key, 33)) return 1;                /* RULE-NODE:BD5_SEAT_KEY */
+    c->slots[slot].bd5_mismatch = 1;              /* the seat is unreadied after this step (B of #98, L-2) */
+    if (c->sg_out && c->sg_line_st == GZ_OK)
+        c->sg_line_st = sg_line(c, c->sg_out, "attention factory-key-mismatch", scope, NULL, " reason=", 12, NULL, 0);
+    return 0;
+}
+
+/* THE KEY HOOK. With the round signer set (gz_node_config_t.round_signer), the engine asks it for
+ * cooperative-close rounds only (signing.h, close_on_keys): INTERIM until A1b moves the close to the
+ * signer and this hook goes (D-s1a1b-13); and for the ack of a creation round whose partials an earlier
+ * signer made (rebuilt_ack_on_keys): INTERIM until A4 (D-s1a1b-19). Without one, for every round (tests,
+ * the simulator). */
+int gz_sg_keys(void *ctx, const uint8_t scope[32], const uint8_t *terms_digest, secp256k1_keypair *f,
+               secp256k1_keypair *kc)
+{
+    gz_node_t *c = ctx;
+    const secp256k1_context *secp = c->cfg.secp;
+    uint8_t sec[32];
+    uint32_t epoch, index;
+    int host, slot, ok = 1;
+    if (!sg_scope_keys(c, scope, &host, &epoch, &index, &slot)) {
+        /* a close of a factory whose lobby has left memory: the keys its basis names (closeslot.c) */
+        slot = -1;
+        if (!gz_cl_scope_keys(c, scope, &host, &epoch, &index)) return 0;
+    }
+    if (!sg_keys_given(c, host, epoch)) return 0;
     if (kc) {
         /* the host's long-term key, or the member's contribution key of the lobby */
         int got = host ? (c->cfg.keys.host_secret && c->cfg.keys.host_secret(c->cfg.keys.ctx, sec) == 1)
@@ -198,34 +233,143 @@ int gz_sg_keys(void *ctx, const uint8_t scope[32], const uint8_t *terms_digest, 
     if (ok && f) {
         if (!host && c->cfg.member_signing == GZ_MEMBER_SIGNING_AT_JOIN) {
             /* AT_JOIN: only the scoped secret the person's ready made, and only for its digest. */
-            const slot_t *s = slot >= 0 ? &c->slots[slot] : NULL;
-            ok = s && s->gate_have && terms_digest && sg_same(terms_digest, s->gate_digest, 32) &&     /* RULE-NODE:AT_JOIN_SCOPED */
-                 secp256k1_keypair_create(secp, f, s->gate_secret);
+            ok = sg_gate_ok(c, slot, terms_digest) &&                                    /* RULE-NODE:AT_JOIN_SCOPED */
+                 secp256k1_keypair_create(secp, f, c->slots[slot].gate_secret);
         } else {
             ok = c->cfg.keys.secret && c->cfg.keys.secret(c->cfg.keys.ctx, epoch, index + 1, sec) == 1 &&
                  secp256k1_keypair_create(secp, f, sec);
             sg_wipe(sec, sizeof sec);
         }
-        /* BD5 (messages.md 6.4, signing-round.md 2): the factory key derived now must be the seat's saved
-         * one (seat_key). A different one (another seed or passphrase than at the first ready) gives no key:
-         * the engine aborts with reason 12 before any nonce, the lobby keeps the seat (a Retry), and the
-         * person is told plainly, once per derivation. */
+        /* BD5: the seat's saved factory key (sg_bd5) */
         if (ok && !host && slot >= 0 && c->slots[slot].lobby.m.seat_key_saved) {
             secp256k1_pubkey pk;
             uint8_t pub[33];
             size_t pl = sizeof pub;
             ok = secp256k1_keypair_pub(secp, &pk, f) && secp256k1_ec_pubkey_serialize(secp, pub, &pl, &pk, SECP256K1_EC_COMPRESSED) &&
-                 sg_same(pub, c->slots[slot].lobby.m.factory_key, 33);                     /* RULE-NODE:BD5_SEAT_KEY */
-            if (!ok) {
-                memset(f, 0, sizeof *f);
-                c->slots[slot].bd5_mismatch = 1;              /* the seat is unreadied after this step (B of #98, L-2) */
-                if (c->sg_out && c->sg_line_st == GZ_OK)
-                    c->sg_line_st = sg_line(c, c->sg_out, "attention factory-key-mismatch", scope, NULL,
-                                            " reason=", 12, NULL, 0);
-            }
+                 sg_bd5(c, slot, scope, pub);
+            if (!ok) memset(f, 0, sizeof *f);
         }
     }
     return ok;
+}
+
+/* ---- the engine's signer port, filled from the round signer (S1-A A1a part 2, step 2) ---- */
+
+/* The lobby of a creation round's scope (open, or an ended lobby's keyed entry) and its keys, under the same
+ * rules as the key hook (sg_keys_given). Never a close's basis (gz_cl_scope_keys): closes stay on the key
+ * hook until A1b. */
+static int sgp_scope(const gz_node_t *c, const uint8_t scope[32], int *host, uint32_t *epoch, uint32_t *index, int *slot)
+{
+    return sg_scope_keys(c, scope, host, epoch, index, slot) && sg_keys_given(c, *host, *epoch);   /* RULE-NODE:PORT_KEYS_GIVEN */
+}
+
+static int sgp_pubs(void *ctx, const uint8_t scope[32], const uint8_t *terms_digest, uint8_t contribution[33],
+                    uint8_t *factory)
+{
+    gz_node_t *c = ctx;
+    const gz_node_round_signer_t *p = &c->cfg.round_signer;
+    uint32_t epoch, index;
+    int host, slot, ok;
+    memset(contribution, 0, 33);
+    if (factory) memset(factory, 0, 33);
+    if (!sgp_scope(c, scope, &host, &epoch, &index, &slot)) return 0;
+    /* AT_JOIN: the factory key only for the terms the person's ready opened the gate for, as the key hook */
+    if (factory && !host && c->cfg.member_signing == GZ_MEMBER_SIGNING_AT_JOIN && !sg_gate_ok(c, slot, terms_digest))
+        return 0;                                                                      /* RULE-NODE:PORT_AT_JOIN_SCOPED */
+    ok = p->pubs(p->ctx, host, epoch, index, scope, contribution, factory) == 1 &&
+         (!factory || host || sg_bd5(c, slot, scope, factory));                       /* RULE-NODE:PORT_BD5 */
+    if (!ok) {
+        memset(contribution, 0, 33);
+        if (factory) memset(factory, 0, 33);
+    }
+    return ok;
+}
+
+static int sgp_sign_msg(void *ctx, const uint8_t scope[32], uint16_t kind, const uint8_t *records, size_t len, uint8_t sig[64])
+{
+    gz_node_t *c = ctx;
+    const gz_node_round_signer_t *p = &c->cfg.round_signer;
+    uint32_t epoch, index;
+    int host, slot;
+    memset(sig, 0, 64);
+    if (!sgp_scope(c, scope, &host, &epoch, &index, &slot)) return 0;
+    if (p->sign_msg(p->ctx, host, epoch, index, scope, kind, records, len, sig) == 1) return 1;
+    memset(sig, 0, 64);
+    return 0;
+}
+
+/* A creation round, opened in the signer with what it checks it against: the lobby's own terms records and
+ * signatures (a member's: those its lobby accepted this check and attempt under, the same the member's own
+ * checks used), the proposal's bytes and host random value, and a member's tip, conditions and payout index.
+ * Refused without its open lobby, or, under AT_JOIN, with the gate closed for the round's terms. */
+static int sgp_open(void *ctx, const gz_sign_round_t *r, uint32_t *handle)
+{
+    gz_node_t *c = ctx;
+    const gz_node_round_signer_t *p = &c->cfg.round_signer;
+    gz_node_round_open_t in;
+    gz_lobby_handoff_t h;
+    gz_tree_conditions_t cond;
+    gz_rmsg_propose_t *m = &((sg_mem_t *)c->cfg.sign_mem)->open_prop;
+    const uint8_t *scope, *recs;
+    size_t rl;
+    uint16_t kind;
+    uint32_t epoch, index;
+    int host, slot;
+    *handle = 0;
+    if (r->def.purpose != GZ_SIGN_PURPOSE_CREATION) return 0;                          /* RULE-NODE:PORT_CREATION_ONLY */
+    if (!sgp_scope(c, r->def.outer_digest, &host, &epoch, &index, &slot) || slot < 0) return 0;   /* RULE-NODE:PORT_OPEN_LOBBY */
+    if (gz_rmsg_open(r->proposal, r->proposal_len, &kind, &scope, &recs, &rl) != GZ_RMSG_OK || kind != GZ_SIGN_MSG_PROPOSE ||
+        gz_rmsg_propose_decode(recs, rl, m) != GZ_RMSG_OK)
+        return 0;
+    memset(&in, 0, sizeof in);
+    in.propose = r->proposal; in.propose_len = r->proposal_len;
+    in.def = &r->def;
+    in.round_id = r->id;
+    in.host_random = m->host_random;
+    in.round = r;
+    if (host) {
+        const gz_lobby_host_t *lh = &c->slots[slot].lobby.h;
+        in.outer = lh->outer; in.outer_len = lh->outer_len; in.outer_sig = lh->outer_sig;
+        in.current = lh->current; in.current_len = lh->current_len; in.current_sig = lh->current_sig;
+    } else {
+        const gz_lobby_member_t *lm = &c->slots[slot].lobby.m;
+        if (c->cfg.member_signing == GZ_MEMBER_SIGNING_AT_JOIN && !sg_gate_ok(c, slot, r->def.terms_digest))
+            return 0;                                                                  /* RULE-NODE:PORT_OPEN_AT_JOIN */
+        if (!gz_lobby_member_accepted(lm, r->check_id, r->attempt, &h)) return 0;     /* RULE-NODE:PORT_OPEN_ACCEPTED */
+        gz_node_sign_conditions(&h, &cond);
+        in.outer = h.outer; in.outer_len = h.outer_len; in.outer_sig = h.outer_sig;
+        in.current = h.current; in.current_len = h.current_len; in.current_sig = h.current_sig;
+        in.tip = c->tip;
+        in.cond = &cond;
+        in.payout_index = lm->payout_index;
+    }
+    if (p->open(p->ctx, host, epoch, index, r->def.outer_digest, &in, handle) == 1 && *handle) return 1;
+    *handle = 0;
+    return 0;
+}
+
+static int sgp_nonce(void *ctx, uint32_t handle, uint16_t item, uint8_t pubnonce[66], uint8_t attest[64])
+{
+    const gz_node_round_signer_t *p = &((gz_node_t *)ctx)->cfg.round_signer;
+    return p->nonce(p->ctx, handle, item, pubnonce, attest);
+}
+
+static int sgp_partial(void *ctx, uint32_t handle, uint16_t item, const uint8_t (*nonces)[66], uint8_t n, uint8_t psig[32])
+{
+    const gz_node_round_signer_t *p = &((gz_node_t *)ctx)->cfg.round_signer;
+    return p->partial(p->ctx, handle, item, nonces, n, psig);
+}
+
+static int sgp_final(void *ctx, uint32_t handle, uint16_t item, const uint8_t sig[64])
+{
+    const gz_node_round_signer_t *p = &((gz_node_t *)ctx)->cfg.round_signer;
+    return p->final(p->ctx, handle, item, sig);
+}
+
+static void sgp_close(void *ctx, uint32_t handle)
+{
+    const gz_node_round_signer_t *p = &((gz_node_t *)ctx)->cfg.round_signer;
+    p->close(p->ctx, handle);
 }
 
 static int sg_guard(void *ctx, gz_record_t *rec)
@@ -1518,6 +1662,17 @@ gz_status_t gz_sg_init(gz_node_t *c)
         sc.funding_deadline_blocks = fc.funding_deadline_blocks;   /* C11, the deadline may_ack judged the ack at */
     }
     sc.keys = gz_sg_keys;
+    if (c->cfg.round_signer.open) {
+        /* The round signer (node.h): creation rounds sign through it alone; the cooperative close stays on the
+         * key hook until A1b (INTERIM, D-s1a1b-13). A round signer with some hooks only: no node. */
+        const gz_node_round_signer_t *p = &c->cfg.round_signer;
+        if (!(p->pubs && p->sign_msg && p->nonce && p->partial && p->final && p->close)) return GZ_ERR_ARGUMENT;   /* RULE-NODE:PORT_WHOLE */
+        sc.signer.pubs = sgp_pubs; sc.signer.sign_msg = sgp_sign_msg; sc.signer.open = sgp_open;
+        sc.signer.nonce = sgp_nonce; sc.signer.partial = sgp_partial; sc.signer.final = sgp_final;
+        sc.signer.close = sgp_close; sc.signer.ctx = c;
+        sc.close_on_keys = 1;                                                          /* RULE-NODE:PORT_CLOSE_ON_KEYS */
+        sc.rebuilt_ack_on_keys = 1;                                                    /* RULE-NODE:PORT_REBUILT_ACK */
+    }
     sc.may_ack = gz_sg_may_ack;
     sc.may_take = gz_sg_may_take;
     sc.guard = sg_guard;

@@ -1016,6 +1016,60 @@ static const gz_chan_port_t ZD_PORT = {.ctx = NULL, .keys = fc_keys, .bind = fc_
                                        .index = zd_index, .node_id = fc_node_id, .onion_ecdh = fc_ecdh,
                                        .invoice = fc_invoice};
 
+/* ---- a recording round signer (node.h, gz_node_round_signer_t; S1-A A1a part 2, step 2) ----------------------
+ * What the node asks of the program's signer for its creation rounds, and with which (host, epoch, index): keys
+ * from wkey (the key port's own), every signature and round refused but `sign_msg`, which answers 1 with a zero
+ * signature. RS_BAD_FACTORY: a factory key that is not the seat's (BD5). */
+static int RS_ON[NN];                 /* node n gets the round signer; 2: with its nonce hook missing */
+static int RS_PUBS[NN], RS_SIGNS[NN], RS_OPENS[NN], RS_CLOSES[NN], RS_BAD_FACTORY;
+static int RS_HOST;
+static uint32_t RS_EPOCH, RS_INDEX;
+static int rs_pubs(void *ctx, int host, uint32_t epoch, uint32_t index, const uint8_t scope[32], uint8_t contribution[33],
+                   uint8_t *factory)
+{
+    int n = node_of(ctx);
+    lt_key_t k;
+    (void)scope;
+    RS_PUBS[n]++; RS_HOST = host; RS_EPOCH = epoch; RS_INDEX = index;
+    if (host) whost(&k); else wkey(IDENT[n], epoch, index, &k);
+    memcpy(contribution, k.pub, 33);
+    if (factory) { wkey(IDENT[n], epoch, index + (RS_BAD_FACTORY ? 3u : 1u), &k); memcpy(factory, k.pub, 33); }
+    return 1;
+}
+static int rs_sign_msg(void *ctx, int host, uint32_t epoch, uint32_t index, const uint8_t scope[32], uint16_t kind,
+                       const uint8_t *records, size_t len, uint8_t sig[64])
+{
+    int n = node_of(ctx);
+    (void)scope; (void)kind; (void)records; (void)len;
+    RS_SIGNS[n]++; RS_HOST = host; RS_EPOCH = epoch; RS_INDEX = index;
+    memset(sig, 0, 64);
+    return 1;
+}
+static int rs_open(void *ctx, int host, uint32_t epoch, uint32_t index, const uint8_t scope[32], const gz_node_round_open_t *in,
+                   uint32_t *handle)
+{
+    (void)host; (void)epoch; (void)index; (void)scope; (void)in;
+    RS_OPENS[node_of(ctx)]++;
+    *handle = 0;
+    return 0;
+}
+static int rs_nonce(void *ctx, uint32_t handle, uint16_t item, uint8_t pubnonce[66], uint8_t attest[64])
+{
+    (void)ctx; (void)handle; (void)item; memset(pubnonce, 0, 66); memset(attest, 0, 64);
+    return 0;
+}
+static int rs_partial(void *ctx, uint32_t handle, uint16_t item, const uint8_t (*nonces)[66], uint8_t n, uint8_t psig[32])
+{
+    (void)ctx; (void)handle; (void)item; (void)nonces; (void)n; memset(psig, 0, 32);
+    return 0;
+}
+static int rs_final(void *ctx, uint32_t handle, uint16_t item, const uint8_t sig[64])
+{
+    (void)ctx; (void)handle; (void)item; (void)sig;
+    return 0;
+}
+static void rs_close(void *ctx, uint32_t handle) { (void)handle; RS_CLOSES[node_of(ctx)]++; }
+
 static void w_node_engine(int n, int ident, gz_member_signing_t signing, uint32_t outcome)
 {
     h_t *h = &N[n];
@@ -1048,6 +1102,21 @@ static void w_node_engine(int n, int ident, gz_member_signing_t signing, uint32_
     if (W_PAYOUT && ident != 0) {   /* B9-2: a member with the engine readies in a design-2 lobby too */
         h->cfg.payout_take = w_payout_take;
         h->cfg.payout_ctx = h;
+    }
+    if (RS_ON[n]) {
+        h->cfg.round_signer.pubs = rs_pubs; h->cfg.round_signer.sign_msg = rs_sign_msg; h->cfg.round_signer.open = rs_open;
+        h->cfg.round_signer.nonce = RS_ON[n] == 2 ? NULL : rs_nonce;
+        h->cfg.round_signer.partial = rs_partial; h->cfg.round_signer.final = rs_final; h->cfg.round_signer.close = rs_close;
+        h->cfg.round_signer.ctx = h;
+    }
+    if (RS_ON[n] == 2) {   /* a round signer with a hook missing: no node at all */
+        gz_ports_t ports;
+        memset(&ports, 0, sizeof ports);
+        ports.random.fill = h_fill; ports.random.ctx = h;
+        ports.clock.now_ms = h_now; ports.clock.mono_ms = h_mono; ports.clock.ctx = h;
+        if (!h->n) h->n = malloc(gz_node_size());
+        CHECK(gz_node_init(h->n, &ports, &h->cfg, ++h->incarnation) == GZ_ERR_ARGUMENT);
+        return;
     }
     h_new_node(h);
 }
@@ -1923,6 +1992,118 @@ static void test_join_ready_key_hook(void)
     }
     CHECK(gz_sg_keys(N[1].n, t.scope, d, &f, &kc) == 0);
     w_free(2);
+}
+
+/* The round signer in the node (S1-A A1a part 2, step 2; node.h): with it set, the node fills the engine's signer
+ * port from it and keeps the key hook beside it for the cooperative close only (close_on_keys: INTERIM until A1b,
+ * D-s1a1b-13). What the node checks before it asks the program's signer anything, as for the key hook: the scope
+ * is a lobby of this node (its own (host, epoch, index) passed on); under AT_JOIN a factory key only for the
+ * digest the person's ready opened the gate for, and none once the gate is closed; BD5's seat key; an open only
+ * for a creation round of an open lobby whose proposal reads. A round signer with a hook missing: no node. */
+static int w_zero(const uint8_t *p, size_t n)
+{
+    uint8_t acc = 0;
+    for (size_t i = 0; i < n; i++) acc |= p[i];
+    return acc == 0;
+}
+
+static void test_round_signer_port(void)
+{
+    terms_t t;
+    lt_key_t hk, k;
+    uint8_t d[32], other[32], one = 1, c[33], f[33], sig[64], unknown[32];
+    static const uint8_t recs[] = {0x02, 0x01, 0x07};
+    static gz_sign_round_t r;
+    uint32_t h = 9;
+    whost(&hk);
+    w_reset();
+    memset(RS_PUBS, 0, sizeof RS_PUBS); memset(RS_SIGNS, 0, sizeof RS_SIGNS);
+    memset(RS_OPENS, 0, sizeof RS_OPENS); memset(RS_CLOSES, 0, sizeof RS_CLOSES);
+    RS_BAD_FACTORY = 0;
+    RS_ON[1] = 1;
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    w_node_engine(1, 1, GZ_MEMBER_SIGNING_AT_JOIN, GZ_TEST_SIGN_UNFINISHED);
+    RS_ON[1] = 0;
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 4, 4, 3013);
+    CHECK(host_open(&t, 0) == 200);
+    gz_terms_current_digest(t.current, t.cn, d);
+    memcpy(other, d, 32);
+    other[0] ^= 1;
+    memset(unknown, 0x77, 32);
+    {
+        h_arg_t j[5] = {{12, t.scope, 32}, {14, hk.pub, 33}, {16, ADDR, sizeof ADDR - 1}, {24, &one, 1}, {26, d, 32}};
+        CHECK(w_cmd(1, GZ_CMD_LOBBY_JOIN, j, 5) == 200);
+    }
+    w_run(4000, 100);
+    slot_t *s = slot(1, &t);
+    gz_sign_t *e = N[1].n->sign;
+    CHECK(s && N[1].n->sign_on && s->gate_open && s->gate_have && !memcmp(s->gate_digest, d, 32));
+    /* the engine's config: the port beside the key hook, routed by purpose */
+    CHECK(e && e->cfg.signer.open && e->cfg.signer.pubs && e->cfg.signer.close && e->cfg.keys == gz_sg_keys &&
+          e->cfg.close_on_keys == 1 && e->cfg.rebuilt_ack_on_keys == 1);
+    if (!s || !e || !e->cfg.signer.open) { w_free(1); return; }
+    void *x = e->cfg.signer.ctx;
+    /* pubs: the slot's own pair, under the gate's digest */
+    CHECK(e->cfg.signer.pubs(x, t.scope, d, c, f) == 1 && RS_PUBS[1] == 1 && RS_HOST == 0 &&
+          RS_EPOCH == s->key_epoch && RS_INDEX == s->key_index);
+    wkey(1, s->key_epoch, s->key_index, &k);
+    CHECK(!memcmp(c, k.pub, 33));
+    CHECK(s->lobby.m.seat_key_saved && !memcmp(f, s->lobby.m.factory_key, 33));
+    /* another digest: refused before the signer is asked, nothing written */
+    memset(c, 0x55, 33); memset(f, 0x55, 33);
+    CHECK(e->cfg.signer.pubs(x, t.scope, other, c, f) == 0 && RS_PUBS[1] == 1 && w_zero(c, 33) && w_zero(f, 33));
+    CHECK(e->cfg.signer.pubs(x, t.scope, NULL, c, f) == 0 && RS_PUBS[1] == 1);
+    /* the contribution key alone needs no gate */
+    CHECK(e->cfg.signer.pubs(x, t.scope, NULL, c, NULL) == 1 && RS_PUBS[1] == 2 && !memcmp(c, k.pub, 33));
+    /* a scope that is no lobby of this node: nothing asked */
+    CHECK(e->cfg.signer.pubs(x, unknown, NULL, c, NULL) == 0 && RS_PUBS[1] == 2);
+    /* BD2: a slot of an older epoch than the node's (a restore drew a new one): nothing asked */
+    {
+        uint32_t ep = N[1].n->np.epoch;
+        int have = N[1].n->np.have_epoch;
+        N[1].n->np.have_epoch = 1;
+        N[1].n->np.epoch = s->key_epoch + 1;
+        CHECK(e->cfg.signer.pubs(x, t.scope, NULL, c, NULL) == 0 && RS_PUBS[1] == 2);
+        CHECK(e->cfg.signer.sign_msg(x, t.scope, 76, recs, sizeof recs, sig) == 0 && RS_SIGNS[1] == 0);
+        N[1].n->np.epoch = ep;
+        N[1].n->np.have_epoch = have;
+    }
+    /* BD5: a factory key that is not the seat's is no key, and the seat is marked */
+    RS_BAD_FACTORY = 1;
+    memset(f, 0x55, 33);
+    CHECK(e->cfg.signer.pubs(x, t.scope, d, c, f) == 0 && RS_PUBS[1] == 3 && w_zero(f, 33) && w_zero(c, 33) && s->bd5_mismatch);
+    RS_BAD_FACTORY = 0;
+    s->bd5_mismatch = 0;
+    /* sign_msg: the slot's pair; another scope never reaches the signer */
+    CHECK(e->cfg.signer.sign_msg(x, t.scope, 76, recs, sizeof recs, sig) == 1 && RS_SIGNS[1] == 1 && RS_INDEX == s->key_index);
+    CHECK(e->cfg.signer.sign_msg(x, unknown, 76, recs, sizeof recs, sig) == 0 && RS_SIGNS[1] == 1);
+    /* open: a cooperative close, a scope with no lobby, or a proposal that does not read: refused, nothing asked */
+    memset(&r, 0, sizeof r);
+    memcpy(r.def.outer_digest, t.scope, 32);
+    memcpy(r.def.terms_digest, d, 32);
+    r.def.purpose = GZ_SIGN_PURPOSE_CLOSE;
+    CHECK(e->cfg.signer.open(x, &r, &h) == 0 && h == 0 && RS_OPENS[1] == 0);
+    r.def.purpose = GZ_SIGN_PURPOSE_CREATION;
+    memcpy(r.def.outer_digest, unknown, 32);
+    h = 9;
+    CHECK(e->cfg.signer.open(x, &r, &h) == 0 && h == 0 && RS_OPENS[1] == 0);
+    memcpy(r.def.outer_digest, t.scope, 32);
+    r.proposal_len = sizeof recs;
+    memcpy(r.proposal, recs, sizeof recs);
+    CHECK(e->cfg.signer.open(x, &r, &h) == 0 && h == 0 && RS_OPENS[1] == 0);
+    /* a lock closes the gate: no factory key any more; the contribution key stays */
+    CHECK(w_cmd(1, GZ_CMD_SIGNING_LOCK, NULL, 0) == 200);
+    w_run(1000, 100);
+    CHECK(!s->gate_have && e->cfg.signer.pubs(x, t.scope, d, c, f) == 0 && RS_PUBS[1] == 3);
+    CHECK(e->cfg.signer.pubs(x, t.scope, NULL, c, NULL) == 1 && RS_PUBS[1] == 4);
+    w_free(1);
+    /* a round signer with a hook missing: the node refuses to start */
+    RS_ON[2] = 2;
+    w_node_engine(2, 2, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    RS_ON[2] = 0;
+    h_free(&N[2]);
+    memset(&N[2], 0, sizeof N[2]);
 }
 
 /* The boundary review of #55, Low: a join ready whose factory key cannot be derived (the key
@@ -10752,6 +10933,7 @@ int main(int argc, char **argv)
     test_signing_set();
     test_at_join_key_hook();
     test_join_ready_key_hook();
+    test_round_signer_port();
     test_join_ready_derive_fails();
     test_refused_ready_closes_gate();
     test_tree_cap();

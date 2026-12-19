@@ -149,7 +149,7 @@ RULES = {
     "REVIVED_REPORTS_FUNDING": ("if (r->retry_told)", "if (0)"),
     # S1-A A1a part 2 (D-s1a1b-7): the engine on the signer port (test_signing_port)
     "SIGNER_REFUSED_IS_1": ("case GZ_SIGN_WHY_SIGNER: return 1;", "case GZ_SIGN_WHY_SIGNER: return 4;"),
-    "PORT_PUBLIC_ONLY": ("if (PORT(e)) {", "if (0) {"),
+    "PORT_PUBLIC_ONLY": ("if (via_port(e, purpose)) {", "if ((void)purpose, 0) {"),
     "PORT_SAME_CONTRIBUTION": ("ok = (!expect || same(e->work_ckey, expect, 33)) &&", "ok = (!expect || 1) &&"),
     "PORT_CLOSE_ON_WIPE": ("if (PORT(e)) e->cfg.signer.close(e->cfg.signer.ctx, r->sg_handle);", "(void)e;"),
     "PORT_OPEN_REFUSES": ("if (e->cfg.signer.open(e->cfg.signer.ctx, r, &h) != 1 || !h) return 0;", "e->cfg.signer.open(e->cfg.signer.ctx, r, &h);"),
@@ -167,9 +167,24 @@ RULES = {
     # read-back of its own proposal (load_round, as a member reads it) verifies that signature under the host's
     # key, so the round is refused there too. The check stays as the first word; test_port_refused (the host's
     # signer refusing with a good signature written out) holds the behaviour.
-    "HOST_PROPOSE_SIGNED": ("if (!sign_env(e, r->def.outer_digest, GZ_SIGN_MSG_PROPOSE, e->scratch + h, n, sig, 0, NULL)) {", "if ((sign_env(e, r->def.outer_digest, GZ_SIGN_MSG_PROPOSE, e->scratch + h, n, sig, 0, NULL), 0)) {"),
+    "HOST_PROPOSE_SIGNED": ("if (!sign_env(e, r->def.outer_digest, GZ_SIGN_MSG_PROPOSE, e->scratch + h, n, sig, 0, NULL, r->def.purpose)) {", "if ((sign_env(e, r->def.outer_digest, GZ_SIGN_MSG_PROPOSE, e->scratch + h, n, sig, 0, NULL, r->def.purpose), 0)) {"),
     "PORT_HOST_OPEN": ("if (!port_open(e, r)) {", "if ((port_open(e, r), 0)) {"),
     "PORT_WHOLE": ("if (port ? !(sp->pubs && sp->sign_msg && sp->nonce && sp->partial && sp->final && sp->close)", "if (port ? !(sp->pubs)"),
+    # S1-A A1a part 2, step 2 (D-s1a1b-13, the coordinator's ruling): routing by purpose, close_on_keys (INTERIM until
+    # A1b): creation rounds on the port, the cooperative close on the key hook (test_signing_route, test_close_round_route)
+    "ROUTE_CLOSE_ON_KEYS": ("!(e->cfg.close_on_keys && purpose == GZ_SIGN_PURPOSE_CLOSE) &&", ""),
+    # D-s1a1b-19 (INTERIM until A4): the ack of a creation round whose partials no open signer round made
+    "ROUTE_HOOK_PURPOSE": ("!(e->cfg.rebuilt_ack_on_keys && purpose == ROUTE_HOOK);", "1;"),
+    "ROUTE_REBUILT_ACK": ("int ack_hook = e->cfg.rebuilt_ack_on_keys && via_port(e, r->def.purpose) && !r->sg_partial;", "int ack_hook = 0;"),
+    "ROUTE_REBUILT_ACK_ONLY": ("&& !r->sg_partial;", ";"),
+    "ROUTE_ACK_NEEDS_BOTH": ("if (cfg->rebuilt_ack_on_keys && !cfg->close_on_keys) return GZ_ERR_ARGUMENT;", "{}"),
+    "PORT_PARTIAL_MADE": ("if (e->keys_port) r->sg_partial = 1;", "(void)0;"),
+    "PORT_WIPE_MADE": ("r->sg_partial = 0;", "(void)0;"),
+    "ROUTE_OPEN": ("if (!via_port(e, r->def.purpose) || r->sg_handle) return 1;", "if (!PORT(e) || r->sg_handle) return 1;"),
+    "ROUTE_ABORT": ("m.purpose = purpose;", "(void)purpose;"),
+    "ROUTE_PROPOSAL": ("purpose = dec ? e->prop.p.purpose : GZ_SIGN_PURPOSE_CREATION;", "purpose = GZ_SIGN_PURPOSE_CREATION;"),
+    "ROUTE_REPLAY": ("gz_rmsg_propose_decode(m.records, m.records_len, &e->prop) == GZ_RMSG_OK ? e->prop.p.purpose", "0 ? e->prop.p.purpose"),
+    "ROUTE_NEEDS_BOTH": ("if (cfg->close_on_keys && !(port && cfg->keys)) return GZ_ERR_ARGUMENT;", "{}"),
     "REVIVED_RELEASED": ("r->check_id, r->attempt, r, 1, em);", "r->check_id, r->attempt, r, 0, em);"),
     # review B of #137: H11 against another output of the same funding transaction; the funding input cap
     "H11_SAME_TX": ("if (same(o->def.funding_txid, r->def.funding_txid, 32)) return 1;", "{}"),
@@ -361,7 +376,8 @@ def run_variant(build, rel, text, args, timeout):
     try:
         open(path, "w").write(text)
         b = subprocess.run(WRAP + ["cmake", "--build", build, "--target", "test_signing", "test_signing_wb", "test_round_msg", "test_bip341", "test_bip327",
-                                   "test_c7_audit", "test_close_round", "test_signing_wide", "test_signing_port"],
+                                   "test_c7_audit", "test_close_round", "test_signing_wide", "test_signing_port",
+                                   "test_signing_route", "test_close_round_route"],
                            capture_output=True, timeout=3600)
         if b.returncode != 0:
             return "no-compile", ""
@@ -370,8 +386,9 @@ def run_variant(build, rel, text, args, timeout):
             # the standards' vectors and the white-box guards first (seconds), then the whole suite
             # the signer port's own section (seconds) early; the whole suite on the port last
             for exe, a in (("test_bip341", []), ("test_bip327", []), ("test_round_msg", []), ("test_signing_wb", []), ("test_close_round", []),
-                           ("test_signing_port", ["port"]), ("test_signing", args), ("test_c7_audit", []), ("test_signing_wide", []),
-                           ("test_signing_port", args)):
+                           ("test_signing_port", ["port"]), ("test_close_round_route", []), ("test_signing_route", ["port"]),
+                           ("test_signing", args), ("test_c7_audit", []), ("test_signing_wide", []),
+                           ("test_signing_port", args), ("test_signing_route", args)):
                 t = subprocess.run(WRAP + [os.path.join(build, exe)] + a, capture_output=True, timeout=timeout, env=env)
                 if t.returncode != 0:
                     fails = sorted(set(re.findall(r"FAIL \S+/(\w+\.[ch]:\d+)", t.stdout.decode(errors="replace"))))

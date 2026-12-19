@@ -2195,8 +2195,11 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.crypto.sign = port_sign;
     cfg.crypto.sign_env = port_sign_env;   /* a member's ready: the round signer's (S1-A A1a part 2, piece 3) */
     cfg.crypto.forget = port_forget;
-    gzp_rsigner_start(&ex->rsigner, ex->net->secp, ex->keys, cfg.host);
+    gzp_rsigner_start(&ex->rsigner, ex->net->secp, ex->keys, cfg.host, &ports.clock);
     cfg.crypto.ctx = ex;
+    /* Creation rounds sign through the round signer (node.h; S1-A A1a part 2, step 2); the cooperative close
+     * stays on the key hook (cfg.keys) until A1b: INTERIM (D-s1a1b-13). */
+    gzp_rsigner_port(&ex->rsigner, &cfg.round_signer);
 #ifdef GZP_TEST_BUILD
     cfg.test_sign_outcome = (uint32_t)ex->opt->test_sign_outcome;
     cfg.test_sign_delay_ms = (uint32_t)ex->opt->test_sign_delay_ms;

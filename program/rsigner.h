@@ -6,17 +6,26 @@
  * Built on tentative owner decisions (2026-12-07); to be compared with the
  * owner's final answers.
  *
- * Piece 3 gives it one job: a member's ready (messages.md kind 22) is signed
- * by the signer, which decodes it first (P-2: the slot's own seat key and
- * binding) and records it for C8a. Every other lobby envelope is still signed
- * by the program's key port over its hash (gzp_net_sign).
+ * Its jobs:
+ *   - a member's ready (messages.md kind 22) is signed by the signer, which
+ *     decodes it first (P-2: the slot's own seat key and binding) and records
+ *     it for C8a (piece 3). Every other lobby envelope is still signed by the
+ *     program's key port over its hash (gzp_net_sign);
+ *   - the node's round signer (node.h, gz_node_round_signer_t; step 2): every
+ *     key, nonce, partial signature and envelope signature of a CREATION
+ *     round, on both roles, for a round the signer opened and checked itself
+ *     (gz_sg_round_open). A cooperative close still signs through the key
+ *     hook until A1b: INTERIM (D-s1a1b-13).
  *
- * One signer per incarnation, made at the first ready with the key port's
+ * One signer per incarnation, made at its first use with the key port's
  * epoch and freeze of that moment, made again when either changes (a restore
- * draws a new epoch: every slot and recorded ready of the old one is gone),
- * and wiped when the incarnation ends. A slot is registered with the signer at
- * the first ready of its lobby and dropped when the node's slot closes. The
- * signer's memory is its own: a restart forgets every recorded ready
+ * draws a new epoch: every slot, round and recorded ready of the old one is
+ * gone), and wiped when the incarnation ends. A slot is registered with the
+ * signer at the first use of its lobby (a member's first ready, a host's
+ * first round key) and dropped when the node's slot closes, with its open
+ * rounds; a later use of the same lobby registers it again. The signer's
+ * memory is its own: a restart forgets every recorded ready, so a member's
+ * round rebuilt at a start is refused by C8a until it readies again
  * (D-s1a1b-5; durable at A4). */
 #ifndef GZP_RSIGNER_H
 #define GZP_RSIGNER_H
@@ -25,8 +34,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "gazpacho/node.h"
 #include "gazpacho/signer.h"
 #include "keys.h"
+
+/* A slot the signer holds, with the public keys slot_add gave for it. */
+typedef struct {
+    int used;
+    gz_sg_slot_t slot;
+    uint8_t contribution[33], factory[33];
+} gzp_rsigner_slot_t;
 
 typedef struct {
     const secp256k1_context *secp;
@@ -36,17 +53,24 @@ typedef struct {
     int on;                   /* the signer is made for this incarnation */
     uint32_t epoch;           /* the key port's epoch and freeze it was made with */
     int frozen;
+    gz_clock_port_t clock;    /* the wall clock, for round_open's tip ceiling (5.11 C5) */
+    gzp_rsigner_slot_t slots[GZ_SG_MAX_SLOTS];
 } gzp_rsigner_t;
 
-/* A new incarnation: nothing is made until the first signature. */
-void gzp_rsigner_start(gzp_rsigner_t *r, const secp256k1_context *secp, gzp_keys_t *keys, int host);
+/* A new incarnation: nothing is made until the first use. `clock` is the program's wall clock. */
+void gzp_rsigner_start(gzp_rsigner_t *r, const secp256k1_context *secp, gzp_keys_t *keys, int host,
+                       const gz_clock_port_t *clock);
 /* A member's ready (kind 22) of the lobby `scope`, the slot's pair at (epoch, key_index), signed by the
  * signer over its envelope (gz_sg_sign_envelope; `records` are the records before record 240). 1 with `sig`,
  * or 0: refused (the signer's reason is logged), `sig` zeroed. */
 int gzp_rsigner_ready(gzp_rsigner_t *r, uint32_t epoch, uint32_t key_index, const uint8_t scope[32],
                       const uint8_t *records, size_t len, uint8_t sig[64]);
-/* The node's slot of `scope` closed: its keys and recorded ready wiped in the signer. Unknown scopes are
- * ignored. */
+/* THE NODE'S ROUND SIGNER (node.h): the hooks of gz_node_round_signer_t, on `r`. Each answers 1, or 0
+ * refused (the signer's reason logged, outputs zeroed). `host` must be the program's role; the slot is the
+ * node's (epoch, index) under `scope`, registered at its first use. */
+void gzp_rsigner_port(gzp_rsigner_t *r, gz_node_round_signer_t *out);
+/* The node's slot of `scope` closed: its keys, recorded ready and open rounds wiped in the signer. Unknown
+ * scopes are ignored. */
 void gzp_rsigner_drop(gzp_rsigner_t *r, const uint8_t scope[32]);
 /* The incarnation ends: every key and byte of the signer wiped. */
 void gzp_rsigner_end(gzp_rsigner_t *r);

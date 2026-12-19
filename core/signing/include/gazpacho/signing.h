@@ -550,10 +550,30 @@ typedef struct {
                 secp256k1_keypair *contribution);
     /* THE SIGNER PORT (above). Set (every hook): the engine signs through it
      * alone and never calls `keys`, which may then be NULL. Unset (all NULL):
-     * the key hook, until the node is wired to the signer (S1-A A1a part 2,
-     * piece 3, which removes the key hook). A port with some hooks only is
-     * refused by gz_sign_init. */
+     * the key hook (tests and embeddings without a signer). A port with some
+     * hooks only is refused by gz_sign_init. */
     gz_sign_signer_t signer;
+    /* INTERIM until A1b (D-s1a1b-13, the coordinator's ruling): 1, with the
+     * whole port AND the key hook set, routes by round purpose. A creation
+     * round (purpose 1) signs through the port alone; a cooperative-close
+     * round (purpose 4), which the signer refuses until A1b, signs through
+     * the key hook alone, every envelope of it included, as before the port.
+     * A message of no known round (a member's refusal of a proposal that
+     * does not decode) goes the creation way. 0: no routing (the port alone,
+     * or the key hook alone). Refused by gz_sign_init without both. A1b moves
+     * the close to the signer and removes this and the key hook. */
+    uint8_t close_on_keys;
+    /* INTERIM until A4 (D-s1a1b-19): 1, with close_on_keys, signs on the
+     * key hook the round_ack of a creation round whose own partials no open
+     * signer round made: one rebuilt at a start or after an unlock, after
+     * its partials went out. The signer keeps its rounds in memory only and
+     * signs an ack only for a round whose partials it made (C6), so such a
+     * member could never ack and the factory would wait on it (Slice 1
+     * blocker C1). Its finals are verified by the engine as before; nothing
+     * else of the round moves. 0: such an ack waits (D-s1a1b-5). Refused by
+     * gz_sign_init without close_on_keys. A4 gives the signer its own record
+     * and removes this. */
+    uint8_t rebuilt_ack_on_keys;
     /* Member, before every round_ack it would make (gz_tree_may_ack): 1 to
      * ack, with its tip in *ack_tip and its own leaf depth in *depth, the one
      * the ack was judged with (both saved with the ack, in round_completed;
@@ -687,6 +707,7 @@ struct gz_sign_round {
                                        (a round taken up again after a bad result, the step timeout or the
                                        host's abort in Signed); memory only, as `reported` */
     uint32_t sg_handle;             /* the signer port's round (0: none open); memory only */
+    uint8_t sg_partial;             /* that round made a partial of this party's; memory only */
 };
 
 /* Host: a round that left the full slots, compactly (GZ_SIGN_MAX_KEPT): what
@@ -771,6 +792,7 @@ typedef struct {
     secp256k1_pubkey work_fpk;
     uint8_t work_fkey[33], work_ckey[33];
     int keys_held;                  /* what the work area holds now (signing.c) */
+    uint8_t keys_port;              /* the keys held came from the signer port (1) or the key hook (0) */
     /* Member: a round was acked whose Funding REPORT_ONCE swallowed (its lobby cancelled with no Retry
      * told). Memory only; the embedding clears it when it has seen it (the node arms its pass to follow
      * the acked factory). */

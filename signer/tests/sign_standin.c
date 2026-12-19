@@ -24,6 +24,7 @@ typedef struct {
 typedef struct {
     uint32_t handle;                 /* 0: free */
     uint8_t scope[32], td[32], id[32], me;
+    uint8_t made;                    /* a partial made in this round (C6) */
     uint16_t n_items;
     sst_item_t *items;
 } sst_round_t;
@@ -36,7 +37,7 @@ struct gz_sst {
     void *rnd_ctx;
     uint32_t next;
     uint64_t serial;
-    int refuse, fault;
+    int refuse, fault, strict_ack;
     gz_sst_counts_t n;
     sst_round_t r[GZ_SIGN_MAX_ROUNDS];
 };
@@ -83,7 +84,9 @@ static int p_pubs(void *ctx, const uint8_t scope[32], const uint8_t *td, uint8_t
 {
     gz_sst_t *s = ctx;
     secp256k1_keypair kp;
-    int ok = keypair(s, 0, scope, td, &kp) && pub33(s, &kp, c);
+    int ok;
+    s->n.pubs++;
+    ok = keypair(s, 0, scope, td, &kp) && pub33(s, &kp, c);
     if (ok && f) ok = keypair(s, 1, scope, td, &kp) && pub33(s, &kp, f);
     wipe(&kp, sizeof kp);
     if (!ok) { memset(c, 0, 33); if (f) memset(f, 0, 33); }
@@ -102,10 +105,34 @@ static int sign32(gz_sst_t *s, const uint8_t scope[32], const uint8_t d[32], uin
     return ok;
 }
 
+/* C6, as the signer's (signer/round.c, sg_ack_ok), when strict (gz_sst_strict_ack): a round_ack only for an
+ * open round of the scope whose partials this stand-in made, with every final of its own items taken. A round
+ * rebuilt at a start, its partials made before, has none (D-s1a1b-5, D-s1a1b-19). */
+static int ack_ok(const gz_sst_t *s, const uint8_t scope[32], const uint8_t *records, size_t len)
+{
+    uint8_t buf[256];
+    gz_rmsg_small_t m;
+    const sst_round_t *r = NULL;
+    if (len > sizeof buf - 66 || (!records && len)) return 0;
+    if (len) memcpy(buf, records, len);
+    buf[len] = 0xf0;                                 /* the decoder needs record 240: a zero stand-in */
+    buf[len + 1] = 64;
+    memset(buf + len + 2, 0, 64);
+    if (gz_rmsg_ack_decode(buf, len + 66, &m) != GZ_RMSG_OK || !m.round_id) return 0;
+    for (unsigned i = 0; i < GZ_SIGN_MAX_ROUNDS && !r; i++)
+        if (s->r[i].handle && !memcmp(s->r[i].id, m.round_id, 32) && !memcmp(s->r[i].scope, scope, 32)) r = &s->r[i];
+    if (!r || !r->made) return 0;
+    for (uint16_t i = 0; i < r->n_items; i++)
+        if (r->items[i].own && !r->items[i].final_ok) return 0;
+    return 1;
+}
+
 static int p_sign_msg(void *ctx, const uint8_t scope[32], uint16_t kind, const uint8_t *records, size_t len, uint8_t sig[64])
 {
     gz_sst_t *s = ctx;
     uint8_t d[32];
+    s->n.signs++;
+    if (s->strict_ack && kind == GZ_SIGN_MSG_ACK && !ack_ok(s, scope, records, len)) { s->n.acks_refused++; memset(sig, 0, 64); return 0; }
     gz_rmsg_hash(kind, scope, records, len, d);
     return sign32(s, scope, d, sig) && s->fault != GZ_SST_REFUSE_SIGN_FILLED;     /* a good signature, refused */
 }
@@ -202,6 +229,7 @@ static int p_partial(void *ctx, uint32_t h, uint16_t item, const uint8_t (*nonce
     if (!ok) { memset(psig, 0, 32); return 0; }
     if (s->fault == GZ_SST_REFUSE_PARTIAL_FILLED) return 0;                          /* a good partial, refused */
     if (s->fault == GZ_SST_BAD_PARTIAL) psig[31] ^= 1;
+    r->made = 1;
     s->n.partials++;
     return 1;
 }
@@ -277,3 +305,4 @@ size_t gz_sst_inspect(const gz_sst_t *s, uint8_t *out, size_t cap)
 }
 void gz_sst_refuse_open(gz_sst_t *s, int refuse) { s->refuse = refuse; }
 void gz_sst_fault(gz_sst_t *s, int fault) { s->fault = fault; }
+void gz_sst_strict_ack(gz_sst_t *s, int strict) { s->strict_ack = strict; }

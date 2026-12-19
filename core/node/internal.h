@@ -528,6 +528,7 @@ typedef struct {
     uint8_t chan_pad[0x30000];
     chp_t chan;                     /* the channel part (chanpart.c) */
     sg_d2_t d2;                     /* B9-2: the design-2 round's work space (signslot.c, zbgate.c) */
+    gz_rmsg_propose_t open_prop;    /* the round signer's open: a round's proposal, read again (signslot.c) */
 } sg_mem_t;
 /* This covers sg_mem_t's own members only. Offsets deeper in (a field of the signing engine at a
  * large offset) can make the same constant: the real guard is the isolation check itself, run on

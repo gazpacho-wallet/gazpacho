@@ -8,7 +8,8 @@
  * The engine's tests run rounds of every shape the engine takes, most of
  * which are no tree the signer would sign (signer-process.md 5.12). This
  * stand-in signs any round the engine opens, with the keys a test gives it,
- * and checks nothing of the round: the real checks are the signer's
+ * and checks nothing of the round (but C6 for a round_ack when strict,
+ * below): the real checks are the signer's
  * (gz_sg_round_open, tests/signer). It lives here, under signer/, because it
  * makes nonces and signatures, which nothing outside signer/ may (the signer
  * boundary, tools/check-signer-boundary.sh). Never linked into a program. */
@@ -40,8 +41,9 @@ void gz_sst_free(gz_sst_t *s);
 void gz_sst_port(gz_sst_t *s, gz_sign_signer_t *out);
 
 /* For tests: rounds opened and refused, nonces and partials made, finals
- * taken, and rounds open now. */
-typedef struct { uint32_t opened, refused, nonces, partials, finals, open_now, closed; } gz_sst_counts_t;
+ * taken, and rounds open now; public keys given (pubs) and envelopes signed
+ * (sign_msg), each call counted; round_acks refused by C6 when strict. */
+typedef struct { uint32_t opened, refused, nonces, partials, finals, open_now, closed, pubs, signs, acks_refused; } gz_sst_counts_t;
 gz_sst_counts_t gz_sst_counts(const gz_sst_t *s);
 /* For tests: refuse every open (1) or none (0), as a signer whose own
  * checks refuse the round. */
@@ -54,6 +56,13 @@ void gz_sst_refuse_open(gz_sst_t *s, int refuse);
 enum { GZ_SST_REFUSE_NONCE = 1, GZ_SST_REFUSE_PARTIAL, GZ_SST_REFUSE_FINAL, GZ_SST_BAD_ATTEST, GZ_SST_BAD_PARTIAL,
        GZ_SST_REFUSE_NONCE_FILLED, GZ_SST_REFUSE_PARTIAL_FILLED, GZ_SST_REFUSE_SIGN_FILLED };
 void gz_sst_fault(gz_sst_t *s, int fault);
+/* For the routing tests: 1 to refuse a round_ack as the signer does (C6,
+ * signer/round.c sg_ack_ok): only for an open round of the scope whose
+ * partials this stand-in made, every final of its own items taken; a round
+ * rebuilt at a start has none. 0 (the default): every ack is signed, as for
+ * the engine's other tests, whose pinned transcripts restart members after
+ * their partials. */
+void gz_sst_strict_ack(gz_sst_t *s, int strict);
 /* For the engine tests' "secrets never leave" check: every live secret
  * nonce as (8-byte little-endian serial, its 132 bytes); 0 if `cap` is too
  * small. */

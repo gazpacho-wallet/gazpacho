@@ -428,10 +428,14 @@ static inline const uint8_t *w_ckey(const w_builder_t *b, uint32_t g)
  * under another scope reaches the engine's own check of the scope against
  * the lobby its builder names (review A, F7); the composite's hook gives
  * keys by scope (core/node). */
+static unsigned long W_KEY_HOOK_CALLS;   /* every call of the key hook, for the routing tests (W_ROUTE) */
+static unsigned long W_KEY_HOOK_FACTORY; /* those that asked for a factory key */
 static inline int w_key_hook(void *ctx, const uint8_t scope[32], const uint8_t *terms_digest, secp256k1_keypair *f,
                              secp256k1_keypair *c)
 {
     const w_hctx_t *h = ctx;
+    W_KEY_HOOK_CALLS++;
+    W_KEY_HOOK_FACTORY += f != NULL;
     uint8_t sk[32];
     uint32_t ep = h->g && h->g < W_MAX_NODES ? h->b->epoch[h->g] : 0, ok = 1;
     (void)terms_digest; (void)scope;
@@ -573,7 +577,40 @@ static void w_use_port(w_hctx_t *h, gz_sign_config_t *c)
     W_SST_RND[h->g] = 0x5157u + h->g + (++W_SST_GEN[h->g] << 20);
     if (!(W_SST[h->g] = gz_sst_new(w_ctx(), w_port_key, h, w_port_rnd, &W_SST_RND[h->g]))) abort();
     gz_sst_port(W_SST[h->g], &c->signer);
+#ifdef W_ROUTE
+    /* Routing by purpose (signing.h, close_on_keys; INTERIM until A1b): the port for creation rounds, the key
+     * hook (w_hooks set it) for the cooperative close; and the hook for the ack of a creation round whose
+     * partials an earlier stand-in made (rebuilt_ack_on_keys; INTERIM until A4), as the node sets them. */
+    c->close_on_keys = 1;
+    c->rebuilt_ack_on_keys = 1;
+    gz_sst_strict_ack(W_SST[h->g], 1);   /* the signer's C6: a wrong route shows as a refused ack */
+#else
     c->keys = NULL;
+#endif
+}
+/* Everything every stand-in of the process did (keys given, envelopes signed, rounds opened or refused, nonces,
+ * partials, finals). */
+static inline uint64_t w_port_total(void)
+{
+    uint64_t n = 0;
+    for (size_t i = 0; i < W_SST_N_OLD + W_MAX_NODES; i++) {
+        const gz_sst_t *s = i < W_SST_N_OLD ? W_SST_OLD[i] : W_SST[i - W_SST_N_OLD];
+        gz_sst_counts_t k;
+        if (!s) continue;
+        k = gz_sst_counts(s);
+        n += (uint64_t)k.opened + k.refused + k.nonces + k.partials + k.finals + k.pubs + k.signs;
+    }
+    return n;
+}
+/* Every round_ack any stand-in of the process refused by C6 (sign_standin.h). */
+static inline uint64_t w_acks_refused(void)
+{
+    uint64_t n = 0;
+    for (size_t i = 0; i < W_SST_N_OLD + W_MAX_NODES; i++) {
+        const gz_sst_t *s = i < W_SST_N_OLD ? W_SST_OLD[i] : W_SST[i - W_SST_N_OLD];
+        if (s) n += gz_sst_counts(s).acks_refused;
+    }
+    return n;
 }
 /* Known-answer tests: every party's stand-in generator from its first seed again, as at a process start. */
 static inline void w_port_fresh(void) { memset(W_SST_GEN, 0, sizeof W_SST_GEN); }
