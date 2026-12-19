@@ -429,10 +429,10 @@ d2c3-reserve-off	core/tree/checks.c	if (s->out_amount[0] < channel_sat + reserve
 d2c3-own-reserve-off	core/tree/checks.c	< base + reserve) return GZ_CHK_C8_CHANNEL_OWN;	< base) return GZ_CHK_C8_CHANNEL_OWN;
 d2c3-own-min-ignored	core/tree/checks.c	base = own_min > channel_sat ? own_min : channel_sat;	base = channel_sat;
 d2c3-spare-545	core/tree/checks.c	if (s->out_amount[1] < GZ_TREE_DUST_SAT) return GZ_CHK_C8_SPARE_DUST;	if (s->out_amount[1] < GZ_TREE_DUST_SAT - 1) return GZ_CHK_C8_SPARE_DUST;
-d2c3-end-low-lt	core/tree/checks.c	if ((int64_t)E <= T + X + 6) return GZ_CHK_C8_END_LOW;	if ((int64_t)E < T + X + 6) return GZ_CHK_C8_END_LOW;
-d2c3-end-high-geq	core/tree/checks.c	if ((int64_t)E > T + cond->funding_deadline_blocks	if ((int64_t)E >= T + cond->funding_deadline_blocks
+d2c3-end-low-lt	core/tree/checks.c	if ((int64_t)E <= T + X + 6) return GZ_CHK_C8_END_LOW;	if ((int64_t)E < T + X + 6) return GZ_CHK_C8_END_LOW;	1
+d2c3-end-high-geq	core/tree/checks.c	if ((int64_t)E > T + cond->funding_deadline_blocks	if ((int64_t)E >= T + cond->funding_deadline_blocks	1
 d2c3-end-high-no-s	core/tree/checks.c	+ X + lstock_delay + 6)	+ X + 6)
-d2c3-no-tip	core/tree/checks.c	if (tip == 0) return GZ_CHK_C8_END_LOW;	
+d2c3-no-tip	core/tree/checks.c	if (tip == 0) return GZ_CHK_C8_END_LOW;		1
 d2c2-funding-no-reserve	core/tree/shape.c	        channel += reserve;\n	\n
 d2c2-params-interim	core/tree/checks.c	switch (gz_tree_params_rule(o, n, d2 ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM,	switch (gz_tree_params_rule(o, n, GZ_TREE_PROFILE_INTERIM,
 d2c3-interim-window	core/tree/checks.c	    if (d2) {\n        /* Design 2: E is the payouts' lock time	    if (0) {\n        /* Design 2: E is the payouts' lock time
