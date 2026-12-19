@@ -129,6 +129,39 @@ static void refusals(void)
     sp_free(&S);
 }
 
+/* ---- 7.5 (SL2-B6c, the ladder profile): at most 4 of the payer's
+ * payments pending on its channel. The fifth is refused before its record
+ * is saved or anything is sent, and pays once the four have settled ---- */
+#define SMALL 3000u     /* five fit what the payee may receive (L2, L5), all pending at once */
+#define SMALL_FEE 4u    /* 1,000 msat + 1,000 ppm of 3,000,000 msat */
+static void too_many_pending(void)
+{
+    gz_pay_invoice_t inv[5];
+    uint8_t why = 0, k;
+    CHECK(sp_init(&S, ctx));
+    for (k = 0; k < 5; k++) CHECK(sp_invoice(&S, SMALL * 1000u, &inv[k], &why) == GZ_PAY_OK);
+    CHECK(sp_sync(&S) == 0);
+    CHECK(memcmp(inv[3].hash, inv[4].hash, 32) != 0);
+    /* four sent, none settled yet (stuck, as far as the payer can tell) */
+    for (k = 0; k < 4; k++) CHECK(sp_pay(&S, (uint8_t)(1 + k), &inv[k], 1000000, &why) == GZ_PAY_OK);
+    CHECK(gz_che_pending_way(S.payer.e[0], GZ_CH_SIDE_MEMBER) == 4);
+    CHECK(sp_pay(&S, 5, &inv[4], 1000000, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_TOO_MANY_PENDING);
+    CHECK(sp_payment(&S, 5) == NULL && sp_sent(&S.payer, 0, GZ_CHE_MSG_ADD) == 4);
+    /* the check answers the same, without sending */
+    why = 0;
+    CHECK(gz_pay_check(S.payer.pay, 0, &inv[4], 1000000, &why, NULL) == GZ_PAY_E_REFUSED &&
+          why == GZ_PAY_WHY_TOO_MANY_PENDING);
+    CHECK(sp_sync(&S) == 0);
+    for (k = 0; k < 4; k++) CHECK(sp_payment(&S, (uint8_t)(1 + k)) && sp_payment(&S, (uint8_t)(1 + k))->state == GZ_PAY_OUT_DONE);
+    balances(SP_FUND - 4u * (SMALL + SMALL_FEE), 4u * SMALL, 4u * SMALL_FEE);
+    /* the four settled: the fifth pays */
+    CHECK(sp_pay(&S, 5, &inv[4], 1000000, &why) == GZ_PAY_OK);
+    CHECK(sp_sync(&S) == 0);
+    CHECK(sp_payment(&S, 5) && sp_payment(&S, 5)->state == GZ_PAY_OUT_DONE);
+    balances(SP_FUND - 5u * (SMALL + SMALL_FEE), 5u * SMALL, 5u * SMALL_FEE);
+    sp_free(&S);
+}
+
 /* ---- PM-4, PM-D4 (a): too_close_to_end, at the payer's own dates ---- */
 static void too_close_to_end(void)
 {
@@ -249,6 +282,7 @@ int main(void)
     routing_limit();
 #if GZ_PAY_RULE_OFF == 0
     refusals();
+    too_many_pending();
     too_close_to_end();
     add_fields();
     fee_rounded_up();
@@ -256,6 +290,7 @@ int main(void)
 #else
     (void)fee_rounded_up;
     (void)refusals;
+    (void)too_many_pending;
     (void)too_close_to_end;
     (void)add_fields;
     (void)kill_each;

@@ -2,6 +2,8 @@
 
 Every idea or decision from the owner conversation of 2026-11-11 and 12 that must reach the documents. Each row: the idea, its source, the document it belongs in, and its state. "Owner" means the owner said or chose it; "proposed" means it waits for the owner; "found" means a review or research found it.
 
+**Superseded (owner, 2026-12-09 and 2026-12-17):** there is no 1.1; 1.0 is the whole SuperScalar and today's build is its first milestone (`docs/SLICES.md`). Mentions of 1.1 or 1.1.0 below are history.
+
 ## A. Discovery (spec/discovery.md, spec/PROTOCOL.md). HOLD until the peering research lands (docs/research/peering-research.md)
 
 | # | Idea | Source | State |
@@ -46,9 +48,9 @@ Every idea or decision from the owner conversation of 2026-11-11 and 12 that mus
 | D1 | No role question; everyone can host; hosting always visible | Owner | In decisions.md; add to DESIGN.md |
 | D2 | Terms: fixed outer rules, signed ranges, freeze at the ready check, rules fingerprint | Owner | In terms.md and decisions.md; add to DESIGN.md |
 | D3 | Fees for 1.0.0: per payment (base + proportion), optional joining fee from the first payment received | Owner | In decisions.md; add to DESIGN.md |
-| D4 | Receiving room, splicing, on-demand channels are 1.1.0; build and document with the goal, UI hidden | Owner | In decisions.md; add to PLAN.md release table |
-| D5 | Shared leaves (K > 1) with sales in 1.1.0 under "limited coverage"; each sale makes a new channel; several channels per member | Agreed with SuperScalar | In decisions.md; add to DESIGN.md and PLAN.md |
-| D6 | Payout destinations: one wallet (1.0.0), derived per-factory addresses (1.1.0), outside or cold wallet (later); must be fixed before the factory forms; proven before use | Owner | In decisions.md; add to DESIGN.md and the SuperScalar requests |
+| D4 | Receiving room, splicing, on-demand channels are 1.1.0; build and document with the goal, UI hidden | Owner | In decisions.md; add to PLAN.md release table (superseded: no 1.1; later in 1.0) |
+| D5 | Shared leaves (K > 1) with sales in 1.1.0 under "limited coverage"; each sale makes a new channel; several channels per member | Agreed with SuperScalar | In decisions.md; add to DESIGN.md and PLAN.md (superseded: no 1.1; later in 1.0) |
+| D6 | Payout destinations: one wallet (1.0.0), derived per-factory addresses (1.1.0), outside or cold wallet (later); must be fixed before the factory forms; proven before use | Owner | In decisions.md; add to DESIGN.md and the SuperScalar requests (superseded: no 1.1; later in 1.0) |
 | D7 | Hosting on phones: always a tab, with "header until you host" as a setting; compare later with testers, never tracking | Owner | In decisions.md |
 | D8 | No on-chain reserve in 1.0.0; pay-to-anchor; a "speed up a stuck transaction" action; document the alternatives (fee tiers, own-output CPFP, paid helper); A/B samples later | Owner | In decisions.md; add the action to PLAN.md work list |
 | D9 | Dedication: About > Dedication, Credits, Licences; one line on first run; in `gazpacho --version` | Owner | In decisions.md; add to PLAN.md work list |

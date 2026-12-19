@@ -128,19 +128,16 @@ gz_chpf_err_t gz_chpf_penalty_check(const gz_ch_penalty_signed_t *p)
     return GZ_CHPF_OK;
 }
 
-/* What gz_chw_add will take: one commitment's penalties, target 0 first. */
+/* What gz_chw_add will take: one commitment's ladders (gz_ch_ladders_ok),
+ * targets 0 and 1 spending the trigger, each penalty's bytes its own. */
 static gz_chpf_err_t entry_ok(const gz_chpf_entry_t *e)
 {
     uint32_t i;
     if (e->n_pen == 0 || e->n_pen > GZ_CH_MAX_PENALTY || e->pen[0].target != 0) return GZ_CHPF_E_ARG;
     if (memcmp(e->pen[0].prev_txid, e->trigger, 32) != 0) return GZ_CHPF_E_ARG;
-    for (i = 0; i < e->n_pen; i++) {
-        const gz_ch_penalty_signed_t *p = &e->pen[i];
-        if (p->target > 2 || (i > 0 && p->target == 0)) return GZ_CHPF_E_ARG;
-        if (p->target != 2 && memcmp(p->prev_txid, e->trigger, 32) != 0) return GZ_CHPF_E_ARG;
-        if (gz_chpf_penalty_check(p) != GZ_CHPF_OK) return GZ_CHPF_E_FORMAT;
-    }
-    return GZ_CHPF_OK;
+    for (i = 0; i < e->n_pen; i++)
+        if (gz_chpf_penalty_check(&e->pen[i]) != GZ_CHPF_OK) return GZ_CHPF_E_FORMAT;
+    return gz_ch_ladders_ok(e->pen, e->n_pen) ? GZ_CHPF_OK : GZ_CHPF_E_ARG;
 }
 
 /* ---- the entry's TLV stream: type (1), length (2), value ---- */
@@ -314,11 +311,20 @@ int gz_chpf_claim_fact(const gz_chpf_claim_t *c, const gz_chpf_entry_t *e, const
     if (!e || !seen || seen->confirmations == 0) return 0;
     if (memcmp(c->funding_txid, e->funding_txid, 32) != 0 || c->funding_vout != e->funding_vout || c->n != e->n)
         return 0;
-    if (memcmp(seen->txid, c->penalty_txid, 32) != 0) return 0;
     for (i = 0; i < e->n_pen; i++) {
         const gz_ch_penalty_signed_t *p = &e->pen[i];
+        uint32_t j;
         if (memcmp(p->txid, c->penalty_txid, 32) != 0) continue;
-        return memcmp(seen->prev_txid, p->prev_txid, 32) == 0 && seen->prev_vout == p->prev_vout;
+        if (memcmp(seen->prev_txid, p->prev_txid, 32) != 0 || seen->prev_vout != p->prev_vout) return 0;
+        /* the claimed rung, or another rung of its ladder (10.3a: the watcher
+         * sends every rung, and one of them confirms): the entry's own
+         * penalty on the same output */
+        for (j = 0; j < e->n_pen; j++)
+            if (memcmp(e->pen[j].txid, seen->txid, 32) == 0 && e->pen[j].target == p->target &&
+                e->pen[j].htlc == p->htlc && e->pen[j].prev_vout == p->prev_vout &&
+                memcmp(e->pen[j].prev_txid, p->prev_txid, 32) == 0)
+                return 1;
+        return 0;
     }
     return 0;
 }
