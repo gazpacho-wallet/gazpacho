@@ -11,7 +11,7 @@ Licence: MIT (`tests/oracle/upstream/LICENSE`, the same file as `core/superscala
 
 ## The files
 
-Files under `tests/oracle/upstream/` are copied byte for byte from the pinned commit and are never edited. `tests/oracle/check-oracle-import.sh` (CTest `oracle_import`) checks every row below.
+Files under `tests/oracle/upstream/` are copied byte for byte from the pinned commit and are never edited. `tests/oracle/check-oracle-import.sh` (CTest `oracle_import`) checks every row below, and that the first table is exactly the boundary check's own list.
 
 | Path in this repository | Upstream path at 6e79b537 | SHA-256 |
 |---|---|---|
@@ -68,8 +68,10 @@ The build assembles one header folder (`tests/oracle/CMakeLists.txt`): the pinne
 
 Scope: #508 at 6e79b537 builds no payout on a leaf kickoff's output, and `core/tree/payout.c` builds the kickoff payout there (B0-1). Those payouts (one per member, K = 1: 2,923 over the 176 cases) have no second build and are excluded by kind and position, with both counts checked; every other transaction must still be equal byte for byte. [MILESTONE-ONLY] As P-8 of `docs/MILESTONE-TEMPORARY.md`; the real 1.0's K > 1 kickoff payout (02 C-16) will need a second build of its own.
 
-Signer boundary: these files are test-only. `tools/check-signer-boundary.sh` does not count their uses of signer-only symbols, nor refuse the imported close builder they define (D18, as in `core/superscalar/`); every other hard finding in them still fails. This holds only while each lies under `tests/oracle/upstream/` and matches its SHA-256 row above (an edited, new or unpinned file is counted). `tests/oracle/oracle_guard.cmake` refuses at configure time any target but `gazpacho_oracle_508` compiling them and any but `oracle_508` linking it; CTest `oracle_never_linked` checks with nm that neither `libgazpacho_signer.a` nor any shipped program defines #508's payout functions.
+Signer boundary: these files are test-only. `tools/check-signer-boundary.sh` does not count their uses of signer-only symbols, nor refuse the imported close builder they define (D18, as in `core/superscalar/`); every other hard finding in them still fails. Which files are left uncounted is a fixed list with their SHA-256 sums held in the script itself (`ORACLE_PINS`), not this table: a row here widens nothing. Any file in `tests/oracle/upstream/` not on that list, and any listed file missing, changed or a symlink, is a hard finding. CTest `oracle_import` checks that the table above and the script's list are the same pairs.
+
+That the oracle never reaches the signer or a shipped program is checked on the linked files. The build renames every symbol the two vendored `.c` files define to `gz_oracle508_<name>` in the compiled objects (`rename_508.sh`, before the archive is made; the driver's references likewise), because #508's `factory.c` defines exactly the pinned `factory.c`'s names. CTest `oracle_never_linked` (`never_linked.sh`) then reads `libgazpacho_signer.a`, every shipped program and every shared library of the tree, and fails on any `gz_oracle508_` symbol, on any of `factory_payout.c`'s functions under its upstream name (a copied source, or stubs for a copied `factory.c`), and on the text of a message only #508's `factory.c` has (a copy of it under any names). CTest `oracle_bypasses` builds each known way round (an ALIAS, link options, an imported library, a copy of the archive, the raw objects, copied sources) and shows each refused by `oracle_guard.cmake` at configure time and found by `never_linked.sh` in the program. `oracle_guard.cmake` is the early warning; `tools/check-signer-boundary.sh` also refuses any other build file naming `gazpacho_oracle_508` or `tests/oracle/upstream`.
 
 ## A new pin
 
-When upstream merges design 2, re-fetch, rewrite both tables, and keep `test_oracle_payout` passing; a difference is a finding about one of the two builders, never a reason to edit a vendored file.
+When upstream merges design 2, re-fetch, rewrite both tables and `ORACLE_PINS` in `tools/check-signer-boundary.sh` (a change the boundary's owner reviews), and keep `test_oracle_payout` passing; a difference is a finding about one of the two builders, never a reason to edit a vendored file.

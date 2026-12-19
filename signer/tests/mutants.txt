@@ -121,6 +121,19 @@ boundary-splice	tools/check-signer-boundary.sh	    if (line ~ /\\\\$/) { pend	  
 boundary-digit-sep	tools/check-signer-boundary.sh	            if (j < i - 1 && substr(line, j + 1, 1) ~ /[0-9]/) { out = out c; i++; continue }	
 boundary-recipes	tools/check-signer-boundary.sh	|[^/]*\\.(cmake|yml|yaml|sh|json)|	|[^/]*\\.(cmake)|
 boundary-base-symbols	tools/check-signer-boundary.sh	    if [ -s "$tmp/gone-syms" ]; then	    if false; then
+# --- the test oracle's fixed list and build-file rule (tools/check-signer-boundary.sh)
+boundary-oracle-unlisted	tools/check-signer-boundary.sh	"$tmp/oracle.present" "$tmp/oracle.listed" |	"$tmp/oracle.present" "$tmp/oracle.present" |
+boundary-oracle-sha	tools/check-signer-boundary.sh	[ "$(cd "$root" && sha "$p")" = "$h" ]	true
+boundary-oracle-symlink	tools/check-signer-boundary.sh	if [ -f "$root/$p" ] && [ ! -L "$root/$p" ] &&	if [ -f "$root/$p" ] &&
+boundary-oracle-untracked	tools/check-signer-boundary.sh	(cd "$root" && find tests/oracle/upstream ! -type d -print)	:
+boundary-oracle-missing	tools/check-signer-boundary.sh	"$p" >> "$tmp/hard"	"$p" > /dev/null
+boundary-oracle-trigger	tools/check-signer-boundary.sh	if [ -e "$root/tests/oracle/upstream" ] || [ -L "$root/tests/oracle/upstream" ] || grep -q	if false && grep -q
+boundary-oracle-close-kept	tools/check-signer-boundary.sh	!($1 in x) || ($2	1 || ($2
+boundary-oracle-close-everywhere	tools/check-signer-boundary.sh	!($1 in x) || ($2	($2
+boundary-oracle-uses	tools/check-signer-boundary.sh	!($1 in x)' "$tmp/oracle" "$tmp/uses"	1' "$tmp/oracle" "$tmp/uses"
+boundary-oracle-build-folder	tools/check-signer-boundary.sh	(l ~ /gazpacho_oracle_508/ || l ~ /oracle\\/upstream/)	(l ~ /gazpacho_oracle_508/)
+boundary-oracle-build-name	tools/check-signer-boundary.sh	(l ~ /gazpacho_oracle_508/ || l ~ /oracle\\/upstream/)	(l ~ /oracle\\/upstream/)
+boundary-oracle-build-exempt	tools/check-signer-boundary.sh	F !~ /^tests\\/oracle\\/(CMakeLists	F !~ /^tests\\/oracle\\/(|.*|CMakeLists
 # equivalent fee-cap-overflow: since review B's M1 a plan fee above fee_at(max_feerate, plan_vsize) <= 20,000,000 sat is refused next, so a fee large enough to overflow plan_fee * spend_back_vsize never reaches the product
 # equivalent old-fee-cap-ceiling: the ceiling is the signer's max_feerate, which gz_signer_init bounds by GZ_SG_FEERATE_HARD_MAX; no live signer has a larger one
 # equivalent fee-max-eq: a plan fee of 21 million BTC is far above fee_at(max_feerate, plan_vsize) and refused by the plan bound either way

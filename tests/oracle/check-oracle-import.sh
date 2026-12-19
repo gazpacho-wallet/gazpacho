@@ -5,7 +5,9 @@
 # core/superscalar/ because they are byte-identical at 6e79b537.
 #
 # Fails if a listed file is missing or differs, if a file under
-# tests/oracle/upstream/ is not listed, or if the table cannot be read. The
+# tests/oracle/upstream/ is not listed, if the table cannot be read, or if
+# its rows for tests/oracle/upstream/ are not exactly the boundary check's
+# own list (ORACLE_PINS in tools/check-signer-boundary.sh). The
 # vendored files are never edited; a new pin rewrites the table.
 #
 # usage: tests/oracle/check-oracle-import.sh      (from anywhere)
@@ -15,7 +17,7 @@ table=$root/tests/oracle/IMPORT.md
 [ -f "$table" ] || { echo "FAIL: tests/oracle/IMPORT.md not found"; exit 1; }
 
 sums=$(mktemp)
-trap 'rm -f "$sums"' EXIT
+trap 'rm -f "$sums" "$sums.script" "$sums.table"' EXIT
 
 # Rows look like: | path from the repository root | upstream path | <64 hex> |
 awk -F'|' 'NF >= 5 {
@@ -37,6 +39,20 @@ known=$(awk '{ print $2 }' "$sums" | sort)
 for f in $present; do
     printf '%s\n' "$known" | grep -qxF "$f" || { echo "FOUND unlisted file: $f"; fail=1; }
 done
+
+# The boundary check's own list of the vendored files (ORACLE_PINS in
+# tools/check-signer-boundary.sh, the list that counts) and this table's rows
+# for tests/oracle/upstream/ must be the same (path, SHA-256) pairs.
+script=$root/tools/check-signer-boundary.sh
+awk '/^ORACLE_PINS=/ { on = 1; next } on && /^'"'"'/ { exit } on && NF == 2 { print $1 "  " $2 }' "$script" | sort > "$sums.script"
+grep '  tests/oracle/upstream/' "$sums" | sort > "$sums.table"
+if [ ! -s "$sums.script" ]; then
+    echo "FAIL: no ORACLE_PINS list in tools/check-signer-boundary.sh"; fail=1
+elif ! cmp -s "$sums.script" "$sums.table"; then
+    echo "FAIL: tests/oracle/IMPORT.md and ORACLE_PINS in tools/check-signer-boundary.sh differ:"
+    diff "$sums.table" "$sums.script" | sed 's/^/    /' || true
+    fail=1
+fi
 
 if [ "$fail" -ne 0 ]; then
     echo "FAIL: the test oracle does not match tests/oracle/IMPORT.md"

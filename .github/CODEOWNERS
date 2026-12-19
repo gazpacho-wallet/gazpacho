@@ -12,3 +12,13 @@
 /tests/tools/test_check_tags.py       @8144225309
 /.github/workflows/ci.yml             @8144225309
 /.github/CODEOWNERS                   @8144225309
+# The test oracle's guards: what the boundary check leaves uncounted rests on them.
+/tests/oracle/upstream/               @8144225309
+/tests/oracle/IMPORT.md               @8144225309
+/tests/oracle/oracle_guard.cmake      @8144225309
+/tests/oracle/never_linked.sh         @8144225309
+/tests/oracle/rename_508.sh           @8144225309
+/tests/oracle/check-oracle-import.sh  @8144225309
+/tests/oracle/test_bypasses.sh        @8144225309
+/tests/oracle/bypass/                 @8144225309
+/tests/oracle/CMakeLists.txt          @8144225309

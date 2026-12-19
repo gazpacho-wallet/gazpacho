@@ -46,9 +46,26 @@ target_link_libraries(gazpacho_oracle_508 PUBLIC secp256k1 OpenSSL::Crypto)
 # Upstream code: the import's own flags (gazpacho_superscalar), not -Werror.
 target_compile_options(gazpacho_oracle_508 PRIVATE -Wall -Wextra)
 
+# Every symbol the two vendored files define gets a name of its own,
+# gz_oracle508_<name>, in the compiled objects before they are archived
+# (rename_508.sh): #508's factory.c defines the same names as the pinned
+# factory.c that shipped programs link, so only a name of its own lets
+# CTest oracle_never_linked find it in a linked file, however it got there.
+set(GZ_ORACLE_MAP ${CMAKE_CURRENT_BINARY_DIR}/oracle_508.map)
+add_custom_command(TARGET gazpacho_oracle_508 PRE_LINK
+  COMMAND sh ${GZ_ORACLE_DIR}/rename_508.sh lib ${GZ_ORACLE_MAP} ${CMAKE_NM} ${CMAKE_OBJCOPY}
+          $<TARGET_OBJECTS:gazpacho_oracle_508>
+  BYPRODUCTS ${GZ_ORACLE_MAP}
+  COMMAND_EXPAND_LISTS VERBATIM)
+
 add_executable(oracle_508 ${GZ_ORACLE_DIR}/oracle_508.c)
 target_link_libraries(oracle_508 PRIVATE gazpacho_oracle_508)
 target_compile_options(oracle_508 PRIVATE ${GZ_NEW_CODE_WARNINGS})
+# The driver calls #508's builder by its upstream names: its references are
+# renamed the same way before it is linked.
+add_custom_command(TARGET oracle_508 PRE_LINK
+  COMMAND sh ${GZ_ORACLE_DIR}/rename_508.sh use ${GZ_ORACLE_MAP} ${CMAKE_OBJCOPY} $<TARGET_OBJECTS:oracle_508>
+  COMMAND_EXPAND_LISTS VERBATIM)
 
 add_executable(test_oracle_payout ${GZ_ORACLE_DIR}/test_oracle_payout.c)
 target_link_libraries(test_oracle_payout PRIVATE gazpacho_tree_import)
@@ -60,3 +77,10 @@ add_test(NAME oracle_payout
 # The vendored files and the units taken from core/superscalar/ against
 # IMPORT.md's SHA-256 sums.
 add_test(NAME oracle_import COMMAND sh ${GZ_ORACLE_DIR}/check-oracle-import.sh)
+
+# Every known way round the guards (oracle_guard.cmake, never_linked.sh) must
+# fail: refused at configure time, and found in the linked program.
+add_test(NAME oracle_bypasses
+  COMMAND sh ${GZ_ORACLE_DIR}/test_bypasses.sh ${CMAKE_COMMAND} ${CMAKE_C_COMPILER}
+          ${CMAKE_CURRENT_BINARY_DIR}/bypass_work $<TARGET_FILE:gazpacho_oracle_508> ${GZ_ORACLE_INC}
+          "$<TARGET_PROPERTY:secp256k1,INTERFACE_INCLUDE_DIRECTORIES>")

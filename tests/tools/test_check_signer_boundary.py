@@ -376,25 +376,33 @@ code, out = run(sb, "--base-symbols", base_syms)
 expect("the same symbols plus one, reordered comments, pass",
        code == 0 and "nothing removed against the merge base" in out, out)
 
-# The test oracle (tests/oracle/upstream/, DESIGN-2-BUILD.md 2.4 (c)): a file
-# there pinned in tests/oracle/IMPORT.md with the SHA-256 it has is scanned for
-# hard findings but its uses are not counted; an unpinned, edited or outside
-# file is counted like any other, and the driver beside it is counted.
+# The test oracle (tests/oracle/upstream/, DESIGN-2-BUILD.md 2.4 (c)). The
+# files left uncounted are a fixed list held in the script itself, with their
+# SHA-256 sums; tests/oracle/IMPORT.md is not read. These trees hold copies of
+# the real vendored files, so the real list is what is tested. Any file in
+# tests/oracle/upstream/ not on the list, and any listed file missing or
+# changed, is a hard finding; a row in IMPORT.md changes nothing (the attacks
+# of the reviews of #221: a new file with its own row, an edited file with
+# its row re-hashed).
 import hashlib
+UP = "tests/oracle/upstream"
+REAL_UP = os.path.join(ROOT, UP)
 USE = "void f(void) { secp256k1_schnorrsig_sign32(0, 0, 0, 0, 0); }\n"
-def oracle_tree(files, pins):
+S32 = "secp256k1_schnorrsig_sign32"
+def oracle_tree(files=None, import_rows=None):
     od = tempfile.mkdtemp()
     os.makedirs(os.path.join(od, "tools"))
     shutil.copy(SYMBOLS, os.path.join(od, "tools", "signer-only-symbols.txt"))
-    for rel, text in files.items():
+    shutil.copytree(REAL_UP, os.path.join(od, UP))
+    for rel, text in (files or {}).items():
         path = os.path.join(od, rel)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8") as f:
             f.write(text)
     rows = ["| Path in this repository | Upstream path | SHA-256 |", "|---|---|---|"]
-    for rel, text in pins.items():
-        rows.append("| %s | x | %s |" % (rel, hashlib.sha256(text.encode()).hexdigest()))
-    os.makedirs(os.path.join(od, "tests", "oracle"), exist_ok=True)
+    for rel in sorted(import_rows or ()):
+        with open(os.path.join(od, rel), "rb") as f:
+            rows.append("| %s | x | %s |" % (rel, hashlib.sha256(f.read()).hexdigest()))
     with open(os.path.join(od, "tests", "oracle", "IMPORT.md"), "w", encoding="utf-8") as f:
         f.write("\n".join(rows) + "\n")
     return od
@@ -407,53 +415,97 @@ def counted(od):
                 fn, sym, n = line.rstrip("\n").split("\t")
                 got[(fn, sym)] = int(n)
     return code, out, got
-S32 = "secp256k1_schnorrsig_sign32"
-od = oracle_tree({"tests/oracle/upstream/src/f.c": USE, "tests/oracle/upstream/src/g.c": USE,
-                  "tests/oracle/upstream/src/e.c": USE, "tests/oracle/drive.c": USE,
-                  "tests/oracle/upstreamx/h.c": USE, "core/a.c": USE},
-                 {"tests/oracle/upstream/src/f.c": USE,                        # pinned, unedited
-                  "tests/oracle/upstream/src/e.c": USE + "/* edited */\n",     # pinned, but edited
-                  "tests/oracle/drive.c": USE, "tests/oracle/upstreamx/h.c": USE, "core/a.c": USE})
+def uses_in(got, rel):
+    return sum(n for (fn, _), n in got.items() if fn == rel)
+
+od = oracle_tree()
 code, out, got = counted(od)
-expect("a pinned, unedited oracle file's uses are not counted",
-       code == 0 and ("tests/oracle/upstream/src/f.c", S32) not in got
-       and "1 files, 1 uses not counted" in out, "%r\n%s" % (got, out))
-expect("an unpinned file under tests/oracle/upstream/ is counted",
-       got.get(("tests/oracle/upstream/src/g.c", S32)) == 1, "%r\n%s" % (got, out))
-expect("an edited pinned file under tests/oracle/upstream/ is counted",
-       got.get(("tests/oracle/upstream/src/e.c", S32)) == 1, "%r\n%s" % (got, out))
-expect("a pin outside tests/oracle/upstream/ excludes nothing",
-       got.get(("tests/oracle/drive.c", S32)) == 1 and got.get(("tests/oracle/upstreamx/h.c", S32)) == 1
-       and got.get(("core/a.c", S32)) == 1, "%r\n%s" % (got, out))
+expect("the listed vendored files as pinned: 57 uses not counted, the 6 close-builder names not refused",
+       code == 0 and not got and "6 files, 57 uses not counted and 6 imported close-builder names not refused" in out,
+       "%r\n%s" % (got, out))
 code, out = run(od, "--fail")
-expect("--fail still fails on the counted uses beside the oracle", code == 1, out)
-HARD_SRC = "#include \"../../../../signer/signer.c\"\n" + USE
-od = oracle_tree({"tests/oracle/upstream/src/f.c": HARD_SRC}, {"tests/oracle/upstream/src/f.c": HARD_SRC})
-for mode in ("--report", "--no-growth"):
-    code, out = run(od, mode)
-    expect("a hard finding in a pinned oracle file still fails %s" % mode,
-           code == 1 and "HARD tests/oracle/upstream/src/f.c:" in out, out)
-od = oracle_tree({"tests/oracle/upstream/src/f.c": USE}, {"tests/oracle/upstream/src/f.c": USE})
-code, out = run(od, "--fail")
-expect("only pinned oracle uses: --fail passes and the allow list stays empty", code == 0 and "0 uses" in out, out)
-# The imported close builder (D18) defined in a pinned oracle file is imported
-# code, as in core/superscalar/; called anywhere else it is still refused, and
-# the vectors-build names stay hard in the pinned files too.
-CLOSE_DEF = "int factory_build_cooperative_close(void *f) { return factory_verify_close_sig(f); }\n"
-od = oracle_tree({"tests/oracle/upstream/src/f.c": CLOSE_DEF, "tests/oracle/drive.c": "int g(void) { return factory_build_cooperative_close(0); }\n"},
-                 {"tests/oracle/upstream/src/f.c": CLOSE_DEF})
-code, out = run(od, "--no-growth")
-expect("the close builder defined in a pinned oracle file is not refused, but called beside it is",
-       code == 1 and "HARD tests/oracle/upstream/" not in out and "HARD tests/oracle/drive.c:" in out
-       and "2 imported close-builder names not refused" in out, out)
-od = oracle_tree({"tests/oracle/upstream/src/f.c": CLOSE_DEF}, {"tests/oracle/upstream/src/f.c": CLOSE_DEF + " "})
+expect("only the listed vendored files: --fail passes", code == 0 and "0 uses" in out, out)
+
+# Review A's attack: a new file with a row in IMPORT.md.
+EVIL = USE + "int factory_build_cooperative_close(void *f) { return 0; }\n"
+od = oracle_tree({UP + "/src/evil.c": EVIL}, [UP + "/src/evil.c"])
+code, out, got = counted(od)
+expect("a new file under tests/oracle/upstream/ with its own IMPORT.md row is a hard finding and is counted",
+       code == 1 and "HARD %s/src/evil.c:1: oracle-file-not-on-the-reviewed-list" % UP in out
+       and "HARD %s/src/evil.c:2: factory_build_cooperative_close" % UP in out
+       and got.get((UP + "/src/evil.c", S32)) == 1, "%r\n%s" % (got, out))
+code, out = run(od, "--no-growth", "--allow", os.path.join(od, "w.txt"))
+expect("... and --no-growth fails on it even with an allow list that holds its uses", code == 1, out)
+
+# Review B's attack: factory.c copied to a new name, with a row.
+with open(os.path.join(REAL_UP, "src", "factory.c"), encoding="utf-8") as f:
+    FACTORY = f.read()
+od = oracle_tree({UP + "/src/extra.c": FACTORY}, [UP + "/src/extra.c"])
+code, out, got = counted(od)
+expect("a copy of factory.c under a new name with its own row: hard, and its 34 uses counted",
+       code == 1 and "HARD %s/src/extra.c:1: oracle-file-not-on-the-reviewed-list" % UP in out
+       and uses_in(got, UP + "/src/extra.c") == 34 and "HARD %s/src/extra.c:4913: factory_build_cooperative_close " % UP in out,
+       "%r\n%s" % (got, out))
+
+# An edited vendored file with its row re-hashed.
+od = oracle_tree({UP + "/src/factory.c": FACTORY + " "}, [UP + "/src/factory.c"])
+code, out, got = counted(od)
+expect("an edited listed file with its IMPORT.md row re-hashed: hard, counted, close builder refused",
+       code == 1 and "HARD %s/src/factory.c:1: oracle-file-missing-or-changed" % UP in out
+       and uses_in(got, UP + "/src/factory.c") == 34
+       and "factory_build_cooperative_close (never allowed" in out
+       and "5 files, 23 uses not counted and 3 imported close-builder names not refused" in out,
+       "%r\n%s" % (got, out))
+
+# A listed file removed, or replaced by a symlink to an identical copy.
+od = oracle_tree()
+os.remove(os.path.join(od, UP, "include", "superscalar", "types.h"))
 code, out = run(od, "--report")
-expect("the close builder in an edited oracle file is refused", code == 1 and "HARD tests/oracle/upstream/src/f.c:" in out, out)
-VEC = "#ifdef GZ_SG_VECTORS\n#endif\nextern int gz_sgv_x;\n"
-od = oracle_tree({"tests/oracle/upstream/src/f.c": VEC}, {"tests/oracle/upstream/src/f.c": VEC})
+expect("a listed file missing: hard", code == 1 and "HARD %s/include/superscalar/types.h:1: oracle-file-missing-or-changed" % UP in out, out)
+od = oracle_tree({"tests/oracle/elsewhere.c": FACTORY})
+os.remove(os.path.join(od, UP, "src", "factory.c"))
+os.symlink(os.path.join(od, "tests", "oracle", "elsewhere.c"), os.path.join(od, UP, "src", "factory.c"))
 code, out = run(od, "--report")
-expect("the vectors-build names in a pinned oracle file stay hard", code == 1 and "HARD tests/oracle/upstream/src/f.c:1" in out
-       and "HARD tests/oracle/upstream/src/f.c:3" in out, out)
+expect("a listed file replaced by a symlink to identical text: hard", code == 1 and "HARD %s/src/factory.c:1: oracle-file-missing-or-changed" % UP in out, out)
+od = oracle_tree()
+os.symlink(os.path.join(od, "tests", "oracle", "IMPORT.md"), os.path.join(od, UP, "src", "link.c"))
+code, out = run(od, "--report")
+expect("a symlink under tests/oracle/upstream/: hard", code == 1 and "HARD %s/src/link.c:1: oracle-file-not-on-the-reviewed-list" % UP in out, out)
+
+# An untracked file there, and files of any kind (not only C).
+od = oracle_tree({UP + "/src/untracked.c": USE, UP + "/notes.txt": "x\n"})
+UNTRACKED[od] = (UP + "/src/untracked.c",)
+code, out = run(od, "--report")
+expect("an untracked file and a non-C file under tests/oracle/upstream/: hard",
+       code == 1 and "HARD %s/src/untracked.c:1: oracle-file-not-on-the-reviewed-list" % UP in out
+       and "HARD %s/notes.txt:1: oracle-file-not-on-the-reviewed-list" % UP in out, out)
+
+# Files beside it are counted, and the close builder called there is refused.
+od = oracle_tree({"tests/oracle/drive.c": USE + "int g(void) { return factory_build_cooperative_close(0); }\n",
+                  "tests/oracle/upstreamx/h.c": USE},
+                 ["tests/oracle/drive.c", "tests/oracle/upstreamx/h.c"])
+code, out, got = counted(od)
+expect("files beside tests/oracle/upstream/ are counted even with a row; the close builder called there is refused",
+       code == 1 and got.get(("tests/oracle/drive.c", S32)) == 1 and got.get(("tests/oracle/upstreamx/h.c", S32)) == 1
+       and "HARD tests/oracle/drive.c:2: factory_build_cooperative_close" in out
+       and "oracle-file" not in out, "%r\n%s" % (got, out))
+
+# Build files: only the oracle's own may name its library or its folder.
+od = oracle_tree({"program/CMakeLists.txt": "add_library(oalias ALIAS gazpacho_oracle_508)\n"
+                                            "configure_file(${S}/tests/oracle/upstream/src/factory_payout.c x.c COPYONLY)\n"
+                                            "# gazpacho_oracle_508 in a comment\n",
+                  "tests/oracle/CMakeLists.txt": "add_library(gazpacho_oracle_508 STATIC ${GZ_ORACLE_UP}/src/factory.c)\n"
+                                                 "set(GZ_ORACLE_UP tests/oracle/upstream)\n",
+                  "tests/oracle/bypass/guard/CMakeLists.txt": "add_library(gz_o_alias ALIAS gazpacho_oracle_508)\n",
+                  "tests/oracle/other.cmake": "target_link_libraries(x gazpacho_oracle_508)\n"})
+code, out = run(od, "--report")
+expect("a build file outside the oracle's own naming its library or folder is hard; the oracle's own are not",
+       code == 1 and "HARD program/CMakeLists.txt:1: test-oracle-in-build-file" in out
+       and "HARD program/CMakeLists.txt:2: test-oracle-in-build-file" in out
+       and "program/CMakeLists.txt:3" not in out
+       and "HARD tests/oracle/other.cmake:1: test-oracle-in-build-file" in out
+       and "tests/oracle/CMakeLists.txt" not in out and "tests/oracle/bypass" not in out, out)
+
 if failures:
     print("RESULT: FAIL (%d)" % len(failures))
     sys.exit(1)
