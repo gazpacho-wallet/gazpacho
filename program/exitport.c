@@ -108,6 +108,13 @@ static int ep_take(void *ctx, const uint8_t scope[32], uint32_t *index)
     return 1;
 }
 
+/* The close's destination script: the factory's saved receive index (spec/close.md, H40). */
+static int ep_dest_script(void *ctx, uint32_t index, uint8_t script[34])
+{
+    gzp_exitport_t *p = ctx;
+    return p->wport && gzp_wport_receive_script(p->wport, index, script);
+}
+
 /* One signature pass at `fee`. 1, or 0 with err set. */
 static int ep_sign(gzp_exitport_t *p, const gz_sg_slot_t *s, const gz_sg_sweep_in_t *in, size_t n, uint32_t locktime,
                    uint32_t dest, uint64_t fee, uint8_t *tx, size_t cap, size_t *len, gz_sg_err_t *err)
@@ -168,6 +175,7 @@ void gzp_exitport_start(gzp_exitport_t *p, const secp256k1_context *secp, gzp_ke
     p->port.ctx = p;
     p->port.release = ep_release;
     p->port.dest_floor = ep_dest_floor;
+    p->port.dest_script = ep_dest_script;
 }
 
 void gzp_exitport_end(gzp_exitport_t *p)

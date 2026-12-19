@@ -12,6 +12,7 @@
 #include <string.h>
 #include "gazpacho/view.h"
 #include "gazpacho/terms.h"
+#include "gazpacho/tree.h"
 
 static uint64_t wall(gz_node_t *c) { return c->ports.clock.now_ms(c->ports.clock.ctx); }
 
@@ -63,6 +64,14 @@ static gz_status_t emit(gz_node_t *c, uint8_t kind, const char *id, const uint8_
     a.u.notify.bytes.data = c->view.head;
     a.u.notify.bytes.len = w.at;
     return gz_action_list_add(out, &a);
+}
+
+/* Another part's object (the channel part's payments, invoices and
+ * channels, SL2-E2b): its fields, from type 6. */
+gz_status_t gz_view_emit(gz_node_t *c, uint8_t kind, const char *id, const uint8_t *fields, size_t n, int gone,
+                         uint64_t *last, int force, gz_action_list_t *out)
+{
+    return emit(c, kind, id, fields, n, gone, last, force, out);
 }
 
 /* One object for another file's engine (the exit's factory object). */
@@ -138,7 +147,21 @@ static void fit_of(const gz_terms_limits_t *l, const gz_terms_outer_t *o, const 
         *yours = l->min_lifetime && o->lifetime_blocks < l->min_lifetime ? l->min_lifetime : l->max_lifetime;
         return;
     case GZ_TT_CHANNEL: *yours = l->min_channel_sat; *offered = o->channel_sat; return;
-    case GZ_TT_FEERATE: *yours = l->max_tree_feerate; *offered = o->tree_feerate; return;
+    case GZ_TT_FEERATE:
+        *offered = o->tree_feerate;
+        /* the member's floor, max(100, min_tree_feerate), when R is below it; else its ceiling */
+        if (o->tree_feerate < gz_terms_floor(l))
+            *yours = gz_terms_floor(l);
+        else
+            *yours = l->max_tree_feerate;
+        return;
+    case GZ_TT_FIT_EXIT_COST: {
+        /* exit.md 5.10: the limit, and max(C_E, C_leave) at the member's planning rate (0: none computed) */
+        gz_exit_cost_t ec;
+        *yours = l->max_exit_cost;
+        *offered = gz_exit_cost(o, l->planning_feerate, &ec) ? gz_exit_cost_worst(&ec) : 0;
+        return;
+    }
     default: break;
     }
     for (uint8_t j = 0; j < l->n_max && j < GZ_TERMS_MAX_ADJ; j++)
@@ -537,6 +560,44 @@ gz_status_t gz_view_attention_not_live(gz_node_t *c, const char *id, const slot_
     return emit(c, GZ_VIEW_ATTENTION, id, c->view.body, w.at, 0, &last, 1, out);
 }
 
+gz_status_t gz_view_attention_gate_failed(gz_node_t *c, const uint8_t scope[32], const uint8_t channel_id[32],
+                                         gz_action_list_t *out)
+{
+    static const char H[] = "0123456789abcdef";
+    vw_t w = {c->view.body, sizeof c->view.body, 0, 0};
+    uint64_t last = 0;
+    char id[24];
+    const char *fid = gz_api_local_id(c, scope);
+    size_t k = 0;
+    for (const char *p = "att_gf_"; *p; p++) id[k++] = *p;
+    for (int i = 0; i < 8; i++) { id[k++] = H[channel_id[i] >> 4]; id[k++] = H[channel_id[i] & 15]; }
+    id[k] = 0;
+    put8(&w, GZ_VAT_CODE, GZ_ATT_GATE_FAILED);
+    put64(&w, GZ_VAT_SINCE, wall(c));
+    if (fid && fid[0]) put(&w, GZ_VAT_FACTORY_ID, fid, slen(fid));
+    if (w.bad) return gz_c_bug(c, ENG_NODE);
+    return emit(c, GZ_VIEW_ATTENTION, id, c->view.body, w.at, 0, &last, 1, out);
+}
+
+gz_status_t gz_view_attention_funding(gz_node_t *c, const char *id, uint8_t code, const slot_t *s, const uint8_t txid[32],
+                                      uint64_t lost, int gone, gz_action_list_t *out)
+{
+    vw_t w = {c->view.body, sizeof c->view.body, 0, 0};
+    uint64_t last = 0;
+    int lobby = s && s->view.local_id[0];
+    if (!gone) {
+        put8(&w, GZ_VAT_CODE, code);
+        if (lobby) put(&w, GZ_VAT_LOBBY, s->view.local_id, slen(s->view.local_id));
+        put64(&w, GZ_VAT_SINCE, wall(c));
+        if (lobby) put8(&w, GZ_VAT_ROLE, slot_role(s));
+        if (lobby && !s->host) put(&w, GZ_VAT_HOST_KEY, s->host_key.key, 33);
+        put(&w, GZ_VAT_FUNDING_TXID, txid, 32);
+        if (code == GZ_ATT_FUNDING_DOUBLE_SPENT) put64(&w, GZ_VAT_AMOUNT_LOST, lost);
+        if (w.bad) return gz_c_bug(c, ENG_NODE);
+    }
+    return emit(c, GZ_VIEW_ATTENTION, id, c->view.body, w.at, gone, &last, 1, out);
+}
+
 gz_status_t gz_view_attention_dropped(gz_node_t *c, const char *id, uint64_t count, const char *const *lobby,
                                       const uint8_t *const *host_key, size_t n, uint64_t since, gz_action_list_t *out)
 {
@@ -719,6 +780,7 @@ gz_status_t gz_view_start(gz_node_t *c, gz_action_list_t *out, int *done)
         st = slot_only(c, i, 1, out); /* the status once, at the end */
     } else if (step == chunks + GZ_NODE_MAX_SLOTS) {
         st = gz_fd_dropped_view(c, out);                                               /* RULE-NODE:DROPPED_NOTICE_AT_START */
+        if (st == GZ_OK) st = gz_fd_guard_view(c, out);                                 /* spec/exit.md C-9 */
     } else {
         st = gz_xs_views(c, 1, out);   /* the exits' factory objects, then the status */
         if (st == GZ_OK) st = gz_view_status(c, 1, out);

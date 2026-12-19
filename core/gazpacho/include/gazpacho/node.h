@@ -101,12 +101,12 @@
 #include "gazpacho/ports.h"
 
 /* The list one node call may fill, at most (see SIZING). */
-#define GZ_NODE_LIST_ACTIONS 2048  /* with the signing engine's worst step (P4.3) and the exit engines' (P5) */
-#define GZ_NODE_LIST_BYTES   (4096u * 1024u)   /* with the signing engine's worst step (P4.3) */
+#define GZ_NODE_LIST_ACTIONS 3008  /* with the signing engine's worst step (P4.3), the exit engines' (P5) and the channel part's (its tip rebroadcasts and its payments: SL2-E2b) */
+#define GZ_NODE_LIST_BYTES   (4608u * 1024u)   /* with the signing engine's worst step (P4.3), the exit engines' and the channel part's with its payments (test builds need 4,615,682) */
 
 /* Timers the node may have set at once: the program's table holds this many.
  * core/node keeps the engines' budgets within it by a static assertion. */
-#define GZ_NODE_MAX_TIMERS 64
+#define GZ_NODE_MAX_TIMERS 65   /* with the cooperative close's one (core/node/timers.c) */
 
 /* Lobbies at once per wallet, each in its own slot (owner decision), and
  * ended lobbies whose rounds are still held (composite-node.md 2.4). */
@@ -136,6 +136,7 @@
 #define GZ_AREA_ROUND     0x0002u
 #define GZ_AREA_FUNDING   0x0003u
 #define GZ_AREA_NODE      0x0004u
+#define GZ_AREA_CHANNEL   0x0005u   /* the channel part (journal.md 9.2; SL2-E1a) */
 #define GZ_AREA_EXIT      0x0007u   /* the exit engine (spec/exit.md 6.8; journal.md 9.1) */
 #define GZ_AREA_WATCH     0x0008u   /* its spend_seen records */
 #define GZ_AREA_API       0x000du
@@ -154,7 +155,9 @@
  * storage reads them (journal.md section 8.3), "GZGUARD1", the chain (32),
  * the counter (u64), the number of epochs (u16), per epoch its number and
  * highest index (u32, u32; oldest first, the current one last; the newest 16
- * at most), rounds started (u64). */
+ * at most), rounds started (u64), and, in format 2 (B9b), payout_high (u32): the highest payout index ever
+ * handed out. A record that ends after rounds started is format 1 and reads payout_high as 0; the node writes
+ * format 2. */
 #define GZ_RECORD_KEY_EPOCH 0x00040002u
 #define GZ_RECORD_KEY_INDEX 0x00040004u
 #define GZ_RECORD_RESTORED  0x00040006u
@@ -301,6 +304,11 @@ typedef struct {
      * a gz_tree_import_t), both the program's. */
     const void *tree_crypto;
     int (*tree_import)(void *ctx, const void *in, void *out);
+    /* B9-2 (design 2): the import's distribution transaction a member's design-2 check compares with
+     * (gz_tree_import_distribution, tree_import.h: `in` a gz_tree_build_in_t), the program's, with
+     * tree_import_ctx. NULL: every design-2 proposal is refused (reason 9). */
+    int (*tree_import_dist)(void *ctx, const void *in, const uint8_t (*scripts)[34], uint32_t E, uint8_t *tx, size_t cap,
+                            size_t *len, uint8_t sighash[32]);
     void *tree_import_ctx;
     uint32_t tip;                      /* the tip to start from, until the chain reports one (0: none) */
     uint32_t sign_tick_ms;             /* the signing engine's tick (0: 1,000 ms; tests shorten it) */
@@ -321,9 +329,33 @@ typedef struct {
      * automatic start waits); a host with no port begins no round. Members
      * need none. */
     const void *wallet;
+    /* The channel part's port to the program's signer (a gz_chan_port_t,
+     * core/node gazpacho/chan_port.h; SL2-E1a), for the node's whole life.
+     * NULL, or no `secp` or `sign_mem`: no channel part (channel messages are
+     * dropped and counted). */
+    const void *chan;
     uint32_t funding_burial;           /* the burial depth B (0: Slice 1's 3) */
     gz_member_signing_t member_signing;/* composite-node.md 12.2; AT_JOIN by default */
+    /* The absolute fee cap on automatic spends, sat (register row 239;
+     * gazpacho/feecap.h): 0 is GZ_FC_DEFAULT_SAT. The channel part's
+     * penalties and every exit engine judge their spends by it. */
+    uint64_t auto_fee_cap_sat;
     gz_node_crypto_t crypto;           /* signatures for the lobbies; all NULL: no lobby opens */
+    /* Member, B9-1 (exit.md 3.4, "one allocator"; docs/notes/d2-open.md 3.1 M-a): a payout index for a seat of
+     * a design-2 lobby, from the wallet's receive allocator, the program's. `floor` is one past the highest
+     * payout index the journal records (the node's count): the allocator gives nothing below it, raises and
+     * keeps its mark before it answers, and never gives the index again. 1 with *index and the BIP 86 output
+     * script at it, or 0 (none now: no ready is made). NULL: no design-2 lobby is readied for. The floor is
+     * also above the guard's payout_high, which the node saves in the batch of every payout_index record
+     * (B9b; journal.md 8.3), so a restore from an older backup never gives an index twice. */
+    int (*payout_take)(void *ctx, uint32_t floor, uint32_t *index, uint8_t script[34]);
+    void *payout_ctx;
+    /* B9b, rev286a M-1 (exit.md 3.4; storage-encryption.md 10.5): told once per start, at the node part's
+     * resume (after the load and any restore batch, before any engine resumes), the payout floor: one past
+     * every payout index the journal records and the guard's payout_high. The program gives its receive
+     * allocator no index below it and reads the receive chain to it plus the gap. NULL: not told. */
+    void (*payout_floor)(void *ctx, uint32_t next);
+    void *payout_floor_ctx;
     /* The exit engines (core/exit; exitslot.c): ONE table of engines, keyed by
      * factory, in the caller's memory, at least gz_node_exit_size() bytes,
      * suitably aligned, for the node's whole life. NULL: no exit engine;
@@ -347,12 +379,40 @@ typedef struct {
     const void *exit_port;
     int (*exit_owed)(void *ctx, uint32_t member);
     void *exit_owed_ctx;
+    /* The cooperative close (spec/close.md; closeslot.c): its state, in the
+     * caller's memory, at least gz_node_close_size() bytes, suitably aligned,
+     * for the node's whole life. NULL: no close (its commands answer 503
+     * close_unavailable, its messages are dropped and counted, and a member's
+     * signing engine signs no close). */
+    void *close_mem;
+    size_t close_mem_size;
+    /* Test builds only (GZ_TEST_KINDS; close.md 12.2's program switches): the
+     * host proposes test_close_amount for member test_close_member (1-based;
+     * 0: none); a member exits (its node stops answering) after sending its
+     * nonces in a close round. */
+    uint32_t test_close_member;
+    uint64_t test_close_amount;
+    uint32_t test_close_stop_after_nonces;
+    /* More of 12.2's switches (test builds only): the host sends its check past its own refusals
+     * (recovering, too late; S14f(1)); a member refuses every close proposal before its nonce (S14b(2));
+     * the host's answers in the proposal: 1 member test_close_answer_member's left out, 2 its signature
+     * spoiled, 3 no answer checked against the host's records; with 1 to 3 the host's own check of its
+     * proposal (H40 item 10) is off, so only the members' CCL-14 stands (S14e(2)); a member's ready answers
+     * state test_close_answer_balance (0: its own b). */
+    uint32_t test_close_force;
+    uint32_t test_close_refuse;
+    uint32_t test_close_answers;
+    uint32_t test_close_answer_member;
+    uint64_t test_close_answer_balance;
     uint32_t test_sign_outcome;        /* test builds only: GZ_TEST_SIGN_* (0: funding) */
     uint32_t test_sign_delay_ms;       /* test builds only: how long after begin */
     uint32_t test_engines;             /* test builds only: 0, 1 or 2 test engines */
     uint32_t test_ready_cap;           /* test builds only: a member's ready is built in this many bytes (0: the
                                         * whole GZ_LOBBY_MAX_SAVED_MSG), so that an over-limit ready, a bug, is
                                         * seen as the node error it is (K1) */
+    uint32_t test_close_answer_blocks; /* test builds only (GZ_TEST_KINDS): a host's CLOSE_ANSWER_BLOCKS for its
+                                        * proposal's floor check (exit.md 4.3; 0: the constant, 144), so that a
+                                        * test reaches the refusal (rev266a L-2) */
     uint32_t test_abort_after_partials;/* test builds only (GZ_TEST_KINDS): a host's node, once per
                                         * incarnation, does not
                                         * deliver the partial signatures that would complete a round and
@@ -360,6 +420,17 @@ typedef struct {
                                         * lobby Retry as if no partial signature were out, so the next attempt
                                         * reuses the old plan and outpoint (a host that breaks H11: S9 step 2's
                                         * member refusal) */
+    uint32_t test_pay_live;            /* test builds only (GZ_TEST_KINDS): every channel is taken as a design-2
+                                        * factory's past the gate, with stop dates, the package and copy checks
+                                        * passed, so a payment runs end to end (rev206b M-2); a CHP_CMD_OPEN
+                                        * field 28 gives the member an opening balance. Never in a release. */
+    uint32_t test_gate_failed;         /* test builds only (GZ_TEST_KINDS): every channel's factory fails the
+                                        * zero-balance gate, as after a restore or a builder change (CN-18): a
+                                        * member holding a balance freezes. Never in a release. */
+
+    uint32_t test_pay_refuse;          /* test builds only (GZ_TEST_KINDS): the payment engine's start refuses
+                                        * its saved record, as a held engine's does (rev206b L-1), so the idle
+                                        * lock's holds from the saved record can be tested (revlbb N1) */
     uint32_t test_unfinished_ms;       /* test builds only (GZ_TEST_KINDS): a member's Unfinished round is
                                         * Abandoned after this long, not SG_UNFINISHED_MS (0: that) */
 } gz_node_config_t;
@@ -376,6 +447,8 @@ size_t gz_node_sign_size(void);
  * member or host: the table of GZ_NODE_EXIT_PLANS engines and the host's
  * per-factory part and work space. */
 size_t gz_node_exit_size(void);
+/* The cooperative close's memory (gz_node_config_t.close_mem). */
+size_t gz_node_close_size(void);
 
 /* Prepare a node. `ports` and `cfg` are copied. `incarnation` is the one its
  * runner was given (runner.h).
@@ -458,27 +531,53 @@ gz_member_signing_t gz_node_member_signing(const gz_node_t *node);
 gz_status_t gz_node_error_status(const gz_node_t *node);
 
 /* The funding engine's watch budget (core/funding, GZ_FUND_MAX_WATCHES:
- * task T-P45-1). */
-#define GZ_NODE_FUNDING_WATCHES 64
+ * task T-P45-1): 64, and 48 for the live-funding guard (spec/exit.md C-9;
+ * 16 Live factories, each its funding txid and two inputs). */
+#define GZ_NODE_FUNDING_WATCHES 112
 /* The exit engines' budget, by the node's role (one engine, ENG_EXIT):
  *   a member's (P4): per member exit, each step's input and anchor and the
  *   txid watch a failed input adds, 3 (D + 2) at the deepest D;
  *   a host's (P5, D22 and D33): GZ_NODE_EXIT_HOST_WATCHES per slot, at most
  *   GZ_NODE_EXIT_SLOTS hosted factories planned or recovering at once, open
- *   hosted lobbies included. A tree is at most GZ_SIGN_MAX_ITEMS (64)
- *   transactions, so one host engine watches at most 191 outpoints and
- *   transactions at once (every node's input and txid, every leaf's two
- *   outputs, the root's anchor). */
+ *   hosted lobbies included. A tree is at most GZ_NODE_MAX_TREE (64)
+ *   transactions and the node's rounds at most GZ_NODE_MAX_PARTICIPANTS (32)
+ *   participants (core/node/internal.h, which checks this budget), so one
+ *   host engine watches at most 191 outpoints and transactions at once
+ *   (every node's input and txid, every leaf's two outputs, the root's
+ *   anchor). */
 #define GZ_NODE_EXIT_WATCHES (GZ_NODE_MAX_EXITS * 3u * (GZ_NODE_EXIT_MAX_DEPTH + 2u))
 #define GZ_NODE_EXIT_SLOTS 4
 #define GZ_NODE_EXIT_HOST_WATCHES 191
 #define GZ_NODE_EXIT_ENGINE_WATCHES \
     (GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES > GZ_NODE_EXIT_WATCHES ? GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES \
                                                                           : GZ_NODE_EXIT_WATCHES)
+/* The channel part's budget, a member's only (a host's channel part watches
+ * nothing; its budget is 0): four channels, each its funding output, the 17
+ * inputs of a revoked state's penalties (the to_local, 8 payment outputs, 8
+ * second-stage outputs; a ladder's rungs share one; SL2-E1b, rev2nd200 M-1,
+ * SL2-B6c) and the outpoints of up to 16 locked-watcher claims (C486,
+ * qrstack M-1); core/node/internal.h checks it equals CHP_MAX_WATCHES. */
+#define GZ_NODE_CHAN_WATCHES 136
+/* The budgets that depend on the node's role, the larger role's: a host's
+ * exit engines (P5), or a member's exit engines and channel part. */
+#define GZ_NODE_ROLE_WATCHES                                                                  \
+    (GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES > GZ_NODE_EXIT_WATCHES + GZ_NODE_CHAN_WATCHES \
+         ? GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES                                     \
+         : GZ_NODE_EXIT_WATCHES + GZ_NODE_CHAN_WATCHES)
 /* The most watches a node asks for at once, over all its engines (action.h,
- * WATCHES): exactly the sum of the budgets (core/node/internal.h), 128 before
- * the exit engines and theirs (the larger role's). A chain backend must hold
- * at least this many: the program checks it at build time (program/pchain.c). */
-#define GZ_NODE_MAX_WATCHES (128 + (int)GZ_NODE_EXIT_ENGINE_WATCHES)
+ * WATCHES): exactly the sum of the budgets (core/node/internal.h): 64 (the
+ * test engines' and the slots'), the funding engine's, the role's
+ * (GZ_NODE_ROLE_WATCHES), and the cooperative close's. A chain
+ * backend must hold at least this many: the program checks it at build time
+ * (program/pchain.c). */
+/* The cooperative close's watches (closeslot.c), on the exit engines' budget: for each of GZ_NODE_CLOSES
+ * closes at once, its funding outpoint and every signed attempt's txid (GZ_CM_MAX_ATTEMPTS, 4). A close's
+ * entry is held while it has something to keep (a check, a plan to resume, a pause, a partial signature out,
+ * a held close, the person's standing word); an idle one is given to another factory. As many as the exit
+ * area's factories (GZ_NODE_EXIT_PLANS), so that a node can close every factory it tracks (revcl2b M1).
+ * Both roles close, so it is not part of the role's share. */
+#define GZ_NODE_CLOSES 16
+#define GZ_NODE_CLOSE_WATCHES (GZ_NODE_CLOSES * 5u)
+#define GZ_NODE_MAX_WATCHES (64 + (int)GZ_NODE_FUNDING_WATCHES + (int)GZ_NODE_ROLE_WATCHES + (int)GZ_NODE_CLOSE_WATCHES)
 
 #endif

@@ -19,7 +19,8 @@ the interface does (Host, Origin, fetch metadata, the session header):
      the same way): a discovery query held and answered from the command
      result, the core's 409 busy, and an unreachable host;
   5. a wrong passphrase: 401 with retry_after_s and wrong_in_row (open point 42);
-  6. lock: the wallet reads locked without a session;
+  6. lock: refused with hosting_lobby_open while the hosted lobby is Open;
+     cancelled, the wallet reads locked without a session;
   7. the release program serves the API too, and its first run works on the
      encrypted storage (create gives 24 words, the node then starts), and its
      output has no NOTIFY lines;
@@ -46,6 +47,7 @@ import base64
 import hashlib
 import http.client
 import json
+import math
 import os
 import re
 import shutil
@@ -168,6 +170,7 @@ class Prog:
         self.t.start()
         self.session = None
         self.limited = 0
+        self.last_check = 0.0             # when the last call carrying the password was answered
 
     def _read(self):
         for line in self.p.stdout:
@@ -203,11 +206,23 @@ class Prog:
         if self.dump:
             DUMP.append(raw.decode("utf-8", "replace"))
         self.answers.append(raw.decode("utf-8", "replace"))
+        if isinstance(body, dict) and "passphrase" in body:
+            self.last_check = max(getattr(self, "last_check", 0.0), time.time())   # some callers build a Prog without __init__
         try:
             j = json.loads(raw) if raw else None
         except ValueError:
             j = None
         return r.status, j
+
+    def wait_gate(self):
+        """Until the wallet takes the next password check. The second after a check
+        (one check a second, storage 12.3) ends at a whole second, rounded up from
+        the check's answer + 1 s; the answer came before this test saw it, so the
+        gate is clear from the first whole second at or after (the last answer seen
+        + 1 s). Only for that one-second delay, not the longer ones after wrong ones."""
+        d = math.ceil(getattr(self, "last_check", 0.0) + 1.0) - time.time() + 0.05
+        if d > 0:
+            time.sleep(d)
 
     def pcall(self, method, path, body):
         """A call that carries the password: the wallet checks one password a second
@@ -370,6 +385,10 @@ def gate_after_seat_ends(exe):
             lids.append(lid)
             st, lo = m.call("GET", "/lobbies/" + lid)
             digest = ((lo or {}).get("terms") or {}).get("current", {}).get("digest")
+            # rev2nd194 M1: this program signs INTERIM trees, which pay nobody at the end date, so the
+            # join screen gets no design-2 exit cost (exit_cost null) until the design-2 lobby profile exists.
+            check(lo is not None and "exit_cost" in lo and lo["exit_cost"] is None,
+                  "gate: member %d gets no design-2 exit cost on an INTERIM lobby" % (n + 1), (lo or {}).get("exit_cost"))
             st, j = m.pcall("POST", "/lobbies/%s/join" % lid, {"request_id": "GateSeatEndsJoin%03d" % n, "seen_current_digest": digest,
                                                                "ready": True, "passphrase": PASS})
             you = {}
@@ -524,6 +543,24 @@ def main():
             st, e = p.call("POST", "/factories/fac_nothing/leave-alone", body)
             check(st == 400 and e and e.get("code") == "missing_field" and e.get("field") == "/" + k,
                   "leave-alone without %s: 400 missing_field" % k, (st, e))
+        # the cooperative close (16.5): a factory the view does not hold is 404 on every call; the approval is
+        # kind A with confirm "close" and the host's close echoes a preview (400 missing_field first)
+        for m, path, body in (("GET", "/factories/fac_nothing/close", None),
+                              ("POST", "/factories/fac_nothing/close/preview", {}),
+                              ("POST", "/factories/fac_nothing/close/decline", {"request_id": "close_decline_0001"})):
+            st, e = p.call(m, path, body)
+            check(st == 404 and e and e.get("code") == "not_found", "%s %s of a factory not held: 404" % (m, path), (st, e))
+        full = {"request_id": "close_approve_000001", "confirm": "close", "passphrase": PASS}
+        for k in ("confirm", "passphrase"):
+            body = dict((a, b) for a, b in full.items() if a != k)
+            st, e = p.call("POST", "/factories/fac_nothing/close/approve", body)
+            check(st == 400 and e and e.get("code") == "missing_field" and e.get("field") == "/" + k,
+                  "close approve without %s: 400 missing_field" % k, (st, e))
+        st, e = p.call("POST", "/factories/fac_nothing/close", {"request_id": "close_start_00000001", "confirm": "close"})
+        check(st == 400 and e and e.get("code") == "missing_field" and e.get("field") == "/preview_id",
+              "the host's close without its preview: 400 missing_field", (st, e))
+        st, e = p.call("POST", "/factories/fac_nothing/close/preview", {"feerate_sat_kvb": "fast"})
+        check(st == 400 and e and e.get("field") == "/feerate_sat_kvb", "a preview rate that is not a number: 400", (st, e))
         st, e = p.call("POST", "/discovery/query", {"host": "not a host"})
         check(st == 400 and e and e.get("code") == "bad_host_address", "a host address that is not one: 400", e)
         # a deadline is the person's and in the future (15.1): none, or one past, is a problem of
@@ -567,10 +604,23 @@ def main():
         check(200 <= st < 300 and op and str(op.get("id", "")).startswith("lob_") and op.get("stage") == "open",
               "open: the hosted lobby itself, with its id and stage", (st, op))
         # the limit holds (storage: one password check a second): a sign-in at once after
-        # the open's check is refused 429 rate_limited with retry_after_s, never checked
-        st, e = p.call("POST", "/session", {"passphrase": PASS})
+        # a check is refused 429 rate_limited with retry_after_s, never checked. The
+        # storage keeps the delay's end in whole seconds, rounded up (12.3), so a
+        # sign-in under a second after the check is refused, and one that lands later
+        # is rightly checked; the open's answer waits for its view object, which under
+        # load can take that long (CI run 48758054832). An accepted sign-in is itself a
+        # fresh check: the next sign-in, sent at once, must be refused, unless that
+        # pair too is a second or more apart.
+        # Five pairs cannot all do so; a limiter that never refuses still fails here.
+        tries = []
+        for _ in range(5):
+            st, e = p.call("POST", "/session", {"passphrase": PASS})
+            tries.append((st, (e or {}).get("code")))
+            if st != 200:
+                break
+            p.session = e.get("session") or p.session   # the sign-in's session takes over (handover)
         check(st == 429 and e and e.get("code") == "rate_limited" and ((e.get("params") or {}).get("retry_after_s") or 0) >= 1,
-              "a second password check within the second: 429 rate_limited with retry_after_s", (st, e))
+              "a second password check within the second: 429 rate_limited with retry_after_s", (st, e, tries))
         st, hl = p.call("GET", "/host/lobbies/" + str((op or {}).get("id")))
         check(st == 200 and hl and hl.get("id") == (op or {}).get("id"), "the opened lobby reads back", (st, hl))
         host = NOBODY_KEY + "@127.0.0.1:%d" % free_port()
@@ -616,8 +666,14 @@ def main():
             got = {}
 
             # one password check a second: the gate is clear before the first, and the retry
-            # comes a second after it, while the first still waits for its view (2 s)
-            time.sleep(1.1)
+            # comes after the first's second is over, while the first still waits for its
+            # view (2 s from after its check). The second's end is rounded up to a whole
+            # second (storage 12.3), so the first starts 0.6 s into a second: its check,
+            # answered within that second, keeps the gate shut until the second after the
+            # next, which the retry waits for; the first's own answer comes 0.6 s or more
+            # after that.
+            v.wait_gate()
+            time.sleep((1.6 - time.time() % 1.0) % 1.0)
             t0 = time.time()
 
             def first():
@@ -625,7 +681,7 @@ def main():
                 got["t"] = time.time()
             th = threading.Thread(target=first)
             th.start()
-            time.sleep(1.1)
+            time.sleep(max(0.0, math.floor(t0) + 2.02 - time.time()))
             st2, e2 = v.call("POST", "/host/lobbies", body)
             t2 = time.time()
             th.join(10)
@@ -643,7 +699,7 @@ def main():
             # many such waits leave no held call behind: the table is never full (no 429). The
             # replays carry the password, so they come a second after the last check (storage's
             # limit, checked above): a 429 here is the held table's, never the limit's
-            time.sleep(1.1)
+            v.wait_gate()
             codes = []
             for k in range(3):
                 st3, e3 = v.call("POST", "/host/lobbies", body)
@@ -657,7 +713,7 @@ def main():
         gate_after_seat_ends(exe_t)
 
         # 5. a wrong passphrase: when to try again, and how many in a row
-        time.sleep(1.2)
+        p.wait_gate()
         keep = p.session
         p.session = None
         st, e = p.call("POST", "/session", {"passphrase": "not the passphrase at all"})
@@ -677,8 +733,21 @@ def main():
         check(st == 200 and s2 and s2.get("session"), "after retry_after_s the right password is checked and signs in", (st, s2))
         p.session = keep
 
-        # 6. lock
+        # 6. lock. While it hosts an Open lobby the lock is refused, naming the
+        # lobby (4.7, 4.10 IL-6); cancelled, the lock goes through.
+        lid = str((op or {}).get("id"))
         st, k = p.call("POST", "/wallet/lock", {"confirm": "lock_wallet"})
+        check(st == 409 and k and k.get("code") == "hosting_lobby_open" and (k.get("params") or {}).get("lobby_ids") == [lid],
+              "lock while hosting an Open lobby: 409 hosting_lobby_open with its id", (st, k))
+        st, s = p.call("GET", "/status")
+        check(st == 200 and s and s.get("wallet") == "ready", "the refused lock leaves the wallet unlocked", s and s.get("wallet"))
+        st, e = p.call("POST", "/host/lobbies/%s/cancel" % lid, {"request_id": "CancelBeforeLock0001"})
+        check(200 <= st < 300, "the hosted lobby is cancelled", (st, e))
+        for _ in range(50):
+            st, k = p.call("POST", "/wallet/lock", {"confirm": "lock_wallet"})
+            if st != 409 or (k or {}).get("code") != "hosting_lobby_open":
+                break
+            time.sleep(0.1)
         check(st == 202 and k and k.get("wallet") == "locked", "lock", k)
         p.session = None
         st, s = p.call("GET", "/status")
@@ -695,7 +764,7 @@ def main():
               "lock wipes the transport's static key; no transport holds it")
         check(p.wait_line(r"ready incarnation=1 ") is not None and not can_connect(p.listen),
               "a locked program answers no host: its listener is closed")
-        time.sleep(1.2)
+        p.wait_gate()
         st, s = p.call("POST", "/session", {"passphrase": PASS})
         check(st == 200 and s and s.get("session"), "unlock", (st, s))
         p.session = s.get("session") if s else None

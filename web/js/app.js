@@ -206,7 +206,7 @@
     (s.attention || []).forEach(function (a) {
       if (a.tier !== "at_risk") return;
       alerts.appendChild(h("div", { class: "alertbar risk", role: "alert", "data-code": a.code },
-        h("b", {}, "At risk: "), W.known(W.attention, a.code), " ",
+        h("b", {}, "At risk: "), W.attentionText(a), " ",
         a.lobby_id ? h("a", { href: "#/lobby/" + a.lobby_id }, "What the app does") : h("a", { href: "#/settings" }, "Connections")));
     });
     if (s.lock && s.lock.state === "held_for_signing") {
@@ -217,10 +217,28 @@
     }
   }
 
+  /* Q11's fallback: a browser notification when a new item at risk or to act
+     on now appears while the page is in the background. Its text names
+     nothing (UX-S7): it can show on a locked screen. */
+  app.NOTE_TEXT = "Gazpacho needs you: open it";
+  var noted = null;
+  function notify(s) {
+    var N = window.Notification, ids = {}, fresh = false;
+    (s.attention || []).forEach(function (a) {
+      if (a.tier !== "at_risk" && a.tier !== "act_now") return;
+      ids[a.id] = true;
+      if (noted && !noted[a.id]) fresh = true;
+    });
+    noted = ids;
+    if (!fresh || !N || N.permission !== "granted" || document.visibilityState !== "hidden") return;
+    try { new N(app.NOTE_TEXT); } catch (e) { /* a browser that shows notifications only from a service worker */ }
+  }
+
   function refreshStatus(background) {
     return api.get("/status", { background: background }).then(function (s) {
       app.status = s;
       drawStrip();
+      notify(s);
       return s;
     }).catch(function (e) {
       if (e.code === "not_signed_in" || e.code === "wallet_locked") return null;
@@ -236,7 +254,8 @@
     [/^\/?$/, "home"], [/^\/lobbies$/, "lobbies"], [/^\/lobby\/([A-Za-z0-9_-]{1,64})$/, "lobby"],
     [/^\/conditions$/, "conditions"], [/^\/activity$/, "activity"], [/^\/activity\/([A-Za-z0-9_-]{1,64})$/, "activityOne"],
     [/^\/host$/, "host"], [/^\/host\/new$/, "hostNew"], [/^\/host\/lobby\/([A-Za-z0-9_-]{1,64})$/, "hostLobby"],
-    [/^\/factory\/([A-Za-z0-9_-]{1,64})$/, "factory"], [/^\/settings$/, "settings"], [/^\/settings\/words$/, "words"],
+    [/^\/factory\/([A-Za-z0-9_-]{1,64})$/, "factory"], [/^\/factories$/, "factories"],
+    [/^\/factory\/([A-Za-z0-9_-]{1,64})\/recover$/, "recover"], [/^\/factory\/([A-Za-z0-9_-]{1,64})\/leave$/, "leave"], [/^\/settings$/, "settings"], [/^\/settings\/words$/, "words"],
     [/^\/about$/, "about"]
   ];
 

@@ -102,6 +102,10 @@ typedef struct {
     uint32_t tree_feerate;      /* the terms' rate, satoshis per 1,000 vbytes */
     uint64_t funding_amount;    /* R(root) */
     uint8_t depth[GZ_TREE_MAX_MEMBERS];   /* each member's leaf depth */
+    /* B0-3 (terms.md 4.2a): the spare rule the funding was computed under,
+     * and every member's capacity input c (channel_sat, + P(R) under D2). */
+    uint8_t spare_rule;
+    uint64_t capacity;
 } gz_tree_params_t;
 
 typedef enum {
@@ -109,7 +113,9 @@ typedef enum {
     GZ_TREE_P_COUNT,            /* n below 3 or above GZ_TREE_MAX_MEMBERS */
     GZ_TREE_P_NO_SHAPE,         /* no entry covers n */
     GZ_TREE_P_SPLIT,            /* the entry makes a leaf with more than one member */
-    GZ_TREE_P_OVERFLOW          /* R(root) does not fit 64 bits */
+    GZ_TREE_P_OVERFLOW,         /* R(root) does not fit 64 bits; under spare rule 1, c or R1(root)
+                                   above 2,100,000,000,000,000 (terms.md 4.2a bounds) */
+    GZ_TREE_P_RULE              /* a spare rule other than 0 or 1, or rule 1 outside design 2 */
 } gz_tree_p_err_t;
 gz_tree_p_err_t gz_tree_params(const gz_terms_outer_t *t, uint32_t n_members, gz_tree_params_t *p);
 /* The same under a tree profile (GZ_TREE_PROFILE_*, 0 = INTERIM). Under D2
@@ -118,8 +124,42 @@ gz_tree_p_err_t gz_tree_params(const gz_terms_outer_t *t, uint32_t n_members, gz
  * gz_tree_params is this with INTERIM. */
 gz_tree_p_err_t gz_tree_params_profile(const gz_terms_outer_t *t, uint32_t n_members, uint8_t profile,
                                        gz_tree_params_t *p);
+
+/* ---------------------------------------- the spare rules (terms.md 4.2a) */
+
+/* Spare rule 0: the import's half split (terms.md 4.2), for INTERIM trees and
+ * design-2 factories saved before rule 1 (MT-55). Spare rule 1 (B0-3): every
+ * leaf's spare exactly S_min(R), every channel exactly c, the tree sized
+ * bottom-up; design 2 only. 0 in a zeroed struct is rule 0, so a caller that
+ * sets nothing builds what it built before. */
+#define GZ_TREE_SPARE_RULE_0    0
+#define GZ_TREE_SPARE_RULE_1    1
+/* The import's capacity bound (factory_set_member_capacities) and rule 1's
+ * bound on c and R1(root) (terms.md 4.2a "Bounds"). */
+#define GZ_TREE_CAPACITY_MAX    2100000000000000ull
+/* S_min(R) = P(R) + 546 (terms.md 4.2a): 799 at 100 sat/kvB. GZ_TREE_FEE_INVALID
+ * if R has no payable fee. */
+uint64_t gz_tree_spare_min(uint64_t feerate);
+/* gz_tree_params_profile under a spare rule. Rule 1 needs the D2 profile
+ * (else GZ_TREE_P_RULE); its funding_amount is R1(root) of terms.md 4.2a,
+ * refused (GZ_TREE_P_OVERFLOW) when c or R1(root) is above
+ * GZ_TREE_CAPACITY_MAX. gz_tree_params_profile is this with rule 0. */
+gz_tree_p_err_t gz_tree_params_rule(const gz_terms_outer_t *t, uint32_t n_members, uint8_t profile,
+                                    uint8_t spare_rule, gz_tree_params_t *p);
+/* R1(root) of terms.md 4.2a for given levels, member count, capacity c,
+ * stock S and rate: R1(leaf) = c + S + fee(1) + 240 + fee(2) + 240,
+ * R1(node) = the sum of R1(child) + fee(k) + 240. Returns 0 on an invalid
+ * split, a rate with no payable fee, or a sum above GZ_TREE_CAPACITY_MAX. */
+int gz_tree_requirement_r1(const uint8_t *levels, size_t n_levels, uint32_t n_members, uint64_t capacity,
+                           uint64_t stock, uint64_t feerate, uint64_t *out);
 /* The number of tree transactions the rules build for the parameters' members (gz_tree_build's n_nodes). */
 uint32_t gz_tree_node_count(const gz_tree_params_t *p);
+/* B0-2: the items of the creation round for those members under a tree
+ * profile: T = gz_tree_node_count; under D2 2T + 2n (T transactions; the
+ * distribution, T - 1 tree and kickoff payouts, n channel and n spare
+ * payouts: gz_tree_payouts' count, the spare counted always); else T. 0 for
+ * an empty tree. */
+uint32_t gz_tree_item_count(const gz_tree_params_t *p, uint8_t profile);
 /* R(root) for given levels, member count, channel and fee rate in satoshis
  * per 1,000 vbytes (anchors on). Returns 0 on overflow, a fee that cannot be
  * paid or an invalid split, else 1. */
@@ -159,9 +199,60 @@ int64_t gz_exit_step_due(int64_t E, uint32_t d, uint32_t i, uint32_t n_missing, 
 int64_t gz_exit_host_force_by(int64_t E, uint32_t d, uint32_t n_host, const gz_exit_consts_t *c);
 /* exit.md 5.6: unlock_by while no tree step is late, and once one is. */
 int64_t gz_exit_unlock_by(int64_t E, uint32_t d, uint32_t n_missing, int tree_late, const gz_exit_consts_t *c);
+/* exit.md 4.3 CLOSE_ANSWER_BLOCKS (Slice 3, 2026-12-12, proposed; CH-21):
+ * blocks from the tip at which the host received a close_request to the
+ * confirmation of a commitment of that channel the member has not revoked.
+ * Its floor, checked when the host builds a proposal and when a member
+ * checks one (fail closed): at least (D + 3)A + M_host for the factory's
+ * deepest leaf D, so that every member's whole path and the commitment fit.
+ * 1 if `blocks` meets it. With 144 and D <= 4 it cannot fail; it guards a
+ * later change of A, M_host or the constant. */
+#define GZ_EXIT_CLOSE_ANSWER_BLOCKS 144u
+int gz_exit_close_answer_ok(uint32_t D, const gz_exit_consts_t *c, uint32_t blocks);
 /* exit.md 4.4, "Signing-time check": 1 if leave_by with all d + 3 steps
  * missing is at least funding_deadline + B + 1. */
 int gz_exit_signing_check(int64_t E, uint32_t d, int64_t funding_deadline, const gz_exit_consts_t *c);
+
+/* exit.md 5.10 (S3, 2026-12-08; register row 193; DESIGN-2-BUILD.md TM-3,
+ * TM-4): the member's worst-case exit cost, what it may itself pay above
+ * the pre-signed fees at a planning rate r to get what it is owed. Built on
+ * tentative owner decisions (2026-12-07). For a step of signed size V_t vB
+ * with its pre-signed fee f_t = ceil(R V_t / 1000), confirmed by a keyed
+ * child of V_c = 111 vB:
+ *   c_t(r)         = max(0, ceil(r (V_t + V_c) / 1000) - f_t)
+ * and with the worst pin (EXIT-FEES 1.2: a pinner's child of up to 1,000 vB,
+ * evicted at the incremental relay rate of 1 sat/vB), when the step needs a
+ * bump at r (f_t / V_t below r):
+ *   pin_t(r)       = ceil(r (V_t + 1000) / 1000) - f_t - 1
+ *   c_t pinned     = max(c_t, pin_t + ceil(1000 x V_c / 1000))
+ *   C_E(r)         = c_leaf(r) + c_channel_payout(r)   (167 and 124 vB: D2-5)
+ *   C_leave(r)     = the d + 2 tree steps of the path (the commitment's own
+ *                    cost is channel.md's and is not included yet)
+ * d is that of the deepest path the terms' shape table allows for any member
+ * count from the terms' minimum to their target (terms.md 4.1); C_leave is
+ * the largest over every member of every such count. Rates in sat/kvB. */
+#define GZ_EXIT_COST_CHILD_VB     111      /* V_c: the keyed child (EXIT-FEES 1.2's V_h) */
+#define GZ_EXIT_COST_PIN_VB       1000     /* TRUC's largest child: the pinner's */
+#define GZ_EXIT_COST_INCREMENTAL  1000     /* sat/kvB: EXIT-FEES 1.2's incremental relay rate */
+#define GZ_EXIT_PLANNING_DEFAULT  10000    /* r by default: 10 sat/vB (terms.md 9) */
+#define GZ_EXIT_PLANNING_MAX      100000000u   /* r at most 100,000 sat/vB */
+typedef struct {
+    uint64_t capacity_sat;      /* channel_sat: what the member is paid at E at least */
+    uint32_t exit_fee_rate;     /* R, the terms' rate (term 32) */
+    uint64_t planning_feerate;  /* r */
+    uint8_t depth;              /* d of the deepest path */
+    uint64_t host_prepaid_sat;  /* the pre-signed tree fees on the costliest path (exit.md 5.9's last column) */
+    uint64_t at_end_date_sat, at_end_date_pinned_sat;   /* C_E */
+    uint64_t leave_alone_sat, leave_alone_pinned_sat;   /* C_leave, without the commitment */
+} gz_exit_cost_t;
+/* c_t(r) of one step of `vsize` vB at R; with `pinned`, the evicting child's. */
+uint64_t gz_exit_step_cost(uint64_t R, uint64_t r, uint32_t vsize, int pinned);
+/* The figures for terms `o` at r (0: GZ_EXIT_PLANNING_DEFAULT). 1, or 0 with
+ * *out zeroed if no member count of the terms gives a tree, R or r is out of
+ * bounds (R 0 or above 1,000,000; r above GZ_EXIT_PLANNING_MAX). */
+int gz_exit_cost(const gz_terms_outer_t *o, uint64_t r, gz_exit_cost_t *out);
+/* max(C_E, C_leave) without a pin: what terms.md 9's max_exit_cost compares. */
+uint64_t gz_exit_cost_worst(const gz_exit_cost_t *c);
 
 /* ------------------------------------------------------------- the tree */
 
@@ -223,6 +314,15 @@ typedef struct {
  * value is refused. */
 #define GZ_TREE_PROFILE_INTERIM 1
 #define GZ_TREE_PROFILE_D2      2
+
+/* The profile a Gazpacho member signs for a lobby's outer rules: D2 exactly
+ * when the outer terms carry tree_design = 2 (terms.md 3, type 40;
+ * docs/notes/d2-open.md 2 item 3, B9-2), INTERIM otherwise (NULL included).
+ * It reads nothing else: no flag, slice or saved value. The node's signing check and what the program shows
+ * before joining (local-api 14.1 exit_cost, null unless D2) both follow it,
+ * so a person is never shown a design-2 end-date payout its node would not
+ * sign for (rev2nd194 M1). */
+uint8_t gz_tree_member_profile(const gz_terms_outer_t *o);
 /* Design 2's nSequence on every tree transaction and payout (owner decision 3). */
 #define GZ_TREE_D2_NSEQUENCE    1u
 
@@ -243,6 +343,15 @@ typedef struct {
     /* For the imported builder only (factory_set_funding takes the script on
      * trust); gz_tree_build derives it and ignores this field. */
     uint8_t funding_script[34];
+    /* B0-3 (terms.md 4.2a), appended so that positional users stay valid:
+     * the spare rule (GZ_TREE_SPARE_RULE_*, 0 = rule 0) and, under rule 1,
+     * every member's capacity c = channel_sat + P(R) (gz_tree_params_rule's
+     * `capacity`). Under rule 1 both builders size the tree bottom-up (the
+     * import in its capacity mode, stock S_min(R)) and refuse a funding
+     * amount other than R1(root). Read from the saved, signed proposal's
+     * record 52, never from a software default. */
+    uint8_t spare_rule;
+    uint64_t capacity;
 } gz_tree_build_in_t;
 
 typedef enum {
@@ -253,7 +362,8 @@ typedef enum {
     GZ_TREE_B_UNDERFUNDED,    /* a node's input does not cover its fee and anchor */
     GZ_TREE_B_DUST,           /* a leaf's channel below 546 */
     GZ_TREE_B_IMPORT_MINIMUM, /* below factory_build_tree's minimum funding check, or a fee rate it cannot pay */
-    GZ_TREE_B_CRYPTO          /* a key the provider refuses */
+    GZ_TREE_B_CRYPTO,         /* a key the provider refuses */
+    GZ_TREE_B_RULE1_FUNDING   /* spare rule 1: the funding amount is not exactly R1(root) */
 } gz_tree_b_err_t;
 /* Rebuild every transaction from the rules. Mirrors factory.c's
  * build_subtree for this shape exactly, including the import's own refusals
@@ -352,7 +462,19 @@ typedef struct {
      * host excluded; NULL when absent. */
     const uint8_t (*payout_scripts)[34];
     size_t n_payout_scripts;
+    /* 52, design 2 (B0-3; messages.md 7.2): the spare rule, when present. */
+    uint8_t has_spare_rule;
+    uint8_t spare_rule;
 } gz_tree_proposal_t;
+
+/* The spare rule a proposal's tree is built under (messages.md 7.2 record
+ * 52; terms.md 4.2a "Which rule a tree uses"), for a REBUILD of a saved,
+ * signed proposal: under D2, record 52's value (0 or 1) or rule 0 when
+ * absent (a factory saved before rule 1); under INTERIM rule 0, and record
+ * 52 present is refused. Returns 1 and writes *rule, or 0 (fail closed) for
+ * any other value. The member's check of a NEW proposal is stricter (rule 1
+ * required, gz_tree_member_check). */
+int gz_tree_proposal_rule(const gz_tree_proposal_t *p, uint8_t profile, uint8_t *rule);
 
 /* -------------------------------------------- refusals (messages.md 7.9) */
 
@@ -433,6 +555,8 @@ typedef enum {
     GZ_CHK_C8_SPARE_DUST,         /* a spare-liquidity output below 546 (reason 9) */
     GZ_CHK_C8_SCRIPT_PATH,        /* a shared output with a timeout or other script path, or a key that is
                                      not BIP 86 of its signers' aggregate (D2-13R; reason 9) */
+    GZ_CHK_C8_CLOSE_ANSWER,       /* CLOSE_ANSWER_BLOCKS below (D + 3)A + M_host for the deepest leaf
+                                     (exit.md 4.3; Slice 3; reason 9) */
     GZ_CHK_C2_PAYOUTS_MISSING,    /* a design-2 member got no payout scripts (record 64; reason 1) */
     GZ_CHK_C2_PAYOUT_SCRIPT,      /* record 64: not one per member, or not OP_1 0x20 <32> (reason 128) */
     GZ_CHK_C2_OWN_SCRIPT,         /* the script at the member's position is not its ready's (reason 128) */
@@ -442,6 +566,12 @@ typedef enum {
                                      amounts, the import's distribution or record 44 (reason 1) */
     GZ_CHK_C2_HOST_OUTPUT,        /* a payout output that is neither a member's script nor the 240-sat P2A (reason 1) */
     GZ_CHK_C2_CAPACITY,           /* the member paid below its capacity floor (reason 1) */
+    /* Spare rule 1 (B0-3; terms.md 4.2a; messages.md 7.2 record 52) */
+    GZ_CHK_C8_SPARE_RULE,         /* a design-2 proposal without record 52 = 1, or an INTERIM one with
+                                     record 52 (reason 9) */
+    GZ_CHK_C8_RULE1_AMOUNT,       /* 4.2a step 4 or 5: an amount on the signed bytes that is not rule 1's
+                                     exactly (reason 9) */
+    GZ_CHK_C2_SPARE_PAYOUT,       /* 4.2a step 5: a leaf's spare payout missing (reason 1) */
     GZ_CHK_C5_UNKNOWN_PATH,       /* an output on the path with a way to spend it the module does not know (reason 1) */
     GZ_CHK_ZB_BALANCE,            /* the zero-balance gate: a credit in a tree that is not design 2 (reason 1) */
     GZ_CHK_CRYPTO,                /* the provider failed (reason 1) */
@@ -817,8 +947,11 @@ gz_h1_t gz_tree_h1(const gz_tree_h1_in_t *in, size_t *at);
  * docs/design-2026-12/DESIGN-2-BUILD.md 1.2 to 1.4 and 2.5; safety-rule.md
  * SR-6, SR-7 (proposed). Built on tentative owner decisions (2026-12-07).
  * Every shared output of a D2 tree gets one payout with lock time E that pays
- * the members under it and nothing to the host, except the leaf kickoff's
- * output into the leaf transaction (owner Q1, D2-13R) and the anchors:
+ * the members under it and nothing to the host, except the anchors and an
+ * output whose child is not fixed (gz_tree_payout_on_child: a child with a
+ * relative lock above 1, a replaceable state, gets none; the leaf kickoff's
+ * output into a leaf transaction of more than one member gets none, the
+ * 1.1.0 blocker of exit.md 3.1):
  *   DISTRIBUTION  the funding output: one output per member, in member order;
  *                 each its payout capacity + an equal share of what is left
  *                 after the fee and anchor, the remainder of that division
@@ -828,7 +961,11 @@ gz_h1_t gz_tree_h1(const gz_tree_h1_in_t *in, size_t *at);
  *                 0xFFFFFFFE (C8 distribution row)
  *   TREE          a fixed kickoff's output into a child kickoff: one output
  *                 per member under it, each its payout capacity + an equal
- *                 share of the rest, the remainder to the fee (#508's rule)
+ *                 share of the rest, the remainder to the fee (#508's rule);
+ *                 and the KICKOFF PAYOUT (B0-1; exit.md 3.1, KP, owner OD-1
+ *                 (a), 2026-12-12): the same rule on the leaf kickoff's
+ *                 output into a one-member leaf transaction, so one output to
+ *                 that member: the output less the fee and anchor
  *   CHANNEL       the channel output: value - fee - anchor to the member
  *   SPARE         the spare liquidity: value - fee - anchor to the member,
  *                 only when that is at least 546; otherwise no payout
@@ -837,7 +974,10 @@ gz_h1_t gz_tree_h1(const gz_tree_h1_in_t *in, size_t *at);
  * with k its member outputs, and a 240-sat P2A last; nSequence 1 except the
  * distribution. Amounts here (piece B3); bytes and sighashes in piece B4. */
 #define GZ_PAYOUT_MAX_MEMBERS 230      /* FACTORY_MAX_DIST_CLIENTS: one TRUC transaction of at most 10,000 vB */
-#define GZ_PAYOUT_MAX         (GZ_TREE_MAX_NODES + GZ_TREE_MAX_MEMBERS + 1)
+/* The distribution, a payout on each of at most GZ_TREE_MAX_NODES - 1 tree
+ * inputs below the root (the kickoff payouts included, B0-1), and a channel
+ * and a spare payout per member. */
+#define GZ_PAYOUT_MAX         (GZ_TREE_MAX_NODES + 2 * GZ_TREE_MAX_MEMBERS)
 #define GZ_PAYOUT_DIST_NSEQUENCE 0xfffffffeu
 enum { GZ_PAYOUT_DISTRIBUTION = 1, GZ_PAYOUT_TREE = 2, GZ_PAYOUT_CHANNEL = 3, GZ_PAYOUT_SPARE = 4 };
 
@@ -897,6 +1037,22 @@ uint64_t gz_tree_payout_reserve(uint64_t feerate);
  * channel and spare payouts. Stops at the first refusal. */
 gz_payout_err_t gz_tree_payouts(const gz_tree_t *t, uint32_t E, uint64_t feerate, gz_payouts_t *out);
 
+/* B0-1 (docs/design-2026-12/INVERSION-PLACEMENT.md 6, "classify each output
+ * by its child"): 1 if the output of kind `out_kind` (GZ_OUT_CHILD or
+ * GZ_OUT_STATE) spent by `child` gets a payout at E, else 0. A child is fixed
+ * when its BIP 68 relative lock is at most 1 block: nSequence with bit 31 set
+ * (no lock) or a block lock of 0 or 1; a time-based lock or a block lock
+ * above 1 (a replaceable state) is not, and gets no payout (5.4 (a')'s floor
+ * is not built, so none). GZ_OUT_STATE also needs exactly one member under
+ * the child (the K = 1 rule of exit.md 3.1 and safety-rule.md C8). Any other
+ * kind: 0. */
+int gz_tree_payout_on_child(uint8_t out_kind, const gz_tree_node_t *child);
+/* The payout invariant of exit.md 3.1 and safety-rule.md C8 (KP draft 3),
+ * for one member: a payout paying it `pays` may be signed only if every
+ * state that can later spend the output pays it at most that at E, here the
+ * largest such amount `later_at_end`. 1 if pays >= later_at_end. */
+int gz_payout_invariant_ok(uint64_t pays, uint64_t later_at_end);
+
 /* What payout `p` pays member `m` (0 if m is not among its members). */
 uint64_t gz_payout_amount(const gz_payouts_t *ps, const gz_payout_t *p, uint32_t m);
 
@@ -910,6 +1066,84 @@ uint64_t gz_payout_amount(const gz_payouts_t *ps, const gz_payout_t *p, uint32_t
 size_t gz_payout_tx_len(const gz_payout_t *p);
 gz_payout_err_t gz_payout_tx(const gz_payouts_t *ps, const gz_payout_t *p, const uint8_t (*scripts)[34], uint8_t *buf,
                              size_t cap, size_t *len, uint8_t txid[32], uint8_t sighash[32]);
+
+/* ----------------------- OD-16 (b): the exit-cost display (display only) */
+
+/* Owner decision OD-16 (b), 2026-12-13: no host reserve by default; the
+ * member's exit cost is shown before joining (terms.md 4.2a "The display";
+ * exit.md 5.10; docs/design-2026-12/SPARE-LIQUIDITY.md 6). These functions
+ * only compute figures to show: nothing here signs, refuses or sizes
+ * anything, and terms.md 9's max_exit_cost still compares gz_exit_cost_worst.
+ * Rates in sat/kvB; R is the terms' tree_feerate.
+ *
+ * A stall state is a point at which the host can stop publishing the
+ * member's path at E; the member then sends the payout (or the distribution
+ * transaction) of size V that pays it `pay`:
+ *   bump(V, r)  = 0 if the keyless anchor-only child (65 vB) on the 240-sat
+ *                 anchor reaches r: (ceil(R V / 1000) + 240) 1000 >= r (V + 65);
+ *                 else max(0, ceil(r (V + 111) / 1000) - ceil(R V / 1000))
+ *   short(s, r) = max(0, bump(V_s, r) - (pay_s - channel_sat))
+ *   C_leaf(r)   = max short over the states that pay this member alone
+ *               = bump(124, r), the channel payout's (it pays channel_sat exactly)
+ *   C_factory(r)= max short over every state, a shared one counted as if this
+ *                 member bumped it alone (fail closed): shown, never reserved
+ * Leaving alone now (U-1): the bumps of the d + 2 tree steps of the costliest
+ * path, plus channel.md 6.4's C_commit(r, 0) + C_sweep(r) at commit_feerate R
+ * (its floor, CN-15, so the largest C_commit).
+ * [MILESTONE-ONLY] MT-64: C_leaf counts the one-member (K = 1) leaf's own
+ * states against a fixed capacity. Real 1.0: in K > 1 leaves the member's
+ * figure is coverage I1 over every frontier of its path
+ * (docs/full-scope/02-liquidity-sales.md 6); C_leaf stays for K = 1 leaves. */
+#define GZ_EXIT_COST_ANCHOR_ONLY_VB   65   /* the keyless child spending the anchor alone */
+#define GZ_EXIT_COST_RELAY_INCR_29    100  /* sat/kvB: Core 29's incremental relay rate (the 11,680 pin) */
+#define GZ_EXIT_COST_COMMIT_VB        197  /* channel.md 6.4 V_cm(0) */
+#define GZ_EXIT_COST_COMMIT_AO_VB     82   /* V_ao */
+#define GZ_EXIT_COST_COMMIT_WC_VB     169  /* V_wc */
+#define GZ_EXIT_COST_COMMIT_ANCHOR    330  /* the member-keyed anchor */
+#define GZ_EXIT_COST_SWEEP_VB         137  /* V_sw */
+#define GZ_EXIT_COST_FIXED_RATES      3    /* 1, 10 and 50 sat/vB, the decision's columns */
+/* The i-th fixed rate in sat/kvB (0: 1,000, 1: 10,000, 2: 50,000), 0 past the
+ * last. A function, not an exported table: the core holds no data object
+ * (tools/check-core-isolation.sh; a sanitizer build gives an exported const
+ * table a writable ODR indicator). */
+uint64_t gz_exit_cost_fixed_rate(size_t i);
+
+/* bump(V, r) above, for one pre-signed transaction of `vsize` vB at R. */
+uint64_t gz_exit_cost_bump(uint64_t R, uint64_t r, uint32_t vsize);
+/* C_leaf(r) = bump(124, r). */
+uint64_t gz_exit_cost_leaf(uint64_t R, uint64_t r);
+/* C_leaf's worst pin, shown beside it: the larger of a stranger's P2A pin on
+ * the 124-vB payout (gz_exit_step_cost pinned, 11,337 at T1-4, 10 sat/vB)
+ * and the host's leaf transaction pinned just below r with a 1,000-vB child,
+ * which the kickoff payout's package must replace at Core 29's incremental
+ * rate (11,680); C_leaf itself when the payout's own rate reaches r. */
+uint64_t gz_exit_cost_leaf_pinned(uint64_t R, uint64_t r);
+/* channel.md 6.4: C_commit(r, 0) + C_sweep(r), with f_cm at R. */
+uint64_t gz_exit_cost_commitment(uint64_t R, uint64_t r);
+
+/* The figures at one rate. */
+typedef struct {
+    uint64_t feerate;               /* r */
+    uint64_t leaf_sat;              /* C_leaf: the host left the member's own leaf at E */
+    uint64_t leaf_pinned_sat;       /* its worst pin */
+    uint64_t factory_sat;           /* C_factory: the member alone pushes the shared levels at E */
+    uint64_t leave_now_sat;         /* leaving alone now: tree steps, commitment and sweep */
+    uint64_t leave_now_pinned_sat;  /* the same with exit.md 5.10's worst pin on every tree step
+                                     * (gz_exit_step_cost pinned; the commitment's pin is not modelled) */
+    uint64_t room_sat;              /* receiving room without a reserve: channel_sat */
+    uint64_t room_with_reserve_sat; /* with the opt-in reserve C_leaf: channel_sat - C_leaf (0 below) */
+} gz_exit_cost_rate_t;
+
+/* The figures for terms `o` (a design-2 tree) at each of `rates[0..n)`, with
+ * C_factory over every member position of the tree the builder makes at
+ * `members` (0: the terms' target, or the largest count below it the shape
+ * table allows), built here with placeholder keys into the caller's `tree`
+ * and `ps` (amounts do not depend on keys; nothing built here is signed or
+ * kept). *members_used is that count. A rate of 0 is r's default. 1, or 0
+ * with every row zeroed if no tree builds, R is out of bounds or a rate is
+ * above GZ_EXIT_PLANNING_MAX. */
+int gz_exit_cost_rates(const gz_terms_outer_t *o, uint32_t members, const uint64_t *rates, size_t n,
+                       gz_tree_t *tree, gz_payouts_t *ps, gz_exit_cost_rate_t *out, uint32_t *members_used);
 
 /* ------------------------------ design 2: the member's checks (C1 to C3) */
 
@@ -940,6 +1174,21 @@ gz_chk_t gz_tree_d2_tree_check(const gz_tree_t *t, const gz_tree_build_in_t *bi,
 gz_chk_t gz_tree_d2_amounts(const gz_tree_t *t, uint64_t channel_sat, uint64_t own_min, uint32_t own,
                             uint64_t feerate, int32_t *at);
 
+/* terms.md 4.2a step 4, spare rule 1, on the bytes of every node of `t`,
+ * independently of both builders: every leaf transaction pays exactly c to
+ * output 0, S_min(R) to output 1 and 240 to its anchor; every leaf kickoff's
+ * output and every fixed node's output j is exactly R1 of the subtree it
+ * funds, computed here from the tree's own nodes; every input equals its
+ * outputs plus its fee ceil(R x vsize / 1000); and the root's input is
+ * `funding`. GZ_CHK_C8_RULE1_AMOUNT (*at the node) on any difference,
+ * GZ_CHK_C5_UNKNOWN_PATH on a node of another form. */
+gz_chk_t gz_tree_r1_amounts(const gz_tree_t *t, uint64_t capacity, uint64_t feerate, uint64_t funding,
+                            int32_t *at);
+/* terms.md 4.2a step 5: every leaf's spare payout exists
+ * (GZ_CHK_C2_SPARE_PAYOUT, reason 1, *at the member) and pays exactly
+ * S_min(R) - fee(1) - 240 (546 at 100 sat/kvB; else GZ_CHK_C8_RULE1_AMOUNT). */
+gz_chk_t gz_tree_r1_spare_payouts(const gz_tree_t *t, const gz_payouts_t *ps, uint64_t feerate, int32_t *at);
+
 /* C3, messages.md 7.2 record 24's design-2 bounds on E for a member with
  * counted tip T (0: none, refused), deepest leaf depth D, the proposal's
  * spare delay S and the member's constants (A, B, M; F its funding
@@ -959,9 +1208,15 @@ gz_chk_t gz_tree_d2_scripts(const uint8_t (*scripts)[34], size_t n_scripts, uint
 
 /* C2 on the payouts of member `own`'s payout path (exit.md 3.3), `ps` the
  * rules' rebuild of `t` (gz_tree_payouts): the distribution, the tree payout
- * of every fixed kickoff's output on the path, the channel payout, and the
+ * of every fixed kickoff's output on the path, the kickoff payout on the
+ * leaf kickoff's output exactly when gz_tree_payout_on_child says so (B0-1;
+ * missing: GZ_CHK_C2_PAYOUT_PATH; present where it may not be, or a tree
+ * payout on any other output of the leaf kickoff: GZ_CHK_C2_PAYOUT_DIFFERS),
+ * the channel payout, and the
  * spare payout exactly when the spare pays 546 after its fee and anchor:
- * each present once (GZ_CHK_C2_PAYOUT_PATH). For each, its bytes
+ * each present once (GZ_CHK_C2_PAYOUT_PATH). The kickoff payout must also
+ * keep the payout invariant (gz_payout_invariant_ok): it pays the member at
+ * least its channel and spare payouts together (GZ_CHK_C2_CAPACITY). For each, its bytes
  * (gz_payout_tx into `buf`): the spent output is the tree's (txid, index,
  * amount, script), its members are the members under that output, the lock
  * time is E and nSequence 1 (the distribution 0xFFFFFFFE)
@@ -992,5 +1247,122 @@ size_t gz_tree_record44(const uint8_t *tx, size_t len, uint8_t *out, size_t cap)
 int gz_tree_d2_digest(const gz_tree_t *t, const gz_payouts_t *ps, const uint8_t (*scripts)[34], const uint8_t chain[32],
                       const uint8_t funding_txid[32], uint32_t funding_vout, uint64_t funding_amount,
                       const gz_tree_participant_t *parts, size_t np, uint8_t *buf, size_t cap, uint8_t out[32]);
+/* The round identifier of spec/signing-round.md 3 (messages.md 7.1) for a
+ * design-2 creation round: one tier holding the tree's nodes, then every
+ * payout of `ps` with record 64's `scripts` (gz_payout_tx into `buf`), the
+ * items as gz_tree_d2_digest has them. 0 on a NULL, a payout that does not
+ * build, or `ps` not of `t`; 1 and `out` otherwise. */
+int gz_tree_d2_round_id(const gz_tree_t *t, const gz_payouts_t *ps, const uint8_t (*scripts)[34], const uint8_t chain[32],
+                        const uint8_t host_key[33], const uint8_t outer_digest[32], const uint8_t terms_digest[32],
+                        const uint8_t funding_txid[32], uint32_t funding_vout, uint64_t funding_amount,
+                        const gz_tree_participant_t *parts, size_t np, const uint8_t host_random[32], uint8_t *buf,
+                        size_t cap, uint8_t out[32]);
+
+/* ------------------------------------- design 2: the host's proposal (H1)
+ *
+ * Built on tentative owner decisions (2026-12-07); DESIGN-2-BUILD.md 4.1
+ * piece H1, terms.md 4.4 and 4.5, exit.md 3.3 and 5.9. The host's side of
+ * what gz_tree_member_check checks under the D2 profile: the funding with
+ * P(R) on every channel (gz_tree_params_profile with GZ_TREE_PROFILE_D2
+ * gives the amount to fund), the end height E placed after the wind-down,
+ * the members' payout scripts (record 64), the distribution (record 44) and
+ * one tier holding every tree transaction and every payout. */
+
+/* terms.md 4.5: E = tip + F + lifetime + wind-down + (B - 1) + S + (D + 3) A
+ * + M_host, so that the host can force every silent member out after the
+ * wind-down and sweep each forced member's spare liquidity (S blocks after
+ * its leaf transaction) before any payout is valid. With the signet
+ * constants and S = 144 that is 178, 184 and 190 blocks after the end of
+ * the wind-down at D = 1, 2, 3. `F` is the host's funding deadline in blocks,
+ * `S` the proposal's spare delay (0: 144). Returns 0 with no tip, B = 0, or
+ * an E that would be read as a Unix time (500,000,000 or more). */
+uint32_t gz_tree_d2_place_end(uint32_t tip, uint32_t F, const gz_terms_outer_t *o, uint8_t D, uint32_t S,
+                              const gz_exit_consts_t *c);
+
+typedef enum {
+    GZ_D2H_OK = 0,
+    GZ_D2H_ARGUMENT,        /* a NULL input, a participant count outside 4..257, no funding set */
+    GZ_D2H_TERMS,           /* the terms give no tree for this many members */
+    GZ_D2H_FEERATE,         /* R below 100 sat/kvB (terms.md 4.4): no Gazpacho member signs it */
+    GZ_D2H_FUNDING,         /* funding_amount is not R(root) with P(R) on every channel */
+    GZ_D2H_END,             /* no end height can be placed (gz_tree_d2_place_end gave 0) */
+    GZ_D2H_SCRIPTS,         /* a payout script that is not OP_1 0x20 <32 bytes>, or two equal */
+    GZ_D2H_TREE,            /* the rules build no tree from these inputs */
+    GZ_D2H_PAYOUTS,         /* the payouts cannot be built (above 230 members, short, dust) */
+    GZ_D2H_SELF_CHECK,      /* a member's own check of its path would refuse (the host's fail-closed check) */
+    GZ_D2H_BUFFER           /* a work buffer too small */
+} gz_d2h_err_t;
+
+typedef struct {
+    const gz_terms_outer_t *outer;      /* the lobby's frozen outer terms */
+    uint32_t tip;                       /* the host's counted tip at proposal time */
+    gz_exit_consts_t consts;            /* the host's: B, A, M_host (terms.md 4.5) */
+    uint32_t funding_deadline_blocks;   /* F */
+    uint32_t lstock_delay;              /* S; 0: GZ_TREE_LSTOCK_DEFAULT */
+    const uint8_t (*payout_scripts)[34];   /* one per member, member order: each from its ready */
+    const gz_tree_crypto_t *crypto;
+    /* Work space and results (large: heap). */
+    gz_tree_t *tree;                    /* the D2 tree the proposal builds */
+    gz_payouts_t *payouts;              /* its payouts, gz_tree_payouts' order */
+    uint8_t *rec44; size_t rec44_cap;   /* record 44: p->distribution points here */
+    uint8_t *buf; size_t buf_cap;       /* a payout's bytes, at least GZ_PAYOUT_TX_MAX */
+} gz_tree_d2_host_in_t;
+
+/* Fill the design-2 fields of `p`, whose purpose, terms, participants (host
+ * first) and funding (outpoint, amount, script, transaction) the caller has
+ * set: end height (gz_tree_d2_place_end at the deepest leaf), the anchors,
+ * R (the terms'), S, D, k, the layer fields, record 64 (the scripts, by
+ * pointer), record 44 (the distribution's lock time and outputs, into
+ * rec44), record 52 = 1 (spare rule 1, B0-3: the caller's funding_amount
+ * must be R1(root), terms.md 4.2a) and one tier of every tree transaction
+ * and every payout. Before it returns GZ_D2H_OK it runs, for every member,
+ * the member's own checks of its payout path (gz_tree_d2_amounts,
+ * gz_tree_d2_tree_check, gz_tree_d2_payout_check) and rule 1's exact
+ * amounts (gz_tree_r1_amounts, gz_tree_r1_spare_payouts), so the host never
+ * proposes a tree a Gazpacho member must refuse on those rows. On any refusal `p` may be partly
+ * written and must not be sent. */
+gz_d2h_err_t gz_tree_d2_propose(const gz_tree_d2_host_in_t *in, gz_tree_proposal_t *p);
+
+/* ---------------------- the zero-balance gate on a design-2 held set (C4) */
+
+/* Built on tentative owner decisions (2026-12-07). safety-rule.md 12 and
+ * DESIGN-2-BUILD.md 4.1 piece C4: a design-2 factory's held set passes the
+ * gate only if it is exactly what the rules build again. `held_tx[i]`,
+ * `held_len[i]` are the unsigned bytes the member holds and signed: the tree
+ * transactions in tree order, then the payouts in gz_tree_payouts' order
+ * (the distribution first), as the creation tier lists them (G1). */
+typedef struct {
+    const gz_tree_build_in_t *bi;      /* the rules' inputs (terms and proposal), profile D2 */
+    const gz_tree_crypto_t *crypto;
+    uint32_t end_height;               /* E (record 24); the builder's own end height is 0 under D2 */
+    uint32_t own;                      /* the member's position, from 0 */
+    const uint8_t *own_script;         /* its payout script (34), from its own ready */
+    const uint8_t *const *held_tx;
+    const size_t *held_len;
+    size_t n_held;
+    /* work space, the caller's (large): */
+    gz_tree_t *t;
+    gz_payouts_t *ps;
+    uint8_t (*scripts)[34];            /* GZ_TREE_MAX_MEMBERS entries */
+    uint8_t *buf;                      /* at least GZ_PAYOUT_TX_MAX bytes */
+    size_t cap;
+} gz_tree_held_d2_t;
+
+/* The check: the tree rebuilt (gz_tree_build, profile D2) equals the held
+ * tree transactions byte for byte, in number and order, and passes
+ * gz_tree_d2_tree_check; the payouts rebuilt (gz_tree_payouts at E and the
+ * tree's rate) are exactly as many as held; the payout scripts, read from
+ * the held distribution transaction's outputs, pass gz_tree_d2_scripts with
+ * the member's own; every payout rebuilt with them (gz_payout_tx) equals
+ * the held bytes; and gz_tree_d2_payout_check passes on the member's path
+ * (its capacity floor, every amount, lock time and nSequence). 1 if all
+ * hold, else 0 (fail closed: any NULL, any length, any byte). */
+int gz_tree_held_d2_check(const gz_tree_held_d2_t *h);
+
+/* gz_tree_profile_in_t.design2_payouts for a held set: `ctx` is a
+ * gz_tree_held_d2_t; 1 only if the tree the profile read from the bytes is
+ * the held set's tree (same transactions, in order) and the set passes
+ * gz_tree_held_d2_check. */
+int gz_tree_held_d2_payouts(void *ctx, const gz_tree_t *t);
 
 #endif

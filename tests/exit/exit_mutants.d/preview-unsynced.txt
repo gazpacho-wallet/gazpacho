@@ -1,0 +1,2 @@
+# The host's recovery preview stays in doubt while one of the engine's own watches is unanswered at a synced tip (review B of #274, L-b1).
+pv-own-watch-unsynced ## exit_engine.c ## if (!x->tip_known || !x->tip_synced || x->n_unsynced || tip != x->tip) return GZ_XE_PV_IN_DOUBT; ## if (!x->tip_known || !x->tip_synced || tip != x->tip) return GZ_XE_PV_IN_DOUBT;

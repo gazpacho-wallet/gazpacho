@@ -218,6 +218,47 @@ static void test_propose(void)
         x.p.n_payout_scripts = GZ_RMSG_MAX_PAYOUT_SCRIPTS + 1; CHECK(gz_rmsg_propose_encode(&x.in, g_buf, sizeof g_buf) == 0);
         x.p.n_payout_scripts = 1; x.p.payout_scripts = NULL; CHECK(gz_rmsg_propose_encode(&x.in, g_buf, sizeof g_buf) == 0);
     }
+    /* B0-3: record 52, the spare rule (messages.md 7.2; terms.md 4.2a) */
+    {
+        prop_make(&x, 4);
+        n = prop_encode(&x, g_buf, sizeof g_buf);
+        size_t tot52, hdr52;
+        CHECK(n && gz_rmsg_propose_decode(g_buf, n, m) == GZ_RMSG_OK && !m->p.has_spare_rule && m->p.spare_rule == 0);
+        CHECK(find_rec(g_buf, n, 52, &tot52, &hdr52) < 0);                     /* absent: rule 0, nothing written */
+        x.p.has_spare_rule = 1; x.p.spare_rule = 1;
+        n = prop_encode(&x, g_buf, sizeof g_buf);
+        CHECK(n && gz_rmsg_propose_decode(g_buf, n, m) == GZ_RMSG_OK && m->p.has_spare_rule == 1 && m->p.spare_rule == 1);
+        long at52 = find_rec(g_buf, n, 52, &tot52, &hdr52), at50 = find_rec(g_buf, n, 50, &tot52, &hdr52);
+        CHECK(at52 > 0 && at50 > 0 && at52 == at50 + 6);                       /* straight after record 50 */
+        at52 = find_rec(g_buf, n, 52, &tot52, &hdr52);
+        CHECK(tot52 == 3 && g_buf[at52 + 1] == 1 && g_buf[at52 + 2] == 1);
+        /* a value the decoder does not judge: rule 2 reaches the member's check as 2 */
+        g_buf[at52 + 2] = 2;
+        CHECK(gz_rmsg_propose_decode(g_buf, n, m) == GZ_RMSG_OK && m->p.has_spare_rule == 1 && m->p.spare_rule == 2);
+        g_buf[at52 + 2] = 1;
+        /* one byte short and one long */
+        size_t k52 = splice(n, (size_t)at52 + 2, 1, NULL, 0); g_buf2[at52 + 1] = 0;
+        CHECK(gz_rmsg_propose_decode(g_buf2, k52, m) == GZ_RMSG_E_SIZE);
+        static const uint8_t two[2] = {1, 1};
+        k52 = splice(n, (size_t)at52 + 2, 1, two, 2); g_buf2[at52 + 1] = 2;
+        CHECK(gz_rmsg_propose_decode(g_buf2, k52, m) == GZ_RMSG_E_SIZE);
+        /* a close proposal (purpose 4) may not carry it: the encoder refuses; a stream that has it is marked
+         * as carrying creation records, which the engine refuses (RULE:CLOSE_PROFILE_ONLY) */
+        static uint8_t amounts[16], host_script[34] = {0x51, 0x20};
+        prop_make(&x, 4);
+        x.p.purpose = GZ_RMSG_PURPOSE_CLOSE; x.p.funding_tx = NULL; x.p.funding_tx_len = 0;
+        x.in.close_amounts = amounts; x.in.n_close_amounts = 2; x.in.close_host_script = host_script; x.in.close_feerate = 100;
+        x.p.has_spare_rule = 1; x.p.spare_rule = 1;
+        CHECK(gz_rmsg_propose_encode(&x.in, g_buf, sizeof g_buf) == 0);
+        x.p.has_spare_rule = 0;
+        n = prop_encode(&x, g_buf, sizeof g_buf);
+        CHECK(n && gz_rmsg_propose_decode(g_buf, n, m) == GZ_RMSG_OK);
+        int clean = m->creation_records;
+        at50 = find_rec(g_buf, n, 50, &tot52, &hdr52);
+        static const uint8_t r52[] = {52, 1, 1};
+        k52 = splice(n, (size_t)at50 + tot52, 0, r52, 3);
+        CHECK(clean == 0 && gz_rmsg_propose_decode(g_buf2, k52, m) == GZ_RMSG_OK && m->creation_records == 1);
+    }
     /* the encoder refuses what cannot be sent */
     prop_make(&x, 4);
     x.p.funding_script_len = 33; CHECK(gz_rmsg_propose_encode(&x.in, g_buf, sizeof g_buf) == 0);

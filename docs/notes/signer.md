@@ -601,6 +601,8 @@ What can slip without harm: S1 can land any time. S5 can go before or after S4 a
 
 ## 10. 1.0.0: a separate signer process
 
+**2026-12-12:** the design of this step is `docs/notes/signer-process.md` (Track S, S1). Where it differs from this sketch (two sockets, a fixed-layout codec, no `mlockall`, the passphrase through the program), that note's decisions D-s1design-3 to D-s1design-6 apply.
+
 The library of section 2 runs inside its own process, started by the program, in the same way the KDF helper runs today (`--gz-kdf-helper` in `sc_kdf.c`).
 
 - **Transport.** A `socketpair`, one per client part. Requests and answers are typed TLV messages written with the project's own record writer: one message type per operation of section 2.3, a request id, and fixed-size fields. The decoder is fuzzed (`fuzz/corpus/signer/`).
@@ -660,3 +662,4 @@ The question is whether the host should use one key for its MuSig2 partials and 
 - Draft 1, review A of #71 (2026-11-24): the spend-back cap fails closed and its ceiling is the signer's own `max_feerate`, never a request's (2.3).
 - Slice 1.5, P5 (2026-12-06): the typed operation `host_sweep` with its ten checks, the per-scope index pin and the fallback D38 (2.3); refusal codes (2.4); the host factory key's script-path exception (3.1); one mutant per check (8). INTERIM: removed or re-decided at the #508 re-import. Not itself reviewed.
 - Slice 1.5, P5 build step 2 (2026-12-07, built on tentative owner decisions; to be compared with the owner's final answers): `host_sweep` built in `signer/sweep.c` with D38's fallback (`reported_mark`), the stand-in hold `gz_sg_sweep_hold` (the signer's own rebuild of the complete tree from the factory's terms, after review A of #155) and `gz_sg_sweep_pin` until S4, `GZ_SG_E_NOT_YET` while no tree is held, the signer's `sweep_index_cap`, the signer's `sweep_ceiling` setting, the ceiling rounded up on the sweep's size, the mutants of section 8 and the hold's own (`signer/tests/mutants.txt`), and a regtest run of the signer's sweeps (`signer/tests/sweep_regtest.py`). Not itself reviewed.
+- 2026-12-12: section 10 points to `docs/notes/signer-process.md`, the design of the separate signer process (Track S, S1).

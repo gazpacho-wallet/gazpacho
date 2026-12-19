@@ -6,7 +6,10 @@
  * draft, factory_payout.c at 6e79b537, read, not imported):
  *   tree payout     each member under the spent output its payout capacity +
  *                   (value - fee - anchor - capacities) / k; the remainder
- *                   of the division to the fee
+ *                   of the division to the fee; on every output whose child
+ *                   is fixed (relative lock at most 1), the leaf kickoff's
+ *                   output into a one-member leaf included (the kickoff
+ *                   payout, B0-1; exit.md 3.1, owner OD-1 (a))
  *   channel payout  value - fee - anchor
  *   spare payout    value - fee - anchor, if at least 546; else none
  *   distribution    the import's balanced distribution with the capacities
@@ -24,6 +27,13 @@ uint64_t gz_tree_payout_reserve(uint64_t feerate)
     /* 125 vbytes: a one-member payout with room for a 65-byte signature. */
     if (feerate > GZ_TREE_FEE_MAX_SAT * 1000 / 125) return GZ_TREE_FEE_INVALID;
     return (feerate * 125 + 999) / 1000 + gz_tree_anchor(feerate);
+}
+
+uint64_t gz_tree_spare_min(uint64_t feerate)
+{
+    /* terms.md 4.2a: S_min(R) = P(R) + 546, so the spare payout pays at least 546 at every rate. */
+    uint64_t p = gz_tree_payout_reserve(feerate);
+    return p == GZ_TREE_FEE_INVALID ? GZ_TREE_FEE_INVALID : p + GZ_TREE_DUST_SAT;
 }
 
 static void taptweak(const uint8_t internal[32], const uint8_t *merkle, uint8_t out[32])
@@ -98,6 +108,25 @@ static gz_payout_err_t split(gz_payouts_t *ps, gz_payout_t *p, uint32_t first, u
     return GZ_PAYOUT_OK;
 }
 
+int gz_tree_payout_on_child(uint8_t out_kind, const gz_tree_node_t *child)
+{
+    uint32_t seq;
+    if (!child || (out_kind != GZ_OUT_CHILD && out_kind != GZ_OUT_STATE)) return 0;
+    seq = child->nsequence;
+    /* BIP 68: bit 31 disables the lock; bit 22 makes it time-based (not fixed,
+     * fail closed); else the low 16 bits are blocks. */
+    if (!(seq & 0x80000000u) && ((seq & 0x00400000u) || (seq & 0xffffu) > 1u)) return 0;
+    /* The leaf kickoff's output: one member under it only (exit.md 3.1, the
+     * 1.1.0 blocker for K >= 2). */
+    if (out_kind == GZ_OUT_STATE && child->count != 1) return 0;
+    return 1;
+}
+
+int gz_payout_invariant_ok(uint64_t pays, uint64_t later_at_end)
+{
+    return pays >= later_at_end;
+}
+
 /* A one-member payout of output `vout` of leaf transaction `node`. */
 static gz_payout_err_t single(gz_payouts_t *ps, const gz_tree_t *t, int node, uint32_t vout, uint8_t kind)
 {
@@ -159,9 +188,12 @@ gz_payout_err_t gz_tree_payouts(const gz_tree_t *t, uint32_t E, uint64_t feerate
         for (o = 0; o < n->n_out; o++) {
             switch (n->out_kind[o]) {
             case GZ_OUT_CHILD:
+            case GZ_OUT_STATE:      /* the leaf kickoff's output: the kickoff payout (B0-1) */
                 for (j = i + 1; j < t->n_nodes; j++)
                     if (t->node[j].parent == (int16_t)i && t->node[j].parent_vout == o) break;
                 if (j == t->n_nodes) return GZ_PAYOUT_ARGUMENT;
+                /* classified by its child: none for a child that is not fixed */
+                if (!gz_tree_payout_on_child(n->out_kind[o], &t->node[j])) break;
                 if (!(p = next(out))) return GZ_PAYOUT_ARGUMENT;
                 p->kind = GZ_PAYOUT_TREE;
                 spends(p, t, (int)i, o);
@@ -174,7 +206,6 @@ gz_payout_err_t gz_tree_payouts(const gz_tree_t *t, uint32_t E, uint64_t feerate
             case GZ_OUT_LSTOCK:
                 if ((e = single(out, t, (int)i, o, GZ_PAYOUT_SPARE)) != GZ_PAYOUT_OK) return e;
                 break;
-            case GZ_OUT_STATE:      /* the leaf kickoff's output into the leaf transaction: none (D2-13R) */
             case GZ_OUT_ANCHOR:
                 break;
             default:

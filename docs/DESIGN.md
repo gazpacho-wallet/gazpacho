@@ -4,6 +4,8 @@ The current design, consolidated. 2026-11-11; owner decisions of 11 and 12 Nov a
 
 How it got here, with dates, findings and superseded ideas, is in `RECORD.md`. Where the two differ, this file is the one in force. The illustrated version is `design.html`.
 
+**The first milestone is not the real 1.0.** Several measures below exist only because of today's build (the advanceless tree, one member per leaf, no sales, INTERIM trees, among others). Each is marked `[MILESTONE-ONLY]` where it is stated, with what replaces it in the real 1.0; the list is `MILESTONE-TEMPORARY.md`, the real 1.0's designs are in `full-scope/`.
+
 ## 1. What Gazpacho is
 
 One program that lets a person join a SuperScalar channel factory as a **member** or run one as a **host**. It carries its own small Lightning node for factory channels and an ordinary on-chain wallet, and reads the chain through Electrum-style servers or the user's own node. It needs no modified node software. First releases are signet-only; the code for mainnet exists and is switched off.
@@ -69,14 +71,16 @@ The full definition is `spec/safety-rule.md`. In brief:
 - **A restored backup never publishes its own channel state automatically.** It asks the host to prove the latest and waits for the host to close. If the host has not closed by its forcing date, publishing is offered as the person's own choice, with the risk stated (`spec/exit.md` 5.7). *Proposed change, under audit (`docs/reviews/deviation-audit-2026-11-18.md`): after a restore the wallet assumes every channel stale and asks for a close with a message that alone does not say it is behind; it does not ask the host to prove the latest, which would tell the host it is behind (`spec/exit.md` 6.7, CH-21).*
 - **The end height pays the member; the binding deadline is the watch interval** (design 2, `spec/exit.md` 0 and 4.4). At the end height E, pre-signed lock-time payouts on every shared output pay each member at least its channel capacity and pay the host nothing; before E the host must move, close with or force out each member, at its own cost. What a member must not miss is the **watch interval**: every revoked host commitment stays a valid spend of the channel output before and after E, so the wallet, its locked watcher or a tower must run at least once every W − B − A − M blocks until the channel output is spent (`spec/exit.md` O-1). The host-only timeouts (the leaf's at E − 10·d, and a start 50 to 82 blocks before E at Slice 1's signet constants; `spec/exit.md` 4.5, `spec/safety-rule.md` C5) belong to the INTERIM import only, under which no member holds a balance (`spec/exit.md` 1.2). *Changed 2026-12-10 (independent verification, L2): this line described the INTERIM host timeouts as the exit deadline.*
 - **A locked wallet keeps watching** (from Slice 3): a watcher publishes the member's tree path and answers old host states from already-signed transactions, but the last step, the member's own commitment, needs the passphrase by a stated `unlock_by` (`spec/exit.md` 5.6). Its files never hold a commitment of the member's own.
-- **Exit fees** are built in from the host's side, with pay-to-anchor outputs so anyone can raise a fee. No on-chain reserve is required or recommended in 1.0.0 (owner decision 6); in 1.1.0 a member above its coverage keeps a small on-chain coin (decision 5).
-- **Away protection:** about two weeks to respond to an old state in 1.0.0, the channel's revocation window (the design's figure, not measured; `spec/safety-rule.md` sections 7 and 8). In 1.1.0 a member above its coverage may have under a day.
+- **Exit fees** are built in from the host's side, with pay-to-anchor outputs so anyone can raise a fee. No on-chain reserve is required or recommended in the first milestone (owner decision 6); once shared leaves and sales come (the receiving-room phase of 1.0), a member above its coverage keeps a small on-chain coin (decision 5).
+- **Away protection:** about two weeks to respond to an old state in the first milestone, the channel's revocation window (the design's figure, not measured; `spec/safety-rule.md` sections 7 and 8). Once sales come (the receiving-room phase of 1.0), a member above its coverage may have under a day.
 - A new safety or joining rule is normally a reviewed change to the safe-to-sign module, proposed through a SIP.
+
+[MILESTONE-ONLY] MT-33, No on-chain reserve; old-state window equal to the revocation window. Here: no on-chain reserve, and about two weeks to answer an old state. Real 1.0: a member above its coverage keeps a small on-chain coin (decision 5); under a timed layer such a member may have about a day (03). Designed: `docs/full-scope/02-liquidity-sales.md` 6.3; `docs/full-scope/03-timed-levels.md` 7.
 
 ## 7. The factory
 
-- **1.0.0 trees are advanceless** (owner decision 9, 2026-11-12): every interior level is fixed, with no timed (Decker-Wattenhofer) levels. Timed levels and layer updates arrive with 1.1.0, together with liquidity sales. Extending a factory's life always means rotation to a new funding output; refresh in place is never used. This replaces the earlier "full layered tree in the first release".
-- One member per leaf (K = 1). The designer's pseudo-Spilman leaf shares the host's liquidity among several members; with one member it is a plain leaf, and the pseudo-Spilman form arrives with shared leaves and sales in 1.1.0 (`spec/exit.md` open point 45). *Changed 2026-12-10 (independent verification, N1): this line said "Pseudo-Spilman leaves, one member per leaf".* Payments never change the tree. In 1.0.0 nothing changes the tree after creation; liquidity changes arrive with 1.1.0.
+- **The first milestone's trees are advanceless** (owner decision 9, 2026-11-12): every interior level is fixed, with no timed (Decker-Wattenhofer) levels. Timed levels and layer updates come later in 1.0, in the receiving-room phase, together with liquidity sales. Extending a factory's life always means rotation to a new funding output; refresh in place is never used. This replaces the earlier "full layered tree in the first release".
+- One member per leaf (K = 1). The designer's pseudo-Spilman leaf shares the host's liquidity among several members; with one member it is a plain leaf, and the pseudo-Spilman form arrives with shared leaves and sales, in the receiving-room phase of 1.0 (`spec/exit.md` open point 45). *Changed 2026-12-10 (independent verification, N1): this line said "Pseudo-Spilman leaves, one member per leaf".* Payments never change the tree. In the first milestone nothing changes the tree after creation; liquidity changes arrive in the receiving-room phase of 1.0.
 - One funder per factory: the host. Members start at zero and are paid in over Lightning.
 - The tree's shape for each size is fixed by the host's terms; members are placed in an agreed order, host first.
 - Shape rules, from the scale check: a level is at most 15 wide; a wide level is used only where every subtree under it has more members than the width; two-way trees are not used at size (27 days to exit at 512 members); each timed level adds 3 days to an exit, so in 1.0.0 every level is fixed. Small factories (4, 8, 32) have their own shapes.
@@ -85,7 +89,13 @@ The full definition is `spec/safety-rule.md`. In brief:
 - At wind-down a member pays their balance into the next factory over Lightning, or co-signs a close that funds the next factory directly.
 - Size: tens of members, the designer's scale. Today the program forms factories of at most 23 members (the signing engine's limits, `docs/notes/big-factory.md`); raising that is staged, 64 first. The code's bounds still differ (design 2's distribution transaction caps at 230, the tree builder at 256), and one stated maximum is an open point (`spec/exit.md` open points 16 and 47). Routine tests at smaller sizes. *Changed 2026-12-10 (independent verification, L2): this line said "Target size 512 members", which no bound in the code allows.*
 - Not in the first release: JIT channels, swap-in and swap-out, members adding their own coins, several hosts per factory.
-- **Shared leaves come with sales in 1.1.0** (agreed with SuperScalar, 11 Nov). 1.0.0 has one member per leaf (K = 1). In 1.1.0 shared leaves (K > 1) arrive with sales of receiving room under the design's "limited coverage": each member's coverage is fixed when the factory is built and shown beside the balance. Each sale spends only the host's spare liquidity and makes a **new channel** for the buyer; existing channels never move, so a member can hold several channels in one factory (`ux/decisions.md` 5).
+- **Shared leaves come with sales, in the receiving-room phase of 1.0** (agreed with SuperScalar, 11 Nov; placed in the owner's build order of 2026-12-17, `PLAN.md`). The first milestone has one member per leaf (K = 1): solo leaves are the first stage of 1.0, not a separate mode. After renewal, and after JIT channels as the rare fallback, shared leaves (K > 1) arrive with sales of receiving room under the design's "limited coverage": each member's coverage is fixed when the factory is built and shown beside the balance. Each sale spends only the host's spare liquidity and makes a **new channel** for the buyer; existing channels never move, so a member can hold several channels in one factory (`ux/decisions.md` 5).
+
+- **The spare** (the designer's liquidity stock) in one place: what it is for, K = 1 against K > 1, spare rules 0 and 1, owner decision OD-16 (b) of 2026-12-13 (no host reserve by default, a member's opt-in reserve), and who pays in every way a member leaves: `docs/design-2026-12/SPARE-LIQUIDITY.md`.
+
+[MILESTONE-ONLY] MT-31, Advanceless tree. Here: section 7's first two bullets (advanceless, K = 1) and its last (shared leaves "in the receiving-room phase of 1.0"). Real 1.0: shared leaves (K > 1) whose sales chain new pseudo-Spilman states, and at most one timed layer if signet shows stock running out. Designed: `docs/full-scope/02-liquidity-sales.md` 4; `docs/full-scope/03-timed-levels.md` 4.
+
+[MILESTONE-ONLY] MT-32, Member cap of 23 (about 10 with payouts). Here: the 23-member limit of the size bullet above. Real 1.0: 64 members, 127 after signet measurements. Designed: `docs/full-scope/05-member-cap.md` 6.2.
 
 ## 8. Messages and channel format
 
@@ -136,16 +146,18 @@ Full detail in `docs/LOBBY.md`.
 - Links its factory to the rest of Lightning through a regular node, by an adapter with four operations: pay an invoice; create an invoice whose secret the node does not know and hold the payment; settle it; cancel it. LND first, then Core Lightning, then others. See `docs/HOST-NODES.md`.
 - Later the built-in node holds ordinary channels itself and no separate node is needed.
 - Publishes signed, versioned terms. May publish its funded factories as a track record.
-- **Fees in 1.0.0** (proposed after the owner's direction, decision 2; owner to confirm): a per-payment fee (a base amount plus a proportion), and an optional joining fee taken from the first payment received. The fee for extra receiving room comes in 1.1.0. A host cannot take any charge the member has not signed.
+- **Fees in 1.0.0** (proposed after the owner's direction, decision 2; owner to confirm): a per-payment fee (a base amount plus a proportion), and an optional joining fee taken from the first payment received. The fee for extra receiving room comes with the receiving-room phase of 1.0. A host cannot take any charge the member has not signed.
 - **Funding is automatic** (owner decision 16a): once H1 passes, the host broadcasts the funding transaction without asking. Consent is given at opening the lobby and at the start.
 - **Accountability in 1.0.0** (owner decision 16c): signed seat receipts; the signer-choice rule in the outer terms; removals always signed, with a reason; signed lobby-wide counts, including seats it removed, with no identities.
 
 ## 13. The user's side
 
 - **No role question** (owner decision 4): everyone can be member and host. The app never asks "member or host?"; hosting is always visible, with a calm starting page until the person hosts something.
-- **Where coins go** (owner decision 6): 1.0.0 pays out to one wallet; 1.1.0 adds derived addresses of the same wallet per factory; an outside or cold wallet comes later. A destination is fixed before the factory forms, because pre-signed transactions fix it, and an outside address is proven before use. The tree builder must accept a destination per member (a request to SuperScalar, `handoff/2026-11-12-to-superscalar.md`, E2).
+- **Where coins go** (owner decision 6): the first milestone pays out to one wallet; later in 1.0, derived addresses of the same wallet per factory; an outside or cold wallet comes later. A destination is fixed before the factory forms, because pre-signed transactions fix it, and an outside address is proven before use. The tree builder must accept a destination per member (a request to SuperScalar, `handoff/2026-11-12-to-superscalar.md`, E2).
 - **Screens:** a local web interface served by the C program on the local machine only, with sign-in by the wallet passphrase, which also decrypts the files (owner decisions 13 and 14; first run protected by a one-use start token the program opens itself), a session token kept out of cookies, and refusal of requests from other sites (`spec/local-api.md`). Slice 1 ships with it, and every Slice 1 action is done through it (owner decision 11). Keys and channel state never enter the browser, with one exception: the 24 words may be shown in it, and typed into it for the backup check and a restore, under fixed key-handling rules (owner decision 12, 2026-11-12, which replaces the earlier "never"): loopback only; shown at creation and on reveal after a fresh sign-in; never in URLs, logs, events, caches or page storage; no clipboard copy by default; cleared from the page after display; the check never says which position is wrong; attempt limits; the program wipes its copies after use (`spec/local-api.md` section 12.7).
 - **Reminders:** countdowns in the app first. Other channels and ways to act while away are in `docs/AWAY.md`.
+
+[MILESTONE-ONLY] MT-34, Payout to one wallet. Here: payout to one wallet. Real 1.0: derived addresses of the same wallet per factory (decision 6; in 1.0 since the owner's 2026-12-09 and 2026-12-17 decisions). Designed: not yet designed.
 
 ## 14. Changing the rules
 
@@ -167,9 +179,11 @@ SuperScalar Improvement Proposals, `docs/sips/`. Request in a set format, open d
 | Slice 2 | A payment on signet | After M2 |
 | M3 | Exit, watch and schedule engines | |
 | Slice 3 | A member leaves alone on signet | After M3 |
-| M4 | Rotation; advanceless trees in 1.0.0 (timed levels and layer updates in 1.1.0) | |
+| M4 | Rotation; advanceless trees in the first milestone (timed levels and layer updates in the receiving-room phase of 1.0) | |
 | M5 | Hardening of the outer pieces; Electrum backend; a node of our own for controlled-chain tests | |
 | M6 | First release candidate on signet | |
+
+[MILESTONE-ONLY] MT-35, Release names: "1.0.0" in older text is the first milestone; the rest of 1.0 follows in the owner's build order. Here: this table's "first milestone" in M4. Real 1.0: the full set of `docs/full-scope/README.md` 1.1, built in the owner's order (`docs/PLAN.md`, "What 1.0 is, and the build order"). Designed: `docs/full-scope/README.md` 1.1.
 
 Slices are defined in `docs/SLICES.md`.
 
@@ -181,6 +195,8 @@ See `docs/OPEN-QUESTIONS.md` and the open points at the end of each specificatio
 
 An independent check of the full-scope feature list (`docs/reviews/verifyscope-2026-12-09.md`) found three stale statements here, corrected on 2026-12-10: the INTERIM host timeouts described as the exit deadline (L2, section 6), "pseudo-Spilman leaves" for one member per leaf (N1, section 7), and the 512-member target (L2, section 7). Its other findings that bear on this document:
 - **The 1.0.0 build is a milestone, not full SuperScalar** (item 12): an advanceless, one-member-per-leaf tree with the end-date payout, without in-factory liquidity sales.
-- **Sales in 1.1.0** (section 7's shared leaves) are blocked until the stock's host path is settled (H1, `spec/exit.md` open point 45), with at most one timed layer, and only with them (open point 46).
+- **Sales, in the receiving-room phase of 1.0** (section 7's shared leaves) are blocked until the stock's host path is settled (H1, `spec/exit.md` open point 45), with at most one timed layer, and only with them (open point 46).
 - **Phones** (M8): the designer's liveness model assumes phones woken by push; Gazpacho is desktop-first. An owner decision.
 - **No key handover** (M1): the decision stands; the reasoning given for it was corrected in `spec/exit.md` 1.1 (open point 41).
+
+[MILESTONE-ONLY] MT-36, No key handover. Here: "No key handover". Real 1.0: still excluded until revisited at the rotation build (owner Q17 (a), choice EL-C2), with the stateless leaf release (b') added beside cooperative signing. Designed: `docs/full-scope/01-early-leave.md` 4.3; `docs/full-scope/01-early-leave.md` 10.

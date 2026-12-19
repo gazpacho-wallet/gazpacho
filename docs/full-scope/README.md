@@ -8,6 +8,8 @@ The owner (2026-12-09): "get it all documented in depth to supplement what we ha
 
 **Marks used in every file:** [V] checked against the source; [U] taken from upstream or superscalar.win, not checked against the designer; [I] our own inference, to be confirmed; [P] proposal. Decisions use the project's form: `[DEVIATION|UNCLEAR|OPTIONS|CRITICAL] title — designer/spec position — options — choice and reasoning — what would make us revisit it`.
 
+**What these designs replace.** Every measure of the specs and design notes that exists only for the first milestone is marked `[MILESTONE-ONLY]` there, naming the file and section here that replaces it. The list of all of them, with the slice or gate where each is removed, is [`../MILESTONE-TEMPORARY.md`](../MILESTONE-TEMPORARY.md).
+
 **Every file has the same 13 sections** (03 adds a 14th, its own change list): 1 what and why; 2 the designer's version, quoted; 3 where Gazpacho stands; 4 transactions and signers; 5 states and paths (failures, restarts, a silent party, old states); 6 accounting to the satoshi with a worked example; 7 who must be online when; 8 threat model; 9 spec changes; 10 options and decisions; 11 tests and signet proofs; 12 dependencies; 13 effort.
 
 ## 1. The files
@@ -27,8 +29,10 @@ An independent verification of this feature list (2026-12-10, "the verification"
 | 9 | [09-host-notices.md](09-host-notices.md) | Host life-cycle notices (kinds 256 to 319) and notice before forcing | Odd, never-refused notices; `force_warning` supplies the message PR #205's H6 requires; the wallet's own warning as a back-stop; the UI says a notice may never come; **the lead never delays forcing a failed channel** (decision row 250) | Yes | SAFE/FAST | about 16 |
 | 10 | [10-covenant-ready.md](10-covenant-ready.md) | Covenant-ready interfaces | **Not in the real 1.0** (the designer: "covenants will not achieve consensus in practice", 1143/1); kept as a reference; the only seam kept is one builder per kind of transaction | No | — | 0 (about 15 later) |
 | 11 | [11-release.md](11-release.md) | Release requirements | Two-phase audit; pinned image then Guix; OpenPGP quorum (PR #40); close SC-1 before any public binary; disclose the watch interval and offer a default tower run by no host (verification M4, row 265), with the penalty fee levels of Q18; the R floor of Q19 (G20); a capped first main-network release after the full gate | Yes (the gate) | SAFE/FAST | about 92 to 102 |
+| 12 | [12-many-factories.md](12-many-factories.md) | Many factories and rolling forward (Slice 9; 9a in full: the planner, the simulator, the terms) | Draft 1, 2026-12-15, added after draft 2 of this folder. One planner, pure and keyless, whose first rule is auto-renew; in 9a it only proposes and previews; under design 2 its last resort is to stay to the payout, never to exit; absolute budgets; move-fee terms with the lower of two factories' internal fees binding; STK-1 (MULTI-FACTORY G1) as a count; F12 in the existing simulator with six invariants; owner questions as OD-12a to OD-12g | Yes (9a, 9b) | SAFE | about 31-42 (9a) + 34-48 (9b) |
+| 13 | [13-receiving-room.md](13-receiving-room.md) | Receiving room, every way (bigger at join, spend or swap, bigger at renewal and several factories, on-chain JIT channel, shared-leaf stock, up a level, splicing) | Draft 2, 2026-12-17, a comparison rather than a feature design (it does not follow the 13 sections). Owner, 2026-12-17: after renewal, JIT first (a rare fallback every wallet and host supports and shows), then shared leaves as the normal way; solo leaves are their first stage. Chain space per member and a proposed JIT ceiling of 5% of members in 30 days; the break-even between the stages from about 0.05 to 93 sat/vB with its drivers; a JIT channel is drained and closed alone, never folded into a shared transaction; its end-date payout pays the member; no splicing inside a factory | Yes (decided order) | SAFE | JIT about 30-45 [I]; not in the totals below |
 
-**Total for the real 1.0** as recommended (desktop first): about **365 builder-days** without the timed layer, about **425** with it (25 + 68 + 71 + 21 + 37 + 17.5 + 10 + 16 + 97, plus 64), before the auditor's own time and fixes beyond the estimates. Later: a phone client or companion (its own project, not estimated), the 127-member stage (+5.5), the discovery overlay (+21), covenant backends.
+**Total for the real 1.0** as recommended (desktop first): about **365 builder-days** without the timed layer, about **425** with it (25 + 68 + 71 + 21 + 37 + 17.5 + 10 + 16 + 97, plus 64), before the auditor's own time and fixes beyond the estimates. Later: a phone client or companion (its own project, not estimated), the 127-member stage (+5.5), the discovery overlay (+21), covenant backends. **Row 12 (Slice 9, added 2026-12-15) is not in these totals:** they were summed over files 1 to 11 before it existed, and Slice 9 was then only listed in `docs/MULTI-FACTORY.md`. With it, add about 65-90 (9a about 31-42, 9b about 34-48).
 
 ### 1.1 The real 1.0: in, out, later
 
@@ -111,11 +115,13 @@ Short; each with options and a recommendation. Details are in the file named.
 
 ## 5. Proposed milestone renaming
 
-Today `PLAN.md` calls the current scope 1.0.0 and puts much of this folder in 1.1.0 and "Later". The owner's view is that the real 1.0 is the full set.
+When this was written (2026-12-10), `PLAN.md` called the current scope 1.0.0 and put much of this folder in 1.1.0 and "Later". The owner's view is that the real 1.0 is the full set.
+
+**Decided (owner, 2026-12-09 and again 2026-12-17):** 1.0 is the whole of SuperScalar; today's build is its **first milestone**; nothing is called 1.1. The owner's build order: payments, safe exits, renewal, then the receiving-room phase (JIT channels first, as a rare fallback every wallet and host supports, then shared leaves and sales); solo leaves are the first stage of 1.0, not a separate mode. `PLAN.md` ("What 1.0 is, and the build order"), `SLICES.md` and `DESIGN.md` now say so. The options below are kept as history; the milestones' own names (for example the 0.x numbers of option (a)) are not decided.
 
 | Option | Current scope | Full set |
 |---|---|---|
-| (a) 0.x | 0.1 Slice 1; 0.2 Slice 1.5 (cooperative close); 0.3 Slice 2; 0.4 Slice 3; 0.5 M4 renewal; 0.9 signet release candidate (M6) | **1.0 "Full SuperScalar"**: 1.1.0's items + this folder's "in the real 1.0" column + audit, reproducible and signed builds |
+| (a) 0.x | 0.1 Slice 1; 0.2 Slice 1.5 (cooperative close); 0.3 Slice 2; 0.4 Slice 3; 0.5 M4 renewal; 0.9 signet release candidate (M6) | **1.0 "Full SuperScalar"**: PLAN.md's then "1.1.0" items + this folder's "in the real 1.0" column + audit, reproducible and signed builds |
 | (b) Two names | 1.0-core | 1.0-full |
 | (c) Codename | A codename for the current scope (for example "Core") | 1.0 |
 

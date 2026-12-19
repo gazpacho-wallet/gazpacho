@@ -58,6 +58,9 @@ class Terms(lobby.Terms):
         self.tag = self.scope[:4].hex()
 
 
+EXIT_PLAN = 0x00070002   # the member's exit path (exit.md 3.3)
+
+
 def has_batch(batches, types):
     return lobby.has_batch(batches, types)
 
@@ -141,6 +144,13 @@ def sign(exe, work):
                   "1: %s saved its round: proposal, nonces' round_started with the guard, exposure, the finals" % n)
             check(has_batch(mj, [ROUND_COMPLETED, LOBBY_STATE]),
                   "1: %s: round_completed (its ack) and the lobby's Funding in one batch (rule 2)" % n)
+            # exit.md 3.3 and 6.6: the member's path (exit_plan) journaled before round_ack, in its ack's
+            # own batch, so the bundle can hold it before the ack leaves (rev207b M-1)
+            check(any(ROUND_COMPLETED in b and LOBBY_STATE in b and EXIT_PLAN in b for b in mj),
+                  "1: %s: its exit_plan in its ack's batch (exit.md 3.3, 6.6)" % n)
+            check(sum(b.count(EXIT_PLAN) for b in mj) >= 1 and
+                  not any(EXIT_PLAN in b for b in mj[:next((k for k, b in enumerate(mj) if ROUND_COMPLETED in b), len(mj))]),
+                  "1: %s: no exit_plan before its first ack" % n)
             # With the funding engine wired (P4.6), a member's engine writes its first funding_status
             # (state 1, acked) from its ack, as funding.md's member row says (integration B13).
             check(any(FUNDING_STATUS in b for b in mj), "1: %s's funding engine writes funding_status from its ack" % n)

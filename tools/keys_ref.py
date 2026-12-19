@@ -130,6 +130,19 @@ def process(seed, net):
     raise Invalid("process")
 
 
+def tower_root(seed, net):
+    """backup_root (docs/notes/keys.md 13): TH("gazpacho/tower-backup-root",
+    the secret at m/254315617'/net'/8'/0')."""
+    k = derive(seed, [PURPOSE | HARD, NET_LEVEL[net] | HARD, 8 | HARD, 0 | HARD])
+    return tagged("gazpacho/tower-backup-root", k.to_bytes(32, "big"))
+
+
+def tower_session(seed, net, epoch, t):
+    """A member's tower session key (docs/notes/keys.md 14; signer-process.md
+    5.9): the secret at m/254315617'/net'/9'/epoch'/t'."""
+    return derive(seed, [PURPOSE | HARD, NET_LEVEL[net] | HARD, 9 | HARD, epoch | HARD, t | HARD])
+
+
 def bip86(seed, net, change, j):
     """(internal x-only key, output x-only key, 34-byte script) at m/86'/coin'/0'/change/j."""
     d = derive(seed, [86 | HARD, COIN[net] | HARD, 0 | HARD, change, j])

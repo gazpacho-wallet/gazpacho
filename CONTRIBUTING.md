@@ -12,6 +12,11 @@ Read `docs/KNOWLEDGE-BASE.md`. It maps the documents, defines the terms, lists t
 - **Propose a rule or feature.** Use the process in `docs/sips/`.
 - **Report a security problem** privately. See `SECURITY.md`.
 
+## Specifications and design documents
+
+- **Mark what exists only for the first milestone.** A rule, limit or choice in `spec/` or `docs/` that holds only because of today's build (the advanceless tree, one member per leaf, no sales, INTERIM trees, and the rest of `docs/MILESTONE-TEMPORARY.md`) gets a line or table cell beginning `[MILESTONE-ONLY]`, in the form of `spec/PROTOCOL.md` 14: its number, what replaces it in the real 1.0, and where that is designed (a file and section, usually under `docs/full-scope/`, or "not yet designed"). Add its row to `docs/MILESTONE-TEMPORARY.md` in the same pull request. `tools/check-milestone-marks.py` checks both.
+- **Never copy a marked measure into a design for the real 1.0** without its marker; a permanent rule is left unmarked.
+
 ## Code
 
 - C11, no compiler warnings, and every change builds and passes under the memory-error checkers used in CI.
@@ -19,6 +24,14 @@ Read `docs/KNOWLEDGE-BASE.md`. It maps the documents, defines the terms, lists t
 - The core never touches the network, storage, the clock or randomness directly. Those are handed to it.
 - Every safety rule comes with a test, and a run with the rule removed that must fail.
 - Changes go through pull requests.
+
+### Mutant lists
+
+- **New mutants go in a new file under the list's `.d/` folder,** not at the end of the list: for `tests/exit/exit_mutants.txt`, a file such as `tests/exit/exit_mutants.d/my-feature.txt`; for `tests/node/mutants.txt`, `tests/node/mutants.d/my-feature.txt`. The file has the list's own format (and, in `tests/lock/lock_program_mutants.d/`, its own `# tests:` line). The tools read the list, then the folder's `*.txt` files in sorted order (`tools/mutant_lists.py`). Do not move existing entries. A mutant name must be unique across the list and its folder; the folder may hold only `*.txt` files.
+
+### Documents
+
+- **Do not commit `docs/handbook.html`** in a pull request: it is generated from the documents, and every docs pull request that rebuilt it conflicted with the next. CI builds it on every pull request and reports a page behind its documents as a notice; the nightly run on `main` checks it strictly, and the coordinator regenerates it in a pull request of its own (`docs/notes/ci.md`, "The handbook").
 
 ## Conduct
 

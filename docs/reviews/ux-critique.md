@@ -2,6 +2,8 @@
 
 Independent review, 12 Nov 2026. I built none of the seven.
 
+**Superseded (owner, 2026-12-09 and 2026-12-17):** there is no 1.1; 1.0 is the whole SuperScalar and today's build is its first milestone (`docs/SLICES.md`). Mentions of 1.1 or 1.1.0 below are history.
+
 Each concept was checked against:
 - the brief and its owner decisions;
 - options map Version 2;

@@ -8,6 +8,10 @@ Companion changes in the same pull request: `exit.md` (E-1, 6.1, 8, open point 1
 
 **Marks**, as `exit.md`: **[S]** a primary source (a design post, a BIP, Bitcoin Core), **[C]** read in the imported code at the pin `50f7fa13`, **[R]** reasoning, not checked by a source or a test, **[V]** a vector owed to `tools/spec-vectors.py` section CL (computed by hand here, 11). **Requirement words** as BOLT 0 (RFC 2119). Each section ends with its rationale.
 
+## Changes, 2026-12-17: the solo tree (job solospec)
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** Not itself reviewed. New section **3.2**: the cooperative close of a solo-tree factory (`terms.md` 4.2b). The close spends the funding output, so its transaction, messages and checks are unchanged; only what the member compares with its held tree and what "a tree transaction seen" means are restated.
+
 ## Changes after review (draft 3, 2026-12-09)
 
 Reviews of draft 2 at `4036616c`: **A** (revclosea: M1 to M3, L1 to L9, N1 to N3) and **B** (revcloseb: M1 to M4, L1 to L6, N1 to N4). Duplicates are merged; each row names every finding it answers.
@@ -84,6 +88,8 @@ From the owner's decision of 2026-12-09 (the cooperative close is part of Slice 
 - **Two forms, one design** (3.1). **Slice 1.5 form:** INTERIM trees, no channel engine, nobody owed anything (the zero-balance gate), so the close pays the host alone; Slice 1.5 graduates only with it (owner, 2026-12-09; S14, 12.2). **Design-2 form:** balances, from Slice 2. The messages, round, records and checks are the same; only what b can be differs.
 - **Every member checks every amount against its owner's word.** Each member's signed `close_answer` states its balance; the proposal carries them all; a member signs only if every member's amount equals that member's own signed answer (CCL-14). One member underpaid by 1 sat: every member refuses.
 
+[MILESTONE-ONLY] MT-26, The zero-balance gate's INTERIM parts. Here: the Slice 1.5 form (INTERIM trees, the close paying the host alone). Real 1.0: the INTERIM branch retired; the design-2 re-run stays. Designed: `docs/design-2026-12/DESIGN-2-BUILD.md` 2.4.
+
 ## 1. Sources, and where we depart from them
 
 **The designer** (order of authority: `docs/design-2026-12/SOURCES.md` 1). Topic 1242 post 1, "Inversion of Timeout Default" [S]: an exiting client "may cooperately exit with the LSP", by **cooperative signing** ("provide a signature for transactions that puts the transaction outputs along the path to its channel to an output controlled solely by the LSP `L`, without any `nLockTime`. … Once all clients of the timeout tree have cooperatively exited, the LSP can recover the funds directly from the confirmed funding outpoint") or by **private key handover**. The client first drains its channel ("the cooperative signing or private key handover can be done as a separate step after the client has drained its funds"), and the LSP "is very incentivized to provide assisted exit" (topic 1143 post 26 [S]). For cooperative signing he warns that "the client has to persistently retain the scalars behind the `R` shares … client bugs or attempts to recover from old backups … may cause the client to reuse `R`" (1242/1 [S]). Topic 1143 posts 12 and 15 [S]: once the LSP holds every client's key, it can close "with just a simple 1-input 1-output tx with a single signature".
@@ -101,7 +107,9 @@ From the owner's decision of 2026-12-09 (the cooperative close is part of Slice 
 
 **Rotation's tier 2 shares this document (L-2).** `exit.md` E-3's tier 2 spends the old funding output into the new factory's funding output, and `docs/design-2026-12/LADDERING-DESIGN.md` 5.3 pays departing members in the same transaction: a superset of this close. The rotation specification MUST reuse, for its tier 2: section 3's transaction rules (version 3, one key-path input with nSequence 1, lock time 0, P2A last, fee from the host's share at least R, the size bound), with one more output kind, the new funding output, placed before the host's output; section 5's checks for every **departing** member (CCL-7, CCL-8, CCL-14 as written: exactly b to its payout script, attested); 6.1, 6.2 and 6.6 for the pause; 6.5's retry rule; 7 and 8. It adds what a close does not have: tier 1 (the new tree, its payouts and the opening channel states, `signing-round.md` 14.2) before tier 2, and, for each **moving** member, a check that no output pays it and that its b is carried as its opening balance in the tier-1 tree it already holds signed. The purposes stay separate codes (4 close, 5 rotation, `PROTOCOL.md` 10.5) because the round identifier, the tier count and the moving member's check differ; a close is exactly a rotation's tier 2 with no new funding output and every member departing. Decision D16.
 
-**A cooperative early leave is not in this document (L-3).** A close needs every signer and ends the factory. A member leaving by choice while the factory goes on would need either key handover (excluded, `exit.md` 1.1), a swap-out (an owner decision, open), or a spend of a subtree's output after the tree above it is on chain (partial cooperation, open point 1). Until one is decided the member leaves alone (`exit.md` U-1) or asks the host to publish (`close_request`, CH-21), and its departing output on the next rotation day (L-3 option (a)) is a rotation's tier-2 member output under the rules above. Decision D17.
+**A cooperative early leave is not in this document (L-3).** (The leaf release (b′) is on the roadmap as a spec to write, and the assisted account closure after 1.0 (OD-11): `docs/SLICES.md` "The spare".) A close needs every signer and ends the factory. A member leaving by choice while the factory goes on would need either key handover (excluded, `exit.md` 1.1), a swap-out (an owner decision, open), or a spend of a subtree's output after the tree above it is on chain (partial cooperation, open point 1). Until one is decided the member leaves alone (`exit.md` U-1) or asks the host to publish (`close_request`, CH-21), and its departing output on the next rotation day (L-3 option (a)) is a rotation's tier-2 member output under the rules above. Decision D17.
+
+[MILESTONE-ONLY] MT-27, No cooperative close of a channel's output; `close_request` answered by forcing. Here: no cooperative early leave. Real 1.0: early leave: pay out over Lightning (a), `close_request` with a cooperative answer (c1), a departing output at rotation (c2). Designed: `docs/full-scope/01-early-leave.md` 4.4.
 
 **The imported builder is not used (L-6).** Gazpacho builds the close itself, as it builds its payouts (`exit.md` 3.4 rationale). The program MUST NOT call `factory_build_cooperative_close`, `factory_build_cooperative_close_unsigned` or `factory_verify_close_sig`: they build version 2 with nSequence 0xFFFFFFFE and lock time the tip, add no anchor, take outputs unchecked, and the verifier returns success unchecked when the funding has a script tree [C: `src/factory.c:2928-2943`, `:5003-5089`]. It MAY use the import's transaction primitives with every argument explicit: `build_unsigned_tx_with_locktime_v` with version 3, nSequence 1 and lock time 0 [C: `src/tx_builder.c:65-77`], and the BIP 341 sighash with the input's real nSequence, each checked byte for byte against V-CL-1 and V-CL-2. A code check (as `tools/check-signer-boundary.sh`) SHOULD list the three functions as forbidden. Decision D18.
 
@@ -134,6 +142,8 @@ Built by every party from the same inputs, never received (C1):
 | Fee | ⌈rate × V / 1000⌉ sat, rate the proposal's `close_feerate` (sat/kvB), V the close's signed virtual size, exact before signing (one key-path input) |
 | Host's share | funding amount − Σ member amounts − 240 − fee |
 
+The leaves' spare outputs never reach the chain in a close: their value is inside the host's share. What the spare is, and who pays in each way a member leaves (the close, rotation, forcing out, E, the leaf release, the assisted closure): `docs/design-2026-12/SPARE-LIQUIDITY.md` 7 (OD-16 (b), 2026-12-13).
+
 **Size.** With k pay-to-taproot outputs (members with a balance, plus the host's), V = 68 + 43·k + 13 vbytes: 51 bytes of transaction and input, 43 per P2TR output, 13 for the anchor, 17 for the witness [R; V-CL-3]. TRUC allows at most 10,000 vbytes (BIP 431 [S]), so **k ≤ 230**: at most 229 members with a balance beside the host's output, or 230 with none. A close above 10,000 vbytes MUST NOT be proposed and is refused (CCL-11). A design-2 factory has at most 230 members (`safety-rule.md` C8), so the one case with no close is a 230-member factory where every member holds a balance and the host's share is at least 330 (13, D8; review A-N1).
 
 **Lock time and sequence.** Lock time 0 makes the close final at once and gives one encoding (upstream's anti-fee-sniping tip would add a field to agree on). nSequence 1 is `safety-rule.md` C8's rule for every pre-signed transaction someone other than the member can complete ("every cooperative close"); it costs nothing, since the funding output is buried before any close (CCL-3).
@@ -156,7 +166,16 @@ Built by every party from the same inputs, never received (C1):
 | An Unfinished close | Wait: nothing is owed; it ends Dead when the host's recovery publishes the root kickoff, or Closed | An offer: leave now or wait (7.1) |
 | What a member risks by signing | Nothing (owed 0, C4(a)); the checks still bind, so that one code path, checked on regtest now, carries balances later | Nothing beyond the pause (5, "Why this is safe") |
 
-A member derives the form from its held tree's bytes (the profile of `safety-rule.md` 12, recorded at C11), never from a slice flag or the proposal.
+A member derives the form from its held tree's bytes (the profile of `safety-rule.md` 12, recorded at C11), never from a slice flag. For a design-2 factory that byte profile must also equal the tree form its saved, signed proposal's records give (`docs/design-2026-12/SOLO-TREE.md` 2); a disagreement refuses the factory and nothing is signed (2026-12-17, revssb M5).
+
+### 3.2 The solo tree (2026-12-17)
+
+For a factory whose saved proposal carries record 54 = 1 (`terms.md` 4.2b), the close is the design-2 form of 3.1, unchanged: it spends the funding output, pays each member b to its payout script and the host the rest, and voids the tree and every payout. Restated for this tree:
+- **The form** is SOLO from both sources: the held bytes (`gz_tree_profile`'s SOLO profile) and record 54 of the saved proposal; any disagreement refuses (3.1's last paragraph).
+- **The held tree** compared at CCL-1 to CCL-3 is the solo tree: no leaf kickoff, leaf transaction or spare; its "tree transactions" are the root and every node down to each last tree transaction.
+- **"No tree transaction seen"** (C40) means no transaction of the held tree, the root included, in a block or a mempool the member watches. A sibling's commitment cannot appear before its last tree transaction confirms (`channel.md` CN-1b), so it implies one.
+- **The channel's funding outpoint** for CCL-4 (channel quiet) and for b is `channel.md` CN-1a's.
+- **A proposal carrying record 54 or 56** in purpose 4 is refused (reason 9), as for every tree-building record (`messages.md` 7.2).
 
 ## 4. Who proposes, and when
 
@@ -251,7 +270,7 @@ Not ready ends nothing: the member stays unpaused and nothing is saved. The host
 | 96 | `close_answers` | Required (draft 2): every member's latest ready `close_answer` for this `check_id` (draft 3: an answer re-sent after a resent check replaces the earlier one), as its signed record bytes, in participant order, each length-prefixed (`u16`). Every member checks each (CCL-14) |
 | 240 | `sig` | Required: host's long-term key |
 
-Every other record of 7.2 (18 `funding_tx`, 24 to 44, 64 `payout_scripts`) MUST be absent under purpose 4; a member refuses a purpose-4 proposal carrying one (reason 9). The payout scripts are the factory's, held since creation; they are not sent again. Records 66, 68, 94 and 96 are even: a member that does not understand them refuses.
+Every other record of 7.2 (18 `funding_tx`, 24 to 44, 52 `spare_rule`, 64 `payout_scripts`) MUST be absent under purpose 4; a member refuses a purpose-4 proposal carrying one (reason 9). The payout scripts are the factory's, held since creation; they are not sent again. Records 66, 68, 94 and 96 are even: a member that does not understand them refuses.
 
 ### 6.4 The round
 

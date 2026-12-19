@@ -26,6 +26,7 @@ uint16_t gz_tree_reason(gz_chk_t c)
     case GZ_CHK_C8_CHANNEL_TERMS: case GZ_CHK_C8_CHANNEL_OWN: case GZ_CHK_C6_TIERS:
     case GZ_CHK_C8_FEE_FLOOR: case GZ_CHK_C8_PAYOUT_MEMBERS: case GZ_CHK_C8_END_LOW: case GZ_CHK_C8_END_HIGH:
     case GZ_CHK_C8_CHANNEL_RESERVE: case GZ_CHK_C8_SPARE_DUST: case GZ_CHK_C8_SCRIPT_PATH:
+    case GZ_CHK_C8_CLOSE_ANSWER: case GZ_CHK_C8_SPARE_RULE: case GZ_CHK_C8_RULE1_AMOUNT:
         return GZ_REASON_CONDITIONS;
     case GZ_CHK_C2_PAYOUT_SCRIPT: case GZ_CHK_C2_OWN_SCRIPT:
         return GZ_REASON_PAYOUT_SCRIPT;
@@ -38,7 +39,7 @@ uint16_t gz_tree_reason(gz_chk_t c)
     case GZ_CHK_C1_NOT_AGGREGATE: case GZ_CHK_C1_IMPORT_DIFFERS: case GZ_CHK_C1_IMPORT_FAILED:
     case GZ_CHK_C5_UNKNOWN_PATH: case GZ_CHK_ZB_BALANCE: case GZ_CHK_CRYPTO: case GZ_CHK_ARGUMENT:
     case GZ_CHK_C2_PAYOUTS_MISSING: case GZ_CHK_C2_PAYOUT_PATH: case GZ_CHK_C2_PAYOUT_DIFFERS:
-    case GZ_CHK_C2_HOST_OUTPUT: case GZ_CHK_C2_CAPACITY:
+    case GZ_CHK_C2_HOST_OUTPUT: case GZ_CHK_C2_CAPACITY: case GZ_CHK_C2_SPARE_PAYOUT:
         return GZ_REASON_UNSAFE;
     }
     return GZ_REASON_UNSAFE;
@@ -110,6 +111,7 @@ static const char CHK_NAMES[] =
     "c8_channel_reserve\0"
     "c8_spare_dust\0"
     "c8_script_path\0"
+    "c8_close_answer\0"
     "c2_payouts_missing\0"
     "c2_payout_script\0"
     "c2_own_script\0"
@@ -118,6 +120,9 @@ static const char CHK_NAMES[] =
     "c2_payout_differs\0"
     "c2_host_output\0"
     "c2_capacity\0"
+    "c8_spare_rule\0"
+    "c8_rule1_amount\0"
+    "c2_spare_payout\0"
     "c5_unknown_path\0"
     "zb_balance\0"
     "crypto\0"
@@ -466,6 +471,121 @@ gz_chk_t gz_tree_d2_amounts(const gz_tree_t *t, uint64_t channel_sat, uint64_t o
     return GZ_CHK_OK;
 }
 
+int gz_tree_proposal_rule(const gz_tree_proposal_t *p, uint8_t profile, uint8_t *rule)
+{
+    if (!p || !rule) return 0;
+    *rule = GZ_TREE_SPARE_RULE_0;
+    if (profile != GZ_TREE_PROFILE_D2) return !p->has_spare_rule;       /* INTERIM: record 52 refused */
+    if (!p->has_spare_rule) return 1;                                   /* a design-2 factory saved before rule 1 */
+    if (p->spare_rule != GZ_TREE_SPARE_RULE_0 && p->spare_rule != GZ_TREE_SPARE_RULE_1) return 0;
+    *rule = p->spare_rule;
+    return 1;
+}
+
+/* One output's amount, read from the node's own bytes. */
+static int out_amount(const gz_tree_node_t *n, const gz_tx_info_t *info, size_t j, uint64_t *amount)
+{
+    const uint8_t *sc;
+    size_t sl;
+    return gz_tx_output(n->tx, n->tx_len, info, j, amount, &sc, &sl);
+}
+
+gz_chk_t gz_tree_r1_amounts(const gz_tree_t *t, uint64_t capacity, uint64_t feerate, uint64_t funding, int32_t *at)
+{
+    uint64_t need[GZ_TREE_MAX_NODES], sum[GZ_TREE_MAX_NODES];
+    uint16_t seen[GZ_TREE_MAX_NODES];
+    uint64_t stock = gz_tree_spare_min(feerate), anchor = gz_tree_anchor(feerate), fee, amt, x, a_amt;
+    int32_t dummy;
+    int i;
+    if (!at) at = &dummy;
+    *at = -1;
+    if (!t || t->n_nodes == 0 || t->n_nodes > GZ_TREE_MAX_NODES || stock == GZ_TREE_FEE_INVALID
+        || capacity > GZ_TREE_CAPACITY_MAX)
+        return GZ_CHK_ARGUMENT;
+    memset(sum, 0, sizeof sum);
+    memset(seen, 0, sizeof seen);
+    /* Children follow their parent in the node order (depth first), so a
+     * walk from the last node up meets every child before its parent. */
+    for (i = (int)t->n_nodes - 1; i >= 0; i--) {
+        const gz_tree_node_t *n = &t->node[i];
+        gz_tx_info_t info;
+        uint32_t k;
+        *at = i;
+        if (!gz_tx_parse(n->tx, n->tx_len, &info) || info.n_out < 2 || info.n_out > GZ_TREE_MAX_OUTPUTS
+            || info.n_out != n->n_out)
+            return GZ_CHK_C5_UNKNOWN_PATH;
+        k = (uint32_t)info.n_out - 1;                       /* P2TR outputs; the last is the anchor */
+        if (!out_amount(n, &info, k, &a_amt) || a_amt != anchor) return GZ_CHK_C8_RULE1_AMOUNT;
+        fee = gz_tree_fee(feerate, k);
+        if (fee == GZ_TREE_FEE_INVALID) return GZ_CHK_ARGUMENT;
+        if (n->kind == GZ_NODE_LEAF_STATE) {
+            /* exactly c, S_min(R) and the anchor */
+            if (k != 2) return GZ_CHK_C5_UNKNOWN_PATH;
+            if (!out_amount(n, &info, 0, &amt) || amt != capacity) return GZ_CHK_C8_RULE1_AMOUNT;
+            if (!out_amount(n, &info, 1, &x) || x != stock) return GZ_CHK_C8_RULE1_AMOUNT;
+            /* the input from what the bytes pay (each exact above, so no wrap): a path re-sized in step
+             * with a wrong leaf is caught by the rows above, and only by them */
+            need[i] = amt + x + a_amt + fee;
+        } else if (n->kind == GZ_NODE_LEAF_KICKOFF || n->kind == GZ_NODE_FIXED) {
+            /* every P2TR output funds exactly one child, already walked */
+            if ((n->kind == GZ_NODE_LEAF_KICKOFF && k != 1) || seen[i] != (uint16_t)((1u << k) - 1u))
+                return GZ_CHK_C5_UNKNOWN_PATH;
+            need[i] = sum[i] + a_amt + fee;                 /* at most 16 x 2.1e15 + small: no wrap */
+        } else {
+            return GZ_CHK_C5_UNKNOWN_PATH;
+        }
+        /* the input: exactly its outputs and its fee */
+        if (n->spent_amount != need[i] || need[i] > GZ_TREE_CAPACITY_MAX) return GZ_CHK_C8_RULE1_AMOUNT;
+        if (n->parent < 0) {
+            if (i != 0 || need[i] != funding) return GZ_CHK_C8_RULE1_AMOUNT;
+            continue;
+        }
+        /* the parent's output into it, on the parent's bytes, exactly R1 of this subtree */
+        {
+            const gz_tree_node_t *pn;
+            gz_tx_info_t pinfo;
+            if (n->parent >= i || n->parent_vout >= GZ_TREE_MAX_OUTPUTS - 1) return GZ_CHK_C5_UNKNOWN_PATH;
+            pn = &t->node[n->parent];
+            if (seen[n->parent] & (1u << n->parent_vout)) return GZ_CHK_C5_UNKNOWN_PATH;
+            if (!gz_tx_parse(pn->tx, pn->tx_len, &pinfo) || !out_amount(pn, &pinfo, n->parent_vout, &amt))
+                return GZ_CHK_C5_UNKNOWN_PATH;
+            if (amt != need[i]) { *at = n->parent; return GZ_CHK_C8_RULE1_AMOUNT; }
+            seen[n->parent] = (uint16_t)(seen[n->parent] | (1u << n->parent_vout));
+            sum[n->parent] += need[i];
+        }
+    }
+    *at = -1;
+    return GZ_CHK_OK;
+}
+
+gz_chk_t gz_tree_r1_spare_payouts(const gz_tree_t *t, const gz_payouts_t *ps, uint64_t feerate, int32_t *at)
+{
+    uint64_t stock = gz_tree_spare_min(feerate), fee1 = gz_tree_fee(feerate, 1), anchor = gz_tree_anchor(feerate);
+    uint32_t m;
+    size_t k;
+    int32_t dummy;
+    if (!at) at = &dummy;
+    *at = -1;
+    if (!t || !ps || stock == GZ_TREE_FEE_INVALID || fee1 == GZ_TREE_FEE_INVALID || t->n_members > GZ_TREE_MAX_MEMBERS)
+        return GZ_CHK_ARGUMENT;
+    for (m = 0; m < t->n_members; m++) {
+        const gz_payout_t *found = NULL;
+        *at = (int32_t)m;
+        for (k = 0; k < ps->n; k++) {
+            const gz_payout_t *q = &ps->p[k];
+            if (q->kind == GZ_PAYOUT_SPARE && q->node == (int16_t)t->leaf_state[m] && q->vout == 1) {
+                if (found) return GZ_CHK_C2_PAYOUT_DIFFERS;
+                found = q;
+            }
+        }
+        if (!found) return GZ_CHK_C2_SPARE_PAYOUT;
+        if (found->first != m || found->count != 1 || gz_payout_amount(ps, found, m) != stock - fee1 - anchor)
+            return GZ_CHK_C8_RULE1_AMOUNT;
+    }
+    *at = -1;
+    return GZ_CHK_OK;
+}
+
 gz_chk_t gz_tree_d2_end_height(uint32_t E, uint32_t tip, uint8_t D, uint32_t lstock_delay,
                                const gz_terms_outer_t *o, const gz_tree_conditions_t *cond)
 {
@@ -588,13 +708,13 @@ static gz_chk_t payout_bytes(const gz_tree_t *t, const gz_payouts_t *ps, const g
 gz_chk_t gz_tree_d2_payout_check(const gz_tree_t *t, const gz_payouts_t *ps, const uint8_t (*scripts)[34],
                                  uint32_t own, uint8_t *buf, size_t cap, int32_t *at)
 {
-    const gz_payout_t *p = NULL;
+    const gz_payout_t *p = NULL, *kp;
     const gz_tree_node_t *s;
     uint16_t path[GZ_TREE_MAX_DEPTH + 2];
     size_t n = 0, i;
-    int idx, want_spare;
+    int idx, want_spare, want_kp;
     uint32_t ch = 0, sp = 0, o;
-    uint64_t fee1, anchor;
+    uint64_t fee1, anchor, below;
     gz_chk_t c;
     int32_t dummy;
     if (!at) at = &dummy;
@@ -617,25 +737,52 @@ gz_chk_t gz_tree_d2_payout_check(const gz_tree_t *t, const gz_payouts_t *ps, con
     /* The distribution, on the funding output: every member. */
     if (payouts_on(ps, GZ_PAYOUT_DISTRIBUTION, -1, 0, &p) != 1) return GZ_CHK_C2_PAYOUT_PATH;
     if ((c = payout_bytes(t, ps, p, scripts, own, 0, t->n_members, buf, cap)) != GZ_CHK_OK) return c;
-    /* Every fixed kickoff's output on the path: the members under it. The
-     * leaf kickoff's output into the leaf transaction has none (D2-13R). */
+    /* Every fixed kickoff's output on the path: the members under it. */
     for (i = 2; i < n; i++) {
         const gz_tree_node_t *child = &t->node[path[i - 1]];
         *at = (int32_t)path[i];
         if (payouts_on(ps, GZ_PAYOUT_TREE, path[i], child->parent_vout, &p) != 1) return GZ_CHK_C2_PAYOUT_PATH;
         if ((c = payout_bytes(t, ps, p, scripts, own, child->first, child->count, buf, cap)) != GZ_CHK_OK) return c;
     }
-    if (payouts_on(ps, GZ_PAYOUT_TREE, path[1], 0, &p) != 0) { *at = (int32_t)path[1]; return GZ_CHK_C2_PAYOUT_DIFFERS; }
+    /* The leaf kickoff's output into the leaf transaction (B0-1; exit.md 3.1,
+     * safety-rule.md C8, owner OD-1 (a)): the kickoff payout exactly when its
+     * child is fixed with one member (gz_tree_payout_on_child), else none.
+     * Nothing else of kind TREE may spend any output of the leaf kickoff (the
+     * P2A, RD2-15e "vout 1"). The amount is checked below, with the invariant. */
+    *at = (int32_t)path[1];
+    want_kp = gz_tree_payout_on_child(t->node[path[1]].out_kind[s->parent_vout], s);
+    kp = NULL;
+    for (o = 0; o < t->node[path[1]].n_out; o++) {
+        const gz_payout_t *q = NULL;
+        int c1 = payouts_on(ps, GZ_PAYOUT_TREE, path[1], o, &q);
+        if (o == s->parent_vout && t->node[path[1]].out_kind[o] == GZ_OUT_STATE) {
+            if (c1 != want_kp) return want_kp ? GZ_CHK_C2_PAYOUT_PATH : GZ_CHK_C2_PAYOUT_DIFFERS;
+            kp = want_kp ? q : NULL;
+        } else if (c1 != 0) {
+            return GZ_CHK_C2_PAYOUT_DIFFERS;
+        }
+    }
+    if (want_kp && !kp) return GZ_CHK_C2_PAYOUT_PATH;
+    if (kp && (c = payout_bytes(t, ps, kp, scripts, own, own, 1, buf, cap)) != GZ_CHK_OK) return c;
     /* The channel, and the spare exactly when it pays 546 after fee and anchor. */
     *at = (int32_t)path[0];
     if (payouts_on(ps, GZ_PAYOUT_CHANNEL, path[0], ch, &p) != 1) return GZ_CHK_C2_PAYOUT_PATH;
     if ((c = payout_bytes(t, ps, p, scripts, own, own, 1, buf, cap)) != GZ_CHK_OK) return c;
+    below = gz_payout_amount(ps, p, own);
     fee1 = gz_tree_fee(ps->tree_feerate, 1);
     anchor = gz_tree_anchor(ps->tree_feerate);
     if (fee1 == GZ_TREE_FEE_INVALID) return GZ_CHK_ARGUMENT;
     want_spare = s->out_amount[sp] >= fee1 + anchor && s->out_amount[sp] - fee1 - anchor >= GZ_TREE_DUST_SAT;
     if (payouts_on(ps, GZ_PAYOUT_SPARE, path[0], sp, &p) != want_spare) return GZ_CHK_C2_PAYOUT_PATH;
     if (want_spare && (c = payout_bytes(t, ps, p, scripts, own, own, 1, buf, cap)) != GZ_CHK_OK) return c;
+    if (want_spare) below += gz_payout_amount(ps, p, own);
+    /* The payout invariant on the kickoff payout (exit.md 3.1, C8; KP draft 3):
+     * the only later state, the leaf transaction, pays the member at E its
+     * channel and spare payouts; the kickoff payout pays at least that. */
+    if (kp && !gz_payout_invariant_ok(gz_payout_amount(ps, kp, own), below)) {
+        *at = (int32_t)path[1];
+        return GZ_CHK_C2_CAPACITY;
+    }
     *at = -1;
     return GZ_CHK_OK;
 }
@@ -714,6 +861,22 @@ static int check_distribution(const gz_tree_member_in_t *in, const gz_tree_propo
     return 1;
 }
 
+/* The zero-balance gate's payout verifier at signing (C4): passes only for
+ * the tree C2 checked, and only once C2 has passed for it (every payout
+ * rebuilt and compared, the distribution against the import's), whatever
+ * the order of the code around it (qr193 L1). */
+typedef struct {
+    const gz_payouts_t *ps;
+    const gz_tree_t *t;           /* the tree C2 checked */
+    int c2_passed;
+} d2_checked_t;
+
+static int d2_payouts_checked(void *ctx, const gz_tree_t *t)
+{
+    const d2_checked_t *c = ctx;
+    return c && c->c2_passed && c->ps && t && t == c->t && c->ps->n > 0 && c->ps->n_members == t->n_members;
+}
+
 void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_t *p, gz_tree_t *t,
                           gz_tree_verdict_t *v)
 {
@@ -728,6 +891,7 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
     gz_terms_current_t rc;
     gz_tree_profile_in_t zb;      /* the zero-balance gate's input */
     gz_tree_profile_t profile;
+    d2_checked_t c2ok = { NULL, NULL, 0 };
     uint32_t n, own = 0, i, found = 0, leaves_of_mine = 0;
     int64_t expect, E;
     int d2;
@@ -805,6 +969,15 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
     }
     if (d2 && (!p->payout_scripts || p->n_payout_scripts == 0)) { fail(v, GZ_CHK_C2_PAYOUTS_MISSING, -1); return; }
     if (d2 && p->has_distribution && !p->distribution) { fail(v, GZ_CHK_ARGUMENT, -1); return; }
+    /* B0-3 (messages.md 7.2 record 52; terms.md 4.2a "Which rule a tree
+     * uses", step 1): a new design-2 proposal names spare rule 1, absent or
+     * any other value refused; an INTERIM proposal carries no record 52.
+     * Rule 0 survives only for REBUILDING saved design-2 factories
+     * (gz_tree_proposal_rule), never for signing a new one (D-b03spec-7). */
+    if (d2 ? (!p->has_spare_rule || p->spare_rule != GZ_TREE_SPARE_RULE_1) : p->has_spare_rule) {
+        fail(v, GZ_CHK_C8_SPARE_RULE, -1);
+        return;
+    }
     if (p->nonces_due_ms > o->step_timeout_ms || p->sigs_due_ms > o->step_timeout_ms) {
         fail(v, GZ_CHK_C8_DEADLINES, -1);
         return;
@@ -830,12 +1003,14 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
         return;
     }
     /* C8: shape, fixed levels, fee rate and funding, all derived from the terms. */
-    switch (gz_tree_params_profile(o, n, d2 ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM, &prm)) {
+    switch (gz_tree_params_rule(o, n, d2 ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM,
+                                d2 ? GZ_TREE_SPARE_RULE_1 : GZ_TREE_SPARE_RULE_0, &prm)) {
     case GZ_TREE_P_OK: break;
     case GZ_TREE_P_COUNT: fail(v, GZ_CHK_C8_MEMBERS_TERMS, (int32_t)n); return;
     case GZ_TREE_P_NO_SHAPE: fail(v, GZ_CHK_C8_NO_SHAPE, (int32_t)n); return;
     case GZ_TREE_P_SPLIT: fail(v, GZ_CHK_C8_SHAPE, (int32_t)n); return;
     case GZ_TREE_P_OVERFLOW: fail(v, GZ_CHK_C8_FUNDING_RULE, -1); return;
+    case GZ_TREE_P_RULE: fail(v, GZ_CHK_C8_SPARE_RULE, -1); return;
     }
     if (p->fixed_levels != prm.D) { fail(v, GZ_CHK_C8_FIXED_LEVELS, -1); return; }
     if (p->tree_feerate != prm.tree_feerate) { fail(v, GZ_CHK_C8_FEE_RULE, -1); return; }
@@ -856,6 +1031,13 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
         if (E >= 500000000) { fail(v, GZ_CHK_C8_END_LOCKTIME, -1); return; }
         if ((c = gz_tree_d2_end_height((uint32_t)E, in->tip, prm.D, p->lstock_delay, o, cond)) != GZ_CHK_OK) {
             fail(v, c, -1);
+            return;
+        }
+        /* exit.md 4.3 (Slice 3): CLOSE_ANSWER_BLOCKS fits the deepest leaf's whole path and commitment */
+        uint32_t deepest = 0;
+        for (uint32_t dk = 0; dk < n; dk++) if (prm.depth[dk] > deepest) deepest = prm.depth[dk];
+        if (!gz_exit_close_answer_ok(deepest, &cond->exit, GZ_EXIT_CLOSE_ANSWER_BLOCKS)) {   /* RULE:S3_CLOSE_ANSWER_C8 */
+            fail(v, GZ_CHK_C8_CLOSE_ANSWER, -1);
             return;
         }
     } else {
@@ -887,6 +1069,8 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
     bi.funding_vout = p->funding_vout;
     bi.funding_amount = p->funding_amount;
     memcpy(bi.funding_script, p->funding_script, 34);
+    bi.spare_rule = prm.spare_rule;                                   /* the member's own reading of record 52 */
+    bi.capacity = prm.capacity;
     be = gz_tree_build(&bi, in->crypto, t);
     switch (be) {
     case GZ_TREE_B_OK: break;
@@ -897,6 +1081,7 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
     case GZ_TREE_B_IMPORT_MINIMUM: fail(v, GZ_CHK_C8_IMPORT_MINIMUM, -1); return;
     case GZ_TREE_B_CRYPTO: fail(v, GZ_CHK_CRYPTO, -1); return;
     case GZ_TREE_B_ARGUMENT: fail(v, GZ_CHK_ARGUMENT, -1); return;
+    case GZ_TREE_B_RULE1_FUNDING: fail(v, GZ_CHK_C8_FUNDING_RULE, -1); return;
     }
     if (!check_import(in, &bi, t, v)) return;
 
@@ -936,6 +1121,17 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
             return;
         }
         if (!check_distribution(in, p, &bi, (uint32_t)E, v)) return;
+        /* terms.md 4.2a steps 4 and 5, spare rule 1: the exact amounts on the
+         * bytes signed, independently of both builders, which may agree on a
+         * wrong tree; then every leaf's spare payout, 546 at 0.1 sat/vB. */
+        if ((c = gz_tree_r1_amounts(t, prm.capacity, p->tree_feerate, p->funding_amount, &at)) != GZ_CHK_OK
+            || (c = gz_tree_r1_spare_payouts(t, in->payouts_out, p->tree_feerate, &at)) != GZ_CHK_OK) {
+            fail(v, c, at);
+            return;
+        }
+        c2ok.ps = in->payouts_out;
+        c2ok.t = t;
+        c2ok.c2_passed = 1;                                                  /* C2 passed for t */
     } else {
         /* C5. */
         if (!check_path(t, own, p->end_height, v)) return;
@@ -974,6 +1170,13 @@ void gz_tree_member_check(const gz_tree_member_in_t *in, const gz_tree_proposal_
     zb.end_height = p->end_height;
     zb.lstock_csv = p->lstock_delay;
     zb.crypto = in->crypto;
+    if (d2) {
+        /* C4: under the member's own design-2 profile the payouts were rebuilt
+         * and compared just above (C2), so the held set is that rebuild. */
+        zb.n_payouts = in->payouts_out->n;
+        zb.design2_payouts = d2_payouts_checked;
+        zb.design2_ctx = &c2ok;
+    }
     if (gz_tree_zb_check(&zb, 0, in->opening_credit_sat, &profile) != GZ_ZB_OK) {
         v->profile = (uint8_t)profile;
         fail(v, GZ_CHK_ZB_BALANCE, (int32_t)own);

@@ -162,7 +162,7 @@ Open, awaiting the owner:
 
 ## 14. Decisions from review 1 (owner's answers, 2026-11-11)
 
-1. **Tree** (*superseded 2026-11-12 by owner decision 9: 1.0.0 trees are advanceless; timed levels arrive with 1.1.0*): the first release ships the full layered tree. Build order is fixed tree first, then the layers; the core is designed for the full tree from the start.
+1. **Tree** (*superseded 2026-11-12 by owner decision 9: 1.0.0 trees are advanceless; timed levels arrive with 1.1.0*; that release name is itself superseded: there is no 1.1, 1.0 is the whole SuperScalar and 1.0.0 its first milestone, owner 2026-12-09 and 2026-12-17): the first release ships the full layered tree. Build order is fixed tree first, then the layers; the core is designed for the full tree from the start.
 2. **Exit fees:** a member with no balance has nothing to exit. For members with a balance, the base fee is built into the tree and commitment transactions and comes from the host's side (the host is the funder). The app recommends a small on-chain reserve for busy periods. At wind-down a member either pays their balance into the next factory over Lightning or co-signs a close that funds the next factory directly; either avoids an on-chain exit.
 3. **Away protection:** a long response window (about two weeks) in the first release. The watch engine is built so it can also run as a separate process: a service we offer, or one a user runs at home.
 4. **Channel format:** Lightning's standard taproot channel format, exactly. The old format is documented and retired.

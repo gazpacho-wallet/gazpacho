@@ -64,6 +64,21 @@
   var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   function two(n) { return (n < 10 ? "0" : "") + n; }
 
+  /* Dates first (UX plan, section 3): "Sat 12 Dec, 14:00"; the year only when
+     it is not this year, or always (a past record). Local time. */
+  var DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  function day(unix, withYear) {
+    if (typeof unix !== "number") return "?";
+    var d = new Date(unix * 1000), t = DAYS[d.getDay()] + " " + d.getDate() + " " + MONTHS[d.getMonth()];
+    if (withYear || d.getFullYear() !== new Date().getFullYear()) t += " " + d.getFullYear();
+    return t;
+  }
+  function clock(unix) {
+    var d = new Date(unix * 1000);
+    return two(d.getHours()) + ":" + two(d.getMinutes());
+  }
+  function when(unix, withYear) { return typeof unix !== "number" ? "?" : day(unix, withYear) + ", " + clock(unix); }
+
   function dateTime(unix) {
     if (typeof unix !== "number") return "?";
     var d = new Date(unix * 1000);
@@ -107,7 +122,7 @@
 
   gz.util = {
     h: h, count: count, add: add, clear: clear, number: number, sats: sats, plural: plural, ppm: ppm,
-    blocksAsTime: blocksAsTime, dateTime: dateTime, quoted: quoted, shortHex: shortHex,
+    blocksAsTime: blocksAsTime, dateTime: dateTime, day: day, clock: clock, when: when, quoted: quoted, shortHex: shortHex,
     requestId: requestId, randomBelow: randomBelow, wipe: wipe
   };
 })();

@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """CI's valgrind run: tools/valgrind-tests.py with the arguments CI gives it.
 
-    python3 -I tools/ci-valgrind.py BUILD_DIR [--shard I/N] [--include REGEX] [--exclude REGEX] [--known-only]
+    python3 -I tools/ci-valgrind.py BUILD_DIR [--shard I/N] [--manifest FILE] [--include REGEX] [--exclude REGEX] [--known-only]
 
 The one list of the shorter cases that every test runs with under memcheck,
 used by ci.yml's valgrind shards and by agent-run.yml, so an agent's run is
-CI's. The 1,000-seed simulator run takes over eight minutes under valgrind;
-200 seeds of the same length here, all 1,000 in every other build.
-storage_vector_e2r (Argon2id at 256 MiB) is E2's code at more memory and is
-always left out. The signing sections run their "tiny" sets (every path, fewer
-seeds) and the engine fuzzer a short run: the full sets take hours here.
+CI's. --shard and --manifest go to valgrind-tests.py (the shards are split by
+the measured times in tools/valgrind-weights.json). The 1,000-seed simulator
+run takes over eight minutes under valgrind; 200 seeds of the same length
+here, all 1,000 in every other build. The payee's 1,000 receipts on one channel
+took 47 minutes by itself: 200 receipts here, all 1,000 in the gcc build's shard
+"serial" and in the deep checks. storage_vector_e2r (Argon2id at 256 MiB)
+is E2's code at more memory and is always left out. The signing sections run
+their "tiny" sets (every path, fewer seeds) and the engine fuzzer a short run:
+the full sets take hours here.
 
 Without --include or --exclude every --args below is passed, and
 valgrind-tests.py fails if one of them names no test, as in CI. With them
@@ -52,6 +56,7 @@ ARGS = [
     "signing_fuzz=1000 2",
     "signing_fuzz_replay=1000",
     "fuzz_tree_agree=40",
+    "test_payment_slots_1000=long 200",
 ]
 
 
@@ -59,6 +64,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("build")
     ap.add_argument("--shard", default=None)
+    ap.add_argument("--manifest", default=None)
     ap.add_argument("--include", default=None)
     ap.add_argument("--exclude", default=None)
     ap.add_argument("--known-only", action="store_true")
@@ -71,6 +77,8 @@ def main():
         cmd += ["--include", a.include]
     if a.shard:
         cmd += ["--shard", a.shard]
+    if a.manifest:
+        cmd += ["--manifest", a.manifest]
     for spec in ARGS:
         name = spec.partition("=")[0]
         if a.include and not re.search(a.include, name):

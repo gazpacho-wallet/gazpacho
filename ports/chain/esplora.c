@@ -517,18 +517,36 @@ bool gz_es_parse_package(const char *s, size_t len, const uint8_t parent[GZ_HASH
         size_t k = j + 2;
         for (uint32_t f = 0; f < entry->size; f++) {
           const gz_json_tok *fk = &toks[k], *fv = &toks[k + 1];
+          /* Esplora (electrs, Blockstream's and mempool.space's alike)
+           * re-writes Core's answer through its own record, in which every
+           * field but "txid" is optional and an absent one is written as
+           * null: {"txid":"..","other-wtxid":null,"vsize":N,"fees":{..},
+           * "error":null}. null is "absent", the same as Core leaving the
+           * field out; anything else must be what Core writes there
+           * (D-pkgfix-1). A key twice is refused by the
+           * JSON parser (json.h). */
           if (gz_json_str_eq(s, fk, "txid")) {
             if (fv->type != GZ_JSON_STRING || !tok_hash(s, fv, txid)) return false;
             have_txid = true;
           } else if (gz_json_str_eq(s, fk, "error")) {
-            if (fv->type != GZ_JSON_STRING) return false;
-            tok_text(s, fv, error);
-            have_error = true;
+            if (fv->type == GZ_JSON_NULL) {
+              /* no error */
+            } else if (fv->type == GZ_JSON_STRING) {
+              tok_text(s, fv, error);
+              have_error = true;
+            } else {
+              return false;
+            }
           } else if (gz_json_str_eq(s, fk, "other-wtxid")) {
-            /* the wtxid of the copy the server has: a hash, nothing else */
+            /* the wtxid of the copy the server has: a hash, or null (none) */
             uint8_t other[GZ_HASH_LEN];
-            if (fv->type != GZ_JSON_STRING || !tok_hash(s, fv, other)) return false;
-            have_other = true;
+            if (fv->type == GZ_JSON_NULL) {
+              /* not there under another witness */
+            } else if (fv->type == GZ_JSON_STRING && tok_hash(s, fv, other)) {
+              have_other = true;
+            } else {
+              return false;
+            }
           }
           k = fv->next;
         }

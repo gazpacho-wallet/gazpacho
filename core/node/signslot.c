@@ -43,6 +43,10 @@
 #include <stdint.h>
 #include <string.h>
 
+static void sg_join_saves(gz_node_t *c, gz_action_list_t *out, size_t from);
+static int sg_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, gz_tree_t *t);
+static int sg_exit_verify(void *ctx, const uint8_t *tx, size_t len, uint64_t amount, const uint8_t script[34]);
+
 /* ---- small helpers -------------------------------------------------------- */
 
 static int sg_same(const void *a, const void *b, size_t n) { return memcmp(a, b, n) == 0; }
@@ -163,7 +167,11 @@ int gz_sg_keys(void *ctx, const uint8_t scope[32], const uint8_t *terms_digest, 
     uint8_t sec[32];
     uint32_t epoch, index;
     int host, slot, ok = 1;
-    if (!sg_scope_keys(c, scope, &host, &epoch, &index, &slot)) return 0;
+    if (!sg_scope_keys(c, scope, &host, &epoch, &index, &slot)) {
+        /* a close of a factory whose lobby has left memory: the keys its basis names (closeslot.c) */
+        slot = -1;
+        if (!gz_cl_scope_keys(c, scope, &host, &epoch, &index)) return 0;
+    }
     if (host != (c->cfg.host != 0)) return 0;
     /* BD2 (review A of #98, M1; review A of #115, H1): a member's keys of an older epoch than the node's are
      * never given, for a slot or an ended lobby's entry alike: nothing is derived under a saved epoch that a
@@ -322,6 +330,89 @@ int gz_sg_own_depth(const gz_node_t *c, const gz_sign_round_t *r, uint8_t *depth
     return 1;
 }
 
+/* B9-2 (DESIGN-2-BUILD.md 4.1 G2; exit.md 3.3 and 6.6; d2-open.md 3.2 R6), the signing engine's `held`
+ * hook, member: the payouts of its path and its leaf transaction, each with its final signature from r,
+ * checked against what it spends (gz_xe_held_make), as the payouts_held record that joins round_completed's
+ * batch before round_ack leaves. The tree and the payouts are rebuilt from the saved proposal and the
+ * lobby's terms (sg_tree), never taken from the host. The program rewrites the bundle in the save of that
+ * batch (executor.c, bun_note), so the payouts are in the bundle before the ack. 0 records: no ack. */
+static size_t sg_held(void *ctx, const gz_sign_round_t *r, gz_record_t *recs, size_t cap)
+{
+    gz_node_t *c = ctx;
+    sg_d2_t *d = c->sg_d2;
+    const gz_tree_proposal_t *p;
+    const slot_t *s;
+    size_t len;
+    int i, leaf = -1;
+    uint32_t own;
+    if (c->cfg.host || !d || cap < 1 || !c->sg_tree || r->me < 1 || r->me >= r->def.n_participants) return 0;
+    if ((i = sg_slot(c, r->def.outer_digest)) < 0) return 0;
+    s = &c->slots[i];
+    if (s->host || !s->lobby.m.have_terms) return 0;
+    if (!gz_sign_decode(r->proposal, r->proposal_len, &d->msg) || d->msg.kind != GZ_KIND_ROUND_PROPOSE ||
+        !sg_same(d->msg.scope, r->def.outer_digest, 32) ||
+        gz_rmsg_propose_decode(d->msg.records, d->msg.records_len, &d->prop) != GZ_RMSG_OK)
+        return 0;
+    p = &d->prop.p;
+    if (!p->has_distribution || !sg_tree(c, &s->lobby.m.terms, p, c->sg_tree) ||
+        (size_t)c->sg_tree->n_nodes + d->ps.n != r->def.n_items)
+        return 0;
+    own = (uint32_t)r->me - 1u;
+    for (uint16_t k = 0; k < c->sg_tree->n_nodes; k++)
+        if (c->sg_tree->node[k].kind == GZ_NODE_LEAF_STATE && c->sg_tree->node[k].first == own) leaf = (int)k;
+    if (leaf < 0 || !r->have_final[leaf]) return 0;
+    if (gz_xe_held_make(r->def.outer_digest, c->sg_tree, &d->ps, p->payout_scripts, own,
+                        (const uint8_t(*)[64])r->final_sig[c->sg_tree->n_nodes], r->final_sig[leaf], sg_exit_verify,
+                        (void *)(uintptr_t)c->cfg.secp, &d->xh) != GZ_XE_HELD_OK)        /* RULE-NODE:D2_HELD_CHECKED */
+        return 0;
+    if ((len = gz_xe_held_encode(&d->xh, d->xh_rec, sizeof d->xh_rec)) == 0) return 0;
+    recs[0].type = GZ_XE_REC_PAYOUTS_HELD;
+    recs[0].bytes.data = d->xh_rec;
+    recs[0].bytes.len = len;
+    return 1;
+}
+
+/* B9-2 (d2-open.md 3.2 R3, 4.1; journal.md 9.2), the signing engine's `reserve` hook, member: its channel's
+ * index reserved (chp_index_reserve) in the batch of its first partial signatures, for the channel of its
+ * own leaf in the tree it checked at R1, rebuilt now from the saved proposal and its lobby's terms: field 2
+ * the leaf's txid (CN-1), field 20 its leaf depth d (as gz_sg_may_ack judges it), the slot's epoch and key
+ * index. 1 reserved (or the same channel's already), 0 refused, -1 a node fault. */
+static int sg_reserve(void *ctx, const gz_sign_round_t *r, gz_action_list_t *out)
+{
+    gz_node_t *c = ctx;
+    sg_d2_t *d = c->sg_d2;
+    const slot_t *s;
+    chp_idx_t want;
+    uint32_t ci = 0, own;
+    uint8_t depth = 0;
+    int i, leaf = -1, why = CHP_IDX_FULL;
+    if (c->cfg.host || !d || !c->sg_tree || !c->chp || r->me < 1 || r->me >= r->def.n_participants) return 0;
+    if ((i = sg_slot(c, r->def.outer_digest)) < 0) return 0;
+    s = &c->slots[i];
+    if (s->host || !s->lobby.m.have_terms || !gz_sg_own_depth(c, r, &depth)) return 0;
+    if (!gz_sign_decode(r->proposal, r->proposal_len, &d->msg) || d->msg.kind != GZ_KIND_ROUND_PROPOSE ||
+        !sg_same(d->msg.scope, r->def.outer_digest, 32) ||
+        gz_rmsg_propose_decode(d->msg.records, d->msg.records_len, &d->prop) != GZ_RMSG_OK ||
+        !d->prop.p.has_distribution || !sg_tree(c, &s->lobby.m.terms, &d->prop.p, c->sg_tree))
+        return 0;
+    own = (uint32_t)r->me - 1u;
+    for (uint16_t k = 0; k < c->sg_tree->n_nodes; k++)
+        if (c->sg_tree->node[k].kind == GZ_NODE_LEAF_STATE && c->sg_tree->node[k].first == own) leaf = (int)k;
+    /* the leaf the member signs is item `leaf` of the round, byte for byte (C1 at R1) */
+    if (leaf < 0 || leaf >= r->def.n_items || r->def.items[leaf].tx_len != c->sg_tree->node[leaf].tx_len ||
+        !sg_same(gz_sign_item_tx(&r->def, (uint16_t)leaf), c->sg_tree->node[leaf].tx, c->sg_tree->node[leaf].tx_len))
+        return 0;
+    memset(&want, 0, sizeof want);
+    gz_tx_txid(c->sg_tree->node[leaf].tx, c->sg_tree->node[leaf].tx_len, want.channel_id);   /* RULE-NODE:D2_RESERVE_LEAF */
+    memcpy(want.scope, r->def.outer_digest, 32);
+    memcpy(want.round_id, r->id, 32);
+    want.epoch = s->key_epoch;
+    want.key_index = s->key_index;
+    want.d = depth;                                                                     /* RULE-NODE:D2_RESERVE_DEPTH */
+    if (chp_index_reserve(c, &want, &ci, &why, out) != GZ_OK) return -1;
+    return why == CHP_IDX_OK || why == CHP_IDX_SAME;
+}
+
 /* Give an outcome to slot i's lobby, inside the current call. */
 static gz_status_t sg_deliver(gz_node_t *c, int i, int kind, const uint8_t *check, const uint8_t *blamed, size_t n_blamed,
                               gz_action_list_t *out)
@@ -364,6 +455,8 @@ static gz_status_t sg_outcome(void *ctx, const gz_sign_outcome_t *o, gz_action_l
     int i = sg_slot(c, o->scope), eng;
     size_t start = out->count, used = out->used;
     gz_status_t st;
+    /* A close's outcome (purpose 4): the close's, in the exit area (closeslot.c) */
+    if (gz_cl_outcome_ours(c, o)) return gz_cl_outcome(c, o, NULL, out);
     /* A member's Funding that does not reach its slot now: the acked factory is given at a tip after
      * (gz_fd_acked_arm; review A of #137, M1) */
     if (i < 0) {   /* the lobby has ended: nothing to tell it */
@@ -423,13 +516,49 @@ static gz_status_t sg_outcome(void *ctx, const gz_sign_outcome_t *o, gz_action_l
     /* Funding, after the lobby's save and in the same bracket: the host applies H1's verdict (AUTO signs,
      * saves, broadcasts), or, its exit plan refused, drops the funding's plan (released, Failed; nothing
      * signed or sent; rev162 H1); a member starts to watch the funding from its ack (P4.6). */
-    /* A member's exit plan, from its ack: the lobby and the round are held now (crypto re-check of #135). */
-    if (!c->cfg.host && o->kind == GZ_SIGN_OUTCOME_FUNDING) gz_xs_want_plan(c, o->scope);
+    /* A member's exit plan, made now from its ack, in the ack's own batch (the engine calls this after its
+     * round_completed save and before the ack leaves): exit.md 3.3 and 6.6 want the path journaled and in
+     * the bundle before round_ack (rev207b M-1). The lobby and the round are held now (crypto re-check of
+     * #135); a plan that cannot be made here is tried again at every tip (H3). */
+    if (!c->cfg.host && o->kind == GZ_SIGN_OUTCOME_FUNDING) {
+        size_t from = out->count;
+        if ((st = gz_xs_plan_at_ack(c, o->scope, out)) != GZ_OK) return st;
+        for (size_t k = from; k < out->count; k++) {   /* exit_plan is the exit engine's save (handoff.c: owners) */
+            if (k - c->base >= GZ_NODE_LIST_ACTIONS) return gz_c_bug(c, ENG_EXIT);
+            c->owner[k - c->base] = (int8_t)ENG_EXIT;
+        }
+        sg_join_saves(c, out, from);
+    }
     if (c->fund_on && o->kind == GZ_SIGN_OUTCOME_FUNDING) {
         if (!c->cfg.host) return gz_fd_member_acked(c, o, out);
         return plan_refused ? gz_fd_host_drop(c, o->scope, out) : gz_fd_apply(c, o->scope, out);   /* RULE-NODE:EXIT_REFUSED_DROPS */
     }
     return GZ_OK;
+}
+
+/* The saves from `from` on moved up, in order, to just after the last save before them, so the bracket's
+ * merge (handoff.c) puts them in that save's batch: the member's exit_plan in its ack's batch, with
+ * round_completed and the lobby's Funding (rev207b M-1). An action they pass waits for them as well
+ * (runner rule 2), which only delays it. */
+static void sg_join_saves(gz_node_t *c, gz_action_list_t *out, size_t from)
+{
+    size_t s = from;
+    while (s > c->base && out->slots[s - 1].kind != GZ_ACTION_SAVE) s--;
+    if (s == c->base) return;                                   /* no save before them: nothing to join */
+    for (size_t i = from; i < out->count; i++) {
+        gz_action_t a;
+        int8_t o;
+        if (out->slots[i].kind != GZ_ACTION_SAVE) continue;
+        if (i != s) {
+            a = out->slots[i];
+            o = c->owner[i - c->base];
+            memmove(&out->slots[s + 1], &out->slots[s], (i - s) * sizeof out->slots[0]);
+            memmove(&c->owner[s + 1 - c->base], &c->owner[s - c->base], (i - s) * sizeof c->owner[0]);
+            out->slots[s] = a;
+            c->owner[s - c->base] = o;
+        }
+        s++;
+    }
 }
 
 /* After a call of the signing engine: each lobby an outcome reached takes its after-step (its gates, its
@@ -475,31 +604,53 @@ gz_status_t gz_sg_drain(gz_node_t *c, gz_action_list_t *out)
 /* ---- the builder (9.2, 13) ------------------------------------------------------ */
 
 /* The tree a proposal names, from the lobby's terms and the rules (the same
- * inputs gz_tree_member_check rebuilds from). 0 if the rules do not give one. */
+ * inputs gz_tree_member_check rebuilds from). 0 if the rules do not give one.
+ * B9-2 (docs/notes/d2-open.md 3.2; DESIGN-2-BUILD.md 4.1 G1): a proposal with
+ * record 44 is a design-2 one: its tree is built under the D2 profile (the
+ * held set decides, never the terms: d2-open.md 2 item 3), and its payouts,
+ * at E and the tree's rate, go to c->sg_d2->ps. */
+static int sg_build_in(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, gz_tree_params_t *prm,
+                       gz_tree_build_in_t *bi)
+{
+    uint32_t n;
+    uint8_t prof = p->has_distribution ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM;   /* RULE-NODE:D2_BUILD_FROM_44 */
+    uint8_t rule;
+    if (!sg_crypto(c) || p->n_participants < 2 || p->n_participants > GZ_NODE_MAX_PARTICIPANTS) return 0;
+    n = (uint32_t)p->n_participants - 1;
+    /* B0-3: the spare rule from the saved, signed proposal's record 52 (absent: rule 0, a design-2 factory
+     * saved before rule 1), never from a software default (terms.md 4.2a) */
+    if (!gz_tree_proposal_rule(p, prof, &rule)) return 0;                                 /* RULE-NODE:R1_RULE_FROM_52 */
+    if (gz_tree_params_rule(o, n, prof, rule, prm) != GZ_TREE_P_OK) return 0;
+    for (uint32_t i = 0; i < n; i++) memcpy(c->sg_keys[i], p->participants[i + 1].factory_key, 33);
+    memset(bi, 0, sizeof *bi);
+    bi->profile = prof;
+    bi->levels = prm->levels;                 /* points into the caller's prm, which must outlive bi */
+    bi->n_levels = prm->n_levels;
+    bi->fixed_levels = p->fixed_levels;
+    bi->n_members = n;
+    bi->host_key = p->participants[0].factory_key;
+    bi->member_keys = (const uint8_t(*)[33])c->sg_keys;
+    bi->end_height = p->end_height;
+    bi->tree_feerate = p->tree_feerate;
+    bi->lstock_csv = p->lstock_delay;
+    memcpy(bi->funding_txid, p->funding_txid, 32);
+    bi->funding_vout = p->funding_vout;
+    bi->funding_amount = p->funding_amount;
+    memcpy(bi->funding_script, p->funding_script, 34);
+    bi->spare_rule = prm->spare_rule;
+    bi->capacity = prm->capacity;
+    return 1;
+}
+
 static int sg_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, gz_tree_t *t)
 {
-    gz_tree_params_t prm;
     gz_tree_build_in_t bi;
-    uint32_t n;
-    if (!sg_crypto(c) || p->n_participants < 2 || p->n_participants > GZ_SIGN_MAX_PARTICIPANTS) return 0;
-    n = (uint32_t)p->n_participants - 1;
-    if (gz_tree_params(o, n, &prm) != GZ_TREE_P_OK) return 0;
-    for (uint32_t i = 0; i < n; i++) memcpy(c->sg_keys[i], p->participants[i + 1].factory_key, 33);
-    memset(&bi, 0, sizeof bi);
-    bi.levels = prm.levels;
-    bi.n_levels = prm.n_levels;
-    bi.fixed_levels = p->fixed_levels;
-    bi.n_members = n;
-    bi.host_key = p->participants[0].factory_key;
-    bi.member_keys = (const uint8_t(*)[33])c->sg_keys;
-    bi.end_height = p->end_height;
-    bi.tree_feerate = p->tree_feerate;
-    bi.lstock_csv = p->lstock_delay;
-    memcpy(bi.funding_txid, p->funding_txid, 32);
-    bi.funding_vout = p->funding_vout;
-    bi.funding_amount = p->funding_amount;
-    memcpy(bi.funding_script, p->funding_script, 34);
-    return gz_tree_build(&bi, sg_crypto(c), t) == GZ_TREE_B_OK;
+    gz_tree_params_t prm;
+    if (!sg_build_in(c, o, p, &prm, &bi) || gz_tree_build(&bi, sg_crypto(c), t) != GZ_TREE_B_OK) return 0;
+    if (!p->has_distribution) return 1;
+    /* design 2: its payouts, with record 64's scripts, one per member */
+    return c->sg_d2 && p->payout_scripts && p->n_payout_scripts == bi.n_members &&
+           gz_tree_payouts(t, p->end_height, p->tree_feerate, &c->sg_d2->ps) == GZ_PAYOUT_OK;
 }
 
 int gz_sg_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, gz_tree_t *t)
@@ -507,16 +658,65 @@ int gz_sg_tree(gz_node_t *c, const gz_terms_outer_t *o, const gz_tree_proposal_t
     return sg_tree(c, o, p, t);
 }
 
-/* The items to sign, one per tree transaction (tree_import.h): index i, tier 0, key path; the merkle
- * root if any; signers participant 0, then participants 1 + first .. first + count; what it spends. */
-static int sg_def(const gz_terms_outer_t *o, const uint8_t scope[32], const gz_tree_t *t, gz_sign_def_t *d)
+int gz_sg_d2_held(gz_node_t *c, const gz_sign_round_t *r, size_t *n_nodes)
 {
-    if (t->n_nodes < 1 || t->n_nodes > GZ_SIGN_MAX_ITEMS) return 0;
+    sg_d2_t *d = c->sg_d2;
+    const gz_tree_proposal_t *p;
+    const slot_t *s;
+    int i;
+    if (!d || !r || !r->def.design2 || r->me < 1 || r->me >= r->def.n_participants || r->def.n_items > GZ_NODE_MAX_TREE) return 0;
+    if ((i = sg_slot(c, r->def.outer_digest)) < 0) return 0;
+    s = &c->slots[i];
+    if (s->host || !s->lobby.m.have_terms || !s->lobby.m.payout_records) return 0;
+    if (!gz_sign_decode(r->proposal, r->proposal_len, &d->msg) || d->msg.kind != GZ_KIND_ROUND_PROPOSE ||
+        !sg_same(d->msg.scope, r->def.outer_digest, 32) ||
+        gz_rmsg_propose_decode(d->msg.records, d->msg.records_len, &d->prop) != GZ_RMSG_OK)
+        return 0;
+    p = &d->prop.p;
+    if (!p->has_distribution || !sg_build_in(c, &s->lobby.m.terms, p, &d->prm, &d->bi)) return 0;
+    /* the keys the rules' inputs name, out of the shared scratch */
+    for (uint32_t k = 0; k < d->bi.n_members; k++) memcpy(d->keys[k], c->sg_keys[k], 33);
+    d->bi.member_keys = (const uint8_t(*)[33])d->keys;
+    if (gz_tree_build(&d->bi, sg_crypto(c), &d->t2) != GZ_TREE_B_OK || d->t2.n_nodes >= r->def.n_items) return 0;
+    *n_nodes = d->t2.n_nodes;
+    for (uint16_t k = 0; k < r->def.n_items; k++) {
+        d->held_tx[k] = gz_sign_item_tx(&r->def, k);
+        d->held_len[k] = r->def.items[k].tx_len;
+    }
+    memset(&d->held, 0, sizeof d->held);
+    d->held.bi = &d->bi;
+    d->held.crypto = sg_crypto(c);
+    d->held.end_height = r->def.end_height;
+    d->held.own = (uint32_t)r->me - 1u;
+    d->held.own_script = s->lobby.m.payout_script;
+    d->held.held_tx = d->held_tx;
+    d->held.held_len = d->held_len;
+    d->held.n_held = r->def.n_items;
+    d->held.t = &d->t2;
+    d->held.ps = &d->ps2;
+    d->held.scripts = d->scripts;
+    d->held.buf = d->buf;
+    d->held.cap = sizeof d->buf;
+    return 1;
+}
+
+/* The items to sign, one per tree transaction (tree_import.h): index i, tier 0, key path; the merkle
+ * root if any; signers participant 0, then participants 1 + first .. first + count; what it spends.
+ * B9-2 (G1; exit.md 3.3): a design-2 proposal's payouts follow the tree's items in the same tier, in
+ * gz_tree_payouts' order (the distribution first), each signed by the host and the members under the
+ * output it spends, with record 64's scripts; c->sg_d2->ps holds them (sg_tree). */
+static int sg_def(gz_node_t *c, const gz_terms_outer_t *o, const uint8_t scope[32], const gz_tree_t *t,
+                  const gz_tree_proposal_t *p, gz_sign_def_t *d)
+{
+    const gz_payouts_t *ps = p->has_distribution && c->sg_d2 ? &c->sg_d2->ps : NULL;
+    size_t n_pay = ps ? ps->n : 0;
+    if (p->has_distribution && !ps) return 0;
+    if (t->n_nodes < 1 || t->n_nodes > GZ_NODE_MAX_TREE || (size_t)t->n_nodes + n_pay > GZ_NODE_MAX_TREE) return 0;
     memcpy(d->chain, o->chain, 32);
     memcpy(d->host_key, o->host_key, 33);
     memcpy(d->outer_digest, scope, 32);
     d->n_tiers = 1;
-    d->n_items = t->n_nodes;
+    d->n_items = (uint16_t)(t->n_nodes + n_pay);
     for (uint16_t i = 0; i < t->n_nodes; i++) {
         const gz_tree_node_t *nd = &t->node[i];
         gz_sign_item_t *it = &d->items[i];
@@ -530,8 +730,27 @@ static int sg_def(const gz_terms_outer_t *o, const uint8_t scope[32], const gz_t
         for (uint16_t k = 0; k < nd->count; k++) it->signers[1 + k] = (uint8_t)(1u + nd->first + k);
         it->spent_amount = nd->spent_amount;
         memcpy(it->spent_script, nd->spent_script, 34);
-        it->tx_len = nd->tx_len;
-        memcpy(it->tx, nd->tx, nd->tx_len);
+        if (!gz_sign_item_set_tx(d, i, nd->tx, nd->tx_len)) return 0;
+    }
+    for (size_t k = 0; k < n_pay; k++) {                                               /* RULE-NODE:D2_PAYOUT_ITEMS */
+        const gz_payout_t *q = &ps->p[k];
+        gz_sign_item_t *it = &d->items[t->n_nodes + k];
+        uint8_t txid[32], sh[32];
+        size_t len = 0;
+        if (q->count < 1 || 1u + q->count > GZ_SIGN_MAX_SIGNERS || (uint32_t)q->first + q->count > t->n_members) return 0;
+        if (gz_payout_tx(ps, q, p->payout_scripts, c->sg_d2->buf, sizeof c->sg_d2->buf, &len, txid, sh) != GZ_PAYOUT_OK ||
+            len > GZ_SIGN_MAX_TX)
+            return 0;
+        it->tier = 0;
+        it->mode = GZ_SIGN_MODE_KEYPATH;
+        it->has_merkle_root = q->has_merkle ? 1 : 0;
+        if (q->has_merkle) memcpy(it->merkle_root, q->merkle, 32);
+        it->n_signers = (uint8_t)(1u + q->count);
+        it->signers[0] = 0;
+        for (uint16_t m = 0; m < q->count; m++) it->signers[1 + m] = (uint8_t)(1u + q->first + m);
+        it->spent_amount = q->spent_amount;
+        memcpy(it->spent_script, q->spent_script, 34);
+        if (!gz_sign_item_set_tx(d, (uint16_t)(t->n_nodes + k), c->sg_d2->buf, len)) return 0;
     }
     return 1;
 }
@@ -569,7 +788,8 @@ static int sg_exit_round(gz_node_t *c, const gz_sign_round_t *r, const uint8_t s
     while (m < n && !sg_same(p->participants[m + 1].factory_key, s->lobby.m.factory_key, 33)) m++;
     if (m == n || r->me != m + 1) return GZ_SG_EXIT_NOT_OURS;
     /* The tree the proposal names, rebuilt as C1 rebuilt it to sign. */
-    if (!c->sg_tree || !sg_tree(c, &s->lobby.m.terms, p, c->sg_tree) || c->sg_tree->n_nodes != r->def.n_items)
+    if (!c->sg_tree || !sg_tree(c, &s->lobby.m.terms, p, c->sg_tree) ||
+        (size_t)c->sg_tree->n_nodes + (p->has_distribution ? c->sg_d2->ps.n : 0u) != r->def.n_items)   /* B9-2: G1's payouts after */
         return GZ_SG_EXIT_TREE;
     for (uint32_t k = 0; k < c->sg_tree->n_nodes; k++)
         if (c->sg_tree->node[k].kind == GZ_NODE_LEAF_STATE && c->sg_tree->node[k].first == m) leaf = (int)k;
@@ -621,11 +841,14 @@ int gz_sg_exit_input(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t 
 }
 
 /* A member's conditions for the safe-to-sign checks, from its lobby's limits (terms.md 9). */
-static void sg_conditions(const gz_lobby_handoff_t *h, gz_tree_conditions_t *cond)
+void gz_node_sign_conditions(const gz_lobby_handoff_t *h, gz_tree_conditions_t *cond)
 {
     sg_exit_conditions(cond);
     cond->min_own_channel_sat = h->limits ? h->limits->min_channel_sat : 0;
     cond->max_tree_feerate = h->limits ? h->limits->max_tree_feerate : 0;
+    /* terms.md 9 (S3): a proposal below the member's floor max(100, min_tree_feerate) is refused
+     * at signing (C8, reason 9), not only by the lobby's comparison (rev2nd194 M2). */
+    cond->min_tree_feerate = gz_terms_floor(h->limits);
     /* Slice 1: the spare-liquidity delay is the import's default on both sides. */
     cond->min_lstock_delay = cond->max_lstock_delay = GZ_TREE_LSTOCK_DEFAULT;
     cond->min_members = h->min_members;
@@ -639,11 +862,22 @@ static int sg_import(void *ctx, const gz_tree_build_in_t *in, gz_tree_import_t *
     return c->cfg.tree_import(c->cfg.tree_import_ctx, in, out);
 }
 
+/* The program's import of the distribution transaction (design 2), through its own type. */
+static int sg_import_dist(void *ctx, const gz_tree_build_in_t *in, const uint8_t (*scripts)[34], uint32_t E, uint8_t *tx,
+                          size_t cap, size_t *len, uint8_t sighash[32])
+{
+    gz_node_t *c = ctx;
+    return c->cfg.tree_import_dist(c->cfg.tree_import_ctx, in, scripts, E, tx, cap, len, sighash);
+}
+
 static uint16_t sg_build(void *ctx, const gz_sign_build_in_t *in, gz_sign_def_t *out)
 {
     gz_node_t *c = ctx;
     const gz_tree_proposal_t *p = &in->msg->p;
     const uint8_t *scope = in->scope ? in->scope : c->sg_begin_scope;
+    if (p->purpose == GZ_SIGN_PURPOSE_CLOSE) return gz_cl_build(c, in, out);   /* RULE-NODE:CLOSE_BUILDER */
+    /* A round of more participants than the node's (internal.h): refused before any nonce, reason 9. */
+    if (p->n_participants > GZ_NODE_MAX_PARTICIPANTS) return 9;                 /* RULE-NODE:NODE_PARTICIPANTS */
     int i = sg_slot(c, scope);
     if (i < 0) return in->replay || c->cfg.host ? 1 : GZ_SIGN_BUILD_IGNORE;   /* no lobby for it: a member ignores it */
     slot_t *s = &c->slots[i];
@@ -651,7 +885,7 @@ static uint16_t sg_build(void *ctx, const gz_sign_build_in_t *in, gz_sign_def_t 
     if (s->host || in->replay) {
         const gz_terms_outer_t *o = s->host ? &s->lobby.h.terms : &s->lobby.m.terms;
         if (!s->host && !s->lobby.m.have_terms) return 1;
-        if (!sg_tree(c, o, p, c->sg_tree) || !sg_def(o, scope, c->sg_tree, out)) return 1;
+        if (!sg_tree(c, o, p, c->sg_tree) || !sg_def(c, o, scope, c->sg_tree, p, out)) return 1;
         return 0;
     }
     /* A member: only what its lobby accepted (13), then the safe-to-sign checks. */
@@ -661,7 +895,7 @@ static uint16_t sg_build(void *ctx, const gz_sign_build_in_t *in, gz_sign_def_t 
     gz_tree_verdict_t v;
     if (!gz_lobby_member_accepted(&s->lobby.m, in->msg->check_id, in->msg->attempt, &h)) return GZ_SIGN_BUILD_IGNORE;   /* RULE-NODE:ACCEPTED_ONLY */
     if (!sg_crypto(c) || !c->cfg.tree_import) return 9;
-    sg_conditions(&h, &cond);
+    gz_node_sign_conditions(&h, &cond);
     memset(&mi, 0, sizeof mi);
     mi.outer = h.terms;
     mi.outer_digest = h.scope;
@@ -677,6 +911,28 @@ static uint16_t sg_build(void *ctx, const gz_sign_build_in_t *in, gz_sign_def_t 
     mi.own_factory_key = in->own_factory_key;
     mi.own_contribution_key = in->own_contribution_key;
     mi.cond = &cond;
+    mi.profile = gz_tree_member_profile(h.terms);   /* term 40 alone (docs/notes/d2-open.md 2 item 3) */
+    /* B9-2 (d2-open.md 2 item 3): a design-2 lobby signs only a design-2 proposal (records 44 and 64), and an
+     * INTERIM lobby none, each refused with reason 9 before any nonce; a design-2 check needs the member's own
+     * payout script (its ready's record 64), the payouts' work space and the import's distribution builder,
+     * or it is refused the same way (fail closed). */
+    {
+        int d2 = mi.profile == GZ_TREE_PROFILE_D2;
+        int any = p->has_distribution || p->n_payout_scripts, both = p->has_distribution && p->n_payout_scripts;
+        /* both records or neither (review A of #282, L-3): one alone is refused here, before the rules */
+        if (any != both || d2 != both || (d2 && (!h.payout_script || !c->sg_d2 || !c->cfg.tree_import_dist))) {   /* RULE-NODE:D2_PROFILE_MATCH */
+            c->sg_refused++;
+            if (c->sg_out && c->sg_line_st == GZ_OK)
+                c->sg_line_st = sg_line(c, c->sg_out, "sign-refused-design2", scope, in->msg->check_id, " reason=", 9,
+                                        " profile=", mi.profile);
+            return 9;
+        }
+        if (d2) {
+            mi.own_payout_script = h.payout_script;
+            mi.payouts_out = &c->sg_d2->ps;
+            mi.import_distribution = sg_import_dist;
+        }
+    }
     mi.tip = c->tip;
     mi.exposures = in->exposures; mi.n_exposures = in->n_exposures;
     mi.unresolved = in->unresolved; mi.n_unresolved = in->n_unresolved;
@@ -694,7 +950,7 @@ static uint16_t sg_build(void *ctx, const gz_sign_build_in_t *in, gz_sign_def_t 
                                     " reason=", v.reason ? v.reason : 1);
         return v.reason ? v.reason : 1;
     }
-    return sg_def(h.terms, scope, c->sg_tree, out) ? 0 : 1;
+    return sg_def(c, h.terms, scope, c->sg_tree, p, out) ? 0 : 1;
 }
 
 /* ---- the lobby's side of the hand-off (lobby_handoff.h) ------------------------- */
@@ -729,6 +985,121 @@ static gz_status_t sg_enter(gz_node_t *c, int what, const void *arg, const uint8
     }
     c->nested_bytes += out->used - used;
     return GZ_OK;
+}
+
+/* ---- the cooperative close's calls and basis (closeslot.c) ------------------------ */
+
+gz_status_t gz_sg_close_enter(gz_node_t *c, int what, const void *arg, const uint8_t *scope, const uint8_t *id,
+                              uint8_t outcome, gz_action_list_t *out)
+{
+    size_t start = out->count, used = out->used;
+    gz_status_t st;
+    if (c->busy[ENG_SIGN]) return gz_c_bug(c, ENG_SIGN);
+    if (what == 0) memcpy(c->sg_begin_scope, scope, 32);
+    c->busy[ENG_SIGN] = 1;
+    gz_cl_in_call(c, 1);
+    c->sg_out = out; c->sg_line_st = GZ_OK;
+    switch (what) {
+    case 0: st = gz_sign_begin(c->sign, (const gz_sign_begin_t *)arg, out); break;
+    case 1: st = gz_sign_cancel(c->sign, scope, out); break;
+    default: st = gz_sign_resolve(c->sign, id, outcome, out); break;
+    }
+    if (st == GZ_OK) st = c->sg_line_st;
+    c->sg_out = NULL;
+    gz_cl_in_call(c, 0);
+    c->busy[ENG_SIGN] = 0;
+    if (st != GZ_OK) {
+        if (!c->err_area) c->err_area = gz_c_area(c, ENG_SIGN);
+        return st;
+    }
+    for (size_t k = start; k < out->count; k++) {
+        if (k - c->base >= GZ_NODE_LIST_ACTIONS) return gz_c_bug(c, ENG_SIGN);
+        if (c->owner[k - c->base] < 0) c->owner[k - c->base] = (int8_t)ENG_SIGN;
+    }
+    c->nested_bytes += out->used - used;
+    /* what the engine reported meanwhile: the close's own, now (U1) */
+    start = out->count;
+    if ((st = gz_cl_drain(c, out)) != GZ_OK) return st;
+    for (size_t k = start; k < out->count; k++) {
+        if (k - c->base >= GZ_NODE_LIST_ACTIONS) return gz_c_bug(c, ENG_EXIT);
+        if (c->owner[k - c->base] < 0) c->owner[k - c->base] = (int8_t)ENG_EXIT;
+    }
+    return GZ_OK;
+}
+
+/* The round's own facts, shared by both roles' basis. */
+static int sg_basis_round(gz_node_t *c, const uint8_t scope[32], const gz_sign_round_t *r, cl_basis_t *b)
+{
+    if (!r || r->def.purpose != 1 || r->def.n_participants < 2 || r->def.n_participants > GZ_NODE_MAX_PARTICIPANTS) return 0;
+    memset(b, 0, sizeof *b);
+    memcpy(b->scope, scope, 32);
+    memcpy(b->funding.txid, r->def.funding_txid, 32);
+    b->funding.vout = r->def.funding_vout;
+    b->amount = r->def.funding_amount;
+    memcpy(b->script, r->def.funding_script, 34);
+    b->n_parts = r->def.n_participants;
+    memcpy(b->parts, r->def.participants, sizeof b->parts[0] * b->n_parts);
+    b->me = r->me;
+    b->end_height = r->def.end_height;
+    memcpy(b->terms_digest, r->def.terms_digest, 32);
+    memcpy(b->chain, r->def.chain, 32);
+    b->rate_floor = 100;
+    b->rate_ceiling = 5000;
+    /* the terms' version the creation was proposed under */
+    if (!gz_sign_decode(r->proposal, r->proposal_len, &c->xs_msg) || c->xs_msg.kind != GZ_KIND_ROUND_PROPOSE ||
+        gz_rmsg_propose_decode(c->xs_msg.records, c->xs_msg.records_len, &c->xs_prop) != GZ_RMSG_OK)
+        return 0;
+    b->terms_version = c->xs_prop.p.terms_version;
+    return 1;
+}
+
+int gz_sg_close_basis_host(gz_node_t *c, const uint8_t scope[32], const gz_sign_round_t *r, cl_basis_t *b)
+{
+    int i = sg_slot(c, scope);
+    if (!c->cfg.host || !sg_basis_round(c, scope, r, b) || r->me != 0) return 0;
+    b->host = 1;
+    memcpy(b->host_key.key, b->parts[0].contribution_key, 33);
+    if (i >= 0 && c->slots[i].host) {
+        b->key_epoch = c->slots[i].key_epoch;   /* the host's factory key is the slot's pair's second */
+        b->key_index = c->slots[i].key_index;
+        const gz_terms_outer_t *o = &c->slots[i].lobby.h.terms;
+        gz_tree_params_t prm;
+        if (gz_tree_params(o, (uint32_t)b->n_parts - 1, &prm) == GZ_TREE_P_OK && prm.tree_feerate) b->rate_floor = prm.tree_feerate;
+    }
+    return 1;
+}
+
+int gz_sg_close_basis_member(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding, cl_basis_t *b)
+{
+    int i = sg_slot(c, scope);
+    const slot_t *s;
+    gz_tree_params_t prm;   /* at function scope: no block-scope buffer for the checkers to poison */
+    if (c->cfg.host || !c->sign || i < 0) return 0;
+    s = &c->slots[i];
+    if (s->host || !s->lobby.m.have_terms || !s->lobby.m.seat_key_saved) return 0;
+    for (size_t k = 0; k < GZ_SIGN_MAX_ROUNDS; k++) {
+        const gz_sign_round_t *r = &c->sign->rounds[k];
+        if (r->state != GZ_SIGN_ROUND_COMPLETE && r->state != GZ_SIGN_ROUND_LIVE) continue;
+        if (!sg_same(r->def.outer_digest, scope, 32) || r->def.purpose != 1) continue;
+        if (funding && (!sg_same(r->def.funding_txid, funding->txid, 32) || r->def.funding_vout != funding->vout)) continue;
+        if (r->me < 1 || r->me >= r->def.n_participants ||
+            !sg_same(r->def.participants[r->me].factory_key, s->lobby.m.factory_key, 33))
+            continue;
+        if (!sg_basis_round(c, scope, r, b)) continue;
+        {
+            if (gz_tree_params(&s->lobby.m.terms, (uint32_t)b->n_parts - 1, &prm) == GZ_TREE_P_OK && prm.tree_feerate)
+                b->rate_floor = prm.tree_feerate;
+            if (s->cond.limits.max_tree_feerate) b->rate_ceiling = s->cond.limits.max_tree_feerate;
+        }
+        b->host = 0;
+        b->host_key = s->link.remote;
+        b->key_epoch = s->key_epoch;
+        b->key_index = s->key_index;
+        b->addr_len = s->address_len <= sizeof b->addr ? s->address_len : 0;
+        memcpy(b->addr, s->address, b->addr_len);
+        return 1;
+    }
+    return 0;
 }
 
 #ifdef GZ_TEST_KINDS
@@ -778,7 +1149,7 @@ int gz_sg_set_funding(gz_node_t *c, gz_tree_proposal_t *p, const uint8_t *tx, si
     return 1;
 }
 
-static size_t sg_step_bytes(const gz_tree_t *t, uint32_t n_members)
+static size_t sg_step_bytes(const gz_tree_t *t, const gz_payouts_t *ps, uint32_t n_members)
 {
     size_t total = 0;
     for (uint32_t j = 0; j < n_members; j++) {
@@ -786,6 +1157,9 @@ static size_t sg_step_bytes(const gz_tree_t *t, uint32_t n_members)
         for (uint16_t i = 0; i < t->n_nodes; i++)
             if (j >= t->node[i].first && j < (uint32_t)t->node[i].first + t->node[i].count)
                 m += 6u + (1u + t->node[i].count) * 130u;
+        for (uint16_t i = 0; ps && i < ps->n; i++)   /* B9-2: a design-2 round's payouts as well */
+            if (j >= ps->p[i].first && j < (uint32_t)ps->p[i].first + ps->p[i].count)
+                m += 6u + (1u + ps->p[i].count) * 130u;
         total += m + 64u;
     }
     return total;
@@ -811,12 +1185,21 @@ static gz_status_t sg_begin(void *ctx, const gz_lobby_handoff_t *h, gz_action_li
     gz_sign_begin_t b;
     uint8_t internal[32], outk[32];
     size_t n;
+    int d2;
     /* A member's round begins with the host's proposal; its hand-off is the accepted record (9.2). */
     if (!c->cfg.host || !s->host || h->role != 1) return GZ_OK;
-    if (!h->participants || h->n_participants < 2 || h->n_participants > GZ_SIGN_MAX_PARTICIPANTS || !o)
+    if (!h->participants || h->n_participants < 2 || h->n_participants > GZ_NODE_MAX_PARTICIPANTS || !o)
         return sg_refuse_begin(c, h, "sign-begin-refused-participants", out);
+    /* B9-2 (docs/notes/d2-open.md 2 item 4, 3.2 R1): a design-2 lobby (term 40) proposes a design-2 tree through
+     * gz_tree_d2_propose, its payouts to the seats' record-64 scripts; it never forms an INTERIM factory. */
+    d2 = gz_tree_member_profile(o) == GZ_TREE_PROFILE_D2;                                  /* RULE-NODE:D2_HOST_FROM_TERM40 */
     n = (size_t)h->n_participants - 1;
-    if (gz_tree_params(o, (uint32_t)n, &prm) != GZ_TREE_P_OK) return sg_refuse_begin(c, h, "sign-begin-refused-terms", out);
+    if (d2 && (!c->sg_d2 || h->n_participants < 4))
+        return sg_refuse_begin(c, h, "sign-begin-refused-design2", out);
+    /* B0-3: a new design-2 factory is spare rule 1, so its funding is R1(root) (terms.md 4.2a) */
+    if (gz_tree_params_rule(o, (uint32_t)n, d2 ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM,
+                            d2 ? GZ_TREE_SPARE_RULE_1 : GZ_TREE_SPARE_RULE_0, &prm) != GZ_TREE_P_OK)   /* RULE-NODE:R1_HOST_FUNDING */
+        return sg_refuse_begin(c, h, "sign-begin-refused-terms", out);
     if (!c->tip) return sg_refuse_begin(c, h, "sign-begin-refused-no-tip", out);
     for (size_t k = 0; k < h->n_participants; k++) {
         gz_tree_participant_t *q = &c->sg_parts[k];
@@ -824,6 +1207,7 @@ static gz_status_t sg_begin(void *ctx, const gz_lobby_handoff_t *h, gz_action_li
         memcpy(q->contribution_key, h->participants[k].contribution_key, 33);
         memcpy(q->bind_by_contribution, h->participants[k].bind_by_contribution, 64);
         if (k) memcpy(c->sg_keys[k - 1], h->participants[k].factory_key, 33);
+        if (k) memcpy(c->sg_pscripts[k - 1], h->participants[k].payout_script, 34);   /* B9-2: record 64, member order */
     }
     memset(p, 0, sizeof *p);
     p->funding_script[0] = 0x51; p->funding_script[1] = 0x20;
@@ -867,6 +1251,30 @@ static gz_status_t sg_begin(void *ctx, const gz_lobby_handoff_t *h, gz_action_li
     }
     p->participants = c->sg_parts;
     p->n_participants = h->n_participants;
+    /* Each step deadline the terms' step timeout (C8 bounds both by it on the member). */
+    p->nonces_due_ms = o->step_timeout_ms;
+    p->sigs_due_ms = o->step_timeout_ms;
+    if (d2) {
+        /* B9-2: the design-2 proposal, self-checked as every member checks its path (gz_tree_d2_propose: E, the
+         * tree, its payouts and record 44; one tier, the tree's items then the payouts', G1). B0-3 (owner
+         * approval of 2026-12-17): spare rule 1, record 52 = 1, the funding planned above at R1(root). */
+        gz_tree_d2_host_in_t di;
+        gz_tree_conditions_t fc;
+        sg_exit_conditions(&fc);
+        memset(&di, 0, sizeof di);
+        di.outer = o;
+        di.tip = c->tip;
+        di.consts = gz_exit_signet();
+        di.funding_deadline_blocks = fc.funding_deadline_blocks;
+        di.payout_scripts = (const uint8_t(*)[34])c->sg_pscripts;
+        di.crypto = sg_crypto(c);
+        di.tree = c->sg_tree;
+        di.payouts = &c->sg_d2->ps;
+        di.rec44 = c->sg_d2->rec44; di.rec44_cap = sizeof c->sg_d2->rec44;
+        di.buf = c->sg_d2->buf; di.buf_cap = sizeof c->sg_d2->buf;
+        if (gz_tree_d2_propose(&di, p) != GZ_D2H_OK) return sg_refuse_begin(c, h, "sign-begin-refused-tree", out);
+        goto built;
+    }
     p->n_tiers = 1;
     p->end_height = c->tip + o->lifetime_blocks + o->winddown_blocks;
     p->tree_anchors = 1;
@@ -876,12 +1284,23 @@ static gz_status_t sg_begin(void *ctx, const gz_lobby_handoff_t *h, gz_action_li
     p->k = 1;
     p->layer_step = GZ_TREE_SLICE1_STEP;
     p->layer_states = GZ_TREE_SLICE1_STATES;
-    /* Each step deadline the terms' step timeout (C8 bounds both by it on the member). */
-    p->nonces_due_ms = o->step_timeout_ms;
-    p->sigs_due_ms = o->step_timeout_ms;
     if (!sg_tree(c, o, p, c->sg_tree)) return sg_refuse_begin(c, h, "sign-begin-refused-tree", out);
-    p->tier_sizes[0] = c->sg_tree->n_nodes;
-    if (sg_step_bytes(c->sg_tree, (uint32_t)n) > SG_MAX_STEP_BYTES - 128u * 1024u)
+built:
+    /* exit.md 4.3 (Slice 3, S3-R1): CLOSE_ANSWER_BLOCKS fits the deepest leaf's whole path and commitment;
+     * refused here as the member's C8 refuses it (gz_tree_check) */
+    {
+        gz_exit_consts_t xc = gz_exit_signet();
+        uint32_t deepest = 0, blocks = GZ_EXIT_CLOSE_ANSWER_BLOCKS;
+#ifdef GZ_TEST_KINDS
+        if (c->cfg.test_close_answer_blocks) blocks = c->cfg.test_close_answer_blocks;
+#endif
+        for (size_t dk = 0; dk < n; dk++) if (prm.depth[dk] > deepest) deepest = prm.depth[dk];
+        if (!gz_exit_close_answer_ok(deepest, &xc, blocks))   /* RULE-NODE:S3_CLOSE_ANSWER_HOST */
+            return sg_refuse_begin(c, h, "sign-begin-refused-close-answer", out);
+    }
+    if (!d2) p->tier_sizes[0] = c->sg_tree->n_nodes;
+    if ((size_t)p->tier_sizes[0] > GZ_NODE_MAX_TREE) return sg_refuse_begin(c, h, "sign-begin-refused-size", out);
+    if (sg_step_bytes(c->sg_tree, d2 ? &c->sg_d2->ps : NULL, (uint32_t)n) > SG_MAX_STEP_BYTES - 128u * 1024u)
         return sg_refuse_begin(c, h, "sign-begin-refused-size", out);
     memset(&b, 0, sizeof b);
     b.p = p;
@@ -955,16 +1374,16 @@ static void sg_test_move(gz_node_t *c, gz_action_list_t *out, size_t from, size_
 
 static int sg_test_abort(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out, gz_status_t *st)
 {
-    uint32_t miss = 0;
+    gz_pset_t miss;
     int last = 0, j = 0;
     gz_sign_round_t *r = NULL;
     size_t n0, n1, n2, first_out;
     if (!c->cfg.test_abort_after_partials || c->sg_test_aborted || ev->kind != GZ_EVENT_MESSAGE_RECEIVED ||
         ev->u.message.kind != GZ_KIND_ROUND_PARTIAL_SIGS ||
-        !gz_sign_partials_missing(c->sign, ev->u.message.scope, &miss, &last) || !last || !miss ||
-        (miss & (miss - 1)) != 0)
+        !gz_sign_partials_missing(c->sign, ev->u.message.scope, &miss, &last) || !last ||
+        gz_pset_count(&miss) != 1)
         return 0;
-    while (!(miss >> j & 1u)) j++;
+    j = gz_pset_lowest(&miss);
     for (int k = 0; k < GZ_SIGN_MAX_ROUNDS && !r; k++)
         if (c->sign->rounds[k].state == GZ_SIGN_ROUND_ACTIVE &&
             memcmp(c->sign->rounds[k].def.outer_digest, ev->u.message.scope, 32) == 0)
@@ -1002,7 +1421,8 @@ static int sg_test_abort(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *o
                       r->attempt, NULL, 0);
     }
     if (*st == GZ_OK)
-        *st = sg_line(c, out, "test-abort-after-partials cancel", ev->u.message.scope, NULL, " missing=", miss, NULL, 0);
+        *st = sg_line(c, out, "test-abort-after-partials cancel", ev->u.message.scope, NULL, " missing=",
+                      j < 64 ? (uint64_t)1 << j : 0, " index=", (uint64_t)j);
     return 1;
 }
 #endif
@@ -1044,14 +1464,37 @@ void gz_sg_started(gz_node_t *c)
 }
 
 /* The engine, at the node's init: only with a secp256k1 context (node.h). */
+/* G2 (docs/notes/d2-open.md 3.2 R6; SL2-B9 B9-5): the channel part says whether commitment 0 is stored. */
+static int sg_commit0(void *ctx, const gz_sign_round_t *r, gz_pset_t *missing)
+{
+    gz_node_t *c = ctx;
+    gz_pset_t miss;
+    int ok;
+    memset(&miss, 0, sizeof miss);
+    ok = gz_chp_commit0(c, r, &miss);
+    if (missing) *missing = miss;
+    /* B9-2 (d2-open.md 3.2 R4 to R6): the host holds every final signature back while a member's commitment 0
+     * is missing; said once per round, with the members missing (bit j: participant j) */
+    if (c->cfg.host && ok != 1 && !sg_same(c->sg_rh_round, r->id, 32) && c->sg_out && c->sg_line_st == GZ_OK) {
+        uint64_t bits = 0;
+        for (unsigned j = 1; j < r->def.n_participants && j < 64; j++)
+            if (gz_pset_has(&miss, j)) bits |= (uint64_t)1 << j;
+        memcpy(c->sg_rh_round, r->id, 32);
+        c->sg_line_st = sg_line(c, c->sg_out, "release-held commit0", r->def.outer_digest, r->check_id, " missing=", bits,
+                                " attempt=", r->attempt);
+    }
+    return ok;
+}
+
 gz_status_t gz_sg_init(gz_node_t *c)
 {
     gz_sign_config_t sc;
     uint64_t tick = c->cfg.sign_tick_ms ? c->cfg.sign_tick_ms : SG_TICK_MS;
     c->sign_on = 0;
-    c->sign = NULL; c->sg_tree = NULL; c->sg_imp = NULL;
+    c->sign = NULL; c->sg_tree = NULL; c->sg_imp = NULL; c->sg_d2 = NULL;
     if (!c->cfg.secp || !c->cfg.sign_mem || c->cfg.sign_mem_size < sizeof(sg_mem_t)) return GZ_OK;
     c->sign = &((sg_mem_t *)c->cfg.sign_mem)->sign;
+    c->sg_d2 = &((sg_mem_t *)c->cfg.sign_mem)->d2;
     c->sg_tree = &((sg_mem_t *)c->cfg.sign_mem)->tree;
     c->sg_imp = &((sg_mem_t *)c->cfg.sign_mem)->imp;
     memset(&sc, 0, sizeof sc);
@@ -1079,6 +1522,10 @@ gz_status_t gz_sg_init(gz_node_t *c)
     sc.may_take = gz_sg_may_take;
     sc.guard = sg_guard;
     sc.outcome = sg_outcome;
+    sc.may_sign = gz_cl_may_sign;   /* without close memory it refuses every close (reason 9) */
+    sc.commit0 = sg_commit0;        /* G2 (B9-5): the channel part's answer; design-2 rounds only */
+    sc.held = sg_held;              /* G2 (B9-2): payouts_held in the ack's batch; design-2 rounds only */
+    sc.reserve = sg_reserve;        /* R3 (B9-2): the channel's index in the first partial signatures' batch */
     sc.hook_ctx = c;
     if (gz_sign_init(c->sign, &sc, &c->ports, c->incarnation) != GZ_OK) return GZ_ERR_ARGUMENT;
     c->sign_on = 1;

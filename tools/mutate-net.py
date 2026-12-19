@@ -21,6 +21,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
+import mutant_lists  # noqa: E402
 
 TESTS = [  # name, sources, arguments, extra link flags; fast ones first
     ("noise", ["tests/net/test_noise.c"], [], []),
@@ -29,6 +31,7 @@ TESTS = [  # name, sources, arguments, extra link flags; fast ones first
     ("lnmsg", ["tests/net/test_lnmsg.c"], [], []),
     ("wipes", ["tests/net/test_wipes.c"], [], ["-Wl,--wrap=gz_net_wipe,--wrap=HMAC"]),
     ("conn", ["tests/net/test_conn.c"], [], []),
+    ("conn_faults", ["tests/net/test_conn_faults.c"], [], ["-Wl,--wrap=gz_noise_remote_static,--wrap=recv,--wrap=send"]),
     ("test_kind", ["tests/net/test_testkind.c"], [], []),  # with GZ_TEST_KINDS
     ("peers", ["tests/net/test_peers.c"], [], []),
     ("fuzz_envelope", ["tests/net/fuzz_envelope.c", "tests/net/fuzz_main.c"], ["5000"], []),
@@ -127,6 +130,19 @@ def run_all(work, inc, lib, first=False):
     return caught
 
 
+def load(src):
+    """The mutants of tests/net/mutants.txt and of its folder tests/net/mutants.d/."""
+    mutants = []
+    for _, line in mutant_lists.lines(os.path.join(src, "tests/net/mutants.txt"), encoding=None):
+        line = line.rstrip("\n")
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        nth = int(parts[4]) if len(parts) > 4 else None
+        mutants.append((parts[0], parts[1], unescape(parts[2]), unescape(parts[3]), nth))
+    return mutants
+
+
 def main():
     if len(sys.argv) < 3:
         print(__doc__)
@@ -140,15 +156,7 @@ def main():
     src, build = os.path.abspath(argv[0]), os.path.abspath(argv[1])
     only = set(argv[2:])
     inc, lib = secp_paths(build)
-    mutants = []
-    with open(os.path.join(src, "tests/net/mutants.txt")) as f:
-        for line in f:
-            line = line.rstrip("\n")
-            if not line or line.startswith("#"):
-                continue
-            parts = line.split("\t")
-            nth = int(parts[4]) if len(parts) > 4 else None
-            mutants.append((parts[0], parts[1], unescape(parts[2]), unescape(parts[3]), nth))
+    mutants = load(src)
     survivors, killed, broken = [], 0, []
     for i, (name, path, old, new, nth) in enumerate([("baseline", None, None, None, None)] + mutants):
         if only and name not in only and name != "baseline":

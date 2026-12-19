@@ -25,6 +25,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
+import mutant_lists  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = os.path.join(ROOT, "ports", "chain")
@@ -40,17 +42,16 @@ NL_MARK = chr(92) + "n"  # how a newline is written in the list
 
 def load():
     out = []
-    with open(os.path.join(PORT, "tests", "watch_mutants.txt")) as f:
-        for n, line in enumerate(f, 1):
-            line = line.rstrip("\n")
-            if not line or line.startswith("#"):
-                continue
-            part = line.split(" ## ")
-            if len(part) not in (4, 5):
-                sys.exit("watch_mutants.txt:%d: expected NAME ## FILE ## OLD ## NEW [## N]" % n)
-            name, path, old, new = part[:4]
-            which = int(part[4]) if len(part) == 5 else 0
-            out.append((name, path, old.replace(NL_MARK, chr(10)), new.replace(NL_MARK, chr(10)), which))
+    for where, line in mutant_lists.lines(os.path.join(PORT, "tests", "watch_mutants.txt"), encoding=None):
+        line = line.rstrip("\n")
+        if not line or line.startswith("#"):
+            continue
+        part = line.split(" ## ")
+        if len(part) not in (4, 5):
+            sys.exit("%s: expected NAME ## FILE ## OLD ## NEW [## N]" % where)
+        name, path, old, new = part[:4]
+        which = int(part[4]) if len(part) == 5 else 0
+        out.append((name, path, old.replace(NL_MARK, chr(10)), new.replace(NL_MARK, chr(10)), which))
     return out
 
 

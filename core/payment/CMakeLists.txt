@@ -1,0 +1,106 @@
+# The payment engine (spec/payment.md; docs/SLICE-2-PLAN.md SL2-C1 to
+# SL2-C3b). Built on tentative owner decisions (2026-12-07).
+#
+#   gazpacho_payment   the payee, the payer and the host's forwarding, on
+#                      the channel engines (core/channel). No key, no I/O;
+#                      the onion and the randomness are ports, the onion's
+#                      bound to core/onion by pay_onion.c (SL2-C4b).
+
+set(GZ_PAY_DIR ${CMAKE_CURRENT_SOURCE_DIR})
+set(GZ_PAY_TESTS ${PROJECT_SOURCE_DIR}/tests/payment)
+set(GZ_PAY_SOURCES ${GZ_PAY_DIR}/pay_engine.c ${GZ_PAY_DIR}/pay_payee.c ${GZ_PAY_DIR}/pay_payer.c
+    ${GZ_PAY_DIR}/pay_forward.c ${GZ_PAY_DIR}/pay_back.c ${GZ_PAY_DIR}/pay_state.c ${GZ_PAY_DIR}/pay_onion.c
+    ${GZ_PAY_DIR}/pay_ext.c ${GZ_PAY_DIR}/pay_node.c ${GZ_PAY_DIR}/pay_extpay.c)
+
+add_library(gazpacho_payment STATIC ${GZ_PAY_SOURCES})
+set_target_properties(gazpacho_payment PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(gazpacho_payment PUBLIC ${GZ_PAY_DIR}/include)
+target_link_libraries(gazpacho_payment PUBLIC gazpacho_channel gazpacho_onion)
+target_compile_options(gazpacho_payment PRIVATE ${GZ_NEW_CODE_WARNINGS} -pedantic -Wvla)
+
+# The three-node simulator (payer, host, payee; tests/payment/sim_pay.h):
+# one test program per piece, each with its rules switched off in builds of
+# their own (gazpacho/payment_rules.h), which assert the loss each rule
+# prevents. A rule-off build compiles the sources again; nothing else links
+# these objects.
+function(gz_pay_test name src)
+  add_executable(${name} ${GZ_PAY_TESTS}/${src})
+  target_link_libraries(${name} PRIVATE gazpacho_payment gazpacho_signer gazpacho_signer_test_hold)
+  target_include_directories(${name} PRIVATE ${GZ_PAY_TESTS} ${PROJECT_SOURCE_DIR}/tests/channel)
+  target_compile_options(${name} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  add_test(NAME ${name} COMMAND ${name})
+  foreach(rule ${ARGN})
+    add_executable(${name}_off${rule} ${GZ_PAY_TESTS}/${src} ${GZ_PAY_SOURCES})
+    set_target_properties(${name}_off${rule} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+    target_include_directories(${name}_off${rule} PRIVATE ${GZ_PAY_DIR}/include ${GZ_PAY_TESTS}
+                               ${PROJECT_SOURCE_DIR}/tests/channel)
+    target_link_libraries(${name}_off${rule} PRIVATE gazpacho_channel gazpacho_onion gazpacho_signer gazpacho_signer_test_hold)
+    target_compile_definitions(${name}_off${rule} PRIVATE GZ_PAY_RULE_OFF=${rule} GZ_PAY_TEST_RULE_OFF_BUILD)
+    target_compile_options(${name}_off${rule} PRIVATE ${GZ_NEW_CODE_WARNINGS})
+    add_test(NAME ${name}_off${rule} COMMAND ${name}_off${rule})
+  endforeach()
+endfunction()
+
+gz_pay_test(test_payment_payee test_payment_payee.c 1 2 3 4)
+gz_pay_test(test_payment_payer test_payment_payer.c 5 9)
+gz_pay_test(test_payment_forward test_payment_forward.c 6 7 10)
+gz_pay_test(test_payment_back test_payment_back.c 8)
+gz_pay_test(test_payment_guard test_payment_guard.c 11)
+gz_pay_test(test_payment_states test_payment_states.c 14)
+# SL2-E2a: every channel batch through the engine reaches the node's batch port
+gz_pay_test(test_payment_batch test_payment_batch.c)
+# the kill matrix (SIM-PM-10's payment cells): each node, paid and failed
+foreach(node 0 1 2)
+  foreach(outcome 0 1)
+    add_test(NAME test_payment_back_matrix_${node}_${outcome} COMMAND test_payment_back matrix ${node} ${outcome})
+  endforeach()
+endforeach()
+# SL2-C4b: payments through the BOLT 4 onion (core/onion), end to end
+gz_pay_test(test_payment_onion test_payment_onion.c)
+gz_pay_test(test_payment_reuse test_payment_reuse.c 12)
+gz_pay_test(test_payment_deadline test_payment_deadline.c 13)
+# Job invslots (#300's LP-2): a paid or expired invoice's slot taken by a new
+# invoice, never a held or open one; 17 and 100 receipts, a late duplicate, a
+# restart and a reconnection at every step; 1,000 receipts as a test of its own
+gz_pay_test(test_payment_slots test_payment_slots.c)
+add_test(NAME test_payment_slots_1000 COMMAND test_payment_slots long)
+set_tests_properties(test_payment_slots_1000 PROPERTIES LABELS slow TIMEOUT 1500)
+# T-B0-5 items 7 to 9 (local-api.md 4.10, B0-4): the idle lock's controller
+# (core/lock) over the real engines; the freeze's rule-off build (15) shows the
+# release the freeze prevents
+# Slice 5 piece 1 (payment.md Part 2): the signed quote and its arithmetic, a
+# payment out end to end through both sides' checks to a scripted node; the
+# quote is signed with the spec's host test key (signer/tests)
+gz_pay_test(test_payment_ext test_payment_ext.c 7 16 17 18 19 20 21 22)
+foreach(t test_payment_ext test_payment_ext_off7 test_payment_ext_off16 test_payment_ext_off17 test_payment_ext_off18
+          test_payment_ext_off19 test_payment_ext_off20 test_payment_ext_off21 test_payment_ext_off22)
+  target_link_libraries(${t} PRIVATE gazpacho_signer_exit_test_keys)
+endforeach()
+# Slice 5 piece 2 (host-node.md): the host's node port and its rules
+# (gazpacho/host_node.h) against the fake node of HN-9 (tests/payment/
+# fake_node.c, real BOLT 11 strings through core/superscalar's codec); each
+# rule-off build runs with the fake's guard off and asserts the loss
+add_library(gazpacho_payment_fake_node STATIC ${GZ_PAY_TESTS}/fake_node.c)
+set_target_properties(gazpacho_payment_fake_node PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_include_directories(gazpacho_payment_fake_node PUBLIC ${GZ_PAY_DIR}/include ${GZ_PAY_TESTS})
+target_link_libraries(gazpacho_payment_fake_node PUBLIC gazpacho_signer_fake_node_keys gazpacho_superscalar gazpacho_signing
+                      secp256k1)
+target_compile_options(gazpacho_payment_fake_node PRIVATE ${GZ_NEW_CODE_WARNINGS})
+gz_pay_test(test_payment_hnode test_payment_hnode.c 23 24 25 26 27 28 29)
+foreach(t test_payment_hnode test_payment_hnode_off23 test_payment_hnode_off24 test_payment_hnode_off25
+          test_payment_hnode_off26 test_payment_hnode_off27 test_payment_hnode_off28
+          test_payment_hnode_off29)
+  target_link_libraries(${t} PRIVATE gazpacho_payment_fake_node)
+endforeach()
+gz_pay_test(test_payment_lock test_payment_lock.c 15)
+target_link_libraries(test_payment_lock PRIVATE gazpacho_lock)
+target_link_libraries(test_payment_lock_off15 PRIVATE gazpacho_lock)
+# Slice 5 piece 3 (payment.md Part 2, 18 to 25): the engine's payments to and
+# from the wider network, end to end in the three-node simulator with the fake
+# node behind the host's port; quotes and hold invoices signed with the spec's
+# host test key (signer/tests). Each rule-off build runs with the fake's guard
+# off and asserts the loss
+gz_pay_test(test_payment_extpay test_payment_extpay.c 30 31 32)
+foreach(t test_payment_extpay test_payment_extpay_off30 test_payment_extpay_off31 test_payment_extpay_off32)
+  target_link_libraries(${t} PRIVATE gazpacho_payment_fake_node gazpacho_signer_exit_test_keys)
+endforeach()

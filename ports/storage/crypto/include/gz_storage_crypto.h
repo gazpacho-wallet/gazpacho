@@ -242,6 +242,16 @@ gz_sc_err_t gz_sc_framekey_derive(const uint8_t *ikm, size_t ikm_len, const char
                                   const uint8_t chain[32], const uint8_t file_id[16],
                                   gz_sc_framekey_t **out);
 
+/* The penalty file's and the watcher log's header (8.7.6, vector E13p): the
+ * 57 clear bytes (magic, format, chain, file_id) and seal(K, empty, ad =
+ * those 57 bytes), 97 bytes in all; entries follow at 97. */
+#define GZ_SC_WATCH_HDR_CLEAR 57u
+#define GZ_SC_WATCH_HDR_LEN 97u
+gz_sc_err_t gz_sc_watch_header_seal(const gz_sc_framekey_t *k, const uint8_t clear[GZ_SC_WATCH_HDR_CLEAR],
+                                    uint8_t out[GZ_SC_WATCH_HDR_LEN - GZ_SC_WATCH_HDR_CLEAR]);
+/* 1 when hdr's seal opens under k with its 57 clear bytes, else 0. */
+int gz_sc_watch_header_ok(const gz_sc_framekey_t *k, const uint8_t hdr[GZ_SC_WATCH_HDR_LEN]);
+
 /* The journal header, 185 bytes (5.3). */
 gz_sc_err_t gz_sc_header_seal(const gz_sc_vault_t *v, const uint8_t file_id[16],
                               uint8_t out[GZ_SC_JHEADER_LEN]);
@@ -324,11 +334,17 @@ typedef struct {
     uint16_t n_epochs;
     gz_sc_epoch_t *epochs; /* n_epochs entries; gz_sc_guard_open mallocs it */
     uint64_t rounds_started;
+    /* B9b (10.1 format 2; journal.md 8.3): the highest payout index ever handed out, 0 when none. */
+    uint32_t payout_high;
+    /* 1: format 1 (no payout_high; read back as 0), as parsed or for vector E9; any other value: format 2,
+     * which every writer writes. Format 3 (the channel list) is not built: such a file is NOT_THIS_FORMAT. */
+    uint8_t format;
 } gz_sc_guard_t;
 
 void gz_sc_guard_clear(gz_sc_guard_t *g); /* frees epochs */
-size_t gz_sc_guard_contents_len(const gz_sc_guard_t *g); /* 18 + 8 n */
+size_t gz_sc_guard_contents_len(const gz_sc_guard_t *g); /* 18 + 8 n, and 4 more in format 2 */
 gz_sc_err_t gz_sc_guard_contents(const gz_sc_guard_t *g, uint8_t *out, size_t cap, size_t *out_len);
+/* Contents of format 1 (18 + 8 n bytes) or 2 (22 + 8 n), told apart by length; g->format says which. */
 gz_sc_err_t gz_sc_guard_parse(const uint8_t *c, size_t len, gz_sc_guard_t *g);
 /* Sealed under KG, a key from the seed (readable across a restore). */
 gz_sc_err_t gz_sc_guard_seal(const gz_sc_vault_t *v, const gz_sc_guard_t *g, uint8_t *out, size_t cap,
@@ -452,7 +468,8 @@ typedef struct {
 
 void gz_sc_attempts_encode(const uint8_t chain[32], const gz_sc_attempts_t *a, uint8_t out[GZ_SC_ATTEMPTS_LEN]);
 /* 1 if a valid mode 1 file of this chain; otherwise *a is the strictest state
- * (blocked until now + 900 s) and 0 is returned. data NULL: a missing file.
+ * (blocked until now_s + 901: 15 minutes from any moment in the second now_s,
+ * rounded up) and 0 is returned. data NULL: a missing file.
  * Nothing is read from a file that fails its check, the counter included
  * (review B, L2): a missing or damaged file's counter is 0 in mode 1, which
  * has no store record (mode 2 will continue from the store record's
@@ -462,13 +479,17 @@ void gz_sc_attempts_encode(const uint8_t chain[32], const gz_sc_attempts_t *a, u
 int gz_sc_attempts_decode(const uint8_t chain[32], const uint8_t *data, size_t len, uint64_t now_s,
                           gz_sc_attempts_t *a);
 /* local-api.md 4.3 (D15): one attempt a second; after 5 wrong in a row the
- * delay doubles with each further wrong one, up to 15 minutes. */
+ * delay doubles with each further wrong one, up to 15 minutes. now_s is the
+ * current whole second (the wall clock's ms / 1000, rounded down); the wait is
+ * then the remaining time in seconds, rounded up. */
 uint64_t gz_sc_attempts_wait(const gz_sc_attempts_t *a, uint64_t now_s); /* 0: may try now */
-void gz_sc_attempts_wrong(gz_sc_attempts_t *a, uint64_t now_s);
-void gz_sc_attempts_right(gz_sc_attempts_t *a, uint64_t now_s);
+/* now_ms is the wall clock in ms: the stored end (whole seconds) is rounded
+ * up, so every delay lasts at least its full length from now_ms (12.3). */
+void gz_sc_attempts_wrong_ms(gz_sc_attempts_t *a, uint64_t now_ms);
+void gz_sc_attempts_right_ms(gz_sc_attempts_t *a, uint64_t now_ms);
 /* An attempt counted before its check turned out wrong: its delay runs from
- * now, the larger of the two kept (12.3). */
-void gz_sc_attempts_rearm(gz_sc_attempts_t *a, uint64_t now_s);
+ * now_ms, the larger of the two kept (12.3). */
+void gz_sc_attempts_rearm_ms(gz_sc_attempts_t *a, uint64_t now_ms);
 
 /* ---- the socket token folder (12.2) -------------------------------------- */
 /* gazpacho-<first 16 hex digits of SHA-256(data_dir)> under $XDG_RUNTIME_DIR,

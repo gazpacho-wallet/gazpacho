@@ -153,6 +153,8 @@ typedef struct {
     uint32_t coin_height[GZP_WPORT_COINS];   /* each listed coin's block */
     _Atomic int rescan;           /* a read of the coins asked for (POST /wallet/refresh), pending until one runs */
     uint32_t payout_floor;        /* one past the highest payout index the journal or the guard records (exit.md 3.4) */
+    int floor_wait;               /* rev286a M-1: no receive index until the node told the floor at load */
+    uint32_t recv_base;           /* the published read reached this plus the gap (max of mark and floor then) */
     int recv_read;                /* a read of the receive chain by its gap has been published */
     int recv_left_out;            /* and it left a receive address out: the highest used is not known */
     int no_block_poll;            /* test build: no read at a new block, only when asked */
@@ -254,6 +256,8 @@ int gzp_wport_take_receive(gzp_wport_t *w, uint32_t *index, char *out, size_t ca
 int gzp_wport_peek_receive(gzp_wport_t *w, uint32_t *index, uint32_t *mark, char *out, size_t cap);
 /* The address of receive index `index` (no rule, no mark): 1, or 0. */
 int gzp_wport_receive_address(gzp_wport_t *w, uint32_t index, char *out, size_t cap);
+/* The P2TR script of receive index `index` (no rule, no mark): 1, or 0. */
+int gzp_wport_receive_script(gzp_wport_t *w, uint32_t index, uint8_t script[34]);
 /* The receive mark now: the lowest index never handed out. */
 uint32_t gzp_wport_receive_mark(gzp_wport_t *w);
 /* Ask the scan thread to read the coins again (POST /wallet/refresh): 1 a read
@@ -268,6 +272,10 @@ int gzp_wport_rescan_due(gzp_wport_t *w, int new_block);
  * payout index recorded in the journal or as the guard's payout_high. No address
  * is given below it, and the scan reads at least the gap past it. */
 void gzp_wport_set_payout_floor(gzp_wport_t *w, uint32_t floor);
+/* rev286a M-1: from now on no receive index is given until gzp_wport_payout_floor_known, which the node's
+ * payout_floor hook calls at every start with the journal's and the guard's floor. */
+void gzp_wport_wait_payout_floor(gzp_wport_t *w);
+void gzp_wport_payout_floor_known(gzp_wport_t *w, uint32_t floor);
 /* The current list for GET /wallet: up to max coins with their block heights
  * and whether a plan holds them; the tip; 1 if a list was published. Returns
  * the number of coins copied. */
@@ -275,6 +283,9 @@ size_t gzp_wport_snapshot(gzp_wport_t *w, gzt_coin *coins, uint32_t *heights, ui
                           uint32_t *tip, int *published);
 /* Test build, no chain: one invented coin paying the first receive address. */
 int gzp_wport_invent(gzp_wport_t *w);
+/* Test build, no chain, a member's receive allocator only (B9-1): the receive chain counts as read, with
+ * nothing used on it, so receive indexes may be taken from the kept mark. */
+int gzp_wport_invent_receive(gzp_wport_t *w);
 void gzp_wport_close(gzp_wport_t *w);
 
 #endif

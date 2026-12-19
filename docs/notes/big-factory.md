@@ -2,7 +2,7 @@
 
 Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.
 
-The test is `program_big_factory` (`tests/program/big_factory.py`). It runs on Bitcoin Core 29.1 regtest, in the nightly deep checks (label `slow`), and not per pull request. Every fee is 0.1 sat/vB. The numbers below come from one run on the build server on 2026-12-09 (`big-factory.json` in the run's folder).
+The test is `program_big_factory` (`tests/program/big_factory.py`). It runs on Bitcoin Core 29.2 regtest (the floor since 2026-12-12, CVE-2025-62861: mempool corruption on reorg), in the nightly deep checks (label `slow`), and not per pull request. Every fee is 0.1 sat/vB. The numbers below come from one run on the build server on 2026-12-09, on Core 29.1 (`big-factory.json` in the run's folder).
 
 ## The answer in one paragraph
 
@@ -68,6 +68,26 @@ At 64 members and above, the host's message carrying every item's nonces no long
 ## Memory
 
 A member process held 42 MB RSS on average after Live (peak 44 MB, the same at 16 and 23 members), and the host 43 MB. The 23-member factory took about 1 GB for its 24 processes. Memory hardly depends on the factory's size at 16 to 23 members, so a 127-member factory as separate processes would need about 127 × 42 MB ≈ 5.3 GB for its members on one machine. That fits this server's 15 GB but leaves little room beside other work. It was not run, because the program refuses that size. The one-process build peaked at 29 MB at both 64 and 127 members (0.2 to 0.35 s of CPU to sign every transaction with every key).
+
+### The signing engine's memory (Slice 2b piece 3)
+
+Measured with `docs/notes/s2b-measure/sizes.c` (gcc 13, x86-64), as `SIGNING-64.md` 7.3 asks. Built on tentative owner decisions (2026-12-07).
+
+| Structure | Piece 2 (P = 65, I = 64, dense) | Dense at I = 512 (2.2, measured before piece 1's sets) | Piece 3 (I = 512, S = 2,048, slot pool) | Transaction pool (D-s2b-3-1) |
+|---|---|---|---|---|
+| `gz_sign_t` | 11,598,784 | 72,603,056 | 16,909,864 | **15,822,968** |
+| `struct gz_sign_round` | 850,128 | 6,530,232 | 1,144,272 | 1,035,368 |
+| `gz_sign_def_t` | 64,512 | 455,168 | 455,168 | 346,264 |
+| `gz_sign_kept_t` | 8,848 | 37,888 | 52,304 | 52,304 |
+| `GZ_SIGN_MAX_MSG` | 541,286 | 4,329,574 | 270,694 | 270,694 |
+
+Peak RSS of `test_signing_wide participants` (65 engines in one process): 748 MB on piece 2, 1,086 MB on piece 3, about 5.2 MB more an engine, as the `sizeof` says (measured before check_def's 16,896-byte per-item txid cache, about 1.1 MB more for 65 engines). `test_signing_wide items` (E-64 at 498 and 510 items and E-SLOTS at 2,048 slots, 65 engines) peaks at 1,116 MB. `test_signing_wb` asserts the engine at most 15,830,000 bytes, a round at most 1,040,000 and a definition at most 350,000 (MEM).
+
+The transaction pool (D-s2b-3-1, built on tentative owner decisions, 2026-12-07) replaced each item's fixed 720-byte buffer. An item's unsigned transaction is now `tx_len` bytes at `tx_off` in its definition's pool, placed by `gz_sign_item_set_tx`. One item may be up to `GZ_SIGN_MAX_TX` = 66 + 43 P = 2,861 bytes, enough for a design-2 payout or a cooperative close that pays every participant. The pool holds `GZ_SIGN_MAX_TX_BYTES` = T_max × 720 + 64 I + 43 P I_m = 259,728 bytes at N = 64. The real 64-member design-2 rounds use 67,304 bytes (shape [8]) and 73,834 bytes (binary) of it. A definition past the pool is refused before any nonce with reason 9. The engine is 1,086,896 bytes smaller (about 1 MB), because nine definitions each hold 259,728 pool bytes instead of 512 × 720 = 368,640.
+
+The signing tests keep their harnesses and worlds on the stack. A test builder no longer holds a 455 KB definition. Before that change, clang's ASan gave `test_signing_wb`'s `main` a 21.6 MB frame, past the default 8 MiB stack. Static asserts in `tests/signing` now bound these structures, and every signing test target is built with an error past a 4 MiB frame.
+
+The signer process's hold ceiling follows `GZ_SIGN_MAX_ITEMS` (`signer/hold.c`), so it rose from 64 to 512 items with this piece. Each hold's txid arrays grew from 4 KB to 32 KB. This is memory-safe, because one constant bounds both the check and the arrays. It cannot be reached yet, because the node refuses design-2 rounds (D-s2b-3-8).
 
 ## Findings
 

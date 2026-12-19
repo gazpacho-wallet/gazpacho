@@ -25,6 +25,8 @@ Slice 2 is the first slice where a member holds a balance (a payment, `docs/SLIC
 
 ### 2.1 The member-side zero-balance gate for INTERIM trees
 
+[MILESTONE-ONLY] MT-47, The zero-balance gate's INTERIM parts. Here: the gate's INTERIM branch (its design-2 re-run stays). Real 1.0: the INTERIM branch retired; the design-2 re-run stays. Designed: `docs/design-2026-12/DESIGN-2-BUILD.md` 2.4.
+
 **What.** The member's own wallet credits nothing to a factory unless the tree and payouts it holds pass every design-2 check again. On an INTERIM tree that means no balance, ever [V: `spec/safety-rule.md` section 12, "The zero-balance gate"].
 
 **Why it must come first.** On an INTERIM tree the host alone can take every output after its timeout. The host-side rules (the H15 hold, the owed snapshot that fails closed, the tree-type checks) are the host's own policy. A hostile host just does not run them. Only the member's own wallet can protect the member [I; the coordinator's fidelity review of P5, 2026-12-06].
@@ -54,7 +56,7 @@ A copy of the member's penalty record that the host does not choose. See `BACKUP
 
 ## 3. Laddering's timing
 
-Laddering is the host running many factories with staggered end dates, and members moving from a dying factory into a new one. It is core SuperScalar [V: Delving topic 1143 post 1, "## Laddering"; topic 1242 post 1, "## Laddering"]. Gazpacho already plans it for **1.1.0** in [`docs/MULTI-FACTORY.md`](../MULTI-FACTORY.md) (draft 1, 2026-11-12, not reviewed) and `docs/DESIGN.md` line 85 [V]. Rotation into the next factory is milestone M4, listed before M6, the first release candidate on signet [V: `docs/DESIGN.md` section 16].
+Laddering is the host running many factories with staggered end dates, and members moving from a dying factory into a new one. It is core SuperScalar [V: Delving topic 1143 post 1, "## Laddering"; topic 1242 post 1, "## Laddering"]. Gazpacho planned it for **1.1.0** (as written 2026-12-07; superseded: there is no 1.1, 1.0 is the whole SuperScalar and renewal is step 3 of the owner's build order, owner 2026-12-09 and 2026-12-17, `docs/PLAN.md`) in [`docs/MULTI-FACTORY.md`](../MULTI-FACTORY.md) (draft 1, 2026-11-12, not reviewed) and `docs/DESIGN.md` line 85 [V]. Rotation into the next factory is milestone M4, listed before M6, the first release candidate on signet [V: `docs/DESIGN.md` section 16].
 
 Without laddering in 1.0.0, every factory end pays its members out on chain through design 2's payouts [I: follows from `spec/exit.md` 3.1].
 
@@ -65,7 +67,7 @@ Without laddering in 1.0.0, every factory end pays its members out on chain thro
 | (a) Keep 1.1.0, as planned | 1.0.0 has rotation by paying across (M4) but no automatic moves | Smaller first release; `MULTI-FACTORY.md` gets its review first | Every member must act by hand each month, or is paid out on chain at the end |
 | (b) Pull forward, alongside Slice 2 | The host's automatic rotation (a successor lobby per ending factory) and the member's automatic migration (on app open, within the member's rules) ship with payments | Matches the designer's model, where moving is the normal monthly event [V: topic 1242 post 2, "paying the monthly maintenance fee is actually moving from an old, dying SuperScalar"] | More to build and review before Slice 2; needs two live factories per member in the core (`MULTI-FACTORY.md` P1) |
 
-**Recommendation [P]:** work proceeds on (b), as the tentative decision says. Review `MULTI-FACTORY.md` first, since it is unreviewed. Build only the host's successor lobby and the member's "roll forward with the same host" rule early; leave cross-host moves, caps and the member's own ladder in 1.1.0. Details in `LADDERING.md`.
+**Recommendation [P]:** work proceeds on (b), as the tentative decision says. Review `MULTI-FACTORY.md` first, since it is unreviewed. Build only the host's successor lobby and the member's "roll forward with the same host" rule early; leave cross-host moves, caps and the member's own ladder for later in 1.0, after that path (renewal, step 3 of the owner's build order). Details in `LADDERING.md`.
 
 ## 4. Signing-ceremony improvements
 
@@ -102,5 +104,5 @@ This section is **not** part of the protocol's trust model. Trustlessness is a p
 ## 7. Design decisions raised here
 
 - `[CRITICAL] Zero-balance gate before Slice 2 — the designer's original design (t/1143 #1) gives the LSP the timeout; his inversion (t/1143 #26, t/1242 #1) gives it to the clients; our INTERIM trees follow the original — options: (a) code the member-side gate before Slice 2, (b) no channels at all on INTERIM trees until #508 — choice: both: (a) as the defence, (b) in practice — revisit at the #508 re-import, when INTERIM trees go.`
-- `[OPTIONS] Laddering in 1.1.0 or alongside Slice 2 — designer: laddering is core (t/1143 #1, t/1242 #1); MULTI-FACTORY.md: 1.1.0 — options in §3 — choice: (b), the owner's tentative yes of 2026-12-07; build the same-host path first and review MULTI-FACTORY.md before building — revisit when the owner's final answer differs.`
+- `[OPTIONS] Laddering in 1.1.0 (history: there is no 1.1 now) or alongside Slice 2 — designer: laddering is core (t/1143 #1, t/1242 #1); MULTI-FACTORY.md: 1.1.0 — options in §3 — choice: (b), the owner's tentative yes of 2026-12-07; build the same-host path first and review MULTI-FACTORY.md before building — revisit when the owner's final answer differs.`
 - `[UNCLEAR] Which safety actions need an unlock — spec/exit.md 6.6 lists four; P3 option C (#145) leaves the second-stage one only after a restore with no counting copy — options: pre-sign each, or warn with an unlock-by date — choice: pre-sign where the format allows, warn otherwise, fail closed — revisit when channel.md is written.`

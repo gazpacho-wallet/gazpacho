@@ -75,8 +75,10 @@ static const char *const ATTENTION[][2] = {
     {"host_can_start", "important"}, {"host_funds_short", "important"}, {"coins_incomplete", "important"}, {"host_members_not_moved", "important"},
     {"host_listing_renew", "important"}, {"host_node_missing", "important"}, {"exit_needs_fee_coin", "important"},
     {"payments_stopped_for_exit", "important"}, {"exit_step_late", "at_risk"},
+    /* the idle lock (local-api.md 4.10 IL-6, IL-5; 11.4) */
+    {"idle_lock_waiting", "important"}, {"lock_not_done", "important"},
     {"exit_step_held_back", "at_risk"}, {"exit_fee_budget_reached", "act_now"}, {"exit_missed", "at_risk"},
-    {"funding_double_spent", "at_risk"}, {"restored_commitment_choice", "at_risk"},
+    {"funding_double_spent", "at_risk"}, {"funding_unguarded", "at_risk"}, {"restored_commitment_choice", "at_risk"},
     {"unexplained_spend", "at_risk"},
     {"unlock_to_take_part", "important"},   /* draft 5, 14.3 rule 3: never act_now, no check waits for it */
     {"member_refused", "important"},        /* draft 5 gap 4, the host's side (15.3) */
@@ -84,7 +86,13 @@ static const char *const ATTENTION[][2] = {
     {"funding_unwatched", "important"},     /* an acked factory not followed as a watched one (re-reviews of #137) */
     {"watch_dropped", "important"},         /* safety-rule.md C7: a lobby left to make room in the watch budget */
     {"watch_budget_full", "important"},     /* safety-rule.md C7: a proposal refused with reason 129 */
+    {"lobby_starts_soon", "heads_up"},      /* 11.4 gap 6 (S1): important for a locked seat, which the program raises */
+    {"host_sweep_below_floor", "important"},  /* 15.6 (S1.5, INTERIM) */
+    {"host_recovery_held", "important"},    /* 15.6 (S1.5, INTERIM) */
+    {"host_recovery_unplanned", "at_risk"}, /* 15.6 (S1.5, INTERIM) */
+    {"host_recovery_unheld", "at_risk"},    /* 15.6 (S1.5, INTERIM): the signer refused the take-back; UX-D9 */
     {"funded_not_live", "important"},       /* safety-rule.md section 2, C11: funded, not live for this member */
+    {"gate_failed", "at_risk"},             /* safety-rule.md 12, channel.md CN-18: frozen, leaving alone */
 };
 
 const char *gz_attention_tier(const char *code, int at_risk_override)
@@ -93,6 +101,8 @@ const char *gz_attention_tier(const char *code, int at_risk_override)
     for (i = 0; i < sizeof ATTENTION / sizeof ATTENTION[0]; i++) {
         if (strcmp(ATTENTION[i][0], code) == 0) {
             if (at_risk_override && strcmp(code, "exit_needs_fee_coin") == 0) return "at_risk";
+            /* act_now once the earliest deadline is within WAKE_LEAD or past (4.10 IL-6) */
+            if (at_risk_override && strcmp(code, "idle_lock_waiting") == 0) return "act_now";
             return ATTENTION[i][1];
         }
     }
@@ -406,6 +416,7 @@ static int write_unlocked(gz_api_server *srv, gz_api_status_facts *f, gz_jw *w)
     }
     gz_jw_end_arr(w);
     gz_jw_knull(w, "while_closed");
+    gz_jw_kraw(w, "idle_lock", f->idle_lock_json ? f->idle_lock_json : "null");   /* 4.10 IL-6 */
     gz_jw_end_obj(w);
     return 0;
 }

@@ -1,0 +1,21 @@
+# Slice 2b piece 2 (SIGNING-64.md 7.2): the node's participant ceiling, GZ_NODE_MAX_PARTICIPANTS (32), below the
+# engine's P (65), and the node's tree bounds keyed to GZ_SIGN_MAX_TREE. Format: tests/node/mutants.txt.
+s2b2-builder-engine-ceiling	core/node/signslot.c	if (p->n_participants > GZ_NODE_MAX_PARTICIPANTS) return 9;	if (p->n_participants > GZ_SIGN_MAX_PARTICIPANTS) return 9;
+s2b2-builder-off-by-one	core/node/signslot.c	if (p->n_participants > GZ_NODE_MAX_PARTICIPANTS) return 9;	if (p->n_participants >= GZ_NODE_MAX_PARTICIPANTS) return 9;
+s2b2-builder-gone	core/node/signslot.c	    if (p->n_participants > GZ_NODE_MAX_PARTICIPANTS) return 9;                 /* RULE-NODE:NODE_PARTICIPANTS */\n	
+s2b2-sign-begin-engine-ceiling	core/node/signslot.c	h->n_participants > GZ_NODE_MAX_PARTICIPANTS || !o)	h->n_participants > GZ_SIGN_MAX_PARTICIPANTS || !o)
+s2b2-tree-engine-ceiling	core/node/signslot.c	p->n_participants > GZ_NODE_MAX_PARTICIPANTS) return 0;	p->n_participants > GZ_SIGN_MAX_PARTICIPANTS) return 0;
+s2b2-basis-engine-ceiling	core/node/signslot.c	r->def.n_participants > GZ_NODE_MAX_PARTICIPANTS) return 0;	r->def.n_participants > GZ_SIGN_MAX_PARTICIPANTS) return 0;
+s2b2-exit-hold-engine-ceiling	core/node/exitslot.c	v.len / 33 > GZ_NODE_MAX_PARTICIPANTS - 1) return 0;	v.len / 33 > GZ_SIGN_MAX_PARTICIPANTS - 1) return 0;
+s2b2-exit-proposal-engine-ceiling	core/node/exitslot.c	p->n_participants > GZ_NODE_MAX_PARTICIPANTS)\n	p->n_participants > GZ_SIGN_MAX_PARTICIPANTS)\n
+s2b2-exit-members-engine-ceiling	core/node/exitslot.c	m->hold.n_members > GZ_NODE_MAX_PARTICIPANTS - 1) return	m->hold.n_members > GZ_SIGN_MAX_PARTICIPANTS - 1) return
+s2b2-close-basis-engine-ceiling	core/node/closeslot.c	v.len / 130 > GZ_NODE_MAX_PARTICIPANTS) return 0;	v.len / 130 > GZ_SIGN_MAX_PARTICIPANTS) return 0;
+s2b2-close-parts-engine-ceiling	core/node/closeslot.c	b->n_parts > GZ_NODE_MAX_PARTICIPANTS) return 0;	b->n_parts > GZ_SIGN_MAX_PARTICIPANTS) return 0;
+# untested s2b2-sign-begin-engine-ceiling: a second guard; a host's lobby seats at most GZ_LOBBY_MAX_SEATS (32) members, so its hand-off names at most 33 participants, and the builder (s2b2-builder-*, killed by test_node_participants_ceiling) refuses the host's own build of more than 32 before the round exists
+# untested s2b2-tree-engine-ceiling: a second guard behind the builder's line (s2b2-builder-*, killed): every proposal reaching sg_tree has passed it
+# untested s2b2-basis-engine-ceiling: a second guard; the round it reads was built by the node's builder, which refused more than 32 participants
+# untested s2b2-exit-hold-engine-ceiling: a second guard on a saved exit_hold; the node writes one only for a round its builder took (32 participants at most), and the arrays it fills are sized for the engine's 65
+# untested s2b2-exit-proposal-engine-ceiling: a second guard; the proposal is a saved round's, which the builder took
+# untested s2b2-exit-members-engine-ceiling: a second guard; the hold's members come from a round the builder took; the watch budget's assertion (internal.h) counts on the builder's line
+# untested s2b2-close-basis-engine-ceiling: a second guard on a saved close_basis, written from a creation round the builder took
+# untested s2b2-close-parts-engine-ceiling: a second guard; the basis it reads came through s2b2-close-basis's line

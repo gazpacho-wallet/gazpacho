@@ -37,13 +37,17 @@
 #include "gazpacho/chain_http.h"
 #endif
 
-#define GZP_MAX_WATCHES 1024   /* GZ_NODE_MAX_WATCHES: the host's exit engines included (P5) */
+#define GZP_MAX_WATCHES 1024   /* GZ_NODE_MAX_WATCHES (892: the host's exit engines included, P5) at most; the chain
+                                * port's GZ_CHAINW_WATCHES_LIMIT */
 #define GZP_CHAIN_SERVERS 4
 /* Requests the worker refused as BUSY (or FULL, for a broadcast), kept and
  * asked again. One more is fatal for the incarnation. */
 #define GZP_CHAIN_BACKLOG 1024
 /* How soon the loop asks again while the backlog holds something. */
 #define GZP_CHAIN_RETRY_MS 50
+
+/* Headers fetched down in one watcher pass to link older confirmations (gz_chainw_config.link_step). */
+#define GZP_CHAIN_LINK_STEP 8u
 
 typedef struct gzp_chain_req gzp_chain_req_t;
 
@@ -104,6 +108,7 @@ typedef struct {
     uint8_t pend_txid[32];
     int pend_outcome;
     char pend_reason[128];
+    uint8_t pend_class;  /* a package child's refusal class, the pair's (gzp_package_class) */
     char reason[128];   /* the reason bytes of the event last taken */
 } gzp_chain_t;
 
@@ -160,6 +165,20 @@ int gzp_chain_retry(gzp_chain_t *c);
  * call), 0 when none waits. Events the core has no kind for are written to
  * the output and skipped. */
 int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev);
+/* The class of a refusal (event.h, gz_refusal_class_t) from a server's own
+ * words (Bitcoin Core's reject reasons, as Esplora and its package endpoint
+ * pass them on) or the test watcher's one word ("fee", "nonfinal",
+ * "missing"): GZ_REFUSAL_FEE only for a reason that says the fee or rate
+ * was too low (a relay or mempool floor, a replacement paying too little);
+ * anything else, or nothing, GZ_REFUSAL_OTHER (B0-1 fix round 2, revkpa L1,
+ * revkp2b M1: the exit engine climbs a bid on a fee refusal only). */
+uint8_t gzp_refusal_class(const char *why);
+/* The class of a package's refusal (B0-1 fix round 3, revkp3a M1): from the
+ * parent's own words if they give a class, else the child's, else the
+ * pair's message. Bitcoin Core 28 to 30 write the message "transaction
+ * failed" whenever a transaction fails, the reason only in each one's own
+ * error. Both of the package's results carry this class. */
+uint8_t gzp_package_class(const char *parent, const char *child, const char *msg);
 
 /* Read-only: the unspent outputs paying `script`, written to the output
  * (--check-chain). Through the lookup client, so it may run while the worker
