@@ -3,8 +3,8 @@
 
     python3 -I tests/tools/test_check_mutant_lists.py
 
-Each case starts from a tree holding the real node, tree and exit runners
-(and deep-checks.py), a source file, a node test and the three lists, with
+Each case starts from a tree holding the real node, tree, exit and storage
+runners (and deep-checks.py), source files, a node test and the four lists, with
 a base commit; then it changes one thing and asserts the check's exit code
 and the exact problem it prints (tool, name, file:line), or that it prints
 none:
@@ -19,7 +19,11 @@ none:
      tree list, "# equivalent" in the exit list), and so does one missing its
      colon or with text between the name and its colon (#283: the runner
      reads "NAME (review A)" as the name, an orphan); the exit list's own
-     "# survivor: NAME" passes;
+     "# survivor: NAME" passes. Storage's two forms (#299), as its triage()
+     reads them: "# equivalent NAME:" and "# untested NAME:" pass, in the
+     list and in its folder, and triage a new entry; an orphan, a
+     "# survivor:" note, a note with text before its colon and a name the
+     runner reads but the check's pattern does not each fail;
   6. with --base, a new entry fails unless it is triaged or named in a test
      its runner runs: named only in the list, or only in a test of another
      runner, it still fails; named in tests/node/ it passes; the old entries
@@ -47,6 +51,8 @@ SOURCE = "int a = 1;\nint b = 2;\nint twice = 0;\nint twice = 0;\n"
 NODE_LIST = "# the node list\nm-a\tcore/x/x.c\tint a = 1;\tint a = 0;\n"
 TREE_LIST = "t-b\tcore/x/x.c\tint b = 2;\tint b = 3;\n"
 EXIT_LIST = "e-1 ## e.c ## int e = 1; ## int e = 0;\n# survivor: e-1 the test cannot see it\n"
+STORAGE_LIST = "s-1\tsc.c\tint s = 1;\tint s = 0;\n"
+STORAGE = "ports/storage/crypto/tests/mutants.txt"
 
 
 def check(cond, what):
@@ -70,7 +76,7 @@ def git(tree, *args):
 def make_tree(tmp):
     tree = os.path.join(tmp, "src")
     for rel in ("tools/deep-checks.py", "tools/mutant_lists.py", "tools/mutate-node.py", "tools/mutate-tree.py",
-                "tools/mutate-exit.py", "tools/time_shards.py"):
+                "tools/mutate-exit.py", "tools/mutate-storage.py", "tools/time_shards.py"):
         os.makedirs(os.path.dirname(os.path.join(tree, rel)), exist_ok=True)
         shutil.copy(os.path.join(ROOT, rel), os.path.join(tree, rel))
     write(tree, "core/x/x.c", SOURCE)
@@ -79,6 +85,8 @@ def make_tree(tmp):
     write(tree, "tests/node/mutants.txt", NODE_LIST)
     write(tree, "tests/tree/mutants.txt", TREE_LIST)
     write(tree, "tests/exit/exit_mutants.txt", EXIT_LIST)
+    write(tree, "ports/storage/crypto/sc.c", "int s = 1;\nint s2 = 1;\n")
+    write(tree, STORAGE, STORAGE_LIST)
     git(tree, "init", "-q")
     git(tree, "add", "-A")
     git(tree, "commit", "-q", "-m", "base")
@@ -175,6 +183,25 @@ case("5. the same note with the reference after the colon passes",
      add("tests/node/mutants.txt", "# untested m-a: reached by the program test only (review A, L-2)\n"), [])
 case("5. a node '# untested NAME:' note for a listed mutant passes",
      add("tests/node/mutants.txt", "# untested m-a: reached by the program test only\n"), [])
+# 5. storage's two note forms (#299), read by mutate-storage.py's triage()
+case("5. a storage '# equivalent NAME:' note for a listed mutant passes",
+     add(STORAGE, "# equivalent s-1: the same on every build\n"), [])
+case("5. a storage '# untested NAME:' note for a listed mutant passes",
+     add(STORAGE, "# untested s-1: no test reaches it\n"), [])
+case("5. a storage note in the list's folder passes",
+     put("ports/storage/crypto/tests/mutants.d/feature.txt", "# untested s-1: no test reaches it\n"), [])
+case("5. an orphaned storage note fails",
+     add(STORAGE, "# untested ghost: it was removed\n"),
+     ["storage ghost: %s:2: an orphaned triage note" % STORAGE])
+case("5. a storage '# survivor:' note fails (mutate-storage.py does not read it)",
+     add(STORAGE, "# survivor: s-1 why\n"),
+     ["storage s-1: %s:2: a '# survivor' note mutate-storage.py does not read" % STORAGE])
+case("5. a storage note with text between the name and its colon fails",
+     add(STORAGE, "# equivalent s-1 (review A): the same\n"),
+     ["storage -: %s:2: a malformed triage note" % STORAGE])
+case("5. a storage note whose name the runner reads but the check's pattern does not stops it",
+     add(STORAGE, "s/2\tsc.c\tint s2 = 1;\tint s2 = 0;\n# equivalent s/2: the same\n"),
+     ["storage -: %s: the runner's triaged names (1) are not this check's reading" % STORAGE])
 
 # 6. new entries need a killing test or a triage note
 NEW = "m-new\tcore/x/x.c\tint b = 2;\tint b = 0;\n"
@@ -198,6 +225,11 @@ case("6. named beside its assertion in a node test, it passes",
      [], base=True)
 case("6. triaged with a note its runner reads, it passes",
      add("tests/node/mutants.txt", NEW + "# equivalent m-new: the same as m-a\n"), [], base=True)
+case("6. a new storage entry triaged '# untested NAME:' passes",
+     add(STORAGE, "s-2\tsc.c\tint s2 = 1;\tint s2 = 0;\n# untested s-2: no test reaches it\n"), [], base=True)
+case("6. the same storage entry untriaged fails",
+     add(STORAGE, "s-2\tsc.c\tint s2 = 1;\tint s2 = 0;\n"),
+     ["storage s-2: %s:2: a new mutant with no test" % STORAGE], base=True)
 case("6. without --base, a new entry is not asked for a test",
      add("tests/node/mutants.txt", NEW), [])
 case("6. an exit entry new since the base, triaged '# survivor:', passes",

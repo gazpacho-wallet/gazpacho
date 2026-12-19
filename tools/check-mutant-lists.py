@@ -72,18 +72,22 @@ BASE_DIR = {"chain-watch": "ports/chain", "exit": "core/exit", "funding": "core/
 # A triage note, in the forms the runners read: "# equivalent NAME: why",
 # "# untested NAME: why" (tools/mutate-node.py, mutate-onion.py, ...) and
 # "# survivor: NAME why" (mutate-exit.py, ...). Group 1: the kind, 2: the name.
+# mutate-storage.py's TRIAGE reads "# equivalent NAME: why" and "# untested
+# NAME: why" too (#299); a name it reads that this pattern does not (its name
+# is any run of characters up to the colon) stops the check below.
 NOTE = re.compile(r"^# (?:(equivalent|untested) ([A-Za-z0-9][\w.+-]*):|(survivor): ([A-Za-z0-9][\w.+-]*)(?=\s|$))")
 # One that looks like a note but is read wrongly or not at all: a missing
 # colon, or text between the name and its colon (node and onion read the
 # name up to the first colon, so "NAME (review A)" names no mutant: #283).
 NEAR = re.compile(r"^# (?:(?:equivalent|untested) [A-Za-z0-9][\w.+-]*(?:\s|$)|survivor\s+[A-Za-z0-9])")
-# The note forms each runner reads (its load() returns them as triaged); a
+# The note forms each runner reads (its load() returns them as triaged;
+# storage's triage(), see run_load); a
 # runner not named reads none. Checked against the runner on every run: the
 # names its loader returns as triaged must be exactly the names of the notes
 # of these forms, or the check stops (teach it the runner's new form).
 READS = {"node": ("equivalent", "untested"), "onion": ("equivalent", "untested"), "tree": ("equivalent",),
          "signer": ("equivalent",), "exit": ("survivor",), "funding": ("survivor",), "lock": ("survivor",),
-         "lock-program": ("survivor",)}
+         "lock-program": ("survivor",), "storage": ("equivalent", "untested")}
 # A record of a mutant deliberately not listed (no runner reads it).
 NOT_LISTED = "# not listed NAME: why"
 
@@ -113,7 +117,12 @@ def run_load(tool, mod, src, lst):
         elif tool == "lock-program":
             res = mod.load(src, set())
         elif tool == "storage":
-            res = mod.load(os.path.join(src, "ports", "storage", "crypto"))
+            # mutate-storage.py's load() returns the entries only; its notes are
+            # read by its own triage(), the function its run uses (#299).
+            root = os.path.join(src, "ports", "storage", "crypto")
+            res = mod.load(root)
+            if res is not None:
+                res = (res, mod.triage(root))
         elif tool in ("chain-watch", "exit", "funding", "lock", "tower"):
             res = mod.load()   # the list beside the runner (its ROOT is SRC)
         else:
