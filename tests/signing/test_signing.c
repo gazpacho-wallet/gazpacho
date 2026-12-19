@@ -3360,8 +3360,12 @@ static void test_reason_registry(void)
     }
     CHECK(gz_sign_reason(GZ_SIGN_WHY_BUILD, 9) == 9 && gz_sign_reason(GZ_SIGN_WHY_BUILD, 0) == 1);
     CHECK(gz_sign_reason(GZ_SIGN_WHY_NONE, 0) == 0 && gz_sign_reason(200, 0) == 0);
-    /* the gates' registered counts are their rows: 2 before nonces, 8 before partial signatures */
-    CHECK(gz_rule_gate_registered(GZ_RULE_SAFETY_GATE_NONCE, 0) == 2 && gz_rule_gate_registered(GZ_RULE_SAFETY_GATE_PARTIAL, 0) == 8);
+    /* the gates' registered counts are their rows: 2 before nonces, 10 before partial signatures (319 and 320,
+     * main's close and design-2 reserve checks, rev211m-b M2) */
+    CHECK(gz_rule_gate_registered(GZ_RULE_SAFETY_GATE_NONCE, 0) == 2 && gz_rule_gate_registered(GZ_RULE_SAFETY_GATE_PARTIAL, 0) == 10);
+    CHECK(GZ_RULE_SAFETY_GP_CLOSE_CHECKS == 319 && GZ_RULE_SAFETY_GP_D2_RESERVE == 320 &&
+          gz_rule_gate(GZ_RULE_SAFETY_GP_CLOSE_CHECKS) == GZ_RULE_SAFETY_GATE_PARTIAL &&
+          gz_rule_gate(GZ_RULE_SAFETY_GP_D2_RESERVE) == GZ_RULE_SAFETY_GATE_PARTIAL);
     CHECK(gz_rule_gate(GZ_RULE_SIGNING_RELEASE_NONCES) == GZ_RULE_SAFETY_GATE_NONCE &&
           gz_rule_gate(GZ_RULE_SIGNING_RELEASE_PARTIALS) == GZ_RULE_SAFETY_GATE_PARTIAL &&
           gz_rule_gate(GZ_RULE_SIGNING_RESEND_SAVED) == 0);

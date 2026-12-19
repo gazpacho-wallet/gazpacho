@@ -140,6 +140,8 @@ typedef enum {
     GZ_RULE_SAFETY_GP_H11 = 316,
     GZ_RULE_SAFETY_GP_WATCH_BUDGET = 317,
     GZ_RULE_SAFETY_GP_KEY_HELD = 318,
+    GZ_RULE_SAFETY_GP_CLOSE_CHECKS = 319,
+    GZ_RULE_SAFETY_GP_D2_RESERVE = 320,
     GZ_RULE_LOBBY_UNREADY_CONDITIONS = 501,
     GZ_RULE_LOBBY_UNREADY_USER = 502,
     GZ_RULE_LOBBY_UNREADY_LOCKED = 503,
@@ -167,7 +169,7 @@ typedef enum {
     GZ_RULE_TEST_STATE = 60007,
 } gz_rule_t;
 
-#define GZ_RULE_COUNT 152u
+#define GZ_RULE_COUNT 154u
 
 #define GZ_RULES_NODE_FIRST 1u
 #define GZ_RULES_NODE_LAST 99u
@@ -330,6 +332,8 @@ static inline int gz_rule_known(uint16_t rule)
     case 316:
     case 317:
     case 318:
+    case 319:
+    case 320:
     case 501:
     case 502:
     case 503:
@@ -631,6 +635,8 @@ static inline uint16_t gz_rule_area(uint16_t rule)
     case GZ_RULE_SAFETY_GP_H11:
     case GZ_RULE_SAFETY_GP_WATCH_BUDGET:
     case GZ_RULE_SAFETY_GP_KEY_HELD:
+    case GZ_RULE_SAFETY_GP_CLOSE_CHECKS:
+    case GZ_RULE_SAFETY_GP_D2_RESERVE:
         return 0x0002u;
     case GZ_RULE_LOBBY_UNREADY_CONDITIONS:
     case GZ_RULE_LOBBY_UNREADY_USER:
@@ -802,6 +808,8 @@ static inline uint8_t gz_rule_verdicts(uint16_t rule)
     case GZ_RULE_SAFETY_GP_H11:
     case GZ_RULE_SAFETY_GP_WATCH_BUDGET:
     case GZ_RULE_SAFETY_GP_KEY_HELD:
+    case GZ_RULE_SAFETY_GP_CLOSE_CHECKS:
+    case GZ_RULE_SAFETY_GP_D2_RESERVE:
     case GZ_RULE_EXIT_PLAN_ARGUMENT:
     case GZ_RULE_EXIT_PLAN_NOT_OURS:
     case GZ_RULE_EXIT_PLAN_BAD_TREE:
@@ -963,6 +971,8 @@ static inline uint8_t gz_rule_scope_kind(uint16_t rule)
     case GZ_RULE_SAFETY_GP_H11:
     case GZ_RULE_SAFETY_GP_WATCH_BUDGET:
     case GZ_RULE_SAFETY_GP_KEY_HELD:
+    case GZ_RULE_SAFETY_GP_CLOSE_CHECKS:
+    case GZ_RULE_SAFETY_GP_D2_RESERVE:
     case GZ_RULE_EXIT_PLAN_ARGUMENT:
     case GZ_RULE_EXIT_PLAN_NOT_OURS:
     case GZ_RULE_EXIT_PLAN_BAD_TREE:
@@ -1107,6 +1117,8 @@ static inline uint16_t gz_rule_gate(uint16_t rule)
     case GZ_RULE_SAFETY_GP_H11:
     case GZ_RULE_SAFETY_GP_WATCH_BUDGET:
     case GZ_RULE_SAFETY_GP_KEY_HELD:
+    case GZ_RULE_SAFETY_GP_CLOSE_CHECKS:
+    case GZ_RULE_SAFETY_GP_D2_RESERVE:
         return GZ_RULE_SAFETY_GATE_PARTIAL;
     case GZ_RULE_TEST_REFUSED_LIMIT:
     case GZ_RULE_TEST_REFUSED_OTHER:
@@ -1162,7 +1174,7 @@ static inline uint32_t gz_rule_gate_registered(uint16_t rule, uint8_t profile)
         return 2u;
     case GZ_RULE_SAFETY_GATE_PARTIAL:
         (void)profile;
-        return 8u;
+        return 10u;
     case GZ_RULE_TEST_GATE:
         (void)profile;
         return 2u;
@@ -1345,6 +1357,8 @@ static inline int gz_rule_gate_has(uint16_t gate, uint8_t profile, uint16_t rule
         case GZ_RULE_SAFETY_GP_H11:
         case GZ_RULE_SAFETY_GP_WATCH_BUDGET:
         case GZ_RULE_SAFETY_GP_KEY_HELD:
+        case GZ_RULE_SAFETY_GP_CLOSE_CHECKS:
+        case GZ_RULE_SAFETY_GP_D2_RESERVE:
             return 1;
         default:
             return 0;

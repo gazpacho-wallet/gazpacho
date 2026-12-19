@@ -109,6 +109,8 @@ const gzd_rule_t gzd_rules[] = {
     {316, "safety.gp_h11", 0x0002u, 0x04u, 0, 0, 0, {NULL, NULL, NULL, NULL}, {0, 0, 0, 0}},
     {317, "safety.gp_watch_budget", 0x0002u, 0x04u, 0, 0, 0, {NULL, NULL, NULL, NULL}, {0, 0, 0, 0}},
     {318, "safety.gp_key_held", 0x0002u, 0x04u, 0, 0, 0, {NULL, NULL, NULL, NULL}, {0, 0, 0, 0}},
+    {319, "safety.gp_close_checks", 0x0002u, 0x04u, 0, 0, 0, {NULL, NULL, NULL, NULL}, {0, 0, 0, 0}},
+    {320, "safety.gp_d2_reserve", 0x0002u, 0x04u, 0, 0, 0, {NULL, NULL, NULL, NULL}, {0, 0, 0, 0}},
     {501, "lobby.unready_conditions", 0x0001u, 0x02u, 0, 0, 0, {NULL, NULL, NULL, NULL}, {0, 0, 0, 0}},
     {502, "lobby.unready_user", 0x0001u, 0x02u, 0, 0, 0, {NULL, NULL, NULL, NULL}, {0, 0, 0, 0}},
     {503, "lobby.unready_locked", 0x0001u, 0x02u, 0, 0, 0, {NULL, NULL, NULL, NULL}, {0, 0, 0, 0}},

@@ -205,6 +205,8 @@ The member's safe-to-sign gates (`diag-explain.md` 5.2; X5). A gate's `passed` r
 | 316 | `safety.gp_h11` | member | `safety-rule.md` H11, at signing | refused | — | — | `safety.gate_partial` | — | unit `signing_honest_explained` | 0.1 | — |
 | 317 | `safety.gp_watch_budget` | member | `safety-rule.md` C7, the watch budget, before the first partial signature | refused | — | — | `safety.gate_partial` | — | unit `signing_honest_explained` | 0.1 | — |
 | 318 | `safety.gp_key_held` | member | `safety-rule.md` C7: the factory key under the scope is held | refused | — | — | `safety.gate_partial` | — | unit `signing_honest_explained` | 0.1 | — |
+| 319 | `safety.gp_close_checks` | member | `close.md` 5, 6.4 step 4: a close's checks C40 again, before its exposure record and partial signature | refused | — | — | `safety.gate_partial` | — | unit `signing_honest_explained` | 0.1 | — |
+| 320 | `safety.gp_d2_reserve` | member | `docs/notes/d2-open.md` 3.2 R3, 4.1: design 2's channel index reserved before the first partial signatures | refused | — | — | `safety.gate_partial` | — | unit `signing_honest_explained` | 0.1 | — |
 
 ## 8. lobby
 

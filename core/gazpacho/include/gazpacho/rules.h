@@ -1014,6 +1014,22 @@ static inline uint16_t gz_x_safety_gp_key_held(gz_action_list_t *out, const uint
     return 0;
 }
 
+/* safety.gp_close_checks (refused): close.md 5, 6.4 step 4: a close's checks C40 again, before its exposure record and partial signature */
+static inline uint16_t gz_x_safety_gp_close_checks(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SAFETY_GP_CLOSE_CHECKS, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 0;
+}
+
+/* safety.gp_d2_reserve (refused): docs/notes/d2-open.md 3.2 R3, 4.1: design 2's channel index reserved before the first partial signatures */
+static inline uint16_t gz_x_safety_gp_d2_reserve(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SAFETY_GP_D2_RESERVE, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 0;
+}
+
 /* exit.plan_argument (refused): exit.md 6.8 (the plan): a NULL input or a tree over the bounds; the owed snapshot required, never read as nobody owed (D2) */
 static inline uint16_t gz_x_exit_plan_argument(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
 {
