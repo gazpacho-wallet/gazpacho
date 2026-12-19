@@ -36,8 +36,34 @@ enum {
     GZ_PAY_RULE_DEADLINE = 13,   /* PM-13, PM-D10 (F2): the host's go-on-chain deadlines signalled */
     GZ_PAY_RULE_CREDIT = 14,     /* PM-17, SL2-C5: the payee shows done only once the fulfil's removal is irrevocable
                                     (14, not 12: decision C486, numbers first come, never reused) */
-    GZ_PAY_RULE_FREEZE = 15      /* local-api.md 4.10 IL-5 step 1 (B0-4, B0-13): while the lock is due, no
+    GZ_PAY_RULE_FREEZE = 15,     /* local-api.md 4.10 IL-5 step 1 (B0-4, B0-13): while the lock is due, no
                                     secret is released and no payment is offered; new incoming ones are failed back */
+    /* payment.md Part 2, paying out to the wider network (gazpacho/payment_ext.h) */
+    GZ_PAY_RULE_QUOTE_SIG = 16,  /* PW-4 step 2: the quote verifies under the host's long-term key */
+    GZ_PAY_RULE_QUOTE_FEE = 17,  /* PW-4 step 3: host_fee is the frozen terms' fee, recomputed by the member */
+    GZ_PAY_RULE_QUOTE_TOTAL = 18,/* PW-5: never more than the total the person confirmed */
+    GZ_PAY_RULE_PAY_DELTA = 19,  /* PW-8 step 5, PW-D12: the node's limit leaves K_out before h_in − Δ_in */
+    GZ_PAY_RULE_NODE_TIP = 20,   /* PW-8 step 5, HN-7a: the node's limit counted from the later of the two tips */
+    GZ_PAY_RULE_QUOTE_AMT = 21,  /* PW-8 step 3: the add's amount is exactly the quoted amt_in */
+    /* Slice 5 piece 2: the node's limit and the host's node port (gazpacho/host_node.h) */
+    GZ_PAY_RULE_NODE_CAP = 22,   /* PW-8 step 5, D-273-1 (tentative): the node's limit at most the quoted route
+                                    room, cltv_budget − K_out + PAY_PAD */
+    GZ_PAY_RULE_HN_TRACK = 23,   /* host-node.md HN-1a: track before every pay; a known payment never restarted */
+    GZ_PAY_RULE_HN_LIMITS = 24,  /* HN-1b: the fee and CLTV limits passed as hard limits; no pay without them */
+    GZ_PAY_RULE_HN_NO_ANSWER = 25, /* HN-1c: no answer is never a failure; track decides */
+    GZ_PAY_RULE_HN_READBACK = 26,  /* HN-3b: the hold invoice read back, every field the engine's */
+    GZ_PAY_RULE_HN_READY = 27,     /* HN-7a: the node on our network and key, synced, its tip within 2 blocks; the
+                                      limit recounted from the node's tip at the call (review A of #279, L-2) */
+    GZ_PAY_RULE_HN_LOST = 28,      /* review A of #279, L-1: a pay that got no answer is not "never started" on
+                                      track's unknown; a late request may still pay */
+    GZ_PAY_RULE_HN_PREIMAGE = 29,  /* review B of #279, M-b2: a succeeded answer counts only when
+                                      SHA256(preimage) is the payment hash */
+    /* Slice 5 piece 3: the engine's wider payments (gazpacho/payment_ext.h) */
+    GZ_PAY_RULE_EXT_ONCE = 30,     /* D-s5p2-7, payment.md 25: one pay call per ext_pay, by the run that made it;
+                                      after a restart, or a lost answer, only track; unknown fails back only once
+                                      gz_hn_lost_pay_final holds */
+    GZ_PAY_RULE_P8 = 31,           /* P8: ext_pay journaled before the node's pay */
+    GZ_PAY_RULE_EXT_IN_FLIGHT = 32 /* PW-9 step 5: no failure back while the node's payment is in flight */
 };
 
 #endif

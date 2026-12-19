@@ -13,7 +13,7 @@ set(GZ_TREE_TESTS ${PROJECT_SOURCE_DIR}/tests/tree)
 
 set(GZ_TREE_SOURCES ${GZ_TREE_DIR}/sha256.c ${GZ_TREE_DIR}/terms.c ${GZ_TREE_DIR}/shape.c ${GZ_TREE_DIR}/model.c
     ${GZ_TREE_DIR}/payout.c ${GZ_TREE_DIR}/propose.c
-    ${GZ_TREE_DIR}/checks.c ${GZ_TREE_DIR}/exit.c ${GZ_TREE_DIR}/gate.c)
+    ${GZ_TREE_DIR}/checks.c ${GZ_TREE_DIR}/exit.c ${GZ_TREE_DIR}/gate.c ${GZ_TREE_DIR}/solo.c)
 # The core's own flags (GZ_CORE_FLAGS, top-level CMakeLists.txt): strict C11,
 # freestanding, no VLAs, -fno-common, and no floating-point or vector
 # registers where the compiler can promise it.
@@ -46,6 +46,14 @@ gz_tree_test(exit)
 gz_tree_test(build ${PROJECT_SOURCE_DIR}/tests/reference/tree-from-terms-txids.txt)
 gz_tree_test(checks)
 gz_tree_test(d2)
+gz_tree_test(r1)   # spare rule 1, the minimum spare (terms.md 4.2a, B0-3)
+# The solo tree (terms.md 4.2b; SOLO-TREE.md 6, solo-2): SOLO-X, SOLO-P, SOLO-RT,
+# SOLO-F, the prefix check's cut, RS-5 and the byte profile.
+gz_tree_test(solo)
+# Experiment E1 (solo-leaf note), permanent since solo-2: an independent solo
+# tree against the import in capacity mode, cut at its leaf pairs, and against
+# the product builder and prefix check.
+gz_tree_test(solo_e1)
 # The zero-balance gate (safety-rule.md 12). The test's name is required
 # (tools/check-zero-balance-gate.py): channel work keeps it.
 add_executable(test_tree_gate ${GZ_TREE_TESTS}/test_tree_gate.c)

@@ -41,12 +41,16 @@ typedef struct {
 } d2w_t;
 static d2w_t *D2W;
 
-/* T1's levels: [3], D the deepest leaf (terms.md T7 at its smallest). */
+/* T1's levels: [3], D the deepest leaf (terms.md T7 at its smallest). A test may set another shape in
+ * D2W_LV and D2W_NLV (levels as gz_tree_levels gives them: the interior widths, then the leaf kind 3), as
+ * Slice 2b's E-64 does for shape [8] at 64 members; d2w_init sets [3] back. */
 static const uint8_t D2W_L3[1] = {3};
+static const uint8_t *D2W_LV = D2W_L3;
+static size_t D2W_NLV = 1;
 static uint8_t d2w_depth(uint32_t members)
 {
     uint8_t depths[GZ_TREE_MAX_MEMBERS], D = 0;
-    if (!gz_tree_split(D2W_L3, 1, members, depths)) return 0;
+    if (!gz_tree_split(D2W_LV, D2W_NLV, members, depths)) return 0;
     for (uint32_t k = 0; k < members; k++) if (depths[k] > D) D = depths[k];
     return D;
 }
@@ -68,7 +72,7 @@ static int d2w_tree(const gz_tree_proposal_t *p)
     for (uint32_t i = 0; i < n; i++) memcpy(D2W->keys[i], p->participants[i + 1].factory_key, 33);
     memset(&bi, 0, sizeof bi);
     bi.profile = GZ_TREE_PROFILE_D2;
-    bi.levels = D2W_L3; bi.n_levels = 1; bi.fixed_levels = d2w_depth(n); bi.n_members = n;
+    bi.levels = D2W_LV; bi.n_levels = D2W_NLV; bi.fixed_levels = d2w_depth(n); bi.n_members = n;
     bi.host_key = p->participants[0].factory_key; bi.member_keys = (const uint8_t (*)[33])D2W->keys;
     bi.end_height = p->end_height; bi.tree_feerate = p->tree_feerate; bi.lstock_csv = p->lstock_delay;
     memcpy(bi.funding_txid, p->funding_txid, 32);
@@ -78,13 +82,14 @@ static int d2w_tree(const gz_tree_proposal_t *p)
     return gz_tree_payouts(&D2W->tree, p->end_height, p->tree_feerate, &D2W->pay) == GZ_PAYOUT_OK;
 }
 
-/* Item i of the definition: payout j of D2W, with the proposal's scripts. */
-static int d2w_payout_item(const gz_payout_t *py, const uint8_t (*scripts)[34], gz_sign_item_t *it)
+/* Item i of the definition: payout j of D2W, with the proposal's scripts, its bytes placed in the pool. */
+static int d2w_payout_item(const gz_payout_t *py, const uint8_t (*scripts)[34], gz_sign_def_t *d, uint16_t i)
 {
     size_t len;
-    uint8_t txid[32], sh[32];
+    uint8_t txid[32], sh[32], buf[GZ_SIGN_MAX_TX];
+    gz_sign_item_t *it = &d->items[i];
     if (1u + py->count > GZ_SIGN_MAX_SIGNERS ||
-        gz_payout_tx(&D2W->pay, py, scripts, it->tx, GZ_SIGN_MAX_TX, &len, txid, sh) != GZ_PAYOUT_OK) return 0;
+        gz_payout_tx(&D2W->pay, py, scripts, buf, sizeof buf, &len, txid, sh) != GZ_PAYOUT_OK) return 0;
     it->tier = 0;
     it->mode = GZ_SIGN_MODE_KEYPATH;
     it->has_merkle_root = py->has_merkle;
@@ -94,17 +99,16 @@ static int d2w_payout_item(const gz_payout_t *py, const uint8_t (*scripts)[34], 
     for (uint16_t k = 0; k < py->count; k++) it->signers[1 + k] = (uint8_t)(1u + py->first + k);
     it->spent_amount = py->spent_amount;
     memcpy(it->spent_script, py->spent_script, 34);
-    it->tx_len = (uint16_t)len;
-    return 1;
+    return gz_sign_item_set_tx(d, i, buf, len);
 }
 
 /* Member 1's channel payout, paying another script: the "one more" a host might ask for. */
-static int d2w_extra_item(const uint8_t (*scripts)[34], gz_sign_item_t *it)
+static int d2w_extra_item(const uint8_t (*scripts)[34], gz_sign_def_t *d, uint16_t i)
 {
     for (uint16_t j = 0; j < D2W->pay.n; j++)
         if (D2W->pay.p[j].kind == GZ_PAYOUT_CHANNEL && D2W->pay.p[j].first == 0) {
-            if (!d2w_payout_item(&D2W->pay.p[j], scripts, it)) return 0;
-            it->tx[4 + 1 + 41 + 1 + 8 + 1 + 2] ^= 1;   /* version, input count, input, output count, amount, length, OP_1 0x20 */
+            if (!d2w_payout_item(&D2W->pay.p[j], scripts, d, i)) return 0;
+            gz_sign_item_txw(d, i)[4 + 1 + 41 + 1 + 8 + 1 + 2] ^= 1;   /* version, input count, input, output count, amount, length, OP_1 0x20 */
             return 1;
         }
     return 0;
@@ -141,14 +145,13 @@ static uint16_t d2w_build(w_builder_t *b, const gz_sign_build_in_t *in, gz_sign_
         for (uint16_t k = 0; k < nd->count; k++) it->signers[1 + k] = (uint8_t)(1u + nd->first + k);
         it->spent_amount = nd->spent_amount;
         memcpy(it->spent_script, nd->spent_script, 34);
-        it->tx_len = nd->tx_len;
-        memcpy(it->tx, nd->tx, nd->tx_len);
+        if (!gz_sign_item_set_tx(d, i, nd->tx, nd->tx_len)) return 9;
     }
     d->n_items = t->n_nodes;
     for (uint16_t j = 0; !D2W->no_payouts && j < D2W->pay.n; j++)
-        if (!d2w_payout_item(&D2W->pay.p[j], p->payout_scripts, &d->items[d->n_items++])) return 9;
+        if (!d2w_payout_item(&D2W->pay.p[j], p->payout_scripts, d, d->n_items++)) return 9;
     if ((D2W->extra && host) || D2W->extra_members)
-        if (!d2w_extra_item(p->payout_scripts, &d->items[d->n_items++])) return 9;
+        if (!d2w_extra_item(p->payout_scripts, d, d->n_items++)) return 9;
     return 0;
 }
 
@@ -164,7 +167,7 @@ static int d2w_begin(w_builder_t *b, w_begin_t *wb, int phase)
     if (q->n_participants < 2 || q->n_participants > GZ_SIGN_MAX_PARTICIPANTS) return 0;
     if (phase == 0) {
         q->tree_feerate = 100;
-        return gz_tree_requirement(D2W_L3, 1, n, 100000 + gz_tree_payout_reserve(100), 100, &q->funding_amount);
+        return gz_tree_requirement(D2W_LV, D2W_NLV, n, 100000 + gz_tree_payout_reserve(100), 100, &q->funding_amount);
     }
     for (uint32_t m = 0; m < n; m++) d2w_script(m, wb->scripts[m]);
     q->payout_scripts = (const uint8_t (*)[34])wb->scripts; q->n_payout_scripts = n;
@@ -186,15 +189,18 @@ static int d2w_verify(void *ctx, const uint8_t *signed_tx, size_t len, uint64_t 
     return gz_sign_tx_verify(w_ctx(), signed_tx, len, amount, script);
 }
 
+/* Bit g of a 32-bit test mask (members from 32 on: never set). */
+static int d2w_bit(uint32_t mask, uint32_t g) { return g < 32 && (mask >> g & 1u); }
+
 /* commit0 (G2): the host's channel engine, and each member's. */
-static int d2w_commit0(w_builder_t *b, uint32_t g, const gz_sign_round_t *r, uint32_t *missing)
+static int d2w_commit0(w_builder_t *b, uint32_t g, const gz_sign_round_t *r, gz_pset_t *missing)
 {
     (void)b; (void)r;
-    if (g == 0) { *missing = D2W->host_missing; return D2W->host_missing == 0; }
+    if (g == 0) { *missing = gz_pset_of_u32(D2W->host_missing); return D2W->host_missing == 0; }
     uint32_t k = D2W->c0_calls[g]++;
-    if (D2W->c0_no >> g & 1u) return 0;
-    if (D2W->c0_late >> g & 1u) return k > 0;
-    if (D2W->c0_lost >> g & 1u) return k == 0;
+    if (d2w_bit(D2W->c0_no, g)) return 0;
+    if (d2w_bit(D2W->c0_late, g)) return k > 0;
+    if (d2w_bit(D2W->c0_lost, g)) return k == 0;
     return 1;
 }
 
@@ -209,7 +215,7 @@ static size_t d2w_held(w_builder_t *b, uint32_t g, const gz_sign_round_t *r, gz_
     size_t n, at = 0;
     (void)b;
     D2W->held_calls[g]++;
-    if (g == 0 || cap < 2 || (D2W->held_fail >> g & 1u)) return 0;
+    if (g == 0 || cap < 2 || d2w_bit(D2W->held_fail, g)) return 0;
     if (!D2W->held && !(D2W->held = calloc(1, sizeof *D2W->held))) abort();
     if (!(sigs = calloc(GZ_PAYOUT_MAX, 64))) abort();
     for (uint32_t m = 0; m < t->n_members; m++) d2w_script(m, scripts[m]);
@@ -247,6 +253,7 @@ static void d2w_init(harness_t *h, uint32_t members)
     memset(D2W, 0, sizeof *D2W);
     D2W->cr = cr;
     D2W->held = keep;
+    D2W_LV = D2W_L3; D2W_NLV = 1;
     h_init(h, members);
     h->builder.build_hook = d2w_build;
     h->builder.begin_hook = d2w_begin;

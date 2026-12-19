@@ -106,6 +106,7 @@ typedef struct {
     int test_idle_ms;              /* the local API's idle sign-out in ms (0: its own 15 minutes) */
     int test_idle_lock_div;        /* the idle lock: every duration of local-api.md 4.10 divided by it (IL-2) */
     int test_drop_view;            /* view objects of this kind never reach the API (0: none) */
+    const char *test_hold_request; /* this request id's wait for its view runs only once a retry was told 409 */
     int test_max_conns;            /* the transport's max_conns (0: the default, GZ_NODE_MAX_CONNS) */
     const char *test_passphrase_file; /* unlock (or set up) from this file: the passphrase's bytes */
     int test_kdf_floor;            /* set-up at the storage library's test floor (1 pass, 8 KiB) */
@@ -122,6 +123,7 @@ typedef struct {
     int test_start_as_restore;     /* files behind at the unlock: start as a restore with the passphrase */
     int test_cut_after_derive;     /* a power cut when the derivation says wrong (the attempt count) */
     int test_check_forged;         /* CHECK against a key file forged with this wallet's ids: statuses only */
+    int test_delay_boundary;       /* two wrong CHECKs less than 1 s apart across a second boundary (12.3) */
     int test_seed_check;           /* seed() locked, unlocked and with a storage fault: results only */
     int test_reveal_check;         /* after the unlock: reveal and words check, statuses only */              /* SIGKILL before the K-th storage write, sync or rename (store.h) */
     unsigned test_crash_after_record; /* exit once a batch holding a record of this type is durable */

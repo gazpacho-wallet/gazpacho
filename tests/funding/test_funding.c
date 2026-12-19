@@ -151,7 +151,12 @@ static void test_auto_live(void)
     CHECK(memcmp(t->h.r[0].funding.txid, p.funding.txid, 32) == 0);
     CHECK(t->w.forgot == 1);   /* the wallet frees its hold: the factory is live (M-1, review B of PR 101) */
     CHECK(t->w.forgot_n > 0 && t->w.forgot_spent == t->w.forgot_n);   /* every input spent (F-1) */
-    CHECK(t->h.unwatched == 2 && t->f.n_watches == 0);
+    /* live: the live-funding guard keeps the funding's watch and its input's (spec/exit.md C-9), nothing given back */
+    {
+        gz_outpoint_t g;
+        CHECK(t->h.unwatched == 0 && t->f.n_watches == 2);
+        CHECK(gz_fund_guard_state(&t->f, SCOPE_A, &g) == GZ_FUND_G_LIVE && memcmp(g.txid, p.funding.txid, 32) == 0);
+    }
     CHECK(gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_LIVE);
     CHECK(gz_fund_scope_state(&t->f, SCOPE_B, NULL) == GZ_FUND_SCOPE_NONE);
     {
@@ -1532,7 +1537,9 @@ static void test_member(void)
     /* The restart: B stays abandoned and watched; A is live. */
     u = ft_restart(t);
     CHECK(gz_fund_scope_state(&u->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_LIVE);
-    CHECK(gz_fund_scope_state(&u->f, SCOPE_B, NULL) == GZ_FUND_SCOPE_ABANDONED && u->f.n_watches == 3);
+    /* B's 3 watches, and live A's guard watches again its funding and its 2 inputs (C-9) */
+    CHECK(gz_fund_scope_state(&u->f, SCOPE_B, NULL) == GZ_FUND_SCOPE_ABANDONED && u->f.n_watches == 6);
+    CHECK(gz_fund_guard_state(&u->f, SCOPE_A, NULL) == GZ_FUND_G_LIVE && gz_fund_guard_state(&u->f, SCOPE_B, NULL) == 0);
     free(u);
     /* Buried late with its seat open, the whole tree and the time check passing: live late (safety-rule.md
      * C11), reported funded late and saved "live late", never as an on-time Live. */
@@ -1560,8 +1567,11 @@ static void test_member(void)
         drain(t);
         CHECK(t->h.n == 4 && t->h.r[3].kind == GZ_FUND_R_DEAD);
         CHECK(gz_fund_scope_state(&t->f, c.scope, NULL) == GZ_FUND_SCOPE_DEAD);
+        CHECK(gz_fund_guard_state(&t->f, c.scope, NULL) == 0);   /* dead: never guarded */
     }
-    CHECK(t->f.n_watches == 0);
+    /* only the guards of live A and live-late B still watch: 3 each (C-9) */
+    CHECK(t->f.n_watches == 6);
+    CHECK(gz_fund_guard_state(&t->f, SCOPE_A, NULL) == GZ_FUND_G_LIVE && gz_fund_guard_state(&t->f, SCOPE_B, NULL) == GZ_FUND_G_LIVE);
     free(t);
 }
 
@@ -1647,6 +1657,14 @@ static void test_tree_profile_c4(void)
                 CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
                 memcpy(bad, u->jrec[pr].bytes.data, L);
                 memset(bad + (f10.data - u->jrec[pr].bytes.data), 0, 4);         /* version 0 */
+                CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
+                /* solo-1 (journal.md 9.4): a builder version above this software's own is "needs newer software":
+                 * refused, nothing loaded; version 3 (the solo tree) until solo-4, and 4. Version 2 (rule 1) loads. */
+                gz_put_u32(bad + (f10.data - u->jrec[pr].bytes.data), 2);
+                CHECK(GZ_FUND_BUILDER_VERSION_MAX == 2 && gz_fund_load(&w->f, &r, b) == GZ_OK);
+                gz_put_u32(bad + (f10.data - u->jrec[pr].bytes.data), 3);
+                CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
+                gz_put_u32(bad + (f10.data - u->jrec[pr].bytes.data), 4);
                 CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
                 r.bytes.len = L - 1;                                               /* cut short */
                 memcpy(bad, u->jrec[pr].bytes.data, L);
@@ -1746,7 +1764,9 @@ static void test_member_late_too_late(void)
             CHECK(last_status(t, a.funding.txid, &why) == GZ_FUND_ST_NOT_LIVE && why == want_why);
             CHECK(gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_DEAD);   /* counts as Dead (section 2) */
         }
-        CHECK(t->f.n_watches == 0 && !t->f.fac[0].used);   /* terminal: nothing followed any more */
+        /* terminal: the factory follows nothing any more; live late is guarded (C-9): its funding and 2 inputs */
+        CHECK(t->f.n_watches == (which == 3 ? 3u : 0u) && !t->f.fac[0].used);
+        CHECK(gz_fund_guard_state(&t->f, SCOPE_A, NULL) == (which == 3 ? GZ_FUND_G_LIVE : 0));
         /* Terminal: more blocks, a reorganisation report, a restart judge nothing again. */
         e = ev_conf(a.funding.txid, B + 5, conf_h);
         CHECK(ft_ev(t, &e) == GZ_OK);
@@ -1756,7 +1776,7 @@ static void test_member_late_too_late(void)
         CHECK(t->h.n == 2);
         u = ft_restart(t);
         CHECK(gz_fund_scope_state(&u->f, SCOPE_A, NULL) ==
-              (which == 3 ? GZ_FUND_SCOPE_LIVE : GZ_FUND_SCOPE_DEAD) && u->f.n_watches == 0);
+              (which == 3 ? GZ_FUND_SCOPE_LIVE : GZ_FUND_SCOPE_DEAD) && u->f.n_watches == (which == 3 ? 3u : 0u));
         e = ev_tip(conf_h + B + 11);
         CHECK(ft_ev(u, &e) == GZ_OK);
         drain(u);
@@ -1822,6 +1842,86 @@ static void test_member_late_too_late(void)
     }
 }
 
+/* A burial after the deadline, with the engine's depth above the member's B (RULE:MEMBER_DEPTH: burial 6, B 3).
+ * C11 counts the funding buried at B confirmations and judges a late one by its late branch; the engine counts it
+ * buried only at its own depth, and judges a late one by its own late branch, the seat first (safety-rule.md C11,
+ * section 2). Between the two depths the funding is seen late but not yet buried: no verdict may be live then, and
+ * once buried at the engine's depth the late branch decides: funded, not live (left, or not held), or live late. */
+static void test_member_late_depth_above_b(void)
+{
+    /* which: 0 seat closed, whole tree held; 1 seat open, whole tree not held; 2 seat open, held */
+    for (int which = 0; which < 3; which++) {
+        ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+        uint8_t tx[400];
+        size_t len;
+        gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len);   /* exit B 3, deadline 1036 */
+        gz_event_t e;
+        int why = -1, live = 0;
+        t->f.cfg.burial = 6;
+        t->h.seat_closed = which == 0;
+        if (which == 1) a.whole_tree = 0;
+        CHECK(a.exit.B == 3 && gz_exit_leave_by(a.end_height, a.own_depth, (uint32_t)a.own_depth + 3, &a.exit) > 1046);
+        ft_reset(t);
+        CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
+        e = ev_tip(1001);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        drain(t);
+        CHECK(t->h.n == 0);
+        /* Confirmed at 1040: B deep at 1042, the engine's depth at 1045, both past the deadline. */
+        for (uint32_t n = 1; n < 6; n++) {
+            e = ev_conf(a.funding.txid, n, 1040);
+            CHECK(ft_ev(t, &e) == GZ_OK);
+            drain(t);
+            for (size_t i = 0; i < t->h.n; i++) live |= t->h.r[i].kind == GZ_FUND_R_LIVE || t->h.r[i].kind == GZ_FUND_R_FUNDED_LATE;
+            live |= gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_LIVE;
+        }
+        CHECK(!live);   /* not buried at the engine's depth: no live verdict, on time or late */
+        CHECK(last_status(t, a.funding.txid, NULL) != GZ_FUND_ST_LIVE && last_status(t, a.funding.txid, NULL) != GZ_FUND_ST_LIVE_LATE);
+        if (which == 1)   /* C11: seen late without the whole tree, abandoned (G-1); never live */
+            CHECK(t->h.n == 1 && t->h.r[0].kind == GZ_FUND_R_ABANDONED &&
+                  gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_ABANDONED);
+        else
+            CHECK(t->h.n == 0 && gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_OPEN);
+        /* Buried at the engine's depth: the late branch. */
+        e = ev_conf(a.funding.txid, 6, 1040);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        drain(t);
+        CHECK(t->h.n >= 1);
+        if (which == 2) {
+            CHECK(t->h.r[t->h.n - 1].kind == GZ_FUND_R_FUNDED_LATE);
+            CHECK(last_status(t, a.funding.txid, &why) == GZ_FUND_ST_LIVE_LATE && why == 0);
+            CHECK(gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_LIVE);
+        } else {
+            int want = which == 0 ? GZ_FUND_NL_LEFT : GZ_FUND_NL_NOT_HELD;
+            CHECK(t->h.r[t->h.n - 1].kind == GZ_FUND_R_NOT_LIVE && t->h.r[t->h.n - 1].why == want);
+            CHECK(last_status(t, a.funding.txid, &why) == GZ_FUND_ST_NOT_LIVE && why == want);
+            CHECK(gz_fund_scope_state(&t->f, SCOPE_A, NULL) == GZ_FUND_SCOPE_DEAD);
+        }
+        free(t);
+    }
+    {   /* The boundary: buried at the engine's depth exactly at the deadline is on time, live at B as before. */
+        ft_t *t = ft_new(0, GZ_HOST_FUNDING_AUTO);
+        uint8_t tx[400];
+        size_t len;
+        gz_fund_acked_in_t a = acked_in(t, SCOPE_A, 0x40, 1000, &tx, &len);
+        gz_event_t e;
+        int why = -1;
+        t->f.cfg.burial = 6;
+        t->h.seat_closed = 1;   /* on time: the seat is not the question */
+        ft_reset(t);
+        CHECK(gz_fund_member_acked(&t->f, &a, &t->out) == GZ_OK);
+        e = ev_tip(1001);
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        drain(t);
+        e = ev_conf(a.funding.txid, 3, 1031);   /* the engine's depth at 1036, the deadline */
+        CHECK(ft_ev(t, &e) == GZ_OK);
+        drain(t);
+        CHECK(t->h.n == 1 && t->h.r[0].kind == GZ_FUND_R_LIVE);
+        CHECK(last_status(t, a.funding.txid, &why) == GZ_FUND_ST_LIVE && why == 0);
+        free(t);
+    }
+}
+
 static void test_member_shared_input(void)
 {
     /* Two attempts of one lobby share input 0 (H11): one watch for it. */
@@ -1846,7 +1946,12 @@ static void test_member_shared_input(void)
     e = ev_spent(tx + 5, b.funding.txid, 3);
     CHECK(ft_ev(t, &e) == GZ_OK);
     drain(t);
-    CHECK(t->h.n == 2 && t->f.n_watches == 0 && t->h.unwatched == 5);
+    /* A's own 2 watches given back; live B's guard keeps its funding, the shared input 0 and its input 1 (C-9) */
+    CHECK(t->h.n == 2 && t->f.n_watches == 3 && t->h.unwatched == 2);
+    {
+        gz_outpoint_t g;
+        CHECK(gz_fund_guard_state(&t->f, SCOPE_A, &g) == GZ_FUND_G_LIVE && memcmp(g.txid, b.funding.txid, 32) == 0);
+    }
     free(t);
 }
 
@@ -3168,10 +3273,16 @@ static void test_corrupt(void)
     uint8_t buf[256];
     size_t at = 0;
     uint8_t scope[32] = { 1 }, id[32] = { 2 }, st = 4, h[4] = { 0 };
-    r.type = 0x00030008u;
     r.bytes.data = buf;
     r.bytes.len = 0;
-    CHECK(gz_fund_load(&t->f, &r, b) == GZ_ERR_CORRUPT);    /* a type of the area nobody knows */
+    /* A type of the area nobody knows, even or odd: refused (every type of the
+     * area must be understood). 0x00030008 used to be such a type and is now
+     * the tree profile, so the test no longer saw this refusal: types far
+     * past the ones in use, so the next record type does not take them. */
+    r.type = 0x0003fffeu;
+    CHECK(gz_fund_load(&t->f, &r, b) == GZ_ERR_CORRUPT);
+    r.type = 0x0003ffffu;
+    CHECK(gz_fund_load(&t->f, &r, b) == GZ_ERR_CORRUPT);
     gz_rec_put(buf, sizeof buf, &at, 2, scope, 32);
     gz_rec_put(buf, sizeof buf, &at, 4, id, 32);
     gz_rec_put(buf, sizeof buf, &at, 6, &st, 1);
@@ -3208,18 +3319,36 @@ static void test_corrupt(void)
         r.bytes.len = at40;
         CHECK(gz_fund_load(&t->f, &r, b) == GZ_ERR_CORRUPT);    /* field 40 outside a first status */
     }
-    gz_rec_put(buf, sizeof buf, &at, 42, h, 4);
-    r.bytes.len = at;
-    CHECK(gz_fund_load(&t->f, &r, b) == GZ_ERR_CORRUPT);    /* an unknown even field */
-    st = 10;   /* round 4: 9 is now a member's "dropped"; 10 is the first state nobody knows */
-    at = 0;
-    gz_rec_put(buf, sizeof buf, &at, 2, scope, 32);
-    gz_rec_put(buf, sizeof buf, &at, 4, id, 32);
-    gz_rec_put(buf, sizeof buf, &at, 6, &st, 1);
-    gz_rec_put(buf, sizeof buf, &at, 8, h, 4);
-    gz_rec_put(buf, sizeof buf, &at, 10, h, 4);
-    r.bytes.len = at;
-    CHECK(gz_fund_load(&t->f, &r, b) == GZ_ERR_CORRUPT);
+    {   /* An unknown even field: refused. Field 42 used to be one and is now
+         * the "funded, not live" why, refused here for another reason, so
+         * the test no longer saw this refusal; and an unknown odd one is
+         * skipped (the same status loads). */
+        size_t at_odd = at;
+        gz_rec_put(buf, sizeof buf, &at, 254, h, 4);
+        r.bytes.len = at;
+        CHECK(gz_fund_load(&t->f, &r, b) == GZ_ERR_CORRUPT);
+        at = at_odd;
+        gz_rec_put(buf, sizeof buf, &at, 255, h, 4);
+        r.bytes.len = at;
+        CHECK(gz_fund_load(&t->f, &r, b) == GZ_OK);
+    }
+    {   /* A state nobody knows, below the first and above the last: refused.
+         * 10 used to be the first unknown one and is now "funded, not live",
+         * refused here only for its missing why, so the test no longer saw
+         * this refusal. A known state in the same record loads. */
+        static const uint8_t states[] = { 0, GZ_FUND_ST_NOT_LIVE + 1, 0x80, 0xff, GZ_FUND_ST_LIVE };
+        for (size_t i = 0; i < sizeof states; i++) {
+            st = states[i];
+            at = 0;
+            gz_rec_put(buf, sizeof buf, &at, 2, scope, 32);
+            gz_rec_put(buf, sizeof buf, &at, 4, id, 32);
+            gz_rec_put(buf, sizeof buf, &at, 6, &st, 1);
+            gz_rec_put(buf, sizeof buf, &at, 8, h, 4);
+            gz_rec_put(buf, sizeof buf, &at, 10, h, 4);
+            r.bytes.len = at;
+            CHECK(gz_fund_load(&t->f, &r, b) == (st == GZ_FUND_ST_LIVE ? GZ_OK : GZ_ERR_CORRUPT));
+        }
+    }
     free(t);
 }
 
@@ -3814,6 +3943,7 @@ int main(void)
     test_member();
     test_tree_profile_c4();
     test_member_late_too_late();
+    test_member_late_depth_above_b();
     test_member_shared_input();
     test_member_table_full();
     test_member_evict();

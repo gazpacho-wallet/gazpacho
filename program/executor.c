@@ -49,6 +49,8 @@ static unsigned test_ok_results; /* commands answered 200 (--test-lock-after-com
 #include "chan_signer.h"
 #include "faults.h"
 #endif
+#include "chanport.h"
+
 
 /* ---- ports -------------------------------------------------------------- */
 
@@ -86,6 +88,17 @@ static int port_payout_take(void *ctx, uint32_t floor, uint32_t *index, uint8_t 
     gzp_wport_set_payout_floor(w, floor);
     if (gzp_wport_take_receive(w, index, NULL, 0, "payout-index-take") != GZP_ADDR_OK) return 0;
     return gzp_wport_receive_script(w, *index, script);
+}
+
+/* The payout floor told at the node's resume (rev286a M-1; node.h payout_floor): one past every payout index the
+ * journal records and the guard's payout_high. The host's wallet port gives no receive index until it is told, and
+ * reads the receive chain to it plus the gap, so an index promised as a payout script before a lost receive mark
+ * (an import, a restore on a new device) is never given again. A member passes it at each take (port_payout_take). */
+static void port_payout_floor(void *ctx, uint32_t next)
+{
+    gzp_exec_t *ex = ctx;
+    gzp_log("payout-floor-told next=%u", (unsigned)next);
+    if (ex->wport) gzp_wport_payout_floor_known(ex->wport, next);
 }
 
 /* The key port (ports.h; docs/notes/keys.md): per-lobby keys derived from
@@ -224,6 +237,13 @@ static int port_tree_import(void *ctx, const void *in, void *out)
 {
     return gz_tree_import_build((secp256k1_context *)ctx, (const gz_tree_build_in_t *)in, (gz_tree_import_t *)out) ==
            GZ_TREE_I_OK;
+}
+
+static int port_tree_import_dist(void *ctx, const void *in, const uint8_t (*scripts)[34], uint32_t E, uint8_t *tx,
+                                 size_t cap, size_t *len, uint8_t sighash[32])
+{
+    return gz_tree_import_distribution((secp256k1_context *)ctx, (const gz_tree_build_in_t *)in, scripts, E, tx, cap,
+                                       len, sighash) == GZ_TREE_I_OK;
 }
 
 /* ---- helpers ------------------------------------------------------------ */
@@ -534,7 +554,9 @@ static void show_notify(uint32_t code, gz_bytes_t b)
         for (i = 0; i < v.len; i++) id[i] = v.data[i] > 32 && v.data[i] < 127 ? (char)v.data[i] : '?';
         id[v.len] = 0;
         unsigned long long ver = gz_rec_find(b, GZ_VIEW_REC_VERSION, &w) == 1 && w.len == 8 ? gz_get_u64(w.data) : 0;
-        gzp_log("view kind=%u id=%s version=%llu", (unsigned)(code & 0xffffu), id, ver);
+        /* gone=1 last, on a withdrawn object only (an invoice whose slot was taken, an attention item ended) */
+        gzp_log("view kind=%u id=%s version=%llu%s", (unsigned)(code & 0xffffu), id, ver,
+                gz_rec_find(b, GZ_VIEW_REC_GONE, &w) == 1 ? " gone=1" : "");
     } else if ((code & 0xffffff00u) == 0x4c00u) {
         /* A lobby's notice (lobby.h, GZ_NOTE_*): its code and first bytes. */
         gzp_log("lobby-note code=0x%04x a=%u b=%u c=%u", (unsigned)code, b.len > 0 ? b.data[0] : 0u,
@@ -997,7 +1019,8 @@ static void deliver_command(gzp_exec_t *ex, uint16_t code, const uint8_t *args, 
 /* Test commands from standard input (--test-commands), one per line:
  *   cmd CODE [ARGS-HEX]   a USER_COMMAND (CODE hex, ARGS a TLV stream of records 10 and up)
  *   api CODE RID [ARGS-HEX]       the same as an API request with id RID (method, path, digest)
- *   chain-tx TXID-HEX CONF        a GZ_CHAIN_TX_CONFIRMED report
+ *   chain-tx TXID-HEX CONF [H]    a GZ_CHAIN_TX_CONFIRMED report (in the block at height H when given)
+ *   chain-unconf TXID-HEX         a GZ_CHAIN_TX_UNCONFIRMED report (reorganised out)
  *   tip HEIGHT                    a GZ_CHAIN_NEW_TIP
  *   chain-broadcast TX-HEX        bytes straight to the chain adapter's broadcast (pchain.c), as a
  *                                 BROADCAST action would; the result comes back as an event
@@ -1073,7 +1096,14 @@ static void test_line(gzp_exec_t *ex, char *line)
     if (!strcmp(w, "chain-tx") && a1 && a2 && strlen(a1) == 64 && gzp_unhex(a1, 64, ev.u.chain.txid, 32)) {
         ev.u.chain.kind = GZ_CHAIN_TX_CONFIRMED;
         ev.u.chain.confirmations = (uint32_t)strtoul(a2, NULL, 10);
+        if (a3) ev.u.chain.height = (uint32_t)strtoul(a3, NULL, 10);   /* its block's height, when given */
         gzp_log("test-chain-report confirmations=%u", ev.u.chain.confirmations);
+        deliver(ex, &ev);
+        drain(ex);
+    } else if (!strcmp(w, "chain-unconf") && a1 && strlen(a1) == 64 && gzp_unhex(a1, 64, ev.u.chain.txid, 32)) {
+        /* chain-unconf TXID: a watched transaction no longer confirmed (reorganised out; spec/exit.md C-9) */
+        ev.u.chain.kind = GZ_CHAIN_TX_UNCONFIRMED;
+        gzp_log("test-chain-unconfirmed");
         deliver(ex, &ev);
         drain(ex);
     } else if (!strcmp(w, "chain-spend") && a1 && a2 && a3 && strlen(a1) == 64 && strlen(a3) == 64 &&
@@ -2085,6 +2115,7 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.secp = ex->net->secp;
     cfg.tree_crypto = &ex->tree_crypto;
     cfg.tree_import = port_tree_import;
+    cfg.tree_import_dist = port_tree_import_dist;   /* B9-2: a member's design-2 check */
     cfg.tree_import_ctx = (void *)ex->net->secp;
     /* The engine's memory, the program's for its whole run (node.h): one block, kept across in-process
      * restarts like the node itself. */
@@ -2110,6 +2141,9 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
         cfg.payout_take = port_payout_take;
         cfg.payout_ctx = ex;
     }
+    /* The payout floor at every start (rev286a M-1): the host's receive allocator waits for it. */
+    cfg.payout_floor = port_payout_floor;
+    cfg.payout_floor_ctx = ex;
     /* The host's role of the same exit table (spec/exit.md 6.8; P5 step 4): a host that funds plans each
      * factory's recovery before it signs the funding (D33), so every funding host has it. */
     if (cfg.host && ex->wallet_port) {
@@ -2119,9 +2153,10 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
         gzp_exitport_start(&ex->exitport, ex->net->secp, ex->keys, ex->wport);
         cfg.exit_port = &ex->exitport.port;
     }
-#ifdef GZP_TEST_BUILD
     {
-        /* The channel part's signer (SL2-E1a): channels open only through the test command until SL2-B9. */
+        /* The channel part's signer, the production port (SL2-E1a; SL2-B9 B9-4): no channel opens in a release
+         * program until the opening runs inside the creation round (B9-5); the test builds open stand-in
+         * channels through their command, over the stand-ins installed here. */
         gzp_chan_cfg_t cc;
         memset(&cc, 0, sizeof cc);
         cc.secp = ex->net->secp;
@@ -2131,8 +2166,10 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
         cc.incarnation = ex->incarnation;
         if (!ex->chan && !(ex->chan = gzp_chan_new())) abort();
         cfg.chan = gzp_chan_start((gzp_chan_t *)ex->chan, &cc);
-    }
+#ifdef GZP_TEST_BUILD
+        gzp_chan_set_standin((gzp_chan_t *)ex->chan, gzp_chan_standins());
 #endif
+    }
     cfg.funding_burial = ex->funding_burial; /* the wallet port was opened with the same B */
     cfg.member_signing = (gz_member_signing_t)ex->opt->member_signing; /* until the load: gz_node_member_signing */
     cfg.auto_fee_cap_sat = ex->opt->auto_fee_cap_sat;                  /* B0-10, row 239: 0 the default */
@@ -2273,9 +2310,7 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
 wipe:
     if (ex->node) OPENSSL_cleanse(ex->node, gz_node_size());
     if (ex->sign_mem) OPENSSL_cleanse(ex->sign_mem, gz_node_sign_size());
-#ifdef GZP_TEST_BUILD
     gzp_chan_wipe((gzp_chan_t *)ex->chan);
-#endif
     if (ex->exit_mem) OPENSSL_cleanse(ex->exit_mem, gz_node_exit_size());
     if (ex->close_mem) OPENSSL_cleanse(ex->close_mem, gz_node_close_size());
     gzp_exitport_end(&ex->exitport);

@@ -218,6 +218,135 @@ static void test_propose(void)
         x.p.n_payout_scripts = GZ_RMSG_MAX_PAYOUT_SCRIPTS + 1; CHECK(gz_rmsg_propose_encode(&x.in, g_buf, sizeof g_buf) == 0);
         x.p.n_payout_scripts = 1; x.p.payout_scripts = NULL; CHECK(gz_rmsg_propose_encode(&x.in, g_buf, sizeof g_buf) == 0);
     }
+    /* B0-3: record 52, the spare rule (messages.md 7.2; terms.md 4.2a) */
+    {
+        prop_make(&x, 4);
+        n = prop_encode(&x, g_buf, sizeof g_buf);
+        size_t tot52, hdr52;
+        CHECK(n && gz_rmsg_propose_decode(g_buf, n, m) == GZ_RMSG_OK && !m->p.has_spare_rule && m->p.spare_rule == 0);
+        CHECK(find_rec(g_buf, n, 52, &tot52, &hdr52) < 0);                     /* absent: rule 0, nothing written */
+        x.p.has_spare_rule = 1; x.p.spare_rule = 1;
+        n = prop_encode(&x, g_buf, sizeof g_buf);
+        CHECK(n && gz_rmsg_propose_decode(g_buf, n, m) == GZ_RMSG_OK && m->p.has_spare_rule == 1 && m->p.spare_rule == 1);
+        long at52 = find_rec(g_buf, n, 52, &tot52, &hdr52), at50 = find_rec(g_buf, n, 50, &tot52, &hdr52);
+        CHECK(at52 > 0 && at50 > 0 && at52 == at50 + 6);                       /* straight after record 50 */
+        at52 = find_rec(g_buf, n, 52, &tot52, &hdr52);
+        CHECK(tot52 == 3 && g_buf[at52 + 1] == 1 && g_buf[at52 + 2] == 1);
+        /* a value the decoder does not judge: rule 2 reaches the member's check as 2 */
+        g_buf[at52 + 2] = 2;
+        CHECK(gz_rmsg_propose_decode(g_buf, n, m) == GZ_RMSG_OK && m->p.has_spare_rule == 1 && m->p.spare_rule == 2);
+        g_buf[at52 + 2] = 1;
+        /* one byte short and one long */
+        size_t k52 = splice(n, (size_t)at52 + 2, 1, NULL, 0); g_buf2[at52 + 1] = 0;
+        CHECK(gz_rmsg_propose_decode(g_buf2, k52, m) == GZ_RMSG_E_SIZE);
+        static const uint8_t two[2] = {1, 1};
+        k52 = splice(n, (size_t)at52 + 2, 1, two, 2); g_buf2[at52 + 1] = 2;
+        CHECK(gz_rmsg_propose_decode(g_buf2, k52, m) == GZ_RMSG_E_SIZE);
+        /* a close proposal (purpose 4) may not carry it: the encoder refuses; a stream that has it is marked
+         * as carrying creation records, which the engine refuses (RULE:CLOSE_PROFILE_ONLY) */
+        static uint8_t amounts[16], host_script[34] = {0x51, 0x20};
+        prop_make(&x, 4);
+        x.p.purpose = GZ_RMSG_PURPOSE_CLOSE; x.p.funding_tx = NULL; x.p.funding_tx_len = 0;
+        x.in.close_amounts = amounts; x.in.n_close_amounts = 2; x.in.close_host_script = host_script; x.in.close_feerate = 100;
+        x.p.has_spare_rule = 1; x.p.spare_rule = 1;
+        CHECK(gz_rmsg_propose_encode(&x.in, g_buf, sizeof g_buf) == 0);
+        x.p.has_spare_rule = 0;
+        n = prop_encode(&x, g_buf, sizeof g_buf);
+        CHECK(n && gz_rmsg_propose_decode(g_buf, n, m) == GZ_RMSG_OK);
+        int clean = m->creation_records;
+        at50 = find_rec(g_buf, n, 50, &tot52, &hdr52);
+        static const uint8_t r52[] = {52, 1, 1};
+        k52 = splice(n, (size_t)at50 + tot52, 0, r52, 3);
+        CHECK(clean == 0 && gz_rmsg_propose_decode(g_buf2, k52, m) == GZ_RMSG_OK && m->creation_records == 1);
+    }
+    /* solo-1: record 54 leaf_form (u8) and record 56 slot_kinds (one u8 per member), messages.md 7.2,
+     * terms.md 4.2b. The codec carries both; which values a proposal may carry is the member's check
+     * (gz_tree_member_check: both refused, reason 9, until the switch, solo-6) and, on a rebuild, the saved
+     * form's (gz_tree_saved_form). */
+    {
+        static const uint8_t kinds[3] = {0, 0, 0};
+        size_t tot, hdr, tot2, hdr2;
+        prop_make(&x, 4);
+        n = prop_encode(&x, g_buf, sizeof g_buf);
+        CHECK(n && gz_rmsg_propose_decode(g_buf, n, m) == GZ_RMSG_OK && !m->p.has_leaf_form && m->p.leaf_form == 0 &&
+              !m->p.has_slot_kinds && m->p.slot_kinds == NULL && m->p.n_slot_kinds == 0);
+        CHECK(find_rec(g_buf, n, 54, &tot, &hdr) < 0 && find_rec(g_buf, n, 56, &tot, &hdr) < 0);   /* absent: none written */
+        /* 54 alone: one byte, straight after 50 (no 52) */
+        x.p.has_leaf_form = 1; x.p.leaf_form = GZ_TREE_LEAF_FORM_SOLO;
+        n = prop_encode(&x, g_buf, sizeof g_buf);
+        CHECK(n && gz_rmsg_propose_decode(g_buf, n, m) == GZ_RMSG_OK && prop_same(m, &x) && m->p.has_leaf_form == 1 &&
+              m->p.leaf_form == 1 && !m->p.has_slot_kinds && !m->p.has_spare_rule);
+        long at54 = find_rec(g_buf, n, 54, &tot, &hdr), at50 = find_rec(g_buf, n, 50, &tot2, &hdr2);
+        CHECK(at54 > 0 && at50 > 0 && at54 == at50 + 6 && tot == 3 && g_buf[at54 + 1] == 1 && g_buf[at54 + 2] == 1);
+        /* a value the decoder does not judge */
+        g_buf[at54 + 2] = 7;
+        CHECK(gz_rmsg_propose_decode(g_buf, n, m) == GZ_RMSG_OK && m->p.has_leaf_form == 1 && m->p.leaf_form == 7);
+        g_buf[at54 + 2] = 1;
+        /* one byte short and one long */
+        size_t k54 = splice(n, (size_t)at54 + 2, 1, NULL, 0); g_buf2[at54 + 1] = 0;
+        CHECK(gz_rmsg_propose_decode(g_buf2, k54, m) == GZ_RMSG_E_SIZE);
+        static const uint8_t two[2] = {1, 1};
+        k54 = splice(n, (size_t)at54 + 2, 1, two, 2); g_buf2[at54 + 1] = 2;
+        CHECK(gz_rmsg_propose_decode(g_buf2, k54, m) == GZ_RMSG_E_SIZE);
+        /* 52, 54 and 56 together, in order, each decoded as sent (the member refuses the mix) */
+        x.p.has_spare_rule = 1; x.p.spare_rule = 1;
+        x.p.has_slot_kinds = 1; x.p.slot_kinds = kinds; x.p.n_slot_kinds = 3;
+        n = prop_encode(&x, g_buf, sizeof g_buf);
+        CHECK(n && gz_rmsg_propose_decode(g_buf, n, m) == GZ_RMSG_OK && m->p.has_spare_rule && m->p.has_leaf_form &&
+              m->p.has_slot_kinds == 1 && m->p.n_slot_kinds == 3 && m->p.slot_kinds &&
+              memcmp(m->p.slot_kinds, kinds, 3) == 0);
+        long a52 = find_rec(g_buf, n, 52, &tot, &hdr), a54 = find_rec(g_buf, n, 54, &tot, &hdr);
+        long a56 = find_rec(g_buf, n, 56, &tot2, &hdr2), a64 = find_rec(g_buf, n, 64, &tot, &hdr);
+        CHECK(a52 > 0 && a54 == a52 + 3 && a56 == a54 + 3 && tot2 == 5 && a64 < 0);
+        /* record 56: one byte per entry, at least one; empty refused */
+        size_t k56 = splice(n, (size_t)a56 + 2, 3, NULL, 0); g_buf2[a56 + 1] = 0;
+        CHECK(gz_rmsg_propose_decode(g_buf2, k56, m) == GZ_RMSG_E_SIZE);
+        /* and at most 1,000 entries (messages.md 7.2): 1,000 decoded as sent (the member judges them), 1,001
+         * refused; the length a BigSize, fd 03 e8 */
+        {
+            static uint8_t big[4 + 1001];
+            big[0] = 56; big[1] = 0xfd; big[2] = 0x03; big[3] = 0xe8;
+            size_t kb = splice(n, (size_t)a56, 5, big, 4 + 1000);
+            CHECK(gz_rmsg_propose_decode(g_buf2, kb, m) == GZ_RMSG_OK && m->p.has_slot_kinds && m->p.n_slot_kinds == 1000);
+            big[3] = 0xe9;
+            kb = splice(n, (size_t)a56, 5, big, 4 + 1001);
+            CHECK(gz_rmsg_propose_decode(g_buf2, kb, m) == GZ_RMSG_E_SIZE);
+        }
+        /* the encoder refuses a count with no entries, and more entries than participants can name */
+        x.p.slot_kinds = NULL; CHECK(gz_rmsg_propose_encode(&x.in, g_buf, sizeof g_buf) == 0);
+        x.p.slot_kinds = kinds; x.p.n_slot_kinds = 0; CHECK(gz_rmsg_propose_encode(&x.in, g_buf, sizeof g_buf) == 0);
+        x.p.n_slot_kinds = GZ_RMSG_MAX_PARTICIPANTS; CHECK(gz_rmsg_propose_encode(&x.in, g_buf, sizeof g_buf) == 0);
+        /* the bounds themselves: one entry, and one per member at the ceiling (participants - 1), each encoded and
+         * decoded as sent */
+        {
+            static const uint8_t many[GZ_RMSG_MAX_PARTICIPANTS - 1] = {0};
+            x.p.slot_kinds = many; x.p.n_slot_kinds = 1;
+            n = prop_encode(&x, g_buf, sizeof g_buf);
+            CHECK(n && gz_rmsg_propose_decode(g_buf, n, m) == GZ_RMSG_OK && m->p.n_slot_kinds == 1);
+            x.p.n_slot_kinds = GZ_RMSG_MAX_PARTICIPANTS - 1;
+            n = prop_encode(&x, g_buf, sizeof g_buf);
+            CHECK(n && gz_rmsg_propose_decode(g_buf, n, m) == GZ_RMSG_OK && m->p.n_slot_kinds == GZ_RMSG_MAX_PARTICIPANTS - 1);
+            x.p.slot_kinds = kinds; x.p.n_slot_kinds = 3;
+        }
+        /* a close proposal (purpose 4) may carry neither: the encoder refuses; a stream that has one is marked as
+         * carrying creation records, which the engine refuses (RULE:CLOSE_PROFILE_ONLY) */
+        static uint8_t amounts[16], host_script[34] = {0x51, 0x20};
+        for (int which = 0; which < 2; which++) {
+            prop_make(&x, 4);
+            x.p.purpose = GZ_RMSG_PURPOSE_CLOSE; x.p.funding_tx = NULL; x.p.funding_tx_len = 0;
+            x.in.close_amounts = amounts; x.in.n_close_amounts = 2; x.in.close_host_script = host_script; x.in.close_feerate = 100;
+            if (which == 0) { x.p.has_leaf_form = 1; x.p.leaf_form = 1; }
+            else { x.p.has_slot_kinds = 1; x.p.slot_kinds = kinds; x.p.n_slot_kinds = 3; }
+            CHECK(gz_rmsg_propose_encode(&x.in, g_buf, sizeof g_buf) == 0);
+            x.p.has_leaf_form = 0; x.p.has_slot_kinds = 0; x.p.slot_kinds = NULL; x.p.n_slot_kinds = 0;
+            n = prop_encode(&x, g_buf, sizeof g_buf);
+            CHECK(n && gz_rmsg_propose_decode(g_buf, n, m) == GZ_RMSG_OK && m->creation_records == 0);
+            at50 = find_rec(g_buf, n, 50, &tot, &hdr);
+            static const uint8_t r54[] = {54, 1, 1}, r56[] = {56, 2, 0, 0};
+            size_t k = which == 0 ? splice(n, (size_t)at50 + tot, 0, r54, 3) : splice(n, (size_t)at50 + tot, 0, r56, 4);
+            CHECK(gz_rmsg_propose_decode(g_buf2, k, m) == GZ_RMSG_OK && m->creation_records == 1);
+        }
+    }
     /* the encoder refuses what cannot be sent */
     prop_make(&x, 4);
     x.p.funding_script_len = 33; CHECK(gz_rmsg_propose_encode(&x.in, g_buf, sizeof g_buf) == 0);

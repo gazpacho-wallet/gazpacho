@@ -28,6 +28,8 @@ import shutil
 import subprocess
 import sys
 import time
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
+import mutant_lists  # noqa: E402
 
 LIST = "tests/onion/onion_mutants.txt"
 TARGETS = ["test_onion", "onion_diff_tool"]
@@ -48,20 +50,19 @@ def unescape(text):
 
 def load(path):
     mutants, triaged = [], {}
-    with open(path, encoding="utf-8") as f:
-        for no, line in enumerate(f, 1):
-            line = line.rstrip("\n")
-            for kind in ("equivalent", "untested"):
-                if line.startswith("# %s " % kind) and ":" in line:
-                    name, why = line[len("# %s " % kind):].split(":", 1)
-                    triaged[name.strip()] = "%s: %s" % (kind, why.strip())
-            if not line or line.startswith("#"):
-                continue
-            parts = line.split("\t")
-            if len(parts) not in (4, 5):
-                sys.exit("%s:%d: expected 4 or 5 tab-separated fields" % (path, no))
-            nth = int(parts[4]) if len(parts) == 5 else 0
-            mutants.append((parts[0], parts[1], unescape(parts[2]), unescape(parts[3]), nth))
+    for where, line in mutant_lists.lines(path):
+        line = line.rstrip("\n")
+        for kind in ("equivalent", "untested"):
+            if line.startswith("# %s " % kind) and ":" in line:
+                name, why = line[len("# %s " % kind):].split(":", 1)
+                triaged[name.strip()] = "%s: %s" % (kind, why.strip())
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) not in (4, 5):
+            sys.exit("%s: expected 4 or 5 tab-separated fields" % where)
+        nth = int(parts[4]) if len(parts) == 5 else 0
+        mutants.append((parts[0], parts[1], unescape(parts[2]), unescape(parts[3]), nth))
     return mutants, triaged
 
 

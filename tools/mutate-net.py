@@ -6,7 +6,9 @@ Each line of tests/net/mutants.txt is a deliberate small fault:
 OLD must occur exactly once in FILE, or N says which occurrence (1-based).
 Each mutant is applied to a scratch copy (never to the source tree), the
 transport and its tests are built there, and every test is run. A mutant no
-test notices is a survivor.
+test notices is a survivor. A survivor the list triages as harmless
+("# harmless NAME: why", tools/mutant_lists.py) prints TRIAGED and does not
+fail the run; any other survivor does.
 
 usage: tools/mutate-net.py [--first] SOURCE-DIR BUILD-DIR [NAME...]
 BUILD-DIR is a configured CMake build, used only to find libsecp256k1.
@@ -21,6 +23,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
+import mutant_lists  # noqa: E402
 
 TESTS = [  # name, sources, arguments, extra link flags; fast ones first
     ("noise", ["tests/net/test_noise.c"], [], []),
@@ -128,6 +132,19 @@ def run_all(work, inc, lib, first=False):
     return caught
 
 
+def load(src):
+    """The mutants of tests/net/mutants.txt and of its folder tests/net/mutants.d/."""
+    mutants = []
+    for _, line in mutant_lists.lines(os.path.join(src, "tests/net/mutants.txt"), encoding=None):
+        line = line.rstrip("\n")
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        nth = int(parts[4]) if len(parts) > 4 else None
+        mutants.append((parts[0], parts[1], unescape(parts[2]), unescape(parts[3]), nth))
+    return mutants
+
+
 def main():
     if len(sys.argv) < 3:
         print(__doc__)
@@ -141,16 +158,9 @@ def main():
     src, build = os.path.abspath(argv[0]), os.path.abspath(argv[1])
     only = set(argv[2:])
     inc, lib = secp_paths(build)
-    mutants = []
-    with open(os.path.join(src, "tests/net/mutants.txt")) as f:
-        for line in f:
-            line = line.rstrip("\n")
-            if not line or line.startswith("#"):
-                continue
-            parts = line.split("\t")
-            nth = int(parts[4]) if len(parts) > 4 else None
-            mutants.append((parts[0], parts[1], unescape(parts[2]), unescape(parts[3]), nth))
-    survivors, killed, broken = [], 0, []
+    mutants = load(src)
+    triaged = mutant_lists.harmless(os.path.join(src, "tests/net/mutants.txt"))
+    survivors, killed, broken, dead = [], 0, [], []
     for i, (name, path, old, new, nth) in enumerate([("baseline", None, None, None, None)] + mutants):
         if only and name not in only and name != "baseline":
             continue
@@ -176,15 +186,22 @@ def main():
         if caught is None:
             print("KILLED      %-28s by the compiler" % name, flush=True)
             killed += 1
+            dead.append(name)
         elif caught:
             print("KILLED      %-28s by %s" % (name, ", ".join(caught)), flush=True)
             killed += 1
+            dead.append(name)
+        elif name in triaged:
+            print("TRIAGED     %-28s harmless: %s" % (name, triaged[name]), flush=True)
+            survivors.append(name)
         else:
             print("SURVIVED    %-28s %s: %r -> %r" % (name, path, old, new), flush=True)
             survivors.append(name)
-    print("RESULT: %d mutants, %d killed, %d survived (%s), %d not applied"
-          % (killed + len(survivors) + len(broken), killed, len(survivors), ", ".join(survivors) or "none", len(broken)))
-    return 1 if survivors or broken else 0
+    untriaged, orphans = mutant_lists.triage_report([m[0] for m in mutants], dead, survivors, triaged, not only)
+    print("RESULT: %d mutants, %d killed, %d survived (%s; untriaged: %s), %d not applied"
+          % (killed + len(survivors) + len(broken), killed, len(survivors), ", ".join(survivors) or "none",
+             ", ".join(untriaged) or "none", len(broken)))
+    return 1 if untriaged or broken or orphans else 0
 
 
 if __name__ == "__main__":

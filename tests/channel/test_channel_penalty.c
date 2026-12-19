@@ -1,8 +1,8 @@
-/* Penalties (spec/channel.md 10.1, 10.3, 10.3a; SL2-B6b) in the two-party
- * simulator (sim_channel.h): SIM-CH-5, a revoked
- * host commitment with two payments answered output by output, from the
- * penalty file alone; SIM-CH-5a (a), (b) and (d), the Slice 2 profile's
- * edges. Built on tentative owner decisions (2026-12-07).
+/* Penalties (spec/channel.md 10.1, 10.3, 10.3a; SL2-B6b, SL2-B6c) in the
+ * two-party simulator (sim_channel.h): SIM-CH-5, a revoked host commitment
+ * with two payments answered output by output, from the penalty file
+ * alone; SIM-CH-5a (a), (b) and (d), the ladder profile's edges (the
+ * profile's own outcome tests are test_channel_ladder.c). Built on tentative owner decisions (2026-12-07).
  *
  * The chain is modelled by the transactions themselves: a penalty spends
  * its output when its signature verifies under the key the spent output
@@ -111,14 +111,20 @@ static void sim_ch_5(void)
             }
         CHECK(seen > 0);
     }
-    CHECK(pf->count == 5);
+    /* the ladder profile (10.3a): the to_local's 4 rungs, then per payment
+     * (60,000 and 45,000, both above 44,400) 1 + 4 */
+    CHECK(pf->count == 14);
     for (i = 0; i < pf->count; i++) {
+        static const uint64_t rates[4] = {10000, 20000, 50000, 200000};
         const gz_ch_penalty_signed_t *p = &pf->pen[i];
+        uint32_t k = 0;
+        while (k < i && pf->pen[i - k - 1].target == p->target && pf->pen[i - k - 1].htlc == p->htlc) k++;
         CHECK(p->len > 0 && p->len <= GZ_CH_PENALTY_RAW);
         /* its output: the payout_script only, the swept value less
-         * ceil(10 sat/vB x its size) */
-        CHECK(p->out_value + p->fee == p->in_value && p->fee == fee_at(10000, p->vsize));
-        CHECK(p->fee * 1000 >= 5000 * p->vsize);   /* confirms at a market of 5 sat/vB */
+         * ceil(rate of its rung x its size) */
+        CHECK(p->out_value + p->fee == p->in_value && p->fee == fee_at(rates[k], p->vsize));
+        CHECK(k > 0 || p->fee * 1000 >= 5000 * p->vsize);   /* rung 0 confirms at a market of 5 sat/vB */
+        if (k > 0) continue;   /* each later rung replaces rung 0: one of a ladder confirms */
         swept += p->in_value;
         at_payout += p->out_value;
         if (p->target == 0) {
@@ -142,10 +148,10 @@ static void sim_ch_5(void)
             CHECK(found);
         }
     }
-    CHECK(t0 == 1 && t1 == 2 && t2 == 2);
+    CHECK(t0 == 1 && t1 == 2 && t2 == 2);   /* rung 0 of each ladder */
     /* each one spends its output: the signed bytes verify, rebuilt here from
      * public data with the signature from the file */
-    CHECK(gz_ch_penalties(ctx, &st, S.w.payout, 34, rebuilt, GZ_CH_MAX_PENALTY, &np, &pen_sc) == GZ_CH_OK && np == 5);
+    CHECK(gz_ch_penalties(ctx, &st, S.w.payout, 34, rebuilt, GZ_CH_MAX_PENALTY, &np, &pen_sc) == GZ_CH_OK && np == 14);
     for (i = 0; i < np; i++) {
         const gz_ch_penalty_signed_t *p = &pf->pen[i];
         const uint8_t *sig;
@@ -168,8 +174,9 @@ static void sim_ch_5(void)
         CHECK(rebuilt[i].tx.n_out == 1 && rebuilt[i].tx.out[0].len == 34 &&
               memcmp(rebuilt[i].tx.out[0].script, S.w.payout, 34) == 0);
     }
-    CHECK(at_payout < swept && swept - at_payout == pf->pen[0].fee + pf->pen[1].fee + pf->pen[2].fee + pf->pen[3].fee +
-                                                         pf->pen[4].fee);
+    /* rung 0 of each: the to_local (0), target 1 and 2 of each payment (4, 5; 9, 10) */
+    CHECK(at_payout < swept && swept - at_payout == pf->pen[0].fee + pf->pen[4].fee + pf->pen[5].fee + pf->pen[9].fee +
+                                                         pf->pen[10].fee);
     sim_free(&S);
 }
 
@@ -192,7 +199,7 @@ static void refusals(void)
     for (i = 0; i < S.member.n_saves; i++)
         if ((S.member.saves[i].records & GZ_CHE_REC_S3) && S.member.saves[i].s3_n == r)
             memcpy(secret, S.member.saves[i].s3_secret, 32);
-    CHECK(gz_sg_ch_penalties(S.w.member.sg, S.w.member.h, &st, secret, out, &n) == GZ_SG_OK && n == 5);
+    CHECK(gz_sg_ch_penalties(S.w.member.sg, S.w.member.h, &st, secret, out, &n) == GZ_SG_OK && n == 14);
     secret[3] ^= 1;
     CHECK(gz_sg_ch_penalties(S.w.member.sg, S.w.member.h, &st, secret, out, &n) == GZ_SG_E_SECRET && n == 0);
     secret[3] ^= 1;
@@ -202,6 +209,11 @@ static void refusals(void)
     st = pf->state;
     st.penalty_rate = 9999;   /* below htlc_protect_rate: outside the profile */
     CHECK(gz_sg_ch_penalties(S.w.member.sg, S.w.member.h, &st, secret, out, &n) != GZ_SG_OK);
+    st.penalty_rate = 20000;  /* above it: outside the profile too (its rates are fixed, 10.3a) */
+    CHECK(gz_sg_ch_penalties(S.w.member.sg, S.w.member.h, &st, secret, out, &n) != GZ_SG_OK && n == 0);
+    st = pf->state;
+    st.W = 28;                /* too short for the locks (exit.md 5.4) */
+    CHECK(gz_sg_ch_penalties(S.w.member.sg, S.w.member.h, &st, secret, out, &n) != GZ_SG_OK && n == 0);
     sim_free(&S);
 }
 #endif
@@ -221,7 +233,7 @@ static void sim_ch_5a(void)
     chw_state(&S.w, &st, 300000);
     memcpy(st.pcp_host, point, 33);
     memcpy(st.pcp_member, point, 33);
-    CHECK(gz_ch_penalties(ctx, &st, S.w.payout, 34, pen, GZ_CH_MAX_PENALTY, &np, &pen_sc) == GZ_CH_OK && np == 1);
+    CHECK(gz_ch_penalties(ctx, &st, S.w.payout, 34, pen, GZ_CH_MAX_PENALTY, &np, &pen_sc) == GZ_CH_OK && np == 4);
     if (!GZ_CH_RULE(GZ_CH_RULE_PENALTY_RATE)) {
         /* (a) the rung at r_min: at a market of 5 sat/vB for all of W it is
          * never mined, and the host's delayed path takes the to_local */
@@ -230,9 +242,12 @@ static void sim_ch_5a(void)
         return;
     }
     CHECK(pen[0].fee == fee_at(10000, pen[0].vsize));
-    CHECK(pen[0].fee * 1000 >= 5000 * pen[0].vsize);    /* (a) at 5 sat/vB: mined */
-    CHECK(pen[0].fee * 1000 < 20000 * pen[0].vsize);    /* (b) at 20 sat/vB all of W: late, the accepted residual */
-    /* (d) a small revoked to_local: the rung is never dropped */
+    CHECK(pen[0].fee * 1000 >= 5000 * pen[0].vsize);    /* (a) at 5 sat/vB: rung 0 mined */
+    CHECK(pen[0].fee * 1000 < 20000 * pen[0].vsize);    /* (b) at 20 sat/vB rung 0 is late ... */
+    CHECK(pen[1].fee * 1000 >= 20000 * pen[1].vsize && pen[1].lock == 39);   /* ... and rung 1 takes it from block 39 */
+    CHECK(pen[3].fee * 1000 < 250000 * pen[3].vsize);   /* above 200 sat/vB all of W: late, the stated residual */
+    /* (d) a small revoked to_local: rung 0 is never dropped, and pays at
+     * most half the value (owner, 2026-12-17) */
     chw_state(&S.w, &st, 1000);
     memcpy(st.pcp_host, point, 33);
     memcpy(st.pcp_member, point, 33);
@@ -246,10 +261,12 @@ static void sim_ch_5a(void)
         CHECK(gz_ch_penalties(ctx, &st, S.w.payout, 34, pen, GZ_CH_MAX_PENALTY, &np, &pen_sc) == GZ_CH_OK && np == 1);
         CHECK(pen[0].target == 0 && pen[0].spent.value == to_local[k]);
         if (k == 0) {
-            CHECK(pen[0].fee == fee_at(10000, pen[0].vsize) && pen[0].tx.out[0].value == 2800 - pen[0].fee);
+            /* 1,450 would be above half of 2,800: half, about 9.7 sat/vB */
+            CHECK(pen[0].fee == 1400 && pen[0].tx.out[0].value == 1400);
+            CHECK(pen[0].fee * 1000 >= 9000 * pen[0].vsize);
         } else {
-            CHECK(pen[0].fee == 670 && pen[0].tx.out[0].value == 330);   /* all but 330 sat (10.3a) */
-            CHECK(pen[0].fee * 1000 >= 4000 * pen[0].vsize);   /* about 4.6 sat/vB: mined at a market of 4 */
+            CHECK(pen[0].fee == 500 && pen[0].tx.out[0].value == 500);   /* half (10.3a) */
+            CHECK(pen[0].fee * 1000 >= 3000 * pen[0].vsize);   /* about 3.4 sat/vB: mined at a market of 3 */
         }
     }
     chw_free(&S.w);

@@ -123,6 +123,7 @@ endfunction()
 gz_add_test(action    tests/core/test_action.c    gazpacho_core)
 gz_add_test(runner    tests/core/test_runner.c    gazpacho_core)
 gz_add_test(feecap    tests/core/test_feecap.c    gazpacho_core)   # B0-10, row 239
+gz_add_test(pset      tests/core/test_pset.c      gazpacho_core)   # SIGNING-64.md 7.1, E-SETS
 # The composite node (core/node), P4.1: the frame, routing, timers, brackets,
 # sizing, poisoning, and a hostile peer that never causes a node error. The
 # tests see the composite's internals (core/node/internal.h), so they are
@@ -288,6 +289,27 @@ foreach(section blocks decoders golden model faults honest t1 crashes restores e
   add_test(NAME signing_${section} COMMAND test_signing ${section})
 endforeach()
 gz_add_test(round_msg tests/signing/test_round_msg.c gazpacho_signing)
+# The engine at 65 participants (Slice 2b piece 2: SIGNING-64.md 8.1, E-64's participants, E-65): 65 engines
+# of about 12 MB each in one process, so not under valgrind with test_signing's sections.
+add_executable(test_signing_wide tests/signing/test_signing_wide.c)
+target_link_libraries(test_signing_wide PRIVATE gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree gazpacho_tree_import gazpacho_exit)
+target_compile_options(test_signing_wide PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)
+add_test(NAME signing_wide COMMAND test_signing_wide participants)
+# The items section ("items": E-64 at 498 and 510 items, E-SLOTS, a round of exactly I items) as one entry
+# per case: in one piece it took 46 minutes under valgrind, longer than any other test. The cases are read
+# from the test's own list (ITEMS_CASES), so every case gets an entry; the program fails if one of its items
+# sections is missing from that list, or if its argument runs no section.
+file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/tests/signing/test_signing_wide.c gz_wide_cases_line REGEX "ITEMS_CASES\\[\\] = ")
+string(REGEX MATCHALL "\"items-[a-z0-9-]+\"" gz_wide_cases "${gz_wide_cases_line}")
+list(LENGTH gz_wide_cases gz_wide_n)
+if(gz_wide_n LESS 2)
+  message(FATAL_ERROR "tests/signing/test_signing_wide.c: ITEMS_CASES not found (${gz_wide_n} cases)")
+endif()
+foreach(c ${gz_wide_cases})
+  string(REPLACE "\"" "" arg "${c}")
+  string(REPLACE "-" "_" name "${arg}")
+  add_test(NAME signing_wide_${name} COMMAND test_signing_wide ${arg})
+endforeach()
 # fuzz_signing drives whole engines from generated journals and messages with
 # its own main; it is not a libFuzzer target (tools/run-fuzz.sh runs every
 # fuzz_* there is), so it is built only with the plain drivers.
@@ -533,6 +555,34 @@ if(Python3_FOUND)
   add_test(NAME slice1_run_idle COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_slice1_run.py)
   # tools/core-floor.py: a node below Bitcoin Core 29.2 (CVE-2025-62861) fails every regtest run; on stand-in bitcoinds
   add_test(NAME core_floor COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_core_floor.py)
+  # The mutant lists' per-feature folders (LIST.d/*.txt after LIST.txt): every tool's loader, close-rules.py and
+  # tools/deep-checks.py read them, in order, refusing a stray file; on throwaway trees, nothing built
+  add_test(NAME mutant_lists COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_mutant_lists.py)
+  # The deep-checks queue (tools/deep-checks.py queue): the nightly run never waits, no two runs wait for each
+  # other, a re-run queues by its new start; a dry run against a stand-in gh (GitHub is not called)
+  add_test(NAME deep_checks_queue COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_queue.py)
+  # A mutation runner that runs no mutant (its baseline or preparation failed) is a "broken" shard, named first in the
+  # summary, which then fails; the storage runner builds the sources and fuzz targets the storage CMake file lists
+  add_test(NAME deep_checks_broken COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_broken.py)
+  # The deep checks' regtest selection (tools/deep-checks.py regtest-tests): a test needs a node when its script, or a
+  # module it imports from its folder, reads GZ_BITCOIN_BIN (tower_regtest_late); never an opt-in live test
+  add_test(NAME deep_checks_regtest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_regtest.py)
+  # CI's valgrind shards by measured time (tools/valgrind-tests.py, tools/valgrind-weights.json): each test in
+  # exactly one shard, the shards' manifests checked, the committed weights within 30 minutes a shard at 4
+  # shards; stand-in ctest and valgrind, nothing built
+  add_test(NAME memcheck_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_memcheck_shards.py)
+  # CI's node mutant shards by measured time (tools/mutate-node.py --shard, tools/node-mutant-weights.json): each
+  # listed mutant in exactly one shard, the manifests check, the committed weights within 35 minutes a shard at 12
+  # shards, the weights refreshed from log time stamps; nothing built
+  add_test(NAME node_mutant_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_node_mutant_shards.py)
+  # CI's "which checks?" (tools/ci-changes.py): the pull request classes, the docs-only merge group (heavy tier
+  # skipped), every error running everything, the documents ctests read, and the workflows' draft and heavy
+  # conditions; throwaway git repositories, nothing built
+  add_test(NAME ci_changes COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_changes.py)
+  # CI's signer mutant shards, the same way (tools/mutate-signer.py --shard, tools/signer-mutant-weights.json): each
+  # listed mutant in exactly one shard, one shard count across the workflows, the committed weights within 25 minutes
+  # a shard, the manifests check, the tool run on the check-tags.py mutants (no build)
+  add_test(NAME signer_mutant_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_signer_mutant_shards.py)
   # The zero-balance gate (safety-rule.md 12): its required tests stay, run here from this build and report at
   # least their floors of checks, and channel code lands only gated and with its INTERIM test; then the check
   # itself on throwaway trees.
@@ -696,6 +746,19 @@ target_include_directories(test_close_round PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/
 target_link_libraries(test_close_round PRIVATE gazpacho_core secp256k1 gazpacho_sim gazpacho_superscalar gazpacho_tree)
 target_compile_options(test_close_round PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)
 add_test(NAME close_round COMMAND test_close_round)
+# Review A of #281, M-pre-1 (D-s2b-3-1): the close paying 16 and 64 members (795 and 2,859 bytes) signs.
+foreach(cm 16 64)
+  add_executable(test_close_round_paid${cm} tests/signing/test_close_round.c core/signing/sign_tx.c core/signing/round_msg.c
+                 core/close/close.c)
+  set_target_properties(test_close_round_paid${cm} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+  target_include_directories(test_close_round_paid${cm} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/signing/include
+                             ${CMAKE_CURRENT_SOURCE_DIR}/core/close/include
+                             ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/include ${secp256k1-zkp_SOURCE_DIR}/include)
+  target_link_libraries(test_close_round_paid${cm} PRIVATE gazpacho_core secp256k1 gazpacho_sim gazpacho_superscalar gazpacho_tree)
+  target_compile_options(test_close_round_paid${cm} PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)
+  target_compile_definitions(test_close_round_paid${cm} PRIVATE CM=${cm} W_MAX_NODES=65 H_MAX=65 C_PAID_ONLY)
+  add_test(NAME close_round_paid${cm} COMMAND test_close_round_paid${cm})
+endforeach()
 
 # BIP 327's vectors (the pinned library's copy, src/modules/musig/vectors.h)
 # through the calls the engine makes.
@@ -758,6 +821,18 @@ add_subdirectory(program)
 add_executable(test_c7_audit tests/signing/test_c7_audit.c)
 target_link_libraries(test_c7_audit PRIVATE gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree gazpacho_tree_import gazpacho_exit)
 add_test(NAME signing_c7_audit COMMAND test_c7_audit)
+
+# The signing tests keep harnesses and worlds on the stack, and compilers inline test functions into main:
+# under clang's ASan, which gives every local its own slot, test_signing_wb's main once needed 21.6 MB of
+# the default 8 MiB stack (review B of #281, M-1). No function of theirs may need more than 4 MiB, in any
+# build (tests/signing/world.h's W_STACK_MAX keeps the structures small).
+foreach(t test_signing test_signing_wide test_signing_wb test_close_round test_bip327 test_bip341 test_signing_ctime test_c7_audit
+          fuzz_signing fuzz_signing_replay fuzz_round_msg)
+  if(TARGET ${t})
+    target_compile_options(${t} PRIVATE "$<IF:$<C_COMPILER_ID:GNU>,-Werror=frame-larger-than=4194304,-Wframe-larger-than=4194304>"
+                                        "$<$<NOT:$<C_COMPILER_ID:GNU>>:-Werror=frame-larger-than>")
+  endif()
+endforeach()
 
 # --- K20 at configure time and in every shipped binary (review A of #71, H3, N1).
 include(${CMAKE_CURRENT_SOURCE_DIR}/signer/vectors_guard.cmake)

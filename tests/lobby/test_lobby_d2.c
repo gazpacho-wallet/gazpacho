@@ -625,6 +625,43 @@ static void test_payout_pending(void)
     w_free(&w);
 }
 
+/* B9b (journal.md 8.3; d2-open.md 3.1 M-a): with a guard port, the payout_index record's batch carries the guard
+ * it makes for that index, right after the record and before ready_sent. A port that makes none: no ready and
+ * nothing saved, the index kept pending (the allocator asked once), and asked again on the retry timer; once it
+ * makes one, the ready leaves with that index (RULE-LOBBY:PAYOUT_GUARD). Members without the port save none. */
+static void test_payout_guard(void)
+{
+    static world_t w;
+    uint8_t want[34];
+    size_t at_p = 0, at_g = 0, at_r = 0;
+    int have = 0;
+    world(&w, 3, 2, 1);
+    w.node[1].pay_next = 4;
+    w.node[1].guard_on = 1;
+    w.node[1].guard_fail = 1;
+    w_start(&w);
+    w_run(&w, 8 * GZ_LOBBY_PAYOUT_AGAIN_MS / 50, 0);
+    CHECK(w.node[1].mem->joined && !w.node[1].mem->ready && w.node[1].pay_calls == 1);
+    CHECK(w.node[1].guard_asks >= 2 && w.node[1].mem->payout_pending && w.node[1].mem->pend_index == 4);
+    CHECK(rec_of(&w.node[1], GZ_REC_PAYOUT_INDEX, 0, NULL) == NULL && rec_of(&w.node[1], W_GUARD_TYPE, 0, NULL) == NULL);
+    CHECK(rec_of(&w.node[1], GZ_REC_READY_SENT, 0, NULL) == NULL && wire[1].readies == 0);
+    w.node[1].guard_fail = 0;
+    w_run(&w, 8 * GZ_LOBBY_PAYOUT_AGAIN_MS / 50, 0);
+    CHECK(w.failures == 0);
+    w_payout_script(1, 4, want);
+    CHECK(w.node[1].pay_calls == 1 && w.node[1].mem->ready && w.node[1].guard_last == 4);
+    const w_rec_t *p = rec_of(&w.node[1], GZ_REC_PAYOUT_INDEX, 0, &at_p);
+    const w_rec_t *g = rec_of(&w.node[1], W_GUARD_TYPE, 0, &at_g);
+    const w_rec_t *r = rec_of(&w.node[1], GZ_REC_READY_SENT, 0, &at_r);
+    CHECK(p && g && r && u32_field(p, 4, &have) == 4 && have);
+    CHECK(g && g->n == 8 && g->b[4] == 0 && g->b[5] == 0 && g->b[6] == 0 && g->b[7] == 4);
+    CHECK(p && g && r && g->batch == p->batch && r->batch == p->batch && at_p < at_g && at_g < at_r);
+    CHECK(rec_of(&w.node[1], W_GUARD_TYPE, 1, NULL) == NULL);
+    CHECK(wire[1].readies >= 1 && memcmp(wire[1].last64, want, 34) == 0);
+    for (int i = 2; i <= 3; i++) CHECK(w.node[i].guard_asks == 0 && rec_of(&w.node[i], W_GUARD_TYPE, 0, NULL) == NULL);
+    w_free(&w);
+}
+
 /* revb9b L-2: the allocator gives 2^31 or more (a hardened index, never a receive address of the account): no
  * ready and nothing saved; asked again after 5 s, 10 s, 20 s, ... at most 60 s (revb9a N-3); once it gives an
  * index in range the seat readies with it (RULE-LOBBY:PAYOUT_INDEX_RANGE). */
@@ -712,6 +749,7 @@ int main(void)
     RUN_COUNTED(test_damaged_records);
     RUN_COUNTED(test_payout_retry);
     RUN_COUNTED(test_payout_pending);
+    RUN_COUNTED(test_payout_guard);
     RUN_COUNTED(test_payout_range);
     RUN_COUNTED(test_interim_restore);
     return check_done();

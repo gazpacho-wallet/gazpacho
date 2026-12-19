@@ -41,13 +41,67 @@ uint64_t pay_can_receive(const gz_pay_chan_t *c)
     return room > bal + pin ? room - bal - pin : 0;
 }
 
+/* An invoice slot a new invoice may take (job invslots, #300's LP-2;
+ * payment.md PM-3a): 0 a free slot; 1 an invoice that expired unpaid; 2 a
+ * paid one (PM-17: credited, its fulfil's removal irrevocably committed);
+ * -1 not to be taken. Never while any payment for its hash is on record: that
+ * payment may still need the invoice (its secret for a fulfil sent again
+ * after a reconnection, its checks, its failure's count, its state shown).
+ * Never a held one (its secret released or about to be; CN-18's kept payment
+ * included), never an open one before its expiry. A later payment of a taken
+ * invoice's hash finds no invoice and is failed back
+ * incorrect_or_unknown_payment_details, as a paid or expired one is (PM-14
+ * check 3): never credited, the secret never sent. */
+static int inv_reuse_class(const gz_pay_t *p, const gz_pay_inv_t *v)
+{
+    uint32_t k;
+    int cls;
+    if (!v->used) return 0;
+    if (v->state == GZ_PAY_INV_OPEN && p->now >= v->expires_at) cls = 1;
+    else if (v->state == GZ_PAY_INV_PAID) cls = 2;
+    else return -1;
+    for (k = 0; k < GZ_PAY_MAX_IN; k++)
+        if (p->p.in[k].used && p->p.in[k].ch == v->ch && memcmp(p->p.in[k].hash, v->hash, 32) == 0) return -1;
+    return cls;
+}
+
+/* 1 if invoice a was paid, or expired, before b (both of one class): a
+ * paid one by its payment's channel id (BOLT 2 numbers a channel's payments
+ * in order, so on one channel the oldest payment received), then its expiry */
+static int inv_older(const gz_pay_inv_t *a, const gz_pay_inv_t *b, int cls)
+{
+    if (cls == 2 && a->ch == b->ch && a->held_id != b->held_id) return a->held_id < b->held_id;
+    return a->expires_at < b->expires_at;
+}
+
+/* The slot for a new invoice: a free one, else an expired unpaid invoice's,
+ * else a paid one's, the oldest first (inv_older), so the newest stay shown;
+ * NULL when every invoice is open or held. The table stays GZ_PAY_MAX_INV;
+ * what leaves it is in the journal's earlier batches until the journal is
+ * compacted (journal.md 9.2). */
+static gz_pay_inv_t *inv_slot(gz_pay_t *p)
+{
+    gz_pay_inv_t *best = NULL;
+    int best_cls = 3;
+    uint32_t i;
+    for (i = 0; i < GZ_PAY_MAX_INV; i++) {
+        gz_pay_inv_t *v = &p->p.inv[i];
+        int cls = inv_reuse_class(p, v);
+        if (cls < 0) continue;
+        if (cls < best_cls || (cls == best_cls && cls && inv_older(v, best, cls))) {
+            best = v;
+            best_cls = cls;
+        }
+    }
+    return best;
+}
+
 gz_pay_err_t gz_pay_invoice(gz_pay_t *p, uint32_t ch, uint64_t amount_msat, uint64_t expires_in_s,
                             gz_pay_invoice_t *inv, uint8_t *why, gz_pay_out_t *out)
 {
     const gz_pay_chan_t *c;
-    gz_pay_inv_t *r = NULL;
+    gz_pay_inv_t *r = NULL, n;
     uint64_t bal, pin, amt, room;
-    uint32_t i;
     if (why) *why = GZ_PAY_WHY_NONE;
     if (!p || !inv || !out || p->cfg.role != GZ_CH_SIDE_MEMBER || ch >= p->cfg.n_ch || amount_msat == 0 ||
         amount_msat % 1000u != 0 || expires_in_s == 0)
@@ -75,33 +129,31 @@ gz_pay_err_t gz_pay_invoice(gz_pay_t *p, uint32_t ch, uint64_t amount_msat, uint
         if (why) *why = GZ_PAY_WHY_ABOVE_RECEIVABLE;
         return GZ_PAY_E_REFUSED;
     }
-    for (i = 0; i < GZ_PAY_MAX_INV && !r; i++)
-        if (!p->p.inv[i].used) r = &p->p.inv[i];
-    if (!r) {   /* an expired, unpaid invoice's slot is reused */
-        for (i = 0; i < GZ_PAY_MAX_INV && !r; i++)
-            if (p->p.inv[i].state == GZ_PAY_INV_OPEN && p->now >= p->p.inv[i].expires_at) r = &p->p.inv[i];
-    }
+    r = inv_slot(p);
     if (!r) return GZ_PAY_E_FULL;
-    memset(r, 0, sizeof *r);
+    /* built apart: a refusal below leaves the slot's invoice as it was */
+    memset(&n, 0, sizeof n);
     /* PM-2: the preimage and payment_secret from the secret class */
-    if (p->cfg.random.fill(p->cfg.random.ctx, r->preimage, 32) != 0 ||
-        p->cfg.random.fill(p->cfg.random.ctx, r->secret, 32) != 0) {
-        memset(r, 0, sizeof *r);
+    if (p->cfg.random.fill(p->cfg.random.ctx, n.preimage, 32) != 0 ||
+        p->cfg.random.fill(p->cfg.random.ctx, n.secret, 32) != 0) {
+        memset(&n, 0, sizeof n);
         return GZ_PAY_E_STATE;
     }
-    gz_ch_sha256(r->preimage, 32, r->hash);
-    r->used = 1;
-    r->state = GZ_PAY_INV_OPEN;
-    r->ch = ch;
-    r->amount_msat = amount_msat;
-    r->c = gz_pay_invoice_c(c->n, c->A, c->B, c->M);
-    r->expires_at = p->now + expires_in_s;
+    gz_ch_sha256(n.preimage, 32, n.hash);
+    n.used = 1;
+    n.state = GZ_PAY_INV_OPEN;
+    n.ch = ch;
+    n.amount_msat = amount_msat;
+    n.c = gz_pay_invoice_c(c->n, c->A, c->B, c->M);
+    n.expires_at = p->now + expires_in_s;
     /* the encoder omits c = 18 and the decoder defaults to it (PM-1): c is
      * always above, and never below L8's delta plus FINAL_SLACK */
-    if (r->c <= 18u || r->c < gz_pay_final_delta(c->n, c->A, c->B, c->M) + c->A) {
-        memset(r, 0, sizeof *r);
+    if (n.c <= 18u || n.c < gz_pay_final_delta(c->n, c->A, c->B, c->M) + c->A) {
+        memset(&n, 0, sizeof n);
         return GZ_PAY_E_STATE;
     }
+    *r = n;
+    memset(&n, 0, sizeof n);
     memcpy(inv->hash, r->hash, 32);
     memcpy(inv->secret, r->secret, 32);
     inv->has_secret = 1;

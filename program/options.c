@@ -179,6 +179,7 @@ void gzp_usage(void)
         "  --test-reveal-check           after the unlock: reveal and words check (statuses only)\n"
         "  --test-seed-check             seed() locked, unlocked and with a storage fault (results only)\n"
         "  --test-check-forged           CHECK against a key file forged with this wallet's ids\n"
+        "  --test-delay-boundary         two wrong CHECKs under 1 s apart across a second boundary\n"
         "  --test-plan-once SAT          host: one plan of SAT to the first address, printed, then stop\n"
         "  --test-cut-after-mark         a power cut once a change mark is kept\n"
         "  --test-no-block-poll          the wallet's coins re-read only when asked\n"
@@ -224,6 +225,8 @@ void gzp_usage(void)
         "  --test-crash-before-confirm K exit just before the K-th confirmation\n"
         "  --test-exit-after-send        exit once the first test ping has left\n"
         "  --test-drop-view KIND         view objects of this kind never reach the API\n"
+        "  --test-hold-request ID        the first call with this request id waits for its view (2 s)\n"
+        "                                only once a retry with that id was told request_in_progress\n"
         "  --test-idle-ms MS             the local API signs the browser out after MS without input\n"
         "  --test-idle-lock-div D        divide every duration of the idle lock by D (local-api.md 4.10)\n");
 #endif
@@ -331,6 +334,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-reveal-check")) { o->test_reveal_check = 1; takes = 0; }
         else if (!strcmp(a, "--test-seed-check")) { o->test_seed_check = 1; takes = 0; }
         else if (!strcmp(a, "--test-check-forged")) { o->test_check_forged = 1; takes = 0; }
+        else if (!strcmp(a, "--test-delay-boundary")) { o->test_delay_boundary = 1; takes = 0; }
         else if (!strcmp(a, "--test-cut-after-mark")) { o->test_cut_after_mark = 1; takes = 0; }
         else if (!strcmp(a, "--test-no-block-poll")) { o->test_no_block_poll = 1; takes = 0; }
         else if (!strcmp(a, "--test-start-as-restore")) { o->test_start_as_restore = 1; takes = 0; }
@@ -400,6 +404,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-idle-ms")) { ok = num(val, 1000, 86400000, &v); o->test_idle_ms = (int)v; }
         else if (!strcmp(a, "--test-idle-lock-div")) { ok = num(val, 1, 100000, &v); o->test_idle_lock_div = (int)v; }
         else if (!strcmp(a, "--test-drop-view")) { ok = num(val, 1, 255, &v); o->test_drop_view = (int)v; }
+        else if (!strcmp(a, "--test-hold-request")) o->test_hold_request = val;
         else if (!strcmp(a, "--test-ping-ms")) { ok = num(val, 1, 600000, &v); o->test_ping_ms = (int)v; }
         else if (!strcmp(a, "--test-crash-at-ping")) { ok = num(val, 1, 1000000, &v); o->test_crash_at_ping = (int)v; }
         else if (!strcmp(a, "--test-storage-fail-at")) { ok = num(val, 1, 1000000, &v); o->test_storage_fail_at = (int)v; }

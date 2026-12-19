@@ -2481,7 +2481,7 @@ def attempts_file(counter, wrong, last_s, until_s, kb=None):
 
 
 def read_attempts(data, kb=None, counter_seen=0, now=1_794_000_000):
-    strict = ("strictest", now + 900)
+    strict = ("strictest", now + 901)   # 15 minutes from any moment in the second `now`, rounded up
     if len(data) != ATT_LEN or data[:8] != b"GZTRIES1" or data[8:40] != chain:
         return strict
     body, mode = data[:69], data[68]
@@ -2493,6 +2493,17 @@ def read_attempts(data, kb=None, counter_seen=0, now=1_794_000_000):
         return strict
     return int.from_bytes(data[48:52], "big"), int.from_bytes(data[60:68], "big")
 
+
+def attempts_end(now_ms, delay_s):
+    """12.3: a delay's end in whole seconds, rounded up from now_ms + the delay."""
+    return -(-(now_ms + delay_s * 1000) // 1000)
+
+
+# Refused while the current second is below the end: never less than the delay from the answer.
+assert attempts_end(1_794_000_000_999, 1) == 1_794_000_002
+assert attempts_end(1_794_000_000_000, 1) == 1_794_000_001
+assert all(attempts_end(t, d) * 1000 >= t + d * 1000 > (attempts_end(t, d) - 1) * 1000
+           for t in range(1_794_000_000_000, 1_794_000_002_000) for d in (1, 2, 900))
 
 at = attempts_file(9, 6, 1_793_999_990, 1_794_000_030, kb=KB)
 assert len(at) == ATT_LEN
@@ -4043,3 +4054,581 @@ _r = _sp.run([sys.executable, "-I", os.path.join(_ch, "channel-vectors.py"), "--
               os.path.join(os.path.dirname(_ch), "tests", "channel", "vectors.txt")], capture_output=True, text=True)
 print("  " + (_r.stdout.strip() or _r.stderr.strip()))
 assert _r.returncode == 0, "channel vectors"
+
+# ---------------------------------------------------- payment.md Part 2 (section PW) ---
+# The wider-network messages (messages.md 14.11) and the host's two signatures
+# (payment.md PW-3, PW-12). Fix round 1 of #264 (review rev264 M-2). The invoice
+# strings are ASCII stand-ins, not valid BOLT 11 invoices: these vectors fix the
+# encodings and the signed bytes only.
+print("\n== payment.md Part 2 (section PW): wider-network messages and signatures")
+PW_SCOPE = hashlib.sha256(b"gazpacho test lobby PW").digest()
+PW_CHAN = hashlib.sha256(b"gazpacho test channel PW").digest()
+PW_HASH = hashlib.sha256(hashlib.sha256(b"gazpacho test preimage PW").digest()).digest()
+PW_QUOTE_ID = hashlib.sha256(b"gazpacho test quote id PW").digest()
+PW_SECRET = hashlib.sha256(b"gazpacho test payment secret PW").digest()
+PW_NODE = compressed(test_key("host node PW"))
+PW_INV_OUT = b"lntbs-test-invoice-out-not-valid-bolt11"
+PW_INV_IN = b"lntbs-test-hold-invoice-not-valid-bolt11"
+
+
+def pw_msg(kind, records):
+    """A channel message on the native carrier with the lobby scope (messages.md 14.1)."""
+    return u16(custom_type) + MAGIC + u16(kind) + PW_SCOPE + records
+
+
+# PW-3: the quote's signed bytes, widths fixed: 32 + 32 + 32 + 8 + 8 + 8 + 4 + 8 + 33 = 165
+q_amt_out, q_fee_lim, q_host_fee, q_budget, q_expiry = 50_000_000, 60_000, 50_000, 288, 1_800_000_000
+quote_signed = (PW_CHAN + PW_QUOTE_ID + PW_HASH + u64(q_amt_out) + u64(q_fee_lim) + u64(q_host_fee)
+                + u32(q_budget) + u64(q_expiry) + PW_NODE)
+assert len(quote_signed) == 165
+quote_digest = tagged_hash("gazpacho/ext-quote", quote_signed)
+quote_sig = schnorr_sign(quote_digest, host_sk, AUX)
+assert schnorr_verify(quote_digest, xonly(host_sk), quote_sig)
+show("PW-V1 ext-quote signed bytes", quote_signed)
+print("PW-V1 TH('gazpacho/ext-quote', ...) =", quote_digest.hex())
+show("PW-V1 quote_sig (host test key)", quote_sig)
+# refuse: the same signature over host_fee + 1
+HF = 32 + 32 + 32 + 8 + 8                     # host_fee's offset: bytes 112 to 120 (fix round 2, rev264b L-b2)
+bad = quote_signed[:HF] + u64(q_host_fee + 1) + quote_signed[HF + 8:]
+assert bad[HF:HF + 8] == u64(q_host_fee + 1) and len(bad) == 165
+assert not schnorr_verify(tagged_hash("gazpacho/ext-quote", bad), xonly(host_sk), quote_sig)
+print("PW-V1r (refuse): host_fee 50,001 msat under the same quote_sig: signature fails")
+
+# PW-12: the hold invoice's signed bytes: 32 + 32 + 8 + 8 + 2 + 33 + the invoice string,
+# last and unprefixed (its length is the rest of the bytes)
+i_amt, i_fee, i_cext = 30_000_000, 0, 84
+inv_signed = PW_CHAN + PW_HASH + u64(i_amt) + u64(i_fee) + u16(i_cext) + PW_NODE + PW_INV_IN
+assert len(inv_signed) == 115 + len(PW_INV_IN)
+inv_digest = tagged_hash("gazpacho/ext-invoice", inv_signed)
+inv_sig = schnorr_sign(inv_digest, host_sk, AUX)
+assert schnorr_verify(inv_digest, xonly(host_sk), inv_sig)
+show("PW-V2 ext-invoice signed bytes", inv_signed)
+print("PW-V2 TH('gazpacho/ext-invoice', ...) =", inv_digest.hex())
+show("PW-V2 invoice_sig (host test key)", inv_sig)
+bad = PW_CHAN + PW_HASH + u64(i_amt) + u64(i_fee) + u16(i_cext - 1) + PW_NODE + PW_INV_IN
+assert not schnorr_verify(tagged_hash("gazpacho/ext-invoice", bad), xonly(host_sk), inv_sig)
+print("PW-V2r (refuse): c_ext 83 under the same invoice_sig: signature fails")
+
+# The four kinds (messages.md 14.11)
+m1054 = pw_msg(1054, tlv([(2, PW_CHAN), (4, PW_INV_OUT), (6, u64(110_000))]))
+m1056 = pw_msg(1056, tlv([(2, PW_CHAN), (4, PW_HASH), (8, PW_QUOTE_ID), (10, u64(q_amt_out)),
+                          (12, u64(q_fee_lim)), (14, u64(q_host_fee)), (16, u32(q_budget)),
+                          (18, u64(q_expiry)), (20, PW_NODE), (22, quote_sig)]))
+m1056r = pw_msg(1056, tlv([(2, PW_CHAN), (4, PW_HASH), (6, u16(1))]))
+m1058 = pw_msg(1058, tlv([(2, PW_CHAN), (4, PW_HASH), (6, u64(i_amt)), (8, u32(3600)), (10, u16(58)),
+                          (12, PW_SECRET)]))
+m1060 = pw_msg(1060, tlv([(2, PW_CHAN), (4, PW_HASH), (8, PW_INV_IN), (10, u64(i_fee)), (12, u16(i_cext)),
+                          (14, PW_NODE), (16, inv_sig)]))
+for name, m in (("PW-V3 ext_quote_request (1054)", m1054), ("PW-V4 ext_quote (1056)", m1056),
+                ("PW-V4r ext_quote (1056), refusal 1 no route", m1056r),
+                ("PW-V5 ext_invoice_request (1058)", m1058), ("PW-V6 ext_invoice (1060)", m1060)):
+    show(name, m)
+print("\n== PW done")
+
+# ================================================================ section SOLO ===
+# spec/terms.md 4.2b, spec/exit.md 3.1a, 4.4a, spec/channel.md 2a, spec/safety-rule.md 3a
+# (job solospec, 2026-12-17; owner question 1, "okay, yes on 1"): the solo tree.
+# Every member's channel output sits directly on the last tree transaction of its
+# path; there is no leaf kickoff, leaf transaction, spare, kickoff payout or spare
+# payout. Written from the rules, independently of sections AC and AS and of the
+# C code: its own splitter, sizing, KeyAgg (checked against BIP 327's vector),
+# BIP 86 tweak, serialiser and txids. Checked here against job soloe1's measured
+# figures (E1, 2026-12-17) and docs/notes/solo-leaf.md's calculator.
+print("\n== SOLO: the solo tree (terms.md 4.2b): amounts, receipt floor, payouts, dates and bytes")
+
+SO_ANCHOR = 240
+SO_DUST = 546
+SO_P2A = bytes.fromhex("51024e73")
+
+
+def so_fee(rate, vsize):
+    """terms.md 4.2's one fee rule: ceil(rate x vsize / 1000), rate in sat/kvB."""
+    return -(-rate * vsize // 1000)
+
+
+def so_vsize(k):
+    """A version-3 transaction, one key-path input with a 64-byte signature,
+    k P2TR outputs and the P2A last."""
+    return 81 + 43 * k
+
+
+def so_P(rate):
+    """terms.md 4.4's payout reserve P(r), a one-member payout sized at 125 vB."""
+    return so_fee(rate, 125) + SO_ANCHOR
+
+
+def so_shape(levels, members, d=0):
+    """terms.md 4.2's split rule over a list of member indexes. A one-member
+    position under entry 3 is a channel output of its parent (the solo tree),
+    not a leaf pair. Returns ("chan", member, depth) or ("node", depth, kids)."""
+    a = levels[d] if d < len(levels) else levels[-1]
+    m = len(members)
+    if a == 3 and m == 1:
+        return ("chan", members[0], d)
+    if a == 3:
+        sizes = [m // 2, m - m // 2]
+    else:
+        if m <= a:
+            raise ValueError(f"{m} members at depth {d} under width {a}")
+        sizes, rem = [], m
+        for j in range(a):
+            if rem == 0:
+                break
+            cc = min(rem, -(-rem // (a - j)))
+            sizes.append(cc)
+            rem -= cc
+    kids, at = [], 0
+    for s in sizes:
+        kids.append(so_shape(levels, members[at:at + s], d + 1))
+        at += s
+    return ("node", d, kids)
+
+
+def so_need(t, c, rate):
+    """R_S: a channel needs exactly c; a node its outputs + fee(k) + anchor."""
+    if t[0] == "chan":
+        return c
+    kids = t[2]
+    return sum(so_need(k, c, rate) for k in kids) + so_fee(rate, so_vsize(len(kids))) + SO_ANCHOR
+
+
+def so_members(t):
+    return [t[1]] if t[0] == "chan" else sum((so_members(k) for k in t[2]), [])
+
+
+def so_depth(t):
+    return t[2] if t[0] == "chan" else max(so_depth(k) for k in t[2])
+
+
+def so_nodes(t):
+    return [] if t[0] == "chan" else [t] + sum((so_nodes(k) for k in t[2]), [])
+
+
+def so_import_min(n, rate):
+    """factory_build_tree's floor (terms.md 4.2), sized for leaf pairs."""
+    return 2 * (2 * n - 1) * (so_fee(rate, so_vsize(1)) + SO_ANCHOR) + 1092 * n
+
+
+def so_receipt_ok(shape_for, channel_sat, rate, n_lo, n_hi):
+    """terms.md 4.2b's receipt bound, for every member count n_lo..n_hi:
+    c <= the supply; c' = c - 546 - fee(1) - fee(2) - 480 >= 546 (the import's
+    capacity bound in the prefix check); R_S(root) >= the import's minimum
+    funding; R_S(root) <= the supply. False on any failure (fail closed)."""
+    c = channel_sat + so_P(rate)
+    if c > 2_100_000_000_000_000:
+        return False
+    c_prime = c - SO_DUST - so_fee(rate, so_vsize(1)) - so_fee(rate, so_vsize(2)) - 2 * SO_ANCHOR
+    if c_prime < SO_DUST:
+        return False
+    for n in range(n_lo, n_hi + 1):
+        need = so_need(so_shape(shape_for(n), list(range(n))), c, rate)
+        if need < so_import_min(n, rate) or need > 2_100_000_000_000_000:
+            return False
+    return True
+
+
+def so_t1_shape(n):
+    """T1's shape table: [3] up to 4 members, [4, 3] up to 16 (terms.md 11);
+    beyond it, the illustration shapes of solo-leaf.md: [4, 3] to 23, [4, 4, 3] to 64."""
+    return [3] if n <= 4 else [4, 3] if n <= 23 else [4, 4, 3]
+
+
+# --- SOLO-A: amounts, T1 at 0.1 sat/vB ---
+so_c = 100_000 + so_P(100)
+assert so_P(100) == 253 and so_c == 100_253
+SO_T14 = so_shape([3], [0, 1, 2, 3])
+assert so_need(SO_T14, so_c, 100) == 401_783                       # solo-leaf.md 5.1, E1
+assert so_need(so_shape([4, 3], list(range(23))), so_c, 100) == 2_310_968
+assert so_need(so_shape([4, 4, 3], list(range(64))), so_c, 100) == 6_429_858     # E1
+assert so_depth(SO_T14) == 2 and so_depth(so_shape([4, 4, 3], list(range(64)))) == 4
+for n in (3, 4, 5, 8, 16, 23, 64):
+    t = so_shape(so_t1_shape(n), list(range(n)))
+    assert sorted(so_members(t)) == list(range(n))                  # every member exactly once
+    for nd in so_nodes(t):                                          # input = outputs + fee + anchor
+        outs = [so_need(k, so_c, 100) for k in nd[2]]
+        assert so_need(nd, so_c, 100) == sum(outs) + so_fee(100, so_vsize(len(outs))) + SO_ANCHOR
+    print(f"  SOLO-A {n:2d} members, shape {so_t1_shape(n)}: funding {so_need(t, so_c, 100):,}, "
+          f"{len(so_nodes(t))} tree transactions, deepest channel at depth {so_depth(t)}, every channel output {so_c:,}")
+# The saving against spare rule 1 (section AS: 407,019 at T1-4): 1,309 per member.
+assert (407_019 - 401_783) // 4 == 1_309
+# The import's capacity-mode mapping used by the prefix check (E1): c' and stock 546.
+so_cprime = so_c - SO_DUST - so_fee(100, so_vsize(1)) - so_fee(100, so_vsize(2)) - 2 * SO_ANCHOR
+assert so_cprime == 99_197
+print(f"  SOLO-A prefix check mapping: c' = {so_cprime:,} with leaf stock 546; the import's output into each"
+      f" dropped leaf kickoff is then c' + 546 + 13 + 17 + 480 = {so_cprime + 546 + 13 + 17 + 480:,} = c")
+
+# --- SOLO-F: the receipt floor (E1's measurements, reproduced) ---
+SO_FLOOR = {(2, 100): 1_470, (4, 100): 1_532, (23, 100): 1_606, (64, 100): 1_630,
+            (2, 1000): 1_616, (4, 1000): 1_696, (23, 1000): 1_794, (64, 1000): 1_828,
+            (2, 10_000): 3_087, (4, 10_000): 3_350, (23, 10_000): 3_696, (64, 10_000): 3_827}
+SO_FLOOR_SHAPE = {2: [3], 4: [3], 23: [4, 3], 64: [4, 4, 3]}
+for (n, rate), low in SO_FLOOR.items():
+    lv = SO_FLOOR_SHAPE[n]
+    ok = lambda cs: so_receipt_ok(lambda _n: lv, cs, rate, n, n)
+    assert ok(low) and not ok(low - 1), (n, rate, low)
+print("  SOLO-F lowest channel_sat a single member count accepts (refused one sat below), E1's measurements:")
+for rate in (100, 1000, 10_000):
+    print(f"    {rate:>6} sat/kvB: " + ", ".join(f"{n} members {SO_FLOOR[(n, rate)]:,}" for n in (2, 4, 23, 64)))
+# The vectors of terms.md 4.2b: a lobby is judged over every count up to target.
+assert so_receipt_ok(so_t1_shape, 1_532, 100, 3, 4) and not so_receipt_ok(so_t1_shape, 1_531, 100, 3, 4)
+assert so_receipt_ok(so_t1_shape, 3_350, 10_000, 3, 4) and not so_receipt_ok(so_t1_shape, 3_349, 10_000, 3, 4)
+assert so_receipt_ok(lambda _n: [4, 4, 3], 1_630, 100, 64, 64) and not so_receipt_ok(lambda _n: [4, 4, 3], 1_629, 100, 64, 64)
+assert not so_receipt_ok(so_t1_shape, 100_000, 1_000_000, 3, 4)          # term 32's maximum
+assert so_receipt_ok(so_t1_shape, 100_000, 100, 3, 16)                   # T1 itself
+def so_maxrate(lv, n, channel_sat=100_000):
+    """The highest rate one member count accepts. Acceptance is NOT monotone in the
+    rate (the ceilings in fee(.) leave isolated refused rates, revssa L1), so this search
+    only finds a candidate; the exact scan below fixes the top and the gaps."""
+    lo, hi = 100, 1_000_000
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if so_receipt_ok(lambda _n: lv, channel_sat, mid, n, n):
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
+
+
+so_hi4, so_hi64 = so_maxrate([3], 4), so_maxrate([4, 4, 3], 64)
+assert (so_hi4, so_hi64) == (535_983, 442_991)                           # solo-leaf.md 6.1: about 536 and 443 sat/vB
+# Exact scan of every rate in the 20,000 sat/kvB below the top and 2,000 above: the
+# refused rates there are exactly these gaps (the check is evaluated at the terms' rate
+# exactly, never interpolated; terms.md 4.2b).
+SO_GAPS = {4: ([3], so_hi4, [535_976]), 64: ([4, 4, 3], so_hi64, [442_984])}
+for n_, (lv_, hi_, gaps_) in SO_GAPS.items():
+    refused = [r for r in range(hi_ - 20_000, hi_ + 2_001)
+               if not so_receipt_ok(lambda _n: lv_, 100_000, r, n_, n_)]
+    assert [r for r in refused if r <= hi_] == gaps_, (n_, refused[:5])
+    assert all(r > hi_ for r in refused if r not in gaps_)
+print("  SOLO-F vectors: T1 shapes, target 4: channel_sat 1,531 refused, 1,532 accepted (0.1 sat/vB);"
+      " 3,349 refused, 3,350 accepted (10 sat/vB); [4,4,3] at 64: 1,629 refused, 1,630 accepted;"
+      f" channel_sat 100,000 at 1,000,000 sat/kvB refused; accepted up to {so_hi4:,} sat/kvB at 4 members"
+      f" and {so_hi64:,} at 64; not monotone: {SO_GAPS[4][2][0]:,} and {SO_GAPS[64][2][0]:,} are refused below those tops")
+
+
+# --- SOLO-P: the payouts of a solo tree ---
+def so_split(amount_in, vsize, caps):
+    """A payout's or the distribution's outputs: each member its payout capacity
+    plus an equal share of the rest. Returns (outputs, remainder)."""
+    rest = amount_in - so_fee(RATE_SO, vsize) - SO_ANCHOR - sum(caps)
+    assert rest >= 0
+    share = rest // len(caps)
+    return [cp + share for cp in caps], rest - share * len(caps)
+
+
+RATE_SO = 100
+so_fund = so_need(SO_T14, so_c, RATE_SO)
+dist, drem = so_split(so_fund, so_vsize(4), [so_c] * 4)
+dist[0] += drem                                    # the distribution: remainder to the first member
+assert dist == [100_380, 100_379, 100_379, 100_379]
+g1, g1rem = so_split(so_need(SO_T14[2][0], so_c, RATE_SO), so_vsize(2), [so_c] * 2)
+assert g1 == [100_253, 100_253] and g1rem == 0      # a tree payout: remainder to its fee
+chpay = so_c - so_fee(RATE_SO, so_vsize(1)) - SO_ANCHOR
+assert chpay == 100_000
+# Signing items: tree transactions + distribution + one payout per node output + one per channel.
+def so_items(t):
+    nodes = so_nodes(t)
+    node_outs = sum(1 for nd in nodes for k in nd[2] if k[0] == "node") + 1   # + the funding's distribution
+    return len(nodes) + node_outs + len(so_members(t))
+assert so_items(SO_T14) == 10
+assert so_items(so_shape([4, 3], list(range(23)))) == 63 and so_items(so_shape([4, 4, 3], list(range(64)))) == 170
+print(f"  SOLO-P T1-4 at E: distribution {dist} (253 vB); root output's payout {g1} (167 vB);"
+      f" channel payout {chpay:,} (124 vB); signing items 10 (23 members: 63; 64: 170)")
+# The payout invariant (exit.md 3.1): each payout pays each member under it at least
+# what every later state pays it at E: 100,380 >= 100,253 >= 100,000, nothing on a leaf pair.
+assert min(dist) >= max(g1) >= chpay
+
+
+# --- SOLO-D: dates (signet constants, exit.md 4.3) ---
+SO_B, SO_A, SO_M, SO_MH = 3, 6, 14, 8
+def so_dates(d):
+    n = d + 1                                       # d tree transactions on the path, then the commitment
+    return {"n": n, "allowance": (n + 1) * SO_A + (SO_B - 1) + SO_M,
+            "force_by_whole_path": (SO_B - 1) + n * SO_A + SO_MH,
+            "placement": (SO_B - 1) + (d + 1) * SO_A + SO_MH,
+            "x_lower": (SO_B - 1) + (d + 1) * SO_A + SO_M}
+assert so_dates(2) == {"n": 3, "allowance": 40, "force_by_whole_path": 28, "placement": 28, "x_lower": 34}
+assert so_dates(4)["allowance"] == 52 and so_dates(4)["placement"] == 40
+assert so_dates(1)["force_by_whole_path"] == 22
+for d in (1, 2, 3, 4):
+    print(f"  SOLO-D depth {d}: path n = {so_dates(d)['n']}, min_final_cltv_delta >= {so_dates(d)['allowance']},"
+          f" host_force_by = E - {so_dates(d)['force_by_whole_path']} (whole path missing), placement E - E_wd >="
+          f" {so_dates(d)['placement']}, record 24 lower bound X = {so_dates(d)['x_lower']}")
+
+
+# --- SOLO-C: the coinless member's end-date costs (exit.md 5.10; terms.md 4.2a's formulas) ---
+def so_bump(r, v):
+    if so_fee(RATE_SO, v) + SO_ANCHOR >= -(-r * (v + 65) // 1000):
+        return 0
+    return max(0, so_fee(r, v + 111) - so_fee(RATE_SO, v))
+
+
+def so_cfactory(t, r, channel_sat=100_000):
+    """C_factory: over every stop of every member's path, the bump of what it
+    sends there less that payout's surplus above channel_sat, counted as if it
+    bumped alone; the largest over members."""
+    n = len(so_members(t))
+    fund = so_need(t, so_c, RATE_SO)
+    d_out, d_rem = so_split(fund, so_vsize(n), [so_c] * n)
+    d_out[0] += d_rem
+    worst = 0
+    for m in range(n):
+        stops = [(so_vsize(n), d_out[m])]
+        def walk(nd):
+            for k in nd[2]:
+                if m in so_members(k):
+                    if k[0] == "chan":
+                        stops.append((so_vsize(1), chpay))
+                    else:
+                        caps = [so_c] * len(so_members(k))
+                        outs, _ = so_split(so_need(k, so_c, RATE_SO), so_vsize(len(caps)), caps)
+                        stops.append((so_vsize(len(caps)), outs[so_members(k).index(m)]))
+                        walk(k)
+        walk(t)
+        worst = max(worst, max(max(0, so_bump(r, v) - (pay - channel_sat)) for v, pay in stops))
+    return worst
+
+
+SO_CF = {4: ([3], (0, 3_235, 17_795, 72_395)), 23: ([4, 3], (613, 11_242, 58_482, 235_632)),
+         64: ([4, 4, 3], (2_202, 28_698, 146_458, 588_058))}
+for n, (lv, want) in SO_CF.items():
+    got = tuple(so_cfactory(so_shape(lv, list(range(n))), r) for r in (1000, 10_000, 50_000, 200_000))
+    assert got == want, (n, got)
+    print(f"  SOLO-C {n} members: C_factory at 1 / 10 / 50 / 200 sat/vB = " + " / ".join(f"{x:,}" for x in got))
+so_cleaf = tuple(so_bump(r, so_vsize(1)) for r in (1000, 10_000, 50_000, 200_000))
+assert so_cleaf == (0, 2_337, 11_737, 46_987)
+so_path = tuple(sum(so_bump(r, so_vsize(2)) for _ in range(2)) for r in (1000, 10_000, 50_000, 200_000))
+assert so_path == (0, 5_526, 27_766, 111_166)
+SO_COMMIT_SWEEP = (137, 4_680, 24_800, 100_250)       # channel.md 6.4 (T's C_leave less its path, section AC)
+assert tuple(a + b for a, b in zip(so_path, SO_COMMIT_SWEEP)) == (137, 10_206, 52_566, 211_416)
+print(f"  SOLO-C C_leaf {so_cleaf}; T1-4 whole path {so_path}; C_leave with the commitment and sweep"
+      " 137 / 10,206 / 52,566 / 211,416")
+
+
+# --- SOLO-K: BIP 327 KeyAgg and BIP 86, for the byte vectors ---
+def so_cpoint(b33):
+    pt = lift_x(int.from_bytes(b33[1:], "big"))
+    return pt if b33[0] == 2 else (pt[0], P - pt[1])
+
+
+def so_keyagg(pks):
+    """BIP 327 KeyAgg of 33-byte keys, in the given order (no sorting)."""
+    L = tagged_hash("KeyAgg list", b"".join(pks))
+    second = next((pk for pk in pks[1:] if pk != pks[0]), b"\x00" * 33)
+    q = None
+    for pk in pks:
+        a = 1 if pk == second else int.from_bytes(tagged_hash("KeyAgg coefficient", L + pk), "big") % N
+        q = point_add(q, point_mul(so_cpoint(pk), a))
+    return q
+
+
+def so_p2tr_bip86(pks):
+    """OP_1 <Q>: the BIP 86 key (no script tree) of KeyAgg(pks)."""
+    q = so_keyagg(pks)
+    p = lift_x(q[0])
+    t = int.from_bytes(tagged_hash("TapTweak", q[0].to_bytes(32, "big")), "big") % N
+    return bytes([0x51, 0x20]) + point_add(p, point_mul(G, t))[0].to_bytes(32, "big")
+
+
+_X1 = bytes.fromhex("02F9308A019258C31049344F85F89D5229B531C845836F99B08601F113BCE036F9")
+_X2 = bytes.fromhex("03DFF1D77F2A671C5F36183726DB2341BE58FEAE1DA2DECED843240F7B502BA659")
+_X3 = bytes.fromhex("023590A94E768F8E1815C2F24B4D80A8E3149316C3518CE7B7AD338368D038CA66")
+assert so_keyagg([_X1, _X2, _X3])[0].to_bytes(32, "big").hex().upper() == \
+    "90539EEDE565F5D054F32CC0C220126889ED1E5D193BAF15AEF344FE59D4610C"          # BIP 327 key_agg vector 1
+
+
+def so_le(x, n):
+    return x.to_bytes(n, "little")
+
+
+def so_tx(prev_txid_internal, vout, nseq, outs, locktime):
+    """Version 3, one input, empty scriptSig; outs = [(amount, script)], P2A included."""
+    b = so_le(3, 4) + b"\x01" + prev_txid_internal + so_le(vout, 4) + b"\x00" + so_le(nseq, 4)
+    b += bytes([len(outs)]) + b"".join(so_le(a, 8) + bytes([len(s)]) + s for a, s in outs)
+    return b + so_le(locktime, 4)
+
+
+def so_txid(raw):
+    return hashlib.sha256(hashlib.sha256(raw).digest()).digest()
+
+
+# --- SOLO-X: T1-4 at 0.1 sat/vB, bytes and txids (test keys, never for coins) ---
+so_host = compressed(test_key("host"))
+so_mem = [compressed(test_key(f"solo member {i} factory")) for i in range(1, 5)]
+so_pay = [bytes([0x51, 0x20]) + xonly(test_key(f"solo member {i} payout")) for i in range(1, 5)]
+so_fund_txid = hashlib.sha256(b"gazpacho test solo funding").digest()   # internal order, output 0
+SO_E = 300_000
+so_fund_spk = so_p2tr_bip86([so_host] + so_mem)
+
+
+def so_spk(members):
+    return so_p2tr_bip86([so_host] + [so_mem[i] for i in members])
+
+
+so_out = {}
+
+
+def so_emit(t, prev, vout, label):
+    """Every tree transaction of t, top-down: nSequence 1, lock time 0."""
+    outs = [(so_need(k, so_c, RATE_SO), so_spk(so_members(k))) for k in t[2]] + [(SO_ANCHOR, SO_P2A)]
+    raw = so_tx(prev, vout, 1, outs, 0)
+    assert len(raw) == 64 + 43 * len(t[2])                       # 81 + 43k vB once signed
+    assert so_need(t, so_c, RATE_SO) - sum(a for a, _ in outs) == so_fee(RATE_SO, so_vsize(len(t[2])))
+    so_out[label] = raw
+    txid = so_txid(raw)
+    for j, k in enumerate(t[2]):
+        if k[0] == "node":
+            so_emit(k, txid, j, label + f".{j}")
+
+
+so_emit(SO_T14, so_fund_txid, 0, "N")
+for i, m in enumerate(so_mem):
+    assert so_spk([i]) == so_p2tr_bip86([so_host, m])            # channel.md CN-2: KeyAgg(host, member)
+assert so_spk([0, 1, 2, 3]) == so_fund_spk
+nA = so_txid(so_out["N.0"])
+so_out["dist"] = so_tx(so_fund_txid, 0, 0xFFFFFFFE, [(a, so_pay[i]) for i, a in enumerate(dist)] + [(SO_ANCHOR, SO_P2A)], SO_E)
+so_out["payout N:0"] = so_tx(so_txid(so_out["N"]), 0, 1, [(g1[0], so_pay[0]), (g1[1], so_pay[1]), (SO_ANCHOR, SO_P2A)], SO_E)
+so_out["channel payout m1"] = so_tx(nA, 0, 1, [(chpay, so_pay[0]), (SO_ANCHOR, SO_P2A)], SO_E)
+print("  SOLO-X T1-4, R = 100 sat/kvB, E = 300,000, funding outpoint (sha256('gazpacho test solo funding'), 0),"
+      " keys test_key('host') and test_key('solo member i factory'), payout scripts 51 20 x(test_key('solo member i payout'))")
+show("SOLO-X funding script (KeyAgg host, m1..m4, BIP 86)", so_fund_spk)
+show("SOLO-X channel script m1 (KeyAgg host, m1, BIP 86)", so_spk([0]))
+for label in ("N", "N.0", "N.1", "dist", "payout N:0", "channel payout m1"):
+    show(f"SOLO-X {label} (unsigned)", so_out[label])
+    print(f"SOLO-X {label} txid =", so_txid(so_out[label])[::-1].hex())
+print("  N is the root; N.0 holds m1 and m2's channels at outputs 0 and 1; N.1 m3's and m4's."
+      " The channel outpoint of m1 is (txid of N.0, 0), of m2 (N.0, 1), of m3 (N.1, 0), of m4 (N.1, 1).")
+
+
+# --- SOLO-R: the reservations for shared slots leave every all-solo byte unchanged ---
+# A builder with reservations 2 (child kinds node, channel, stock), 3 (output order:
+# a group's channels in member order, then its stock, P2A last), 4 (payout capacity
+# = channel + floor(stock / K) for each stock under the output), 6 (the stock key,
+# a key of its own per member) and 10 (a group inside one last node, contiguous)
+# in place. With no group it must give section SOLO-X's bytes exactly; with #297's
+# M4 it must give #297's figures (job soloe2 reproduced them with its own builder).
+def so_slot_need(t, groups):
+    """(amount needed, payout capacity per member) for a subtree under groups."""
+    if t[0] == "chan":
+        return so_c, {t[1]: so_c}
+    outs, caps = so_slot_outputs(t, groups)
+    return sum(a for a, _ in outs) + so_fee(RATE_SO, so_vsize(len(outs))) + SO_ANCHOR, caps
+
+
+def so_slot_outputs(t, groups):
+    """A node's P2TR outputs [(amount, script)] and its members' payout capacities."""
+    outs, caps = [], {}
+    chans_here = [k[1] for k in t[2] if k[0] == "chan"]
+    for k in t[2]:
+        need, kc = so_slot_need(k, groups)
+        outs.append((need, so_spk(so_members(k))))
+        caps.update(kc)
+        if k[0] != "chan":
+            continue
+        for g, stock in groups:
+            if k[1] == g[-1]:
+                pos = [chans_here.index(x) if x in chans_here else -1 for x in g]
+                if -1 in pos or pos != list(range(pos[0], pos[0] + len(g))):
+                    raise ValueError(f"group {g} is not contiguous inside one last node")
+                stock_spk = so_p2tr_bip86([so_host] + [compressed(test_key(f"solo member {x + 1} stock")) for x in g])
+                outs.append((stock, stock_spk))
+                for x in g:
+                    caps[x] += stock // len(g)
+    return outs, caps
+
+
+def so_slot_emit(t, prev, vout, label, groups, acc):
+    outs, _ = so_slot_outputs(t, groups)
+    raw = so_tx(prev, vout, 1, outs + [(SO_ANCHOR, SO_P2A)], 0)
+    acc[label] = raw
+    for j, k in enumerate([k for k in t[2]]):
+        if k[0] == "node":
+            so_slot_emit(k, so_txid(raw), j, label + f".{j}", groups, acc)
+
+
+so_r = {}
+so_slot_emit(SO_T14, so_fund_txid, 0, "N", [], so_r)
+assert so_r == {k: v for k, v in so_out.items() if k.startswith("N")}      # every all-solo tree byte unchanged
+assert so_slot_need(SO_T14, [])[0] == 401_783
+assert so_slot_need(SO_T14, [])[1] == {m: so_c for m in range(4)}          # payout capacity = the channel output
+m4_need, m4_caps = so_slot_need(SO_T14, [((0, 1), 200_000)])
+assert m4_need == 601_787                                                    # #297 section 2, E2
+assert so_slot_need(SO_T14[2][0], [((0, 1), 200_000)])[0] == 400_767       # the output into N_AB
+nab_pay, _ = so_split(400_767, so_vsize(2), [m4_caps[0], m4_caps[1]])
+assert nab_pay == [200_255, 200_255]                                         # #297: the G1 payout under reservation 4
+assert (200_000 - so_fee(RATE_SO, so_vsize(2)) - SO_ANCHOR) // 2 == 99_871  # #297: the stock's payout
+for bad in ([((1, 2), 50_000)], [((0, 2), 50_000)]):                       # across two nodes; not contiguous
+    try:
+        so_slot_need(SO_T14, bad)
+        raise AssertionError("must be refused")
+    except ValueError:
+        pass
+print("  SOLO-R with reservations 2, 3, 4, 6 and 10 in place and no group: the root and both last nodes are"
+      " byte for byte SOLO-X's, payout capacity is the channel output; #297's M4 (m1 and m2 sharing a"
+      " 200,000 stock): funding 601,787, output into N_AB 400,767, its payout 200,255 each, stock payout 99,871;"
+      " a group across two last nodes, or not contiguous, is refused")
+# --- SOLO-RT: what moves with the prepaid rate R (exit.md 6.4a, "R stays a term") ---
+# Every figure above is T1's, at R = 100 sat/kvB. Job claimsafe studies a higher R; these are the
+# same T1-4 figures at R = 1,000 and 10,000 sat/kvB. The anchor (240) and dust (546) do not move;
+# neither do TRUC's limits behind the free hold (1,000-vB child, 1,167-vB pin package).
+def so_split_at(R, amount_in, vsize, caps):
+    rest = amount_in - so_fee(R, vsize) - SO_ANCHOR - sum(caps)
+    assert rest >= 0
+    share = rest // len(caps)
+    return [cp + share for cp in caps], rest - share * len(caps)
+
+
+def so_bump_at(R, r, v):
+    """o(r) for a payout of v vB prepaid at R: 0 while its anchor alone reaches r."""
+    if so_fee(R, v) + SO_ANCHOR >= -(-r * (v + 65) // 1000):
+        return 0
+    return max(0, so_fee(r, v + 111) - so_fee(R, v))
+
+
+def so_reach(R, v):
+    """The highest market rate (sat/kvB) at which the payout needs its anchor only."""
+    r = 0
+    while so_bump_at(R, r + 1, v) == 0:
+        r += 1
+    return r
+
+
+def so_at_rate(R):
+    c = 100_000 + so_P(R)
+    fund = so_need(SO_T14, c, R)
+    d, drem = so_split_at(R, fund, so_vsize(4), [c] * 4)
+    d[0] += drem
+    g, grem = so_split_at(R, so_need(SO_T14[2][0], c, R), so_vsize(2), [c] * 2)
+    ch = c - so_fee(R, so_vsize(1)) - SO_ANCHOR
+    return {"c": c, "funding": fund, "dist": d, "tree_payout": g[0], "tree_rem": grem, "channel_payout": ch,
+            "reach_tree": so_reach(R, so_vsize(2)), "reach_channel": so_reach(R, so_vsize(1)),
+            "ceiling_tree": g[0] // 4, "ceiling_channel": ch // 4, "o_channel_at_10": so_bump_at(R, 10_000, so_vsize(1))}
+
+
+SO_RT = {100: {"c": 100_253, "funding": 401_783, "dist": [100_380, 100_379, 100_379, 100_379],
+               "tree_payout": 100_253, "tree_rem": 0, "channel_payout": 100_000, "reach_tree": 1_107,
+               "reach_channel": 1_338, "ceiling_tree": 25_063, "ceiling_channel": 25_000, "o_channel_at_10": 2_337},
+         1_000: {"c": 100_365, "funding": 402_681, "dist": [100_547] * 4, "tree_payout": 100_365,
+                 "tree_rem": 0, "channel_payout": 100_001, "reach_tree": 1_754, "reach_channel": 1_925,
+                 "ceiling_tree": 25_091, "ceiling_channel": 25_000, "o_channel_at_10": 2_226},
+         10_000: {"c": 101_490, "funding": 411_690, "dist": [102_230] * 4, "tree_payout": 101_490,
+                  "tree_rem": 0, "channel_payout": 100_010, "reach_tree": 8_232, "reach_channel": 7_830,
+                  "ceiling_tree": 25_372, "ceiling_channel": 25_002, "o_channel_at_10": 1_110}}
+for R, want in SO_RT.items():
+    got = so_at_rate(R)
+    assert got == want, (R, got)
+    assert got["channel_payout"] >= 100_000 and min(got["dist"]) >= got["tree_payout"] >= got["channel_payout"]
+    print(f"  SOLO-RT R = {R:,} sat/kvB, T1-4: c {got['c']:,}, funding {got['funding']:,}, distribution"
+          f" {got['dist']}, tree payout {got['tree_payout']:,}, channel payout {got['channel_payout']:,};"
+          f" anchor alone reaches {got['reach_tree']:,} (tree payout) and {got['reach_channel']:,} (channel"
+          f" payout) sat/kvB; 25% of the member's output: tree payout {got['ceiling_tree']:,}, channel payout"
+          f" {got['ceiling_channel']:,}; o at 10 sat/vB on the channel payout"
+          f" {got['o_channel_at_10']:,}")
+assert so_at_rate(RATE_SO)["funding"] == so_fund                 # the T1 figures above are R = 100's row
+
+# D-solospec-13's owner question (SOLO-TREE.md 5): o at 2 and 20 sat/vB, T1-4 at R = 100.
+SO_Q13 = {(2_000, 1): 457, (20_000, 1): 4_687, (2_000, 2): 539, (20_000, 2): 5_543}
+for (r_, k_), want in SO_Q13.items():
+    assert so_bump_at(100, r_, so_vsize(k_)) == want, (r_, k_)
+print("  SOLO-Q13 o on the channel payout 457 at 2 sat/vB, 4,687 at 20; on a tree payout 539 and 5,543")
+print("== SOLO done")

@@ -111,12 +111,23 @@ static void print_txid(const uint8_t txid[32])
     for (int j = 31; j >= 0; j--) printf("%02x", txid[j]);
 }
 
+/* The spare rule of the factory this driver builds (terms.md 4.2a): 0, the
+ * half split of a design-2 factory saved before rule 1, unless the
+ * environment names rule 1 (GZ_TEST_SPARE_RULE=1, the host's builder since
+ * B0-3; d2_hostgone_regtest.py --rule 1). A test driver's switch, never the
+ * node's: the node reads the rule from the saved proposal's record 52. */
+static uint8_t RULE;
+
 static int params_for(uint32_t n, uint64_t rate, gz_tree_params_t *p)
 {
     gz_terms_outer_t t;
+    const char *r = getenv("GZ_TEST_SPARE_RULE");
     t1_terms(&t);
     t.target = 16;
     t.tree_feerate = (uint32_t)rate;
+    RULE = r && strcmp(r, "1") == 0 ? GZ_TREE_SPARE_RULE_1 : GZ_TREE_SPARE_RULE_0;
+    if (RULE == GZ_TREE_SPARE_RULE_1)   /* R1(root): every channel c, every spare S_min(R), bottom-up */
+        return gz_tree_params_rule(&t, n, GZ_TREE_PROFILE_D2, RULE, p) == GZ_TREE_P_OK;
     if (gz_tree_params(&t, n, p) != GZ_TREE_P_OK) return 0;
     return gz_tree_requirement(p->levels, p->n_levels, n, t.channel_sat + gz_tree_payout_reserve(rate), rate,
                                &p->funding_amount);
@@ -649,6 +660,8 @@ int main(int argc, char **argv)
     in.lstock_csv = 144;
     in.funding_script[0] = 0x51; in.funding_script[1] = 0x20;
     memcpy(in.funding_script + 2, out_key, 32);
+    in.spare_rule = RULE;
+    in.capacity = p.capacity;
     if (in.funding_amount != p.funding_amount) { fprintf(stderr, "not the D2 funding\n"); return 1; }
     if (gz_tree_build(&in, &cr, &TREE) != GZ_TREE_B_OK) { fprintf(stderr, "the rules refuse the tree\n"); return 1; }
     for (uint32_t i = 0; i < TREE.n_nodes; i++) {

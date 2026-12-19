@@ -9,8 +9,8 @@ usage:
 SRC is a checkout; each BUILD is a configured CMake build directory of its own
 copy of SRC (one per parallel worker: the copy is given as BUILD/../src).
 Every variant is written into a worker's copy, the engine's tests (test_signing,
-its white-box and vector tests, and test_close_round for the cooperative
-close's round, purpose 4) are rebuilt and run, and the original is put back. A
+its white-box and vector tests, test_close_round for the cooperative
+close's round, purpose 4, and test_signing_wide, the engine at 65 participants) are rebuilt and run, and the original is put back. A
 variant that does not compile is reported apart. Wrong versions live only
 here, never in the library.
 
@@ -30,8 +30,8 @@ RULES = {
     "H11_MEMBER": ("if (!shares_input((const uint8_t (*)[36])o->fin, o->n_fin, r)) return 1;", "(void)o;"),
     "H11_EXPOSED": ("if (!shares_input((const uint8_t (*)[36])x->fin, x->n_fin, r)) return 1;", "(void)x;"),
     "ACKED_ABORT_RETRY": ("report_of(e, GZ_SIGN_OUTCOME_RETRY, r->def.outer_digest, r->check_id, r->attempt, r, 1, em);", "{}"),
-    "S2_ONE_NONCE": ("if (s < 0 || r->secnonce_serial[i] || (r->have_nonce[i] >> s & 1u)) return 0;", "if (s < 0) return 0;"),
-    "S2_ONE_PARTIAL": ("if (s < 0 || !r->secnonce_serial[i] || (r->have_psig[i] >> s & 1u)) return 0;", "if (s < 0) return 0;"),
+    "S2_ONE_NONCE": ("if (s < 0 || r->secnonce_serial[i] || slot_has(r, i, s, GZ_SIGN_SLOT_NONCE)) return 0;", "if (s < 0) return 0;"),
+    "S2_ONE_PARTIAL": ("if (s < 0 || !r->secnonce_serial[i] || slot_has(r, i, s, GZ_SIGN_SLOT_PSIG)) return 0;", "if (s < 0) return 0;"),
     "S2_PARTIAL_NEEDS_SECRET": ("if (s < 0 || !r->secnonce_serial[i] ||", "if (s < 0 ||"),   # review B, L5
     "S3_RESEND_SAVED": ("send_host(em, r, r->nonces_msg, r->nonces_len);", "{}"),
     "S4_FRESH_ID": ("gz_sign_sha256_write(&s, host_random, 32);", "(void)host_random;"),
@@ -39,10 +39,10 @@ RULES = {
     "RESTART_ANSWERS_ABORT": ("member_fail(e, r, GZ_SIGN_WHY_RESTARTED, &em);", "member_begin_tier(e, r, r->tier, &em);"),
     "ABORT_ONLY_BEFORE_PARTIAL": ("if (!r->ever_partial) {", "if (1) {"),
     "SIGNED_NEVER_ABORTED": ("r->state = GZ_SIGN_ROUND_UNFINISHED;", "r->state = GZ_SIGN_ROUND_ABORTED;"),
-    "NONCE_SIG_COVERS_ITEM": ("gz_rmsg_nonce_hash(r->id, it->tier, (uint32_t)i, r->nonce[i][s], d);", "gz_rmsg_nonce_hash(r->id, 0, 0, r->nonce[i][s], d);"),
+    "NONCE_SIG_COVERS_ITEM": ("gz_rmsg_nonce_hash(r->id, it->tier, (uint32_t)i, r->nonce[SLOT(r, i, s)], d);", "gz_rmsg_nonce_hash(r->id, 0, 0, r->nonce[SLOT(r, i, s)], d);"),
     "CHECK_NONCE_SIGS": ("if (!verify33(e, r->def.participants[it->signers[s]].contribution_key, nd, sig)) {", "if ((void)nd, (void)sig, 0) {"),
-    "SLOT_NONCE": ("if (r->have_nonce[i] >> s & 1u) {", "if (0) {"),
-    "SLOT_PSIG": ("if (r->have_psig[i] >> s & 1u) {", "if (0) {"),
+    "SLOT_NONCE": ("if (slot_has(r, (int)i, s, GZ_SIGN_SLOT_NONCE)) {", "if (0) {"),
+    "SLOT_PSIG": ("if (slot_has(r, (int)i, s, GZ_SIGN_SLOT_PSIG)) {", "if (0) {"),
     "PARSE_NONCE_FIRST": ("!secp256k1_musig_pubnonce_parse(e->cfg.ctx, &pn, nonce)) {", "((void)pn, 0)) {"),
     "PARSE_PSIG_FIRST": ("!secp256k1_musig_partial_sig_parse(e->cfg.ctx, &ps, p + 4) ||", ""),
     "VERIFY_PARTIAL": ("!secp256k1_musig_partial_sig_verify(e->cfg.ctx, &ps, &pn, &pk, &r->cache[i], &r->session[i])) {", "0) {"),
@@ -90,14 +90,14 @@ RULES = {
     "FUNDING_MATCH": ("if (it->spent_amount != d->funding_amount || !same(it->spent_script, d->funding_script, 34)) return GZ_SIGN_WHY_INVALID_ROUND;", ""),
     "HOST_SIG": ("if (!verify33(e, pr->p.participants[0].contribution_key, d32, pr->sig)) return GZ_SIGN_WHY_BAD_HOST_SIG;", ""),
     "FUNDING_TX": ("if (!same(d32, pr->p.funding_txid, 32) ||", "if (0 ||"),
-    "NO_UNSET_SLOT": ("if (r->have_nonce[i] != all_bits(it)) return 0;", ""),
+    "NO_UNSET_SLOT": ("if (!slots_full(r, i, GZ_SIGN_SLOT_NONCE)) return 0;", ""),
     # review A: F2 (refused identifiers beyond the exact list), F3 (eviction order), F1 (failed until a start)
     "KNOWN_FILTER": ("for (int k = 0; k < GZ_SIGN_KNOWN_FILTER_K; k++)", "for (int k = 0; k < GZ_SIGN_KNOWN_FILTER_K; k++) if (k >= 0) return 0; else"),
     "EVICT_SETTLED_FIRST": ("settled(r) > settled(best) ||", "0 ||"),
     "FAIL_ON_ERROR": ("e->failed = 1;", "(void)0;"),
     # review A: F7 (C1: the root needs everyone), F4 (who a member's abort blames)
     "C1_ROOT_ALL": ("if (it->n_signers != d->n_participants) return GZ_SIGN_WHY_INVALID_ROUND;", ""),
-    "BLAME_FALSE_SUPERSEDED": ("return bit(j);", "return 0;"),
+    "BLAME_FALSE_SUPERSEDED": ("return gz_pset_one(j);", "return none();"),
     # review A: F1 (the C7 set follows the save), F2 (room, never dropped), F3 (rounds that left memory)
     "C7_AFTER_SAVE": ("if (em->st == GZ_OK && !add_exposure(", "if (!add_exposure("),
     "EXPOSURE_ROOM": ("if (!exposure_room(e, r)) return GZ_SIGN_WHY_CAPACITY;", ""),
@@ -112,7 +112,7 @@ RULES = {
     "REPLAY_SUPERSEDES": ("{ o->state = GZ_SIGN_ROUND_UNFINISHED; o->why = GZ_SIGN_WHY_SUPERSEDED; }", "{ }"),
     # review B: B3 and B4 (blame), B9 (resends)
     "EXCUSE_ONLY_RELEASED": ("may_have_released(o, o->why) &&", ""),
-    "BLAME_EARLY_DEADLINE": ("if (reason == 4) return bit(j);", "if (reason == 4) return 0;"),
+    "BLAME_EARLY_DEADLINE": ("if (reason == 4) return gz_pset_one(j);", "if (reason == 4) return none();"),
     "NONCE_MARGIN": ("if (!e->cfg.host) t += e->cfg.deadline_ticks;", ""),
     "NONCE_DUE_FROM_PROPOSAL": ("(psigs ? e->cfg.deadline_ticks : r->nonce_ticks)", "e->cfg.deadline_ticks"),
     "ANSWER_RATE": ("if (r->status_tick[j] &&", "if (0 &&"),
@@ -172,6 +172,33 @@ RULES = {
     # see. tests/node/mutants.txt swallowed-funding-flag-gone (the same text) is killed by test_node_lobby, so this
     # rule shows SURVIVOR in a signing run by design.
     "SWALLOWED_FUNDING_FLAG": ("if (r->reported) e->acked_unreported = 1;", "(void)0;"),
+    # Slice 2b piece 2 (SIGNING-64.md 7.2, 8.1 E-65): each ceiling one past (review A of #275, R2 to R4)
+    "ITEMS_CEILING": ("d->n_items > GZ_SIGN_MAX_ITEMS)", "d->n_items > GZ_SIGN_MAX_ITEMS + 1)"),
+    "BEGIN_PARTICIPANTS_CEILING": ("b->p->n_participants > GZ_SIGN_MAX_PARTICIPANTS ||", "b->p->n_participants > GZ_SIGN_MAX_PARTICIPANTS + 1 ||"),
+    "BUILT_ITEMS_CAP": ("if (d->n_items > GZ_SIGN_MAX_ITEMS) return GZ_SIGN_WHY_CAPACITY;", "{}"),
+    # Slice 2b piece 3 (SIGNING-64.md 7.2, 7.3, 8.1 E-SLOTS): the slot pool's ceiling one past (killed by
+    # test_signing_wide's E-SLOTS: 2,049 slots signed), and a member's own items past I_m (killed by
+    # test_signing's definition damage 30)
+    "SLOTS_CEILING": ("if (n_slots + it->n_signers > GZ_SIGN_MAX_SLOTS) return GZ_SIGN_WHY_CAPACITY;", "if (n_slots + it->n_signers > GZ_SIGN_MAX_SLOTS + 1) return GZ_SIGN_WHY_CAPACITY;"),
+    "OWN_ITEMS_CEILING": ("if (own[j] > GZ_SIGN_MAX_OWN_ITEMS) return GZ_SIGN_WHY_CAPACITY;", "if (own[j] > GZ_SIGN_MAX_OWN_ITEMS + 1) return GZ_SIGN_WHY_CAPACITY;"),
+    # reviews of #281: the I_m ceiling for the first and the last member, the exposure reader's I_m bound,
+    # and the txid cache's length guard (test_signing_wb: test_own_items_each, test_exposure_over_own)
+    "OWN_ITEMS_FIRST": ("if (own[j] > GZ_SIGN_MAX_OWN_ITEMS) return GZ_SIGN_WHY_CAPACITY;", "if (j > 1 && own[j] > GZ_SIGN_MAX_OWN_ITEMS) return GZ_SIGN_WHY_CAPACITY;"),
+    "OWN_ITEMS_LAST": ("if (own[j] > GZ_SIGN_MAX_OWN_ITEMS) return GZ_SIGN_WHY_CAPACITY;", "if (j < d->n_participants - 1 && own[j] > GZ_SIGN_MAX_OWN_ITEMS) return GZ_SIGN_WHY_CAPACITY;"),
+    "EXPOSURE_READER_OWN": ("FL(12, 72, 1, GZ_SIGN_MAX_OWN_ITEMS)", "FL(12, 72, 1, GZ_SIGN_MAX_ITEMS)"),
+    # D-s2b-3-1, the transaction pool (the txid cache's own length guard is gone: the layout below comes first,
+    # test_signing_wb's L-1). The ceiling one past and one short (test_signing_wide's E-POOL at the bound and the
+    # bound + 1, reason 9; test_signing_wb's test_tx_pool); each layout clause (test_tx_pool, L-1); the builder
+    # helper's room, item limit and full mark (test_tx_pool, E-POOL).
+    "TX_POOL_CEILING": ("if (d->tx_used > GZ_SIGN_MAX_TX_BYTES) return GZ_SIGN_WHY_CAPACITY;", "if (d->tx_used > GZ_SIGN_MAX_TX_BYTES + 1u) return GZ_SIGN_WHY_CAPACITY;"),
+    "TX_POOL_ITEM_MAX": ("if (x->tx_len > GZ_SIGN_MAX_TX || ", "if ("),
+    "TX_POOL_OFF": ("x->tx_off > d->tx_used || x->tx_len", "x->tx_len"),
+    "TX_POOL_END": ("|| x->tx_len > d->tx_used - x->tx_off)", ")"),
+    # review A of #283, L-1: the natural sum form, which wraps (test_tx_pool's wrapping offsets)
+    "TX_POOL_SUM": ("x->tx_off > d->tx_used || x->tx_len > d->tx_used - x->tx_off)", "(uint32_t)(x->tx_off + x->tx_len) > d->tx_used)"),
+    "TX_POOL_SET_ROOM": ("|| len > GZ_SIGN_MAX_TX_BYTES - d->tx_used) {", ") {"),
+    "TX_POOL_SET_ITEM": ("if (len > GZ_SIGN_MAX_TX || d->tx_used", "if (d->tx_used"),
+    "TX_POOL_SET_FULL": ("d->tx_used = GZ_SIGN_MAX_TX_BYTES + 1u;", "(void)0;"),
     "FUNDING_INPUTS_CAP": ("> GZ_SIGN_MAX_FUNDING_INPUTS) return GZ_SIGN_WHY_CAPACITY;", "> 100000) return GZ_SIGN_WHY_CAPACITY;"),
     "RETRY_TOLD": ("if (kind == GZ_SIGN_OUTCOME_RETRY) r->retry_told = 1;", "(void)kind;"),
     "SUPERSEDE_OWN_CHECK": ("o->attempt < r->attempt;", "1;"),
@@ -189,8 +216,8 @@ RULES = {
     "WATCH_BUDGET_AT_SIGNING": ("member_fail(e, r, GZ_SIGN_WHY_WATCH_BUDGET, em); return;", "{}"),
     "FAIL_SAVE_REPORT_ABORTS": ("else if (outcome) host_retry(e, r, released, em);", "else if (0 && outcome) host_retry(e, r, released, em);"),
     "EARLY_NONCES": ("early = !count_items(r, j, t);", "early = !count_items(r, j, t) && 0;"),
-    "BLAME_RESTART_WITHOUT_NONCES": ("if (!holds_nonces_of(r, j)) return bit(j);", "if (0 && !holds_nonces_of(r, j)) return bit(j);"),
-    "EXCUSE_RESTART_ONCE": ("if (excused_before(e, r, j)) return bit(j);", "if (0 && excused_before(e, r, j)) return bit(j);"),
+    "BLAME_RESTART_WITHOUT_NONCES": ("if (!holds_nonces_of(r, j)) return gz_pset_one(j);", "if (0 && !holds_nonces_of(r, j)) return gz_pset_one(j);"),
+    "EXCUSE_RESTART_ONCE": ("if (excused_before(e, r, j)) return gz_pset_one(j);", "if (0 && excused_before(e, r, j)) return gz_pset_one(j);"),
     # audit e2e, H1: C7 for rounds in their nonce step, and again at signing (signing-round.md 6 step 5)
     "C7_NONCE_STEP": ("return GZ_SIGN_WHY_OTHER_TREE;", "continue;"),
     "C7_AT_SIGNING": ("member_fail(e, r, GZ_SIGN_WHY_OTHER_TREE, em); return;", ";"),
@@ -198,9 +225,9 @@ RULES = {
     "KEEP_HOST_RESULTS": (")) keep_round(e, best);", ") && 0) keep_round(e, best);"),
     "EXPOSURE_PER_ROUND": (" && same(e->exposed[i].round_id, round_id, 32)) break;", ") break;"),
     "RESUME_LOADED_ONLY": (" || r->seq > e->resume_seq) continue;", ") continue;"),
-    "CANCEL_FAILS_ROUND": ("host_fail_as(e, r, 0, GZ_SIGN_WHY_CANCELLED, 0, &em);", "(void)0;"),
+    "CANCEL_FAILS_ROUND": ("host_fail_as(e, r, none(), GZ_SIGN_WHY_CANCELLED, 0, &em);", "(void)0;"),
     "CANCEL_WIPES": ("wipe_secrets(&e->rounds[i]);", ""),
-    "LEFT_ONLY_WHILE_OWING": ("if (!(owes >> j & 1u)) return GZ_OK;", "(void)owes;"),
+    "LEFT_ONLY_WHILE_OWING": ("if (!gz_pset_has(&owes, j)) return GZ_OK;", "(void)owes;"),
     # #123's S9: the host's abort to a member in Signed, or holding the last result, makes it Unfinished
     "HOST_ABORT_SIGNED": (" || r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED ||", " ||"),
     "HOST_ABORT_RESULT_HELD": ("r->tier_state[r->tier] == GZ_SIGN_TIER_DONE))", "0))"),
@@ -237,6 +264,15 @@ RULES = {
     "D2_ACK_HELD": ("if (n_held == 0 || n_held > GZ_SIGN_MAX_HELD_RECS) {", "if (0) {"),
     "D2_HELD_IN_ACK_BATCH": ("emit_batch(em, recs, 1 + n_held);", "emit_batch(em, recs, 1);"),
     "D2_HOST_RELEASE_ORDER": ("return !r->def.design2 || commit0_ok(e, r, NULL);", "return (void)e, (void)r, 1;"),
+    # SL2-B9 B9-2 (d2-open.md 3.2 R3): the member's channel index reserved before its first partial signature;
+    # killed by test_signing's test_g1_payouts_signed and test_g1_reserve_refused
+    "D2_RESERVE_AT_R3": ("if (r->def.design2 && r->def.purpose == GZ_SIGN_PURPOSE_CREATION && !r->ever_partial) {", "if (0) {"),
+
+    # Slice 2b piece 1 (SIGNING-64.md 7.1, 7.6): the host's blamed set read back from round_ended field 8,
+    # in either form; killed by test_signing's test_sets_saved
+    "ENDED_BLAMED_SET": (" || !gz_pset_get(&r->blamed, g[3].v, g[3].len)) return 0;", ") return 0;"),
+    # review A of #268, L-1: a blamed member outside the round fails the start
+    "ENDED_BLAMED_IN_ROUND": ("if (!within_round(&r->blamed, r->def.n_participants)) return 0;", "(void)within_round;"),
 }
 
 
@@ -302,7 +338,7 @@ def run_variant(build, rel, text, args, timeout):
     try:
         open(path, "w").write(text)
         b = subprocess.run(WRAP + ["cmake", "--build", build, "--target", "test_signing", "test_signing_wb", "test_round_msg", "test_bip341", "test_bip327",
-                                   "test_c7_audit", "test_close_round"],
+                                   "test_c7_audit", "test_close_round", "test_signing_wide"],
                            capture_output=True, timeout=3600)
         if b.returncode != 0:
             return "no-compile", ""
@@ -310,7 +346,7 @@ def run_variant(build, rel, text, args, timeout):
             env = dict(os.environ, GZ_STOP_ON_FAIL="1")
             # the standards' vectors and the white-box guards first (seconds), then the whole suite
             for exe, a in (("test_bip341", []), ("test_bip327", []), ("test_round_msg", []), ("test_signing_wb", []), ("test_close_round", []),
-                           ("test_signing", args), ("test_c7_audit", [])):
+                           ("test_signing", args), ("test_c7_audit", []), ("test_signing_wide", [])):
                 t = subprocess.run(WRAP + [os.path.join(build, exe)] + a, capture_output=True, timeout=timeout, env=env)
                 if t.returncode != 0:
                     fails = sorted(set(re.findall(r"FAIL \S+/(\w+\.[ch]:\d+)", t.stdout.decode(errors="replace"))))

@@ -145,6 +145,112 @@ int gz_tree_requirement(const uint8_t *levels, size_t n_levels, uint32_t n_membe
     return requirement(levels, n_levels, n_members, 0, channel_sat, feerate, out);
 }
 
+/* terms.md 4.2a, spare rule 1: R1 of a node of m members at depth d, every
+ * capacity c and every leaf's stock S. Bounded by GZ_TREE_CAPACITY_MAX at
+ * every step, so no sum can wrap. */
+int tr_requirement_r1(const uint8_t *levels, size_t nl, uint32_t m, uint32_t d, uint64_t capacity, uint64_t stock,
+                      uint64_t rate, uint64_t *out)
+{
+    uint32_t sizes[16], n, i;
+    uint64_t sum = 0, r, x;
+    if (d > GZ_TREE_MAX_DEPTH || m == 0 || capacity > GZ_TREE_CAPACITY_MAX || stock > GZ_TREE_CAPACITY_MAX) return 0;
+    if (tr_level(levels, nl, d) == GZ_TERMS_LEAF_PS && m == 1) {
+        /* R1(leaf) = c + S + fee(1) + anchor (its kickoff) + fee(2) + anchor (the leaf transaction) */
+        if (!cost_ok(rate, 1, &x) || !add_ok(capacity + stock, x, &r) || !cost_ok(rate, 2, &x) || !add_ok(r, x, &r)
+            || r > GZ_TREE_CAPACITY_MAX)
+            return 0;
+        *out = r;
+        return 1;
+    }
+    n = tr_children(levels, nl, m, d, sizes);
+    if (n == 0) return 0;
+    for (i = 0; i < n; i++) {
+        if (!tr_requirement_r1(levels, nl, sizes[i], d + 1, capacity, stock, rate, &r)) return 0;
+        sum += r;                                       /* each at most 2.1e15, at most 16 of them */
+        if (sum > GZ_TREE_CAPACITY_MAX) return 0;
+    }
+    /* R1(node with k children) = the sum of R1(child) + fee(k) + anchor */
+    if (!cost_ok(rate, n, &x) || !add_ok(sum, x, &r) || r > GZ_TREE_CAPACITY_MAX) return 0;
+    *out = r;
+    return 1;
+}
+
+int gz_tree_requirement_r1(const uint8_t *levels, size_t n_levels, uint32_t n_members, uint64_t capacity,
+                           uint64_t stock, uint64_t feerate, uint64_t *out)
+{
+    if (!levels_ok(levels, n_levels) || !out) return 0;
+    return tr_requirement_r1(levels, n_levels, n_members, 0, capacity, stock, feerate, out);
+}
+
+/* terms.md 4.2b, the solo tree: R_S of a position of m members at depth d,
+ * every channel exactly c. A one-member position under the leaf kind is a
+ * channel output of its parent (R_S = c); any other is a node, R_S = the sum
+ * of its children's + fee(k) + anchor. Bounded by GZ_TREE_CAPACITY_MAX at
+ * every step, so no sum can wrap. */
+int tr_requirement_solo(const uint8_t *levels, size_t nl, uint32_t m, uint32_t d, uint64_t capacity, uint64_t rate,
+                        uint64_t *out)
+{
+    uint32_t sizes[16], n, i;
+    uint64_t sum = 0, r, x;
+    if (d > GZ_TREE_MAX_DEPTH || m == 0 || capacity > GZ_TREE_CAPACITY_MAX) return 0;
+    if (tr_level(levels, nl, d) == GZ_TERMS_LEAF_PS && m == 1) {
+        if (d == 0) return 0;                               /* a channel needs a parent */
+        *out = capacity;
+        return 1;
+    }
+    n = tr_children(levels, nl, m, d, sizes);
+    if (n == 0) return 0;
+    for (i = 0; i < n; i++) {
+        if (!tr_requirement_solo(levels, nl, sizes[i], d + 1, capacity, rate, &r)) return 0;
+        sum += r;                                           /* each at most 2.1e15, at most 16 of them */
+        if (sum > GZ_TREE_CAPACITY_MAX) return 0;
+    }
+    if (!cost_ok(rate, n, &x) || !add_ok(sum, x, &r) || r > GZ_TREE_CAPACITY_MAX) return 0;
+    *out = r;
+    return 1;
+}
+
+int gz_tree_requirement_solo(const uint8_t *levels, size_t n_levels, uint32_t n_members, uint64_t capacity,
+                             uint64_t feerate, uint64_t *out)
+{
+    if (!levels_ok(levels, n_levels) || !out) return 0;
+    return tr_requirement_solo(levels, n_levels, n_members, 0, capacity, feerate, out);
+}
+
+int gz_tree_solo_floor_ok(const uint8_t *levels, size_t n_levels, uint32_t n_members, uint64_t channel_sat,
+                          uint64_t feerate)
+{
+    uint64_t reserve, c, f1, f2, cut, need, fee1, ub, min_funding;
+    if (!levels_ok(levels, n_levels) || n_members < 2 || n_members > GZ_TREE_MAX_MEMBERS) return 0;
+    reserve = gz_tree_payout_reserve(feerate);
+    f1 = gz_tree_fee(feerate, 1);
+    f2 = gz_tree_fee(feerate, 2);
+    if (feerate == 0 || reserve == GZ_TREE_FEE_INVALID || f1 == GZ_TREE_FEE_INVALID || f2 == GZ_TREE_FEE_INVALID)
+        return 0;
+    /* c = channel_sat + P(R) <= 2.1e15 */
+    if (channel_sat > GZ_TREE_CAPACITY_MAX || reserve > GZ_TREE_CAPACITY_MAX - channel_sat) return 0;
+    c = channel_sat + reserve;
+    /* c' = c - 546 - fee(1) - fee(2) - 480 >= 546, every subtraction checked */
+    cut = (uint64_t)GZ_TREE_DUST_SAT + 2u * GZ_TREE_ANCHOR_SAT;
+    if (c < cut || c - cut < f1 || c - cut - f1 < f2 || c - cut - f1 - f2 < GZ_TREE_DUST_SAT) return 0;
+    /* R_S(root) <= 2.1e15, and at least the import's minimum (terms.md 4.2) */
+    if (!tr_requirement_solo(levels, n_levels, n_members, 0, c, feerate, &need)) return 0;
+    ub = 2 * (2 * (uint64_t)n_members - 1);
+    fee1 = f1 + GZ_TREE_ANCHOR_SAT;
+    if (fee1 > GZ_TREE_FEE_MAX_SAT / (ub + 1)) return 0;
+    min_funding = ub * fee1 + 1092 * (uint64_t)n_members;
+    return need >= min_funding;
+}
+
+uint64_t gz_tree_solo_import_capacity(uint64_t capacity, uint64_t feerate)
+{
+    uint64_t f1 = gz_tree_fee(feerate, 1), f2 = gz_tree_fee(feerate, 2), cut = GZ_TREE_DUST_SAT + 2u * GZ_TREE_ANCHOR_SAT;
+    if (f1 == GZ_TREE_FEE_INVALID || f2 == GZ_TREE_FEE_INVALID || capacity < cut || capacity - cut < f1
+        || capacity - cut - f1 < f2 || capacity - cut - f1 - f2 < GZ_TREE_DUST_SAT)
+        return 0;
+    return capacity - cut - f1 - f2;
+}
+
 static uint32_t max_children(const uint8_t *levels, size_t nl, uint32_t m, uint32_t d)
 {
     uint32_t sizes[16], n, i, best;
@@ -158,21 +264,24 @@ static uint32_t max_children(const uint8_t *levels, size_t nl, uint32_t m, uint3
     return best;
 }
 
-static uint32_t node_count(const uint8_t *levels, size_t nl, uint32_t m, uint32_t d)
+/* `leaf`: what a one-member position under the leaf kind costs in tree
+ * transactions: 2 (its kickoff and state) in a leaf-pair tree, 0 in the solo
+ * tree (a channel output of its parent). */
+static uint32_t node_count(const uint8_t *levels, size_t nl, uint32_t m, uint32_t d, uint32_t leaf)
 {
     uint32_t sizes[16], n, i, total = 1;
     if (d >= GZ_TREE_MAX_DEPTH) return 0;
-    if (tr_level(levels, nl, d) == GZ_TERMS_LEAF_PS && m == 1) return 2;   /* the leaf's kickoff and state */
+    if (tr_level(levels, nl, d) == GZ_TERMS_LEAF_PS && m == 1) return leaf;
     n = tr_children(levels, nl, m, d, sizes);
     if (n == 0) return 0;
-    for (i = 0; i < n; i++) total += node_count(levels, nl, sizes[i], d + 1);
+    for (i = 0; i < n; i++) total += node_count(levels, nl, sizes[i], d + 1, leaf);
     return total;
 }
 
 uint32_t gz_tree_node_count(const gz_tree_params_t *p)
 {
     if (!p || !p->n_levels) return 0;
-    return node_count(p->levels, p->n_levels, p->n_members, 0);
+    return node_count(p->levels, p->n_levels, p->n_members, 0, p->leaf_form == GZ_TREE_LEAF_FORM_SOLO ? 0 : 2);
 }
 
 gz_tree_p_err_t gz_tree_params(const gz_terms_outer_t *t, uint32_t n, gz_tree_params_t *p)
@@ -182,11 +291,20 @@ gz_tree_p_err_t gz_tree_params(const gz_terms_outer_t *t, uint32_t n, gz_tree_pa
 
 gz_tree_p_err_t gz_tree_params_profile(const gz_terms_outer_t *t, uint32_t n, uint8_t profile, gz_tree_params_t *p)
 {
+    return gz_tree_params_rule(t, n, profile, GZ_TREE_SPARE_RULE_0, p);
+}
+
+gz_tree_p_err_t gz_tree_params_rule(const gz_terms_outer_t *t, uint32_t n, uint8_t profile, uint8_t spare_rule,
+                                    gz_tree_params_t *p)
+{
     const gz_shape_entry_t *e;
     uint32_t i;
-    uint64_t channel, reserve;
+    uint64_t channel, reserve, stock;
     if (!t || !p) return GZ_TREE_P_COUNT;
     memset(p, 0, sizeof *p);
+    /* Rule 1 exists for design-2 trees only (terms.md 4.2a's table). */
+    if (spare_rule != GZ_TREE_SPARE_RULE_0 && (spare_rule != GZ_TREE_SPARE_RULE_1 || profile != GZ_TREE_PROFILE_D2))
+        return GZ_TREE_P_RULE;
     if (n < 3 || n > GZ_TREE_MAX_MEMBERS) return GZ_TREE_P_COUNT;
     e = gz_tree_shape_for(t, n);
     if (!e) return GZ_TREE_P_NO_SHAPE;
@@ -207,8 +325,35 @@ gz_tree_p_err_t gz_tree_params_profile(const gz_terms_outer_t *t, uint32_t n, ui
     } else if (profile != 0 && profile != GZ_TREE_PROFILE_INTERIM) {
         return GZ_TREE_P_COUNT;
     }
+    p->spare_rule = spare_rule;
+    p->capacity = channel;
+    if (spare_rule == GZ_TREE_SPARE_RULE_1) {
+        /* terms.md 4.2a: c and R1(root) at most 2.1e15 (the import's capacity bound). */
+        stock = gz_tree_spare_min(p->tree_feerate);
+        if (channel > GZ_TREE_CAPACITY_MAX || stock == GZ_TREE_FEE_INVALID
+            || !gz_tree_requirement_r1(p->levels, p->n_levels, n, channel, stock, p->tree_feerate, &p->funding_amount))
+            return GZ_TREE_P_OVERFLOW;
+        return GZ_TREE_P_OK;
+    }
     if (!gz_tree_requirement(p->levels, p->n_levels, n, channel, p->tree_feerate, &p->funding_amount))
         return GZ_TREE_P_OVERFLOW;
+    return GZ_TREE_P_OK;
+}
+
+gz_tree_p_err_t gz_tree_params_solo(const gz_terms_outer_t *t, uint32_t n, gz_tree_params_t *p)
+{
+    gz_tree_p_err_t e = gz_tree_params_profile(t, n, GZ_TREE_PROFILE_D2, p);
+    /* the shape, D and the capacity c = channel_sat + P(R) are rule 0's; only
+     * the funding (R_S(root), bottom-up) and the leaf form differ */
+    if (e != GZ_TREE_P_OK && e != GZ_TREE_P_OVERFLOW) return e;
+    if (e == GZ_TREE_P_OVERFLOW && p->capacity == 0) return e;            /* c itself overflowed */
+    p->leaf_form = GZ_TREE_LEAF_FORM_SOLO;
+    p->spare_rule = GZ_TREE_SPARE_RULE_0;
+    if (p->capacity > GZ_TREE_CAPACITY_MAX
+        || !gz_tree_requirement_solo(p->levels, p->n_levels, n, p->capacity, p->tree_feerate, &p->funding_amount)) {
+        p->funding_amount = 0;
+        return GZ_TREE_P_OVERFLOW;
+    }
     return GZ_TREE_P_OK;
 }
 

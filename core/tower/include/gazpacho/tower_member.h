@@ -122,25 +122,52 @@ int gz_twm_scan(gz_twm_scan_state *st, int (*present)(void *ctx, uint64_t i), vo
 
 /* ---------------------------------------------------- sessions, requests */
 
+struct gz_signer;
+
+/* A member's session toward one tower and one factory (watchtower.md 3.1). Its key is the
+ * wallet signer's session key t (gazpacho/signer_tower.h; signer-process.md
+ * 5.9): derived at m/254315617'/net'/9'/epoch'/t' and used only inside the
+ * signer. The session holds the signer's handle, t and the public key; no
+ * secret byte of the key is ever here, in the journal or anywhere in the
+ * program (WT-8, B0-6). */
 typedef struct gz_twm_session {
     uint8_t tower_key[33];
-    gz_sg_tw_key *key;             /* the session key, held by signer/ (WT-8). Its 32 secret bytes are
-                                      the caller's to journal; never derived from the seed (3.1) */
-    uint8_t pub[32];               /* x-only */
+    struct gz_signer *sg;          /* the wallet's signer; borrowed, outlives the session */
+    uint32_t t;                    /* the session number: public, journalled before first use */
+    uint8_t pub[32];               /* x-only, from the signer */
     uint32_t state_blob_size;
 } gz_twm_session;
 
-/* A new random session (rand fills 32 bytes; called again until valid). The
- * bytes are imported into signer/ and wiped here, so a session made this way
- * cannot be journaled: it is for tests and one-off clients. A wallet draws
- * the bytes itself, journals them, then calls gz_twm_session_load. */
-int gz_twm_session_new(const secp256k1_context *ctx, gz_twm_session *s, const uint8_t tower_key[33],
-                       uint32_t state_blob_size, void (*rand)(void *ctx, uint8_t *out, size_t n), void *rand_ctx);
-int gz_twm_session_load(const secp256k1_context *ctx, gz_twm_session *s, const uint8_t tower_key[33],
-                        const uint8_t secret[32], uint32_t state_blob_size);
-/* load: secret goes into signer/ (GZ_SG_TW_ROLE_SESSION); the caller wipes its
- * copy. wipe frees the signer key and zeroes the session. A session is not
- * copied by value (its key would be freed twice). */
+/* What the program journals for a session before its first use (5.9):
+ * t, the tower, the public key and the size. Never a secret. */
+typedef struct gz_twm_session_rec {
+    uint32_t t;
+    uint8_t tower_key[33];
+    uint8_t pub[32];
+    uint32_t state_blob_size;
+} gz_twm_session_rec;
+/* Return 0 only once the record is synced; anything else and the session is
+ * not opened. */
+typedef int (*gz_twm_session_journal_fn)(void *ctx, const gz_twm_session_rec *r);
+
+/* A new session t toward tower_key: the public key comes from the signer,
+ * the record is journalled (journal must not be NULL), and only then is the
+ * session usable. t is allocated by the program, wallet-wide, and never
+ * reused in an epoch. [MILESTONE-ONLY] MT-73 (docs/notes/keys.md 14): the
+ * program allocates t until the signer keeps its own state; a rolled-back
+ * journal can then reuse a t and link two towers, or two factories at one
+ * tower (privacy, not money). Real 1.0: the signer allocates t per tower and
+ * factory (0x0804, S1-7).
+ * -1, with *s zeroed, when the signer refuses (locked, frozen, t not below
+ * 2^31), or the journal fails. */
+int gz_twm_session_open(gz_twm_session *s, struct gz_signer *sg, uint32_t t, const uint8_t tower_key[33],
+                        uint32_t state_blob_size, gz_twm_session_journal_fn journal, void *journal_ctx);
+/* A session again from its journalled record (after a restart). -1, with *s
+ * zeroed, when the signer refuses or its key for r->t is not r->pub (another
+ * seed, network or restore epoch: that session's blobs cannot be extended,
+ * watchtower.md 2.4.1). */
+int gz_twm_session_resume(gz_twm_session *s, struct gz_signer *sg, const gz_twm_session_rec *r);
+/* Zeroes the session (it holds no secret; the signer is not touched). */
 void gz_twm_session_wipe(gz_twm_session *s);
 
 /* Terms the member accepts (TB-M1): its network, max_blob at least the

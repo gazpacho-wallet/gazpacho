@@ -28,10 +28,15 @@ name: Deep checks
 # in each run and checked by its digest).
 #
 # Runners: the repository's 20 runners are shared with CI and the merge
-# queue. Within a run the suites run one after another (sanitizers and tsan,
-# valgrind and its constant-time job, OpenSSL then msan, fuzz, mutation,
-# regtest). A stage holds at most 3 runners in the nightly run, 2 in a
-# dispatched run and 1 in a pull request's smoke set.
+# queue. Within a run the suites go in two lanes, side by side from the plan:
+# the memory checks (sanitizers and tsan, valgrind and its constant-time job,
+# OpenSSL then msan) and the fuzz lane (fuzz, then the onion differential
+# beside mutation, then regtest). A lane's stage holds at most the run's
+# budget: 3 runners in the nightly run, 2 in a dispatched run and 1 in a pull
+# request's smoke set. When both lanes run (the nightly checks share, or
+# suite=all), the fuzz lane's matrices (fuzz, mutation) get one runner less
+# (nightly: 2), so the run holds the two lanes' sum (see concurrency below).
+# One deep-checks run goes at a time, in the order they were made.
 #
 # The nightly run is due at 05:17 UTC (00:17 in New York in winter), but
 # GitHub often starts scheduled runs hours late. It runs one share of the
@@ -39,7 +44,11 @@ name: Deep checks
 # time less 05:17, modulo 3), whenever it starts:
 #   0: mutation, the signing tool (its 16 long shards);
 #   1: mutation, every other tool (signing-rules, node, net, ...);
-#   2: sanitizers and tsan, valgrind, msan, fuzz and regtest.
+#   2: sanitizers and tsan, valgrind, msan, fuzz, the onion differential and
+#      regtest, in the two lanes above. In one lane, in series, they outgrew
+#      the deadline: on 2026-12-17 the memory checks ended 5 h 22 min after
+#      the plan and 21 of 27 fuzz targets, the onion differential and regtest were
+#      refused at the deadline.
 # It first waits, up to an hour, while merge-queue runs wait for a runner.
 # Every job of it stops 6 h 30 min after the plan: a job with under 30
 # minutes left fails at once, saying so, and a running check's time budget
@@ -92,26 +101,43 @@ on:
         type: string
   schedule:
     - cron: "17 5 * * *"   # due 05:17 UTC; often started hours late (see "Runners" above)
+  # Drafts run nothing; marking one ready runs it (owner, 2026-12-18).
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - .github/workflows/deep-checks.yml
       - tools/deep-checks.py
+      - tools/mutant_lists.py
 
 # Read-only token; no job uses a secret.
 permissions:
   contents: read
 
-# Three groups, each one run at a time, never cancelling a running one: the
-# nightly runs, the dispatched runs, and the smoke sets of pull requests. A
-# dispatch never waits behind a nightly run. GitHub keeps only one waiting run
-# per group, so a dispatch made while another dispatch waits replaces it (the
-# one replaced shows as cancelled). A nightly run holds at most 3 runners, a
-# dispatched run 2 and a smoke set 1, so the deep checks never hold more than
-# 6 of the 20, and CI and the merge queue always have 14.
+# One deep-checks run at a time, in the order they were made, none cancelled
+# (since 2026-12-15, ci-flow). Before, three groups (nightly, dispatch, smoke)
+# could run side by side, up to 6 runners, while the merge queue waited for
+# runners; and GitHub keeps only one waiting run per concurrency group, so a
+# dispatch made while another waited replaced it (13 of 53 dispatches from
+# 2026-12-10 to 12-15 show as cancelled). So GitHub's group is per smoke set
+# of one pull request (a newer push's smoke set waits there; a third replaces
+# the second, both made stale by the newest commit) and per run otherwise,
+# and the queue is the plan's step "Wait for the earlier deep-checks runs"
+# (tools/deep-checks.py queue): it waits, on one runner, for any open nightly
+# run and for every open run whose attempt started before its own (so a
+# re-run of an old run queues as a new one). The nightly run has its own lane
+# and never waits, so it always runs, beside at most the one run already
+# going. A run holds at most 3 runners (nightly), 2 (dispatch) or 1 (smoke)
+# once it starts, plus one per run waiting. A run with both lanes (see Runners)
+# holds both: the nightly checks share 4 runners most of the time (2 sanitizer
+# or valgrind shards, 2 fuzz targets, or the onion differential and regtest)
+# and 5 at most (a single job beside the shards, or msan's 3); a dispatch of
+# suite=all 4 at most. "Re-run failed jobs" does not
+# re-run the plan, so it skips the queue: use "Re-run all jobs".
+# Revert: the group expression before this change, and drop that step.
 concurrency:
   group: >-
-    ${{ github.event_name == 'pull_request' && 'deep-checks-smoke'
-    || github.event_name == 'schedule' && 'deep-checks-nightly' || 'deep-checks-dispatch' }}
+    deep-checks-${{ github.event_name == 'pull_request'
+    && format('smoke-{0}', github.event.pull_request.number) || github.run_id }}
   cancel-in-progress: false
 
 # Every third-party action is pinned to a full commit SHA; the comment names
@@ -119,9 +145,13 @@ concurrency:
 jobs:
   plan:
     name: plan
+    # a draft: no plan, so every later job (each reads the plan) skips too
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
-    # actions: read, for the nightly run to see whether merge-queue runs wait
+    # The queue (up to 4 h 30 min; not the nightly run) or the nightly run's
+    # merge-queue wait (up to 60 min), within GitHub's 6 h per job.
+    timeout-minutes: 355
+    # actions: read, to see the earlier deep-checks runs and whether merge-queue runs wait
     permissions:
       contents: read
       actions: read
@@ -136,10 +166,28 @@ jobs:
       fuzz_seconds: ${{ steps.inputs.outputs.fuzz_seconds }}
       par: ${{ steps.inputs.outputs.par }}
       par1: ${{ steps.inputs.outputs.par1 }}
+      parz: ${{ steps.inputs.outputs.parz }}
       deadline: ${{ steps.inputs.outputs.deadline }}
       mutation: ${{ steps.plan.outputs.mutation }}
       mutation_count: ${{ steps.plan.outputs.mutation_count }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: ci
+          sparse-checkout: tools/deep-checks.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Wait for the earlier deep-checks runs (one at a time; the nightly run never waits)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          EVENT: ${{ github.event_name }}
+        # The queue (tools/deep-checks.py queue): a run waits for any open nightly
+        # run and for every open run whose attempt started before its own, up to
+        # 4 h 30 min, then fails saying which runs are ahead. The nightly run
+        # waits for no one. 10 failed lookups in a row: the run starts, warned.
+        run: python3 -I ci/tools/deep-checks.py queue --repo "$GITHUB_REPOSITORY" --run-id "$RUN_ID" --event "$EVENT"
       - name: Let a waiting merge queue go first (nightly run, 60 min at most)
         if: github.event_name == 'schedule'
         env:
@@ -153,7 +201,7 @@ jobs:
             [ "$n" -gt 0 ] || { echo "no merge-queue run waits"; exit 0; }
             echo "$n merge-queue runs wait; checking again in 2 minutes"; sleep 120
           done
-          echo "::notice::merge-queue runs still waited after an hour; the nightly run starts anyway (3 runners)"
+          echo "::notice::merge-queue runs still waited after an hour; the nightly run starts anyway"
       - name: Check the inputs
         id: inputs
         env:
@@ -166,6 +214,7 @@ jobs:
           SELECT: ${{ inputs.select || 'all' }}
           BASE: ${{ inputs.base || 'main' }}
           NAMES: ${{ inputs.names || '' }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           # The smoke set: a short fuzz run, one small mutation tool, regtest; 1 runner at a time.
           DEADLINE=
@@ -177,7 +226,11 @@ jobs:
             # and the deadline counts from the start, not from the clock.
             PAR=3; SHARDS=0; FUZZ_SECONDS=600; SELECT=all; NAMES=
             now=$(date -u +%s)
-            due=$(( now - (5 * 3600 + 17 * 60) ))
+            # The share counts from when GitHub made the run, not from the end of
+            # the plan's waits (the merge-queue wait above).
+            made=$(gh run view "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" --json createdAt --jq .createdAt 2>/dev/null) \
+              && made=$(date -u -d "$made" +%s 2>/dev/null) && [ "$made" -le "$now" ] || made=$now
+            due=$(( made - (5 * 3600 + 17 * 60) ))
             night=$(( due / 86400 % 3 ))
             DEADLINE=$(( now + 390 * 60 ))
             case $night in
@@ -216,19 +269,18 @@ jobs:
             echo "select=$SELECT"; echo "base=$BASE"; echo "names=$NAMES"; echo "par=$PAR"
             # A stage that pairs a matrix with a single job gives the matrix one runner less.
             echo "par1=$(( PAR > 1 ? PAR - 1 : 1 ))"; echo "deadline=$DEADLINE"
+            # Two lanes side by side (the memory checks; fuzz, onion, mutation, regtest)
+            # when a run has both: the fuzz lane's matrices get one runner less.
+            case "$SUITE" in
+              all|checks) echo "parz=$(( PAR > 1 ? PAR - 1 : 1 ))" ;;
+              *) echo "parz=$PAR" ;;
+            esac
           } >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ steps.inputs.outputs.ref }}
           path: src
           fetch-depth: 0   # select=changed: the merge base with base
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          path: ci
-          sparse-checkout: tools/deep-checks.py
-          sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: The commit every job checks
         id: sha
@@ -308,9 +360,13 @@ jobs:
           if-no-files-found: error
 
   # --- fuzz: one build, then every target for fuzz_seconds under ASan+UBSan ---
+  # The fuzz lane starts with the plan, beside the memory checks (sanitizers,
+  # valgrind, msan), not after them: in series the nightly checks share took
+  # longer than its deadline and the fuzz targets, the onion differential and
+  # regtest, last in line, were refused (2026-12-17).
   fuzz-build:
     name: fuzz (build)
-    needs: [plan, msan]
+    needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.run_fuzz == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -368,7 +424,7 @@ jobs:
     timeout-minutes: 330
     strategy:
       fail-fast: false
-      max-parallel: ${{ fromJSON(needs.plan.outputs.par) }}   # the run's runner budget (see concurrency)
+      max-parallel: ${{ fromJSON(needs.plan.outputs.parz) }}   # the fuzz lane's share of the run's runner budget (see Runners)
       matrix:
         target: ${{ fromJSON(needs.fuzz-build.outputs.targets) }}
     steps:
@@ -488,7 +544,7 @@ jobs:
     timeout-minutes: 355
     strategy:
       fail-fast: false
-      max-parallel: ${{ fromJSON(needs.plan.outputs.par) }}   # the run's runner budget (see concurrency)
+      max-parallel: ${{ fromJSON(needs.plan.outputs.parz) }}   # the fuzz lane's share of the run's runner budget (see Runners)
       matrix: ${{ fromJSON(needs.plan.outputs.mutation) }}
     steps:
       - name: The nightly run's deadline (6 h 30 min from its start)
@@ -899,7 +955,7 @@ jobs:
   # --- regtest: a real Bitcoin Core 29.2 node, verified before it is run ------------
   regtest:
     name: regtest (Bitcoin Core 29.2)
-    needs: [plan, mutation]   # last, so the run never holds more than its budget
+    needs: [plan, mutation]   # last in the fuzz lane (after fuzz on the checks night, where mutation is skipped)
     if: ${{ !cancelled() && needs.plan.outputs.run_regtest == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 240   # the node tests' 110-minute budget, the hostile-host suite's 75, the build and set-up

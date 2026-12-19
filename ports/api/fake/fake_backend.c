@@ -500,13 +500,36 @@ static void terms_change(gz_jw *w, gz_fake *f, const char *id)
 
 /* 14.1 exit_cost (exit.md 5.10, S3): the worst-case exit cost the program
  * computes from the terms (core/tree gz_exit_cost). The fake shows exit.md
- * 5.10's T1-4 figures at R = 100 and r = 10,000 sat/kvB. */
+ * 5.10's T1-4 figures at R = 100 and r = 10,000 sat/kvB, and OD-16 (b)'s
+ * display (terms.md 4.2a "The display"; core/tree gz_exit_cost_rates, the
+ * figures of tests/program/test_exit_cost_json.c) with this fake's 500,000-sat
+ * channel. A member's live factory (16.1, `live`) also has the figures at the
+ * current rate, 2 sat/vB here; the program has no fee estimate yet (null). */
+#define FAKE_EXIT_COST_RATES "\"by_rate\":[" \
+    "{\"feerate\":1000,\"end_date_own_leaf_sat\":0,\"end_date_own_leaf_pinned_sat\":1221,\"end_date_shared_sat\":0,\"leave_now_sat\":137,\"leave_now_pinned_sat\":5138}," \
+    "{\"feerate\":10000,\"end_date_own_leaf_sat\":2337,\"end_date_own_leaf_pinned_sat\":11680,\"end_date_shared_sat\":2337,\"leave_now_sat\":15306,\"leave_now_pinned_sat\":51306}," \
+    "{\"feerate\":50000,\"end_date_own_leaf_sat\":11737,\"end_date_own_leaf_pinned_sat\":58360,\"end_date_shared_sat\":11737,\"leave_now_sat\":78186,\"leave_now_pinned_sat\":256426}]"
+static void exit_cost_live(gz_jw *w, int live)
+{
+    char buf[3072];
+    snprintf(buf, sizeof buf,
+             "{\"capacity_sat\":500000,\"exit_fee_rate\":100,\"host_prepaid_sat\":64,"
+             "\"planning_feerate\":10000,\"depth\":2,\"at_end_date_sat\":5100,"
+             "\"at_end_date_pinned_sat\":23100,\"leave_alone_sat\":10626,"
+             "\"leave_alone_pinned_sat\":46626,\"worst_sat\":10626,\"commitment_included\":false,"
+             "\"end_date_own_leaf_sat\":2337,\"end_date_own_leaf_pinned_sat\":11680,\"end_date_shared_sat\":2337,"
+             "\"shared_members\":4,\"leave_now_sat\":15306,\"leave_now_pinned_sat\":51306,\"receiving_room_sat\":500000,"
+             "\"receiving_room_with_reserve_sat\":497663,\"host_reserve_sat\":0,\"fee_paid_from\":\"member\","
+             "\"fees_can_change\":true," FAKE_EXIT_COST_RATES ",%s,\"plain\":[]}",
+             live ? "\"now\":{\"feerate\":2000,\"end_date_own_leaf_sat\":457,\"end_date_own_leaf_pinned_sat\":2345,"
+                    "\"end_date_shared_sat\":457,\"leave_now_sat\":2730,\"leave_now_pinned_sat\":10282}"
+                  : "\"now\":null,\"now_missing\":\"no_fee_estimate\"");
+    gz_jw_kraw(w, "exit_cost", buf);
+}
+
 static void exit_cost(gz_jw *w)
 {
-    gz_jw_kraw(w, "exit_cost", "{\"capacity_sat\":500000,\"exit_fee_rate\":100,\"host_prepaid_sat\":64,"
-                               "\"planning_feerate\":10000,\"depth\":2,\"at_end_date_sat\":5100,"
-                               "\"at_end_date_pinned_sat\":23100,\"leave_alone_sat\":10626,"
-                               "\"leave_alone_pinned_sat\":46626,\"worst_sat\":10626,\"commitment_included\":false}");
+    exit_cost_live(w, 0);
 }
 
 /* 14.1 you.gate: the gate this seat uses (14.3) */
@@ -903,6 +926,8 @@ static void story_factory(gz_jw *w, gz_fake *f, int row, int host)
         date(w, "factory_ends", TIP + 4752, "factory_end_rule_applies", "signed_term", "term_start_plus_life");
         gz_jw_end_arr(w);
         gz_jw_knull(w, "exit");
+        if (!host && live) exit_cost_live(w, 1);        /* OD-16 (b): the member's own figures, with the current rate */
+        else gz_jw_knull(w, "exit_cost");
         gz_jw_knull(w, "exit_progress");
         gz_jw_knull(w, "move");
         gz_jw_knull(w, "unfinished_round");
@@ -1717,6 +1742,9 @@ static void s15_factory(gz_jw *w, gz_fake *f, const char *id, int row)
         }
         gz_jw_end_arr(w);
         gz_jw_knull(w, "exit");
+        /* OD-16 (b): the member's own exit cost in its factory (16.1, proposed), with the current rate while live */
+        if (!host && !ended && strcmp(state, "live") == 0) exit_cost_live(w, 1);
+        else gz_jw_knull(w, "exit_cost");
         gz_jw_key(w, "exit_progress");
         if (mine && f->lv_state >= 1) s15_leave_progress(w, f);
         else gz_jw_null(w);

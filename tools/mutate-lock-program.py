@@ -24,6 +24,8 @@ import os
 import shutil
 import subprocess
 import sys
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
+import mutant_lists  # noqa: E402
 
 LIST = "tests/lock/lock_program_mutants.txt"
 
@@ -41,8 +43,10 @@ def run(cmd, cwd, timeout, env=None):
 
 
 def load(src, only):
-    mutants, triaged, tests = [], set(), None
-    for n, line in enumerate(open(os.path.join(src, LIST)), 1):
+    mutants, triaged, tests, at = [], set(), None, None
+    for where, line in mutant_lists.lines(os.path.join(src, LIST), encoding=None):
+        if where.rsplit(":", 1)[0] != at:   # each file names its own tests (a '# tests:' line)
+            at, tests = where.rsplit(":", 1)[0], None
         line = line.rstrip("\n")
         if line.startswith("# tests:"):
             tests = line.split(":", 1)[1].strip()
@@ -54,7 +58,7 @@ def load(src, only):
             continue
         f = line.split("\t")
         if len(f) not in (4, 5) or not tests:
-            sys.exit("%s:%d: expected NAME, FILE, OLD, NEW [, N] after a '# tests:' line" % (LIST, n))
+            sys.exit("%s: expected NAME, FILE, OLD, NEW [, N] after a '# tests:' line in its file" % where)
         name = f[0]
         if not only or name in only:
             mutants.append((name, f[1], unescape(f[2]), unescape(f[3]), int(f[4]) if len(f) == 5 else 0, tests))

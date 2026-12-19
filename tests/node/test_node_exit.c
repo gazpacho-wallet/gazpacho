@@ -184,9 +184,11 @@ static void test_sizes(void)
     /* A member's exit engines and channel part fit the same share (a host's channel part watches nothing). */
     CHECK(GZ_NODE_EXIT_WATCHES + CHP_MAX_WATCHES <= GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES);
     /* qrstack M-1: a channel's slots hold its funding output and every penalty input of a breach with the most
-     * payments, with the locked watcher's claims counted apart: claims never take a live penalty's slot. */
-    CHECK(CHP_CH_WATCHES == 1u + GZ_CH_MAX_PENALTY + CHP_LWC_MAX);
-    CHECK(CHP_MAX_WATCHES == GZ_NODE_MAX_CHANNELS * (1u + GZ_CH_MAX_PENALTY + CHP_LWC_MAX));
+     * payments, with the locked watcher's claims counted apart: claims never take a live penalty's slot. Under the
+     * ladder profile (10.3a) a ladder's rungs share their input's slot (watch_outpoint keys on the outpoint): the
+     * to_local, and each payment's output and its HTLC transaction's. */
+    CHECK(CHP_CH_WATCHES == 1u + 1u + 2u * GZ_CH_MAX_PENDING + CHP_LWC_MAX);
+    CHECK(CHP_MAX_WATCHES == GZ_NODE_MAX_CHANNELS * (1u + 1u + 2u * GZ_CH_MAX_PENDING + CHP_LWC_MAX));
     CHECK(GZ_NODE_MAX_WATCHES <= 1024);        /* the program's chain worker holds 1024 (GZP_MAX_WATCHES, P5) */
 }
 
@@ -262,6 +264,161 @@ static void test_leave_alone(void)
     m = h_mark(&h);
     CHECK(h_restart(&h) == GZ_OK);
     CHECK(h_count(&h, m, GZ_ACTION_WATCH_OUTPOINT) >= 2);
+    CHECK_NO_NODE_ERROR(&h);
+    h_free(&h);
+}
+
+/* ---- spec/exit.md C-9 (register row 232): the funding void ends the member's planned exit ---- */
+
+/* exit_ended records the journal holds, and how many say ended_how `how`. */
+static size_t ended_with(const h_t *h, uint8_t how)
+{
+    size_t n = 0;
+    for (size_t b = 0; b < h->n_batches; b++)
+        for (size_t k = 0; k < h->batches[b].n; k++) {
+            gz_bytes_t v;
+            if (h->batches[b].recs[k].type != GZ_XE_REC_ENDED) continue;
+            if (gz_rec_find(h->batches[b].recs[k].bytes, 2, &v) == 1 && v.len == 1 && v.data[0] == how) n++;
+        }
+    return n;
+}
+
+static void node_with_signing(h_t *h);
+
+static void test_void_ends_exit(void)
+{
+    h_t h;
+    int m0 = -1;
+    uint8_t ftx[32], in0[36], dbl[32];
+    node_with_signing(&h);
+    build(4);
+    for (uint32_t i = 0; i < NMEM && m0 < 0; i++)
+        if (P.depth[i] == 2) m0 = (int)i;
+    CHECK(m0 >= 0);
+    if (m0 < 0) return;
+    go_live(&h, (uint32_t)m0);
+    gz_node_t *c = (gz_node_t *)h.n;
+    CHECK(h_records_of(&h, GZ_XE_REC_PLAN) == 1 && h_records_of(&h, GZ_XE_REC_ENDED) == 0 && c->fund_on);
+    if (!c->fund_on) { h_free(&h); return; }
+    /* the factory's live-funding guard, LIVE and watching (as the funding engine arms it at Live) */
+    memset(ftx, 0xc9, 32);
+    memset(in0, 0x4c, 36);
+    in0[32] = 1; in0[33] = 0; in0[34] = 0; in0[35] = 0;   /* vout 1, as watches.c keys it */
+    memset(dbl, 0xdb, 32);
+    gz_fund_guard_t *g = &c->fund->guard[0];
+    memset(g, 0, sizeof *g);
+    g->used = 1; g->state = GZ_FUND_G_LIVE; g->seq = ++c->fund->guard_seq;
+    memcpy(g->scope, SCOPE, 32);
+    memcpy(g->funding.txid, ftx, 32);
+    g->n_in = 1; memcpy(g->ins[0], in0, 36);
+    g->depth = 3; g->conf = 3; g->conf_height = 289998; g->conf_known = 1; g->watching = 1; g->synced = 3;
+    {   /* its watches, held by the funding engine in the node's registry (watches.c) */
+        gz_action_t wa;
+        memset(&wa, 0, sizeof wa);
+        wa.kind = GZ_ACTION_WATCH_TX;
+        memcpy(wa.u.watch_tx.txid, ftx, 32);
+        wa.u.watch_tx.depth = 3;
+        CHECK(gz_watch_note(c, &wa, ENG_FUNDING) == 1);
+        memset(&wa, 0, sizeof wa);
+        wa.kind = GZ_ACTION_WATCH_OUTPOINT;
+        memcpy(wa.u.watch_outpoint.outpoint.txid, in0, 32);
+        wa.u.watch_outpoint.outpoint.vout = 1;
+        wa.u.watch_outpoint.depth = 3;
+        CHECK(gz_watch_note(c, &wa, ENG_FUNDING) == 1);
+        c->fund->n_watches += 2;
+    }
+    {   /* and its LIVE record in the journal, as the Live batch saves it, so that a restart loads the VOID onto it */
+        uint8_t rb[256], st1 = GZ_FUND_G_LIVE, fo[36], d4[4], t4[4];
+        size_t at = 0;
+        memcpy(fo, ftx, 32);
+        memset(fo + 32, 0, 4);
+        gz_put_u32(d4, 3);
+        gz_put_u32(t4, 289998);
+        gz_rec_put(rb, sizeof rb, &at, 2, SCOPE, 32);
+        gz_rec_put(rb, sizeof rb, &at, 4, fo, 36);
+        gz_rec_put(rb, sizeof rb, &at, 6, &st1, 1);
+        gz_rec_put(rb, sizeof rb, &at, 8, in0, 36);
+        gz_rec_put(rb, sizeof rb, &at, 10, d4, 4);
+        gz_rec_put(rb, sizeof rb, &at, 12, t4, 4);
+        h_add_batch(&h, h.incarnation, ++h.seq, GZ_FUND_REC_GUARD, rb, at);
+    }
+    /* reorganised out, then input 0 spent by another transaction buried at the depth */
+    size_t m = h_mark(&h);
+    gz_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_TX_UNCONFIRMED;
+    memcpy(ev.u.chain.txid, ftx, 32);
+    CHECK(h_event(&h, &ev) == GZ_OK);
+    memset(&ev.u.chain, 0, sizeof ev.u.chain);
+    ev.u.chain.kind = GZ_CHAIN_OUTPOINT_SPENT;
+    memcpy(ev.u.chain.outpoint.txid, in0, 32);
+    ev.u.chain.outpoint.vout = 1;
+    memcpy(ev.u.chain.txid, dbl, 32);
+    ev.u.chain.confirmations = 3;
+    ev.u.chain.height = 290000;
+    CHECK(h_event(&h, &ev) == GZ_OK);
+    for (int i = 0; i < 8 && !h_said(&h, m, "void-exit-ended"); i++) {
+        uint64_t t = h_last_timer(&h, m);
+        if (t) CHECK(h_timer(&h, t) == GZ_OK);
+    }
+    CHECK(h_said(&h, m, "void_funding funding_double_spent") && h_said(&h, m, "lost=0"));
+    CHECK(h_said(&h, m, "void-exit-ended scope=5c5c5c5c"));                               /* RULE-NODE:VOID_ENDS_EXIT */
+    CHECK(!h_said(&h, m, "void-no-exit-engine") && !h_said(&h, m, "void-exit-already-ended"));
+    CHECK(ended_with(&h, GZ_XE_END_VOID_FUNDING) == 1 && h_records_of(&h, GZ_XE_REC_ENDED) == 1 &&
+          h_records_of(&h, GZ_XE_REC_STARTED) == 0);
+    CHECK(gz_fund_guard_state(c->fund, SCOPE, NULL) == GZ_FUND_G_VOID && gz_fd_payments_stopped(c, SCOPE) == 1);
+    /* leaving alone is refused now: the exit has ended */
+    m = h_mark(&h);
+    leave(&h, GZ_CMD_LEAVE_ALONE);
+    CHECK(!h_said(&h, m, "result 202") && h_records_of(&h, GZ_XE_REC_STARTED) == 0);
+    /* A crash between the guard's VOID record and the exit engine's exit_ended (separate batches; revcrb M-1): the
+     * journal cut after the VOID batch. At the restart the exit engine is armed again, until the first tip ends it
+     * void_funding; leaving alone is refused before and after. */
+    size_t vb = SIZE_MAX, eb = SIZE_MAX;
+    for (size_t b = 0; b < h.n_batches; b++)
+        for (size_t k = 0; k < h.batches[b].n; k++) {
+            gz_bytes_t v;
+            if (h.batches[b].recs[k].type == GZ_FUND_REC_GUARD && gz_rec_find(h.batches[b].recs[k].bytes, 6, &v) == 1 &&
+                v.len == 1 && v.data[0] == GZ_FUND_G_VOID)
+                vb = b;
+            if (h.batches[b].recs[k].type == GZ_XE_REC_ENDED) eb = b;
+        }
+    CHECK(vb != SIZE_MAX && eb != SIZE_MAX && vb < eb);   /* the window exists: two batches */
+    if (vb == SIZE_MAX || eb == SIZE_MAX || vb >= eb) { h_free(&h); return; }
+    for (size_t b = eb; b < h.n_batches; b++) {   /* the crash: nothing from the exit_ended batch on */
+        for (size_t k = 0; k < h.batches[b].n; k++) free((void *)h.batches[b].recs[k].bytes.data);
+        free(h.batches[b].recs);
+    }
+    h.n_batches = eb;
+    h.n_pending = 0;
+    CHECK(h_restart(&h) == GZ_OK);
+    c = (gz_node_t *)h.n;
+    CHECK(ended_with(&h, GZ_XE_END_VOID_FUNDING) == 0 && gz_xs_void_pending(c, SCOPE) == 1);   /* armed again */
+    CHECK(gz_fund_guard_state(c->fund, SCOPE, NULL) == GZ_FUND_G_VOID && gz_fd_payments_stopped(c, SCOPE) == 1);
+    m = h_mark(&h);
+    leave(&h, GZ_CMD_LEAVE_ALONE);
+    CHECK(h_said(&h, m, "result 409 already_exiting") && h_records_of(&h, GZ_XE_REC_STARTED) == 0);           /* RULE-NODE:VOID_NO_LEAVE */
+    m = h_mark(&h);
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_CHAIN;
+    ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
+    ev.u.chain.height = 290001;
+    CHECK(h_event(&h, &ev) == GZ_OK);
+    CHECK(h_said(&h, m, "void-exit-ended scope=5c5c5c5c"));                         /* RULE-NODE:VOID_REENDED_AT_START */
+    CHECK(ended_with(&h, GZ_XE_END_VOID_FUNDING) == 1 && h_records_of(&h, GZ_XE_REC_ENDED) == 1 &&
+          gz_xs_void_pending(c, SCOPE) == 0);
+    m = h_mark(&h);
+    leave(&h, GZ_CMD_LEAVE_ALONE);
+    CHECK(h_said(&h, m, "result 409 already_exiting") && h_records_of(&h, GZ_XE_REC_STARTED) == 0);
+    /* once: a later start and tip write nothing more */
+    CHECK(h_restart(&h) == GZ_OK);
+    c = (gz_node_t *)h.n;
+    m = h_mark(&h);
+    ev.u.chain.height = 290002;
+    CHECK(h_event(&h, &ev) == GZ_OK);
+    CHECK(!h_said(&h, m, "void-exit-") && h_records_of(&h, GZ_XE_REC_ENDED) == 1 && c->fd_void_scan == 0);
+    CHECK(gz_fund_guard_state(c->fund, SCOPE, NULL) == GZ_FUND_G_VOID);
     CHECK_NO_NODE_ERROR(&h);
     h_free(&h);
 }
@@ -2062,6 +2219,7 @@ int main(void)
     test_no_memory();
     test_unknown();
     test_leave_alone();
+    test_void_ends_exit();
     test_package_passes();
     test_host();
     test_m5_gate();

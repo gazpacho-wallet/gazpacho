@@ -80,6 +80,13 @@ if(GZ_PYTHON3)
     COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/force_regtest.py $<TARGET_FILE:force_regtest>
             ${CMAKE_CURRENT_BINARY_DIR}/force_regtest_work)
   set_tests_properties(exit_force_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # Slice 3, piece S3-2 (H-4): the host answers a close request by forcing from T_recv; the member's output is
+  # max(b, 330) to the sat by T_recv + CLOSE_ANSWER_BLOCKS; kill points K-H1 to K-H3; a late request starts
+  # nothing (tests/regtest/answer_regtest.py, on the same driver)
+  add_test(NAME exit_answer_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/answer_regtest.py $<TARGET_FILE:force_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/answer_regtest_work)
+  set_tests_properties(exit_answer_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
 endif()
 
 # The mutants of tests/exit/exit_mutants.txt (reviews A and B of #104), each
@@ -148,6 +155,14 @@ if(GZ_PYTHON3)
     COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/d2_hostgone_regtest.py $<TARGET_FILE:exit_regtest>
             ${CMAKE_CURRENT_BINARY_DIR}/d2_hostgone_work)
   set_tests_properties(d2_hostgone_regtest PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77)
+  # The same scenarios on the factory the host's builder proposes since B0-3: spare rule 1 (terms.md 4.2a;
+  # funding 407,019, every spare 799), every amount T8's. The run above stays: rule 0 is what a design-2
+  # factory saved before rule 1 keeps for its life (MT-55).
+  add_test(NAME d2_hostgone_rule1_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/d2_hostgone_regtest.py $<TARGET_FILE:exit_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/d2_hostgone_rule1_work)
+  set_tests_properties(d2_hostgone_rule1_regtest PROPERTIES TIMEOUT 1800 SKIP_RETURN_CODE 77
+                       ENVIRONMENT "GZ_TEST_SPARE_RULE=1")
 endif()
 
 # Replacement cycling against a dated exit path on regtest (exit.md 5.4 and 11.4, CYC-3 and CYC-5;

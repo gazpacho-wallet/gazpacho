@@ -53,18 +53,29 @@ typedef struct {
                 uint64_t *amount);
     /* Forget a binding (its secret nonces erased). */
     void (*unbind)(void *ctx, gz_che_signer_t *signer);
+    /* B9-4 (docs/notes/d2-open.md 4.1; D-lobbykeys-4 (b)): tell the
+     * signer that channel index c of `epoch` is reserved for the slot
+     * (scope, epoch, index) (gz_sg_ch_index). The node calls it at every
+     * start for every channel_index reservation not ended by Dead and every
+     * channel_open, and before it derives or asks any key of a new c. The
+     * signer refuses a c recorded for another scope. 0 on success; any
+     * refusal stops that channel's operation (chan-index-refused) and
+     * nothing of c is derived. */
+    int (*index)(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t index, uint32_t c);
     /* The node key (SL2-E2b; docs/notes/keys.md 12.1): the member's per
      * channel index c, or the host's long-term key. All three NULL: no
      * payments run over the channels (the payment part stays off). 0 on
      * success.
+     * `scope` is the channel's lobby: the signer derives a member's per-c
+     * key only for a c recorded for that scope (B9-4, d2-open.md 4.1).
      *   node_id     its public key, the one invoices and onions name;
      *   onion_ecdh  BOLT 4's shared secret with an onion's ephemeral key;
      *   invoice     the member's invoice for `inv` on channel c, signed (the
      *               signer refuses one outside the key's row), as a
      *               NUL-terminated string. */
-    int (*node_id)(void *ctx, uint32_t c, uint8_t id[33]);
-    int (*onion_ecdh)(void *ctx, uint32_t c, const uint8_t point[33], uint8_t ss[32]);
-    int (*invoice)(void *ctx, uint32_t c, const gz_pay_invoice_t *inv, char *out, size_t cap);
+    int (*node_id)(void *ctx, const uint8_t scope[32], uint32_t c, uint8_t id[33]);
+    int (*onion_ecdh)(void *ctx, const uint8_t scope[32], uint32_t c, const uint8_t point[33], uint8_t ss[32]);
+    int (*invoice)(void *ctx, const uint8_t scope[32], uint32_t c, const gz_pay_invoice_t *inv, char *out, size_t cap);
 } gz_chan_port_t;
 
 #ifdef __cplusplus

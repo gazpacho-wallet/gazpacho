@@ -160,14 +160,14 @@ static void w0_zero_balance(void)
     CHECK(sim_sync(&S) == 0);
     CHECK(S.member.e->p.other_revoked == 0 && S.member.n_pf == 1);
     pf = pf_of(0);
-    CHECK(pf != NULL && pf->count == 1);
+    CHECK(pf != NULL && pf->count == 4);   /* 10.3a: the whole channel's to_local keeps all four rungs */
     if (!pf) return;
     load_file();
     CHECK(gz_ch_build_commitment(ctx, &pf->state, GZ_CH_SIDE_HOST, &c0) == GZ_CH_OK);
     CHECK(memcmp(c0.txid, pf->txid, 32) == 0 && c0.member_main == 0);
     gz_chw_on_spend(&F, NULL, 0, S.w.funding_txid, 0, pf->txid, &o);
-    CHECK(o.what == GZ_CHW_BREACH && o.n == 0 && o.n_act == 1);
-    CHECK(check_broadcast(&o, 0) == 0);
+    CHECK(o.what == GZ_CHW_BREACH && o.n == 0 && o.n_act == 4);
+    for (uint32_t i = 0; i < 4; i++) CHECK(check_broadcast(&o, i) == (int)i);   /* every rung, lowest first */
     CHECK(F.pen[0].target == 0 && F.pen[0].prev_vout < c0.tx.n_out && F.pen[0].in_value == c0.host_main);
     /* the host's latest commitment (1, not revoked) closes the channel: no penalty */
     gz_chw_on_spend(&F, NULL, 0, S.w.funding_txid, 0, S.member.e->p.other_txid, &o);
@@ -187,7 +187,8 @@ static void w1_breach_and_second_stage(void)
     static gz_ch_commit_t cn;
     n = two_payments_revoked();
     pf = pf_of(n);
-    CHECK(pf != NULL && pf->count == 5);
+    /* 10.3a: to_local 4 rungs; each payment (60,000 and 45,000 sat) 1 + 4 */
+    CHECK(pf != NULL && pf->count == 14);
     if (!pf) {
         sim_free(&S);
         return;
@@ -199,7 +200,7 @@ static void w1_breach_and_second_stage(void)
     /* the funding output spent by revoked n: to_local and both payment
      * outputs swept, each payment output watched */
     gz_chw_on_spend(&F, NULL, 0, S.w.funding_txid, 0, pf->txid, &o);
-    CHECK(o.what == GZ_CHW_BREACH && o.n == n && o.n_act == 5);
+    CHECK(o.what == GZ_CHW_BREACH && o.n == n && o.n_act == 8);
     for (i = 0; i < o.n_act; i++) {
         if (o.act[i].kind == GZ_CHW_ACT_BROADCAST) {
             int at = check_broadcast(&o, i);
@@ -207,7 +208,9 @@ static void w1_breach_and_second_stage(void)
             if (at < 0) continue;
             b++;
             CHECK(F.pen[at].target != 2 && memcmp(F.pen[at].prev_txid, cn.txid, 32) == 0);
-            total += F.pen[at].in_value;
+            /* each output once: the value its ladder's rungs all spend */
+            if (at == 0 || F.pen[at - 1].target != F.pen[at].target || F.pen[at - 1].htlc != F.pen[at].htlc)
+                total += F.pen[at].in_value;
             if (F.pen[at].target == 0) swept_t0 = F.pen[at].in_value;
         } else if (o.act[i].kind == GZ_CHW_ACT_WATCH) {
             w++;
@@ -215,7 +218,7 @@ static void w1_breach_and_second_stage(void)
                   cn.kind[o.act[i].vout] == GZ_CH_OUT_HTLC);
         }
     }
-    CHECK(b == 3 && w == 2);
+    CHECK(b == 4 + 2 && w == 2);
     /* what the host's commitment n holds on to_local and the payments */
     CHECK(swept_t0 == cn.host_main);
     {
@@ -231,17 +234,22 @@ static void w1_breach_and_second_stage(void)
         const gz_chw_pen_t *t1 = NULL, *t2 = NULL;
         if (o.act[i].kind != GZ_CHW_ACT_WATCH) continue;
         for (k = 0; k < F.n_pen; k++) {
-            if (F.pen[k].target == 1 && F.pen[k].prev_vout == o.act[i].vout) t1 = &F.pen[k];
+            /* this commitment's: the file holds earlier revoked states too */
+            if (F.pen[k].target == 1 && F.pen[k].prev_vout == o.act[i].vout && memcmp(F.pen[k].prev_txid, cn.txid, 32) == 0)
+                t1 = &F.pen[k];
         }
         CHECK(t1 != NULL);
         if (!t1) continue;
-        for (k = 0; k < F.n_pen; k++)
-            if (F.pen[k].target == 2 && F.pen[k].htlc == t1->htlc) t2 = &F.pen[k];
-        CHECK(t2 != NULL);
-        if (!t2) continue;
+        /* its second-stage ladder follows it (gz_ch_ladders_ok) */
+        t2 = t1 + 1;
+        CHECK(t2 < F.pen + F.n_pen && t2->target == 2 && t2->htlc == t1->htlc);
+        if (!(t2 < F.pen + F.n_pen && t2->target == 2 && t2->htlc == t1->htlc)) continue;
         gz_chw_on_spend(&F, NULL, 0, o.act[i].txid, o.act[i].vout, t2->prev_txid, &o2);
-        CHECK(o2.what == GZ_CHW_SECOND_STAGE && o2.n == n && o2.n_act == 1);
-        CHECK(check_broadcast(&o2, 0) == (int)(t2 - F.pen) && t2->prev_vout == 0);
+        /* its four second-stage rungs, lowest first */
+        CHECK(o2.what == GZ_CHW_SECOND_STAGE && o2.n == n && o2.n_act == 4);
+        for (k = 0; k < o2.n_act; k++)
+            CHECK(check_broadcast(&o2, k) == (int)(t2 - F.pen) + (int)k && t2[k].target == 2 &&
+                  t2[k].htlc == t1->htlc && t2[k].prev_vout == 0 && (k == 0 || t2[k].fee > t2[k - 1].fee));
         /* our own target-1 penalty confirmed first: nothing more */
         gz_chw_on_spend(&F, NULL, 0, o.act[i].txid, o.act[i].vout, t1->txid, &o2);
         CHECK(o2.what == GZ_CHW_PENALTY_SPENT && o2.n_act == 0);
@@ -318,30 +326,84 @@ static void w2_file(void)
     p[0].raw[10] ^= 1;
     CHECK(gz_chw_add(&F, n + 100, p, pf->count) == GZ_CHW_E_CONFLICT);   /* same commitment, other n */
     CHECK(gz_chw_add(&F, n + 100, p + 1, pf->count - 1) == GZ_CHW_E_ARG); /* no to_local first */
-    p[1].target = 0;
+    CHECK(p[4].target == 1);
+    p[4].target = 0;
     CHECK(gz_chw_add(&F, n + 100, p, pf->count) == GZ_CHW_E_ARG);         /* two to_locals */
     CHECK(F.n_pen == n0);
     /* fill: the room check says no before an add could fail */
     gz_chw_init(&F, S.w.funding_txid, 0);
-    for (i = 0; gz_chw_room(&F, 1); i++) {
-        uint32_t k;
+    /* each entry the fullest (10.3a): the to_local's four rungs, then eight
+     * payments of one first-stage rung and four second-stage rungs, all
+     * shaped from the to_local's ladder. Bounded: an add that fails ends it
+     * (else the room never shrinks and the loop never ends) */
+    CHECK(pf->count >= 4 && pf->pen[3].target == 0);
+    for (i = 0; gz_chw_room(&F, 1) && i < GZ_CHW_MAX_PEN; i++) {
+        uint32_t k, h;
+        for (k = 0; k < 4; k++) p[k] = pf->pen[k];
+        for (h = 0; h < GZ_CH_MAX_PENDING; h++) {
+            gz_ch_penalty_signed_t *q = &p[4 + 5 * h];
+            q[0] = pf->pen[0];
+            q[0].target = 1;
+            q[0].htlc = (uint8_t)h;
+            q[0].prev_vout = 2 + h;
+            for (k = 0; k < 4; k++) {
+                q[1 + k] = pf->pen[k];
+                q[1 + k].target = 2;
+                q[1 + k].htlc = (uint8_t)h;
+                memset(q[1 + k].prev_txid, 0xe0 + (int)h, 32);
+                q[1 + k].prev_vout = 0;
+            }
+        }
         for (k = 0; k < GZ_CH_MAX_PENALTY; k++) {
-            p[k] = pf->pen[k < pf->count ? k : 1];
+            if (p[k].target == 2) {
+                p[k].prev_txid[2] = (uint8_t)i;
+                p[k].prev_txid[3] = (uint8_t)(i >> 8);
+                continue;
+            }
             memset(p[k].prev_txid, 0, 32);
             p[k].prev_txid[0] = (uint8_t)i;
             p[k].prev_txid[1] = (uint8_t)(i >> 8);
-            p[k].target = k == 0 ? 0 : 1;
         }
-        CHECK(gz_chw_add(&F, i, p, GZ_CH_MAX_PENALTY) == GZ_CHW_OK);
+        if (gz_chw_add(&F, i, p, GZ_CH_MAX_PENALTY) != GZ_CHW_OK) {
+            CHECK(0);
+            break;
+        }
     }
-    CHECK(i == GZ_CHW_MAX_PEN / GZ_CH_MAX_PENALTY);
-    CHECK(!gz_chw_room(&F, 1));
-    /* an add past the room is refused, never written over */
-    for (uint32_t k = 0; k < GZ_CH_MAX_PENALTY; k++) {
-        p[k].prev_txid[0] = (uint8_t)i;
-        p[k].prev_txid[1] = (uint8_t)(i >> 8);
+    {   /* the room: it reserves the worst case for the next entry (each rung at
+         * GZ_CH_PENALTY_RAW), so it says no while this entry's real bytes still fit */
+        uint32_t want = 0, k;
+        uint64_t per = 0;
+        for (k = 0; k < GZ_CH_MAX_PENALTY; k++) per += p[k].len;
+        while (want + 1u <= GZ_CHW_MAX_ENTRIES && (uint64_t)GZ_CH_MAX_PENALTY * (want + 1u) <= GZ_CHW_MAX_PEN &&
+               per * want + (uint64_t)GZ_CH_MAX_PENALTY * GZ_CH_PENALTY_RAW <= GZ_CHW_RAW_BYTES)
+            want++;
+        CHECK(i == want && want > 0 && F.n_raw == per * i && F.n_pen == GZ_CH_MAX_PENALTY * i);
+        CHECK(!gz_chw_room(&F, 1));
+        /* adds past the room: taken while they truly fit; the first that does not is
+         * refused, nothing written over */
+        for (; i < want + 64u; i++) {
+            uint32_t ne = F.n_entries, np = F.n_pen, nr = F.n_raw;
+            int fits = F.n_entries + 1u <= GZ_CHW_MAX_ENTRIES && F.n_pen + GZ_CH_MAX_PENALTY <= GZ_CHW_MAX_PEN &&
+                       F.n_raw + per <= GZ_CHW_RAW_BYTES;
+            for (k = 0; k < GZ_CH_MAX_PENALTY; k++) {
+                if (p[k].target == 2) {
+                    p[k].prev_txid[2] = (uint8_t)i;
+                    p[k].prev_txid[3] = (uint8_t)(i >> 8);
+                    continue;
+                }
+                p[k].prev_txid[0] = (uint8_t)i;
+                p[k].prev_txid[1] = (uint8_t)(i >> 8);
+            }
+            if (fits) {
+                CHECK(gz_chw_add(&F, i, p, GZ_CH_MAX_PENALTY) == GZ_CHW_OK);
+                continue;
+            }
+            CHECK(gz_chw_add(&F, i, p, GZ_CH_MAX_PENALTY) == GZ_CHW_E_FULL && F.n_entries == ne && F.n_pen == np &&
+                  F.n_raw == nr && F.n_raw <= GZ_CHW_RAW_BYTES);
+            break;
+        }
+        CHECK(i < want + 64u);   /* the refusal came */
     }
-    CHECK(gz_chw_add(&F, i, p, GZ_CH_MAX_PENALTY) == GZ_CHW_E_FULL && F.n_entries == i);
     sim_free(&S);
 }
 #endif
@@ -386,6 +448,7 @@ static void off_second(void)
             hits++;
             gz_chw_on_spend(&F, NULL, 0, pf->txid, F.pen[k].prev_vout, F.pen[j].prev_txid, &o);
             CHECK(o.what == GZ_CHW_SECOND_STAGE && o.n_act == 0);
+            break;   /* one spend per payment output: its whole second-stage ladder answers it */
         }
     }
     CHECK(hits == 2);

@@ -1,0 +1,151 @@
+/* SPDX-License-Identifier: MIT */
+/* The lobby's exit_cost object (local-api.md 14.1; exit.md 5.10) with owner
+ * decision OD-16 (b)'s display (terms.md 4.2a "The display", test 37): the
+ * member's own figures at its planning rate and at 1, 10 and 50 sat/vB, the
+ * receiving room with and without a reserve, and the plain sentences. Display
+ * only. T1-4 (4 members, channel_sat 100,000, R = 0.1 sat/vB), whose figures
+ * are the specs': C_leaf 0 / 2,337 / 11,737, its worst pin 11,680, leaving
+ * alone with the commitment 137 / 15,306 / 78,186, room 100,000 and 97,663. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "gazpacho/api_json.h"
+#include "gazpacho/terms.h"
+#include "gazpacho/tree.h"
+#include "api_lobby.h"
+
+static int failures;
+#define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
+
+static void t1_4(gz_terms_outer_t *t)
+{
+    memset(t, 0, sizeof *t);
+    t->profile = 2;
+    t->minimum = 4;
+    t->target = 4;
+    t->n_shapes = 1;
+    t->shapes[0].max_members = 4; t->shapes[0].n_interior = 0; t->shapes[0].leaf_kind = 3;
+    t->channel_sat = 100000;
+    t->tree_feerate = 100;
+}
+
+static int64_t num(const gz_json *o, const char *k)
+{
+    const gz_json *v = gz_json_get(o, k);
+    return v && v->type == GZ_JSON_INT ? v->i : -1;
+}
+
+/* exit_cost as the lobby object writes it, parsed; NULL when it is null. */
+static const gz_json *write_cost(gz_json_doc *doc, gz_jw *w, const gz_terms_outer_t *t, uint32_t r, uint32_t members, int full)
+{
+    const gz_json *e;
+    gz_jw_reset(w);
+    gz_jw_obj(w);
+    gzp_api_exit_cost_json(w, t, r, members, full);
+    gz_jw_end_obj(w);
+    CHECK(!w->err);
+    gz_json_free(doc);
+    memset(doc, 0, sizeof *doc);
+    if (gz_json_parse((const uint8_t *)w->buf, w->len, doc) != 0) { CHECK(0); return NULL; }
+    e = gz_json_get(doc->root, "exit_cost");
+    CHECK(e != NULL);
+    return e && e->type == GZ_JSON_OBJ ? e : NULL;
+}
+
+int main(void)
+{
+    gz_terms_outer_t t;
+    gz_json_doc doc;
+    gz_jw w;
+    const gz_json *e, *br, *row, *pl, *s;
+    static const int64_t want_leaf[3] = {0, 2337, 11737}, want_leave[3] = {137, 15306, 78186};
+    static const int64_t want_pinned[3] = {5138, 51306, 256426};
+    static const int64_t want_rate[3] = {1000, 10000, 50000};
+    size_t i;
+    memset(&doc, 0, sizeof doc);
+    gz_jw_init(&w);
+    t1_4(&t);
+
+    /* The lobby's own object at the member's planning rate, 10 sat/vB. */
+    e = write_cost(&doc, &w, &t, 10000, 0, 1);
+    CHECK(e != NULL);
+    if (e) {
+        /* the figures that were there before are unchanged (exit.md 5.10, max_exit_cost's) */
+        CHECK(num(e, "at_end_date_sat") == 5100 && num(e, "leave_alone_sat") == 10626 && num(e, "worst_sat") == 10626);
+        CHECK(num(e, "end_date_own_leaf_sat") == 2337 && num(e, "end_date_own_leaf_pinned_sat") == 11680);
+        CHECK(num(e, "end_date_shared_sat") == 2337 && num(e, "shared_members") == 4);
+        CHECK(num(e, "leave_now_sat") == 15306 && num(e, "leave_now_pinned_sat") == 51306);
+        CHECK(num(e, "receiving_room_sat") == 100000 && num(e, "receiving_room_with_reserve_sat") == 97663);
+        CHECK(num(e, "host_reserve_sat") == 0);                    /* OD-16 (b): none by default */
+        CHECK(gz_json_get(e, "fees_paid_from") == NULL);          /* one name: 16.1's fee_paid_from */
+        s = gz_json_get(e, "fee_paid_from");
+        CHECK(s && s->type == GZ_JSON_STR && strcmp(s->s, "member") == 0);
+        s = gz_json_get(e, "fees_can_change");
+        CHECK(s && s->type == GZ_JSON_BOOL && s->i == 1);
+        /* no fee estimate in the program yet: "now" is null, and says why */
+        s = gz_json_get(e, "now");
+        CHECK(s && s->type == GZ_JSON_NULL);
+        s = gz_json_get(e, "now_missing");
+        CHECK(s && s->type == GZ_JSON_STR && strcmp(s->s, "no_fee_estimate") == 0);
+        /* 1, 10 and 50 sat/vB, the decision's columns */
+        br = gz_json_get(e, "by_rate");
+        CHECK(br && br->type == GZ_JSON_ARR && br->len == 3);
+        for (i = 0, row = br ? br->child : NULL; row && i < 3; i++, row = row->next) {
+            CHECK(num(row, "feerate") == want_rate[i]);
+            CHECK(num(row, "end_date_own_leaf_sat") == want_leaf[i]);
+            CHECK(num(row, "end_date_shared_sat") == want_leaf[i]);   /* T1-4's shared levels pay their own bump */
+            CHECK(num(row, "leave_now_sat") == want_leave[i]);
+            CHECK(num(row, "leave_now_pinned_sat") == want_pinned[i]);
+        }
+        CHECK(i == 3);
+        /* the plain sentences carry the figures, who pays and that fees change, and the duty sentence */
+        pl = gz_json_get(e, "plain");
+        CHECK(pl && pl->type == GZ_JSON_ARR && pl->len == 5);
+        if (pl && pl->len == 5) {
+            CHECK(strstr(pl->child->s, "about 2,337 sats in fees at 10 sat/vB, taken from your payout") != NULL);
+            CHECK(strstr(pl->child->s, "up to 11,680") != NULL);
+            CHECK(strstr(pl->child->next->s, "up to 2,337 sats") != NULL);
+            CHECK(strstr(pl->child->next->next->s, "about 15,306 sats at 10 sat/vB, up to 51,306 if someone deliberately delays it") != NULL);
+            CHECK(strstr(pl->child->next->next->s, "Above about 1.1 sat/vB this needs coins of yours on chain; below that only the "
+                                                   "final sweep is paid, from the swept amount itself.") != NULL);
+            s = pl->child->next->next->next;
+            CHECK(strstr(s->s, "they come from your own funds, and they change with the fee market") != NULL);
+            CHECK(strstr(s->s, "up to 100,000 sats") != NULL && strstr(s->s, "it would be 97,663") != NULL);
+            CHECK(strcmp(s->next->s, "If the host does its duty (moves you, or closes your channel itself before the end date), "
+                                     "this costs you nothing.") == 0);
+        }
+    }
+
+    /* At 1 sat/vB: nothing above the anchor-only rate at the end date; the room is whole both ways. */
+    e = write_cost(&doc, &w, &t, 1000, 0, 1);
+    CHECK(e && num(e, "end_date_own_leaf_sat") == 0 && num(e, "leave_now_sat") == 137);
+    CHECK(e && num(e, "receiving_room_with_reserve_sat") == 100000 && num(e, "planning_feerate") == 1000);
+
+    /* A rate that is not a whole sat/vB is said as one: 2.5 sat/vB. */
+    e = write_cost(&doc, &w, &t, 2500, 0, 1);
+    pl = e ? gz_json_get(e, "plain") : NULL;
+    CHECK(pl && pl->child && strstr(pl->child->s, "at 2.5 sat/vB") != NULL);
+
+    /* A list row: the old object only, no tree built. */
+    e = write_cost(&doc, &w, &t, 10000, 0, 0);
+    CHECK(e && num(e, "at_end_date_sat") == 5100 && !gz_json_get(e, "by_rate") && !gz_json_get(e, "plain"));
+
+    /* No figure at all: null, as before. */
+    t.n_shapes = 0;
+    gz_jw_reset(&w);
+    gz_jw_obj(&w);
+    gzp_api_exit_cost_json(&w, &t, 10000, 0, 1);
+    gzp_api_exit_cost_json(&w, NULL, 10000, 0, 1);
+    gz_jw_end_obj(&w);
+    CHECK(!w.err && strstr(w.buf, "\"exit_cost\":null") != NULL);
+
+    gz_json_free(&doc);
+    gz_jw_free(&w);
+    if (failures) {
+        fprintf(stderr, "%d failure(s)\n", failures);
+        return 1;
+    }
+    printf("program_exit_cost_json: ok\n");
+    return 0;
+}

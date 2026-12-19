@@ -75,8 +75,10 @@ static const rule_t R_START[] = {FIX(2, 32, 1), FIX(4, 1, 1), FIX(6, 2, 1), SIG}
 static const rule_t R_CANCEL[] = {FIX(2, 2, 1), SIG};
 /* Section 7. Odd records whose encoding is still open (all_partials,
  * payouts, penalties, evidence) are not listed: they are skipped as unknown
- * odd records, as 7.6, 7.7 and 7.9 say. Record 44 (distribution) is not
- * listed: a slice 1 member refuses it as an unknown even record. */
+ * odd records, as 7.6, 7.7 and 7.9 say. Records 44 (distribution), 52
+ * (spare rule), 54 and 56 (leaf form, slot kinds; solo-1) and 64 (payout scripts) of a design-2 proposal are listed in test builds only
+ * (B9-2; design-2 lobbies are test-only, switch S-A): a release member
+ * refuses them as unknown even records. */
 /* The creation records (18, 24 to 42) and the cooperative close's profile (90 to 96; close.md 6.3) are
  * optional here and required by purpose in gz_env_check (P_CREATION, P_CLOSE), as the core's decoder holds
  * them: purpose 4 needs the close's set, every other purpose the creation set and none of the close's. */
@@ -84,7 +86,16 @@ static const rule_t R_PROPOSE[] = {
     FIX(2, 32, 1), FIX(4, 32, 1), FIX(6, 1, 1), FIX(7, 2, 0), FIX(8, 4, 1), FIX(10, 32, 1), FIX(12, 36, 1),
     FIX(14, 8, 1), FIX(16, 34, 1), RANGE(18, 60, 100000, 0, CHK_NONE), LIST(20, 130, 2, 1001, 1),   /* BD: 130 per participant */
     LIST(22, 4, 1, 8, 1), FIX(24, 4, 0), FIX(28, 1, 0), FIX(30, 8, 0), FIX(32, 4, 0), LIST(34, 36, 0, 4096, 0),
-    FIX(36, 1, 0), FIX(38, 1, 0), FIX(40, 2, 0), FIX(42, 2, 0), FIX(46, 32, 1), FIX(48, 4, 1), FIX(50, 4, 1),
+    FIX(36, 1, 0), FIX(38, 1, 0), FIX(40, 2, 0), FIX(42, 2, 0),
+#ifdef GZ_TEST_KINDS
+    RANGE(44, 4 + 9, 4 + 255 * 43, 0, CHK_NONE),   /* B9-2: design 2's distribution, test builds only (switch S-A) */
+#endif
+    FIX(46, 32, 1), FIX(48, 4, 1), FIX(50, 4, 1),
+#ifdef GZ_TEST_KINDS
+    FIX(52, 1, 0),                                 /* B0-3: design 2's spare rule (messages.md 7.2), test builds only */
+    FIX(54, 1, 0), LIST(56, 1, 1, 1000, 0),         /* solo-1: leaf_form and slot_kinds (messages.md 7.2), test builds only */
+    LIST(64, 34, 1, 230, 0),                       /* B9-2: design 2's payout scripts (round_msg.h, 230 at most) */
+#endif
     LIST(90, 8, 1, 1000, 0), FIX(92, 34, 0), FIX(94, 8, 0), RANGE(96, 0, 1000000, 0, CHK_NONE), SIG};
 /* The creation set and the close's, by record type (their bits in a kind's rules: rules_mask). */
 static const uint16_t P_CREATION[] = {18, 24, 28, 30, 32, 34, 36, 38, 40, 42};
@@ -104,13 +115,21 @@ static const rule_t R_ACK[] = {FIX(2, 32, 1), FIX(4, 32, 1), SIG};
 static const rule_t R_ABORT[] = {FIX(2, 32, 1), FIX(4, 2, 1), RANGE(7, 1, 256, 0, CHK_ASCII), FIX(9, 1, 0),
                                  LIST(11, 4, 1, 256, 0), SIG};
 static const rule_t R_ROUND_ID[] = {FIX(2, 32, 1)};
-/* Channel messages (messages.md 14; SL2-E1a): the composite node's stand-in
- * encoding until the opening of messages.md 8.2 is built (core/node
- * chanpart.c). Record 2 the channel id in every one. */
+/* Channel messages (messages.md 14; SL2-E1a): the composite node's encoding
+ * (core/node chanpart.c). Record 2 the channel id in every one. The opening
+ * (14.2; SL2-B9 B9-5): open_channel's and accept_channel's terms, records 20
+ * to 38 (penalty_terms 5 to 41 bytes), and funding_created and
+ * funding_signed, a partial signature each. */
 static const rule_t R_CH_OPEN[] = {FIX(2, 32, 1),  FIX(4, 33, 1),  FIX(6, 33, 1),  FIX(8, 33, 1), FIX(10, 33, 1),
-                                   FIX(12, 33, 1), FIX(14, 33, 1), FIX(16, 33, 1), FIX(18, 66, 1)};
+                                   FIX(12, 33, 1), FIX(14, 33, 1), FIX(16, 33, 1), FIX(18, 66, 1), FIX(20, 2, 1),
+                                   FIX(22, 4, 1),  FIX(24, 2, 1),  FIX(26, 8, 1),
+                                   RANGE(30, 5, 41, 1, CHK_NONE),  FIX(32, 2, 1),  FIX(34, 8, 1), FIX(36, 4, 1),
+                                   FIX(38, 4, 1)};
 static const rule_t R_CH_ACCEPT[] = {FIX(2, 32, 1),  FIX(4, 33, 1),  FIX(8, 33, 1),  FIX(10, 33, 1),
-                                     FIX(12, 33, 1), FIX(14, 33, 1), FIX(16, 33, 1), FIX(18, 66, 1)};
+                                     FIX(12, 33, 1), FIX(14, 33, 1), FIX(16, 33, 1), FIX(18, 66, 1),
+                                     FIX(20, 2, 1),  FIX(24, 2, 1),  FIX(26, 8, 1),
+                                     RANGE(30, 5, 41, 1, CHK_NONE),  FIX(34, 8, 1),  FIX(36, 33, 1)};
+static const rule_t R_CH_PSIG[] = {FIX(2, 32, 1), FIX(4, 98, 1)};
 static const rule_t R_CH_READY[] = {FIX(2, 32, 1), FIX(6, 66, 1)};
 /* rev206b M-2: the payment part's extras (chanpart.c send_msg): an add's BOLT 4
  * onion (12, 1,366 bytes, messages.md 14.4) and the stand-in fail's failure
@@ -157,6 +176,8 @@ static const kind_t KINDS[] = {
     K(GZ_ENV_KIND_CLOSE_CANCEL, DIR_H2M, R_CLOSE_CANCEL),
     K(GZ_ENV_KIND_CH_OPEN, DIR_H2M, R_CH_OPEN),
     K(GZ_ENV_KIND_CH_ACCEPT, DIR_M2H, R_CH_ACCEPT),
+    K(GZ_ENV_KIND_CH_CREATED, DIR_H2M, R_CH_PSIG),
+    K(GZ_ENV_KIND_CH_SIGNED, DIR_M2H, R_CH_PSIG),
     K(GZ_ENV_KIND_CH_READY, DIR_EITHER, R_CH_READY),
     K(GZ_ENV_KIND_CH_ADD, DIR_EITHER, R_CH_ADD),
     K(GZ_ENV_KIND_CH_FULFILL, DIR_EITHER, R_CH_FULFILL),
@@ -173,12 +194,12 @@ static const kind_t KINDS[] = {
 #endif
 };
 
-/* schema_ctx_t.seen has one bit per rule. */
-#define FITS(r) _Static_assert(sizeof r / sizeof r[0] <= 32, #r " has more than 32 rules")
+/* schema_ctx_t.seen has one bit per rule (64: solo-1's records 54 and 56 took R_PROPOSE past 32). */
+#define FITS(r) _Static_assert(sizeof r / sizeof r[0] <= 64, #r " has more than 64 rules")
 FITS(R_PART); FITS(R_TERMS); FITS(R_JOIN); FITS(R_READY); FITS(R_REASON); FITS(R_STATUS); FITS(R_CHECK);
 FITS(R_START); FITS(R_CANCEL); FITS(R_PROPOSE); FITS(R_NONCES); FITS(R_ALL_NONCES); FITS(R_PARTIALS);
 FITS(R_TIER_RESULT); FITS(R_COMPLETE); FITS(R_ACK); FITS(R_ABORT); FITS(R_ROUND_ID);
-FITS(R_CH_OPEN); FITS(R_CH_ACCEPT); FITS(R_CH_READY); FITS(R_CH_ADD); FITS(R_CH_FULFILL); FITS(R_CH_FAIL);
+FITS(R_CH_OPEN); FITS(R_CH_ACCEPT); FITS(R_CH_PSIG); FITS(R_CH_READY); FITS(R_CH_ADD); FITS(R_CH_FULFILL); FITS(R_CH_FAIL);
 FITS(R_CH_FEE); FITS(R_CH_COMMIT); FITS(R_CH_REVOKE); FITS(R_CH_REESTABLISH); FITS(R_CH_REFUSED); FITS(R_CH_ID);
 
 static const kind_t *find_kind(uint16_t kind)
@@ -303,18 +324,18 @@ static int walk(const uint8_t *s, size_t len, each_fn each, void *ctx, const cha
 
 typedef struct {
     const kind_t *k;
-    uint32_t seen; /* bit i: rule i matched */
+    uint64_t seen; /* bit i: rule i matched */
     const char *why;
     uint8_t purpose; /* round_propose: record 6 */
 } schema_ctx_t;
 
 /* The bits, in kind k's rules, of the record types `t` (each must be one of its rules). */
-static uint32_t rules_mask(const kind_t *k, const uint16_t *t, size_t n)
+static uint64_t rules_mask(const kind_t *k, const uint16_t *t, size_t n)
 {
-    uint32_t m = 0;
+    uint64_t m = 0;
     for (size_t j = 0; j < n; j++)
         for (size_t i = 0; i < k->n; i++)
-            if (k->rules[i].type == t[j]) m |= 1u << i;
+            if (k->rules[i].type == t[j]) m |= (uint64_t)1 << i;
     return m;
 }
 
@@ -325,7 +346,7 @@ static int each_schema(uint64_t type, const uint8_t *v, size_t len, void *vctx)
     for (i = 0; i < c->k->n; i++) {
         if (c->k->rules[i].type == type) {
             if (!value_ok(&c->k->rules[i], v, len)) { c->why = "record of the wrong size"; return 1; }
-            c->seen |= 1u << i;
+            c->seen |= (uint64_t)1 << i;
             if (type == 6 && len == 1) c->purpose = v[0];
             return 0;
         }
@@ -376,15 +397,15 @@ gz_env_verdict_t gz_env_check(uint16_t kind, const uint8_t scope[32], const uint
         return GZ_ENV_REFUSE;
     }
     for (i = 0; i < k->n; i++) {
-        if (k->rules[i].required && !(c.seen & (1u << i))) {
+        if (k->rules[i].required && !(c.seen & ((uint64_t)1 << i))) {
             *reason = "required record missing";
             return GZ_ENV_REFUSE;
         }
     }
     if (kind == GZ_ENV_KIND_ROUND_PROPOSE) {
         /* by purpose, as the core's decoder (round_msg.c): the close's set, or the creation set and no close record */
-        uint32_t cl = rules_mask(k, P_CLOSE, sizeof P_CLOSE / sizeof P_CLOSE[0]);
-        uint32_t need = c.purpose == PURPOSE_CLOSE ? cl : rules_mask(k, P_CREATION, sizeof P_CREATION / sizeof P_CREATION[0]);
+        uint64_t cl = rules_mask(k, P_CLOSE, sizeof P_CLOSE / sizeof P_CLOSE[0]);
+        uint64_t need = c.purpose == PURPOSE_CLOSE ? cl : rules_mask(k, P_CREATION, sizeof P_CREATION / sizeof P_CREATION[0]);
         if ((c.seen & need) != need) {
             *reason = "required record missing";
             return GZ_ENV_REFUSE;

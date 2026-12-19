@@ -29,6 +29,13 @@ uint64_t gz_tree_payout_reserve(uint64_t feerate)
     return (feerate * 125 + 999) / 1000 + gz_tree_anchor(feerate);
 }
 
+uint64_t gz_tree_spare_min(uint64_t feerate)
+{
+    /* terms.md 4.2a: S_min(R) = P(R) + 546, so the spare payout pays at least 546 at every rate. */
+    uint64_t p = gz_tree_payout_reserve(feerate);
+    return p == GZ_TREE_FEE_INVALID ? GZ_TREE_FEE_INVALID : p + GZ_TREE_DUST_SAT;
+}
+
 static void taptweak(const uint8_t internal[32], const uint8_t *merkle, uint8_t out[32])
 {
     tr_sha256_t s;
@@ -146,6 +153,86 @@ static gz_payout_err_t single(gz_payouts_t *ps, const gz_tree_t *t, int node, ui
     return GZ_PAYOUT_OK;
 }
 
+/* The tree payout of node i's output o into child node j: its members, the
+ * child's own key (BIP 86 under D2). */
+static gz_payout_err_t tree_payout(gz_payouts_t *out, const gz_tree_t *t, uint32_t i, uint32_t o, uint32_t j)
+{
+    gz_payout_t *p = next(out);
+    if (!p) return GZ_PAYOUT_ARGUMENT;
+    p->kind = GZ_PAYOUT_TREE;
+    spends(p, t, (int)i, o);
+    signers_key(p, t->node[j].internal, NULL);
+    return split(out, p, t->node[j].first, t->node[j].count, 0);
+}
+
+/* solo-2 (exit.md 3.1a; safety-rule.md 3a, the payouts row): the solo tree's
+ * payouts, in gz_tree_payouts' order: the distribution, then by node and
+ * output index a tree payout on every output into a node and a channel payout
+ * on every channel output; nothing else (no kickoff or spare payout). Each
+ * member's payout capacity is its channel output, exactly c. */
+static gz_payout_err_t solo_payouts(const gz_tree_t *t, gz_payouts_t *out)
+{
+    uint32_t i, j, o, m;
+    gz_payout_err_t e;
+    gz_payout_t *p;
+    uint64_t fee = gz_tree_fee(out->tree_feerate, 1), anchor = gz_tree_anchor(out->tree_feerate);
+    for (m = 0; m < t->n_members; m++) {
+        const gz_tree_node_t *n;
+        if (t->leaf_state[m] >= t->n_nodes) return GZ_PAYOUT_ARGUMENT;
+        n = &t->node[t->leaf_state[m]];
+        o = t->chan_vout[m];
+        if (n->kind != GZ_NODE_FIXED || o >= n->n_out || n->out_kind[o] != GZ_OUT_CHANNEL || m < n->first
+            || m >= (uint32_t)n->first + n->count)
+            return GZ_PAYOUT_ARGUMENT;
+        out->capacity[m] = n->out_amount[o];
+    }
+    p = next(out);
+    p->kind = GZ_PAYOUT_DISTRIBUTION;
+    spends(p, t, -1, 0);
+    signers_key(p, t->funding_internal, NULL);
+    if ((e = split(out, p, 0, t->n_members, 1)) != GZ_PAYOUT_OK) return e;
+    for (i = 0; i < t->n_nodes; i++) {
+        const gz_tree_node_t *n = &t->node[i];
+        uint32_t off = n->first;
+        if (n->kind != GZ_NODE_FIXED) return GZ_PAYOUT_ARGUMENT;
+        for (o = 0; o < n->n_out; o++) {
+            switch (n->out_kind[o]) {
+            case GZ_OUT_CHILD:
+                for (j = i + 1; j < t->n_nodes; j++)
+                    if (t->node[j].parent == (int16_t)i && t->node[j].parent_vout == o) break;
+                if (j == t->n_nodes || t->node[j].first != off) return GZ_PAYOUT_ARGUMENT;
+                if (!gz_tree_payout_on_child(GZ_OUT_CHILD, &t->node[j])) return GZ_PAYOUT_ARGUMENT;
+                if ((e = tree_payout(out, t, i, o, j)) != GZ_PAYOUT_OK) return e;
+                off += t->node[j].count;
+                break;
+            case GZ_OUT_CHANNEL:
+                /* the member whose channel this is, in member order */
+                if (off >= t->n_members || t->leaf_state[off] != i || t->chan_vout[off] != o) return GZ_PAYOUT_ARGUMENT;
+                if (fee == GZ_TREE_FEE_INVALID || n->out_amount[o] < fee + anchor
+                    || n->out_amount[o] - fee - anchor < GZ_TREE_DUST_SAT)
+                    return GZ_PAYOUT_DUST;
+                if (!(p = next(out))) return GZ_PAYOUT_ARGUMENT;
+                p->kind = GZ_PAYOUT_CHANNEL;
+                spends(p, t, (int)i, o);
+                signers_key(p, t->chan_internal[off], NULL);
+                p->first = (uint16_t)off;
+                p->count = 1;
+                p->share = n->out_amount[o] - fee - anchor;
+                p->fee = fee;
+                p->anchor = anchor;
+                off++;
+                break;
+            case GZ_OUT_ANCHOR:
+                break;
+            default:
+                return GZ_PAYOUT_ARGUMENT;              /* a spare or stock: none in this tree */
+            }
+        }
+        if (off != (uint32_t)n->first + n->count) return GZ_PAYOUT_ARGUMENT;
+    }
+    return GZ_PAYOUT_OK;
+}
+
 gz_payout_err_t gz_tree_payouts(const gz_tree_t *t, uint32_t E, uint64_t feerate, gz_payouts_t *out)
 {
     uint32_t i, j, o, m;
@@ -153,7 +240,8 @@ gz_payout_err_t gz_tree_payouts(const gz_tree_t *t, uint32_t E, uint64_t feerate
     gz_payout_t *p;
     if (!t || !out) return GZ_PAYOUT_ARGUMENT;
     memset(out, 0, sizeof *out);
-    if (t->n_members < 1 || t->n_members > GZ_TREE_MAX_MEMBERS || t->n_nodes < 2 || t->n_nodes > GZ_TREE_MAX_NODES
+    if (t->n_members < 1 || t->n_members > GZ_TREE_MAX_MEMBERS
+        || t->n_nodes < (t->leaf_form == GZ_TREE_LEAF_FORM_SOLO ? 1 : 2) || t->n_nodes > GZ_TREE_MAX_NODES
         || E == 0 || E >= 500000000 || feerate == 0 || gz_tree_payout_reserve(feerate) == GZ_TREE_FEE_INVALID)
         return GZ_PAYOUT_ARGUMENT;
     /* A D2 tree only: no timeout leaf and nSequence 1 on every transaction. */
@@ -163,6 +251,8 @@ gz_payout_err_t gz_tree_payouts(const gz_tree_t *t, uint32_t E, uint64_t feerate
     out->n_members = t->n_members;
     out->end_height = E;
     out->tree_feerate = feerate;
+    if (t->leaf_form == GZ_TREE_LEAF_FORM_SOLO) return solo_payouts(t, out);
+    if (t->leaf_form != GZ_TREE_LEAF_FORM_PAIR) return GZ_PAYOUT_ARGUMENT;
     for (m = 0; m < t->n_members; m++) {
         const gz_tree_node_t *s = &t->node[t->leaf_state[m]];
         if (s->kind != GZ_NODE_LEAF_STATE || s->first != m || s->n_out != 3 || s->out_kind[0] != GZ_OUT_CHANNEL)

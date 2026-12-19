@@ -59,6 +59,12 @@ int64_t gz_exit_unlock_by(int64_t E, uint32_t d, uint32_t n_missing, int tree_la
     return gz_exit_leave_by(E, d, n_missing, c);
 }
 
+int gz_exit_close_answer_ok(uint32_t D, const gz_exit_consts_t *c, uint32_t blocks)
+{
+    if (!c) return 0;
+    return (uint64_t)blocks >= ((uint64_t)D + 3u) * c->A + c->M_host;                          /* RULE:S3_CLOSE_ANSWER_FLOOR */
+}
+
 int gz_exit_signing_check(int64_t E, uint32_t d, int64_t funding_deadline, const gz_exit_consts_t *c)
 {
     return gz_exit_leave_by(E, d, d + 3, c) >= funding_deadline + (int64_t)c->B + 1;
@@ -130,4 +136,163 @@ uint64_t gz_exit_cost_worst(const gz_exit_cost_t *c)
 {
     if (!c) return UINT64_MAX;
     return c->at_end_date_sat > c->leave_alone_sat ? c->at_end_date_sat : c->leave_alone_sat;
+}
+
+/* ---- OD-16 (b), 2026-12-13: the exit-cost display (tree.h; terms.md 4.2a "The display") ---- */
+
+uint64_t gz_exit_cost_fixed_rate(size_t i)
+{
+    switch (i) {
+    case 0: return 1000;
+    case 1: return 10000;
+    case 2: return 50000;
+    default: return 0;
+    }
+}
+
+static uint64_t ceil_k(uint64_t rate, uint64_t vsize)
+{
+    return (rate * vsize + 999) / 1000;
+}
+
+uint64_t gz_exit_cost_bump(uint64_t R, uint64_t r, uint32_t vsize)
+{
+    uint64_t f = ceil_k(R, vsize), need;
+    /* the keyless anchor-only child already reaches r: no coin, no key, no bump */
+    if ((f + GZ_TREE_ANCHOR_SAT) * 1000 >= r * ((uint64_t)vsize + GZ_EXIT_COST_ANCHOR_ONLY_VB)) return 0;
+    need = ceil_k(r, (uint64_t)vsize + GZ_EXIT_COST_CHILD_VB);
+    return need > f ? need - f : 0;
+}
+
+uint64_t gz_exit_cost_leaf(uint64_t R, uint64_t r)
+{
+    return gz_exit_cost_bump(R, r, gz_tree_vsize(1));
+}
+
+uint64_t gz_exit_cost_leaf_pinned(uint64_t R, uint64_t r)
+{
+    uint32_t v1 = gz_tree_vsize(1), v2 = gz_tree_vsize(2);
+    uint64_t c = gz_exit_cost_leaf(R, r), p2a, host, f1 = ceil_k(R, v1);
+    if (f1 * 1000 >= r * v1) return c;                      /* the payout's own rate reaches r: nothing to pin */
+    p2a = gz_exit_step_cost(R, r, v1, 1);
+    /* the host's leaf transaction and a 1,000-vB child, just below r, replaced by the payout and its own child */
+    host = ceil_k(r, (uint64_t)v2 + GZ_EXIT_COST_PIN_VB);
+    host = host > 0 ? host - 1 : 0;
+    host += ceil_k(GZ_EXIT_COST_RELAY_INCR_29, (uint64_t)v1 + GZ_EXIT_COST_CHILD_VB);
+    host = host > f1 ? host - f1 : 0;
+    if (p2a > c) c = p2a;
+    return host > c ? host : c;
+}
+
+uint64_t gz_exit_cost_commitment(uint64_t R, uint64_t r)
+{
+    uint64_t f = ceil_k(R, GZ_EXIT_COST_COMMIT_VB) + GZ_EXIT_COST_COMMIT_ANCHOR, commit = 0, need;
+    if (ceil_k(r, GZ_EXIT_COST_COMMIT_VB + GZ_EXIT_COST_COMMIT_AO_VB) > f) {
+        need = ceil_k(r, GZ_EXIT_COST_COMMIT_VB + GZ_EXIT_COST_COMMIT_WC_VB);
+        commit = need > f ? need - f : 0;
+    }
+    return commit + ceil_k(r, GZ_EXIT_COST_SWEEP_VB);
+}
+
+/* Placeholder keys: the builder's amounts do not depend on them (model.c), and
+ * nothing built with them leaves gz_exit_cost_rates. */
+static int display_agg(void *ctx, const uint8_t first[33], const uint8_t (*rest)[33], size_t n_rest,
+                       const uint8_t *merkle, uint8_t internal[32], uint8_t output[32])
+{
+    (void)ctx; (void)first; (void)rest; (void)n_rest; (void)merkle;
+    memset(internal, 0x02, 32);
+    memset(output, 0x03, 32);
+    return 1;
+}
+
+/* What member m is short of channel_sat after bumping a state of `vsize` that pays it `pay`. */
+static uint64_t short_of(uint64_t R, uint64_t r, uint32_t vsize, uint64_t pay, uint64_t channel)
+{
+    uint64_t b = gz_exit_cost_bump(R, r, vsize);
+    if (pay < channel) return b + (channel - pay);           /* never in a checked tree: fail closed */
+    return b > pay - channel ? b - (pay - channel) : 0;
+}
+
+int gz_exit_cost_rates(const gz_terms_outer_t *o, uint32_t members, const uint64_t *rates, size_t n,
+                       gz_tree_t *tree, gz_payouts_t *ps, gz_exit_cost_rate_t *out, uint32_t *members_used)
+{
+    uint8_t keys[GZ_TREE_MAX_MEMBERS][33], host[33];   /* placeholders on the stack: the core holds no data */
+    gz_tree_crypto_t cr;
+    gz_tree_params_t prm;
+    gz_tree_build_in_t bi;
+    uint8_t outs[GZ_TREE_MAX_DEPTH + 2], d;
+    uint32_t lo, hi, cnt, m, k, used = 0;
+    uint64_t R, r, leave, pinned, best_leave, best_pinned;
+    size_t i, j, len;
+    if (members_used) *members_used = 0;
+    if (!out) return 0;
+    if (n) memset(out, 0, n * sizeof *out);
+    if (!o || !rates || !n || !tree || !ps) return 0;
+    memset(keys, 0, sizeof keys);
+    memset(host, 0, sizeof host);
+    R = o->tree_feerate;
+    if (R == 0 || R > 1000000) return 0;
+    for (i = 0; i < n; i++)
+        if (rates[i] > GZ_EXIT_PLANNING_MAX) return 0;
+    lo = o->minimum < 3 ? 3 : o->minimum;
+    hi = o->target > GZ_TREE_MAX_MEMBERS ? GZ_TREE_MAX_MEMBERS : o->target;
+    if (members) lo = hi = members;
+    /* the tree at the largest count up to hi that builds and pays (C_factory grows with it) */
+    for (cnt = hi; cnt >= lo && cnt >= 3 && !used; cnt--) {
+        if (gz_tree_params_profile(o, cnt, GZ_TREE_PROFILE_D2, &prm) != GZ_TREE_P_OK) continue;
+        memset(&cr, 0, sizeof cr);
+        cr.agg_tweak = display_agg;
+        memset(&bi, 0, sizeof bi);
+        bi.profile = GZ_TREE_PROFILE_D2;
+        bi.levels = prm.levels;
+        bi.n_levels = prm.n_levels;
+        bi.fixed_levels = prm.D;
+        bi.n_members = cnt;
+        bi.host_key = host;
+        bi.member_keys = (const uint8_t (*)[33])keys;
+        bi.tree_feerate = R;
+        bi.funding_amount = prm.funding_amount;
+        if (gz_tree_build(&bi, &cr, tree) != GZ_TREE_B_OK) continue;
+        if (gz_tree_payouts(tree, 1000u, R, ps) != GZ_PAYOUT_OK) continue;   /* any E: it is only the lock time */
+        used = cnt;
+    }
+    if (!used) return 0;
+    for (i = 0; i < n; i++) {
+        r = rates[i] ? rates[i] : GZ_EXIT_PLANNING_DEFAULT;
+        out[i].feerate = r;
+        out[i].leaf_sat = gz_exit_cost_leaf(R, r);
+        out[i].leaf_pinned_sat = gz_exit_cost_leaf_pinned(R, r);
+        /* every state of every member: the distribution, the tree and kickoff payouts, the channel payout */
+        for (j = 0; j < ps->n; j++) {
+            const gz_payout_t *p = &ps->p[j];
+            uint64_t s;
+            if (p->kind == GZ_PAYOUT_SPARE) continue;       /* the spare is the host's windfall at E, not the member's due */
+            for (m = p->first; m < (uint32_t)p->first + p->count; m++) {
+                s = short_of(R, r, gz_tree_vsize(p->count), gz_payout_amount(ps, p, m), o->channel_sat);
+                if (s > out[i].factory_sat) out[i].factory_sat = s;
+                if (p->count == 1 && s > out[i].leaf_sat) out[i].leaf_sat = s;   /* fail closed: never below a one-member state */
+            }
+        }
+        /* leaving alone now: the costliest path of any count the member might be placed in */
+        best_leave = best_pinned = 0;
+        for (cnt = lo; cnt <= hi; cnt++) {
+            if (gz_tree_params(o, cnt, &prm) != GZ_TREE_P_OK) continue;
+            for (m = 0; m < cnt; m++) {
+                len = gz_tree_member_path(prm.levels, prm.n_levels, cnt, m, &d, outs);
+                for (leave = pinned = 0, k = 0; k < len; k++) {
+                    leave += gz_exit_cost_bump(R, r, gz_tree_vsize(outs[k]));
+                    pinned += gz_exit_step_cost(R, r, gz_tree_vsize(outs[k]), 1);
+                }
+                if (len && leave > best_leave) best_leave = leave;
+                if (len && pinned > best_pinned) best_pinned = pinned;
+            }
+        }
+        out[i].leave_now_sat = best_leave + gz_exit_cost_commitment(R, r);
+        out[i].leave_now_pinned_sat = best_pinned + gz_exit_cost_commitment(R, r);
+        if (out[i].leave_now_pinned_sat < out[i].leave_now_sat) out[i].leave_now_pinned_sat = out[i].leave_now_sat;
+        out[i].room_sat = o->channel_sat;
+        out[i].room_with_reserve_sat = o->channel_sat > out[i].leaf_sat ? o->channel_sat - out[i].leaf_sat : 0;
+    }
+    if (members_used) *members_used = used;
+    return 1;
 }

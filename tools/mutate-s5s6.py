@@ -8,7 +8,10 @@ newline). Each mutant is applied to a scratch copy of SOURCE-DIR, built in a
 scratch build tree (configured like BUILD-DIR), and the tests that cover the
 new code run: the sealed journal fuzzer, the start counter fuzzer, the
 journal and storage tests, and the program's storage tests. A mutant that no
-test notices survived; one that does not compile is reported apart.
+test notices survived; one that does not compile is reported apart. A
+survivor the list triages as harmless ("# harmless NAME: why",
+tools/mutant_lists.py) is reported as TRIAGED and left out of the survivors
+line; any other survivor is named there.
 
     python3 tools/mutate-s5s6.py SOURCE-DIR BUILD-DIR WORK-DIR [NAME...]
 
@@ -18,6 +21,8 @@ import os
 import shutil
 import subprocess
 import sys
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
+import mutant_lists  # noqa: E402
 
 SRC, BUILD, WORK = (os.path.abspath(a) for a in sys.argv[1:4])
 ONLY = set(sys.argv[4:])
@@ -40,15 +45,21 @@ def run(cmd, cwd, timeout):
         return -1, "timeout"
 
 
-def main():
+def load(src):
+    """The mutants of tools/mutants-s5s6.txt and of its folder tools/mutants-s5s6.d/."""
     mutants = []
-    for line in open(os.path.join(SRC, "tools/mutants-s5s6.txt")):
+    for _, line in mutant_lists.lines(os.path.join(src, "tools/mutants-s5s6.txt"), encoding=None):
         if not line.strip() or line.startswith("#"):
             continue
         f = line.rstrip("\n").split("\t")
         name, path, old, new = f[0], f[1], unescape(f[2]), unescape(f[3]) if len(f) > 3 else ""
-        if not ONLY or name in ONLY:
-            mutants.append((name, path, old, new))
+        mutants.append((name, path, old, new))
+    return mutants
+
+
+def main():
+    mutants = [m for m in load(SRC) if not ONLY or m[0] in ONLY]
+    triaged = mutant_lists.harmless(os.path.join(SRC, "tools/mutants-s5s6.txt"))
     os.makedirs(WORK, exist_ok=True)
     src = os.path.join(WORK, "src")
     bld = os.path.join(WORK, "build")
@@ -107,7 +118,15 @@ def main():
     run(["nice", "-n", "15", "cmake", "--build", bld, "-j3"], WORK, 3600)
     surv = [n for n, r in results if r == "SURVIVED"]
     bad = [n for n, r in results if r.startswith("BAD-MUTANT") or r == "does-not-compile"]
+    dead = [n for n, r in results if r.startswith("killed by")]
+    surv, orphans = mutant_lists.triage_report([m[0] for m in load(SRC)], dead, surv, triaged, not ONLY)
+    for n, r in results:
+        if r == "SURVIVED" and n in triaged:
+            print("TRIAGED %s harmless: %s" % (n, triaged[n]))
+    # The survivors line names the untriaged survivors only (tools/deep-checks.py reads it).
     print("%d mutants, %d survived: %s" % (len(results), len(surv), " ".join(surv)))
+    if orphans:
+        return 1
     if bad:
         # A mutant that does not apply or compile tests nothing: the run fails.
         print("%d did not apply or compile: %s" % (len(bad), " ".join(bad)))

@@ -42,6 +42,7 @@
 #define gz_sg_host_sweep gz_sgv_host_sweep
 #define gz_sg_host_sweep_preview gz_sgv_host_sweep_preview
 /* channel keys and signatures (signer_channel.h) */
+#define gz_sg_ch_index gz_sgv_ch_index
 #define gz_sg_ch_basepoints gz_sgv_ch_basepoints
 #define gz_sg_ch_member_point gz_sgv_ch_member_point
 #define gz_sg_ch_host_secret gz_sgv_ch_host_secret

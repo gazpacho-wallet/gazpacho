@@ -397,16 +397,12 @@ static void test_empty_session_expiry_and_quota(void)
     /* mainnet terms: no engine */
     t.network = 0;
     CHECK(tws_engine_new(tower_sk, &t, NULL, NULL) == NULL);
-    /* WT-8: the engine takes only a signer key of the tower's role. A
-     * member's session key (same secret, the other role) gives no engine,
-     * and neither does no key. */
+    /* WT-8: the engine takes only a signer key of the tower's role. Since
+     * B0-6 no key of the session role exists outside the wallet's signer
+     * (signer-process.md 5.9): the import refuses it, and no key gives no
+     * engine. */
     t.network = 3;
-    {
-        gz_sg_tw_key *as_session = gz_sg_tw_key_import(GZ_SG_TW_ROLE_SESSION, tower_sk);
-        CHECK(as_session != NULL);
-        CHECK(gz_tw_engine_new(as_session, &t, NULL, NULL) == NULL);
-        gz_sg_tw_key_free(as_session);
-    }
+    CHECK(gz_sg_tw_key_import(GZ_SG_TW_ROLE_SESSION, tower_sk) == NULL);
     CHECK(gz_tw_engine_new(NULL, &t, NULL, NULL) == NULL);
     e = tws_engine_new(tower_sk, &t, NULL, NULL);
     CHECK(e != NULL);

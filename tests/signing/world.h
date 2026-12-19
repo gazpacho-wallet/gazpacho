@@ -6,6 +6,7 @@
 #define GZ_TEST_SIGNING_WORLD_H
 
 #include "gazpacho/signing.h"
+#include "gazpacho/pset.h"
 #include "gazpacho/tree.h"
 #include "sim.h"
 #include "superscalar/factory.h"
@@ -17,7 +18,20 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Participant sets in the tests: equal, exactly, to a pre-2b mask (bit j = participant j); no member at
+ * or above 32 (SIGNING-64.md 7.1). */
+static inline int w_set_is(gz_pset_t s, uint32_t v)
+{
+    gz_pset_t t = gz_pset_of_u32(v);
+    return gz_pset_eq(&s, &t);
+}
+#define SET_IS(s, v) w_set_is((s), (uint32_t)(v))
+/* A set's participants 0 .. 31, for a trace line. */
+static inline uint32_t w_set_low(gz_pset_t s) { return gz_pset_low32(&s); }
+
+#ifndef W_MAX_NODES           /* test_signing_wide sets more: a round of 65 participants (SIGNING-64.md 8.1, E-64) */
 #define W_MAX_NODES 17         /* host and up to 16 members (T1 at its largest) */
+#endif
 #define W_PARAMS 12
 #define W_REC_RESTORED 0x00040006u /* journal.md 9, node area: `restored` */
 
@@ -265,12 +279,33 @@ static int w_build_tree(const w_tree_in_t *in, gz_sign_def_t *d, factory_t **kee
             memcpy(it->spent_script, o->script_pubkey, 34);
         }
         if ((in->damage & WF_BAD_SCRIPT) && i == f->n_nodes - 1) it->spent_script[5] ^= 1;
-        it->tx_len = (uint16_t)nd->unsigned_tx.len;
-        memcpy(it->tx, nd->unsigned_tx.data, nd->unsigned_tx.len);
+        if (!gz_sign_item_set_tx(d, (uint16_t)i, nd->unsigned_tx.data, nd->unsigned_tx.len)) { factory_free(f); free(f); return 0; }
     }
     if (keep) *keep = f;
     else { factory_free(f); free(f); }
     return 1;
+}
+
+/* Item i's transaction replaced by len bytes (a test's damage that changes its length): the pool laid out
+ * again, every other item's bytes kept. Off the stack: the copies are a pool each. 0 if past the pool. */
+static uint8_t W_POOL_COPY[GZ_SIGN_MAX_TX_BYTES], W_ONE_TX[GZ_SIGN_MAX_TX];
+__attribute__((unused)) static int w_item_replace_tx(gz_sign_def_t *d, uint16_t i, const uint8_t *tx, size_t len)
+{
+    static uint32_t off[GZ_SIGN_MAX_ITEMS];
+    static uint16_t lens[GZ_SIGN_MAX_ITEMS];
+    uint16_t n = d->n_items > i ? d->n_items : (uint16_t)(i + 1u);
+    int ok = 1;
+    if (len > sizeof W_ONE_TX || d->tx_used > GZ_SIGN_MAX_TX_BYTES || n > GZ_SIGN_MAX_ITEMS) return 0;
+    memcpy(W_ONE_TX, tx, len);
+    memcpy(W_POOL_COPY, d->tx_bytes, d->tx_used);
+    for (uint16_t k = 0; k < n; k++) {
+        off[k] = d->items[k].tx_off; lens[k] = d->items[k].tx_len;
+        if (off[k] > d->tx_used || lens[k] > d->tx_used - off[k]) { off[k] = 0; lens[k] = 0; }   /* not placed */
+    }
+    d->tx_used = 0;
+    for (uint16_t k = 0; k < n; k++)
+        ok &= k == i ? gz_sign_item_set_tx(d, k, W_ONE_TX, len) : gz_sign_item_set_tx(d, k, W_POOL_COPY + off[k], lens[k]);
+    return ok;
 }
 
 /* The tree inputs a proposal names. */
@@ -301,7 +336,8 @@ typedef struct {
 } w_begin_t;
 
 typedef struct w_builder {
-    gz_sign_def_t last;
+    uint64_t last_stamp;                        /* the fill of w_last_def this builder made (w_build) */
+    uint8_t last_digest[32];                    /* and the bytes it built then */
     w_tree_in_t last_in;
     gz_tree_participant_t last_parts[GZ_SIGN_MAX_PARTICIPANTS];
     int have_last;
@@ -344,10 +380,38 @@ typedef struct w_builder {
     int (*begin_hook)(struct w_builder *b, w_begin_t *wb, int phase);
     /* Design 2 (G2): the parties' commit0 and held hooks, called with the party; NULL: no (the engine's
      * NULL-hook behaviour: a design-2 round is neither released nor acked). */
-    int (*commit0_hook)(struct w_builder *b, uint32_t g, const gz_sign_round_t *r, uint32_t *missing);
+    int (*commit0_hook)(struct w_builder *b, uint32_t g, const gz_sign_round_t *r, gz_pset_t *missing);
     size_t (*held_hook)(struct w_builder *b, uint32_t g, const gz_sign_round_t *r, gz_record_t *recs, size_t cap);
+    /* Design 2 (R3): the parties' reserve hook; NULL: reserved, nothing journaled. reserve_calls[g]: its calls. */
+    int (*reserve_hook)(struct w_builder *b, uint32_t g, const gz_sign_round_t *r, gz_action_list_t *out);
+    uint32_t reserve_calls[W_MAX_NODES];
     void *hook_data;
+    /* Tests of more than 16 members (test_signing_wide): when not 0, parties 0 .. wide - 1 take part, in that
+     * order, and the parameters' member mask is unused; the retry hook then keeps what it was told
+     * (wide_blamed, wide_retries) and begins no further attempt. */
+    uint32_t wide;
+    gz_pset_t wide_blamed;
+    uint64_t wide_retries;
 } w_builder_t;
+
+/* The definition a builder built last, kept here and not in w_builder_t: at I = 512 a definition is
+ * 455 KB, and every harness and world a test keeps on its stack holds a builder. Inlined into main under
+ * clang's ASan, which gives every local its own slot, that was a 21.6 MB frame (review B of #281, M-1).
+ * One copy for every builder, with the fill that made it; a builder that finds it refilled by another
+ * builds the same definition again (w_build_tree clears it first, so its bytes are a function of the
+ * input), checked against the digest it kept, and does not count it as a build. */
+static gz_sign_def_t w_last_def;
+static uint64_t w_last_stamp;
+static void w_def_digest(const gz_sign_def_t *d, uint8_t out[32])
+{
+    gz_sign_sha256_t s;
+    gz_sign_sha256_init(&s);
+    gz_sign_sha256_write(&s, (const uint8_t *)d, sizeof *d);
+    gz_sign_sha256_done(&s, out);
+}
+/* The guard: a builder stays small, so that a test's stack does not grow with I (W_STACK_MAX). */
+#define W_STACK_MAX (64u * 1024u)
+_Static_assert(sizeof(w_builder_t) <= W_STACK_MAX, "w_builder_t is kept on tests' stacks: keep definitions and rounds out of it");
 
 /* The hooks' context of one party: the shared builder, and who the party is
  * (the key hook gives party g's keys in its current epoch). */
@@ -436,7 +500,7 @@ static gz_status_t w_outcome(void *ctx, const gz_sign_outcome_t *o, gz_action_li
 }
 
 /* Design 2 (G2): the builder's commit0 and held hooks, when a test set them. */
-static int w_commit0(void *ctx, const gz_sign_round_t *r, uint32_t *missing)
+static int w_commit0(void *ctx, const gz_sign_round_t *r, gz_pset_t *missing)
 {
     w_hctx_t *h = ctx;
     return h->b->commit0_hook ? h->b->commit0_hook(h->b, h->g, r, missing) : 0;
@@ -446,12 +510,18 @@ static size_t w_held(void *ctx, const gz_sign_round_t *r, gz_record_t *recs, siz
     w_hctx_t *h = ctx;
     return h->b->held_hook ? h->b->held_hook(h->b, h->g, r, recs, cap) : 0;
 }
+static int w_reserve(void *ctx, const gz_sign_round_t *r, gz_action_list_t *out)
+{
+    w_hctx_t *h = ctx;
+    if (h->g < W_MAX_NODES) h->b->reserve_calls[h->g]++;
+    return h->b->reserve_hook ? h->b->reserve_hook(h->b, h->g, r, out) : 1;
+}
 
 /* The hooks of party h->g. `h` must outlive the engine. */
 static void w_hooks(w_hctx_t *h, gz_sign_config_t *c)
 {
     c->may_ack = w_may_ack; c->guard = w_guard; c->outcome = w_outcome; c->keys = w_key_hook; c->hook_ctx = h;
-    c->commit0 = w_commit0; c->held = w_held;
+    c->commit0 = w_commit0; c->held = w_held; c->reserve = w_reserve;
 }
 
 /* Test parameters into a proposal. 0 if they are not valid parameters. */
@@ -468,7 +538,9 @@ static int w_make_begin(w_builder_t *b, const uint8_t *p, size_t len, w_begin_t 
     memset(out, 0, sizeof *out);
     for (uint32_t g = 0; g < W_MAX_NODES; g++) {
         uint32_t ep = b && g ? b->epoch[g] : 0;
-        if (g && !(mask >> g & 1u)) continue;
+        if (b && b->wide) {
+            if (g >= b->wide) continue;
+        } else if (g && !(mask >> g & 1u)) continue;
         memcpy(out->parts[n].factory_key, w_keys_e((flags & WF_DUP_KEY) && g == 2 ? 1 : g, (flags & WF_DUP_KEY) && g == 2 ? 0 : ep)->f, 33);
         memcpy(out->parts[n].contribution_key, w_keys_e(g, ep)->c, 33);
         memcpy(keys[n], out->parts[n].factory_key, 33);
@@ -572,10 +644,20 @@ static uint16_t w_build(void *ctx, const gz_sign_build_in_t *in, gz_sign_def_t *
     if (b->have_last && t.n == b->last_in.n && t.tiers == b->last_in.tiers && t.t1 == b->last_in.t1 && t.damage == b->last_in.damage &&
         memcmp(t.funding_txid, b->last_in.funding_txid, 32) == 0 && t.funding_amount == b->last_in.funding_amount &&
         t.funding_vout == b->last_in.funding_vout && memcmp(t.funding_script, b->last_in.funding_script, 34) == 0 &&
-        memcmp(t.parts, b->last_parts, t.n * sizeof *t.parts) == 0) { *out = b->last; return 0; }
+        memcmp(t.parts, b->last_parts, t.n * sizeof *t.parts) == 0) {
+        uint8_t dg[32];
+        if (b->last_stamp == w_last_stamp) { *out = w_last_def; return 0; }
+        /* another builder's since: built again, not counted as a build; the same bytes, or the test stops */
+        if (!w_build_tree(&t, out, NULL)) abort();
+        w_def_digest(out, dg);
+        if (memcmp(dg, b->last_digest, 32) != 0) abort();
+        w_last_def = *out; b->last_stamp = ++w_last_stamp;
+        return 0;
+    }
     if (!w_build_tree(&t, out, NULL)) return 1;
     b->builds++;
-    b->last = *out; b->last_in = t;
+    w_last_def = *out; b->last_stamp = ++w_last_stamp; w_def_digest(out, b->last_digest);
+    b->last_in = t;
     memcpy(b->last_parts, t.parts, t.n * sizeof *t.parts);
     b->last_in.parts = b->last_parts;
     b->have_last = 1;
@@ -591,7 +673,7 @@ static inline size_t w_params_of(const gz_sign_round_t *r, uint8_t out[W_PARAMS]
     static gz_rmsg_propose_t pr;
     for (int j = 1; j < r->def.n_participants; j++) {
         int g = w_party_of(r->def.participants[j].contribution_key);
-        if (g > 0 && g < W_MAX_NODES) mask |= (uint32_t)1u << g;
+        if (g > 0 && g < W_MAX_NODES && g < 32) mask |= (uint32_t)1u << g;   /* the mask holds parties 1 to 31 */
     }
     if (gz_sign_decode(r->proposal, r->proposal_len, &m) && gz_rmsg_propose_decode(m.records, m.records_len, &pr) == GZ_RMSG_OK)
         attempt = pr.attempt;
@@ -605,11 +687,12 @@ static int w_retry(void *ctx, const gz_sign_retry_in_t *in, gz_sign_begin_t *nex
     uint8_t p[W_PARAMS];
     const gz_sign_round_t *r = in->failed;
     b->retries++; b->last_released = in->released;
+    if (b->wide) { b->wide_blamed = in->blamed; b->wide_retries++; return 0; }
     w_params_of(r, p, b->flags);
     uint32_t mask = w_be32(p + 6), next_mask = 0;
     for (int j = 1; j < r->def.n_participants; j++) {
         int g = w_party_of(r->def.participants[j].contribution_key);
-        if (g > 0 && g < W_MAX_NODES && !(in->blamed >> j & 1u)) next_mask |= (uint32_t)1u << g;
+        if (g > 0 && g < W_MAX_NODES && g < 32 && !gz_pset_has(&in->blamed, (unsigned)j)) next_mask |= (uint32_t)1u << g;
     }
     (void)mask;
     if (!next_mask) return 0;
@@ -797,6 +880,7 @@ struct world {
     uint32_t fuzz_pm;
     uint32_t max_attempts;      /* 0: 16 */
 };
+_Static_assert(sizeof(struct world) <= 2u * W_STACK_MAX, "a world is kept on tests' stacks: keep definitions and rounds out of it");
 
 /* Apply this program's fault to what it is about to hand over. */
 static uint64_t w_rand(world_t *w)

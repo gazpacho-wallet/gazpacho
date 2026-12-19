@@ -143,7 +143,7 @@ b is the member's balance in the channel (owed, after reserve), b ≤ capacity b
 | D2-10 | m leaves alone before E (its own path and its own commitment) | b, less the fees it chooses to pay above R | the rest after its delays | m (it chose to leave) |
 | D2-11 | Funding replaced or spent back before burial (C-5, C-7) | nothing owed (C11: nothing credited before burial) | its coins | the host |
 
-**Worst case for the member**, with something holding its penalty file running at least once per watch interval: **b**, less fees above R only on paths it starts itself (D2-10) or where it chooses to bump (D2-3 to D2-7, where it receives at least the capacity). Without that: D2-9, up to the channel. Design 2 removes the end date as a way to lose money; it does not remove Lightning's revoked-state risk (`exit.md` 4.4; register row 106).
+**Worst case for the member**, with something holding its penalty file running at least once per watch interval: **b**, less fees above R only on paths it starts itself (D2-10) or where it chooses to bump (D2-3 to D2-7: at least the capacity where no host commitment confirms, at least b where the host's current commitment wins a race, D2-6 and D2-7; kbclean, 2026-12-17, "at least the capacity" corrected). A bump at E on these paths races only for the late host's penalty, the capacity less b, never for b itself (the kickoff payout's ceiling is the exception: `docs/KNOWLEDGE-BASE.md` 9, Q-KB-1). Without that: D2-9, up to the channel. Design 2 removes the end date as a way to lose money; it does not remove Lightning's revoked-state risk (`exit.md` 4.4; register row 106).
 
 **Worst case for the host**: it does nothing and every member is paid at E: the whole funding less the payouts' fees and anchors (804,569 of 804,835 in T1-4) goes to the members, whatever their balances. This is the designer's incentive: "the LSP always has something to lose at the timeout" [Q, 1242/1 line 386].
 
@@ -478,7 +478,7 @@ MATCH: we do what the designer says. DEVIATION: we do otherwise (deliberately, w
 | 4 | Host stock "split evenly among all clients" (1143/26:14); the designer's own diagram pays only the members under each output (1242/1:351-380) | split within the subtree under the spent output (#508; C8) | MATCH with the diagram (rev158b L4); D2B-6 | none |
 | 5 | Signed with the tree (1242/1:384) | one creation tier (C6) | MATCH | now (G1) |
 | 6 | Channel payout; host must publish its latest commitment (1242/1:441-442) | H19 co-signed host commitment; channel payout | MATCH | now (channel engine, G2) |
-| 7 | Payouts on pseudo-Spilman extensions (1242/1:802) | no extensions in 1.0.0 | GAP (1.1.0, with sales) | later (1.1.0) |
+| 7 | Payouts on pseudo-Spilman extensions (1242/1:802) | no extensions in the first milestone | GAP (1.0's receiving-room phase, with sales) | later in 1.0 (receiving-room phase) |
 | 8 | No `L & CLTV` (1242/1:331) | C5, C8; but today's code builds it (`model.c:130`, `tree_import.c:117`) | MATCH (spec); code must change | now (B1, B2) |
 | 9 | Host must initiate the exit and pay (1143/26:18; 1242/1:393), resting on clients imposing a reserve on the LSP so it "always has something to lose" (1242/1:386) | H6, H7, H20; but b may reach the full capacity (CH-14), so the host can stand to lose nothing at E for a member and leave the fees above R to it (D2-5) | GAP (rev158b M2; D2B-21) | spec now (CH-2), code with the channel engine |
 | 10 | Timelock = active + dying + DW delay; close "early" (1143/21:7-9) | E placed `host_spare_by` after the wind-down (2b, 2c); #508 uses exit + 6 | MATCH with the designer; DEVIATION from #508, deliberate (2b, 2c) | now (H1) |
@@ -492,7 +492,7 @@ MATCH: we do what the designer says. DEVIATION: we do otherwise (deliberately, w
 | 18 | Decker-Wattenhofer layers, wide leaves | advanceless, one member per leaf | DEVIATION, deliberate (decisions 9, 5) | none |
 | 19 | nSequence: DW states count down; kickoffs silent | 1 on every tree transaction and payout | DEVIATION from upstream, deliberate (decision 3); designer silent for fixed kickoffs | now (B2) |
 | 20 | Payout "to the clients" (key unspecified); #508 pays the factory key | member's payout script | DEVIATION from upstream, deliberate (`exit.md` 3.4) | now (B4) |
-| 21 | Burn transaction on the stock (1143/16:259-266) | not used | DEVIATION, deliberate (no sales or advances in 1.0.0) | none |
+| 21 | Burn transaction on the stock (1143/16:259-266) | not used | DEVIATION, deliberate (no sales or advances in 1.0.0); kbsources, 2026-12-17, description only: his own full write-up (1242/1, 2024-11-04) has no burn and splits the stock among clients at E instead (1242/1:615, :799-826), as our spare payout does | none |
 | 22 | `L & CLTV` "a little later than the formal end" (1143/16:289) | superseded by the inversion; E after the wind-down | MATCH in intent | none |
 | 23 | One date for the whole tree (#508; implied by 1242/1:382 "The `TO`") | `exit.md` 4.1 | MATCH | now |
 | 24 | One TRUC payout per output (230 members) | C8 member-count row | MATCH | now (B3) |

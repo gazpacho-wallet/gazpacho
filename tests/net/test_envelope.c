@@ -161,11 +161,15 @@ static const tkind TK[] = {
     {518, 1, 5, {F(2, 36, 1), F(4, 32, 1), F(6, 4, 1), F(8, 4, 1), S}},
     {520, 2, 6, {F(2, 32, 1), F(4, 1, 1), F(6, 2, 0), F(8, 8, 0), F(10, 36, 1), S}},
     {522, 1, 3, {F(2, 32, 1), F(4, 2, 1), S}},
-    /* channel messages (messages.md 14), the composite node's stand-in encoding (SL2-E1a) */
-    {1024, 1, 9, {F(2, 32, 1), F(4, 33, 1), F(6, 33, 1), F(8, 33, 1), F(10, 33, 1), F(12, 33, 1), F(14, 33, 1),
-                  F(16, 33, 1), F(18, 66, 1)}},
-    {1026, 2, 8, {F(2, 32, 1), F(4, 33, 1), F(8, 33, 1), F(10, 33, 1), F(12, 33, 1), F(14, 33, 1), F(16, 33, 1),
-                  F(18, 66, 1)}},
+    /* channel messages (messages.md 14), the composite node's encoding (SL2-E1a); the opening's terms and
+     * funding_created/funding_signed (14.2, SL2-B9 B9-5) */
+    {1024, 1, 18, {F(2, 32, 1), F(4, 33, 1), F(6, 33, 1), F(8, 33, 1), F(10, 33, 1), F(12, 33, 1), F(14, 33, 1),
+                   F(16, 33, 1), F(18, 66, 1), F(20, 2, 1), F(22, 4, 1), F(24, 2, 1), F(26, 8, 1), {30, 5, 41, 0, 1},
+                   F(32, 2, 1), F(34, 8, 1), F(36, 4, 1), F(38, 4, 1)}},
+    {1026, 2, 14, {F(2, 32, 1), F(4, 33, 1), F(8, 33, 1), F(10, 33, 1), F(12, 33, 1), F(14, 33, 1), F(16, 33, 1),
+                   F(18, 66, 1), F(20, 2, 1), F(24, 2, 1), F(26, 8, 1), {30, 5, 41, 0, 1}, F(34, 8, 1), F(36, 33, 1)}},
+    {1028, 1, 2, {F(2, 32, 1), F(4, 98, 1)}},
+    {1030, 2, 2, {F(2, 32, 1), F(4, 98, 1)}},
     {1032, 3, 2, {F(2, 32, 1), F(6, 66, 1)}},
     /* rev206b M-2: the payment part's onion (12) and stand-in failure code (6), optional */
     {1034, 3, 6, {F(2, 32, 1), F(4, 8, 1), F(6, 8, 1), F(8, 32, 1), F(10, 4, 1), F(12, 1366, 0)}},
@@ -430,6 +434,19 @@ static void test_special_records(void)
         n = build(k, 1, -1, -1, 0, 26);
         CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);
         n = build(k, 1, -1, -1, 0, 44);
+        CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);
+        /* B9-2: record 64 (design 2's payout scripts) too: a release member knows neither (test_testkind.c:
+         * the test build's library delivers both) */
+        n = build(k, 1, -1, -1, 0, 64);
+        CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);
+        /* B0-3: record 52 (design 2's spare rule) likewise, test builds only */
+        n = build(k, 1, -1, -1, 0, 52);
+        CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);
+        /* solo-1: records 54 (leaf_form) and 56 (slot_kinds) of a design-2 proposal likewise, test builds only
+         * (test_testkind.c: the test build's library delivers them at their sizes) */
+        n = build(k, 1, -1, -1, 0, 54);
+        CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);
+        n = build(k, 1, -1, -1, 0, 56);
         CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);
         /* The unspecified odd records of 7.6, 7.7 and 7.9 are skipped. */
         n = build(k, 1, -1, -1, 0, 0);

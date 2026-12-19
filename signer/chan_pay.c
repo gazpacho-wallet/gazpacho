@@ -19,12 +19,16 @@
 #define SG_CH_NODE_KEY 4u               /* member: 4'/epoch'/c'/4' */
 #define SG_CH_INDEX_LIMIT 0x80000000u
 
-static gz_sg_err_t gate(const gz_signer_t *sg, uint32_t c)
+static gz_sg_err_t gate(const gz_signer_t *sg, const uint8_t *scope, uint32_t c)
 {
-    if (!sg_live(sg)) return GZ_SG_E_ARG;
+    if (!sg_live(sg) || !scope) return GZ_SG_E_ARG;
     if (c == 0 || c >= SG_CH_INDEX_LIMIT) return GZ_SG_E_ARG;
     if (sg->cfg.frozen) return GZ_SG_E_EPOCH;
     if (sg->cfg.epoch >= SG_CH_INDEX_LIMIT) return GZ_SG_E_INTERNAL;
+    /* B9-4 (d2-open.md 4.1): the member's node key is per c, derived only for
+     * a c recorded for the caller's scope; the host's is its long-term key,
+     * c only names the channel */
+    if (sg->cfg.role == GZ_SG_ROLE_MEMBER && !sg_ch_recorded(sg, scope, c)) return GZ_SG_E_INDEX;
     return GZ_SG_OK;
 }
 
@@ -43,13 +47,13 @@ static gz_sg_err_t node_secret(const gz_signer_t *sg, uint32_t c, uint8_t key[32
     return e;
 }
 
-gz_sg_err_t gz_sg_ch_node_id(gz_signer_t *sg, uint32_t c, uint8_t id[33])
+gz_sg_err_t gz_sg_ch_node_id(gz_signer_t *sg, const uint8_t scope[32], uint32_t c, uint8_t id[33])
 {
     uint8_t key[32];
     gz_sg_err_t e;
     if (id) memset(id, 0, 33);
     if (!id) return GZ_SG_E_ARG;
-    if ((e = gate(sg, c)) != GZ_SG_OK) return e;
+    if ((e = gate(sg, scope, c)) != GZ_SG_OK) return e;
     e = node_secret(sg, c, key);
     if (e == GZ_SG_OK) e = sg_ch_point_of(sg, key, id);
     gzw_wipe(key, sizeof key);
@@ -57,7 +61,8 @@ gz_sg_err_t gz_sg_ch_node_id(gz_signer_t *sg, uint32_t c, uint8_t id[33])
     return e;
 }
 
-gz_sg_err_t gz_sg_ch_onion_ecdh(gz_signer_t *sg, uint32_t c, const uint8_t point[33], uint8_t ss[32])
+gz_sg_err_t gz_sg_ch_onion_ecdh(gz_signer_t *sg, const uint8_t scope[32], uint32_t c, const uint8_t point[33],
+                                uint8_t ss[32])
 {
     uint8_t key[32];
     secp256k1_pubkey pk;
@@ -65,7 +70,7 @@ gz_sg_err_t gz_sg_ch_onion_ecdh(gz_signer_t *sg, uint32_t c, const uint8_t point
     int ok;
     if (ss) memset(ss, 0, 32);
     if (!point || !ss) return GZ_SG_E_ARG;
-    if ((e = gate(sg, c)) != GZ_SG_OK) return e;
+    if ((e = gate(sg, scope, c)) != GZ_SG_OK) return e;
     if (!secp256k1_ec_pubkey_parse(sg->cfg.secp, &pk, point, 33)) return GZ_SG_E_ARG;
     e = node_secret(sg, c, key);
     if (e == GZ_SG_OK) {
@@ -97,16 +102,17 @@ static int all_zero(const uint8_t *b, size_t n)
     return acc == 0;
 }
 
-gz_sg_err_t gz_sg_ch_invoice(gz_signer_t *sg, uint32_t c, const bolt11_invoice_t *inv, char *out, size_t cap)
+gz_sg_err_t gz_sg_ch_invoice(gz_signer_t *sg, const uint8_t scope[32], uint32_t c, const bolt11_invoice_t *inv, char *out,
+                             size_t cap)
 {
     uint8_t key[32], id[33];
     const char *net;
     gz_sg_err_t e;
     if (out && cap) memset(out, 0, cap);
     if (!inv || !out || cap < 512) return GZ_SG_E_ARG;
-    if ((e = gate(sg, c)) != GZ_SG_OK) return e;
+    if ((e = gate(sg, scope, c)) != GZ_SG_OK) return e;
     if (sg->cfg.role != GZ_SG_ROLE_MEMBER) return GZ_SG_E_KIND;
-    if ((e = gz_sg_ch_node_id(sg, c, id)) != GZ_SG_OK) return e;
+    if ((e = gz_sg_ch_node_id(sg, scope, c, id)) != GZ_SG_OK) return e;
     net = own_net(sg->cfg.network);
     if (GZ_CH_RULE(GZ_CH_RULE_INVOICE)) {
         /* rule 27: its own invoices only (keys.md 12.1's row) */

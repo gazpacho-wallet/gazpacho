@@ -89,6 +89,8 @@ foreach(variant release test)
               ${CMAKE_SOURCE_DIR}/core/payment/pay_payer.c ${CMAKE_SOURCE_DIR}/core/payment/pay_forward.c
               ${CMAKE_SOURCE_DIR}/core/payment/pay_back.c ${CMAKE_SOURCE_DIR}/core/payment/pay_state.c
               ${CMAKE_SOURCE_DIR}/core/payment/pay_onion.c ${CMAKE_SOURCE_DIR}/core/onion/onion.c
+              ${CMAKE_SOURCE_DIR}/core/payment/pay_extpay.c ${CMAKE_SOURCE_DIR}/core/payment/pay_ext.c
+              ${CMAKE_SOURCE_DIR}/core/payment/pay_node.c
               ${CMAKE_SOURCE_DIR}/core/lock/idle_lock.c)
   set_target_properties(${lib} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
   target_include_directories(${lib} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}

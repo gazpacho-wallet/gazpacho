@@ -113,7 +113,9 @@ static inline int chw_signer(chw_t *w, chw_party_t *p, gz_sg_role_t role, const 
     chw_label("scope", p->slot.scope);
     p->slot.epoch = 0;
     p->slot.key_index = 4;
-    return gz_sg_slot_add(p->sg, &p->slot, p->contribution, p->factory) == GZ_SG_OK;
+    /* B9-4 (d2-open.md 4.1): the channel index, and the K stand-in's c + 100, recorded for the scope */
+    return gz_sg_slot_add(p->sg, &p->slot, p->contribution, p->factory) == GZ_SG_OK &&
+           gz_sg_ch_index(p->sg, &p->slot, CHW_C) == GZ_SG_OK && gz_sg_ch_index(p->sg, &p->slot, CHW_C + 100u) == GZ_SG_OK;
 }
 
 static inline void chw_out(gz_ch_out_t *o, uint64_t v, const uint8_t *spk, size_t len)
@@ -197,14 +199,14 @@ static inline int chw_init(chw_t *w, const secp256k1_context *ctx)
     if (chw_bind(w, &w->host, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) != GZ_SG_OK ||
         chw_bind(w, &w->member, GZ_SG_CH_NONE, GZ_SG_CH_NONE, NULL) != GZ_SG_OK)
         return 0;
-    if (gz_sg_ch_basepoints(w->host.sg, CHW_C, &w->host.bp) != GZ_SG_OK ||
-        gz_sg_ch_basepoints(w->member.sg, CHW_C, &w->member.bp) != GZ_SG_OK)
+    if (gz_sg_ch_basepoints(w->host.sg, w->host.slot.scope, CHW_C, &w->host.bp) != GZ_SG_OK ||
+        gz_sg_ch_basepoints(w->member.sg, w->member.slot.scope, CHW_C, &w->member.bp) != GZ_SG_OK)
         return 0;
     /* the member's CH-16 receive key: only its public key matters here, so
      * another channel index's key of the member's seed stands in */
     {
         gz_ch_basepoints_t other;
-        if (gz_sg_ch_basepoints(w->member.sg, CHW_C + 100u, &other) != GZ_SG_OK) return 0;
+        if (gz_sg_ch_basepoints(w->member.sg, w->member.slot.scope, CHW_C + 100u, &other) != GZ_SG_OK) return 0;
         memcpy(w->member_K, other.delayed, 33);
     }
     return 1;

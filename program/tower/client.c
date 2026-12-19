@@ -2,15 +2,24 @@
  * the regtest scenarios. Secrets and the backup root are read from files,
  * never from arguments.
  *
- * The test build's spool (gazpacho-tower-test), kept for the older regtest:
- *   gz-tower-client keygen SECRET_FILE
- *   gz-tower-client open   SECRET_FILE TOWER_KEY_HEX STATE_BLOB_SIZE OUT.req
- *   gz-tower-client store  SECRET_FILE TXID_HEX PLAINTEXT_FILE RETAIN_UNTIL OUT.req
- *   gz-tower-client ack    SECRET_FILE TOWER_KEY_HEX ANSWER.rep
+ * MEMBER_FILE is a test member: a 64-byte test seed, then the session
+ * number t (u32 big-endian). The session key is the wallet signer's session
+ * key t over that seed (m/254315617'/net'/9'/0'/t'; docs/notes/signer-process.md
+ * 5.9): the tool makes a signer over the seed and every request is signed
+ * there (gz_sg_tw_session_sign); no session secret is ever in this process
+ * outside the signer, or in any file. keygen writes a fresh random seed and
+ * t = 0.
+ *
+ * The test build's spool (gazpacho-tower-test), kept for the older regtest
+ * (regtest network):
+ *   gz-tower-client keygen MEMBER_FILE
+ *   gz-tower-client open   MEMBER_FILE TOWER_KEY_HEX STATE_BLOB_SIZE OUT.req
+ *   gz-tower-client store  MEMBER_FILE TXID_HEX PLAINTEXT_FILE RETAIN_UNTIL OUT.req
+ *   gz-tower-client ack    MEMBER_FILE TOWER_KEY_HEX ANSWER.rep
  *
  * The wire (watchtower.md 3.4) over BOLT 8, the member library (TB-M1):
- *   gz-tower-client w SECRET_FILE HOST:PORT TOWER_KEY_HEX NETWORK STATE_BLOB_SIZE ACTION ...
- * which checks the terms, opens the session (SECRET_FILE's key; opening
+ *   gz-tower-client w MEMBER_FILE HOST:PORT TOWER_KEY_HEX NETWORK STATE_BLOB_SIZE ACTION ...
+ * which checks the terms, opens the session (MEMBER_FILE's session t; opening
  * again is answered as opened) and then does ACTION:
  *   store   TXID_HEX PLAINTEXT_FILE RETAIN_UNTIL      a state blob (2.1)
  *   check   TXID_HEX PLAINTEXT_FILE                   our bytes still held?
@@ -37,6 +46,8 @@
 #include <secp256k1.h>
 #include <sodium.h>
 
+#include "gazpacho/signer.h"
+#include "gazpacho/signer_tower.h"
 #include "gazpacho/tower.h"
 #include "gazpacho/tower_member.h"
 #include "twlink.h"
@@ -80,16 +91,76 @@ static uint32_t get32(const uint8_t *p)
     return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
 }
 
-static int load_secret(const char *p, uint8_t sk[32])
+/* The test member: its seed (read through the signer's seed source only)
+ * and its session number. */
+typedef struct {
+    uint8_t seed[64];
+    uint32_t t;
+} member_t;
+
+static int member_seed(void *ctx, uint8_t out[64])
+{
+    memcpy(out, ((const member_t *)ctx)->seed, 64);
+    return 1;
+}
+
+static void member_rand(void *ctx, gz_random_purpose_t purpose, uint8_t *out, size_t len)
+{
+    (void)ctx;
+    (void)purpose;
+    randombytes_buf(out, len);
+}
+
+static int load_member(const char *p, member_t *m)
 {
     uint8_t *b;
     size_t n;
-    if (read_file(p, &b, &n) || n != 32) return -1;
-    memcpy(sk, b, 32);
+    if (read_file(p, &b, &n)) return -1;
+    if (n != 68) {
+        sodium_memzero(b, n);
+        free(b);
+        return -1;
+    }
+    memcpy(m->seed, b, 64);
+    m->t = get32(b + 64);
+    sodium_memzero(b, n);
     free(b);
     return 0;
 }
 
+/* A member signer over m's seed on `net` (epoch 0). NULL on failure. */
+static gz_signer_t *member_signer(const secp256k1_context *ctx, member_t *m, gzw_network net)
+{
+    gz_sg_config_t c;
+    gz_signer_t *sg = sodium_malloc(gz_signer_size());
+    if (!sg) return NULL;
+    memset(&c, 0, sizeof c);
+    c.secp = ctx;
+    c.role = GZ_SG_ROLE_MEMBER;
+    c.network = net;
+    c.max_feerate = 1000;
+    c.seed.seed = member_seed;
+    c.seed.ctx = m;
+    c.random.fill = member_rand;
+    if (gz_signer_init(sg, gz_signer_size(), &c) != GZ_SG_OK) {
+        sodium_free(sg);
+        return NULL;
+    }
+    return sg;
+}
+
+static void signer_free(gz_signer_t *sg)
+{
+    if (!sg) return;
+    gz_signer_wipe(sg);
+    sodium_free(sg);
+}
+
+/* The tool's journal: MEMBER_FILE already holds t; nothing more to keep. */
+static int member_journal(void *ctx, const gz_twm_session_rec *r)
+{
+    return ((const member_t *)ctx)->t == r->t ? 0 : -1;
+}
 
 /* ------------------------------------------------------------- the wire */
 
@@ -292,8 +363,9 @@ static int w_action(wctx *w, int argc, char **argv)
     return 2;
 }
 
-static int run_wire(secp256k1_context *ctx, int argc, char **argv, uint8_t sk[32])
+static int run_wire(secp256k1_context *ctx, int argc, char **argv, member_t *mem, gz_signer_t **sg)
 {
+    static const gzw_network nets[4] = {GZW_NET_REGTEST, GZW_NET_SIGNET, GZW_NET_TESTNET4, GZW_NET_REGTEST};
     wctx w;
     gz_tww_msg q, a;
     uint8_t tk[33];
@@ -311,7 +383,10 @@ static int run_wire(secp256k1_context *ctx, int argc, char **argv, uint8_t sk[32
     memset(&w, 0, sizeof w);
     w.ctx = ctx;
     w.network = (uint8_t)strtoul(argv[5], NULL, 10);
-    if (port == 0 || port > 65535 || load_secret(argv[2], sk) || gz_twm_session_load(ctx, &w.s, tk, sk, size)) return 2;
+    if (port == 0 || port > 65535 || w.network < 1 || w.network > 3 || load_member(argv[2], mem) ||
+        !(*sg = member_signer(ctx, mem, nets[w.network])) ||
+        gz_twm_session_open(&w.s, *sg, mem->t, tk, size, member_journal, mem))
+        return 2;
     if (gz_twl_init(&w.l)) return 1;
     if (gz_twl_connect(&w.l, ctx, host, (uint16_t)port, tk, w.network, 10000)) {
         printf("connect=failed\n");
@@ -341,24 +416,29 @@ out:
     return r;
 }
 
-/* The session key signs through signer/ only (WT-8): the file's bytes go
- * into gz_sg_tw_key_import and the copy here is wiped by main. */
-static int run(secp256k1_context *ctx, int argc, char **argv, uint8_t sk[32], gz_sg_tw_key **key)
+/* The session key signs in the wallet's signer only (WT-8; signer-process.md
+ * 5.9): this process gives the signer the test seed and asks for t's public
+ * key and signatures. */
+static int run(secp256k1_context *ctx, int argc, char **argv, member_t *mem, gz_signer_t **sg)
 {
     uint8_t pk[32], tk[33], d[32], sig[64], pre[GZ_SG_TW_PRE_MAX];
-    if (argc >= 2 && !strcmp(argv[1], "w")) return run_wire(ctx, argc, argv, sk);
+    if (argc >= 2 && !strcmp(argv[1], "w")) return run_wire(ctx, argc, argv, mem, sg);
     if (argc == 3 && !strcmp(argv[1], "keygen")) {
+        uint8_t b[68];
         int fd;
-        do {
-            if (getrandom(sk, 32, 0) != 32) return 1;
-        } while (!gz_sg_tw_secret_ok(sk));
+        if (getrandom(b, 64, 0) != 64) return 1;
+        memset(b + 64, 0, 4);   /* t = 0 */
         fd = open(argv[2], O_WRONLY | O_CREAT | O_EXCL, 0600);
-        if (fd < 0 || write(fd, sk, 32) != 32) return 1;
+        if (fd < 0 || write(fd, b, sizeof b) != (ssize_t)sizeof b) {
+            sodium_memzero(b, sizeof b);
+            return 1;
+        }
+        sodium_memzero(b, sizeof b);
         close(fd);
         return 0;
     }
-    if (argc < 3 || load_secret(argv[2], sk) || !(*key = gz_sg_tw_key_import(GZ_SG_TW_ROLE_SESSION, sk)) ||
-        gz_sg_tw_key_pubkeys(*key, pk, NULL)) {
+    if (argc < 3 || load_member(argv[2], mem) || !(*sg = member_signer(ctx, mem, GZW_NET_REGTEST)) ||
+        gz_sg_tw_session_pub(*sg, mem->t, pk, NULL) != GZ_SG_OK) {
         fprintf(stderr, "usage: see the head of program/tower/client.c\n");
         return 2;
     }
@@ -366,7 +446,8 @@ static int run(secp256k1_context *ctx, int argc, char **argv, uint8_t sk[32], gz
         uint8_t q[1 + 32 + 4 + 64 + 16];
         uint32_t size = (uint32_t)strtoul(argv[4], NULL, 10);
         if (strlen(argv[3]) != 66 || gz_tw_unhex(argv[3], 66, tk)) return 2;
-        if (gz_sg_tw_sign(*key, GZ_SG_TW_SESSION, pre, gz_tw_pre_session(tk, pk, size, pre), sig)) return 1;
+        if (gz_sg_tw_session_sign(*sg, mem->t, GZ_SG_TW_SESSION, pre, gz_tw_pre_session(tk, pk, size, pre), sig))
+            return 1;
         q[0] = 1;
         memcpy(q + 1, pk, 32);
         put32(q + 33, size);
@@ -388,7 +469,8 @@ static int run(secp256k1_context *ctx, int argc, char **argv, uint8_t sk[32], gz
         gz_tw_state_locator(T, loc);
         gz_tw_state_seal(T, pt, n, q + 122);
         gz_tw_sha256(q + 122, n + 16, h);
-        if (gz_sg_tw_sign(*key, GZ_SG_TW_STORE, pre, gz_tw_pre_store(loc, GZ_TW_BLOB_STATE, retain, h, pre), sig)) {
+        if (gz_sg_tw_session_sign(*sg, mem->t, GZ_SG_TW_STORE, pre, gz_tw_pre_store(loc, GZ_TW_BLOB_STATE, retain, h, pre),
+                                  sig)) {
             free(pt);
             free(q);
             return 1;
@@ -435,11 +517,15 @@ static int run(secp256k1_context *ctx, int argc, char **argv, uint8_t sk[32], gz
 int main(int argc, char **argv)
 {
     secp256k1_context *ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
-    uint8_t sk[32];
-    gz_sg_tw_key *key = NULL;
-    int r = run(ctx, argc, argv, sk, &key);
-    sodium_memzero(sk, sizeof sk);
-    gz_sg_tw_key_free(key);
+    member_t *mem;
+    gz_signer_t *sg = NULL;
+    int r;
+    if (!ctx || sodium_init() < 0 || !(mem = sodium_malloc(sizeof *mem))) return 1;
+    memset(mem, 0, sizeof *mem);
+    r = run(ctx, argc, argv, mem, &sg);
+    signer_free(sg);
+    sodium_memzero(mem, sizeof *mem);
+    sodium_free(mem);
     secp256k1_context_destroy(ctx);
     return r;
 }

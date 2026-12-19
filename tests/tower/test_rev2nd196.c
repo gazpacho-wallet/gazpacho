@@ -21,6 +21,7 @@
 #include <unistd.h>
 
 #include "tw_test.h"
+#include "tw_member_sg.h"
 #include "gazpacho/tower_member.h"
 #include "lnmsg.h"
 #include "twlink.h"
@@ -29,12 +30,6 @@
 static secp256k1_context *ctx;
 static uint8_t tower_sk[32], tower_key[33];
 static pthread_mutex_t elock = PTHREAD_MUTEX_INITIALIZER;
-
-static void rnd(void *c, uint8_t *out, size_t n)
-{
-    (void)c;
-    randombytes_buf(out, n);
-}
 
 static void quiet(const char *line)
 {
@@ -191,7 +186,7 @@ static void f2_scan_rate_limited(void)
     size_t n;
     scanw sw;
     randombytes_buf(root, 32);
-    CHECK(gz_twm_session_new(ctx, &s, tower_key, 1024, rnd, NULL) == 0);
+    CHECK(twms_open(&s, tower_key, 1024) == 0);
     gz_twm_req_open(ctx, &s, 3, &q);
     gz_tw_serve(e, &q, addr, prefix, &a, buf, sizeof buf);
     CHECK(a.kind == GZ_TWW_K_SESSION_OPENED);

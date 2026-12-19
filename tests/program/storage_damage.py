@@ -264,7 +264,9 @@ def main():
         open(os.path.join(fa, "attempts.gza"), "wb").write(body + hashlib.sha256(body).digest()[:16])
         st, info, p = outcome(fa)
         ra = p.find(r"unlock op=\w+ status=busy .*retry_after_s=(\d+)")[1]
-        check(st == "refused" and ra is not None and 1 <= int(ra.group(1)) <= 900,
+        # The cap is 15 minutes from any moment in the current second, rounded up
+        # (12.3, 2026-12-15): the current second + 901, so at most 901 s are told.
+        check(st == "refused" and ra is not None and 1 <= int(ra.group(1)) <= 901,
               "clock-back: the delay holds, at most the 15-minute cap (%s)" % (ra.group(0) if ra else info))
 
         # A key file open to others is refused (storage 4.5; L7).

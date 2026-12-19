@@ -446,9 +446,10 @@ static void e5_to_e9m(void)
     derive_hex("E9 KG", SEED64, 64, "guard", SIGNET, 32,
                "339b2585661fdf58c0d401e63d10bb836bb3b272b6b7dbb5f3d9e417fb630deb");
     gz_sc_epoch_t ep = {0, 2};
-    gz_sc_guard_t g = {3, 1, &ep, 1}, g2;
+    gz_sc_guard_t g = {.counter = 3, .n_epochs = 1, .epochs = &ep, .rounds_started = 1}, g2;
     uint8_t gb[200];
     size_t gl;
+    g.format = 1; /* E9 is the format 1 vector (10.1); format 2's is owed (open point 19) */
     r_queue("guard", NULL);
     CHECK_ERR(gz_sc_guard_seal(v, &g, gb, sizeof gb, &gl), GZ_SC_OK);
     eq_hex("E9 guard file", gb, gl,
@@ -458,7 +459,7 @@ static void e5_to_e9m(void)
            "ef82ee452f294a02eb3ca1");
     CHECK_ERR(gz_sc_guard_open(v, gb, gl, &g2), GZ_SC_OK);
     CHECK(g2.counter == 3 && g2.n_epochs == 1 && g2.epochs && g2.epochs[0].highest_index == 2 &&
-          g2.rounds_started == 1);
+          g2.rounds_started == 1 && g2.format == 1 && g2.payout_high == 0);
     gz_sc_guard_clear(&g2);
     gb[60] ^= 1;
     CHECK_ERR(gz_sc_guard_open(v, gb, gl, &g2), GZ_SC_DAMAGED);
@@ -979,7 +980,7 @@ static void e12_to_e15(void)
            "e973988108000000000000000000000900000006000000006aee447600000000"
            "6aee449e02b9767c56a1c173e4d9560cc0e95af2fa");
     gz_sc_attempts_t a;
-    CHECK(gz_sc_attempts_decode(SIGNET, at, 85, 1794000000ull, &a) == 0 && a.blocked_until_s == 1794000900ull);
+    CHECK(gz_sc_attempts_decode(SIGNET, at, 85, 1794000000ull, &a) == 0 && a.blocked_until_s == 1794000901ull);
 
     /* E15: local-api.md 7.4's digest of the canonical bytes (the canonical
      * JSON itself is the local API's, stream S9). */

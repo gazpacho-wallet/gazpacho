@@ -102,6 +102,13 @@ typedef struct {
     uint32_t tree_feerate;      /* the terms' rate, satoshis per 1,000 vbytes */
     uint64_t funding_amount;    /* R(root) */
     uint8_t depth[GZ_TREE_MAX_MEMBERS];   /* each member's leaf depth */
+    /* B0-3 (terms.md 4.2a): the spare rule the funding was computed under,
+     * and every member's capacity input c (channel_sat, + P(R) under D2). */
+    uint8_t spare_rule;
+    uint64_t capacity;
+    /* solo-2 (terms.md 4.2b): GZ_TREE_LEAF_FORM_SOLO when funding_amount is
+     * R_S(root) of the solo tree (gz_tree_params_solo); 0 otherwise. */
+    uint8_t leaf_form;
 } gz_tree_params_t;
 
 typedef enum {
@@ -109,7 +116,9 @@ typedef enum {
     GZ_TREE_P_COUNT,            /* n below 3 or above GZ_TREE_MAX_MEMBERS */
     GZ_TREE_P_NO_SHAPE,         /* no entry covers n */
     GZ_TREE_P_SPLIT,            /* the entry makes a leaf with more than one member */
-    GZ_TREE_P_OVERFLOW          /* R(root) does not fit 64 bits */
+    GZ_TREE_P_OVERFLOW,         /* R(root) does not fit 64 bits; under spare rule 1, c or R1(root)
+                                   above 2,100,000,000,000,000 (terms.md 4.2a bounds) */
+    GZ_TREE_P_RULE              /* a spare rule other than 0 or 1, or rule 1 outside design 2 */
 } gz_tree_p_err_t;
 gz_tree_p_err_t gz_tree_params(const gz_terms_outer_t *t, uint32_t n_members, gz_tree_params_t *p);
 /* The same under a tree profile (GZ_TREE_PROFILE_*, 0 = INTERIM). Under D2
@@ -118,6 +127,65 @@ gz_tree_p_err_t gz_tree_params(const gz_terms_outer_t *t, uint32_t n_members, gz
  * gz_tree_params is this with INTERIM. */
 gz_tree_p_err_t gz_tree_params_profile(const gz_terms_outer_t *t, uint32_t n_members, uint8_t profile,
                                        gz_tree_params_t *p);
+
+/* ---------------------------------------- the spare rules (terms.md 4.2a) */
+
+/* Spare rule 0: the import's half split (terms.md 4.2), for INTERIM trees and
+ * design-2 factories saved before rule 1 (MT-55). Spare rule 1 (B0-3): every
+ * leaf's spare exactly S_min(R), every channel exactly c, the tree sized
+ * bottom-up; design 2 only. 0 in a zeroed struct is rule 0, so a caller that
+ * sets nothing builds what it built before. */
+#define GZ_TREE_SPARE_RULE_0    0
+#define GZ_TREE_SPARE_RULE_1    1
+/* The import's capacity bound (factory_set_member_capacities) and rule 1's
+ * bound on c and R1(root) (terms.md 4.2a "Bounds"). */
+#define GZ_TREE_CAPACITY_MAX    2100000000000000ull
+/* S_min(R) = P(R) + 546 (terms.md 4.2a): 799 at 100 sat/kvB. GZ_TREE_FEE_INVALID
+ * if R has no payable fee. */
+uint64_t gz_tree_spare_min(uint64_t feerate);
+/* gz_tree_params_profile under a spare rule. Rule 1 needs the D2 profile
+ * (else GZ_TREE_P_RULE); its funding_amount is R1(root) of terms.md 4.2a,
+ * refused (GZ_TREE_P_OVERFLOW) when c or R1(root) is above
+ * GZ_TREE_CAPACITY_MAX. gz_tree_params_profile is this with rule 0. */
+gz_tree_p_err_t gz_tree_params_rule(const gz_terms_outer_t *t, uint32_t n_members, uint8_t profile,
+                                    uint8_t spare_rule, gz_tree_params_t *p);
+/* R1(root) of terms.md 4.2a for given levels, member count, capacity c,
+ * stock S and rate: R1(leaf) = c + S + fee(1) + 240 + fee(2) + 240,
+ * R1(node) = the sum of R1(child) + fee(k) + 240. Returns 0 on an invalid
+ * split, a rate with no payable fee, or a sum above GZ_TREE_CAPACITY_MAX. */
+int gz_tree_requirement_r1(const uint8_t *levels, size_t n_levels, uint32_t n_members, uint64_t capacity,
+                           uint64_t stock, uint64_t feerate, uint64_t *out);
+/* ------------------------------------ the solo tree (terms.md 4.2b; solo-2)
+ *
+ * Built on tentative owner decisions (2026-12-07). Every new design-2
+ * factory, once the switch (solo-6) is in: the split rule of 4.2, where a
+ * one-member position under the leaf kind is a CHANNEL OUTPUT of its parent
+ * (CN-2's script, KeyAgg(host, member) BIP 86) of exactly c = channel_sat +
+ * P(R); every output into a node exactly that node's R_S; the funding
+ * R_S(root). No leaf kickoff, leaf transaction or spare. Until solo-6 none of
+ * this is reached by a proposal: the member's check refuses record 54. */
+/* R_S(root) for levels, n members, capacity c and rate: R_S(channel) = c,
+ * R_S(node) = the sum of its children's + fee(k) + 240. 0 on an invalid split,
+ * an unpayable rate, or a sum above GZ_TREE_CAPACITY_MAX. */
+int gz_tree_requirement_solo(const uint8_t *levels, size_t n_levels, uint32_t n_members, uint64_t capacity,
+                             uint64_t feerate, uint64_t *out);
+/* gz_tree_params_profile(D2) for the solo tree: the same shape, D and c; the
+ * funding R_S(root); leaf_form SOLO. */
+gz_tree_p_err_t gz_tree_params_solo(const gz_terms_outer_t *t, uint32_t n_members, gz_tree_params_t *p);
+/* terms.md 4.2b's receipt floor for ONE member count, evaluated exactly at
+ * `feerate` (never interpolated: acceptance is not monotone in the rate):
+ * c = channel_sat + P(R) <= 2.1e15; c' = c - 546 - fee(1) - fee(2) - 480 >= 546
+ * (each subtraction checked); R_S(root) at least the import's minimum
+ * 2 (2n - 1) (fee(1) + 240) + 1,092 n and at most 2.1e15. 1 if all hold. n may
+ * be 2 here (E1's illustration); the lobby check runs 3 to min(target, 230). */
+int gz_tree_solo_floor_ok(const uint8_t *levels, size_t n_levels, uint32_t n_members, uint64_t channel_sat,
+                          uint64_t feerate);
+/* c' of the prefix check (signing-round.md 13a): the capacity the import is
+ * given so that its leaf pair under each one-member position is exactly a
+ * channel of c: c - 546 - fee(1) - fee(2) - 480 (99,197 at T1). 0 if any
+ * subtraction would underflow or the result is below 546. */
+uint64_t gz_tree_solo_import_capacity(uint64_t capacity, uint64_t feerate);
+
 /* The number of tree transactions the rules build for the parameters' members (gz_tree_build's n_nodes). */
 uint32_t gz_tree_node_count(const gz_tree_params_t *p);
 /* B0-2: the items of the creation round for those members under a tree
@@ -165,6 +233,16 @@ int64_t gz_exit_step_due(int64_t E, uint32_t d, uint32_t i, uint32_t n_missing, 
 int64_t gz_exit_host_force_by(int64_t E, uint32_t d, uint32_t n_host, const gz_exit_consts_t *c);
 /* exit.md 5.6: unlock_by while no tree step is late, and once one is. */
 int64_t gz_exit_unlock_by(int64_t E, uint32_t d, uint32_t n_missing, int tree_late, const gz_exit_consts_t *c);
+/* exit.md 4.3 CLOSE_ANSWER_BLOCKS (Slice 3, 2026-12-12, proposed; CH-21):
+ * blocks from the tip at which the host received a close_request to the
+ * confirmation of a commitment of that channel the member has not revoked.
+ * Its floor, checked when the host builds a proposal and when a member
+ * checks one (fail closed): at least (D + 3)A + M_host for the factory's
+ * deepest leaf D, so that every member's whole path and the commitment fit.
+ * 1 if `blocks` meets it. With 144 and D <= 4 it cannot fail; it guards a
+ * later change of A, M_host or the constant. */
+#define GZ_EXIT_CLOSE_ANSWER_BLOCKS 144u
+int gz_exit_close_answer_ok(uint32_t D, const gz_exit_consts_t *c, uint32_t blocks);
 /* exit.md 4.4, "Signing-time check": 1 if leave_by with all d + 3 steps
  * missing is at least funding_deadline + B + 1. */
 int gz_exit_signing_check(int64_t E, uint32_t d, int64_t funding_deadline, const gz_exit_consts_t *c);
@@ -253,8 +331,18 @@ typedef struct {
 typedef struct {
     uint32_t n_members;
     uint16_t n_nodes;
-    uint16_t leaf_state[GZ_TREE_MAX_MEMBERS];   /* node index of member i's leaf transaction */
+    /* node index of member i's leaf transaction; in the solo tree, of the
+     * last tree transaction that pays member i's channel (chan_vout[i]) */
+    uint16_t leaf_state[GZ_TREE_MAX_MEMBERS];
     uint8_t funding_internal[32];
+    /* solo-2: GZ_TREE_LEAF_FORM_SOLO for a solo tree, else 0; then per member
+     * its channel's output index on node leaf_state[i] and the channel key's
+     * untweaked aggregate KeyAgg(host, member) (CN-2), which its payout's
+     * signers sign under. Before node[], which ends the struct (the gate's
+     * bounds test). */
+    uint8_t leaf_form;
+    uint8_t chan_vout[GZ_TREE_MAX_MEMBERS];
+    uint8_t chan_internal[GZ_TREE_MAX_MEMBERS][32];
     gz_tree_node_t node[GZ_TREE_MAX_NODES];
 } gz_tree_t;
 
@@ -271,9 +359,10 @@ typedef struct {
 #define GZ_TREE_PROFILE_INTERIM 1
 #define GZ_TREE_PROFILE_D2      2
 
-/* The profile a Gazpacho member signs for a lobby's outer rules: INTERIM
- * until a design-2 lobby profile exists (DESIGN-2-BUILD 4.1, H1 wired into
- * the signing start). The node's signing check and what the program shows
+/* The profile a Gazpacho member signs for a lobby's outer rules: D2 exactly
+ * when the outer terms carry tree_design = 2 (terms.md 3, type 40;
+ * docs/notes/d2-open.md 2 item 3, B9-2), INTERIM otherwise (NULL included).
+ * It reads nothing else: no flag, slice or saved value. The node's signing check and what the program shows
  * before joining (local-api 14.1 exit_cost, null unless D2) both follow it,
  * so a person is never shown a design-2 end-date payout its node would not
  * sign for (rev2nd194 M1). */
@@ -298,6 +387,21 @@ typedef struct {
     /* For the imported builder only (factory_set_funding takes the script on
      * trust); gz_tree_build derives it and ignores this field. */
     uint8_t funding_script[34];
+    /* B0-3 (terms.md 4.2a), appended so that positional users stay valid:
+     * the spare rule (GZ_TREE_SPARE_RULE_*, 0 = rule 0) and, under rule 1,
+     * every member's capacity c = channel_sat + P(R) (gz_tree_params_rule's
+     * `capacity`). Under rule 1 both builders size the tree bottom-up (the
+     * import in its capacity mode, stock S_min(R)) and refuse a funding
+     * amount other than R1(root). Read from the saved, signed proposal's
+     * record 52, never from a software default. */
+    uint8_t spare_rule;
+    uint64_t capacity;
+    /* solo-2 (terms.md 4.2b), appended likewise: GZ_TREE_LEAF_FORM_SOLO builds
+     * the solo tree (D2 profile and spare rule 0 required; `capacity` is c,
+     * every channel output exactly it; the funding amount must be exactly
+     * R_S(root)); 0 builds the leaf-pair tree as before. Read from the saved,
+     * signed proposal's record 54, never from a software default. */
+    uint8_t leaf_form;
 } gz_tree_build_in_t;
 
 typedef enum {
@@ -308,7 +412,9 @@ typedef enum {
     GZ_TREE_B_UNDERFUNDED,    /* a node's input does not cover its fee and anchor */
     GZ_TREE_B_DUST,           /* a leaf's channel below 546 */
     GZ_TREE_B_IMPORT_MINIMUM, /* below factory_build_tree's minimum funding check, or a fee rate it cannot pay */
-    GZ_TREE_B_CRYPTO          /* a key the provider refuses */
+    GZ_TREE_B_CRYPTO,         /* a key the provider refuses */
+    GZ_TREE_B_RULE1_FUNDING,  /* spare rule 1: the funding amount is not exactly R1(root) */
+    GZ_TREE_B_SOLO_FUNDING    /* the solo tree: the funding amount is not exactly R_S(root), or no R_S */
 } gz_tree_b_err_t;
 /* Rebuild every transaction from the rules. Mirrors factory.c's
  * build_subtree for this shape exactly, including the import's own refusals
@@ -407,7 +513,73 @@ typedef struct {
      * host excluded; NULL when absent. */
     const uint8_t (*payout_scripts)[34];
     size_t n_payout_scripts;
+    /* 52, design 2 (B0-3; messages.md 7.2): the spare rule, when present. */
+    uint8_t has_spare_rule;
+    uint8_t spare_rule;
+    /* 54 and 56 (solo-1; messages.md 7.2, terms.md 4.2b): the leaf form, and
+     * one slot kind per member in participant order (the host excluded), when
+     * present. The decoder judges neither value. */
+    uint8_t has_leaf_form;
+    uint8_t leaf_form;
+    uint8_t has_slot_kinds;
+    const uint8_t *slot_kinds;
+    size_t n_slot_kinds;
 } gz_tree_proposal_t;
+
+/* The solo tree (terms.md 4.2b; docs/design-2026-12/SOLO-TREE.md). Record
+ * 54's value: each member's channel an output of its last tree transaction,
+ * with no leaf kickoff, leaf transaction or spare. PAIR is every older tree
+ * (INTERIM, spare rules 0 and 1), whose proposals carry no record 54. */
+#define GZ_TREE_LEAF_FORM_PAIR  0
+#define GZ_TREE_LEAF_FORM_SOLO  1
+
+/* The four trees a saved proposal can name (SOLO-TREE.md 2's table), and
+ * the `tree_profile` builder version each gives (journal.md 9.4). */
+enum {
+    GZ_TREE_FORM_NONE = 0,      /* the records match no row: refused (D-solospec-8) */
+    GZ_TREE_FORM_INTERIM = 1,   /* no record 52, 54 or 56; version 1 */
+    GZ_TREE_FORM_D2_RULE0 = 2,  /* design 2 saved before rule 1 (no 52, or 52 = 0); version 1 */
+    GZ_TREE_FORM_D2_RULE1 = 3,  /* design 2, record 52 = 1; version 2 */
+    GZ_TREE_FORM_SOLO = 4       /* design 2, record 54 = 1, no 52, no 56; version 3 */
+};
+/* Which tree a SAVED proposal is, from its records and the profile alone
+ * (never a flag): 1 with *form and *version set, or 0 (fail closed, *form
+ * NONE, *version 0) when the records match no row: 52 beside 54, 56 present
+ * (refused in this stage even all zeros, [MILESTONE-ONLY] MT-79), 54 of a value other than 1,
+ * 54 or 56 under INTERIM, 52 under INTERIM or of a value other than 0 or 1. */
+int gz_tree_saved_form(const gz_tree_proposal_t *p, uint8_t profile, uint8_t *form, uint32_t *version);
+
+/* The highest `tree_profile` builder version this software loads (journal.md
+ * 9.4): 2 until the solo tree's exit piece (solo-4) loads version 3. */
+#define GZ_TREE_BUILDER_VERSION_MAX 2u
+typedef enum {
+    GZ_TREE_V_OK = 0,
+    GZ_TREE_V_NEWER,            /* either version above GZ_TREE_BUILDER_VERSION_MAX: "this factory needs newer software" */
+    GZ_TREE_V_MISMATCH          /* the saved version is not the one the saved records give: refused */
+} gz_tree_version_t;
+/* A start's check of the saved `tree_profile` version against the version
+ * the saved records give (gz_tree_saved_form). Either way nothing is
+ * written and the factory is not loaded unless GZ_TREE_V_OK.
+ * NOT WIRED (D-solocode-17, [CRITICAL] for solo-4): today's writer
+ * (funding.c, GZ_FUND_BUILDER_VERSION) saves 1 for every design-2 factory,
+ * rule 1 included, while gz_tree_saved_form gives 2 for record 52 = 1, so
+ * wiring this check as it stands refuses every rule-1 factory saved before
+ * the writer is fixed. solo-4 must first make the writer save the version
+ * the records give (2 for rule 1, 3 for solo) and accept a saved 1 beside
+ * record 52 = 1 as the pre-fix legacy row, with a load test of such a
+ * factory, before it wires this at start. */
+gz_tree_version_t gz_tree_builder_version_check(uint32_t saved, uint32_t from_records);
+
+/* The spare rule a proposal's tree is built under (messages.md 7.2 record
+ * 52; terms.md 4.2a "Which rule a tree uses"), for a REBUILD of a saved,
+ * signed proposal: under D2, record 52's value (0 or 1) or rule 0 when
+ * absent (a factory saved before rule 1); under INTERIM rule 0, and record
+ * 52 present is refused. Record 54 or 56 present is refused under both
+ * (solo-1): until the solo tree's exit piece (solo-4) no build loads or
+ * rebuilds a solo-tree factory (SOLO-TREE.md 6, the order rule). Returns 1 and writes *rule, or 0 (fail closed) for
+ * any other value. The member's check of a NEW proposal is stricter (rule 1
+ * required, gz_tree_member_check). */
+int gz_tree_proposal_rule(const gz_tree_proposal_t *p, uint8_t profile, uint8_t *rule);
 
 /* -------------------------------------------- refusals (messages.md 7.9) */
 
@@ -488,6 +660,8 @@ typedef enum {
     GZ_CHK_C8_SPARE_DUST,         /* a spare-liquidity output below 546 (reason 9) */
     GZ_CHK_C8_SCRIPT_PATH,        /* a shared output with a timeout or other script path, or a key that is
                                      not BIP 86 of its signers' aggregate (D2-13R; reason 9) */
+    GZ_CHK_C8_CLOSE_ANSWER,       /* CLOSE_ANSWER_BLOCKS below (D + 3)A + M_host for the deepest leaf
+                                     (exit.md 4.3; Slice 3; reason 9) */
     GZ_CHK_C2_PAYOUTS_MISSING,    /* a design-2 member got no payout scripts (record 64; reason 1) */
     GZ_CHK_C2_PAYOUT_SCRIPT,      /* record 64: not one per member, or not OP_1 0x20 <32> (reason 128) */
     GZ_CHK_C2_OWN_SCRIPT,         /* the script at the member's position is not its ready's (reason 128) */
@@ -497,10 +671,21 @@ typedef enum {
                                      amounts, the import's distribution or record 44 (reason 1) */
     GZ_CHK_C2_HOST_OUTPUT,        /* a payout output that is neither a member's script nor the 240-sat P2A (reason 1) */
     GZ_CHK_C2_CAPACITY,           /* the member paid below its capacity floor (reason 1) */
+    /* Spare rule 1 (B0-3; terms.md 4.2a; messages.md 7.2 record 52) */
+    GZ_CHK_C8_SPARE_RULE,         /* a design-2 proposal without record 52 = 1, or an INTERIM one with
+                                     record 52 (reason 9) */
+    GZ_CHK_C8_RULE1_AMOUNT,       /* 4.2a step 4 or 5: an amount on the signed bytes that is not rule 1's
+                                     exactly (reason 9) */
+    GZ_CHK_C2_SPARE_PAYOUT,       /* 4.2a step 5: a leaf's spare payout missing (reason 1) */
     GZ_CHK_C5_UNKNOWN_PATH,       /* an output on the path with a way to spend it the module does not know (reason 1) */
     GZ_CHK_ZB_BALANCE,            /* the zero-balance gate: a credit in a tree that is not design 2 (reason 1) */
     GZ_CHK_CRYPTO,                /* the provider failed (reason 1) */
-    GZ_CHK_ARGUMENT               /* a NULL input (reason 1) */
+    GZ_CHK_ARGUMENT,              /* a NULL input (reason 1) */
+    /* The solo tree (solo-1, solo-2; safety-rule.md 3a), appended so no earlier value moves */
+    GZ_CHK_C8_TREE_FORM,          /* records 54 or 56 where this software accepts neither, or a mix that is
+                                     no tree (messages.md 7.2; reason 9) */
+    GZ_CHK_C8_SOLO_AMOUNT         /* terms.md 4.2b step 4: an amount on a solo tree's bytes that is not
+                                     exactly c, a node's R_S, or its outputs + fee + anchor (reason 9) */
 } gz_chk_t;
 
 uint16_t gz_tree_reason(gz_chk_t c);
@@ -593,6 +778,60 @@ typedef struct {
  * `im` is modified (its bytes become the rebuilt ones). Returns GZ_CHK_OK,
  * or GZ_CHK_C1_IMPORT_DIFFERS with *at the node (-1 for the count). */
 gz_chk_t gz_tree_import_compare(const gz_tree_build_in_t *bi, const gz_tree_t *t, gz_tree_import_t *im, int32_t *at);
+
+/* ------------------------- the solo tree's checks (solo-2; core/tree/solo.c)
+ *
+ * safety-rule.md 3a and terms.md 4.2b steps 1, 4 and 5; signing-round.md 13a.
+ * Until the switch (solo-6) the member's check refuses record 54 before any
+ * of these runs. */
+/* Step 1 and the spare records: record 54 = 1, no 52, no 56
+ * (C8_TREE_FORM); record 32 the default 144 (C8_LSTOCK_DELAY); record 34
+ * empty (C8_HASHES). */
+gz_chk_t gz_tree_solo_records(const gz_tree_proposal_t *p);
+/* The prefix check's cut (signing-round.md 13a, E1): `im` is the import's
+ * build in its solo capacity mode (gz_tree_import_build with leaf form SOLO:
+ * every capacity c', every leaf stock 546). Every node the cut drops must be
+ * a two-signer leaf kickoff under a kept node, spending the solo tree's
+ * channel output at that slot (script and amount, as the import's parent's
+ * bytes pay it, at the outpoint (the import parent's own txid, that index)),
+ * each channel once, or a leaf state under such a kickoff; exactly n
+ * kickoffs are dropped and exactly the solo tree's nodes kept. Then `im`
+ * holds only the kept nodes, parents renumbered. GZ_CHK_C1_IMPORT_DIFFERS
+ * with *at the import's node (-1 for the counts) on any failure. */
+gz_chk_t gz_tree_solo_cut(const gz_tree_t *t, gz_tree_import_t *im, int32_t *at);
+/* The prefix check: gz_tree_solo_cut, then gz_tree_import_compare (design
+ * 2's nSequence and outpoint patches, every byte, link and sighash). */
+gz_chk_t gz_tree_solo_prefix_check(const gz_tree_build_in_t *bi, const gz_tree_t *t, gz_tree_import_t *im,
+                                   int32_t *at);
+/* Step 4 on the bytes of `t`, from `bi` alone (shape, keys, c, rate, funding):
+ * the split's nodes in order, each one input spending its parent's output
+ * (C5_UNKNOWN_PATH), nSequence 1 and no script path on what it spends
+ * (C8_SCRIPT_PATH); per node exactly its outputs then the 240-sat P2A; a
+ * one-member node, an extra output or an extra transaction (a leaf kickoff
+ * or leaf transaction) C8_LEAF_KIND, as is a channel carrying the spare's CSV
+ * leaf; any other script C8_SCRIPT_PATH; a channel not exactly c, an output
+ * into a node not exactly its R_S, a fee not exactly fee(k), or a funding not
+ * R_S(root) C8_SOLO_AMOUNT. *at is the node. */
+gz_chk_t gz_tree_solo_tree_check(const gz_tree_t *t, const gz_tree_build_in_t *bi, const gz_tree_crypto_t *cr,
+                                 int32_t *at);
+/* Step 5 (exit.md 3.1a): `ps` is exactly the distribution, one tree payout
+ * on every output into a node and one channel payout on every channel, in
+ * gz_tree_payouts' order (C2_PAYOUT_PATH when one is missing or out of
+ * place, C2_PAYOUT_DIFFERS when one is extra); each payout bound to the
+ * members under its output (C2_PAYOUT_PATH otherwise): the distribution all
+ * members under the funding key, a tree payout exactly the members of the
+ * node spending its output under that node's key, a channel payout the one
+ * member whose channel it is under the channel's key, none with a script
+ * path; each payout's bytes pay the
+ * members' own `scripts` and the P2A only (C2_HOST_OUTPUT), the channel
+ * payout exactly c - fee(1) - 240 and every other at least each member's c
+ * (C2_CAPACITY), with exactly its fee. `rec44` (when not NULL) is the
+ * host's record 44: each output a member's script at its place or the P2A
+ * last (C2_HOST_OUTPUT), and the whole equal to the rebuild
+ * (C2_PAYOUT_DIFFERS). `buf` is work space of at least GZ_PAYOUT_TX_MAX
+ * bytes. *at is the payout. */
+gz_chk_t gz_tree_solo_payout_check(const gz_tree_t *t, const gz_payouts_t *ps, const uint8_t (*scripts)[34],
+                                   const uint8_t *rec44, size_t rec44_len, uint8_t *buf, size_t cap, int32_t *at);
 
 typedef struct {
     /* The lobby, as the member stored it. */
@@ -775,7 +1014,13 @@ int gz_tree_may_ack(uint32_t end_height, uint8_t own_depth, uint32_t ack_tip, co
 typedef enum {
     GZ_PROFILE_UNKNOWN = 0,   /* neither: refused like INTERIM (fail closed) */
     GZ_PROFILE_INTERIM = 1,   /* exit.md 3.2: every input below the root has the host-only timeout leaf; no payout */
-    GZ_PROFILE_DESIGN2 = 2    /* exit.md 3.1 and 3.3 on the bytes, and the payouts verified */
+    GZ_PROFILE_DESIGN2 = 2,   /* exit.md 3.1 and 3.3 on the bytes, and the payouts verified */
+    /* solo-2 (SOLO-TREE.md 2; terms.md 4.2b): design 2's bytes, every node of
+     * two or more members, every output no node spends an anchor or a
+     * channel, KeyAgg(host, member) BIP 86, in member order, no spare; and
+     * the payouts verified. Credited by nothing before the exit piece
+     * (solo-4): gz_tree_zb_decide treats it as it treats UNKNOWN. */
+    GZ_PROFILE_SOLO = 3
 } gz_tree_profile_t;
 
 typedef struct {
@@ -818,8 +1063,19 @@ typedef struct {
  *   one-member node) the spare liquidity, the signers tweaked with
  *   <csv> CSV DROP <host> CHECKSIG; and at least one payout is held and the
  *   verifier passes them all;
+ *   SOLO: as DESIGN 2 up to the unspent outputs, then every node has two or
+ *   more members and every output no node spends is an anchor (P2A, 240 sat)
+ *   or member m's channel, KeyAgg(host, m) with no script, the node's
+ *   members each exactly once, in member order, with the outputs into its
+ *   child nodes; and the verifier (the solo tree's: exit.md 3.1a) passes;
  *   anything else: UNKNOWN. */
 gz_tree_profile_t gz_tree_profile(const gz_tree_profile_in_t *in);
+/* SOLO-TREE.md 2 (revssb M5): 1 if the profile of the held bytes is the one
+ * the saved records' row (gz_tree_saved_form) names: INTERIM for INTERIM,
+ * DESIGN2 for design 2 rule 0 or rule 1, SOLO for the solo tree. Anything
+ * else, UNKNOWN included, is a disagreement and refuses the factory as a
+ * record mismatch does. */
+int gz_tree_profile_form_agree(gz_tree_profile_t profile, uint8_t form);
 
 typedef enum {
     GZ_ZB_OK = 0,            /* the change may be credited */
@@ -992,6 +1248,84 @@ size_t gz_payout_tx_len(const gz_payout_t *p);
 gz_payout_err_t gz_payout_tx(const gz_payouts_t *ps, const gz_payout_t *p, const uint8_t (*scripts)[34], uint8_t *buf,
                              size_t cap, size_t *len, uint8_t txid[32], uint8_t sighash[32]);
 
+/* ----------------------- OD-16 (b): the exit-cost display (display only) */
+
+/* Owner decision OD-16 (b), 2026-12-13: no host reserve by default; the
+ * member's exit cost is shown before joining (terms.md 4.2a "The display";
+ * exit.md 5.10; docs/design-2026-12/SPARE-LIQUIDITY.md 6). These functions
+ * only compute figures to show: nothing here signs, refuses or sizes
+ * anything, and terms.md 9's max_exit_cost still compares gz_exit_cost_worst.
+ * Rates in sat/kvB; R is the terms' tree_feerate.
+ *
+ * A stall state is a point at which the host can stop publishing the
+ * member's path at E; the member then sends the payout (or the distribution
+ * transaction) of size V that pays it `pay`:
+ *   bump(V, r)  = 0 if the keyless anchor-only child (65 vB) on the 240-sat
+ *                 anchor reaches r: (ceil(R V / 1000) + 240) 1000 >= r (V + 65);
+ *                 else max(0, ceil(r (V + 111) / 1000) - ceil(R V / 1000))
+ *   short(s, r) = max(0, bump(V_s, r) - (pay_s - channel_sat))
+ *   C_leaf(r)   = max short over the states that pay this member alone
+ *               = bump(124, r), the channel payout's (it pays channel_sat exactly)
+ *   C_factory(r)= max short over every state, a shared one counted as if this
+ *                 member bumped it alone (fail closed): shown, never reserved
+ * Leaving alone now (U-1): the bumps of the d + 2 tree steps of the costliest
+ * path, plus channel.md 6.4's C_commit(r, 0) + C_sweep(r) at commit_feerate R
+ * (its floor, CN-15, so the largest C_commit).
+ * [MILESTONE-ONLY] MT-64: C_leaf counts the one-member (K = 1) leaf's own
+ * states against a fixed capacity. Real 1.0: in K > 1 leaves the member's
+ * figure is coverage I1 over every frontier of its path
+ * (docs/full-scope/02-liquidity-sales.md 6); C_leaf stays for K = 1 leaves. */
+#define GZ_EXIT_COST_ANCHOR_ONLY_VB   65   /* the keyless child spending the anchor alone */
+#define GZ_EXIT_COST_RELAY_INCR_29    100  /* sat/kvB: Core 29's incremental relay rate (the 11,680 pin) */
+#define GZ_EXIT_COST_COMMIT_VB        197  /* channel.md 6.4 V_cm(0) */
+#define GZ_EXIT_COST_COMMIT_AO_VB     82   /* V_ao */
+#define GZ_EXIT_COST_COMMIT_WC_VB     169  /* V_wc */
+#define GZ_EXIT_COST_COMMIT_ANCHOR    330  /* the member-keyed anchor */
+#define GZ_EXIT_COST_SWEEP_VB         137  /* V_sw */
+#define GZ_EXIT_COST_FIXED_RATES      3    /* 1, 10 and 50 sat/vB, the decision's columns */
+/* The i-th fixed rate in sat/kvB (0: 1,000, 1: 10,000, 2: 50,000), 0 past the
+ * last. A function, not an exported table: the core holds no data object
+ * (tools/check-core-isolation.sh; a sanitizer build gives an exported const
+ * table a writable ODR indicator). */
+uint64_t gz_exit_cost_fixed_rate(size_t i);
+
+/* bump(V, r) above, for one pre-signed transaction of `vsize` vB at R. */
+uint64_t gz_exit_cost_bump(uint64_t R, uint64_t r, uint32_t vsize);
+/* C_leaf(r) = bump(124, r). */
+uint64_t gz_exit_cost_leaf(uint64_t R, uint64_t r);
+/* C_leaf's worst pin, shown beside it: the larger of a stranger's P2A pin on
+ * the 124-vB payout (gz_exit_step_cost pinned, 11,337 at T1-4, 10 sat/vB)
+ * and the host's leaf transaction pinned just below r with a 1,000-vB child,
+ * which the kickoff payout's package must replace at Core 29's incremental
+ * rate (11,680); C_leaf itself when the payout's own rate reaches r. */
+uint64_t gz_exit_cost_leaf_pinned(uint64_t R, uint64_t r);
+/* channel.md 6.4: C_commit(r, 0) + C_sweep(r), with f_cm at R. */
+uint64_t gz_exit_cost_commitment(uint64_t R, uint64_t r);
+
+/* The figures at one rate. */
+typedef struct {
+    uint64_t feerate;               /* r */
+    uint64_t leaf_sat;              /* C_leaf: the host left the member's own leaf at E */
+    uint64_t leaf_pinned_sat;       /* its worst pin */
+    uint64_t factory_sat;           /* C_factory: the member alone pushes the shared levels at E */
+    uint64_t leave_now_sat;         /* leaving alone now: tree steps, commitment and sweep */
+    uint64_t leave_now_pinned_sat;  /* the same with exit.md 5.10's worst pin on every tree step
+                                     * (gz_exit_step_cost pinned; the commitment's pin is not modelled) */
+    uint64_t room_sat;              /* receiving room without a reserve: channel_sat */
+    uint64_t room_with_reserve_sat; /* with the opt-in reserve C_leaf: channel_sat - C_leaf (0 below) */
+} gz_exit_cost_rate_t;
+
+/* The figures for terms `o` (a design-2 tree) at each of `rates[0..n)`, with
+ * C_factory over every member position of the tree the builder makes at
+ * `members` (0: the terms' target, or the largest count below it the shape
+ * table allows), built here with placeholder keys into the caller's `tree`
+ * and `ps` (amounts do not depend on keys; nothing built here is signed or
+ * kept). *members_used is that count. A rate of 0 is r's default. 1, or 0
+ * with every row zeroed if no tree builds, R is out of bounds or a rate is
+ * above GZ_EXIT_PLANNING_MAX. */
+int gz_exit_cost_rates(const gz_terms_outer_t *o, uint32_t members, const uint64_t *rates, size_t n,
+                       gz_tree_t *tree, gz_payouts_t *ps, gz_exit_cost_rate_t *out, uint32_t *members_used);
+
 /* ------------------------------ design 2: the member's checks (C1 to C3) */
 
 /* Built on tentative owner decisions (2026-12-07); DESIGN-2-BUILD.md 4.1
@@ -1021,6 +1355,21 @@ gz_chk_t gz_tree_d2_tree_check(const gz_tree_t *t, const gz_tree_build_in_t *bi,
 gz_chk_t gz_tree_d2_amounts(const gz_tree_t *t, uint64_t channel_sat, uint64_t own_min, uint32_t own,
                             uint64_t feerate, int32_t *at);
 
+/* terms.md 4.2a step 4, spare rule 1, on the bytes of every node of `t`,
+ * independently of both builders: every leaf transaction pays exactly c to
+ * output 0, S_min(R) to output 1 and 240 to its anchor; every leaf kickoff's
+ * output and every fixed node's output j is exactly R1 of the subtree it
+ * funds, computed here from the tree's own nodes; every input equals its
+ * outputs plus its fee ceil(R x vsize / 1000); and the root's input is
+ * `funding`. GZ_CHK_C8_RULE1_AMOUNT (*at the node) on any difference,
+ * GZ_CHK_C5_UNKNOWN_PATH on a node of another form. */
+gz_chk_t gz_tree_r1_amounts(const gz_tree_t *t, uint64_t capacity, uint64_t feerate, uint64_t funding,
+                            int32_t *at);
+/* terms.md 4.2a step 5: every leaf's spare payout exists
+ * (GZ_CHK_C2_SPARE_PAYOUT, reason 1, *at the member) and pays exactly
+ * S_min(R) - fee(1) - 240 (546 at 100 sat/kvB; else GZ_CHK_C8_RULE1_AMOUNT). */
+gz_chk_t gz_tree_r1_spare_payouts(const gz_tree_t *t, const gz_payouts_t *ps, uint64_t feerate, int32_t *at);
+
 /* C3, messages.md 7.2 record 24's design-2 bounds on E for a member with
  * counted tip T (0: none, refused), deepest leaf depth D, the proposal's
  * spare delay S and the member's constants (A, B, M; F its funding
@@ -1030,6 +1379,16 @@ gz_chk_t gz_tree_d2_amounts(const gz_tree_t *t, uint64_t channel_sat, uint64_t o
  * refused before (GZ_CHK_C8_END_ZERO, GZ_CHK_C8_END_LOCKTIME). */
 gz_chk_t gz_tree_d2_end_height(uint32_t E, uint32_t tip, uint8_t D, uint32_t lstock_delay,
                                const gz_terms_outer_t *o, const gz_tree_conditions_t *cond);
+
+/* solo-2 (safety-rule.md 3a, the solo end-height row; messages.md 7.2 record
+ * 24's solo bounds; exit.md 4.4a): as gz_tree_d2_end_height for a solo tree,
+ * with no spare delay and the solo path's D + 1 allowances: E > T + X + 6
+ * with X = (B - 1) + (D + 1) A + M, else GZ_CHK_C8_END_LOW; E <= T + F +
+ * lifetime + wind-down + X + 6, else GZ_CHK_C8_END_HIGH; no counted tip (T
+ * 0) GZ_CHK_C8_END_LOW. E 0 and Unix times are the caller's, as for the
+ * design-2 bound. Not called before solo-6 (record 54 is refused first). */
+gz_chk_t gz_tree_solo_end_height(uint32_t E, uint32_t tip, uint8_t D, const gz_terms_outer_t *o,
+                                 const gz_tree_conditions_t *cond);
 
 /* C2 on record 64: exactly n_members scripts (GZ_CHK_C2_PAYOUTS_MISSING
  * when none), each OP_1 0x20 <32 bytes> (GZ_CHK_C2_PAYOUT_SCRIPT, reason
@@ -1145,11 +1504,13 @@ typedef struct {
  * set: end height (gz_tree_d2_place_end at the deepest leaf), the anchors,
  * R (the terms'), S, D, k, the layer fields, record 64 (the scripts, by
  * pointer), record 44 (the distribution's lock time and outputs, into
- * rec44) and one tier of every tree transaction and every payout. Before it
- * returns GZ_D2H_OK it runs, for every member, the member's own checks of
- * its payout path (gz_tree_d2_amounts, gz_tree_d2_tree_check,
- * gz_tree_d2_payout_check), so the host never proposes a tree a Gazpacho
- * member must refuse on those rows. On any refusal `p` may be partly
+ * rec44), record 52 = 1 (spare rule 1, B0-3: the caller's funding_amount
+ * must be R1(root), terms.md 4.2a) and one tier of every tree transaction
+ * and every payout. Before it returns GZ_D2H_OK it runs, for every member,
+ * the member's own checks of its payout path (gz_tree_d2_amounts,
+ * gz_tree_d2_tree_check, gz_tree_d2_payout_check) and rule 1's exact
+ * amounts (gz_tree_r1_amounts, gz_tree_r1_spare_payouts), so the host never
+ * proposes a tree a Gazpacho member must refuse on those rows. On any refusal `p` may be partly
  * written and must not be sent. */
 gz_d2h_err_t gz_tree_d2_propose(const gz_tree_d2_host_in_t *in, gz_tree_proposal_t *p);
 

@@ -595,8 +595,8 @@ exit-running-ended	core/node/exitslot.c	return c->xs_used[i] && xs_at(c, i)->hav
 exit-room-off-by-one	core/node/exitslot.c	return n + 1 <= c->n_exit;	return n <= c->n_exit;
 exit-room-counted-off-by-one	core/node/exitslot.c	if (same32(*set[k], scope)) return n <= c->n_exit;	if (same32(*set[k], scope)) return n < c->n_exit;
 exit-verify-any	core/node/exitslot.c	return secp256k1_schnorrsig_verify((const secp256k1_context *)c->cfg.secp, w + 2, msg, 32, &pk);	return 1;
-exit-same-tree-count	core/node/exitslot.c	if (m->tree.n_nodes != r->def.n_items || m->tree.n_nodes > GZ_SIGN_MAX_ITEMS)	if (m->tree.n_nodes > GZ_SIGN_MAX_ITEMS)
-exit-same-tree-bytes	core/node/exitslot.c	memcmp(m->tree.node[k].tx, r->def.items[k].tx, r->def.items[k].tx_len) != 0)	0)
+exit-same-tree-count	core/node/exitslot.c	if (m->tree.n_nodes != r->def.n_items || m->tree.n_nodes > GZ_NODE_MAX_TREE)	if (m->tree.n_nodes > GZ_NODE_MAX_TREE)
+exit-same-tree-bytes	core/node/exitslot.c	memcmp(m->tree.node[k].tx, gz_sign_item_tx(&r->def, k), r->def.items[k].tx_len) != 0)	0)
 exit-same-tree-final	core/node/exitslot.c	if (!r->have_final[k] || m->tree.node[k].tx_len	if (m->tree.node[k].tx_len
 exit-no-lobby	core/node/exitslot.c	    if (i < 0 || !c->slots[i].host || c->slots[i].kind != SLOT_KIND_LOBBY) return -1;	    if (i < 0) return -1;
 exit-terms-kept-gone	core/node/exitslot.c	i >= 0 && c->xh->h[i].hold_kept ? &c->xh->h[i].hold : NULL)	NULL)
@@ -666,8 +666,8 @@ zb-txid	core/node/zbgate.c	if (memcmp(r->def.funding_txid, funding->txid, 32) !=
 zb-vout	core/node/zbgate.c	|| r->def.funding_vout != funding->vout) continue;	) continue;
 zb-two-rounds	core/node/zbgate.c	        if (found) return NULL;\n	
 zb-two-rounds-last	core/node/zbgate.c	        if (found) return NULL;\n	        if (found) return found;\n
-zb-items-max	core/node/zbgate.c	if (d->n_items > GZ_SIGN_MAX_ITEMS || d->n_participants	if (d->n_participants
-zb-participants-max	core/node/zbgate.c	|| d->n_participants > GZ_SIGN_MAX_PARTICIPANTS) return 0;	) return 0;
+zb-items-max	core/node/zbgate.c	if (d->n_items > GZ_NODE_MAX_TREE || n_nodes > d->n_items ||	if (n_nodes > d->n_items ||
+zb-participants-max	core/node/zbgate.c	||\n        d->n_participants > GZ_SIGN_MAX_PARTICIPANTS)\n        return 0;	)\n        return 0;
 zb-txlen	core/node/zbgate.c	if (it->tx_len > GZ_TREE_MAX_TX || it->n_signers	if (it->n_signers
 zb-signers-max	core/node/zbgate.c	|| it->n_signers > GZ_SIGN_MAX_SIGNERS ||	||
 zb-host-first	core/node/zbgate.c	|| it->signers[0] != 0) return 0;	) return 0;
@@ -679,14 +679,14 @@ zb-null-scope	core/node/zbgate.c	if (c && scope && funding &&	if (c && funding &
 zb-null-funding	core/node/zbgate.c	if (c && scope && funding &&	if (c && scope &&
 zb-host	core/node/zbgate.c	&& !c->cfg.host && c->sign_on	&& c->sign_on
 zb-sign-on	core/node/zbgate.c	&& c->sign_on && c->cfg.tree_crypto	&& c->cfg.tree_crypto
-zb-crypto	core/node/zbgate.c	&& c->cfg.tree_crypto &&\n	&&\n
-zb-busy	core/node/zbgate.c	        !c->busy[ENG_SIGN] && (r = zb_round	        (r = zb_round
+zb-crypto	core/node/zbgate.c	&& c->cfg.tree_crypto && !c->busy[ENG_SIGN] &&	&& !c->busy[ENG_SIGN] &&
+zb-busy	core/node/zbgate.c	c->cfg.tree_crypto && !c->busy[ENG_SIGN] &&	c->cfg.tree_crypto &&
 zb-end-height	core/node/zbgate.c	        in.end_height = r->def.end_height;\n	
 zb-funding-vout	core/node/zbgate.c	        in.funding_vout = r->def.funding_vout;\n	
 zb-null-profile	core/node/zbgate.c	    if (profile) *profile = p;\n	    *profile = p;\n
 zb-decide-owed	core/node/zbgate.c	return gz_tree_zb_decide(p, owed_held, owed_new);	return gz_tree_zb_decide(p, 0, owed_new);
 zb-decide-new	core/node/zbgate.c	return gz_tree_zb_decide(p, owed_held, owed_new);	return gz_tree_zb_decide(p, owed_held, 0);
-# untested zb-items-max: a memory-safety bound; the signing engine never holds more than GZ_SIGN_MAX_ITEMS items, so no test can give a round more
+# untested zb-items-max: a memory-safety bound; the node's builder (sg_def) and its lobbies' M2 hold its rounds to GZ_NODE_MAX_TREE items since Slice 2b piece 3 (the engine takes 8N), so no test can give the gate a round of more
 # untested zb-participants-max: a memory-safety bound; the signing engine never holds more than GZ_SIGN_MAX_PARTICIPANTS participants
 # untested zb-txlen: a memory-safety bound; past GZ_TREE_MAX_TX the bytes do not parse as a tree transaction, so the profile is UNKNOWN either way (ASan builds see the read)
 # untested zb-signers-max: a memory-safety bound; the engine holds at most GZ_SIGN_MAX_SIGNERS signers per item
@@ -845,6 +845,21 @@ ch-cn18-reest-resends	core/channel/chan_engine.c	    if (frozen(e)) {   /* CN-18
 pay-cn18-frozen-step	core/payment/pay_payee.c	        if (gz_che_frozen(e)) {\n            /* CN-18 (D-cn18-1)	        if (0) {\n            /* CN-18 (D-cn18-1)
 pay-cn18-gate-asked	core/payment/pay_payee.c	(!frozen && !c->e->cfg.gate_passed)	((void)frozen, !c->e->cfg.gate_passed)
 pay-cn18-no-invoice-record	core/payment/pay_payee.c	                p->scratch.act[0].records |= GZ_PAY_REC_PAYMENT_IN;   /* RULE-PAY:CN18_KEEP */	                (void)0;   /* RULE-PAY:CN18_KEEP */
+# job invslots (payment.md PM-3a): a paid or expired invoice's slot taken by a new invoice, never a held or open one,
+# never one with a payment on record; killed by test_payment_slots (receipts: the 17th refused, or the newest not kept;
+# open_full: the 17th of 16 open or 15 open and 1 held; pending_pins_slot; expired_paid_late: the expired slot first)
+slot-paid-never-taken	core/payment/pay_payee.c	    else if (v->state == GZ_PAY_INV_PAID) cls = 2;	    else if (0) cls = 2;
+slot-held-taken	core/payment/pay_payee.c	    else if (v->state == GZ_PAY_INV_PAID) cls = 2;	    else if (v->state != GZ_PAY_INV_OPEN) cls = 2;
+slot-paid-as-expired	core/payment/pay_payee.c	    else if (v->state == GZ_PAY_INV_PAID) cls = 2;	    else if (v->state == GZ_PAY_INV_PAID) cls = 1;
+slot-open-before-expiry	core/payment/pay_payee.c	if (v->state == GZ_PAY_INV_OPEN && p->now >= v->expires_at) cls = 1;	if (v->state == GZ_PAY_INV_OPEN) cls = 1;
+slot-expiry-off-by-one	core/payment/pay_payee.c	if (v->state == GZ_PAY_INV_OPEN && p->now >= v->expires_at) cls = 1;	if (v->state == GZ_PAY_INV_OPEN && p->now + 1u >= v->expires_at) cls = 1;
+slot-pending-ignored	core/payment/pay_payee.c	memcmp(p->p.in[k].hash, v->hash, 32) == 0) return -1;	memcmp(p->p.in[k].hash, v->hash, 32) == 0) (void)0;
+slot-pending-any-hash	core/payment/pay_payee.c	p->p.in[k].ch == v->ch && memcmp(p->p.in[k].hash, v->hash, 32) == 0) return -1;	p->p.in[k].ch == v->ch) return -1;
+slot-newest-taken	core/payment/pay_payee.c	a->held_id != b->held_id) return a->held_id < b->held_id;	a->held_id != b->held_id) return a->held_id > b->held_id;
+slot-first-not-best	core/payment/pay_payee.c	if (cls < best_cls || (cls == best_cls && cls && inv_older(v, best, cls))) {	if (cls < best_cls || (cls == best_cls && cls && 0 && inv_older(v, best, cls))) {
+chp-inv-gone-dropped	core/node/chanpart.c	    if (was[0] && memcmp(was, pv->id, sizeof was) != 0) {	    if (0) {
+# equivalent slot-held-taken: a held invoice always has its payment_in on record (HELD is set with it, and becomes PAID or OPEN as that record goes), so the pending check refuses it as well; the state check is the second guard
+# untested chp-inv-gone-dropped: killed by program_pay_slots (a gone=1 line per taken invoice, in order); this runner runs unit tests only
 xs-cn18-begin-skipped	core/node/exitslot.c	if ((st = gz_xe_begin(x, NULL, GZ_XE_WHY_GATE_FAILED, 0, out, &refused)) != GZ_OK) break;   /* RULE-NODE:CN18_BEGIN */	if (0) break;   /* RULE-NODE:CN18_BEGIN */
 xs-cn18-wrong-reason	core/node/exitslot.c	gz_xe_begin(x, NULL, GZ_XE_WHY_GATE_FAILED, 0, out, &refused)	gz_xe_begin(x, NULL, GZ_XE_WHY_USER, 0, out, &refused)
 xs-cn18-no-tip-call	core/node/exitslot.c	            return xs_gate_failed_leave(c, out);	            return (void)xs_gate_failed_leave, GZ_OK;
@@ -911,6 +926,35 @@ pen-judge-unwired	core/node/chanpart.c	v = gz_fc_judge_penalty(q->fee, q->in_val
 pen-unrecorded	core/node/chanpart.c	if (st == GZ_OK && ni) st = gz_rec_put(b, CHP_REC_MAX, &at, 9, it, ni);	(void)ni;
 # untested pen-unrecorded: program_composite kills it (B0-10 'running': no activity entry for the penalty); these unit tests open no channel
 
+# --- the live-funding guard (spec/exit.md C-9, register row 232)
+guard-pay-reorg-ignored	core/node/fundslot.c	return g == GZ_FUND_G_REORGED || g == GZ_FUND_G_VOID || g == GZ_FUND_G_UNGUARDED;	return g == GZ_FUND_G_VOID || g == GZ_FUND_G_UNGUARDED;
+guard-pay-void-ignored	core/node/fundslot.c	return g == GZ_FUND_G_REORGED || g == GZ_FUND_G_VOID || g == GZ_FUND_G_UNGUARDED;	return g == GZ_FUND_G_REORGED || g == GZ_FUND_G_UNGUARDED;
+guard-pay-unguarded-ignored	core/node/fundslot.c	return g == GZ_FUND_G_REORGED || g == GZ_FUND_G_VOID || g == GZ_FUND_G_UNGUARDED;	return g == GZ_FUND_G_REORGED || g == GZ_FUND_G_VOID;
+guard-view-not-kept	core/node/fundslot.c	if (!g->used || (g->state != GZ_FUND_G_REORGED && g->state != GZ_FUND_G_VOID)) continue;	continue;
+guard-reorg-no-item	core/node/fundslot.c	return gz_view_attention_funding(c, fr, GZ_ATT_FUNDING_REORGANISED, s, rep->funding.txid, 0, 0, out);	return GZ_OK;
+guard-rebury-item-kept	core/node/fundslot.c	return gz_view_attention_funding(c, fr, GZ_ATT_FUNDING_REORGANISED, s, rep->funding.txid, 0, 1, out);	return GZ_OK;
+guard-void-exit-kept	core/node/fundslot.c	return fd_nested(c, ENG_EXIT, fd_void_call, (void *)rep->scope, out);	return (void)fd_void_call, GZ_OK;
+guard-lost-host-side	core/node/fundslot.c	return c->cfg.host ? 0 : gz_chp_member_held(c, scope);	return c->cfg.host ? 0 : 0u * gz_chp_member_held(c, scope);
+guard-void-exit-not-ended	core/node/exitslot.c	st = gz_xe_end_void(xs_at(c, (size_t)i), out, &refused);	st = GZ_OK;
+guard-pay-call-open	core/node/chanpart.c	if (gz_fd_payments_stopped(c, k->scope)) return "not_live";	(void)0;
+guard-credit-open	core/node/chanpart.c	if (owed_new > owed_held && gz_fd_payments_stopped(k->node, k->scope)) return 0;	(void)0;
+guard-credit-at-start	core/node/chanpart.c	gz_outpoint_t op;\n#ifdef GZ_TEST_KINDS	gz_outpoint_t op;\n    if (gz_fd_payments_stopped(c, k->scope)) return 0;\n#ifdef GZ_TEST_KINDS
+guard-held-counts-host	core/node/chanpart.c	if (!k->used || !k->active || k->role != GZ_CH_SIDE_MEMBER || memcmp(k->scope, scope, 32) != 0) continue;	if (!k->used || !k->active || memcmp(k->scope, scope, 32) != 0) continue;
+guard-lost-skips-offered	core/node/chanpart.c	if (!k->e.p.own_state.htlcs[j].offered_by_host)	if (0)
+guard-stopped-view-not-kept	core/node/fundslot.c	if (!t->used) continue;	continue;
+guard-unguarded-not-told	core/node/fundslot.c	gz_fund_guard_state(c->fund, rep->scope, NULL) == GZ_FUND_G_UNGUARDED) {	0) {
+guard-void-not-reended	core/node/fundslot.c	if (gz_xs_void_pending(c, scope))	if (0)
+guard-void-scan-not-armed	core/node/fundslot.c	c->fd_void_scan = 1;	(void)0;
+guard-void-pending-ignores-ended	core/node/exitslot.c	return i >= 0 && !xs_at(c, (size_t)i)->ended;	return i >= 0;
+guard-void-leave-open	core/node/exitslot.c	if (gz_fd_funding_void(c, scope.data)) return np_command_result(out, cmd, 409, "already_exiting");	(void)0;
+guard-unsure-pay-open	core/node/chanpart.c	if (gz_fd_payments_unsure(c, k->scope)) return "not_live";	(void)0;
+guard-unsure-ignored	core/node/fundslot.c	return !gz_fund_guard_answered(c->fund, scope);	return 0;
+# untested guard-pay-call-open: the node's unit tests have no channel to pay over; program_pay_reorg kills it (the payment while REORGANISED refused not_live, no balance moved)
+# untested guard-credit-at-start: needs a channel set up at a start while stopped; program_pay_reorg kills it (the payer restarted while REORGANISED pays once buried again)
+# untested guard-credit-open: the member's credit gate needs a running channel; program_pay_reorg kills it (4b: the payee alone REORGANISED, the payer's payment credits nothing)
+# untested guard-lost-skips-offered: needs a payment in flight; program_pay_reorg kills it (the payer's lost=296500 with 700 sat in flight)
+# untested guard-lost-host-side: needs channel balances; program_pay_reorg kills it (lost=296500 / lost=3500)
+# equivalent guard-held-counts-host: only a member asks (fd_lost answers 0 for a host before), and a member node's channels are all member-role; kept as defence in depth
 # --- the idle lock's H3 (b) and chain_in_doubt at their source (local-api.md 4.10; revlbb M1, D-235-2, D-235-4): test_node_exit (test_s2_end_to_end)
 il-h3b-gone	core/node/exitslot.c	if (!x->started || x->ended) continue;   /* RULE-IL:NODE_H3B */	continue;   /* RULE-IL:NODE_H3B */
 il-h3b-past-end	core/node/exitslot.c	if (!x->started || x->ended) continue;   /* RULE-IL:NODE_H3B */	if (!x->started) continue;   /* RULE-IL:NODE_H3B */
@@ -918,7 +962,7 @@ il-h3b-before-start	core/node/exitslot.c	if (!x->started || x->ended) continue; 
 il-doubt-gone	core/node/api.c	if (h->n_items) (void)gz_il_add(h, GZ_IL_K_CHAIN_IN_DOUBT);   /* RULE-IL:CHAIN_IN_DOUBT */	/* RULE-IL:CHAIN_IN_DOUBT */
 il-doubt-always	core/node/api.c	if (h->n_items) (void)gz_il_add(h, GZ_IL_K_CHAIN_IN_DOUBT);   /* RULE-IL:CHAIN_IN_DOUBT */	(void)gz_il_add(h, GZ_IL_K_CHAIN_IN_DOUBT);   /* RULE-IL:CHAIN_IN_DOUBT */
 
-# --- B9-1 (docs/notes/d2-open.md 2 item 5; exit.md 3.4): the payout floor, switch S-A at the host, design-2 rounds refused until B9-2
+# --- B9-1 (docs/notes/d2-open.md 2 item 5; exit.md 3.4): the payout floor, switch S-A at the host, design-2 rounds refused until B9-2 (those two entries left with B9-2: tests/node/mutants.d/b9-2.txt)
 payout-above-floor	core/node/lobbyslot.c	    if (*index < c->np.payout_next) return 0;	    (void)0;
 payout-next-not-raised	core/node/lobbyslot.c	    c->np.payout_next = *index + 1;\n    return 1;	    return 1;
 payout-floor-not-passed	core/node/lobbyslot.c	c->cfg.payout_take(c->cfg.payout_ctx, c->np.payout_next, index, script)	c->cfg.payout_take(c->cfg.payout_ctx, 0, index, script)
@@ -929,6 +973,82 @@ payout-index-range	core/node/lobbyslot.c	    if (*index >= GZ_LOBBY_PAYOUT_INDEX
 payout-index-load	core/node/lobbyslot.c	 || gz_get_u32(ix.data) >= GZ_LOBBY_PAYOUT_INDEX_END)	)
 s-a-member-release	core/node/lobbyslot.c	    mc.accept_tree_design = 1;\n#endif	#endif\n    mc.accept_tree_design = 1;
 s-a-discovery	core/node/discovery.c	|| o.tree_design 	|| 0 
-d2-round-not-yet	core/node/signslot.c	    if (o->tree_design == 2) return sg_refuse_begin(c, h, "sign-begin-refused-design2", out);	    (void)0;
-d2-member-not-yet	core/node/signslot.c	    if (h.terms->tree_design == 2) {	    if (0) {
-# untested d2-member-not-yet: reached only by a proposal in a design-2 lobby, which no host of this build sends (its own begin refuses, d2-round-not-yet); B9-2 builds the proposal and its test
+# --- SL2-B9 B9-4: the channel_index record and the node's allocator (chanpart.c; docs/notes/d2-open.md 4.1,
+# journal.md 9.2). Killed by program_chan_index (a host and a member program), which this tool does not run; each
+# was applied by hand on the build server and the test failed (PR body). The signer's side is signer/tests/mutants.txt idx-*.
+# untested idx-next-ignores-reservations: killed by program_chan_index (lobby B's channel gets c = 1 again, case 1)
+# untested idx-next-ignores-opens: killed by program_chan_index (after the restart the member's next c is 5, not 8, case 6)
+# untested idx-skip-lost: killed by program_chan_index (the reservation after the signer's refusal offers 3 again, case 4)
+# untested idx-same-refused: killed by program_chan_index (the same (channel_id, round_id) is refused as hostile, case 2)
+# untested idx-round-ignored: killed by program_chan_index (another round on the channel gets its c, case 2)
+# untested idx-same-scope: killed by program_chan_index (the same channel under lobby B is "same", not hostile, case 2)
+# untested idx-same-key: killed by program_chan_index (the same channel under key index 2 is "same", case 2)
+# untested idx-same-pos: killed by program_chan_index (the host's same channel under position 2 is "same", case 5)
+# untested idx-same-depth: killed by program_chan_index (the same channel under depth 4 is "same", case 2)
+# untested idx-signer-skipped: killed by program_chan_index (c = 3 is reserved for lobby D although the signer holds it for C, case 4)
+# untested idx-channel-not-recorded: killed by program_chan_index (after the restart the channel's bind is refused, no chan-resumed, case 6)
+# equivalent idx-dup-check: the next c is above every c the check reads (idx_next reads the same tables), so the
+# check cannot fire; kept as the spec's storage-fault guard (4.1) and as defence in depth
+# B9-5: idx-record-owner, idx-start-records, idx-load-one-channel and idx-states-rise are killed by test_node_lobby
+# (test_chan_index_journal, crafted journals); idx-record-owner by program_chan_index too (case 8)
+idx-next-ignores-reservations	core/node/chanpart.c	        if (p->idx[i].used && p->idx[i].epoch == epoch && p->idx[i].c > hi) hi = p->idx[i].c;	        if (0 && p->idx[i].used && p->idx[i].epoch == epoch && p->idx[i].c > hi) hi = p->idx[i].c;
+idx-next-ignores-opens	core/node/chanpart.c	        if (p->ch[i].used && p->ch[i].key_epoch == epoch && p->ch[i].c > hi) hi = p->ch[i].c;	        if (0 && p->ch[i].used && p->ch[i].key_epoch == epoch && p->ch[i].c > hi) hi = p->ch[i].c;
+idx-skip-lost	core/node/chanpart.c	        p->idx_skip = ci;\n	
+idx-same-refused	core/node/chanpart.c	            !e->refused) {   /* RULE-NODE:IDX_SAME_CHANNEL */	            0) {   /* RULE-NODE:IDX_SAME_CHANNEL */
+idx-same-scope	core/node/chanpart.c	memcmp(e->round_id, want->round_id, 32) == 0 && memcmp(e->scope, want->scope, 32) == 0 &&	memcmp(e->round_id, want->round_id, 32) == 0 &&
+idx-same-key	core/node/chanpart.c	            e->epoch == want->epoch && e->key_index == want->key_index && e->pos	            e->epoch == want->epoch && e->pos
+idx-same-pos	core/node/chanpart.c	e->key_index == want->key_index && e->pos == want->pos && e->d == want->d &&	e->key_index == want->key_index && e->d == want->d &&
+idx-same-depth	core/node/chanpart.c	e->pos == want->pos && e->d == want->d &&	e->pos == want->pos &&
+idx-round-ignored	core/node/chanpart.c	        if (e->state != 3u && memcmp(e->round_id, want->round_id, 32) == 0 &&	        if (e->state != 3u &&
+idx-signer-skipped	core/node/chanpart.c	    if (!port->index || port->index(port->ctx, want->scope, want->epoch, want->key_index, ci) != 0) {	    if (0 && (!port->index || port->index(port->ctx, want->scope, want->epoch, want->key_index, ci) != 0)) {
+idx-channel-not-recorded	core/node/chanpart.c	        recorded[i] = (uint8_t)(k->used && idx_record(c, k->scope, k->key_epoch, k->key_index, k->c, k->channel_id));	        recorded[i] = (uint8_t)k->used;
+idx-states-rise	core/node/chanpart.c	memcmp(e->round_id, x.round_id, 32) != 0 || x.state < e->state)	memcmp(e->round_id, x.round_id, 32) != 0)
+idx-dup-check	core/node/chanpart.c	    if (idx_taken(p, want->epoch, ci)) {	    if (0 && idx_taken(p, want->epoch, ci)) {
+idx-record-owner	core/node/chanpart.c	        return 0;   /* RULE-NODE:IDX_RECORD_OWNER */	        (void)0;   /* RULE-NODE:IDX_RECORD_OWNER */
+idx-start-records	core/node/chanpart.c	        if (port->index(port->ctx, x->scope, x->epoch, x->key_index, x->c) != 0) {	        if (0 && port->index(port->ctx, x->scope, x->epoch, x->key_index, x->c) != 0) {
+idx-load-one-channel	core/node/chanpart.c	    if (idx_by_c(p, x.epoch, x.c)) return GZ_ERR_CORRUPT;   /* RULE-NODE:IDX_ONE_CHANNEL */	
+# --- Slice 2b piece 1 (SIGNING-64.md 7.1): participant sets in the node
+s2b-close-ready-any	core/node/closeslot.c	    if (!gz_pset_empty(&short_of)) return GZ_OK;	    (void)short_of;
+s2b-close-ready-host	core/node/closeslot.c	    gz_pset_del(&all, 0);	    (void)0;
+s2b-close-answered-resends	core/node/closeslot.c	if (!gz_pset_has(&e->answered, j) && (st = host_send_check	if ((st = host_send_check
+s2b-h1-acked-off-by-one	core/node/fundslot.c	gz_pset_has(&r->acked, (unsigned)(j + 1))	gz_pset_has(&r->acked, (unsigned)j)
+# --- Slice 3 S3-2, fix round 1 of #266 (rev266a L-2): the host refuses a tree whose deepest path misses CLOSE_ANSWER_BLOCKS (killed by test_node_lobby test_begin_close_answer_floor)
+s3-host-close-answer-off	core/node/signslot.c	if (!gz_exit_close_answer_ok(deepest, &xc, blocks))	if (0 && !gz_exit_close_answer_ok(deepest, &xc, blocks))
+# --- SL2-B6c, the ladder profile (spec/channel.md 10.3a, 11.2, 7.5). Killed by test_channel_ladder (channel_ladder),
+# test_channel_pfile (channel_pfile), test_payment_payer (too_many_pending) and test_node_lobby (chan_open_terms).
+lad-L-floor	core/channel/chan_penalty.c	if (L < GZ_CH_LADDER_RUNGS - 1u || L > 0xFFFFu) return 0;	if (L > 0xFFFFu) return 0;
+lad-lock-spread	core/channel/chan_penalty.c	(uint64_t)k * L / (kept - 1u)	(uint64_t)k * L / kept
+lad-rung0-locked	core/channel/chan_penalty.c	p->tx.in[0].sequence = k == 0 ? 0xFFFFFFFFu : p->lock;	p->tx.in[0].sequence = p->lock;
+lad-half-cut-off	core/channel/chan_penalty.c	if (fee[k] > half || v - fee[k] < GZ_CH_DUST) break;	if (v - fee[k] < GZ_CH_DUST) break;
+lad-half-cut-edge	core/channel/chan_penalty.c	if (fee[k] > half || v - fee[k] < GZ_CH_DUST) break;	if (fee[k] >= half || v - fee[k] < GZ_CH_DUST) break;
+lad-rung0-all-but-dust	core/channel/chan_penalty.c	fee[0] = half < v - GZ_CH_DUST ? half : v - GZ_CH_DUST;	fee[0] = v - GZ_CH_DUST;
+lad-one-rate	core/channel/chan_penalty.c	fee[k] = fee_at(k == 0 ? rate0 : rates[k], out[k].vsize);	fee[k] = fee_at(rate0, out[k].vsize);
+lad-rate-field	core/channel/chan_penalty.c	p->rate = k == 0 ? rate0 : rates[k];	p->rate = rate0;
+lad-rate-any-above	core/channel/chan_penalty.c	st->penalty_rate != GZ_CH_PROTECT_RATE	st->penalty_rate < GZ_CH_PROTECT_RATE
+lad-nine-payments	core/channel/chan_penalty.c	if (nh > GZ_CH_MAX_PENDING) goto fail;	if (nh > GZ_CH_MAX_PENDING + 1u) goto fail;
+blob-size-unpadded	core/channel/chan_penalty.c	return (uint32_t)((raw + 1023u) / 1024u * 1024u);	return (uint32_t)raw;
+blob-size-no-first-stage	core/channel/chan_penalty.c	((43u + GZ_CH_LADDER_T1_RUNGS * (4u + v1)) + (43u + GZ_CH_LADDER_RUNGS * (4u + v1)))	((43u + GZ_CH_LADDER_RUNGS * (4u + v1)))
+ok-lock-rising	core/channel/chan_penalty.c	if (seq > 0xFFFFu || seq <= prev_lock) return 0;	if (seq > 0xFFFFu) return 0;
+ok-fee-rising	core/channel/chan_penalty.c	if (p->fee <= q->fee || p->fee * q->vsize <= q->fee * p->vsize) return 0;	if (0 && q->fee) return 0;
+ok-half	core/channel/chan_penalty.c	if (p->fee > p->in_value / 2u || p->out_value < GZ_CH_DUST) return 0;	if (p->out_value < GZ_CH_DUST) return 0;
+ok-rung0-seq	core/channel/chan_penalty.c	if (j == 0 && seq != 0xFFFFFFFFu) return 0;	if (0 && seq != 0xFFFFFFFFu) return 0;
+ok-too-many-rungs	core/channel/chan_penalty.c	if (j == max) return 0;   /* more rungs than the profile */	if (0) return 0;   /* more rungs than the profile */
+ok-t2-follows-t1	core/channel/chan_penalty.c	if (a->target == 2 && (i == 0 || pen[i - 1].target != 1 || pen[i - 1].htlc != a->htlc)) return 0;	if (0) return 0;
+ok-payment-twice	core/channel/chan_penalty.c	if (seen[a->htlc] || ++n_pay > GZ_CH_MAX_PENDING) return 0;	if (++n_pay > GZ_CH_MAX_PENDING) return 0;
+ok-same-commitment	core/channel/chan_penalty.c	if (a->target != 2 && memcmp(a->prev_txid, pen[0].prev_txid, 32) != 0) return 0;	if (0) return 0;
+ok-in-out-fee	core/channel/chan_penalty.c	p->in_value != a->in_value || p->in_value != p->out_value + p->fee || !seq_of(p, &seq))	p->in_value != a->in_value || !seq_of(p, &seq))
+ok-same-outpoint	core/channel/chan_penalty.c	if (p->prev_vout != a->prev_vout || memcmp(p->prev_txid, a->prev_txid, 32) != 0 ||	if (memcmp(p->prev_txid, a->prev_txid, 32) != 0 ||
+watch-breach-rung0-only	core/channel/chan_watch.c	        if ((a = act(out, GZ_CHW_ACT_BROADCAST)) != NULL) a->pen = e->first + i;	        if ((i == 0 || f->pen[e->first + i - 1].target != p->target || f->pen[e->first + i - 1].htlc != p->htlc) && (a = act(out, GZ_CHW_ACT_BROADCAST)) != NULL) a->pen = e->first + i;
+watch-second-rung0-only	core/channel/chan_watch.c	                a->pen = e->first + k;\n        }\n        return;	                a->pen = e->first + k;\n            break;\n        }\n        return;
+watch-add-unchecked	core/channel/chan_watch.c	if (!gz_ch_ladders_ok(pen, count)) return GZ_CHW_E_ARG;	if (0) return GZ_CHW_E_ARG;
+pf-claim-any-spender	core/channel/chan_pfile.c	if (memcmp(e->pen[j].txid, seen->txid, 32) == 0 && e->pen[j].target == p->target &&	if (e->pen[j].target == p->target &&
+pf-claim-other-ladder	core/channel/chan_pfile.c	e->pen[j].target == p->target &&\n                e->pen[j].htlc == p->htlc && e->pen[j].prev_vout == p->prev_vout &&\n                memcmp(e->pen[j].prev_txid, p->prev_txid, 32) == 0)	1)
+pay-cap-off	core/payment/pay_payer.c	else if (gz_che_pending_way(c->e, GZ_CH_SIDE_MEMBER) >= GZ_CHE_MAX_EACH_WAY) w = GZ_PAY_WHY_TOO_MANY_PENDING;	else if (0) w = GZ_PAY_WHY_TOO_MANY_PENDING;
+pay-cap-other-way	core/payment/pay_payer.c	gz_che_pending_way(c->e, GZ_CH_SIDE_MEMBER)	gz_che_pending_way(c->e, GZ_CH_SIDE_HOST)
+pay-cap-edge	core/payment/pay_payer.c	gz_che_pending_way(c->e, GZ_CH_SIDE_MEMBER) >= GZ_CHE_MAX_EACH_WAY	gz_che_pending_way(c->e, GZ_CH_SIDE_MEMBER) > GZ_CHE_MAX_EACH_WAY
+chp-open-ladder-rung-count-only	core/node/chanpart.c	memcmp(v.data, tm.ladder, CHP_LADDER_LEN) != 0) {	memcmp(v.data, tm.ladder, 1) != 0) {
+chp-ladder-terms-one-rate	core/node/chanpart.c	gz_put_u32(out + 1 + 4 * i, (uint32_t)rates[i]);	gz_put_u32(out + 1 + 4 * i, (uint32_t)rates[0]);
+# --- SL2-B6c fix round 1 (rev306a L1): no rung below the relay floor. Killed by test_channel_ladder (relay_floor, watch_and_shape).
+lad-rung0-below-relay	core/channel/chan_penalty.c	if (fee[0] < fee_at(GZ_CH_RELAY_RATE, out[0].vsize)) return GZ_CH_E_ARG;	if (0) return GZ_CH_E_ARG;
+ok-relay-floor	core/channel/chan_penalty.c	if (p->fee < fee_at(GZ_CH_RELAY_RATE, p->vsize)) return 0;	if (0) return 0;
+ok-relay-floor-edge	core/channel/chan_penalty.c	if (p->fee < fee_at(GZ_CH_RELAY_RATE, p->vsize)) return 0;	if (p->fee <= fee_at(GZ_CH_RELAY_RATE, p->vsize)) return 0;

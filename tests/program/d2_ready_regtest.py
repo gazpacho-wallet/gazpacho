@@ -16,8 +16,13 @@ Exits 77 (skipped) when BITCOIN_BIN_DIR holds no bitcoind. Every fee here is
      against tools/keys_ref.py for the two members whose test words are
      known). The three scripts differ; the host's seat records hold exactly
      them. Each member opens its payout wallet port once, at that take. The
-     host refuses the round (no design-2 round before B9-2): no round starts,
-     and the host's funded coin is still unspent on the chain (gettxout).
+     host begins the design-2 round (B9-2, T0 of docs/notes/d2-open.md 13):
+     every member checks and signs the tree and its payouts, saving its
+     channel_index reservation in the batch of its partial signatures; the
+     host holds every result back (release-held commit0, all three missing:
+     no opening yet, B9b) and the attempt fails at the step timeout. No
+     member acks, the host saves no tier result, nothing is broadcast, and
+     the host's funded coin is still unspent on the chain (gettxout).
   2. A member stopped and started again on its folder takes no new index:
      it keeps its one payout_index record and readies with the same script,
      and opens no payout wallet port nor its chain scan.
@@ -40,6 +45,8 @@ from slice1 import FUNDED_SAT, ChainWorld, Regtest, Terms, has  # noqa: E402
 
 check = slice1.check
 REC_SEAT, REC_READY_SENT, REC_PAYOUT_INDEX = 0x00010006, 0x00010010, 0x0001001e
+REC_EXPOSURE, REC_ROUND_SIGNED, REC_ROUND_COMPLETED = 0x00020006, 0x00020008, 0x0002000a
+REC_CHAN_INDEX = 0x0005001c
 TERM_TREE_DESIGN = 40
 # Members with known test words (keys_ref.ART: 32 zero bytes of entropy; keys_ref.VOTE: 32 bytes of 0xff)
 WORDS = {"m1": ("00" * 32, KR.ART), "m2": ("ff" * 32, KR.VOTE), "m3": (None, None)}
@@ -124,14 +131,23 @@ def run(exe, work, rt):
             if check(a is not None and b is not None and a.group(1) == b.group(1),
                      "%s: %s takes one payout index from its receive allocator and saves it" % (name, n)):
                 idx[n] = int(a.group(1))
-        check(h.wait_for(r"sign-begin-refused-design2", timeout=120) is not None,
-              "%s: the full lobby's round is refused by the host: no design-2 round before B9-2" % name)
+        # B9-2 (T0 of docs/notes/d2-open.md 13): the design-2 round runs; every member checks and signs the
+        # tree and its payouts and reserves its channel's index; the host holds every result back (no
+        # commitment 0: the openings are B9b's), and the attempt fails at the step timeout, nothing funded.
+        check(h.wait_for(r"sign-begin scope=%s .*members=3" % t.tag, timeout=120) is not None,
+              "%s: the full lobby's design-2 round begins at the host" % name)
+        held_line = h.wait_for(r"release-held commit0 scope=%s .* missing=(\d+)" % t.tag, timeout=180)
+        check(held_line is not None and int(held_line.group(1)) == 0b1110,
+              "%s: with every partial signature in, the host holds the results back: commit0 missing for "
+              "participants 1, 2 and 3" % name)
+        failed = h.wait_for(r"sign-outcome scope=%s .* blamed=3" % t.tag, timeout=300)
+        check(failed is not None, "%s: the attempt fails at the step timeout, the three members blamed" % name)
         for m in ms.values():
             m.wait_for(r"$^", timeout=3)   # a moment for any late line
-        check(not has(h, r"sign-begin scope=%s " % t.tag) and not has(h, r"broadcast-queued"),
-              "%s: no round begins and nothing is broadcast" % name)
-        check(not any(has(m, r"sign-outcome|fund-") for m in ms.values()),
-              "%s: no member signs or follows a funding" % name)
+        check(not has(h, r"sign-begin-refused") and not has(h, r"broadcast-queued"),
+              "%s: nothing refused at the host and nothing broadcast" % name)
+        check(not any(has(m, r"sign-refused|fund-") for m in ms.values()),
+              "%s: no member refuses the proposal, and none follows a funding (no ack)" % name)
         check(all(m.count(r"payout-index-take ") == 1 for m in ms.values()),
               "%s: each member took exactly one index" % name)
         check(all(m.count(r"member-payout-wallet opened") == 1 and not has(m, r"member-payout-wallet unavailable")
@@ -166,16 +182,43 @@ def run(exe, work, rt):
         seats = of_scope(batches(w, "host"), t.scope, REC_SEAT)
         held = {f.get(22) for _, _, f in seats if 22 in f}
         check(held == set(scripts.values()), "%s: the host's seat records hold exactly the members' scripts" % name)
+        # B9-2: each member saved, in one batch, its exposure record (the partial signatures it released) and
+        # the channel_index reservation of its channel (d2-open.md 3.2 R3, 4.1): state 1, the member's own
+        # round, d its leaf depth; no member saved round_completed (no ack); the host no tier result
+        for n in ms:
+            bs = batches(w, n)
+            exp = [i for i, b in enumerate(bs) for r in b if r[0] == REC_EXPOSURE]
+            idx_b = [(i, fields(r[1])) for i, b in enumerate(bs) for r in b if r[0] == REC_CHAN_INDEX]
+            check(len(exp) >= 1 and len(idx_b) == 1 and idx_b[0][0] == exp[0],
+                  "%s: %s saved its channel_index in the batch of its first partial signatures" % (name, n))
+            if idx_b:
+                f = idx_b[0][1]
+                check(f.get(10) == t.scope and f.get(8) == b"\x02" and f.get(18) == b"\x01" and
+                      len(f.get(2, b"")) == 32 and len(f.get(12, b"")) == 32 and f.get(20, b"\xff")[0] <= 4,
+                      "%s: %s's reservation: its lobby, role member, state reserved, a leaf depth" % (name, n))
+            check(not any(r[0] == REC_ROUND_COMPLETED for b in bs for r in b),
+                  "%s: %s saved no round_completed: it never acked" % (name, n))
+        hb = batches(w, "host")
+        check(not any(r[0] in (REC_ROUND_SIGNED, REC_ROUND_COMPLETED) for b in hb for r in b),
+              "%s: the host saved no tier result and no round_completed: nothing combined or released" % name)
         w.clean(name)
 
-        # 2: a restart keeps the index and the script.
+        # 2: a restart keeps the index and the script. rev286a M-1: m1's receive mark is lost (an import or a
+        # restore on a new device): the node tells the payout floor at load, one past the index it took.
         name = "2 restart"
+        mark = os.path.join(w.work, "m1", "receive.gzm")
+        check(os.path.exists(mark), "%s: m1 kept a receive mark" % name)
+        if os.path.exists(mark):
+            os.remove(mark)
         h = w.host(*tick)
         check(started(h), "%s: the host starts again" % name)
+        check(h.wait_for(r"payout-floor-told next=0\b", timeout=30) is not None,
+              "%s: the host's node tells its wallet the payout floor at load (none: 0)" % name)
         m1 = member(w, "m1", tick)
         check(started(m1), "%s: m1 starts again on its folder" % name)
-        h.wait_for(r"sign-begin-refused-design2", timeout=60)
-        m1.wait_for(r"$^", timeout=5)
+        check("m1" in idx and m1.wait_for(r"payout-floor-told next=%d\b" % (idx.get("m1", -2) + 1), timeout=30)
+              is not None, "%s: m1's node tells the floor one past its payout index, its receive mark lost" % name)
+        m1.wait_for(r"$^", timeout=8)
         check(not has(m1, r"payout-index-take") and not has(m1, r"payout-index scope="),
               "%s: m1 takes and saves no new index" % name)
         check(not has(m1, PAYOUT_PORT), "%s: m1 opens no payout wallet port and no chain scan for it" % name)

@@ -1,0 +1,9 @@
+# Reviews A and B of #273 (rev273a L1, rev273b L-b1 m7): the overflow guards and step 5's signed floor,
+# core/payment/pay_ext.c, killed by core/payment/test_payment_ext (tools/mutate-node.py TESTS).
+pay-ext-rev-m7-unsigned-floor	core/payment/pay_ext.c	if (limit < (int64_t)iss->inv_c + 1)	if ((uint32_t)limit < (uint32_t)iss->inv_c + 1u)
+pay-ext-rev-member-msat-max	core/payment/pay_ext.c	if (q->route_fee_limit_msat > PW_MSAT_MAX || q->host_fee_msat > PW_MSAT_MAX) return GZ_PAY_WHY_OVER_ROUTING_LIMIT;	if (0) return GZ_PAY_WHY_OVER_ROUTING_LIMIT;
+pay-ext-rev-h-in-wrap	core/payment/pay_ext.c	if (h_in > 0xffffffffu) return GZ_PAY_WHY_NOT_AN_INVOICE;	if (0) return GZ_PAY_WHY_NOT_AN_INVOICE;
+pay-ext-rev-h-in-fn-wrap	core/payment/pay_ext.c	return h > 0xffffffffu ? 0u : (uint32_t)h;	return (uint32_t)h;
+pay-ext-rev-host-msat-max	core/payment/pay_ext.c	if (q->amt_out_msat > PW_MSAT_MAX || q->route_fee_limit_msat > PW_MSAT_MAX || q->host_fee_msat > PW_MSAT_MAX)	if (0)
+pay-ext-rev-make-msat-max	core/payment/pay_ext.c	|| a->route_fee_limit_msat > PW_MSAT_MAX)	)
+pay-ext-rev-key-prefix	core/payment/pay_ext.c	|| (host_id[0] != 2 && host_id[0] != 3)) return 0;	) return 0;

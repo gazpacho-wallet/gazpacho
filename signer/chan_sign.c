@@ -99,6 +99,8 @@ gz_sg_err_t gz_sg_ch_bind(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg
     if (sg->cfg.frozen || slot->epoch != sg->cfg.epoch) return GZ_SG_E_EPOCH;
     held = sg_find(sg, slot->scope);
     if (!held || memcmp(&held->slot, slot, sizeof *slot) != 0) return GZ_SG_E_SLOT;
+    /* B9-4 (d2-open.md 4.1): c recorded for this bind's own scope */
+    if (!sg_ch_recorded(sg, slot->scope, b->c)) return GZ_SG_E_INDEX;   /* RULE-SG:CH_INDEX_BIND_SCOPE */
     /* G35 (B0-5; keys.md 12.2): one channel index per channel. A c already
      * bound to a live channel, of this lobby or of another, would give two
      * channels the same basepoints and node key: refused before anything is
@@ -275,7 +277,7 @@ static gz_sg_err_t ch_state_ok(gz_signer_t *sg, const sg_ch_t *ch, const gz_ch_s
             st->funding_amount != ch->amount)
             return GZ_SG_E_OUTPOINT;
     }
-    e = gz_sg_ch_basepoints(sg, ch->c, &bp);
+    e = gz_sg_ch_basepoints(sg, ch->slot.scope, ch->c, &bp);
     if (e != GZ_SG_OK) return e;
     mine = sg->cfg.role == GZ_SG_ROLE_HOST ? &st->host : &st->member;
     if (memcmp(mine->revocation, bp.revocation, 33) != 0 || memcmp(mine->delayed, bp.delayed, 33) != 0 ||
@@ -580,7 +582,7 @@ gz_sg_err_t gz_sg_ch_penalties(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_s
         np == 0)
         goto done;
     /* BOLT 3's revocation private key */
-    e = gz_sg_ch_basepoints(sg, ch->c, &bp);
+    e = gz_sg_ch_basepoints(sg, ch->slot.scope, ch->c, &bp);
     if (e != GZ_SG_OK) goto done;
     e = sg_ch_secret(sg, ch->c, SG_CH_KEY_REV, rb_sk);
     if (e != GZ_SG_OK) goto done;

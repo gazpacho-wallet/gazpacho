@@ -10,7 +10,8 @@
 # The release binary's symbols are checked (program_release_build, T12).
 
 set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c exitport.c api_recover.c api_close.c testping.c
-                pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c idlelock.c)
+                pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c idlelock.c
+                chan_port.c)   # the production channel port (SL2-B9 B9-4), release and test builds
 
 foreach(variant release test off28)
   if(variant STREQUAL "release")
@@ -36,8 +37,9 @@ foreach(variant release test off28)
     # The test build links the storage library's test entry point (the
     # parameter floor of --test-kdf-floor); the release build never does.
     set(sc gazpacho_storage_crypto_test)
-    # The channel port over the signer (SL2-E1a): channels open only through
-    # the test build's command until the held tree's leaves are built (SL2-B9).
+    # The stand-ins of the test build's channel command (CHP_CMD_OPEN) over the
+    # production port: K, the payout script and the stand-in hold (MT-54),
+    # until the opening runs inside the creation round (SL2-B9 B9-5).
     add_library(${lib} STATIC ${GZP_SOURCES} journal_standin.c store_powercut.c keys_standin.c chan_signer.c)
     target_link_libraries(${lib} PUBLIC gazpacho_signer gazpacho_signer_test_hold)
   endif()
@@ -124,6 +126,8 @@ endif()
 gz_add_test(program_view ${CMAKE_SOURCE_DIR}/tests/program/test_view.c gazpacho_program_test)
 gz_add_test(program_activity ${CMAKE_SOURCE_DIR}/tests/program/test_activity.c gazpacho_program_test)
 gz_add_test(program_leave_kind_a ${CMAKE_SOURCE_DIR}/tests/program/test_leave_kind_a.c gazpacho_program_test)
+# OD-16 (b): the exit-cost display in the lobby's exit_cost object (local-api.md 14.1)
+gz_add_test(program_exit_cost_json ${CMAKE_SOURCE_DIR}/tests/program/test_exit_cost_json.c gazpacho_program_test)
 # Kind 0xffff (the signing engine's SEND bridge until P4.3) never reaches a
 # program, and the lobby's bridge, deleted in P4.2, stays deleted
 # (composite-node.md, tasks T-P42-1, T-P43-1).
@@ -238,8 +242,24 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_pay_live
     COMMAND ${GZP_PY} ${GZP_T}/pay_live.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/pay_live)
   set_tests_properties(program_pay_live PROPERTIES TIMEOUT 300)
+  # Job invslots (#300's LP-2; payment.md PM-3a): a member receives more payments than its invoice table holds,
+  # each new invoice taking the oldest paid one's slot and withdrawing its object, across the payee's and the
+  # host's restarts; a late duplicate of a taken invoice is not credited.
+  add_test(NAME program_pay_slots
+    COMMAND ${GZP_PY} ${GZP_T}/pay_slots.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/pay_slots)
+  set_tests_properties(program_pay_slots PROPERTIES TIMEOUT 300)
+  # spec/exit.md C-9 (register row 232): payments stop when a Live funding is reorganised out, across a restart,
+  # resume once it is buried again, and stop for good when it is void, with the amount lost.
+  add_test(NAME program_pay_reorg
+    COMMAND ${GZP_PY} ${GZP_T}/pay_reorg.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/pay_reorg)
+  set_tests_properties(program_pay_reorg PROPERTIES TIMEOUT 300)
   # B10, the sealed deadline list (local-api.md 4.10 IL-8): a released payment's entry written with its
   # release, and read by the locked watcher after a crash (T-B0-5's restart variant).
+  # SL2-B9 B9-4 (docs/notes/d2-open.md 4.1): the channel_index record, the node's allocator and the
+  # signer's register, a host and a member program
+  add_test(NAME program_chan_index
+    COMMAND ${GZP_PY} ${GZP_T}/chan_index.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/chan_index)
+  set_tests_properties(program_chan_index PROPERTIES TIMEOUT 300)
   add_test(NAME program_b10_restart
     COMMAND ${GZP_PY} ${GZP_T}/b10_restart.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/b10_restart)
   set_tests_properties(program_b10_restart PROPERTIES TIMEOUT 300)
@@ -421,6 +441,14 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_locked_regtest
     COMMAND ${GZP_PY} ${GZP_T}/locked_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/locked_regtest)
   set_tests_properties(program_locked_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # SL2-B6c, the ladder profile: the same breach against a market (blocks take nothing below it),
+  # member locked: the rung the market lets through is mined exactly at its lock, never before,
+  # the member paid that rung's swept value less its fee; "40late": a watcher started 100 blocks late.
+  foreach(m 5 15 40 150 40late)
+    add_test(NAME program_locked_regtest_m${m}
+      COMMAND ${GZP_PY} ${GZP_T}/locked_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/locked_regtest_m${m} ${m})
+    set_tests_properties(program_locked_regtest_m${m} PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  endforeach()
   # Slice 1.5 plan, the cases on regtest that need no program switch (S13: a member's chain
   # servers lie about the funding, or one of two hides it); the others join as their pieces land.
   add_test(NAME program_slice15
@@ -491,6 +519,12 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_driver_retry_unit
     COMMAND ${GZP_PY} ${GZP_T}/driver_retry.py unit ${CMAKE_CURRENT_BINARY_DIR}/driver_retry_unit)
   set_tests_properties(program_driver_retry_unit PROPERTIES TIMEOUT 300)
+  # Signet run 3's ledger and coin-wait findings on regtest: a stranger's sweeper takes our 240-sat
+  # anchor with another party's (the ledger counts only our inputs, the anchor as taken); the signet
+  # backend's coin wait asks /scripthash/, as the programs' chain port does.
+  add_test(NAME program_ledger_stranger_anchor
+    COMMAND ${GZP_PY} ${GZP_T}/ledger_stranger_anchor.py ${CMAKE_CURRENT_BINARY_DIR}/ledger_stranger_anchor)
+  set_tests_properties(program_ledger_stranger_anchor PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
   # docs/CHAIN-SERVERS.md "Our own signet server": the driver's --own-esplora (our mempool-electrs
   # first, operator this-machine, the public servers after it), down to the real gz-chain's probe of
   # look-alikes on this machine. No chain, no network.

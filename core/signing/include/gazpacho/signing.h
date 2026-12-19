@@ -62,21 +62,57 @@
 #include "gazpacho/action.h"
 #include "gazpacho/event.h"
 #include "gazpacho/ports.h"
+#include "gazpacho/pset.h"
 #include "gazpacho/round_msg.h"
+#include "gazpacho/sign_ceiling.h"
 #include "gazpacho/signing_outcome.h"
 #include <secp256k1.h>
 #include <secp256k1_extrakeys.h>
 #include <secp256k1_musig.h>
 
-/* Limits. Participant and signer sets are uint32_t bit masks, so 32 is the
- * ceiling; Slice 1's T1 at 16 members needs 17 participants and 45 items
+/* Limits. Participant and signer sets are 256-bit sets (gazpacho/pset.h,
+ * SIGNING-64.md 7.1). The ceilings come from one build constant, N
+ * (GZ_SIGN_MAX_MEMBERS, gazpacho/sign_ceiling.h; SIGNING-64.md 7.2):
+ *   P, participants: N + 1, the host and N members (65 at N = 64); also the
+ *     most signers of one item;
+ *   I, items: 8N (512 at N = 64): items <= T + payouts <= 2T + 2n <= 8n - 2,
+ *     and the largest shape at 64 members has 510 (SIGNING-64.md 3);
+ *   S, signer slots: 32N (2,048), one per (item, signer) pair of a round, in
+ *     the round's sparse slot pool (7.3): the host on every item and each
+ *     member on its path need at most 8N + N(2 ceil(log2 N) + 6), and the
+ *     largest shape at 64 members has 1,662. A round of more is refused
+ *     before any nonce (reason 9);
+ *   I_m, a member's own items: 32. A member signs at most 2 ceil(log2 n) + 6
+ *     items (18 at 64); every member message, and the host's messages to one
+ *     member, are bounded by it, not by I;
+ *   T_max, the transactions of one tree: 3N - 1 (the binary shape, terms.md
+ *     4.1), and never more than I, since every tree transaction is an item.
+ *     The node keys its exit bounds to it, not to I (7.2).
+ * Slice 1's T1 at 16 members needs 17 participants and 45 items
  * (docs/notes/slice1-attempt.md, mismatch 7). */
-#define GZ_SIGN_MAX_PARTICIPANTS 32
-#define GZ_SIGN_MAX_SIGNERS      32
-#define GZ_SIGN_MAX_ITEMS        64
+#define GZ_SIGN_MAX_PARTICIPANTS GZ_SIGN_CEIL_PARTICIPANTS
+#define GZ_SIGN_MAX_SIGNERS      GZ_SIGN_MAX_PARTICIPANTS
+#define GZ_SIGN_MAX_ITEMS        (8 * GZ_SIGN_MAX_MEMBERS)
+#define GZ_SIGN_MAX_SLOTS        (32 * GZ_SIGN_MAX_MEMBERS)
+#define GZ_SIGN_MAX_OWN_ITEMS    32
+#define GZ_SIGN_MAX_TREE         (3 * GZ_SIGN_MAX_MEMBERS - 1 < GZ_SIGN_MAX_ITEMS ? 3 * GZ_SIGN_MAX_MEMBERS - 1 : GZ_SIGN_MAX_ITEMS)
 #define GZ_SIGN_MAX_HELD_RECS    4        /* design 2 (G2): records the held hook may add to the ack's batch */
 #define GZ_SIGN_MAX_TIERS        4
-#define GZ_SIGN_MAX_TX           720     /* bytes of one unsigned transaction: core/tree's GZ_TREE_MAX_TX */
+/* Transaction bytes (D-s2b-3-1, option b). An item's unsigned transaction lives in its definition's byte pool
+ * (gz_sign_def_t.tx_bytes) at tx_off, tx_len bytes, laid out item after item by gz_sign_item_set_tx; it is
+ * never on the wire or in the journal (every party rebuilds it from the terms), so the pool is memory only.
+ *   GZ_SIGN_MAX_TX, one item's transaction: one input and an output per participant and the anchor, as a
+ *     design-2 payout of every member (64 + 43 per output, core/tree/payout.c) or a cooperative close paying
+ *     every member and the host (close.h's GZ_CLOSE_MAX_TX at N): 66 + 43 P, the 66 taking a 3-byte output
+ *     count (2,861 at N = 64). A tree transaction is at most GZ_SIGN_TREE_TX (core/tree's GZ_TREE_MAX_TX).
+ *   GZ_SIGN_MAX_TX_BYTES, the pool: every tree transaction at its largest (T_max x 720), every item's fixed
+ *     part (64 x I), and 43 bytes per output for each participant on each item it signs (43 x P x I_m):
+ *     259,728 bytes at N = 64. The largest design-2 shape at 64 members uses far less (test_signing_wide
+ *     prints it). A definition past the pool is refused before any nonce (reason 9, RULE:TX_POOL_CEILING). */
+#define GZ_SIGN_TREE_TX          720
+#define GZ_SIGN_MAX_TX           (66 + 43 * GZ_SIGN_MAX_PARTICIPANTS)
+#define GZ_SIGN_MAX_TX_BYTES     (GZ_SIGN_MAX_TREE * GZ_SIGN_TREE_TX + 64 * GZ_SIGN_MAX_ITEMS + \
+                                  43 * GZ_SIGN_MAX_PARTICIPANTS * GZ_SIGN_MAX_OWN_ITEMS)
 #define GZ_SIGN_MAX_FUNDING_TX   8192    /* the funding transaction this engine holds (messages.md allows 100,000) */
 /* Rounds a party keeps in full: one Active round per scope (composite-node.md
  * 8.1, H8) for each of the node's 8 lobbies (core/node holds the two
@@ -135,10 +171,12 @@
  * member and the P2A, 43 bytes each) and 64 (a payout script per member), G1. */
 #define GZ_SIGN_MAX_D2_RECORDS   (2 * GZ_SIGN_REC_OVERHEAD + 4 + 43 * GZ_SIGN_MAX_PARTICIPANTS + 34 * GZ_SIGN_MAX_PARTICIPANTS)
 #define GZ_SIGN_MAX_PROPOSAL     (GZ_RMSG_HEADER + 1024 + GZ_SIGN_MAX_FUNDING_TX + 130 * GZ_SIGN_MAX_PARTICIPANTS + GZ_SIGN_MAX_D2_RECORDS)
-#define GZ_SIGN_MAX_NONCES_MSG   (GZ_RMSG_HEADER + 64 + GZ_SIGN_MAX_ITEMS * 134)
-#define GZ_SIGN_MAX_LIST68_MSG   (GZ_RMSG_HEADER + 64 + GZ_SIGN_MAX_ITEMS * 68 + 67)
+/* Every message but the proposal carries one party's items (a member's own, or the host's to one member):
+ * bounded by I_m, not by I (SIGNING-64.md 7.4). */
+#define GZ_SIGN_MAX_NONCES_MSG   (GZ_RMSG_HEADER + 64 + GZ_SIGN_MAX_OWN_ITEMS * 134)
+#define GZ_SIGN_MAX_LIST68_MSG   (GZ_RMSG_HEADER + 64 + GZ_SIGN_MAX_OWN_ITEMS * 68 + 67)
 #define GZ_SIGN_MAX_SMALL_MSG    (GZ_RMSG_HEADER + 128 + 67)
-#define GZ_SIGN_MAX_MSG          (GZ_RMSG_HEADER + 64 + GZ_SIGN_MAX_ITEMS * (6 + GZ_SIGN_MAX_SIGNERS * 130))
+#define GZ_SIGN_MAX_MSG          (GZ_RMSG_HEADER + 64 + GZ_SIGN_MAX_OWN_ITEMS * (6 + GZ_SIGN_MAX_SIGNERS * 130))
 
 /* The largest record of each kind the engine saves (review B, B1, B2, B12):
  * one table for the writer and for the reader at start. A field is its type
@@ -151,19 +189,26 @@
 #define GZ_SIGN_FIELD(n)             (1u + ((n) < 253u ? 1u : 3u) + (n))
 #define GZ_SIGN_REC_STARTED_MAX      (GZ_SIGN_FIELD(32u) + GZ_SIGN_FIELD(36u) + GZ_SIGN_FIELD(1u) + GZ_SIGN_FIELD(2u) + GZ_SIGN_FIELD(1u) +                                       GZ_SIGN_FIELD(4u * GZ_SIGN_MAX_ITEMS) + GZ_SIGN_FIELD(33u))
 #define GZ_SIGN_REC_PROPOSAL_MAX     (GZ_SIGN_FIELD(32u) + GZ_SIGN_FIELD(GZ_SIGN_MAX_PROPOSAL))
-#define GZ_SIGN_REC_EXPOSURE_MAX     (GZ_SIGN_FIELD(32u) + GZ_SIGN_FIELD(1u) + GZ_SIGN_FIELD(36u) + GZ_SIGN_FIELD(GZ_SIGN_MAX_FUNDING_TX) +                                       GZ_SIGN_FIELD(32u) + GZ_SIGN_FIELD(72u * GZ_SIGN_MAX_ITEMS) + GZ_SIGN_FIELD(GZ_SIGN_MAX_LIST68_MSG) + GZ_SIGN_FIELD(8u))
+#define GZ_SIGN_REC_EXPOSURE_MAX     (GZ_SIGN_FIELD(32u) + GZ_SIGN_FIELD(1u) + GZ_SIGN_FIELD(36u) + GZ_SIGN_FIELD(GZ_SIGN_MAX_FUNDING_TX) +                                       GZ_SIGN_FIELD(32u) + GZ_SIGN_FIELD(72u * GZ_SIGN_MAX_OWN_ITEMS) + GZ_SIGN_FIELD(GZ_SIGN_MAX_LIST68_MSG) + GZ_SIGN_FIELD(8u))
 #define GZ_SIGN_REC_SIGNED_MAX       (GZ_SIGN_FIELD(32u) + GZ_SIGN_FIELD(1u) + GZ_SIGN_FIELD(68u * GZ_SIGN_MAX_ITEMS) + GZ_SIGN_FIELD(GZ_SIGN_MAX_LIST68_MSG))
 #define GZ_SIGN_REC_COMPLETED_MAX    (GZ_SIGN_FIELD(32u) + 2u * GZ_SIGN_FIELD(GZ_SIGN_MAX_SMALL_MSG) + GZ_SIGN_FIELD(4u) + \
                                       GZ_SIGN_FIELD(1u))   /* a member's: field 12, the ack's depth */
 #define GZ_SIGN_REC_ACK_MAX          (GZ_SIGN_FIELD(32u) + GZ_SIGN_FIELD(33u) + GZ_SIGN_FIELD(GZ_SIGN_MAX_SMALL_MSG))
-#define GZ_SIGN_REC_ENDED_MAX        (GZ_SIGN_FIELD(32u) + GZ_SIGN_FIELD(1u) + GZ_SIGN_FIELD(2u) + GZ_SIGN_FIELD(4u) + GZ_SIGN_FIELD(1u) +                                       GZ_SIGN_FIELD(GZ_SIGN_MAX_SMALL_MSG))
+#define GZ_SIGN_REC_ENDED_MAX        (GZ_SIGN_FIELD(32u) + GZ_SIGN_FIELD(1u) + GZ_SIGN_FIELD(2u) + GZ_SIGN_FIELD(GZ_PSET_BYTES) + GZ_SIGN_FIELD(1u) + GZ_SIGN_FIELD(GZ_SIGN_MAX_SMALL_MSG))
 #define GZ_SIGN_REC_FUNDING_MAX      (GZ_SIGN_FIELD(32u) + GZ_SIGN_FIELD(1u) + GZ_SIGN_FIELD(4u))
 /* exposure_archived names at most this many attempts: C7's 16 creations of one lobby that are not Dead. */
 #define GZ_SIGN_ARCHIVE_MAX          16u
 #define GZ_SIGN_REC_ARCHIVED_MAX     (GZ_SIGN_FIELD(32u) + GZ_SIGN_FIELD(32u * GZ_SIGN_ARCHIVE_MAX))
-/* The two work areas: the large records, and the small ones that share a batch with a large one. */
-#define GZ_SIGN_WORK_RECORDS         GZ_SIGN_REC_EXPOSURE_MAX
-#define GZ_SIGN_WORK_REC2            512u
+/* The two work areas: the large records, and the small ones that share a batch with a large one. Each is
+ * the largest record written in it (SIGNING-64.md 7.6), so that no ceiling can outgrow its area: with
+ * P = 65 the proposal record is the largest of the large ones, no longer the exposure record. */
+#define GZ_SIGN_MAX2(a, b)           ((a) > (b) ? (a) : (b))
+#define GZ_SIGN_WORK_RECORDS         GZ_SIGN_MAX2(GZ_SIGN_MAX2(GZ_SIGN_MAX2(GZ_SIGN_REC_PROPOSAL_MAX, GZ_SIGN_REC_EXPOSURE_MAX),     \
+                                                           GZ_SIGN_MAX2(GZ_SIGN_REC_SIGNED_MAX, GZ_SIGN_REC_COMPLETED_MAX)), \
+                                                  GZ_SIGN_REC_ARCHIVED_MAX)
+#define GZ_SIGN_WORK_REC2            GZ_SIGN_MAX2(GZ_SIGN_MAX2(GZ_SIGN_MAX2(GZ_SIGN_REC_STARTED_MAX, GZ_SIGN_REC_ACK_MAX),             \
+                                                           GZ_SIGN_MAX2(GZ_SIGN_REC_ENDED_MAX, GZ_SIGN_REC_FUNDING_MAX)),     \
+                                                  GZ_SIGN_FIELD(32u) + GZ_SIGN_FIELD(GZ_SIGN_MAX_SMALL_MSG))
 
 /* The one signing mode: key path (messages.md 7.1 mode 0), BIP 341 tweak of
  * the ordered aggregate key with the stated merkle root (or none: BIP 86),
@@ -202,7 +247,7 @@
 
 /* Field numbers inside the records (all even: a reader that does not know one refuses).
  *   round_started:   2 round_id 32, 4 funding 36 (txid, u32 vout big-endian), 6 purpose u8,
- *                    8 attempt u16, 10 tier u8, 12 items u32 each (1 to 256), 14 own contribution key 33
+ *                    8 attempt u16, 10 tier u8, 12 items u32 each (1 to GZ_SIGN_MAX_ITEMS), 14 own contribution key 33
  *   round_proposal:  2 round_id, 4 the round_propose
  *   exposure:        2 round_id, 4 tier u8, 6 funding 36, 8 funding transaction, 10 tree digest 32,
  *                    12 items of 72 (u32 index, spent 36, sighash 32), 14 saved at u64 (ms, the keep
@@ -211,7 +256,7 @@
  *   round_completed: 2 round_id, 4 the round_complete, 6 member: the round_ack, 8 member: ack tip u32
  *   ack_received:    2 round_id, 4 the member's contribution key 33, 6 the round_ack
  *   round_ended:     2 round_id, 4 outcome u8 (GZ_SIGN_END_*), 6 reason u16 (messages.md 7.9),
- *                    8 blamed u32 (host: participant bits), 10 why u8, 12 member: the round_abort it sent
+ *                    8 blamed (host: a participant set, gz_pset_put: u32 below 32, else 32 bytes), 10 why u8, 12 member: the round_abort it sent
  *   exposure_archived: 2 the lobby 32, 4 the round ids it archives, 32 each (1 to GZ_SIGN_ARCHIVE_MAX)
  * The host keeps no per-member round_tier_result bytes: it signs them
  * deterministically (BIP 340 with zero aux_rand) from the finals it saves, so
@@ -286,8 +331,8 @@ typedef struct {
     uint8_t signers[GZ_SIGN_MAX_SIGNERS];   /* positions among the participants, strictly increasing; the host (0) first */
     uint64_t spent_amount;
     uint8_t spent_script[34];       /* must be the P2TR output of the tweaked aggregate */
-    uint16_t tx_len;
-    uint8_t tx[GZ_SIGN_MAX_TX];     /* unsigned, legacy serialisation, one input */
+    uint16_t tx_len;                /* its unsigned transaction (legacy serialisation, one input): tx_len bytes */
+    uint32_t tx_off;                /* at tx_off in the definition's tx_bytes; set by gz_sign_item_set_tx */
 } gz_sign_item_t;
 
 /* A round as one party built it. Items are in index order, tiers ascending
@@ -313,9 +358,30 @@ typedef struct {
     uint8_t n_tiers;
     uint16_t n_items;
     gz_sign_item_t items[GZ_SIGN_MAX_ITEMS];
+    /* The items' transactions, item after item (gz_sign_item_set_tx): tx_used bytes in use. A builder that
+     * ran past the pool leaves tx_used above GZ_SIGN_MAX_TX_BYTES, and the round is refused (reason 9). */
+    uint32_t tx_used;
+    uint8_t tx_bytes[GZ_SIGN_MAX_TX_BYTES];
     /* Computed by the engine: messages.md 7.12. */
     uint8_t tree_digest[32];
 } gz_sign_def_t;
+
+/* The builder helper: item i's transaction is these len bytes, placed after the bytes already in the
+ * definition's pool. 1 on success. 0 when len is over GZ_SIGN_MAX_TX or the pool has no room: nothing is
+ * written, item i is left empty and the definition is marked full (tx_used past the pool), so that the
+ * engine refuses it with reason 9 even if the builder goes on. Every builder places its items' transactions
+ * with this; check_def refuses an item whose bytes are not inside the bytes in use. */
+int gz_sign_item_set_tx(gz_sign_def_t *d, uint16_t i, const uint8_t *tx, size_t len);
+/* Item i's transaction bytes (tx_len of them). Within the pool only once check_def accepted the definition. */
+static inline const uint8_t *gz_sign_item_tx(const gz_sign_def_t *d, uint16_t i)
+{
+    return d->tx_bytes + d->items[i].tx_off;
+}
+/* The same, writable: for builders and tests that change bytes already placed. */
+static inline uint8_t *gz_sign_item_txw(gz_sign_def_t *d, uint16_t i)
+{
+    return d->tx_bytes + d->items[i].tx_off;
+}
 
 /* What a builder is given. */
 typedef struct {
@@ -394,13 +460,13 @@ typedef struct {
     uint8_t archived;               /* its lobby dropped under the watch budget (exposure_archived): kept, not consulted */
 } gz_sign_exposed_t;
 
-/* Host only: the next attempt after a failed one. `blamed` (bit i =
- * participant i of the failed round) are to be left out; `released` is 1 if
+/* Host only: the next attempt after a failed one. `blamed` (participant
+ * i of the failed round is in the set) are to be left out; `released` is 1 if
  * any partial signature may have left a member, in which case the next
  * attempt must use a new funding outpoint (H11). Returns 1 and fills `next`
  * (its pointers into the callback's own storage, valid until the next call),
  * or 0 for "no further attempt". */
-typedef struct { const gz_sign_round_t *failed; uint32_t blamed; int released; } gz_sign_retry_in_t;
+typedef struct { const gz_sign_round_t *failed; gz_pset_t blamed; int released; } gz_sign_retry_in_t;
 typedef int (*gz_sign_retry_fn)(void *ctx, const gz_sign_retry_in_t *in, gz_sign_begin_t *next);
 
 typedef struct {
@@ -444,12 +510,12 @@ typedef struct {
     int (*may_ack)(void *ctx, const gz_sign_round_t *r, uint32_t *ack_tip, uint8_t *depth);
     /* Design 2 (piece G2; exit.md 3.3; #508's FACTORY_PAYOUTS order), for a round whose def.design2 is set.
      * commit0, both roles: has the channel engine stored commitment 0 (the host's co-signed one, H19, and the
-     * member's own)? Member: for its own channel in round r. Host: for every member's channel, with bit j of
-     * *missing set for each participant j whose is not (missing may be NULL). 1 yes, 0 no. NULL: never.
+     * member's own)? Member: for its own channel in round r. Host: for every member's channel, with each
+     * participant j whose is not added to *missing (missing may be NULL). 1 yes, 0 no. NULL: never.
      * The host releases no final signature of a design-2 round (no round_tier_result, no round_complete)
      * until it says yes for every member; a member that receives one before its own is stored refuses the
      * attempt (no ack, Abandoned at its unfinished deadline), and checks again before its ack. */
-    int (*commit0)(void *ctx, const gz_sign_round_t *r, uint32_t *missing);
+    int (*commit0)(void *ctx, const gz_sign_round_t *r, gz_pset_t *missing);
     /* held, member: once every tier is done and may_ack said yes, the records that must be journaled before
      * round_ack (exit.md 3.3 and 6.6): payouts_held, built and checked from r's final signatures
      * (gz_xe_held_make), and bundle_written for the bundle written from it, in recs[0 .. return - 1]; their
@@ -457,6 +523,13 @@ typedef struct {
      * saved before the ack leaves. 0 (or more than cap): refused, no ack ever for this attempt (Abandoned at
      * its unfinished deadline; the host cannot fund without it, H1). NULL: every design-2 round refused. */
     size_t (*held)(void *ctx, const gz_sign_round_t *r, gz_record_t *recs, size_t cap);
+    /* reserve, member, a design-2 creation round (docs/notes/d2-open.md 3.2 R3 and 4.1; B9-2): before its first
+     * partial signature, the channel_index reservation of its channel, appended to `out` as a save that joins
+     * the batch of the exposure record and the partial signatures (nothing outward is appended between them).
+     * 1: reserved (or already, the same channel); 0: refused, and the round is refused before any partial
+     * signature leaves (GZ_SIGN_WHY_BUILD); -1: the embedding failed (the call fails). NULL: every design-2
+     * round refused so. */
+    int (*reserve)(void *ctx, const gz_sign_round_t *r, gz_action_list_t *out);
     /* Member, the watch budget (safety-rule.md C7), for a creation round, when its proposal is taken and again
      * before its first partial signature: 1 to go on, 0 to refuse it (reason 129) before any partial signature
      * leaves, as when nothing could follow its factory once acked. NULL: always. */
@@ -481,6 +554,9 @@ typedef struct {
 
 /* Tier and round states (spec section 7). */
 enum { GZ_SIGN_TIER_NONE = 0, GZ_SIGN_TIER_NONCES, GZ_SIGN_TIER_SIGNED, GZ_SIGN_TIER_DONE };
+/* What a slot of the round's slot pool holds (gz_sign_round.slot_have). */
+#define GZ_SIGN_SLOT_NONCE 0x01u
+#define GZ_SIGN_SLOT_PSIG  0x02u
 enum {
     GZ_SIGN_ROUND_FREE = 0, GZ_SIGN_ROUND_ACTIVE, GZ_SIGN_ROUND_ABORTED, GZ_SIGN_ROUND_UNFINISHED,
     GZ_SIGN_ROUND_COMPLETE, GZ_SIGN_ROUND_FAILED /* host: attempt given up */, GZ_SIGN_ROUND_DONE /* host: every ack */,
@@ -494,18 +570,24 @@ struct gz_sign_round {
     uint32_t seq;                   /* order in which this party took the round up */
     uint8_t tier_state[GZ_SIGN_MAX_TIERS];
     uint8_t id[32];
-    uint32_t ticks, blamed;
+    uint32_t ticks;
+    gz_pset_t blamed;
     gz_sign_def_t def;
     uint32_t proposal_len;
     uint8_t proposal[GZ_SIGN_MAX_PROPOSAL];
     secp256k1_musig_keyagg_cache cache[GZ_SIGN_MAX_ITEMS];
     uint8_t digest[GZ_SIGN_MAX_ITEMS][32];   /* each item's signature digest */
     uint8_t tweak[GZ_SIGN_MAX_ITEMS][32];    /* each item's taproot tweak (7.1 mode_data) */
-    /* slots: bit s of have_nonce[i] = signer s of item i has a nonce here */
-    uint32_t have_nonce[GZ_SIGN_MAX_ITEMS], have_psig[GZ_SIGN_MAX_ITEMS];
-    uint8_t nonce[GZ_SIGN_MAX_ITEMS][GZ_SIGN_MAX_SIGNERS][66];
-    uint8_t nonce_sig[GZ_SIGN_MAX_ITEMS][GZ_SIGN_MAX_SIGNERS][64];
-    uint8_t psig[GZ_SIGN_MAX_ITEMS][GZ_SIGN_MAX_SIGNERS][32];
+    /* THE SLOT POOL (SIGNING-64.md 7.3): one slot per (item, signer) pair, laid out item by item in each
+     * item's signer order when the definition is accepted (check_def): signer position s of item i is slot
+     * first_slot[i] + s, and n_slots slots are in use (at most GZ_SIGN_MAX_SLOTS). A slot holds a public
+     * nonce when GZ_SIGN_SLOT_NONCE is set in slot_have, a partial signature when GZ_SIGN_SLOT_PSIG is. */
+    uint16_t first_slot[GZ_SIGN_MAX_ITEMS];
+    uint16_t n_slots;
+    uint8_t slot_have[GZ_SIGN_MAX_SLOTS];
+    uint8_t nonce[GZ_SIGN_MAX_SLOTS][66];
+    uint8_t nonce_sig[GZ_SIGN_MAX_SLOTS][64];
+    uint8_t psig[GZ_SIGN_MAX_SLOTS][32];
     secp256k1_musig_session session[GZ_SIGN_MAX_ITEMS];
     uint8_t final_sig[GZ_SIGN_MAX_ITEMS][64];
     uint8_t have_final[GZ_SIGN_MAX_ITEMS];
@@ -514,8 +596,8 @@ struct gz_sign_round {
     uint64_t secnonce_serial[GZ_SIGN_MAX_ITEMS];
     uint8_t all_nonces_digest[GZ_SIGN_MAX_TIERS][32];
     uint8_t have_all_nonces[GZ_SIGN_MAX_TIERS];
-    uint32_t acked;                 /* host: bit j = participant j acked */
-    uint32_t excused;               /* host: bit j = participant j's reason 3 was excused in this round (once per scope and key) */
+    gz_pset_t acked;                /* host: participant j acked */
+    gz_pset_t excused;              /* host: participant j's reason 3 was excused in this round (once per scope and key) */
     uint8_t abort_from;             /* host: the participant whose signed abort failed the round (why MEMBER_ABORT) */
     uint16_t abort_reason;          /* and its reason */
     uint32_t nonce_ticks;           /* the nonce step's deadline in this party's ticks, from the proposal's nonces_due_ms; a member's with its margin */
@@ -556,14 +638,15 @@ struct gz_sign_round {
 typedef struct {
     uint8_t used, state, why, released, n_participants, n_tiers, tiers_done;
     uint16_t n_items;
-    uint32_t blamed, acked, seq, excused;
+    gz_pset_t blamed, acked, excused;
+    uint32_t seq;
     uint64_t answered;              /* the tick (+ 1) of its last status answer */
     uint8_t id[32], scope[32], check_id[32], funding_txid[32];
     uint32_t funding_vout;
     uint16_t attempt;
     uint8_t ckeys[GZ_SIGN_MAX_PARTICIPANTS][33];
     uint8_t item_tier[GZ_SIGN_MAX_ITEMS];
-    uint32_t item_signers[GZ_SIGN_MAX_ITEMS];   /* bit j: participant j signs item i */
+    gz_pset_t item_signers[GZ_SIGN_MAX_ITEMS];  /* participant j signs item i */
     uint8_t final_sig[GZ_SIGN_MAX_ITEMS][64];
     uint32_t complete_len;
     uint8_t complete_msg[GZ_SIGN_MAX_SMALL_MSG];
@@ -616,6 +699,8 @@ typedef struct {
      * isolation check refuses. */
     secp256k1_musig_partial_sig work_psig[GZ_SIGN_MAX_SIGNERS];
     uint8_t work_tx[GZ_SIGN_MAX_TX + 80];
+    uint8_t work_txid[GZ_SIGN_MAX_ITEMS][32];   /* check_def: each item's transaction id, while a definition is checked */
+    uint8_t work_txok[GZ_SIGN_MAX_ITEMS];       /* ... and whether its bytes parse */
     uint8_t work_records[GZ_SIGN_WORK_RECORDS];
     uint8_t work_rec2[GZ_SIGN_WORK_REC2];
     gz_sign_msg_t work_msg;
@@ -769,12 +854,12 @@ int gz_sign_archived(const gz_sign_t *e, const uint8_t round_id[32]);
 
 /* Host: the round under `scope` that is collecting partial signatures (its
  * current tier's nonce sets are out): in *missing the participants whose
- * partial signatures for that tier have not come (bit j for participant j),
+ * partial signatures for that tier have not come (participant j in the set),
  * and in *last_tier 1 if that tier is the round's last (its partial
  * signatures complete the round). 1 if there is such a round; 0 otherwise (a
  * member's engine, no round under the scope, or a round in another step).
  * Reads only. */
-int gz_sign_partials_missing(const gz_sign_t *e, const uint8_t scope[32], uint32_t *missing, int *last_tier);
+int gz_sign_partials_missing(const gz_sign_t *e, const uint8_t scope[32], gz_pset_t *missing, int *last_tier);
 
 /* Member: the round's end as the embedding judged it from the chain
  * (safety-rule.md C11, C4(d)): GZ_SIGN_END_LIVE, _DEAD, _ABANDONED or

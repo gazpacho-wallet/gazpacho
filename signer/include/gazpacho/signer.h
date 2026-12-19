@@ -90,6 +90,8 @@ typedef enum {
     GZ_SG_E_PSIG,           /* the other side's partial signature does not verify (CN-8): nothing completed, no nonce used */
     GZ_SG_E_HOLD,           /* TH-1 to TH-4 (docs/notes/d2-open.md 7): no tree hold for the scope, a bind outside it,
                                or a hold whose terms, proposal or tree the signer cannot build and verify itself */
+    GZ_SG_E_INDEX,          /* d2-open.md 4.1 (B9-4): a channel index c not recorded for the caller's scope, or
+                               one recorded for another scope; nothing of c is derived */
     GZ_SG_E_NOT_YET = 100   /* stage 1 only: the operation lands in step S4 */
 } gz_sg_err_t;
 

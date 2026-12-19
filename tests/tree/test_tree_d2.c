@@ -1380,6 +1380,12 @@ static void b0_2_item_count(void)
     CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_D2, 64) == GZ_TERMS_E_TREE_SIZE);
     CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_D2, 122) == GZ_TERMS_OK);
     CHECK(gz_tree_member_profile(&t) == GZ_TREE_PROFILE_INTERIM);
+    /* U-1 (docs/notes/d2-open.md 2 items 1 and 3; B9-2): term 40 = 2 alone makes the profile D2, and a lobby
+     * of term 40 counts its payouts against the item bound (B0-2) */
+    t.tree_design = 2;
+    CHECK(gz_tree_member_profile(&t) == GZ_TREE_PROFILE_D2 && gz_tree_member_profile(NULL) == GZ_TREE_PROFILE_INTERIM);
+    CHECK(gz_terms_check_tree_size(&t, 64) == GZ_TERMS_E_TREE_SIZE && gz_terms_check_tree_size(&t, 122) == GZ_TERMS_OK);
+    t.tree_design = 0;
     CHECK(gz_terms_check_tree_size(&t, 64) == GZ_TERMS_OK && gz_terms_check_tree_size(&t, 44) == GZ_TERMS_E_TREE_SIZE);
     CHECK(gz_terms_check_tree_items(NULL, GZ_TREE_PROFILE_D2, 64) == GZ_TERMS_E_ARGUMENT);
     t.target = 17; CHECK(gz_terms_check_tree_items(&t, GZ_TREE_PROFILE_D2, 1000) == GZ_TERMS_E_UNFUNDABLE);   /* no shape */

@@ -48,7 +48,8 @@ m25-no-shuffle ## core/tower/sched.c ## shuffle(first, n_first, &st);\n        s
 m25b-rung0-not-first ## core/tower/sched.c ## out = (want == 0 && x->l.target != GZ_TW_TARGET_SECOND) ? &first[n_first++] : &rest[n_rest++]; ## out = &first[n_first++];
 m26-stop-at-any-depth ## core/tower/sched.c ## if ((uint64_t)tip + 1 >= (uint64_t)sh + s->bury) { ## if (1) {
 m27-second-stage-unseen ## core/tower/sched.c ## else if (x->l.target == GZ_TW_TARGET_PAYMENT && is_second_stage(s, x, sp)) ## else if (0)
-m28-member-unseen ## core/tower/sched.c ## else if (pays_payout(x, sraw, sraw_len)) x->stop = GZ_TW_STOP_MEMBER; ## (void)sraw_len;
+# m28: its first NEW, "(void)sraw_len;", left the next "else" with no "if" and never compiled; the same fault, retargeted.
+m28-member-unseen ## core/tower/sched.c ## else if (pays_payout(x, sraw, sraw_len)) x->stop = GZ_TW_STOP_MEMBER; ## else if (0) x->stop = GZ_TW_STOP_MEMBER;
 m29-bad-blob-runs ## core/tower/sched.c ## x->stop = GZ_TW_STOP_BAD_RECORD;\n        x->check = GZ_TW_CHECK_EMPTY; ## x->check = GZ_TW_CHECK_EMPTY;
 m30-sibling-stop-ignored ## core/tower/sched.c ## if (x->l.target == GZ_TW_TARGET_SECOND && i > 0 && ## if (0 && i > 0 &&
 # the key file and the log (WTB-26, 5)
@@ -143,8 +144,18 @@ sg01-sign-any-role ## signer/tower.c ## if (KINDS[kind].role != k->role) return 
 sg02-sign-any-length ## signer/tower.c ## if (len != KINDS[kind].len) return -1; ## if (len > GZ_SG_TW_PRE_MAX) return -1;
 sg03-ack-under-check-tag ## signer/tower.c ## {"gazpacho/tower-ack", ## {"gazpacho/tower-check",
 sg04-session-under-store-tag ## signer/tower.c ## {"gazpacho/tower-session", ## {"gazpacho/tower-store",
-sg05-import-any-role ## signer/tower.c ## if (!secret || (role != GZ_SG_TW_ROLE_TOWER && role != GZ_SG_TW_ROLE_SESSION)) return NULL; ## if (!secret) return NULL;
+sg05-import-any-role ## signer/tower.c ## if (!secret || role != GZ_SG_TW_ROLE_TOWER) return NULL; ## if (!secret) return NULL;
+sg05b-import-session ## signer/tower.c ## if (!secret || role != GZ_SG_TW_ROLE_TOWER) return NULL; ## if (!secret || (role != GZ_SG_TW_ROLE_TOWER && role != GZ_SG_TW_ROLE_SESSION)) return NULL;
 sg06-refusal-not-zeroed ## signer/tower.c ## memset(sig, 0, 64);\n    if (!k || !pre ## if (!k || !pre
 sg07-secret-ok-always ## signer/tower.c ## ok = secp256k1_ec_seckey_verify(ctx, secret); ## ok = 1;
-sg08-engine-any-role ## core/tower/engine.c ## if (gz_sg_tw_key_role(tower_key) != GZ_SG_TW_ROLE_TOWER) return NULL; ## if (!tower_key) return NULL;
+# equivalent sg08-engine-any-role (removed with B0-6, signer-process.md 5.9): gz_sg_tw_key_import makes keys of
+# the tower role only, so every key the engine can be given is of that role; the engine's role check stays as
+# defence in depth, and sg05/sg05b test the import that makes it so
+tw-fixed-aux ## signer/tower.c ## randombytes_buf(aux, sizeof aux); ## memset(aux, 0, sizeof aux);
 sg09-pubkeys-not-zeroed ## signer/tower.c ## if (xonly) memset(xonly, 0, 32);\n        if (compressed) memset(compressed, 0, 33); ## (void)0;
+# the member's sessions on the wallet signer (B0-6, signer-process.md 5.9): journalled before first use, resumed only under the same key
+tw-session-journal-ignored ## core/tower/member.c ## if (journal(journal_ctx, &r) != 0) { ## if (journal(journal_ctx, &r) != 0 && 0) {
+tw-session-resume-any-key ## core/tower/member.c ## if (gz_sg_tw_session_pub(sg, r->t, s->pub, NULL) != 0 || memcmp(s->pub, r->pub, 32) != 0) { ## if (gz_sg_tw_session_pub(sg, r->t, s->pub, NULL) != 0) {
+tw-session-resume-t-zero ## core/tower/member.c ## s->t = r->t; ## s->t = 0;
+tw-session-record-no-pub ## core/tower/member.c ## memcpy(r.pub, s->pub, 32); ## (void)0;
+tw-session-journal-positive ## core/tower/member.c ## if (journal(journal_ctx, &r) != 0) { ## if (journal(journal_ctx, &r) < 0) {
