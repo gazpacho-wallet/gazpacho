@@ -579,6 +579,10 @@ if(Python3_FOUND)
   # skipped), every error running everything, the documents ctests read, and the workflows' draft and heavy
   # conditions; throwaway git repositories, nothing built
   add_test(NAME ci_changes COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_changes.py)
+  # CI's signer mutant shards, the same way (tools/mutate-signer.py --shard, tools/signer-mutant-weights.json): each
+  # listed mutant in exactly one shard, one shard count across the workflows, the committed weights within 25 minutes
+  # a shard, the manifests check, the tool run on the check-tags.py mutants (no build)
+  add_test(NAME signer_mutant_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_signer_mutant_shards.py)
   # The zero-balance gate (safety-rule.md 12): its required tests stay, run here from this build and report at
   # least their floors of checks, and channel code lands only gated and with its INTERIM test; then the check
   # itself on throwaway trees.

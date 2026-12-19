@@ -210,7 +210,7 @@ for f in sorted(CHEAP_ONLY):
 DRAFT = "github.event.pull_request.draft != true"
 GROUP = ("!(github.event_name == 'merge_group' && needs.changes.result == 'success' && "
          "needs.changes.outputs.heavy == 'false')")
-HEAVY = {"msan", "valgrind-shard", "ctime-debug", "fuzz", "node-mutants-shard", "signer-mutants-run",
+HEAVY = {"msan", "valgrind-shard", "ctime-debug", "fuzz", "node-mutants-shard", "signer-mutants-shard",
          "valgrind", "node-mutants", "signer-mutants"}
 AGGREGATORS = {"valgrind", "node-mutants", "signer-mutants"}
 
