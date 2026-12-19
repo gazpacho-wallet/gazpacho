@@ -305,6 +305,10 @@ static void pf2_refusals(void)
     buf2[len - 2] ^= 0x80;   /* the last penalty's lock time */
     CHECK(gz_chpf_decode(buf2, len, &E2) == GZ_CHPF_E_FORMAT);
     CHECK(gz_chpf_decode(buf, len, &E2) == GZ_CHPF_OK && E2.n_pen == E.n_pen);
+    /* the same checks for an entry read some other way (the stopped member's journal read, program/lwatch.c):
+     * the decoded ladders pass, and no entry at all is refused, not read */
+    CHECK(gz_chpf_entry_check(&E2) == GZ_CHPF_OK);
+    CHECK(gz_chpf_entry_check(NULL) == GZ_CHPF_E_ARG);
     sim_free(&S);
 }
 #endif
