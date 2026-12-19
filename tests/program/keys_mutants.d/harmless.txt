@@ -1,0 +1,16 @@
+# Survivors the triage in keys_mutants.txt ("Triage, 2026-11-25, after the review of
+# PR 53") already calls equivalent, defence in depth or a self-check, restated in the
+# form tools/mutate-keys.py reads (tools/mutant_lists.py): these print TRIAGED and do
+# not fail the run. Not restated, so they still fail: exec-join-not-armed and
+# exec-note-index (triaged there as "not reachable on main", pending a program test),
+# and every survivor with no triage.
+# harmless raw-no-zero-fail: equivalent; the outputs are zeroed on entry, and keypair_out writes them only on success
+# harmless host-no-zero-fail: equivalent; the outputs are zeroed on entry, and keypair_out writes them only on success
+# harmless pub-wipe: equivalent; the wiped value is a public key
+# harmless scope-index-range: equivalent; the factory step then refuses index + 1 = 2^31 with the same BAD_ARGUMENT
+# harmless scope-raw: equivalent; the factory key is derived next under the same policy, so the pair fails together
+# harmless exec-forget: equivalent since scopes are one-shot; no scope outlives the command that opened it
+# harmless exec-forget-all: equivalent since scopes are one-shot; no scope is held at a start
+# harmless main-payout-check: self-check; both routes are covered by the vectors and by the embit cross-check
+# harmless exec-sign-range: defence in depth; no node path reaches a generic key hook with an index of 2^31 or more
+# harmless exec-pub-range: defence in depth; no node path reaches a generic key hook with an index of 2^31 or more
