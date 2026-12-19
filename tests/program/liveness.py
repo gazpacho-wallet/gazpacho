@@ -12,21 +12,38 @@ M1, M4, M5, L6).
      fires about ten times in 2 s with nothing else to wake the loop.
   3. Listening only after the start, seen from outside: a TCP connect to the
      host's port is refused for the whole of a start held 2 s; when one is
-     first accepted, "ready" has been written.
+     first accepted, "ready" has been written and the host listens on the
+     port. An attempt whose port another process took (the host cannot bind
+     it) runs again on a new port, at most three times.
   4. SIGPIPE: the reader of the host's standard output goes away; the host
      carries on and stops cleanly on SIGTERM.
 """
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gzp_harness import Checks, Proc, can_connect, free_port, kill_all, parse_journal, peer_id  # noqa: E402
+from gzp_harness import Checks, Proc, free_port, kill_all, parse_journal, peer_id  # noqa: E402
 
 check = Checks()
+
+
+def probe(port):
+    """True when a listener on 127.0.0.1:`port` accepts a connect. A connect
+    that met itself (nothing listens) is a refusal."""
+    s = socket.socket()
+    s.settimeout(0.5)
+    try:
+        s.connect(("127.0.0.1", port))
+        return s.getsockname() != s.getpeername()
+    except OSError:
+        return False
+    finally:
+        s.close()
 
 
 def main():
@@ -89,31 +106,56 @@ def main():
         idle.stop()
 
         # 3. listen only after the start, seen from outside -------------------------
-        p3 = free_port()
-        late = Proc("late-listen", [exe, "--data-dir", os.path.join(work, "late"), "--role", "host", "--listen",
-                                    "127.0.0.1:%d" % p3, "--name", "late", "--test-start-delay-ms", "2000"] + base,
-                    logs)
-        procs.append(late)
-        check(late.wait_for(r"start-delay ms=2000") is not None, "a host holds its start 2 s")
-        # Wait for the listener itself (a connect that succeeds), not for the
-        # "ready" line: the program writes "ready" and then listens, so when a
-        # connect first succeeds, "ready" is already in the pipe, however far
-        # behind this test's reader is (review B of PR 27, B3: reading the
-        # line first raced with the reader thread).
-        t_held = time.time()
-        refused, t_open = 0, None
-        while late.p.poll() is None and time.time() < t_held + 30:
-            if can_connect(p3):
-                t_open = time.time()
-                break
-            refused += 1
-            time.sleep(0.1)
-        ready_seen = late.wait_for(r"ready incarnation", timeout=5.0) is not None
-        check(t_open is not None and refused >= 5 and t_open - t_held >= 1.0 and ready_seen,
-              "connects are refused until the start is over: %d refused, the first accepted %.2f s into a "
-              "2 s held start, \"ready\" already written then (%s)"
-              % (refused, (t_open or 0) - t_held, ready_seen))
-        late.stop()
+        # The port is picked free and then given to the host, so another
+        # process (a parallel test) can take it in between: in a merge queue
+        # run (2026-12-19) a connect was accepted 0.70 s into the held start,
+        # and the host, after "ready", logged that it could not listen on the
+        # port. An attempt in which the host could not bind its port says
+        # nothing about the host (whatever accepted was not it), so it is run
+        # again on a new port, at most three times. In the attempt that counts
+        # the host must bind the port ("listening address"), and every check
+        # below holds unchanged. A connect that meets itself (its source port
+        # the same as the port, possible when nothing listens) is a refusal.
+        verdict, collisions = None, []
+        for attempt in range(3):
+            p3 = free_port()
+            late = Proc("late-listen-%d" % attempt,
+                        [exe, "--data-dir", os.path.join(work, "late%d" % attempt), "--role", "host", "--listen",
+                         "127.0.0.1:%d" % p3, "--name", "late", "--test-start-delay-ms", "2000"] + base, logs)
+            procs.append(late)
+            held = late.wait_for(r"start-delay ms=2000") is not None
+            # Wait for the listener itself (a connect that succeeds), not for the
+            # "ready" line: the program writes "ready" and then listens, so when a
+            # connect first succeeds, "ready" is already in the pipe, however far
+            # behind this test's reader is (review B of PR 27, B3: reading the
+            # line first raced with the reader thread).
+            t_held = time.time()
+            refused, t_open = 0, None
+            while held and late.p.poll() is None and time.time() < t_held + 30:
+                if probe(p3):
+                    t_open = time.time()
+                    break
+                refused += 1
+                time.sleep(0.1)
+            ready_seen = held and late.wait_for(r"ready incarnation", timeout=5.0) is not None
+            bind = late.wait_for(r"listening address=|cannot listen on", timeout=5.0) if ready_seen else None
+            late.stop()
+            if bind is not None and bind.group(0).startswith("cannot listen"):
+                collisions.append("port %d: another process took it (%d refused, then one accepted %.2f s in), "
+                                  "the host could not bind it" % (p3, refused, (t_open or 0) - t_held))
+                continue
+            verdict = (held, refused, t_open, t_held, ready_seen, bind is not None)
+            break
+        if collisions:
+            print("     attempts run again: %s" % "; ".join(collisions))
+        check(verdict is not None and verdict[0], "a host holds its start 2 s, on a port it can bind (%d of 3 "
+              "attempts lost to a taken port)" % len(collisions))
+        if verdict is not None:
+            held, refused, t_open, t_held, ready_seen, bound = verdict
+            check(t_open is not None and refused >= 5 and t_open - t_held >= 1.0 and ready_seen and bound,
+                  "connects are refused until the start is over: %d refused, the first accepted %.2f s into a "
+                  "2 s held start, \"ready\" already written then (%s), the host listening on the port (%s)"
+                  % (refused, (t_open or 0) - t_held, ready_seen, bound))
 
         # 4. SIGPIPE on standard output ---------------------------------------------
         p = subprocess.Popen([exe, "--data-dir", os.path.join(work, "pipe"), "--role", "host", "--listen",
