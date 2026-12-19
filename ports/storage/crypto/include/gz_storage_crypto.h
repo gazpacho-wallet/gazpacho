@@ -334,11 +334,17 @@ typedef struct {
     uint16_t n_epochs;
     gz_sc_epoch_t *epochs; /* n_epochs entries; gz_sc_guard_open mallocs it */
     uint64_t rounds_started;
+    /* B9b (10.1 format 2; journal.md 8.3): the highest payout index ever handed out, 0 when none. */
+    uint32_t payout_high;
+    /* 1: format 1 (no payout_high; read back as 0), as parsed or for vector E9; any other value: format 2,
+     * which every writer writes. Format 3 (the channel list) is not built: such a file is NOT_THIS_FORMAT. */
+    uint8_t format;
 } gz_sc_guard_t;
 
 void gz_sc_guard_clear(gz_sc_guard_t *g); /* frees epochs */
-size_t gz_sc_guard_contents_len(const gz_sc_guard_t *g); /* 18 + 8 n */
+size_t gz_sc_guard_contents_len(const gz_sc_guard_t *g); /* 18 + 8 n, and 4 more in format 2 */
 gz_sc_err_t gz_sc_guard_contents(const gz_sc_guard_t *g, uint8_t *out, size_t cap, size_t *out_len);
+/* Contents of format 1 (18 + 8 n bytes) or 2 (22 + 8 n), told apart by length; g->format says which. */
 gz_sc_err_t gz_sc_guard_parse(const uint8_t *c, size_t len, gz_sc_guard_t *g);
 /* Sealed under KG, a key from the seed (readable across a restore). */
 gz_sc_err_t gz_sc_guard_seal(const gz_sc_vault_t *v, const gz_sc_guard_t *g, uint8_t *out, size_t cap,

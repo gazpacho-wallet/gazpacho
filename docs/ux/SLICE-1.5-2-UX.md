@@ -542,7 +542,7 @@ Read against `spec/local-api.md`, the two slice plans, DESIGN-2-BUILD, the regis
 9. **No key handover, no "staking"** (owner decision 3 Q4; 15.6). None in any wording.
 10. **Owner decision 3, no multiple pre-signed rates.** The Protection note under option (a) of row 209 describes a ladder only as the owner's possible answer, not as built.
 
-Checked and consistent: decision 4 (no role question; hosting screens are ordinary areas); decision 5 (`covered_sat` stays 1.0; no coverage figure shown in Slice 2); 16.1's rule never to say "over" while `still_watched`; 17's "receiving needs the app open". **Draft 1 claimed to keep 11.5's rule never to say "nothing is lost" and broke it twice** (J15, SC-19; revuxb M1). Fixed: no screen of this plan says it for a member who holds or held a balance. The remaining uses of "nothing was lost" (J1, SC-2, SC-11, UX-D12) are Slice 1.5 cases where nothing of the member's was ever inside, so they are literally true.
+Checked and consistent: decision 4 (no role question; hosting screens are ordinary areas); decision 5 (`covered_sat` stays reserved for 1.0's receiving-room phase; no coverage figure shown in Slice 2); 16.1's rule never to say "over" while `still_watched`; 17's "receiving needs the app open". **Draft 1 claimed to keep 11.5's rule never to say "nothing is lost" and broke it twice** (J15, SC-19; revuxb M1). Fixed: no screen of this plan says it for a member who holds or held a balance. The remaining uses of "nothing was lost" (J1, SC-2, SC-11, UX-D12) are Slice 1.5 cases where nothing of the member's was ever inside, so they are literally true.
 
 ### 9.1 Fix round 1 (reviews revuxa and revuxb of `b25d012`)
 

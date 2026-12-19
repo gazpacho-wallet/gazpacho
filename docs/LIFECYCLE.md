@@ -59,7 +59,7 @@ Regtest tests need `GZ_BITCOIN_BIN`. Without it they are skipped.
 | 5 | Funding | "Waiting for funding"; a stuck-funding card if it stalls | COVERED |
 | 6 | Live | Factory card turns Live; dates shown | COVERED (INTERIM); SPEC ONLY (design-2 profile saved at Live) |
 | 7 | Channel opened | The channel and its capacity on the factory screen | SPEC ONLY |
-| 8 | Payments both ways | Receive, Pay, balances move | SPEC ONLY (payments, protection); MENTIONED ONLY (buying inbound liquidity, 1.0) |
+| 8 | Payments both ways | Receive, Pay, balances move | SPEC ONLY (payments, protection); MENTIONED ONLY (buying inbound liquidity, 1.0's receiving-room phase) |
 | 9 | Wind-down | "Renew by …", "Move now", dates | SPEC ONLY (dates, schedule, forcing scheduler); MENTIONED ONLY (host-to-member notices) |
 | 10 | Ending A: the cooperative close | "Your factory is closing; your balance will arrive on chain" | **MENTIONED ONLY** |
 | 11 | Ending B: rotation into the next factory | "Renewed until …" | MENTIONED ONLY (close-into-next, paying across); SPEC ONLY (left behind) |
@@ -274,8 +274,8 @@ Where it stands:
 - **Designer and superscalar.win:**
   - Ordinary payments never touch the tree. Same here.
   - The designer's normal life also has the member **buying inbound liquidity** from the host's liquidity stock (1143/1, post 16; 1242/1 sales). superscalar.win shows it in exhibit 2 as a just-in-time channel.
-  - Gazpacho defers sales to 1.0 (`spec/channel.md`; `docs/ux/decisions.md`). In the first milestone a member's room to receive is its leaf's initial allocation.
-- **Mark: SPEC ONLY** for payments and protection. **MENTIONED ONLY** for buying liquidity (1.0, by decision; not a gap for the first milestone).
+  - Gazpacho defers sales to 1.0's receiving-room phase, after renewal (`spec/channel.md`; `docs/ux/decisions.md`; owner, 2026-12-17). In the first milestone a member's room to receive is its leaf's initial allocation.
+- **Mark: SPEC ONLY** for payments and protection. **MENTIONED ONLY** for buying liquidity (1.0's receiving-room phase, by decision; not a gap for the first milestone).
 
 [MILESTONE-ONLY] MT-41, No liquidity sales; receiving room fixed for the factory's life. Here: receiving room fixed at the leaf's initial allocation; sales deferred. Real 1.0: liquidity sales in K > 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15). Designed: `docs/full-scope/02-liquidity-sales.md` 4.
 
@@ -490,7 +490,7 @@ Every step that is not COVERED, with the slice it belongs to and a recommendatio
 | 8a Payments both ways | SPEC ONLY | Slice 2, SL2-C, SL2-E | #201, #202, #206, #169 | — |
 | 8b Protection before a balance (tower, copies, cap) | SPEC ONLY | Before Slice 2 (`docs/design-2026-12/ROADMAP.md` 2.2 to 2.4) | #184, #196, #203, #207 | — |
 | W The watch duty (3.0): the interval told at joining and in the strip, the screen SC-18, a locked watcher or tower running it | SPEC ONLY | Before Slice 2 (`docs/design-2026-12/ROADMAP.md` 2.2, 2.4) | Tower #184, #196; locked watcher #203, #207; SC-18 not built; RD2-8 in no pull request | Build SC-18 with the tower, and give RD2-8 a piece. No balance above `UNPROTECTED_MAX` until something is watching |
-| 8c Buying inbound liquidity | MENTIONED ONLY | 1.0 by decision | — | None for the first milestone. Say on the join screen that receiving room is fixed for the factory's life |
+| 8c Buying inbound liquidity | MENTIONED ONLY | 1.0's receiving-room phase, by decision | — | None for the first milestone. Say on the join screen that receiving room is fixed for the factory's life |
 | 9a Dates, schedule, what the person is told | SPEC ONLY (proposed) | Laddering track; #198 for the schedule | `LADDERING-DESIGN.md` 4.3, 4.4 unreviewed | Review LADDERING-DESIGN. Until then, show the end height E and "nothing to sign; keep the wallet or a watcher running at least once per watch interval" (`exit.md` 0, 4.4, O-1) |
 | 9b Host's forcing scheduler | SPEC ONLY | `d2:H2` | #205 | — |
 | 9c Host-to-member life-cycle notices and wake-up | MENTIONED ONLY | Unowned; kinds 256 to 319 reserved | — | Assign to the laddering track. Specify at least "dying period started", "close proposed", "rotation day open", and a push path (LSPS5 or the tower's notifications) |
@@ -544,10 +544,10 @@ Each in the form the project uses for design decisions.
   - Options: use it, wrap it, or build our own as for the payouts (`exit.md` 3.4 rationale).
   - Choice: fail closed. Never call it until the coopspec rules are written and it is checked against them (P2A anchor, nSequence 1, the member's own scripts, the host paying).
   - Revisit when: coopspec lands.
-- **L-7. [UNCLEAR] Receiving room is fixed for a factory's life in the first milestone.**
-  - Position: the designer's normal life includes buying liquidity (1143/1, post 16). Gazpacho defers sales to 1.0.
+- **L-7. [UNCLEAR] Receiving room is fixed for a factory's life in 1.0.**
+  - Position: the designer's normal life includes buying liquidity (1143/1, post 16). Gazpacho defers sales to 1.0's receiving-room phase, after renewal (owner, 2026-12-17).
   - Choice: keep the deferral, and say so on the join screen.
-  - Revisit when: 1.0 is planned.
+  - Revisit when: 1.0's receiving-room phase is planned.
 - **L-8. [UNCLEAR] The host's design-2 recovery is one paragraph.**
   - Position: `spec/exit.md` E-5 (design 2): the host recovers by closes, rotation or forcing, then sweeps its commitment outputs and the spare (CSV 144) before E. Open point 40 says the INTERIM spare sweep cannot survive #508 unchanged.
   - Options: specify it with `d2:H2`, or leave it to the host's operator.

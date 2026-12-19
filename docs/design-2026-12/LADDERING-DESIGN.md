@@ -29,7 +29,7 @@ Design note, draft 2, 2026-12-07. For two reviews before any code. Nothing here 
 | B L-6 | The window is defined by the host's clock with height bounds | 5.1, D15 |
 | A N1 to N3, B N-1 to N-3 | Size bound stated; placement wording; no move when the balance is at most the fee; cost with the anchor and package relay; regtest timeline includes E's placement; the designer cited for the close rebate | 4.1, 5.3, 6.1, 9, 13 |
 
-**What this is.** The owner's tentative decision (register row 137, option b) pulls two things forward from 1.0 to sit alongside Slice 2: **host auto-rotation** (the host runs a ladder of factories and forms one a day) and **member auto-migration** (the member's app moves its balance from a dying factory into a new one without the person having to act). `docs/MULTI-FACTORY.md` (draft 1, 2026-11-12, unreviewed) planned both for 1.0, together with many hosts, standing rules and cross-host moves. This note takes only the same-host ladder out of it, makes it concrete, and settles what that plan left open for it: the combined close-and-fund transaction, a dying factory with members who never come back, the signing ceremony, and the fee. Cross-host moves, standing rules, caps and spread stay in `MULTI-FACTORY.md` for 1.0.
+**What this is.** The owner's tentative decision (register row 137, option b) pulls two things forward from later in 1.0 to sit alongside Slice 2: **host auto-rotation** (the host runs a ladder of factories and forms one a day) and **member auto-migration** (the member's app moves its balance from a dying factory into a new one without the person having to act). `docs/MULTI-FACTORY.md` (draft 1, 2026-11-12, unreviewed) planned both for after the first milestone (it said "1.1.0"; there is no 1.1: 1.0 is the whole SuperScalar, owner 2026-12-09 and 2026-12-17), together with many hosts, standing rules and cross-host moves. This note takes only the same-host ladder out of it, makes it concrete, and settles what that plan left open for it: the combined close-and-fund transaction, a dying factory with members who never come back, the signing ceremony, and the fee. Cross-host moves, standing rules, caps and spread stay in `MULTI-FACTORY.md` for later in 1.0.
 
 **How claims are marked.**
 
@@ -78,20 +78,20 @@ Words as in the rest of the project: **host** (the designer's LSP), **member** (
 
 ### 1.1 What this supersedes in `docs/MULTI-FACTORY.md`
 
-`MULTI-FACTORY.md` stays as written (older documents are not edited); this note records here where it replaces it for the same-host ladder. Cross-host moves, standing rules, caps, spread and the member's own ladder of several hosts stay there, for 1.0.
+`MULTI-FACTORY.md` stays as written (older documents are not edited); this note records here where it replaces it for the same-host ladder. Cross-host moves, standing rules, caps, spread and the member's own ladder of several hosts stay there, for later in 1.0.
 
 | MULTI-FACTORY section | Status | Reason |
 |---|---|---|
 | 1.1, 1.2, 1.3, 1.4 (goals, non-goals, why Lightning beats the chain, when the chain is right) | Kept | Background; still true |
-| 2 (many memberships, limits, the stack, its spec changes) | Kept for 1.0; **changed** for the ladder: a member holds its balance in one rung, with a second only during a move (P1) | One balance in one rung keeps the ladder even (5.2) |
+| 2 (many memberships, limits, the stack, its spec changes) | Kept for later in 1.0; **changed** for the ladder: a member holds its balance in one rung, with a second only during a move (P1) | One balance in one rung keeps the ladder even (5.2) |
 | 3.1 paths A to E | **Changed**: path D (closing into the next factory) is now the main same-host path, not "later"; path B (paying across) is a fallback | Path B's route timelock does not fit the mainnet constants (D12); D carries with none |
 | 3.4 move fees | **Changed**: `move_fee_sat` is taken from the carried balance or inside the payment across, not "from the first payment received there"; `internal_fee_*` and `successor_of` kept | Section 9 |
 | 4.1 dates | Kept, with **changes**: `move_by` follows design 2 (`host_spare_by`), and the two levels and "Renewed until" are added (4.3, 4.4) | Design 2 |
 | 4.2 same-host rotation flow | **Superseded** by sections 5 to 8 | — |
-| 4.4 the member's ladder (2 or 3 factories) | Kept for 1.0 (several hosts); **not** the default for the same-host ladder | 5.2 |
+| 4.4 the member's ladder (2 or 3 factories) | Kept for later in 1.0 (several hosts); **not** the default for the same-host ladder | 5.2 |
 | 4.5 item 3 and 4.6, the automatic exit before `start_leaving_by` "whatever the rules say" | **Superseded** for design-2 factories: the wallet "MUST NOT start an exit merely because E is near" [V: `spec/exit.md` 4.4]; it still applies to INTERIM factories, which hold no balance | 4.3 |
-| 5.2 "Roll forward" rule | **Superseded** for the same host by auto-renew (6.2); kept for other hosts in 1.0 | 6.2 |
-| 5.1, 5.3 to 5.6 (the planner, rule bounds, unattended signing, interface, logging) | Kept for 1.0; auto-renew follows 5.3 and 5.4's consent rules | 6.2 |
+| 5.2 "Roll forward" rule | **Superseded** for the same host by auto-renew (6.2); kept for other hosts later in 1.0 | 6.2 |
+| 5.1, 5.3 to 5.6 (the planner, rule bounds, unattended signing, interface, logging) | Kept for later in 1.0; auto-renew follows 5.3 and 5.4's consent rules | 6.2 |
 | 6.1 items 1 and 2 (successor lobbies, standing invitations) | **Superseded** by the day's lobby (5.2) | — |
 | 6.1 items 3 to 6, 6.2, 6.3 | Kept; 6.1 item 6 (closing the old factory) is replaced by 5.3 and 7.2 | — |
 | 7 (threats) | Kept; this note's section 11 adds the ladder's own | — |
@@ -470,7 +470,7 @@ The designer's cooperative-signing option says the client "can reuse keys across
 
 | # | Threat | Effect | Answer |
 |---|---|---|---|
-| T-1 | **The host censors one member's migration**: accepts its check-in but leaves it out of every proposal, or refuses its check-in | The member cannot renew with this host | The app records each exclusion and sets host health to `refusing` after two windows. Fallbacks in order: another host's factory by a Lightning move (1.0); stay to E and be paid its capacity, or its balance if pushed out earlier. The host pays for its refusal (H20). Exclusion cannot be proven to others (silence is not provable [V: `LOBBY.md`]); it stays in local history |
+| T-1 | **The host censors one member's migration**: accepts its check-in but leaves it out of every proposal, or refuses its check-in | The member cannot renew with this host | The app records each exclusion and sets host health to `refusing` after two windows. Fallbacks in order: another host's factory by a Lightning move (later in 1.0); stay to E and be paid its capacity, or its balance if pushed out earlier. The host pays for its refusal (H20). Exclusion cannot be proven to others (silence is not provable [V: `LOBBY.md`]); it stays in local history |
 | T-2 | **The host refuses to form the next factory** (stops the ladder) | No member can renew | Every member is left behind and paid by design 2 at E, or pushed out by the host at its own cost. Nothing is lost. The app says "your host has not opened a renewal window for 2 days" |
 | T-3 | **The host forms a rung but never funds it** | Members signed a tree for an output that never exists | Nothing is at stake until funding is buried [V: `LOBBY.md`]. When the combined transaction is the funding, the stale-tier rule (8.6) keeps the member paused until every stale tier-2 transaction is Dead |
 | T-4 | **The host completes a stale combined transaction later** | Funds move at a time the host chooses | Every member holds Y fully before releasing tier 2 (8.4), so each holds what it is owed whichever spend confirms (8.6) |
@@ -591,7 +591,7 @@ PRs 2 to 7 can start alongside Slice 2. 8 to 10 need payments and balances, so t
 
 ## 15. Design decisions
 
-- **D1** `[OPTIONS] When to build the ladder — designer: core to SuperScalar (1143/1, 1242/1); MULTI-FACTORY.md: 1.1.0 — options: (a) 1.1.0; (b) alongside Slice 2 (row 137, tentative) — choice: (b) as instructed, but staged: the zero-balance mechanics, specs and member engine now (PRs 2 to 7), the balance paths after Slice 2 and the design-2 re-import, because a balance needs design 2 — revisit if the owner's final answer is (a).`
+- **D1** `[OPTIONS] When to build the ladder — designer: core to SuperScalar (1143/1, 1242/1); MULTI-FACTORY.md: 1.1.0 — options: (a) 1.1.0; (b) alongside Slice 2 (row 137, tentative) — choice: (b) as instructed, but staged: the zero-balance mechanics, specs and member engine now (PRs 2 to 7), the balance paths after Slice 2 and the design-2 re-import, because a balance needs design 2 — revisit if the owner's final answer is (a).` (History: option (a)'s "1.1.0" is superseded; there is no 1.1, and renewal comes third in the owner's build order of 2026-12-17.)
 - **D2** `[CRITICAL] Upstream's rotation pays members to the host and reuses keys (row 148) — upstream operator guide — options: import, import behind a switch, never — choice: never; the member's wallet refuses any such proposal by its own rebuild and owed check, tested by the adversarial tests R2a and R2b (a host that proposes it, refused with nothing released) as well as R2 — revisit only if upstream rewrites rotation and it passes our signing checks.`
 - **D3** `[DEVIATION] No assisted exit by key handover — designer: 1143/26 offers a PTLC swap of the client's tree key — options: adopt; never — choice: never (exit.md 1.1); consequence: a dying rung needs every signer at once, or a partial close (section 7) — revisit if a key-handover design is shown to leave the member nothing to lose and the owner asks.`
 - **D4** `[OPTIONS] When a dying rung is closed and members carried — designer: "another chance on the succeeding day"; the LSP claims the UTXO once all clients have left — options: (a) only on its last day; (b) a full close any day all its signers come, a partial close only on the last day; (c) on every rotation day, a full close if all came, else a cut that carries every present member — choice: (c), so each member has the designer's D chances and no member depends on another's attendance (rev148b M-3; 4.2, 6.4, 7.2 now agree) — revisit after R15 to R17 measure the host's cost of cutting early.`

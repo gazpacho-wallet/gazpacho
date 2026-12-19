@@ -10,7 +10,7 @@ set(GZ_PAY_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_PAY_TESTS ${PROJECT_SOURCE_DIR}/tests/payment)
 set(GZ_PAY_SOURCES ${GZ_PAY_DIR}/pay_engine.c ${GZ_PAY_DIR}/pay_payee.c ${GZ_PAY_DIR}/pay_payer.c
     ${GZ_PAY_DIR}/pay_forward.c ${GZ_PAY_DIR}/pay_back.c ${GZ_PAY_DIR}/pay_state.c ${GZ_PAY_DIR}/pay_onion.c
-    ${GZ_PAY_DIR}/pay_ext.c ${GZ_PAY_DIR}/pay_node.c)
+    ${GZ_PAY_DIR}/pay_ext.c ${GZ_PAY_DIR}/pay_node.c ${GZ_PAY_DIR}/pay_extpay.c)
 
 add_library(gazpacho_payment STATIC ${GZ_PAY_SOURCES})
 set_target_properties(gazpacho_payment PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -59,6 +59,12 @@ endforeach()
 gz_pay_test(test_payment_onion test_payment_onion.c)
 gz_pay_test(test_payment_reuse test_payment_reuse.c 12)
 gz_pay_test(test_payment_deadline test_payment_deadline.c 13)
+# Job invslots (#300's LP-2): a paid or expired invoice's slot taken by a new
+# invoice, never a held or open one; 17 and 100 receipts, a late duplicate, a
+# restart and a reconnection at every step; 1,000 receipts as a test of its own
+gz_pay_test(test_payment_slots test_payment_slots.c)
+add_test(NAME test_payment_slots_1000 COMMAND test_payment_slots long)
+set_tests_properties(test_payment_slots_1000 PROPERTIES LABELS slow TIMEOUT 1500)
 # T-B0-5 items 7 to 9 (local-api.md 4.10, B0-4): the idle lock's controller
 # (core/lock) over the real engines; the freeze's rule-off build (15) shows the
 # release the freeze prevents
@@ -89,3 +95,12 @@ endforeach()
 gz_pay_test(test_payment_lock test_payment_lock.c 15)
 target_link_libraries(test_payment_lock PRIVATE gazpacho_lock)
 target_link_libraries(test_payment_lock_off15 PRIVATE gazpacho_lock)
+# Slice 5 piece 3 (payment.md Part 2, 18 to 25): the engine's payments to and
+# from the wider network, end to end in the three-node simulator with the fake
+# node behind the host's port; quotes and hold invoices signed with the spec's
+# host test key (signer/tests). Each rule-off build runs with the fake's guard
+# off and asserts the loss
+gz_pay_test(test_payment_extpay test_payment_extpay.c 30 31 32)
+foreach(t test_payment_extpay test_payment_extpay_off30 test_payment_extpay_off31 test_payment_extpay_off32)
+  target_link_libraries(${t} PRIVATE gazpacho_payment_fake_node gazpacho_signer_exit_test_keys)
+endforeach()

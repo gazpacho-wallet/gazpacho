@@ -46,6 +46,7 @@ gz_tree_test(exit)
 gz_tree_test(build ${PROJECT_SOURCE_DIR}/tests/reference/tree-from-terms-txids.txt)
 gz_tree_test(checks)
 gz_tree_test(d2)
+gz_tree_test(r1)   # spare rule 1, the minimum spare (terms.md 4.2a, B0-3)
 # The zero-balance gate (safety-rule.md 12). The test's name is required
 # (tools/check-zero-balance-gate.py): channel work keeps it.
 add_executable(test_tree_gate ${GZ_TREE_TESTS}/test_tree_gate.c)

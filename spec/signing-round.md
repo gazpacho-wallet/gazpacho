@@ -8,6 +8,10 @@ Companion documents: `safety-rule.md` (draft 5), `messages.md` (draft 3), `terms
 
 Marks used where it matters: **[C]** read in the imported code (file and line); **[S]** checked in a primary source (the secp256k1-zkp headers at the pinned commit were read for this draft; statements about BIP 327 rely on the passages review 2 fetched and quoted); **[R]** reasoning, not yet checked by a source or a test. Line citations into the import are at the pin `e6573950` unless they name `50f7fa13`, the pin of the re-import of 2026-11-16 (`core/superscalar/IMPORT.md`); passages that re-import changed cite the new pin.
 
+## Changes, 2026-12-17: the solo tree (job solospec; owner question 1)
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane; not itself reviewed; the code is not yet built (`docs/design-2026-12/SOLO-TREE.md` 6). New section **13a**: how the creation round builds, checks and signs a solo-tree factory (`terms.md` 4.2b): the items, the one tier, and the import's prefix build that is the solo tree's second build (E1). Sections 4.1, 5 and 13 are otherwise unchanged.
+
 ## Changes, 2026-12-12: the opening inside the creation round (SL2-B9 spec pass)
 
 Built on tentative owner decisions (2026-12-07); not itself reviewed. SAFE lane. Source: `docs/notes/d2-open.md` 3 and 6. Section 14.2 is no longer "not specified yet". Step 7 under design 2: the host saves the combined result as soon as every partial signature is verified, before the opening, and releases it only after every commitment 0 is stored. A host restart (not a restore) with that result saved resumes the attempt instead of starting a new one (D-sl2b9spec-7). A restored host never resumes (`safety-rule.md` H13).
@@ -407,15 +411,34 @@ Not code changes made by this specification: requirements that `core/gazpacho/in
 
 The imported code keeps one signing session per tree node **for each kind of signature**: each node has a main session and a second, independent penalty session, and the factory has one distribution session [C: `factory.h:173-175`, `:186-196`, `:482-484`]. So two rounds of one kind on one node cannot share one tree object. Section 7's rule of one round per subtree matches that.
 
+## 13a. The solo tree in the creation round (2026-12-17)
+
+Built on tentative owner decisions (2026-12-07). For a proposal with record 54 = 1 (`terms.md` 4.2b).
+
+**Items and tier.** One creation tier (5) holds, in this order: the tree transactions top-down in member order, the distribution transaction, then for each tree transaction top-down its payouts in output order (a tree payout for an output into a node, a channel payout for a channel output). Items: 10 at T1-4, 63 at 23 members ([4, 3]), 170 at 64 ([4, 4, 3]); a member signs those of its own path (5 at T1-4, 9 at 64), and the host every one (`tools/spec-vectors.py` SOLO-P). The channel's first exchange happens inside the round as today (section 6 step 6, `channel.md` 8), on the outpoint of `channel.md` CN-1a. Shared slots, later, add one item per stock and its payouts after their node's channel payouts (`SOLO-TREE.md` 3, reservations 13 and 15).
+
+**Gazpacho's builder builds the tree;** the import cannot (it always ends a one-member subtree with a leaf pair). **The import's prefix build is the second build** (E1, job soloe1: 96 configurations, 2,556 tree transactions and 288 distributions identical):
+
+| Step | What the member does |
+|---|---|
+| 1. Configure | As section 13's first row, in the same fixed order, with `interior ‖ 3`, D, sub-factory arity 1, `l_stock_csv` 144 (record 32), placement 0, anchors on, the terms' rate, `build_quiet` 1, and **end height 0** (no timeout leaf) |
+| 2. Capacity mode | `factory_set_member_capacities` with every member's c′ = c − 546 − fee(1) − fee(2) − 480 (99,197 at T1), `factory_set_leaf_stock(546)`; the funding at `factory_capacity_funding_amount`, which MUST equal R_S(root) (`terms.md` 4.2b); `factory_set_funding` with the proposal's script |
+| 3. Build | `factory_build_tree`, then `factory_check_tree_fees` |
+| 4. Cut | Drop every leaf kickoff and leaf state, asserting first: each dropped node is a two-signer leaf kickoff under a kept fixed node, or a pseudo-Spilman leaf state under such a kickoff; exactly n leaf kickoffs are dropped and the kept count equals the solo tree's; each dropped kickoff spends exactly the solo tree's channel output at that position (member, script, amount). Any failed assertion refuses (reason 9) |
+| 5. Patch and compare | For each kept node top-down: check the import's own unpatched link, re-point its outpoint to the patched parent, set nSequence 1, then compare bytes, txid and BIP 341 digest with Gazpacho's build (`gz_tree_import_compare`) |
+| 6. Distribution | The import's capacity branch (`factory_compute_distribution_outputs_balanced`, no client amounts) with the payout scripts and lock time E, compared byte for byte with Gazpacho's (the wrapper `gz_tree_import_distribution` takes capacity mode for this tree) |
+
+**What the prefix build cannot see** (E1 3): what step 5 makes equal (nSequence and outpoints, covered by C8's own rule); the shared MuSig2 KeyAgg convention (host first, unsorted; covered by BIP 327's vectors and regtest spends); the sizing rule itself and the terms' c (covered by `terms.md` 4.2b step 4); commitments and payouts other than the distribution (no second build yet, #508's oracle). **The receipt floor** (`terms.md` 4.2b) guarantees that step 3 never fails on the import's minimum for terms the member joined under.
+
 ## 14. Not specified yet
 
 These sections replace draft 2 text that review 2 found wrong or incomplete. Nobody should build from the old text. Section 14.2 is now specified elsewhere (SL2-B9 spec pass, 2026-12-12); it stays here so that its number holds.
 
-### 14.1 The leaf change (to be specified with 1.1.0 sales)
+### 14.1 The leaf change (to be specified with the sales of the receiving-room phase of 1.0)
 
 [MILESTONE-ONLY] MT-20, No liquidity sales; receiving room fixed for the factory's life. Here: the withdrawn leaf-change tier; no sale round exists. Real 1.0: liquidity sales in K > 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15). Designed: `docs/full-scope/02-liquidity-sales.md` 4.
 
-Draft 2's tier "Leaf change" (channel states on the new output, then the new leaf transaction) is withdrawn. It described the imported K = 1 leaf advance, which only moves the channel and makes it smaller by the fee [C: `src/factory.c:2769-2782`]. Owner decision 5 instead has every 1.1.0 sale spend only the spare liquidity into a new channel and the remaining stock, with existing channels never moving. The tiers for that operation, and its own hazards (the second-spend guard on the shared stock; the stale-chain penalty firing on honest exits), are to be specified with sales. `safety-rule.md` section 4.2 lists the requirements.
+Draft 2's tier "Leaf change" (channel states on the new output, then the new leaf transaction) is withdrawn. It described the imported K = 1 leaf advance, which only moves the channel and makes it smaller by the fee [C: `src/factory.c:2769-2782`]. Owner decision 5 instead has every sale (the receiving-room phase of 1.0) spend only the spare liquidity into a new channel and the remaining stock, with existing channels never moving. The tiers for that operation, and its own hazards (the second-spend guard on the shared stock; the stale-chain penalty firing on honest exits), are to be specified with sales. `safety-rule.md` section 4.2 lists the requirements.
 
 ### 14.2 Channel commitments inside rounds
 

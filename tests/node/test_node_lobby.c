@@ -5914,7 +5914,8 @@ static void zd_gate_at(uint32_t seat)
         scripts[m][0] = 0x51; scripts[m][1] = 0x20;
         memcpy(scripts[m] + 2, parts[m + 1].factory_key + 1, 32);
     }
-    CHECK(gz_tree_params_profile(&s->lobby.m.terms, 3, GZ_TREE_PROFILE_D2, &prm) == GZ_TREE_P_OK);
+    /* a new design-2 proposal is spare rule 1 (B0-3): T1 at 3 members, R1(root) = 305,200 (terms.md 12 test 24) */
+    CHECK(gz_tree_params_rule(&s->lobby.m.terms, 3, GZ_TREE_PROFILE_D2, GZ_TREE_SPARE_RULE_1, &prm) == GZ_TREE_P_OK);
     memset(&pr, 0, sizeof pr);
     pr.purpose = 1;
     pr.participants = parts;
@@ -6855,6 +6856,34 @@ static void test_d2_design_check(void)
  * and, with no tip in this world, proposes nothing. A restart takes no new index and raises the floor from the journal even
  * when the allocator was rolled back; an allocator that gives an index below the floor is refused, so no index
  * is ever given twice. Kills payout-above-floor, payout-floor-load. */
+/* B9b (journal.md 8.3; d2-open.md 3.1 M-a): the guard record in the batch of node n's payout_index record of
+ * `index`: format 2 (its length), payout_high equal to `index`, and a counter above every guard record of an
+ * earlier batch. 1 if so. */
+static int payout_batch_guard(int n, uint32_t index)
+{
+    uint64_t before = 0;
+    for (size_t i = 0; i < N[n].n_batches; i++) {
+        const gz_record_t *pi = NULL, *g = NULL;
+        for (size_t k = 0; k < N[n].batches[i].n; k++) {
+            const gz_record_t *r = &N[n].batches[i].recs[k];
+            gz_bytes_t ix;
+            if (r->type == GZ_REC_PAYOUT_INDEX && gz_rec_find(r->bytes, 4, &ix) == 1 && ix.len == 4 &&
+                gz_get_u32(ix.data) == index)
+                pi = r;
+            if (r->type == GZ_RECORD_GUARD) g = r;
+        }
+        if (!pi) {
+            if (g && g->bytes.len >= 50) before = gz_get_u64(g->bytes.data + 40);
+            continue;
+        }
+        if (!g || g->bytes.len < 58) return 0;
+        size_t ne = gz_get_u16(g->bytes.data + 48);
+        return g->bytes.len == 58 + 8 * ne + 4 && gz_get_u32(g->bytes.data + 58 + 8 * ne) == index &&
+               gz_get_u64(g->bytes.data + 40) > before;
+    }
+    return 0;
+}
+
 static void test_d2_payout(void)
 {
     terms_t t, tb, ti;
@@ -6890,6 +6919,7 @@ static void test_d2_payout(void)
         CHECK(N[n].n->np.payout_next == exp + 1);
         CHECK(batch_with(n, pr, 2) && h_records_of(&N[n], GZ_REC_PAYOUT_INDEX) == 1);
         CHECK(said(n, 0, "payout-index scope=") == 1);
+        CHECK(payout_batch_guard(n, exp) && N[n].n->np.payout_high == exp);   /* B9b: payout_high in that batch */
     }
     /* the host's seats hold the three scripts */
     {
@@ -6924,6 +6954,7 @@ static void test_d2_payout(void)
     w_run(4000, 100);
     CHECK(slot(1, &tb) && slot(1, &tb)->lobby.m.payout_records == 1 && slot(1, &tb)->lobby.m.payout_index == 6);
     CHECK(member_ready(1, &tb) == 1 && N[1].n->np.payout_next == 7);
+    CHECK(payout_batch_guard(1, 6) && N[1].n->np.payout_high == 6);
     /* an INTERIM lobby: no take, no record */
     {
         int calls = PAY_CALLS[2];
@@ -6970,6 +7001,15 @@ static void test_d2_payout(void)
             CHECK(gz_ls_load_record(N[1].n, &r) == GZ_ERR_CORRUPT && N[1].n->np.payout_next == 7);
             gz_put_u32(b + off, GZ_LOBBY_PAYOUT_INDEX_END - 1);
             CHECK(gz_ls_load_record(N[1].n, &r) == GZ_OK && N[1].n->np.payout_next == GZ_LOBBY_PAYOUT_INDEX_END);
+            /* B9b: and payout_high with it, so the next guard written holds no less than the journal names */
+            CHECK(N[1].n->np.payout_high == GZ_LOBBY_PAYOUT_INDEX_END - 1);
+            /* a journal naming index 0 (no allocator of this program gives it, but the record allows it) still
+             * raises the floor past it, though payout_high 0 means none: 0 is never given again (kills
+             * payout-floor-load, which B9b's payout_high raise covers for every other index) */
+            N[1].n->np.payout_next = 0;
+            N[1].n->np.payout_high = 0;
+            gz_put_u32(b + off, 0);
+            CHECK(gz_ls_load_record(N[1].n, &r) == GZ_OK && N[1].n->np.payout_next == 1 && N[1].n->np.payout_high == 0);
         }
     }
     w_free(3);
@@ -8577,7 +8617,7 @@ typedef struct {
     uint16_t delay, max_htlcs, fwd;
     uint32_t feerate, force_by, stop;
     uint64_t in_flight, reserve;
-    uint8_t ladder[6];
+    uint8_t ladder[18];
     size_t ladder_len;
     int no_stop, with_pay, K_off;
 } ix_terms_t;
@@ -8642,11 +8682,14 @@ static void test_chan_open_terms(void)
         memset(&ok, 0, sizeof ok);
         ok.delay = 144;
         ok.feerate = 100;
-        ok.max_htlcs = 12;
+        ok.max_htlcs = 4;   /* 7.5 under the ladder profile: 4 each way */
         ok.in_flight = 1000500u * 1000u;
-        ok.ladder[0] = 1;
+        ok.ladder[0] = 4;   /* 10.3a: R_rungs 4 at 10, 20, 50, 200 sat/vB (sat/kvB on the wire) */
         gz_put_u32(ok.ladder + 1, 10000);
-        ok.ladder_len = 5;
+        gz_put_u32(ok.ladder + 5, 20000);
+        gz_put_u32(ok.ladder + 9, 50000);
+        gz_put_u32(ok.ladder + 13, 200000);
+        ok.ladder_len = 17;
         ok.fwd = fwd;
         ok.reserve = 0;
         ok.force_by = 7;
@@ -8658,12 +8701,14 @@ static void test_chan_open_terms(void)
         BAD(host ? "why=W" : "why=W_host", 0, 0, t->delay = 145);
         BAD("why=commit_feerate", 1, 0, t->feerate = 101);
         BAD("why=commit_feerate", 1, 0, t->feerate = 99);
-        BAD("why=max_accepted_htlcs", 0, 0, t->max_htlcs = 13);
+        BAD("why=max_accepted_htlcs", 0, 0, t->max_htlcs = 5);
         BAD("why=max_accepted_htlcs", 0, 0, t->max_htlcs = 0);
         BAD("why=in_flight", 0, 0, t->in_flight = 0);
         BAD("why=penalty_terms", 0, 0, t->ladder[0] = 2);
         BAD("why=penalty_terms", 0, 0, gz_put_u32(t->ladder + 1, 9999));
-        BAD("why=penalty_terms", 0, 0, t->ladder_len = 6);
+        BAD("why=penalty_terms", 0, 0, t->ladder_len = 18);
+        BAD("why=penalty_terms", 0, 0, (t->ladder[0] = 1, t->ladder_len = 5));   /* the one-rung profile's 5 bytes */
+        BAD("why=penalty_terms", 0, 0, gz_put_u32(t->ladder + 13, 100000));      /* a lower top rung */
         BAD("why=penalty_terms", 0, 1, gz_put_u32(t->ladder + 1, 20000));   /* the host's: equal to its own */
         BAD("why=fwd_delta", 1, 0, t->fwd = (uint16_t)(fwd - 1));
         BAD("why=reserve", 0, 0, t->reserve = 1);

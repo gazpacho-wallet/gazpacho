@@ -8,7 +8,7 @@ Draft 1, 2026-11-11. Built from section 8 of `docs/reviews/spec-review-2.md`, ed
 
 **What this is.** For each party that could harm a Gazpacho user: what it can do, which rule is meant to stop it, and what is not defended. It describes what the specifications say. It does not say the defences work. That needs the tests in `safety-rule.md` section 13 and `signing-round.md` section 16, none of which exist yet.
 
-**Scope.** A member and a host running Gazpacho as the specifications and `DESIGN.md` describe, in the first milestone: one member per leaf, no sales of receiving room, signet. Notes marked **1.0** say what changes when sales and shared leaves arrive.
+**Scope.** A member and a host running Gazpacho as the specifications and `DESIGN.md` describe, in the first milestone: one member per leaf, no sales of receiving room, signet. Notes marked **With sales** say what changes when sales and shared leaves arrive, in 1.0's receiving-room phase.
 
 Rule names: C1 to C13, C8a and H1 to H13 are in `safety-rule.md`, and H14 to H18 in `spec/exit.md` section 9 (listed in `safety-rule.md` section 10); R1 to R7 are its restore rules (section 9); S1 to S5 are the contribution rules of `signing-round.md` section 3. "SR" is `safety-rule.md`, "RD" is `signing-round.md`.
 
@@ -43,7 +43,7 @@ The host coordinates, co-signs everything, funds, relays every message and keeps
 | The same, after returning an old backup | R2 to R5: a restored node uses only new keys, and joins a creation only on a funding output that commits to one | Not yet tested (RD test 4b) |
 | Make the member sign an output before it holds its exit from it | C6, tiers | How this works for channel commitments is not specified yet (SR 4.3) |
 | A stale channel state on an old anchor | SR 4.1 rules 1 to 3; H4 | The channel engine is not specified yet |
-| An old layer state against an absent member | SR 4.1 rule 3; SR section 8 classifies the old state as harmless when its capacity covers the balance, which in the first milestone is always | The classification is reasoning from the code, not yet checked against the design posts or by test. **1.0:** a member above its coverage must win a one-step race |
+| An old layer state against an absent member | SR 4.1 rule 3; SR section 8 classifies the old state as harmless when its capacity covers the balance, which in the first milestone is always | The classification is reasoning from the code, not yet checked against the design posts or by test. **With sales:** a member above its coverage must win a one-step race |
 | A host-only timeout before the member can leave | C5, from the scripts | — |
 | An unknown spending path or a bad parameter | C1, C2, C5, C8 with the full parameter list (RD 4.1) | A defect in the parameter list itself |
 | A funding script that is not the participants' aggregate | C1 | — |
@@ -76,7 +76,7 @@ The host coordinates, co-signs everything, funds, relays every message and keeps
 | Make the host pay unbounded fees | H6, H7 | Fee levels are set by the market |
 | Make the host's commitment unrelayable with many small payments | H10 | The channel engine is not specified yet |
 | An old channel state against the host | Channel revocation; H4; **H14**: the host watches every member's channel output and answers a revoked member commitment by `penalty_send_by`, signing second-stage penalties as they appear (`spec/exit.md` 9.1) | The channel engine is not specified yet. A host down longer than the shortest revocation window of its members can lose to a breach |
-| An old layer state | The newer state wins within one step if the host watches | For channel states the duty is H14 (`spec/exit.md` 9.1); for 1.0's timed layers it is not written yet |
+| An old layer state | The newer state wins within one step if the host watches | For channel states the duty is H14 (`spec/exit.md` 9.1); for the timed layers of 1.0's receiving-room phase it is not written yet |
 | Leave on day one to disturb the others | — | Accepted; it costs the host fees |
 
 ### 2.3 Other members of the same factory
@@ -96,7 +96,7 @@ Public Electrum-style or explorer servers, or the user's own.
 | Attack | Stopped by | Not stopped, or gap |
 |---|---|---|
 | A fake confirmation of the funding | Header checks; two servers compared (Slice 1's chain port) | The burial depth is not yet chosen |
-| Hiding the kickoff or an old state | Several sources; the maximum safe absence shown to the user (SR section 7) | Beyond the safe absence (accepted). **1.0:** under a day for a member above coverage under a timed layer |
+| Hiding the kickoff or an old state | Several sources; the maximum safe absence shown to the user (SR section 7) | Beyond the safe absence (accepted). **With sales:** under a day for a member above coverage under a timed layer |
 | Hiding new blocks, a stale tip, or going silent, so the exit starts late | The exit's tip estimate has a **clock floor**: it advances at an assumed two blocks per ten minutes whenever no new block is seen, so hidden blocks, silent servers or offline-by-choice make the exit start early, never late; a claim counts only if a second server reaches it or its headers were checked, so one lying server cannot start an exit either (`spec/exit.md` 4.5) | A full eclipse also stops the member's broadcasts; one broadcast-only route independent of the view's servers is recommended, not guaranteed (`spec/exit.md` 4.5, open point 15) |
 | Hiding or delaying the member's own broadcast | Several servers | Package submission was not available on the public Electrum servers found (`docs/research/channel-groundwork.md`, 1.9) |
 | False fee rates, so the member underpays | — | Not addressed |
@@ -207,12 +207,12 @@ Optech (newsletter 273) wrote that the mitigations make the attack less practica
 - Theft of unlocked keys.
 - Relay rules that obstruct pre-signed transactions.
 - Bugs in the imported tree builder.
-- A reorganisation of the funding after it was buried, or (1.0) of a leaf link.
+- A reorganisation of the funding after it was buried, or (with sales) of a leaf link.
 - The host's view of all payments and of members' network addresses, which also links a person's lobbies with that host despite fresh per-lobby keys (until Tor, 2.8).
 - Chain-server operators linking all members of one factory, and the host, by network address (until Tor, the user's own server, or block-based watching, 2.8).
 - Withheld results and withheld closes, which force the member to exit at its own cost.
 - Factories joined after an old backup, whose keys may be lost without the guard record (R7).
-- For 1.0 members above their coverage: losing a one-step race in a timed layer.
+- With sales, for members above their coverage: losing a one-step race in a timed layer.
 - For every member below a timed layer: a channel engine that fails to keep an old anchor current.
 - A wallet left locked past `unlock_by` with a factory balance: the locked watcher publishes the tree path but not the member's commitment, and after H_leaf a dishonest host takes the balance (`safety-rule.md` 11; `spec/exit.md` 5.6).
 - A locked wallet with no watch-and-exit bundle ("maximum privacy", no OS key store, or Slice 1): nothing is published while locked.

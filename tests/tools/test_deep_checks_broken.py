@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""Test that a mutation runner which runs no mutant fails loudly
+(tools/deep-checks.py; job storagefix).
+
+    python3 -I tests/tools/test_deep_checks_broken.py
+
+From 2026-12-09 to 2026-12-17 tools/mutate-storage.py could not link its
+unmutated baseline (its hand-kept source list lacked sc_bundle.c). Its four
+nightly shards were red, but the nightly run had many other red shards and
+the summary job stayed green, so no storage mutant ran for a week unnoticed.
+
+1. broken_runner() knows every mutation tool's "the unmutated code fails"
+   line, and none of the lines a working run prints.
+2. mutate() on a stand-in tool: a failed baseline gives status "broken" with
+   the tool's line as the note, and exit 1; surviving mutants give
+   "survivors" (exit 3); a mutant that does not apply gives "failed", not
+   "broken"; a clean run gives "ok". A tool whose list cannot be read, or
+   that crashes before naming any mutant, gives "broken" too (nothing ran);
+   a crash after a mutant ran gives "failed".
+3. summary: a broken shard is named at the top, as a GitHub error
+   annotation, and the summary exits 1; without one it exits 0.
+4. tools/mutate-storage.py takes the library's sources and fuzz targets from
+   ports/storage/crypto/CMakeLists.txt: on this tree, exactly the sc_*.c
+   files of the folder and the fuzz_sc_*.c files of its tests (so a new
+   source cannot be left out again); on a throwaway tree, a source added to
+   GZ_SC_SOURCES is built; a missing file or an unreadable list stops it
+   with a FAIL line that broken_runner() recognises.
+5. The storage list's triage lines ("# equivalent NAME: why", "# untested
+   NAME: why"): parsed up to the colon; none names a missing mutant; deep-
+   checks counts a triaged survivor as neither a survivor nor a problem, and
+   an orphaned triage line as a problem.
+Standard library only; nothing is built and GitHub is not called.
+"""
+import contextlib
+import glob
+import importlib.util
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+failures = []
+
+
+def check(cond, what):
+    print(("ok   " if cond else "FAIL ") + what)
+    if not cond:
+        failures.append(what)
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+dc = load("deep_checks_b", os.path.join(ROOT, "tools", "deep-checks.py"))
+ms = load("mutate_storage_b", os.path.join(ROOT, "tools", "mutate-storage.py"))
+
+# --- 1. the tools' baseline lines --------------------------------------------------
+BROKEN_LINES = [
+    "FAIL: the unmutated code does not pass (compile): /usr/bin/ld: undefined reference to `gz_sc_bundle_open'",
+    "FAIL: the unmutated tests do not build",
+    "FAIL: the unmutated tests fail: a, b",
+    "the unmutated tests fail; fix them first:",
+    "the unmutated build fails: x",
+    "BASELINE FAILS: library build",
+    "the unmutated tree does not build:",
+    "the unmutated tree fails test test_x:",
+    "baseline build failed:",
+    "baseline: test test_tree fails without any mutant",
+    "the unmutated journal does not pass: x",
+    "FAILED before the run: configure failed",
+    "FAIL: cannot read the library's sources (GZ_SC_SOURCES) from x",
+    "baseline: test_lobby_vectors does not link",
+    "baseline: core/lobby does not build",
+    "baseline: test vectors (test_lobby_vectors) fails on the unmutated engine: 1",
+]
+OK_LINES = [
+    "baseline: every test passes on the unmutated engine",
+    "baseline passes",
+    "KILLED   info_separator                     vectors: 0000",
+    "SURVIVED some_mutant",
+    "INVALID  m1                                 OLD occurs 0 times",
+    "COMPILE  m2                                 x.c:1: error",
+    "207 mutants: 200 killed, 7 survived, 0 did not compile, 0 invalid",
+]
+for line in BROKEN_LINES:
+    got = dc.broken_runner("start\n" + line + "\nmore\n")
+    check(got == line[:300], "a broken runner: %r" % line[:60])
+for line in OK_LINES:
+    check(dc.broken_runner("start\n" + line + "\n") is None, "not a broken runner: %r" % line[:60])
+check(dc.broken_runner("FAIL: the unmutated code does not pass (compile): x") is not None,
+      "a broken line with no newline after it")
+# The text each tool really prints for a failed baseline is one of these lines.
+for path, needle in [("tools/mutate-storage.py", "FAIL: the unmutated code does not pass"),
+                     ("tools/mutate-net.py", "BASELINE FAILS: "), ("tools/mutate-tree.py", "baseline build failed:"),
+                     ("tools/mutate-node.py", "the unmutated tree does not build:"),
+                     ("tools/mutate-onion.py", "the unmutated tree fails "),
+                     ("tools/mutate-api.py", "the unmutated tests fail; fix them first"),
+                     ("tools/mutate-lock.py", "the unmutated build fails: "),
+                     ("tests/journal/mutate.py", "the unmutated journal does not pass: "),
+                     ("tools/lobby-mutate.py", "does not link"), ("tools/lobby-mutate.py", "fails on the unmutated")]:
+    with open(os.path.join(ROOT, path)) as f:
+        check(needle in f.read(), "%s still prints %r" % (path, needle))
+
+
+# --- 2. mutate() on a stand-in tool ------------------------------------------------
+FAKE = r'''import os, sys
+mode = os.environ["FAKE_MODE"]
+names = sys.argv[2:]
+if mode == "baseline":
+    print("FAIL: the unmutated code does not pass (compile): undefined reference to `gz_sc_bundle_open'")
+    sys.exit(1)
+if mode == "crash":
+    print("Traceback (most recent call last):\nsubprocess.CalledProcessError: gcc returned 1")
+    sys.exit(1)
+if mode == "crash-after":
+    print("KILLED   %s" % names[0])
+    print("Traceback (most recent call last):\nsubprocess.CalledProcessError: gcc returned 1")
+    sys.exit(1)
+if mode == "invalid":
+    print("INVALID  %s OLD occurs 0 times" % names[0])
+    sys.exit(1)
+for n in names:
+    print(("SURVIVED %s" if mode == "survive" and n == "m2" else "KILLED   %s") % n)
+sys.exit(0)
+'''
+
+
+RUN_MUTATE = r'''import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("dc", sys.argv[1])
+dc = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(dc)
+dc.TOOLS.update(json.loads(sys.argv[2]))
+sys.exit(dc.cmd_mutate(sys.argv[3:]))
+'''
+FAKE_TOOLS = {"fake": dict(script="tools/fake.py", list="fake/mutants.txt", sep="\t", base="", esc="nt", shards=1,
+                           prep=None, cmd=["{src}"], survivor=r"^SURVIVED\s+(\S+)")}
+FAKE_TOOLS["fake-nolist"] = dict(FAKE_TOOLS["fake"], list="fake/none.txt")
+
+
+def run_mutate(src, tmp, mode, tool="fake"):
+    """deep-checks.py mutate on a stand-in tool, in a child process (its
+    output pump writes to the real stdout)."""
+    out = os.path.join(tmp, "out-%s-%s" % (tool, mode))
+    env = dict(os.environ, FAKE_MODE=mode, RUNNER_TEMP=os.path.join(tmp, "runner"))
+    p = subprocess.run([sys.executable, "-I", "-c", RUN_MUTATE, os.path.join(ROOT, "tools", "deep-checks.py"),
+                        json.dumps(FAKE_TOOLS), src, tool, "0", "1", out, "--budget", "5"],
+                       capture_output=True, text=True, env=env)
+    with open(os.path.join(out, "result.json")) as f:
+        return p.returncode, json.load(f), out
+
+tmp = tempfile.mkdtemp(prefix="gz-dc-broken-")
+try:
+    src = os.path.join(tmp, "src")
+    os.makedirs(os.path.join(src, "tools"))
+    os.makedirs(os.path.join(src, "fake"))
+    os.makedirs(os.path.join(tmp, "runner"))
+    with open(os.path.join(src, "tools", "fake.py"), "w") as f:
+        f.write(FAKE)
+    with open(os.path.join(src, "fake", "mutants.txt"), "w") as f:
+        f.write("m1\tx.c\ta\tb\nm2\tx.c\tc\td\n")
+
+    rc, r, out_broken = run_mutate(src, tmp, "baseline")
+    check(r["status"] == "broken" and rc == 1, "a failed baseline: status broken, exit 1 (got %s, %s)" %
+          (r["status"], rc))
+    check("gz_sc_bundle_open" in r.get("note", "") and r["note"].startswith("the runner ran no mutant: "),
+          "its note names the runner and the tool's line: %r" % r.get("note", "")[:80])
+    check(r["survivors"] == 0, "a broken runner reports no survivors")
+    rc, r, out_surv = run_mutate(src, tmp, "survive")
+    check(r["status"] == "survivors" and rc == dc.SURVIVORS_ONLY and r["survivors"] == 1,
+          "a surviving mutant: status survivors, exit 3, one survivor (got %s, %s)" % (r["status"], rc))
+    with open(os.path.join(out_surv, "survivors.txt")) as f:
+        check(f.read() == "fake\tm2\n", "the survivor is m2")
+    rc, r, out_invalid = run_mutate(src, tmp, "invalid")
+    check(r["status"] == "failed" and rc == 1, "a mutant that does not apply: failed, not broken (got %s)" %
+          r["status"])
+    rc, r, _ = run_mutate(src, tmp, "crash")
+    check(r["status"] == "broken" and "crashed before any mutant: subprocess.CalledProcessError" in r.get("note", ""),
+          "a crash before any mutant: broken (got %s, %r)" % (r["status"], r.get("note", "")[:70]))
+    rc, r, _ = run_mutate(src, tmp, "crash-after")
+    check(r["status"] == "failed" and rc == 1, "a crash after a mutant ran: failed, not broken (got %s)" % r["status"])
+    rc, r, out_ok = run_mutate(src, tmp, "ok")
+    check(r["status"] == "ok" and rc == 0 and r["mutants"] == 2, "a clean run: ok, both mutants (got %s)" %
+          r["status"])
+    rc, r, out_nolist = run_mutate(src, tmp, "ok", tool="fake-nolist")
+    check(r["status"] == "broken" and rc == 1 and "FAILED before the run" in r.get("note", ""),
+          "an unreadable list: broken (got %s, %r)" % (r["status"], r.get("note", "")[:60]))
+
+    # --- 3. the summary ----------------------------------------------------------------
+    def summary(dirs, name):
+        res = os.path.join(tmp, "res-" + name)
+        for d in dirs:
+            shutil.copytree(d, os.path.join(res, "deep-mutation-" + os.path.basename(d)))
+        o = os.path.join(tmp, "sum-" + name)
+        p = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "deep-checks.py"), "summary", res, o],
+                           capture_output=True, text=True, env=dict(os.environ, GITHUB_STEP_SUMMARY=""))
+        with open(os.path.join(o, "summary.md")) as f:
+            return p.returncode, p.stdout, f.read()
+
+    rc, stdout, md = summary([out_broken, out_surv, out_ok], "broken")
+    check(rc == 1, "a broken shard fails the summary (exit %d)" % rc)
+    head = md.split("\n")
+    check(head[2].startswith("**BROKEN RUNNERS: fake ran no mutant at all.**"),
+          "the broken runner is the summary's first line: %r" % head[2][:70])
+    check("::error title=broken mutation runner fake::" in stdout, "and an error annotation")
+    check("1 of them broken runners" in md, "the headline counts it")
+    rc, stdout, md = summary([out_surv, out_ok, out_invalid], "fine")
+    check(rc == 0 and "BROKEN" not in md and "::error" not in stdout,
+          "survivors and a failed shard alone: no broken runner, exit 0 (exit %d)" % rc)
+    rc, stdout, md = summary([out_nolist], "nolist")
+    check(rc == 1 and "fake-nolist" in md.split("\n")[2], "an unreadable list is named as broken too")
+
+    # --- 4. mutate-storage.py reads the build's lists --------------------------------
+    crypto = os.path.join(ROOT, "ports", "storage", "crypto")
+    lib, fuzz = ms.from_cmake(crypto)
+    on_disk = sorted(os.path.basename(p) for p in glob.glob(os.path.join(crypto, "sc_*.c")))
+    check(sorted(lib) == on_disk, "the library is every sc_*.c of the folder: %s" % " ".join(lib))
+    check("sc_bundle.c" in lib, "sc_bundle.c (the file the old list missed) is in it")
+    fz = sorted(os.path.basename(p)[5:-2] for p in glob.glob(os.path.join(crypto, "tests", "fuzz_sc_*.c")))
+    check(sorted(fuzz) == fz, "the fuzz targets are every tests/fuzz_sc_*.c: %s" % " ".join(fuzz))
+
+    cdir = os.path.join(tmp, "crypto")
+    os.makedirs(os.path.join(cdir, "tests"))
+    for n in ("sc_a.c", "sc_b.c", "sc_new.c", "tests/fuzz_sc_x.c"):
+        open(os.path.join(cdir, n), "w").close()
+
+    def cmake(text):
+        with open(os.path.join(cdir, "CMakeLists.txt"), "w") as f:
+            f.write(text)
+        buf = io.StringIO()
+        try:
+            with contextlib.redirect_stdout(buf):
+                return ms.from_cmake(cdir)
+        except SystemExit as e:
+            return str(e.code)
+
+    good = ("# set(GZ_SC_SOURCES sc_old.c)\nset(GZ_SC_SOURCES sc_a.c sc_b.c\n  sc_new.c)  # sc_c.c\n"
+            "foreach(f sc_x)\n  if(GZ_LIBFUZZER)\n  endif()\nendforeach()\n")
+    check(cmake(good) == (["sc_a.c", "sc_b.c", "sc_new.c"], ["sc_x"]),
+          "a source added to GZ_SC_SOURCES is built, comments ignored: %r" % (cmake(good),))
+    bad = cmake(good.replace("sc_new.c)", "sc_gone.c)"))
+    check(isinstance(bad, str) and bad.startswith("FAIL: ") and "sc_gone.c" in bad and dc.broken_runner(bad),
+          "a source that does not exist: a FAIL line, a broken runner: %r" % (bad,))
+    bad = cmake(good.replace("GZ_SC_SOURCES", "GZ_SC_SRCS"))
+    check(isinstance(bad, str) and dc.broken_runner(bad) is not None, "no GZ_SC_SOURCES: a broken runner: %r" % (bad,))
+    bad = cmake(good.replace("foreach(f sc_x)", "foreach(g sc_x)"))
+    check(isinstance(bad, str) and dc.broken_runner(bad) is not None, "no fuzz loop: a broken runner: %r" % (bad,))
+
+    # --- 5. the storage list's triage lines -------------------------------------------
+    with open(os.path.join(cdir, "tests", "mutants.txt"), "w") as f:
+        f.write("# equivalent m_eq: libsodium's bound is above ours\n# untested m_un (review): why\n"
+                "# untested m_ok: no allocator fault injection\n# a comment: not triage\n"
+                "m_eq\tsc_a.c\tx\ty\nm_ok\tsc_a.c\tx\tz\n")
+    tri = ms.triage(cdir)
+    check(tri == {"m_eq": "equivalent: libsodium's bound is above ours",
+                  "m_ok": "untested: no allocator fault injection"},
+          "triage lines: the name ends at the colon, a name with a space is not one: %r" % (tri,))
+    real = ms.triage(crypto)
+    names = {m[0] for m in ms.load(crypto)}
+    check(not [n for n in real if n not in names], "no triage line of the storage list names a missing mutant: %s" %
+          " ".join(n for n in real if n not in names))
+    check(not dc.PROBLEMS.search("TRIAGED  ceiling_memlimit                   equivalent: x\n") and
+          not dc.re.search(dc.TOOLS["storage"]["survivor"], "TRIAGED  ceiling_memlimit  equivalent: x", dc.re.M),
+          "a triaged survivor is neither a problem nor a survivor to deep-checks")
+    check(dc.PROBLEMS.search("ORPHAN   gone (a triage line with no such mutant)\n") is not None,
+          "an orphaned triage line is a problem to deep-checks")
+finally:
+    shutil.rmtree(tmp, ignore_errors=True)
+
+print("%d failures" % len(failures))
+sys.exit(1 if failures else 0)

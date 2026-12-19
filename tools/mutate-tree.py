@@ -25,7 +25,7 @@ import time
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
 import mutant_lists  # noqa: E402
 
-TARGETS = ["test_tree_terms", "test_tree_exit", "test_tree_build", "test_tree_checks", "test_tree_d2", "test_tree_gate", "tree_model_driver",
+TARGETS = ["test_tree_terms", "test_tree_exit", "test_tree_build", "test_tree_checks", "test_tree_d2", "test_tree_r1", "test_tree_gate", "tree_model_driver",
            "fuzz_tree_terms", "fuzz_tree_tx", "gazpacho_tree"]
 
 
@@ -37,6 +37,7 @@ def tests(src, build):
         ("build", [os.path.join(t, "test_tree_build"), os.path.join(src, "tests/reference/tree-from-terms-txids.txt")]),
         ("checks", [os.path.join(t, "test_tree_checks")]),
         ("d2", [os.path.join(t, "test_tree_d2")]),
+        ("r1", [os.path.join(t, "test_tree_r1")]),
         ("gate", [os.path.join(t, "test_tree_gate")]),
         ("model", [sys.executable, "-I", os.path.join(src, "tests/tree/model_check.py"), os.path.join(t, "tree_model_driver"),
                    os.path.join(src, "tools/spec-vectors.py"), "500", "7"]),

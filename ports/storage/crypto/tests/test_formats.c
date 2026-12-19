@@ -385,7 +385,7 @@ static void journal_fields(void)
 
     /* The guard file: every byte, and the contents' strict lengths. */
     gz_sc_epoch_t ep[2] = {{0, 4}, {77, 1}};
-    gz_sc_guard_t g = {5, 2, ep, 3}, g2;
+    gz_sc_guard_t g = {.counter = 5, .n_epochs = 2, .epochs = ep, .rounds_started = 3}, g2;
     uint8_t gb[200], gbad[200];
     size_t gn;
     CHECK_ERR(gz_sc_guard_seal(v, &g, gb, sizeof gb, &gn), GZ_SC_OK);
@@ -393,6 +393,7 @@ static void journal_fields(void)
     CHECK_ERR(gz_sc_guard_seal(v, &g, gb, sizeof gb, &gn), GZ_SC_OK);
     CHECK_ERR(gz_sc_guard_open(v, gb, gn, &g2), GZ_SC_OK);
     CHECK(g2.n_epochs == 2 && g2.epochs[1].epoch == 77 && g2.counter == 5 && g2.rounds_started == 3);
+    CHECK(gb[8] == 2 && g2.format == 2 && g2.payout_high == 0); /* every writer writes format 2 (B9b) */
     gz_sc_guard_clear(&g2);
     fails = 0;
     for (size_t i = 0; i < gn; i++) {
@@ -403,11 +404,78 @@ static void journal_fields(void)
         gz_sc_guard_clear(&g2);
     }
     CHECK(fails == 0);
-    uint8_t c[34];
+    uint8_t c[40] = {0};
     size_t cl;
     CHECK_ERR(gz_sc_guard_contents(&g, c, sizeof c, &cl), GZ_SC_OK);
+    CHECK(cl == 38);
     CHECK_ERR(gz_sc_guard_parse(c, cl - 1, &g2), GZ_SC_DAMAGED);
     CHECK_ERR(gz_sc_guard_parse(c, 17, &g2), GZ_SC_DAMAGED);
+    CHECK_ERR(gz_sc_guard_parse(c, 35, &g2), GZ_SC_DAMAGED); /* 35: neither format's length */
+    CHECK_ERR(gz_sc_guard_parse(c, 39, &g2), GZ_SC_DAMAGED); /* longer than format 2's */
+    /* B9b (10.1 format 2): payout_high survives seal and open, byte for byte at the end of the contents; the
+     * format 1 contents (the first 34 bytes) read it as 0. */
+    g.payout_high = 0x01020304u;
+    CHECK_ERR(gz_sc_guard_contents(&g, c, sizeof c, &cl), GZ_SC_OK);
+    CHECK(cl == 38 && c[34] == 1 && c[35] == 2 && c[36] == 3 && c[37] == 4);
+    CHECK_ERR(gz_sc_guard_parse(c, 38, &g2), GZ_SC_OK);
+    CHECK(g2.format == 2 && g2.payout_high == 0x01020304u && g2.rounds_started == 3);
+    gz_sc_guard_clear(&g2);
+    CHECK_ERR(gz_sc_guard_parse(c, 34, &g2), GZ_SC_OK);
+    CHECK(g2.format == 1 && g2.payout_high == 0 && g2.rounds_started == 3 && g2.counter == 5);
+    gz_sc_guard_clear(&g2);
+    CHECK_ERR(gz_sc_guard_seal(v, &g, gb, sizeof gb, &gn), GZ_SC_OK);
+    CHECK_ERR(gz_sc_guard_open(v, gb, gn, &g2), GZ_SC_OK);
+    CHECK(g2.format == 2 && g2.payout_high == 0x01020304u && g2.counter == 5);
+    gz_sc_guard_clear(&g2);
+    {
+        /* The format byte and the contents' length must agree: format 1 sealed contents under a 2, or the
+         * reverse, are damaged; a format 3 file (channels, not built) is not this format. */
+        gz_sc_guard_t g1 = g;
+        uint8_t gx[200];
+        size_t gxn;
+        g1.format = 1;
+        CHECK_ERR(gz_sc_guard_seal(v, &g1, gx, sizeof gx, &gxn), GZ_SC_OK);
+        CHECK(gx[8] == 1 && gxn == gn - 4);
+        CHECK_ERR(gz_sc_guard_open(v, gx, gxn, &g2), GZ_SC_OK);
+        CHECK(g2.format == 1 && g2.payout_high == 0);
+        gz_sc_guard_clear(&g2);
+        gx[8] = 2; /* the head is the seal's associated data: a changed byte never opens */
+        CHECK_ERR(gz_sc_guard_open(v, gx, gxn, &g2), GZ_SC_DAMAGED);
+        memcpy(gx, gb, gn);
+        gx[8] = 3;
+        CHECK_ERR(gz_sc_guard_open(v, gx, gn, &g2), GZ_SC_NOT_THIS_FORMAT);
+        /* rev286a L-2: a writer that is itself wrong, sealing under its true key a head that says 1 over
+         * contents of format 2's length (and 2 over format 1's): the seal opens, the check after it refuses */
+        for (int say = 1; say <= 2; say++) {
+            sc_keypair_t kg = {NULL};
+            uint8_t cx[40];
+            size_t cxn;
+            g1.format = say == 1 ? 2 : 1;
+            CHECK_ERR(gz_sc_guard_contents(&g1, cx, sizeof cx, &cxn), GZ_SC_OK);
+            CHECK(cxn == (say == 1 ? 38u : 34u));
+            sodium_mprotect_readonly(v->seed);
+            CHECK_ERR(sc_keys(v->seed, 64, "guard", v->chain, 32, &kg), GZ_SC_OK);
+            sodium_mprotect_noaccess(v->seed);
+            memcpy(gx, gb, GZ_SC_GUARD_HEAD);
+            gx[8] = (uint8_t)say;
+            CHECK_ERR(sc_seal(&kg, cx, cxn, gx, GZ_SC_GUARD_HEAD, gx + GZ_SC_GUARD_HEAD), GZ_SC_OK);
+            sc_keys_free(&kg);
+            CHECK_ERR(gz_sc_guard_open(v, gx, GZ_SC_GUARD_HEAD + 40 + cxn, &g2), GZ_SC_DAMAGED);
+            CHECK(g2.n_epochs == 0 && g2.epochs == NULL && g2.counter == 0);   /* nothing of it is kept */
+            /* the same contents under their own format's byte open */
+            gx[8] = (uint8_t)(say == 1 ? 2 : 1);
+            sodium_mprotect_readonly(v->seed);
+            CHECK_ERR(sc_keys(v->seed, 64, "guard", v->chain, 32, &kg), GZ_SC_OK);
+            sodium_mprotect_noaccess(v->seed);
+            CHECK_ERR(sc_seal(&kg, cx, cxn, gx, GZ_SC_GUARD_HEAD, gx + GZ_SC_GUARD_HEAD), GZ_SC_OK);
+            sc_keys_free(&kg);
+            CHECK_ERR(gz_sc_guard_open(v, gx, GZ_SC_GUARD_HEAD + 40 + cxn, &g2), GZ_SC_OK);
+            CHECK(g2.format == gx[8] && g2.counter == 5);
+            gz_sc_guard_clear(&g2);
+        }
+    }
+    g.payout_high = 0;
+    CHECK_ERR(gz_sc_guard_contents(&g, c, sizeof c, &cl), GZ_SC_OK);
     c[9] = 3;
     CHECK_ERR(gz_sc_guard_parse(c, cl, &g2), GZ_SC_DAMAGED);
     memcpy(gbad, gb, gn);

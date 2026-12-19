@@ -4,6 +4,7 @@
  * payment's end. Built on tentative owner decisions (2026-12-07); to be
  * compared with the owner's final answers. */
 #include "pay_internal.h"
+#include "gazpacho/payment_ext.h"
 
 static gz_pay_outp_t *by_request(gz_pay_t *p, const uint8_t req[GZ_PAY_REQ_LEN])
 {
@@ -88,6 +89,7 @@ static uint64_t can_send(const gz_che_t *e)
 static int build_onion(gz_pay_t *p, const gz_pay_outp_t *o, uint8_t onion[GZ_PAY_ONION_LEN])
 {
     gz_pay_hop_t h1, h2;
+    if (o->ext) return pay_ext_member_onion(p, o, onion);   /* Part 2: one hop to the host (PW-6) */
     memset(&h1, 0, sizeof h1);
     memset(&h2, 0, sizeof h2);
     h1.amt_msat = o->amt_out_msat;
@@ -162,6 +164,9 @@ static uint8_t checks(const gz_pay_t *p, const gz_pay_chan_t *c, const gz_pay_in
     else if (inv->amount_msat < 1000u * c->payment_min_sat) w = GZ_PAY_WHY_BELOW_PAYMENT_MIN;
     else if (inv->amount_msat > 1000u * c->payment_max_sat) w = GZ_PAY_WHY_ABOVE_PAYMENT_MAX;
     else if (amt_in > can_send(c->e)) w = GZ_PAY_WHY_NOT_ENOUGH_BALANCE;
+    /* 7.5: 4 pending each way (the ladder profile, 10.3a); refused before
+     * anything is saved, never by the channel engine after it */
+    else if (gz_che_pending_way(c->e, GZ_CH_SIDE_MEMBER) >= GZ_CHE_MAX_EACH_WAY) w = GZ_PAY_WHY_TOO_MANY_PENDING;
     /* h_in ≤ tip + CLTV_MAX */
     else if ((uint64_t)in_delta + GZ_PAY_PAD >= GZ_PAY_CLTV_MAX || inv->c > GZ_PAY_CLTV_MAX - in_delta - GZ_PAY_PAD)
         w = GZ_PAY_WHY_NOT_AN_INVOICE;
@@ -317,6 +322,7 @@ void pay_payer_step(gz_pay_t *p, gz_pay_out_t *out)
             } else {
                 o->state = GZ_PAY_OUT_FAILED;
                 o->why = reason(o->fail_code);
+                if (o->ext) o->why = pay_ext_reason(p, o);   /* PW-22 */
             }
             pay_save(p, out, o->ch, GZ_PAY_REC_PAYMENT);
             continue;
@@ -330,6 +336,8 @@ void pay_payer_step(gz_pay_t *p, gz_pay_out_t *out)
             w = GZ_PAY_WHY_TOO_CLOSE_TO_END;
         else if (GZ_PAY_RULE(GZ_PAY_RULE_FWD_ID) && o->readded)
             w = GZ_PAY_WHY_FAILED;   /* forgotten twice: re-added once only */
+        else if (o->ext && p->now + GZ_PW_MEMBER_MARGIN_S >= o->q.quote_expiry)
+            w = GZ_PW_WHY_QUOTE_EXPIRED;   /* payment.md 25: a quote past its expiry is not re-added */
         else if (!build_onion(p, o, o->onion))
             w = GZ_PAY_WHY_FAILED;
         else if (!add(p, o, out, &ce))

@@ -242,6 +242,12 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_pay_live
     COMMAND ${GZP_PY} ${GZP_T}/pay_live.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/pay_live)
   set_tests_properties(program_pay_live PROPERTIES TIMEOUT 300)
+  # Job invslots (#300's LP-2; payment.md PM-3a): a member receives more payments than its invoice table holds,
+  # each new invoice taking the oldest paid one's slot and withdrawing its object, across the payee's and the
+  # host's restarts; a late duplicate of a taken invoice is not credited.
+  add_test(NAME program_pay_slots
+    COMMAND ${GZP_PY} ${GZP_T}/pay_slots.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/pay_slots)
+  set_tests_properties(program_pay_slots PROPERTIES TIMEOUT 300)
   # spec/exit.md C-9 (register row 232): payments stop when a Live funding is reorganised out, across a restart,
   # resume once it is buried again, and stop for good when it is void, with the amount lost.
   add_test(NAME program_pay_reorg
@@ -435,6 +441,14 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_locked_regtest
     COMMAND ${GZP_PY} ${GZP_T}/locked_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/locked_regtest)
   set_tests_properties(program_locked_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  # SL2-B6c, the ladder profile: the same breach against a market (blocks take nothing below it),
+  # member locked: the rung the market lets through is mined exactly at its lock, never before,
+  # the member paid that rung's swept value less its fee; "40late": a watcher started 100 blocks late.
+  foreach(m 5 15 40 150 40late)
+    add_test(NAME program_locked_regtest_m${m}
+      COMMAND ${GZP_PY} ${GZP_T}/locked_regtest.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/locked_regtest_m${m} ${m})
+    set_tests_properties(program_locked_regtest_m${m} PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+  endforeach()
   # Slice 1.5 plan, the cases on regtest that need no program switch (S13: a member's chain
   # servers lie about the funding, or one of two hides it); the others join as their pieces land.
   add_test(NAME program_slice15

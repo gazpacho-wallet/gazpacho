@@ -155,7 +155,9 @@
  * storage reads them (journal.md section 8.3), "GZGUARD1", the chain (32),
  * the counter (u64), the number of epochs (u16), per epoch its number and
  * highest index (u32, u32; oldest first, the current one last; the newest 16
- * at most), rounds started (u64). */
+ * at most), rounds started (u64), and, in format 2 (B9b), payout_high (u32): the highest payout index ever
+ * handed out. A record that ends after rounds started is format 1 and reads payout_high as 0; the node writes
+ * format 2. */
 #define GZ_RECORD_KEY_EPOCH 0x00040002u
 #define GZ_RECORD_KEY_INDEX 0x00040004u
 #define GZ_RECORD_RESTORED  0x00040006u
@@ -343,10 +345,17 @@ typedef struct {
      * a design-2 lobby, from the wallet's receive allocator, the program's. `floor` is one past the highest
      * payout index the journal records (the node's count): the allocator gives nothing below it, raises and
      * keeps its mark before it answers, and never gives the index again. 1 with *index and the BIP 86 output
-     * script at it, or 0 (none now: no ready is made). NULL: no design-2 lobby is readied for. The guard's
-     * payout_high is not written yet (the guard's format 1; D-b91-2). */
+     * script at it, or 0 (none now: no ready is made). NULL: no design-2 lobby is readied for. The floor is
+     * also above the guard's payout_high, which the node saves in the batch of every payout_index record
+     * (B9b; journal.md 8.3), so a restore from an older backup never gives an index twice. */
     int (*payout_take)(void *ctx, uint32_t floor, uint32_t *index, uint8_t script[34]);
     void *payout_ctx;
+    /* B9b, rev286a M-1 (exit.md 3.4; storage-encryption.md 10.5): told once per start, at the node part's
+     * resume (after the load and any restore batch, before any engine resumes), the payout floor: one past
+     * every payout index the journal records and the guard's payout_high. The program gives its receive
+     * allocator no index below it and reads the receive chain to it plus the gap. NULL: not told. */
+    void (*payout_floor)(void *ctx, uint32_t next);
+    void *payout_floor_ctx;
     /* The exit engines (core/exit; exitslot.c): ONE table of engines, keyed by
      * factory, in the caller's memory, at least gz_node_exit_size() bytes,
      * suitably aligned, for the node's whole life. NULL: no exit engine;
@@ -543,11 +552,12 @@ gz_status_t gz_node_error_status(const gz_node_t *node);
     (GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES > GZ_NODE_EXIT_WATCHES ? GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES \
                                                                           : GZ_NODE_EXIT_WATCHES)
 /* The channel part's budget, a member's only (a host's channel part watches
- * nothing; its budget is 0): four channels, each its funding output, the
- * inputs of its 49 penalties (SL2-E1b, rev2nd200 M-1) and the outpoints of
- * up to 16 locked-watcher claims (C486, qrstack M-1); core/node/internal.h
- * checks it equals CHP_MAX_WATCHES. */
-#define GZ_NODE_CHAN_WATCHES 264
+ * nothing; its budget is 0): four channels, each its funding output, the 17
+ * inputs of a revoked state's penalties (the to_local, 8 payment outputs, 8
+ * second-stage outputs; a ladder's rungs share one; SL2-E1b, rev2nd200 M-1,
+ * SL2-B6c) and the outpoints of up to 16 locked-watcher claims (C486,
+ * qrstack M-1); core/node/internal.h checks it equals CHP_MAX_WATCHES. */
+#define GZ_NODE_CHAN_WATCHES 136
 /* The budgets that depend on the node's role, the larger role's: a host's
  * exit engines (P5), or a member's exit engines and channel part. */
 #define GZ_NODE_ROLE_WATCHES                                                                  \

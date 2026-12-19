@@ -567,7 +567,7 @@ It computes `TH(tag(kind), pre)` itself with the tags of `PROTOCOL.md` 8.2 (`gaz
 |---|---|---|
 | 1 creation | P-1a below: the C1 rebuild | checked |
 | 4 cooperative close (`close.md`) | P-1b below: C40 on the signer's own channel state (member), and the host's own output to its pinned receive script (host) | checked, both roles |
-| 2 leaf change and sale (1.0) | none yet | **refused** |
+| 2 leaf change and sale (1.0's receiving-room phase) | none yet | **refused** |
 | 3 layer update (M4) | none yet | **refused** |
 | 5 move to the next factory: rotation and close-into-next (LADDERING-DESIGN 8; `move.md`, M4) | P-1c below: specified here, built by 4a | **refused** until 4a builds P-1c into the signer |
 | any other | — | **refused** |

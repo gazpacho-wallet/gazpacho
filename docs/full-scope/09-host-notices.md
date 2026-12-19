@@ -287,7 +287,7 @@ So a notice that gets one member to move is worth about 1,370 to 1,700 sat to th
 - `04-rotation-laddering.md`: the rotation window and result notices; auto-renew.
 - `08-phone-wake.md`: waking a closed app; content-free pushes.
 - `07-discovery.md`: lobby-opened notices and other hosts after `ladder_stop`.
-- `02-liquidity-sales.md`: what "liquidity stock low" refers to (receiving room for sale, 1.0).
+- `02-liquidity-sales.md`: what "liquidity stock low" refers to (receiving room for sale, in the receiving-room phase of 1.0).
 - `01-early-leave.md`: a member that asked to leave needs no forcing notice (PR #205).
 - `11-release.md`: the mainnet values of `WARN_LEAD` and `FORCE_NOTICE_LEAD`.
 - Owner decisions: Q10 to Q12 and refinements, register rows 236 to 245; design 2 (owner decision 1); laddering pulled forward (row 137, tentative).

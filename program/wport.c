@@ -883,6 +883,7 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
     uint32_t reach = 0;   /* how far the change chain was read */
     const char *left_out = NULL, *left_error = NULL;   /* the first address left out, and why */
     uint32_t rreach;   /* the receive addresses read at least: the gap past the mark and the payout floor (10.5) */
+    uint32_t rbase;    /* rreach less the gap: what this read covers (rev286a M-1) */
     uint32_t recv_next = 0;   /* one past the highest receive index used: any output or any history */
     int recv_left = 0;        /* a receive address left out: its use is not known */
     int left_chain = -1, left_index = -1;
@@ -893,6 +894,7 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
     wide = w->wide;
     {
         uint64_t fl = w->rmark > w->payout_floor ? w->rmark : w->payout_floor;
+        rbase = (uint32_t)fl;
         rreach = fl + w->gap > GZP_WPORT_GAP_MAX ? GZP_WPORT_GAP_MAX : (uint32_t)(fl + w->gap);
     }
     pthread_mutex_unlock(&w->mu);
@@ -1123,6 +1125,7 @@ int gzp_wport_scan_view(gzp_wport_t *w, const gz_chain *view)
     if (next_change > w->next_change) w->next_change = next_change;
     if (recv_next > w->recv_used) w->recv_used = recv_next;
     w->recv_read = 1;
+    w->recv_base = rbase;
     w->recv_left_out = recv_left;
     if (wide) w->wide_reach = reach;
     if (wide && w->wide && w->marks.save) {
@@ -1395,7 +1398,10 @@ static int next_receive_locked(const gzp_wport_t *w, uint32_t *index)
     if (i < GZP_WPORT_RECEIVE_FIRST) i = GZP_WPORT_RECEIVE_FIRST;
     if (!w->rmarks.save) {
         r = GZP_ADDR_NOT_KEPT;   /* nowhere to keep it: a restart could give it again */
-    } else if (!w->recv_read || w->recv_left_out) {
+    } else if (!w->recv_read || w->recv_left_out || w->floor_wait ||
+               (w->payout_floor > w->rmark && w->payout_floor > w->recv_base)) {
+        /* rev286a M-1: nor before the node told the payout floor, nor while the published read stopped short
+         * of the floor plus the gap (a lost mark below payout_high): the read asked for is awaited */
         /* at every load, not only a lost mark: an older copy of the file is
          * corrected by what the chain shows used (reviews of #139, B M-2, M-3) */
         r = GZP_ADDR_BUSY;
@@ -1515,10 +1521,28 @@ int gzp_wport_rescan_due(gzp_wport_t *w, int new_block)
     return r;
 }
 
+void gzp_wport_wait_payout_floor(gzp_wport_t *w)
+{
+    pthread_mutex_lock(&w->mu);
+    w->floor_wait = 1;
+    pthread_mutex_unlock(&w->mu);
+}
+
+void gzp_wport_payout_floor_known(gzp_wport_t *w, uint32_t floor)
+{
+    gzp_wport_set_payout_floor(w, floor);
+    pthread_mutex_lock(&w->mu);
+    w->floor_wait = 0;                                                                    /* RULE-WPORT:FLOOR_WAIT */
+    pthread_mutex_unlock(&w->mu);
+}
+
 void gzp_wport_set_payout_floor(gzp_wport_t *w, uint32_t floor)
 {
     pthread_mutex_lock(&w->mu);
     if (floor > w->payout_floor) w->payout_floor = floor;
+    /* rev286a M-1: a floor past the mark and past what the published read covered: read again to it plus
+     * the gap (the scan computes its reach from the floor) */
+    if (w->recv_read && w->payout_floor > w->rmark && w->payout_floor > w->recv_base) w->rescan = 1;   /* RULE-WPORT:FLOOR_RESCAN */
     pthread_mutex_unlock(&w->mu);
     gzp_log("wallet-receive-floor payout=%u", (unsigned)floor);
 }
@@ -1572,6 +1596,7 @@ int gzp_wport_invent_receive(gzp_wport_t *w)
 {
     pthread_mutex_lock(&w->mu);
     w->recv_read = 1;   /* no chain: nothing is used on it, so the receive chain counts as read */
+    w->recv_base = UINT32_MAX;   /* and as read past any floor */
     w->recv_left_out = 0;
     pthread_mutex_unlock(&w->mu);
     gzp_log("wallet-receive invented=1 (test build, no chain)");
