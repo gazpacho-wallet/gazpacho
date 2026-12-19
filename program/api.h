@@ -41,6 +41,7 @@
 typedef struct gzp_api {
     gz_api_server *srv;               /* NULL: no interface (--no-interface, or the port refused) */
     const gzp_options_t *opt;
+    int test_hold_done;               /* --test-hold-request: the one call it holds was held */
     gzp_chain_t *chain;
     gzp_unlock_t unlock;
     gzp_view_t view;
@@ -69,6 +70,7 @@ typedef struct gzp_api {
          * (the node emits a bracket's views after its result): the answer
          * waits for that object, or for the end of the node's batch. */
         int waiting, status;
+        int hold;                     /* test build, --test-hold-request: its view wait starts at a retry's 409 */
         uint64_t waiting_since;       /* the monotonic clock, ms */
         uint64_t held_since;          /* ... when it was held: no held call outlives GZP_API_HELD_MS */
         char object[GZ_LOCAL_ID_MAX + 1], params[700];
