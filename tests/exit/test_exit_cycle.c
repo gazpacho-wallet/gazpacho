@@ -1,7 +1,12 @@
-/* Replacement cycling: the dated path's push and carried climb
- * (core/exit/exit_cycle.c; spec/exit.md 5.4; balance gate B0-14, B0-15).
- * Built on tentative owner decisions (2026-12-07); to be compared with the
- * owner's final answers.
+/* Replacement cycling: the host's dated path, its push and carried climb
+ * (core/exit/exit_cycle.c; spec/exit.md 5.4 as reworked by
+ * REPLACEMENT-CYCLING.md 7.3; balance gate B0-14, B0-15). Built on tentative
+ * owner decisions (2026-12-07); to be compared with the owner's final
+ * answers.
+ *
+ * The budget is the host's operator's (D-rework260-2). OP below sets it at
+ * 25% of the stake, 90% once late, no ceiling: the figures schedule C was
+ * measured at (#225, pinval round 4), so every figure here is still theirs.
  *
  * Outcomes:
  *   - schedule C to the satoshi: the start at max(estimate, 0.11 sat/vB) (19
@@ -22,12 +27,16 @@
  *     (5.4 as first written: the estimate every block) it is stolen for
  *     1,829;
  *   - unattacked, the same path costs the honest side 123 sat at 0.15 sat/vB.
- * The engine's use of it (fresh txids, the pushes, the records, a restart)
- * is test_exit_engine's test_dated_*; the real chain is
- * tests/regtest/cycle_regtest.py. */
+ * Its use on the host's levels (the triggers, fresh txids, paid, a restart)
+ * is test_exit_hostpath; the member's push without a climb is
+ * test_exit_engine's test_push_*; the real chain is
+ * tests/regtest/cycle_regtest.py and hostpath_regtest.py. */
 #include "../check.h"
 #include "gazpacho/exit_cycle.h"
 #include <string.h>
+
+/* An operator's budget at schedule C's measured figures: 25%, 90% once late. */
+static const gz_xc_budget_t OP = { 2500, 9000, UINT64_MAX };
 
 static void test_rates(void)
 {
@@ -47,11 +56,11 @@ static void test_rates(void)
 static void test_path(void)
 {
     gz_xc_path_t p;
-    CHECK(!gz_xc_begin(&p, 0, 1000, 6, 900, 4, 0));
+    CHECK(!gz_xc_begin(&p, 0, &OP, 1000, 6, 900, 4, 0));
     CHECK(p.stake == 0);
-    CHECK(!gz_xc_begin(&p, 1000, 1000, 6, 900, 0, 0));
-    CHECK(!gz_xc_begin(NULL, 1000, 1000, 6, 900, 4, 0));
-    CHECK(gz_xc_begin(&p, 100000, 1000, 6, 900, 4, 50));
+    CHECK(!gz_xc_begin(&p, 1000, &OP, 1000, 6, 900, 0, 0));
+    CHECK(!gz_xc_begin(NULL, 1000, &OP, 1000, 6, 900, 4, 0));
+    CHECK(gz_xc_begin(&p, 100000, &OP, 1000, 6, 900, 4, 50));
     CHECK(p.r0 == 110 && p.late_from == 997 && p.L == 0 && p.n == 4 && p.due_tip == 900);
     /* the budget: 25%, 90% from date - A/2 */
     CHECK(gz_xc_budget(&p, 996) == 25000);
@@ -59,11 +68,11 @@ static void test_path(void)
     CHECK(gz_xc_budget(&p, 2000) == 90000);
     {
         gz_xc_path_t q;
-        CHECK(gz_xc_begin(&q, 99, 10, 6, 1, 1, 0));
+        CHECK(gz_xc_begin(&q, 99, &OP, 10, 6, 1, 1, 0));
         CHECK(gz_xc_budget(&q, 0) == 24);            /* 99 x 25 / 100, rounded down */
-        CHECK(gz_xc_begin(&q, UINT64_MAX, 10, 6, 1, 1, 0));
-        CHECK(gz_xc_budget(&q, 0) == UINT64_MAX / 100u * 25u + UINT64_MAX % 100u * 25u / 100u);   /* no wrap */
-        CHECK(gz_xc_begin(&q, 1000, 2, 6, 0, 1, 0));
+        CHECK(gz_xc_begin(&q, UINT64_MAX, &OP, 10, 6, 1, 1, 0));
+        CHECK(gz_xc_budget(&q, 0) == UINT64_MAX / 10000u * 2500u + UINT64_MAX % 10000u * 2500u / 10000u);   /* no wrap */
+        CHECK(gz_xc_begin(&q, 1000, &OP, 2, 6, 0, 1, 0));
         CHECK(q.late_from == 0);                    /* a date inside A/2 of zero is late at once */
     }
     /* the rolling share */
@@ -99,7 +108,7 @@ static void test_bid(void)
     gz_xc_bid_t b;
     /* a T1 two-output kickoff, 167 vB, its own fee 17, with a 153-vB child */
     const uint32_t V = 167 + GZ_XC_CHILD_VSIZE;
-    CHECK(gz_xc_begin(&p, 100000, 1034, 6, 1000, 4, 0));
+    CHECK(gz_xc_begin(&p, 100000, &OP, 1034, 6, 1000, 4, 0));
     CHECK(!gz_xc_bid(&p, 1000, 0, 0, V, 17, 16, 0, &b));
     CHECK(!gz_xc_bid(&p, 1000, 4, 0, 0, 17, 16, 0, &b));
     CHECK(!gz_xc_bid(NULL, 1000, 4, 0, V, 17, 16, 0, &b));
@@ -121,7 +130,7 @@ static void test_bid(void)
     /* never below the start fee, even past the share: a small stake */
     {
         gz_xc_path_t q;
-        CHECK(gz_xc_begin(&q, 10000, 1034, 6, 1000, 5, 0));
+        CHECK(gz_xc_begin(&q, 10000, &OP, 1034, 6, 1000, 5, 0));
         CHECK(gz_xc_bid(&q, 1000, 5, 5000, V, 17, 16, 0, &b));      /* share 500, start 1,600 - 17 (x5 inside 9,000) */
         CHECK(b.start_fee == 1583 && b.limit == 1583 && b.fee == 1583 && b.at_limit);
         CHECK(!gz_xc_protected(&q, 1583));
@@ -169,7 +178,7 @@ static void test_bid(void)
         CHECK(gz_xc_bid(&q, 1000, 1, 1600, V, 17, 16, 0, &b) && b.fee == 495);
         q.paid = 10000;
         CHECK(!gz_xc_bid(&q, 1000, 1, 0, V, 17, 16, 0, &b));       /* nothing left, not even 19 */
-        CHECK(gz_xc_begin(&q, 1000, 1034, 6, 1000, 5, 0));
+        CHECK(gz_xc_begin(&q, 1000, &OP, 1034, 6, 1000, 5, 0));
         CHECK(!gz_xc_bid(&q, 1000, 5, 10000, V, 17, 16, 0, &b));    /* a small stake: not even the start */
     }
     /* the rate saturates instead of wrapping at a very large L */
@@ -193,11 +202,54 @@ static void test_bid(void)
     /* a start rate so high that r0 x 2^L passes 64 bits: saturated, not wrapped (rev260a L2) */
     {
         gz_xc_path_t q;
-        CHECK(gz_xc_begin(&q, 100000, 1034, 6, 1000, 4, 0x80000000u));
+        CHECK(gz_xc_begin(&q, 100000, &OP, 1034, 6, 1000, 4, 0x80000000u));
         q.L = 33;
         CHECK(gz_xc_bid(&q, 1010, 4, 0, V, 17, 16, 0, &b));
         CHECK(b.rate == (uint64_t)1 << 40);
     }
+}
+
+/* The operator's budget (D-rework260-2): shares of the stake in basis
+ * points, an absolute ceiling, validity, and 0 as no climb at all. */
+static void test_operator_budget(void)
+{
+    gz_xc_path_t p;
+    gz_xc_bid_t b;
+    const uint32_t V = 167 + GZ_XC_CHILD_VSIZE;
+    const gz_xc_budget_t inverted = { 5000, 4000, UINT64_MAX }, over = { 2500, 10001, UINT64_MAX },
+                         whole = { 10000, 10000, UINT64_MAX }, capped = { 2500, 9000, 30000 },
+                         ceiling = { 2500, 9000, 10000 }, none = { 0, 0, 0 };
+    CHECK(gz_xc_budget_valid(&OP) && gz_xc_budget_valid(&whole) && gz_xc_budget_valid(&none));
+    CHECK(!gz_xc_budget_valid(&inverted) && !gz_xc_budget_valid(&over) && !gz_xc_budget_valid(NULL));
+    CHECK(!gz_xc_begin(&p, 100000, &inverted, 1000, 6, 900, 4, 0) && p.stake == 0);
+    CHECK(!gz_xc_begin(&p, 100000, &over, 1000, 6, 900, 4, 0));
+    CHECK(!gz_xc_begin(&p, 100000, NULL, 1000, 6, 900, 4, 0));
+    /* the whole stake is the operator's to allow */
+    CHECK(gz_xc_begin(&p, 100000, &whole, 1000, 6, 900, 4, 0));
+    CHECK(gz_xc_budget(&p, 996) == 100000 && gz_xc_budget(&p, 997) == 100000);
+    /* the ceiling binds the late budget, not the early one here */
+    CHECK(gz_xc_begin(&p, 100000, &capped, 1000, 6, 900, 4, 0));
+    CHECK(p.budget.max_sat == 30000);
+    CHECK(gz_xc_budget(&p, 996) == 25000 && gz_xc_budget(&p, 997) == 30000);
+    CHECK(gz_xc_share(&p, 997, 3) == 10000);
+    /* none: no budget, no bid, not defended (the caller pushes at the estimate) */
+    CHECK(gz_xc_begin(&p, 100000, &none, 1034, 6, 1000, 4, 0));
+    CHECK(gz_xc_budget(&p, 1000) == 0 && gz_xc_budget(&p, 1033) == 0);
+    CHECK(!gz_xc_bid(&p, 1000, 4, 0, V, 17, 16, 0, &b));
+    CHECK(!gz_xc_bid(&p, 1000, 1, 0, V, 17, 16, 0, &b));
+    CHECK(!gz_xc_protected(&p, 19));
+    /* the sunk-cost room never passes the ceiling: min(stake, max_sat) less paid */
+    CHECK(gz_xc_begin(&p, 100000, &ceiling, 1034, 6, 1000, 4, 0));
+    CHECK(gz_xc_bid(&p, 1000, 1, 31303, V, 17, 16, 0, &b) && b.start_fee == 10000);   /* the whole ceiling */
+    CHECK(!gz_xc_bid(&p, 1000, 1, 31306, V, 17, 16, 0, &b));                          /* 10,001 */
+    /* nothing paid yet, two levels: the room is the late share, never past the ceiling */
+    CHECK(!gz_xc_bid(&p, 1000, 2, 15700, V, 17, 16, 0, &b));                          /* 2 x 5,007 > 10,000 */
+    CHECK(gz_xc_bid(&p, 1000, 2, 14000, V, 17, 16, 0, &b) && b.start_fee == 4463);
+    p.paid = 1;
+    CHECK(gz_xc_bid(&p, 1000, 1, 30000, V, 17, 16, 0, &b) && b.start_fee == 9583);
+    CHECK(!gz_xc_bid(&p, 1000, 1, 31303, V, 17, 16, 0, &b));                          /* 10,000 > 9,999 */
+    CHECK(!gz_xc_bid(&p, 1000, 2, 15700, V, 17, 16, 0, &b));                          /* 2 x 5,007 > 9,999 */
+    CHECK(gz_xc_bid(&p, 1000, 2, 14000, V, 17, 16, 0, &b) && b.start_fee == 4463);    /* 8,926 fits */
 }
 
 static void test_evict_and_servers(void)
@@ -247,7 +299,7 @@ static outcome_t attack(uint64_t S, uint32_t window, const uint32_t *hold, int r
     gz_xc_path_t p;
     outcome_t o = { 0, 0, 0 };
     uint32_t i = 0, held = 0, done = 0, tip = 0;
-    CHECK(gz_xc_begin(&p, S, window, 6, 0, n, est));
+    CHECK(gz_xc_begin(&p, S, &OP, window, 6, 0, n, est));
     while (tip < window) {
         gz_xc_bid_t b;
         uint64_t f;
@@ -329,7 +381,7 @@ static void test_attack(void)
         gz_xc_path_t p;
         uint64_t honest = 0;
         uint32_t tip = 0;
-        CHECK(gz_xc_begin(&p, 100000, 34, 6, 0, 4, 150));
+        CHECK(gz_xc_begin(&p, 100000, &OP, 34, 6, 0, 4, 150));
         for (uint32_t i = 0; i < 4; i++) {
             gz_xc_bid_t b;
             CHECK(gz_xc_bid(&p, tip, 4 - i, 150, STEPS[i].vsize + GZ_XC_CHILD_VSIZE, STEPS[i].fee, 16,
@@ -351,6 +403,7 @@ int main(void)
     test_rates();
     test_path();
     test_bid();
+    test_operator_budget();
     test_evict_and_servers();
     test_attack();
     return check_done();

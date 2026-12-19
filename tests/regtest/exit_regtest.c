@@ -36,12 +36,13 @@
  *         hostspend TXID V AMOUNT SCRIPT         prints "hostspend HEX": a spend of that output
  *                                               to the host's key, signed by the host alone
  *                                               (BIP 340 with its own key; RD2-9)
- *         dated STAKE DATE EXTRA INCR           gz_xe_set_dated (B0-14; cycle_regtest.py)
+ *         children on|off                       the wallet child port (B0-15; cycle_regtest.py):
+ *                                               off at the start, so every step goes with
+ *                                               its anchor-only child as before
  *         estimate RATE                         the estimate the port answers, sat/kvB
  *         begin                                 gz_xe_begin now (leaving alone, reason user)
- *         path                                  prints "path L N PAID STAKE" (the dated path)
- *       A dated step's wallet child is asked of the caller: "child PARENT VOUT ANCHOR FEE
- *       LOCKTIME", answered with one line, "signed HEX COIN" (the child, signed, and the
+ *       With children on, a step's wallet child is asked of the caller: "child PARENT VOUT ANCHOR
+ *       FEE LOCKTIME", answered with one line, "signed HEX COIN" (the child, signed, and the
  *       reserved coin's value) or "none".
  *       Actions: "save TYPE BATCH HEX [index I state S kind K]" (the
  *       three for a step record: where a crash test stops), "broadcast HEX", "package PARENT CHILD",
@@ -223,8 +224,8 @@ static int bump(void *ctx, const uint8_t scope[32], const uint8_t txid[32], uint
     return 1;
 }
 
-/* B0-14, B0-15 (cycle_regtest.py): the estimate, and the wallet child the caller builds and
- * signs from the coin its wallet reserved for the path. */
+/* B0-15 (cycle_regtest.py): the estimate, and the wallet child the caller builds and signs
+ * from the coin its wallet reserved for the exit. */
 static uint32_t EST;
 static uint32_t est_port(void *ctx, uint32_t blocks)
 {
@@ -347,7 +348,7 @@ static int hash_in(const char *s, uint8_t h[32]) { return txid_in(s, h); }
 static int serve(void)
 {
     char line[512], a[80], b[80];
-    unsigned long long u1, u2, u3, u4;
+    unsigned long long u1, u2, u3;
     while (fgets(line, sizeof line, stdin)) {
         gz_chain_event_t c;
         memset(&c, 0, sizeof c);
@@ -377,14 +378,8 @@ static int serve(void)
                             : strcmp(b, "missing") == 0 ? GZ_REFUSAL_MISSING_INPUTS
                                                         : GZ_REFUSAL_OTHER;
             }
-        } else if (sscanf(line, "dated %llu %llu %llu %llu", &u1, &u2, &u3, &u4) == 4) {
-            gz_xe_dated_t d;
-            memset(&d, 0, sizeof d);
-            d.stake = u1;
-            d.deadline = (uint32_t)u2;
-            d.extra_levels = (uint8_t)u3;
-            d.incr_relay = (uint32_t)u4;
-            gz_xe_set_dated(&X, &d);
+        } else if (strncmp(line, "children ", 9) == 0) {
+            X.port.child = strncmp(line + 9, "on", 2) == 0 ? child_port : NULL;
             printf("end\n");
             fflush(stdout);
             continue;
@@ -401,12 +396,6 @@ static int serve(void)
                 return 1;
             }
             put_actions();
-            continue;
-        } else if (strncmp(line, "path", 4) == 0) {
-            const gz_xc_path_t *q = gz_xe_dated_path(&X);
-            if (q) printf("path %u %u %llu %llu\n", q->L, q->n, (unsigned long long)q->paid, (unsigned long long)q->stake);
-            printf("end\n");
-            fflush(stdout);
             continue;
         } else if (sscanf(line, "owed %llu", &u1) == 1) {
             gz_xe_set_owed(&X, u1);
@@ -706,7 +695,7 @@ int main(int argc, char **argv)
     port.sweep = no_sweep;
     port.fee_rate = no_rate;
     port.bump = bump;
-    port.child = child_port;                       /* used only once a path is dated (B0-14) */
+    port.child = NULL;                             /* "children on" (B0-15): off, as every other driver expects */
     port.estimate = est_port;
     port.verify = verify;                          /* a child read back is checked (B0-1 fix round 4) */
     gz_action_list_init(&OUT, SLOTS, sizeof SLOTS / sizeof SLOTS[0], BYTES, sizeof BYTES);

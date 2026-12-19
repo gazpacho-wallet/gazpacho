@@ -1,34 +1,34 @@
 #!/usr/bin/env python3
-"""Replacement cycling against the member's dated exit path, on a real Bitcoin Core regtest node.
+"""Replacement cycling against a member's exit path, on a real Bitcoin Core regtest node: what is
+left for members after REPLACEMENT-CYCLING.md 7.3 (PR #333).
 
-spec/exit.md 5.4 (push, carried climb, split budget) and 11.4 (CYC-3, CYC-5); balance gate items
-B0-14 and B0-15. Built on tentative owner decisions (2026-12-07); to be compared with the owner's
-final answers. THE KEYS ARE TEST KEYS; regtest only.
+spec/exit.md 5.4 as reworked and 11.4 (CYC-3); balance gate item B0-15. Built on tentative owner
+decisions (2026-12-07); to be compared with the owner's final answers. THE KEYS ARE TEST KEYS;
+regtest only. CI ONLY: written on a server without bitcoind; never run there (#260's rework).
+
+Members never climb (D-cycle-3): claim safety (#310) is the member's answer, and the member's
+balance has no deadline before E. What a member's wallet child still does is B0-15: at every
+tip a child at the estimate with a FRESH TXID, never more (5.3 of REPLACEMENT-CYCLING.md:
+"the ordinary fee, capped"). The host's own defence, the carried climb on its coins, is
+hostpath_regtest.py.
 
 tests/regtest/exit_regtest builds a T1-4 design-2 tree at 0.1 sat/vB and runs member 1's exit
 engine; this script is its chain view and carries out its broadcasts (exit_regtest.py's driver).
 The node is a busy miner: -blockmintxfee is the market, 0.15 sat/vB, so a tree step (0.1 sat/vB)
 is mined only with a child that lifts its package to the market. The member holds one wallet coin
-(1,000,000 sat) reserved for the path, and its engine is told the path is dated: a stake S of
-100,000 sat due 34 blocks after the start (exit.md 5.4's tightest window). Every wallet child the
-engine asks for is built and signed here, by the node's "honest" wallet, from the reserved coin.
+(1,000,000 sat) reserved for the exit, and its engine has the child port on ("children on").
 
 The attacker evicts the honest child before every block: a child of its own on the same anchor
 paying the honest fee plus the incremental relay fee (a replacement), then a double-spend of that
-child's coin, which the miner takes; the step is left with no child and is not mined. Its spend
-is the double-spends that are mined.
+child's coin, which the miner takes; the step is left with no child and is not mined.
 
-  CYC-5a  every step stalled from the start: the honest bid doubles per block lost up to the
-          step's share, every push a fresh txid; the attacker has spent the stake before the
-          date (theft costs more than it takes) and stops; the path then confirms, before the
-          date, its fees inside the budget, and the member's coin is what it was less exactly
-          what its confirmed children paid, plus their anchors.
-  CYC-5b  hold and release: step 0 held 6 blocks and released, step 1 stalled: the climb is
-          carried (step 1's first child is not back at the start fee); the same outcome.
-  CYC-3   every push has a new txid; the same bytes are never sent twice while stuck.
-  OFF     the rule switched off (the engine not told the path is dated: the anchor-only child,
-          the same bytes every block): the attacker stalls the root kickoff to the date for less
-          than the stake; the step is not confirmed by the date (the stake is lost).
+  PUSH    stalled for the window (34 blocks): every push a fresh txid (CYC-3), one a tip; the
+          honest fee is flat (at most the eviction increment apart), never a climb, so the
+          attacker stalls the path for about one honest bid a block; released, the path
+          confirms, and the member's coin is what it was less exactly what its confirmed
+          children paid, plus their anchors.
+  OFF     the child port off: the anchor-only child, the same bytes every block, no wallet
+          child; the attacker stalls the root kickoff just the same.
 
 It starts its own regtest bitcoind (own datadir, a free RPC port on 127.0.0.1, listen=0, no
 peers), runs, and stops it.
@@ -51,7 +51,6 @@ RATE = 100                # sat/kvB: the tree rate, 0.1 sat/vB
 MARKET = 150              # sat/kvB: the busy miner's -blockmintxfee, 0.15 sat/vB
 N = 4
 OWN = 1
-STAKE = 100000
 WINDOW = 34
 COIN = 1000000
 P2A = "51024e73"
@@ -183,7 +182,7 @@ class Lab:
 
 class Engine:
     """exit_regtest's driver: one command a line, the engine's actions back, then "end". A
-    "child" line asks for the wallet child of a dated step, answered at once."""
+    "child" line asks for a step's wallet child, answered at once."""
 
     def __init__(self, tool, args, child_fn):
         self.child_fn = child_fn
@@ -229,7 +228,7 @@ class Engine:
 class Run:
     """One factory, one engine, the attacker."""
 
-    def __init__(self, lab, label, dated):
+    def __init__(self, lab, label, children):
         self.lab, self.node, self.label = lab, lab.node, label
         node = self.node
         w = subprocess.run([lab.tool, "params", str(N), str(RATE)], capture_output=True, text=True, check=True).stdout.split()
@@ -259,8 +258,8 @@ class Run:
         self.at_tip()
         self.start = self.tip
         self.date = self.start + WINDOW
-        if dated:
-            self.handle(self.eng.cmd(f"dated {STAKE} {self.date} 0 {lab.incr}")["actions"])
+        if children:
+            self.handle(self.eng.cmd("children on")["actions"])
             self.handle(self.eng.cmd(f"estimate {MARKET}")["actions"])
         self.handle(self.eng.cmd("begin")["actions"])
         self.att_spent = []               # (txid, fee) of the attacker's double-spends
@@ -386,13 +385,6 @@ class Run:
         self.handle([])
         self.handle(self.eng.cmd(f"synced {self.tip} {h}")["actions"])
 
-    def path(self):
-        r = self.eng.cmd("path")
-        for w in r["actions"]:
-            if w[0] == "path":
-                return {"L": int(w[1]), "n": int(w[2]), "paid": int(w[3]), "stake": int(w[4])}
-        return None
-
     def current_step(self):
         """The first step of the member's path not confirmed: (txid, its anchor's vout)."""
         for n in self.steps:
@@ -455,60 +447,50 @@ class Run:
         return {t: v for t, v in self.children.items() if self.lab.confs(t) >= 1}
 
 
-def scenario_stall(lab, label, hold0=None):
-    """CYC-5: the attacker stalls the path (with hold0, step 0 only that many blocks, released,
-    then the next step stalled) until its mined spend reaches the stake, then stops."""
-    r = Run(lab, label, dated=True)
+def scenario_push(lab):
+    """CYC-3 for a member: stalled for the window, then released."""
+    r = Run(lab, "PUSH", children=True)
     step0 = r.current_step()[0]
-    first_fee_next = None
-    b = 0
-    while r.tip < r.date and r.current_step() is not None:
-        cur = r.current_step()
-        attack = r.attacker_mined() < STAKE
-        if hold0 is not None and cur[0] == step0 and b >= hold0:
-            attack = False                    # released
-        r.block(attack)
-        b += 1
-        if hold0 is not None and first_fee_next is None:
-            c2 = r.current_step()
-            if c2 and c2[0] != step0:
-                fees = [v[0] for t, v in r.children.items() if v[2] == c2[0]]
-                if fees:
-                    first_fee_next = fees[0]
+    while r.tip < r.date:
+        r.block(True)
+    stalled = lab.confs(step0) < 1
+    att = r.attacker_mined()
+    pushes_attacked = len(r.children)
+    for _ in range(40):
+        if r.current_step() is None:
+            break
+        r.block(False)
     for _ in range(2):                        # the last children's confirmations reported
         r.block(False)
-    att = r.attacker_mined()
     conf = r.confirmed_children()
     honest = sum(v[0] for v in conf.values())
     r.follow_coin()
-    p = r.path()
-    print(f"{label}: tip {r.tip} date {r.date}; attacker mined {att}; honest children {len(conf)} paying {honest}; "
-          f"path {p}; pushes {len(r.children)}", flush=True)
-    check(att >= STAKE, f"{label}: the attacker spent at least the stake ({att} >= {STAKE}) before giving up")
-    check(r.current_step() is None and r.done_at is not None and r.done_at <= r.date, f"{label}: the path confirmed by the date ({r.done_at} <= {r.date})")
-    check(honest <= STAKE * 90 // 100, f"{label}: the honest fees ({honest}) inside the late budget")
-    check(p is not None and p["paid"] == honest, f"{label}: the engine's account of the path is the chain's ({p and p['paid']} = {honest})")
+    print(f"PUSH: date {r.date}; attacker mined {att}; pushes while attacked {pushes_attacked}; "
+          f"honest children {len(conf)} paying {honest}; done at {r.done_at}", flush=True)
+    incr = math.ceil(lab.incr * 153 / 1000)
+    by_parent = {}
+    for t, (fee, lock, parent) in r.children.items():
+        by_parent.setdefault(parent, []).append(fee)
+    check(all(max(f) - min(f) <= incr for f in by_parent.values()),
+          f"PUSH: never a climb: each step's children within one eviction increment ({incr}) of each other")
+    check(stalled, "PUSH: with no climb, the attacker stalls the root kickoff through the window (no member deadline: #310)")
+    check(pushes_attacked >= WINDOW, f"PUSH: CYC-3, a push every tip ({pushes_attacked} >= {WINDOW})")
+    check(r.repeats == 0 and len(r.children) == len(set(r.children)), f"PUSH: CYC-3, every push a fresh txid ({len(r.children)})")
+    check(r.current_step() is None, "PUSH: released, the path confirms")
     check(r.coin["amount"] == COIN + 240 * len(conf) - honest,
-          f"{label}: the member keeps {r.coin['amount']} = {COIN} + 240 x {len(conf)} - {honest}")
-    check(r.repeats == 0 and len(r.children) == len(set(r.children)), f"{label}: CYC-3, every push a fresh txid ({len(r.children)})")
-    if hold0 is not None:
-        start_fee = math.ceil(MARKET * (167 + 153) / 1000) - 17
-        check(first_fee_next is not None and first_fee_next > 4 * start_fee,
-              f"{label}: the climb is carried: step 1's first child pays {first_fee_next}, not the start fee")
+          f"PUSH: the member keeps {r.coin['amount']} = {COIN} + 240 x {len(conf)} - {honest}")
     r.eng.quit()
-    return att, honest
 
 
 def scenario_off(lab):
-    """The rule switched off: not dated, the anchor-only child; stalled to the date."""
-    r = Run(lab, "OFF", dated=False)
+    """The child port off: the anchor-only child; stalled to the date."""
+    r = Run(lab, "OFF", children=False)
     step0 = r.current_step()[0]
     while r.tip < r.date:
         r.block(True)
     att = r.attacker_mined()
     print(f"OFF: tip {r.tip} date {r.date}; attacker mined {att}; wallet children {len(r.children)}", flush=True)
-    check(lab.confs(step0) < 1, "OFF: the root kickoff is not confirmed by the date (the stake is lost)")
-    check(att < STAKE, f"OFF: for less than the stake ({att} < {STAKE})")
+    check(lab.confs(step0) < 1, "OFF: the root kickoff is not confirmed by the date")
     check(len(r.children) == 0, "OFF: no wallet child (the anchor-only child, the same bytes every block)")
     r.eng.quit()
 
@@ -526,8 +508,7 @@ def main():
     try:
         lab = Lab(node, tool)
         print(f"incremental relay fee {lab.incr} sat/kvB, market {MARKET}", flush=True)
-        scenario_stall(lab, "CYC-5a")
-        scenario_stall(lab, "CYC-5b", hold0=6)
+        scenario_push(lab)
         scenario_off(lab)
     finally:
         node.stop()

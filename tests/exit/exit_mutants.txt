@@ -287,7 +287,7 @@ b010-own-save ## exit_engine.c ## if (save_at < out->count && out->slots[save_at
 b010-asked-every-tip ## exit_engine.c ## if (asked_before(x, txid)) return GZ_OK; ## if (0) return GZ_OK;
 b010-bump-payout-anchor ## exit_engine.c ## if (!pkg_paid(x, h->tx, h->len, in, 0, &paid)) { paid = 0; fee = UINT64_MAX; } ## if (!pkg_paid(x, h->tx, h->len, in, 1, &paid)) { paid = 0; fee = UINT64_MAX; }
 b010-step-unrecorded ## exit_engine.c ## if ((st = spend_note(x, GZ_XE_SPEND_STEP, txid, paid, fee, gz_fc_judge_fixed(fee, x->fee_cap), in, NULL, ## if (0 && (st = spend_note(x, GZ_XE_SPEND_STEP, txid, paid, fee, gz_fc_judge_fixed(fee, x->fee_cap), in, NULL,
-b010-step-risk-paid ## exit_engine.c ## gz_fc_judge_fixed(fee, x->fee_cap), in, NULL,\n                             out->count - 1u, out)) != GZ_OK)\n            return st;\n        return dated(x) ? dated_push(x, i, out) : send_step ## gz_fc_judge_fixed(fee, x->fee_cap), paid, NULL,\n                             out->count - 1u, out)) != GZ_OK)\n            return st;\n        return dated(x) ? dated_push(x, i, out) : send_step
+b010-step-risk-paid ## exit_engine.c ## gz_fc_judge_fixed(fee, x->fee_cap), in, NULL,\n                             out->count - 1u, out)) != GZ_OK)\n            return st;\n        return pushes(x) ? child_push(x, i, out) : send_step ## gz_fc_judge_fixed(fee, x->fee_cap), paid, NULL,\n                             out->count - 1u, out)) != GZ_OK)\n            return st;\n        return pushes(x) ? child_push(x, i, out) : send_step
 b010-sweep-raced ## exit_engine.c ## if ((v = gz_fc_judge(fee, x->fee_cap, 0, 0)) == GZ_FC_ASK) { ## if ((v = gz_fc_judge(fee, x->fee_cap, 1, UINT64_MAX)) == GZ_FC_ASK) {
 b010-sweep-never-refused ## exit_engine.c ## if ((v = gz_fc_judge(fee, x->fee_cap, 0, 0)) == GZ_FC_ASK) { ## if ((v = gz_fc_judge(fee, x->fee_cap, 0, 0)) == 99) {
 b010-sweep-resigned ## exit_engine.c ## if (x->sweep_asked && x->sweep_asked_key == key) return GZ_OK; ## if (0 && x->sweep_asked_key == key) return GZ_OK;
@@ -300,11 +300,13 @@ b010-bump-child-only ## exit_engine.c ## vd = gz_fc_judge_bump(pfee, bid, x->fee
 b010-bump-no-gain-limit ## exit_engine.c ## vd = gz_fc_judge_bump(pfee, bid, x->fee_cap, gain); ## vd = gz_fc_judge_bump(pfee, bid, x->fee_cap, UINT64_MAX);
 b010-bump-never-refused ## exit_engine.c ##     if (vd == GZ_FC_ASK) {\n        /* asked once ##     if (0) {\n        /* asked once
 b010-bump-fee-child ## exit_engine.c ## gz_fc_package(pfee, bid), vd, gain, h->txid, ## bid, vd, gain, h->txid,
-# B0-14, B0-15 (exit.md 5.4, CYC): the dated path's carried climb and push (exit_cycle.c: killed by test_exit_cycle or test_exit_engine).
+# B0-14, B0-15 (exit.md 5.4, CYC) as reworked by REPLACEMENT-CYCLING.md 7.3 (#333): the schedule, on the host's
+# coins under the operator's budget (exit_cycle.c: killed by test_exit_cycle, test_exit_hostpath or test_exit_engine).
+# The dated-* mutants of #260 tested the member engine's climb, which #333 removes (D-cycle-3); they are gone with it.
 cyc-start-no-floor ## exit_cycle.c ## return estimate > GZ_XC_START_RATE ? estimate : GZ_XC_START_RATE; ## return estimate;
 cyc-L-resets ## exit_cycle.c ## if (lost > p->L) p->L = lost; ## p->L = lost;
-cyc-never-late ## exit_cycle.c ## pct = tip >= p->late_from ? GZ_XC_LATE_PCT : GZ_XC_BUDGET_PCT; ## pct = GZ_XC_BUDGET_PCT;
-cyc-late-early ## exit_cycle.c ## pct = tip >= p->late_from ? GZ_XC_LATE_PCT : GZ_XC_BUDGET_PCT; ## pct = tip + 1u >= p->late_from ? GZ_XC_LATE_PCT : GZ_XC_BUDGET_PCT;
+cyc-never-late ## exit_cycle.c ## tip >= p->late_from ? p->budget.late_bp : p->budget.early_bp ## p->budget.early_bp
+cyc-late-early ## exit_cycle.c ## tip >= p->late_from ? p->budget.late_bp ## tip + 1u >= p->late_from ? p->budget.late_bp
 cyc-shared-budget ## exit_cycle.c ## return (T - p->paid) / k; ## return T - p->paid;
 cyc-share-ignores-paid ## exit_cycle.c ## return (T - p->paid) / k; ## return T / k;
 cyc-no-double ## exit_cycle.c ## else climb <<= p->L; ## else (void)0;
@@ -317,70 +319,117 @@ cyc-evict-no-increment ## exit_cycle.c ## fee = last > UINT64_MAX - add ? UINT64
 cyc-evict-past-share ## exit_cycle.c ## if (fee > limit) fee = limit > last ? limit : last; ## (void)0;
 cyc-protected-always ## exit_cycle.c ## return gz_xc_budget(p, p->due_tip) / p->n >= cheapest_start_fee; ## return 1;
 cyc-push-host-counted ## exit_cycle.c ## return operators - host_operators >= GZ_XC_PUSH_SERVERS; ## return operators >= GZ_XC_PUSH_SERVERS;
-dated-never ## exit_engine.c ## return x->dated.stake != 0 && !x->plan.host && x->started; ## return 0;
-dated-same-txid ## exit_engine.c ## if (!dated_ours(x, i, txid)) break; ## break;
-dated-evict-ignored ## exit_engine.c ## evicted = x->dc[i].fee && af->known ## evicted = 0 && x->dc[i].fee && af->known
-dated-evict-climbs ## exit_engine.c ## fee = gz_xc_evict_fee(x->dc[i].fee, incr, GZ_XC_CHILD_VSIZE, share > b.limit ? share : b.limit); ## fee = b.fee;
-dated-evict-every-report ## exit_engine.c ## && memcmp(af->spender, x->dc[i].evicted, 32) != 0; ## ;
-dated-push-every-call ## exit_engine.c ## if (!evicted || x->dc[i].evict_at ## if (0 || x->dc[i].evict_at
-dated-unrecorded ## exit_engine.c ## if ((st = spend_note(x, GZ_XE_SPEND_DATED, txid, back, gz_fc_package(fp, fee), v, x->dated.stake, nd->txid, ## if (0 && (st = spend_note(x, GZ_XE_SPEND_DATED, txid, back, gz_fc_package(fp, fee), v, x->dated.stake, nd->txid,
-dated-child-unchecked ## exit_engine.c ## if (len > sizeof x->child_buf || !dated_child_ok(x, i, x->child_buf, len, lock, anchor, coin, fee, txid, &back)) { ## if (len > sizeof x->child_buf) {
-dated-check-lock ## exit_engine.c ## if (info.version != 3 || info.locktime != lock || info.n_in < 2) return 0; ## if (info.version != 3 || info.n_in < 2) return 0;
-dated-check-sum ## exit_engine.c ## if (sum != anchor + coin - fee) return 0; ## (void)0;
-dated-paid-unknown-zero ## exit_engine.c ## if (!f->known) return f->watched && f->synced ? 0 : x->dc[i].max_fee; ## if (!f->known) return 0;
-dated-load-ignored ## exit_engine.c ## dated_remember(x, i, id.data, pkg > in - outs ? pkg - (in - outs) : 0); ## (void)pkg;
-dated-due-now ## exit_engine.c ## uint32_t due = x->started_tip ? x->started_tip : x->tip, ## uint32_t due = x->tip,
-dated-no-rederive ## exit_engine.c ## if (dated(x) && x->path_on) { ## if (0) {
-dated-no-coin-counted ## exit_engine.c ## return dated_fallback(x, i, out);      /* no coin, or locked: an outcome */ ## { x->port_refused++; return dated_fallback(x, i, out); }
-dated-unprotected-silent ## exit_engine.c ## return log_note(x, out, "exit_dated_unprotected"); ## return GZ_OK;
-dated-first-anchor-only ## exit_engine.c ## return dated(x) ? dated_push(x, i, out) : send_step(x, i, out); ## return send_step(x, i, out);
-# review A of #260 (rev260a M1-M3, L1, L2, L5)
-dated-ring-wrap-zero ## exit_engine.c ## if (x->dc[i].n_ring > GZ_XE_DATED_RING) return x->dc[i].dropped_max; ## if (0) return x->dc[i].dropped_max;
-dated-foreign-max ## exit_engine.c ##     return 0;                                      /* a child not ours */ ##     return x->dc[i].max_fee;
-dated-k-noextra ## exit_engine.c ## *k = missing + x->dated.extra_levels; ## *k = missing;
-dated-lock-forward ## exit_engine.c ## lock--; ## lock++;
-dated-anchoronly-evicts ## exit_engine.c ## && memcmp(af->spender, s->child_txid, 32) != 0 && memcmp(af->spender, x->dc[i].evicted ## && memcmp(af->spender, x->dc[i].evicted
-dated-blocks-one ## exit_engine.c ## blocks = x->dated.deadline > x->tip ? x->dated.deadline - x->tip : 1u; ## blocks = 1u;
-dated-past-bids ## exit_engine.c ## if ((uint64_t)x->tip + k > x->dated.deadline) return dated_past(x, i, out); ## if (0) return dated_past(x, i, out);
-dated-past-silent ## exit_engine.c ## if ((st = log_note(x, out, "exit_dated_past")) != GZ_OK) return st; ## (void)0;
-dated-past-every-tip ## exit_engine.c ##     if (!x->past_noted) {\n        x->past_noted = 1; ##     if (1) {\n        x->past_noted = 1;
-dated-child-vsize ## exit_engine.c ## if (tx_vsize(x, tx, len) > GZ_XC_CHILD_VSIZE) return 0; ## (void)0;
 cyc-bid-past-date ## exit_cycle.c ## if ((uint64_t)tip + k > p->date) return 0; ## (void)0;
 cyc-bid-past-date-only ## exit_cycle.c ## if ((uint64_t)tip + k > p->date) return 0; ## if ((uint64_t)tip > p->date) return 0;
 cyc-climb-wraps ## exit_cycle.c ## climb > (RATE_CAP >> p->L) ## climb << p->L > RATE_CAP
-# review B of #260 (rev260b H1, M1-M3, L1-L4)
 cyc-room-ignored ## exit_cycle.c ## if (unit > room / k) return 0; ## (void)room;
-cyc-room-stake ## exit_cycle.c ## else room = late; ## else room = p->stake;
-dated-unspent-counted ## exit_engine.c ## if (!f->known) return f->watched && f->synced ? 0 : x->dc[i].max_fee; ## if (!f->known) return x->dc[i].max_fee;
-dated-ring-boundary ## exit_engine.c ## if (x->dc[i].n_ring > GZ_XE_DATED_RING) return x->dc[i].dropped_max; ## if (x->dc[i].n_ring > GZ_XE_DATED_RING + 1u) return x->dc[i].dropped_max;
-dated-ring-dearest ## exit_engine.c ## if (x->dc[i].n_ring > GZ_XE_DATED_RING) return x->dc[i].dropped_max; ## if (x->dc[i].n_ring > GZ_XE_DATED_RING) return x->dc[i].max_fee;
-dated-dropped-unrecorded ## exit_engine.c ## x->dc[i].dropped_max = x->dc[i].ring_fee[at]; ## (void)0;
-dated-anchoronly-paid ## exit_engine.c ## if (memcmp(f->spender, x->plan.step[i].child_txid, 32) == 0) return 0; ## (void)0;
-dated-evict-flood ## exit_engine.c ## if (!evicted || x->dc[i].evict_at == x->tip + 1u) return GZ_OK; ## if (!evicted) return GZ_OK;
-dated-evict-at-unset ## exit_engine.c ## x->dc[i].evict_at = x->tip + 1u; ## (void)0;
-dated-due-ge ## exit_engine.c ## else if (h > due) { ## else if (h >= due) {
-dated-incr-fixed ## exit_engine.c ## incr = x->dated.incr_relay ? x->dated.incr_relay : GZ_XE_INCR_RELAY; ## incr = GZ_XE_INCR_RELAY;
-dated-past-plus1 ## exit_engine.c ## if ((uint64_t)x->tip + k > x->dated.deadline) return ## if ((uint64_t)x->tip + k > (uint64_t)x->dated.deadline + 1u) return
-dated-past-renoted ## exit_engine.c ## if (x->dated.stake && x->dated.deadline != x->told_deadline) x->past_noted = 0; ## x->past_noted = 0;
-dated-past-never-renoted ## exit_engine.c ## if (x->dated.stake && x->dated.deadline != x->told_deadline) x->past_noted = 0; ## (void)0;
-# review C of #260 (rev260c H1, L2, the refusal branch)
+cyc-room-stake ## exit_cycle.c ## else room = late; ## else room = whole;
 cyc-path-one-step ## exit_cycle.c ## if (unit > room / k) return 0; ## if (unit > room) return 0;
 cyc-path-ge ## exit_cycle.c ## if (unit > room / k) return 0; ## if (unit >= room / k) return 0;
-cyc-last-late ## exit_cycle.c ## if (k == 1 || p->paid) room = p->stake > p->paid ? p->stake - p->paid : 0; ## if (0) room = 0;
-cyc-last-every ## exit_cycle.c ## if (k == 1 || p->paid) room = p->stake ## if (k >= 1 || p->paid) room = p->stake
-cyc-last-unpaid ## exit_cycle.c ## if (k == 1 || p->paid) room = p->stake > p->paid ? p->stake - p->paid : 0; ## if (k == 1 || p->paid) room = p->stake;
-# Review D of #260: the sunk-cost room once anything is paid (H1), the k = 2 boundary before (L1), every level at the largest remaining start fee (L2).
+cyc-last-every ## exit_cycle.c ## if (k == 1 || p->paid) room = whole ## if (k >= 1 || p->paid) room = p->stake
 cyc-last-k2 ## exit_cycle.c ## if (k == 1 || p->paid) room ## if (k <= 2 || p->paid) room
 cyc-sunk-ignored ## exit_cycle.c ## if (k == 1 || p->paid) room ## if (k == 1) room
 cyc-sunk-only ## exit_cycle.c ## if (k == 1 || p->paid) room ## if (p->paid) room
 cyc-level-ignored ## exit_cycle.c ## unit = level_fee > b->start_fee ? level_fee : b->start_fee; ## unit = b->start_fee;
 cyc-level-only ## exit_cycle.c ## unit = level_fee > b->start_fee ? level_fee : b->start_fee; ## unit = level_fee;
-dated-level-none ## exit_engine.c ## if (f > *lvl) *lvl = f; ## (void)f;
-dated-level-not-passed ## exit_engine.c ## ((uint64_t)incr * GZ_XC_CHILD_VSIZE + 999u) / 1000u, lvl, &b)) ## ((uint64_t)incr * GZ_XC_CHILD_VSIZE + 999u) / 1000u, 0, &b))
-dated-past-cleared-renotes ## exit_engine.c ## if (x->dated.stake && x->dated.deadline != x->told_deadline) ## if (x->dated.deadline != x->told_deadline)
-dated-past-told-cleared ## exit_engine.c ## if (x->dated.stake) x->told_deadline = x->dated.deadline; ## x->told_deadline = x->dated.deadline;
-dated-asked-every ## exit_engine.c ## if (x->dc[i].asked_fee != fee) { ## if (1) {
-dated-load-ask-ring ## exit_engine.c ## if (!x->have_plan || v.data[0] == GZ_FC_ASK) return GZ_OK; ## if (v.data[0] == GZ_FC_ASK) (void)asked_before(x, id.data);\n            if (!x->have_plan || v.data[0] == GZ_FC_ASK) return GZ_OK;
+cyc-last-late ## exit_cycle.c ## if (k == 1 || p->paid) room = whole > p->paid ? whole - p->paid : 0; ## if (0) room = 0;
+cyc-last-unpaid ## exit_cycle.c ## if (k == 1 || p->paid) room = whole > p->paid ? whole - p->paid : 0; ## if (k == 1 || p->paid) room = whole;
+# the operator's budget (D-rework260-2)
+cyc-budget-no-ceiling ## exit_cycle.c ## return v < max_sat ? v : max_sat; ## return v;
+cyc-budget-ceiling-always ## exit_cycle.c ## return v < max_sat ? v : max_sat; ## return max_sat;
+cyc-budget-bp-percent ## exit_cycle.c ## uint64_t v = S / GZ_XC_BP_ALL * bp + S % GZ_XC_BP_ALL * bp / GZ_XC_BP_ALL; ## uint64_t v = S / 100u * bp + S % 100u * bp / 100u;
+cyc-budget-unchecked ## exit_cycle.c ## if (stake == 0 || n == 0 || !gz_xc_budget_valid(budget)) return 0; ## if (stake == 0 || n == 0 || !budget) return 0;
+cyc-budget-inverted ## exit_cycle.c ## return b && b->early_bp <= b->late_bp && b->late_bp <= GZ_XC_BP_ALL; ## return b && b->late_bp <= GZ_XC_BP_ALL;
+cyc-budget-over-all ## exit_cycle.c ## return b && b->early_bp <= b->late_bp && b->late_bp <= GZ_XC_BP_ALL; ## return b && b->early_bp <= b->late_bp;
+cyc-budget-not-kept ## exit_cycle.c ##     p->budget = *budget; ##     (void)budget;
+cyc-whole-no-ceiling ## exit_cycle.c ## whole = p->stake < p->budget.max_sat ? p->stake : p->budget.max_sat; ## whole = p->stake;
+cyc-late-no-ceiling ## exit_cycle.c ## late = share_of(p->stake, p->budget.late_bp, p->budget.max_sat); ## late = share_of(p->stake, p->budget.late_bp, UINT64_MAX);
+# B0-15 in the engine: a step's wallet child at the estimate, a fresh txid every tip, never a climb (exit_engine.c)
+push-never ## exit_engine.c ## return x->port.child != NULL && x->started; ## return 0;
+push-first-anchor-only ## exit_engine.c ## return pushes(x) ? child_push(x, i, out) : send_step(x, i, out); ## return send_step(x, i, out);
+push-same-txid ## exit_engine.c ## if (!child_ours(x, i, txid)) break; ## break;
+push-same-fee ## exit_engine.c ## fee++;                                     /* the same child ## (void)0;                                     /* the same child
+push-climbs ## exit_engine.c ## fee = gz_xc_fee_at(gz_xc_start_rate(est), vs, fp); ## fee = gz_xc_fee_at((uint64_t)gz_xc_start_rate(est) << (x->tip - x->started_tip), vs, fp);
+push-estimate-ignored ## exit_engine.c ## fee = gz_xc_fee_at(gz_xc_start_rate(est), vs, fp); ## fee = gz_xc_fee_at(gz_xc_start_rate(0), vs, fp);
+push-estimate-floorless ## exit_engine.c ## fee = gz_xc_fee_at(gz_xc_start_rate(est), vs, fp); ## fee = gz_xc_fee_at(est, vs, fp);
+push-horizon-one ## exit_engine.c ## x->port.estimate(x->port.ctx, p->c.A ? p->c.A : 1u) ## x->port.estimate(x->port.ctx, 1u)
+push-evict-ignored ## exit_engine.c ## evicted = x->dc[i].fee && af->known ## evicted = 0 && x->dc[i].fee && af->known
+push-evict-no-increment ## exit_engine.c ## fee = gz_xc_evict_fee(x->dc[i].fee, GZ_XE_INCR_RELAY, GZ_XC_CHILD_VSIZE, UINT64_MAX); ## fee = x->dc[i].fee;
+push-evict-every-report ## exit_engine.c ## && memcmp(af->spender, x->dc[i].evicted, 32) != 0; ## ;
+push-evict-flood ## exit_engine.c ## if (!evicted || x->dc[i].evict_at == x->tip + 1u) return GZ_OK; ## if (!evicted) return GZ_OK;
+push-evict-at-unset ## exit_engine.c ## x->dc[i].evict_at = x->tip + 1u; ## (void)0;
+push-anchoronly-evicts ## exit_engine.c ## && memcmp(af->spender, s->child_txid, 32) != 0 && memcmp(af->spender, x->dc[i].evicted ## && memcmp(af->spender, x->dc[i].evicted
+push-unrecorded ## exit_engine.c ## if ((st = spend_note(x, GZ_XE_SPEND_CHILD, txid, back, gz_fc_package(fp, fee), v, in, nd->txid, out->count, out))\n        != GZ_OK)\n        return st; ## (void)st;
+push-child-unchecked ## exit_engine.c ## if (len > sizeof x->child_buf || !child_bytes_ok(x, i, x->child_buf, len, lock, anchor, coin, fee, txid, &back)) { ## if (len > sizeof x->child_buf || (!child_bytes_ok(x, i, x->child_buf, len, lock, anchor, coin, fee, txid, &back) && 0)) {
+push-check-lock ## exit_engine.c ## if (info.version != 3 || info.locktime != lock || info.n_in < 2) return 0; ## if (info.version != 3 || info.n_in < 2) return 0;
+push-check-sum ## exit_engine.c ## if (sum != anchor + coin - fee) return 0; ## (void)0;
+push-child-vsize ## exit_engine.c ## if (tx_vsize(x, tx, len) > GZ_XC_CHILD_VSIZE) return 0; ## (void)0;
+push-load-ignored ## exit_engine.c ## if (memcmp(x->plan.node[x->plan.step[i].node].txid, tp.data, 32) == 0) child_remember(x, i, id.data); ## (void)tp;
+push-none-silent ## exit_engine.c ## if ((st = log_note(x, out, "exit_child_none")) != GZ_OK) return st; ## (void)0;
+push-none-every-tip ## exit_engine.c ##     if (!x->child_none_noted) {\n        x->child_none_noted = 1; ##     if (1) {\n        x->child_none_noted = 1;
+push-asked-every ## exit_engine.c ## if (x->dc[i].asked_fee != fee) { ## if (1) {
+push-asked-sent ## exit_engine.c ##         return child_fallback(x, i, out);\n    }\n    /* recorded before it is sent ##     }\n    /* recorded before it is sent
+push-gain-stake ## exit_engine.c ## v = gz_fc_judge_bump(fp, fee, x->fee_cap, in); ## v = gz_fc_judge_bump(fp, fee, x->fee_cap, 0);
+push-load-ask-ring ## exit_engine.c ## if (!x->have_plan || v.data[0] == GZ_FC_ASK) return GZ_OK;   /* a refusal ## if (!x->have_plan) return GZ_OK;   /* a refusal
+# The host's path (exit_hostpath.c: killed by test_exit_hostpath): the triggers, the levels, the stake and budget
+host-begin-no-budget-check ## exit_hostpath.c ##         return 0;\n    h->cfg = *cfg; ##         (void)0;\n    h->cfg = *cfg;
+host-contested-no-hash ## exit_hostpath.c ## if (cfg->level[i].contested && !cfg->has_hash) return 0; ## (void)0;
+host-hash-no-sha ## exit_hostpath.c ## if (cfg->has_hash && !cfg->sha256) return 0; ## (void)0;
+host-climbs-always ## exit_hostpath.c ## h->climbs = cfg->budget.late_bp > 0 && cfg->budget.max_sat > 0; ## h->climbs = 1;
+host-climbs-never ## exit_hostpath.c ## h->climbs = cfg->budget.late_bp > 0 && cfg->budget.max_sat > 0; ## h->climbs = 0;
+host-lock-ignored ## exit_hostpath.c ## uint64_t v = l->lock ? (uint64_t)l->lock + 1u : 0; ## uint64_t v = 0;
+host-lock-at ## exit_hostpath.c ## uint64_t v = l->lock ? (uint64_t)l->lock + 1u : 0; ## uint64_t v = l->lock;
+host-csv-ignored ## exit_hostpath.c ## if (j > 0 && l->csv > 1 && (uint64_t)prev_h + l->csv > v) v = (uint64_t)prev_h + l->csv; ## (void)prev_h;
+host-wait-lost ## exit_hostpath.c ## if (until > (uint64_t)prev + 1u) idle += until - ((uint64_t)prev + 1u); ## (void)until;
+host-wait-off-by-one ## exit_hostpath.c ## if (until > (uint64_t)prev + 1u) idle += until - ((uint64_t)prev + 1u); ## if (until > (uint64_t)prev) idle += until - (uint64_t)prev;
+host-paid-ignored ## exit_hostpath.c ##             paid += h->lv[j].paid; ##             (void)paid;
+host-early-push ## exit_hostpath.c ## if ((uint64_t)tip + 1u < first_valid(h, cur, prev)) return 0; ## if ((uint64_t)tip < first_valid(h, cur, prev)) return 0;
+host-locks-ignored ## exit_hostpath.c ## if ((uint64_t)tip + 1u < first_valid(h, cur, prev)) return 0; ## (void)prev;
+host-push-every-call ## exit_hostpath.c ## if (h->lv[cur].pushed_tip == tip + 1u) return 0; ## (void)0;
+host-level-fee-ignored ## exit_hostpath.c ##         if (f > lvl) lvl = f; ##         (void)f;
+host-no-reserve ## exit_hostpath.c ## reserve = ((uint64_t)incr_of(h) * GZ_XC_CHILD_VSIZE + 999u) / 1000u; ## reserve = 0;
+host-plain-climbs ## exit_hostpath.c ## push->fee = child_start(h, cur, estimate); ## push->fee = gz_xc_fee_at((uint64_t)gz_xc_start_rate(estimate) << h->path.L, h->cfg.level[cur].vsize + GZ_XC_CHILD_VSIZE, h->cfg.level[cur].fee);
+host-past-never ## exit_hostpath.c ## if (tip >= h->cfg.deadline && !h->past_alerted) { ## if (0) {
+host-past-late ## exit_hostpath.c ## if (tip >= h->cfg.deadline && !h->past_alerted) { ## if (tip > h->cfg.deadline && !h->past_alerted) {
+host-past-every-tip ## exit_hostpath.c ## if (tip >= h->cfg.deadline && !h->past_alerted) { ## if (tip >= h->cfg.deadline) {
+host-done-every-tip ## exit_hostpath.c ## if (!h->done_alerted) { h->done_alerted = 1; *alert = GZ_XH_ALERT_DONE; } ## *alert = GZ_XH_ALERT_DONE;
+host-taken-pushes ## exit_hostpath.c ## if (h->taken_alerted) return 0; ## (void)0;
+host-evict-not-current ## exit_hostpath.c ## if (j != current(h) || l->fee == 0 ## if (l->fee == 0
+host-evict-unpushed ## exit_hostpath.c ## if (j != current(h) || l->fee == 0 || ## if (j != current(h) ||
+host-evict-repeat ## exit_hostpath.c ## || same32(l->evicted, spender) || ## ||
+host-evict-flood ## exit_hostpath.c ## || l->evict_tip == h->tip + 1u) return; ## ) return;
+host-evict-past-share ## exit_hostpath.c ##         if (share > l->fee) limit = share; ##         if (share > l->fee) limit = UINT64_MAX;
+host-evict-same-lock ## exit_hostpath.c ## p->lock = h->tip ? h->tip - 1u : 0; ## p->lock = h->tip;
+host-evict-no-increment ## exit_hostpath.c ## p->fee = gz_xc_evict_fee(l->fee, incr_of(h), GZ_XC_CHILD_VSIZE, limit); ## p->fee = l->fee;
+host-incr-fixed ## exit_hostpath.c ## return h->cfg.incr_relay ? h->cfg.incr_relay : GZ_XH_INCR_RELAY; ## return GZ_XH_INCR_RELAY + 0 * h->cfg.incr_relay;
+host-own-child-evicts ## exit_hostpath.c ## if (conf == 0 && !ours(&h->lv[j], spender) && ## if (conf == 0 &&
+host-confirmed-evicts ## exit_hostpath.c ## if (conf == 0 && !ours(&h->lv[j], spender) ## if (!ours(&h->lv[j], spender)
+host-keyed-anchor-evicts ## exit_hostpath.c ## (vout != l->anchor_vout || l->keyless) ## (vout != l->anchor_vout || 1)
+host-handle-ignored ## exit_hostpath.c ## (l->handle_vout != GZ_XH_NONE && vout == l->handle_vout) ## (0)
+host-conflict-ignored ## exit_hostpath.c ##             evict(h, j, spender, estimate, &out->push);\n            return;\n        }\n    }\n} ##             (void)0;\n            return;\n        }\n    }\n}
+host-own-level-conflict ## exit_hostpath.c ## if (same32(spender, l->txid)) return;  /* the level itself */ ## (void)0;
+host-secret-unscanned ## exit_hostpath.c ## && gz_xh_secret(tx, len, txid, vout, h->cfg.hash, h->cfg.sha256, out->secret)) { ## && 0) {
+host-settle-every-time ## exit_hostpath.c ## if (h->cfg.has_hash && tx && !h->settled ## if (h->cfg.has_hash && tx
+host-taken-never ## exit_hostpath.c ## if (!h->taken_alerted) { h->taken_alerted = 1; out->alert = GZ_XH_ALERT_TAKEN; } ## h->taken_alerted = 1;
+host-taken-pushes-on ## exit_hostpath.c ##                 h->conflict_on = 0;\n                return; ##                 h->conflict_on = 0;
+host-conflict-not-counted ## exit_hostpath.c ##                 h->conflicts++; ##                 (void)0;
+host-conflict-servers-first ## exit_hostpath.c ## } else if (servers > h->conflict_servers) { ## } else if (0) {
+host-suspected-one-server ## exit_hostpath.c ## if (h->conflict_servers >= GZ_XH_SERVERS) h->cycling_suspected++; ## h->cycling_suspected++;
+host-suspected-twice ## exit_hostpath.c ##         h->conflict_on = 0;\n        return;\n    }\n} ##         return;\n    }\n}
+host-pushed-not-fresh ## exit_hostpath.c ## if (!h || !child || level >= h->cfg.n_levels || ours(&h->lv[level], child)) return 0;\n    remember ## if (!h || !child || level >= h->cfg.n_levels) return 0;\n    remember
+host-restore-twice ## exit_hostpath.c ## if (!h || !child || level >= h->cfg.n_levels || ours(&h->lv[level], child)) return;\n    remember ## if (!h || !child || level >= h->cfg.n_levels) return;\n    remember
+host-paid-unknown-zero ## exit_hostpath.c ## if (!anchor_spender) { l->paid = l->max_fee; return; } ## if (!anchor_spender) return;
+host-ring-dropped-ignored ## exit_hostpath.c ## if (l->n_ring > GZ_XH_RING) l->paid = l->dropped_max; ## (void)0;
+host-ring-boundary ## exit_hostpath.c ## if (l->n_ring > GZ_XH_RING) l->paid = l->dropped_max; ## if (l->n_ring >= GZ_XH_RING) l->paid = l->dropped_max;
+# survivor: host-ring-boundary equivalent: with exactly GZ_XH_RING children none has left the ring, so dropped_max is still 0 and a confirming spender outside the ring gives paid 0 either way
+host-dropped-unrecorded ## exit_hostpath.c ## if (l->n_ring >= GZ_XH_RING && l->ring_fee[at] > l->dropped_max) l->dropped_max = l->ring_fee[at]; ## (void)at;
+host-reorg-keeps-paid ## exit_hostpath.c ##     l->paid = 0;\n    if (height == 0) return; ##     if (height == 0) return;
+host-secret-other-input ## exit_hostpath.c ## if (i == which && v == 32 && !found) { ## if (v == 32 && !found) {
+host-secret-any-size ## exit_hostpath.c ## if (i == which && v == 32 && !found) { ## if (i == which && v >= 32 && !found) {
+host-secret-hash-unchecked ## exit_hostpath.c ##                 if (same32(got, hash)) { ##                 if (1) {
+host-secret-trailing ## exit_hostpath.c ## if (len - at != 4) return 0; ## if (len - at < 4) return 0;
+host-secret-legacy ## exit_hostpath.c ## if (tx[4] != 0 || tx[5] != 1) return 0; ## (void)0;
+host-secret-vout ## exit_hostpath.c ## if (same32(tx + at, txid) && idx == vout) which = i; ## if (same32(tx + at, txid)) which = i;
 
 # --- void_funding (spec/exit.md C-9, register row 232)
 void-end-twice ## exit_engine.c ## if (x->ended) { *refused = GZ_XE_REFUSED_STARTED; return GZ_OK; }               /* RULE-EXIT:VOID_END_ONCE */ ## (void)0;
