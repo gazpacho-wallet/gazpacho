@@ -838,3 +838,5 @@ endforeach()
 
 # --- K20 at configure time and in every shipped binary (review A of #71, H3, N1).
 include(${CMAKE_CURRENT_SOURCE_DIR}/signer/vectors_guard.cmake)
+# --- The test oracle in no library but its own, no program but its driver (DESIGN-2-BUILD.md 2.4 (c)).
+include(${CMAKE_CURRENT_SOURCE_DIR}/tests/oracle/oracle_guard.cmake)

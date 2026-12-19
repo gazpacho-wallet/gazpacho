@@ -375,6 +375,85 @@ with open(os.path.join(sb, "tools", "signer-only-symbols.txt"), "w", encoding="u
 code, out = run(sb, "--base-symbols", base_syms)
 expect("the same symbols plus one, reordered comments, pass",
        code == 0 and "nothing removed against the merge base" in out, out)
+
+# The test oracle (tests/oracle/upstream/, DESIGN-2-BUILD.md 2.4 (c)): a file
+# there pinned in tests/oracle/IMPORT.md with the SHA-256 it has is scanned for
+# hard findings but its uses are not counted; an unpinned, edited or outside
+# file is counted like any other, and the driver beside it is counted.
+import hashlib
+USE = "void f(void) { secp256k1_schnorrsig_sign32(0, 0, 0, 0, 0); }\n"
+def oracle_tree(files, pins):
+    od = tempfile.mkdtemp()
+    os.makedirs(os.path.join(od, "tools"))
+    shutil.copy(SYMBOLS, os.path.join(od, "tools", "signer-only-symbols.txt"))
+    for rel, text in files.items():
+        path = os.path.join(od, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+    rows = ["| Path in this repository | Upstream path | SHA-256 |", "|---|---|---|"]
+    for rel, text in pins.items():
+        rows.append("| %s | x | %s |" % (rel, hashlib.sha256(text.encode()).hexdigest()))
+    os.makedirs(os.path.join(od, "tests", "oracle"), exist_ok=True)
+    with open(os.path.join(od, "tests", "oracle", "IMPORT.md"), "w", encoding="utf-8") as f:
+        f.write("\n".join(rows) + "\n")
+    return od
+def counted(od):
+    code, out = run(od, "--write-allow", os.path.join(od, "w.txt"))
+    got = {}
+    with open(os.path.join(od, "w.txt"), encoding="utf-8") as f:
+        for line in f:
+            if not line.startswith("#") and line.strip():
+                fn, sym, n = line.rstrip("\n").split("\t")
+                got[(fn, sym)] = int(n)
+    return code, out, got
+S32 = "secp256k1_schnorrsig_sign32"
+od = oracle_tree({"tests/oracle/upstream/src/f.c": USE, "tests/oracle/upstream/src/g.c": USE,
+                  "tests/oracle/upstream/src/e.c": USE, "tests/oracle/drive.c": USE,
+                  "tests/oracle/upstreamx/h.c": USE, "core/a.c": USE},
+                 {"tests/oracle/upstream/src/f.c": USE,                        # pinned, unedited
+                  "tests/oracle/upstream/src/e.c": USE + "/* edited */\n",     # pinned, but edited
+                  "tests/oracle/drive.c": USE, "tests/oracle/upstreamx/h.c": USE, "core/a.c": USE})
+code, out, got = counted(od)
+expect("a pinned, unedited oracle file's uses are not counted",
+       code == 0 and ("tests/oracle/upstream/src/f.c", S32) not in got
+       and "1 files, 1 uses not counted" in out, "%r\n%s" % (got, out))
+expect("an unpinned file under tests/oracle/upstream/ is counted",
+       got.get(("tests/oracle/upstream/src/g.c", S32)) == 1, "%r\n%s" % (got, out))
+expect("an edited pinned file under tests/oracle/upstream/ is counted",
+       got.get(("tests/oracle/upstream/src/e.c", S32)) == 1, "%r\n%s" % (got, out))
+expect("a pin outside tests/oracle/upstream/ excludes nothing",
+       got.get(("tests/oracle/drive.c", S32)) == 1 and got.get(("tests/oracle/upstreamx/h.c", S32)) == 1
+       and got.get(("core/a.c", S32)) == 1, "%r\n%s" % (got, out))
+code, out = run(od, "--fail")
+expect("--fail still fails on the counted uses beside the oracle", code == 1, out)
+HARD_SRC = "#include \"../../../../signer/signer.c\"\n" + USE
+od = oracle_tree({"tests/oracle/upstream/src/f.c": HARD_SRC}, {"tests/oracle/upstream/src/f.c": HARD_SRC})
+for mode in ("--report", "--no-growth"):
+    code, out = run(od, mode)
+    expect("a hard finding in a pinned oracle file still fails %s" % mode,
+           code == 1 and "HARD tests/oracle/upstream/src/f.c:" in out, out)
+od = oracle_tree({"tests/oracle/upstream/src/f.c": USE}, {"tests/oracle/upstream/src/f.c": USE})
+code, out = run(od, "--fail")
+expect("only pinned oracle uses: --fail passes and the allow list stays empty", code == 0 and "0 uses" in out, out)
+# The imported close builder (D18) defined in a pinned oracle file is imported
+# code, as in core/superscalar/; called anywhere else it is still refused, and
+# the vectors-build names stay hard in the pinned files too.
+CLOSE_DEF = "int factory_build_cooperative_close(void *f) { return factory_verify_close_sig(f); }\n"
+od = oracle_tree({"tests/oracle/upstream/src/f.c": CLOSE_DEF, "tests/oracle/drive.c": "int g(void) { return factory_build_cooperative_close(0); }\n"},
+                 {"tests/oracle/upstream/src/f.c": CLOSE_DEF})
+code, out = run(od, "--no-growth")
+expect("the close builder defined in a pinned oracle file is not refused, but called beside it is",
+       code == 1 and "HARD tests/oracle/upstream/" not in out and "HARD tests/oracle/drive.c:" in out
+       and "2 imported close-builder names not refused" in out, out)
+od = oracle_tree({"tests/oracle/upstream/src/f.c": CLOSE_DEF}, {"tests/oracle/upstream/src/f.c": CLOSE_DEF + " "})
+code, out = run(od, "--report")
+expect("the close builder in an edited oracle file is refused", code == 1 and "HARD tests/oracle/upstream/src/f.c:" in out, out)
+VEC = "#ifdef GZ_SG_VECTORS\n#endif\nextern int gz_sgv_x;\n"
+od = oracle_tree({"tests/oracle/upstream/src/f.c": VEC}, {"tests/oracle/upstream/src/f.c": VEC})
+code, out = run(od, "--report")
+expect("the vectors-build names in a pinned oracle file stay hard", code == 1 and "HARD tests/oracle/upstream/src/f.c:1" in out
+       and "HARD tests/oracle/upstream/src/f.c:3" in out, out)
 if failures:
     print("RESULT: FAIL (%d)" % len(failures))
     sys.exit(1)

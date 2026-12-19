@@ -22,6 +22,19 @@
 # Files scanned: *.c, *.h, *.inc, *.cpp, *.cc, *.S. Pruned: signer/,
 # core/superscalar/, and exactly build/, build-*/, _deps/ and .git/ at the root.
 #
+# The test oracle's vendored files (DESIGN-2-BUILD.md 2.4 (c), piece B5) are
+# scanned, but their uses are not counted: upstream draft #508's files under
+# tests/oracle/upstream/, compiled only into the oracle's own test program and
+# never linked into the signer or a shipped program (refused at configure time
+# by tests/oracle/oracle_guard.cmake, and checked in the built files by CTest
+# oracle_never_linked). A file is left uncounted only if it lies under
+# tests/oracle/upstream/ AND tests/oracle/IMPORT.md pins it with a SHA-256 it
+# still has: an edited, new or unpinned file there is counted like any other.
+# Hard findings in those files still fail, except the three names of the
+# imported close builder (D18: "never called outside the imported code"),
+# which #508's factory.c defines as core/superscalar/ does: that copy is
+# imported code too. Nothing is added to the allow list.
+#
 # Modes:
 #   --report     (default) print the uses, per file, and how they compare with
 #                the allow list; always exit 0. This is S1's mode.
@@ -178,6 +191,35 @@ END { if (bad) exit 2 }
 grep "	hard:" "$tmp/uses" > "$tmp/hard" || true
 grep -v "	hard:" "$tmp/uses" > "$tmp/uses.soft" || true
 mv "$tmp/uses.soft" "$tmp/uses"
+
+# The test oracle's pinned, unedited vendored files (see the head): their uses
+# and their three close-builder hard findings are dropped here; every other
+# hard finding in them stays. Without sha256sum, nothing is dropped (stricter,
+# never looser).
+: > "$tmp/oracle"
+if [ -f "$root/tests/oracle/IMPORT.md" ] && command -v sha256sum >/dev/null 2>&1; then
+    awk -F'|' 'NF >= 5 {
+        p = $2; h = $4
+        gsub(/^[ \t`]+|[ \t`]+$/, "", p); gsub(/^[ \t`]+|[ \t`]+$/, "", h)
+        if (h ~ /^[0-9a-f]{64}$/ && p ~ /^tests\/oracle\/upstream\/[A-Za-z0-9_.\/-]+$/ && p !~ /\.\./) print h "  " p
+    }' "$root/tests/oracle/IMPORT.md" > "$tmp/oracle.pins"
+    while read -r h p; do
+        grep -qxF "$p" "$tmp/files" || continue
+        if [ "$(cd "$root" && sha256sum < "$p" | cut -c1-64)" = "$h" ]; then printf '%s\n' "$p" >> "$tmp/oracle"; fi
+    done < "$tmp/oracle.pins"
+fi
+if [ -s "$tmp/oracle" ]; then
+    nh=$(wc -l < "$tmp/hard")
+    awk -F '\t' 'FILENAME == ARGV[1] { x[$0] = 1; next }
+        !($1 in x) || ($2 != "hard:factory_build_cooperative_close" && $2 != "hard:factory_build_cooperative_close_unsigned" \
+                       && $2 != "hard:factory_verify_close_sig")' "$tmp/oracle" "$tmp/hard" > "$tmp/hard.kept"
+    mv "$tmp/hard.kept" "$tmp/hard"
+    awk -F '\t' 'FILENAME == ARGV[1] { x[$0] = 1; next } !($1 in x)' "$tmp/oracle" "$tmp/uses" > "$tmp/uses.kept"
+    echo "test oracle (tests/oracle/upstream/, pinned in tests/oracle/IMPORT.md): $(wc -l < "$tmp/oracle" | tr -d ' ') files," \
+         "$(($(wc -l < "$tmp/uses") - $(wc -l < "$tmp/uses.kept"))) uses not counted and" \
+         "$((nh - $(wc -l < "$tmp/hard"))) imported close-builder names not refused (test-only, never linked into the signer or a shipped program)"
+    mv "$tmp/uses.kept" "$tmp/uses"
+fi
 # Build and recipe files: CMake, workflows, shell scripts, JSON (presets) and
 # Dockerfiles, so that a global -DGZ_SG_VECTORS in a release recipe is seen
 # too (review B of #71, M2). This script itself names them, so it is left out.

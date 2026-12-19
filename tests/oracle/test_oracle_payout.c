@@ -42,9 +42,27 @@
  * channel_sat 100,000 + P(R). Vectors X10 to X14 are owed (spec/exit.md
  * 11.5), not yet in tools/spec-vectors.py; when they land they are cases here.
  *
+ * SCOPE: only what #508 models is compared. #508 at 6e79b537 builds no
+ * payout on a leaf kickoff's output; core/tree/payout.c now builds the
+ * KICKOFF PAYOUT there (B0-1; exit.md 3.1, owner OD-1 (a)), one per
+ * one-member leaf. Those payouts have no second build here and are EXCLUDED,
+ * by kind and position only (a TREE payout whose spent node is a leaf
+ * kickoff): exactly n per case (K = 1), 2,923 over the 176 cases, both counts
+ * checked, so the exclusion can neither grow nor hide any other payout. Every
+ * other transaction (tree transactions, the distribution, and the tree,
+ * channel and spare payouts) must still be equal byte for byte: one satoshi
+ * off is a finding.
+ * [MILESTONE-ONLY] As P-8 of docs/MILESTONE-TEMPORARY.md: the kickoff payout
+ * exists for K = 1 leaves only. Real 1.0: a payout at E on the K > 1 leaf
+ * kickoff's output (02 C-16), whose second build this oracle will need (no
+ * upstream reference models it yet). Designed:
+ * docs/full-scope/02-liquidity-sales.md 4.
+ *
  * Rules off (the comparison is not vacuous): skipping any one normalisation
  * makes exactly the transactions it covers differ; one satoshi moved in our
- * payouts makes every payout differ; a payout with E - 1 differs.
+ * payouts makes every compared payout differ; a payout with E - 1 differs;
+ * a tree payout #508 does model, dropped from its answer, is a difference and
+ * not excluded.
  *
  * usage: test_oracle_payout <oracle_508> <work directory>
  *
@@ -61,7 +79,7 @@
 #define PAYOUT_TX_CAP (64 + 43 * (GZ_PAYOUT_MAX_MEMBERS + 1))
 
 /* Normalisations a rules-off case leaves out, and faults it puts in our bytes. */
-enum { SKIP_OUTPOINT = 1, SKIP_NSEQ = 2, SKIP_SCRIPT = 4, OUR_AMOUNT = 8 };
+enum { SKIP_OUTPOINT = 1, SKIP_NSEQ = 2, SKIP_SCRIPT = 4, OUR_AMOUNT = 8, DROP_THEIR_TREE_PAYOUT = 16 };
 
 static const char *ORACLE, *WORK;
 static gz_tree_crypto_t CR;
@@ -100,8 +118,21 @@ static struct {
 } OR;
 
 /* Totals over every case, printed at the end. */
-static unsigned long CASES, NODES_EQ, PAYOUTS_EQ, DISTS_EQ, DIFFS;
+static unsigned long CASES, NODES_EQ, PAYOUTS_EQ, DISTS_EQ, DIFFS, KICKOFF_EXCLUDED;
 static int COUNTING;                                /* set by one_case only */
+static unsigned long LAST_EXCLUDED;                 /* kickoff payouts excluded by the last compare() */
+/* The kickoff payouts of the 176 cases: one per member (K = 1), so
+ * 3 x (3 + ... + 16) + 2 x ((1 + ... + 27) + (17 + ... + 32) + (9 + ... + 32)). */
+#define KICKOFF_EXCLUDED_TOTAL 2923ul
+
+/* A payout #508 does not model: the kickoff payout, a TREE payout on a leaf
+ * kickoff's output (B0-1). Decided from the rules' tree, never from #508's
+ * answer. [MILESTONE-ONLY] see the file comment (P-8). */
+static int kickoff_payout(const gz_payout_t *p)
+{
+    return p->kind == GZ_PAYOUT_TREE && p->node >= 0 && (size_t)p->node < TREE.n_nodes
+           && TREE.node[p->node].kind == GZ_NODE_LEAF_KICKOFF;
+}
 
 static void keys(uint32_t n)
 {
@@ -310,13 +341,19 @@ static long compare(const char *label, const gz_tree_build_in_t *in, unsigned fl
     static uint8_t buf[PAYOUT_TX_CAP], ours[PAYOUT_TX_CAP];
     static int used[GZ_PAYOUT_MAX];
     long diffs = 0;
-    size_t i, op_at, seq_at, len;
+    size_t i, op_at, seq_at, len, n_kick = 0;
     uint32_t seq;
     uint8_t txid[32], sh[32];
 
+    LAST_EXCLUDED = 0;
     if (gz_tree_build(in, &CR, &TREE) != GZ_TREE_B_OK) { CHECK(!"the rules build the tree"); return -1; }
     if (gz_tree_payouts(&TREE, END, in->tree_feerate, &PAY) != GZ_PAYOUT_OK) { CHECK(!"the rules build the payouts"); return -1; }
     if (!run_oracle(in, END) || OR.refused) { printf("%s: #508 %s\n", label, OR.refused ? "refused" : "did not run"); CHECK(0); return -1; }
+    if (flags & DROP_THEIR_TREE_PAYOUT) {          /* rules off: #508 "forgets" its first tree payout */
+        for (i = 0; i < OR.n_pay && OR.pay[i].kind != 1; i++) {}
+        CHECK(i < OR.n_pay);
+        if (i < OR.n_pay) { memmove(&OR.pay[i], &OR.pay[i + 1], (OR.n_pay - i - 1) * sizeof OR.pay[0]); OR.n_pay--; }
+    }
 
     /* The tree, top-down. */
     CHECK(OR.n_nodes == TREE.n_nodes);
@@ -351,9 +388,11 @@ static long compare(const char *label, const gz_tree_build_in_t *in, unsigned fl
         }
     }
 
-    /* Every payout of the tree: the same outputs, one each, nothing else. */
+    /* Every payout of the tree: the same outputs, one each, nothing else,
+     * except the kickoff payouts, which #508 does not build. */
     memset(used, 0, sizeof used);
-    CHECK(OR.n_pay + 1 == PAY.n);
+    for (i = 1; i < PAY.n; i++) n_kick += (size_t)kickoff_payout(&PAY.p[i]);
+    CHECK(OR.n_pay + 1 + n_kick == PAY.n || (flags & DROP_THEIR_TREE_PAYOUT));
     for (i = 0; i < OR.n_pay; i++) {
         opay_t *o = &OR.pay[i];
         const gz_payout_t *p = NULL;
@@ -401,11 +440,14 @@ static long compare(const char *label, const gz_tree_build_in_t *in, unsigned fl
         }
     }
     for (i = 1; i < PAY.n; i++)
-        if (!used[i]) {
+        if (!used[i] && kickoff_payout(&PAY.p[i])) {
+            LAST_EXCLUDED++;                        /* out of scope: no second build (file comment) */
+        } else if (!used[i]) {
             printf("DIFF %s payout of %d:%u: the rules build one, #508 none\n", label, PAY.p[i].node, PAY.p[i].vout);
-            CHECK(0);
+            CHECK(flags & DROP_THEIR_TREE_PAYOUT);
             diffs++;
         }
+    CHECK(LAST_EXCLUDED == n_kick);                 /* every kickoff payout unmatched: #508 builds none */
 
     /* The distribution: the funding outpoint and nSequence as they are. */
     {
@@ -441,6 +483,9 @@ static void one_case(const char *label, const gz_tree_build_in_t *in)
     d = compare(label, in, 0, 1);
     COUNTING = 0;
     CASES++;
+    /* K = 1: exactly one kickoff payout per member is out of scope, no more */
+    CHECK(d < 0 || LAST_EXCLUDED == in->n_members);
+    KICKOFF_EXCLUDED += LAST_EXCLUDED;
     if (d != 0) {
         printf("FINDING %s: %ld transaction(s) differ between core/tree/payout.c and #508\n", label, d);
         DIFFS += d > 0 ? (unsigned long)d : 1;
@@ -507,27 +552,32 @@ static void rules_off(void)
     static gz_tree_params_t prm;
     gz_terms_outer_t t;
     gz_tree_build_in_t in;
-    size_t n_tree_tx, n_payouts;
+    size_t n_tree_tx, n_payouts, n_modelled;
     t1_terms(&t);
     CHECK(gz_tree_params(&t, 4, &prm) == GZ_TREE_P_OK);
     CHECK(inputs(prm.levels, prm.n_levels, prm.D, 4, 100, &in));
     CHECK(compare("T1-4 R=100", &in, 0, 0) == 0);
     n_tree_tx = TREE.n_nodes;
     n_payouts = PAY.n;                          /* the distribution and every tree payout */
-    CHECK(n_tree_tx == 11 && n_payouts == 1 + 6 + 4 + 4);   /* the distribution, 2 + 2 x 2 tree payouts, 4 channels, 4 spares */
+    /* the distribution, 2 + 2 x 2 tree payouts, 4 kickoff payouts, 4 channels, 4 spares */
+    CHECK(n_tree_tx == 11 && n_payouts == 1 + 6 + 4 + 4 + 4 && LAST_EXCLUDED == 4);
+    n_modelled = n_payouts - LAST_EXCLUDED;     /* what #508 builds too */
     /* nSequence kept: every tree transaction and every tree payout differ;
      * the distribution (0xFFFFFFFE in both) does not. */
-    CHECK(compare("T1-4 R=100 rules off: nSequence kept", &in, SKIP_NSEQ, 0) == (long)(n_tree_tx + n_payouts - 1));
+    CHECK(compare("T1-4 R=100 rules off: nSequence kept", &in, SKIP_NSEQ, 0) == (long)(n_tree_tx + n_modelled - 1));
     /* outpoints kept: every transaction below the root, and every tree payout */
-    CHECK(compare("T1-4 R=100 rules off: outpoints kept", &in, SKIP_OUTPOINT, 0) == (long)(n_tree_tx - 1 + n_payouts - 1));
+    CHECK(compare("T1-4 R=100 rules off: outpoints kept", &in, SKIP_OUTPOINT, 0) == (long)(n_tree_tx - 1 + n_modelled - 1));
     /* #508's factory-key scripts kept: every payout, the distribution too */
-    CHECK(compare("T1-4 R=100 rules off: scripts kept", &in, SKIP_SCRIPT, 0) == (long)n_payouts);
-    /* one satoshi moved in ours: every payout */
-    CHECK(compare("T1-4 R=100 rules off: one satoshi moved", &in, OUR_AMOUNT, 0) == (long)n_payouts);
+    CHECK(compare("T1-4 R=100 rules off: scripts kept", &in, SKIP_SCRIPT, 0) == (long)n_modelled);
+    /* one satoshi moved in ours: every payout #508 models */
+    CHECK(compare("T1-4 R=100 rules off: one satoshi moved", &in, OUR_AMOUNT, 0) == (long)n_modelled);
+    /* a tree payout #508 models but leaves out: one difference, not excluded */
+    CHECK(compare("T1-4 R=100 rules off: a tree payout dropped", &in, DROP_THEIR_TREE_PAYOUT, 0) == 1);
+    CHECK(LAST_EXCLUDED == 4);
     /* #508 at E - 1: every payout's lock time differs (compare() builds ours at E) */
     CHECK(gz_tree_build(&in, &CR, &TREE) == GZ_TREE_B_OK);
     CHECK(gz_tree_payouts(&TREE, END, 100, &PAY) == GZ_PAYOUT_OK);
-    CHECK(run_oracle(&in, END - 1) && !OR.refused && OR.n_pay + 1 == PAY.n);
+    CHECK(run_oracle(&in, END - 1) && !OR.refused && OR.n_pay + 1 + 4 == PAY.n);
     {
         static uint8_t ours[PAYOUT_TX_CAP];
         uint8_t txid[32], sh[32];
@@ -551,5 +601,8 @@ int main(int argc, char **argv)
     level_shapes();
     printf("ORACLE %lu cases: %lu tree transactions, %lu payouts and %lu distribution transactions equal byte for byte "
            "after normalisation; %lu differ\n", CASES, NODES_EQ, PAYOUTS_EQ, DISTS_EQ, DIFFS);
+    printf("ORACLE out of scope: %lu kickoff payouts (B0-1), built by core/tree/payout.c, not modelled by #508 at "
+           "6e79b537; not compared\n", KICKOFF_EXCLUDED);
+    CHECK(CASES == 176 && KICKOFF_EXCLUDED == KICKOFF_EXCLUDED_TOTAL);
     return check_done();
 }
