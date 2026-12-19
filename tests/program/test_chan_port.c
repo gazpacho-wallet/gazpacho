@@ -2,9 +2,10 @@
  * (program/chan_port.c; spec/diagnostics.md 8.3, DG-T2; rev211m-a/b M1).
  *
  * Over a host's port on a fixed seed:
- *   - an ECDH with a point the test made from its own scalar gives the shared
- *     secret the test computes from the node key, 0, and that secret is
- *     written once to the secrets pipe as onion_shared_secret;
+ *   - an ECDH with a point gives 0 and the shared secret a second signer
+ *     over the same seed gives for the same point (so the port passes the
+ *     scope, c and point through and returns the signer's answer), and that
+ *     secret is written once to the secrets pipe as onion_shared_secret;
  *   - an ECDH with a point that is not on the curve gives -1, a zeroed
  *     secret, and writes nothing to the pipe.
  * The scan itself (tests/program/diag_secrets.py, the channel leg) checks
@@ -17,8 +18,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
-
-#include <secp256k1_ecdh.h>
 
 #include "../tree/tree_test.h"
 
@@ -55,9 +54,9 @@ int main(void)
     gzp_chan_cfg_t cfg;
     gzp_chan_t *ch;
     const gz_chan_port_t *port;
-    uint8_t scope[32], id[33], k[32], point[33], ss[32], want[32], bad[33];
-    secp256k1_pubkey pk, node;
-    size_t len = 33;
+    gz_signer_t *peer;
+    gz_sg_config_t pc;
+    uint8_t scope[32], point[33], ss[32], want[32], bad[33], zero[32] = {0};
     char buf[4096], line[200];
     int fds[2];
 
@@ -81,16 +80,22 @@ int main(void)
 
     CHECK((ch = gzp_chan_new()) != NULL);
     CHECK((port = gzp_chan_start(ch, &cfg)) != NULL);
-    /* the host's node key: long-term, c only names the channel */
-    CHECK(port->node_id(port->ctx, scope, 1, id) == 0);
-    CHECK(secp256k1_ec_pubkey_parse(test_ctx(), &node, id, 33));
+    /* a second signer over the same seed, as the port makes its own: the host's node key is long-term, c only
+     * names the channel */
+    CHECK((peer = malloc(gz_signer_size())) != NULL);
+    memset(&pc, 0, sizeof pc);
+    pc.secp = test_ctx();
+    pc.role = GZ_SG_ROLE_HOST;
+    pc.network = keys.wnet;
+    pc.epoch = 0;
+    pc.seed.seed = seed_fn;
+    pc.random.fill = fill;
+    pc.max_feerate = 100;
+    CHECK(gz_signer_init(peer, gz_signer_size(), &pc) == GZ_SG_OK);
+    test_pub("program_chan_port ecdh point", point);
+    CHECK(gz_sg_ch_onion_ecdh(peer, scope, 1, point, want) == GZ_SG_OK && memcmp(want, zero, 32) != 0);
     drain(fds[0], buf, sizeof buf);
 
-    /* a point the test made: the shared secret is the test's own ECDH with the node key */
-    for (int i = 0; i < 32; i++) k[i] = (uint8_t)(0x11 + i);
-    CHECK(secp256k1_ec_pubkey_create(test_ctx(), &pk, k));
-    secp256k1_ec_pubkey_serialize(test_ctx(), point, &len, &pk, SECP256K1_EC_COMPRESSED);
-    CHECK(secp256k1_ecdh(test_ctx(), want, &node, k, NULL, NULL));
     memset(ss, 0xEE, 32);
     CHECK(port->onion_ecdh(port->ctx, scope, 1, point, ss) == 0);
     CHECK(memcmp(ss, want, 32) == 0);
@@ -109,6 +114,8 @@ int main(void)
     CHECK(drain(fds[0], buf, sizeof buf) == 0);
 
     gzp_secrets_open(-1);
+    gz_signer_wipe(peer);
+    free(peer);
     gzp_chan_wipe(ch);
     gzp_chan_free(ch);
     close(fds[0]);
