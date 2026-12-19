@@ -115,11 +115,13 @@ Short; each with options and a recommendation. Details are in the file named.
 
 ## 5. Proposed milestone renaming
 
-Today `PLAN.md` calls the current scope 1.0.0 and puts much of this folder in 1.1.0 and "Later". The owner's view is that the real 1.0 is the full set.
+When this was written (2026-12-10), `PLAN.md` called the current scope 1.0.0 and put much of this folder in 1.1.0 and "Later". The owner's view is that the real 1.0 is the full set.
+
+**Decided (owner, 2026-12-09 and again 2026-12-17):** 1.0 is the whole of SuperScalar; today's build is its **first milestone**; nothing is called 1.1. The owner's build order: payments, safe exits, renewal, then the receiving-room phase (JIT channels first, as a rare fallback every wallet and host supports, then shared leaves and sales); solo leaves are the first stage of 1.0, not a separate mode. `PLAN.md` ("What 1.0 is, and the build order"), `SLICES.md` and `DESIGN.md` now say so. The options below are kept as history; the milestones' own names (for example the 0.x numbers of option (a)) are not decided.
 
 | Option | Current scope | Full set |
 |---|---|---|
-| (a) 0.x | 0.1 Slice 1; 0.2 Slice 1.5 (cooperative close); 0.3 Slice 2; 0.4 Slice 3; 0.5 M4 renewal; 0.9 signet release candidate (M6) | **1.0 "Full SuperScalar"**: 1.1.0's items + this folder's "in the real 1.0" column + audit, reproducible and signed builds |
+| (a) 0.x | 0.1 Slice 1; 0.2 Slice 1.5 (cooperative close); 0.3 Slice 2; 0.4 Slice 3; 0.5 M4 renewal; 0.9 signet release candidate (M6) | **1.0 "Full SuperScalar"**: PLAN.md's then "1.1.0" items + this folder's "in the real 1.0" column + audit, reproducible and signed builds |
 | (b) Two names | 1.0-core | 1.0-full |
 | (c) Codename | A codename for the current scope (for example "Core") | 1.0 |
 

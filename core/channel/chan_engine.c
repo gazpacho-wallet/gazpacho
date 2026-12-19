@@ -554,6 +554,8 @@ int gz_che_pending(const gz_che_t *e)
 
 uint64_t gz_che_member_balance(const gz_che_t *e) { return e->p.own_state.member_balance; }
 
+uint32_t gz_che_pending_way(const gz_che_t *e, gz_ch_side_t from) { return count_way(e, from); }
+
 /* ---- the engine ---- */
 
 static gz_che_err_t fail(gz_che_t *e, gz_che_out_t *out)

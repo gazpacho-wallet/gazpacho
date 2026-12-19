@@ -29,11 +29,11 @@ All quoted and tabulated in `docs/design-2026-12/LADDERING-DESIGN.md` 2 [V]. The
 
 | Piece | State |
 |---|---|
-| `docs/MULTI-FACTORY.md` | Draft 1 (2026-11-12), unreviewed. Many factories, moves, standing rules, 1.1.0 |
+| `docs/MULTI-FACTORY.md` | Draft 1 (2026-11-12), unreviewed. Many factories, moves, standing rules; placed with renewal in 1.0 (its "1.1.0" superseded, owner 2026-12-09 and 2026-12-17) |
 | `docs/design-2026-12/LADDERING-DESIGN.md` | Draft 2 (2026-12-07), two reviews' findings fixed; "Nothing here is in force until reviewed and accepted". Same-host ladder: daily window, check-in, combined close-and-fund transaction, the cut for absent signers, pre-shared nonces, the host as BIP 327's stateless last signer, `move_fee_sat`, 18 decisions D1 to D18, 12 spec amendments X1 to X12, tests R1 to R17 and R2a to R2h, an 11-PR plan |
 | `spec/close.md` (PR #210, draft 3) | The all-signed close, purpose 4; section 1.1 (D16): rotation's tier 2 **reuses** sections 3, 5, 6.1, 6.2, 6.5, 6.6, 7 and 8, with one more output (the new funding output) and a check for each moving member; purposes stay separate (4 close, 5 rotation) |
 | `spec/exit.md` | E-2 rotation by paying across (G), E-3 rotation by closing into the new factory (G), E-4 left behind; open point 11 "MUST be settled before rotation is built" (E-2 step 4) |
-| `docs/DESIGN.md` 16 | M4: "Rotation; advanceless trees in 1.0.0 (timed levels and layer updates in 1.1.0)" |
+| `docs/DESIGN.md` 16 | M4: "Rotation; advanceless trees in the first milestone (timed levels and layer updates in the receiving-room phase of 1.0)" |
 | Owner | Row 137: laddering alongside Slice 2 (tentative yes, 2026-12-07). Q12 (2026-12-08): renewal on by default per host, confirmed once at the first join, only inside the person's conditions and fee cap; no auto-renewal with a host that misbehaved; "renews only while running" |
 | Path audit of 2026-12-07 (local notes) | L-1 to L-16, all designed in the note, none in a spec (N\*) |
 | Code | None, except the cooperative close (draft PR #214) |

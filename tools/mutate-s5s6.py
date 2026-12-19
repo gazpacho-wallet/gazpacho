@@ -8,7 +8,10 @@ newline). Each mutant is applied to a scratch copy of SOURCE-DIR, built in a
 scratch build tree (configured like BUILD-DIR), and the tests that cover the
 new code run: the sealed journal fuzzer, the start counter fuzzer, the
 journal and storage tests, and the program's storage tests. A mutant that no
-test notices survived; one that does not compile is reported apart.
+test notices survived; one that does not compile is reported apart. A
+survivor the list triages as harmless ("# harmless NAME: why",
+tools/mutant_lists.py) is reported as TRIAGED and left out of the survivors
+line; any other survivor is named there.
 
     python3 tools/mutate-s5s6.py SOURCE-DIR BUILD-DIR WORK-DIR [NAME...]
 
@@ -56,6 +59,7 @@ def load(src):
 
 def main():
     mutants = [m for m in load(SRC) if not ONLY or m[0] in ONLY]
+    triaged = mutant_lists.harmless(os.path.join(SRC, "tools/mutants-s5s6.txt"))
     os.makedirs(WORK, exist_ok=True)
     src = os.path.join(WORK, "src")
     bld = os.path.join(WORK, "build")
@@ -114,7 +118,15 @@ def main():
     run(["nice", "-n", "15", "cmake", "--build", bld, "-j3"], WORK, 3600)
     surv = [n for n, r in results if r == "SURVIVED"]
     bad = [n for n, r in results if r.startswith("BAD-MUTANT") or r == "does-not-compile"]
+    dead = [n for n, r in results if r.startswith("killed by")]
+    surv, orphans = mutant_lists.triage_report([m[0] for m in load(SRC)], dead, surv, triaged, not ONLY)
+    for n, r in results:
+        if r == "SURVIVED" and n in triaged:
+            print("TRIAGED %s harmless: %s" % (n, triaged[n]))
+    # The survivors line names the untriaged survivors only (tools/deep-checks.py reads it).
     print("%d mutants, %d survived: %s" % (len(results), len(surv), " ".join(surv)))
+    if orphans:
+        return 1
     if bad:
         # A mutant that does not apply or compile tests nothing: the run fails.
         print("%d did not apply or compile: %s" % (len(bad), " ".join(bad)))

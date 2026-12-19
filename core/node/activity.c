@@ -605,7 +605,9 @@ static void spend_head(gz_node_t *c, ent_t *e, uint8_t kind, uint8_t rule, uint8
     if (asked) fact8(c, e, GZ_ACTX_SPEND_KIND, kind);
 }
 
-/* chan_spend: one entry per penalty judged (field 9), sent or refused. */
+/* chan_spend: one entry per penalty judged (field 9), sent or refused; a
+ * ladder's further rungs (10.3a: they follow rung 0 and spend the same
+ * output, and only one of them can confirm) add none: the entry is rung 0's. */
 static gz_status_t chan_act(gz_node_t *c, const gz_record_t *r)
 {
     gz_bytes_t v;
@@ -616,6 +618,7 @@ static gz_status_t chan_act(gz_node_t *c, const gz_record_t *r)
     for (size_t at = 0; at < v.len && st == GZ_OK; at += ACT_SPEND_ITEM) {
         const uint8_t *x = v.data + at;
         if (x[100] > GZ_FC_ASK) return gz_c_bug(c, ENG_NODE);
+        if (at && memcmp(x + 32, x - ACT_SPEND_ITEM + 32, 36) == 0) continue;   /* a further rung of the same ladder */
         spend_head(c, &e, GZ_ACT_OLD_STATE_ANSWERED, GZ_RULE_BREACH_PENALTY, x[100], NULL);
         fact(c, &e, GZ_ACTX_TXID, x, 32);
         fact64(c, &e, GZ_ACTX_AMOUNT, gz_get_u64(x + 68));

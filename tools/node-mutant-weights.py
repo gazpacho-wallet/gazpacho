@@ -1,21 +1,25 @@
 #!/usr/bin/env python3
-"""Refresh tools/node-mutant-weights.json, the measured time of each node mutant in CI.
+"""Refresh tools/node-mutant-weights.json, the measured time of each node mutant in CI
+(with --signer: tools/signer-mutant-weights.json, the signer mutants').
 
     python3 -I tools/node-mutant-weights.py --run RUN_ID [--run RUN_ID ...]   # CI runs, read with gh
     python3 -I tools/node-mutant-weights.py LOG [LOG ...]                     # saved job logs
-    [--prune]
+    [--prune] [--signer]
 
 Reads the node mutant shards' job logs of the given runs (a merge-queue or
 main run of ci.yml: `gh api .../runs/ID/jobs`, then each shard's log) or saved
 job logs. GitHub stamps every log line with its time; a mutant's time is from
 the line before its result line ("killed", "SURVIVED", "BROKEN", "NOBUILD") to
 that line: the previous mutant's result, or tools/mutate-node.py's "unmutated
-tree built ..." line (in older logs the first mutant of a shard is not
+tree built ..." line (tools/mutate-signer.py prints the same line, and its
+results "killed", "SURVIVED", "triaged", "BAD") (in older logs the first mutant of a shard is not
 timed). Each mutant's weight is the median of its times in the logs given, to
 a tenth of a second: runners differ by about a fifth in speed from run to
 run, and the median of several runs follows the mutant, not the runner.
 Mutants seen in no log keep their old weight; --prune drops those (a mutant
-no longer listed). tools/mutate-node.py --shard uses the file to split the
+no longer listed). --signer reads the jobs "signer mutants (shard ...)" and
+writes tools/signer-mutant-weights.json. tools/mutate-node.py --shard (and
+tools/mutate-signer.py --shard) uses the file to split the
 mutants into shards of about equal time (tools/time_shards.py); a mutant with
 no weight counts as the file's default_s. Standard library only (and the gh
 command for --run).
@@ -30,9 +34,11 @@ import subprocess
 import sys
 
 WEIGHTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "node-mutant-weights.json")
+SIGNER_WEIGHTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "signer-mutant-weights.json")
 REPO = "repos/gazpacho-wallet/gazpacho"
 STAMP = re.compile(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?)Z (.*)$")
-RESULT = re.compile(r"^(?:killed|SURVIVED|BROKEN|NOBUILD)\s+(\S+)")
+# tools/mutate-node.py's result words, then tools/mutate-signer.py's ("triaged", "BAD")
+RESULT = re.compile(r"^(?:killed|SURVIVED|BROKEN|NOBUILD|triaged|BAD)\s+(\S+)")
 START = re.compile(r"^unmutated tree built")
 SHARD = re.compile(r"^shard \d+ of \d+: ")
 
@@ -68,21 +74,26 @@ def gh(*args):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("logs", nargs="*")
-    ap.add_argument("--run", action="append", default=[], help="a CI run id: its node mutant shards' logs, through gh")
-    ap.add_argument("--weights", default=WEIGHTS)
+    ap.add_argument("--run", action="append", default=[], help="a CI run id: its node (or with --signer, signer) mutant shards' logs, through gh")
+    ap.add_argument("--weights", default=None)
+    ap.add_argument("--signer", action="store_true",
+                    help="the signer mutant shards' logs and tools/signer-mutant-weights.json")
     ap.add_argument("--prune", action="store_true", help="drop the weights of mutants seen in no log")
     a = ap.parse_args()
     if not a.logs and not a.run:
         ap.error("give --run RUN_ID or log files")
+    if a.weights is None:
+        a.weights = SIGNER_WEIGHTS if a.signer else WEIGHTS
+    jobname = "signer mutants (shard" if a.signer else "node mutants (shard"
     seen = {}
     for path in a.logs:
         with open(path, errors="replace") as f:
             times(f.read(), seen)
     for run in a.run:
         jobs = gh("api", "--paginate", "%s/actions/runs/%s/jobs?per_page=100" % (REPO, run),
-                  "-q", '.jobs[] | select(.name | startswith("node mutants (shard")) | .id').split()
+                  "-q", '.jobs[] | select(.name | startswith("%s")) | .id' % jobname).split()
         if not jobs:
-            sys.exit("run %s has no node mutant shard jobs" % run)
+            sys.exit("run %s has no %s ...) jobs" % (run, jobname))
         for job in jobs:
             times(gh("api", "%s/actions/jobs/%s/logs" % (REPO, job)), seen)
     if not seen:
