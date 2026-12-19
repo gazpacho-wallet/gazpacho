@@ -110,7 +110,11 @@ typedef struct {
 
 typedef struct {
     /* Made with secp256k1_context_create(SECP256K1_CONTEXT_NONE) and
-     * randomised by the caller; it must outlive the signer. */
+     * randomised by the caller; required (non-NULL) but not used at all:
+     * since row 170's decision (signer-process.md 9, option (c); S1-A A1a)
+     * gz_signer_init makes the signer's own context in the signer's memory,
+     * randomised from the random port, with an illegal-argument callback that
+     * counts and refuses the request (gz_sg_illegal_callbacks). */
     const secp256k1_context *secp;
     gz_sg_role_t role;              /* fixed per data folder */
     gzw_network network;            /* testnet3, testnet4, signet or regtest; never mainnet */
@@ -133,12 +137,20 @@ typedef struct {
      * past the receive mark a sweep can pay even when the program's reported
      * mark and its journalled pin are wrong (review A of #155, M1). */
     uint32_t sweep_index_cap;
+    /* The wall clock (now_ms only), for round_open's tip ceiling on signet
+     * and testnet (signer-process.md 5.11 C5): at most one block a minute
+     * since the network's genesis. Without it a member's round_open is
+     * refused there (fail closed); regtest has no ceiling. */
+    gz_clock_port_t clock;
 } gz_sg_config_t;
 
 /* The bound on max_feerate: 5 sat/vB, fifty times the owner's 0.1 sat/vB. */
 #define GZ_SG_FEERATE_HARD_MAX 5000u
 
-/* Bytes the caller allocates for one signer. */
+/* Bytes the caller allocates for one signer. The signer's own libsecp256k1
+ * context lives inside these bytes and its callback points at them (row
+ * 170): once gz_signer_init has run, the state must never be moved or
+ * copied to another address and used there. */
 size_t gz_signer_size(void);
 /* Make a signer in `mem` (`size` >= gz_signer_size(), suitably aligned, as
  * malloc returns, in pages the program locks or marks MADV_DONTDUMP:
@@ -252,6 +264,17 @@ gz_sg_err_t gz_sg_seat_key(gz_signer_t *sg, const uint8_t scope[32], const uint8
  *      240: no signature record, which is the signer's to append   GZ_SG_E_ARG
  *   5. `scope` is a held slot (a member's lobby, or a lobby this host has
  *      open)                                                   GZ_SG_E_SLOT
+ *   6. P-2 (signer-process.md 5.10; S1-A A1a part 2), a member's kinds
+ *      that commit it, decoded and checked against the signer's own state:
+ *      - 22 `ready`: a ready of the slot's lobby naming the slot's own
+ *        factory key (the seat key), with the seat's own binding (BD3:
+ *        TH("gazpacho/bind", scope || factory || contribution) signed by
+ *        the slot's contribution key);
+ *      - 76 `round_ack`: the round is open in this signer with its partial
+ *        signatures made, every one of its own items has a final signature
+ *        the signer verified (gz_sg_round_final; C6), and held_digest is
+ *        the one of those finals                               GZ_SG_E_KIND
+ *      Kinds 70 and 78 are piece A1b's.
  * Every signature draws 32 bytes of aux_rand (GZ_RANDOM_SECRET) from the
  * random port: there is no deterministic mode (decision K20; review B of
  * #71, M2). The signature is verified before it is returned. */
@@ -263,14 +286,121 @@ gz_sg_err_t gz_sg_sign_terms(gz_signer_t *sg, const uint8_t *outer, size_t olen,
                              size_t clen, uint8_t outer_sig[64], uint8_t current_sig[64]);
 gz_sg_err_t gz_sg_sign_binding(gz_signer_t *sg, const uint8_t scope[32], gz_sg_key_t key, uint8_t sig[64]);
 
-/* ---- 2.3 operations: rounds (S4, PR #52) ---- */
-gz_sg_err_t gz_sg_round_open(gz_signer_t *sg, const uint8_t scope[32], const gz_sign_def_t *def,
-                             const uint8_t round_id[32], const uint8_t host_random[32], gz_sg_round_t *handle);
+/* ---- 2.3 operations: rounds (docs/notes/signer-process.md 5.4, 5.10 P-1,
+ * 5.11, 5.12; S1-A piece A1a, part 1) ----
+ *
+ * Built on tentative owner decisions (2026-12-07); to be compared with the
+ * owner's final answers.
+ *
+ * The signer makes a round's nonces and partial signatures itself, with the
+ * slot's factory key, and only for a round it checked itself first. Nothing
+ * a round_open takes from the caller is trusted: the scope is recomputed
+ * from the terms bytes, the host key is read from those terms, every
+ * signature is verified under it, and the tree, its payouts and every item
+ * of `def` are rebuilt by core/tree's rules and compared byte for byte.
+ * Until piece A1a part 2 wires the program to these operations, the program
+ * still signs rounds itself (core/signing's key hook): nothing here protects
+ * a member against a hacked program before A3b and A4 (signer-process.md
+ * 1.4, 11.1). */
+
+#define GZ_SG_ROUNDS 8u           /* rounds open at once */
+#define GZ_SG_ROUND_ITEMS (2u * GZ_SIGN_MAX_ITEMS)   /* own items of every open round together */
+#define GZ_SG_RECORDS 64u         /* C7/C10 records of one signer life (5.11): full refuses every new round */
+#define GZ_SG_TIP_REORG 6u        /* C5: a tip at most this far below the floor is an honest reorganisation */
+
+/* What round_open takes (0x0201 with 5.11's inputs). The terms and the
+ * proposal are bytes, as the host signed them; the funding transaction is
+ * the proposal's own (gz_tree_proposal_t.funding_tx), so its txid is checked against the
+ * outpoint the proposal names (C1). */
+typedef struct {
+    const uint8_t *propose; size_t propose_len;   /* the round_propose envelope, record 240 included */
+    const uint8_t *outer; size_t outer_len;       /* the scope's outer terms record */
+    const uint8_t *outer_sig;                     /* 64: the host's signature on it */
+    const uint8_t *current; size_t current_len;   /* the frozen current-values record */
+    const uint8_t *current_sig;                   /* 64 */
+    const gz_sign_def_t *def;                     /* the program's build: compared, never used */
+    const uint8_t *round_id;                      /* 32 */
+    const uint8_t *host_random;                   /* 32 */
+    /* A member's: its counted tip (C5, C8), checked against the signer's
+     * floor and ceiling; its conditions, which can only narrow the signer's
+     * own (NULL: the signer's own); and the receive index of its payout
+     * script (record 64), derived here and pinned to the scope at the first
+     * round (P-4; allocated by slot_add from piece A2). A host ignores them. */
+    uint32_t tip;
+    const gz_tree_conditions_t *cond;
+    uint32_t payout_index;
+} gz_sg_round_in_t;
+
+/* Open a round on `slot` and check it before anything is held (P-1, P-1a):
+ *   - a live signer, every pointer; slot of the current epoch, not frozen,
+ *     held                                       GZ_SG_E_ARG, GZ_SG_E_EPOCH, GZ_SG_E_SLOT
+ *   - the purpose table (P-1): 1, creation, is checked below; 4, the
+ *     cooperative close, is refused on both roles until piece A1b
+ *     (SP-10h)                                     GZ_SG_E_KIND
+ *     every other purpose                          GZ_SG_E_ROUND
+ *   - TH-1: the scope is the outer digest of `outer`, the slot's; the host
+ *     key is the terms'; both terms signatures and the proposal's record 240
+ *     verify under it; the proposal is of that scope    GZ_SG_E_ROUND
+ *   - the role (SP-10g): on a host, the terms' host key is its own  GZ_SG_E_KIND
+ *   - the tree shape (5.12): the leaf pair under spare rule 1 (record 52 = 1
+ *     in a new design-2 proposal) or an INTERIM tree; any other shape, the
+ *     solo tree (record 54, PR #309) included, is refused until its rows
+ *     are built into the signer                    GZ_SG_E_ROUND
+ *   - a member: its own ready recorded (C8a, sign_envelope kind 22) for
+ *     these digests; its payout pin; the tip within [floor - 6, ceiling]
+ *     (C5); then core/tree's member check in the signer's mode
+ *     (gz_tree_member_check, GZ_TREE_CHECK_NO_IMPORT) on the signer's own
+ *     keys and its own C7 records, twice: under the signer's own conditions
+ *     and under those with `cond` merged in, both passing, so `cond` can
+ *     only narrow                                  GZ_SG_E_ROUND
+ *   - a host: the tree and payouts rebuilt by core/tree's rules from its
+ *     own terms (P-1a, the host's steps 1, 2, 4 and 6)        GZ_SG_E_ROUND
+ *   - `def` is exactly the signer's own build of the round, item by item
+ *     and byte by byte (step 6); the round_id is the one the signer
+ *     computes (messages.md 7.1) and the proposal's        GZ_SG_E_ROUND
+ *   - C10: no other round_id has had a partial signature from this signer
+ *     on the same funding outpoint, in this signer life (A4 makes it
+ *     durable)                                     GZ_SG_E_ROUND
+ *   - room                                         GZ_SG_E_SLOT
+ * On success *handle names the round (never 0). Nothing else changes
+ * until the first partial, which raises a member's tip floor to `tip`
+ * (the floor only rises). */
+gz_sg_err_t gz_sg_round_open(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg_round_in_t *in,
+                             gz_sg_round_t *handle);
+/* The public nonce for item `item` of the round (one per item, ever) and
+ * its attestation: BIP 340 by the contribution key (a member) or the host
+ * key over TH("gazpacho/nonce", round_id || tier || index || nonce)
+ * (messages.md 7.3). The secret nonce stays in the signer's memory only.
+ * GZ_SG_E_ROUND: no such round, or an item this party does not sign;
+ * GZ_SG_E_NONCE: a nonce was already made for it. */
 gz_sg_err_t gz_sg_nonce(gz_signer_t *sg, gz_sg_round_t handle, uint16_t item, uint8_t pubnonce[66],
                         uint8_t attest_sig[64]);
+/* The partial signature of item `item` with every signer's public nonce, in
+ * the item's signer order (n of them, this party's own among them). The
+ * secret nonce is wiped whatever happens. Before the round's first partial
+ * the signer records C7/C10 (the funding outpoint, the tree digest, the
+ * round_id and the funding transaction's input 0); with no room for it the
+ * partial is refused (GZ_SG_E_ROUND). GZ_SG_E_NONCE: no secret nonce, or
+ * its own public nonce is not the one it gave. GZ_SG_E_INTERNAL: a library
+ * call failed, or the illegal-argument callback fired during the request
+ * (signer-process.md 9, option (c)). The partial is verified before it
+ * leaves. Row 170's flag is checked by the four round operations only, in
+ * part 1 (D-s1a1-14); the other operations get it in part 2. */
 gz_sg_err_t gz_sg_partial(gz_signer_t *sg, gz_sg_round_t handle, uint16_t item, const uint8_t (*nonces)[66],
                           uint8_t n, uint8_t psig[32]);
+/* C6 (5.11) for P-2's kind 76: the final signature of item `item`, one of
+ * this party's own in the round, verified under the item's aggregate key
+ * (the signer's own build, tweaked) and its own digest, and kept with the
+ * round. A round_ack is signed only once every own item has one.
+ * GZ_SG_E_ROUND: no such round or own item, or the signature does not
+ * verify (nothing kept). A second, identical final is accepted. */
+gz_sg_err_t gz_sg_round_final(gz_signer_t *sg, gz_sg_round_t handle, uint16_t item, const uint8_t final_sig[64]);
+/* Forget the round and wipe its secret nonces. Its C7/C10 record stays. */
 void gz_sg_round_close(gz_signer_t *sg, gz_sg_round_t handle);
+
+/* Row 170 (signer-process.md 9, option (c)): the signer's own context counts
+ * every call of libsecp256k1's illegal-argument callback, for `status`. */
+uint32_t gz_sg_illegal_callbacks(const gz_signer_t *sg);
 
 /* ---- 2.3 operations: transport (S4) ---- */
 gz_sg_err_t gz_sg_ecdh(gz_signer_t *sg, gz_sg_key_t key, const gz_sg_slot_t *slot, const uint8_t point[33],

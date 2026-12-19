@@ -142,6 +142,7 @@ int main(int argc, char **argv)
             cfg.host = node == 0; cfg.ctx = w_ctx();
             hc.b = &w.builder; hc.g = (uint32_t)node;
             cfg.keys = w_key_hook; cfg.hook_ctx = &hc;
+            w_use_port(&hc, &cfg);          /* fuzz_signing_port: the engine on its signer port (R170-3) */
             cfg.build = w_build; cfg.retry = w_retry; cfg.build_ctx = &w.builder;
             w.builder.max_attempts = 4;
             cfg.tick_ms = 1; cfg.resend_ticks = 4; cfg.deadline_ticks = 80;

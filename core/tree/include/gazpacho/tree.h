@@ -897,7 +897,19 @@ typedef struct {
      * (GZ_CHK_ZB_BALANCE) unless the profile derived from the tree's own
      * bytes is design 2. */
     uint64_t opening_credit_sat;
+    /* GZ_TREE_CHECK_* bits; 0 in the program. GZ_TREE_CHECK_NO_IMPORT is the
+     * signer's mode (docs/notes/signer-process.md 5.10 P-1a step 5, S1-A
+     * piece A1a): every rule that needs no import runs as before, from the
+     * rules' own rebuild; import_build and import_distribution are not
+     * called and may be NULL; import_out is still required, as work space
+     * only. The import's second rebuild stays the program's (D-signerspec-4):
+     * C1's comparison with the import is skipped, C8's leaf kind is read from
+     * the rules' tree (one leaf transaction per member, each signed by the
+     * host and that member alone), and the distribution is compared with
+     * record 44 only. */
+    unsigned flags;
 } gz_tree_member_in_t;
+#define GZ_TREE_CHECK_NO_IMPORT 1u
 
 typedef struct {
     gz_chk_t check;          /* GZ_CHK_OK or the first rule that failed */

@@ -1,0 +1,22 @@
+# S1-A A1a part 2, step 2 (D-s1a1b-13, the coordinator's ruling): the node fills the engine's signer port from the
+# program's round signer (node.h, gz_node_round_signer_t) for creation rounds; the key hook stays for the cooperative
+# close (close_on_keys, INTERIM until A1b), and the ack of a round rebuilt after its partials (rebuilt_ack_on_keys,
+# INTERIM until A4, D-s1a1b-19). Killed by test_node_lobby test_round_signer_port unless triaged below.
+port-keys-given	core/node/signslot.c	return sg_scope_keys(c, scope, host, epoch, index, slot) && sg_keys_given(c, *host, *epoch);	return sg_scope_keys(c, scope, host, epoch, index, slot);
+port-at-join-any	core/node/signslot.c	if (factory && !host && c->cfg.member_signing == GZ_MEMBER_SIGNING_AT_JOIN && !sg_gate_ok(c, slot, terms_digest))	if (0)
+port-bd5-off	core/node/signslot.c	(!factory || host || sg_bd5(c, slot, scope, factory));	(!factory || host || 1);
+port-whole-half	core/node/signslot.c	if (!(p->pubs && p->sign_msg && p->nonce && p->partial && p->final && p->close)) return GZ_ERR_ARGUMENT;	if (!(p->pubs)) return GZ_ERR_ARGUMENT;
+port-close-on-port	core/node/signslot.c	sc.close_on_keys = 1;	sc.close_on_keys = 0;
+port-sign-any-scope	core/node/signslot.c	    if (!sgp_scope(c, scope, &host, &epoch, &index, &slot)) return 0;\n    if (p->sign_msg(	    (void)sgp_scope(c, scope, &host, &epoch, &index, &slot);\n    if (p->sign_msg(
+port-open-close-purpose	core/node/signslot.c	if (r->def.purpose != GZ_SIGN_PURPOSE_CREATION) return 0;	if (0) return 0;
+# equivalent port-open-close-purpose: defence in depth. The engine opens a round in the port only for a purpose that signs through it (via_port, RULE:ROUTE_OPEN; killed in a signing run by test_close_round_route, where a close opened in the stand-in is seen), so no close reaches this open; a node test would need a whole close proposal under the round signer to see it.
+port-open-at-join	core/node/signslot.c	        if (c->cfg.member_signing == GZ_MEMBER_SIGNING_AT_JOIN && !sg_gate_ok(c, slot, r->def.terms_digest))\n            return 0;	        if (0)\n            return 0;
+# equivalent port-open-at-join: defence in depth. Every open of a member's round that can lead to a nonce or a partial comes after the engine held the factory key through pubs, which the gate refuses (port-at-join-any, killed): member_propose takes the keys before port_open, and make_nonce reopens only under hold_keys. The one open without the factory key, the ack's reopen at a start, makes no nonce or partial (the signer then signs only the ack, by the contribution key, which AT_JOIN does not gate); with the node's rebuilt_ack_on_keys such an ack goes to the key hook and opens nothing (D-s1a1b-19).
+port-open-not-accepted	core/node/signslot.c	if (!gz_lobby_member_accepted(lm, r->check_id, r->attempt, &h)) return 0;	(void)gz_lobby_member_accepted(lm, r->check_id, r->attempt, &h);
+port-rebuilt-ack-on-port	core/node/signslot.c	sc.rebuilt_ack_on_keys = 1;	sc.rebuilt_ack_on_keys = 0;
+# Review A of #329: L1, the key hook narrows itself beside the round signer (a factory key only for a close's basis);
+# L3, the hand-off zeroed before the accepted check (port-open-not-accepted above is now killed by test_round_signer_port).
+hook-factory-any-scope	core/node/signslot.c	if (!gz_cl_scope_keys(c, scope, &bh, &be, &bi)) return 0;	(void)gz_cl_scope_keys(c, scope, &bh, &be, &bi);
+hook-factory-no-signer-check	core/node/signslot.c	if (f && c->cfg.round_signer.open) {	if (f && 0) {
+port-open-handoff-unzeroed	core/node/signslot.c	        memset(&h, 0, sizeof h);                      /* never an unset hand-off past this line (review A of #329, L3) */\n	
+# equivalent port-open-handoff-unzeroed: gz_lobby_member_accepted zeroes the hand-off itself whenever it accepts (core/lobby/member.c), and a refusal returns before h is read; the memset makes the unset case impossible even under port-open-not-accepted (defence in depth).

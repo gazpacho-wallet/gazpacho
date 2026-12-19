@@ -275,14 +275,71 @@
  *             the port does not hold that key now. Never an error: the lobby
  *             gives a notice and does nothing;
  *   forget    AT_JOIN: wipe the scoped factory secret of the lobby `scope`
- *             (its signing gate closed). May be NULL. */
+ *             (its signing gate closed). May be NULL;
+ *   sign_env  a lobby envelope itself, by the same keys as `sign`, for the
+ *             signer, which hashes and checks what it signs (signer-process.md
+ *             5.10 P-2; S1-A A1a part 2, piece 3): `kind`, `scope` and the
+ *             records before record 240. 1 signed; 0 refused (the lobby gives
+ *             a notice and does nothing, as when `sign` refuses); -1 not a
+ *             kind the port signs so: `sign` signs the envelope's hash. NULL:
+ *             always `sign`. */
 typedef struct {
     int (*verify)(void *ctx, const uint8_t pub[33], const uint8_t msg[32], const uint8_t sig[64]);
     int (*point_ok)(void *ctx, const uint8_t pub[33]);
     int (*sign)(void *ctx, int host, uint32_t epoch, uint32_t index, const uint8_t msg[32], uint8_t sig[64]);
+    int (*sign_env)(void *ctx, int host, uint32_t epoch, uint32_t index, uint16_t kind, const uint8_t scope[32],
+                    const uint8_t *records, size_t len, uint8_t sig[64]);
     void (*forget)(void *ctx, const uint8_t scope[32]);
     void *ctx;
 } gz_node_crypto_t;
+
+/* THE ROUND SIGNER (docs/notes/signer-process.md 11.1; S1-A A1a part 2,
+ * step 2). Built on tentative owner decisions (2026-12-07); to be compared
+ * with the owner's final answers.
+ *
+ * The program's signer for the signing engine's CREATION rounds. With it set
+ * (every hook), the node fills the engine's signer port (signing.h,
+ * gz_sign_signer_t) from it: a creation round's keys are public keys only,
+ * and its nonces, partial signatures and envelope signatures come from the
+ * signer, which checks the round itself first (gz_sg_round_open). The node
+ * names the lobby's keys as (host, epoch, index), as for `crypto`, and checks
+ * the same rules first as for the key hook (the role, BD2's epoch, AT_JOIN's
+ * gate for the round's terms digest, BD5's seat key). A cooperative close
+ * (purpose 4) still signs through the key hook (`keys`) until A1b moves it to
+ * the signer: INTERIM (D-s1a1b-13). All NULL: the key hook signs every round
+ * (tests and the simulator). Each hook answers 1 (done) or 0 (refused,
+ * outputs zeroed).
+ *   pubs      the contribution key (the host's long-term key) under `scope`
+ *             and, when `factory` is not NULL, the lobby's factory key;
+ *   sign_msg  record 240 of a round envelope (kind, scope, records);
+ *   open      a creation round, as the engine holds it, with what the signer
+ *             checks it against (gz_node_round_open_t); *handle never 0;
+ *   nonce, partial, final, close  as the engine's port, on that handle. */
+typedef struct {
+    const uint8_t *propose; size_t propose_len;   /* the round_propose envelope, record 240 included */
+    const uint8_t *outer; size_t outer_len; const uint8_t *outer_sig;        /* the lobby's outer terms */
+    const uint8_t *current; size_t current_len; const uint8_t *current_sig;  /* its frozen current values */
+    const void *def;                  /* the engine's definition (a gz_sign_def_t): compared, never used */
+    const uint8_t *round_id, *host_random;        /* 32 each */
+    uint32_t tip;                     /* a member's tip (the one its own checks used) */
+    const void *cond;                 /* a member's conditions (a gz_tree_conditions_t); a host: NULL */
+    uint32_t payout_index;            /* a member's payout_index (its ready's record 64) */
+    const void *round;                /* the engine's round itself (a gz_sign_round_t), for a test's stand-in
+                                         signer (signer/tests/sign_standin.h); the real signer never reads it */
+} gz_node_round_open_t;
+typedef struct {
+    int (*pubs)(void *ctx, int host, uint32_t epoch, uint32_t index, const uint8_t scope[32], uint8_t contribution[33],
+                uint8_t *factory);
+    int (*sign_msg)(void *ctx, int host, uint32_t epoch, uint32_t index, const uint8_t scope[32], uint16_t kind,
+                    const uint8_t *records, size_t len, uint8_t sig[64]);
+    int (*open)(void *ctx, int host, uint32_t epoch, uint32_t index, const uint8_t scope[32],
+                const gz_node_round_open_t *in, uint32_t *handle);
+    int (*nonce)(void *ctx, uint32_t handle, uint16_t item, uint8_t pubnonce[66], uint8_t attest[64]);
+    int (*partial)(void *ctx, uint32_t handle, uint16_t item, const uint8_t (*nonces)[66], uint8_t n, uint8_t psig[32]);
+    int (*final)(void *ctx, uint32_t handle, uint16_t item, const uint8_t sig[64]);
+    void (*close)(void *ctx, uint32_t handle);
+    void *ctx;
+} gz_node_round_signer_t;
 
 typedef enum { GZ_HOST_FUNDING_AUTO = 0, GZ_HOST_FUNDING_CONFIRM } gz_host_funding_t;
 typedef enum {
@@ -319,6 +376,7 @@ typedef struct {
     void *sign_mem;
     size_t sign_mem_size;
     gz_key_port_t keys;                /* per-lobby keys and the host key */
+    gz_node_round_signer_t round_signer;   /* creation rounds' signer (above); all NULL: the key hook */
     gz_host_funding_t host_funding;    /* composite-node.md 12.1; AUTO by default */
     /* Host: the funding engine's wallet port (a gz_wallet_port_t, funding.h),
      * the program's, for the node's whole life (program/wport.h). Its

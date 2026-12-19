@@ -428,10 +428,14 @@ static inline const uint8_t *w_ckey(const w_builder_t *b, uint32_t g)
  * under another scope reaches the engine's own check of the scope against
  * the lobby its builder names (review A, F7); the composite's hook gives
  * keys by scope (core/node). */
+static unsigned long W_KEY_HOOK_CALLS;   /* every call of the key hook, for the routing tests (W_ROUTE) */
+static unsigned long W_KEY_HOOK_FACTORY; /* those that asked for a factory key */
 static inline int w_key_hook(void *ctx, const uint8_t scope[32], const uint8_t *terms_digest, secp256k1_keypair *f,
                              secp256k1_keypair *c)
 {
     const w_hctx_t *h = ctx;
+    W_KEY_HOOK_CALLS++;
+    W_KEY_HOOK_FACTORY += f != NULL;
     uint8_t sk[32];
     uint32_t ep = h->g && h->g < W_MAX_NODES ? h->b->epoch[h->g] : 0, ok = 1;
     (void)terms_digest; (void)scope;
@@ -517,11 +521,110 @@ static int w_reserve(void *ctx, const gz_sign_round_t *r, gz_action_list_t *out)
     return h->b->reserve_hook ? h->b->reserve_hook(h->b, h->g, r, out) : 1;
 }
 
+#ifdef W_SIGNER_PORT
+/* The engine on its signer port (signing.h; S1-A A1a part 2): the same keys as w_key_hook, the same test
+ * flags, but every nonce and signature made behind the port by the stand-in (signer/tests/sign_standin.c).
+ * One stand-in per party, made fresh with each engine of it, as a signer restarts with its program. */
+#include "sign_standin.h"
+static gz_sst_t *W_SST[W_MAX_NODES];
+static int w_port_key(void *ctx, int factory, const uint8_t scope[32], const uint8_t *terms_digest, uint8_t sk[32])
+{
+    const w_hctx_t *h = ctx;
+    uint32_t ep = h->g && h->g < W_MAX_NODES ? h->b->epoch[h->g] : 0;
+    (void)terms_digest; (void)scope;
+    if (h->g < 32 && (h->b->no_keys >> h->g & 1u)) return 0;
+    if (factory) {
+        if (h->g < 32 && (h->b->no_factory >> h->g & 1u)) return 0;
+        w_secret("test/factory", w_secret_index(h->g, ep + (h->g < 32 && (h->b->other_factory >> h->g & 1u) ? 1u : 0u)), sk);
+    } else {
+        w_secret("test/contribution",
+                 w_secret_index(h->g, ep + (h->g < 32 && (h->b->other_contribution >> h->g & 1u) ? 1u : 0u)), sk);
+    }
+    return 1;
+}
+/* Each stand-in's own generator, seeded with the party and the stand-in's incarnation: a run is the same
+ * bytes every time, and a restarted party never draws its earlier bytes again (a real signer reads its
+ * program's random port; the world's invariant that no secret nonce is held twice judges this one too). */
+static uint64_t W_SST_RND[W_MAX_NODES], W_SST_GEN[W_MAX_NODES];
+static void w_port_rnd(void *ctx, uint8_t *out, size_t n)
+{
+    uint64_t *x = ctx;
+    for (size_t i = 0; i < n; i++) { *x = *x * 6364136223846793005ull + 1442695040888963407ull; out[i] = (uint8_t)(*x >> 56); }
+}
+/* Stand-ins of earlier engines: an engine that a test keeps after it made the next one of its party may
+ * still close its rounds, so a stand-in lives to the end of the process, as a signer lives with its own. */
+static gz_sst_t **W_SST_OLD;
+static size_t W_SST_N_OLD, W_SST_CAP_OLD;
+static int W_SST_AT_EXIT;
+static void w_port_free_old(void)
+{
+    for (size_t i = 0; i < W_SST_N_OLD; i++) gz_sst_free(W_SST_OLD[i]);
+    for (size_t g = 0; g < W_MAX_NODES; g++) gz_sst_free(W_SST[g]);
+    free(W_SST_OLD);
+}
+/* Party h->g's engine on the stand-in port instead of the key hook. */
+static void w_use_port(w_hctx_t *h, gz_sign_config_t *c)
+{
+    if (h->g >= W_MAX_NODES) abort();
+    if (!W_SST_AT_EXIT) { W_SST_AT_EXIT = 1; atexit(w_port_free_old); }
+    if (W_SST[h->g]) {
+        if (W_SST_N_OLD == W_SST_CAP_OLD) {
+            W_SST_CAP_OLD = W_SST_CAP_OLD ? 2 * W_SST_CAP_OLD : 64;
+            if (!(W_SST_OLD = realloc(W_SST_OLD, W_SST_CAP_OLD * sizeof *W_SST_OLD))) abort();
+        }
+        W_SST_OLD[W_SST_N_OLD++] = W_SST[h->g];
+    }
+    W_SST_RND[h->g] = 0x5157u + h->g + (++W_SST_GEN[h->g] << 20);
+    if (!(W_SST[h->g] = gz_sst_new(w_ctx(), w_port_key, h, w_port_rnd, &W_SST_RND[h->g]))) abort();
+    gz_sst_port(W_SST[h->g], &c->signer);
+#ifdef W_ROUTE
+    /* Routing by purpose (signing.h, close_on_keys; INTERIM until A1b): the port for creation rounds, the key
+     * hook (w_hooks set it) for the cooperative close; and the hook for the ack of a creation round whose
+     * partials an earlier stand-in made (rebuilt_ack_on_keys; INTERIM until A4), as the node sets them. */
+    c->close_on_keys = 1;
+    c->rebuilt_ack_on_keys = 1;
+    gz_sst_strict_ack(W_SST[h->g], 1);   /* the signer's C6: a wrong route shows as a refused ack */
+#else
+    c->keys = NULL;
+#endif
+}
+/* Everything every stand-in of the process did (keys given, envelopes signed, rounds opened or refused, nonces,
+ * partials, finals). */
+static inline uint64_t w_port_total(void)
+{
+    uint64_t n = 0;
+    for (size_t i = 0; i < W_SST_N_OLD + W_MAX_NODES; i++) {
+        const gz_sst_t *s = i < W_SST_N_OLD ? W_SST_OLD[i] : W_SST[i - W_SST_N_OLD];
+        gz_sst_counts_t k;
+        if (!s) continue;
+        k = gz_sst_counts(s);
+        n += (uint64_t)k.opened + k.refused + k.nonces + k.partials + k.finals + k.pubs + k.signs;
+    }
+    return n;
+}
+/* Every round_ack any stand-in of the process refused by C6 (sign_standin.h). */
+static inline uint64_t w_acks_refused(void)
+{
+    uint64_t n = 0;
+    for (size_t i = 0; i < W_SST_N_OLD + W_MAX_NODES; i++) {
+        const gz_sst_t *s = i < W_SST_N_OLD ? W_SST_OLD[i] : W_SST[i - W_SST_N_OLD];
+        if (s) n += gz_sst_counts(s).acks_refused;
+    }
+    return n;
+}
+/* Known-answer tests: every party's stand-in generator from its first seed again, as at a process start. */
+static inline void w_port_fresh(void) { memset(W_SST_GEN, 0, sizeof W_SST_GEN); }
+#else
+#define w_use_port(h, c) ((void)(h), (void)(c))
+#define w_port_fresh() ((void)0)
+#endif
+
 /* The hooks of party h->g. `h` must outlive the engine. */
 static void w_hooks(w_hctx_t *h, gz_sign_config_t *c)
 {
     c->may_ack = w_may_ack; c->guard = w_guard; c->outcome = w_outcome; c->keys = w_key_hook; c->hook_ctx = h;
     c->commit0 = w_commit0; c->held = w_held; c->reserve = w_reserve;
+    w_use_port(h, c);
 }
 
 /* Test parameters into a proposal. 0 if they are not valid parameters. */
@@ -1175,6 +1278,17 @@ static size_t w_inspect(const void *node, uint8_t *out, size_t cap)
 {
     const gz_sign_t *e = &((const w_node_t *)node)->eng;
     size_t n = 0;
+#ifdef W_SIGNER_PORT
+    /* On the port the engine holds no secret nonce: the signer (here its stand-in) does. */
+    {
+        uint32_t g = ((const w_node_t *)node)->hctx.g;
+        for (int k = 0; k < GZ_SIGN_MAX_ROUNDS; k++)
+            for (int i = 0; i < GZ_SIGN_MAX_ITEMS; i++)
+                for (int b = 0; b < 132; b++)
+                    if (e->rounds[k].secnonce[i].data[b]) return 0;   /* the engine held one: refused below */
+        return g < W_MAX_NODES ? gz_sst_inspect(W_SST[g], out, cap) : 0;
+    }
+#endif
     for (int k = 0; k < GZ_SIGN_MAX_ROUNDS; k++)
         for (int i = 0; i < GZ_SIGN_MAX_ITEMS; i++) {
             if (!e->rounds[k].secnonce_serial[i]) continue;

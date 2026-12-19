@@ -9,7 +9,8 @@ In OLD and NEW, \\n is a newline, \\t a tab and \\\\ a backslash.
 
 The repository's tracked files are copied to WORK/src once. A mutant of a
 file under signer/ rebuilds test_signer, test_signer_vectors, test_signer_sweep and test_signer_sweep_raw (host_sweep),
-test_signer_chan_sign and test_signer_channel (the channel signer),
+test_signer_chan_sign and test_signer_channel (the channel signer), test_signer_hold and test_signer_round (the
+tree hold, the round operations and the creation checks),
 test_signer_tower and test_signer_tower_session (the tower keys)
 incrementally in WORK/build (configured once, Release, GZ_MUTATION_BUILD) and runs them; a mutant of a file under tools/ runs
 that tool's own test (tests/tools/test_check_*.py) on the copy. The file is
@@ -180,6 +181,8 @@ def main(argv):
     # held-tree check, the commitments' signatures; the channel vectors.
     signer_tests += [[os.path.join(build, "signer", "test_signer_chan_sign")],
                      [os.path.join(build, "signer", "test_signer_hold")],
+                     # the round operations and the creation checks (signer-process.md 5.10, 5.11; S1-A A1a)
+                     [os.path.join(build, "signer", "test_signer_round")],
                      [os.path.join(build, "signer", "test_signer_channel"),
                       os.path.join(src, "tests", "channel", "vectors.txt")],
                      # a member's tower session keys and the backup root (signer-process.md 5.9, B0-6)
@@ -187,7 +190,7 @@ def main(argv):
                      [os.path.join(build, "signer", "test_signer_tower")]]
     targets = ["--target", "test_signer", "--target", "test_signer_vectors", "--target", "test_signer_sweep",
                "--target", "test_signer_sweep_raw", "--target", "test_signer_chan_sign", "--target",
-               "test_signer_channel", "--target", "test_signer_hold", "--target", "test_signer_tower_session",
+               "test_signer_channel", "--target", "test_signer_hold", "--target", "test_signer_round", "--target", "test_signer_tower_session",
                "--target", "test_signer_tower"]
     # The constant-time test too, under memcheck, where valgrind and its
     # headers are (review B of #71, M3): a secret-dependent branch changes no

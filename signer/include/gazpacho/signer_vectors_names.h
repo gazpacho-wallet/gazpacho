@@ -29,6 +29,8 @@
 #define gz_sg_round_open gz_sgv_round_open
 #define gz_sg_nonce gz_sgv_nonce
 #define gz_sg_partial gz_sgv_partial
+#define gz_sg_illegal_callbacks gz_sgv_illegal_callbacks
+#define gz_sg_round_final gz_sgv_round_final
 #define gz_sg_round_close gz_sgv_round_close
 #define gz_sg_ecdh gz_sgv_ecdh
 #define gz_sg_fund_plan gz_sgv_fund_plan

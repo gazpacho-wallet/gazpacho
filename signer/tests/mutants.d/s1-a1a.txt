@@ -1,0 +1,93 @@
+# S1-A piece A1a, part 1 (docs/notes/signer-process.md 5.10, 5.11, 5.12, 9 row 170): the round operations and the
+# creation checks in the signer. Killed by test_signer_round unless said otherwise.
+# --- P-1, the purpose table
+sg-purpose-close-allowed	signer/round.c	    case GZ_SIGN_PURPOSE_CLOSE: return GZ_SG_E_KIND;	    case GZ_SIGN_PURPOSE_CLOSE: return GZ_SG_OK;
+sg-purpose-default-allow	signer/round.c	    default: return GZ_SG_E_ROUND;                    /* 2, 3, 5	    default: return GZ_SG_OK;                    /* 2, 3, 5
+# equivalent sg-purpose-default-allow: a purpose other than 1 is refused again further on, by core/tree's C8a (purpose 1 only) on the member and by host_checks on the host; the table keeps P-1 in one place for A1b's rows
+sg-purpose-proposal	signer/round.c	    if (e == GZ_SG_OK && r->m.p.purpose != in->def->purpose) e = GZ_SG_E_ROUND;\n	
+# equivalent sg-purpose-proposal: sg_def_same compares the definition's purpose with the signer's build, which takes it from the proposal; an early exit only
+# --- 5.12, the tree shape
+sg-shape-skip	signer/round.c	    if (e == GZ_SG_OK && shape_of(&r->m.p, profile) == SG_SHAPE_NONE) e = GZ_SG_E_ROUND;\n	
+# --- C1, the funding bytes on both roles
+sg-funding-tx-unchecked	signer/round.c	    if (e == GZ_SG_OK && !sg_funding_ok(&r->m.p)) e = GZ_SG_E_ROUND;	
+sg-funding-txid	signer/rebuild.c	    if (memcmp(txid, p->funding_txid, 32) != 0 || p->funding_vout	    if (p->funding_vout
+# --- the member: C8a, P-4, C5, C8, core/tree's member check
+sg-c8a-skip	signer/round.c	    if (!s->have_ready) return GZ_SG_E_ROUND;\n	
+# equivalent sg-c8a-skip: without a ready the slot's ready digest and version are zero, and core/tree's C8a (ready_current_digest against the frozen terms) refuses the round the same way; the guard is defence in depth
+sg-pin-skip	signer/round.c	    if (s->have_pin && s->pin_index != in->payout_index) return GZ_SG_E_SWEEP_DEST;\n	
+sg-pin-set	signer/round.c	        s->have_pin = 1;  	        s->have_pin = 0;  
+sg-payout-cap	signer/round.c	        if (in->payout_index >= sg->cfg.sweep_index_cap) return GZ_SG_E_SWEEP_DEST;\n	
+sg-ready-payout	signer/round.c	        if (s->ready_has_payout && memcmp(s->ready_payout, pscript, 34) != 0) return GZ_SG_E_ROUND;\n	
+sg-tip-floor-skip	signer/round.c	    if (sg->have_floor && (uint64_t)tip + GZ_SG_TIP_REORG < sg->tip_floor) return GZ_SG_E_ROUND;\n	
+sg-tip-floor-edge	signer/round.c	(uint64_t)tip + GZ_SG_TIP_REORG < sg->tip_floor	(uint64_t)tip + GZ_SG_TIP_REORG <= sg->tip_floor
+sg-tip-ceiling-skip	signer/round.c	    if (!none && tip > ceiling) return GZ_SG_E_ROUND;\n	
+sg-tip-ceiling-noclock	signer/round.c	    if (!sg->cfg.clock.now_ms) return 0;	    if (!sg->cfg.clock.now_ms) { *none = 1; return 1; }
+# sg-ceiling-* moved to s1-a1b.txt (the checkpoints changed in part 2, D-s1a1b-1)
+sg-floor-raise	signer/round.c	(!sg->have_floor || r->tip > sg->tip_floor)	(!sg->have_floor)
+sg-floor-lower	signer/round.c	(!sg->have_floor || r->tip > sg->tip_floor)	(1)
+sg-floor-role	signer/round.c	    if (sg->cfg.role == GZ_SG_ROLE_MEMBER && (!sg->have_floor	    if (0 && (!sg->have_floor
+sg-cond-ignored	signer/round.c	    if (!req) return;	    return;
+sg-cond-widen	signer/round.c	    if (req->max_tree_feerate && req->max_tree_feerate < c->max_tree_feerate) c->max_tree_feerate	    if (req->max_tree_feerate) c->max_tree_feerate
+# equivalent sg-cond-widen: the member check runs under the signer's own conditions too, and that run refuses every tree above its own max_feerate (cond_narrows_only); widening any merged field is caught there, which sg-cond-own-run-skip shows
+sg-cond-own-run-skip	signer/round.c	    if (!member_rules(sg, s, in, r, profile, pscript, &own)) return GZ_SG_E_ROUND;\n	
+sg-cond-own-is-request	signer/round.c	    cond_of(sg, NULL, &own);	    cond_of(sg, in->cond, &own);
+sg-cond-merged-run-skip	signer/round.c	    return member_rules(sg, s, in, r, profile, pscript, &cond) ? GZ_SG_OK : GZ_SG_E_ROUND;	    return GZ_SG_OK;
+sg-cond-max-fee	signer/round.c	    if (req->max_tree_feerate && req->max_tree_feerate < c->max_tree_feerate) c->max_tree_feerate = req->max_tree_feerate;\n	
+sg-cond-min-fee	signer/round.c	    c->min_tree_feerate = max64(c->min_tree_feerate, req->min_tree_feerate);\n	
+sg-cond-min-lstock	signer/round.c	    c->min_lstock_delay = max32(c->min_lstock_delay, req->min_lstock_delay);\n	
+sg-cond-max-lstock	signer/round.c	    c->max_lstock_delay = min32(c->max_lstock_delay, req->max_lstock_delay ? req->max_lstock_delay : c->max_lstock_delay);\n	
+sg-cond-min-members	signer/round.c	    c->min_members = max32(c->min_members, req->min_members);\n	
+sg-cond-max-members	signer/round.c	    c->max_members = min32(c->max_members, req->max_members ? req->max_members : c->max_members);\n	
+sg-cond-deadline	signer/round.c	    c->funding_deadline_blocks = max32(c->funding_deadline_blocks, req->funding_deadline_blocks);\n	
+sg-cond-window	signer/round.c	    c->end_window = min32(c->end_window, req->end_window);\n	
+sg-cond-exit-a	signer/round.c	    c->exit.A = max32(c->exit.A, req->exit.A);\n	
+sg-cond-exit-b	signer/round.c	    c->exit.B = max32(c->exit.B, req->exit.B);\n	
+sg-cond-exit-m	signer/round.c	    c->exit.M = max32(c->exit.M, req->exit.M);\n	
+sg-cond-exit-mhost	signer/round.c	    c->exit.M_host = max32(c->exit.M_host, req->exit.M_host);\n	
+sg-cond-channel	signer/round.c	max64(c->min_own_channel_sat, req->min_own_channel_sat)	c->min_own_channel_sat
+sg-c7-exposures	signer/round.c	    mi.exposures = n ? sg->round_exp : NULL;	    mi.exposures = NULL;
+# equivalent sg-c7-exposures: the signer's own C10 (sg_rec_other, before the member check's verdict counts) refuses every other round_id on a recorded outpoint, which is stricter than C7's other-tree rule; C7 stays for when records hold more than one round per outpoint (A4)
+sg-no-import-flag	signer/round.c	    mi.flags = GZ_TREE_CHECK_NO_IMPORT;	    mi.flags = 0;
+# sg-member-check-ignored: most refusals stop core/tree before the signer's own build is complete, so a later step refuses too; record 44 one byte off is refused by core/tree's verdict alone
+sg-member-check-ignored	signer/round.c	    return v.check == GZ_CHK_OK;	    return 1;
+# --- the host's own steps (SP-10g)
+sg-host-key-own	signer/round.c	    if (memcmp(r->o.host_key, hp, 33) != 0) return GZ_SG_E_KIND;	
+sg-host-participant0	signer/round.c	memcmp(r->m.p.participants[0].factory_key, f, 33) != 0 ||	
+sg-host-rebuild-skip	signer/round.c	    return sg_rebuild(sg, r, profile) ? GZ_SG_OK : GZ_SG_E_ROUND;	    return GZ_SG_OK;
+# --- step 6: the program's definition is the signer's own build
+sg-def-same-skip	signer/round.c	!sg_def_same(sg, in->def) ||	
+sg-def-same-tx	signer/rebuild.c	        if (memcmp(gz_sign_item_tx(d, i), gz_sign_item_tx(o, i), b->tx_len) != 0) return 0;\n	
+sg-def-same-end	signer/rebuild.c	d->end_height != o->end_height ||	
+sg-def-same-amount	signer/rebuild.c	a->spent_amount != b->spent_amount ||	
+sg-keys-distinct	signer/round.c	!keys_distinct(&sg->round_def) ||	
+# equivalent sg-keys-distinct: core/tree's member check (C1 participants) refuses a repeated key on the member, and the host's rebuild takes only its own participant 0; kept as the engine's RULE:DUPLICATE_KEYS in the signer
+sg-round-id-caller	signer/round.c	memcmp(rid, in->round_id, 32) != 0 ||	
+sg-host-random	signer/round.c	memcmp(in->host_random, r->m.host_random, 32) != 0	0
+# --- C10 and the record before the first partial
+sg-c10-open	signer/round.c	    if (e == GZ_SG_OK && sg_rec_other(sg, r->m.p.funding_txid, r->m.p.funding_vout, rid)) e = GZ_SG_E_ROUND;\n	
+sg-c10-partial	signer/round.c	    if (sg_rec_other(sg, r->funding_txid, r->funding_vout, r->round_id)) return GZ_SG_E_ROUND;\n	
+sg-record-before-partial	signer/round.c	    if (e == GZ_SG_OK) e = record_round(sg, r);	
+sg-hold-c10	signer/hold.c	    if (sg_rec_other(sg, p->funding_txid, p->funding_vout, r->m.round_id)) return GZ_SG_E_ROUND;\n	
+# --- replay
+sg-dup-open	signer/round.c	        if (sg->rounds[i].used && memcmp(sg->rounds[i].round_id, in->round_id, 32) == 0) return GZ_SG_E_ROUND;\n	
+sg-nonce-once	signer/round.c	    if (x->state != SG_RI_NONE) return GZ_SG_E_NONCE;	
+sg-partial-once	signer/round.c	    if (x->state != SG_RI_NONCE) return GZ_SG_E_NONCE;	
+sg-partial-n	signer/round.c	    if (n != x->n_signers) e = GZ_SG_E_ARG;\n    else if	    if
+sg-partial-own-nonce	signer/round.c	    else if (memcmp(nonces[x->pos], x->pubnonce, 66) != 0) e = GZ_SG_E_NONCE;	
+sg-close-wipe	signer/round.c	    if (r) round_wipe(sg, r);\n}	    (void)r;\n}
+# --- C8a's record: kind 22 signed by this signer
+sg-ready-record-hook	signer/signer.c	        if (e == GZ_SG_OK && kind == GZ_KIND_READY) sg_ready_record(s, records, len);\n	
+sg-ready-factory	signer/decode.c	 || memcmp(m.factory_key, s->factory_pub, 33) != 0) return;	) return;
+sg-ready-version	signer/decode.c	    s->ready_version = m.version;	    s->ready_version = 1;
+sg-ready-clear	signer/decode.c	    s->have_ready = 0;\n	
+# --- row 170, option (c): the signer's own context
+sg-ctx-own	signer/signer.c	    sg->cfg.secp = own;	    (void)own;
+sg-ctx-callback	signer/signer.c	    secp256k1_context_set_illegal_callback(own, illegal_cb, sg);\n	
+sg-ctx-count	signer/signer.c	    if (sg->illegal_calls < 0xffffffffu) sg->illegal_calls++;\n	
+sg-illegal-flag-partial	signer/round.c	    if (e == GZ_SG_OK && sg->illegal_flag) e = GZ_SG_E_INTERNAL;         /* row 170 (c): even	    if (0) e = GZ_SG_E_INTERNAL;         /* row 170 (c): even
+sg-illegal-flag-open	signer/round.c	    if (e == GZ_SG_OK && sg->illegal_flag) e = GZ_SG_E_INTERNAL;   /* row 170: a callback	    if (0) e = GZ_SG_E_INTERNAL;   /* row 170: a callback
+sg-illegal-flag-nonce	signer/round.c	    if (e == GZ_SG_OK && sg->illegal_flag) e = GZ_SG_E_INTERNAL;          /* row 170 (c), after	    if (0) e = GZ_SG_E_INTERNAL;          /* row 170 (c), after
+sg-illegal-reset-open	signer/round.c	    sg->illegal_flag = 0;\n		1
+sg-illegal-reset-nonce	signer/round.c	    sg->illegal_flag = 0;\n		2
+sg-illegal-reset-partial	signer/round.c	    sg->illegal_flag = 0;\n		3
+sg-ctx-flag	signer/signer.c	    sg->illegal_flag = 1;\n	

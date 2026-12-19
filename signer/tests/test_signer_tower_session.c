@@ -104,6 +104,9 @@ static void make(party *p, int seed_i, gzw_network net, uint32_t epoch, int froz
     c.random.ctx = &p->rnd;
     p->sg = malloc(gz_signer_size());
     if (!p->sg || gz_signer_init(p->sg, gz_signer_size(), &c) != GZ_SG_OK) abort();
+    /* init draws its own context's blinding (row 170); the counts below are the operations' own */
+    p->rnd.calls = 0;
+    p->rnd.secret_bytes = 0;
 }
 
 static void drop(party *p)

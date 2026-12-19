@@ -1,0 +1,29 @@
+# S1-A piece A1a, part 2 (docs/notes/signer-process.md 5.10 P-2, 5.11 C5 and C6): the signer's tip ceiling
+# that fails closed as it ages (review B of #316, RC1-M1), and P-2's kinds 22 and 76. Killed by
+# test_signer_round unless said otherwise.
+# --- C5, the ceiling's checkpoints (D-s1a1b-1)
+sg-ceiling-signet-rate	signer/round.c	{330000u, 1794172626u, 540u, 1008u, SG_CP_MAX_AGE}	{330000u, 1794172626u, 150u, 1008u, SG_CP_MAX_AGE}
+sg-ceiling-signet-height	signer/round.c	{330000u, 1794172626u, 540u, 1008u, SG_CP_MAX_AGE}	{0u, 1794172626u, 540u, 1008u, SG_CP_MAX_AGE}
+sg-ceiling-signet-margin	signer/round.c	{330000u, 1794172626u, 540u, 1008u, SG_CP_MAX_AGE}	{330000u, 1794172626u, 540u, 1009u, SG_CP_MAX_AGE}
+sg-ceiling-testnet4	signer/round.c	{160000u, 1794198924u, 300u, 2016u, SG_CP_MAX_AGE}	{160000u, 1794198924u, 60u, 2016u, SG_CP_MAX_AGE}
+sg-ceiling-testnet4-margin	signer/round.c	{160000u, 1794198924u, 300u, 2016u, SG_CP_MAX_AGE}	{160000u, 1794198924u, 300u, 0u, SG_CP_MAX_AGE}
+sg-ceiling-margin-dropped	signer/round.c	c = (uint64_t)cp->height + cp->margin +	c = (uint64_t)cp->height +
+sg-ceiling-before	signer/round.c	(now <= cp->time ? 0u :	(now <= cp->time ? 0u - cp->height :
+sg-ceiling-expiry-skip	signer/round.c	cp->max_age) return 0;	cp->max_age) (void)0;
+sg-ceiling-expiry-edge	signer/round.c	now - cp->time > cp->max_age	now - cp->time >= cp->max_age
+sg-ceiling-testnet3	signer/round.c	    case GZW_NET_TESTNET4: cp = &testnet4; break;	    case GZW_NET_TESTNET: case GZW_NET_TESTNET4: cp = &testnet4; break;
+# --- P-2, kind 22 (D-s1a1b-2)
+sg-env-ready-skip	signer/signer.c	        if (kind == GZ_KIND_READY && !sg_ready_ok(sg, s, records, len)) return GZ_SG_E_KIND;\n	
+sg-ready-fkey	signer/decode.c	    if (memcmp(m.factory_key, s->factory_pub, 33) != 0) return 0;               /* the seat key: its own */\n	
+sg-ready-bind-unchecked	signer/decode.c	    return secp256k1_xonly_pubkey_parse(sg->cfg.secp, &xk, s->contribution_xonly) &&\n           secp256k1_schnorrsig_verify(sg->cfg.secp, m.bind_by_contribution, b, 32, &xk);	    return 1;
+sg-ready-bind-any-fkey	signer/decode.c	    gz_lobby_binding(s->slot.scope, s->factory_pub, s->contribution_pub, b);	    gz_lobby_binding(s->slot.scope, m.factory_key, s->contribution_pub, b);
+# equivalent sg-ready-bind-any-fkey: the line above already requires m.factory_key to equal s->factory_pub, so both bindings are the same bytes
+sg-ready-undecoded	signer/decode.c	    if (!ready_decode(s, records, len, buf, &m)) return 0;                      /* RULE: a ready, of this lobby */\n	
+# --- P-2, kind 76, and C6 (gz_sg_round_final)
+sg-env-ack-skip	signer/signer.c	        if (kind == GZ_KIND_ROUND_ACK && !sg_ack_ok(sg, scope, records, len)) return GZ_SG_E_KIND;\n	
+sg-env-p2-off	signer/signer.c	    if (sg->cfg.role == GZ_SG_ROLE_MEMBER) {\n        if (kind == GZ_KIND_READY	    if (0) {\n        if (kind == GZ_KIND_READY
+sg-ack-before-final	signer/round.c	        if (!x->have_final) return 0;\n	
+sg-ack-held	signer/round.c	    return memcmp(held, m.held_digest, 32) == 0;	    return 1;
+sg-ack-round-any	signer/round.c	        if (sg->rounds[i].used && memcmp(sg->rounds[i].round_id, m.round_id, 32) == 0 &&	        if (sg->rounds[i].used &&
+sg-ack-recorded	signer/round.c	    if (!r || !r->recorded || r->n == 0) return 0;	    if (!r || r->n == 0) return 0;
+sg-final-unverified	signer/round.c	        !secp256k1_schnorrsig_verify(sg->cfg.secp, final_sig, x->digest, 32, &xk))	        0)

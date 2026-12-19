@@ -157,6 +157,7 @@ uint16_t gz_sign_reason(uint8_t why, uint16_t built)
     case GZ_SIGN_WHY_OTHER_TREE: return 11;
     case GZ_SIGN_WHY_HOST_ABORT: return 4;
     case GZ_SIGN_WHY_D2_ORDER: case GZ_SIGN_WHY_D2_NOT_HELD: return 5;
+    case GZ_SIGN_WHY_SIGNER: return 1;                                              /* RULE:SIGNER_REFUSED_IS_1 */
     default: return 0;
     }
 }
@@ -264,6 +265,22 @@ static int rec_of(emit_t *em, gz_record_t *rec, uint32_t type, const gz_rmsg_wr_
  * contribution key alone, or both. */
 enum { KEYS_NONE = 0, KEYS_CONTRIBUTION, KEYS_BOTH };
 
+/* The signer port is set (signing.h): the engine holds no secret, and every key, nonce and signature of
+ * this party comes from the port. */
+#define PORT(e) ((e)->cfg.signer.open != NULL)
+
+/* Not a purpose: the way of one signature the embedding routes to the key hook whatever the round's purpose
+ * (signing.h, rebuilt_ack_on_keys; INTERIM until A4, D-s1a1b-19). */
+#define ROUTE_HOOK 0xffu
+
+/* The way a round of `purpose` signs (signing.h, close_on_keys): through the port, unless the embedding
+ * routes the cooperative close to the key hook until A1b (INTERIM, D-s1a1b-13). */
+static int via_port(const gz_sign_t *e, uint8_t purpose)
+{
+    return PORT(e) && !(e->cfg.close_on_keys && purpose == GZ_SIGN_PURPOSE_CLOSE) &&  /* RULE:ROUTE_CLOSE_ON_KEYS */
+           !(e->cfg.rebuilt_ack_on_keys && purpose == ROUTE_HOOK);                    /* RULE:ROUTE_HOOK_PURPOSE */
+}
+
 static void drop_keys(gz_sign_t *e)
 {
     wipe(&e->work_fkp, sizeof e->work_fkp);                                   /* RULE:WIPE_KEYS */
@@ -272,18 +289,26 @@ static void drop_keys(gz_sign_t *e)
     memset(e->work_fkey, 0, 33);
     memset(e->work_ckey, 0, 33);
     e->keys_held = KEYS_NONE;
+    e->keys_port = 0;
 }
 
-/* This party's keys under `scope` for one operation: the contribution key,
- * and the factory key too if `factory` (for `terms_digest`). 1 with the
- * keypairs and their public keys in the work area, or 0 with nothing held.
- * The caller drops them (drop_keys) when the operation is done. */
-static int take_keys(gz_sign_t *e, const uint8_t scope[32], const uint8_t *terms_digest, int factory)
+/* This party's keys under `scope` for one operation on a round of `purpose`: the contribution key, and the
+ * factory key too if `factory` (for `terms_digest`). 1 with the keypairs and their public keys in the work
+ * area (public keys only, from the port, when the purpose signs through it), or 0 with nothing held. The
+ * caller drops them (drop_keys) when the operation is done. */
+static int take_keys(gz_sign_t *e, const uint8_t scope[32], const uint8_t *terms_digest, int factory, uint8_t purpose)
 {
     secp256k1_pubkey cpk;
     size_t l = 33, l2 = 33;
     int ok;
     drop_keys(e);
+    if (via_port(e, purpose)) {                                                     /* RULE:PORT_PUBLIC_ONLY */
+        ok = e->cfg.signer.pubs(e->cfg.signer.ctx, scope, terms_digest, e->work_ckey, factory ? e->work_fkey : NULL) == 1;
+        if (!ok) { drop_keys(e); return 0; }
+        e->keys_held = factory ? KEYS_BOTH : KEYS_CONTRIBUTION;
+        e->keys_port = 1;
+        return 1;
+    }
     ok = e->cfg.keys(e->cfg.hook_ctx, scope, terms_digest, factory ? &e->work_fkp : NULL, &e->work_ckp) == 1 &&
          secp256k1_keypair_pub(e->cfg.ctx, &cpk, &e->work_ckp) &&
          secp256k1_ec_pubkey_serialize(e->cfg.ctx, e->work_ckey, &l, &cpk, SECP256K1_EC_COMPRESSED);
@@ -296,26 +321,20 @@ static int take_keys(gz_sign_t *e, const uint8_t scope[32], const uint8_t *terms
     return 1;
 }
 
-/* BIP 340 by this party's contribution key under `scope`: the one the
- * operation holds, or one taken for this signature alone. 0 (and `sig`
- * zero) if there is none: the message is then not sent (emit_send).
- * `expect`, when given, is the round's own contribution key: a key taken
- * here that is another (the hook now gives a different one) is no key, as
- * in hold_keys (review B of #115). */
-static int sign_digest(gz_sign_t *e, const uint8_t scope[32], const uint8_t digest[32], uint8_t sig[64], int deterministic,
-                       const uint8_t *expect)
+/* BIP 340 by this party's contribution key, the one the operation holds from the key hook (its caller took it:
+ * sign_env, or the round's own operation). 0 (and `sig` zero) if it fails: the message is then not sent
+ * (emit_send). `expect`, when given, is the round's own contribution key: a key held that is another (the hook
+ * now gives a different one) is no key, as in hold_keys (review B of #115). */
+static int sign_digest(gz_sign_t *e, const uint8_t digest[32], uint8_t sig[64], int deterministic, const uint8_t *expect)
 {
     uint8_t aux[32] = {0};
-    int own = e->keys_held == KEYS_NONE, ok;
-    if (own && !take_keys(e, scope, NULL, 0)) { memset(sig, 0, 64); e->no_key = 1; return 0; }
+    int ok;
     if (expect && !same(e->work_ckey, expect, 33)) {                                            /* RULE:KEYS_SAME_CONTRIBUTION_SIGN */
-        if (own) drop_keys(e);
         memset(sig, 0, 64); e->no_key = 1; return 0;
     }
     if (!deterministic) e->ports.random.fill(e->ports.random.ctx, GZ_RANDOM_ORDINARY, aux, 32);
     ok = secp256k1_schnorrsig_sign32(e->cfg.ctx, sig, digest, &e->work_ckp, aux);
     GZ_SIGN_DECLASSIFY(&ok, sizeof ok);
-    if (own) drop_keys(e);
     if (!ok) { memset(sig, 0, 64); e->no_key = 1; }
     return ok;
 }
@@ -336,23 +355,46 @@ static int signed_by(const gz_sign_t *e, const gz_sign_msg_t *m, const uint8_t k
     return verify33(e, key, d, m->sig);
 }
 
-/* A message being written: the envelope header, then records. */
-typedef struct { uint8_t *buf; size_t cap; uint16_t kind; const uint8_t *scope; const uint8_t *ckey; gz_rmsg_wr_t w; } msg_t;
+/* A message being written: the envelope header, then records; `purpose` is its round's (the way it is
+ * signed: via_port), a creation's unless the writer says otherwise. */
+typedef struct { uint8_t *buf; size_t cap; uint16_t kind; const uint8_t *scope; const uint8_t *ckey; uint8_t purpose; gz_rmsg_wr_t w; } msg_t;
 
 static void msg_begin(msg_t *m, uint8_t *buf, size_t cap, uint16_t kind, const uint8_t scope[32])
 {
     size_t h = gz_rmsg_header(buf, cap, kind, scope);
-    m->buf = buf; m->cap = cap; m->kind = kind; m->scope = scope; m->ckey = NULL;
+    m->buf = buf; m->cap = cap; m->kind = kind; m->scope = scope; m->ckey = NULL; m->purpose = GZ_SIGN_PURPOSE_CREATION;
     gz_rmsg_wr_init(&m->w, buf + h, h ? cap - h : 0);
     if (!h) m->w.bad = 1;
 }
 static size_t msg_end(msg_t *m) { return gz_rmsg_wr_ok(&m->w) ? GZ_RMSG_HEADER + m->w.n : 0; }
+/* Record 240 of an envelope (kind, scope, records[0 .. len)) of a round of `purpose` by this party's
+ * contribution key: the one the operation holds, or one taken for this signature alone the purpose's way.
+ * Keys from the signer port sign through it (the signer hashes the envelope itself and signs with aux_rand
+ * of its own: `deterministic` is the key hook's only, D-s1a1b-9); the key hook's, through sign_digest. 0 (and
+ * `sig` zero) if there is no key, or `expect` is not this party's key under the scope now. */
+static int sign_env(gz_sign_t *e, const uint8_t scope[32], uint16_t kind, const uint8_t *records, size_t len,
+                    uint8_t sig[64], int deterministic, const uint8_t *expect, uint8_t purpose)
+{
+    uint8_t d[32];
+    int own = e->keys_held == KEYS_NONE, ok;
+    if (own && !take_keys(e, scope, NULL, 0, purpose)) { memset(sig, 0, 64); e->no_key = 1; return 0; }
+    if (e->keys_port) {
+        ok = (!expect || same(e->work_ckey, expect, 33)) &&                                          /* RULE:PORT_SAME_CONTRIBUTION */
+             e->cfg.signer.sign_msg(e->cfg.signer.ctx, scope, kind, records, len, sig) == 1;
+        if (!ok) { memset(sig, 0, 64); e->no_key = 1; }
+    } else {
+        gz_rmsg_hash(kind, scope, records, len, d);
+        ok = sign_digest(e, d, sig, deterministic, expect);
+    }
+    if (own) drop_keys(e);
+    return ok;
+}
+
 static size_t msg_end_signed(gz_sign_t *e, msg_t *m, int deterministic)
 {
-    uint8_t d[32], sig[64];
+    uint8_t sig[64];
     if (!gz_rmsg_wr_ok(&m->w)) return 0;
-    gz_rmsg_hash(m->kind, m->scope, m->w.p, m->w.n, d);
-    if (!sign_digest(e, m->scope, d, sig, deterministic, m->ckey)) return 0;   /* no key: nothing to send */
+    if (!sign_env(e, m->scope, m->kind, m->w.p, m->w.n, sig, deterministic, m->ckey, m->purpose)) return 0;   /* no key: nothing to send */
     gz_rmsg_put(&m->w, GZ_RMSG_SIG_TYPE, sig, 64);
     return msg_end(m);
 }
@@ -641,10 +683,45 @@ static int settled(const gz_sign_round_t *r)
            r->state == GZ_SIGN_ROUND_LIVE || r->state == GZ_SIGN_ROUND_DEAD || r->state == GZ_SIGN_ROUND_NOT_LIVE;
 }
 
-static void wipe_secrets(gz_sign_round_t *r)
+static void wipe_secrets(gz_sign_t *e, gz_sign_round_t *r);
+
+/* The engine's own secret nonces of round r. Its signer round (if any) stays: with them gone the engine asks
+ * it for no partial again (S2_PARTIAL_NEEDS_SECRET), only for the finals and the ack. */
+static void wipe_nonces(gz_sign_round_t *r)
 {
     wipe(r->secnonce, sizeof r->secnonce);           /* RULE:WIPE_ON_ABORT */
     memset(r->secnonce_serial, 0, sizeof r->secnonce_serial);
+}
+
+/* A round that fails or is cancelled while it may still be taken up again and acked: one with partial
+ * signatures out (member_result revives an Unfinished round). Its signer round stays open until the round
+ * leaves memory or is settled (wipe_secrets), so that the signer, which made its partials, checks its ack
+ * (C6); only its secret nonces go now. Any other round: everything goes (review of #329, H1). */
+static void wipe_failed(gz_sign_t *e, gz_sign_round_t *r)
+{
+    if (r->ever_partial) wipe_nonces(r);              /* RULE:PORT_KEEP_REVIVABLE */
+    else wipe_secrets(e, r);
+}
+
+static void wipe_secrets(gz_sign_t *e, gz_sign_round_t *r)
+{
+    wipe_nonces(r);
+    if (r->sg_handle) {                               /* the signer forgets the round and wipes its nonces */
+        if (PORT(e)) e->cfg.signer.close(e->cfg.signer.ctx, r->sg_handle);   /* RULE:PORT_CLOSE_ON_WIPE */
+        r->sg_handle = 0;
+    }
+    r->sg_partial = 0;                                /* RULE:PORT_WIPE_MADE */
+}
+
+/* Open round r in the signer port (signing.h) if it is set and r has no signer round yet. 1 if the port is
+ * not set, or the round is open; 0 if the signer refused it (its own checks). */
+static int port_open(gz_sign_t *e, gz_sign_round_t *r)
+{
+    uint32_t h = 0;
+    if (!via_port(e, r->def.purpose) || r->sg_handle) return 1;                     /* RULE:ROUTE_OPEN */
+    if (e->cfg.signer.open(e->cfg.signer.ctx, r, &h) != 1 || !h) return 0;          /* RULE:PORT_OPEN_REFUSES */
+    r->sg_handle = h;                                 /* sg_partial is 0: cleared with the last handle (wipe_secrets) */
+    return 1;
 }
 
 /* A slot for a new round: a free one, or the oldest settled one, or else the
@@ -751,7 +828,7 @@ static gz_sign_round_t *take_slot(gz_sign_t *e, int replaying)
     if (best->ever_partial) keep_exposed_state(e, best);
     if (e->cfg.host && (best->state == GZ_SIGN_ROUND_COMPLETE || best->state == GZ_SIGN_ROUND_DONE ||
                         best->state == GZ_SIGN_ROUND_FAILED)) keep_round(e, best);   /* RULE:KEEP_HOST_RESULTS */
-    wipe_secrets(best);
+    wipe_secrets(e, best);
     memset(best, 0, sizeof *best);
     return best;
 }
@@ -1189,6 +1266,29 @@ static int make_nonce(gz_sign_t *e, gz_sign_round_t *r, int i)
     int ok;
     if (s < 0 || r->secnonce_serial[i] || slot_has(r, i, s, GZ_SIGN_SLOT_NONCE)) return 0;   /* RULE:S2_ONE_NONCE */
     if (e->keys_held != KEYS_BOTH) return 0;               /* the caller took this party's keys for the round */
+    if (e->keys_port) {
+        /* The signer makes the nonce and its attestation; the engine checks both before they count. */
+        uint8_t *own = r->nonce[SLOT(r, i, s)], *att = r->nonce_sig[SLOT(r, i, s)];
+        const uint8_t *ck = r->def.participants[r->me].contribution_key;
+        /* A round rebuilt at a start has no signer round: opened again (the signer checks it again in
+         * full) for the nonces of a tier this party has not begun, the only ones the engine asks for. */
+        if (!port_open(e, r) || !r->sg_handle || i > 0xffff ||                      /* RULE:PORT_REOPEN_FOR_NONCE */
+            e->cfg.signer.nonce(e->cfg.signer.ctx, r->sg_handle, (uint16_t)i, own, att) != 1) {   /* RULE:PORT_NONCE */
+            memset(own, 0, 66); memset(att, 0, 64);
+            e->port_refused = 1;
+            return 0;
+        }
+        gz_rmsg_nonce_hash(r->id, it->tier, (uint32_t)i, own, d);
+        if (!secp256k1_musig_pubnonce_parse(e->cfg.ctx, &pub, own) || !verify33(e, ck, d, att)) {  /* RULE:PORT_NONCE_CHECKED */
+            memset(own, 0, 66); memset(att, 0, 64);
+            e->port_refused = 1;
+            return 0;
+        }
+        slot_add(r, i, s, GZ_SIGN_SLOT_NONCE);
+        r->secnonce_serial[i] = ++e->next_serial;          /* the signer holds the secret nonce: a mark only */
+        e->counters[GZ_SIGN_COUNT_NONCES_MADE]++;
+        return 1;
+    }
     e->ports.random.fill(e->ports.random.ctx, GZ_RANDOM_SECRET, rnd, sizeof e->work_rnd);
     counter = e->session_counter++;
     put(&w, rnd, 32); put64(&w, e->incarnation); put64(&w, counter);   /* RULE:INCARNATION_MIX */
@@ -1211,7 +1311,7 @@ static int make_nonce(gz_sign_t *e, gz_sign_round_t *r, int i)
     wipe(e->work_sk, sizeof e->work_sk);
     if (!ok) { wipe(&r->secnonce[i], sizeof r->secnonce[i]); return 0; }
     gz_rmsg_nonce_hash(r->id, it->tier, (uint32_t)i, r->nonce[SLOT(r, i, s)], d);   /* RULE:NONCE_SIG_COVERS_ITEM */
-    sign_digest(e, r->def.outer_digest, d, r->nonce_sig[SLOT(r, i, s)], 0, e->cfg.host ? NULL : r->def.participants[r->me].contribution_key);
+    sign_digest(e, d, r->nonce_sig[SLOT(r, i, s)], 0, e->cfg.host ? NULL : r->def.participants[r->me].contribution_key);
     slot_add(r, i, s, GZ_SIGN_SLOT_NONCE);
     r->secnonce_serial[i] = ++e->next_serial;
     e->counters[GZ_SIGN_COUNT_NONCES_MADE]++;
@@ -1243,14 +1343,31 @@ static void set_digest(const gz_sign_round_t *r, int i, uint8_t out[32])
 static int sign_item(gz_sign_t *e, gz_sign_round_t *r, int i, uint8_t out32[32])
 {
     secp256k1_musig_partial_sig ps;
+    secp256k1_pubkey fpk;                    /* function scope, not an inner block (isolation, as gz_sign_begin) */
+    secp256k1_musig_pubnonce pn;
     int s = pos_of(&r->def.items[i], r->me), ok;
     if (s < 0 || !r->secnonce_serial[i] || slot_has(r, i, s, GZ_SIGN_SLOT_PSIG)) return 0;     /* RULE:S2_ONE_PARTIAL RULE:S2_PARTIAL_NEEDS_SECRET */
-    ok = e->keys_held == KEYS_BOTH && make_session(e, r, i) &&
-         secp256k1_musig_partial_sign(e->cfg.ctx, &ps, &r->secnonce[i], &e->work_fkp, &r->cache[i], &r->session[i]) &&
-         secp256k1_musig_partial_sig_serialize(e->cfg.ctx, out32, &ps);
+    if (e->keys_port) {
+        /* The signer's partial, then checked as every other signer's is (6.6) before it counts. */
+        /* Nonces that do not combine are the host's fault (reason 5); a refusal after that is the signer's. */
+        int combined = e->keys_held == KEYS_BOTH && r->sg_handle && i <= 0xffff && make_session(e, r, i);
+        ok = combined &&
+             e->cfg.signer.partial(e->cfg.signer.ctx, r->sg_handle, (uint16_t)i, (const uint8_t (*)[66])r->nonce[SLOT(r, i, 0)],
+                                   r->def.items[i].n_signers, out32) == 1 &&                     /* RULE:PORT_PARTIAL */
+             secp256k1_ec_pubkey_parse(e->cfg.ctx, &fpk, r->def.participants[r->me].factory_key, 33) &&
+             secp256k1_musig_partial_sig_parse(e->cfg.ctx, &ps, out32) &&
+             secp256k1_musig_pubnonce_parse(e->cfg.ctx, &pn, r->nonce[SLOT(r, i, s)]) &&
+             secp256k1_musig_partial_sig_verify(e->cfg.ctx, &ps, &pn, &fpk, &r->cache[i], &r->session[i]);   /* RULE:PORT_PARTIAL_CHECKED */
+        if (!ok) { memset(out32, 0, 32); e->port_refused = (uint8_t)(combined != 0); }
+    } else {
+        ok = e->keys_held == KEYS_BOTH && make_session(e, r, i) &&
+             secp256k1_musig_partial_sign(e->cfg.ctx, &ps, &r->secnonce[i], &e->work_fkp, &r->cache[i], &r->session[i]) &&
+             secp256k1_musig_partial_sig_serialize(e->cfg.ctx, out32, &ps);
+    }
     wipe(&r->secnonce[i], sizeof r->secnonce[i]);                       /* RULE:WIPE_AFTER_SIGN */
     r->secnonce_serial[i] = 0;
     if (!ok) return 0;
+    if (e->keys_port) r->sg_partial = 1;              /* C6: the signer round open now made it; RULE:PORT_PARTIAL_MADE */
     memcpy(r->psig[SLOT(r, i, s)], out32, 32);
     slot_add(r, i, s, GZ_SIGN_SLOT_PSIG);
     e->counters[GZ_SIGN_COUNT_PARTIALS_MADE]++;
@@ -1278,12 +1395,13 @@ static void held_digest(const gz_sign_round_t *r, uint8_t j, uint8_t out[32])
  * than one tier: then the tier and this party's items of it (odd records 9
  * and 11, which Slice 1's one-tier rounds never send). */
 static size_t build_abort(gz_sign_t *e, const gz_sign_round_t *r, const uint8_t id[32], const uint8_t scope[32], uint16_t reason,
-                          int tier, int deterministic, uint8_t *buf, size_t cap)
+                          int tier, int deterministic, uint8_t purpose, uint8_t *buf, size_t cap)
 {
     msg_t m;
     uint8_t b[2] = {(uint8_t)(reason >> 8), (uint8_t)reason}, t8 = (uint8_t)tier, *q;
     uint16_t n;
     msg_begin(&m, buf, cap, GZ_SIGN_MSG_ABORT, scope);
+    m.purpose = purpose;                                                           /* RULE:ROUTE_ABORT */
     if (r && !e->cfg.host) m.ckey = r->def.participants[r->me].contribution_key;   /* a member's: the round's own key */
     gz_rmsg_put(&m.w, 2, id, 32);
     gz_rmsg_put(&m.w, 4, b, 2);
@@ -1326,6 +1444,7 @@ static size_t build_result(gz_sign_t *e, const gz_sign_round_t *r, uint8_t tier,
     uint16_t n = count_items(r, j, tier);
     uint8_t *q;
     msg_begin(&m, buf, cap, GZ_SIGN_MSG_RESULT, r->def.outer_digest);
+    m.purpose = r->def.purpose;
     gz_rmsg_put(&m.w, 2, r->id, 32);
     gz_rmsg_put(&m.w, 4, &tier, 1);
     if (!n || !(q = gz_rmsg_reserve(&m.w, 6, 68u * n))) return 0;
@@ -1359,7 +1478,7 @@ static int hold_keys(gz_sign_t *e, const gz_sign_round_t *r, int factory, int *t
 {
     *took = 0;
     if (e->keys_held == KEYS_BOTH || (!factory && e->keys_held == KEYS_CONTRIBUTION)) return 1;
-    if (!take_keys(e, r->def.outer_digest, r->def.terms_digest, factory)) return 0;
+    if (!take_keys(e, r->def.outer_digest, r->def.terms_digest, factory, r->def.purpose)) return 0;
     /* The keys under the scope must still be the round's own: a hook that now gives others is no key. */
     if (!same(e->work_ckey, r->def.participants[r->me].contribution_key, 33) ||                     /* RULE:KEYS_SAME_CONTRIBUTION */
         (factory && !same(e->work_fkey, r->def.participants[r->me].factory_key, 33))) { drop_keys(e); return 0; }   /* RULE:KEYS_STILL_ROUNDS RULE:KEYS_SAME_FACTORY */
@@ -1449,13 +1568,21 @@ static void member_begin_tier(gz_sign_t *e, gz_sign_round_t *r, uint8_t t, emit_
      * cannot take part, and says so (reason 12); a key that the hook gives is never an error. */
     if (!hold_keys(e, r, 1, &took)) { r->tier = t; r->tier_state[t] = GZ_SIGN_TIER_NONCES; member_fail(e, r, GZ_SIGN_WHY_NOT_MY_KEY, em); return; }
     msg_begin(&m, r->nonces_msg, sizeof r->nonces_msg, GZ_SIGN_MSG_NONCES, r->def.outer_digest);
+    m.purpose = r->def.purpose;
     gz_rmsg_put(&m.w, 2, r->id, 32);
     gz_rmsg_put(&m.w, 4, &t, 1);
     q = gz_rmsg_reserve(&m.w, 6, 134u * n);
     for (int i = 0; q && i < r->def.n_items; i++) {
         int s = pos_of(&r->def.items[i], r->me);
         if (r->def.items[i].tier != t || s < 0) continue;
-        if (!make_nonce(e, r, i) || e->no_key) { put_keys(e, took); em->st = GZ_ERR_ARGUMENT; return; }
+        e->port_refused = 0;
+        if (!make_nonce(e, r, i) || e->no_key) {
+            /* The signer refused (its own checks, or a nonce the engine could not check): this party
+             * refuses the round (reason 1), and no nonce of it leaves. Anything else is a fault. */
+            put_keys(e, took);
+            if (e->port_refused) { r->tier = t; r->tier_state[t] = GZ_SIGN_TIER_NONCES; member_fail(e, r, GZ_SIGN_WHY_SIGNER, em); return; }   /* RULE:PORT_NONCE_REFUSED */
+            em->st = GZ_ERR_ARGUMENT; return;
+        }
         wr32(q, (uint32_t)i); memcpy(q + 4, r->nonce[SLOT(r, i, s)], 66); memcpy(q + 70, r->nonce_sig[SLOT(r, i, s)], 64); q += 134;
     }
     put_keys(e, took);
@@ -1498,7 +1625,7 @@ static void member_fail(gz_sign_t *e, gz_sign_round_t *r, uint8_t why, emit_t *e
 {
     size_t n;
     uint16_t reason = gz_sign_reason(why, r->built);
-    wipe_secrets(r);
+    wipe_failed(e, r);                   /* with partials out, the signer round stays for an ack after all */
     r->nonces_len = 0;
     r->why = why;
     e->counters[GZ_SIGN_COUNT_REJECTED]++;
@@ -1506,7 +1633,7 @@ static void member_fail(gz_sign_t *e, gz_sign_round_t *r, uint8_t why, emit_t *e
     if (!r->ever_partial) {                                              /* RULE:ABORT_ONLY_BEFORE_PARTIAL */
         r->state = GZ_SIGN_ROUND_ABORTED;
         e->no_key = 0;
-        r->tail_len = (uint32_t)build_abort(e, r, r->id, r->def.outer_digest, reason, -1, 0, r->tail_msg, sizeof r->tail_msg);
+        r->tail_len = (uint32_t)build_abort(e, r, r->id, r->def.outer_digest, reason, -1, 0, r->def.purpose, r->tail_msg, sizeof r->tail_msg);
         save_ended(e, r, GZ_SIGN_END_ABORTED, reason, em);
         if (why != GZ_SIGN_WHY_SUPERSEDED) report(e, GZ_SIGN_OUTCOME_RETRY, r, 0, em);   /* RULE:MEMBER_REPORTS */
         send_host(em, r, r->tail_msg, r->tail_len);
@@ -1515,18 +1642,19 @@ static void member_fail(gz_sign_t *e, gz_sign_round_t *r, uint8_t why, emit_t *e
         if (why != GZ_SIGN_WHY_SUPERSEDED) report(e, GZ_SIGN_OUTCOME_RETRY, r, 1, em);
         if (r->tier_state[r->tier] == GZ_SIGN_TIER_NONCES) {
             e->no_key = 0;
-            n = build_abort(e, r, r->id, r->def.outer_digest, reason, r->tier, 0, e->scratch, sizeof e->scratch);
+            n = build_abort(e, r, r->id, r->def.outer_digest, reason, r->tier, 0, r->def.purpose, e->scratch, sizeof e->scratch);
             send_host(em, r, e->scratch, n);
         }
     }
 }
 
 /* An abort for a round this party holds no round for, back on the link the proposal came on. */
-static void send_abort_for(gz_sign_t *e, const uint8_t id[32], const uint8_t scope[32], uint16_t reason, const gz_link_t *link, emit_t *em)
+static void send_abort_for(gz_sign_t *e, const uint8_t id[32], const uint8_t scope[32], uint16_t reason, uint8_t purpose,
+                           const gz_link_t *link, emit_t *em)
 {
     size_t n;
     e->no_key = 0;
-    n = build_abort(e, NULL, id, scope, reason, -1, 0, e->scratch, sizeof e->scratch);
+    n = build_abort(e, NULL, id, scope, reason, -1, 0, purpose, e->scratch, sizeof e->scratch);
     emit_send(em, link, e->scratch, n);
 }
 
@@ -1542,7 +1670,7 @@ static void member_answer_known(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
         if (r->nonces_len && r->state == GZ_SIGN_ROUND_ACTIVE) send_host(em, r, r->nonces_msg, r->nonces_len);   /* RULE:S3_RESEND_SAVED */
         else {
             e->no_key = 0;
-            n = build_abort(e, r, r->id, r->def.outer_digest, 3, r->tier, 0, e->scratch, sizeof e->scratch);
+            n = build_abort(e, r, r->id, r->def.outer_digest, 3, r->tier, 0, r->def.purpose, e->scratch, sizeof e->scratch);
             send_host(em, r, e->scratch, n);
         }
     } else if (r->tier_state[r->tier] == GZ_SIGN_TIER_SIGNED && r->partials_len[r->tier]) {
@@ -1561,8 +1689,9 @@ static int older_attempt(const gz_sign_round_t *o, const gz_sign_round_t *r)
 static void member_propose(gz_sign_t *e, const gz_link_t *link, const gz_sign_msg_t *m, const uint8_t *bytes, size_t len, emit_t *em)
 {
     gz_sign_round_t *r = find(e, m->round_id);
-    uint8_t why, d[32];
+    uint8_t why, d[32], purpose;
     uint16_t reason;
+    int dec;
     if (r) {                                                             /* RULE:S2_KNOWN_ROUND */
         if (!is_link_of(r, 0, link) || gz_rmsg_propose_decode(m->records, m->records_len, &e->prop) != GZ_RMSG_OK) return;
         gz_rmsg_hash(m->kind, m->scope, m->records, e->prop.signed_len, d);
@@ -1576,11 +1705,14 @@ static void member_propose(gz_sign_t *e, const gz_link_t *link, const gz_sign_ms
         member_answer_known(e, r, em);
         return;
     }
-    if (is_known(e, m->round_id)) { send_abort_for(e, m->round_id, m->scope, 3, link, em); return; }
+    /* The proposal's purpose, which decides how this party signs for it (via_port): a creation's when it
+     * does not decode (load_round refuses it below). */
+    dec = gz_rmsg_propose_decode(m->records, m->records_len, &e->prop) == GZ_RMSG_OK;
+    purpose = dec ? e->prop.p.purpose : GZ_SIGN_PURPOSE_CREATION;                    /* RULE:ROUTE_PROPOSAL */
+    if (is_known(e, m->round_id)) { send_abort_for(e, m->round_id, m->scope, 3, purpose, link, em); return; }
     /* This party's keys under the scope, for the proposal's frozen terms. None (no lobby for the scope,
      * or, with AT_JOIN, no scoped secret for these terms): the proposal is ignored, unanswered. */
-    if (gz_rmsg_propose_decode(m->records, m->records_len, &e->prop) == GZ_RMSG_OK &&
-        !take_keys(e, m->scope, e->prop.p.terms_digest, 1)) {                              /* RULE:KEYS_FOR_PROPOSAL */
+    if (dec && !take_keys(e, m->scope, e->prop.p.terms_digest, 1, purpose)) {     /* RULE:KEYS_FOR_PROPOSAL */
         e->counters[GZ_SIGN_COUNT_IGNORED]++;
         return;
     }
@@ -1592,12 +1724,23 @@ static void member_propose(gz_sign_t *e, const gz_link_t *link, const gz_sign_ms
         if (why == GZ_SIGN_WHY_IGNORE) { e->counters[GZ_SIGN_COUNT_IGNORED]++; drop_keys(e); return; }   /* RULE:IGNORE_UNACCEPTED */
         e->counters[GZ_SIGN_COUNT_REJECTED]++;
         /* Not signed by the host it names, or not a proposal at all: nothing to answer. */
-        if (why != GZ_SIGN_WHY_BAD_HOST_SIG && why != GZ_SIGN_WHY_BAD_MESSAGE) send_abort_for(e, m->round_id, m->scope, reason, link, em);
+        if (why != GZ_SIGN_WHY_BAD_HOST_SIG && why != GZ_SIGN_WHY_BAD_MESSAGE) send_abort_for(e, m->round_id, m->scope, reason, purpose, link, em);
         drop_keys(e);
         return;
     }
     r = adopt(e, 0);
-    if (!r) { send_abort_for(e, m->round_id, m->scope, gz_sign_reason(GZ_SIGN_WHY_BUSY, 0), link, em); drop_keys(e); return; }
+    if (!r) { send_abort_for(e, m->round_id, m->scope, gz_sign_reason(GZ_SIGN_WHY_BUSY, 0), purpose, link, em); drop_keys(e); return; }
+    /* The signer port: the signer checks the round itself (signer-process.md 5.10 P-1) before any nonce.
+     * Refused there, the round is refused here whatever the builder said (reason 1), and leaves its slot
+     * with nothing of it saved. Opened once the round has its slot, so that a round pushed out for it has
+     * closed its own first. */
+    if (!port_open(e, r)) {                                                          /* RULE:PORT_MEMBER_OPEN */
+        memset(r, 0, sizeof *r);
+        e->counters[GZ_SIGN_COUNT_REJECTED]++;
+        send_abort_for(e, m->round_id, m->scope, gz_sign_reason(GZ_SIGN_WHY_SIGNER, 0), purpose, link, em);
+        drop_keys(e);
+        return;
+    }
     /* A valid new proposal from the host supersedes an older attempt of the same check still collecting. */
     for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++)
         if (e->rounds[i].state == GZ_SIGN_ROUND_ACTIVE && older_attempt(&e->rounds[i], r))
@@ -1746,13 +1889,17 @@ static void member_all_nonces(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_ms
     }
     /* Sign, then save the bytes, then send. */
     msg_begin(&w, r->partials_msg[t], sizeof r->partials_msg[t], GZ_SIGN_MSG_PARTIALS, r->def.outer_digest);
+    w.purpose = r->def.purpose;
     w.ckey = r->def.participants[r->me].contribution_key;
     gz_rmsg_put(&w.w, 2, r->id, 32);
     gz_rmsg_put(&w.w, 4, &t, 1);
     q = gz_rmsg_reserve(&w.w, 6, 68u * n_mine);
     for (int i = 0; q && i < r->def.n_items; i++) {
         if (r->def.items[i].tier != t || pos_of(&r->def.items[i], r->me) < 0) continue;
-        if (!sign_item(e, r, i, ps)) { member_fail(e, r, GZ_SIGN_WHY_BAD_NONCE, em); put_keys(e, took); return; }
+        e->port_refused = 0;
+        if (!sign_item(e, r, i, ps)) {                         /* the signer's refusal is its own reason (1) */
+            member_fail(e, r, e->port_refused ? GZ_SIGN_WHY_SIGNER : GZ_SIGN_WHY_BAD_NONCE, em); put_keys(e, took); return;   /* RULE:PORT_PARTIAL_REFUSED */
+        }
         set_digest(r, i, sd);
         wr32(q, (uint32_t)i); memcpy(q + 4, ps, 32); memcpy(q + 36, sd, 32); q += 68;
     }
@@ -1929,7 +2076,27 @@ static void member_complete(gz_sign_t *e, gz_sign_round_t *r, const gz_sign_msg_
         }
     }
     held_digest(r, r->me, held);
+    /* The signer port (C6): the signer signs the ack only once it holds and has verified the final of every
+     * item of this party's, under its own build. A round rebuilt at a start has no signer round: it is
+     * opened again, and the signer checks it again in full (it makes no nonce for it: the engine asks for
+     * none). Refused (a signer that cannot check it again, D-s1a1b-5): no ack now, as with no key. With
+     * rebuilt_ack_on_keys (INTERIM until A4, D-s1a1b-19), the ack of a round read back from the journal at a
+     * start with its partials out (sg_rebuilt), which no signer round of this life made a partial of (the
+     * signer, which keeps rounds in memory only, would refuse it), is the key hook's instead; the finals it
+     * commits to are the engine's own, verified (6.6). Never a round of this life: its signer round stays
+     * open while it may be acked (wipe_failed), and a round whose signer forgot it gets no ack (review of
+     * #329, H1). */
+    int ack_hook = e->cfg.rebuilt_ack_on_keys && via_port(e, r->def.purpose) && r->sg_rebuilt &&   /* RULE:ROUTE_REBUILT_ACK RULE:ROUTE_REBUILT_AT_START */
+                   !r->sg_partial;                                                               /* RULE:ROUTE_REBUILT_ACK_ONLY */
+    if (via_port(e, r->def.purpose) && !ack_hook) {
+        int fin = port_open(e, r) && r->sg_handle != 0;                              /* RULE:PORT_REOPEN_FOR_ACK */
+        for (int i = 0; fin && i < r->def.n_items; i++)
+            if (pos_of(&r->def.items[i], r->me) >= 0 &&
+                e->cfg.signer.final(e->cfg.signer.ctx, r->sg_handle, (uint16_t)i, r->final_sig[i]) != 1) fin = 0;   /* RULE:PORT_FINALS_BEFORE_ACK */
+        if (!fin) { e->counters[GZ_SIGN_COUNT_IGNORED]++; return; }
+    }
     msg_begin(&w, r->tail_msg, sizeof r->tail_msg, GZ_SIGN_MSG_ACK, r->def.outer_digest);
+    w.purpose = ack_hook ? ROUTE_HOOK : r->def.purpose;
     w.ckey = r->def.participants[r->me].contribution_key;
     gz_rmsg_put(&w.w, 2, r->id, 32);
     gz_rmsg_put(&w.w, 4, held, 32);
@@ -2107,7 +2274,7 @@ static size_t host_abort_for(gz_sign_t *e, const gz_sign_round_t *r, uint8_t j, 
     uint16_t reason = gz_sign_reason(r->why, 0);
     if (!gz_pset_has(&r->blamed, j)) reason = 4;
     else if (reason == 4) reason = 7;
-    return build_abort(e, NULL, r->id, r->def.outer_digest, reason, -1, 1, buf, cap);
+    return build_abort(e, NULL, r->id, r->def.outer_digest, reason, -1, 1, r->def.purpose, buf, cap);
 }
 
 static void host_retry(gz_sign_t *e, gz_sign_round_t *r, int released, emit_t *em);
@@ -2141,7 +2308,7 @@ static void host_aborts(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
 static void host_fail_as(gz_sign_t *e, gz_sign_round_t *r, gz_pset_t blamed, uint8_t why, int outcome, emit_t *em)
 {
     int released = may_have_released(r, why);
-    wipe_secrets(r);
+    wipe_secrets(e, r);
     r->state = GZ_SIGN_ROUND_FAILED; r->blamed = blamed; r->why = why;
     /* A fault the host saw itself, against a refusal or a silence it cannot show anyone. */
     if (why == GZ_SIGN_WHY_DEADLINE || why == GZ_SIGN_WHY_MEMBER_ABORT) e->counters[GZ_SIGN_COUNT_BLAME_SILENT] += !gz_pset_empty(&blamed);
@@ -2202,6 +2369,7 @@ static void host_combine_held(gz_sign_t *e, gz_sign_round_t *r, emit_t *em)
     r->tier_state[t] = GZ_SIGN_TIER_DONE;
     if (t + 1 == r->def.n_tiers) {
         msg_begin(&c, r->complete_msg, sizeof r->complete_msg, GZ_SIGN_MSG_COMPLETE, r->def.outer_digest);
+        c.purpose = r->def.purpose;
         gz_rmsg_put(&c.w, 2, r->id, 32);
         r->complete_len = (uint32_t)msg_end_signed(e, &c, 0);
         if (!r->complete_len) { em->st = GZ_ERR_NO_SPACE; return; }   /* the host's own key, held: a bug */
@@ -2566,7 +2734,7 @@ static void kept_message(gz_sign_t *e, gz_sign_kept_t *k, const gz_link_t *link,
 static gz_status_t host_begin(gz_sign_t *e, const gz_sign_begin_t *b, emit_t *em)
 {
     /* Function scope, not inner blocks: no ASan use-after-scope calls (isolation). */
-    uint8_t host_random[32], zero[32] = {0}, pre[48], id[32], d[32], sig[64];
+    uint8_t host_random[32], zero[32] = {0}, pre[48], id[32], sig[64];
     wr_t hw = {pre, 0, sizeof pre};
     gz_rmsg_propose_in_t in;
     gz_rmsg_wr_t w;
@@ -2615,7 +2783,7 @@ static gz_status_t host_begin(gz_sign_t *e, const gz_sign_begin_t *b, emit_t *em
     /* Encodable at all (sizes, counts, ranges) before anything is built. */
     if (!gz_rmsg_propose_encode(&in, e->work_records, sizeof e->work_records - 67)) return GZ_ERR_REFUSED;
     /* The host's keys under the scope: its long-term key and the lobby's factory key. */
-    if (!take_keys(e, b->scope, b->p->terms_digest, 1)) return GZ_ERR_REFUSED;
+    if (!take_keys(e, b->scope, b->p->terms_digest, 1, b->p->purpose)) return GZ_ERR_REFUSED;
     /* The host's builder reads the same fields a member's reads. */
     memset(&e->prop, 0, sizeof e->prop);
     e->prop.p = *b->p;
@@ -2640,8 +2808,9 @@ static gz_status_t host_begin(gz_sign_t *e, const gz_sign_begin_t *b, emit_t *em
     h = gz_rmsg_header(e->scratch, sizeof e->scratch, GZ_SIGN_MSG_PROPOSE, r->def.outer_digest);
     n = h ? gz_rmsg_propose_encode(&in, e->scratch + h, GZ_SIGN_MAX_PROPOSAL - h - 67) : 0;
     if (!n) { memset(r, 0, sizeof *r); drop_keys(e); return GZ_ERR_REFUSED; }
-    gz_rmsg_hash(GZ_SIGN_MSG_PROPOSE, r->def.outer_digest, e->scratch + h, n, d);
-    sign_digest(e, r->def.outer_digest, d, sig, 0, NULL);
+    if (!sign_env(e, r->def.outer_digest, GZ_SIGN_MSG_PROPOSE, e->scratch + h, n, sig, 0, NULL, r->def.purpose)) {   /* RULE:HOST_PROPOSE_SIGNED */
+        memset(r, 0, sizeof *r); drop_keys(e); return GZ_ERR_REFUSED;
+    }
     gz_rmsg_wr_init(&w, e->scratch + h, GZ_SIGN_MAX_PROPOSAL - h);
     w.n = n; w.last = b->p->purpose == GZ_SIGN_PURPOSE_CLOSE ? 96 : 50;
     gz_rmsg_put(&w, GZ_RMSG_SIG_TYPE, sig, 64);
@@ -2654,6 +2823,12 @@ static gz_status_t host_begin(gz_sign_t *e, const gz_sign_begin_t *b, emit_t *em
     }
     r->budget_end_ms = b->budget_end_ms;
     if (!(r = adopt(e, 0))) { drop_keys(e); return GZ_ERR_REFUSED; }   /* every slot runs a round: no room now (F3) */
+    /* The signer port: the signer checks the host's own round (P-1a) before anything of it leaves. Opened
+     * once the round has its slot, so that a round pushed out for it has closed its own first. */
+    if (!port_open(e, r)) {                                                          /* RULE:PORT_HOST_OPEN */
+        e->counters[GZ_SIGN_COUNT_REJECTED]++;
+        memset(r, 0, sizeof *r); drop_keys(e); return GZ_ERR_REFUSED;
+    }
     e->attempts++;
     host_begin_tier(e, r, 0, em);
     for (uint8_t j = 1; j < r->def.n_participants; j++) send_to(em, r, j, r->proposal, r->proposal_len);
@@ -2792,8 +2967,8 @@ static const gz_rmsg_field_t T_ARCHIVED[] = {FX(2, 32), FL(4, 32, 1, GZ_SIGN_ARC
  * session ids and host random values unique in this incarnation stay. */
 static void reset_rounds(gz_sign_t *e)
 {
-    for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) wipe_secrets(&e->rounds[i]);
-    wipe_secrets(&e->pending);
+    for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) wipe_secrets(e, &e->rounds[i]);
+    wipe_secrets(e, &e->pending);
     memset(e->rounds, 0, sizeof e->rounds);
     memset(&e->pending, 0, sizeof e->pending);
     memset(e->known, 0, sizeof e->known);
@@ -2817,8 +2992,8 @@ static void reset_rounds(gz_sign_t *e)
 static gz_status_t fail_engine(gz_sign_t *e, gz_status_t st)
 {
     e->failed = 1;                                                            /* RULE:FAIL_ON_ERROR */
-    for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) wipe_secrets(&e->rounds[i]);
-    wipe_secrets(&e->pending);
+    for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) wipe_secrets(e, &e->rounds[i]);
+    wipe_secrets(e, &e->pending);
     drop_keys(e);
     e->timer_on = 0;                                /* what this call appended is not handed out */
     return st;
@@ -2870,9 +3045,13 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
              * round's scope (the key hook; the scope is the saved proposal's). A round of an earlier epoch
              * (a restore), or of a scope whose keys the hook no longer gives: never derived, never resumed. */
             int current = 0;
+            uint8_t pp;
             if (!*pending_proposal) return is_known(e, id);   /* a later tier of a round that left memory or is refused */
-            if (gz_sign_decode(*pending_proposal, *pending_len, &m) && take_keys(e, m.scope, NULL, 0))
-                current = same(g[6].v, e->work_ckey, 33);
+            /* the key the way the saved proposal's purpose signs (via_port): a creation's if it does not decode */
+            if (gz_sign_decode(*pending_proposal, *pending_len, &m)) {
+                pp = gz_rmsg_propose_decode(m.records, m.records_len, &e->prop) == GZ_RMSG_OK ? e->prop.p.purpose : GZ_SIGN_PURPOSE_CREATION;   /* RULE:ROUTE_REPLAY */
+                if (take_keys(e, m.scope, NULL, 0, pp)) current = same(g[6].v, e->work_ckey, 33);
+            }
             if (!current) {
                 drop_keys(e);
                 *pending_proposal = NULL;
@@ -2937,6 +3116,7 @@ static int replay(gz_sign_t *e, const gz_record_t *rec, const uint8_t **pending_
         if (t >= r->def.n_tiers || g[7].len > sizeof r->partials_msg[t] || !same(g[4].v, r->def.tree_digest, 32) ||
             !saved_msg(e, r, g[7].v, g[7].len, GZ_SIGN_MSG_PARTIALS, r->me, &m) || m.tier != t) return 0;
         r->tier_state[t] = GZ_SIGN_TIER_SIGNED; r->ever_partial = 1; r->tier = t;
+        r->sg_rebuilt = 1;                            /* its partials came from a signer before this start; RULE:REBUILT_FLAG */
         memcpy(r->partials_msg[t], g[7].v, g[7].len); r->partials_len[t] = (uint32_t)g[7].len;
         return 1;
     }
@@ -3176,8 +3356,15 @@ gz_status_t gz_sign_start(gz_sign_t *e, const gz_storage_reader_t *storage, gz_a
 
 gz_status_t gz_sign_init(gz_sign_t *e, const gz_sign_config_t *cfg, const gz_ports_t *ports, uint64_t incarnation)
 {
-    if (!e || !cfg || !ports || !cfg->ctx || !cfg->build || !cfg->keys || !ports->random.fill || !cfg->tick_ms)
+    const gz_sign_signer_t *sp = cfg ? &cfg->signer : NULL;
+    int port = sp && sp->open, any = sp && (sp->pubs || sp->sign_msg || sp->open || sp->nonce || sp->partial || sp->final || sp->close);
+    if (!e || !cfg || !ports || !cfg->ctx || !cfg->build || !ports->random.fill || !cfg->tick_ms) return GZ_ERR_ARGUMENT;
+    /* The signer port whole, or none and the key hook (signing.h); routing by purpose only with both. */
+    if (port ? !(sp->pubs && sp->sign_msg && sp->nonce && sp->partial && sp->final && sp->close)   /* RULE:PORT_WHOLE */
+             : (any || !cfg->keys))
         return GZ_ERR_ARGUMENT;
+    if (cfg->close_on_keys && !(port && cfg->keys)) return GZ_ERR_ARGUMENT;          /* RULE:ROUTE_NEEDS_BOTH */
+    if (cfg->rebuilt_ack_on_keys && !cfg->close_on_keys) return GZ_ERR_ARGUMENT;     /* RULE:ROUTE_ACK_NEEDS_BOTH */
     memset(e, 0, sizeof *e);
     e->cfg = *cfg;
     e->ports = *ports;
@@ -3217,7 +3404,7 @@ static void funding_deadline(gz_sign_t *e, uint32_t tip, emit_t *em)
         gz_sign_round_t *r = &e->rounds[i];
         if (r->state != GZ_SIGN_ROUND_COMPLETE || !r->ack_tip ||
             (uint64_t)tip <= (uint64_t)r->ack_tip + e->cfg.funding_deadline_blocks) continue;   /* RULE:FUNDING_DEADLINE_PAST */
-        wipe_secrets(r);
+        wipe_secrets(e, r);
         save_ended(e, r, GZ_SIGN_END_ABANDONED, 0, em);
         r->state = GZ_SIGN_ROUND_ABANDONED;                                          /* RULE:FUNDING_DEADLINE_HELD */
         ended++;
@@ -3392,7 +3579,7 @@ gz_status_t gz_sign_cancel(gz_sign_t *e, const uint8_t scope[32], gz_action_list
          * partial signatures out stays unresolved. */
         for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++)
             if (e->rounds[i].state != GZ_SIGN_ROUND_FREE && same(e->rounds[i].def.outer_digest, scope, 32)) {
-                wipe_secrets(&e->rounds[i]);                                         /* RULE:CANCEL_WIPES */
+                wipe_failed(e, &e->rounds[i]);                                          /* RULE:CANCEL_WIPES */
                 e->rounds[i].nonces_len = 0;
                 e->rounds[i].reported = 1;   /* the lobby has ended: nothing more to tell it */
             }
@@ -3475,7 +3662,7 @@ void gz_sign_drop_scope(gz_sign_t *e, const uint8_t scope[32])
          * state (a running one's as Unfinished), so a member with its partial signature out stays paused. */
         if (r->def.purpose == GZ_SIGN_PURPOSE_CLOSE) {                                      /* RULE:CLOSE_STALE_KEEPS */
             keep_exposed_state(e, r);
-            wipe_secrets(r);
+            wipe_secrets(e, r);
             memset(r, 0, sizeof *r);
             continue;
         }
@@ -3491,7 +3678,7 @@ void gz_sign_drop_scope(gz_sign_t *e, const uint8_t scope[32])
         } else {
             keep_exposed_state(e, r);                                                        /* RULE:STALE_KEEP_FINAL RULE:STALE_SCOPE_KEEPS_STATE */
         }
-        wipe_secrets(r);                                                   /* RULE:STALE_SCOPE_DROPPED */
+        wipe_secrets(e, r);                                                   /* RULE:STALE_SCOPE_DROPPED */
         memset(r, 0, sizeof *r);
     }
     /* An exposure of this scope whose round had already left memory unresolved and running: Abandoned too.
@@ -3592,7 +3779,7 @@ gz_status_t gz_sign_resolve(gz_sign_t *e, const uint8_t round_id[32], uint8_t ou
     }
     count = out->count; used = out->used;
     em.out = out; em.st = GZ_OK; em.e = e;
-    if (r) { wipe_secrets(r); save_ended(e, r, outcome, 0, &em); }
+    if (r) { wipe_secrets(e, r); save_ended(e, r, outcome, 0, &em); }
     else save_ended_of(e, round_id, 0, x->why, NULL, 0, outcome, 0, &em);
     if (em.st != GZ_OK) { out->count = count; out->used = used; return fail_engine(e, em.st); }
     state = outcome == GZ_SIGN_END_LIVE ? GZ_SIGN_ROUND_LIVE : outcome == GZ_SIGN_END_DEAD ? GZ_SIGN_ROUND_DEAD
@@ -3658,8 +3845,8 @@ const gz_sign_round_t *gz_sign_latest(const gz_sign_t *e)
 
 void gz_sign_wipe(gz_sign_t *e)
 {
-    for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) wipe_secrets(&e->rounds[i]);
-    wipe_secrets(&e->pending);
+    for (int i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) wipe_secrets(e, &e->rounds[i]);
+    wipe_secrets(e, &e->pending);
     drop_keys(e);
     wipe(e->work_sk, sizeof e->work_sk);
 }

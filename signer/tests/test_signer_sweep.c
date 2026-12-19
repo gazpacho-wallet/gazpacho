@@ -990,18 +990,22 @@ static void test_hold(void)
         CHECK(gz_sg_sweep_hold(sg, &s2, &w2[0].in, &t2[0], GZ_SG_SWEEP_NO_PIN) == GZ_SG_OK);
     }
     drop(sg);
-    /* after a drop the signer's bytes are those of one that never held a tree */
+    /* after a drop the signer's bytes are those of one that never held a tree: its own bytes after the slot
+     * was added and dropped once with no tree (since row 170 the signer holds its own libsecp256k1 context,
+     * whose bytes name the signer's own address, so the bytes of two signers are not compared) */
     {
-        gz_signer_t *a = make(), *b = make();
+        gz_signer_t *a = make();
+        uint8_t *fresh;
         in[0] = root_out(&TREE, 0);
-        CHECK(gz_sg_slot_add(a, &sl, c, NULL) == GZ_SG_OK && gz_sg_slot_add(b, &sl, c, NULL) == GZ_SG_OK);
+        CHECK(gz_sg_slot_add(a, &sl, c, NULL) == GZ_SG_OK);
+        gz_sg_slot_drop(a, sl.scope);
+        fresh = snap(a);
+        CHECK(gz_sg_slot_add(a, &sl, c, NULL) == GZ_SG_OK);
         CHECK(gz_sg_sweep_hold(a, &sl, &TW.in, &TREE, GZ_SG_SWEEP_NO_PIN) == GZ_SG_OK);
         CHECK(sweep_ok(a, &sl, &TREE, in, 1, E_HEIGHT - 5, 3, 4, 60, NULL) > 0);
         gz_sg_slot_drop(a, sl.scope);
-        gz_sg_slot_drop(b, sl.scope);
-        CHECK(memcmp(a, b, gz_signer_size()) == 0);
+        CHECK(same(a, fresh));
         drop(a);
-        drop(b);
     }
 }
 
