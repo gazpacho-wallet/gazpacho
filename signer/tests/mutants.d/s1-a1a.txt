@@ -39,9 +39,7 @@ sg-cond-max-lstock	signer/round.c	    c->max_lstock_delay = min32(c->max_lstock_
 sg-cond-min-members	signer/round.c	    c->min_members = max32(c->min_members, req->min_members);\n	
 sg-cond-max-members	signer/round.c	    c->max_members = min32(c->max_members, req->max_members ? req->max_members : c->max_members);\n	
 sg-cond-deadline	signer/round.c	    c->funding_deadline_blocks = max32(c->funding_deadline_blocks, req->funding_deadline_blocks);\n	
-# equivalent sg-cond-deadline: under design 2 the funding deadline is read only by END_HIGH, where a larger value loosens and the own-conditions run governs; it narrows only INTERIM's exit-time check, and no INTERIM round is signed in these tests (blank for part 2)
 sg-cond-window	signer/round.c	    c->end_window = min32(c->end_window, req->end_window);\n	
-# equivalent sg-cond-window: the end window is read only by INTERIM's end-height check (5.12); no INTERIM round is signed in these tests (blank for part 2)
 sg-cond-exit-a	signer/round.c	    c->exit.A = max32(c->exit.A, req->exit.A);\n	
 sg-cond-exit-b	signer/round.c	    c->exit.B = max32(c->exit.B, req->exit.B);\n	
 sg-cond-exit-m	signer/round.c	    c->exit.M = max32(c->exit.M, req->exit.M);\n	

@@ -1762,6 +1762,179 @@ static void row_170(void)
     CHECK(gz_sg_illegal_callbacks(M[0].sg) == c0 + 1);
 }
 
+/* ---- RC1-L1 (review of #316): an honest INTERIM round, and the two conditions that narrow only INTERIM's
+ * checks (the end window and the funding deadline, 5.12). INTERIM [MILESTONE-ONLY]: the first milestone's
+ * advanceless tree, replaced by design 2 in the real 1.0 (docs/MILESTONE-TEMPORARY.md). ---- */
+
+static terms_t TI;
+static prop_t PI;
+static gz_sign_def_t *DI;
+static gz_sg_round_t HI[NM + 1];
+
+/* An INTERIM proposal of terms `t` (term 40 absent), as the node's host builds one (core/node/signslot.c
+ * sg_begin and sg_tree): spare rule 0, one tier of every tree node, no payouts; E = `tip` + lifetime +
+ * wind-down + `e_off`; its funding input named by `fund`; host random `rid`. Bound and host-signed. */
+static void prop_interim(prop_t *P, const terms_t *t, uint32_t tip, int32_t e_off, const char *fund, const char *rid)
+{
+    gz_tree_params_t prm;
+    gz_tree_build_in_t bi;
+    uint8_t keys[NM][33], internal[32], q[32], prev[32];
+    size_t i = 0;
+    if (!P->tree && !(P->tree = calloc(1, sizeof *P->tree))) abort();
+    if (!P->pay && !(P->pay = calloc(1, sizeof *P->pay))) abort();
+    memset(P->pay, 0, sizeof *P->pay);
+    memset(&P->p, 0, sizeof P->p);
+    memcpy(P->parts[0].factory_key, H.factory, 33);
+    memcpy(P->parts[0].contribution_key, HPUB, 33);
+    for (uint32_t k = 0; k < NM; k++) {
+        memcpy(P->parts[k + 1].factory_key, M[k].factory, 33);
+        memcpy(P->parts[k + 1].contribution_key, M[k].contribution, 33);
+        memcpy(keys[k], M[k].factory, 33);
+    }
+    CHECK(gz_tree_params_rule(&t->o, NM, GZ_TREE_PROFILE_INTERIM, GZ_TREE_SPARE_RULE_0, &prm) == GZ_TREE_P_OK);
+    if (!CR.agg_tweak(CR.ctx, H.factory, (const uint8_t(*)[33])keys, NM, NULL, internal, q)) abort();
+    P->p.funding_script[0] = 0x51;
+    P->p.funding_script[1] = 0x20;
+    memcpy(P->p.funding_script + 2, q, 32);
+    P->p.funding_script_len = 34;
+    label32(fund, prev);
+    P->ftx[i++] = 2; P->ftx[i++] = 0; P->ftx[i++] = 0; P->ftx[i++] = 0;
+    P->ftx[i++] = 1;
+    memcpy(P->ftx + i, prev, 32); i += 32;
+    memset(P->ftx + i, 0, 4); i += 4;
+    P->ftx[i++] = 0;
+    memset(P->ftx + i, 0xfd, 1); memset(P->ftx + i + 1, 0xff, 3); i += 4;
+    P->ftx[i++] = 1;
+    le64(P->ftx + i, prm.funding_amount); i += 8;
+    P->ftx[i++] = 34;
+    memcpy(P->ftx + i, P->p.funding_script, 34); i += 34;
+    memset(P->ftx + i, 0, 4); i += 4;
+    P->ftx_len = i;
+    sha256d(P->ftx, i, P->p.funding_txid);
+    P->p.funding_tx = P->ftx;
+    P->p.funding_tx_len = i;
+    P->p.funding_vout = 0;
+    P->p.funding_amount = prm.funding_amount;
+    P->p.purpose = 1;
+    P->p.terms_version = t->c.version;
+    memcpy(P->p.terms_digest, t->cd, 32);
+    P->p.participants = P->parts;
+    P->p.n_participants = NM + 1;
+    P->p.nonces_due_ms = 30000;
+    P->p.sigs_due_ms = 30000;
+    P->p.n_tiers = 1;
+    P->p.end_height = (uint32_t)((int64_t)tip + t->o.lifetime_blocks + t->o.winddown_blocks + e_off);
+    P->p.tree_anchors = 1;
+    P->p.tree_feerate = prm.tree_feerate;
+    P->p.lstock_delay = GZ_TREE_LSTOCK_DEFAULT;
+    P->p.fixed_levels = prm.D;
+    P->p.k = 1;
+    P->p.layer_step = GZ_TREE_SLICE1_STEP;
+    P->p.layer_states = GZ_TREE_SLICE1_STATES;
+    memset(&bi, 0, sizeof bi);
+    bi.profile = GZ_TREE_PROFILE_INTERIM;
+    bi.levels = prm.levels;
+    bi.n_levels = prm.n_levels;
+    bi.fixed_levels = P->p.fixed_levels;
+    bi.n_members = NM;
+    bi.host_key = P->parts[0].factory_key;
+    bi.member_keys = (const uint8_t(*)[33])keys;
+    bi.end_height = P->p.end_height;
+    bi.tree_feerate = P->p.tree_feerate;
+    bi.lstock_csv = P->p.lstock_delay;
+    memcpy(bi.funding_txid, P->p.funding_txid, 32);
+    bi.funding_vout = P->p.funding_vout;
+    bi.funding_amount = P->p.funding_amount;
+    memcpy(bi.funding_script, P->p.funding_script, 34);
+    bi.spare_rule = prm.spare_rule;
+    bi.capacity = prm.capacity;
+    CHECK(gz_tree_build(&bi, &CR, P->tree) == GZ_TREE_B_OK);
+    P->p.tier_sizes[0] = P->tree->n_nodes;   /* C6: one tier, every tree transaction */
+    label32(rid, P->host_random);
+    prop_bind(P, t);
+    gz_tree_round_id(P->tree, t->o.chain, t->o.host_key, t->od, t->cd, P->p.funding_txid, P->p.funding_vout,
+                     P->p.funding_amount, P->parts, NM + 1, P->host_random, P->round_id);
+    prop_sign_host(P, t, &H);
+}
+
+/* Every party's slot of lobby I (its own pair), and each member's ready of it (no payout script: INTERIM). */
+static void interim_world(void)
+{
+    terms_make(&TI, HPUB, 0, "lobby I", &HKP, 1);   /* term 40 absent: INTERIM */
+    CHECK(gz_tree_member_profile(&TI.o) == GZ_TREE_PROFILE_INTERIM);
+    party_slot(&H, TI.od, 40);
+    for (uint32_t i = 0; i < NM; i++) party_slot(&M[i], TI.od, 2 * i + 41);
+    for (uint32_t i = 0; i < NM; i++) CHECK(ready_sign(&M[i], &TI, 1, TI.cd, NULL) == GZ_SG_OK);
+    DI = calloc(1, sizeof *DI);
+    if (!DI) abort();
+}
+
+/* The tip every member may open at now: the highest floor an earlier round raised (C5). */
+static uint32_t interim_tip(void)
+{
+    uint32_t tip = TIP;
+    for (uint32_t i = 0; i < NM; i++)
+        if (M[i].sg->have_floor && M[i].sg->tip_floor > tip) tip = M[i].sg->tip_floor;
+    return tip;
+}
+
+static void interim_round(void)
+{
+    uint32_t tip;
+    gz_sg_round_in_t in;
+    gz_tree_conditions_t cond;
+    gz_sg_round_t h = 0;
+    uint16_t j, good = 0;
+    interim_world();
+    tip = interim_tip();
+    /* the honest round: E three blocks after the expected end (inside the signer's window of 6), opened on
+     * every party and every item signed through the signer operations alone */
+    prop_interim(&PI, &TI, tip, 3, "funding I", "RI");
+    def_make(DI, &TI, &PI);
+    CHECK(DI->n_items == PI.tree->n_nodes && !DI->design2);
+    in = rin(&TI, &PI, DI, tip);
+    for (uint8_t k = 0; k <= NM; k++) {
+        gz_sg_err_t e = open_on(party_at(k), &in, &HI[k]);
+        if (e != GZ_SG_OK) printf("  interim open on party %u: %d\n", (unsigned)k, (int)e);
+        CHECK(e == GZ_SG_OK && HI[k] != 0);
+    }
+    for (j = 0; j < DI->n_items; j++) good += (uint16_t)sign_item(DI, PI.round_id, HI, j);
+    CHECK(good == DI->n_items && good > 0);
+    for (uint8_t k = 0; k <= NM; k++) gz_sg_round_close(party_at(k)->sg, HI[k]);
+    /* the same round again, with a request equal to the signer's own conditions: the control. (A request's
+     * zero end window is the narrowest one, not "none": under INTERIM it refuses every E but the expected.) */
+    cond_defaults(&cond);
+    in.cond = &cond;
+    CHECK(open_on(&M[0], &in, &h) == GZ_SG_OK);
+    gz_sg_round_close(M[0].sg, h);
+    /* sg-cond-window: a request's end window below E's distance from the expected end refuses the round */
+    cond.end_window = 2;
+    REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+    cond.end_window = 3;                       /* exactly its distance: signs */
+    CHECK(open_on(&M[0], &in, &h) == GZ_SG_OK);
+    gz_sg_round_close(M[0].sg, h);
+    /* sg-cond-deadline: a later funding deadline than the signer's own leaves no time to exit by E */
+    cond_defaults(&cond);
+    cond.funding_deadline_blocks = TI.o.lifetime_blocks + TI.o.winddown_blocks;
+    REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+    cond.funding_deadline_blocks = 1;          /* an earlier one does not loosen: still the signer's own */
+    CHECK(open_on(&M[0], &in, &h) == GZ_SG_OK);
+    gz_sg_round_close(M[0].sg, h);
+    /* H-1 on INTERIM: E seven blocks off is refused under the signer's own window, and a request that widens
+     * the window (or moves the deadline earlier) does not let it through */
+    prop_interim(&PX, &TI, tip, 7, "funding I7", "RI7");
+    def_make(DX, &TI, &PX);
+    in = rin(&TI, &PX, DX, tip);
+    REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+    cond_defaults(&cond);
+    cond.end_window = 0xffffffffu;
+    cond.funding_deadline_blocks = 0;
+    in.cond = &cond;
+    REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+    free(DI);
+    prop_free(&PI);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -1780,6 +1953,7 @@ int main(void)
     RUN_COUNTED(row_170);
     RUN_COUNTED(one_tree_per_outpoint);
     RUN_COUNTED(floor_rises);
+    RUN_COUNTED(interim_round);   /* last: it moves every party's slot to lobby I */
     for (uint32_t i = 0; i < NM; i++) party_free(&M[i]);
     party_free(&H);
     prop_free(&PA);
