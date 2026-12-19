@@ -129,7 +129,11 @@ typedef struct {
      * leaf's output 0 must be exactly BIP 86 of KeyAgg(host, member) in
      * signer order (CN-2, CN-3a): the funding outpoint is the leaf's output
      * 0. An INTERIM tree, whose outputs carry the host's timeout leaf, is
-     * refused (fail closed: CN-3's zero-balance channel is not signed). */
+     * refused (fail closed: CN-3's zero-balance channel is not signed).
+     * A solo-tree factory (solo-3; channel.md CN-1a), whose hold names
+     * record 54 = 1: no kickoff (NULL); `leaf` is the member's last tree
+     * transaction, and the funding outpoint is its channel output there, at
+     * the index and of the amount the hold has (c). */
     const uint8_t *kickoff;
     size_t kickoff_len;
     const uint8_t *leaf;
@@ -156,15 +160,25 @@ typedef struct {
  *   - a live signer, the current epoch not frozen, a held slot   GZ_SG_E_ARG, GZ_SG_E_EPOCH, GZ_SG_E_SLOT
  *   - c recorded by gz_sg_ch_index for this slot's scope (B9-4)  GZ_SG_E_INDEX
  *   - c not bound to any live channel, of any lobby (G35)         GZ_SG_E_SLOT
+ *   - a kickoff when the scope's hold is a solo factory's, none
+ *     when it is not (solo-3)                                     GZ_SG_E_ARG
  *   - both transactions parse, the leaf spends the kickoff, both outputs are
  *     the 2-of-2 key built here from this slot's own factory key  GZ_SG_E_OUTPOINT
+ *   - a solo factory (channel.md CN-1a): `leaf` parses; its txid is the
+ *     last tree transaction of the hold's member (as TH-4 below) GZ_SG_E_HOLD;
+ *     its output at the hold's index is the 2-of-2 key built here, of the
+ *     hold's amount                                               GZ_SG_E_OUTPOINT
  *   - TH-4 (docs/notes/d2-open.md 7): a tree hold for the scope
  *     (gz_sg_tree_hold), the kickoff and leaf txids a kickoff -> leaf
  *     pair of it, on a member its own leaf, on the host the leaf of the
  *     member `b->member` names, and `other_factory` the hold's key for
  *     that other side. With no hold there is no bind, whatever the role GZ_SG_E_HOLD
- *   - room                                                        GZ_SG_E_SLOT
- * `funding_txid` and `amount`, when not NULL, receive what was derived. */
+ *   - room; no channel bound on the same outpoint                 GZ_SG_E_SLOT
+ * `funding_txid` and `amount`, when not NULL, receive what was derived.
+ * CN-1b (solo-3): the channel's member commitments carry nSequence 1 in a
+ * solo factory and 0xFFFFFFFE otherwise, derived here from the hold's
+ * record 54; every signing operation below refuses a state whose leaf form
+ * gives another (GZ_SG_E_OUTPOINT), with nothing signed. */
 gz_sg_err_t gz_sg_ch_bind(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg_ch_bind_t *b, gz_sg_ch_t *handle,
                           uint8_t funding_txid[32], uint64_t *amount);
 /* Forget a channel, erasing every secret nonce held for it. */
@@ -254,7 +268,8 @@ typedef struct {
  * fresh signing nonce and the other side's verification nonce `their_vnonce`,
  * and every HTLC transaction of it with this signer's per-commitment HTLC
  * key (CN-12, CN-13). Refused, with no signature made:
- *   - st's funding outpoint or amount not the bound one (CH-1)  GZ_SG_E_OUTPOINT
+ *   - st's funding outpoint or amount not the bound one (CH-1), or its
+ *     leaf form not the factory's (CN-1b, solo-3)                 GZ_SG_E_OUTPOINT
  *   - st's basepoints of this signer's side not its own (B2)    GZ_SG_E_KIND
  *   - n below the highest signed, or equal with another txid    GZ_SG_E_NUMBER
  *   - a state that does not build                               GZ_SG_E_ARG

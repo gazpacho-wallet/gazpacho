@@ -521,6 +521,57 @@ static void sim_ch_4(void)
 }
 
 #if GZ_CH_RULE_OFF == 0
+/* ---- CN-1b (solo-3): the factory's leaf form in the engine ----
+ * The leaf form is the configuration's (the node's, read from the factory's
+ * saved record 54), never the saved state's: a state saved before solo-3
+ * holds whatever its padding held there. A form no factory has is refused. */
+static void cn_1b_engine(void)
+{
+    gz_che_t *e = calloc(1, sizeof *e);
+    gz_che_persist_t *saved = calloc(1, sizeof *saved);
+    gz_che_config_t cfg;
+    CHECK(e && saved);
+    if (!e || !saved) return;
+    CHECK(sim_init(&S, ctx, 1, 1));
+    CHECK(sim_open(&S));   /* commitments 0 both ways, on a leaf-pair factory as before */
+    CHECK(S.member.cfg.base.leaf_form == GZ_CH_LEAF_FORM_PAIR && sim_last(&S.member) != NULL);
+    *saved = *sim_last(&S.member);
+    CHECK(saved->own_n == 0 && saved->own_state.leaf_form == GZ_CH_LEAF_FORM_PAIR);
+    cfg = S.member.cfg;
+    cfg.base.leaf_form = 2;
+    CHECK(gz_che_init(e, &cfg) == GZ_CHE_E_ARG);
+    CHECK(gz_che_restore(e, &cfg, saved) == GZ_CHE_E_ARG);
+    saved->own_state.leaf_form = saved->other_state.leaf_form = 0x5a;
+    saved->prev_state.leaf_form = saved->held_state.leaf_form = 0x5a;
+    cfg = S.member.cfg;
+    CHECK(gz_che_restore(e, &cfg, saved) == GZ_CHE_OK);
+    CHECK(e->p.own_state.leaf_form == GZ_CH_LEAF_FORM_PAIR && e->p.other_state.leaf_form == GZ_CH_LEAF_FORM_PAIR &&
+          e->p.prev_state.leaf_form == GZ_CH_LEAF_FORM_PAIR && e->p.held_state.leaf_form == GZ_CH_LEAF_FORM_PAIR);
+    CHECK(chw_spends(&S.w, &e->p.own_state, GZ_CH_SIDE_MEMBER, e->p.own_sig, CHW_FUNDING));   /* it can still close */
+    cfg.base.leaf_form = GZ_CH_LEAF_FORM_SOLO;
+    CHECK(gz_che_restore(e, &cfg, saved) == GZ_CHE_OK);
+    CHECK(e->p.own_state.leaf_form == GZ_CH_LEAF_FORM_SOLO && e->p.other_state.leaf_form == GZ_CH_LEAF_FORM_SOLO &&
+          e->p.prev_state.leaf_form == GZ_CH_LEAF_FORM_SOLO && e->p.held_state.leaf_form == GZ_CH_LEAF_FORM_SOLO);
+    /* the commitment it would close on now has nSequence 1: another transaction, which that signature does not spend */
+    CHECK(!chw_spends(&S.w, &e->p.own_state, GZ_CH_SIDE_MEMBER, e->p.own_sig, CHW_FUNDING));
+    /* the engine configured solo on a channel the signer bound on a leaf pair: the signer, which derived the form
+     * itself from its hold, refuses the next commitment (CN-1b) and signs nothing */
+    {
+        gz_ch_state_t st = S.member.cfg.base;
+        gz_sg_ch_signed_t s;
+        uint8_t vn[66];
+        st.leaf_form = GZ_CH_LEAF_FORM_SOLO;
+        CHECK(gz_sg_ch_point(S.w.member.sg, S.w.member.h, 1, st.pcp_member) == GZ_SG_OK);
+        CHECK(gz_sg_ch_vnonce(S.w.member.sg, S.w.member.h, 1, vn) == GZ_SG_OK);
+        CHECK(gz_sg_ch_sign_other(S.w.host.sg, S.w.host.h, &st, 1, vn, &s) == GZ_SG_E_OUTPOINT);
+    }
+    sim_free(&S);
+    free(e);
+    free(saved);
+}
+#endif
+
+#if GZ_CH_RULE_OFF == 0
 /* ---- 9.3 steps 3 to 5 and the removal ---- */
 static void payment_full(void)
 {
@@ -687,6 +738,7 @@ int main(void)
     sim_ch_1();
     sim_ch_4();
     sim_ch_25();
+    cn_1b_engine();
 #else
     switch (GZ_CH_RULE_OFF) {
     case GZ_CH_RULE_SAVE_FIRST: sim_ch_4(); break;

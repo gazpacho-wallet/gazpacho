@@ -108,10 +108,13 @@ gz_ch_err_t gz_ch_build_commitment(const secp256k1_context *ctx, const gz_ch_sta
     uint64_t sum_htlc = 0, bh, hmin, trimmed = 0, anchor, floor, need, bm;
     uint32_t i, j, np = 0, n = 0;
     uint8_t anchor_len;
+    uint32_t seq_member;
     gz_ch_err_t e = GZ_CH_E_KEY;
     if (c) memset(c, 0, sizeof *c);
     if (!ctx || !st || !c || (side != GZ_CH_SIDE_HOST && side != GZ_CH_SIDE_MEMBER)) return GZ_CH_E_ARG;
     if (!state_ok(st, &sum_htlc)) return GZ_CH_E_ARG;
+    seq_member = gz_ch_seq_member(st->leaf_form);   /* CN-1b: the factory's own, a form no factory has refused */
+    if (seq_member == 0) return GZ_CH_E_ARG;
     hmin = gz_ch_htlc_min(st->penalty_rate);
     if (hmin == 0) return GZ_CH_E_PROFILE;   /* 10.3a, 8.3: one rung at htlc_protect_rate or above */
     bm = st->member_balance;
@@ -206,8 +209,8 @@ gz_ch_err_t gz_ch_build_commitment(const secp256k1_context *ctx, const gz_ch_sta
     c->tx.n_in = 1;
     memcpy(c->tx.in[0].txid, st->funding_txid, 32);
     c->tx.in[0].vout = st->funding_vout;
-    c->tx.in[0].sequence = side == GZ_CH_SIDE_HOST ? GZ_CH_SEQ_HOST : GZ_CH_SEQ_MEMBER;
-    if (side == GZ_CH_SIDE_HOST && !GZ_CH_RULE(GZ_CH_RULE_HOST_SEQ)) c->tx.in[0].sequence = GZ_CH_SEQ_MEMBER;
+    c->tx.in[0].sequence = side == GZ_CH_SIDE_HOST ? GZ_CH_SEQ_HOST : seq_member;
+    if (side == GZ_CH_SIDE_HOST && !GZ_CH_RULE(GZ_CH_RULE_HOST_SEQ)) c->tx.in[0].sequence = GZ_CH_SEQ_MEMBER_PAIR;
     /* outputs: to_local, to_remote, payments, anchor (4.2); values set below */
     if (side == GZ_CH_SIDE_HOST || c->member_main) {
         set_out(&c->tx.out[n], 0, to_local, 34);
@@ -314,4 +317,13 @@ gz_ch_err_t gz_ch_anchor_child(const gz_ch_commit_t *c, gz_ch_tx_t *child, uint6
         *vsize = 0;
     }
     return e;
+}
+
+/* CN-1b (channel.md 2a; solo-3): record 54 absent, the leaf pair's 0xFFFFFFFE
+ * (departure D3); 1 in a solo-tree factory; no nSequence for any other form. */
+uint32_t gz_ch_seq_member(uint8_t leaf_form)
+{
+    if (leaf_form == GZ_CH_LEAF_FORM_PAIR) return GZ_CH_SEQ_MEMBER_PAIR;
+    if (leaf_form == GZ_CH_LEAF_FORM_SOLO) return GZ_CH_SEQ_MEMBER_SOLO;
+    return 0;
 }
