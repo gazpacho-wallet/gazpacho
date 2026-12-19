@@ -26,8 +26,9 @@
  * fails if a connection ends other than by the member closing it, or after
  * --seconds (default 3600). join connects, sends hello, waits for the
  * status, stays connected for --seconds (default 10) while pings keep the
- * connection alive, and prints "ok pings=N pongs=N". Both use the 15 s ping
- * and 30 s pong timeout of messages.md section 2 unless told otherwise. */
+ * connection alive (pings either way), and prints "ok pings=N pongs=N
+ * answered=N". Both use the 15 s ping and 30 s pong timeout of messages.md
+ * section 2 unless told otherwise. */
 #if defined(__linux__)
 #define _GNU_SOURCE
 #include <sys/random.h> /* getrandom */
@@ -450,13 +451,19 @@ static int cmd_join(const char *host, uint16_t port, const uint8_t key[32], cons
     }
     gz_peers_stats(p, &st);
     /* Held for the whole stay, answered by the host, and, if the stay was
-     * long enough for pings, kept alive by them. */
-    if (connected && status && (o->seconds * 1000 < 3 * o->ping_ms || st.pongs_received > 0)) {
-        printf("ok pings=%llu pongs=%llu\n", (unsigned long long)st.pings_sent,
-               (unsigned long long)st.pongs_received);
+     * long enough for pings, kept alive by them. messages.md section 2 asks
+     * for a ping after 15 s of silence, not for pings from both sides: a
+     * member that gets the host's pings is never silent that long and need
+     * not ping. So the link counts as kept alive if the member's own ping was
+     * answered or the member answered the host's. */
+    if (connected && status &&
+        (o->seconds * 1000 < 3 * o->ping_ms || st.pongs_received > 0 || st.pongs_sent > 0)) {
+        printf("ok pings=%llu pongs=%llu answered=%llu\n", (unsigned long long)st.pings_sent,
+               (unsigned long long)st.pongs_received, (unsigned long long)st.pongs_sent);
         rc = 0;
     } else {
-        printf("fail connected=%d status=%d pongs=%llu\n", connected, status, (unsigned long long)st.pongs_received);
+        printf("fail connected=%d status=%d pongs=%llu answered=%llu\n", connected, status,
+               (unsigned long long)st.pongs_received, (unsigned long long)st.pongs_sent);
     }
     gz_peers_free(p);
     return rc;
