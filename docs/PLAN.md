@@ -20,7 +20,7 @@ Get SuperScalar into people's hands. Gazpacho is a professional proof-of-concept
 |---|---|
 | Source | SuperScalar's low-level files imported unchanged as a pinned copy; everything above them written new |
 | Structure | A core library with no outside access (events in, actions out), ports for storage, chain and network, thin programs on top |
-| Tree | 1.0.0 trees are advanceless: every interior level fixed, no timed levels (owner decision 9, 2026-11-12). Timed levels and layer updates arrive with 1.1.0 and liquidity sales. Extending a factory always means rotation. Pseudo-Spilman leaves, one member per leaf. JIT channels off |
+| Tree | The first milestone's trees are advanceless: every interior level fixed, no timed levels (owner decision 9, 2026-11-12). Timed levels and layer updates come later in 1.0, in the receiving-room phase with liquidity sales ("Build order" below). Extending a factory always means rotation. Pseudo-Spilman leaves, one member per leaf. JIT channels off |
 | Funding | One funder per factory, the host, who signs funding only after the whole tree is signed. Members start at zero. Funding is automatic and on by default: once H1 passes, the host broadcasts without asking; consent is at opening the lobby and at the start. Before real money it becomes a setting that still defaults to automatic (owner decision 16a, 2026-11-13). A stuck funding is bumped by a child on its change (today), or on a planned host-keyed speed-up anchor, never replaced, since the tree is signed against its txid. The speed-up output is a host setting only: not in the terms, not sent to members, not checked by them. The funding stays version 2 (owner, 2026-11-26, decision 17c; `SLICES.md`, "A stuck funding") |
 | Lobbies per wallet | Several at once from Slice 1; every lobby record carries a lobby field (owner decision 16b) |
 | Member signing | Modes selectable by members and hosts: A automatic; B passphrase when the lobby fills; C keys unlocked once at join for that factory only, then wiped (the default, owner confirmed); D watchtower services, after 1.2.0, variants D1 to D4, where third-party keyed D4 is custody and never a default. "Not unlocked" counts as not answering the ready check (owner decision 16d) |
@@ -54,7 +54,7 @@ Get SuperScalar into people's hands. Gazpacho is a professional proof-of-concept
 | **Slice 2** | **A payment** between two members through the host, on signet | After M2 |
 | M3 | Exit, watch and schedule engines; crash and cheating runs pass | |
 | **Slice 3** | **Leaving alone:** a member exits on signet with the host stopped | After M3 |
-| M4 | Rotation into the next factory (1.0.0 trees are advanceless: fixed levels only). Timed levels and layer updates are 1.1.0 work, with liquidity sales | |
+| M4 | Rotation into the next factory (the first milestone's trees are advanceless: fixed levels only). Timed levels and layer updates come in the receiving-room phase of 1.0, with liquidity sales | |
 | M5 | Hardening of storage, transport and chain view; the Electrum-protocol backend (Fulcrum, ElectrumX, electrs); the person's own node over RPC, pruned included; a node of our own for controlled-chain tests | |
 | M6 | First release candidate on signet: lobby listings, host service, LND adapter, full local web interface, our public host | |
 
@@ -77,9 +77,24 @@ More node adapters and a browser of hosts; swap-in and swap-out; a watching serv
 
 | Release | In it |
 |---|---|
-| 1.0.0 | The milestones above. One member per leaf. Fees (proposed, owner to confirm): per payment, and an optional joining fee from the first payment received. Payout to one wallet. No on-chain reserve. Host accountability: signed seat receipts, the signer-choice rule in the terms, signed removals, signed counts. Member signing modes A to C. Understudies: standby seats that answered the ready check are swapped in automatically, at the ready check for a no-show or mid-signing for a member who drops, as a new attempt with fresh nonces and every member's limits re-checked (owner decision 16e). One Tor setting, onion-service hosts, the chain server over Tor or your own node, block-based chain lookups (owner decision 16). Compact block filters (BIP 157/158) as the default private light mode, the two-Esplora comparison kept beside them (owner, 2026-11-26) |
-| 1.1.0 | Buying receiving room, splicing and channels opened on demand: built and documented with this goal, the interface kept hidden until then. Shared leaves (K > 1) with sales under "limited coverage", each sale a new channel, so several channels per member. Derived payout addresses per factory. **Many factories at once** (same or different hosts) shown as a stack, moving funds between channels and factories over Lightning, successor lobbies and standing invitations from hosts, move fees in the terms, and standing rules that roll a member's funds forward before a factory closes instead of settling on chain (`MULTI-FACTORY.md`, unreviewed) |
+| 1.0, first milestone (older text: "1.0.0") | The milestones above. One member per leaf. Fees (proposed, owner to confirm): per payment, and an optional joining fee from the first payment received. Payout to one wallet. No on-chain reserve. Host accountability: signed seat receipts, the signer-choice rule in the terms, signed removals, signed counts. Member signing modes A to C. Understudies: standby seats that answered the ready check are swapped in automatically, at the ready check for a no-show or mid-signing for a member who drops, as a new attempt with fresh nonces and every member's limits re-checked (owner decision 16e). One Tor setting, onion-service hosts, the chain server over Tor or your own node, block-based chain lookups (owner decision 16). Compact block filters (BIP 157/158) as the default private light mode, the two-Esplora comparison kept beside them (owner, 2026-11-26) |
+| 1.0, the rest (in the build order below) | Buying receiving room, splicing and channels opened on demand: built and documented with this goal, the interface kept hidden until then. Shared leaves (K > 1) with sales under "limited coverage", each sale a new channel, so several channels per member. Derived payout addresses per factory. **Many factories at once** (same or different hosts) shown as a stack, moving funds between channels and factories over Lightning, successor lobbies and standing invitations from hosts, move fees in the terms, and standing rules that roll a member's funds forward before a factory closes instead of settling on chain (`MULTI-FACTORY.md`, unreviewed) |
 | Later | Payout to an outside or cold wallet. Closing into the next factory; the reference's key-hand-over rotation; swap-out as a fallback; a companion device for unattended moves. Built-in Tor (for example Arti), automatic onion creation and DNS-name hosts (owner decision 16g). Accountability proofs published to Nostr from fresh keys after a lobby ends. After 1.2.0: mode D, watchtower services, as the fourth way to take part: D2 first, then D1 (opt-in, at least two services, built-in watcher stays on); D3 off by default; D4 never offered (decision 16h) |
+
+[MILESTONE-ONLY] MT-39, Release names: "1.0.0" in older text is the first milestone; the rest of 1.0 follows in the owner's build order. Here: the two 1.0 rows (and "the first milestone's trees are advanceless" in the Tree row and M4). Real 1.0: the full set of `docs/full-scope/README.md` 1.1, built in the owner's order ("What 1.0 is, and the build order" below). Designed: `docs/full-scope/README.md` 1.1.
+
+### What 1.0 is, and the build order (owner, 2026-12-09 and 2026-12-17)
+
+**1.0 is the whole of SuperScalar**: shared leaves with a real spare the host sells from, liquidity sales, renewal, and the rest of `full-scope/README.md` 1.1. Today's build is its **first milestone**. There is no "1.1": the features older documents put there are part of 1.0, and are placed by order and milestone, not by version. Where an older review or decision says "1.1", it is history, superseded by this.
+
+The owner's build order (2026-12-17):
+
+1. **Payments** (Slice 2).
+2. **Safe exits** (Slice 3).
+3. **Renewal**: rotation into the next factory (M4), with many factories and rolling forward (`MULTI-FACTORY.md`, `full-scope/12-many-factories.md`).
+4. **The receiving-room phase** (`full-scope/13-receiving-room.md`): JIT channels first, as a rare fallback every wallet and host supports; then shared leaves (K > 1) and liquidity sales from the host's spare (`full-scope/02-liquidity-sales.md`), with at most one timed layer if needed (`full-scope/03-timed-levels.md`).
+
+Solo leaves (one member per leaf, K = 1) are the first stage of 1.0, not a separate mode: shared leaves grow out of them.
 
 ## Work list
 

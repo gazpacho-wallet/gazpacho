@@ -61,10 +61,25 @@ int tr_split(const uint8_t *levels, size_t n_levels, uint32_t m, uint32_t d, uin
  * 0 also for m <= a at a width a, which is invalid: tr_is_leaf tells them
  * apart). */
 uint32_t tr_children(const uint8_t *levels, size_t n_levels, uint32_t m, uint32_t d, uint32_t sizes[16]);
+/* terms.md 4.2a's R1 of a node of m members at depth d (shape.c): every
+ * capacity c, every leaf's stock S. 0 on an invalid split, an unpayable rate
+ * or a value above GZ_TREE_CAPACITY_MAX. */
+int tr_requirement_r1(const uint8_t *levels, size_t n_levels, uint32_t m, uint32_t d, uint64_t capacity,
+                      uint64_t stock, uint64_t rate, uint64_t *out);
+/* terms.md 4.2b's R_S of a position of m members at depth d (shape.c): a
+ * one-member position under the leaf kind is a channel of exactly c. 0 on an
+ * invalid split, an unpayable rate or a value above GZ_TREE_CAPACITY_MAX. */
+int tr_requirement_solo(const uint8_t *levels, size_t n_levels, uint32_t m, uint32_t d, uint64_t capacity,
+                        uint64_t rate, uint64_t *out);
 static inline uint32_t tr_level(const uint8_t *levels, size_t n_levels, uint32_t d)
 {
     return d < n_levels ? levels[d] : levels[n_levels - 1];
 }
+
+/* The BIP 341 leaf hash of <v> OP_CLTV (op 0xb1) or OP_CSV (op 0xb2) OP_DROP
+ * <host's x coordinate> OP_CHECKSIG (model.c, the import's timeout and
+ * spare-liquidity leaves). */
+void tr_timelock_leaf(uint32_t v, uint8_t op, const uint8_t host33[33], uint8_t leaf_hash[32]);
 
 /* Comparison of public data (no secret ever passes here). */
 static inline int tr_eq(const uint8_t *a, const uint8_t *b, size_t n)

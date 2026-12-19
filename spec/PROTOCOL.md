@@ -88,6 +88,7 @@ Portable documents needed: `transport.md` (profile, with the pinned-key rule and
 | Part | Value | Where specified |
 |---|---|---|
 | Message type | **52791** (0xce37), odd, in the custom range. Derived from `SHA256("gazpacho factory message")` | `messages.md` 3 |
+| Tower message type | **47999** (0xbb7f), odd, custom range, from `SHA256("gazpacho tower message")`; its own envelope (`67 7a 74 01`), kinds and records, the same TLV and parts rules, parts both ways up to 1 MiB. Not a factory message: a tower speaks only this type (draft, built on tentative owner decisions of 2026-12-07) | `watchtower.md` 3.4 |
 | `protocol` | 4 bytes `67 7a 66 01` ("gzf", 1). A fixed alias of the protocol and its major version; not a version that is negotiated, and not a security parameter (review 3, F28) | `messages.md` 4 |
 | `kind` | `u16`, odd/even as BOLT 1 message types: unknown even refused, unknown odd ignored | `messages.md` 4.1 |
 | `scope` | 32 bytes: the lobby identifier, which is the outer terms digest (the terms' fingerprint). All zero only in `hello` | `messages.md` 4, `terms.md` 6 |
@@ -162,10 +163,10 @@ Everything that knows the tree. Every operation that needs group signatures runs
 |---|---|---|---|---|
 | Tree parameters | The shape table, the split rule, fixed levels D, the tree fee rate (at least 0.1 sat/vB, chosen and paid by the host from the funding), funding amount; every setting that changes a transaction's bytes. Every tree transaction is TRUC (version 3) with a pay-to-anchor output; penalties carry no keyless anchor (proposed, `exit.md` CH-17, pull request #61, pending) | — | `terms.md` 4 and 4.4, `signing-round.md` 4.1 and 13, `exit.md` 5.9 | Slice 1 |
 | Creation | Tree built by every party from terms plus proposal; host funds last after every member's ack | 1 | `signing-round.md`, `messages.md` 7, `safety-rule.md` | Slice 1 (1.0.0) |
-| Liquidity sale | **A sale creates a new channel** for the buyer from the shared spare liquidity; existing channels never move. Shared leaves (K > 1) arrive with it. Coverage shown to the member | 2 ("leaf change") | Not specified (`signing-round.md` 14.1, `safety-rule.md` 4.2) | 1.1.0 (owner decision 5) |
+| Liquidity sale | **A sale creates a new channel** for the buyer from the shared spare liquidity; existing channels never move. Shared leaves (K > 1) arrive with it. Coverage shown to the member | 2 ("leaf change") | Not specified (`signing-round.md` 14.1, `safety-rule.md` 4.2) | The receiving-room phase of 1.0 (owner decision 5) |
 | Layer update | Re-signing a timed layer; every channel below gets a new anchor | 3 | Not specified (`signing-round.md` 14.2, 14.3) | M4 |
 | Moving to the next factory | Pay across over Lightning, or close into the new factory's funding. Partial moves fall back to paying across | 5 | Not specified (`signing-round.md` 5) | M4 |
-| Cooperative close | One tier spending the funding output | 4 | Not specified (`signing-round.md` 5) | Slice 1 option (owner decision open, `safety-rule.md` 12), else M4 |
+| Cooperative close | A pause check, then one tier spending the funding output, every signer; each member paid exactly its balance | 4; kinds 518 to 522 | `close.md` draft 3 (2026-12-09; draft 2 reviewed twice, CHANGES, answered in draft 3) | Slice 1.5 (owner, 2026-12-09; S14, zero-balance form), with balances from Slice 2 |
 | Exit coordination | Leaving alone on every path (35 paths), the host's deadlines and duties (`exit.md` 9: H6, H7, H14 to H20; H6 forces out a silent member before payouts), fees at exit through the pay-to-anchor output and a TRUC child (penalties carry no keyless anchor: proposed, `exit.md` CH-17, pull request #61, pending); the recovery procedure after a restore (C12; `exit.md` 5.7 for 1.0.0) | Proposed 6 for a recovery close | `exit.md` draft 3 (paths, deadlines, fees, host rules); the exit messages are not specified | Slice 3 (M3); recovery with the exit engine |
 | End-date payouts | Design 2 (Delving Bitcoin topic 1242): a pre-signed payout at lock time E on **every** shared output (funding, every output into a child tree transaction, every channel output, every spare-liquidity output), paying members at least their capacity and the host nothing. Each payout pays a P2TR script the member names from its own BIP 86 receive chain (`exit.md` 3.4, `safety-rule.md` C2; pending the owner's confirmation) | Signed inside creation, update and move rounds as items | `exit.md` draft 3, sections 0, 1, 3, 4; taken from upstream draft #508 when it lands | Required from Slice 3 and before any real funds |
 | Watch hand-off | Handing pre-signed responses, never keys, to a watcher | — | Not specified (`AWAY.md`, issue 2) | Watch engine M3; outside watcher later |
@@ -186,7 +187,7 @@ A member's channel is a standard Lightning taproot channel whose funding output 
 | Channel messages | BOLT 2 unchanged: opening, normal operation, `channel_reestablish`, closing. **Payments are BOLT 2 and are not ours** | BOLT 2 | Not ours |
 | Channel format | Simple taproot channels (bits 80/81) with `option_scid_alias` and `option_zeroconf`; never announced | BOLT taproot extension; `docs/research/channel-groundwork.md` 1.1 | To specify in `channel.md` |
 | Marking a channel as in a factory | bLIP-56's `open_channel` TLV `channel_in_factory` (65600): protocol id, instance id, early warning time | bLIP-56 | Planned from Slice 2; `factory_instance_id` open |
-| Factory-change flow | bLIP-56's idea: quiesce, agree the new funding outpoint, sign the first commitment on it with the same number, sign the factory state, batch both outpoints, lock. **Plus taproot nonces for the new outpoint**, which bLIP-56 does not cover | bLIP-56; BOLT 2 splicing; `docs/research/channel-groundwork.md` 2.3 | To specify; needed by layer updates and moves (sales in 1.1.0 open a new channel instead of moving one) |
+| Factory-change flow | bLIP-56's idea: quiesce, agree the new funding outpoint, sign the first commitment on it with the same number, sign the factory state, batch both outpoints, lock. **Plus taproot nonces for the new outpoint**, which bLIP-56 does not cover | bLIP-56; BOLT 2 splicing; `docs/research/channel-groundwork.md` 2.3 | To specify; needed by layer updates and moves (sales in the receiving-room phase of 1.0 open a new channel instead of moving one) |
 | Early warning time | Every HTLC's expiry at least height + early warning + 1; computed from the real exit time, not from the import's under-reporting function | bLIP-56; `safety-rule.md` 7 | To specify; Slice 2 |
 | Commitment nonces | Under the channel format's own rules, outside the round's rules | `signing-round.md` 14.2, `safety-rule.md` 4.3 | Requirement stated |
 
@@ -246,7 +247,7 @@ Kind ranges are in section 10.1. "Acceptance rules" names the checks a receiver 
 | Creation | 3 | Uses 16 to 80; 81 `factory_funded`; 256 to 319 for life-cycle messages after creation | C1 to C12; H1, H2, H8, H11 to H13 | `signing-round.md` 4.1, 15; `terms.md` 4; Slice 1 | Specified |
 | Payments | 4 | BOLT 2, **not ours** | C13; C9; `safety-rule.md` 7 (accepting a payment); early warning | `channel.md`; Slice 2 | Not ours; `channel.md` to write |
 | Channel opening and factory change | 4 | bLIP-56 TLV 65600 and submessages 6 to 14 through the adapter; native equivalents 1024 to 1151 | `safety-rule.md` 4.1 rules 1 to 5, 4.3; C6; C9 | `channel.md`; opening Slice 2, change M4 | Reserved |
-| Leaf change and sale | 3 | 320 to 383; purpose 2 | `safety-rule.md` 4.2 requirements (second-spend guard on the shared stock, penalty not firing on honest exits, owed and exit value with several channels, coverage); C3 to C7; C9; C13 | `sale.md`; 1.1.0 | Reserved |
+| Leaf change and sale | 3 | 320 to 383; purpose 2 | `safety-rule.md` 4.2 requirements (second-spend guard on the shared stock, penalty not firing on honest exits, owed and exit value with several channels, coverage); C3 to C7; C9; C13 | `sale.md`; the receiving-room phase of 1.0 | Reserved |
 | Layer update | 3 | 384 to 447; purpose 3 | `signing-round.md` 14.2, 14.3; `safety-rule.md` 4.1, 8; C4; C6; C9 | `layer-update.md`; M4 | Reserved |
 | Move to the next factory | 3 | 448 to 511; purpose 5 | Owed table, rotation rows (`safety-rule.md` 5); C3; C7; C10 | `move.md`; M4 | Reserved |
 | Cooperative close | 3 | 512 to 575; purpose 4 | C2 (paid to a script the member derived); C4; C7 (two spends of one output); C9; C13 | `close.md`; Slice 1 if the owner adds it, else M4 | Reserved |
@@ -283,6 +284,8 @@ Kind ranges are in section 10.1. "Acceptance rules" names the checks a receiver 
 | `gazpacho/card` | Was the digest of a signed host card | 5 | `discovery.md` 4 | **Reserved**: the card is withdrawn in draft 2; the tag is never reused |
 | `gazpacho/anchor` | A coin anchor statement | 5 | `discovery.md` 9.1 | Specified |
 | `gazpacho/beacon` | A lobby beacon; also its deduplication id | 5 | `discovery.md` 8.1 | Specified |
+| `gazpacho/ext-quote` | Digest the host's signature on a quote for a payment out covers | 4 | `payment.md` PW-3 | Specified (draft 1 of Part 2, 2026-12-15, not reviewed; built on tentative owner decisions of 2026-12-07); vector PW-V1 (`tools/spec-vectors.py` section PW) |
+| `gazpacho/ext-invoice` | Digest the host's signature on a hold invoice it made for a member covers | 4 | `payment.md` PW-12 | Specified (draft 1 of Part 2, 2026-12-15, not reviewed; built on tentative owner decisions of 2026-12-07); vector PW-V2 (`tools/spec-vectors.py` section PW) |
 | `gazpacho/tower-session` | A member's session key binding itself to one tower, in `session_open` | tower | `watchtower.md` 3.2 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
 | `gazpacho/tower-store` | Digest a member's session signature on a stored blob covers | tower | `watchtower.md` 3.2 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
 | `gazpacho/tower-ack` | Digest a tower's acknowledgement of a stored blob covers | tower | `watchtower.md` 5 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
@@ -291,8 +294,13 @@ Kind ranges are in section 10.1. "Acceptance rules" names the checks a receiver 
 | `gazpacho/tower-query` | Digest a member's session signature on `check` and `tower_status_request` covers | tower | `watchtower.md` 3.2 | Specified (draft 2, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
 | `gazpacho/tower-extend` | Digest a member's session signature on `extend` covers | tower | `watchtower.md` 3.2 | Specified (draft 2, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
 | `gazpacho/tower-delete` | Digest a member's session signature on `delete` covers | tower | `watchtower.md` 3.2 | Specified (draft 2, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/tower-backup-root` | A member's `backup_root`, from the secret at `m / 254315617' / net' / 8' / 0'`; never a signing key | tower | `watchtower.md` 2.4; `docs/notes/keys.md` 13 | Specified (draft 2.2, the tower build plan's E2; built on tentative owner decisions of 2026-12-07) |
 | `gazpacho/tower-backup-locator` | Locator of a member's backup blob, from its `backup_root` and counter | tower | `watchtower.md` 2.4 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
 | `gazpacho/tower-backup-key` | Encryption key of a member's backup blob, from its `backup_root` and counter | tower | `watchtower.md` 2.4 | Specified (draft 1, not reviewed; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/tower-factory-backup-locator` | Locator of a member's factory backup blob, from its `backup_root`, the tower key and the wallet-wide counter j | tower | `watchtower.md` 2.4.1 | Specified (draft 2.1, the tower build plan's E3; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/tower-factory-backup-key` | Encryption key (XChaCha20-Poly1305, random nonce) of a member's factory backup blob, from its `backup_root`, the tower key and j | tower | `watchtower.md` 2.4.1 | Specified (draft 2.1, the tower build plan's E3; built on tentative owner decisions of 2026-12-07); no vector yet |
+| `gazpacho/chan-pcs` | The member's per-channel shachain seed: `TH(tag, s3 ‖ funding_txid ‖ u32le(funding_vout))`, `s3` its key at `4'/epoch'/c'/3'` (local to the member; never sent) | channel | `docs/notes/keys.md` 12.3; `spec/channel.md` 3.2 | Specified (built on tentative owner decisions of 2026-12-07); vectors in `tests/channel/vectors.txt` (`pcp` lines) |
+| `gazpacho/chan-nonce` | The extra input of every channel commitment nonce: `TH(tag, funding_txid ‖ u64(n) ‖ side)`, `side` 0 the host's commitment, 1 the member's (local; never sent). A defence in depth only: the fresh `session_id32` is the protection | channel | `spec/channel.md` CN-7, CN-10 | Specified (built on tentative owner decisions of 2026-12-07) |
 | `gazpacho/test` | A tagged hash in a unit test (`wallet/tests/test_wallet_keys.c`). Never for coins, never on the wire | — | The test that uses it | Reserved (tests only) |
 
 Other fixed strings, which are plain SHA-256 inputs, not tags:
@@ -300,6 +308,7 @@ Other fixed strings, which are plain SHA-256 inputs, not tags:
 | String | Use | Defined in |
 |---|---|---|
 | `gazpacho factory message` | Derivation of type 52791 (the number is what matters, not the string) | `messages.md` 3 |
+| `gazpacho tower message` | Derivation of the tower's message type 47999 (0xbb7f; the number is what matters). Built on tentative owner decisions (2026-12-07) | `watchtower.md` 3.4 |
 | `SuperScalar/1` | The shared protocol identifier, `SHA256("SuperScalar/1")` = `c3a082d0…c842f1`, also bLIP-56's `factory_protocol_id`. Decided (owner, 2026-11-12) | `messages.md` 10.3 |
 | `gazpacho keys` | The key purpose of every Gazpacho derived key: 254315617 = `SHA256("gazpacho keys")[0..4]` with the top bit cleared, at `m / 254315617' / net' / …` | `messages.md` 2 (member key); `docs/notes/contract-v2.md` section 13 |
 | `gazpacho feature bits` | One pick over 4-aligned blocks, giving the candidate bit pair 448/449 | `discovery.md` 2 |
@@ -307,7 +316,9 @@ Other fixed strings, which are plain SHA-256 inputs, not tags:
 | `gazpacho nostr listing kind` | One pick, giving the candidate Nostr listing kind | `discovery.md` 2; `tools/spec-vectors.py` D0 |
 | `gazpacho host card tlv`, `gazpacho nostr card kind` | Picks for the withdrawn host card (TLV 118685, Nostr kind 37329): **reserved only**, never reused | `discovery.md` 2 |
 | `gazpacho/v1/storage` | The HKDF salt of storage encryption. Not a tagged hash, and **not part of the shared protocol** | `storage-encryption.md` 4.4 |
+| `gazpacho/pay-secret` | The node's payment secrets (a preimage, a `payment_secret`, an onion's session key): `SHA256("gazpacho/pay-secret\0" ‖ 32 secret-class random bytes ‖ u64(incarnation) ‖ u64(n))`, both big-endian, a counter `n` per run, so that a randomness port repeating after a restore repeats no secret. Local to the node; never sent, and **not part of the shared protocol** | `payment.md` PM-2 (the preimage, `payment_secret`); `core/node` |
 | `gazpacho stand-in lobby key` | Was a stand-in key derivation in the program (`program/net.c`); removed by pull request #53 (P8), whose keys are BIP 32 derivations (`docs/notes/keys.md`). **Not part of the protocol**; reserved, never reused | — |
+| `gazpacho/ch-test/`, `gazpacho/ch-test/%s`, `gazpacho/ch-test/leaf-txid`, `gazpacho/ch-test/member-pcs-seed` | The channel tests' prefix (`gazpacho/ch-test/<label>`) for keys and scalars (`SHA256` of the string, reduced mod n) and their funding stand-in (`leaf-txid`). Never for coins | `tools/channel-vectors.py` |
 | `gazpacho test key: <label>`, `gazpacho test lobby salt` | Test keys and salt for vectors. Never for coins | `terms.md` 11 |
 | `gazpacho test …` (others: `bip39 seed`, `pool token`, `coin txid`, `funding`, `funding input`, `kdf salt 2`, `export kdf salt`, `exit parent`, `watch bundle id`, `watch penalty file id`, `r: <label>`, `key: host coin`, `key: host coin internal`) | Inputs for test vectors and unit tests only (`tools/spec-vectors.py`, `tests/`, `wallet/tests/`). Never for coins, never on the wire | The vector or test that uses each |
 
@@ -387,19 +398,21 @@ Every number Slice 1 uses is unchanged. Each range holds odd and even kinds; eve
 | 64 to 127 | 2 | Signing round | 64 `round_propose`, 66 `round_nonces`, 68 `round_all_nonces`, 70 `round_partial_sigs`, 72 `round_tier_result`, 74 `round_complete`, 76 `round_ack`, 78 `round_abort`, 80 `round_status_request`; 81 `factory_funded` (a layer 3 hint, numbered here in Slice 1) | Specified; 82 to 127 reserved |
 | 128 to 159 | 2, 5 | Discovery (`discovery.md` 6.3) | 129 `lobby_index_request`, 131 `lobby_index`, 133 `listing_request`, 135 `listing`, 137 `host_list_request`, 139 `host_list`, 141 `lobby_beacon`, 143 `beacon_filter`, 145 `pool_request`, 147 `pool`, 153 `overlay_init` (lobby store flag), 155 `listing_not_held` | Specified (draft 4). Reserved without format: 149 `beacon_summary`, 151 store-to-store sync, 157 bundled host proofs, 159 a future beacon version. Even kinds not used; discovery kinds are ignored, never refused (`messages.md` 4.1) |
 | 160 to 255 | 2 | Further group coordination (host proofs, identity proofs, deposits) | — | Reserved |
-| 256 to 319 | 3 | Factory life cycle after creation (status on reconnect, wind-down notices) | — | Reserved |
-| 320 to 383 | 3 | Leaf change and liquidity sales | — | Reserved, 1.1.0 |
+| 256 to 319 | 3 | Factory life cycle after creation (status on reconnect, wind-down notices) | 257 `force_notice` (`messages.md` 15.1; 2026-12-10, not reviewed) | 257 specified (draft); the rest reserved |
+| 320 to 383 | 3 | Leaf change and liquidity sales | — | Reserved, receiving-room phase of 1.0 |
 | 384 to 447 | 3 | Layer updates | — | Reserved |
 | 448 to 511 | 3 | Moving to the next factory | — | Reserved |
-| 512 to 575 | 3 | Cooperative close | — | Reserved |
+| 512 to 575 | 3 | Cooperative close | 518 `close_check`, 520 `close_answer`, 522 `close_cancel` (`close.md` 6; 2026-12-09, not reviewed) | 518 to 522 even specified (draft); the rest reserved |
 | 576 to 639 | 3 | Exit coordination and recovery | — | Reserved |
 | 640 to 703 | 3 | End-date payouts and payout destinations | — | Reserved |
 | 704 to 767 | 3 | Watch hand-off | — | Reserved |
 | 768 to 831 | 3 | Backup | — | Reserved |
 | 832 to 1023 | 3 | Further SuperScalar operations | — | Reserved |
-| 1024 to 1151 | 4 | Channel inside a factory, native carrier (factory change with taproot nonces, early warning) | 1024 to 1052, even: the channel messages (`messages.md` 14; SL2-A5b, 2026-12-08, not reviewed) | 1024 to 1052 specified (draft); 1053 to 1151 reserved |
+| 1024 to 1151 | 4 | Channel inside a factory, native carrier (factory change with taproot nonces, early warning) | 1024 to 1052, even: the channel messages (`messages.md` 14; SL2-A5b, 2026-12-08, not reviewed); 1054 to 1060, even: the wider-network messages (`messages.md` 14.11; Slice 5, 2026-12-15, not reviewed) | 1024 to 1052 and 1054 to 1060 specified (draft); 1053 and 1061 to 1151 reserved |
 | 1152 to 32767 | — | Unallocated; allocated only through this registry | — | Reserved |
 | 32768 to 65535 | — | Private and experimental. Never part of the shared standard; never sent by a release build to another implementation | — | Reserved for experiments |
+
+[MILESTONE-ONLY] MT-30, No liquidity sales; receiving room fixed for the factory's life. Here: kinds 320 to 383 and round purpose 2 reserved for "the receiving-room phase of 1.0". Real 1.0: liquidity sales in K > 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15). Designed: `docs/full-scope/02-liquidity-sales.md` 4.
 
 Within a range, numbers are given in order, even before odd for messages a party depends on, as Slice 1 did. A family that outgrows its range takes a new block from 1152 upwards; it never takes numbers from a neighbour.
 
@@ -422,7 +435,7 @@ Proposed split for new records in layer 2 messages: 2 to 63 for layer 2, 64 to 2
 | 64 to 127 | Adjustable terms as ranges | Their values | 3: joining fee (64), base fee (66), proportional fee (68) |
 | 128 and up | Invalid in draft 2 | Invalid | Reserved |
 
-Reserved even types not valid in draft 2: 36 (share of seats for members who bring nothing), 38 (invitation only), 70 (chain-cost joining fee), 72 (fee for extra receiving room, 1.1.0). New types for channels, timed layers, payouts and deposits arrive with their releases.
+Reserved even types not valid in draft 2: 36 (share of seats for members who bring nothing), 38 (invitation only), 70 (chain-cost joining fee), 72 (fee for extra receiving room, the receiving-room phase of 1.0). New types for channels, timed layers, payouts and deposits arrive with their releases.
 
 ### 10.4 Gazpacho journal record areas (internal, listed for completeness)
 
@@ -452,9 +465,9 @@ Journal entry kinds: 1 incarnation, 2 batch (`journal.md` 3).
 | Code | Purpose | State |
 |---|---|---|
 | 1 | Creation | Specified |
-| 2 | Leaf change; in 1.1.0 a sale that creates a new channel | Reserved |
+| 2 | Leaf change; in the receiving-room phase of 1.0, a sale that creates a new channel | Reserved |
 | 3 | Layer update | Reserved |
-| 4 | Cooperative close | Reserved |
+| 4 | Cooperative close | Specified, draft (`close.md`, 2026-12-09; not reviewed) |
 | 5 | Rotation (moving to the next factory by closing into it) | Reserved |
 | 6 | Recovery close after a restore (C12) | Proposed |
 | 7 to 255 | Unallocated | Reserved |
@@ -463,7 +476,7 @@ Journal entry kinds: 1 incarnation, 2 batch (`journal.md` 3).
 
 | Registry | Codes in use | Proposed for new codes |
 |---|---|---|
-| `round_abort` reasons (`u16`) | 1 to 12; 128 to 130, the creation round's (2026-12-03) (`messages.md` 7.9) | 13 to 127 generic (layer 2); 128 to 255 operation-specific (layer 3); unknown read as "other" |
+| `round_abort` reasons (`u16`) | 1 to 12; 128 to 130, the creation round's (2026-12-03); 137 to 141 the cooperative close's, 142 reserved (`close.md` 6.7, 2026-12-09) (`messages.md` 7.9) | 13 to 127 generic (layer 2); 128 to 255 operation-specific (layer 3); unknown read as "other" |
 | `cancel` reasons | 1 to 3 | Next free number |
 | `unready`, `leave` reasons | 1 to 4 (4 watch budget, 2026-12-03), 1 to 3 | Next free number |
 | Lobby states, seat states (`u8`) | 0 to 7 each | Next free number |
@@ -522,3 +535,21 @@ Nothing below is to be posted, opened or commented on without the owner. Drafts 
 8. **Watchers.** No merged BOLT specifies watchtowers. The hand-off format is ours to write.
 9. **A stand-alone `envelope.md`** and a layer 2 library specification separated from the SuperScalar profile: proposed, after Slice 1.
 10. **BD, formerly K1** (pull request #59): the one-way binding sent at Ready. **Specified (BD, formerly K1; owner decision of 2026-11-17, pull request #59)**. Its rules are BD1 to BD6 (called K1-1 to K1-6 in the binding check; renamed so as not to clash with K1 of `docs/DECISIONS-WITHOUT-OWNER.md`) #59 has merged, so every such mark here reads "Specified". The code follows after pull request #52.
+
+## 14. Marking first-milestone-only measures
+
+Added 2026-12-10 (job tempmark). The owner calls today's build **the first milestone** and the full feature set **the real 1.0** (owner's tentative Q21 (a), 2026-12-09; `docs/full-scope/README.md` 1.1). Many rules in these specifications exist only because of the first milestone's choices: the advanceless tree with no state transactions, one member per leaf (K = 1), no liquidity sales or leaf advances, INTERIM trees and the host's INTERIM recovery, no key handover, receiving room fixed for a factory's life. So that nobody carries one into the real 1.0's design by mistake, every such measure is marked where it is stated.
+
+**The marker.** A line, or a table cell, beginning `[MILESTONE-ONLY]`, in this form:
+
+```
+[MILESTONE-ONLY] MT-<nn>, <the measure>. Here: <what in this place is marked>. Real 1.0: <what replaces it>. Designed: `<file>` <section>; ... (or: Designed: not yet designed.)
+```
+
+- `MT-<nn>` is the marker's number, used once, with its row in `docs/MILESTONE-TEMPORARY.md` (where marked, why it exists now, what replaces it, where that is designed, the slice or gate that removes it, the register row).
+- "Real 1.0" says what replaces the measure; "Designed" names the file and section that designs the replacement (usually under `docs/full-scope/`), or says "not yet designed".
+- A marker adds a note; it never changes the meaning of the rule it marks. The rule stays in force for the first milestone until the replacement is specified, reviewed and merged.
+- A rule that is permanent, and also holds in the real 1.0, is not marked (`docs/MILESTONE-TEMPORARY.md` 4 lists the permanent rules met while marking).
+- **There is no 1.1.** The owner (2026-12-09, again 2026-12-17): 1.0 is the whole SuperScalar, and today's build is its first milestone (`docs/full-scope/README.md` 1.1). "1.0.0" in older text means the first milestone; the rest of 1.0 comes in the owner's build order: payments, safe exits, renewal, then the receiving-room phase (JIT channels first, then shared leaves and sales). The local API's wire value `"1.1.0"` (`local-api.md` 2) is an old label kept so the program does not change; it means the receiving-room phase of 1.0. Where a "1.0.0" statement is itself a measure, it is marked; the remaining mentions are labels and read by this paragraph.
+
+`tools/check-milestone-marks.py` checks every marker's form, that its numbers are unique, that every file and section it names exists, and that the markers and the rows of `docs/MILESTONE-TEMPORARY.md` match one to one. CI runs it with the document checks.

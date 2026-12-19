@@ -1,0 +1,2 @@
+# The guard's funding watch told pending is no answer: payments wait, nothing decided (review A of #274, M-1).
+guard-pending-answers ## funding.c ## static void guard_event(gz_fund_t *f, const gz_chain_event_t *c)\n{ ## static void guard_event(gz_fund_t *f, const gz_chain_event_t *c0)\n{\n    gz_chain_event_t cc = *c0;\n    const gz_chain_event_t *c = &cc;\n    if (cc.kind == GZ_CHAIN_WATCH_PENDING) cc.kind = GZ_CHAIN_WATCH_SYNCED;

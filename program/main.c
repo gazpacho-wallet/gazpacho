@@ -30,6 +30,8 @@
 #include "lnmsg.h"
 
 #include "datadir.h"
+#include "api_close.h"
+#include "api_recover.h"
 #include "executor.h"
 #include "diag_prog.h"
 #include "diag_chain.h"
@@ -41,6 +43,8 @@
 #include "api.h"
 #include "pchain.h"
 #include "store_unlock.h"
+#include "lwatch.h"
+#include "pfile.h"
 #include "testping.h"
 #include "wport.h"
 #ifdef GZP_TEST_BUILD
@@ -90,6 +94,44 @@ static int receive_mark_load(void *ctx, uint32_t *mark, int *missing)
 }
 static int receive_mark_save(void *ctx, uint32_t mark) { return gzp_wallet_receive_mark_write(ctx, mark); }
 
+static gzp_unlock_t unlock_tab; /* the unlocked storage's unlock.h table: the key port's seed source */
+static gzp_wport_t wport;     /* host: the funding engine's wallet port (wport.h); a test member's payout port */
+
+#ifdef GZP_TEST_BUILD
+/* A member's payout wallet port (B9-1; exit.md 3.4, "one allocator"; d2-open.md 3.1 M-a), opened at its first
+ * payout take, on the node's thread, never before: an INTERIM member and a release build open no wallet port and
+ * start no chain scan for it (revb9a M-1). It reads only the receive chain's marks; no coin is planned or spent
+ * through it. A failure is final for the run (logged once): no design-2 ready, never an index twice. */
+static struct {
+    const secp256k1_context *secp;
+    gzw_network wnet;
+    uint32_t burial;
+    const char *url;   /* the chain server the scan reads; NULL with no chain (the receive chain invented) */
+    int state;         /* 0 not opened yet, 1 open, -1 refused */
+} pw;
+static gzp_wport_t *payout_wport_get(void *ctx)
+{
+    (void)ctx;
+    if (pw.state == 0) {
+        gzp_wport_rmarks_t rmarks = {receive_mark_load, receive_mark_save, wallet};
+        pw.state = -1;
+        if (gzp_wport_open(&wport, pw.secp, &unlock_tab, pw.wnet, pw.burial) != 0) {
+            gzp_log("member-payout-wallet unavailable why=open");
+            return NULL;
+        }
+        if (gzp_wport_set_receive_marks(&wport, &rmarks) != 0) {
+            gzp_log("member-payout-wallet unavailable why=receive-mark");
+            return NULL;
+        }
+        if (pw.url) gzp_wport_scan_start(&wport, pw.url, 20);
+        else gzp_wport_invent_receive(&wport);
+        gzp_log("member-payout-wallet opened");
+        pw.state = 1;
+    }
+    return pw.state == 1 ? &wport : NULL;
+}
+#endif
+
 /* The wallet port's change mark, kept sealed in the wallet's folder (M-3). */
 static int change_mark_load(void *ctx, uint32_t *mark, int *wide) { return gzp_wallet_change_mark_read(ctx, mark, wide); }
 #ifdef GZP_TEST_BUILD
@@ -111,8 +153,63 @@ static int change_mark_save(void *ctx, uint32_t mark, int wide)
     return r;
 }
 static gzp_keys_t keys;        /* the key port's keys (keys.h) */
-static gzp_unlock_t unlock_tab; /* the unlocked storage's unlock.h table: the key port's seed source */
-static gzp_wport_t wport;     /* host: the funding engine's wallet port (wport.h) */
+static gzp_pfile_t pfile;     /* member: the penalty file and the watcher's log (pfile.h, SL2-D1) */
+static gzp_lwatch_t lwatch;   /* member: the locked watcher (lwatch.h) */
+static const uint8_t *chain_genesis;
+
+/* The key store: the test build's stand-in folder; no other build has one
+ * yet (pfile.h), so it writes no penalty file and nobody watches while
+ * locked (reason no_key_store). The host keeps no penalty file. */
+static const char *key_store(const gzp_options_t *o)
+{
+    if (o->role == GZP_ROLE_HOST) return NULL;
+#ifdef GZP_TEST_BUILD
+    return o->test_key_store;
+#else
+    return NULL;
+#endif
+}
+
+/* The locked watcher from the penalty file alone (SL2-D1), while locked. */
+static void locked_watch_begin(const gzp_options_t *o)
+{
+    gzp_pfile_close(&pfile);
+    if (gzp_pfile_open(&pfile, dir.dir, key_store(o), chain_genesis, 0) != 0) {
+        gzp_log("lwatch penalty file unreadable");
+        gzp_pfile_close(&pfile);
+    }
+    (void)gzp_lwatch_start(&lwatch, &pfile, &chain, o->test_commands);
+    api.lw_runs = lwatch.status_runs;
+    api.lw_reason = lwatch.status_reason;
+    api.lw_watching = lwatch.n_ch > 0;
+    api.lw_take_out = lwatch.status_take_out;
+    api.lw_unlock_by = lwatch.unlock_by;
+    api.lw_payment_secret = lwatch.n_payment_deadlines > 0;
+}
+
+static void locked_watch_end(void)
+{
+    gzp_lwatch_stop(&lwatch);
+    gzp_pfile_close(&pfile);
+    api.lw_runs = 0;
+    api.lw_reason = NULL;
+    api.lw_watching = 0;
+    api.lw_take_out = 0;
+    api.lw_unlock_by = 0;
+    api.lw_payment_secret = 0;
+}
+
+/* Unlocked: the node's penalty file, made when missing (pfile.h). */
+static int unlocked_pfile_open(const gzp_options_t *o)
+{
+    gzp_pfile_close(&pfile);
+    if (gzp_pfile_open(&pfile, dir.dir, key_store(o), chain_genesis, 1) != 0) {
+        fprintf(stderr, "gazpacho: cannot open the penalty file or its key store\n");
+        return GZP_EXIT_DATA;
+    }
+    gzp_log("pfile open state=%s count=%llu", gzp_pfile_state_name(pfile.state), (unsigned long long)pfile.count);
+    return 0;
+}
 
 #ifdef GZP_TEST_BUILD
 /* --test-dump-journal: every batch and record of the journal, read only (the
@@ -255,11 +352,27 @@ static int64_t wall_ms(void)
 #endif
 
 #ifdef GZP_TEST_BUILD
+/* Until the attempts gate takes a try, as a client obeying retry_after_s
+ * would: one attempt a second, and a delay's end is rounded up to a whole
+ * second (12.3), so up to 2 s after an answer. */
+static void wait_gate(void)
+{
+    for (int i = 0; i < 30; i++) {
+        gzp_unlock_result_t g;
+        memset(&g, 0, sizeof g);
+        gzp_wallet_attempts(wallet, wall_ms(), &g);
+        if (g.status != GZP_UNLOCK_BUSY) return;
+        struct timespec d = {(time_t)g.retry_after_s, 50000000L};
+        nanosleep(&d, NULL);
+    }
+}
+
 /* One job through the table, as the API's derivation thread and loop would. */
 static int run_job(gzp_unlock_job_t *job)
 {
     struct timespec d = {1, 100000000L}; /* one attempt a second */
     nanosleep(&d, NULL);
+    wait_gate();
     gzp_wallet_begin(wallet, job);
     gzp_wallet_finish(wallet, job, wall_ms());
     return job->result.status;
@@ -365,10 +478,161 @@ static void check_forged(const gzp_options_t *o)
     job.passphrase = (const uint8_t *)forged;
     job.passphrase_len = sizeof forged - 1;
     st = run_job(&job);
-    memset(&a, 0, sizeof a);
-    gzp_wallet_attempts(wallet, wall_ms(), &a);
-    gzp_log("test-check forged status=%s wrong_in_row=%u", gzp_unlock_status_name(st), a.wrong_in_row);
+    /* The count as the answer gives it, from the attempts file: attempts() reports
+     * the count only while the delay runs, and on a loaded server the delay can
+     * be over before it is asked. */
+    gzp_log("test-check forged status=%s wrong_in_row=%u", gzp_unlock_status_name(st), job.result.wrong_in_row);
     OPENSSL_cleanse(&job, sizeof job);
+}
+#endif
+
+#ifdef GZP_TEST_BUILD
+static void sleep_ms(int64_t n)
+{
+    struct timespec d = {(time_t)(n / 1000), (long)(n % 1000) * 1000000L};
+    if (n > 0) nanosleep(&d, NULL);
+}
+
+/* --test-delay-boundary (storage 12.3, found in PR 262): a wrong CHECK begun
+ * late in a second (900 ms in, or earlier where the derivation is slow, such
+ * as in a sanitizer build: by twice the last answer's time) and answered
+ * within it, then a second wrong CHECK 5 ms into the next second, under 1 s
+ * after the first began (so under 1 s after its answer). The attempts gate
+ * and begin both refuse the second, and it is not counted. With the delay's
+ * end rounded down the second was taken and counted. A round whose timing a
+ * loaded server spoils (the answer past its second, or the second try 1 s or
+ * more after the first began) is tried again, at most 20 times. Statuses,
+ * counts and times only. */
+static void delay_boundary(void)
+{
+    static gzp_unlock_job_t j;
+    static const char bw[] = "not this wallet's passphrase, at the second's edge";
+    int64_t at = 900; /* ms into the second the first CHECK begins */
+    for (int round = 1; round <= 20; round++) {
+        gzp_unlock_result_t gate;
+        int64_t t0, t1, t2, t3;
+        int st1, st2;
+        unsigned n1, n2;
+        wait_gate(); /* any delay before this round over */
+        t0 = wall_ms();
+        sleep_ms((1000 + at - t0 % 1000) % 1000);
+        t0 = wall_ms();
+        memset(&j, 0, sizeof j);
+        j.op = GZP_UNLOCK_OP_CHECK;
+        j.passphrase = (const uint8_t *)bw;
+        j.passphrase_len = sizeof bw - 1;
+        gzp_wallet_begin(wallet, &j);
+        gzp_wallet_finish(wallet, &j, wall_ms());
+        t1 = wall_ms();
+        st1 = j.result.status;
+        n1 = j.result.wrong_in_row;
+        if (t1 / 1000 != t0 / 1000 || t0 % 1000 < at) {
+            at = 980 - 2 * (t1 - t0);
+            if (at < 0) at = 0;
+            gzp_log("test-delay-boundary round=%d retry first_ms=%lld answer_ms=%lld", round, (long long)(t0 % 1000),
+                    (long long)(t1 - t0));
+            continue;
+        }
+        sleep_ms(1000 - t1 % 1000 + 5);
+        t2 = wall_ms();
+        memset(&gate, 0, sizeof gate);
+        gzp_wallet_attempts(wallet, t2, &gate);
+        memset(&j, 0, sizeof j);
+        j.op = GZP_UNLOCK_OP_CHECK;
+        j.passphrase = (const uint8_t *)bw;
+        j.passphrase_len = sizeof bw - 1;
+        gzp_wallet_begin(wallet, &j);
+        gzp_wallet_finish(wallet, &j, wall_ms());
+        t3 = wall_ms();
+        st2 = j.result.status;
+        memset(&j.result, 0, sizeof j.result);
+        n2 = 0;
+        {
+            gzp_unlock_result_t after;
+            memset(&after, 0, sizeof after);
+            gzp_wallet_attempts(wallet, wall_ms(), &after);
+            n2 = after.wrong_in_row;
+        }
+        if (t3 - t0 >= 1000 || t2 / 1000 == t1 / 1000) {
+            gzp_log("test-delay-boundary round=%d retry first_ms=%lld second_after_ms=%lld", round,
+                    (long long)(t0 % 1000), (long long)(t3 - t0));
+            continue;
+        }
+        gzp_log("test-delay-boundary first=%s n=%u gate=%s begin=%s after=%u apart_ms=%lld crossed=%d",
+                gzp_unlock_status_name(st1), n1, gzp_unlock_status_name(gate.status), gzp_unlock_status_name(st2),
+                n2, (long long)(t3 - t0), t2 / 1000 != t1 / 1000);
+        OPENSSL_cleanse(&j, sizeof j);
+        return;
+    }
+    gzp_log("test-delay-boundary untimed");
+}
+
+/* The rearm (storage 12.3, review of PR 271, M-2): an attempt is counted
+ * before its check, with a delay from its begin; when the check says wrong
+ * the delay runs again from the answer, the later end kept. Here the
+ * derivation is held 1.6 s, so a wrong CHECK begun 50 ms into second X is
+ * answered in second X+1: its delay from the begin ends at X+2, the one from
+ * the answer at X+3. A second wrong CHECK at X+2.400, under 1 s after the
+ * answer, must be refused by the gate and by begin and not counted: it is
+ * taken if the answer's moment reaches the rearm in whole seconds, rounded
+ * down. Rounds a loaded server spoils are tried again, at most 10 times. */
+static void delay_rearm(void)
+{
+    static gzp_unlock_job_t j;
+    static const char bw[] = "not this wallet's passphrase, answered late";
+    for (int round = 1; round <= 10; round++) {
+        gzp_unlock_result_t gate, after;
+        int64_t t0, t1, t2, t3;
+        int st1, st2;
+        unsigned n1;
+        wait_gate();
+        t0 = wall_ms();
+        sleep_ms((1050 - t0 % 1000) % 1000);
+        t0 = wall_ms();
+        gzp_wallet_test_derive_delay(wallet, 1600);
+        memset(&j, 0, sizeof j);
+        j.op = GZP_UNLOCK_OP_CHECK;
+        j.passphrase = (const uint8_t *)bw;
+        j.passphrase_len = sizeof bw - 1;
+        gzp_wallet_begin(wallet, &j);
+        gzp_wallet_finish(wallet, &j, wall_ms());
+        gzp_wallet_test_derive_delay(wallet, 0);
+        t1 = wall_ms();
+        st1 = j.result.status;
+        n1 = j.result.wrong_in_row;
+        /* the begin early in X (its delay ends at X+2), the answer (at least
+         * t0 + 1.6 s, at most t1) in X+1 */
+        if (t0 % 1000 >= 400 || t1 / 1000 != t0 / 1000 + 1) {
+            gzp_log("test-delay-rearm round=%d retry begin_ms=%lld answer_ms=%lld", round, (long long)(t0 % 1000),
+                    (long long)(t1 - t0));
+            continue;
+        }
+        sleep_ms((t0 / 1000 + 2) * 1000 + 400 - wall_ms());
+        t2 = wall_ms();
+        memset(&gate, 0, sizeof gate);
+        gzp_wallet_attempts(wallet, t2, &gate);
+        memset(&j, 0, sizeof j);
+        j.op = GZP_UNLOCK_OP_CHECK;
+        j.passphrase = (const uint8_t *)bw;
+        j.passphrase_len = sizeof bw - 1;
+        gzp_wallet_begin(wallet, &j);
+        gzp_wallet_finish(wallet, &j, wall_ms());
+        t3 = wall_ms();
+        st2 = j.result.status;
+        memset(&after, 0, sizeof after);
+        gzp_wallet_attempts(wallet, wall_ms(), &after);
+        /* under 1 s after the answer's earliest moment, and past the begin's delay */
+        if (t3 >= t0 + 1600 + 1000 || t2 < (t0 / 1000 + 2) * 1000) {
+            gzp_log("test-delay-rearm round=%d retry since_begin_ms=%lld", round, (long long)(t3 - t0));
+            continue;
+        }
+        gzp_log("test-delay-rearm first=%s n=%u answer_second=%lld gate=%s begin=%s after=%u since_begin_ms=%lld",
+                gzp_unlock_status_name(st1), n1, (long long)(t1 / 1000 - t0 / 1000), gzp_unlock_status_name(gate.status),
+                gzp_unlock_status_name(st2), after.wrong_in_row, (long long)(t2 - t0));
+        OPENSSL_cleanse(&j, sizeof j);
+        return;
+    }
+    gzp_log("test-delay-rearm untimed");
 }
 #endif
 
@@ -431,8 +695,9 @@ static int wait_unlocked(const gzp_options_t *o)
 #ifdef GZP_TEST_BUILD
     if (o->test_seed_check) seed_check(0);
 #endif
+    locked_watch_begin(o);
 #ifdef GZP_TEST_BUILD
-    if (o->test_passphrase_file) {
+    if (o->test_passphrase_file && !o->test_stay_locked) {
         gzp_unlock_job_t job;
         gzp_unlock_result_t pre;
         uint8_t *pw = gz_sc_salloc(GZ_SC_PASS_IN_MAX + 1); /* guarded, wiped when freed (8.4) */
@@ -500,11 +765,16 @@ static int wait_unlocked(const gzp_options_t *o)
                 gzp_unlock_status_name(job.result.status),
                 job.result.wrong_in_row, job.result.attempts_left, job.result.retry_after_s,
                 job.result.reason ? job.result.reason : "-");
+        locked_watch_end();
         if (job.result.status != GZP_UNLOCK_OK) return GZP_EXIT_LOCKED_OUT;
         gzp_log("wallet state=%s", state_name(gzp_wallet_state(wallet)));
         if (api.srv) gz_api_unlocked(api.srv); /* the socket token, as at any unlock (storage 12.2) */
         if (o->test_reveal_check) reveal_check(o);
         if (o->test_seed_check) seed_check(1);
+        if (o->test_delay_boundary) {
+            delay_boundary();
+            delay_rearm();
+        }
         if (o->test_check_forged) {
             /* review A's L3: right after check_forged's last wrong CHECK, begin
              * at once, inside that answer's delay */
@@ -524,6 +794,7 @@ static int wait_unlocked(const gzp_options_t *o)
                 if (n && pw[n - 1] == 10) n--;
                 GZP_SECRET("passphrase", pw, n);
                 nanosleep(&d1, NULL);
+                wait_gate();
                 memset(&bj, 0, sizeof bj);
                 bj.op = GZP_UNLOCK_OP_CHECK;
                 bj.passphrase = (const uint8_t *)bw;
@@ -544,8 +815,24 @@ static int wait_unlocked(const gzp_options_t *o)
                 OPENSSL_cleanse(&bj, sizeof bj);
             }
             check_forged(o);
-            memset(&b0, 0, sizeof b0);
-            gzp_wallet_attempts(wallet, wall_ms(), &b0);
+            /* The delay's end is kept in whole seconds, rounded up (12.3): it
+             * lasts 1 to 2 s from the wrong answer. A begin "at once" is inside
+             * it unless a slow moment between (a loaded server) eats that time,
+             * and a begin past the delay is counted. So: begin with at least
+             * 300 ms of the delay left; otherwise wait it out (run_job's second),
+             * arm it again with another wrong CHECK and look again. */
+            for (int tries = 0;; tries++) {
+                int64_t now = wall_ms();
+                memset(&b0, 0, sizeof b0);
+                gzp_wallet_attempts(wallet, now, &b0);
+                int64_t left = b0.status == GZP_UNLOCK_BUSY ? (now / 1000 + (int64_t)b0.retry_after_s) * 1000 - now : 0;
+                if (left >= 300 || tries == 10) break;
+                memset(&bj, 0, sizeof bj);
+                bj.op = GZP_UNLOCK_OP_CHECK;
+                bj.passphrase = (const uint8_t *)bw;
+                bj.passphrase_len = sizeof bw - 1;
+                (void)run_job(&bj);
+            }
             memset(&bj, 0, sizeof bj);
             bj.op = GZP_UNLOCK_OP_CHECK;
             bj.passphrase = (const uint8_t *)bw;
@@ -567,7 +854,7 @@ static int wait_unlocked(const gzp_options_t *o)
      * or connected to meanwhile. Without the interface, until a stop. */
     gzp_log("locked: waiting for the local interface");
     if (!o->no_interface) {
-        size_t cap = 1 + gzp_api_max_fds(&api), n;
+        size_t cap = 1 + 2 + gzp_api_max_fds(&api), n, m;
         struct pollfd *fds = calloc(cap, sizeof *fds);
         int t = -1, rc = -1;
         if (!fds) return GZP_EXIT_FAILED;
@@ -581,24 +868,32 @@ static int wait_unlocked(const gzp_options_t *o)
             fds[0].fd = stop_pipe[0];
             fds[0].events = POLLIN;
             fds[0].revents = 0;
-            n = gzp_api_pollfds(&api, fds + 1, cap - 1, &t);
+            n = gzp_api_pollfds(&api, fds + 1, cap - 1 - 2, &t);
+            m = gzp_lwatch_pollfds(&lwatch, fds + 1 + n, 2, &t);
             locked_diag_tick(&t); /* the time limit holds while locked too (diagnostics 3.1) */
-            if (poll(fds, (nfds_t)(1 + n), t) < 0 && errno != EINTR) break;
+            if (poll(fds, (nfds_t)(1 + n + m), t) < 0 && errno != EINTR) break;
             if (fds[0].revents) break;
             gzp_api_dispatch(&api, fds + 1, n);
+            gzp_lwatch_dispatch(&lwatch, fds + 1 + n, m);
         }
         free(fds);
+        locked_watch_end();
         return rc;
     }
     while (!stop_flag) {
-        struct pollfd pf;
-        pf.fd = stop_pipe[0];
-        pf.events = POLLIN;
-        pf.revents = 0;
+        struct pollfd pf[3];
         int t = -1;
-        locked_diag_tick(&t);
-        if (poll(&pf, 1, t) < 0 && errno != EINTR) break;
+        size_t m;
+        pf[0].fd = stop_pipe[0];
+        pf[0].events = POLLIN;
+        pf[0].revents = 0;
+        m = gzp_lwatch_pollfds(&lwatch, pf + 1, 2, &t);
+        locked_diag_tick(&t); /* the time limit holds while locked too (diagnostics 3.1) */
+        if (poll(pf, (nfds_t)(1 + m), t) < 0 && errno != EINTR) break;
+        if (pf[0].revents) break;
+        gzp_lwatch_dispatch(&lwatch, pf + 1, m);
     }
+    locked_watch_end();
     return -1; /* stopped while locked */
 }
 
@@ -801,6 +1096,7 @@ int main(int argc, char **argv)
      * incarnation, as the transport does (B3). */
     if ((rc = gzp_api_open(&api, &opt, &dir, network == GZ_NET_TESTNET4 ? "testnet4" : "signet", &chain)) != 0) goto out;
     have_api = 1;
+    chain_genesis = chain_hash;
     rc = wait_unlocked(&opt);
     if (rc == -1) {
         rc = 0;
@@ -900,11 +1196,11 @@ int main(int argc, char **argv)
                 rc = GZP_EXIT_DATA;
                 goto out;
             }
-            /* The payout floor (exit.md 3.4): one past the highest payout index in the journal
-             * or the guard's payout_high. No payout index is allocated in this release (no
-             * payout record or guard field is written yet), so it is 0; the allocator that
-             * comes with 3.4 MUST pass it here, and take its own indexes from receive.gzm. */
-            gzp_wport_set_payout_floor(&wport, 0);
+            /* The payout floor (exit.md 3.4; rev286a M-1): one past the highest payout index in the
+             * journal or the guard's payout_high. The node tells it at its resume (node.h payout_floor,
+             * executor.c port_payout_floor); until then no receive index is given, so an import or a
+             * restore that lost receive.gzm never hands out an index promised as a payout script. */
+            gzp_wport_wait_payout_floor(&wport);
 #ifdef GZP_TEST_BUILD
             wport.no_block_poll = opt.test_no_block_poll;
 #endif
@@ -927,7 +1223,20 @@ int main(int argc, char **argv)
         else gzp_wport_invent(&wport);
 #endif
         ex.wallet_port = &wport.port;
+        ex.wport = &wport;
     }
+#ifdef GZP_TEST_BUILD
+    /* A member's receive allocator for design-2 payout indexes (B9-1): opened at the first take only (an
+     * INTERIM lobby never takes one), in test builds only until B9b turns switch S-A on (revb9a M-1). */
+    if (opt.role == GZP_ROLE_MEMBER && wallet) {
+        pw.secp = secp;
+        pw.wnet = wnet;
+        pw.burial = ex.funding_burial;
+        pw.url = chain.active ? opt.chain_urls[0] : NULL;
+        ex.payout_wport_get = payout_wport_get;
+        ex.payout_wport_ctx = &pw;
+    }
+#endif
 #ifdef GZP_TEST_BUILD
     /* --test-plan-once SAT: one plan paying the first address, its change
      * index and the mark printed, the plan released unsigned, then stop */
@@ -999,6 +1308,18 @@ int main(int argc, char **argv)
     ex.notify.emit = gzp_api_notify;
     ex.notify.ctx = &api;
     ex.api = &api;
+    {   /* both roles: the cooperative close's calls (api_close.h) */
+        static gzp_close_t close_calls;
+        api.close = &close_calls;
+        api.node = &ex.node;
+    }
+    if (ex.wport) {   /* host: the recover calls (api_recover.h) */
+        static gzp_recover_t recover;
+        recover.node = &ex.node;
+        recover.ep = &ex.exitport;
+        recover.wport = ex.wport;
+        api.recover = &recover;
+    }
     ex.opt = &opt;
     ex.dir = &dir;
     ex.wallet = wallet;
@@ -1006,6 +1327,9 @@ int main(int argc, char **argv)
     ex.keys = &keys;
     ex.chain_hash = chain_hash;
     ex.chain = &chain;
+    if ((rc = unlocked_pfile_open(&opt)) != 0) goto out;
+    ex.pf = &pfile;
+    ex.lw = &lwatch;
     ex.tp = &tp;
     ex.stop = &stop_flag;
     ex.stop_fd = stop_pipe[0];
@@ -1052,7 +1376,7 @@ int main(int argc, char **argv)
                 gzp_exec_test_memory_zero(&ex, &nz, &sz);
                 gzp_log("locked-memory node-zero=%d sign-zero=%d", nz, sz);
                 net.drop_kind = 0;
-                if (wait_unlocked(&opt) != 0) {
+                if (wait_unlocked(&opt) != 0 || unlocked_pfile_open(&opt) != 0) {
                     rc = GZP_EXIT_LOCKED_OUT;
                     break;
                 }
@@ -1125,6 +1449,7 @@ int main(int argc, char **argv)
     }
 
 out:
+    gzp_pfile_close(&pfile);
     /* The shutdown order (contract-v2.md section 4): the node is stopped (its
      * runner and every held action are gone with the incarnation); the API
      * server and the chain worker come here with P5 to P7; then every

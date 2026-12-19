@@ -77,6 +77,7 @@ static const row_t ROWS[] = {
     FIX(GZ_KIND_READY, 2, 32, 1), FIX(GZ_KIND_READY, 4, 4, 1), FIX(GZ_KIND_READY, 6, 32, 1),
     FIX(GZ_KIND_READY, 8, 32, 0), FIX(GZ_KIND_READY, 11, 2, 0), FIX(GZ_KIND_READY, 12, 33, 1),
     FIX(GZ_KIND_READY, 14, 64, 1), FIX(GZ_KIND_READY, 240, 64, 1),
+    FIX(GZ_KIND_READY, 64, GZ_LOBBY_PAYOUT_SCRIPT, 0),   /* payout_script, a design-2 lobby's (B9-1; its form: the host) */
     FIX(GZ_KIND_UNREADY, 1, 2, 0), FIX(GZ_KIND_LEAVE, 1, 2, 0),
     FIX(GZ_KIND_LOBBY_STATUS, 2, 1, 1), FIX(GZ_KIND_LOBBY_STATUS, 4, 1, 1),
     FIX(GZ_KIND_LOBBY_STATUS, 6, 4, 1), FIX(GZ_KIND_LOBBY_STATUS, 8, 2, 1),
@@ -89,6 +90,7 @@ static const row_t ROWS[] = {
     FIX(GZ_KIND_CANCEL, 2, 2, 1), FIX(GZ_KIND_CANCEL, 240, 64, 1),
 };
 #define N_ROWS (sizeof ROWS / sizeof ROWS[0])
+_Static_assert(sizeof ROWS / sizeof ROWS[0] <= 64, "`seen` is a 64-bit mask over the rows");
 
 static int is_lobby_kind(uint16_t k)
 {
@@ -120,6 +122,7 @@ static void set_field(gz_lobby_msg_t *m, uint8_t type, const uint8_t *v, size_t 
     case GZ_KIND_READY * 256 + 11: m->min_members = (uint16_t)gz_lw_get(v, 2); m->has_min_members = 1; break;
     case GZ_KIND_READY * 256 + 12: m->factory_key = v; break;
     case GZ_KIND_READY * 256 + 14: m->bind_by_contribution = v; break;
+    case GZ_KIND_READY * 256 + 64: m->payout_script = v; break;
     case GZ_KIND_UNREADY * 256 + 1: case GZ_KIND_LEAVE * 256 + 1: case GZ_KIND_LOBBY_STATUS * 256 + 13:
         m->reason = (uint16_t)gz_lw_get(v, 2); m->has_reason = 1; break;
     case GZ_KIND_CANCEL * 256 + 2: m->reason = (uint16_t)gz_lw_get(v, 2); break;

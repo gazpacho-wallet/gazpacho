@@ -341,7 +341,7 @@ gz_sc_err_t gz_sc_setup_commit(const gz_sc_store_t *s, gz_sc_prepared_t *p, gz_s
          * not open, that batch replaces it (journal.md 8.3). */
         gz_sc_guard_t g;
         memset(&g, 0, sizeof g);
-        uint8_t gbuf[GZ_SC_GUARD_HEAD + 40 + 18];
+        uint8_t gbuf[GZ_SC_GUARD_HEAD + 40 + 22];
         size_t gl;
         if ((e = gz_sc_guard_seal(u->vault, &g, gbuf, sizeof gbuf, &gl)) != GZ_SC_OK ||
             (e = gz_sc_fs_replace(s, GZ_SC_FILE_GUARD, gbuf, gl)) != GZ_SC_OK)

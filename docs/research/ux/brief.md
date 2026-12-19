@@ -2,6 +2,8 @@
 
 You are building ONE layout concept for the Gazpacho wallet as a single self-contained HTML mock-up. Seven concepts are being built in parallel by different builders from this same brief, so that the owner can compare arrangements on identical content. Yours must be a complete, honest, well-reasoned design, not a sketch.
 
+**Superseded (owner, 2026-12-09 and 2026-12-17):** there is no 1.1; 1.0 is the whole SuperScalar and today's build is its first milestone (`docs/SLICES.md`). Mentions of 1.1 or 1.1.0 below are history.
+
 ## Read first (all local, all required)
 
 1. `docs/ux/options-map.html` (branch `ux-concepts`): every option, in scopes. The "Version 2" section wins where it disagrees with the tables below it. It ends with the sixteen moments.

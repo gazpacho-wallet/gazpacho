@@ -662,6 +662,18 @@ static void test_shapes(void)
     CHECK(shapes("0004000400100104 03") == GZ_TERMS_E_SHAPE_LEAF_KIND);       /* leaf kind 4 */
     CHECK(shapes("03e8060404040404 0403") == GZ_TERMS_E_SHAPE_SPLIT);         /* 6 interior: valid size, bad split */
     CHECK(shapes("03e8070404040404 040403") == GZ_TERMS_E_SHAPE_N_INTERIOR);  /* 7 interior */
+    /* ... refused by the parse itself, before any shape check (the parse alone takes 6) */
+    {
+        rec_t r;
+        uint8_t v[16];
+        static gz_terms_outer_t o;
+        size_t n = unhex("03e8070404040404 040403", v, sizeof v);
+        t1_with(&r, 24, v, n, 0, NULL, 0);
+        CHECK(gz_terms_parse_outer(r.b, r.n, &o) == GZ_TERMS_E_SHAPE_N_INTERIOR);
+        n = unhex("03e8060404040404 0403", v, sizeof v);
+        t1_with(&r, 24, v, n, 0, NULL, 0);
+        CHECK(gz_terms_parse_outer(r.b, r.n, &o) == GZ_TERMS_OK && o.n_shapes == 1 && o.shapes[0].n_interior == 6);
+    }
     CHECK(shapes("0004000300100104") == GZ_TERMS_E_SHAPE_ENCODING);           /* last entry cut */
     CHECK(shapes("00040003001001040300") == GZ_TERMS_E_SHAPE_ENCODING);       /* a stray byte */
     /* Test 18 and T7: draft 1's {4: width 4} and review 3's [4, 3] at 3 members. */
@@ -834,9 +846,39 @@ static void names(void)
         {GZ_TERMS_E_CURRENT_SIG, "current_sig"},
         {GZ_TERMS_E_OUTER_DIGEST, "outer_digest"},
         {GZ_TERMS_E_ARGUMENT, "argument"},
+        {GZ_TERMS_E_TREE_SIZE, "tree_size"},
+        {GZ_TERMS_E_TREE_DESIGN, "tree_design"},
     };
     size_t i;
     for (i = 0; i < sizeof NAMES / sizeof NAMES[0]; i++) CHECK(strcmp(gz_terms_err_name(NAMES[i].e), NAMES[i].n) == 0);
+}
+
+/* Type 40, tree_design (SL2-B9 B9-1; terms.md 3; docs/notes/d2-open.md 2 item 1): 2 is design 2, absent is
+ * INTERIM, any other value or length refused; it round-trips through the encoder and the equality. */
+static void test_tree_design(void)
+{
+    rec_t r, plain;
+    static gz_terms_outer_t o, p;
+    uint8_t v[2] = {2, 0}, out[GZ_TERMS_OUTER_MAX];
+    size_t n;
+    t1_with(&plain, 0, NULL, 0, 0, NULL, 0);
+    CHECK(gz_terms_decode_outer(plain.b, plain.n, &SLICE1, &p) == GZ_TERMS_OK && p.tree_design == 0);
+    t1_with(&r, 0, NULL, 0, GZ_TT_TREE_DESIGN, v, 1);
+    CHECK(gz_terms_decode_outer(r.b, r.n, &SLICE1, &o) == GZ_TERMS_OK && o.tree_design == 2);
+    n = gz_terms_encode_outer(&o, out, sizeof out);
+    CHECK(n == r.n && memcmp(out, r.b, n) == 0);                       /* canonical: the same bytes */
+    CHECK(!gz_terms_outer_equal(&o, &p));
+    p.tree_design = 2;
+    CHECK(gz_terms_outer_equal(&o, &p));
+    v[0] = 3; t1_with(&r, 0, NULL, 0, GZ_TT_TREE_DESIGN, v, 1); CHECK(dec(&r, &SLICE1) == GZ_TERMS_E_TREE_DESIGN);
+    v[0] = 1; t1_with(&r, 0, NULL, 0, GZ_TT_TREE_DESIGN, v, 1); CHECK(dec(&r, &SLICE1) == GZ_TERMS_E_TREE_DESIGN);
+    v[0] = 0; t1_with(&r, 0, NULL, 0, GZ_TT_TREE_DESIGN, v, 1); CHECK(dec(&r, &SLICE1) == GZ_TERMS_E_TREE_DESIGN);
+    v[0] = 2; t1_with(&r, 0, NULL, 0, GZ_TT_TREE_DESIGN, v, 2); CHECK(dec(&r, &SLICE1) == GZ_TERMS_E_LENGTH);
+    /* a struct never decoded: the check alone refuses another value */
+    o.tree_design = 3;
+    CHECK(gz_terms_check_outer(&o, &SLICE1) == GZ_TERMS_E_TREE_DESIGN);
+    o.tree_design = 0;
+    CHECK(gz_terms_check_outer(&o, &SLICE1) == GZ_TERMS_OK);
 }
 
 /* Terms no member could ever sign (review A, S3), each at its boundary. */
@@ -975,6 +1017,195 @@ static void test_struct_checks(void)
     e = c; e.n_values = 2; CHECK(!gz_terms_current_equal(&c, &e));
 }
 
+/* exit.md 5.10 and terms.md 9 (S3; register row 193; DESIGN-2-BUILD.md TM-2
+ * to TM-4, piece F1): the worst-case exit cost, and the member's floor on R
+ * and limit on that cost in the comparison. The figures are the specs'
+ * (exit.md 5.10's T1-4 table; EXIT-FEES 1.2's "No pin" and "worst pin"
+ * columns; exit.md 5.9's prepaid column), not recomputed here. */
+static void test_exit_cost_conditions(void)
+{
+    gz_terms_outer_t t;
+    gz_terms_current_t c;
+    gz_terms_limits_t l;
+    gz_exit_cost_t e;
+    uint8_t dig[32];
+    /* Each step at R = 100 and r = 10,000 sat/kvB: EXIT-FEES 1.2. */
+    CHECK(gz_exit_step_cost(100, 10000, 124, 0) == 2337 && gz_exit_step_cost(100, 10000, 124, 1) == 11337);
+    CHECK(gz_exit_step_cost(100, 10000, 167, 0) == 2763 && gz_exit_step_cost(100, 10000, 167, 1) == 11763);
+    CHECK(gz_exit_step_cost(100, 10000, 253, 0) == 3614 && gz_exit_step_cost(100, 10000, 253, 1) == 12614);
+    CHECK(gz_exit_step_cost(100, 10000, 769, 0) == 8723 && gz_exit_step_cost(100, 10000, 769, 1) == 17723);
+    CHECK(gz_exit_step_cost(100, 2000, 124, 1) == 2345 && gz_exit_step_cost(100, 20000, 253, 1) == 25144);
+    /* A step whose own rate covers r: no bump, so no pin, and nothing below zero. */
+    CHECK(gz_exit_step_cost(100000, 10000, 167, 1) == gz_exit_step_cost(100000, 10000, 167, 0));
+    CHECK(gz_exit_step_cost(100000, 10000, 167, 0) == 0);
+    /* T1-4 (d = 2): C_E 5,100 (23,100 pinned), C_leave 10,626 (46,626), prepaid 64. */
+    t1_terms(&t);
+    t.minimum = 4; t.target = 4;
+    CHECK(gz_exit_cost(&t, 10000, &e));
+    CHECK(e.at_end_date_sat == 5100 && e.at_end_date_pinned_sat == 23100);
+    CHECK(e.leave_alone_sat == 10626 && e.leave_alone_pinned_sat == 46626);
+    CHECK(e.depth == 2 && e.host_prepaid_sat == 64 && e.capacity_sat == 100000 && e.exit_fee_rate == 100);
+    CHECK(e.planning_feerate == 10000 && gz_exit_cost_worst(&e) == 10626);
+    CHECK(gz_exit_cost(&t, 0, &e) && e.planning_feerate == 10000 && e.leave_alone_sat == 10626);   /* the default r */
+    /* T1 (3 to 8 members): the costliest path is 8 members' (a four-output
+     * root, 3,614 at r): 11,477 (47,477 pinned), prepaid 73 (exit.md 5.9). */
+    t1_terms(&t);
+    CHECK(gz_exit_cost(&t, 10000, &e) && e.leave_alone_sat == 3614 + 2763 + 2337 + 2763);
+    CHECK(e.leave_alone_pinned_sat == 12614 + 11763 + 11337 + 11763 && e.host_prepaid_sat == 73 && e.depth == 2);
+    CHECK(e.at_end_date_sat == 5100);                   /* C_E does not depend on the depth */
+    /* T1-16 (d = 3): 878 vB, prepaid 90 (exit.md 5.9). */
+    t.minimum = 16; t.target = 16;
+    CHECK(gz_exit_cost(&t, 10000, &e) && e.depth == 3 && e.host_prepaid_sat == 90);
+    CHECK(e.leave_alone_sat == 3614 + 2763 + 2763 + 2337 + 2763);
+    /* No tree for any count; R or r out of bounds: no figure (0, zeroed). */
+    t.n_shapes = 1;                                     /* only up to 4 members: no tree for 16 */
+    CHECK(!gz_exit_cost(&t, 10000, &e) && e.leave_alone_sat == 0);
+    t1_terms(&t); t.tree_feerate = 0; CHECK(!gz_exit_cost(&t, 10000, &e));
+    t1_terms(&t); CHECK(!gz_exit_cost(&t, GZ_EXIT_PLANNING_MAX + 1, &e) && gz_exit_cost(&t, GZ_EXIT_PLANNING_MAX, &e));
+    CHECK(!gz_exit_cost(NULL, 10000, &e) && !gz_exit_cost(&t, 10000, NULL));
+    /* The member counts run from the minimum up, not the target alone: with
+     * trees only up to 4 members, terms of 3 to 16 still give a figure (3 and 4 members). */
+    t1_terms(&t); t.target = 16; t.n_shapes = 1;
+    CHECK(gz_exit_cost(&t, 10000, &e) && e.leave_alone_sat == 10626 && e.depth == 2);
+    /* No figure to compare: the worst is the largest, so a limit refuses it. */
+    CHECK(gz_exit_cost_worst(NULL) == UINT64_MAX);
+    /* The worst of the two, whichever is larger: gz_exit_cost gives a C_leave at least
+     * C_E (the leaf path holds both of its transactions), so a figure set by hand. */
+    memset(&e, 0, sizeof e);
+    e.at_end_date_sat = 2; e.leave_alone_sat = 1; CHECK(gz_exit_cost_worst(&e) == 2);
+    e.at_end_date_sat = 1; e.leave_alone_sat = 2; CHECK(gz_exit_cost_worst(&e) == 2);
+
+    /* The comparison. T1-4's terms and current values that fit. */
+    t1_terms(&t);
+    t.minimum = 4; t.target = 4;
+    unhex(T1_DIGEST, dig, 32);
+    t1_current(dig, 1, 500, 1000, 1000, &c);
+    memset(&l, 0, sizeof l);
+    CHECK(gz_terms_classify(&t, &c, &l) == GZ_TERMS_FITS);
+    /* The floor on R: one above R refused, at R accepted; never below 100
+     * once a floor is set (terms.md 9: max(100, min_tree_feerate)). */
+    l.min_tree_feerate = 101; CHECK(gz_terms_classify(&t, &c, &l) == GZ_TERMS_DOES_NOT_FIT);
+    l.min_tree_feerate = 100; CHECK(gz_terms_classify(&t, &c, &l) == GZ_TERMS_FITS);
+    t.tree_feerate = 99;
+    l.min_tree_feerate = 1; CHECK(gz_terms_classify(&t, &c, &l) == GZ_TERMS_DOES_NOT_FIT);
+    /* Switched off (no floor): the member would join at 99 sat/kvB, below the relay floor. */
+    l.min_tree_feerate = 0; CHECK(gz_terms_classify(&t, &c, &l) == GZ_TERMS_FITS);
+    t.tree_feerate = 100;
+    /* max_exit_cost: max(C_E, C_leave) = 10,626 at r = 10,000; at the limit
+     * fits, one sat below does not. The pinned 46,626 is shown, not compared. */
+    l.max_exit_cost = 10626; CHECK(gz_terms_classify(&t, &c, &l) == GZ_TERMS_FITS);
+    l.max_exit_cost = 10625; CHECK(gz_terms_classify(&t, &c, &l) == GZ_TERMS_DOES_NOT_FIT);
+    /* At the member's own r = 5 sat/vB: C_leave 1,373 + 1,373 + 1,162 + 1,373 = 5,281, C_E 2,535. */
+    CHECK(gz_exit_cost(&t, 5000, &e) && e.leave_alone_sat == 5281 && e.at_end_date_sat == 2535);
+    l.max_exit_cost = 5281; l.planning_feerate = 5000; CHECK(gz_terms_classify(&t, &c, &l) == GZ_TERMS_FITS);
+    l.max_exit_cost = 5280; CHECK(gz_terms_classify(&t, &c, &l) == GZ_TERMS_DOES_NOT_FIT);
+    l.planning_feerate = 0;
+    /* Switched off (no limit): a member whose limit is 8,000 would join a
+     * lobby whose exit can cost it 10,626 sat at its planning rate. */
+    l.max_exit_cost = 8000; CHECK(gz_terms_classify(&t, &c, &l) == GZ_TERMS_DOES_NOT_FIT);
+    l.max_exit_cost = 0; CHECK(gz_terms_classify(&t, &c, &l) == GZ_TERMS_FITS);
+    /* Fail closed: terms with no tree for which a cost can be computed do not fit a limit. */
+    l.max_exit_cost = 1000000; t.n_shapes = 0; CHECK(gz_terms_classify(&t, &c, &l) == GZ_TERMS_DOES_NOT_FIT);
+    l.max_exit_cost = 0; CHECK(gz_terms_classify(&t, &c, &l) == GZ_TERMS_FITS);
+}
+
+/* OD-16 (b), 2026-12-13: the exit-cost display (terms.md 4.2a "The display",
+ * test 37; exit.md 5.10; channel.md 6.4). Display only: no fit, no reserve.
+ * The figures are the specs' (terms.md 4.2a's C_leaf 0 / 2,337 / 11,737;
+ * SPARE-LIQUIDITY.md 7's leaving alone 137 / 15,306 / 78,186; exit.md 5.10's
+ * 11,680 and 11,337 pins), and for C_factory an independent model of the
+ * builder and the payouts (funding 804,835 for T1-4, as test_close's VCL1). */
+static void test_exit_cost_display(void)
+{
+    gz_terms_outer_t t;
+    gz_tree_t *tree = malloc(sizeof *tree);
+    gz_payouts_t *ps = malloc(sizeof *ps);
+    gz_exit_cost_rate_t x[4];
+    uint64_t rates[4] = {1000, 10000, 50000, 0};
+    uint32_t used = 99;
+    CHECK(tree && ps);
+    if (!tree || !ps) { free(tree); free(ps); return; }
+    /* The pieces. C_leaf is the channel payout's bump; 0 where the anchor-only child reaches r
+     * (about 1.34 sat/vB on 124 vB: 1,338 sat/kvB reaches, 1,339 does not). */
+    CHECK(gz_exit_cost_leaf(100, 1000) == 0 && gz_exit_cost_leaf(100, 10000) == 2337 && gz_exit_cost_leaf(100, 50000) == 11737);
+    CHECK(gz_exit_cost_leaf(100, 1338) == 0 && gz_exit_cost_leaf(100, 1339) == 302);
+    CHECK(gz_exit_cost_bump(100, 10000, 167) == 2763 && gz_exit_cost_bump(100, 10000, 253) == 3614);
+    CHECK(gz_exit_cost_bump(100, 1000, 253) == 338 && gz_exit_cost_bump(100, 1000, 167) == 0);
+    /* The worst pin beside C_leaf: the host's pinned leaf transaction, 11,680 at 10 sat/vB, above a
+     * stranger's P2A pin (11,337); at 1 sat/vB the stranger's (1,221); none where R reaches r. */
+    CHECK(gz_exit_cost_leaf_pinned(100, 10000) == 11680 && gz_exit_step_cost(100, 10000, 124, 1) == 11337);
+    CHECK(gz_exit_cost_leaf_pinned(100, 50000) == 58360 && gz_exit_cost_leaf_pinned(100, 1000) == 1221);
+    CHECK(gz_exit_cost_leaf_pinned(100000, 10000) == 0);
+    /* channel.md 6.4: C_commit(r, 0) + C_sweep(r): 3,310 + 1,370 at 10 sat/vB; 0 + 137 at 1. */
+    CHECK(gz_exit_cost_commitment(100, 10000) == 3310 + 1370 && gz_exit_cost_commitment(100, 1000) == 137);
+    CHECK(gz_exit_cost_commitment(100, 50000) == 17950 + 6850);
+
+    /* T1-4 at 1, 10 and 50 sat/vB and the default r. */
+    t1_terms(&t);
+    t.minimum = 4; t.target = 4;
+    CHECK(gz_exit_cost_rates(&t, 0, rates, 4, tree, ps, x, &used) && used == 4);
+    CHECK(x[0].feerate == 1000 && x[0].leaf_sat == 0 && x[0].factory_sat == 0 && x[0].leave_now_sat == 137);
+    CHECK(x[1].leaf_sat == 2337 && x[1].leaf_pinned_sat == 11680 && x[1].factory_sat == 2337 && x[1].leave_now_sat == 15306);
+    CHECK(x[2].leaf_sat == 11737 && x[2].factory_sat == 11737 && x[2].leave_now_sat == 78186);
+    CHECK(x[3].feerate == 10000 && x[3].leaf_sat == 2337);            /* 0: the default planning rate */
+    /* exit.md 5.10's worst pin on leaving alone (rev276a M2): every tree step pinned (46,626 at 10 sat/vB,
+     * as gz_exit_cost's leave_alone_pinned_sat) plus the commitment and sweep: 51,306; 5,138 and 256,426
+     * at 1 and 50 sat/vB. Never below the unpinned figure. */
+    CHECK(x[1].leave_now_pinned_sat == 46626 + 3310 + 1370 && x[0].leave_now_pinned_sat == 5138);
+    CHECK(x[2].leave_now_pinned_sat == 256426);
+    /* The fixed rates: a function, not an exported table (rev276a M1). */
+    CHECK(gz_exit_cost_fixed_rate(0) == 1000 && gz_exit_cost_fixed_rate(1) == 10000 && gz_exit_cost_fixed_rate(2) == 50000);
+    CHECK(gz_exit_cost_fixed_rate(GZ_EXIT_COST_FIXED_RATES) == 0);
+    /* The fake backend's "now" at 2 sat/vB (ports/api/fake): 457, pin 2,345, leaving 2,730, pinned 10,282. */
+    {
+        uint64_t two = 2000;
+        gz_exit_cost_rate_t y;
+        CHECK(gz_exit_cost_rates(&t, 0, &two, 1, tree, ps, &y, &used) && y.leaf_sat == 457 && y.leaf_pinned_sat == 2345);
+        CHECK(y.factory_sat == 457 && y.leave_now_sat == 2730 && y.leave_now_pinned_sat == 10282);
+    }
+    /* The receiving room without the opt-in reserve and with it (channel_sat - C_leaf). */
+    CHECK(x[1].room_sat == 100000 && x[1].room_with_reserve_sat == 97663);
+    CHECK(x[0].room_sat == 100000 && x[0].room_with_reserve_sat == 100000);
+    /* The tree really is the one the member signs: T1-4's funding and its payouts' amounts. */
+    CHECK(tree->n_members == 4 && tree->node[0].spent_amount == 804835);
+    CHECK(gz_payout_amount(ps, &ps->p[0], 1) == 201142 && gz_payout_amount(ps, &ps->p[0], 0) == 201143);
+
+    /* A shared state above the member's own leaf: 23 members ([4, 3]) with 10,000-sat channels at
+     * 50 sat/vB. The distribution transaction (1,070 vB) pays each member only about 15,400 above
+     * its channel, so a member that pushes it alone is 43,556 short: C_factory, shown, while
+     * C_leaf (the reserve's figure) stays 11,737. At 10 sat/vB both are 2,337. */
+    t1_terms(&t);
+    t.n_shapes = 1;
+    t.shapes[0].max_members = 23; t.shapes[0].n_interior = 1; t.shapes[0].interior[0] = 4; t.shapes[0].leaf_kind = 3;
+    t.minimum = 23; t.target = 23; t.channel_sat = 10000;
+    CHECK(gz_exit_cost_rates(&t, 0, rates, 3, tree, ps, x, &used) && used == 23);
+    CHECK(tree->node[0].spent_amount == 679974);
+    CHECK(x[2].leaf_sat == 11737 && x[2].factory_sat == 43556 && x[1].factory_sat == 2337 && x[0].factory_sat == 0);
+    /* a reserve above the channel leaves no room, never a wrapped figure */
+    CHECK(x[2].room_with_reserve_sat == 0 && x[1].room_with_reserve_sat == 7663 && x[2].room_sat == 10000);
+    /* The same terms with 100,000-sat channels: the surplus covers every shared bump. */
+    t.channel_sat = 100000;
+    CHECK(gz_exit_cost_rates(&t, 0, rates, 3, tree, ps, x, &used) && used == 23 && tree->node[0].spent_amount == 6439974);
+    CHECK(x[2].factory_sat == 11737 && x[1].factory_sat == 2337);
+    /* The target (8 members, shape [4, 3]) by default; a live factory's own count when given. */
+    t1_terms(&t);
+    CHECK(gz_exit_cost_rates(&t, 0, rates + 1, 1, tree, ps, x, &used) && used == 8 && tree->node[0].spent_amount == 1609422);
+    CHECK(gz_exit_cost_rates(&t, 4, rates + 1, 1, tree, ps, x, &used) && used == 4 && tree->node[0].spent_amount == 804835);
+
+    /* No figure (zeroed) without a tree, with R or r out of bounds, or missing buffers. */
+    t1_terms(&t);
+    t.n_shapes = 0;
+    CHECK(!gz_exit_cost_rates(&t, 0, rates, 3, tree, ps, x, &used) && used == 0 && x[1].leaf_sat == 0 && x[1].room_sat == 0);
+    t1_terms(&t); t.tree_feerate = 0; CHECK(!gz_exit_cost_rates(&t, 0, rates, 3, tree, ps, x, &used));
+    t1_terms(&t);
+    rates[3] = GZ_EXIT_PLANNING_MAX + 1;
+    CHECK(!gz_exit_cost_rates(&t, 0, rates, 4, tree, ps, x, &used));
+    CHECK(!gz_exit_cost_rates(&t, 0, rates, 3, NULL, ps, x, &used) && !gz_exit_cost_rates(&t, 0, rates, 3, tree, NULL, x, &used));
+    CHECK(!gz_exit_cost_rates(NULL, 0, rates, 3, tree, ps, x, &used));
+    free(tree);
+    free(ps);
+}
+
 int main(void)
 {
     test_fundable();
@@ -987,6 +1218,9 @@ int main(void)
     test_bounds();
     test_shapes();
     test_versions_and_classes();
+    test_exit_cost_conditions();
+    test_exit_cost_display();
     names();
+    test_tree_design();
     return check_done();
 }

@@ -136,7 +136,8 @@ static const tkind TK[] = {
     {16, 2, 0, {{0}}},
     {18, 1, 4, {{2, 1, 4096, 0, 1}, F(4, 64, 1), {6, 1, 1024, 0, 1}, F(8, 64, 1)}},
     {20, 2, 1, {{7, 1, 32, 0, 0}}},                                       /* BD: no keys in a join */
-    {22, 2, 8, {F(2, 32, 1), F(4, 4, 1), F(6, 32, 1), F(8, 32, 0), F(11, 2, 0), F(12, 33, 1), F(14, 64, 1), S}},
+    /* B9-1: record 64, the payout script (34), optional: present in a design-2 lobby only (the engine's rule) */
+    {22, 2, 9, {F(2, 32, 1), F(4, 4, 1), F(6, 32, 1), F(8, 32, 0), F(11, 2, 0), F(12, 33, 1), F(14, 64, 1), F(64, 34, 0), S}},
     {24, 2, 1, {F(1, 2, 0)}},
     {26, 2, 1, {F(1, 2, 0)}},
     {28, 1, 6, {F(2, 1, 1), F(4, 1, 1), F(6, 4, 1), F(8, 2, 1), F(10, 2, 1), F(13, 2, 0)}},
@@ -156,6 +157,30 @@ static const tkind TK[] = {
     {78, 3, 6, {F(2, 32, 1), F(4, 2, 1), {7, 1, 256, 0, 0}, F(9, 1, 0), {11, 1, 256, 4, 0}, S}},
     {80, 2, 1, {F(2, 32, 1)}},
     {81, 1, 1, {F(2, 32, 1)}},
+    /* the cooperative close (close.md 6): close_check and close_cancel from the host, close_answer from a member */
+    {518, 1, 5, {F(2, 36, 1), F(4, 32, 1), F(6, 4, 1), F(8, 4, 1), S}},
+    {520, 2, 6, {F(2, 32, 1), F(4, 1, 1), F(6, 2, 0), F(8, 8, 0), F(10, 36, 1), S}},
+    {522, 1, 3, {F(2, 32, 1), F(4, 2, 1), S}},
+    /* channel messages (messages.md 14), the composite node's encoding (SL2-E1a); the opening's terms and
+     * funding_created/funding_signed (14.2, SL2-B9 B9-5) */
+    {1024, 1, 18, {F(2, 32, 1), F(4, 33, 1), F(6, 33, 1), F(8, 33, 1), F(10, 33, 1), F(12, 33, 1), F(14, 33, 1),
+                   F(16, 33, 1), F(18, 66, 1), F(20, 2, 1), F(22, 4, 1), F(24, 2, 1), F(26, 8, 1), {30, 5, 41, 0, 1},
+                   F(32, 2, 1), F(34, 8, 1), F(36, 4, 1), F(38, 4, 1)}},
+    {1026, 2, 14, {F(2, 32, 1), F(4, 33, 1), F(8, 33, 1), F(10, 33, 1), F(12, 33, 1), F(14, 33, 1), F(16, 33, 1),
+                   F(18, 66, 1), F(20, 2, 1), F(24, 2, 1), F(26, 8, 1), {30, 5, 41, 0, 1}, F(34, 8, 1), F(36, 33, 1)}},
+    {1028, 1, 2, {F(2, 32, 1), F(4, 98, 1)}},
+    {1030, 2, 2, {F(2, 32, 1), F(4, 98, 1)}},
+    {1032, 3, 2, {F(2, 32, 1), F(6, 66, 1)}},
+    /* rev206b M-2: the payment part's onion (12) and stand-in failure code (6), optional */
+    {1034, 3, 6, {F(2, 32, 1), F(4, 8, 1), F(6, 8, 1), F(8, 32, 1), F(10, 4, 1), F(12, 1366, 0)}},
+    {1036, 3, 3, {F(2, 32, 1), F(4, 8, 1), F(6, 32, 1)}},
+    {1038, 3, 3, {F(2, 32, 1), F(4, 8, 1), F(6, 2, 0)}},
+    {1042, 1, 2, {F(2, 32, 1), F(4, 4, 1)}},
+    {1044, 3, 3, {F(2, 32, 1), F(4, 98, 1), {6, 0, 24, 64, 1}}},
+    {1046, 3, 4, {F(2, 32, 1), F(4, 32, 1), F(6, 33, 1), F(8, 66, 1)}},
+    {1048, 3, 5, {F(2, 32, 1), F(4, 8, 1), F(6, 8, 1), F(8, 32, 1), F(12, 66, 1)}},
+    {1050, 2, 4, {F(2, 32, 1), F(4, 1, 0), F(6, 8, 1), F(8, 2, 1)}},
+    {1052, 3, 1, {F(2, 32, 1)}},
 };
 
 /* One record's value length for a variant. */
@@ -271,6 +296,64 @@ static void test_tables(void)
     }
 }
 
+/* round_propose by purpose (close.md 6.3): purpose 4 needs the close's records 90 to 96 and not the
+ * creation set; every other purpose needs the creation set and refuses the close's records. */
+static size_t propose(uint8_t purpose, int creation, int close_mask)
+{
+    gz_tlv_writer_t w;
+    static uint8_t v[4096];
+    static const uint16_t cre[] = {18, 24, 28, 30, 32, 34, 36, 38, 40, 42};
+    static const uint16_t clo[] = {90, 92, 94, 96};
+    static const size_t clo_len[] = {8, 34, 8, 40};
+    static const size_t cre_len[] = {60, 4, 1, 8, 4, 36, 1, 1, 2, 2};
+    memset(v, 'A', sizeof v);
+    gz_tlv_writer_init(&w, body, sizeof body);
+    gz_tlv_put(&w, 2, v, 32);
+    gz_tlv_put(&w, 4, v, 32);
+    gz_tlv_put(&w, 6, &purpose, 1);
+    gz_tlv_put(&w, 8, v, 4);
+    gz_tlv_put(&w, 10, v, 32);
+    gz_tlv_put(&w, 12, v, 36);
+    gz_tlv_put(&w, 14, v, 8);
+    gz_tlv_put(&w, 16, v, 34);
+    if (creation) gz_tlv_put(&w, cre[0], v, cre_len[0]);
+    gz_tlv_put(&w, 20, v, 260);
+    gz_tlv_put(&w, 22, v, 4);
+    for (int i = 1; i < 10; i++)
+        if (creation) gz_tlv_put(&w, cre[i], v, cre_len[i]);
+    gz_tlv_put(&w, 46, v, 32);
+    gz_tlv_put(&w, 48, v, 4);
+    gz_tlv_put(&w, 50, v, 4);
+    for (int i = 0; i < 4; i++)
+        if (close_mask & (1 << i)) gz_tlv_put(&w, clo[i], v, clo_len[i]);
+    gz_tlv_put(&w, 240, v, 64);
+    CHECK(w.err == GZ_FRAME_OK);
+    return w.len;
+}
+
+static void test_close_propose(void)
+{
+    size_t n;
+    n = propose(4, 0, 15);
+    CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_DELIVER);   /* the close's profile */
+    for (int i = 0; i < 4; i++) {
+        n = propose(4, 0, 15 & ~(1 << i));
+        CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);   /* each of 90-96 missing */
+    }
+    n = propose(4, 1, 15);
+    CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_DELIVER);   /* the core judges extras */
+    n = propose(1, 1, 0);
+    CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_DELIVER);   /* a creation, as before */
+    for (int i = 0; i < 4; i++) {
+        n = propose(1, 1, 1 << i);
+        CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);   /* a close record on it */
+    }
+    n = propose(1, 0, 15);
+    CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);     /* no creation set */
+    n = propose(4, 0, 15);
+    CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_HOST, NULL) == GZ_ENV_REFUSE);       /* the direction */
+}
+
 static void test_special_records(void)
 {
     gz_tlv_writer_t w;
@@ -351,6 +434,19 @@ static void test_special_records(void)
         n = build(k, 1, -1, -1, 0, 26);
         CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);
         n = build(k, 1, -1, -1, 0, 44);
+        CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);
+        /* B9-2: record 64 (design 2's payout scripts) too: a release member knows neither (test_testkind.c:
+         * the test build's library delivers both) */
+        n = build(k, 1, -1, -1, 0, 64);
+        CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);
+        /* B0-3: record 52 (design 2's spare rule) likewise, test builds only */
+        n = build(k, 1, -1, -1, 0, 52);
+        CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);
+        /* solo-1: records 54 (leaf_form) and 56 (slot_kinds) of a design-2 proposal likewise, test builds only
+         * (test_testkind.c: the test build's library delivers them at their sizes) */
+        n = build(k, 1, -1, -1, 0, 54);
+        CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);
+        n = build(k, 1, -1, -1, 0, 56);
         CHECK(gz_env_check(64, SCOPE, body, n, GZ_ENV_AT_MEMBER, NULL) == GZ_ENV_REFUSE);
         /* The unspecified odd records of 7.6, 7.7 and 7.9 are skipped. */
         n = build(k, 1, -1, -1, 0, 0);
@@ -780,6 +876,7 @@ int main(void)
     test_vectors();
     test_m2();
     test_tables();
+    test_close_propose();
     test_special_records();
     test_read();
     test_split();

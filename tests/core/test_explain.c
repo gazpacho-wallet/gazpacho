@@ -215,8 +215,34 @@ static void test_invariants(void)
     setup(1, 1);
     gz_x_visit(&list, 0x7e5cu, GZ_X_SCOPE_FACTORY, scope_a, 0);
     gz_x_test_gate(&list, NULL, 0, 1);
-    CHECK(gz_rule_gate_registered(GZ_RULE_TEST_GATE) == 2);
+    CHECK(gz_rule_gate_registered(GZ_RULE_TEST_GATE, 0) == 2 && gz_rule_gate_n_profiles(GZ_RULE_TEST_GATE) == 0);
     CHECK(gz_x_check(&list, 0, areas, GZ_RULES_N_EXPLAINED) == 4);
+    /* 4, a gate with profiles (row 474): `ran` is compared with the count of
+     * the profile the record names; another profile's count, or a profile the
+     * gate does not have, never passes. The tree's area checked as explained. */
+    {
+        static const uint16_t tree_area[1] = {0x0002u};
+        static const struct { uint64_t ran, profile; int want; } G[] = {
+            {59, GZ_RULE_PROFILE_TREE_CHECKS_INTERIM, 0}, {73, GZ_RULE_PROFILE_TREE_CHECKS_D2, 0},
+            {58, GZ_RULE_PROFILE_TREE_CHECKS_INTERIM, 4}, {72, GZ_RULE_PROFILE_TREE_CHECKS_D2, 4},
+            {73, GZ_RULE_PROFILE_TREE_CHECKS_INTERIM, 4}, {59, GZ_RULE_PROFILE_TREE_CHECKS_D2, 4},
+            {0, 0, 4}, {59, 0, 4}, {59, 3, 4}, {59, 0x101, 4},
+        };
+        CHECK(gz_rule_gate_n_profiles(GZ_RULE_TREE_CHECKS) == 2 && gz_rule_n_args(GZ_RULE_TREE_CHECKS) == 2);
+        CHECK(gz_rule_gate_registered(GZ_RULE_TREE_CHECKS, GZ_RULE_PROFILE_TREE_CHECKS_INTERIM) == 59);
+        CHECK(gz_rule_gate_registered(GZ_RULE_TREE_CHECKS, GZ_RULE_PROFILE_TREE_CHECKS_D2) == 73);
+        for (size_t g = 0; g < sizeof G / sizeof G[0]; g++) {
+            setup(1, 1);
+            gz_x_tree_checks(&list, scope_a, 0, G[g].ran, G[g].profile);
+            CHECK(gz_x_check(&list, 0, tree_area, 1) == G[g].want);
+        }
+        /* And a gate's set is per rule: a check of one profile only. */
+        CHECK(gz_rule_gate_has(GZ_RULE_TREE_CHECKS, GZ_RULE_PROFILE_TREE_CHECKS_INTERIM, GZ_RULE_TREE_C8_END_WINDOW));
+        CHECK(!gz_rule_gate_has(GZ_RULE_TREE_CHECKS, GZ_RULE_PROFILE_TREE_CHECKS_D2, GZ_RULE_TREE_C8_END_WINDOW));
+        CHECK(gz_rule_gate_has(GZ_RULE_TREE_CHECKS, GZ_RULE_PROFILE_TREE_CHECKS_D2, GZ_RULE_TREE_C2_PAYOUT_PATH));
+        CHECK(!gz_rule_gate_has(GZ_RULE_TREE_CHECKS, GZ_RULE_PROFILE_TREE_CHECKS_INTERIM, GZ_RULE_TREE_C2_PAYOUT_PATH));
+        CHECK(!gz_rule_gate_has(GZ_RULE_TREE_CHECKS, GZ_RULE_PROFILE_TREE_CHECKS_D2, GZ_RULE_TREE_CRYPTO));
+    }
     /* 2: an action of an explained area on the legacy label, or NONE, or two labels. */
     {
         gz_action_t a = send(4);

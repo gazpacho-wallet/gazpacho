@@ -121,6 +121,23 @@ static void frame_ad(const gz_sc_framekey_t *k, uint64_t offset, const uint8_t h
     memcpy(ad + 24, head, 21);
 }
 
+gz_sc_err_t gz_sc_watch_header_seal(const gz_sc_framekey_t *k, const uint8_t clear[GZ_SC_WATCH_HDR_CLEAR],
+                                    uint8_t out[GZ_SC_WATCH_HDR_LEN - GZ_SC_WATCH_HDR_CLEAR])
+{
+    if (!k || !clear || !out)
+        return GZ_SC_ARG;
+    return sc_seal(&k->kp, NULL, 0, clear, GZ_SC_WATCH_HDR_CLEAR, out);
+}
+
+int gz_sc_watch_header_ok(const gz_sc_framekey_t *k, const uint8_t hdr[GZ_SC_WATCH_HDR_LEN])
+{
+    uint8_t none[1];
+    if (!k || !hdr)
+        return 0;
+    return sc_unseal(&k->kp, hdr + GZ_SC_WATCH_HDR_CLEAR, GZ_SC_WATCH_HDR_LEN - GZ_SC_WATCH_HDR_CLEAR, hdr,
+                     GZ_SC_WATCH_HDR_CLEAR, none) == 0;
+}
+
 gz_sc_err_t gz_sc_frame_seal(const gz_sc_framekey_t *k, uint64_t offset, uint8_t kind, uint64_t incarnation,
                              uint64_t sequence, const uint8_t *payload, size_t payload_len, uint8_t *out,
                              size_t out_cap, size_t *out_len)
@@ -294,9 +311,11 @@ void gz_sc_guard_clear(gz_sc_guard_t *g)
     memset(g, 0, sizeof *g);
 }
 
+static int guard_v1(const gz_sc_guard_t *g) { return g->format == 1; }
+
 size_t gz_sc_guard_contents_len(const gz_sc_guard_t *g)
 {
-    return 18 + 8 * (size_t)g->n_epochs;
+    return 18 + 8 * (size_t)g->n_epochs + (guard_v1(g) ? 0 : 4);
 }
 
 gz_sc_err_t gz_sc_guard_contents(const gz_sc_guard_t *g, uint8_t *out, size_t cap, size_t *out_len)
@@ -314,6 +333,8 @@ gz_sc_err_t gz_sc_guard_contents(const gz_sc_guard_t *g, uint8_t *out, size_t ca
         sc_put32(out + 14 + 8 * i, g->epochs[i].highest_index);
     }
     sc_put64(out + 10 + 8 * (size_t)g->n_epochs, g->rounds_started);
+    if (!guard_v1(g))
+        sc_put32(out + 18 + 8 * (size_t)g->n_epochs, g->payout_high); /* B9b: format 2 */
     *out_len = n;
     return GZ_SC_OK;
 }
@@ -324,7 +345,8 @@ gz_sc_err_t gz_sc_guard_parse(const uint8_t *c, size_t len, gz_sc_guard_t *g)
     if (len < 18)
         return GZ_SC_DAMAGED;
     uint16_t n = (uint16_t)((c[8] << 8) | c[9]);
-    if (len != 18 + 8 * (size_t)n)
+    uint8_t format = len == 18 + 8 * (size_t)n ? 1 : len == 22 + 8 * (size_t)n ? 2 : 0;
+    if (!format)
         return GZ_SC_DAMAGED;
     gz_sc_epoch_t *ep = NULL;
     if (n) {
@@ -340,6 +362,8 @@ gz_sc_err_t gz_sc_guard_parse(const uint8_t *c, size_t len, gz_sc_guard_t *g)
     g->n_epochs = n;
     g->epochs = ep;
     g->rounds_started = sc_get64(c + 10 + 8 * (size_t)n);
+    g->format = format;
+    g->payout_high = format == 2 ? sc_get32(c + 18 + 8 * (size_t)n) : 0;
     return GZ_SC_OK;
 }
 
@@ -367,7 +391,7 @@ gz_sc_err_t gz_sc_guard_seal(const gz_sc_vault_t *v, const gz_sc_guard_t *g, uin
         e = guard_key(v, &kg);
     if (e == GZ_SC_OK) {
         memcpy(out, GD_MAGIC, 8);
-        out[8] = 1;
+        out[8] = guard_v1(g) ? 1 : 2;
         memcpy(out + 9, v->chain, 32);
         e = sc_seal(&kg, c, cl, out, GZ_SC_GUARD_HEAD, out + GZ_SC_GUARD_HEAD);
     }
@@ -381,7 +405,7 @@ gz_sc_err_t gz_sc_guard_seal(const gz_sc_vault_t *v, const gz_sc_guard_t *g, uin
 gz_sc_err_t gz_sc_guard_open(const gz_sc_vault_t *v, const uint8_t *data, size_t len, gz_sc_guard_t *g)
 {
     memset(g, 0, sizeof *g);
-    if (len < GZ_SC_GUARD_HEAD + 40 || memcmp(data, GD_MAGIC, 8) != 0 || data[8] != 1)
+    if (len < GZ_SC_GUARD_HEAD + 40 || memcmp(data, GD_MAGIC, 8) != 0 || (data[8] != 1 && data[8] != 2))
         return GZ_SC_NOT_THIS_FORMAT;
     if (memcmp(data + 9, v->chain, 32) != 0)
         return GZ_SC_OTHER_NETWORK;
@@ -396,6 +420,10 @@ gz_sc_err_t gz_sc_guard_open(const gz_sc_vault_t *v, const uint8_t *data, size_t
             e = GZ_SC_DAMAGED;
         else
             e = (SC_DECLASSIFY(c, n), gz_sc_guard_parse(c, n, g));
+        if (e == GZ_SC_OK && g->format != data[8]) { /* contents of another length than their format's */
+            gz_sc_guard_clear(g);
+            e = GZ_SC_DAMAGED;
+        }
         sc_keys_free(&kg);
     }
     free(c);

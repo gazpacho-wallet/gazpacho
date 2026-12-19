@@ -26,6 +26,9 @@
 #include "gazpacho/api.h"
 #include "gazpacho/command.h"
 #include "gazpacho/view.h"
+#include "gazpacho/api_backend.h"
+#include "gazpacho/idle_lock.h"
+#include "activity.h"
 #include "datadir.h"
 #include "gzp.h"
 #include "pchain.h"
@@ -38,13 +41,21 @@
 typedef struct gzp_api {
     gz_api_server *srv;               /* NULL: no interface (--no-interface, or the port refused) */
     const gzp_options_t *opt;
+    int test_hold_done;               /* --test-hold-request: the one call it holds was held */
     gzp_chain_t *chain;
     gzp_unlock_t unlock;
     gzp_view_t view;
     gzp_attention_t attention;        /* GET /status's attention list, rebuilt from the view at each call */
+    gzp_activity_t activity;          /* the activity ledger (activity.h): rebuilt from the journal at each start */
     char attention_dropped_said[512]; /* the dropped items last logged: said again only when they change */
     int node_running;                 /* the node has finished its start (the view is rebuilt) */
     int lock_pending;                 /* locked: the loop stops the node, then waits for an unlock */
+    int lw_runs;                      /* the locked watcher runs (lwatch.h, SL2-D1) */
+    const char *lw_reason;            /* its watching.reason (local-api.md 4.7), or NULL */
+    int lw_watching;                  /* it watches at least one channel */
+    uint32_t lw_unlock_by;            /* B10's earliest deadline (IL-8), 0 when none */
+    int lw_payment_secret;            /* B10 names a released payment (kind 1): payment_secret_released (4.7, IL-8) */
+    int lw_take_out;                  /* its bundle does not run as written: something to take out (rev207b M-4) */
     uint64_t views_received[8];       /* view NOTIFYs by kind (kinds 0-6, 7 = any other), said at close in the test build */
     int setup_done;                   /* finish-setup in this run, or a wallet that existed at start */
     const char *network;              /* "signet" or "testnet4" */
@@ -59,6 +70,7 @@ typedef struct gzp_api {
          * (the node emits a bracket's views after its result): the answer
          * waits for that object, or for the end of the node's batch. */
         int waiting, status;
+        int hold;                     /* test build, --test-hold-request: its view wait starts at a retry's 409 */
         uint64_t waiting_since;       /* the monotonic clock, ms */
         uint64_t held_since;          /* ... when it was held: no held call outlives GZP_API_HELD_MS */
         uint64_t step_seq, step_corr; /* the trace's engine.step its command brought (B19); 0: none */
@@ -78,7 +90,37 @@ typedef struct gzp_api {
      * 0 delivered, -1 the node is not running. */
     int (*command)(void *ctx, const uint8_t *tlv, size_t len);
     void *command_ctx;
+    /* host: the recover calls' reads (api_recover.h; P5 step 6), or NULL */
+    struct gzp_recover *recover;
+    /* the cooperative close's calls (api_close.h): their previews, and the node they read; NULL: none */
+    struct gzp_close *close;
+    struct gz_node **node;
+    const char *answer_rid;          /* while a held call's answer is written: its request id */
+    /* the idle lock (idlelock.c; local-api.md 4.10) */
+    gz_il_t il;
+    int il_on;                       /* its timer runs: unlocked, the node running */
+    uint64_t il_use_seen;            /* gz_api_use_seq at the last check */
+    int il_in_call;                  /* inside an API call: the node is not entered again */
+    int il_kick_due, il_drop_due;    /* the payment step, or the manual lock's drop, at the next turn */
+    int il_manual_pending;           /* the lock being run is the person's */
+    int64_t il_manual_at;            /* when the person asked (wall s) */
+    const char *lock_since;          /* the locked status's lock.since: start, lock or idle */
+    int64_t locked_since_at;
+    char il_json[8192], il_kinds_json[1024], il_params[8192];
+    char il_not_done[8192];          /* lock_not_done's params, "" while none */
 } gzp_api_t;
+
+#define GZP_IL_WAKE_LEAD 36u         /* blocks (proposed, local-api.md 4.10 IL-8, IL-D8) */
+
+/* idlelock.c (local-api.md 4.10) */
+void gzp_il_facts(gzp_api_t *a, gz_api_status_facts *f);
+#ifdef GZP_TEST_BUILD
+void gzp_il_test_params(const gz_il_holds_t *h, char *out, size_t cap);
+#endif
+int gzp_il_turn(gzp_api_t *a);       /* 1: locked now (lock_pending set) */
+int gzp_il_timeout(gzp_api_t *a);    /* ms until the next check, -1 none */
+int gzp_il_manual_lock(gzp_api_t *a, gz_api_error *err, gz_jw *w, int *effect);
+int gzp_il_settings(gzp_api_t *a, const gz_api_call *c, gz_api_error *err, gz_jw *w, uint32_t *save_s);
 
 /* 0, or a GZP_EXIT_* code. A refused port is not an error: the interface is
  * off and an output line says why (local-api.md 3.1). */
@@ -101,6 +143,10 @@ int gzp_api_lock_pending(const gzp_api_t *a);
 /* While the node is stopped for a lock: unlocked again? (Clears the lock.) */
 int gzp_api_unlocked(gzp_api_t *a);
 void gzp_api_node_started(gzp_api_t *a);
+/* The executor's walk at a start, and each batch once durable: every activity_entry record (activity.h). An
+ * entry noted after the start is told on the event stream (topic "activity"). */
+void gzp_api_activity_reset(gzp_api_t *a);
+void gzp_api_activity_record(gzp_api_t *a, const gz_record_t *r, int live);
 
 /* Give the node a command for a held call: request_id, method, path, digest,
  * code, then the arguments (a TLV stream of records 12 and up). Returns

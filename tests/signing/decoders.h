@@ -178,8 +178,8 @@ static void test_decoder(void)
         b[5] = 65; CHECK(!gz_sign_decode(b, len, &m)); b[5] = (uint8_t)k[c].kind;   /* an odd kind this engine does not know */
     }
     /* the largest a member's nonce set may be, and one past the decoder's bound */
-    size_t len = msg_build(b, GZ_SIGN_MSG_ALL_NONCES, GZ_SIGN_MAX_ITEMS, 0, 0, GZ_SIGN_MAX_SIGNERS);
-    CHECK(gz_sign_decode(b, len, &m) && m.n == GZ_SIGN_MAX_ITEMS && len <= GZ_SIGN_MAX_MSG);
+    size_t len = msg_build(b, GZ_SIGN_MSG_ALL_NONCES, GZ_SIGN_MAX_OWN_ITEMS, 0, 0, GZ_SIGN_MAX_SIGNERS);
+    CHECK(gz_sign_decode(b, len, &m) && m.n == GZ_SIGN_MAX_OWN_ITEMS && len <= GZ_SIGN_MAX_MSG);
     CHECK(m.entry[0][4] == 0 && m.entry[0][5] == GZ_SIGN_MAX_SIGNERS);
     /* the small kinds */
     uint8_t id[32], held[32], r2[2] = {0, 4}, z = 0;

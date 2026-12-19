@@ -60,6 +60,7 @@ OPEN, JOIN, READY, UNREADY, LEAVE, SET_VALUES, REMOVE, CANCEL = range(0x0101, 0x
 UNLOCK, LOCK = 0x0401, 0x0402
 KEY_EPOCH, KEY_INDEX, GUARD, SLOT_OPENED, SLOT_CLOSED = 0x00040002, 0x00040004, 0x0004000a, 0x0004000c, 0x0004000e
 LOCAL_IDS = 0x000D000E  # local-api.md 7.5: the slot's local id, in its first batch (P6a)
+ACTIVITY = 0x000D0012   # local-api.md 19: an act's activity entry, in the act's own batch
 LOBBY_OPENED, LOBBY_ENDED, START_SENT, START_RECEIVED, LOBBY_STATE = (0x00010002, 0x0001000a, 0x00010014,
                                                                     0x00010016, 0x00010018)
 SIGN_BEGUN, SIGN_ENDED = 0x7e5a0002, 0x7e5a0004
@@ -107,11 +108,20 @@ def th(tag, data):
     return hashlib.sha256(t + t + data).digest()
 
 
+# The ready window: how long the host's check waits for its members' answers. A check
+# that ends with an answer missing fails, and the host runs the next only after a seat
+# event (decision 8), none of which comes in these runs: the lobby then waits for its
+# deadline. On a loaded server (load 8, four cores) a member took a check up to 1.8 s
+# after the host sent it (Release; the median 0.05 s), so 1 s windows failed (program_lobby
+# case 1's second lobby). 5 s leaves room for that and for a sanitizer build's slowness.
+WINDOW_MS = 5000
+
+
 class Terms:
     """T1 for this host's key with three seats, a deadline, a ready window
     and a signing budget of the test's choosing; and T2 for it."""
 
-    def __init__(self, hkey, deadline_in, window_ms=1000, budget_ms=60000):
+    def __init__(self, hkey, deadline_in, window_ms=WINDOW_MS, budget_ms=60000):
         change = {4: bytes.fromhex(hkey), 10: struct.pack(">H", 3), 12: struct.pack(">H", 3),
                   14: struct.pack(">Q", int(time.time()) + deadline_in), 18: struct.pack(">I", window_ms),
                   20: struct.pack(">I", budget_ms)}
@@ -265,9 +275,12 @@ def happy(exe, work, name):
         w.clean("1 (%s)" % name)
         w.stop()
         hj, mj = w.journal("host"), w.journal("m1")
-        check(len(hj) > 2 and hj[0] == [KEY_EPOCH, KEY_INDEX, GUARD, SLOT_OPENED, LOCAL_IDS, LOBBY_OPENED] and
-              hj[1] == [KEY_INDEX, GUARD, SLOT_OPENED, LOCAL_IDS, LOBBY_OPENED],
-              "1 (%s): a slot's first batch on the host: key_index, guard, slot_opened, local_ids, lobby_opened" % name)
+        check(len(hj) > 2 and hj[0] == [KEY_EPOCH, KEY_INDEX, GUARD, SLOT_OPENED, LOCAL_IDS, LOBBY_OPENED, ACTIVITY] and
+              hj[1] == [KEY_INDEX, GUARD, SLOT_OPENED, LOCAL_IDS, LOBBY_OPENED, ACTIVITY],
+              "1 (%s): a slot's first batch on the host: key_index, guard, slot_opened, local_ids, lobby_opened, "
+              "and its activity entry" % name)
+        check(sum(1 for b in hj if START_SENT in b and ACTIVITY in b) == 2,
+              "1 (%s): each start's batch holds its activity entry (ready_check_run)" % name)
         check(len(mj) > 2 and mj[0] == [KEY_EPOCH, KEY_INDEX, GUARD, SLOT_OPENED, LOCAL_IDS] and
               mj[1] == [KEY_INDEX, GUARD, SLOT_OPENED, LOCAL_IDS], "1 (%s): and on a member: key_index, guard, slot_opened, local_ids" % name)
         check(has_batch(hj, [SIGN_ENDED, LOBBY_STATE]) and has_batch(mj, [SIGN_ENDED, LOBBY_STATE]),
@@ -396,9 +409,10 @@ def deadline_restart(exe, work):
         h = w.host("--test-sign-outcome", "unfinished")
         started(h)
         begun = time.time()
-        t, ms, ok = one_lobby(w, h, "unfinished", deadline_in=15)
-        check(ok and state(h, t, "host", 3, timeout=13), "5: the lobby is Signing before its deadline")
-        time.sleep(max(0.0, begun + 17 - time.time()))  # the deadline passes during the round
+        # the deadline leaves room for the members' starts and one ready window (WINDOW_MS)
+        t, ms, ok = one_lobby(w, h, "unfinished", deadline_in=30)
+        check(ok and state(h, t, "host", 3, timeout=28), "5: the lobby is Signing before its deadline")
+        time.sleep(max(0.0, begun + 32 - time.time()))  # the deadline passes during the round
         h.p.kill()
         h.exit_code(10)
         marks = {n: m.mark() for n, m in ms.items()}

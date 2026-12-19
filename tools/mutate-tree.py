@@ -22,22 +22,29 @@ import shutil
 import subprocess
 import sys
 import time
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
+import mutant_lists  # noqa: E402
 
-TARGETS = ["test_tree_terms", "test_tree_exit", "test_tree_build", "test_tree_checks", "tree_model_driver",
+TARGETS = ["test_tree_solo", "test_tree_solo_e1", "test_tree_terms", "test_tree_exit", "test_tree_build", "test_tree_checks", "test_tree_d2", "test_tree_r1", "test_tree_gate", "tree_model_driver",
            "fuzz_tree_terms", "fuzz_tree_tx", "gazpacho_tree"]
 
 
 def tests(src, build):
     t = os.path.join(build, "core", "tree")
     return [
+        ("solo", [os.path.join(t, "test_tree_solo")]),
         ("terms", [os.path.join(t, "test_tree_terms")]),
         ("exit", [os.path.join(t, "test_tree_exit")]),
         ("build", [os.path.join(t, "test_tree_build"), os.path.join(src, "tests/reference/tree-from-terms-txids.txt")]),
         ("checks", [os.path.join(t, "test_tree_checks")]),
+        ("d2", [os.path.join(t, "test_tree_d2")]),
+        ("r1", [os.path.join(t, "test_tree_r1")]),
+        ("gate", [os.path.join(t, "test_tree_gate")]),
         ("model", [sys.executable, "-I", os.path.join(src, "tests/tree/model_check.py"), os.path.join(t, "tree_model_driver"),
                    os.path.join(src, "tools/spec-vectors.py"), "500", "7"]),
         ("fuzz_terms", [os.path.join(t, "fuzz_tree_terms"), "20000"]),
         ("fuzz_tx", [os.path.join(t, "fuzz_tree_tx"), "20000"]),
+        ("solo_e1", [os.path.join(t, "test_tree_solo_e1")]),
         ("isolation", ["sh", os.path.join(src, "tools/check-core-isolation.sh"), os.path.join(t, "libgazpacho_tree.a")]),
     ]
 
@@ -56,20 +63,19 @@ def unescape(text):
 
 def load(path):
     mutants, triaged = [], {}
-    with open(path, encoding="utf-8") as f:
-        for no, line in enumerate(f, 1):
-            line = line.rstrip("\n")
-            if line.startswith("# equivalent ") and ":" in line:
-                name, why = line[len("# equivalent "):].split(":", 1)
-                triaged[name.strip()] = why.strip()
-                continue
-            if not line or line.startswith("#"):
-                continue
-            parts = line.split("\t")
-            if len(parts) not in (4, 5):
-                sys.exit(f"{path}:{no}: expected 4 or 5 tab-separated fields")
-            nth = int(parts[4]) if len(parts) == 5 else 0
-            mutants.append((parts[0], parts[1], unescape(parts[2]), unescape(parts[3]), nth))
+    for where, line in mutant_lists.lines(path):
+        line = line.rstrip("\n")
+        if line.startswith("# equivalent ") and ":" in line:
+            name, why = line[len("# equivalent "):].split(":", 1)
+            triaged[name.strip()] = why.strip()
+            continue
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) not in (4, 5):
+            sys.exit(f"{where}: expected 4 or 5 tab-separated fields")
+        nth = int(parts[4]) if len(parts) == 5 else 0
+        mutants.append((parts[0], parts[1], unescape(parts[2]), unescape(parts[3]), nth))
     return mutants, triaged
 
 
@@ -123,7 +129,7 @@ def main():
             os.makedirs(os.path.dirname(b), exist_ok=True)
             shutil.copy(a, b)   # a new mtime: an old build directory is rebuilt, never trusted
     if not os.path.isdir(build):
-        rc, out = run(["cmake", "-S", src, "-B", build, "-DCMAKE_BUILD_TYPE=Release"])
+        rc, out = run(["cmake", "-S", src, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DGZ_MUTATION_BUILD=ON"])
         if rc:
             sys.exit("configure failed:\n" + out[-3000:])
 

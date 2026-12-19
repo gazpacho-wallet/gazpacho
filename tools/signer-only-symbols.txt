@@ -108,3 +108,12 @@ sym adaptor_adapt
 sym adaptor_extract_secret
 sym musig_generate_nonce
 sym bolt11_encode
+
+# Never called outside the imported code, in any mode (spec/close.md 1.1,
+# decision D18): the imported cooperative close builds version 2 with
+# nSequence 0xFFFFFFFE and the tip's lock time, adds no anchor, takes its
+# outputs unchecked, and its verifier returns success unchecked when the
+# funding has a script tree. Gazpacho builds the close itself (core/close).
+hard factory_build_cooperative_close
+hard factory_build_cooperative_close_unsigned
+hard factory_verify_close_sig

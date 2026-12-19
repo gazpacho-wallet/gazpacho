@@ -49,12 +49,19 @@ with tools/keys_ref.py, which shares no code with the program.
      from the host's own words joins the host's lobby with two others; every
      seat is accepted and the lobby reaches Funding on the host and on that
      member, through the signing stand-in. The host's own pairs are on 2',
-     the member's on 0'.
+     the member's on 0'. The host is restarted with its lobby open before the
+     members join: the walk of its journal derives that lobby's keys again
+     before the incarnation sets the key routing, and they must still be on 2'.
+  12. AT_JOIN (B25): a join with the passphrase to an address where no host
+      answers holds a grant for its one factory key, unasked; the person locks
+      signing, which closes the gate but not the lobby, and from then on the key
+      port gives that key to no one.
 THE KEYS HERE ARE TEST KEYS."""
 import hashlib
 import os
 import re
 import shutil
+import socket
 import sys
 import time
 
@@ -67,6 +74,7 @@ import lobby as L  # noqa: E402
 
 check = Checks()
 SEED = R.bip39_seed(R.ART)      # the host's words
+SIGNING_LOCK = 0x0402  # node.h, GZ_CMD_SIGNING_LOCK: every gate closes
 SEED_M = R.bip39_seed(R.VOTE)   # the member's in steps 2 to 5; step 6 shares the host's
 
 
@@ -294,6 +302,15 @@ def main():
         w6.open(h6, d)
         check(h6.wait_for(r"slot-opened scope=%s .*role=host index=1 set_aside=\d+$" % d.tag, timeout=10) is not None,
               "6: its first lobby, the host's pair (1, 2)")
+        # Restarted with that lobby open: the walk of its journal derives the lobby's
+        # contribution and factory keys again before the incarnation sets the key routing,
+        # so they must already be the host's own, on 2', there too. On 0' they would be the
+        # pair (1, 2) of the member made from the same words, below.
+        h6.stop()
+        h6 = w6.host("--test-sign-outcome", "funding", "--test-sign-delay-ms", "200")
+        procs.append(h6)
+        check(L.started(h6) and w6.hkey == host_key("signet") and L.state(h6, d, "host", 1, timeout=10),
+              "6: the host restarted with its lobby open")
         ms = [w6.member(n, "--member-signing", "auto", "--test-sign-outcome", "funding") for n in ("ms", "x2", "x3")]
         procs += [p for p in ms if p not in procs]
         check(all(L.started(p) for p in ms), "6: three members start, one from the host's words")
@@ -372,6 +389,34 @@ def main():
               "8: the factory key is not given again, and no scope was opened for it")
         aj.send(L.cmd(L.LEAVE, (12, e8.scope)))
         check(aj.wait_for(r"key-forget scope=%s held=0" % e8.tag, timeout=15) is not None, "8: leaving closes its gate")
+        # 12. A join's grant ends with its gate (B25; keys.md 7) ----------------------
+        # The join with the passphrase names an address where no host answers, so the terms
+        # never come and the grant for the one factory key stays unasked. The person locks
+        # signing: every gate closes while the lobby stays (a leave would close the slot, and
+        # its grant with it). Once the gate has closed, the key port gives that lobby's
+        # factory key to no one, to a later ask of the node or of anyone.
+        dead = socket.socket()
+        dead.bind((socket.gethostbyname("localhost"), 0))
+        dead_addr = "%s:%d" % dead.getsockname()
+        dead.close()
+        e12 = L.Terms(w6.hkey, 611)
+        aj.send(L.cmd(L.JOIN, (12, e12.scope), (14, bytes.fromhex(w6.hkey)),
+                      (16, dead_addr.encode()), (24, b"\x01"),
+                      (26, L.th("gazpacho/terms/current", e12.current))))
+        so12 = aj.wait_for(r"slot-opened scope=%s .*role=member index=(\d+)" % e12.tag, timeout=15)
+        i12 = int(so12.group(1)) if so12 else -1
+        check(i12 > 0 and aj.wait_for(r"key-join-granted scope=%s index=%d held=1" % (e12.tag, i12), timeout=10) is not None,
+              "12: a join with the passphrase to a host that never answers: its slot (index %d) holds the grant" % i12)
+        mk = aj.mark()
+        aj.send(L.cmd(SIGNING_LOCK))
+        check(aj.wait_for(r"key-forget scope=%s held=0" % e12.tag, timeout=15, start=mk) is not None and
+              aj.find(r"slot-closed scope=%s" % e12.tag)[0] is None,
+              "12: locking signing closes its gate, the grant still unasked and the lobby still there")
+        check(i12 > 0 and key_secret(i12 + 1) == "0" and aj.count(r"key-join-grant-used") == 1,
+              "12: after the gate closed, that lobby's factory key is given to no one (the grant went with the gate)")
+        mk = aj.mark()
+        aj.send(L.cmd(L.LEAVE, (12, e12.scope)))
+        check(aj.wait_for(r"slot-closed scope=%s" % e12.tag, timeout=15, start=mk) is not None, "12: it leaves")
         # 9. A restart inside a command with an open scope ----------------------
         e9 = L.Terms(w6.hkey, 606)
         w6.open(h6, e9)
@@ -399,6 +444,11 @@ def main():
         check(i9 > 0 and got9 is not None and got9.group(1) == "0",
               "9: after the restart the slot's factory key is given to no one")
         check(rj.count(r"lobby scope=%s role=member .*ready=1" % e9.tag) == 0, "9: and the failed ready counted for nothing")
+        # The host ends the lobbies of steps 7 to 9: a host that funds holds an exit slot for every open
+        # hosted lobby (D33, GZ_NODE_EXIT_SLOTS), and steps 10 and 11 open three more.
+        for t in (e7, e8, e9):
+            h6.send(L.cmd(L.CANCEL, (12, t.scope)))
+            check(L.closed(h6, t, 6, timeout=10) is not None, "9: the host cancels lobby %s, its step done" % t.tag)
         # 10. Forged slot_opened records (indexes of 2^31 or more) ----------------
         def forged(name, port_tag, value):
             t = L.Terms(w6.hkey, port_tag)

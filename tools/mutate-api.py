@@ -23,6 +23,8 @@ import subprocess
 import sys
 import tempfile
 import time
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
+import mutant_lists  # noqa: E402
 
 TARGETS = ["test_api_json", "test_api_status", "test_api_server", "test_api_peer", "gz-api-fake",
            "fuzz_api_http", "fuzz_api_json"]
@@ -42,16 +44,15 @@ def unescape(text):
 
 def load(src):
     mutants = []
-    with open(os.path.join(src, "tests", "api", "mutants.txt"), encoding="utf-8") as f:
-        for line in f:
-            line = line.rstrip("\n")
-            if not line or line.startswith("#"):
-                continue
-            parts = line.split("\t")
-            if len(parts) < 4:
-                raise SystemExit("bad mutant line: " + line)
-            nth = int(parts[4]) if len(parts) > 4 else 0
-            mutants.append((parts[0], parts[1], unescape(parts[2]), unescape(parts[3]), nth))
+    for where, line in mutant_lists.lines(os.path.join(src, "tests", "api", "mutants.txt")):
+        line = line.rstrip("\n")
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) < 4:
+            raise SystemExit("%s: bad mutant line: %s" % (where, line))
+        nth = int(parts[4]) if len(parts) > 4 else 0
+        mutants.append((parts[0], parts[1], unescape(parts[2]), unescape(parts[3]), nth))
     return mutants
 
 

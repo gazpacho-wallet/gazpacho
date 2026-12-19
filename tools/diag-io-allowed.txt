@@ -137,6 +137,7 @@ program/journal_standin.c	rename	test-only
 program/journal_standin.c	unlink	test-only
 program/journal_standin.c	write	test-only
 program/keys_standin.c	fwrite	test-only
+program/lwatch.c	read	pending-6.3
 program/main.c	clock_gettime	B20
 program/main.c	fwrite	log
 program/main.c	open	test-only
@@ -146,6 +147,13 @@ program/options.c	clock_gettime	B20
 program/options.c	fwrite	log
 program/options.c	getrandom	B5
 program/pchain.c	fwrite	log
+program/pfile.c	fsync	pending-6.3
+program/pfile.c	ftruncate	pending-6.3
+program/pfile.c	open	pending-6.3
+program/pfile.c	read	pending-6.3
+program/pfile.c	rename	pending-6.3
+program/pfile.c	unlink	pending-6.3
+program/pfile.c	write	pending-6.3
 program/secrets_test.c	write	test-only
 program/store_journal.c	clock_gettime	pending-6.3
 program/store_journal.c	gz_journal_os_posix	pending-6.3

@@ -43,11 +43,15 @@ typedef enum {
                                    confirmation deeper than it follows). Its answer, so it
                                    does not hold back TIP_SYNCED; it is not asked again
                                    until set again (action.h, WATCHES, SYNCED). Step P4.5 */
-    GZ_CHAIN_WATCH_PENDING      /* a watch whose answer has been put off for some passes (a
+    GZ_CHAIN_WATCH_PENDING,     /* a watch whose answer has been put off for some passes (a
                                    confirmation still being linked, an answer too large to
                                    fetch): TIP_SYNCED no longer waits for it; its own
                                    factory waits until its WATCH_SYNCED (action.h, WATCHES,
                                    SYNCED). Step P4.5 */
+    GZ_CHAIN_OUTPOINT_UNSPENT   /* a watched outpoint reported spent, by `txid`, is no longer
+                                   spent anywhere the view sees (its spender left the chain
+                                   and every mempool, as after a reorganisation that left it
+                                   not final; action.h, WATCHES). Review rev2nd191 F1 */
 } gz_chain_kind_t;
 
 /* Outcome of a broadcast (GZ_CHAIN_BROADCAST_RESULT). Advice only: never

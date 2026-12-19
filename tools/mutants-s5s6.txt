@@ -104,7 +104,20 @@ b_floor_trusted	ports/storage/journal.c	    if (sealed_rule) floor = 0;	    (voi
 # --- run 21
 precount_skipped	program/store_unlock.c	        precount(w, job, k) != 0)	        0 && precount(w, job, k) != 0)
 r21_floor_not_carried	program/store_journal.c	        if (floor > counter && gz_sc_counter_write(	        if (0 && gz_sc_counter_write(
-attempts_cap_removed	ports/storage/crypto/sc_misc.c	    if (a->blocked_until_s > sat_add(now_s, STRICT_S))	    if (0)
+attempts_cap_removed	ports/storage/crypto/sc_misc.c	    if (a->blocked_until_s > sat_add(now_s, STRICT_END_S))	    if (0)
 # --- review A of PR 54, M-2
 node_mem_not_wiped	program/executor.c	    if (ex->node) OPENSSL_cleanse(ex->node, gz_node_size());	    (void)0;
 sign_mem_not_wiped	program/executor.c	    if (ex->sign_mem) OPENSSL_cleanse(ex->sign_mem, gz_node_sign_size());	    (void)0;
+# --- program/store_unlock.c: the delay from the clock in ms (2026-12-15, found in PR 262)
+rearm_whole_second	program/store_unlock.c	    gz_sc_attempts_rearm_ms(&a, ms(now_ms));	    gz_sc_attempts_rearm_ms(&a, secs(now_ms) * 1000u);
+# --- Triage, 2026-12-18, of the survivors of the nightly mutation run of 2026-12-16:
+#   equivalent in the program: wrong_not_counted and wrong_not_counted_check.
+#     Both are on gzp_wallet_finish's path for a wrong passphrase that was not
+#     counted before its check (k->precounted == 0). gzp_wallet_begin counts
+#     every UNLOCK, START_AS_RESTORE, CHECK, REVEAL and WORDS_CHECK durably
+#     before the check (precount), or refuses it there (BUSY or
+#     STORAGE_FAILED, never WRONG), unless READ_ONLY_UNLOCK(w), which is 0
+#     outside GZP_TEST_BUILD: the release program never takes these branches,
+#     and its wrong passphrases are counted by precount (precount_skipped is
+#     killed by program_unlock). Only gazpacho-test's --test-dump-journal
+#     (keys_only) reaches them, a reading tool of the tests.

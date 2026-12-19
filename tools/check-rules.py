@@ -186,6 +186,12 @@ ENG = ("| Engine | Area | Scope | From | To | Explained |\n|---|---|---|---|---|
        "| tree | 0x0002 | factory | 100 | 299 | no |\n\n")
 
 
+PROFILED = (ENG + "| Gate | Profile | Value | Spec |\n|---|---|---|---|\n| `tree.g` | `p1` | 1 | `x.md` |\n"
+            "| `tree.g` | `p2` | 2 | `x.md` |\n\n" + HDR +
+            "| 100 | `tree.a` | both | `x.md` 1 | refused | — | — | `tree.g` (p1) | — | unit `t1` | 0.1 | — |\n"
+            "| 199 | `tree.g` | both | `x.md` 1 | passed | — | `ran:count`, `profile:enum` | — | — | unit `t1` | 0.1 | — |\n")
+
+
 def registry(rows):
     return ENG + HDR + "\n".join(ROW.format(no=n, name=nm, ret=rt) for n, nm, rt in rows) + "\n"
 
@@ -219,6 +225,13 @@ def self_test():
         ("byte argument", registry([(100, "tree.a", "—")]).replace("| refused | — | — |", "| refused | — | `k:bytes` |", 1),
          "argument kind"),
         ("no reach", registry([(100, "tree.a", "—")]).replace("unit `t1`", "—"), "no reach"),
+        ("profile not of the gate", PROFILED.replace("`tree.g` (p1)", "`tree.g` (p9)"), "not a profile"),
+        ("check of a profiled gate without profiles", PROFILED.replace("`tree.g` (p1)", "`tree.g`"), "names its profiles"),
+        ("profiles of a gate without them", PROFILED.replace("| `tree.g` | `p1` | 1 | `x.md` |\n", "").replace("| `tree.g` | `p2` | 2 | `x.md` |\n", ""), "has no profiles"),
+        ("profiled gate without profile:enum", PROFILED.replace("`ran:count`, `profile:enum`", "`ran:count`"),
+         "profile:enum"),
+        ("profile value twice", PROFILED.replace("| `p2` | 1 |", "| `p2` | 2 |").replace("| `p1` | 1 |", "| `p1` | 2 |"),
+         "twice"),
     ]:
         try:
             gen.parse_registry(text)
@@ -228,6 +241,11 @@ def self_test():
             if want not in str(e):
                 failures += 1
                 print("self-test FAIL: %s: %s" % (label, e))
+    # A gate with profiles: registered per profile, membership per rule.
+    _, prow = gen.parse_registry(PROFILED)
+    if [r["name"] for r in gen.gate_members(prow, "tree.g", "p1")] != ["tree.a"] or gen.gate_members(prow, "tree.g", "p2"):
+        failures += 1
+        print("self-test FAIL: per-profile gate members")
     # Tags and reach, in a scratch tree.
     with tempfile.TemporaryDirectory() as d:
         os.makedirs(os.path.join(d, "spec"))

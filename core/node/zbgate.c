@@ -1,0 +1,130 @@
+/* The zero-balance gate on the composite's path (spec/safety-rule.md 12;
+ * core/tree's gz_tree_profile and gz_tree_zb_decide).
+ *
+ * Every change to what a member is owed in a factory (the channel's opening
+ * split, an HTLC added, a fee credit, a rotation, a splice or swap-in, a
+ * close paying more than 0) MUST be put to gz_c_zb_credit first, and is
+ * made only on GZ_ZB_OK. The channel part (chanpart.c, C513) calls this at
+ * the open and at every start, and through the engine's gate at every update
+ * that would credit the member; its INTERIM test, channel_interim_zero_balance,
+ * is required by tools/check-zero-balance-gate.py.
+ *
+ * THE PROFILE IS DERIVED EACH TIME from the tree the member holds: the
+ * signing engine's items for the factory's round (the unsigned bytes it
+ * signed, with their signers), which a start or a restore rebuilds from the
+ * saved round_propose. No flag, slice, saved profile or word of the host is
+ * read, so after a restore the profile is derived again from what is held.
+ * A round not held (left memory, another state, the work space busy) gives
+ * UNKNOWN, which the gate refuses: it fails closed.
+ *
+ * Design 2 (B9-2; docs/notes/d2-open.md 3.2; M-6): a held design-2 round's
+ * items are split by the tree's size by the rules (gz_sg_d2_held): items 0
+ * to n_nodes - 1 are the tree, the rest its payouts (G1), which go to core
+ * /tree's verifier gz_tree_held_d2_payouts with the member's own payout
+ * script. A design-2 round whose items cannot be split so answers UNKNOWN.
+ * The B0-3 gate condition (safety-rule.md 12, "The gate in code"; terms.md
+ * D-b03spec-8) is kept as a separate check on the answer: DESIGN2 stands
+ * only while the member holds, fully signed, the kickoff payout of its own
+ * leaf (#215; exit.md 3.1). It is asked of every design-2 factory, whatever
+ * its spare rule (record 52; rule 1 since B0-3, rule 0 for a factory saved
+ * before it): the stricter reading credits no factory without the payout. */
+#include "internal.h"
+#include <string.h>
+
+/* The round that holds factory `funding` of lobby `scope` for this member,
+ * signed by it: Complete (acked) or Live. Two such rounds (one funding
+ * output, two trees) give none: which tree is the factory's is not for the
+ * slot order to say, so the gate refuses. */
+static const gz_sign_round_t *zb_round(const gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding)
+{
+    const gz_sign_round_t *found = NULL;
+    for (size_t i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
+        const gz_sign_round_t *r = &c->sign->rounds[i];
+        if (r->state != GZ_SIGN_ROUND_COMPLETE && r->state != GZ_SIGN_ROUND_LIVE) continue;
+        if (memcmp(r->def.outer_digest, scope, 32) != 0) continue;
+        if (memcmp(r->def.funding_txid, funding->txid, 32) != 0 || r->def.funding_vout != funding->vout) continue;
+        if (found) return NULL;
+        found = r;
+    }
+    return found;
+}
+
+/* The held tree as core/tree reads it: per item its bytes, their txid and
+ * its signers, which must be the host then a run of members (core/tree finds
+ * each node's parent from the bytes, and refuses a run outside the members).
+ * 0 if the items cannot be such a tree. */
+static int zb_held_tree(const gz_sign_def_t *d, size_t n_nodes, gz_tree_t *t)
+{
+    memset(t, 0, sizeof *t);
+    if (d->n_items > GZ_NODE_MAX_TREE || n_nodes > d->n_items ||
+        d->n_participants > GZ_SIGN_MAX_PARTICIPANTS)
+        return 0;
+    t->n_members = (uint32_t)d->n_participants - 1u;
+    t->n_nodes = (uint16_t)n_nodes;
+    for (uint16_t i = 0; i < n_nodes; i++) {
+        const gz_sign_item_t *it = &d->items[i];
+        gz_tree_node_t *n = &t->node[i];
+        if (it->tx_len > GZ_TREE_MAX_TX || it->n_signers > GZ_SIGN_MAX_SIGNERS || it->signers[0] != 0) return 0;
+        for (uint8_t k = 2; k < it->n_signers; k++)
+            if (it->signers[k] != it->signers[1] + k - 1u) return 0;
+        n->first = (uint16_t)(it->signers[1] - 1u);
+        n->count = (uint16_t)(it->n_signers - 1u);
+        n->tx_len = it->tx_len;
+        memcpy(n->tx, gz_sign_item_tx(d, i), it->tx_len);
+        gz_tx_txid(n->tx, n->tx_len, n->txid);
+    }
+    return 1;
+}
+
+/* The B0-3 gate condition (safety-rule.md 12): after the held set passed (c->sg_d2's rebuild, t2 and ps2),
+ * the member's own leaf's kickoff payout is among the payouts and its final signature is held. 1 if so. */
+static int zb_kickoff_held(const gz_node_t *c, const gz_sign_round_t *r, size_t n_nodes)
+{
+    const sg_d2_t *d = c->sg_d2;
+    uint32_t own = (uint32_t)r->me - 1u;
+    for (uint16_t l = 0; l < d->t2.n_nodes; l++) {
+        const gz_tree_node_t *leaf = &d->t2.node[l];
+        if (leaf->kind != GZ_NODE_LEAF_STATE || leaf->first != own || leaf->count != 1 || leaf->parent < 0) continue;
+        for (uint16_t j = 0; j < d->ps2.n; j++) {
+            const gz_payout_t *q = &d->ps2.p[j];
+            if (q->kind != GZ_PAYOUT_TREE || q->node != leaf->parent || q->vout != leaf->parent_vout) continue;
+            return q->first == own && q->count == 1 && n_nodes + j < r->def.n_items && r->have_final[n_nodes + j];
+        }
+        return 0;
+    }
+    return 0;
+}
+
+gz_zb_t gz_c_zb_credit(gz_node_t *c, const uint8_t scope[32], const gz_outpoint_t *funding, uint64_t owed_held,
+                       uint64_t owed_new, gz_tree_profile_t *profile)
+{
+    gz_tree_profile_t p = GZ_PROFILE_UNKNOWN;
+    const gz_sign_round_t *r;
+    gz_tree_profile_in_t in;
+    /* sign_on: the engine and its work space are set (signslot.c) */
+    size_t n_nodes = 0;
+    int d2 = 0;
+    if (c && scope && funding && !c->cfg.host && c->sign_on && c->cfg.tree_crypto && !c->busy[ENG_SIGN] &&
+        (r = zb_round(c, scope, funding)) != NULL &&
+        (!r->def.design2 || (d2 = gz_sg_d2_held(c, r, &n_nodes)) != 0) &&               /* RULE-NODE:ZB_D2_SPLIT */
+        zb_held_tree(&r->def, d2 ? n_nodes : r->def.n_items, c->sg_tree)) {
+        memset(&in, 0, sizeof in);
+        in.t = c->sg_tree;
+        in.participants = r->def.participants;
+        in.n_participants = r->def.n_participants;
+        in.funding_txid = r->def.funding_txid;
+        in.funding_vout = r->def.funding_vout;
+        in.end_height = r->def.end_height;
+        in.lstock_csv = GZ_TREE_LSTOCK_DEFAULT;   /* Slice 1's, both sides (signslot.c sg_conditions) */
+        in.crypto = (const gz_tree_crypto_t *)c->cfg.tree_crypto;
+        if (d2) {   /* the payouts after the tree's items, to the held set's verifier */
+            in.n_payouts = r->def.n_items - n_nodes;
+            in.design2_payouts = gz_tree_held_d2_payouts;
+            in.design2_ctx = &c->sg_d2->held;
+        }
+        p = gz_tree_profile(&in);
+        if (p == GZ_PROFILE_DESIGN2 && (!d2 || !zb_kickoff_held(c, r, n_nodes))) p = GZ_PROFILE_UNKNOWN;   /* RULE-NODE:ZB_B03_KICKOFF */
+    }
+    if (profile) *profile = p;
+    return gz_tree_zb_decide(p, owed_held, owed_new);
+}

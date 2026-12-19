@@ -59,7 +59,7 @@ runs:
         if [ "$EVENT" = push ] || [ "$EVENT" = schedule ]; then save=true; else save=false; fi
         { echo "caches=$caches"; echo "save=$save"; } >> "$GITHUB_OUTPUT"
         if [ "$caches" = true ]; then extra=ccache; else extra=; fi
-        sudo apt-get update && sudo apt-get install -y $PKGS $extra
+        sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install -y $PKGS $extra
         # The compiler goes to every later step, as the job-level CC did.
         if [ "$COMPILER" != gcc ]; then echo "CC=$COMPILER" >> "$GITHUB_ENV"; fi
         if [ "$caches" = true ]; then
