@@ -373,9 +373,26 @@ void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uin
         rate_text(x[0].feerate, rt);
         sats_text(x[0].leaf_sat, a);
         sats_text(x[0].leaf_pinned_sat, b);
-        snprintf(text, sizeof text, "If the host leaves your part of the factory alone until the end date, collecting your "
-                 "money could cost you about %s sats in fees at %s sat/vB, taken from your payout (up to %s if someone "
-                 "deliberately delays it).", a, rt, b);
+        if (form == GZ_TREE_LEAF_FORM_SOLO) {
+            /* exit.md 6.4a rule (iv): by itself the wallet never pays more than o(r) and a quarter of the
+             * payout; a delay is waited out at no cost to the balance, or ended by the person's choice for
+             * at most that quarter (the channel payout pays the member the channel output, channel_sat) */
+            sats_text(x[0].room_sat / 4, c);
+            if (x[0].leaf_pinned_sat <= x[0].room_sat / 4)
+                snprintf(text, sizeof text, "If the host leaves your part of the factory alone until the end date, "
+                         "collecting your money could cost you about %s sats in fees at %s sat/vB, taken from your payout. "
+                         "If someone deliberately delays it, you can wait at no cost to your balance, or choose to end the "
+                         "delay for up to %s sats; you may pay at most %s sats (a quarter of your payout).", a, rt, b, c);
+            else
+                snprintf(text, sizeof text, "If the host leaves your part of the factory alone until the end date, "
+                         "collecting your money could cost you about %s sats in fees at %s sat/vB, taken from your payout. "
+                         "If someone deliberately delays it, ending the delay could cost up to %s sats, more than the %s "
+                         "sats (a quarter of your payout) you may pay, so your payout waits for fees to fall, at no cost "
+                         "to your balance.", a, rt, b, c);
+        } else
+            snprintf(text, sizeof text, "If the host leaves your part of the factory alone until the end date, collecting "
+                     "your money could cost you about %s sats in fees at %s sat/vB, taken from your payout (up to %s if "
+                     "someone deliberately delays it).", a, rt, b);
         gz_jw_str(w, text);
         sats_text(x[0].factory_sat, a);
         snprintf(text, sizeof text, "If you alone have to push the shared levels above you, up to %s sats.", a);

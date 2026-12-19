@@ -147,8 +147,10 @@ int main(void)
         static const int64_t solo_shared[3] = {0, 3235, 17795}, solo_leave[3] = {137, 10206, 52566};
         CHECK(num(e, "at_end_date_sat") == 2337 && num(e, "leave_alone_sat") == 5526 && num(e, "worst_sat") == 5526);
         CHECK(num(e, "depth") == 2 && num(e, "host_prepaid_sat") == 34);
-        CHECK(num(e, "at_end_date_pinned_sat") == 11337 && num(e, "leave_alone_pinned_sat") == 23526);
-        CHECK(num(e, "end_date_own_leaf_sat") == 2337 && num(e, "end_date_own_leaf_pinned_sat") == 11337);
+        /* the worst pin at the end date is the host's commitment competing for the channel output
+         * (exit.md 6.4a step 3; D-solo5-5): 15,631 at 10 sat/vB, never the P2A pin's 11,337 */
+        CHECK(num(e, "at_end_date_pinned_sat") == 15631 && num(e, "leave_alone_pinned_sat") == 23526);
+        CHECK(num(e, "end_date_own_leaf_sat") == 2337 && num(e, "end_date_own_leaf_pinned_sat") == 15631);
         CHECK(num(e, "end_date_shared_sat") == 3235 && num(e, "shared_members") == 4);
         CHECK(num(e, "leave_now_sat") == 10206 && num(e, "leave_now_pinned_sat") == 28206);
         CHECK(num(e, "receiving_room_sat") == 100000 && num(e, "receiving_room_with_reserve_sat") == 97663);
@@ -163,10 +165,27 @@ int main(void)
         CHECK(pl && pl->type == GZ_JSON_ARR && pl->len == 5);
         if (pl && pl->len == 5) {
             CHECK(strstr(pl->child->s, "about 2,337 sats in fees at 10 sat/vB, taken from your payout") != NULL);
-            CHECK(strstr(pl->child->s, "up to 11,337") != NULL);
+            /* rule (iv) (exit.md 6.4a): a delay is waited out at no cost to the balance, or ended by the
+             * person's choice, for at most a quarter of the payout (25,000 here) */
+            CHECK(strstr(pl->child->s, "11,337") == NULL);
+            CHECK(strstr(pl->child->s, "If someone deliberately delays it, you can wait at no cost to your balance, "
+                                       "or choose to end the delay for up to 15,631 sats") != NULL);
+            CHECK(strstr(pl->child->s, "you may pay at most 25,000 sats (a quarter of your payout)") != NULL);
             CHECK(strstr(pl->child->next->s, "up to 3,235 sats") != NULL);
             CHECK(strstr(pl->child->next->next->s, "about 10,206 sats at 10 sat/vB, up to 28,206") != NULL);
         }
+    }
+    /* At 50 sat/vB the commitment's pin (77,271) is above a quarter of the payout: the person cannot
+     * end the delay, and the sentence says the payout waits instead of offering it. */
+    e = write_cost_form(&doc, &w, &t, 50000, 0, GZ_TREE_LEAF_FORM_SOLO, 1);
+    CHECK(e && num(e, "at_end_date_pinned_sat") == 77271 && num(e, "end_date_own_leaf_pinned_sat") == 77271);
+    pl = e ? gz_json_get(e, "plain") : NULL;
+    CHECK(pl && pl->type == GZ_JSON_ARR && pl->len == 5);
+    if (pl && pl->len == 5) {
+        CHECK(strstr(pl->child->s, "about 11,737 sats in fees at 50 sat/vB") != NULL);
+        CHECK(strstr(pl->child->s, "If someone deliberately delays it, ending the delay could cost up to 77,271 sats, "
+                                   "more than the 25,000 sats (a quarter of your payout) you may pay, so your payout "
+                                   "waits for fees to fall, at no cost to your balance.") != NULL);
     }
     /* A list row for a solo factory: the old object only, with 5.10a's figures. */
     e = write_cost_form(&doc, &w, &t, 10000, 0, GZ_TREE_LEAF_FORM_SOLO, 0);

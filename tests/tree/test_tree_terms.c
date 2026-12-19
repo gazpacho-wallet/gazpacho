@@ -1263,10 +1263,34 @@ static void test_exit_cost_solo(void)
     CHECK(gz_exit_cost(&t, 10000, &p) && p.at_end_date_sat == 2763 + 2337 && p.leave_alone_sat == 10626);
     /* and 5.10's steps keep no anchor-only exemption: 3 x 261 + 222 at 1 sat/vB (5.10a's solo path is 0 there) */
     CHECK(gz_exit_cost(&t, 1000, &p) && p.leave_alone_sat == 3 * 261 + 222 && p.at_end_date_sat == 261 + 222);
-    /* the pins beside them (exit.md 5.10's worst pin, [DEVIATION] D-solo5-2): a stranger's P2A pin
-     * on the 124-vB channel payout (11,337 at 10 sat/vB) and on each 167-vB tree step (11,763) */
+    /* the pins beside them (exit.md 5.10's worst pin, D-solo5-2, D-solo5-5): at the channel output the
+     * host's commitment competes for the payout (exit.md 6.4a step 3). Its worst case is V_cm(8), the
+     * commitment with every payment output 7.5 allows (197 + 43 x 8 = 541 vB), held just below r with
+     * TRUC's 1,000-vB child; the channel payout and its own 111-vB child replace that package at the
+     * 1 sat/vB incremental relay fee, less the payout's 13 sat prepaid at R:
+     * 15,409 + 235 - 13 = 15,631 at 10 sat/vB (11,337 for a stranger's P2A pin alone; 12,191 against
+     * V_cm(0)). Each 167-vB tree step keeps its P2A pin (11,763). */
     CHECK(gz_exit_cost_form(&t, 10000, GZ_TREE_LEAF_FORM_SOLO, &e));
-    CHECK(e.at_end_date_pinned_sat == 11337 && e.leave_alone_pinned_sat == 2 * 11763);
+    CHECK(e.at_end_date_pinned_sat == 15631 && e.leave_alone_pinned_sat == 2 * 11763);
+    {
+        static const uint64_t want_cp[4] = {1762, 15631, 77271, 308421};
+        for (i = 0; i < 4; i++) {
+            uint64_t cp = gz_exit_cost_channel_pinned(100, rates[i]);
+            CHECK(cp == want_cp[i]);
+            CHECK(cp >= gz_exit_cost_leaf(100, rates[i]));                  /* never below the unpinned C_E */
+            CHECK(cp >= gz_exit_step_cost(100, rates[i], 124, 1));          /* nor below the stranger's P2A pin */
+            CHECK(cp >= gz_exit_cost_leaf_pinned(100, rates[i]));           /* nor below the leaf pair's own worst pin */
+            CHECK(gz_exit_cost_form(&t, rates[i], GZ_TREE_LEAF_FORM_SOLO, &e) && e.at_end_date_pinned_sat == cp);
+        }
+        /* the commitment with no payment output would give less: the figure is V_cm(8)'s */
+        CHECK(gz_exit_cost_channel_pinned(100, 10000) > 12191);
+        /* the payout's own rate reaches r: nothing to pin, C_E itself (0 at R = 100 sat/vB; 1,332 at R = r = 12) */
+        CHECK(gz_exit_cost_channel_pinned(100000, 10000) == 0);
+        CHECK(gz_exit_cost_channel_pinned(12000, 12000) == 1332 && gz_exit_cost_leaf(12000, 12000) == 1332);
+        /* the boundary: 13 sat over 124 vB reaches 0.104 sat/vB but not 0.105, where the commitment's
+         * package (1,541 vB) is pinned: 162 - 1 + 235 - 13 = 383 */
+        CHECK(gz_exit_cost_channel_pinned(100, 104) == 0 && gz_exit_cost_channel_pinned(100, 105) == 383);
+    }
     /* where R reaches r nothing is pinned: the pinned figure is the unpinned one */
     t.tree_feerate = 100000;
     CHECK(gz_exit_cost_form(&t, 10000, GZ_TREE_LEAF_FORM_SOLO, &e) && e.at_end_date_pinned_sat == 0 && e.leave_alone_pinned_sat == 0);
@@ -1304,10 +1328,13 @@ static void test_exit_cost_solo(void)
         CHECK(x[i].room_sat == 100000 && x[i].room_with_reserve_sat == 100000 - want_ce[i]);  /* the reserve stays C_leaf */
         CHECK(x[i].leave_now_sat == want_path[i] + gz_exit_cost_commitment(100, rates[i]));
     }
-    /* the pins: the channel payout's P2A pin (no leaf transaction for the host to pin), and every tree step pinned */
-    CHECK(x[1].leaf_pinned_sat == 11337 && x[1].leave_now_pinned_sat == 2 * 11763 + 3310 + 1370);
-    CHECK(x[0].leaf_pinned_sat == 1221);
-    for (i = 0; i < 4; i++) CHECK(x[i].leaf_pinned_sat >= x[i].leaf_sat && x[i].leave_now_pinned_sat >= x[i].leave_now_sat);
+    /* the pins: the host's commitment at the channel output (D-solo5-5), and every tree step pinned */
+    CHECK(x[1].leaf_pinned_sat == 15631 && x[1].leave_now_pinned_sat == 2 * 11763 + 3310 + 1370);
+    CHECK(x[0].leaf_pinned_sat == 1762 && x[2].leaf_pinned_sat == 77271 && x[3].leaf_pinned_sat == 308421);
+    for (i = 0; i < 4; i++) {
+        CHECK(x[i].leaf_pinned_sat >= x[i].leaf_sat && x[i].leave_now_pinned_sat >= x[i].leave_now_sat);
+        CHECK(x[i].leaf_pinned_sat == gz_exit_cost_channel_pinned(100, rates[i]));
+    }
     /* where R reaches r: no pin, and the pinned figures are the unpinned ones */
     t.tree_feerate = 100000;
     CHECK(gz_exit_cost_rates_form(&t, 0, rates + 1, 1, GZ_TREE_LEAF_FORM_SOLO, tree, ps, x, &used));

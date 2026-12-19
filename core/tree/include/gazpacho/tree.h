@@ -1295,6 +1295,8 @@ gz_payout_err_t gz_payout_tx(const gz_payouts_t *ps, const gz_payout_t *p, const
 #define GZ_EXIT_COST_COMMIT_WC_VB     169  /* V_wc */
 #define GZ_EXIT_COST_COMMIT_ANCHOR    330  /* the member-keyed anchor */
 #define GZ_EXIT_COST_SWEEP_VB         137  /* V_sw */
+#define GZ_EXIT_COST_COMMIT_HTLC_VB   43   /* channel.md 6.4: V_cm(k) = 197 + 43·k */
+#define GZ_EXIT_COST_COMMIT_MAX_HTLC  8    /* channel.md 7.5: at most 4 + 4 payment outputs per commitment */
 #define GZ_EXIT_COST_FIXED_RATES      3    /* 1, 10 and 50 sat/vB, the decision's columns */
 /* The i-th fixed rate in sat/kvB (0: 1,000, 1: 10,000, 2: 50,000), 0 past the
  * last. A function, not an exported table: the core holds no data object
@@ -1312,6 +1314,14 @@ uint64_t gz_exit_cost_leaf(uint64_t R, uint64_t r);
  * which the kickoff payout's package must replace at Core 29's incremental
  * rate (11,680); C_leaf itself when the payout's own rate reaches r. */
 uint64_t gz_exit_cost_leaf_pinned(uint64_t R, uint64_t r);
+/* The solo tree's C_E worst pin (exit.md 5.10a, 6.4a step 3; D-solo5-5), shown
+ * beside it: the larger of a stranger's P2A pin on the 124-vB channel payout
+ * and the host's commitment competing for the channel output, at its largest
+ * (V_cm(8) = 541 vB, every payment output channel.md 7.5 allows) held just
+ * below r with a 1,000-vB child, which the payout's package must replace at
+ * the 1 sat/vB incremental relay fee (15,631 at T1-4, 10 sat/vB); C_E itself
+ * when the payout's own rate reaches r. */
+uint64_t gz_exit_cost_channel_pinned(uint64_t R, uint64_t r);
 /* channel.md 6.4: C_commit(r, 0) + C_sweep(r), with f_cm at R. */
 uint64_t gz_exit_cost_commitment(uint64_t R, uint64_t r);
 

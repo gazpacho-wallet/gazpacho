@@ -145,7 +145,7 @@ int gz_exit_cost_form(const gz_terms_outer_t *o, uint64_t r, uint8_t form, gz_ex
     if (form == GZ_TREE_LEAF_FORM_SOLO) {
         /* exit.md 5.10a: the channel payout alone (124 vB), paid from the payout itself */
         out->at_end_date_sat = gz_exit_cost_bump(R, r, gz_tree_vsize(1));
-        out->at_end_date_pinned_sat = gz_exit_step_cost(R, r, gz_tree_vsize(1), 1);
+        out->at_end_date_pinned_sat = gz_exit_cost_channel_pinned(R, r);   /* the host's commitment competes (D-solo5-5) */
         return 1;
     }
     /* D2-5: the leaf transaction (two outputs and the anchor) and the channel payout (one). */
@@ -201,6 +201,23 @@ uint64_t gz_exit_cost_leaf_pinned(uint64_t R, uint64_t r)
     host = ceil_k(r, (uint64_t)v2 + GZ_EXIT_COST_PIN_VB);
     host = host > 0 ? host - 1 : 0;
     host += ceil_k(GZ_EXIT_COST_RELAY_INCR_29, (uint64_t)v1 + GZ_EXIT_COST_CHILD_VB);
+    host = host > f1 ? host - f1 : 0;
+    if (p2a > c) c = p2a;
+    return host > c ? host : c;
+}
+
+uint64_t gz_exit_cost_channel_pinned(uint64_t R, uint64_t r)
+{
+    uint32_t v1 = gz_tree_vsize(1);
+    uint64_t c = gz_exit_cost_leaf(R, r), p2a, host, f1 = ceil_k(R, v1);
+    if (f1 * 1000 >= r * v1) return c;                      /* the payout's own rate reaches r: nothing to pin */
+    p2a = gz_exit_step_cost(R, r, v1, 1);
+    /* the host's commitment, at its largest, and a 1,000-vB child just below r, replaced by the channel
+     * payout and its own child at the 1 sat/vB incremental relay fee (Core 28.x and 29.0) */
+    host = ceil_k(r, (uint64_t)GZ_EXIT_COST_COMMIT_VB + GZ_EXIT_COST_COMMIT_HTLC_VB * GZ_EXIT_COST_COMMIT_MAX_HTLC +
+                         GZ_EXIT_COST_PIN_VB);
+    host = host > 0 ? host - 1 : 0;
+    host += ceil_k(GZ_EXIT_COST_INCREMENTAL, (uint64_t)v1 + GZ_EXIT_COST_CHILD_VB);
     host = host > f1 ? host - f1 : 0;
     if (p2a > c) c = p2a;
     return host > c ? host : c;
@@ -296,9 +313,9 @@ int gz_exit_cost_rates_form(const gz_terms_outer_t *o, uint32_t members, const u
         r = rates[i] ? rates[i] : GZ_EXIT_PLANNING_DEFAULT;
         out[i].feerate = r;
         out[i].leaf_sat = gz_exit_cost_leaf(R, r);
-        /* the solo tree has no leaf transaction for the host to pin: a stranger's P2A pin on the
-         * channel payout only (D-solo5-2) */
-        out[i].leaf_pinned_sat = form == GZ_TREE_LEAF_FORM_SOLO ? gz_exit_step_cost(R, r, gz_tree_vsize(1), 1)
+        /* the solo tree has no leaf transaction for the host to pin, but its commitment competes for
+         * the channel output (exit.md 6.4a step 3; D-solo5-2, D-solo5-5) */
+        out[i].leaf_pinned_sat = form == GZ_TREE_LEAF_FORM_SOLO ? gz_exit_cost_channel_pinned(R, r)
                                                                 : gz_exit_cost_leaf_pinned(R, r);
         /* every state of every member: the distribution, the tree and kickoff payouts, the channel payout */
         for (j = 0; j < ps->n; j++) {
