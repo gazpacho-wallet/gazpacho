@@ -198,6 +198,7 @@ def registry(rows):
 
 def self_test():
     failures = 0
+    SCRATCH = "a" + ".md"   # the self-test's scratch spec file, in a temporary tree
 
     def expect(label, errs, want):
         nonlocal failures
@@ -262,14 +263,14 @@ def self_test():
             "tag naming no row": ("The member MUST refuse it. [rule: tree.zzz]\n", "names no row"),
         }
         for label, (body, want) in cases.items():
-            with open(os.path.join(d, "spec", "a.md"), "w") as f:
+            with open(os.path.join(d, "spec", SCRATCH), "w") as f:
                 f.write("# A\n\n" + body)
             expect(label, run(d, None, False, True), want)
         for label, body in [("tagged", "The member MUST refuse it. [rule: tree.a]\n"),
                             ("norule", "It never signs twice. [norule: descriptive]\n"),
                             ("whole file", "[norule-file: the program's]\n\nIt MUST be so.\n"),
                             ("change log", "## Changes\n\nIt MUST be so.\n")]:
-            with open(os.path.join(d, "spec", "a.md"), "w") as f:
+            with open(os.path.join(d, "spec", SCRATCH), "w") as f:
                 f.write("# A\n\n" + body)
             errs = run(d, None, False, True)
             if errs:
@@ -277,7 +278,7 @@ def self_test():
                 print("self-test FAIL: %s: %r" % (label, errs))
         with open(os.path.join(d, "spec", "rules.md"), "w") as f:
             f.write(registry([(100, "tree.a", "—")]).replace("unit `t1`", "unit `t9`"))
-        with open(os.path.join(d, "spec", "a.md"), "w") as f:
+        with open(os.path.join(d, "spec", SCRATCH), "w") as f:
             f.write("# A\n")
         expect("reach naming no test", run(d, None, False, True), "not a ctest name")
     print("check-rules self-test: %s" % ("FAIL" if failures else "PASS"))

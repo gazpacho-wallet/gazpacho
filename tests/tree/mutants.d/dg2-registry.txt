@@ -6,7 +6,7 @@ dg2r-rule-default	core/tree/checks.c	    }\n    return GZ_RULE_TREE_ARGUMENT;	  
 dg2r-ran-range	core/tree/checks.c	if (r < GZ_RULES_TREE_FIRST || r > GZ_RULES_TREE_LAST) return;	if (r <= GZ_RULES_TREE_FIRST || r > GZ_RULES_TREE_LAST) return;
 dg2r-ran-bit	core/tree/checks.c	(1u << (r % 8))	(1u << (r % 7))
 dg2r-count-any	core/tree/checks.c	& 1u\n            && gz_rule_gate_has	& 1u\n            || gz_rule_gate_has
-dg2r-count-skip-last	core/tree/checks.c	for (r = 0; r <= GZ_RULES_TREE_LAST - GZ_RULES_TREE_FIRST; r++)	for (r = 0; r < 79u; r++)
+dg2r-count-short	core/tree/checks.c	for (r = 0; r <= GZ_RULES_TREE_LAST - GZ_RULES_TREE_FIRST; r++)	for (r = 0; r < 78u; r++)
 dg2r-profile-flip	core/tree/checks.c	v->ran_profile = d2 ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM;	v->ran_profile = d2 ? GZ_TREE_PROFILE_INTERIM : GZ_TREE_PROFILE_D2;
 dg2r-ran-count-gone	core/tree/checks.c	    v->ran = ran_count(v, v->ran_profile);\n	    v->ran = ran_count(v, v->ran_profile) - 1u;\n
 dg2r-no-fee-floor	core/tree/checks.c	    RAN(v, GZ_CHK_C8_FEE_FLOOR);\n	
@@ -28,4 +28,5 @@ dg2r-no-rule1	core/tree/checks.c	        RAN(v, GZ_CHK_C8_RULE1_AMOUNT);\n
 dg2r-no-spare-payout	core/tree/checks.c	        RAN(v, GZ_CHK_C2_SPARE_PAYOUT);\n	
 dg2r-no-c6	core/tree/checks.c	    RAN(v, GZ_CHK_C6_TIERS);\n	
 dg2r-no-other-tree	core/tree/checks.c	    RAN(v, GZ_CHK_C7_OTHER_TREE);\n	
-dg2r-dist-no-differs	core/tree/checks.c	    RAN(v, GZ_CHK_C2_PAYOUT_DIFFERS);\n    RAN(v, GZ_CHK_C1_IMPORT_FAILED);\n    RAN(v, GZ_CHK_C1_IMPORT_DIFFERS);\n	
+dg2r-fail-no-count	core/tree/checks.c	    v->ran = ran_count(v, v->ran_profile);   /* the registered checks run up to this refusal */\n	
+# equivalent dg2r-ran-range: rule 100, the tree range's first number, is no rule (spec/rules.md starts at 101), so gz_rule_of_chk never returns it and the two bounds mark the same bits

@@ -916,10 +916,11 @@ typedef struct {
     /* The checks run, one bit per rule of the registry's tree range (bit
      * r - GZ_RULES_TREE_FIRST for rule r; spec/rules.md), sized from the
      * registry so any number of checks fits; the profile they ran under
-     * (GZ_TREE_PROFILE_*); and on success how many of that profile's
-     * registered checks ran: the gate tree.checks's `ran`, equal to its
-     * registered count for the profile when every one of them ran
-     * (docs/notes/diag-explain.md 5.1). Diagnostics only: no check reads them. */
+     * (GZ_TREE_PROFILE_*); and how many of that profile's registered checks
+     * ran (on a refusal, up to it): on success the gate tree.checks's `ran`,
+     * equal to its registered count for the profile when every one of them
+     * ran (docs/notes/diag-explain.md 5.1). Diagnostics only: no check reads
+     * them. */
     uint8_t ran_rules[GZ_RULES_TREE_BYTES];
     uint8_t ran_profile;
     uint32_t ran;

@@ -256,6 +256,16 @@ static int expect_at(gz_chk_t want, uint16_t reason, int line)
         ok = ok && r == gz_rule_of_chk(want) && r >= GZ_RULES_TREE_FIRST && r <= GZ_RULES_TREE_LAST && gz_rule_known(r)
              && gz_rule_wire_reason(r) == reason && (gz_rule_verdicts(r) & (1u << GZ_V_REFUSED_BIT)) != 0;
         if (want != GZ_CHK_CRYPTO && want != GZ_CHK_ARGUMENT) ok = ok && ran_has(&v, r);
+        /* `ran` counts the profile's registered checks marked so far, and
+         * only those: at most a pass's, and none before the profile is known
+         * (an argument refused first). */
+        if (v.ran_profile) {
+            unsigned q, marked = 0;
+            for (q = GZ_RULES_TREE_FIRST; q <= GZ_RULES_TREE_LAST; q++)
+                marked += ran_has(&v, (uint16_t)q) && gz_rule_gate_has(GZ_RULE_TREE_CHECKS, v.ran_profile, (uint16_t)q);
+            ok = ok && v.ran == marked && v.ran <= gz_rule_gate_registered(GZ_RULE_TREE_CHECKS, v.ran_profile);
+        } else
+            ok = ok && v.ran == 0;
     } else
         ok = ok && ran_exactly(&v, S.in.profile == GZ_TREE_PROFILE_D2 ? GZ_TREE_PROFILE_D2 : GZ_TREE_PROFILE_INTERIM);
     check_count++;
@@ -291,7 +301,12 @@ static void c8a(void)
 {
     scenario(4, 2);
     OK();
-    S.p.purpose = 0; EXPECT(GZ_CHK_C8A_PURPOSE, 9); S.p.purpose = 2; EXPECT(GZ_CHK_C8A_PURPOSE, 9); S.p.purpose = 1;
+    S.p.purpose = 0; EXPECT(GZ_CHK_C8A_PURPOSE, 9);
+    {   /* refused at the first check: two registered checks marked (C8a purpose and version) */
+        gz_tree_verdict_t v = run();
+        CHECK(v.ran == 2u && v.ran_profile == GZ_TREE_PROFILE_INTERIM);
+    }
+    S.p.purpose = 2; EXPECT(GZ_CHK_C8A_PURPOSE, 9); S.p.purpose = 1;
     S.p.terms_version = 0; EXPECT(GZ_CHK_C8A_VERSION, 9); S.p.terms_version = 2; EXPECT(GZ_CHK_C8A_VERSION, 9); S.p.terms_version = 1;
     S.in.ready_version = 2; EXPECT(GZ_CHK_C8A_VERSION, 9); S.in.ready_version = 1;
     S.p.terms_digest[31] ^= 1; EXPECT(GZ_CHK_C8A_DIGEST, 9); S.p.terms_digest[31] ^= 1;
