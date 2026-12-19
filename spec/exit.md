@@ -14,6 +14,10 @@ Companion documents: `safety-rule.md`, `watchtower.md` (the tower, 2026-12-07), 
 
 **Requirement words.** MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in BOLT 0 (RFC 2119). "The writer" is the party that builds, signs or sends something; "the reader" is the party that receives, checks or watches it. Each section ends with its **rationale**.
 
+## Changes, 2026-12-19: the solo factory's worst pin (D-solo5-5, PR #341)
+
+SAFE lane; not itself reviewed. 5.10a gains the worst pin at E, C_E^pin: the larger of C_E, a stranger's P2A pin on the channel payout and the host's commitment competing for the channel output (6.4a step 3), counted at any R and sized for 8 payment outputs (V_cm(8) = 541 vB). T1-4: 1,762 / 15,631 / 77,271 / 308,421 at 1 / 10 / 50 / 200 sat/vB, where 5.10's P2A pin alone gave 11,337 at 10 sat/vB. Vectors: `tools/spec-vectors.py` SOLO-CP. Nothing else changes.
+
 ## Changes, 2026-12-17: the solo tree (job solospec; owner question 1, "okay, yes on 1")
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane; not itself reviewed; the code is not yet built (`docs/design-2026-12/SOLO-TREE.md` 6). Every new design-2 factory is the solo tree of `terms.md` 4.2b: each member's channel is an output of its last tree transaction. New sections: **3.1a** (spend rules and payouts at E), **4.4a** (dates: path n = d + 1, no `host_spare_by`, placement (B − 1) + (D + 1)·A + M_host), **5.10a** (the coinless member's costs, C_factory 3,235 at 10 sat/vB in T1-4) and **6.4a** (the payout procedure; the contest step is **rule (iv)**, decided by the owner on 2026-12-17, as #295 states it: by itself the wallet spends on a payout at most min(o(r), 25% of the member's output), a hard total enforced as the highest such limit it ever signed at, never raised by the host's share; more only by the person's choice on a screen showing the wait and the cost; the free hold of an away coinless member stated). **Fix round 1 (revssa, revssb):** the 25% bound on automatic spending restored (revssa M1); the total bounded by what the wallet signs, since evicted children can be rebroadcast (revssb M1); r the second highest answer, the absolute fee cap kept (M2); one or no estimate no longer freezes the person (M3); b out of rule (iv) (M4); an adequate sibling child is no contest, Y from the live conflict (M6); the host's shorter slack stated in 4.4a (L8). **Fix round 2:** fewer than two fee answers send the anchor alone (revssa RM-1); a conflict counts only when two servers report the same transaction, and Y is the second highest of their values (revssb N-M1); a stuck conflict is a hold the person can end (RL-1); no bid against a host commitment that pays b once b is told (N-L4); D-solospec-13 is put to the owner, (a) in force and marked open. R stays a term: every figure is T1's at R = 100 sat/kvB unless marked, and section SOLO-RT of the vectors gives T1-4 at R = 1,000 and 10,000 sat/kvB. Sections 3.1, 4.4, 5.10 and 6.4 stay for INTERIM and for design-2 factories saved under spare rule 0 or 1 (MT-78, `terms.md` 4.2b). Vectors: `tools/spec-vectors.py` section SOLO. Decisions D-solospec-3, -4, -6.
@@ -1167,13 +1171,25 @@ C_leave(r)  = Σ c_t(r) over the d tree transactions of the path, plus the commi
 C_leaf(r)   = C_E(r)                                     terms.md 4.2a's per-leaf figure, unchanged
 C_factory(r) = the largest, over every stop of every member's path (the distribution, each tree payout, the channel
                payout), of the bump of what the member sends there less that payout's surplus above channel_sat
+C_E^pin(r)  = max(C_E(r), P(r), H_k(r))                  the worst pin at E, shown for C_E and C_leaf
+  P(r)      = ⌈r × (124 + 1000) / 1000⌉ − f_cp − 1 + ⌈i × 111 / 1000⌉    a stranger's P2A pin on the channel payout;
+                                                         0 when f_cp × 1000 ≥ r × 124 (its own rate reaches r)
+  H_k(r)    = max(0, ⌈r × (V_cm(k) + 1000) / 1000⌉ − 1 + ⌈i × (124 + 111) / 1000⌉ − f_cp)    the host's commitment,
+                                                         at any R; V_cm(k) = 197 + 43·k (channel.md 6.4), k = 8
 ```
+
+f_cp = ⌈R × 124 / 1000⌉ is the channel payout's prepaid fee and i = 1,000 sat/kvB the incremental relay fee of Core 28.x and 29.0 (5.9).
+
+**The worst pin at E** (D-solo5-5, PR #341; 2026-12-19). 5.10's pin on the channel payout is a stranger's P2A pin alone (11,337 at 10 sat/vB). It leaves out the competitor 6.4a step 3 names at the channel output: the host's commitment, which spends the same output and is valid in the same block (nSequence 1 on both, `channel.md` 4.1). Kept in the mempools with a 1,000-vB child just below r, the commitment's package must be replaced whole: its fee plus the incremental fee on the payout and its 111-vB child. Because it competes rather than attaches, H_k counts **whatever the payout's own rate**, also when R ≥ r, where C_E alone would show 0 / 1,110 / 5,550 / 22,200 at R = r = 1 / 10 / 50 / 200 sat/vB against H_8's 1,651 / 14,404 / 71,084 / 283,634.
+- **The payment-output count.** H_k is sized for **k = 8**, the most payment outputs a 1.0.0 commitment carries (4 each way, `channel.md` 7.5), which is the largest H_k the channel terms allow, so the figure is never below the real worst case. Each further payment output adds 43 vB at r, ⌈43·r/1000⌉ sat (430 at 10 sat/vB): k = 0 gives 12,191 and k = 1 gives 12,621 at 10 sat/vB. **If the channel's limit is ever raised, k MUST be raised with it** (#341's build check ties the two). V_cm is the member's commitment, about 30 vB larger than the host's P2A-anchored one, so the figure overstates slightly, which is safe.
+- **Rule (iv) bounds what is paid.** Under 6.4a step 3 the wallet never pays a contest by itself; the person waits at no cost to the balance, or chooses to end the hold for at most 25% of the channel payout (25,000 at T1-4). C_E^pin passes 25,000 from r = 16.08 sat/vB at T1-4 (R = 0.1 sat/vB); above it the display says the payout waits for fees to fall.
 
 T1-4 at R = 0.1 sat/vB [SOLO-C; equal to `docs/notes/solo-leaf.md` 5.3]:
 
 | At 1 / 10 / 50 / 200 sat/vB | Solo tree | Leaf-pair tree, rule 1 (5.10) |
 |---|---|---|
 | C_E = C_leaf | 0 / 2,337 / 11,737 / 46,987 | the same |
+| C_E = C_leaf, worst pin (C_E^pin, k = 8) [SOLO-CP] | 1,762 / **15,631** / 77,271 / 308,421 | 1,221 / 11,680 / 58,360 / 233,410 (5.10's pin: the host's leaf transaction against the kickoff payout, at Core 29's 0.1 sat/vB incremental fee; unchanged) |
 | The whole tree path | 0 / 5,526 / 27,766 / 111,166 | 0 / 10,626 / 53,386 / 213,736 |
 | C_leave, with the commitment and sweep | 137 / 10,206 / 52,566 / 211,416 | 137 / 15,306 / 78,186 / 313,986 |
 | C_factory, 4 members | 0 / **3,235** / 17,795 / 72,395 | 0 / 2,337 / 16,486 / 71,086 |
