@@ -2,7 +2,7 @@
 """The secret scan (spec/diagnostics.md 8.3, DG-T2) and the secrets flag's
 guards (DG-T18).
 
-    python3 -I diag_secrets.py PATH_TO_GAZPACHO_TEST WORK_DIR
+    python3 -I diag_secrets.py PATH_TO_GAZPACHO_TEST WORK_DIR [BITCOIN_BIN_DIR]
 
 DG-T18: gazpacho-test with --test-secrets-out on signet and on testnet4
 refuses to start and writes nothing to the pipe; on regtest it refuses a
@@ -28,10 +28,36 @@ secret.
 
 The planted controls (a fake secret as a 32-byte kind in the trace, and 8
 bytes of it as a decimal u64) must both be found in the trace.
+
+The channel leg (main's channel part, program/chan_port.c): a regtest host, a
+payer and a payee, no chain, the diagnostic mode on, open two stand-in
+channels through the test commands (--test-pay-live) and pay one invoice
+across the host, so that per-commitment secrets are revealed both ways, the
+payment secret is made and the onion is peeled. Each process reports every
+channel secret, payment secret, onion shared secret and random draw it
+handles; the same scan runs over the three folders, traces and outputs. One
+exemption, by line, never by kind: the test build's `pay-test-invoice
+decoded=` line is the invoice as the API would decode its string for the
+payer, and by BOLT 11 that string carries the payment secret to the payer;
+that line's payload is cut out before the scan, everything else of the payee
+is scanned for it.
+
+The exit leg (program/exitport.c), only with a regtest bitcoind (the third
+argument or GZ_BITCOIN_BIN; otherwise it prints SKIP and the rest still
+runs): a host and three AUTO members fund a factory as program_recovery does;
+it goes Live, the members stop, the host sends the root kickoff and its exit
+signer signs the sweep. The host reports every secret draw of the exit
+signer (exit_random_secret); its folder, trace and output are scanned.
+
+Every kind each leg must report is then planted, one secret of it at a time,
+into a scratch corpus in each encoding and as an 8-byte window, and the scan
+must find every plant: a leak of any recorded kind would fail the scan.
 """
 import atexit
 import base64
 import os
+import re
+import struct
 import secrets
 import shutil
 import signal
@@ -42,7 +68,8 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gzp_harness import Checks, unlock_args  # noqa: E402
+import composite as C  # noqa: E402
+from gzp_harness import Checks, Proc, cmd, kill_all, peer_id, unlock_args  # noqa: E402
 
 # This run's own passphrase: random, so that no 8-byte piece of it is also a
 # phrase the program prints (the shared test passphrase is plain words, and
@@ -69,6 +96,36 @@ check = Checks()
 COMMON = ["--no-chain", "--no-interface", "--handshake-ms", "3000", "--recv-ms", "3000", "--send-ms", "3000",
           "--reconnect-ms", "100", "--max-per-address", "0", "--test-pings", "15", "--test-ping-ms", "40",
           "--diagnostics=on", "--test-regtest", "--network", "regtest"]
+
+
+def read_secrets(rfd, into):
+    """The --test-secrets-out pipe, read into memory only, to its end."""
+    buf = b""
+    with os.fdopen(rfd, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            buf += chunk
+    for line in buf.decode().splitlines():
+        parts = line.split(" ")
+        if len(parts) == 3 and parts[0] == "secret":
+            into.append((parts[1], bytes.fromhex(parts[2])))
+
+
+class SecretsProc:
+    """A gzp_harness.Proc (stdin for --test-commands) with its own --test-secrets-out pipe."""
+
+    def __init__(self, name, args, logs):
+        rfd, wfd = os.pipe()
+        os.set_inheritable(wfd, True)
+        self.secrets = []
+        self.proc = Proc(name, ua(list(args) + ["--test-secrets-out", str(wfd)]), logs, stdin=True, pass_fds=(wfd,))
+        os.close(wfd)
+        self.t = threading.Thread(target=read_secrets, args=(rfd, self.secrets), daemon=True)
+        self.t.start()
+
+    def stop(self):
+        code = self.proc.stop(30)
+        self.t.join(10)
+        return code
 
 
 class Run:
@@ -102,14 +159,7 @@ class Run:
             self.log.flush()
 
     def _sec(self, rfd):
-        buf = b""
-        with os.fdopen(rfd, "rb") as f:
-            for chunk in iter(lambda: f.read(65536), b""):
-                buf += chunk
-        for line in buf.decode().splitlines():
-            parts = line.split(" ")
-            if len(parts) == 3 and parts[0] == "secret":
-                self.secrets.append((parts[1], bytes.fromhex(parts[2])))
+        read_secrets(rfd, self.secrets)
 
     def wait_for(self, text, timeout=30):
         end = time.time() + timeout
@@ -232,11 +282,288 @@ def scan(secrets, words, corpora_text, corpora_raw):
     return sorted(set(hits))
 
 
+def raw_files(root):
+    """(path relative to root, bytes) of every file under root."""
+    out = []
+    for d, _, ns in os.walk(root):
+        for n in ns:
+            p = os.path.join(d, n)
+            try:
+                with open(p, "rb") as f:
+                    out.append((os.path.relpath(p, root), f.read()))
+            except OSError:
+                pass
+    return out
+
+
+def scan_leg(leg, exe, procs, folders, root, need, cut=()):
+    """Every secret the leg's processes reported, against their traces, outputs and the raw folder `root`.
+    `procs` and `folders` (name, folder, role) in the same order, one process per folder; `need`: the kinds
+    each must report, by folder name. `cut`: exact payloads taken out of every corpus first (the payee's test
+    invoice line, see the top)."""
+    secrets = [(k, v) for p in procs for k, v in p.secrets]
+    words = [(k, v.decode()) for k, v in secrets if k == "words"]
+    others = [(k, v) for k, v in secrets if k not in ("planted", "words")]
+    others.append(("passphrase_text", PASSPHRASE.encode()))
+    texts = []
+    for (name, folder, role), p in zip(folders, procs):
+        code, lines, stats = dump(exe, folder, role)
+        check(code == 0 and lines and " invalid=0" in stats and " unreadable=0" in stats,
+              "%s: %s: the trace reads back, all valid (%d entries; %s)" % (leg, name, len(lines), stats))
+        texts.append(("%s %s trace" % (leg, name), "\n".join(lines)))
+        # B5: every secret draw of a random port, the executor's and the exit signer's, is counted in the trace
+        sd = sum(1 for x in lines if '"type":"port.random"' in x and '"purpose":"secret"' in x)
+        notes = sum(1 for k, _ in p.secrets if k in ("random_secret", "exit_random_secret"))
+        check(sd == notes, "%s: %s: every secret draw reported is counted in the trace (%d traced, %d reported)"
+              % (leg, name, sd, notes))
+        kinds = {k for k, _ in p.secrets}
+        check(need.get(name, set()) <= kinds, "%s: %s reported every kind it handles (missing %s)"
+              % (leg, name, sorted(need.get(name, set()) - kinds)))
+    for p in procs:
+        texts.append(("%s %s output" % (leg, p.proc.name), "\n".join(p.proc.lines)))
+    raws = raw_files(root)
+
+    def cut_all(x, b):
+        for c in cut:
+            x = x.replace(c.encode() if b else c, b"<test invoice>" if b else "<test invoice>")
+        return x
+    texts = [(w, cut_all(t, False)) for w, t in texts]
+    raws = [(w, cut_all(d, True)) for w, d in raws]
+    hits = scan(others, words, texts, raws)
+    check(not hits, "%s: no secret in any encoding or 8-byte window, in traces, output or raw folders "
+          "(%d secrets scanned; hits %s)" % (leg, len(others) + len(words), hits[:10]))
+    return secrets
+
+
+def plants_found(leg, secrets, required):
+    """Every required kind, planted one secret at a time in each encoding the scan knows, is found."""
+    for kind in sorted(required):
+        s = next((v for k, v in secrets if k == kind and len(v) >= 16), None)
+        if not check(s is not None, "%s: a %s was reported, to plant" % (leg, kind)):
+            continue
+        w = s[8:16]
+        x = bytes(b ^ 0x5a for b in w)
+        texts = [("hex", "a=" + s.hex()), ("HEX", "a=" + s.hex().upper()), ("reversed", "a=" + s[::-1].hex()),
+                 ("base64", base64.b64encode(s).decode()), ("url-base64", base64.urlsafe_b64encode(s).decode()),
+                 ("window hex", "x " + w.hex() + " y"), ("window reversed", "x " + w[::-1].hex() + " y"),
+                 ("window u64 be", "n=%d" % int.from_bytes(w, "big")),
+                 ("window u64 le", "n=%d" % int.from_bytes(w, "little"))]
+        raws = [("raw", b"\x00head" + s + b"tail"), ("raw window", b"\x01" + w + b"\x02"),
+                ("raw window xor", b"\x03" + x + b"\x04")]
+        missed = [where for where, t in texts if not scan([(kind, s)], [], [(where, t)], [])] + \
+                 [where for where, d in raws if not scan([(kind, s)], [], [], [(where, d)])]
+        check(not missed, "%s: a planted %s is found in every form (missed: %s)" % (leg, kind, missed))
+
+
+# The kinds each process of the channel leg handles, so that a note dropped from any of chan_port.c's places is
+# missed: the host's own and the members' revealed per-commitment secrets (channel_secret_host, _member), each
+# side's received ones (_received), the member's penalty set made with one (_penalty), the payee's payment
+# secret, the onion's shared secrets where it is peeled (the host forwards, the payee receives).
+CHANNEL_NEED = {
+    "host": {"channel_secret_host", "channel_secret_received", "onion_shared_secret", "random_secret"},
+    "payer": {"channel_secret_member", "channel_secret_received", "channel_secret_penalty", "random_secret"},
+    "payee": {"channel_secret_member", "channel_secret_received", "channel_secret_penalty", "payment_secret",
+              "onion_shared_secret", "random_secret"},
+}
+
+
+def channel_leg(exe, work):
+    """The channel leg: see the top."""
+    leg = "channel"
+    root = os.path.join(work, "chan")
+    logs = os.path.join(root, "logs")
+    os.makedirs(logs)
+    base = ["--no-chain", "--no-interface", "--test-commands", "--test-pay-live", "--diagnostics=on",
+            "--test-regtest", "--network", "regtest"]
+    procs = []
+    folders = []
+    cut = []
+    u32 = lambda v: struct.pack(">I", v)  # noqa: E731
+    u64 = lambda v: struct.pack(">Q", v)  # noqa: E731
+    try:
+        hd = os.path.join(root, "host")
+        h = SecretsProc("chan-host", [exe, "--data-dir", hd, "--role", "host", "--listen", "127.0.0.1:0",
+                                      "--name", "chost"] + base, logs)
+        procs.append(h)
+        folders.append(("host", hd, "host"))
+        hk = h.proc.wait_for(r"host key=([0-9a-f]{66})")
+        pl = h.proc.wait_for(r"listening address=127\.0\.0\.1:(\d+)")
+        if not check(hk is not None and pl is not None, "%s: the host starts and listens" % leg):
+            return None
+        hkey, port = hk.group(1), pl.group(1)
+        mem = {}
+        for name in ("payer", "payee"):
+            d = os.path.join(root, name)
+            m = SecretsProc("chan-" + name, [exe, "--data-dir", d, "--role", "member", "--name", "c" + name,
+                                             "--reconnect-ms", "100", "--connect", "%s@127.0.0.1:%s" % (hkey, port)]
+                            + base, logs)
+            procs.append(m)
+            folders.append((name, d, "member"))
+            check(m.proc.wait_for(r"connected peer=%s" % peer_id(hkey), timeout=20) is not None,
+                  "%s: the %s connects" % (leg, name))
+            mem[name] = m.proc
+        hc, payer, payee = h.proc, mem["payer"], mem["payee"]
+
+        def keys(p, role, scope, index, c):
+            mark = p.mark()
+            p.send(cmd(C.CH_KEYS, (12, scope), (14, index), (16, c)))
+            m = p.wait_for(r"node-log (chan-keys role=%s .*)" % role, start=mark)
+            return C.fields(m.group(1)) if m else None
+
+        def bp(k):
+            return bytes.fromhex(k["rev"] + k["pay"] + k["del"] + k["htlc"] + k["anchor"])
+
+        def open_channel(mp, name, scope, c, fund):
+            index, cc = u32(3), u32(c)
+            hks, mks = keys(hc, "host", scope, index, cc), keys(mp, "member", scope, index, cc)
+            mkm = mp.wait_for(r"member key=([0-9a-f]{66})")
+            if not (hks and mks and mkm):
+                check(False, "%s: the %s's channel keys" % (leg, name))
+                return None
+            mm = mp.mark()
+            mp.send(cmd(C.SET_CONDITIONS, (12, struct.pack(">BHQIIIHBB", 0, 0, 0, C.FEE_CAP, 0, 0, 0, 0, 0)),
+                        (14, u32(0))))
+            check(mp.wait_for(r"command-result .*status=200", start=mm, timeout=10) is not None,
+                  "%s: the %s saves conditions with a fee cap" % (leg, name))
+            extra = [(30, u64(fund))] if fund else []
+            mm, hm = mp.mark(), hc.mark()
+            mp.send(cmd(C.CH_OPEN, (12, bytes.fromhex(hkey)), (14, scope), (16, index), (18, cc),
+                        (20, bytes.fromhex(hks["factory"])), (22, bp(hks)), *extra))
+            mo = mp.wait_for(r"node-log chan-opened channel=(\w+) role=member", start=mm)
+            hc.send(cmd(C.CH_OPEN, (12, bytes.fromhex(mkm.group(1))), (14, scope), (16, index), (18, cc),
+                        (20, bytes.fromhex(mks["factory"])), (22, bp(mks)), (24, bytes.fromhex(mks["K"])),
+                        (26, bytes.fromhex(mks["payout"])), *extra))
+            if not check(mo is not None, "%s: the %s's channel opens" % (leg, name)):
+                return None
+            chan = mo.group(1)
+            check(hc.wait_for(r"node-log chan-own channel=%s n=0" % chan, start=hm, timeout=20) is not None and
+                  mp.wait_for(r"node-log chan-signed-other channel=%s n=0" % chan, start=mm, timeout=20) is not None,
+                  "%s: the %s's channel: commitment 0 on both sides" % (leg, name))
+            return chan
+
+        def balance(p, chan):
+            mark = p.mark()
+            p.send(cmd(C.CH_STATUS, (12, bytes.fromhex(chan))))
+            m = p.wait_for(r"node-log (chan-status .*)", start=mark, timeout=10)
+            return int(C.fields(m.group(1)).get("member_balance", -1)) if m else None
+
+        scope = bytes([0x32]) * 32
+        fund, amount = 300000, 4321
+        c1 = open_channel(payer, "payer", scope, 7, fund)
+        c2 = open_channel(payee, "payee", scope, 8, 0)
+        if not (c1 and c2):
+            return None
+        im = payee.mark()
+        payee.send(cmd(C.PAY_INVOICE, (12, u64(amount)), (14, u64(3600))))
+        r = C.wait_results(payee, im, 1)
+        dec = payee.wait_for(r"node-log pay-test-invoice decoded=([0-9a-f]{342})", start=im, timeout=10)
+        if not check(r and r[0][0] == 201 and dec is not None, "%s: the payee issues an invoice (%s)" % (leg, r)):
+            return None
+        cut.append(dec.group(1))
+        pm = payer.mark()
+        payer.send(cmd(C.PAY_SEND, (12, bytes.fromhex(dec.group(1))), (14, u64(10000)), (16, u64(amount)),
+                       (18, u64(amount + 10))))
+        r = C.wait_results(payer, pm, 1)
+        check(r and r[0][0] == 202, "%s: the payer sends it (%s)" % (leg, r))
+        want = (fund - amount, fund - amount, amount, amount)
+        end, got = time.time() + 30, None
+        while time.time() < end and got != want:
+            got = (balance(payer, c1), balance(hc, c1), balance(payee, c2), balance(hc, c2))
+            time.sleep(0.3)
+        check(got == want, "%s: the payment settles on both ends of both channels (%s, want %s)" % (leg, got, want))
+        time.sleep(1)
+        bad = [(p.proc.name, x) for p in procs for x in p.proc.lines if "node-error" in x or "fatal" in x]
+        check(not bad, "%s: no node-error or fatal line (%s)" % (leg, bad[:2]))
+        for p in procs:
+            check(p.stop() == 0, "%s: %s stops cleanly" % (leg, p.proc.name))
+    finally:
+        kill_all([p.proc for p in procs])
+    return scan_leg(leg, exe, procs, folders, root, CHANNEL_NEED, cut)
+
+
+def exit_leg(exe, work, bindir):
+    """The exit leg: see the top. The bitcoind folder is the chain's, not the program's: not scanned."""
+    import lobby  # noqa: E402
+    import slice1  # noqa: E402
+    leg = "exit"
+    tick = ("--test-sign-tick-ms", "100")
+    root = os.path.join(work, "exit")
+    os.makedirs(root)
+    rt = slice1.Regtest(bindir, root)
+    procs = []
+
+    class W(slice1.ChainWorld):
+        def args(self, who, role):
+            return ua(super().args(who, role))
+
+        def _start(self, who, role, extra):
+            self.runs[who] = self.runs.get(who, 0) + 1
+            p = SecretsProc("%s-%d" % (who, self.runs[who]), self.args(who, role) + list(extra) +
+                            ["--diagnostics=on"], self.logs)
+            procs.append(p)
+            self.procs.append(p.proc)
+            return p.proc
+
+        def host_address(self):
+            r = subprocess.run(self.args("host", "host") + ["--check-chain"], capture_output=True, text=True,
+                               timeout=120)
+            m = re.search(r"first-address=(bcrt1[a-z0-9]+)", r.stdout + r.stderr)
+            return m.group(1) if m else None
+
+    w = W(exe, root, "world", rt)
+    try:
+        addr = w.host_address()
+        if not check(addr is not None, "%s: the host's first receive address" % leg):
+            return None
+        rt.pay(addr, slice1.FUNDED_SAT)
+        h = w.host(*tick)
+        if not check(lobby.started(h) and w.hkey is not None, "%s: the host starts" % leg):
+            return None
+        check(h.wait_for(r"wallet-coins count=1 ", timeout=30) is not None, "%s: its wallet port finds its coin" % leg)
+        t = slice1.Terms(w.hkey, 900, lifetime=144)
+        w.open(h, t)
+        ms = [w.member(n, "--member-signing", "auto", *tick) for n in ("m1", "m2", "m3")]
+        check(all(lobby.started(m) for m in ms), "%s: three members start" % leg)
+        for m in ms:
+            w.join(m, t)
+        check(lobby.state(h, t, "host", slice1.FUNDING, timeout=300), "%s: the round is signed: Funding" % leg)
+        check(slice1.bury(rt, [h] + ms, t), "%s: the factory goes Live everywhere" % leg)
+        pm = h.wait_for(r"exit-planned scope=\w+ auto_from=(\d+)", timeout=30)
+        if not check(pm is not None and h.wait_for(r"exit-hold-ok nodes=\d+ pin=none", timeout=10) is not None,
+                     "%s: the host plans its recovery and its exit signer holds the tree" % leg):
+            return None
+        for m in ms:
+            m.stop()
+        auto = int(pm.group(1))
+        n = int(rt.cli("getblockcount"))
+        if auto - 1 > n:
+            rt.mine(auto - 1 - n)
+        # from the automatic start the host sends the root kickoff, then sweeps the root outputs at their timeout
+        end, signed = time.time() + 240, None
+        while time.time() < end and signed is None:
+            rt.mine(1)
+            signed = h.wait_for(r"exit-sweep-signed inputs=\d+", timeout=0.7)
+        if not check(signed is not None, "%s: the host's exit signer signs the sweep" % leg):
+            return None
+        time.sleep(2)
+        w.clean(leg)
+        for p in procs:
+            p.stop()
+    finally:
+        kill_all(w.procs)
+        rt.stop()
+    host = [p for p in procs if p.proc.name.startswith("host-")]
+    folders = [("host", os.path.join(w.work, "host"), "host")] + \
+        [(m, os.path.join(w.work, m), "member") for m in ("m1", "m2", "m3")]
+    return scan_leg(leg, exe, procs, folders, w.work, {"host": {"exit_random_secret"}}) if host else None
+
+
 def main():
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         print(__doc__)
         return 2
     exe, work = os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])
+    bindir = sys.argv[3] if len(sys.argv) > 3 else os.environ.get("GZ_BITCOIN_BIN", "")
     shutil.rmtree(work, ignore_errors=True)
     logs = os.path.join(work, "logs")
     os.makedirs(logs)
@@ -310,6 +637,24 @@ def main():
     hits = scan(others, words, texts, raws)
     check(not hits, "no secret in any encoding or 8-byte window, in traces, output or raw folders "
           "(%d secrets scanned; hits %s)" % (len(others) + len(words), hits[:10]))
+    plants_found("ping", secrets, {"passphrase", "seed", "dsk", "private_key", "transport_key"})
+
+    # The channel leg (8.3: the channel secrets, the payment secret, the onion's shared secret).
+    got = channel_leg(exe, work)
+    check(got is not None, "channel: the leg ran")
+    if got is not None:
+        plants_found("channel", got, set().union(*CHANNEL_NEED.values()))
+
+    # The exit leg (8.3: every secret draw of the exit signer's random port), with a regtest bitcoind only.
+    if not bindir:
+        print("SKIP: the exit leg (no bitcoind: give BITCOIN_BIN_DIR or GZ_BITCOIN_BIN)")
+    elif not check(os.path.exists(os.path.join(bindir, "bitcoind")), "exit: bitcoind is in the folder named"):
+        pass
+    else:
+        got = exit_leg(exe, work, bindir)
+        check(got is not None, "exit: the leg ran")
+        if got:
+            plants_found("exit", got, {"exit_random_secret"})
     return check.result("diag_secrets", logs)
 
 
