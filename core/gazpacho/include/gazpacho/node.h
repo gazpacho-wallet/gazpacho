@@ -275,11 +275,20 @@
  *             the port does not hold that key now. Never an error: the lobby
  *             gives a notice and does nothing;
  *   forget    AT_JOIN: wipe the scoped factory secret of the lobby `scope`
- *             (its signing gate closed). May be NULL. */
+ *             (its signing gate closed). May be NULL;
+ *   sign_env  a lobby envelope itself, by the same keys as `sign`, for the
+ *             signer, which hashes and checks what it signs (signer-process.md
+ *             5.10 P-2; S1-A A1a part 2, piece 3): `kind`, `scope` and the
+ *             records before record 240. 1 signed; 0 refused (the lobby gives
+ *             a notice and does nothing, as when `sign` refuses); -1 not a
+ *             kind the port signs so: `sign` signs the envelope's hash. NULL:
+ *             always `sign`. */
 typedef struct {
     int (*verify)(void *ctx, const uint8_t pub[33], const uint8_t msg[32], const uint8_t sig[64]);
     int (*point_ok)(void *ctx, const uint8_t pub[33]);
     int (*sign)(void *ctx, int host, uint32_t epoch, uint32_t index, const uint8_t msg[32], uint8_t sig[64]);
+    int (*sign_env)(void *ctx, int host, uint32_t epoch, uint32_t index, uint16_t kind, const uint8_t scope[32],
+                    const uint8_t *records, size_t len, uint8_t sig[64]);
     void (*forget)(void *ctx, const uint8_t scope[32]);
     void *ctx;
 } gz_node_crypto_t;

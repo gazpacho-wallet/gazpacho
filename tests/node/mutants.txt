@@ -972,6 +972,14 @@ s-a-host-open	core/node/lobbyslot.c	if (gz_rec_find(outer, GZ_TT_TREE_DESIGN, &v
 payout-index-range	core/node/lobbyslot.c	    if (*index >= GZ_LOBBY_PAYOUT_INDEX_END) return 0;	    (void)0;
 payout-index-load	core/node/lobbyslot.c	 || gz_get_u32(ix.data) >= GZ_LOBBY_PAYOUT_INDEX_END)	)
 s-a-member-release	core/node/lobbyslot.c	    mc.accept_tree_design = 1;\n#endif	#endif\n    mc.accept_tree_design = 1;
+# --- lobbyslot.c: the lobby's envelope hook (node.h sign_env; S1-A A1a part 2, piece 3)
+ls-env-no-hook-refuses	core/node/lobbyslot.c	    if (!k->sign_env) return -1;	    if (!k->sign_env) return 0;
+ls-env-member-host-key	core/node/lobbyslot.c	        return s->host ? k->sign_env(k->ctx, 1, 0, 0, kind, scope, records, len, sig) : 0;	        return s->host ? k->sign_env(k->ctx, 1, 0, 0, kind, scope, records, len, sig) : -1;
+ls-env-host-contribution	core/node/lobbyslot.c	        return s->host ? 0 : k->sign_env(k->ctx, 0, s->key_epoch,	        return s->host ? -1 : k->sign_env(k->ctx, 0, s->key_epoch,
+ls-env-other-index	core/node/lobbyslot.c	k->sign_env(k->ctx, 0, s->key_epoch, s->key_index, kind,	k->sign_env(k->ctx, 0, s->key_epoch, s->key_index + 1, kind,
+ls-env-factory-signs	core/node/lobbyslot.c	    return 0;                                         /* RULE-NODE:LS_ENV_NO_FACTORY */	    return k->sign_env(k->ctx, 0, s->key_epoch, s->key_index + 1, kind, scope, records, len, sig);
+ls-env-host-as-member	core/node/lobbyslot.c	k->sign_env(k->ctx, 1, 0, 0, kind,	k->sign_env(k->ctx, 0, 0, 0, kind,
+ls-env-hook-unset	core/node/lobbyslot.c	    cr.sign_env = ls_sign_env;	    cr.sign_env = NULL; (void)ls_sign_env;
 s-a-discovery	core/node/discovery.c	|| o.tree_design 	|| 0 
 # --- SL2-B9 B9-4: the channel_index record and the node's allocator (chanpart.c; docs/notes/d2-open.md 4.1,
 # journal.md 9.2). Killed by program_chan_index (a host and a member program), which this tool does not run; each

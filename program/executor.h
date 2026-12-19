@@ -23,6 +23,7 @@
 #include "api.h"
 #include "datadir.h"
 #include "exitport.h"
+#include "rsigner.h"
 #include "gzp.h"
 #include "keys.h"
 #include "lwatch.h"
@@ -77,6 +78,7 @@ typedef struct {
     gzp_wport_t *(*payout_wport_get)(void *ctx);
     void *payout_wport_ctx;
     gzp_exitport_t exitport;     /* host: the exit port over the signer (exitport.h) */
+    gzp_rsigner_t rsigner;       /* the round signer: a member's ready (rsigner.h) */
     uint32_t funding_burial;     /* B, for the node and the wallet port alike (0: the engine's default) */
     gzp_store_t store;
     int store_open;

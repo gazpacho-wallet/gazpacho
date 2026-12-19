@@ -260,6 +260,13 @@ def happy(exe, work, name):
         check(ms["mr"].wait_for(r"lobby-note code=0x4c02", timeout=10) is not None and
               ms["mr"].count(r"role=member .*joined=1") == 0 and h.count(r"scope=%s role=host .*joined=4" % a.tag) == 0,
               "1 (%s): the member whose conditions are not met refuses: told, never joined, never seated" % name)
+        # S1-A A1a part 2, piece 3: every member's ready is the round signer's (it decodes it first, P-2), one
+        # per lobby joined; none refused, and the host signs no ready
+        check(all(ms[n].count(r"round-signer-ready-signed scope=%s" % t.tag) >= 1
+                  for n, ts in (("m1", (a, b)), ("m2", (a, b)), ("m3", (a,)), ("m4", (b,))) for t in ts) and
+              all(ms[n].count(r"round-signer-(ready-)?refused") == 0 for n in ms) and
+              h.count(r"round-signer-") == 0,
+              "1 (%s): each member's ready is signed by its round signer, none refused" % name)
         check(h.count(r"sign-begin scope=%s" % a.tag) == 1 and h.count(r"sign-begin scope=%s" % b.tag) == 1 and
               ms["m1"].count(r"sign-begin scope=") == 2 and ms["m4"].count(r"sign-begin scope=") == 1,
               "1 (%s): one hand-off to the stand-in per lobby and node" % name)
@@ -452,8 +459,12 @@ def cancel(exe, work):
         c = closed(h, t, 6, timeout=10)
         check(c is not None and c.group(1) == "2", "6: the person cancels during a round: Cancelled, reason 2")
         check(all(closed(ms[n], t, 6, timeout=10) is not None for n in ("m1", "m2")), "6: the members end Cancelled")
+        # S1-A A1a part 2, piece 3: the slot's end drops its keys and recorded ready from the round signer
+        check(all(ms[n].wait_for(r"round-signer-drop scope=%s" % t.tag, timeout=10) is not None for n in ("m1", "m2")),
+              "6: the members' round signers drop the cancelled lobby's slot")
         time.sleep(1.5)
-        check(ms["m3"].count(r"slot-closed scope=%s" % t.tag) == 0 and ms["m3"].count(r"test-drop kind=34") >= 1,
+        check(ms["m3"].count(r"slot-closed scope=%s" % t.tag) == 0 and ms["m3"].count(r"test-drop kind=34") >= 1 and
+              ms["m3"].count(r"round-signer-drop scope=%s" % t.tag) == 0,
               "6: a member that never gets the cancel stays as it was")
         check(state(h, t2, "host", 3), "6: the other lobby goes on")
         ms["m3"].stop()

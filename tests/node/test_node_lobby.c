@@ -5466,6 +5466,94 @@ static void test_k1_ls_sign_no_factory(void)
     w_free(1);
 }
 
+/* S1-A A1a part 2, piece 3 (node.h, sign_env): a member's ready reaches the envelope hook with the slot's pair,
+ * its kind and scope and the records before 240, and what the hook signed is the ready the host takes; a refusal
+ * makes no ready; the factory key is never asked for, and the host's envelopes reach it with host 1. */
+typedef struct { int mode, calls, ready_calls, host_calls; uint32_t epoch, index; uint8_t scope[32]; } w_env_t;
+static w_env_t WENV;
+
+static int w_sign_env(void *ctx, int host, uint32_t epoch, uint32_t index, uint16_t kind, const uint8_t scope[32],
+                      const uint8_t *records, size_t len, uint8_t sig[64])
+{
+    uint8_t d[32];
+    WENV.calls++;
+    if (host) { WENV.host_calls++; return -1; }
+    if (kind != GZ_KIND_READY) return -1;
+    WENV.ready_calls++;
+    WENV.epoch = epoch;
+    WENV.index = index;
+    memcpy(WENV.scope, scope, 32);
+    if (WENV.mode == 0) return 0;
+    gz_rmsg_hash(kind, scope, records, len, d);   /* the signer's own hash (messages.md 4.3) */
+    return w_sign(ctx, host, epoch, index, d, sig);
+}
+
+static void test_sign_env_ready(void)
+{
+    terms_t t, t2;
+    uint8_t sig[64];
+    w_reset();
+    memset(&WENV, 0, sizeof WENV);
+    w_node(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+    w_node(1, 1, GZ_MEMBER_SIGNING_AT_JOIN, GZ_TEST_SIGN_FUNDING);   /* readies only on the command */
+    N[0].n->cfg.crypto.sign_env = w_sign_env;   /* the node's own copy of its config (taken at its init) */
+    N[1].n->cfg.crypto.sign_env = w_sign_env;
+    for (int n = 0; n <= 1; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 4, 3, 3120);
+    CHECK(host_open(&t, 0) == 200 && member_join(1, &t) == 200);
+    w_run(3000, 100);
+    CHECK(WENV.ready_calls == 0);                                  /* no ready before the command */
+    slot_t *m = slot(1, &t);
+    CHECK(m && m->lobby.m.joined && member_ready(1, &t) == 0);
+    if (!m) { w_free(1); return; }
+    /* the ready: through the hook, with the slot's pair, and taken by the host */
+    WENV.mode = 1;
+    CHECK(scope_cmd(1, GZ_CMD_LOBBY_READY, &t, 1) == 200);
+    w_run(2000, 100);
+    m = slot(1, &t);
+    CHECK(m && member_ready(1, &t) == 1 && WENV.ready_calls >= 1 && WENV.epoch == m->key_epoch &&
+          WENV.index == m->key_index && memcmp(WENV.scope, t.scope, 32) == 0);
+    {
+        slot_t *h = slot(0, &t);
+        int ready = 0;
+        for (uint16_t k = 0; h && k < h->lobby.h.n_seats; k++) ready += h->lobby.h.seats[k].ready_len != 0;   /* the ready it took and saved */
+        CHECK(ready == 1);
+    }
+    /* the factory key: refused by the node, the hook never asked */
+    {
+        int calls = WENV.calls;
+        CHECK(m && m->lobby.m.crypto.sign_env(m->lobby.m.crypto.ctx, GZ_LOBBY_KEY_FACTORY, GZ_KIND_READY, t.scope,
+                                              t.scope, 32, sig) == 0 && WENV.calls == calls);
+    }
+    /* a refused ready in a second lobby: no ready */
+    WENV.mode = 0;
+    make_terms(&t2, 4, 3, 3121);
+    CHECK(host_open(&t2, 0) == 200 && member_join(1, &t2) == 200);
+    w_run(3000, 100);
+    {
+        int before = WENV.ready_calls;
+        scope_cmd(1, GZ_CMD_LOBBY_READY, &t2, 1);
+        w_run(2000, 100);
+        CHECK(WENV.ready_calls > before && member_ready(1, &t2) == 0);
+    }
+    /* the host's slot: its host key reaches the hook with host 1 (here -1: its hash through sign); never a
+     * contribution or factory key */
+    {
+        slot_t *h = slot(0, &t);
+        int calls = WENV.calls, hc = WENV.host_calls;
+        CHECK(h && h->lobby.h.crypto.sign_env(h->lobby.h.crypto.ctx, GZ_LOBBY_KEY_HOST, 30, t.scope, t.scope, 32,
+                                              sig) == -1 && WENV.host_calls == hc + 1);
+        CHECK(h && h->lobby.h.crypto.sign_env(h->lobby.h.crypto.ctx, GZ_LOBBY_KEY_CONTRIBUTION, 30, t.scope, t.scope,
+                                              32, sig) == 0 && WENV.calls == calls + 1);
+        CHECK(h && h->lobby.h.crypto.sign_env(h->lobby.h.crypto.ctx, GZ_LOBBY_KEY_FACTORY, 30, t.scope, t.scope, 32,
+                                              sig) == 0 && WENV.calls == calls + 1);
+        /* a member's host key: refused, the hook never asked */
+        CHECK(m && m->lobby.m.crypto.sign_env(m->lobby.m.crypto.ctx, GZ_LOBBY_KEY_HOST, 30, t.scope, t.scope, 32,
+                                              sig) == 0 && WENV.calls == calls + 1);
+    }
+    w_free(1);
+}
+
 /* The left-out slot of node `n` for `t`'s scope (stale or keys away); NULL if none. */
 static slot_t *left_out(int n, const terms_t *t)
 {
@@ -10735,6 +10823,7 @@ int main(int argc, char **argv)
     test_ready_over_limit();
     test_k1_factory_at_first_ready();
     test_k1_ls_sign_no_factory();
+    test_sign_env_ready();
     test_k1_stale_epoch();
     test_k1_bd5_mismatch();
     test_k1_host_factory_index();
