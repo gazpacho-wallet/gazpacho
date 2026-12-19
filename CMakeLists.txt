@@ -558,6 +558,9 @@ if(Python3_FOUND)
   # The mutant lists' per-feature folders (LIST.d/*.txt after LIST.txt): every tool's loader, close-rules.py and
   # tools/deep-checks.py read them, in order, refusing a stray file; on throwaway trees, nothing built
   add_test(NAME mutant_lists COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_mutant_lists.py)
+  # tools/check-mutant-lists.py (CI's "mutant lists apply"): entries that do not apply, orphaned or unread triage
+  # notes, and new mutants with no test of their runner are refused, by file and line; on throwaway trees, then this tree
+  add_test(NAME check_mutant_lists COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_check_mutant_lists.py)
   # The deep-checks queue (tools/deep-checks.py queue): the nightly run never waits, no two runs wait for each
   # other, a re-run queues by its new start; a dry run against a stand-in gh (GitHub is not called)
   add_test(NAME deep_checks_queue COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_queue.py)
