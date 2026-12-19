@@ -14,6 +14,23 @@ base_sha and head_sha). Writes to the file named by GITHUB_OUTPUT:
   tsan       "true" when the ThreadSanitizer checks must run
   heavy      "false" only for a merge queue group whose every changed file is
              a plain document: the heavy tier then skips. "true" otherwise.
+  node_mutants, signer_mutants
+             "false" only for a merge queue group that changes no file the
+             suite depends on (or only plain documents): the suite's shards
+             skip and its required check passes, saying why. "true" otherwise.
+  node_mutants_why, signer_mutants_why
+             one line: why the suite runs or skips.
+
+Path-scoped mutation suites (owner, 2026-12-18; docs/notes/ci.md,
+"Path-scoped mutation suites"): in a merge group a suite runs when a changed
+file sits in a folder of its scope (tools/mutant-scope.json, derived from
+CMake's target graph by tools/ci-mutant-scope.py and checked by CTest
+ci_mutant_scope), or in the folder of a file its mutant list targets; and
+every suite runs when any changed file is in RUN_ALL (CI, tools/, CMake, a
+shared header, imported code, the core every area uses), or is a mutant
+list or one of its folder's files. A scope file
+or mutant list that cannot be read runs every suite. Pull requests (with
+full-ci), the nightly run and a dispatch are never scoped.
 
 Pull requests (owner, 2026-12-08): the changes of the merge commit HEAD
 against its first parent. Merge groups (owner, 2026-12-18): BASE..HEAD.
@@ -94,19 +111,111 @@ def plain_document(p):
             and not GROUP_NEVER.search(p) and p not in TEST_INPUTS)
 
 
-def classify_group(changed):
+def classify_group(changed, root=None):
     """The outputs for a merge queue group that changes CHANGED: always the
-    full mode; the heavy tier skips only when every file is a plain document."""
+    full mode; the heavy tier skips only when every file is a plain document;
+    each mutation suite runs only when a changed file is in its scope (the
+    scope read from the tree at ROOT, default this tool's own tree)."""
     if not changed:
         return full("empty change list")
     for p in changed:
         if not plain_document(p):
-            return full(f"{p} is not a plain document: every job runs")
-    return out("full", "merge group of documents only: the heavy tier skips", heavy="false")
+            o = full(f"{p} is not a plain document: every job runs")
+            o.update(mutant_suites(changed, root))
+            return o
+    why = "merge group of documents only: the heavy tier skips"
+    o = out("full", why, heavy="false")
+    for s in SUITES:
+        o[s + "_mutants"], o[s + "_mutants_why"] = "false", why
+    return o
+
+
+# Path-scoped mutation suites: the suites, each with its mutant list.
+SUITES = {"node": "tests/node/mutants.txt", "signer": "signer/tests/mutants.txt"}
+# Any of these runs every suite: what FULL names (CI, tools/ with every
+# mutation tool and tools/mutant-scope.json, CMake, a shared header under an
+# include/ folder, imported or vendored code, the core every area uses), a
+# mutant list or a file of its folder (LIST.d/). (A document a ctest reads is
+# not here: the mutation tools run test programs and the two tools' own
+# Python tests, none of which reads one; such a document still runs the
+# heavy tier and every ctest.)
+RUN_ALL_LISTS = re.compile(r"^(tests/node/mutants|signer/tests/mutants)(\.txt$|\.d/)")
+
+
+def run_all(p):
+    return bool(FULL.search(p)) or bool(RUN_ALL_LISTS.search(p))
+
+
+def folder(p):
+    d = os.path.dirname(p)
+    return d + "/" if d else ""
+
+
+def suite_scopes(root=None):
+    """{suite: set of folders}: tools/mutant-scope.json's folders, plus the
+    folders of the files each suite's mutant list (and its folder) targets.
+    Raises on anything unreadable."""
+    import json
+    root = root or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(root, "tools", "mutant-scope.json"), encoding="utf-8") as f:
+        data = json.load(f)
+    sys.path.insert(0, os.path.join(root, "tools"))
+    try:
+        import mutant_lists
+    finally:
+        sys.path.pop(0)
+    scopes = {}
+    for s, lst in SUITES.items():
+        folders = set(data["suites"][s]["folders"])
+        if not folders:
+            raise ValueError(f"{s}: an empty scope")
+        n = 0
+        try:
+            for _, line in mutant_lists.lines(os.path.join(root, lst)):
+                parts = line.rstrip("\n").split("\t")
+                if line.strip() and not line.startswith("#") and len(parts) in (4, 5):
+                    folders.add(folder(parts[1]))
+                    n += 1
+        except SystemExit as e:   # the loader refuses a stray file in a list's folder
+            raise ValueError(str(e))
+        if n == 0:
+            raise ValueError(f"{lst}: no mutants")
+        scopes[s] = folders
+    return scopes
+
+
+def mutant_suites(changed, root=None):
+    """{SUITE_mutants, SUITE_mutants_why} for a merge group changing CHANGED
+    (not only plain documents). Fails closed: every suite runs on any error."""
+    o = {}
+    hit = next((p for p in changed if run_all(p)), None)
+    if hit is not None:
+        for s in SUITES:
+            o[s + "_mutants"], o[s + "_mutants_why"] = "true", f"{hit} can change every mutation suite"
+        return o
+    try:
+        scopes = suite_scopes(root)
+    except Exception as e:
+        for s in SUITES:
+            o[s + "_mutants"], o[s + "_mutants_why"] = "true", f"the suites' scope could not be read ({e})"
+        return o
+    for s in SUITES:
+        mine = [p for p in changed if folder(p) in scopes[s]]
+        if mine:
+            more = f" and {len(mine) - 1} more" if len(mine) > 1 else ""
+            o[s + "_mutants"], o[s + "_mutants_why"] = "true", f"{mine[0]}{more} in its scope"
+        else:
+            o[s + "_mutants"] = "false"
+            o[s + "_mutants_why"] = (f"none of the {len(changed)} changed files is in its scope "
+                                     f"({len(scopes[s])} folders: tools/mutant-scope.json and its mutant list's files)")
+    return o
 
 
 def out(mode, why, tests="", interface="true", tsan="true", heavy="true"):
-    return dict(mode=mode, why=why, tests=tests, interface=interface, tsan=tsan, heavy=heavy)
+    o = dict(mode=mode, why=why, tests=tests, interface=interface, tsan=tsan, heavy=heavy)
+    for s in SUITES:
+        o[s + "_mutants"], o[s + "_mutants_why"] = "true", "not scoped: " + why
+    return o
 
 
 def full(why):
@@ -156,11 +265,16 @@ def main():
     except Exception as e:  # fail closed, whatever went wrong
         print(f"::warning::{e}: running every job")
         o = full("error")
+    keys = ["mode", "tests", "interface", "tsan", "heavy"]
+    for s in SUITES:
+        keys += [s + "_mutants", s + "_mutants_why"]
     print(f"mode={o['mode']} ({o['why']})\ntests={o['tests']}\n"
           f"interface={o['interface']} tsan={o['tsan']} heavy={o['heavy']}")
+    for s in SUITES:
+        print(f"{s} mutants: {o[s + '_mutants']} ({o[s + '_mutants_why']})")
     with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-        for k in ("mode", "tests", "interface", "tsan", "heavy"):
-            f.write(f"{k}={o[k]}\n")
+        for k in keys:
+            f.write(f"{k}={' '.join(str(o[k]).split())}\n")
 
 
 if __name__ == "__main__":
