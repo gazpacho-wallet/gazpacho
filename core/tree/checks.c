@@ -153,6 +153,7 @@ static uint32_t ran_count(const gz_tree_verdict_t *v, uint8_t profile)
 
 static int fail(gz_tree_verdict_t *v, gz_chk_t c, int32_t at)
 {
+    v->ran = ran_count(v, v->ran_profile);   /* the registered checks run up to this refusal */
     v->check = c;
     v->reason = gz_tree_reason(c);
     v->at = at;
@@ -919,9 +920,7 @@ static int check_terms(const gz_tree_member_in_t *in, gz_tree_verdict_t *v, gz_t
 static int check_distribution(const gz_tree_member_in_t *in, const gz_tree_proposal_t *p, const gz_tree_build_in_t *bi,
                               uint32_t E, gz_tree_verdict_t *v)
 {
-    RAN(v, GZ_CHK_C2_PAYOUT_DIFFERS);
-    RAN(v, GZ_CHK_C1_IMPORT_FAILED);
-    RAN(v, GZ_CHK_C1_IMPORT_DIFFERS);
+    /* Its rules (C2_PAYOUT_DIFFERS, C1_IMPORT_*) are marked before it runs. */
     gz_tree_import_t *im = in->import_out;
     const gz_payout_t *d = &in->payouts_out->p[0];
     size_t len;
