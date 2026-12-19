@@ -4,6 +4,8 @@
 
 **Draft 2, 2026-12-09. Nothing in it has been run on signet.** Section 10 (the owner, 2026-12-09) widens the set to ten factories (F10 ends by the cooperative close, S14, #214) started together, each member of the largest on a path of its own; it **replaces** the set of sections 1 and 3 (whose per-milestone checks, section 6, still hold). The regtest dry run of the whole wide set passes with the same driver (section 8). The signet run waits until every Slice 1.5 pull request is merged; the coordinator starts it under the owner's standing approval (signet runs and recoveries, every coin recovered). Nobody else starts it.
 
+**The host** (2026-12-19): the build server this runbook was written on is gone. Its node, run area, phrase file and daily restart are replaced as `docs/runbooks/signet-new-host.md` says: a host config (`--host-config`) names the node, the run area and the phrase file, and a spot machine's interruptions replace the 03:30 UTC restart of section 3 (chain-only steps resume as section 5 says).
+
 Sources: `docs/SLICE-1.5-PLAN.md` (2.1, 2.2 to 2.5, 2.12, 6.2, 6.3), `spec/exit.md` 3.2 and 11.2, the funds record (`FUNDS.md`, kept on the build server, not in this repository), and the S1 to S13 regtest tests in `tests/program/`.
 
 ## 1. What runs, in order
@@ -70,19 +72,19 @@ Nothing with live parties may be running at 22:30 ET. If the begin slips past **
 6. Each run's `--out` is a new folder outside any clone, under the run area the coordinator names. The runs of one area share one tip reading (`.chain-tip.json` in the area): give them all the same area.
 7. **Both servers answer this server**, the minute before the start: `curl -s https://mempool.space/signet/api/blocks/tip/height` and the same at `https://blockstream.info/signet/api`, each a height. If one does not (the 2026-12-10 stop: mempool.space stopped answering this server while the coins were being paid), wait and ask again; do not start the set into an outage. The driver survives one later (below), but the lobby, and every program start, waits for both.
 8. **Lighter on the public servers** (the 2026-12-10 stop looked like a rate limit): `--poll-s 120` (the default: the driver and every program it starts read the servers every two minutes, and the drivers of one area read the tip once for all); pay the coins **one at a time**, with the wallet tool slowed and its scan small: `--pace 1500` (ms between its requests) and `--scan` just above the paying wallet's used indexes (FUNDS.md: its next unused receive and change indexes), not the default 20.
-9. Optional, our own signet node as a third source (the coordinator's choice): `--node-rpc http://127.0.0.1:PORT --node-cookie PATH`, the node's RPC port and the path of its RPC cookie file, both given by the coordinator (only the path is an argument; the driver reads the file at each call and never writes it out). The driver calls only read-only methods and `sendrawtransaction` (`getblockchaininfo`, `getindexinfo`, `getblockcount`, `getrawtransaction`, `getblockheader`, `scantxoutset`, `sendrawtransaction`); anything else is refused before it is sent, and a node on another chain stops the run at its start. Without a transaction index it answers the tip, the coin wait (`scantxoutset`), transactions in its mempool and broadcasts; with one, every transaction too. The programs still read only the two public servers.
+9. Optional, our own signet node as a third source (the coordinator's choice): `--node-rpc http://127.0.0.1:PORT --node-cookie PATH`, the node's RPC port and the path of its RPC cookie file, both given by the coordinator, or read from the host config's `node_datadir` (`signet-new-host.md` 3) (only the path is an argument; the driver reads the file at each call and never writes it out). The driver calls only read-only methods and `sendrawtransaction` (`getblockchaininfo`, `getindexinfo`, `getblockcount`, `getrawtransaction`, `getblockheader`, `scantxoutset`, `sendrawtransaction`); anything else is refused before it is sent, and a node on another chain stops the run at its start. Without a transaction index it answers the tip, the coin wait (`scantxoutset`), transactions in its mempool and broadcasts; with one, every transaction too. The programs still read only the two public servers.
 
-The command for one run (signet; `{address}`, `{sat}` and `{change}` are filled by the driver; nothing in it is a secret, the phrase file is read by the tool):
+The command for one run (signet; `{address}`, `{sat}` and `{change}` are filled by the driver; nothing in it is a secret, the phrase file is read by the tool). With a host config, `--out s1a` goes in its run area and `{phrase_file}` stands for WALLET_1_PHRASE_FILE (`signet-new-host.md` 3):
 
 ```
 python3 -I tools/signet-milestones.py --chain signet --standing-approval \
   --program build-rel/program/gazpacho-test --chain-tool build-rel/ports/chain/gz-chain \
   --milestone s1 --kickoff package --out RUN_AREA/s1a \
-  --fund-cmd 'build-rel/tools/gz-wallet-tx/gz-wallet-tx fund --network signet --in WALLET_1_PHRASE_FILE --to-address {address} --amount {sat} --change-index {change} --feerate 100' \
+  --fund-cmd 'build-rel/tools/gz-wallet-tx/gz-wallet-tx fund --network signet {servers} --in WALLET_1_PHRASE_FILE --to-address {address} --amount {sat} --change-index {change} --feerate 100' \
   --change-index N
 ```
 
-Run each under `nohup` (or `tmux`), one change index per run. Without `--fund-cmd`, the driver writes `FUND-REQUEST.txt` and waits until every source that answers shows the coin confirmed (the same outpoint on each).
+`{servers}` passes the run's public servers to the paying tool, so it reads and broadcasts through the same servers as the run (`docs/runbooks/signet-new-host.md` 3.1). Run each under `nohup` (or `tmux`), one change index per run. Without `--fund-cmd`, the driver writes `FUND-REQUEST.txt` and waits until every source that answers shows the coin confirmed (the same outpoint on each).
 
 ## 5. Restarts and resume
 
