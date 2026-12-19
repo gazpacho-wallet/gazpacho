@@ -44,7 +44,19 @@ typedef enum {
 #define GZ_CH_PROTECT_RATE 10000u       /* htlc_protect_rate, 10 sat/vB (CH-25 (iii)) */
 #define GZ_CH_FEERATE_MAX 100000000u    /* 100,000 sat/vB: keeps every product in range */
 #define GZ_CH_SEQ_HOST 0x00000001u      /* the host's commitment's input (safety-rule.md C8) */
-#define GZ_CH_SEQ_MEMBER 0xFFFFFFFEu    /* the member's commitment's input */
+/* CN-1b (channel.md 2a; solo-3): the member's commitment's input nSequence
+ * is the factory's, from its saved, signed proposal's record 54 (leaf_form):
+ * 0xFFFFFFFE in every factory without it (spare rules 0 and 1, INTERIM:
+ * departure D3, unchanged), 1 in a solo-tree factory, so that a sibling's
+ * pre-signed commitment can never be the shared last tree transaction's one
+ * TRUC child. Record 54's values (tree.h GZ_TREE_LEAF_FORM_*). */
+#define GZ_CH_LEAF_FORM_PAIR 0u
+#define GZ_CH_LEAF_FORM_SOLO 1u
+#define GZ_CH_SEQ_MEMBER_PAIR 0xFFFFFFFEu
+#define GZ_CH_SEQ_MEMBER_SOLO 0x00000001u
+/* The member's commitment's nSequence for leaf form `leaf_form`; 0 (no
+ * commitment has it) for any value but the two above. */
+uint32_t gz_ch_seq_member(uint8_t leaf_form);
 #define GZ_CH_SEQ_HTLC 0x00000001u      /* an HTLC transaction's input (5.1) */
 #define GZ_CH_SEQ_CHILD 0xFFFFFFFDu     /* an anchor-only child's input (4.4) */
 #define GZ_CH_MAX_HTLC 24u              /* 12 each way (7.5) */
@@ -172,6 +184,14 @@ typedef struct {
     uint8_t member_K[33];            /* CH-16: the member's receive-chain key, its output on the host's commitment */
     uint8_t pcp_host[33];            /* the host's per-commitment point of the host commitment built */
     uint8_t pcp_member[33];          /* the member's of the member commitment built */
+    /* CN-1b (solo-3): the factory's leaf form, GZ_CH_LEAF_FORM_*: the member's
+     * commitment's nSequence (gz_ch_seq_member); any other value refused
+     * (GZ_CH_E_ARG). 0 in every state built as before. It sits in the padding
+     * before member_balance, so the engine's saved state (gz_che_persist_t,
+     * kept as bytes and checked by its size) keeps its size and offsets;
+     * gz_che_restore sets it from the configuration, never from the saved
+     * bytes. */
+    uint8_t leaf_form;
     uint64_t member_balance;         /* B_m, less the payments the member offered that are pending */
     uint32_t n_htlcs;
     gz_ch_htlc_t htlcs[GZ_CH_MAX_HTLC];

@@ -213,6 +213,20 @@ target_link_libraries(test_signer_hold PRIVATE gazpacho_signing gazpacho_wallet_
                       gazpacho_tree_import gazpacho_channel gazpacho_onion gazpacho_superscalar secp256k1)
 target_compile_options(test_signer_hold PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME signer_hold COMMAND test_signer_hold)
+# solo-3 (SOLO-TREE.md 6, RS-6): the same test with the solo tree's hold
+# switched on (GZ_SG_SOLO_HOLD). The product build above holds no solo
+# factory before the exit piece (solo-4: GZ_TREE_BUILDER_VERSION_MAX 3), the
+# order rule, which test_signer_hold asserts; this build runs RS-6, one
+# wallet holding a rule-1 factory and a solo factory.
+add_executable(test_signer_hold_solo tests/test_signer_hold.c ${GZ_SG_CH_SRC})
+set_target_properties(test_signer_hold_solo PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
+target_include_directories(test_signer_hold_solo PRIVATE ${GZ_SIGNER_DIR} ${GZ_SIGNER_DIR}/include ${GZ_SIGNER_DIR}/tests
+                           ${GZ_ROOT_DIR}/core/lobby/include ${GZ_ROOT_DIR}/tests)
+target_link_libraries(test_signer_hold_solo PRIVATE gazpacho_signing gazpacho_wallet_keys gazpacho_wallet_tx gazpacho_tree
+                      gazpacho_tree_import gazpacho_channel gazpacho_onion gazpacho_superscalar secp256k1)
+target_compile_options(test_signer_hold_solo PRIVATE ${GZ_NEW_CODE_WARNINGS})
+target_compile_definitions(test_signer_hold_solo PRIVATE GZ_SG_SOLO_HOLD=1)
+add_test(NAME signer_hold_solo COMMAND test_signer_hold_solo)
 
 # The vectors the test reads, recomputed by an independent pure-Python
 # implementation (tools/signer-vectors.py).

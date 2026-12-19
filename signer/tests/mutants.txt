@@ -243,7 +243,7 @@ bind-leaf-spends-kickoff	signer/chan_sign.c	L->n_in == 1 && memcmp(L->in[0].prev
 bind-kickoff-key	signer/chan_sign.c	L->in[0].prev_vout < K->n_out && is_spk(&K->out[L->in[0].prev_vout], t.spk) && L->n_out >= 1 &&	L->in[0].prev_vout < K->n_out && L->n_out >= 1 &&
 bind-leaf-key	signer/chan_sign.c	        is_spk(&L->out[0], t.spk) && L->out[0].value > 0 &&	        L->out[0].value > 0 &&
 bind-leaf-value	signer/chan_sign.c	        is_spk(&L->out[0], t.spk) && L->out[0].value > 0 &&	        is_spk(&L->out[0], t.spk) &&
-bind-dup-funding	signer/chan_sign.c	        if (sg->chans[i].used && memcmp(sg->chans[i].funding_txid, t.funding_txid, 32) == 0) return GZ_SG_E_SLOT;\n	
+bind-dup-funding	signer/chan_sign.c	        if (sg->chans[i].used && memcmp(sg->chans[i].funding_txid, t.funding_txid, 32) == 0 &&\n            sg->chans[i].funding_vout == t.funding_vout)\n            return GZ_SG_E_SLOT;\n	
 # --- the tree hold for both roles (hold.c; SL2-B9 B9-3, docs/notes/d2-open.md 7 TH-1 to TH-6, T4 at the signer).
 # Killed by signer/tests/test_signer_hold.c (and the bind ones also by test_signer_chan_sign). TH-5's list:
 # (c) restored is hold-none-binds, the own-leaf test hold-own-leaf, the pairing hold-pair, the scope from the
@@ -252,8 +252,8 @@ bind-dup-funding	signer/chan_sign.c	        if (sg->chans[i].used && memcmp(sg->
 # parameter of gz_sg_tree_hold carries a tree, and the bind compares the node's bytes' txids with the hold's (hold-pair)
 # untested th5-start-rebuild: TH-5's "start-time rebuild limited to acked or Live rounds" is the node's choice of
 # rounds at start (TH-3), wired with the opening in the creation round (B9-5); its mutant lands there
-hold-none-binds	signer/hold.c	    if (!h) return 0;\n    /* the member's own leaf	    if (!h) return 1;\n    /* the member's own leaf
-hold-own-leaf	signer/hold.c	    pos = sg->cfg.role == GZ_SG_ROLE_MEMBER ? h->own : member;	    pos = member;
+hold-none-binds	signer/hold.c	    if (!h || h->leaf_form != GZ_TREE_LEAF_FORM_PAIR) return 0;\n    /* the member's own leaf	    if (!h) return 1;\n    if (h->leaf_form != GZ_TREE_LEAF_FORM_PAIR) return 0;\n    /* the member's own leaf
+hold-own-leaf	signer/hold.c	    pos = sg->cfg.role == GZ_SG_ROLE_MEMBER ? h->own : member;	    pos = member;	1
 hold-pair	signer/hold.c	    if (memcmp(h->kickoff[pos - 1], kickoff, 32) != 0 || memcmp(h->leaf[pos - 1], leaf, 32) != 0) return 0;\n	
 hold-pair-leaf	signer/hold.c	memcmp(h->kickoff[pos - 1], kickoff, 32) != 0 || memcmp(h->leaf[pos - 1], leaf, 32) != 0) return 0;	memcmp(h->kickoff[pos - 1], kickoff, 32) != 0) return 0;
 # equivalent hold-pair-kickoff: the leaf's txid commits to the outpoint it spends, and the bind requires that outpoint to be the
@@ -332,3 +332,65 @@ r1-hold-rule-any	signer/hold.c	if (!gz_tree_proposal_rule(&m.p, GZ_TREE_PROFILE_
 r1-hold-rule0-always	signer/hold.c	gz_tree_params_rule(&o, n, GZ_TREE_PROFILE_D2, rule, &prm) != GZ_TREE_P_OK)	gz_tree_params_rule(&o, n, GZ_TREE_PROFILE_D2, 0, &prm) != GZ_TREE_P_OK)
 r1-hold-rule1-always	signer/hold.c	gz_tree_params_rule(&o, n, GZ_TREE_PROFILE_D2, rule, &prm) != GZ_TREE_P_OK)	gz_tree_params_rule(&o, n, GZ_TREE_PROFILE_D2, 1, &prm) != GZ_TREE_P_OK)
 r1-hold-capacity-unset	signer/hold.c	    bi.capacity = prm.capacity;\n	
+# --- solo-3 (SOLO-TREE.md 6; channel.md CN-1a, CN-1b): the solo tree's hold, bind and commitment nSequence.
+# Killed by signer/tests/test_signer_hold.c (order_rule, product build), the same file built as
+# test_signer_hold_solo (rs6), signer/tests/test_signer_chan_sign.c (cn_1b_pair), and for core/channel
+# by tests/channel/test_channel.c (cn_1b) and test_channel_engine.c (cn_1b_engine).
+solo3-gate-open	signer/hold.c	(GZ_TREE_BUILDER_VERSION_MAX >= 3u)	(GZ_TREE_BUILDER_VERSION_MAX >= 2u)
+solo3-gate-ignored	signer/hold.c	if (GZ_SG_SOLO_HOLD && rebuild_solo(	if (rebuild_solo(
+solo3-form-unread	signer/hold.c	    if (!gz_tree_saved_form(&m.p, GZ_TREE_PROFILE_D2, &form, &version)) return GZ_SG_E_HOLD;	    (void)gz_tree_saved_form(&m.p, GZ_TREE_PROFILE_D2, &form, &version);
+# equivalent solo3-form-unread: defence in depth: a proposal whose records match no tree has record 54 or 56 or a bad 52, and gz_tree_proposal_rule on the leaf-pair path refuses each of those itself
+solo3-not-solo	signer/hold.c	    if (form == GZ_TREE_FORM_SOLO) {	    if (0) {
+solo3-round-id-skipped	signer/hold.c	        goto round_id;\n	        return e;\n
+solo3-records-skipped	signer/hold.c	    if (gz_tree_solo_records(p) != GZ_CHK_OK || gz_tree_params_solo	    if (gz_tree_params_solo
+solo3-params-skipped	signer/hold.c	 || gz_tree_params_solo(o, n, &prm) != GZ_TREE_P_OK) return 0;	) return 0;\n    memset(&prm, 0, sizeof prm);
+solo3-capacity-unset	signer/hold.c	    bi.capacity = prm.capacity;\n    bi.leaf_form = GZ_TREE_LEAF_FORM_SOLO;	    bi.leaf_form = GZ_TREE_LEAF_FORM_SOLO;
+solo3-built-as-pair	signer/hold.c	    bi.leaf_form = GZ_TREE_LEAF_FORM_SOLO;\n    return gz_tree_build	    bi.leaf_form = GZ_TREE_LEAF_FORM_PAIR;\n    return gz_tree_build
+solo3-tree-check-skipped	signer/hold.c	           gz_tree_solo_tree_check(&sg->work, &bi, cr, &at) == GZ_CHK_OK &&\n	
+# equivalent solo3-tree-check-skipped: the bytes checked are the signer's own build from the same inputs: step 4 on them cannot fail (as gz_tree_d2_tree_check on the leaf-pair path); it guards a builder fault
+solo3-payout-check-skipped	signer/hold.c	 &&\n           gz_tree_solo_payout_check(&sg->work, &sg->hold_pay, p->payout_scripts, p->distribution, p->distribution_len,\n                                     sg->hold_buf, sizeof sg->hold_buf, &at) == GZ_CHK_OK;	;
+solo3-hold-form-unset	signer/hold.c	    t->leaf_form = w->leaf_form;\n	
+solo3-hold-channel-unread	signer/hold.c	            if (!gz_tree_solo_channel(w, i, t->leaf[i], &t->chan_vout[i], &t->chan_amount[i])) return GZ_SG_E_HOLD;	            (void)gz_tree_solo_channel(w, i, t->leaf[i], &t->chan_vout[i], &t->chan_amount[i]);
+# equivalent solo3-hold-channel-unread: gz_tree_solo_channel cannot refuse a tree the solo builder just made and step 4 accepted; the binds then compare its outputs
+solo3-hold-keys-unset	signer/hold.c	            memcpy(t->member_f[i], p->participants[i + 1].factory_key, 33);\n            continue;	            continue;
+solo3-names-any-form	signer/hold.c	    if (!h || h->leaf_form != GZ_TREE_LEAF_FORM_PAIR) return 0;	    if (!h) return 0;
+# equivalent solo3-names-any-form: a solo hold's bind carries no kickoff, so gz_sg_ch_bind takes the solo path and never asks sg_hold_names; its kickoff[] is zero besides, which no parsed transaction's txid is
+solo3-is-solo-any	signer/hold.c	            return sg->holds[i].leaf_form == GZ_TREE_LEAF_FORM_SOLO;	            return 1;
+solo3-solo-any-form	signer/hold.c	    if (!h || h->leaf_form != GZ_TREE_LEAF_FORM_SOLO) return 0;	    if (!h) return 0;
+# equivalent solo3-solo-any-form: sg_hold_solo is called only after sg_hold_is_solo found this scope's hold solo
+solo3-solo-pos-host	signer/hold.c	    pos = sg->cfg.role == GZ_SG_ROLE_MEMBER ? h->own : member;\n    if (pos == 0 || pos > h->n_members) return 0;\n    if (memcmp(h->leaf[pos - 1], txid, 32) != 0) return 0;	    pos = sg->cfg.role == GZ_SG_ROLE_MEMBER ? h->own : member;\n    if (pos == 0) pos = 1;\n    if (pos > h->n_members) pos = h->n_members;\n    if (memcmp(h->leaf[pos - 1], txid, 32) != 0) return 0;
+solo3-solo-member-own	signer/hold.c	    pos = sg->cfg.role == GZ_SG_ROLE_MEMBER ? h->own : member;\n    if (pos == 0 || pos > h->n_members) return 0;\n    if (memcmp(h->leaf[pos - 1], txid	    pos = member ? member : h->own;\n    if (pos == 0 || pos > h->n_members) return 0;\n    if (memcmp(h->leaf[pos - 1], txid
+solo3-solo-txid	signer/hold.c	    if (memcmp(h->leaf[pos - 1], txid, 32) != 0) return 0;\n    if (memcmp(sg->cfg.role	    if (memcmp(sg->cfg.role
+solo3-solo-other	signer/hold.c	    if (memcmp(sg->cfg.role == GZ_SG_ROLE_MEMBER ? h->host_f : h->member_f[pos - 1], other, 33) != 0) return 0;\n    *vout	    *vout
+solo3-solo-vout	signer/hold.c	    *vout = h->chan_vout[pos - 1];	    *vout = 0;
+solo3-solo-amount	signer/hold.c	    *amount = h->chan_amount[pos - 1];	    *amount = h->chan_amount[0] + 1;
+solo3-bind-kickoff-any	signer/chan_sign.c	    if (solo ? b->kickoff != NULL : b->kickoff == NULL) return GZ_SG_E_ARG;	    if (!solo && b->kickoff == NULL) return GZ_SG_E_ARG;
+solo3-bind-kickoff-needed	signer/chan_sign.c	    if (solo ? b->kickoff != NULL : b->kickoff == NULL) return GZ_SG_E_ARG;	    if (b->kickoff == NULL) return GZ_SG_E_ARG;
+solo3-bind-never-solo	signer/chan_sign.c	    solo = sg_hold_is_solo(sg, slot->scope);	    solo = 0;
+solo3-bind-hold-skipped	signer/chan_sign.c	            if (!sg_hold_solo(sg, slot, b->member, b->other_factory, t.funding_txid, &t.funding_vout, &t.amount))\n                e = GZ_SG_E_HOLD;\n            else if (	            (void)sg_hold_solo(sg, slot, b->member, b->other_factory, t.funding_txid, &t.funding_vout, &t.amount);\n            if (
+solo3-bind-script	signer/chan_sign.c	t.funding_vout < L->n_out && is_spk(&L->out[t.funding_vout], t.spk) && t.amount > 0 &&	t.funding_vout < L->n_out && t.amount > 0 &&
+# equivalent solo3-bind-script: TH-4 first: the transaction is the hold's own build, whose output at the hold's index is CN-2's KeyAgg(host, member) of the very keys sg_hold_solo compared; kept as V-CH-1's cross-check
+solo3-bind-value	signer/chan_sign.c	 && t.amount > 0 &&\n                     L->out[t.funding_vout].value == t.amount)	)
+# equivalent solo3-bind-value: as solo3-bind-script: the hold's amount is read from the same bytes whose txid sg_hold_solo matched
+solo3-bind-seq-solo	signer/chan_sign.c	        t.member_seq = GZ_CH_SEQ_MEMBER_SOLO;	        t.member_seq = GZ_CH_SEQ_MEMBER_PAIR;
+solo3-bind-seq-pair	signer/chan_sign.c	    t.member_seq = GZ_CH_SEQ_MEMBER_PAIR;   /* CN-1b	    t.member_seq = GZ_CH_SEQ_MEMBER_SOLO;   /* CN-1b
+solo3-bind-one-per-txid	signer/chan_sign.c	 &&\n            sg->chans[i].funding_vout == t.funding_vout)\n            return GZ_SG_E_SLOT;	)\n            return GZ_SG_E_SLOT;
+solo3-bind-vout-ignored	signer/chan_sign.c	 &&\n            sg->chans[i].funding_vout == t.funding_vout)\n            return GZ_SG_E_SLOT;	 && 0)\n            return GZ_SG_E_SLOT;
+solo3-ch1-vout-zero	signer/chan_sign.c	st->funding_vout != ch->funding_vout ||	st->funding_vout != 0 ||
+solo3-cn1b-unchecked	signer/chan_sign.c	    if (gz_ch_seq_member(st->leaf_form) != ch->member_seq) return GZ_SG_E_OUTPOINT;	
+solo3-pcs-vout-complete	signer/chan_sign.c	ch->funding_txid, ch->funding_vout, n, sec);	ch->funding_txid, 0, n, sec);	1
+solo3-pcs-vout-secret	signer/chan_sign.c	ch->funding_txid, ch->funding_vout, n, secret);	ch->funding_txid, 0, n, secret);
+solo3-pcs-vout-point	signer/chan_sign.c	ch->funding_txid, ch->funding_vout, n, sec);	ch->funding_txid, 0, n, sec);	2
+solo3-pcs-vout-own	signer/chan_sign.c	ch->funding_txid, ch->funding_vout, n, sec);	ch->funding_txid, 0, n, sec);	3
+solo3-commit-arg	core/channel/chan_commit.c	    if (seq_member == 0) return GZ_CH_E_ARG;\n	
+solo3-commit-seq-pair	core/channel/chan_commit.c	GZ_CH_SEQ_HOST : seq_member;	GZ_CH_SEQ_HOST : GZ_CH_SEQ_MEMBER_PAIR;
+solo3-commit-host-off	core/channel/chan_commit.c	!GZ_CH_RULE(GZ_CH_RULE_HOST_SEQ)) c->tx.in[0].sequence = GZ_CH_SEQ_MEMBER_PAIR;	!GZ_CH_RULE(GZ_CH_RULE_HOST_SEQ)) c->tx.in[0].sequence = seq_member;
+# equivalent solo3-commit-host-off: only compiled into the rule-off build test_channel_off5 (GZ_CH_RULE_HOST_SEQ), whose loss is any sequence without a relative lock; both values have none in a leaf-pair state
+solo3-seq-solo-pair	core/channel/chan_commit.c	    if (leaf_form == GZ_CH_LEAF_FORM_SOLO) return GZ_CH_SEQ_MEMBER_SOLO;	    if (leaf_form == GZ_CH_LEAF_FORM_SOLO) return GZ_CH_SEQ_MEMBER_PAIR;
+solo3-seq-pair-solo	core/channel/chan_commit.c	    if (leaf_form == GZ_CH_LEAF_FORM_PAIR) return GZ_CH_SEQ_MEMBER_PAIR;	    if (leaf_form == GZ_CH_LEAF_FORM_PAIR) return GZ_CH_SEQ_MEMBER_SOLO;
+solo3-seq-any	core/channel/chan_commit.c	    if (leaf_form == GZ_CH_LEAF_FORM_SOLO) return GZ_CH_SEQ_MEMBER_SOLO;\n    return 0;	    return GZ_CH_SEQ_MEMBER_SOLO;
+solo3-engine-form-any	core/channel/chan_engine.c	    if (gz_ch_seq_member(cfg->base.leaf_form) == 0) return GZ_CHE_E_ARG;\n	
+solo3-restore-own	core/channel/chan_engine.c	    e->p.own_state.leaf_form = cfg->base.leaf_form;\n	
+solo3-restore-other	core/channel/chan_engine.c	    e->p.other_state.leaf_form = cfg->base.leaf_form;\n	
+solo3-restore-prev	core/channel/chan_engine.c	    e->p.prev_state.leaf_form = cfg->base.leaf_form;\n	
+solo3-restore-held	core/channel/chan_engine.c	    e->p.held_state.leaf_form = cfg->base.leaf_form;\n	

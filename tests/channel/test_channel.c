@@ -13,6 +13,8 @@
 #include "vec.h"
 
 #include <secp256k1.h>
+#include <stddef.h>
+#include <string.h>
 
 static secp256k1_context *ctx;
 
@@ -283,6 +285,54 @@ static void rule_floor(void)
     }
 }
 
+#if GZ_CH_RULE_OFF == 0
+/* ---- CN-1b (solo-3): the member's commitment's input by the factory's leaf form ---- */
+static void cn_1b(void)
+{
+    static gz_ch_commit_t pm, sm, ph, sh, x;
+    gz_ch_state_t st;
+    uint8_t a[GZ_CH_MAX_TX_BYTES], b[GZ_CH_MAX_TX_BYTES];
+    size_t la, lb;
+    CHECK(GZ_CH_LEAF_FORM_PAIR == 0 && GZ_CH_LEAF_FORM_SOLO == 1);   /* record 54's values (tree.h GZ_TREE_LEAF_FORM_*) */
+    CHECK(gz_ch_seq_member(GZ_CH_LEAF_FORM_PAIR) == 0xFFFFFFFEu && GZ_CH_SEQ_MEMBER_PAIR == 0xFFFFFFFEu);
+    CHECK(gz_ch_seq_member(GZ_CH_LEAF_FORM_SOLO) == 1u && GZ_CH_SEQ_MEMBER_SOLO == 1u);
+    CHECK(gz_ch_seq_member(2) == 0 && gz_ch_seq_member(255) == 0);
+    vec_base_state(&st);
+    st.member_balance = 400000;
+    vec_add_htlc(&st, 50000, 501, 1, 1);
+    CHECK(st.leaf_form == GZ_CH_LEAF_FORM_PAIR);   /* every state built as before is a leaf-pair factory's */
+    CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_MEMBER, &pm) == GZ_CH_OK);
+    CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_HOST, &ph) == GZ_CH_OK);
+    st.leaf_form = GZ_CH_LEAF_FORM_SOLO;
+    CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_MEMBER, &sm) == GZ_CH_OK);
+    CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_HOST, &sh) == GZ_CH_OK);
+    /* the member's: 0xFFFFFFFE in a leaf-pair factory, 1 (a BIP 68 lock of one block) in a solo one */
+    CHECK(pm.tx.in[0].sequence == 0xFFFFFFFEu && sm.tx.in[0].sequence == 1u);
+    CHECK(!(sm.tx.in[0].sequence & 0x80000000u) && !(sm.tx.in[0].sequence & 0x00400000u));
+    CHECK(memcmp(pm.txid, sm.txid, 32) != 0);
+    /* nothing else moves: the same bytes but the nSequence, the same size, fee and outputs */
+    CHECK(pm.vsize == sm.vsize && pm.fee == sm.fee && pm.host_main == sm.host_main && pm.member_main == sm.member_main &&
+          pm.n_untrimmed == sm.n_untrimmed && pm.n_untrimmed == 1);
+    sm.tx.in[0].sequence = pm.tx.in[0].sequence;
+    CHECK(gz_ch_tx_serialize(&pm.tx, 0, a, sizeof a, &la) == GZ_CH_OK && gz_ch_tx_serialize(&sm.tx, 0, b, sizeof b, &lb) == GZ_CH_OK &&
+          la == lb && memcmp(a, b, la) == 0);
+    /* the host's: 1 on both */
+    CHECK(ph.tx.in[0].sequence == 1u && sh.tx.in[0].sequence == 1u && memcmp(ph.txid, sh.txid, 32) == 0);
+    /* a form no factory has: refused, nothing built */
+    st.leaf_form = 2;
+    CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_MEMBER, &x) == GZ_CH_E_ARG && x.tx.n_out == 0 && x.tx.n_in == 0);
+    CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_HOST, &x) == GZ_CH_E_ARG && x.tx.n_out == 0);
+    /* the field sits in the state's padding after pcp_member: the engine's saved state (gz_che_persist_t, kept as
+     * bytes by the node and checked by its size) keeps its size and every other offset */
+    CHECK(offsetof(gz_ch_state_t, leaf_form) == offsetof(gz_ch_state_t, pcp_member) + 33);
+    CHECK(offsetof(gz_ch_state_t, member_balance) ==
+          ((offsetof(gz_ch_state_t, pcp_member) + 33 + _Alignof(uint64_t) - 1) / _Alignof(uint64_t)) * _Alignof(uint64_t));
+#if defined(__x86_64__) || defined(__aarch64__)
+    CHECK(sizeof(gz_ch_state_t) == 1680 && offsetof(gz_ch_state_t, member_balance) == 496);
+#endif
+}
+#endif
+
 /* GZ_CH_RULE_HOST_SEQ: the host's commitment's input. */
 static void rule_host_seq(void)
 {
@@ -342,6 +392,7 @@ int main(int argc, char **argv)
     rule_floor();
     rule_host_seq();
     rule_trim();
+    cn_1b();
 #else
     switch (GZ_CH_RULE_OFF) {
     case GZ_CH_RULE_TOPUP: rule_topup(); break;
