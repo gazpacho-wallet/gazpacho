@@ -27,7 +27,11 @@ SIGNET = "https://mempool.space/signet/api"
 # The first public server of this host's config, if it names any (tools/signet_host.py: servers).
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
 import signet_host  # noqa: E402
-SIGNET = (signet_host.load().server_urls() or [SIGNET])[0]
+try:
+    SIGNET = (signet_host.load().server_urls() or [SIGNET])[0]
+except (signet_host.ConfigError, OSError) as _e:      # a broken host config: a FAIL line, not a traceback
+    print("FAIL host config: %s" % _e, flush=True)
+    sys.exit(1)
 MAINNET = "https://mempool.space/api"
 
 failures = []

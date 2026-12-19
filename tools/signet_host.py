@@ -31,8 +31,9 @@ An unknown key, a relative path, a node RPC off this machine or a bitcoin.conf
 for another chain is refused.
 
 `check` reads, and changes nothing: the node through its RPC (getblockchaininfo,
-getindexinfo, getnetworkinfo, getmempoolinfo only; nothing else is sent), the
-public servers' tips (unless --no-net), the run area's folder, and the phrase
+getblockhash, getindexinfo, getnetworkinfo, getmempoolinfo only; nothing else is
+sent), each server's block 0 (signet's, or it fails) and tip (unless --no-net),
+the run area's folder, and the phrase
 file's place and permissions (never its contents). It exits 1 if a check
 fails, 0 otherwise; a missing optional setting is a note, not a failure.
 Standard library only."""
@@ -64,7 +65,11 @@ SIGNET_RPC_PORT = 38332            # Bitcoin Core's default RPC port on signet
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 # The methods `check` may call: questions only. The driver's own list (signet-milestones.py NODE_METHODS)
 # adds the reads a run needs and sendrawtransaction; this tool never broadcasts.
-CHECK_METHODS = ("getblockchaininfo", "getindexinfo", "getnetworkinfo", "getmempoolinfo")
+CHECK_METHODS = ("getblockchaininfo", "getblockhash", "getindexinfo", "getnetworkinfo", "getmempoolinfo")
+# Block 0 of the default signet (Bitcoin Core's chainparams): every server and the node must give it. A custom
+# signet (signetchallenge) and every other chain have another one.
+SIGNET_GENESIS = "00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6"
+TIP_SPREAD = 2                     # blocks a server's tip may differ from the node's, or from another server's
 FLOOR_BTC_KVB = 0.000001           # 0.1 sat/vB, the owner's fee rate: the node must relay it
 
 
@@ -91,6 +96,7 @@ class HostConfig:
 
     def server_urls(self):
         """The servers' URLs alone, in order."""
+        # Splitting at the last "=" is safe: a URL with "=" in it has a query, which the driver refuses.
         return [s.rpartition("=")[0] if "=" in s else s for s in self.server_list()]
 
 
@@ -114,7 +120,9 @@ def read_file(path):
 
 def node_conf_settings(conf):
     """rpcport and rpccookiefile for signet from a bitcoin.conf: the [signet] section over the top
-    lines. A conf for another chain is refused (the runs are signet only)."""
+    lines, except rpcport, which Bitcoin Core takes on signet only from [signet] (a top-level one is
+    ignored there, as Core does). A conf for another chain, or for a custom signet (signetchallenge), is
+    refused (the runs are on the default signet only)."""
     top, sig, section = {}, {}, ""
     with open(conf) as f:
         for line in f:
@@ -136,8 +144,10 @@ def node_conf_settings(conf):
                                  "regtest" if top.get("regtest") == "1" else "main")
     if chain != "signet":
         raise ConfigError("the node's bitcoin.conf is for %s, not signet" % chain)
+    if "signetchallenge" in top or "signetchallenge" in sig:
+        raise ConfigError("the node's bitcoin.conf names a signetchallenge: a custom signet, not the default one")
     merged = dict(top, **sig)
-    port = merged.get("rpcport", "")
+    port = sig.get("rpcport", "")
     if port and not port.isdigit():
         raise ConfigError("the node's bitcoin.conf has rpcport %r" % port)
     return int(port) if port else SIGNET_RPC_PORT, merged.get("rpccookiefile", "")
@@ -227,29 +237,34 @@ def in_git_tree(path):
 def phrase_file_problem(path, run_area=""):
     """Why the paying wallet's phrase file may not be used, or "" if it may. Only its place and
     permissions are looked at (os.stat); it is never opened. It must be a regular file of this user,
-    closed to everyone else, in a folder nobody else can write to, outside the run area (the run's
-    public proof) and outside any git work tree (it is never committed)."""
+    closed to everyone else, not a symbolic link, outside the run area (the run's public proof) and
+    outside any git work tree (it is never committed), in a folder of this user closed to everyone else
+    (mode 700, runbook 4.1)."""
     if not path:
         return "no phrase file is configured (phrase_file, GZ_SIGNET_PHRASE_FILE)"
     if not os.path.isabs(path):
         return "the phrase file's path is not absolute"
     try:
-        st = os.stat(path)
+        st = os.lstat(path)
     except OSError as e:
         return "the phrase file cannot be found (%s)" % e.strerror
+    if stat.S_ISLNK(st.st_mode):
+        return "the phrase file is a symbolic link (name the file itself)"
     if not stat.S_ISREG(st.st_mode):
         return "the phrase file is not a regular file"
     if st.st_uid != os.geteuid():
         return "the phrase file belongs to another user"
     if st.st_mode & 0o077:
         return "the phrase file is open to others (mode %o; it must be 600 or 400)" % stat.S_IMODE(st.st_mode)
-    d = os.stat(os.path.dirname(os.path.realpath(path)))
-    if d.st_mode & 0o022:
-        return "the phrase file's folder can be written by others (mode %o)" % stat.S_IMODE(d.st_mode)
     if run_area and inside(path, run_area):
         return "the phrase file is inside the run area (the run's folders are its public proof)"
     if in_git_tree(path):
         return "the phrase file is inside a git work tree (it is never committed)"
+    d = os.stat(os.path.dirname(os.path.realpath(path)))
+    if d.st_uid != os.geteuid():
+        return "the phrase file's folder belongs to another user"
+    if d.st_mode & 0o077:
+        return "the phrase file's folder is open to others (mode %o; it must be 700)" % stat.S_IMODE(d.st_mode)
     return ""
 
 
@@ -302,6 +317,7 @@ def check_node(cfg, say):
     rpc = ReadOnlyRpc(cfg.node_rpc, cfg.node_cookie)
     try:
         info = rpc.call("getblockchaininfo")
+        block0 = rpc.call("getblockhash", 0)
         idx = rpc.call("getindexinfo")
         net = rpc.call("getnetworkinfo")
         mp = rpc.call("getmempoolinfo")
@@ -310,6 +326,10 @@ def check_node(cfg, say):
         return None
     say("ok" if info.get("chain") == "signet" else "FAIL", "node: chain %s" % info.get("chain"))
     if info.get("chain") != "signet":
+        return None
+    say("ok" if block0 == SIGNET_GENESIS else "FAIL", "node: block 0 %s" % (
+        "is signet's" if block0 == SIGNET_GENESIS else "%s, not signet's (a custom signet?)" % str(block0)[:64]))
+    if block0 != SIGNET_GENESIS:
         return None
     synced = not info.get("initialblockdownload") and info.get("blocks") == info.get("headers")
     say("ok" if synced else "FAIL", "node: height %s of %s headers%s" % (
@@ -327,22 +347,36 @@ def check_node(cfg, say):
     return info.get("blocks") if synced else None
 
 
+def server_get(url, path):
+    req = urllib.request.Request(url.rstrip("/") + path, headers={"User-Agent": "gazpacho-check"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return r.read().decode().strip()
+
+
 def check_servers(cfg, node_tip, say):
-    """Each public server's tip, and how far it is from the node's."""
+    """Each server (our own first, then the public ones): block 0 must be signet's, and its tip near
+    the node's, or, with no node, near every other server's."""
     servers = cfg.server_urls() or [u for u, _ in DEFAULT_SERVERS]
     if cfg.own_esplora:
         servers = [cfg.own_esplora] + servers
+    tips = {}
     for url in servers:
         try:
-            req = urllib.request.Request(url.rstrip("/") + "/blocks/tip/height", headers={"User-Agent": "gazpacho-check"})
-            with urllib.request.urlopen(req, timeout=20) as r:
-                tip = int(r.read().decode().strip())
+            block0 = server_get(url, "/block-height/0")
+            tip = int(server_get(url, "/blocks/tip/height"))
         except (OSError, ValueError) as e:
-            say("FAIL", "server %s: no tip (%s)" % (url, str(e)[:120]))
+            say("FAIL", "server %s: no answer (%s)" % (url, str(e)[:120]))
             continue
-        near = node_tip is None or abs(tip - node_tip) <= 2
-        say("ok" if near else "FAIL", "server %s: tip %d%s" % (
+        if block0 != SIGNET_GENESIS:
+            say("FAIL", "server %s: block 0 is %s, not signet's (another chain)" % (url, block0[:64]))
+            continue
+        tips[url] = tip
+        near = node_tip is None or abs(tip - node_tip) <= TIP_SPREAD
+        say("ok" if near else "FAIL", "server %s: signet, tip %d%s" % (
             url, tip, "" if node_tip is None else " (the node: %d)" % node_tip))
+    if node_tip is None and tips:
+        spread = max(tips.values()) - min(tips.values())
+        say("ok" if spread <= TIP_SPREAD else "FAIL", "servers: their tips are %d block(s) apart" % spread)
 
 
 def check_run_area(cfg, say):

@@ -50,7 +50,11 @@ SERVERS = ("https://mempool.space/signet/api", "https://blockstream.info/signet/
 # This host's public servers, if its host config names them (tools/signet_host.py: servers); else the two above.
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "tools"))
 import signet_host  # noqa: E402
-SERVERS = tuple(signet_host.load().server_urls()) or SERVERS
+try:
+    SERVERS = tuple(signet_host.load().server_urls()) or SERVERS
+except (signet_host.ConfigError, OSError) as _e:      # a broken host config: a FAIL line, not a traceback
+    print("FAIL host config: %s" % _e, flush=True)
+    sys.exit(1)
 
 
 class SignetWorld(World):

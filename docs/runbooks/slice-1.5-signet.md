@@ -80,11 +80,11 @@ The command for one run (signet; `{address}`, `{sat}` and `{change}` are filled 
 python3 -I tools/signet-milestones.py --chain signet --standing-approval \
   --program build-rel/program/gazpacho-test --chain-tool build-rel/ports/chain/gz-chain \
   --milestone s1 --kickoff package --out RUN_AREA/s1a \
-  --fund-cmd 'build-rel/tools/gz-wallet-tx/gz-wallet-tx fund --network signet --in WALLET_1_PHRASE_FILE --to-address {address} --amount {sat} --change-index {change} --feerate 100' \
+  --fund-cmd 'build-rel/tools/gz-wallet-tx/gz-wallet-tx fund --network signet {servers} --in WALLET_1_PHRASE_FILE --to-address {address} --amount {sat} --change-index {change} --feerate 100' \
   --change-index N
 ```
 
-Run each under `nohup` (or `tmux`), one change index per run. Without `--fund-cmd`, the driver writes `FUND-REQUEST.txt` and waits until every source that answers shows the coin confirmed (the same outpoint on each).
+`{servers}` passes the run's public servers to the paying tool, so it reads and broadcasts through the same servers as the run (`docs/runbooks/signet-new-host.md` 3.1). Run each under `nohup` (or `tmux`), one change index per run. Without `--fund-cmd`, the driver writes `FUND-REQUEST.txt` and waits until every source that answers shows the coin confirmed (the same outpoint on each).
 
 ## 5. Restarts and resume
 

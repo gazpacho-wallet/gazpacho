@@ -20,6 +20,10 @@ on signet only: our own node's RPC and cookie (--node-rpc, --node-cookie),
 bare --out NAME goes; and the paying wallet's phrase file, which {phrase_file}
 in --fund-cmd stands for (its place and permissions are checked; the driver
 never opens it, and no path of this host is written into the run's folder).
+Every server and the node must give the default signet's block 0 before the
+run uses them. When the run's public servers are not the default pair,
+--fund-cmd must pass them on ({servers}: --server URL --operator NAME each, as
+gz-wallet-tx takes them) or name its own --server.
 
 Milestones (the plan's order, 6.1: S12 first):
   s12   S12, packages and TRUC (2.12): the package-endpoint probe on every
@@ -548,8 +552,12 @@ BEHIND_BLOCKS = 4
 TRANSIENT_VERDICTS = ("unreachable", "no-quorum", "server-lagging")
 NODE_KEY = "node:"           # the sources' key of our own node (its RPC), beside the servers' URLs
 # The node's RPC methods the driver may call: reads, and sendrawtransaction (runbook 4: never a wallet call).
-NODE_METHODS = ("getblockchaininfo", "getindexinfo", "getblockcount", "getrawtransaction", "getblockheader",
-                "scantxoutset", "sendrawtransaction")
+NODE_METHODS = ("getblockchaininfo", "getblockhash", "getindexinfo", "getblockcount", "getrawtransaction",
+                "getblockheader", "scantxoutset", "sendrawtransaction")
+# Block 0 of each chain a run is on (Bitcoin Core's chainparams; signet: the default signet). Every source a
+# run reads or broadcasts through must give it before it is used (NotSignet otherwise).
+GENESIS = {"signet": "00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6",
+           "regtest": "0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206"}
 # --own-esplora: our own mempool-electrs on this machine (docs/CHAIN-SERVERS.md). It reads the same node as
 # --node-rpc, so it is one operator with it, and the name every loopback server gets (ports/chain/chain.c).
 OWN_OPERATOR = "this-machine"
@@ -581,6 +589,16 @@ class Abstain(Exception):
 
 class NetworkDown(RuntimeError):
     """No source answered for the backend's patience: the run stops; the same command resumes it."""
+
+
+class NotSignet(RuntimeError):
+    """A source whose block 0 is not the run's chain's (a mainnet server in the list, a custom signet
+    node): the run refuses it, never waits it out."""
+
+
+class FundNotReady(RuntimeError):
+    """The funding command cannot be run as given ({change} without --change-index, a phrase file that
+    fails its check): found before the request is recorded, so nothing was asked for and nothing paid."""
 
 
 class FundDoubt(RuntimeError):
@@ -631,6 +649,7 @@ class NodeRpc:
         self.host, self.port, self.cookie_file, self.chain = u.hostname, u.port, cookie_file, chain
         self.scripts = {}            # scripthash (either byte order) -> script, for /scripthash/H/utxo
         self.txindex = None
+        self.proven = False          # its block 0 checked (check()): nothing is asked or sent before
 
     def call(self, method, *params):
         if method not in NODE_METHODS:
@@ -663,10 +682,16 @@ class NodeRpc:
         return r["result"]
 
     def check(self):
-        """Its chain is the run's (fail closed otherwise); whether it has the transaction index."""
+        """Its chain is the run's, block 0 included (fail closed otherwise: NotSignet); whether it has the
+        transaction index."""
         info = self.call("getblockchaininfo")
         if info.get("chain") != self.chain:
-            raise RuntimeError("--node-rpc: the node is on %s, the run on %s" % (info.get("chain"), self.chain))
+            raise NotSignet("--node-rpc: the node is on %s, the run on %s" % (info.get("chain"), self.chain))
+        block0 = self.call("getblockhash", 0)
+        if block0 != GENESIS[self.chain]:
+            raise NotSignet("--node-rpc: the node's block 0 is %s, not %s's (a custom chain)" % (str(block0)[:64],
+                                                                                                self.chain))
+        self.proven = True
         try:
             self.txindex = bool(self.call("getindexinfo").get("txindex", {}).get("synced"))
         except RpcRefused:
@@ -678,6 +703,8 @@ class NodeRpc:
         self.scripts[h.hex()] = self.scripts[h[::-1].hex()] = script
 
     def answer(self, path, data=None):
+        if not self.proven:
+            self.check()
         p = path.strip("/").split("/")
         if data is not None:
             if p != ["tx"]:
@@ -750,9 +777,43 @@ class Backend:
             self._rest = {}
         return self._rest
 
+    genesis = None                   # signet: GENESIS["signet"], set by main(); every server must give it
+
+    def prove(self, src):
+        """A server's block 0 is the run's chain's, asked once per server before anything else is asked or
+        sent to it. Unreachable if it does not answer now (asked again on its next use); NotSignet if it
+        answers anything else (the run stops: a server of another chain is never waited out)."""
+        proven = self.__dict__.setdefault("_proven", set())
+        if not self.genesis or src == NODE_KEY or src in proven:
+            return
+        try:
+            st, body = http(src + "/block-height/0")
+        except (OSError, httpclient.HTTPException) as e:
+            raise Unreachable("%s: %s" % (type(e).__name__, getattr(e, "reason", e)))
+        if st in TRANSIENT_HTTP:
+            raise Unreachable("HTTP %d" % st)
+        if st != 200 or body.strip() != self.genesis:
+            raise NotSignet("the server %s gives block 0 as %s (HTTP %d), not the run's chain's %s" % (
+                redact(src), body.strip()[:64], st, self.genesis))
+        proven.add(src)
+
+    def prove_all(self):
+        """At the start: every source that answers proves its chain (NotSignet stops the run); one that does
+        not answer now proves it at its first use."""
+        for src, op in self.sources():
+            try:
+                if src == NODE_KEY:
+                    self.node.check()
+                else:
+                    self.prove(src)
+            except Unreachable as e:
+                self.rec.log("driver", "%s does not answer now (%s): its block 0 is checked at its first use"
+                             % (op, str(e)[:120]))
+
     def _ask(self, src, path, data=None):
         if src == NODE_KEY:
             return self.node.answer(path, data)
+        self.prove(src)
         try:
             st, body = http(src + path, data)
         except (OSError, httpclient.HTTPException) as e:     # URLError and timeouts are OSErrors
@@ -989,25 +1050,44 @@ class Backend:
     def fund_fields(self):
         return {}
 
-    def run_fund_cmd(self, address, sat):
-        """--fund-cmd, run once (the caller recorded the request first): the txid it printed, or None.
-        Anything that leaves it unknown whether it paid (a non-zero exit, no end within --fund-timeout-s,
-        a command that cannot be started) is FundDoubt."""
+    def fund_server_args(self):
+        return []
+
+    def fund_ready(self):
+        """Every refusal of --fund-cmd, made before the request is recorded (fund_host), so one never
+        leaves a run waiting for a coin nobody was asked to pay: FundNotReady (nothing asked, nothing paid).
+        main() checked the phrase file before anything was written; it is checked again here (its place and
+        permissions only, never opened), so a file moved or opened up since is refused."""
+        if not self.fund_cmd:
+            return
         if "{change}" in self.fund_cmd and self.change is None:
-            raise RuntimeError("--fund-cmd names {change}: give --change-index (FUNDS.md: the next unused one)")
-        fields = dict(self.fund_fields(), address=address, sat=str(sat), change=str(self.change), out=self.out)
+            raise FundNotReady("--fund-cmd names {change}: give --change-index (FUNDS.md: the next unused one)")
         if "{phrase_file}" in self.fund_cmd:
-            # main() checked it before anything was written; checked again (its place and permissions only,
-            # never opened by the driver), so a file moved or opened up since is refused before the command runs.
             why = signet_host.phrase_file_problem(self.phrase_file, self.run_area)
             if why:
-                raise RuntimeError("--fund-cmd names {phrase_file}: %s" % why)
+                raise FundNotReady("--fund-cmd names {phrase_file}: %s" % why)
+
+    def fund_argv(self, address, sat):
+        """--fund-cmd's argv: each {field} filled in; a whole {servers} word becomes the run's public servers
+        (fund_server_args)."""
+        fields = dict(self.fund_fields(), address=address, sat=str(sat), change=str(self.change), out=self.out)
+        if "{phrase_file}" in self.fund_cmd:
             fields["phrase_file"] = self.phrase_file
         argv = []
         for a in shlex.split(self.fund_cmd):
+            if a == "{servers}":
+                argv += self.fund_server_args()
+                continue
             for k, v in fields.items():
                 a = a.replace("{%s}" % k, v)
             argv.append(a)
+        return argv
+
+    def run_fund_cmd(self, address, sat):
+        """--fund-cmd, run once (the caller checked it with fund_ready and recorded the request first): the
+        txid it printed, or None. It refuses nothing itself: anything that leaves it unknown whether it paid
+        (a non-zero exit, no end within --fund-timeout-s, a command that cannot be started) is FundDoubt."""
+        argv = self.fund_argv(address, sat)
         try:
             r = subprocess.run(argv, capture_output=True, text=True, timeout=self.fund_timeout_s)
         except subprocess.TimeoutExpired:
@@ -1200,7 +1280,7 @@ class SignetBackend(Backend):
     backoff_s = (15, 30, 60, 120, 240, 300)
 
     def __init__(self, out, rec, fund_cmd, change_index, poll_s, patience_s, node=None, tip_cache=None,
-                 servers=None, own=""):
+                 servers=None, own="", genesis=None):
         # servers: the public list (--server; default SIGNET_SERVERS, read now); own (--own-esplora): our
         # own mempool-electrs, put first as this-machine: an extra view, never one of the two operators.
         base = tuple(servers) if servers else SIGNET_SERVERS
@@ -1211,6 +1291,17 @@ class SignetBackend(Backend):
         self.out, self.rec, self.fund_cmd, self.change, self.poll_s = out, rec, fund_cmd, change_index, poll_s
         self.pause_s, self.patience_s, self.node = poll_s, patience_s, node
         self.tip_cache, self.tip_cache_s = tip_cache, max(1, poll_s // 2)
+        self.genesis = genesis
+
+    def fund_server_args(self):
+        """{servers} in --fund-cmd: the run's public servers as gz-wallet-tx takes them (--server URL
+        --operator NAME each). Our own server is left out: it is one view of our own node, and the paying
+        tool's quorum is two public operators (its block-0 check is its own, ports/chain/multi.c)."""
+        a = []
+        for url, op in self.servers:
+            if op != OWN_OPERATOR:
+                a += ["--server", url, "--operator", op]
+        return a
 
     def program_args(self):
         # The programs read the servers every --poll-s too (their default is a minute): half the load
@@ -1434,6 +1525,43 @@ def make_terms(hkey, n, lifetime=LIFETIME, winddown=WINDDOWN, minimum=None):
     return t
 
 
+def fund_host(rec, chain, addr, fund_sat, funding_checked):
+    """The host's coin, each step recorded as it ends: the request written ahead of the funding command,
+    so no driver on this --out ever runs it twice, then the coin awaited. Before the request is recorded,
+    every refusal (chain.fund_ready) is made."""
+    if rec.done("paid"):
+        return
+    if not rec.done("fund-requested"):
+        # Every refusal first (FundNotReady: nothing asked, nothing recorded, the same command runs again).
+        chain.fund_ready()
+        # Write-ahead: the request is on disk before anything can pay. From here no driver on this
+        # --out runs the funding command again, whatever happens next.
+        rec.finish("fund-requested", fund_requests=rec.get("fund_requests", 0) + 1,
+                   fund_request={"address": addr, "sat": fund_sat, "at": utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")})
+        try:
+            txid = chain.request_coin(addr, fund_sat)
+        except FundDoubt as e:
+            rec.finish("fund-doubt", fund_doubt=str(e))
+            raise FundDoubt(fund_doubt_text(rec, str(e)))
+        rec.point("fund-cmd-returned")
+        rec.finish("fund-sent", fund_txid=txid)
+    elif not rec.done("fund-sent") and not funding_checked:
+        why = rec.get("fund_doubt") or "the driver stopped while the funding command ran (its end is not recorded)"
+        raise FundDoubt(fund_doubt_text(rec, why))
+    else:
+        rec.log("driver", "the coin was asked for before this driver started (%s): waiting for it, never paying "
+                "again" % (rec.get("fund_txid") or rec.get("fund_doubt") or "no txid printed"))
+    coin = chain.wait_coin(addr, chain.script_of(addr), fund_sat)
+    if coin[4] != 1:
+        rec.finish("fund-doubt", fund_doubt="%d coins of %d sat at the host's address" % (coin[4], fund_sat))
+        raise FundDoubt(fund_doubt_text(rec, "%d coins of %d sat at the host's address %s: paid more than once"
+                                        % (coin[4], fund_sat, addr)))
+    rec.finish("paid", coin="%s:%d" % coin[:2], coin_sat=fund_sat, coin_script=coin[2], coin_sources=coin[3],
+               coins_at_address=coin[4])
+    rec.log("driver", "the host's coin %s:%d, %d sat, confirmed (seen by %s)" % (
+        coin[0], coin[1], fund_sat, ", ".join(coin[3])), chain.tip())
+
+
 def start_lobby(ctx, n, fund_sat, host_extra=(), member_extra=None, life=(LIFETIME, WINDDOWN), minimum=None):
     """The host's wallet, its coin, the host, the lobby and every member joined: S1 step 1's first half.
     member_extra: {name: (switch, ...)} for the members that run with a switch. Returns (world, host,
@@ -1458,34 +1586,7 @@ def start_lobby(ctx, n, fund_sat, host_extra=(), member_extra=None, life=(LIFETI
             raise RuntimeError("no host address")
         rec.finish("address", host_address=addr)
         rec.log("driver", "host wallet made; its first receive address is %s" % addr)
-    if not rec.done("paid"):
-        if not rec.done("fund-requested"):
-            # Write-ahead: the request is on disk before anything can pay. From here no driver on this
-            # --out runs the funding command again, whatever happens next.
-            rec.finish("fund-requested", fund_requests=rec.get("fund_requests", 0) + 1,
-                       fund_request={"address": addr, "sat": fund_sat, "at": utc_now().strftime("%Y-%m-%dT%H:%M:%SZ")})
-            try:
-                txid = chain.request_coin(addr, fund_sat)
-            except FundDoubt as e:
-                rec.finish("fund-doubt", fund_doubt=str(e))
-                raise FundDoubt(fund_doubt_text(rec, str(e)))
-            rec.point("fund-cmd-returned")
-            rec.finish("fund-sent", fund_txid=txid)
-        elif not rec.done("fund-sent") and not ctx.args.funding_checked:
-            why = rec.get("fund_doubt") or "the driver stopped while the funding command ran (its end is not recorded)"
-            raise FundDoubt(fund_doubt_text(rec, why))
-        else:
-            rec.log("driver", "the coin was asked for before this driver started (%s): waiting for it, never paying "
-                    "again" % (rec.get("fund_txid") or rec.get("fund_doubt") or "no txid printed"))
-        coin = chain.wait_coin(addr, chain.script_of(addr), fund_sat)
-        if coin[4] != 1:
-            rec.finish("fund-doubt", fund_doubt="%d coins of %d sat at the host's address" % (coin[4], fund_sat))
-            raise FundDoubt(fund_doubt_text(rec, "%d coins of %d sat at the host's address %s: paid more than once"
-                                            % (coin[4], fund_sat, addr)))
-        rec.finish("paid", coin="%s:%d" % coin[:2], coin_sat=fund_sat, coin_script=coin[2], coin_sources=coin[3],
-                   coins_at_address=coin[4])
-        rec.log("driver", "the host's coin %s:%d, %d sat, confirmed (seen by %s)" % (
-            coin[0], coin[1], fund_sat, ", ".join(coin[3])), chain.tip())
+    fund_host(rec, chain, addr, fund_sat, ctx.args.funding_checked)
     # From here the lobby has live parties: an interruption is handled as the runbook says (section 6).
     # The programs ask the public servers themselves: the lobby starts only once they answer (no coin is
     # committed yet, so waiting costs nothing). With --start-gap-s the factories of one run area start one
@@ -2967,6 +3068,20 @@ def listing(chain):
         print("%-5s %-45s %s" % (k, m.about, "ready" if ready else "NOT on %s: %s" % (chain, m.why)))
 
 
+def fund_cmd_servers_problem(fund_cmd, servers):
+    """Why --fund-cmd may not run with the run's public servers, or "". The paying tool (gz-wallet-tx)
+    reads wallet 1's coins from, and broadcasts its payment to, its own two built-in servers (the default
+    pair) unless it is given --server: a run on other servers must pass them on ({servers}) or name the
+    tool's servers itself, so it never pays through servers nobody chose for this host."""
+    if not fund_cmd or tuple(servers) == SIGNET_SERVERS:
+        return ""
+    words = shlex.split(fund_cmd)
+    if "{servers}" in words or any(w == "--server" or w.startswith("--server=") for w in words):
+        return ""
+    return ("--fund-cmd: the run's servers are not the default pair, so the funding command is given them: put "
+            "{servers} in it (each becomes --server URL --operator NAME), or its own --server")
+
+
 def host_settings(args, error):
     """This host's settings (tools/signet_host.py), applied to args before anything is written: on signet
     a bare --out NAME goes in the run area, and the node's RPC, our own server and the public servers come
@@ -2977,8 +3092,9 @@ def host_settings(args, error):
     if args.chain != "signet":
         if args.host_config:
             error("--host-config is for signet (a regtest run never reads this host's node or wallet)")
-        if "{phrase_file}" in args.fund_cmd:
-            error("{phrase_file} in --fund-cmd is for signet")
+        for f in ("{phrase_file}", "{servers}"):
+            if f in args.fund_cmd:
+                error("%s in --fund-cmd is for signet" % f)
         return host
     try:
         host = signet_host.load(args.host_config or None)
@@ -3009,7 +3125,8 @@ def main():
     ap.add_argument("--bitcoin-bin", default=os.environ.get("GZ_BITCOIN_BIN", ""))
     ap.add_argument("--kickoff", choices=("alone", "package"), default="alone", help="s1: how the root kickoff is sent")
     ap.add_argument("--fund-cmd", default="", help="signet: the approved command that pays {address} {sat} (run "
-                    "once per run, ever: the request is recorded before it runs); regtest: the dry run's stand-in")
+                    "once per run, ever: the request is recorded before it runs; {servers} becomes the run's public servers as "
+                    "--server URL --operator NAME); regtest: the dry run's stand-in")
     ap.add_argument("--fund-timeout-s", type=int, default=600,
                     help="the funding command's time; past it, it is stopped and the run stops in doubt")
     ap.add_argument("--funding-checked", action="store_true",
@@ -3122,6 +3239,9 @@ def main():
             ap.error("%s does not run on signet yet: %s" % (m.name, m.why))
         if os.path.basename(args.chain_tool) == "gz-chain-test":
             ap.error("signet uses gz-chain, not gz-chain-test")
+        why = fund_cmd_servers_problem(args.fund_cmd, servers)
+        if why:
+            ap.error(why)
     if not m.built:
         # A placeholder (F10): nothing starts, no chain, no coin; the reason is recorded and the run skipped.
         os.makedirs(args.out, exist_ok=True)
@@ -3174,8 +3294,10 @@ def main():
             chain = SignetBackend(args.out, rec, args.fund_cmd, args.change_index, args.poll_s,
                                   args.net_patience_s or 21600, node=node,
                                   tip_cache=os.path.join(os.path.dirname(args.out), ".chain-tip.json"),
-                                  servers=servers, own=args.own_esplora)
+                                  servers=servers, own=args.own_esplora, genesis=GENESIS["signet"])
             rec.log("driver", "chain servers, in order: %s" % ", ".join("%s (%s)" % x for x in chain.servers))
+            # Every source proves it is on signet (block 0) before anything is asked of it or sent to it.
+            chain.prove_all()
         if args.net_patience_s:
             chain.patience_s = args.net_patience_s
         chain.out, chain.fund_cmd, chain.change, chain.fund_timeout_s = (args.out, args.fund_cmd, args.change_index,

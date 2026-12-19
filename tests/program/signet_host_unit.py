@@ -10,15 +10,22 @@ No chain and no network: the node is stood in for by a JSON-RPC look-alike on th
     this machine or with a user, a cookie without an RPC, and a bitcoin.conf for another chain are
     refused;
   - the node's RPC port and cookie derived from its data folder and bitcoin.conf ([signet] rpcport,
-    rpccookiefile, Core's default 38332);
-  - the phrase file: refused when missing, open to others, in a folder others can write, inside the run
-    area or a git work tree; accepted when private; and never opened by the checks;
-  - `check` asks the node only the read-only methods, refuses a node on another chain or still
-    syncing, and a method outside its list is refused before anything is sent;
+    rpccookiefile, Core's default 38332; a top-level rpcport ignored on signet, as Core does); a custom
+    signet (signetchallenge) refused;
+  - the phrase file: refused when missing, a symbolic link, open to others, in a folder open to others
+    or of another user, inside the run area or a git work tree; accepted when private; and never opened
+    by the checks;
+  - `check` asks the node only the read-only methods, refuses a node on another chain, with another
+    block 0 or still syncing, and a method outside its list is refused before anything is sent;
+  - every server must give signet's block 0: `check` fails a mainnet server (with or without a node),
+    and servers whose tips are far apart when no node is configured; the driver refuses a mainnet
+    server or node before asking it anything else;
   - the driver: a bare --out goes in the run area; the node, our own server and the servers come from
-    the config unless a flag names them; a regtest run refuses --host-config and {phrase_file}; a bad
-    phrase file stops the driver before it writes anything; {phrase_file} in --fund-cmd is filled with
-    the path, and a file opened up since the start is refused before the command runs.
+    the config unless a flag names them; a regtest run refuses --host-config, {phrase_file} and
+    {servers}; a bad phrase file stops the driver before it writes anything; servers other than the
+    default pair with a --fund-cmd that does not pass them on are refused; {phrase_file} and {servers}
+    in --fund-cmd are filled in; a phrase file opened up since the start is refused before the funding
+    request is recorded (nothing asked, nothing paid, the same command runs again).
 """
 import builtins
 import importlib.util
@@ -59,11 +66,43 @@ def write(path, text, mode=0o600):
     return path
 
 
+MAINNET_GENESIS = "000000000019d6689c085ae165831e934ff763ae46a2a332c47e8f3d0b3b7b2c"
+
+
+class FakeEsplora:
+    """An Esplora look-alike: its block 0 and tip; every path asked is kept in `asked`."""
+
+    def __init__(self, block0, tip):
+        self.asked, self.block0, self.tip = [], block0, tip
+        outer = self
+
+        class H(BaseHTTPRequestHandler):
+            def do_GET(self):
+                outer.asked.append(self.path)
+                body = {"/block-height/0": outer.block0, "/blocks/tip/height": str(outer.tip)}.get(self.path)
+                b = (body or "not found").encode()
+                self.send_response(200 if body else 404)
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+            def log_message(self, *a):
+                pass
+
+        self.srv = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.url = "http://127.0.0.1:%d" % self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def stop(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
 class FakeNode:
     """A JSON-RPC look-alike of a signet node; every method asked is kept in `asked`."""
 
     def __init__(self, cookie, chain="signet", ibd=False):
-        self.asked, self.chain, self.ibd = [], chain, ibd
+        self.asked, self.chain, self.ibd, self.block0 = [], chain, ibd, sh.SIGNET_GENESIS
         outer = self
 
         class H(BaseHTTPRequestHandler):
@@ -73,6 +112,7 @@ class FakeNode:
                 ok = self.headers.get("Authorization") == "Basic " + __import__("base64").b64encode(cookie.encode()).decode()
                 res = {"getblockchaininfo": {"chain": outer.chain, "blocks": 1000, "headers": 1000 if not outer.ibd else 1200,
                                              "initialblockdownload": outer.ibd, "pruned": False},
+                       "getblockhash": outer.block0 if body.get("params") == [0] else None,
                        "getindexinfo": {"txindex": {"synced": True, "best_block_height": 1000}},
                        "getnetworkinfo": {"subversion": "/Satoshi:29.2.0/", "connections": 8},
                        "getmempoolinfo": {"minrelaytxfee": 0.000001, "mempoolminfee": 0.000001}}.get(body["method"])
@@ -144,6 +184,14 @@ def config_cases(work):
           "[signet] rpcport and rpccookiefile win over the top lines")
     cfg = sh.load(None, {"GZ_SIGNET_NODE_DATADIR": d, "GZ_SIGNET_NODE_RPC": "http://localhost:5"})
     check(cfg.node_rpc == "http://localhost:5" and cfg.source["node_rpc"] == "env", "a given node_rpc wins over the derived one")
+    write(os.path.join(d, "bitcoin.conf"), "signet=1\nrpcport=8332\n", 0o644)
+    cfg = sh.load(None, {"GZ_SIGNET_NODE_DATADIR": d})
+    check(cfg.node_rpc == "http://127.0.0.1:38332", "a top-level rpcport is ignored on signet, as Core does (%s)"
+          % cfg.node_rpc)
+    for conf in ("signet=1\nsignetchallenge=51\n", "signet=1\n[signet]\nsignetchallenge=51\n"):
+        write(os.path.join(d, "bitcoin.conf"), conf, 0o644)
+        check("custom signet" in refused(sh.load, None, {"GZ_SIGNET_NODE_DATADIR": d}),
+              "a custom signet (signetchallenge) is refused (%s)" % conf.replace("\n", " "))
     for conf, chain in (("txindex=1\n", "main"), ("testnet=1\n", "test"), ("regtest=1\n", "regtest"), ("chain=main\n", "main")):
         write(os.path.join(d, "bitcoin.conf"), conf, 0o644)
         check(("for %s, not signet" % chain) in refused(sh.load, None, {"GZ_SIGNET_NODE_DATADIR": d}),
@@ -189,7 +237,13 @@ def phrase_cases(work):
         os.chmod(pf, 0o600)
         os.chmod(priv, 0o770)
         folder = sh.phrase_file_problem(pf, runs)
+        os.chmod(priv, 0o750)
+        folder_read = sh.phrase_file_problem(pf, runs)
         os.chmod(priv, 0o700)
+        link = os.path.join(priv, "link.phrase")
+        os.symlink(pf, link)
+        linked = sh.phrase_file_problem(link, runs)
+        os.remove(link)
         inrun = sh.phrase_file_problem(inrun_pf, runs)
         ingit = sh.phrase_file_problem(ingit_pf, runs)
         notreg = sh.phrase_file_problem(priv, runs)
@@ -198,6 +252,9 @@ def phrase_cases(work):
             os.chown(pf, 65534, -1)
             other = sh.phrase_file_problem(pf, runs)
             os.chown(pf, 0, -1)
+            os.chown(priv, 65534, -1)
+            other_folder = sh.phrase_file_problem(pf, runs)
+            os.chown(priv, 0, -1)
     finally:
         builtins.open, os.open = real_open, real_os_open
     check(ok == "", "a private phrase file is accepted (%s)" % (ok or "ok"))
@@ -205,12 +262,15 @@ def phrase_cases(work):
     check("no phrase file" in unset, "no phrase file configured is refused")
     check("open to others" in group, "a phrase file open to the group is refused")
     check(ro == "", "a read-only private phrase file (400) is accepted")
-    check("folder can be written" in folder, "a phrase file in a folder others can write is refused")
+    check("folder is open to others" in folder, "a phrase file in a folder others can write is refused")
+    check("folder is open to others" in folder_read, "a phrase file in a folder others can read (750) is refused")
+    check("symbolic link" in linked, "a symbolic link to a private phrase file is refused")
     check("inside the run area" in inrun, "a phrase file inside the run area is refused")
     check("git work tree" in ingit, "a phrase file inside a git work tree is refused")
     check("not a regular file" in notreg, "a folder as the phrase file is refused")
     if os.geteuid() == 0:
         check("another user" in other, "a phrase file of another user is refused")
+        check("folder belongs to another user" in other_folder, "a phrase file in another user's folder is refused")
     check(not [p for p in opened if "phrase" in str(p)], "the checks never opened a phrase file (%s)" % opened)
     return pf
 
@@ -237,7 +297,11 @@ def node_cases(work):
         lines.clear()
         check(sh.check_node(sh.load(None, env), say) is None and any(k == "FAIL" and "chain main" in w for k, w in lines),
               "check fails a node on main")
-        node.chain, node.ibd = "signet", True
+        node.chain, node.block0 = "signet", "00" * 32
+        lines.clear()
+        check(sh.check_node(sh.load(None, env), say) is None and any(k == "FAIL" and "block 0" in w for k, w in lines),
+              "check fails a signet node with another block 0 (a custom signet)")
+        node.block0, node.ibd = sh.SIGNET_GENESIS, True
         lines.clear()
         check(sh.check_node(sh.load(None, env), say) is None and any(k == "FAIL" and "syncing" in w for k, w in lines),
               "check fails a node still syncing")
@@ -264,6 +328,84 @@ def node_cases(work):
         check(r.returncode == 1 and "open to others" in r.stdout, "check fails a phrase file open to others (exit %d)"
               % r.returncode)
         return env
+    finally:
+        node.stop()
+
+
+def server_cases(work, env):
+    """A mainnet server among the configured ones fails `check` and stops the driver before it asks it
+    anything else; a node with another block 0 stops the driver too."""
+    sig, sig2, main_ = (FakeEsplora(sh.SIGNET_GENESIS, 1000), FakeEsplora(sh.SIGNET_GENESIS, 1001),
+                        FakeEsplora(MAINNET_GENESIS, 1000))
+    try:
+        lines = []
+
+        def say(kind, what):
+            lines.append((kind, what))
+        good = sh.load(None, {"GZ_SIGNET_SERVERS": "%s, %s" % (sig.url, sig2.url)})
+        sh.check_servers(good, None, say)
+        check(not [x for x in lines if x[0] == "FAIL"] and len(lines) == 3, "check: two signet servers pass (%s)" % lines)
+        for tip in (1000, None):
+            lines.clear()
+            sh.check_servers(sh.load(None, {"GZ_SIGNET_SERVERS": "%s, %s" % (sig.url, main_.url)}), tip, say)
+            check(any(k == "FAIL" and main_.url in w and "not signet's" in w for k, w in lines),
+                  "check fails a mainnet server in the config (node tip %s): %s" % (tip, lines))
+        sig2.tip = 1010
+        lines.clear()
+        sh.check_servers(good, None, say)
+        check(any(k == "FAIL" and "10 block(s) apart" in w for k, w in lines),
+              "check fails, with no node, servers whose tips are far apart (%s)" % lines)
+        conf = write(os.path.join(work, "main.conf"), "servers = %s, %s\n" % (sig.url, main_.url))
+        r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "signet_host.py"), "check", "--config", conf],
+                           capture_output=True, text=True, timeout=60)
+        check(r.returncode == 1 and "not signet's" in r.stdout, "signet_host.py check fails a mainnet server, no node "
+              "configured (exit %d)" % r.returncode)
+
+        drv = load_driver()
+        logs = []
+        rec = types.SimpleNamespace(log=lambda who, what: logs.append(what))
+        main_.asked.clear()
+        b = drv.SignetBackend("/nonexistent", rec, "", None, 120, 60, genesis=drv.GENESIS["signet"],
+                              servers=((sig.url, "a.example"), (main_.url, "b.example")))
+        try:
+            b.prove_all()
+            r = ""
+        except drv.NotSignet as e:
+            r = str(e)
+        check("not the run's chain's" in r and main_.asked == ["/block-height/0"],
+              "driver: a mainnet server stops the run at the start, asked nothing but block 0 (%s)" % main_.asked)
+        try:
+            b.esplora(main_.url, "/blocks/tip/height")
+            r = ""
+        except drv.NotSignet as e:
+            r = str(e)
+        check(r and "/blocks/tip/height" not in main_.asked, "driver: an unproven mainnet server is never asked a "
+              "question or sent a transaction")
+        sig.asked.clear()
+        b = drv.SignetBackend("/nonexistent", rec, "", None, 120, 60, genesis=drv.GENESIS["signet"],
+                              servers=((sig.url, "a.example"), (sig2.url, "b.example")))
+        b.prove_all()
+        check(b.esplora(sig.url, "/blocks/tip/height") == (200, "1000") and sig.asked.count("/block-height/0") == 1,
+              "driver: a signet server is proven once, then asked (%s)" % sig.asked)
+    finally:
+        for s in (sig, sig2, main_):
+            s.stop()
+
+    cookie_text = "__cookie__:abc123"
+    node = FakeNode(cookie_text)
+    try:
+        cookie = write(os.path.join(work, "nodeg", ".cookie"), cookie_text)
+        n = drv.NodeRpc("http://127.0.0.1:%d" % node.port, cookie, "signet")
+        check(n.check() == 1000 and n.proven, "driver: a node with signet's block 0 passes")
+        node.block0 = "00" * 32
+        n = drv.NodeRpc("http://127.0.0.1:%d" % node.port, cookie, "signet")
+        try:
+            n.answer("/blocks/tip/height")
+            r = ""
+        except drv.NotSignet as e:
+            r = str(e)
+        check("block 0" in r and "getblockcount" not in node.asked,
+              "driver: a node with another block 0 is refused before it is asked anything else")
     finally:
         node.stop()
 
@@ -310,6 +452,12 @@ def driver_cases(work, pf, env):
     except SystemExit as e:
         r = str(e)
     check("for signet" in r, "driver: {phrase_file} refused on regtest")
+    try:
+        drv.host_settings(args(chain="regtest", host_config="", fund_cmd="pay {servers}"), err)
+        r = ""
+    except SystemExit as e:
+        r = str(e)
+    check("for signet" in r, "driver: {servers} refused on regtest")
     a = args(chain="regtest", host_config="")
     h = drv.host_settings(a, err)
     check(a.out == "s1a" and a.node_rpc == "" and not h.node_rpc, "driver: a regtest run reads no host config")
@@ -327,6 +475,26 @@ def driver_cases(work, pf, env):
           % (r.returncode, r.stderr.strip()[-200:]))
     os.chmod(pf, 0o600)
 
+    # Servers other than the default pair: a funding command that does not pass them on is refused.
+    r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "signet-milestones.py"), "--chain", "signet",
+                        "--standing-approval", "--host-config", conf, "--milestone", "s1", "--program", sys.executable,
+                        "--chain-tool", sys.executable, "--out", "never", "--change-index", "0",
+                        "--server", "https://a.example/api", "--server", "https://b.example/api",
+                        "--fund-cmd", "pay --in {phrase_file} --to {address} --amount {sat}"],
+                       capture_output=True, text=True, timeout=60)
+    check(r.returncode == 2 and "funding command is given them" in r.stderr and not os.path.exists(out),
+          "driver: other servers and a --fund-cmd that does not pass them on: refused before anything is written "
+          "(exit %d: %s)" % (r.returncode, r.stderr.strip()[-160:]))
+    other = (("https://a.example/api", "a.example"), ("https://b.example/api", "b.example"))
+    for fund, refuse, servers in (("pay --to {address}", True, other), ("pay {servers} --to {address}", False, other),
+                                  ("pay --server https://a.example/api --server https://b.example/api", False, other),
+                                  ("pay --server=https://a.example/api", False, other),
+                                  ("pay --serverless {address}", True, other),
+                                  ("pay --to {address}", False, drv.SIGNET_SERVERS), ("", False, other)):
+        why = drv.fund_cmd_servers_problem(fund, servers)
+        check(bool(why) == refuse, "driver: --fund-cmd %r with %s servers: %s" % (
+            fund, "the default" if servers == drv.SIGNET_SERVERS else "other", why or "accepted"))
+
     # run_fund_cmd: {phrase_file} filled with the path; refused before the command if opened up since.
     seen = os.path.join(work, "fund-argv.json")
     stub = write(os.path.join(work, "stubs", "pay.py"),
@@ -336,21 +504,48 @@ def driver_cases(work, pf, env):
                           "%s -I %s --in {phrase_file} --to {address} --amount {sat}" % (sys.executable, stub),
                           None, 120, 60)
     b.phrase_file, b.run_area = pf, runs
+    b.fund_ready()
     txid = b.run_fund_cmd("tb1qexample", 100000)
     argv = json.load(open(seen)) if os.path.exists(seen) else []
     check(txid == "ab" * 32 and argv == ["--in", pf, "--to", "tb1qexample", "--amount", "100000"],
           "driver: {phrase_file} is the configured path in the funding command (%s)" % argv)
     check(not [x for x in logs if pf in x], "driver: the phrase file's path is not written to the run's log")
     os.remove(seen)
+
+    # fund_host: the request is recorded only after every refusal; a phrase file opened up between the start
+    # and the payment leaves no request on record (no run waits for a coin nobody was asked to pay).
+    addr = "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"
+    fout = os.path.join(runs, "fund-host")
+    os.makedirs(fout)
+    rec = drv.Record(fout)
+    rec.save()
+    b = drv.SignetBackend(fout, rec, "%s -I %s --in {phrase_file} {servers} --to {address}" % (sys.executable, stub),
+                          None, 120, 60, servers=(("https://a.example/api", "a.example"), ("https://b.example/api",
+                                                                                           "b.example")),
+                          own="http://localhost:3003")
+    b.phrase_file, b.run_area = pf, runs
+    b.wait_coin = lambda a, script, sat: ("cd" * 32, 0, script, ["a.example", "b.example"], 1)
+    b.tip = lambda: 1000
     os.chmod(pf, 0o604)
     try:
-        b.run_fund_cmd("tb1qexample", 100000)
+        drv.fund_host(rec, b, addr, 100000, False)
         r = ""
-    except RuntimeError as e:
+    except drv.FundNotReady as e:
         r = str(e)
-    check("open to others" in r and not os.path.exists(seen),
-          "driver: a phrase file opened up since the start is refused before the funding command runs")
+    state = json.load(open(os.path.join(fout, "state.json")))
+    check("open to others" in r and not os.path.exists(seen) and "fund-requested" not in state["steps"]
+          and not state["values"].get("fund_requests"),
+          "driver: a phrase file opened up since the start stops the funding before the request is recorded (%s)"
+          % sorted(state["steps"]))
     os.chmod(pf, 0o600)
+    drv.fund_host(rec, b, addr, 100000, False)
+    state = json.load(open(os.path.join(fout, "state.json")))
+    argv = json.load(open(seen)) if os.path.exists(seen) else []
+    check({"fund-requested", "fund-sent", "paid"} <= set(state["steps"]) and state["values"].get("fund_requests") == 1,
+          "driver: the same command, the file private again, asks once and is paid (%s)" % sorted(state["steps"]))
+    check(argv == ["--in", pf, "--server", "https://a.example/api", "--operator", "a.example", "--server",
+                   "https://b.example/api", "--operator", "b.example", "--to", addr],
+          "driver: {servers} is the run's public servers, our own left out (%s)" % argv)
 
 
 def main():
@@ -363,6 +558,7 @@ def main():
         config_cases(work)
         pf = phrase_cases(work)
         env = node_cases(work)
+        server_cases(work, env)
         driver_cases(work, pf, env)
         return check.result("signet host settings", work)
     finally:
