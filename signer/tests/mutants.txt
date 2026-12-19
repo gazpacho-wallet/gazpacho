@@ -34,7 +34,7 @@ env-past-end	signer/signer.c	 || len > n - at) return 0;	) return 0;
 env-minimal	signer/signer.c	    if ((w == 2 && x < 0xfd) || (w == 4 && x <= 0xffffu) || (w == 8 && x <= 0xffffffffu)) return 0;	
 env-slot	signer/signer.c	    if (!s) return GZ_SG_E_SLOT;	    if (!s) s = &sg->slots[1];
 env-hash	signer/signer.c	gz_rmsg_hash(kind, scope, records, len, h);	gz_rmsg_hash(kind, scope, records, 0, h);
-env-aux	signer/signer.c	    sg->cfg.random.fill(sg->cfg.random.ctx, GZ_RANDOM_SECRET	    if (0) sg->cfg.random.fill(sg->cfg.random.ctx, GZ_RANDOM_SECRET
+env-aux	signer/signer.c	    sg->cfg.random.fill(sg->cfg.random.ctx, GZ_RANDOM_SECRET	    if (0) sg->cfg.random.fill(sg->cfg.random.ctx, GZ_RANDOM_SECRET	2
 env-verify	signer/signer.c	    if (ok) ok = secp256k1_schnorrsig_verify(sg->cfg.secp, sig, msg, 32, &pk);	
 # equivalent env-verify: a self-check that fails only if libsecp256k1 signs wrongly
 # --- the fee cap
@@ -260,20 +260,20 @@ hold-pair-leaf	signer/hold.c	memcmp(h->kickoff[pos - 1], kickoff, 32) != 0 || me
 # kickoff's; with the leaf compared, a kickoff other than the hold's cannot pass
 # equivalent hold-other-key: the bind builds the 2-of-2 of its own factory key and `other_factory` and requires it on the leaf;
 # with the leaf compared, any other key gives another script (GZ_SG_E_OUTPOINT first)
-hold-scope	signer/hold.c	    if (memcmp(scope, s->slot.scope, 32) != 0) return GZ_SG_E_HOLD;\n	
+hold-scope	signer/rebuild.c	    if (memcmp(r->od, scope, 32) != 0) return bad;\n	
 # hold-round is killed only against the node's input: until S1-9b `signed_round_id` is the node's journal word
 # (D-b93-1, [MILESTONE-ONLY] MT-69); then the signer records the round_id in gz_sg_partial and this mutant is
 # rewritten against the signer's own record (rev259a M-1)
-hold-round	signer/hold.c	    if (memcmp(m.round_id, in->signed_round_id, 32) != 0) return GZ_SG_E_ROUND;\n	
-hold-design2	signer/hold.c	    if (o.tree_design != 2) return GZ_SG_E_HOLD;\n	
-hold-host-own-key	signer/hold.c	(!sg->have_host || memcmp(sg->host_pub, o.host_key, 33) != 0)	(!sg->have_host)
-hold-proposal-sig	signer/hold.c	    if (!verify_by(sg, o.host_key, mh, m.sig)) return GZ_SG_E_HOLD;\n	
+hold-round	signer/hold.c	    if (memcmp(r->m.round_id, in->signed_round_id, 32) != 0) return GZ_SG_E_ROUND;\n	
+hold-design2	signer/hold.c	    if (r->o.tree_design != 2) return GZ_SG_E_HOLD;\n	
+hold-host-own-key	signer/hold.c	(!sg->have_host || memcmp(sg->host_pub, r->o.host_key, 33) != 0)	(!sg->have_host)
+hold-proposal-sig	signer/rebuild.c	    if (!verify_by(sg, r->o.host_key, mh, r->m.sig)) return bad;\n	
 # equivalent hold-proposal-scope: the record-240 signature is over the message hash, which covers the scope; a proposal of
 # another scope fails hold-proposal-sig's check under this scope
-hold-purpose	signer/hold.c	    if (m.p.purpose != 1 || memcmp	    if (memcmp
-hold-terms-digest	signer/hold.c	m.p.purpose != 1 || memcmp(m.p.terms_digest, cd, 32) != 0) return GZ_SG_E_HOLD;	m.p.purpose != 1) return GZ_SG_E_HOLD;
+hold-purpose	signer/hold.c	    if (p->purpose != 1 || memcmp	    if (memcmp
+hold-terms-digest	signer/hold.c	p->purpose != 1 || memcmp(p->terms_digest, r->cd, 32) != 0) return GZ_SG_E_HOLD;	p->purpose != 1) return GZ_SG_E_HOLD;
 hold-own-once	signer/hold.c	        if (found != 1) return GZ_SG_E_HOLD;	        if (found == 0) return GZ_SG_E_HOLD;
-hold-host-factory	signer/hold.c	        if (memcmp(m.p.participants[0].factory_key, own, 33) != 0) return GZ_SG_E_HOLD;\n	
+hold-host-factory	signer/hold.c	        if (memcmp(p->participants[0].factory_key, own, 33) != 0) return GZ_SG_E_HOLD;\n	
 hold-replace-bound	signer/hold.c	if (h && memcmp(h->round_id, t.round_id, 32) != 0 && scope_bound(sg, scope)) {	if (0) {
 # rev259a L-1 and L-2: the record-64 count, a payout that does not build, a same-round re-hold while bound, the
 # bound check of this scope only, and TH-3's "a hold that fails to build leaves no hold" (rehold_while_bound,
@@ -287,7 +287,7 @@ hold-replace-bound	signer/hold.c	if (h && memcmp(h->round_id, t.round_id, 32) !=
 # check, and the member's own script derived from its wallet (hold_refusals)
 hold-round-recompute	signer/hold.c	    if (e == GZ_SG_OK &&\n        (!gz_tree_d2_round_id(	    if (0 &&\n        (!gz_tree_d2_round_id(
 hold-scripts	signer/hold.c	    if (gz_tree_d2_scripts(	    if (0 && gz_tree_d2_scripts(
-hold-own-script	signer/hold.c	    else if (sg_receive_script(sg, in->payout_index, pscript) != GZ_SG_OK)	    else if (memcpy(pscript, m.p.payout_scripts[t->own - 1], 34) == NULL)
+hold-own-script	signer/hold.c	    else if (sg_receive_script(sg, in->payout_index, pscript) != GZ_SG_OK)	    else if (memcpy(pscript, p->payout_scripts[t->own - 1], 34) == NULL)
 hold-replace-same-round	signer/hold.c	if (h && memcmp(h->round_id, t.round_id, 32) != 0 && scope_bound(sg, scope)) {	if (h && scope_bound(sg, scope)) {
 hold-bound-scope	signer/hold.c	        if (sg->chans[i].used && memcmp(sg->chans[i].slot.scope, scope, 32) == 0) return 1;	        if (sg->chans[i].used) return 1;
 hold-refused-clears	signer/hold.c	        hold_refused(sg, s->slot.scope);	        (void)hold_refused;
@@ -328,7 +328,7 @@ tw-root-tag	signer/tower_session.c	"gazpacho/tower-backup-root";	"gazpacho/tower
 tw-root-path	signer/tower_session.c	{SG_BRANCH_TOWER_ROOT, 0}	{SG_BRANCH_TOWER_ROOT, 1}
 tw-root-not-zeroed	signer/tower_session.c	    if (root) memset(root, 0, 32);\n	    (void)0;\n
 # --- B0-3: the spare rule from record 52 (hold.c; terms.md 4.2a). Killed by signer/tests/test_signer_hold.c (r1-hold-rule1-always, test 29's mutant (c) here, by the proposal without record 52)
-r1-hold-rule-any	signer/hold.c	if (!gz_tree_proposal_rule(&m.p, GZ_TREE_PROFILE_D2, &rule) ||\n        gz_tree_params_rule	if (!(gz_tree_proposal_rule(&m.p, GZ_TREE_PROFILE_D2, &rule) || (rule = 1)) ||\n        gz_tree_params_rule
-r1-hold-rule0-always	signer/hold.c	gz_tree_params_rule(&o, n, GZ_TREE_PROFILE_D2, rule, &prm) != GZ_TREE_P_OK)	gz_tree_params_rule(&o, n, GZ_TREE_PROFILE_D2, 0, &prm) != GZ_TREE_P_OK)
-r1-hold-rule1-always	signer/hold.c	gz_tree_params_rule(&o, n, GZ_TREE_PROFILE_D2, rule, &prm) != GZ_TREE_P_OK)	gz_tree_params_rule(&o, n, GZ_TREE_PROFILE_D2, 1, &prm) != GZ_TREE_P_OK)
-r1-hold-capacity-unset	signer/hold.c	    bi.capacity = prm.capacity;\n	
+r1-hold-rule-any	signer/rebuild.c	if (!gz_tree_proposal_rule(p, profile, &rule) || gz_tree_params_rule	if (!(gz_tree_proposal_rule(p, profile, &rule) || (rule = 1)) || gz_tree_params_rule
+r1-hold-rule0-always	signer/rebuild.c	gz_tree_params_rule(&r->o, n, profile, rule, &prm)	gz_tree_params_rule(&r->o, n, profile, 0, &prm)
+r1-hold-rule1-always	signer/rebuild.c	gz_tree_params_rule(&r->o, n, profile, rule, &prm)	gz_tree_params_rule(&r->o, n, profile, 1, &prm)
+r1-hold-capacity-unset	signer/rebuild.c	    bi.capacity = prm.capacity;\n	
