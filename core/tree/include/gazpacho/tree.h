@@ -832,6 +832,14 @@ gz_chk_t gz_tree_solo_tree_check(const gz_tree_t *t, const gz_tree_build_in_t *b
  * bytes. *at is the payout. */
 gz_chk_t gz_tree_solo_payout_check(const gz_tree_t *t, const gz_payouts_t *ps, const uint8_t (*scripts)[34],
                                    const uint8_t *rec44, size_t rec44_len, uint8_t *buf, size_t cap, int32_t *at);
+/* channel.md CN-1a (solo-3): member m's (from 0) channel in the held solo
+ * tree `t`: its funding outpoint (the txid of the member's last tree
+ * transaction, internal order, and the index of its channel output there)
+ * and its amount, exactly as the tree's bytes pay it (c). Both sides compute
+ * it from the tree they hold; neither sends it. 1, or 0 with every output
+ * zeroed for a NULL argument, a tree that is not solo, m out of range, or a
+ * recorded slot that is not a channel output of a node m signs. */
+int gz_tree_solo_channel(const gz_tree_t *t, uint32_t m, uint8_t txid[32], uint32_t *vout, uint64_t *amount);
 
 typedef struct {
     /* The lobby, as the member stored it. */

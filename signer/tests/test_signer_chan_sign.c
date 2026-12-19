@@ -706,6 +706,62 @@ static void refusals(void)
 
 #endif
 
+/* CN-1b (solo-3; RS-6's leaf-pair half): a channel bound on a leaf-pair
+ * factory's leaf signs only states of that leaf form, whose member
+ * commitment carries 0xFFFFFFFE. A state naming the solo form (nSequence 1)
+ * or a form no factory has is refused by every signing operation, with no
+ * signature, no nonce used and no number taken. Not part of rule 8 (CH-1):
+ * built and run in the CH1-off build as well. */
+#if GZ_CH_RULE_OFF == 0 || GZ_CH_RULE_OFF == 8 /* GZ_CH_RULE_CH1 */
+static void cn_1b_pair(void)
+{
+    static const gz_sg_ch_signed_t zs;
+    gz_ch_state_t st;
+    gz_sg_ch_signed_t s;
+    gz_sg_ch_own_t own;
+    static gz_ch_penalty_signed_t pen[GZ_CH_MAX_PENALTY];
+    uint8_t vn[66], hvn[66], sig[64], txid[32], zero[64];
+    uint32_t np = 9;
+    fresh_world();
+    memset(zero, 0, sizeof zero);
+    chw_state(&W, &st, 0);
+    points(&st, 0, 0);
+    CHECK(st.leaf_form == GZ_CH_LEAF_FORM_PAIR);   /* a state built as before: a leaf-pair factory's */
+    CHECK(W.member.sg->chans[W.member.h - 1].member_seq == GZ_CH_SEQ_MEMBER_PAIR &&
+          W.host.sg->chans[W.host.h - 1].member_seq == GZ_CH_SEQ_MEMBER_PAIR);
+    CHECK(gz_sg_ch_vnonce(W.member.sg, W.member.h, 0, vn) == GZ_SG_OK);
+    CHECK(gz_sg_ch_vnonce(W.host.sg, W.host.h, 0, hvn) == GZ_SG_OK);
+    for (uint8_t form = GZ_CH_LEAF_FORM_SOLO; form != 0; form = form == GZ_CH_LEAF_FORM_SOLO ? 2 : 0) {
+        st.leaf_form = form;
+        CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 0, vn, &s) == GZ_SG_E_OUTPOINT &&
+              memcmp(&s, &zs, sizeof s) == 0);
+        CHECK(gz_sg_ch_sign_other(W.member.sg, W.member.h, &st, 0, hvn, &s) == GZ_SG_E_OUTPOINT);
+        CHECK(W.host.sg->chans[W.host.h - 1].other_n == GZ_SG_CH_NONE &&
+              W.member.sg->chans[W.member.h - 1].other_n == GZ_SG_CH_NONE);
+    }
+    /* the leaf-pair form signs, and the member's completion is refused with the solo form, its nonce kept */
+    st.leaf_form = GZ_CH_LEAF_FORM_PAIR;
+    CHECK(gz_sg_ch_sign_other(W.host.sg, W.host.h, &st, 0, vn, &s) == GZ_SG_OK);
+    st.leaf_form = GZ_CH_LEAF_FORM_SOLO;
+    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 0, s.psig, sig, txid) == GZ_SG_E_OUTPOINT &&
+          memcmp(sig, zero, 64) == 0);
+    st.leaf_form = GZ_CH_LEAF_FORM_PAIR;
+    CHECK(gz_sg_ch_complete(W.member.sg, W.member.h, &st, 0, s.psig, sig, txid) == GZ_SG_OK);
+    CHECK(chw_spends(&W, &st, GZ_CH_SIDE_MEMBER, sig, CHW_FUNDING));
+    {
+        static gz_ch_commit_t c;
+        CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_MEMBER, &c) == GZ_CH_OK && c.tx.in[0].sequence == 0xFFFFFFFEu &&
+              memcmp(c.txid, txid, 32) == 0);
+    }
+    /* the member's own children and its penalties: refused with the solo form too */
+    st.leaf_form = GZ_CH_LEAF_FORM_SOLO;
+    CHECK(gz_sg_ch_sign_own(W.member.sg, W.member.h, &st, 0, NULL, 0, &own) == GZ_SG_E_OUTPOINT);
+    CHECK(gz_sg_ch_penalties(W.member.sg, W.member.h, &st, host_secret[0], pen, &np) == GZ_SG_E_OUTPOINT && np == 0);
+    st.leaf_form = GZ_CH_LEAF_FORM_PAIR;
+    CHECK(gz_sg_ch_sign_own(W.member.sg, W.member.h, &st, 0, NULL, 0, &own) == GZ_SG_OK);
+}
+#endif
+
 /* Rule 8, CH1 (CN-3a, D2B-18): the leaf kickoff's output into the leaf
  * carries the same key as the channel output. A commitment spending it is
  * refused by both signers, with no partial signature. Off: both sign, and
@@ -869,9 +925,15 @@ int main(void)
     rule_nonce_once();
     rule_reveal();
     rule_reveal_point();
+    cn_1b_pair();
 #else
     switch (GZ_CH_RULE_OFF) {
-    case GZ_CH_RULE_CH1: rule_ch1(); break;
+    case GZ_CH_RULE_CH1:
+        rule_ch1();
+#if GZ_CH_RULE_OFF == 8
+        cn_1b_pair();
+#endif
+        break;
     case GZ_CH_RULE_NONCE_ONCE: rule_nonce_once(); break;
     case GZ_CH_RULE_REVEAL:
         rule_reveal();
