@@ -1387,13 +1387,18 @@ static gz_status_t child_push(gz_xe_t *x, size_t i, gz_action_list_t *out)
         fee++;                                     /* the same child at the same tip (a restart): one sat more
                                                       (D-rework260-5; a block back would be the last tip's) */
     }
-    v = gz_fc_judge_bump(fp, fee, x->fee_cap, in);
+    /* The child's fee comes from another wallet coin of the person, never
+     * out of the step's own input (the node's input is other members' money
+     * too), and a member's exit has no deadline (REPLACEMENT-CYCLING.md 1.2):
+     * gain 0, so over the person's absolute cap it is asked, never sent
+     * (feecap.h FC-3; rev260a H1, rev260b H1; D-rework260-6) */
+    v = gz_fc_judge_bump(fp, fee, x->fee_cap, 0);
     if (v == GZ_FC_ASK) {
         /* past the person's fee cap: never sent; one record per step and
          * fee, never one a tip for a fresh txid (rev260b L2) */
         if (x->dc[i].asked_fee != fee) {
             x->dc[i].asked_fee = fee;
-            if ((st = spend_note(x, GZ_XE_SPEND_CHILD, txid, back, gz_fc_package(fp, fee), GZ_FC_ASK, in, nd->txid,
+            if ((st = spend_note(x, GZ_XE_SPEND_CHILD, txid, back, gz_fc_package(fp, fee), GZ_FC_ASK, 0, nd->txid,
                                  out->count, out)) != GZ_OK
                 || (st = log_note(x, out, "exit_spend_asked")) != GZ_OK)
                 return st;
@@ -1401,7 +1406,7 @@ static gz_status_t child_push(gz_xe_t *x, size_t i, gz_action_list_t *out)
         return child_fallback(x, i, out);
     }
     /* recorded before it is sent: a restart knows its children */
-    if ((st = spend_note(x, GZ_XE_SPEND_CHILD, txid, back, gz_fc_package(fp, fee), v, in, nd->txid, out->count, out))
+    if ((st = spend_note(x, GZ_XE_SPEND_CHILD, txid, back, gz_fc_package(fp, fee), v, 0, nd->txid, out->count, out))
         != GZ_OK)
         return st;
     child_remember(x, i, txid);

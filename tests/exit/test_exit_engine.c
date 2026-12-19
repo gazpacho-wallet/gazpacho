@@ -8169,33 +8169,61 @@ static void test_push_fallback(void)
     }
 }
 
-/* The person's fee cap (FC-1 to FC-3): a child over the cap but below what
- * the step's input is worth is sent and recorded as a rescue (FC-2); one at
- * or above it is never sent: one record per step and fee, not one a tip, the
- * anchor-only child instead, off the shared asked ring. */
+/* The person's fee cap (FC-1, FC-3): the child's fee comes from another
+ * wallet coin of the person, never out of the step's input (other members'
+ * money too), so a child whose package is over the person's absolute cap is
+ * never sent, however small beside the step's input (rev260a H1, rev260b H1):
+ * asked, one record per step and fee, not one a tip, the anchor-only child
+ * instead, off the shared asked ring. At the cap exactly it is sent. */
 static void test_push_asked(void)
 {
     int m;
-    uint64_t fee = 0, in, est;
+    uint64_t fee = 0, in, est, pkg;
     uint32_t vs;
     uint64_t fp;
     uint8_t c[32];
     gz_action_kind_t first[2];
+    step_price(0, &vs, &fp);
+    pkg = start_fee(0, 75000) + fp;                    /* the package at 75 sat/vB */
+    /* a cap of 1 sat, and one sat under the package: asked, never sent, the
+     * anchor-only child goes, though the child is far below the step's input */
+    for (int k = 0; k < 2; k++) {
+        fresh_member(4, 2, &m);
+        child_port();
+        CHILD_MODE = 0; NCC = 0;
+        add_coin(10000000);
+        EST = 75000;
+        gz_xe_set_fee_cap(&X, k == 0 ? 1u : pkg - 1u);
+        memcpy(HOLD, step_txid(0), 32);
+        HOLD_ON = 1;
+        begin(GZ_XE_WHY_USER);
+        CHECK(NCC == 1 && CC[0].fee == start_fee(0, 75000));   /* built, then judged */
+        CHECK(CC[0].fee < PLAN.node[PLAN.step[0].node].in_amount);
+        CHECK(last_child(c) && memcmp(c, PLAN.step[0].child_txid, 32) == 0);   /* the anchor-only child */
+        CHECK(child_spends(&fee, NULL) == 1 && fee == pkg);
+        CHECK(xsp_u(xsp_at(GZ_XE_SPEND_CHILD, NULL, 0), 12) == GZ_FC_ASK);
+        CHECK(xsp_u(xsp_at(GZ_XE_SPEND_CHILD, NULL, 0), 14) == 0);   /* no gain counted */
+        CHECK(count_log("exit_spend_asked") == 1);
+        CHECK(xsp_count(GZ_XE_SPEND_CHILD, NULL) == 1);
+        block();                                       /* the same fee the next tip: not asked again */
+        CHECK(count_log("exit_spend_asked") == 1 && xsp_count(GZ_XE_SPEND_CHILD, NULL) == 1);
+        HOLD_ON = 0;
+    }
+    /* at the cap exactly: within it, sent */
     fresh_member(4, 2, &m);
     child_port();
     CHILD_MODE = 0; NCC = 0;
     add_coin(10000000);
     EST = 75000;
-    gz_xe_set_fee_cap(&X, 1);
+    gz_xe_set_fee_cap(&X, pkg);
     memcpy(HOLD, step_txid(0), 32);
     HOLD_ON = 1;
     begin(GZ_XE_WHY_USER);
-    CHECK(NCC == 1 && CC[0].fee == start_fee(0, 75000));
-    CHECK(last_child(c) && memcmp(c, PLAN.step[0].child_txid, 32) != 0);   /* sent */
-    CHECK(xsp_u(xsp_at(GZ_XE_SPEND_CHILD, c, 0), 12) == GZ_FC_RESCUE);
+    CHECK(NCC == 1 && last_child(c) && memcmp(c, PLAN.step[0].child_txid, 32) != 0);   /* sent */
+    CHECK(xsp_u(xsp_at(GZ_XE_SPEND_CHILD, c, 0), 12) == GZ_FC_WITHIN);
+    CHECK(xsp_u(xsp_at(GZ_XE_SPEND_CHILD, c, 0), 14) == 0);   /* no gain counted */
     CHECK(!has_log("exit_spend_asked"));
     /* a child worth the whole input: asked, never sent */
-    step_price(0, &vs, &fp);
     in = PLAN.node[PLAN.step[0].node].in_amount;
     CHECK(in < 9000000);
     est = (in + fp) * 1000u / vs + 1000u;

@@ -24,8 +24,14 @@
  *     input, its witness scanned for the secret (settle once), the level
  *     pushed again; a conflict seen on two servers that vanishes counts
  *     cycling_suspected, on one it does not; never an alert;
+ *   - the conflict's disappearance: re-pushed at once, before the next
+ *     block, once a tip, only for the spender reported;
  *   - alerts on chain facts only: TAKEN (a confirmed conflict), PAST, DONE;
- *   - no budget: the estimate every block, fresh txids, no climb;
+ *     TAKEN undone by a reorganisation (UNTAKEN), the pushes resumed;
+ *   - no climb: the estimate every block, fresh txids;
+ *   - every push bounded: the path's ceiling min(stake, max_sat) less what is
+ *     paid, and the host's fee cap on the package; over it nothing is pushed
+ *     (`held`), and gz_xh_pushed refuses a child above it;
  *   - a restart: paid from the journal's children and the anchor's spender;
  *   - the witness scan to the byte. */
 #include "../check.h"
@@ -127,9 +133,14 @@ static void test_begin(void)
     c.budget.early_bp = 9500;                        /* above late_bp */
     CHECK(!gz_xh_begin(&h, &c, 1000, 0));
     router_cfg(&c);
+    c.budget.max_sat = 0;                            /* no ceiling: refused (rev260a M1) */
+    CHECK(!gz_xh_begin(&h, &c, 1000, 0));
+    router_cfg(&c);
     c.budget.early_bp = c.budget.late_bp = 0;
-    c.budget.max_sat = 0;                            /* no budget: valid, but no climb */
+    c.budget.max_sat = 1;                            /* shares 0: valid, no climb */
     CHECK(gz_xh_begin(&h, &c, 1000, 0) && !h.climbs);
+    c.budget.late_bp = 1;
+    CHECK(gz_xh_begin(&h, &c, 1000, 0) && h.climbs);
 }
 
 /* Unattacked: a block a level, at the start fee; the HTLC-timeout first
@@ -371,18 +382,24 @@ static void test_conflict(void)
     /* told again: no second settle, no second push */
     gz_xh_spend_seen(&h, C_TXID, 2, claim, 0, 2, tx, len, 0, &s);
     CHECK(!s.settle && s.push.kind == GZ_XH_PUSH_NONE && h.conflicts == 1);
-    /* the claim double-spent away: it vanishes, seen on two servers: suspected */
-    gz_xh_spend_gone(&h, C_TXID, 2);
+    /* the claim double-spent away: it vanishes, seen on two servers:
+     * suspected, and the HTLC-timeout re-pushed at once (7.3), the
+     * increment higher again, before the next block */
+    gz_xh_spend_gone(&h, C_TXID, 2, claim, &s);
     CHECK(h.cycling_suspected == 1);
-    gz_xh_spend_gone(&h, C_TXID, 2);                 /* gone twice counts once */
-    CHECK(h.cycling_suspected == 1);
+    CHECK(s.push.kind == GZ_XH_PUSH_GONE && s.push.level == 1 && s.push.fee == p.fee + 2u * 153u);
+    CHECK(s.push.lock == 1099 && s.alert == GZ_XH_ALERT_NONE && !s.settle);
+    child_id(k);
+    CHECK(gz_xh_pushed(&h, 1, k, s.push.fee));
+    gz_xh_spend_gone(&h, C_TXID, 2, claim, &s);      /* gone twice counts once, pushes once */
+    CHECK(h.cycling_suspected == 1 && s.push.kind == GZ_XH_PUSH_NONE);
     /* the next tip: the climb; a second claim on ONE server, without the
      * secret's bytes: pushed against, not settled; it vanishes: not counted */
     CHECK(push_at(&h, 1101, 0, &p, &alert, k) && p.level == 1);
     gz_xh_spend_seen(&h, C_TXID, 2, claim2, 0, 1, NULL, 0, 0, &s);
     CHECK(!s.settle && s.push.kind == GZ_XH_PUSH_EVICT && h.conflicts == 2);
-    gz_xh_spend_gone(&h, C_TXID, 2);
-    CHECK(h.cycling_suspected == 1);
+    gz_xh_spend_gone(&h, C_TXID, 2, claim2, &s);
+    CHECK(h.cycling_suspected == 1 && s.push.kind == GZ_XH_PUSH_GONE);
     /* a confirmed claim: TAKEN (a chain fact), once; nothing pushed */
     gz_xh_spend_seen(&h, C_TXID, 2, claim2, 1, 1, NULL, 0, 0, &s);
     CHECK(s.alert == GZ_XH_ALERT_TAKEN && s.push.kind == GZ_XH_PUSH_NONE && !s.settle);
@@ -438,7 +455,7 @@ static void test_past(void)
     CHECK(p.lock == 1105);
 }
 
-/* No budget from the operator: the estimate every block, a fresh txid, the
+/* No climb in the operator's budget: the estimate every block, a fresh txid, the
  * eviction increment, never a climb. */
 static void test_no_budget(void)
 {
@@ -448,7 +465,8 @@ static void test_no_budget(void)
     gz_xh_seen_t s;
     uint8_t alert, k[32], foe[32];
     router_cfg(&c);
-    memset(&c.budget, 0, sizeof c.budget);
+    c.budget.early_bp = c.budget.late_bp = 0;
+    c.budget.max_sat = 100000;
     CHECK(gz_xh_begin(&h, &c, 1000, 0));
     for (uint32_t t = 1000; t < 1020; t++) {
         CHECK(push_at(&h, t, 0, &p, &alert, k));
@@ -643,8 +661,271 @@ static void test_servers_grow(void)
     gz_xh_spend_seen(&h, C_TXID, 2, claim, 0, 1, NULL, 0, 0, &s);
     gz_xh_spend_seen(&h, C_TXID, 2, claim, 0, 2, NULL, 0, 0, &s);
     CHECK(h.conflicts == 1);
-    gz_xh_spend_gone(&h, C_TXID, 2);
+    gz_xh_spend_gone(&h, C_TXID, 2, claim, &s);
     CHECK(h.cycling_suspected == 1);
+}
+
+/* Every push bounded (rev260a M1, rev260b M2): a 2,000-sat payment, the
+ * operator's ceiling 1,000, no climb, at 500 sat/vB: the estimate's child
+ * (226,470) would be 113 times the ceiling, so nothing is pushed and `held`
+ * counts it once a tip; the bound to the sat; a child above it refused. */
+static void test_bound(void)
+{
+    gz_xh_t h;
+    gz_xh_cfg_t c;
+    gz_xh_push_t p;
+    gz_xh_seen_t s;
+    uint8_t alert, k[32], foe[32];
+    router_cfg(&c);
+    c.stake = 2000;
+    c.budget.early_bp = c.budget.late_bp = 0;
+    c.budget.max_sat = 1000;
+    CHECK(gz_xh_begin(&h, &c, 1000, 500000));
+    CHECK(start0(500000) == 226470);
+    CHECK(!gz_xh_tip(&h, 1000, 500000, &p, &alert) && p.kind == GZ_XH_PUSH_NONE && h.held == 1);
+    CHECK(!gz_xh_tip(&h, 1000, 2000, &p, &alert) && h.held == 1);   /* once a tip */
+    /* min(stake, max_sat) = 1,000 exactly: pushed; one sat over: held */
+    CHECK(start0(2273) == 1000 && start0(2275) == 1001);
+    CHECK(gz_xh_tip(&h, 1001, 2273, &p, &alert) && p.kind == GZ_XH_PUSH_PLAIN && p.fee == 1000);
+    child_id(k);
+    CHECK(!gz_xh_pushed(&h, 0, k, 1001));            /* one sat dearer than the bound: never sent */
+    CHECK(gz_xh_pushed(&h, 0, k, 1000));
+    CHECK(!gz_xh_tip(&h, 1002, 2275, &p, &alert) && h.held == 2);
+    /* the eviction push at the bound: the same fee (a block back), never past it */
+    fill(foe, 0xf9);
+    gz_xh_spend_seen(&h, C_TXID, 3, foe, 0, 1, NULL, 0, 0, &s);
+    CHECK(s.push.kind == GZ_XH_PUSH_EVICT && s.push.fee == 1000 && h.held == 2);
+    /* the stake binds when it is the smaller: stake 900 */
+    c.stake = 900;
+    CHECK(gz_xh_begin(&h, &c, 1000, 2000));
+    CHECK(start0(2000) == 876 && start0(2100) == 922);
+    CHECK(gz_xh_tip(&h, 1000, 2000, &p, &alert) && p.fee == 876);
+    CHECK(!gz_xh_tip(&h, 1001, 2100, &p, &alert) && h.held == 1);
+    /* what a confirmed level paid comes off: the HTLC-timeout's room is
+     * 900 - 876 = 24 */
+    child_id(k);
+    CHECK(gz_xh_pushed(&h, 0, k, 876));
+    gz_xh_confirmed(&h, 0, 1002, k);
+    CHECK(start1(110) == 35);
+    CHECK(!gz_xh_tip(&h, 1100, 0, &p, &alert) && h.held == 2);
+    /* a child from the journal dearer than the bound: no eviction push */
+    router_cfg(&c);
+    c.stake = 2000;
+    c.budget.early_bp = c.budget.late_bp = 0;
+    c.budget.max_sat = 1000;
+    CHECK(gz_xh_begin(&h, &c, 1000, 0));
+    child_id(k);
+    gz_xh_restore(&h, 0, k, 5000);
+    gz_xh_spend_seen(&h, C_TXID, 3, foe, 0, 1, NULL, 0, 0, &s);
+    CHECK(s.push.kind == GZ_XH_PUSH_NONE && h.held == 1);
+    fill(foe, 0xfb);
+    gz_xh_spend_seen(&h, C_TXID, 1, foe, 0, 1, NULL, 0, 0, &s);   /* another spender: once a tip */
+    CHECK(s.push.kind == GZ_XH_PUSH_NONE && h.held == 1);
+}
+
+/* The host's absolute fee cap on the package (the level's own fee and the
+ * child): 500 sat. The climb stops at 470 (500 less the commitment's 30),
+ * a level whose own fee is above the cap is never pushed. */
+static void test_fee_cap(void)
+{
+    gz_xh_t h;
+    gz_xh_cfg_t c;
+    gz_xh_push_t p;
+    gz_xh_seen_t s;
+    uint8_t alert, k[32], foe[32];
+    router_cfg(&c);
+    c.fee_cap = 500;
+    CHECK(gz_xh_begin(&h, &c, 1000, 0));
+    for (uint32_t t = 1000; t <= 1003; t++) CHECK(push_at(&h, t, 0, &p, &alert, k) && p.fee == start0(110u << (t - 1000)));
+    CHECK(p.fee == 369);
+    CHECK(push_at(&h, 1004, 0, &p, &alert, k) && p.kind == GZ_XH_PUSH_CLIMB && p.fee == 470);   /* 768 capped */
+    CHECK(start0(110u << 4) == 768);
+    fill(foe, 0xfa);
+    gz_xh_spend_seen(&h, C_TXID, 3, foe, 0, 1, NULL, 0, 0, &s);
+    CHECK(s.push.kind == GZ_XH_PUSH_EVICT && s.push.fee == 470);   /* not 470 + 153 */
+    child_id(k);
+    CHECK(!gz_xh_pushed(&h, 0, k, 471));
+    /* the default cap (GZ_FC_DEFAULT_SAT) when none is set */
+    router_cfg(&c);
+    c.budget.early_bp = c.budget.late_bp = 0;
+    c.budget.max_sat = UINT64_MAX;
+    c.stake = 1000000;
+    CHECK(gz_xh_begin(&h, &c, 1000, 22075));
+    CHECK(start0(22075) == 10000 - 30 && start0(22076) == 9971);
+    CHECK(gz_xh_tip(&h, 1000, 22075, &p, &alert) && p.fee == 9970);
+    CHECK(!gz_xh_tip(&h, 1001, 22076, &p, &alert) && h.held == 1);
+    /* the level's own fee above the cap: nothing */
+    router_cfg(&c);
+    c.fee_cap = 29;
+    CHECK(gz_xh_begin(&h, &c, 1000, 0));
+    CHECK(!gz_xh_tip(&h, 1000, 0, &p, &alert) && h.held == 1);
+}
+
+/* The conflict's disappearance (7.3): re-pushed at once, once a tip, only
+ * for the spender reported; not for a level not yet valid or with no child
+ * of ours out. */
+static void test_gone(void)
+{
+    gz_xh_t h;
+    gz_xh_cfg_t c;
+    gz_xh_push_t p;
+    gz_xh_seen_t s;
+    uint8_t alert, k[32], claim[32], claim2[32], other[32];
+    router_cfg(&c);
+    fill(claim, 0xa1);
+    fill(claim2, 0xa2);
+    fill(other, 0xa3);
+    CHECK(gz_xh_begin(&h, &c, 1000, 0));
+    CHECK(push_at(&h, 1000, 0, &p, &alert, k));
+    gz_xh_confirmed(&h, 0, 1001, k);
+    /* a claim in the D window, before the HTLC-timeout is valid: no push,
+     * neither on the conflict nor when it vanishes */
+    gz_xh_spend_seen(&h, C_TXID, 2, claim, 0, 1, NULL, 0, 0, &s);
+    CHECK(s.push.kind == GZ_XH_PUSH_NONE);
+    gz_xh_spend_gone(&h, C_TXID, 2, claim, &s);
+    CHECK(s.push.kind == GZ_XH_PUSH_NONE);
+    CHECK(push_at(&h, 1100, 0, &p, &alert, k) && p.level == 1 && p.fee == 35);
+    /* vanished without a conflict reported, or another spender: nothing */
+    gz_xh_spend_gone(&h, C_TXID, 2, claim, &s);
+    CHECK(s.push.kind == GZ_XH_PUSH_NONE);
+    gz_xh_spend_seen(&h, C_TXID, 2, claim, 0, 1, NULL, 0, 0, &s);
+    CHECK(s.push.kind == GZ_XH_PUSH_EVICT && s.push.fee == 35 + 153);
+    child_id(k);
+    CHECK(gz_xh_pushed(&h, 1, k, s.push.fee));
+    gz_xh_spend_gone(&h, C_TXID, 2, other, &s);
+    CHECK(s.push.kind == GZ_XH_PUSH_NONE && h.conflict_on);
+    gz_xh_spend_gone(&h, C_TXID, 3, claim, &s);      /* another output */
+    CHECK(s.push.kind == GZ_XH_PUSH_NONE && h.conflict_on);
+    gz_xh_spend_gone(&h, C_TXID, 2, claim, &s);
+    CHECK(s.push.kind == GZ_XH_PUSH_GONE && s.push.fee == 35 + 2u * 153u && s.push.lock == 1099 && !h.conflict_on);
+    child_id(k);
+    CHECK(gz_xh_pushed(&h, 1, k, s.push.fee));
+    /* cycled again in the same tip: the eviction and the re-push already
+     * spent their one a tip (D-cyc-10) */
+    gz_xh_spend_seen(&h, C_TXID, 2, claim2, 0, 1, NULL, 0, 0, &s);
+    CHECK(s.push.kind == GZ_XH_PUSH_NONE);
+    gz_xh_spend_gone(&h, C_TXID, 2, claim2, &s);
+    CHECK(s.push.kind == GZ_XH_PUSH_NONE);
+    /* the next tip: both again (a spender not pushed against before) */
+    CHECK(push_at(&h, 1101, 0, &p, &alert, k));
+    gz_xh_spend_seen(&h, C_TXID, 2, other, 0, 1, NULL, 0, 0, &s);
+    CHECK(s.push.kind == GZ_XH_PUSH_EVICT);
+    gz_xh_spend_gone(&h, C_TXID, 2, other, &s);
+    CHECK(s.push.kind == GZ_XH_PUSH_GONE && s.push.lock == 1100);
+    gz_xh_spend_gone(NULL, C_TXID, 2, claim, &s);
+    CHECK(s.push.kind == GZ_XH_PUSH_NONE);
+    gz_xh_spend_gone(&h, C_TXID, 2, NULL, &s);
+    CHECK(s.push.kind == GZ_XH_PUSH_NONE);
+}
+
+/* TAKEN and reorganisations (4.3; rev260a L2, rev260b M3): one confirmation
+ * (the host's own node) alerts TAKEN and pauses the pushes; reorganised back
+ * into the mempool or out altogether, UNTAKEN, the pushes resume at once and
+ * at the next tip; confirmed again, TAKEN again. */
+static void test_taken_reorg(void)
+{
+    gz_xh_t h;
+    gz_xh_cfg_t c;
+    gz_xh_push_t p;
+    gz_xh_seen_t s;
+    uint8_t alert, k[32], claim[32], other[32];
+    router_cfg(&c);
+    fill(claim, 0xb1);
+    fill(other, 0xb2);
+    CHECK(gz_xh_begin(&h, &c, 1000, 0));
+    CHECK(push_at(&h, 1000, 0, &p, &alert, k));
+    gz_xh_confirmed(&h, 0, 1001, k);
+    CHECK(push_at(&h, 1100, 0, &p, &alert, k));
+    CHECK(GZ_XH_TAKEN_CONF == 1u);
+    gz_xh_spend_seen(&h, C_TXID, 2, claim, 1, 1, NULL, 0, 0, &s);
+    CHECK(s.alert == GZ_XH_ALERT_TAKEN && h.taken_on && s.push.kind == GZ_XH_PUSH_NONE);
+    CHECK(!gz_xh_tip(&h, 1101, 0, &p, &alert));      /* paused */
+    gz_xh_spend_seen(&h, C_TXID, 2, other, 0, 1, NULL, 0, 0, &s);   /* another spender while taken */
+    CHECK(s.push.kind == GZ_XH_PUSH_NONE && s.alert == GZ_XH_ALERT_NONE && h.taken_on);
+    gz_xh_spend_gone(&h, C_TXID, 2, other, &s);
+    CHECK(s.push.kind == GZ_XH_PUSH_NONE && s.alert == GZ_XH_ALERT_NONE && h.taken_on);
+    /* reorganised back into the mempool: UNTAKEN, a conflict again, pushed at once */
+    gz_xh_spend_seen(&h, C_TXID, 2, claim, 0, 1, NULL, 0, 0, &s);
+    CHECK(s.alert == GZ_XH_ALERT_UNTAKEN && !h.taken_on);
+    CHECK(s.push.kind == GZ_XH_PUSH_EVICT && s.push.level == 1);
+    child_id(k);
+    CHECK(gz_xh_pushed(&h, 1, k, s.push.fee));
+    CHECK(push_at(&h, 1102, 0, &p, &alert, k) && p.level == 1);   /* the tip pushes resume */
+    /* confirmed again: TAKEN again, once */
+    gz_xh_spend_seen(&h, C_TXID, 2, claim, 1, 1, NULL, 0, 0, &s);
+    CHECK(s.alert == GZ_XH_ALERT_TAKEN);
+    gz_xh_spend_seen(&h, C_TXID, 2, claim, 3, 1, NULL, 0, 0, &s);
+    CHECK(s.alert == GZ_XH_ALERT_NONE);
+    /* reorganised out and gone: UNTAKEN and the re-push at once */
+    gz_xh_spend_gone(&h, C_TXID, 2, claim, &s);
+    CHECK(s.alert == GZ_XH_ALERT_UNTAKEN && !h.taken_on);
+    CHECK(s.push.kind == GZ_XH_PUSH_GONE && s.push.level == 1 && s.push.fee == p.fee + 153);
+    CHECK(gz_xh_tip(&h, 1103, 0, &p, &alert) && p.level == 1);
+    /* a different confirmed spender: TAKEN for it */
+    gz_xh_spend_seen(&h, C_TXID, 2, claim, 1, 1, NULL, 0, 0, &s);
+    CHECK(s.alert == GZ_XH_ALERT_TAKEN);
+    gz_xh_spend_seen(&h, C_TXID, 2, other, 1, 1, NULL, 0, 0, &s);
+    CHECK(s.alert == GZ_XH_ALERT_TAKEN && memcmp(h.taken_txid, other, 32) == 0);
+}
+
+/* A push again needs the level valid now and no taking spend confirmed: a
+ * reorganisation that confirms the commitment later moves the
+ * HTLC-timeout's CSV past the tip; a keyless anchor on the contested level
+ * spent while its input is taken. */
+static void test_again_guards(void)
+{
+    gz_xh_t h;
+    gz_xh_cfg_t c;
+    gz_xh_push_t p;
+    gz_xh_seen_t s;
+    uint8_t alert, k0[32], k[32], claim[32], foe[32];
+    router_cfg(&c);
+    fill(claim, 0xc5);
+    fill(foe, 0xc6);
+    CHECK(gz_xh_begin(&h, &c, 1000, 0));
+    CHECK(push_at(&h, 1000, 0, &p, &alert, k0));
+    gz_xh_confirmed(&h, 0, 1001, k0);
+    CHECK(push_at(&h, 1100, 0, &p, &alert, k) && p.level == 1);
+    gz_xh_confirmed(&h, 0, 0, NULL);                 /* reorganised: mined again at 1,095, valid at 1,105 */
+    gz_xh_confirmed(&h, 0, 1095, k0);
+    gz_xh_spend_seen(&h, C_TXID, 2, claim, 0, 1, NULL, 0, 0, &s);
+    CHECK(s.push.kind == GZ_XH_PUSH_NONE && h.conflict_on);
+    gz_xh_spend_gone(&h, C_TXID, 2, claim, &s);
+    CHECK(s.push.kind == GZ_XH_PUSH_NONE);
+    CHECK(!gz_xh_tip(&h, 1103, 0, &p, &alert));
+    CHECK(gz_xh_tip(&h, 1104, 0, &p, &alert) && p.level == 1);
+    /* a keyless anchor on the HTLC-timeout, spent while its input is taken */
+    router_cfg(&c);
+    c.level[1].keyless = 1;
+    CHECK(gz_xh_begin(&h, &c, 1000, 0));
+    CHECK(push_at(&h, 1000, 0, &p, &alert, k0));
+    gz_xh_confirmed(&h, 0, 1001, k0);
+    CHECK(push_at(&h, 1100, 0, &p, &alert, k));
+    gz_xh_spend_seen(&h, C_TXID, 2, claim, 1, 1, NULL, 0, 0, &s);
+    CHECK(s.alert == GZ_XH_ALERT_TAKEN);
+    gz_xh_spend_seen(&h, H_TXID, 1, foe, 0, 1, NULL, 0, 0, &s);
+    CHECK(s.push.kind == GZ_XH_PUSH_NONE);
+    gz_xh_spend_seen(&h, C_TXID, 2, claim, 0, 1, NULL, 0, 0, &s);   /* back in the mempool */
+    CHECK(s.alert == GZ_XH_ALERT_UNTAKEN && s.push.kind == GZ_XH_PUSH_EVICT);
+}
+
+/* The secret is written only when the whole transaction parses. */
+static void test_secret_untouched(void)
+{
+    uint8_t tx[1024], out[32], sig[64], payop[32], zero32[32];
+    const uint8_t *items[2];
+    size_t lens[2], len;
+    router_cfg(&(gz_xh_cfg_t){ 0 });
+    memset(sig, 0x79, 64);
+    memset(zero32, 0, 32);
+    fill(payop, 0xc1);
+    items[0] = sig; lens[0] = 64;
+    items[1] = SECRET; lens[1] = 32;
+    len = claim_tx(tx, payop, 2, items, lens, 2);
+    memset(out, 0, 32);
+    CHECK(!gz_xh_secret(tx, len - 1u, payop, 2, HASH, tr_sha256, out));   /* the lock time cut short */
+    CHECK(memcmp(out, zero32, 32) == 0);
+    CHECK(gz_xh_secret(tx, len, payop, 2, HASH, tr_sha256, out) && memcmp(out, SECRET, 32) == 0);
 }
 
 /* The secret is a 32-byte item exactly; a serialisation whose flag is not 1
@@ -672,6 +953,12 @@ static void test_secret_strict(void)
 
 int main(void)
 {
+    test_bound();
+    test_fee_cap();
+    test_gone();
+    test_taken_reorg();
+    test_secret_untouched();
+    test_again_guards();
     test_ceiling();
     test_level_fee();
     test_increment();

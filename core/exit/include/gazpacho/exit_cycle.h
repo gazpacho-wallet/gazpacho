@@ -55,9 +55,10 @@
 
 /* The operator's budget for one host path (D-rework260-2): a share of the
  * stake in basis points before the path is late and once it is, and an
- * absolute ceiling on what the path spends in all. 0 everywhere: no climb
- * (the host's pushes then bid the estimate, as a member's do). Valid when
- * early_bp <= late_bp <= GZ_XC_BP_ALL. */
+ * absolute ceiling on what the path spends in all. Shares of 0: no climb
+ * (the host's pushes then bid the estimate, as a member's do); the host path
+ * requires max_sat > 0 and bounds every push by it (gazpacho/exit_hostpath.h).
+ * Valid when early_bp <= late_bp <= GZ_XC_BP_ALL. */
 typedef struct {
     uint16_t early_bp;            /* of S before late_from */
     uint16_t late_bp;             /* of S from late_from on */

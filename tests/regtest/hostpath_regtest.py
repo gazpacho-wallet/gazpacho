@@ -21,9 +21,11 @@ on a conflict, each a fresh txid.
 The attacker (the payee member colluding with the payer) holds the secret. Before every block it
 replaces the HTLC-timeout package with its claim (the secret, plus a coin of its own, paying more
 than the host's package), then double-spends that coin: the claim is evicted and the payment
-output is free again, unspent, and the HTLC-timeout is not mined. Its spend is the double-spends
-that are mined. It stops once it has spent the stake (theft costs more than it takes) or the
-deadline passes.
+output is free again, unspent. The host re-pushes the HTLC-timeout at once when the claim
+vanishes (7.3), so the attacker cycles again, up to three times a block, until the HTLC-timeout
+stays out (the host's eviction push and its re-push are each once a tip). Its spend is the
+double-spends that are mined. It stops once it has spent the stake (theft costs more than it
+takes) or the deadline passes. The operator's fee cap and ceiling are the stake in both runs.
 
   CLIMB   the operator's budget 25% / 90% of the stake (100,000): the host's child doubles per
           block lost; the attacker spends more than the stake before the deadline and stops; the
@@ -31,7 +33,8 @@ deadline passes.
           core's paid equal to the chain's; the secret seen in the first conflict, settled once;
           every conflict counted, and each that vanished counted as suspected (two servers are
           simulated: this node is the only one); every push a fresh txid.
-  PLAIN   no budget: the host's child bids the estimate every block, never more; the attacker
+  PLAIN   no climb (shares 0, the ceiling the stake): the host's child bids the estimate every
+          block, never more (its eviction push and re-push at most two increments above); the attacker
           stalls the HTLC-timeout past the deadline for less than the stake; PAST is alerted (a
           chain fact); the secret is still seen at the first conflict (the host settles upstream
           with it: the defence that does not depend on fees).
@@ -255,8 +258,9 @@ class Run:
         self.core = Core(tool)
         e, l, m = budget
         self.core.cmd(f"begin {STAKE} {self.deadline} 6 {e} {l} {m} {lab.incr} {self.hash.hex()} {self.timeout_txid} "
-                      f"{tvs} 0 1 330 {self.pay_txid} {self.pay_vout} {self.h} {self.h} {EST}")
+                      f"{tvs} 0 1 330 {self.pay_txid} {self.pay_vout} {self.h} {self.h} {EST} {STAKE}")
         self.children = {}                # txid -> fee
+        self.kinds = {}                   # txid -> the core's push kind
         self.sent = set()
         self.repeats = 0
         self.att_mined = []               # (txid, fee)
@@ -290,6 +294,7 @@ class Run:
                     self.repeats += 1
                 self.sent.add(tx)
                 self.children[txid] = fee
+                self.kinds[txid] = kind
                 try:
                     self.node.rpc("submitpackage", [self.timeout, tx])
                 except RuntimeError:
@@ -348,7 +353,7 @@ class Run:
         self.att_mined.append((dtxid, fd))
         r = node.rpc("gettxspendingprevout", [{"txid": self.pay_txid, "vout": self.pay_vout}])
         if not (r and r[0].get("spendingtxid")):
-            self.core.cmd(f"gone {self.pay_txid} {self.pay_vout}")
+            self.act(self.core.cmd(f"gone {self.pay_txid} {self.pay_vout} {ctxid}"))   # re-pushed at once
         self.cycles += 1
         return fd
 
@@ -357,7 +362,9 @@ class Run:
 
     def block(self, attack):
         if attack:
-            self.cycle()
+            for _ in range(3):            # again while the host's re-push put the HTLC-timeout back
+                if not self.cycle():
+                    break
         self.lab.mine()
         self.at_tip()
 
@@ -412,13 +419,15 @@ def main():
         check(st["paid"] == paid, f"CLIMB: the core's paid is the chain's ({st['paid']} = {paid})")
         check(1 in r.alerts and 3 not in r.alerts, "CLIMB: DONE alerted, never PAST")
         r.core.quit()
-        r, st, att, at, paid = scenario(lab, tool, "PLAIN", (0, 0, 0))
+        r, st, att, at, paid = scenario(lab, tool, "PLAIN", (0, 0, STAKE))
         check(att < STAKE, f"PLAIN: stalled for less than the stake ({att} < {STAKE})")
         check(at is None or at > r.deadline, "PLAIN: the HTLC-timeout not confirmed by the deadline")
         check(3 in r.alerts, "PLAIN: PAST alerted (a chain fact)")
-        fees = set(r.children.values())
-        check(max(fees) - min(fees) <= math.ceil(lab.incr * 153 / 1000) + 2,
-              "PLAIN: the host's child never climbs (within an eviction increment)")
+        plain = [f for t, f in r.children.items() if r.kinds[t] == 2]
+        inc = math.ceil(lab.incr * 153 / 1000)
+        check(plain and max(plain) - min(plain) <= 2, "PLAIN: the tip's push at the estimate every block, never a climb")
+        check(max(r.children.values()) <= min(plain) + 2 * inc + 2,
+              "PLAIN: an eviction push and a re-push at most an increment each above the tip's push")
         r.core.quit()
     finally:
         node.stop()

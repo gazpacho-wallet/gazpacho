@@ -7,16 +7,16 @@
  * One command a line on stdin, the answer lines then "end" on stdout. Txids
  * are in display order (as bitcoind shows them).
  *   begin STAKE DEADLINE A EARLY_BP LATE_BP MAX_SAT INCR HASH LEVEL_TXID VSIZE FEE ANCHOR_VOUT
- *         ANCHOR_VALUE CONTESTED_TXID CONTESTED_VOUT LOCK DUE EST
+ *         ANCHOR_VALUE CONTESTED_TXID CONTESTED_VOUT LOCK DUE EST FEE_CAP
  *       one level: the HTLC-timeout (a keyed anchor; its commitment already
- *       confirmed), contested on CONTESTED_TXID:CONTESTED_VOUT; MAX_SAT 0
- *       with both shares 0: no budget
+ *       confirmed), contested on CONTESTED_TXID:CONTESTED_VOUT; both shares
+ *       0: no climb; MAX_SAT the path's ceiling; FEE_CAP the host's fee cap
  *   tip H EST                          -> "push LEVEL KIND FEE LOCK", "alert N"
  *   pushed LEVEL CHILD FEE             -> "fresh 1|0"
  *   spent TXID VOUT SPENDER CONF SERVERS HEX|-  -> "push ...", "settle SECRET", "alert N"
- *   gone TXID VOUT
+ *   gone TXID VOUT SPENDER             -> "push ...", "alert N"
  *   confirmed LEVEL H SPENDER|-
- *   state                              -> "state PAID CONFLICTS SUSPECTED L"
+ *   state                              -> "state PAID CONFLICTS SUSPECTED L HELD"
  *   quit */
 #include <stdio.h>
 #include <stdlib.h>
@@ -75,9 +75,9 @@ int main(void)
             gz_xh_cfg_t cfg;
             char hash[80], lt[80], ct[80];
             memset(&cfg, 0, sizeof cfg);
-            if (sscanf(line, "begin %llu %llu %llu %llu %llu %llu %llu %79s %79s %llu %llu %llu %llu %79s %llu %llu %llu %llu",
+            if (sscanf(line, "begin %llu %llu %llu %llu %llu %llu %llu %79s %79s %llu %llu %llu %llu %79s %llu %llu %llu %llu %llu",
                        &u[0], &u[1], &u[2], &u[3], &u[4], &u[5], &u[6], hash, lt, &u[7], &u[8], &u[9], &u[10], ct, &u[11],
-                       &u[12], &u[13], &u[14]) != 18
+                       &u[12], &u[13], &u[14], &u[15]) != 19
                 || !hex_in(hash, cfg.hash, 32) || !txid_in(lt, cfg.level[0].txid) || !txid_in(ct, cfg.level[0].contested_txid)) {
                 fprintf(stderr, "bad begin\n");
                 return 2;
@@ -89,6 +89,7 @@ int main(void)
             cfg.budget.late_bp = (uint16_t)u[4];
             cfg.budget.max_sat = u[5];
             cfg.incr_relay = (uint32_t)u[6];
+            cfg.fee_cap = u[15];
             cfg.has_hash = 1;
             cfg.sha256 = tr_sha256;
             cfg.n_levels = 1;
@@ -132,16 +133,20 @@ int main(void)
                 printf("\n");
             }
             if (s.alert) printf("alert %u\n", s.alert);
-        } else if (sscanf(line, "gone %79s %llu", a, &u[0]) == 2) {
-            uint8_t t[32];
-            if (!txid_in(a, t)) return 2;
-            gz_xh_spend_gone(&H, t, (uint32_t)u[0]);
+        } else if (sscanf(line, "gone %79s %llu %79s", a, &u[0], b) == 3) {
+            uint8_t t[32], sp[32];
+            gz_xh_seen_t s;
+            if (!txid_in(a, t) || !txid_in(b, sp)) return 2;
+            gz_xh_spend_gone(&H, t, (uint32_t)u[0], sp, &s);
+            put_push(&s.push);
+            if (s.alert) printf("alert %u\n", s.alert);
         } else if (sscanf(line, "confirmed %llu %llu %79s", &u[0], &u[1], c) == 3) {
             uint8_t t[32];
             if (strcmp(c, "-") != 0 && !txid_in(c, t)) return 2;
             gz_xh_confirmed(&H, (uint32_t)u[0], (uint32_t)u[1], strcmp(c, "-") != 0 ? t : NULL);
         } else if (strncmp(line, "state", 5) == 0) {
-            printf("state %llu %u %u %u\n", (unsigned long long)gz_xh_paid(&H), H.conflicts, H.cycling_suspected, H.path.L);
+            printf("state %llu %u %u %u %u\n", (unsigned long long)gz_xh_paid(&H), H.conflicts, H.cycling_suspected, H.path.L,
+                   H.held);
         } else {
             fprintf(stderr, "unknown command: %s", line);
             return 2;
