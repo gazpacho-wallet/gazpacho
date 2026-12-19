@@ -329,24 +329,29 @@ static size_t package_json(const uint8_t parent[GZ_HASH_LEN], const uint8_t chil
   char p[65], c[65], pk[96], ck[96];
   sim_hex(parent, p);
   sim_hex(child, c);
-  /* "other-wtxid" is a wtxid; these transactions' own ids stand in for it */
-  pk[0] = ck[0] = '\0';
+  /* As the real servers' electrs writes Core's answer: every key, absent
+   * ones null (D-pkgfix-1). "other-wtxid" is a wtxid; these transactions'
+   * own ids stand in for it. */
+  snprintf(pk, sizeof pk, "null");
+  snprintf(ck, sizeof ck, "null");
   if (parent_known) {
-    snprintf(pk, sizeof pk, "\"other-wtxid\":\"%s\",", p);
-    snprintf(ck, sizeof ck, "\"other-wtxid\":\"%s\",", c);
+    snprintf(pk, sizeof pk, "\"%s\"", p);
+    snprintf(ck, sizeof ck, "\"%s\"", c);
   }
   if (ok)
     return (size_t)snprintf(
         out, cap,
-        "{\"package_msg\":\"success\",\"tx-results\":{\"%s\":{\"txid\":\"%s\",\"vsize\":61,%s"
-        "\"fees\":{\"base\":0.00000000}},\"%s\":{\"txid\":\"%s\",\"vsize\":61,%s\"fees\":{\"base\":"
-        "0.00000100,\"effective-feerate\":0.00000819,\"effective-includes\":[\"%s\",\"%s\"]}}},"
+        "{\"package_msg\":\"success\",\"tx-results\":{\"%s\":{\"txid\":\"%s\",\"other-wtxid\":%s,"
+        "\"vsize\":61,\"fees\":{\"base\":0.0,\"effective-feerate\":null,\"effective-includes\":null},"
+        "\"error\":null},\"%s\":{\"txid\":\"%s\",\"other-wtxid\":%s,\"vsize\":61,\"fees\":{\"base\":"
+        "1e-6,\"effective-feerate\":0.00000819,\"effective-includes\":[\"%s\",\"%s\"]},\"error\":null}},"
         "\"replaced-transactions\":[]}",
         p, p, pk, c, c, ck, p, c);
   return (size_t)snprintf(
       out, cap,
-      "{\"package_msg\":\"transaction failed\",\"tx-results\":{\"%s\":{\"txid\":\"%s\",\"error\":"
-      "\"min relay fee not met, 0 < 61\"},\"%s\":{\"txid\":\"%s\",\"error\":"
+      "{\"package_msg\":\"transaction failed\",\"tx-results\":{\"%s\":{\"txid\":\"%s\","
+      "\"other-wtxid\":null,\"vsize\":null,\"fees\":null,\"error\":\"min relay fee not met, 0 < 61\"},"
+      "\"%s\":{\"txid\":\"%s\",\"other-wtxid\":null,\"vsize\":null,\"fees\":null,\"error\":"
       "\"bad-txns-inputs-missingorspent\"}},\"replaced-transactions\":[]}",
       p, p, c, c);
 }

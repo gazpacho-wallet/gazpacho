@@ -13,7 +13,9 @@
  *   factory_set_placement_mode(PLACEMENT_SEQUENTIAL), use_tree_anchor = 1,
  *   use_hashlock_poison = 0, tree_fee_rate, build_quiet = 1, cltv_timeout
  *   (the end height under INTERIM, 0 under the D2 profile);
- *   no mirror hashes; no member capacities; no channel scripts
+ *   no mirror hashes; no channel scripts; member capacities only under
+ *   spare rule 1 (terms.md 4.2a: factory_set_member_capacities with every
+ *   capacity c, factory_set_leaf_stock(S_min(R)), the capacity mode of #495)
  *   factory_set_funding (a 34-byte P2TR, or it refuses)
  *   factory_build_tree (the funding script must be the root's aggregate)
  *   factory_check_tree_fees (version 3, the anchor, the agreed rate)
@@ -51,10 +53,19 @@ typedef enum {
 /* Build through the import with exactly the inputs gz_tree_build takes. */
 gz_tree_i_err_t gz_tree_import_build(secp256k1_context *ctx, const gz_tree_build_in_t *in, gz_tree_import_t *out);
 
+/* Spare rule 1 (terms.md 4.2a, test 25): the import's own
+ * factory_capacity_funding_amount for `in`'s shape, rate, members and
+ * capacity (every capacity in->capacity, stock S_min(R)), from the same
+ * setup as gz_tree_import_build without the funding or the build. `in`
+ * must name rule 1; its funding fields are not read. */
+gz_tree_i_err_t gz_tree_import_capacity_funding(secp256k1_context *ctx, const gz_tree_build_in_t *in, uint64_t *out);
+
 /* Design 2's distribution transaction through the imported builder
  * (DESIGN-2-BUILD.md 2.4 (c), piece B4): the factory built from `in` (profile
  * D2 only), then the import's own amounts, factory_compute_distribution_
- * outputs_balanced with no member capacities and no client amounts, which
+ * outputs_balanced with no client amounts: under spare rule 1 its capacity
+ * branch (each capacity + its leaf's stock + an equal share of the rest);
+ * under rule 0 with no member capacities, which
  * reads each member's capacity from its leaf (the channel output) and takes
  * the client-amounts branch: each capacity + an equal share of what the
  * fee and anchor leave, the remainder to the first member (SR-7 names this

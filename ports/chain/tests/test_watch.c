@@ -980,7 +980,13 @@ static void test_config(test_state *T) {
   BAD(max_catchup, 17);
   BAD(max_link, 15);
   BAD(max_link, 10000001);
+  BAD(link_step, 7);   /* above max_catchup (6) */
+  BAD(link_step, 1);   /* without report_synced */
 #undef BAD
+  c = f.cfg;
+  c.report_synced = true;
+  c.link_step = 6;     /* up to max_catchup, with report_synced */
+  CHECK(gz_watch_config_valid(&c));
   c = f.cfg;
   c.burial_depth = GZ_CHAINW_MAX_DEPTH;
   c.max_watches = GZ_CHAINW_WATCHES_LIMIT;
@@ -1821,6 +1827,99 @@ static void test_servers_a_block_behind_the_first_tip(test_state *T) {
   fx_close(&f);
 }
 
+/* link_step (the program's setting; the recovery preview's stall, program_recover_api): a link down to an
+ * older confirmation fetches at most link_step headers a pass, shared by every watch of the pass, and a watch
+ * waiting for it is told pending in that same pass, so TIP_SYNCED never waits for a link. The linked answers
+ * follow, each with its SYNCED, and nothing is told pending twice. */
+static void test_link_step(test_state *T) {
+  fx f;
+  unsigned before, with_step, without_step;
+  /* (a) T (a5) and K (a7) below the hashes held (window 4 at 1011), one header a pass: both pending and the
+   * synced tip in the first pass, where link_step 0 needs two passes (test_watch_deferred); then each answer */
+  fx_open(&f);
+  f.cfg.report_synced = true;
+  f.cfg.header_window = 4;
+  f.cfg.max_catchup = 4;
+  f.cfg.link_step = 1;
+  fx_start(&f);
+  CHECK(gz_watch_tx(f.e, TXID(&f, SIM_T), 3, 0) == GZ_CHAINW_OK);
+  CHECK(gz_watch_tx(f.e, TXID(&f, SIM_K), 3, 0) == GZ_CHAINW_OK);
+  both(&f, SIM_A, SIM_H0 + 11);
+  SEQ(go(&f), "tip 1011 | pending T | pending K | tip-synced 1011");
+  SEQ(go(&f), "");
+  SEQ(go(&f), "");
+  SEQ(go(&f), "confirmed K n=5 at a7 buried | synced K");
+  SEQ(go(&f), "");
+  SEQ(go(&f), "confirmed T n=7 at a5 buried | synced T");
+  SEQ(go(&f), "");
+  SEQ(go(&f), "");
+  fx_close(&f);
+  /* (b) the budget is the pass's, not each watch's: T (a5) and P:0 (spent in a6) both below the hashes held
+   * after a synced tip; the first pass tells both pending and asks far less than the whole link */
+  fx_open(&f);
+  f.cfg.report_synced = true;
+  f.cfg.header_window = 4;
+  f.cfg.max_catchup = 4;
+  f.cfg.link_step = 1;
+  fx_start(&f);
+  both(&f, SIM_A, SIM_H0 + 11);
+  SEQ(go(&f), "tip 1011 | tip-synced 1011");
+  CHECK(gz_watch_tx(f.e, TXID(&f, SIM_T), 3, 0) == GZ_CHAINW_OK);
+  CHECK(gz_watch_outpoint(f.e, f.net.world.p, 0, 3, 0) == GZ_CHAINW_OK);
+  before = sim_requests(&f.net);
+  SEQ(go(&f), "pending T | pending P:0");
+  with_step = sim_requests(&f.net) - before;
+  SEQ(go(&f), "");
+  SEQ(go(&f), "");
+  SEQ(go(&f), "");
+  SEQ(go(&f), "spent P:0 by S1 n=6 at a6 buried | synced P:0");
+  SEQ(go(&f), "confirmed T n=7 at a5 buried | synced T");
+  SEQ(go(&f), "");
+  fx_close(&f);
+  /* (c) the same with link_step 0, as before: P:0 linked and told in the first pass, nothing pending */
+  fx_open(&f);
+  f.cfg.report_synced = true;
+  f.cfg.header_window = 4;
+  f.cfg.max_catchup = 4;
+  fx_start(&f);
+  both(&f, SIM_A, SIM_H0 + 11);
+  SEQ(go(&f), "tip 1011 | tip-synced 1011");
+  CHECK(gz_watch_tx(f.e, TXID(&f, SIM_T), 3, 0) == GZ_CHAINW_OK);
+  CHECK(gz_watch_outpoint(f.e, f.net.world.p, 0, 3, 0) == GZ_CHAINW_OK);
+  before = sim_requests(&f.net);
+  SEQ(go(&f), "spent P:0 by S1 n=6 at a6 buried | synced P:0");
+  without_step = sim_requests(&f.net) - before;
+  SEQ(go(&f), "confirmed T n=7 at a5 buried | synced T");
+  SEQ(go(&f), "");
+  fx_close(&f);
+  /* (d) the walk crosses pass boundaries (review B of #274, M-b1): each pass's first header must be the parent the
+   * pass before saved (base_prev). Servers that serve another branch below 1009, where T is in b6, get no
+   * confirmation, only bad-proof; honest again, the walk goes on to a5. With link_step 1 every header fetched is
+   * the first of its pass. */
+  for (uint32_t step = 1; step <= 2; step++) {
+    static const char *const grafted[2][6] = {{"pending T", "", "sources bad-proof", "", "", ""},
+                                              {"pending T", "sources bad-proof", "", "", "", ""}};
+    static const char *const honest[2][5] = {{"sources ok", "", "", "confirmed T n=7 at a5 buried | synced T", ""},
+                                             {"sources ok", "confirmed T n=7 at a5 buried | synced T", "", "", ""}};
+    fx_open(&f);
+    f.cfg.report_synced = true;
+    f.cfg.header_window = 4;
+    f.cfg.max_catchup = 4;
+    f.cfg.link_step = step;
+    fx_start(&f);
+    both(&f, SIM_A, SIM_H0 + 11);
+    SEQ(go(&f), "tip 1011 | tip-synced 1011");
+    f.net.view[0].graft_below = f.net.view[1].graft_below = SIM_H0 + 9;
+    CHECK(gz_watch_tx(f.e, TXID(&f, SIM_T), 3, 0) == GZ_CHAINW_OK);
+    for (int q = 0; q < 6; q++) SEQ(go(&f), grafted[step - 1][q]);
+    f.net.view[0].graft_below = f.net.view[1].graft_below = 0;
+    for (int q = 0; q < 5; q++) SEQ(go(&f), honest[step - 1][q]);
+    fx_close(&f);
+  }
+  CHECK(with_step > 0 && with_step * 2 < without_step);
+  if (!(with_step * 2 < without_step)) fprintf(stderr, "  requests: %u with link_step 1, %u without\n", with_step, without_step);
+}
+
 /* A descent over several passes keeps what it linked: the hashes are not
  * cut back to the window while it is on its way. */
 static void test_descent_keeps_its_progress(test_state *T) {
@@ -1897,6 +1996,7 @@ int main(void) {
   RUN(test_watch_failed);
   RUN(test_witness_split);
   RUN(test_watch_deferred);
+  RUN(test_link_step);
   RUN(test_proof_once);
   RUN(test_proof_kept_across_reorg);
   RUN(test_headers);

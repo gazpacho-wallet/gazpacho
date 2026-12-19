@@ -117,7 +117,19 @@ typedef struct {
     const gz_tree_crypto_t *cr;
     gz_tree_t *t;
     gz_tree_b_err_t err;
+    int rule1;                  /* spare rule 1 (terms.md 4.2a): sized bottom-up */
+    uint64_t stock;             /* its S_min(R) */
+    int solo;                   /* the solo tree (terms.md 4.2b): channels on the last tree transactions */
 } bld_t;
+
+/* The solo tree's child kinds (SOLO-TREE.md 3, reservation 2): never
+ * serialised. This stage builds nodes and channels; a stock is refused. */
+enum { TR_CHILD_NODE = 0, TR_CHILD_CHANNEL = 1, TR_CHILD_STOCK = 2 };
+
+static int solo_child_kind(const gz_tree_build_in_t *in, uint32_t size, uint32_t depth)
+{
+    return tr_level(in->levels, in->n_levels, depth) == GZ_TERMS_LEAF_PS && size == 1 ? TR_CHILD_CHANNEL : TR_CHILD_NODE;
+}
 
 static uint32_t height_less(uint32_t E, uint32_t off) { return E > off ? E - off : 0; }
 
@@ -173,6 +185,55 @@ static void add_output(gz_tree_node_t *n, uint8_t kind, uint64_t amount, const u
 }
 
 static int subtree(bld_t *b, uint32_t first, uint32_t count, int parent, uint32_t parent_vout, uint32_t depth,
+                   uint64_t input);
+
+/* terms.md 4.2b: node `idx` of the solo tree, its k children of `sizes`
+ * members from `first`, its input less fee and anchor `budget`. Each child is
+ * a node of exactly its R_S or a channel of exactly c (CN-2's key), in member
+ * order, and they add up to the budget exactly; then the P2A. */
+static int solo_node(bld_t *b, int idx, uint32_t first, uint32_t k, const uint32_t *sizes, uint32_t depth,
+                     uint64_t budget)
+{
+    const gz_tree_build_in_t *in = b->in;
+    gz_tree_t *t = b->t;
+    uint64_t need[16], sum = 0, rate = in->tree_feerate;
+    uint8_t script[16][34], key[32];
+    uint32_t j, off = first;
+    int kind[16];
+    for (j = 0; j < k; j++) {
+        kind[j] = solo_child_kind(in, sizes[j], depth + 1);
+        if (kind[j] == TR_CHILD_STOCK) { b->err = GZ_TREE_B_ARGUMENT; return 0; }
+        if (!tr_requirement_solo(in->levels, in->n_levels, sizes[j], depth + 1, in->capacity, rate, &need[j])) {
+            b->err = GZ_TREE_B_SOLO_FUNDING;
+            return 0;
+        }
+        sum += need[j];                                     /* each at most 2.1e15 */
+    }
+    if (sum != budget) { b->err = GZ_TREE_B_SOLO_FUNDING; return 0; }
+    for (j = 0; j < k; j++) {
+        if (kind[j] == TR_CHILD_CHANNEL) {
+            /* CN-2: the channel's key is KeyAgg(host, member), BIP 86, no script */
+            if (!b->cr->agg_tweak(b->cr->ctx, in->host_key, in->member_keys + off, 1, NULL, t->chan_internal[off], key)) {
+                b->err = GZ_TREE_B_CRYPTO;
+                return 0;
+            }
+            p2tr(script[j], key);
+            t->leaf_state[off] = (uint16_t)idx;
+            t->chan_vout[off] = (uint8_t)j;
+        } else {
+            uint16_t child = t->n_nodes;
+            if (!subtree(b, off, sizes[j], idx, j, depth + 1, need[j])) return 0;
+            memcpy(script[j], t->node[child].spent_script, 34);
+        }
+        off += sizes[j];
+    }
+    for (j = 0; j < k; j++)
+        add_output(&t->node[idx], kind[j] == TR_CHILD_CHANNEL ? GZ_OUT_CHANNEL : GZ_OUT_CHILD, need[j], script[j], 34);
+    add_output(&t->node[idx], GZ_OUT_ANCHOR, gz_tree_anchor(rate), P2A, 4);
+    return 1;
+}
+
+static int subtree(bld_t *b, uint32_t first, uint32_t count, int parent, uint32_t parent_vout, uint32_t depth,
                    uint64_t input)
 {
     const gz_tree_build_in_t *in = b->in;
@@ -185,10 +246,11 @@ static int subtree(bld_t *b, uint32_t first, uint32_t count, int parent, uint32_
     uint32_t st = depth == 0 ? E : height_less(E, 2 * depth * GZ_TREE_TIMEOUT_STEP);
     int leaf = a == GZ_TERMS_LEAF_PS && count == 1;
     if (depth >= GZ_TREE_MAX_DEPTH) { b->err = GZ_TREE_B_ARGUMENT; return 0; }
+    if (leaf && b->solo) { b->err = GZ_TREE_B_SPLIT; return 0; }     /* a channel is never a node */
     if (!leaf) {
         uint32_t sizes[16], k, j, off = first;
         int ko_idx, child_first[16];
-        uint64_t budget, per, rem;
+        uint64_t budget, per, rem, need[16];
         k = tr_children(in->levels, in->n_levels, count, depth, sizes);
         if (k == 0) { b->err = GZ_TREE_B_SPLIT; return 0; }
         /* Every interior node must be fixed (kickoff-only): fixed_levels = D. */
@@ -200,19 +262,35 @@ static int subtree(bld_t *b, uint32_t first, uint32_t count, int parent, uint32_
         budget = input - cost;
         per = budget / k;
         rem = budget - per * k;
+        if (b->solo) return solo_node(b, ko_idx, first, k, sizes, depth, budget);
+        if (b->rule1) {
+            /* Spare rule 1: output j is exactly R1(child j), and they add up
+             * to the budget exactly (the import's child_budgets_for). */
+            uint64_t sum = 0;
+            for (j = 0; j < k; j++) {
+                if (!tr_requirement_r1(in->levels, in->n_levels, sizes[j], depth + 1, in->capacity, b->stock, rate,
+                                       &need[j])) {
+                    b->err = GZ_TREE_B_RULE1_FUNDING;
+                    return 0;
+                }
+                sum += need[j];                      /* each at most 2.1e15 */
+            }
+            if (sum != budget) { b->err = GZ_TREE_B_RULE1_FUNDING; return 0; }
+        } else {
+            for (j = 0; j < k; j++) need[j] = per + (j == k - 1 ? rem : 0);
+        }
         for (j = 0; j < k; j++) {
             child_first[j] = t->n_nodes;
-            if (!subtree(b, off, sizes[j], ko_idx, j, depth + 1, per + (j == k - 1 ? rem : 0))) return 0;
+            if (!subtree(b, off, sizes[j], ko_idx, j, depth + 1, need[j])) return 0;
             off += sizes[j];
         }
         for (j = 0; j < k; j++)
-            add_output(&t->node[ko_idx], GZ_OUT_CHILD, per + (j == k - 1 ? rem : 0),
-                       t->node[child_first[j]].spent_script, 34);
+            add_output(&t->node[ko_idx], GZ_OUT_CHILD, need[j], t->node[child_first[j]].spent_script, 34);
         add_output(&t->node[ko_idx], GZ_OUT_ANCHOR, anchor, P2A, 4);
         return 1;
     } else {
         int ko_idx, st_idx;
-        uint64_t ko_out, total, per, leaf_cost;
+        uint64_t ko_out, total, per, leaf_cost, chan, spare;
         gz_tree_node_t *s;
         uint8_t lmerkle[32], linternal[32], lkey[32], lscript[34];
         uint32_t csv = in->lstock_csv ? in->lstock_csv : GZ_TREE_LSTOCK_DEFAULT;
@@ -230,7 +308,18 @@ static int subtree(bld_t *b, uint32_t first, uint32_t count, int parent, uint32_
         s->spent_amount = ko_out;
         total = ko_out > leaf_cost ? ko_out - leaf_cost : 0;
         per = total / 2;
-        if (per < GZ_TREE_DUST_SAT) { b->err = GZ_TREE_B_DUST; return 0; }
+        if (b->rule1) {
+            /* Spare rule 1: the channel exactly c, the spare the rest, which
+             * the bottom-up sizing makes S_min(R) (the import's
+             * leaf_output_amounts with member capacities: below 546 refused). */
+            if (total < in->capacity || total - in->capacity < GZ_TREE_DUST_SAT) { b->err = GZ_TREE_B_DUST; return 0; }
+            chan = in->capacity;
+            spare = total - in->capacity;
+        } else {
+            if (per < GZ_TREE_DUST_SAT) { b->err = GZ_TREE_B_DUST; return 0; }
+            chan = per;
+            spare = per + (total - per * 2);
+        }
         timelock_leaf(csv, 0xb2, in->host_key, lmerkle);
         if (!b->cr->agg_tweak(b->cr->ctx, in->host_key, in->member_keys + first, 1, lmerkle, linternal, lkey)
             || !tr_eq(linternal, s->internal, 32)) {
@@ -240,8 +329,8 @@ static int subtree(bld_t *b, uint32_t first, uint32_t count, int parent, uint32_
         p2tr(lscript, lkey);
         s->lstock_csv = csv;
         memcpy(s->lstock_merkle, lmerkle, 32);
-        add_output(s, GZ_OUT_CHANNEL, per, s->spent_script, 34);
-        add_output(s, GZ_OUT_LSTOCK, per + (total - per * 2), lscript, 34);
+        add_output(s, GZ_OUT_CHANNEL, chan, s->spent_script, 34);
+        add_output(s, GZ_OUT_LSTOCK, spare, lscript, 34);
         add_output(s, GZ_OUT_ANCHOR, anchor, P2A, 4);
         t->leaf_state[first] = (uint16_t)st_idx;
         return 1;
@@ -289,6 +378,18 @@ gz_tree_b_err_t gz_tree_build(const gz_tree_build_in_t *in, const gz_tree_crypto
         return GZ_TREE_B_ARGUMENT;
     if (in->profile != 0 && in->profile != GZ_TREE_PROFILE_INTERIM && in->profile != GZ_TREE_PROFILE_D2)
         return GZ_TREE_B_ARGUMENT;
+    /* Spare rule 1: design 2 only, every capacity at least 546 and at most the
+     * import's bound (factory_set_member_capacities). */
+    if (in->spare_rule != GZ_TREE_SPARE_RULE_0
+        && (in->spare_rule != GZ_TREE_SPARE_RULE_1 || in->profile != GZ_TREE_PROFILE_D2
+            || in->capacity < GZ_TREE_DUST_SAT || in->capacity > GZ_TREE_CAPACITY_MAX))
+        return GZ_TREE_B_ARGUMENT;
+    /* The solo tree (terms.md 4.2b): design 2, no spare rule, c within the bound. */
+    if (in->leaf_form != GZ_TREE_LEAF_FORM_PAIR
+        && (in->leaf_form != GZ_TREE_LEAF_FORM_SOLO || in->profile != GZ_TREE_PROFILE_D2
+            || in->spare_rule != GZ_TREE_SPARE_RULE_0 || in->capacity < GZ_TREE_DUST_SAT
+            || in->capacity > GZ_TREE_CAPACITY_MAX))
+        return GZ_TREE_B_ARGUMENT;
     memset(t, 0, sizeof *t);
     t->n_members = in->n_members;
     if (!gz_tree_split(in->levels, in->n_levels, in->n_members, depths)) return GZ_TREE_B_SPLIT;
@@ -306,6 +407,28 @@ gz_tree_b_err_t gz_tree_build(const gz_tree_build_in_t *in, const gz_tree_crypto
     if (!cr->agg_tweak(cr->ctx, in->host_key, in->member_keys, in->n_members, NULL, t->funding_internal, out_key))
         return GZ_TREE_B_CRYPTO;
     b.in = in; b.cr = cr; b.t = t; b.err = GZ_TREE_B_OK;
+    b.rule1 = in->spare_rule == GZ_TREE_SPARE_RULE_1;
+    b.stock = 0;
+    b.solo = in->leaf_form == GZ_TREE_LEAF_FORM_SOLO;
+    if (b.solo) {
+        /* The funding output must be exactly R_S(root), checked before any node. */
+        uint64_t need;
+        if (!tr_requirement_solo(in->levels, in->n_levels, in->n_members, 0, in->capacity, in->tree_feerate, &need)
+            || need != in->funding_amount)
+            return GZ_TREE_B_SOLO_FUNDING;
+        t->leaf_form = GZ_TREE_LEAF_FORM_SOLO;
+    }
+    if (b.rule1) {
+        /* The funding output must be exactly what the root needs (the import's
+         * factory_build_tree with member capacities), checked before any node. */
+        uint64_t need;
+        b.stock = gz_tree_spare_min(in->tree_feerate);
+        if (b.stock == GZ_TREE_FEE_INVALID
+            || !tr_requirement_r1(in->levels, in->n_levels, in->n_members, 0, in->capacity, b.stock, in->tree_feerate,
+                                  &need)
+            || need != in->funding_amount)
+            return GZ_TREE_B_RULE1_FUNDING;
+    }
     if (!subtree(&b, 0, in->n_members, -1, 0, 0, in->funding_amount)) return b.err ? b.err : GZ_TREE_B_SPLIT;
     for (i = 0; i < t->n_nodes; i++) {
         gz_tree_node_t *n = &t->node[i];
@@ -568,4 +691,58 @@ void gz_tree_round_id(const gz_tree_t *t, const uint8_t chain[32], const uint8_t
     w_items(&s, t);
     tr_sha256_write(&s, host_random, 32);
     tr_sha256_done(&s, out);
+}
+
+/* Each payout of `ps` as an item after the tree's nodes, in gz_tree_payouts' order (as gz_tree_d2_digest). */
+static int w_payout_items(tr_sha256_t *s, const gz_tree_t *t, const gz_payouts_t *ps, const uint8_t (*scripts)[34],
+                          uint8_t *buf, size_t cap)
+{
+    uint8_t txid[32], sighash[32];
+    size_t len;
+    uint32_t j, k;
+    for (j = 0; j < ps->n; j++) {
+        const gz_payout_t *p = &ps->p[j];
+        if (gz_payout_tx(ps, p, scripts, buf, cap, &len, txid, sighash) != GZ_PAYOUT_OK) return 0;
+        w_u32(s, (uint32_t)t->n_nodes + j);
+        w_outpoint(s, p->spent_txid, p->spent_vout);
+        tr_sha256_write(s, sighash, 32);
+        w_u8(s, 0);                             /* key path */
+        tr_sha256_write(s, p->tweak, 32);
+        w_u16(s, 1 + (uint32_t)p->count);
+        w_u16(s, 0);                            /* the host */
+        for (k = 0; k < p->count; k++) w_u16(s, 1 + (uint32_t)p->first + k);
+    }
+    return 1;
+}
+
+int gz_tree_d2_round_id(const gz_tree_t *t, const gz_payouts_t *ps, const uint8_t (*scripts)[34], const uint8_t chain[32],
+                        const uint8_t host_key[33], const uint8_t outer_digest[32], const uint8_t terms_digest[32],
+                        const uint8_t funding_txid[32], uint32_t funding_vout, uint64_t funding_amount,
+                        const gz_tree_participant_t *parts, size_t np, const uint8_t host_random[32], uint8_t *buf,
+                        size_t cap, uint8_t out[32])
+{
+    static const uint8_t protocol[4] = {0x67, 0x7a, 0x66, 0x01};
+    tr_sha256_t s;
+    size_t i;
+    if (!t || !ps || !scripts || !parts || !buf || ps->n > GZ_PAYOUT_MAX || ps->n_members != t->n_members) return 0;
+    tr_tagged_init(&s, "gazpacho/round_id");
+    tr_sha256_write(&s, protocol, 4);
+    tr_sha256_write(&s, chain, 32);
+    tr_sha256_write(&s, host_key, 33);
+    tr_sha256_write(&s, outer_digest, 32);
+    tr_sha256_write(&s, terms_digest, 32);
+    w_outpoint(&s, funding_txid, funding_vout);
+    w_u64(&s, funding_amount);
+    w_u16(&s, (uint32_t)np);
+    for (i = 0; i < np; i++) tr_sha256_write(&s, parts[i].factory_key, 33);
+    for (i = 0; i < np; i++) tr_sha256_write(&s, parts[i].contribution_key, 33);
+    w_u8(&s, 1);                                /* purpose: creation */
+    w_u8(&s, 1);                                /* one tier */
+    w_u32(&s, (uint32_t)t->n_nodes + ps->n);    /* its size: the nodes and the payouts (G1) */
+    w_u32(&s, (uint32_t)t->n_nodes + ps->n);    /* the items */
+    w_node_items(&s, t);
+    if (!w_payout_items(&s, t, ps, scripts, buf, cap)) return 0;
+    tr_sha256_write(&s, host_random, 32);
+    tr_sha256_done(&s, out);
+    return 1;
 }

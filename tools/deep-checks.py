@@ -25,21 +25,35 @@ result.json, which the summary job merges.
       Prepare and run one shard of one mutation tool. Exits 0 when the tool
       passes, 3 when its only complaint is surviving mutants, 1 otherwise (a
       failed preparation or baseline, a mutant that did not apply or build, a
-      crash, a timeout).
+      crash, a timeout). A failed preparation or baseline is recorded with
+      status "broken" in result.json.
   deep-checks.py tests BUILD SHARD OF [--compiled]
       The regular expression that selects this shard's CTest tests (empty if
       none). --compiled: only tests whose program is built in BUILD (the ones
       tools/valgrind-tests.py runs).
   deep-checks.py regtest-tests BUILD SRC
       The regular expression of the CTest tests that run a script of SRC
-      reading GZ_BITCOIN_BIN (the tests that need a Bitcoin Core node).
+      reading GZ_BITCOIN_BIN, itself or through a module it imports from its
+      own folder (the tests that need a Bitcoin Core node); never an opt-in
+      live test (GZ_LIVE_TESTS).
+  deep-checks.py queue --repo OWNER/REPO --run-id ID --event EVENT [--minutes M] [--poll S]
+      Wait for this run's turn (the plan's first step): one deep-checks run at
+      a time, in the order their attempts started. A schedule run (the nightly
+      run) never waits; every other run waits for it. Exits 0 when the run may
+      start, 1 after M minutes (270) of waiting. Uses gh (GH_TOKEN).
   deep-checks.py run NAME OUT [--budget MIN] -- COMMAND...
       Run any command with a log and a result.json.
   deep-checks.py summary DIR OUT [--needs JSON]
       Merge every result.json and survivors.txt under DIR into OUT/summary.md
       and OUT/survivors.txt. --needs: the workflow's needs context as a file;
       a job that did not succeed counts in the headline, even if it wrote no
-      result.json.
+      result.json. A broken runner (a shard whose tool ran no mutant: its
+      preparation or its unmutated baseline failed) is named first, as an
+      error annotation too, and makes the summary exit 1.
+
+A tool's list is its main file, then the *.txt files of the folder named
+after it (tests/exit/exit_mutants.txt, then tests/exit/exit_mutants.d/*.txt in
+sorted order; list_files below, tools/mutant_lists.py for the tools).
 
 Standard library only. Builds nothing on its own except what a mutation tool
 needs before it starts.
@@ -95,15 +109,34 @@ TOOLS = {
     "s5s6": dict(script="tools/mutate-s5s6.py", list="tools/mutants-s5s6.txt", sep="\t", base="", esc="nt",
                  shards=3, prep="configure", cmd=["{src}", "{build}", "{work}"],
                  survivor=r"^\d+ mutants, \d+ survived: (.+)$", split=True),
+    # exit: the engine's mutants link test_exit_engine's object, the forcing scheduler's (h2-*,
+    # exit_force.c) test_exit_force's (cfg keys obj and force_obj); both are built first.
     "exit": dict(script="tools/mutate-exit.py", list="tests/exit/exit_mutants.txt", sep=" ## ", base="core/exit",
-                 esc="nl", shards=2, prep=["test_exit_engine"], cmd=["--cfg", "{build}/core/exit/exit_mutants.cfg",
-                                                                     "-j", "{jobs}"],
+                 esc="nl", shards=2, prep=["test_exit_engine", "test_exit_force"],
+                 cmd=["--cfg", "{build}/core/exit/exit_mutants.cfg", "-j", "{jobs}"],
                  survivor=r"^(\S+)\s+SURVIVED\b"),
     "funding": dict(script="tools/mutate-funding.py", list="tests/funding/funding_mutants.txt", sep=" ## ",
                     base="core/funding", esc="nl", shards=3, prep=None, cmd=["-j", "{jobs}"],
                     survivor=r"^(\S+)\s+SURVIVED\b"),
+    "lock": dict(script="tools/mutate-lock.py", list="tests/lock/lock_mutants.txt", sep=" ## ", base="core/lock",
+                 esc="nl", shards=1, prep=None, cmd=["-j", "{jobs}"], survivor=r"^(\S+)\s+SURVIVED\b"),
+    "lock-program": dict(script="tools/mutate-lock-program.py", list="tests/lock/lock_program_mutants.txt", sep="\t",
+                         base="", esc="nt", shards=2, prep="configure", cmd=["{src}", "{build}", "{work}"],
+                         survivor=r"^\d+ mutants, \d+ survived: (.+)$", split=True),
     "signer": dict(script="tools/mutate-signer.py", list="signer/tests/mutants.txt", sep="\t", base="", esc="module",
                    shards=3, prep=None, cmd=["{src}", "{work}", "-j", "{jobs}"], survivor=r"^SURVIVED (\S+)"),
+    "tower": dict(script="tools/mutate-tower.py", list="tests/tower/tower_mutants.txt", sep=" ## ", base="",
+                  esc="nl", shards=2, prep=["test_tower_store", "test_tower_member"],
+                  cmd=["--build", "{build}", "-j", "{jobs}"],
+                  survivor=r"^SURVIVED\s+(\S+)"),
+    # tower-chan: a channel's blobs (core/tower/chan.c, SL2-B7); the mutated file is relinked into
+    # test_channel_blob from the build's own link line.
+    "tower-chan": dict(script="tools/mutate-tower-chan.py", list="tests/tower/tower_chan_mutants.txt", sep=" ## ",
+                       base="", esc="nl", shards=1, prep=["test_channel_blob"],
+                       cmd=["--build", "{build}", "-j", "{jobs}"], survivor=r"^(\S+)\s+SURVIVED\b"),
+
+    "onion": dict(script="tools/mutate-onion.py", list="tests/onion/onion_mutants.txt", sep="\t", base="", esc="module",
+                  shards=2, prep=None, cmd=["{src}", "{work}", "-j", "{jobs}"], survivor=r"^SURVIVED (\S+)\s*$"),
     "lobby": dict(script="tools/lobby-mutate.py", list=None, shards=6, prep="secp", survivor=r"^SURVIVED (.+?) \| ",
                   generated=True),
     "journal": dict(script="tests/journal/mutate.py", list=None, shards=1, prep="full", whole=True,
@@ -128,7 +161,15 @@ TEST_FILES = {
              "tests/program/*journal*"],
     "exit": ["tests/exit/*"],
     "funding": ["tests/funding/*"],
+    "lock": ["tests/lock/*"],
+    "lock-program": ["tests/lock/*", "tests/program/b10_restart.py", "tests/program/idle_lock.py",
+                     "tests/payment/test_payment_lock.c", "tests/payment/sim_pay.h"],
     "signer": ["signer/tests/*", "tests/tools/test_check_*"],
+    "tower": ["tests/tower/test_tower_*"],
+    "tower-chan": ["tests/channel/test_channel_blob.c", "tests/channel/sim_channel.h", "tests/channel/ch_world.h",
+                   "tests/tower/tw_sg.h"],
+
+    "onion": ["tests/onion/*", "tests/onion/electrum/*"],
     "lobby": ["tests/lobby/*"],
     "journal": ["tests/journal/*", "tools/gz-journal.c"],
 }
@@ -177,26 +218,51 @@ def unescaper(src, tool):
     return mod.unescape
 
 
+def list_dir(lst):
+    """The per-feature folder of a list (from SRC): its name less .txt, plus .d."""
+    return os.path.splitext(lst)[0] + ".d"
+
+
+def list_files(src, lst):
+    """[LST, then the *.txt files of its folder in sorted order], from SRC.
+    Anything else in the folder raises ValueError: its mutants would never
+    run. The tools read their lists the same way (tools/mutant_lists.py,
+    which this file cannot import: the workflow checks it out alone)."""
+    d = list_dir(lst)
+    full = os.path.join(src, d)
+    if not os.path.isdir(full):
+        return [lst]
+    out = [lst]
+    for name in sorted(os.listdir(full)):
+        if not name.endswith(".txt") or name.startswith(".") or not os.path.isfile(os.path.join(full, name)):
+            raise ValueError("%s: only *.txt list files belong here, not %r" % (d, name))
+        out.append(d + "/" + name)
+    return out
+
+
 def list_entries(src, tool):
     """Every entry of a tool's list: dicts with name, path (from SRC), old,
-    nth (0: OLD must occur once) and line (in the list), or error."""
+    nth (0: OLD must occur once), list (the list file, from SRC) and line (in
+    that file), or error."""
     t = TOOLS[tool]
     un = unescaper(src, tool)
     out = []
-    with open(os.path.join(src, t["list"]), encoding="utf-8") as f:
-        for no, line in enumerate(f, 1):
-            line = line.rstrip("\n")
-            if not line.strip() or line.startswith("#"):
-                continue
-            parts = line.split(t["sep"])
-            if tool == "storage" and len(parts) == 3:   # NEW empty: the mutant deletes OLD
-                parts.append("")
-            if len(parts) not in (4, 5) or (len(parts) == 5 and not parts[4].strip().isdigit()):
-                out.append(dict(name=parts[0].strip(), line=no, error="malformed line (%d fields)" % len(parts)))
-                continue
-            out.append(dict(name=parts[0].strip(), path=os.path.join(t["base"], parts[1].strip()) if t["base"]
-                            else parts[1].strip(), old=un(parts[2]), nth=int(parts[4]) if len(parts) == 5 else 0,
-                            line=no))
+    for lst in list_files(src, t["list"]):
+        with open(os.path.join(src, lst), encoding="utf-8") as f:
+            for no, line in enumerate(f, 1):
+                line = line.rstrip("\n")
+                if not line.strip() or line.startswith("#"):
+                    continue
+                parts = line.split(t["sep"])
+                if tool == "storage" and len(parts) == 3:   # NEW empty: the mutant deletes OLD
+                    parts.append("")
+                if len(parts) not in (4, 5) or (len(parts) == 5 and not parts[4].strip().isdigit()):
+                    out.append(dict(name=parts[0].strip(), list=lst, line=no,
+                                    error="malformed line (%d fields)" % len(parts)))
+                    continue
+                out.append(dict(name=parts[0].strip(), path=os.path.join(t["base"], parts[1].strip()) if t["base"]
+                                else parts[1].strip(), old=un(parts[2]), nth=int(parts[4]) if len(parts) == 5 else 0,
+                                list=lst, line=no))
     return out
 
 
@@ -272,9 +338,9 @@ def mutant_places(src, tool):
         for e in list_entries(src, tool):
             where = None if "error" in e else locate(src, e["path"], e["old"], e["nth"])
             if isinstance(where, tuple):
-                out.append((e["name"], e["path"], where[0], where[1], t["list"], e["line"]))
+                out.append((e["name"], e["path"], where[0], where[1], e["list"], e["line"]))
             else:
-                out.append((e["name"], None, 0, 0, t["list"], e["line"]))
+                out.append((e["name"], None, 0, 0, e["list"], e["line"]))
     elif tool == "signing":
         for name, rel, _ in signing_module(src).mutant_variants(src):
             m = re.match(r"^(\S+):(\d+) ", name)
@@ -354,9 +420,13 @@ def changed_lines(src, base):
 
 
 def tests_changed(tool, changed):
-    """The changed files among the tests TOOL runs (its list file excluded)."""
+    """The changed files among the tests TOOL runs (its list files excluded:
+    the main list and everything in its folder, handled entry by entry)."""
     lst = TOOLS[tool].get("list")
-    return sorted(p for p in changed if p != lst and any(fnmatch.fnmatch(p, g) for g in TEST_FILES.get(tool, [])))
+    def is_list(p):
+        return lst is not None and (p == lst or p.startswith(list_dir(lst) + "/"))
+    return sorted(p for p in changed
+                  if not is_list(p) and any(fnmatch.fnmatch(p, g) for g in TEST_FILES.get(tool, [])))
 
 
 def select_changed(src, tool, changed):
@@ -501,10 +571,11 @@ def signing_rule_covered(src):
     if not os.path.exists(node):
         return {}
     triaged = set()
-    for line in open(node, encoding="utf-8"):
-        m = re.match(r"^# (?:equivalent|untested) ([^:\s]+):", line)
-        if m:
-            triaged.add(m.group(1))
+    for lst in list_files(src, TOOLS["node"]["list"]):
+        for line in open(os.path.join(src, lst), encoding="utf-8"):
+            m = re.match(r"^# (?:equivalent|untested) ([^:\s]+):", line)
+            if m:
+                triaged.add(m.group(1))
     out = {}
     entries = [e for e in list_entries(src, "node") if "error" not in e]
     for rule, (old, new) in mod.RULES.items():
@@ -534,15 +605,15 @@ def cmd_lists(args):
                 for e in entries:
                     checked += 1
                     if "error" in e:
-                        bad.append((tool, e["name"], "%s:%d: %s" % (t["list"], e["line"], e["error"])))
+                        bad.append((tool, e["name"], "%s:%d: %s" % (e["list"], e["line"], e["error"])))
                         continue
                     if e["name"] in seen:
-                        bad.append((tool, e["name"], "%s:%d: the name is used again (first on line %d)" %
-                                    (t["list"], e["line"], seen[e["name"]])))
-                    seen.setdefault(e["name"], e["line"])
+                        bad.append((tool, e["name"], "%s:%d: the name is used again (first at %s)" %
+                                    (e["list"], e["line"], seen[e["name"]])))
+                    seen.setdefault(e["name"], "%s:%d" % (e["list"], e["line"]))
                     where = locate(src, e["path"], e["old"], e["nth"])
                     if not isinstance(where, tuple):
-                        bad.append((tool, e["name"], "%s:%d: %s" % (t["list"], e["line"], where)))
+                        bad.append((tool, e["name"], "%s:%d: %s" % (e["list"], e["line"], where)))
                 lines.append("%-14s %d listed, %d do not apply" % (tool, len(entries), len(bad) - n0))
             elif tool == "signing-rules":
                 variants = signing_module(src).rule_variants(src)
@@ -632,6 +703,86 @@ def parse_opts(args, opts):
         else:
             pos.append(a)
     return pos, opts
+
+
+# --- the queue: one deep-checks run at a time ------------------------------------
+
+def queue_ahead(runs, me, event):
+    """The open deep-checks runs run ME (of EVENT) waits for, from RUNS (gh run
+    list --json databaseId,status,event,headBranch,startedAt).
+
+    The nightly run has a lane of its own: a schedule run waits for no one, so
+    it always runs, beside at most the one run already going. Every other run
+    waits for any open schedule run, and for every open run whose attempt
+    started before its own (startedAt, then the run id). startedAt is the
+    start of the run's latest attempt, so a re-run of an old run queues as a
+    new run would, behind the runs already waiting. The order is total and
+    the schedule run waits for nothing, so no two runs wait for each other.
+    Raises ValueError if ME is not in RUNS."""
+    if event == "schedule":
+        return []
+    mine = [r for r in runs if r.get("databaseId") == me]
+    if not mine:
+        raise ValueError("run %s is not among the deep-checks runs listed" % me)
+    key = (mine[0].get("startedAt") or "", me)
+    return [r for r in runs
+            if r.get("databaseId") != me and r.get("status") != "completed"
+            and (r.get("event") == "schedule" or ((r.get("startedAt") or "", r.get("databaseId")) < key))]
+
+
+def list_runs(repo):
+    """The latest 200 deep-checks runs, or None if gh fails."""
+    r = subprocess.run(["gh", "run", "list", "-R", repo, "--workflow", "deep-checks.yml", "--limit", "200",
+                        "--json", "databaseId,status,event,headBranch,startedAt"],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        return None
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        return None
+
+
+def cmd_queue(args):
+    _, o = parse_opts(args, {"repo": "", "run-id": "", "event": "", "minutes": 270, "poll": 60})
+    me, event = int(o["run-id"]), o["event"]
+    if event == "schedule":
+        print("the nightly run's own lane: it does not wait (every other run waits for it)")
+        return 0
+    errors, start, ahead, last = 0, time.time(), [], None
+    while True:
+        runs = list_runs(o["repo"])
+        try:
+            ahead = None if runs is None else queue_ahead(runs, me, event)
+        except ValueError as e:
+            print(e)
+            ahead = None
+        if ahead is None:
+            errors += 1
+            if errors >= 10:
+                print("::warning::cannot list the deep-checks runs (10 tries); starting without waiting")
+                return 0
+        else:
+            errors = 0
+            if not ahead:
+                waited = round((time.time() - start) / 60)
+                print("no earlier deep-checks run is open" + (" (waited %d min)" % waited if waited else ""))
+                step = os.environ.get("GITHUB_STEP_SUMMARY")
+                if step and waited:
+                    with open(step, "a") as f:
+                        f.write("Waited %d min for the earlier deep-checks runs\n" % waited)
+                return 0
+            line = "waiting for the earlier deep-checks runs: " + ", ".join(
+                "%s %s %s %s" % (r.get("databaseId"), r.get("event"), r.get("headBranch"), r.get("status"))
+                for r in ahead)
+            if line != last:   # only when the queue ahead changes
+                print(line, flush=True)
+                last = line
+        if time.time() - start >= o["minutes"] * 60:
+            print("::error::earlier deep-checks runs still open after %d min (%s); dispatch this one again later" % (
+                o["minutes"], ", ".join(str(r.get("databaseId")) for r in ahead or [])))
+            return 1
+        time.sleep(o["poll"])
 
 
 def cmd_run(args):
@@ -752,8 +903,8 @@ def cmd_mutate(args):
             log.write("\nFAILED before the run: %s\n" % e.code)
         open(os.path.join(out, "survivors.txt"), "a").close()
         write_result(out, name="%s %d/%d" % (tool, shard + 1, of), kind="mutation", tool=tool, shard=shard, of=of,
-                     status="failed", exit=None, mutants=None, survivors=0, seconds=round(time.time() - start),
-                     note=str(e.code))
+                     status="broken", exit=None, mutants=None, survivors=0, seconds=round(time.time() - start),
+                     note="the runner ran no mutant: FAILED before the run: %s" % e.code)
         return 1
 
 
@@ -858,8 +1009,15 @@ def mutate(src, tool, shard, of, out, o):
     problems = other_problems(log_text + "\n" + text, t.get("generated", False))
     # A tool that passes may still print untriaged survivors (one that only
     # reports them, such as signing-mutants.py or the journal's).
+    broken = None
+    if rc is not None and rc != 0 and not surv:
+        broken = broken_runner(log_text + "\n" + text) or broken_runner(tool_output(log_text), names)
+    if broken:
+        note = ("the runner ran no mutant: " + broken + ("; " + note if note else ""))
     if rc is None:
         status = "timeout"
+    elif broken:
+        status = "broken"
     elif problems or (rc != 0 and not surv):
         status = "failed"
     elif surv:
@@ -885,6 +1043,42 @@ PROBLEMS = re.compile(
     r"does not apply|does not compile|fails before any mutant)\b|\b[1-9][0-9]* not applied\b",
     re.M)
 GENERATED_OK = ("no-compile", "build-error", "invalid")
+# A runner that ran no mutant at all: its preparation failed, or the unmutated
+# code does not build or pass (each tool's own words). Such a shard is
+# "broken", not "failed": it proves nothing about any mutant, and the summary
+# names it at the top and fails (job storagefix: the storage runner's baseline
+# stopped linking on 2026-12-09 and its red shards went unseen for a week
+# among the nightly run's other failures, while the summary job stayed green).
+BROKEN = re.compile(
+    r"^\s*(?:FAILED before the run|FAIL: the unmutated|FAIL: cannot read|BASELINE FAILS|baseline build failed|"
+    r"baseline: test .* fails without any mutant|baseline: .* does not (?:build|link|compile))"
+    r"|\bthe unmutated (?:code|tests?|tree|build|journal) (?:does not|do not|fails?)\b"
+    r"|\bfails on the unmutated\b", re.M)
+
+
+def broken_runner(text, names=None):
+    """The first line of TEXT saying the runner ran no mutant (BROKEN), or
+    None. With NAMES (the shard's mutants) and TEXT the tool's own output, a
+    crash (a Python traceback) before any of them was named counts too: the
+    journal tool once died compiling its common objects."""
+    m = BROKEN.search(text)
+    if m:
+        end = text.find("\n", m.start())
+        return text[text.rfind("\n", 0, m.start()) + 1:end if end >= 0 else len(text)].strip()[:300]
+    if names and "Traceback (most recent call last)" in text and not any(n in text for n in names):
+        last = [l.strip() for l in text.splitlines() if l.strip()]
+        return ("crashed before any mutant: " + (last[-1] if last else "?"))[:300]
+    return None
+
+
+def tool_output(log_text):
+    """The part of a shard's log the tool itself wrote: after the last
+    command line run_logged wrote ("$ ...")."""
+    i = log_text.rfind("\n$ ")
+    if i < 0:
+        return log_text if log_text.startswith("$ ") else ""
+    j = log_text.find("\n", i + 1)
+    return log_text[j + 1:] if j >= 0 else ""
 SURVIVORS_ONLY = 3
 
 
@@ -919,17 +1113,45 @@ def cmd_tests(args):
     print("^(%s)$" % "|".join(re.escape(n) for n in mine) if mine else "")
 
 
+IMPORT_RX = re.compile(r"^[ \t]*(?:from[ \t]+([A-Za-z_][\w.]*)[ \t]+import\b|import[ \t]+([A-Za-z_][\w., \t]*))", re.M)
+
+
+def needs_node(script, src, seen=None):
+    """1 if test script `script` (a .py under src) needs a Bitcoin Core node: it reads GZ_BITCOIN_BIN itself, or
+    a module it imports from its own folder does (tower_regtest_late reads it through regtest_tower; recoverfix).
+    0 for an opt-in live test (GZ_LIVE_TESTS: the public signet, never a regtest run), and for anything else."""
+    seen = set() if seen is None else seen
+    path = os.path.abspath(script)
+    if path in seen or not path.startswith(src + os.sep) or not os.path.isfile(path):
+        return 0
+    seen.add(path)
+    with open(path, encoding="utf-8", errors="replace") as f:
+        text = f.read()
+    if "GZ_LIVE_TESTS" in text:
+        return 0
+    if "GZ_BITCOIN_BIN" in text:
+        return 1
+    for m in IMPORT_RX.finditer(text):
+        names = [m.group(1)] if m.group(1) else [x.strip().split()[0] for x in m.group(2).split(",") if x.strip()]
+        for n in names:
+            if needs_node(os.path.join(os.path.dirname(path), n.split(".")[0] + ".py"), src, seen):
+                return 1
+    return 0
+
+
+def regtest_names(tests, src):
+    """The names of the ctest tests (ctest_info's list) whose .py script needs a node (needs_node), sorted."""
+    names = []
+    for t in tests:
+        if any(a.endswith(".py") and needs_node(a, src) for a in t.get("command") or []):
+            names.append(t["name"])
+    return sorted(names)
+
+
 def cmd_regtest_tests(args):
     build, src = os.path.abspath(args[0]), os.path.abspath(args[1])
-    names = []
-    for t in ctest_info(build).get("tests", []):
-        for a in t.get("command") or []:
-            if a.endswith(".py") and os.path.abspath(a).startswith(src + os.sep) and os.path.isfile(a):
-                with open(a, encoding="utf-8", errors="replace") as f:
-                    if "GZ_BITCOIN_BIN" in f.read():
-                        names.append(t["name"])
-                        break
-    print("^(%s)$" % "|".join(re.escape(n) for n in sorted(names)) if names else "")
+    names = regtest_names(ctest_info(build).get("tests", []), src)
+    print("^(%s)$" % "|".join(re.escape(n) for n in names) if names else "")
 
 
 # --- summary ----------------------------------------------------------------------------
@@ -966,8 +1188,18 @@ def cmd_summary(args):
     jobs_bad = sorted(k for k, v in needs.items() if v.get("result") not in ("success", "skipped"))
     lines = ["# Deep checks", ""]
     only = [r for r in bad if r.get("status") == "survivors"]
-    lines.append("%d shards: %d ok, %d with surviving mutants only, %d failed or stopped; %d surviving mutants." % (
-        len(results), len(results) - len(bad), len(only), len(bad) - len(only), len(survivors)))
+    broken = [r for r in results if r.get("status") == "broken"]
+    if broken:
+        tools = sorted({r.get("tool") or r.get("name") for r in broken})
+        lines += ["**BROKEN RUNNERS: %s ran no mutant at all.** Their lists are untested until the runner is fixed "
+                  "(the summary fails):" % ", ".join(tools), ""]
+        lines += ["- %s: %s" % (r.get("name"), r.get("note") or "no reason recorded") for r in broken] + [""]
+        for t in tools:   # an annotation on the run's page, not only in the table
+            first = next(r for r in broken if (r.get("tool") or r.get("name")) == t)
+            print("::error title=broken mutation runner %s::%s" % (t, (first.get("note") or "")[:200]))
+    lines.append("%d shards: %d ok, %d with surviving mutants only, %d failed or stopped (%d of them broken "
+                 "runners); %d surviving mutants." % (len(results), len(results) - len(bad), len(only),
+                                                      len(bad) - len(only), len(broken), len(survivors)))
     if jobs_bad:
         lines.append("")
         lines.append("**Not successful: %s.** A job that fails before it writes a result (in Configure or Build, "
@@ -1001,7 +1233,7 @@ def cmd_summary(args):
         with open(step, "a") as f:
             f.write(text)
     print(text)
-    return 1 if unproven else 0
+    return 1 if unproven or broken else 0
 
 
 def main():
@@ -1009,7 +1241,8 @@ def main():
         sys.exit(__doc__)
     cmd, args = sys.argv[1], sys.argv[2:]
     fn = {"plan": cmd_plan, "lists": cmd_lists, "mutate": cmd_mutate, "tests": cmd_tests,
-          "regtest-tests": cmd_regtest_tests, "run": cmd_run, "summary": cmd_summary}.get(cmd)
+          "regtest-tests": cmd_regtest_tests, "run": cmd_run, "summary": cmd_summary,
+          "queue": cmd_queue}.get(cmd)
     if not fn:
         sys.exit(__doc__)
     return fn(args) or 0

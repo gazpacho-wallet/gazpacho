@@ -18,9 +18,11 @@
  * loads and sends again, and the slot count of D33. */
 #include "../tree/tree_test.h"
 #include "node_test.h"
+#include "gazpacho/feecap.h"
 #include "internal.h"
 #include "gazpacho/round_msg.h"
 #include "gazpacho/exit_engine.h"
+#include "gazpacho/close_member.h"
 #include "gazpacho/view.h"
 #include <secp256k1.h>
 #include <secp256k1_extrakeys.h>
@@ -224,7 +226,7 @@ static int port_sweep(void *ctx, const gz_node_exit_key_t *k, uint32_t dest, con
     *tx_len = at;
     return 1;
 }
-static gz_node_exit_port_t PORT = {port_hold, port_take, port_sweep, NULL, NULL, port_release, port_floor};
+static gz_node_exit_port_t PORT = {port_hold, port_take, port_sweep, NULL, NULL, port_release, port_floor, NULL};
 
 static struct { uint8_t txid[32]; uint32_t height; int spends; gz_outpoint_t spent; } MINED[16];
 static size_t N_MINED;
@@ -297,6 +299,11 @@ static const char *check_saving(const gz_sign_round_t *r)
 }
 
 
+static void *CL_MEM_H;
+static int WITH_CLOSE;                 /* new_host gives the node close memory */
+
+static uint64_t FEE_CAP_SAT;           /* B0-10: new_host's cfg.auto_fee_cap_sat (0: the default) */
+
 static void new_host(uint32_t exit_slots)
 {
     N_MINED = 0;
@@ -318,12 +325,19 @@ static void new_host(uint32_t exit_slots)
     H.cfg.tree_crypto = &CRYPTO;
     H.cfg.wallet = &WALLET;
     H.cfg.tip = TIP0;
+    H.cfg.auto_fee_cap_sat = FEE_CAP_SAT;
     if (exit_slots) {
         H.cfg.exit_mem = EXIT_MEM;
         H.cfg.exit_mem_size = gz_node_exit_size();
         H.cfg.exit_slots = exit_slots;
         H.cfg.exit_port = &PORT;
         H.cfg.exit_owed = owed_hook;
+    }
+    if (WITH_CLOSE) {
+        if (!CL_MEM_H) CL_MEM_H = calloc(1, gz_node_close_size());
+        memset(CL_MEM_H, 0, gz_node_close_size());
+        H.cfg.close_mem = CL_MEM_H;
+        H.cfg.close_mem_size = gz_node_close_size();
     }
     h_new_node(&H);
     CHECK(h_start(&H) == GZ_OK);
@@ -444,8 +458,7 @@ static gz_sign_round_t *put_round(int i)
     r->def.end_height = END_HEIGHT;
     for (uint16_t k = 0; k < TREE.n_nodes; k++) {
         uint8_t msg[32];
-        r->def.items[k].tx_len = (uint16_t)TREE.node[k].tx_len;
-        memcpy(r->def.items[k].tx, TREE.node[k].tx, TREE.node[k].tx_len);
+        CHECK(gz_sign_item_set_tx(&r->def, k, TREE.node[k].tx, TREE.node[k].tx_len));
         CHECK(gz_tx_sighash1(TREE.node[k].tx, TREE.node[k].tx_len, TREE.node[k].spent_amount, TREE.node[k].spent_script, 34, msg));
         fk_sign(TREE.node[k].spent_script, msg, r->final_sig[k]);
         r->have_final[k] = 1;
@@ -672,9 +685,9 @@ static void test_check_before_funding(void)
     CHECK(gz_xs_find(node(), SCOPE) == NULL);
     r->final_sig[0][5] ^= 1;
     /* a transaction that is not the tree the lobby's terms give */
-    r->def.items[2].tx[10] ^= 1;
+    gz_sign_item_txw(&r->def, 2)[10] ^= 1;
     CHECK(is(check_saving(r), "exit-plan-refused-tree"));
-    r->def.items[2].tx[10] ^= 1;
+    gz_sign_item_txw(&r->def, 2)[10] ^= 1;
     /* a transaction with no final signature */
     r->have_final[0] = 0;
     CHECK(is(check_saving(r), "exit-plan-refused-tree"));
@@ -954,6 +967,155 @@ static void test_recover_command(void)
     CHECK_NO_NODE_ERROR(&H);
 }
 
+/* The cooperative close beside the host's exit slot (closeslot.c; qr214 H2, L1):
+ * - CLOSE_BASIS_AT_CHECK and CLOSE_BASIS_JOINS: the check before funding saves the close's basis in exit_hold's
+ *   own batch, so that no restart sees the slot without it;
+ * - CLOSE_NOT_IN_RECOVERY: once the host's recovery has started (exit_started), its close command is refused
+ *   409 recovering and sends nothing: its root kickoff is on its way, a close would race it. */
+static void test_close_beside_recovery(void)
+{
+    gz_sign_round_t *r;
+    char err[64];
+    h_arg_t a[1] = {{12, SCOPE, 32}};
+    WITH_CLOSE = 1;
+    new_host(2);
+    WITH_CLOSE = 0;
+    make_factory(7);
+    put_lobby(0);
+    r = put_round(0);
+    r->def.purpose = 1;                                  /* a creation round, as the engine holds it: */
+    {                                                    /* its proposal in its envelope */
+        size_t hn = gz_rmsg_header(r->proposal, sizeof r->proposal, GZ_KIND_ROUND_PROPOSE, SCOPE);
+        CHECK(hn > 0 && hn + PROPOSAL_LEN <= sizeof r->proposal);
+        memcpy(r->proposal + hn, PROPOSAL, PROPOSAL_LEN);
+        r->proposal_len = (uint32_t)(hn + PROPOSAL_LEN);
+    }
+    {
+        gz_status_t st = GZ_ERR_CORRUPT;
+        gz_action_list_reset(&H.list);
+        node()->base = 0;
+        CHECK(gz_xs_check(node(), SCOPE, r, &H.list, &st) == NULL && st == GZ_OK);
+        CHECK(H.list.count == 1 && H.list.slots[0].kind == GZ_ACTION_SAVE && H.list.slots[0].u.save.n_records == 2);
+        CHECK(H.list.slots[0].u.save.records[0].type == GZ_XS_REC_HOLD);
+        CHECK(H.list.slots[0].u.save.records[1].type == GZ_CL_REC_BASIS);
+        h_execute(&H, &H.list);
+    }
+    put_funding(0, GZ_FUND_ST_BROADCAST);
+    node()->fund->fac[0].conf = node()->fund->cfg.burial;
+    node()->fund->fac[0].conf_height = TIP0 + 1;
+    tip(TIP0 + node()->fund->cfg.burial);
+    tip(TIP0 + node()->fund->cfg.burial + 1);
+    CHECK(gz_xs_find(node(), SCOPE) && gz_xs_find(node(), SCOPE)->have_plan);
+    /* before the recovery: the close is not refused for it (this host has no destination port: 503) */
+    CHECK(h_cmd(&H, GZ_CMD_CLOSE, a, 1) == GZ_OK);
+    CHECK(last_result(err, sizeof err) == 503 && strcmp(err, "close_unavailable") == 0);
+    (void)recover_held(r);
+    CHECK(h_records_of(&H, GZ_XE_REC_STARTED) == 1);
+    size_t m = h_mark(&H);
+    CHECK(h_cmd(&H, GZ_CMD_CLOSE, a, 1) == GZ_OK);
+    CHECK(last_result(err, sizeof err) == 409 && strcmp(err, "recovering") == 0);
+    CHECK(h_count(&H, m, GZ_ACTION_SEND) == 0 && h_count(&H, m, GZ_ACTION_SAVE) == 0);
+    CHECK_NO_NODE_ERROR(&H);
+}
+
+/* CLOSE_SPEND_NOT_EXIT and CLOSE_SPEND_OURS on the host, whose recovery engines watch the funding: its held
+ * close (close_status sent, from the journal) mined and buried is the close's spend, not a foreign one: no
+ * unexplained spend, no recovery started, nothing broadcast but the close; the exit ends once, by the close. */
+static gz_status_t restart_exit_only(void);
+
+static void test_close_spend_host(void)
+{
+    gz_sign_round_t *r;
+    static uint8_t st[2048];
+    uint8_t ctx_id[32], round[32], fund[36], v[8], one = GZ_CS_SENT, tx[200];
+    size_t at = 0;
+    WITH_CLOSE = 1;
+    new_host(2);
+    WITH_CLOSE = 0;
+    make_factory(7);
+    put_lobby(0);
+    r = put_round(0);
+    r->def.purpose = 1;
+    {
+        size_t hn = gz_rmsg_header(r->proposal, sizeof r->proposal, GZ_KIND_ROUND_PROPOSE, SCOPE);
+        CHECK(hn > 0 && hn + PROPOSAL_LEN <= sizeof r->proposal);
+        memcpy(r->proposal + hn, PROPOSAL, PROPOSAL_LEN);
+        r->proposal_len = (uint32_t)(hn + PROPOSAL_LEN);
+    }
+    {
+        gz_status_t xst = GZ_ERR_CORRUPT;
+        gz_action_list_reset(&H.list);
+        node()->base = 0;
+        CHECK(gz_xs_check(node(), SCOPE, r, &H.list, &xst) == NULL && xst == GZ_OK);
+        h_execute(&H, &H.list);
+    }
+    put_funding(0, GZ_FUND_ST_BROADCAST);
+    node()->fund->fac[0].conf = node()->fund->cfg.burial;
+    node()->fund->fac[0].conf_height = TIP0 + 1;
+    tip(TIP0 + node()->fund->cfg.burial);
+    CHECK(gz_xs_find(node(), SCOPE) && gz_xs_find(node(), SCOPE)->have_plan);
+    /* the host's close, held and sent (as on_held writes it), then a restart */
+    memset(ctx_id, 0xc1, 32);
+    memset(round, 0xd2, 32);
+    memset(tx, 0x03, sizeof tx);
+    gz_close_outpoint(FUNDING.txid, FUNDING.vout, fund);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_SCOPE, SCOPE, 32) == GZ_OK);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_FUNDING, fund, 36) == GZ_OK);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_TXID, ctx_id, 32) == GZ_OK);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_ROUND, round, 32) == GZ_OK);
+    gz_put_u64(v, 1000);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_AMOUNT, v, 8) == GZ_OK);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_STATE, &one, 1) == GZ_OK);
+    gz_put_u32(v, 0);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_HEIGHT, v, 4) == GZ_OK);
+    CHECK(gz_rec_put(st, sizeof st, &at, GZ_CS_F_TX, tx, sizeof tx) == GZ_OK);
+    h_add_batch(&H, H.incarnation, ++H.seq, GZ_CLOSE_REC_STATUS, st, at);
+    CHECK(restart_exit_only() == GZ_OK);
+    CHECK(gz_xs_find(node(), SCOPE) && gz_xs_find(node(), SCOPE)->have_plan);
+    size_t m = h_mark(&H);
+    uint32_t h0 = TIP0 + node()->fund->cfg.burial + 2;
+    memset(&MINED[N_MINED], 0, sizeof MINED[0]);         /* the close, mined: it spends the funding */
+    memcpy(MINED[N_MINED].txid, ctx_id, 32);
+    MINED[N_MINED].height = h0;
+    MINED[N_MINED].spends = 1;
+    MINED[N_MINED].spent = FUNDING;
+    N_MINED++;
+    tip(h0);
+    {   /* the funding's spend reported at depth B before the close's own confirmation (events come in any order) */
+        const gz_exit_consts_t k = gz_exit_signet();
+        gz_event_t ev;
+        memset(&ev, 0, sizeof ev);
+        ev.kind = GZ_EVENT_CHAIN;
+        ev.u.chain.kind = GZ_CHAIN_NEW_TIP;
+        ev.u.chain.height = h0 + k.B + 2;
+        CHECK(h_event(&H, &ev) == GZ_OK);
+        memset(&ev, 0, sizeof ev);
+        ev.kind = GZ_EVENT_CHAIN;
+        ev.u.chain.kind = GZ_CHAIN_OUTPOINT_SPENT;
+        ev.u.chain.outpoint = FUNDING;
+        memcpy(ev.u.chain.txid, ctx_id, 32);
+        ev.u.chain.height = h0;
+        ev.u.chain.confirmations = k.B + 2;
+        CHECK(h_event(&H, &ev) == GZ_OK);
+        chain_ev(GZ_CHAIN_TIP_SYNCED, h0 + k.B + 2);
+        pump();
+        CHECK(!h_said(&H, m, "unexplained_spend") && h_records_of(&H, GZ_XE_REC_STARTED) == 0);
+        CHECK(h_records_of(&H, GZ_XE_REC_ENDED) == 0);   /* not yet: the close's confirmation ends it */
+    }
+    for (uint32_t t = h0 + 1; t < h0 + 12; t++) tip(t);
+    CHECK_NO_NODE_ERROR(&H);
+    CHECK(h_said(&H, m, "close-buried"));
+    CHECK(!h_said(&H, 0, "unexplained_spend") && !h_said(&H, m, "at_risk"));
+    CHECK(h_records_of(&H, GZ_XE_REC_STARTED) == 0);     /* no recovery */
+    CHECK(h_records_of(&H, GZ_XE_REC_ENDED) == 1);
+    {
+        size_t bc = 0;
+        for (size_t i = m; i < H.n_log; i++)
+            if (H.log[i].a.kind == GZ_ACTION_BROADCAST && H.log[i].a.u.broadcast.tx.len != sizeof tx) bc++;   /* the close's 200 */
+        CHECK(bc == 0 && h_count(&H, m, GZ_ACTION_BROADCAST_PACKAGE) == 0);   /* no tree transaction sent */
+    }
+}
+
 /* A plan refused at live (it should never be): counted, logged, the live record stands. */
 static void test_unplanned(void)
 {
@@ -1181,6 +1343,70 @@ static void test_sweep_dest_restarts(void)
     CHECK_NO_NODE_ERROR(&H);
 }
 
+/* B0-10 (rows 234, 239; T-B0-7): the host's sweep of the root's outputs past their lock. Within the cap
+ * (the default): one activity entry host_recovery_swept, by the app under the exit's procedure, with its txid, what
+ * it pays, its fee (the port's: 200 sat), the cap and the verdict, in the batch of exit_sweep, before the
+ * broadcast. With the cap one sat under the fee: no sweep saved or broadcast; one entry spend_asked under
+ * the fee-cap rule, naming a sweep, with the same fee; the outputs stay the host's to sweep later. */
+static void test_sweep_activity(void)
+{
+    for (int capped = 0; capped < 2; capped++) {
+        uint32_t auto_at, lock, k_at;
+        uint64_t value, in_sum = 0;
+        size_t kids, m0, b = 0, nsp;
+        const gz_record_t *a;
+        gz_bytes_t v;
+        FEE_CAP_SAT = capped ? 199u : 0u;
+        go_live(12, &auto_at);
+        kids = root_kids(-1, &value, &lock);
+        CHECK(kids == 2 && lock > auto_at);
+        tip(auto_at);
+        k_at = auto_at + 1;
+        mine(TREE.node[0].txid, k_at);
+        for (uint32_t t = k_at; t < lock; t++) tip(t);
+        CHECK(SWEEP_CALLS == 0);
+        m0 = h_mark(&H);
+        tip(lock);
+        CHECK(SWEEP_CALLS == 1 && SWEEP_N == kids);
+        for (size_t i = 0; i < SWEEP_N; i++) in_sum += SWEEP_IN[i].amount;
+        CHECK(in_sum == value && value > 200u);
+        if (!capped) {
+            a = h_activity(&H, GZ_ACT_HOST_RECOVERY_SWEPT, 0, &b);
+            CHECK(a && !h_activity(&H, GZ_ACT_HOST_RECOVERY_SWEPT, 1, NULL) && !h_activity(&H, GZ_ACT_SPEND_ASKED, 0, NULL));
+            CHECK(h_act_u(a, GZ_ACTF_WHO, 0) == GZ_WHO_THE_APP && h_act_u(a, GZ_ACTF_RULE, 0) == GZ_RULE_EXIT_PROCEDURE);
+            CHECK(h_act_u(a, 0, GZ_ACTX_AMOUNT) == value - 200u && h_act_u(a, 0, GZ_ACTX_FEE) == 200u);
+            CHECK(h_act_u(a, 0, GZ_ACTX_FEE_CAP) == 10000u && h_act_u(a, 0, GZ_ACTX_VERDICT) == 0u);
+            CHECK(rec_field(GZ_XE_REC_SWEEP, 2, &v) && v.len == 32 && h_act_is32(a, GZ_ACTX_TXID, v.data));
+            CHECK(h_batch_has(&H, b, GZ_XE_REC_SWEEP) && h_batch_has(&H, b, GZ_XE_REC_SPEND));
+            CHECK(h_count(&H, m0, GZ_ACTION_BROADCAST) >= 1);
+        } else {
+            a = h_activity(&H, GZ_ACT_SPEND_ASKED, 0, &b);
+            CHECK(a && !h_activity(&H, GZ_ACT_SPEND_ASKED, 1, NULL) && !h_activity(&H, GZ_ACT_HOST_RECOVERY_SWEPT, 0, NULL));
+            CHECK(h_act_u(a, GZ_ACTF_WHO, 0) == GZ_WHO_THE_APP && h_act_u(a, GZ_ACTF_RULE, 0) == GZ_RULE_FEE_CAP);
+            CHECK(h_act_u(a, 0, GZ_ACTX_SPEND_KIND) == GZ_ACT_HOST_RECOVERY_SWEPT);
+            CHECK(h_act_u(a, 0, GZ_ACTX_AMOUNT) == value - 200u && h_act_u(a, 0, GZ_ACTX_FEE) == 200u);
+            CHECK(h_act_u(a, 0, GZ_ACTX_FEE_CAP) == 199u && h_act_u(a, 0, GZ_ACTX_VERDICT) == 2u);
+            CHECK(h_records_of(&H, GZ_XE_REC_SWEEP) == 0 && h_batch_has(&H, b, GZ_XE_REC_SPEND));
+            CHECK(h_count(&H, m0, GZ_ACTION_BROADCAST) == 0);
+            CHECK(h_said(&H, m0, "exit_spend_asked"));
+            tip(lock + 1);                         /* not offered to the port again as it stands (revfca L-1) */
+            CHECK(SWEEP_CALLS == 1 && h_records_of(&H, GZ_XE_REC_SWEEP) == 0);
+            CHECK(!h_activity(&H, GZ_ACT_SPEND_ASKED, 1, NULL) && h_count(&H, m0, GZ_ACTION_BROADCAST) == 0);
+            /* a restart (revfcb L-1): the port asked again, the same sweep refused, its refusal read back from
+             * the journal: no second exit_spend, no second entry, nothing broadcast */
+            nsp = h_records_of(&H, GZ_XE_REC_SPEND);                 /* the kickoff's and the refusal */
+            CHECK(restart_exit_only() == GZ_OK);
+            m0 = h_mark(&H);
+            for (uint32_t t = lock + 2; t < lock + 6 && SWEEP_CALLS < 2; t++) tip(t);   /* once its watches answer */
+            CHECK(SWEEP_CALLS == 2 && h_records_of(&H, GZ_XE_REC_SWEEP) == 0);
+            CHECK(h_records_of(&H, GZ_XE_REC_SPEND) == nsp && !h_activity(&H, GZ_ACT_SPEND_ASKED, 1, NULL));
+            CHECK(h_count(&H, m0, GZ_ACTION_BROADCAST) == 0 && !h_said(&H, m0, "exit_spend_asked"));
+        }
+        CHECK_NO_NODE_ERROR(&H);
+    }
+    FEE_CAP_SAT = 0;
+}
+
 /* A tree the signer refuses: logged, the kickoff still sent, never a sweep or a destination. */
 static void test_unheld_never_sweeps(void)
 {
@@ -1334,6 +1560,53 @@ static void test_sweep_retry_same_dest(void)
     CHECK_NO_NODE_ERROR(&H);
 }
 
+/* SIGNING-64.md 7.1: H1 reads each member's ack from the round's participant set, member j as participant
+ * j + 1 (the host, participant 0, never acks). Every member acked passes; any one member's ack missing fails
+ * with ACK_MISSING, whichever it is; a set holding the host and every member but the last is not every ack. */
+static void test_h1_acked_by_participant(void)
+{
+    gz_sign_round_t *r;
+    gz_fund_factory_t *f;
+    gz_sign_outcome_t o;
+    uint8_t check[32];
+    size_t at = 0;
+    new_host(2);
+    make_factory(11);
+    put_lobby(0);
+    r = put_round(0);
+    memset(r->id, 0xa3, 32);
+    put_funding(0, 0);
+    f = &node()->fund->fac[0];
+    f->mode = GZ_HOST_FUNDING_AUTO;
+    f->prev[0].script_len = 34; f->prev[0].script[0] = 0x51; f->prev[0].script[1] = 0x20;   /* a P2TR coin */
+    /* the wallet's signed funding: FUND_TX with one 64-byte witness item (as test_refusal_stops_funding) */
+    memcpy(SIGNED_FUND, FUND_TX, 4); at = 4; SIGNED_FUND[at++] = 0; SIGNED_FUND[at++] = 1;
+    memcpy(SIGNED_FUND + at, FUND_TX + 4, FUND_TX_LEN - 8); at += FUND_TX_LEN - 8;
+    SIGNED_FUND[at++] = 1; SIGNED_FUND[at++] = 64; memset(SIGNED_FUND + at, 0x77, 64); at += 64;
+    memcpy(SIGNED_FUND + at, FUND_TX + FUND_TX_LEN - 4, 4); at += 4;
+    SIGNED_FUND_LEN = at;
+    memset(check, 0xa4, 32);
+    memset(&o, 0, sizeof o);
+    o.kind = GZ_SIGN_OUTCOME_FUNDING;
+    o.scope = SCOPE;
+    o.check_id = check;
+    o.attempt = 1;
+    o.round_id = r->id;
+    r->acked = gz_pset_first(NMEMBERS + 1);
+    gz_pset_del(&r->acked, 0);                                   /* participants 1 .. NMEMBERS */
+    CHECK(gz_fd_h1(node(), &o) == GZ_H1_OK);
+    for (unsigned j = 1; j <= NMEMBERS; j++) {
+        gz_pset_del(&r->acked, j);
+        CHECK(gz_fd_h1(node(), &o) == GZ_H1_ACK_MISSING);
+        gz_pset_add(&r->acked, j);
+    }
+    r->acked = gz_pset_first(NMEMBERS);                          /* the host and members 1 .. NMEMBERS - 1 */
+    CHECK(gz_fd_h1(node(), &o) == GZ_H1_ACK_MISSING);
+    gz_pset_clear(&r->acked);
+    CHECK(gz_fd_h1(node(), &o) == GZ_H1_ACK_MISSING);
+    CHECK_NO_NODE_ERROR(&H);
+}
+
 /* rev162 H1: a Funding outcome that passes H1 but whose exit plan is refused must not sign, save or broadcast
  * the funding (D33: no factory funded without a recovery plan). Driven through the signing engine's real
  * outcome hook (sg_outcome), so the refusal's effect on the funding engine is what is tested. */
@@ -1350,7 +1623,7 @@ static void test_refusal_stops_funding(void)
     put_lobby(0);
     r = put_round(0);
     memset(r->id, 0xa1, 32);
-    r->acked = 0xffffffffu;
+    r->acked = gz_pset_first(32);
     put_funding(0, 0);
     f = &node()->fund->fac[0];
     f->mode = GZ_HOST_FUNDING_AUTO;
@@ -1409,7 +1682,7 @@ static void test_refusal_drops_whatever_signed(void)
     node()->slots[1].scope[0] ^= 0xff;                            /* another lobby of the host's */
     r = put_round(0);
     memset(r->id, 0xb1, 32);
-    r->acked = 0xffffffffu;
+    r->acked = gz_pset_first(32);
     put_funding(0, 0);
     f = &node()->fund->fac[0];
     f->mode = GZ_HOST_FUNDING_AUTO;
@@ -1693,6 +1966,8 @@ int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
     test_check_before_funding();
+    test_close_beside_recovery();
+    test_close_spend_host();
     test_no_engine();
     test_room();
     test_live_auto_start_restart();
@@ -1703,12 +1978,14 @@ int main(void)
     test_load_orphan();
     test_hold_at_live();
     test_sweep_dest_restarts();
+    test_sweep_activity();
     test_unheld_never_sweeps();
     test_hold_tampered();
     test_owed_not_swept();
     test_load_hold_damage();
     test_sweep_retry_same_dest();
     test_refusal_stops_funding();
+    test_h1_acked_by_participant();
     test_live_after_lobby_closed();
     test_refusal_drops_whatever_signed();
     test_live_broadcast_lobby_closed();

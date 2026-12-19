@@ -13,6 +13,7 @@ One program lets you **join** a factory, where many people share a single on-cha
 - [Testing plan](docs/TESTING.md) and [specifications](spec/)
 - [The lobby](docs/LOBBY.md)
 - [Lightning nodes a host can link to](docs/HOST-NODES.md)
+- [Updates: what a new version may and may not change](docs/guides/updates.md)
 - [Open questions](docs/OPEN-QUESTIONS.md)
 - [Proposing a rule or feature](docs/sips/README.md)
 - [Contributing](CONTRIBUTING.md) and [security](SECURITY.md)

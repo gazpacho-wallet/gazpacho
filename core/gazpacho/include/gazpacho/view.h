@@ -197,6 +197,7 @@
 #define GZ_VFA_KIND_LEAF           3   /* leaf */
 #define GZ_VFA_KIND_CHANNEL        4   /* channel (not in Slice 1.5) */
 #define GZ_VFA_KIND_SWEEP          5   /* sweep (not in Slice 1.5) */
+#define GZ_VFA_KIND_LAST           5   /* the highest kind: a new one moves it (as GZ_XE_ST_LAST, exit_engine.h) */
 
 /* ---- kind 7, attention: one item, id "att_" ... (11.4) -------------------- */
 #define GZ_VAT_CODE                6   /* u8: GZ_ATT_* */
@@ -231,8 +232,80 @@
 #define GZ_ATT_FUNDED_NOT_LIVE     8   /* an attempt funded, but not live for this member; nothing credited in it */
 #define GZ_VAT_FUNDING_TXID        30  /* 32: funded_not_live, the funding txid (the byte order the chain hashes) */
 #define GZ_VAT_WHY                 32  /* u8: funded_not_live, why: 1 not_held, 2 left, 3 late (GZ_FUND_NL_*) */
+/* gate_failed (local-api.md 11.4, at_risk; channel.md CN-18, safety-rule.md 12): the node's own item ("att_gf_" and
+ * 16 hex digits of the channel's id, its leaf transaction's txid; never the fingerprint), naming the factory by its
+ * view id (its lobby's local id) when one is kept. */
+#define GZ_ATT_GATE_FAILED         9   /* a factory holding a balance failed the zero-balance gate: frozen, leaving alone */
+#define GZ_VAT_FACTORY_ID          34  /* ASCII: gate_failed, the factory's view id */
+
+/* The live-funding guard's items (local-api.md 11.4; spec/exit.md C-9), both the node's own, naming the lobby
+ * while its slot is open, and always the funding txid (GZ_VAT_FUNDING_TXID). Numbers 10 and 11, 36: 9 and 34 are
+ * taken by gate_failed on its branch (cn18). */
+#define GZ_ATT_FUNDING_REORGANISED 10  /* "att_fr_" and 16 hex digits of the funding txid: a live factory's funding
+                                          below its burial again; payments stopped until it is buried again */
+#define GZ_ATT_FUNDING_DOUBLE_SPENT 11 /* "att_ds_" ...: a funding input spent by another buried transaction; the
+                                          tree is void (ended_how void_funding); with the amount lost */
+#define GZ_ATT_FUNDING_UNGUARDED   12  /* "att_fu_" ...: a live factory the guard has no room to follow; payments in
+                                          it stopped (fail closed) */
+#define GZ_VAT_AMOUNT_LOST         36  /* u64: funding_double_spent, amount_lost_sat */
 #define GZ_WHICH_ALL               1   /* no place to follow another factory (local-api.md 11.4 `all`) */
 #define GZ_WHICH_ABANDONED         2   /* an earlier attempt of the lobby is Abandoned (`abandoned`) */
+
+/* ---- kinds 11 to 13: payments (local-api.md 17; SL2-E2b) -------------------
+ * Built on tentative owner decisions (2026-12-07). Each from the payment
+ * engine's records and the tip alone (payment.md 10, gz_pay_view_*), emitted
+ * after the save of what it shows.
+ *
+ * kind 11, payment: a payment sent, id "pay_" and 16 hex digits of SHA256 of
+ * the API request id. */
+#define GZ_VPY_STATE               6   /* u8: GZ_PAY_ST_* (1 pending, 2 done, 3 failed, 4 stuck) */
+#define GZ_VPY_AMOUNT              8   /* u64 sat: what the payee receives */
+#define GZ_VPY_TAKEN               10  /* u64 sat: what it takes from the channel, the fee with it */
+#define GZ_VPY_BACK_BY             12  /* u32: the block by which it is back or done; absent: none shown */
+#define GZ_VPY_MAY_NEED_CHAIN      14  /* u8 1: stuck, and the chain may be needed */
+#define GZ_VPY_WHY                 16  /* u8: failed, GZ_PAY_WHY_* */
+#define GZ_VPY_FAIL_CODE           18  /* u16: failed, the BOLT 4 code */
+#define GZ_VPY_HASH                20  /* 32: the payment hash */
+#define GZ_VPY_CHANNEL             22  /* ASCII: the channel's view id */
+/* kind 12, invoice: an invoice and its payment, id "inv_" and 16 hex digits
+ * of the payment hash. */
+#define GZ_VIN_STATE               6   /* u8: 0 open, else the payment's GZ_PAY_ST_* */
+#define GZ_VIN_AMOUNT              8   /* u64 sat */
+#define GZ_VIN_EXPIRES             10  /* u64 s: the wall time it expires */
+#define GZ_VIN_INVOICE             12  /* ASCII: the invoice string (signed again at each emission) */
+#define GZ_VIN_BACK_BY             14  /* u32, as GZ_VPY_BACK_BY */
+#define GZ_VIN_MAY_NEED_CHAIN      16  /* u8 */
+#define GZ_VIN_FAIL_CODE           18  /* u16 */
+#define GZ_VIN_HASH                20  /* 32 */
+#define GZ_VIN_CHANNEL             22  /* ASCII */
+/* kind 13, channel: one channel, id "ch_" and 16 hex digits of its id. Row
+ * 234: GZ_VCH_CAN_SEND and GZ_VCH_CAN_RECEIVE are absent until every
+ * automatic spend of the channel is recorded, and once it is on chain. */
+#define GZ_VCH_ROLE                6   /* u8: 0 member, 1 host */
+#define GZ_VCH_ACTIVE              8   /* u8 1: bound, its engine running */
+#define GZ_VCH_CAN_SEND            10  /* u64 sat (row 234) */
+#define GZ_VCH_CAN_RECEIVE         12  /* u64 sat (row 234) */
+#define GZ_VCH_PEER_ONLINE         14  /* u8 1: the peer is connected */
+#define GZ_VCH_ON_CHAIN            16  /* u8 1: its funding output is spent */
+#define GZ_VCH_SPENDS              18  /* u32: its automatic spends recorded */
+#define GZ_VCH_LIVE                20  /* u8 1: past L1 (a design-2 factory past the gate): it can pay */
+#define GZ_VCH_HOST_RESTORE        22  /* u8 1: H22, the host's records not proved current */
+
+/* The payment commands (range 0x06, the channel part; arguments from type
+ * 12). A refusal is 409 "refused" with params {"reason": local-api.md 17's}. */
+#define GZ_CMD_PAY_INVOICE         0x0601  /* POST /invoices: 12 amount_sat (u64), 14 expires_in_s (u64: 3600,
+                                            * 86400 or 604800). 201, object the invoice's view id */
+#define GZ_CMD_PAY_SEND            0x0602  /* POST /payments, after the passphrase: 12 the decoded invoice
+                                            * (GZ_PAY_CMD_INVOICE_LEN), 14 routing_limit_msat (u64), 16 the
+                                            * amount confirmed (u64 sat), 18 the total confirmed (u64 sat).
+                                            * 202, object the payment's view id */
+#define GZ_CMD_PAY_CHECK           0x0603  /* POST /payments/decode's can_pay: 12, 14 as above. 200 with
+                                            * params {"can_pay":true,"total_sat":N}, or a refusal; nothing saved */
+/* The decoded invoice the program hands over (BOLT 11 checked by the
+ * program's codec, PM-4): hash 32, secret 32, has_secret 1, amount_msat 8,
+ * c 4, expires_at 8, payee 33, host 33, scid 8, fee_base_msat 4, fee_ppm 4,
+ * cltv_expiry_delta 4; integers big-endian. */
+#define GZ_PAY_CMD_INVOICE_LEN     171
 
 /* ---- the local-API engine (area 0x000d) --------------------------------- */
 /* Commands (command.h; arguments from type 10). */
@@ -246,11 +319,20 @@
                                               GZ_COND_L_* codes the change loosens, u8 each, increasing;
                                               required, exactly, when it loosens any), 18 preset (ASCII,
                                               1 to 16 of a-z and _; absent: custom). PUT /api/v1/conditions */
+/* The idle lock (local-api.md 4.10; B0-4): the program's own, never a call's
+ * (the program checks the setting's rules, IL-2, before it sends one). */
+#define GZ_CMD_API_SET_LOCK_AFTER  0x0d04  /* 12 wallet_lock_after_idle_s (u32; 0 null, never). Saved in the
+                                              settings record before the answer (7.5) */
+#define GZ_CMD_API_LOCK_NOTE       0x0d05  /* 12 who_decided (u8, GZ_WHO_YOU or GZ_WHO_THE_APP), 14 rule (u8,
+                                              GZ_RULE_IDLE_LOCK or 0): the activity entry wallet_locked, saved
+                                              (with the settings record) before the keys drop (4.10 IL-1) */
 
 /* What a conditions change loosens (local-api.md 13.2 `loosens`): the
  * terms.md type of the term it compares, or one of these two. */
 #define GZ_COND_L_COMPARE          1   /* compare_with: whole_range to current_value */
 #define GZ_COND_L_HINT             2   /* the ready hint (min_members of `ready`) lowered */
+#define GZ_COND_L_CHANNEL_FEE      3   /* the channel's update_fee ceiling (max_channel_feerate, else
+                                          max_tree_feerate) raised or removed (C463) */
 /* and GZ_TT_PROFILE (8), GZ_TT_MINIMUM (12), GZ_TT_LIFETIME (26, either bound),
  * GZ_TT_CHANNEL (30), GZ_TT_FEERATE (32), an adjustable type (64 and up). */
 
@@ -261,6 +343,9 @@
 #define GZ_RECORD_REQUEST_ID       0x000d0014u /* 2 request_id, 4 method, 6 path, 8 digest (32),
                                                   10 status (u16), 12 the acted-on lobby's local id,
                                                   14 created ms (u64), 15 the answer's error code */
+#define GZ_RECORD_SETTINGS         0x000d001au /* settings (journal.md 9.1): 2 wallet_lock_after_idle_s (u32; 0
+                                                  null; the record or the field absent: 900; local-api.md 4.10 IL-2,
+                                                  field 2 taken 2026-12-12 by the numbers rule) */
 #define GZ_RECORD_SIGNING_SETTING  0x000d0024u /* 2 member_signing (u8), 4 host_funding (u8), 6 version (u32) */
 #define GZ_RECORD_CONDITIONS       0x000d0008u /* 2 the conditions (GZ_CMD_API_SET_CONDITIONS's 12; may be
                                                   empty), 4 version (u32), 6 preset (ASCII; absent: custom),
@@ -303,6 +388,12 @@
 #define GZ_ACTX_HOW                28  /* u8: a lobby end's `how` (lobby_ended 10) */
 #define GZ_ACTX_SIGNED_ANY         30  /* u8, a member's refusal: 1 if a partial signature was ever sent in this lobby
                                         * (local-api.md 14.1), 0 if never; absent: not known (nothing_signed null) */
+/* B0-10 (rows 234, 239; local-api.md 19.2): an automatic spend judged by the absolute fee cap (gazpacho/feecap.h) */
+#define GZ_ACTX_FEE_CAP            32  /* u64 sat: the cap it was judged by */
+#define GZ_ACTX_VERDICT            34  /* u8 GZ_FC_*: within the cap, over it to save more (FC-2), or asked (FC-3) */
+#define GZ_ACTX_AT_RISK            36  /* u64 sat: what refusing would have left to another party */
+#define GZ_ACTX_CARRIES            38  /* 32: a fee bump's payout (hashing order) */
+#define GZ_ACTX_SPEND_KIND         40  /* u8 GZ_ACT_*: what a spend_asked entry's spend would have been */
 
 /* kind (local-api.md 19). 1 to 18 S1; 21 and 22 are this ledger's additions
  * (local-api.md 19, marked). */
@@ -326,7 +417,16 @@
 #define GZ_ACT_FUNDED              18
 #define GZ_ACT_FUNDING_SPENT_BACK  21  /* host: the funding-deadline spend-back (exit.md C-5) */
 #define GZ_ACT_DROPPED_FOR_ROOM    22  /* member: a lobby left to free watch room (safety-rule.md C7) */
-#define GZ_ACT_MAX                 22
+#define GZ_ACT_WALLET_LOCKED       23  /* the wallet locked (local-api.md 19, 4.10 IL-1; 2026-12-11) */
+/* 24 to 29: B0-10's automatic spends (local-api.md 19.2), each with its txid, amount, fee, the cap and the
+ * verdict. 23 is the idle lock's (wallet_locked, B0-4). */
+#define GZ_ACT_OLD_STATE_ANSWERED  24  /* member: a penalty against a revoked commitment (channel.md 10.3) */
+#define GZ_ACT_EXIT_STEP_SENT      25  /* a tree transaction of an exit (exit.md 5.2) */
+#define GZ_ACT_PAYOUT_SENT         26  /* member, design 2: a payout at E (exit.md 6.4) */
+#define GZ_ACT_FEE_BUMPED          27  /* member, design 2: a payout's fee bump (W2) */
+#define GZ_ACT_HOST_RECOVERY_SWEPT 28  /* host: a sweep of outputs past their timeouts (exit.md 6.8) */
+#define GZ_ACT_SPEND_ASKED         29  /* an automatic spend over the fee cap, refused: the person is asked (FC-3) */
+#define GZ_ACT_MAX                 29
 /* who_decided */
 #define GZ_WHO_YOU                 1
 #define GZ_WHO_THE_APP             2
@@ -342,7 +442,12 @@
 #define GZ_RULE_HOST_FUNDING_AUTO  7
 #define GZ_RULE_FUNDING_DEADLINE   8
 #define GZ_RULE_WATCH_BUDGET       9
-#define GZ_RULE_MAX                9
+#define GZ_RULE_IDLE_LOCK          10  /* the wallet locked itself after N minutes without use (4.10) */
+/* 11 to 13: B0-10's (local-api.md 19.2); 10 is the idle lock's (B0-4) */
+#define GZ_RULE_BREACH_PENALTY     11  /* a revoked commitment on chain is answered (channel.md 10.3) */
+#define GZ_RULE_EXIT_PROCEDURE     12  /* the exit's own procedure: its steps, payouts, bumps, sweeps (exit.md 5, 6) */
+#define GZ_RULE_FEE_CAP            13  /* the absolute fee cap decided: sent over it (FC-2) or refused (FC-3) */
+#define GZ_RULE_MAX                13
 
 #define GZ_LOCAL_ID_MAX            64
 /* Request ids kept (7.4: until the object ended and 30 days passed).

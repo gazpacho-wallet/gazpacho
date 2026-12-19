@@ -3,12 +3,17 @@ on:
   # No push trigger: every merge to main comes through the merge queue, which
   # already ran every check below on the exact merge commit, and the nightly
   # run covers main again.
+  # Draft pull requests run nothing (every job tests the draft flag), and
+  # ready_for_review starts the full pull_request run when a draft is marked
+  # ready (owner, 2026-12-18; docs/notes/ci.md, "Tiers").
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   # The merge queue: every required check runs on the queue's merge commit,
   # heavy tier included.
   merge_group:
-  # Nightly, heavy tier, on main; nightly.yml starts the same full run on the
-  # other long-lived branches.
+  # Nightly, heavy tier, on main. (nightly.yml, which started the same run on
+  # integration-slice1 and composite-p6a, was removed on 2026-12-18: both are
+  # fully merged into main and were 1,100 to 1,600 commits behind it.)
   schedule:
     - cron: "23 2 * * *"
   # Called by ci-label.yml when full-ci or signer-boundary-growth is added
@@ -64,8 +69,22 @@ jobs:
   # and every skip condition below tests the event too. Fails closed: no merge
   # commit, a failed or empty diff, an unmapped path, or a failed job here all
   # mean full, and the jobs that read these outputs run when it failed.
+  # And heavy (owner's decision, 2026-12-18): "false" only in a merge group
+  # whose every changed file (base_sha..head_sha) is a plain document
+  # (Markdown or HTML under docs/, spec/ or specs/, or Markdown elsewhere;
+  # never .github/, tools/, CMake, a tests/ folder, imported code, or a
+  # document a ctest reads). Then the heavy tier (MSan, the valgrind shards,
+  # libFuzzer, constant time, the node and signer mutants, and their
+  # aggregators) skips, which counts as a pass; every other job runs as in
+  # any merge group. A missing base, a failed or empty diff, or a failed job
+  # here run the heavy tier.
   changes:
     name: which checks?
+    # Draft pull requests run no job at all (owner, 2026-12-18): every job
+    # of this file tests github.event.pull_request.draft, and marking the
+    # pull request ready for review (the type ready_for_review) starts the
+    # full pull_request run. docs/notes/ci.md, "Tiers".
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -73,98 +92,44 @@ jobs:
       tests: ${{ steps.scope.outputs.tests }}
       interface: ${{ steps.scope.outputs.interface }}
       tsan: ${{ steps.scope.outputs.tsan }}
+      heavy: ${{ steps.scope.outputs.heavy }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'full-ci')
         with:
           persist-credentials: false
-          # the pull request's merge commit and its first parent, the base
-          fetch-depth: 2
+          # a pull request: its merge commit and its first parent, the base;
+          # a merge group: its head, and the base is fetched below
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
+      - name: Fetch the merge group's base
+        # A failure here fails this job, and every job then runs (fail closed).
+        if: github.event_name == 'merge_group'
+        env:
+          BASE: ${{ github.event.merge_group.base_sha }}
+        run: git fetch --no-tags --depth=1 origin "$BASE"
       - name: Classify the changed files
         id: scope
         env:
           EVENT: ${{ github.event_name }}
           FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
-        shell: python3 -I {0}
-        run: |
-          import os, re, subprocess
-
-          DOCS = re.compile(r"^(docs/|spec/|specs/)|\.md$")
-          # Always the full suite: build files, CI and its tools, shared
-          # headers, imported or vendored code, and the core every area uses.
-          FULL = re.compile(r"(^|/)CMakeLists\.txt$|\.cmake$|^\.github/|^tools/|(^|/)include/"
-                            r"|(^|/)third_party/|^core/(superscalar|gazpacho|tree)/")
-          # One row per area: the paths, and the ctest name families its code
-          # reaches (a test runs when its name is FAMILY or starts FAMILY_).
-          # Derived from CMake's target graph with every #include followed:
-          # a family is listed when any of its tests builds or runs a file of
-          # the area. A path in no row means full. docs/notes/ci.md, "Targeted".
-          CORE = "funding|node|lobby|sim|rng|signing|round|journal|program|signer"
-          AREAS = [
-              ("exit",    r"^(core/exit|tests/exit)/",                     "exit"),
-              ("core",    r"^(core/(funding|node|lobby|signing)|sim|tests/(funding|node|lobby|signing|sim))/", CORE),
-              ("signer",  r"^signer/",                                     "signer|program"),
-              ("wallet",  r"^wallet/",                                     "wallet|signer|program"),
-              ("chain",   r"^ports/chain/",                                "chain|wallet|signer|program"),
-              ("net",     r"^(ports/net|tests/net)/",                      "net|api|funding|fuzz_tree|node|signer|signing|round|program"),
-              ("storage", r"^(ports/storage|tests/journal)/",              "journal|storage|signer|program"),
-              ("api",     r"^(ports/api|web|tests/api|tests/web)/",        "api|web|node|signer|program"),
-              ("program", r"^(program|tests/program)/",                    "program|node|signer"),
-              ("tree tests", r"^tests/tree/",                              "tree|fuzz_tree|exit|signer"),
-          ]
-
-          def emit(mode, why, tests="", interface="true", tsan="true"):
-              print(f"mode={mode} ({why})\ntests={tests}\ninterface={interface} tsan={tsan}")
-              with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-                  f.write(f"mode={mode}\ntests={tests}\ninterface={interface}\ntsan={tsan}\n")
-
-          def git(*a):
-              return subprocess.run(["git", *a], check=True, capture_output=True, text=True).stdout
-
-          def main():
-              if os.environ["EVENT"] != "pull_request":
-                  return emit("full", "not a pull request")
-              if os.environ["FULL_CI"] == "true":
-                  return emit("full", "labelled full-ci")
-              try:
-                  # HEAD is refs/pull/N/merge: HEAD^1 the base, HEAD^2 the head.
-                  git("rev-parse", "--verify", "--quiet", "HEAD^2")
-                  # --no-renames: a file moved between areas counts in both.
-                  changed = git("diff", "--no-renames", "--name-only", "HEAD^1", "HEAD").splitlines()
-              except Exception as e:
-                  print(f"::warning::could not list the pull request's changes ({e}): running every job")
-                  return emit("full", "no change list")
-              if not changed:
-                  return emit("full", "empty change list")
-              print("changed files:\n  " + "\n  ".join(changed))
-              code = [p for p in changed if not DOCS.search(p)]
-              if not code:
-                  return emit("docs", "documents only", interface="false", tsan="false")
-              areas, families = [], set()
-              for p in code:
-                  if FULL.search(p):
-                      return emit("full", f"{p} needs the full suite")
-                  row = next((r for r in AREAS if re.search(r[1], p)), None)
-                  if row is None:
-                      return emit("full", f"{p} is in no area")
-                  if row[0] not in areas:
-                      areas.append(row[0])
-                  families.update(row[2].split("|"))
-              tests = "^(" + "|".join(sorted(families)) + ")(_|$)"
-              ui = "true" if families & {"program", "api"} else "false"
-              tsan = "true" if {"chain", "program"} & set(areas) else "false"
-              emit("targeted", "areas: " + ", ".join(areas), tests, ui, tsan)
-
-          main()
+          BASE: ${{ github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.merge_group.head_sha }}
+        # The classifier, its area table and its tests: tools/ci-changes.py,
+        # tests/tools/test_ci_changes.py (ctest ci_changes).
+        run: python3 -I tools/ci-changes.py
 
   build-off-shard:
     name: build (OFF, shard ${{ matrix.shard }})
     needs: changes
     # Skipped on a docs or targeted pull request only. !cancelled(): the
     # build runs even if "changes" failed (fail closed).
-    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && (needs.changes.outputs.mode == 'docs' || needs.changes.outputs.mode == 'targeted')) }}
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && !(github.event_name == 'pull_request' && (needs.changes.outputs.mode == 'docs' || needs.changes.outputs.mode == 'targeted')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Raised from 30 to 50 on 2026-12-14: in merge-queue run 49359218082 (#245) the
+    # ON shard 2 build took 23 minutes on a cold compiler cache and the job was
+    # cancelled at 30 with tests 124 of 212 done, all passing. The last green runs
+    # took 14.8 to 17.9 minutes; runner speed and cache hits vary. Job budget only:
+    # no test, label or per-test timeout changed.
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -207,6 +172,13 @@ jobs:
           echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
           tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
           ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re"
+      - name: The payee's 1,000 receipts on one channel
+        # test_payment_slots_1000 is labelled slow, so no "Test" step runs it,
+        # and memcheck runs it at 200 receipts (tools/ci-valgrind.py). All
+        # 1,000 here, about a minute and a half; with ASan+UBSan and under
+        # memcheck at full size in the deep checks.
+        if: matrix.shard == 'serial'
+        run: ctest --test-dir build --output-on-failure --no-tests=error --timeout 1500 -R '^test_payment_slots_1000$'
       - name: Keep this shard's test list
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -246,9 +218,16 @@ jobs:
 
   # The required check "build (OFF)": passes only if every shard passed.
   build-off:
-    name: build (OFF)
+    # The name comes from a one-entry matrix on purpose: a matrix job skipped
+    # by its own if: (only on a draft) reports no check named "build (OFF)",
+    # so when a draft is marked ready the required check waits for this run's
+    # result instead of reading the draft run's skip as a pass.
+    name: build (${{ matrix.build }})
+    strategy:
+      matrix:
+        build: ["OFF"]
     needs: [changes, build-off-shard, build-shard-lists, targeted]
-    if: always()
+    if: always() && github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -282,9 +261,14 @@ jobs:
     name: build (ON, shard ${{ matrix.shard }})
     needs: changes
     # As build (OFF)'s shards: skipped on a docs or targeted pull request only.
-    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && (needs.changes.outputs.mode == 'docs' || needs.changes.outputs.mode == 'targeted')) }}
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && !(github.event_name == 'pull_request' && (needs.changes.outputs.mode == 'docs' || needs.changes.outputs.mode == 'targeted')) }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Raised from 30 to 50 on 2026-12-14: in merge-queue run 49359218082 (#245) the
+    # ON shard 2 build took 23 minutes on a cold compiler cache and the job was
+    # cancelled at 30 with tests 124 of 212 done, all passing. The last green runs
+    # took 14.8 to 17.9 minutes; runner speed and cache hits vary. Job budget only:
+    # no test, label or per-test timeout changed.
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -350,9 +334,16 @@ jobs:
 
   # The required check "build (ON)": passes only if every shard passed.
   build-on:
-    name: build (ON)
+    # The name comes from a one-entry matrix on purpose: a matrix job skipped
+    # by its own if: (only on a draft) reports no check named "build (ON)",
+    # so when a draft is marked ready the required check waits for this run's
+    # result instead of reading the draft run's skip as a pass.
+    name: build (${{ matrix.build }})
+    strategy:
+      matrix:
+        build: ["ON"]
     needs: [changes, build-on-shard, build-shard-lists, targeted]
-    if: always()
+    if: always() && github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -390,7 +381,7 @@ jobs:
   targeted:
     name: targeted build (${{ matrix.config }})
     needs: changes
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.mode == 'targeted' }}
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && github.event_name == 'pull_request' && needs.changes.outputs.mode == 'targeted' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -439,7 +430,7 @@ jobs:
     name: build shards cover every test once
     needs: [changes, build-off-shard, build-on-shard]
     # Skipped with the shards on a docs or targeted pull request, and only then.
-    if: ${{ always() && !(needs.changes.result == 'success' && github.event_name == 'pull_request' && (needs.changes.outputs.mode == 'docs' || needs.changes.outputs.mode == 'targeted')) }}
+    if: ${{ always() && github.event.pull_request.draft != true && !(needs.changes.result == 'success' && github.event_name == 'pull_request' && (needs.changes.outputs.mode == 'docs' || needs.changes.outputs.mode == 'targeted')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -468,6 +459,7 @@ jobs:
 
   import-check:
     name: imported SuperScalar files unchanged
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -478,6 +470,7 @@ jobs:
 
   no-addresses:
     name: no addresses or local paths
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -487,9 +480,16 @@ jobs:
       - run: python3 -I tools/check-no-addresses.py
       - name: The check itself refuses link targets, server paths and commit messages
         run: python3 -I tests/tools/test_check_no_addresses.py
+      # spec/PROTOCOL.md 14: every [MILESTONE-ONLY] marker names its
+      # replacement and has its row in docs/MILESTONE-TEMPORARY.md.
+      - name: First-milestone-only markers name their replacement
+        run: python3 -I tools/check-milestone-marks.py
+      - name: The marker check itself
+        run: python3 -I tests/tools/test_check_milestone_marks.py
 
   zero-balance-gate:
     name: zero-balance gate kept and tested
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -503,6 +503,7 @@ jobs:
 
   spec-vectors:
     name: specification vectors
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     # Pure-Python elliptic-curve arithmetic: about five minutes on specs-slice1.
     timeout-minutes: 15
@@ -518,8 +519,18 @@ jobs:
           fi
           python3 -I tools/spec-vectors.py
 
+  # The handbook (docs/handbook.html) is generated from the Markdown files and
+  # committed. Since 2026-12-15 (ci-flow) a pull request does not commit it:
+  # every docs pull request that did conflicted with the next one on this one
+  # file. So on a pull request and in the merge queue this required check
+  # (its name kept: branch protection requires it) proves only that the
+  # generator still builds the page, and says in a notice whether the
+  # committed page is behind. The strict comparison runs on main's nightly
+  # run and on a dispatch, and fails there until the coordinator regenerates
+  # it with the one command in docs/notes/ci.md, "The handbook".
   handbook:
     name: handbook up to date
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -530,16 +541,26 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/hb"
           "$RUNNER_TEMP/hb/bin/python" -m pip install --quiet --require-hashes -r tools/handbook-requirements.txt
-      - name: Rebuild docs/handbook.html and compare
+      - name: Rebuild docs/handbook.html and compare (strict on the nightly run and a dispatch only)
         # The two lines that carry the build date are the only ones allowed to
-        # differ; everything else must match the committed page.
+        # differ; everything else must match the committed page. A failed
+        # build fails the check on every event.
+        env:
+          STRICT: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
         run: |
           "$RUNNER_TEMP/hb/bin/python" -I tools/build-handbook.py
-          git diff --exit-code \
+          if git diff --quiet \
             -I '^<p class="lead">Every project document in one file\.' \
             -I '^ "built": "[0-9-]*",$' \
-            -- docs/handbook.html \
-            || { echo "::error::docs/handbook.html is stale: run python tools/build-handbook.py and commit it."; exit 1; }
+            -- docs/handbook.html; then
+            echo "docs/handbook.html matches the documents"
+          elif [ "$STRICT" = true ]; then
+            git diff --stat -- docs/handbook.html
+            echo "::error::docs/handbook.html is behind the documents: regenerate it (docs/notes/ci.md, \"The handbook\")."
+            exit 1
+          else
+            echo "::notice::docs/handbook.html is behind the documents; the nightly run on main checks it strictly. Do not commit it in this pull request (CONTRIBUTING.md)."
+          fi
 
   clang:
     name: clang (${{ matrix.name }})
@@ -548,13 +569,16 @@ jobs:
     # check with the name unexpanded ("clang (${{ matrix.name }})"), and the
     # required "clang (plain)" would wait forever. So the job always runs, and
     # on a docs or targeted pull request its steps skip and it passes in
-    # seconds.
-    if: ${{ !cancelled() }}
+    # seconds. Skipped on a draft (its unexpanded name is no required check).
+    if: ${{ !cancelled() && github.event.pull_request.draft != true }}
     env:
       SKIP: ${{ github.event_name == 'pull_request' && (needs.changes.outputs.mode == 'docs' || needs.changes.outputs.mode == 'targeted') }}
     runs-on: ubuntu-24.04
-    # ASan+UBSan took 18 to 19.5 minutes, then was cancelled at 20 (#66)
-    timeout-minutes: 35
+    # ASan+UBSan took 18 to 19.5 minutes, then was cancelled at 20 (#66).
+    # Raised from 35 to 50 on 2026-12-12: ASan+UBSan took 27.5, 21.0 and
+    # 21.2 minutes on the last three green merge-queue runs (27.5 is 79% of
+    # 35), as the suite grows and runner speed varies. Plain took 15 to 17.
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -581,6 +605,13 @@ jobs:
         # The slow wallet break-checks run in the gcc build only.
         if: env.SKIP != 'true'
         run: ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)"
+      - name: The exit mutation list ran here
+        # The MSan build no longer defines exit_mutants (core/exit/CMakeLists.txt);
+        # this un-instrumented build, with "build (OFF)", is where it must run.
+        if: env.SKIP != 'true' && matrix.name == 'plain'
+        run: |
+          ctest --test-dir build -N -R '^exit_mutants$' | grep -q 'Total Tests: 1$' ||
+            { echo "::error::exit_mutants missing from the clang plain build"; exit 1; }
       - name: Keep the program tests' logs when a test fails
         # Each process of a tests/program run writes NAME.log in its folder
         # under build/program (gzp_harness.py); they stay on the runner otherwise.
@@ -595,19 +626,31 @@ jobs:
   msan:
     name: clang MemorySanitizer
     runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    # Raised from 40 to 75 on 2026-12-12. The job's own time budget, not a
+    # test's: it took 29.0, 37.4 and 28.7 minutes on the last three green
+    # merge-queue runs, and two queue runs were cancelled at 40 minutes with
+    # tests 377 to 387 of 394 done and all passing. Runner speed varies and
+    # the suite grows. 75 stays well under the queue's 360-minute check
+    # timeout.
+    timeout-minutes: 75
     # Heavy tier (docs/notes/ci.md, "Tiers"): the merge queue, main, the
-    # nightly run (which also covers integration-slice1 and composite-p6a), a
+    # nightly run, a
     # dispatch with tier=full, and pull requests labelled full-ci. Pull
     # requests into the long-lived feature branches run the fast tier only:
-    # the heavy tier runs on those branches nightly and in the merge queue
-    # when they go to main. Skipped by this if on pull requests, which
+    # the heavy tier runs on those branches in the merge queue when they go
+    # to main (no longer nightly: nightly.yml was removed on 2026-12-18). Skipped by this if on pull requests, which
     # GitHub reports as a pass; the merge queue then runs it for real.
+    # Since 2026-12-18 (owner) a merge group of plain documents skips it too
+    # ("which checks?" says heavy=false); a failed "which checks?" runs it.
+    # The other heavy jobs and their aggregators have the same if.
+    needs: changes
     if: >-
+      !cancelled() && github.event.pull_request.draft != true &&
+      !(github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.heavy == 'false') && (
       github.event_name == 'merge_group' || github.event_name == 'push' ||
       github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && inputs.tier != 'fast') ||
-      contains(github.event.pull_request.labels.*.name, 'full-ci')
+      contains(github.event.pull_request.labels.*.name, 'full-ci'))
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -620,7 +663,17 @@ jobs:
         with:
           config: msan
       - name: Test
+        # exit_mutants is not defined in this build (core/exit/CMakeLists.txt):
+        # under MSan it took 939, 943 and 649 s on the last three green
+        # merge-queue runs and timed out at its 1200 s limit in run
+        # 49192855795. It runs un-instrumented in "build (OFF)" and
+        # "clang (plain)" (150 to 315 s). The second step fails if it reappears.
         run: ctest --test-dir build --output-on-failure --timeout 900 -LE slow -j "$(nproc)"
+      - name: No mutation list runs under MSan
+        run: |
+          if ctest --test-dir build -N | grep -E 'Test +#[0-9]+: [A-Za-z0-9_]*mutants?$'; then
+            echo "::error::a mutation list is defined in the MSan build; exclude it (core/exit/CMakeLists.txt)"; exit 1
+          fi
       - name: Keep the program tests' logs when a test fails
         # Each process of a tests/program run writes NAME.log in its folder
         # under build/program (gzp_harness.py); they stay on the runner otherwise.
@@ -632,24 +685,38 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  # Every compiled test under memcheck, in three shards over the same list
-  # (tools/valgrind-tests.py --shard I/3: by name order, every third test), so
+  # Every compiled test under memcheck, in four shards over the same list
+  # (tools/valgrind-tests.py --shard I/4: split by the measured times in
+  # tools/valgrind-weights.json, longest first to the least loaded shard), so
   # each test runs under valgrind exactly once. The job "valgrind" below is the
-  # required check: it passes only if all three shards did.
+  # required check: it passes only if all four shards did and their manifests
+  # show every selected test run exactly once.
+  # Four, not three (2026-12-17): the tests took about 354 minutes under
+  # memcheck in all (299 by the later weights), 4 at a time on a 4-core runner, so three shards are about
+  # 29.5 minutes of tests each plus 3.5 of build, too close to 35; four are
+  # about 22, and the longest single test (program_wport, 17 to 27 minutes)
+  # bounds a shard anyway, so a fifth runner would buy little.
   valgrind-shard:
-    name: valgrind (shard ${{ matrix.shard }} of 3)
+    name: valgrind (shard ${{ matrix.shard }} of 4)
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    # Raised from 35 to 60 on 2026-12-12, when name-order shards took up to
+    # 34.9 minutes; by 2026-12-17 one took 51 to 60 (signing_wide_items, 46
+    # minutes alone, now four entries). The limit stays a safety margin: the
+    # shards are balanced to about 30 minutes, not fitted to it.
+    timeout-minutes: 60
     # Heavy tier: the same condition as msan's (docs/notes/ci.md, "Tiers").
+    needs: changes
     if: >-
+      !cancelled() && github.event.pull_request.draft != true &&
+      !(github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.heavy == 'false') && (
       github.event_name == 'merge_group' || github.event_name == 'push' ||
       github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && inputs.tier != 'fast') ||
-      contains(github.event.pull_request.labels.*.name, 'full-ci')
+      contains(github.event.pull_request.labels.*.name, 'full-ci'))
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2]
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -665,8 +732,18 @@ jobs:
         # tools/ci-valgrind.py holds the shorter cases (200 simulator seeds
         # instead of 1,000, the signing sections' "tiny" sets, short fuzz
         # runs) and leaves out storage_vector_e2r (Argon2id at 256 MiB, E2's
-        # code at more memory); agent-run.yml uses the same list.
-        run: python3 -I tools/ci-valgrind.py build --shard ${{ matrix.shard }}/3
+        # code at more memory); agent-run.yml uses the same list. The manifest
+        # (the selection, this shard's tests and the ones that ran) goes to the
+        # job "valgrind", which checks that the shards ran each test once.
+        run: python3 -I tools/ci-valgrind.py build --shard ${{ matrix.shard }}/4 --manifest valgrind-manifest-${{ matrix.shard }}.json
+      - name: Keep the shard's manifest
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: valgrind-manifest-${{ matrix.shard }}
+          path: valgrind-manifest-${{ matrix.shard }}.json
+          retention-days: 7
+          if-no-files-found: ignore
       - name: Storage and signing constant-time checks (secrets marked undefined, under memcheck)
         # Registered only where valgrind and its headers are installed: here.
         # Once, in the first shard.
@@ -693,11 +770,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # Heavy tier: the same condition as msan's (docs/notes/ci.md, "Tiers").
+    needs: changes
     if: >-
+      !cancelled() && github.event.pull_request.draft != true &&
+      !(github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.heavy == 'false') && (
       github.event_name == 'merge_group' || github.event_name == 'push' ||
       github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && inputs.tier != 'fast') ||
-      contains(github.event.pull_request.labels.*.name, 'full-ci')
+      contains(github.event.pull_request.labels.*.name, 'full-ci'))
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -722,25 +802,48 @@ jobs:
 
   valgrind:
     name: valgrind
-    needs: valgrind-shard
+    needs: [changes, valgrind-shard]
     runs-on: ubuntu-24.04
     # always(): it runs, and fails, when a shard failed. Heavy tier: the same
     # condition as msan's (docs/notes/ci.md, "Tiers"). On a pull request
     # without full-ci both the shards and this job are skipped, which
     # GitHub reports as a pass for the required check "valgrind".
     if: >-
-      always() && (github.event_name == 'merge_group' || github.event_name == 'push' ||
+      always() && github.event.pull_request.draft != true &&
+      !(github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.heavy == 'false') && (
+      github.event_name == 'merge_group' || github.event_name == 'push' ||
       github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && inputs.tier != 'fast') ||
       contains(github.event.pull_request.labels.*.name, 'full-ci'))
     timeout-minutes: 5
     steps:
-      - name: All three shards passed
+      - name: All four shards passed
         env:
           RESULT: ${{ needs.valgrind-shard.result }}
         run: |
           echo "valgrind shards: $RESULT"
           [ "$RESULT" = success ] || { echo "::error::a valgrind shard failed or was cancelled ($RESULT)"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/valgrind-tests.py
+            tools/time_shards.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: valgrind-manifest-*
+          path: manifests
+          merge-multiple: true
+      - name: Every test ran under memcheck exactly once
+        # The shards' manifests: one selection, shards 0 to 3 once each, and
+        # between them each selected test run once (tools/valgrind-tests.py
+        # --check-manifests). A shard missing, a test run twice or not at all,
+        # or two shards that saw different selections fail the check.
+        run: |
+          set -- manifests/valgrind-manifest-*.json
+          [ "$#" = 4 ] && [ -e "$1" ] || { echo "::error::$# valgrind manifests, want 4"; exit 1; }
+          python3 -I tools/valgrind-tests.py --check-manifests "$@"
 
   fuzz:
     name: libFuzzer, 60 s per target
@@ -751,11 +854,14 @@ jobs:
     # the target count passes about 60.
     timeout-minutes: 75
     # Heavy tier: the same condition as msan's (docs/notes/ci.md, "Tiers").
+    needs: changes
     if: >-
+      !cancelled() && github.event.pull_request.draft != true &&
+      !(github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.heavy == 'false') && (
       github.event_name == 'merge_group' || github.event_name == 'push' ||
       github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && inputs.tier != 'fast') ||
-      contains(github.event.pull_request.labels.*.name, 'full-ci')
+      contains(github.event.pull_request.labels.*.name, 'full-ci'))
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -785,7 +891,7 @@ jobs:
     needs: changes
     # Not a required check: skipped on a docs pull request, and on a targeted
     # one that touches neither the program nor the API (or web/).
-    if: ${{ !cancelled() && !(github.event_name == 'pull_request' && (needs.changes.outputs.mode == 'docs' || (needs.changes.outputs.mode == 'targeted' && needs.changes.outputs.interface != 'true'))) }}
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && !(github.event_name == 'pull_request' && (needs.changes.outputs.mode == 'docs' || (needs.changes.outputs.mode == 'targeted' && needs.changes.outputs.interface != 'true'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -819,6 +925,7 @@ jobs:
   # Their own tests and the vectors check fail the job too.
   signer-boundary:
     name: signer boundary
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     # the symbol scan took 5.5 and 7.3 minutes, and was cancelled at 10 (#66)
     timeout-minutes: 20
@@ -904,59 +1011,110 @@ jobs:
         run: python3 -I tools/signer-vectors.py --check signer/tests/vectors.txt
 
   # The composite node's mutants (tests/node/mutants.txt, tools/mutate-node.py),
-  # in six shards: each mutant must be killed by a node test, or triaged in the
-  # list with a reason. Not required for merging.
+  # in twelve shards: each mutant must be killed by a node test, or triaged in the
+  # list with a reason. Not required for merging; "node mutants" below is.
+  # The shards are split by measured time (tools/node-mutant-weights.json,
+  # longest first to the least loaded shard; tools/time_shards.py), not every
+  # sixth mutant: by list order the slowest shard took 52 minutes and the
+  # fastest 26 in the same run (2026-12-17). The weights put about 36 minutes
+  # of mutants in each of six shards, but on 2026-12-17 those took 36 to 52
+  # minutes in one run and more than 60 on a slow runner in the next, so there
+  # were eight. With eight, the weights measured again (runs 50178184606 and
+  # 50188082228) put 40 minutes in each shard and shards took up to 57, then
+  # one passed 60 in the queue (2026-12-17): twelve, about 27 minutes each.
   node-mutants-shard:
-    name: node mutants (shard ${{ matrix.shard }} of 6)
+    name: node mutants (shard ${{ matrix.shard }} of 12)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # Heavy tier: the same condition as msan's (docs/notes/ci.md, "Tiers").
+    needs: changes
     if: >-
+      !cancelled() && github.event.pull_request.draft != true &&
+      !(github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.heavy == 'false') && (
       github.event_name == 'merge_group' || github.event_name == 'push' ||
       github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && inputs.tier != 'fast') ||
-      contains(github.event.pull_request.labels.*.name, 'full-ci')
+      contains(github.event.pull_request.labels.*.name, 'full-ci'))
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev
       - name: Every node mutant of this shard is killed or triaged
-        run: python3 -I tools/mutate-node.py . "$RUNNER_TEMP/node-mutants" -j "$(nproc)" --shard ${{ matrix.shard }}/6
+        # The manifest (the selection, this shard's mutants and the ones that
+        # ran) goes to the job "node mutants", which checks that the shards
+        # ran each listed mutant once.
+        run: python3 -I tools/mutate-node.py . "$RUNNER_TEMP/node-mutants" -j "$(nproc)" --shard ${{ matrix.shard }}/12 --manifest node-mutants-manifest-${{ matrix.shard }}.json
+      - name: Keep the shard's manifest
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: node-mutants-manifest-${{ matrix.shard }}
+          path: node-mutants-manifest-${{ matrix.shard }}.json
+          retention-days: 7
+          if-no-files-found: ignore
 
-  signer-mutants-run:
-    name: signer mutants (run)
+  # The signer's mutants (signer/tests/mutants.txt and its folder,
+  # tools/mutate-signer.py), in three shards split by measured time
+  # (tools/signer-mutant-weights.json, tools/time_shards.py), exactly as the
+  # node mutants above. Not required for merging; "signer mutants" below is.
+  # One job of 45 minutes held them until #316 added 77 mutants (333 in all):
+  # in its merge-queue run (2026-12-18) the one job had run 232 of them after
+  # 33 minutes and was cancelled at 45. The list then holds about 46 minutes of
+  # mutants (docs/notes/ci.md, "signer mutants"): three shards of about 16.
+  signer-mutants-shard:
+    name: signer mutants (shard ${{ matrix.shard }} of 3)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     # Heavy tier: the same condition as msan's (docs/notes/ci.md, "Tiers").
+    needs: changes
     if: >-
+      !cancelled() && github.event.pull_request.draft != true &&
+      !(github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.heavy == 'false') && (
       github.event_name == 'merge_group' || github.event_name == 'push' ||
       github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && inputs.tier != 'fast') ||
-      contains(github.event.pull_request.labels.*.name, 'full-ci')
+      contains(github.event.pull_request.labels.*.name, 'full-ci'))
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev valgrind
-      - name: Every check of signer/ and of the two S1 tools is killed by a test
-        run: python3 -I tools/mutate-signer.py . "$RUNNER_TEMP/signer-mutants" -j "$(nproc)"
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev valgrind
+      - name: Every check of signer/ and of the two S1 tools in this shard is killed by a test
+        # The manifest (the selection, this shard's mutants and the ones that
+        # ran) goes to the job "signer mutants", which checks that the shards
+        # ran each listed mutant once.
+        run: python3 -I tools/mutate-signer.py . "$RUNNER_TEMP/signer-mutants" -j "$(nproc)" --shard ${{ matrix.shard }}/3 --manifest signer-mutants-manifest-${{ matrix.shard }}.json
+      - name: Keep the shard's manifest
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signer-mutants-manifest-${{ matrix.shard }}
+          path: signer-mutants-manifest-${{ matrix.shard }}.json
+          retention-days: 7
+          if-no-files-found: ignore
 
-  # The stable name for the six node mutant shards: like "valgrind", it passes only if every one
+  # The stable name for the twelve node mutant shards: like "valgrind", it passes only if every one
   # of its jobs passed, and is skipped with them outside the heavy tier.
   # A required check on main (owner's decision after #96).
   node-mutants:
     name: node mutants
-    needs: node-mutants-shard
+    needs: [changes, node-mutants-shard]
     runs-on: ubuntu-24.04
     if: >-
-      always() && (github.event_name == 'merge_group' || github.event_name == 'push' ||
+      always() && github.event.pull_request.draft != true &&
+      !(github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.heavy == 'false') && (
+      github.event_name == 'merge_group' || github.event_name == 'push' ||
       github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && inputs.tier != 'fast') ||
       contains(github.event.pull_request.labels.*.name, 'full-ci'))
@@ -968,16 +1126,43 @@ jobs:
         run: |
           echo "node mutants: $RESULT"
           [ "$RESULT" = success ] || { echo "::error::node mutants: a job failed or was cancelled ($RESULT)"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/mutate-node.py
+            tools/mutant_lists.py
+            tools/time_shards.py
+            tests/node/mutants.txt
+            tests/node/mutants.d
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: node-mutants-manifest-*
+          path: manifests
+          merge-multiple: true
+      - name: Every listed node mutant ran exactly once
+        # The shards' manifests: one selection, which is every mutant of the
+        # list at this commit, shards 0 to 11 once each, and between them each
+        # mutant run once (tools/mutate-node.py --check-manifests). A shard
+        # missing, a mutant run twice or not at all, or a selection that is
+        # not the list fail the check.
+        run: |
+          set -- manifests/node-mutants-manifest-*.json
+          [ "$#" = 12 ] && [ -e "$1" ] || { echo "::error::$# node mutant manifests, want 12"; exit 1; }
+          python3 -I tools/mutate-node.py --check-manifests . "$@"
 
-  # The stable name for the signer mutants: like "valgrind", it passes only if every one
+  # The stable name for the three signer mutant shards: like "valgrind", it passes only if every one
   # of its jobs passed, and is skipped with them outside the heavy tier.
   # A required check on main (owner's decision after #96).
   signer-mutants:
     name: signer mutants
-    needs: signer-mutants-run
+    needs: [changes, signer-mutants-shard]
     runs-on: ubuntu-24.04
     if: >-
-      always() && (github.event_name == 'merge_group' || github.event_name == 'push' ||
+      always() && github.event.pull_request.draft != true &&
+      !(github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.heavy == 'false') && (
+      github.event_name == 'merge_group' || github.event_name == 'push' ||
       github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && inputs.tier != 'fast') ||
       contains(github.event.pull_request.labels.*.name, 'full-ci'))
@@ -985,7 +1170,32 @@ jobs:
     steps:
       - name: Every job passed
         env:
-          RESULT: ${{ needs.signer-mutants-run.result }}
+          RESULT: ${{ needs.signer-mutants-shard.result }}
         run: |
           echo "signer mutants: $RESULT"
           [ "$RESULT" = success ] || { echo "::error::signer mutants: a job failed or was cancelled ($RESULT)"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/mutate-signer.py
+            tools/mutant_lists.py
+            tools/time_shards.py
+            signer/tests/mutants.txt
+            signer/tests/mutants.d
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: signer-mutants-manifest-*
+          path: manifests
+          merge-multiple: true
+      - name: Every listed signer mutant ran exactly once
+        # The shards' manifests: one selection, which is every mutant of the
+        # list at this commit, shards 0 to 2 once each, and between them each
+        # mutant run once (tools/mutate-signer.py --check-manifests). A shard
+        # missing, a mutant run twice or not at all, or a selection that is
+        # not the list fail the check.
+        run: |
+          set -- manifests/signer-mutants-manifest-*.json
+          [ "$#" = 3 ] && [ -e "$1" ] || { echo "::error::$# signer mutant manifests, want 3"; exit 1; }
+          python3 -I tools/mutate-signer.py --check-manifests . "$@"

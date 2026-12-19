@@ -390,6 +390,7 @@ static int fallback_child(gzp_chain_t *c, uint64_t id, gz_broadcast_outcome_t pa
         gz_txid_from_raw(txs + pl, len - pl, c->pend_txid);
         c->pend_outcome = (int)GZ_BROADCAST_REFUSED;
         snprintf(c->pend_reason, sizeof c->pend_reason, "not sent: the parent was refused");
+        c->pend_class = GZ_REFUSAL_OTHER;
         gzp_log("package-child-not-sent id=%llu why=parent-refused", (unsigned long long)id);
         free(txs);
         return 0;
@@ -414,7 +415,48 @@ static const char *outcome_word(gz_broadcast_outcome_t o)
     return o == GZ_BROADCAST_ACCEPTED ? "accepted" : o == GZ_BROADCAST_UNREACHABLE ? "unreachable" : "refused";
 }
 
-static void reason_bytes(gzp_chain_t *c, gz_event_t *ev, const char *why)
+/* 1 if `s` holds `w`, ASCII case ignored. */
+static int has_word(const char *s, const char *w)
+{
+    size_t n = strlen(w);
+    for (; *s; s++) {
+        size_t k = 0;
+        while (k < n && s[k] && (s[k] | 0x20) == (w[k] | 0x20)) k++;
+        if (k == n) return 1;
+    }
+    return 0;
+}
+
+uint8_t gzp_refusal_class(const char *why)
+{
+    /* "mempool full": accepted, then trimmed at once for its rate (fix round 3, revkp3b L5) */
+    static const char *const fee[] = { "min relay fee not met", "mempool min fee not met", "insufficient fee",
+                                       "insufficient feerate", "insufficient anti-dos fees", "fee-too-low",
+                                       "fee too low", "feerate too low", "mempool full" };
+    if (!why || !*why) return GZ_REFUSAL_OTHER;
+    if (!strcmp(why, "fee")) return GZ_REFUSAL_FEE;
+    if (!strcmp(why, "nonfinal") || has_word(why, "non-final") || has_word(why, "non-bip68-final"))
+        return GZ_REFUSAL_NON_FINAL;
+    /* before missing inputs: a package's words name the parent's fee refusal and then the child's missing
+     * input (its parent was not taken) */
+    for (size_t k = 0; k < sizeof fee / sizeof fee[0]; k++)
+        if (has_word(why, fee[k])) return GZ_REFUSAL_FEE;
+    if (!strcmp(why, "missing") || has_word(why, "missingorspent") || has_word(why, "missing-inputs")
+        || has_word(why, "missing inputs"))
+        return GZ_REFUSAL_MISSING_INPUTS;
+    return GZ_REFUSAL_OTHER;
+}
+
+uint8_t gzp_package_class(const char *parent, const char *child, const char *msg)
+{
+    uint8_t k;
+    if (parent && *parent && (k = gzp_refusal_class(parent)) != GZ_REFUSAL_OTHER) return k;
+    if (child && *child && (k = gzp_refusal_class(child)) != GZ_REFUSAL_OTHER) return k;
+    return gzp_refusal_class(msg);
+}
+
+/* The reason bytes and the class `cls` of a refused result. */
+static void reason_class(gzp_chain_t *c, gz_event_t *ev, const char *why, uint8_t cls)
 {
     size_t n = strlen(why);
     if (n > sizeof c->reason - 1) n = sizeof c->reason - 1;
@@ -422,6 +464,21 @@ static void reason_bytes(gzp_chain_t *c, gz_event_t *ev, const char *why)
     c->reason[n] = 0;
     ev->u.chain.reason.data = (const uint8_t *)c->reason;
     ev->u.chain.reason.len = n;
+    ev->u.chain.refusal = cls;                          /* B0-1 fix round 2: the class, not 0 */
+    gzp_log("chain-refusal-class class=%u", (unsigned)ev->u.chain.refusal);
+}
+
+static void reason_bytes(gzp_chain_t *c, gz_event_t *ev, const char *why)
+{
+    reason_class(c, ev, why, gzp_refusal_class(why));
+}
+
+/* 1 if broadcast `id` is a fallback's lone parent (its child waits for its result). */
+static int fallback_parent(const gzp_chain_t *c, uint64_t id)
+{
+    for (size_t k = 0; k < c->n_pkgs; k++)
+        if (c->pkgs[k].fallback && c->pkgs[k].parent_id == id) return 1;
+    return 0;
 }
 
 int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
@@ -436,7 +493,7 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
         ev->u.chain.kind = GZ_CHAIN_BROADCAST_RESULT;
         memcpy(ev->u.chain.txid, c->pend_txid, 32);
         ev->u.chain.outcome = (gz_broadcast_outcome_t)c->pend_outcome;
-        if (ev->u.chain.outcome == GZ_BROADCAST_REFUSED) reason_bytes(c, ev, c->pend_reason);
+        if (ev->u.chain.outcome == GZ_BROADCAST_REFUSED) reason_class(c, ev, c->pend_reason, c->pend_class);
         gz_hash_to_hex(c->pend_txid, hex);
         gzp_log("chain-broadcast-result txid=%s outcome=%s reason=%s package=child", hex, outcome_word(ev->u.chain.outcome),
                 ev->u.chain.outcome == GZ_BROADCAST_REFUSED ? c->reason : "-");
@@ -513,15 +570,24 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
                     free(c->pkgs[k].txs);
                     c->pkgs[k] = c->pkgs[--c->n_pkgs];
                 }
-                /* The parent's result now, the child's next (action.h, PACKAGES). */
-                c->pend = 1;
-                memcpy(c->pend_txid, w.txid, 32);
-                c->pend_outcome = (int)outcome_of(co);
-                snprintf(c->pend_reason, sizeof c->pend_reason, "%s", w.broadcast.reason);
-                ev->u.chain.kind = GZ_CHAIN_BROADCAST_RESULT;
-                memcpy(ev->u.chain.txid, w.broadcast.parent_txid, 32);
-                ev->u.chain.outcome = outcome_of(po);
-                if (ev->u.chain.outcome == GZ_BROADCAST_REFUSED) reason_bytes(c, ev, w.broadcast.reason);
+                /* The parent's result now, the child's next (action.h, PACKAGES). Each refusal is classed
+                 * from the transactions' own words, the parent's first, then the pair's message (fix
+                 * round 3, revkp3a M1): Core's message is "transaction failed" for a fee refusal. */
+                {
+                    uint8_t cls = gzp_package_class(w.broadcast.parent_reason, w.broadcast.child_reason,
+                                                    w.broadcast.reason);
+                    const char *pw = w.broadcast.parent_reason[0] ? w.broadcast.parent_reason : w.broadcast.reason;
+                    const char *cw = w.broadcast.child_reason[0] ? w.broadcast.child_reason : pw;
+                    c->pend = 1;
+                    memcpy(c->pend_txid, w.txid, 32);
+                    c->pend_outcome = (int)outcome_of(co);
+                    snprintf(c->pend_reason, sizeof c->pend_reason, "%s", cw);
+                    c->pend_class = cls;
+                    ev->u.chain.kind = GZ_CHAIN_BROADCAST_RESULT;
+                    memcpy(ev->u.chain.txid, w.broadcast.parent_txid, 32);
+                    ev->u.chain.outcome = outcome_of(po);
+                    if (ev->u.chain.outcome == GZ_BROADCAST_REFUSED) reason_class(c, ev, pw, cls);
+                }
                 gz_hash_to_hex(w.broadcast.parent_txid, hex2);
                 gzp_log("chain-broadcast-result txid=%s outcome=%s package=parent", hex2,
                         outcome_word(ev->u.chain.outcome));
@@ -535,7 +601,15 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
             case GZ_CHAINW_UNREACHABLE: ev->u.chain.outcome = GZ_BROADCAST_UNREACHABLE; break;
             default:
                 ev->u.chain.outcome = GZ_BROADCAST_REFUSED;
-                reason_bytes(c, ev, w.broadcast.reason);
+                /* A fallback's lone parent (no server takes packages): its own refusal, a fee one included,
+                 * says nothing of its child's bid, which was never sent, and no child can cure it without a
+                 * package: never a fee refusal to the node (fix round 3, revkp3b M3). */
+                if (fallback_parent(c, w.broadcast.id)) {
+                    reason_class(c, ev, w.broadcast.reason, GZ_REFUSAL_OTHER);
+                    gzp_log("chain-refusal-fallback-parent id=%llu", (unsigned long long)w.broadcast.id);
+                } else {
+                    reason_bytes(c, ev, w.broadcast.reason);
+                }
                 break;
             }
             /* What the node is handed, so a test can read it. */
@@ -624,9 +698,15 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
             }
             return 1;
         case GZ_CHAINW_OUTPOINT_UNSPENT:
+            /* A spender told before has left the chain and the mempools: the core is told, so that no engine
+             * keeps counting the confirmations of a block that is gone (review rev2nd191 F1). */
             gz_hash_to_hex(w.outpoint_txid, hex2);
             gzp_log("chain-unspent outpoint=%s:%u was=%s", hex2, w.outpoint_vout, hex);
-            continue;
+            ev->u.chain.kind = GZ_CHAIN_OUTPOINT_UNSPENT;
+            memcpy(ev->u.chain.outpoint.txid, w.outpoint_txid, 32);
+            ev->u.chain.outpoint.vout = w.outpoint_vout;
+            memcpy(ev->u.chain.txid, w.txid, 32);
+            return 1;
         }
     }
     return 0;
@@ -777,6 +857,11 @@ int gzp_chain_open(gzp_chain_t *c, const char *const *urls, const char *const *o
     }
     c->max_watches = (uint32_t)wc.max_watches;
     wc.report_synced = true;   /* GZ_CHAIN_WATCH_SYNCED (action.h, WATCHES) */
+    /* Links down to older confirmations, a few headers a pass: a deep one (a guarded funding read again after a
+     * restart, spec/exit.md C-9) is told pending at once and holds back no other engine's synced tip, the exit
+     * engine's among them (the recovery preview, local-api.md 15.6). At the servers' pace (esplora.c,
+     * min_interval_ms) a pass of GZP_CHAIN_LINK_STEP headers takes a few seconds. */
+    wc.link_step = GZP_CHAIN_LINK_STEP;
     wc.interrupt = gz_http_curl_interrupt_hook;
     wc.interrupt_ctx = &c->worker.http;
     if (!(c->w = gz_chainw_new(&wc))) {

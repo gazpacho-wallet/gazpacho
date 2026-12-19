@@ -149,12 +149,37 @@ gz_status_t np_command_result_o(gz_action_list_t *out, gz_bytes_t cmd, uint16_t 
 /* A guard record is the guard file's contents without its check, as storage
  * reads it (journal.md 8.3): "GZGUARD1", the chain (32), counter (u64),
  * n_epochs (u16), per epoch its number and highest index (u32, u32; oldest
- * first), rounds_started (u64). */
+ * first), rounds_started (u64), and in format 2 payout_high (u32; B9b). */
 static const uint8_t GUARD_MAGIC[8] = {'G', 'Z', 'G', 'U', 'A', 'R', 'D', '1'};
 
 /* A new current epoch. The one before it joins the older ones; with no
  * key_epoch record yet that is installation's epoch 0, unless the record is
  * epoch 0 itself. */
+/* The format of a guard record or file of `len` bytes listing `n` epochs: 1 (ends after rounds started), 2
+ * (payout_high follows), or 0 (any other length: damaged). */
+static int guard_format(size_t len, size_t n)
+{
+    if (len == NP_GUARD_HEAD + 8 * n) return 1;
+    if (len == NP_GUARD_HEAD + 8 * n + NP_GUARD_PAYOUT) return 2;                       /* RULE-NODE:GUARD_FORMATS */
+    return 0;
+}
+
+/* payout_high of a guard of format `f` listing `n` epochs (0 in format 1). */
+static uint32_t guard_payout(const uint8_t *b, size_t n, int f)
+{
+    return f == 2 ? gz_get_u32(b + NP_GUARD_HEAD + 8 * n) : 0;
+}
+
+/* B9b (exit.md 3.4; storage-encryption.md 10.5): the payout floor is one past the guard's payout_high too, so
+ * a journal that lacks the newest payout_index records (a restore from an older backup) never gives one of
+ * those indexes again. */
+void np_payout_high_raise(gz_node_t *c, uint32_t high)
+{
+    np_t *p = &c->np;
+    if (high > p->payout_high) p->payout_high = high;
+    if (high != 0 && high < UINT32_MAX && high + 1 > p->payout_next) p->payout_next = high + 1;   /* RULE-NODE:PAYOUT_FLOOR_GUARD */
+}
+
 static void new_epoch(gz_node_t *c, uint32_t epoch)
 {
     np_t *p = &c->np;
@@ -199,14 +224,16 @@ void np_guard_file(gz_node_t *c, gz_bytes_t guard)
     np_t *p = &c->np;
     const uint8_t *b = guard.data;
     size_t n, skip;
+    int f;
     p->have_file = 0;
     if (!b || guard.len < NP_GUARD_HEAD || memcmp(b, GUARD_MAGIC, 8) != 0 || memcmp(b + 8, c->cfg.chain, 32) != 0)
         return;
     n = gz_get_u16(b + 48);
-    if (guard.len != NP_GUARD_HEAD + 8 * n) return;
+    if (!(f = guard_format(guard.len, n))) return;
     p->have_file = 1;
     p->file_counter = gz_get_u64(b + 40);
     p->file_rounds = gz_get_u64(b + 50 + 8 * n);
+    p->file_payout_high = guard_payout(b, n, f);
     skip = n > NP_MAX_OLD_EPOCHS + 1 ? n - (NP_MAX_OLD_EPOCHS + 1) : 0;
     p->n_file_epochs = 0;
     for (size_t i = skip; i < n; i++, p->n_file_epochs++) {
@@ -233,18 +260,23 @@ gz_status_t np_load(gz_node_t *c, const gz_record_t *rec, gz_batch_id_t at)
          * guard gives its counter and the rounds started. */
         const uint8_t *b = rec->bytes.data;
         size_t len = rec->bytes.len, n;
+        int f;
         if (len < NP_GUARD_HEAD || memcmp(b, GUARD_MAGIC, 8) != 0) return GZ_ERR_CORRUPT;
         n = gz_get_u16(b + 48);
-        if (len != NP_GUARD_HEAD + 8 * n) return GZ_ERR_CORRUPT;
+        if (!(f = guard_format(len, n))) return GZ_ERR_CORRUPT;
         if (gz_get_u64(b + 40) >= c->np.guard_counter) {
             c->np.guard_counter = gz_get_u64(b + 40);
             c->np.rounds_started = gz_get_u64(b + 50 + 8 * n);
             guard_epochs(c, b + 50, n);
         }
+        /* payout_high only rises: every guard record the node wrote holds no less than the one before it */
+        np_payout_high_raise(c, guard_payout(b, n, f));
         return GZ_OK;
     }
     case GZ_RECORD_RESTORED:
-        return gz_rec_valid(rec->bytes) ? GZ_OK : GZ_ERR_CORRUPT;
+        if (!gz_rec_valid(rec->bytes)) return GZ_ERR_CORRUPT;
+        c->np.restores_loaded++;   /* batches load in order: a payment record after it counts it (rev206b M-1) */
+        return GZ_OK;
     case GZ_RECORD_SLOT_OPENED:
         return gz_ls_load_opened(c, rec);
     case GZ_RECORD_SLOT_CLOSED:
@@ -284,8 +316,8 @@ static size_t epoch_record(uint8_t *buf, size_t cap, uint32_t epoch)
     return gz_rec_put(buf, cap, &at, 2, e, 4) == GZ_OK ? at : 0;
 }
 
-/* The guard record of the node's state now: every epoch, the current one
- * last. `buf` holds NP_GUARD_HEAD + 8 * (NP_MAX_OLD_EPOCHS + 1) bytes. */
+/* The guard record of the node's state now, format 2: every epoch, the current
+ * one last, then payout_high. `buf` holds NP_GUARD_MAX bytes. */
 static size_t guard_record(const gz_node_t *c, uint8_t *buf)
 {
     const np_t *p = &c->np;
@@ -301,7 +333,8 @@ static size_t guard_record(const gz_node_t *c, uint8_t *buf)
     gz_put_u32(buf + at, p->have_epoch ? p->epoch : 0);
     gz_put_u32(buf + at + 4, p->highest_index);
     gz_put_u64(buf + at + 8, p->rounds_started);
-    return at + 16;
+    gz_put_u32(buf + at + 16, p->payout_high);                                         /* RULE-NODE:GUARD_PAYOUT_HIGH */
+    return at + 16 + NP_GUARD_PAYOUT;
 }
 
 /* The guard record for the batch of a round_started (journal.md 8.3; the
@@ -310,6 +343,15 @@ size_t np_guard_for_round(gz_node_t *c, uint8_t *buf)
 {
     c->np.guard_counter++;
     c->np.rounds_started++;
+    return guard_record(c, buf);
+}
+
+/* The guard record for the batch of a payout_index record (journal.md 8.3; d2-open.md 3.1 M-a): payout_high
+ * raised to the index handed out, a new counter. */
+size_t np_guard_for_payout(gz_node_t *c, uint32_t index, uint8_t *buf)
+{
+    c->np.guard_counter++;
+    np_payout_high_raise(c, index);
     return guard_record(c, buf);
 }
 
@@ -377,6 +419,7 @@ static void merge_guard_file(gz_node_t *c)
     p->have_epoch = 1;
     if (p->file_counter > p->guard_counter) p->guard_counter = p->file_counter;
     if (p->file_rounds > p->rounds_started) p->rounds_started = p->file_rounds;
+    np_payout_high_raise(c, p->file_payout_high);                                         /* RULE-NODE:GUARD_PAYOUT_MERGE */
     p->have_file = 0;
 }
 
@@ -396,7 +439,7 @@ static int epoch_known(const gz_node_t *c, uint32_t epoch)
 #define NP_EPOCH_TRIES 64
 gz_status_t np_restore_batch(gz_node_t *c, gz_action_list_t *out)
 {
-    uint8_t eb[16], rb[32], gb[NP_GUARD_HEAD + 8 * (NP_MAX_OLD_EPOCHS + 1)], drawn[8], v[8];
+    uint8_t eb[16], rb[32], gb[NP_GUARD_MAX], drawn[8], v[8];
     uint32_t epoch;
     uint64_t again = 0;
     size_t at = 0;
@@ -438,6 +481,7 @@ gz_status_t np_resume(gz_node_t *c, gz_action_list_t *out)
 {
     (void)out;
     if (!c->np.have_epoch) c->np.epoch = 0;
+    if (c->cfg.payout_floor) c->cfg.payout_floor(c->cfg.payout_floor_ctx, c->np.payout_next);   /* RULE-NODE:PAYOUT_FLOOR_TOLD */
     return GZ_OK;
 }
 
@@ -656,6 +700,8 @@ gz_status_t np_peer(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out)
          * round_partial_sigs and round_status_request: contract v2 rule 6). It matches the link itself. */
         if (st == GZ_OK && c->sign_on && ev->kind == GZ_EVENT_PEER_CONNECTED) st = gz_c_bracket(c, ENG_SIGN, ev, out);
     }
+    /* Then the channel part: a channel with this peer re-establishes (channel.md 12.1). */
+    if (st == GZ_OK && c->chp_on) st = gz_c_bracket(c, ENG_CHAN, ev, out);
     return st == GZ_OK ? to_tests(c, ev, out) : st;
 }
 
@@ -800,7 +846,13 @@ gz_status_t np_message(gz_node_t *c, const gz_event_t *ev, gz_action_list_t *out
         if (!c->sign_on) return node_only(c, out, DROP_NO_ENGINE, ev->u.message.kind, NULL);
         return gz_c_bracket(c, ENG_SIGN, ev, out);
     case RT_DISCOVERY: return gz_dq_message(c, ev, out);
+    case RT_CHANNEL:
+        if (!c->chp_on) return node_only(c, out, DROP_NO_ENGINE, ev->u.message.kind, NULL);
+        return gz_c_bracket(c, ENG_CHAN, ev, out);
     case RT_TEST:   return gz_c_bracket(c, r.eng, ev, out);
+    case RT_CLOSE:
+        if (!gz_cl_on(c)) return node_only(c, out, DROP_NO_ENGINE, ev->u.message.kind, NULL);
+        return gz_c_bracket(c, ENG_EXIT, ev, out);
     case RT_LISTING: return limited_hello(c, conn, ev, 0, out);
     case RT_UNKNOWN_HELLO: return limited_hello(c, conn, ev, 1, out);
     case RT_ENDED_HELLO: return limited_hello(c, conn, ev, 2 + r.slot, out);
@@ -1150,7 +1202,7 @@ uint32_t np_next_first(const gz_node_t *c, uint32_t from)
 
 gz_status_t np_save_pair(gz_node_t *c, uint32_t first, const gz_record_t *extra, gz_action_list_t *out)
 {
-    uint8_t eb[16], kb[16], gb[NP_GUARD_HEAD + 8 * (NP_MAX_OLD_EPOCHS + 1)], v[4];
+    uint8_t eb[16], kb[16], gb[NP_GUARD_MAX], v[4];
     gz_record_t recs[4];
     size_t n = 0, at = 0;
     np_t *p = &c->np;

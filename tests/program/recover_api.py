@@ -9,6 +9,12 @@ A host and three AUTO members fund a factory as program_slice1 does, and it
 goes Live; the members stop. The host runs with its interface; {id} is its
 hosted lobby's id.
 
+  0. The host restarts with its chain server dropping every spend lookup:
+     the preview is refused chain_in_doubt (reason engine) and nothing
+     is taken or started. Once the server answers, the engine's tip is
+     synced before the live-funding guard's watch of the funding (its
+     block about 160 below the tip, linked a few headers a pass) has its
+     answer: that watch is told pending and holds back no other engine.
   1. POST .../recover/preview: the root kickoff's txid (the tool's), the
      sweep of the root outputs at their timeout, paying the index the take
      would use now (not taken: reserved false); back_sat + fees_sat +
@@ -23,6 +29,7 @@ hosted lobby's id.
   5. One block below the timeout no sweep; at it the sweep sent has the
      preview's txid, pays its out_sat to its address at its fee.
   6. GET .../recover: the steps, done once the sweep is mined.
+  7. The funding's watch, put off in 0, has its answer once linked.
 Exits 77 (skipped) without bitcoind.
 """
 import http.client
@@ -174,23 +181,47 @@ def main():
         lock = max(int(x["cltv"]) for x in kids)
         root_disp = {root["txid"], bytes.fromhex(root["txid"])[::-1].hex()}
 
-        # The host alone, with its interface, below the automatic start.
+        # The host alone, with its interface, below the automatic start, its chain server dropping every spend
+        # lookup (the look-alike's drop_paths) while its tip still answers: no watcher pass can end, so the chain
+        # view really is in doubt.
         mine_to(rt, auto - 4)
+        tip0 = rt.cli("getblockcount")
         w.api_port = free_port()
+        rt.shim.control(drop_paths=["/outspend"])
         h = w.host(*TICK)
-        check(started(h) and h.wait_for(r"interface listening", timeout=60) is not None, "the host starts with its interface")
-        check(h.wait_for(r"wallet-coins count=", timeout=60) is not None and
-              h.wait_for(r"exit-hold-ok nodes=%d pin=none" % len(tree), timeout=30) is not None,
-              "its wallet has read the chain; its signer holds the tree")
+        check(started(h) and h.wait_for(r"interface listening", timeout=90) is not None, "the host starts with its interface")
+        check(h.wait_for(r"exit-hold-ok nodes=%d pin=none" % len(tree), timeout=60) is not None, "its signer holds the tree")
         api = Api(w.api_port)
         check(api.sign_in(), "signed in")
         base = "/host/factories/fac_%s/recover" % lob[4:]
+
+        # 0. In doubt: no synced tip yet, so the preview is refused and nothing is taken or started.
+        st, p = api.call("POST", base + "/preview", {})
+        check(st == 409 and (p or {}).get("code") == "chain_in_doubt" and ((p or {}).get("params") or {}).get("reason") == "engine"
+              and h.count(r"chain-tip-synced ") == 0,
+              "in doubt, the preview is refused: %s %s %s" % (st, (p or {}).get("code"), (p or {}).get("params")))
+        check(h.count(r"recover-preview ") == 0 and h.count(r"host_recovery_started") == 0, "no preview made, nothing started")
+        rt.shim.control(drop_paths=None)
+
+        # The funding's own watch (the live-funding guard's, spec/exit.md C-9) answers only once the watcher has
+        # linked its block, about 160 below the tip at the server's pace; the engine's synced tip waits for none
+        # of that (the watch is told pending), so the preview works first.
+        fm = h.wait_for(r"kind=funded .*txid=([0-9a-f]{64})", timeout=10)
+        fund = fm.group(1) if fm else None
+        fund_rx = "(%s|%s)" % (fund, bytes.fromhex(fund)[::-1].hex()) if fund else "-"
+        check(fund is not None and h.wait_for(r"chain-tip-synced height=%d\b" % tip0, timeout=120) is not None and
+              h.wait_for(r"wallet-coins count=", timeout=60) is not None,
+              "back from doubt: the tip %d synced, the wallet has read the chain" % tip0)
 
         # 1. The preview.
         st, p = api.call("POST", base + "/preview", {})
         check(st == 200 and p and p.get("preview_id", "").startswith("pv_"), "a preview (%s %s %s)" % (st, (p or {}).get("code"), (p or {}).get("params")))
         if st != 200:
             return check.result("program_recover_api", work)
+        i_pv = h.index_of(r"api POST /api/v1/host/factories/\{fac\}/recover/preview 200 ", timeout=10)
+        i_fs, _ = h.find(r"chain-synced tx=%s" % fund_rx)
+        check(h.count(r"chain-watch-pending tx=%s" % fund_rx) == 1 and i_pv is not None and (i_fs is None or i_fs > i_pv),
+              "before the funding's deep watch answered (told pending once; preview at line %s, its answer at %s)" % (i_pv, i_fs))
         pv = p
         txs = pv["transactions"]
         check(len(txs) == 2 and txs[0]["kind"] == "tree" and txs[0]["txid"] in root_disp,
@@ -267,6 +298,10 @@ def main():
         check(wait(done, 60), "GET .../recover: done once the sweep is mined")
         st, j = api.call("GET", base)
         check(st == 200 and j.get("ended_how") == "host_timeout_recovered", "ended_how host_timeout_recovered (%s)" % j)
+        # 7. The guard's deep watch was only put off: linked at last, it has its answer (no watch left behind).
+        t_link = time.time()
+        check(h.wait_for(r"chain-synced tx=%s" % fund_rx, timeout=700) is not None,
+              "the funding's watch answers once its block is linked (%.0f s more)" % (time.time() - t_link))
         w.clean("the recovery through the API")
     finally:
         w.stop()

@@ -30,6 +30,7 @@
 #include "internal.h"
 #include <string.h>
 #include "gazpacho/view.h"
+#include "gazpacho/tree.h"
 
 #define API_KEEP_MS (30ull * 24u * 3600u * 1000u) /* 7.4: 30 days after the object ended (proposed) */
 
@@ -469,6 +470,7 @@ gz_status_t gz_api_load(gz_node_t *c, const gz_record_t *rec)
     gz_bytes_t b = rec->bytes, v, w, x, y, st, o, e;
     api_req_t tmp, *r;   /* function scope: no ASan use-after-scope calls (isolation) */
     api_lid_t *have;
+    if (rec->type == GZ_CLOSE_REC_APPROVAL) return gz_cl_load(c, rec);   /* the close's, in this area (closeslot.c) */
     if (!gz_rec_valid(b)) return GZ_ERR_CORRUPT;
     switch (rec->type) {
     case GZ_RECORD_PAUSE:
@@ -565,6 +567,19 @@ gz_status_t gz_api_load(gz_node_t *c, const gz_record_t *rec)
         c->api.signing_saved = v.data[0];
         c->api.host_funding_saved = w.data[0];
         c->api.signing_version = gz_get_u32(x.data);
+        return GZ_OK;
+    case GZ_RECORD_SETTINGS:
+        /* the idle lock's N (local-api.md 4.10 IL-2): a value of the setting's
+         * own, or 0 (null); a newer program's odd fields are kept unread */
+        if (!only_fields(b, 0x02u)) return GZ_ERR_CORRUPT;
+        if (gz_rec_find(b, 2, &v) == 1) {
+            uint32_t s;
+            if (v.len != 4) return GZ_ERR_CORRUPT;
+            s = gz_get_u32(v.data);
+            if (s != 0 && s != 300 && s != 900 && s != 3600) return GZ_ERR_CORRUPT;
+            c->api.lock_after_s = s;
+            c->api.have_lock_after = 1;
+        }
         return GZ_OK;
     case GZ_RECORD_ACTIVITY:
         return gz_act_load(c, rec);
@@ -746,6 +761,7 @@ gz_status_t gz_api_after(gz_node_t *c, gz_bytes_t cmd, size_t from, gz_action_li
     api_req_t *r;
     /* The object acted on: the lobby the command names, or the one it opened. */
     if (c->api.opened) object = c->slots[c->api.opened - 1].view.local_id;
+    else if (c->api.object[0]) object = c->api.object;
     else if (arg(cmd, 12, 32, &scope) && gz_api_local_id(c, scope.data)) object = gz_api_local_id(c, scope.data);
     c->api.opened = 0;
     first = out->count;
@@ -949,6 +965,11 @@ static gz_status_t cmd_signing(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *o
     return result(c, cmd, 200, NULL, NULL, "{\"takes_effect\":\"next_start\"}", out);
 }
 
+static uint32_t rate_of(const gz_terms_limits_t *l)
+{
+    return l->planning_feerate ? l->planning_feerate : GZ_EXIT_PLANNING_DEFAULT;
+}
+
 /* What `to` loosens against `from` (13.2 `loosens`): the codes of view.h's
  * GZ_COND_L_*, increasing, each once, into `l` (room for 8 + GZ_TERMS_MAX_ADJ).
  * A limit at its "no limit" value (terms.h) is the loosest it can be. */
@@ -959,12 +980,20 @@ size_t gz_api_loosens(const gz_lobby_conditions_t *from, const gz_lobby_conditio
     uint8_t adj[256];
     if (!from->current_only && to->current_only) l[n++] = GZ_COND_L_COMPARE;
     if (to->min_members < from->min_members) l[n++] = GZ_COND_L_HINT;
+    {   /* the channel's update_fee ceiling in force: its own, else max_tree_feerate (C463) */
+        uint32_t fa = from->max_channel_feerate ? from->max_channel_feerate : a->max_tree_feerate;
+        uint32_t fb = to->max_channel_feerate ? to->max_channel_feerate : b->max_tree_feerate;
+        if (fa && (!fb || fb > fa)) l[n++] = GZ_COND_L_CHANNEL_FEE;
+    }
     if (a->profiles && (!b->profiles || (b->profiles & (uint8_t)~a->profiles))) l[n++] = GZ_TT_PROFILE;
     if (b->min_members < a->min_members) l[n++] = GZ_TT_MINIMUM;
     if (b->min_lifetime < a->min_lifetime || (a->max_lifetime && (!b->max_lifetime || b->max_lifetime > a->max_lifetime)))
         l[n++] = GZ_TT_LIFETIME;
     if (b->min_channel_sat < a->min_channel_sat) l[n++] = GZ_TT_CHANNEL;
-    if (a->max_tree_feerate && (!b->max_tree_feerate || b->max_tree_feerate > a->max_tree_feerate)) l[n++] = GZ_TT_FEERATE;
+    /* Term 32: its ceiling raised or removed, or the floor max(100, min_tree_feerate) lowered (S3). */
+    if ((a->max_tree_feerate && (!b->max_tree_feerate || b->max_tree_feerate > a->max_tree_feerate)) ||
+        gz_terms_floor(b) < gz_terms_floor(a))
+        l[n++] = GZ_TT_FEERATE;
     /* An adjustable maximum raised, or no longer named (no limit). A type
      * named twice compares as its strictest (gz_terms_classify). */
     memset(adj, 0, sizeof adj);
@@ -982,6 +1011,11 @@ size_t gz_api_loosens(const gz_lobby_conditions_t *from, const gz_lobby_conditio
     }
     for (int t = GZ_TT_FEERATE + 1; t < 256 && n < 8 + GZ_TERMS_MAX_ADJ; t++)
         if (adj[t]) l[n++] = (uint8_t)t;
+    /* The worst-case exit cost (exit.md 5.10), after every record type: its
+     * limit raised or removed, or the planning rate lowered under a limit. */
+    if (a->max_exit_cost && n < 8 + GZ_TERMS_MAX_ADJ &&
+        (!b->max_exit_cost || b->max_exit_cost > a->max_exit_cost || rate_of(b) < rate_of(a)))
+        l[n++] = GZ_TT_FIT_EXIT_COST;
     return n;
 }
 
@@ -1095,6 +1129,97 @@ static gz_status_t cmd_conditions(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t
     return result(c, cmd, 200, NULL, NULL, p, out);
 }
 
+/* ---- the idle lock (local-api.md 4.10; B0-4) ---- */
+
+void gz_node_il_freeze(gz_node_t *c, int on)
+{
+    if (!c) return;
+    c->api.il_frozen = on ? 1 : 0;
+    gz_chp_il_freeze(c, on);
+}
+
+int gz_node_il_frozen(const gz_node_t *c) { return c && c->api.il_frozen; }
+
+void gz_node_il_holds(const gz_node_t *c, gz_il_holds_t *h)
+{
+    memset(h, 0, sizeof *h);
+    if (!c) return;
+    gz_il_holds_t t;
+    uint32_t i, k;
+    gz_chp_il_holds(c, h);   /* H3 (a) and (c) */
+    gz_xs_il_holds(c, h);    /* H3 (b) */
+    /* IL-6's order: payment_claim, exit_step, fee_short (stable) */
+    t = *h;
+    h->n_items = 0;
+    for (k = GZ_IL_K_PAYMENT_CLAIM; k <= GZ_IL_K_FEE_SHORT; k++)
+        for (i = 0; i < t.n_items && i < GZ_IL_MAX_ITEMS; i++)
+            if (t.items[i].kind == k) h->items[h->n_items++] = t.items[i];
+    /* fail closed (IL-D12): the chain view is in doubt (11.2) while
+     * anything of H3 is under way. With one chain source the view is always
+     * in doubt (the wallet's chain_view), so the item is there whenever an
+     * H3 item is (revlba L-2, revlbb L5; D-235-4) */
+    if (h->n_items) (void)gz_il_add(h, GZ_IL_K_CHAIN_IN_DOUBT);   /* RULE-IL:CHAIN_IN_DOUBT */
+    gz_ls_il_holds(c, h);
+}
+
+int gz_node_il_claims_rec(const gz_node_t *c, const gz_record_t *rec, gz_il_holds_t *h)
+{
+    return gz_chp_il_claims_rec(c, rec, h);
+}
+
+uint32_t gz_node_il_unreleased(const gz_node_t *c) { return c ? gz_chp_il_unreleased(c) : 0; }
+
+const char *gz_node_lobby_id(gz_node_t *c, const uint8_t scope[32]) { return c ? gz_api_local_id(c, scope) : NULL; }
+
+uint32_t gz_node_lock_after_s(const gz_node_t *c)
+{
+    return c && c->api.have_lock_after ? c->api.lock_after_s : 900u;
+}
+
+static gz_status_t save_settings(gz_node_t *c, gz_action_list_t *out)
+{
+    uint8_t *rec = c->api.rec, x[4];
+    size_t at = 0;
+    gz_put_u32(x, gz_node_lock_after_s(c));
+    if (gz_rec_put(rec, sizeof c->api.rec, &at, 2, x, 4) != GZ_OK) return gz_c_bug(c, ENG_NODE);
+    gz_record_t rr = {GZ_RECORD_SETTINGS, {rec, at}};
+    gz_action_t a = {.kind = GZ_ACTION_SAVE};
+    a.u.save.records = &rr;
+    a.u.save.n_records = 1;
+    return gz_action_list_add(out, &a);
+}
+
+/* IL-2: saved before the answer; the program checked the setting's rules
+ * (a fresh sign-in and the echo to loosen it). */
+static gz_status_t cmd_set_lock_after(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
+{
+    gz_bytes_t v;
+    uint32_t s;
+    gz_status_t st;
+    if (!arg(cmd, 12, 4, &v)) return result(c, cmd, 400, "bad_value", NULL, NULL, out);
+    s = gz_get_u32(v.data);
+    if (s != 0 && s != 300 && s != 900 && s != 3600) return result(c, cmd, 400, "bad_value", NULL, NULL, out);
+    c->api.lock_after_s = s;
+    c->api.have_lock_after = 1;
+    if ((st = save_settings(c, out)) != GZ_OK) return st;
+    return result(c, cmd, 200, NULL, NULL, NULL, out);
+}
+
+/* IL-1: the activity entry wallet_locked, in a batch of its own (with the
+ * settings record, unchanged), saved before the keys drop. */
+static gz_status_t cmd_lock_note(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
+{
+    gz_bytes_t w, r;
+    gz_status_t st;
+    if (!arg(cmd, 12, 1, &w) || (w.data[0] != GZ_WHO_YOU && w.data[0] != GZ_WHO_THE_APP) || !arg(cmd, 14, 1, &r) ||
+        (r.data[0] != 0 && r.data[0] != GZ_RULE_IDLE_LOCK))
+        return result(c, cmd, 400, "bad_value", NULL, NULL, out);
+    c->api.lock_note_who = w.data[0];
+    c->api.lock_note_rule = r.data[0];
+    if ((st = save_settings(c, out)) != GZ_OK) return st;
+    return result(c, cmd, 200, NULL, NULL, NULL, out);
+}
+
 gz_status_t gz_api_command(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action_list_t *out)
 {
     gz_status_t st = gz_c_node_bracket_begin(c, out);
@@ -1105,6 +1230,8 @@ gz_status_t gz_api_command(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_actio
     case GZ_CMD_API_PAUSE: st = cmd_pause(c, cmd, out); break;
     case GZ_CMD_API_SET_SIGNING: st = cmd_signing(c, cmd, out); break;
     case GZ_CMD_API_SET_CONDITIONS: st = cmd_conditions(c, cmd, out); break;
+    case GZ_CMD_API_SET_LOCK_AFTER: st = cmd_set_lock_after(c, cmd, out); break;
+    case GZ_CMD_API_LOCK_NOTE: st = cmd_lock_note(c, cmd, out); break;
     default: st = result(c, cmd, 404, "unknown_command", NULL, NULL, out); break;
     }
     if (st == GZ_OK) st = gz_api_after(c, cmd, from, out);

@@ -1,0 +1,85 @@
+/* The channel port: what the composite's channel part (core/node/chanpart.c;
+ * docs/SLICE-2-PLAN.md SL2-E1a) needs from the program's signer. Built on
+ * tentative owner decisions (2026-12-07); to be compared with the owner's
+ * final answers.
+ *
+ * The core holds no key: every channel signature, nonce and per-commitment
+ * secret comes from the signer (signer/: gazpacho/signer_channel.h) behind
+ * this port, which binds one channel at a time to the engine's own signer
+ * port (gz_che_signer_t). The program passes a gz_chan_port_t as
+ * gz_node_config_t.chan; NULL: no channel part. */
+#ifndef GAZPACHO_CHAN_PORT_H
+#define GAZPACHO_CHAN_PORT_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include "gazpacho/channel_engine.h"
+#include "gazpacho/payment.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct {
+    uint8_t scope[32];               /* the factory's lobby id */
+    uint32_t key_epoch, key_index;   /* the slot's pair: contribution at key_index, factory at key_index + 1 */
+    uint32_t c;                      /* the channel index (keys.md 12.2) */
+    uint8_t other_factory[33];       /* the other side's factory key */
+    const uint8_t *kickoff;          /* the held tree's leaf kickoff and leaf transaction, unsigned */
+    size_t kickoff_len;
+    const uint8_t *leaf;
+    size_t leaf_len;
+    uint64_t own_completed;          /* from the journal: GZ_CHE_NONE when nothing yet */
+    uint64_t other_signed;
+    uint8_t other_txid[32];
+    const uint8_t *payout;           /* the member's: the factory's payout_script (CH-OP-1) */
+    size_t payout_len;
+} gz_chan_bind_t;
+
+typedef struct {
+    void *ctx;
+    /* This side's keys for a channel: its factory key for the slot
+     * (scope, epoch, index) and its basepoints for channel index c; on a
+     * member also its CH-16 receive key K and its payout script. Binds
+     * nothing. 0 on success. */
+    int (*keys)(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t index, uint32_t c, uint8_t factory[33],
+                gz_ch_basepoints_t *bp, uint8_t member_K[33], uint8_t payout[34]);
+    /* Bind a channel (gz_sg_ch_bind): `signer` receives the engine's port,
+     * its ctx the binding; `funding_txid` and `amount` what the signer
+     * derived (CN-1, CN-3a). 0 on success; the signer's refusal otherwise
+     * (an INTERIM tree among them: fail closed). */
+    int (*bind)(void *ctx, const gz_chan_bind_t *b, gz_che_signer_t *signer, uint8_t funding_txid[32],
+                uint64_t *amount);
+    /* Forget a binding (its secret nonces erased). */
+    void (*unbind)(void *ctx, gz_che_signer_t *signer);
+    /* B9-4 (docs/notes/d2-open.md 4.1; D-lobbykeys-4 (b)): tell the
+     * signer that channel index c of `epoch` is reserved for the slot
+     * (scope, epoch, index) (gz_sg_ch_index). The node calls it at every
+     * start for every channel_index reservation not ended by Dead and every
+     * channel_open, and before it derives or asks any key of a new c. The
+     * signer refuses a c recorded for another scope. 0 on success; any
+     * refusal stops that channel's operation (chan-index-refused) and
+     * nothing of c is derived. */
+    int (*index)(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t index, uint32_t c);
+    /* The node key (SL2-E2b; docs/notes/keys.md 12.1): the member's per
+     * channel index c, or the host's long-term key. All three NULL: no
+     * payments run over the channels (the payment part stays off). 0 on
+     * success.
+     * `scope` is the channel's lobby: the signer derives a member's per-c
+     * key only for a c recorded for that scope (B9-4, d2-open.md 4.1).
+     *   node_id     its public key, the one invoices and onions name;
+     *   onion_ecdh  BOLT 4's shared secret with an onion's ephemeral key;
+     *   invoice     the member's invoice for `inv` on channel c, signed (the
+     *               signer refuses one outside the key's row), as a
+     *               NUL-terminated string. */
+    int (*node_id)(void *ctx, const uint8_t scope[32], uint32_t c, uint8_t id[33]);
+    int (*onion_ecdh)(void *ctx, const uint8_t scope[32], uint32_t c, const uint8_t point[33], uint8_t ss[32]);
+    int (*invoice)(void *ctx, const uint8_t scope[32], uint32_t c, const gz_pay_invoice_t *inv, char *out, size_t cap);
+} gz_chan_port_t;
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif

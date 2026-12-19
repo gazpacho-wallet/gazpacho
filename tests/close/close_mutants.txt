@@ -1,0 +1,133 @@
+# Rule switch-offs and mutants of the cooperative close's library (core/close; spec/close.md draft 3, 12.1),
+# run by tools/close-rules.py against test_close, test_close_member and test_close_round.
+#
+#   NAME ## FILE ## OLD ## NEW
+#
+# FILE is relative to core/close. OLD must occur exactly once in FILE, on the line carrying the marker
+# RULE-CLOSE:<NAME up to the first "/">. In OLD and NEW, \n stands for a newline. Every entry must be
+# killed: there is no survivor list (revclose1 M1).
+#
+# Not listed, being equivalent: RULE-CLOSE:CCL8_AMOUNT (a second amount to the member's own script). CCL-6 has
+# already matched every member output to its script and amount in order and allowed one host output only; the
+# host's script equal to the member's is refused by CCL8_HOST_OWN or CCL9_HOST_MEMBER, so no close that reaches
+# CCL8_AMOUNT pays the member's script any amount but b.
+#
+# 12.1's list: "CCL-14 removed; CCL-14's equality weakened to <= or to >=" (CCL14, CCL14_EQUAL/*); "CCL-4's in
+# this incarnation, still paused dropped" (CCL4_INCARNATION*); "the unpause allowed while a partial is out"
+# (CM_R2/*, CM_PAUSED); "the watches dropped at the first confirmation" (CM_BURIAL_DEPTH, CM_DEAD_BURIED); each
+# CC check removed or off by one: amount +-1 (CCL7_EXACT/*, CCL14_EQUAL/*), "329 for 330" (DUST_BUILD,
+# DUST_SHAPE, HOST_SHARE_330, SHAPE_OMIT_330), "V <= 10,001" (SIZE_BUILD, SIZE_SHAPE: V is 81 + 43k, so no
+# bound from 9,972 to 10,013 differs from 10,000; the mutant allows one output more), "rate >= R - 1"
+# (CCL10_RATE_MIN/*), nSequence, lock time, output order (CCL6_*); the pause not entered or lifted early
+# (CM_PAUSE, CM_PAUSE_MS/*); the identical-output rule of 6.5 dropped (CCL12_SAME, CCL12_SCRIPT; and the
+# engine's half, RULE:CLOSE_PRIOR_LIST and RULE:CLOSE_PRIOR_UNHELD in tools/signing-mutants.py).
+#
+# --- section 3: the builder
+DUST_BUILD ## close.c ## if (in->amounts[i] < GZ_CLOSE_DUST_SAT) return GZ_CLOSE_E_DUST; ## if (in->amounts[i] < GZ_CLOSE_DUST_SAT - 1) return GZ_CLOSE_E_DUST;
+HOST_SHARE_330/329 ## close.c ## left - fee_with >= GZ_CLOSE_DUST_SAT; ## left - fee_with >= GZ_CLOSE_DUST_SAT - 1;
+HOST_SHARE_330/331 ## close.c ## left - fee_with >= GZ_CLOSE_DUST_SAT; ## left - fee_with >= GZ_CLOSE_DUST_SAT + 1;
+SIZE_BUILD ## close.c ## if (v > GZ_CLOSE_MAX_VSIZE) return GZ_CLOSE_E_SIZE; ## if (v > GZ_CLOSE_MAX_VSIZE + 43) return GZ_CLOSE_E_SIZE;
+# --- the reader, CCL-6 and CCL-8 to CCL-11
+CCL6_HEADER/version ## close.c ## if (version != GZ_CLOSE_VERSION || lock != 0 ## if (lock != 0
+CCL6_HEADER/locktime ## close.c ## || lock != 0 || seq != GZ_CLOSE_SEQUENCE) ## || seq != GZ_CLOSE_SEQUENCE)
+CCL6_HEADER/sequence ## close.c ## || seq != GZ_CLOSE_SEQUENCE) return GZ_CCL_6; ## ) return GZ_CCL_6;
+CCL6_OUTPOINT/txid ## close.c ## if (!same(op, in->funding_txid, 32) || le32 ## if (le32
+CCL6_OUTPOINT/vout ## close.c ## || le32(op + 32) != in->funding_vout) return GZ_CCL_6; ## ) return GZ_CCL_6;
+CCL6_ANCHOR/amount ## close.c ## || o[no - 1].amount != GZ_CLOSE_ANCHOR_SAT) return GZ_CCL_6; ## ) return GZ_CCL_6;
+CCL6_ANCHOR/script ## close.c ## if (o[no - 1].slen != 4 || !same(o[no - 1].script, P2A, 4) || o[no - 1].amount ## if (o[no - 1].amount
+CCL6_ORDER ## close.c ## if (o[at].slen != 34 || !same(o[at].script, in->payout_scripts[i], 34)) return GZ_CCL_6; ## if (0) return GZ_CCL_6;
+CCL6_AMOUNT ## close.c ## if (o[at].amount != in->amounts[i]) return GZ_CCL_6; ## if (0) return GZ_CCL_6;
+CCL6_HOST ## close.c ## if (o[at].slen != 34 || !same(o[at].script, in->host_script, 34)) return GZ_CCL_6; ## if (0) return GZ_CCL_6;
+CCL6_NOTHING_ELSE ## close.c ## if (at != no - 1) return GZ_CCL_6; ## if (0) return GZ_CCL_6;
+CCL8_COUNT ## close.c ## if (b ? pays != 1 : pays != 0) return GZ_CCL_8; ## if (0 && pays) return GZ_CCL_8;
+CCL8_HOST_OWN ## close.c ## if (in->payout_scripts && same(in->host_script, in->payout_scripts[me - 1], 34)) return GZ_CCL_8; ## if (0) return GZ_CCL_8;
+DUST_SHAPE ## close.c ## o[i].amount < GZ_CLOSE_DUST_SAT) return GZ_CCL_9; ## o[i].amount < GZ_CLOSE_DUST_SAT - 1) return GZ_CCL_9;
+CCL9_HOST_MEMBER ## close.c ## if (same(in->payout_scripts[i], in->host_script, 34)) return GZ_CCL_9; ## if (0) return GZ_CCL_9;
+CCL9_PAIRWISE ## close.c ## if (in->amounts[j] && same(in->payout_scripts[i], in->payout_scripts[j], 34)) return GZ_CCL_9; ## if (0) return GZ_CCL_9;
+SIZE_SHAPE ## close.c ## if (v > GZ_CLOSE_MAX_VSIZE) return GZ_CCL_11; ## if (v > GZ_CLOSE_MAX_VSIZE + 43) return GZ_CCL_11;
+SHAPE_FEE/low ## close.c ## if (fee != rule) return GZ_CCL_10; ## if (fee > rule) return GZ_CCL_10;
+SHAPE_FEE/high ## close.c ## if (fee != rule) return GZ_CCL_10; ## if (fee < rule) return GZ_CCL_10;
+SHAPE_FEE_OMITTED ## close.c ## if (fee < rule) return GZ_CCL_10; ## if (fee + 1 < rule) return GZ_CCL_10;
+SHAPE_OMIT_330/329 ## close.c ## fee - rule_with >= GZ_CLOSE_DUST_SAT) return GZ_CCL_10; ## fee - rule_with >= GZ_CLOSE_DUST_SAT - 1) return GZ_CCL_10;
+SHAPE_OMIT_330/331 ## close.c ## fee - rule_with >= GZ_CLOSE_DUST_SAT) return GZ_CCL_10; ## fee - rule_with >= GZ_CLOSE_DUST_SAT + 1) return GZ_CCL_10;
+# --- CCL-14: every amount attested
+CCL14_READY ## close.c ## || !a.ready) return 0; ## ) return 0;
+CCL14_ANSWER/funding ## close.c ## if (!same(a.funding, fund, 36) || !same ## if (!same
+CCL14_ANSWER/check ## close.c ## || !same(a.check_id, q->check_id, 32)) return 0; ## || (q && 0)) return 0;
+CCL14_SIG ## close.c ## if (!m->verify || m->verify(m->verify_ctx, key, d, sig) != 1) return 0; ## if (!m->verify || (m->verify(m->verify_ctx, key, d, sig), 0)) return 0;
+CCL14_N ## close.c ## if (q->cp.n_amounts != n_members) return 0; ## if (0) return 0;
+CCL14_COUNT ## close.c ## if (gz_close_answers_count(&q->cp) != (long)n_members) return 0; ## if (gz_close_answers_count(&q->cp) < (long)n_members) return 0;
+CCL14_EQUAL/le ## close.c ## if (gz_close_amount(&q->cp, j) != bal) return 0; ## if (gz_close_amount(&q->cp, j) > bal) return 0;
+CCL14_EQUAL/ge ## close.c ## if (gz_close_amount(&q->cp, j) != bal) return 0; ## if (gz_close_amount(&q->cp, j) < bal) return 0;
+CCL14_INTERIM ## close.c ## if (m->interim && bal != 0) return 0; ## if (0 && m->interim && bal != 0) return 0;
+CCL14_OWN_B ## close.c ## if (me && j + 1 == me && bal != m->b) return 0; ## if (0 && me && j + 1 == me && bal != m->b) return 0;
+CCL14 ## close.c ## if (!gz_close_attested(m, q, m->me)) FAIL ## if (0) FAIL
+# --- C40 in 5's order: CCL-1 to CCL-4
+CCL1/live ## close.c ## { return m->live && m->epoch_current ## { return m->epoch_current
+CCL1/epoch ## close.c ## m->epoch_current && m->profile_ok; } ## m->profile_ok; }
+CCL1/profile ## close.c ## && m->profile_ok; } ## ; }
+CCL2_PURPOSE ## close.c ## if (p->purpose != GZ_CLOSE_PURPOSE || !m->participants ## if (!m->participants
+CCL2_PARTS ## close.c ## if (!same(&p->participants[i], &m->participants[i], sizeof m->participants[i])) FAIL ## if (0) FAIL
+CCL2_OUTPOINT/txid ## close.c ## if (!same(p->funding_txid, m->funding_txid, 32) || p->funding_vout ## if (p->funding_vout
+CCL2_OUTPOINT/vout ## close.c ## || p->funding_vout != m->funding_vout || ## ||
+CCL2_AMOUNT_SCRIPT/amount ## close.c ## p->funding_amount != m->funding_amount || p->funding_script_len ## p->funding_script_len
+CCL2_AMOUNT_SCRIPT/script ## close.c ## || !same(p->funding_script, m->funding_script, 34)) ## )
+CCL2_TERMS/version ## close.c ## if (p->terms_version != m->terms_version || !same ## if (!same
+CCL2_TERMS/digest ## close.c ## || !same(p->terms_digest, m->terms_digest, 32)) FAIL ## ) FAIL
+CCL2_TIERS ## close.c ## if (p->n_tiers != 1 || p->tier_sizes[0] != 1 || p->funding_tx ## if (p->funding_tx
+CCL2_TIERS/funding_tx ## close.c ## || p->funding_tx || p->funding_tx_len) FAIL ## ) FAIL
+CCL2_AMOUNTS ## close.c ## if (q->cp.n_amounts != n_members || !q->cp.host_script) FAIL ## if (!q->cp.host_script) FAIL
+CCL3_CHAIN/tip ## close.c ## m->tip < m->end_height && m->funding_buried_unspent ## m->tip <= m->end_height && m->funding_buried_unspent
+CCL3_CHAIN/have_tip ## close.c ## return m->have_tip && m->tip < m->end_height && ## return m->tip < m->end_height &&
+CCL3_CHAIN/buried ## close.c ## && m->funding_buried_unspent && !m->foreign_spend_seen ## && !m->foreign_spend_seen
+CCL3_CHAIN/foreign ## close.c ## && !m->foreign_spend_seen && !m->tree_tx_seen; ## && !m->tree_tx_seen;
+CCL3_CHAIN/tree ## close.c ## && !m->tree_tx_seen; ## ;
+CCL3_DECLINED ## close.c ## if (m->declined) return 0; ## if (0) return 0;
+CCL3_APPROVAL/e_life ## close.c ## return m->tip >= m->e_life || m->approved; ## return m->tip + 1 >= m->e_life || m->approved;
+CCL3_APPROVAL/always ## close.c ## return m->tip >= m->e_life || m->approved; ## return 1;
+CCL4_INCARNATION ## close.c ## if (!m->answered_check || !same(m->answered_check, q->check_id, 32)) FAIL ## if (0) FAIL
+CCL4_INCARNATION/other_check ## close.c ## || !same(m->answered_check, q->check_id, 32)) FAIL ## ) FAIL
+CCL4_QUIET ## close.c ## if (!m->channel_quiet) FAIL(GZ_CCL_4 ## if (0) FAIL(GZ_CCL_4
+# --- CCL-7, CCL-9's INTERIM rule, then CCL-10, CCL-12, CCL-13
+CCL7_GATE_FAILED ## close.c ## if (m->gate_failed_with_balance) FAIL(GZ_CCL_7 ## if (0) FAIL(GZ_CCL_7
+CCL7_EXACT/below ## close.c ## != m->b) FAIL(GZ_CCL_7 ## > m->b) FAIL(GZ_CCL_7
+CCL7_EXACT/above ## close.c ## != m->b) FAIL(GZ_CCL_7 ## < m->b) FAIL(GZ_CCL_7
+CCL9_INTERIM ## close.c ## if (gz_close_amount(&q->cp, i)) FAIL(GZ_CCL_9 ## if (0) FAIL(GZ_CCL_9
+CCL10_RATE_MIN/r ## close.c ## if (in.feerate < m->exit_feerate || ## if (in.feerate + 1 < m->exit_feerate ||
+CCL10_RATE_MIN/floor ## close.c ## || in.feerate < GZ_CLOSE_MIN_FEERATE || ## || in.feerate + 1 < GZ_CLOSE_MIN_FEERATE ||
+CCL10_RATE_MIN/tree ## close.c ## || in.feerate < m->min_tree_feerate || ## || in.feerate + 1 < m->min_tree_feerate ||
+CCL10_RATE_MAX ## close.c ## in.feerate > m->max_feerate) ## in.feerate > m->max_feerate + 1)
+CCL12_OTHER ## close.c ## if (m->other_round) FAIL(GZ_CCL_12 ## if (0) FAIL(GZ_CCL_12
+CCL12_SAME ## close.c ## if (o->amount != b) FAIL ## if (0) FAIL
+CCL12_SCRIPT ## close.c ## if (b && (!m->payout_scripts || ## if (0 && (!m->payout_scripts ||
+CCL13 ## close.c ## if (!m->gate_open) FAIL(GZ_CCL_13 ## if (0) FAIL(GZ_CCL_13
+# --- H40 item 10: the host's own check
+HOSTCHECK_PLAN ## close.c ## if (gz_close_amount(&q->cp, j) != plan[j]) { *member ## if (0) { *member
+HOSTCHECK_ATTESTED ## close.c ## if (!gz_close_attested(f, q, 0)) { ## if (0 && !gz_close_attested(f, q, 0)) {
+# --- close_check (6.1): the ready subset
+READY_RESTORED ## close.c ## if (!m->epoch_current) return GZ_CLOSE_A_RESTORED; ## if (0) return GZ_CLOSE_A_RESTORED;
+READY_GATE_FAILED ## close.c ## if (m->gate_failed_with_balance) return GZ_CLOSE_A_GATE_FAILED; ## if (0) return GZ_CLOSE_A_GATE_FAILED;
+READY_LATE ## close.c ## m->tip >= m->end_height) return GZ_CLOSE_A_LATE; ## m->tip > m->end_height) return GZ_CLOSE_A_LATE;
+READY_INFLIGHT ## close.c ## if (!m->channel_quiet) return GZ_CLOSE_A_INFLIGHT; ## if (0) return GZ_CLOSE_A_INFLIGHT;
+READY_BUSY ## close.c ## if (m->other_round) return GZ_CLOSE_A_BUSY; ## if (0) return GZ_CLOSE_A_BUSY;
+READY_LOCKED ## close.c ## if (!m->gate_open) return GZ_CLOSE_A_LOCKED; ## if (0) return GZ_CLOSE_A_LOCKED;
+# --- the member's side (close_member.c): the pause (6.1, 6.6, R2), the held close and the chain (8)
+CM_HOLDS_OPEN ## close_member.c ## if (cm->c[i].state != GZ_CS_DEAD) return 1; ## if (0) return 1;
+CM_FUNDING/outpoint ## close_member.c ## if (!same(chk->funding, mine, 36) || cm->ended) ## if (cm->ended)
+CM_FUNDING/ended ## close_member.c ## || cm->ended) { ans->reason = GZ_CLOSE_A_CHAIN; return; } ## ) { ans->reason = GZ_CLOSE_A_CHAIN; return; }
+CM_ONE_CHECK ## close_member.c ## if ((partials_out || holds_open(cm)) && cm->paused && ## if (0 && (partials_out || holds_open(cm)) && cm->paused &&
+CM_ONE_CHECK/any_paused ## close_member.c ## if ((partials_out || holds_open(cm)) && cm->paused && ## if ((partials_out || 1) && cm->paused &&
+CM_PAUSE ## close_member.c ## cm->paused = 1; ## (void)0;
+CM_R2/partials ## close_member.c ## if (partials_out || holds_open(cm)) return 1; ## if ((partials_out && 0) || holds_open(cm)) return 1;
+CM_R2/held ## close_member.c ## if (partials_out || holds_open(cm)) return 1; ## if (partials_out) return 1;
+CM_CANCEL_OWN ## close_member.c ## if (cm->paused && !same(cm->check_id, check_id, 32)) return 1; ## if (0 && !same(cm->check_id, check_id, 32)) return 1;
+CM_PAUSE_MS/early ## close_member.c ## now_ms >= cm->pause_until_ms) ## now_ms + 1 >= cm->pause_until_ms)
+CM_PAUSE_MS/proposed ## close_member.c ## if (cm->paused && !cm->proposed && now_ms ## if (cm->paused && now_ms
+CM_PAUSED ## close_member.c ## return cm && (cm->paused || partials_out || holds_open(cm)); ## return cm && (cm->paused || (partials_out && 0) || holds_open(cm));
+CM_HELD_ONCE ## close_member.c ## if (cm->ended || find(cm, txid)) return GZ_OK; ## if (cm->ended) return GZ_OK;
+CM_BROADCAST ## close_member.c ## return broadcast(out, c);                                                           /* RULE-CLOSE:CM_BROADCAST ## return 0 ? broadcast(out, c) : GZ_OK;                                                           /* RULE-CLOSE:CM_BROADCAST
+CM_UNWATCH_AT_BURIAL ## close_member.c ## return unwatch_all(cm, out); ## return 0 ? unwatch_all(cm, out) : GZ_OK;
+CM_BURIAL_DEPTH ## close_member.c ## if (ev->confirmations >= cm->B) ## if (ev->confirmations >= 1)
+CM_REORG ## close_member.c ## if (!(c = find(cm, ev->txid)) || c->state < GZ_CS_CONFIRMED) return GZ_OK; ## if (1) return GZ_OK;
+CM_OWN_SPEND ## close_member.c ## if (find(cm, ev->txid)) return GZ_OK; ## if (0) return GZ_OK;
+CM_DEAD_BURIED ## close_member.c ## if (ev->confirmations < cm->B) return GZ_OK; ## if (ev->confirmations < 1) return GZ_OK;

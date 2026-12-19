@@ -1,0 +1,66 @@
+# Mutants of the idle lock's controller (core/lock; spec/local-api.md 4.10 IL-2 to IL-7), run by
+# tools/mutate-lock.py against tests/lock/test_idle_lock.c.
+#
+#   NAME ## FILE ## OLD ## NEW [## N]
+#
+# FILE is relative to core/lock. OLD must occur exactly once in FILE, or N says which occurrence (1-based).
+# In OLD and NEW, \n stands for a newline. Every entry must be killed; a survivor needs a "# survivor: NAME"
+# note with its reason. The payment engine's freeze (rule 15) is switched off whole by the
+# test_payment_lock_off15 build, which asserts the loss.
+#
+# --- the setting (IL-2)
+SET_LIST/3600 ## idle_lock.c ## return s == 300u || s == 900u || s == 3600u; ## return s == 300u || s == 900u;
+SET_LIST/extra ## idle_lock.c ## return s == 300u || s == 900u || s == 3600u; ## return s == 300u || s == 900u || s == 3600u || s == 1800u;
+SET_NULL_TEST_ONLY ## idle_lock.c ## if (!test_network) return GZ_IL_SET_BAD_VALUE; ## if (0) return GZ_IL_SET_BAD_VALUE;
+SET_LOOSENS/longer ## idle_lock.c ## current_s != 0 && after_s > current_s; ## current_s != 0 && after_s > current_s + 2700u;
+SET_LOOSENS/null ## idle_lock.c ## loosens = after_s == 0 ? current_s != 0 : ## loosens = after_s == 0 ? 0 :
+SET_FRESH ## idle_lock.c ## if (!fresh) return GZ_IL_SET_FRESH; ## if (0) return GZ_IL_SET_FRESH;
+SET_ECHO ## idle_lock.c ## if (!have_echo) return GZ_IL_SET_MISMATCH; ## if (0) return GZ_IL_SET_MISMATCH;
+SET_ECHO_VALUE ## idle_lock.c ## (echo_null || echo_s != after_s) ## (echo_null)
+SET_ECHO_NULL ## idle_lock.c ## after_s == 0 ? !echo_null : ## after_s == 0 ? 0 :
+# --- use and the timer (IL-3, IL-4)
+USE_RESTARTS ## idle_lock.c ## il->last_use_ms = now_ms;   /* RULE-IL:USE_RESTARTS */ ## /* RULE-IL:USE_RESTARTS */
+USE_LIFTS_FREEZE ## idle_lock.c ## if (il->manual) return;\n    freeze(il, port, 0, now_ms); ## if (il->manual) return;
+USE_MANUAL_KEEPS ## idle_lock.c ## if (il->manual) return;\n ## \n
+DUE/early ## idle_lock.c ## now_ms < gz_il_due_ms(il)) return GZ_IL_NONE; ## now_ms + 1000 < gz_il_due_ms(il)) return GZ_IL_NONE;
+DUE/late ## idle_lock.c ## now_ms < gz_il_due_ms(il)) return GZ_IL_NONE; ## now_ms < gz_il_due_ms(il) + 6000) return GZ_IL_NONE;
+DUE_SCALE ## idle_lock.c ## (int64_t)il->after_s * 1000); ## (int64_t)il->after_s * 999);
+CHECK_PERIOD ## idle_lock.c ## return due < now_ms + period ? (due > now_ms ? due : now_ms) : now_ms + period; ## return due;
+# --- the holds (IL-4)
+H3_ITEMS ## idle_lock.c ## int gz_il_holds_any(const gz_il_holds_t *h) { return h && (h->n_items || h->n_round ## int gz_il_holds_any(const gz_il_holds_t *h) { return h && (h->n_round
+H1_ROUND ## idle_lock.c ## (h->n_items || h->n_round || gz_il_holds_h2(h)) ## (h->n_items || gz_il_holds_h2(h))
+H2_DUTY ## idle_lock.c ## (h->n_host_open > 0 || h->n_host_duty > 0) ## (h->n_host_open > 0)
+H2_OPEN ## idle_lock.c ## (h->n_host_open > 0 || h->n_host_duty > 0) ## (h->n_host_duty > 0)
+H2_NO_FREEZE ## idle_lock.c ## freeze(il, port, 0, now_ms);\n            il->host_wait = 1; ## il->host_wait = 1;
+EARLIEST ## idle_lock.c ## h->items[i].deadline < e)) e = ## h->items[i].deadline > e)) e =
+AMOUNT ## idle_lock.c ## s += h->items[i].amount_sat; ## s = h->items[i].amount_sat;
+# --- the lock moment (IL-5)
+FREEZE ## idle_lock.c ## freeze(il, port, 1, now_ms);   /* RULE-IL:FREEZE */ ## /* RULE-IL:FREEZE */
+KICK ## idle_lock.c ## if (port && port->kick) port->kick(port->ctx);\n    pending ## pending
+HOLDS_WAIT ## idle_lock.c ## if (gz_il_holds_any(&h)) {   /* RULE-IL:HOLDS_WAIT */ ## if (0) {   /* RULE-IL:HOLDS_WAIT */
+SESSIONS_END ## idle_lock.c ## if (!il->sessions_ended && !il->manual) { ## if (0) {
+SESSIONS_END_ONCE ## idle_lock.c ## if (!il->sessions_ended && !il->manual) { ## if (!il->manual) {
+PREFREEZE/none ## idle_lock.c ## if (pending && now_ms < il->frozen_at_ms ## if (0 && now_ms < il->frozen_at_ms
+PREFREEZE/forever ## idle_lock.c ## if (pending && now_ms < il->frozen_at_ms + gz_il_scaled_ms(il, GZ_IL_PREFREEZE_MS)) { ## if (pending) {
+PREFREEZE/longer ## idle_lock.c ## gz_il_scaled_ms(il, GZ_IL_PREFREEZE_MS)) { ## gz_il_scaled_ms(il, GZ_IL_PREFREEZE_MS) + 1000) {
+FINAL_CHECK ## idle_lock.c ## if (gz_il_holds_any(&h)) {   /* RULE-IL:FINAL_CHECK */ ## if (0) {   /* RULE-IL:FINAL_CHECK */
+# --- the manual lock (IL-6, IL-7)
+MANUAL_FREEZE ## idle_lock.c ## /* step 1 at the request */\n    freeze(il, port, 1, now_ms); ## /* step 1 at the request */
+REFUSE_HOSTING ## idle_lock.c ## if (h.n_host_open) { ## if (0) {
+REFUSE_BEFORE_Q11 ## idle_lock.c ## if (gz_il_holds_h3(&h)) {   /* RULE-IL:REFUSE_BEFORE_Q11 */ ## if (0) {   /* RULE-IL:REFUSE_BEFORE_Q11 */
+REFUSAL_LIFTS/hosting ## idle_lock.c ## freeze(il, port, 0, now_ms);   /* RULE-IL:REFUSAL_LIFTS */\n        return GZ_IL_REFUSE_HOSTING; ## return GZ_IL_REFUSE_HOSTING;
+REFUSAL_LIFTS/deadline ## idle_lock.c ## freeze(il, port, 0, now_ms);   /* RULE-IL:REFUSAL_LIFTS */\n        return GZ_IL_REFUSE_DEADLINE; ## return GZ_IL_REFUSE_DEADLINE;
+HELD_ROUND ## idle_lock.c ## if (h.n_round) {\n        /* held_for_signing ## if (0) {\n        /* held_for_signing
+NOT_DONE/step2 ## idle_lock.c ## if (il->manual && (gz_il_holds_h3(&h) || gz_il_holds_h2(&h))) {\n        /* an H3 ## if (0) {\n        /* an H3
+NOT_DONE/step3 ## idle_lock.c ## if (il->manual && (gz_il_holds_h3(&h) || gz_il_holds_h2(&h))) {\n        freeze ## if (0) {\n        freeze
+NOT_DONE_H2/step2 ## idle_lock.c ## (gz_il_holds_h3(&h) || gz_il_holds_h2(&h))) {\n        /* an H3 ## (gz_il_holds_h3(&h))) {\n        /* an H3
+NOT_DONE_H2/step3 ## idle_lock.c ## (gz_il_holds_h3(&h) || gz_il_holds_h2(&h))) {\n        freeze ## (gz_il_holds_h3(&h))) {\n        freeze
+REFUSE_HOST_DUTY ## idle_lock.c ## if (h.n_host_duty) {   /* RULE-IL:REFUSE_HOST_DUTY */ ## if (0) {   /* RULE-IL:REFUSE_HOST_DUTY */
+REFUSAL_LIFTS/host_duty ## idle_lock.c ## freeze(il, port, 0, now_ms);   /* RULE-IL:REFUSAL_LIFTS */\n        return GZ_IL_REFUSE_HOST_DUTY; ## return GZ_IL_REFUSE_HOST_DUTY;
+REFUSE_ORDER/round_first ## idle_lock.c ## if (gz_il_holds_h3(&h)) {   /* RULE-IL:REFUSE_BEFORE_Q11 */ ## if (gz_il_holds_h3(&h) && !h.n_round) {   /* RULE-IL:REFUSE_BEFORE_Q11 */
+# --- the program's last guard (revlbb L1)
+FAULT_MANUAL_LIFTS ## idle_lock.c ## freeze(il, port, 0, now_ms);   /* RULE-IL:FAULT_MANUAL_LIFTS */ ## /* RULE-IL:FAULT_MANUAL_LIFTS */
+FAULT_MANUAL_NOT_DONE ## idle_lock.c ## if (manual) {\n        freeze(il, port, 0, now_ms);   /* RULE-IL:FAULT_MANUAL_LIFTS */ ## if (0) {\n        freeze(il, port, 0, now_ms);   /* RULE-IL:FAULT_MANUAL_LIFTS */
+FAULT_IDLE_WAITS ## idle_lock.c ## il->state = GZ_IL_S_WAITING;\n    if (h) il->last = *h;\n    return GZ_IL_NONE; ## if (h) il->last = *h;\n    return GZ_IL_NONE;
+NOT_DONE_LIFTS ## idle_lock.c ## freeze(il, port, 0, now_ms);\n        back_to_counting(il);\n        il->last = h;\n        return GZ_IL_LOCK_NOT_DONE; ## back_to_counting(il);\n        il->last = h;\n        return GZ_IL_LOCK_NOT_DONE; ## 1
+NOT_DONE_LIFTS/step3 ## idle_lock.c ## freeze(il, port, 0, now_ms);\n        back_to_counting(il);\n        il->last = h;\n        return GZ_IL_LOCK_NOT_DONE; ## back_to_counting(il);\n        il->last = h;\n        return GZ_IL_LOCK_NOT_DONE; ## 2

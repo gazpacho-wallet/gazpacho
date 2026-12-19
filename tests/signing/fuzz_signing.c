@@ -94,10 +94,11 @@ int main(int argc, char **argv)
     gz_sign_def_t d;
     CHECK(w_build_params(p, &d, NULL));
     for (long it = 0; it < iterations; it++) {
-        const gz_sign_item_t *item = &d.items[rnd() % d.n_items];
+        uint16_t pick = (uint16_t)(rnd() % d.n_items);
+        const gz_sign_item_t *item = &d.items[pick];
         uint8_t out[GZ_SIGN_MAX_TX + 200], sig[64] = {1};
         gz_sign_tx_t tx;
-        memcpy(buf, item->tx, item->tx_len);
+        memcpy(buf, gz_sign_item_tx(&d, pick), item->tx_len);
         size_t len = mutate(buf, item->tx_len, GZ_SIGN_MAX_TX + 64);
         if (gz_sign_tx_parse(buf, len, &tx)) {
             CHECK(tx.outputs_at <= tx.outputs_end && tx.outputs_end <= len && tx.outpoint + 36 <= buf + len);

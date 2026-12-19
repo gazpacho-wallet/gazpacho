@@ -151,8 +151,15 @@ typedef struct gz_chainw_broadcast_info {
   /* The chain view's own result code for the last try. */
   gz_chain_result detail;
   long server_status; /* HTTP status of the answer that decided, or 0 */
-  /* The first refusing server's own words, printable ASCII, zero-terminated. */
+  /* The first refusing server's own words, printable ASCII, zero-terminated.
+   * A package: its message about the pair (Bitcoin Core's package_msg). */
   char reason[GZ_CHAINW_REASON_MAX];
+  /* A package only: each transaction's own words from the same answer
+   * (Bitcoin Core's tx-results error), empty when it gave none. Core 28 to
+   * 30 write the pair's message "transaction failed" whenever one of them
+   * fails, so only these say why (B0-1 fix round 3, revkp3a M1). */
+  char parent_reason[GZ_CHAINW_REASON_MAX];
+  char child_reason[GZ_CHAINW_REASON_MAX];
   /* The comparing backend's per-server results, in the order the servers were
    * given to it; server_count is 0 for a single server. For the log only. */
   size_t server_count;
@@ -236,6 +243,14 @@ typedef struct gz_chainw_config {
    * down toward an older confirmation; the rest follow in the next passes,
    * so that the checked chain never has a gap. 1..header_window. */
   uint32_t max_catchup;
+  /* With `report_synced`: most headers fetched down in one pass to link
+   * confirmations below the hashes held, shared by every watch of that pass
+   * (0..max_catchup; 0: max_catchup per watch, as before). A watch put off
+   * by such a link is told pending (GZ_CHAINW_WATCH_PENDING) in that same
+   * pass, so that a deep confirmation, such as a guarded funding read again
+   * after a restart, holds back TIP_SYNCED for no other watch: at the
+   * servers' pace a link of a hundred headers takes about a minute. */
+  uint32_t link_step;
   /* Most block hashes ever kept, which bounds how far below the tip a
    * confirmation can be linked to the checked chain before it counts:
    * header_window..10,000,000. A confirmation further down is not told, and

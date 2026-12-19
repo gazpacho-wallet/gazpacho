@@ -83,7 +83,9 @@ def case(exe, work, name, option, saved):
         check(m1.wait_for(r"sign-outcome scope=%s .*outcome=1 " % t.tag, timeout=120) is not None,
               "%s: m1 signs the round: Funding" % name)
         check(state(h, t, "host", FUNDING, timeout=60), "%s: the host reaches Funding" % name)
-        check(m1.count(r"no_key|no-key") == 0, "%s: m1 never lacks a key" % name)
+        # every key refusal (result no_key, connect no-key, close-no-key), as whole tokens: the locked
+        # watcher's "reason=no_key_store" (no OS key store, local-api.md 4.7) is not a missing key
+        check(m1.count(r"\bno_key\b|\bno-key\b") == 0, "%s: m1 never lacks a key" % name)
         w.clean(name)
     finally:
         kill_all(w.procs)

@@ -54,10 +54,13 @@ Recorded per size, in WORK_DIR/big-factory.json: tree depth and transaction
 count, the funding amount and fee, the exit paths' fees and anchors, the
 host's sweep fees, the blocks each exit took against its minimum and the
 terms' bounds (exit.md 4.3, 4.4) and BOLT's 2,016-block ceiling, the signing
-round's time, the memory of every process, and the signing messages' sizes
+round's time, the memory of every process (each peak, and their sum, checked
+against PROC_HWM_KB a process), and the signing messages' sizes
 against the engine's limits (computed from signing.h's formulas, not taken
 from the wire). THE ONE-PROCESS KEYS ARE TEST KEYS.
 """
+import ast
+import glob
 import json
 import os
 import re
@@ -86,17 +89,99 @@ BOLT_MAX_DELAY = 2016            # BOLT 2: the largest to_self_delay a node acce
 EXIT_B, EXIT_A, EXIT_M_HOST, EXIT_S_SPARE = 3, 6, 8, 144
 # The ramp's gate (owner, 2026-12-09).
 GATE_LOAD, GATE_AVAIL_MB, STOP_AVAIL_MB, GATE_WAIT_S, GATE_TRIES, BATCH = 6.0, 4096, 2048, 120, 5, 8
+# Each node process's peak memory (VmHWM), checked (rev306a L3; the owner's
+# storage checks in the large-factory tests, 2026-12-17): the signing memory
+# tests/node/test_node_sizing.c bounds at 48 MiB (43.65 MB measured under the
+# ladder profile), plus 16 MiB for the rest (a member peaked at 44 MB with
+# 31 MB of signing memory on 2026-12-09). The factory's total is checked
+# against the same bound times its processes.
+PROC_HWM_KB = 64 * 1024
 MB = 1024
 
 
 # ---------------------------------------------------------------- the code's limits
 
-def define(header, name):
-    with open(os.path.join(SRC, header)) as f:
-        m = re.search(r"#define\s+%s\s+(\d+)u?\b" % name, f.read())
-    if not m:
-        raise RuntimeError("%s not found in %s" % (name, header))
-    return int(m.group(1))
+INCLUDE_DIRS = sorted(glob.glob(os.path.join(SRC, "core", "*", "include")))
+_HEADERS = {}
+
+
+def _defines(path):
+    """The object-like macros of header `path` (comments removed, continued lines joined) and the
+    project headers it includes ("gazpacho/..." under a core/*/include folder), cached."""
+    if path not in _HEADERS:
+        with open(path) as f:
+            text = f.read()
+        text = re.sub(r"/\*.*?\*/", " ", text, flags=re.S)
+        text = re.sub(r"//[^\n]*", "", text).replace("\\\n", " ")
+        macros = dict(re.findall(r"^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)(?![\w(])[ \t]*([^\n]*)", text, re.M))
+        includes = []
+        for inc in re.findall(r'^[ \t]*#[ \t]*include[ \t]+["<]([^">]+)[">]', text, re.M):
+            for d in [os.path.dirname(path)] + INCLUDE_DIRS:
+                if os.path.isfile(os.path.join(d, inc)):
+                    includes.append(os.path.join(d, inc))
+                    break
+        _HEADERS[path] = (macros, includes)
+    return _HEADERS[path]
+
+
+def _find_macro(name, path, seen):
+    """The body of macro `name` as header `path` sees it: its own definition, else the first
+    one found through its includes, depth first in include order."""
+    if path in seen:
+        return None
+    seen.add(path)
+    macros, includes = _defines(path)
+    if name in macros:
+        return macros[name].strip()
+    for inc in includes:
+        body = _find_macro(name, inc, seen)
+        if body is not None:
+            return body
+    return None
+
+
+def _c_int(node):
+    """An integer constant expression of the C preprocessor (literals, + - * / % << >>, unary
+    signs, parentheses), with C's division toward zero. Anything else is refused."""
+    if isinstance(node, ast.Expression):
+        return _c_int(node.body)
+    if isinstance(node, ast.Constant) and type(node.value) is int:
+        return node.value
+    if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.UAdd, ast.USub)):
+        v = _c_int(node.operand)
+        return -v if isinstance(node.op, ast.USub) else v
+    if isinstance(node, ast.BinOp):
+        a, b = _c_int(node.left), _c_int(node.right)
+        op = type(node.op)
+        if op in (ast.FloorDiv, ast.Mod):
+            if b == 0:
+                raise RuntimeError("division by zero")
+            q = abs(a) // abs(b) * (1 if (a < 0) == (b < 0) else -1)
+            return q if op is ast.FloorDiv else a - q * b
+        ops = {ast.Add: a + b, ast.Sub: a - b, ast.Mult: a * b}
+        if op in ops:
+            return ops[op]
+        if op in (ast.LShift, ast.RShift) and b >= 0:
+            return a << b if op is ast.LShift else a >> b
+    raise RuntimeError("not an integer constant expression: %s" % ast.dump(node))
+
+
+def define(header, name, _depth=0):
+    """The value of macro `name` as `header` (under SRC) defines it: a number, or an integer
+    expression whose names are followed to their own definitions, through the headers it includes
+    (GZ_SIGN_MAX_PARTICIPANTS is GZ_SIGN_CEIL_PARTICIPANTS, GZ_SIGN_MAX_MEMBERS + 1 in
+    sign_ceiling.h). A name that is not found, or a body that is not integer arithmetic, fails."""
+    if _depth > 32:
+        raise RuntimeError("%s: macros nested too deep in %s" % (name, header))
+    body = _find_macro(name, os.path.join(SRC, header), set())
+    if body is None:
+        raise RuntimeError("%s not found in %s or the headers it includes" % (name, header))
+    expr = re.sub(r"\b0[xX]([0-9a-fA-F]+)[uUlL]*\b", lambda m: str(int(m.group(1), 16)), body)
+    expr = re.sub(r"\b(\d+)[uUlL]*\b", r"\1", expr)
+    expr = re.sub(r"[A-Za-z_]\w*", lambda m: "(%d)" % define(header, m.group(0), _depth + 1), expr)
+    if re.search(r"//|\*\*", expr):
+        raise RuntimeError("%s: unexpected operator in %r" % (name, body))
+    return _c_int(ast.parse(expr.replace("/", "//"), mode="eval"))
 
 
 LIMITS = {
@@ -518,7 +603,17 @@ def program_size(exe, tool, work, rt, n, guard, report):
                             "member_rss_mean": sum(mem[m.name][0] for m in ms.values()) // max(1, len(ms)),
                             "member_rss_max": max(mem[m.name][0] for m in ms.values()),
                             "member_hwm_max": max(mem[m.name][1] for m in ms.values()),
-                            "all_rss_sum": sum(v[0] for v in mem.values())}
+                            "all_rss_sum": sum(v[0] for v in mem.values()),
+                            "all_hwm_sum": sum(v[1] for v in mem.values())}
+        hwm_max = max(v[1] for v in mem.values())
+        print("%s: peak memory per process (kB): %s; largest %d, total %d for %d processes"
+              % (name, " ".join("%s=%d" % (k, v[1]) for k, v in sorted(mem.items())), hwm_max,
+                 rec["memory_kb"]["all_hwm_sum"], len(mem)), flush=True)
+        check(0 < hwm_max <= PROC_HWM_KB and all(v[1] > 0 for v in mem.values()),
+              "%s: every process's peak memory at most %d kB (largest %d kB)" % (name, PROC_HWM_KB, hwm_max))
+        check(rec["memory_kb"]["all_hwm_sum"] <= len(mem) * PROC_HWM_KB,
+              "%s: the factory's %d processes peak at most %d kB together (%d kB)"
+              % (name, len(mem), len(mem) * PROC_HWM_KB, rec["memory_kb"]["all_hwm_sum"]))
         rec["lowest_available_mb"] = guard.low
         if refuse:
             # The finding: where the program refuses. Clean: no funding, the coin unspent, nobody Live.

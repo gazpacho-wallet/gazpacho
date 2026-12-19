@@ -100,7 +100,7 @@ post_lock = threading.Lock()
 # Package endpoint (POST /<persona>/txs/package): honest2 has one, as Esplora
 # over Bitcoin Core 28 or later does; every other persona answers 404. It
 # accepts exactly [transaction A, its spender] and answers what Esplora
-# passes on from submitpackage; a body that is not JSON gets Esplora's 400.
+# (electrs) writes from submitpackage, absent fields null; a body that is not JSON gets Esplora's 400.
 # Two servers that answer 400 whatever the path, as a web framework can that
 # reads the body before it routes: parsefirst refuses a body that is not
 # JSON on every path, refuseall refuses every POST. Neither has a package
@@ -123,7 +123,10 @@ def package_answer(persona, body):
         return 400, b"submitpackage RPC error: Array must contain between 2 and 25 transactions."
     if txs != PACKAGE_PAIR:
         return 400, b"unexpected package"
-    results = {t: {"txid": t, "vsize": 61} for t in (TX_A, TX_SP)}
+    # as the real servers' electrs writes it: absent fields null (tests/data/README.md)
+    results = {t: {"txid": t, "other-wtxid": None, "vsize": 61,
+                   "fees": {"base": 2.4e-6, "effective-feerate": 1.412e-5, "effective-includes": [t]},
+                   "error": None} for t in (TX_A, TX_SP)}
     return 200, json.dumps({"package_msg": "success", "tx-results": results,
                             "replaced-transactions": []}).encode()
 

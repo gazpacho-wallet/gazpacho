@@ -20,9 +20,9 @@ An "inventory" in this note (the table in section 3) is a design and audit list 
 | D4 | `gz_key_port_t.secret`, `host_secret` (PR #52), the slot's `gate_secret` (PR #52), `gz_sign_config_t.factory_secret` and `contribution_secret`, `gz_node_crypto_t.sign`, `gz_lobby_crypto_t.sign(msg32)`, `gzp_net_sign` and `gzp_net_sign_host` (PR #53) all go (section 4). |
 | D5 | The wallet port of PR #56 signs by plan txid, never by bytes. The master key never leaves the signer (section 6). |
 | D6 | Two CI checks: no signing symbol outside `signer/`, and no unregistered tag (section 7). Each signer check has a named mutation (section 8). |
-| D7 | Slice 1: a library in the same process. 1.0.0: the same library inside a separate signer process with capability masks and seccomp, like Core Lightning's `hsmd` (section 10). |
+| D7 | Slice 1: a library in the same process. The first milestone: the same library inside a separate signer process with capability masks and seccomp, like Core Lightning's `hsmd` (section 10). |
 | D8 | Open: whether to split the host factory key (O2, section 11). |
-| D9 | Slice 1's `round_open` re-checks scripts, amounts, C6 and C10, but not the full C1 rebuild, which moves into the signer at 1.0.0 (section 10); this departs from the research recommendation, which put the C1 rebuild inside `round_open`, and is pending the owner. Slice 1 holds no balance. |
+| D9 | Slice 1's `round_open` re-checks scripts, amounts, C6 and C10, but not the full C1 rebuild, which moves into the signer at the first milestone (section 10); this departs from the research recommendation, which put the C1 rebuild inside `round_open`, and is pending the owner. Slice 1 holds no balance. |
 
 ## 2. The library and its operations
 
@@ -124,7 +124,7 @@ The signer computes `msg_hash = TH("gazpacho/msg", protocol ‖ kind ‖ scope �
 
 `fresh` must be 1: every signature draws `aux_rand` from the random port. There is no deterministic exception (decision K20, 2026-11-18). The messages the engine rebuilds today, the host's `round_tier_result` and `round_abort` (`signing.c`, `sign_digest`, which signs them with 32 zero bytes so that a rebuilt message has the same bytes), are instead signed once: the engine saves the signed bytes when it first sends them and resends those bytes, never a new signature, in the same way as PR #59 keeps the saved binding with `seat_key` (field 10). `fresh` = 0 exists only in the test library `gazpacho_signer_vectors` (`GZ_SG_VECTORS`), so that test vectors compare byte for byte; the production signer refuses it for every kind (`GZ_SG_E_KIND`). `signing.c` changes in S4, after PR #52 merges.
 
-The signer does not decode the records of every kind in Slice 1. These signatures move no coins. What they could be misused for is a cross-context signature, and the tag, the kind check and the key check close that. Decoding moves into the signer process at 1.0.0 for the kinds that commit a party (section 10).
+The signer does not decode the records of every kind in Slice 1. These signatures move no coins. What they could be misused for is a cross-context signature, and the tag, the kind check and the key check close that. Decoding moves into the signer process at the first milestone for the kinds that commit a party (section 10).
 
 **`gz_sg_sign_terms(sg, const uint8_t *outer, size_t olen, const uint8_t *current, size_t clen, uint8_t outer_sig[64], uint8_t current_sig[64])`** (host)
 
@@ -406,7 +406,7 @@ typedef struct {
 } gz_signer_port_t;
 ```
 
-The program implements it by calling `gz_sg_*` directly (Slice 1) or by sending a typed request to the signer process (1.0.0). The simulator implements it over a test signer in its world (`sim/`), so the existing multi-process and simulated tests keep their shape.
+The program implements it by calling `gz_sg_*` directly (Slice 1) or by sending a typed request to the signer process (the first milestone). The simulator implements it over a test signer in its world (`sim/`), so the existing multi-process and simulated tests keep their shape.
 
 The engine keeps its own bookkeeping (`have_nonce`, `secnonce_serial`, `S2_ONE_NONCE`, `S2_ONE_PARTIAL`, the wipes on cancel and restart). The signer enforces the same rules independently. Two layers that must both fail before a nonce is reused.
 
@@ -599,7 +599,9 @@ Each step is one PR, and each ends with the existing multi-process tests green (
 
 What can slip without harm: S1 can land any time. S5 can go before or after S4 as described. S6 can go before S4 only if it keeps `bind_by_factory` out of the generic hook, which it does by deleting it.
 
-## 10. 1.0.0: a separate signer process
+## 10. The first milestone: a separate signer process
+
+**2026-12-12:** the design of this step is `docs/notes/signer-process.md` (Track S, S1). Where it differs from this sketch (two sockets, a fixed-layout codec, no `mlockall`, the passphrase through the program), that note's decisions D-s1design-3 to D-s1design-6 apply.
 
 The library of section 2 runs inside its own process, started by the program, in the same way the KDF helper runs today (`--gz-kdf-helper` in `sc_kdf.c`).
 
@@ -629,7 +631,7 @@ The library of section 2 runs inside its own process, started by the program, in
   - Record decoding for the kinds that commit a party: `join`, `ready`, `round_nonces`, `round_partial_sigs`, `round_ack`, `terms_offer`, `start`, `round_propose`, `round_complete`.
   - The typed timeout sweep (`host_sweep`, 2.3) is built in Slice 1.5 in the library; with exits, the exit and penalty operations, each with a destination allowlist (the wallet's own scripts) and a fee range, as VLS's `policy-sweep-destination-allowlisted` and `policy-sweep-fee-range` do.
 
-The operations do not change between Slice 1 and 1.0.0. The process step changes the transport and adds the checks above, nothing in the meaning.
+The operations do not change between Slice 1 and the first milestone. The process step changes the transport and adds the checks above, nothing in the meaning.
 
 ## 11. Open point O2: split the host factory key?
 
@@ -649,14 +651,15 @@ The question is whether the host should use one key for its MuSig2 partials and 
 - **More keys.** More to derive, journal (`key_index` pairs become triples on the host) and restore. BD1's "one pair per seat" grows a third key on the host seat.
 - **Less needed after this design.** After S4 and S6 the host factory key signs only MuSig2 partials over the signer's own sighashes. With option (c) no single-key BIP 340 signature is made with it. The residual risk is a bug inside `round_open` or `partial` that lets a caller choose the sighash, and the mutants `round-sighash-own` and `sighash-default` exist to catch exactly that.
 
-**Not decided.** If it is done, it should be decided before the 1.0.0 vectors freeze, together with the tag rename, so that signed bytes change once. Until then the table of 3.1 forbids any script-path signature by the host factory key, and the future timeout-sweep operation is the only one that may make one.
+**Not decided.** If it is done, it should be decided before the first-milestone vectors freeze, together with the tag rename, so that signed bytes change once. Until then the table of 3.1 forbids any script-path signature by the host factory key, and the future timeout-sweep operation is the only one that may make one.
 
 ## 12. Changes
 
 - Draft 1 (2026-11-18): first draft, from the approved research recommendation.
 - Draft 1, correction (2026-11-18): the spend-back's fee cap (2.3, `fund_spend_back` check 3) admits the whole fee ladder; "ceiling × vsize" refused level 2 (review B of #56, M-3).
-- Draft 1, review fixes (2026-11-18, review of #59 to #63): kind table matches the specification's signed kinds (M1); the tag check skips `#include` paths and an allow list, and accepts states beginning "Specified" or "Reserved" (M2); BD1 is the host engine extended to every seat ever held (M3); the factory key's "Never" rests on K10 and CH-OP-1 and excepts O2's timeout sweep (M4); D9, the C1 rebuild at 1.0.0, pending the owner (M5); `sign_binding` once per seat, its bytes saved in `seat_key` field 10 (#59 H1); the parity check dropped (L1); key paths cited from `docs/notes/keys.md` (L2); `GZ_SG_E_SEAT_KEY` at a ready (L3); no local file cited (L4); `gazpacho/test-funding` from #52 (L5); the penalty operation's epoch exception (L6). The binding rules are named BD1 to BD6 (formerly K1-1 to K1-6), as in #59.
+- Draft 1, review fixes (2026-11-18, review of #59 to #63): kind table matches the specification's signed kinds (M1); the tag check skips `#include` paths and an allow list, and accepts states beginning "Specified" or "Reserved" (M2); BD1 is the host engine extended to every seat ever held (M3); the factory key's "Never" rests on K10 and CH-OP-1 and excepts O2's timeout sweep (M4); D9, the C1 rebuild at the first milestone, pending the owner (M5); `sign_binding` once per seat, its bytes saved in `seat_key` field 10 (#59 H1); the parity check dropped (L1); key paths cited from `docs/notes/keys.md` (L2); `GZ_SG_E_SEAT_KEY` at a ready (L3); no local file cited (L4); `gazpacho/test-funding` from #52 (L5); the penalty operation's epoch exception (L6). The binding rules are named BD1 to BD6 (formerly K1-1 to K1-6), as in #59.
 - Draft 1, decision K20 (2026-11-18): no deterministic signing. `sign_envelope` always draws fresh `aux_rand`; the host's rebuilt `round_tier_result` and `round_abort` are saved once signed and resent (2.3, 3.2, 8, 9 S4).
 - Draft 1, review A of #71 (2026-11-24): the spend-back cap fails closed and its ceiling is the signer's own `max_feerate`, never a request's (2.3).
 - Slice 1.5, P5 (2026-12-06): the typed operation `host_sweep` with its ten checks, the per-scope index pin and the fallback D38 (2.3); refusal codes (2.4); the host factory key's script-path exception (3.1); one mutant per check (8). INTERIM: removed or re-decided at the #508 re-import. Not itself reviewed.
 - Slice 1.5, P5 build step 2 (2026-12-07, built on tentative owner decisions; to be compared with the owner's final answers): `host_sweep` built in `signer/sweep.c` with D38's fallback (`reported_mark`), the stand-in hold `gz_sg_sweep_hold` (the signer's own rebuild of the complete tree from the factory's terms, after review A of #155) and `gz_sg_sweep_pin` until S4, `GZ_SG_E_NOT_YET` while no tree is held, the signer's `sweep_index_cap`, the signer's `sweep_ceiling` setting, the ceiling rounded up on the sweep's size, the mutants of section 8 and the hold's own (`signer/tests/mutants.txt`), and a regtest run of the signer's sweeps (`signer/tests/sweep_regtest.py`). Not itself reviewed.
+- 2026-12-12: section 10 points to `docs/notes/signer-process.md`, the design of the separate signer process (Track S, S1).

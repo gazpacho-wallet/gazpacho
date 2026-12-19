@@ -24,6 +24,9 @@
  * Every call into another engine from here is nested as in signslot.c: the
  * callee's actions are its own, and no engine is entered from its own hook. */
 #include "internal.h"
+#ifdef GZ_TEST_KINDS
+#include "gazpacho/test_engine.h"
+#endif
 #include <string.h>
 
 /* A funding transaction the signing engine takes is one the funding engine follows (review B of #137, L2). */
@@ -112,7 +115,10 @@ const gz_sign_round_t *gz_fd_round(const gz_node_t *c, const uint8_t *round_id, 
     return NULL;
 }
 
-/* A state gz_sign_resolve takes an end in (signing.c): Complete, Unfinished, Abandoned. */
+/* A state gz_sign_resolve takes an end in (signing.c): Complete, Unfinished, Abandoned. The two lookups
+ * below never take a cooperative close's round (purpose 4): it shares the funding outpoint and the lobby
+ * with its factory's creation round, and ends only by the chain, through closeslot.c (Closed or Dead), never
+ * by a funding report (close.md 2, R2; revclose1 L1). The engine holds no purpose but 1 and 4. */
 static int fd_resolvable(uint8_t state)
 {
     return state == GZ_SIGN_ROUND_COMPLETE || state == GZ_SIGN_ROUND_UNFINISHED || state == GZ_SIGN_ROUND_ABANDONED;
@@ -129,6 +135,7 @@ const gz_sign_round_t *gz_fd_round_of_funding(const gz_node_t *c, const uint8_t 
     for (size_t i = 0; i < GZ_SIGN_MAX_ROUNDS; i++) {
         const gz_sign_round_t *r = &c->sign->rounds[i];
         if (!fd_resolvable(r->state) || memcmp(r->def.outer_digest, scope, 32) != 0) continue;   /* RULE-NODE:REPORT_RESOLVABLE */
+        if (r->def.purpose == GZ_SIGN_PURPOSE_CLOSE) continue;      /* RULE-NODE:REPORT_NOT_CLOSE: a close ends by the chain */
         if (memcmp(r->def.funding_txid, op->txid, 32) == 0 && r->def.funding_vout == op->vout) return r;   /* RULE-NODE:REPORT_BY_OUTPOINT */
     }
     return NULL;
@@ -149,6 +156,7 @@ const uint8_t *gz_fd_exposed_of_funding(const gz_node_t *c, const uint8_t scope[
     for (size_t i = 0; i < c->sign->n_exposures; i++) {
         const gz_sign_exposed_t *x = &c->sign->exposed[i];
         if (!fd_resolvable(x->state) || (x->has_scope && memcmp(x->scope, scope, 32) != 0)) continue;   /* held (Free): by its slot */
+        if (x->purpose == GZ_SIGN_PURPOSE_CLOSE) continue;         /* RULE-NODE:REPORT_NOT_CLOSE_EXPOSED */
         if (memcmp(c->sign->exposures[i].funding.txid, op->txid, 32) == 0 && c->sign->exposures[i].funding.vout == op->vout)
             return x->round_id;
     }
@@ -206,7 +214,7 @@ int gz_fd_h1(gz_node_t *c, const gz_sign_outcome_t *o)
     memset(&in, 0, sizeof in);
     memcpy(in.scope, o->scope, 32);
     in.n_members = (size_t)r->def.n_participants - 1;
-    for (size_t j = 0; j < in.n_members; j++) acked[j] = (uint8_t)((r->acked >> (j + 1)) & 1u);
+    for (size_t j = 0; j < in.n_members; j++) acked[j] = (uint8_t)gz_pset_has(&r->acked, (unsigned)(j + 1));
     in.acked = acked;
     in.n_nodes = r->def.n_items;
     for (size_t i = 0; i < in.n_nodes; i++) ok[i] = r->have_final[i] ? 1 : 0;
@@ -290,6 +298,12 @@ static const char *fd_acked_of(gz_node_t *c, const gz_sign_round_t *r, gz_fund_a
     in->deadline_blocks = 36;   /* Slice 1 (terms.md; safety-rule.md 12) */
     memcpy(in->tree_digest, r->def.tree_digest, 32);   /* the tree acked: one factory per outpoint and tree (round 4) */
     in->has_tree = 1;
+    {   /* C4: the zero-balance gate's profile of the held set, derived at the ack and saved at Live
+         * (tree_profile); UNKNOWN saves none. Every later credit derives it again (gz_c_zb_credit). */
+        gz_tree_profile_t p = GZ_PROFILE_UNKNOWN;
+        (void)gz_c_zb_credit(c, in->scope, &in->funding, 0, 0, &p);
+        in->profile = (p == GZ_PROFILE_INTERIM || p == GZ_PROFILE_DESIGN2) ? (uint8_t)p : 0;
+    }
     return NULL;
 }
 
@@ -830,11 +844,118 @@ static gz_status_t fd_not_live(gz_node_t *c, const gz_fund_report_t *rep, gz_act
     return gz_view_attention_not_live(c, id, fd_slot(c, rep->scope), rep->funding.txid, rep->why, out);   /* RULE-NODE:NOT_LIVE_TOLD */
 }
 
+/* ---- the live-funding guard's reports (spec/exit.md C-9; register row 232) ---------------------------------- */
+
+int gz_fd_payments_stopped(const gz_node_t *c, const uint8_t scope[32])
+{
+    int g;
+    if (!c->fund_on || !c->fund || !scope) return 0;
+    g = gz_fund_guard_state(c->fund, scope, NULL);
+    return g == GZ_FUND_G_REORGED || g == GZ_FUND_G_VOID || g == GZ_FUND_G_UNGUARDED;  /* RULE-NODE:GUARD_STOPS_PAY */
+}
+
+/* After a start, a Live factory's guard has not yet heard from the chain this incarnation: the person's own
+ * payments wait for that first answer (the credit gate does not, so a slow chain source never fails a channel;
+ * D-c9reorg-11). */
+int gz_fd_payments_unsure(const gz_node_t *c, const uint8_t scope[32])
+{
+    if (!c->fund_on || !c->fund || !scope) return 0;
+    return !gz_fund_guard_answered(c->fund, scope);                                     /* RULE-NODE:GUARD_UNSURE_WAITS */
+}
+
+int gz_fd_funding_void(const gz_node_t *c, const uint8_t scope[32])
+{
+    if (!c->fund_on || !c->fund || !scope) return 0;
+    return gz_fund_guard_state(c->fund, scope, NULL) == GZ_FUND_G_VOID;
+}
+
+/* The guard's `lost` hook: what this side holds in the factory's channels (a member's balances; a host is owed
+ * nothing by its own void factory). */
+static uint64_t fd_lost(void *ctx, const uint8_t scope[32])
+{
+    gz_node_t *c = ctx;
+    return c->cfg.host ? 0 : gz_chp_member_held(c, scope);
+}
+
+static gz_status_t fd_void_call(gz_node_t *c, void *a, gz_action_list_t *out)
+{
+    return gz_xs_end_void(c, (const uint8_t *)a, out);
+}
+
+/* REORGANISED: payments stop (chanpart.c asks gz_fd_payments_stopped), a line and the person's funding_reorganised.
+ * BURIED AGAIN: payments may run, the item withdrawn. VOID: a line with the amount lost, funding_double_spent (the
+ * reorganised item withdrawn), and the factory's exit engine ended void_funding. */
+static gz_status_t fd_guard_report(gz_node_t *c, const gz_fund_report_t *rep, gz_action_list_t *out)
+{
+    char fr[24], ds[24];
+    gz_status_t st;
+    const slot_t *s = fd_slot(c, rep->scope);
+    fd_att_id(fr, "att_fr_", rep->funding.txid);
+    fd_att_id(ds, "att_ds_", rep->funding.txid);
+    if ((st = fd_line(c, out, "fund-report", rep->scope, " kind=", (uint64_t)rep->kind)) != GZ_OK) return st;
+    if (rep->kind == GZ_FUND_R_REORGED) {
+        if ((st = fd_line(c, out, "funding-reorganised payments=stopped", rep->scope, " height=", rep->height)) != GZ_OK)
+            return st;
+        return gz_view_attention_funding(c, fr, GZ_ATT_FUNDING_REORGANISED, s, rep->funding.txid, 0, 0, out);
+    }
+    if (rep->kind == GZ_FUND_R_REBURIED) {
+        if ((st = fd_line(c, out, "funding-buried-again payments=resumed", rep->scope, " height=", rep->height)) != GZ_OK)
+            return st;
+        return gz_view_attention_funding(c, fr, GZ_ATT_FUNDING_REORGANISED, s, rep->funding.txid, 0, 1, out);
+    }
+    if ((st = fd_line(c, out, "void_funding funding_double_spent", rep->scope, " lost=", rep->lost)) != GZ_OK) return st;
+    if ((st = gz_view_attention_funding(c, fr, GZ_ATT_FUNDING_REORGANISED, s, rep->funding.txid, 0, 1, out)) != GZ_OK ||
+        (st = gz_view_attention_funding(c, ds, GZ_ATT_FUNDING_DOUBLE_SPENT, s, rep->funding.txid, rep->lost, 0, out)) != GZ_OK)
+        return st;
+    if (!gz_xs_on(c)) return fd_line(c, out, "void-no-exit-engine", rep->scope, NULL, 0);
+    return fd_nested(c, ENG_EXIT, fd_void_call, (void *)rep->scope, out);
+}
+
+/* At every start: the guard's items again, from its entries read back (a restart never hides them). */
+gz_status_t gz_fd_guard_view(gz_node_t *c, gz_action_list_t *out)
+{
+    gz_status_t st;
+    char id[24];
+    if (!c->fund_on) return GZ_OK;
+    for (size_t i = 0; i < GZ_FUND_MAX_GUARDED; i++) {
+        const gz_fund_guard_t *g = &c->fund->guard[i];
+        if (!g->used || (g->state != GZ_FUND_G_REORGED && g->state != GZ_FUND_G_VOID)) continue;
+        fd_att_id(id, g->state == GZ_FUND_G_VOID ? "att_ds_" : "att_fr_", g->funding.txid);
+        st = gz_view_attention_funding(c, id, g->state == GZ_FUND_G_VOID ? GZ_ATT_FUNDING_DOUBLE_SPENT : GZ_ATT_FUNDING_REORGANISED,
+                                       fd_slot(c, g->scope), g->funding.txid, g->lost, 0, out);   /* RULE-NODE:GUARD_VIEW_KEPT */
+        if (st != GZ_OK) return st;
+    }
+    for (size_t i = 0; i < GZ_FUND_MAX_STOPPED; i++) {   /* the VOID and UNGUARDED factories outside the table */
+        const gz_fund_stopped_t *t = &c->fund->stopped[i];
+        if (!t->used) continue;
+        fd_att_id(id, t->state == GZ_FUND_G_VOID ? "att_ds_" : "att_fu_", t->funding.txid);
+        st = gz_view_attention_funding(c, id, t->state == GZ_FUND_G_VOID ? GZ_ATT_FUNDING_DOUBLE_SPENT : GZ_ATT_FUNDING_UNGUARDED,
+                                       fd_slot(c, t->scope), t->funding.txid, t->lost, 0, out);   /* RULE-NODE:STOPPED_VIEW_KEPT */
+        if (st != GZ_OK) return st;
+    }
+    return GZ_OK;
+}
+
+/* At a start, one per tip: a VOID factory whose exit engine is still armed (a crash between the guard's VOID record
+ * and the exit engine's exit_ended, which are separate batches; revcrb M-1) is ended void_funding now. Ending is
+ * idempotent; the scan stops when none is left. */
+static gz_status_t fd_void_rescan(gz_node_t *c, gz_action_list_t *out)
+{
+    uint8_t scope[32];
+    for (size_t i = 0; gz_fund_guard_void_at(c->fund, i, scope); i++)
+        if (gz_xs_void_pending(c, scope))
+            return fd_nested(c, ENG_EXIT, fd_void_call, scope, out);                    /* RULE-NODE:VOID_REENDED_AT_START */
+    c->fd_void_scan = 0;
+    return GZ_OK;
+}
+
 static gz_status_t fd_report(void *ctx, const gz_fund_report_t *rep, gz_action_list_t *out)
 {
     gz_node_t *c = ctx;
     fd_report_arg_t a;
     gz_status_t st;
+    if (rep->kind == GZ_FUND_R_REORGED || rep->kind == GZ_FUND_R_REBURIED || rep->kind == GZ_FUND_R_VOID)
+        return fd_guard_report(c, rep, out);
     uint8_t idbuf[32];
     int have = gz_fd_report_round(c, rep, idbuf);   /* a copy: resolving can move the exposure entries */
     memset(&a, 0, sizeof a);
@@ -869,6 +990,15 @@ static gz_status_t fd_report(void *ctx, const gz_fund_report_t *rep, gz_action_l
         if ((st = fd_nested(c, ENG_EXIT, fd_exit_call, &a, out)) != GZ_OK) return st;
     }
     if (!c->cfg.host && rep->kind == GZ_FUND_R_NOT_LIVE && (st = fd_not_live(c, rep, out)) != GZ_OK) return st;
+    if ((rep->kind == GZ_FUND_R_LIVE || rep->kind == GZ_FUND_R_FUNDED_LATE) &&
+        gz_fund_guard_state(c->fund, rep->scope, NULL) == GZ_FUND_G_UNGUARDED) {        /* RULE-NODE:UNGUARDED_TOLD */
+        char fu[24];
+        fd_att_id(fu, "att_fu_", rep->funding.txid);
+        if ((st = fd_line(c, out, "funding-unguarded payments=stopped", rep->scope, NULL, 0)) != GZ_OK ||
+            (st = gz_view_attention_funding(c, fu, GZ_ATT_FUNDING_UNGUARDED, a.slot >= 0 ? &c->slots[a.slot] : NULL,
+                                            rep->funding.txid, 0, 0, out)) != GZ_OK)
+            return st;
+    }
     if (!c->cfg.host && c->sign_on && (st = fd_attention_sweep(c, out)) != GZ_OK) return st;   /* its alert, if it had one */
     /* Live, on time or (a member's) late with its seat open (C11): the lobby goes Active */
     if ((rep->kind == GZ_FUND_R_LIVE || (!c->cfg.host && rep->kind == GZ_FUND_R_FUNDED_LATE)) && a.slot >= 0)
@@ -967,11 +1097,59 @@ static gz_status_t fd_follow_exposures(gz_node_t *c, gz_action_list_t *out)
     return GZ_OK;
 }
 
+#ifdef GZ_TEST_KINDS
+/* GZ_TE_CMD_FUND_ACKED (test builds only): a member's acked factory given to the funding engine as the round's
+ * Complete outcome gives it (gz_fund_member_acked), so that a program test without a real round can bring a factory
+ * Live through the chain reports and the live-funding guard (spec/exit.md C-9). 12 scope (32), 14 the funding
+ * transaction without witnesses, 16 vout (u32), 18 amount (u64), 20 the script (34). The ack tip is the node's tip,
+ * the exit constants signet's, the whole tree held, an end height far away. 400 when the engine would not take it. */
+static gz_status_t fd_test_acked(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
+{
+    gz_fund_acked_in_t in;
+    gz_bytes_t sc, tx, vo, am, sp;
+    if (c->cfg.host || !c->tip || gz_rec_find(cmd, 12, &sc) != 1 || sc.len != 32 || gz_rec_find(cmd, 14, &tx) != 1 ||
+        tx.len == 0 || tx.len > GZ_FUND_MAX_TX || gz_rec_find(cmd, 16, &vo) != 1 || vo.len != 4 ||
+        gz_rec_find(cmd, 18, &am) != 1 || am.len != 8 || gz_rec_find(cmd, 20, &sp) != 1 || sp.len != 34)
+        return np_command_result(out, cmd, 400, "bad_value");
+    memset(&in, 0, sizeof in);
+    memcpy(in.scope, sc.data, 32);
+    in.funding_tx = tx.data;
+    in.funding_tx_len = tx.len;
+    gz_tx_txid(tx.data, tx.len, in.funding.txid);
+    in.funding.vout = gz_get_u32(vo.data);
+    in.amount = gz_get_u64(am.data);
+    memcpy(in.script, sp.data, 34);
+    in.ack_tip = c->tip;
+    in.end_height = c->tip + 100000u;
+    in.own_depth = 1;
+    in.whole_tree = 1;
+    in.exit = gz_exit_signet();
+    in.deadline_blocks = 36;
+    memset(in.tree_digest, 0x7e, 32);
+    in.has_tree = 1;
+    if (!gz_fund_member_would_take(c->fund, &in)) return np_command_result(out, cmd, 400, "not_taken");
+    gz_status_t st = gz_fund_member_acked(c->fund, &in, out);
+    if (st != GZ_OK) return st;
+    return np_command_result(out, cmd, 200, NULL);
+}
+#endif
+
 static gz_status_t fd_ops_handle(void *e, const gz_event_t *ev, gz_action_list_t *out)
 {
     gz_node_t *c = e;
     gz_status_t st;
     int given = 0;
+#ifdef GZ_TEST_KINDS
+    if (ev->kind == GZ_EVENT_USER_COMMAND) {
+        gz_bytes_t v;
+        if (gz_rec_find(ev->u.user.bytes, GZ_CMD_REC_COMMAND, &v) == 1 && v.len == 2 &&
+            gz_get_u16(v.data) == GZ_TE_CMD_FUND_ACKED)
+            return fd_test_acked(c, ev->u.user.bytes, out);
+    }
+#endif
+    if (c->fd_void_scan && ev->kind == GZ_EVENT_CHAIN && ev->u.chain.kind == GZ_CHAIN_NEW_TIP &&
+        (st = fd_void_rescan(c, out)) != GZ_OK)
+        return st;
     if (!c->cfg.host && c->sign_on && ev->kind == GZ_EVENT_CHAIN && ev->u.chain.kind == GZ_CHAIN_NEW_TIP) {
         if ((st = fd_acked_after_start(c, out, &given)) != GZ_OK) return st;
         if (!given && (st = fd_follow_exposures(c, out)) != GZ_OK) return st;   /* one change per tip */
@@ -1026,9 +1204,11 @@ gz_status_t gz_fd_init(gz_node_t *c)
     fc.hooks.ctx = c;
     fc.hooks.report = fd_report;
     fc.hooks.seat_open = fd_seat_open;
+    fc.hooks.lost = fd_lost;
     if (gz_fund_init(c->fund, &fc, &c->ports) != GZ_OK) return GZ_ERR_ARGUMENT;
     gz_fund_member_set_drop_needed(c->fund, gz_fd_drop_needed, c);   /* before the load: the drops cache (round 6) */
     c->fund_on = 1;
     gz_fd_acked_arm(c);   /* each start: fd_acked_after_start */
+    c->fd_void_scan = 1;  /* each start: fd_void_rescan */
     return GZ_OK;
 }

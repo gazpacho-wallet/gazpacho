@@ -5,9 +5,9 @@ Kept current. Rewritten 2026-11-12 after the gap review; the owner's answers to 
 What was removed, because it is answered:
 
 - The threat model, the host terms record and the message specification now exist (`THREAT-MODEL.md`, `spec/terms.md`, `spec/messages.md`). The two first specifications have had three reviews and a confirmation (`reviews/README.md`).
-- Timed levels in 1.0.0 (old O1): none. 1.0.0 trees are advanceless (owner decision 9, `ux/decisions.md`).
-- The on-chain reserve against timed levels (old O2): not needed, since there are no timed levels in 1.0.0.
-- Seat cost (old O5): free in 1.0.0, then a proof, then per-lobby options (owner decision 10).
+- Timed levels in the first milestone (old O1): none. The first-milestone trees are advanceless (owner decision 9, `ux/decisions.md`).
+- The on-chain reserve against timed levels (old O2): not needed, since there are no timed levels in the first milestone.
+- Seat cost (old O5): free in the first milestone, then a proof, then per-lobby options (owner decision 10).
 - The precise safety rule and the signing round specification (old 5 and 6): `spec/safety-rule.md` and `spec/signing-round.md`.
 - Raising the 256-member limit (old 5c): SuperScalar accepted it; it is tracked in `handoff/README.md`.
 
@@ -22,7 +22,7 @@ Numbering is new. A document citing an old number ("item 18", "O1") means the li
 | 1 | Keep the end-date payout and the friendly close out of Slice 1 (A1, A2) | **A**: leave both out | **Yes** | The owner's notes: add them later and get them right, learning from SuperScalar's work; test every deferred feature end to end in a **Slice 1.5**; research every path a factory can take (cooperative, unilateral, timeout, payout, host vanishes, member vanishes, and more) and what SuperScalar's tooling tracks, before proceeding. The Slice 1.5 list is not written yet |
 | 2 | The timing numbers for the test factory (A3 to A8) | **A**: accept the proposed set | **Yes**, for Slice 1 | Mainnet numbers get their own decision |
 | 3 | A member's starting limits (W1) | **A**: the small-lobby values | **Yes** | Not yet written into `spec/terms.md` |
-| 4 | Which fees a host may charge in 1.0.0 (A9) | **A**: a per-payment fee plus an optional flat joining fee | **Yes**, as the direction | The owner wants every option researched: from a payment to the host up to the host taking all the channel fees it sets, possibly limited by the rule sets; a default where the host takes all channel fees or splits a share with the member whose coins were used; SuperScalar's modes and splits; what our rules can enforce, and how; Soup. The fee-models research is not written yet |
+| 4 | Which fees a host may charge in the first milestone (A9) | **A**: a per-payment fee plus an optional flat joining fee | **Yes**, as the direction | The owner wants every option researched: from a payment to the host up to the host taking all the channel fees it sets, possibly limited by the rule sets; a default where the host takes all channel fees or splits a share with the member whose coins were used; SuperScalar's modes and splits; what our rules can enforce, and how; Soup. The fee-models research is not written yet |
 | 5 | The key path for each factory (W2) | No answer; the owner leans to **A** (a branch of its own in the standard key tree) and asked why it is an issue | **No** | Explained in chat; work proceeds with A unless the owner objects. Still needs the owner's yes after the review of the written recipe |
 | 6 | Files unencrypted on test networks | **B**: encrypt from the start | **Yes** | Owner decision 13; `spec/storage-encryption.md`. The cryptography choices themselves still await the owner (`DECISIONS-WITHOUT-OWNER.md`) |
 | 7 | How the wallet's screens are opened | **A**, plus one optional extra port for a tunnel | **Yes** | The owner's note: sign-in should be like any professional wallet, such as Sparrow; so sign-in became the wallet passphrase (owner decision 14). Ports 39735 and 39736 |
@@ -35,14 +35,22 @@ Recorded in full as decision 16 in `ux/decisions.md`. In short:
 
 - Host funding is automatic and on by default once H1 passes. Before real money it becomes a setting that still defaults to automatic.
 - Several lobbies at once per wallet from Slice 1. This replaces Q8's answer above. Every lobby record carries a lobby field; the composite node design is PR 37.
-- Host accountability in 1.0.0: signed seat receipts, the signer-choice rule in the outer terms, signed removals with a reason, signed lobby-wide counts without identities. Proofs on Nostr later, from fresh keys, after the lobby ends.
-- Member signing modes A to D. Understudies in 1.0.0. A UI/UX review pass after 1.0.0. A privacy roadmap from Slice 1 to later releases.
+- Host accountability in the first milestone: signed seat receipts, the signer-choice rule in the outer terms, signed removals with a reason, signed lobby-wide counts without identities. Proofs on Nostr later, from fresh keys, after the lobby ends.
+- Member signing modes A to D. Understudies in the first milestone. A UI/UX review pass after the first milestone. A privacy roadmap from Slice 1 to later releases.
 
 Still for the owner to confirm:
 
 - **The proposed timing defaults:** a 60 s ready window, 60 s per step, a 10-minute signing budget.
 
-Confirmed the same day: mode C is the default signing mode; members and hosts can still choose A or B. Mode D, watchtower services, is the fourth way to take part (variants D1 to D4, `ux/decisions.md` 16d), scheduled after 1.2.0. The watchtower research then set the order (D2, then D1; D3 off by default; D4 never offered) and six 1.0.0 requirements so D is not blocked later (`ux/decisions.md` 16h).
+Confirmed the same day: mode C is the default signing mode; members and hosts can still choose A or B. Mode D, watchtower services, is the fourth way to take part (variants D1 to D4, `ux/decisions.md` 16d), scheduled after 1.0. The watchtower research then set the order (D2, then D1; D3 off by default; D4 never offered) and six first-milestone requirements so D is not blocked later (`ux/decisions.md` 16h).
+
+## 0b. OD-16 answered (2026-12-13)
+
+**OD-16, the exit-fee provision for one-member leaves under spare rule 1: answered (b)** by the owner on 2026-12-13 ("start with b, put the spare language on the roadmap and document why it is an important feature"). No host reserve by default (the leaf keeps only the 799-sat minimum spare); the member's exit cost shown before joining; an optional member join setting, `require_host_reserve`, requires a host reserve (2,337 sat at the 10 sat/vB planning rate). As specified (not owner-decided, fix round 1 of #249): the reserve is per leaf, the same at any member count; the whole-factory figure, which grows with the member count (2,337 / 9,933 / 27,389 sat at 4 / 23 / 64 members, 10 sat/vB), is shown at join and not reserved; the member declares it in `join` and the host refuses one above half the channel there, before signing. If the owner prefers the whole-factory sizing, D-sparedoc-10 in `docs/design-2026-12/SPARE-LIQUIDITY.md` is the place. Options (d) and (d′) are dropped. This also answers `docs/design-2026-12/DESIGN-2-BUILD.md` question 6 (D2B-21) and `spec/channel.md` CN-D18.
+- The design and the reasons: `docs/design-2026-12/SPARE-LIQUIDITY.md`.
+- The rule and its tests: `spec/terms.md` 4.2a "OD-16 decided", tests 33 to 39.
+- The roadmap: `docs/SLICES.md` "The spare".
+- Still open beside it: OD-11 (the assisted account closure, after 1.0 unless the owner pulls it in), OD-40 (coverage in place of #215's invariant before any K > 1 sale), and the leaf release (b′) as a spec to write.
 
 ## 1. Awaiting the owner's yes
 
@@ -58,7 +66,7 @@ Values that a specification or design document marks **proposed, owner to confir
 | A6 | Unfinished deadline: one signing budget after the member's partial signatures | `spec/safety-rule.md` section 12 (5); `spec/signing-round.md` section 15 (4); `spec/journal.md` open point 6 | **Decided** for Slice 1 (Q2) |
 | A7 | Confirmation allowance 6 blocks per transaction plus a 6-block margin, for Slice 1's exit-time check | `spec/safety-rule.md` section 12 (6) | **Decided** for Slice 1 (Q2) |
 | A8 | Layer step 144 blocks and 4 states fixed in every Slice 1 proposal | `spec/messages.md` "Changes" table and section 7.2 | **Decided** for Slice 1 (Q2) |
-| A9 | Fees in 1.0.0: a per-payment fee (base plus proportion) and an optional joining fee taken from the first payment received | `DESIGN.md` section 12; `PLAN.md` "Releases"; `KNOWLEDGE-BASE.md` section 5; `ux/decisions.md` 2 | **Decided as the direction** (questions 6, Q4, A); the owner asked for research on every fee model (section 0) |
+| A9 | Fees in the first milestone: a per-payment fee (base plus proportion) and an optional joining fee taken from the first payment received | `DESIGN.md` section 12; `PLAN.md` "Releases"; `KNOWLEDGE-BASE.md` section 5; `ux/decisions.md` 2 | **Decided as the direction** (questions 6, Q4, A); the owner asked for research on every fee model (section 0) |
 | A10 | The dedication in the wallet: About > Dedication, Credits, Licences; one first-run line; one line under `gazpacho --version` | `ux/decisions.md` 7; `PLAN.md` "Work list" | Open. Answer directly. Note the wording differs between `DEDICATION.md` ("people") and decision 7 ("developers") (`DECISIONS-WITHOUT-OWNER.md` K5) |
 | A11 | Discovery: the beacon price (`unit` / 4, channels 144 blocks old); a withdrawal is final even for the host; Nostr kinds 153 and 155, with 159 reserved | `spec/discovery.md` open points 3, 4 and 8 | Open (in questions 5: price and withdrawal yes; the kinds no) |
 | A12 | The transport specification's draft 2 counts as reviewed (the round-2 code review read it in full), its decisions 1 to 12 are confirmed, and the review-after-code is recorded as an exception to checklist item 1 | `spec/transport.md`; `reviews/review-pr10-transport-r2.md` | **Decided** (questions 6, Q9, A). The owner asks for a full re-review once the program is built |
@@ -83,8 +91,8 @@ Also missing, but not a decision: test vectors for the round identifier and the 
 |---|---|---|
 | Q1 | ~~Does Slice 1's "done when" need the screens?~~ **Answered by owner decision 11** (2026-11-12): yes, every Slice 1 action goes through the interface; there is no slice 1b. The local API is specified (`spec/local-api.md`, draft 4); its server is not built | — |
 | Q2 | **Which release is the demo wallet?** `spec/discovery.md` section 18 says the signet demo ships Nostr listings with anchors; Slice 1 has no listings at all | Discovery work order |
-| Q3 | **Platforms for 1.0.0:** Linux only, or Windows and macOS too, and when phones. The owner's machine runs Windows; nothing builds there today | CI, the outer pieces |
-| Q4 | **A release for each of these,** none of which has one: backups, export and restore; host concurrency (the transport's blocking accept, choice between a step-wise handshake and capped threads or processes); package relay for exits | 1.0.0 scope |
+| Q3 | **Platforms for the first milestone:** Linux only, or Windows and macOS too, and when phones. The owner's machine runs Windows; nothing builds there today | CI, the outer pieces |
+| Q4 | **A release for each of these,** none of which has one: backups, export and restore; host concurrency (the transport's blocking accept, choice between a step-wise handshake and capped threads or processes); package relay for exits | The first milestone scope |
 | Q5 | **Legal advice before anyone hosts on mainnet** (money-transmission and similar law, for the project and for hosts). Prosecutors in the Samourai case treated developers of non-custodial software as money transmitters. The dedication names people convicted or charged in such cases; that belongs on the same list. Gazpacho gives no legal advice (`PLAN.md`, steps towards real funds) | Mainnet hosting |
 | Q6 | **Proposing bLIP-56 amendments** (an odd message type, taproot nonces, no "forget a channel" without evidence). Nothing is posted without the owner's permission | The standard path only |
 | Q7 | **Phones and the signing window.** A phone must have the app open during the signing window to move into a new factory. Is a companion device (an always-on machine the member owns, signing within the member's conditions) the answer, and when? | Rotation on phones |
@@ -101,7 +109,7 @@ Also missing, but not a decision: test vectors for the round identifier and the 
 - **The message codec generator.** `DESIGN.md` section 8 plans encoders generated from tables; none exists. Build it before the lobby and round codecs, or drop the plan.
 - **Builds beyond Linux.** CI has gcc and clang (with ASan, UBSan and MemorySanitizer) on Linux only; no Windows, no macOS (`TESTING.md`).
 - **Long runs.** No nightly job; long runs happen only when someone starts them (`TESTING.md`).
-- **The table of tree shapes by size** for 1.0.0, where every level is fixed: depth and exit time for each size up to 512.
+- **The table of tree shapes by size** for the first milestone, where every level is fixed: depth and exit time for each size up to 512.
 - **The timelock and deadline numbers** for advanceless trees, and the channel's revocation delay, which now sets safe absence (to be fixed in the channel specification).
 - **The proof-of-fault scheme** in `spec/signing-round.md` is our own design and needs an expert review.
 - **MuSig2 test vectors** (BIP 327) are not run anywhere yet; the signing engine needs them.

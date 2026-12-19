@@ -261,7 +261,105 @@
         ["Transaction", u.shortHex(f.txid)]
       ]),
       f.deadline ? ui.dates([f.deadline]) : null,
+      l.waiting ? fundingWaiting(l.waiting) : null,
       l.factory_id ? h("p", {}, h("a", { class: "btn", href: "#/factory/" + l.factory_id }, "Open the factory")) : null);
+  }
+
+  /* A rate in sat/kvB as sat/vB: 100 is "0.1", 10,000 is "10". */
+  function satVb(kvb) {
+    return kvb % 1000 === 0 ? u.number(kvb / 1000) : String(kvb / 1000);
+  }
+
+  /* exit.md 5.10 (UX plan SC-13) and owner decision OD-16 (b), 2026-12-13: what
+     getting out could cost this person in fees, before it joins (and, in the
+     wallet, in its live factory), at its own planning rate and at 1, 10 and 50
+     sat/vB, with the current rate when the program has one. Every figure is
+     the program's (exit_cost); none is computed here. `live` (a factory) adds
+     the current rate's column and says "you" rather than "you would". */
+  function exitCost(e, live) {
+    var r, cols, rows, head, body, ownLeaf;
+    if (!e) return null;
+    r = satVb(e.planning_feerate);
+    if (!e.by_rate) return exitCostOld(e);      /* a program from before OD-16's display */
+    cols = [{ label: "At " + r + " sat/vB (your planning rate)", x: { end_date_own_leaf_sat: e.end_date_own_leaf_sat, end_date_shared_sat: e.end_date_shared_sat, leave_now_sat: e.leave_now_sat } }];
+    if (live && e.now) cols.unshift({ label: "Now, at " + satVb(e.now.feerate) + " sat/vB", x: e.now, now: true });
+    e.by_rate.forEach(function (x) { cols.push({ label: satVb(x.feerate) + " sat/vB", x: x }); });
+    rows = [
+      ["cost-row-end", "The host leaves you alone until the end date; you collect your payout yourself", "end_date_own_leaf_sat", "Taken from your payout; no coin of yours needed."],
+      ["cost-row-shared", "As above, and you alone push the shared levels above you", "end_date_shared_sat", "Only if no other member does it first."],
+      ["cost-row-leave", "You leave alone before the end date", "leave_now_sat", "Above about 1.1 sat/vB this needs coins of yours on chain; below that only the final sweep is paid, from the swept amount itself."]
+    ];
+    head = h("tr", {}, h("th", { scope: "col" }, "If"), cols.map(function (c) { return h("th", { scope: "col", "data-feerate": String(c.x.feerate || e.planning_feerate) }, c.label); }));
+    body = rows.map(function (rw) {
+      return h("tr", { id: rw[0] }, h("th", { scope: "row" }, rw[1], h("div", { class: "small mute" }, rw[3])),
+        cols.map(function (c) { return h("td", { "data-sat": String(c.x[rw[2]]) }, c.x[rw[2]] === 0 ? "nothing" : u.sats(c.x[rw[2]])); }));
+    });
+    ownLeaf = u.sats(e.end_date_own_leaf_sat);
+    return h("div", { id: "exit-cost", "data-planning-feerate": String(e.planning_feerate) },
+      h("h3", {}, live ? "What getting out could cost you in fees" : "What getting out could cost you in fees, before you join"),
+      h("p", { id: "cost-who-pays" }, h("b", {}, "These fees come from your own funds, not the host's, and they change with the fee market. "),
+        "The host keeps no reserve for them. The figures below are estimates at the fee rates shown; when it matters the rate may be different."),
+      h("div", { class: "tablewrap" }, h("table", { id: "cost-table" }, h("caption", {}, "Fees you may pay, by fee rate"), h("thead", {}, head), h("tbody", {}, body))),
+      h("p", { id: "cost-end", "data-sat": String(e.end_date_own_leaf_sat) }, "At your planning rate, collecting your money at the end date costs about " + ownLeaf +
+        ", or up to " + u.sats(e.end_date_own_leaf_pinned_sat) + " if someone deliberately delays it."),
+      h("p", { id: "cost-leave", "data-sat": String(e.leave_now_sat) }, "Leaving alone at your planning rate costs about " + u.sats(e.leave_now_sat) +
+        ", or up to " + u.sats(e.leave_now_pinned_sat) + " if someone deliberately delays it."),
+      h("p", { id: "cost-room" }, "You can receive up to " + u.sats(e.receiving_room_sat) + " in this channel. A host reserve, which would make the host carry about " + ownLeaf +
+        " of these fees, would lower that to " + u.sats(e.receiving_room_with_reserve_sat) + "; requiring one when you join is not in this app yet."),
+      live && !e.now ? h("p", { id: "cost-now-missing", class: "small" }, "The app has no current fee estimate yet, so only the fixed rates are shown.") : null,
+      h("p", { id: "cost-budget" }, "If fees are higher when it matters, Gazpacho may spend more to keep your money safe: up to a quarter of what it recovers, or most of it if a deadline is close."),
+      h("p", { id: "cost-duty" }, "If the host does its duty (moves you, or closes your channel itself before the end date), this costs you nothing."));
+  }
+
+  /* The figures as a program from before OD-16's display gives them. */
+  function exitCostOld(e) {
+    var r = satVb(e.planning_feerate);
+    return h("div", { id: "exit-cost", "data-planning-feerate": String(e.planning_feerate) },
+      h("h3", {}, "What getting out could cost in fees, at " + r + " sat/vB (your planning rate)"),
+      h("p", { id: "cost-end", "data-sat": String(e.at_end_date_sat) }, "If the host disappears before the end: about " + u.sats(e.at_end_date_sat) +
+        " to collect your money at the end, or up to " + u.sats(e.at_end_date_pinned_sat) + " if someone deliberately delays it. " +
+        "Part of it is paid when you collect the payout, from the payout; the rest is for a transaction before it, which needs a coin of yours on chain or waits until fees are low."),
+      h("p", { id: "cost-leave", "data-sat": String(e.leave_alone_sat) }, "If you leave alone before the end: about " + u.sats(e.leave_alone_sat) +
+        ", from coins you hold on chain; up to " + u.sats(e.leave_alone_pinned_sat) + " if someone deliberately delays it." +
+        (e.commitment_included ? "" : " Not yet included: your channel's own closing transaction (its size is still being fixed).")),
+      h("p", { id: "cost-budget" }, "If fees are higher when it matters, Gazpacho may spend more to keep your money safe: up to a quarter of what it recovers, or most of it if a deadline is close."),
+      h("p", { id: "cost-duty" }, "If the host does its duty (moves you, or closes your channel itself before the end date), this costs you nothing."));
+  }
+  gz.exitCost = exitCost;
+
+  /* The two design-2 refusals in the person's words, with both numbers (UX plan SC-13). */
+  function exitRefusals(l) {
+    var out = [], e = l.exit_cost;
+    (l.fit && l.fit.rows ? l.fit.rows : []).forEach(function (row) {
+      if (row.result !== "fails") return;
+      if (row.term === "max_exit_cost_sat" && e) {
+        /* The limit is checked against max(C_E, C_leave) without the channel's own closing (exit.md 5.10,
+           terms.md 9): row.offered. The card's leaving figure adds that closing and its sweep (channel.md 6.4),
+           which the check does not count yet; both are said, so the two numbers on this screen agree. */
+        out.push(h("p", { id: "refused-exit-cost" }, "At " + satVb(e.planning_feerate) + " sat/vB, leaving could cost " + u.sats(row.offered) +
+          " before your channel's own closing, above your limit of " + u.number(row.yours) + ". Gazpacho will not join." +
+          (e.leave_now_sat && e.leave_now_sat !== row.offered ? " With the closing and its sweep it is " + u.sats(e.leave_now_sat) + ", as shown above; your limit is not yet checked against that figure." : "")));
+      } else if (row.term === "tree_feerate_sat_per_kvb" && row.yours > row.offered) {
+        out.push(h("p", { id: "refused-floor" }, "This host pre-pays " + satVb(row.offered) + " sat/vB; you asked for at least " + satVb(row.yours) + "."));
+      }
+    });
+    return out;
+  }
+
+  /* SC-9, a member's view of a stuck funding (15.7): no button; the member
+     put in nothing and needs do nothing. */
+  function fundingWaiting(wt) {
+    var by = wt.deadline ? W.when(wt.deadline) : "in " + u.plural(wt.ends_in_blocks, "block");
+    if (wt.spend_back === "sent") {
+      return h("div", { class: "notice warn", id: "funding-waiting", "data-level": wt.level },
+        "The host's funding did not confirm in time and is being replaced by the host's spend-back. Until one of them confirms, the lobby has not ended. You put in nothing.");
+    }
+    if (wt.spend_back === "done") {
+      return h("div", { class: "notice", id: "funding-waiting", "data-level": wt.level },
+        "The funding never confirmed in time. You were released. Gazpacho keeps watching in case it still appears.");
+    }
+    return h("div", { class: "notice" + (wt.level === "red" ? " bad" : wt.level === "amber" ? " warn" : ""), id: "funding-waiting", "data-level": wt.level },
+      "The host's funding is waiting to confirm. If it does not by " + by + ", the lobby ends and you are released. You put in nothing and need do nothing.");
   }
 
   function joinBox(l, sg) {
@@ -291,12 +389,16 @@
       ui.facts([
         ["It costs you at most", ui.value({ min: r.joining_fee_sat ? r.joining_fee_sat.max : 0, max: r.joining_fee_sat ? r.joining_fee_sat.max : 0 }) + " sats to join", "Taken later, from the first payment you receive. Members bring no coins."],
         ["You get", "a channel of " + u.sats(l.terms.outer.channel_sat)],
+        l.exit_cost ? ["Fees pre-paid by the host", satVb(l.exit_cost.exit_fee_rate) + " sat/vB on every pre-signed transaction",
+          " At the end date you are paid at least " + u.sats(l.exit_cost.capacity_sat) + "."] : null,
         ["It starts", "at " + u.number(l.start_rule.target) + " ready, or at the deadline with " + u.number(l.start_rule.minimum) + " or more; otherwise it is cancelled"]
       ]),
+      exitCost(l.exit_cost, false),
       ask ? ui.notice("", "Joining is your consent.", "When the lobby starts, the app signs for the terms you readied for, without asking again. If anything then differs from what you see here, it refuses before sending anything.")
         : ui.notice("", "Joining is your consent.", "When the lobby starts, the app signs by itself, without asking again. If anything then differs from what you see here, it refuses before sending anything."),
       ask ? h("p", { class: "small", id: "join-gate-words" }, "Joining ready asks for your password. " + W.signing.at_join) : null,
       cls === "does_not_fit" ? ui.notice("bad", "Join is off: this lobby does not fit your conditions.", why.join(" ")) : null,
+      cls === "does_not_fit" ? exitRefusals(l) : null,
       cls === "fits_only_now" ? ui.notice("warn", "Join is off: this lobby fits only now.", "The host may move a value outside your limits before the start. " + why.join(" ")) : null,
       l.stage !== "open" ? ui.notice("warn", "This lobby is not open for joining any more.") : null,
       msg, ui.actions(btn, cls !== "fits" ? h("a", { class: "btn", href: "#/conditions" }, "See my conditions") : null));

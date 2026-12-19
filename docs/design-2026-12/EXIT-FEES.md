@@ -130,7 +130,7 @@ The arithmetic of draft 1 holds: a channel ladder at 0.1 to 20 sat/vB is 13, 138
 2. **Rungs need locks.** Without CH-17's BIP 68 locks, the host, a co-member or a thief of the bundle can send the top rung at once and give the member's headroom to miners. With locks, a rung is out of reach until its lock passes, so the ladder is slower than the market.
 3. **The shared rungs would be paid by the members.** From E, the surplus in a shared output goes to the members (`exit.md` 5.9 (c); 1242/1). Every satoshi of a shared rung's fee above rung 0 is the members' money, not the host's.
 4. **The host's commitment defeats the channel ladder.** Put in mempools with a low-rate child of up to 1,000 vB, it can be replaced only by a rung paying about r × (V_c + 1,000), more than 2,500 sat at 5 sat/vB and above. A co-member can also re-pin each rung of a shared payout.
-5. **Towers do not publish payouts in 1.0.0** (`watchtower.md`), so a keyless tower would not use the rungs.
+5. **Towers do not publish payouts in the first milestone** (`watchtower.md`), so a keyless tower would not use the rungs.
 
 **Verdict.** Not proposed. I bounds the same stall with one rate and none of these problems (5).
 
@@ -143,7 +143,7 @@ The arithmetic of draft 1 holds: a channel ladder at 0.1 to 20 sat/vB is 13, 138
 ### F. A tower or third party pays the CPFP and is reimbursed by an output
 
 - **Evidence.** BOLT 13's draft has an "on-chain bounty" output that allows "fee-bumping via CPFP by including an output dedicated to the tower" [V]. lnd fixes the justice transaction's rate when it builds the blob (default "10 sat/byte"), and its reward towers are not released [V].
-- **Problems.** The tower would be named at signing. The output pays whether or not the tower helped. Its key can pin or skim. And `watchtower.md` makes the 1.0.0 tower keyless, coinless and penalty-only.
+- **Problems.** The tower would be named at signing. The output pays whether or not the tower helped. Its key can pin or skim. And `watchtower.md` makes the first-milestone tower keyless, coinless and penalty-only.
 - **Verdict.** Rejected.
 
 ### G. A child on the member's own payout output (kept, `exit.md` 5.3)
@@ -226,8 +226,8 @@ All figures in sat. Shared nodes are paid once, not per member. In a cooperative
 ## 6. Interplay with the watchtower and the locked watcher
 
 - **The tower** (`watchtower.md`, merged with #145; owner, 2026-12-07: it ships before Slice 2):
-  - It is keyless and coinless, and in 1.0.0 publishes **only penalties and old-state responses**. Each one pays its fee from the value it sweeps, by CH-17's locked rungs. So it needs no fee source, no reward output (F) and no anchor (P2).
-  - **Payouts at E are not stored on the tower in 1.0.0** (`watchtower.md`, OPTIONS): the member's own watcher publishes them. This note keeps that.
+  - It is keyless and coinless, and in the first milestone publishes **only penalties and old-state responses**. Each one pays its fee from the value it sweeps, by CH-17's locked rungs. So it needs no fee source, no reward output (F) and no anchor (P2).
+  - **Payouts at E are not stored on the tower in the first milestone** (`watchtower.md`, OPTIONS): the member's own watcher publishes them. This note keeps that.
   - With I, a tower that one day stores payouts would need nothing more than the payouts themselves, since they pay their own fee. That is a point for `watchtower.md`'s OPTIONS item, not a change here.
 - **The locked watcher** sends the anchor-only child on tree steps and payouts, rebroadcasts every block, and cannot follow a pin (no coin). Its reach is the anchor-only rate (about 1 sat/vB) without I, and max(R, that rate) with I.
 - **Relay floor.** At 0.1 sat/vB a step relays alone only through nodes on 29.1 or later, otherwise as a one-parent-one-child package with its anchor child (Core 28.0 floor, `exit.md` 5.9). With R ≥ 1 sat/vB it relays alone through 28.x and 29.0 as well.
@@ -258,7 +258,7 @@ All figures in sat. Shared nodes are paid once, not per member. In a cooperative
 
 Shared set-up:
 
-- Regtest with `GZ_BITCOIN_BIN` (Bitcoin Core 29.1 or later; F2 is repeated on the cluster-mempool release once shipped). One run uses a 28.x node for the 1 sat/vB relay rules.
+- Regtest with `GZ_BITCOIN_BIN` (Bitcoin Core 29.2 or later, the floor for CVE-2025-62861: mempool corruption on reorg (`tools/core-floor.py`); F2 is repeated on the cluster-mempool release once shipped). One run uses a 28.x node for the 1 sat/vB relay rules.
 - **The market** is a mining node started with `-blockmintxfee` = r. Changing r **restarts** that node, which keeps its mempool.
 - **The pinner** is a separate wallet. Its child is 1,000 vB at fee F_pin = r × (V_p + 1,000) − f_p − 1 (1.2), whose exact value each test states.
 - The member's wallet holds **no coins** unless a test says so.
@@ -334,7 +334,7 @@ There are no rung tests: the ladder is withdrawn. The tower's penalty behaviour 
 | B-H1 (wrong pinning claim; the designer's remedy) | 1.2 corrected, and the mining rule verified at v29.1. Designer's sentence added (2). Option I added. The `[CRITICAL]` item is re-decided and left to the owner. Test F2 |
 | B-M1 (free stall from E) | Bounded by option I (one block per level once the market ≤ R); at R = 0.1 the bound is the pinner's chosen rate. Defence against the host's commitment pin (C1). Tests F3, F4, F5 |
 | B-L1 (incomplete reference fix; DOCS plan) | The `THREAT-MODEL.md` edit is reverted. Both stale references are listed in 7.6 |
-| B-L2 (towers after 1.2.0) | Updated: the tower ships before Slice 2 (6) |
+| B-L2 (towers after 1.0) | Updated: the tower ships before Slice 2 (6) |
 | B-L4 (spikes above the top rate) | Section 5 |
 | B-L5 (relay below 29.1) | Section 6 |
 | B-N1, B-N2 (ladder table; `channel.md`) | Ladder withdrawn. The `channel.md` change for C1 is in 9 |

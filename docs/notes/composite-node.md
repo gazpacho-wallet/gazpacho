@@ -1,8 +1,8 @@
 # The composite node (contract v2, step P4)
 
-Draft 2, 2026-11-13, amended the same day with two owner decisions (host funding AUTO by default; 8 open and 64 ended lobbies) and the member signing default, "unlock once at join", which the owner then confirmed. A follow-up adds understudies (owner, 1.0.0) and answers the confirmation round of review A (R1 to R12); section 19 lists both. This note fixes how the engines sit behind the one node interface, `gz_node_start` and `gz_node_handle`. Today that node is the placeholder ping. Slice 1 needs a lobby, a signing engine and a funding engine behind it, and later channels and exits. The Slice 1 attempt (`docs/notes/slice1-attempt.md`, item 1) glued them together outside the node. This note replaces that glue with a design a builder can code without further decisions.
+Draft 2, 2026-11-13, amended the same day with two owner decisions (host funding AUTO by default; 8 open and 64 ended lobbies) and the member signing default, "unlock once at join", which the owner then confirmed. A follow-up adds understudies (owner, the first milestone) and answers the confirmation round of review A (R1 to R12); section 19 lists both. This note fixes how the engines sit behind the one node interface, `gz_node_start` and `gz_node_handle`. Today that node is the placeholder ping. Slice 1 needs a lobby, a signing engine and a funding engine behind it, and later channels and exits. The Slice 1 attempt (`docs/notes/slice1-attempt.md`, item 1) glued them together outside the node. This note replaces that glue with a design a builder can code without further decisions.
 
-Draft 2 answers review A of PR 37 (findings A1 to A19) and three owner decisions: several lobbies at once in Slice 1; host accountability approved for 1.0.0 (not designed here, but not blocked); host funding and member signing configurable. Section 17 lists every change.
+Draft 2 answers review A of PR 37 (findings A1 to A19) and three owner decisions: several lobbies at once in Slice 1; host accountability approved for the first milestone (not designed here, but not blocked); host funding and member signing configurable. Section 17 lists every change.
 
 Read against: `docs/notes/contract-v2.md` (P4 and sections 1 to 3, 7, 9 to 11); `docs/notes/program.md` on `program-skeleton` (PR 27); `core/gazpacho` `node.h`, `runner.h`, `action.h`, `event.h`, `ports.h` on `main`; `lobby.h`, `lobby_handoff.h`, `member.c` and `docs/notes/lobby.md` on `lobby` (PR 30); `signing.h`, `signing.c`, `signing_node.h`, `signing_outcome.h` and `lobby_outcome.c` on `signing-vectors` (PR 36, stacked on PRs 32 to 35); `spec/messages.md`, `journal.md`, `signing-round.md`, `safety-rule.md`, `terms.md`, `local-api.md` (4.7, 11.3); `docs/notes/slice1-attempt.md` items 1, 12, 13 and 17; reviewer B's review of PR 30 (B1 to B4); reviewer A's review of the signing engine (F1 to F6); the lobby accountability research of 2026-11-13.
 
@@ -42,10 +42,10 @@ The coordinator decided four rules before this note. They are applied throughout
 The owner decided since draft 1:
 
 - **Several lobbies at once** in Slice 1, per wallet. There are no legacy journals, so every Lobby record gains a scope field now.
-- **Host accountability** (signed seat receipts, the signer-choice rule in the terms, signed removal notices, signed lobby-wide counts) is approved for 1.0.0. It is not designed here. Section 16 lists what the composite keeps open for it.
+- **Host accountability** (signed seat receipts, the signer-choice rule in the terms, signed removal notices, signed lobby-wide counts) is approved for the first milestone. It is not designed here. Section 16 lists what the composite keeps open for it.
 - **Host funding defaults to AUTO**, on by default; CONFIRM is a setting (12.1).
 - **Member signing defaults to AT_JOIN**, "unlock once at join"; AUTO and WHEN_UNLOCKED are settings (12.2).
-- **Understudies are in 1.0.0**: standby seats that answered the check replace a no-show at the check, and a member who drops mid-signing, in a new attempt under the same check (9.6).
+- **Understudies are in the first milestone**: standby seats that answered the check replace a no-show at the check, and a member who drops mid-signing, in a new attempt under the same check (9.6).
 
 Contract v2 already decided the types used here: `gz_link_t`, SEND and MESSAGE_RECEIVED with kind, scope and records, CONNECT, DISCONNECT, SET_SEATED, `GZ_CHAIN_BROADCAST_RESULT`, node rules 3, 6, 7 and 8. This note changes them only by one appended field on DISCONNECT (section 6) and the `node.h` error text (section 8).
 
@@ -199,7 +199,7 @@ A MESSAGE_RECEIVED carries (link, kind, scope, records). The transport has alrea
 
 | Kinds | Engine |
 |---|---|
-| 16 to 63 (lobby range; 36 is reserved for the receipt of 1.0.0) | lobby |
+| 16 to 63 (lobby range; 36 is reserved for the receipt of the first milestone) | lobby |
 | 64 to 80 | signing |
 | 81 (`factory_funded`) | funding: counted, nothing acted on |
 | 32767 | test (test builds only) |
@@ -492,7 +492,7 @@ The signing engine's `retry` hook is always "no further attempt": every new atte
 | Rule 4, keys fixed | The host refuses a `join` from a key whose seat is chosen in the current attempt (B1), with seat state 7; it may join again after the outcome. Keys are found per round by scope (2.5), and a slot's keys never change. With understudies the rule holds **per seat**: each seat signs every attempt it is in with its own fixed keys. A seat chosen in any attempt of a check is refused until the check's last attempt ends (9.6, U4) |
 | B4 | 9.4, first row |
 
-### 9.6 Understudies (1.0.0)
+### 9.6 Understudies (the first milestone)
 
 Standby seats (lobby decision 1) that answered the ready check replace other seats automatically.
 
@@ -517,7 +517,7 @@ Each member re-checks the new set in its own builder: the member count against i
 - **The member's accepted record and its outcomes are keyed by (check, attempt)** (9.2, 9.3). A standby that got role 2 in attempt 1 is accepted for attempt 2, with or without its `start`, through `round_propose` record 7. A member dropped in attempt 2 gets role 2 for it, or no proposal, and is not accepted. A late outcome of attempt 1 never moves the lobby away from attempt 2.
 - **AT_JOIN.** A per-lobby gate is opened for a check (scope and frozen digest), and the scoped secret lives until the check's last attempt ends, so an understudy attempt seconds later needs nobody to type anything (12.2).
 - **Keys fixed per seat** (rule 4, B1). A standby signs with its own seat's keys, fixed since its join. A seat chosen in any attempt of the running check is refused until the check's last attempt ends (U4).
-- **Standby order is saved** for the 1.0.0 receipts: `start_sent` gains the attempt number and, for each attempt, the chosen set and the standby queue (contribution keys, in order) at that moment. Every seat's join sequence is already in its `seat` record. A receipt can then sign "standby position k at attempt n".
+- **Standby order is saved** for the first-milestone receipts: `start_sent` gains the attempt number and, for each attempt, the chosen set and the standby queue (contribution keys, in order) at that moment. Every seat's join sequence is already in its `seat` record. A receipt can then sign "standby position k at attempt n".
 - **Spec changes** (P4.7): `messages.md` 6.9, `start` gains `attempt` and the rule "a later attempt under the same check replaces the earlier `start`"; 6.8, standbys answer checks; 7.2: record 7 `attempt` required and covered by the signature, and the accepted check keyed by (check, attempt). `journal.md` 9: `start_sent`'s new fields.
 
 ## 10. The stepped start
@@ -679,7 +679,7 @@ Contract v2 named P4 as one pull request. It is split here into seven, each land
 | **P4.4** | The hostile-host test step: `--test-evil-host MODE` in the test build, and the long randomized run | P4.3 |
 | **P4.5** | The funding engine (`core/funding`), the wallet port and accessors, H1 before the lobby's save, AUTO and CONFIRM, burial, C11, C4(d), both funding deadlines, cancel reason 4, the spend-back at the minimum replacement fee and H16's exception, late burial, the slot end conditions Live and Dead and the index of ended lobbies | P4.3, P7, wallet accessors |
 | **P4.6** | Slice 1 end to end: on the local test chain, and on signet opt in | P4.5, P8 |
-| **P4.7** | Understudies (1.0.0, a follow-up step): the lobby's attempt n + 1 under one check, eligibility re-check, `start` with `attempt`, `start_sent`'s new fields, the member's accepted record by newest start; the spec changes of 9.6 | P4.3, P4.5 |
+| **P4.7** | Understudies (the first milestone, a follow-up step): the lobby's attempt n + 1 under one check, eligibility re-check, `start` with `attempt`, `start_sent`'s new fields, the member's accepted record by newest start; the spec changes of 9.6 | P4.3, P4.5 |
 
 ### P4.1, `program_composite`
 
@@ -800,7 +800,7 @@ What the code of P4.3 does where this note left room, and where it differs (the 
 - **`host_fail`**: save, report (the outcome bracket), then the aborts, as 8.1 says (the item list had the aborts before the report).
 - **One state change per tick**, round-robin over the rounds, plus one round's resends; the tick is 1 s, resends every 5 s, the step timeout 60 s, with a static assertion that `GZ_NODE_MAX_SLOTS` resend intervals fit in one step (R12).
 - **The engine's memory is the caller's** (`gz_node_config_t.sign_mem`, `gz_node_sign_size()`, several MB: its rounds in full). A node given none, like the simulator's 64 nodes or most unit tests, has no engine and carries none of that memory.
-- **A step's size.** The engine's largest step, a tier's nonce sets to every member at once, is bounded at 2 MB (`SG_MAX_STEP_BYTES`, within `GZ_NODE_LIST_BYTES`, now 4 MB). The host estimates it from the tree before it begins and does not begin a round that could pass it (the outcome Failed).
+- **A step's size.** The engine's largest step, a tier's nonce sets to every member at once, is bounded at 2 MB (`SG_MAX_STEP_BYTES`, within `GZ_NODE_LIST_BYTES`, now 4.5 MiB). The host estimates it from the tree before it begins and does not begin a round that could pass it (the outcome Failed).
 - **The host's tree** is built from the frozen terms by the rules builder (`gz_tree_params`, `gz_tree_build`), with the lstock delay fixed at 144 blocks (the imported builder's default) and the end height at the tip plus the lifetime and wind-down. Every member builds it again and checks it against the imported SuperScalar builder before it answers; a refusal is logged with its rule and reason.
 - **Funding in this step is a test plan**: the funding outpoint is a tagged hash of the scope and attempt; nothing is broadcast. The funding engine (P4.5) replaces it.
 - **The release build hosts and joins lobbies**: the engine is behind the hand-off whenever the node has a secp256k1 context. The stand-in stays in test builds only, used when `--test-sign-outcome` forces an outcome or the node has no context.
@@ -860,7 +860,7 @@ A host with target 3 and two standby seats, five members (three seats, two stand
 
 ## 16. What the composite keeps open for host accountability
 
-Signed seat receipts, the signer-choice rule in the terms, signed removal notices and signed lobby-wide counts are approved for 1.0.0. They are lobby work. The composite blocks none of them:
+Signed seat receipts, the signer-choice rule in the terms, signed removal notices and signed lobby-wide counts are approved for the first milestone. They are lobby work. The composite blocks none of them:
 
 - **New lobby kinds** route without a change: the lobby range is 16 to 63 (the receipt is planned as kind 36).
 - **New lobby records** (a member's saved receipts, event numbers in the host's records) are Lobby-area records with a scope field, written and read by the lobby engine. Nothing in the composite reads Lobby records except `lobby_ended` for tombstones.
@@ -876,7 +876,7 @@ Decided since draft 2 (owner):
 
 - **Host funding defaults to AUTO**, on by default; CONFIRM stays a setting (12.1).
 - **Member signing defaults to AT_JOIN**, "unlock once at join": a per-lobby gate opened at ready, keys scoped to that lobby and its terms and wiped when the check's last attempt ends. AUTO and WHEN_UNLOCKED remain options (12.2).
-- **Understudies in 1.0.0** (9.6, P4.7).
+- **Understudies in the first milestone** (9.6, P4.7).
 - **8 Open lobbies and 64 ended lobbies whose rounds are still held**, per wallet, as constants `GZ_NODE_MAX_SLOTS` and `GZ_NODE_MAX_TOMBSTONES` that can be raised later (2.4).
 
 Still open, with the owner:
@@ -921,10 +921,10 @@ Still open, with the owner:
 | A18 simplifications | The watch registry kept and tested; masks kept for the test engine and merged batches; funding uses one tick timer | 7.1, 7.2, 7.5 |
 | A19 small omissions | Rule 7 in the resume order; why `budget_end_ms` is not saved; a past deadline fires at once; what pause suppresses; scope-zero `hello` with no listed lobby answers nothing | 9.4, 10, 3 |
 | Owner: several lobbies | Slots with generations, Open and Closing; a scope in every Lobby record; connection binding on the host; one Active round per scope; C7 and C10 node-wide | 2.4, 3, 7.3 |
-| Owner: accountability for 1.0.0 | What the composite keeps open | 16 |
+| Owner: accountability for the first milestone | What the composite keeps open | 16 |
 | Owner: funding and signing configurable | `host_funding` and `member_signing`, the signing gate | 12 |
 | Amendment: owner decisions | Host funding AUTO by default; 8 and 64 as raisable constants; the per-lobby gate, and AT_JOIN as the member default (confirmed by the owner) | 2.2, 2.4, 12, 17 |
-| Follow-up: understudies (owner, 1.0.0) | Attempt n + 1 under one check with a changed set; limits re-checked, failing members dropped; keys fixed per seat; standby order in `start_sent`; P4.7 and its test | 9.6, 15 |
+| Follow-up: understudies (owner, the first milestone) | Attempt n + 1 under one check with a changed set; limits re-checked, failing members dropped; keys fixed per seat; standby order in `start_sent`; P4.7 and its test | 9.6, 15 |
 | Follow-up: AT_JOIN confirmed | The default; the scoped secret lives for the check's attempts | 1, 12.2, 17 |
 | R1 Closing too long | Closing ends at Live, Dead, or the members' deadlines plus a grace; the cap frees early instead of refusing; an index of ended lobbies answers late `hello`s; H12 by scope without slots; live factories hold no slots; P4.5 tests 9 and 11 | 2.4, 11, 15 |
 | R2 the spend-back | The minimum replacement fee; H16's exception; watched until one is buried; late-burial rows; kept for CONFIRM; P4.5 test 10 | 14.3, 9.3 |

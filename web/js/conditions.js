@@ -7,7 +7,9 @@
   var gz = window.gz, u = gz.util, h = u.h, W = gz.words, ui = gz.ui, api = gz.api;
   /* the limits Slice 1 compares (13.1) */
   var FIELDS = ["min_members", "min_channel_sat", "max_joining_fee_sat", "max_fee_base_msat", "max_fee_ppm",
-    "min_life_blocks", "max_life_blocks", "max_exit_blocks", "min_confirmations"];
+    "min_life_blocks", "max_life_blocks", "max_exit_blocks", "min_confirmations",
+    /* design 2 (terms.md 9, S3): the floor on the pre-paid rate, the rate the exit cost is planned at, its limit */
+    "min_tree_feerate", "planning_feerate", "max_exit_cost_sat"];
 
   gz.screens.conditions = {
     title: "Conditions", nav: "conditions", topics: [],

@@ -33,9 +33,11 @@ Draft 2, 2026-12-09, after review revlife. Docs only. It changes no rule.
 
 When a step has parts at different marks, each part is marked separately. INTERIM means "for today's zero-balance trees only": design 2 is the version that holds money.
 
+[MILESTONE-ONLY] MT-40, INTERIM trees (design 1's host-only timeouts). Here: every INTERIM mark of this walk-through. Real 1.0: none; design 2 only (already the first milestone's money-holding design). Designed: `docs/design-2026-12/DESIGN-2-BUILD.md` 2.4.
+
 ### 1.2 Sources, in the order of authority of `docs/design-2026-12/SOURCES.md`
 
-1. **The designer's posts:** Delving Bitcoin topic 1143 (posts 1, 16, 21, 26) and topic 1242 (post 1), read through the project's design studies (`docs/design-2026-12/SOURCES.md` 2.1); 1242/2 (his user-experience notes) is cited as secondary.
+1. **The designer's posts:** Delving Bitcoin topic 1143 (posts 1, 16, 21, 26) and topic 1242 (post 1), read through the project's design studies (`docs/design-2026-12/SOURCES.md` 2.1); 1242/2 (his user-experience notes, "very rough" by his own words) is his own post and is cited as such. *Changed 2026-12-10 (independent verification, N2): it was cited as secondary.*
 2. **Gazpacho's specifications and code** on main, and the open pull requests.
 3. **superscalar.win**, as evidence only: the pages "building-a-factory", "cooperative-close", "client-migration", "laddering" and the signet exhibition (exhibits 1 to 11).
 
@@ -57,7 +59,7 @@ Regtest tests need `GZ_BITCOIN_BIN`. Without it they are skipped.
 | 5 | Funding | "Waiting for funding"; a stuck-funding card if it stalls | COVERED |
 | 6 | Live | Factory card turns Live; dates shown | COVERED (INTERIM); SPEC ONLY (design-2 profile saved at Live) |
 | 7 | Channel opened | The channel and its capacity on the factory screen | SPEC ONLY |
-| 8 | Payments both ways | Receive, Pay, balances move | SPEC ONLY (payments, protection); MENTIONED ONLY (buying inbound liquidity, 1.1.0) |
+| 8 | Payments both ways | Receive, Pay, balances move | SPEC ONLY (payments, protection); MENTIONED ONLY (buying inbound liquidity, 1.0's receiving-room phase) |
 | 9 | Wind-down | "Renew by …", "Move now", dates | SPEC ONLY (dates, schedule, forcing scheduler); MENTIONED ONLY (host-to-member notices) |
 | 10 | Ending A: the cooperative close | "Your factory is closing; your balance will arrive on chain" | **MENTIONED ONLY** |
 | 11 | Ending B: rotation into the next factory | "Renewed until …" | MENTIONED ONLY (close-into-next, paying across); SPEC ONLY (left behind) |
@@ -272,8 +274,10 @@ Where it stands:
 - **Designer and superscalar.win:**
   - Ordinary payments never touch the tree. Same here.
   - The designer's normal life also has the member **buying inbound liquidity** from the host's liquidity stock (1143/1, post 16; 1242/1 sales). superscalar.win shows it in exhibit 2 as a just-in-time channel.
-  - Gazpacho defers sales to 1.1.0 (`spec/channel.md`; `docs/ux/decisions.md`). In 1.0.0 a member's room to receive is its leaf's initial allocation.
-- **Mark: SPEC ONLY** for payments and protection. **MENTIONED ONLY** for buying liquidity (1.1.0, by decision; not a gap for 1.0.0).
+  - Gazpacho defers sales to 1.0's receiving-room phase, after renewal (`spec/channel.md`; `docs/ux/decisions.md`; owner, 2026-12-17). In the first milestone a member's room to receive is its leaf's initial allocation.
+- **Mark: SPEC ONLY** for payments and protection. **MENTIONED ONLY** for buying liquidity (1.0's receiving-room phase, by decision; not a gap for the first milestone).
+
+[MILESTONE-ONLY] MT-41, No liquidity sales; receiving room fixed for the factory's life. Here: receiving room fixed at the leaf's initial allocation; sales deferred. Real 1.0: liquidity sales in K > 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15). Designed: `docs/full-scope/02-liquidity-sales.md` 4.
 
 ### Step 9. The wind-down
 
@@ -300,7 +304,7 @@ Where it stands:
 - **Tests on main:** `tree_terms`, `tree_checks` (the end window only).
 - **Designer and superscalar.win:**
   - 30 days active and 3 dying, retried on each day of the dying period; the timelock is the active plus dying period plus the largest Decker-Wattenhofer delay (1143/1, 1143/21).
-  - The host wakes apps through the phone's notification mechanisms (1143/1); 1242/2 (secondary) names LSPS5 webhooks.
+  - The host wakes apps through the phone's notification mechanisms (1143/1); 1242/2 names LSPS5 webhooks ("the LSP can simply expose" them).
   - superscalar.win's "client-migration" page pushes "Your factory is entering its dying period. Come online to migrate."
   - superscalar.win's "laddering" page still describes design 1's host timeout at the end; Gazpacho follows the designer's post 26.
 - **Mark:**
@@ -369,7 +373,7 @@ Whatever is left at E is paid to the members by the pre-signed payouts (4.3). Fo
   - `spec/safety-rule.md` C7, C13, 5 (what is owed: "the balance, paid to a script the member's software derived"), 11 ("a withheld cooperative close") and 12;
   - `spec/signing-round.md` 5 and 10 ("one tier spends the funding output");
   - `spec/PROTOCOL.md` 8.1: purpose 4, kinds 512 to 575, "Reserved", in a `close.md` that does not exist;
-  - `spec/channel.md`: no cooperative close of the channel output in 1.0.0; the close is a factory operation;
+  - `spec/channel.md`: no cooperative close of the channel output in the first milestone; the close is a factory operation;
   - `specs/02-paths.md` PA-END4; `specs/03-transactions.md` TX-17;
   - `DESIGN-2-BUILD.md` D2-1 and D2B-11 (the gap is recognised, "recommend with laddering").
 - **What is missing:**
@@ -408,8 +412,10 @@ There are two ways, plus the case of a member who does not come (`spec/exit.md` 
 - **Designer and superscalar.win:**
   - Moving to the new factory is the normal monthly event; the maintenance fee is paid by moving (1242/2). The LSP funds the new factory from the dying one (1143/1).
   - superscalar.win shows a Lightning payment, a swap to on-chain, a key handover and "refresh in place".
-  - Gazpacho excludes key handover in 1.0 (owner decision Q4). Refresh in place conflicts with one tree per funding output (recorded in the 2026-12-06 docs comparison).
+  - Gazpacho excludes key handover in the first milestone (owner decision Q4). Refresh in place conflicts with one tree per funding output (recorded in the 2026-12-06 docs comparison).
 - **Slice:** M4, tentatively pulled forward alongside Slice 2 (owner, 2026-12-07; `docs/design-2026-12/ROADMAP.md` 3, option b). `SLICE-2-PLAN.md` track G defers to LADDERING-DESIGN.
+
+[MILESTONE-ONLY] MT-42, No key handover. Here: "excludes key handover in 1.0" (that is, the first milestone). Real 1.0: still excluded until revisited at the rotation build (owner Q17 (a), choice EL-C2), with the stateless leaf release (b') added beside cooperative signing. Designed: `docs/full-scope/01-early-leave.md` 4.3; `docs/full-scope/01-early-leave.md` 10.
 
 ### 4.3 Ending C: members paid at E, and the host forcing members out before E
 
@@ -461,7 +467,7 @@ The person wants out before the factory ends, while the others stay. What exists
 | **Ask the host to close my channel** (`close_request`) | Not designed. There is no screen | The member sends `close_request`. The host answers by publishing the member's path and its current commitment, and pays for it (CH-21) | `spec/exit.md` CH-21; `spec/messages.md` 14.9 (kind 1052); `spec/payment.md`; `close_answer_blocks` missing (open point 39) | None | **SPEC ONLY** (message), **MISSING** (screen, deadline) |
 | **Pay out by Lightning, then wait** | Pay to an outside wallet; the channel stays, at zero balance | Ordinary payments (step 8). The member still holds its capacity payout at E, which it is not owed; the host recovers it only by forcing or a close with everyone | `spec/payment.md` | As step 8 | **SPEC ONLY** |
 | **Leave on a rotation day** (a departing output of the combined close-and-fund transaction) | "Leave to my wallet" on a rotation day | The member's balance on its own output of the host's day transaction; no fee to the member | `LADDERING-DESIGN.md` 5.3 (proposed) | None | **MENTIONED ONLY** |
-| **The cooperative exit by signature** (the designer's assisted exit): the member is paid first, by Lightning or by the host on chain as a swap, then co-signs a release of its claim in the factory to the host. Nothing of the tree is published; the others are untouched; the host reclaims early, with no forcing and no capacity payout at E | "Leave and get paid now": the amount, then "paid", then "released" | The payment (step 8, or an on-chain HTLC from the host); then the member's signature on the release. Message: none | `spec/exit.md` open point 11 ("a release the member can co-sign alone after paying across"); `DESIGN-2-BUILD.md` row 13 and D2B-11 ("assisted exit by signature only", owner decision Q4); `specs/02-paths.md` PA-D7 (GAP) | None | **MENTIONED ONLY**, blocked by open point 11 |
+| **The cooperative exit by signature** (the designer's assisted exit): the member is paid first, by Lightning or by the host on chain as a swap, then co-signs a release of its claim in the factory to the host. Nothing of the tree is published; the others are untouched. One member's release alone saves the host nothing: until every member under a node has released, the payouts above this member still pay it its capacity at E (`spec/exit.md` 3.1), so the host gains only if it also publishes (cuts) down to this member's own outputs before E (the cut, `LADDERING-DESIGN.md` 7.2). *Changed 2026-12-10 (independent verification, L1): this said "the host reclaims early, with no forcing and no capacity payout at E"* | "Leave and get paid now": the amount, then "paid", then "released" | The payment (step 8, or an on-chain HTLC from the host); then the member's signature on the release. Message: none | `spec/exit.md` open point 11 ("a release the member can co-sign alone after paying across"); `DESIGN-2-BUILD.md` row 13 and D2B-11 ("assisted exit by signature only", owner decision Q4); `specs/02-paths.md` PA-D7 (GAP) | None | **MENTIONED ONLY**, blocked by open point 11 |
 
 About the last row, the designer's own way out:
 - The designer gives three cooperative routes: paying everything out over Lightning, a mutual exit by swap (1143/1), and the "assisted exit" (1143/16), in which the LSP helps the client get an on-chain coin and then reclaims the funds before the timeout. As the alternative to key handover, the client signs a transaction sending its outputs to the LSP (1242/1).
@@ -476,7 +482,7 @@ Every step that is not COVERED, with the slice it belongs to and a recommendatio
 
 | Step | Mark | Belongs to | State | Recommendation |
 |---|---|---|---|---|
-| 2b Discovery beyond a known host | SPEC ONLY | Later slices (`SLICES.md`) | `spec/discovery.md` specified | Keep later; a known host is enough for 1.0 signet |
+| 2b Discovery beyond a known host | SPEC ONLY | Later slices (`SLICES.md`) | `spec/discovery.md` specified | Keep later; a known host is enough for the first milestone on signet |
 | 3b Design-2 checks and the join-screen cost | SPEC ONLY | Slice 2, `d2:` C1 to C4, F1, F2 | #175, #180, #193, #194 | On the critical path; merge in its order |
 | 4b Payouts and commitment 0 in the creation round | SPEC ONLY | Slice 2, `d2:` G1, G2 | #189, #205 | On the critical path |
 | 6b Design-2 profile at Live | SPEC ONLY | `d2:C4` | #193 | — |
@@ -484,7 +490,7 @@ Every step that is not COVERED, with the slice it belongs to and a recommendatio
 | 8a Payments both ways | SPEC ONLY | Slice 2, SL2-C, SL2-E | #201, #202, #206, #169 | — |
 | 8b Protection before a balance (tower, copies, cap) | SPEC ONLY | Before Slice 2 (`docs/design-2026-12/ROADMAP.md` 2.2 to 2.4) | #184, #196, #203, #207 | — |
 | W The watch duty (3.0): the interval told at joining and in the strip, the screen SC-18, a locked watcher or tower running it | SPEC ONLY | Before Slice 2 (`docs/design-2026-12/ROADMAP.md` 2.2, 2.4) | Tower #184, #196; locked watcher #203, #207; SC-18 not built; RD2-8 in no pull request | Build SC-18 with the tower, and give RD2-8 a piece. No balance above `UNPROTECTED_MAX` until something is watching |
-| 8c Buying inbound liquidity | MENTIONED ONLY | 1.1.0 by decision | — | None for 1.0. Say on the join screen that receiving room is fixed for the factory's life |
+| 8c Buying inbound liquidity | MENTIONED ONLY | 1.0's receiving-room phase, by decision | — | None for the first milestone. Say on the join screen that receiving room is fixed for the factory's life |
 | 9a Dates, schedule, what the person is told | SPEC ONLY (proposed) | Laddering track; #198 for the schedule | `LADDERING-DESIGN.md` 4.3, 4.4 unreviewed | Review LADDERING-DESIGN. Until then, show the end height E and "nothing to sign; keep the wallet or a watcher running at least once per watch interval" (`exit.md` 0, 4.4, O-1) |
 | 9b Host's forcing scheduler | SPEC ONLY | `d2:H2` | #205 | — |
 | 9c Host-to-member life-cycle notices and wake-up | MENTIONED ONLY | Unowned; kinds 256 to 319 reserved | — | Assign to the laddering track. Specify at least "dying period started", "close proposed", "rotation day open", and a push path (LSPS5 or the tower's notifications) |
@@ -499,8 +505,10 @@ Every step that is not COVERED, with the slice it belongs to and a recommendatio
 | 13c `close_request` | SPEC ONLY / MISSING | Slice 2 channel track | No code; no screen; `close_answer_blocks` missing (open point 39) | Add the deadline to `messages.md`; give it a screen, "Ask the host to close", beside "Leave alone", since it costs the member nothing |
 | 13e Leave on a rotation day | MENTIONED ONLY | Laddering | Proposed | With 11a |
 | 14 Coins back, activity, restore | SPEC ONLY | `d2:J1`; activity ledger | #189, #186; RD2-12 deferred by #199 (needs the restore gap scan) | Give the restore gap scan of `exit.md` 3.4 a piece, so RD2-12 can run |
-| Fee Members' fee for the service: the designer charges at migration (1143/1) and as a fixed monthly subscription (1242/1) | By decision, not a gap | 1.0 keeps seats free (register rows 7 and 160, `docs/SLICE-2-PLAN.md`) | — | None for 1.0. Revisit with laddering, where the move fee (`LADDERING-DESIGN.md` 9) is where a fee would sit |
+| Fee Members' fee for the service: the designer charges at migration (1143/1) and as a fixed monthly subscription (1242/1) | By decision, not a gap | The first milestone keeps seats free (register rows 7 and 160, `docs/SLICE-2-PLAN.md`) | — | None for 1.0. Revisit with laddering, where the move fee (`LADDERING-DESIGN.md` 9) is where a fee would sit |
 | Test plan index | — | `docs/TESTING.md` | Says "no regtest"; out of date | Update it to point at the S, RD2 and R2 lists and at this document |
+
+[MILESTONE-ONLY] MT-43, No liquidity sales; receiving room fixed for the factory's life. Here: row 8c, "receiving room is fixed for the factory's life". Real 1.0: liquidity sales in K > 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15). Designed: `docs/full-scope/02-liquidity-sales.md` 4.
 
 ## 6. Findings and decisions
 
@@ -522,7 +530,7 @@ Each in the form the project uses for design decisions.
   - Choice: recommend (d) as the 1.0 target, since it is the designer's own answer and the host pays to publish nothing until it chooses to. Until open point 11 is settled, (a) and "pay out, then wait" are the fallback. Fail closed: no release is ever signed before the member is paid.
   - Revisit when: the owner settles open point 11 (gap row 11b/13f) or decides swap-out.
 - **L-4. [UNCLEAR] The host's life-cycle notices are reserved but unspecified.**
-  - Position: the designer wakes apps through the phone's notification mechanisms (1143/1); his later notes name LSPS5 (1242/2, secondary). superscalar.win pushes a dying-period notice. Kinds 256 to 319 are reserved.
+  - Position: the designer wakes apps through the phone's notification mechanisms (1143/1); his later notes name LSPS5 (1242/2). superscalar.win pushes a dying-period notice. Kinds 256 to 319 are reserved.
   - Options: host messages, tower notifications, or both.
   - Choice: none here. Assign to the laddering track (gap table, 9c).
   - Revisit when: LADDERING-DESIGN is reviewed.
@@ -537,9 +545,9 @@ Each in the form the project uses for design decisions.
   - Choice: fail closed. Never call it until the coopspec rules are written and it is checked against them (P2A anchor, nSequence 1, the member's own scripts, the host paying).
   - Revisit when: coopspec lands.
 - **L-7. [UNCLEAR] Receiving room is fixed for a factory's life in 1.0.**
-  - Position: the designer's normal life includes buying liquidity (1143/1, post 16). Gazpacho defers sales to 1.1.0.
+  - Position: the designer's normal life includes buying liquidity (1143/1, post 16). Gazpacho defers sales to 1.0's receiving-room phase, after renewal (owner, 2026-12-17).
   - Choice: keep the deferral, and say so on the join screen.
-  - Revisit when: 1.1.0 is planned.
+  - Revisit when: 1.0's receiving-room phase is planned.
 - **L-8. [UNCLEAR] The host's design-2 recovery is one paragraph.**
   - Position: `spec/exit.md` E-5 (design 2): the host recovers by closes, rotation or forcing, then sweeps its commitment outputs and the spare (CSV 144) before E. Open point 40 says the INTERIM spare sweep cannot survive #508 unchanged.
   - Options: specify it with `d2:H2`, or leave it to the host's operator.
@@ -568,3 +576,13 @@ Review revlife of PR #209 (CHANGES). Every finding fixed in draft 2:
 | N1 | `fuzz_tree_terms` is marked as a fuzzer, not a CTest; the registered `fuzz_tree_agree` is listed instead | step 3 |
 | N2 | The builder is "not called by Gazpacho code"; the imported `ladder.c` calls it | 4.1, L-6 |
 | N3 | Full path `docs/design-2026-12/ROADMAP.md` | 4.2, 5 |
+
+## Independent verification, 2026-12-09
+
+An independent check of the full-scope feature list (`docs/reviews/verifyscope-2026-12-09.md`) found two points here, corrected on 2026-12-10: 4.4's last row overstated what one member's release gives the host (L1), and 1242/2 was called secondary (N2, in 1.2, step 9 and L-4). Its other findings that bear on this document:
+- **4.4's last row and L-3** describe cooperative signing as "the designer's assisted exit". In the designer's posts the assisted exit is key handover (1143/16, 1143/12, 1143/15, 1143/26); cooperative signing is his second option (1242/1). Gazpacho's choice (Q4, no handover) stands; its reasoning in `spec/exit.md` 1.1 was corrected (M1, open point 41).
+- **Step 9 and L-4, waking** (M8): the designer's liveness model assumes phones woken by push; Gazpacho is desktop-first, so rotation windows may need to be a day long. An owner decision.
+- **L-5**: the review confirms the label error (`spec/exit.md` E-6 and E-7 in Slice 3; gap G5).
+- **L-7**: receiving room fixed for a factory's life is kept; rotation may carry a new limit (G7).
+- **The watch duty** (3.0): the review adds the release disclosure of the watch interval (M4, `spec/exit.md` open point 43).
+- **Leaving with a balance** (4.4): the leaf kickoff's output without a payout (M2, `spec/exit.md` open point 42).

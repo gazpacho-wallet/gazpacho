@@ -4,6 +4,8 @@ Decided 2026-11-11. A slice is one complete path through every layer that a pers
 
 Network: **signet first**, through public chain servers (`CHAIN-SERVERS.md`). A second independent testnet4 server has been found (`CHAIN-SERVERS.md`), so testnet4 can be added; no slice is scheduled on it yet.
 
+**Milestone-only measures.** The slices build the first milestone. What exists only for it (the advanceless tree, one member per leaf, no sales, INTERIM trees, among others) is marked `[MILESTONE-ONLY]` in the documents and listed, with what replaces it in the real 1.0 and the slice or gate that removes it, in `MILESTONE-TEMPORARY.md`.
+
 ## Rules for every slice
 
 1. A slice uses only engines that have passed their simulator tests and been reviewed.
@@ -42,7 +44,7 @@ The owner: "right after, get it on the roadmap for the next slice". It goes in t
 
 **What you see:** a setting, "Lock after N minutes without use". When the time passes with no request from the person, the wallet locks itself. That lock is the one the person can choose by hand (#54): keys are wiped from memory, the sign-in page comes back, and the locked wallet does what a locked wallet does (`spec/local-api.md` 4.7).
 
-**Still to specify** (in `spec/local-api.md` and `spec/storage-encryption.md`, before it is built): the default N, and whether "never" is offered; what counts as use (a request from the interface counts; the engines' own background work does not); what happens if the time runs out during a signing round whose partial signatures are out. Since #81, leaving is refused then, so the lock should probably wait for the round to end. The specification pass decides.
+**Still to specify** (in `spec/local-api.md` and `spec/storage-encryption.md`, before it is built): the default N, and whether "never" is offered; what counts as use (a request from the interface counts; the engines' own background work does not); what happens if the time runs out during a signing round whose partial signatures are out. Since #81, leaving is refused then, so the lock should probably wait for the round to end. The specification pass decides. **Specified 2026-12-11** in `spec/local-api.md` 4.10 (B0-4, with B0-13's holds for deadline-bound actions): N = 15 minutes by default, only the person's marked requests count as use, and the lock waits for a round to end.
 
 **Done when:** a wallet left alone for N minutes is locked, with its key material wiped, as the lock's own test shows for the manual lock; a request just before the limit resets the timer; and the setting survives a restart.
 
@@ -51,7 +53,7 @@ The owner: "right after, get it on the roadmap for the next slice". It goes in t
 The idle lock shortens how long keys sit in memory. These follow it, in order:
 
 1. **Keys for one lobby only, before Slice 2.** An unlock opens the keys of the lobby that needs them, not the whole wallet's.
-2. **A separate signer, before 1.0.0.** Signing keys live in their own process, and the program never holds them. The signer boundary check (`tools/check-signer-boundary.sh`) already keeps secret-key symbols inside `signer/`.
+2. **A separate signer, before 1.0.0.** [1.0.0 then meant the first release; see `ROADMAP-1.0.md` 6.1] Signing keys live in their own process, and the program never holds them. The signer boundary check (`tools/check-signer-boundary.sh`) already keeps secret-key symbols inside `signer/`.
 
 ## Slice 2: a payment
 
@@ -69,11 +71,35 @@ Needs the exit, watch and schedule engines (M3).
 
 **Done when:** the exit completes with the host gone, the amount equals what the member was owed, and the screen showed the dates correctly beforehand.
 
+The owner's re-slicing plan (adopted 2026-12-12) narrows Slice 3 to "leaving, small": a close request paid exactly, an in-host drain, and the dates with the host stopped. Its spec pass, proposed and not yet reviewed: `docs/SLICE-3-PLAN.md`.
+
 ## Later slices
 
-Rotation into the next factory (M4); paying and being paid across the wider Lightning network through the host's node; finding hosts through discovery (`spec/discovery.md`). Liquidity changes and timed levels are 1.1.0 (owner decision 9).
+**1.0 is the whole of SuperScalar** (owner, 2026-12-09, again 2026-12-17): shared leaves with a real spare the host sells from, liquidity sales, renewal, all of it. The slices above build its first milestone; the later slices build the rest of 1.0, in the owner's order (2026-12-17, `PLAN.md` "What 1.0 is, and the build order"):
 
-**Many factories and rolling forward** (1.1.0, `MULTI-FACTORY.md`): one member in three factories with two hosts moves its balance from an ending factory into a live one over Lightning, by a standing rule and without anyone acting, and the app settles to chain by its own deadline when no lobby is available.
+1. payments (Slice 2);
+2. safe exits (Slice 3);
+3. renewal: rotation into the next factory (M4), then many factories and rolling forward (below);
+4. the receiving-room phase (`full-scope/13-receiving-room.md`): JIT channels first, as a rare fallback every wallet and host supports, then shared leaves and liquidity sales (with timed levels only if needed; owner decision 9 kept them out of the first milestone).
+
+The first milestone is named 0.9 "Timeout tree" (owner). The status of each feature on `main`, its gate and its place in this order: `ROADMAP-1.0.md`.
+
+Solo leaves (K = 1) are the first stage of 1.0, not a separate mode. Alongside: paying and being paid across the wider Lightning network through the host's node; finding hosts through discovery (`spec/discovery.md`).
+
+[MILESTONE-ONLY] MT-37, No liquidity sales; receiving room fixed for the factory's life. Here: "then shared leaves and liquidity sales", step 4 of the order above, after the first milestone. Real 1.0: liquidity sales in K > 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15). Designed: `docs/full-scope/02-liquidity-sales.md` 4.
+
+**Many factories and rolling forward** (with renewal, step 3 above; `MULTI-FACTORY.md`): one member in three factories with two hosts moves its balance from an ending factory into a live one over Lightning, by a standing rule and without anyone acting, and the app settles to chain by its own deadline when no lobby is available.
+
+## The spare (owner, 2026-12-13; OD-16 (b))
+
+The owner decided OD-16 on 2026-12-13: (b), and asked for the spare's work to be on the roadmap. What the spare is, why it matters and how it works: `docs/design-2026-12/SPARE-LIQUIDITY.md`. The slice names after Slice 3 come from the re-slicing proposal, draft 5, which is **not in force**; they are recorded so that nothing is lost, and move with it if the owner adopts a different draft (D-sparedoc-7).
+
+| Work | What it is | Spec | Slice |
+|---|---|---|---|
+| **The opt-in host reserve and the exit-cost display** | The member's `require_host_reserve` (off by default): `host_reserve` = C_leaf at its planning rate when it joins (per leaf: 2,337 sat at 10 sat/vB at any member count), declared in `join` record 10 and refused there by the host above ⌊`channel_sat` / 2⌋, carried in `accept_channel` record 34 and checked by L2a (already in the channel engine, default 0); the join screen's C_leaf, C_factory, C_leave and receiving room with and without the reserve | `spec/terms.md` 4.2a "OD-16 decided", 9, tests 33 to 39; `spec/channel.md` 7.2; `spec/messages.md` 6.3; `spec/exit.md` 5.10 | **Slice 2**, with the B0-3 / spare rule 1 code and #215's kickoff payout (`SLICE-2-PLAN.md` 0, balance gate B0-3) and the channel engine's CH-14 checks (SL2-B5) |
+| **The spare as liquidity stock for K > 1 sales** | Shared leaves whose stock is sold as receiving room by chained sale steps, with no host-alone path on any stock output | `docs/full-scope/02-liquidity-sales.md`; `spec/sale.md` to write (two SAFE reviews); waits for OD-40 and OD-4 | **Slice 6a** (shared leaves without sales) and **Slice 6b** (the sale round), draft 5 |
+| **The leaf release (b′)** | A drained K = 1 member co-signs, statelessly and last, its leaf kickoff's input to the host, so the host need not pay the seat's kickoff payout at E | **A spec to write** (SAFE, two reviews) from `docs/full-scope/01-early-leave.md` 4.3, EL-C3 | **Slice 4b**, draft 5 (rotation carrying balances): its spec step with 09 and F11, and its regtest set (a drained member signs the release and the host recovers the leaf before E). Slice 4a builds only the BIP 327 `DeterministicSign` primitive it uses. Refused in K > 1 leaves at 6a |
+| **The assisted account closure** | The designer's cooperative exit with a balance: the host funds an on-chain HTLC, the member pays for it from its balance (1242/2:985-1065) | Not designed; register row 113; `01-early-leave.md` EL-C7 | **After 1.0** (OD-11), with an outside swap service in 1.0. The owner may pull it in |
 
 ## A stuck funding (owner, 2026-11-26)
 
@@ -125,3 +151,13 @@ On the project's build server at first, with the screen viewed through a secure 
 ## What slices do not replace
 
 The simulator remains the main safety net. A slice on signet shows the path works once, slowly, with honest parties. Dropped messages, crashes at every save point and cheating are tested in the simulator, and the controlled-chain scenarios wait for a node of our own.
+
+## Independent verification, 2026-12-09
+
+An independent check of the full-scope feature list (`docs/reviews/verifyscope-2026-12-09.md`) has findings that bear on the slices:
+- **Slice 3's label for the payout at E** (gap G5): `spec/exit.md` puts the payouts at E in Slice 3, while the design-2 build needs them before Slice 2's balances above the cap. A label to correct in `exit.md`'s next pass.
+- **Leaving alone with a balance** (Slice 3; M2): the leaf kickoff's output has no payout, so a coinless member can be frozen in a fee spike if the host publishes the kickoff and stops (`spec/exit.md` open point 42).
+- **The watch interval** (M4): from the first balance, something holding the member's penalty file must run at least once per watch interval (121 blocks on signet), far stricter than the designer's "once in the lifetime of the factory"; the release must say so (`spec/exit.md` open point 43).
+- **The 1.0.0 build is a milestone** (item 12; since 2026-12-09 called the first milestone of 1.0): advanceless, one member per leaf, with the end-date payout. Liquidity sales (H1, open point 45), one timed layer at most (open point 46) and rotation make the full design; the phone question (M8) is the owner's.
+
+[MILESTONE-ONLY] MT-38, Release names: "1.0.0" in older text is the first milestone; the rest of 1.0 follows in the owner's build order. Here: the 1.0.0 build's shape (advanceless, K = 1). Real 1.0: the full set of `docs/full-scope/README.md` 1.1, built in the owner's order ("Later slices" above). Designed: `docs/full-scope/README.md` 1.1.

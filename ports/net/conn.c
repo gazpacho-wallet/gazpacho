@@ -231,11 +231,12 @@ gz_conn_err_t gz_conn_listen(const char *host, uint16_t port, int *listen_fd, ui
     return GZ_CONN_OK;
 }
 
+static gz_conn_err_t respond(gz_conn_t *c, gz_conn_member_fn is_member, void *member_ctx);
+
 gz_conn_err_t gz_conn_accept(gz_conn_t *c, int listen_fd, const secp256k1_context *secp,
                              const uint8_t ls_priv[32], gz_net_random_t random,
                              const gz_conn_limits_t *limits, gz_conn_member_fn is_member, void *member_ctx)
 {
-    uint8_t act[GZ_NOISE_ACT3_LEN], rs[33];
     int64_t deadline;
     gz_conn_err_t e;
     gz_noise_err_t ne;
@@ -256,6 +257,17 @@ gz_conn_err_t gz_conn_accept(gz_conn_t *c, int listen_fd, const secp256k1_contex
         if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR && errno != ECONNABORTED)
             return die(c, GZ_CONN_ERR_SOCKET);
     }
+    return respond(c, is_member, member_ctx);
+}
+
+/* The responder's handshake on c's socket (set): acts one to three within
+ * handshake_ms, then the member check. */
+static gz_conn_err_t respond(gz_conn_t *c, gz_conn_member_fn is_member, void *member_ctx)
+{
+    uint8_t act[GZ_NOISE_ACT3_LEN], rs[33];
+    int64_t deadline;
+    gz_conn_err_t e;
+    gz_noise_err_t ne;
     /* The handshake's own deadline starts once there is a connection. */
     deadline = now_ms() + c->limits.handshake_ms;
     if (!prepare_socket(c->fd)) return die(c, GZ_CONN_ERR_SOCKET);
@@ -267,6 +279,32 @@ gz_conn_err_t gz_conn_accept(gz_conn_t *c, int listen_fd, const secp256k1_contex
     if ((ne = gz_noise_act3_read(&c->noise, act, GZ_NOISE_ACT3_LEN))) return hs_refused(c, ne);
     if (gz_noise_remote_static(&c->noise, rs) || !is_member(rs, member_ctx)) return die(c, GZ_CONN_ERR_NOT_MEMBER);
     return GZ_CONN_OK;
+}
+
+gz_conn_err_t gz_conn_accept_fd(gz_conn_t *c, int fd, const secp256k1_context *secp, const uint8_t ls_priv[32],
+                                gz_net_random_t random, const gz_conn_limits_t *limits, gz_conn_member_fn is_member,
+                                void *member_ctx)
+{
+    gz_noise_err_t ne;
+    if (!conn_init(c, limits)) {
+        close(fd);
+        return GZ_CONN_ERR_BUSY;
+    }
+    if (!is_member) {
+        close(fd);
+        return GZ_CONN_ERR_ARGS;
+    }
+    set_fd(c, fd);
+    {
+        /* a socket accepted elsewhere may block: every deadline here needs it non-blocking */
+        int fl = fcntl(fd, F_GETFL, 0), fdfl = fcntl(fd, F_GETFD, 0);
+        if (fl < 0 || fdfl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) != 0 ||
+            fcntl(fd, F_SETFD, fdfl | FD_CLOEXEC) != 0)
+            return die(c, GZ_CONN_ERR_SOCKET);
+    }
+    ne = gz_noise_init_responder(&c->noise, secp, ls_priv, random);
+    if (ne) return hs_refused(c, ne);
+    return respond(c, is_member, member_ctx);
 }
 
 static gz_conn_err_t tcp_connect(gz_conn_t *c, const char *host, uint16_t port, int64_t deadline)

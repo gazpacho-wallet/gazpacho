@@ -90,11 +90,18 @@ static int ls_point_ok(void *ctx, const uint8_t pub[33])
 static int ls_sign(void *ctx, uint32_t which, const uint8_t msg[32], uint8_t sig[64])
 {
     const slot_t *s = ctx;
-    const gz_node_crypto_t *k = &s->node->cfg.crypto;
-    if (!k->sign) return 0;
-    if (which == GZ_LOBBY_KEY_HOST) return s->host ? k->sign(k->ctx, 1, 0, 0, msg, sig) : 0;
-    if (which == GZ_LOBBY_KEY_CONTRIBUTION) return s->host ? 0 : k->sign(k->ctx, 0, s->key_epoch, s->key_index, msg, sig);
+    if (which == GZ_LOBBY_KEY_HOST) return s->host ? gz_ls_key_sign(s->node, 1, 0, 0, msg, sig) : 0;
+    if (which == GZ_LOBBY_KEY_CONTRIBUTION) return s->host ? 0 : gz_ls_key_sign(s->node, 0, s->key_epoch, s->key_index, msg, sig);
     return 0;                                         /* RULE-NODE:LS_NO_FACTORY */
+}
+
+/* The node's one call of the crypto port's sign: a signature over a 32-byte message by the host key (host 1)
+ * or a member's contribution key (epoch, index), no secret in the node. The lobby's messages (ls_sign) and
+ * the cooperative close's (closeslot.c) are signed here. */
+int gz_ls_key_sign(const gz_node_t *c, int host, uint32_t epoch, uint32_t index, const uint8_t msg[32], uint8_t sig[64])
+{
+    const gz_node_crypto_t *k = &c->cfg.crypto;
+    return k->sign ? k->sign(k->ctx, host, epoch, index, msg, sig) : 0;
 }
 
 /* K1 stage 3: the member's factory public key, asked by its lobby when the seat's first ready is built
@@ -106,6 +113,34 @@ static int ls_factory_pub(void *ctx, uint8_t pub[33])
     const gz_node_t *c = s->node;
     if (s->host || !c->cfg.keys.pub) return 0;
     return c->cfg.keys.pub(c->cfg.keys.ctx, s->key_epoch, s->key_index + 1, pub) == 1;
+}
+
+/* B9-1: a payout index for the seat of a design-2 lobby (exit.md 3.4), from the program's receive allocator,
+ * above every payout index the journal records. Asked by the member's lobby at the seat's first ready and after a
+ * duplicate claim, never in an INTERIM lobby. */
+static int ls_payout_take(void *ctx, uint32_t *index, uint8_t script[34])
+{
+    const slot_t *s = ctx;
+    gz_node_t *c = s->node;
+    if (s->host || !c->cfg.payout_take) return 0;
+    if (c->cfg.payout_take(c->cfg.payout_ctx, c->np.payout_next, index, script) != 1) return 0;
+    if (*index < c->np.payout_next) return 0;                       /* RULE-NODE:PAYOUT_ABOVE_FLOOR */
+    if (*index >= GZ_LOBBY_PAYOUT_INDEX_END) return 0;              /* non-hardened only, no wrap (revb9b L-2) */
+    c->np.payout_next = *index + 1;
+    return 1;
+}
+
+/* B9b (journal.md 8.3; d2-open.md 3.1 M-a; D-b91-2 closed): the guard record for the batch of the seat's
+ * payout_index record, payout_high raised to `index`. Only for an index the node's floor already passed (one
+ * taken by ls_payout_take, this run or an earlier attempt's pending one). */
+_Static_assert(NP_GUARD_MAX <= GZ_LOBBY_GUARD_MAX, "the lobby's guard buffer holds the node's guard record");
+static size_t ls_payout_guard(void *ctx, uint32_t index, uint32_t *type, uint8_t *buf, size_t cap)
+{
+    const slot_t *s = ctx;
+    gz_node_t *c = s->node;
+    if (s->host || cap < NP_GUARD_MAX || index >= GZ_LOBBY_PAYOUT_INDEX_END || index >= c->np.payout_next) return 0;
+    *type = GZ_RECORD_GUARD;
+    return np_guard_for_payout(c, index, buf);
 }
 
 /* The watch budget (safety-rule.md C7, "No attempt after an abandonment"; re-review B of #137, round 4): the
@@ -124,6 +159,9 @@ static int ls_may_answer(void *ctx, const uint8_t scope[32])
 {
     const slot_t *s = ctx;
     (void)scope;
+    /* the idle lock's freeze (local-api.md 4.10 IL-5 step 1): no new ready
+     * check is answered while the lock is due */
+    if (s->node->api.il_frozen) return 0;   /* RULE-NODE:IL_FREEZE_READY */
     switch (s->node->cfg.member_signing) {
     case GZ_MEMBER_SIGNING_AUTO: return 1;
     case GZ_MEMBER_SIGNING_WHEN_UNLOCKED: return s->node->unlocked;
@@ -154,12 +192,32 @@ static gz_status_t ss_left(void *ctx, const uint8_t scope[32], const uint8_t cke
  * carry them: current_only (u8), the min_members hint (u16), then the limits:
  * min_channel_sat (u64), max_tree_feerate (u32), min_lifetime (u32),
  * max_lifetime (u32), min_members (u16), profiles (u8), n (u8), n x (type u8,
- * max u64). Empty: no limits. COND_HEAD and COND_MAX are in internal.h. */
+ * max u64), then, only when it is set, max_channel_feerate (u32, non-zero;
+ * C463), then, only when one of them is set (design 2, S3 2026-12-08),
+ * min_tree_feerate (u32), planning_feerate (u32), max_exit_cost (u64). The
+ * length after the list tells which are there (0, 4, 16 or 20 bytes), so
+ * conditions saved before either keep their bytes. Empty: no limits.
+ * COND_HEAD, COND_TAIL and COND_MAX are in internal.h. */
 int gz_ls_cond_decode(const uint8_t *p, size_t n, gz_lobby_conditions_t *c)
 {
+    size_t base;
     memset(c, 0, sizeof *c);
     if (n == 0) return 1;
-    if (n < COND_HEAD || p[0] > 1 || p[26] > GZ_TERMS_MAX_ADJ || n != COND_HEAD + 9u * p[26]) return 0;
+    if (n < COND_HEAD || p[0] > 1 || p[26] > GZ_TERMS_MAX_ADJ) return 0;
+    base = COND_HEAD + 9u * p[26];
+    if (n != base && n != base + COND_TAIL && n != base + COND_TAIL_D2 && n != base + COND_TAIL + COND_TAIL_D2) return 0;
+    if (n == base + COND_TAIL || n == base + COND_TAIL + COND_TAIL_D2) {
+        c->max_channel_feerate = gz_get_u32(p + base);
+        if (c->max_channel_feerate == 0) return 0;   /* unset is written by leaving it out: one encoding each */
+        base += COND_TAIL;
+    }
+    if (n == base + COND_TAIL_D2) {
+        c->limits.min_tree_feerate = gz_get_u32(p + base);
+        c->limits.planning_feerate = gz_get_u32(p + base + 4);
+        c->limits.max_exit_cost = gz_get_u64(p + base + 8);
+        /* the tail is written only when it holds something: one of zeros is not canonical */
+        if (!c->limits.min_tree_feerate && !c->limits.planning_feerate && !c->limits.max_exit_cost) return 0;
+    }
     c->current_only = p[0];
     c->min_members = gz_get_u16(p + 1);
     c->limits.min_channel_sat = gz_get_u64(p + 3);
@@ -179,8 +237,15 @@ int gz_ls_cond_decode(const uint8_t *p, size_t n, gz_lobby_conditions_t *c)
 /* The same encoding; 0 if `cap` is short or n_max is past the limit. */
 size_t gz_ls_cond_encode(const gz_lobby_conditions_t *c, uint8_t *p, size_t cap)
 {
-    size_t n;
-    if (c->limits.n_max > GZ_TERMS_MAX_ADJ || (n = COND_HEAD + 9u * c->limits.n_max) > cap) return 0;
+    size_t n, base;
+    int tail = c->limits.min_tree_feerate || c->limits.planning_feerate || c->limits.max_exit_cost;
+    if (c->limits.n_max > GZ_TERMS_MAX_ADJ) return 0;
+    base = COND_HEAD + 9u * c->limits.n_max;
+    if ((n = base + (c->max_channel_feerate ? COND_TAIL : 0u) + (tail ? COND_TAIL_D2 : 0u)) > cap) return 0;
+    if (c->max_channel_feerate) {
+        gz_put_u32(p + base, c->max_channel_feerate);
+        base += COND_TAIL;
+    }
     p[0] = c->current_only ? 1 : 0;
     gz_put_u16(p + 1, c->min_members);
     gz_put_u64(p + 3, c->limits.min_channel_sat);
@@ -193,6 +258,11 @@ size_t gz_ls_cond_encode(const gz_lobby_conditions_t *c, uint8_t *p, size_t cap)
     for (uint8_t i = 0; i < c->limits.n_max; i++) {
         p[COND_HEAD + 9u * i] = c->limits.max[i].type;
         gz_put_u64(p + COND_HEAD + 9u * i + 1, c->limits.max[i].max);
+    }
+    if (tail) {
+        gz_put_u32(p + base, c->limits.min_tree_feerate);
+        gz_put_u32(p + base + 4, c->limits.planning_feerate);
+        gz_put_u64(p + base + 8, c->limits.max_exit_cost);
     }
     return n;
 }
@@ -252,7 +322,7 @@ int gz_ls_init(gz_node_t *c, int i)
         memset(&hc, 0, sizeof hc);
         memcpy(hc.factory_key, fk, 33);
         hc.standbys = s->standbys;
-        hc.max_tree_nodes = c->sign_on ? GZ_SIGN_MAX_ITEMS : 0;   /* the engine signs at most so many (M2) */
+        hc.max_tree_nodes = c->sign_on ? GZ_NODE_MAX_TREE : 0;   /* the node's rounds sign at most so many (M2) */
         hc.listed = s->listed;
         hc.seat_room = ls_seat_room;
         hc.paused = ls_paused;
@@ -267,15 +337,20 @@ int gz_ls_init(gz_node_t *c, int i)
     memcpy(mc.host_key, s->host_key.key, 33);
     memcpy(mc.ckey, ck, 33);
     cr.factory_pub = ls_factory_pub;                  /* mc.factory_key stays zero: no key before the first ready */
+    cr.payout_take = ls_payout_take;                  /* B9-1: a design-2 seat's payout index, at its first ready */
+    cr.payout_guard = ls_payout_guard;                /* B9b: the guard's payout_high in that ready's batch */
     memcpy(mc.address, s->address, s->address_len);
     mc.address_len = s->address_len;
     mc.key_epoch = s->key_epoch;
     mc.key_index = s->key_index;
 #ifdef GZ_TEST_KINDS
     mc.test_ready_cap = c->cfg.test_ready_cap;          /* tests only: an over-limit ready (K1) */
+    /* Switch S-A (docs/notes/d2-open.md 10): a design-2 lobby (term 40) is taken in test builds only until B9b;
+     * a release member refuses the term as an unknown even record. */
+    mc.accept_tree_design = 1;
 #endif
     mc.auto_join = s->auto_join;
-    mc.max_tree_nodes = c->sign_on ? GZ_SIGN_MAX_ITEMS : 0;
+    mc.max_tree_nodes = c->sign_on ? GZ_NODE_MAX_TREE : 0;
     gate.may_answer = ls_may_answer;
     gate.ctx = s;
     memcpy(s->link.local.key, ck, 33);
@@ -691,6 +766,14 @@ gz_status_t gz_ls_load_record(gz_node_t *c, const gz_record_t *rec)
     int i;
     if (!gz_lobby_rec_scope(rec, scope)) return GZ_ERR_CORRUPT;
     if (rec->type == GZ_REC_WATCH_DROPPED) gz_fd_note_watch_dropped(c, scope, rec);   /* its notice, again at the start */
+    if (rec->type == GZ_REC_PAYOUT_INDEX) {
+        /* Every payout index the journal names, a closed lobby's too, stays below the receive floor (exit.md 3.4) */
+        gz_bytes_t ix;
+        if (gz_rec_find(rec->bytes, 4, &ix) != 1 || ix.len != 4 || gz_get_u32(ix.data) >= GZ_LOBBY_PAYOUT_INDEX_END)
+            return GZ_ERR_CORRUPT;                                  /* a wrapped floor would give an index twice */
+        if (gz_get_u32(ix.data) >= c->np.payout_next) c->np.payout_next = gz_get_u32(ix.data) + 1;   /* RULE-NODE:PAYOUT_FLOOR_LOAD */
+        np_payout_high_raise(c, gz_get_u32(ix.data));   /* B9b: the next guard holds no less than the journal names */
+    }
     if ((i = lobby_slot_by_scope(c, scope)) < 0) return GZ_OK; /* a closed lobby's, or a slot left out */
     slot_t *s = &c->slots[i];
     if (rec->type == GZ_REC_LOBBY_ENDED && gz_lobby_rec_ended(rec, scope, &st8, &reason, &cancel, &cancel_len)) {
@@ -1222,6 +1305,19 @@ gz_status_t gz_ls_after(gz_node_t *c, int i, gz_action_list_t *out)
         s->bd5_mismatch = 0;
         if (s->lobby.m.ready && !s->lobby.m.ended) st = gz_c_slot_inline(c, ENG_SLOT0 + i, bd5_unready_inline, out);
     }
+    if (st == GZ_OK && !s->host && s->lobby.m.payout_fresh) {
+        char text[160];
+        size_t at = 0;
+        s->lobby.m.payout_fresh = 0;
+        text[0] = 0;
+        put_s(text, sizeof text, &at, "payout-index scope=");
+        put_h(text, sizeof text, &at, s->scope);
+        put_s(text, sizeof text, &at, " index=");
+        put_u(text, sizeof text, &at, s->lobby.m.payout_index);
+        put_s(text, sizeof text, &at, " records=");
+        put_u(text, sizeof text, &at, s->lobby.m.payout_records);
+        st = np_log(c, out, text);
+    }
     if (st == GZ_OK && !s->host && s->lobby.m.factory_fresh) {
         char text[128];
         size_t at = 0;
@@ -1733,6 +1829,11 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
     if (!arg(cmd, 12, 0, &outer) || !arg(cmd, 14, 0, &current) || outer.len == 0 || current.len == 0 ||
         outer.len > GZ_TERMS_OUTER_MAX || current.len > GZ_TERMS_CURRENT_MAX)
         return np_command_result(out, cmd, 400, "bad_request");
+#ifndef GZ_TEST_KINDS
+    /* Switch S-A (docs/notes/d2-open.md 10): no design-2 lobby (term 40, any value) opens in a release build until
+     * B9b. Checked first, so a refusal takes no slot and derives no key. */
+    if (gz_rec_find(outer, GZ_TT_TREE_DESIGN, &v) == 1) return np_command_result(out, cmd, 400, "bad_terms");   /* RULE-NODE:S_A_HOST */
+#endif
     if ((i = free_slot(c)) < 0) return np_command_result(out, cmd, 409, "too_many_lobbies"); /* a ninth: refused */
     if (c->np.highest_index >= GZ_LS_KEY_INDEX_MAX) return np_command_result(out, cmd, 503, "no_key");   /* the next index would not load (#87, L1) */
     slot_t *s = &c->slots[i];
@@ -2106,4 +2207,38 @@ gz_status_t gz_ls_command(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_action
     gz_ls_wipe32(old_secret);
     return refused ? np_command_result(out, cmd, 409, c->lc.refused ? "bad_values" : "refused_now")
                    : np_command_result_o(out, cmd, 200, NULL, NULL, s->view.local_id);
+}
+
+/* ---- the idle lock's holds (local-api.md 4.10 IL-4) ---- */
+
+void gz_ls_il_holds(const gz_node_t *c, gz_il_holds_t *h)
+{
+    for (int i = 0; i < GZ_NODE_MAX_SLOTS; i++) {
+        const slot_t *s = &c->slots[i];
+        if (s->state != SLOT_OPEN || s->kind != SLOT_KIND_LOBBY) continue;
+        if (s->host) {
+            /* H2: an Open hosted lobby (the manual lock refuses it), or a
+             * hosted lobby whose round or factory is under way: a host with
+             * live factories has duties with dates for their life (IL-D4) */
+            int st = s->lobby.h.state;
+            if (st == GZ_LOBBY_OPEN) {
+                if (h->n_host_open < GZ_IL_MAX_LOBBIES) memcpy(h->host_open[h->n_host_open], s->scope, 32);
+                h->n_host_open++;
+            } else if (st == GZ_LOBBY_READY_CHECK || st == GZ_LOBBY_SIGNING || st == GZ_LOBBY_FUNDING ||
+                       st == GZ_LOBBY_ACTIVE) {
+                h->n_host_duty++;
+            }
+            continue;
+        }
+        /* H1: a ready check this program answered, still under way, or
+         * partial signatures out in an unresolved round */
+        {
+            const gz_lobby_member_t *m = &s->lobby.m;
+            int answered = s->round_ok && !m->ended &&
+                           (m->lobby_state == GZ_LOBBY_READY_CHECK || m->lobby_state == GZ_LOBBY_SIGNING);
+            if (answered || gz_ls_partials_out(c, s->scope)) {
+                if (h->n_round < GZ_IL_MAX_LOBBIES) memcpy(h->round[h->n_round++], s->scope, 32);
+            }
+        }
+    }
 }
