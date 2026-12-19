@@ -36,7 +36,8 @@ import mutant_lists  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIST = os.path.join(ROOT, "tests", "tower", "tower_mutants.txt")
-TREES = ["core/tower", "program/tower", "tests/tower", "ports/net", "signer"]
+# tests/program: keys_vectors.h, which the member's tests include (tw_member_sg.h).
+TREES = ["core/tower", "program/tower", "tests/tower", "ports/net", "signer", "tests/program"]
 LIB = ["core/tower/" + f for f in ("crypto.c", "tx.c", "blob.c", "engine.c", "sched.c", "fbackup.c", "wire.c",
                                    "serve.c")] + ["signer/tower.c", "signer/tests/tw_test_keys.c"]
 # The member's side signs through the wallet signer's session keys
@@ -75,7 +76,7 @@ def deps(build):
 
 
 def signer_libs(build):
-    """The archives test_tower_member links beyond the tower's own sources,
+    """The libraries test_tower_member links beyond the tower's own sources,
     read from CMake's link line in the build directory, as absolute paths."""
     for b in (build, os.environ.get("GZ_BUILD", ""), os.path.join(os.path.dirname(ROOT), "build-rel"),
               os.path.join(ROOT, "build")):
@@ -84,8 +85,10 @@ def signer_libs(build):
         if link and os.path.exists(link):
             with open(link) as f:
                 words = f.read().split()
-            out = [os.path.normpath(os.path.join(d, w)) for w in words
-                   if w.endswith(".a") and os.path.basename(w) not in DROP]
+            # Shared libraries too: the wallet signer's archives need OpenSSL's libcrypto.
+            out = [w if w.startswith("-l") else os.path.normpath(os.path.join(d, w)) for w in words
+                   if (w.startswith("-l") or w.endswith((".a", ".so")) or ".so." in os.path.basename(w))
+                   and os.path.basename(w) not in DROP]
             return ["-Wl,--start-group"] + out + ["-Wl,--end-group"]
     sys.exit("mutate-tower: no build directory with test_tower_member's link line (build test_tower_member)")
 
@@ -122,19 +125,26 @@ def apply(text, old, new, which):
     return text[:at] + new + text[at + len(old):], count
 
 
+def first_error(stderr):
+    """The compiler's first error line (not an "In file included from" line)."""
+    lines = stderr.strip().splitlines() or [""]
+    return next((l for l in lines if "error" in l), lines[0]).strip()[:240]
+
+
 def run_one(mutant, inc, libs, slibs):
     name, path, old, new, which = mutant
     work = tempfile.mkdtemp(prefix="gz-twmut-")
     try:
         for t in TREES:
             shutil.copytree(os.path.join(ROOT, t), os.path.join(work, t))
-        target = os.path.join(work, path)
-        with open(target) as f:
-            text, count = apply(f.read(), old, new, which)
-        if text is None:
-            return name, "BAD-LIST", "OLD occurs %d times in %s" % (count, path)
-        with open(target, "w") as f:
-            f.write(text)
+        if path is not None:                        # None: the baseline, the code as it is
+            target = os.path.join(work, path)
+            with open(target) as f:
+                text, count = apply(f.read(), old, new, which)
+            if text is None:
+                return name, "BAD-LIST", "OLD occurs %d times in %s" % (count, path)
+            with open(target, "w") as f:
+                f.write(text)
         for test, source, store in TESTS:
             exe = os.path.join(work, "t_" + test)
             cmd = [CC, "-std=c11", "-O1", "-w", "-I" + os.path.join(work, "core/tower/include"),
@@ -152,7 +162,7 @@ def run_one(mutant, inc, libs, slibs):
                 ["-lpthread"] + (["-lcrypto"] if store == "link" else [])
             built = subprocess.run(cmd, capture_output=True, text=True)
             if built.returncode != 0:
-                return name, "NO-COMPILE", (built.stderr.strip().splitlines() or [""])[0][:160]
+                return name, "NO-COMPILE", "%s: %s" % (test, first_error(built.stderr))
             try:
                 ran = subprocess.run([exe], capture_output=True, timeout=LIMIT, cwd=work)
                 if ran.returncode != 0:
@@ -190,6 +200,14 @@ def main():
         return 1 if bad else 0
     inc, libs = deps(build)
     slibs = {"libs": signer_libs(build), "inc": signer_incs()}
+    # The unmutated code must build and pass every test, or every verdict
+    # below is the runner's, not a mutant's (27 to 29 of 66 once "did not
+    # compile" for a header the runner did not copy).
+    _, verdict, detail = run_one(("baseline", None, None, None, 0), inc, libs, slibs)
+    if verdict != "SURVIVED":
+        print("FAIL: the unmutated tower does not pass: %s %s" % (verdict, detail), flush=True)
+        return 1
+    print("baseline: every test passes on the unmutated tower", flush=True)
     counts = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         for name, verdict, detail in pool.map(lambda m: run_one(m, inc, libs, slibs), mutants):

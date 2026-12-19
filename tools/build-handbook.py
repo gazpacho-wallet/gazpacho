@@ -31,6 +31,7 @@ CHAPTERS = [
  ("Slice 1 board", "docs/SLICE1-WORK.md", "The live board: every Slice 1 piece with its state, branch or pull request, dependencies, next step and reviews."),
  ("Threat model", "docs/THREAT-MODEL.md", "Who can attack what, and which rule answers each attack."),
  ("The spare", "docs/design-2026-12/SPARE-LIQUIDITY.md", "The host's liquidity stock in a leaf: what it is for, how it works, who pays on every path, and owner decision OD-16 (b)."),
+ ("The solo tree", "docs/design-2026-12/SOLO-TREE.md", "A solo member's channel on the last tree transaction: prior art, how old trees are told apart, the reservations for shared slots, the open bid rule and the code plan."),
  ("Threat model 2", "docs/design-2026-12/THREAT-MODEL-2.md", "Every point of view with status and deadline, the threat-to-test matrix, the hostile-host suite and the experiments."),
  ("Engineering checklist", "docs/ENGINEERING-CHECKLIST.md", "What every piece of work must satisfy before review, drawn from what reviews found."),
  ("Testing", "docs/TESTING.md", "What runs today and where; then the plan, each item with its milestone."),

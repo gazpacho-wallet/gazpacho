@@ -478,7 +478,7 @@ MATCH: we do what the designer says. DEVIATION: we do otherwise (deliberately, w
 | 4 | Host stock "split evenly among all clients" (1143/26:14); the designer's own diagram pays only the members under each output (1242/1:351-380) | split within the subtree under the spent output (#508; C8) | MATCH with the diagram (rev158b L4); D2B-6 | none |
 | 5 | Signed with the tree (1242/1:384) | one creation tier (C6) | MATCH | now (G1) |
 | 6 | Channel payout; host must publish its latest commitment (1242/1:441-442) | H19 co-signed host commitment; channel payout | MATCH | now (channel engine, G2) |
-| 7 | Payouts on pseudo-Spilman extensions (1242/1:802) | no extensions in 1.0.0 | GAP (1.1.0, with sales) | later (1.1.0) |
+| 7 | Payouts on pseudo-Spilman extensions (1242/1:802) | no extensions in the first milestone | GAP (1.0's receiving-room phase, with sales) | later in 1.0 (receiving-room phase) |
 | 8 | No `L & CLTV` (1242/1:331) | C5, C8; but today's code builds it (`model.c:130`, `tree_import.c:117`) | MATCH (spec); code must change | now (B1, B2) |
 | 9 | Host must initiate the exit and pay (1143/26:18; 1242/1:393), resting on clients imposing a reserve on the LSP so it "always has something to lose" (1242/1:386) | H6, H7, H20; but b may reach the full capacity (CH-14), so the host can stand to lose nothing at E for a member and leave the fees above R to it (D2-5) | GAP (rev158b M2; D2B-21) | spec now (CH-2), code with the channel engine |
 | 10 | Timelock = active + dying + DW delay; close "early" (1143/21:7-9) | E placed `host_spare_by` after the wind-down (2b, 2c); #508 uses exit + 6 | MATCH with the designer; DEVIATION from #508, deliberate (2b, 2c) | now (H1) |

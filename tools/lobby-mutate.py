@@ -31,7 +31,21 @@ REPO, SECP_SRC, SECP_LIB, OUT = sys.argv[1:5]
 WORKERS = int(sys.argv[5]) if len(sys.argv) > 5 else 4
 ONLY = sys.argv[6].split(",") if len(sys.argv) > 6 else None
 FILES = ["act.c", "fit.c", "host.c", "member.c", "wire.c"]
-TREE = ["sha256", "terms", "shape", "model", "checks", "exit"]   # core/tree, never mutated here
+
+
+def tree_sources():
+    """core/tree's sources, never mutated here, as gazpacho_lobby links them:
+    GZ_TREE_SOURCES of core/tree/CMakeLists.txt, so a file core/tree gains is
+    linked here too (payout.c and gate.c once were not, and the baseline
+    stopped linking)."""
+    text = open(f"{REPO}/core/tree/CMakeLists.txt").read()
+    m = re.search(r"set\(GZ_TREE_SOURCES\s([^)]*)\)", text)
+    names = re.findall(r"\$\{GZ_TREE_DIR\}/(\w+)\.c\b", m.group(1)) if m else []
+    if not names:
+        sys.exit("baseline: core/lobby does not build: no GZ_TREE_SOURCES in core/tree/CMakeLists.txt")
+    return names
+
+
 TESTS = [  # fastest first; a mutant is killed by the first that fails
     ["{q}/test_lobby_vectors"],
     ["{q}/test_lobby_v2"],
@@ -403,7 +417,7 @@ def prebuild():
     srcs = {f"lobby_{f[:-2]}": f"{REPO}/core/lobby/{f}" for f in FILES}
     srcs.update({"action": f"{REPO}/core/gazpacho/action.c", "runner": f"{REPO}/core/gazpacho/runner.c",
                  "rng": f"{REPO}/sim/rng.c"})
-    srcs.update({f"tree_{t}": f"{REPO}/core/tree/{t}.c" for t in TREE})
+    srcs.update({f"tree_{t}": f"{REPO}/core/tree/{t}.c" for t in tree_sources()})
     srcs.update({m: f"{REPO}/tests/lobby/{m}.c" for m in MAINS})
     for name, path in srcs.items():
         if run(CC + INC + ["-c", path, "-o", f"{OBJ}/{name}.o"], REPO, 300) != 0:
@@ -432,7 +446,8 @@ def link(work, name, binary):
     fast = binary.endswith("_fast")
     sfx = ".fast.o" if fast else ".o"
     objs = [f"{work}/mut{sfx}" if f == name else f"{OBJ}/lobby_{f[:-2]}{sfx}" for f in FILES]
-    objs += [f"{OBJ}/action{sfx}", f"{OBJ}/runner{sfx}", f"{OBJ}/rng{sfx}"] + [f"{OBJ}/tree_{t}{sfx}" for t in TREE]
+    objs += [f"{OBJ}/action{sfx}", f"{OBJ}/runner{sfx}", f"{OBJ}/rng{sfx}"]
+    objs += [f"{OBJ}/tree_{t}{sfx}" for t in tree_sources()]
     main_obj = {"lobby_model_driver": "model_driver", "test_lobby_sim_fast": "test_lobby_sim"}.get(binary, binary)
     mains = [main_obj] + ({"fuzz_lobby": ["fuzz_lobby_main"], "fuzz_lobby_seq": ["fuzz_lobby_seq_main"]}.get(binary, []))
     return run((FAST if fast else CC) + [f"{OBJ}/{m}{sfx}" for m in mains] + objs + [SECP_LIB, "-o", out], work, 120) == 0

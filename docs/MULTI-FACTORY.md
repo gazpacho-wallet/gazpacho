@@ -1,10 +1,12 @@
 # Many factories, moving funds, and rolling forward
 
-Design and plan for Gazpacho 1.1.0. Draft 1, 2026-11-12. Not reviewed. Section 4.1's dates were brought in line with `spec/exit.md` draft 2 the same day (the leaf's timeout E − 10·d, the exit lead, `move_by` with the host's delta of rule H18). **Changes after cross-spec review 1** (`docs/reviews/review-cross-spec-1.md`, D14): the proposed Slice 3 terms of 4.1 are named T1-long, not "T3".
+Design and plan for many factories and rolling forward, part of Gazpacho 1.0: renewal, step 3 of the owner's build order (`PLAN.md`, "What 1.0 is, and the build order"). Draft 1, 2026-11-12. Not reviewed. Section 4.1's dates were brought in line with `spec/exit.md` draft 2 the same day (the leaf's timeout E − 10·d, the exit lead, `move_by` with the host's delta of rule H18). **Changes after cross-spec review 1** (`docs/reviews/review-cross-spec-1.md`, D14): the proposed Slice 3 terms of 4.1 are named T1-long, not "T3".
 
 **Why this exists.** The Slice 1 prototype tells a member: "You are already in a factory. You can look at lobbies, but the prototype handles one factory at a time, so joining is switched off until you have left it." The owner, 2026-11-12:
 
 > "we need to fix this for v1.1.0 ... people will want to join a new factory and move funds between channels and setup all sorts of automation and other stuff to keep themselves moving their superscalar stacks around the ln network around close time instead of settling to the L1, so i need you to document that and plan some enhancements and features to help make that happen."
+
+(History. The owner has since decided there is no 1.1: 1.0 is the whole SuperScalar and today's build its first milestone, 2026-12-09 and 2026-12-17. What this document placed in "1.1.0" is placed below by the build order instead.)
 
 This document says what that means, what changes in each specification, what each feature depends on, and which end-to-end test proves it.
 
@@ -25,12 +27,12 @@ Words: **host** (the SuperScalar LSP), **member** (its client), **hosting**, **p
 ### 1.1 Goals, in the owner's terms
 
 1. **Join a new factory while already in one.** Any number up to a limit, with the same host or different hosts.
-2. **Move funds between my channels**, inside one factory (1.1.0 brings several channels per factory, decision 5) and between factories, with one action and a preview of cost and time.
+2. **Move funds between my channels**, inside one factory (sales, in the receiving-room phase of 1.0, bring several channels per factory, decision 5) and between factories, with one action and a preview of cost and time.
 3. **Keep my stack moving around close time** without settling to the base chain: when a factory nears its end, its balance goes over Lightning into a factory that is still live or about to be.
 4. **Automation:** standing rules set once ("two weeks before the end, join a lobby that fits and move my balance") that run unattended, inside the member's conditions, with a budget, a preview and a record.
 5. **Safety unchanged:** every signature still passes the safe-to-sign rule; the member's own exit and its deadlines never depend on automation working.
 
-### 1.2 Non-goals for 1.1.0
+### 1.2 Non-goals of this design
 
 - Several hosts **inside one factory** (still not planned, `PLAN.md`).
 - Members adding their own on-chain coins to a factory; swap-in and swap-out (GitHub issue 1). They stay later work; section 4.6 names where they would help.
@@ -59,7 +61,7 @@ The design posts expect exactly this. ZmnSCPxj: during the dying period clients 
 - no lobby fits its conditions before its deadline, and none will (section 4.5);
 - the amount is large and chain fees are low, so routing fees across hosts cost more than an exit **[I]**;
 - the member wants to break the link between its old and new positions, which a Lightning move cannot fully hide (section 3.5);
-- in 1.1.0, the balance exceeds its coverage and the member holds no on-chain coin to defend it under a timed layer (decision 5; `safety-rule.md` 8) and cannot move it in time.
+- once sales come (the receiving-room phase of 1.0), the balance exceeds its coverage and the member holds no on-chain coin to defend it under a timed layer (decision 5; `safety-rule.md` 8) and cannot move it in time.
 
 **Forced** when:
 
@@ -89,7 +91,7 @@ Every forced case already has its answer in the 1.0.0 design: the member's softw
 | Field | Where it comes from |
 |---|---|
 | Host key, alias, link state, last heard | Existing factory object |
-| Balance, receivable, channel capacity; in 1.1.0 several channels and the covered amount | Channel engine; `channels`, `covered_sat` already reserved |
+| Balance, receivable, channel capacity; with sales, several channels and the covered amount | Channel engine; `channels`, `covered_sat` already reserved |
 | **End date** (`factory_ends`), **move window opens**, **move by**, **start leaving by**, **open app by** | Schedule engine; all five already in the factory's `dates` |
 | **Forcing deadline** of the host (H6): the payout's lock time less the full exit time less a margin; in 1.0.0, with no payout, `host_force_by` (`spec/exit.md` 4.4, H17) | Computed from the tree, shown so the member knows when the host must act **[V: `safety-rule.md` H6]** |
 | **Exit cost and time now**: amount, fee estimate, blocks, transactions, what it needs | Existing `exit` object |
@@ -97,7 +99,7 @@ Every forced case already has its answer in the 1.0.0 design: the member's softw
 | **Host health** | New, local only: link uptime, rounds completed or stalled (local history, `LOBBY.md`), success of recent payments out through this host, whether a successor lobby was offered in time, fee changes |
 | **Successor**: the host's next lobby offered to this factory's members, and its fit | New (section 6) |
 | **Rule state**: which standing rule applies, its next action and date | New (section 5) |
-| **Payout destination** (1.1.0: a derived address per factory, decision 6) | Existing reserved `wallet/payout` |
+| **Payout destination** (later in 1.0: a derived address per factory, decision 6) | Existing reserved `wallet/payout` |
 
 ### 2.3 Limits [P]
 
@@ -115,7 +117,7 @@ Every limit is a member condition, editable within the hard limit, with the tigh
 
 - **Home shows one strip per factory**, most urgent first: ordered by the earliest date that needs the member (`start_leaving_by`, then `move_by`, then `open_app_by`), with anything `at_risk` above all.
 - Each strip: host name (marked unverified unless proven), balance, receivable, a bar from start to end with today's position and the move window shaded, the next date in words ("move by Thursday"), host health as one word (`good`, `slow`, `not answering`), and the rule that will act ("will move to Tomato Garden 13 on 3 Dec").
-- **"My money"** adds every factory, with on-chain coins and set-aside amounts separate, as today. In 1.1.0 the covered total sits beside it.
+- **"My money"** adds every factory, with on-chain coins and set-aside amounts separate, as today. Once sales come, the covered total sits beside it.
 - **A timeline** (one row per factory, end dates on a shared axis) shows laddering and clashes at a glance.
 - **"Move funds"** is one action on the stack: from, to, amount; the preview gives each path's fee, time and what it reveals, and the cheapest is chosen by default.
 - **Joining while in a factory** is ordinary: the lobby list shows "you are in 2 factories; joining this makes 3", the limits that would apply, and how the new end date sits on the timeline.
@@ -128,7 +130,7 @@ Every limit is a member condition, editable within the hard limit, with the tigh
 1. **Owed across factories.** The "rotation by paying across" row becomes general: **a move between any two of the member's factories** keeps the total, less agreed fees, with the payment in flight counted as in flight on both sides until it settles. A circular route through other nodes counts the same way **[P]**.
 2. **New global check G1, the deadline load.** Before joining, refuse a factory whose `start_leaving_by` falls within the clash window of more other factories than the member's limit allows, unless the member's fee funds cover every exit in that window at the member's stress fee rate **[P]**. This is the one check that looks at the whole stack.
 3. **New global check G2, the safe absence.** The maximum safe absence shown is the minimum over every factory, and a join that would lower it below the member's own floor is refused **[P]**.
-4. **New global check G3, coverage (1.1.0).** No move, manual or automatic, may take a channel's balance above its covered amount unless the member holds the on-chain coin decision 5 requires **[P]**.
+4. **New global check G3, coverage (with sales).** No move, manual or automatic, may take a channel's balance above its covered amount unless the member holds the on-chain coin decision 5 requires **[P]**.
 5. **C13 for moves.** A move is two payments to the safety module: an outgoing one in the source factory and an incoming one in the destination. Each is checked in its own factory. The incoming one needs the destination live (C11) and its deadline room (section 7 of the rule).
 
 **Journal (`spec/journal.md`).** Records are already keyed per lobby. Add: a **stack record** (the member's factory list and limits, saved before a join); **rule records** (each standing rule, its version and the person's confirmation, saved before the rule first acts); **move records** (a move's plan, the two payment hashes, its state; saved before the outgoing payment is offered, so a restart resumes or settles it). Journal size grows linearly with factories; compaction (open in `journal.md`) becomes necessary before a member runs a long ladder **[I]**.
@@ -150,9 +152,9 @@ Every limit is a member condition, editable within the hard limit, with the tigh
 
 | Path | How | Release |
 |---|---|---|
-| **A. Between my channels in one factory** | 1.1.0 gives a member several channels in one factory, each made by a sale (decision 5). A payment from one to the other through the host: one hop, both channels with the same host | 1.1.0, with sales |
-| **B. Between my factories with one host** | A payment out of factory F1's channel to the host, and from the host into factory F2's channel. The host's own node forwards it between two of its channels. One hop | 1.1.0 (paying across for rotation is 1.0.0, M4) |
-| **C. Between my factories with two hosts** | A payment out of F1 (host A), across the network, into F2 (host B). A circular payment to oneself | 1.1.0 |
+| **A. Between my channels in one factory** | Sales give a member several channels in one factory, each made by a sale (decision 5). A payment from one to the other through the host: one hop, both channels with the same host | The receiving-room phase of 1.0, with sales |
+| **B. Between my factories with one host** | A payment out of factory F1's channel to the host, and from the host into factory F2's channel. The host's own node forwards it between two of its channels. One hop | With renewal (paying across for rotation is its first step, M4) |
+| **C. Between my factories with two hosts** | A payment out of F1 (host A), across the network, into F2 (host B). A circular payment to oneself | With renewal, after path B and the host's Lightning node adapter |
 | **D. Same host, closing into the next factory** | A signing round spending the old funding output into the new one, carrying balances as opening balances. Needs every signer of the old root; if some do not rotate, it falls back to paying across **[V: `signing-round.md` 5; `safety-rule.md` 5]** | Later (section 8) |
 | **E. Through the chain** | Leave alone, then join and be paid in again; or a swap | Always available; swaps later |
 
@@ -160,7 +162,7 @@ Every limit is a member condition, editable within the hard limit, with the tigh
 
 Members start at zero and are paid in over Lightning; the host funds everything **[V: `DESIGN.md` 7]**. So:
 
-- **The destination channel must have room to receive.** A new channel's receivable is its capacity less any balance: `channel_sat` or more for a new member (`terms.md` 3). A move of b needs receivable ≥ b plus fees. A member moving more than one channel's room must split across channels, factories, or buy room (1.1.0 sales).
+- **The destination channel must have room to receive.** A new channel's receivable is its capacity less any balance: `channel_sat` or more for a new member (`terms.md` 3). A move of b needs receivable ≥ b plus fees. A member moving more than one channel's room must split across channels, factories, or buy room (sales, in the receiving-room phase).
 - **Path B:** the host needs b on its side of F2's channel, which it has by construction, and nothing on the public network **[I]**.
 - **Path C:** host A needs b of outbound liquidity from its routing node towards the network; host B needs b of inbound from the network and b on its side of F2's channel. Intermediate nodes need b along the route. At close time, every member of host A's ending factory may be moving out at once, so host A's outbound drains exactly when it is most needed (section 7.1) **[I]**.
 - **The host's capital during a move.** Paying across means the host funds F2 before F1's capital comes back: F1's capital returns only when F1 closes. ZmnSCPxj: the LSP "funds the new mechanism from the mechanism that expires today", and a longer dying period means "the more extra funds the LSP has to dedicate to the construction" **[V: topic 1242]**. Transitioning a large client needs the LSP to "put up funds that is at least the account balance" of that client **[V: topic 1242]**.
@@ -216,7 +218,7 @@ Per factory, all already in the schedule engine's vocabulary **[V: `local-api.md
 | `start_leaving_by` | `spec/exit.md` 4.4's `leave_by`: the leaf's timeout H_leaf = E − 10·d, less burial (B − 1), less the exit time n·A for the n = d + 3 transactions still missing, less the margins M **[V: `spec/exit.md` 4.1, 4.4; the import's timeouts, `core/superscalar/src/factory.c:1635-1644`]** |
 | Host forcing deadline | With an end-date payout (H6): the payout's lock time less the full exit time less a margin: after it, a host that has not forced a silent member's path loses to the payout **[V: `safety-rule.md` H6; `handoff/2026-11-11-review-of-end-date-payout-draft.md`]**. In 1.0.0, with no payout: `host_force_by` of `spec/exit.md` 4.4 (H17), a few blocks after the member's own `start_leaving_by` |
 
-**Advanceless trees make these close together.** With every level fixed, each level adds only a confirmation allowance, "the forcing deadline is just before the end date" **[V: `handoff/2026-11-12-advanceless-default.md`]**, and a member's exit time is the confirmation allowance per transaction on its path plus margin, with no 432-block waits per timed level **[V: same; KNOWLEDGE-BASE 4]**. The deadline is not E but the leaf's timeout, H_leaf = E − 10·d, and the commitment must be buried (B − 1 blocks) before it. At Slice 1's signet constants (A = 6 per transaction, B = 3, margin M = 14) **[V: `spec/exit.md` 4.3; `safety-rule.md` 12 value 6]**, `start_leaving_by` falls **50, 66 and 82 blocks before E** at leaf depths 1, 2 and 3 **[V: `tools/spec-vectors.py` X3]**, longer than T1's 36-block wind-down, so under T1 a member with a balance starts leaving before the move window opens (`spec/exit.md` 4.6). From 1.1.0, a factory with a timed level adds about 432 blocks per timed level on the path **[V: KNOWLEDGE-BASE 4]**.
+**Advanceless trees make these close together.** With every level fixed, each level adds only a confirmation allowance, "the forcing deadline is just before the end date" **[V: `handoff/2026-11-12-advanceless-default.md`]**, and a member's exit time is the confirmation allowance per transaction on its path plus margin, with no 432-block waits per timed level **[V: same; KNOWLEDGE-BASE 4]**. The deadline is not E but the leaf's timeout, H_leaf = E − 10·d, and the commitment must be buried (B − 1 blocks) before it. At Slice 1's signet constants (A = 6 per transaction, B = 3, margin M = 14) **[V: `spec/exit.md` 4.3; `safety-rule.md` 12 value 6]**, `start_leaving_by` falls **50, 66 and 82 blocks before E** at leaf depths 1, 2 and 3 **[V: `tools/spec-vectors.py` X3]**, longer than T1's 36-block wind-down, so under T1 a member with a balance starts leaving before the move window opens (`spec/exit.md` 4.6). Once timed levels come (the receiving-room phase of 1.0), a factory with a timed level adds about 432 blocks per timed level on the path **[V: KNOWLEDGE-BASE 4]**.
 
 **`move_by` for a Lightning move.** An outgoing payment from the source factory is safe only if, should it get stuck, the member can still reclaim it on chain before the source's competing claims. So:
 
@@ -259,8 +261,8 @@ The host's ladder is the design's: daily factories, about 30 days active and 3 d
 If no destination is live in time, the member falls back, in order:
 
 1. **Keep the balance in a factory that is still live** (another rung of the ladder), even if it is not the preferred host.
-2. **Stay in F1 to the end.** In 1.0.0 a member's balance can never exceed its channel capacity (decision 5). Once the end-date payout lands (SuperScalar round 2, not yet in Gazpacho's import **[V: `handoff/README.md`]**), doing nothing means either the host forces the member's path by its forcing deadline, paying it its balance, or the payout pays it its full channel capacity, which the posts give as "equal to the total channel capacity of that client", "without any funds going to the LSP" **[V: topic 1143 post 26; topic 1242]**. Either way the member gets at least its balance, to its payout destination (one wallet in 1.0.0, derived addresses in 1.1.0). **Until the payout lands, Gazpacho's member must exit before `start_leaving_by`**, because every tree node still has a host-only timeout **[V: KNOWLEDGE-BASE 4]**.
-3. **Leave alone before `start_leaving_by`**, automatically, if (2) is not safe: the payout has not landed, or the balance exceeds coverage (1.1.0), or the chain view or fees put the payout at risk.
+2. **Stay in F1 to the end.** In 1.0.0 a member's balance can never exceed its channel capacity (decision 5). Once the end-date payout lands (SuperScalar round 2, not yet in Gazpacho's import **[V: `handoff/README.md`]**), doing nothing means either the host forces the member's path by its forcing deadline, paying it its balance, or the payout pays it its full channel capacity, which the posts give as "equal to the total channel capacity of that client", "without any funds going to the LSP" **[V: topic 1143 post 26; topic 1242]**. Either way the member gets at least its balance, to its payout destination (one wallet in the first milestone, derived addresses later in 1.0). **Until the payout lands, Gazpacho's member must exit before `start_leaving_by`**, because every tree node still has a host-only timeout **[V: KNOWLEDGE-BASE 4]**.
+3. **Leave alone before `start_leaving_by`**, automatically, if (2) is not safe: the payout has not landed, or the balance exceeds coverage (once sales come), or the chain view or fees put the payout at risk.
 
 The fallback is armed from the day the member joins, by the schedule engine, independently of every rule.
 
@@ -272,7 +274,7 @@ The fallback is armed from the day the member joins, by the schedule engine, ind
 - **The deadline arithmetic.** A rule's own deadline (`give up by`) is computed by the schedule engine and is always earlier than `start_leaving_by`; a rule cannot set it later.
 - **Pause** stops rules, never protection: pause already stops joining and readying but keeps watching, moves already agreed and leaving alone **[V: `local-api.md`, pause]**. A move already under way (payment in flight) finishes or fails back; a move not yet started does not start.
 
-Where splicing, JIT channels, receiving-room sales and swaps (1.1.0 and later) would help: buying room in the destination before a large move (sales, 1.1.0); a channel opened on demand by host B when F2 is not ready (JIT, 1.1.0); a swap-out to chain when no factory is available and the member wants coins on chain cheaply (later, issue 1).
+Where splicing, JIT channels, receiving-room sales and swaps (later in 1.0, and after it) would help: buying room in the destination before a large move (sales); a channel opened on demand by host B when F2 is not ready (JIT, the first step of the receiving-room phase); a swap-out to chain when no factory is available and the member wants coins on chain cheaply (later, issue 1).
 
 ---
 
@@ -391,12 +393,12 @@ Testing: the simulator runs the planner with seeded random rules, crashes at eve
 
 - One host with several of the member's factories sees them all: it does anyway for payments. Fresh identities per lobby hide nothing from a host that sees the same network address; Tor (later) hides that **[I]**.
 - Two hosts that collude link a member by move amount and timing (3.6).
-- On chain: derived payout addresses per factory (1.1.0) keep fallbacks unlinked; one wallet (1.0.0) links them **[V: decision 6; `handoff/2026-11-12-to-superscalar.md`, privacy cost]**.
+- On chain: derived payout addresses per factory (later in 1.0) keep fallbacks unlinked; one wallet (the first milestone) links them **[V: decision 6; `handoff/2026-11-12-to-superscalar.md`, privacy cost]**.
 - Concentration: a member with all its funds in one host's factories depends on one host; the per-host cap and spread rules exist for that, and the preview says what they cost in privacy.
 
-### 7.7 Coverage (1.1.0)
+### 7.7 Coverage (with sales)
 
-[MILESTONE-ONLY] MT-53, No on-chain reserve; old-state window equal to the revocation window. Here: "1.1.0": coverage, and the member's on-chain coin above it, are real-1.0 matters. Real 1.0: a member above its coverage keeps a small on-chain coin (decision 5); under a timed layer such a member may have about a day (03). Designed: `docs/full-scope/02-liquidity-sales.md` 6.3; `docs/full-scope/03-timed-levels.md` 7.
+[MILESTONE-ONLY] MT-53, No on-chain reserve; old-state window equal to the revocation window. Here: "with sales": coverage, and the member's on-chain coin above it, come with sales in the real 1.0. Real 1.0: a member above its coverage keeps a small on-chain coin (decision 5); under a timed layer such a member may have about a day (03). Designed: `docs/full-scope/02-liquidity-sales.md` 6.3; `docs/full-scope/03-timed-levels.md` 7.
 
 With sales, a balance can exceed coverage; a member above coverage under a timed layer has under a day of safe absence and needs an on-chain coin **[V: `safety-rule.md` 7, 8; decision 5]**. Moving resets coverage in the destination (decision 5). G3 (2.5) keeps moves from creating that state; the roll-forward rule treats "above coverage" as a reason to move early.
 
@@ -406,7 +408,7 @@ With sales, a balance can exceed coverage; a member above coverage under a timed
 
 Each feature names the specifications it changes, what it depends on, and the end-to-end test that proves it. The owner requires an end-to-end test for every new or skipped feature. "E2E" means the real programs on signet (or regtest where the chain must be controlled), driven through the interface or the local API, as in the slice walkthroughs.
 
-### 8.1 Prerequisite in 1.0.0 (already planned work, made explicit)
+### 8.1 Prerequisite in the first milestone (already planned work, made explicit)
 
 | # | Feature | Spec changes | Depends on | E2E test |
 |---|---|---|---|---|
@@ -414,7 +416,7 @@ Each feature names the specifications it changes, what it depends on, and the en
 | P2 | **Pay across with the same host** (path B) | `move.md` (reserved, kinds 448 to 511) | Slice 2 payments; M4 | F1 balance 100,000 moves to F2 through the host; totals equal less the host's fee; kill the member during the payment, restart, no loss and no double payment |
 | P3 | **Fallback exit armed per factory** | Schedule engine; `exit.md` | M3 | Member in F1 with every rule off and the host stopped: the app exits alone before `start_leaving_by` and gets its balance |
 
-### 8.2 1.1.0
+### 8.2 The rest of 1.0: renewal, then the receiving-room phase
 
 | # | Feature | Spec changes | Depends on | E2E test |
 |---|---|---|---|---|
@@ -426,8 +428,8 @@ Each feature names the specifications it changes, what it depends on, and the en
 | F6 | **Caps and spread** (at most X per host, at least N hosts) | Planner; `safety-rule.md` none (rules only) | F5 | Member with 2 hosts and a 50% cap receives a payment that would break the cap; the rule moves the excess to the other host within its budget |
 | F7 | **Rebalance below Y** | Planner | F2 | A channel whose receivable falls below Y is topped up from another factory; the budget stops the rule after its limit |
 | F8 | **Member ladder** | Planner; timeline in the interface | F1, F5 | Member with ladder rule "2 factories, 7 days apart" joins and holds them; a third join that would clash is refused by G1 |
-| F9 | **Coverage-aware moves** | `safety-rule.md` G3 | Shared leaves and sales (1.1.0) | A move that would take a channel above coverage is refused, and is allowed once the member holds the required on-chain coin |
-| F10 | **Room before a move**: buy receiving room, or a channel on demand, in the destination | `sale.md`; JIT design | Sales and JIT (both 1.1.0) | A balance larger than F2's room is moved after the app buys room within its fee limit; the bought room appears as a new channel (decision 5) |
+| F9 | **Coverage-aware moves** | `safety-rule.md` G3 | Shared leaves and sales (the receiving-room phase) | A move that would take a channel above coverage is refused, and is allowed once the member holds the required on-chain coin |
+| F10 | **Room before a move**: buy receiving room, or a channel on demand, in the destination | `sale.md`; JIT design | JIT, then sales (the receiving-room phase, JIT first) | A balance larger than F2's room is moved after the app buys room within its fee limit; the bought room appears as a new channel (decision 5) |
 | F11 | **Derived payout addresses per factory** for fallbacks | Already planned (decision 6); `payout.md` | End-date payout (SuperScalar round 2) | Two factories' fallback payouts go to two different addresses of the same wallet |
 | F12 | **Planner invariants in the simulator** | `TESTING.md` | F5 | Seeded random rules over 10,000 steps with crashes at every save: total never falls by more than agreed fees; every factory always has an armed exit |
 
@@ -449,7 +451,7 @@ Each feature names the specifications it changes, what it depends on, and the en
 
 | # | Question | Recommendation |
 |---|---|---|
-| MF1 | **When does "many factories" ship?** The owner says 1.1.0; the local API says 1.0.0 allows several, and rotation in 1.0.0 needs two at once | Core support for any number in 1.0.0, tested at 2 and 3, because rotation needs it anyway (P1). The interface for many, cross-host moves and rules in 1.1.0 |
+| MF1 | **When does "many factories" ship?** The owner said "v1.1.0" (history: since 2026-12-09 there is no 1.1, all of it is 1.0); the local API lets the first milestone hold several, and rotation needs two at once | Core support for any number in the first milestone, tested at 2 and 3, because rotation needs it anyway (P1). The interface for many, cross-host moves and rules later in 1.0, with renewal |
 | MF2 | **Default for rolling forward** | "Same host, by itself if it fits" on, as the conditions' `move_to_next` already defaults; moving to another host asks first until the person turns it on |
 | MF3 | **Default limits** (8 factories, 3 lobbies, 4 per host, 2 ends per 144 blocks) | Accept as starting values, settle from signet runs |
 | MF4 | **May a rule-made join count as consent?** | Yes, only when the person confirmed the rule with its preview, only for lobbies that fit the whole range, and only within the rule's budget |

@@ -4,7 +4,8 @@
  * (2026-12-07); to be compared with the owner's final answers.
  *
  * The member's penalty file `watch.gzp` holds one entry per revoked host
- * commitment: every penalty of it, fully signed, one rung each (10.3a). The
+ * commitment: every penalty of it, fully signed, every rung of its ladders
+ * (10.3a). The
  * locked program reads it with the bundle key alone, so the locked watcher
  * answers an old state without the journal and without any key that signs.
  * This header is the entry's payload: a TLV stream, decoded strictly. The
@@ -101,8 +102,9 @@ typedef struct {
 /* 1 when the claim may be shown as fact: the claimed penalty is a penalty
  * of the entry for that commitment (`e`, from the penalty file the unlocked
  * node rebuilt from its journal, never from the claim) and the chain shows
- * it confirmed, spending the output that penalty spends. 0 otherwise: the
- * claim stays "reported while locked, not yet checked". */
+ * it, or another rung of its ladder in `e` (10.3a), confirmed, spending the
+ * output that penalty spends. 0 otherwise: the claim stays "reported while
+ * locked, not yet checked". */
 int gz_chpf_claim_fact(const gz_chpf_claim_t *c, const gz_chpf_entry_t *e, const gz_chpf_seen_t *seen);
 
 #ifdef __cplusplus

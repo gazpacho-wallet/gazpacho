@@ -111,10 +111,15 @@ int main(void)
         static const uint16_t cre[] = {18, 24, 28, 30, 32, 34, 36, 38, 40, 42};
         static const size_t cre_len[] = {60, 4, 1, 8, 4, 36, 1, 1, 2, 2};
         /* B0-3: record 52 (spare rule, one byte) after 50: delivered at length 1, refused at 0 or 2 (l52: length + 1) */
-        static const struct { size_t d44, n64, l52; gz_env_verdict_t want; } cs[] = {
-            {13, 3, 0, GZ_ENV_DELIVER}, {4 + 255 * 43, 230, 0, GZ_ENV_DELIVER}, {0, 0, 0, GZ_ENV_DELIVER},
-            {12, 3, 0, GZ_ENV_REFUSE}, {4 + 255 * 43 + 1, 3, 0, GZ_ENV_REFUSE}, {13, 231, 0, GZ_ENV_REFUSE},
-            {13, 3, 2, GZ_ENV_DELIVER}, {13, 3, 1, GZ_ENV_REFUSE}, {13, 3, 3, GZ_ENV_REFUSE}};
+        /* solo-1: record 54 (leaf_form, one byte) and 56 (slot_kinds, one byte per member, 1 to 1000) after 52:
+         * l54 and l56 likewise length + 1, 0 absent */
+        static const struct { size_t d44, n64, l52, l54, l56; gz_env_verdict_t want; } cs[] = {
+            {13, 3, 0, 0, 0, GZ_ENV_DELIVER}, {4 + 255 * 43, 230, 0, 0, 0, GZ_ENV_DELIVER}, {0, 0, 0, 0, 0, GZ_ENV_DELIVER},
+            {12, 3, 0, 0, 0, GZ_ENV_REFUSE}, {4 + 255 * 43 + 1, 3, 0, 0, 0, GZ_ENV_REFUSE}, {13, 231, 0, 0, 0, GZ_ENV_REFUSE},
+            {13, 3, 2, 0, 0, GZ_ENV_DELIVER}, {13, 3, 1, 0, 0, GZ_ENV_REFUSE}, {13, 3, 3, 0, 0, GZ_ENV_REFUSE},
+            {13, 3, 0, 2, 0, GZ_ENV_DELIVER}, {13, 3, 0, 1, 0, GZ_ENV_REFUSE}, {13, 3, 0, 3, 0, GZ_ENV_REFUSE},
+            {13, 3, 2, 2, 4, GZ_ENV_DELIVER}, {13, 3, 0, 2, 1001, GZ_ENV_DELIVER}, {13, 3, 0, 2, 1, GZ_ENV_REFUSE},
+            {13, 3, 0, 2, 1002, GZ_ENV_REFUSE}};
         uint8_t one = 1;
         gz_tlv_writer_t pw;
         memset(v, 'A', sizeof v);
@@ -128,6 +133,8 @@ int main(void)
             if (cs[c].d44) gz_tlv_put(&pw, 44, v, cs[c].d44);
             gz_tlv_put(&pw, 46, v, 32); gz_tlv_put(&pw, 48, v, 4); gz_tlv_put(&pw, 50, v, 4);
             if (cs[c].l52) gz_tlv_put(&pw, 52, v, cs[c].l52 - 1);   /* l52 - 1 bytes; 0: absent */
+            if (cs[c].l54) gz_tlv_put(&pw, 54, v, cs[c].l54 - 1);
+            if (cs[c].l56) gz_tlv_put(&pw, 56, v, cs[c].l56 - 1);
             if (cs[c].n64) gz_tlv_put(&pw, 64, v, 34 * cs[c].n64);
             gz_tlv_put(&pw, 240, v, 64);
             CHECK(pw.err == GZ_FRAME_OK);

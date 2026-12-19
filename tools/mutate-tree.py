@@ -25,13 +25,14 @@ import time
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))   # tools/mutant_lists.py, under python3 -I too
 import mutant_lists  # noqa: E402
 
-TARGETS = ["test_tree_terms", "test_tree_exit", "test_tree_build", "test_tree_checks", "test_tree_d2", "test_tree_r1", "test_tree_gate", "tree_model_driver",
+TARGETS = ["test_tree_solo", "test_tree_solo_e1", "test_tree_terms", "test_tree_exit", "test_tree_build", "test_tree_checks", "test_tree_d2", "test_tree_r1", "test_tree_gate", "tree_model_driver",
            "fuzz_tree_terms", "fuzz_tree_tx", "gazpacho_tree"]
 
 
 def tests(src, build):
     t = os.path.join(build, "core", "tree")
     return [
+        ("solo", [os.path.join(t, "test_tree_solo")]),
         ("terms", [os.path.join(t, "test_tree_terms")]),
         ("exit", [os.path.join(t, "test_tree_exit")]),
         ("build", [os.path.join(t, "test_tree_build"), os.path.join(src, "tests/reference/tree-from-terms-txids.txt")]),
@@ -43,6 +44,7 @@ def tests(src, build):
                    os.path.join(src, "tools/spec-vectors.py"), "500", "7"]),
         ("fuzz_terms", [os.path.join(t, "fuzz_tree_terms"), "20000"]),
         ("fuzz_tx", [os.path.join(t, "fuzz_tree_tx"), "20000"]),
+        ("solo_e1", [os.path.join(t, "test_tree_solo_e1")]),
         ("isolation", ["sh", os.path.join(src, "tools/check-core-isolation.sh"), os.path.join(t, "libgazpacho_tree.a")]),
     ]
 

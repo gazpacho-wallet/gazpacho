@@ -7,7 +7,9 @@ OLD must occur exactly once in FILE, or N says which occurrence (1-based);
 \\n in OLD or NEW is a newline. Each mutant is applied in a scratch copy of
 the source tree (never the source tree itself), the affected targets are
 rebuilt there incrementally, and the key port's tests run; a mutant no test
-notices is a survivor.
+notices is a survivor. A survivor the list triages as harmless
+("# harmless NAME: why", tools/mutant_lists.py) prints TRIAGED and does not
+fail the run; any other survivor does.
 
 usage: tools/mutate-keys.py SOURCE-DIR SCRATCH-DIR [NAME...]
 """
@@ -83,7 +85,10 @@ def main():
                               stdout=subprocess.DEVNULL)
     subprocess.check_call(["cmake", "--build", build, "-j3", "--target"] + TARGETS, stdout=subprocess.DEVNULL)
     survivors, killed, broken = [], 0, []
-    for name, rel, old, new, nth in load(os.path.join(src, "tests/program/keys_mutants.txt")):
+    lst = os.path.join(src, "tests/program/keys_mutants.txt")
+    triaged = mutant_lists.harmless(lst)
+    listed, dead = load(lst), []
+    for name, rel, old, new, nth in listed:
         if only and name not in only:
             continue
         path = os.path.join(tree, rel)
@@ -99,6 +104,7 @@ def main():
             if run(["cmake", "--build", build, "-j3", "--target"] + TARGETS, build, 900) != 0:
                 print("%-40s killed by the compiler" % name)
                 killed += 1
+                dead.append(name)
                 continue
             by = None
             for tname, argv in TESTS:
@@ -108,7 +114,11 @@ def main():
                     break
             if by:
                 killed += 1
+                dead.append(name)
                 print("%-40s killed by %s" % (name, by))
+            elif name in triaged:
+                survivors.append(name)
+                print("%-40s TRIAGED (harmless: %s)" % (name, triaged[name]))
             else:
                 survivors.append(name)
                 print("%-40s SURVIVED" % name)
@@ -117,9 +127,12 @@ def main():
                 f.write(orig)
             sys.stdout.flush()
     subprocess.call(["cmake", "--build", build, "-j3", "--target"] + TARGETS, stdout=subprocess.DEVNULL)
-    print("mutants: %d killed, %d survived %r, %d not applied %r" % (killed, len(survivors), survivors, len(broken),
-                                                                     broken))
-    return 1 if survivors or broken else 0
+    untriaged, orphans = mutant_lists.triage_report([m[0] for m in listed], dead, survivors, triaged, not only)
+    print("mutants: %d killed, %d survived untriaged %r, %d not applied %r"
+          % (killed, len(untriaged), untriaged, len(broken), broken))
+    if len(survivors) > len(untriaged):
+        print("triaged harmless: %s" % " ".join(s for s in survivors if s not in untriaged))
+    return 1 if untriaged or broken or orphans else 0
 
 
 if __name__ == "__main__":
