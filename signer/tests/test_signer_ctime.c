@@ -19,6 +19,7 @@
  * it is registered (as signer_ctime) to run under memcheck only. */
 #include <valgrind/memcheck.h>
 #define GZ_SG_DECLASSIFY(p, n) VALGRIND_MAKE_MEM_DEFINED(p, n)
+#define GZ_SG_CTIME 1   /* the signer's own context with SECP256K1_CONTEXT_DECLASSIFY (row 170) */
 #include "../signer.c"
 #include "../sweep.c"
 #include "gazpacho/tree_import.h"

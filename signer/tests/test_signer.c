@@ -818,11 +818,12 @@ static void test_not_yet(void)
     memset(a, 0xff, 64);
     CHECK(gz_sg_sign_binding(sg, scope, GZ_SG_KEY_HOST, a) == GZ_SG_E_NOT_YET && all(a, 0, 64));
     handle = 0xffffffffu;
-    CHECK(gz_sg_round_open(sg, scope, NULL, scope, scope, &handle) == GZ_SG_E_NOT_YET && handle == 0);
+    /* the round operations exist since A1a (test_signer_round.c); here: no slot, no round, nothing changes */
+    CHECK(gz_sg_round_open(sg, NULL, NULL, &handle) == GZ_SG_E_ARG && handle == 0);
     memset(c, 0xff, 66); memset(a, 0xff, 64);
-    CHECK(gz_sg_nonce(sg, 1, 0, c, a) == GZ_SG_E_NOT_YET && all(c, 0, 66) && all(a, 0, 64));
+    CHECK(gz_sg_nonce(sg, 1, 0, c, a) == GZ_SG_E_ROUND && all(c, 0, 66) && all(a, 0, 64));
     memset(d, 0xff, 32); memset(nonces, 0, sizeof nonces);
-    CHECK(gz_sg_partial(sg, 1, 0, (const uint8_t (*)[66])nonces, 2, d) == GZ_SG_E_NOT_YET && all(d, 0, 32));
+    CHECK(gz_sg_partial(sg, 1, 0, (const uint8_t (*)[66])nonces, 2, d) == GZ_SG_E_ROUND && all(d, 0, 32));
     memset(d, 0xff, 32);
     CHECK(gz_sg_ecdh(sg, GZ_SG_KEY_HOST, NULL, c, d) == GZ_SG_E_NOT_YET && all(d, 0, 32));
     memset(out, 0xff, sizeof out); memset(prev, 0xff, sizeof prev); memset(&info, 0xff, sizeof info);
@@ -860,14 +861,15 @@ static void test_wipe(void)
     gz_signer_wipe(NULL);
     free(h);
 
-    /* a dropped slot leaves no key behind: its bytes are zero */
+    /* a dropped slot leaves no key behind: the signer's bytes are those it had fresh (its own snapshot: since
+     * row 170 the signer holds its own libsecp256k1 context, whose bytes name the signer's own address) */
     {
-        gz_signer_t *m = make(GZ_SG_ROLE_MEMBER, 0), *fresh = make(GZ_SG_ROLE_MEMBER, 0);
+        gz_signer_t *m = make(GZ_SG_ROLE_MEMBER, 0);
+        uint8_t *fresh = snap(m);
         CHECK(gz_sg_slot_add(m, &s, pub, NULL) == GZ_SG_OK);
         gz_sg_slot_drop(m, s.scope);
-        CHECK(memcmp(m, fresh, gz_signer_size()) == 0);
+        CHECK(same(m, fresh));
         drop(m);
-        drop(fresh);
     }
 }
 
