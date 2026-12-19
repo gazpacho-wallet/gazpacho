@@ -209,11 +209,14 @@ uint64_t gz_exit_cost_leaf_pinned(uint64_t R, uint64_t r)
 uint64_t gz_exit_cost_channel_pinned(uint64_t R, uint64_t r)
 {
     uint32_t v1 = gz_tree_vsize(1);
-    uint64_t c = gz_exit_cost_leaf(R, r), p2a, host, f1 = ceil_k(R, v1);
-    if (f1 * 1000 >= r * v1) return c;                      /* the payout's own rate reaches r: nothing to pin */
-    p2a = gz_exit_step_cost(R, r, v1, 1);
-    /* the host's commitment, at its largest, and a 1,000-vB child just below r, replaced by the channel
-     * payout and its own child at the 1 sat/vB incremental relay fee (Core 28.x and 29.0) */
+    uint64_t c = gz_exit_cost_leaf(R, r), p2a = 0, host, f1 = ceil_k(R, v1);
+    /* a stranger's P2A pin attaches to the payout: none once the payout's own rate reaches r */
+    if (f1 * 1000 < r * v1) p2a = gz_exit_step_cost(R, r, v1, 1);
+    /* The host's commitment does not attach to the payout: it spends the same channel output and is
+     * valid in the same block (nSequence 1 on both, channel.md 4.1), so whatever the payout's own rate,
+     * its package must pay the competing package's whole fee plus the incremental fee (exit.md 6.4a,
+     * Y). The commitment at its largest, and a 1,000-vB child just below r, replaced by the channel
+     * payout and its own child at the 1 sat/vB incremental relay fee (Core 28.x and 29.0). */
     host = ceil_k(r, (uint64_t)GZ_EXIT_COST_COMMIT_VB + GZ_EXIT_COST_COMMIT_HTLC_VB * GZ_EXIT_COST_COMMIT_MAX_HTLC +
                          GZ_EXIT_COST_PIN_VB);
     host = host > 0 ? host - 1 : 0;

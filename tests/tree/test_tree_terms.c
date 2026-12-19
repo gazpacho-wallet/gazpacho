@@ -1284,16 +1284,45 @@ static void test_exit_cost_solo(void)
         }
         /* the commitment with no payment output would give less: the figure is V_cm(8)'s */
         CHECK(gz_exit_cost_channel_pinned(100, 10000) > 12191);
-        /* the payout's own rate reaches r: nothing to pin, C_E itself (0 at R = 100 sat/vB; 1,332 at R = r = 12) */
-        CHECK(gz_exit_cost_channel_pinned(100000, 10000) == 0);
-        CHECK(gz_exit_cost_channel_pinned(12000, 12000) == 1332 && gz_exit_cost_leaf(12000, 12000) == 1332);
-        /* the boundary: 13 sat over 124 vB reaches 0.104 sat/vB but not 0.105, where the commitment's
-         * package (1,541 vB) is pinned: 162 - 1 + 235 - 13 = 383 */
-        CHECK(gz_exit_cost_channel_pinned(100, 104) == 0 && gz_exit_cost_channel_pinned(100, 105) == 383);
+        /* the payout's own rate reaching r does not help (rev341a RM1): the host's commitment is a
+         * conflicting spend of the channel output, valid in the same block (nSequence 1 on both,
+         * channel.md 4.1), and the payout's package must pay the competing package's whole fee plus
+         * the incremental fee, whatever its own rate. Only a stranger's P2A pin needs R < r.
+         *   R = 100 sat/vB, r = 10:  15,409 + 235 - 12,400 = 3,244 (C_E 0)
+         *   R = r = 12 sat/vB:       18,491 + 235 - 1,488 = 17,238 (C_E 1,332) */
+        CHECK(gz_exit_cost_channel_pinned(100000, 10000) == 3244);
+        CHECK(gz_exit_cost_channel_pinned(12000, 12000) == 17238 && gz_exit_cost_leaf(12000, 12000) == 1332);
+        /* no jump at 0.104 / 0.105 sat/vB, where 13 sat over 124 vB stops reaching r:
+         * 160 - 1 + 235 - 13 = 382, then 162 - 1 + 235 - 13 = 383 */
+        CHECK(gz_exit_cost_channel_pinned(100, 104) == 382 && gz_exit_cost_channel_pinned(100, 105) == 383);
+        /* R = r at each column: 1,651 / 14,404 / 71,084 / 283,634, never C_E (0 / 1,110 / 5,550 / 22,200) */
+        {
+            static const uint64_t want_rr[4] = {1651, 14404, 71084, 283634}, want_ce_rr[4] = {0, 1110, 5550, 22200};
+            for (i = 0; i < 4; i++) {
+                CHECK(gz_exit_cost_channel_pinned(rates[i], rates[i]) == want_rr[i]);
+                CHECK(gz_exit_cost_leaf(rates[i], rates[i]) == want_ce_rr[i]);
+            }
+        }
+        /* the property, at R in {r / 100, r, 10 r}: never below C_E, the P2A pin, or the host's
+         * package worked out here independently: ceil(r * 1,541 / 1000) - 1 + 235 - ceil(R * 124 / 1000) */
+        for (i = 0; i < 4; i++) {
+            uint64_t Rs[3] = {rates[i] / 100, rates[i], rates[i] * 10}, R, pin, host, f1;
+            for (k = 0; k < 3; k++) {
+                R = Rs[k] ? Rs[k] : 1;
+                pin = gz_exit_cost_channel_pinned(R, rates[i]);
+                host = (rates[i] * 1541 + 999) / 1000 - 1 + 235;
+                f1 = (R * 124 + 999) / 1000;
+                host = host > f1 ? host - f1 : 0;
+                CHECK(pin >= gz_exit_cost_leaf(R, rates[i]) && pin >= gz_exit_step_cost(R, rates[i], 124, 1));
+                CHECK(pin >= host && pin > 0);
+            }
+        }
     }
-    /* where R reaches r nothing is pinned: the pinned figure is the unpinned one */
+    /* where R reaches r a stranger's P2A pin is gone, but the host's commitment still competes at the
+     * channel output (3,244 at R = 100, r = 10 sat/vB); the tree steps' P2A pins are gone too */
     t.tree_feerate = 100000;
-    CHECK(gz_exit_cost_form(&t, 10000, GZ_TREE_LEAF_FORM_SOLO, &e) && e.at_end_date_pinned_sat == 0 && e.leave_alone_pinned_sat == 0);
+    CHECK(gz_exit_cost_form(&t, 10000, GZ_TREE_LEAF_FORM_SOLO, &e) && e.at_end_date_pinned_sat == 3244 && e.leave_alone_pinned_sat == 0);
+    CHECK(e.at_end_date_sat == 0);
     /* the counts are the solo tree's own (gz_tree_params_solo): with T1's shapes for 3 to 5 members
      * the deepest path is 5 members' ([4, PS]), C_leave 6,377 at 10 sat/vB; with channels of 6e14 sat
      * the solo tree funds 3 members (about 1.8e15) but not 4 or 5 (above GZ_TREE_CAPACITY_MAX), so
@@ -1335,10 +1364,33 @@ static void test_exit_cost_solo(void)
         CHECK(x[i].leaf_pinned_sat >= x[i].leaf_sat && x[i].leave_now_pinned_sat >= x[i].leave_now_sat);
         CHECK(x[i].leaf_pinned_sat == gz_exit_cost_channel_pinned(100, rates[i]));
     }
-    /* where R reaches r: no pin, and the pinned figures are the unpinned ones */
+    /* where R reaches r: no P2A pin on the tree steps, but the host's commitment still competes */
     t.tree_feerate = 100000;
     CHECK(gz_exit_cost_rates_form(&t, 0, rates + 1, 1, GZ_TREE_LEAF_FORM_SOLO, tree, ps, x, &used));
-    CHECK(x[0].leaf_pinned_sat == x[0].leaf_sat && x[0].leave_now_pinned_sat == x[0].leave_now_sat);
+    CHECK(x[0].leaf_sat == 0 && x[0].leaf_pinned_sat == 3244 && x[0].leave_now_pinned_sat == x[0].leave_now_sat);
+
+    /* Beyond T1-4 (rev341a re-check 1): 4, 23 and 64 members with R at 1, 10 and 50 sat/vB, at
+     * every column. The pinned end-date figure is the channel output's, the same for every shape,
+     * and never below C_E or the host's commitment package, whether R is below r or reaches it. */
+    for (k = 0; k < 3; k++) {
+        static const uint64_t Rs[3] = {1000, 10000, 50000};
+        size_t j;
+        for (j = 0; j < 3; j++) {
+            solo_c_terms(&t, want_cf[k].n, want_cf[k].lv, want_cf[k].nlv);
+            t.tree_feerate = Rs[j];
+            CHECK(gz_exit_cost_rates_form(&t, 0, rates, 4, GZ_TREE_LEAF_FORM_SOLO, tree, ps, x, &used) && used == want_cf[k].n);
+            for (i = 0; i < 4; i++) {
+                CHECK(x[i].leaf_pinned_sat == gz_exit_cost_channel_pinned(Rs[j], rates[i]));
+                CHECK(x[i].leaf_pinned_sat >= x[i].leaf_sat && x[i].leave_now_pinned_sat >= x[i].leave_now_sat);
+                CHECK(gz_exit_cost_form(&t, rates[i], GZ_TREE_LEAF_FORM_SOLO, &e));
+                CHECK(e.at_end_date_pinned_sat == x[i].leaf_pinned_sat && e.at_end_date_pinned_sat >= e.at_end_date_sat);
+            }
+        }
+        /* R = r = 10 sat/vB: 14,404 against C_E's 1,110 */
+        t.tree_feerate = 10000;
+        CHECK(gz_exit_cost_rates_form(&t, 0, rates + 1, 1, GZ_TREE_LEAF_FORM_SOLO, tree, ps, x, &used));
+        CHECK(x[0].leaf_sat == 1110 && x[0].leaf_pinned_sat == 14404);
+    }
 
     /* C_factory at 4, 23 and 64 members */
     for (k = 0; k < 3; k++) {

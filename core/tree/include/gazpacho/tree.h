@@ -1319,8 +1319,9 @@ uint64_t gz_exit_cost_leaf_pinned(uint64_t R, uint64_t r);
  * and the host's commitment competing for the channel output, at its largest
  * (V_cm(8) = 541 vB, every payment output channel.md 7.5 allows) held just
  * below r with a 1,000-vB child, which the payout's package must replace at
- * the 1 sat/vB incremental relay fee (15,631 at T1-4, 10 sat/vB); C_E itself
- * when the payout's own rate reaches r. */
+ * the 1 sat/vB incremental relay fee (15,631 at T1-4, 10 sat/vB). The P2A pin
+ * needs the payout's own rate below r; the commitment competes whatever R is
+ * (14,404 at R = r = 10 sat/vB), so the figure is never C_E alone. */
 uint64_t gz_exit_cost_channel_pinned(uint64_t R, uint64_t r);
 /* channel.md 6.4: C_commit(r, 0) + C_sweep(r), with f_cm at R. */
 uint64_t gz_exit_cost_commitment(uint64_t R, uint64_t r);

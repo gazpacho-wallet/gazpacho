@@ -11,9 +11,16 @@
 #include <string.h>
 
 #include "gazpacho/api_json.h"
+#include "gazpacho/channel_engine.h"
 #include "gazpacho/terms.h"
 #include "gazpacho/tree.h"
 #include "api_lobby.h"
+
+/* The solo worst pin sizes the host's commitment with GZ_EXIT_COST_COMMIT_MAX_HTLC payment outputs
+ * (the pure tree core cannot see the channel's limit): never fewer than a channel can hold, so the
+ * figure is never below the real one for any payment count (channel.md 7.5, L3). */
+_Static_assert(GZ_EXIT_COST_COMMIT_MAX_HTLC >= 2u * GZ_CHE_MAX_EACH_WAY,
+               "the exit-cost commitment must hold every payment output a channel allows");
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
@@ -187,6 +194,28 @@ int main(void)
                                    "more than the 25,000 sats (a quarter of your payout) you may pay, so your payout "
                                    "waits for fees to fall, at no cost to your balance.") != NULL);
     }
+    /* Beyond T1-4 (rev341a re-check 1, RM1): 23 members ([4, 3]) whose tree rate R is the member's r,
+     * 10 sat/vB. The channel payout's own rate reaches r, yet the host's commitment still competes for
+     * the channel output: 15,409 + 235 - 1,240 = 14,404, never C_E's 1,110. */
+    t.minimum = 23; t.target = 23;
+    t.shapes[0].max_members = 23; t.shapes[0].n_interior = 1; t.shapes[0].interior[0] = 4;
+    t.tree_feerate = 10000;
+    e = write_cost_form(&doc, &w, &t, 10000, 0, GZ_TREE_LEAF_FORM_SOLO, 1);
+    CHECK(e && num(e, "shared_members") == 23);
+    CHECK(e && num(e, "at_end_date_sat") == 1110 && num(e, "at_end_date_pinned_sat") == 14404);
+    CHECK(e && num(e, "end_date_own_leaf_sat") == 1110 && num(e, "end_date_own_leaf_pinned_sat") == 14404);
+    pl = e ? gz_json_get(e, "plain") : NULL;
+    CHECK(pl && pl->type == GZ_JSON_ARR && pl->len == 5);
+    if (pl && pl->len == 5)
+        CHECK(strstr(pl->child->s, "or choose to end the delay for up to 14,404 sats") != NULL);
+    /* and at R = r = 1 sat/vB: 1,651, where C_E is 0 */
+    t.tree_feerate = 1000;
+    e = write_cost_form(&doc, &w, &t, 1000, 0, GZ_TREE_LEAF_FORM_SOLO, 1);
+    CHECK(e && num(e, "at_end_date_sat") == 0 && num(e, "at_end_date_pinned_sat") == 1651);
+    pl = e ? gz_json_get(e, "plain") : NULL;
+    CHECK(pl && pl->child && strstr(pl->child->s, "or choose to end the delay for up to 1,651 sats") != NULL);
+    t1_4(&t);
+
     /* A list row for a solo factory: the old object only, with 5.10a's figures. */
     e = write_cost_form(&doc, &w, &t, 10000, 0, GZ_TREE_LEAF_FORM_SOLO, 0);
     CHECK(e && num(e, "at_end_date_sat") == 2337 && num(e, "leave_alone_sat") == 5526 && !gz_json_get(e, "by_rate"));
