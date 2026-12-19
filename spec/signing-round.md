@@ -434,11 +434,11 @@ Built on tentative owner decisions (2026-12-07). For a proposal with record 54 =
 
 These sections replace draft 2 text that review 2 found wrong or incomplete. Nobody should build from the old text. Section 14.2 is now specified elsewhere (SL2-B9 spec pass, 2026-12-12); it stays here so that its number holds.
 
-### 14.1 The leaf change (to be specified with 1.1.0 sales)
+### 14.1 The leaf change (to be specified with the sales of the receiving-room phase of 1.0)
 
 [MILESTONE-ONLY] MT-20, No liquidity sales; receiving room fixed for the factory's life. Here: the withdrawn leaf-change tier; no sale round exists. Real 1.0: liquidity sales in K > 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15). Designed: `docs/full-scope/02-liquidity-sales.md` 4.
 
-Draft 2's tier "Leaf change" (channel states on the new output, then the new leaf transaction) is withdrawn. It described the imported K = 1 leaf advance, which only moves the channel and makes it smaller by the fee [C: `src/factory.c:2769-2782`]. Owner decision 5 instead has every 1.1.0 sale spend only the spare liquidity into a new channel and the remaining stock, with existing channels never moving. The tiers for that operation, and its own hazards (the second-spend guard on the shared stock; the stale-chain penalty firing on honest exits), are to be specified with sales. `safety-rule.md` section 4.2 lists the requirements.
+Draft 2's tier "Leaf change" (channel states on the new output, then the new leaf transaction) is withdrawn. It described the imported K = 1 leaf advance, which only moves the channel and makes it smaller by the fee [C: `src/factory.c:2769-2782`]. Owner decision 5 instead has every sale (the receiving-room phase of 1.0) spend only the spare liquidity into a new channel and the remaining stock, with existing channels never moving. The tiers for that operation, and its own hazards (the second-spend guard on the shared stock; the stale-chain penalty firing on honest exits), are to be specified with sales. `safety-rule.md` section 4.2 lists the requirements.
 
 ### 14.2 Channel commitments inside rounds
 

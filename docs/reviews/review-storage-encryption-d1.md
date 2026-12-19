@@ -1,5 +1,7 @@
 # Review: `spec/storage-encryption.md`, drafts 1 and 2, and vectors section E
 
+**Superseded (owner, 2026-12-09 and 2026-12-17):** there is no 1.1; 1.0 is the whole SuperScalar and today's build is its first milestone (`docs/SLICES.md`). Mentions of 1.1 or 1.1.0 below are history.
+
 ## Round 2: confirmation of draft 2 (commit `e7bcfaa`)
 
 Read from `specs-slice1` at `e7bcfaa`: `spec/storage-encryption.md` draft 2, `spec/exit.md` draft 1 (5.6, 5.7, 7.1, W1 to W5, 10.4), `spec/local-api.md` draft 3 §4.7, and `tools/spec-vectors.py` sections E and X.
