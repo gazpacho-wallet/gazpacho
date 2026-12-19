@@ -17,10 +17,11 @@ idle-lock duration is divided by 300: the 900 s default is 3 s, 3600 s is
      session, an open event stream, a wrong passphrase, and a bearer request
      over the socket without the mark. It is never locked before N after
      the last marked request (its send time), and the program's own drop
-     line says it fired at N or after (late_ms >= 0, strict) and within
-     300 ms of N plus the loop's delay measured around N, never more than
-     1 s, on its boot clock (late_ms; the spec's bound is about 17 ms; see
-     late_bound_ms); the person's client sees it locked by N + 2 s;
+     start line (a test build's, logged as the drop starts and before the
+     activity entry's durable save, which the divisor does not scale) says
+     it started at N or after (late_ms >= 0, strict) and within a fixed
+     300 ms of N on its boot clock (the spec's bound is about 17 ms); the
+     drop line follows it; the person's client sees it locked by N + 2 s;
   4. item 1: the locked shape: lock.since "idle"; the transport key and the
      storage key wiped (the unlock module's line after the drop); the old
      session token gets an answer with params.ended.reason "idle_lock"; the
@@ -54,26 +55,12 @@ BUILD = sys.argv[1] if len(sys.argv) > 1 else "build"
 DIV = 300
 N_S = 900.0 / DIV
 check = ap.check
-# Item 1's late bound. The program logs late_ms, the drop's lag behind N on
-# its own boot clock. The spec's bound is 5 s / DIV, about 17 ms; LATE_BASE_MS
-# covers that on an idle machine. Under a sanitizer, or on a loaded runner,
-# the program's loop can be busy or descheduled at N for longer. That delay
-# also holds up the answers to the status polls this test sends around N, so
-# the slowest answer to a poll sent from N - 1 s on is added. LATE_CAP_MS
-# never moves: a drop that late fails on any machine. "Never before N"
-# (late_ms >= 0) stays strict.
-LATE_BASE_MS = 300
-LATE_CAP_MS = 1000
-LATE_WINDOW_S = 1.0
-
-
-def late_bound_ms(rtts):
-    """LATE_BASE_MS plus the slowest poll answer sent from N - LATE_WINDOW_S
-    on (rtts: (sent after the last use, answer time) in seconds), at most
-    LATE_CAP_MS."""
-    near = [r for at, r in rtts if at >= N_S - LATE_WINDOW_S]
-    slack = int(max(near) * 1000) if near else 0
-    return min(LATE_BASE_MS + slack, LATE_CAP_MS)
+# Item 1's bound on the start of the idle drop (IL-3: "starts IL-5 within
+# 5 s of N", 5 s / DIV, about 17 ms here). Fixed: it covers a loaded or
+# sanitized machine's scheduling, and nothing the program does moves it.
+# The start is logged before the activity entry's durable save, so disk
+# load does not count against it. "Never before N" stays strict.
+START_BOUND_MS = 300
 
 
 def call(p, method, path, body=None, user=False, session=True, token=None):
@@ -236,20 +223,15 @@ def main():
         tok = socket_token(p.dir)
         sources = {"poll": 0, "wrong_passphrase": 0, "bearer": 0}
         mark = len(p.lines)
-        rtts = []   # (sent, after last_marked; answer time): the program's loop delay as this client sees it
         while time.time() - last_marked < N_S + 2:
-            t_req = time.time()
             stv, _ = call(p, "GET", "/status")   # the session, unmarked: not use
-            rtts.append((t_req - last_marked, time.time() - t_req))
             sources["poll"] += 1
             if sources["wrong_passphrase"] == 0 and time.time() - last_marked > 1.1:
                 stw, _ = call(p, "POST", "/session", {"passphrase": "not the passphrase"}, session=False)   # not use
                 sources["wrong_passphrase"] = stw
             if tok and sources["bearer"] == 0:
                 sources["bearer"] = bearer_call(p.dir, tok, "/status")   # a command line's request, unmarked
-            t_req = time.time()
             w = wallet(p)[0]
-            rtts.append((t_req - last_marked, time.time() - t_req))
             if w == "locked":
                 locked_at = time.time() - last_marked
                 break
@@ -264,12 +246,15 @@ def main():
               locked_at)
         check(locked_at is not None and locked_at <= N_S + 2, "item 3: the client sees it locked by N + 2 s", locked_at)
         check(early_lock is None, "no other state on the way", early_lock)
+        ds = p.wait_line(r"idle-lock drop-start how=idle late_ms=(-?\d+)", timeout=3)
+        start = int(ds.group(1)) if ds else None
+        check(start is not None and start >= 0, "item 1: the drop never started before N (late_ms >= 0)", start)
+        check(start is not None and start <= START_BOUND_MS,
+              "item 1: the drop started within %d ms of N (late_ms, before the entry's save)" % START_BOUND_MS, start)
         dl = p.wait_line(r"idle-lock dropped how=idle late_ms=(-?\d+)", timeout=3)
-        late = int(dl.group(1)) if dl else None
-        check(late is not None and late >= 0, "item 1: the drop never fired before N (late_ms >= 0)", late)
-        bound = late_bound_ms(rtts)
-        check(late is not None and late <= bound, "item 1: the drop fired within %d ms of N (late_ms %s; %d ms plus the "
-              "loop's measured delay, at most %d ms)" % (bound, late, LATE_BASE_MS, LATE_CAP_MS), (late, bound))
+        check(dl is not None and start is not None and int(dl.group(1)) >= start,
+              "item 1: the drop line follows its start", (start, dl.group(1) if dl else None))
+        print("     late_ms: start %s, dropped %s (after the entry's save)" % (start, dl.group(1) if dl else None))
         check(p.wait_line(r"transport-key wiped zero=1", timeout=5) is not None,
               "item 1: the keys are wiped after the idle drop", p.lines[-6:])
 
