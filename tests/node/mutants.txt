@@ -845,6 +845,21 @@ ch-cn18-reest-resends	core/channel/chan_engine.c	    if (frozen(e)) {   /* CN-18
 pay-cn18-frozen-step	core/payment/pay_payee.c	        if (gz_che_frozen(e)) {\n            /* CN-18 (D-cn18-1)	        if (0) {\n            /* CN-18 (D-cn18-1)
 pay-cn18-gate-asked	core/payment/pay_payee.c	(!frozen && !c->e->cfg.gate_passed)	((void)frozen, !c->e->cfg.gate_passed)
 pay-cn18-no-invoice-record	core/payment/pay_payee.c	                p->scratch.act[0].records |= GZ_PAY_REC_PAYMENT_IN;   /* RULE-PAY:CN18_KEEP */	                (void)0;   /* RULE-PAY:CN18_KEEP */
+# job invslots (payment.md PM-3a): a paid or expired invoice's slot taken by a new invoice, never a held or open one,
+# never one with a payment on record; killed by test_payment_slots (receipts: the 17th refused, or the newest not kept;
+# open_full: the 17th of 16 open or 15 open and 1 held; pending_pins_slot; expired_paid_late: the expired slot first)
+slot-paid-never-taken	core/payment/pay_payee.c	    else if (v->state == GZ_PAY_INV_PAID) cls = 2;	    else if (0) cls = 2;
+slot-held-taken	core/payment/pay_payee.c	    else if (v->state == GZ_PAY_INV_PAID) cls = 2;	    else if (v->state != GZ_PAY_INV_OPEN) cls = 2;
+slot-paid-as-expired	core/payment/pay_payee.c	    else if (v->state == GZ_PAY_INV_PAID) cls = 2;	    else if (v->state == GZ_PAY_INV_PAID) cls = 1;
+slot-open-before-expiry	core/payment/pay_payee.c	if (v->state == GZ_PAY_INV_OPEN && p->now >= v->expires_at) cls = 1;	if (v->state == GZ_PAY_INV_OPEN) cls = 1;
+slot-expiry-off-by-one	core/payment/pay_payee.c	if (v->state == GZ_PAY_INV_OPEN && p->now >= v->expires_at) cls = 1;	if (v->state == GZ_PAY_INV_OPEN && p->now + 1u >= v->expires_at) cls = 1;
+slot-pending-ignored	core/payment/pay_payee.c	memcmp(p->p.in[k].hash, v->hash, 32) == 0) return -1;	memcmp(p->p.in[k].hash, v->hash, 32) == 0) (void)0;
+slot-pending-any-hash	core/payment/pay_payee.c	p->p.in[k].ch == v->ch && memcmp(p->p.in[k].hash, v->hash, 32) == 0) return -1;	p->p.in[k].ch == v->ch) return -1;
+slot-newest-taken	core/payment/pay_payee.c	a->held_id != b->held_id) return a->held_id < b->held_id;	a->held_id != b->held_id) return a->held_id > b->held_id;
+slot-first-not-best	core/payment/pay_payee.c	if (cls < best_cls || (cls == best_cls && cls && inv_older(v, best, cls))) {	if (cls < best_cls || (cls == best_cls && cls && 0 && inv_older(v, best, cls))) {
+chp-inv-gone-dropped	core/node/chanpart.c	    if (was[0] && memcmp(was, pv->id, sizeof was) != 0) {	    if (0) {
+# equivalent slot-held-taken: a held invoice always has its payment_in on record (HELD is set with it, and becomes PAID or OPEN as that record goes), so the pending check refuses it as well; the state check is the second guard
+# untested chp-inv-gone-dropped: killed by program_pay_slots (a gone=1 line per taken invoice, in order); this runner runs unit tests only
 xs-cn18-begin-skipped	core/node/exitslot.c	if ((st = gz_xe_begin(x, NULL, GZ_XE_WHY_GATE_FAILED, 0, out, &refused)) != GZ_OK) break;   /* RULE-NODE:CN18_BEGIN */	if (0) break;   /* RULE-NODE:CN18_BEGIN */
 xs-cn18-wrong-reason	core/node/exitslot.c	gz_xe_begin(x, NULL, GZ_XE_WHY_GATE_FAILED, 0, out, &refused)	gz_xe_begin(x, NULL, GZ_XE_WHY_USER, 0, out, &refused)
 xs-cn18-no-tip-call	core/node/exitslot.c	            return xs_gate_failed_leave(c, out);	            return (void)xs_gate_failed_leave, GZ_OK;
@@ -999,3 +1014,41 @@ s2b-close-answered-resends	core/node/closeslot.c	if (!gz_pset_has(&e->answered, 
 s2b-h1-acked-off-by-one	core/node/fundslot.c	gz_pset_has(&r->acked, (unsigned)(j + 1))	gz_pset_has(&r->acked, (unsigned)j)
 # --- Slice 3 S3-2, fix round 1 of #266 (rev266a L-2): the host refuses a tree whose deepest path misses CLOSE_ANSWER_BLOCKS (killed by test_node_lobby test_begin_close_answer_floor)
 s3-host-close-answer-off	core/node/signslot.c	if (!gz_exit_close_answer_ok(deepest, &xc, blocks))	if (0 && !gz_exit_close_answer_ok(deepest, &xc, blocks))
+# --- SL2-B6c, the ladder profile (spec/channel.md 10.3a, 11.2, 7.5). Killed by test_channel_ladder (channel_ladder),
+# test_channel_pfile (channel_pfile), test_payment_payer (too_many_pending) and test_node_lobby (chan_open_terms).
+lad-L-floor	core/channel/chan_penalty.c	if (L < GZ_CH_LADDER_RUNGS - 1u || L > 0xFFFFu) return 0;	if (L > 0xFFFFu) return 0;
+lad-lock-spread	core/channel/chan_penalty.c	(uint64_t)k * L / (kept - 1u)	(uint64_t)k * L / kept
+lad-rung0-locked	core/channel/chan_penalty.c	p->tx.in[0].sequence = k == 0 ? 0xFFFFFFFFu : p->lock;	p->tx.in[0].sequence = p->lock;
+lad-half-cut-off	core/channel/chan_penalty.c	if (fee[k] > half || v - fee[k] < GZ_CH_DUST) break;	if (v - fee[k] < GZ_CH_DUST) break;
+lad-half-cut-edge	core/channel/chan_penalty.c	if (fee[k] > half || v - fee[k] < GZ_CH_DUST) break;	if (fee[k] >= half || v - fee[k] < GZ_CH_DUST) break;
+lad-rung0-all-but-dust	core/channel/chan_penalty.c	fee[0] = half < v - GZ_CH_DUST ? half : v - GZ_CH_DUST;	fee[0] = v - GZ_CH_DUST;
+lad-one-rate	core/channel/chan_penalty.c	fee[k] = fee_at(k == 0 ? rate0 : rates[k], out[k].vsize);	fee[k] = fee_at(rate0, out[k].vsize);
+lad-rate-field	core/channel/chan_penalty.c	p->rate = k == 0 ? rate0 : rates[k];	p->rate = rate0;
+lad-rate-any-above	core/channel/chan_penalty.c	st->penalty_rate != GZ_CH_PROTECT_RATE	st->penalty_rate < GZ_CH_PROTECT_RATE
+lad-nine-payments	core/channel/chan_penalty.c	if (nh > GZ_CH_MAX_PENDING) goto fail;	if (nh > GZ_CH_MAX_PENDING + 1u) goto fail;
+blob-size-unpadded	core/channel/chan_penalty.c	return (uint32_t)((raw + 1023u) / 1024u * 1024u);	return (uint32_t)raw;
+blob-size-no-first-stage	core/channel/chan_penalty.c	((43u + GZ_CH_LADDER_T1_RUNGS * (4u + v1)) + (43u + GZ_CH_LADDER_RUNGS * (4u + v1)))	((43u + GZ_CH_LADDER_RUNGS * (4u + v1)))
+ok-lock-rising	core/channel/chan_penalty.c	if (seq > 0xFFFFu || seq <= prev_lock) return 0;	if (seq > 0xFFFFu) return 0;
+ok-fee-rising	core/channel/chan_penalty.c	if (p->fee <= q->fee || p->fee * q->vsize <= q->fee * p->vsize) return 0;	if (0 && q->fee) return 0;
+ok-half	core/channel/chan_penalty.c	if (p->fee > p->in_value / 2u || p->out_value < GZ_CH_DUST) return 0;	if (p->out_value < GZ_CH_DUST) return 0;
+ok-rung0-seq	core/channel/chan_penalty.c	if (j == 0 && seq != 0xFFFFFFFFu) return 0;	if (0 && seq != 0xFFFFFFFFu) return 0;
+ok-too-many-rungs	core/channel/chan_penalty.c	if (j == max) return 0;   /* more rungs than the profile */	if (0) return 0;   /* more rungs than the profile */
+ok-t2-follows-t1	core/channel/chan_penalty.c	if (a->target == 2 && (i == 0 || pen[i - 1].target != 1 || pen[i - 1].htlc != a->htlc)) return 0;	if (0) return 0;
+ok-payment-twice	core/channel/chan_penalty.c	if (seen[a->htlc] || ++n_pay > GZ_CH_MAX_PENDING) return 0;	if (++n_pay > GZ_CH_MAX_PENDING) return 0;
+ok-same-commitment	core/channel/chan_penalty.c	if (a->target != 2 && memcmp(a->prev_txid, pen[0].prev_txid, 32) != 0) return 0;	if (0) return 0;
+ok-in-out-fee	core/channel/chan_penalty.c	p->in_value != a->in_value || p->in_value != p->out_value + p->fee || !seq_of(p, &seq))	p->in_value != a->in_value || !seq_of(p, &seq))
+ok-same-outpoint	core/channel/chan_penalty.c	if (p->prev_vout != a->prev_vout || memcmp(p->prev_txid, a->prev_txid, 32) != 0 ||	if (memcmp(p->prev_txid, a->prev_txid, 32) != 0 ||
+watch-breach-rung0-only	core/channel/chan_watch.c	        if ((a = act(out, GZ_CHW_ACT_BROADCAST)) != NULL) a->pen = e->first + i;	        if ((i == 0 || f->pen[e->first + i - 1].target != p->target || f->pen[e->first + i - 1].htlc != p->htlc) && (a = act(out, GZ_CHW_ACT_BROADCAST)) != NULL) a->pen = e->first + i;
+watch-second-rung0-only	core/channel/chan_watch.c	                a->pen = e->first + k;\n        }\n        return;	                a->pen = e->first + k;\n            break;\n        }\n        return;
+watch-add-unchecked	core/channel/chan_watch.c	if (!gz_ch_ladders_ok(pen, count)) return GZ_CHW_E_ARG;	if (0) return GZ_CHW_E_ARG;
+pf-claim-any-spender	core/channel/chan_pfile.c	if (memcmp(e->pen[j].txid, seen->txid, 32) == 0 && e->pen[j].target == p->target &&	if (e->pen[j].target == p->target &&
+pf-claim-other-ladder	core/channel/chan_pfile.c	e->pen[j].target == p->target &&\n                e->pen[j].htlc == p->htlc && e->pen[j].prev_vout == p->prev_vout &&\n                memcmp(e->pen[j].prev_txid, p->prev_txid, 32) == 0)	1)
+pay-cap-off	core/payment/pay_payer.c	else if (gz_che_pending_way(c->e, GZ_CH_SIDE_MEMBER) >= GZ_CHE_MAX_EACH_WAY) w = GZ_PAY_WHY_TOO_MANY_PENDING;	else if (0) w = GZ_PAY_WHY_TOO_MANY_PENDING;
+pay-cap-other-way	core/payment/pay_payer.c	gz_che_pending_way(c->e, GZ_CH_SIDE_MEMBER)	gz_che_pending_way(c->e, GZ_CH_SIDE_HOST)
+pay-cap-edge	core/payment/pay_payer.c	gz_che_pending_way(c->e, GZ_CH_SIDE_MEMBER) >= GZ_CHE_MAX_EACH_WAY	gz_che_pending_way(c->e, GZ_CH_SIDE_MEMBER) > GZ_CHE_MAX_EACH_WAY
+chp-open-ladder-rung-count-only	core/node/chanpart.c	memcmp(v.data, tm.ladder, CHP_LADDER_LEN) != 0) {	memcmp(v.data, tm.ladder, 1) != 0) {
+chp-ladder-terms-one-rate	core/node/chanpart.c	gz_put_u32(out + 1 + 4 * i, (uint32_t)rates[i]);	gz_put_u32(out + 1 + 4 * i, (uint32_t)rates[0]);
+# --- SL2-B6c fix round 1 (rev306a L1): no rung below the relay floor. Killed by test_channel_ladder (relay_floor, watch_and_shape).
+lad-rung0-below-relay	core/channel/chan_penalty.c	if (fee[0] < fee_at(GZ_CH_RELAY_RATE, out[0].vsize)) return GZ_CH_E_ARG;	if (0) return GZ_CH_E_ARG;
+ok-relay-floor	core/channel/chan_penalty.c	if (p->fee < fee_at(GZ_CH_RELAY_RATE, p->vsize)) return 0;	if (0) return 0;
+ok-relay-floor-edge	core/channel/chan_penalty.c	if (p->fee < fee_at(GZ_CH_RELAY_RATE, p->vsize)) return 0;	if (p->fee <= fee_at(GZ_CH_RELAY_RATE, p->vsize)) return 0;

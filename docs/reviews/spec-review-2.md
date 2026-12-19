@@ -2,6 +2,8 @@
 
 2026-11-11. Adversarial review of `spec/safety-rule.md` (draft 2) and `spec/signing-round.md` (draft 2). Read against `docs/reviews/spec-review-1.md` (F1 to F15), `docs/KNOWLEDGE-BASE.md`, `docs/DESIGN.md`, `docs/ux/decisions.md`, `docs/SLICES.md`, `docs/research/channel-groundwork.md`, the SuperScalar end-date payout review (a local folder; Gazpacho's summary is `docs/handoff/2026-11-11-review-of-end-date-payout-draft.md`), the imported code under `core/superscalar/` (`src/factory.c`, `src/musig.c`, `src/dw_state.c`, their headers, and one routine in `src/tapscript.c`), and BIP 327 as fetched today. I did not write either specification. Nothing was built or run.
 
+**Superseded (owner, 2026-12-09 and 2026-12-17):** there is no 1.1; 1.0 is the whole SuperScalar and today's build is its first milestone (`docs/SLICES.md`). Mentions of 1.1 or 1.1.0 below are history.
+
 Marks, as in review 1:
 
 - **[S]** checked today in a primary source that I fetched (BIP 327; link in section 7);

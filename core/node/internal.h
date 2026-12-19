@@ -276,17 +276,17 @@ _Static_assert(GZ_NODE_MAX_TREE >= 1 && GZ_NODE_MAX_TREE <= GZ_SIGN_MAX_TREE, "t
  * (SL2-B9) and the penalty file's storage (SL2-B7) set the real number. */
 #define GZ_NODE_MAX_CHANNELS 4
 /* Each channel's watches (7.2; rev2nd200 M-1): its funding output, and the
- * input of every penalty it is sending (at most GZ_CH_MAX_PENALTY: the
- * to_local, each payment output of the revoked commitment, each HTLC
- * transaction's output 0), from the spec's most payments in flight
- * (GZ_CH_MAX_HTLC). A breach by another commitment frees the slots of the
+ * input of every penalty it is sending: the to_local, each payment output
+ * of the revoked commitment and each HTLC transaction's output 0, from the
+ * most payments a revoked state carries (GZ_CH_MAX_PENDING); the rungs of
+ * one ladder share their input's watch (10.3a). A breach by another commitment frees the slots of the
  * one before it; a buried input frees its own. Plus one slot for each of
  * the locked watcher's claims (CHP_LWC_MAX; C486 keeps a claim's outpoint
  * watched until the claim is checked, and a claim whose breach was replaced
  * may never be): those slots are counted apart, so claims never take a slot
  * a live penalty needs (qrstack M-1). */
 #define CHP_LWC_MAX 16u             /* locked-watcher claims kept per channel */
-#define CHP_CH_WATCHES (1u + GZ_CH_MAX_PENALTY + CHP_LWC_MAX)
+#define CHP_CH_WATCHES (1u + 1u + 2u * GZ_CH_MAX_PENDING + CHP_LWC_MAX)
 #define CHP_MAX_WATCHES (GZ_NODE_MAX_CHANNELS * CHP_CH_WATCHES)
 _Static_assert(CHP_MAX_WATCHES == GZ_NODE_CHAN_WATCHES, "the channel part's watch budget is the one node.h counts");
 /* A penalty is sent again at every tip until its input is spent with a
@@ -337,7 +337,7 @@ typedef struct {
     int have_snap;
     gz_che_persist_t snap;          /* the latest saved state (load) */
     gz_che_t e;
-    gz_chw_file_t file;             /* the member's penalty file */
+    gz_chw_file_t *file;            /* the member's penalty file: sg_mem_t.files[its slot] (take_slot) */
     uint64_t revoked_high;          /* the guard's revoked_high for this channel (R6), GZ_CHE_NONE none */
     uint64_t dropped;               /* messages not taken */
     uint8_t watched[CHP_CH_WATCHES][36];   /* the outpoints it watches (7.2): txid, vout */
@@ -394,12 +394,13 @@ typedef struct {
     uint64_t last;                  /* the view's hash */
 } chp_pview_t;
 /* Its worst step: one call's actions, a channel record per channel, the
- * payment record, a log line per channel batch, the views. */
-#define CHP_PAY_STEP_ACTIONS (GZ_PAY_MAX_ACT + 3u * GZ_NODE_MAX_CHANNELS + 8u + GZ_PAY_MAX_OUTP + GZ_PAY_MAX_INV)
+ * payment record, a log line per channel batch, the views (an invoice's, and
+ * the one its slot replaced, withdrawn: job invslots). */
+#define CHP_PAY_STEP_ACTIONS (GZ_PAY_MAX_ACT + 3u * GZ_NODE_MAX_CHANNELS + 8u + GZ_PAY_MAX_OUTP + 2u * GZ_PAY_MAX_INV)
 #define CHP_PAY_REC_MAX (sizeof(gz_pay_persist_t) + 64u)
 #define CHP_PAY_STEP_BYTES (GZ_NODE_MAX_CHANNELS * CHP_REC_MAX + CHP_PAY_REC_MAX + \
                             GZ_PAY_MAX_ACT * (GZ_PAY_ONION_LEN + 512u) + \
-                            (GZ_PAY_MAX_OUTP + GZ_PAY_MAX_INV + GZ_NODE_MAX_CHANNELS) * 1024u + 16384u)
+                            (GZ_PAY_MAX_OUTP + 2u * GZ_PAY_MAX_INV + GZ_NODE_MAX_CHANNELS) * 1024u + 16384u)
 /* The part's worst step, channel and payment paths together (8.3), with a
  * spend record and a channel view per channel (row 234), and CN-18's
  * gate_failed item and line per channel. */
@@ -483,6 +484,7 @@ typedef struct {
  * the negation of an offset from 0x900000 to 0xa00000. The channel part's
  * fields stay below it (the four penalty files are most of it). */
 _Static_assert(sizeof(chp_t) < 0x900000u, "the channel part's fields below 0x900000 (isolation check)");
+_Static_assert(sizeof(gz_chw_file_t) < 0x900000u, "a penalty file's fields below 0x900000 (isolation check)");
 
 const gz_engine_ops_t *gz_chp_ops(void);
 gz_status_t gz_chp_init(gz_node_t *c);
@@ -527,13 +529,17 @@ typedef struct {
     uint8_t chan_pad[0x30000];
     chp_t chan;                     /* the channel part (chanpart.c) */
     sg_d2_t d2;                     /* B9-2: the design-2 round's work space (signslot.c, zbgate.c) */
+    /* SL2-B6c: the channels' penalty files, one per slot of chan.ch, apart from chp_t so that the
+     * channel part's own fields stay below 0x900000 as the ladder profile's larger files grow; each
+     * reached through its slot's pointer, so no constant offset into them reaches the code */
+    gz_chw_file_t files[GZ_NODE_MAX_CHANNELS];
 } sg_mem_t;
 /* This covers sg_mem_t's own members only. Offsets deeper in (a field of the signing engine at a
  * large offset) can make the same constant: the real guard is the isolation check itself, run on
  * the sanitized build in CI (node_isolation, node_test_isolation, signing_isolation). */
 #define SG_MEM_OFFSET_OK(m) (offsetof(sg_mem_t, m) < 0x900000u || offsetof(sg_mem_t, m) > 0xa00000u)
 _Static_assert(SG_MEM_OFFSET_OK(fund) && SG_MEM_OFFSET_OK(tree) && SG_MEM_OFFSET_OK(imp) && SG_MEM_OFFSET_OK(sign) &&
-               SG_MEM_OFFSET_OK(chan),
+               SG_MEM_OFFSET_OK(chan) && SG_MEM_OFFSET_OK(d2) && SG_MEM_OFFSET_OK(files),
                "no member of sg_mem_t at an offset whose negation reads as the vsyscall page (isolation check)");
 
 typedef struct {

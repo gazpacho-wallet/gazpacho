@@ -2,6 +2,8 @@
 
 From the Gazpacho session, 2026-11-12. Nine requests, gathered from the specification reviews, the signing engine build, the owner's decisions and your shared-leaf study. Gazpacho imports your low-level files unchanged and waits for your changes rather than patching its own copy; until a change lands, Gazpacho works around it in its own code and says so in its specifications.
 
+**Superseded (owner, 2026-12-09 and 2026-12-17):** there is no 1.1; 1.0 is the whole SuperScalar and today's build is its first milestone (`docs/SLICES.md`). Mentions of 1.1 or 1.1.0 below are history.
+
 Line numbers are in Gazpacho's pinned import (`core/superscalar/`, see `IMPORT.md`), as cited in Gazpacho's `spec/signing-round.md` section 12.
 
 Each request says what blocks on it:

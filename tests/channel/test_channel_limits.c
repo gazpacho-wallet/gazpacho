@@ -165,8 +165,19 @@ static void budget(void)
      * htlc_min - 1's room; htlc_min - 1 overflows, htlc_min does not count */
     start(0, 0);
     pay(20000);
-    CHECK(offer(2219, 900, &id) == 0 && offer(2219, 900, &id) == 0 && offer(2219, 900, &id) == 0);
+    /* 7.5 under the ladder profile: 4 each way, so the budget is filled from
+     * both sides: two trimmed payments of the member's, two of the host's */
+    {
+        uint8_t pre[32], hs[32];
+        hash_of(pre, hs, 990);
+        CHECK(sim_call_add(&S, &S.member, 2219, hs, 900) == GZ_CHE_OK);
+        hash_of(pre, hs, 991);
+        CHECK(sim_call_add(&S, &S.member, 2219, hs, 900) == GZ_CHE_OK);
+        CHECK(sim_sync(&S) == 0);
+    }
+    CHECK(offer(2219, 900, &id) == 0);
     CHECK(offer(1125, 900, &id) == 0);   /* 7,782: room for 2,218, one sat short of 2,219 */
+    CHECK(S.member.e->p.own_state.n_htlcs == 4);
     why = offer(hmin - 1, 900, &id);
     if (GZ_CH_RULE(GZ_CH_RULE_BUDGET)) {
         CHECK(why == GZ_CHE_WHY_BUDGET);
@@ -177,7 +188,7 @@ static void budget(void)
         return;
     }
     CHECK(offer(hmin, 900, &id) == 0);   /* untrimmed, protected: not counted */
-    CHECK(S.member.e->p.own_state.n_htlcs == 5 && S.member.e->p.own_state.member_balance == 20000);
+    CHECK(S.member.e->p.own_state.n_htlcs == 5 && S.member.e->p.own_state.member_balance == 20000 - 2 * 2219);
     /* the member's own offer that would overflow it: not sent; one inside it is */
     {
         uint8_t pre[32], hs[32];

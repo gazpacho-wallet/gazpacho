@@ -39,11 +39,11 @@
  * The penalty record (CH-19: one (n, secret) entry per revocation, checked
  * first, CH-23) and the guard's revoked_high in S3 are SL2-B6a's.
  *
- * The member's penalties in S3 (10.1, 10.3a: one rung each at penalty_rate,
+ * The member's penalties in S3 (10.1, 10.3a: the ladder profile's rungs,
  * signed by the signer from the revoked state it signed in S1) are
- * SL2-B6b's: the penalty-file entry of the batch.
+ * SL2-B6b's and SL2-B6c's: the penalty-file entry of the batch.
  *
- * Not here yet: the further rungs (SL2-B6c, Q2), the tower blobs (SL2-B7),
+ * Not here yet: the tower blobs (SL2-B7),
  * the host's penalties against the member (10.4), and the anchor-only
  * children's signatures in S2.
  *
@@ -65,7 +65,7 @@ extern "C" {
 
 #define GZ_CHE_NONE 0xFFFFFFFFFFFFFFFFull   /* no commitment number yet */
 #define GZ_CHE_MAX_UPD 64u                  /* updates in the log at once */
-#define GZ_CHE_MAX_EACH_WAY 12u             /* payments each way (7.5) */
+#define GZ_CHE_MAX_EACH_WAY 4u              /* payments each way (7.5; the ladder profile, 10.3a) */
 #define GZ_CHE_PSIG_LEN 98u                 /* partial_signature_with_nonce */
 
 typedef enum {
@@ -469,6 +469,9 @@ typedef struct {
 int gz_che_htlc(const gz_che_t *e, gz_ch_side_t from, uint64_t id, gz_che_htlc_t *info);
 /* Whether there are updates the other side's commitment lacks. */
 int gz_che_pending(const gz_che_t *e);
+/* The payments `from` offered that still hold a slot of the 4 each way
+ * (7.5; every add not yet pruned, as the engine counts it for L3). */
+uint32_t gz_che_pending_way(const gz_che_t *e, gz_ch_side_t from);
 /* The member's balance on its latest complete commitment (B_m, 4.5). */
 uint64_t gz_che_member_balance(const gz_che_t *e);
 

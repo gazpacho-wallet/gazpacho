@@ -7,8 +7,9 @@ on:
   # The merge queue: every required check runs on the queue's merge commit,
   # heavy tier included.
   merge_group:
-  # Nightly, heavy tier, on main; nightly.yml starts the same full run on the
-  # other long-lived branches.
+  # Nightly, heavy tier, on main. (nightly.yml, which started the same run on
+  # integration-slice1 and composite-p6a, was removed on 2026-12-18: both are
+  # fully merged into main and were 1,100 to 1,600 commits behind it.)
   schedule:
     - cron: "23 2 * * *"
   # Called by ci-label.yml when full-ci or signer-boundary-growth is added
@@ -212,6 +213,13 @@ jobs:
           echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
           tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
           ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re"
+      - name: The payee's 1,000 receipts on one channel
+        # test_payment_slots_1000 is labelled slow, so no "Test" step runs it,
+        # and memcheck runs it at 200 receipts (tools/ci-valgrind.py). All
+        # 1,000 here, about a minute and a half; with ASan+UBSan and under
+        # memcheck at full size in the deep checks.
+        if: matrix.shard == 'serial'
+        run: ctest --test-dir build --output-on-failure --no-tests=error --timeout 1500 -R '^test_payment_slots_1000$'
       - name: Keep this shard's test list
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -689,11 +697,11 @@ jobs:
     # timeout.
     timeout-minutes: 75
     # Heavy tier (docs/notes/ci.md, "Tiers"): the merge queue, main, the
-    # nightly run (which also covers integration-slice1 and composite-p6a), a
+    # nightly run, a
     # dispatch with tier=full, and pull requests labelled full-ci. Pull
     # requests into the long-lived feature branches run the fast tier only:
-    # the heavy tier runs on those branches nightly and in the merge queue
-    # when they go to main. Skipped by this if on pull requests, which
+    # the heavy tier runs on those branches in the merge queue when they go
+    # to main (no longer nightly: nightly.yml was removed on 2026-12-18). Skipped by this if on pull requests, which
     # GitHub reports as a pass; the merge queue then runs it for real.
     if: >-
       github.event_name == 'merge_group' || github.event_name == 'push' ||
@@ -740,8 +748,8 @@ jobs:
   # each test runs under valgrind exactly once. The job "valgrind" below is the
   # required check: it passes only if all four shards did and their manifests
   # show every selected test run exactly once.
-  # Four, not three (2026-12-17): the tests take about 354 minutes under
-  # memcheck in all, 4 at a time on a 4-core runner, so three shards are about
+  # Four, not three (2026-12-17): the tests took about 354 minutes under
+  # memcheck in all (299 by the later weights), 4 at a time on a 4-core runner, so three shards are about
   # 29.5 minutes of tests each plus 3.5 of build, too close to 35; four are
   # about 22, and the longest single test (program_wport, 17 to 27 minutes)
   # bounds a shard anyway, so a fifth runner would buy little.
@@ -1048,7 +1056,7 @@ jobs:
         run: python3 -I tools/signer-vectors.py --check signer/tests/vectors.txt
 
   # The composite node's mutants (tests/node/mutants.txt, tools/mutate-node.py),
-  # in eight shards: each mutant must be killed by a node test, or triaged in the
+  # in twelve shards: each mutant must be killed by a node test, or triaged in the
   # list with a reason. Not required for merging; "node mutants" below is.
   # The shards are split by measured time (tools/node-mutant-weights.json,
   # longest first to the least loaded shard; tools/time_shards.py), not every
@@ -1056,9 +1064,11 @@ jobs:
   # fastest 26 in the same run (2026-12-17). The weights put about 36 minutes
   # of mutants in each of six shards, but on 2026-12-17 those took 36 to 52
   # minutes in one run and more than 60 on a slow runner in the next, so there
-  # are eight: the limit keeps its margin.
+  # were eight. With eight, the weights measured again (runs 50178184606 and
+  # 50188082228) put 40 minutes in each shard and shards took up to 57, then
+  # one passed 60 in the queue (2026-12-17): twelve, about 27 minutes each.
   node-mutants-shard:
-    name: node mutants (shard ${{ matrix.shard }} of 8)
+    name: node mutants (shard ${{ matrix.shard }} of 12)
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # Heavy tier: the same condition as msan's (docs/notes/ci.md, "Tiers").
@@ -1070,7 +1080,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1081,7 +1091,7 @@ jobs:
         # The manifest (the selection, this shard's mutants and the ones that
         # ran) goes to the job "node mutants", which checks that the shards
         # ran each listed mutant once.
-        run: python3 -I tools/mutate-node.py . "$RUNNER_TEMP/node-mutants" -j "$(nproc)" --shard ${{ matrix.shard }}/8 --manifest node-mutants-manifest-${{ matrix.shard }}.json
+        run: python3 -I tools/mutate-node.py . "$RUNNER_TEMP/node-mutants" -j "$(nproc)" --shard ${{ matrix.shard }}/12 --manifest node-mutants-manifest-${{ matrix.shard }}.json
       - name: Keep the shard's manifest
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1091,8 +1101,16 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  signer-mutants-run:
-    name: signer mutants (run)
+  # The signer's mutants (signer/tests/mutants.txt and its folder,
+  # tools/mutate-signer.py), in three shards split by measured time
+  # (tools/signer-mutant-weights.json, tools/time_shards.py), exactly as the
+  # node mutants above. Not required for merging; "signer mutants" below is.
+  # One job of 45 minutes held them until #316 added 77 mutants (333 in all):
+  # in its merge-queue run (2026-12-18) the one job had run 232 of them after
+  # 33 minutes and was cancelled at 45. The list then holds about 46 minutes of
+  # mutants (docs/notes/ci.md, "signer mutants"): three shards of about 16.
+  signer-mutants-shard:
+    name: signer mutants (shard ${{ matrix.shard }} of 3)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     # Heavy tier: the same condition as msan's (docs/notes/ci.md, "Tiers").
@@ -1101,16 +1119,31 @@ jobs:
       github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && inputs.tier != 'fast') ||
       contains(github.event.pull_request.labels.*.name, 'full-ci')
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Install dependencies
         run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && sudo apt-get update && sudo apt-get install -y cmake build-essential libssl-dev libcurl4-openssl-dev valgrind
-      - name: Every check of signer/ and of the two S1 tools is killed by a test
-        run: python3 -I tools/mutate-signer.py . "$RUNNER_TEMP/signer-mutants" -j "$(nproc)"
+      - name: Every check of signer/ and of the two S1 tools in this shard is killed by a test
+        # The manifest (the selection, this shard's mutants and the ones that
+        # ran) goes to the job "signer mutants", which checks that the shards
+        # ran each listed mutant once.
+        run: python3 -I tools/mutate-signer.py . "$RUNNER_TEMP/signer-mutants" -j "$(nproc)" --shard ${{ matrix.shard }}/3 --manifest signer-mutants-manifest-${{ matrix.shard }}.json
+      - name: Keep the shard's manifest
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signer-mutants-manifest-${{ matrix.shard }}
+          path: signer-mutants-manifest-${{ matrix.shard }}.json
+          retention-days: 7
+          if-no-files-found: ignore
 
-  # The stable name for the eight node mutant shards: like "valgrind", it passes only if every one
+  # The stable name for the twelve node mutant shards: like "valgrind", it passes only if every one
   # of its jobs passed, and is skipped with them outside the heavy tier.
   # A required check on main (owner's decision after #96).
   node-mutants:
@@ -1147,21 +1180,21 @@ jobs:
           merge-multiple: true
       - name: Every listed node mutant ran exactly once
         # The shards' manifests: one selection, which is every mutant of the
-        # list at this commit, shards 0 to 7 once each, and between them each
+        # list at this commit, shards 0 to 11 once each, and between them each
         # mutant run once (tools/mutate-node.py --check-manifests). A shard
         # missing, a mutant run twice or not at all, or a selection that is
         # not the list fail the check.
         run: |
           set -- manifests/node-mutants-manifest-*.json
-          [ "$#" = 8 ] && [ -e "$1" ] || { echo "::error::$# node mutant manifests, want 8"; exit 1; }
+          [ "$#" = 12 ] && [ -e "$1" ] || { echo "::error::$# node mutant manifests, want 12"; exit 1; }
           python3 -I tools/mutate-node.py --check-manifests . "$@"
 
-  # The stable name for the signer mutants: like "valgrind", it passes only if every one
+  # The stable name for the three signer mutant shards: like "valgrind", it passes only if every one
   # of its jobs passed, and is skipped with them outside the heavy tier.
   # A required check on main (owner's decision after #96).
   signer-mutants:
     name: signer mutants
-    needs: signer-mutants-run
+    needs: signer-mutants-shard
     runs-on: ubuntu-24.04
     if: >-
       always() && (github.event_name == 'merge_group' || github.event_name == 'push' ||
@@ -1172,7 +1205,32 @@ jobs:
     steps:
       - name: Every job passed
         env:
-          RESULT: ${{ needs.signer-mutants-run.result }}
+          RESULT: ${{ needs.signer-mutants-shard.result }}
         run: |
           echo "signer mutants: $RESULT"
           [ "$RESULT" = success ] || { echo "::error::signer mutants: a job failed or was cancelled ($RESULT)"; exit 1; }
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/mutate-signer.py
+            tools/mutant_lists.py
+            tools/time_shards.py
+            signer/tests/mutants.txt
+            signer/tests/mutants.d
+          sparse-checkout-cone-mode: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: signer-mutants-manifest-*
+          path: manifests
+          merge-multiple: true
+      - name: Every listed signer mutant ran exactly once
+        # The shards' manifests: one selection, which is every mutant of the
+        # list at this commit, shards 0 to 2 once each, and between them each
+        # mutant run once (tools/mutate-signer.py --check-manifests). A shard
+        # missing, a mutant run twice or not at all, or a selection that is
+        # not the list fail the check.
+        run: |
+          set -- manifests/signer-mutants-manifest-*.json
+          [ "$#" = 3 ] && [ -e "$1" ] || { echo "::error::$# signer mutant manifests, want 3"; exit 1; }
+          python3 -I tools/mutate-signer.py --check-manifests . "$@"

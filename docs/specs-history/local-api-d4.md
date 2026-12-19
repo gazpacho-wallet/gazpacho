@@ -2,6 +2,8 @@
 
 Specification draft 4, 2026-11-12. Draft 3 (`8e4f9cb`) was reviewed independently (`docs/reviews/review-local-api-d3.md`, verdict "ready after listed changes, and a short list"); this draft answers its findings R1 to R12, aligns section 4.7 and the locked state with `spec/storage-encryption.md` draft 3 and with `spec/exit.md` 5.6 (draft 2), and fixes the contradictions the review of `spec/exit.md` draft 1 listed against this document (`docs/reviews/review-exit-d1.md`, section 4 item 6). Draft 4 has not itself been reviewed on its own; it was read with its companions by the cross-specification review 1 (`docs/reviews/review-cross-spec-1.md`), whose fixes are applied below ("Changes after cross-spec review 1"). Draft 3 is kept unchanged at `docs/specs-history/local-api-d3.md`, draft 2 at `docs/specs-history/local-api-d2.md`, draft 1 at `docs/specs-history/local-api-d1.md`. The table "Changes from draft 3", below, maps each finding to its change; the tables for drafts 2 and 1 are kept as those drafts had them.
 
+**Superseded (owner, 2026-12-09 and 2026-12-17):** there is no 1.1; 1.0 is the whole SuperScalar and today's build is its first milestone (`docs/SLICES.md`). Mentions of 1.1 or 1.1.0 below are history.
+
 It replaces the prototype's proposal (`web/API.md` on branch `ui-prototype`), which was written from the screens' side and left the start-up token, paging and the restored wallet undesigned.
 
 This is the interface between the `gazpacho` program (C; host and member in one, with no role question, owner decision 4) and its local web interface (concept H, `docs/ux/concept-h-recommended.html`). The program serves the interface and answers this API. Nothing else talks to it in 1.0.0 except the program's own command line and the test harness.
