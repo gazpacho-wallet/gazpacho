@@ -35,6 +35,8 @@ all-witness-empty ## txsize.c ## if (items == 0) return 0; ## (void)0;
 member-live-mismatch ## funding.c ## if (v == GZ_C11_LIVE) return end_with(f, x, GZ_FUND_ST_LIVE, GZ_FUND_R_LIVE, out); ## if (v == GZ_C11_LIVE || x->conf > 0) return end_with(f, x, GZ_FUND_ST_LIVE, GZ_FUND_R_LIVE, out);
 member-no-abandon ## funding.c ## if ((v == GZ_C11_ABANDONED || x->failed) && x->state == GZ_FUND_ST_ACKED && facts_back(f, x)) { ## if (0) {
 member-whole-tree ## funding.c ## c.holds_whole_tree = x->whole_tree; ## c.holds_whole_tree = 1;
+late-at-depth-off ## funding.c ## if (v == GZ_C11_LIVE && c.buried_at > x->deadline) { ## if (0) {
+late-at-depth-equal ## funding.c ## if (v == GZ_C11_LIVE && c.buried_at > x->deadline) { ## if (v == GZ_C11_LIVE && c.buried_at >= x->deadline) {
 member-dead-first ## funding.c ## if (input_dead(f, x, NULL)) return end_with(f, x, GZ_FUND_ST_DEAD, GZ_FUND_R_DEAD, out); ## (void)0;
 member-acked-twice ## funding.c ## if ((x = find_txid(f, in->scope, in->funding.txid)) != NULL) { ## if ((x = find_txid(f, in->scope, in->funding.txid)) != NULL && 0) {
 watch-double-count ## funding.c ## if (!held_elsewhere(f, x, 0, x->ins[k])) extra++; ## extra++;
