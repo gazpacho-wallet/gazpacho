@@ -326,12 +326,13 @@ def suites(changed, root=None):
 
 
 for p in ("signer/signer.c", "signer/sweep.c", "signer/tests/test_signer.c", "signer/tests/vectors.txt",
-          "signer/include/gazpacho/signer.h", "tests/tools/test_check_tags.py", "tests/channel/vectors.txt"):
+          "signer/include/gazpacho/signer.h", "tests/tools/test_check_tags.py", "tests/channel/vectors.txt",
+          "core/lobby/host.c"):   # core/lobby/: the signer links gazpacho_lobby (signer part 1)
     check(suites([p])[1] == "true", f"scope: {p} runs the signer suites")
 for p in ("core/node/api.c", "core/channel/chan_engine.c", "tests/node/test_node.c", "core/payment/pay_ext.c",
           "web/js/app.js", "web/index.html"):   # web/: embedded into the API library the node tests link
     check(suites([p])[0] == "true", f"scope: {p} runs the node suites")
-for p in ("core/node/api.c", "tests/node/test_node.c", "core/payment/pay_ext.c", "core/lobby/host.c"):
+for p in ("core/node/api.c", "tests/node/test_node.c", "core/payment/pay_ext.c", "core/close/close.c"):
     check(suites([p])[1] == "false", f"scope: {p} (no signer test builds it) skips the signer suites")
 for ch in (["docs/notes/ci.md"], ["spec/exit.md", "README.md"], ["docs/x.md", "CONTRIBUTING.md"]):
     check(suites(ch) == ("false", "false"), f"scope: documents {ch} skip both suites")
@@ -397,6 +398,21 @@ with tempfile.TemporaryDirectory() as tmp:
           f"derive: quoted, angled, relative and nested includes are followed to the end ({sorted(got)})")
 check(ms.folder("core/node/api.c") == "core/node/" and ms.folder("README.md") == "",
       "derive: a file's folder, the root as an empty folder")
+# A build folder inside the source tree (CI's build/) holds the FetchContent
+# folder: its pinned third-party files are not repository folders of a suite;
+# the suite's own files and files outside the tree are kept and dropped as before.
+with tempfile.TemporaryDirectory() as tmp:
+    src = os.path.realpath(tmp)
+    deps = os.path.join(src, "build", "_deps")
+    got = ms.repo_paths({os.path.join(src, "core", "node", "a.c"),
+                         os.path.join(deps, "secp256k1-zkp-src", "include", "secp256k1.h"),
+                         os.path.join(src, "build", "gen.h"),
+                         "/elsewhere/x.h"}, src, deps)
+    check(got == {"core/node/a.c", "build/gen.h"},
+          f"derive: files under the FetchContent folder inside the tree are not suite folders ({sorted(got)})")
+    got = ms.repo_paths({os.path.join(deps, "secp256k1-zkp-src", "include", "secp256k1.h")}, src, None)
+    check(got == {"build/_deps/secp256k1-zkp-src/include/secp256k1.h"},
+          "derive: without a FetchContent folder nothing under the tree is dropped")
 
 # Fails closed: a scope that cannot be read, is empty, or a list with no mutants runs every suite.
 with tempfile.TemporaryDirectory() as tmp:

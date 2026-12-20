@@ -217,16 +217,27 @@ def derive(src, deps=None):
                         continue
                     p = p if os.path.isabs(p) else os.path.join(src, p)
                     follow(os.path.realpath(p), incs, files)
-            rels = set()
-            for p in files:
-                if p.startswith(src + os.sep):
-                    rels.add(os.path.relpath(p, src))
+            rels = repo_paths(files, src, deps)
             rels.update(SUITES[suite]["runtime"])
             rels.update(tool_python_tests(src, suite))
             out[suite] = sorted({folder(r) for r in rels} | generated)
         return out
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def repo_paths(files, src, deps=None):
+    """The files of FILES that belong to SOURCE-DIR, relative to it. A file under
+    the FetchContent folder DEPS is the pinned third-party code (a change to it
+    is a CMake change, which runs every suite), even when a build folder inside
+    SOURCE-DIR (CI's build/) holds that folder, and no commit can change it."""
+    src = os.path.realpath(src)
+    skip = os.path.realpath(deps) + os.sep if deps else None
+    rels = set()
+    for p in files:
+        if p.startswith(src + os.sep) and not (skip and p.startswith(skip)):
+            rels.add(os.path.relpath(p, src))
+    return rels
 
 
 def follow(path, incs, files):
