@@ -77,7 +77,7 @@ foreach(variant release test)
               ${CMAKE_SOURCE_DIR}/core/funding/funding.c
               ${CMAKE_SOURCE_DIR}/core/signing/signing.c ${CMAKE_SOURCE_DIR}/core/signing/sign_tx.c
               ${CMAKE_SOURCE_DIR}/core/signing/round_msg.c
-              ${CMAKE_SOURCE_DIR}/core/exit/exit_engine.c
+              ${CMAKE_SOURCE_DIR}/core/exit/exit_engine.c ${CMAKE_SOURCE_DIR}/core/exit/exit_cycle.c
               ${CMAKE_SOURCE_DIR}/core/funding/funding.c ${CMAKE_SOURCE_DIR}/core/funding/txsize.c
               ${CMAKE_SOURCE_DIR}/core/channel/chan_tx.c ${CMAKE_SOURCE_DIR}/core/channel/chan_script.c
               ${CMAKE_SOURCE_DIR}/core/channel/chan_commit.c ${CMAKE_SOURCE_DIR}/core/channel/chan_htlc.c

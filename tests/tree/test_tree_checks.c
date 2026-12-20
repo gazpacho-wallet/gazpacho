@@ -1967,6 +1967,67 @@ static void d2_spare_rule(void)
     S.p.has_spare_rule = 0; OK();
 }
 
+/* The signer's mode (GZ_TREE_CHECK_NO_IMPORT; signer-process.md 5.11, S1-A A1a): no import builder, the
+ * rules' own tree for the leaf kind, record 44 required and compared byte for byte. */
+static gz_tree_verdict_t run_signer_mode(unsigned flags, int with_out)
+{
+    gz_tree_member_in_t in = S.in;
+    gz_tree_verdict_t v;
+    in.flags = flags;
+    in.import_build = NULL;
+    in.import_distribution = NULL;
+    in.import_ctx = NULL;
+    in.import_out = with_out ? &IMPORT : NULL;
+    gz_tree_member_check(&in, &S.p, &TREE, &v);
+    return v;
+}
+
+static void signer_mode(void)
+{
+    static uint8_t rec[GZ_PAYOUT_TX_MAX];
+    gz_tree_verdict_t v, w;
+    uint8_t txid[32], sh[32];
+    size_t len, rl;
+    uint32_t me;
+    for (me = 1; me <= 4; me++) {
+        scenario_d2(4, me);
+        w = run();   /* the program's mode, with the import */
+        CHECK(w.check == GZ_CHK_OK);
+        CHECK(gz_payout_tx(&PAY, &PAY.p[0], (const uint8_t(*)[34])PSCR, TX, sizeof TX, &len, txid, sh) == GZ_PAYOUT_OK);
+        rl = gz_tree_record44(TX, len, rec, sizeof rec);
+        S.p.has_distribution = 1; S.p.distribution = rec; S.p.distribution_len = rl;
+        v = run_signer_mode(GZ_TREE_CHECK_NO_IMPORT, 1);
+        CHECK(v.check == GZ_CHK_OK && v.own_member == w.own_member && v.own_depth == w.own_depth && v.leave_by == w.leave_by);
+        /* record 44 is all the signer compares the rebuild with: absent, or one byte off, refused */
+        rec[11] ^= 1;
+        v = run_signer_mode(GZ_TREE_CHECK_NO_IMPORT, 1); CHECK(v.check == GZ_CHK_C2_PAYOUT_DIFFERS);
+        rec[11] ^= 1;
+        S.p.has_distribution = 0;
+        v = run_signer_mode(GZ_TREE_CHECK_NO_IMPORT, 1); CHECK(v.check == GZ_CHK_C2_PAYOUT_DIFFERS);
+        S.p.has_distribution = 1;
+        /* the arguments: an unknown flag, no work space, no import builder without the flag */
+        v = run_signer_mode(GZ_TREE_CHECK_NO_IMPORT | 2u, 1); CHECK(v.check == GZ_CHK_ARGUMENT);
+        v = run_signer_mode(GZ_TREE_CHECK_NO_IMPORT, 0); CHECK(v.check == GZ_CHK_ARGUMENT);
+        v = run_signer_mode(0, 1); CHECK(v.check == GZ_CHK_ARGUMENT);
+        /* every other check still runs: record 52 = 0 in a new design-2 proposal */
+        S.p.spare_rule = 0;
+        v = run_signer_mode(GZ_TREE_CHECK_NO_IMPORT, 1); CHECK(v.check == GZ_CHK_C8_SPARE_RULE);
+        S.p.spare_rule = 1;
+        /* the program's path always runs the import, whatever flags its caller left (fix round 1 of #316):
+         * without record 44 the signer's mode refuses, the import's accepts */
+        S.p.has_distribution = 0;
+        S.in.flags = GZ_TREE_CHECK_NO_IMPORT;
+        v = run();
+        CHECK(v.check == GZ_CHK_OK && S.in.flags == 0);
+        S.p.has_distribution = 1;
+    }
+    /* an INTERIM round in the signer's mode */
+    scenario(4, 2);
+    w = run();
+    v = run_signer_mode(GZ_TREE_CHECK_NO_IMPORT, 1);
+    CHECK(w.check == GZ_CHK_OK && v.check == GZ_CHK_OK && v.own_member == w.own_member && v.leave_by == w.leave_by);
+}
+
 /* solo-1 (docs/design-2026-12/SOLO-TREE.md 6; messages.md 7.2 records 54 and 56): until the switch (solo-6)
  * no member accepts record 54, and record 56 is refused in every proposal (MT-79), each reason 9 before any
  * nonce; a new design-2 proposal still needs record 52 = 1 (today's rule). */
@@ -2453,6 +2514,7 @@ int main(void)
     d2_h1();
     d2_c4_signing();
     d2_spare_rule();
+    RUN_COUNTED(signer_mode);
     solo_records_refused();
     solo_saved_form();
     RUN_COUNTED(zero_balance_at_signing);

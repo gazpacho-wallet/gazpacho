@@ -22,6 +22,28 @@ int gz_random(void *out, size_t n)
     return RAND_bytes(out, (int)n) == 1 ? 0 : -1;
 }
 
+/* The words check's three positions (spec/local-api.md 12.3): distinct, 1 to
+ * 24, rising. The i-th is taken among the 24 - i positions still free, by a
+ * 32-bit value modulo 24 - i (a bias below 2^-27), so every set of three is
+ * equally likely and the work is bounded: no retry loop. (The loop this
+ * replaces stepped x to x / 24 + 7 + i on a repeat; that has the fixed point
+ * x = 7 + i, so when position 8 + i was already taken it never ended and
+ * stalled the server.) */
+void gz_check_positions(const uint8_t rnd[12], int pos[3])
+{
+    int taken[25] = {0}, i, p, k = 0;
+    for (i = 0; i < 3; i++) {
+        uint32_t x = (uint32_t)rnd[4 * i] | ((uint32_t)rnd[4 * i + 1] << 8) | ((uint32_t)rnd[4 * i + 2] << 16) |
+                     ((uint32_t)rnd[4 * i + 3] << 24);
+        uint32_t r = x % (uint32_t)(24 - i);
+        for (p = 1; p <= 24; p++)
+            if (!taken[p] && r-- == 0) break;
+        taken[p] = 1;
+    }
+    for (p = 1; p <= 24; p++)
+        if (taken[p]) pos[k++] = p;
+}
+
 static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
 
 void gz_b64url(const uint8_t *in, size_t n, char *out)

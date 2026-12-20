@@ -325,7 +325,7 @@ Phone push (the designer's notification mechanism, LSPS5-style webhooks [S, note
 
 ### 7.1 What the absent member gets
 
-**Design 2's payout at E**: its full channel capacity, which is at least its balance, to its own payout script, with nothing to sign and no fee beyond what the host prepaid [V: `spec/exit.md` 0, E-4, E-6, E-7]. Its balance never exceeds its capacity in 1.0.0 [V: `spec/exit.md` 0, CH-14]. The host may instead push it out before E (H6), paying its real balance on the host's co-signed commitment, at the host's cost [V: `spec/exit.md` 7.4, H6, H20]. Either way the member loses nothing and needs to do nothing except have its penalty file watched (the watch interval) [V: `spec/exit.md` 4.4].
+**Design 2's payout at E**: its full channel capacity, which is at least its balance, to its own payout script, with nothing to sign and no fee beyond what the host prepaid [V: `spec/exit.md` 0, E-4, E-6, E-7]. Its balance never exceeds its capacity in the first milestone [V: `spec/exit.md` 0, CH-14]. The host may instead push it out before E (H6), paying its real balance on the host's co-signed commitment, at the host's cost [V: `spec/exit.md` 7.4, H6, H20]. Either way the member loses nothing and needs to do nothing except have its penalty file watched (the watch interval) [V: `spec/exit.md` 4.4].
 
 ### 7.2 Closing a rung with absent signers: the cut [P]
 
@@ -441,7 +441,7 @@ If the host never makes it Dead, the member stays paused until E; from E its pay
 - **The close rebate** (optional term `close_rebate_sat`): a host may pay a zero-balance member that co-signs a dying rung's close, at most once per seat per rung. It is paid in Y as an opening balance, or by payment. It answers part of D10. The designer supports paying an online helper: "for simply participating, `B` can be paid some small fraction of the price that the LSP charges" [S: 1143/1, 1242/1].
 - **Leaving to the chain** pays no move fee and no on-chain fee: the departing output is exactly the balance (5.3, D16).
 - **The tree's on-chain fees** (the combined transaction, tree transactions, payouts) are the host's, from its share, at no less than the tree fee rate of 0.1 sat/vB [V: `spec/exit.md` 5.1, 5.9].
-- **The per-payment fee** stays as decided for 1.0.0 [V: `ux/decisions.md` Q4, A]. The move fee is in addition, as the designer's "maintenance".
+- **The per-payment fee** stays as decided for the first milestone [V: `ux/decisions.md` Q4, A]. The move fee is in addition, as the designer's "maintenance".
 
 ---
 

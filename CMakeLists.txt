@@ -620,6 +620,9 @@ if(Python3_FOUND)
            ${CMAKE_CURRENT_SOURCE_DIR} --expect T_PROFILE --expect P_RELEASED --expect S1_TX)
   add_test(NAME journal_fields_unique_selftest
            COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_check_field_numbers.py)
+  # The decision tools (tools/decisions/: decgate, regdoc, dectrack) on made-up fixtures: labels found, the register's
+  # gaps named, rows built in its format and appended only on request, never inside a git tree; a stand-in gh
+  add_test(NAME decision_tools COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_decisions.py)
 endif()
 # The lobby calls the core (gz_action_list_add), so the check runs on the two
 # built together: the pair may call nothing outside itself.

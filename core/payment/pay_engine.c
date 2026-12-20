@@ -213,7 +213,7 @@ static gz_pay_err_t init_fresh(gz_pay_t *p, const gz_pay_config_t *cfg)
 static void note_restored(const gz_pay_t *p)
 {
     uint32_t i;
-    if (!p->cfg.note.secret) return;
+    if (!p->cfg.note.told) return;
     for (i = 0; i < GZ_PAY_MAX_INV; i++)
         if (p->p.inv[i].used) {
             pay_note(p, "preimage_restored", p->p.inv[i].preimage, 32);

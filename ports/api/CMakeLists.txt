@@ -70,6 +70,7 @@ gz_api_test(json)
 gz_api_test(status)
 gz_api_test(server)
 gz_api_test(peer)
+gz_api_test(positions)
 
 # The end-to-end run: Python's http.client against gz-api-fake.
 find_package(Python3 COMPONENTS Interpreter)

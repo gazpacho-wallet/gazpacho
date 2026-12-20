@@ -347,6 +347,7 @@ void gz_tree_import_member_check(secp256k1_context *ctx, gz_tree_member_in_t *in
         in->import_distribution = distribution_cb;
         in->import_ctx = ctx;
         in->import_out = scratch;
+        in->flags = 0;   /* the program's path always runs the import (GZ_TREE_CHECK_NO_IMPORT is the signer's) */
     }
     gz_tree_member_check(in, p, t, v);
 }
