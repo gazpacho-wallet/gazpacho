@@ -119,7 +119,17 @@ typedef struct {
     gz_tree_b_err_t err;
     int rule1;                  /* spare rule 1 (terms.md 4.2a): sized bottom-up */
     uint64_t stock;             /* its S_min(R) */
+    int solo;                   /* the solo tree (terms.md 4.2b): channels on the last tree transactions */
 } bld_t;
+
+/* The solo tree's child kinds (SOLO-TREE.md 3, reservation 2): never
+ * serialised. This stage builds nodes and channels; a stock is refused. */
+enum { TR_CHILD_NODE = 0, TR_CHILD_CHANNEL = 1, TR_CHILD_STOCK = 2 };
+
+static int solo_child_kind(const gz_tree_build_in_t *in, uint32_t size, uint32_t depth)
+{
+    return tr_level(in->levels, in->n_levels, depth) == GZ_TERMS_LEAF_PS && size == 1 ? TR_CHILD_CHANNEL : TR_CHILD_NODE;
+}
 
 static uint32_t height_less(uint32_t E, uint32_t off) { return E > off ? E - off : 0; }
 
@@ -175,6 +185,55 @@ static void add_output(gz_tree_node_t *n, uint8_t kind, uint64_t amount, const u
 }
 
 static int subtree(bld_t *b, uint32_t first, uint32_t count, int parent, uint32_t parent_vout, uint32_t depth,
+                   uint64_t input);
+
+/* terms.md 4.2b: node `idx` of the solo tree, its k children of `sizes`
+ * members from `first`, its input less fee and anchor `budget`. Each child is
+ * a node of exactly its R_S or a channel of exactly c (CN-2's key), in member
+ * order, and they add up to the budget exactly; then the P2A. */
+static int solo_node(bld_t *b, int idx, uint32_t first, uint32_t k, const uint32_t *sizes, uint32_t depth,
+                     uint64_t budget)
+{
+    const gz_tree_build_in_t *in = b->in;
+    gz_tree_t *t = b->t;
+    uint64_t need[16], sum = 0, rate = in->tree_feerate;
+    uint8_t script[16][34], key[32];
+    uint32_t j, off = first;
+    int kind[16];
+    for (j = 0; j < k; j++) {
+        kind[j] = solo_child_kind(in, sizes[j], depth + 1);
+        if (kind[j] == TR_CHILD_STOCK) { b->err = GZ_TREE_B_ARGUMENT; return 0; }
+        if (!tr_requirement_solo(in->levels, in->n_levels, sizes[j], depth + 1, in->capacity, rate, &need[j])) {
+            b->err = GZ_TREE_B_SOLO_FUNDING;
+            return 0;
+        }
+        sum += need[j];                                     /* each at most 2.1e15 */
+    }
+    if (sum != budget) { b->err = GZ_TREE_B_SOLO_FUNDING; return 0; }
+    for (j = 0; j < k; j++) {
+        if (kind[j] == TR_CHILD_CHANNEL) {
+            /* CN-2: the channel's key is KeyAgg(host, member), BIP 86, no script */
+            if (!b->cr->agg_tweak(b->cr->ctx, in->host_key, in->member_keys + off, 1, NULL, t->chan_internal[off], key)) {
+                b->err = GZ_TREE_B_CRYPTO;
+                return 0;
+            }
+            p2tr(script[j], key);
+            t->leaf_state[off] = (uint16_t)idx;
+            t->chan_vout[off] = (uint8_t)j;
+        } else {
+            uint16_t child = t->n_nodes;
+            if (!subtree(b, off, sizes[j], idx, j, depth + 1, need[j])) return 0;
+            memcpy(script[j], t->node[child].spent_script, 34);
+        }
+        off += sizes[j];
+    }
+    for (j = 0; j < k; j++)
+        add_output(&t->node[idx], kind[j] == TR_CHILD_CHANNEL ? GZ_OUT_CHANNEL : GZ_OUT_CHILD, need[j], script[j], 34);
+    add_output(&t->node[idx], GZ_OUT_ANCHOR, gz_tree_anchor(rate), P2A, 4);
+    return 1;
+}
+
+static int subtree(bld_t *b, uint32_t first, uint32_t count, int parent, uint32_t parent_vout, uint32_t depth,
                    uint64_t input)
 {
     const gz_tree_build_in_t *in = b->in;
@@ -187,6 +246,7 @@ static int subtree(bld_t *b, uint32_t first, uint32_t count, int parent, uint32_
     uint32_t st = depth == 0 ? E : height_less(E, 2 * depth * GZ_TREE_TIMEOUT_STEP);
     int leaf = a == GZ_TERMS_LEAF_PS && count == 1;
     if (depth >= GZ_TREE_MAX_DEPTH) { b->err = GZ_TREE_B_ARGUMENT; return 0; }
+    if (leaf && b->solo) { b->err = GZ_TREE_B_SPLIT; return 0; }     /* a channel is never a node */
     if (!leaf) {
         uint32_t sizes[16], k, j, off = first;
         int ko_idx, child_first[16];
@@ -202,6 +262,7 @@ static int subtree(bld_t *b, uint32_t first, uint32_t count, int parent, uint32_
         budget = input - cost;
         per = budget / k;
         rem = budget - per * k;
+        if (b->solo) return solo_node(b, ko_idx, first, k, sizes, depth, budget);
         if (b->rule1) {
             /* Spare rule 1: output j is exactly R1(child j), and they add up
              * to the budget exactly (the import's child_budgets_for). */
@@ -323,6 +384,12 @@ gz_tree_b_err_t gz_tree_build(const gz_tree_build_in_t *in, const gz_tree_crypto
         && (in->spare_rule != GZ_TREE_SPARE_RULE_1 || in->profile != GZ_TREE_PROFILE_D2
             || in->capacity < GZ_TREE_DUST_SAT || in->capacity > GZ_TREE_CAPACITY_MAX))
         return GZ_TREE_B_ARGUMENT;
+    /* The solo tree (terms.md 4.2b): design 2, no spare rule, c within the bound. */
+    if (in->leaf_form != GZ_TREE_LEAF_FORM_PAIR
+        && (in->leaf_form != GZ_TREE_LEAF_FORM_SOLO || in->profile != GZ_TREE_PROFILE_D2
+            || in->spare_rule != GZ_TREE_SPARE_RULE_0 || in->capacity < GZ_TREE_DUST_SAT
+            || in->capacity > GZ_TREE_CAPACITY_MAX))
+        return GZ_TREE_B_ARGUMENT;
     memset(t, 0, sizeof *t);
     t->n_members = in->n_members;
     if (!gz_tree_split(in->levels, in->n_levels, in->n_members, depths)) return GZ_TREE_B_SPLIT;
@@ -342,6 +409,15 @@ gz_tree_b_err_t gz_tree_build(const gz_tree_build_in_t *in, const gz_tree_crypto
     b.in = in; b.cr = cr; b.t = t; b.err = GZ_TREE_B_OK;
     b.rule1 = in->spare_rule == GZ_TREE_SPARE_RULE_1;
     b.stock = 0;
+    b.solo = in->leaf_form == GZ_TREE_LEAF_FORM_SOLO;
+    if (b.solo) {
+        /* The funding output must be exactly R_S(root), checked before any node. */
+        uint64_t need;
+        if (!tr_requirement_solo(in->levels, in->n_levels, in->n_members, 0, in->capacity, in->tree_feerate, &need)
+            || need != in->funding_amount)
+            return GZ_TREE_B_SOLO_FUNDING;
+        t->leaf_form = GZ_TREE_LEAF_FORM_SOLO;
+    }
     if (b.rule1) {
         /* The funding output must be exactly what the root needs (the import's
          * factory_build_tree with member capacities), checked before any node. */

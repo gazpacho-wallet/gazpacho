@@ -21,7 +21,7 @@ Who gains:
 
 Shared stock is the point. With one member per leaf, the stock can only ever become room for that one member, so the host may as well have given it a bigger channel at creation or at the next rotation. With K members sharing a stock, the host commits one stock to whichever of them needs room first: the designer's "liquidity broadcast".
 
-Without sales, a member who outgrows its capacity must wait for the next rung of the ladder and pick a bigger channel there (feature 4), or receive nothing more. That is acceptable for small balances (it is today's 1.0.0 scope), but it is not the product the designer describes.
+Without sales, a member who outgrows its capacity must wait for the next rung of the ladder and pick a bigger channel there (feature 4), or receive nothing more. That is acceptable for small balances (it is today's first-milestone scope), but it is not the product the designer describes.
 
 ## 2. The designer's version
 

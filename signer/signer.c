@@ -1,9 +1,11 @@
 /* The signer, stage 1: state, derivation, slots and message signatures.
  * See gazpacho/signer.h and docs/notes/signer.md. */
 #include "internal.h"
+#include "gazpacho/lobby.h"
 #include "gazpacho/round_msg.h"
 
 #include <secp256k1_extrakeys.h>
+#include <secp256k1_preallocated.h>
 #include <secp256k1_schnorrsig.h>
 #include <string.h>
 
@@ -41,9 +43,37 @@ static int net_level(gzw_network n, uint32_t *out)
 
 static int live(const gz_signer_t *sg) { return sg && sg->magic == SG_MAGIC; }
 
+/* The constant-time build (tests/test_signer_ctime.c defines GZ_SG_CTIME) keeps libsecp256k1's own
+ * declassification on the signer's context, as its caller's context had it before row 170. */
+#if defined(GZ_SG_CTIME) && defined(SECP256K1_CONTEXT_DECLASSIFY)
+#define SG_CTX_FLAGS SECP256K1_CONTEXT_DECLASSIFY
+#else
+#define SG_CTX_FLAGS SECP256K1_CONTEXT_NONE
+#endif
+
+/* Row 170, option (c) (docs/notes/signer-process.md 9): the signer's own
+ * context counts every illegal-argument callback and sets the request's
+ * flag, which every round operation checks after its last library call, so
+ * a callback refuses the request even when the failing call's 0 is not
+ * looked at. Nothing aborts; the signer stays up. [DEVIATION] D-s1a1-14:
+ * section 9 (c) asks every operation to check the flag; in part 1 only the
+ * four round operations do. The channel, sweep, hold, envelope and ECDH
+ * operations count the callback and refuse on the failing call's 0, as
+ * option (b) would; part 2 of A1a adds the flag check to each of them. */
+static void illegal_cb(const char *msg, void *data)
+{
+    gz_signer_t *sg = data;
+    (void)msg;
+    if (sg->illegal_calls < 0xffffffffu) sg->illegal_calls++;
+    sg->illegal_flag = 1;
+}
+
 gz_sg_err_t gz_signer_init(gz_signer_t *sg, size_t size, const gz_sg_config_t *cfg)
 {
     uint32_t level = 0;
+    uint8_t seed32[32];
+    secp256k1_context *own;
+    int ok;
     if (!sg || size < sizeof *sg) return GZ_SG_E_ARG;
     /* the config is checked first: a refused init leaves `sg` as it was */
     if (!cfg || !cfg->secp || !cfg->seed.seed || !cfg->random.fill ||
@@ -53,11 +83,25 @@ gz_sg_err_t gz_signer_init(gz_signer_t *sg, size_t size, const gz_sg_config_t *c
         return GZ_SG_E_ARG;
     if (cfg->sweep_ceiling > GZ_SG_FEERATE_HARD_MAX) return GZ_SG_E_ARG;   /* host_sweep's ceiling, 0: the default */
     if (cfg->sweep_index_cap > GZ_SG_INDEX_LIMIT) return GZ_SG_E_ARG;     /* host_sweep's index cap, 0: the default */
+    if (secp256k1_context_preallocated_size(SG_CTX_FLAGS) > sizeof sg->ctx_mem) return GZ_SG_E_INTERNAL;
     gzw_wipe(sg, sizeof *sg);
     sg->cfg = *cfg;
     if (sg->cfg.sweep_ceiling == 0) sg->cfg.sweep_ceiling = GZ_SG_SWEEP_CEILING_DEFAULT;
     if (sg->cfg.sweep_index_cap == 0) sg->cfg.sweep_index_cap = GZ_SG_SWEEP_INDEX_CAP_DEFAULT;
     sg->net_level = level;
+    /* Row 170 (c): the library owns its context in both link modes, made in its own memory, randomised,
+     * with the counted callback; the caller's context is not used (signer-process.md 9). */
+    own = secp256k1_context_preallocated_create(sg->ctx_mem.b, SG_CTX_FLAGS);
+    memset(seed32, 0, sizeof seed32);
+    sg->cfg.random.fill(sg->cfg.random.ctx, GZ_RANDOM_SECRET, seed32, sizeof seed32);
+    ok = own && secp256k1_context_randomize(own, seed32);
+    gzw_wipe(seed32, sizeof seed32);
+    if (!ok) {
+        gzw_wipe(sg, sizeof *sg);
+        return GZ_SG_E_INTERNAL;
+    }
+    secp256k1_context_set_illegal_callback(own, illegal_cb, sg);
+    sg->cfg.secp = own;
     sg->magic = SG_MAGIC;
     return GZ_SG_OK;
 }
@@ -305,6 +349,7 @@ void gz_sg_slot_drop(gz_signer_t *sg, const uint8_t scope[32])
     sg_sweep_forget(sg, scope);   /* the held tree and its pin go with the slot */
     sg_hold_forget(sg, scope);    /* and its design-2 tree hold */
     sg_ch_forget(sg, scope);      /* and its channels, with every secret nonce */
+    sg_round_forget(sg, scope);   /* and its open rounds, with every secret nonce (their C7/C10 records stay) */
 }
 
 /* ---- message signatures ---- */
@@ -405,6 +450,8 @@ gz_sg_err_t gz_sg_sign_envelope(gz_signer_t *sg, gz_sg_key_t key, const uint8_t 
         e = sign32(sg, &sg->host_kp, sg->host_xonly, h, sig);
     } else {
         e = sign32(sg, &s->contribution_kp, s->contribution_xonly, h, sig);
+        /* P-2, kind 22 (A1a part 1): what the member's ready commits it to, for round_open's C8a */
+        if (e == GZ_SG_OK && kind == GZ_KIND_READY) sg_ready_record(s, records, len);
     }
     return e;
 }
@@ -516,33 +563,6 @@ gz_sg_err_t gz_sg_sign_binding(gz_signer_t *sg, const uint8_t scope[32], gz_sg_k
     zero(sig, 64);
     return GZ_SG_E_NOT_YET;
 }
-
-gz_sg_err_t gz_sg_round_open(gz_signer_t *sg, const uint8_t scope[32], const gz_sign_def_t *def,
-                             const uint8_t round_id[32], const uint8_t host_random[32], gz_sg_round_t *handle)
-{
-    (void)sg; (void)scope; (void)def; (void)round_id; (void)host_random;
-    zero(handle, sizeof *handle);
-    return GZ_SG_E_NOT_YET;
-}
-
-gz_sg_err_t gz_sg_nonce(gz_signer_t *sg, gz_sg_round_t handle, uint16_t item, uint8_t pubnonce[66],
-                        uint8_t attest_sig[64])
-{
-    (void)sg; (void)handle; (void)item;
-    zero(pubnonce, 66);
-    zero(attest_sig, 64);
-    return GZ_SG_E_NOT_YET;
-}
-
-gz_sg_err_t gz_sg_partial(gz_signer_t *sg, gz_sg_round_t handle, uint16_t item, const uint8_t (*nonces)[66],
-                          uint8_t n, uint8_t psig[32])
-{
-    (void)sg; (void)handle; (void)item; (void)nonces; (void)n;
-    zero(psig, 32);
-    return GZ_SG_E_NOT_YET;
-}
-
-void gz_sg_round_close(gz_signer_t *sg, gz_sg_round_t handle) { (void)sg; (void)handle; }
 
 gz_sg_err_t gz_sg_ecdh(gz_signer_t *sg, gz_sg_key_t key, const gz_sg_slot_t *slot, const uint8_t point[33],
                        uint8_t shared[32])

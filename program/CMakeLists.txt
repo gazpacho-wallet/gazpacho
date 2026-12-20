@@ -242,6 +242,17 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_pay_live
     COMMAND ${GZP_PY} ${GZP_T}/pay_live.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/pay_live)
   set_tests_properties(program_pay_live PROPERTIES TIMEOUT 300)
+  # SL2-E5, SL2-E4: the payments harness (tests/program/payments_harness.py): a host and three members as
+  # their own processes, ten payments in mixed directions, a failed one (--test-final-cltv-short), a crash and
+  # restarts, the payee killed after its fulfil (--test-kill-after-send); balances and journals agree after
+  # each step. The regtest form follows a chain of its own (CI only: skipped without bitcoind).
+  add_test(NAME program_slice2
+    COMMAND ${GZP_PY} ${GZP_T}/slice2.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice2)
+  set_tests_properties(program_slice2 PROPERTIES TIMEOUT 600)
+  add_test(NAME program_slice2_regtest
+    COMMAND ${GZP_PY} ${GZP_T}/slice2.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice2_regtest
+            --regtest)
+  set_tests_properties(program_slice2_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
   # Job invslots (#300's LP-2; payment.md PM-3a): a member receives more payments than its invoice table holds,
   # each new invoice taking the oldest paid one's slot and withdrawing its object, across the payee's and the
   # host's restarts; a late duplicate of a taken invoice is not credited.
@@ -519,6 +530,11 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_driver_retry_unit
     COMMAND ${GZP_PY} ${GZP_T}/driver_retry.py unit ${CMAKE_CURRENT_BINARY_DIR}/driver_retry_unit)
   set_tests_properties(program_driver_retry_unit PROPERTIES TIMEOUT 300)
+  # This host's signet settings (tools/signet_host.py, docs/runbooks/signet-new-host.md): the node's
+  # RPC, the run area and the phrase file's place, and how the driver takes them. No chain, no network.
+  add_test(NAME program_signet_host
+    COMMAND ${GZP_PY} ${GZP_T}/signet_host_unit.py ${CMAKE_CURRENT_BINARY_DIR}/signet_host)
+  set_tests_properties(program_signet_host PROPERTIES TIMEOUT 300)
   # Signet run 3's ledger and coin-wait findings on regtest: a stranger's sweeper takes our 240-sat
   # anchor with another party's (the ledger counts only our inputs, the anchor as taken); the signet
   # backend's coin wait asks /scripthash/, as the programs' chain port does.
@@ -594,7 +610,7 @@ if(Python3_Interpreter_FOUND)
     # Read-only: the public signet servers' block 0 and tip, the wallet's
     # first address, and a refusal of a mainnet server. Needs the network.
     add_test(NAME program_signet_check
-      COMMAND ${GZP_PY} ${GZP_T}/signet_check.py $<TARGET_FILE:gazpacho> ${CMAKE_CURRENT_BINARY_DIR}/signet_check)
+      COMMAND ${GZP_PY} ${GZP_T}/signet_check.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/signet_check)
     set_tests_properties(program_signet_check PROPERTIES TIMEOUT 300 LABELS "live")
   endif()
 endif()

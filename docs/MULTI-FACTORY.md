@@ -45,8 +45,8 @@ Words: **host** (the SuperScalar LSP), **member** (its client), **hosting**, **p
 
 | | Leave alone (on chain) and rejoin | Move over Lightning |
 |---|---|---|
-| **Fees** | Every transaction on the member's path: in an advanceless tree, each interior kickoff, the leaf's kickoff and state, the channel's commitment, then a sweep of the member's delayed output, then later a new factory's share of funding. Base fees are built in from the host's side in 1.0.0 **[V: `DESIGN.md` 6; decision 6]**, but a fee spike needs anchor bumps paid with on-chain coins **[V: `safety-rule.md` C3]** | Routing fees only: the host's per-payment fee (`fee_base_msat`, `fee_proportional_millionths`, `terms.md` 3) plus any other nodes on the route. With one host, one hop, which the host may price at zero (section 3.4) |
-| **Time** | Confirmations for every transaction on the path, then the channel's own delay before the member's output is spendable, which in 1.0.0 is the revocation window, "about two weeks" **[V: `safety-rule.md` 7; the figure is the design's, not measured]** | Seconds once the next factory is live. The wait is the next factory's funding burial (3 blocks on signet in Slice 1, **[V: `safety-rule.md` 12]**) |
+| **Fees** | Every transaction on the member's path: in an advanceless tree, each interior kickoff, the leaf's kickoff and state, the channel's commitment, then a sweep of the member's delayed output, then later a new factory's share of funding. Base fees are built in from the host's side in the first milestone **[V: `DESIGN.md` 6; decision 6]**, but a fee spike needs anchor bumps paid with on-chain coins **[V: `safety-rule.md` C3]** | Routing fees only: the host's per-payment fee (`fee_base_msat`, `fee_proportional_millionths`, `terms.md` 3) plus any other nodes on the route. With one host, one hop, which the host may price at zero (section 3.4) |
+| **Time** | Confirmations for every transaction on the path, then the channel's own delay before the member's output is spendable, which in the first milestone is the revocation window, "about two weeks" **[V: `safety-rule.md` 7; the figure is the design's, not measured]** | Seconds once the next factory is live. The wait is the next factory's funding burial (3 blocks on signet in Slice 1, **[V: `safety-rule.md` 12]**) |
 | **Privacy** | Publishes the member's branch: tree shape, its position, amounts, timing; the sweep links the exit to the member's next coins **[I]** | Nothing on chain for the member. The hosts on the route see the payment (section 3.5) |
 | **Block space** | One path per member; 512 members exiting together is a fee event of its own **[I]**. The reference staggers end dates so "exits across the fleet do not pile onto the same blocks" **[V: topic 2705 post 1]** | None |
 | **Capital** | The member's funds are idle for the whole exit | Funds stay usable; only the moving amount is in flight for seconds |
@@ -70,7 +70,7 @@ The design posts expect exactly this. ZmnSCPxj: during the dying period clients 
 - an old state is published, a neighbour's branch goes on chain, or the chain view is in doubt near a deadline;
 - a payment in flight at the deadline cannot be resolved off chain.
 
-Every forced case already has its answer in the 1.0.0 design: the member's software exits by itself before the deadline if nothing else has happened **[V: `DESIGN.md` 7]**. This document adds nothing that can delay that.
+Every forced case already has its answer in the first-milestone design: the member's software exits by itself before the deadline if nothing else has happened **[V: `DESIGN.md` 7]**. This document adds nothing that can delay that.
 
 ---
 
@@ -78,12 +78,12 @@ Every forced case already has its answer in the 1.0.0 design: the member's softw
 
 ### 2.1 What is true already
 
-- **Rotation needs two memberships at once.** For a move by paying across, the member is in the old factory and the new one at the same time, and the owed rule counts "the same total across both factories, less agreed fees; a payment in flight between them counts as in flight, not as arrived" **[V: `safety-rule.md` 5]**. The reference says the same: "the client temporarily has double its account limit while the old and new SuperScalars are still active", and it "must strictly enforce its own account limit while doing per-client maintenance" **[V: topic 1242, later posts]**. So the 1.0.0 core, which has rotation (M4), must already hold at least two factories per member. Slice 1's "one factory at a time" is a prototype limit, not a design one.
+- **Rotation needs two memberships at once.** For a move by paying across, the member is in the old factory and the new one at the same time, and the owed rule counts "the same total across both factories, less agreed fees; a payment in flight between them counts as in flight, not as arrived" **[V: `safety-rule.md` 5]**. The reference says the same: "the client temporarily has double its account limit while the old and new SuperScalars are still active", and it "must strictly enforce its own account limit while doing per-client maintenance" **[V: topic 1242, later posts]**. So the first-milestone core, which has rotation (M4), must already hold at least two factories per member. Slice 1's "one factory at a time" is a prototype limit, not a design one.
 - **Keys are per lobby.** Each lobby gets fresh keys under (restore epoch, index) **[V: `safety-rule.md` 9, R2; `journal.md` `key_index`]**. Many memberships need no new key scheme.
 - **Records are keyed by lobby.** Lobby, round and funding records carry the lobby identifier or the funding outpoint **[V: `journal.md` 9]**, and the local API's factory identifier is the lobby's fingerprint; "a move goes to a new lobby with a new fingerprint" **[V: `local-api.md`, identifiers]**.
 - **One round per output** (C10) already allows rounds on different factories at the same time **[V: `safety-rule.md` C10]**.
 - **The interface already carries `factory_id` on every attention item, and `factories_watched` in the status** **[V: `local-api.md`, status and attention]**.
-- **The local API limits Slice 1 to one joined lobby and one hosted lobby**, editable, and says 1.0.0 allows several **[V: `local-api.md` open points; owner 2026-11-12]**.
+- **The local API limits Slice 1 to one joined lobby and one hosted lobby**, editable, and says the first milestone allows several **[V: `local-api.md` open points; owner 2026-11-12]**.
 - **The reference host runs a ladder of up to 8 factories** (`LADDER_MAX_FACTORIES 8`, "demo: 3-4 overlapping is sufficient", defaults 4,320 active and 432 dying blocks) **[V: `ladder.h`, identical in Gazpacho's import]**. It has no member-side support for several factories with several hosts **[V: topic 2705 reports none; I: not searched exhaustively in the client code]**.
 
 ### 2.2 What the wallet tracks per factory [P]
@@ -93,7 +93,7 @@ Every forced case already has its answer in the 1.0.0 design: the member's softw
 | Host key, alias, link state, last heard | Existing factory object |
 | Balance, receivable, channel capacity; with sales, several channels and the covered amount | Channel engine; `channels`, `covered_sat` already reserved |
 | **End date** (`factory_ends`), **move window opens**, **move by**, **start leaving by**, **open app by** | Schedule engine; all five already in the factory's `dates` |
-| **Forcing deadline** of the host (H6): the payout's lock time less the full exit time less a margin; in 1.0.0, with no payout, `host_force_by` (`spec/exit.md` 4.4, H17) | Computed from the tree, shown so the member knows when the host must act **[V: `safety-rule.md` H6]** |
+| **Forcing deadline** of the host (H6): the payout's lock time less the full exit time less a margin; in the first milestone, with no payout, `host_force_by` (`spec/exit.md` 4.4, H17) | Computed from the tree, shown so the member knows when the host must act **[V: `safety-rule.md` H6]** |
 | **Exit cost and time now**: amount, fee estimate, blocks, transactions, what it needs | Existing `exit` object |
 | **Move cost now**: same host, other host, estimates and the fee each would take | New (section 3) |
 | **Host health** | New, local only: link uptime, rounds completed or stalled (local history, `LOBBY.md`), success of recent payments out through this host, whether a successor lobby was offered in time, fee changes |
@@ -216,7 +216,7 @@ Per factory, all already in the schedule engine's vocabulary **[V: `local-api.md
 | `move_window_opens` | The end of the lifetime, the start of wind-down: from here the host offers the next factory |
 | `move_by` | The last moment a move can still start and settle off chain (below) |
 | `start_leaving_by` | `spec/exit.md` 4.4's `leave_by`: the leaf's timeout H_leaf = E − 10·d, less burial (B − 1), less the exit time n·A for the n = d + 3 transactions still missing, less the margins M **[V: `spec/exit.md` 4.1, 4.4; the import's timeouts, `core/superscalar/src/factory.c:1635-1644`]** |
-| Host forcing deadline | With an end-date payout (H6): the payout's lock time less the full exit time less a margin: after it, a host that has not forced a silent member's path loses to the payout **[V: `safety-rule.md` H6; `handoff/2026-11-11-review-of-end-date-payout-draft.md`]**. In 1.0.0, with no payout: `host_force_by` of `spec/exit.md` 4.4 (H17), a few blocks after the member's own `start_leaving_by` |
+| Host forcing deadline | With an end-date payout (H6): the payout's lock time less the full exit time less a margin: after it, a host that has not forced a silent member's path loses to the payout **[V: `safety-rule.md` H6; `handoff/2026-11-11-review-of-end-date-payout-draft.md`]**. In the first milestone, with no payout: `host_force_by` of `spec/exit.md` 4.4 (H17), a few blocks after the member's own `start_leaving_by` |
 
 **Advanceless trees make these close together.** With every level fixed, each level adds only a confirmation allowance, "the forcing deadline is just before the end date" **[V: `handoff/2026-11-12-advanceless-default.md`]**, and a member's exit time is the confirmation allowance per transaction on its path plus margin, with no 432-block waits per timed level **[V: same; KNOWLEDGE-BASE 4]**. The deadline is not E but the leaf's timeout, H_leaf = E − 10·d, and the commitment must be buried (B − 1 blocks) before it. At Slice 1's signet constants (A = 6 per transaction, B = 3, margin M = 14) **[V: `spec/exit.md` 4.3; `safety-rule.md` 12 value 6]**, `start_leaving_by` falls **50, 66 and 82 blocks before E** at leaf depths 1, 2 and 3 **[V: `tools/spec-vectors.py` X3]**, longer than T1's 36-block wind-down, so under T1 a member with a balance starts leaving before the move window opens (`spec/exit.md` 4.6). Once timed levels come (the receiving-room phase of 1.0), a factory with a timed level adds about 432 blocks per timed level on the path **[V: KNOWLEDGE-BASE 4]**.
 
@@ -234,7 +234,7 @@ For path B, one hop: the route's delta is the host's delta toward the destinatio
 
 What the reference does **[V: `src/lsp_rotation.c`, `ladder.h`]**: phase A, "PTLC key turnover": each cooperating client releases, through an adaptor signature bound to the dying factory's txid, the new factory's nonce and the rotation epoch, the scalar of its key in the dying factory; phase B, a cooperative close of the dying factory when every client's key is extracted and every client is online, or else "partial retirement" (the old factory "expires naturally, distribution TX protects participants"); phase C, creating the new factory; phase D, reinitialising channels. Retries back off exponentially, three by default. The rollover plan records that the stateless creation path left the distribution transaction unsigned, so partial rotation's protection for absent clients was "unsound as shipped" until fixed **[V: `docs/trustless-offline-tolerant-rollover-plan.md`, G1]**. The design posts expect clients to come online "on the specific times that the LSP is constructing the new factory", try "on the next day" if they miss it, and exit if they miss the last day **[V: topic 1242, quoted in `docs/rotation-ceremony.md`]**.
 
-Gazpacho's 1.0.0 plan (M4) is **paying across**, with closing-into as an optimisation reserved as round purpose 5 **[V: `messages.md` 10.5; `PROTOCOL.md` 8.1]**. The flow, for a member whose rule says "move with this host if the next factory fits":
+Gazpacho's first-milestone plan (M4) is **paying across**, with closing-into as an optimisation reserved as round purpose 5 **[V: `messages.md` 10.5; `PROTOCOL.md` 8.1]**. The flow, for a member whose rule says "move with this host if the next factory fits":
 
 1. **Before the window.** The host opens a successor lobby (section 6) and offers it to F1's members over the existing connection. The member's app fetches its terms and runs the fit check against the member's conditions, whole range by default.
 2. **Join.** If it fits and the rule allows, the app joins and readies. Joining is consent; the app signs at the start without asking, within conditions **[V: `local-api.md`, "Joining is consent"]**.
@@ -268,7 +268,7 @@ The fallback is armed from the day the member joins, by the schedule engine, ind
 
 ### 4.6 What must never depend on automation
 
-- **The member's own exit path and its deadline.** The automatic exit before `start_leaving_by` is part of the 1.0.0 core and runs whatever the rules say, including when every rule is paused or broken.
+- **The member's own exit path and its deadline.** The automatic exit before `start_leaving_by` is part of the first-milestone core and runs whatever the rules say, including when every rule is paused or broken.
 - **Watching** and answering an old state.
 - **The safe-to-sign check.** A rule only proposes; the safety module decides, as for any request.
 - **The deadline arithmetic.** A rule's own deadline (`give up by`) is computed by the schedule engine and is always earlier than `start_leaving_by`; a rule cannot set it later.
@@ -345,13 +345,13 @@ In the journal: the rule and its confirmation; each proposal the planner made, w
 
 ### 6.3 Host interface
 
-The host's ladder page (already 1.0.0, `GET /api/v1/host/factories` **[V]**) gains: per ending factory, members moved, moving, not answered, balance still inside; the successor lobby's fill; the overlap capital; outbound liquidity left for moves out today.
+The host's ladder page (already the first milestone, `GET /api/v1/host/factories` **[V]**) gains: per ending factory, members moved, moving, not answered, balance still inside; the successor lobby's fill; the overlap capital; outbound liquidity left for moves out today.
 
 ---
 
 ## 7. Safety and threat analysis
 
-Additions to `THREAT-MODEL.md`. None removes a protection the 1.0.0 model has.
+Additions to `THREAT-MODEL.md`. None removes a protection the first-milestone model has.
 
 ### 7.1 Liquidity griefing
 
@@ -369,7 +369,7 @@ A host that wants to keep members can fail payments out while offering its own s
 ### 7.3 Fee spikes
 
 - Lightning moves are not affected by chain fees, except that the destination's funding must confirm. A host pays its own funding fees.
-- The fallback is: on-chain exits under spikes need anchor bumps paid with the member's own coins, and 1.0.0 recommends none (decision 6). **So under a spike the roll-forward path matters more, not less**; rules should move earlier when the stress fee rate is high **[P]**.
+- The fallback is: on-chain exits under spikes need anchor bumps paid with the member's own coins, and the first milestone recommends none (decision 6). **So under a spike the roll-forward path matters more, not less**; rules should move earlier when the stress fee rate is high **[P]**.
 - G1 (2.5) refuses stacks whose exits all fall in one window unless the member's fee coins cover them.
 
 ### 7.4 Too many simultaneous deadlines
@@ -422,7 +422,7 @@ Each feature names the specifications it changes, what it depends on, and the en
 |---|---|---|---|---|
 | F1 | **The stack**: many factories, same or different hosts, with limits | `local-api.md` `GET /stack`, `stack_limit`; `journal.md` stack record; `LOBBY.md` concurrency; `safety-rule.md` G1, G2 | P1 | One member joins 3 factories with 2 hosts on signet; the stack shows them most urgent first; a 4th join past the member's limit of 3 is refused with `stack_limit`; restart loses nothing |
 | F2 | **Move funds** (paths A, B, C) with preview | `move.md`; `local-api.md` moves; `safety-rule.md` C13 for moves | P2; for path A, sales and several channels per factory (decision 5); for C, the host's Lightning node adapter (`HOST-NODES.md`) | Path B and path C each move 50,000 sats; path C between two hosts linked through a third node; preview fees within 10% of actual; a move above the destination's room is refused with both numbers |
-| F3 | **Successor lobbies and standing invitations** (host side) | `terms.md` `successor_of`; `messages.md` an invitation message in the session family (35 to 63, reserved for invitations **[V: `PROTOCOL.md` 8.1]**); `discovery.md` notes on churn | Invitations (1.0.0, not yet designed) | Host with F1 opens L2 `successor_of` F1 a week before F1's window; F1's members receive the invitation; a non-member does not; members join and are live in F2 before F1's `move_window_opens` |
+| F3 | **Successor lobbies and standing invitations** (host side) | `terms.md` `successor_of`; `messages.md` an invitation message in the session family (35 to 63, reserved for invitations **[V: `PROTOCOL.md` 8.1]**); `discovery.md` notes on churn | Invitations (the first milestone, not yet designed) | Host with F1 opens L2 `successor_of` F1 a week before F1's window; F1's members receive the invitation; a non-member does not; members join and are live in F2 before F1's `move_window_opens` |
 | F4 | **Move fees in the terms** | `terms.md` new even types `internal_fee_base_msat`, `internal_fee_ppm`, `move_fee_sat`; `local-api.md` fit rows | F2 | A host charging an internal fee above its frozen value is refused by the member's app, and a host charging zero is accepted; the member's records show the frozen values |
 | F5 | **Roll forward rule**, same host and other hosts, with the settle-to-chain deadline | Planner engine (new spec, `planner.md`); `local-api.md` rules; `journal.md` rule and move records | F1 to F4 | On signet with short factory lives: member in F1 with "roll forward"; host offers L2; the member moves without any person acting; then host stopped before L3 opens: the member's rule tries another host, finds none, and the app settles by its deadline |
 | F6 | **Caps and spread** (at most X per host, at least N hosts) | Planner; `safety-rule.md` none (rules only) | F5 | Member with 2 hosts and a 50% cap receives a payment that would break the cap; the rule moves the excess to the other host within its budget |
