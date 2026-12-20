@@ -49,9 +49,10 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"key
                 b"--test-spend-coin", b"sweep-spend", b"spend-coin",
                 # rev206b M-2: the design-2 payment switch and its decoded-invoice log (test builds only)
                 b"--test-pay-live", b"--test-pay-refuse", b"pay-test-invoice decoded=",
-                # SL2-E4: the payer's short final expiry, the kill after a channel message (test builds only)
+                # SL2-E4, SL2-E5: the payer's short final expiry, the kill after a channel message, the
+                # journal dump's money lines (test builds only)
                 b"--test-final-cltv-short", b"--test-kill-after-send", b"test-kill after-send kind=",
-                b"test-kill exit kind=",
+                b"test-kill exit kind=", b"journal-chan type=", b"journal-pay-out hash=",
                 b"--test-lock-after-drop", b"--test-lock-after-command", b"locked-memory node-zero",
                 b"test-key-secret epoch=", b"--test-node-error-on-command",  # P8: the key port's position check, gazpacho-test only
                 # Slice 1.5 P6, the host's funding fault switches (program/faults.c)
