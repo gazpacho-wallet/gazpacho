@@ -126,7 +126,7 @@ One wallet may hold, open, restore and exit factories of four kinds. Each is tol
 - **SOLO-F** the receipt floor: every one of E1's twelve measured floors reproduced and refused one sat below; the T1 lobby vectors (1,531 refused, 1,532 accepted at 0.1 sat/vB; 3,349 and 3,350 at 10 sat/vB; 1,629 and 1,630 at 64 members); 1,000,000 sat/kvB refused at `channel_sat` 100,000; the highest accepted rate 535,983 sat/kvB at 4 members and 442,991 at 64.
 - **SOLO-P** payouts: the distribution 100,380 / 100,379 / 100,379 / 100,379; the root output's payout 100,253 each; the channel payout 100,000; signing items 10, 63 and 170; the payout invariant.
 - **SOLO-D** dates at depth 1 to 4 (signet constants).
-- **SOLO-C** C_leaf, C_factory and C_leave, each equal to #295's own calculator.
+- **SOLO-C** C_leaf, C_factory and C_leave, each equal to #295's own calculator; **SOLO-CP** the worst pin at E (`exit.md` 5.10a, D-solo5-5): 1,762 / 15,631 / 77,271 / 308,421 at 1 / 10 / 50 / 200 sat/vB, with the host's commitment sized for 8 payment outputs.
 - **SOLO-X** bytes and txids of T1-4's three tree transactions, its distribution, one tree payout and one channel payout, unsigned, with test keys. At E = 300,000 with the funding outpoint (sha256("gazpacho test solo funding"), 0):
   - root N `24488400285fe01ef5d0c6d2c9ce37bb3e90e48d309070e316e8e416e3da67e6`;
   - N.0 (m1, m2) `453e91d51887dbfcc0a4313aaf143c1e42a883941dba55ee234f17b52b9f5dfd`; N.1 (m3, m4) `930464f4657642fb05d6b1e3858fb791a18f7dbf7f16954c0d3c9c9d8587ea9c`;

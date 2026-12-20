@@ -28,6 +28,7 @@ void gz_b64url(const uint8_t *in, size_t n, char *out);  /* out: 4n/3 rounded up
 int gz_b64url_decode(const char *in, size_t n, uint8_t *out, size_t outn); /* exact length */
 int gz_ct_eq(const void *a, const void *b, size_t n);    /* constant time, 1 if equal */
 void gz_hex(const uint8_t *in, size_t n, char *out);
+void gz_check_positions(const uint8_t rnd[12], int pos[3]); /* 3 distinct rising word positions, 1 to 24 */
 int64_t gz_now_ms(gz_api_server *srv);
 int64_t gz_mono_ms(gz_api_server *srv);                  /* monotonic (the test clock when set) */
 void gz_log(gz_api_server *srv, const char *fmt, ...)
