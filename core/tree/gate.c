@@ -90,8 +90,67 @@ static int design2_leaves(const gz_tree_profile_in_t *in, const uint8_t (*keys)[
     return 1;
 }
 
+/* The solo tree (solo-2; terms.md 4.2b): every node has two or more members;
+ * walking each node's outputs in order, an output a child node spends takes
+ * that child's members (which must start where the walk is), any other is
+ * the P2A (240 sat) or the channel of the next member, KeyAgg(host, m) with
+ * no script; the walk ends exactly at the node's last member. So every
+ * member has exactly one channel, in member order, and nothing else is paid:
+ * no spare, no stock, no leaf pair. */
+static int solo_leaves(const gz_tree_profile_in_t *in, const uint8_t (*keys)[33], const int16_t *parent,
+                       const uint8_t *pvout)
+{
+    const gz_tree_t *t = in->t;
+    gz_tx_info_t info;
+    const uint8_t *script;
+    size_t len, o;
+    uint64_t amount;
+    uint8_t internal[32], key[32];
+    uint32_t i, j, off;
+    for (i = 0; i < t->n_nodes; i++) {
+        const gz_tree_node_t *n = &t->node[i];
+        if (n->count < 2 || !gz_tx_parse(n->tx, n->tx_len, &info)) return 0;
+        off = n->first;
+        for (o = 0; o < info.n_out; o++) {
+            for (j = i + 1; j < t->n_nodes && !(parent[j] == (int16_t)i && pvout[j] == o); j++) {}
+            if (j < t->n_nodes) {
+                if (t->node[j].first != off) return 0;
+                off += t->node[j].count;
+                continue;
+            }
+            if (!gz_tx_output(n->tx, n->tx_len, &info, o, &amount, &script, &len)) return 0;
+            if (len == 4 && tr_eq(script, P2A_SCRIPT, 4)) {
+                if (amount != GZ_TREE_ANCHOR_SAT) return 0;
+                continue;
+            }
+            if (off >= (uint32_t)n->first + n->count
+                || !in->crypto->agg_tweak(in->crypto->ctx, in->participants[0].factory_key, keys + off, 1, NULL,
+                                          internal, key)
+                || !is_p2tr(script, len, key))
+                return 0;
+            off++;
+        }
+        if (off != (uint32_t)n->first + n->count) return 0;
+    }
+    return 1;
+}
+
+int gz_tree_profile_form_agree(gz_tree_profile_t profile, uint8_t form)
+{
+    switch (profile) {
+    case GZ_PROFILE_INTERIM: return form == GZ_TREE_FORM_INTERIM;
+    case GZ_PROFILE_DESIGN2: return form == GZ_TREE_FORM_D2_RULE0 || form == GZ_TREE_FORM_D2_RULE1;
+    case GZ_PROFILE_SOLO: return form == GZ_TREE_FORM_SOLO;
+    case GZ_PROFILE_UNKNOWN: break;
+    }
+    return 0;
+}
+
 gz_tree_profile_t gz_tree_profile(const gz_tree_profile_in_t *in)
 {
+    int16_t parent[GZ_TREE_MAX_NODES];
+    uint8_t pvout[GZ_TREE_MAX_NODES];
+    int solo;
     uint8_t keys[GZ_TREE_MAX_MEMBERS][33];
     uint16_t depth[GZ_TREE_MAX_NODES];
     uint16_t spent[GZ_TREE_MAX_NODES];
@@ -129,6 +188,8 @@ gz_tree_profile_t gz_tree_profile(const gz_tree_profile_in_t *in)
             /* The root spends the funding output, on its key path (C1). */
             if (!tr_eq(op, in->funding_txid, 32) || vout != in->funding_vout) return GZ_PROFILE_UNKNOWN;
             depth[0] = 0;
+            parent[0] = -1;
+            pvout[0] = 0;
             continue;
         }
         /* Every other node spends an output of an earlier node, found by the
@@ -142,16 +203,24 @@ gz_tree_profile_t gz_tree_profile(const gz_tree_profile_in_t *in)
             return GZ_PROFILE_UNKNOWN;
         spent[j] = (uint16_t)(spent[j] | 1u << vout);
         depth[i] = (uint16_t)(depth[j] + 1u);
+        parent[i] = (int16_t)j;
+        pvout[i] = (uint8_t)vout;
         if (interim) interim = host_timeout_output(in, (const uint8_t(*)[33])keys, n, depth[i], script, len);
         if (design2) design2 = signers_output(in, (const uint8_t(*)[33])keys, n, NULL, script, len);
     }
     /* INTERIM holds no payout (safety-rule.md 12 value 1). */
     if (interim) return in->n_payouts == 0 ? GZ_PROFILE_INTERIM : GZ_PROFILE_UNKNOWN;
     if (!design2) return GZ_PROFILE_UNKNOWN;
-    if (!design2_leaves(in, (const uint8_t(*)[33])keys, spent)) return GZ_PROFILE_UNKNOWN;
+    /* the leaf-pair tree's outputs, else the solo tree's: the two never both hold (a solo node has two or more
+     * members, and its channels are one member's key, never the node's signers') */
+    solo = 0;
+    if (!design2_leaves(in, (const uint8_t(*)[33])keys, spent)) {
+        if (!solo_leaves(in, (const uint8_t(*)[33])keys, parent, pvout)) return GZ_PROFILE_UNKNOWN;
+        solo = 1;
+    }
     if (in->n_payouts == 0 || !in->design2_payouts || in->design2_payouts(in->design2_ctx, t) != 1)
         return GZ_PROFILE_UNKNOWN;
-    return GZ_PROFILE_DESIGN2;
+    return solo ? GZ_PROFILE_SOLO : GZ_PROFILE_DESIGN2;
 }
 
 gz_zb_t gz_tree_zb_decide(gz_tree_profile_t profile, uint64_t owed_held, uint64_t owed_new)

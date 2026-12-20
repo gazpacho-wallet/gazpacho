@@ -221,12 +221,18 @@ void gzp_usage(void)
         "  --test-gate-failed            every channel's factory fails the gate (CN-18: a held balance freezes)\n"
 
         "  --test-pay-refuse             the payment engine's start refuses its saved record (a held engine)\n"
+        "  --test-final-cltv-short N     member: payments go out N blocks short of the payee's final delta (L8)\n"
+        "  --test-kill-after-send KIND:M exit at once after the M-th channel message of KIND has gone\n"
+        "                                (add, fulfill, fail, commit, revoke or the kind's number), before any\n"
+        "                                later storage write\n"
         "  --test-sign-outcome funding|retry|failed|unfinished   what the signing stand-in reports\n"
         "  --test-sign-delay-ms MS       ... this long after the hand-off\n"
         "  --test-ready-cap N            build a member's ready in N bytes (an over-limit ready is a node error)\n"
         "  --test-crash-before-confirm K exit just before the K-th confirmation\n"
         "  --test-exit-after-send        exit once the first test ping has left\n"
         "  --test-drop-view KIND         view objects of this kind never reach the API\n"
+        "  --test-hold-request ID        the first call with this request id waits for its view (2 s)\n"
+        "                                only once a retry with that id was told request_in_progress\n"
         "  --test-idle-ms MS             the local API signs the browser out after MS without input\n"
         "  --test-idle-lock-div D        divide every duration of the idle lock by D (local-api.md 4.10)\n");
 #endif
@@ -243,6 +249,29 @@ static int num(const char *s, long min, long max, long *out)
     *out = v;
     return 1;
 }
+
+#ifdef GZP_TEST_BUILD
+/* --test-kill-after-send KIND:M (SL2-E4): KIND a channel message (messages.md
+ * 14) by name or by its even kind 1024 to 1052; M from 1. */
+static int kill_after_send(const char *s, gzp_options_t *o)
+{
+    static const struct { const char *name; int kind; } names[] = {
+        {"add", 1034}, {"fulfill", 1036}, {"fail", 1038}, {"commit", 1044}, {"revoke", 1046}};
+    char kind[16];
+    const char *colon = s ? strchr(s, ':') : NULL;
+    long v = 0, m = 0;
+    size_t n, i;
+    if (!colon || (n = (size_t)(colon - s)) == 0 || n >= sizeof kind || !num(colon + 1, 1, 1000000, &m)) return 0;
+    memcpy(kind, s, n);
+    kind[n] = 0;
+    for (i = 0; i < sizeof names / sizeof names[0] && !v; i++)
+        if (!strcmp(kind, names[i].name)) v = names[i].kind;
+    if (!v && (!num(kind, 1024, 1052, &v) || v % 2 || v == 1040)) return 0;
+    o->test_kill_after_send_kind = (int)v;
+    o->test_kill_after_send_m = (int)m;
+    return 1;
+}
+#endif
 
 /* "ADDR:PORT" with a numeric address (IPv4 or a bracketed IPv6). */
 static int addr_port(const char *s, char host[GZP_ADDR_MAX], uint16_t *port)
@@ -404,6 +433,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-idle-ms")) { ok = num(val, 1000, 86400000, &v); o->test_idle_ms = (int)v; }
         else if (!strcmp(a, "--test-idle-lock-div")) { ok = num(val, 1, 100000, &v); o->test_idle_lock_div = (int)v; }
         else if (!strcmp(a, "--test-drop-view")) { ok = num(val, 1, 255, &v); o->test_drop_view = (int)v; }
+        else if (!strcmp(a, "--test-hold-request")) o->test_hold_request = val;
         else if (!strcmp(a, "--test-ping-ms")) { ok = num(val, 1, 600000, &v); o->test_ping_ms = (int)v; }
         else if (!strcmp(a, "--test-crash-at-ping")) { ok = num(val, 1, 1000000, &v); o->test_crash_at_ping = (int)v; }
         else if (!strcmp(a, "--test-storage-fail-at")) { ok = num(val, 1, 1000000, &v); o->test_storage_fail_at = (int)v; }
@@ -503,6 +533,8 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-gate-failed")) { o->test_gate_failed = 1; takes = 0; }
 
         else if (!strcmp(a, "--test-pay-refuse")) { o->test_pay_refuse = 1; takes = 0; }
+        else if (!strcmp(a, "--test-final-cltv-short")) { ok = num(val, 0, 64, &v); o->test_final_cltv_short = (int)v + 1; }
+        else if (!strcmp(a, "--test-kill-after-send")) ok = kill_after_send(val, o);
         else if (!strcmp(a, "--test-unfinished-ms")) { ok = num(val, 1000, 3600000, &v); o->test_unfinished_ms = (int)v; }
         else if (!strcmp(a, "--test-crash-before-confirm")) { ok = num(val, 1, 1000000, &v); o->test_crash_before_confirm = (int)v; }
 #endif
@@ -557,6 +589,10 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
     }
     if (o->role == GZP_ROLE_MEMBER && o->test_abort_after_partials) {
         fprintf(stderr, "gazpacho: --test-abort-after-partials and --test-abort-reuse-outpoint are for a host\n");
+        return GZP_EXIT_USAGE;
+    }
+    if (o->role == GZP_ROLE_HOST && o->test_final_cltv_short) {   /* SL2-E4: the payer's */
+        fprintf(stderr, "gazpacho: --test-final-cltv-short is for a member\n");
         return GZP_EXIT_USAGE;
     }
 #endif

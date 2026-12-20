@@ -9,6 +9,11 @@
 #include <secp256k1_musig.h>
 
 #include "gazpacho/signer_channel.h"
+#include "gazpacho/terms.h"
+#include "gazpacho/tree.h"
+#include "gazpacho/round_msg.h"
+
+#include <stddef.h>
 
 typedef struct {
     int used;
@@ -17,7 +22,68 @@ typedef struct {
     uint8_t contribution_xonly[32];
     uint8_t factory_pub[33];
     secp256k1_keypair contribution_kp;   /* SECRET; a member's only (a host signs with its own key) */
+    /* C8a (signer-process.md 5.11): the member's last ready this signer
+     * signed for the slot (gz_sg_sign_envelope, kind 22, decoded here) */
+    int have_ready;
+    uint32_t ready_version;
+    uint8_t ready_current[32];
+    int ready_has_payout;
+    uint8_t ready_payout[34];
+    /* P-4: the member's payout index, pinned at the slot's first round */
+    int have_pin;
+    uint32_t pin_index;
 } sg_slot_t;
+
+/* A round's own item (round.c): one this party signs. */
+enum { SG_RI_NONE = 0, SG_RI_NONCE = 1, SG_RI_DONE = 2 };
+typedef struct {
+    uint16_t index;                      /* the item's index in the round */
+    uint8_t tier, pos, n_signers, state;
+    uint8_t digest[32];                  /* its BIP 341 signature digest, from the signer's own build */
+    uint8_t pubnonce[66];
+    secp256k1_musig_keyagg_cache cache;  /* tweaked, from the signer's own build */
+    secp256k1_musig_secnonce sec;        /* SECRET, memory only, wiped when used */
+} sg_ritem_t;
+
+/* Row 170, R170-2's test hook (round.c, GZ_SG_TEST_HOOKS builds only): the operation that fires it. */
+enum { SG_AT_OPEN = 1, SG_AT_NONCE, SG_AT_PARTIAL };
+
+/* An open round (round.c; signer-process.md 5.4). */
+typedef struct {
+    int used;
+    gz_sg_round_t handle;
+    gz_sg_slot_t slot;
+    uint8_t round_id[32], tree_digest[32];
+    uint8_t funding_txid[32];
+    uint32_t funding_vout;
+    uint8_t input0[36];                  /* the funding transaction's input 0 (5.11, C7) */
+    uint32_t first, n;                   /* its items: sg->ritems[first .. first + n) */
+    int recorded;                        /* its C7/C10 record is held */
+    uint32_t tip;                        /* a member's tip at open: the floor rises to it at the first partial (C5) */
+} sg_round_t;
+
+/* C7 and C10 (5.11): a creation round this signer partially signed, in
+ * memory for the signer's life (piece A4 seals it in signer.gzs). Never
+ * released on the program's word (D-signerspec-13). */
+typedef struct {
+    int used;
+    uint8_t funding_txid[32];
+    uint32_t funding_vout;
+    uint8_t tree_digest[32], round_id[32];
+    uint8_t input0[36];
+} sg_rec_t;
+
+/* rebuild.c's: a creation round's inputs, read and verified (TH-1; P-1a steps 1 and 2) */
+typedef struct {
+    gz_terms_outer_t o;
+    gz_terms_current_t c;
+    uint8_t od[32], cd[32];             /* the outer (the scope) and current digests, computed here */
+    gz_rmsg_propose_t m;                /* the proposal, decoded; its signature verified under o.host_key */
+} sg_inputs_t;
+
+/* The signer's own libsecp256k1 context (row 170, signer-process.md 9 (c)),
+ * made in its own memory at init. */
+#define SG_CTX_BYTES 1024u
 
 /* host_sweep's held tree (signer.md 2.3, check 1): every output of every
  * tree transaction, read at gz_sg_sweep_hold from the tree the signer
@@ -122,6 +188,31 @@ struct gz_signer {
     uint64_t ch_counter;                 /* session_id32's in-memory counter (signing-round.md 8) */
     gz_ch_penalty_t ch_pen[GZ_CH_MAX_PENALTY];   /* gz_sg_ch_penalties' builds, zero between calls */
     gz_ch_penalty_scratch_t ch_pen_sc;   /* gz_ch_penalties' work space, zero between calls */
+    /* row 170: the signer's own context, its illegal-argument callback's
+     * count (for status) and the per-request flag every round operation
+     * checks after its last library call */
+    union { max_align_t align; unsigned char b[SG_CTX_BYTES]; } ctx_mem;
+    uint32_t illegal_calls;
+    int illegal_flag;
+    /* rounds (round.c): open rounds, their own items, the C7/C10 records,
+     * the member's tip floor (C5); the work areas of round_open, zero
+     * between calls */
+    sg_round_t rounds[GZ_SG_ROUNDS];
+    sg_ritem_t ritems[GZ_SG_ROUND_ITEMS];
+    sg_rec_t recs[GZ_SG_RECORDS];
+    gz_sg_round_t next_handle;
+    uint64_t round_counter;              /* session_id32's in-memory counter (signing-round.md 8) */
+    int have_floor;
+    uint32_t tip_floor;
+    sg_inputs_t hold_in, round_in;       /* the inputs of a hold and of a round_open, zero between calls */
+    gz_sign_def_t round_def;             /* the signer's own build of a round's items */
+    gz_tree_import_t round_imp;          /* the member check's work space (no import is run) */
+    gz_tree_exposure_t round_exp[GZ_SG_RECORDS];
+    uint8_t round_digest[GZ_SIGN_MAX_ITEMS][32], round_tweak[GZ_SIGN_MAX_ITEMS][32];
+#ifdef GZ_SG_TEST_HOOKS
+    int test_poison_partial;             /* R170-2: the next partial passes a zeroed session (tests only) */
+    int test_illegal_at;                 /* R170-2: fire one callback, its 0 unread, in this operation (round.c) */
+#endif
 };
 
 /* signer.c's helpers, for sweep.c */
@@ -161,6 +252,46 @@ gz_sg_err_t sg_receive_script(const gz_signer_t *sg, uint32_t index, uint8_t scr
 void sg_sweep_forget(gz_signer_t *sg, const uint8_t scope[32]);
 /* chan_sign.c's: unbind every channel of the scope */
 void sg_ch_forget(gz_signer_t *sg, const uint8_t scope[32]);
+
+/* ---- rounds (round.c, rebuild.c, decode.c; signer-process.md 5.4, 5.10, 5.11) ---- */
+
+/* round.c's, for gz_sg_slot_drop: close every round of the scope, wiping its secret nonces */
+void sg_round_forget(gz_signer_t *sg, const uint8_t scope[32]);
+/* round.c's, for the hold (SP-10c within a life): 1 if this signer partially signed a creation round on
+ * that funding outpoint under another round_id */
+int sg_rec_other(const gz_signer_t *sg, const uint8_t funding_txid[32], uint32_t vout, const uint8_t round_id[32]);
+/* decode.c's (P-2, kind 22): after a member's ready for the held slot `s` was signed, record what it
+ * commits to (C8a): its version, current digest and payout script, when the records decode as a ready of
+ * the slot's scope naming the slot's own factory key */
+void sg_ready_record(sg_slot_t *s, const uint8_t *records, size_t len);
+/* C5's plausibility ceiling (round.c): 1 and *ceiling, or *none on regtest; 0 with no clock or network. */
+int sg_tip_ceiling(const gz_signer_t *sg, uint32_t *ceiling, int *none);
+
+/* 1. scope = the outer digest of `outer`, which must be `scope`; 2. the host key from those terms, both
+ * terms signatures and the proposal's record 240 under it; a round_propose of that scope. `bad` on any
+ * failure. */
+gz_sg_err_t sg_read_inputs(gz_signer_t *sg, const uint8_t scope[32], const uint8_t *outer, size_t outer_len,
+                           const uint8_t *outer_sig, const uint8_t *current, size_t current_len,
+                           const uint8_t *current_sig, const uint8_t *propose, size_t propose_len, sg_inputs_t *r,
+                           gz_sg_err_t bad);
+/* The tree and payouts of a decoded proposal under `profile`, built by core/tree's rules into sg->work and
+ * sg->hold_pay: the spare rule from record 52 (gz_tree_proposal_rule), gz_tree_build, and under D2
+ * gz_tree_d2_tree_check and gz_tree_payouts (record 64's scripts). 1, or 0. */
+/* 5.11 C1's funding bytes: the funding transaction is the txid's, its output the proposal's amount and script. */
+int sg_funding_ok(const gz_tree_proposal_t *p);
+int sg_rebuild(gz_signer_t *sg, const sg_inputs_t *r, uint8_t profile);
+/* The round's items from the signer's own build (sg->work, and sg->hold_pay under D2), in the order and
+ * form of the node's builder (core/node/signslot.c sg_def): every tree transaction, then every payout,
+ * one tier; into sg->round_def, with the proposal's fields as the engine fills them. 1, or 0. */
+int sg_def_build(gz_signer_t *sg, const sg_inputs_t *r, int d2);
+/* 1 when `d` is exactly sg->round_def: every field the engine and the builder fill, each item's fields
+ * and its transaction's bytes (wherever in the pool they lie) */
+int sg_def_same(const gz_signer_t *sg, const gz_sign_def_t *d);
+/* For every item of sg->round_def: the MuSig2 key aggregation of its signers' factory keys, tweaked with
+ * its merkle root, equal to the script it spends; that output exists (the funding output, or an output of
+ * an earlier item of the round) with that amount; its BIP 341 digest. Into sg->round_digest and
+ * sg->round_tweak. 1, or 0. */
+int sg_def_items(gz_signer_t *sg);
 
 /* channel.c's, for its white-box test (V-CH-2, V-CH-3) and the penalties
  * that use them later: BOLT 3's per-commitment private key, revocation

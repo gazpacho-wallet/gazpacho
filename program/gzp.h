@@ -107,6 +107,7 @@ typedef struct {
     int test_idle_ms;              /* the local API's idle sign-out in ms (0: its own 15 minutes) */
     int test_idle_lock_div;        /* the idle lock: every duration of local-api.md 4.10 divided by it (IL-2) */
     int test_drop_view;            /* view objects of this kind never reach the API (0: none) */
+    const char *test_hold_request; /* this request id's wait for its view runs only once a retry was told 409 */
     int test_max_conns;            /* the transport's max_conns (0: the default, GZ_NODE_MAX_CONNS) */
     const char *test_passphrase_file; /* unlock (or set up) from this file: the passphrase's bytes */
     int test_kdf_floor;            /* set-up at the storage library's test floor (1 pass, 8 KiB) */
@@ -148,6 +149,9 @@ typedef struct {
     int test_gate_failed;          /* every channel's factory fails the gate (CN-18): a member holding a balance freezes */
 
     int test_pay_refuse;           /* the payment engine's start refuses its record: a held engine (revlbb N1) */
+    int test_final_cltv_short;     /* member: payments go out N - 1 blocks short of the payee's L8 (0: off; SL2-E4) */
+    int test_kill_after_send_kind; /* exit once the M-th channel message of this kind has gone (0: off; SL2-E4) */
+    int test_kill_after_send_m;
     int test_sign_delay_ms;        /* ... reported this long after the hand-off */
     int test_ready_cap;            /* a member's ready built in this many bytes (an over-limit ready: K1) */
     int test_sign_tick_ms;         /* the signing engine's tick (0: its own, 1 s) */

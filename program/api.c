@@ -543,6 +543,14 @@ static gz_api_backend gzp_backend = {
 
 /* ---- held calls and the node's notices ---------------------------------------- */
 
+/* How long a held call waits for its object to reach the view: 2 s; under
+ * --test-hold-request, until a retry was told 409, or GZP_API_HELD_MS from
+ * the core's result when none comes. */
+static uint64_t view_wait_ms(const gzp_api_t *a, int i)
+{
+    return a->held[i].hold ? GZP_API_HELD_MS : 2000;
+}
+
 int gzp_api_send_command(gzp_api_t *a, const gz_api_call *c, uint16_t code, const uint8_t *args, size_t args_len,
                          gz_api_error *err)
 {
@@ -565,6 +573,12 @@ int gzp_api_send_command(gzp_api_t *a, const gz_api_call *c, uint16_t code, cons
      * that try is answered from the replay table. */
     for (i = 0; i < GZP_API_HELD; i++)
         if (a->held[i].used && !strcmp(a->held[i].request_id, c->request_id)) {
+#ifdef GZP_TEST_BUILD
+            if (a->held[i].hold) {        /* --test-hold-request: the first's 2 s start now */
+                a->held[i].hold = 0;
+                a->held[i].waiting_since = gzp_mono_ms();
+            }
+#endif
             gz_api_err_set(err, "request_in_progress", NULL, "{\"request_id\":\"%s\"}", c->request_id);
             return 409;
         }
@@ -591,12 +605,21 @@ int gzp_api_send_command(gzp_api_t *a, const gz_api_call *c, uint16_t code, cons
     a->held[slot].call = c->id;
     a->held[slot].waiting = 0;
     a->held[slot].held_since = gzp_mono_ms();
+    a->held[slot].hold = 0;
+#ifdef GZP_TEST_BUILD
+    /* --test-hold-request: a retry must land while this call waits for its
+     * view, whatever the machine's speed; its wait starts at that retry's 409. */
+    if (a->opt && a->opt->test_hold_request && !a->test_hold_done && !strcmp(c->request_id, a->opt->test_hold_request))
+        a->held[slot].hold = 1;
+#endif
     if (!rc || a->command(a->command_ctx, buf, at) != 0) {
         a->held[slot].used = 0;
+        a->held[slot].hold = 0;
         free(buf);
         gz_api_err_set(err, "node_stopped", NULL, "{\"reason\":\"rebuilding\"}");
         return 503;
     }
+    if (a->held[slot].hold) a->test_hold_done = 1;   /* sent: the hook is spent */
     free(buf);
     return GZ_API_HELD;
 }
@@ -842,7 +865,7 @@ size_t gzp_api_pollfds(gzp_api_t *a, struct pollfd *fds, size_t cap, int *timeou
     /* The loop wakes when a waiting answer's 2 s are up (gzp_api_dispatch). */
     for (int i = 0; i < GZP_API_HELD; i++)
         if (a->held[i].used) {
-            uint64_t due = a->held[i].waiting ? a->held[i].waiting_since + 2000 : a->held[i].held_since + GZP_API_HELD_MS;
+            uint64_t due = a->held[i].waiting ? a->held[i].waiting_since + view_wait_ms(a, i) : a->held[i].held_since + GZP_API_HELD_MS;
             int t = due > now ? (int)(due - now) : 0;
             if (*timeout_ms < 0 || t < *timeout_ms) *timeout_ms = t;
         }
@@ -870,7 +893,7 @@ void gzp_api_dispatch(gzp_api_t *a, const struct pollfd *fds, size_t n)
             gz_api_call_done(a->srv, a->held[i].handle, 503, NULL, &e);
         }
     for (int i = 0; a->srv && i < GZP_API_HELD; i++)
-        if (a->held[i].used && a->held[i].waiting && gzp_mono_ms() - a->held[i].waiting_since >= 2000) {
+        if (a->held[i].used && a->held[i].waiting && gzp_mono_ms() - a->held[i].waiting_since >= view_wait_ms(a, i)) {
             gz_api_error e;
             memset(&e, 0, sizeof e);
             gz_api_err_set(&e, "view_pending", NULL, "{\"request_id\":\"%s\"}", a->held[i].request_id);

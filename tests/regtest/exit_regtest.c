@@ -36,6 +36,14 @@
  *         hostspend TXID V AMOUNT SCRIPT         prints "hostspend HEX": a spend of that output
  *                                               to the host's key, signed by the host alone
  *                                               (BIP 340 with its own key; RD2-9)
+ *         children on|off                       the wallet child port (B0-15; cycle_regtest.py):
+ *                                               off at the start, so every step goes with
+ *                                               its anchor-only child as before
+ *         estimate RATE                         the estimate the port answers, sat/kvB
+ *         begin                                 gz_xe_begin now (leaving alone, reason user)
+ *       With children on, a step's wallet child is asked of the caller: "child PARENT VOUT ANCHOR
+ *       FEE LOCKTIME", answered with one line, "signed HEX COIN" (the child, signed, and the
+ *       reserved coin's value) or "none".
  *       Actions: "save TYPE BATCH HEX [index I state S kind K]" (the
  *       three for a step record: where a crash test stops), "broadcast HEX", "package PARENT CHILD",
  *       "watch TXID V", "watchtx TXID", "unwatch TXID V", "log TEXT",
@@ -216,6 +224,36 @@ static int bump(void *ctx, const uint8_t scope[32], const uint8_t txid[32], uint
     return 1;
 }
 
+/* B0-15 (cycle_regtest.py): the estimate, and the wallet child the caller builds and signs
+ * from the coin its wallet reserved for the exit. */
+static uint32_t EST;
+static uint32_t est_port(void *ctx, uint32_t blocks)
+{
+    (void)ctx; (void)blocks;
+    return EST;
+}
+
+static int child_port(void *ctx, const uint8_t scope[32], const uint8_t txid[32], uint32_t vout, uint64_t anchor,
+                      uint64_t fee, uint32_t locktime, uint8_t *tx, size_t cap, size_t *tx_len, uint64_t *coin)
+{
+    static char line[8192], hex[8192];
+    unsigned long long c;
+    size_t n;
+    (void)ctx;
+    if (memcmp(scope, SCOPE, 32) != 0) return 0;
+    printf("child ");
+    print_txid(txid);
+    printf(" %u %llu %llu %u\n", vout, (unsigned long long)anchor, (unsigned long long)fee, locktime);
+    fflush(stdout);
+    if (!fgets(line, sizeof line, stdin) || sscanf(line, "signed %8191s %llu", hex, &c) != 2) return 0;
+    if ((n = strlen(hex)) % 2 || n / 2 > cap) return 0;
+    for (size_t k = 0; k < n / 2; k++)
+        if (!hexbyte(hex + 2 * k, &tx[k])) return 0;
+    *tx_len = n / 2;
+    *coin = c;
+    return 1;
+}
+
 static unsigned SAVES;
 static void put_actions(void)
 {
@@ -340,6 +378,25 @@ static int serve(void)
                             : strcmp(b, "missing") == 0 ? GZ_REFUSAL_MISSING_INPUTS
                                                         : GZ_REFUSAL_OTHER;
             }
+        } else if (strncmp(line, "children ", 9) == 0) {
+            X.port.child = strncmp(line + 9, "on", 2) == 0 ? child_port : NULL;
+            printf("end\n");
+            fflush(stdout);
+            continue;
+        } else if (sscanf(line, "estimate %llu", &u1) == 1) {
+            EST = (uint32_t)u1;
+            printf("end\n");
+            fflush(stdout);
+            continue;
+        } else if (strncmp(line, "begin", 5) == 0) {
+            int refused = -1;
+            gz_action_list_reset(&OUT);
+            if (gz_xe_begin(&X, NULL, GZ_XE_WHY_USER, 0, &OUT, &refused) != GZ_OK || refused) {
+                fprintf(stderr, "begin refused %d\n", refused);
+                return 1;
+            }
+            put_actions();
+            continue;
         } else if (sscanf(line, "owed %llu", &u1) == 1) {
             gz_xe_set_owed(&X, u1);
             printf("end\n");
@@ -493,7 +550,7 @@ static int bundle_write(const char *dir, const char *store, const char *chainhex
 
 static int locked_main(const char *dir, const char *store, const char *chainhex)
 {
-    static const gz_xe_port_t locked = { NULL, NULL, NULL, NULL, NULL };   /* signs nothing */
+    static const gz_xe_port_t locked = { NULL, NULL, NULL, NULL, NULL, NULL, NULL };   /* signs nothing */
     uint8_t kb[32], chain[32], id[16];
     uint64_t counter = 0;
     size_t bl = 0, cl = 0;
@@ -638,6 +695,8 @@ int main(int argc, char **argv)
     port.sweep = no_sweep;
     port.fee_rate = no_rate;
     port.bump = bump;
+    port.child = NULL;                             /* "children on" (B0-15): off, as every other driver expects */
+    port.estimate = est_port;
     port.verify = verify;                          /* a child read back is checked (B0-1 fix round 4) */
     gz_action_list_init(&OUT, SLOTS, sizeof SLOTS / sizeof SLOTS[0], BYTES, sizeof BYTES);
     if (gz_xe_init(&X, SCOPE, &port) != GZ_OK) return 1;

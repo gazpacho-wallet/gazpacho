@@ -580,6 +580,10 @@ if(Python3_FOUND)
   # listed mutant in exactly one shard, the manifests check, the committed weights within 35 minutes a shard at 12
   # shards, the weights refreshed from log time stamps; nothing built
   add_test(NAME node_mutant_shards COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_node_mutant_shards.py)
+  # CI's "which checks?" (tools/ci-changes.py): the pull request classes, the docs-only merge group (heavy tier
+  # skipped), every error running everything, the documents ctests read, and the workflows' draft and heavy
+  # conditions; throwaway git repositories, nothing built
+  add_test(NAME ci_changes COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_ci_changes.py)
   # CI's signer mutant shards, the same way (tools/mutate-signer.py --shard, tools/signer-mutant-weights.json): each
   # listed mutant in exactly one shard, one shard count across the workflows, the committed weights within 25 minutes
   # a shard, the manifests check, the tool run on the check-tags.py mutants (no build)
@@ -608,6 +612,9 @@ if(Python3_FOUND)
   endif()
   add_test(NAME journal_fields_unique_selftest
            COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_check_field_numbers.py)
+  # The decision tools (tools/decisions/: decgate, regdoc, dectrack) on made-up fixtures: labels found, the register's
+  # gaps named, rows built in its format and appended only on request, never inside a git tree; a stand-in gh
+  add_test(NAME decision_tools COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_decisions.py)
 endif()
 # The lobby calls the core (gz_action_list_add), so the check runs on the two
 # built together: the pair may call nothing outside itself.

@@ -311,7 +311,7 @@ static void cost_rate_json(gz_jw *w, const gz_exit_cost_rate_t *x)
     gz_jw_end_obj(w);
 }
 
-void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uint32_t members, int full)
+void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uint32_t members, uint8_t form, int full)
 {
     gz_exit_cost_t e;
     gz_tree_t *tree = NULL;
@@ -321,7 +321,7 @@ void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uin
     uint32_t used = 0;
     int have = 0;
     size_t i;
-    if (!o || !gz_exit_cost(o, r, &e)) {
+    if (!o || !gz_exit_cost_form(o, r, form, &e)) {
         gz_jw_knull(w, "exit_cost");
         return;
     }
@@ -331,7 +331,7 @@ void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uin
         for (i = 0; i < GZ_EXIT_COST_FIXED_RATES; i++) rates[1 + i] = gz_exit_cost_fixed_rate(i);
         tree = malloc(sizeof *tree);
         ps = malloc(sizeof *ps);
-        have = tree && ps && gz_exit_cost_rates(o, members, rates, 1 + GZ_EXIT_COST_FIXED_RATES, tree, ps, x, &used);
+        have = tree && ps && gz_exit_cost_rates_form(o, members, rates, 1 + GZ_EXIT_COST_FIXED_RATES, form, tree, ps, x, &used);
         free(tree);
         free(ps);
     }
@@ -373,9 +373,26 @@ void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uin
         rate_text(x[0].feerate, rt);
         sats_text(x[0].leaf_sat, a);
         sats_text(x[0].leaf_pinned_sat, b);
-        snprintf(text, sizeof text, "If the host leaves your part of the factory alone until the end date, collecting your "
-                 "money could cost you about %s sats in fees at %s sat/vB, taken from your payout (up to %s if someone "
-                 "deliberately delays it).", a, rt, b);
+        if (form == GZ_TREE_LEAF_FORM_SOLO) {
+            /* exit.md 6.4a rule (iv): by itself the wallet never pays more than o(r) and a quarter of the
+             * payout; a delay is waited out at no cost to the balance, or ended by the person's choice for
+             * at most that quarter (the channel payout pays the member the channel output, channel_sat) */
+            sats_text(x[0].room_sat / 4, c);
+            if (x[0].leaf_pinned_sat <= x[0].room_sat / 4)
+                snprintf(text, sizeof text, "If the host leaves your part of the factory alone until the end date, "
+                         "collecting your money could cost you about %s sats in fees at %s sat/vB, taken from your payout. "
+                         "If someone deliberately delays it, you can wait at no cost to your balance, or choose to end the "
+                         "delay for up to %s sats; you may pay at most %s sats (a quarter of your payout).", a, rt, b, c);
+            else
+                snprintf(text, sizeof text, "If the host leaves your part of the factory alone until the end date, "
+                         "collecting your money could cost you about %s sats in fees at %s sat/vB, taken from your payout. "
+                         "If someone deliberately delays it, ending the delay could cost up to %s sats, more than the %s "
+                         "sats (a quarter of your payout) you may pay, so your payout waits for fees to fall, at no cost "
+                         "to your balance.", a, rt, b, c);
+        } else
+            snprintf(text, sizeof text, "If the host leaves your part of the factory alone until the end date, collecting "
+                     "your money could cost you about %s sats in fees at %s sat/vB, taken from your payout (up to %s if "
+                     "someone deliberately delays it).", a, rt, b);
         gz_jw_str(w, text);
         sats_text(x[0].factory_sat, a);
         snprintf(text, sizeof text, "If you alone have to push the shared levels above you, up to %s sats.", a);
@@ -588,9 +605,11 @@ void gzp_api_lobby_json(gzp_api_t *a, gz_jw *w, const gzp_view_obj_t *o, int row
     }
     /* exit.md 5.10 (S3): shown before joining, at the member's own planning rate; null unless
      * this node signs these terms as design 2, so no end-date payout is shown for a tree that
-     * pays nobody at the end date (INTERIM, rev2nd194 M1). */
+     * pays nobody at the end date (INTERIM, rev2nd194 M1). The leaf pair's figures until the
+     * switch: solo-6 passes GZ_TREE_LEAF_FORM_SOLO here when new proposals become solo trees
+     * (exit.md 5.10a; the order rule, D-solospec-12). */
     gzp_api_exit_cost_json(w, t.ok && gz_tree_member_profile(&t.o) == GZ_TREE_PROFILE_D2 ? &t.o : NULL,
-                           gzp_api_planning_feerate(a), 0, !row);
+                           gzp_api_planning_feerate(a), 0, GZ_TREE_LEAF_FORM_PAIR, !row);
     if (a->answer_replayed) gz_jw_kbool(w, "replayed", 1);
     gz_jw_end_obj(w);
 }
