@@ -54,8 +54,12 @@ STRUCTS = [
 # The base tags (JOURNAL-STEP1.md 3, "Whole records too"): each struct's tag
 # when step 1 merged. Never changed: a whole record (channel field 6, payment
 # field 4) is read as having it, so a decoder of a base-tag layout reads them.
+# gz_che_persist_t's is the tag with solo-3's leaf_form (#332, merged before
+# step 1): a leaf in what was padding, which gz_che_restore sets from the
+# configuration and never reads from saved bytes, so a whole record of before
+# it reads the same.
 BASE = {
-    "gz_che_persist_t": 0xf78f2ecf4f094bb6,
+    "gz_che_persist_t": 0x54b92bdf05501937,
     "gz_pay_persist_t": 0x10aaf9c2a3280118,
 }
 
