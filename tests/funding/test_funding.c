@@ -1658,6 +1658,14 @@ static void test_tree_profile_c4(void)
                 memcpy(bad, u->jrec[pr].bytes.data, L);
                 memset(bad + (f10.data - u->jrec[pr].bytes.data), 0, 4);         /* version 0 */
                 CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
+                /* solo-1 (journal.md 9.4): a builder version above this software's own is "needs newer software":
+                 * refused, nothing loaded; version 3 (the solo tree) until solo-4, and 4. Version 2 (rule 1) loads. */
+                gz_put_u32(bad + (f10.data - u->jrec[pr].bytes.data), 2);
+                CHECK(GZ_FUND_BUILDER_VERSION_MAX == 2 && gz_fund_load(&w->f, &r, b) == GZ_OK);
+                gz_put_u32(bad + (f10.data - u->jrec[pr].bytes.data), 3);
+                CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
+                gz_put_u32(bad + (f10.data - u->jrec[pr].bytes.data), 4);
+                CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);
                 r.bytes.len = L - 1;                                               /* cut short */
                 memcpy(bad, u->jrec[pr].bytes.data, L);
                 CHECK(gz_fund_load(&w->f, &r, b) == GZ_ERR_CORRUPT);

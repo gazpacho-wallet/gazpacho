@@ -103,7 +103,7 @@ No new state. The refactor of section 9 must leave every path of `spec/exit.md` 
 | CV-6 Host silent to E | — | Anyone | Every member paid by the distribution or the payouts | Host: as `05-member-cap.md` 6.2 |
 | CV-7 Restart mid-creation | Any party | — | Nothing to resume for the tree: no nonces, no partial signatures | None |
 | CV-8 Reorganisation | Chain | Engines | Template txids are fixed by the bytes, as today's are | As today |
-| CV-9 Old state | — | — | No timed layer in 1.0; with timed layers, see `03-timed-levels.md` | — |
+| CV-9 Old state | — | — | No timed layer in the first milestone; with timed layers, see `03-timed-levels.md` | — |
 | CV-10 Same funding script used twice | Host error or griefing | Host | Both outputs carry valid, identical trees | Host: pays twice. Members: gain |
 
 ## 6. Accounting to the satoshi

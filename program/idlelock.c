@@ -379,6 +379,14 @@ static int drop(gzp_api_t *a, int manual)
         a->il_manual_pending = 0;
         return 0;
     }
+#ifdef GZP_TEST_BUILD
+    /* test builds only: when the idle drop starts, on the boot clock, before
+     * the activity entry's durable save (not divided by the test divisor).
+     * T-B0-5 item 1 bounds this lag behind N: the spec bounds the start
+     * (IL-3), and this moment has no I/O behind it */
+    if (!manual)
+        gzp_log("idle-lock drop-start how=idle late_ms=%lld", (long long)(now_ms() - gz_il_due_ms(&a->il)));
+#endif
     /* GZ_CMD_API_LOCK_NOTE's 12 and 14: who and rule (arguments after the
      * first by hand); saved before the keys drop, or nothing drops */
     {
@@ -396,7 +404,7 @@ static int drop(gzp_api_t *a, int manual)
         a->il_manual_pending = 0;
         return 0;
     }
-    /* late_ms: the drop's lag behind N on the boot clock (T-B0-5 item 1's bound) */
+    /* late_ms: the drop's lag behind N on the boot clock, after the entry's save */
     gzp_log("idle-lock dropped how=%s late_ms=%lld", manual ? "manual" : "idle",
             (long long)(now_ms() - gz_il_due_ms(&a->il)));
     a->unlock.lock(a->unlock.ctx);

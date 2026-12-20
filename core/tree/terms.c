@@ -262,7 +262,26 @@ uint32_t gz_tree_item_count(const gz_tree_params_t *p, uint8_t profile)
      * (B0-1); a channel and a spare payout per member (the spare's counted
      * even where it would pay below 546 and have none: one too many at most,
      * refusing early, never late). */
+    /* solo-2 (terms.md 4.2b; safety-rule.md 3a C6): the distribution, a tree
+     * payout on each of the t - 1 node inputs below the root, a channel payout
+     * per member; no kickoff or spare payout (10 at T1-4, 63 at 23, 170 at 64) */
+    if (p->leaf_form == GZ_TREE_LEAF_FORM_SOLO) return t + 1u + (t - 1u) + p->n_members;
     return t + 1u + (t - 1u) + 2u * p->n_members;
+}
+
+int gz_terms_solo_floor_ok(const gz_terms_outer_t *t)
+{
+    uint32_t n, top;
+    if (!t || t->target < 3) return 0;
+    top = t->target < GZ_PAYOUT_MAX_MEMBERS ? t->target : GZ_PAYOUT_MAX_MEMBERS;
+    for (n = 3; n <= top; n++) {
+        const gz_shape_entry_t *e = gz_tree_shape_for(t, n);
+        uint8_t levels[GZ_TREE_MAX_LEVELS];
+        size_t nl;
+        if (!e || !(nl = gz_tree_levels(e, levels))) return 0;
+        if (!gz_tree_solo_floor_ok(levels, nl, n, t->channel_sat, t->tree_feerate)) return 0;
+    }
+    return 1;
 }
 
 gz_terms_err_t gz_terms_check_tree_items(const gz_terms_outer_t *t, uint8_t profile, uint32_t max_items)

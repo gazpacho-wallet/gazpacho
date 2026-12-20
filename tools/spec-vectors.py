@@ -4626,6 +4626,61 @@ for R, want in SO_RT.items():
           f" {got['o_channel_at_10']:,}")
 assert so_at_rate(RATE_SO)["funding"] == so_fund                 # the T1 figures above are R = 100's row
 
+# --- SOLO-CP: the end-date worst pin, solo tree (exit.md 5.10a; D-solo5-5) ---
+# The larger of C_E, a stranger's P2A pin on the 124-vB channel payout (only while
+# the payout's own rate is below r) and the host's commitment V_cm(k) = 197 + 43k
+# with a 1,000-vB child just below r, which spends the same channel output and so
+# competes at any R: the payout and its 111-vB child must pay that package's whole
+# fee plus the 1 sat/vB incremental fee on their 235 vB. k = 8 (channel.md 7.5).
+SO_INCR = 1_000                                       # sat/kvB, Core 28.x and 29.0 (5.9)
+
+
+def so_chan_pin(R, r, k=8):
+    v = so_vsize(1)
+    f = so_fee(R, v)
+    c = so_bump_at(R, r, v)
+    p2a = 0
+    if f * 1000 < r * v:                              # the payout alone does not reach r
+        p2a = max(0, so_fee(r, v + 1000) - f - 1) + so_fee(SO_INCR, 111)
+    host = max(0, so_fee(r, 197 + 43 * k + 1000) - 1 + so_fee(SO_INCR, v + 111) - f)
+    return max(c, p2a, host)
+
+
+SO_RATES = (1000, 10_000, 50_000, 200_000)
+so_cp = tuple(so_chan_pin(100, r) for r in SO_RATES)
+assert so_cp == (1_762, 15_631, 77_271, 308_421), so_cp
+so_cp_rr = tuple(so_chan_pin(r, r) for r in SO_RATES)     # R = r: C_E alone would show 0 / 1,110 / ...
+assert so_cp_rr == (1_651, 14_404, 71_084, 283_634), so_cp_rr
+assert so_chan_pin(100, 10_000, 0) == 12_191 and so_chan_pin(100, 10_000, 1) == 12_621
+assert so_chan_pin(100, 104) == 382 and so_chan_pin(100, 105) == 383
+assert so_chan_pin(100_000, 10_000) == 3_244 and so_chan_pin(12_000, 12_000) == 17_238
+for R_ in (100, 1_000, 10_000):
+    for r_ in range(100, 300_001, 997):
+        row = [so_chan_pin(R_, r_, k_) for k_ in range(9)]
+        assert row == sorted(row) and row[0] >= so_bump_at(R_, r_, so_vsize(1))
+        # where the commitment's term is positive, each payment output adds 43 vB at r: 43r/1000 sat, +-1
+        if so_fee(r_, 1197) - 1 + so_fee(SO_INCR, 235) > so_fee(R_, so_vsize(1)):
+            assert all(-(-43 * r_ // 1000) - 1 <= b - a <= -(-43 * r_ // 1000) + 1
+                       for a, b in zip(row, row[1:]))
+# 5.10's leaf-pair pin beside it (the host's leaf transaction, 167 vB, against the kickoff payout, at
+# Core 29's 0.1 sat/vB incremental fee), for 5.10a's table; unchanged by SOLO-CP.
+def so_pair_pin(R, r):
+    v, f = so_vsize(1), so_fee(R, so_vsize(1))
+    if f * 1000 >= r * v:
+        return so_bump_at(R, r, v)
+    p2a = max(so_fee(r, v + 111) - f, max(0, so_fee(r, v + 1000) - f - 1) + so_fee(SO_INCR, 111))
+    host = max(0, so_fee(r, so_vsize(2) + 1000) - 1 + so_fee(100, v + 111) - f)
+    return max(so_bump_at(R, r, v), p2a, host)
+
+
+assert tuple(so_pair_pin(100, r) for r in SO_RATES) == (1_221, 11_680, 58_360, 233_410)
+so_cp_q = next(r for r in range(1000, 100_000) if so_chan_pin(100, r) > so_at_rate(100)["ceiling_channel"])
+assert so_cp_q == 16_080, so_cp_q
+print("  SOLO-CP worst pin at E, T1-4 at R = 100: " + " / ".join(f"{x:,}" for x in so_cp) + " at 1 / 10 / 50 / 200"
+      " sat/vB; at R = r " + " / ".join(f"{x:,}" for x in so_cp_rr) + f"; k = 0: 12,191 at 10 sat/vB;"
+      f" above 25,000 (25% of the channel payout) from {so_cp_q:,} sat/kvB")
+
+
 # D-solospec-13's owner question (SOLO-TREE.md 5): o at 2 and 20 sat/vB, T1-4 at R = 100.
 SO_Q13 = {(2_000, 1): 457, (20_000, 1): 4_687, (2_000, 2): 539, (20_000, 2): 5_543}
 for (r_, k_), want in SO_Q13.items():

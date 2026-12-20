@@ -17,9 +17,11 @@ idle-lock duration is divided by 300: the 900 s default is 3 s, 3600 s is
      session, an open event stream, a wrong passphrase, and a bearer request
      over the socket without the mark. It is never locked before N after
      the last marked request (its send time), and the program's own drop
-     line says it fired within 300 ms of N on its boot clock (late_ms; the
-     bound is about 17 ms plus a loaded machine's slack); the person's
-     client sees it locked by N + 2 s;
+     start line (a test build's, logged as the drop starts and before the
+     activity entry's durable save, which the divisor does not scale) says
+     it started at N or after (late_ms >= 0, strict) and within a fixed
+     300 ms of N on its boot clock (the spec's bound is about 17 ms); the
+     drop line follows it; the person's client sees it locked by N + 2 s;
   4. item 1: the locked shape: lock.since "idle"; the transport key and the
      storage key wiped (the unlock module's line after the drop); the old
      session token gets an answer with params.ended.reason "idle_lock"; the
@@ -53,6 +55,12 @@ BUILD = sys.argv[1] if len(sys.argv) > 1 else "build"
 DIV = 300
 N_S = 900.0 / DIV
 check = ap.check
+# Item 1's bound on the start of the idle drop (IL-3: "starts IL-5 within
+# 5 s of N", 5 s / DIV, about 17 ms here). Fixed: it covers a loaded or
+# sanitized machine's scheduling, and nothing the program does moves it.
+# The start is logged before the activity entry's durable save, so disk
+# load does not count against it. "Never before N" stays strict.
+START_BOUND_MS = 300
 
 
 def call(p, method, path, body=None, user=False, session=True, token=None):
@@ -238,9 +246,15 @@ def main():
               locked_at)
         check(locked_at is not None and locked_at <= N_S + 2, "item 3: the client sees it locked by N + 2 s", locked_at)
         check(early_lock is None, "no other state on the way", early_lock)
+        ds = p.wait_line(r"idle-lock drop-start how=idle late_ms=(-?\d+)", timeout=3)
+        start = int(ds.group(1)) if ds else None
+        check(start is not None and start >= 0, "item 1: the drop never started before N (late_ms >= 0)", start)
+        check(start is not None and start <= START_BOUND_MS,
+              "item 1: the drop started within %d ms of N (late_ms, before the entry's save)" % START_BOUND_MS, start)
         dl = p.wait_line(r"idle-lock dropped how=idle late_ms=(-?\d+)", timeout=3)
-        late = int(dl.group(1)) if dl else None
-        check(late is not None and 0 <= late <= 300, "item 1: the drop fired within 300 ms of N (late_ms)", late)
+        check(dl is not None and start is not None and int(dl.group(1)) >= start,
+              "item 1: the drop line follows its start", (start, dl.group(1) if dl else None))
+        print("     late_ms: start %s, dropped %s (after the entry's save)" % (start, dl.group(1) if dl else None))
         check(p.wait_line(r"transport-key wiped zero=1", timeout=5) is not None,
               "item 1: the keys are wiped after the idle drop", p.lines[-6:])
 

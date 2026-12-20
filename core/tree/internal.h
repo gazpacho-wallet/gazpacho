@@ -66,6 +66,11 @@ uint32_t tr_children(const uint8_t *levels, size_t n_levels, uint32_t m, uint32_
  * or a value above GZ_TREE_CAPACITY_MAX. */
 int tr_requirement_r1(const uint8_t *levels, size_t n_levels, uint32_t m, uint32_t d, uint64_t capacity,
                       uint64_t stock, uint64_t rate, uint64_t *out);
+/* terms.md 4.2b's R_S of a position of m members at depth d (shape.c): a
+ * one-member position under the leaf kind is a channel of exactly c. 0 on an
+ * invalid split, an unpayable rate or a value above GZ_TREE_CAPACITY_MAX. */
+int tr_requirement_solo(const uint8_t *levels, size_t n_levels, uint32_t m, uint32_t d, uint64_t capacity,
+                        uint64_t rate, uint64_t *out);
 static inline uint32_t tr_level(const uint8_t *levels, size_t n_levels, uint32_t d)
 {
     return d < n_levels ? levels[d] : levels[n_levels - 1];
