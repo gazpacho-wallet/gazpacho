@@ -433,6 +433,13 @@ typedef struct {
                                         * lock's holds from the saved record can be tested (revlbb N1) */
     uint32_t test_unfinished_ms;       /* test builds only (GZ_TEST_KINDS): a member's Unfinished round is
                                         * Abandoned after this long, not SG_UNFINISHED_MS (0: that) */
+    /* Test builds only: the secret scan's note (spec/diagnostics.md 8.3). The channel part tells it every
+     * secret it derives for a payment ("pay_secret": preimages, payment_secrets, onion session keys), every
+     * preimage a restored channel holds ("channel_preimage_restored"), and hands it to the payment engine
+     * (gz_pay_note_t), which tells it every preimage it draws, receives or restores. NULL: not told, as in
+     * every release. Never changes what the node does. */
+    void (*test_secret)(void *ctx, const char *what, const uint8_t *v, size_t n);
+    void *test_secret_ctx;
 } gz_node_config_t;
 
 /* Opaque, caller-allocated: gz_node_size() bytes, aligned for any object

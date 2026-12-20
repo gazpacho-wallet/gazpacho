@@ -84,6 +84,8 @@ typedef struct {
     int test_dump_journal;         /* print the journal and stop */
     int test_secrets_fd;           /* --test-secrets-out: every secret handled, to this pipe (regtest; diagnostics 8.3) */
     int test_diag_plant;           /* --test-diag-plant: the secret scan's planted controls (8.3) */
+    const char *test_diag_leak;    /* --test-diag-leak KIND: the first secret of that kind noted is also printed,
+                                    * a planted leak the scan must fail on (8.3; needs --test-secrets-out) */
     int test_diag_limit_ms;        /* a timed diagnostic mode's duration instead of 1 h or 24 h (tests) */
     int test_diag_dump;            /* print the diagnostic trace (decrypted, validated) and stop */
     int diagnostics;               /* --diagnostics=off|on|1h|24h (diag_prog.h); -1: not given */
@@ -199,6 +201,8 @@ int gzp_unhex(const char *s, size_t slen, uint8_t *out, size_t n);
  * release build. */
 #ifdef GZP_TEST_BUILD
 void gzp_secrets_open(int fd);
+/* --test-diag-leak: a planted leak, regtest only (with the pipe) */
+void gzp_secrets_leak(const char *kind);
 void gzp_secret_note(const char *what, const void *p, size_t n);
 void gzp_secret_note_str(const char *what, const char *s);
 #define GZP_SECRET(what, p, n) gzp_secret_note((what), (p), (n))

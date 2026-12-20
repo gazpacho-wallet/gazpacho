@@ -724,6 +724,10 @@ static int activate(gz_node_t *c, chp_chan_t *k, gz_ch_basepoints_t *own_bp)
         port->unbind(port->ctx, &sg);
         return 0;
     }
+    if (k->have_snap && c->cfg.test_secret)   /* the secret scan (8.3), test builds: the preimages it holds */
+        for (uint32_t i = 0; i < k->snap.n_upd && i < GZ_CHE_MAX_UPD; i++)
+            if (k->snap.upd[i].kind == GZ_CHE_FULFILL)
+                c->cfg.test_secret(c->cfg.test_secret_ctx, "channel_preimage_restored", k->snap.upd[i].preimage, 32);
     k->active = 1;
     k->started = k->have_snap && (k->snap.open_flags & 1);
     chp_env(c, k);
@@ -1544,6 +1548,7 @@ static int pay_secret(void *ctx, uint8_t *out, size_t len)
         memcpy(out + at, h, n);
         at += n;
     }
+    if (c->cfg.test_secret) c->cfg.test_secret(c->cfg.test_secret_ctx, "pay_secret", out, len);   /* 8.3 */
     wipe(buf, sizeof buf);
     wipe(h, sizeof h);
     return 0;
@@ -1681,6 +1686,8 @@ static int pay_setup(gz_node_t *c, const chp_chan_t *first)
         gz_pay_bolt4_port(&p->b4, &p->pcfg.onion);
         p->pcfg.batch.ctx = c;
         p->pcfg.batch.batch = pay_port;
+        p->pcfg.note.ctx = c->cfg.test_secret_ctx;   /* the secret scan (8.3), test builds; NULL otherwise */
+        p->pcfg.note.secret = c->cfg.test_secret;
     }
     p->pcfg.n_ch = GZ_NODE_MAX_CHANNELS;
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {

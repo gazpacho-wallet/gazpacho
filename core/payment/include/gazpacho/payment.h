@@ -145,6 +145,18 @@ typedef struct {
     int (*fill)(void *ctx, uint8_t *out, size_t len);
 } gz_pay_random_t;
 
+/* The secret scan's note (spec/diagnostics.md 8.3), test builds only: told
+ * every preimage the engine draws ("preimage"), receives in a fulfil
+ * ("preimage_received"), gets from the host's node ("preimage_external") or
+ * restores from its records ("preimage_restored"), and every payment_secret
+ * it draws or restores. `secret` NULL: not told, as in every release (the
+ * program sets it in its test build only). Never changes what the engine
+ * does. */
+typedef struct {
+    void *ctx;
+    void (*secret)(void *ctx, const char *what, const uint8_t *v, size_t n);
+} gz_pay_note_t;
+
 /* ---- what the node knows of each channel ---- */
 
 typedef struct {
@@ -183,6 +195,7 @@ typedef struct {
     gz_pay_onion_t onion;
     gz_pay_random_t random;
     gz_pay_batch_t batch;
+    gz_pay_note_t note;              /* test builds only; zero: none */
     uint32_t n_ch;
     gz_pay_chan_t ch[GZ_PAY_MAX_CH];
     /* Part 2, the host's: its Lightning node (gazpacho/host_node.h, started

@@ -69,6 +69,16 @@ static void port_random(void *ctx, gz_random_purpose_t purpose, uint8_t *out, si
     if (purpose == GZ_RANDOM_SECRET) GZP_SECRET("random_secret", out, len); /* the secret scan (8.3), test build */
 }
 
+#ifdef GZP_TEST_BUILD
+/* The node's and its payment engine's note (gz_node_config_t test_secret):
+ * preimages, payment_secrets, onion session keys, to the secret scan (8.3) */
+static void port_secret_note(void *ctx, const char *what, const uint8_t *v, size_t n)
+{
+    (void)ctx;
+    GZP_SECRET(what, v, n);
+}
+#endif
+
 static uint64_t port_clock(void *ctx)
 {
     (void)ctx;
@@ -2355,6 +2365,7 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.test_abort_after_partials = (uint32_t)ex->opt->test_abort_after_partials;   /* P6e */
     cfg.test_unfinished_ms = (uint32_t)ex->opt->test_unfinished_ms;
     cfg.test_pay_live = (uint32_t)ex->opt->test_pay_live;   /* rev206b M-2 */
+    cfg.test_secret = port_secret_note;                      /* the secret scan (8.3) */
     cfg.test_gate_failed = (uint32_t)ex->opt->test_gate_failed;   /* CN-18 */
 
     cfg.test_pay_refuse = (uint32_t)ex->opt->test_pay_refuse;   /* revlbb N1 */

@@ -743,6 +743,94 @@ static void sim_w7(void)
     xs_free();
 }
 
+/* ---- the secret scan's note (diagnostics 8.3; review B's M3) ---- */
+
+#define NOTES 64u
+static struct {
+    uint32_t n;
+    char what[NOTES][24];
+    uint8_t v[NOTES][32];
+} hnotes;
+
+static void hnote(void *ctx, const char *what, const uint8_t *v, size_t n)
+{
+    (void)ctx;
+    CHECK(n == 32);
+    if (hnotes.n >= NOTES || n != 32) return;
+    strncpy(hnotes.what[hnotes.n], what, sizeof hnotes.what[0] - 1);
+    memcpy(hnotes.v[hnotes.n], v, 32);
+    hnotes.n++;
+}
+
+static uint32_t hnoted(const char *what, const uint8_t v[32])
+{
+    uint32_t i, c = 0;
+    for (i = 0; i < hnotes.n; i++)
+        if (!strcmp(hnotes.what[i], what) && !memcmp(hnotes.v[i], v, 32)) c++;
+    return c;
+}
+
+static void host_notes(void)
+{
+    memset(&hnotes, 0, sizeof hnotes);
+    X->S.host.cfg.note.secret = hnote;
+    X->S.host.pay->cfg.note.secret = hnote;
+}
+
+/* The host's preimages of Part 2: a payment out's, from its node
+ * (preimage_external), and a hold invoice's, from the member's fulfil
+ * (preimage_received); each again from the records at a restart
+ * (preimage_restored, ext_pay P9 and ext_hold_end P12). */
+static void ext_notes(void)
+{
+    gz_pw_hold_req_t req;
+    const gz_pay_xhold_t *h;
+    uint8_t pre[32];
+    CHECK(xs_init(FN_SUCCEED, ROUTE_FEE));
+    host_notes();
+    CHECK(pay_out(1));
+    paid_once();
+    CHECK(hnoted("preimage_external", X->pre) == 1);
+    CHECK(hnoted("preimage_restored", X->pre) == 0);
+    host_crash();
+    CHECK(host_restart());
+    CHECK(hnoted("preimage_restored", X->pre) == 1);
+    xs_free();
+
+    /* a payment out the node failed holds no preimage: none is told at the restart */
+    CHECK(xs_init(FN_FAIL, ROUTE_FEE));
+    host_notes();
+    CHECK(pay_out(1));
+    CHECK(X->S.host.jp->ext[0].used && X->S.host.jp->ext[0].state == GZ_PAY_EXT_DONE &&
+          X->S.host.jp->ext[0].result == GZ_HN_PAY_FAILED);
+    host_crash();
+    CHECK(host_restart());
+    {
+        uint32_t i, r = 0;
+        for (i = 0; i < hnotes.n; i++) r += !strcmp(hnotes.what[i], "preimage_restored") ||
+                                           !strcmp(hnotes.what[i], "preimage_external");
+        CHECK(r == 0);
+    }
+    xs_free();
+
+    CHECK(xs_init(FN_SUCCEED, ROUTE_FEE));
+    host_notes();
+    received(&req);
+    CHECK(sp_sync(&X->S) == 0);
+    settled_once(&req);
+    h = gz_pay_ext_hold_answer(X->S.host.pay, req.payment_hash);
+    CHECK(h != NULL);
+    if (h) {
+        memcpy(pre, h->preimage, 32);
+        CHECK(hnoted("preimage_received", pre) == 1);
+        CHECK(hnoted("preimage_restored", pre) == 0);
+        host_crash();
+        CHECK(host_restart());
+        CHECK(hnoted("preimage_restored", pre) == 1);
+    }
+    xs_free();
+}
+
 /* SIM-W7's kills: before P12 (the member retransmits its fulfil), and after
  * P12 before the settle (settled on restart). */
 static void sim_w7_kills(void)
@@ -1605,6 +1693,7 @@ int main(void)
         RUN_COUNTED(h22_blocked);
         RUN_COUNTED(sim_w7);
         RUN_COUNTED(sim_w7_kills);
+        RUN_COUNTED(ext_notes);
         RUN_COUNTED(sim_w6);
         RUN_COUNTED(sim_w14_cancel);
         RUN_COUNTED(quote_refusals);

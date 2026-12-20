@@ -13,23 +13,31 @@
 
 static int secrets_fd = -1;
 static pthread_mutex_t secrets_mu = PTHREAD_MUTEX_INITIALIZER;
+static const char *leak_kind;   /* --test-diag-leak: the scan's planted leak */
+static int leaked;
 
 void gzp_secrets_open(int fd) { secrets_fd = fd > 2 ? fd : -1; }
+void gzp_secrets_leak(const char *kind) { leak_kind = kind; }
 
 void gzp_secret_note(const char *what, const void *p, size_t n)
 {
     static const char HX[] = "0123456789abcdef";
     char line[64 + 2 * 512 + 2];
-    size_t w, i;
+    size_t w, h, i;
     if (secrets_fd < 0 || !p || !n || n > 512)
         return;
-    w = (size_t)snprintf(line, 64, "secret %.40s ", what);
+    w = h = (size_t)snprintf(line, 64, "secret %.40s ", what);
     for (i = 0; i < n; i++) {
         line[w++] = HX[((const unsigned char *)p)[i] >> 4];
         line[w++] = HX[((const unsigned char *)p)[i] & 15];
     }
     line[w++] = '\n';
     pthread_mutex_lock(&secrets_mu);
+    if (leak_kind && !leaked && !strcmp(what, leak_kind)) {
+        /* the planted leak (8.3): this secret, as hex, in the output, once */
+        leaked = 1;
+        fprintf(stderr, "test-diag-leak %.*s\n", (int)(w - 1 - h), line + h);
+    }
     for (size_t off = 0; off < w;) {
         ssize_t r = write(secrets_fd, line + off, w - off);
         if (r <= 0)

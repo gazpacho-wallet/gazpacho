@@ -41,12 +41,17 @@ decoded=` line is the invoice as the API would decode its string for the
 payer, and by BOLT 11 that string carries the payment secret to the payer;
 that line's payload is cut out before the scan, everything else of the payee
 is scanned for it.
+The node core's preimages are reported through its test-build note
+(pay_secret, preimage, preimage_received), and the leg runs a second time
+with a planted leak: the payee prints its preimage once (--test-diag-leak
+preimage), and the scan must fail on it in the payee's output.
 
 The exit leg (program/exitport.c), only with a regtest bitcoind (the third
 argument or GZ_BITCOIN_BIN; otherwise it prints SKIP and the rest still
 runs): a host and three AUTO members fund a factory as program_recovery does;
 it goes Live, the members stop, the host sends the root kickoff and its exit
-signer signs the sweep. The host reports every secret draw of the exit
+signer signs the sweep, blocks mined one at a time, each once the host has
+reported the last (no fixed wall-time window). The host reports every secret draw of the exit
 signer (exit_random_secret); its folder, trace and output are scanned.
 
 Every kind each leg must report is then planted, one secret of it at a time,
@@ -296,11 +301,12 @@ def raw_files(root):
     return out
 
 
-def scan_leg(leg, exe, procs, folders, root, need, cut=()):
+def scan_leg(leg, exe, procs, folders, root, need, cut=(), leaked=None):
     """Every secret the leg's processes reported, against their traces, outputs and the raw folder `root`.
     `procs` and `folders` (name, folder, role) in the same order, one process per folder; `need`: the kinds
     each must report, by folder name. `cut`: exact payloads taken out of every corpus first (the payee's test
-    invoice line, see the top)."""
+    invoice line, see the top). `leaked` (name, kind): a run with a planted leak, so the scan must fail, on
+    that kind, in that process's output."""
     secrets = [(k, v) for p in procs for k, v in p.secrets]
     words = [(k, v.decode()) for k, v in secrets if k == "words"]
     others = [(k, v) for k, v in secrets if k not in ("planted", "words")]
@@ -330,6 +336,12 @@ def scan_leg(leg, exe, procs, folders, root, need, cut=()):
     texts = [(w, cut_all(t, False)) for w, t in texts]
     raws = [(w, cut_all(d, True)) for w, d in raws]
     hits = scan(others, words, texts, raws)
+    if leaked:
+        pname, kind = leaked
+        where = [k for w, k in hits if w == "%s %s output" % (leg, pname) and k.split(" (")[0] == kind]
+        check(where != [], "%s: the scan FAILS on the planted %s leak in %s's output (hits %s)"
+              % (leg, kind, pname, hits[:10]))
+        return secrets
     check(not hits, "%s: no secret in any encoding or 8-byte window, in traces, output or raw folders "
           "(%d secrets scanned; hits %s)" % (leg, len(others) + len(words), hits[:10]))
     return secrets
@@ -358,19 +370,25 @@ def plants_found(leg, secrets, required):
 # The kinds each process of the channel leg handles, so that a note dropped from any of chan_port.c's places is
 # missed: the host's own and the members' revealed per-commitment secrets (channel_secret_host, _member), each
 # side's received ones (_received), the member's penalty set made with one (_penalty), the payee's payment
-# secret, the onion's shared secrets where it is peeled (the host forwards, the payee receives).
+# secret, the onion's shared secrets where it is peeled (the host forwards, the payee receives); from the node
+# core: every secret its channel part derives for a payment (pay_secret: the payee's preimage and payment
+# secret, the payer's onion session key, the host's instance), the payee's preimage as drawn (preimage), and
+# the preimage as the payer and the host receive it in the fulfil (preimage_received).
 CHANNEL_NEED = {
-    "host": {"channel_secret_host", "channel_secret_received", "onion_shared_secret", "random_secret"},
-    "payer": {"channel_secret_member", "channel_secret_received", "channel_secret_penalty", "random_secret"},
+    "host": {"channel_secret_host", "channel_secret_received", "onion_shared_secret", "random_secret",
+             "pay_secret", "preimage_received"},
+    "payer": {"channel_secret_member", "channel_secret_received", "channel_secret_penalty", "random_secret",
+              "pay_secret", "preimage_received"},
     "payee": {"channel_secret_member", "channel_secret_received", "channel_secret_penalty", "payment_secret",
-              "onion_shared_secret", "random_secret"},
+              "onion_shared_secret", "random_secret", "pay_secret", "preimage"},
 }
 
 
-def channel_leg(exe, work):
-    """The channel leg: see the top."""
-    leg = "channel"
-    root = os.path.join(work, "chan")
+def channel_leg(exe, work, leak=None):
+    """The channel leg: see the top. `leak` (name, kind): that process prints the first secret of that kind
+    it notes (--test-diag-leak), and the scan must fail on it."""
+    leg = "channel" if not leak else "channel, planted %s leak" % leak[1]
+    root = os.path.join(work, "chan" if not leak else "chan-leak-" + leak[1])
     logs = os.path.join(root, "logs")
     os.makedirs(logs)
     base = ["--no-chain", "--no-interface", "--test-commands", "--test-pay-live", "--diagnostics=on",
@@ -394,9 +412,10 @@ def channel_leg(exe, work):
         mem = {}
         for name in ("payer", "payee"):
             d = os.path.join(root, name)
+            plant = ["--test-diag-leak", leak[1]] if leak and leak[0] == name else []
             m = SecretsProc("chan-" + name, [exe, "--data-dir", d, "--role", "member", "--name", "c" + name,
                                              "--reconnect-ms", "100", "--connect", "%s@127.0.0.1:%s" % (hkey, port)]
-                            + base, logs)
+                            + base + plant, logs)
             procs.append(m)
             folders.append((name, d, "member"))
             check(m.proc.wait_for(r"connected peer=%s" % peer_id(hkey), timeout=20) is not None,
@@ -478,7 +497,26 @@ def channel_leg(exe, work):
             check(p.stop() == 0, "%s: %s stops cleanly" % (leg, p.proc.name))
     finally:
         kill_all([p.proc for p in procs])
-    return scan_leg(leg, exe, procs, folders, root, CHANNEL_NEED, cut)
+    return scan_leg(leg, exe, procs, folders, root, CHANNEL_NEED, cut,
+                    leaked=("chan-" + leak[0], leak[1]) if leak else None)
+
+
+# The exit leg's bounds (review B's L3): blocks mined past the automatic start before the sweep must be signed
+# (the clean run needs about 280 in all), and how long the host may take to report one new block.
+SWEEP_BLOCKS = 1000
+TIP_WAIT = 120
+
+
+def tip_reached(p, height, timeout, start):
+    """The process reports a chain tip at `height` or above, at or after line `start`, within `timeout` s."""
+    end = time.time() + timeout
+    while True:
+        i = p.index_of(r"chain-tip height=\d+", timeout=max(0.0, end - time.time()), start=start)
+        if i is None:
+            return False
+        if int(re.search(r"chain-tip height=(\d+)", p.lines[i]).group(1)) >= height:
+            return True
+        start = i + 1
 
 
 def exit_leg(exe, work, bindir):
@@ -538,12 +576,24 @@ def exit_leg(exe, work, bindir):
         n = int(rt.cli("getblockcount"))
         if auto - 1 > n:
             rt.mine(auto - 1 - n)
-        # from the automatic start the host sends the root kickoff, then sweeps the root outputs at their timeout
-        end, signed = time.time() + 240, None
-        while time.time() < end and signed is None:
+        # From the automatic start the host sends the root kickoff, then sweeps the root outputs at their
+        # timeout. Paced by the host's own tip, not by wall time: a block is mined only once the host has
+        # reported the last one (chain-tip), so a host slowed by load is waited for, never outrun past the
+        # kickoff. Bounded by blocks (SWEEP_BLOCKS past the start) and by TIP_WAIT s without the host's tip.
+        signed, stalled = None, None
+        for _ in range(SWEEP_BLOCKS):
+            mk = h.mark()
             rt.mine(1)
-            signed = h.wait_for(r"exit-sweep-signed inputs=\d+", timeout=0.7)
-        if not check(signed is not None, "%s: the host's exit signer signs the sweep" % leg):
+            t = int(rt.cli("getblockcount"))
+            if not tip_reached(h, t, TIP_WAIT, mk):
+                stalled = t
+                break
+            signed = h.wait_for(r"exit-sweep-signed inputs=\d+", timeout=0.3)
+            if signed is not None:
+                break
+        why = ("the host never reported height %d within %d s" % (stalled, TIP_WAIT) if stalled else
+               "within %d blocks of its start, each mined once the host saw the last" % SWEEP_BLOCKS)
+        if not check(signed is not None, "%s: the host's exit signer signs the sweep (%s)" % (leg, why)):
             return None
         time.sleep(2)
         w.clean(leg)
@@ -644,6 +694,9 @@ def main():
     check(got is not None, "channel: the leg ran")
     if got is not None:
         plants_found("channel", got, set().union(*CHANNEL_NEED.values()))
+    # The planted preimage (review B's M3): the payee prints its preimage once; the scan must fail on it.
+    got = channel_leg(exe, work, leak=("payee", "preimage"))
+    check(got is not None, "channel, planted preimage leak: the leg ran")
 
     # The exit leg (8.3: every secret draw of the exit signer's random port), with a regtest bitcoind only.
     if not bindir:
