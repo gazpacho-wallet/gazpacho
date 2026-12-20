@@ -431,6 +431,10 @@ typedef struct {
     uint32_t test_pay_refuse;          /* test builds only (GZ_TEST_KINDS): the payment engine's start refuses
                                         * its saved record, as a held engine's does (rev206b L-1), so the idle
                                         * lock's holds from the saved record can be tested (revlbb N1) */
+    uint32_t test_final_cltv_short;    /* test builds only (GZ_TEST_KINDS): a member's payments go out with their
+                                        * final expiry N blocks short of the payee's L8, N this value less one
+                                        * (0: off; 1: exactly L8), whatever the invoice asks (SL2-E4, R2-3).
+                                        * Never in a release. */
     uint32_t test_unfinished_ms;       /* test builds only (GZ_TEST_KINDS): a member's Unfinished round is
                                         * Abandoned after this long, not SG_UNFINISHED_MS (0: that) */
     /* Test builds only: the secret scan's note (spec/diagnostics.md 8.3). The channel part tells it every

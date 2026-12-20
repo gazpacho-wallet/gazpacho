@@ -100,6 +100,37 @@ int main(void)
         const char *a[] = {"--data-dir", "d", "--role", "host", "--no-chain", "--test-abort-after-partials", NULL};
         CHECK(parse(&o, a) == 0 && o.test_abort_after_partials == 1);
     }
+    /* SL2-E4: the payer's short final expiry, a member's only; 0 is exactly L8 (stored as N + 1) */
+    {
+        const char *a[] = {"--data-dir", "d", "--role", "host", "--no-chain", "--test-final-cltv-short", "1", NULL};
+        CHECK(parse(&o, a) == GZP_EXIT_USAGE);
+    }
+    {
+        const char *a[] = {"--data-dir", "d", "--role", "member", "--no-chain", "--connect", KEY "@127.0.0.1:9735",
+                           "--test-final-cltv-short", "0", NULL};
+        CHECK(parse(&o, a) == 0 && o.test_final_cltv_short == 1);
+    }
+    {
+        const char *a[] = {"--data-dir", "d", "--role", "member", "--no-chain", "--connect", KEY "@127.0.0.1:9735",
+                           "--test-final-cltv-short", "65", NULL};
+        CHECK(parse(&o, a) == GZP_EXIT_USAGE);   /* above its range */
+    }
+    /* SL2-E4: --test-kill-after-send KIND:M, KIND by name or by an even channel kind */
+    {
+        static const struct { const char *v; int kind, m; } ok[] = {
+            {"fulfill:1", 1036, 1}, {"add:2", 1034, 2}, {"fail:3", 1038, 3}, {"commit:4", 1044, 4},
+            {"revoke:5", 1046, 5}, {"1024:1", 1024, 1}, {"1052:7", 1052, 7}};
+        static const char *const bad[] = {"fulfill", "fulfill:0", "fulfill:", ":1", "settle:1", "1040:1", "1035:1",
+                                          "1022:1", "1054:1", "1036:x", "1036:1:2", "fulfillfulfill:1"};
+        for (size_t i = 0; i < sizeof ok / sizeof ok[0]; i++) {
+            const char *a[] = {"--data-dir", "d", "--role", "host", "--no-chain", "--test-kill-after-send", ok[i].v, NULL};
+            CHECK(parse(&o, a) == 0 && o.test_kill_after_send_kind == ok[i].kind && o.test_kill_after_send_m == ok[i].m);
+        }
+        for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+            const char *a[] = {"--data-dir", "d", "--role", "host", "--no-chain", "--test-kill-after-send", bad[i], NULL};
+            CHECK(parse(&o, a) == GZP_EXIT_USAGE);
+        }
+    }
 #endif
     if (failures) {
         fprintf(stderr, "%d check(s) failed\n", failures);

@@ -647,10 +647,57 @@ static void show_notify(uint32_t code, gz_bytes_t b)
 }
 #endif
 
+#ifdef GZP_TEST_BUILD
+/* --test-kill-after-send KIND:M (SL2-E4; SLICE-2-PLAN 4.2 "after a send"):
+ * once the M-th channel message of KIND has been handed to the transport,
+ * this process carries out nothing more (no save, no send, no timer); the
+ * connection is closed after what it holds is written, and the process exits
+ * GZP_EXIT_TEST once it is closed (at most KILL_FLUSH_MS later). Counted per
+ * process, across in-process restarts. */
+#define KILL_FLUSH_MS 2000u
+static struct {
+    int sent;                 /* messages of KIND handed over so far */
+    int halted;               /* the kill point is passed */
+    uint64_t exit_ms;
+    uint8_t key[33];          /* the peer the message went to */
+} kas;
+
+static void kill_after_send(gzp_exec_t *ex, const gz_action_t *a)
+{
+    if (!ex->opt->test_kill_after_send_kind || a->u.send.kind != (uint16_t)ex->opt->test_kill_after_send_kind ||
+        ++kas.sent != ex->opt->test_kill_after_send_m)
+        return;
+    kas.halted = 1;
+    kas.exit_ms = gzp_mono_ms() + KILL_FLUSH_MS;
+    memcpy(kas.key, a->u.send.link.remote.key, 33);
+    gzp_log("test-kill after-send kind=%u m=%d peer=%016llx", (unsigned)a->u.send.kind, kas.sent,
+            (unsigned long long)gzp_peer_id(kas.key));
+    gzp_net_disconnect(ex->net, &a->u.send.link, 0);   /* closed after its bytes are written */
+}
+
+/* In each turn: the exit, once the connection is closed or the time is up. */
+static int kill_after_send_turn(const gzp_exec_t *ex, uint64_t now)
+{
+    if (!kas.halted) return -1;
+    if (now >= kas.exit_ms || !gzp_net_connected(ex->net, kas.key)) {
+        gzp_log("test-kill exit kind=%u m=%d", (unsigned)ex->opt->test_kill_after_send_kind, kas.sent);
+        fflush(stdout);
+        _exit(GZP_EXIT_TEST);
+    }
+    return 20;   /* ms: look again soon */
+}
+#endif
+
 static void execute_one(void *ctx, const gz_action_t *a)
 {
     gzp_exec_t *ex = ctx;
     gzpd_carry(&ex->dg, &ex->list, a); /* B13: every action handed over */
+#ifdef GZP_TEST_BUILD
+    if (kas.halted) { /* --test-kill-after-send: nothing after the kill point */
+        gzpd_drop(&ex->dg, a, GZD_DROP_TEST_FAULT);
+        return;
+    }
+#endif
     switch (a->kind) {
     case GZ_ACTION_SAVE:
         do_save(ex, a);
@@ -689,6 +736,9 @@ static void execute_one(void *ctx, const gz_action_t *a)
 #endif
         r = gzp_net_send(ex->net, &a->u.send.link, a->u.send.kind, a->u.send.scope, data, len);
         free(padded);
+#ifdef GZP_TEST_BUILD
+        if (r == 0) kill_after_send(ex, a);
+#endif
         if (r == -2) fail(ex, "send-reserved-kind"); /* an engine bug (action.h): never on the wire */
         else if (r < 0) fail(ex, "message-too-big"); /* an engine bug (contract-v2.md section 1) */
         break;
@@ -1898,7 +1948,7 @@ static int min_timeout(int a, int b)
 /* One poll and what follows it. During a start (until_ms != 0) only the
  * network is stepped, and the adapter queues what it reports; timers, chain
  * results and test traffic wait. Returns GZP_RUN_* or -1 to go on. */
-static int turn(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t until_ms)
+static int turn_inner(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t until_ms)
 {
     uint64_t now = gzp_mono_ms();
     size_t nfds, n_net, n_api, api_at;
@@ -2027,6 +2077,44 @@ static int turn(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t until_m
 #endif
     }
     return ex->fatal ? GZP_RUN_RESTART : -1;
+}
+
+#ifdef GZP_TEST_BUILD
+/* Past the kill point (--test-kill-after-send): only the network is stepped,
+ * so the closing connection's bytes are written; nothing is given to the
+ * storage, no restart is made (it would write), and the process exits as
+ * soon as the connection is closed or KILL_FLUSH_MS have passed. */
+static int kill_flush_turn(gzp_exec_t *ex, struct pollfd *fds, size_t cap)
+{
+    uint64_t now = gzp_mono_ms();
+    int t = -1;
+    size_t n;
+    (void)kill_after_send_turn(ex, now);
+    fds[0].fd = ex->stop_fd;
+    fds[0].events = POLLIN;
+    fds[0].revents = 0;
+    n = gzp_net_pollfds(ex->net, fds + 1, cap - 1, &t, now);
+    if (poll(fds, (nfds_t)(1 + n), min_timeout(t, 20)) < 0 && errno != EINTR)
+        (void)kill_after_send_turn(ex, now + KILL_FLUSH_MS);
+    now = gzp_mono_ms();
+    gzp_net_dispatch(ex->net, fds + 1, n, now);
+    (void)kill_after_send_turn(ex, now);
+    return -1;
+}
+#endif
+
+/* One turn (turn_inner); in a test build past --test-kill-after-send's kill
+ * point, the flush and the exit instead, whatever the turn asked for. */
+static int turn(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t until_ms)
+{
+#ifdef GZP_TEST_BUILD
+    int rc;
+    if (kas.halted) return kill_flush_turn(ex, fds, cap);
+    rc = turn_inner(ex, fds, cap, until_ms);
+    return kas.halted ? -1 : rc;
+#else
+    return turn_inner(ex, fds, cap, until_ms);
+#endif
 }
 
 /* ---- one incarnation ---------------------------------------------------- */
@@ -2369,6 +2457,7 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.test_gate_failed = (uint32_t)ex->opt->test_gate_failed;   /* CN-18 */
 
     cfg.test_pay_refuse = (uint32_t)ex->opt->test_pay_refuse;   /* revlbb N1 */
+    cfg.test_final_cltv_short = (uint32_t)ex->opt->test_final_cltv_short;   /* SL2-E4 */
     cfg.sign_tick_ms = (uint32_t)ex->opt->test_sign_tick_ms;
     cfg.test_engines = (uint32_t)ex->opt->test_engines;
     cfg.test_close_member = (uint32_t)ex->opt->test_close_member;   /* S14e (close.md 12.2) */

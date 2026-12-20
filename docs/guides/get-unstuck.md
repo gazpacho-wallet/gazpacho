@@ -80,7 +80,7 @@ In this version of Gazpacho, the screen only lets you share transactions that ca
 
 - Nobody needs your **24 words** or your **password** to help you. Ever.
 - **Type your password only into Gazpacho, on your own computer.** Sharing a transaction asks for it so that nobody can rush you; if someone is telling you what to type, stop.
-- **Gazpacho's developers never contact you by email, chat or phone, and your host speaks to you only inside Gazpacho.** Anyone who reaches you elsewhere saying they are "support" is not.
+- **Gazpacho's developers never contact you by email, chat or phone, and Gazpacho never asks for your 24 words, your password or a file anywhere outside itself.** Anyone who reaches you elsewhere saying they are "support" is not. A message elsewhere that claims to be from your host may come from anyone: Gazpacho cannot check it, so treat it as a stranger's.
 - Nobody needs to **control your computer**, or have you **install** anything.
 - Never **send a file**: not your wallet, not a backup, not anything from Gazpacho's folder.
 - Never **paste or run** a transaction, a command or a program someone gives you.
