@@ -30,6 +30,7 @@
 
 #include "gazpacho/action.h"
 #include "gazpacho/event.h"
+#include "gazpacho/exit_cycle.h"
 #include "gazpacho/tree.h"
 
 /* ---- limits ------------------------------------------------------------ */
@@ -85,6 +86,7 @@
 #define GZ_XE_SPEND_PAYOUT 2   /* a design-2 payout with its anchor-only child (exit.md 6.4) */
 #define GZ_XE_SPEND_BUMP   3   /* W2: a child on the member's own output of a payout */
 #define GZ_XE_SPEND_SWEEP  4   /* host: a sweep of outputs past their timeouts (6.8) */
+#define GZ_XE_SPEND_CHILD  6   /* a step's wallet child (exit.md 5.4; B0-15): field 18 the step */
 /* The node's (core/node/exitslot.c): the member's factory is Live (field 0, the scope). */
 #define GZ_XS_REC_LIVE    0x00070020u
 
@@ -321,7 +323,26 @@ typedef struct {
      * refuses one without it (B0-1 follow-up, revkp6b L3), as each start
      * would drop its children and set its bids back to the estimate's first. */
     int (*verify)(void *ctx, const uint8_t *signed_tx, size_t len, uint64_t amount, const uint8_t script[34]);
+    /* Optional (exit.md 5.4 as reworked, B0-15; REPLACEMENT-CYCLING.md 7.3):
+     * a wallet child of the step `txid`, spending its anchor (`vout`, worth
+     * `anchor`) and a confirmed coin the wallet reserved for the exit,
+     * version 3, lock time `locktime`, paying `fee` and the rest back to the
+     * wallet. Returns 1, the signed bytes and *coin (the coin's value), or 0
+     * (no such coin, or locked): the step then goes with its anchor-only
+     * child. The engine checks the bytes: version 3, that lock time, the
+     * anchor among its inputs, outputs worth anchor + coin - fee, at most
+     * 153 vB. With it, every step goes with a wallet child at the estimate,
+     * a fresh txid every tip, never a climb (members never climb, D-cycle-3;
+     * the host's climb is gazpacho/exit_hostpath.h). */
+    int (*child)(void *ctx, const uint8_t scope[32], const uint8_t txid[32], uint32_t vout, uint64_t anchor,
+                 uint64_t fee, uint32_t locktime, uint8_t *tx, size_t cap, size_t *tx_len, uint64_t *coin);
+    /* The fee estimate for confirmation within `blocks` (the plan's A),
+     * sat/kvB, read afresh at every tip (5.4 rule 2); optional, NULL or 0:
+     * none (the start rate, 0.11 sat/vB). */
+    uint32_t (*estimate)(void *ctx, uint32_t blocks);
 } gz_xe_port_t;
+
+#define GZ_XE_CHILD_RING 8u    /* the wallet children remembered per step (their txids) */
 
 /* W2: the incremental relay fee the replacement is sized for, sat/kvB: 1
  * sat/vB, Bitcoin Core 28.x and 29.0's (exit.md 5.5); and the keyed child's
@@ -522,6 +543,20 @@ typedef struct {
     uint32_t n_asked;
     uint8_t sweep_asked;
     uint64_t sweep_asked_key;
+    /* B0-15 (exit.md 5.4 as reworked): each step's wallet children, their
+     * txids back from their exit_spend at load. */
+    struct {
+        uint64_t fee;                          /* the last child's fee; 0 none sent */
+        uint32_t tip;                          /* the tip it was pushed at */
+        int pushed;                            /* a child was pushed (or the fallback sent) at `tip` */
+        uint8_t evicted[32];                   /* the last foreign spender of the anchor pushed against */
+        uint8_t ring_txid[GZ_XE_CHILD_RING][32];
+        uint32_t n_ring;
+        uint64_t asked_fee;                    /* the fee last refused by the cap (rev260b L2) */
+        uint32_t evict_at;                     /* tip + 1 of the last eviction push (D-cyc-10); 0 none */
+    } dc[GZ_XE_MAX_STEPS];
+    uint8_t child_none_noted;                  /* exit_child_none given this incarnation */
+    uint8_t child_buf[GZ_XE_MAX_BUMP];
 } gz_xe_t;
 
 /* GZ_ERR_ARGUMENT without x or scope, or for a port with `bump` and no `verify`. */
@@ -797,6 +832,7 @@ gz_status_t gz_xe_set_payouts(gz_xe_t *x, const gz_xe_held_t *h, gz_action_list_
  * output is measured from it; never told since gz_xe_init, the gain is 0 and
  * the channel payout is not bumped (fail closed; qr193 M1). */
 void gz_xe_set_owed(gz_xe_t *x, uint64_t owed_sat);
+
 /* Payout j's state (GZ_XE_ST_SENT, _CONFIRMED, _BURIED; 0 not sent or out of range). */
 int gz_xe_payout_state(const gz_xe_t *x, size_t j);
 

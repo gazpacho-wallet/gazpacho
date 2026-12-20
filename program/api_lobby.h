@@ -28,8 +28,10 @@ uint32_t gzp_api_planning_feerate(gzp_api_t *a);
  * or null when none can be computed. With `full` (a lobby's own object, not a
  * list row) also OD-16 (b)'s display: the member's own figures at r and at 1,
  * 10 and 50 sat/vB, C_factory over the tree at `members` (0: the terms'
- * target), and plain sentences (terms.md 4.2a "The display"). Display only. */
-void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uint32_t members, int full);
+ * target), and plain sentences (terms.md 4.2a "The display"). Display only.
+ * `form` is the factory's leaf form: GZ_TREE_LEAF_FORM_PAIR (exit.md 5.10)
+ * or GZ_TREE_LEAF_FORM_SOLO (5.10a); any other, null. */
+void gzp_api_exit_cost_json(gz_jw *w, const gz_terms_outer_t *o, uint32_t r, uint32_t members, uint8_t form, int full);
 /* you.outcome (14.1) from the view's 3 bytes: code, then the u16 reason. */
 void gzp_api_outcome_json(gz_jw *w, const uint8_t *o);
 
