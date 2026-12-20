@@ -53,6 +53,7 @@ typedef struct {
 int gzd_begin(gzd_entry_t *e, gzd_type_t type, gzd_ref_t cause);
 void gzd_ids(gzd_entry_t *e, int64_t factory, int64_t lobby, int64_t channel);
 void gzd_skip(gzd_entry_t *e);                 /* an optional field left out */
+void gzd_skip_n(gzd_entry_t *e, unsigned n);   /* the next n, each optional, left out */
 void gzd_u64(gzd_entry_t *e, uint64_t v);      /* every unsigned number kind, enum and const_str index */
 void gzd_i64(gzd_entry_t *e, int64_t v);
 void gzd_bool(gzd_entry_t *e, int v);

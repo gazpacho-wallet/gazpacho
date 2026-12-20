@@ -256,10 +256,16 @@ static gzd_ref_t action_entry(gzd_ref_t cause, size_t index, const gz_action_t *
     case GZ_ACTION_DISCONNECT: has = 1u << A_PEER; break;
     case GZ_ACTION_SET_SEATED: has = 1u << A_PEER | 1u << A_SEATED; break;
     }
-    for (int f = 0; f < A__N; f++) {
-        if (!(has >> f & 1)) {
-            gzd_skip(&e);
-            continue;
+    /* The fields this kind leaves out are skipped a run at a time: a
+     * dispatch per field given, not per field declared (DG-T6). */
+    for (unsigned f = 0; f < A__N; f++) {
+        uint32_t rest = has >> f;
+        unsigned gap = rest ? (unsigned)__builtin_ctz(rest) : A__N - f;
+        if (gap) {
+            gzd_skip_n(&e, gap);
+            f += gap;
+            if (f >= A__N)
+                break;
         }
         switch (f) {
         case A_REC: gzd_u64(&e, a->u.save.n_records); break;
