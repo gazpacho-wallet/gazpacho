@@ -1022,6 +1022,10 @@ static void test_sessions(void)
     /* kind B: revoke-all needs a fresh sign-in after 5 minutes (items 20, 39) */
     atomic_fetch_add(&clock_off, 6 * 60 * 1000);
     CHECK(expect(&x, "POST", "/api/v1/session/revoke-all", "{\"confirm\":\"revoke_all\"}", 403, "fresh_sign_in_needed"));
+    /* the diagnostic erase likewise: never without the passphrase just given
+     * (diagnostics 3.3, row 248), the right echo notwithstanding */
+    CHECK(expect(&x, "POST", "/api/v1/diagnostics/erase", "{\"confirm\":\"erase_diagnostics\"}", 403,
+                 "fresh_sign_in_needed"));
     CHECK(expect(&x, "POST", "/api/v1/session/fresh", "{\"passphrase\":\"" PASS "\"}", 200, NULL));
     CHECK(expect(&x, "POST", "/api/v1/session/revoke-all", "{\"confirm\":\"no\"}", 409, "confirm_mismatch"));
     api(&x, &r, "POST", "/api/v1/session/revoke-all", "{\"confirm\":\"revoke_all\"}", NULL);

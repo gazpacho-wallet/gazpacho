@@ -425,7 +425,16 @@ def check_api_requests(es, cp1, cp2):
     check(len(stepped) == 2 and stepped[0]["step"] != stepped[1]["step"],
           "api.request: each pause is caused by its own user_command step (%s)" %
           [(e.get("step"), e.get("cause")) for e in pauses])
-    others = [e["route"] for e in reqs if e not in pauses and ("cause" in e or "step" in e)]
+    # A mode PATCH answered 200 saves the choice through the node (diag_mode, local-api 20.5) first.
+    modes = [e for e in reqs if e["route"] == "/api/v1/settings/diagnostics" and e["method"] == "PATCH" and
+             e["status"] == 200]
+    mode_stepped = [e for e in modes if "step" in e and e.get("cause") == e["step"] and
+                    bys.get(e["step"], {}).get("type") == "engine.step_begin" and
+                    bys[e["step"]].get("event") == "user_command"]
+    check(modes and len(mode_stepped) == len(modes) and len({e["step"] for e in modes}) == len(modes),
+          "api.request: each mode PATCH answered 200 is caused by its own user_command step (%s)" %
+          [(e.get("step"), e.get("cause")) for e in modes])
+    others = [e["route"] for e in reqs if e not in pauses and e not in modes and ("cause" in e or "step" in e)]
     check(not others, "api.request: a call that never reached the node has no step (%s)" % others)
     check(not any(e["type"] in ("chain.http", "chain.report") for e in es),
           "chain: a run with the chain off makes no chain.http or chain.report entries")
@@ -835,11 +844,22 @@ def main():
               all(e.get("t_ms", 0) > 10 ** 12 for e in fents),
               "diag show --level full with the passphrase: the same entries with their times, newest first "
               "(%s, %d entries)" % (rfl, len(fents)))
-        c1, e1 = socket_call(sdir, runtime, "GET", "/diagnostics/entries?limit=1")
-        c2, e2 = socket_call(sdir, runtime, "GET", "/diagnostics/entries?limit=1&cursor=%s" % e1.get("next_cursor"))
+        # The writer keeps writing (each call here is an api.request): page between two listings that agree.
+        for _ in range(10):
+            _, l0 = socket_call(sdir, runtime, "GET", "/diagnostics/entries?limit=2")
+            c1, e1 = socket_call(sdir, runtime, "GET", "/diagnostics/entries?limit=1")
+            c2, e2 = socket_call(sdir, runtime, "GET", "/diagnostics/entries?limit=1&cursor=%s" % e1.get("next_cursor"))
+            _, l1 = socket_call(sdir, runtime, "GET", "/diagnostics/entries?limit=2")
+            top = [(e["run"], e["seq"]) for e in l0.get("entries", [])]
+            if top == [(e["run"], e["seq"]) for e in l1.get("entries", [])]:
+                break
+            time.sleep(1.2)   # past the writer's flush time (1 s)
         check(c1 == 200 and c2 == 200 and len(e1.get("entries", [])) == 1 and e1.get("next_cursor") == "1" and
-              len(e2.get("entries", [])) == 1 and seqs[:2] == [e1["entries"][0]["seq"], e2["entries"][0]["seq"]],
-              "entries: paged by the cursor, one at a time, newest first")
+              len(e2.get("entries", [])) == 1 and len(top) == 2 and
+              top == [(e1["entries"][0]["run"], e1["entries"][0]["seq"]), (e2["entries"][0]["run"], e2["entries"][0]["seq"])],
+              "entries: paged by the cursor, one at a time, newest first (%s %s %s %s %s)" %
+              (c1, c2, e1.get("next_cursor"), top, [(e.get("run"), e.get("seq"), e.get("type"))
+                                                    for e in e1.get("entries", []) + e2.get("entries", [])]))
         ct, et = socket_call(sdir, runtime, "GET", "/diagnostics/entries?type=diag.mode&limit=200")
         check(ct == 200 and et.get("entries") and all(e["type"] == "diag.mode" for e in et["entries"]) and
               len(et["entries"]) == len([e for e in ents if e["type"] == "diag.mode"]),
@@ -1008,6 +1028,10 @@ def main():
               "erase: on the socket without the passphrase it is refused (%s %s)" % (cxn, exn.get("code")))
         cxw, exw = socket_call(sdir, runtime, "POST", "/diagnostics/erase",
                                {"confirm": "erase_diagnostics", "passphrase": TEST_PASSPHRASE + "x"})
+        if cxw == 429 and exw.get("code") == "rate_limited":   # the limiter's pacing (4.6), as diag_cli waits
+            time.sleep(float((exw.get("params") or {}).get("retry_after_s") or 1) + 0.2)
+            cxw, exw = socket_call(sdir, runtime, "POST", "/diagnostics/erase",
+                                   {"confirm": "erase_diagnostics", "passphrase": TEST_PASSPHRASE + "x"})
         check(cxw == 401 and exw.get("code") == "wrong_passphrase",
               "erase: with a wrong passphrase it is refused as a wrong passphrase (%s %s)" % (cxw, exw.get("code")))
         time.sleep(float((exw.get("params") or {}).get("retry_after_s", 1)) + 0.2)   # the one counter's delay (4.3)
@@ -1051,6 +1075,24 @@ def main():
               "diag chain: the same entries as the socket's chain lookup (%s, %d)" % (rc_, len(jc.get("entries", []))))
         rcb, _ = diag_cli(exe, sdir, runtime, "chain", "12x")
         check(rcb == 2, "diag chain: a corr that is not a number is a usage error (%s)" % rcb)
+        # Row 248 / row 415: the passphrase on every path of full and erase, the command line
+        # included; it is asked for each call, never kept from an earlier one.
+        rcn, jcn = diag_cli(exe, sdir, runtime, "chain", str(ccorr), "--run", crun, "--level", "full")
+        check(rcn == 1 and not jcn.get("entries"),
+              "diag chain --level full with no terminal and no --passphrase-fd fails, nothing shown (%s)" % rcn)
+        outn = os.path.join(work, "cli-export-nopass.jsonl.gz")
+        rxn, _ = diag_cli(exe, sdir, runtime, "export", "--level", "full", "--out", outn)
+        check(rxn == 1 and not os.path.exists(outn),
+              "diag export --level full with no terminal and no --passphrase-fd fails, no file (%s)" % rxn)
+        rxw, jxw = diag_cli(exe, sdir, runtime, "export", "--level", "full", "--out", outn,
+                            passphrase=TEST_PASSPHRASE + "x")
+        check(rxw == 1 and jxw.get("code") == "wrong_passphrase" and not os.path.exists(outn),
+              "diag export --level full with a wrong passphrase is refused as wrong, no file (%s %s)" %
+              (rxw, jxw.get("code")))
+        rsw, jsw = diag_cli(exe, sdir, runtime, "show", "--level", "full", passphrase=TEST_PASSPHRASE + "x")
+        check(rsw == 1 and not jsw.get("entries") and jsw.get("code") == "wrong_passphrase",
+              "diag show --level full with a wrong passphrase is refused as wrong, nothing shown (%s %s)" %
+              (rsw, jsw.get("code")))
         outp = os.path.join(work, "cli-export.jsonl.gz")
         rx, jx = diag_cli(exe, sdir, runtime, "export", "--level", "redacted", "--out", outp)
         xl = []
