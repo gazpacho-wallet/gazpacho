@@ -468,7 +468,7 @@ typedef struct {
 
 static int snapshot(const char *data_dir, snap_t *out, int cap)
 {
-    char p[512];
+    char p[600]; /* the data folder (512) and "/diag" */
     snprintf(p, sizeof p, "%s/diag", data_dir);
     DIR *d = opendir(p);
     if (!d)
