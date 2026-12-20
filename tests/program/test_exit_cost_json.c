@@ -11,9 +11,16 @@
 #include <string.h>
 
 #include "gazpacho/api_json.h"
+#include "gazpacho/channel_engine.h"
 #include "gazpacho/terms.h"
 #include "gazpacho/tree.h"
 #include "api_lobby.h"
+
+/* The solo worst pin sizes the host's commitment with GZ_EXIT_COST_COMMIT_MAX_HTLC payment outputs
+ * (the pure tree core cannot see the channel's limit): never fewer than a channel can hold, so the
+ * figure is never below the real one for any payment count (channel.md 7.5, L3). */
+_Static_assert(GZ_EXIT_COST_COMMIT_MAX_HTLC >= 2u * GZ_CHE_MAX_EACH_WAY,
+               "the exit-cost commitment must hold every payment output a channel allows");
 
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: CHECK failed: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
@@ -37,12 +44,13 @@ static int64_t num(const gz_json *o, const char *k)
 }
 
 /* exit_cost as the lobby object writes it, parsed; NULL when it is null. */
-static const gz_json *write_cost(gz_json_doc *doc, gz_jw *w, const gz_terms_outer_t *t, uint32_t r, uint32_t members, int full)
+static const gz_json *write_cost_form(gz_json_doc *doc, gz_jw *w, const gz_terms_outer_t *t, uint32_t r, uint32_t members,
+                                     uint8_t form, int full)
 {
     const gz_json *e;
     gz_jw_reset(w);
     gz_jw_obj(w);
-    gzp_api_exit_cost_json(w, t, r, members, full);
+    gzp_api_exit_cost_json(w, t, r, members, form, full);
     gz_jw_end_obj(w);
     CHECK(!w->err);
     gz_json_free(doc);
@@ -51,6 +59,12 @@ static const gz_json *write_cost(gz_json_doc *doc, gz_jw *w, const gz_terms_oute
     e = gz_json_get(doc->root, "exit_cost");
     CHECK(e != NULL);
     return e && e->type == GZ_JSON_OBJ ? e : NULL;
+}
+
+/* The leaf pair's object, as the lobby writes it until the switch (solo-6). */
+static const gz_json *write_cost(gz_json_doc *doc, gz_jw *w, const gz_terms_outer_t *t, uint32_t r, uint32_t members, int full)
+{
+    return write_cost_form(doc, w, t, r, members, GZ_TREE_LEAF_FORM_PAIR, full);
 }
 
 int main(void)
@@ -131,12 +145,94 @@ int main(void)
     e = write_cost(&doc, &w, &t, 10000, 0, 0);
     CHECK(e && num(e, "at_end_date_sat") == 5100 && !gz_json_get(e, "by_rate") && !gz_json_get(e, "plain"));
 
+    /* Solo tree, piece 5 (exit.md 5.10a; SOLO-C of tools/spec-vectors.py): the same terms as a solo
+     * factory. C_E is the channel payout's bump alone (2,337 at 10 sat/vB), the tree path two steps
+     * (5,526; with the commitment and sweep 10,206), C_factory 3,235; the reserve's figure stays C_leaf. */
+    e = write_cost_form(&doc, &w, &t, 10000, 0, GZ_TREE_LEAF_FORM_SOLO, 1);
+    CHECK(e != NULL);
+    if (e) {
+        static const int64_t solo_shared[3] = {0, 3235, 17795}, solo_leave[3] = {137, 10206, 52566};
+        CHECK(num(e, "at_end_date_sat") == 2337 && num(e, "leave_alone_sat") == 5526 && num(e, "worst_sat") == 5526);
+        CHECK(num(e, "depth") == 2 && num(e, "host_prepaid_sat") == 34);
+        /* the worst pin at the end date is the host's commitment competing for the channel output
+         * (exit.md 6.4a step 3; D-solo5-5): 15,631 at 10 sat/vB, never the P2A pin's 11,337 */
+        CHECK(num(e, "at_end_date_pinned_sat") == 15631 && num(e, "leave_alone_pinned_sat") == 23526);
+        CHECK(num(e, "end_date_own_leaf_sat") == 2337 && num(e, "end_date_own_leaf_pinned_sat") == 15631);
+        CHECK(num(e, "end_date_shared_sat") == 3235 && num(e, "shared_members") == 4);
+        CHECK(num(e, "leave_now_sat") == 10206 && num(e, "leave_now_pinned_sat") == 28206);
+        CHECK(num(e, "receiving_room_sat") == 100000 && num(e, "receiving_room_with_reserve_sat") == 97663);
+        br = gz_json_get(e, "by_rate");
+        CHECK(br && br->type == GZ_JSON_ARR && br->len == 3);
+        for (i = 0, row = br ? br->child : NULL; row && i < 3; i++, row = row->next) {
+            CHECK(num(row, "feerate") == want_rate[i] && num(row, "end_date_own_leaf_sat") == want_leaf[i]);
+            CHECK(num(row, "end_date_shared_sat") == solo_shared[i] && num(row, "leave_now_sat") == solo_leave[i]);
+        }
+        CHECK(i == 3);
+        pl = gz_json_get(e, "plain");
+        CHECK(pl && pl->type == GZ_JSON_ARR && pl->len == 5);
+        if (pl && pl->len == 5) {
+            CHECK(strstr(pl->child->s, "about 2,337 sats in fees at 10 sat/vB, taken from your payout") != NULL);
+            /* rule (iv) (exit.md 6.4a): a delay is waited out at no cost to the balance, or ended by the
+             * person's choice, for at most a quarter of the payout (25,000 here) */
+            CHECK(strstr(pl->child->s, "11,337") == NULL);
+            CHECK(strstr(pl->child->s, "If someone deliberately delays it, you can wait at no cost to your balance, "
+                                       "or choose to end the delay for up to 15,631 sats") != NULL);
+            CHECK(strstr(pl->child->s, "you may pay at most 25,000 sats (a quarter of your payout)") != NULL);
+            CHECK(strstr(pl->child->next->s, "up to 3,235 sats") != NULL);
+            CHECK(strstr(pl->child->next->next->s, "about 10,206 sats at 10 sat/vB, up to 28,206") != NULL);
+        }
+    }
+    /* At 50 sat/vB the commitment's pin (77,271) is above a quarter of the payout: the person cannot
+     * end the delay, and the sentence says the payout waits instead of offering it. */
+    e = write_cost_form(&doc, &w, &t, 50000, 0, GZ_TREE_LEAF_FORM_SOLO, 1);
+    CHECK(e && num(e, "at_end_date_pinned_sat") == 77271 && num(e, "end_date_own_leaf_pinned_sat") == 77271);
+    pl = e ? gz_json_get(e, "plain") : NULL;
+    CHECK(pl && pl->type == GZ_JSON_ARR && pl->len == 5);
+    if (pl && pl->len == 5) {
+        CHECK(strstr(pl->child->s, "about 11,737 sats in fees at 50 sat/vB") != NULL);
+        CHECK(strstr(pl->child->s, "If someone deliberately delays it, ending the delay could cost up to 77,271 sats, "
+                                   "more than the 25,000 sats (a quarter of your payout) you may pay, so your payout "
+                                   "waits for fees to fall, at no cost to your balance.") != NULL);
+    }
+    /* Beyond T1-4 (rev341a re-check 1, RM1): 23 members ([4, 3]) whose tree rate R is the member's r,
+     * 10 sat/vB. The channel payout's own rate reaches r, yet the host's commitment still competes for
+     * the channel output: 15,409 + 235 - 1,240 = 14,404, never C_E's 1,110. */
+    t.minimum = 23; t.target = 23;
+    t.shapes[0].max_members = 23; t.shapes[0].n_interior = 1; t.shapes[0].interior[0] = 4;
+    t.tree_feerate = 10000;
+    e = write_cost_form(&doc, &w, &t, 10000, 0, GZ_TREE_LEAF_FORM_SOLO, 1);
+    CHECK(e && num(e, "shared_members") == 23);
+    CHECK(e && num(e, "at_end_date_sat") == 1110 && num(e, "at_end_date_pinned_sat") == 14404);
+    CHECK(e && num(e, "end_date_own_leaf_sat") == 1110 && num(e, "end_date_own_leaf_pinned_sat") == 14404);
+    pl = e ? gz_json_get(e, "plain") : NULL;
+    CHECK(pl && pl->type == GZ_JSON_ARR && pl->len == 5);
+    if (pl && pl->len == 5)
+        CHECK(strstr(pl->child->s, "or choose to end the delay for up to 14,404 sats") != NULL);
+    /* and at R = r = 1 sat/vB: 1,651, where C_E is 0 */
+    t.tree_feerate = 1000;
+    e = write_cost_form(&doc, &w, &t, 1000, 0, GZ_TREE_LEAF_FORM_SOLO, 1);
+    CHECK(e && num(e, "at_end_date_sat") == 0 && num(e, "at_end_date_pinned_sat") == 1651);
+    pl = e ? gz_json_get(e, "plain") : NULL;
+    CHECK(pl && pl->child && strstr(pl->child->s, "or choose to end the delay for up to 1,651 sats") != NULL);
+    t1_4(&t);
+
+    /* A list row for a solo factory: the old object only, with 5.10a's figures. */
+    e = write_cost_form(&doc, &w, &t, 10000, 0, GZ_TREE_LEAF_FORM_SOLO, 0);
+    CHECK(e && num(e, "at_end_date_sat") == 2337 && num(e, "leave_alone_sat") == 5526 && !gz_json_get(e, "by_rate"));
+    /* An unknown form: null, nothing guessed. */
+    gz_jw_reset(&w);
+    gz_jw_obj(&w);
+    gzp_api_exit_cost_json(&w, &t, 10000, 0, 2, 1);
+    gz_jw_end_obj(&w);
+    CHECK(!w.err && strstr(w.buf, "\"exit_cost\":null") != NULL);
+
     /* No figure at all: null, as before. */
     t.n_shapes = 0;
     gz_jw_reset(&w);
     gz_jw_obj(&w);
-    gzp_api_exit_cost_json(&w, &t, 10000, 0, 1);
-    gzp_api_exit_cost_json(&w, NULL, 10000, 0, 1);
+    gzp_api_exit_cost_json(&w, &t, 10000, 0, GZ_TREE_LEAF_FORM_PAIR, 1);
+    gzp_api_exit_cost_json(&w, NULL, 10000, 0, GZ_TREE_LEAF_FORM_PAIR, 1);
+    gzp_api_exit_cost_json(&w, &t, 10000, 0, GZ_TREE_LEAF_FORM_SOLO, 1);
     gz_jw_end_obj(&w);
     CHECK(!w.err && strstr(w.buf, "\"exit_cost\":null") != NULL);
 

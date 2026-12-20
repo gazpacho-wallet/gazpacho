@@ -215,7 +215,7 @@ m/254315617'/net'
 pcs_seed = TH("gazpacho/chan-pcs", s3 ‖ funding_txid ‖ u32le(funding_vout))
 ```
 
-with `s3` the 32-byte secret key at `…/4'/epoch'/c'/3'` and the funding outpoint of `spec/channel.md` CN-1 (index 0 in 1.0.0). Both are known when `accept_channel` is built: the member rebuilds the tree before the channel opens inside the creation round. The tag is new, to be registered in `spec/PROTOCOL.md` 8.2 with the code. The seed is derived when needed and wiped after use, never stored.
+with `s3` the 32-byte secret key at `…/4'/epoch'/c'/3'` and the funding outpoint of `spec/channel.md` CN-1 (index 0 in the first milestone). Both are known when `accept_channel` is built: the member rebuilds the tree before the channel opens inside the creation round. The tag is new, to be registered in `spec/PROTOCOL.md` 8.2 with the code. The seed is derived when needed and wiped after use, never stored.
 
 **Why the funding outpoint is mixed in.** BOLT 3's per-commitment secret n revokes commitment n. If two of the member's channels shared a seed, revoking commitment n on one would hand the host the secret of commitment n on the other. If that is the member's current commitment there, the host could take the member's `to_local` by the revocation path as soon as the member published it. Mixing in the funding outpoint makes the seeds differ whenever the channels differ, even if c were reused after an undetected rollback, or across a lobby's attempts. The other basepoints may repeat across channels without loss: every key they make is tweaked by a per-commitment point (BOLT 3), and the revocation key combines the host's random points (CH-OP-3).
 

@@ -117,7 +117,7 @@ Short; each with options and a recommendation. Details are in the file named.
 
 When this was written (2026-12-10), `PLAN.md` called the current scope 1.0.0 and put much of this folder in 1.1.0 and "Later". The owner's view is that the real 1.0 is the full set.
 
-**Decided (owner, 2026-12-09 and again 2026-12-17):** 1.0 is the whole of SuperScalar; today's build is its **first milestone**; nothing is called 1.1. The owner's build order: payments, safe exits, renewal, then the receiving-room phase (JIT channels first, as a rare fallback every wallet and host supports, then shared leaves and sales); solo leaves are the first stage of 1.0, not a separate mode. `PLAN.md` ("What 1.0 is, and the build order"), `SLICES.md` and `DESIGN.md` now say so. The options below are kept as history; the milestones' own names (for example the 0.x numbers of option (a)) are not decided.
+**Decided (owner, 2026-12-09 and again 2026-12-17):** 1.0 is the whole of SuperScalar; today's build is its **first milestone**; nothing is called 1.1. The owner's build order: payments, safe exits, renewal, then the receiving-room phase (JIT channels first, as a rare fallback every wallet and host supports, then shared leaves and sales); solo leaves are the first stage of 1.0, not a separate mode. `PLAN.md` ("What 1.0 is, and the build order"), `SLICES.md` and `DESIGN.md` now say so. The options below are kept as history. The owner has since chosen option (a)'s name for the first milestone, 0.9 "Timeout tree"; the feature list, its status and its order are carried forward in `docs/ROADMAP-1.0.md`.
 
 | Option | Current scope | Full set |
 |---|---|---|

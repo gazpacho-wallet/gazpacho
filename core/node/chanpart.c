@@ -2379,6 +2379,18 @@ static gz_status_t cmd_pay_send(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *
         return result(out, cmd, 400, "bad_value");
     if ((gate = pay_gate(c, &k)) != NULL) return refused(out, cmd, gate);
     pay_env(c);
+#ifdef GZ_TEST_KINDS
+    if (c->cfg.test_final_cltv_short) {
+        /* SL2-E4 (R2-3), tests only: the payment's final expiry N blocks
+         * short of the payee's L8 (N = test_final_cltv_short - 1), whatever
+         * the invoice asks; 0 short is exactly L8. Same constants on every
+         * channel of this node (pay_chan), so the payer's are the payee's. */
+        const gz_pay_chan_t *pc = &p->pay.cfg.ch[slot_of(p, k)];
+        uint32_t l8 = gz_pay_final_delta(pc->n, pc->A, pc->B, pc->M), shortby = c->cfg.test_final_cltv_short - 1u;
+        if (shortby + GZ_PAY_PAD > l8) return result(out, cmd, 400, "bad_value");
+        inv.c = l8 - shortby - GZ_PAY_PAD;   /* h_out = tip + c + PAD (PM-6) = tip + L8 - N */
+    }
+#endif
     /* what the person confirmed is what is paid: the invoice's amount, and a
      * total no lower than what the payment takes */
     if (gz_pay_check(&p->pay, (uint32_t)slot_of(p, k), &inv, limit, &why, &amt) == GZ_PAY_OK &&

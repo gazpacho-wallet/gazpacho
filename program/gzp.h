@@ -146,6 +146,9 @@ typedef struct {
     int test_gate_failed;          /* every channel's factory fails the gate (CN-18): a member holding a balance freezes */
 
     int test_pay_refuse;           /* the payment engine's start refuses its record: a held engine (revlbb N1) */
+    int test_final_cltv_short;     /* member: payments go out N - 1 blocks short of the payee's L8 (0: off; SL2-E4) */
+    int test_kill_after_send_kind; /* exit once the M-th channel message of this kind has gone (0: off; SL2-E4) */
+    int test_kill_after_send_m;
     int test_sign_delay_ms;        /* ... reported this long after the hand-off */
     int test_ready_cap;            /* a member's ready built in this many bytes (an over-limit ready: K1) */
     int test_sign_tick_ms;         /* the signing engine's tick (0: its own, 1 s) */
