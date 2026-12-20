@@ -410,6 +410,28 @@ static int unhex(const char *s, size_t n, uint8_t *out)
     return 1;
 }
 
+/* The program's one BIP 86 key-path key pair (the signer boundary counts
+ * one use here, tools/signer-boundary-allowed.txt; the wallet port's report
+ * below comes through it too). Each pair made is reported to the secret scan
+ * (8.3, wallet_key): its secret key read from the pair's first 32 bytes, the
+ * layout of secp256k1's extrakeys module (secp256k1_keypair_save: the secret
+ * key, then the public key), so that no other secret-key call is needed. */
+static int bip86_pair(const secp256k1_context *ctx, const gzw_xprv *m, gzw_network net, uint32_t account,
+                      uint32_t change, uint32_t index, secp256k1_keypair *kp, gzw_bip86_output *o, gzw_reason *why)
+{
+    if (gzw_bip86_tweaked_keypair(ctx, m, net, account, change, index, kp, o, why) != 1) return 0;
+    GZP_SECRET("wallet_key", kp->data, 32);
+    return 1;
+}
+
+void gzp_test_report_wallet_key(const secp256k1_context *ctx, const gzw_xprv *m, gzw_network net, uint32_t account,
+                                uint32_t change, uint32_t index)
+{
+    secp256k1_keypair kp;
+    (void)bip86_pair(ctx, m, net, account, change, index, &kp, NULL, NULL);
+    gzw_wipe(&kp, sizeof kp);
+}
+
 int gzp_spend_make(const gzp_spend_in_t *in, uint8_t *out, size_t cap, size_t *out_len)
 {
     /* TXID:VOUT:AMOUNT:SCRIPT, the txid in display order, the script the coin pays (P2TR, 34 bytes). */
@@ -483,16 +505,9 @@ int gzp_spend_make(const gzp_spend_in_t *in, uint8_t *out, size_t cap, size_t *o
     sp.script_len = 34;
     memcpy(sp.script, script, 34);
     gzp_os_random(aux, sizeof aux);
-    int ok = gzw_bip86_tweaked_keypair(in->secp, &master, wn, 0, chg, idx, &kp, &o, &why) == 1 &&
+    int ok = bip86_pair(in->secp, &master, wn, 0, chg, idx, &kp, &o, &why) &&
              gzt_sign_keypath(in->secp, &tx, &sp, 0, &kp, aux) == GZT_OK &&
              gzt_tx_serialize(&tx, GZT_SER_WITNESS, raw, sizeof raw, &raw_len) == GZT_OK;
-#ifdef GZP_TEST_BUILD
-    {
-        uint8_t ks[32];
-        if (ok && secp256k1_keypair_sec(in->secp, ks, &kp)) GZP_SECRET("wallet_key", ks, 32);
-        OPENSSL_cleanse(ks, sizeof ks);
-    }
-#endif
     gzw_wipe(&kp, sizeof kp);
     gzw_wipe(&master, sizeof master);
     if (!ok) {

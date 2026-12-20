@@ -10,7 +10,6 @@
 
 #include <openssl/crypto.h>
 #include <openssl/sha.h>
-#include <secp256k1_extrakeys.h>
 
 #include "gazpacho/chain.h"
 #include "gazpacho/tree.h"
@@ -19,6 +18,7 @@
 #include "gazpacho/chain_http.h"
 #endif
 #include "gzp.h"
+#include "sweep.h"
 
 /* The next change index, the lowest never handed out: the kept mark moves
  * past it first, so a crash between this and the address's use never hands
@@ -110,16 +110,8 @@ static void report_plan_keys(gzp_wport_t *w, const gzw_xprv *m, const gzt_fundin
 {
     gzw_network knet;
     if (gzt_network_to_keys(f->priv_net, &knet)) return;
-    for (uint32_t i = 0; i < f->priv_tx.n_in; i++) {
-        secp256k1_keypair kp;
-        uint8_t sec[32];
-        if (gzw_bip86_tweaked_keypair(w->secp, m, knet, f->priv_account, f->priv_key_change[i],
-                                      f->priv_key_index[i], &kp, NULL, NULL) == 1 &&
-            secp256k1_keypair_sec(w->secp, sec, &kp))
-            GZP_SECRET("wallet_key", sec, 32);
-        OPENSSL_cleanse(sec, sizeof sec);
-        gzw_wipe(&kp, sizeof kp);
-    }
+    for (uint32_t i = 0; i < f->priv_tx.n_in; i++)
+        gzp_test_report_wallet_key(w->secp, m, knet, f->priv_account, f->priv_key_change[i], f->priv_key_index[i]);
 }
 #define REPORT_PLAN_KEYS(w, m, f) report_plan_keys((w), (m), (f))
 #else

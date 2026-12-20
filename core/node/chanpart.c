@@ -1528,6 +1528,11 @@ static int paid_slot(const chp_t *p, const chp_chan_t *k)
 /* A payment secret (a preimage, a payment_secret, an onion's session key):
  * the random port's draw mixed with this run's incarnation and a counter,
  * so that a port repeating after a restore (ports.h) repeats no secret. */
+/* A secret this part made, for the secret scan (ports.h, gz_secret_port_t;
+ * spec/diagnostics.md 8.3): only the program's test build sets the port. */
+#define GZ_NODE_SECRET(c, kind, p, n) \
+    do { if ((c)->ports.secret.note) (c)->ports.secret.note((c)->ports.secret.ctx, (kind), (p), (n)); } while (0)
+
 static int pay_secret(void *ctx, uint8_t *out, size_t len)
 {
     gz_node_t *c = ctx;
@@ -1546,6 +1551,7 @@ static int pay_secret(void *ctx, uint8_t *out, size_t len)
     }
     wipe(buf, sizeof buf);
     wipe(h, sizeof h);
+    GZ_NODE_SECRET(c, "payment_secret", out, len);   /* every draw: preimage, payment_secret, session key, ids */
     return 0;
 }
 

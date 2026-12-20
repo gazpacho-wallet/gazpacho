@@ -24,7 +24,8 @@ sure the report is complete, from the source:
     sources outside the upstream SuperScalar library (if it appears, the
     kind is now made and needs reporting).
  5. Every reported kind has a scenario (scan: program_diag_secrets must see
-    it; complete: program_diag_complete must see it; none: no scan runs the
+    it; complete: program_diag_complete must see it; pay:
+   program_diag_secrets_pay must see it; none: no scan runs the
     code, with the reason).
 
 --self-test runs the checks on made-up sources and requires each failure.
@@ -51,7 +52,8 @@ PRIMITIVES = [
 ]
 PRIM_RE = re.compile(r"(?<![\w.>])(" + "|".join(PRIMITIVES) + r")\s*\(")
 PRIM_RE_MEMBER = re.compile(r"((?:->|\.)(?:kdf|fill))\s*\(")
-REPORT_RE = re.compile(r"\b(GZP_SECRET|GZP_SECRET_STR|GZ_SC_SECRET|GZ_NET_SECRET|GZ_API_SECRET|GZ_SIGN_SECRET)"
+REPORT_RE = re.compile(r"\b(GZP_SECRET|GZP_SECRET_STR|GZ_SC_SECRET|GZ_NET_SECRET|GZ_API_SECRET|GZ_SIGN_SECRET|"
+                       r"GZ_NODE_SECRET)"
                        r"\s*\(\s*(?:[^,()]+,\s*)?\"([a-z0-9_]+)\"")
 FUNC_RE = re.compile(r"^(?!typedef|static\s+const\b|extern\b|return\b|#|\s)[A-Za-z_][\w\s\*]*?\b(\w+)\s*\(")
 
@@ -139,8 +141,8 @@ def parse_kinds(text):
         if not line or line.startswith("#"):
             continue
         parts = line.split(None, 2)
-        if len(parts) < 3 or parts[1] not in ("scan", "complete", "none", "absent"):
-            errs.append("secret-kinds.txt:%d: want 'kind scan|complete|none|absent text'" % no)
+        if len(parts) < 3 or parts[1] not in ("scan", "complete", "pay", "none", "absent"):
+            errs.append("secret-kinds.txt:%d: want 'kind scan|complete|pay|none|absent text'" % no)
             continue
         kind, scen, rest = parts
         guard = None

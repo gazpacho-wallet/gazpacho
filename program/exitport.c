@@ -13,8 +13,8 @@
 static void ep_random(void *ctx, gz_random_purpose_t purpose, uint8_t *out, size_t len)
 {
     (void)ctx;
-    (void)purpose;
     gzp_os_random(out, len);
+    if (purpose == GZ_RANDOM_SECRET) GZP_SECRET("random_secret", out, len); /* the exit signer's draws (8.3), test build */
 }
 
 static void ep_slot(gz_sg_slot_t *s, const gz_node_exit_key_t *k)
