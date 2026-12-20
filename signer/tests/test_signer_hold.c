@@ -1035,6 +1035,465 @@ static void two_lobbies(void)
     prop_free(&P2);
 }
 
+/* ---- the solo tree (solo-3; SOLO-TREE.md 6, RS-6; channel.md CN-1a, CN-1b) ----
+ *
+ * A solo-tree proposal is built here by hand from core/tree's solo builder:
+ * no host proposes record 54 before the switch (solo-6), so there is no
+ * host builder to call. The same fields as gz_tree_d2_propose, with record
+ * 54 = 1 and no record 52 (gz_tree_solo_records). */
+
+#define E_SOLO (TIP + 300u)
+#define CHAN_SOLO 100253u        /* c = 100,000 + P(R), every channel output of T1-4's solo tree */
+#define FUNDING_SOLO 401783u     /* R_S(root) of T1-4 (SOLO-X) */
+
+static void prop_build_solo(prop_t *P, const terms_t *t, const uint8_t host_f[33], const uint8_t host_c[33],
+                            const uint8_t (*mf)[33], const uint8_t (*mc)[33], const uint8_t (*scr)[34], const char *fund,
+                            const char *rid)
+{
+    gz_tree_params_t prm;
+    gz_tree_build_in_t bi;
+    uint8_t keys[NM][33], internal[32], q[32], prev[32], txid[32], sh[32];
+    size_t i = 0, k, len;
+    if (!P->tree && !(P->tree = calloc(1, sizeof *P->tree))) abort();
+    if (!P->pay && !(P->pay = calloc(1, sizeof *P->pay))) abort();
+    memset(&P->p, 0, sizeof P->p);
+    memcpy(P->parts[0].factory_key, host_f, 33);
+    memcpy(P->parts[0].contribution_key, host_c, 33);
+    for (k = 0; k < NM; k++) {
+        memcpy(P->parts[k + 1].factory_key, mf[k], 33);
+        memcpy(P->parts[k + 1].contribution_key, mc[k], 33);
+        memcpy(keys[k], mf[k], 33);
+        memcpy(P->scripts[k], scr[k], 34);   /* each member's record-64 script: its wallet's at PIDX */
+    }
+    CHECK(gz_tree_params_solo(&t->o, NM, &prm) == GZ_TREE_P_OK);
+    CHECK(prm.funding_amount == FUNDING_SOLO && prm.capacity == CHAN_SOLO);
+    if (!CR.agg_tweak(CR.ctx, host_f, (const uint8_t(*)[33])keys, NM, NULL, internal, q)) abort();
+    P->p.funding_script[0] = 0x51;
+    P->p.funding_script[1] = 0x20;
+    memcpy(P->p.funding_script + 2, q, 32);
+    P->p.funding_script_len = 34;
+    label32(fund, prev);
+    P->ftx[i++] = 2; P->ftx[i++] = 0; P->ftx[i++] = 0; P->ftx[i++] = 0;
+    P->ftx[i++] = 1;
+    memcpy(P->ftx + i, prev, 32); i += 32;
+    memset(P->ftx + i, 0, 4); i += 4;
+    P->ftx[i++] = 0;
+    memset(P->ftx + i, 0xfd, 1); memset(P->ftx + i + 1, 0xff, 3); i += 4;
+    P->ftx[i++] = 1;
+    le64(P->ftx + i, prm.funding_amount); i += 8;
+    P->ftx[i++] = 34;
+    memcpy(P->ftx + i, P->p.funding_script, 34); i += 34;
+    memset(P->ftx + i, 0, 4); i += 4;
+    P->ftx_len = i;
+    sha256d(P->ftx, i, P->p.funding_txid);
+    P->p.funding_tx = P->ftx;
+    P->p.funding_tx_len = i;
+    P->p.funding_vout = 0;
+    P->p.funding_amount = prm.funding_amount;
+    P->p.purpose = 1;
+    P->p.terms_version = t->c.version;
+    memcpy(P->p.terms_digest, t->cd, 32);
+    P->p.participants = P->parts;
+    P->p.n_participants = NM + 1;
+    P->p.nonces_due_ms = 30000;
+    P->p.sigs_due_ms = 30000;
+    P->p.lstock_delay = GZ_TREE_LSTOCK_DEFAULT;   /* D-solospec-5 */
+    P->p.end_height = E_SOLO;
+    P->p.tree_anchors = 1;
+    P->p.tree_feerate = t->o.tree_feerate;
+    P->p.fixed_levels = prm.D;
+    P->p.k = 1;
+    P->p.layer_step = GZ_TREE_SLICE1_STEP;
+    P->p.layer_states = GZ_TREE_SLICE1_STATES;
+    P->p.payout_scripts = (const uint8_t(*)[34])P->scripts;
+    P->p.n_payout_scripts = NM;
+    P->p.has_leaf_form = 1;                       /* record 54 = 1, no 52, no 56 */
+    P->p.leaf_form = GZ_TREE_LEAF_FORM_SOLO;
+    CHECK(gz_tree_solo_records(&P->p) == GZ_CHK_OK);
+    memset(&bi, 0, sizeof bi);
+    bi.profile = GZ_TREE_PROFILE_D2;
+    bi.levels = prm.levels;
+    bi.n_levels = prm.n_levels;
+    bi.fixed_levels = P->p.fixed_levels;
+    bi.n_members = NM;
+    bi.host_key = host_f;
+    bi.member_keys = (const uint8_t(*)[33])keys;
+    bi.end_height = E_SOLO;
+    bi.tree_feerate = P->p.tree_feerate;
+    bi.lstock_csv = P->p.lstock_delay;
+    memcpy(bi.funding_txid, P->p.funding_txid, 32);
+    bi.funding_amount = P->p.funding_amount;
+    memcpy(bi.funding_script, P->p.funding_script, 34);
+    bi.spare_rule = GZ_TREE_SPARE_RULE_0;
+    bi.capacity = prm.capacity;
+    bi.leaf_form = GZ_TREE_LEAF_FORM_SOLO;
+    CHECK(gz_tree_build(&bi, &CR, P->tree) == GZ_TREE_B_OK && P->tree->leaf_form == GZ_TREE_LEAF_FORM_SOLO);
+    CHECK(gz_tree_payouts(P->tree, E_SOLO, P->p.tree_feerate, P->pay) == GZ_PAYOUT_OK);
+    CHECK(gz_payout_tx(P->pay, &P->pay->p[0], (const uint8_t(*)[34])P->scripts, P->buf, sizeof P->buf, &len, txid, sh) ==
+          GZ_PAYOUT_OK);
+    P->p.distribution_len = gz_tree_record44(P->buf, len, P->rec44, sizeof P->rec44);
+    CHECK(P->p.distribution_len > 0);
+    P->p.distribution = P->rec44;
+    P->p.has_distribution = 1;
+    P->p.n_tiers = 1;
+    P->p.tier_sizes[0] = (uint32_t)P->tree->n_nodes + P->pay->n;
+    for (k = 0; k < P->pay->n && k < GZ_SIGN_MAX_ITEMS; k++)
+        CHECK(gz_payout_tx(P->pay, &P->pay->p[k], (const uint8_t(*)[34])P->scripts, P->buf, sizeof P->buf, &len,
+                           P->payout_txid[k], sh) == GZ_PAYOUT_OK);
+    label32(rid, P->host_random);
+    prop_rid(P, t);
+}
+
+/* Bind member m's (from 0) channel of the solo tree `t` on `p`: the node
+ * hands its last tree transaction's bytes, no kickoff. */
+static gz_sg_err_t bind_solo(party_t *p, uint32_t c, const uint8_t other[33], const gz_tree_t *t, uint32_t m,
+                             uint32_t member, gz_sg_ch_t *h, uint8_t txid[32], uint64_t *amount)
+{
+    gz_sg_ch_bind_t b;
+    const gz_tree_node_t *n = &t->node[t->leaf_state[m]];
+    gz_sg_err_t e;
+    memset(&b, 0, sizeof b);
+    b.c = c;
+    memcpy(b.other_factory, other, 33);
+    b.leaf = n->tx;
+    b.leaf_len = n->tx_len;
+    b.incarnation = 1;
+    b.own_completed = b.other_signed = GZ_SG_CH_NONE;
+    b.member = member;
+    *h = 0;
+    e = gz_sg_ch_index(p->sg, &p->slot, c);
+    if (e != GZ_SG_OK) return e;
+    return gz_sg_ch_bind(p->sg, &p->slot, &b, h, txid, amount);
+}
+
+#if GZ_SG_SOLO_HOLD
+static const sg_ch_t *chan_of(const party_t *p, gz_sg_ch_t h)
+{
+    if (h == 0 || h > GZ_SG_CH_MAX) abort();   /* a bind the test expected to succeed did not */
+    return &p->sg->chans[h - 1];
+}
+
+/* Channel state 0 of the bound channel (host side `hp`/`hh`, member side
+ * `mp`/`mh`): both basepoints from the signers, the member's point 0, the
+ * host's first point, the factory's leaf form `form`. */
+static void chan_state(gz_ch_state_t *st, party_t *hp, gz_sg_ch_t hh, uint32_t hc, party_t *mp, gz_sg_ch_t mh,
+                       uint32_t mc, uint8_t form)
+{
+    const sg_ch_t *k = chan_of(mp, mh);
+    uint8_t hsec[32];
+    memset(st, 0, sizeof *st);
+    memcpy(st->funding_txid, k->funding_txid, 32);
+    st->funding_vout = k->funding_vout;
+    st->funding_amount = k->amount;
+    st->payout_reserve = 253;
+    st->W = st->W_host = 144;
+    CHECK(gz_sg_ch_basepoints(hp->sg, hp->slot.scope, hc, &st->host) == GZ_SG_OK);
+    CHECK(gz_sg_ch_basepoints(mp->sg, mp->slot.scope, mc, &st->member) == GZ_SG_OK);
+    memcpy(st->member_K, st->member.delayed, 33);   /* a stand-in: only a valid key matters here */
+    CHECK(gz_sg_ch_point(mp->sg, mh, 0, st->pcp_member) == GZ_SG_OK);
+    CHECK(gz_sg_ch_host_secret(hp->sg, hsec, st->pcp_host) == GZ_SG_OK);
+    st->commit_feerate = 100;
+    st->penalty_rate = 10000;
+    st->leaf_form = form;
+    (void)hh;
+}
+
+/* The member's commitment 0 of `st`: refused by both signers with the other
+ * leaf form (nothing signed, no nonce used, no number taken), then signed
+ * and completed with its own; the signature spends the bound outpoint and
+ * the commitment's input carries `seq`. */
+static void member_commit_by_form(party_t *hp, gz_sg_ch_t hh, party_t *mp, gz_sg_ch_t mh, gz_ch_state_t *st, uint8_t wrong,
+                                  uint32_t seq)
+{
+    static gz_ch_commit_t cm;
+    gz_sg_ch_signed_t s;
+    gz_ch_out_t spent;
+    secp256k1_xonly_pubkey q;
+    uint8_t vn[66], sig[64], txid[32], msg[32], zero[64];
+    uint8_t right = st->leaf_form;
+    const sg_ch_t *hk = chan_of(hp, hh), *mk = chan_of(mp, mh);
+    memset(zero, 0, sizeof zero);
+    CHECK(gz_sg_ch_vnonce(mp->sg, mh, 0, vn) == GZ_SG_OK);
+    st->leaf_form = wrong;
+    CHECK(gz_sg_ch_sign_other(hp->sg, hh, st, 0, vn, &s) == GZ_SG_E_OUTPOINT && memcmp(s.psig, zero, 64) == 0);
+    CHECK(hk->other_n == GZ_SG_CH_NONE);
+    st->leaf_form = right;
+    CHECK(gz_sg_ch_sign_other(hp->sg, hh, st, 0, vn, &s) == GZ_SG_OK);
+    st->leaf_form = wrong;
+    CHECK(gz_sg_ch_complete(mp->sg, mh, st, 0, s.psig, sig, txid) == GZ_SG_E_OUTPOINT && memcmp(sig, zero, 64) == 0);
+    CHECK(mk->own_done == GZ_SG_CH_NONE && mk->vn[0].used);   /* the nonce kept */
+    st->leaf_form = right;
+    CHECK(gz_sg_ch_complete(mp->sg, mh, st, 0, s.psig, sig, txid) == GZ_SG_OK && mk->own_done == 0);
+    /* the bytes: the member's commitment spends the bound outpoint with `seq`, signed by the channel key */
+    CHECK(gz_ch_build_commitment(ctx, st, GZ_CH_SIDE_MEMBER, &cm) == GZ_CH_OK);
+    CHECK(memcmp(cm.txid, txid, 32) == 0 && memcmp(cm.txid, s.txid, 32) == 0);
+    CHECK(cm.tx.in[0].sequence == seq && cm.tx.in[0].vout == mk->funding_vout &&
+          memcmp(cm.tx.in[0].txid, mk->funding_txid, 32) == 0);
+    memset(&spent, 0, sizeof spent);
+    spent.value = mk->amount;
+    spent.len = 34;
+    memcpy(spent.script, mk->spk, 34);
+    CHECK(gz_ch_sighash(&cm.tx, &spent, 0, 0x00, NULL, msg) == GZ_CH_OK);
+    CHECK(secp256k1_xonly_pubkey_parse(ctx, &q, mk->spk + 2) && secp256k1_schnorrsig_verify(ctx, sig, msg, 32, &q));
+    /* the same commitment with the other leaf form's nSequence is another transaction: the signature does not spend it */
+    st->leaf_form = wrong;
+    CHECK(gz_ch_build_commitment(ctx, st, GZ_CH_SIDE_MEMBER, &cm) == GZ_CH_OK && memcmp(cm.txid, txid, 32) != 0);
+    CHECK(gz_ch_sighash(&cm.tx, &spent, 0, 0x00, NULL, msg) == GZ_CH_OK && !secp256k1_schnorrsig_verify(ctx, sig, msg, 32, &q));
+    st->leaf_form = right;
+}
+
+/* RS-6 (SOLO-TREE.md 6, solo-3): one wallet (a host signer and a member
+ * signer) holds a rule-1 factory (lobby A, the world's PA) and a solo factory
+ * (lobby S). The member's commitment is signed with nSequence 0xFFFFFFFE in
+ * the first and 1 in the second, and each is refused with the other value,
+ * nothing signed. The solo channel's funding outpoint is (the member's last
+ * tree transaction, its output) and its amount exactly c, from the held tree
+ * (CN-1a); the host binds every member's channel, two to a transaction. */
+static void rs6(void)
+{
+    party_t h0, m0;
+    terms_t TS;
+    prop_t PS;
+    gz_sg_slot_t ha, hs, ma, ms;
+    uint8_t mf[NM][33], mc[NM][33], scr[NM][34], txid[32], ntxid[32], hfa[33], mfa[33], pt[33], want[33];
+    gz_sg_ch_t hca, hcs, mca, mcs, hx[NM];
+    gz_ch_state_t st;
+    uint32_t vout;
+    uint64_t a = 0, amount;
+    const sg_hold_t *k;
+    memset(&PS, 0, sizeof PS);
+    member_keys(mf, mc);
+    party_init(&h0, GZ_SG_ROLE_HOST, "host");
+    party_init(&m0, GZ_SG_ROLE_MEMBER, "member 0");
+    /* lobby A, the rule-1 factory */
+    party_slot(&h0, TA.od, 0);
+    party_slot(&m0, TA.od, 1);
+    ha = h0.slot;
+    ma = m0.slot;
+    memcpy(hfa, h0.factory, 33);
+    memcpy(mfa, m0.factory, 33);
+    CHECK(hold(&h0, &TA, &PA, NULL) == GZ_SG_OK && hold(&m0, &TA, &PA, NULL) == GZ_SG_OK);
+    CHECK(held(&m0)->leaf_form == GZ_TREE_LEAF_FORM_PAIR);
+    /* lobby S, the solo factory: the same signers, each at another key index of its own */
+    terms_make(&TS, HPUB, 2, "lobby S", &HKP, 1);
+    party_slot(&h0, TS.od, 2);
+    party_slot(&m0, TS.od, 3);
+    hs = h0.slot;
+    ms = m0.slot;
+    /* m0 sits second in lobby S, so its channel is output 1 of N.0: every index below is a real one */
+    memcpy(mf[0], M[1].factory, 33);
+    memcpy(mc[0], M[1].contribution, 33);
+    memcpy(mf[1], m0.factory, 33);
+    memcpy(mc[1], m0.contribution, 33);
+    memcpy(scr[0], PSCR[1], 34);
+    memcpy(scr[1], PSCR[0], 34);   /* m0's wallet script, at its position */
+    memcpy(scr[2], PSCR[2], 34);
+    memcpy(scr[3], PSCR[3], 34);
+    prop_build_solo(&PS, &TS, h0.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc,
+                    (const uint8_t(*)[34])scr, "funding S", "S1");
+    prop_sign_host(&PS, &TS, &h0);
+    /* refused first, nothing held: record 32 not the default delay; record 44 not the rebuild's distribution */
+    {
+        prop_t B;
+        memset(&B, 0, sizeof B);
+        prop_build_solo(&B, &TS, h0.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc,
+                        (const uint8_t(*)[34])scr, "funding S", "S1");
+        B.p.lstock_delay = 100;
+        prop_sign_host(&B, &TS, &h0);
+        CHECK(hold(&m0, &TS, &B, NULL) == GZ_SG_E_HOLD && held(&m0) == NULL);
+        CHECK(hold(&h0, &TS, &B, NULL) == GZ_SG_E_HOLD && held(&h0) == NULL);
+        B.p.lstock_delay = GZ_TREE_LSTOCK_DEFAULT;
+        B.rec44[4] ^= 1;   /* the first output's amount, after the lock time */
+        prop_sign_host(&B, &TS, &h0);
+        CHECK(hold(&m0, &TS, &B, NULL) == GZ_SG_E_HOLD && held(&m0) == NULL);
+        B.rec44[4] ^= 1;
+        /* record 2 not the round_id of the solo tree it names (TH-1): the recompute refuses it on both roles */
+        {
+            uint8_t rid[32];
+            memcpy(rid, B.round_id, 32);
+            memcpy(B.round_id, PA.round_id, 32);
+            prop_sign_host(&B, &TS, &h0);
+            CHECK(hold(&m0, &TS, &B, PA.round_id) == GZ_SG_E_HOLD && held(&m0) == NULL);
+            CHECK(hold(&h0, &TS, &B, PA.round_id) == GZ_SG_E_HOLD && held(&h0) == NULL);
+            memcpy(B.round_id, rid, 32);
+        }
+        prop_sign_host(&B, &TS, &h0);
+        CHECK(hold(&m0, &TS, &B, NULL) == GZ_SG_OK && held(&m0) != NULL);   /* the same proposal, unchanged: held */
+        prop_free(&B);
+    }
+    CHECK(hold(&h0, &TS, &PS, NULL) == GZ_SG_OK && hold(&m0, &TS, &PS, NULL) == GZ_SG_OK);
+    /* the hold: leaf form 1 from record 54; per member its channel's outpoint and amount (CN-1a) */
+    k = held(&m0);
+    CHECK(k != NULL && k->leaf_form == GZ_TREE_LEAF_FORM_SOLO && k->own == 2 && k->n_members == NM &&
+          k->n_nodes == 3 && k->n_payouts == 7);
+    for (uint32_t m = 0; m < NM; m++) {
+        static const uint8_t zero[32];
+        CHECK(gz_tree_solo_channel(PS.tree, m, ntxid, &vout, &amount) == 1 && amount == CHAN_SOLO);
+        CHECK(memcmp(k->leaf[m], ntxid, 32) == 0 && k->chan_vout[m] == vout && vout == m % 2 &&
+              memcmp(k->leaf[m], PS.tree->node[1 + m / 2].txid, 32) == 0 && memcmp(k->kickoff[m], zero, 32) == 0);
+    }
+    CHECK(memcmp(held(&h0)->leaf[3], PS.tree->node[2].txid, 32) == 0 && held(&h0)->chan_vout[3] == 1);
+
+    /* the binds: m0's two channels in its two factories; the host's of m0 in both */
+    m0.slot = ma;
+    CHECK(bind_on(&m0, 1, hfa, PA.tree, 0, 0, NULL, 0, &mca, txid, &a) == GZ_SG_OK && a == CHAN_T1D2);
+    h0.slot = ha;
+    CHECK(bind_on(&h0, 1, mfa, PA.tree, 0, 1, NULL, 0, &hca, txid, &a) == GZ_SG_OK);
+    CHECK(chan_of(&m0, mca)->funding_vout == 0 && chan_of(&m0, mca)->member_seq == GZ_CH_SEQ_MEMBER_PAIR);
+    m0.slot = ms;
+    /* a member's bind names no position (the field is the host's): m0 naming position 1, whose channel shares
+     * N.0 with its own, still binds its own channel, output 1 */
+    CHECK(bind_solo(&m0, 2, h0.factory, PS.tree, 1, 1, &mcs, txid, &a) == GZ_SG_OK);
+    CHECK(memcmp(txid, PS.tree->node[1].txid, 32) == 0 && a == CHAN_SOLO);
+    CHECK(chan_of(&m0, mcs)->funding_vout == 1 && chan_of(&m0, mcs)->member_seq == GZ_CH_SEQ_MEMBER_SOLO);
+    /* keys.md 12.3: the per-commitment secrets are seeded by the funding outpoint, its real index included */
+    CHECK(gz_sg_ch_point(m0.sg, mcs, 0, pt) == GZ_SG_OK);
+    CHECK(gz_sg_ch_member_point(m0.sg, ms.scope, 2, PS.tree->node[1].txid, 1, 0, want) == GZ_SG_OK &&
+          memcmp(pt, want, 33) == 0);
+    CHECK(gz_sg_ch_member_point(m0.sg, ms.scope, 2, PS.tree->node[1].txid, 0, 0, want) == GZ_SG_OK &&
+          memcmp(pt, want, 33) != 0);
+    h0.slot = hs;
+    /* the host's bind of m0's channel refused: m0 named with another member's key, or at no member's position */
+    CHECK(bind_solo(&h0, 40, mf[0], PS.tree, 1, 2, &hcs, txid, &a) == GZ_SG_E_HOLD && hcs == 0);
+    CHECK(bind_solo(&h0, 41, m0.factory, PS.tree, 1, 0, &hcs, txid, &a) == GZ_SG_E_HOLD && hcs == 0);
+    CHECK(bind_solo(&h0, 42, m0.factory, PS.tree, 1, NM + 1, &hcs, txid, &a) == GZ_SG_E_HOLD && hcs == 0);
+    /* and at no position with the key and transaction of the nearest member's channel (the first's, the last's) */
+    CHECK(bind_solo(&h0, 43, mf[0], PS.tree, 0, 0, &hcs, txid, &a) == GZ_SG_E_HOLD && hcs == 0);
+    CHECK(bind_solo(&h0, 44, mf[NM - 1], PS.tree, NM - 1, NM + 1, &hcs, txid, &a) == GZ_SG_E_HOLD && hcs == 0);
+    CHECK(bind_solo(&h0, 2, m0.factory, PS.tree, 1, 2, &hcs, txid, &a) == GZ_SG_OK && a == CHAN_SOLO);
+    CHECK(chan_of(&h0, hcs)->member_seq == GZ_CH_SEQ_MEMBER_SOLO && chan_of(&h0, hcs)->funding_vout == 1);
+    /* the host binds the other three members' channels: m1's shares N.0 with m0's, at output 0 */
+    for (uint32_t m = 0; m < NM; m++) {
+        if (m == 1) continue;
+        CHECK(bind_solo(&h0, 3 + m, mf[m], PS.tree, m, m + 1, &hx[m], txid, &a) == GZ_SG_OK && a == CHAN_SOLO);
+        CHECK(memcmp(txid, PS.tree->node[1 + m / 2].txid, 32) == 0 && chan_of(&h0, hx[m])->funding_vout == m % 2);
+    }
+    /* a solo bind refused: the wrong transaction (the root), another member's, a kickoff handed with it, the output's
+     * value changed, no hold */
+    {
+        gz_sg_ch_bind_t b;
+        gz_sg_ch_t x;
+        uint8_t bad[GZ_TREE_MAX_TX];
+        const gz_tree_node_t *n1 = &PS.tree->node[1];
+        CHECK(bind_solo(&m0, 30, h0.factory, PS.tree, 2, 0, &x, txid, &a) == GZ_SG_E_HOLD && x == 0);   /* N.1 */
+        memset(&b, 0, sizeof b);
+        b.c = 31;
+        memcpy(b.other_factory, h0.factory, 33);
+        b.leaf = PS.tree->node[0].tx;
+        b.leaf_len = PS.tree->node[0].tx_len;
+        b.own_completed = b.other_signed = GZ_SG_CH_NONE;
+        CHECK(gz_sg_ch_index(m0.sg, &m0.slot, 31) == GZ_SG_OK);
+        CHECK(gz_sg_ch_bind(m0.sg, &m0.slot, &b, &x, txid, &a) == GZ_SG_E_HOLD && x == 0);   /* the root, not N.0 */
+        b.leaf = n1->tx;
+        b.leaf_len = n1->tx_len;
+        b.kickoff = PS.tree->node[0].tx;
+        b.kickoff_len = PS.tree->node[0].tx_len;
+        CHECK(gz_sg_ch_bind(m0.sg, &m0.slot, &b, &x, txid, &a) == GZ_SG_E_ARG && x == 0);    /* a solo channel has none */
+        b.kickoff = NULL;
+        b.kickoff_len = 0;
+        memcpy(bad, n1->tx, n1->tx_len);
+        bad[5 + 32 + 4 + 1 + 4 + 1] ^= 1;   /* output 0's value: its txid moves, so it is not the held transaction */
+        b.leaf = bad;
+        CHECK(gz_sg_ch_bind(m0.sg, &m0.slot, &b, &x, txid, &a) == GZ_SG_E_HOLD && x == 0);
+        b.leaf = n1->tx;
+        b.c = 2;   /* already bound to m0's solo channel */
+        CHECK(gz_sg_ch_bind(m0.sg, &m0.slot, &b, &x, txid, &a) == GZ_SG_E_SLOT && x == 0);
+    }
+
+    /* RS-6: the rule-1 factory's member commitment at 0xFFFFFFFE, the solo factory's at 1, each refused with the other */
+    h0.slot = ha;
+    m0.slot = ma;
+    chan_state(&st, &h0, hca, 1, &m0, mca, 1, GZ_CH_LEAF_FORM_PAIR);
+    member_commit_by_form(&h0, hca, &m0, mca, &st, GZ_CH_LEAF_FORM_SOLO, 0xFFFFFFFEu);
+    h0.slot = hs;
+    m0.slot = ms;
+    chan_state(&st, &h0, hcs, 2, &m0, mcs, 2, GZ_CH_LEAF_FORM_SOLO);
+    CHECK(st.funding_vout == 1 && st.funding_amount == CHAN_SOLO && memcmp(st.funding_txid, PS.tree->node[1].txid, 32) == 0);
+    member_commit_by_form(&h0, hcs, &m0, mcs, &st, GZ_CH_LEAF_FORM_PAIR, 1u);
+    /* the member's own children of that commitment, from its own point at the real outpoint */
+    {
+        gz_sg_ch_own_t own;
+        CHECK(gz_sg_ch_sign_own(m0.sg, mcs, &st, 0, NULL, 0, &own) == GZ_SG_OK);
+    }
+    /* a value no factory has, and the solo outpoint's index changed: refused too, nothing signed */
+    {
+        gz_sg_ch_signed_t s;
+        uint8_t vn[66];
+        CHECK(gz_sg_ch_vnonce(m0.sg, mcs, 1, vn) == GZ_SG_OK);
+        st.leaf_form = 2;
+        CHECK(gz_sg_ch_sign_other(h0.sg, hcs, &st, 1, vn, &s) == GZ_SG_E_OUTPOINT);
+        st.leaf_form = GZ_CH_LEAF_FORM_SOLO;
+        st.funding_vout = 0;   /* m1's channel output on the same transaction */
+        CHECK(gz_sg_ch_sign_other(h0.sg, hcs, &st, 1, vn, &s) == GZ_SG_E_OUTPOINT);
+        st.funding_vout = 1;
+        CHECK(chan_of(&h0, hcs)->other_n == 0);
+        /* commitment 1 at the right form and outpoint; then the member's secret for 0 revokes commitment 0 and is
+         * the secret of point 0 from the outpoint-seeded chain */
+        {
+            secp256k1_pubkey pk;
+            uint8_t sec[32], ser[33], sig[64];
+            size_t sl = 33;
+            CHECK(gz_sg_ch_point(m0.sg, mcs, 1, st.pcp_member) == GZ_SG_OK);
+            CHECK(gz_sg_ch_sign_other(h0.sg, hcs, &st, 1, vn, &s) == GZ_SG_OK);
+            CHECK(gz_sg_ch_complete(m0.sg, mcs, &st, 1, s.psig, sig, txid) == GZ_SG_OK);
+            CHECK(gz_sg_ch_member_secret(m0.sg, mcs, 0, sec) == GZ_SG_OK);
+            CHECK(secp256k1_ec_pubkey_create(ctx, &pk, sec) &&
+                  secp256k1_ec_pubkey_serialize(ctx, ser, &sl, &pk, SECP256K1_EC_COMPRESSED) && memcmp(ser, pt, 33) == 0);
+            CHECK(gz_sg_ch_point(m0.sg, mcs, 0, st.pcp_member) == GZ_SG_OK);   /* back to state 0 for the host's */
+        }
+    }
+    /* the host's commitment of the solo channel: nSequence 1, as on every factory */
+    {
+        static gz_ch_commit_t hc;
+        gz_sg_ch_signed_t s;
+        uint8_t vn[66], sig[64];
+        CHECK(gz_sg_ch_vnonce(h0.sg, hcs, 0, vn) == GZ_SG_OK);
+        st.leaf_form = GZ_CH_LEAF_FORM_PAIR;
+        CHECK(gz_sg_ch_sign_other(m0.sg, mcs, &st, 0, vn, &s) == GZ_SG_E_OUTPOINT);
+        st.leaf_form = GZ_CH_LEAF_FORM_SOLO;
+        CHECK(gz_sg_ch_sign_other(m0.sg, mcs, &st, 0, vn, &s) == GZ_SG_OK);
+        CHECK(gz_sg_ch_complete(h0.sg, hcs, &st, 0, s.psig, sig, txid) == GZ_SG_OK);
+        CHECK(gz_ch_build_commitment(ctx, &st, GZ_CH_SIDE_HOST, &hc) == GZ_CH_OK && hc.tx.in[0].sequence == 1u &&
+              memcmp(hc.txid, txid, 32) == 0);
+    }
+    party_free(&h0);
+    party_free(&m0);
+    prop_free(&PS);
+}
+#else
+/* The order rule (SOLO-TREE.md 6): built as the product is, no build before
+ * the exit piece (solo-4, GZ_TREE_BUILDER_VERSION_MAX 3) holds a solo
+ * factory: the hold is refused and leaves nothing, so nothing binds; the
+ * rule-1 factory in the same wallet holds and binds as before. */
+static void order_rule(void)
+{
+    party_t m0;
+    terms_t TS;
+    prop_t PS;
+    uint8_t mf[NM][33], mc[NM][33], txid[32];
+    gz_sg_ch_t x;
+    uint64_t a = 0;
+    memset(&PS, 0, sizeof PS);
+    CHECK(GZ_TREE_BUILDER_VERSION_MAX < 3u);
+    member_keys(mf, mc);
+    party_init(&m0, GZ_SG_ROLE_MEMBER, "member 0");
+    party_slot(&m0, TA.od, 1);   /* M[0]'s seat in lobby A: the same seed and index */
+    CHECK(hold(&m0, &TA, &PA, NULL) == GZ_SG_OK && held(&m0)->leaf_form == GZ_TREE_LEAF_FORM_PAIR);
+    terms_make(&TS, HPUB, 2, "lobby S", &HKP, 1);
+    party_slot(&m0, TS.od, 3);
+    memcpy(mf[0], m0.factory, 33);
+    memcpy(mc[0], m0.contribution, 33);
+    prop_build_solo(&PS, &TS, H.factory, HPUB, (const uint8_t(*)[33])mf, (const uint8_t(*)[33])mc,
+                    (const uint8_t(*)[34])PSCR, "funding S", "S1");
+    prop_sign_key(&PS, &TS, &HKP);   /* the host's long-term key: H holds no slot of lobby S */
+    CHECK(hold(&m0, &TS, &PS, NULL) == GZ_SG_E_HOLD && held(&m0) == NULL);
+    /* no solo hold: a bind without a kickoff is malformed for this scope, and nothing binds */
+    CHECK(bind_solo(&m0, 2, H.factory, PS.tree, 0, 0, &x, txid, &a) == GZ_SG_E_ARG && x == 0);
+    party_free(&m0);
+    prop_free(&PS);
+}
+#endif
+
 /* ---- a host and a member in two processes, exchanging only bytes ---- */
 
 static int put(int fd, const void *b, uint32_t n)
@@ -1213,6 +1672,11 @@ int main(void)
     two_lobbies();
     two_processes_no_hold();
     two_processes();
+#if GZ_SG_SOLO_HOLD
+    rs6();
+#else
+    order_rule();
+#endif
     for (uint32_t i = 0; i < NM; i++) party_free(&M[i]);
     party_free(&H);
     prop_free(&PA);

@@ -46,9 +46,62 @@ static int scope_bound(const gz_signer_t *sg, const uint8_t scope[32])
     return 0;
 }
 
+/* The order rule (docs/design-2026-12/SOLO-TREE.md 6; solo-3): no build
+ * before the solo tree's exit piece (solo-4, which raises
+ * GZ_TREE_BUILDER_VERSION_MAX to 3) loads a solo-tree factory, so until then
+ * the signer holds none: the hold is refused (GZ_SG_E_HOLD) and nothing
+ * binds through it. The test build test_signer_hold_solo defines it to 1 to
+ * run RS-6 against the code below; the product never does. */
+#ifndef GZ_SG_SOLO_HOLD
+#define GZ_SG_SOLO_HOLD (GZ_TREE_BUILDER_VERSION_MAX >= 3u)
+#endif
+
+/* The solo tree and its payouts (terms.md 4.2b; exit.md 3.1a), built here
+ * from the proposal and the terms alone into sg->work and sg->hold_pay: the
+ * records of 4.2b step 1 (54 = 1, no 52, no 56, the default delay, no
+ * hashes), the solo builder under c and R_S(root), step 4 on the bytes and
+ * step 5 on the payouts against record 44. 1 on success. The contract of
+ * the leaf-pair rebuild beside it (and of #316's sg_rebuild), so that the
+ * creation round's rebuild can call it at the switch (solo-6). */
+static int rebuild_solo(gz_signer_t *sg, const gz_terms_outer_t *o, const gz_tree_proposal_t *p, uint32_t n,
+                        const gz_tree_crypto_t *cr)
+{
+    gz_tree_params_t prm;
+    gz_tree_build_in_t bi;
+    uint8_t keys[SG_HOLD_MAX_MEMBERS][33];
+    int32_t at = -1;
+    uint32_t i;
+    if (gz_tree_solo_records(p) != GZ_CHK_OK || gz_tree_params_solo(o, n, &prm) != GZ_TREE_P_OK) return 0;
+    for (i = 0; i < n; i++) memcpy(keys[i], p->participants[i + 1].factory_key, 33);
+    memset(&bi, 0, sizeof bi);
+    bi.profile = GZ_TREE_PROFILE_D2;
+    bi.levels = prm.levels;
+    bi.n_levels = prm.n_levels;
+    bi.fixed_levels = p->fixed_levels;
+    bi.n_members = n;
+    bi.host_key = p->participants[0].factory_key;
+    bi.member_keys = (const uint8_t(*)[33])keys;
+    bi.end_height = 0;   /* as under D2: E enters only the payouts */
+    bi.tree_feerate = p->tree_feerate;
+    bi.lstock_csv = p->lstock_delay;
+    memcpy(bi.funding_txid, p->funding_txid, 32);
+    bi.funding_vout = p->funding_vout;
+    bi.funding_amount = p->funding_amount;
+    memcpy(bi.funding_script, p->funding_script, 34);
+    bi.spare_rule = GZ_TREE_SPARE_RULE_0;
+    bi.capacity = prm.capacity;
+    bi.leaf_form = GZ_TREE_LEAF_FORM_SOLO;
+    return gz_tree_build(&bi, cr, &sg->work) == GZ_TREE_B_OK &&
+           gz_tree_solo_tree_check(&sg->work, &bi, cr, &at) == GZ_CHK_OK &&
+           gz_tree_payouts(&sg->work, p->end_height, p->tree_feerate, &sg->hold_pay) == GZ_PAYOUT_OK &&
+           gz_tree_solo_payout_check(&sg->work, &sg->hold_pay, p->payout_scripts, p->distribution, p->distribution_len,
+                                     sg->hold_buf, sizeof sg->hold_buf, &at) == GZ_CHK_OK;
+}
+
 /* What the hold keeps, read from the signer's own build (sg->work and
  * sg->hold_pay): every tree txid, every payout txid (with the proposal's
- * record-64 scripts), each member's factory key and kickoff -> leaf pair. */
+ * record-64 scripts), each member's factory key and kickoff -> leaf pair,
+ * or in a solo tree its channel's outpoint and amount (CN-1a). */
 static gz_sg_err_t read_hold(gz_signer_t *sg, const gz_tree_proposal_t *p, uint32_t n, sg_hold_t *t)
 {
     const gz_tree_t *w = &sg->work;
@@ -63,9 +116,16 @@ static gz_sg_err_t read_hold(gz_signer_t *sg, const gz_tree_proposal_t *p, uint3
         if (gz_payout_tx(ps, &ps->p[i], p->payout_scripts, sg->hold_buf, sizeof sg->hold_buf, &len, t->payout_txid[i], sh) !=
             GZ_PAYOUT_OK)
             return GZ_SG_E_HOLD;
+    t->leaf_form = w->leaf_form;
     for (i = 0; i < n; i++) {
         uint16_t s = w->leaf_state[i];
         int16_t k;
+        if (w->leaf_form == GZ_TREE_LEAF_FORM_SOLO) {
+            /* CN-1a: member i's channel is an output of its last tree transaction; there is no kickoff */
+            if (!gz_tree_solo_channel(w, i, t->leaf[i], &t->chan_vout[i], &t->chan_amount[i])) return GZ_SG_E_HOLD;
+            memcpy(t->member_f[i], p->participants[i + 1].factory_key, 33);
+            continue;
+        }
         if (s >= w->n_nodes || w->node[s].kind != GZ_NODE_LEAF_STATE) return GZ_SG_E_HOLD;
         k = w->node[s].parent;
         if (k < 0 || (uint32_t)k >= w->n_nodes || w->node[k].kind != GZ_NODE_LEAF_KICKOFF) return GZ_SG_E_HOLD;
@@ -112,6 +172,10 @@ static gz_sg_err_t hold_build(gz_signer_t *sg, const sg_slot_t *s, const gz_sg_s
 {
     sg_inputs_t *r = &sg->hold_in;
     const gz_tree_proposal_t *p = &r->m.p;
+    sg_crypto_ctx_t cc;
+    gz_tree_crypto_t cr;
+    uint8_t form = GZ_TREE_FORM_NONE;
+    uint32_t version = 0;
     secp256k1_keypair kp;
     uint8_t own[33], ox[32], rid[32], pscript[34];
     size_t i;
@@ -175,10 +239,18 @@ static gz_sg_err_t hold_build(gz_signer_t *sg, const sg_slot_t *s, const gz_sg_s
                            pscript, &at) != GZ_CHK_OK)
         return GZ_SG_E_HOLD;
 
-    /* the tree and its payouts, built here by core/tree's rules (profile D2; B0-3: the spare rule from the
-     * proposal's record 52, absent: rule 0, a factory saved before rule 1) */
+    /* the tree and its payouts, built here by core/tree's rules (profile D2).
+     * solo-3: which tree the saved records name (SOLO-TREE.md 2; a mix that is no tree refused, D-solospec-8);
+     * a solo tree only once this build loads one (the order rule above). The leaf-pair tree as rebuild.c
+     * builds it (B0-3: the spare rule from the proposal's record 52, absent: rule 0, a factory saved before
+     * rule 1) */
+    if (!gz_tree_saved_form(p, GZ_TREE_PROFILE_D2, &form, &version)) return GZ_SG_E_HOLD;
     e = GZ_SG_E_HOLD;
-    if (sg_rebuild(sg, r, GZ_TREE_PROFILE_D2)) e = read_hold(sg, p, n, t);
+    if (form == GZ_TREE_FORM_SOLO) {
+        sg_tree_crypto(sg, &cc, &cr);
+        if (GZ_SG_SOLO_HOLD && rebuild_solo(sg, &r->o, p, n, &cr)) e = read_hold(sg, p, n, t);
+    } else if (sg_rebuild(sg, r, GZ_TREE_PROFILE_D2))
+        e = read_hold(sg, p, n, t);
     /* TH-1, TH-2 (rev259b M-1): the proposal's round_id is the one its own tree gives (signing-round.md 3),
      * recomputed from this build, so no other attempt can carry the round_id of the attempt signed */
     if (e == GZ_SG_OK &&
@@ -249,11 +321,46 @@ int sg_hold_names(const gz_signer_t *sg, const gz_sg_slot_t *slot, uint32_t memb
     size_t i;
     for (i = 0; i < SG_HOLD_MAX && !h; i++)
         if (sg->holds[i].used && memcmp(sg->holds[i].slot.scope, slot->scope, 32) == 0) h = &sg->holds[i];
-    /* no hold, no bind */
-    if (!h) return 0;
+    /* no hold, no bind; a solo factory's channels bind by sg_hold_solo only */
+    if (!h || h->leaf_form != GZ_TREE_LEAF_FORM_PAIR) return 0;
     /* the member's own leaf; the host's named member */
     pos = sg->cfg.role == GZ_SG_ROLE_MEMBER ? h->own : member;
     if (pos == 0 || pos > h->n_members) return 0;
     if (memcmp(h->kickoff[pos - 1], kickoff, 32) != 0 || memcmp(h->leaf[pos - 1], leaf, 32) != 0) return 0;
     return memcmp(sg->cfg.role == GZ_SG_ROLE_MEMBER ? h->host_f : h->member_f[pos - 1], other, 33) == 0;
+}
+
+/* 1 if the scope's hold is a solo factory's. */
+int sg_hold_is_solo(const gz_signer_t *sg, const uint8_t scope[32])
+{
+    size_t i;
+    for (i = 0; i < SG_HOLD_MAX; i++)
+        if (sg->holds[i].used && memcmp(sg->holds[i].slot.scope, scope, 32) == 0)
+            return sg->holds[i].leaf_form == GZ_TREE_LEAF_FORM_SOLO;
+    return 0;
+}
+
+/* TH-4 for a solo factory (channel.md CN-1a; solo-3): may this signer bind,
+ * under `slot`, the channel on the last tree transaction with this txid,
+ * the other side's factory key `other`? Only through a solo hold for the
+ * scope: the member's own channel (its position), the host's the member it
+ * names; `txid` that member's last tree transaction in the hold; `other`
+ * the hold's key for the other side. Then *vout and *amount are the hold's,
+ * never the caller's. */
+int sg_hold_solo(const gz_signer_t *sg, const gz_sg_slot_t *slot, uint32_t member, const uint8_t other[33],
+                 const uint8_t txid[32], uint32_t *vout, uint64_t *amount)
+{
+    const sg_hold_t *h = NULL;
+    uint32_t pos;
+    size_t i;
+    for (i = 0; i < SG_HOLD_MAX && !h; i++)
+        if (sg->holds[i].used && memcmp(sg->holds[i].slot.scope, slot->scope, 32) == 0) h = &sg->holds[i];
+    if (!h || h->leaf_form != GZ_TREE_LEAF_FORM_SOLO) return 0;
+    pos = sg->cfg.role == GZ_SG_ROLE_MEMBER ? h->own : member;
+    if (pos == 0 || pos > h->n_members) return 0;
+    if (memcmp(h->leaf[pos - 1], txid, 32) != 0) return 0;
+    if (memcmp(sg->cfg.role == GZ_SG_ROLE_MEMBER ? h->host_f : h->member_f[pos - 1], other, 33) != 0) return 0;
+    *vout = h->chan_vout[pos - 1];
+    *amount = h->chan_amount[pos - 1];
+    return 1;
 }

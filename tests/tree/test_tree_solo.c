@@ -1060,6 +1060,80 @@ static void profile(void)
     }
 }
 
+/* ------------------------------------------- CN-1a (solo-3; channel.md 2a) */
+
+/* gz_tree_solo_channel refused: 0, and every output zeroed. */
+static int channel_refused(const gz_tree_t *t, uint32_t m)
+{
+    uint8_t txid[32], zero[32];
+    uint32_t vout = 7;
+    uint64_t amount = 7;
+    memset(txid, 0xaa, 32);
+    memset(zero, 0, 32);
+    return gz_tree_solo_channel(t, m, txid, &vout, &amount) == 0 && memcmp(txid, zero, 32) == 0 && vout == 0 &&
+           amount == 0;
+}
+
+/* The channel's funding outpoint is (txid of the member's last tree
+ * transaction, its channel output's index), its amount exactly c, read from
+ * the held tree; and the funding script there is CN-2's KeyAgg(host, member). */
+static void cn1a(void)
+{
+    gz_tree_build_in_t bi;
+    uint8_t txid[32], script[34];
+    uint32_t vout;
+    uint64_t amount;
+    /* T1-4 (SOLO-X): m1 (N.0, 0), m2 (N.0, 1), m3 (N.1, 0), m4 (N.1, 1) */
+    inputs(4, 100, NULL, 0, &bi);
+    CHECK(gz_tree_build(&bi, &CR, &TREE) == GZ_TREE_B_OK);
+    for (uint32_t m = 0; m < 4; m++) {
+        CHECK(gz_tree_solo_channel(&TREE, m, txid, &vout, &amount) == 1);
+        CHECK(memcmp(txid, TREE.node[1 + m / 2].txid, 32) == 0 && vout == m % 2 && amount == 100253);
+        member_script(m, NULL, script);
+        CHECK(memcmp(TREE.node[1 + m / 2].out_script[vout], script, 34) == 0);
+    }
+    CHECK(txid_is(TREE.node[1].txid, "453e91d51887dbfcc0a4313aaf143c1e42a883941dba55ee234f17b52b9f5dfd"));
+    CHECK(channel_refused(&TREE, 4));                       /* no fifth member */
+    T2 = TREE;
+    T2.n_members = 2;                                       /* m3's slots still filled, but past the tree's members */
+    CHECK(channel_refused(&T2, 2) && gz_tree_solo_channel(&T2, 1, txid, &vout, &amount) == 1);
+    CHECK(channel_refused(NULL, 0));
+    CHECK(gz_tree_solo_channel(&TREE, 0, NULL, &vout, &amount) == 0);
+    CHECK(gz_tree_solo_channel(&TREE, 0, txid, NULL, &amount) == 0);
+    CHECK(gz_tree_solo_channel(&TREE, 0, txid, &vout, NULL) == 0);
+    /* a leaf-pair tree has no channel output on a tree transaction */
+    T2 = TREE;
+    T2.leaf_form = GZ_TREE_LEAF_FORM_PAIR;
+    CHECK(channel_refused(&T2, 0));
+    /* a held tree whose recorded slot is not a channel output of its node, or is out of its range */
+    T2 = TREE;
+    T2.node[1].out_kind[1] = GZ_OUT_CHILD;
+    CHECK(channel_refused(&T2, 1) && gz_tree_solo_channel(&T2, 0, txid, &vout, &amount) == 1);
+    T2 = TREE;
+    T2.chan_vout[3] = T2.node[2].n_out;
+    CHECK(channel_refused(&T2, 3));
+    T2 = TREE;
+    T2.leaf_state[2] = T2.n_nodes;
+    CHECK(channel_refused(&T2, 2));
+    T2 = TREE;
+    T2.leaf_state[2] = 1;                                   /* m3's channel named on N.0, which m3 does not sign */
+    T2.chan_vout[2] = 0;
+    CHECK(channel_refused(&T2, 2));
+    T2 = TREE;
+    T2.leaf_state[0] = 2;                                   /* m1's named on N.1, whose first member is m3 */
+    T2.chan_vout[0] = 0;
+    CHECK(channel_refused(&T2, 0));
+    /* 3 members: member 1's channel is output 0 of the root itself */
+    inputs(3, 100, NULL, 0, &bi);
+    CHECK(gz_tree_build(&bi, &CR, &TREE) == GZ_TREE_B_OK);
+    CHECK(gz_tree_solo_channel(&TREE, 0, txid, &vout, &amount) == 1);
+    CHECK(memcmp(txid, TREE.node[0].txid, 32) == 0 && vout == 0 && amount == PRM.capacity && amount == 100253);
+    for (uint32_t m = 1; m < 3; m++) {
+        CHECK(gz_tree_solo_channel(&TREE, m, txid, &vout, &amount) == 1);
+        CHECK(memcmp(txid, TREE.node[TREE.leaf_state[m]].txid, 32) == 0 && TREE.leaf_state[m] != 0 && amount == 100253);
+    }
+}
+
 int main(void)
 {
     gz_tree_secp_crypto(test_ctx(), &CR);
@@ -1070,5 +1144,6 @@ int main(void)
     rs5();
     end_height();
     profile();
+    cn1a();
     return check_done();
 }
