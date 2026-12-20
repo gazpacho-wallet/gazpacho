@@ -15,7 +15,9 @@ check-signer-boundary.sh does. Fails if:
       (the enclosing function found by brace depth); the one exception is
       the journal library's own push mode (ports/storage/journal.c
       flush_once), which the program never uses: H4 requires every program
-      open to set .pull = 1;
+      open to set .pull = 1; and PENDING_H1, named uses not yet behind the
+      boundary (each printed as pending-6.2 at every run; a listed use that
+      is gone fails, so each line goes when its use does);
   H2  gzd_begin, gzd_end or gzp_diag_emit is called outside the boundary
       files (program/diag*.c, executor.c, net.c, pchain.c, store_journal.c,
       store_unlock.c, main.c, ports/api/*.c, ports/net/peers.c);
@@ -32,7 +34,9 @@ check-signer-boundary.sh does. Fails if:
       (`if (!os)` or `->os ?` followed by POSIX_OS);
   H6  a function of the ports/net public API (gz_peers_*, gz_conn_* as
       declared in ports/net/peers.h and conn.h) is called outside ports/net,
-      program/net.c, tools/gz-net and tests; gz_peers_send_raw anywhere but
+      program/net.c, tools/gz-net, the tower's own binaries (program/tower:
+      gz-tower and gz-tower-client, which the wallet program does not link)
+      and tests; gz_peers_send_raw anywhere but
       gzp_net_test_raw() and DG-T1's planted bypass gzp_net_test_bypass()
       (program/net.c, test build only);
   H7  in ports/net/peers.c (B15b), q_msg( is called anywhere but q_own(),
@@ -71,7 +75,14 @@ POSIX_OK = ("ports/storage/*", "program/store_journal.c", "program/store_unlock.
 JOURNAL_TABLE_ARG = {"gz_journal_import": 2, "gz_journal_import_sealed": 2, "gz_journal_mark_restored": 2,
                      "gz_journal_mark_restored_sealed": 2}
 JOURNAL_CFG = ("gz_journal_open", "gz_journal_open_sealed")
-NET_OK = ("ports/net/*", "program/net.c", "tools/gz-net/*")
+NET_OK = ("ports/net/*", "program/net.c", "tools/gz-net/*", "program/tower/*")
+# H1 uses not yet behind the boundary (pending-6.2). The locked watcher (program/lwatch.c) runs the exit
+# engines on a runner of its own while the wallet is locked; what it broadcasts and watches passes
+# program/pchain.c's traced boundary, but its runner calls make no node.call entries yet.
+PENDING_H1 = {
+    ("program/lwatch.c", "x_submit", "gz_runner_submit"),
+    ("program/lwatch.c", "x_submit", "gz_runner_confirm"),
+}
 
 
 def is_test(rel):
@@ -195,6 +206,7 @@ def net_api(root):
 
 def check(root):
     errors = []
+    pending_seen = set()
     api = net_api(root)
     for rel in source_files(root):
         test = is_test(rel)
@@ -221,6 +233,9 @@ def check(root):
                 fn = enclosing(funcs, m.start())
                 if rel == "ports/storage/journal.c" and fn == "flush_once" and m.group(1) == "gz_runner_confirm":
                     continue  # push mode only; H4 holds the program to pull mode
+                if (rel, fn, m.group(1)) in PENDING_H1:
+                    pending_seen.add((rel, fn, m.group(1)))
+                    continue
                 if not (rel == "program/executor.c" and fn == CORE_CALLS[m.group(1)]):
                     errors.append("H1 %s:%d: %s called in %s(); only program/executor.c %s() may" %
                                   (rel, line_of(text, m.start()), m.group(1), fn, CORE_CALLS[m.group(1)]))
@@ -318,6 +333,12 @@ def check(root):
                     if "OWN_IN(" not in seg and "on_envelope(" not in seg:
                         errors.append("H7 %s:%d: on_message() case %r makes no net.frame_own" %
                                       (rel, line_of(text, a + sw + c.start()), c.group(0).strip()))
+    for rel, fn, name in sorted(PENDING_H1):
+        if (rel, fn, name) in pending_seen:
+            print("pending-6.2: H1 %s: %s in %s()" % (rel, name, fn))
+        elif os.path.exists(os.path.join(root, rel)):
+            errors.append("H1 %s: %s in %s() is listed pending-6.2 but no longer called there: drop the line" %
+                          (rel, name, fn))
     return errors
 
 

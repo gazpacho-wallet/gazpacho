@@ -24,7 +24,7 @@ const char *const GZD_E_STATUS[] = {"ok", "argument", "no_space", "refused", "fa
                                     "unknown_batch", "out_of_order", "corrupt", "waiting", "bug", NULL};
 const char *const GZD_E_CHAIN_KIND[] = {"none", "script_spent", "tx_confirmed", "new_tip", "tx_unconfirmed",
                                         "outpoint_spent", "broadcast_result", "watch_synced", "tip_synced",
-                                        "watch_failed", "watch_pending", NULL};
+                                        "watch_failed", "watch_pending", "outpoint_unspent", NULL};
 const char *const GZD_E_SUBMIT[] = {"ok", "refused", "failed", "storage_broken", NULL};
 const char *const GZD_E_CARRY[] = {"ok", "failed", "backlog_full", "fifo_mismatch", NULL};
 const char *const GZD_E_DROP[] = {"storage_broken", "fatal", "unknown_action", "start_resend_counted",
