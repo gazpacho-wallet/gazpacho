@@ -91,10 +91,14 @@ gz_sg_err_t gz_sg_ch_bind(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg
     gzt_tx *K, *L;
     gz_sg_err_t e;
     size_t i;
+    int solo;
     if (handle) *handle = 0;
     if (funding_txid) memset(funding_txid, 0, 32);
     if (amount) *amount = 0;
-    if (!sg_live(sg) || !slot || !b || !handle || !b->kickoff || !b->leaf) return GZ_SG_E_ARG;
+    if (!sg_live(sg) || !slot || !b || !handle || !b->leaf) return GZ_SG_E_ARG;
+    /* a leaf pair's bind names its kickoff; a solo factory's channel has none (CN-1a) */
+    solo = sg_hold_is_solo(sg, slot->scope);
+    if (solo ? b->kickoff != NULL : b->kickoff == NULL) return GZ_SG_E_ARG;
     if (b->c == 0 || b->c >= 0x80000000u) return GZ_SG_E_ARG;
     if (sg->cfg.frozen || slot->epoch != sg->cfg.epoch) return GZ_SG_E_EPOCH;
     held = sg_find(sg, slot->scope);
@@ -135,6 +139,25 @@ gz_sg_err_t gz_sg_ch_bind(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg
     e = ch_keyagg(sg, t.host_f, t.member_f, &t.cache, t.spk);
     if (e != GZ_SG_OK) return e;
 
+    if (solo) {
+        /* CN-1a (solo-3): the funding outpoint is the member's channel output on its last tree transaction, at
+         * the index and of the amount the hold has; the bytes handed must be that transaction (TH-4), paying
+         * the 2-of-2 key built here there. CN-1b: its commitments' nSequence from the hold's record 54. */
+        L = &sg->ch_tx[1];
+        e = GZ_SG_E_OUTPOINT;
+        if (gzt_tx_parse(b->leaf, b->leaf_len, L) == GZT_OK && gzt_tx_txid(L, t.funding_txid) == GZT_OK) {
+            if (!sg_hold_solo(sg, slot, b->member, b->other_factory, t.funding_txid, &t.funding_vout, &t.amount))
+                e = GZ_SG_E_HOLD;
+            else if (t.funding_vout < L->n_out && is_spk(&L->out[t.funding_vout], t.spk) && t.amount > 0 &&
+                     L->out[t.funding_vout].value == t.amount)
+                e = GZ_SG_OK;
+        }
+        t.member_seq = GZ_CH_SEQ_MEMBER_SOLO;
+        memset(L, 0, sizeof *L);
+        if (e != GZ_SG_OK) return e;
+        goto bound;
+    }
+    t.member_seq = GZ_CH_SEQ_MEMBER_PAIR;   /* CN-1b: a factory without record 54 (D3) */
     /* CN-1, CN-3a, CH-1: the funding outpoint is the leaf's output 0, the
      * leaf spending the kickoff's output of the same key */
     K = &sg->ch_tx[0];
@@ -155,8 +178,12 @@ gz_sg_err_t gz_sg_ch_bind(gz_signer_t *sg, const gz_sg_slot_t *slot, const gz_sg
     memset(L, 0, sizeof *L);
     if (e != GZ_SG_OK) return e;
 
+bound:
+    /* one channel per funding outpoint: in a solo tree two members' channels share a transaction */
     for (i = 0; i < GZ_SG_CH_MAX; i++) {
-        if (sg->chans[i].used && memcmp(sg->chans[i].funding_txid, t.funding_txid, 32) == 0) return GZ_SG_E_SLOT;
+        if (sg->chans[i].used && memcmp(sg->chans[i].funding_txid, t.funding_txid, 32) == 0 &&
+            sg->chans[i].funding_vout == t.funding_vout)
+            return GZ_SG_E_SLOT;
         if (!sg->chans[i].used && !free_ch) free_ch = &sg->chans[i];
     }
     if (!free_ch) return GZ_SG_E_SLOT;
@@ -265,18 +292,22 @@ gz_sg_err_t gz_sg_ch_vnonce(gz_signer_t *sg, gz_sg_ch_t handle, uint64_t n, uint
     return GZ_SG_OK;
 }
 
-/* The checks both signing operations share: CH-1's outpoint, and this
- * signer's own basepoints in the state (B2). */
+/* The checks both signing operations share: CH-1's outpoint, CN-1b's leaf
+ * form, and this signer's own basepoints in the state (B2). */
 static gz_sg_err_t ch_state_ok(gz_signer_t *sg, const sg_ch_t *ch, const gz_ch_state_t *st)
 {
     gz_ch_basepoints_t bp;
     const gz_ch_basepoints_t *mine;
     gz_sg_err_t e;
     if (GZ_CH_RULE(GZ_CH_RULE_CH1)) {
-        if (memcmp(st->funding_txid, ch->funding_txid, 32) != 0 || st->funding_vout != 0 ||
+        if (memcmp(st->funding_txid, ch->funding_txid, 32) != 0 || st->funding_vout != ch->funding_vout ||
             st->funding_amount != ch->amount)
             return GZ_SG_E_OUTPOINT;
     }
+    /* CN-1b (solo-3): the member commitment's nSequence is the factory's, derived by this signer from its own
+     * hold (record 54), never the caller's: a state of another leaf form, whose commitment spends the outpoint
+     * at another nSequence, is refused. Not part of CH-1: it holds whatever rule is off. */
+    if (gz_ch_seq_member(st->leaf_form) != ch->member_seq) return GZ_SG_E_OUTPOINT;
     e = gz_sg_ch_basepoints(sg, ch->slot.scope, ch->c, &bp);
     if (e != GZ_SG_OK) return e;
     mine = sg->cfg.role == GZ_SG_ROLE_HOST ? &st->host : &st->member;
@@ -432,7 +463,7 @@ gz_sg_err_t gz_sg_ch_complete(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_st
      * the program passes (rev2nd192 M-1). No nonce is used. */
     if (GZ_CH_RULE(GZ_CH_RULE_REVEAL) && sg->cfg.role == GZ_SG_ROLE_MEMBER) {
         uint8_t sec[32], pt[33];
-        e = sg_ch_member_pcs(sg, ch->c, ch->funding_txid, 0, n, sec);
+        e = sg_ch_member_pcs(sg, ch->c, ch->funding_txid, ch->funding_vout, n, sec);
         if (e == GZ_SG_OK) e = sg_ch_point_of(sg, sec, pt);
         gzw_wipe(sec, sizeof sec);
         if (e != GZ_SG_OK) return e;
@@ -504,7 +535,7 @@ gz_sg_err_t gz_sg_ch_member_secret(gz_signer_t *sg, gz_sg_ch_t handle, uint64_t 
     if (sg->cfg.frozen) return GZ_SG_E_EPOCH;
     /* a secret revokes; never the latest completed commitment's */
     if (GZ_CH_RULE(GZ_CH_RULE_REVEAL) && (ch->own_done == GZ_SG_CH_NONE || n >= ch->own_done)) return GZ_SG_E_NUMBER;
-    return sg_ch_member_pcs(sg, ch->c, ch->funding_txid, 0, n, secret);
+    return sg_ch_member_pcs(sg, ch->c, ch->funding_txid, ch->funding_vout, n, secret);
 }
 
 gz_sg_err_t gz_sg_ch_point(gz_signer_t *sg, gz_sg_ch_t handle, uint64_t n, uint8_t point[33])
@@ -516,7 +547,7 @@ gz_sg_err_t gz_sg_ch_point(gz_signer_t *sg, gz_sg_ch_t handle, uint64_t n, uint8
     if (!ch || !point || n > GZ_SG_CH_MAX_N) return GZ_SG_E_ARG;
     if (sg->cfg.role != GZ_SG_ROLE_MEMBER) return GZ_SG_E_KIND;
     if (sg->cfg.frozen) return GZ_SG_E_EPOCH;
-    e = sg_ch_member_pcs(sg, ch->c, ch->funding_txid, 0, n, sec);
+    e = sg_ch_member_pcs(sg, ch->c, ch->funding_txid, ch->funding_vout, n, sec);
     if (e == GZ_SG_OK) e = sg_ch_point_of(sg, sec, point);
     gzw_wipe(sec, sizeof sec);
     return e;
@@ -673,7 +704,7 @@ gz_sg_err_t gz_sg_ch_sign_own(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_st
     if (ch->own_done == GZ_SG_CH_NONE || n != ch->own_done) return GZ_SG_E_NUMBER;
     {   /* its own point for n: the commitment it completed, never another */
         uint8_t sec[32], pt[33];
-        e = sg_ch_member_pcs(sg, ch->c, ch->funding_txid, 0, n, sec);
+        e = sg_ch_member_pcs(sg, ch->c, ch->funding_txid, ch->funding_vout, n, sec);
         if (e == GZ_SG_OK) e = sg_ch_point_of(sg, sec, pt);
         gzw_wipe(sec, sizeof sec);
         if (e != GZ_SG_OK) return e;

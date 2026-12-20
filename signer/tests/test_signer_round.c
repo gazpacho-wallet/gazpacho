@@ -867,6 +867,41 @@ static void creation_checks(void)
     REFUSED(&M[0], &in, GZ_SG_E_ROUND);
     REFUSED(&H, &in, GZ_SG_E_ROUND);
 
+    /* B0-3, record 52 (terms.md 4.2a): a rule the signer does not know (2), the tree, payouts and definition
+     * otherwise rule 1's, consistently: refused (5.12's shape) */
+    px_honest("funding X3b");
+    CHECK(PX.p.has_spare_rule == 1 && PX.p.spare_rule == 1);
+    PX.p.spare_rule = 2;
+    px_seal();
+    in = rin(&TA, &PX, DX, TIP);
+    REFUSED(&H, &in, GZ_SG_E_ROUND);
+    REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+    /* solo-1's records beside record 52 = 1 (a mix that is no tree, SOLO-TREE.md 2, D-solospec-8): record 54
+     * (leaf form 1), then record 56 (one slot kind), the leaf-pair tree, payouts and definition otherwise
+     * rule 1's, consistently. 5.12's shape reads record 52 only, so on the host's round_open only
+     * gz_tree_proposal_rule in the signer's rebuild (sg_rebuild) refuses them (mutant r1-hold-rule-any) */
+    px_honest("funding X3c");
+    PX.p.has_leaf_form = 1;
+    PX.p.leaf_form = GZ_TREE_LEAF_FORM_SOLO;
+    px_seal();
+    in = rin(&TA, &PX, DX, TIP);
+    REFUSED(&H, &in, GZ_SG_E_ROUND);
+    REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+    {
+        static const uint8_t kinds[1] = {0};
+        px_honest("funding X3d");
+        PX.p.has_slot_kinds = 1;
+        PX.p.slot_kinds = kinds;
+        PX.p.n_slot_kinds = 1;
+        px_seal();
+        in = rin(&TA, &PX, DX, TIP);
+        REFUSED(&H, &in, GZ_SG_E_ROUND);
+        REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+        PX.p.has_slot_kinds = 0;
+        PX.p.slot_kinds = NULL;
+        PX.p.n_slot_kinds = 0;
+    }
+
     /* C1: the funding script is not the participants' aggregate */
     {
         secp256k1_keypair kp;

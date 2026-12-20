@@ -813,6 +813,20 @@ payouts-sum-wraps	core/tree/solo.c	            if (amount > p->spent_amount - ou
 # equivalent floor-min-members: a one-member root is refused by R_S itself (a channel needs a parent; a wider level has no split of one member), and n = 0 is refused as m == 0
 # equivalent floor-c-max: a channel_sat above 2.1e15 that does not wrap gives a c above it, which R_S refuses; one that wraps gives c < P(R) = ceil(125R/1000) + 240, and c' >= 546 needs c >= fee(1) + fee(2) + 1,572 > P(R) at every rate (fee(1) + fee(2) is 291R/1000 rounded up), so c' refuses it; test_tree_solo's floors() tries every wrapping channel_sat at 100,000 sat/kvB (rev320b L2's example, 2^64 + 17,932, is not a u64)
 # equivalent member-solo-build-error: unreachable before the switch (solo-6): the member's check refuses record 54 first and builds with leaf_form 0, so gz_tree_build never returns GZ_TREE_B_SOLO_FUNDING there
+# --- solo-3: gz_tree_solo_channel (channel.md CN-1a). Killed by tests/tree/test_tree_solo.c (cn1a).
+solo3-chan-any-form	core/tree/solo.c	t->leaf_form != GZ_TREE_LEAF_FORM_SOLO || m >= t->n_members	m >= t->n_members
+solo3-chan-member-range	core/tree/solo.c	 || m >= t->n_members\n        || t->leaf_state[m]	\n        || t->leaf_state[m]
+solo3-chan-node-range	core/tree/solo.c	\n        || t->leaf_state[m] >= t->n_nodes)\n        return 0;\n    n = &t->node[t->leaf_state[m]];	)\n        return 0;\n    n = &t->node[t->leaf_state[m]];
+# equivalent solo3-chan-node-range: a bounds guard on node[]: a node past n_nodes in a built tree is zero, has no output, and o >= n_out refuses it
+solo3-chan-vout-range	core/tree/solo.c	    if (o >= n->n_out || n->out_kind[o]	    if (n->out_kind[o]
+# equivalent solo3-chan-vout-range: a bounds guard on out_kind[]: an output past n_out in a built tree is zero, not GZ_OUT_CHANNEL
+solo3-chan-kind	core/tree/solo.c	 || n->out_kind[o] != GZ_OUT_CHANNEL || m - n->first	 || m - n->first
+solo3-chan-signers	core/tree/solo.c	 || m - n->first >= n->count) return 0;	) return 0;
+solo3-chan-signers-low	core/tree/solo.c	m - n->first >= n->count) return 0;	m >= n->first + n->count) return 0;
+solo3-chan-txid	core/tree/solo.c	    memcpy(txid, n->txid, 32);\n    *vout = o;	    memcpy(txid, n->spent_txid, 32);\n    *vout = o;
+solo3-chan-vout	core/tree/solo.c	    *vout = o;\n    *amount	    *vout = 0;\n    *amount
+solo3-chan-amount	core/tree/solo.c	    *amount = n->out_amount[o];	    *amount = n->spent_amount;
+solo3-chan-ok	core/tree/solo.c	    *amount = n->out_amount[o];\n    return 1;	    *amount = n->out_amount[o];\n    return 0;
 # --- exit.c: solo tree, piece 5, the exit-cost display for a solo factory (exit.md 5.10a)
 solo5-steps-not-cut	core/tree/exit.c	    return len > 2 ? len - 2 : 0;	    return len;
 solo5-steps-one-cut	core/tree/exit.c	    return len > 2 ? len - 2 : 0;	    return len > 1 ? len - 1 : 0;
