@@ -16,7 +16,8 @@
 #   - any symbol named gz_oracle508_*, defined or referenced (every symbol,
 #     global or local, of both vendored files, however linked);
 #   - defined or referenced under its upstream name, any global
-#     factory_payout.c defines (none of them exists in core/superscalar/ or
+#     factory_payout.c defines but the names C reserves to the compiler
+#     (none of them exists in core/superscalar/ or
 #     any Gazpacho code): a copy of the source compiled into the file. A copy
 #     of factory.c alone calls three of them (factory_build_payouts,
 #     factory_free_payouts, factory_sign_payouts_local), so it is found
@@ -48,6 +49,10 @@ awk -v P="$P" '{
         split($1, a, ":"); m = a[2]
         if (m != "factory.c.o" && m != "factory_payout.c.o" && m != "factory.c.obj" && m != "factory_payout.c.obj") next
         if (NF < 3 || $NF ~ /^\./) next
+        # a name C reserves to the implementation (two underscores, or one and
+        # a capital) belongs to the compiler, not to the source: rename_508.sh
+        # leaves it (clang ASan defines ___asan_globals_registered in every object)
+        if ($NF ~ /^_[_A-Z]/) next
         print m " " $(NF-1) " " $NF
     }' "$tmp/oracle.nm" > "$tmp/vend"
 for m in factory.c factory_payout.c; do

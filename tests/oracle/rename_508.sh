@@ -10,7 +10,8 @@
 #            the library's objects (PRE_LINK of gazpacho_oracle_508): the
 #            objects of upstream/src/factory.c and factory_payout.c must be
 #            among them; every symbol they define (global or local, but the
-#            assembler's .L labels) goes into MAP, and every object is
+#            assembler's .L labels and the names C reserves to the
+#            implementation) goes into MAP, and every object is
 #            rewritten with it (definitions and references alike)
 #        rename_508.sh use MAP OBJCOPY OBJECT...
 #            a user of the library (PRE_LINK of oracle_508): its references
@@ -33,9 +34,17 @@ lib)
     done
     [ "$(printf '%s\n' $vend | grep -c .)" -eq 2 ] || { echo "rename_508: the two vendored objects are not among the library's objects" >&2; exit 1; }
     tmpmap=$map.tmp
+    # A name C reserves to the implementation (two underscores, or one and a
+    # capital) is the compiler's, not the source's, and keeps its name: under
+    # clang's ASan every object defines ___asan_globals_registered, the one
+    # flag that registers the program's globals once; renamed in some objects
+    # it made two flags, and every global was registered twice (an ODR
+    # violation in oracle_508). One renamed by an older build is named back.
     # shellcheck disable=SC2086
     "$nm" --defined-only $vend | awk -v P="$P" 'NF >= 2 && $NF !~ /^\./ && $NF !~ /:$/ {
-            n = $NF; if (index(n, P) == 1) n = substr(n, length(P) + 1); print n " " P n }' |
+            n = $NF; r = index(n, P) == 1; if (r) n = substr(n, length(P) + 1)
+            if (n ~ /^_[_A-Z]/) { if (r) print P n " " n; next }
+            print n " " P n }' |
         LC_ALL=C sort -u > "$tmpmap"
     [ -s "$tmpmap" ] || { echo "rename_508: no symbols in the vendored objects" >&2; rm -f "$tmpmap"; exit 1; }
     if [ -f "$map" ] && cmp -s "$tmpmap" "$map"; then rm -f "$tmpmap"; else mv "$tmpmap" "$map"; fi
