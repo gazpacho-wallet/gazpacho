@@ -12,8 +12,9 @@
  *              nothing more is made
  *   cut        DG-T3 (part): a segment cut at every byte of its last two
  *              frames gives back every complete frame and nothing else
- *   kill       DG-T3 (part): SIGKILL at 200 random points; every segment reads
- *              back with no invalid entry, and the next run never reopens it
+ *   kill       DG-T3 (part): SIGKILL at 200 random points once the first entry
+ *              is durable; every segment reads back with no invalid entry, and
+ *              the next run never reopens it
  *   forged     DG-T17: a segment sealed to dpk with bad entries: each dropped
  *              and counted, the good ones served
  *   rotate     9.3: the cap removes the oldest segments, never the open one
@@ -26,6 +27,7 @@
 
 #include <dirent.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdlib.h>
 #include <string.h>
@@ -497,14 +499,32 @@ static void test_kill(void)
     static snap_t before[512], after[512];
     for (int k = 0; k < runs; k++) {
         int nb = snapshot(dir, before, 512);
+        /* The kill is timed from the child's first durable entry, not from
+         * fork(): start-up (the run marker, the segment header) costs several
+         * syncs, which on a real disk outlast any kill window, so every kill
+         * would land before anything is written. */
+        int ready[2];
+        if (pipe(ready)) {
+            bad++;
+            continue;
+        }
         pid_t pid = fork();
         if (pid == 0) {
+            close(ready[0]);
             gzd_config_t c = config(dir);
             c.flush_ms = 1;
             if (gzd_start(&c, NULL))
                 _exit(3);
             gzd_set_key(VID, DPK);
-            for (uint64_t i = 0;; i++) {
+            emit(0);
+            /* Two flushes: the second is answered only on a writer pass that
+             * began after the first returned, so the key and entry 0 have been
+             * placed, framed and synced. */
+            gzd_test_flush();
+            gzd_test_flush();
+            if (write(ready[1], "r", 1) != 1)
+                _exit(4);
+            for (uint64_t i = 1;; i++) {
                 emit(i);
                 if (i % 64 == 0) {
                     struct timespec ts = {0, 200000};
@@ -512,6 +532,12 @@ static void test_kill(void)
                 }
             }
         }
+        close(ready[1]);
+        struct pollfd pfd = {ready[0], POLLIN, 0};
+        char r;
+        if (poll(&pfd, 1, 10000) != 1 || read(ready[0], &r, 1) != 1)
+            bad++; /* never became ready within 10 s */
+        close(ready[0]);
         struct timespec ts = {0, (long)(rand() % 40 + 5) * 1000000L};
         nanosleep(&ts, NULL);
         kill(pid, SIGKILL);
