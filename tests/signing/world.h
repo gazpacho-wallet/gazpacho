@@ -1282,10 +1282,17 @@ static size_t w_inspect(const void *node, uint8_t *out, size_t cap)
     /* On the port the engine holds no secret nonce: the signer (here its stand-in) does. */
     {
         uint32_t g = ((const w_node_t *)node)->hctx.g;
-        for (int k = 0; k < GZ_SIGN_MAX_ROUNDS; k++)
-            for (int i = 0; i < GZ_SIGN_MAX_ITEMS; i++)
-                for (int b = 0; b < 132; b++)
-                    if (e->rounds[k].secnonce[i].data[b]) return 0;   /* the engine held one: refused below */
+        /* Every byte of every round's secret-nonce slots, all GZ_SIGN_MAX_ITEMS of them, at each step: ORed
+         * eight bytes at a time (the slots of a round are one array), as a byte-by-byte scan of about half a
+         * megabyte per node per step made these tests too slow under memcheck. */
+        for (int k = 0; k < GZ_SIGN_MAX_ROUNDS; k++) {
+            const uint8_t *p = (const uint8_t *)e->rounds[k].secnonce;
+            size_t len = sizeof e->rounds[k].secnonce, at = 0;
+            uint64_t acc = 0, word;
+            for (; at + 8 <= len; at += 8) { memcpy(&word, p + at, 8); acc |= word; }
+            for (; at < len; at++) acc |= p[at];
+            if (acc) return 0;                                         /* the engine held one: refused below */
+        }
         return g < W_MAX_NODES ? gz_sst_inspect(W_SST[g], out, cap) : 0;
     }
 #endif
