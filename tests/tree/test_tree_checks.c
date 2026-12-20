@@ -1759,6 +1759,8 @@ static void names(void)
         {GZ_CHK_ZB_BALANCE, "zb_balance"},
         {GZ_CHK_CRYPTO, "crypto"},
         {GZ_CHK_ARGUMENT, "argument"},
+        {GZ_CHK_C8_TREE_FORM, "c8_tree_form"},
+        {GZ_CHK_C8_SOLO_AMOUNT, "c8_solo_amount"},
     };
     size_t i;
     for (i = 0; i < sizeof NAMES / sizeof NAMES[0]; i++) CHECK(strcmp(gz_chk_name(NAMES[i].c), NAMES[i].n) == 0);
@@ -1833,6 +1835,167 @@ static void d2_spare_rule(void)
     S.p.has_spare_rule = 1; S.p.spare_rule = 1; EXPECT(GZ_CHK_C8_SPARE_RULE, 9);
     S.p.spare_rule = 0; EXPECT(GZ_CHK_C8_SPARE_RULE, 9);
     S.p.has_spare_rule = 0; OK();
+}
+
+/* The signer's mode (GZ_TREE_CHECK_NO_IMPORT; signer-process.md 5.11, S1-A A1a): no import builder, the
+ * rules' own tree for the leaf kind, record 44 required and compared byte for byte. */
+static gz_tree_verdict_t run_signer_mode(unsigned flags, int with_out)
+{
+    gz_tree_member_in_t in = S.in;
+    gz_tree_verdict_t v;
+    in.flags = flags;
+    in.import_build = NULL;
+    in.import_distribution = NULL;
+    in.import_ctx = NULL;
+    in.import_out = with_out ? &IMPORT : NULL;
+    gz_tree_member_check(&in, &S.p, &TREE, &v);
+    return v;
+}
+
+static void signer_mode(void)
+{
+    static uint8_t rec[GZ_PAYOUT_TX_MAX];
+    gz_tree_verdict_t v, w;
+    uint8_t txid[32], sh[32];
+    size_t len, rl;
+    uint32_t me;
+    for (me = 1; me <= 4; me++) {
+        scenario_d2(4, me);
+        w = run();   /* the program's mode, with the import */
+        CHECK(w.check == GZ_CHK_OK);
+        CHECK(gz_payout_tx(&PAY, &PAY.p[0], (const uint8_t(*)[34])PSCR, TX, sizeof TX, &len, txid, sh) == GZ_PAYOUT_OK);
+        rl = gz_tree_record44(TX, len, rec, sizeof rec);
+        S.p.has_distribution = 1; S.p.distribution = rec; S.p.distribution_len = rl;
+        v = run_signer_mode(GZ_TREE_CHECK_NO_IMPORT, 1);
+        CHECK(v.check == GZ_CHK_OK && v.own_member == w.own_member && v.own_depth == w.own_depth && v.leave_by == w.leave_by);
+        /* record 44 is all the signer compares the rebuild with: absent, or one byte off, refused */
+        rec[11] ^= 1;
+        v = run_signer_mode(GZ_TREE_CHECK_NO_IMPORT, 1); CHECK(v.check == GZ_CHK_C2_PAYOUT_DIFFERS);
+        rec[11] ^= 1;
+        S.p.has_distribution = 0;
+        v = run_signer_mode(GZ_TREE_CHECK_NO_IMPORT, 1); CHECK(v.check == GZ_CHK_C2_PAYOUT_DIFFERS);
+        S.p.has_distribution = 1;
+        /* the arguments: an unknown flag, no work space, no import builder without the flag */
+        v = run_signer_mode(GZ_TREE_CHECK_NO_IMPORT | 2u, 1); CHECK(v.check == GZ_CHK_ARGUMENT);
+        v = run_signer_mode(GZ_TREE_CHECK_NO_IMPORT, 0); CHECK(v.check == GZ_CHK_ARGUMENT);
+        v = run_signer_mode(0, 1); CHECK(v.check == GZ_CHK_ARGUMENT);
+        /* every other check still runs: record 52 = 0 in a new design-2 proposal */
+        S.p.spare_rule = 0;
+        v = run_signer_mode(GZ_TREE_CHECK_NO_IMPORT, 1); CHECK(v.check == GZ_CHK_C8_SPARE_RULE);
+        S.p.spare_rule = 1;
+        /* the program's path always runs the import, whatever flags its caller left (fix round 1 of #316):
+         * without record 44 the signer's mode refuses, the import's accepts */
+        S.p.has_distribution = 0;
+        S.in.flags = GZ_TREE_CHECK_NO_IMPORT;
+        v = run();
+        CHECK(v.check == GZ_CHK_OK && S.in.flags == 0);
+        S.p.has_distribution = 1;
+    }
+    /* an INTERIM round in the signer's mode */
+    scenario(4, 2);
+    w = run();
+    v = run_signer_mode(GZ_TREE_CHECK_NO_IMPORT, 1);
+    CHECK(w.check == GZ_CHK_OK && v.check == GZ_CHK_OK && v.own_member == w.own_member && v.leave_by == w.leave_by);
+}
+
+/* solo-1 (docs/design-2026-12/SOLO-TREE.md 6; messages.md 7.2 records 54 and 56): until the switch (solo-6)
+ * no member accepts record 54, and record 56 is refused in every proposal (MT-79), each reason 9 before any
+ * nonce; a new design-2 proposal still needs record 52 = 1 (today's rule). */
+static void solo_records_refused(void)
+{
+    static const uint8_t zeros[4] = {0, 0, 0, 0}, ones[4] = {1, 1, 0, 0};
+    gz_tree_verdict_t v;
+    /* design 2: rule 1, signed; with record 54 = 1 beside it, or 54 alone (the solo tree's own form), refused */
+    scenario_d2(4, 2);
+    v = run();
+    CHECK(v.check == GZ_CHK_OK && S.p.funding_amount == 407019);
+    S.p.has_leaf_form = 1; S.p.leaf_form = GZ_TREE_LEAF_FORM_SOLO; EXPECT(GZ_CHK_C8_TREE_FORM, 9);
+    S.p.has_spare_rule = 0; EXPECT(GZ_CHK_C8_TREE_FORM, 9);
+    S.p.leaf_form = 0; EXPECT(GZ_CHK_C8_TREE_FORM, 9);
+    S.p.leaf_form = 2; EXPECT(GZ_CHK_C8_TREE_FORM, 9);
+    /* record 56, all zeros (every member solo) or not, with or without 54: refused */
+    S.p.has_leaf_form = 0; S.p.leaf_form = 0; S.p.has_spare_rule = 1; S.p.spare_rule = 1;
+    S.p.has_slot_kinds = 1; S.p.slot_kinds = zeros; S.p.n_slot_kinds = 4; EXPECT(GZ_CHK_C8_TREE_FORM, 9);
+    S.p.slot_kinds = ones; EXPECT(GZ_CHK_C8_TREE_FORM, 9);
+    S.p.has_leaf_form = 1; S.p.leaf_form = 1; S.p.has_spare_rule = 0; S.p.slot_kinds = zeros; EXPECT(GZ_CHK_C8_TREE_FORM, 9);
+    /* neither: today's rule decides (record 52 = 1 required) */
+    S.p.has_leaf_form = 0; S.p.leaf_form = 0; S.p.has_slot_kinds = 0; S.p.slot_kinds = NULL; S.p.n_slot_kinds = 0;
+    EXPECT(GZ_CHK_C8_SPARE_RULE, 9);
+    S.p.has_spare_rule = 1; OK();
+    /* INTERIM: record 54 refused, and record 56 */
+    scenario(4, 2);
+    OK();
+    S.p.has_leaf_form = 1; S.p.leaf_form = 1; EXPECT(GZ_CHK_C8_TREE_FORM, 9);
+    S.p.has_leaf_form = 0; S.p.has_slot_kinds = 1; S.p.slot_kinds = zeros; S.p.n_slot_kinds = 4; EXPECT(GZ_CHK_C8_TREE_FORM, 9);
+    S.p.has_slot_kinds = 0; S.p.slot_kinds = NULL; S.p.n_slot_kinds = 0; OK();
+    /* a later purpose (2 to 4) carrying record 54: refused whatever else it holds */
+    S.p.purpose = 2; S.p.has_leaf_form = 1; S.p.leaf_form = 1;
+    v = run();
+    CHECK(v.check != GZ_CHK_OK && v.reason == 9);
+    S.p.purpose = 1; S.p.has_leaf_form = 0; S.p.leaf_form = 0; OK();
+}
+
+/* solo-1: the saved form (SOLO-TREE.md 2's table; journal.md 9.4): which tree a saved proposal is, and its
+ * builder version, from its records alone; records that match no row are refused (fail closed). */
+static void solo_saved_form(void)
+{
+    static const uint8_t zeros[4] = {0, 0, 0, 0};
+    gz_tree_proposal_t p;
+    uint8_t form, rule;
+    uint32_t ver;
+    memset(&p, 0, sizeof p);
+    /* the four rows */
+    CHECK(gz_tree_saved_form(&p, GZ_TREE_PROFILE_INTERIM, &form, &ver) == 1 && form == GZ_TREE_FORM_INTERIM && ver == 1);
+    CHECK(gz_tree_saved_form(&p, GZ_TREE_PROFILE_D2, &form, &ver) == 1 && form == GZ_TREE_FORM_D2_RULE0 && ver == 1);
+    p.has_spare_rule = 1; p.spare_rule = 1;
+    CHECK(gz_tree_saved_form(&p, GZ_TREE_PROFILE_D2, &form, &ver) == 1 && form == GZ_TREE_FORM_D2_RULE1 && ver == 2);
+    p.spare_rule = 0;
+    CHECK(gz_tree_saved_form(&p, GZ_TREE_PROFILE_D2, &form, &ver) == 1 && form == GZ_TREE_FORM_D2_RULE0 && ver == 1);
+    p.has_spare_rule = 0; p.spare_rule = 0; p.has_leaf_form = 1; p.leaf_form = GZ_TREE_LEAF_FORM_SOLO;
+    CHECK(gz_tree_saved_form(&p, GZ_TREE_PROFILE_D2, &form, &ver) == 1 && form == GZ_TREE_FORM_SOLO && ver == 3);
+    /* no row: 52 and 54; 54 with 56; 54 of another value; 54 or 56 under INTERIM; 56 alone; 52 = 2 */
+    form = 9; ver = 9;
+    p.has_spare_rule = 1; p.spare_rule = 1;
+    CHECK(gz_tree_saved_form(&p, GZ_TREE_PROFILE_D2, &form, &ver) == 0 && form == GZ_TREE_FORM_NONE && ver == 0);
+    p.has_spare_rule = 0; p.spare_rule = 0; p.has_slot_kinds = 1; p.slot_kinds = zeros; p.n_slot_kinds = 4;
+    CHECK(gz_tree_saved_form(&p, GZ_TREE_PROFILE_D2, &form, &ver) == 0);
+    p.has_slot_kinds = 0; p.slot_kinds = NULL; p.n_slot_kinds = 0; p.leaf_form = 2;
+    CHECK(gz_tree_saved_form(&p, GZ_TREE_PROFILE_D2, &form, &ver) == 0);
+    p.leaf_form = 0;
+    CHECK(gz_tree_saved_form(&p, GZ_TREE_PROFILE_D2, &form, &ver) == 0);
+    p.leaf_form = 1;
+    CHECK(gz_tree_saved_form(&p, GZ_TREE_PROFILE_INTERIM, &form, &ver) == 0);
+    p.has_leaf_form = 0; p.leaf_form = 0; p.has_slot_kinds = 1; p.slot_kinds = zeros; p.n_slot_kinds = 4;
+    CHECK(gz_tree_saved_form(&p, GZ_TREE_PROFILE_INTERIM, &form, &ver) == 0);
+    CHECK(gz_tree_saved_form(&p, GZ_TREE_PROFILE_D2, &form, &ver) == 0);
+    p.has_slot_kinds = 0; p.slot_kinds = NULL; p.n_slot_kinds = 0; p.has_spare_rule = 1; p.spare_rule = 2;
+    CHECK(gz_tree_saved_form(&p, GZ_TREE_PROFILE_D2, &form, &ver) == 0);
+    /* record 52 under INTERIM, of either value: no row */
+    p.spare_rule = 0;
+    CHECK(gz_tree_saved_form(&p, GZ_TREE_PROFILE_INTERIM, &form, &ver) == 0 && form == GZ_TREE_FORM_NONE && ver == 0);
+    p.spare_rule = 1;
+    CHECK(gz_tree_saved_form(&p, GZ_TREE_PROFILE_INTERIM, &form, &ver) == 0 && form == GZ_TREE_FORM_NONE && ver == 0);
+    p.spare_rule = 2;
+    CHECK(gz_tree_saved_form(NULL, GZ_TREE_PROFILE_D2, &form, &ver) == 0 && gz_tree_saved_form(&p, 0, NULL, &ver) == 0);
+    /* until solo-4 a saved factory whose proposal carries record 54 does not load: the rebuild's rule refuses
+     * it (the node's sg_build_in and the signer's hold both start there), and nothing is built */
+    memset(&p, 0, sizeof p);
+    p.has_leaf_form = 1; p.leaf_form = GZ_TREE_LEAF_FORM_SOLO;
+    CHECK(gz_tree_proposal_rule(&p, GZ_TREE_PROFILE_D2, &rule) == 0);
+    p.has_leaf_form = 0; p.has_slot_kinds = 1; p.slot_kinds = zeros; p.n_slot_kinds = 4;
+    CHECK(gz_tree_proposal_rule(&p, GZ_TREE_PROFILE_D2, &rule) == 0);
+    p.has_slot_kinds = 0; p.slot_kinds = NULL; p.n_slot_kinds = 0;
+    CHECK(gz_tree_proposal_rule(&p, GZ_TREE_PROFILE_D2, &rule) == 1 && rule == GZ_TREE_SPARE_RULE_0);
+    /* the builder version a start compares (journal.md 9.4): above this software's own (2 until solo-4) is
+     * "needs newer software", 3 included; a version that disagrees with the saved records is a mismatch */
+    CHECK(GZ_TREE_BUILDER_VERSION_MAX == 2);
+    CHECK(gz_tree_builder_version_check(1, 1) == GZ_TREE_V_OK && gz_tree_builder_version_check(2, 2) == GZ_TREE_V_OK);
+    CHECK(gz_tree_builder_version_check(3, 3) == GZ_TREE_V_NEWER && gz_tree_builder_version_check(4, 4) == GZ_TREE_V_NEWER);
+    CHECK(gz_tree_builder_version_check(3, 1) == GZ_TREE_V_NEWER && gz_tree_builder_version_check(1, 3) == GZ_TREE_V_NEWER);
+    CHECK(gz_tree_builder_version_check(1, 2) == GZ_TREE_V_MISMATCH && gz_tree_builder_version_check(2, 1) == GZ_TREE_V_MISMATCH);
+    CHECK(gz_tree_builder_version_check(0, 1) == GZ_TREE_V_MISMATCH && gz_tree_builder_version_check(1, 0) == GZ_TREE_V_MISMATCH);
+    /* no saved version and records that name no row: never a match */
+    CHECK(gz_tree_builder_version_check(0, 0) == GZ_TREE_V_MISMATCH);
 }
 
 static gz_tree_t HT;
@@ -2221,6 +2384,9 @@ int main(void)
     d2_h1();
     d2_c4_signing();
     d2_spare_rule();
+    RUN_COUNTED(signer_mode);
+    solo_records_refused();
+    solo_saved_form();
     RUN_COUNTED(zero_balance_at_signing);
     names();
     return check_done();

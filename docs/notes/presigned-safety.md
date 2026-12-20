@@ -47,14 +47,14 @@ New decisions D-presign-9 and D-presign-10; D-presign-1, -2, -4 and -8 are amend
 | Action | Pre-signable? | Locked, device on | Device off | Recommendation |
 |---|---|---|---|---|
 | A1. Penalty against a revoked host commitment (`to_local`, payment outputs, second stage) | Fully, at revocation (option C fixes the second-stage txids) | Locked watcher from `watch.gzp`. **A fee spike above `penalty_rate` is not covered** (U1) | Towers (state blobs); a spike is not covered | Keep as specified: penalty file plus at least one counting tower. For U1, the watcher wakes the person when its top rung is below the needed rate (D-presign-9). The fee itself is Q2's |
-| A2. Response to an old tree or leaf state | Fully, once such states exist | Not needed in 1.0.0 | Not needed in 1.0.0 | Nothing now: one tree version per funding output. Kind 3 tower record with the timed layer |
+| A2. Response to an old tree or leaf state | Fully, once such states exist | Not needed in the first milestone | Not needed in the first milestone | Nothing now: one tree version per funding output. Kind 3 tower record with the timed layer |
 | A3. End-date payouts (distribution transaction, payouts on the path, kickoff payout, spare payout) | Fully, at creation; never revoked | Locked watcher from the bundle, from E | Nobody, unless the member opted in to tower payout blobs | Keep the bundle. Offer tower payout publication as an opt-in at joining; the owner's question 3 decides the default |
 | A4. On-chain claim of a released incoming payment by `go_on_chain_by(h)` | **No.** The claim needs the member's own commitment on chain, and that needs the key (W2, CN-11) | **Cannot. Exposed.** The idle lock waits (IL-4 H3 (a)), but a restart starts locked (U2) and a confirmed manual lock locks (IL-7) | Cannot. Exposed | Keep the lock-waits rule as the rule, not a stopgap. B0-13b's fee levels alone cannot end the hold. For U2: tell, wake, and count the claim inside the cap (D-presign-10). Bound the locked and off cases (D-presign-8) |
 | A5. Exit steps before a deadline (tree path, commitment, claims) | Tree steps fully; the commitment no | Tree steps only; cannot finish | Cannot | Under design 2 no tree step needs to run locked by itself; the lock already waits for a started exit (H3 (b)), though a restart can still leave its key-bound step exposed (U2). Consider narrowing what the bundle carries |
 | A6. Sweeps of the member's outputs | Needs the key | Not needed: no deadline | Not needed | None |
 | A7. The host's dated duties (forcing by `host_spare_by`, spare sweep, its penalties) | Tree path and spare sweep yes; its commitment no | A host stays unlocked (IL-4 H2) | Its towers answer its penalties | Unchanged |
 
-**No new hot key in 1.0.0.** The one narrowly scoped key worth considering later is a **fee key** that controls only set-aside fee coins and signs live children for anchors (4.4). It addresses fee spikes and replacement cycling while locked. It does not help A4, whose blocker is the commitment, not the fee.
+**No new hot key in the first milestone.** The one narrowly scoped key worth considering later is a **fee key** that controls only set-aside fee coins and signs live children for anchors (4.4). It addresses fee spikes and replacement cycling while locked. It does not help A4, whose blocker is the commitment, not the fee.
 
 ## 2. What the designer says
 
@@ -63,7 +63,7 @@ The designer's posts are the authority. Read first-hand for this note: Delving B
 - **Clients come online; nothing acts for them.** Design 1: "The timeout condition forces all clients to come online before the timeout and exit the mechanism" (1143/1 [S]); "software running on mobile phones can be made to come online via Android or iOS application notification mechanisms" (1143/1 [S]). The model is a person whose app is woken, not a watcher acting while the app is locked.
 - **Design 2 moves the end-date duty to the host.** "we can instead have the signatories sign an `nLockTime`d transaction that sends the funds to the clients", and "the LSP ***must*** initiate the unilateral exit itself, *and* pay for the confirmation" (1143/26 [S]). This is why A3's payouts need no key.
 - **Payments that run short go on chain.** "participants ***MUST*** drop the construction onchain" when a payment's remaining time is shorter than the exit's (1143/16 [S]). That is A4, and the designer gives no way to do it without the participant.
-- **Old channel states.** Leaves hold ordinary Poon-Dryja channels: "Standard Poon-Dryja mechanisms then ensure that the LSP publishes its ***latest*** commitment transaction" (1242/1 [S]). Old tree states are outrun by shorter relative locks (1143/1 [S]) or, in the later design, made "punishable" by a poisoning transaction that "any client can trivially CPFP" (1242/1 [S]). A1 is therefore Lightning's own penalty, and A2 a 1.1.0 matter.
+- **Old channel states.** Leaves hold ordinary Poon-Dryja channels: "Standard Poon-Dryja mechanisms then ensure that the LSP publishes its ***latest*** commitment transaction" (1242/1 [S]). Old tree states are outrun by shorter relative locks (1143/1 [S]) or, in the later design, made "punishable" by a poisoning transaction that "any client can trivially CPFP" (1242/1 [S]). A1 is therefore Lightning's own penalty, and A2 a matter for 1.0's receiving-room phase.
 - **Fees are exogenous, through P2A.** The state transaction "has 0 fee, and has a P2A output for feebumping" (1143/16 [S]); the kickoff is "0-fee with a P2A output (i.e. exogenous fees)" (1242/1 [S]); "clients may not have onchain UTXOs with which to pay for unilateral exit" (1143/16 [S]). For the client's own commitment he suggests "multiple versions with various feerates" (1143/21 [S, via `docs/design-2026-12/DESIGN-2-BUILD.md` D2B-9]), which owner decision 3 does not adopt.
 - **Towers.** None of the four posts mentions a watchtower. The only tower in the designer's writing is the host's: "watchtowers with uptime uncorrelated with their actual LN node" (1242/2 [S, via `spec/watchtower.md`]).
 
@@ -112,7 +112,7 @@ Three candidates were considered.
 |---|---|---|---|
 | The channel key (to complete the own commitment, A4) | The commitment step, so the claim of a released payment | With the host's co-signature, the balance; a revoked state published at will. Same as an unlocked theft | **Rejected.** It is not narrow; it is the wallet |
 | The payout-script key (to bump a payout or penalty from its own output, `exit.md` P1, 5.3) | A live child above R on payouts and penalties | Every on-chain output already paid to the member: after E, the whole balance | **Rejected.** Bitcoin script cannot limit where the key may send |
-| **A fee key**: a separate hardened key that controls only coins the person set aside for fees, and signs live CPFP children on keyless P2A anchors | A live, climbing child on any tree step or payout from those coins; a fresh txid each block, so a defence against cycling while locked | The set-aside fee coins, and nothing else | **Worth specifying later** (D-presign-6). Not needed for 1.0.0's gate |
+| **A fee key**: a separate hardened key that controls only coins the person set aside for fees, and signs live CPFP children on keyless P2A anchors | A live, climbing child on any tree step or payout from those coins; a fresh txid each block, so a defence against cycling while locked | The set-aside fee coins, and nothing else | **Worth specifying later** (D-presign-6). Not needed for the first milestone's gate |
 
 The fee key changes no transaction's shape: its child spends the existing P2A anchor plus a fee coin, as `exit.md` 5.3's wallet child does. It is signed live, so it is not a second pre-signed rate under decision 3. It still cannot help A4 (the commitment needs the channel key) or bump a penalty (penalties carry no anchor, P2). It would add a key outside the unlock to `signer/`'s duties, a new item to `storage-encryption.md` 8.7.1's "Cannot sign anything", and a question for the owner's fee policy: whether a member pays above R while locked (7, FQ2).
 
@@ -132,8 +132,8 @@ Under design 2 the host must force a silent member out before E and pay for it (
 - **Held by:** the penalty file (locked watcher) and every counting tower; above `UNPROTECTED_MAX` an update counts only once a counting copy acknowledges (CH-20).
 - **Leaks:** see 4.1 and 4.2. After a breach the tower learns the channel; a host-run tower knows coverage beforehand.
 - **Theft:** none. A penalty is valid only against a revoked state the host itself must publish first.
-- **Griefing:** none in practice. Publishing needs the revoked state on chain. A holder cannot jump to the top rung (BIP 68 locks, CH-17); under the Slice 2 profile there is only one rung.
-- **Fees:** one rung at `penalty_rate` (default `htlc_protect_rate`, 10 sat/vB) until Q2 is answered. A spike above it for the rest of the window makes the penalty late, and a late penalty is a loss (`channel.md` 10.3a, "The plain risk"). IL-4 H3 (c) helps only when the revoked commitment is **already confirmed when the lock is evaluated**: the wallet then stays unlocked and can re-sign live (P1). **A breach after the lock (U1 below), or with the device off, is not covered.** FQ1.
+- **Griefing:** none in practice. Publishing needs the revoked state on chain. A holder cannot jump to the top rung (BIP 68 locks, CH-17); under the ladder profile (`channel.md` 10.3a, 2026-12-17) the top rung unlocks 118 blocks after the revoked commitment confirms on signet, and no rung pays more than half its output.
+- **Fees:** (2026-12-17, FQ1 answered for penalties) the ladder profile: 10, 20, 50 and 200 sat/vB on the `to_local` and second-stage penalties, one rung at 10 on each payment-output penalty (`channel.md` 10.3a). A locked or absent member loses a large output only if the market stays above each rung until the next unlocks and then above 200 sat/vB for the last blocks of the window; outputs below 4,440 sat keep rung 0 alone, as before (`channel.md` 10.3a, "The plain risk"). IL-4 H3 (c) helps only when the revoked commitment is **already confirmed when the lock is evaluated**: the wallet then stays unlocked and can re-sign live (P1). **A breach after the lock (U1 below), or with the device off, is not covered.** FQ1.
 - **The designer:** standard Poon-Dryja (1242/1 [S]); no tower.
 - **Options:** (a) as specified, penalty file plus towers; (b) add a fee key (4.4): useless here, penalties have no anchor; (c) a pre-signed ladder (Q2 (a)), which helps the device-off case and needs the owner's exception to decision 3.
 - **Recommendation:** (a), unchanged. The fee residual, whether the wallet is locked or off, is Q2's to settle, and this note only states it (D-presign-1).
@@ -145,7 +145,7 @@ Under design 2 the host must force a silent member out before E and pay for it (
 - It cannot re-sign, cannot add a child (penalties carry no anchor, P2) and cannot unlock itself.
 - If the spike lasts until `penalty_send_by`, the host's delayed path takes `to_local` and the HTLC transactions' outputs.
 
-A rational host picks exactly this moment, so it is the main case, not a corner. The window is long: `penalty_send_by` = c + W − B − A − M, about two weeks in 1.0.0 (`exit.md` 4.4; `safety-rule.md` 7). So the spike must last most of two weeks, or the person must stay away that long.
+A rational host picks exactly this moment, so it is the main case, not a corner. The window is long: `penalty_send_by` = c + W − B − A − M, about two weeks in the first milestone (`exit.md` 4.4; `safety-rule.md` 7). So the spike must last most of two weeks, or the person must stay away that long.
 
 **Options.**
 - (a) **State the residual only**, as today.
@@ -159,14 +159,14 @@ A rational host picks exactly this moment, so it is the main case, not a corner.
 
 ### A2. Response to an old tree or leaf state
 
-- 1.0.0 has one tree version per funding output, no timed layer and no leaf advance (`exit.md` O-3, X-I7). No such state exists, so nothing is held (`watchtower.md` 2.3).
+- The first milestone has one tree version per funding output, no timed layer and no leaf advance (`exit.md` O-3, X-I7). No such state exists, so nothing is held (`watchtower.md` 2.3).
 - From the timed layer or shared-leaf sales on, the response (burn, redistribution or the designer's poisoning transaction) is fully pre-signable, takes its fee from the value it spends, and goes in a tower's kind 3 record. Which response is `exit.md` open point 36's question.
 - **The designer:** for an old state, the clients "can then retaliate by burning the `L` output to miner fees" (topic 1143 post 13 [S]); later, a poisoning transaction any client can CPFP (1242/1 [S]). The pre-signed "burn" transaction of 1143/16 [S] answers something else: the host withholding the fee bump of a 0-fee state transaction in order to claw back the original state (corrected in fix round 1, rev278a L2). A CPFP needs a coin or a fee key; a key-less tower cannot add one. That will matter when kind 3 is built.
 - **Recommendation:** nothing now (D-presign-2).
 
 ### A3. End-date payouts
 
-- **Pre-signable:** fully. The distribution transaction, every payout on the member's path (kickoff payout included, KP), the spare payout, and the leaf transaction are signed at creation, never revoked or superseded in 1.0.0, each with its keyless anchor-only child. Lock time E, so nothing goes out before E.
+- **Pre-signable:** fully. The distribution transaction, every payout on the member's path (kickoff payout included, KP), the spare payout, and the leaf transaction are signed at creation, never revoked or superseded in the first milestone, each with its keyless anchor-only child. Lock time E, so nothing goes out before E.
 - **Held by:** the bundle (`exit.md` 6.6: MUST hold them, written before `round_ack`); every counting tower as an encrypted payout backup it cannot read (`watchtower.md` 2.6); optionally, plaintext payout blobs a tower publishes from E (proposed, off by default; DESIGN-2-BUILD question 3).
 - **Leaks:** the bundle as 4.1. Plaintext payout blobs: the path, amounts and payout script, to the tower, at upload, before any breach.
 - **Theft:** none under T: from E the rightful owner of each shared output is the member set its payout names (`exit.md` 6.6).
@@ -272,7 +272,7 @@ Whether such a claim must count inside the cap, and how the wallet would know in
 
 Questions only. This note sets no fee rule.
 
-- **FQ1.** Penalties while the wallet is locked (U1) or the device is off: is one rung at `penalty_rate` the policy (`channel.md` 10.3a), or does Q2 grant a ladder (an exception to decision 3)? Who sets `penalty_rate`, and is 10 sat/vB the default? Should the idle lock wait while the market is above `penalty_rate` (U1 (d))?
+- **FQ1.** Penalties while the wallet is locked (U1) or the device is off: is one rung at `penalty_rate` the policy (`channel.md` 10.3a), or does Q2 grant a ladder (an exception to decision 3)? Who sets `penalty_rate`, and is 10 sat/vB the default? Should the idle lock wait while the market is above `penalty_rate` (U1 (d))? **Answered for the ladder, 2026-12-17:** the owner grants fee levels on penalties only, in the small form (`channel.md` 10.3a: 10, 20, 50, 200 sat/vB; one level on the payment-output penalty; rung 0 stays 10 sat/vB, fixed by the profile, not a per-channel choice). The idle-lock question (U1 (d)) and the wake (D-presign-9 (b)) stay open.
 - **FQ2.** Above R while the member is locked or off, on payouts and tree steps: does anyone bump for the member? The candidates are nobody (today: the anchor-only child), a tower-funded bump (open point 49), the member's own fee key (4.4), or the person after unlocking.
 - **FQ3.** Claims of released payments (A4): if B0-13b goes ahead, are claim fee levels an exception to decision 3 (OD-39), and from what source: the payment output, or a reserved coin?
 - **FQ4.** Would a single pre-signed own-output child on a payout, at one fixed rate, count as a second pre-signed rate for the same output under decision 3?

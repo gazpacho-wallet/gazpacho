@@ -8,7 +8,7 @@ Draft 1, 2026-11-11. Built from section 8 of `docs/reviews/spec-review-2.md`, ed
 
 **What this is.** For each party that could harm a Gazpacho user: what it can do, which rule is meant to stop it, and what is not defended. It describes what the specifications say. It does not say the defences work. That needs the tests in `safety-rule.md` section 13 and `signing-round.md` section 16, none of which exist yet.
 
-**Scope.** A member and a host running Gazpacho as the specifications and `DESIGN.md` describe, in 1.0.0: one member per leaf, no sales of receiving room, signet. Notes marked **1.1.0** say what changes when sales and shared leaves arrive.
+**Scope.** A member and a host running Gazpacho as the specifications and `DESIGN.md` describe, in the first milestone: one member per leaf, no sales of receiving room, signet. Notes marked **With sales** say what changes when sales and shared leaves arrive, in 1.0's receiving-room phase.
 
 Rule names: C1 to C13, C8a and H1 to H13 are in `safety-rule.md`, and H14 to H18 in `spec/exit.md` section 9 (listed in `safety-rule.md` section 10); R1 to R7 are its restore rules (section 9); S1 to S5 are the contribution rules of `signing-round.md` section 3. "SR" is `safety-rule.md`, "RD" is `signing-round.md`.
 
@@ -43,7 +43,7 @@ The host coordinates, co-signs everything, funds, relays every message and keeps
 | The same, after returning an old backup | R2 to R5: a restored node uses only new keys, and joins a creation only on a funding output that commits to one | Not yet tested (RD test 4b) |
 | Make the member sign an output before it holds its exit from it | C6, tiers | How this works for channel commitments is not specified yet (SR 4.3) |
 | A stale channel state on an old anchor | SR 4.1 rules 1 to 3; H4 | The channel engine is not specified yet |
-| An old layer state against an absent member | SR 4.1 rule 3; SR section 8 classifies the old state as harmless when its capacity covers the balance, which in 1.0.0 is always | The classification is reasoning from the code, not yet checked against the design posts or by test. **1.1.0:** a member above its coverage must win a one-step race |
+| An old layer state against an absent member | SR 4.1 rule 3; SR section 8 classifies the old state as harmless when its capacity covers the balance, which in the first milestone is always | The classification is reasoning from the code, not yet checked against the design posts or by test. **With sales:** a member above its coverage must win a one-step race |
 | A host-only timeout before the member can leave | C5, from the scripts | — |
 | An unknown spending path or a bad parameter | C1, C2, C5, C8 with the full parameter list (RD 4.1) | A defect in the parameter list itself |
 | A funding script that is not the participants' aggregate | C1 | — |
@@ -59,10 +59,10 @@ The host coordinates, co-signs everything, funds, relays every message and keeps
 | Claim that a member was silent | Recorded as the host's claim only | Unprovable either way (accepted) |
 | Choose who is in a factory by delaying messages | — | Denial of service (accepted) |
 | Refuse service | Leaving | Accepted |
-| See payments, membership and network addresses | — | Accepted. The member's IP address also undoes the fresh per-lobby keys towards this host: the host (and any host it shares logs with) links a person's lobbies, and who only browsed or refused terms, by address. Section 1 lists those links as an asset; without Tor they are not protected from the host. 1.0.0 plan in 2.8 |
-| Deny a member a seat it was given, or reorder standby seats | Signed seat receipts, covering standby order (1.0.0; owner decision 16c) | Not built yet |
-| Choose signers outside its stated rule | The signer-choice rule written into the outer terms, checked by the member's app (1.0.0) | Not built yet |
-| Remove members silently, or misstate how many it removed | Removals always signed with a reason; signed lobby-wide counts including host removals, with no identities (1.0.0) | Not built yet. Publishing proofs to Nostr comes later, from fresh keys, after the lobby ends, never with member keys or addresses |
+| See payments, membership and network addresses | — | Accepted. The member's IP address also undoes the fresh per-lobby keys towards this host: the host (and any host it shares logs with) links a person's lobbies, and who only browsed or refused terms, by address. Section 1 lists those links as an asset; without Tor they are not protected from the host. The first-milestone plan in 2.8 |
+| Deny a member a seat it was given, or reorder standby seats | Signed seat receipts, covering standby order (the first milestone; owner decision 16c) | Not built yet |
+| Choose signers outside its stated rule | The signer-choice rule written into the outer terms, checked by the member's app (the first milestone) | Not built yet |
+| Remove members silently, or misstate how many it removed | Removals always signed with a reason; signed lobby-wide counts including host removals, with no identities (the first milestone) | Not built yet. Publishing proofs to Nostr comes later, from fresh keys, after the lobby ends, never with member keys or addresses |
 
 ### 2.2 A member, seen from the host's side
 
@@ -72,11 +72,11 @@ The host coordinates, co-signs everything, funds, relays every message and keeps
 |---|---|---|
 | Spoil a round anonymously | H2; the time budget; removal from the next attempt | Silence cannot be proven; it costs an attempt, and after a partial-signature step a new funding outpoint (H11) |
 | Withhold its acknowledgement | H1: the host does not fund | Costs an attempt, as silence does |
-| A free seat that stays silent, then collects at the end date | H6, H9; owner open point 2 (a deposit) | No cost per seat in 1.0.0 |
+| A free seat that stays silent, then collects at the end date | H6, H9; owner open point 2 (a deposit) | No cost per seat in the first milestone |
 | Make the host pay unbounded fees | H6, H7 | Fee levels are set by the market |
 | Make the host's commitment unrelayable with many small payments | H10 | The channel engine is not specified yet |
 | An old channel state against the host | Channel revocation; H4; **H14**: the host watches every member's channel output and answers a revoked member commitment by `penalty_send_by`, signing second-stage penalties as they appear (`spec/exit.md` 9.1) | The channel engine is not specified yet. A host down longer than the shortest revocation window of its members can lose to a breach |
-| An old layer state | The newer state wins within one step if the host watches | For channel states the duty is H14 (`spec/exit.md` 9.1); for 1.1.0's timed layers it is not written yet |
+| An old layer state | The newer state wins within one step if the host watches | For channel states the duty is H14 (`spec/exit.md` 9.1); for the timed layers of 1.0's receiving-room phase it is not written yet |
 | Leave on day one to disturb the others | — | Accepted; it costs the host fees |
 
 ### 2.3 Other members of the same factory
@@ -96,12 +96,12 @@ Public Electrum-style or explorer servers, or the user's own.
 | Attack | Stopped by | Not stopped, or gap |
 |---|---|---|
 | A fake confirmation of the funding | Header checks; two servers compared (Slice 1's chain port) | The burial depth is not yet chosen |
-| Hiding the kickoff or an old state | Several sources; the maximum safe absence shown to the user (SR section 7) | Beyond the safe absence (accepted). **1.1.0:** under a day for a member above coverage under a timed layer |
+| Hiding the kickoff or an old state | Several sources; the maximum safe absence shown to the user (SR section 7) | Beyond the safe absence (accepted). **With sales:** under a day for a member above coverage under a timed layer |
 | Hiding new blocks, a stale tip, or going silent, so the exit starts late | The exit's tip estimate has a **clock floor**: it advances at an assumed two blocks per ten minutes whenever no new block is seen, so hidden blocks, silent servers or offline-by-choice make the exit start early, never late; a claim counts only if a second server reaches it or its headers were checked, so one lying server cannot start an exit either (`spec/exit.md` 4.5) | A full eclipse also stops the member's broadcasts; one broadcast-only route independent of the view's servers is recommended, not guaranteed (`spec/exit.md` 4.5, open point 15) |
 | Hiding or delaying the member's own broadcast | Several servers | Package submission was not available on the public Electrum servers found (`docs/research/channel-groundwork.md`, 1.9) |
 | False fee rates, so the member underpays | — | Not addressed |
 | **Reuse**: tell a restored host its change addresses were never used, so it pays to them again | The wide read checks each history of "never used" against the unspent outputs, and a receive address's outputs against its history (`spec/storage-encryption.md` 10.4) | The host wallet's scan asks one server (the first configured): a server that answers zero history and hides the unspent outputs too is believed. **Before mainnet:** the scan over every configured server through the comparing backend, which already compares history counts |
-| **Observe**: link every member's IP address, and the host's, to one factory | Slice 1: the User-Agent no longer names Gazpacho (it does not disguise the client: TLS fingerprint and access pattern still show it); no proxy is taken from the environment, and an optional `socks5h://` proxy (Tor) can be set (`ports/chain`, `gz-chain --proxy`); a member must not ask about the funding txid before it can have been broadcast (`docs/notes/chain-port.md` section 9) | Each member polls the same funding txid and tree outputs from its own address, and every query goes to every configured operator, so each operator can group a factory's members and host by address, add each member's wallet scripts, and see the host as the first broadcaster. Not defended without Tor or the user's own server. 1.0.0 plan in 2.8 |
+| **Observe**: link every member's IP address, and the host's, to one factory | Slice 1: the User-Agent no longer names Gazpacho (it does not disguise the client: TLS fingerprint and access pattern still show it); no proxy is taken from the environment, and an optional `socks5h://` proxy (Tor) can be set (`ports/chain`, `gz-chain --proxy`); a member must not ask about the funding txid before it can have been broadcast (`docs/notes/chain-port.md` section 9) | Each member polls the same funding txid and tree outputs from its own address, and every query goes to every configured operator, so each operator can group a factory's members and host by address, add each member's wallet scripts, and see the host as the first broadcaster. Not defended without Tor or the user's own server. The first-milestone plan in 2.8 |
 | **Fake depth**: tell a confirmation deeper than it is | Depth is counted only along a chain of headers linked to each other with no gap, each meeting its own proof-of-work target (`docs/notes/chain-port.md` section 18), and only what two operators agree on counts | On the test networks this costs almost nothing: the target is checked only against the network limit (no retargeting rule), testnet4 allows difficulty-1 blocks, and signet block signatures are not checked. Depth there rests on the operators agreeing. Not defended against colluding operators or a single server the user chose. Before mainnet: an expected-difficulty rule |
 
 ### 2.5 Nostr relays
@@ -116,24 +116,24 @@ They can see that a device talks to a host and when rounds happen, and drop, del
 
 A replayed round message is answered from saved bytes or refused by the saved identifier (RD sections 3 and 4). Delaying chosen members pushes them out of an attempt (accepted). Membership and timing are visible (not defended).
 
-Privacy roadmap (owner decision 16g): Slice 1 sends a generic user agent, uses an explicit chain proxy and keeps addresses out of logs. 1.0.0 adds one Tor setting for hosts, chain and discovery (`socks5h` only, on by default when Tor is present, no silent clearnet fallback), onion-service hosts, the chain server over Tor or the person's own node, and block-based chain lookups instead of per-txid and per-script queries. Later: built-in Tor and a compact block filter light client.
+Privacy roadmap (owner decision 16g): Slice 1 sends a generic user agent, uses an explicit chain proxy and keeps addresses out of logs. The first milestone adds one Tor setting for hosts, chain and discovery (`socks5h` only, on by default when Tor is present, no silent clearnet fallback), onion-service hosts, the chain server over Tor or the person's own node, and block-based chain lookups instead of per-txid and per-script queries. Later: built-in Tor and a compact block filter light client.
 
 ### 2.7 A stolen or copied device
 
 | Case | Stopped by | Not stopped |
 |---|---|---|
-| Stolen, locked (or a copy of the data folder taken) | Encryption at rest from Slice 1 on (owner decision 13; `spec/storage-encryption.md`): every file sealed under a storage key that only the wallet passphrase unwraps, through Argon2id at 256 MiB (storage 3, 4). The 24 words need the passphrase typed for them (storage 9) | File sizes, times and counts (storage 3.2); a weak passphrase, guessed offline at the cost of one Argon2id per guess (storage 3.3); in 1.0.0, a thief who also has the person's operating-system key store reads the watch bundle (factories, amounts, dates) and can grief by publishing the member's tree path early, but cannot publish a revoked state or move value from its owner (storage 8.7.5, invariant T) |
+| Stolen, locked (or a copy of the data folder taken) | Encryption at rest from Slice 1 on (owner decision 13; `spec/storage-encryption.md`): every file sealed under a storage key that only the wallet passphrase unwraps, through Argon2id at 256 MiB (storage 3, 4). The 24 words need the passphrase typed for them (storage 9) | File sizes, times and counts (storage 3.2); a weak passphrase, guessed offline at the cost of one Argon2id per guess (storage 3.3); in the first milestone, a thief who also has the person's operating-system key store reads the watch bundle (factories, amounts, dates) and can grief by publishing the member's tree path early, but cannot publish a revoked state or move value from its owner (storage 8.7.5, invariant T) |
 | An older copy of the data folder put back (a sync service's history, a system restore, a snapshot) | The mark file and the guard catch a journal cut back or rolled back past an anchored batch (storage 6); the key store's counters catch an older watch bundle, penalty file or attempts file (storage 8.7.3); a journal found behind is never started as current, only as a restore under a new epoch | The whole folder rolled back together, or together with the key store: not detected locally (storage 6.4); the restore rules then decide (`safety-rule.md` 9) |
 | Stolen unlocked, or keys extracted | — | The thief can co-sign with the host and pay the balance out. The safe-to-sign rule trusts its own keys |
 | A copied disk restored elsewhere and run | "A restored backup never publishes" (`DESIGN.md` section 6); C12; R2 to R5 | Two devices running one key at the same time |
 | A copy of a running program (a machine snapshot, a fork) holding a secret nonce | — | Accepted |
 | An old backup returned by the host | C12; R2 to R6 | The member loses sight of factories joined after the backup, and may not be able to re-derive their keys without the guard record or a later export (R7) |
 
-### 2.8 Network addresses: the Tor trap and the 1.0.0 plan
+### 2.8 Network addresses: the Tor trap and the first-milestone plan
 
 **The Tor trap.** The transport caps connections at 4 per address (IPv4, or IPv6 by /64; `transport.md` L9). Over Tor, all members of a clearnet host arrive from a few exit addresses, and at an onion-service host every connection arrives from `127.0.0.1`. So the cap that guards against floods refuses the fifth Tor member. Before Tor ships, an onion listener must be counted per connection, not per address (as `discovery.md` H2 already does for queries).
 
-**The 1.0.0 plan.**
+**The first-milestone plan.**
 
 - **Tor for members.** A SOCKS5h dialer for member-to-host connections, a fresh Tor stream per `CONNECT` (matching the fresh BOLT 8 key), on by default when a Tor proxy is found, with no silent fall-back to the open network.
 - **Onion hosts.** Invites and the transport accept `<key>@<name>.onion:<port>`; the host keeps listening on `127.0.0.1` behind a `HiddenServicePort`, with the per-connection count above.
@@ -207,12 +207,12 @@ Optech (newsletter 273) wrote that the mitigations make the attack less practica
 - Theft of unlocked keys.
 - Relay rules that obstruct pre-signed transactions.
 - Bugs in the imported tree builder.
-- A reorganisation of the funding after it was buried, or (1.1.0) of a leaf link.
+- A reorganisation of the funding after it was buried, or (with sales) of a leaf link.
 - The host's view of all payments and of members' network addresses, which also links a person's lobbies with that host despite fresh per-lobby keys (until Tor, 2.8).
 - Chain-server operators linking all members of one factory, and the host, by network address (until Tor, the user's own server, or block-based watching, 2.8).
 - Withheld results and withheld closes, which force the member to exit at its own cost.
 - Factories joined after an old backup, whose keys may be lost without the guard record (R7).
-- For 1.1.0 members above their coverage: losing a one-step race in a timed layer.
+- With sales, for members above their coverage: losing a one-step race in a timed layer.
 - For every member below a timed layer: a channel engine that fails to keep an old anchor current.
 - A wallet left locked past `unlock_by` with a factory balance: the locked watcher publishes the tree path but not the member's commitment, and after H_leaf a dishonest host takes the balance (`safety-rule.md` 11; `spec/exit.md` 5.6).
 - A locked wallet with no watch-and-exit bundle ("maximum privacy", no OS key store, or Slice 1): nothing is published while locked.
@@ -223,7 +223,7 @@ Optech (newsletter 273) wrote that the mitigations make the attack less practica
 
 ## 4. What is not yet known
 
-- Whether SR section 8's reasoning, that keeping old anchors current removes the loss from an old layer state in 1.0.0, matches the design posts. A named simulator test checks it (SR section 13).
+- Whether SR section 8's reasoning, that keeping old anchors current removes the loss from an old layer state in the first milestone, matches the design posts. A named simulator test checks it (SR section 13).
 - Whether the restore rules survive an independent review.
 - The burial depth, the funding and unfinished deadlines, and the confirmation allowance per transaction.
 - Whether the libsecp256k1 session functions, given an unset structure, fail an argument check (and so abort) in the pinned build. Expected, not tested.

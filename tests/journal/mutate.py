@@ -14,8 +14,12 @@ test runs in its own process group, killed whole on timeout.
 
     python3 mutate.py SOURCE_DIR BUILD_DIR WORK_DIR [JOBS]
 
-BUILD_DIR is a configured and built release tree (its static libraries are
-linked in). Writes WORK_DIR/results.txt and prints the survivors.
+BUILD_DIR is a configured and built release tree. Each program's include
+folders and libraries are read from that build (CMake's flags.make and
+link.txt of its target), so a test that starts to use another part of the
+code builds here as it builds there; journal.c is the mutant's own object,
+never the build's library. Writes WORK_DIR/results.txt and prints the
+survivors.
 """
 import concurrent.futures
 import os
@@ -27,10 +31,54 @@ import sys
 SRC, BUILD, WORK = (os.path.abspath(a) for a in sys.argv[1:4])
 JOBS = int(sys.argv[4]) if len(sys.argv) > 4 else 4
 JOURNAL = os.path.join(SRC, "ports/storage/journal.c")
-CFLAGS = ["-std=gnu11", "-O1", "-w",
-          "-I" + os.path.join(SRC, "core/gazpacho/include"),
-          "-I" + os.path.join(SRC, "ports/storage"),
-          "-I" + os.path.join(SRC, "core/superscalar/include")]
+# The programs: (name, source, the CMake target whose flags and libraries it takes).
+PROGRAMS = [("test_journal", "tests/journal/test_journal.c", "test_journal"),
+            ("test_journal_crash", "tests/journal/test_journal_crash.c", "test_journal_crash"),
+            ("test_journal_fuzz", "tests/journal/test_journal_fuzz.c", "test_journal_fuzz"),
+            ("test_journal_edges", "tests/journal/test_journal_edges.c", "test_journal_edges"),
+            ("test_journal_restore", "tests/journal/test_journal_restore.c", "test_journal_restore"),
+            ("test_journal_review", "tests/journal/test_journal_review.c", "test_journal_review"),
+            ("test_journal_review_b", "tests/journal/test_journal_review_b.c", "test_journal_review_b"),
+            ("gz-journal", "tools/gz-journal.c", "gz-journal")]
+# Replaced by the mutant's journal.o and the runner's own memfs.o.
+DROP = ("libgazpacho_journal.a", "libgazpacho_journal_testfs.a")
+CFLAGS = None   # build_flags(), set by main() before any mutant
+
+
+def target_dir(target):
+    """BUILD's CMakeFiles/TARGET.dir (where the target is defined, at any depth)."""
+    for root, dirs, _ in os.walk(BUILD):
+        if os.path.basename(root) == "CMakeFiles" and target + ".dir" in dirs:
+            return os.path.join(root, target + ".dir")
+    sys.exit("baseline: %s does not build: no CMake target %s in %s" % (target, target, BUILD))
+
+
+def target_flags(target):
+    """(include and define flags, link arguments) of TARGET as BUILD builds it."""
+    d = target_dir(target)
+    incs = []
+    with open(os.path.join(d, "flags.make")) as f:
+        for line in f:
+            if line.startswith(("C_INCLUDES =", "C_DEFINES =")):
+                incs += line.split("=", 1)[1].split()
+    with open(os.path.join(d, "link.txt")) as f:
+        words = f.read().split()
+    where = os.path.dirname(os.path.dirname(d))      # the link runs in the target's build folder
+    link = [w if w.startswith("-l") else os.path.normpath(os.path.join(where, w)) for w in words
+            if (w.startswith("-l") or w.endswith((".a", ".so"))) and os.path.basename(w) not in DROP]
+    return incs, ["-Wl,--start-group"] + link + ["-Wl,--end-group"]
+
+
+def build_flags():
+    """The C flags (the union of the programs' include folders) and each
+    program's link arguments."""
+    incs, links = [], {}
+    for name, _, target in PROGRAMS:
+        i, links[name] = target_flags(target)
+        incs += [x for x in i if x not in incs]
+    return ["-std=gnu11", "-O1", "-w"] + incs, links
+
+
 SAN = ["-fsanitize=address,undefined", "-fno-sanitize-recover=undefined", "-g"]
 SAN_TESTS = [("test_journal", [], 300), ("test_journal_edges", [], 300), ("test_journal_restore", [], 300),
              ("test_journal_review", [], 300), ("test_journal_review_b", [], 300), ("test_journal_fuzz", ["3000", "5"], 300),
@@ -43,16 +91,6 @@ TESTS = [("test_journal", [], 120),
          ("crosscheck", None, 120),
          ("test_journal_fuzz", ["20000", "5"], 120),
          ("test_journal_crash", [], 240)]
-
-
-def libs():
-    found = {}
-    for root, _, files in os.walk(BUILD):
-        for f in files:
-            if f in ("libgazpacho_core.a", "libgazpacho_superscalar.a", "libsecp256k1.a"):
-                found[f] = os.path.join(root, f)
-    return [found["libgazpacho_core.a"], found["libgazpacho_superscalar.a"],
-            found["libsecp256k1.a"], "-lcrypto"]
 
 
 def code_lines(text):
@@ -127,7 +165,7 @@ def check(job):
     if subprocess.run(["gcc", *flags, "-c", src, "-o", obj], capture_output=True).returncode:
         return n, lineno, new_line, "build-error"
     for name, o in objs.items():
-        r = subprocess.run(["gcc", *(SAN if san else []), "-o", os.path.join(d, name), *o, obj, *linkargs],
+        r = subprocess.run(["gcc", *(SAN if san else []), "-o", os.path.join(d, name), *o, obj, *linkargs[name]],
                            capture_output=True)
         if r.returncode:
             return n, lineno, new_line, "build-error"
@@ -150,29 +188,22 @@ def common_objects(name, flags):
     common = os.path.join(WORK, name)
     os.makedirs(common, exist_ok=True)
     objs = {}
-    t = os.path.join(SRC, "tests/journal")
     memfs = os.path.join(common, "memfs.o")
-    subprocess.run(["gcc", *flags, "-c", os.path.join(t, "memfs.c"), "-o", memfs], check=True)
-    for name, srcf in [("test_journal", "test_journal.c"), ("test_journal_crash", "test_journal_crash.c"),
-                       ("test_journal_fuzz", "test_journal_fuzz.c"), ("test_journal_edges", "test_journal_edges.c"),
-                       ("test_journal_restore", "test_journal_restore.c"),
-                       ("test_journal_review", "test_journal_review.c"),
-                       ("test_journal_review_b", "test_journal_review_b.c")]:
+    subprocess.run(["gcc", *flags, "-c", os.path.join(SRC, "tests/journal/memfs.c"), "-o", memfs], check=True)
+    for name, srcf, _ in PROGRAMS:
         o = os.path.join(common, name + ".o")
-        subprocess.run(["gcc", *flags, "-c", os.path.join(t, srcf), "-o", o], check=True)
-        objs[name] = [o, memfs]
-    o = os.path.join(common, "gz-journal.o")
-    subprocess.run(["gcc", *flags, "-c", os.path.join(SRC, "tools/gz-journal.c"), "-o", o], check=True)
-    objs["gz-journal"] = [o]
+        subprocess.run(["gcc", *flags, "-c", os.path.join(SRC, srcf), "-o", o], check=True)
+        objs[name] = [o] if name == "gz-journal" else [o, memfs]
     return objs
 
 
 def main():
+    global CFLAGS
     os.makedirs(WORK, exist_ok=True)
+    CFLAGS, linkargs = build_flags()
     text = open(JOURNAL).read()
     objs = common_objects("common", CFLAGS)
     san_objs = common_objects("common-san", CFLAGS + SAN)
-    linkargs = libs()
     for b in (check((9999, 0, text.split("\n")[0], text, objs, linkargs)),
               check((9999, 0, text.split("\n")[0], text, san_objs, linkargs, "san"))):
         if b[3] != "SURVIVED":

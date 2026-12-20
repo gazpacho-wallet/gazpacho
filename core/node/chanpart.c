@@ -91,6 +91,7 @@ _Static_assert(sizeof(((chp_t *)0)->spend_items) == GZ_CHP_SPEND_ITEM * GZ_CHW_M
 #define CHP_DELAY 144u
 #define CHP_RATE 100u          /* 0.1 sat/vB: R and commit_feerate */
 #define CHP_PENALTY_RATE GZ_CH_PROTECT_RATE
+#define CHP_LADDER_LEN (1u + 4u * GZ_CH_LADDER_RUNGS)   /* record 30: R_rungs, then one u32 rate per rung */
 
 /* Signet's exit plan until the factory's reaches the channel (exit.md 4.3; SL2-B9). n and the
  * deepest d are the deepest tree the program accepts (decision C463, never a fixed d = 2), so
@@ -270,6 +271,17 @@ static chp_chan_t *find_free(chp_t *p)
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++)
         if (!p->ch[i].used) return &p->ch[i];
     return NULL;
+}
+
+/* A free slot, cleared, bound to its penalty file (sg_mem_t.files, by slot). */
+static chp_chan_t *take_slot(gz_node_t *c)
+{
+    chp_t *p = P(c);
+    chp_chan_t *k = find_free(p);
+    if (!k) return NULL;
+    memset(k, 0, sizeof *k);
+    k->file = &((sg_mem_t *)c->cfg.sign_mem)->files[k - p->ch];
+    return k;
 }
 
 /* The stand-in leaf: the kickoff (version 3, its input a label of the
@@ -785,8 +797,7 @@ static gz_status_t load_open(gz_node_t *c, const gz_record_t *rec)
     gz_bytes_t v;
     gz_ch_basepoints_t own;
     if (!fix(rec->bytes, 2, 32, &v) || find_id(P(c), v.data)) return GZ_ERR_CORRUPT;
-    if (!(k = find_free(P(c)))) return GZ_ERR_CORRUPT;
-    memset(k, 0, sizeof *k);
+    if (!(k = take_slot(c))) return GZ_ERR_CORRUPT;
     memcpy(k->channel_id, v.data, 32);
     if (!fix(rec->bytes, 4, 1, &v) || v.data[0] > 1) return GZ_ERR_CORRUPT;
     k->role = v.data[0];
@@ -828,7 +839,7 @@ static gz_status_t load_open(gz_node_t *c, const gz_record_t *rec)
     }
     k->used = 1;
     k->revoked_high = GZ_CHE_NONE;
-    gz_chw_init(&k->file, k->channel_id, 0);
+    gz_chw_init(k->file, k->channel_id, 0);
     return GZ_OK;
 }
 
@@ -1153,7 +1164,7 @@ static gz_status_t load_batch(gz_node_t *c, const gz_record_t *rec)
             if (k->role != GZ_CH_SIDE_MEMBER || v.len % sizeof pen[0] || cnt == 0 || cnt > GZ_CH_MAX_PENALTY)
                 return GZ_ERR_CORRUPT;
             memcpy(pen, v.data, v.len);
-            gz_chw_err_t r = gz_chw_add(&k->file, n, pen, (uint32_t)cnt);
+            gz_chw_err_t r = gz_chw_add(k->file, n, pen, (uint32_t)cnt);
             if (r == GZ_CHW_E_FULL) {   /* kept watching what it holds; takes no more; said at the start (L-1) */
                 k->full = 1;
                 k->lost = 1;
@@ -1206,11 +1217,22 @@ typedef struct {
     uint32_t feerate;               /* 22 (host): commit_feerate, sat/kvB */
     uint16_t max_htlcs;             /* 24 */
     uint64_t in_flight_msat;        /* 26 */
-    uint8_t ladder[5];              /* 30: R_rungs = 1 and the one rate (10.3a) */
+    uint8_t ladder[CHP_LADDER_LEN]; /* 30: the ladder profile (10.3a): R_rungs = 4 and its rates */
     uint16_t fwd_delta;             /* 32 (host): PM-7's floor */
     uint64_t reserve;               /* 34: the host's 0; the member's host_reserve */
     uint32_t force_by, stop_credit; /* 36, 38 (host) */
 } chp_terms_t;
+
+/* Record 30 under the ladder profile (10.3a, 8.2): R_rungs = 4, then each
+ * rung's rate (u32, sat/kvB), rising: 10, 20, 50, 200 sat/vB. Both sides
+ * send exactly these bytes and refuse any other (8.3), so a build of the
+ * one-rung profile and a build of this one never open a channel together. */
+static void ladder_terms(uint8_t out[CHP_LADDER_LEN])
+{
+    static const uint64_t rates[GZ_CH_LADDER_RUNGS] = GZ_CH_LADDER_RATES_INIT;
+    out[0] = (uint8_t)GZ_CH_LADDER_RUNGS;
+    for (uint32_t i = 0; i < GZ_CH_LADDER_RUNGS; i++) gz_put_u32(out + 1 + 4 * i, (uint32_t)rates[i]);
+}
 
 static void own_terms(const chp_chan_t *k, chp_terms_t *t)
 {
@@ -1221,8 +1243,7 @@ static void own_terms(const chp_chan_t *k, chp_terms_t *t)
     t->feerate = (uint32_t)g->base.commit_feerate;
     t->max_htlcs = (uint16_t)GZ_CHE_MAX_EACH_WAY;
     t->in_flight_msat = cap <= UINT64_MAX / 1000u ? cap * 1000u : UINT64_MAX;
-    t->ladder[0] = 1;
-    gz_put_u32(t->ladder + 1, (uint32_t)g->base.penalty_rate);
+    ladder_terms(t->ladder);
     t->fwd_delta = (uint16_t)gz_pay_fwd_delta_min(PAY_D_MAX, PAY_A, PAY_B, PAY_M_HOST);
     t->reserve = k->role == GZ_CH_SIDE_HOST ? 0u : g->host_reserve;
     /* exit.md 4.4: host_stop_credit = host_force_by - 6 (B9-6 brings the host's force_plan) */
@@ -1264,7 +1285,7 @@ static size_t encode(chp_t *p, const chp_chan_t *k, const gz_che_msg_t *m, const
         PUT(24, u16, 2);
         gz_put_u64(u64, tm.in_flight_msat);
         PUT(26, u64, 8);
-        PUT(30, tm.ladder, 5);
+        PUT(30, tm.ladder, CHP_LADDER_LEN);
         if (k->role == GZ_CH_SIDE_HOST) {
             gz_put_u16(u16, tm.fwd_delta);
             PUT(32, u16, 2);
@@ -1513,9 +1534,9 @@ static const char *open_refused(chp_chan_t *k, uint16_t kind, gz_bytes_t r, int 
         *malformed = 0;
         return "in_flight";
     }
-    /* 10.3a: exactly one rung, never below htlc_protect_rate; the host's own equal to the member's (8.3) */
-    if (gz_rec_find(r, 30, &v) != 1 || v.len != 5 || v.data[0] != 1u || gz_get_u32(v.data + 1) < GZ_CH_PROTECT_RATE ||
-        (kind == 1026 && memcmp(v.data, tm.ladder, 5) != 0)) {                          /* RULE-NODE:OPEN_LADDER */
+    /* 10.3a: exactly the ladder profile, from either side (8.3) */
+    if (gz_rec_find(r, 30, &v) != 1 || v.len != CHP_LADDER_LEN ||
+        memcmp(v.data, tm.ladder, CHP_LADDER_LEN) != 0) {                                /* RULE-NODE:OPEN_LADDER */
         *malformed = 0;
         return "penalty_terms";
     }
@@ -1659,7 +1680,7 @@ static gz_status_t apply(gz_node_t *c, chp_chan_t *k, gz_action_list_t *out)
             if (a->records & GZ_CHE_REC_S3) {
                 if (o->revoked_high != GZ_CHE_NONE) k->revoked_high = o->revoked_high;
                 if (k->role == GZ_CH_SIDE_MEMBER && o->n_pen) {
-                    gz_chw_err_t r = gz_chw_add(&k->file, o->s3_n, o->pen, o->n_pen);
+                    gz_chw_err_t r = gz_chw_add(k->file, o->s3_n, o->pen, o->n_pen);
                     /* the room was checked before the call (take()): a bug otherwise */
                     if (r != GZ_CHW_OK) return gz_c_bug(c, ENG_CHAN);
                 }
@@ -1700,7 +1721,7 @@ static gz_status_t engine_result(gz_node_t *c, chp_chan_t *k, gz_che_err_t r, co
 static int room(chp_chan_t *k)
 {
     if (k->role != GZ_CH_SIDE_MEMBER) return 1;
-    if (!gz_chw_room(&k->file, 2)) k->full = 1;
+    if (!gz_chw_room(k->file, 2)) k->full = 1;
     return !k->full;
 }
 
@@ -2074,7 +2095,7 @@ static gz_status_t pay_apply(gz_node_t *c, gz_action_list_t *out)
             if (b->revoked_high != GZ_CHE_NONE) k->revoked_high = b->revoked_high;
             /* the room was checked before the call: a bug otherwise */
             if (k->role == GZ_CH_SIDE_MEMBER && b->n_pen &&
-                gz_chw_add(&k->file, b->s3_n, p->pb_pen[j], b->n_pen) != GZ_CHW_OK)
+                gz_chw_add(k->file, b->s3_n, p->pb_pen[j], b->n_pen) != GZ_CHW_OK)
                 return gz_c_bug(c, ENG_CHAN);
         }
         st = log_batch(k, b->flags, &p->out, out);
@@ -2342,7 +2363,7 @@ static gz_status_t save_spend(gz_node_t *c, chp_chan_t *k, const uint8_t *txids,
     if (st == GZ_OK) st = gz_rec_put(b, CHP_REC_MAX, &at, 6, &u8, 1);
     if (st == GZ_OK && n) st = gz_rec_put(b, CHP_REC_MAX, &at, 8, txids, (size_t)n * 32u);
     for (uint32_t j = 0; j < p->spend_np && j < GZ_CHW_MAX_ACT; j++) {
-        const gz_chw_pen_t *q = &k->file.pen[p->spend_pen[j]];
+        const gz_chw_pen_t *q = &k->file->pen[p->spend_pen[j]];
         uint8_t *x = it + ni;
         memcpy(x, q->txid, 32);
         memcpy(x + 32, q->prev_txid, 32);
@@ -2446,6 +2467,7 @@ static const char *why_name(uint8_t why, const chp_chan_t *k)
     case GZ_PAY_WHY_ABOVE_RECEIVABLE: return "above_receivable";
     case GZ_PAY_WHY_ALREADY_PAID: return "already_paid";
     case GZ_PAY_WHY_LOCKING: return "wallet_locking";
+    case GZ_PAY_WHY_TOO_MANY_PENDING: return "too_many_pending";
     default: return "not_live";
     }
 }
@@ -2630,6 +2652,18 @@ static gz_status_t cmd_pay_send(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *
         return result(out, cmd, 400, "bad_value");
     if ((gate = pay_gate(c, &k)) != NULL) return refused(out, cmd, gate);
     pay_env(c);
+#ifdef GZ_TEST_KINDS
+    if (c->cfg.test_final_cltv_short) {
+        /* SL2-E4 (R2-3), tests only: the payment's final expiry N blocks
+         * short of the payee's L8 (N = test_final_cltv_short - 1), whatever
+         * the invoice asks; 0 short is exactly L8. Same constants on every
+         * channel of this node (pay_chan), so the payer's are the payee's. */
+        const gz_pay_chan_t *pc = &p->pay.cfg.ch[slot_of(p, k)];
+        uint32_t l8 = gz_pay_final_delta(pc->n, pc->A, pc->B, pc->M), shortby = c->cfg.test_final_cltv_short - 1u;
+        if (shortby + GZ_PAY_PAD > l8) return result(out, cmd, 400, "bad_value");
+        inv.c = l8 - shortby - GZ_PAY_PAD;   /* h_out = tip + c + PAD (PM-6) = tip + L8 - N */
+    }
+#endif
     /* what the person confirmed is what is paid: the invoice's amount, and a
      * total no lower than what the payment takes */
     if (gz_pay_check(&p->pay, (uint32_t)slot_of(p, k), &inv, limit, &why, &amt) == GZ_PAY_OK &&
@@ -2892,7 +2926,7 @@ static int claim_waits(const chp_chan_t *k, const uint8_t txid[32], uint32_t vou
 static int penalty_waits(const chp_chan_t *k, const uint8_t txid[32], uint32_t vout)
 {
     for (uint32_t j = 0; j < k->n_retry; j++) {
-        const gz_chw_pen_t *q = &k->file.pen[k->retry[j].pen];
+        const gz_chw_pen_t *q = &k->file->pen[k->retry[j].pen];
         if (q->prev_vout == vout && memcmp(q->prev_txid, txid, 32) == 0) return 1;
     }
     return 0;
@@ -2960,7 +2994,7 @@ static int spend_verdict(const chp_t *p, uint32_t pen)
  * watch on its input to the burial depth. */
 static gz_status_t send_penalty(chp_chan_t *k, gz_action_list_t *out, uint32_t pen, uint64_t cap, int verdict)
 {
-    const gz_chw_pen_t *q = &k->file.pen[pen];
+    const gz_chw_pen_t *q = &k->file->pen[pen];
     gz_action_t b = {.kind = GZ_ACTION_BROADCAST};
     gz_status_t st;
     text_t t;
@@ -2973,7 +3007,7 @@ static gz_status_t send_penalty(chp_chan_t *k, gz_action_list_t *out, uint32_t p
         k->n_retry++;
     }
     if ((st = watch_outpoint(k, out, q->prev_txid, q->prev_vout, CHP_BURY)) != GZ_OK) return st;
-    b.u.broadcast.tx.data = gz_chw_raw(&k->file, pen);
+    b.u.broadcast.tx.data = gz_chw_raw(k->file, pen);
     b.u.broadcast.tx.len = q->len;
     if ((st = gz_action_list_add(out, &b)) != GZ_OK) return st;
     t_head(&t, "chan-penalty", k);
@@ -3007,7 +3041,7 @@ static gz_status_t note_input(chp_chan_t *k, const gz_chain_event_t *ce, gz_acti
 {
     gz_status_t st = GZ_OK;
     for (uint32_t i = 0; i < k->n_retry && st == GZ_OK;) {
-        const gz_chw_pen_t *q = &k->file.pen[k->retry[i].pen];
+        const gz_chw_pen_t *q = &k->file->pen[k->retry[i].pen];
         text_t t;
         if (q->prev_vout != ce->outpoint.vout || memcmp(q->prev_txid, ce->outpoint.txid, 32) != 0) {
             i++;
@@ -3112,11 +3146,11 @@ static void pen_signed(const gz_chw_file_t *f, uint32_t j, gz_ch_penalty_signed_
  * file holds none: a claim the node did not make is recorded nowhere. */
 static const gz_chw_pen_t *claim_penalty(const chp_chan_t *k, const gz_chpf_claim_t *cl)
 {
-    for (uint32_t i = 0; i < k->file.n_entries; i++) {
-        const gz_chw_entry_t *en = &k->file.e[i];
+    for (uint32_t i = 0; i < k->file->n_entries; i++) {
+        const gz_chw_entry_t *en = &k->file->e[i];
         if (en->n != cl->n) continue;
-        for (uint32_t j = en->first; j < (uint32_t)en->first + en->count && j < k->file.n_pen; j++)
-            if (memcmp(k->file.pen[j].txid, cl->penalty_txid, 32) == 0) return &k->file.pen[j];
+        for (uint32_t j = en->first; j < (uint32_t)en->first + en->count && j < k->file->n_pen; j++)
+            if (memcmp(k->file->pen[j].txid, cl->penalty_txid, 32) == 0) return &k->file->pen[j];
     }
     return NULL;
 }
@@ -3255,15 +3289,15 @@ static gz_status_t lwc_seen(gz_node_t *c, chp_chan_t *k, const gz_chain_event_t 
         if (k->lwc[i].checked || memcmp(k->lwc[i].prev_txid, ce->outpoint.txid, 32) != 0 ||
             k->lwc[i].prev_vout != ce->outpoint.vout)
             continue;
-        for (uint32_t j = 0; j < k->file.n_entries; j++)
-            if (k->file.e[j].n == k->lwc[i].c.n) en = &k->file.e[j];
+        for (uint32_t j = 0; j < k->file->n_entries; j++)
+            if (k->file->e[j].n == k->lwc[i].c.n) en = &k->file->e[j];
         if (!en) continue;
         memset(e, 0, sizeof *e);
         memcpy(e->funding_txid, k->channel_id, 32);
         e->funding_vout = 0;
         e->n = en->n;
-        for (uint32_t j = en->first; j < (uint32_t)en->first + en->count && j < k->file.n_pen && e->n_pen < GZ_CH_MAX_PENALTY; j++)
-            pen_signed(&k->file, j, &e->pen[e->n_pen++]);
+        for (uint32_t j = en->first; j < (uint32_t)en->first + en->count && j < k->file->n_pen && e->n_pen < GZ_CH_MAX_PENALTY; j++)
+            pen_signed(k->file, j, &e->pen[e->n_pen++]);
         memcpy(seen.txid, ce->txid, 32);
         memcpy(seen.prev_txid, ce->outpoint.txid, 32);
         seen.prev_vout = ce->outpoint.vout;
@@ -3305,7 +3339,7 @@ static gz_status_t on_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_
             break;
         if (!funding && (st = note_input(k, ce, out)) != GZ_OK) break;
         n_live = live_of(c, k, live);
-        gz_chw_on_spend(&k->file, live, n_live, ce->outpoint.txid, ce->outpoint.vout, ce->txid, w);
+        gz_chw_on_spend(k->file, live, n_live, ce->outpoint.txid, ce->outpoint.vout, ce->txid, w);
         if (w->what == GZ_CHW_NONE) continue;
         t_head(&t, "chan-spent", k);
         t_str(&t, " what=");
@@ -3339,7 +3373,7 @@ static gz_status_t on_spent(gz_node_t *c, const gz_chain_event_t *ce, gz_action_
                 const gz_chw_pen_t *q;
                 int v;
                 if (w->act[j].kind != GZ_CHW_ACT_BROADCAST) continue;
-                q = &k->file.pen[w->act[j].pen];
+                q = &k->file->pen[w->act[j].pen];
                 v = gz_fc_judge_penalty(q->fee, q->in_value, cap);
                 p->spend_pen[p->spend_np] = w->act[j].pen;
                 p->spend_verdict[p->spend_np++] = (uint8_t)v;
@@ -3411,8 +3445,8 @@ static gz_status_t on_tip(gz_node_t *c, const gz_chain_event_t *ce, gz_action_li
         for (uint32_t j = 0; j < k->n_retry && st == GZ_OK; j++) {
             gz_action_t b = {.kind = GZ_ACTION_BROADCAST};
             if (k->retry[j].conf > 0) continue;
-            b.u.broadcast.tx.data = gz_chw_raw(&k->file, k->retry[j].pen);
-            b.u.broadcast.tx.len = k->file.pen[k->retry[j].pen].len;
+            b.u.broadcast.tx.data = gz_chw_raw(k->file, k->retry[j].pen);
+            b.u.broadcast.tx.len = k->file->pen[k->retry[j].pen].len;
             st = gz_action_list_add(out, &b);
             sent++;
         }
@@ -3538,8 +3572,7 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
         !fix(cmd, 20, 33, &f) || !fix(cmd, 22, 5 * 33, &b))
         return result(out, cmd, 400, "bad_request");
     if (c->cfg.host && (!fix(cmd, 24, 33, &kk) || !fix(cmd, 26, 34, &po))) return result(out, cmd, 400, "bad_request");
-    if (!(k = find_free(p))) return result(out, cmd, 409, "too_many_channels");
-    memset(k, 0, sizeof *k);
+    if (!(k = take_slot(c))) return result(out, cmd, 409, "too_many_channels");
     k->role = c->cfg.host ? GZ_CH_SIDE_HOST : GZ_CH_SIDE_MEMBER;
     memcpy(k->peer.key, pk.data, 33);
     memcpy(k->scope, s.data, 32);
@@ -3620,7 +3653,7 @@ static gz_status_t cmd_open(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
         k->link.remote = k->peer;
         k->have_link = 1;
     }
-    gz_chw_init(&k->file, k->channel_id, 0);
+    gz_chw_init(k->file, k->channel_id, 0);
     if (k->role == GZ_CH_SIDE_MEMBER && chp_fee_ceiling(c, k->scope) == 0) {
         memset(k, 0, sizeof *k);   /* C463: no update_fee ceiling in the conditions, no channel (fail closed) */
         return result(out, cmd, 409, "no_fee_cap");
@@ -3772,9 +3805,9 @@ static gz_status_t cmd_status(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *ou
                   ? " credit_gate=1" : " credit_gate=0");
     t_str(&t, k->active && gz_che_frozen(&k->e) ? " frozen=1" : " frozen=0");   /* CN-18 */
     t_str(&t, " entries=");
-    t_u64(&t, k->file.n_entries);
+    t_u64(&t, k->file->n_entries);
     t_str(&t, " penalties=");
-    t_u64(&t, k->file.n_pen);
+    t_u64(&t, k->file->n_pen);
     t_str(&t, " revoked_high=");
     t_n(&t, k->revoked_high);
     t_str(&t, s->failed ? " failed=1" : " failed=0");
@@ -3924,7 +3957,7 @@ static gz_status_t chp_resume(void *e, gz_action_list_t *out, int *more)
             k->link.remote = k->peer;
             k->have_link = 1;
         }
-        if (k->role == GZ_CH_SIDE_MEMBER && !gz_chw_room(&k->file, 2)) k->full = 1;
+        if (k->role == GZ_CH_SIDE_MEMBER && !gz_chw_room(k->file, 2)) k->full = 1;
         t_head(&t, "chan-resumed", k);
         t_str(&t, " own_n=");
         t_n(&t, k->e.p.own_n);
@@ -3933,7 +3966,7 @@ static gz_status_t chp_resume(void *e, gz_action_list_t *out, int *more)
         t_str(&t, " other_revoked=");
         t_n(&t, k->e.p.other_revoked);
         t_str(&t, " entries=");
-        t_u64(&t, k->file.n_entries);
+        t_u64(&t, k->file->n_entries);
 #ifdef GZ_TEST_KINDS
         /* tests (spec/journal.md 9.5, T1.2): the snapshot the start restored, by its digest, for a test to compare
          * with the journal's newest record decoded by its own reader */

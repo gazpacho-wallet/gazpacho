@@ -46,12 +46,9 @@ gz_chw_err_t gz_chw_add(gz_chw_file_t *f, uint64_t n, const gz_ch_penalty_signed
     uint32_t i;
     gz_chw_entry_t *e;
     if (!f || !pen || count == 0 || count > GZ_CH_MAX_PENALTY || pen[0].target != 0) return GZ_CHW_E_ARG;
-    for (i = 0; i < count; i++) {
-        if (pen[i].target > 2 || pen[i].len == 0 || pen[i].len > GZ_CH_PENALTY_RAW) return GZ_CHW_E_ARG;
-        if (i > 0 && pen[i].target == 0) return GZ_CHW_E_ARG;   /* one to_local per commitment */
-        /* targets 0 and 1 spend the revoked commitment itself */
-        if (pen[i].target != 2 && memcmp(pen[i].prev_txid, pen[0].prev_txid, 32) != 0) return GZ_CHW_E_ARG;
-    }
+    /* one to_local ladder first, then each payment's two; targets 0 and 1
+     * spend the revoked commitment itself (10.3a) */
+    if (!gz_ch_ladders_ok(pen, count)) return GZ_CHW_E_ARG;
     for (i = 0; i < f->n_entries; i++) {
         uint32_t k;
         if (f->e[i].n != n && memcmp(f->e[i].txid, pen[0].prev_txid, 32) != 0) continue;
@@ -102,8 +99,10 @@ static gz_chw_act_t *act(gz_chw_out_t *out, uint8_t kind)
     return a;
 }
 
-/* The funding output spent by revoked commitment `e`: its to_local and
- * payment-output penalties, and a watch on each payment output. */
+/* The funding output spent by revoked commitment `e`: every rung of its
+ * to_local and payment-output ladders, lowest first (each later one is
+ * refused by the chain until its lock, then replaces the one below), and a
+ * watch on each payment output. */
 static void breach(const gz_chw_file_t *f, const gz_chw_entry_t *e, gz_chw_out_t *out)
 {
     uint32_t i;
@@ -115,7 +114,7 @@ static void breach(const gz_chw_file_t *f, const gz_chw_entry_t *e, gz_chw_out_t
         const gz_chw_pen_t *p = &f->pen[e->first + i];
         if (p->target == 2) continue;
         if ((a = act(out, GZ_CHW_ACT_BROADCAST)) != NULL) a->pen = e->first + i;
-        if (p->target == 1 && (a = act(out, GZ_CHW_ACT_WATCH)) != NULL) {
+        if (p->target == 1 && (i == 0 || f->pen[e->first + i - 1].target != 1) && (a = act(out, GZ_CHW_ACT_WATCH)) != NULL) {
             memcpy(a->txid, p->prev_txid, 32);
             a->vout = p->prev_vout;
         }
@@ -175,6 +174,8 @@ void gz_chw_on_spend(const gz_chw_file_t *f, const gz_chw_live_t *live, uint32_t
             out->what = GZ_CHW_PENALTY_SPENT;
             return;
         }
+        /* its second-stage ladder, every rung, lowest first */
+        out->what = GZ_CHW_UNKNOWN;
         for (k = 0; k < e->count; k++) {
             gz_chw_act_t *a;
             q = &f->pen[e->first + k];
@@ -182,9 +183,7 @@ void gz_chw_on_spend(const gz_chw_file_t *f, const gz_chw_live_t *live, uint32_t
             out->what = GZ_CHW_SECOND_STAGE;
             if (GZ_CH_RULE(GZ_CH_RULE_WATCH_SECOND) && (a = act(out, GZ_CHW_ACT_BROADCAST)) != NULL)
                 a->pen = e->first + k;
-            return;
         }
-        out->what = GZ_CHW_UNKNOWN;
         return;
     }
 }

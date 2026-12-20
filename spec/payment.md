@@ -364,7 +364,7 @@ Regtest: R2-1 to R2-8, R2-13 of `docs/SLICE-2-PLAN.md` 4.1, with this document's
 
 **Two owner decisions are applied here as recommended, both TENTATIVE** (plan draft 5, 11.1 and 11.3; `docs/full-scope/README.md` 4 question 10):
 - **OD-15, the routing fee: a signed quote per payment; the member pays the quoted total** (section 18). Tentative until the owner answers OD-15.
-- **OD-11, swap-out: through an outside service in 1.0; host-offered in 1.1** (section 23). Tentative until the owner answers OD-11 (register rows 113, 270).
+- **OD-11, swap-out: through an outside service first; host-offered later in 1.0** (section 23). Tentative until the owner answers OD-11 (register rows 113, 270).
 
 If the owner answers either differently, the sections named are rewritten before any code is built on them.
 
@@ -438,7 +438,7 @@ Quotes are at most 15 words.
 | D12 | "the LSP and client now have to implement local multipath" (1242/1:795; 1143/16:149-150) | Deferred: one channel per payment until sales (section 22) |
 | D13 | `csv_delta`: "how early to close the channel factory if an HTLC is about to time out" (1242/1:1005-1006) | Our deadlines (`go_on_chain_by`) are this, per member path |
 | D14 | Cooperative exit: send funds "over Lightning, possibly using a swap service" (1143/1:165; 1242/1:316) | Draining to an outside node; swap-out through an outside service (section 23) |
-| D15 | The LSP "can offer a mutual exit ... a perfectly normal offchain-to-onchain swap" (1143/1:386; 1242/1:901) | A host-offered swap: 1.1 under OD-11 (a DEVIATION in timing, PW-D7) |
+| D15 | The LSP "can offer a mutual exit ... a perfectly normal offchain-to-onchain swap" (1143/1:386; 1242/1:901) | A host-offered swap: later in 1.0, under OD-11 (a DEVIATION in timing, PW-D7) |
 | D16 | The app "has to show outgoing payments as 'pending' with the corresponding funds locked" (1242/2:737-740) | The member's states (PW-21) |
 | D17 | A BOLT payment needs "at least 3.5 round trips" (1242/2:53-55) | The quote adds one round trip (PW-D1, revisit) |
 
@@ -585,7 +585,7 @@ A request above either is refused before any message (`above_one_channel`), with
 - the wallet shows the channel as drained, the member's balance 0, and, under design 2, the payout at E as **the leaf's capacity, which the protocol pays but no balance owes** ("not owed", plan draft 5 Slice 3; `01-early-leave.md` EL-C6);
 - the watch duty ends while the balance is 0 and nothing is in flight, and resumes if a payment fails back (`01-early-leave.md` 7, row (a)).
 
-**Rationale.** The designer's cooperative exit is exactly this: send everything "over Lightning, possibly using a swap service" (D14). A host-offered swap (D15) moves the host's on-chain coins against an in-factory payment; it needs its own HTLC script, claims and records, and is 1.1 under OD-11.
+**Rationale.** The designer's cooperative exit is exactly this: send everything "over Lightning, possibly using a swap service" (D14). A host-offered swap (D15) moves the host's on-chain coins against an in-factory payment; it needs its own HTLC script, claims and records, and comes later in 1.0, under OD-11.
 
 ## 24. Failure handling
 
@@ -646,12 +646,12 @@ In addition to Part 1's P1 to P7 and the channel's S1 to S5. Records are `journa
 ## 26. Design decisions
 
 - **PW-D1 [OPTIONS] The routing fee for a payment out (OD-15, TENTATIVE)** — designer: the host earns "Lightning Network routing fees" (1143/1:343), "0 LN routing fees" with sales or "non-0" (1143/1:418); silent on how it is shown — options: (a) a fixed schedule that covers any route, the host's risk; (b) the member sets a limit and the host keeps the surplus; (c) a signed quote per payment, route budget plus the terms' fee, the member pays the quoted total — **(c)**, OD-15's recommendation: the person sees one exact total before paying, the host cannot charge more, and the signed figures settle disputes — revisit if the quote's extra round trip (D17) costs too much on phones, or when the owner answers OD-15.
-- **PW-D2 [OPTIONS] Swap-out (OD-11, TENTATIVE)** — designer: cooperative exit "possibly using a swap service" (1143/1:165) and an LSP-offered swap (1143/1:386) — options: (a) any outside service, paid as a payment out, in 1.0; host-offered in 1.1; (b) host-offered in 1.0; (c) a swap client inside Gazpacho — **(a)**, OD-11's recommendation: no new on-chain script or record in 1.0, and every check of a payment out applies — revisit when the owner answers OD-11 or 1.1 is planned.
+- **PW-D2 [OPTIONS] Swap-out (OD-11, TENTATIVE)** — designer: cooperative exit "possibly using a swap service" (1143/1:165) and an LSP-offered swap (1143/1:386) — options: (a) any outside service, paid as a payment out, first; host-offered later in 1.0; (b) host-offered from the start; (c) a swap client inside Gazpacho — **(a)**, OD-11's recommendation: no new on-chain script or record at first, and every check of a payment out applies — revisit when the owner answers OD-11 or the host-offered swap is planned.
 - **PW-D3 [OPTIONS] How the node takes a payment for a member** — designer silent — options: (a) hold invoices by the host's node for the member's hash; (b) member-signed invoices with a fake channel caught by an interceptor — **(a)**: `HOST-NODES.md` checked it against LND's interface, the member keeps the secret — revisit with the Core Lightning adapter.
 - **PW-D4 [OPTIONS] Who pays the host's fee on a payment in** — designer silent; Part 1: the payer pays the hint's fee — options: (a) the public payer pays it on top (invoice amount = the member's amount + fee); (b) it is taken from what the member receives, both figures shown — **(b)**: the person names what the payer pays, as common LSP wallets do, and the fee is the frozen terms' (0 on signet, S2-D7) — revisit if hosts want a separate receive term.
 - **PW-D5 [CRITICAL] The host's delta toward the public network (the host's money)** — designer: incoming payments need the delays "plus margin" in `final_cltv_delta` (1242/1:786) — options: (a) reuse `fwd_delta`; (b) `Δ_ext = A + (B − 1) + M_host + K_node` per node — **(b)**, fail closed: without the A and the node's own cancel margin, a colluding payer and member take the host's money (SIM-W8) — revisit once `K_node` is measured on LND (HN-OP-2).
 - **PW-D6 [OPTIONS] Caps on public time locks** — designer: long deltas lock public funds and cut who can pay a client (1242/1:788; 1143/1:448) — options: none; `C_EXT_MAX` = 288 on hold invoices and `hold_max_s` ≤ 600 s on holds — **the caps** [P]: an invoice no ordinary payer could pay is worse than a refusal — revisit with signet measurements of public payers' CLTV limits.
-- **PW-D7 [DEVIATION] No host-offered swap in 1.0** — designer: "the LSP can offer a mutual exit ... offchain-to-onchain swap" (1143/1:386; 1242/1:901) — options: build it now; 1.1 — **1.1**, under OD-11 (a): the designer's own cooperative exit already admits a swap service (1143/1:165) — revisit when OD-11 is answered.
+- **PW-D7 [DEVIATION] No host-offered swap at first** — designer: "the LSP can offer a mutual exit ... offchain-to-onchain swap" (1143/1:386; 1242/1:901) — options: build it now; later in 1.0 — **later in 1.0**, under OD-11 (a): the designer's own cooperative exit already admits a swap service (1143/1:165) — revisit when OD-11 is answered.
 - **PW-D8 [DEVIATION] One channel per payment** — designer: local multipath is needed once a member holds several channels (1242/1:795) — options: keep S2-D8; local multipath now — **keep S2-D8** until sales give members several channels, with the limit shown (PW-18; MT-71) — revisit at Slice 6a.
 - **PW-D9 [OPTIONS] The member's onion for a payment out** — designer silent — options: (a) a one-hop onion to the host with a quote TLV; (b) the member builds the onion past the host and the node forwards it raw; (c) trampoline — **(a)**: every listed node can pay an invoice; (b) needs a raw-onion send not confirmed for LND [U] — revisit with the built-in node.
 - **PW-D10 [UNCLEAR] Privacy toward the host** — designer silent — options: (a) accept and say so plainly at joining; (b) wait for raw-onion sending; (c) blinded paths — **(a)**: with an adapter on an ordinary node the host sees every destination and amount out, and the amount and member in — revisit when (b) is possible.

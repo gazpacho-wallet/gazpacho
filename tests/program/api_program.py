@@ -654,7 +654,10 @@ def main():
         # view_pending (7.4): a third program whose hosted-lobby views never reach the API
         # (--test-drop-view 3). Its open is taken by the core, but the object never comes:
         # 503 view_pending with the request id, never a 2xx without the object.
-        v = Prog(exe_t, extra=["--test-drop-view", "3", "--test-kdf-floor"], dump=False)
+        # --test-hold-request: that call's 2 s wait for its view starts only when a retry
+        # with its id has been told 409, so the retry lands while it waits on any machine.
+        v = Prog(exe_t, extra=["--test-drop-view", "3", "--test-hold-request", "OpenViewNeverComes01",
+                               "--test-kdf-floor"], dump=False)
         try:
             check(set_up(v), "a host whose hosted-lobby views are dropped, set up", v.lines[-5:])
             st, pv3 = v.call("POST", "/host/preview", {"name": "x", "target": 3, "minimum": 3, "deadline_at": DL})
@@ -665,15 +668,12 @@ def main():
             # try again at once, never given the first's answer nor held for good
             got = {}
 
-            # one password check a second: the gate is clear before the first, and the retry
-            # comes after the first's second is over, while the first still waits for its
-            # view (2 s from after its check). The second's end is rounded up to a whole
-            # second (storage 12.3), so the first starts 0.6 s into a second: its check,
-            # answered within that second, keeps the gate shut until the second after the
-            # next, which the retry waits for; the first's own answer comes 0.6 s or more
-            # after that.
+            # one password check a second: the gate is clear before the first. The core's
+            # result for the open comes after the first's password check was answered, so
+            # once its line is seen the retry waits out that check's second (wait_gate) and
+            # is itself checked; the first still waits for its view, held by the hook until
+            # the retry has its answer, and then 2 s more.
             v.wait_gate()
-            time.sleep((1.6 - time.time() % 1.0) % 1.0)
             t0 = time.time()
 
             def first():
@@ -681,15 +681,22 @@ def main():
                 got["t"] = time.time()
             th = threading.Thread(target=first)
             th.start()
-            time.sleep(max(0.0, math.floor(t0) + 2.02 - time.time()))
+            taken = v.wait_line(r"command-result id=OpenViewNeverComes01 status=20[01]", timeout=30)
+            check(taken is not None and "a" not in got, "the first open: taken by the core, its answer still held", v.lines[-8:])
+            v.last_check = max(getattr(v, "last_check", 0.0), time.time())
+            v.wait_gate()
+            t1 = time.time()
             st2, e2 = v.call("POST", "/host/lobbies", body)
             t2 = time.time()
-            th.join(10)
-            # "at once": answered well before the first call's own answer (at least 0.4 s), so a
-            # retry handed the first's answer, which arrives with it, fails here
+            first_open = "a" not in got
+            th.join(70)
+            # "at once": the retry is answered within a second of being sent, while the first
+            # is still held, and well before the first's own answer (its 2 s start at this
+            # answer), so a retry handed the first's answer, or held, fails here
             check(st2 == 409 and e2 and e2.get("code") == "request_in_progress" and
-                  (e2.get("params") or {}).get("request_id") == "OpenViewNeverComes01" and got.get("t", 0) - t2 >= 0.4,
-                  "a retry while it waits: 409 request_in_progress at once", (st2, e2, got.get("t", 0) - t2))
+                  (e2.get("params") or {}).get("request_id") == "OpenViewNeverComes01" and first_open and
+                  t2 - t1 < 1.0 and got.get("t", 0) - t2 >= 1.5,
+                  "a retry while it waits: 409 request_in_progress at once", (st2, e2, t2 - t1, got.get("t", 0) - t2))
             st, e = got.get("a", (0, None))
             check(st == 503 and e and e.get("code") == "view_pending" and
                   (e.get("params") or {}).get("request_id") == "OpenViewNeverComes01" and time.time() - t0 >= 1.5,

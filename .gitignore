@@ -8,3 +8,5 @@ __pycache__/
 *.pyc
 node_modules
 test-results/
+# The decision register is private (tools/decisions/README.md): never commit it.
+TEMPORARY-DESIGN-DECISIONS-FOR-REVIEW.md

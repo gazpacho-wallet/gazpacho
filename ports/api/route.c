@@ -1784,33 +1784,15 @@ static void handle(gz_api_server *srv, gz_conn *c)
         break;
     }
     case H_CHECK_START: {
-        uint8_t rb[16 + 8];
+        uint8_t rb[16 + 12];
         int64_t retry = 0, now = gz_now_ms(srv);
-        int left, i, k;
+        int left, i;
         if (ws != GZ_API_WALLET_UNLOCKED) { gz_respond_error(srv, c, 409, "no_wallet", NULL, NULL); break; }
         left = srv->be->words_checks_left ? srv->be->words_checks_left(srv->bectx, now / 1000, &retry) : 3;
         if (gz_random(rb, sizeof rb) != 0) { gz_respond_error(srv, c, 500, "internal", NULL, NULL); break; }
         gz_b64url(rb, 16, srv->check_id);                  /* a new check-start replaces any unused one */
         srv->check_busy = 0;
-        for (i = 0; i < 3; i++) {                          /* three distinct positions, 1 to 24 */
-            int p;
-            uint32_t x = rb[16 + 2 * i] | ((uint32_t)rb[17 + 2 * i] << 8);
-            for (;;) {
-                p = (int)(x % 24) + 1;
-                for (k = 0; k < i; k++)
-                    if (srv->check_positions[k] == p) break;
-                if (k == i) break;
-                x = x / 24 + 7 + (uint32_t)i;
-            }
-            srv->check_positions[i] = p;
-        }
-        for (i = 0; i < 2; i++)
-            for (k = 0; k < 2 - i; k++)
-                if (srv->check_positions[k] > srv->check_positions[k + 1]) {
-                    int t = srv->check_positions[k];
-                    srv->check_positions[k] = srv->check_positions[k + 1];
-                    srv->check_positions[k + 1] = t;
-                }
+        gz_check_positions(rb + 16, srv->check_positions);  /* three distinct positions, 1 to 24, rising */
         srv->check_expires = now + 10 * 60 * 1000;
         srv->check_session_no = r->bearer ? 0 : r->sess_no;
         gz_jw_obj(&w);

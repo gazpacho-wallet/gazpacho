@@ -438,6 +438,10 @@ typedef struct {
     uint32_t test_pay_refuse;          /* test builds only (GZ_TEST_KINDS): the payment engine's start refuses
                                         * its saved record, as a held engine's does (rev206b L-1), so the idle
                                         * lock's holds from the saved record can be tested (revlbb N1) */
+    uint32_t test_final_cltv_short;    /* test builds only (GZ_TEST_KINDS): a member's payments go out with their
+                                        * final expiry N blocks short of the payee's L8, N this value less one
+                                        * (0: off; 1: exactly L8), whatever the invoice asks (SL2-E4, R2-3).
+                                        * Never in a release. */
     uint32_t test_unfinished_ms;       /* test builds only (GZ_TEST_KINDS): a member's Unfinished round is
                                         * Abandoned after this long, not SG_UNFINISHED_MS (0: that) */
 } gz_node_config_t;
@@ -583,11 +587,12 @@ gz_status_t gz_node_error_status(const gz_node_t *node);
     (GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES > GZ_NODE_EXIT_WATCHES ? GZ_NODE_EXIT_SLOTS * GZ_NODE_EXIT_HOST_WATCHES \
                                                                           : GZ_NODE_EXIT_WATCHES)
 /* The channel part's budget, a member's only (a host's channel part watches
- * nothing; its budget is 0): four channels, each its funding output, the
- * inputs of its 49 penalties (SL2-E1b, rev2nd200 M-1) and the outpoints of
- * up to 16 locked-watcher claims (C486, qrstack M-1); core/node/internal.h
- * checks it equals CHP_MAX_WATCHES. */
-#define GZ_NODE_CHAN_WATCHES 264
+ * nothing; its budget is 0): four channels, each its funding output, the 17
+ * inputs of a revoked state's penalties (the to_local, 8 payment outputs, 8
+ * second-stage outputs; a ladder's rungs share one; SL2-E1b, rev2nd200 M-1,
+ * SL2-B6c) and the outpoints of up to 16 locked-watcher claims (C486,
+ * qrstack M-1); core/node/internal.h checks it equals CHP_MAX_WATCHES. */
+#define GZ_NODE_CHAN_WATCHES 136
 /* The budgets that depend on the node's role, the larger role's: a host's
  * exit engines (P5), or a member's exit engines and channel part. */
 #define GZ_NODE_ROLE_WATCHES                                                                  \

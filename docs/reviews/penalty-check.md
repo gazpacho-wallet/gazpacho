@@ -2,6 +2,8 @@
 
 **Status.** An independent check, not itself reviewed. Its recommendations are proposed, under audit (`docs/reviews/deviation-audit-2026-11-18.md`); nothing in it is decided. Section 8.6's option A (require an independent copy) is one of two options the owner has not chosen between.
 
+**Superseded (owner, 2026-12-09 and 2026-12-17):** there is no 1.1; 1.0 is the whole SuperScalar and today's build is its first milestone (`docs/SLICES.md`). Mentions of 1.1 or 1.1.0 below are history.
+
 Independent check, 2026-11-17. Sources read: Delving topics 1143 (36 posts), 1242 (3 posts) and 2705 (the implementation report, 3 posts) as raw text; the import on `origin/main` (`core/superscalar/`, pin `50f7fa13`); upstream `src/channel.c` and `src/client.c` at the same pin (not imported; fetched read-only); `spec/exit.md` and `spec/safety-rule.md` on `origin/main`. Our notes and the earlier check were not used as evidence.
 
 Links: [1143] = https://delvingbitcoin.org/t/1143, [1242] = https://delvingbitcoin.org/t/1242, [2705] = https://delvingbitcoin.org/t/2705, post n = `/n` after the topic. Code at the pin: `https://github.com/8144225309/SuperScalar/blob/50f7fa138b437af9b7a10acae8cd65986356810f/<path>#L<n>`.
