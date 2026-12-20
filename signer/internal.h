@@ -125,6 +125,14 @@ typedef struct {
     uint8_t member_f[SG_HOLD_MAX_MEMBERS][33];
     uint8_t kickoff[SG_HOLD_MAX_MEMBERS][32];   /* member i's leaf kickoff -> leaf pair */
     uint8_t leaf[SG_HOLD_MAX_MEMBERS][32];
+    /* solo-3 (channel.md CN-1a, CN-1b): the factory's leaf form, from its
+     * proposal's record 54 (GZ_TREE_LEAF_FORM_*). In a solo factory leaf[i]
+     * is the txid of member i's last tree transaction, chan_vout[i] its
+     * channel output's index there, chan_amount[i] its amount (c), and
+     * kickoff[i] is zero: there is none. */
+    uint8_t leaf_form;
+    uint32_t chan_vout[SG_HOLD_MAX_MEMBERS];
+    uint64_t chan_amount[SG_HOLD_MAX_MEMBERS];
     uint8_t tree_txid[GZ_SIGN_MAX_ITEMS][32];
     uint8_t payout_txid[GZ_SIGN_MAX_ITEMS][32];
 } sg_hold_t;
@@ -146,7 +154,9 @@ typedef struct {
     uint8_t host_f[33], member_f[33];    /* the factory keys, in signer order */
     uint8_t spk[34];                     /* the funding script: BIP 86 of KeyAgg(host_f, member_f) */
     uint8_t funding_txid[32];            /* derived here from the held leaf (CN-1, CH-1) */
+    uint32_t funding_vout;               /* 0 on a leaf; a solo factory's channel output (CN-1a) */
     uint64_t amount;
+    uint32_t member_seq;                 /* CN-1b: the member commitment's nSequence, from the hold's record 54 */
     secp256k1_musig_keyagg_cache cache;  /* with the BIP 86 tweak */
     uint64_t own_done;                   /* highest own commitment completed, or GZ_SG_CH_NONE */
     uint64_t other_n;                    /* highest other-side commitment signed, or GZ_SG_CH_NONE */
@@ -237,6 +247,15 @@ gz_sg_err_t sg_own_factory(const gz_signer_t *sg, const gz_sg_slot_t *slot, secp
  * other side; 0 otherwise, a scope with no hold included */
 int sg_hold_names(const gz_signer_t *sg, const gz_sg_slot_t *slot, uint32_t member, const uint8_t other[33],
                   const uint8_t kickoff[32], const uint8_t leaf[32]);
+/* hold.c's, for gz_sg_ch_bind (solo-3; channel.md CN-1a, CN-1b): 1 if the
+ * scope's hold is a solo factory's; and TH-4 for a solo factory: 1 only when
+ * a solo hold for the slot's scope names `txid` as the last tree transaction
+ * of the member's own channel (a member) or of member `member`'s (the host),
+ * `other` the hold's key for the other side, and then *vout and *amount the
+ * hold's channel output and amount (c); 0 otherwise */
+int sg_hold_is_solo(const gz_signer_t *sg, const uint8_t scope[32]);
+int sg_hold_solo(const gz_signer_t *sg, const gz_sg_slot_t *slot, uint32_t member, const uint8_t other[33],
+                 const uint8_t txid[32], uint32_t *vout, uint64_t *amount);
 /* channel.c's (B9-4): 1 when c is recorded by gz_sg_ch_index, for `scope`
  * when it is not NULL; 0 otherwise */
 int sg_ch_recorded(const gz_signer_t *sg, const uint8_t *scope, uint32_t c);
