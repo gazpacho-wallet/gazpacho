@@ -87,6 +87,20 @@ uint64_t gz_exit_step_cost(uint64_t R, uint64_t r, uint32_t vsize, int pinned)
 
 int gz_exit_cost(const gz_terms_outer_t *o, uint64_t r, gz_exit_cost_t *out)
 {
+    return gz_exit_cost_form(o, r, GZ_TREE_LEAF_FORM_PAIR, out);
+}
+
+/* Solo tree, piece 5 (exit.md 5.10a): a solo member's path is the d tree
+ * transactions of gz_tree_member_path, without its last two steps (the leaf
+ * kickoff and the leaf transaction, which the solo tree does not have). */
+static size_t form_steps(uint8_t form, size_t len)
+{
+    if (form != GZ_TREE_LEAF_FORM_SOLO) return len;
+    return len > 2 ? len - 2 : 0;
+}
+
+int gz_exit_cost_form(const gz_terms_outer_t *o, uint64_t r, uint8_t form, gz_exit_cost_t *out)
+{
     gz_tree_params_t prm;
     uint8_t outs[GZ_TREE_MAX_DEPTH + 2], d;
     uint32_t n, m, lo, hi, v;
@@ -95,21 +109,23 @@ int gz_exit_cost(const gz_terms_outer_t *o, uint64_t r, gz_exit_cost_t *out)
     int any = 0;
     if (!out) return 0;
     memset(out, 0, sizeof *out);
-    if (!o) return 0;
+    if (!o || (form != GZ_TREE_LEAF_FORM_PAIR && form != GZ_TREE_LEAF_FORM_SOLO)) return 0;
     if (r == 0) r = GZ_EXIT_PLANNING_DEFAULT;
     R = o->tree_feerate;
     if (R == 0 || R > 1000000 || r > GZ_EXIT_PLANNING_MAX) return 0;
     lo = o->minimum < 3 ? 3 : o->minimum;
     hi = o->target > GZ_TREE_MAX_MEMBERS ? GZ_TREE_MAX_MEMBERS : o->target;
     for (n = lo; n <= hi; n++) {
-        if (gz_tree_params(o, n, &prm) != GZ_TREE_P_OK) continue;
+        if ((form == GZ_TREE_LEAF_FORM_SOLO ? gz_tree_params_solo(o, n, &prm) : gz_tree_params(o, n, &prm)) != GZ_TREE_P_OK)
+            continue;
         for (m = 0; m < n; m++) {
-            len = gz_tree_member_path(prm.levels, prm.n_levels, n, m, &d, outs);
+            len = form_steps(form, gz_tree_member_path(prm.levels, prm.n_levels, n, m, &d, outs));
             if (len == 0) continue;
             c = cp = f = 0;
             for (k = 0; k < len; k++) {
                 v = gz_tree_vsize(outs[k]);
-                c += gz_exit_step_cost(R, r, v, 0);
+                /* 5.10a's c_t is 0 while the anchor-only child reaches r; 5.10's has no such exemption */
+                c += form == GZ_TREE_LEAF_FORM_SOLO ? gz_exit_cost_bump(R, r, v) : gz_exit_step_cost(R, r, v, 0);
                 cp += gz_exit_step_cost(R, r, v, 1);
                 f += (R * v + 999) / 1000;
             }
@@ -126,6 +142,12 @@ int gz_exit_cost(const gz_terms_outer_t *o, uint64_t r, gz_exit_cost_t *out)
     out->capacity_sat = o->channel_sat;
     out->exit_fee_rate = o->tree_feerate;
     out->planning_feerate = r;
+    if (form == GZ_TREE_LEAF_FORM_SOLO) {
+        /* exit.md 5.10a: the channel payout alone (124 vB), paid from the payout itself */
+        out->at_end_date_sat = gz_exit_cost_bump(R, r, gz_tree_vsize(1));
+        out->at_end_date_pinned_sat = gz_exit_cost_channel_pinned(R, r);   /* the host's commitment competes (D-solo5-5) */
+        return 1;
+    }
     /* D2-5: the leaf transaction (two outputs and the anchor) and the channel payout (one). */
     out->at_end_date_sat = gz_exit_step_cost(R, r, gz_tree_vsize(2), 0) + gz_exit_step_cost(R, r, gz_tree_vsize(1), 0);
     out->at_end_date_pinned_sat = gz_exit_step_cost(R, r, gz_tree_vsize(2), 1) + gz_exit_step_cost(R, r, gz_tree_vsize(1), 1);
@@ -184,6 +206,26 @@ uint64_t gz_exit_cost_leaf_pinned(uint64_t R, uint64_t r)
     return host > c ? host : c;
 }
 
+uint64_t gz_exit_cost_channel_pinned(uint64_t R, uint64_t r)
+{
+    uint32_t v1 = gz_tree_vsize(1);
+    uint64_t c = gz_exit_cost_leaf(R, r), p2a = 0, host, f1 = ceil_k(R, v1);
+    /* a stranger's P2A pin attaches to the payout: none once the payout's own rate reaches r */
+    if (f1 * 1000 < r * v1) p2a = gz_exit_step_cost(R, r, v1, 1);
+    /* The host's commitment does not attach to the payout: it spends the same channel output and is
+     * valid in the same block (nSequence 1 on both, channel.md 4.1), so whatever the payout's own rate,
+     * its package must pay the competing package's whole fee plus the incremental fee (exit.md 6.4a,
+     * Y). The commitment at its largest, and a 1,000-vB child just below r, replaced by the channel
+     * payout and its own child at the 1 sat/vB incremental relay fee (Core 28.x and 29.0). */
+    host = ceil_k(r, (uint64_t)GZ_EXIT_COST_COMMIT_VB + GZ_EXIT_COST_COMMIT_HTLC_VB * GZ_EXIT_COST_COMMIT_MAX_HTLC +
+                         GZ_EXIT_COST_PIN_VB);
+    host = host > 0 ? host - 1 : 0;
+    host += ceil_k(GZ_EXIT_COST_INCREMENTAL, (uint64_t)v1 + GZ_EXIT_COST_CHILD_VB);
+    host = host > f1 ? host - f1 : 0;
+    if (p2a > c) c = p2a;
+    return host > c ? host : c;
+}
+
 uint64_t gz_exit_cost_commitment(uint64_t R, uint64_t r)
 {
     uint64_t f = ceil_k(R, GZ_EXIT_COST_COMMIT_VB) + GZ_EXIT_COST_COMMIT_ANCHOR, commit = 0, need;
@@ -216,6 +258,12 @@ static uint64_t short_of(uint64_t R, uint64_t r, uint32_t vsize, uint64_t pay, u
 int gz_exit_cost_rates(const gz_terms_outer_t *o, uint32_t members, const uint64_t *rates, size_t n,
                        gz_tree_t *tree, gz_payouts_t *ps, gz_exit_cost_rate_t *out, uint32_t *members_used)
 {
+    return gz_exit_cost_rates_form(o, members, rates, n, GZ_TREE_LEAF_FORM_PAIR, tree, ps, out, members_used);
+}
+
+int gz_exit_cost_rates_form(const gz_terms_outer_t *o, uint32_t members, const uint64_t *rates, size_t n, uint8_t form,
+                            gz_tree_t *tree, gz_payouts_t *ps, gz_exit_cost_rate_t *out, uint32_t *members_used)
+{
     uint8_t keys[GZ_TREE_MAX_MEMBERS][33], host[33];   /* placeholders on the stack: the core holds no data */
     gz_tree_crypto_t cr;
     gz_tree_params_t prm;
@@ -227,7 +275,7 @@ int gz_exit_cost_rates(const gz_terms_outer_t *o, uint32_t members, const uint64
     if (members_used) *members_used = 0;
     if (!out) return 0;
     if (n) memset(out, 0, n * sizeof *out);
-    if (!o || !rates || !n || !tree || !ps) return 0;
+    if (!o || !rates || !n || !tree || !ps || (form != GZ_TREE_LEAF_FORM_PAIR && form != GZ_TREE_LEAF_FORM_SOLO)) return 0;
     memset(keys, 0, sizeof keys);
     memset(host, 0, sizeof host);
     R = o->tree_feerate;
@@ -239,11 +287,18 @@ int gz_exit_cost_rates(const gz_terms_outer_t *o, uint32_t members, const uint64
     if (members) lo = hi = members;
     /* the tree at the largest count up to hi that builds and pays (C_factory grows with it) */
     for (cnt = hi; cnt >= lo && cnt >= 3 && !used; cnt--) {
-        if (gz_tree_params_profile(o, cnt, GZ_TREE_PROFILE_D2, &prm) != GZ_TREE_P_OK) continue;
+        if ((form == GZ_TREE_LEAF_FORM_SOLO ? gz_tree_params_solo(o, cnt, &prm)
+                                            : gz_tree_params_profile(o, cnt, GZ_TREE_PROFILE_D2, &prm)) != GZ_TREE_P_OK)
+            continue;
         memset(&cr, 0, sizeof cr);
         cr.agg_tweak = display_agg;
         memset(&bi, 0, sizeof bi);
         bi.profile = GZ_TREE_PROFILE_D2;
+        if (form == GZ_TREE_LEAF_FORM_SOLO) {
+            /* solo-2's inputs (terms.md 4.2b): c; spare rule 0 is bi's zero, and no spare CSV is read */
+            bi.leaf_form = GZ_TREE_LEAF_FORM_SOLO;
+            bi.capacity = prm.capacity;
+        }
         bi.levels = prm.levels;
         bi.n_levels = prm.n_levels;
         bi.fixed_levels = prm.D;
@@ -261,7 +316,10 @@ int gz_exit_cost_rates(const gz_terms_outer_t *o, uint32_t members, const uint64
         r = rates[i] ? rates[i] : GZ_EXIT_PLANNING_DEFAULT;
         out[i].feerate = r;
         out[i].leaf_sat = gz_exit_cost_leaf(R, r);
-        out[i].leaf_pinned_sat = gz_exit_cost_leaf_pinned(R, r);
+        /* the solo tree has no leaf transaction for the host to pin, but its commitment competes for
+         * the channel output (exit.md 6.4a step 3; D-solo5-2, D-solo5-5) */
+        out[i].leaf_pinned_sat = form == GZ_TREE_LEAF_FORM_SOLO ? gz_exit_cost_channel_pinned(R, r)
+                                                                : gz_exit_cost_leaf_pinned(R, r);
         /* every state of every member: the distribution, the tree and kickoff payouts, the channel payout */
         for (j = 0; j < ps->n; j++) {
             const gz_payout_t *p = &ps->p[j];
@@ -276,9 +334,10 @@ int gz_exit_cost_rates(const gz_terms_outer_t *o, uint32_t members, const uint64
         /* leaving alone now: the costliest path of any count the member might be placed in */
         best_leave = best_pinned = 0;
         for (cnt = lo; cnt <= hi; cnt++) {
-            if (gz_tree_params(o, cnt, &prm) != GZ_TREE_P_OK) continue;
+            if ((form == GZ_TREE_LEAF_FORM_SOLO ? gz_tree_params_solo(o, cnt, &prm) : gz_tree_params(o, cnt, &prm)) != GZ_TREE_P_OK)
+                continue;
             for (m = 0; m < cnt; m++) {
-                len = gz_tree_member_path(prm.levels, prm.n_levels, cnt, m, &d, outs);
+                len = form_steps(form, gz_tree_member_path(prm.levels, prm.n_levels, cnt, m, &d, outs));
                 for (leave = pinned = 0, k = 0; k < len; k++) {
                     leave += gz_exit_cost_bump(R, r, gz_tree_vsize(outs[k]));
                     pinned += gz_exit_step_cost(R, r, gz_tree_vsize(outs[k]), 1);

@@ -301,6 +301,17 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_pay_live
     COMMAND ${GZP_PY} ${GZP_T}/pay_live.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/pay_live)
   set_tests_properties(program_pay_live PROPERTIES TIMEOUT 300)
+  # SL2-E5, SL2-E4: the payments harness (tests/program/payments_harness.py): a host and three members as
+  # their own processes, ten payments in mixed directions, a failed one (--test-final-cltv-short), a crash and
+  # restarts, the payee killed after its fulfil (--test-kill-after-send); balances and journals agree after
+  # each step. The regtest form follows a chain of its own (CI only: skipped without bitcoind).
+  add_test(NAME program_slice2
+    COMMAND ${GZP_PY} ${GZP_T}/slice2.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice2)
+  set_tests_properties(program_slice2 PROPERTIES TIMEOUT 600)
+  add_test(NAME program_slice2_regtest
+    COMMAND ${GZP_PY} ${GZP_T}/slice2.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice2_regtest
+            --regtest)
+  set_tests_properties(program_slice2_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
   # Job invslots (#300's LP-2; payment.md PM-3a): a member receives more payments than its invoice table holds,
   # each new invoice taking the oldest paid one's slot and withdrawing its object, across the payee's and the
   # host's restarts; a late duplicate of a taken invoice is not credited.

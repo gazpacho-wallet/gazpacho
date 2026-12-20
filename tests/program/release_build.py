@@ -49,6 +49,10 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"key
                 b"--test-spend-coin", b"sweep-spend", b"spend-coin",
                 # rev206b M-2: the design-2 payment switch and its decoded-invoice log (test builds only)
                 b"--test-pay-live", b"--test-pay-refuse", b"pay-test-invoice decoded=",
+                # SL2-E4, SL2-E5: the payer's short final expiry, the kill after a channel message, the
+                # journal dump's money lines (test builds only)
+                b"--test-final-cltv-short", b"--test-kill-after-send", b"test-kill after-send kind=",
+                b"test-kill exit kind=", b"journal-chan type=", b"journal-pay-out hash=",
                 b"--test-lock-after-drop", b"--test-lock-after-command", b"locked-memory node-zero",
                 b"test-key-secret epoch=", b"--test-node-error-on-command",  # P8: the key port's position check, gazpacho-test only
                 # Slice 1.5 P6, the host's funding fault switches (program/faults.c)
@@ -90,7 +94,9 @@ TEST_STRINGS = (b"--test-pings", b"--test-ready-cap", b"--test-log-sends", b"key
 FAULT_SWITCHES = (("--test-never-fund",), ("--test-fund-after-blocks", "40"), ("--test-replace-funding", "300"),
                   ("--test-funding-rate", "50"), ("--test-funding-child", "200"), ("--test-withhold-ack",),
                   ("--test-replay-propose",), ("--test-abort-after-partials",), ("--test-abort-reuse-outpoint",),
-                  ("--test-unfinished-ms", "20000"), ("--test-withhold-result", "tier"))
+                  ("--test-unfinished-ms", "20000"), ("--test-withhold-result", "tier"),
+                  # SL2-E4, each with a value it takes in the test build
+                  ("--test-final-cltv-short", "1"), ("--test-kill-after-send", "fulfill:1"))
 # In both builds: the key port's command gate runs on every USER_COMMAND (review of PR 53, H1).
 BOTH_STRINGS = (b"key-scope-open scope=", b"key-join-armed scope=", b"key-scope-closed scope=",
                 b"key-join-granted scope=", b"key-join-grant-used ok=")
