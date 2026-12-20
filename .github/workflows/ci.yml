@@ -496,6 +496,7 @@ jobs:
   # for a required check (branch protection is the owner's).
   mutant-lists:
     name: mutant lists apply
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

@@ -204,7 +204,7 @@ c1-import-signers	core/tree/checks.c	 || im->node[i].n_signers != 1 + n->count\n
 c1-import-parent	core/tree/checks.c	|| im->node[i].parent != n->parent ||	||
 c1-import-built	core/tree/checks.c	if (!in->import_build(in->import_ctx, bi, in->import_out)) return fail(v, GZ_CHK_C1_IMPORT_FAILED, -1);	(void)in->import_build(in->import_ctx, bi, in->import_out);
 c8-leaf-kind	core/tree/checks.c	if (im->node[i].is_ps_leaf != leaf || (leaf && im->node[i].n_signers != 2))	if (0)
-c8-leaf-count	core/tree/checks.c	if (leaves != t->n_members) return fail(v, GZ_CHK_C8_LEAF_KIND, -1);	
+c8-leaf-count	core/tree/checks.c	if (leaves != t->n_members) return fail(v, GZ_CHK_C8_LEAF_KIND, -1);		1
 c8-own-channel	core/tree/checks.c	if (t->node[t->leaf_state[own]].out_amount[0] < cond->min_own_channel_sat) {	if (t->node[t->leaf_state[own]].out_amount[0] + 1 < cond->min_own_channel_sat) {
 c8-channel-terms	core/tree/checks.c	if (t->node[t->leaf_state[i]].out_amount[0] < o->channel_sat)	if (t->node[t->leaf_state[i]].out_amount[0] + 1 < o->channel_sat)
 c6-tiers-count	core/tree/checks.c	if (p->n_tiers != 1 || p->tier_sizes[0] != (uint32_t)t->n_nodes + (d2 ? in->payouts_out->n : 0u))	if (p->tier_sizes[0] != (uint32_t)t->n_nodes + (d2 ? in->payouts_out->n : 0u))
@@ -823,12 +823,12 @@ solo5-leave-no-anchor-exemption	core/tree/exit.c	c += form == GZ_TREE_LEAF_FORM_
 solo5-leave-pair-exemption	core/tree/exit.c	c += form == GZ_TREE_LEAF_FORM_SOLO ? gz_exit_cost_bump(R, r, v) : gz_exit_step_cost(R, r, v, 0);	c += gz_exit_cost_bump(R, r, v);
 solo5-ce-leaf-pair	core/tree/exit.c	    if (form == GZ_TREE_LEAF_FORM_SOLO) {\n        /* exit.md 5.10a: the channel payout alone	    if (0) {\n        /* exit.md 5.10a: the channel payout alone
 solo5-ce-no-anchor-exemption	core/tree/exit.c	out->at_end_date_sat = gz_exit_cost_bump(R, r, gz_tree_vsize(1));	out->at_end_date_sat = gz_exit_step_cost(R, r, gz_tree_vsize(1), 0);
-solo5-ce-pinned-unpinned	core/tree/exit.c	out->at_end_date_pinned_sat = gz_exit_step_cost(R, r, gz_tree_vsize(1), 1);	out->at_end_date_pinned_sat = gz_exit_step_cost(R, r, gz_tree_vsize(1), 0);
+solo5-ce-pinned-unpinned	core/tree/exit.c	out->at_end_date_pinned_sat = gz_exit_cost_channel_pinned(R, r);	out->at_end_date_pinned_sat = gz_exit_cost_bump(R, r, gz_tree_vsize(1));
 solo5-rates-any-form	core/tree/exit.c	!ps || (form != GZ_TREE_LEAF_FORM_PAIR && form != GZ_TREE_LEAF_FORM_SOLO)) return 0;	!ps) return 0;
 solo5-rates-pair-params	core/tree/exit.c	(form == GZ_TREE_LEAF_FORM_SOLO ? gz_tree_params_solo(o, cnt, &prm)\n	(0 ? gz_tree_params_solo(o, cnt, &prm)\n
 solo5-rates-pair-build	core/tree/exit.c	            bi.leaf_form = GZ_TREE_LEAF_FORM_SOLO;\n	
 solo5-rates-no-capacity	core/tree/exit.c	            bi.capacity = prm.capacity;\n	
-solo5-rates-host-pin	core/tree/exit.c	form == GZ_TREE_LEAF_FORM_SOLO ? gz_exit_step_cost(R, r, gz_tree_vsize(1), 1)	0 ? gz_exit_step_cost(R, r, gz_tree_vsize(1), 1)
+solo5-rates-host-pin	core/tree/exit.c	form == GZ_TREE_LEAF_FORM_SOLO ? gz_exit_cost_channel_pinned(R, r)	0 ? gz_exit_cost_channel_pinned(R, r)
 solo5-rates-leave-pair-params	core/tree/exit.c	(form == GZ_TREE_LEAF_FORM_SOLO ? gz_tree_params_solo(o, cnt, &prm) : gz_tree_params(o, cnt, &prm))	gz_tree_params(o, cnt, &prm)
 solo5-rates-leave-not-cut	core/tree/exit.c	len = form_steps(form, gz_tree_member_path(prm.levels, prm.n_levels, cnt, m, &d, outs));	len = gz_tree_member_path(prm.levels, prm.n_levels, cnt, m, &d, outs);
 solo5-cost-leave-not-cut	core/tree/exit.c	len = form_steps(form, gz_tree_member_path(prm.levels, prm.n_levels, n, m, &d, outs));	len = gz_tree_member_path(prm.levels, prm.n_levels, n, m, &d, outs);

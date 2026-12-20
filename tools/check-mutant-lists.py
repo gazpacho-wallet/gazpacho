@@ -123,7 +123,7 @@ def run_load(tool, mod, src, lst):
             res = mod.load(root)
             if res is not None:
                 res = (res, mod.triage(root))
-        elif tool in ("chain-watch", "exit", "funding", "lock", "tower"):
+        elif tool in ("chain-watch", "exit", "funding", "lock", "tower", "tower-chan"):
             res = mod.load()   # the list beside the runner (its ROOT is SRC)
         else:
             raise SystemExit("tools/check-mutant-lists.py does not know how %s loads its list; teach it" % tool)
@@ -170,7 +170,7 @@ def runner_apply(tool, mod, src, entry):
     why = "OLD occurs %d times in %s%s" % (count, rel, ", occurrence %d wanted" % nth if nth else ", not once")
     if tool in ("tree", "node", "onion"):
         return None if mod.replaced(text, old, new, nth)[0] is not None else why
-    if tool in ("signer", "lock-program"):
+    if tool in ("signer", "lock-program", "tower-chan"):
         return None if mod.apply(text, old, new, nth) is not None else why
     if tool == "keys":
         return None if mod.apply(text, old, new, nth or None) is not None else why
