@@ -573,9 +573,12 @@ def main():
             check(False, "the host listens")
             return check.result("diag_trace", logs)
         connect = ["--connect", "%s@127.0.0.1:%s" % (hkey, port.group(1))]
-        m1 = Proc("m1", [exe, "--data-dir", m1dir, "--role", "member", "--name", "m1"] + connect + COMMON, logs)
+        # The members' traces are read below: the mode is on for them by
+        # option, not by the build's default (a diagnostics-OFF build).
+        m1 = Proc("m1", [exe, "--data-dir", m1dir, "--role", "member", "--name", "m1",
+                         "--diagnostics=on"] + connect + COMMON, logs)
         m2 = Proc("m2", [exe, "--data-dir", m2dir, "--role", "member", "--name", "m2",
-                         "--test-ping-ms", "150"] + connect + COMMON, logs)
+                         "--diagnostics=on", "--test-ping-ms", "150"] + connect + COMMON, logs)
         procs += [m1, m2]
         keys = [hkey]
         for mp in (m1, m2):
@@ -585,7 +588,8 @@ def main():
         time.sleep(1.0)
         m2.p.send_signal(signal.SIGKILL)
         m2.exit_code(10)
-        m2b = Proc("m2b", [exe, "--data-dir", m2dir, "--role", "member", "--name", "m2"] + connect + COMMON, logs)
+        m2b = Proc("m2b", [exe, "--data-dir", m2dir, "--role", "member", "--name", "m2",
+                           "--diagnostics=on"] + connect + COMMON, logs)
         procs.append(m2b)
         check(m2b.wait_for(r"ready incarnation=2") is not None, "member 2 restarts under incarnation 2")
         # Let the pings run out, then stop everyone cleanly.
