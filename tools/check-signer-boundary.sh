@@ -151,6 +151,7 @@ BEGIN {
             print "check-signer-boundary: bad line in symbol list: " l > "/dev/stderr"; bad = 1; exit 2
         }
         ns++
+        sname[ns] = name
         label[ns] = (kind == "hook") ? "hook:" name : (kind ~ /^hard/) ? "hard:" name : name
         if (kind == "sym" || kind == "hard") re[ns] = "(^|[^A-Za-z0-9_])" name "($|[^A-Za-z0-9_])"
         else if (kind == "hardprefix") re[ns] = "(^|[^A-Za-z0-9_])" name "[A-Za-z0-9_]*"
@@ -177,6 +178,10 @@ FNR == 1 { inblk = 0; instr = 0; pend = ""; pstart = 0 }
     if (s0 ~ /gz_sg[A-Za-z0-9_]*[ \t]*##/ || s0 ~ /##[ \t]*gz_sg/)
         print FILENAME "\thard:token-paste-gz_sg\t" at
     for (j = 1; j <= ns; j++) {
+        # every pattern holds the name itself, so a line without the name
+        # cannot match: a plain substring test first spares the regex, the
+        # cost of the scan (minutes on the CI runners)
+        if (!index(s0, sname[j])) continue
         s = s0
         while (match(s, re[j])) {
             print FILENAME "\t" label[j] "\t" at

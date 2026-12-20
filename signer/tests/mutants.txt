@@ -121,6 +121,9 @@ boundary-splice	tools/check-signer-boundary.sh	    if (line ~ /\\\\$/) { pend	  
 boundary-digit-sep	tools/check-signer-boundary.sh	            if (j < i - 1 && substr(line, j + 1, 1) ~ /[0-9]/) { out = out c; i++; continue }	
 boundary-recipes	tools/check-signer-boundary.sh	|[^/]*\\.(cmake|yml|yaml|sh|json)|	|[^/]*\\.(cmake)|
 boundary-base-symbols	tools/check-signer-boundary.sh	    if [ -s "$tmp/gone-syms" ]; then	    if false; then
+boundary-prefilter-name	tools/check-signer-boundary.sh	if (!index(s0, sname[j])) continue	if (!index(s0, label[j])) continue
+boundary-prefilter-sense	tools/check-signer-boundary.sh	if (!index(s0, sname[j])) continue	if (index(s0, sname[j])) continue
+# no mutant drops the name test before the regex: without it only the time changes, as every pattern holds the name
 # --- the test oracle's fixed list and build-file rule (tools/check-signer-boundary.sh)
 boundary-oracle-unlisted	tools/check-signer-boundary.sh	"$tmp/oracle.present" "$tmp/oracle.listed" |	"$tmp/oracle.present" "$tmp/oracle.present" |
 boundary-oracle-sha	tools/check-signer-boundary.sh	[ "$(cd "$root" && sha "$p")" = "$h" ]	true
