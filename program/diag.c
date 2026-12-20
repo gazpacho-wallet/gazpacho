@@ -16,9 +16,11 @@
 #include <openssl/hmac.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -291,6 +293,31 @@ static uint64_t ticket_noslot(void)
     }
 }
 
+/* The cell a few entries ahead of the producers' position is fetched for
+ * writing as each entry is placed: the cells are cold (last touched a lap
+ * ago), and an entry otherwise waited on memory for its cell (DG-T6). A
+ * hint only: it changes no state. */
+#define PREFETCH_AHEAD 8
+static void prefetch_cell(uint64_t pos)
+{
+    const char *p = (const char *)&R.cells[pos & R.mask];
+    __builtin_prefetch(p, 1, 3);
+    __builtin_prefetch(p + 64, 1, 3);
+    __builtin_prefetch(p + 128, 1, 3);
+    __builtin_prefetch(p + 192, 1, 3);
+}
+
+/* The bytes of a record in use: everything before the value slots, and the
+ * slots its fields took. Only these are copied into and out of the ring: a
+ * whole record is 648 bytes, a typical one under 200, and the ring's cells
+ * are cold memory, so each line written costs (DG-T6). Every reader goes
+ * through off[] for a field in present, which never points past ns. */
+static size_t entry_used(const gzd_entry_t *e)
+{
+    unsigned ns = e->ns <= GZD_SLOTS ? e->ns : GZD_SLOTS;
+    return offsetof(gzd_entry_t, v) + (size_t)ns * sizeof e->v[0];
+}
+
 gzd_ref_t gzd_end(gzd_entry_t *e)
 {
     gzd_ref_t none = {0, 0};
@@ -313,8 +340,9 @@ gzd_ref_t gzd_end(gzd_entry_t *e)
                 e->seq = pos + d + 1;
                 if (!e->cause)
                     e->corr = e->seq;
-                c->e = *e;
+                memcpy(&c->e, e, entry_used(e));
                 atomic_store_explicit(&c->seq, pos + 1, memory_order_release);
+                prefetch_cell(pos + PREFETCH_AHEAD);
                 return (gzd_ref_t){e->seq, e->corr};
             }
         } else if (dif < 0) {
@@ -341,7 +369,7 @@ static int ring_take(gzd_entry_t *out)
     uint64_t cs = atomic_load_explicit(&c->seq, memory_order_acquire);
     if (cs != R.deq + 1)
         return 0;
-    *out = c->e;
+    memcpy(out, &c->e, entry_used(&c->e));
     atomic_store_explicit(&c->seq, R.deq + R.mask + 1, memory_order_release);
     R.deq++;
     return 1;
@@ -1371,6 +1399,45 @@ static void *writer_main(void *arg)
     return NULL;
 }
 
+/* The ring's memory, zeroed, never freed (it lives for the run). Where the
+ * system allows it, a child process does not inherit it (MADV_DONTFORK): a
+ * fork (the passphrase helper's, at each unlock) otherwise marks every page
+ * of the parent copy-on-write, and the first entry written to each page after
+ * it took a page fault, about one entry in six over the ring's first lap:
+ * most of a step's time with the mode on (DG-T6). A child has no use for the
+ * trace either. */
+#if defined(MADV_DONTFORK)
+/* In a forked child the ring is not mapped: it makes no entries (gzd_end
+ * sees no ring) until its own gzd_start makes a new one. */
+static void ring_forget_in_child(void)
+{
+    R.cells = NULL;
+}
+#endif
+
+static cell_t *ring_alloc(uint64_t n)
+{
+#if defined(MADV_DONTFORK)
+    static int registered;
+    size_t len = (size_t)n * sizeof(cell_t);
+    if (!registered) {
+        if (pthread_atfork(NULL, NULL, ring_forget_in_child) != 0)
+            return calloc(n, sizeof(cell_t));
+        registered = 1;
+    }
+    void *p = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED)
+        return NULL;
+    if (madvise(p, len, MADV_DONTFORK) != 0) {
+        munmap(p, len);
+        return calloc(n, sizeof(cell_t));
+    }
+    return p;
+#else
+    return calloc(n, sizeof(cell_t));
+#endif
+}
+
 int gzd_start(const gzd_config_t *cfg, gzd_previous_t *previous)
 {
     if (previous)
@@ -1421,13 +1488,15 @@ int gzd_start(const gzd_config_t *cfg, gzd_previous_t *previous)
         free(s);
     }
     if (!R.cells) {
-        R.cells = calloc(W.cfg.ring, sizeof *R.cells);
+        R.cells = ring_alloc(W.cfg.ring);
         if (!R.cells)
             return -1;
         R.mask = W.cfg.ring - 1;
-        for (uint64_t i = 0; i < W.cfg.ring; i++)
-            atomic_store(&R.cells[i].seq, i);
+        /* From the producers' position: 0 in a new process, or where a
+         * forked child's inherited ticket stands (its ring is new). */
         R.deq = atomic_load(&R.enq) & POS_MASK;
+        for (uint64_t i = 0; i < W.cfg.ring; i++)
+            atomic_store(&R.cells[(R.deq + i) & R.mask].seq, R.deq + i);
     }
     if (!W.frame)
         W.frame = malloc(GZD_FRAME_MAX + GZD_FRAME_PAD);
