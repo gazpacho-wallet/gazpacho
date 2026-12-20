@@ -78,8 +78,10 @@ sg-close-wipe	signer/round.c	    if (r) round_wipe(sg, r);\n}	    (void)r;\n}
 # --- C8a's record: kind 22 signed by this signer
 sg-ready-record-hook	signer/signer.c	        if (e == GZ_SG_OK && kind == GZ_KIND_READY) sg_ready_record(s, records, len);\n	
 sg-ready-factory	signer/decode.c	 || memcmp(m.factory_key, s->factory_pub, 33) != 0) return;	) return;
+# equivalent sg-ready-factory: since part 2, a member's ready is signed and recorded only after sg_ready_ok (signer.c) has compared the same factory key with the slot's own (and decoded the same records), so this second comparison in sg_ready_record always holds; it stays as defence in depth should the record ever be reached without the check
 sg-ready-version	signer/decode.c	    s->ready_version = m.version;	    s->ready_version = 1;
 sg-ready-clear	signer/decode.c	    s->have_ready = 0;\n	
+# equivalent sg-ready-clear: since part 2, sign_envelope signs a ready only when sg_ready_ok passes (signer.c), and sg_ready_record is called only after that signature, on the same records; sg_ready_ok runs the same decode (ready_decode) and the same factory-key comparison, so the record's checks always pass and have_ready is set to 1 below the cleared line. A ready that fails them is refused before it is recorded and the earlier ready stays, as unmutated. The clear stays as defence in depth should the record ever be reached without the check
 # --- row 170, option (c): the signer's own context
 sg-ctx-own	signer/signer.c	    sg->cfg.secp = own;	    (void)own;
 sg-ctx-callback	signer/signer.c	    secp256k1_context_set_illegal_callback(own, illegal_cb, sg);\n	
