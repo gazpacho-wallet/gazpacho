@@ -160,6 +160,32 @@ static const char *jstr0(const gz_json *b, const char *k)
     return v && v->type == GZ_JSON_STR ? v->s : NULL;
 }
 
+/* GET /settings/diagnostics (20.5), also the answer of a PATCH. */
+void gzp_api_diag_settings_json(gz_jw *w)
+{
+    gzpd_settings_t d;
+    gzpd_settings(&d);
+    gz_jw_obj(w);
+    gz_jw_kint(w, "version", 1);
+    gz_jw_kbool(w, "on", d.on);
+    if (d.source)
+        gz_jw_kstr(w, "source", d.source);
+    else
+        gz_jw_knull(w, "source");
+    if (d.until_wall)
+        gz_jw_kint(w, "until", (int64_t)(d.until_wall / 1000));
+    else
+        gz_jw_knull(w, "until");
+    gz_jw_kstr(w, "build_default", d.build_default ? "on" : "off");
+    gz_jw_kstr(w, "state", d.state);
+    gz_jw_kint(w, "cap_bytes", 524288000);
+    gz_jw_kint(w, "keep_days", 30);
+    gz_jw_kint(w, "used_bytes", (int64_t)d.used_bytes);
+    gz_jw_knull(w, "oldest_at");
+    gz_jw_kint(w, "dropped_this_run", (int64_t)d.dropped);
+    gz_jw_end_obj(w);
+}
+
 /* ---- status (local-api.md 11) --------------------------------------------- */
 
 static int status(void *be, gz_api_status_facts *f)
@@ -428,37 +454,26 @@ static int call(void *be, const gz_api_call *c, gz_jw *w, gz_api_error *err, int
             gz_api_err_set(err, "bad_value", "/keep_days", NULL);
             return 400;
         }
+        if (mode >= 0 && !a->node_running) {
+            /* nowhere to keep the choice: refused, but an off still holds for
+             * this run (fail toward off); the next start clears the record */
+            if (mode == GZPD_SET_OFF) (void)gzpd_program_set(mode, gzp_wall_ms(), gzp_mono_ms());
+            gz_api_err_set(err, "node_stopped", NULL, "{\"reason\":\"rebuilding\"}");
+            return 503;
+        }
         if (mode >= 0 && gzpd_program_set(mode, gzp_wall_ms(), gzp_mono_ms()) != 0) {
             gz_api_err_set(err, "diagnostics_failed", NULL, NULL);
             return 500;
         }
+        /* a mode: in force now; the answer, the settings, waits until the
+         * diag_mode record is stored (diagnostics 3.1 rule 2; local-api 7.5, 20.5) */
+        if (mode >= 0) return gzp_api_diag_save(a, c, err);
     }
     /* the answer is the settings as they are now */
         __attribute__((fallthrough));
-    case GZ_API_C_DIAG_SETTINGS_GET: {
-        gzpd_settings_t d;
-        gzpd_settings(&d);
-        gz_jw_obj(w);
-        gz_jw_kint(w, "version", 1);
-        gz_jw_kbool(w, "on", d.on);
-        if (d.source)
-            gz_jw_kstr(w, "source", d.source);
-        else
-            gz_jw_knull(w, "source");
-        if (d.until_wall)
-            gz_jw_kint(w, "until", (int64_t)(d.until_wall / 1000));
-        else
-            gz_jw_knull(w, "until");
-        gz_jw_kstr(w, "build_default", d.build_default ? "on" : "off");
-        gz_jw_kstr(w, "state", d.state);
-        gz_jw_kint(w, "cap_bytes", 524288000);
-        gz_jw_kint(w, "keep_days", 30);
-        gz_jw_kint(w, "used_bytes", (int64_t)d.used_bytes);
-        gz_jw_knull(w, "oldest_at");
-        gz_jw_kint(w, "dropped_this_run", (int64_t)d.dropped);
-        gz_jw_end_obj(w);
+    case GZ_API_C_DIAG_SETTINGS_GET:
+        gzp_api_diag_settings_json(w);
         return 200;
-    }
     case GZ_API_C_DIAG_EXPORT: {
         /* 20.5: redacted with an ordinary session; full with a fresh
          * sign-in and confirm_level "full". On the socket a full export is

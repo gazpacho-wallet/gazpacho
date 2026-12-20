@@ -1766,6 +1766,46 @@ static int pf_from_journal(gzp_exec_t *ex)
 }
 
 /* The claims gzp_lwatch_claims_load read, as one GZ_CMD_CHAN_LOCKED_CLAIMS. */
+/* The diagnostic mode's timed choice at each node start (diagnostics 3.1
+ * rule 2; docs/notes/diag-explain.md 10.2, 10.3), before any peer is
+ * contacted: at the run's first start the last diag_mode record is checked
+ * (gzpd_program_journal); then, while a person's timed on stands, the record
+ * is written again with this incarnation, so that the next start knows it
+ * comes from the start just before; a timed record that no longer stands is
+ * cleared. The record is the program's own: no engine reads it. */
+static void diag_mode_start(gzp_exec_t *ex)
+{
+    gz_diag_mode_t m;
+    uint8_t buf[160], c2[2], st, x[8];
+    uint64_t v[4];
+    size_t at = 0;
+    int have = gz_node_diag_mode(ex->node, &m), ok;
+    gz_event_t ev;
+    if (ex->fatal) return;
+    (void)gzpd_program_journal(have, have ? m.state : 0, have ? m.set_at_ms : 0, have ? m.until_ms : 0,
+                               have ? m.duration_ms : 0, have ? m.incarnation : 0, ex->incarnation, gzp_wall_ms(),
+                               gzp_mono_ms());
+    st = (uint8_t)gzpd_mode_record(&v[0], &v[1], &v[2]);
+    if (!st && !(have && m.state == 1)) return;   /* nothing stands and nothing to clear */
+    v[3] = ex->incarnation;
+    gz_put_u16(c2, GZ_CMD_API_DIAG_MODE);
+    ok = gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_REQUEST_ID, (const uint8_t *)"diag-mode", 9) == GZ_OK &&
+         gz_rec_put(buf, sizeof buf, &at, GZ_CMD_REC_COMMAND, c2, 2) == GZ_OK &&
+         gz_rec_put(buf, sizeof buf, &at, 12, &st, 1) == GZ_OK;
+    for (int k = 0; ok && k < 4; k++) {
+        gz_put_u64(x, v[k]);
+        ok = gz_rec_put(buf, sizeof buf, &at, 14u + 2u * (uint64_t)k, x, 8) == GZ_OK;
+    }
+    if (!ok) return;
+    memset(&ev, 0, sizeof ev);
+    ev.kind = GZ_EVENT_USER_COMMAND;
+    ev.u.user.bytes.data = buf;
+    ev.u.user.bytes.len = at;
+    deliver(ex, &ev);
+    drain(ex);
+    gzp_log("diag-mode saved state=%u incarnation=%llu", (unsigned)st, (unsigned long long)ex->incarnation);
+}
+
 static void lwatch_claims_give(gzp_exec_t *ex)
 {
     uint32_t n = gzp_lwatch_claims_n(), i;
@@ -2442,6 +2482,7 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
 #endif
     if (rc < 0) start_node(ex);
     ex->starting = 0;
+    if (ex->api) ex->api->incarnation = ex->incarnation;   /* for diag_mode, saved by a PATCH (api_calls.c) */
     if (ex->api) gzp_api_node_started(ex->api);
     if (ex->fatal && gzp_store_poisoned(&ex->store)) rc = GZP_RUN_RESTART; /* turned into POISONED below */
     if (rc < 0 && !ex->fatal) {
@@ -2450,6 +2491,7 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
          * to the node, which records them in the journal, before any peer is
          * contacted; once that batch is durable the log starts again. */
         lwatch_claims_give(ex);
+        diag_mode_start(ex);
         /* Only now does the host listen and the member connect. */
         if (gzp_net_open(ex->net) != 0) {
             free(fds);

@@ -49,6 +49,7 @@ typedef struct gzp_api {
     gzp_activity_t activity;          /* the activity ledger (activity.h): rebuilt from the journal at each start */
     char attention_dropped_said[512]; /* the dropped items last logged: said again only when they change */
     int node_running;                 /* the node has finished its start (the view is rebuilt) */
+    uint64_t incarnation;             /* the running node's incarnation (executor): diag_mode names it */
     int lock_pending;                 /* locked: the loop stops the node, then waits for an unlock */
     int lw_runs;                      /* the locked watcher runs (lwatch.h, SL2-D1) */
     const char *lw_reason;            /* its watching.reason (local-api.md 4.7), or NULL */
@@ -121,6 +122,12 @@ int gzp_il_turn(gzp_api_t *a);       /* 1: locked now (lock_pending set) */
 int gzp_il_timeout(gzp_api_t *a);    /* ms until the next check, -1 none */
 int gzp_il_manual_lock(gzp_api_t *a, gz_api_error *err, gz_jw *w, int *effect);
 int gzp_il_settings(gzp_api_t *a, const gz_api_call *c, gz_api_error *err, gz_jw *w, uint32_t *save_s);
+
+/* PATCH /settings/diagnostics with a mode (api.c): the diag_mode record of
+ * what stands now, sent to the node as a held call (api_calls.c); answered,
+ * once stored, by gzp_api_diag_settings_json (api.c). */
+int gzp_api_diag_save(gzp_api_t *a, const gz_api_call *c, gz_api_error *err);
+void gzp_api_diag_settings_json(gz_jw *w);
 
 /* 0, or a GZP_EXIT_* code. A refused port is not an error: the interface is
  * off and an output line says why (local-api.md 3.1). */

@@ -326,6 +326,12 @@
 #define GZ_CMD_API_LOCK_NOTE       0x0d05  /* 12 who_decided (u8, GZ_WHO_YOU or GZ_WHO_THE_APP), 14 rule (u8,
                                               GZ_RULE_IDLE_LOCK or 0): the activity entry wallet_locked, saved
                                               (with the settings record) before the keys drop (4.10 IL-1) */
+/* The diagnostic mode's timed choice across a restart (diagnostics.md 3.1
+ * rule 2; docs/notes/diag-explain.md 10.2, O6): the program's own; no engine
+ * reads it for any decision. */
+#define GZ_CMD_API_DIAG_MODE       0x0d06  /* 12 state (u8: 0 cleared, 1 timed on), 14 set_at_ms (u64), 16 until_ms
+                                              (u64), 18 duration_ms (u64), 20 incarnation (u64); all wall-clock ms
+                                              from the program. Saved in the diag_mode record before the answer (7.5) */
 
 /* What a conditions change loosens (local-api.md 13.2 `loosens`): the
  * terms.md type of the term it compares, or one of these two. */
@@ -347,6 +353,12 @@
                                                   null; the record or the field absent: 900; local-api.md 4.10 IL-2,
                                                   field 2 taken 2026-12-12 by the numbers rule) */
 #define GZ_RECORD_SIGNING_SETTING  0x000d0024u /* 2 member_signing (u8), 4 host_funding (u8), 6 version (u32) */
+#define GZ_RECORD_DIAG_MODE        0x000d0027u /* diag_mode (journal.md 9.1), ODD: an older program skips it and
+                                                  its build default decides (fail toward off). 2 state (u8), 4 set_at_ms,
+                                                  6 until_ms, 8 duration_ms, 10 incarnation (u64 each); as the command */
+/* diag_mode's bounds (both the command and the load): a timed on lasts at
+ * most 24 h, until_ms = set_at_ms + duration_ms. */
+#define GZ_DIAG_MODE_MAX_MS        86400000u
 #define GZ_RECORD_CONDITIONS       0x000d0008u /* 2 the conditions (GZ_CMD_API_SET_CONDITIONS's 12; may be
                                                   empty), 4 version (u32), 6 preset (ASCII; absent: custom),
                                                   8 the version of the last save that tightened anything

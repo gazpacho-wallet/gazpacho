@@ -44,6 +44,15 @@ int gzpd_program_timed_wait(uint64_t now_mono);
 /* 20.5's PATCH mode, now. 0 on success. */
 enum { GZPD_SET_OFF, GZPD_SET_RESTART, GZPD_SET_1H, GZPD_SET_24H };
 int gzpd_program_set(int mode, uint64_t now_wall, uint64_t now_mono);
+/* The diag_mode record (journal 0x000d0027; diag-explain 10.2) for what
+ * stands now: 1 and the times of a person's timed on, or 0 (cleared). */
+int gzpd_mode_record(uint64_t *set_at, uint64_t *until, uint64_t *duration);
+/* diag-explain 10.3 at the first node start of the run (after the unlock):
+ * the last diag_mode record (have 0: none, or malformed) against this start's
+ * incarnation. Applies 3.1 rule 2 and answers GZPD_JOURNAL_*. */
+enum { GZPD_JOURNAL_NONE, GZPD_JOURNAL_ON, GZPD_JOURNAL_IGNORED, GZPD_JOURNAL_OFF };
+int gzpd_program_journal(int have, int state, uint64_t set_at, uint64_t until, uint64_t duration, uint64_t rec_inc,
+                         uint64_t incarnation, uint64_t now_wall, uint64_t now_mono);
 /* 20.5's GET. */
 typedef struct {
     int on, build_default;

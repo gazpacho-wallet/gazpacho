@@ -3851,6 +3851,108 @@ static void scratch_free(void)
     memset(&N[SCRATCH], 0, sizeof N[SCRATCH]);
 }
 
+/* diag_mode (0x000d0027; diagnostics 3.1 rule 2, diag-explain 10.2): odd,
+ * so a malformed one never stops the start and counts as none (fail toward
+ * off); the last one counts; the command saves a good one and refuses each
+ * bad value with nothing saved. */
+static size_t diag_rec(uint8_t *r, size_t cap, int k, uint64_t first)
+{
+    uint8_t st = 1, b[8];
+    uint64_t v[4] = {1000000, 1000000 + 3600000, 3600000, 7};
+    size_t at = 0;
+    if (k == 1) st = 2;                 /* an unknown state */
+    if (k == 2) v[2] = 0;               /* no duration */
+    if (k == 3) v[2] = 86400001;        /* over 24 h */
+    if (k == 4) v[1] += 1;              /* until is not set_at + duration */
+    if (k == 5) v[3] = 0;               /* no incarnation */
+    if (k == 9) v[0] = 0;               /* never chosen */
+    if (k == 10) v[0] = UINT64_MAX - 10; /* set_at + duration overflows */
+    if (k == 12) v[2] = 86400000;       /* exactly 24 h: taken */
+    if (k != 4) v[1] = v[0] + v[2];     /* each other fault alone: until agrees (modulo 2^64 for 10) */
+    if (k == 0 || k == 7 || k == 8) st = (uint8_t)(k == 7 ? 0 : 1);
+    gz_rec_put(r, cap, &at, first, &st, k == 6 ? 2 : 1);   /* 6: a state of two bytes */
+    for (int i = 0; i < 4; i++) {
+        if (k == 11 && i == 3) break;   /* a field missing */
+        gz_put_u64(b, v[i]);
+        gz_rec_put(r, cap, &at, first + 2u + 2u * (uint64_t)i, b, 8);
+    }
+    if (k == 8) gz_rec_put(r, cap, &at, first + 10u, &st, 1);   /* an unknown even field (record only) */
+    return at;
+}
+
+static void test_diag_mode(void)
+{
+    uint8_t r[200], r2[200];
+    size_t at, a2;
+    gz_diag_mode_t m;
+    for (int k = 0; k <= 12; k++) {
+        int good = k == 0 || k == 7 || k == 12;
+        at = diag_rec(r, sizeof r, k, 2);
+        CHECK(start_on(GZ_RECORD_DIAG_MODE, r, at) == GZ_OK);   /* never refuses the start */
+        memset(&m, 0xee, sizeof m);
+        CHECK(gz_node_diag_mode(N[SCRATCH].n, &m) == good);
+        if (k == 0)
+            CHECK(m.state == 1 && m.set_at_ms == 1000000 && m.until_ms == 4600000 && m.duration_ms == 3600000 &&
+                  m.incarnation == 7);
+        if (k == 7) CHECK(m.state == 0);
+        if (k == 12) CHECK(m.state == 1 && m.until_ms == 1000000 + 86400000 && m.duration_ms == 86400000);
+        scratch_free();
+    }
+    /* the last one counts: a good one, then a malformed one: none */
+    {
+        h_t *x = &N[SCRATCH];
+        at = diag_rec(r, sizeof r, 0, 2);
+        a2 = diag_rec(r2, sizeof r2, 1, 2);
+        w_node(SCRATCH, 5, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+        h_add_batch(x, 1, 1, GZ_RECORD_DIAG_MODE, r, at);
+        h_add_batch(x, 1, 2, GZ_RECORD_DIAG_MODE, r2, a2);
+        x->incarnation = 1;
+        h_new_node(x);
+        CHECK(w_start(SCRATCH) == GZ_OK && gz_node_diag_mode(N[SCRATCH].n, &m) == 0);
+        scratch_free();
+    }
+    /* the command: saved before the answer, read back; each bad value 400, nothing saved */
+    for (int k = 0; k <= 12; k++) {
+        int good = k == 0 || k == 7 || k == 8 || k == 12;   /* 8: the command ignores fields after 20 */
+        uint8_t st = k == 7 ? 0 : 1, b[5][8];
+        uint64_t v[4] = {1000000, 4600000, 3600000, 7};
+        h_arg_t args[5];
+        size_t n = 5, before;
+        w_node(SCRATCH, 5, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_FUNDING);
+        N[SCRATCH].incarnation = 1;
+        h_new_node(&N[SCRATCH]);
+        CHECK(w_start(SCRATCH) == GZ_OK);
+        if (k == 1) st = 2;
+        if (k == 2) v[2] = 0;
+        if (k == 3) v[2] = 86400001;
+        if (k == 4) v[1] += 1;
+        if (k == 5) v[3] = 0;
+        if (k == 9) v[0] = 0;
+        if (k == 10) v[0] = UINT64_MAX - 10;
+        if (k == 12) v[2] = 86400000;   /* exactly 24 h: taken */
+        if (k != 4) v[1] = v[0] + v[2]; /* each other fault alone: until agrees (modulo 2^64 for 10) */
+        args[0] = (h_arg_t){12, &st, k == 6 ? 0 : 1};
+        for (int i = 0; i < 4; i++) {
+            gz_put_u64(b[i], v[i]);
+            args[1 + i] = (h_arg_t){14u + 2u * (uint64_t)i, b[i], 8};
+        }
+        if (k == 11) n = 4;
+        before = h_records_of(&N[SCRATCH], GZ_RECORD_DIAG_MODE);
+        CHECK(w_cmd(SCRATCH, GZ_CMD_API_DIAG_MODE, args, n) == (good ? 200 : 400));
+        CHECK(h_records_of(&N[SCRATCH], GZ_RECORD_DIAG_MODE) == before + (good ? 1u : 0u));
+        CHECK(gz_node_diag_mode(N[SCRATCH].n, &m) == good);
+        if (good) CHECK(m.state == st && m.incarnation == 7 && (st == 0 || m.until_ms == v[0] + v[2]));
+        /* the saved record is what a restart reads: the same five values */
+        CHECK(w_restart(SCRATCH) == GZ_OK);
+        memset(&m, 0xee, sizeof m);
+        CHECK(gz_node_diag_mode(N[SCRATCH].n, &m) == good);
+        if (good)
+            CHECK(m.state == st && m.set_at_ms == v[0] && m.until_ms == v[1] && m.duration_ms == v[2] &&
+                  m.incarnation == 7);
+        scratch_free();
+    }
+}
+
 /* The API records at load (M3, L3, L4; the review's unknown-field and bound
  * mutants): each refuses an even field it does not know, and what the live
  * path refuses. */
@@ -10702,6 +10804,7 @@ int main(int argc, char **argv)
     test_harness_flush();
     test_cond_seen_load();
     test_api_records();
+    test_diag_mode();
     test_api_ids_kept();
     test_seat_capacity();
     test_left_out();

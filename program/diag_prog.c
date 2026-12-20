@@ -20,6 +20,10 @@ static struct {
     int source;           /* GZD_SRC_* */
     uint64_t until_mono;  /* timed: the monotonic end; 0 until restart */
     uint64_t until_wall;
+    uint64_t set_at_wall; /* a person's timed on: when chosen (wall), and for how long (diag_mode) */
+    uint64_t duration;
+    int flag;             /* --diagnostics given at start (GZPD_FLAG_*), or -1 */
+    int journal_done;     /* the journal's timed choice was looked at in this run (10.3) */
     const char *data_dir;
     uint8_t chain[32];
     uint64_t start_mono;
@@ -118,6 +122,9 @@ int gzpd_program_start(int flag, const char *network, const char *data_dir, cons
                        uint64_t now_wall, uint64_t now_mono)
 {
     P.on = gzpd_mode_resolve(flag, network);
+    P.flag = flag;
+    P.journal_done = 0;
+    P.set_at_wall = P.duration = 0;
     P.source = flag >= 0 ? GZD_SRC_COMMAND_LINE : GZD_SRC_BUILD_DEFAULT;
     P.data_dir = data_dir;
     memcpy(P.chain, chain, 32);
@@ -248,7 +255,9 @@ int gzpd_program_tick(uint64_t now_mono, uint64_t now_wall)
 int gzpd_program_set(int mode, uint64_t now_wall, uint64_t now_mono)
 {
     /* 20.5's PATCH: off and until_restart last until the next start; a
-     * timed on until its until (not yet kept across a restart: reported). */
+     * timed on until its until, across a restart too (the caller saves the
+     * diag_mode record from gzpd_mode_record; diag-explain 10.2). */
+    P.set_at_wall = P.duration = 0;
     if (mode == GZPD_SET_OFF) {
         if (!P.on)
             return 0;
@@ -268,6 +277,8 @@ int gzpd_program_set(int mode, uint64_t now_wall, uint64_t now_mono)
     P.source = GZD_SRC_PERSON;
     P.until_mono = d ? now_mono + d : 0;
     P.until_wall = d ? now_wall + d : 0;
+    P.set_at_wall = d ? now_wall : 0;
+    P.duration = d;
     if (P.on) {
         mode_entry(1, GZD_WHY_PERSON);
         return 0;
@@ -445,6 +456,74 @@ void gzpd_free_lines(char **lines, size_t n)
 }
 
 int gzpd_program_timed(void) { return P.on && P.until_mono != 0; }
+
+int gzpd_mode_record(uint64_t *set_at, uint64_t *until, uint64_t *duration)
+{
+    /* Only a person's timed on stands across a restart (3.1 rule 2); a
+     * command line's is for its run (diag-explain 10.3, U4). */
+    int timed = P.on && P.source == GZD_SRC_PERSON && P.until_wall && P.duration && gzd_state() != GZD_STATE_FAILED;
+    *set_at = timed ? P.set_at_wall : 0;
+    *until = timed ? P.until_wall : 0;
+    *duration = timed ? P.duration : 0;
+    return timed;
+}
+
+int gzpd_program_journal(int have, int state, uint64_t set_at, uint64_t until, uint64_t duration, uint64_t rec_inc,
+                         uint64_t incarnation, uint64_t now_wall, uint64_t now_mono)
+{
+    /* diag-explain 10.3, once per run, at the first start after an unlock;
+     * every doubt falls toward off (the build default, or off). */
+    if (P.journal_done)
+        return GZPD_JOURNAL_NONE;
+    P.journal_done = 1;
+    if (P.flag >= 0)
+        return GZPD_JOURNAL_NONE; /* rule 1: the command line decides for its run */
+    if (!have || state != 1 || now_wall >= until)
+        return GZPD_JOURNAL_NONE; /* step 1: the build default decides */
+    if (incarnation == 0 || rec_inc != incarnation - 1) {
+        gzp_log("diag-mode journal=ignored record_incarnation=%llu incarnation=%llu", (unsigned long long)rec_inc,
+                (unsigned long long)incarnation);
+        return GZPD_JOURNAL_IGNORED; /* step 2: not the start just before */
+    }
+    if (now_wall < set_at) {
+        /* step 3: the clock is behind the choice: it cannot bound the time left */
+        gzp_log("diag-mode journal=clock_behind");
+        if (P.on) {
+            P.until_mono = P.until_wall = 0;
+            mode_entry(0, GZD_WHY_TIME_LIMIT); /* the last entry */
+            gzd_stop();
+            P.on = 0;
+            printf("Diagnostic mode is off: its time limit cannot be checked.\n");
+            fflush(stdout);
+        }
+        return GZPD_JOURNAL_OFF;
+    }
+    /* step 4: on, a person's, until the earlier of until (wall) and what is
+     * left of it, at most the duration, of monotonic time from now */
+    uint64_t left = until - now_wall;
+    if (left > duration)
+        left = duration;
+    P.source = GZD_SRC_PERSON;
+    P.until_wall = until;
+    P.until_mono = now_mono + left;
+    P.set_at_wall = set_at;
+    P.duration = duration;
+    gzp_log("diag-mode journal=kept left_ms=%llu", (unsigned long long)left);
+    if (P.on) {
+        mode_entry(1, GZD_WHY_UNLOCK);
+        return GZPD_JOURNAL_ON;
+    }
+    if (!P.data_dir)
+        return GZPD_JOURNAL_NONE;
+    P.on = 1;
+    if (writer_start(GZD_WHY_UNLOCK) != 0)
+        return GZPD_JOURNAL_NONE;
+    if (P.have_key)
+        gzd_set_key(P.vault_id, P.dpk);
+    printf("Diagnostic mode is on: a detailed record is kept on this device (%s).\n", "for a limited time");
+    fflush(stdout);
+    return GZPD_JOURNAL_ON;
+}
 
 int gzpd_program_timed_wait(uint64_t now_mono)
 {

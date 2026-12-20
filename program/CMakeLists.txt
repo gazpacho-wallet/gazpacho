@@ -199,6 +199,11 @@ if(Python3_Interpreter_FOUND)
   # step against the journal file; no key, passphrase or payload in it.
   add_test(NAME program_diag_trace
     COMMAND ${GZP_PY} ${GZP_T}/diag_trace.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_trace)
+  # The timed diagnostic choice across a restart (diagnostics 3.1 rule 2;
+  # diag-explain 10.3): kept mid-window, refreshed, and every doubt (a corrupt
+  # record, another incarnation, a clock behind, a passed until) toward off.
+  add_test(NAME program_diag_timed
+    COMMAND ${GZP_PY} ${GZP_T}/diag_timed.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_timed)
   # The secret scan (spec/diagnostics.md 8.3, DG-T2) and the secrets flag's
   # guards (DG-T18): every secret a regtest host and member handled, in every
   # encoding and 8-byte window, in no trace, output or raw folder; both
@@ -296,6 +301,12 @@ if(Python3_Interpreter_FOUND)
   # rev206b M-2: a real payment end to end through three programs, payer,
   # host and payee (--test-pay-live), across the host's second channel, a
   # host restart and the members' restarts.
+  # DG-T2's secret scan on channels and a payment (diagnostics 8.3; the "pay"
+  # scenario of tools/secret-kinds.txt): per-commitment secrets, payment
+  # secrets and onion secrets reported, and none in a trace, output or file.
+  add_test(NAME program_diag_secrets_pay
+    COMMAND ${GZP_PY} ${GZP_T}/diag_secrets_pay.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_secrets_pay)
+  set_tests_properties(program_diag_secrets_pay PROPERTIES TIMEOUT 300)
   add_test(NAME program_pay_live
     COMMAND ${GZP_PY} ${GZP_T}/pay_live.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/pay_live)
   set_tests_properties(program_pay_live PROPERTIES TIMEOUT 300)

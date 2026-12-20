@@ -51,6 +51,15 @@ Added in draft 5 (checked 2026-11-16 against the document itself):
 |---|---|---|
 | HTML workers | HTML Living Standard, "Shared workers and the `SharedWorker` interface", https://html.spec.whatwg.org/multipage/workers.html | The constructor is `constructor((TrustedScriptURL or USVString) scriptURL, …)`, and its first step gets a Trusted Type compliant string for `TrustedScriptURL` with the sink name "SharedWorker constructor". Under the pages' `require-trusted-types-for 'script'; trusted-types 'none'` (5.4) no policy can make a `TrustedScriptURL`, so a page cannot create a shared worker; hence 10.3 has none |
 
+## Changes, 2026-12-19: the diagnostic mode's timed choice kept across a restart (PR #188, register row 415)
+
+Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. SAFE lane; not itself reviewed. Source: `docs/notes/diag-explain.md` 10 (merged design #204, O6).
+
+| Change | Where |
+|---|---|
+| New record `diag_mode` (`0x000d0027`, odd) | 7.5 |
+| `PATCH /settings/diagnostics` with a `mode` answers after the record is stored | 20.5 |
+
 ## Changes, 2026-12-17: ending a held payout by choice, solo tree (owner question 7, rule (iv))
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane: it lets the person spend above the automatic ceiling. Not itself reviewed; the code is not yet built (`docs/design-2026-12/SOLO-TREE.md` 6, solo-4). The owner decided on 2026-12-17 that by itself the wallet never spends more in total than the ordinary fee at that moment, and more only by the person's own action on a screen that shows the cost and the wait first (`exit.md` 6.4a step 3).
@@ -1510,6 +1519,7 @@ The API needs state that is not protocol bytes. Draft 1 left it without a home (
 | Host-node setting (1.0.0) | `0x000d001e` `host_node` |
 | User-added chain servers (1.0.0) | `0x000d0020` `chain_server_added` |
 | Signing setting (draft 5) | `0x000d0024` `signing_setting` |
+| Diagnostic mode (odd) | `0x000d0027` `diag_mode` |
 | While-closed reports (1.0.0) | `0x000d0022` `while_closed_report` | Nothing here is a key: the 24 words and the seed stay in the key file (`journal.md` section 10).
 
 | What | Contents | Saved with, and before | Release |
@@ -1529,6 +1539,7 @@ The API needs state that is not protocol bytes. Draft 1 left it without a home (
 | **Sign-out setting** | `sign_out_after_idle_s` (idle signs the browser out, 4.7; draft 4 called it `lock_after_idle_s`) | Before the settings call answers (1.0.0; Slice 1 uses the fixed default and saves nothing) | 1.0.0 |
 | **Lock setting** (2026-12-11) | `wallet_lock_after_idle_s` (4.10 IL-2), in the `settings` record (`journal.md` 9.1, `0x000d001a`); its field number is taken at the build by the numbers rule | Before the `PATCH` answers. Absent: 900 | Slice 2 (B0-4) |
 | **Settings** | Every field of section 20 that is not computed | Before the `PATCH` answers | 1.0.0 |
+| **Diag mode** | The diagnostic mode's timed choice (`diagnostics.md` 3.1 rule 2): `state` (cleared, or a timed on), `set_at`, `until`, `duration`, and the `incarnation` that wrote it; written cleared by an `off` or `until_restart`, and written again, with the new incarnation, at every start while a timed on stands. Never read by an engine | Before `PATCH /settings/diagnostics` answers with a mode; at a start, before the node contacts anyone | Diagnostics phase 2 |
 | **Review and preview ids spent** | Id, spent or expired | In the same batch as the action that uses it | 1.0.0; S1.5 for the recover preview (15.6) |
 | **Host-node setting** | Kind, address, the two file paths, the pinned certificate digest (15.5) | Before `PUT /host/node` answers | 1.0.0 |
 | **User-added chain servers** | Address, protocol, `added_at`; their operator is always "you" (20.3) | Before the call answers | 1.0.0 |
@@ -3396,6 +3407,8 @@ Diagnostic mode and the diagnostic trace are `spec/diagnostics.md`'s. Every call
 | `cap_bytes` | 67,108,864 to 4,294,967,296 | Default 524,288,000 (proposed) |
 | `keep_days` | 1 to 365 | Default 30 (proposed) |
 | Read-only: `used_bytes`, `oldest_at`, `dropped_this_run`, `segments_unreadable`, `entries_invalid` | | `entries_invalid`: entries the reader refused (`spec/diagnostics.md` 9.7) |
+
+A `PATCH` with a `mode` changes the mode at once (an `off` always takes effect, fail toward off) and answers once the `diag_mode` record (7.5) is stored: a timed choice with its times, anything else as cleared. While the node is stopped it answers `503 node_stopped` and changes nothing but an `off`, which still takes effect for this run; at every node start a timed record that no longer stands is cleared, and the check at a program's start ignores a record whose `incarnation` is not the start just before (`docs/notes/diag-explain.md` 10.3).
 
 `status.diagnostics` (11.1) is `{ "on", "source", "until", "state" }`; `null` when the mode is off and `state` is not `failed`. It is served while locked too, with or without a session: it holds no amount, date of a factory or identifier (storage 8.6 item 3). The interface shows the banner of `spec/diagnostics.md` 3.4 whenever `on` is `true` or `state` is `failed`.
 

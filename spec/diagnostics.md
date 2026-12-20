@@ -16,6 +16,15 @@ Specification draft 4, 2026-12-08 (fix round 3). **Status: draft 1 was reviewed 
 > 3. **Redacted exports on mainnet** (DG-D6): amounts and heights, even bucketed and relative, narrow down transactions on a public chain. Re-decide the redacted level before launch.
 > Do not ship until this note is answered and removed.
 
+## Changes, 2026-12-19: the timed choice kept across a restart, and the passphrase on every path (PR #188, register rows 248 and 415)
+
+Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. SAFE lane; not itself reviewed. The coordinator's ruling on row 415, following row 248 and the merged design #204.
+
+| Change | Section |
+|---|---|
+| The timed choice is kept in the journal's `diag_mode` record (`journal.md` 9.1, `0x000d0027`, odd) as `docs/notes/diag-explain.md` 10 designs it; a missing or malformed record, one of another incarnation, or a clock behind the choice falls toward off | 3.1, 7, 16 (DG-T5) |
+| `full` and `erase` need the passphrase on every path, the local socket and the command line included (row 248): the command line reads it for each call (terminal or `--passphrase-fd`) and never keeps it; a browser needs a fresh sign-in | 3.3 (unchanged; now built and tested both ways) |
+
 ## Changes in draft 4 (fix round 3)
 
 Round 3 of both reviews (verify-only, head `0883618`): one Medium, raised by both as R3-M1.
@@ -474,6 +483,7 @@ A **planted-bypass mutant** (a test-build switch that queues one message by call
 11. **Test-only code** listed `test-only` in 6.3.
 12. **A writer that has failed** (10.2): nothing after the failure, said in status.
 13. **The transport's handshake** (the three Noise acts) and its byte-level queue: only `net.link` events and the plaintext messages of B15b, not the ciphertext or its partial writes.
+14. **The time limit across restarts** (`docs/notes/diag-explain.md` 10.3): within one run a timed on ends at its duration whatever the wall clock does; across restarts it ends at `until` on the wall clock, and at most `duration` after each start, so someone who sets the device's clock back before each start gets up to `duration` again each time (they control the device and could turn the mode on anyway). A record from a start other than the one just before (a downgrade, a crash before the refresh, a restored journal) is ignored, which fails toward off.
 
 ---
 
@@ -738,7 +748,7 @@ One PR, one commit per piece, SAFE lane. Every piece's tests assert outcomes.
 | DG-T2 | **Secret scan** (8.3) on the same scenarios | No secret in any encoding or 8-byte window, in traces, exports, API answers, logs or raw folders; both planted controls found |
 | DG-T3 | **Crash safety** | SIGKILL at 200 random points and a cut at every byte of the last two frames: the reader returns every complete frame and nothing else; the next run writes a new segment and never reopens the old |
 | DG-T4 | **Sealing** | Opens with the right MSK; fails with another MSK, chain, `vault_id`, a moved frame, a changed header; the locked writer cannot open what it closed |
-| DG-T5 | **Mode and time limit** | 3.1's rule in every combination: flag, timed choice, build default; a timed on ends at 60 min whatever the wall clock does; off writes nothing (file sizes unchanged) through a lobby run; an older `diag.gzk` with "on" is not a source of on |
+| DG-T5 | **Mode and time limit** | 3.1's rule in every combination: flag, timed choice, build default; within one run, a timed on ends at its duration whatever the wall clock does; across restarts it ends at `until` on the wall clock, and at most `duration` after each start (7 item 14); the timed choice kept by a restart mid-window, and not kept from a malformed `diag_mode` record, one of another incarnation, one whose `until` passed or one chosen after the clock's now (`program_diag_timed`); off writes nothing (file sizes unchanged) through a lobby run; an older `diag.gzk` with "on" is not a source of on |
 | DG-T6 | **Overhead** (slow, nightly) | Engine time per step, and `journal.batch.sync_us`, each within 5 % with the mode on |
 | DG-T7 | **Never blocks** | With the writer stalled, a lobby round gives the same journal and messages as with the mode off; `diag.dropped` counts exactly the refused records |
 | DG-T8 | **Writer failure** | A full, size-limited folder: tracing off for the run, `failed`, one log line; the wallet's run identical to mode off |

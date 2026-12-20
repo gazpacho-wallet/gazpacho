@@ -166,7 +166,7 @@ static const gz_route ROUTES[] = {
     S1(M_GET, "/api/v1/settings/connections", H_CALL, GZ_API_C_CONNECTIONS_GET, 0, NULL, NULL),
     /* diagnostics (20.5): an ordinary session, no fresh sign-in; nothing leaves the device */
     S1(M_GET, "/api/v1/settings/diagnostics", H_CALL, GZ_API_C_DIAG_SETTINGS_GET, 0, NULL, NULL),
-    S1(M_PATCH, "/api/v1/settings/diagnostics", H_CALL, GZ_API_C_DIAG_SETTINGS_PATCH, 0, S_DIAG_PATCH, NULL),
+    S1(M_PATCH, "/api/v1/settings/diagnostics", H_CALL, GZ_API_C_DIAG_SETTINGS_PATCH, F_ACT, S_DIAG_PATCH, NULL),   /* a mode: held until diag_mode is stored */
     /* reading (unlocked only): redacted unless level=full with a fresh sign-in */
     S1(M_GET, "/api/v1/diagnostics/entries", H_CALL, GZ_API_C_DIAG_ENTRIES, 0, NULL, "level,factory,lobby,channel,component,type,from,to,cursor,limit"),
     S1(M_POST, "/api/v1/diagnostics/erase", H_KINDA_OPT, GZ_API_C_DIAG_ERASE, F_FRESH, S_DIAG_ERASE, NULL),

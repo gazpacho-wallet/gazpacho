@@ -16,6 +16,7 @@
 #include "gazpacho/envelope.h"
 #include "gazpacho/lobby.h"
 #include "gazpacho/node.h"
+#include "diag_prog.h"
 #include "gazpacho/terms.h"
 #include "gazpacho/tree.h"
 #include "gazpacho/view.h"
@@ -629,6 +630,23 @@ static int query_json(gzp_api_t *a, gz_jw *w, const char *id)
     return 1;
 }
 
+/* PATCH /settings/diagnostics: the diag_mode record of what stands now
+ * (diag-explain 10.2), saved before the answer (local-api 7.5, 20.5). */
+int gzp_api_diag_save(gzp_api_t *a, const gz_api_call *c, gz_api_error *err)
+{
+    static args_t x;
+    uint64_t set_at, until, duration;
+    uint8_t st = (uint8_t)gzpd_mode_record(&set_at, &until, &duration);
+    x.at = 0;
+    x.bad = 0;
+    put8(&x, 12, st);
+    put64(&x, 14, set_at);
+    put64(&x, 16, until);
+    put64(&x, 18, duration);
+    put64(&x, 20, a->incarnation);
+    return send(a, c, GZ_CMD_API_DIAG_MODE, &x, 0, err);
+}
+
 /* A held call's answer, once the core's result came (api.c): the object it
  * acted on, as it is now (7.4: a replay answers the current state). */
 static void answer(gzp_api_t *a, int call, const char *object, const char *params, gz_jw *w)
@@ -660,6 +678,9 @@ static void answer(gzp_api_t *a, int call, const char *object, const char *param
         return;
     case GZ_API_C_SETTINGS_APP_PATCH:
         (void)gzp_il_settings(a, &(gz_api_call){.id = GZ_API_C_SETTINGS_APP_GET}, NULL, w, NULL);
+        return;
+    case GZ_API_C_DIAG_SETTINGS_PATCH:
+        gzp_api_diag_settings_json(w);   /* the settings as they are now, the record stored */
         return;
     case GZ_API_C_RECOVER:
         gzp_recover_answer(a, a->answer_rid, w);
