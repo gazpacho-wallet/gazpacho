@@ -955,6 +955,7 @@ int main(int argc, char **argv)
     if ((rc = gzp_options_parse(&opt, argc, argv)) != 0) return rc;
 #ifdef GZP_TEST_BUILD
     gzp_secrets_open(opt.test_secrets_fd); /* checked a pipe on regtest by the parse (8.3) */
+    gzp_secrets_leak(opt.test_diag_leak);  /* only with the pipe, so regtest only (8.3's planted leak) */
 #endif
     gzp_log_set_name(opt.name);
 #ifdef GZP_TEST_BUILD

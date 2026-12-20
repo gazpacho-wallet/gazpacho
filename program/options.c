@@ -416,6 +416,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-drop-view")) { ok = num(val, 1, 255, &v); o->test_drop_view = (int)v; }
         else if (!strcmp(a, "--test-secrets-out")) { ok = num(val, 3, 1023, &v); o->test_secrets_fd = (int)v; }
         else if (!strcmp(a, "--test-diag-plant")) { o->test_diag_plant = 1; takes = 0; }
+        else if (!strcmp(a, "--test-diag-leak")) o->test_diag_leak = val;
         else if (!strcmp(a, "--test-diag-limit-ms")) { ok = num(val, 1, 86400000, &v); o->test_diag_limit_ms = (int)v; }
         else if (!strcmp(a, "--test-hold-request")) o->test_hold_request = val;
         else if (!strcmp(a, "--test-ping-ms")) { ok = num(val, 1, 600000, &v); o->test_ping_ms = (int)v; }
@@ -550,6 +551,10 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
             fprintf(stderr, "gazpacho: --test-secrets-out takes a pipe only\n");
             return GZP_EXIT_USAGE;
         }
+    }
+    if (o->test_diag_leak && !o->test_secrets_fd) {
+        fprintf(stderr, "gazpacho: --test-diag-leak needs --test-secrets-out\n");
+        return GZP_EXIT_USAGE;
     }
 #endif
     if (!o->data_dir || !o->role) {
