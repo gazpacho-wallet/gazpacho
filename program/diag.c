@@ -16,9 +16,11 @@
 #include <openssl/hmac.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -47,26 +49,33 @@ static void nap_ms(long ms)
 }
 
 /* ---- the ring (a bounded queue, D. Vyukov's: one CAS per record) ------------- */
+/* A cell starts on a cache line, so its seq and the record's header share
+ * the first line and a typical record takes four (DG-T6). */
 typedef struct {
-    _Atomic uint64_t seq;
+    _Alignas(64) _Atomic uint64_t seq;
     gzd_entry_t e;
 } cell_t;
 
+/* The ring's state, in three cache lines by who writes them (DG-T6): what
+ * every entry reads and nobody writes while the run lasts; the ticket, which
+ * the producers take; and the writer thread's position and the drop counts.
+ * In one line, each record the writer took moved the line the producers read
+ * to the writer's core, and the next entry waited for it. */
 static struct {
-    _Atomic int on;          /* entries are made */
+    _Alignas(64) _Atomic int on; /* entries are made */
     _Atomic int failed;      /* the writer failed: nothing more this run */
-    /* The ticket: the ring's producer position (low 40 bits) and the number
-     * of seqs given without a slot (drops, the writer's own entries; high 24
-     * bits). One CAS takes both a slot and seq = position + drops + 1, so seq
-     * order is ring order: the writer places entries in rising seq (9.7)
-     * whatever the threads. Past 2^24 drops a drop takes no seq (no gap). */
-    _Atomic uint64_t enq;
-    uint64_t deq;            /* the consumer's (writer thread only) */
     cell_t *cells;
     uint64_t mask;
     uint64_t mono0;
     uint8_t run[16];
     int have_run;
+    /* The ticket: the ring's producer position (low 40 bits) and the number
+     * of seqs given without a slot (drops, the writer's own entries; high 24
+     * bits). One CAS takes both a slot and seq = position + drops + 1, so seq
+     * order is ring order: the writer places entries in rising seq (9.7)
+     * whatever the threads. Past 2^24 drops a drop takes no seq (no gap). */
+    _Alignas(64) _Atomic uint64_t enq;
+    _Alignas(64) uint64_t deq; /* the consumer's (writer thread only) */
     _Atomic uint64_t dropped, drop_first, drop_last, dropped_total;
 } R;
 
@@ -124,8 +133,7 @@ void gzd_ids(gzd_entry_t *e, int64_t factory, int64_t lobby, int64_t channel)
     e->ids[2] = channel;
 }
 
-/* The next field, if it is of kind k (or any of the number kinds for
- * GZD_K_U64), with `slots` slots free; NULL marks the entry bad or cut. */
+/* The number kinds: GZD_K_U64's builder fills any of them. */
 static int is_number_kind(int k)
 {
     return k == GZD_K_U64 || k == GZD_K_ENUM || k == GZD_K_SAT || k == GZD_K_MSAT || k == GZD_K_HEIGHT ||
@@ -133,15 +141,73 @@ static int is_number_kind(int k)
            k == GZD_K_LOCAL_ID;
 }
 
+/* The builders' copy of the table (DG-T6): per type, one word per field,
+ * made once from gzd_types: its kind, whether it may be left out, whether it
+ * is a number kind, and for an enumeration how many names it has. The same
+ * checks as against gzd_types, but a type's fields are one or two cache lines
+ * instead of a line per few fields and the names list walked per value, and
+ * between two steps all of it has left the cache. */
+#define FD_KIND 0xffu
+#define FD_OPT 0x100u
+#define FD_NUM 0x200u
+#define FD_NONE 0x400u /* in f[0]: a type the copy cannot hold, never made */
+#define FD_NAMES_SHIFT 16
+typedef struct {
+    _Alignas(64) uint32_t f[GZD_MAX_FIELDS];
+} fdesc_t;
+static fdesc_t FD[GZD_T__COUNT];
+static uint8_t FDN[GZD_T__COUNT]; /* fields per type; 0 for a type the copy cannot hold */
+static pthread_once_t fd_once = PTHREAD_ONCE_INIT;
+static _Atomic int fd_ready;
+
+static void fd_build(void)
+{
+    for (unsigned t = 0; t < GZD_T__COUNT; t++) {
+        const gzd_type_info_t *ti = &gzd_types[t];
+        if (ti->n > GZD_MAX_FIELDS) {
+            FD[t].f[0] = FD_NONE; /* off[] holds GZD_MAX_FIELDS: never made */
+            continue;
+        }
+        for (unsigned f = 0; f < ti->n; f++) {
+            const gzd_field_t *fi = &ti->fields[f];
+            uint32_t w = fi->kind;
+            if (fi->optional)
+                w |= FD_OPT;
+            if (is_number_kind(fi->kind))
+                w |= FD_NUM;
+            if (fi->kind == GZD_K_ENUM) {
+                uint32_t n = 0;
+                while (fi->names[n] && n < 0xffffu)
+                    n++;
+                w |= n << FD_NAMES_SHIFT;
+            }
+            FD[t].f[f] = w;
+        }
+        FDN[t] = ti->n;
+    }
+    atomic_store_explicit(&fd_ready, 1, memory_order_release);
+}
+
+/* The next field's word; *more is 0 past the type's last field. */
+static inline uint32_t next_field(const gzd_entry_t *e, int *more)
+{
+    if (!atomic_load_explicit(&fd_ready, memory_order_acquire))
+        pthread_once(&fd_once, fd_build);
+    *more = e->nf < FDN[e->type];
+    return *more ? FD[e->type].f[e->nf] : 0;
+}
+
+/* The next field, if it is of kind k (or any of the number kinds for
+ * GZD_K_U64), with `slots` slots free; NULL marks the entry bad or cut. */
 static uint64_t *field(gzd_entry_t *e, int kind, unsigned slots)
 {
-    const gzd_type_info_t *t = &gzd_types[e->type];
-    if (e->nf >= t->n) {
+    int more;
+    uint32_t w = next_field(e, &more);
+    if (!more) {
         e->bad = 1;
         return NULL;
     }
-    int fk = t->fields[e->nf].kind;
-    int ok = kind == GZD_K_U64 ? is_number_kind(fk) : fk == kind;
+    int ok = kind == GZD_K_U64 ? (w & FD_NUM) != 0 : (int)(w & FD_KIND) == kind;
     if (!ok) {
         e->bad = 1;
         return NULL;
@@ -159,26 +225,28 @@ static uint64_t *field(gzd_entry_t *e, int kind, unsigned slots)
 
 void gzd_skip(gzd_entry_t *e)
 {
-    const gzd_type_info_t *t = &gzd_types[e->type];
-    if (e->nf >= t->n || !t->fields[e->nf].optional) {
+    int more;
+    uint32_t w = next_field(e, &more);
+    if (!more || !(w & FD_OPT)) {
         e->bad = 1;
         return;
     }
     e->nf++;
 }
 
+void gzd_skip_n(gzd_entry_t *e, unsigned n)
+{
+    while (n-- && !e->bad)
+        gzd_skip(e);
+}
+
 void gzd_u64(gzd_entry_t *e, uint64_t v)
 {
-    const gzd_type_info_t *t = &gzd_types[e->type];
-    if (e->nf < t->n && t->fields[e->nf].kind == GZD_K_ENUM) {
-        const char *const *names = t->fields[e->nf].names;
-        uint64_t n = 0;
-        while (names[n])
-            n++;
-        if (v >= n) {
-            e->bad = 1;
-            return;
-        }
+    int more;
+    uint32_t w = next_field(e, &more);
+    if (more && (w & FD_KIND) == GZD_K_ENUM && v >= (w >> FD_NAMES_SHIFT)) {
+        e->bad = 1;
+        return;
     }
     uint64_t *p = field(e, GZD_K_U64, 1);
     if (p)
@@ -201,8 +269,9 @@ void gzd_bool(gzd_entry_t *e, int v)
 
 void gzd_hash(gzd_entry_t *e, const uint8_t internal[32])
 {
-    const gzd_type_info_t *t = &gzd_types[e->type];
-    int k = e->nf < t->n && t->fields[e->nf].kind == GZD_K_BLOCK_HASH ? GZD_K_BLOCK_HASH : GZD_K_TXID;
+    int more;
+    uint32_t w = next_field(e, &more);
+    int k = more && (w & FD_KIND) == GZD_K_BLOCK_HASH ? GZD_K_BLOCK_HASH : GZD_K_TXID;
     uint64_t *p = field(e, k, 4);
     if (!p)
         return;
@@ -238,8 +307,9 @@ void gzd_script(gzd_entry_t *e, const uint8_t *s, size_t len)
 
 void gzd_id8(gzd_entry_t *e, const uint8_t b[8])
 {
-    const gzd_type_info_t *t = &gzd_types[e->type];
-    int k = e->nf < t->n && t->fields[e->nf].kind == GZD_K_PEER_ID ? GZD_K_PEER_ID : GZD_K_DIGEST8;
+    int more;
+    uint32_t w = next_field(e, &more);
+    int k = more && (w & FD_KIND) == GZD_K_PEER_ID ? GZD_K_PEER_ID : GZD_K_DIGEST8;
     uint64_t *p = field(e, k, 1);
     if (p)
         memcpy(p, b, 8);
@@ -291,10 +361,37 @@ static uint64_t ticket_noslot(void)
     }
 }
 
+/* The cell a few entries ahead of the producers' position is fetched for
+ * writing as each entry is placed: the cells are cold (last touched a lap
+ * ago), and an entry otherwise waited on memory for its cell (DG-T6). A
+ * hint only: it changes no state. */
+#define PREFETCH_AHEAD 8
+static void prefetch_cell(uint64_t pos)
+{
+    const char *p = (const char *)&R.cells[pos & R.mask];
+    __builtin_prefetch(p, 1, 3);
+    __builtin_prefetch(p + 64, 1, 3);
+    __builtin_prefetch(p + 128, 1, 3);
+    __builtin_prefetch(p + 192, 1, 3);
+}
+
+/* The bytes of a record in use: everything before the value slots, and the
+ * slots its fields took. Only these are copied into and out of the ring: a
+ * whole record is 648 bytes, a typical one under 200, and the ring's cells
+ * are cold memory, so each line written costs (DG-T6). Every reader goes
+ * through off[] for a field in present, which never points past ns. */
+static size_t entry_used(const gzd_entry_t *e)
+{
+    unsigned ns = e->ns <= GZD_SLOTS ? e->ns : GZD_SLOTS;
+    return offsetof(gzd_entry_t, v) + (size_t)ns * sizeof e->v[0];
+}
+
 gzd_ref_t gzd_end(gzd_entry_t *e)
 {
     gzd_ref_t none = {0, 0};
-    if (e->bad || e->nf != gzd_types[e->type].n)
+    int more;
+    (void)next_field(e, &more); /* the type's field count, from the builders' copy */
+    if (e->bad || more || (FD[e->type].f[0] & FD_NONE))
         return none; /* a misuse: never written half-made */
     if (!atomic_load_explicit(&R.on, memory_order_acquire) || !R.cells)
         return none;
@@ -313,8 +410,9 @@ gzd_ref_t gzd_end(gzd_entry_t *e)
                 e->seq = pos + d + 1;
                 if (!e->cause)
                     e->corr = e->seq;
-                c->e = *e;
+                memcpy(&c->e, e, entry_used(e));
                 atomic_store_explicit(&c->seq, pos + 1, memory_order_release);
+                prefetch_cell(pos + PREFETCH_AHEAD);
                 return (gzd_ref_t){e->seq, e->corr};
             }
         } else if (dif < 0) {
@@ -341,7 +439,7 @@ static int ring_take(gzd_entry_t *out)
     uint64_t cs = atomic_load_explicit(&c->seq, memory_order_acquire);
     if (cs != R.deq + 1)
         return 0;
-    *out = c->e;
+    memcpy(out, &c->e, entry_used(&c->e));
     atomic_store_explicit(&c->seq, R.deq + R.mask + 1, memory_order_release);
     R.deq++;
     return 1;
@@ -1320,6 +1418,26 @@ static void handle_requests(int *stop)
     }
 }
 
+/* The cells the next entries will take, read by the writer on each pass, a
+ * cache line each: an entry otherwise found its cell's memory as cold as a
+ * lap ago (or as the ring's start left it), and on a virtual machine waited
+ * for the host as well (DG-T6). Only the seq is read (atomically) and the
+ * rest of the first lines prefetched: it changes no state. */
+#define WARM_AHEAD 64
+static void warm_ahead(void)
+{
+    if (!R.cells)
+        return;
+    uint64_t pos = atomic_load_explicit(&R.enq, memory_order_relaxed) & POS_MASK;
+    uint64_t n = WARM_AHEAD < R.mask ? WARM_AHEAD : R.mask;
+    for (uint64_t i = 0; i < n; i++) {
+        cell_t *c = &R.cells[(pos + i) & R.mask];
+        (void)atomic_load_explicit(&c->seq, memory_order_relaxed);
+        for (size_t o = 64; o < 256; o += 64)
+            __builtin_prefetch((const char *)c + o, 0, 2);
+    }
+}
+
 static void *writer_main(void *arg)
 {
     (void)arg;
@@ -1335,10 +1453,13 @@ static void *writer_main(void *arg)
                 took++;
             }
             /* Only with nothing in flight, so its seq is above every entry
-             * placed and below every entry still to come. */
-            if ((atomic_load(&R.enq) & POS_MASK) == R.deq)
+             * placed and below every entry still to come. Only when there is
+             * something to say: the count is not taken (a write to the
+             * producers' drop line) on every pass (DG-T6). */
+            if ((atomic_load(&R.dropped) || W.held_lost) && (atomic_load(&R.enq) & POS_MASK) == R.deq)
                 own_dropped();
         }
+        warm_ahead();
         uint64_t now = now_mono_ms();
         if (W.have_key && W.frame_len && now - W.last_flush >= W.cfg.flush_ms)
             frame_flush();
@@ -1369,6 +1490,56 @@ static void *writer_main(void *arg)
             nap_ms(5);
     }
     return NULL;
+}
+
+/* The ring's memory, zeroed, never freed (it lives for the run). Where the
+ * system allows it, a child process does not inherit it (MADV_DONTFORK): a
+ * fork (the passphrase helper's, at each unlock) otherwise marks every page
+ * of the parent copy-on-write, and the first entry written to each page after
+ * it took a page fault, about one entry in six over the ring's first lap:
+ * most of a step's time with the mode on (DG-T6). A child has no use for the
+ * trace either. */
+#if defined(MADV_DONTFORK)
+/* In a forked child the ring is not mapped: it makes no entries (gzd_end
+ * sees no ring) until its own gzd_start makes a new one. */
+static void ring_forget_in_child(void)
+{
+    R.cells = NULL;
+}
+#endif
+
+/* Zeroed cells on a cache line each (cell_t's alignment; calloc promises
+ * less). sizeof(cell_t) is a multiple of 64. */
+static cell_t *cells_calloc(uint64_t n)
+{
+    size_t len = (size_t)n * sizeof(cell_t);
+    void *p = aligned_alloc(_Alignof(cell_t), len);
+    if (p)
+        memset(p, 0, len);
+    return p;
+}
+
+static cell_t *ring_alloc(uint64_t n)
+{
+#if defined(MADV_DONTFORK)
+    static int registered;
+    size_t len = (size_t)n * sizeof(cell_t);
+    if (!registered) {
+        if (pthread_atfork(NULL, NULL, ring_forget_in_child) != 0)
+            return cells_calloc(n);
+        registered = 1;
+    }
+    void *p = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED)
+        return NULL;
+    if (madvise(p, len, MADV_DONTFORK) != 0) {
+        munmap(p, len);
+        return cells_calloc(n);
+    }
+    return p;
+#else
+    return cells_calloc(n);
+#endif
 }
 
 int gzd_start(const gzd_config_t *cfg, gzd_previous_t *previous)
@@ -1421,13 +1592,15 @@ int gzd_start(const gzd_config_t *cfg, gzd_previous_t *previous)
         free(s);
     }
     if (!R.cells) {
-        R.cells = calloc(W.cfg.ring, sizeof *R.cells);
+        R.cells = ring_alloc(W.cfg.ring);
         if (!R.cells)
             return -1;
         R.mask = W.cfg.ring - 1;
-        for (uint64_t i = 0; i < W.cfg.ring; i++)
-            atomic_store(&R.cells[i].seq, i);
+        /* From the producers' position: 0 in a new process, or where a
+         * forked child's inherited ticket stands (its ring is new). */
         R.deq = atomic_load(&R.enq) & POS_MASK;
+        for (uint64_t i = 0; i < W.cfg.ring; i++)
+            atomic_store(&R.cells[(R.deq + i) & R.mask].seq, R.deq + i);
     }
     if (!W.frame)
         W.frame = malloc(GZD_FRAME_MAX + GZD_FRAME_PAD);

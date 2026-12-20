@@ -20,11 +20,21 @@ uint64_t gzpd_us(void)
     return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
 }
 
+/* A peer's id, the SHA-256 of its key cut to 8 bytes. A step's peer is
+ * nearly always the last one's: the last key and its id are kept (per
+ * thread), so the hash is not taken on every step (DG-T6). */
 static void peer8(const uint8_t key[33], uint8_t out[8])
 {
-    uint64_t id = gzp_peer_id(key);
+    static _Thread_local uint8_t last_key[33];
+    static _Thread_local uint64_t last_id;
+    static _Thread_local int have_last;
+    if (!have_last || memcmp(last_key, key, 33) != 0) {
+        last_id = gzp_peer_id(key);
+        memcpy(last_key, key, 33);
+        have_last = 1;
+    }
     for (int i = 0; i < 8; i++)
-        out[i] = (uint8_t)(id >> (56 - 8 * i));
+        out[i] = (uint8_t)(last_id >> (56 - 8 * i));
 }
 
 /* ---- the core's enumerations, by value ------------------------------------------ */
@@ -246,10 +256,16 @@ static gzd_ref_t action_entry(gzd_ref_t cause, size_t index, const gz_action_t *
     case GZ_ACTION_DISCONNECT: has = 1u << A_PEER; break;
     case GZ_ACTION_SET_SEATED: has = 1u << A_PEER | 1u << A_SEATED; break;
     }
-    for (int f = 0; f < A__N; f++) {
-        if (!(has >> f & 1)) {
-            gzd_skip(&e);
-            continue;
+    /* The fields this kind leaves out are skipped a run at a time: a
+     * dispatch per field given, not per field declared (DG-T6). */
+    for (unsigned f = 0; f < A__N; f++) {
+        uint32_t rest = has >> f;
+        unsigned gap = rest ? (unsigned)__builtin_ctz(rest) : A__N - f;
+        if (gap) {
+            gzd_skip_n(&e, gap);
+            f += gap;
+            if (f >= A__N)
+                break;
         }
         switch (f) {
         case A_REC: gzd_u64(&e, a->u.save.n_records); break;
@@ -300,7 +316,11 @@ void gzpd_step_end(gzpd_exec_t *d, gz_status_t st, const gz_action_list_t *list,
     gzd_entry_t e;
     size_t n = st == GZ_OK && list ? list->count : 0;
     d->step_end = (gzd_ref_t){0, 0};
-    memset(d->act, 0, sizeof d->act);
+    /* act[] is all zero here, as if cleared whole: only the slots the last
+     * step set (act_n) are cleared. The whole array is 48 KiB, and clearing
+     * it on every step cost more than the step itself (DG-T6). */
+    memset(d->act, 0, d->act_n * sizeof d->act[0]);
+    d->act_n = 0;
     if (!d->step.seq)
         return;
     /* The per-step summaries first, caused by the step (5.5). */
@@ -354,8 +374,10 @@ void gzpd_step_end(gzpd_exec_t *d, gz_status_t st, const gz_action_list_t *list,
         gzd_u64(&e, (uint64_t)(gate >= 0 && gate <= 2 ? gate : 0));
         d->step_end = gzd_end(&e);
     }
-    for (size_t i = 0; i < n && i < GZPD_LIST_MAX; i++)
+    for (size_t i = 0; i < n && i < GZPD_LIST_MAX; i++) {
         d->act[i] = action_entry(d->step_end, i, &list->slots[i]);
+        d->act_n = i + 1;
+    }
 }
 
 /* ---- submission and carrying out ------------------------------------------------------ */

@@ -23,6 +23,7 @@ typedef struct {
     gzd_ref_t carry;       /* the runner.carry being carried out: the adapters' cause */
     gzd_ref_t confirm;     /* the journal.confirm releasing held actions */
     gzd_ref_t act[GZPD_LIST_MAX]; /* engine.action per list index */
+    size_t act_n;                 /* act[0 .. act_n) may be set; the rest is zero */
     uint8_t passed[GZPD_LIST_MAX];
     int in_submit;
     size_t last_idx;
