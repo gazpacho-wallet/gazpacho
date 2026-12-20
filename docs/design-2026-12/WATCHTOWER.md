@@ -9,7 +9,7 @@ A **watchtower** (tower, for short) is a server that watches the blockchain whil
 ## 2. The decision (owner, 2026-12-06)
 
 1. **Key-less.** A tower holds pre-signed transactions only. It holds no spending key and no secret that could move money.
-2. **Triggered by the chain or the mempool.** It acts when a given transaction appears in a block or in the mempool. In 1.0.0 the only trigger is a revoked host state appearing: the tower holds penalties only. Any other trigger waits until the threat model's experiment EXP-12 shows it cannot be used to grief a member (PR #146, T-4).
+2. **Triggered by the chain or the mempool.** It acts when a given transaction appears in a block or in the mempool. In the first milestone the only trigger is a revoked host state appearing: the tower holds penalties only. Any other trigger waits until the threat model's experiment EXP-12 shows it cannot be used to grief a member (PR #146, T-4).
 3. **A misbehaving tower can only fail to act.** It cannot steal. Since every transaction it holds is already signed and pays where the member chose, the worst it can do is stay silent. superscalar.win states the same property: "it holds no spending keys and no secrets, so a malicious or compromised watchtower cannot steal funds; the worst it can do is fail to act" [V: superscalar.win, deep-dives/watchtower].
 4. **Several towers.** We run a public tower. Other people may host their own public towers. A member uses several, so that one dead or dishonest tower is not enough to hurt them. superscalar.win: "a client can run several independent watchtowers; only one needs to be alive" [V: same page].
 5. **Keys stay with the member.** A member may run their own always-on node, with their own keys, as their own watcher. A third party never holds a member's keys.
@@ -30,7 +30,7 @@ superscalar.win's security model says: "Client comes online once/month | Funds a
 
 [MILESTONE-ONLY] MT-50, No penalty or poison on the tree. Here: no old leaf state for a tower to answer. Real 1.0: no poison on chained sale steps under the current state (02 C-2); with the timed layer, a single-input poison for every output descended from a replaced state (03 TLV-3). Designed: `docs/full-scope/02-liquidity-sales.md` 4; `docs/full-scope/03-timed-levels.md` 4.
 
-**Not stored: design 2's payouts.** The payouts are never revoked, so anyone holding them could publish them from the end date E (`spec/exit.md` 6.6) [V]. But in 1.0.0 a tower does not hold or publish them: the member's own watcher does (`spec/watchtower.md` 12, #145). The reason is the threat model's T-4: a tower that held tree or payout transactions could publish them early and force an on-chain exit, so a tower holds penalties only until EXP-12 says otherwise (PR #146).
+**Not stored: design 2's payouts.** The payouts are never revoked, so anyone holding them could publish them from the end date E (`spec/exit.md` 6.6) [V]. But in the first milestone a tower does not hold or publish them: the member's own watcher does (`spec/watchtower.md` 12, #145). The reason is the threat model's T-4: a tower that held tree or payout transactions could publish them early and force an on-chain exit, so a tower holds penalties only until EXP-12 says otherwise (PR #146).
 
 ### 4.1 The blob format, after BOLT 13's draft
 
@@ -56,7 +56,7 @@ superscalar.win's "pre-signed redistribution TX", which "strips the entire L-sto
 The full list is `spec/watchtower.md` 12 (#145). In plain words:
 - **Renew or migrate a member.** Moving into the next factory needs the member's own signature on the new factory's tree. A key-less tower cannot give it. `AWAY.md`: "**Signing a rotation into a new factory** needs the member's key. A watcher without keys cannot do it" [V]. The fallback for a member who misses every rotation is design 2's payout at the end date, published by the member's own watcher, or the member's own exit [V: `docs/AWAY.md`; `spec/exit.md` 6.4].
 - **Pay a fee.** A tower never pays a fee, holds no coins and never adds a child transaction (`spec/watchtower.md` 10, #145). Everything it publishes pays its own fee out of the value it sweeps, which is the cheating host's. Above a penalty's top rung it can do nothing more; an unlocked member can.
-- **Publish the payouts at E.** Not stored in 1.0.0 (§4).
+- **Publish the payouts at E.** Not stored in the first milestone (§4).
 - **Claim an incoming payment.** That needs the payment's secret and the member's signature [V: `spec/exit.md` 6.6].
 - **Read the member's balance or history** before a breach (§4.1).
 
@@ -72,7 +72,7 @@ These were open in the first version of this page. #145 now specifies them; the 
 | TW-4 | **Liveness.** A tower is live only if its signed tip is at most 2 blocks behind the member's and it answers a fresh challenge over a stored blob's bytes. superscalar.win asks for the same: a tower "surfaces a liveness signal" [V: deep-dives/watchtower] | `spec/watchtower.md` 6 |
 | TW-5 | **Registration timing.** Blobs are sent at every revocation; above `UNPROTECTED_MAX` the update waits for the acknowledgement. superscalar.win registers each response "as part of the same signing ceremony — there is no separate trip" [V] | `spec/watchtower.md` 2.2, 5; `spec/exit.md` CH-20 (#145) |
 | TW-6 | **Linking a member's updates.** One random session key per tower and factory. BOLT 13's draft warns "the tower will be able to identify him by doing EC recovery on his signed requests" [V: BOLT 13 draft] | `spec/watchtower.md` 3.1, 9 |
-| TW-7 | **Abuse limits on a public tower.** Free in 1.0.0, protected by stated quotas and rate limits; a paid tier may come later | `spec/watchtower.md` 11 |
+| TW-7 | **Abuse limits on a public tower.** Free in the first milestone, protected by stated quotas and rate limits; a paid tier may come later | `spec/watchtower.md` 11 |
 | TW-8 | **When a blob may be dropped.** Each blob carries `retain_until`; the member extends it while the channel output is unspent | `spec/watchtower.md` 2.5 |
 
 ## 7. Design decisions raised here

@@ -287,7 +287,7 @@ hold-replace-bound	signer/hold.c	if (h && memcmp(h->round_id, t.round_id, 32) !=
 # check, and the member's own script derived from its wallet (hold_refusals)
 hold-round-recompute	signer/hold.c	    if (e == GZ_SG_OK &&\n        (!gz_tree_d2_round_id(	    if (0 &&\n        (!gz_tree_d2_round_id(
 hold-scripts	signer/hold.c	    if (gz_tree_d2_scripts(	    if (0 && gz_tree_d2_scripts(
-hold-own-script	signer/hold.c	    else if (sg_receive_script(sg, in->payout_index, pscript) != GZ_SG_OK)	    else if (memcpy(pscript, m.p.payout_scripts[t->own - 1], 34) == NULL)
+hold-own-script	signer/hold.c	    else if (sg_receive_script(sg, in->payout_index, pscript) != GZ_SG_OK)	    else if (memcpy(pscript, p->payout_scripts[t->own - 1], 34) == NULL)
 hold-replace-same-round	signer/hold.c	if (h && memcmp(h->round_id, t.round_id, 32) != 0 && scope_bound(sg, scope)) {	if (h && scope_bound(sg, scope)) {
 hold-bound-scope	signer/hold.c	        if (sg->chans[i].used && memcmp(sg->chans[i].slot.scope, scope, 32) == 0) return 1;	        if (sg->chans[i].used) return 1;
 hold-refused-clears	signer/hold.c	        hold_refused(sg, s->slot.scope);	        (void)hold_refused;

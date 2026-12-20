@@ -537,7 +537,7 @@ What is **not** established: that the mempool.space endpoint accepts a real pack
 
 ### 20.1 Block-based watching: designed, not built
 
-The 1.0.0 plan (`THREAT-MODEL.md` 2.8) is to match locally so that a server learns only that a wallet follows blocks. It did not fit this change. The design:
+The first-milestone plan (`THREAT-MODEL.md` 2.8) is to match locally so that a server learns only that a wallet follows blocks. It did not fit this change. The design:
 
 - A setting `watch_mode = blocks`, off by default. In this mode the engine never calls `tx_status` or `outspend` for a watch.
 - Per new checked block: `GET /block/{hash}/txids` (every txid, about 67 bytes each, so the response cap rises to a few megabytes for this one call) and match watched txids locally. Inclusion is proved by recomputing the Merkle root from the full list against the checked header, with no request that names the txid.
