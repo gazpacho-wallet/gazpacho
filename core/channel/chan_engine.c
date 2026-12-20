@@ -575,6 +575,8 @@ gz_che_err_t gz_che_init(gz_che_t *e, const gz_che_config_t *cfg)
         (cfg->role == GZ_CH_SIDE_HOST && (!cfg->signer.host_pcs || !cfg->signer.rollback)) || cfg->tree_rate == 0 ||
         cfg->base.commit_feerate < cfg->tree_rate)
         return GZ_CHE_E_ARG;
+    /* CN-1b (solo-3): the factory's leaf form, its member commitment's nSequence; no other form */
+    if (gz_ch_seq_member(cfg->base.leaf_form) == 0) return GZ_CHE_E_ARG;
     /* CN-15: the member refuses above its own ceiling; none fails open
      * (rev2nd197 L-3) */
     if (cfg->role == GZ_CH_SIDE_MEMBER && GZ_CH_RULE(GZ_CH_RULE_FEE_BOUNDS) && cfg->fee_ceiling == 0)
@@ -605,6 +607,12 @@ gz_che_err_t gz_che_restore(gz_che_t *e, const gz_che_config_t *cfg, const gz_ch
     r = gz_che_init(e, cfg);
     if (r != GZ_CHE_OK) return r;
     e->p = *saved;
+    /* CN-1b (solo-3): the leaf form is the factory's, from the configuration the node derived from its saved
+     * record 54, never the saved bytes: a state saved before solo-3 holds there whatever its padding held */
+    e->p.own_state.leaf_form = cfg->base.leaf_form;
+    e->p.other_state.leaf_form = cfg->base.leaf_form;
+    e->p.prev_state.leaf_form = cfg->base.leaf_form;
+    e->p.held_state.leaf_form = cfg->base.leaf_form;
     return GZ_CHE_OK;
 }
 
