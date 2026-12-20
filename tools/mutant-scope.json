@@ -115,11 +115,14 @@
     "wallet/tx/src/"
    ],
    "targets": [
+    "test_channel",
+    "test_channel_engine",
     "test_signer",
     "test_signer_chan_sign",
     "test_signer_channel",
     "test_signer_ctime",
     "test_signer_hold",
+    "test_signer_hold_solo",
     "test_signer_round",
     "test_signer_sweep",
     "test_signer_sweep_raw",

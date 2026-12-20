@@ -206,7 +206,8 @@ def derive(src, deps=None):
                         rel = os.path.relpath(p, os.path.realpath(build)) if os.path.isabs(p) else p
                         # Not a source of ours: a custom command's placeholder, an object of an
                         # object library (that target is a dependency, walked itself), a stamp
-                        # (no extension), or the pinned third-party code under _deps/.
+                        # (no extension), or the pinned third-party code under _deps/
+                        # (REL is relative to the throwaway build folder, not the source tree).
                         if (rel.endswith((".rule", ".o", ".obj")) or rel.startswith("_deps" + os.sep)
                                 or "." not in os.path.basename(rel)):
                             continue
@@ -230,9 +231,12 @@ def repo_paths(files, src, deps=None):
     """The files of FILES that belong to SOURCE-DIR, relative to it. A file under
     the FetchContent folder DEPS is the pinned third-party code (a change to it
     is a CMake change, which runs every suite), even when a build folder inside
-    SOURCE-DIR (CI's build/) holds that folder, and no commit can change it."""
+    SOURCE-DIR (CI's build/) holds that folder, and no commit can change it.
+    DEPS may not be SOURCE-DIR or a folder above it: that would drop every file."""
     src = os.path.realpath(src)
     skip = os.path.realpath(deps) + os.sep if deps else None
+    if skip and (src + os.sep).startswith(skip):
+        sys.exit("--deps %s is the source folder or a folder above it, which would hide every file" % deps)
     rels = set()
     for p in files:
         if p.startswith(src + os.sep) and not (skip and p.startswith(skip)):

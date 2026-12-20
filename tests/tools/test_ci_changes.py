@@ -327,7 +327,8 @@ def suites(changed, root=None):
 
 for p in ("signer/signer.c", "signer/sweep.c", "signer/tests/test_signer.c", "signer/tests/vectors.txt",
           "signer/include/gazpacho/signer.h", "tests/tools/test_check_tags.py", "tests/channel/vectors.txt",
-          "core/lobby/host.c"):   # core/lobby/: the signer links gazpacho_lobby (signer part 1)
+          "core/lobby/host.c",    # core/lobby/: the signer links gazpacho_lobby (signer part 1)
+          "core/channel/chan_commit.c"):   # core/channel/: the signer tool mutates it (solo-3)
     check(suites([p])[1] == "true", f"scope: {p} runs the signer suites")
 for p in ("core/node/api.c", "core/channel/chan_engine.c", "tests/node/test_node.c", "core/payment/pay_ext.c",
           "web/js/app.js", "web/index.html"):   # web/: embedded into the API library the node tests link
@@ -413,6 +414,13 @@ with tempfile.TemporaryDirectory() as tmp:
     got = ms.repo_paths({os.path.join(deps, "secp256k1-zkp-src", "include", "secp256k1.h")}, src, None)
     check(got == {"build/_deps/secp256k1-zkp-src/include/secp256k1.h"},
           "derive: without a FetchContent folder nothing under the tree is dropped")
+    for bad in (src, os.path.dirname(src)):
+        try:
+            ms.repo_paths({os.path.join(src, "core", "node", "a.c")}, src, bad)
+            refused = False
+        except SystemExit:
+            refused = True
+        check(refused, f"derive: a FetchContent folder that is the source tree or above it is refused ({bad})")
 
 # Fails closed: a scope that cannot be read, is empty, or a list with no mutants runs every suite.
 with tempfile.TemporaryDirectory() as tmp:
