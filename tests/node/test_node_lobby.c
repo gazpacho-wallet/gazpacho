@@ -3870,7 +3870,10 @@ static size_t diag_rec(uint8_t *r, size_t cap, int k, uint64_t first)
     if (k == 12) v[2] = 86400000;       /* exactly 24 h: taken */
     if (k != 4) v[1] = v[0] + v[2];     /* each other fault alone: until agrees (modulo 2^64 for 10) */
     if (k == 0 || k == 7 || k == 8) st = (uint8_t)(k == 7 ? 0 : 1);
-    gz_rec_put(r, cap, &at, first, &st, k == 6 ? 2 : 1);   /* 6: a state of two bytes */
+    {
+        const uint8_t st2[2] = {st, 0};
+        gz_rec_put(r, cap, &at, first, st2, k == 6 ? 2 : 1);   /* 6: a state of two bytes */
+    }
     for (int i = 0; i < 4; i++) {
         if (k == 11 && i == 3) break;   /* a field missing */
         gz_put_u64(b, v[i]);
