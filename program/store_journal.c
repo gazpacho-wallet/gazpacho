@@ -21,6 +21,11 @@
 #include <openssl/crypto.h>
 
 #include "journal.h"
+#ifdef GZP_TEST_BUILD
+#include "gazpacho/channel_engine.h"
+#include "gazpacho/envelope.h"
+#include "gazpacho/payment.h"
+#endif
 
 #include "datadir.h"
 #include "gzp.h"
@@ -718,6 +723,48 @@ out:
     free(d);
     return rc;
 }
+#ifdef GZP_TEST_BUILD
+/* Tests (the payments harness, SL2-E5): what a channel record and a payment
+ * record say about money, decoded with the engines' own structures, so that
+ * a test compares the journal with the balances the running program reports.
+ * channel.md 9.4's batches (0x00050006 to 0x00050014) carry the channel
+ * engine's state in field 6; journal.md 9.3's payment records (0x0006xxxx)
+ * the payment engine's in field 4 (core/node/chanpart.c). */
+static void dump_money(const gz_record_t *r)
+{
+    gz_bytes_t v;
+    if (r->type >= 0x00050006u && r->type <= 0x00050014u && gz_rec_find(r->bytes, 2, &v) == 1 && v.len == 32) {
+        gz_che_persist_t e;
+        const uint8_t *id = v.data;
+        unsigned flags;
+        if (gz_rec_find(r->bytes, 4, &v) != 1 || v.len != 4) return;
+        flags = (unsigned)v.data[0] << 24 | (unsigned)v.data[1] << 16 | (unsigned)v.data[2] << 8 | v.data[3];
+        if (gz_rec_find(r->bytes, 6, &v) != 1 || v.len != sizeof e) return;
+        memcpy(&e, v.data, sizeof e);
+        printf("journal-chan type=0x%08x channel=", (unsigned)r->type);
+        for (size_t k = 0; k < 8; k++) printf("%02x", id[k]);
+        printf(" flags=0x%02x own_n=%llu member_balance=%llu failed=%u\n", flags, (unsigned long long)e.own_n,
+               (unsigned long long)e.own_state.member_balance, (unsigned)e.failed);
+        OPENSSL_cleanse(&e, sizeof e);
+    } else if ((r->type >> 16) == 0x0006u && gz_rec_find(r->bytes, 4, &v) == 1 && v.len == sizeof(gz_pay_persist_t)) {
+        gz_pay_persist_t *pp = malloc(sizeof *pp);
+        if (!pp) return;
+        memcpy(pp, v.data, sizeof *pp);
+        printf("journal-pay type=0x%08x\n", (unsigned)r->type);
+        for (size_t j = 0; j < GZ_PAY_MAX_OUTP; j++) {
+            const gz_pay_outp_t *o = &pp->outp[j];
+            if (!o->used) continue;
+            printf("journal-pay-out hash=");
+            for (size_t k = 0; k < 8; k++) printf("%02x", o->hash[k]);
+            printf(" state=%u amt_out_msat=%llu fail_code=%u\n", (unsigned)o->state,
+                   (unsigned long long)o->amt_out_msat, (unsigned)o->fail_code);
+        }
+        OPENSSL_cleanse(pp, sizeof *pp);
+        free(pp);
+    }
+}
+#endif
+
 
 int gzp_journal_dump(const char *dir, gzp_wallet_t *w, char *err, size_t errlen)
 {
@@ -767,6 +814,9 @@ int gzp_journal_dump(const char *dir, gzp_wallet_t *w, char *err, size_t errlen)
                 for (size_t k = 0; k < recs[i].bytes.len; k++) printf("%02x", recs[i].bytes.data[k]);
 #endif
                 printf("\n");
+#ifdef GZP_TEST_BUILD
+                dump_money(&recs[i]);
+#endif
             }
             free(recs);
         }
