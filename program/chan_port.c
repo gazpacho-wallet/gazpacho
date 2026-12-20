@@ -22,6 +22,7 @@
  * factory key, the stand-in hold) are installed over this port by the
  * executor, in test builds only. */
 #include "chanport.h"
+#include "gzp.h"
 
 #include "gazpacho/signer_channel.h"
 
@@ -148,7 +149,9 @@ static int p_index(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t 
 static int s_vnonce(void *c, uint64_t n, uint8_t pub[66])
 {
     gzp_chan_bnd_t *b = c;
-    return (int)gz_sg_ch_vnonce(b->owner->sg, b->h, n, pub);
+    int r = (int)gz_sg_ch_vnonce(b->owner->sg, b->h, n, pub);
+    if (r == 0) GZP_SECRET("musig_pubnonce", pub, 66);   /* the secret scan (diagnostics 8.3), test build */
+    return r;
 }
 
 static int s_sign_other(void *c, const gz_ch_state_t *st, uint64_t n, const uint8_t vn[66], gz_che_signed_t *out)
@@ -163,6 +166,9 @@ static int s_sign_other(void *c, const gz_ch_state_t *st, uint64_t n, const uint
         out->n_htlc = s->n_htlc;
         memcpy(out->htlc_txid, s->htlc_txid, sizeof out->htlc_txid);
         memcpy(out->htlc_sig, s->htlc_sig, sizeof out->htlc_sig);
+        GZP_SECRET("partial_sig", out->psig, 32);            /* the secret scan (8.3): the partial signature */
+        GZP_SECRET("musig_pubnonce", out->psig + 32, 66);    /* ... and its nonce */
+        for (uint32_t i = 0; i < out->n_htlc && i < GZ_CH_MAX_HTLC; i++) GZP_SECRET("signature", out->htlc_sig[i], 64);
     }
     memset(s, 0, sizeof *s);
     return r;
@@ -172,13 +178,17 @@ static int s_complete(void *c, const gz_ch_state_t *st, uint64_t n, const uint8_
                       uint8_t txid[32])
 {
     gzp_chan_bnd_t *b = c;
-    return (int)gz_sg_ch_complete(b->owner->sg, b->h, st, n, psig, sig, txid);
+    int r = (int)gz_sg_ch_complete(b->owner->sg, b->h, st, n, psig, sig, txid);
+    if (r == 0) GZP_SECRET("final_sig", sig, 64);   /* the secret scan (8.3), test build */
+    return r;
 }
 
 static int s_check(void *c, const uint8_t pt[33], const uint8_t sec[32])
 {
     gzp_chan_bnd_t *b = c;
-    return (int)gz_sg_ch_check_secret(b->owner->sg, pt, sec);
+    int r = (int)gz_sg_ch_check_secret(b->owner->sg, pt, sec);
+    if (r == 0) GZP_SECRET("per_commitment_secret", sec, 32);   /* the other side's, revealed (8.3) */
+    return r;
 }
 
 static int s_point(void *c, uint64_t n, uint8_t pt[33])
@@ -190,13 +200,17 @@ static int s_point(void *c, uint64_t n, uint8_t pt[33])
 static int s_msecret(void *c, uint64_t n, uint8_t s[32])
 {
     gzp_chan_bnd_t *b = c;
-    return (int)gz_sg_ch_member_secret(b->owner->sg, b->h, n, s);
+    int r = (int)gz_sg_ch_member_secret(b->owner->sg, b->h, n, s);
+    if (r == 0) GZP_SECRET("per_commitment_secret", s, 32);   /* the secret scan (8.3), test build */
+    return r;
 }
 
 static int s_hsecret(void *c, uint8_t s[32], uint8_t pt[33])
 {
     gzp_chan_bnd_t *b = c;
-    return (int)gz_sg_ch_host_secret(b->owner->sg, s, pt);
+    int r = (int)gz_sg_ch_host_secret(b->owner->sg, s, pt);
+    if (r == 0) GZP_SECRET("per_commitment_secret", s, 32);   /* the secret scan (8.3), test build */
+    return r;
 }
 
 static int s_rollback(void *c, uint64_t n, const uint8_t prev[32])
@@ -209,6 +223,7 @@ static int s_penalties(void *c, const gz_ch_state_t *st, const uint8_t secret[32
                        uint32_t *n)
 {
     gzp_chan_bnd_t *b = c;
+    GZP_SECRET("per_commitment_secret", secret, 32);   /* the revoked commitment's, as given (8.3) */
     return (int)gz_sg_ch_penalties(b->owner->sg, b->h, st, secret, out, n);
 }
 
@@ -297,7 +312,9 @@ static int p_onion_ecdh(void *ctx, const uint8_t scope[32], uint32_t c, const ui
     gzp_chan_t *ch = ctx;
     memset(ss, 0, 32);
     if (!ready(ch)) return -1;
-    return gz_sg_ch_onion_ecdh(ch->sg, scope, c, point, ss) == GZ_SG_OK ? 0 : -1;
+    if (gz_sg_ch_onion_ecdh(ch->sg, scope, c, point, ss) != GZ_SG_OK) return -1;
+    GZP_SECRET("onion", ss, 32);   /* an onion hop's shared secret (8.3), test build */
+    return 0;
 }
 
 /* The wallet's own BOLT 11 network code (payment.md PM-2, PM-D6). */

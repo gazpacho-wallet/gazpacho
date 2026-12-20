@@ -61,9 +61,10 @@ GROUP_NEVER = re.compile(r"(^|/)tests?/|^fuzz/")
 #   spec/journal.md      journal_record_codes, journal_codes_unique
 #   spec/watchtower.md   tower_wire_spec
 #   spec/messages.md     signer_vectors (tools/signer-vectors.py)
+#   spec/diagnostics.md  diag_check_schema (tests/program/diag_schema.py)
 # tests/tools/test_ci_changes.py scans the ctest registrations and the
 # scripts they run, and fails when a test reads a document missing here.
-TEST_INPUTS = frozenset({"spec/journal.md", "spec/watchtower.md", "spec/messages.md"})
+TEST_INPUTS = frozenset({"spec/journal.md", "spec/watchtower.md", "spec/messages.md", "spec/diagnostics.md"})
 
 
 def classify_pr(changed):

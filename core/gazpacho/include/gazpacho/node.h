@@ -530,6 +530,17 @@ uint16_t gz_node_error_area(const gz_node_t *node);
 gz_member_signing_t gz_node_member_signing(const gz_node_t *node);
 gz_status_t gz_node_error_status(const gz_node_t *node);
 
+/* The diagnostic mode's timed choice (record 0x000d0027 diag_mode, view.h;
+ * spec/diagnostics.md 3.1 rule 2): the last one loaded or saved, for the
+ * program to apply after the start's walk. 0 when there is none, or when the
+ * last one was malformed (the program then falls toward off: the build
+ * default). No engine reads it. */
+typedef struct {
+    uint8_t state;          /* 0 cleared, 1 timed on */
+    uint64_t set_at_ms, until_ms, duration_ms, incarnation;
+} gz_diag_mode_t;
+int gz_node_diag_mode(const gz_node_t *node, gz_diag_mode_t *out);
+
 /* The funding engine's watch budget (core/funding, GZ_FUND_MAX_WATCHES:
  * task T-P45-1): 64, and 48 for the live-funding guard (spec/exit.md C-9;
  * 16 Live factories, each its funding txid and two inputs). */

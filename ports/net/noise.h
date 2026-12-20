@@ -83,6 +83,13 @@ gz_noise_err_t gz_noise_init_initiator(gz_noise_t *st, const secp256k1_context *
 gz_noise_err_t gz_noise_init_responder(gz_noise_t *st, const secp256k1_context *secp,
                                        const uint8_t ls_priv[32], gz_net_random_t random);
 
+#ifdef GZ_TEST_KINDS
+/* The secret scan's report (spec/diagnostics.md 8.3, DG-T2): fn is called
+ * with every secret the handshake and the rekeys make, by its registry kind
+ * (tools/secret-kinds.txt). NULL: none. The test build of the library only. */
+void gz_net_test_set_secret_hook(void (*fn)(const char *kind, const void *p, size_t n));
+#endif
+
 /* Initiator: write act one, read act two, write act three. */
 gz_noise_err_t gz_noise_act1_write(gz_noise_t *st, uint8_t out[GZ_NOISE_ACT1_LEN]);
 gz_noise_err_t gz_noise_act2_read(gz_noise_t *st, const uint8_t *in, size_t len);

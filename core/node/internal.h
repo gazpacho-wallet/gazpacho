@@ -601,6 +601,10 @@ typedef struct {
     int have_lock_after;            /* a settings record was loaded or saved */
     int il_frozen;                  /* the lock is due (4.10 IL-5 step 1): memory only, off at a start */
     uint8_t lock_note_who, lock_note_rule;   /* GZ_CMD_API_LOCK_NOTE's, for the activity entry */
+    /* The last diag_mode record (0x000d0027), loaded or saved; a malformed
+     * one counts as none (fail toward off). Never read by an engine. */
+    int have_diag;
+    gz_diag_mode_t diag;
     uint32_t signing_version;
     /* The person's conditions (local-api.md 13; record 0x000d0008): in force
      * for every member lobby against its own copy (lobbyslot.c, cond_apply)

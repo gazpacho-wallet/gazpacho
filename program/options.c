@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -289,6 +290,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
     o->max_per_address = -1;
     o->test_ping_ms = 100;
     o->test_engines = 1;
+    o->diagnostics = -1;
     for (i = 1; i < argc; i++) {
         const char *a = argv[i], *val = i + 1 < argc ? argv[i + 1] : NULL;
         int takes = 1, ok = 1;
@@ -301,7 +303,14 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
             return GZP_EXIT_USAGE;
         }
 #endif
-        if (!strcmp(a, "--no-interface")) { o->no_interface = 1; takes = 0; }
+        if (!strncmp(a, "--diagnostics=", 14)) {
+            /* spec/diagnostics.md 3.3: decides for this run, off included */
+            const char *m = a + 14;
+            takes = 0;
+            o->diagnostics = !strcmp(m, "off") ? 0 : !strcmp(m, "on") ? 1 : !strcmp(m, "1h") ? 2 : !strcmp(m, "24h") ? 3 : -2;
+            ok = o->diagnostics >= 0;
+        }
+        else if (!strcmp(a, "--no-interface")) { o->no_interface = 1; takes = 0; }
         else if (!strcmp(a, "--no-chain")) { o->no_chain = 1; takes = 0; }
         else if (!strcmp(a, "--check-chain")) { o->check_chain = 1; takes = 0; }
 #ifdef GZP_TEST_BUILD
@@ -314,6 +323,7 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-chain-backlog")) { ok = num(val, 1, 1024, &v); o->test_chain_backlog = (int)v; }
         else if (!strcmp(a, "--test-stop-at-restart")) { o->test_stop_at_restart = 1; takes = 0; }
         else if (!strcmp(a, "--test-dump-journal")) { o->test_dump_journal = 1; takes = 0; }
+        else if (!strcmp(a, "--test-diag-dump")) { o->test_diag_dump = 1; takes = 0; }
         else if (!strcmp(a, "--test-sweep-force")) { o->test_sweep_force = 1; takes = 0; }
         else if (!strcmp(a, "--test-close-force-propose")) { o->test_close_force = 1; takes = 0; }
         else if (!strcmp(a, "--test-close-refuse")) { o->test_close_refuse = 1; takes = 0; }
@@ -404,6 +414,9 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-idle-ms")) { ok = num(val, 1000, 86400000, &v); o->test_idle_ms = (int)v; }
         else if (!strcmp(a, "--test-idle-lock-div")) { ok = num(val, 1, 100000, &v); o->test_idle_lock_div = (int)v; }
         else if (!strcmp(a, "--test-drop-view")) { ok = num(val, 1, 255, &v); o->test_drop_view = (int)v; }
+        else if (!strcmp(a, "--test-secrets-out")) { ok = num(val, 3, 1023, &v); o->test_secrets_fd = (int)v; }
+        else if (!strcmp(a, "--test-diag-plant")) { o->test_diag_plant = 1; takes = 0; }
+        else if (!strcmp(a, "--test-diag-limit-ms")) { ok = num(val, 1, 86400000, &v); o->test_diag_limit_ms = (int)v; }
         else if (!strcmp(a, "--test-hold-request")) o->test_hold_request = val;
         else if (!strcmp(a, "--test-ping-ms")) { ok = num(val, 1, 600000, &v); o->test_ping_ms = (int)v; }
         else if (!strcmp(a, "--test-crash-at-ping")) { ok = num(val, 1, 1000000, &v); o->test_crash_at_ping = (int)v; }
@@ -523,6 +536,22 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         fprintf(stderr, "gazpacho: unknown network %s (signet or testnet4)\n", o->network);
         return GZP_EXIT_USAGE;
     }
+#ifdef GZP_TEST_BUILD
+    /* The secret scan's descriptor (diagnostics 8.3, DG-T18): regtest only,
+     * and a pipe only, checked here, before any key file is read, anything is
+     * derived or the data folder is opened. */
+    if (o->test_secrets_fd) {
+        struct stat sst;
+        if (!o->test_regtest || strcmp(o->network, "regtest") != 0) {
+            fprintf(stderr, "gazpacho: --test-secrets-out is accepted on regtest only\n");
+            return GZP_EXIT_USAGE;
+        }
+        if (fstat(o->test_secrets_fd, &sst) != 0 || !S_ISFIFO(sst.st_mode)) {
+            fprintf(stderr, "gazpacho: --test-secrets-out takes a pipe only\n");
+            return GZP_EXIT_USAGE;
+        }
+    }
+#endif
     if (!o->data_dir || !o->role) {
         fprintf(stderr, "gazpacho: --data-dir and --role are required\n");
         gzp_usage();
@@ -536,7 +565,8 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         if (getenv("GZP_TEST_KDF_FLOOR")) o->test_kdf_floor = 1;
     }
 #endif
-    if (o->role == GZP_ROLE_MEMBER && !o->have_connect && !o->test_dump_journal && !o->test_append_batch) {
+    if (o->role == GZP_ROLE_MEMBER && !o->have_connect && !o->test_dump_journal && !o->test_diag_dump &&
+        !o->test_append_batch) {
         fprintf(stderr, "gazpacho: a member needs --connect KEY@ADDR:PORT\n");
         return GZP_EXIT_USAGE;
     }

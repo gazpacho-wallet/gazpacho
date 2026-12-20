@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Keys (keys.h; docs/notes/keys.md). */
 #include "keys.h"
+#include "gzp.h"
 
 #include <string.h>
 
@@ -44,6 +45,10 @@ static int master(const gzp_keys_t *k, gzw_xprv *m, gzp_keys_err_t *err)
     }
     ok = gzw_bip32_master(k->secp, seed, sizeof seed, m, &r) == 1;
     gzw_wipe(seed, sizeof seed);
+    if (ok) {                            /* the secret scan (8.3), test build */
+        GZP_SECRET("bip32_key", m->key, 32);
+        GZP_SECRET("bip32_key", m->chain_code, 32);
+    }
     if (!ok) set_err(err, r == GZW_REASON_INVALID_CHILD ? GZP_KEYS_UNUSABLE : GZP_KEYS_INTERNAL, 0);
     return ok;
 }
@@ -71,6 +76,8 @@ static int walk(const gzp_keys_t *k, const uint32_t *path, size_t n, gzw_xprv *o
                     (unsigned)(i + 1));
             return 0;
         }
+        GZP_SECRET("bip32_key", out->key, 32);
+        GZP_SECRET("bip32_key", out->chain_code, 32);
     }
     return 1;
 }
@@ -158,6 +165,8 @@ static int first_valid(const gzp_keys_t *k, uint32_t branch, uint8_t sec[32], ui
     }
     for (i = 0; i < GZP_KEYS_INDEX_LIMIT; i++) {
         if (gzw_bip32_child_priv(k->secp, &parent, i | H, &x, &r) == 1) {
+            GZP_SECRET("bip32_key", x.key, 32);
+            GZP_SECRET("bip32_key", x.chain_code, 32);
             ok = keypair_out(k, &x, sec, pub, err);
             if (ok && k_out) *k_out = i;
             break;

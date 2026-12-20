@@ -18,6 +18,7 @@
 #include "gazpacho/chain_http.h"
 #endif
 #include "gzp.h"
+#include "sweep.h"
 
 /* The next change index, the lowest never handed out: the kept mark moves
  * past it first, so a crash between this and the address's use never hands
@@ -89,12 +90,33 @@ static int master_now(gzp_wport_t *w, gzw_xprv *m)
     int ok = w->unlock.seed && w->unlock.seed(w->unlock.ctx, seed) == 0 &&
              gzw_bip32_master(w->secp, seed, sizeof seed, m, &why) == 1;
     OPENSSL_cleanse(seed, sizeof seed);
+    if (ok) {                            /* the secret scan (8.3), test build */
+        GZP_SECRET("bip32_key", m->key, 32);
+        GZP_SECRET("bip32_key", m->chain_code, 32);
+    }
     if (!ok) {
         gzw_wipe(m, sizeof *m);
         gzp_log("wallet-master-refused (the seed source answered no: locked)");
     }
     return ok;
 }
+
+#ifdef GZP_TEST_BUILD
+/* The secret scan (8.3): each input key a plan signs with, derived again
+ * from the master the way the wallet transaction library does (funding.c,
+ * sign_all), which has no report of its own (its no-I/O check allows it no
+ * writable state). */
+static void report_plan_keys(gzp_wport_t *w, const gzw_xprv *m, const gzt_funding *f)
+{
+    gzw_network knet;
+    if (gzt_network_to_keys(f->priv_net, &knet)) return;
+    for (uint32_t i = 0; i < f->priv_tx.n_in; i++)
+        gzp_test_report_wallet_key(w->secp, m, knet, f->priv_account, f->priv_key_change[i], f->priv_key_index[i]);
+}
+#define REPORT_PLAN_KEYS(w, m, f) report_plan_keys((w), (m), (f))
+#else
+#define REPORT_PLAN_KEYS(w, m, f) ((void)0)
+#endif
 
 static gzt_funding *by_tx(gzp_wport_t *w, const uint8_t *tx, size_t len, int *k_out)
 {
@@ -190,6 +212,7 @@ static int plan_locked(void *ctx, uint64_t amount, const uint8_t script[34], uin
     {
         gzw_xprv m;
         int built = master_now(w, &m) && gzt_funding_build(w->secp, &m, &req, offer, n, aux, &w->plans[k]) == GZT_OK;
+        if (built) REPORT_PLAN_KEYS(w, &m, &w->plans[k]);
         gzw_wipe(&m, sizeof m);
         OPENSSL_cleanse(aux, sizeof aux);
         if (built) goto planned;
@@ -267,6 +290,7 @@ static int w_sign_plan(void *ctx, const uint8_t txid[32], uint8_t *out, size_t c
             gzw_xprv m;
             int ok = master_now(w, &m) &&
                      gzt_funding_release(w->secp, &m, &w->plans[k], txid, aux, out, cap, out_len) == GZT_OK;
+            if (ok) REPORT_PLAN_KEYS(w, &m, &w->plans[k]);
             gzw_wipe(&m, sizeof m);
             OPENSSL_cleanse(aux, sizeof aux);
             return ok;
@@ -416,6 +440,7 @@ static int adopt_locked(gzp_wport_t *w, const uint8_t *tx, size_t len, const gz_
         int ok = master_now(w, &m) &&
                  gzt_funding_adopt(w->secp, &m, w->net, 0, tx, len, ins, n_prev, ci, policy(feerate).ceiling, aux,
                                    &w->plans[k]) == GZT_OK;
+        if (ok) REPORT_PLAN_KEYS(w, &m, &w->plans[k]);
         gzw_wipe(&m, sizeof m);
         if (!ok || w->plans[k].info.amount != amount || memcmp(w->plans[k].priv_tx.out[0].script, script, 34) != 0) {
             gzt_funding_wipe(&w->plans[k]);
@@ -618,6 +643,7 @@ static int w_spend_back(void *ctx, const uint8_t txid[32], uint32_t index, uint6
         ok = out_of(w, 1, ci, &dest) && master_now(w, &m) &&
              gzt_funding_spend_back(w->secp, &m, f, index, dest.script_pubkey, sizeof dest.script_pubkey, fee,
                                     max_fee, aux, out, cap, out_len) == GZT_OK;
+        if (ok) REPORT_PLAN_KEYS(w, &m, f);
         gzw_wipe(&m, sizeof m);
         OPENSSL_cleanse(aux, sizeof aux);
     }
@@ -1252,7 +1278,8 @@ int gzp_wport_scan_until(gzp_wport_t *w, const gz_chain *view, uint32_t wait_ms)
 static void *scan_thread(void *arg)
 {
     gzp_wport_t *w = arg;
-    gz_http http;
+    gz_http http, traced;
+    gzpc_http_t trace;
     gz_http_curl_config hc;
     gz_esplora_config cfg;
     gz_chain view;
@@ -1262,7 +1289,9 @@ static void *scan_thread(void *arg)
     cfg.base_url = w->url;
     cfg.pacer = gzp_chain_pacer(w->url, w->wnet == GZW_NET_REGTEST);   /* the server's pace, with the chain adapter's */
     cfg.throttle_waits = 6;   /* a 429 waited out, as the chain adapter's clients do (B22, F22) */
-    if (gz_esplora_create(&cfg, &http, &view) != GZ_CHAIN_OK) {
+    gzpc_http_wrap(&trace, &http, GZPC_CLIENT_WALLET, &traced);   /* chain.http (B16); http stays ours */
+    gzpc_http_set_servers(&trace, &w->url, 1);
+    if (gz_esplora_create(&cfg, &traced, &view) != GZ_CHAIN_OK) {
         gz_http_curl_destroy(&http);
         return NULL;
     }

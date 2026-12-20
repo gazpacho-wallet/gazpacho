@@ -65,5 +65,12 @@ int gzp_spend_coin(const gzp_spend_in_t *in);
 /* The same spend, built and printed (never sent), its bytes in out[0..*out_len):
  * 0, or gzp_spend_coin's exit status. --test-funding-child's child (faults.h). */
 int gzp_spend_make(const gzp_spend_in_t *in, uint8_t *out, size_t cap, size_t *out_len);
+#ifdef GZP_TEST_BUILD
+/* The secret scan (diagnostics 8.3): the wallet key at that BIP 86 path,
+ * derived through the sweep's one derivation and reported (wallet_key). */
+#include "gazpacho/wallet_keys.h"
+void gzp_test_report_wallet_key(const secp256k1_context *ctx, const gzw_xprv *m, gzw_network net, uint32_t account,
+                                uint32_t change, uint32_t index);
+#endif
 
 #endif

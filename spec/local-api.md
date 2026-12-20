@@ -51,6 +51,15 @@ Added in draft 5 (checked 2026-11-16 against the document itself):
 |---|---|---|
 | HTML workers | HTML Living Standard, "Shared workers and the `SharedWorker` interface", https://html.spec.whatwg.org/multipage/workers.html | The constructor is `constructor((TrustedScriptURL or USVString) scriptURL, …)`, and its first step gets a Trusted Type compliant string for `TrustedScriptURL` with the sink name "SharedWorker constructor". Under the pages' `require-trusted-types-for 'script'; trusted-types 'none'` (5.4) no policy can make a `TrustedScriptURL`, so a page cannot create a shared worker; hence 10.3 has none |
 
+## Changes, 2026-12-19: the diagnostic mode's timed choice kept across a restart (PR #188, register row 415)
+
+Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. SAFE lane; not itself reviewed. Source: `docs/notes/diag-explain.md` 10 (merged design #204, O6).
+
+| Change | Where |
+|---|---|
+| New record `diag_mode` (`0x000d0027`, odd) | 7.5 |
+| `PATCH /settings/diagnostics` with a `mode` answers after the record is stored | 20.5 |
+
 ## Changes, 2026-12-17: ending a held payout by choice, solo tree (owner question 7, rule (iv))
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane: it lets the person spend above the automatic ceiling. Not itself reviewed; the code is not yet built (`docs/design-2026-12/SOLO-TREE.md` 6, solo-4). The owner decided on 2026-12-17 that by itself the wallet never spends more in total than the ordinary fee at that moment, and more only by the person's own action on a screen that shows the cost and the wait first (`exit.md` 6.4a step 3).
@@ -168,6 +177,7 @@ Not reviewed. Built on tentative owner decisions (2026-12-07); to be compared wi
 | A fifth settings scope, Diagnostics, with its calls: the mode, reading entries, following a chain, export, erase | 20.5 |
 | Fix round 1 (reviews rev183a, rev183b): entries served redacted unless `level=full` with a fresh sign-in; `entries_invalid` and `segments_unreadable`; exports built in memory, bounded, `export_busy` and `export_too_large`; `mode` rule as `spec/diagnostics.md` 3.1 | 20.5 |
 | `status.diagnostics` (the banner), also while locked | 11.1, 20.5 |
+| On the local socket, a full export and erase are kind A (the passphrase in the request), and a full read is refused (quick read of #188, M1) | 20.5 |
 | Event topic `diagnostics` | 10.2 |
 | `settings_changed` activity entries for the mode (its `params.scope = "diagnostics"`) | 19 (no new kind) |
 | `GET /api/v1/about` gains `diagnostics_default` (`on`, `off`) | 20.4 |
@@ -1509,6 +1519,7 @@ The API needs state that is not protocol bytes. Draft 1 left it without a home (
 | Host-node setting (1.0.0) | `0x000d001e` `host_node` |
 | User-added chain servers (1.0.0) | `0x000d0020` `chain_server_added` |
 | Signing setting (draft 5) | `0x000d0024` `signing_setting` |
+| Diagnostic mode (odd) | `0x000d0027` `diag_mode` |
 | While-closed reports (1.0.0) | `0x000d0022` `while_closed_report` | Nothing here is a key: the 24 words and the seed stay in the key file (`journal.md` section 10).
 
 | What | Contents | Saved with, and before | Release |
@@ -1528,6 +1539,7 @@ The API needs state that is not protocol bytes. Draft 1 left it without a home (
 | **Sign-out setting** | `sign_out_after_idle_s` (idle signs the browser out, 4.7; draft 4 called it `lock_after_idle_s`) | Before the settings call answers (1.0.0; Slice 1 uses the fixed default and saves nothing) | 1.0.0 |
 | **Lock setting** (2026-12-11) | `wallet_lock_after_idle_s` (4.10 IL-2), in the `settings` record (`journal.md` 9.1, `0x000d001a`); its field number is taken at the build by the numbers rule | Before the `PATCH` answers. Absent: 900 | Slice 2 (B0-4) |
 | **Settings** | Every field of section 20 that is not computed | Before the `PATCH` answers | 1.0.0 |
+| **Diag mode** | The diagnostic mode's timed choice (`diagnostics.md` 3.1 rule 2): `state` (cleared, or a timed on), `set_at`, `until`, `duration`, and the `incarnation` that wrote it; written cleared by an `off` or `until_restart`, and written again, with the new incarnation, at every start while a timed on stands. Never read by an engine | Before `PATCH /settings/diagnostics` answers with a mode; at a start, before the node contacts anyone | Diagnostics phase 2 |
 | **Review and preview ids spent** | Id, spent or expired | In the same batch as the action that uses it | 1.0.0; S1.5 for the recover preview (15.6) |
 | **Host-node setting** | Kind, address, the two file paths, the pinned certificate digest (15.5) | Before `PUT /host/node` answers | 1.0.0 |
 | **User-added chain servers** | Address, protocol, `added_at`; their operator is always "you" (20.3) | Before the call answers | 1.0.0 |
@@ -3396,25 +3408,27 @@ Diagnostic mode and the diagnostic trace are `spec/diagnostics.md`'s. Every call
 | `keep_days` | 1 to 365 | Default 30 (proposed) |
 | Read-only: `used_bytes`, `oldest_at`, `dropped_this_run`, `segments_unreadable`, `entries_invalid` | | `entries_invalid`: entries the reader refused (`spec/diagnostics.md` 9.7) |
 
+A `PATCH` with a `mode` changes the mode at once (an `off` always takes effect, fail toward off) and answers once the `diag_mode` record (7.5) is stored: a timed choice with its times, anything else as cleared. While the node is stopped it answers `503 node_stopped` and changes nothing but an `off`, which still takes effect for this run; at every node start a timed record that no longer stands is cleared, and the check at a program's start ignores a record whose `incarnation` is not the start just before (`docs/notes/diag-explain.md` 10.3).
+
 `status.diagnostics` (11.1) is `{ "on", "source", "until", "state" }`; `null` when the mode is off and `state` is not `failed`. It is served while locked too, with or without a session: it holds no amount, date of a factory or identifier (storage 8.6 item 3). The interface shows the banner of `spec/diagnostics.md` 3.4 whenever `on` is `true` or `state` is `failed`.
 
 **Reading** (unlocked only; `423 wallet_locked` while locked)
 
 | Call | Request | Answer |
 |---|---|---|
-| `GET /api/v1/diagnostics/entries` | `?level=redacted\|full&factory&lobby&channel&component&type&from&to&cursor&limit` (9's paging; `limit` at most 500). `level` defaults to `redacted`; `full` needs a fresh sign-in (4.8). A search by txid or outpoint is `full` only | `{ "level", "entries": [ … ], "next_cursor" }`, newest first. Each entry is `spec/diagnostics.md` 4's object after the reader's validation (9.7), in the redaction of 12.2 at `redacted` |
+| `GET /api/v1/diagnostics/entries` | `?level=redacted\|full&factory&lobby&channel&component&type&from&to&cursor&limit` (9's paging; `limit` at most 500). `level` defaults to `redacted`; `full` needs a fresh sign-in (4.8). On the local socket `full` is refused, `400 missing_field` at `/passphrase`: a read carries no passphrase, so the command line reads the full trace through a full export (below). A search by txid or outpoint is `full` only | `{ "level", "entries": [ … ], "next_cursor" }`, newest first. Each entry is `spec/diagnostics.md` 4's object after the reader's validation (9.7), in the redaction of 12.2 at `redacted` |
 | `GET /api/v1/diagnostics/chains/{corr}` | `?run&level` (as above) | `{ "run", "corr", "level", "entries": [ … ] }` in order of `seq`; the interface draws the tree by `cause`. At most 5,000 entries, then `truncated: true` |
 
 **Export and erase**
 
 | Call | Request | Answer | Errors |
 |---|---|---|---|
-| `POST /api/v1/diagnostics/exports` | `{ "request_id", "level": "redacted"\|"full", "from", "to", "filters": { "factory", "lobby", "channel", "component" }, "confirm_level" }`. `full` needs a fresh sign-in (4.8) and `confirm_level: "full"` | `202 { "export_id", "state": "making" }`; a `diagnostics` event when ready | `fresh_sign_in_needed`, `confirm_mismatch`, `wallet_locked`, `diagnostics_empty` (nothing in the range), `429 export_busy` (one export being made and one ready per session, two in the program), `413 export_too_large` (over 64 MiB compressed, proposed: narrow the range) |
+| `POST /api/v1/diagnostics/exports` | `{ "request_id", "level": "redacted"\|"full", "from", "to", "filters": { "factory", "lobby", "channel", "component" }, "confirm_level", "passphrase" }`. `full` needs a fresh sign-in (4.8) and `confirm_level: "full"`; on the local socket, `full` is kind A (4.8): the `passphrase` in the request | `202 { "export_id", "state": "making" }`; a `diagnostics` event when ready | `fresh_sign_in_needed`, `confirm_mismatch`, `missing_field` (`/passphrase`, a full export on the socket without it), `wrong_passphrase`, `rate_limited`, `wallet_locked`, `diagnostics_empty` (nothing in the range), `429 export_busy` (one export being made and one ready per session, two in the program), `413 export_too_large` (over 64 MiB compressed, proposed: narrow the range) |
 | `GET /api/v1/diagnostics/exports/{id}` | | `{ "export_id", "state": "making"\|"ready"\|"failed", "level", "entries", "bytes" }` | `not_found` |
 | `GET /api/v1/diagnostics/exports/{id}/file` | | The file of `spec/diagnostics.md` 12.3, `application/gzip`, `Content-Disposition: attachment`, `Cache-Control: no-store`. Built and kept **in memory only**, never on disk (`spec/diagnostics.md` 12.4); kept for 10 minutes after it is ready or until downloaded once, whichever is first, then wiped; a lock or stop wipes it | `not_found` |
-| `POST /api/v1/diagnostics/erase` | `{ "request_id", "confirm": "erase_diagnostics" }`, fresh sign-in | `{ "segments_deleted", "bytes_freed" }`. Deletes every closed segment and starts a new one if the mode is on. The interface says that copies of the device's files made elsewhere stay readable with the passphrase or the words | `fresh_sign_in_needed`, `confirm_mismatch` |
+| `POST /api/v1/diagnostics/erase` | `{ "request_id", "confirm": "erase_diagnostics", "passphrase" }`, fresh sign-in; on the local socket kind A (4.8), the `passphrase` in the request | `{ "segments_deleted", "bytes_freed" }`. Deletes every closed segment and starts a new one if the mode is on. The interface says that copies of the device's files made elsewhere stay readable with the passphrase or the words | `fresh_sign_in_needed`, `confirm_mismatch`, `missing_field` (`/passphrase`, on the socket without it), `wrong_passphrase`, `rate_limited` |
 
-- The command line has the same calls (`gazpacho diag …`, `spec/diagnostics.md` 3.3).
+- The command line has the same calls (`gazpacho diag …`, `spec/diagnostics.md` 3.3). A bearer on the socket counts as a fresh sign-in (4.6), so the passphrase is asked as kind A wherever 3.3 asks for it: a full read or export, and erase (the owner's decision, 2026-12-09: ask).
 - No call sends a trace or an export anywhere; there is no upload call, now or reserved.
 - The API server's own request entries (`api.request`) never hold a body, a header value or a query value (`spec/diagnostics.md` 5.9).
 

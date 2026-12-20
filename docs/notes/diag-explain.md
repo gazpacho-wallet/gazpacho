@@ -466,6 +466,8 @@ PR #188 lists them as not built (`diag_check_schema` fails when one is built unt
 
 `diagnostics.md` 3.1, rule 2: a timed choice (1 h, 24 h) whose `until` has not passed decides at start, "from the journal (once unlocked)". PR #188 keeps it in memory only, so a restart ends it (`[DEVIATION] Timed choice not kept across a restart`). That fails toward off, which is safe, but loses traces exactly when a person turned the mode on to catch a problem that spans a restart.
 
+**Built** in PR #188 (register row 415, 2026-12-19): the record and command as 10.2 says, the check of 10.3, and the tests of 10.5 in `tests/program/diag_timed.py` and `tests/node/test_node_lobby.c` (`test_diag_mode`). Two differences, both in the PR's decisions: the program reads the record through a node accessor after the start's walk (as the idle lock's setting) rather than a view object; and at every node start a timed record that no longer stands is cleared.
+
 ### 10.2 Where it is kept [OPTIONS O6]
 
 A new record in the Local API area, `diag_mode`, written by the node's API part (`core/node/api.c`) on a new command, as every other `local-api.md` 7.5 row is:

@@ -17,6 +17,10 @@
 /* Replace the storage random source: fn fills out[0..n) and returns 0, or
  * returns -1 for a failure. NULL restores the operating system's source. */
 void gz_sc_test_set_random(int (*fn)(void *ctx, uint8_t *out, size_t n), void *ctx);
+/* The secret scan's report (spec/diagnostics.md 8.3, DG-T2): fn is called
+ * with every secret this library makes or opens, by its kind in the registry
+ * (tools/secret-kinds.txt). NULL: none. The release library has no hook. */
+void gz_sc_test_set_secret_hook(void (*fn)(const char *kind, const void *p, size_t n));
 /* Lower the parameter floor (vectors use t >= 1, m >= 8 KiB). (3, 65536)
  * restores the release floor. */
 void gz_sc_test_set_floor(uint32_t t_min, uint32_t m_kib_min);

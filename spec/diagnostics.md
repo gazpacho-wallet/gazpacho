@@ -16,6 +16,15 @@ Specification draft 4, 2026-12-08 (fix round 3). **Status: draft 1 was reviewed 
 > 3. **Redacted exports on mainnet** (DG-D6): amounts and heights, even bucketed and relative, narrow down transactions on a public chain. Re-decide the redacted level before launch.
 > Do not ship until this note is answered and removed.
 
+## Changes, 2026-12-19: the timed choice kept across a restart, and the passphrase on every path (PR #188, register rows 248 and 415)
+
+Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. SAFE lane; not itself reviewed. The coordinator's ruling on row 415, following row 248 and the merged design #204.
+
+| Change | Section |
+|---|---|
+| The timed choice is kept in the journal's `diag_mode` record (`journal.md` 9.1, `0x000d0027`, odd) as `docs/notes/diag-explain.md` 10 designs it; a missing or malformed record, one of another incarnation, or a clock behind the choice falls toward off | 3.1, 7, 16 (DG-T5) |
+| `full` and `erase` need the passphrase on every path, the local socket and the command line included (row 248): the command line reads it for each call (terminal or `--passphrase-fd`) and never keeps it; a browser needs a fresh sign-in | 3.3 (unchanged; now built and tested both ways) |
+
 ## Changes in draft 4 (fix round 3)
 
 Round 3 of both reviews (verify-only, head `0883618`): one Medium, raised by both as R3-M1.
@@ -175,11 +184,11 @@ So **every off lasts until the next start**, and so does "on until restart"; onl
 |---|---|
 | At start | `--diagnostics=off\|on\|1h\|24h` |
 | While running (local socket) | `gazpacho diag status`, `gazpacho diag on 1h\|24h\|restart`, `gazpacho diag off` |
-| Reading (unlocked) | `gazpacho diag show [--level full] [filters] [--follow]`, `gazpacho diag chain <corr>`; `full` asks for the passphrase (echo off or `--passphrase-fd`) |
+| Reading (unlocked) | `gazpacho diag show [--level full] [filters] [--follow]`, `gazpacho diag chain <corr>`; `full` asks for the passphrase (echo off or `--passphrase-fd`), and is read through a full export taken into the command line's memory (a read on the socket carries no passphrase); `--follow` reads redacted entries |
 | Export | `gazpacho diag export --level redacted\|full [filters] --out FILE`; streamed to the file by the command-line process (12.4) |
 | Erase | `gazpacho diag erase` (passphrase as above) |
 
-These are the calls of `local-api.md` 20.5; nothing reads the trace files directly.
+These are the calls of `local-api.md` 20.5; nothing reads the trace files directly. On the socket the server takes the passphrase as a kind A call (`local-api.md` 4.8): a full export or erase without it is refused, a wrong one counts as wrong.
 
 ### 3.4 The banner
 
@@ -474,6 +483,7 @@ A **planted-bypass mutant** (a test-build switch that queues one message by call
 11. **Test-only code** listed `test-only` in 6.3.
 12. **A writer that has failed** (10.2): nothing after the failure, said in status.
 13. **The transport's handshake** (the three Noise acts) and its byte-level queue: only `net.link` events and the plaintext messages of B15b, not the ciphertext or its partial writes.
+14. **The time limit across restarts** (`docs/notes/diag-explain.md` 10.3): within one run a timed on ends at its duration whatever the wall clock does; across restarts it ends at `until` on the wall clock, and at most `duration` after each start, so someone who sets the device's clock back before each start gets up to `duration` again each time (they control the device and could turn the mode on anyway). A record from a start other than the one just before (a downgrade, a crash before the refresh, a restored journal) is ignored, which fails toward off.
 
 ---
 
@@ -504,6 +514,8 @@ A **planted-bypass mutant** (a test-build switch that queues one message by call
 
 Required in CI, on the scenarios of 6.5. The test build's `--test-secrets-out FD` writes every secret the run handled (the seed, the words, the passphrase, MSK and every subkey, KB, `dsk`, `folder_key`, every private key derived, every secret draw of the random port, every secret and public nonce, every partial and final signature, every preimage and payment secret, the session and socket tokens).
 
+**The registry** (`tools/secret-kinds.txt`) lists every kind of secret by name, with the scenario that must see it reported (the secret scan's own run, or the regtest completeness run) or, for a kind the program does not make (preimages, onion keys), a guard pattern that must not appear in the sources. `tools/check-secret-sources.py` (ctest `diag_check_secret_sources`) holds the sources to it: every call of a primitive that makes secret bytes (randomness, a key derivation, an ECDH, a MuSig nonce, a signature) reports a registered kind, or is listed in `tools/secret-sources.txt` with the reason it is not a secret or is reported elsewhere; a report of an unregistered kind fails; a registered kind nothing reports fails. Each library reports through a hook that exists only in its test build (the storage library's test build, the transport's `GZ_TEST_KINDS` build, the API's `gazpacho_api_test`); the core engines through the optional `secret` port (`ports.h`), which only the test program sets; the wallet key library, which may hold no writable state, is reported by the program where it derives keys.
+
 **The flag is guarded** (B-M9):
 - compiled only into `gazpacho-test`; `tests/program/release_build.py` checks the release binary has neither the option string nor its code, as for the other test switches (DG-T18);
 - accepted **only on regtest**: on any other network the program refuses to start, with an error, **before** reading a key file, deriving anything or opening the data folder (DG-T18 runs it on signet and expects the refusal and no output on the descriptor);
@@ -513,9 +525,9 @@ Required in CI, on the scenarios of 6.5. The test build's `--test-secrets-out FD
 - the decrypted trace through the API, every segment, both levels;
 - every export (both levels) and every API answer of section 11;
 - the ordinary log (stdout, stderr);
-- **the raw bytes** of the whole data folder, the runtime folder and the work folder (B-L7): a bug that writes plaintext anywhere is seen.
+- **the raw bytes** of the whole data folder, the runtime folder and the work folder (B-L7): a bug that writes plaintext anywhere is seen. Each file is searched as bytes and as text (its bytes read as Latin-1), so a file holding a secret's hex or base64 is found. Exempt, by exact path and for that one kind: the socket token file (the socket token), `diag/run.key` (`folder_key`), and the sign-in answer (its session token).
 
-**How:** for each secret, as raw bytes, lowercase and uppercase hex, byte-reversed hex, standard and URL-safe base64; and **every 8-byte window of each secret** (A-M4) as raw bytes, hex, reversed, XORed with one repeated byte, and as a big-endian and a little-endian unsigned 64-bit **decimal** number, as the simulator's own check does for secret draws (`ports.h`, GZ_RANDOM_SECRET); for the words, every window of three consecutive words. Any hit fails, printing the entry's `type` and field, never the secret. **Planted controls**: one test-only entry type writes a known fake secret as hex and one writes 8 bytes of it as a decimal `u64`; both must be found.
+**How:** for each secret, as raw bytes, lowercase and uppercase hex, byte-reversed hex, standard and URL-safe base64; and **every 8-byte window of each secret** (A-M4) as raw bytes, hex, reversed, XORed with one repeated byte, and as a big-endian and a little-endian unsigned 64-bit **decimal** number, as the simulator's own check does for secret draws (`ports.h`, GZ_RANDOM_SECRET); any decimal number of 13 to 20 digits whose low 6 bytes, in either byte order, are a 6-byte window of a secret (a secret made into a counter or an id with its top bits cleared or cut); base64 at each of the three alignments a secret can have inside a longer encoding, by 12-byte windows; for the words, every window of three consecutive words. Any hit fails, printing where, the kind and the form, never the secret. **Planted controls**: one test-only entry type writes a known fake secret as hex and one writes 8 bytes of it as a decimal `u64`; both must be found. A fake secret is written into files of the scanned folder, one per encoding (raw, hex, upper-case hex, base64, URL-safe base64, and the first 8 bytes as a decimal integer with the top bit cleared), and each must be found in its file; and, in memory, the first secret of every reported kind in every encoding must be found.
 
 ### 8.4 Validation by the reader
 
@@ -630,7 +642,7 @@ The locked watcher (1.0.0) writes its own segments to `dpk` from `diag.gzk`, clo
 
 ### 11.2 The API
 
-`local-api.md` 20.5: `GET`/`PATCH /api/v1/settings/diagnostics`; `GET /api/v1/diagnostics/entries` (`?level=redacted` by default; `level=full` needs a fresh sign-in, B-L1); `GET /api/v1/diagnostics/chains/{corr}` (the same); exports; erase. Reading answers `423 wallet_locked` while locked. Every entry served has passed 9.7.
+`local-api.md` 20.5: `GET`/`PATCH /api/v1/settings/diagnostics`; `GET /api/v1/diagnostics/entries` (`?level=redacted` by default; `level=full` needs a fresh sign-in, B-L1; on the local socket the passphrase, 3.3); `GET /api/v1/diagnostics/chains/{corr}` (the same); exports; erase. Reading answers `423 wallet_locked` while locked. Every entry served has passed 9.7.
 
 ---
 
@@ -644,7 +656,7 @@ Made only when asked; handed to the browser as a download or streamed to the com
 
 | | `redacted` (default) | `full` |
 |---|---|---|
-| Needs | A signed-in session | A fresh sign-in and `confirm_level: "full"` |
+| Needs | A signed-in session | A fresh sign-in and `confirm_level: "full"`; on the local socket the passphrase (3.3) |
 | `txid`, `outpoint`, `block_hash`, `script`, `spent_by`, `child_txid`, `subject_*`, `peer`, `msg_digest`, `data_folder_id`, `server` | Pseudonyms: `kind:` and 16 hex digits of HMAC-SHA256(a 32-byte export key, kind ‖ value), consistent within one export; the key wiped when the export is made | As recorded |
 | `vsize`, `size`, `bytes`, `fee_sat`, `rate_sat_per_kvb`, `feerate_sat_per_kvb`, `fee_estimate` values | **Dropped** (B-M8: with heights they recover txids) | Kept |
 | Amounts (`_sat`, `_msat`, `have_sat`) | **Bucketed** to two significant digits, rounded down (182,400 → 180,000) | Kept |
@@ -736,7 +748,7 @@ One PR, one commit per piece, SAFE lane. Every piece's tests assert outcomes.
 | DG-T2 | **Secret scan** (8.3) on the same scenarios | No secret in any encoding or 8-byte window, in traces, exports, API answers, logs or raw folders; both planted controls found |
 | DG-T3 | **Crash safety** | SIGKILL at 200 random points and a cut at every byte of the last two frames: the reader returns every complete frame and nothing else; the next run writes a new segment and never reopens the old |
 | DG-T4 | **Sealing** | Opens with the right MSK; fails with another MSK, chain, `vault_id`, a moved frame, a changed header; the locked writer cannot open what it closed |
-| DG-T5 | **Mode and time limit** | 3.1's rule in every combination: flag, timed choice, build default; a timed on ends at 60 min whatever the wall clock does; off writes nothing (file sizes unchanged) through a lobby run; an older `diag.gzk` with "on" is not a source of on |
+| DG-T5 | **Mode and time limit** | 3.1's rule in every combination: flag, timed choice, build default; within one run, a timed on ends at its duration whatever the wall clock does; across restarts it ends at `until` on the wall clock, and at most `duration` after each start (7 item 14); the timed choice kept by a restart mid-window, and not kept from a malformed `diag_mode` record, one of another incarnation, one whose `until` passed or one chosen after the clock's now (`program_diag_timed`); off writes nothing (file sizes unchanged) through a lobby run; an older `diag.gzk` with "on" is not a source of on |
 | DG-T6 | **Overhead** (slow, nightly) | Engine time per step, and `journal.batch.sync_us`, each within 5 % with the mode on |
 | DG-T7 | **Never blocks** | With the writer stalled, a lobby round gives the same journal and messages as with the mode off; `diag.dropped` counts exactly the refused records |
 | DG-T8 | **Writer failure** | A full, size-limited folder: tracing off for the run, `failed`, one log line; the wallet's run identical to mode off |

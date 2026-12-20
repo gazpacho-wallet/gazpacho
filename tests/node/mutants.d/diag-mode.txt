@@ -1,0 +1,18 @@
+# Row 415 (PR #188): the diagnostic mode's timed choice, record 0x000d0027 and command 0x0d06 (core/node/api.c).
+# Each one is killed by node_lobby's test_diag_mode.
+diag-state-2	core/node/api.c	if (m->state > 1 || m->incarnation == 0) return 0;	if (m->state > 2 || m->incarnation == 0) return 0;
+diag-inc-zero	core/node/api.c	if (m->state > 1 || m->incarnation == 0) return 0;	if (m->state > 1) return 0;
+diag-dur-zero	core/node/api.c	(m->duration_ms == 0 || m->duration_ms > GZ_DIAG_MODE_MAX_MS	(m->duration_ms > GZ_DIAG_MODE_MAX_MS
+diag-dur-max	core/node/api.c	m->duration_ms > GZ_DIAG_MODE_MAX_MS	m->duration_ms > GZ_DIAG_MODE_MAX_MS + 1
+diag-setat-zero	core/node/api.c	 || m->set_at_ms == 0 ||	 ||
+diag-overflow	core/node/api.c	m->set_at_ms > UINT64_MAX - m->duration_ms || 	
+diag-until	core/node/api.c	m->until_ms != m->set_at_ms + m->duration_ms))	m->until_ms < m->set_at_ms + m->duration_ms))
+diag-timed-off-unchecked	core/node/api.c	if (m->state == 1 && (m->duration_ms	if (m->state == 2 && (m->duration_ms
+diag-field-size	core/node/api.c	k ? 8 : 1, &f[k])	k ? 8 : 8, &f[k])
+diag-field-four	core/node/api.c	for (int k = 0; k < 5; k++)\n        if (!arg(b, first	for (int k = 0; k < 4; k++)\n        if (!arg(b, first
+diag-only-fields	core/node/api.c	c->api.have_diag = only_fields(b, 0x3eu) && diag_fields	c->api.have_diag = diag_fields
+diag-malformed-kept	core/node/api.c	c->api.have_diag = only_fields(b, 0x3eu) && diag_fields(b, 2, &c->api.diag);	if (only_fields(b, 0x3eu) && diag_fields(b, 2, &c->api.diag)) c->api.have_diag = 1;
+diag-accessor-none	core/node/api.c	if (!c || !c->api.have_diag) return 0;	if (!c) return 0;
+diag-cmd-unchecked	core/node/api.c	if (!diag_fields(cmd, 12, &m)) return result(c, cmd, 400, "bad_value", NULL, NULL, out);	(void)diag_fields(cmd, 12, &m);
+diag-cmd-not-kept	core/node/api.c	    c->api.diag = m;\n    c->api.have_diag = 1;\n	
+diag-rec-field-shift	core/node/api.c	4u + 2u * (uint64_t)k, x, 8)	6u + 2u * (uint64_t)k, x, 8)

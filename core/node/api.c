@@ -355,6 +355,26 @@ static int only_fields(gz_bytes_t b, uint32_t known)
     return 1;
 }
 
+/* diag_mode's fields, in the record (from 2) or the command (from 12): all
+ * five, of their sizes; state 0 or 1; a timed on lasts 1 ms to 24 h and ends
+ * at set_at + duration; an incarnation from 1. 1 if they hold (filled). */
+static int diag_fields(gz_bytes_t b, uint64_t first, gz_diag_mode_t *m)
+{
+    gz_bytes_t f[5];
+    for (int k = 0; k < 5; k++)
+        if (!arg(b, first + 2u * (uint64_t)k, k ? 8 : 1, &f[k])) return 0;
+    m->state = f[0].data[0];
+    m->set_at_ms = gz_get_u64(f[1].data);
+    m->until_ms = gz_get_u64(f[2].data);
+    m->duration_ms = gz_get_u64(f[3].data);
+    m->incarnation = gz_get_u64(f[4].data);
+    if (m->state > 1 || m->incarnation == 0) return 0;
+    if (m->state == 1 && (m->duration_ms == 0 || m->duration_ms > GZ_DIAG_MODE_MAX_MS || m->set_at_ms == 0 ||
+                          m->set_at_ms > UINT64_MAX - m->duration_ms || m->until_ms != m->set_at_ms + m->duration_ms))
+        return 0;
+    return 1;
+}
+
 static api_req_t *req_find(gz_node_t *c, gz_bytes_t rid)
 {
     for (int k = 0; k < GZ_API_MAX_REQUESTS + GZ_API_RING; k++) {
@@ -580,6 +600,12 @@ gz_status_t gz_api_load(gz_node_t *c, const gz_record_t *rec)
             c->api.lock_after_s = s;
             c->api.have_lock_after = 1;
         }
+        return GZ_OK;
+    case GZ_RECORD_DIAG_MODE:
+        /* Odd (diag-explain 10.2, D1): never a reason to refuse the start. The
+         * last one counts; a malformed last one counts as none, so the
+         * program's build default decides (fail toward off, 3.1). */
+        c->api.have_diag = only_fields(b, 0x3eu) && diag_fields(b, 2, &c->api.diag);
         return GZ_OK;
     case GZ_RECORD_ACTIVITY:
         return gz_act_load(c, rec);
@@ -1205,6 +1231,42 @@ static gz_status_t cmd_set_lock_after(gz_node_t *c, gz_bytes_t cmd, gz_action_li
     return result(c, cmd, 200, NULL, NULL, NULL, out);
 }
 
+int gz_node_diag_mode(const gz_node_t *c, gz_diag_mode_t *out)
+{
+    if (!c || !c->api.have_diag) return 0;
+    if (out) *out = c->api.diag;
+    return 1;
+}
+
+/* The diagnostic mode's timed choice, saved before the answer (7.5); the
+ * program computed the values from its clock (diag-explain 10.2). */
+static gz_status_t cmd_diag_mode(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
+{
+    gz_diag_mode_t m;
+    uint8_t *rec = c->api.rec, x[8];
+    size_t at = 0;
+    if (!diag_fields(cmd, 12, &m)) return result(c, cmd, 400, "bad_value", NULL, NULL, out);
+    if (gz_rec_put(rec, sizeof c->api.rec, &at, 2, &m.state, 1) != GZ_OK) return gz_c_bug(c, ENG_NODE);
+    {
+        const uint64_t v[4] = {m.set_at_ms, m.until_ms, m.duration_ms, m.incarnation};
+        for (int k = 0; k < 4; k++) {
+            gz_put_u64(x, v[k]);
+            if (gz_rec_put(rec, sizeof c->api.rec, &at, 4u + 2u * (uint64_t)k, x, 8) != GZ_OK) return gz_c_bug(c, ENG_NODE);
+        }
+    }
+    c->api.diag = m;
+    c->api.have_diag = 1;
+    {
+        gz_record_t rr = {GZ_RECORD_DIAG_MODE, {rec, at}};
+        gz_action_t a = {.kind = GZ_ACTION_SAVE};
+        gz_status_t st;
+        a.u.save.records = &rr;
+        a.u.save.n_records = 1;
+        if ((st = gz_action_list_add(out, &a)) != GZ_OK) return st;
+    }
+    return result(c, cmd, 200, NULL, NULL, NULL, out);
+}
+
 /* IL-1: the activity entry wallet_locked, in a batch of its own (with the
  * settings record, unchanged), saved before the keys drop. */
 static gz_status_t cmd_lock_note(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *out)
@@ -1232,6 +1294,7 @@ gz_status_t gz_api_command(gz_node_t *c, uint16_t code, gz_bytes_t cmd, gz_actio
     case GZ_CMD_API_SET_CONDITIONS: st = cmd_conditions(c, cmd, out); break;
     case GZ_CMD_API_SET_LOCK_AFTER: st = cmd_set_lock_after(c, cmd, out); break;
     case GZ_CMD_API_LOCK_NOTE: st = cmd_lock_note(c, cmd, out); break;
+    case GZ_CMD_API_DIAG_MODE: st = cmd_diag_mode(c, cmd, out); break;
     default: st = result(c, cmd, 404, "unknown_command", NULL, NULL, out); break;
     }
     if (st == GZ_OK) st = gz_api_after(c, cmd, from, out);
