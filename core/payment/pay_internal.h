@@ -14,7 +14,7 @@
 /* The secret scan's note (gz_pay_note_t), test builds only */
 static inline void pay_note(const gz_pay_t *p, const char *what, const uint8_t *v, size_t n)
 {
-    if (p->cfg.note.secret) p->cfg.note.secret(p->cfg.note.ctx, what, v, n);
+    if (p->cfg.note.told) p->cfg.note.told(p->cfg.note.ctx, what, v, n);
 }
 
 void pay_save(gz_pay_t *p, gz_pay_out_t *out, uint32_t ch, uint32_t records);

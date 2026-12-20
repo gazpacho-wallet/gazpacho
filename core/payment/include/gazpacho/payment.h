@@ -149,12 +149,13 @@ typedef struct {
  * every preimage the engine draws ("preimage"), receives in a fulfil
  * ("preimage_received"), gets from the host's node ("preimage_external") or
  * restores from its records ("preimage_restored"), and every payment_secret
- * it draws or restores. `secret` NULL: not told, as in every release (the
+ * it draws or restores. `told` NULL: not told, as in every release (the
  * program sets it in its test build only). Never changes what the engine
- * does. */
+ * does, and hands nothing out: not a key hook (docs/notes/signer.md
+ * 4.1), and payment secrets are the payment engine's, outside the signer. */
 typedef struct {
     void *ctx;
-    void (*secret)(void *ctx, const char *what, const uint8_t *v, size_t n);
+    void (*told)(void *ctx, const char *what, const uint8_t *v, size_t n);
 } gz_pay_note_t;
 
 /* ---- what the node knows of each channel ---- */

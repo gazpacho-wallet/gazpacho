@@ -1687,7 +1687,7 @@ static int pay_setup(gz_node_t *c, const chp_chan_t *first)
         p->pcfg.batch.ctx = c;
         p->pcfg.batch.batch = pay_port;
         p->pcfg.note.ctx = c->cfg.test_secret_ctx;   /* the secret scan (8.3), test builds; NULL otherwise */
-        p->pcfg.note.secret = c->cfg.test_secret;
+        p->pcfg.note.told = c->cfg.test_secret;
     }
     p->pcfg.n_ch = GZ_NODE_MAX_CHANNELS;
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS; i++) {

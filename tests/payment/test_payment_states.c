@@ -352,7 +352,7 @@ static void with_notes(sp_node_t *nd, notes_t *t)
 {
     memset(t, 0, sizeof *t);
     nd->cfg.note.ctx = t;
-    nd->cfg.note.secret = note;
+    nd->cfg.note.told = note;
     nd->pay->cfg.note = nd->cfg.note;
 }
 

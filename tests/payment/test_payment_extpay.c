@@ -773,8 +773,8 @@ static uint32_t hnoted(const char *what, const uint8_t v[32])
 static void host_notes(void)
 {
     memset(&hnotes, 0, sizeof hnotes);
-    X->S.host.cfg.note.secret = hnote;
-    X->S.host.pay->cfg.note.secret = hnote;
+    X->S.host.cfg.note.told = hnote;
+    X->S.host.pay->cfg.note.told = hnote;
 }
 
 /* The host's preimages of Part 2: a payment out's, from its node
