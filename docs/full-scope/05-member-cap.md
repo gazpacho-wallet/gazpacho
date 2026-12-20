@@ -85,7 +85,7 @@ With the test's shape [4] for up to 16 members, T = 3n − 3 and items = 7n − 
 - **Proven at 64 and 127 in one process** (`program_big_factory`, nightly, label `slow`; PR #213) [V]: the tree built by the rules and by the import, equal byte for byte; signed with every key in 0.35 s; funded; the two deepest members' paths published; the host's root-output sweeps; a ledger exact to the satoshi. Shape [8, 4], depth 4, 358 transactions, funding 25,692,363 sat (INTERIM, no payouts) [V].
 - **Proven at 23 as separate processes** [V]: every member a separate process, 42 MB each; the whole 23-member factory took about 1 GB.
 - **Not proven:** a signing round with 128 separate parties, design-2 payouts at any size above the engine's limit, and a 127-member factory on signet.
-- **Owner decision in force:** large-factory regtest at 64 and 127 members approved, "be careful on resources, ramp up slowly" (owner decisions record, 2026-12-09) [V]. Decisions register rows 111 and 117 (proposed, owner to confirm): 127 for 1.0.0 as "the tested maximum", 230 only after a regtest run at that size [V].
+- **Owner decision in force:** large-factory regtest at 64 and 127 members approved, "be careful on resources, ramp up slowly" (owner decisions record, 2026-12-09) [V]. Decisions register rows 111 and 117 (proposed, owner to confirm): 127 for the first milestone as "the tested maximum", 230 only after a regtest run at that size [V].
 
 ## 4. Transactions and who signs each
 
