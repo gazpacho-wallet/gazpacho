@@ -277,7 +277,7 @@ def run(rel, tst, work, logs, procs, stub):
     check(len(s3) >= 2, "the member's journal holds the S3 records (%d)" % len(s3))
 
     # H. the host, stopped on version_mismatch, is unchanged (D-jstep1-11, an owner question): it has no locked
-    # watcher, reads no penalty from its journal, and with no interface exits at once
+    # watcher, reads no penalty from its journal, and with no interface exits at once. Kills jw-host-reads-journal.
     hv = Proc("host-mismatch", [tst, "--data-dir", hfolder, "--role", "host", "--listen", "127.0.0.1:0", "--name",
                                 "hostvw", "--no-chain", "--no-interface", "--test-commands"], logs, stdin=True)
     procs.append(hv)
@@ -297,6 +297,8 @@ def run(rel, tst, work, logs, procs, stub):
           "A: the start stops with version_mismatch")
     kd = a.wait_for(r"version-mismatch keys-dropped wallet-unlocked=(\d) transport-key-zero=(\d)", timeout=10)
     check(kd is not None and kd.groups() == ("0", "1"), "A: the keys and the transport key are dropped")
+    # These and the watcher's line below kill jw-penalties-not-read, jw-entry-dropped, jw-no-journal-watch and
+    # jw-journal-ignored.
     vp = a.wait_for(r"version-penalties source=journal channels=(\d+) entries=(\d+) missed=(\d+)", timeout=10)
     check(vp is not None and vp.groups() == ("1", "2", "0"),
           "A: the journal's penalties are read before the keys drop: one channel, two entries, none missed (%s)"
@@ -376,7 +378,8 @@ def run(rel, tst, work, logs, procs, stub):
                 breach=(revoked[0], raw0, mkf["payout"]))
 
     # B2. an S3 whose penalty field does not read (field 10 one byte short), appended to another copy: counted
-    # missed, and the watcher says penalty_file_short (some answers missing), running from what it holds
+    # missed, and the watcher says penalty_file_short (some answers missing), running from what it holds. Kills
+    # jw-missed-uncounted and jw-missed-no-reason.
     copy2 = os.path.join(work, "member-missed")
     shutil.copytree(folder, copy2)
     f = JS.tlv(s3[-1][1])
@@ -384,7 +387,8 @@ def run(rel, tst, work, logs, procs, stub):
     C.append_batch(os.path.join(copy2, "journal.standin"), [(0x0005000c, JS.enc_tlv(f))])
     release_run(rel, work, logs, procs, stub, copy2, hkey, port, funding, "B2", 1)
 
-    # B3 (reviews A and B of #319, M1): two S3s appended, each refused for its own reason
+    # B3 (reviews A and B of #319, M1): two S3s appended, each refused for its own reason. Kills
+    # jw-penalty-unchecked (penalty_check) and jw-even-field-read (even_field).
     f10 = JS.tlv(s3[-1][1])[10]
     size = len(f10) // npen
     check(npen >= 1 and size * npen == len(f10), "the S3's field 10 holds %d penalties of %d bytes" % (npen, size))
@@ -504,6 +508,7 @@ def release_run(rel, work, logs, procs, stub, copy, hkey, port, funding, tag, mi
     # watching.reason, the first that applies (local-api.md 4.7): penalty_file_short, else chain_in_doubt (one
     # chain server is one source, 11.2)
     # penalties_only before chain_in_doubt: what the watcher cannot do whatever the chain view (#319, L1)
+    # Kills jw-penalties-only-unsaid (the reason) and jw-headline-penalties-only (the headline).
     sreason = "penalty_file_short" if missed else "penalties_only"
     check(watching.get("state") == "watcher_locked" and watching.get("reason") == sreason,
           "%s: status: watching.state watcher_locked, reason %s (%s)" % (tag, sreason, watching))
@@ -512,6 +517,7 @@ def release_run(rel, work, logs, procs, stub, copy, hkey, port, funding, tag, mi
     mark = b.mark()
     time.sleep(1.5)   # past the one-a-second window, so the answer is the refusal itself
     s, j = api(iport, "POST", "/session", {"passphrase": TEST_PASSPHRASE})
+    # Kills jw-unlock-taken and jw-unlock-answer-lost (each answers 200).
     check(s == 503 and (j or {}).get("code") == "node_stopped" and
           ((j or {}).get("params") or {}).get("reason") == "version_mismatch",
           "%s: an unlock with the right passphrase is refused: 503 node_stopped, version_mismatch (%s %s)"

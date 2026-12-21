@@ -568,6 +568,7 @@ def forged(exe, work, logs, procs, member_args):
         else:
             m = p.wait_for(r"start-version-mismatch record=0x0005000c field=24 ", timeout=30)
             code = p.stop(30)
+            # Kills jw-stop-not-version (this stop lands while the journal's penalties are read).
             check(m is not None and code == EXIT_VERSION,
                   "8 %s: an unknown even field: version_mismatch naming field 24, exit %d (%s)" % (why, EXIT_VERSION, code))
             check(files(dst) == before, "8 %s: nothing touched" % why)

@@ -342,6 +342,7 @@ def run(exe, work, logs, procs):
         if at is not None else None
     check(got is not None and got.groups() == ("1", str(by)),
           "5: the locked watcher runs from the bundle: one entry, unlock_by %d (%s)" % (by, got.groups() if got else None))
+    # Kills jw-journal-with-store.
     src = vm.wait_for(r"lwatch state=\S+ .* source=(\S+)", start=(at or 0) + 1, timeout=10) if at is not None else None
     check(src is not None and src.group(1) == "penalty_file" and vm.count(r"version-penalties") == 0,
           "5: with a key store the watcher runs from the penalty file, never from the journal (%s)"
@@ -375,7 +376,8 @@ def run(exe, work, logs, procs):
           len([e for e in ja if e[0] == "INCN"]) == len([e for e in jb if e[0] == "INCN"]) + 1,
           "5: the journal gains one incarnation entry and no batch")
 
-    # 6. (review A of #315, re-check 1, L8; review B, L-R1) headless, a bundle with a deadline and no penalty
+    # 6. (review A of #315, re-check 1, L8; review B, L-R1) Kills jw-headless-deadlines. Headless, a bundle with a
+    # deadline and no penalty
     # entry: the watcher has something to watch, so the program stays up until the stop. A copy of the payee's
     # folder and key store, its penalty file removed (the start makes an empty one, as for a new channel).
     f6, s6 = os.path.join(work, "payee-nopen"), os.path.join(work, "payee-nopen-keystore")
