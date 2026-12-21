@@ -40,10 +40,29 @@ void gz_xso_params_default(gz_xso_params_t *p)
     p->alert_unconfirmed = 0;                   /* D-solo4-3: a single server's conflict is logged, never alerted */
 }
 
+/* A share never above abs_max_share_bp, which is never above the compile-time 25%. */
 static uint32_t clamp_share(const gz_xso_params_t *p, uint32_t bp)
 {
-    uint32_t mx = p->abs_max_share_bp > 10000u ? 10000u : p->abs_max_share_bp;
+    uint32_t mx = p->abs_max_share_bp > GZ_XSO_ABS_MAX_SHARE_BP ? GZ_XSO_ABS_MAX_SHARE_BP : p->abs_max_share_bp;
     return bp > mx ? mx : bp;
+}
+
+/* The servers that must agree to start or end a hold: never below two. */
+static uint8_t hold_need(const gz_xso_params_t *p)
+{
+    return p->hold_servers < GZ_XSO_MIN_HOLD_SERVERS ? (uint8_t)GZ_XSO_MIN_HOLD_SERVERS : p->hold_servers;
+}
+
+/* a x b, saturating. */
+static uint64_t mul_sat(uint64_t a, uint64_t b)
+{
+    return a && b > UINT64_MAX / a ? UINT64_MAX : a * b;
+}
+
+/* a + b, saturating. */
+static uint64_t add_sat(uint64_t a, uint64_t b)
+{
+    return a > UINT64_MAX - b ? UINT64_MAX : a + b;
 }
 
 void gz_xso_limits_of(const gz_xso_params_t *p, const gz_xso_setting_t *s, gz_xso_limits_t *out)
@@ -156,43 +175,68 @@ typedef struct {
     uint8_t contest;
     uint8_t servers;           /* bitmap */
     uint8_t host_commitment;   /* every agreeing server says so */
-    uint64_t z;                /* the highest package rate among them, sat/kvB */
+    uint64_t z;                /* the second highest package rate among them, sat/kvB */
     int single;                /* a txid fewer servers report (the first such) */
     uint8_t single_txid[32];
 } conflict_t;
 
 static int ours(const gz_xso_state_t *st, const uint8_t txid[32])
 {
-    uint32_t n = st->n_ring < GZ_XSO_CHILD_RING ? st->n_ring : GZ_XSO_CHILD_RING;
+    uint32_t n = st->n_own < GZ_XSO_MAX_OWN ? st->n_own : GZ_XSO_MAX_OWN;
     for (uint32_t i = 0; i < n; i++)
-        if (memcmp(st->ring[i], txid, 32) == 0) return 1;
+        if (memcmp(st->own[i], txid, 32) == 0) return 1;
     return 0;
 }
 
+/* A server's report of a conflict it can back with figures: a contest, a
+ * package with a size and a fee no larger than all the money there is. */
+static int reports(const gz_xso_server_t *s)
+{
+    return (s->conflict == GZ_XSO_CONTEST_COMPETITOR || s->conflict == GZ_XSO_CONTEST_OCCUPANT) && s->pkg_vsize > 0
+           && s->pkg_fee <= GZ_XSO_MAX_MONEY;
+}
+
+/* pkg_fee is at most GZ_XSO_MAX_MONEY (reports()), so x 1000 fits. */
 static uint64_t pkg_rate(const gz_xso_server_t *s)
 {
     return s->pkg_vsize ? s->pkg_fee * 1000u / s->pkg_vsize : 0;
 }
 
+/* The answering servers that report the output clear: no conflict, or only
+ * one of the wallet's own children. */
+static int clear_count(const gz_xso_state_t *st, const gz_xso_obs_t *o)
+{
+    int n = 0;
+    for (uint8_t i = 0; i < o->n_servers; i++) {
+        const gz_xso_server_t *s = &o->srv[i];
+        if (!s->answered) continue;
+        if (s->conflict == GZ_XSO_CONTEST_NONE || ours(st, s->txid)) n++;
+    }
+    return n;
+}
+
 static void read_conflict(const gz_xso_params_t *p, const gz_xso_state_t *st, const gz_xso_obs_t *o, conflict_t *c)
 {
-    uint8_t need = p->hold_servers ? p->hold_servers : 1;
+    uint8_t need = hold_need(p);
     int best = 0;
     memset(c, 0, sizeof *c);
     for (uint8_t i = 0; i < o->n_servers; i++) {
         const gz_xso_server_t *s = &o->srv[i];
         uint8_t bits = 0, hc = 1;
         int count = 0;
-        uint64_t z = 0;
-        if (s->conflict != GZ_XSO_CONTEST_COMPETITOR && s->conflict != GZ_XSO_CONTEST_OCCUPANT) continue;
+        uint64_t hi = 0, z = 0;
+        if (!reports(s)) continue;
         if (ours(st, s->txid)) continue;
         for (uint8_t j = 0; j < o->n_servers; j++) {
             const gz_xso_server_t *t = &o->srv[j];
-            if (t->conflict != s->conflict || memcmp(t->txid, s->txid, 32) != 0) continue;
+            uint64_t rt;
+            if (!reports(t) || t->conflict != s->conflict || memcmp(t->txid, s->txid, 32) != 0) continue;
             count++;
             bits |= (uint8_t)(1u << j);
             hc = (uint8_t)(hc && t->host_commitment);
-            if (pkg_rate(t) > z) z = pkg_rate(t);
+            rt = pkg_rate(t);
+            if (rt > hi) { z = hi; hi = rt; }                   /* Z: the second highest, so one server */
+            else if (rt > z) z = rt;                            /* can neither raise it nor hide a hold */
         }
         if (count >= need) {
             if (count > best) {
@@ -218,11 +262,11 @@ static void read_conflict(const gz_xso_params_t *p, const gz_xso_state_t *st, co
 static uint64_t y_of(const gz_xso_params_t *p, const gz_xso_payout_t *po, const gz_xso_server_t *s, uint64_t o_r)
 {
     uint64_t v = (uint64_t)po->vsize + p->child_vsize, y = o_r, a;
-    a = s->pkg_fee + ceil_div1000((uint64_t)p->incr_relay_sat_kvb * v);
+    a = s->pkg_fee + ceil_div1000((uint64_t)p->incr_relay_sat_kvb * v);   /* pkg_fee <= GZ_XSO_MAX_MONEY */
     a = a > po->fee ? a - po->fee : 0;
     if (a > y) y = a;
     if (s->pkg_vsize) {
-        uint64_t b = s->pkg_fee * v / s->pkg_vsize + 1u;
+        uint64_t b = add_sat(add_sat(mul_sat(s->pkg_fee / s->pkg_vsize, v), mul_sat(s->pkg_fee % s->pkg_vsize, v) / s->pkg_vsize), 1u);
         b = b > po->fee ? b - po->fee : 0;
         if (b > y) y = b;
     }
@@ -309,8 +353,9 @@ int gz_xso_tip(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_stat
 {
     conflict_t c;
     uint32_t r = 0;
-    int has_r, first, hold = 0;
+    int has_r, first, hold = 0, gone;
     uint64_t o_r, l, cap, pkg;
+    uint32_t since;
     uint8_t v;
     if (!p || !lim || !st || !obs || !d || obs->n_servers > GZ_XSO_MAX_SERVERS) return GZ_XSO_ARGUMENT;
     memset(d, 0, sizeof *d);
@@ -324,6 +369,7 @@ int gz_xso_tip(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_stat
         if (st->live) {
             event(d, p, st, GZ_XSO_EV_RESOLVED, obs->tip, st->live_contest, st->z, st->live_servers, 0);
             st->live = 0;
+            d->save = 1;                    /* field 18 cleared in the resolved event's batch */
         }
         st->done = 1;
         d->action = GZ_XSO_ACT_NONE;
@@ -338,6 +384,20 @@ int gz_xso_tip(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_stat
         st->unconf_set = 1;
     }
 
+    /* The output clear: hold_servers answering servers see no conflict on it
+     * and no conflict is agreed, at every tip for stuck_conflict_blocks
+     * blocks. Only that (or a chain fact) ends a live hold or resets the stuck
+     * clock: one server's silence, even on every other tip, never does (fix
+     * round 1, review A M3, review B M3 and L2). */
+    if (!c.have && clear_count(st, obs) >= hold_need(p)) {
+        if (!st->clear_set) {
+            st->clear_set = 1;
+            st->clear_since = obs->tip;
+        }
+    } else
+        st->clear_set = 0;
+    gone = st->clear_set && obs->tip >= st->clear_since && obs->tip - st->clear_since >= p->stuck_conflict_blocks;
+
     if (c.have) {
         /* The host's commitment paying b, once told, is not bid against (revssb N-L4). */
         if (c.contest == GZ_XSO_CONTEST_COMPETITOR && c.host_commitment && st->po.kind == GZ_PAYOUT_CHANNEL
@@ -345,6 +405,7 @@ int gz_xso_tip(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_stat
             if (st->live) {
                 event(d, p, st, GZ_XSO_EV_RESOLVED, obs->tip, st->live_contest, st->z, st->live_servers, 0);
                 st->live = 0;
+                d->save = 1;
             }
             if (!st->yielded) event(d, p, st, GZ_XSO_EV_YIELD, obs->tip, c.contest, c.z, c.servers, 0);
             st->yielded = 1;
@@ -355,8 +416,7 @@ int gz_xso_tip(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_stat
         }
         if (c.contest == GZ_XSO_CONTEST_COMPETITOR) hold = 1;
         else if (has_r && c.z < r) hold = 1;                    /* an occupant whose package misses r */
-        if (st->live) hold = 1;                                 /* a live hold goes on while a conflict stands */
-        if (!hold) {                                            /* the stuck rule (RL-1) */
+        if (!hold && !st->live) {                               /* the stuck rule (RL-1) */
             if (st->cand_set && memcmp(st->cand_txid, c.txid, 32) == 0) {
                 if (obs->tip >= st->cand_since && obs->tip - st->cand_since >= p->stuck_conflict_blocks) hold = 1;
             } else {
@@ -365,39 +425,49 @@ int gz_xso_tip(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_stat
                 st->cand_set = 1;
             }
         }
-    } else
+    } else if (gone)
         st->cand_set = 0;
+    if (st->live && !gone) hold = 1;                            /* a live hold goes on until the output is clear */
 
     if (hold) {
-        uint64_t y = st->chosen ? y_live(p, st, obs, &c, o_r) : 0;
-        if (!st->live) {
+        uint64_t y = st->chosen && c.have ? y_live(p, st, obs, &c, o_r) : 0;
+        if (!st->live) {                                        /* c.have: a hold starts only on agreement */
             st->live = 1;
             st->live_since = obs->tip;
             st->live_contest = c.contest;
             st->live_raised = (uint8_t)(st->chosen && y > st->chosen);
+            st->recorded = 1;
+            d->save = 1;                                        /* field 18 written in the hold's batch */
             event(d, p, st, GZ_XSO_EV_HOLD, obs->tip, c.contest, c.z > st->z ? c.z : st->z, c.servers, 0);
         } else if (st->chosen && y > st->chosen && !st->live_raised) {
             st->live_raised = 1;
+            d->save = 1;
             event(d, p, st, GZ_XSO_EV_RAISED, obs->tip, c.contest, c.z > st->z ? c.z : st->z, c.servers, 0);
         }
-        memcpy(st->live_txid, c.txid, 32);
-        st->live_servers = c.servers;
-        if (c.contest == GZ_XSO_CONTEST_COMPETITOR) st->live_contest = c.contest;
-        /* payout_hold: the first contest (a competitor once seen stays one), Z never lowered */
-        if (!st->first_contest || (c.contest == GZ_XSO_CONTEST_COMPETITOR && st->first_contest != c.contest)) {
-            if (!st->first_contest) st->first_tip = obs->tip;
-            st->first_contest = c.contest;
-            st->recorded = 1;
-            d->save = 1;
-        }
-        if (c.z > st->z) {
-            st->z = c.z;
-            st->recorded = 1;
-            d->save = 1;
+        if (c.have) {
+            memcpy(st->live_txid, c.txid, 32);
+            st->live_servers = c.servers;
+            if (c.contest == GZ_XSO_CONTEST_COMPETITOR && st->live_contest != c.contest) {
+                st->live_contest = c.contest;
+                d->save = 1;
+            }
+            /* payout_hold: the first contest (a competitor once seen stays one), Z never lowered */
+            if (!st->first_contest || (c.contest == GZ_XSO_CONTEST_COMPETITOR && st->first_contest != c.contest)) {
+                if (!st->first_contest) st->first_tip = obs->tip;
+                st->first_contest = c.contest;
+                st->recorded = 1;
+                d->save = 1;
+            }
+            if (c.z > st->z) {
+                st->z = c.z;
+                st->recorded = 1;
+                d->save = 1;
+            }
         }
     } else if (st->live) {
         event(d, p, st, GZ_XSO_EV_RESOLVED, obs->tip, st->live_contest, st->z, st->live_servers, 0);
         st->live = 0;
+        d->save = 1;
     }
 
     /* An adequate child of someone else's (a sibling's bid at or above r): no contest, spend nothing more. */
@@ -415,10 +485,13 @@ int gz_xso_tip(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_stat
     }
     base(d, st);
     if (st->live || !obs->can_sign || !has_r) { finish(d); return GZ_XSO_OK; }
+    if (st->n_own >= GZ_XSO_MAX_OWN) { finish(d); return GZ_XSO_OK; }   /* no child it could not remember */
 
+    /* blocks since the last signing; a tip below it (a reorganisation) counts none (review A L2, B L1) */
+    since = obs->tip >= st->sign_tip ? obs->tip - st->sign_tip : 0;
     l = gz_xso_auto_limit(p, lim, &st->po, r);
     if (lim->max_tries && st->tries >= lim->max_tries) {        /* Off: one try, then ask */
-        if (!st->asked && obs->tip - st->sign_tip >= lim->stuck_blocks) {
+        if (!st->asked && since >= lim->stuck_blocks) {
             event(d, p, st, GZ_XSO_EV_ASK, obs->tip, GZ_XSO_CONTEST_NONE, 0, 0, l);
             st->asked = 1;
         }
@@ -426,7 +499,7 @@ int gz_xso_tip(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_stat
         return GZ_XSO_OK;
     }
     if (l == 0 || l <= st->h || l <= st->child_fee) { finish(d); return GZ_XSO_OK; }   /* never cheaper than H */
-    if (!first && obs->tip - st->sign_tip < lim->stuck_blocks) { finish(d); return GZ_XSO_OK; }
+    if (!first && since < lim->stuck_blocks) { finish(d); return GZ_XSO_OK; }
 
     cap = gz_fc_cap(obs->fee_cap);
     pkg = gz_fc_package(st->po.fee, l);
@@ -451,12 +524,17 @@ int gz_xso_tip(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_stat
     return GZ_XSO_OK;
 }
 
-void gz_xso_child_signed(gz_xso_state_t *st, const uint8_t txid[32], uint64_t fee)
+int gz_xso_child_signed(gz_xso_state_t *st, const uint8_t txid[32], uint64_t fee)
 {
-    if (!st || !txid) return;
-    memcpy(st->ring[st->n_ring % GZ_XSO_CHILD_RING], txid, 32);
-    st->n_ring++;
+    if (!st || !txid) return 0;
+    if (!ours(st, txid)) {
+        if (st->n_own >= GZ_XSO_MAX_OWN) return 0;             /* never a child it would forget */
+        memcpy(st->own[st->n_own], txid, 32);
+        st->n_own++;
+        st->recorded = 1;
+    }
     st->child_fee = fee;
+    return 1;
 }
 
 /* ---- the person's choice ------------------------------------------------------------ */
@@ -485,6 +563,7 @@ int gz_xso_preview(const gz_xso_params_t *p, const gz_xso_state_t *st, const gz_
         pv->has_y = 1;
         pv->y = y_live(p, st, obs, &c, o_r);
         pv->possible = pv->y <= pv->limit;
+        pv->over_cap = gz_fc_judge(gz_fc_package(st->po.fee, pv->y), gz_fc_cap(obs->fee_cap), 0, 0) != GZ_FC_WITHIN;
     } else
         pv->possible = 1;                                       /* the person may enter an amount */
     return GZ_XSO_OK;
@@ -494,20 +573,33 @@ int gz_xso_confirm(const gz_xso_params_t *p, gz_xso_state_t *st, const gz_xso_ob
                    uint64_t amount, const uint8_t request_id[16], gz_xso_decision_t *d)
 {
     gz_xso_preview_t now;
+    uint64_t limit, held;
     if (!p || !st || !obs || !pv || !request_id || !d) return GZ_XSO_ARGUMENT;
     if (obs->tip != pv->tip) return GZ_XSO_EXPIRED;
     if (gz_xso_preview(p, st, obs, &now) != GZ_XSO_OK) return GZ_XSO_NOT_HELD;
-    if (pv->has_y) {
-        if (amount != pv->y) return GZ_XSO_MISMATCH;
-        if (!pv->possible || amount > pv->limit) return GZ_XSO_NOT_POSSIBLE;
-    } else if (amount < 1 || amount > pv->limit)
-        return GZ_XSO_MISMATCH;
+    /* Every figure is the core's own, from the live state: the caller's
+     * preview only has to agree with it (review A M1, review B H1). */
+    limit = gz_xso_person_limit(p, &st->po);                    /* never above GZ_XSO_ABS_MAX_SHARE_BP */
+    if (now.has_y) {
+        if (!pv->has_y || pv->y != now.y) return GZ_XSO_MISMATCH;   /* a preview of another Y */
+        if (amount != now.y) return GZ_XSO_MISMATCH;
+        if (now.y > limit) return GZ_XSO_NOT_POSSIBLE;
+    } else {
+        if (pv->has_y) return GZ_XSO_MISMATCH;
+        if (amount < 1 || amount > limit) return GZ_XSO_MISMATCH;
+    }
+    if (st->n_own >= GZ_XSO_MAX_OWN) return GZ_XSO_NOT_POSSIBLE;
+    held = st->h > st->child_fee ? st->h : st->child_fee;
+    if (amount <= held) return GZ_XSO_BELOW_HELD;               /* never cheaper than what is signed */
+    if (gz_fc_judge(gz_fc_package(st->po.fee, amount), gz_fc_cap(obs->fee_cap), 0, 0) != GZ_FC_WITHIN)
+        return GZ_XSO_OVER_CAP;                                 /* the absolute fee cap judges it too */
     if (!obs->can_sign) return GZ_XSO_NO_SIGN;
     memset(d, 0, sizeof *d);
     d->action = GZ_XSO_ACT_CHILD;
     d->fee = amount;
     d->automatic = 0;
     d->save = 1;
+    d->verdict = GZ_FC_WITHIN;
     d->estimate = now.estimate;
     if (amount > st->chosen) st->chosen = amount;               /* field 12, never lowered */
     memcpy(st->request_id, request_id, 16);
@@ -526,6 +618,9 @@ int gz_xso_confirm(const gz_xso_params_t *p, gz_xso_state_t *st, const gz_xso_ob
 #define F_H       10
 #define F_CHOSEN  12
 #define F_REQUEST 14
+#define F_OWN     16   /* fix round 1: every own child's txid, n x 32 bytes */
+#define F_LIVE    18   /* fix round 1: the live hold: contest (1), since (4), raised (1) */
+#define LIVE_LEN  6
 
 size_t gz_xso_hold_encode(const uint8_t scope[32], const gz_xso_state_t *st, uint8_t *buf, size_t cap)
 {
@@ -548,6 +643,17 @@ size_t gz_xso_hold_encode(const uint8_t scope[32], const gz_xso_state_t *st, uin
     if (gz_rec_put(buf, cap, &at, F_CHOSEN, b8, 8) != GZ_OK) return 0;
     if (memcmp(st->request_id, zero, 16) != 0 && gz_rec_put(buf, cap, &at, F_REQUEST, st->request_id, 16) != GZ_OK)
         return 0;
+    if (st->n_own) {
+        uint32_t n = st->n_own < GZ_XSO_MAX_OWN ? st->n_own : GZ_XSO_MAX_OWN;
+        if (gz_rec_put(buf, cap, &at, F_OWN, &st->own[0][0], (size_t)n * 32u) != GZ_OK) return 0;
+    }
+    if (st->live) {
+        uint8_t lv[LIVE_LEN];
+        lv[0] = st->live_contest;
+        gz_put_u32(lv + 1, st->live_since);
+        lv[5] = st->live_raised ? 1 : 0;
+        if (gz_rec_put(buf, cap, &at, F_LIVE, lv, LIVE_LEN) != GZ_OK) return 0;
+    }
     return at;
 }
 
@@ -563,7 +669,7 @@ static int fields_known(gz_bytes_t s)
         at += k;
         if (len > s.len - at) return 0;
         at += (size_t)len;
-        if (!(type & 1) && type > F_REQUEST) return 0;          /* an unknown even field */
+        if (!(type & 1) && type > F_LIVE) return 0;             /* an unknown even field */
     }
     return 1;
 }
@@ -576,10 +682,11 @@ static int fixed(gz_bytes_t s, uint64_t type, size_t len, gz_bytes_t *v)
 int gz_xso_hold_decode(const uint8_t *bytes, size_t len, uint8_t scope[32], gz_xso_state_t *st)
 {
     gz_bytes_t s, v;
-    uint8_t contest = 0, rid[16];
+    uint8_t contest = 0, rid[16], lv[LIVE_LEN];
     uint32_t first = 0;
-    uint64_t z = 0, h, chosen;
-    int has_rid = 0, f;
+    uint64_t z = 0, h, chosen, most;
+    int has_rid = 0, has_live = 0, f;
+    gz_bytes_t own = { NULL, 0 };
     if (!bytes || !scope || !st) return 0;
     s.data = bytes;
     s.len = len;
@@ -606,6 +713,22 @@ int gz_xso_hold_decode(const uint8_t *bytes, size_t len, uint8_t scope[32], gz_x
         has_rid = 1;
     } else if (f != 0)
         return 0;
+    /* no H or choice above the compile-time 25%: such a record is not ours to re-sign (review B M4) */
+    most = share_of(st->po.own_amount, GZ_XSO_ABS_MAX_SHARE_BP);
+    if (h > most || chosen > most) return 0;
+    if ((f = gz_rec_find(s, F_OWN, &v)) == 1) {
+        if (v.len == 0 || v.len % 32u != 0 || v.len / 32u > GZ_XSO_MAX_OWN) return 0;
+        own = v;
+    } else if (f != 0)
+        return 0;
+    if ((f = gz_rec_find(s, F_LIVE, &v)) == 1) {
+        if (v.len != LIVE_LEN || (v.data[0] != GZ_XSO_CONTEST_COMPETITOR && v.data[0] != GZ_XSO_CONTEST_OCCUPANT)
+            || v.data[5] > 1)
+            return 0;
+        memcpy(lv, v.data, LIVE_LEN);
+        has_live = 1;
+    } else if (f != 0)
+        return 0;
     /* applied only once the whole record read: never lowered */
     st->recorded = 1;
     if (contest && (!st->first_contest || contest == GZ_XSO_CONTEST_COMPETITOR)) {
@@ -619,6 +742,14 @@ int gz_xso_hold_decode(const uint8_t *bytes, size_t len, uint8_t scope[32], gz_x
     if (st->h && !st->tries) st->tries = 1;
     if (st->h > st->child_fee) st->child_fee = st->h;           /* the child the journal's exit_spend holds */
     if (st->chosen > st->child_fee) st->child_fee = st->chosen;
+    for (size_t i = 0; i < own.len / 32u; i++)                  /* every own child remembered again */
+        if (!ours(st, own.data + 32u * i) && st->n_own < GZ_XSO_MAX_OWN) memcpy(st->own[st->n_own++], own.data + 32u * i, 32);
+    if (has_live) {                                             /* still live: no second alert, a resolved one at its end */
+        st->live = 1;
+        st->live_contest = lv[0];
+        st->live_since = gz_get_u32(lv + 1);
+        st->live_raised = lv[5];
+    }
     return 1;
 }
 

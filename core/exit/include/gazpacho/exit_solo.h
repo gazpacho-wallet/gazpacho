@@ -7,7 +7,13 @@
  * final"). Every number is a field of gz_xso_params_t, set in ONE place,
  * gz_xso_params_default() (exit_solo.c); the program may hand the engine
  * other values without a code change (a settings file, the person's advanced
- * limits). No number below is a constant the code relies on.
+ * limits), with three exceptions that no parameter can loosen (fix round 1,
+ * reviews A and B of #350): GZ_XSO_ABS_MAX_SHARE_BP, the 25% absolute
+ * maximum (rule (iv), owner 2026-12-17; abs_max_share_bp and every preset
+ * share may only be lower); GZ_XSO_MIN_HOLD_SERVERS, the two servers a hold's
+ * start and end need; and GZ_XSO_MAX_MONEY, the most any server's figure is
+ * believed. The structural sizes (GZ_XSO_MAX_SERVERS, GZ_XSO_MAX_OWN,
+ * GZ_XSO_MAX_EVENTS) are not choices.
  *
  * What it decides, per factory, at every tip from E on:
  *   1. THE WALK (6.4a steps 1 and 2): which payout of the member's path is
@@ -34,9 +40,14 @@
  *      or an occupant (a child on the payout whose package does not get it
  *      mined at r; or any conflict left unmined `stuck_conflict_blocks`),
  *      counted only when `hold_servers` (2) of the wallet's servers report
- *      the same conflicting txid. A hold is ALWAYS detected and gives
- *      exactly one log entry and one alert event; its end gives one resolved
- *      event. While a hold is live the wallet signs no new automatic child;
+ *      the same conflicting txid. A live hold ends only on a chain fact (the
+ *      payout or a conflicting spend confirmed) or when `hold_servers` of the
+ *      answering servers report the output clear, with no conflict agreed, at
+ *      every tip for `stuck_conflict_blocks` blocks: one server can neither
+ *      start nor end a hold. Z and the occupant test use the second highest
+ *      agreeing package rate. A hold is ALWAYS detected and gives exactly one
+ *      log entry and one alert event; its end gives one resolved event, and
+ *      both survive a restart (payout_hold field 18). While a hold is live the wallet signs no new automatic child;
  *      more only by the person's action (gz_xso_preview, gz_xso_confirm). A
  *      conflict one server alone reports is logged once and never alerted
  *      (alerts only on confirmed chain events, #333; D-solo4-3), and changes
@@ -69,6 +80,17 @@
 #define GZ_XSO_ADVANCED  4   /* the person's own limits, clamped to abs_max_share_bp */
 #define GZ_XSO_N_PRESETS 4   /* Off, Low, Normal, High */
 
+/* Rule (iv)'s absolute maximum: no child, automatic or the person's, takes
+ * more than 25% of the member's output in the payout. A compile-time
+ * ceiling: abs_max_share_bp, every preset and the advanced limits may only
+ * be lower (fix round 1, review B M4). */
+#define GZ_XSO_ABS_MAX_SHARE_BP 2500u
+/* A hold starts, and ends, only when at least this many of the wallet's own
+ * servers agree (or on a chain fact); hold_servers may only be higher. */
+#define GZ_XSO_MIN_HOLD_SERVERS 2u
+/* 21,000,000 BTC in sat: a server's package fee above it is no report. */
+#define GZ_XSO_MAX_MONEY 2100000000000000ull
+
 typedef struct {
     uint32_t share_bp;         /* of the member's output in the payout, basis points */
     uint64_t max_sat;          /* the sat limit; 0: none */
@@ -80,10 +102,10 @@ typedef struct {
 typedef struct {
     gz_xso_limits_t preset[GZ_XSO_N_PRESETS];
     uint8_t default_preset;           /* GZ_XSO_NORMAL */
-    uint32_t abs_max_share_bp;        /* 2,500: the absolute maximum, 25% of the member's output */
+    uint32_t abs_max_share_bp;        /* 2,500; never above GZ_XSO_ABS_MAX_SHARE_BP */
     /* R, the factory's prepaid rate (a factory term, owner item 2): its default and range, sat/kvB. */
     uint32_t r_default_sat_kvb, r_min_sat_kvb, r_max_sat_kvb;
-    uint8_t hold_servers;             /* servers that must report the same conflict: 2 */
+    uint8_t hold_servers;             /* servers that must agree to start or end a hold: 2 (never below GZ_XSO_MIN_HOLD_SERVERS) */
     uint32_t stuck_conflict_blocks;   /* CLIMB: a conflict unmined this long is a hold: 2 */
     uint32_t incr_relay_sat_kvb;      /* the incremental relay fee a replacement is sized for: 1,000 */
     uint32_t child_vsize;             /* the own-output child: 111 vB */
@@ -108,7 +130,8 @@ typedef struct {
 } gz_xso_setting_t;
 
 /* The limits in force: the preset's, or the advanced limits with their share
- * clamped to abs_max_share_bp (and a max_tries/stuck of 0 left as given).
+ * clamped to abs_max_share_bp and GZ_XSO_ABS_MAX_SHARE_BP (and a
+ * max_tries/stuck of 0 left as given).
  * An unknown preset gives the default preset's. Every share is clamped. */
 void gz_xso_limits_of(const gz_xso_params_t *p, const gz_xso_setting_t *s, gz_xso_limits_t *out);
 
@@ -143,7 +166,8 @@ uint64_t gz_xso_ordinary_fee(const gz_xso_params_t *p, const gz_xso_payout_t *po
 /* L under `lim` at the estimate r (see the top). */
 uint64_t gz_xso_auto_limit(const gz_xso_params_t *p, const gz_xso_limits_t *lim, const gz_xso_payout_t *po, uint32_t r);
 
-/* floor(abs_max_share_bp x output): the most the person may choose. */
+/* floor(min(abs_max_share_bp, GZ_XSO_ABS_MAX_SHARE_BP) x output): the most
+ * the person may choose. */
 uint64_t gz_xso_person_limit(const gz_xso_params_t *p, const gz_xso_payout_t *po);
 
 /* ---- the walk (6.4a steps 1 and 2) ----------------------------------------- */
@@ -166,20 +190,28 @@ int gz_xso_walk(const uint8_t *state, size_t n, size_t *at);
 /* ---- one payout's procedure ------------------------------------------------- */
 
 #define GZ_XSO_MAX_SERVERS 8
-#define GZ_XSO_CHILD_RING  8
+/* The wallet's own children on one payout, every one remembered and saved in
+ * payout_hold field 16 (fix round 1, reviews A M2 and B M2). A payout with
+ * this many own children takes no new one: gz_xso_child_signed refuses it,
+ * gz_xso_tip decides no new child and gz_xso_confirm answers NOT_POSSIBLE,
+ * so the wallet never sends a child it would not recognise later. */
+#define GZ_XSO_MAX_OWN 256
 
 #define GZ_XSO_CONTEST_NONE       0
 #define GZ_XSO_CONTEST_COMPETITOR 1   /* journal.md payout_hold field 4 */
 #define GZ_XSO_CONTEST_OCCUPANT   2
 
-/* What one of the wallet's own servers says at this tip. */
+/* What one of the wallet's own servers says at this tip. Only a server that
+ * answered and reports no conflict (or only one of the wallet's own
+ * children) counts towards the output being clear: a server that did not
+ * answer may simply have failed. A conflict it reports counts either way. */
 typedef struct {
-    uint8_t answered;          /* gave a fee estimate */
+    uint8_t answered;          /* answered at this tip with a fee estimate */
     uint32_t estimate;         /* sat/kvB */
     uint8_t conflict;          /* GZ_XSO_CONTEST_*: what it sees on the output or the payout */
     uint8_t txid[32];          /* the conflicting transaction (a competitor's spend, an occupant child) */
-    uint64_t pkg_fee;          /* the conflicting package's whole fee, as this server reports it */
-    uint32_t pkg_vsize;        /* and its vsize */
+    uint64_t pkg_fee;          /* the conflicting package's whole fee, as this server reports it (above GZ_XSO_MAX_MONEY: no report) */
+    uint32_t pkg_vsize;        /* and its vsize (0: no report) */
     uint8_t host_commitment;   /* the competitor is the host's commitment on the channel output */
 } gz_xso_server_t;
 
@@ -206,24 +238,27 @@ typedef struct {
     uint64_t h;                /* field 10: H */
     uint64_t chosen;           /* field 12 */
     uint8_t request_id[16];    /* field 14 */
+    uint8_t own[GZ_XSO_MAX_OWN][32];   /* field 16: the txid of every child the wallet signed on it */
+    uint32_t n_own;
+    uint8_t live;              /* field 18 (present while live): a hold is live */
+    uint8_t live_contest;      /*   its contest (a competitor once seen stays one) */
+    uint32_t live_since;       /*   the tip it started at */
+    uint8_t live_raised;       /*   the pin rose above the person's amount: alerted once */
     /* memory */
     uint32_t sent_tip;         /* first sent this incarnation (0: not yet) */
     uint32_t sign_tip;         /* the tip of the last automatic signing, or of the first send */
     uint32_t tries;            /* automatic children signed (a start counts H > 0 as one) */
     uint64_t child_fee;        /* the fee of the child the wallet pushes now; 0: the anchor-only child */
-    uint8_t ring[GZ_XSO_CHILD_RING][32];   /* the txids of the children it signed */
-    uint32_t n_ring;
     uint8_t asked;             /* the person was asked (Off spent, or the fee cap); once */
     uint64_t asked_fee;        /* the fee the cap refused */
-    uint8_t live;              /* a hold is live */
-    uint8_t live_contest;
-    uint8_t live_txid[32];
-    uint32_t live_since;
+    uint8_t live_txid[32];     /* the conflict last agreed on while live */
     uint8_t live_servers;      /* bitmap of the servers that agreed */
-    uint8_t live_raised;       /* the pin rose above the person's amount: alerted once */
-    uint8_t cand_txid[32];     /* a confirmed conflict not (yet) a hold, and since when */
+    uint8_t cand_txid[32];     /* an agreed conflict not (yet) a hold, and since when; reset only
+                                * when hold_servers servers report the output clear */
     uint32_t cand_since;
     uint8_t cand_set;
+    uint32_t clear_since;      /* the output clear (hold_servers say so, none agree on a conflict) since */
+    uint8_t clear_set;
     uint8_t unconf_txid[32];   /* the last one-server conflict logged */
     uint8_t unconf_set;
     uint8_t yielded;           /* the host's commitment paying b let through (logged once) */
@@ -239,6 +274,8 @@ typedef struct {
 #define GZ_XSO_MISMATCH      4   /* `confirm_mismatch` */
 #define GZ_XSO_NOT_POSSIBLE  5   /* `not_possible` */
 #define GZ_XSO_NO_SIGN       6   /* the wallet cannot sign now (locked) */
+#define GZ_XSO_OVER_CAP      7   /* `over_fee_cap`: the payout's fee and the amount above the absolute fee cap */
+#define GZ_XSO_BELOW_HELD    8   /* `below_held`: not above the child the wallet already signed (H or its last) */
 
 int gz_xso_init(gz_xso_state_t *st, uint8_t leaf_form, const gz_xso_payout_t *po);
 
@@ -286,9 +323,14 @@ typedef struct {
 int gz_xso_tip(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_state_t *st, const gz_xso_obs_t *obs,
                gz_xso_decision_t *d);
 
-/* The caller signed the decision's child: its txid (so a server reporting
- * it is never taken for a conflict) and the fee it takes. */
-void gz_xso_child_signed(gz_xso_state_t *st, const uint8_t txid[32], uint64_t fee);
+/* The caller signed a child on this payout (the decision's, or the same fee
+ * again with a fresh txid): its txid, remembered so that a server reporting
+ * it is never taken for a conflict, and the fee it takes. 1: remembered (a
+ * txid already known: 1, nothing added); payout_hold (field 16) must be saved
+ * with it, in the child's exit_spend batch, before its first broadcast. 0:
+ * refused (GZ_XSO_MAX_OWN children already, or a NULL): the caller must not
+ * send that child. */
+int gz_xso_child_signed(gz_xso_state_t *st, const uint8_t txid[32], uint64_t fee);
 
 /* ---- the person's choice (local-api.md 16.3a) ------------------------------- */
 
@@ -303,17 +345,25 @@ typedef struct {
     uint32_t estimate;         /* r, 0 none */
     uint8_t servers;           /* the agreeing servers */
     uint8_t contest;
+    uint8_t over_cap;          /* f_p + Y above the absolute fee cap: a confirm answers OVER_CAP */
 } gz_xso_preview_t;
 
 /* GZ_XSO_OK and *pv; GZ_XSO_NOT_HELD with no live hold at this tip (fewer
  * than hold_servers report the same conflict; the history alone is not one). */
 int gz_xso_preview(const gz_xso_params_t *p, const gz_xso_state_t *st, const gz_xso_obs_t *obs, gz_xso_preview_t *pv);
 
-/* The person's confirm at obs->tip of `amount` against preview `pv`. OK:
- * *d is a CHILD of exactly `amount` (automatic 0), field 12 raised and saved;
- * else EXPIRED (another tip), NOT_HELD (no live hold now), MISMATCH (amount
- * not the preview's Y; with no Y, outside 1..limit), NOT_POSSIBLE (above the
- * limit), NO_SIGN (the wallet cannot sign). Nothing changes on a refusal. */
+/* The person's confirm at obs->tip of `amount` against preview `pv`. The
+ * core never trusts `pv` for an amount (fix round 1, review A M1, review B
+ * H1): it recomputes the preview from `st` and `obs` and checks the amount
+ * against its own figures. OK: *d is a CHILD of exactly `amount` (automatic
+ * 0, verdict GZ_FC_WITHIN), field 12 raised and saved; else EXPIRED (another
+ * tip), NOT_HELD (no live conflict now), MISMATCH (the preview's Y is not the
+ * live Y, or the amount is not the live Y; with no live Y, a preview that had
+ * one, or an amount outside 1..limit), NOT_POSSIBLE (the live Y above the
+ * core's own limit, floor(min(abs_max_share_bp, 25%) x output), or no room
+ * for one more own child), BELOW_HELD (not above max(H, the child held)),
+ * OVER_CAP (f_p + amount above the absolute fee cap), NO_SIGN (the wallet
+ * cannot sign). Nothing changes on a refusal. */
 int gz_xso_confirm(const gz_xso_params_t *p, gz_xso_state_t *st, const gz_xso_obs_t *obs, const gz_xso_preview_t *pv,
                    uint64_t amount, const uint8_t request_id[16], gz_xso_decision_t *d);
 
@@ -324,8 +374,11 @@ int gz_xso_confirm(const gz_xso_params_t *p, gz_xso_state_t *st, const gz_xso_ob
 /* The record's bytes for `st` under `scope`: its length, or 0 if `cap` is short. */
 size_t gz_xso_hold_encode(const uint8_t scope[32], const gz_xso_state_t *st, uint8_t *buf, size_t cap);
 /* Read a record back into `st` (initialised for the same payout): 1, or 0
- * for a corrupt record or another payout. Z, H and the choice are never
- * lowered by it; a recorded H counts as one try. */
+ * for a corrupt record, another payout, or an H or a choice above 25% of the
+ * member's output (GZ_XSO_ABS_MAX_SHARE_BP). Z, H and the choice are never
+ * lowered by it; a recorded H counts as one try; every own child (field 16)
+ * is remembered again; a live hold (field 18) stays live, so it is neither
+ * alerted again nor ends without its resolved event. */
 int gz_xso_hold_decode(const uint8_t *bytes, size_t len, uint8_t scope[32], gz_xso_state_t *st);
 
 /* The log entry's text: printable ASCII, never a secret (txids, heights,
