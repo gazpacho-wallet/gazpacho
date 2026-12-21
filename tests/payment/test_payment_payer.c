@@ -199,11 +199,12 @@ static void add_fields(void)
     start_with_invoice(&inv);
     CHECK(sp_pay(&S, 1, &inv, 1000000, &why) == GZ_PAY_OK);
     o = sp_payment(&S, 1);
-    /* h_out = 100 + 58 + 3; h_in = h_out + max(fwd_delta 58, (5 + 2)·6 + 2 + 8 = 52) */
-    CHECK(o && o->h_out == 161u && o->h_in == 219u && o->amt_in == AMT + FEE && o->amt_out_msat == AMT * 1000u);
+    /* h_out = 100 + 58 + 3; h_in = h_out + max(fwd_delta 58 + D, (5 + 2)·6 + 2 + 8 + D = 52 + D),
+     * D = 144 (CE-1) */
+    CHECK(o && o->h_out == 161u && o->h_in == 363u   /* Kills pay-in-delta-d */ && o->amt_in == AMT + FEE && o->amt_out_msat == AMT * 1000u);
     CHECK(S.out->n == 2 && S.out->act[0].kind == GZ_PAY_ACT_SAVE && (S.out->act[0].records & GZ_PAY_REC_PAYMENT) &&
           S.out->act[1].kind == GZ_PAY_ACT_SEND && S.out->act[1].w.m.type == GZ_CHE_MSG_ADD &&
-          S.out->act[1].w.m.amount == AMT + FEE && S.out->act[1].w.m.cltv == 219u && S.out->act[1].w.has_onion);
+          S.out->act[1].w.m.amount == AMT + FEE && S.out->act[1].w.m.cltv == 363u && S.out->act[1].w.has_onion);
     CHECK(sp_sync(&S) == 0);
     sp_free(&S);
 }

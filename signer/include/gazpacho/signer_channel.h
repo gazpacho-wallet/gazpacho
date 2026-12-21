@@ -271,6 +271,10 @@ typedef struct {
  *   - st's funding outpoint or amount not the bound one (CH-1), or its
  *     leaf form not the factory's (CN-1b, solo-3)                 GZ_SG_E_OUTPOINT
  *   - st's basepoints of this signer's side not its own (B2)    GZ_SG_E_KIND
+ *   - the member's, signing the host's commitment (SG-1,
+ *     CLAIM-SAFETY 1.4): st's claim_delay is not this signer's D
+ *     (gz_sg_config_t.claim_delay), or a host HTLC-timeout of a
+ *     payment to the member built with another nSequence         GZ_SG_E_CLAIM
  *   - n below the highest signed, or equal with another txid    GZ_SG_E_NUMBER
  *   - a state that does not build                               GZ_SG_E_ARG
  * The caller journals `out` (S1) before sending it. */

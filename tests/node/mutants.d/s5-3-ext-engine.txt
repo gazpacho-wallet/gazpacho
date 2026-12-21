@@ -33,7 +33,7 @@ extpay-hold-req-cext	core/payment/pay_extpay.c	r->c_m == 0 || c_ext > GZ_PW_C_EX
 extpay-hold-p10-fresh	core/payment/pay_extpay.c	    pay_save(p, out, ch, GZ_PAY_REC_EXT_HOLD);   /* P10, before the node is asked */\n    p->xh_fresh[h - p->p.xhold] = 1;	    pay_save(p, out, ch, GZ_PAY_REC_EXT_HOLD);   /* P10, before the node is asked */
 extpay-hold-amount-short	core/payment/pay_extpay.c	st.state != GZ_HN_HELD_ACCEPTED || st.amt_msat < h->amt_ext_msat	st.state != GZ_HN_HELD_ACCEPTED
 extpay-hold-due	core/payment/pay_extpay.c	if (gz_hn_hold_due(h->accepted_at, p->now, p->cfg.hold_max_s, p->tip, h->h_ext, delta_ext(p, c), h->c_m)) {	if (0) {
-extpay-hold-l8	core/payment/pay_extpay.c	return h->h_ext > dx && (uint64_t)h->h_ext - dx >= (uint64_t)p->tip + h->c_m && chan_ok(c)	return h->h_ext > dx && chan_ok(c)
+extpay-hold-l8	core/payment/pay_extpay.c	h->h_ext > dx && (uint64_t)h->h_ext - dx >= (uint64_t)p->tip + h->c_m && chan_ok(c)	h->h_ext > dx && chan_ok(c)
 extpay-hold-h-out	core/payment/pay_extpay.c	h->h_out = h->h_ext - delta_ext(p, &p->cfg.ch[h->ch]);	h->h_out = h->h_ext;
 extpay-hold-fee-in	core/payment/pay_extpay.c	if (gz_che_add(e, (h->amt_ext_msat - h->fee_in_msat) / 1000u,	if (gz_che_add(e, h->amt_ext_msat / 1000u,
 extpay-hold-p11	core/payment/pay_extpay.c	pay_save(p, out, h->ch, GZ_PAY_REC_EXT_HOLD_ADD);   /* P11, before the add */	(void)0;

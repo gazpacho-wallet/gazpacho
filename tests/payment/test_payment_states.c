@@ -158,7 +158,7 @@ static void payer_states(void)
     o = sp_payment(&S, 1);
     CHECK(o != NULL);
     h_in = o ? o->h_in : 0;
-    CHECK(h_in == SP_TIP + 58u + GZ_PAY_PAD + gz_pay_in_delta(SP_N, SP_A_, SP_B_, SP_MH) ||
+    CHECK(h_in == SP_TIP + 58u + GZ_PAY_PAD + gz_pay_in_delta(SP_N, SP_A_, SP_B_, SP_MH) + SP_D ||
           h_in == SP_TIP + 58u + GZ_PAY_PAD + SP_FWD);
     CHECK(sent(1, &v) == GZ_PAY_OK && v.state == GZ_PAY_ST_PENDING && v.back_by == h_in && !v.may_need_chain);
     CHECK(v.amount_msat == AMT * 1000u);

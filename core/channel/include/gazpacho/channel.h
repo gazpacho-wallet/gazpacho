@@ -59,7 +59,24 @@ typedef enum {
 /* The member's commitment's nSequence for leaf form `leaf_form`; 0 (no
  * commitment has it) for any value but the two above. */
 uint32_t gz_ch_seq_member(uint8_t leaf_form);
-#define GZ_CH_SEQ_HTLC 0x00000001u      /* an HTLC transaction's input (5.1) */
+#define GZ_CH_SEQ_HTLC 0x00000001u      /* an HTLC transaction's input (5.1), but the one below */
+/* The host goes first (CLAIM-SAFETY.md 1.4 and 9.1 item 1, piece CE-1;
+ * channel.md 5.1): the host's HTLC-timeout of a payment to the member (a
+ * payment the host offered, on the host's commitment) carries input
+ * nSequence D, the claim delay, so BIP 68 keeps it out of every block until
+ * D blocks after the host's commitment confirms, whatever the payment's
+ * expiry: for those D blocks only the member's direct claim (its ladder,
+ * channel_claim.h) can spend the output. A block count (BIP 68: bits 22 and
+ * 31 clear), so 1 to 0xFFFF. Built on tentative owner decisions
+ * (2026-12-07). */
+#define GZ_CH_CLAIM_DELAY_DEFAULT 144u  /* [TENTATIVE] owner choosing 144 or 288 (D-claimsafe-11, D-claim1-1) */
+#define GZ_CH_CLAIM_DELAY_MIN 36u       /* signet's proposed D (CLAIM-SAFETY 9.5, D-claimsafe-8); none shorter */
+#define GZ_CH_CLAIM_DELAY_MAX 0xFFFFu   /* BIP 68's 16-bit block count */
+/* D for a state's `claim_delay`: 0 is the default (a state built before
+ * CE-1, or one that names none); GZ_CH_CLAIM_DELAY_MIN to
+ * GZ_CH_CLAIM_DELAY_MAX itself; 0 (no transaction has it) for anything
+ * else. */
+uint32_t gz_ch_claim_delay(uint32_t claim_delay);
 #define GZ_CH_SEQ_CHILD 0xFFFFFFFDu     /* an anchor-only child's input (4.4) */
 #define GZ_CH_MAX_HTLC 24u              /* the builders' room (the vectors' 12 + 12); a channel holds 4 + 4 (7.5) */
 #define GZ_CH_MAX_AMOUNT 2100000000000000ull
@@ -194,6 +211,12 @@ typedef struct {
      * gz_che_restore sets it from the configuration, never from the saved
      * bytes. */
     uint8_t leaf_form;
+    /* CE-1 (CLAIM-SAFETY 1.4): D, the nSequence of the host's HTLC-timeout
+     * of a payment to the member (gz_ch_claim_delay: 0 the default). It
+     * fills the last two bytes of padding before member_balance, so the
+     * saved state keeps its size and offsets, as leaf_form does; gz_che_restore
+     * sets it from the configuration, never from the saved bytes. */
+    uint16_t claim_delay;
     uint64_t member_balance;         /* B_m, less the payments the member offered that are pending */
     uint32_t n_htlcs;
     gz_ch_htlc_t htlcs[GZ_CH_MAX_HTLC];
@@ -267,7 +290,9 @@ typedef struct {
 
 /* 5.1: exactly one HTLC transaction per untrimmed payment output of `c`
  * (CH-24), in the commitment's output order (the order of `htlc_signatures`,
- * 9.1): v3, the payment output with nSequence 1, lock time 0 (success) or
+ * 9.1): v3, the payment output with nSequence 1 (D, gz_ch_claim_delay of
+ * st->claim_delay, on the host's HTLC-timeout of a payment the host offered:
+ * CE-1; GZ_CH_E_ARG when that D is 0), lock time 0 (success) or
  * cltv_expiry (timeout), output 0 the payment's amount to the second-stage
  * script, output 1 the broadcaster's 330-sat keyed anchor, zero fee. `c` must
  * be the commitment gz_ch_build_commitment built from `st`. */

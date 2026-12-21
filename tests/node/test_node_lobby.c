@@ -8979,7 +8979,7 @@ static void test_chan_open_terms(void)
 {
     static h_t h;
     uint8_t A[32], id[32], msg[1024], pk[33], me[33];
-    const uint16_t fwd = (uint16_t)gz_pay_fwd_delta_min(GZ_NODE_EXIT_MAX_DEPTH, 6, 3, 8);
+    const uint16_t fwd = (uint16_t)gz_pay_fwd_delta_min(GZ_NODE_EXIT_MAX_DEPTH, 6, 3, 8, 0);
     memset(A, 0x41, 32);
     CHECK(fc_point(1, 99, pk));
     h_key('K', 1, me);

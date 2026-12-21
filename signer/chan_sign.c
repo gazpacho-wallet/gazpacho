@@ -363,10 +363,23 @@ gz_sg_err_t gz_sg_ch_sign_other(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_
     memset(&sec, 0, sizeof sec);
     memset(base, 0, sizeof base);
     memset(hsk, 0, sizeof hsk);
+    /* SG-1 (CLAIM-SAFETY 1.4, 9.7): a member signs the host's HTLC-timeout of
+     * a payment to it only with nSequence D, this signer's own (its
+     * configuration, never the caller's): a state naming another D is
+     * refused before anything is built or signed ... RULE-SG:CLAIM_DELAY */
+    e = GZ_SG_E_CLAIM;
+    if (other == GZ_CH_SIDE_HOST && gz_ch_claim_delay(st->claim_delay) != sg->cfg.claim_delay) goto done;
     e = GZ_SG_E_ARG;
     if (gz_ch_build_commitment(ctx, st, other, c) != GZ_CH_OK ||
         gz_ch_build_htlc_txs(ctx, st, c, ht, GZ_CH_MAX_HTLC, &nh) != GZ_CH_OK)
         goto done;
+    /* SG-1 (CLAIM-SAFETY 1.4, 9.7): ... and every such transaction as built
+     * carries exactly that nSequence. RULE-SG:CLAIM_DELAY_TX */
+    if (other == GZ_CH_SIDE_HOST) {
+        e = GZ_SG_E_CLAIM;
+        for (i = 0; i < nh; i++)
+            if (!ht[i].is_success && ht[i].tx.in[0].sequence != sg->cfg.claim_delay) goto done;
+    }
     /* CN-13: one commitment per number of the other side */
     e = GZ_SG_E_NUMBER;
     if (ch->other_n != GZ_SG_CH_NONE &&

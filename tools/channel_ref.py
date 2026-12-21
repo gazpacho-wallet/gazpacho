@@ -506,6 +506,11 @@ def anchor_child(cm, side, c):
     return tx
 
 
+# CLAIM-SAFETY 1.4, 9.1 item 1 (CE-1): D, the host's HTLC-timeout's nSequence
+# for a payment to the member. [TENTATIVE] owner choosing 144 or 288.
+CLAIM_DELAY_DEFAULT = 144
+
+
 def build_htlc_txs(c, side, cm):
     """5.1: one HTLC transaction per untrimmed payment output of `side`'s commitment, output order."""
     X = c["host"] if side == "host" else c["member"]
@@ -519,13 +524,18 @@ def build_htlc_txs(c, side, cm):
         h = c["htlcs"][i]
         offered_by_x = h["offered_by_host"] == (side == "host")
         ph = sha256(h["preimage"])
+        seq = 1
         if offered_by_x:
             leaf, other = s_offered_timeout(k["lh"], k["rh"]), s_offered_success(k["rh"], ph)
             lock, kind2 = h["cltv"], "timeout"
+            # CLAIM-SAFETY 1.4 (CE-1): the host's HTLC-timeout of a payment to
+            # the member waits D blocks after the host's commitment (BIP 68)
+            if side == "host":
+                seq = c.get("claim_delay", CLAIM_DELAY_DEFAULT)
         else:
             leaf, other = s_received_success(k["lh"], k["rh"], ph), s_received_timeout(k["rh"], h["cltv"])
             lock, kind2 = 0, "success"
-        tx = {"version": 3, "ins": [(ctxid, vout, 1, [])],
+        tx = {"version": 3, "ins": [(ctxid, vout, seq, [])],
               "outs": [(h["amount"], second), (HTLC_ANCHOR, anchor)], "locktime": lock}
         spent = [cm["tx"]["outs"][vout]]
         res.append({"tx": tx, "spent": spent, "leaf": leaf, "other": other, "kind": kind2, "htlc": i, "vout": vout,

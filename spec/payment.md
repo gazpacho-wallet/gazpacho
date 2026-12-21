@@ -14,6 +14,12 @@
 
 **Requirement words.** MUST, MUST NOT, SHOULD and MAY as in BOLT 0. "The payer", "the payee" and "the host" are the three programs. Two members of one host pay each other through it (Part 1, sections 1 to 15). Payments to and from the wider Lightning network through the host's own node are Part 2 (sections 16 to 28, Slice 5, 2026-12-15).
 
+## Changes, 2026-12-21: the host's deltas grow by D (CLAIM-SAFETY.md CE-1, I-1; job claim1)
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane.
+- **PM-6, PM-7, PM-10 step 7.** With CE-1 (`channel.md` 5.1) the host's HTLC-timeout toward a member waits D blocks after the host's commitment, so the member can claim with the secret up to D blocks later than before. The host's incoming delta toward a member, and so `fwd_delta` and the payer's `h_in`, grow by D: 58 + 144 = 202 blocks on signet at `D_max` = 3 and D = 144. It is the host's own protection (PM-12); without it CE-1 would expose the host's money (CLAIM-SAFETY 1.4). The payer and the host compute D from their own channel's setting; a D the channel refuses fails closed.
+- **Not changed:** the external incoming delta (PW-12, `Δ_ext`) toward a member is the host node's own; carrying D there is owed with the public-network piece.
+
 ## Contents
 
 1. Scope and terms
@@ -109,13 +115,13 @@ An invoice that is open and not yet expired, or held (a payment of it released o
 
 The amounts: the payer offers `amt_in = amt_out + fee`, with `fee = fee_base_msat + ⌊amt_out · fee_proportional_millionths / 10^6⌋` from the hint. The expiries:
 - `h_out = tip + c + PAY_PAD` at the payer's tip, with `PAY_PAD` = 3 blocks, proposed (fix round 1). It covers a payer whose view lags by up to `M_lag` = 2, plus one block. Common implementations pad likewise [U: lnd adds 3 blocks];
-- `h_in = h_out + max(fwd_delta, (n(payer) + 2)·A + (B − 1) + M_host)`. The second term is the host's incoming delta for this payer (PM-10 step 7), which the payer computes from its own depth. A payer in a factory deeper than the one `fwd_delta` was set for still pays.
+- `h_in = h_out + max(fwd_delta, (n(payer) + 2)·A + (B − 1) + M_host + D)`, D the claim delay (`channel.md` 5.1 CE-1; 2026-12-21). The second term is the host's incoming delta for this payer (PM-10 step 7), which the payer computes from its own depth. A payer in a factory deeper than the one `fwd_delta` was set for still pays.
 
 The payer adds no "shadow" delay in Slice 2: there is one possible route, so a shadow hides nothing from the host.
 
 **The code.** There is no onion code in Gazpacho or in the import: upstream's `onion.c` and `onion_last_hop.c` are not taken [C: `core/superscalar/IMPORT.md:62` lists the parts not taken; no file outside the import mentions an onion]. Pieces SL2-C4a (read-only review of upstream's onion against BOLT 4) and SL2-C4b (the pinned import and its glue, with BOLT 4's test vectors) supply it.
 
-**PM-7. `fwd_delta`.** The host (writer) MUST send, in every `open_channel`, a `fwd_delta` of at least `(D_max + 5)·A + (B − 1) + M_host`. That is PM-10 step 7's incoming delta for the deepest payer it forwards from at opening (n = `D_max` + 3), so 58 blocks on signet with `D_max` = 3. It MUST NOT change it for the channel. It is a floor written into the payee's invoices. A later, deeper factory does not make it stale: the payer takes the larger of `fwd_delta` and its own depth's delta (PM-6), and the host checks the payer's actual depth (PM-10 step 7). It is the host's own protection (PM-12).
+**PM-7. `fwd_delta`.** The host (writer) MUST send, in every `open_channel`, a `fwd_delta` of at least `(D_max + 5)·A + (B − 1) + M_host + D`. That is PM-10 step 7's incoming delta for the deepest payer it forwards from at opening (n = `D_max` + 3), so 58 + D blocks on signet with `D_max` = 3: 202 at D = 144 (2026-12-21, CE-1). It MUST NOT change it for the channel. It is a floor written into the payee's invoices. A later, deeper factory does not make it stale: the payer takes the larger of `fwd_delta` and its own depth's delta (PM-6), and the host checks the payer's actual depth (PM-10 step 7). It is the host's own protection (PM-12).
 
 **Rationale.** BOLT 4's onion keeps the payee's identity and the amount it receives from the payer's own view of the route, and it is what a later "wider network" slice needs in any case (S2-D6). Two hops is what Lightning already does for a private channel with a route hint. `fwd_delta` sits in the channel, not in the lobby terms, because it depends on the host's other factories, which the terms of one lobby cannot know.
 
@@ -152,7 +158,7 @@ The payer adds no "shadow" delay in Slice 2: there is one possible route, so a s
 5a. **the expiry bound:** `h_in ≤ tip + CLTV_MAX` (`expiry_too_far`, 0x0015 [U]);
 6. **the fee:** `amt_in − amt_out ≥ fee_base_msat + ⌊amt_out · fee_proportional_millionths / 10^6⌋` (`fee_insufficient`);
 7. **the deltas.**
-   - The incoming delta (decision S2-D9, option (a), plus one A; PM-D8): `h_in − h_out ≥ (n(payer) + 2)·A + (B − 1) + M_host` (`incorrect_cltv_expiry`).
+   - The incoming delta (decision S2-D9, option (a), plus one A; PM-D8; plus D, 2026-12-21): `h_in − h_out ≥ (n(payer) + 2)·A + (B − 1) + M_host + D` (`incorrect_cltv_expiry`). D is the claim delay of the payee's channel (`channel.md` 5.1 CE-1): the host's own HTLC-timeout toward the payee waits D blocks after its commitment confirms, so the payee may claim with the secret that much later (CLAIM-SAFETY 1.4: "cltv_expiry_delta toward members grows by D"). Without it the host pays the payee and loses `amt_in` to the payer's timeout, its own money.
    - The outgoing expiry: `h_out ≥ tip + (n(payee) + 1)·A + (B − 1) + M` (`expiry_too_soon`). This is the payee's own L8 at the host's tip, with the payee's M. It is a courtesy check: it spares a payment the payee would fail. Since M ≥ `M_host`, it implies `exit.md` H18, the host's own delta toward the payee at `M_host`, and so that the host's deadline for `ch_out` (PM-13) has not passed;
 8. **the channel limits toward the payee**, which the host (writer) MUST keep so that the payee never has to refuse (`channel.md` 7.3, 7.4): L2, L2a, L3, L4, L6 and L10 as the payee will compute them, and CH-14's host floor (`temporary_channel_failure`).
 
