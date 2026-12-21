@@ -126,6 +126,7 @@ program/diag_cli.c	unlink	diag
 program/diag_cli.c	write	diag
 program/diag_exec.c	clock_gettime	diag
 program/executor.c	fwrite	log
+program/executor.c	mmap	anon_memory
 program/executor.c	read	test-only
 program/journal_standin.c	fdatasync	test-only
 program/journal_standin.c	fsync	test-only
