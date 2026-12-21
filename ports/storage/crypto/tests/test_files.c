@@ -298,6 +298,7 @@ static void helper_answers_before_passphrase(void)
     CHECK(gz_sc_test_set_helper_hold_passphrase(1) == 0);
     /* 64 KiB: this process's test floor accepts it, the helper's release floor does not. */
     unsetenv("GZ_SC_TEST_FLOOR");
+    /* Kills race_answer_needs_pw_sent (the answer read only after the passphrase's send). */
     CHECK_ERR(gz_sc_unlock(&s, PWB(PW), &TP, &u), GZ_SC_PARAMS_REFUSED);
     CHECK(u.vault == NULL);
     uint8_t salt[16] = {0}, pk[32];
@@ -308,6 +309,7 @@ static void helper_answers_before_passphrase(void)
     bad.kdf_ctx = (void *)GZ_SC_BAD_HELPER;
     setenv("GZ_SC_BAD", "early", 1);
     int locked = -1;
+    /* Kills race_key_without_pw (an "ok" taken without the passphrase sent). */
     CHECK_ERR(gz_sc_kdf_helper((void *)GZ_SC_BAD_HELPER, PWB(PW), salt, &TP, pk, &locked), GZ_SC_HELPER_FAILED);
     CHECK(locked == -1);
     {
@@ -317,7 +319,8 @@ static void helper_answers_before_passphrase(void)
     }
     CHECK_ERR(gz_sc_unlock(&bad, PWB(PW), &TP, &u), GZ_SC_HELPER_FAILED);
     unsetenv("GZ_SC_BAD");
-    /* Each of the four helpers above was gone before its passphrase was sent. */
+    /* Each of the four helpers above was gone before its passphrase was sent
+     * (kills race_hold_off and race_hold_not_counted). */
     CHECK(gz_sc_test_set_helper_hold_passphrase(0) == 4);
     /* The passphrase sent at once again: the helper derives as before. */
     CHECK_ERR(gz_sc_unlock(&s, PWB(PW), &TP, &u), GZ_SC_OK);
@@ -544,6 +547,7 @@ static void flow(void)
     uint8_t salt[16] = {0}, pk[32];
     gz_sc_kdf_params_t real = {1, 3, 65536, 1};
     int locked = -1;
+    /* Kills race_key_without_pw (an "ok" taken without the passphrase sent). */
     CHECK_ERR(gz_sc_kdf_helper((void *)GZ_SC_HELPER, PWB(PW), salt, &real, pk, &locked), GZ_SC_OK);
     CHECK(locked == 0 || locked == 1);
     uint8_t pk_in[32];
