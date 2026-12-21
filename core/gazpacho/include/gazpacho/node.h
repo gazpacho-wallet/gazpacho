@@ -608,6 +608,16 @@ gz_status_t gz_node_version_scan(gz_node_t *node, const gz_storage_reader_t *sto
 int gz_node_version_mismatch(const gz_node_t *node, uint32_t *type, uint64_t *field, uint64_t *found_tag,
                              uint64_t *found_size, uint64_t *want_tag, uint64_t *want_size);
 
+/* Whether a channel record (0x0005xxxx) is this build's to read field by
+ * field, reading only: 1 when its stream is well formed and every even field
+ * in it is one this build knows ("it's OK to be odd", spec/journal.md 9.5;
+ * D-jstep1-16); 0 otherwise, with *unknown (if not NULL) the first unknown
+ * even field, or 0 for a malformed stream. The snapshot's layout is not
+ * judged here. For the locked watcher's journal read on a version_mismatch
+ * (program/lwatch.c), which must not read a record another version needs
+ * read whole. */
+int gz_node_chan_fields_known(const gz_record_t *rec, uint64_t *unknown);
+
 /* test_layout_skew (test builds only): the build a test pretends to be. */
 #define GZ_TEST_SKEW_TAG 1u           /* the layout tag with its lowest bit flipped */
 #define GZ_TEST_SKEW_SMALLER 2u       /* the struct 8 bytes smaller */

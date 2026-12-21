@@ -54,4 +54,47 @@ js-whole-writes-secret	core/node/chanpart.c	    if (st == GZ_OK && o && (flags &
 # js-scan-off: no read-only pass: the start's own GZ_ERR_VERSION still stops it, after the penalty file, its record and the bundle are written: program_b10_restart step 5 (the watch files and the key store unchanged)
 js-scan-off	program/executor.c	    if (gz_node_version_scan(ex->node, &rd) == GZ_ERR_VERSION) {	    if (0) {
 # js-no-watcher: no locked watcher on a mismatch: program_b10_restart step 5 (lwatch-deadlines, status unlock_by)
-js-no-watcher	program/executor.c	        (void)gzp_lwatch_start(ex->lw, ex->pf, ex->chain, ex->opt->test_commands);\n        if (ex->api) {\n            ex->api->lw_runs = ex->lw->status_runs;	        if (ex->api) {\n            ex->api->lw_runs = ex->lw->status_runs;	2
+js-no-watcher	program/executor.c	        (void)gzp_lwatch_start_journal(ex->lw, ex->pf, ex->chain, ex->opt->test_commands);\n        if (ex->api) {\n            ex->api->lw_runs = ex->lw->status_runs;	        if (ex->api) {\n            ex->api->lw_runs = ex->lw->status_runs;
+# --- the locked watcher in release builds on a version mismatch (follow-up of #315: reviews A and B, re-check 1,
+# D-rev315a-3, L-R2, L7, L8, L-R1): a member with no key store watches its journal's penalties; the unlock refused
+# tests: ^program_version_watch$
+# jw-no-journal-watch: the watcher started as at a lock, from the (absent) penalty file: A and B (no_key_store, exits at once)
+jw-no-journal-watch	program/executor.c	(void)gzp_lwatch_start_journal(ex->lw,	(void)gzp_lwatch_start(ex->lw,
+# jw-penalties-not-read: the journal's penalties never read: A and B (no version-penalties line, no watcher)
+jw-penalties-not-read	program/executor.c	    version_penalties(ex);\n    {\n	    if (0) version_penalties(ex);\n    {\n
+# jw-entry-dropped: an S3's entry read and checked but not held: A (entries=0, the breach unanswered)
+jw-entry-dropped	program/lwatch.c	    } else if (add_entry(&J.n_ch, &J.entries, &J_ENTRY) != 0) {\n        why = "no_room";\n    }\n	    }\n
+# jw-missed-uncounted: an S3 whose penalty field does not read passed over silently: B2 (missed=1, penalty_file_short)
+jw-missed-uncounted	program/lwatch.c	    } else if (got < 0) {\n        why = "unreadable";\n	    } else if (got < 0) {\n        return;\n
+# jw-missed-no-reason: a missed entry not said: B2 (reason penalty_file_short, in the log and in status)
+jw-missed-no-reason	program/lwatch.c	        w->reason = J.missed ? "penalty_file_short" : "penalties_only";	        w->reason = "penalties_only";
+# jw-even-field-read: an S3 with an even field this build does not know read field by field (reviews A and B of #319, M1): B4 (entries=3, missed=0)
+jw-even-field-read	program/lwatch.c	    if (!gz_node_chan_fields_known(r, &unknown)) {	    if (0) {
+# jw-penalty-unchecked: penalties held without the penalty file's own checks (#319, M1): B3 (entries=3, missed=0)
+jw-penalty-unchecked	program/lwatch.c	    } else if (gz_chpf_entry_check(&J_ENTRY) != GZ_CHPF_OK) {	    } else if (0) {
+# jw-penalties-only-unsaid: the journal watch reported as fully covered, reason null (#319, L1): B (penalties_only, in the log, status and headline)
+jw-penalties-only-unsaid	program/lwatch.c	        w->reason = J.missed ? "penalty_file_short" : "penalties_only";	        w->reason = J.missed ? "penalty_file_short" : NULL;
+# jw-headline-penalties-only: the penalties_only headline gone, so status reads "nothing needs you" (#319, L1): B (headline)
+jw-headline-penalties-only	ports/api/status.c	    if (f->watching_reason && strcmp(f->watching_reason, "penalties_only") == 0 && !nobody) return "penalties_only";	
+# jw-journal-ignored: the journal's entries begun but the start taking the penalty-file path: A and B (no_key_store)
+jw-journal-ignored	program/lwatch.c	    if (journal) {   /* no penalty file	    if (0) {   /* no penalty file
+# jw-host-reads-journal: a host's mismatch read as a member's: H (version-penalties on a host; the host unchanged)
+jw-host-reads-journal	program/executor.c	    if (ex->opt->role == GZP_ROLE_HOST || !ex->lw ||	    if (!ex->lw ||
+# jw-unlock-answer-lost: the refusal's op kept, so pp_done finishes nothing and maps an empty result over the 503: B (200 and a session)
+jw-unlock-answer-lost	program/api.c	        u->op = 0;\n        job->result = GZ_API_PPR_NODE_STOPPED;	        job->result = GZ_API_PPR_NODE_STOPPED;
+# jw-unlock-taken: no refusal at all: B (the unlock answered 200)
+jw-unlock-taken	program/api.c	    if (u->op == GZP_UNLOCK_OP_UNLOCK && a->stopped_reason) {	    if (0) {
+# tests: ^program_b10_restart$
+# jw-journal-with-store: a member WITH a key store reading the journal's penalties instead of its file: step 5 (source=penalty_file)
+jw-journal-with-store	program/executor.c	 || !ex->pf || ex->pf->state != GZP_PF_OFF) return;	 || !ex->pf) return;
+# jw-headless-deadlines: headless with the bundle's deadline and no penalty: exits at once: step 6 (stays up)
+jw-headless-deadlines	program/executor.c	 || ex->lw->n_deadlines > 0);	);
+# jw-headless-exits: the same with the bundle's factory exits: # survivor below
+jw-headless-exits	program/executor.c	 || ex->lw->n_exits > 0 ||	 ||
+# survivor: jw-headless-exits the same clause as n_deadlines (killed by step 6); a bundle with design-2 factory exits and no penalty entry needs composite's factory fixture with a version skew, not built here (blanks to fill)
+# jw-relock-off: the loop's relock of a wallet found unlocked: # survivor below
+jw-relock-off	program/executor.c	            ex->api->unlock.lock(ex->api->unlock.ctx);\n	
+# survivor: jw-relock-off unreachable while pp_op refuses every unlock (jw-unlock-taken and jw-unlock-answer-lost are killed); kept as a second guard (review A of #315, re-check 1, L7)
+# tests: ^program_journal_sparse$
+# jw-stop-not-version: a stop asked for while the incarnation ends on a mismatch exits 0: step 8 even (its stop lands while the journal's penalties are read)
+jw-stop-not-version	program/executor.c	    if ((rc == GZP_RUN_RESTART || rc == GZP_RUN_STOP) && ex->version_stop	    if (rc == GZP_RUN_RESTART && ex->version_stop

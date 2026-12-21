@@ -1291,7 +1291,8 @@ int main(int argc, char **argv)
         if (r == GZP_RUN_VERSION) {
             /* spec/journal.md 5 (version_mismatch): no restart and no restore; every connection closes, the keys
              * drop as at a lock (the transport key, MSK and the seed: review A of #315, M3), the locked watcher
-             * runs from the penalty file and the bundle, the API answers why, until a stop; the program exits
+             * runs from the penalty file and the bundle, or with no key store from the journal's penalties read
+             * before the keys dropped (penalties only), the API answers why, until a stop; the program exits
              * with its own code. The journal gains nothing more. */
             if (gzp_net_reset(&net) != 0) {
                 rc = GZP_EXIT_FAILED;

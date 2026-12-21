@@ -129,11 +129,12 @@ gz_chpf_err_t gz_chpf_penalty_check(const gz_ch_penalty_signed_t *p)
 }
 
 /* What gz_chw_add will take: one commitment's ladders (gz_ch_ladders_ok),
- * targets 0 and 1 spending the trigger, each penalty's bytes its own. */
-static gz_chpf_err_t entry_ok(const gz_chpf_entry_t *e)
+ * targets 0 and 1 spending the trigger, each penalty's bytes its own
+ * (channel_pfile.h). */
+gz_chpf_err_t gz_chpf_entry_check(const gz_chpf_entry_t *e)
 {
     uint32_t i;
-    if (e->n_pen == 0 || e->n_pen > GZ_CH_MAX_PENALTY || e->pen[0].target != 0) return GZ_CHPF_E_ARG;
+    if (!e || e->n_pen == 0 || e->n_pen > GZ_CH_MAX_PENALTY || e->pen[0].target != 0) return GZ_CHPF_E_ARG;
     if (memcmp(e->pen[0].prev_txid, e->trigger, 32) != 0) return GZ_CHPF_E_ARG;
     for (i = 0; i < e->n_pen; i++)
         if (gz_chpf_penalty_check(&e->pen[i]) != GZ_CHPF_OK) return GZ_CHPF_E_FORMAT;
@@ -171,7 +172,7 @@ gz_chpf_err_t gz_chpf_encode(const gz_chpf_entry_t *e, uint8_t *out, size_t cap,
     gz_chpf_err_t r;
     if (len) *len = 0;
     if (!e || !out || !len) return GZ_CHPF_E_ARG;
-    if ((r = entry_ok(e)) != GZ_CHPF_OK) return r;
+    if ((r = gz_chpf_entry_check(e)) != GZ_CHPF_OK) return r;
     w.b = out;
     w.cap = cap;
     w.at = 0;
@@ -260,7 +261,7 @@ gz_chpf_err_t gz_chpf_decode(const uint8_t *b, size_t len, gz_chpf_entry_t *e)
             memcpy(q->raw, v + PEN_FIXED, q->len);
         }
     }
-    if (k != sizeof order || e->n_pen != count || entry_ok(e) != GZ_CHPF_OK) goto bad;
+    if (k != sizeof order || e->n_pen != count || gz_chpf_entry_check(e) != GZ_CHPF_OK) goto bad;
     return GZ_CHPF_OK;
 bad:
     memset(e, 0, sizeof *e);
