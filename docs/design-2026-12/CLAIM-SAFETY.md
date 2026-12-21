@@ -36,6 +36,9 @@ The owner rejected a trust allowance on 2026-12-17, and asked: "why would we tru
 **What still depends on something, plainly.**
 1. **One honest, running tower** (or the member's own device online once in D blocks after the host's close). The member picks the towers, and a tower run by the host does not count (`watchtower.md` 7.2).
 2. **Small payments.** The host can wait, until E, for a natural fee stretch in which a small payment's whole value does not pay its 152-vB claim. In 2024–2026 a payment of 10,000 sat was exposed in 17% of 30-day factory lives, 50,000 sat in 5.7%, and 100,000 sat in none. Since 2017 the figures are 37%, 7.1% and 2.5% [M, 4.2]. The member counts payments below a floor p_min in `UNPROTECTED_MAX`: by default max(50,000, twice the recent level), or 150,000 without server history (4.6). Under the recommended (b′) most small payments arrive with no own route (9.6). They are held like large ones (1.5), and lost exactly in those stretches.
+
+   > **Superseded in part by NO-REFUSALS (PR #359):** under the owner's no-refusals package the per-incident bound is one payment per channel, not 10,000; see NO-REFUSALS 2.5. Under the package a payment below p_min is no longer counted in `UNPROTECTED_MAX` or refused (C1 is replaced by E_rel, `NO-REFUSALS.md` 2.4). Per `NO-REFUSALS.md` 2.5 (#359, open), that one payment can be up to p_min − 1 below its protection level (49,999 if the owner picks D-norefuse-14 (b)), and up to about 141,993 sat in the floor's miss in any stretch since 2017 (`payment_max_sat` is 200,000), plus the member's own unprotected sends up to `UNPROTECTED_MAX`. Which bound is disclosed waits on the owner's answers in #359 (D-norefuse-14); the text below is kept as written for the merged rules. This banner covers every statement in this document that counts payments below p_min in `UNPROTECTED_MAX` as their bound (1.5, 4.5, 9.1 item 5, the table of 10, 11 item 2); each of those carries a pointer here.
+
 3. **p_min looks backward.** It is set from the last 90 days, so in some lives it is below what that life turns out to need. Under the recommended rule that happened in 1.6% of factory lives since 2017 and 3.0% in 2024–2026 (4.6). In those lives a payment between p_min and the life's floor can be waited out like a small one.
 4. **Time.** A withholding host keeps the payment, and the whole channel balance, out of reach until it closes, at the latest E (1.6): liveness, not money.
 5. **The burn the host chooses.** The host picks the moment, and so the fee the member's claim pays: at worst about 115,000 sat in 2024–2026 and 212,000 since 2017, never more than the payment less 330. Near p_min that is most of the payment: about 75% at the 90-day level p_min was set from, and up to p − 330 in a life worse than its history. The host cannot steal it, but the member does not receive it. Doing it costs the host more than it burns (4.3).
@@ -214,6 +217,9 @@ So the hold covers every payment of at least p_min; every small payment admitted
 - **Bought:** about 9 × R × 10⁶ sat, 0.45 BTC at R = 5 and 1.8 BTC at R = 20. One spike serves every member whose own route opened at the same moment. Those routes do open together: when fees fall to R/2, every withheld small payment with its window left goes at once. That recreates R-H2's correlated trigger below p_min. It pays above about 900 victims of 50,000 sat at R = 5, or 4,500 of 10,000 sat.
 - **Natural:** not modelled with an 8-block margin. 4.1's figures are for W = 144, which included M_spike.
 - **Bounded by:** p < p_min, so every such payment is inside `UNPROTECTED_MAX`; and under (b′) a route is open for about one block after release (9.6), which closes before the grace ends, so for a withheld payment none is taken. Under (b) the route stays open up to about 9 blocks, about 4 of them after the grace, and this risk is real.
+
+  > **Superseded in part by NO-REFUSALS (PR #359):** see the banner in 0 item 2. Under the package a released payment below p_min is no longer refused or counted in `UNPROTECTED_MAX` (L6); it is counted in E_rel and bounded by C2 alone (`NO-REFUSALS.md` 2.4). "Inside `UNPROTECTED_MAX`" here, and "already counted in `UNPROTECTED_MAX`" below, describe the merged rules.
+
 - **Own route against the hold.** The hold's ladder needs a stretch above (p − 330)/152 sat/vB for D/2 = 72 blocks. The own route needs only about 9 blocks above R. Against a spike, natural or bought, the hold is therefore stronger whenever (p − 330)/152 > R, that is p > 330 + 152R: above 1,090 sat at R = 5 and 3,370 at R = 20. The own route is stronger only against the host's choice of moment, because it takes that moment away (4.2: 17% of lives for 10,000 sat in 2024–2026). Kept, with the owner's option to let P-1 take the route only for p ≤ 330 + 152R (D-claimsafe-24). That narrower option is close to dropping the own route: it keeps it only below 1,090 sat at R = 5 (3,370 at R = 20), and under (b′) with the grace no withheld payment takes it anyway.
 
 **What a held small payment waits for, and what it can lose.**
@@ -398,6 +404,8 @@ A mining host recovers its hash share α of any spike, which multiplies the cost
 
 ### 4.5 Caps a member can enforce alone
 
+> **Superseded in part by NO-REFUSALS (PR #359):** see the banner in 0 item 2. Under the package a released payment below p_min is no longer refused or counted in `UNPROTECTED_MAX` (L6); it is counted in E_rel and bounded by C2 alone (`NO-REFUSALS.md` 2.4). C1's row describes the merged rules.
+
 | Cap | What it refuses | Needed under draft 2? |
 |---|---|---|
 | **C1. A small-payment floor** p_min (9.1 item 5); below it a payment counts toward `UNPROTECTED_MAX` (L6) | Beyond the budget: in 2024–2026, payments below about 1,400 sat in a median factory life, 28,000 at the 90th percentile and 77,000 at the worst (4.2; 9.1 item 5 doubles these as a margin) | **Yes** |
@@ -539,7 +547,7 @@ No siphoning: the 2020 attack needed `SIGHASH_SINGLE|ANYONECANPAY` [P Riard 2020
 
 ### 6.4 How many towers, who pays, what is stored, for how long
 
-- **How many.** At least two counting towers of different operators (`watchtower.md` 7.1, 7.2) acknowledge before release. A tower whose key is the host's, or that the person marked as the host's, does not count. The member cannot detect a host behind another name; what rests on its choice of towers is a **tower- or device-dependent residual, disclosed** (11 item 1), bounded to one released payment per channel by C2 (4.5).
+- **How many.** At least two counting towers of different operators (`watchtower.md` 7.1, 7.2) acknowledge before release. A tower whose key is the host's, or that the person marked as the host's, does not count. The member cannot detect a host behind another name; what rests on its choice of towers is a **tower- or device-dependent residual, disclosed** (11 item 1): one released payment per channel (C2, 4.5); its size is open (Q1).
 - **Who pays.**
   - The rung fees come from the payment, as a penalty takes its fee from what it sweeps (`watchtower.md` 10).
   - The blob is one more in the member's existing sessions. Nobody adds a coin.
@@ -616,6 +624,8 @@ No siphoning: the 2020 attack needed `SIGHASH_SINGLE|ANYONECANPAY` [P Riard 2020
   - an awake member's own route, which takes the moment back whenever fees are at or below R/2 and its window is left (5.3; under (b′) rarely, 9.6);
   - a wider D (4.2: 17% to 9.7% for 10,000 sat in 2024–2026).
 
+> **Superseded in part by NO-REFUSALS (PR #359):** see the banner in 0 item 2. "Below p_min: `UNPROTECTED_MAX`" in Draft 3.3's row describes the merged rules, not the package.
+
 | | Payments it can enforce | What is left |
 |---|---|---|
 | Today, R = 0.1, coinless | none against an attacker | everything rests on the host behaving (rescuelimit) |
@@ -670,6 +680,9 @@ The HTLC-success fee uses V_htlc = 219 vB (revcsa L1).
    - L is the highest level the block median held for 72 consecutive blocks over the last 90 days, read from two counted servers' block fee history and taking the maximum.
    - Without two such servers, p_min is 150,000 (4.6).
    - A payment below p_min is not refused: it counts toward L6's `UNPROTECTED_MAX`.
+
+     > **Superseded in part by NO-REFUSALS (PR #359):** see the banner in 0 item 2. Under the package such a payment is counted in E_rel, not in `UNPROTECTED_MAX` (`NO-REFUSALS.md` 2.4); this item describes the merged rules.
+
 6. **The estimate** (revcsa M4, revcsb M3). For each server not run by the host's operator (`exit.md` 4.6, `watchtower.md` 7.2), take the larger of:
    - its 1-block and 2-block fee estimates (`/fee-estimates`);
    - the rate at which its mempool's fee histogram fills one block (`/mempool`).
@@ -892,6 +905,9 @@ Links:
 **Still depends on something:**
 1. **On a tower or the member's own device.** At least one copy of the ladder must be broadcast within D blocks after the host's commitment confirms. That needs one of the member's counting towers to be honest and running, or the member's device to run once in that time. The member chooses whom to rely on. A tower can fail it; it cannot rob it.
 2. **On the market, for small payments only.** Below the floor p_min, a host that waits for a natural fee stretch can keep the payment. These count in `UNPROTECTED_MAX`, as trimmed payments do. Under (b′) almost none of them has an own route (9.6); they are held (1.5), so the host gets no other moment. One taken while open has only 8 blocks of margin, so about 9 blocks above R also take it (1.5). With the drop's grace, a withheld one takes it only under (b) (D-claimsafe-23).
+
+   > **Superseded in part by NO-REFUSALS (PR #359):** see the banner in 0 item 2. Under the package these payments are counted in E_rel, not in `UNPROTECTED_MAX`, and one incident can take one of them per channel, which can exceed 10,000 (`NO-REFUSALS.md` 2.4, 2.5); this item describes the merged rules.
+
 3. **On the fee estimate's servers** (two, not the host's), for p_min and the start rung only. A wrong estimate can expose small payments; it cannot expose large ones.
 4. **On time.** A withholding host keeps a payment, and the whole channel balance, out of reach until it closes, at the latest E, plus the end-date hold if fees are above R (1.6). The money is delayed, not lost.
 4a. **On the burn the host chooses.** A withholding host can make the member's claim pay at the worst 72-block stretch of the remaining life: up to 19,380 sat in a 90th-percentile life of 2024–2026, and 212,496 in the worst since 2017, capped at p − 330. For a payment near p_min that is most of it: about 75% at the level p_min was set from, more in a worse life. The member keeps the rest; the burn goes to miners, not the host. Doing so costs the host more (4.3).
