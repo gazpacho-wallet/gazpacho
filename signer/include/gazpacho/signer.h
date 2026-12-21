@@ -264,6 +264,17 @@ gz_sg_err_t gz_sg_seat_key(gz_signer_t *sg, const uint8_t scope[32], const uint8
  *      240: no signature record, which is the signer's to append   GZ_SG_E_ARG
  *   5. `scope` is a held slot (a member's lobby, or a lobby this host has
  *      open)                                                   GZ_SG_E_SLOT
+ *   6. P-2 (signer-process.md 5.10; S1-A A1a part 2), a member's kinds
+ *      that commit it, decoded and checked against the signer's own state:
+ *      - 22 `ready`: a ready of the slot's lobby naming the slot's own
+ *        factory key (the seat key), with the seat's own binding (BD3:
+ *        TH("gazpacho/bind", scope || factory || contribution) signed by
+ *        the slot's contribution key);
+ *      - 76 `round_ack`: the round is open in this signer with its partial
+ *        signatures made, every one of its own items has a final signature
+ *        the signer verified (gz_sg_round_final; C6), and held_digest is
+ *        the one of those finals                               GZ_SG_E_KIND
+ *      Kinds 70 and 78 are piece A1b's.
  * Every signature draws 32 bytes of aux_rand (GZ_RANDOM_SECRET) from the
  * random port: there is no deterministic mode (decision K20; review B of
  * #71, M2). The signature is verified before it is returned. */
@@ -377,6 +388,13 @@ gz_sg_err_t gz_sg_nonce(gz_signer_t *sg, gz_sg_round_t handle, uint16_t item, ui
  * part 1 (D-s1a1-14); the other operations get it in part 2. */
 gz_sg_err_t gz_sg_partial(gz_signer_t *sg, gz_sg_round_t handle, uint16_t item, const uint8_t (*nonces)[66],
                           uint8_t n, uint8_t psig[32]);
+/* C6 (5.11) for P-2's kind 76: the final signature of item `item`, one of
+ * this party's own in the round, verified under the item's aggregate key
+ * (the signer's own build, tweaked) and its own digest, and kept with the
+ * round. A round_ack is signed only once every own item has one.
+ * GZ_SG_E_ROUND: no such round or own item, or the signature does not
+ * verify (nothing kept). A second, identical final is accepted. */
+gz_sg_err_t gz_sg_round_final(gz_signer_t *sg, gz_sg_round_t handle, uint16_t item, const uint8_t final_sig[64]);
 /* Forget the round and wipe its secret nonces. Its C7/C10 record stays. */
 void gz_sg_round_close(gz_signer_t *sg, gz_sg_round_t handle);
 

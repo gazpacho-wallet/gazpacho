@@ -48,41 +48,50 @@ static void test_fire(gz_signer_t *sg, int at)
 #define SG_TEST_FIRE(sg, at) ((void)0)
 #endif
 
-/* ---- the C5 plausibility ceiling's checkpoints (5.11 C5; D-s1a1-4, fix round 1 of #316) ----
- * The ceiling is a block compiled into the signer, (height, time), plus at most one block per `secs`
- * seconds of the signer's clock since that time; before that time, the checkpoint's height. A false tip
- * above it is refused, so it cannot raise the floor past what the chain can have reached.
+/* ---- the C5 plausibility ceiling's checkpoints (5.11 C5; D-s1a1-4, fix round 1 of #316; D-s1a1b-1) ----
+ * The ceiling is a block compiled into the signer, (height, time), plus a fixed margin, plus at most one
+ * block per `secs` seconds of the signer's clock since that time (none before it). A false tip above it is
+ * refused. Because design 2's upper bound on E (record 24's END_HIGH) and INTERIM's expected end are
+ * counted from the tip, a false tip under the ceiling still moves the bound on E by up to
+ * (ceiling - real tip) (review B of #316, RC1-M1). So the rate is near the honest one, and the ceiling
+ * expires: once the clock is more than `max_age` seconds past the checkpoint, every creation round is
+ * refused until a release refreshes it (fail closed as the checkpoint ages, never looser).
  * - Signet: block 330,000 (2026-11-10). Signet's blocks come from its signers, regularly: 300,000 to
- *   330,000 took 601 seconds a block. One block per 150 seconds (four times that rate) leaves an honest
- *   tip far below the ceiling: about 22,700 blocks of room on 2026-12-18, against about 5,700 real ones.
- * - Testnet4: block 160,000 (2026-11-10); 150,000 to 160,000 took 635 seconds a block. BIP 94 keeps it
- *   from testnet3's block storms, but its 20-minute rule still lets bursts through: one block a minute.
- * - Testnet3: its genesis at one block a minute. Its block storms have taken it to about 5.4 million
- *   blocks, near one every 92 seconds over its life, so no tighter rate is honest; it is retired.
- * Regtest has no ceiling. A later checkpoint only tightens it (S1-14 brings proven headers). */
+ *   330,000 took 601 seconds a block. One block per 540 seconds plus 1,008 blocks (a week) of margin:
+ *   on 2026-12-18 the ceiling is 337,314 against a real tip of about 335,700 (room about 1,600 blocks),
+ *   and at the age limit, 180 days on, about 3,900 blocks (27 days of signet) above the honest chain.
+ * - Testnet4: block 160,000 (2026-11-10); 150,000 to 160,000 took 635 seconds a block, but its 20-minute
+ *   rule lets bursts through: one block per 300 seconds plus 2,016 blocks of margin, 180 days.
+ * - Testnet3: no checkpoint. Its block storms (about 5.4 million blocks, near one every 92 seconds over
+ *   its life) leave no honest bound, so a member's creation round there is refused (it is retired).
+ * Regtest has no ceiling. A later checkpoint only tightens it (S1-14 brings proven headers). In library
+ * mode the clock is the program's (cfg.clock) until the signer runs as its own process (A3a). */
 typedef struct {
     uint32_t height;
     uint64_t time;
-    uint32_t secs;
+    uint32_t secs, margin;
+    uint64_t max_age;
 } sg_checkpoint_t;
+
+#define SG_CP_MAX_AGE (180ull * 86400ull)
 
 int sg_tip_ceiling(const gz_signer_t *sg, uint32_t *ceiling, int *none)
 {
-    static const sg_checkpoint_t signet = {330000u, 1794172626u, 150u}, testnet4 = {160000u, 1794198924u, 60u},
-                                 testnet3 = {0u, 1296688602u, 60u};
+    static const sg_checkpoint_t signet = {330000u, 1794172626u, 540u, 1008u, SG_CP_MAX_AGE},
+                                 testnet4 = {160000u, 1794198924u, 300u, 2016u, SG_CP_MAX_AGE};
     const sg_checkpoint_t *cp;
     uint64_t now, c;
     *none = 0;
     switch (sg->cfg.network) {
     case GZW_NET_REGTEST: *none = 1; return 1;
-    case GZW_NET_TESTNET: cp = &testnet3; break;
     case GZW_NET_TESTNET4: cp = &testnet4; break;
     case GZW_NET_SIGNET: cp = &signet; break;
-    default: return 0;
+    default: return 0;                     /* testnet3 (no honest bound) and anything else: refused */
     }
     if (!sg->cfg.clock.now_ms) return 0;   /* no clock, no ceiling: fail closed */
     now = sg->cfg.clock.now_ms(sg->cfg.clock.ctx) / 1000u;
-    c = cp->height + (now <= cp->time ? 0u : (now - cp->time) / cp->secs);
+    if (now > cp->time && now - cp->time > cp->max_age) return 0;   /* expired: a release must refresh it */
+    c = (uint64_t)cp->height + cp->margin + (now <= cp->time ? 0u : (now - cp->time) / cp->secs);
     *ceiling = c > 0xffffffffu ? 0xffffffffu : (uint32_t)c;
     return 1;
 }
@@ -682,6 +691,63 @@ gz_sg_err_t gz_sg_partial(gz_signer_t *sg, gz_sg_round_t handle, uint16_t item, 
     if (e == GZ_SG_OK && sg->illegal_flag) e = GZ_SG_E_INTERNAL;         /* row 170 (c): even if every call said yes */
     if (e != GZ_SG_OK) memset(psig, 0, 32);
     return e;
+}
+
+/* ---- C6 and P-2 kind 76: the finals, then the ack (5.11 C6; 5.10 P-2) ---- */
+
+gz_sg_err_t gz_sg_round_final(gz_signer_t *sg, gz_sg_round_t handle, uint16_t item, const uint8_t final_sig[64])
+{
+    sg_round_t *r;
+    sg_ritem_t *x;
+    secp256k1_pubkey pk;
+    secp256k1_xonly_pubkey xk;
+    if (!sg_live(sg) || !final_sig) return GZ_SG_E_ARG;
+    if (!(r = round_of(sg, handle)) || !(x = item_of(sg, r, item))) return GZ_SG_E_ROUND;
+    /* the item's output key from the signer's own tweaked key aggregation, and its own digest */
+    if (!secp256k1_musig_pubkey_get(sg->cfg.secp, &pk, &x->cache) ||
+        !secp256k1_xonly_pubkey_from_pubkey(sg->cfg.secp, &xk, NULL, &pk) ||
+        !secp256k1_schnorrsig_verify(sg->cfg.secp, final_sig, x->digest, 32, &xk))
+        return GZ_SG_E_ROUND;
+    memcpy(x->final_sig, final_sig, 64);
+    x->have_final = 1;
+    return GZ_SG_OK;
+}
+
+/* The largest round_ack the signer signs: its two records (messages.md 7.8) with room for odd ones. */
+#define SG_ACK_MAX 256u
+
+int sg_ack_ok(const gz_signer_t *sg, const uint8_t scope[32], const uint8_t *records, size_t len)
+{
+    uint8_t buf[SG_ACK_MAX + 66], held[32], b4[4];
+    gz_rmsg_small_t m;
+    gz_sign_sha256_t h;
+    const sg_round_t *r = NULL;
+    uint32_t k;
+    size_t i;
+    /* the engine's own decoder needs record 240, which the signer appends after signing: a zero stand-in */
+    if ((!records && len) || len > SG_ACK_MAX) return 0;
+    if (len) memcpy(buf, records, len);
+    buf[len] = 0xf0;
+    buf[len + 1] = 64;
+    memset(buf + len + 2, 0, 64);
+    if (gz_rmsg_ack_decode(buf, len + 66, &m) != GZ_RMSG_OK || !m.round_id || !m.held_digest) return 0;
+    for (i = 0; i < GZ_SG_ROUNDS && !r; i++)
+        if (sg->rounds[i].used && memcmp(sg->rounds[i].round_id, m.round_id, 32) == 0 &&
+            memcmp(sg->rounds[i].slot.scope, scope, 32) == 0)
+            r = &sg->rounds[i];
+    if (!r || !r->recorded || r->n == 0) return 0;          /* a round whose partials this signer made */
+    /* C6: every own final held and verified; held_digest over its own items in index order (keep_round
+     * keeps them so), TH("gazpacho/held", u32 index || final ...) as gz_rmsg_held_hash */
+    gz_sign_tagged_init(&h, "gazpacho/held");
+    for (k = 0; k < r->n; k++) {
+        const sg_ritem_t *x = &sg->ritems[r->first + k];
+        if (!x->have_final) return 0;
+        put32be(b4, x->index);
+        gz_sign_sha256_write(&h, b4, 4);
+        gz_sign_sha256_write(&h, x->final_sig, 64);
+    }
+    gz_sign_sha256_done(&h, held);
+    return memcmp(held, m.held_digest, 32) == 0;
 }
 
 void gz_sg_round_close(gz_signer_t *sg, gz_sg_round_t handle)

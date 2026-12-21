@@ -443,6 +443,12 @@ gz_sg_err_t gz_sg_sign_envelope(gz_signer_t *sg, gz_sg_key_t key, const uint8_t 
     /* 5. a held slot */
     s = find(sg, scope);
     if (!s) return GZ_SG_E_SLOT;
+    /* 6. P-2 (signer-process.md 5.10; A1a part 2): a member's kinds that commit it are decoded and checked
+     * against the signer's own state before anything is signed. Kinds 70 and 78 are piece A1b's. */
+    if (sg->cfg.role == GZ_SG_ROLE_MEMBER) {
+        if (kind == GZ_KIND_READY && !sg_ready_ok(sg, s, records, len)) return GZ_SG_E_KIND;
+        if (kind == GZ_KIND_ROUND_ACK && !sg_ack_ok(sg, scope, records, len)) return GZ_SG_E_KIND;
+    }
 
     gz_rmsg_hash(kind, scope, records, len, h);
     if (sg->cfg.role == GZ_SG_ROLE_HOST) {
@@ -450,7 +456,7 @@ gz_sg_err_t gz_sg_sign_envelope(gz_signer_t *sg, gz_sg_key_t key, const uint8_t 
         e = sign32(sg, &sg->host_kp, sg->host_xonly, h, sig);
     } else {
         e = sign32(sg, &s->contribution_kp, s->contribution_xonly, h, sig);
-        /* P-2, kind 22 (A1a part 1): what the member's ready commits it to, for round_open's C8a */
+        /* P-2, kind 22: what the member's ready commits it to, for round_open's C8a */
         if (e == GZ_SG_OK && kind == GZ_KIND_READY) sg_ready_record(s, records, len);
     }
     return e;

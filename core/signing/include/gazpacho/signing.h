@@ -260,7 +260,10 @@
  *   exposure_archived: 2 the lobby 32, 4 the round ids it archives, 32 each (1 to GZ_SIGN_ARCHIVE_MAX)
  * The host keeps no per-member round_tier_result bytes: it signs them
  * deterministically (BIP 340 with zero aux_rand) from the finals it saves, so
- * a resend is the same bytes. */
+ * a resend is the same bytes. On the signer port (below) the signer signs
+ * with aux_rand of its own (no deterministic mode, K20): a resend is the same
+ * records under another valid signature, which a member that already took
+ * that tier's result ignores (D-s1a1b-9). */
 /* Purposes this engine runs (messages.md 7.2 record 6; PROTOCOL.md 10.5). */
 #define GZ_SIGN_PURPOSE_CREATION 1u
 #define GZ_SIGN_PURPOSE_CLOSE    4u
@@ -296,8 +299,9 @@ enum {
     GZ_SIGN_WHY_STALE_EPOCH,        /* member: the seat's epoch was replaced by a restore (BD2): Abandoned */
     GZ_SIGN_WHY_D2_ORDER,           /* member, design 2 (G2): the host released final signatures before this member's
                                      * commitment 0 was stored (exit.md 3.3): no ack, Abandoned at the deadline */
-    GZ_SIGN_WHY_D2_NOT_HELD         /* member, design 2 (G2): not every payout of its path, its distribution and its leaf
+    GZ_SIGN_WHY_D2_NOT_HELD,        /* member, design 2 (G2): not every payout of its path, its distribution and its leaf
                                      * transaction held, journaled and in the bundle: no ack */
+    GZ_SIGN_WHY_SIGNER              /* the signer port refused to open the round (its own checks): reason 1 */
 };
 /* The messages.md 7.9 reason a party sends for `why` (`built` is the
  * builder's own reason, used for GZ_SIGN_WHY_BUILD). */
@@ -437,6 +441,51 @@ typedef struct {
 
 typedef struct gz_sign_round gz_sign_round_t;
 
+/* THE SIGNER PORT (docs/notes/signer-process.md 11.1; S1-A A1a part 2,
+ * D-s1a1b-7). Built on tentative owner decisions (2026-12-07); to be
+ * compared with the owner's final answers.
+ *
+ * With the port set (gz_sign_config_t.signer, every hook), the engine holds
+ * no secret at all: it never calls the key hook, makes no nonce, partial
+ * signature or BIP 340 signature itself, and takes nothing but public keys
+ * and finished signatures from the port. The signer behind it (signer/,
+ * gz_sg_round_open and its operations) checks each round itself before it
+ * makes anything for it, so a round the signer refuses is refused whatever
+ * the engine and its builder said. Every hook returns 1 for done, 0 for
+ * refused or none (outputs zeroed).
+ *   pubs      this party's contribution key (the host's long-term key) under
+ *             `scope`, and, when `factory` is not NULL, its factory key for
+ *             the round's frozen terms `terms_digest` (32; may be NULL when
+ *             only the contribution key is asked for).
+ *   sign_msg  record 240 of an envelope (kind, scope, records: messages.md
+ *             4.3) by the contribution key or the host key; the signer
+ *             computes the hash itself.
+ *   open      the round r as the engine holds it (its definition, id and
+ *             proposal bytes, r->proposal): the signer checks it and gives a
+ *             handle, never 0. Opened before this party's first nonce.
+ *   nonce     item `item`'s public nonce and its attestation (messages.md
+ *             7.3), one per item ever.
+ *   partial   item `item`'s partial signature with its signers' public
+ *             nonces in the item's signer order.
+ *   final     a final signature of one of this party's items, for C6
+ *             (the signer signs a member's round_ack only once it holds
+ *             every one).
+ *   close     the round leaves the engine's memory or fails: the signer
+ *             forgets it and wipes its secret nonces. */
+typedef struct {
+    int (*pubs)(void *ctx, const uint8_t scope[32], const uint8_t *terms_digest, uint8_t contribution[33],
+                uint8_t *factory);
+    int (*sign_msg)(void *ctx, const uint8_t scope[32], uint16_t kind, const uint8_t *records, size_t len,
+                    uint8_t sig[64]);
+    int (*open)(void *ctx, const gz_sign_round_t *r, uint32_t *handle);
+    int (*nonce)(void *ctx, uint32_t handle, uint16_t item, uint8_t pubnonce[66], uint8_t attest[64]);
+    int (*partial)(void *ctx, uint32_t handle, uint16_t item, const uint8_t (*nonces)[66], uint8_t n,
+                   uint8_t psig[32]);
+    int (*final)(void *ctx, uint32_t handle, uint16_t item, const uint8_t sig[64]);
+    void (*close)(void *ctx, uint32_t handle);
+    void *ctx;
+} gz_sign_signer_t;
+
 /* The round that made an exposure record, and its state when it left memory
  * (GZ_SIGN_ROUND_FREE while it is held): C10 and gz_sign_resolve reach a
  * round through it after the round has left the slots (review A, F3). One
@@ -499,6 +548,34 @@ typedef struct {
      * as soon as the operation is done. */
     int (*keys)(void *ctx, const uint8_t scope[32], const uint8_t *terms_digest, secp256k1_keypair *factory,
                 secp256k1_keypair *contribution);
+    /* THE SIGNER PORT (above). Set (every hook): the engine signs through it
+     * alone and never calls `keys`, which may then be NULL. Unset (all NULL):
+     * the key hook (tests and embeddings without a signer). A port with some
+     * hooks only is refused by gz_sign_init. */
+    gz_sign_signer_t signer;
+    /* INTERIM until A1b (D-s1a1b-13, the coordinator's ruling): 1, with the
+     * whole port AND the key hook set, routes by round purpose. A creation
+     * round (purpose 1) signs through the port alone; a cooperative-close
+     * round (purpose 4), which the signer refuses until A1b, signs through
+     * the key hook alone, every envelope of it included, as before the port.
+     * A message of no known round (a member's refusal of a proposal that
+     * does not decode) goes the creation way. 0: no routing (the port alone,
+     * or the key hook alone). Refused by gz_sign_init without both. A1b moves
+     * the close to the signer and removes this and the key hook. */
+    uint8_t close_on_keys;
+    /* INTERIM until A4 (D-s1a1b-19): 1, with close_on_keys, signs on the
+     * key hook the round_ack of a creation round read back from the journal
+     * at a start after its partials went out (gz_sign_round_t.sg_rebuilt),
+     * and whose partials no signer round of this life made. Never a round
+     * of the running engine's: its signer round stays open while it may be
+     * acked (review of #329, H1). The signer keeps its rounds in memory only and
+     * signs an ack only for a round whose partials it made (C6), so such a
+     * member could never ack and the factory would wait on it (Slice 1
+     * blocker C1). Its finals are verified by the engine as before; nothing
+     * else of the round moves. 0: such an ack waits (D-s1a1b-5). Refused by
+     * gz_sign_init without close_on_keys. A4 gives the signer its own record
+     * and removes this. */
+    uint8_t rebuilt_ack_on_keys;
     /* Member, before every round_ack it would make (gz_tree_may_ack): 1 to
      * ack, with its tip in *ack_tip and its own leaf depth in *depth, the one
      * the ack was judged with (both saved with the ack, in round_completed;
@@ -631,6 +708,11 @@ struct gz_sign_round {
     uint8_t retry_told;             /* member: that outcome was Retry, so an ack after it still tells Funding
                                        (a round taken up again after a bad result, the step timeout or the
                                        host's abort in Signed); memory only, as `reported` */
+    uint32_t sg_handle;             /* the signer port's round (0: none open); memory only */
+    uint8_t sg_partial;             /* that round made a partial of this party's; memory only */
+    uint8_t sg_rebuilt;             /* read back from the journal at a start with partials of this party's out
+                                       (round_partial_sigs): only such a round's ack may go to the key hook
+                                       (rebuilt_ack_on_keys); memory only */
 };
 
 /* Host: a round that left the full slots, compactly (GZ_SIGN_MAX_KEPT): what
@@ -715,11 +797,13 @@ typedef struct {
     secp256k1_pubkey work_fpk;
     uint8_t work_fkey[33], work_ckey[33];
     int keys_held;                  /* what the work area holds now (signing.c) */
+    uint8_t keys_port;              /* the keys held came from the signer port (1) or the key hook (0) */
     /* Member: a round was acked whose Funding REPORT_ONCE swallowed (its lobby cancelled with no Retry
      * told). Memory only; the embedding clears it when it has seen it (the node arms its pass to follow
      * the acked factory). */
     uint8_t acked_unreported;
     int no_key;                     /* the last message could not be signed: it is not sent */
+    uint8_t port_refused;           /* the signer port refused the nonce or partial asked last (memory only) */
     /* A received message as its whole envelope (header, then the records). */
     uint8_t work_env[GZ_SIGN_MAX_MSG];
     /* The load (gz_sign_load): a round_proposal waits here for the
