@@ -440,6 +440,11 @@ if(Python3_Interpreter_FOUND)
   # Three worlds in one case (a kill at each step), about 15 minutes: out of CI's per-PR runs (-LE slow);
   # the nightly deep checks run every hostile case (ctest -L hostile, .github/workflows/deep-checks.yml).
   set_tests_properties(hostile_crash PROPERTIES LABELS "hostile;slow")
+  # The regtest fee-market driver (tests/hostile/feemarket.py): its own node with compressed blocks; a stretch
+  # at 5 sat/vB holds a 2 sat/vB probe out of every block, takes an 8 sat/vB one at once, every block full.
+  add_test(NAME hostile_feemarket
+    COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/feemarket.py selftest - ${CMAKE_CURRENT_BINARY_DIR}/hostile_feemarket)
+  set_tests_properties(hostile_feemarket PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77 LABELS "hostile")
   # B17, Slice 1 blocker C1: with partial signatures out, a leave is refused and a pause holds;
   # the host can still fund the factory.
   add_test(NAME program_partials_hold
