@@ -106,6 +106,10 @@ expect("approval: withdrawn, then success again: approved, in any listing order"
 expect("approval: set by a workflow's token (github-actions[bot]): not approved",
        not ok([status(1, login="github-actions[bot]", kind="Bot")]))
 expect("approval: set by an app: not approved", not ok([status(1, login="some-app[bot]", kind="Bot")]))
+expect("approval: a creator of type Bot, whatever its login: not approved", not ok([status(1, login="app", kind="Bot")]))
+expect("approval: a login ending [bot], whatever its type: not approved",
+       not ok([status(1, login="x[bot]", kind="User")]))
+expect("approval: no creator: not approved", not ok([{"id": 1, "state": "success", "context": CONTEXT}]))
 expect("approval: a later bot success does not replace a person's failure",
        not ok([status(1), status(2, "failure"), status(3, login="github-actions[bot]", kind="Bot")]))
 expect("approval: the label alone (no status) is not an approval",
