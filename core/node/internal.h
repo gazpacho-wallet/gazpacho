@@ -529,6 +529,7 @@ typedef struct {
     uint8_t chan_pad[0x30000];
     chp_t chan;                     /* the channel part (chanpart.c) */
     sg_d2_t d2;                     /* B9-2: the design-2 round's work space (signslot.c, zbgate.c) */
+    gz_rmsg_propose_t open_prop;    /* the round signer's open: a round's proposal, read again (signslot.c) */
     /* SL2-B6c: the channels' penalty files, one per slot of chan.ch, apart from chp_t so that the
      * channel part's own fields stay below 0x900000 as the ladder profile's larger files grow; each
      * reached through its slot's pointer, so no constant offset into them reaches the code */
@@ -539,7 +540,7 @@ typedef struct {
  * the sanitized build in CI (node_isolation, node_test_isolation, signing_isolation). */
 #define SG_MEM_OFFSET_OK(m) (offsetof(sg_mem_t, m) < 0x900000u || offsetof(sg_mem_t, m) > 0xa00000u)
 _Static_assert(SG_MEM_OFFSET_OK(fund) && SG_MEM_OFFSET_OK(tree) && SG_MEM_OFFSET_OK(imp) && SG_MEM_OFFSET_OK(sign) &&
-               SG_MEM_OFFSET_OK(chan) && SG_MEM_OFFSET_OK(d2) && SG_MEM_OFFSET_OK(files),
+               SG_MEM_OFFSET_OK(chan) && SG_MEM_OFFSET_OK(d2) && SG_MEM_OFFSET_OK(open_prop) && SG_MEM_OFFSET_OK(files),
                "no member of sg_mem_t at an offset whose negation reads as the vsyscall page (isolation check)");
 
 typedef struct {
