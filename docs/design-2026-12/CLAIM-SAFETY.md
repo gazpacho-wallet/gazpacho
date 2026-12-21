@@ -898,6 +898,8 @@ Links:
 5. **On miners** not censoring a claim that pays up to the payment's value for D/2 blocks. Lightning assumes the same.
 6. **On the tree being advanceless.** Stage 2's timed states need their own study.
 
+**The same problem in plain Lightning** (cross-reference, 2026-12-21). A two-party Lightning receiver faces the same small-payment problem: a released but unsettled HTLC must be claimed on chain before its expiry at its own fee, and a trimmed HTLC has no output at all. Deployed implementations bound it with dust-exposure limits (Core Lightning and Eclair 50,000 sat, LND 500,000 sat of fees, LDK 10,000 × its maximum fee estimate in sat/kw), with anchors for a wallet that holds a coin, and with mitigations against replacement cycling that LDK calls not robust. `docs/KNOWLEDGE-BASE.md` 9a gives each fact with its primary source, and what is worse and better here; this section's list below is unchanged.
+
 **Compared with an ordinary Lightning channel:**
 - **With a coin:** about equal against theft above the life's floor, and better in one way: no coin. The D-block window is not an extra: a Lightning receiver with a coin is also uncontested until h. D only stops the host from shortening the window.
   - Worse: the host, not the expiry, picks when the window opens, so small payments face the worst stretch of the life, and any payment's claim can be made to burn up to p − 330. A Lightning receiver's claim can also spend up to p (Core Lightning, Eclair) or p/2 (LND), but in a window the payer fixed.
