@@ -1638,6 +1638,242 @@ static void test_step_and_outbid(void)
     }
 }
 
+/* fix round 4 (review A M1 and L1, review B M-e and L-f): an occupant cannot
+ * hide. Agreed on the output (any txid), excused only when EVERY agreeing
+ * server's figures (package and the child's own rate) are replaced by the
+ * signed held child, never a reason to raise by itself, and the stuck clock
+ * runs on the output, so a rotating occupant is one continuing conflict. */
+static void occ(gz_xso_obs_t *o, int s, uint8_t tag, uint64_t fee, uint32_t vsize)
+{
+    conflict(o, s, GZ_XSO_CONTEST_OCCUPANT, tag, fee, vsize);
+}
+
+static void test_occupant_cannot_hide(void)
+{
+    gz_xso_state_t st;
+    gz_xso_obs_t o;
+    gz_xso_decision_t d;
+    gz_xso_preview_t pv;
+    gz_xso_limits_t no = lim_of(GZ_XSO_NORMAL);
+    int holds, alerts, children, resolved;
+    uint32_t k, tp;
+    /* (a) review A's probe P4: held 2,337; at r = 30 a real pin of 4,000 on
+     * 235 vB (Y 4,222). Server 1 lies (100 sat); the txid alternates, and on
+     * some tips the two servers name different txids. A hold at the first tip,
+     * exactly one alert, never a child in 28 tips.
+     * Kills xso4-outbid-second */
+    fresh(&st, &CP);
+    obs_calm(&o, 300001, 10000);
+    step(&no, &st, &o, &d);
+    CHECK(d.action == GZ_XSO_ACT_CHILD && d.fee == 2337);
+    holds = alerts = children = 0;
+    for (k = 0; k < 28; k++) {
+        obs_calm(&o, 300002 + k, 30000);
+        o.fee_cap = 20000;
+        occ(&o, 0, (uint8_t)(0x40 + (k & 1)), 4000, 235);
+        occ(&o, 1, (uint8_t)((k & 2) ? 0x50 : 0x40 + (k & 1)), 100, 235);
+        step(&no, &st, &o, &d);
+        if (k == 0) CHECK(st.live && n_ev(&d, GZ_XSO_EV_HOLD) == 1 && n_alerts(&d) == 1);
+        holds += n_ev(&d, GZ_XSO_EV_HOLD);
+        alerts += n_alerts(&d);
+        children += d.action == GZ_XSO_ACT_CHILD;
+        CHECK(st.live && d.action == GZ_XSO_ACT_RESEND && d.fee == 2337);
+    }
+    CHECK(holds == 1 && alerts == 1 && children == 0 && st.h == 2337);
+    /* the same with server 0 the liar */
+    fresh(&st, &CP);
+    obs_calm(&o, 300001, 10000);
+    step(&no, &st, &o, &d);
+    obs_calm(&o, 300002, 30000);
+    occ(&o, 0, 0x40, 100, 235);
+    occ(&o, 1, 0x40, 4000, 235);
+    step(&no, &st, &o, &d);
+    CHECK(st.live && n_ev(&d, GZ_XSO_EV_HOLD) == 1 && d.action == GZ_XSO_ACT_RESEND);
+
+    /* (b) review B M-e 1: a 65-vB child on the anchor at 25 sat/vB of its own
+     * (1,625), its package 1,638 on 189 vB (8.7 sat/vB, below r = 10). Its
+     * package figures ask only 2,024, below the held 2,337, but the held child
+     * (21.05 sat/vB of its own) cannot evict it: a hold at once, and the
+     * person's Y is 2,776, the least child whose own rate beats 25 sat/vB.
+     * Kills xso4-own-rate-ignored xso4-own-rate-equal xso4-own-rate-gross */
+    fresh(&st, &CP);
+    obs_calm(&o, 300001, 10000);
+    step(&no, &st, &o, &d);
+    obs_calm(&o, 300002, 10000);
+    occ(&o, 0, 0x51, 1638, 189);
+    occ(&o, 1, 0x51, 1638, 189);
+    step(&no, &st, &o, &d);
+    CHECK(st.live && n_ev(&d, GZ_XSO_EV_HOLD) == 1 && n_alerts(&d) == 1);
+    CHECK(gz_xso_preview(&P, &st, &o, &pv) == GZ_XSO_OK && pv.has_y && !pv.covered && pv.y == 2776);
+    /* control: the same child at 20 sat/vB of its own (1,300): the held child
+     * evicts it; no hold at once, nothing new, the held child pushed */
+    fresh(&st, &CP);
+    obs_calm(&o, 300001, 10000);
+    step(&no, &st, &o, &d);
+    obs_calm(&o, 300002, 10000);
+    occ(&o, 0, 0x52, 1313, 189);
+    occ(&o, 1, 0x52, 1313, 189);
+    step(&no, &st, &o, &d);
+    CHECK(!st.live && d.n_ev == 0 && d.action == GZ_XSO_ACT_RESEND && d.fee == 2337);
+
+    /* (c) review B's 33-block probe: Normal holds 10,000 (90.1 sat/vB of its
+     * own); at r = 50 an occupant child on the anchor climbs 91 to 123 sat/vB
+     * of its own, a new txid each block, its package below r. One hold at the
+     * first block, one alert, no child. */
+    fresh(&st, &CP);
+    obs_calm(&o, 300001, 60000);
+    o.fee_cap = 20000;
+    step(&no, &st, &o, &d);
+    CHECK(d.action == GZ_XSO_ACT_CHILD && d.fee == 10000);
+    holds = alerts = children = 0;
+    for (k = 0; k < 33; k++) {
+        uint64_t own = (91u + k) * 65u;
+        obs_calm(&o, 300002 + k, 50000);
+        o.fee_cap = 20000;
+        occ(&o, 0, (uint8_t)(0x80 + k), own + 13, 189);
+        occ(&o, 1, (uint8_t)(0x80 + k), own + 13, 189);
+        step(&no, &st, &o, &d);
+        if (k == 0) CHECK(st.live && n_ev(&d, GZ_XSO_EV_HOLD) == 1);
+        holds += n_ev(&d, GZ_XSO_EV_HOLD);
+        alerts += n_alerts(&d);
+        children += d.action == GZ_XSO_ACT_CHILD;
+    }
+    CHECK(st.live && holds == 1 && alerts == 1 && children == 0 && st.h == 10000);
+
+    /* (d) review B's probe E: an occupant the held child does replace (1,000 on
+     * 235 vB), a new txid every block. The clock runs on the output: a hold
+     * two blocks on, never a child; its end only once the output is clear for
+     * two blocks. Kills xso4-stuck-restarts xso3-outbid-falls-to-none */
+    fresh(&st, &CP);
+    obs_calm(&o, 300001, 10000);
+    step(&no, &st, &o, &d);
+    holds = alerts = children = resolved = 0;
+    for (tp = 300002; tp <= 300040; tp++) {
+        obs_calm(&o, tp, tp < 300020 ? 10000 : 30000);
+        o.fee_cap = 20000;
+        occ(&o, 0, (uint8_t)tp, 1000, 235);
+        occ(&o, 1, (uint8_t)tp, 1000, 235);
+        step(&no, &st, &o, &d);
+        if (tp < 300004) CHECK(!st.live && d.n_ev == 0 && d.action == GZ_XSO_ACT_RESEND && d.fee == 2337);
+        if (tp == 300004) CHECK(st.live && n_ev(&d, GZ_XSO_EV_HOLD) == 1 && n_alerts(&d) == 1);
+        holds += n_ev(&d, GZ_XSO_EV_HOLD);
+        alerts += n_alerts(&d);
+        children += d.action == GZ_XSO_ACT_CHILD;
+    }
+    CHECK(st.live && holds == 1 && alerts == 1 && children == 0);
+    for (tp = 300041; tp <= 300043; tp++) {
+        obs_calm(&o, tp, 30000);
+        o.fee_cap = 20000;
+        step(&no, &st, &o, &d);
+        resolved += n_ev(&d, GZ_XSO_EV_RESOLVED);
+        CHECK(tp < 300043 ? (st.live && d.action == GZ_XSO_ACT_RESEND) : (!st.live && resolved == 1));
+    }
+    /* gone and back: one continuing conflict, a hold at the second block (no
+     * unconfirmed entry for an agreed server: kills xso4-single-agreed) */
+    fresh(&st, &CP);
+    obs_calm(&o, 300001, 10000);
+    step(&no, &st, &o, &d);
+    obs_calm(&o, 300002, 10000);
+    occ(&o, 0, 0x91, 1000, 235);
+    occ(&o, 1, 0x91, 1000, 235);
+    step(&no, &st, &o, &d);
+    CHECK(!st.live && d.n_ev == 0);
+    obs_calm(&o, 300003, 10000);                        /* clear one block only */
+    step(&no, &st, &o, &d);
+    CHECK(!st.live);
+    obs_calm(&o, 300004, 10000);
+    occ(&o, 0, 0x92, 1000, 235);
+    occ(&o, 1, 0x93, 1000, 235);                        /* and the two servers name different txids. Kills xso4-occ-agree-never */
+    step(&no, &st, &o, &d);
+    CHECK(st.live && n_ev(&d, GZ_XSO_EV_HOLD) == 1 && n_alerts(&d) == 1);
+
+    /* (e) review A L1, review B L-f: an outbid occupant while o(r) is above the
+     * held child. Held 2,337; nine blocks on at r = 20 (o(r) 4,687, a raise
+     * due) an occupant of 1,000 on 235 vB (Y without o(r) 1,222): not a hold
+     * at once, and no raise beside it: the held child pushed.
+     * Kills ra3-outbid-with-or revb3-outbid-with-or xso4-outbid-raises */
+    fresh(&st, &CP);
+    obs_calm(&o, 300001, 10000);
+    step(&no, &st, &o, &d);
+    obs_calm(&o, 300010, 20000);
+    occ(&o, 0, 0x71, 1000, 235);
+    occ(&o, 1, 0x71, 1000, 235);
+    step(&no, &st, &o, &d);
+    CHECK(!st.live && d.n_ev == 0 && d.action == GZ_XSO_ACT_RESEND && d.fee == 2337 && st.h == 2337);
+    obs_calm(&o, 300011, 20000);                        /* still there one block on: still no raise */
+    occ(&o, 0, 0x72, 1000, 235);
+    occ(&o, 1, 0x72, 1000, 235);
+    step(&no, &st, &o, &d);
+    CHECK(!st.live && d.action == GZ_XSO_ACT_RESEND && d.fee == 2337);
+    obs_calm(&o, 300012, 20000);                        /* two blocks: the stuck rule's hold */
+    occ(&o, 0, 0x73, 1000, 235);
+    occ(&o, 1, 0x73, 1000, 235);
+    step(&no, &st, &o, &d);
+    CHECK(st.live && n_ev(&d, GZ_XSO_EV_HOLD) == 1 && d.action == GZ_XSO_ACT_RESEND);
+    /* a report whose package is no larger than the payout cannot be split into
+     * the child's own figures: never outbid. Kills xso4-outbid-unsized */
+    fresh(&st, &CP);
+    obs_calm(&o, 300001, 10000);
+    step(&no, &st, &o, &d);
+    obs_calm(&o, 300002, 20000);
+    occ(&o, 0, 0x74, 1000, 120);
+    occ(&o, 1, 0x74, 1000, 120);
+    step(&no, &st, &o, &d);
+    CHECK(st.live && n_ev(&d, GZ_XSO_EV_HOLD) == 1);
+    /* review B's nit: a child decided (H raised) but not yet signed evicts
+     * nothing: the same occupant is a hold at once */
+    fresh(&st, &CP);
+    obs_calm(&o, 300001, 10000);
+    CHECK(gz_xso_tip(&P, &no, &st, &o, &d) == GZ_XSO_OK && d.action == GZ_XSO_ACT_CHILD && st.h == 2337 && st.child_fee == 0);
+    obs_calm(&o, 300002, 10000);
+    occ(&o, 0, 0x75, 1000, 235);
+    occ(&o, 1, 0x75, 1000, 235);
+    step(&no, &st, &o, &d);
+    CHECK(st.live && n_ev(&d, GZ_XSO_EV_HOLD) == 1);
+
+    /* (f) Z for occupants agreed on the output: the second highest rate, so a
+     * server can cause a hold but never hide one. Three servers at 10, 30 and
+     * 25 sat/vB with r = 20: Z 25, an adequate bid, no contest. Two at 30 and
+     * 10: Z 10, a hold. Kills xso4-occ-z-order xso4-occ-z-highest */
+    fresh(&st, &CP);
+    obs_calm(&o, 300001, 20000);
+    o.can_sign = 0;
+    occ(&o, 0, 0xa1, 2350, 235);
+    occ(&o, 1, 0xa2, 7050, 235);
+    occ(&o, 2, 0xa3, 5875, 235);
+    step(&no, &st, &o, &d);
+    CHECK(!st.live && d.n_ev == 0 && d.action == GZ_XSO_ACT_NONE);
+    fresh(&st, &CP);
+    obs_calm(&o, 300001, 20000);
+    o.can_sign = 0;
+    occ(&o, 0, 0xa2, 7050, 235);
+    occ(&o, 1, 0xa1, 2350, 235);
+    step(&no, &st, &o, &d);
+    CHECK(st.live && n_ev(&d, GZ_XSO_EV_HOLD) == 1);
+    /* a competitor agreed beside an agreed adequate occupant: the competitor's
+     * hold. Kills xso4-occ-not-first */
+    fresh(&st, &CP);
+    obs_calm(&o, 300001, 20000);
+    o.n_servers = 4;
+    o.srv[3].answered = 1;
+    o.srv[3].estimate = 20000;
+    o.can_sign = 0;
+    conflict(&o, 0, GZ_XSO_CONTEST_COMPETITOR, 0xab, 50000, 1541);
+    conflict(&o, 1, GZ_XSO_CONTEST_COMPETITOR, 0xab, 50000, 1541);
+    occ(&o, 2, 0xa5, 9400, 235);
+    occ(&o, 3, 0xa5, 9400, 235);
+    step(&no, &st, &o, &d);
+    CHECK(st.live && st.live_contest == GZ_XSO_CONTEST_COMPETITOR && n_ev(&d, GZ_XSO_EV_HOLD) == 1);
+    /* one server's occupant, the others clear: logged once, never a hold (D-solo4-3).
+     * Kills xso4-occ-agree-one */
+    fresh(&st, &CP);
+    obs_calm(&o, 300001, 20000);
+    o.can_sign = 0;
+    occ(&o, 0, 0xa4, 2350, 235);
+    step(&no, &st, &o, &d);
+    CHECK(!st.live && n_ev(&d, GZ_XSO_EV_UNCONFIRMED) == 1 && n_alerts(&d) == 0);
+}
+
 /* review B M4, review A L3: 25% and two servers are compile-time bounds. */
 static void test_hard_bounds(void)
 {
@@ -2225,6 +2461,7 @@ int main(void)
     test_own_bounded();
     test_held_offer();
     test_step_and_outbid();
+    test_occupant_cannot_hide();
     test_hard_bounds();
     test_own_children();
     test_hold_restart();

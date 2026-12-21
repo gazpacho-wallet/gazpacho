@@ -172,13 +172,13 @@ int gz_xso_walk(const uint8_t *state, size_t n, size_t *at)
 /* ---- the conflict the servers report ---------------------------------------------- */
 
 typedef struct {
-    int have;                  /* hold_servers or more agree on one txid */
+    int have;                  /* hold_servers or more agree: on one competitor's txid, or on an occupant (any txid) */
     uint8_t txid[32];
     uint8_t contest;
     uint8_t servers;           /* bitmap */
     uint8_t host_commitment;   /* every agreeing server says so */
     uint64_t z;                /* the second highest package rate among them, sat/kvB */
-    int single;                /* a txid fewer servers report (the first such) */
+    int single;                /* a conflict outside the agreement (the first such) */
     uint8_t single_txid[32];
 } conflict_t;
 
@@ -241,10 +241,17 @@ static int clear_count(const gz_xso_state_t *st, const gz_xso_obs_t *o)
     return n;
 }
 
+/* A competitor is agreed on its txid. An occupant is agreed on the output it
+ * occupies, the payout's anchor (the only output of the payout anyone else can
+ * spend), whatever its txid: servers that each see a different occupant, or
+ * one the attacker replaces every block, all see the output occupied (fix
+ * round 4, review A M1, review B M-e). A competitor agreed comes first: it is
+ * a hold whatever its figures. */
 static void read_conflict(const gz_xso_params_t *p, const gz_xso_state_t *st, const gz_xso_obs_t *o, conflict_t *c)
 {
-    uint8_t need = hold_need(p);
-    int best = 0;
+    uint8_t need = hold_need(p), occ_bits = 0;
+    int best = 0, n_occ = 0, first_occ = -1;
+    uint64_t occ_hi = 0, occ_z = 0;
     memset(c, 0, sizeof *c);
     for (uint8_t i = 0; i < o->n_servers; i++) {
         const gz_xso_server_t *s = &o->srv[i];
@@ -253,6 +260,15 @@ static void read_conflict(const gz_xso_params_t *p, const gz_xso_state_t *st, co
         uint64_t hi = 0, z = 0;
         if (!reports(s)) continue;
         if (ours(st, s->txid)) continue;
+        if (s->conflict == GZ_XSO_CONTEST_OCCUPANT) {
+            uint64_t ort = pkg_rate(s);
+            if (first_occ < 0) first_occ = i;
+            n_occ++;
+            occ_bits |= (uint8_t)(1u << i);
+            if (ort > occ_hi) { occ_z = occ_hi; occ_hi = ort; }    /* Z: the second highest, as below */
+            else if (ort > occ_z) occ_z = ort;
+            continue;
+        }
         for (uint8_t j = 0; j < o->n_servers; j++) {
             const gz_xso_server_t *t = &o->srv[j];
             uint64_t rt;
@@ -264,22 +280,33 @@ static void read_conflict(const gz_xso_params_t *p, const gz_xso_state_t *st, co
             if (rt > hi) { z = hi; hi = rt; }                   /* Z: the second highest, so one server */
             else if (rt > z) z = rt;                            /* can neither raise it nor hide a hold */
         }
-        if (count >= need) {
-            if (count > best) {
-                best = count;
-                c->have = 1;
-                memcpy(c->txid, s->txid, 32);
-                c->contest = s->conflict;
-                c->servers = bits;
-                c->host_commitment = hc;
-                c->z = z;
-            }
-        } else if (!c->single) {
-            c->single = 1;
-            memcpy(c->single_txid, s->txid, 32);
+        if (count >= need && count > best) {
+            best = count;
+            c->have = 1;
+            memcpy(c->txid, s->txid, 32);
+            c->contest = s->conflict;
+            c->servers = bits;
+            c->host_commitment = hc;
+            c->z = z;
         }
     }
+    if (!c->have && n_occ >= need) {
+        c->have = 1;
+        memcpy(c->txid, o->srv[first_occ].txid, 32);           /* the first server's, for the log */
+        c->contest = GZ_XSO_CONTEST_OCCUPANT;
+        c->servers = occ_bits;
+        c->z = occ_z;
+    }
+    for (uint8_t i = 0; i < o->n_servers; i++) {                /* one server's conflict: logged only */
+        const gz_xso_server_t *s = &o->srv[i];
+        if (!reports(s) || ours(st, s->txid) || (c->have && (c->servers & (1u << i)))) continue;
+        c->single = 1;
+        memcpy(c->single_txid, s->txid, 32);
+        break;
+    }
 }
+
+static int occ_sized(const gz_xso_payout_t *po, const gz_xso_server_t *s);
 
 /* Y as one server values the conflict: the least fee from the member's output
  * whose package (the payout and a child) replaces it: its whole fee plus the
@@ -296,7 +323,25 @@ static uint64_t y_of(const gz_xso_params_t *p, const gz_xso_payout_t *po, const 
         b = b > po->fee ? b - po->fee : 0;
         if (b > y) y = b;
     }
+    if (occ_sized(po, s)) {
+        /* An occupant is evicted by sibling eviction, which also asks the new
+         * child's own rate (sat/kvB, rounded down as Bitcoin Core does) to beat
+         * the occupant child's own: a small child on the anchor at a high rate of
+         * its own is not replaced by a package that merely pays more (fix round
+         * 4, review B M-e 1). */
+        uint64_t q = (s->pkg_fee - po->fee) * 1000u / (s->pkg_vsize - po->vsize);
+        uint64_t e = ceil_div1000(mul_sat(q + 1u, p->child_vsize));
+        if (e > y) y = e;
+    }
     return y;
+}
+
+/* An occupant's package is the payout and its one child (TRUC): a report
+ * whose package is no larger than the payout cannot be split, so the child's
+ * own figures are unknown. */
+static int occ_sized(const gz_xso_payout_t *po, const gz_xso_server_t *s)
+{
+    return s->conflict == GZ_XSO_CONTEST_OCCUPANT && s->pkg_vsize > po->vsize && s->pkg_fee > po->fee;
 }
 
 /* Y: the second highest of the agreeing servers' values. */
@@ -314,6 +359,22 @@ static uint64_t y_live(const gz_xso_params_t *p, const gz_xso_state_t *st, const
         else if (y > second) second = y;
     }
     return got >= 2 ? second : hi;
+}
+
+/* An occupant the signed held child replaces, as EVERY agreeing server
+ * reports it (the highest figure, not the second highest: hiding a pin takes
+ * every server lying; fix round 4, review A M1, review B M-e 3). A report
+ * whose child's own size is unknown is not outbid. */
+static int outbid_all(const gz_xso_params_t *p, const gz_xso_state_t *st, const gz_xso_obs_t *o, const conflict_t *c,
+                      uint64_t o_r)
+{
+    for (uint8_t j = 0; j < o->n_servers; j++) {
+        const gz_xso_server_t *s = &o->srv[j];
+        if (!(c->servers & (1u << j))) continue;
+        if (!occ_sized(&st->po, s)) return 0;
+        if (y_of(p, &st->po, s, o_r) > st->child_fee) return 0;
+    }
+    return 1;
 }
 
 static int obs_estimate(const gz_xso_obs_t *o, uint32_t *r)
@@ -440,21 +501,25 @@ int gz_xso_tip(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_stat
             finish(d);
             return GZ_XSO_OK;
         }
-        /* An occupant the held child's package replaces (an older child of the
-         * wallet's own, or anyone's cheaper one): the push of the held child
-         * this tip evicts it, so it is no hold unless it stays (the stuck
-         * rule). Fix round 3, D-350-9 and D-350-10. */
-        if (held_of(st) && y_live(p, st, obs, &c, 0) <= held_of(st)) outbid = 1;   /* a competitor is a hold all the same */
+        /* D-350-10 as narrowed in fix round 4: an occupant the signed held
+         * child replaces (its package and its own rate), as every agreeing
+         * server reports it, is not a hold at once (the push of the held child
+         * evicts it), but it never lets the wallet raise by itself, and if the
+         * output stays occupied it is a hold by the stuck rule. */
+        if (c.contest == GZ_XSO_CONTEST_OCCUPANT && st->child_fee && outbid_all(p, st, obs, &c, 0)) outbid = 1;
         if (c.contest == GZ_XSO_CONTEST_COMPETITOR) hold = 1;
         else if (has_r && c.z < r && !outbid) hold = 1;         /* an occupant whose package misses r */
-        if (!hold && !st->live) {                               /* the stuck rule (RL-1) */
-            if (st->cand_set && memcmp(st->cand_txid, c.txid, 32) == 0) {
-                if (obs->tip >= st->cand_since && obs->tip - st->cand_since >= p->stuck_conflict_blocks) hold = 1;
-            } else {
-                memcpy(st->cand_txid, c.txid, 32);
+        /* The stuck rule (RL-1), keyed on the output, not on a txid: an
+         * occupant replaced by another, or gone and back, is one continuing
+         * conflict; the clock restarts only once hold_servers servers report the
+         * output clear for stuck_conflict_blocks blocks (fix round 4, review B
+         * M-e 2). */
+        if (!hold && !st->live) {
+            if (!st->cand_set) {
                 st->cand_since = obs->tip;
                 st->cand_set = 1;
-            }
+            } else if (obs->tip >= st->cand_since && obs->tip - st->cand_since >= p->stuck_conflict_blocks)
+                hold = 1;
         }
     } else if (gone)
         st->cand_set = 0;
@@ -501,9 +566,12 @@ int gz_xso_tip(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_stat
         d->save = 1;
     }
 
-    /* An adequate child of someone else's (a sibling's bid at or above r): no contest, spend nothing more. */
-    if (c.have && !hold && !outbid) {
-        d->action = GZ_XSO_ACT_NONE;
+    /* An agreed conflict that is no hold: never a raise by itself (fix round
+     * 4). An adequate child of someone else's (a sibling's bid at or above r):
+     * spend nothing more; an outbid occupant: the held child pushed again. */
+    if (c.have && !hold) {
+        if (outbid) base(d, st);
+        else d->action = GZ_XSO_ACT_NONE;
         finish(d);
         return GZ_XSO_OK;
     }

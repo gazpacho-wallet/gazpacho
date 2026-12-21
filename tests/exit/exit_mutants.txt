@@ -668,7 +668,7 @@ xso-walk-path-paid ## exit_solo.c ## case GZ_XSO_OUT_PATH: continue; ## case GZ_
 xso-walk-elsewhere-due ## exit_solo.c ## case GZ_XSO_OUT_ELSEWHERE: *at = i; return GZ_XSO_WALK_ENDED; ## case GZ_XSO_OUT_ELSEWHERE: *at = i; return GZ_XSO_WALK_DUE;
 xso-ours-counted ## exit_solo.c ## if (ours(st, s->txid)) continue; ## (void)0;
 xso-kind-not-matched ## exit_solo.c ## if (!reports(t) || t->conflict != s->conflict || memcmp(t->txid, s->txid, 32) != 0) continue; ## if (!reports(t) || memcmp(t->txid, s->txid, 32) != 0) continue;
-xso-one-server-hold ## exit_solo.c ## if (count >= need) { ## if (count >= 1) {
+xso-one-server-hold ## exit_solo.c ## if (count >= need && count > best) { ## if (count >= 1 && count > best) {
 xso-hc-any ## exit_solo.c ## hc = (uint8_t)(hc && t->host_commitment); ## hc = (uint8_t)(hc || t->host_commitment);
 xso-y-no-incr ## exit_solo.c ## a = s->pkg_fee + ceil_div1000((uint64_t)p->incr_relay_sat_kvb * v); ## a = s->pkg_fee;
 xso-y-no-rate ## exit_solo.c ## if (b > y) y = b; ## (void)b;
@@ -684,8 +684,8 @@ xso-competitor-not-hold ## exit_solo.c ## if (c.contest == GZ_XSO_CONTEST_COMPET
 xso-occupant-always-hold ## exit_solo.c ## else if (has_r && c.z < r && !outbid) hold = 1; ## else hold = 1;
 xso-occupant-never-hold ## exit_solo.c ## else if (has_r && c.z < r && !outbid) hold = 1; ## else (void)0;
 xso-live-ends ## exit_solo.c ## if (st->live && !gone) hold = 1; ## if (0) hold = 1;
-xso-stuck-never ## exit_solo.c ## if (obs->tip >= st->cand_since && obs->tip - st->cand_since >= p->stuck_conflict_blocks) hold = 1; ## (void)0;
-xso-stuck-at-once ## exit_solo.c ## if (obs->tip >= st->cand_since && obs->tip - st->cand_since >= p->stuck_conflict_blocks) hold = 1; ## hold = 1;
+xso-stuck-never ## exit_solo.c ## stuck_conflict_blocks)\n                hold = 1; ## stuck_conflict_blocks)\n                (void)0;
+xso-stuck-at-once ## exit_solo.c ## } else if (obs->tip >= st->cand_since && obs->tip - st->cand_since >= p->stuck_conflict_blocks) ## } else if (1)
 xso-hold-every-tip ## exit_solo.c ## if (!st->live) {                                        /* c.have ## if (1) {                                        /* c.have
 xso-raised-never ## exit_solo.c ## } else if (st->chosen && y > st->chosen && !st->live_raised) { ## } else if (0) {
 xso-raised-every-tip ## exit_solo.c ## } else if (st->chosen && y > st->chosen && !st->live_raised) { ## } else if (st->chosen && y > st->chosen) {
@@ -693,7 +693,7 @@ xso-first-contest-overwritten ## exit_solo.c ## if (!st->first_contest || (c.con
 xso-first-contest-never ## exit_solo.c ## if (!st->first_contest || (c.contest == GZ_XSO_CONTEST_COMPETITOR && st->first_contest != c.contest)) { ## if (0) {
 xso-z-lowered ## exit_solo.c ## if (c.z > st->z) {\n                st->z = c.z; ## if (c.z != st->z) {\n                st->z = c.z;
 xso-hold-end-silent ## exit_solo.c ## } else if (st->live) {\n        event(d, p, st, GZ_XSO_EV_RESOLVED ## } else if (0) {\n        event(d, p, st, GZ_XSO_EV_RESOLVED
-xso-adequate-bid ## exit_solo.c ## if (c.have && !hold && !outbid) { ## if (0) {
+xso-adequate-bid ## exit_solo.c ## if (c.have && !hold) { ## if (0) {
 xso-restart-first ## exit_solo.c ## if (st->tries || st->child_fee) first = 0; ## (void)0;
 xso-raise-while-held ## exit_solo.c ## if (st->live || !obs->can_sign || !has_r) { finish(d); return GZ_XSO_OK; } ## if (!obs->can_sign || !has_r) { finish(d); return GZ_XSO_OK; }
 xso-sign-locked ## exit_solo.c ## if (st->live || !obs->can_sign || !has_r) { finish(d); return GZ_XSO_OK; } ## if (st->live || !has_r) { finish(d); return GZ_XSO_OK; }
@@ -787,10 +787,11 @@ xso3-held-no-chosen ## exit_solo.c ## return st->chosen > h ? st->chosen : h; ##
 xso3-least-no-step ## exit_solo.c ## return h ? add_sat(h, step_of(p, &st->po)) : 1u; ## return h + 1u;
 xso3-least-none-held ## exit_solo.c ## return h ? add_sat(h, step_of(p, &st->po)) : 1u; ## return h ? add_sat(h, step_of(p, &st->po)) : 0u;
 xso3-raise-least-boundary ## exit_solo.c ## if (l == 0 || l < least_of(p, st)) ## if (l == 0 || l <= least_of(p, st))
-xso3-outbid-never ## exit_solo.c ## if (held_of(st) && y_live(p, st, obs, &c, 0) <= held_of(st)) outbid = 1; ## (void)0;
-xso3-outbid-strict ## exit_solo.c ## if (held_of(st) && y_live(p, st, obs, &c, 0) <= held_of(st)) outbid = 1; ## if (held_of(st) && y_live(p, st, obs, &c, 0) < held_of(st)) outbid = 1;
-xso3-outbid-no-held ## exit_solo.c ## if (held_of(st) && y_live(p, st, obs, &c, 0) <= held_of(st)) outbid = 1; ## if (y_live(p, st, obs, &c, 0) <= held_of(st)) outbid = 1;
-xso3-outbid-falls-to-none ## exit_solo.c ## if (c.have && !hold && !outbid) { ## if (c.have && !hold) {
+xso3-outbid-never ## exit_solo.c ## if (c.contest == GZ_XSO_CONTEST_OCCUPANT && st->child_fee && outbid_all(p, st, obs, &c, 0)) outbid = 1; ## (void)0;
+xso3-outbid-strict ## exit_solo.c ## if (y_of(p, &st->po, s, o_r) > st->child_fee) return 0; ## if (y_of(p, &st->po, s, o_r) >= st->child_fee) return 0;
+xso3-outbid-no-held ## exit_solo.c ## st->child_fee && outbid_all(p, st, obs, &c, 0) ## outbid_all(p, st, obs, &c, 0)
+# survivor: xso3-outbid-no-held equivalent since fix round 4: outbid_all compares against child_fee, and a sized occupant's Y is at least 1 sat, so with no signed child nothing is outbid; the guard is kept as a belt
+xso3-outbid-falls-to-none ## exit_solo.c ## if (outbid) base(d, st); ## if (0) base(d, st);
 xso3-outbid-hold-anyway ## exit_solo.c ## else if (has_r && c.z < r && !outbid) hold = 1; ## else if (has_r && c.z < r) hold = 1;
 xso3-preview-y-raw ## exit_solo.c ## pv->y = y > pv->least ? y : pv->least; ## pv->y = y;
 xso3-covered-never ## exit_solo.c ## pv->covered = pv->held && y <= pv->held; ## pv->covered = 0;
@@ -800,3 +801,21 @@ xso3-overcap-least ## exit_solo.c ## gz_fc_package(st->po.fee, pv->has_y ? pv->y
 xso3-judge-below-held ## exit_solo.c ## if (amount < now->least) return GZ_XSO_BELOW_HELD; ## (void)0;
 xso3-judge-least-boundary ## exit_solo.c ## if (amount < now->least) return GZ_XSO_BELOW_HELD; ## if (amount <= now->least) return GZ_XSO_BELOW_HELD;
 xso3-chosen-unkept ## exit_solo.c ## st->chosen = amount;                                        /* field 12 ## (void)0;                                        /* field 12
+# Fix round 4 of #350 (re-checks 3 A and B: M1, M-e, L1, L-f): an occupant cannot hide. Agreed on the
+# output (any txid), outbid only on every agreeing server's figures and the child's own rate, never a
+# raise beside an agreed conflict, the stuck clock on the output (D-350-10 narrowed).
+ra3-outbid-with-or ## exit_solo.c ## outbid_all(p, st, obs, &c, 0)) outbid = 1; ## outbid_all(p, st, obs, &c, o_r)) outbid = 1;
+revb3-outbid-with-or ## exit_solo.c ## outbid_all(p, st, obs, &c, 0)) outbid = 1; ## outbid_all(p, st, obs, &c, o_r)) outbid = 1;
+xso4-outbid-second ## exit_solo.c ## if (y_of(p, &st->po, s, o_r) > st->child_fee) return 0; ## if (y_live(p, st, o, c, o_r) > st->child_fee) return 0;
+xso4-outbid-unsized ## exit_solo.c ## if (!occ_sized(&st->po, s)) return 0; ## (void)0;
+xso4-own-rate-ignored ## exit_solo.c ## if (e > y) y = e; ## (void)e;
+xso4-own-rate-equal ## exit_solo.c ## mul_sat(q + 1u, p->child_vsize) ## mul_sat(q, p->child_vsize)
+xso4-own-rate-gross ## exit_solo.c ## uint64_t q = (s->pkg_fee - po->fee) * 1000u ## uint64_t q = s->pkg_fee * 1000u
+xso4-stuck-restarts ## exit_solo.c ## if (!st->cand_set) {\n                st->cand_since ## if (1) {\n                st->cand_since
+xso4-outbid-raises ## exit_solo.c ## if (c.have && !hold) { ## if (c.have && !hold && !outbid) {
+xso4-occ-z-order ## exit_solo.c ## else if (ort > occ_z) occ_z = ort; ## (void)0;
+xso4-occ-z-highest ## exit_solo.c ## if (ort > occ_hi) { occ_z = occ_hi; occ_hi = ort; } ## if (ort > occ_hi) { occ_z = ort; occ_hi = ort; }
+xso4-occ-agree-one ## exit_solo.c ## if (!c->have && n_occ >= need) { ## if (!c->have && n_occ >= 1) {
+xso4-occ-agree-never ## exit_solo.c ## if (!c->have && n_occ >= need) { ## if (0) {
+xso4-occ-not-first ## exit_solo.c ## if (!c->have && n_occ >= need) { ## if (n_occ >= need) {
+xso4-single-agreed ## exit_solo.c ## if (!reports(s) || ours(st, s->txid) || (c->have && (c->servers & (1u << i)))) continue; ## if (!reports(s) || ours(st, s->txid)) continue;

@@ -40,7 +40,13 @@
  *      or an occupant (a child on the payout whose package does not get it
  *      mined at r; or any conflict left unmined `stuck_conflict_blocks`),
  *      counted only when `hold_servers` (2) of the wallet's servers report
- *      the same conflicting txid. A live hold ends only on a chain fact (the
+ *      the same competitor's txid, or an occupant on the payout's anchor
+ *      (any txid: the output, not the child, is tracked, so an occupant
+ *      replaced every block is one continuing conflict and the stuck clock
+ *      never restarts for it). An occupant the signed held child replaces
+ *      (package and own rate) as EVERY agreeing server reports it is not a
+ *      hold at once (D-350-10, narrowed in fix round 4), but no agreed
+ *      conflict ever lets the wallet raise by itself. A live hold ends only on a chain fact (the
  *      payout or a conflicting spend confirmed) or when `hold_servers` of the
  *      answering servers report the output clear, with no conflict agreed, at
  *      every tip for `stuck_conflict_blocks` blocks: one server can neither
@@ -197,11 +203,10 @@ int gz_xso_walk(const uint8_t *state, size_t n, size_t *at);
  * each new child takes at least the relay increment more than the one before
  * (gz_xso_child_signed), so the order signed is the order of fees and each
  * child's package replaces every earlier one's. The list is never full for a
- * new child: past this many levels the first, the cheapest, goes; it can never
- * become a hold, because the held child, pushed every tip, replaces it (an
- * occupant the held child replaces is no hold, D-350-10), so no own child that
- * can still be mined is ever taken for someone else's. No child is ever
- * refused for room. */
+ * new child: past this many levels the first, the cheapest, goes; the held
+ * child, pushed every tip, replaces it, so reported it is not a hold at once
+ * (D-350-10 as narrowed in fix round 4), and a hold by the stuck rule only if
+ * it stays. No child is ever refused for room. */
 #define GZ_XSO_MAX_OWN 256
 
 #define GZ_XSO_CONTEST_NONE       0
@@ -260,9 +265,9 @@ typedef struct {
     uint64_t asked_fee;        /* the fee the cap refused */
     uint8_t live_txid[32];     /* the conflict last agreed on while live */
     uint8_t live_servers;      /* bitmap of the servers that agreed */
-    uint8_t cand_txid[32];     /* an agreed conflict not (yet) a hold, and since when; reset only
-                                * when hold_servers servers report the output clear */
-    uint32_t cand_since;
+    uint32_t cand_since;       /* an agreed conflict on the output not (yet) a hold, since when, whatever
+                                * its txid (fix round 4); reset only when hold_servers servers report the
+                                * output clear for stuck_conflict_blocks blocks */
     uint8_t cand_set;
     uint32_t clear_since;      /* the output clear (hold_servers say so, none agree on a conflict) since */
     uint8_t clear_set;
