@@ -36,3 +36,22 @@ b9b-hold-start-dead	core/node/chanpart.c	        if (!x->used || x->state == 3u 
 b9b-hold-start-refused	core/node/chanpart.c	        if (!x->used || x->state == 3u || x->refused) continue;   /* RULE-NODE:HOLD_START_STATES */	        if (!x->used || x->state == 3u) continue;   /* RULE-NODE:HOLD_START_STATES */
 b9b-hold-start-once	core/node/chanpart.c	        if (dup) continue;	        if (0) continue;
 b9b-hold-host-member	core/node/chanpart.c	x->c == k->c) b.member = x->pos;	x->c == k->c) b.member = 0;
+# --- B9b fix round 1 (review A and B of #349, M-1; review B L-2, N-2): the start's round-state filter, its slot pair, the
+# lobby's role match and the host bind's member guard. test_node_lobby kills them: zd_gate_at (the start pass run on the
+# member whose engine holds its round in each state; the signer's refusal; a lobby not of its role) and
+# test_chan_index_journal (the host's bind at position 3, and a reservation of the channel id at another c or scope).
+# RULE-NODE:HOLD_SIGNER_SAYS is b9b-hold-signer's line (review A N-2).
+b9b-hold-start-round-free	core/node/chanpart.c	q->state == GZ_SIGN_ROUND_FREE || q->state == GZ_SIGN_ROUND_ABORTED	0 || q->state == GZ_SIGN_ROUND_ABORTED
+b9b-hold-start-round-aborted	core/node/chanpart.c	q->state == GZ_SIGN_ROUND_ABORTED || q->state == GZ_SIGN_ROUND_DEAD	0 || q->state == GZ_SIGN_ROUND_DEAD
+b9b-hold-start-round-dead	core/node/chanpart.c	q->state == GZ_SIGN_ROUND_DEAD ||	0 ||
+b9b-hold-start-round-failed	core/node/chanpart.c	q->state == GZ_SIGN_ROUND_FAILED)	0)
+b9b-hold-start-aborted-dead	core/node/chanpart.c	q->state == GZ_SIGN_ROUND_ABORTED || q->state == GZ_SIGN_ROUND_DEAD ||	
+b9b-hold-start-epoch	core/node/chanpart.c	st = gz_chp_hold(c, r, x->epoch, x->key_index, "start"	st = gz_chp_hold(c, r, 0, x->key_index, "start"
+b9b-hold-start-key-index	core/node/chanpart.c	st = gz_chp_hold(c, r, x->epoch, x->key_index, "start"	st = gz_chp_hold(c, r, x->epoch, 0, "start"
+b9b-hold-lobby-role	core/node/chanpart.c	s->kind != SLOT_KIND_LOBBY || s->host != c->cfg.host ||	s->kind != SLOT_KIND_LOBBY ||
+b9b-hold-host-guard	core/node/chanpart.c	if (x && x->role == 1u && memcmp(x->scope, k->scope, 32) == 0 && x->c == k->c) b.member = x->pos;	if (x) b.member = x->pos;
+b9b-hold-host-guard-scope	core/node/chanpart.c	memcmp(x->scope, k->scope, 32) == 0 && x->c == k->c) b.member	1 && x->c == k->c) b.member
+b9b-hold-host-guard-c	core/node/chanpart.c	memcmp(x->scope, k->scope, 32) == 0 && x->c == k->c) b.member	memcmp(x->scope, k->scope, 32) == 0) b.member
+b9b-hold-host-member-one	core/node/chanpart.c	x->c == k->c) b.member = x->pos;	x->c == k->c) b.member = 1;
+b9b-hold-host-member-role	core/node/chanpart.c	x->role == 1u && memcmp(x->scope	memcmp(x->scope
+# equivalent b9b-hold-host-member-role: a host node loads only role-1 reservations (load_index refuses any other role), and a member's reservation (role 2) has position 0, so a host-side bind on either node names the same member with or without the role test
