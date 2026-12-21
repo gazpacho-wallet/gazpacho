@@ -90,6 +90,33 @@ typedef struct {
  * the breach, or a broadcast the worker gave up on, is sent again at the
  * next block. The same breach reported again is not answered twice. */
 int gzp_lwatch_start(gzp_lwatch_t *w, gzp_pfile_t *pf, gzp_chain_t *chain, int test_commands);
+
+/* A member stopped on version_mismatch (spec/journal.md 5 step 7) with no
+ * penalty file to run from: no key store, which is every release build
+ * today. While the journal is still open (the keys not yet dropped), the
+ * executor calls gzp_lwatch_journal_begin, then gzp_lwatch_journal_record
+ * on every record. Of each S3 record it reads the penalty fields (2, 8 and
+ * 10, through gzp_lwatch_entry_of), never the snapshot. An S3 is refused
+ * and counted missed when it carries an even field this build does not
+ * know (gz_node_chan_fields_known: the record is another version's to
+ * read), when its penalty fields do not read, or when any penalty fails
+ * the penalty file's own checks (gz_chpf_entry_check: each penalty's bytes
+ * are the transaction it names, spending the trigger); so is an entry the
+ * watcher has no room for. Once the keys are dropped,
+ * gzp_lwatch_start_journal runs the watcher from the entries held, exactly
+ * as from a penalty file: penalties only, since with no key store there is
+ * no watch bundle, so no exit and no deadline; its claims are not logged
+ * (the log is sealed under KB), and the version used before watches the
+ * chain itself at its next unlock. Its reason: penalty_file_short when
+ * anything was missed, otherwise penalties_only (local-api.md 4.7). The
+ * executor begins only for a member with no key store; with nothing begun
+ * (a key store, whose penalty file the unlocked start opened or made, or a
+ * host), gzp_lwatch_start_journal is gzp_lwatch_start. */
+void gzp_lwatch_journal_begin(void);
+void gzp_lwatch_journal_record(const gz_record_t *r);
+/* 1 once begun, with the counts held. */
+int gzp_lwatch_journal_held(uint32_t *channels, uint64_t *entries, uint64_t *missed);
+int gzp_lwatch_start_journal(gzp_lwatch_t *w, gzp_pfile_t *pf, gzp_chain_t *chain, int test_commands);
 /* Its descriptors for the locked wait's poll (the chain's, and standard
  * input in a test build with test commands), and how soon to come back. */
 size_t gzp_lwatch_pollfds(gzp_lwatch_t *w, struct pollfd *fds, size_t cap, int *timeout);

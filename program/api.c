@@ -98,6 +98,15 @@ static void pp_op(void *be, gz_api_pp_job *job)
         job->result = GZ_API_PPR_NOT_FILES_BEHIND;
         return;
     }
+    if (u->op == GZP_UNLOCK_OP_UNLOCK && a->stopped_reason) {
+        /* version_mismatch: this version opens no node on this journal, so it takes no keys (local-api.md 4.7).
+         * No op: pp_done then neither finishes an unlock that never began nor maps its empty result over this
+         * answer (which turned the refusal into 200 and a session; found by program_version_watch). */
+        u->op = 0;
+        job->result = GZ_API_PPR_NODE_STOPPED;
+        job->reason = a->stopped_reason;
+        return;
+    }
     u->passphrase = job->passphrase;
     u->passphrase_len = job->passphrase_len;
     for (i = 0; i < GZ_API_WORDS && i < GZP_UNLOCK_WORDS; i++) memcpy(u->words[i], job->words[i], GZP_UNLOCK_WORD_MAX);
@@ -168,11 +177,13 @@ static int status(void *be, gz_api_status_facts *f)
     int w = wallet_state(a);
     f->network = a->network;
     f->test_coins = 1;
+    /* version_mismatch: node_stopped, with the keys dropped (local-api.md 4.7 step 3) */
     f->wallet = w == GZ_API_WALLET_NONE ? GZ_API_STW_NONE
+              : a->stopped_reason ? GZ_API_STW_NODE_STOPPED
               : w == GZ_API_WALLET_LOCKED ? GZ_API_STW_LOCKED
               : !a->node_running ? GZ_API_STW_NODE_STOPPED
               : a->setup_done ? GZ_API_STW_READY : GZ_API_STW_CREATED_NOT_FINISHED;
-    if (f->wallet == GZ_API_STW_NODE_STOPPED) f->wallet_reason = "rebuilding";
+    if (f->wallet == GZ_API_STW_NODE_STOPPED) f->wallet_reason = a->stopped_reason ? a->stopped_reason : "rebuilding";
     /* The chain view, honestly: the program asks one server, so a known tip is
      * one source, never "agree" (11.2's table). */
     if (!a->chain || !a->chain->active) f->chain_state = GZ_API_CHAIN_UNREACHABLE;
@@ -1084,7 +1095,18 @@ void gzp_api_node_starting(gzp_api_t *a)
     a->node_running = 0;
     gzp_view_clear(&a->view);
     for (i = 0; i < GZP_API_HELD; i++) a->held[i].used = 0;
+    a->stopped_reason = NULL;
     if (a->srv) gz_api_server_node_stopped(a->srv, "rebuilding");
+}
+
+void gzp_api_node_stopped(gzp_api_t *a, const char *reason)
+{
+    int i;
+    a->node_running = 0;
+    gzp_view_clear(&a->view);
+    for (i = 0; i < GZP_API_HELD; i++) a->held[i].used = 0;
+    a->stopped_reason = reason;
+    if (a->srv) gz_api_server_node_stopped(a->srv, reason);
 }
 
 int gzp_api_lock_pending(const gzp_api_t *a)

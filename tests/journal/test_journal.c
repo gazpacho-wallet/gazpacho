@@ -455,6 +455,8 @@ static void test_write_read(void)
           gz_journal_type_known(0x00070020) && gz_journal_type_known(0x00080002) && !gz_journal_type_known(0x00070022));
     /* design 2 (W1, W3): the member's payouts_held; without it no journal holding a member's payouts opens */
     CHECK(gz_journal_type_known(0x0007001a));
+    /* solo-4 (journal.md 9.1): payout_hold; without it a restart after a held solo payout fails unknown_record */
+    CHECK(gz_journal_type_known(0x0007002e) && !gz_journal_type_known(0x0007002f) && !gz_journal_type_known(0x00070030));
     CHECK(gz_journal_type_known(0x00020006) && gz_journal_type_known(0x00020010) && !gz_journal_type_known(0x00020012) &&
           gz_journal_type_known(0x7e57ffff) && !gz_journal_type_known(0x00040008));
     /* Design 2 (J1): payouts_held, bundle_written, exit_plan and exit_ended change the bundle (an entry

@@ -255,7 +255,8 @@ static void pf2_refusals(void)
     CHECK(gz_chpf_encode(&E, buf, sizeof buf, &len) == GZ_CHPF_OK);
     /* one byte of each penalty's bytes the txid commits to (its version,
      * the outpoint it spends, its output's value and script, its lock
-     * time): the txid no longer matches, or the shape breaks */
+     * time): the txid no longer matches, or the shape breaks. gz_chpf_encode runs gz_chpf_entry_check, so
+     * this kills jwm-entry-rung-bytes-unchecked. */
     for (i = 0; i < E.n_pen; i++) {
         size_t cut[5], j;
         cut[0] = 0;
@@ -271,7 +272,8 @@ static void pf2_refusals(void)
             CHECK(gz_chpf_encode(t, buf2, sizeof buf2, &l2) == GZ_CHPF_E_FORMAT && l2 == 0);
         }
     }
-    {   /* the outpoint, the amounts, the trigger, target 0 not first */
+    {   /* the outpoint, the amounts, the trigger, target 0 not first. Kills jwm-entry-ladder-unchecked (the
+         * ladders, through gz_chpf_entry_check). */
         size_t l2;
         E2 = E;
         E2.pen[1].prev_vout ^= 1;
@@ -305,6 +307,10 @@ static void pf2_refusals(void)
     buf2[len - 2] ^= 0x80;   /* the last penalty's lock time */
     CHECK(gz_chpf_decode(buf2, len, &E2) == GZ_CHPF_E_FORMAT);
     CHECK(gz_chpf_decode(buf, len, &E2) == GZ_CHPF_OK && E2.n_pen == E.n_pen);
+    /* the same checks for an entry read some other way (the stopped member's journal read, program/lwatch.c):
+     * the decoded ladders pass, and no entry at all is refused, not read */
+    CHECK(gz_chpf_entry_check(&E2) == GZ_CHPF_OK);
+    CHECK(gz_chpf_entry_check(NULL) == GZ_CHPF_E_ARG);   /* Kills jwm-entry-null. */
     sim_free(&S);
 }
 #endif

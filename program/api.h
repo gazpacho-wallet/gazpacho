@@ -49,6 +49,7 @@ typedef struct gzp_api {
     gzp_activity_t activity;          /* the activity ledger (activity.h): rebuilt from the journal at each start */
     char attention_dropped_said[512]; /* the dropped items last logged: said again only when they change */
     int node_running;                 /* the node has finished its start (the view is rebuilt) */
+    const char *stopped_reason;       /* why the node is stopped, when not rebuilding (version_mismatch), or NULL */
     int lock_pending;                 /* locked: the loop stops the node, then waits for an unlock */
     int lw_runs;                      /* the locked watcher runs (lwatch.h, SL2-D1) */
     const char *lw_reason;            /* its watching.reason (local-api.md 4.7), or NULL */
@@ -138,6 +139,9 @@ void gzp_api_notify(void *ctx, uint32_t code, const uint8_t *bytes, size_t len);
 /* The node starts from storage: the view is cleared and every held call is
  * answered 503 node_stopped (rebuilding); then the start's notices rebuild it. */
 void gzp_api_node_starting(gzp_api_t *a);
+/* The node stopped and will not start in this run (version_mismatch, spec/journal.md 5): status and every
+ * call answer node_stopped with `reason`. */
+void gzp_api_node_stopped(gzp_api_t *a, const char *reason);
 /* The executor's side of a lock (unlock.h: the program stops the node). */
 int gzp_api_lock_pending(const gzp_api_t *a);
 /* While the node is stopped for a lock: unlocked again? (Clears the lock.) */

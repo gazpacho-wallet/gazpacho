@@ -459,6 +459,26 @@ static void restart_around_free(void)
 static uint32_t long_n = MAX_N;
 static void receipts_1000(void) { receipts(long_n); }
 
+/* The parts of the default run, one CTest entry each (core/payment/CMakeLists.txt registers
+ * test_payment_slots_<part>, "-" as "_", for every name in this line, read from this file): in one piece the
+ * run took up to 36 minutes under valgrind, longer than any other test and than a valgrind shard's budget.
+ * No argument runs every part, in this order. Keep the list on one line. */
+static const char *const PARTS[] = {"receipts", "late-duplicate", "pending-pins-slot", "expired-paid-late", "open-full", "reconnect-around-free", "restart-around-free"};
+static unsigned parts_run;
+
+/* Whether to run part `name`. A part missing from PARTS would have no CTest entry and so never run: every
+ * run fails then, whatever its argument. */
+static int part(int argc, char **argv, const char *name)
+{
+    int listed = 0, on;
+    size_t i;
+    for (i = 0; i < sizeof PARTS / sizeof PARTS[0]; i++) listed |= strcmp(name, PARTS[i]) == 0;
+    CHECK(listed);
+    on = argc < 2 || strcmp(argv[1], name) == 0;
+    parts_run += (unsigned)on;
+    return on;
+}
+
 int main(int argc, char **argv)
 {
     ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
@@ -472,14 +492,19 @@ int main(int argc, char **argv)
         }
         RUN_COUNTED(receipts_1000);
     } else {
-        receipts(GZ_PAY_MAX_INV + 1u);
-        receipts(100);
-        late_duplicate();
-        pending_pins_slot();
-        expired_paid_late();
-        open_full();
-        reconnect_around_free();
-        restart_around_free();
+        if (part(argc, argv, "receipts")) {
+            receipts(GZ_PAY_MAX_INV + 1u);
+            receipts(100);
+        }
+        if (part(argc, argv, "late-duplicate")) late_duplicate();
+        if (part(argc, argv, "pending-pins-slot")) pending_pins_slot();
+        if (part(argc, argv, "expired-paid-late")) expired_paid_late();
+        if (part(argc, argv, "open-full")) open_full();
+        if (part(argc, argv, "reconnect-around-free")) reconnect_around_free();
+        if (part(argc, argv, "restart-around-free")) restart_around_free();
+        /* an unknown argument, or a listed part with no code of its own, ran nothing: a failure, not a pass */
+        printf("  parts run: %u\n", parts_run);
+        CHECK(parts_run == (argc < 2 ? sizeof PARTS / sizeof PARTS[0] : 1u));
     }
     secp256k1_context_destroy(ctx);
     return check_done();

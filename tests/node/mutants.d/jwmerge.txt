@@ -1,0 +1,8 @@
+# --- jwmerge: the lines the merge of main (#306, the penalty ladder) into jwatch (#319) changed. gz_chpf_entry_check
+# (chan_pfile.c, exported for the stopped member's journal read) now carries #306's ladder checks; the resume line
+# reads the penalty file through k->file (sg_mem_t.files).
+jwm-entry-ladder-unchecked	core/channel/chan_pfile.c	    return gz_ch_ladders_ok(e->pen, e->n_pen) ? GZ_CHPF_OK : GZ_CHPF_E_ARG;\n}\n\n/* ---- the entry	    return GZ_CHPF_OK;\n}\n\n/* ---- the entry
+jwm-entry-rung-bytes-unchecked	core/channel/chan_pfile.c	        if (gz_chpf_penalty_check(&e->pen[i]) != GZ_CHPF_OK) return GZ_CHPF_E_FORMAT;\n    return gz_ch_ladders_ok	        if (0) return GZ_CHPF_E_FORMAT;\n    return gz_ch_ladders_ok
+jwm-entry-null	core/channel/chan_pfile.c	if (!e || e->n_pen == 0 || e->n_pen > GZ_CH_MAX_PENALTY	if (e->n_pen == 0 || e->n_pen > GZ_CH_MAX_PENALTY
+jwm-resume-entries	core/node/chanpart.c	t_u64(&t, k->file->n_entries);\n#ifdef GZ_TEST_KINDS	t_u64(&t, 0);\n#ifdef GZ_TEST_KINDS
+# untested jwm-resume-entries: the resume line's entries= count is read by no node unit test; program_composite step 14 ("the restarted member reloads its penalty file", entries=1) kills it (checked by hand on the merge).

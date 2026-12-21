@@ -17,7 +17,9 @@
  *   - P-2 and P-3: this port gives no K and no payout_script. The member's K
  *     comes from the one receive allocator and its payout_script is the
  *     seat's record-64 script, both given by the node at the opening (B9-5);
- *   - a bind goes only through the signer's tree hold (TH-4).
+ *   - a bind goes only through the signer's tree hold (TH-4), which the
+ *     signer builds itself from the round's inputs the node hands it
+ *     (p_hold, gz_sg_tree_hold; TH-3, SL2-B9 B9b).
  * The test builds' stand-ins (chan_signer.c: K at c + 100, BIP 86 of the
  * factory key, the stand-in hold) are installed over this port by the
  * executor, in test builds only. */
@@ -42,6 +44,7 @@ typedef struct {
     int used;
     gz_sg_slot_t slot;
     uint8_t factory[33];
+    int held;                    /* the signer holds this scope's tree, built by gz_sg_tree_hold (TH-3) */
 } gzp_chan_slot_t;
 
 struct gzp_chan {
@@ -143,6 +146,47 @@ static int p_index(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t 
     if (!ready(ch) || !slot_of(ch, scope, epoch, index, &slot, factory)) return -1;
     return gz_sg_ch_index(ch->sg, &slot, c) == GZ_SG_OK ? 0 : -1;
 }
+
+/* SL2-B9 B9b, TH-3 (docs/notes/d2-open.md 7): the signer's own tree hold of
+ * the round the node names, built from the round's inputs (gz_sg_tree_hold).
+ * A refusal leaves no hold for the scope. */
+static int p_hold(void *ctx, const gz_chan_hold_t *h)
+{
+    gzp_chan_t *ch = ctx;
+    gz_sg_slot_t slot;
+    gz_sg_hold_in_t in;
+    uint8_t factory[33];
+    size_t i;
+    if (!ready(ch) || !slot_of(ch, h->scope, h->key_epoch, h->key_index, &slot, factory)) return -1;
+    memset(&in, 0, sizeof in);
+    in.propose = h->propose;
+    in.propose_len = h->propose_len;
+    in.outer = h->outer;
+    in.outer_len = h->outer_len;
+    in.outer_sig = h->outer_sig;
+    in.current = h->current;
+    in.current_len = h->current_len;
+    in.current_sig = h->current_sig;
+    in.signed_round_id = h->signed_round_id;
+    in.payout_index = h->payout_index;
+    for (i = 0; i < GZP_CHAN_MAX_SLOTS; i++)
+        if (ch->slots[i].used && memcmp(ch->slots[i].slot.scope, h->scope, 32) == 0) {
+            ch->slots[i].held = gz_sg_tree_hold(ch->sg, &slot, &in) == GZ_SG_OK;
+            return ch->slots[i].held ? 0 : -1;
+        }
+    return -1;
+}
+
+#ifdef GZP_TEST_BUILD
+/* Whether the scope's tree is held by gz_sg_tree_hold (the test builds' stand-in then stays off it). */
+static int slot_held(const gzp_chan_t *ch, const uint8_t scope[32])
+{
+    size_t i;
+    for (i = 0; i < GZP_CHAN_MAX_SLOTS; i++)
+        if (ch->slots[i].used && memcmp(ch->slots[i].slot.scope, scope, 32) == 0) return ch->slots[i].held;
+    return 0;
+}
+#endif
 
 /* ---- the engine's signer port, per binding ---- */
 
@@ -252,11 +296,15 @@ static int p_bind(void *ctx, const gz_chan_bind_t *in, gz_che_signer_t *signer, 
     memcpy(b.other_txid, in->other_txid, 32);
     b.payout_script = in->payout;
     b.payout_len = in->payout_len;
+    /* TH-4: the host's bind names its member's position, from the channel_index record (the node's word);
+     * a member binds only its own leaf of the hold, whatever this says */
+    b.member = ch->cfg.host ? in->member : 0;
     memset(bnd, 0, sizeof *bnd);
-    /* b.member stays 0: a host's bind names its member's position only once the node passes it from the
-     * channel_index record (B9-5); until then a host bind outside the test builds is refused (TH-4) */
 #ifdef GZP_TEST_BUILD
-    if (ch->standin && ch->standin->bind && ch->standin->bind(ch->cfg.host, ch->sg, &slot, &b) != 0) return -1;
+    /* the stand-in pair only on a scope whose tree the signer does not hold: a real hold is never widened */
+    if (!slot_held(ch, in->scope) && ch->standin && ch->standin->bind &&
+        ch->standin->bind(ch->cfg.host, ch->sg, &slot, &b) != 0)
+        return -1;
 #endif
     if (gz_sg_ch_bind(ch->sg, &slot, &b, &bnd->h, funding_txid, amount) != GZ_SG_OK) return -1;
     bnd->used = 1;
@@ -383,6 +431,7 @@ const gz_chan_port_t *gzp_chan_start(gzp_chan_t *ch, const gzp_chan_cfg_t *cfg)
     ch->port.bind = p_bind;
     ch->port.unbind = p_unbind;
     ch->port.index = p_index;
+    ch->port.hold = p_hold;
     ch->port.node_id = p_node_id;
     ch->port.onion_ecdh = p_onion_ecdh;
     ch->port.invoice = p_invoice;

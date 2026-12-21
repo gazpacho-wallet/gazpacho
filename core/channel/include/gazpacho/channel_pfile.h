@@ -66,6 +66,14 @@ gz_chpf_err_t gz_chpf_decode(const uint8_t *b, size_t len, gz_chpf_entry_t *e);
  * verified each signature before S3 saved it (gz_ch_penalty_verify). */
 gz_chpf_err_t gz_chpf_penalty_check(const gz_ch_penalty_signed_t *p);
 
+/* The checks gz_chpf_encode and gz_chpf_decode make on an entry, for one read
+ * some other way (the locked watcher's journal read on a version_mismatch,
+ * program/lwatch.c): one commitment's ladders (gz_ch_ladders_ok, 10.3a),
+ * target 0 first, targets 0 and 1 spending the trigger, and every rung
+ * passing gz_chpf_penalty_check. GZ_CHPF_E_ARG or GZ_CHPF_E_FORMAT
+ * otherwise. */
+gz_chpf_err_t gz_chpf_entry_check(const gz_chpf_entry_t *e);
+
 /* ---- the locked watcher's claims (watch.gzl) ---- */
 
 enum {

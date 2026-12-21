@@ -17,15 +17,20 @@ Exits 77 (skipped) when BITCOIN_BIN_DIR holds no bitcoind. Every fee here is
      known). The three scripts differ; the host's seat records hold exactly
      them. Each member opens its payout wallet port once, at that take. The
      host begins the design-2 round (B9-2, T0 of docs/notes/d2-open.md 13):
-     every member checks and signs the tree and its payouts, saving its
-     channel_index reservation in the batch of its partial signatures; the
+     every member checks and signs the tree and its payouts, its own signer
+     first holding the round's tree, built by itself from the saved proposal
+     and the lobby's terms (B9b, TH-3 of d2-open.md 7: chan-hold at=r3), and
+     saving its channel_index reservation in the batch of its partial
+     signatures; the
      host holds every result back (release-held commit0, all three missing:
      no opening yet, B9b) and the attempt fails at the step timeout. No
      member acks, the host saves no tier result, nothing is broadcast, and
      the host's funded coin is still unspent on the chain (gettxout).
   2. A member stopped and started again on its folder takes no new index:
      it keeps its one payout_index record and readies with the same script,
-     and opens no payout wallet port nor its chain scan.
+     and opens no payout wallet port nor its chain scan. Its signer holds
+     its reserved round's tree again at the start (TH-3: chan-hold
+     at=start), with no hold said missing.
   3. An INTERIM lobby (no term 40) of the same host and members: no member
      takes a payout index or opens a payout wallet port or its chain scan
      (revb9a M-1), no ready carries record 64 (parsed).
@@ -153,6 +158,16 @@ def run(exe, work, rt):
         check(all(m.count(r"member-payout-wallet opened") == 1 and not has(m, r"member-payout-wallet unavailable")
                   for m in ms.values()),
               "%s: each member opened its payout wallet port once, for its take" % name)
+        # B9b, TH-3 (d2-open.md 7): before its first partial signature each member's own signer held the
+        # round's tree, built by itself from the saved proposal and the lobby's terms (gz_sg_tree_hold: the
+        # scope recomputed, every signature checked, the tree and payouts rebuilt by core/tree's rules, its own
+        # record-64 script derived at its payout index), then the channel index was reserved
+        for n, m in ms.items():
+            check(m.count(r"chan-hold scope=%s\w* round=\w+ at=r3\b" % t.tag) >= 1 and not has(m, r"chan-hold-missing"),
+                  "%s: %s's signer held the round's tree at R3, built from the round's inputs" % (name, n))
+            ih, ir = m.find(r"chan-hold scope=%s" % t.tag)[0], m.find(r"chan-index-reserved .*scope=%s" % t.tag)[0]
+            check(ih is not None and ir is not None and ih < ir,
+                  "%s: %s held the tree before reserving its channel index" % (name, n))
         rt.mine(1)
         check(coin_unspent(rt, coin, addr), "%s: the host's funded coin is still unspent on the chain" % name)
         w.stop()
@@ -218,7 +233,12 @@ def run(exe, work, rt):
         check(started(m1), "%s: m1 starts again on its folder" % name)
         check("m1" in idx and m1.wait_for(r"payout-floor-told next=%d\b" % (idx.get("m1", -2) + 1), timeout=30)
               is not None, "%s: m1's node tells the floor one past its payout index, its receive mark lost" % name)
+        # B9b, TH-3: at the start, the round holding m1's reservation (not ended by Dead) is held again by its
+        # signer, before any bind
+        check(m1.wait_for(r"chan-hold scope=%s\w* round=\w+ at=start\b" % t.tag, timeout=30) is not None,
+              "%s: m1's signer holds its reserved round's tree again at the start" % name)
         m1.wait_for(r"$^", timeout=8)
+        check(not has(m1, r"chan-hold-missing"), "%s: m1 says no hold missing" % name)
         check(not has(m1, r"payout-index-take") and not has(m1, r"payout-index scope="),
               "%s: m1 takes and saves no new index" % name)
         check(not has(m1, PAYOUT_PORT), "%s: m1 opens no payout wallet port and no chain scan for it" % name)
