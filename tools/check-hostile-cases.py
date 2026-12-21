@@ -771,7 +771,16 @@ def source_ignore_errors(root, red):
 VARIABLE_E_OK = ("agent-run.yml",)
 OUTSIDE_JOBS = ("build-off-shard", "build-on-shard", "targeted")
 OUTSIDE_NAME = "- name: The hostile cases outside ctest (tools/check-hostile-cases.py --run-red)"
-OUTSIDE_RUN = "run: python3 -I tools/check-hostile-cases.py --selftest --build build --run-red"
+OUTSIDE_RUN = ("run: ${{ steps.hostile-py.outputs.python-path }} -I tools/check-hostile-cases.py --selftest "
+               "--build build --run-red")
+# The step right before it: setup-python's interpreter, by the absolute path it outputs, with PATH left alone,
+# so a python3 an earlier step puts on PATH cannot stand in for the check (review B of #358, M-R6).
+OUTSIDE_PY = ["- name: Python for the hostile check, by absolute path (not PATH)",
+              "id: hostile-py",
+              "uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0",
+              "with:",
+              'python-version: "3.12"',
+              "update-environment: false"]
 
 
 def outside_step_errors(root):
@@ -798,6 +807,9 @@ def outside_step_errors(root):
             errs.append("%s: job %s has %d steps \"%s\", want exactly one: the hostile check must run outside ctest "
                         "(re-check 3, R3-M1, M-R5)" % (CI, j, len(at), OUTSIDE_NAME[7:]))
             continue
+        if [x.strip() for x in lines[max(0, at[0] - len(OUTSIDE_PY)):at[0]]] != OUTSIDE_PY:
+            errs.append("%s: job %s's step \"%s\" must follow exactly the step %r (setup-python, by absolute "
+                        "path, PATH left alone; M-R6)" % (CI, j, OUTSIDE_NAME[7:], OUTSIDE_PY))
         ind = len(lines[at[0]]) - len(lines[at[0]].lstrip())
         step = []
         for x in lines[at[0] + 1:]:
@@ -1076,6 +1088,14 @@ SOURCE_FAULTS = [
      "the check outside ctest allowed to fail (continue-on-error)", "want exactly"),
     (CI, lambda t: t.replace(OUTSIDE_RUN, OUTSIDE_RUN.replace(" --run-red", ""), 1),
      "the check outside ctest without --run-red (the red case not run)", "want exactly"),
+    (CI, lambda t: t.replace(OUTSIDE_RUN, "run: python3 -I tools/check-hostile-cases.py --selftest --build build "
+                             "--run-red", 1),
+     "the check outside ctest through PATH's python3 (a fake on GITHUB_PATH stands in; M-R6)", "want exactly"),
+    (CI, lambda t: re.sub(r"(?m)^ *%s\n(?: +.*\n)*? *update-environment: false\n" % re.escape(OUTSIDE_PY[0]), "", t,
+                          count=1),
+     "the setup-python step before the check outside ctest removed (M-R6)", "setup-python"),
+    (CI, lambda t: t.replace("          update-environment: false\n", "          update-environment: true\n", 1),
+     "setup-python allowed to change PATH before the check outside ctest (M-R6)", "setup-python"),
     # The manifest's own rules: a silencing edit blessed into the manifest is refused too.
     (MANIFEST, lambda t: manifest_edit(t, RED_TEST, {"WILL_FAIL": True}),
      "WILL_FAIL written into the manifest for the red case", "carries WILL_FAIL"),
