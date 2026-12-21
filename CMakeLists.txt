@@ -563,6 +563,9 @@ if(Python3_FOUND)
   # The mutant lists' per-feature folders (LIST.d/*.txt after LIST.txt): every tool's loader, close-rules.py and
   # tools/deep-checks.py read them, in order, refusing a stray file; on throwaway trees, nothing built
   add_test(NAME mutant_lists COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_mutant_lists.py)
+  # tools/check-mutant-lists.py (CI's "mutant lists apply"): entries that do not apply, orphaned or unread triage
+  # notes, and new mutants with no test of their runner are refused, by file and line; on throwaway trees, then this tree
+  add_test(NAME check_mutant_lists COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_check_mutant_lists.py)
   # The deep-checks queue (tools/deep-checks.py queue): the nightly run never waits, no two runs wait for each
   # other, a re-run queues by its new start; a dry run against a stand-in gh (GitHub is not called)
   add_test(NAME deep_checks_queue COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_queue.py)
@@ -727,6 +730,8 @@ endif()
 
 # --- trees from terms and the creation checks (core/tree) ---
 add_subdirectory(core/tree)
+# The test oracle for design 2's payouts (#508 at 6e79b537, test-only).
+add_subdirectory(tests/oracle)
 add_subdirectory(core/funding)
 add_subdirectory(core/exit)
 add_subdirectory(core/channel)
@@ -832,6 +837,18 @@ add_subdirectory(ports/api)
 
 # --- the signer (docs/notes/signer.md): the one library that holds secrets and signs ---
 add_subdirectory(signer)
+# (After signer/: GZ_SIGNER_HAVE_MEMCHECK_H is set there.)
+# The mutation suites' scopes (tools/mutant-scope.json, read by "which checks?" in a merge group): configures
+# throwaway trees as tools/mutate-node.py and tools/mutate-signer.py do, walks CMake's target graph from their
+# test targets (every linked target, source and included header) and fails if a folder they depend on is not in
+# the suite's scope. Plain Release builds where the signer's constant-time test exists (every target the signer
+# tool builds); the dependencies' sources come from this build's FetchContent folder, so nothing is downloaded.
+if(Python3_FOUND AND CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT GZ_SANITIZE AND NOT GZ_LIBFUZZER
+   AND NOT CMAKE_C_FLAGS MATCHES "-fsanitize" AND GZ_SIGNER_HAVE_MEMCHECK_H)
+  add_test(NAME ci_mutant_scope COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/ci-mutant-scope.py
+           check ${CMAKE_CURRENT_SOURCE_DIR} --deps ${FETCHCONTENT_BASE_DIR})
+  set_tests_properties(ci_mutant_scope PROPERTIES TIMEOUT 600)
+endif()
 
 # --- the gazpacho program (stream S11): executor, port adapters, executables ----
 add_subdirectory(program)
@@ -855,3 +872,5 @@ endforeach()
 
 # --- K20 at configure time and in every shipped binary (review A of #71, H3, N1).
 include(${CMAKE_CURRENT_SOURCE_DIR}/signer/vectors_guard.cmake)
+# --- The test oracle in no library but its own, no program but its driver (DESIGN-2-BUILD.md 2.4 (c)).
+include(${CMAKE_CURRENT_SOURCE_DIR}/tests/oracle/oracle_guard.cmake)

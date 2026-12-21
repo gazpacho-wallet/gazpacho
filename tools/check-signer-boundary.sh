@@ -22,6 +22,23 @@
 # Files scanned: *.c, *.h, *.inc, *.cpp, *.cc, *.S. Pruned: signer/,
 # core/superscalar/, and exactly build/, build-*/, _deps/ and .git/ at the root.
 #
+# The test oracle's vendored files (DESIGN-2-BUILD.md 2.4 (c), piece B5) are
+# scanned, but their uses are not counted: upstream draft #508's files under
+# tests/oracle/upstream/, compiled only into the oracle's own test program.
+# Which files those are is a fixed list, with their SHA-256 sums, held in this
+# script (ORACLE_PINS below) and reviewed with it; no other file widens it
+# (tests/oracle/IMPORT.md documents the same files but is not read). Once
+# tests/oracle/upstream/ exists, any file in it not on the list, and any
+# listed file missing, changed or a symlink, is a hard finding: adding or
+# re-pinning a file means changing this script. Hard findings in the listed
+# files still fail, except the three names of the imported close builder
+# (D18: "never called outside the imported code"), which #508's factory.c
+# defines as core/superscalar/ does: that copy is imported code too. Nothing
+# is added to the allow list. That the oracle never reaches the signer or a
+# shipped program is checked on the linked files (CTest oracle_never_linked,
+# tests/oracle/never_linked.sh); a build file other than the oracle's own
+# that names its library or folder is a hard finding here.
+#
 # Modes:
 #   --report     (default) print the uses, per file, and how they compare with
 #                the allow list; always exit 0. This is S1's mode.
@@ -134,6 +151,7 @@ BEGIN {
             print "check-signer-boundary: bad line in symbol list: " l > "/dev/stderr"; bad = 1; exit 2
         }
         ns++
+        sname[ns] = name
         label[ns] = (kind == "hook") ? "hook:" name : (kind ~ /^hard/) ? "hard:" name : name
         if (kind == "sym" || kind == "hard") re[ns] = "(^|[^A-Za-z0-9_])" name "($|[^A-Za-z0-9_])"
         else if (kind == "hardprefix") re[ns] = "(^|[^A-Za-z0-9_])" name "[A-Za-z0-9_]*"
@@ -160,6 +178,10 @@ FNR == 1 { inblk = 0; instr = 0; pend = ""; pstart = 0 }
     if (s0 ~ /gz_sg[A-Za-z0-9_]*[ \t]*##/ || s0 ~ /##[ \t]*gz_sg/)
         print FILENAME "\thard:token-paste-gz_sg\t" at
     for (j = 1; j <= ns; j++) {
+        # every pattern holds the name itself, so a line without the name
+        # cannot match: a plain substring test first spares the regex, the
+        # cost of the scan (minutes on the CI runners)
+        if (!index(s0, sname[j])) continue
         s = s0
         while (match(s, re[j])) {
             print FILENAME "\t" label[j] "\t" at
@@ -178,6 +200,62 @@ END { if (bad) exit 2 }
 grep "	hard:" "$tmp/uses" > "$tmp/hard" || true
 grep -v "	hard:" "$tmp/uses" > "$tmp/uses.soft" || true
 mv "$tmp/uses.soft" "$tmp/uses"
+
+# The test oracle's vendored files (see the head). This list, and only this
+# list, says which files under tests/oracle/upstream/ are left uncounted: it
+# is reviewed with this script (.github/CODEOWNERS), and adding, removing or
+# re-pinning a file means changing it here. tests/oracle/IMPORT.md documents
+# the same files but is not read: no table outside this script can widen the
+# exclusion. Once tests/oracle/upstream/ exists, every file in it (tracked or
+# not, of any type) must be on the list, and every listed file must be there
+# as a regular file with its SHA-256: anything else is a hard finding.
+ORACLE_PINS='
+3525031836d201a9f692508f68695d3615f5c8513e9d4b327818edf35a7b36a3 tests/oracle/upstream/src/factory_payout.c
+e79186448c6f0d3a6d69475e2a394af7962619d5559066d5d248449533e3d537 tests/oracle/upstream/src/factory.c
+8026ccc7259da70774d63b15b4faa242bf9006f2f2870331c0e2faeeddfae102 tests/oracle/upstream/include/superscalar/factory.h
+1c4aed7b34dd17bad76b42f62c11e6ee4045ddc710741795057ab9bbe476b631 tests/oracle/upstream/include/superscalar/types.h
+a42efe06289f56e51caa327a056ddb0de9389bcd0e5f6224707e1dfb39fc28ad tests/oracle/upstream/include/superscalar/channel.h
+0e9630e6a0a088e988aff20eed0bce3dba695e716ca5390e861ca748947c282b tests/oracle/upstream/LICENSE
+'
+: > "$tmp/oracle"
+if [ -e "$root/tests/oracle/upstream" ] || [ -L "$root/tests/oracle/upstream" ] || grep -q '^tests/oracle/upstream/' "$tmp/all"; then
+    printf '%s\n' "$ORACLE_PINS" | awk 'NF == 2 { print $2 }' | LC_ALL=C sort > "$tmp/oracle.listed"
+    {
+        grep '^tests/oracle/upstream/' "$tmp/all" || true
+        if [ -d "$root/tests/oracle/upstream" ] && [ ! -L "$root/tests/oracle/upstream" ]; then
+            (cd "$root" && find tests/oracle/upstream ! -type d -print)
+        fi
+    } | LC_ALL=C sort -u > "$tmp/oracle.present"
+    if [ -L "$root/tests/oracle/upstream" ] || { [ -e "$root/tests/oracle/upstream" ] && [ ! -d "$root/tests/oracle/upstream" ]; }; then
+        printf 'tests/oracle/upstream\thard:oracle-folder-not-a-folder\t1\n' >> "$tmp/hard"
+    fi
+    LC_ALL=C comm -23 "$tmp/oracle.present" "$tmp/oracle.listed" |
+        awk '{ print $0 "\thard:oracle-file-not-on-the-reviewed-list\t1" }' >> "$tmp/hard"
+    sha() {
+        if command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1" | cut -c1-64
+        elif command -v shasum >/dev/null 2>&1; then shasum -a 256 < "$1" | cut -c1-64
+        else echo none; fi
+    }
+    printf '%s\n' "$ORACLE_PINS" | awk 'NF == 2' | while read -r h p; do
+        if [ -f "$root/$p" ] && [ ! -L "$root/$p" ] && [ "$(cd "$root" && sha "$p")" = "$h" ]; then
+            printf '%s\n' "$p" >> "$tmp/oracle"
+        else
+            printf '%s\thard:oracle-file-missing-or-changed\t1\n' "$p" >> "$tmp/hard"
+        fi
+    done
+fi
+if [ -s "$tmp/oracle" ]; then
+    nh=$(wc -l < "$tmp/hard")
+    awk -F '\t' 'FILENAME == ARGV[1] { x[$0] = 1; next }
+        !($1 in x) || ($2 != "hard:factory_build_cooperative_close" && $2 != "hard:factory_build_cooperative_close_unsigned" \
+                       && $2 != "hard:factory_verify_close_sig")' "$tmp/oracle" "$tmp/hard" > "$tmp/hard.kept"
+    mv "$tmp/hard.kept" "$tmp/hard"
+    awk -F '\t' 'FILENAME == ARGV[1] { x[$0] = 1; next } !($1 in x)' "$tmp/oracle" "$tmp/uses" > "$tmp/uses.kept"
+    echo "test oracle (tests/oracle/upstream/, the reviewed list in this script): $(wc -l < "$tmp/oracle" | tr -d ' ') files," \
+         "$(($(wc -l < "$tmp/uses") - $(wc -l < "$tmp/uses.kept"))) uses not counted and" \
+         "$((nh - $(wc -l < "$tmp/hard"))) imported close-builder names not refused (test-only, never linked into the signer or a shipped program)"
+    mv "$tmp/uses.kept" "$tmp/uses"
+fi
 # Build and recipe files: CMake, workflows, shell scripts, JSON (presets) and
 # Dockerfiles, so that a global -DGZ_SG_VECTORS in a release recipe is seen
 # too (review B of #71, M2). This script itself names them, so it is left out.
@@ -192,6 +270,12 @@ grep -E '(^|/)(CMakeLists\.txt|[^/]*\.(cmake|yml|yaml|sh|json)|Dockerfile[^/]*)$
             if (l ~ /GZ_SG_VECTORS/) print F "\thard:GZ_SG_VECTORS-in-build-file\t" FNR
             if (l ~ /gazpacho_signer_vectors/) print F "\thard:gazpacho_signer_vectors-in-build-file\t" FNR
             if (l ~ /signer\/[A-Za-z0-9_.\/${}-]*\.(c|inc)([^A-Za-z0-9_]|$)/) print F "\thard:signer-source-in-build-file\t" FNR
+            # the test oracle (see the head): named only by its own build
+            # files; the linked-artefact check (CTest oracle_never_linked)
+            # is the real guard, this is the early warning
+            if (F !~ /^tests\/oracle\/(CMakeLists\.txt|oracle_guard\.cmake|check-oracle-import\.sh|never_linked\.sh|bypass\/[A-Za-z0-9_.\/-]+)$/ \
+                && (l ~ /gazpacho_oracle_508/ || l ~ /oracle\/upstream/))
+                print F "\thard:test-oracle-in-build-file\t" FNR
         }' "$bf"
     done < "$tmp/buildfiles") >> "$tmp/hard"
 hard_fail=0

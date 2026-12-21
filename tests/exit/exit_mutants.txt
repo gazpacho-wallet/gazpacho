@@ -251,10 +251,10 @@ w2-gain-below ## exit_engine.c ## theirs = below_value(x, node); ## theirs = bel
 w2-climb ## exit_engine.c ##     if (x->pst[j].bump_fee != 0) bid = raise_of(x->pst[j].bump_fee); ##     if (x->pst[j].bump_fee != 0) bid = x->pst[j].bump_fee + x->pst[j].bump_fee / 2u;
 w2-child-check ## exit_engine.c ##     if (memcmp(op, want, 36) != 0 || info.n_out != 1 ##     if (info.n_out != 1
 w2-first-bid-incr ## exit_engine.c ## need = cfee + ((pv + GZ_XE_CHILD_VSIZE) * GZ_XE_INCR_RELAY + 999u) / 1000u; ## need = cfee;
-# survivor: w1-held-fits-member (not listed) held_fits compares the held leaf transaction with the plan's own, which is the member's: another member's set fails there first
-# survivor: w2-spare-bumped (not listed) decide_payouts never gives a spare conflict to pay_conflict (a host spend of the spare is waited on there), so its spare test is a second guard
-# survivor: w2-held-fits-chan (not listed) gz_xe_held_decode already requires exactly one channel payout, at set_payouts and at load
-# survivor: w2-competitor-fee (not listed) in a design-2 tree the path transaction competing with a payout pays the tree's rate on fewer bytes than the payout, so its fee never brings the first bid above the payout's own fee (the first bid is 1 sat or the gain either way; test_w2_distribution at 0.1 and 50 sat/vB); kept for a competitor whose fee is known otherwise
+# not listed w1-held-fits-member: survivor, held_fits compares the held leaf transaction with the plan's own, which is the member's: another member's set fails there first
+# not listed w2-spare-bumped: survivor, decide_payouts never gives a spare conflict to pay_conflict (a host spend of the spare is waited on there), so its spare test is a second guard
+# not listed w2-held-fits-chan: survivor, gz_xe_held_decode already requires exactly one channel payout, at set_payouts and at load
+# not listed w2-competitor-fee: survivor, in a design-2 tree the path transaction competing with a payout pays the tree's rate on fewer bytes than the payout, so its fee never brings the first bid above the payout's own fee (the first bid is 1 sat or the gain either way; test_w2_distribution at 0.1 and 50 sat/vB); kept for a competitor whose fee is known otherwise
 w2-owed-unknown ## exit_engine.c ## if (!x->owed_known) return 0; ## (void)0;
 # Fix round (second review, rev2nd193): M1 an unknown spender of a path input, M2 run time as the load, M3 the leaf held for the spare, L1 the own payout's class.
 w2-unknown-spender-whole ## exit_engine.c ## if (node >= (size_t)x->plan.n_nodes || memcmp(spender, x->plan.node[node].txid, 32) != 0) return 0; ## if (node >= (size_t)x->plan.n_nodes) return 0;
