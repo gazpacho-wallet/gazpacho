@@ -751,13 +751,14 @@ jobs:
   # Six, not four (2026-12-21): after the signer split (#329) added about 30
   # tests (the signing sections on the signer port and with routing, about 73
   # minutes under memcheck), four shards took 41 to 65 minutes on slow runners
-  # (run 50714199186 was cancelled at 60). By the largest time seen in four
-  # merge-queue runs the tests take about 587 minutes under memcheck, 4 at a
-  # time on a 4-core runner: six shards are about 25 minutes of tests each,
-  # plus about 4 of setup and build. test_payment_slots (up to 36 minutes) is
-  # now seven entries, one per part; the longest single test is
-  # test_payment_slots_1000 at 200 receipts (up to 26 minutes), which bounds
-  # one shard, so more shards would buy little. tests/tools/test_memcheck_shards.py
+  # (run 50714199186 was cancelled at 60). By the largest time seen in every
+  # shard of nine merge-queue runs the tests take about 621 minutes under
+  # memcheck, 4 at a time on a 4-core runner: six shards are about 26 minutes
+  # of tests each, plus about 4 of setup and build. test_payment_slots (up to
+  # 38 minutes) is now seven entries, one per part; the longest single test is
+  # program_wport (up to 27 minutes), then test_payment_slots_1000 at 200
+  # receipts (up to 26), each of which bounds one shard, so more shards would
+  # buy little. tests/tools/test_memcheck_shards.py
   # reads the shard count from this job and fails once a shard's weights pass
   # 28 minutes of tests.
   valgrind-shard:
