@@ -52,7 +52,7 @@ The owner: "right after, get it on the roadmap for the next slice". It goes in t
 
 The idle lock shortens how long keys sit in memory. These follow it, in order:
 
-1. **Keys for one lobby only, before Slice 2.** An unlock opens the keys of the lobby that needs them, not the whole wallet's.
+1. **Keys for one lobby only, before Slice 2.** An unlock opens the keys of the lobby that needs them, not the whole wallet's. [2026-12-21: balance-gate item B0-5, partly done (#241; D-lobbykeys-1 open for the owner); placed at `ROADMAP-1.0.md` 4.2, P-5, before the signet run P-10; `SLICE-2-PLAN.md` 0.1]
 2. **A separate signer, before 1.0.0.** [1.0.0 then meant the first release; see `ROADMAP-1.0.md` 6.1] Signing keys live in their own process, and the program never holds them. The signer boundary check (`tools/check-signer-boundary.sh`) already keeps secret-key symbols inside `signer/`.
 
 ## Slice 2: a payment
@@ -61,7 +61,7 @@ The idle lock shortens how long keys sit in memory. These follow it, in order:
 
 Needs the channel engine on Lightning's standard taproot format and the payment engine (M2).
 
-**Done when:** payments in both directions succeed, a payment with too little time before its deadline is refused, and killing either program in the middle of a payment loses nothing after restart.
+**Done when:** payments in both directions succeed, a payment with too little time before its deadline is refused, and killing either program in the middle of a payment loses nothing after restart. **On signet, through the interface, twice, with the tower's acknowledgement and the end-date payout:** the signet milestone set SN-1 to SN-5 of `SLICE-2-PLAN.md` 4.4, which is the done-when that `ROADMAP-1.0.md` P-10 cites. It runs under the balance gate (`SLICE-2-PLAN.md` 0.1).
 
 ## Slice 3: leaving alone
 
@@ -69,9 +69,11 @@ Needs the channel engine on Lightning's standard taproot format and the payment 
 
 Needs the exit, watch and schedule engines (M3).
 
-**Done when:** the exit completes with the host gone, the amount equals what the member was owed, and the screen showed the dates correctly beforehand.
+**Done when (as first written, 2026-11-11):** the exit completes with the host gone, the amount equals what the member was owed, and the screen showed the dates correctly beforehand.
 
-The owner's re-slicing plan (adopted 2026-12-12) narrows Slice 3 to "leaving, small": a close request paid exactly, an in-host drain, and the dates with the host stopped. Its spec pass, proposed and not yet reviewed: `docs/SLICE-3-PLAN.md`.
+The owner's re-slicing plan (adopted 2026-12-12) narrows Slice 3 to "leaving, small": a close request paid exactly, an in-host drain, and the dates with the host stopped. Its spec pass is `docs/SLICE-3-PLAN.md`: two SAFE reviews and a fix round, with the spec merged (#244) and S3-2 merged (#266).
+
+**Done when (in force since 2026-12-12):** `SLICE-3-PLAN.md` 10 (S3-T1 to S3-T13 and S3-T4b, the signet runs S37 and S38, and the screens), **plus** the exit with the host gone, paid exactly what was owed, on signet. That part is now **SN-5** of Slice 2's signet set (`SLICE-2-PLAN.md` 4.4; D-s3spec-11). Nothing of the first done-when is dropped: the host-gone exit moved to SN-5, and the dates with the host stopped stay in S3-T4 and S37 (`ROADMAP-1.0.md` B6, P-10).
 
 ## Later slices
 
@@ -88,7 +90,7 @@ Solo leaves (K = 1) are the first stage of 1.0, not a separate mode. Alongside: 
 
 [MILESTONE-ONLY] MT-37, No liquidity sales; receiving room fixed for the factory's life. Here: "then shared leaves and liquidity sales", step 4 of the order above, after the first milestone. Real 1.0: liquidity sales in K > 1 leaves: chained pseudo-Spilman steps, no host-alone path on any stock output (C-1), one successor txid per stock output (C-15). Designed: `docs/full-scope/02-liquidity-sales.md` 4.
 
-**Many factories and rolling forward** (with renewal, step 3 above; `MULTI-FACTORY.md`): one member in three factories with two hosts moves its balance from an ending factory into a live one over Lightning, by a standing rule and without anyone acting, and the app settles to chain by its own deadline when no lobby is available.
+**Many factories and rolling forward** (`MULTI-FACTORY.md`; [OPTIONS] D-planfix-4: the planner and simulator (9a) are a preview in step 2, and go live with renewal in step 3, its auto-renew rule first. Live moves across factories and hosts (9b) need 4b and Slice 5, and `ROADMAP-1.0.md` 4.4 puts them in step 5. The owner confirms, or moves 9b to step 3): one member in three factories with two hosts moves its balance from an ending factory into a live one over Lightning, by a standing rule and without anyone acting, and the app settles to chain by its own deadline when no lobby is available.
 
 ## The spare (owner, 2026-12-13; OD-16 (b))
 
@@ -96,7 +98,7 @@ The owner decided OD-16 on 2026-12-13: (b), and asked for the spare's work to be
 
 | Work | What it is | Spec | Slice |
 |---|---|---|---|
-| **The opt-in host reserve and the exit-cost display** | The member's `require_host_reserve` (off by default): `host_reserve` = C_leaf at its planning rate when it joins (per leaf: 2,337 sat at 10 sat/vB at any member count), declared in `join` record 10 and refused there by the host above ⌊`channel_sat` / 2⌋, carried in `accept_channel` record 34 and checked by L2a (already in the channel engine, default 0); the join screen's C_leaf, C_factory, C_leave and receiving room with and without the reserve | `spec/terms.md` 4.2a "OD-16 decided", 9, tests 33 to 39; `spec/channel.md` 7.2; `spec/messages.md` 6.3; `spec/exit.md` 5.10 | **Slice 2**, with the B0-3 / spare rule 1 code and #215's kickoff payout (`SLICE-2-PLAN.md` 0, balance gate B0-3) and the channel engine's CH-14 checks (SL2-B5) |
+| **The opt-in host reserve and the exit-cost display** | The member's `require_host_reserve` (off by default): `host_reserve` = C_leaf at its planning rate when it joins (per leaf: 2,337 sat at 10 sat/vB at any member count), declared in `join` record 10 and refused there by the host above ⌊`channel_sat` / 2⌋, carried in `accept_channel` record 34 and checked by L2a (already in the channel engine, default 0); the join screen's C_leaf, C_factory, C_leave and receiving room with and without the reserve | `spec/terms.md` 4.2a "OD-16 decided", 9, tests 33 to 39; `spec/channel.md` 7.2; `spec/messages.md` 6.3; `spec/exit.md` 5.10 | **Slice 2**, with the B0-3 / spare rule 1 code and #215's kickoff payout (`SLICE-2-PLAN.md` 0, balance gate B0-3) and the channel engine's CH-14 checks (SL2-B5). [2026-12-21: under the solo tree (`spec/terms.md` 4.2b, #309) new trees have no leaf kickoff or leaf spare; the leaf-pair rule holds for saved factories (MT-78), and the reserve's size is reopened (`SOLO-TREE.md`, D-solospec-6); `SLICE-2-PLAN.md` 0.1, "Leaf pair and solo tree"] |
 | **The spare as liquidity stock for K > 1 sales** | Shared leaves whose stock is sold as receiving room by chained sale steps, with no host-alone path on any stock output | `docs/full-scope/02-liquidity-sales.md`; `spec/sale.md` to write (two SAFE reviews); waits for OD-40 and OD-4 | **Slice 6a** (shared leaves without sales) and **Slice 6b** (the sale round), draft 5 |
 | **The leaf release (b′)** | A drained K = 1 member co-signs, statelessly and last, its leaf kickoff's input to the host, so the host need not pay the seat's kickoff payout at E | **A spec to write** (SAFE, two reviews) from `docs/full-scope/01-early-leave.md` 4.3, EL-C3 | **Slice 4b**, draft 5 (rotation carrying balances): its spec step with 09 and F11, and its regtest set (a drained member signs the release and the host recovers the leaf before E). Slice 4a builds only the BIP 327 `DeterministicSign` primitive it uses. Refused in K > 1 leaves at 6a |
 | **The assisted account closure** | The designer's cooperative exit with a balance: the host funds an on-chain HTLC, the member pays for it from its balance (1242/2:985-1065) | Not designed; register row 113; `01-early-leave.md` EL-C7 | **After 1.0** (OD-11), with an outside swap service in 1.0. The owner may pull it in |
@@ -146,7 +148,7 @@ This decision moves compact block filters from "later" (owner decision 16g) to "
 
 ## Where slices run
 
-On the project's build server at first, with the screen viewed through a secure tunnel. Running natively on Windows is tracked separately and follows slice 1.
+On the project's build server at first, with the screen viewed through a secure tunnel. Running natively on Windows is tracked separately and follows slice 1. [2026-12-21: placed at `ROADMAP-1.0.md` 4.6: step 6, the release phase, unless the owner wants Windows binaries with the public signet binary in step 2 ([OPTIONS] D-planfix-7). MT-80 covers only the signer's separated mode on Windows]
 
 ## What slices do not replace
 
