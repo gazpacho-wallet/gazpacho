@@ -365,13 +365,18 @@ typedef struct {
  * raises gate_failed and leaves alone by the held path. 1 when frozen. */
 int gz_che_frozen(const gz_che_t *e);
 
+/* cfg->base.claim_delay 0 is resolved here to GZ_CH_CLAIM_DELAY_DEFAULT
+ * (e->cfg keeps the resolved D), so every state built and saved holds its
+ * D, never 0 (CE-1, rev354d-b M1). */
 gz_che_err_t gz_che_init(gz_che_t *e, const gz_che_config_t *cfg);
 /* After a restart: the state of the last batch saved. The signer must be
  * bound again with own_n, other_n and other_txid (signer_channel.h). Each
  * saved state keeps its claim_delay (CE-1: the D its transactions were
  * signed under), every one GZ_CH_CLAIM_DELAY_LEGACY under
  * cfg->saved_pre_ce1; GZ_CHE_E_ARG for a saved claim_delay that is neither
- * legacy nor one gz_ch_claim_delay accepts (fail closed). */
+ * legacy nor a D gz_ch_claim_delay accepts, 0 included (no state is saved
+ * with 0; reading it as the default would re-time the state when the
+ * default changes): fail closed. */
 gz_che_err_t gz_che_restore(gz_che_t *e, const gz_che_config_t *cfg, const gz_che_persist_t *saved);
 
 /* The opening (messages.md 14.2): the host sends open_channel (O1); the

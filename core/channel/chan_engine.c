@@ -589,6 +589,12 @@ gz_che_err_t gz_che_init(gz_che_t *e, const gz_che_config_t *cfg)
         return GZ_CHE_E_ARG;
     memset(e, 0, sizeof *e);
     e->cfg = *cfg;
+    /* CE-1 (#354, rev354d-b M1): every state holds the D it is signed under, never 0 ("the default"): the
+     * configuration's 0 is resolved once, here, so a later change of GZ_CH_CLAIM_DELAY_DEFAULT re-times no
+     * saved state. The empty states carry it too, so every state this engine saves holds a D. */
+    e->cfg.base.claim_delay = (uint16_t)gz_ch_claim_delay(cfg->base.claim_delay);
+    e->p.own_state.claim_delay = e->p.other_state.claim_delay = e->cfg.base.claim_delay;
+    e->p.prev_state.claim_delay = e->p.held_state.claim_delay = e->cfg.base.claim_delay;
     /* nothing known until the wallet sets the environment (qr197 M1): no
      * tip, the package check not passed, no copy */
     e->env.copy_through = GZ_CHE_NONE;
@@ -602,10 +608,12 @@ gz_che_err_t gz_che_init(gz_che_t *e, const gz_che_config_t *cfg)
     return GZ_CHE_OK;
 }
 
-/* A saved state's claim_delay this build acts on: legacy (a state built before CE-1, carried forward) or a D */
+/* A saved state's claim_delay this build acts on: legacy (a state built before CE-1, carried forward) or a D.
+ * Never 0: no state of the CE-1 layout is saved without its D (gz_che_init), and reading 0 as "the default"
+ * would re-time the state whenever the default changes (rev354d-b M1). */
 static int saved_d_ok(uint16_t d)
 {
-    return d == GZ_CH_CLAIM_DELAY_LEGACY || gz_ch_claim_delay(d) != 0;
+    return d == GZ_CH_CLAIM_DELAY_LEGACY || (d != 0 && gz_ch_claim_delay(d) != 0);
 }
 
 gz_che_err_t gz_che_restore(gz_che_t *e, const gz_che_config_t *cfg, const gz_che_persist_t *saved)
@@ -623,7 +631,7 @@ gz_che_err_t gz_che_restore(gz_che_t *e, const gz_che_config_t *cfg, const gz_ch
     e->p.held_state.leaf_form = cfg->base.leaf_form;
     /* CE-1 (#354, rev354d-a H1, M3): D is what each state was signed under, never the configuration's. A
      * state saved before CE-1 had no D: its host HTLC-timeouts carry nSequence 1, and its bytes here were
-     * padding. A state saved since keeps its own D; a value no transaction has stops the restore. */
+     * padding. A state saved since keeps its own D; a value no transaction has, or 0, stops the restore. */
     if (cfg->saved_pre_ce1) {
         e->p.own_state.claim_delay = GZ_CH_CLAIM_DELAY_LEGACY;
         e->p.other_state.claim_delay = GZ_CH_CLAIM_DELAY_LEGACY;

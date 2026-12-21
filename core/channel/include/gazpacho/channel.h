@@ -81,9 +81,12 @@ uint32_t gz_ch_seq_member(uint8_t leaf_form);
  * CE-1 (directly, before the expiry). Never a configuration's value
  * (gz_che_init refuses it); only gz_che_restore sets it. */
 #define GZ_CH_CLAIM_DELAY_LEGACY 1u
-/* D for a state's `claim_delay`: 0 is the default (the configuration names
- * none); GZ_CH_CLAIM_DELAY_MIN to GZ_CH_CLAIM_DELAY_MAX itself; 0 (no
- * transaction has it) for anything else, GZ_CH_CLAIM_DELAY_LEGACY too. */
+/* D for a configured `claim_delay`: 0 (the configuration names none) is
+ * GZ_CH_CLAIM_DELAY_DEFAULT; GZ_CH_CLAIM_DELAY_MIN to GZ_CH_CLAIM_DELAY_MAX
+ * itself; 0 (no transaction has it) for anything else,
+ * GZ_CH_CLAIM_DELAY_LEGACY too. A state never holds 0: gz_che_init resolves
+ * the configuration's once, so every state is built and saved with its D,
+ * and gz_che_restore refuses a saved 0 (rev354d-b M1). */
 uint32_t gz_ch_claim_delay(uint32_t claim_delay);
 #define GZ_CH_SEQ_CHILD 0xFFFFFFFDu     /* an anchor-only child's input (4.4) */
 #define GZ_CH_MAX_HTLC 24u              /* the builders' room (the vectors' 12 + 12); a channel holds 4 + 4 (7.5) */
@@ -220,10 +223,12 @@ typedef struct {
      * bytes. */
     uint8_t leaf_form;
     /* CE-1 (CLAIM-SAFETY 1.4): D, the nSequence of the host's HTLC-timeout
-     * of a payment to the member (gz_ch_claim_delay: 0 the default), or
+     * of a payment to the member, always the resolved value (never 0, "the
+     * default": a change of the default must not re-time a saved state), or
      * GZ_CH_CLAIM_DELAY_LEGACY for a state built before CE-1. It fills the
      * last two bytes of padding before member_balance, so the saved state
-     * keeps its size and offsets. A new state takes the configuration's;
+     * keeps its size and offsets. A new state takes the configuration's,
+     * resolved by gz_che_init;
      * gz_che_restore keeps each saved state's own (the D it was signed
      * under), or marks every state legacy when the saved state is of the
      * layout before CE-1 (gz_che_config_t.saved_pre_ce1). */

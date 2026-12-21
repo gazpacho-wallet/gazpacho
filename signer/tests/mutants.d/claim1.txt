@@ -39,5 +39,10 @@ ce4-ok-flags	core/channel/chan_rungs.c	        if ((x->tx.in[0].sequence & 0x804
 ce4-ok-cap	core/channel/chan_rungs.c	        if (fee > amount - GZ_CH_CLAIM_KEEP || (j == n - 1 && fee != amount - GZ_CH_CLAIM_KEEP)) return 0;	        if ((j == n - 1 && fee != amount - GZ_CH_CLAIM_KEEP)) return 0;
 ce1-legacy-kept	core/channel/chan_htlc.c	        if (offered_by_x && c->side == GZ_CH_SIDE_HOST && st->claim_delay != GZ_CH_CLAIM_DELAY_LEGACY &&	        if (offered_by_x && c->side == GZ_CH_SIDE_HOST &&
 ce1-restore-legacy	core/channel/chan_engine.c	    if (cfg->saved_pre_ce1) {	    if (0) {
-ce1-restore-unchecked	core/channel/chan_engine.c	    return d == GZ_CH_CLAIM_DELAY_LEGACY || gz_ch_claim_delay(d) != 0;	    return 1;
-ce1-restore-legacy-refused	core/channel/chan_engine.c	    return d == GZ_CH_CLAIM_DELAY_LEGACY || gz_ch_claim_delay(d) != 0;	    return gz_ch_claim_delay(d) != 0;
+ce1-restore-unchecked	core/channel/chan_engine.c	    return d == GZ_CH_CLAIM_DELAY_LEGACY || (d != 0 && gz_ch_claim_delay(d) != 0);	    return 1;
+ce1-restore-legacy-refused	core/channel/chan_engine.c	    return d == GZ_CH_CLAIM_DELAY_LEGACY || (d != 0 && gz_ch_claim_delay(d) != 0);	    return d != 0 && gz_ch_claim_delay(d) != 0;
+# Fix round 3 of #354 (rev354d-b re-check 1, M1): every state holds the D it was signed under, never 0 ("the
+# default"), and a saved 0 is refused. Killed by test_channel_engine's ce1_default_change.
+ce1-init-resolved	core/channel/chan_engine.c	    e->cfg.base.claim_delay = (uint16_t)gz_ch_claim_delay(cfg->base.claim_delay);	    e->cfg.base.claim_delay = cfg->base.claim_delay;
+ce1-init-empty	core/channel/chan_engine.c	    e->p.prev_state.claim_delay = e->p.held_state.claim_delay = e->cfg.base.claim_delay;	    e->p.prev_state.claim_delay = e->cfg.base.claim_delay;
+ce1-restore-zero	core/channel/chan_engine.c	    return d == GZ_CH_CLAIM_DELAY_LEGACY || (d != 0 && gz_ch_claim_delay(d) != 0);	    return d == GZ_CH_CLAIM_DELAY_LEGACY || gz_ch_claim_delay(d) != 0;

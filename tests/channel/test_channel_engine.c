@@ -619,7 +619,7 @@ static void ce1_restore(void)
     CHECK(timeouts == 1);
     /* the claim ladder treats no legacy state as claim-safe (gz_ch_claim_delay refuses it) */
     CHECK(gz_ch_claim_delay(GZ_CH_CLAIM_DELAY_LEGACY) == 0);
-    /* a state saved since CE-1 keeps its own D, never the configuration's (0, the default) */
+    /* a state saved since CE-1 keeps its own D, never the configuration's */
     *saved = *sim_last(&S.host);
     saved->own_state.claim_delay = saved->other_state.claim_delay = 288;
     saved->prev_state.claim_delay = 0xA5A5;   /* a D too (42405) */
@@ -650,6 +650,128 @@ static void ce1_restore(void)
     sim_free(&S);
     free(e);
     free(saved);
+}
+#endif
+
+#if GZ_CH_RULE_OFF == 0
+/* ---- CE-1, the default D changed after a save (#354, rev354d-b M1) ----
+ * A state is saved with the D it was signed under, never 0 ("the default"),
+ * so a build whose default D differs (144 to 288, D-claim1-1) restores it
+ * unchanged and rebuilds the very transactions that were signed. The engine
+ * reads the default only through its configuration (gz_che_init resolves a
+ * configured 0), so restoring under a configured 288 is a later build whose
+ * default is 288. A saved 0 is refused. */
+static int same_tx(const gz_ch_tx_t *a, const gz_ch_tx_t *b)
+{
+    static uint8_t x[65536], y[65536];
+    size_t lx = 0, ly = 0;
+    return gz_ch_tx_serialize(a, 0, x, sizeof x, &lx) == GZ_CH_OK &&
+           gz_ch_tx_serialize(b, 0, y, sizeof y, &ly) == GZ_CH_OK && lx > 0 && lx == ly && memcmp(x, y, lx) == 0;
+}
+
+static void ce1_default_change(void)
+{
+    static gz_ch_commit_t c0, c1;
+    static gz_ch_htlc_tx_t h0[GZ_CH_MAX_HTLC], h1[GZ_CH_MAX_HTLC];
+    static gz_ch_state_t moved;
+    gz_che_t *e = calloc(1, sizeof *e);
+    gz_che_persist_t *hsv = calloc(1, sizeof *hsv), *msv = calloc(1, sizeof *msv), *bad = calloc(1, sizeof *bad);
+    gz_che_config_t cfg;
+    uint8_t pre[32], hs[32];
+    uint32_t n0 = 0, n1 = 0, j, timeouts = 0;
+    CHECK(e && hsv && msv && bad);
+    if (!e || !hsv || !msv || !bad) return;
+    hash_of(pre, hs, 10);
+    CHECK(sim_init(&S, ctx, 1, 1));
+    CHECK(S.host.cfg.base.claim_delay == 0 && S.member.cfg.base.claim_delay == 0);   /* configured: the default */
+    CHECK(S.host.e->cfg.base.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT);   /* resolved once, at the init */
+    CHECK(sim_open(&S));
+    CHECK(sim_call_add(&S, &S.host, 50000, hs, 700) == GZ_CHE_OK);   /* a payment to the member, pending */
+    CHECK(sim_sync(&S) == 0);
+    CHECK(sim_last(&S.host) != NULL && sim_last(&S.member) != NULL);
+    if (!sim_last(&S.host) || !sim_last(&S.member)) goto out;
+    *hsv = *sim_last(&S.host);
+    *msv = *sim_last(&S.member);
+    CHECK(hsv->own_n == 1 && hsv->own_state.n_htlcs == 1 && hsv->own_state.htlcs[0].offered_by_host);
+    CHECK(msv->other_n == 1 && msv->other_n_htlc == 1);
+    /* every saved state holds the D it was signed under, never 0, the empty ones too */
+    CHECK(hsv->own_state.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT &&
+          hsv->other_state.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT &&
+          hsv->prev_state.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT &&
+          hsv->held_state.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT);   /* Kills ce1-init-resolved */
+    CHECK(msv->own_state.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT &&
+          msv->other_state.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT &&
+          msv->prev_state.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT &&
+          msv->held_state.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT);
+    /* what was signed: the host's commitment 1 and its HTLC transactions, from the state as saved */
+    CHECK(gz_ch_build_commitment(ctx, &hsv->own_state, GZ_CH_SIDE_HOST, &c0) == GZ_CH_OK);
+    CHECK(gz_ch_build_htlc_txs(ctx, &hsv->own_state, &c0, h0, GZ_CH_MAX_HTLC, &n0) == GZ_CH_OK && n0 == 1);
+    CHECK(memcmp(c0.txid, hsv->own_txid, 32) == 0);
+
+    /* the host, restored by a build whose default D is 288 */
+    cfg = S.host.cfg;
+    cfg.base.claim_delay = 288;
+    CHECK(gz_che_restore(e, &cfg, hsv) == GZ_CHE_OK);   /* Kills ce1-init-empty */
+    CHECK(e->cfg.base.claim_delay == 288);   /* states built from now on take the new D */
+    CHECK(e->p.own_state.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT &&
+          e->p.other_state.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT &&
+          e->p.prev_state.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT &&
+          e->p.held_state.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT);
+    CHECK(gz_ch_build_commitment(ctx, &e->p.own_state, GZ_CH_SIDE_HOST, &c1) == GZ_CH_OK);
+    CHECK(gz_ch_build_htlc_txs(ctx, &e->p.own_state, &c1, h1, GZ_CH_MAX_HTLC, &n1) == GZ_CH_OK && n1 == n0);
+    CHECK(same_tx(&c1.tx, &c0.tx) && memcmp(c1.txid, hsv->own_txid, 32) == 0);
+    for (j = 0; j < n1 && j < n0; j++) {
+        CHECK(same_tx(&h1[j].tx, &h0[j].tx) && memcmp(h1[j].txid, h0[j].txid, 32) == 0);
+        if (h1[j].is_success) continue;
+        timeouts++;
+        CHECK(h1[j].tx.in[0].sequence == GZ_CH_CLAIM_DELAY_DEFAULT);
+    }
+    CHECK(timeouts == 1);
+    /* the member's own signatures on them still verify: these are the transactions it signed */
+    CHECK(hsv->own_n_htlc == n1 && gz_ch_check_htlc_sigs(ctx, &c1, h1, n1, (const uint8_t(*)[64])hsv->own_htlc_sig,
+                                                          hsv->own_n_htlc) == GZ_CH_OK);
+    /* and they would not at the new D: re-timing a saved state builds transactions nobody signed */
+    moved = e->p.own_state;
+    moved.claim_delay = 288;
+    n1 = 0;
+    CHECK(gz_ch_build_commitment(ctx, &moved, GZ_CH_SIDE_HOST, &c1) == GZ_CH_OK);
+    CHECK(gz_ch_build_htlc_txs(ctx, &moved, &c1, h1, GZ_CH_MAX_HTLC, &n1) == GZ_CH_OK && n1 == 1);
+    CHECK(gz_ch_check_htlc_sigs(ctx, &c1, h1, n1, (const uint8_t(*)[64])hsv->own_htlc_sig, hsv->own_n_htlc) !=
+          GZ_CH_OK);
+
+    /* the member, restored by that build: the host's commitment and timeouts it signed, rebuilt the same
+     * (its penalties are built from these states, prev_state included) */
+    cfg = S.member.cfg;
+    cfg.base.claim_delay = 288;
+    CHECK(gz_che_restore(e, &cfg, msv) == GZ_CHE_OK);
+    CHECK(e->p.other_state.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT &&
+          e->p.prev_state.claim_delay == GZ_CH_CLAIM_DELAY_DEFAULT);
+    n1 = 0;
+    CHECK(gz_ch_build_commitment(ctx, &e->p.other_state, GZ_CH_SIDE_HOST, &c1) == GZ_CH_OK);
+    CHECK(gz_ch_build_htlc_txs(ctx, &e->p.other_state, &c1, h1, GZ_CH_MAX_HTLC, &n1) == GZ_CH_OK &&
+          n1 == msv->other_n_htlc);
+    CHECK(memcmp(c1.txid, msv->other_txid, 32) == 0 && same_tx(&c1.tx, &c0.tx));
+    for (j = 0; j < n1 && j < n0; j++)
+        CHECK(memcmp(h1[j].txid, msv->other_htlc_txid[j], 32) == 0 && same_tx(&h1[j].tx, &h0[j].tx));
+
+    /* a saved 0 ("the default") in a record of this layout: refused in any of the four states, both roles */
+    for (j = 0; j < 8; j++) {
+        gz_ch_state_t *which[4];
+        *bad = j < 4 ? *hsv : *msv;
+        which[0] = &bad->own_state;
+        which[1] = &bad->other_state;
+        which[2] = &bad->prev_state;
+        which[3] = &bad->held_state;
+        which[j % 4]->claim_delay = 0;
+        cfg = j < 4 ? S.host.cfg : S.member.cfg;
+        CHECK(gz_che_restore(e, &cfg, bad) == GZ_CHE_E_ARG);   /* Kills ce1-restore-zero */
+    }
+out:
+    sim_free(&S);
+    free(e);
+    free(hsv);
+    free(msv);
+    free(bad);
 }
 #endif
 
@@ -822,6 +944,7 @@ int main(void)
     sim_ch_25();
     cn_1b_engine();
     ce1_restore();
+    ce1_default_change();
 #else
     switch (GZ_CH_RULE_OFF) {
     case GZ_CH_RULE_SAVE_FIRST: sim_ch_4(); break;
