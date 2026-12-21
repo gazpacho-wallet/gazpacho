@@ -49,6 +49,7 @@ struct gzp_wallet {
     int have_test_entropy;
     int cut_after_derive; /* tests: a power cut when the derivation says wrong, before finish writes */
     int derive_delay_ms;  /* tests: the derivation answers this much later */
+    int64_t test_clock_ms; /* tests: the injected wall clock in ms (0: the real clock) */
 #endif
 };
 
@@ -523,21 +524,25 @@ out:
 #define READ_ONLY_UNLOCK(w) 0
 #endif
 
-/* The wall clock, in ms (the attempts persist across restarts). */
-static int64_t wall_ms_now(void)
+/* The wall clock, in ms (the attempts persist across restarts). The test
+ * build may inject it (--test-manual-clock): the delay checks then read the
+ * clock the test moves, never a loaded server's. */
+static int64_t wall_ms_now(const gzp_wallet_t *w)
 {
     struct timespec ts;
+#ifdef GZP_TEST_BUILD
+    if (w->test_clock_ms > 0) return w->test_clock_ms;
+#else
+    (void)w;
+#endif
     clock_gettime(CLOCK_REALTIME, &ts);
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
 static int precount(gzp_wallet_t *w, gzp_unlock_job_t *job, job_keys_t *k)
 {
-    struct timespec ts;
-    int64_t now_ms;
+    int64_t now_ms = wall_ms_now(w);
     gz_sc_attempts_t a;
-    clock_gettime(CLOCK_REALTIME, &ts);
-    now_ms = (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
     /* Inside the delay begin itself refuses, counting nothing (review A, L3):
      * the caller's attempts() is the first check, this the second. */
     gz_sc_attempts_load(&w->sc, secs(now_ms), &a);
@@ -594,18 +599,20 @@ void gzp_wallet_begin(gzp_wallet_t *w, gzp_unlock_job_t *job)
     case GZP_UNLOCK_OP_CHECK:
         k->err = gz_sc_unlock_derive(&w->sc, job->passphrase, job->passphrase_len, &w->params, &k->u);
 #ifdef GZP_TEST_BUILD
-        if (w->derive_delay_ms > 0) {
+        if (w->derive_delay_ms > 0 && w->test_clock_ms > 0) {
+            w->test_clock_ms += w->derive_delay_ms; /* the injected clock: the delay passes on it */
+        } else if (w->derive_delay_ms > 0) {
             struct timespec d = {w->derive_delay_ms / 1000, (long)(w->derive_delay_ms % 1000) * 1000000L};
             nanosleep(&d, NULL);
         }
 #endif
-        k->answer_ms = wall_ms_now();
+        k->answer_ms = wall_ms_now(w);
         map_err(&job->result, k->err);
         return;
     case GZP_UNLOCK_OP_REVEAL:
     case GZP_UNLOCK_OP_WORDS_CHECK:
         reveal_or_check(w, job);
-        k->answer_ms = wall_ms_now();
+        k->answer_ms = wall_ms_now(w);
         return;
     case GZP_UNLOCK_OP_CREATE:
     case GZP_UNLOCK_OP_RESTORE:
@@ -1024,6 +1031,8 @@ int gzp_wallet_test_entropy(gzp_wallet_t *w, const char *hex)
 }
 void gzp_wallet_test_cut_after_derive(gzp_wallet_t *w) { w->cut_after_derive = 1; }
 void gzp_wallet_test_derive_delay(gzp_wallet_t *w, int ms) { w->derive_delay_ms = ms; }
+void gzp_wallet_test_clock_set(gzp_wallet_t *w, int64_t ms) { w->test_clock_ms = ms > 0 ? ms : 0; }
+int64_t gzp_wallet_test_clock(const gzp_wallet_t *w) { return w->test_clock_ms; }
 
 /* gazpacho-test (review B of PR 54, M1): keys.gzk replaced by a key file with
  * this wallet's chain and vault_id over another passphrase, MSK and seed, as
