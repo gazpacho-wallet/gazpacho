@@ -445,6 +445,21 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME hostile_feemarket
     COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/feemarket.py selftest - ${CMAKE_CURRENT_BINARY_DIR}/hostile_feemarket)
   set_tests_properties(hostile_feemarket PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77 LABELS "hostile")
+  # HH-12's oracle (tests/hostile/hh_claim.py): the claim ladder and the case's outcomes, from the documents'
+  # formulas alone, checked against the numbers PR #354 publishes. No node.
+  add_test(NAME hostile_claim_oracle COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_claim.py oracle)
+  set_tests_properties(hostile_claim_oracle PROPERTIES TIMEOUT 120 LABELS "hostile")
+  # HH-12, the withheld fulfil: EXPECTED RED until its features land (tests/hostile/expected-red.txt). It passes
+  # only on its EXPECTED-RED line; the PR that turns it green removes the pass expression and the list line.
+  add_test(NAME hostile_hh12_withheld_fulfil
+    COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_claim.py case $<TARGET_FILE:gazpacho-test> none
+            ${CMAKE_CURRENT_BINARY_DIR}/hostile_hh12)
+  set_tests_properties(hostile_hh12_withheld_fulfil PROPERTIES TIMEOUT 1500 LABELS "hostile;expected-red"
+                       PASS_REGULAR_EXPRESSION "EXPECTED-RED HH-12: ")
+  # The threat-coverage check (the hostile-first rule): every HH case of THREAT-MODEL-2 5.2 in the test map,
+  # green ones registered, red ones listed and passing only on their EXPECTED-RED line. Cheap; every PR.
+  add_test(NAME hostile_cases_listed COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tools/check-hostile-cases.py --selftest)
+  set_tests_properties(hostile_cases_listed PROPERTIES TIMEOUT 120)
   # B17, Slice 1 blocker C1: with partial signatures out, a leave is refused and a pause holds;
   # the host can still fund the factory.
   add_test(NAME program_partials_hold

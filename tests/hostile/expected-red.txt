@@ -1,0 +1,7 @@
+# The hostile suite's expected-red cases (THREAT-MODEL-2 5.1 rule 7; docs/TESTING.md, the hostile-first rule).
+# One line per case: HH id | ctest name | earliest milestone | what turns it green.
+# A listed case passes ctest only on its "EXPECTED-RED HH-n:" line (PASS_REGULAR_EXPRESSION), so a crash,
+# a wrong reason or an unexpected pass fails. The PR that lands the last feature removes the line here and
+# the pass expression in program/CMakeLists.txt, in the same PR. tools/check-hostile-cases.py checks this
+# file against THREAT-MODEL-2 5.5 and the ctest registrations.
+HH-12 | hostile_hh12_withheld_fulfil | before balances | #354 (CE-1 window D, CE-4 ladder, SG-1, SG-2); CE-3 hold; the ladder broadcaster; p_min and the release budget (CLAIM-FLOOR 2.2); the design-2 channel through the program with P6q --test-withhold-fulfil
