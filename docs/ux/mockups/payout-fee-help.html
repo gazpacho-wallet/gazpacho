@@ -206,7 +206,7 @@ svg.i{width:16px;height:16px;flex:none;vertical-align:-3px}
 <div class="body">
   <p class="small mute">Starting from <b class="x-pname">Normal</b>. Gazpacho adds the <i>lowest</i> of these on any one payout.</p>
   <div class="field"><label>Never more than <input id="c-share" type="number" min="1" max="25" value="10"> % of a payout</label><span class="hint">At most 25%: the most Gazpacho will ever add by itself.</span></div>
-  <div class="field"><label>Never more than <input id="c-sat" type="number" min="1" value="12000"> sats on one payout</label><span class="hint">Your automatic-spend cap (10,000) still asks you first above it.</span></div>
+  <div class="field"><label>Never more than <input id="c-sat" type="number" min="1" value="10000"> sats on one payout</label><span class="hint">Your automatic-spend cap (10,000) still asks you first above it.</span></div>
   <div class="field"><label>Stop raising above <input id="c-ceil" type="number" min="2" value="50"> sat/vB</label><span class="hint">Above this fee level it waits instead.</span></div>
   <div class="field"><label>Wait <input id="c-wait" type="number" min="1" max="144" value="3"> blocks before adding anything</label><span class="hint" id="c-waith">About 30 minutes.</span></div>
   <div class="result" id="c-res">On your 100,000-sat payout: at most <b>10,000 sats</b>. Your share binds first.</div>
@@ -588,12 +588,14 @@ svg.i{width:16px;height:16px;flex:none;vertical-align:-3px}
 (function(){
   // Fee study (PAYOUT-FEE-SETTING.md 4.1), R = 2 sat/vB, 2024-2026 [since 2017].
   // h: within 6 blocks, d: within a day, w: within a week; typ / worst top-up in sats.
+  // Normal's sat limit is 10,000, the automatic-spend cap's default (owner 2026-12-21; was 12,000):
+  // on 1,000,000 its worst is 10,000 (was 11,502); its odds there are still the 12,000 replay's (D-uxfee-19).
   var D = {
     20000:{off:{h:52,d:60,w:68,typ:0,worst:0,hh:15,hd:16},low:{h:52,d:77,w:80,typ:692,worst:1000,hh:15,hd:31},normal:{h:80,d:83,w:85,typ:692,worst:2000,hh:43,hd:47},high:{h:90,d:92,w:95,typ:927,worst:5000,hh:66,hd:68}},
     100000:{off:{h:52,d:60,w:68,typ:0,worst:0,hh:15,hd:16},low:{h:52,d:91,w:95,typ:927,worst:4452,hh:15,hd:67},normal:{h:96,d:97,w:99.3,typ:1162,worst:10000,hh:75,hd:78},high:{h:99.2,d:99.7,w:100,typ:1162,worst:25000,hh:90,hd:91}},
-    1000000:{off:{h:52,d:60,w:68,typ:0,worst:0,hh:15,hd:16},low:{h:52,d:91,w:95,typ:927,worst:4452,hh:15,hd:67},normal:{h:96,d:98,w:99.9,typ:1162,worst:11502,hh:78,hd:80},high:{h:99.7,d:99.9,w:100,typ:1162,worst:46752,hh:96,hd:97}}
+    1000000:{off:{h:52,d:60,w:68,typ:0,worst:0,hh:15,hd:16},low:{h:52,d:91,w:95,typ:927,worst:4452,hh:15,hd:67},normal:{h:96,d:98,w:99.9,typ:1162,worst:10000,hh:78,hd:80},high:{h:99.7,d:99.9,w:100,typ:1162,worst:46752,hh:96,hd:97}}
   };
-  var P = {off:{n:'Off',share:0,sat:0,ceil:0,wait:3},low:{n:'Low',share:5,sat:5000,ceil:20,wait:6},normal:{n:'Normal',share:10,sat:12000,ceil:50,wait:3},high:{n:'High',share:25,sat:50000,ceil:200,wait:2}};
+  var P = {off:{n:'Off',share:0,sat:0,ceil:0,wait:3},low:{n:'Low',share:5,sat:5000,ceil:20,wait:6},normal:{n:'Normal',share:10,sat:10000,ceil:50,wait:3},high:{n:'High',share:25,sat:50000,ceil:200,wait:2}};
   var CAP = 10000, R = 2;
   var st = {size:100000, p:'normal', custom:null};
   function f(n){return Math.round(n).toLocaleString('en-US');}
