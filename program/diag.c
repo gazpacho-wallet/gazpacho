@@ -77,6 +77,7 @@ static struct {
      * whatever the threads. Past 2^24 drops a drop takes no seq (no gap). */
     _Alignas(64) _Atomic uint64_t enq;
     _Alignas(64) uint64_t deq; /* the consumer's (writer thread only) */
+    uint64_t faulted;          /* first lap: the cells below it are mapped (writer thread only) */
     _Atomic uint64_t dropped, drop_first, drop_last, dropped_total;
 } R;
 
@@ -1442,11 +1443,36 @@ static void handle_requests(int *stop)
  * for the host as well (DG-T6). Only the seq is read (atomically) and the
  * rest of the first lines prefetched: it changes no state. */
 #define WARM_AHEAD 64
+/* On the ring's first lap the cells ahead are also mapped here, on the
+ * writer's thread: the ring starts as untouched pages (lap0), and the first
+ * entry written to each page otherwise took the page fault on the engine's
+ * thread, about one entry in six (9.7 us a step against 2.3 with the ring
+ * mapped in full at its start, the ping workload, 2026-12-21). A
+ * compare-exchange of 0 with 0 writes the page and changes no cell: a cell
+ * reads 0 only until its first entry. Each cell once, FAULT_AHEAD cells
+ * (0.7 MB) ahead of the producers at most, so an idle node maps that much. */
+#define FAULT_AHEAD 1024
+static void fault_ahead(uint64_t pos)
+{
+    uint64_t end = pos + FAULT_AHEAD, lap_end = R.base + R.mask + 1;
+    if (end > lap_end)
+        end = lap_end;
+    for (uint64_t q = R.faulted > pos ? R.faulted : pos; q < end; q++) {
+        uint64_t zero = 0;
+        atomic_compare_exchange_strong_explicit(&R.cells[q & R.mask].seq, &zero, 0, memory_order_relaxed,
+                                                memory_order_relaxed);
+    }
+    if (end > R.faulted)
+        R.faulted = end;
+}
+
 static void warm_ahead(void)
 {
     if (!R.cells)
         return;
     uint64_t pos = atomic_load_explicit(&R.enq, memory_order_relaxed) & POS_MASK;
+    if (R.faulted < R.base + R.mask + 1)
+        fault_ahead(pos);
     uint64_t n = WARM_AHEAD < R.mask ? WARM_AHEAD : R.mask;
     for (uint64_t i = 0; i < n; i++) {
         cell_t *c = &R.cells[(pos + i) & R.mask];
@@ -1619,7 +1645,7 @@ int gzd_start(const gzd_config_t *cfg, gzd_previous_t *previous)
          * cells are zero (fresh pages, or cells_calloc): each holds its seq
          * less lap0, 0 at the start, so nothing is written to them here. */
         R.deq = atomic_load(&R.enq) & POS_MASK;
-        R.base = R.deq;
+        R.base = R.faulted = R.deq;
     }
     if (!W.frame)
         W.frame = malloc(GZD_FRAME_MAX + GZD_FRAME_PAD);
