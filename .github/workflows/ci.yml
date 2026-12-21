@@ -742,24 +742,31 @@ jobs:
           retention-days: 7
           if-no-files-found: ignore
 
-  # Every compiled test under memcheck, in four shards over the same list
-  # (tools/valgrind-tests.py --shard I/4: split by the measured times in
+  # Every compiled test under memcheck, in six shards over the same list
+  # (tools/valgrind-tests.py --shard I/6: split by the measured times in
   # tools/valgrind-weights.json, longest first to the least loaded shard), so
   # each test runs under valgrind exactly once. The job "valgrind" below is the
-  # required check: it passes only if all four shards did and their manifests
+  # required check: it passes only if all six shards did and their manifests
   # show every selected test run exactly once.
-  # Four, not three (2026-12-17): the tests took about 354 minutes under
-  # memcheck in all (299 by the later weights), 4 at a time on a 4-core runner, so three shards are about
-  # 29.5 minutes of tests each plus 3.5 of build, too close to 35; four are
-  # about 22, and the longest single test (program_wport, 17 to 27 minutes)
-  # bounds a shard anyway, so a fifth runner would buy little.
+  # Six, not four (2026-12-21): after the signer split (#329) added about 30
+  # tests (the signing sections on the signer port and with routing, about 73
+  # minutes under memcheck), four shards took 41 to 65 minutes on slow runners
+  # (run 50714199186 was cancelled at 60). By the largest time seen in four
+  # merge-queue runs the tests take about 587 minutes under memcheck, 4 at a
+  # time on a 4-core runner: six shards are about 25 minutes of tests each,
+  # plus about 4 of setup and build. test_payment_slots (up to 36 minutes) is
+  # now seven entries, one per part; the longest single test is
+  # test_payment_slots_1000 at 200 receipts (up to 26 minutes), which bounds
+  # one shard, so more shards would buy little. tests/tools/test_memcheck_shards.py
+  # reads the shard count from this job and fails once a shard's weights pass
+  # 28 minutes of tests.
   valgrind-shard:
-    name: valgrind (shard ${{ matrix.shard }} of 4)
+    name: valgrind (shard ${{ matrix.shard }} of 6)
     runs-on: ubuntu-24.04
     # Raised from 35 to 60 on 2026-12-12, when name-order shards took up to
     # 34.9 minutes; by 2026-12-17 one took 51 to 60 (signing_wide_items, 46
     # minutes alone, now four entries). The limit stays a safety margin: the
-    # shards are balanced to about 30 minutes, not fitted to it.
+    # shards are balanced to under 30 minutes on a slow runner, not fitted to it.
     timeout-minutes: 60
     # Heavy tier: the same condition as msan's (docs/notes/ci.md, "Tiers").
     needs: changes
@@ -773,7 +780,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3]
+        shard: [0, 1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -792,7 +799,7 @@ jobs:
         # code at more memory); agent-run.yml uses the same list. The manifest
         # (the selection, this shard's tests and the ones that ran) goes to the
         # job "valgrind", which checks that the shards ran each test once.
-        run: python3 -I tools/ci-valgrind.py build --shard ${{ matrix.shard }}/4 --manifest valgrind-manifest-${{ matrix.shard }}.json
+        run: python3 -I tools/ci-valgrind.py build --shard ${{ matrix.shard }}/6 --manifest valgrind-manifest-${{ matrix.shard }}.json
       - name: Keep the shard's manifest
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -874,7 +881,7 @@ jobs:
       contains(github.event.pull_request.labels.*.name, 'full-ci'))
     timeout-minutes: 5
     steps:
-      - name: All four shards passed
+      - name: All six shards passed
         env:
           RESULT: ${{ needs.valgrind-shard.result }}
         run: |
@@ -893,13 +900,13 @@ jobs:
           path: manifests
           merge-multiple: true
       - name: Every test ran under memcheck exactly once
-        # The shards' manifests: one selection, shards 0 to 3 once each, and
+        # The shards' manifests: one selection, shards 0 to 5 once each, and
         # between them each selected test run once (tools/valgrind-tests.py
         # --check-manifests). A shard missing, a test run twice or not at all,
         # or two shards that saw different selections fail the check.
         run: |
           set -- manifests/valgrind-manifest-*.json
-          [ "$#" = 4 ] && [ -e "$1" ] || { echo "::error::$# valgrind manifests, want 4"; exit 1; }
+          [ "$#" = 6 ] && [ -e "$1" ] || { echo "::error::$# valgrind manifests, want 6"; exit 1; }
           python3 -I tools/valgrind-tests.py --check-manifests "$@"
 
   fuzz:
