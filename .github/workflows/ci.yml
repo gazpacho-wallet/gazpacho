@@ -531,7 +531,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     # Read-only scopes for the CI-change label check below: the pull
-    # request's files, labels and label events, and ci.yml's runs.
+    # request's files, labels, label events and timeline, and ci.yml's runs.
     permissions:
       contents: read
       pull-requests: read

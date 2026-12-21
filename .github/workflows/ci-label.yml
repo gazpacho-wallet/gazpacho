@@ -34,7 +34,8 @@ jobs:
     name: label
     if: github.event.label.name == 'full-ci' && github.event.pull_request.draft != true
     # signer boundary and no addresses or local paths read the pull
-    # request's labels (and the latter its label events and ci.yml's runs);
+    # request's labels (and the latter its label events, its timeline and
+    # ci.yml's runs);
     # nothing else needs more than contents: read. A called workflow's job
     # cannot ask for more than this.
     permissions:

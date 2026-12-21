@@ -33,7 +33,7 @@ Read `docs/KNOWLEDGE-BASE.md`. It maps the documents, defines the terms, lists t
 ### CI changes
 
 - **A change to CI or to the hostile suite's guards needs the label `ci-change-reviewed`:** anything under `.github/`, any `CTestCustom*` file, `tests/hostile/ctest-manifest.json`, `tests/hostile/expected-red.txt`, `tests/hostile/hh_claim.py`, `tools/check-hostile-cases.py`, or the label check itself. The required job `no addresses or local paths` fails without it (`docs/TESTING.md`, "CI changes").
-- **Only the coordinator applies it, and only after both reviewers have checked the CI change itself for tampering** (no step, environment, filter or ignore list that drops or fakes a test or a check). Never the author. A push after the label was added needs it again: the coordinator removes and re-adds it once both reviewers have read the new head.
+- **Only the coordinator applies it, and only after both reviewers have checked the CI change itself for tampering** (no step, environment, filter or ignore list that drops or fakes a test or a check). Never the author. A push after the label was added needs it again, including a force-push back to an earlier head or a reopen: the coordinator removes and re-adds it once both reviewers have read the new head.
 
 ### Documents
 

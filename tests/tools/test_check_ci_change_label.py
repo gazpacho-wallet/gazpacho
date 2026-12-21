@@ -112,22 +112,43 @@ class FakeApi(ccl.Api):
         if isinstance(v, list) or (isinstance(v, dict) and "workflow_runs" in v):
             page = int(path.rsplit("page=", 1)[1])
             items = v if isinstance(v, list) else v["workflow_runs"]
+            if "head_sha=" in path:
+                # As GitHub does: only the runs of the commit asked for, from every pull request.
+                sha = path.split("head_sha=", 1)[1].split("&", 1)[0]
+                items = [r for r in items if r["head_sha"] == sha]
             chunk = items[(page - 1) * 100:page * 100]
             return chunk if isinstance(v, list) else {"workflow_runs": chunk}
         return v
 
 
-def pr_data(n, files, labels, label_at=None, head_at="2026-12-21T09:00:00Z", changed=None, sha=None):
+def run(sha, at, pr=None, repo="gazpacho-wallet/gazpacho", branch="b"):
+    """A ci.yml pull_request run of SHA created AT, listed for pull request PR (None: a fork's run, none listed)."""
+    return {"head_sha": sha, "created_at": at, "pull_requests": [{"number": pr}] if pr else [],
+            "head_repository": {"full_name": repo}, "head_branch": branch}
+
+
+def sha_of(c):
+    return c * 40
+
+
+def pr_data(n, files, labels, label_at=None, head_at="2026-12-21T09:00:00Z", changed=None, sha=None, runs=None,
+            timeline=None, repo="gazpacho-wallet/gazpacho", branch="b"):
     sha = sha or "%040x" % n
     d = {
         "pulls/%d" % n: {"number": n, "changed_files": len(files) if changed is None else changed,
-                         "labels": [{"name": x} for x in labels], "head": {"sha": sha}},
+                         "labels": [{"name": x} for x in labels],
+                         "head": {"sha": sha, "ref": branch, "repo": {"full_name": repo}}},
         "pulls/%d/files" % n: [{"filename": f} for f in files],
         "issues/%d/events" % n: ([{"event": "labeled", "label": {"name": "full-ci"}, "created_at": "2026-12-21T12:00:00Z"}]
                                  + ([{"event": "labeled", "label": {"name": LABEL}, "created_at": label_at}]
                                     if label_at else [])),
-        "actions/workflows/ci.yml/runs": {"workflow_runs": [{"created_at": head_at},
-                                                            {"created_at": "2026-12-21T11:30:00Z"}]},
+        # A committed event carries no time of its own; a label event is not a head change.
+        "issues/%d/timeline" % n: (timeline if timeline is not None else
+                                   [{"event": "committed", "sha": sha},
+                                    {"event": "labeled", "created_at": "2026-12-21T12:30:00Z"}]),
+        # The head's run, and a later run of another commit that must not count.
+        "actions/workflows/ci.yml/runs": {"workflow_runs": runs if runs is not None else
+                                          [run(sha, head_at, n), run("f" * 40, "2026-12-21T11:30:00Z", n)]},
     }
     return d
 
@@ -177,6 +198,65 @@ del d["pulls/7/files"]
 errs, _ = gh("pull_request", PR_EVENT, d)
 expect("pull_request: a failed lookup fails closed", len(errs) == 1 and "fail closed" in errs[0], str(errs))
 
+# R5-M1 / M-R7: the head's latest arrival on this pull request, not the earliest run of the commit anywhere.
+X, W = sha_of("1"), sha_of("2")
+CIX = [".github/actions/gz-build/action.yml"]
+FP = {"event": "head_ref_force_pushed", "created_at": "2026-12-21T13:00:00Z"}
+back = [run(X, "2026-12-21T10:00:00Z", 7), run(W, "2026-12-21T11:00:00Z", 7), run(X, "2026-12-21T13:00:00Z", 7)]
+errs, _ = gh("pull_request", PR_EVENT, pr_data(7, CIX, [LABEL], label_at="2026-12-21T12:00:00Z", sha=X, runs=back,
+                                               timeline=[FP]))
+expect("pull_request: X pushed, W pushed and labelled, force-push back to X: refused",
+       len(errs) == 1 and "before its head commit" in errs[0] and "13:00" in errs[0], str(errs))
+errs, _ = gh("pull_request", PR_EVENT, pr_data(7, CIX, [LABEL], label_at="2026-12-21T12:00:00Z", sha=X, runs=back,
+                                               timeline=[FP, {"event": "committed", "sha": X}]))
+expect("pull_request: the force-push back counts by the timeline whatever the committed events say",
+       len(errs) == 1 and "before its head commit" in errs[0], str(errs))
+early = [run(X, "2026-12-21T10:00:00Z", 7), run(W, "2026-12-21T11:00:00Z", 7), run(X, "2026-12-21T12:59:58Z", 7)]
+errs, _ = gh("pull_request", PR_EVENT, pr_data(7, CIX, [LABEL], label_at="2026-12-21T12:59:59Z", sha=X, runs=early,
+                                               timeline=[FP]))
+expect("pull_request: force-push back, the run stamped a moment before the push event: the push's time counts",
+       len(errs) == 1 and "13:00" in errs[0], str(errs))
+errs, _ = gh("pull_request", PR_EVENT, pr_data(7, CIX, [LABEL], label_at="2026-12-21T12:00:00Z", sha=X,
+                                               runs=back[:2], timeline=[FP]))
+expect("pull_request: force-push back, no run of X since: refused",
+       len(errs) == 1 and "cannot tell" in errs[0], str(errs))
+errs, _ = gh("pull_request", PR_EVENT, pr_data(7, CIX, [LABEL], label_at="2026-12-21T13:30:00Z", sha=X, runs=back,
+                                               timeline=[FP]))
+expect("pull_request: force-push back, labelled again after it: allowed", errs == [], str(errs))
+errs, _ = gh("pull_request", PR_EVENT, pr_data(7, CIX, [LABEL], label_at="2026-12-21T12:00:00Z", sha=X, runs=back,
+                                               timeline=[{"event": "reopened", "created_at": "2026-12-21T13:00:00Z"}]))
+expect("pull_request: reopened after the label (the head may have changed while closed): refused",
+       len(errs) == 1 and "before its head commit" in errs[0], str(errs))
+elsewhere = [run(X, "2026-12-21T09:00:00Z", 999), run(X, "2026-12-21T13:00:00Z", 7)]
+errs, _ = gh("pull_request", PR_EVENT, pr_data(7, CIX, [LABEL], label_at="2026-12-21T12:00:00Z", sha=X,
+                                               runs=elsewhere, timeline=[]))
+expect("pull_request: re-push of a commit whose first run was another pull request's (#999): refused",
+       len(errs) == 1 and "before its head commit" in errs[0] and "13:00" in errs[0], str(errs))
+errs, _ = gh("pull_request", PR_EVENT, pr_data(7, CIX, [LABEL], label_at="2026-12-21T12:00:00Z", sha=X,
+                                               runs=elsewhere[:1], timeline=[]))
+expect("pull_request: only another pull request's run of the head: refused",
+       len(errs) == 1 and "cannot tell" in errs[0], str(errs))
+ready = [run(X, "2026-12-21T10:00:00Z", 7), run(X, "2026-12-21T14:00:00Z", 7)]
+errs, _ = gh("pull_request", PR_EVENT, pr_data(7, CIX, [LABEL], label_at="2026-12-21T12:00:00Z", sha=X, runs=ready,
+                                               timeline=[{"event": "ready_for_review",
+                                                          "created_at": "2026-12-21T14:00:00Z"}]))
+expect("pull_request: a draft marked ready (a new run, the same head): the label still counts", errs == [], str(errs))
+fork = [run(X, "2026-12-21T10:00:00Z", None, repo="someone/gazpacho", branch="b")]
+errs, _ = gh("pull_request", PR_EVENT, pr_data(7, CIX, [LABEL], label_at="2026-12-21T12:00:00Z", sha=X, runs=fork,
+                                               timeline=[], repo="someone/gazpacho"))
+expect("pull_request: a fork's run (no pull request listed) matched by repository and branch: allowed",
+       errs == [], str(errs))
+fork2 = [run(X, "2026-12-21T09:00:00Z", None, repo="other/gazpacho", branch="b"),
+         run(X, "2026-12-21T13:00:00Z", None, repo="someone/gazpacho", branch="b")]
+errs, _ = gh("pull_request", PR_EVENT, pr_data(7, CIX, [LABEL], label_at="2026-12-21T12:00:00Z", sha=X, runs=fork2,
+                                               timeline=[], repo="someone/gazpacho"))
+expect("pull_request: a fork's head whose first run came from another fork: refused",
+       len(errs) == 1 and "13:00" in errs[0], str(errs))
+d = pr_data(7, CIX, [LABEL], label_at="2026-12-21T12:00:00Z", sha=X, runs=back, timeline=[FP])
+del d["issues/7/timeline"]
+errs, _ = gh("pull_request", PR_EVENT, d)
+expect("pull_request: a failed timeline lookup fails closed", len(errs) == 1 and "fail closed" in errs[0], str(errs))
+
 # Merge groups: base..head, the pull requests found from the head ref and the merge commits.
 BASE, HEAD = "a" * 40, "b" * 40
 MG = {"merge_group": {"base_sha": BASE, "head_sha": HEAD,
@@ -223,6 +303,18 @@ errs, _ = gh("merge_group", MG, group([ci8bare, ci9], ["Fix the build action (#8
              lambda b, h: [".github/CODEOWNERS", ".github/workflows/ci.yml"])
 expect("merge_group: a squashed pull request (#8) of the group is found and its missing label refused",
        any("#8" in e and LABEL in e for e in errs), str(errs))
+ci9back = pr_data(9, [".github/workflows/ci.yml"], [LABEL], label_at="2026-12-21T12:00:00Z", sha=X,
+                  runs=[run(X, "2026-12-21T10:00:00Z", 9), run(W, "2026-12-21T11:00:00Z", 9),
+                        run(X, "2026-12-21T13:00:00Z", 9)], timeline=[FP])
+errs, _ = gh("merge_group", MG, group([plain8, ci9back], TWO), lambda b, h: ["core/a.c", ".github/workflows/ci.yml"])
+expect("merge_group: a pull request of the group force-pushed back to an older head after its label: refused",
+       any("#9" in e and "before its head commit" in e for e in errs)
+       and any("no labelled pull request" in e for e in errs), str(errs))
+ci9re = pr_data(9, [".github/workflows/ci.yml"], [LABEL], label_at="2026-12-21T12:00:00Z", sha=X,
+                runs=[run(X, "2026-12-21T09:00:00Z", 999), run(X, "2026-12-21T13:00:00Z", 9)], timeline=[])
+errs, _ = gh("merge_group", MG, group([plain8, ci9re], TWO), lambda b, h: ["core/a.c", ".github/workflows/ci.yml"])
+expect("merge_group: a pull request of the group re-pushed a commit first run elsewhere: refused",
+       any("#9" in e and "before its head commit" in e for e in errs), str(errs))
 errs, _ = gh("merge_group", MG, group([plain8, ci9], TWO, total=300), lambda b, h: [".github/workflows/ci.yml"])
 expect("merge_group: a truncated commit list fails closed", len(errs) == 1 and "fail closed" in errs[0], str(errs))
 errs, _ = gh("merge_group", MG, group([plain8, ci9], TWO), lambda b, h: [])

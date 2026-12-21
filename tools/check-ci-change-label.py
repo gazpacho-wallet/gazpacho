@@ -21,10 +21,26 @@ The guarded paths (PROTECTED below):
   - this check and its test.
 A rename counts by its old path and by its new one.
 
-The label counts only when it was added after the pull request's head commit
-first reached the pull request (the earliest ci.yml run of that commit from a
-pull_request event): a push after the review needs the label again (remove
-it and add it), so a label cannot bless a later, unread CI change.
+The label counts only when it was added after the latest arrival of the
+pull request's head commit on this pull request: a push after the review
+needs the label again (remove it and add it), so a label cannot bless a
+later, unread CI change. The arrival is read from this pull request alone,
+never from runs of the same commit elsewhere (review A of #358, R5-M1;
+review B, M-R7: a force-push back to an older, unreviewed head, or a head
+whose first run came from another pull request, passed when the earliest
+run of the commit from any pull request counted):
+  - T, the latest event of the pull request's timeline that changes its
+    head: head_ref_force_pushed, reopened, head_ref_restored or
+    head_ref_deleted (GitHub's own time of the push);
+  - the arrival is the later of T and the earliest ci.yml pull_request run
+    of the head commit that belongs to this pull request (by number, or for
+    a fork by head repository and branch) and was created at T or after
+    (less SLACK, for the clock; the arrival is never before T). A plain push
+    leaves no timed timeline event, so its run is its time; a plain push
+    cannot bring back an older head, only a force-push, a reopen or a
+    restored branch can, and those are in T. Marking a draft ready starts a
+    run but changes no head, so it needs no new label.
+No such run (none of this pull request at or after T) means refused.
 
 In CI (job "no addresses or local paths" of ci.yml, a required check):
 
@@ -34,7 +50,7 @@ reads the event from GITHUB_EVENT_NAME and GITHUB_EVENT_PATH and the rest
 through the GitHub API with the job's read-only token (GH_TOKEN):
   - pull_request: the pull request's changed files (and the count GitHub
     gives, which must match), its labels, when the label was last added,
-    and when its head commit arrived;
+    and when its head commit last arrived (its timeline and its runs);
   - merge_group: the group's changed files (git diff --no-renames between
     the queue's base_sha, fetched beforehand, and HEAD), the pull requests
     in the group (the one the queue's head ref names, and every commit
@@ -64,6 +80,9 @@ import urllib.error
 import urllib.request
 
 LABEL = "ci-change-reviewed"
+# Timeline events after which the head may be another commit, or an older one again.
+HEAD_EVENTS = ("head_ref_force_pushed", "reopened", "head_ref_restored", "head_ref_deleted")
+SLACK = datetime.timedelta(minutes=5)
 PROTECTED = (
     (re.compile(r"^\.github/"), "CI (.github/)"),
     (re.compile(r"(^|/)CTestCustom[^/]*$"), "a CTestCustom file"),
@@ -183,10 +202,38 @@ def pr_record(api, number):
         added = [e["created_at"] for e in events
                  if e.get("event") == "labeled" and (e.get("label") or {}).get("name") == LABEL]
         rec["label_at"] = max(added, key=when) if added else None
+        timeline = api.pages("issues/%d/timeline" % number)
         runs = api.pages("actions/workflows/ci.yml/runs?event=pull_request&head_sha=%s" % pr["head"]["sha"],
                          key="workflow_runs")
-        rec["head_at"] = min((r["created_at"] for r in runs), key=when) if runs else None
+        rec["head_at"] = head_arrived(pr, timeline, runs)
     return rec
+
+
+def run_of(pr, run):
+    """Whether the workflow run RUN is a run of pull request PR's head."""
+    if run.get("head_sha") != pr["head"]["sha"]:
+        return False
+    nums = [p.get("number") for p in run.get("pull_requests") or []]
+    if nums:
+        return pr["number"] in nums
+    # A fork's pull request: GitHub lists no pull request on its runs.
+    repo = (pr["head"].get("repo") or {}).get("full_name")
+    return (repo is not None and (run.get("head_repository") or {}).get("full_name") == repo
+            and run.get("head_branch") == pr["head"].get("ref"))
+
+
+def head_arrived(pr, timeline, runs):
+    """When PR's head commit last arrived on PR (ISO time), or None: the
+    later of T, its timeline's latest head-changing event, and the earliest
+    run of the head of this pull request created at T (less SLACK) or after."""
+    changes = [e["created_at"] for e in timeline if e.get("event") in HEAD_EVENTS]
+    t = max(changes, key=when) if changes else None
+    mine = [r["created_at"] for r in runs if run_of(pr, r)
+            and (t is None or when(r["created_at"]) >= when(t) - SLACK)]
+    if not mine:
+        return None
+    first = min(mine, key=when)
+    return first if t is None or when(first) >= when(t) else t
 
 
 def group_prs(api, event, base, head):
