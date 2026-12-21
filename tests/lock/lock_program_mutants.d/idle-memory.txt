@@ -2,7 +2,7 @@
 # that were made resident in full whether used or not, the locked watcher's channel files (program/lwatch.c)
 # and the exit engines' table (program/executor.c). Each makes an idle node peak about 19 MB higher.
 # tests: ^program_idle_memory$
-mem-lw-stop-clears-all	program/lwatch.c	memset(FILES, 0, (size_t)FILES_HI * sizeof FILES[0]);	memset(FILES, 0, sizeof FILES);
+mem-lw-stop-clears-all	program/lwatch.c	memset(FILES, 0, (size_t)FILES_HI * sizeof FILES[0]);	memset(FILES, 0, sizeof FILES);	2
 mem-exit-block-zeroed	program/executor.c	    else memset(ex->exit_mem, 0, gz_node_exit_size());	    memset(ex->exit_mem, 0, gz_node_exit_size());
 mem-blocks-written	program/executor.c	    if (p == MAP_FAILED) abort();	    if (p == MAP_FAILED) abort();\n    memset(p, 0, n);
 # not listed mem-lw-hi-not-raised: FILES_HI or PENDING_HI not raised leaves a stop's clear short; an entry is
