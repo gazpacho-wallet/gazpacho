@@ -1,0 +1,12 @@
+# Mutants of a node's idle memory (program_big_factory's per-process bound, rev306a L3): the two blocks
+# that were made resident in full whether used or not, the locked watcher's channel files (program/lwatch.c)
+# and the exit engines' table (program/executor.c). Each makes an idle node peak about 19 MB higher.
+# tests: ^program_idle_memory$
+mem-lw-stop-clears-all	program/lwatch.c	memset(FILES, 0, (size_t)FILES_HI * sizeof FILES[0]);	memset(FILES, 0, sizeof FILES);
+mem-exit-block-zeroed	program/executor.c	    else memset(ex->exit_mem, 0, gz_node_exit_size());	    memset(ex->exit_mem, 0, gz_node_exit_size());
+mem-blocks-written	program/executor.c	    if (p == MAP_FAILED) abort();	    if (p == MAP_FAILED) abort();\n    memset(p, 0, n);
+# not listed mem-lw-hi-not-raised: FILES_HI or PENDING_HI not raised leaves a stop's clear short; an entry is
+#   filled in full when taken (gz_chw_init, pend) and nothing past n_ch or n_pending is read, so no test sees it
+# not listed mem-exit-else-gone: dropping the later start's zeroing of the exit or close block; the wipe at the
+#   incarnation's end (OPENSSL_cleanse) has zeroed it already, so it is equivalent on every path that restarts
+# not listed mem-close-block-zeroed: the close block is 1.4 MB, below what an idle node's bound can tell
