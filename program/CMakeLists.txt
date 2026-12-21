@@ -453,15 +453,18 @@ if(Python3_Interpreter_FOUND)
   # HH-12, the withheld fulfil: EXPECTED RED until its features land (tests/hostile/expected-red.txt). It probes
   # the sources and the test build for each feature, names what is missing and passes only on its EXPECTED-RED
   # line; once every feature is found (or P6q is built) it fails. The PR that turns it green removes the pass
-  # expression and the list line.
+  # expression and the list line. No other test property may be added: tools/check-hostile-cases.py refuses it.
   add_test(NAME hostile_hh12_withheld_fulfil
     COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_claim.py case $<TARGET_FILE:gazpacho-test>
             ${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/hostile_hh12)
   set_tests_properties(hostile_hh12_withheld_fulfil PROPERTIES TIMEOUT 1500 LABELS "hostile;expected-red"
                        PASS_REGULAR_EXPRESSION "EXPECTED-RED HH-12: ")
   # The threat-coverage check (the hostile-first rule): every HH case of THREAT-MODEL-2 5.2 in the test map,
-  # green ones registered, red ones listed and passing only on their EXPECTED-RED line. Cheap; every PR.
-  add_test(NAME hostile_cases_listed COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tools/check-hostile-cases.py --selftest)
+  # green ones registered, red ones listed and passing only on their EXPECTED-RED line. With --build it also
+  # reads the properties CMake wrote for ctest (CTestTestfile.cmake): a red case that is disabled, skipped,
+  # inverted (WILL_FAIL) or given a looser pass expression fails this check. Cheap; every PR.
+  add_test(NAME hostile_cases_listed
+    COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tools/check-hostile-cases.py --selftest --build ${CMAKE_BINARY_DIR})
   set_tests_properties(hostile_cases_listed PROPERTIES TIMEOUT 120)
   # B17, Slice 1 blocker C1: with partial signatures out, a leave is refused and a pause holds;
   # the host can still fund the factory.

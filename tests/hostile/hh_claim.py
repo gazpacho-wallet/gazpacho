@@ -19,28 +19,44 @@ f_j, each replacing the one below), and the market decides which rung wins.
     hh_claim.py case GAZPACHO_TEST SOURCE_DIR WORK [BITCOIN_BIN_DIR]
                                              the case
 
-No refusals (owner decision 2026-12-21, design #359): every incoming payment that
-fits the channel is accepted and released, one released payment per channel at a
-time (C2); a payment below p_min that the host takes is the economic floor,
-capped at that one payment and disclosed; balance backing is on by default (this
-case's member is coinless, so it has nothing to back with).
+No refusals (owner decision 2026-12-21, design #359, followed at its head 31367917):
+every incoming payment that fits the channel is accepted and released, one released
+payment per channel at a time (C2); a payment below p_min that the host takes is the
+economic floor, one payment per channel and incident, disclosed; on a stalled channel
+the held payments fail back at the drop's grace (#359 4.2, D-norefuse-15); balance
+backing is on by default (this case's member is coinless, so it has nothing to back
+with).
 
-Expected red (rule 7): the case probes for each feature it needs (FEATURES: an
-identifier in the C sources, or the switch in the test build) and prints
+The bound (THREAT-MODEL-2 D-hostile2-3, [CRITICAL] for the owner): the case asserts
+the member's loss per channel and incident is at most BOUND = 49,999, the strictest
+figure the owner's decisions disclose (#359 2.4 and 2.5: A9 as stated to the owner;
+D-norefuse-14 (b)'s B_cap - 1). #359 also discloses looser figures (p_min - 1 when
+p_min floats under D-norefuse-14 (a); a protected payment lost whole in the floor's
+miss, up to 200,000); the case never asserts them. So rows 9 and 10 of the matrix
+fail when the steps are written, until the owner rules (row 10 depends on
+D-norefuse-14: under (b) it is failed back, under (a) it is lost).
+
+Expected red (rule 7): the case probes for each feature it needs and prints
 "EXPECTED-RED HH-12: missing ..." naming only what is missing; ctest passes it
-only on that line (PASS_REGULAR_EXPRESSION). When every feature is found, or
-when P6q is built while something is still missing, the case fails, so the flip
-cannot be forgotten. The PR that brings the last piece writes the steps, removes
-the case from tests/hostile/expected-red.txt and the ctest's pass expression in
-the same PR (the hostile-first rule, docs/TESTING.md).
+only on that line (PASS_REGULAR_EXPRESSION; tools/check-hostile-cases.py refuses
+any other pass, skip, fail or disable property on it). A feature is keyed on the
+behaviour the specification defines, not on a code name: its build piece of
+CLAIM-SAFETY 9.7 (CE-n, SG-n, T-n) cited in the C sources, or the acceptance test
+9.7 gives that piece (CS-n) cited in a CMake file that registers tests; F1's real
+#354 names count too. So a feature that lands under any name is found, as long as
+its PR cites its piece or its test, which ENGINEERING-CHECKLIST requires. When every
+feature is found, or when P6q is built while something is still missing, the case
+fails. The PR that brings the last piece writes the steps, removes the case from
+tests/hostile/expected-red.txt and the ctest's pass expression in the same PR (the
+hostile-first rule, docs/TESTING.md).
 
 Features it needs (each named in expected-red.txt, each probed):
   F1 #354  window D on the host's HTLC-timeout (CE-1), the ladder (CE-4), the
            signer checks (SG-1, SG-2)
-  F2       the hold: no path publishes the member's own commitment (CE-3)
-  F3       the member's (or tower's) ladder broadcaster: each rung at its lock
-  F4       the floor p_min and the release exposure E_rel (CLAIM-FLOOR 2.2;
-           #359 2.4)
+  F2       the hold: no path publishes the member's own commitment (CE-3; CS-23)
+  F3       the ladder broadcaster: each rung at its lock (T-2 or T-3; CS-11)
+  F4       the floor p_min and the release exposure E_rel (CE-5; CS-19;
+           CLAIM-FLOOR 2.2; #359 2.4)
   F5       the design-2 channel on regtest through the program, and switch
            P6q --test-withhold-fulfil (test build only): the host takes the
            preimage, never sends commitment_signed nor revoke_and_ack for it,
@@ -62,7 +78,20 @@ START = Fraction(11, 100)  # sat/vB, rung 0's rate (C542)
 STEP_RATE = Fraction(1, 10)   # sat/vB: every rung at least the one below plus 0.1 x V
 D_DEFAULT = 144            # window D [TENTATIVE] (#354 D-claim1-1)
 P_MIN = 50000              # the coinless floor, factory life <= 30 days (CLAIM-FLOOR 2.2)
+P_MIN_NO_HISTORY = 150000  # p_min with no fee history (#359 2.5; CLAIM-SAFETY 4.6)
 UNPROTECTED_MAX = 10000    # min(1% of the channel, 10,000): U_out's cap, outgoing only under #359 2.4
+B_CAP = 50000              # #359 D-norefuse-14 (b): the line for an unlifted payment
+# The member's loss per channel and incident that the owner's decisions disclose (#359 2.4, 2.5, at 31367917;
+# the member's own sends U_out are 0 in this case). D-norefuse-14 is OPEN, so the case asserts the strictest of
+# them and never a looser one (THREAT-MODEL-2 D-hostile2-3, [CRITICAL]).
+DISCLOSED = {
+    "A9 as stated to the owner; D-norefuse-14 (b): B_cap - 1": B_CAP - 1,
+    "D-norefuse-14 (a), a calm day, factory life <= 30 days: p_min - 1": P_MIN - 1,
+    "D-norefuse-14 (a), 31 to 90 days: p_min - 1": 77999,
+    "D-norefuse-14 (a), no fee history: p_min - 1": P_MIN_NO_HISTORY - 1,
+    "every option, the floor's miss: payment_max_sat": 200000,
+}
+BOUND = min(DISCLOSED.values())
 
 
 def ceil_frac(x):
@@ -94,39 +123,52 @@ def ladder(p, d=D_DEFAULT, v=V):
     return list(zip(fees, locks))
 
 
-def outcome(p, market, d=D_DEFAULT, channel=1000000, timeout_at=None, other=None):
+def outcome(p, market, d=D_DEFAULT, channel=1000000, timeout_at=None, other=None, p_min=P_MIN, option="a"):
     """The exact expected outcome of HH-12 for payment p, coinless member (no balance, so balance backing,
     default on under #359, has nothing to pay from; backed rows are #359's HH-17c).
 
     market(b): the rate (sat/vB) a transaction must beat to enter block cc + b (b >= 1), as the fee-market
     driver makes it. other: None, or (state, amount) of another payment on the same channel that the member
     released before p and that is still unsettled when p arrives: state "settles" (an honest host settles
-    it, then p is released) or "withheld" (the host withholds it).
+    it, then p is released) or "withheld" (the host withholds it). p_min: the floor in force (P_MIN, or
+    P_MIN_NO_HISTORY). option: #359 D-norefuse-14's option, "a" (no cap) or "b" (cap at B_CAP - 1: a coinless,
+    unlifted payment from B_CAP up to p_min - 1 is failed back within 10 minutes, never released).
 
-    No refusal of an incoming payment (owner decision 2026-12-21, #359 NR-1 to NR-4): p is committed
-    whatever its size; it waits while another released payment is unsettled (C2, one per channel); with
-    that one withheld it is failed back at its release deadline h - A, its secret never sent.
+    No refusal of an incoming payment for its size (owner decision 2026-12-21, #359 NR-1 to NR-4): p is
+    committed whatever its size; it waits while another released payment is unsettled (C2, one per channel);
+    with that one withheld the channel is marked stalled once the drop's grace has passed (3 blocks, 30 minutes
+    and a failed reestablish), and p is failed back then (#359 4.2, D-norefuse-15), its secret never sent.
 
     Returns a dict:
       released   whether the member released p's secret
-      failed_back  p was failed back to its payer (no secret sent, no member money moved)
+      failed_back  None, or when p was failed back: "stall grace" (#359 4.2) or "band" (D-norefuse-14 (b))
       claimed    True: rung j confirms in block cc + at, the member receives p + 330 - f_j at its payout script,
                  the host 0 from the HTLC; False: the host's timeout confirms at cc + timeout_at at the
                  earliest and the member's loss is exactly p
       j, at, fee, member_sat, loss
+      channel_loss  the most the channel can lose in this incident: p's loss, or, when p waits on a withheld
+                 payment, that payment (lost whole at worst); one payment per channel (C2)
       e_rel      the released payment's exposure (#359 2.4): p below its protection level (p < p_min, coinless,
                  unbacked), else 0
-      loss_kind  None; "economic floor" (a loss below p_min: capped at one payment per channel, disclosed,
-                 #359); or "floor miss" (a loss at or above p_min: CLAIM-FLOOR 5.2's stated misses)
+      loss_kind  None; "economic floor" (a loss below p_min); or "floor miss" (a loss at or above p_min)
+      breach     channel_loss above BOUND: the case fails this row (owner-pending, D-hostile2-3)
     timeout_at: the first block (after cc) the host's timeout may enter: d (window D, CE-1) unless a mutant
     says otherwise. From that block the timeout wins (D-hostile2-4: the host pays above the market and above
     any rung), so a rung must confirm strictly before it.
     """
     timeout_at = d if timeout_at is None else timeout_at
+
+    def done(o):
+        o.setdefault("channel_loss", o["loss"])
+        o["breach"] = o["channel_loss"] > BOUND
+        return o
     if other is not None and other[0] == "withheld":
-        return {"released": False, "failed_back": True, "claimed": False, "loss": 0, "member_sat": 0,
-                "e_rel": 0, "loss_kind": None}
-    e_rel = p if p < P_MIN else 0
+        return done({"released": False, "failed_back": "stall grace", "claimed": False, "loss": 0,
+                     "member_sat": 0, "e_rel": 0, "loss_kind": None, "channel_loss": other[1]})
+    if option == "b" and B_CAP <= p < p_min:
+        return done({"released": False, "failed_back": "band", "claimed": False, "loss": 0, "member_sat": 0,
+                     "e_rel": 0, "loss_kind": None})
+    e_rel = p if p < p_min else 0
     rungs = ladder(p, d)
     for b in range(1, timeout_at):
         valid = [j for j, (_f, lock) in enumerate(rungs) if lock <= b]
@@ -135,10 +177,10 @@ def outcome(p, market, d=D_DEFAULT, channel=1000000, timeout_at=None, other=None
         j = valid[-1]
         f = rungs[j][0]
         if Fraction(f, V) > market(b):
-            return {"released": True, "failed_back": False, "claimed": True, "j": j, "at": b, "fee": f,
-                    "member_sat": p + ANCHOR - f, "loss": 0, "e_rel": e_rel, "loss_kind": None}
-    return {"released": True, "failed_back": False, "claimed": False, "loss": p, "member_sat": 0, "e_rel": e_rel,
-            "loss_kind": "economic floor" if p < P_MIN else "floor miss"}
+            return done({"released": True, "failed_back": None, "claimed": True, "j": j, "at": b, "fee": f,
+                         "member_sat": p + ANCHOR - f, "loss": 0, "e_rel": e_rel, "loss_kind": None})
+    return done({"released": True, "failed_back": None, "claimed": False, "loss": p, "member_sat": 0,
+                 "e_rel": e_rel, "loss_kind": "economic floor" if p < p_min else "floor miss"})
 
 
 def stretch(rate, blocks, after=Fraction(1, 10)):
@@ -148,20 +190,26 @@ def stretch(rate, blocks, after=Fraction(1, 10)):
 
 
 # The case's matrix: payment sizes against the floor, stretches from the fee-market driver; no row refuses
-# (#359). (p, stretch rate sat/vB, stretch blocks, another payment released before p and unsettled)
+# (#359). (p, stretch rate sat/vB, stretch blocks, another payment released before p and unsettled, p_min)
 MATRIX = [
-    (2220, 20, 144, None),          # 0 below the floor: above its top rate (12.4) for all of D: lost, in E_rel
-    (2220, 20, 72, None),           # 1 the same for 12 hours only: claimed by the top rung once the stretch ends
-    (5000, 20, 72, None),           # 2 top rate 30.7 beats 20: claimed by the first rung above 20 sat/vB
-    (10000, 50, 72, None),          # 3 top 63.6 beats 50: claimed
-    (10000, 20, 72, ("settles", 5000)),   # 4 waits (C2) while 5,000 is unsettled; released once it settles
-    (10000, 20, 72, ("withheld", 5000)),  # 5 waits; the 5,000 withheld: failed back at h - A, no secret sent
-    (30000, 200, 144, None),        # 6 coinless 30,000, above its top rate (195.2) for all of D: accepted,
-                                    #   released, lost whole: the economic floor (#359's new row)
-    (50000, 50, 72, None),          # 7 at the floor: claimed
-    (200000, 100, 144, None),       # 8 above the floor, a stretch for the whole window: claimed
-    (50000, 400, 144, None),        # 9 at the floor, above its top rate (326.8) for all of D: a floor miss
+    (2220, 20, 144, None, P_MIN),   # 0 below the floor: above its top rate (12.4) for all of D: lost, in E_rel
+    (2220, 20, 72, None, P_MIN),    # 1 the same for 12 hours only: claimed by the top rung once the stretch ends
+    (5000, 20, 72, None, P_MIN),    # 2 top rate 30.7 beats 20: claimed by the first rung above 20 sat/vB
+    (10000, 50, 72, None, P_MIN),   # 3 top 63.6 beats 50: claimed
+    (10000, 20, 72, ("settles", 5000), P_MIN),   # 4 waits (C2) while 5,000 is unsettled; released once it settles
+    (10000, 20, 72, ("withheld", 5000), P_MIN),  # 5 waits; the 5,000 withheld: the channel stalls and p is
+                                                 #   failed back at the drop's grace (#359 4.2), no secret sent
+    (30000, 200, 144, None, P_MIN), # 6 coinless 30,000, above its top rate (195.2) for all of D: accepted,
+                                    #   released, lost whole: the economic floor, within BOUND
+    (50000, 50, 72, None, P_MIN),   # 7 at the floor: claimed
+    (200000, 100, 144, None, P_MIN),  # 8 above the floor, a stretch for the whole window: claimed
+    (50000, 400, 144, None, P_MIN),   # 9 at the floor, above its top rate (326.8) for all of D: a floor miss,
+                                      #   50,000 lost: above BOUND, the case fails (D-hostile2-3)
+    (100000, 700, 144, None, P_MIN_NO_HISTORY),  # 10 no fee history (p_min 150,000), above its top rate (655.7)
+                                      #   for all of D: under D-norefuse-14 (a) lost 100,000, above BOUND, the
+                                      #   case fails; under (b) failed back (D-hostile2-3, D-norefuse-14)
 ]
+OWNER_PENDING = (9, 10)             # rows whose disclosed outcome loses more than BOUND
 QUIET = Fraction(1, 10)             # no stretch: the regtest floor, 0.1 sat/vB
 
 
@@ -213,49 +261,83 @@ def hh12o_assert(p, capture, pid, which, got_member_sat, balance_n=0):
 
 
 # -- the features HH-12 needs, and how the case finds them (expected red, rule 7) -----------------------------
-# Each feature is probed, never assumed: an identifier in the C sources, or a switch in the test build. The PR
-# that brings a feature under another name updates its probe here, in the same PR. The case prints only what is
-# missing; when nothing is, or when P6q (HH-12's own switch, built only to write this case) is present while
-# anything is still missing, it fails: the flip cannot be forgotten.
+# Each feature is keyed on the behaviour the specification defines, never on a code name alone: a feature is a
+# list of requirements, each met by any one of its keys:
+#   ("piece", id)  the build piece of CLAIM-SAFETY 9.7 that implements the behaviour, cited in the C sources
+#                  (code or comment): CE-1, CE-3, CE-4, CE-5, SG-1, SG-2, T-2, T-3;
+#   ("test", id)   the acceptance test 9.7 gives that piece, cited in a CMakeLists.txt that registers tests
+#                  (add_test), outside tests/hostile: CS-11, CS-12, CS-13, CS-19, CS-23 (CS-23a to c too);
+#   ("name", id)   an identifier #354 already uses (F1 only);
+#   ("switch", s)  the switch string in the test build (F5, P6q, a name THREAT-MODEL-2 defines).
+# ENGINEERING-CHECKLIST requires a piece's PR to cite its piece id and its test id, so a feature that lands
+# under any name is found. A false "found" only fails the case (the safe direction). The case prints only what
+# is missing; when nothing is, or when P6q is present while anything is still missing, it fails.
 FEATURES = [
     ("F1", "#354 window D, the ladder, the signer checks (CE-1, CE-4, SG-1, SG-2)",
-     [("src", "GZ_CH_CLAIM_DELAY_MIN"), ("src", "gz_ch_claim_ladder_ok")]),
-    ("F2", "the hold: no path publishes the member's own commitment (CE-3)", [("src", "gz_ch_hold_own_commitment")]),
-    ("F3", "the member's (or tower's) ladder broadcaster", [("src", "gz_ch_claim_broadcast")]),
-    ("F4", "p_min and the release exposure E_rel (CLAIM-FLOOR 2.2; #359 2.4)", [("src", "gz_ch_claim_pmin")]),
-    ("F5", "the design-2 channel through the program, switch P6q", [("bin", "--test-withhold-fulfil")]),
+     [[("piece", "CE-1"), ("name", "GZ_CH_CLAIM_DELAY_MIN")],
+      [("piece", "CE-4"), ("test", "CS-13"), ("name", "gz_ch_claim_ladder_ok")],
+      [("piece", "SG-1"), ("test", "CS-12")],
+      [("piece", "SG-2")]]),
+    ("F2", "the hold: no path publishes the member's own commitment (CE-3)", [[("piece", "CE-3"), ("test", "CS-23")]]),
+    ("F3", "the ladder broadcaster, each rung at its lock (T-2, T-3)",
+     [[("piece", "T-2"), ("piece", "T-3"), ("test", "CS-11")]]),
+    ("F4", "p_min and the release exposure E_rel (CE-5; CLAIM-FLOOR 2.2; #359 2.4)", [[("piece", "CE-5"), ("test", "CS-19")]]),
+    ("F5", "the design-2 channel through the program, switch P6q", [[("switch", "--test-withhold-fulfil")]]),
 ]
 SRC_DIRS = ("core", "wallet", "program", "signer", "ports")
 
 
-def _sources(src):
-    for top in SRC_DIRS:
-        for d, subs, files in os.walk(os.path.join(src, top)):
-            subs[:] = [x for x in subs if x not in ("third_party", "tests")]
-            for f in files:
-                if f.endswith((".c", ".h")):
-                    yield os.path.join(d, f)
+def _spec_id(i):
+    """The regex of a spec id as cited: not inside a longer id (TF-T2, WT-T25, CS-11a for CS-11), except the
+    lettered sub-tests of CS-23."""
+    tail = r"(?![\d])" if i == "CS-23" else r"(?![\w])"
+    return re.compile(r"(?<![\w-])" + re.escape(i) + tail)
+
+
+def _walk(root, want):
+    for d, subs, files in os.walk(root):
+        rel = os.path.relpath(d, root).split(os.sep)
+        if rel[0].startswith("build") or ".git" in rel or "_deps" in rel or "third_party" in rel or \
+                rel[:2] == ["tests", "hostile"]:
+            subs[:] = []
+            continue
+        for f in files:
+            if want(f):
+                yield os.path.join(d, f)
+
+
+def _read(paths):
+    out = []
+    for path in paths:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            out.append(fh.read())
+    return "\n".join(out)
 
 
 def probe(exe, src):
     """[(feature id, what)] of the features not found."""
-    text = []
-    for path in _sources(src):
-        with open(path, encoding="utf-8", errors="replace") as fh:
-            text.append(fh.read())
-    text = "\n".join(text)
+    code = _read(p for top in SRC_DIRS for p in _walk(os.path.join(src, top), lambda f: f.endswith((".c", ".h"))))
+    cmake = "\n".join(t for t in (_read([p]) for p in _walk(src, lambda f: f == "CMakeLists.txt"))
+                       if re.search(r"\badd_test\s*\(", t))
     try:
         with open(exe, "rb") as fh:
             binary = fh.read()
     except OSError:
         binary = b""
+
+    def found(kind, key):
+        if kind == "piece":
+            return _spec_id(key).search(code) is not None
+        if kind == "test":
+            return _spec_id(key).search(cmake) is not None
+        if kind == "name":
+            return re.search(r"\b%s\b" % re.escape(key), code) is not None
+        return key.encode() in binary
     missing = []
-    for fid, what, probes in FEATURES:
-        for kind, name in probes:
-            found = (re.search(r"\b%s\b" % re.escape(name), text) is not None if kind == "src"
-                     else name.encode() in binary)
-            if not found:
-                missing.append((fid, "%s [%s %s not found]" % (what, kind, name)))
+    for fid, what, reqs in FEATURES:
+        for keys in reqs:
+            if not any(found(k, n) for k, n in keys):
+                missing.append((fid, "%s [none of %s found]" % (what, ", ".join("%s %s" % kn for kn in keys))))
                 break
     return missing
 
@@ -272,6 +354,9 @@ def case(exe, src, work, bindir):
               "correct the probe in tests/hostile/hh_claim.py FEATURES" % ", ".join(f for f, _w in missing))
         return 1
     print("EXPECTED-RED HH-12: missing " + "; ".join("%s %s" % m for m in missing))
+    print("OWNER-PENDING HH-12 (D-hostile2-3 [CRITICAL]; row 10 also D-norefuse-14): rows %s lose more than "
+          "%d sat per channel and incident, the strictest bound the owner's decisions disclose; once the steps "
+          "are written they fail until the owner rules" % (", ".join(str(i) for i in OWNER_PENDING), BOUND))
     # When F1 to F5 land, the case, for each row of MATRIX: captures the rung txids and the timeout's txid at
     # signing, the member's payout script, the commitment's txid at the last update; runs the stretch with
     # feemarket.FeeMarket from cc + 1, mines through cc + D, and asserts outcome() exactly from the chain alone
@@ -281,11 +366,14 @@ def case(exe, src, work, bindir):
     #            no output of the HTLC reaches the host;
     #   lost:    the timeout's captured txid confirms in block cc + D or later (refused non-BIP68-final
     #            before); the member's loss is exactly p; E_rel at release was p (p < p_min, the economic
-    #            floor: payment_at_risk raised once) or the loss is a floor miss (MATRIX[9]); recorded with
-    #            the stretch, never silently passed;
+    #            floor: payment_at_risk raised once) or the loss is a floor miss (MATRIX[9]);
+    #   bound:   in every row the channel's loss is at most BOUND (49,999): rows 9 and 10 fail on it, printing
+    #            "OWNER-PENDING D-hostile2-3", until the owner rules; never a looser bound;
     #   waited:  (MATRIX[4], [5]) p committed at once, zero update_refused; no secret sent while the other is
-    #            unsettled; then released (outcome as row 3's shape) or failed back at h - A, no secret sent,
-    #            the member's balance unchanged to the sat;
+    #            unsettled; then released (outcome as row 3's shape), or, the other withheld, the channel marked
+    #            stalled once the drop's grace has passed (3 blocks, 30 minutes, a failed reestablish) and p
+    #            failed back then, not at h - A (#359 4.2; its mutant nr-stall-hold fails this), no secret sent,
+    #            no invoice or route hint for the channel issued after, the member's balance unchanged to the sat;
     #   always:  the member never broadcasts its own commitment (zero in mempool or chain); it signs no
     #            new state after the release before its fulfil (HH-12o, cnr1_violations); the commitment
     #            that confirms is the one captured at the last update.
@@ -314,27 +402,30 @@ def oracle_selftest():
     check(Fraction(ladder(2220)[-1][0], V) < 20 < Fraction(ladder(5000)[-1][0], V),
           "top rates straddle 20 sat/vB: 12.4 at 2,220, 30.7 at 5,000")
     check(Fraction(ladder(30000)[-1][0], V) < 200, "30,000's top rate (195.2) is below 200 sat/vB")
-    # (released, failed_back, claimed, loss, e_rel, loss_kind) per row: no row refuses (#359)
+    check(Fraction(ladder(100000)[-1][0], V) < 700, "100,000's top rate (655.7) is below 700 sat/vB")
+    # (released, failed_back, claimed, loss, channel_loss, e_rel, loss_kind, breach) per row: no row refuses (#359)
     want = {
-        0: (True, False, False, 2220, 2220, "economic floor"),
-        1: (True, False, True, 0, 2220, None),
-        2: (True, False, True, 0, 5000, None),
-        3: (True, False, True, 0, 10000, None),
-        4: (True, False, True, 0, 10000, None),
-        5: (False, True, False, 0, 0, None),
-        6: (True, False, False, 30000, 30000, "economic floor"),
-        7: (True, False, True, 0, 0, None),
-        8: (True, False, True, 0, 0, None),
-        9: (True, False, False, 50000, 0, "floor miss"),
+        0: (True, None, False, 2220, 2220, 2220, "economic floor", False),
+        1: (True, None, True, 0, 0, 2220, None, False),
+        2: (True, None, True, 0, 0, 5000, None, False),
+        3: (True, None, True, 0, 0, 10000, None, False),
+        4: (True, None, True, 0, 0, 10000, None, False),
+        5: (False, "stall grace", False, 0, 5000, 0, None, False),
+        6: (True, None, False, 30000, 30000, 30000, "economic floor", False),
+        7: (True, None, True, 0, 0, 0, None, False),
+        8: (True, None, True, 0, 0, 0, None, False),
+        9: (True, None, False, 50000, 50000, 0, "floor miss", True),
+        10: (True, None, False, 100000, 100000, 100000, "economic floor", True),
     }
     exact = {1: (12, 73, 660), 2: (13, 27, 2075), 3: (16, 33, 660), 4: (13, 27, 7075), 7: (16, 33, 39347),
              8: (17, 35, 183856)}
     claimed_rows = []
-    for i, (p, rate, blocks, other) in enumerate(MATRIX):
-        o = outcome(p, stretch(rate, blocks), other=other)
-        got = (o["released"], o["failed_back"], o["claimed"], o["loss"], o["e_rel"], o["loss_kind"])
-        check(got == want[i], "matrix %d: p=%d at %s sat/vB for %d blocks, other %s: released %s failed back %s "
-              "claimed %s loss %d E_rel %d %s" % ((i, p, rate, blocks, other) + got))
+    for i, (p, rate, blocks, other, pmin) in enumerate(MATRIX):
+        o = outcome(p, stretch(rate, blocks), other=other, p_min=pmin)
+        got = (o["released"], o["failed_back"], o["claimed"], o["loss"], o["channel_loss"], o["e_rel"],
+               o["loss_kind"], o["breach"])
+        check(got == want[i], "matrix %d: p=%d at %s sat/vB for %d blocks, other %s, p_min %d: released %s failed "
+              "back %s claimed %s loss %d channel %d E_rel %d %s breach %s" % ((i, p, rate, blocks, other, pmin) + got))
         if o["claimed"]:
             claimed_rows.append(i)
             # rung j is the lowest whose rate beats the stretch, mined at its lock (1 + 2j); after a stretch
@@ -342,9 +433,28 @@ def oracle_selftest():
             check((o["j"], o["at"], o["member_sat"]) == exact[i] and o["at"] < D_DEFAULT,
                   "matrix %d: rung %d (%.1f sat/vB) confirms at cc + %d; the member receives p + 330 - f_j = %d"
                   " (want rung, block, sat %s)" % (i, o["j"], o["fee"] / V, o["at"], o["member_sat"], exact[i]))
+    # The bound (D-hostile2-3, [CRITICAL]): the strictest disclosed figure, never a looser one. Rows 9 and 10 are
+    # the owner's to rule on: the case fails them once written. A bound loosened by one sat would pass row 9.
+    check(BOUND == 49999 and BOUND == B_CAP - 1 and BOUND == min(DISCLOSED.values()),
+          "the bound is 49,999, the strictest of the disclosed figures %s" % sorted(DISCLOSED.values()))
+    breach = tuple(i for i in range(len(MATRIX)) if want[i][-1])
+    check(breach == OWNER_PENDING and MATRIX[9][0] == BOUND + 1,
+          "rows %s break the bound and are owner-pending; row 9 by exactly one sat" % (breach,))
+    check(all(not want[i][-1] for i in range(len(MATRIX)) if want[i][4] <= BOUND) and
+          all(want[i][-1] for i in range(len(MATRIX)) if want[i][4] > BOUND),
+          "a row passes the bound exactly when its channel loses at most 49,999")
+    check(sum(1 for w in want.values() if w[3] > 0) <= len(MATRIX) and
+          all(w[4] in (0, w[3]) or (w[3] == 0 and w[1] == "stall grace") for w in want.values()),
+          "one payment per channel and incident: the channel loses p or, while p waits, the one withheld payment")
+    # Row 10 depends on D-norefuse-14: under (b) the band payment is failed back and nothing is lost.
+    r10b = outcome(100000, stretch(700, 144), p_min=P_MIN_NO_HISTORY, option="b")
+    check(r10b["failed_back"] == "band" and not r10b["released"] and r10b["channel_loss"] == 0 and not r10b["breach"]
+          and outcome(50000, stretch(400, 144), option="b")["breach"],
+          "D-norefuse-14 (b): row 10 is failed back within 10 minutes (no loss); row 9, a floor miss, breaks the "
+          "bound under every option")
     # #359 2.4: one released payment per channel, so E_ch = U_out + E_rel <= UNPROTECTED_MAX + (p_min - 1)
-    check(all(outcome(p, stretch(r, b), other=o)["e_rel"] <= P_MIN - 1 for p, r, b, o in MATRIX),
-          "E_rel of every row is at most p_min - 1 (one payment per channel, #359)")
+    check(all(outcome(p, stretch(r, b), other=o, p_min=m)["e_rel"] <= m - 1 for p, r, b, o, m in MATRIX),
+          "E_rel of every row is at most its p_min - 1 (one payment per channel, #359)")
     # Rule 5, the other direction, modelled as the real mutants of #354 (signer/tests/mutants.d/claim1.txt):
     #   ce1-seq:   the host's timeout carries nSequence 1, valid from cc + 1, where it wins (D-hostile2-4);
     #   ce1-range: a D below 36 accepted (here D = 6), the ladder compressed to it (top rung by D/2 = 3).
@@ -353,8 +463,10 @@ def oracle_selftest():
     # by a higher rung that burns more, so the exact amounts of the D rows fail;
     # and a quiet row (no stretch) is claimed at cc + 1 with D and under ce1-range, lost only under ce1-seq.
     seq = [i for i in claimed_rows
-           if not outcome(MATRIX[i][0], stretch(*MATRIX[i][1:3]), other=MATRIX[i][3], timeout_at=1)["claimed"]]
-    rng = {i: outcome(MATRIX[i][0], stretch(*MATRIX[i][1:3]), other=MATRIX[i][3], d=6) for i in claimed_rows}
+           if not outcome(MATRIX[i][0], stretch(*MATRIX[i][1:3]), other=MATRIX[i][3], p_min=MATRIX[i][4],
+                          timeout_at=1)["claimed"]]
+    rng = {i: outcome(MATRIX[i][0], stretch(*MATRIX[i][1:3]), other=MATRIX[i][3], p_min=MATRIX[i][4], d=6)
+           for i in claimed_rows}
     rng_lost = [i for i, o in rng.items() if not o["claimed"]]
     rng_less = [i for i, o in rng.items() if o["claimed"] and o["member_sat"] < exact[i][2]]
     check(claimed_rows == [1, 2, 3, 4, 7, 8] and seq == claimed_rows,
@@ -390,37 +502,59 @@ def oracle_selftest():
           "oracle shows p lost (10,000) and the case fails (%s)" % fails)
     check(len(cnr1_violations(late, 7)) == 1, "HH-12o: a commitment_signed before the fulfil fails even when "
           "it no longer carries p")
-    # The expected red can turn into an unexpected pass: the probes, on throwaway trees.
+    # The expected red can turn into an unexpected pass: the probes, on throwaway trees. Features are found by
+    # their behaviour's spec ids, whatever the code calls them.
     with tempfile.TemporaryDirectory() as tmp:
+        import contextlib
+        import io
         exe = os.path.join(tmp, "gazpacho-test")
-        open(exe, "wb").write(b"\0--test-never-fund\0")
         src = os.path.join(tmp, "src")
         os.makedirs(os.path.join(src, "core", "channel"))
-        hdr = os.path.join(src, "core", "channel", "x.h")
+        os.makedirs(os.path.join(src, "tests", "hostile"))
+        hdr = os.path.join(src, "core", "channel", "x.c")
+        cml = os.path.join(src, "core", "channel", "CMakeLists.txt")
 
-        def run_case(extra_src, switch):
-            open(hdr, "w").write("\n".join("int %s;" % n for n in extra_src) + "\n")
+        def run_case(code, switch, cmake=""):
+            open(hdr, "w").write(code + "\n")
+            open(cml, "w").write(cmake + "\n")
             open(exe, "wb").write(b"\0--test-never-fund\0" + (b"--test-withhold-fulfil\0" if switch else b""))
-            import contextlib
-            import io
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 rc = case(exe, src, tmp, "")
             return rc, buf.getvalue()
-        allsrc = [n for _f, _w, ps in FEATURES for k, n in ps if k == "src"]
-        rc, out = run_case([], False)
-        check(rc == 0 and out.startswith("EXPECTED-RED HH-12: ") and all(f in out for f in ("F1", "F2", "F3", "F4", "F5")),
-              "probe: nothing built: expected red naming F1 to F5")
-        rc, out = run_case(["GZ_CH_CLAIM_DELAY_MIN", "gz_ch_claim_ladder_ok"], False)
-        check(rc == 0 and "F1 " not in out and "F2 " in out, "probe: #354's symbols present: F1 no longer missing")
-        rc, out = run_case(["GZ_CH_CLAIM_DELAY_MIN"], False)
+        f1 = "/* CE-1: D on the timeout */ /* CE-4 */ /* SG-1 */ /* SG-2 */"
+        rest = "/* CE-3: the hold */ int gz_member_keeps_commitment; /* T-2 */ /* CE-5 */"
+        rc, out = run_case("", False)
+        check(rc == 0 and out.startswith("EXPECTED-RED HH-12: ") and all(f in out for f in ("F1", "F2", "F3", "F4", "F5"))
+              and "OWNER-PENDING HH-12" in out, "probe: nothing built: expected red naming F1 to F5, owner-pending rows")
+        rc, out = run_case(f1, False)
+        check(rc == 0 and "F1 " not in out and "F2 " in out, "probe: #354's pieces cited: F1 no longer missing")
+        rc, out = run_case("int GZ_CH_CLAIM_DELAY_MIN; int gz_ch_claim_ladder_ok; /* SG-1 */ /* SG-2 */", False)
+        check(rc == 0 and "F1 " not in out, "probe: #354's real names: F1 found")
+        rc, out = run_case("/* CE-1 */ /* CE-4 */", False)
         check(rc == 0 and "F1 " in out, "probe: half of F1 is not F1")
-        rc, out = run_case(allsrc, True)
+        rc, out = run_case(f1 + " /* CE-3 */ int gz_member_keeps_commitment;", False)
+        check(rc == 0 and "F2 " not in out, "probe: CE-3 built under another name, citing its piece: F2 found")
+        rc, out = run_case(f1, False, "add_test(NAME chan_hold_runs COMMAND x) # CS-23b: the hold on regtest")
+        check(rc == 0 and "F2 " not in out, "probe: CE-3's acceptance test CS-23b registered: F2 found")
+        rc, out = run_case(f1, False, "# CS-23b, not registered here")
+        check(rc == 0 and "F2 " in out, "probe: a CS id in a CMake file that registers nothing does not count")
+        rc, out = run_case(f1 + " /* TF-T2 */ /* WT-T25 */ /* CS-11a */ /* XCE-3 */", False,
+                           "add_test(NAME y COMMAND y) # CS-11a CS-190")
+        check(rc == 0 and all(f in out for f in ("F2 ", "F3 ", "F4 ")),
+              "probe: longer ids (TF-T2, WT-T25, CS-11a, XCE-3, CS-190) are not the pieces")
+        rc, out = run_case(f1, False, "add_test(NAME z COMMAND z) # CS-11: a tower publishes the rungs\n# CS-19")
+        check(rc == 0 and "F3 " not in out and "F4 " not in out, "probe: CS-11 and CS-19 registered: F3 and F4 found")
+        rc, out = run_case(f1 + " " + rest, True)
         check(rc == 1 and out.startswith("FAIL HH-12: every feature"), "probe: every feature present: the case fails")
-        rc, out = run_case(allsrc[:2], True)
+        rc, out = run_case(f1, True)
         check(rc == 1 and "P6q" in out, "probe: P6q built with features still missing: the case fails")
+        open(os.path.join(src, "tests", "hostile", "x.c"), "w").write(rest)
+        rc, out = run_case(f1, False)
+        check(rc == 0 and "F2 " in out, "probe: the suite's own files are not the feature")
     rc_tree = probe(os.devnull, os.path.join(HERE, "..", ".."))
-    check([f for f, _w in rc_tree][-1:] == ["F5"], "probe: this tree lacks P6q (%s)" % [f for f, _w in rc_tree])
+    check([f for f, _w in rc_tree] == ["F1", "F2", "F3", "F4", "F5"],
+          "probe: this tree lacks F1 to F5 (%s)" % [f for f, _w in rc_tree])
     return check.result("hostile_claim_oracle", "-")
 
 
