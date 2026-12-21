@@ -14,7 +14,7 @@ The owner rejected a trust allowance on 2026-12-17, and asked: "why would we tru
 
 ## 0. The answer
 
-**Draft 1 made the member go first** (publish its path, its commitment and its HTLC-success before the payment's expiry h), with every step pre-paying a rate R. The reviewers confirmed that mechanism below R. They also showed that it leaves the member trusting three things: that it is awake, that no spike above R can be bought (one spike robs every member of a host at once), and that no miner is bribed past a fixed-fee HTLC-success.
+**Draft 1 made the member go first** (publish its path, its commitment and its HTLC-success before the payment's expiry h), with every step pre-paying a rate R. The reviewers confirmed that mechanism below R. They also showed that it leaves the member depending on three things: that it is awake, that no spike above R can be bought (one spike robs every member of a host at once), and that no miner is bribed past a fixed-fee HTLC-success.
 
 **Draft 2 makes the host go first.** Two small changes do it:
 1. **The member co-signs the host's HTLC-timeout only with input nSequence D** (D = 144 on real factories). BIP 68 then keeps the host from timing out a payment until D blocks after its own commitment confirms, whatever h is. Scripts are unchanged.
@@ -539,7 +539,7 @@ No siphoning: the 2020 attack needed `SIGHASH_SINGLE|ANYONECANPAY` [P Riard 2020
 
 ### 6.4 How many towers, who pays, what is stored, for how long
 
-- **How many.** At least two counting towers of different operators (`watchtower.md` 7.1, 7.2) acknowledge before release. A tower whose key is the host's, or that the person marked as the host's, does not count. The member cannot detect a host behind another name; that is the trust left in its choice of towers.
+- **How many.** At least two counting towers of different operators (`watchtower.md` 7.1, 7.2) acknowledge before release. A tower whose key is the host's, or that the person marked as the host's, does not count. The member cannot detect a host behind another name; what rests on its choice of towers is a **tower- or device-dependent residual, disclosed** (11 item 1), bounded to one released payment per channel by C2 (4.5).
 - **Who pays.**
   - The rung fees come from the payment, as a penalty takes its fee from what it sweeps (`watchtower.md` 10).
   - The blob is one more in the member's existing sessions. Nobody adds a coin.
@@ -618,7 +618,7 @@ No siphoning: the 2020 attack needed `SIGHASH_SINGLE|ANYONECANPAY` [P Riard 2020
 
 | | Payments it can enforce | What is left |
 |---|---|---|
-| Today, R = 0.1, coinless | none against an attacker | everything is trusted (rescuelimit) |
+| Today, R = 0.1, coinless | none against an attacker | everything rests on the host behaving (rescuelimit) |
 | Draft 1, coinless | every payment ≥ `htlc_min` while fees stay at or below R/2 at release and below R after | spikes priced per host; bribes above about 200·f; asleep members; months of refusals |
 | **Draft 3.3, coinless** | **against theft, every payment above the life's floor, asleep or not, with one honest tower**; p_min misses that floor in about 2–3% of lives (4.6) | below p_min: `UNPROTECTED_MAX`; a burn up to p − 330 at the host's moment (4.3); time until the host closes (≤ E, plus the end-date hold) |
 | Draft 3.3, with a coin | the same; the coin is not needed for incoming payments | — |
@@ -882,9 +882,9 @@ Links:
 - [Delving 1453](https://delvingbitcoin.org/t/zero-fee-commitments-for-mobile-wallets/1453)
 - [BOLT PR #824](https://github.com/lightning/bolts/pull/824)
 
-## 11. Trust, restated plainly
+## 11. What is enforced and what is left, restated plainly
 
-**Enforceable with no trust in the host** (advanceless design-2 tree, this design, with the ordering rule, the hold and the sealed hand-off of draft 3):
+**Enforceable without relying on the host** (advanceless design-2 tree, this design, with the ordering rule, the hold and the sealed hand-off of draft 3):
 - the member's balance: penalties, and the payouts at E;
 - **against theft, every incoming payment above the life's floor**, released or not, whether the member is awake or asleep, at any R. p_min is the member's estimate of that floor from the last 90 days; it misses it in about 2–3% of lives (4.6), and in those lives a payment between p_min and the floor can be waited out;
 - no spike, bribe, pin, cycle or shared step pays for the host.
