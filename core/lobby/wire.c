@@ -251,9 +251,17 @@ void gz_lobby_enc_u32(gz_lobby_enc_t *e, uint64_t type, uint32_t v)
 size_t gz_lobby_enc_sign(gz_lobby_enc_t *e, const gz_lobby_crypto_t *c, uint32_t which)
 {
     uint8_t h[32], sig[64];
+    int got = -1;
     if (e->bad) return 0;
-    gz_la_tagged("gazpacho/msg", e->buf, e->len, h);
-    if (c->sign(c->ctx, which, h, sig) != 1) return 0;
+    /* the envelope (tag, kind, scope, records) to a port that signs envelopes itself */
+    if (c->sign_env)
+        got = c->sign_env(c->ctx, which, (uint16_t)((e->buf[4] << 8) | e->buf[5]), e->buf + 6, e->buf + HDR,
+                          e->len - HDR, sig);
+    if (got == 0) return 0;
+    if (got != 1) {
+        gz_la_tagged("gazpacho/msg", e->buf, e->len, h);
+        if (c->sign(c->ctx, which, h, sig) != 1) return 0;
+    }
     gz_lobby_enc_record(e, 240, sig, 64);
     return gz_lobby_enc_done(e);
 }

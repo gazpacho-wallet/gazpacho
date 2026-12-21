@@ -508,18 +508,21 @@ static void def_make(gz_sign_def_t *d, const terms_t *t, const prop_t *P)
 
 /* ---- the member's ready (kind 22), signed by its signer: what C8a compares ---- */
 
-static gz_sg_err_t ready_as(party_t *m, const terms_t *t, uint32_t version, const uint8_t cd[32], const uint8_t pscr[34],
-                            const uint8_t fkey[33])
+/* A ready of lobby `od` with factory key `fkey`, its binding made over (od, bfkey, the member's contribution
+ * key) and signed by `bkp` (NULL: the member's own contribution key). */
+static gz_sg_err_t ready_full(party_t *m, const terms_t *t, const uint8_t od[32], uint32_t version, const uint8_t cd[32],
+                              const uint8_t pscr[34], const uint8_t fkey[33], const uint8_t bfkey[33],
+                              const secp256k1_keypair *bkp)
 {
     gz_rmsg_wr_t w;
     uint8_t recs[512], v[4], b[32], bsig[64], sig[64];
     sg_slot_t *s = sg_find(m->sg, t->od);
     if (!s) return GZ_SG_E_SLOT;
     v[0] = (uint8_t)(version >> 24); v[1] = (uint8_t)(version >> 16); v[2] = (uint8_t)(version >> 8); v[3] = (uint8_t)version;
-    gz_lobby_binding(t->od, fkey, m->contribution, b);
-    sign_by(&s->contribution_kp, b, bsig);
+    gz_lobby_binding(od, bfkey, m->contribution, b);
+    sign_by(bkp ? bkp : &s->contribution_kp, b, bsig);
     gz_rmsg_wr_init(&w, recs, sizeof recs);
-    gz_rmsg_put(&w, 2, t->od, 32);
+    gz_rmsg_put(&w, 2, od, 32);
     gz_rmsg_put(&w, 4, v, 4);
     gz_rmsg_put(&w, 6, cd, 32);
     gz_rmsg_put(&w, 12, fkey, 33);
@@ -527,6 +530,12 @@ static gz_sg_err_t ready_as(party_t *m, const terms_t *t, uint32_t version, cons
     if (pscr) gz_rmsg_put(&w, 64, pscr, 34);
     if (!gz_rmsg_wr_ok(&w)) abort();
     return gz_sg_sign_envelope(m->sg, GZ_SG_KEY_CONTRIBUTION, t->od, 22, recs, w.n, sig);
+}
+
+static gz_sg_err_t ready_as(party_t *m, const terms_t *t, uint32_t version, const uint8_t cd[32], const uint8_t pscr[34],
+                            const uint8_t fkey[33])
+{
+    return ready_full(m, t, t->od, version, cd, pscr, fkey, fkey, NULL);
 }
 
 static gz_sg_err_t ready_sign(party_t *m, const terms_t *t, uint32_t version, const uint8_t cd[32], const uint8_t pscr[34])
@@ -612,6 +621,8 @@ static int verify_key(const uint8_t key33[33], const uint8_t msg[32], const uint
            secp256k1_schnorrsig_verify(ctx, sig, msg, 32, &x);
 }
 
+static uint8_t FINALS[GZ_SIGN_MAX_ITEMS][64];   /* the last final signature of each item (sign_item) */
+
 /* Item j of round `rid` signed by every one of its signers (handles hs[participant]); the final signature
  * aggregated here and verified on the item's bytes. 1 if it verifies. */
 static int sign_item(const gz_sign_def_t *d, const uint8_t rid[32], const gz_sg_round_t *hs, uint16_t j)
@@ -663,7 +674,12 @@ static int sign_item(const gz_sign_def_t *d, const uint8_t rid[32], const gz_sg_
          secp256k1_musig_partial_sig_agg(ctx, sig, &session, psp, it->n_signers);
     if (!ok) return 0;
     n_out = gz_sign_tx_attach(gz_sign_item_tx(d, j), it->tx_len, sig, out, sizeof out);
-    return n_out > 0 && gz_sign_tx_verify(ctx, out, n_out, it->spent_amount, it->spent_script);
+    if (!(n_out > 0 && gz_sign_tx_verify(ctx, out, n_out, it->spent_amount, it->spent_script))) return 0;
+    /* C6: every signer of the item is given the final and verifies it itself (P-2 kind 76 needs it) */
+    memcpy(FINALS[j], sig, 64);
+    for (s = 0; s < it->n_signers; s++)
+        if (gz_sg_round_final(party_at(it->signers[s])->sg, hs[it->signers[s]], j, sig) != GZ_SG_OK) return 0;
+    return 1;
 }
 
 /* ---- the world: terms A and the honest proposal PA (round "R1") ---- */
@@ -799,6 +815,106 @@ static void px_seal(void)
     prop_rid(&PX, &TA);
     prop_sign_host(&PX, &TA, &H);
     def_make(DX, &TA, &PX);
+}
+
+/* ---- P-2 kind 76 and C6: a member signs round_ack only for finals it verified itself (SP-10f) ---- */
+
+/* Member k's round_ack of round `rid`, held_digest over its own items' FINALS (or `held` when given). */
+static gz_sg_err_t ack_sign(party_t *m, uint8_t k, const uint8_t rid[32], const uint8_t *held, uint8_t sig[64])
+{
+    gz_rmsg_wr_t w;
+    uint8_t recs[128], hd[32];
+    uint32_t idx[GZ_SIGN_MAX_ITEMS];
+    static uint8_t fin[GZ_SIGN_MAX_ITEMS][64];
+    size_t n = 0;
+    for (uint16_t j = 0; j < DA->n_items; j++)
+        for (int s2 = 0; s2 < DA->items[j].n_signers; s2++)
+            if (DA->items[j].signers[s2] == k) {
+                idx[n] = j;
+                memcpy(fin[n++], FINALS[j], 64);
+            }
+    gz_rmsg_held_hash(idx, (const uint8_t(*)[64])fin, n, hd);
+    gz_rmsg_wr_init(&w, recs, sizeof recs);
+    gz_rmsg_put(&w, 2, rid, 32);
+    gz_rmsg_put(&w, 4, held ? held : hd, 32);
+    if (!gz_rmsg_wr_ok(&w)) abort();
+    return gz_sg_sign_envelope(m->sg, GZ_SG_KEY_CONTRIBUTION, TA.od, GZ_KIND_ROUND_ACK, recs, w.n, sig);
+}
+
+static void round_ack(void)
+{
+    uint8_t sig[64], h[32], other[32], bad[64];
+    sg_round_t *r = NULL;
+    sg_ritem_t *x;
+    for (size_t i = 0; i < GZ_SG_ROUNDS; i++)
+        if (M[0].sg->rounds[i].used && M[0].sg->rounds[i].handle == HS[1]) r = &M[0].sg->rounds[i];
+    CHECK(r != NULL && r->n > 1);
+    if (!r) return;
+    x = &M[0].sg->ritems[r->first + r->n - 1];
+    /* the honest ack after every final: signed, and it verifies under the contribution key */
+    CHECK(ack_sign(&M[0], 1, PA.round_id, NULL, sig) == GZ_SG_OK);
+    {
+        uint8_t recs[128];
+        gz_rmsg_wr_t w;
+        uint32_t idx[GZ_SIGN_MAX_ITEMS];
+        static uint8_t fin[GZ_SIGN_MAX_ITEMS][64];
+        size_t n = 0;
+        for (uint16_t j = 0; j < DA->n_items; j++)
+            for (int s2 = 0; s2 < DA->items[j].n_signers; s2++)
+                if (DA->items[j].signers[s2] == 1) { idx[n] = j; memcpy(fin[n++], FINALS[j], 64); }
+        gz_rmsg_held_hash(idx, (const uint8_t(*)[64])fin, n, h);
+        gz_rmsg_wr_init(&w, recs, sizeof recs);
+        gz_rmsg_put(&w, 2, PA.round_id, 32);
+        gz_rmsg_put(&w, 4, h, 32);
+        gz_rmsg_hash(GZ_KIND_ROUND_ACK, TA.od, recs, w.n, h);
+        CHECK(verify_key(M[0].contribution, h, sig));
+    }
+    /* another held_digest, another round_id, a record stream that is no ack: refused, nothing signed */
+    label32("other", other);
+    memset(sig, 0xff, 64);
+    CHECK(ack_sign(&M[0], 1, PA.round_id, other, sig) == GZ_SG_E_KIND && memcmp(sig, (const uint8_t[64]){0}, 64) == 0);
+    CHECK(ack_sign(&M[0], 1, other, NULL, sig) == GZ_SG_E_KIND);
+    CHECK(gz_sg_sign_envelope(M[0].sg, GZ_SG_KEY_CONTRIBUTION, TA.od, GZ_KIND_ROUND_ACK, NULL, 0, sig) == GZ_SG_E_KIND);
+    /* C6: one own final not held: refused (the finals are the signer's, not the program's word) */
+    x->have_final = 0;
+    CHECK(ack_sign(&M[0], 1, PA.round_id, NULL, sig) == GZ_SG_E_KIND);
+    /* a final that does not verify under that item's key and digest is not kept: still refused */
+    memcpy(bad, FINALS[x->index], 64);
+    bad[63] ^= 1;
+    CHECK(gz_sg_round_final(M[0].sg, HS[1], x->index, bad) == GZ_SG_E_ROUND && !x->have_final);
+    CHECK(gz_sg_round_final(M[0].sg, HS[1], x->index, FINALS[M[0].sg->ritems[r->first].index]) == GZ_SG_E_ROUND &&
+          !x->have_final);                             /* another item's final */
+    CHECK(gz_sg_round_final(M[0].sg, HS[1], 0xffff, FINALS[x->index]) == GZ_SG_E_ROUND);   /* no such item */
+    CHECK(gz_sg_round_final(M[0].sg, 0, x->index, FINALS[x->index]) == GZ_SG_E_ROUND);      /* no such round */
+    CHECK(gz_sg_round_final(M[0].sg, HS[1], x->index, NULL) == GZ_SG_E_ARG);
+    CHECK(ack_sign(&M[0], 1, PA.round_id, NULL, sig) == GZ_SG_E_KIND);
+    CHECK(gz_sg_round_final(M[0].sg, HS[1], x->index, FINALS[x->index]) == GZ_SG_OK && x->have_final);
+    CHECK(ack_sign(&M[0], 1, PA.round_id, NULL, sig) == GZ_SG_OK);
+    /* a round this signer opened but made no partial in: refused, finals or not */
+    {
+        gz_sg_round_in_t in;
+        gz_sg_round_t hx = 0;
+        sg_round_t *rx = NULL;
+        px_honest("funding K");
+        px_seal();
+        in = rin(&TA, &PX, DX, TIP);
+        CHECK(open_on(&M[1], &in, &hx) == GZ_SG_OK);
+        for (size_t i = 0; i < GZ_SG_ROUNDS; i++)
+            if (M[1].sg->rounds[i].used && M[1].sg->rounds[i].handle == hx) rx = &M[1].sg->rounds[i];
+        CHECK(rx && !rx->recorded);
+        if (rx)
+            for (uint32_t k = 0; k < rx->n; k++) {   /* white box: finals whose held_digest is the ack's */
+                sg_ritem_t *y = &M[1].sg->ritems[rx->first + k];
+                y->have_final = 1;
+                memcpy(y->final_sig, FINALS[y->index], 64);
+            }
+        CHECK(ack_sign(&M[1], 2, PX.round_id, NULL, sig) == GZ_SG_E_KIND);
+        gz_sg_round_close(M[1].sg, hx);
+    }
+    /* after close the round is gone: no ack */
+    CHECK(ack_sign(&M[2], 3, PA.round_id, NULL, sig) == GZ_SG_OK);
+    gz_sg_round_close(M[2].sg, HS[3]);
+    CHECK(ack_sign(&M[2], 3, PA.round_id, NULL, sig) == GZ_SG_E_KIND);
 }
 
 static void creation_checks(void)
@@ -1055,40 +1171,53 @@ static void member_inputs(void)
     CHECK(ready_sign(&M[0], &TA, 1, TA.cd, PSCR[0]) == GZ_SG_OK);
     CHECK(open_on(&M[0], &in, &h) == GZ_SG_OK);
     gz_sg_round_close(M[0].sg, h);
-    /* C8a (fix round 1 L-1): a later kind 22 that records nothing (it names another factory key, or is too
-     * long to decode) still replaces the last ready; the round on the older ready is refused */
-    CHECK(ready_as(&M[0], &TA, 1, TA.cd, PSCR[0], M[1].factory) == GZ_SG_OK);
-    REFUSED(&M[0], &in, GZ_SG_E_ROUND);
-    CHECK(ready_sign(&M[0], &TA, 1, TA.cd, PSCR[0]) == GZ_SG_OK);
-    CHECK(open_on(&M[0], &in, &h) == GZ_SG_OK);
-    gz_sg_round_close(M[0].sg, h);
+    /* P-2, kind 22 (part 2; D-s1a1b-2): a ready the signer cannot vouch for is not signed at all, and the
+     * last ready it did sign stays the one C8a compares: one naming another factory key, one whose binding
+     * is over another factory key or signed by another key, one of another lobby, one too long to decode */
     {
         static uint8_t big[600];
         sg_slot_t *sl = sg_find(M[0].sg, TA.od);
-        uint8_t sig[64];
+        secp256k1_keypair okp;
+        uint8_t sig[64], opub[33];
+        st_t b = st_of(&M[0]), a;
+        other_key("not the contribution key", &okp, opub);
+        CHECK(ready_as(&M[0], &TA, 1, TA.cd, PSCR[0], M[1].factory) == GZ_SG_E_KIND);
+        CHECK(ready_full(&M[0], &TA, TA.od, 1, TA.cd, PSCR[0], M[1].factory, M[0].factory, NULL) == GZ_SG_E_KIND);
+        CHECK(ready_full(&M[0], &TA, TA.od, 1, TA.cd, PSCR[0], M[0].factory, M[1].factory, NULL) == GZ_SG_E_KIND);
+        CHECK(ready_full(&M[0], &TA, TA.od, 1, TA.cd, PSCR[0], M[0].factory, M[0].factory, &okp) == GZ_SG_E_KIND);
+        CHECK(ready_full(&M[0], &TA, other, 1, TA.cd, PSCR[0], M[0].factory, M[0].factory, NULL) == GZ_SG_E_KIND);
         big[0] = 101;                                /* one odd record of 596 bytes: well formed, too long to keep */
         big[1] = 0xfd;
         big[2] = (uint8_t)(596 >> 8);                /* BigSize: big-endian */
         big[3] = (uint8_t)(596 & 0xff);
-        CHECK(sl && sl->have_ready);
+        memset(sig, 0xff, sizeof sig);
         CHECK(gz_sg_sign_envelope(M[0].sg, GZ_SG_KEY_CONTRIBUTION, TA.od, GZ_KIND_READY, big, sizeof big, sig) ==
-              GZ_SG_OK);
-        CHECK(sl && !sl->have_ready);
-        REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+              GZ_SG_E_KIND);
+        CHECK(memcmp(sig, (const uint8_t[64]){0}, 64) == 0);
+        CHECK(gz_sg_sign_envelope(M[0].sg, GZ_SG_KEY_CONTRIBUTION, TA.od, GZ_KIND_READY, NULL, 0, sig) == GZ_SG_E_KIND);
+        a = st_of(&M[0]);
+        CHECK(st_same(&b, &a) && sl && sl->have_ready);
+        CHECK(open_on(&M[0], &in, &h) == GZ_SG_OK);   /* the ready it signed last still opens the round */
+        gz_sg_round_close(M[0].sg, h);
+        /* the same binding signed by its own key, as the lobby makes it: signed */
+        CHECK(ready_full(&M[0], &TA, TA.od, 1, TA.cd, PSCR[0], M[0].factory, M[0].factory, NULL) == GZ_SG_OK);
+        CHECK(open_on(&M[0], &in, &h) == GZ_SG_OK);
+        gz_sg_round_close(M[0].sg, h);
     }
-    CHECK(ready_sign(&M[0], &TA, 1, TA.cd, PSCR[0]) == GZ_SG_OK);
-    CHECK(open_on(&M[0], &in, &h) == GZ_SG_OK);
-    gz_sg_round_close(M[0].sg, h);
 }
 
-/* ---- C5: the plausibility ceiling, a checkpoint per network (D-s1a1-4; fix round 1) ----
- * White box: the network and clock of a running signer changed. The signer's checkpoints, restated. */
+/* ---- C5: the plausibility ceiling, a checkpoint per network (D-s1a1-4; fix round 1; D-s1a1b-1) ----
+ * White box: the network and clock of a running signer changed. The signer's checkpoints, restated:
+ * (height, time, seconds a block, margin), refused 180 days after the checkpoint. */
 #define CP_SIGNET_H 330000u
 #define CP_SIGNET_T 1794172626ull
-#define CP_SIGNET_S 150u
+#define CP_SIGNET_S 540u
+#define CP_SIGNET_M 1008u
 #define CP_T4_H 160000u
 #define CP_T4_T 1794198924ull
-#define CP_T4_S 60u
+#define CP_T4_S 300u
+#define CP_T4_M 2016u
+#define CP_AGE (180ull * 86400ull)
 
 /* A proposal of PX placed from tip `tip`, at that tip, on member 0 under network `net`. */
 static gz_sg_err_t open_at(gzw_network net, uint32_t tip, const char *fund)
@@ -1120,46 +1249,63 @@ static void tip_ceiling(void)
     M[0].sg->cfg.clock.now_ms = NULL;
     REFUSED(&M[0], &in, GZ_SG_E_ROUND);              /* no clock: no ceiling, refused */
     M[0].sg->cfg.clock.now_ms = now_fn;
-    NOW_S = 1;                                       /* a clock before the checkpoint: its height */
-    CHECK(open_at(GZW_NET_SIGNET, CP_SIGNET_H, "funding C0") == GZ_SG_OK);
-    CHECK(open_at(GZW_NET_SIGNET, CP_SIGNET_H + 1, "funding C1") == GZ_SG_E_ROUND);
-    /* signet: 100 blocks over the checkpoint once 100 x 150 s have passed, not a second before */
+    NOW_S = 1;                                       /* a clock before the checkpoint: its height and margin */
+    CHECK(open_at(GZW_NET_SIGNET, CP_SIGNET_H + CP_SIGNET_M, "funding C0") == GZ_SG_OK);
+    CHECK(open_at(GZW_NET_SIGNET, CP_SIGNET_H + CP_SIGNET_M + 1, "funding C1") == GZ_SG_E_ROUND);
+    /* signet: 100 blocks over the checkpoint and margin once 100 x 540 s have passed, not a second before */
     NOW_S = CP_SIGNET_T + 100ull * CP_SIGNET_S - 1;
-    CHECK(open_at(GZW_NET_SIGNET, CP_SIGNET_H + 100, "funding C2") == GZ_SG_E_ROUND);
+    CHECK(open_at(GZW_NET_SIGNET, CP_SIGNET_H + CP_SIGNET_M + 100, "funding C2") == GZ_SG_E_ROUND);
     NOW_S += 1;
-    CHECK(open_at(GZW_NET_SIGNET, CP_SIGNET_H + 100, "funding C2") == GZ_SG_OK);
-    /* testnet4 and testnet3 (the ceiling itself: under another network the member's payout script, from
-     * its wallet's path, is not the one its ready names): testnet4 one block a minute from its checkpoint,
-     * testnet3 from its genesis */
+    CHECK(open_at(GZW_NET_SIGNET, CP_SIGNET_H + CP_SIGNET_M + 100, "funding C2") == GZ_SG_OK);
+    /* testnet4, testnet3 and the others (the ceiling itself: under another network the member's payout
+     * script, from its wallet's path, is not the one its ready names) */
     {
         uint32_t c = 0;
         int none = 1;
         M[0].sg->cfg.network = GZW_NET_TESTNET4;
         NOW_S = CP_T4_T + 100ull * CP_T4_S - 1;
-        CHECK(sg_tip_ceiling(M[0].sg, &c, &none) && !none && c == CP_T4_H + 99);
+        CHECK(sg_tip_ceiling(M[0].sg, &c, &none) && !none && c == CP_T4_H + CP_T4_M + 99);
         NOW_S += 1;
-        CHECK(sg_tip_ceiling(M[0].sg, &c, &none) && !none && c == CP_T4_H + 100);
+        CHECK(sg_tip_ceiling(M[0].sg, &c, &none) && !none && c == CP_T4_H + CP_T4_M + 100);
         NOW_S = 1;
-        CHECK(sg_tip_ceiling(M[0].sg, &c, &none) && !none && c == CP_T4_H);
+        CHECK(sg_tip_ceiling(M[0].sg, &c, &none) && !none && c == CP_T4_H + CP_T4_M);
+        NOW_S = CP_T4_T + CP_AGE;                    /* the age limit: still a ceiling */
+        CHECK(sg_tip_ceiling(M[0].sg, &c, &none) && !none &&
+              c == CP_T4_H + CP_T4_M + (uint32_t)(CP_AGE / CP_T4_S));
+        NOW_S += 1;                                  /* a second past it: none, every round refused */
+        CHECK(!sg_tip_ceiling(M[0].sg, &c, &none));
+        /* testnet3: no honest bound (its block storms), so no ceiling: refused at any time (D-s1a1b-1) */
         M[0].sg->cfg.network = GZW_NET_TESTNET;
-        NOW_S = 1296688602ull + 60ull * TIP - 1;
-        CHECK(sg_tip_ceiling(M[0].sg, &c, &none) && !none && c == TIP - 1);
+        NOW_S = 1296688602ull + 60ull * TIP;
+        CHECK(!sg_tip_ceiling(M[0].sg, &c, &none));
         NOW_S = 1797578368ull;
-        CHECK(sg_tip_ceiling(M[0].sg, &c, &none) && !none && c == (uint32_t)((1797578368ull - 1296688602ull) / 60u));
-        CHECK(c > 5417424u);                         /* above testnet3's real tip that day */
+        CHECK(!sg_tip_ceiling(M[0].sg, &c, &none));
         M[0].sg->cfg.network = GZW_NET_SIGNET;
-        CHECK(sg_tip_ceiling(M[0].sg, &c, &none) && !none && c == 352704u);
+        CHECK(sg_tip_ceiling(M[0].sg, &c, &none) && !none && c == 337314u);
         M[0].sg->cfg.network = GZW_NET_REGTEST;
         CHECK(sg_tip_ceiling(M[0].sg, &c, &none) && none);
         M[0].sg->cfg.network = (gzw_network)99;
         CHECK(!sg_tip_ceiling(M[0].sg, &c, &none));
     }
     /* a realistic clock: signet on 2026-12-18, its real tip that day (335,698) signs; the ceiling is
-     * 330,000 + 3,405,742 s / 150 = 352,704, so one false tip of 352,705 is refused and moves nothing */
+     * 330,000 + 1,008 + 3,405,742 s / 540 = 337,314, so a false tip of 337,315 is refused and moves nothing:
+     * a false tip moves the bound on E by at most 1,616 blocks that day (review B of #316, RC1-M1) */
     NOW_S = 1797578368ull;
     CHECK(open_at(GZW_NET_SIGNET, 335698u, "funding C4") == GZ_SG_OK);
-    CHECK(open_at(GZW_NET_SIGNET, 352705u, "funding C5") == GZ_SG_E_ROUND);
-    CHECK(open_at(GZW_NET_SIGNET, 352704u, "funding C6") == GZ_SG_OK);
+    CHECK(open_at(GZW_NET_SIGNET, 337315u, "funding C5") == GZ_SG_E_ROUND);
+    CHECK(open_at(GZW_NET_SIGNET, 337314u, "funding C6") == GZ_SG_OK);
+    /* at the age limit the room over the honest chain (601 s a block) is under 4,000 blocks: a tip that far
+     * above the real one is refused; a second later the honest tip itself is refused (a release refreshes) */
+    {
+        uint32_t honest = CP_SIGNET_H + (uint32_t)(CP_AGE / 601u);
+        NOW_S = CP_SIGNET_T + CP_AGE;
+        CHECK(open_at(GZW_NET_SIGNET, honest, "funding C7") == GZ_SG_OK);
+        CHECK(open_at(GZW_NET_SIGNET, honest + 4000u, "funding C8") == GZ_SG_E_ROUND);
+        CHECK(open_at(GZW_NET_SIGNET, CP_SIGNET_H + CP_SIGNET_M + (uint32_t)(CP_AGE / CP_SIGNET_S), "funding C9") ==
+              GZ_SG_OK);
+        NOW_S += 1;
+        CHECK(open_at(GZW_NET_SIGNET, honest, "funding C7") == GZ_SG_E_ROUND);
+    }
     CHECK(M[0].sg->tip_floor == TIP);
     M[0].sg->cfg.network = GZW_NET_REGTEST;
     M[0].sg->cfg.clock.now_ms = NULL;
@@ -1386,7 +1532,7 @@ static void one_tree_per_outpoint(void)
     party_free(&M[0]);
     member_init(0);
     CHECK(open_on(&M[0], &in, &h) == GZ_SG_E_ROUND);   /* C8a: no ready since the restart */
-    CHECK(ready_as(&M[0], &TA, 1, TA.cd, PSCR[0], M[1].factory) == GZ_SG_OK);   /* a ready naming another key */
+    CHECK(ready_as(&M[0], &TA, 1, TA.cd, PSCR[0], M[1].factory) == GZ_SG_E_KIND);   /* a ready naming another key: not signed (P-2) */
     REFUSED(&M[0], &in, GZ_SG_E_ROUND);
     CHECK(ready_sign(&M[0], &TA, 1, TA.cd, PSCR[0]) == GZ_SG_OK);
     in.payout_index = M[0].sg->cfg.sweep_index_cap;    /* P-4: no pin yet; the index within the cap */
@@ -1651,6 +1797,179 @@ static void row_170(void)
     CHECK(gz_sg_illegal_callbacks(M[0].sg) == c0 + 1);
 }
 
+/* ---- RC1-L1 (review of #316): an honest INTERIM round, and the two conditions that narrow only INTERIM's
+ * checks (the end window and the funding deadline, 5.12). INTERIM [MILESTONE-ONLY]: the first milestone's
+ * advanceless tree, replaced by design 2 in the real 1.0 (docs/MILESTONE-TEMPORARY.md). ---- */
+
+static terms_t TI;
+static prop_t PI;
+static gz_sign_def_t *DI;
+static gz_sg_round_t HI[NM + 1];
+
+/* An INTERIM proposal of terms `t` (term 40 absent), as the node's host builds one (core/node/signslot.c
+ * sg_begin and sg_tree): spare rule 0, one tier of every tree node, no payouts; E = `tip` + lifetime +
+ * wind-down + `e_off`; its funding input named by `fund`; host random `rid`. Bound and host-signed. */
+static void prop_interim(prop_t *P, const terms_t *t, uint32_t tip, int32_t e_off, const char *fund, const char *rid)
+{
+    gz_tree_params_t prm;
+    gz_tree_build_in_t bi;
+    uint8_t keys[NM][33], internal[32], q[32], prev[32];
+    size_t i = 0;
+    if (!P->tree && !(P->tree = calloc(1, sizeof *P->tree))) abort();
+    if (!P->pay && !(P->pay = calloc(1, sizeof *P->pay))) abort();
+    memset(P->pay, 0, sizeof *P->pay);
+    memset(&P->p, 0, sizeof P->p);
+    memcpy(P->parts[0].factory_key, H.factory, 33);
+    memcpy(P->parts[0].contribution_key, HPUB, 33);
+    for (uint32_t k = 0; k < NM; k++) {
+        memcpy(P->parts[k + 1].factory_key, M[k].factory, 33);
+        memcpy(P->parts[k + 1].contribution_key, M[k].contribution, 33);
+        memcpy(keys[k], M[k].factory, 33);
+    }
+    CHECK(gz_tree_params_rule(&t->o, NM, GZ_TREE_PROFILE_INTERIM, GZ_TREE_SPARE_RULE_0, &prm) == GZ_TREE_P_OK);
+    if (!CR.agg_tweak(CR.ctx, H.factory, (const uint8_t(*)[33])keys, NM, NULL, internal, q)) abort();
+    P->p.funding_script[0] = 0x51;
+    P->p.funding_script[1] = 0x20;
+    memcpy(P->p.funding_script + 2, q, 32);
+    P->p.funding_script_len = 34;
+    label32(fund, prev);
+    P->ftx[i++] = 2; P->ftx[i++] = 0; P->ftx[i++] = 0; P->ftx[i++] = 0;
+    P->ftx[i++] = 1;
+    memcpy(P->ftx + i, prev, 32); i += 32;
+    memset(P->ftx + i, 0, 4); i += 4;
+    P->ftx[i++] = 0;
+    memset(P->ftx + i, 0xfd, 1); memset(P->ftx + i + 1, 0xff, 3); i += 4;
+    P->ftx[i++] = 1;
+    le64(P->ftx + i, prm.funding_amount); i += 8;
+    P->ftx[i++] = 34;
+    memcpy(P->ftx + i, P->p.funding_script, 34); i += 34;
+    memset(P->ftx + i, 0, 4); i += 4;
+    P->ftx_len = i;
+    sha256d(P->ftx, i, P->p.funding_txid);
+    P->p.funding_tx = P->ftx;
+    P->p.funding_tx_len = i;
+    P->p.funding_vout = 0;
+    P->p.funding_amount = prm.funding_amount;
+    P->p.purpose = 1;
+    P->p.terms_version = t->c.version;
+    memcpy(P->p.terms_digest, t->cd, 32);
+    P->p.participants = P->parts;
+    P->p.n_participants = NM + 1;
+    P->p.nonces_due_ms = 30000;
+    P->p.sigs_due_ms = 30000;
+    P->p.n_tiers = 1;
+    P->p.end_height = (uint32_t)((int64_t)tip + t->o.lifetime_blocks + t->o.winddown_blocks + e_off);
+    P->p.tree_anchors = 1;
+    P->p.tree_feerate = prm.tree_feerate;
+    P->p.lstock_delay = GZ_TREE_LSTOCK_DEFAULT;
+    P->p.fixed_levels = prm.D;
+    P->p.k = 1;
+    P->p.layer_step = GZ_TREE_SLICE1_STEP;
+    P->p.layer_states = GZ_TREE_SLICE1_STATES;
+    memset(&bi, 0, sizeof bi);
+    bi.profile = GZ_TREE_PROFILE_INTERIM;
+    bi.levels = prm.levels;
+    bi.n_levels = prm.n_levels;
+    bi.fixed_levels = P->p.fixed_levels;
+    bi.n_members = NM;
+    bi.host_key = P->parts[0].factory_key;
+    bi.member_keys = (const uint8_t(*)[33])keys;
+    bi.end_height = P->p.end_height;
+    bi.tree_feerate = P->p.tree_feerate;
+    bi.lstock_csv = P->p.lstock_delay;
+    memcpy(bi.funding_txid, P->p.funding_txid, 32);
+    bi.funding_vout = P->p.funding_vout;
+    bi.funding_amount = P->p.funding_amount;
+    memcpy(bi.funding_script, P->p.funding_script, 34);
+    bi.spare_rule = prm.spare_rule;
+    bi.capacity = prm.capacity;
+    CHECK(gz_tree_build(&bi, &CR, P->tree) == GZ_TREE_B_OK);
+    P->p.tier_sizes[0] = P->tree->n_nodes;   /* C6: one tier, every tree transaction */
+    label32(rid, P->host_random);
+    prop_bind(P, t);
+    gz_tree_round_id(P->tree, t->o.chain, t->o.host_key, t->od, t->cd, P->p.funding_txid, P->p.funding_vout,
+                     P->p.funding_amount, P->parts, NM + 1, P->host_random, P->round_id);
+    prop_sign_host(P, t, &H);
+}
+
+/* Every party's slot of lobby I (its own pair), and each member's ready of it (no payout script: INTERIM). */
+static void interim_world(void)
+{
+    terms_make(&TI, HPUB, 0, "lobby I", &HKP, 1);   /* term 40 absent: INTERIM */
+    CHECK(gz_tree_member_profile(&TI.o) == GZ_TREE_PROFILE_INTERIM);
+    party_slot(&H, TI.od, 40);
+    for (uint32_t i = 0; i < NM; i++) party_slot(&M[i], TI.od, 2 * i + 41);
+    for (uint32_t i = 0; i < NM; i++) CHECK(ready_sign(&M[i], &TI, 1, TI.cd, NULL) == GZ_SG_OK);
+    DI = calloc(1, sizeof *DI);
+    if (!DI) abort();
+}
+
+/* The tip every member may open at now: the highest floor an earlier round raised (C5). */
+static uint32_t interim_tip(void)
+{
+    uint32_t tip = TIP;
+    for (uint32_t i = 0; i < NM; i++)
+        if (M[i].sg->have_floor && M[i].sg->tip_floor > tip) tip = M[i].sg->tip_floor;
+    return tip;
+}
+
+static void interim_round(void)
+{
+    uint32_t tip;
+    gz_sg_round_in_t in;
+    gz_tree_conditions_t cond;
+    gz_sg_round_t h = 0;
+    uint16_t j, good = 0;
+    interim_world();
+    tip = interim_tip();
+    /* the honest round: E three blocks after the expected end (inside the signer's window of 6), opened on
+     * every party and every item signed through the signer operations alone */
+    prop_interim(&PI, &TI, tip, 3, "funding I", "RI");
+    def_make(DI, &TI, &PI);
+    CHECK(DI->n_items == PI.tree->n_nodes && !DI->design2);
+    in = rin(&TI, &PI, DI, tip);
+    for (uint8_t k = 0; k <= NM; k++) {
+        gz_sg_err_t e = open_on(party_at(k), &in, &HI[k]);
+        if (e != GZ_SG_OK) printf("  interim open on party %u: %d\n", (unsigned)k, (int)e);
+        CHECK(e == GZ_SG_OK && HI[k] != 0);
+    }
+    for (j = 0; j < DI->n_items; j++) good += (uint16_t)sign_item(DI, PI.round_id, HI, j);
+    CHECK(good == DI->n_items && good > 0);
+    for (uint8_t k = 0; k <= NM; k++) gz_sg_round_close(party_at(k)->sg, HI[k]);
+    /* the same round again, with a request equal to the signer's own conditions: the control. (A request's
+     * zero end window is the narrowest one, not "none": under INTERIM it refuses every E but the expected.) */
+    cond_defaults(&cond);
+    in.cond = &cond;
+    CHECK(open_on(&M[0], &in, &h) == GZ_SG_OK);
+    gz_sg_round_close(M[0].sg, h);
+    /* sg-cond-window: a request's end window below E's distance from the expected end refuses the round */
+    cond.end_window = 2;
+    REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+    cond.end_window = 3;                       /* exactly its distance: signs */
+    CHECK(open_on(&M[0], &in, &h) == GZ_SG_OK);
+    gz_sg_round_close(M[0].sg, h);
+    /* sg-cond-deadline: a later funding deadline than the signer's own leaves no time to exit by E */
+    cond_defaults(&cond);
+    cond.funding_deadline_blocks = TI.o.lifetime_blocks + TI.o.winddown_blocks;
+    REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+    cond.funding_deadline_blocks = 1;          /* an earlier one does not loosen: still the signer's own */
+    CHECK(open_on(&M[0], &in, &h) == GZ_SG_OK);
+    gz_sg_round_close(M[0].sg, h);
+    /* H-1 on INTERIM: E seven blocks off is refused under the signer's own window, and a request that widens
+     * the window (or moves the deadline earlier) does not let it through */
+    prop_interim(&PX, &TI, tip, 7, "funding I7", "RI7");
+    def_make(DX, &TI, &PX);
+    in = rin(&TI, &PX, DX, tip);
+    REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+    cond_defaults(&cond);
+    cond.end_window = 0xffffffffu;
+    cond.funding_deadline_blocks = 0;
+    in.cond = &cond;
+    REFUSED(&M[0], &in, GZ_SG_E_ROUND);
+    free(DI);
+    prop_free(&PI);
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -1658,6 +1977,7 @@ int main(void)
     gz_tree_secp_crypto(ctx, &CR);
     world();
     RUN_COUNTED(honest_outcome);
+    RUN_COUNTED(round_ack);
     RUN_COUNTED(replay);
     RUN_COUNTED(creation_checks);
     RUN_COUNTED(purposes);
@@ -1668,6 +1988,7 @@ int main(void)
     RUN_COUNTED(row_170);
     RUN_COUNTED(one_tree_per_outpoint);
     RUN_COUNTED(floor_rises);
+    RUN_COUNTED(interim_round);   /* last: it moves every party's slot to lobby I */
     for (uint32_t i = 0; i < NM; i++) party_free(&M[i]);
     party_free(&H);
     prop_free(&PA);

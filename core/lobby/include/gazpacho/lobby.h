@@ -139,6 +139,13 @@ typedef struct {
     int (*point_ok)(void *ctx, const uint8_t pub[33]);
     /* BIP 340 signature of `msg` by key `which`; 1 on success. */
     int (*sign)(void *ctx, uint32_t which, const uint8_t msg[32], uint8_t sig[64]);
+    /* The envelope itself, for a signer that hashes and checks what it signs (signer-process.md 5.10 P-2;
+     * S1-A A1a part 2, piece 3): BIP 340 signature by key `which` of the envelope of `kind` and `scope` whose
+     * records (record 240 not among them) are records[0 .. len - 1]. 1 signed; 0 refused (nothing is made,
+     * as when `sign` refuses); -1 not this port's kind: `sign` signs the envelope's hash as before. NULL:
+     * always `sign`. */
+    int (*sign_env)(void *ctx, uint32_t which, uint16_t kind, const uint8_t scope[32], const uint8_t *records,
+                    size_t len, uint8_t sig[64]);
     /* Member, K1 stage 3: the seat's factory public key, derived when the seat's first ready is built and
      * never before (1, or 0: the port cannot give it now, and no ready is made). NULL: the config's
      * factory_key is the seat's (tests). */

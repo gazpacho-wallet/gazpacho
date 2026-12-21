@@ -43,6 +43,8 @@ typedef struct {
     uint8_t pubnonce[66];
     secp256k1_musig_keyagg_cache cache;  /* tweaked, from the signer's own build */
     secp256k1_musig_secnonce sec;        /* SECRET, memory only, wiped when used */
+    uint8_t have_final;                  /* C6: final_sig verified under the item's key and digest */
+    uint8_t final_sig[64];
 } sg_ritem_t;
 
 /* Row 170, R170-2's test hook (round.c, GZ_SG_TEST_HOOKS builds only): the operation that fires it. */
@@ -283,6 +285,13 @@ int sg_rec_other(const gz_signer_t *sg, const uint8_t funding_txid[32], uint32_t
  * commits to (C8a): its version, current digest and payout script, when the records decode as a ready of
  * the slot's scope naming the slot's own factory key */
 void sg_ready_record(sg_slot_t *s, const uint8_t *records, size_t len);
+/* decode.c's (P-2, kind 22, part 2): 1 if `records` may be signed as the member's ready of slot `s`: a
+ * ready of the slot's lobby naming the slot's own factory key, with the seat's own binding (BD3) */
+int sg_ready_ok(const gz_signer_t *sg, const sg_slot_t *s, const uint8_t *records, size_t len);
+/* round.c's (P-2, kind 76; C6): 1 if `records` may be signed as the member's round_ack in `scope`: the
+ * round is open in this signer, its partials made, a verified final held for each of its own items
+ * (gz_sg_round_final), and the ack's held_digest is the one of those finals */
+int sg_ack_ok(const gz_signer_t *sg, const uint8_t scope[32], const uint8_t *records, size_t len);
 /* C5's plausibility ceiling (round.c): 1 and *ceiling, or *none on regtest; 0 with no clock or network. */
 int sg_tip_ceiling(const gz_signer_t *sg, uint32_t *ceiling, int *none);
 

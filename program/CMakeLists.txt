@@ -9,7 +9,7 @@
 #                  the placeholder's bytes until P4), and the --test-* hooks
 # The release binary's symbols are checked (program_release_build, T12).
 
-set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c exitport.c api_recover.c api_close.c testping.c
+set(GZP_SOURCES options.c datadir.c store_journal.c store_unlock.c keys.c net.c pchain.c notify.c executor.c exitport.c rsigner.c api_recover.c api_close.c testping.c
                 pfile.c lwatch.c view.c api.c api_lobby.c api_calls.c activity.c wport.c sweep.c faults.c idlelock.c
                 chan_port.c)   # the production channel port (SL2-B9 B9-4), release and test builds
 
@@ -88,6 +88,9 @@ gz_add_test(program_wport ${CMAKE_SOURCE_DIR}/tests/program/test_wport.c gazpach
 # The host's exit port over the real signer: nine factories live and ended in one run, every one held
 # (an ended factory's tree given back; rev2nd181 M2).
 gz_add_test(program_exitport ${CMAKE_SOURCE_DIR}/tests/program/test_exitport.c gazpacho_program_test)
+# The round signer (S1-A A1a part 2, piece 3): a member's ready by the signer only; the signer made again at a
+# new epoch or freeze, its slots registered at a lobby's first ready and dropped with the lobby.
+gz_add_test(program_rsigner ${CMAKE_SOURCE_DIR}/tests/program/test_rsigner.c gazpacho_program_test)
 # P8, the key port (docs/notes/keys.md 10): vectors, policy, the scoped table;
 # BIP 32's rare cases forced and the wipes recorded (HMAC and gzw_wipe
 # wrapped at link time); a randomized run of the interface; under valgrind;
