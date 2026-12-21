@@ -1,0 +1,679 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gazpacho: payout fee help and hold alerts (mockup)</title>
+<style>
+:root{--bg:#fbf6ee;--card:#fff;--ink:#231a15;--mute:#645850;--line:#e6dac9;--edge:#8a7a6c;
+--tomato:#c8321f;--tomato-soft:#fbe3dc;--tomato-ink:#a32616;
+--green:#2f7d4f;--green-soft:#dff1e4;--green-ink:#1f6238;
+--gold:#b7791f;--gold-soft:#fbefd2;--gold-ink:#7a4d0b;
+--blue:#2b5f9e;--blue-soft:#dde9f8;--blue-ink:#234f86;
+--grey-soft:#efe9df;--shadow:0 6px 24px rgba(35,26,21,.14)}
+*{box-sizing:border-box}
+body{margin:0;background:#ece4d8;color:var(--ink);font:15px/1.45 system-ui,"Segoe UI",Roboto,sans-serif}
+header.top{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line);padding:10px 16px;box-shadow:0 2px 8px rgba(0,0,0,.05)}
+header.top h1{font-size:18px;margin:0 0 2px}
+header.top p{margin:0 0 8px;color:var(--mute);font-size:13px;max-width:1100px}
+.ctl{display:flex;flex-wrap:wrap;gap:6px 18px;align-items:center;font-size:13px}
+.ctl .grp{display:flex;gap:4px;align-items:center;flex-wrap:wrap}
+.ctl .lbl{color:var(--mute);margin-right:2px}
+.ctl button,.ctl select{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:999px;padding:3px 10px;cursor:pointer}
+.ctl button[aria-pressed="true"]{background:var(--ink);color:#fff;border-color:var(--ink)}
+main{display:flex;flex-wrap:wrap;gap:26px 22px;padding:20px 16px 60px;align-items:flex-start}
+.flowhead{flex:1 1 100%;margin:8px 0 -10px;font-size:15px;color:var(--mute);border-bottom:1px solid #d8cdbd;padding-bottom:4px}
+.flowhead b{color:var(--ink)}
+figure.f{margin:0;width:360px;flex:none}
+figure.f figcaption{font-size:12.5px;color:var(--mute);margin:0 0 6px;min-height:34px}
+figure.f figcaption b{color:var(--ink);font-size:13px}
+figure.f.flash .phone{outline:3px solid var(--blue);outline-offset:3px}
+.phone{background:var(--bg);border:1px solid #cdbfae;border-radius:30px;box-shadow:var(--shadow);overflow:hidden;height:720px;display:flex;flex-direction:column}
+.sb{display:flex;justify-content:space-between;font-size:11.5px;padding:8px 20px 2px;color:var(--mute)}
+.net{font-size:11px;text-align:center;background:var(--blue-soft);color:var(--blue-ink);padding:1px 0}
+.bar{display:flex;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--card)}
+.bar .t{font-weight:600;flex:1}
+.bar .back{color:var(--blue-ink);cursor:pointer;font-size:14px}
+.strip{display:flex;gap:8px;align-items:flex-start;padding:7px 12px;font-size:13px;border-bottom:1px solid var(--line);cursor:pointer}
+.strip.gold{background:var(--gold-soft);color:var(--gold-ink);border-left:5px solid var(--gold)}
+.strip.tomato{background:var(--tomato-soft);color:var(--tomato-ink);border-left:5px solid var(--tomato)}
+.strip.calm{background:var(--card);color:var(--mute)}
+.strip p{margin:0;flex:1}
+.body{flex:1;overflow-y:auto;padding:12px 14px 16px}
+.tabs{display:flex;border-top:1px solid var(--line);background:var(--card)}
+.tabs span{flex:1;text-align:center;font-size:11px;padding:6px 0 10px;color:var(--mute)}
+.tabs span.on{color:var(--ink);font-weight:600}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:11px 13px;margin:0 0 10px}
+.card h3{margin:0 0 4px;font-size:15px}
+.card.gold{border-left:5px solid var(--gold);background:#fffaf0}
+.card.blue{border-left:5px solid var(--blue);background:#f7faff}
+.card.green{border-left:5px solid var(--green);background:#f6fbf7}
+.card.tomato{border-left:5px solid var(--tomato);background:#fff7f5}
+.card.grey{border-left:5px solid var(--edge);background:#faf7f2}
+h2{font-size:19px;margin:2px 0 6px;line-height:1.25}
+p{margin:0 0 8px}
+.small{font-size:12.5px}.mute{color:var(--mute)}
+.big{font-size:22px;font-weight:700}
+.four{margin:8px 0}
+.four .row{display:flex;gap:9px;margin:0 0 9px}
+.four .k{flex:none;width:22px;height:22px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;background:var(--grey-soft);color:var(--mute);margin-top:1px}
+.four .row p{margin:0}
+.safe{color:var(--green-ink);font-weight:700}
+.risk{color:var(--tomato-ink);font-weight:700}
+.btn{display:block;width:100%;text-align:left;font:inherit;border:1px solid var(--line);background:var(--card);border-radius:12px;padding:9px 12px;margin:0 0 8px;cursor:pointer;color:var(--ink)}
+.btn b{display:block;font-size:15px}
+.btn span{font-size:12.5px;color:var(--mute)}
+.btn.primary{background:var(--ink);color:#fff;border-color:var(--ink);text-align:center}
+.btn.primary span{color:#ddd}
+.btn.free{border:2px solid var(--green);background:#f6fbf7}
+.btn.dis{opacity:.5;cursor:not-allowed}
+.link{color:var(--blue-ink);cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+details{border-top:1px solid var(--line);padding:7px 0 2px;font-size:13px}
+details summary{cursor:pointer;font-weight:600;color:var(--ink)}
+details p{margin:6px 0}
+dl.kv{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:12.5px;margin:6px 0}
+dl.kv dt{color:var(--mute)}dl.kv dd{margin:0;overflow-wrap:anywhere}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:11.5px}
+.preset{border:1px solid var(--line);border-radius:14px;padding:9px 12px;margin:0 0 8px;background:var(--card);cursor:pointer;position:relative}
+.preset.on{border:2px solid var(--ink);padding:8px 11px}
+.preset .nm{font-weight:700;font-size:15px}
+.preset .rec{font-size:11px;background:var(--green-soft);color:var(--green-ink);border-radius:999px;padding:1px 7px;margin-left:6px;font-weight:600}
+.preset .hl{margin:3px 0 2px}
+.preset .hl b{font-size:15px}
+.preset .sp{font-size:12px;color:var(--mute);margin:0}
+.preset .cap{font-size:12px;color:var(--gold-ink);background:var(--gold-soft);border-radius:8px;padding:4px 7px;margin-top:5px}
+.preset .radio{position:absolute;right:12px;top:11px;width:16px;height:16px;border-radius:50%;border:2px solid var(--edge)}
+.preset.on .radio{border:5px solid var(--ink)}
+.setrow{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.setrow:last-child{border-bottom:0}
+.setrow .v{color:var(--mute);font-size:13px;text-align:right}
+.setrow .v b{color:var(--ink)}
+.field{margin:0 0 10px;font-size:13.5px}
+.field label{display:block;margin-bottom:3px}
+.field input{width:84px;font:inherit;padding:4px 6px;border:1px solid var(--edge);border-radius:8px;background:#fff}
+.field .hint{font-size:12px;color:var(--mute)}
+.result{background:var(--blue-soft);color:var(--blue-ink);border-radius:10px;padding:8px 10px;font-size:13.5px;margin:6px 0 10px}
+.tag{display:inline-block;font-size:11px;border-radius:999px;padding:0 7px;background:var(--grey-soft);color:var(--mute);margin-left:4px;font-weight:600}
+.tag.gold{background:var(--gold-soft);color:var(--gold-ink)}
+.tag.green{background:var(--green-soft);color:var(--green-ink)}
+.tag.blue{background:var(--blue-soft);color:var(--blue-ink)}
+.gauge{height:10px;border-radius:6px;background:linear-gradient(90deg,var(--green) 0 25%,var(--grey-soft) 25%);position:relative;margin:6px 0 3px}
+.gauge i{position:absolute;top:-4px;width:3px;height:18px;background:var(--ink)}
+.gl{display:flex;justify-content:space-between;font-size:11px;color:var(--mute)}
+.lock{background:linear-gradient(160deg,#2c3e50,#4b3a2f);color:#fff}
+.lock .clock{text-align:center;font-size:52px;font-weight:300;margin:30px 0 0}
+.lock .date{text-align:center;font-size:14px;opacity:.8;margin-bottom:22px}
+.notif{background:rgba(255,255,255,.9);color:#222;border-radius:16px;padding:9px 12px;margin:0 12px 9px;font-size:13px}
+.notif .app{font-size:11px;color:#666;display:flex;justify-content:space-between;margin-bottom:2px}
+.notif b{display:block}
+.note{font-size:11.5px;color:#eee;margin:14px 16px;opacity:.85}
+.act{display:flex;gap:9px;padding:8px 0;border-bottom:1px solid var(--line);font-size:13px;cursor:pointer}
+.act .ic{flex:none;width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--grey-soft)}
+.act .ic.gold{background:var(--gold-soft)}.act .ic.tomato{background:var(--tomato-soft)}.act .ic.green{background:var(--green-soft)}
+.act p{margin:0}
+.chips{display:flex;gap:5px;flex-wrap:wrap;margin:0 0 8px}
+.chips span{font-size:12px;border:1px solid var(--line);border-radius:999px;padding:2px 9px;background:var(--card)}
+.chips span.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+.tl{border-left:2px solid var(--line);margin:6px 0 8px 6px;padding-left:12px;font-size:12.5px}
+.tl div{margin:0 0 6px;position:relative}
+.tl div:before{content:"";position:absolute;left:-18px;top:5px;width:10px;height:10px;border-radius:50%;background:var(--edge)}
+.tl div.g:before{background:var(--gold)}.tl div.k:before{background:var(--green)}
+svg.i{width:16px;height:16px;flex:none;vertical-align:-3px}
+.pw{width:100%;font:inherit;padding:7px 9px;border:1px solid var(--edge);border-radius:10px;margin:4px 0 10px;background:#fff}
+.hidden{display:none!important}
+@media (max-width:420px){figure.f{width:100%}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="shield" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5l-8-3zm0 2.2 6 2.2V11c0 3.9-2.5 7.5-6 8.9-3.5-1.4-6-5-6-8.9V6.4l6-2.2z"/><path fill="currentColor" d="m10.6 14.6-2.8-2.8 1.4-1.4 1.4 1.4 4-4 1.4 1.4z"/></symbol>
+  <symbol id="clock" viewBox="0 0 24 24"><path fill="currentColor" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm-1 3v6l5 3 1-1.7-4-2.3V7z"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path fill="currentColor" d="m9 16.2-4.2-4.2-1.4 1.4L9 19 21 7l-1.4-1.4z"/></symbol>
+  <symbol id="warn" viewBox="0 0 24 24"><path fill="currentColor" d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></symbol>
+</svg>
+
+<header class="top">
+  <h1>Payout fee help and hold alerts: mockup for the owner</h1>
+  <p>A static mockup of <b>docs/ux/payout-fee-help.md</b>: every screen and state, side by side. Buttons inside the phones jump to the screen they lead to. The two scenario controls change the numbers on the setting screens: the setting's promises are always shown <b>in sats on the person's own payout</b>. Hold screens use one example: a 100,000-sat payout, fees at 12 sat/vB, the holder at about 3 sat/vB. These figures are illustrative; the preset figures come from the fee study (2024–2026 replay, R = 2 sat/vB). Signet only.</p>
+  <div class="ctl">
+    <div class="grp" id="viewgrp"><span class="lbl">Show</span>
+      <button data-view="all" aria-pressed="true">All</button>
+      <button data-view="S">The setting</button>
+      <button data-view="F">High fees (no attack)</button>
+      <button data-view="H">A hold (attack)</button>
+      <button data-view="E">Edge cases</button>
+      <button data-view="L">Log and shared pattern</button>
+      <select id="one" aria-label="One screen"><option value="">One screen…</option></select>
+    </div>
+    <div class="grp" id="sizegrp"><span class="lbl">Payout</span>
+      <button data-size="20000">20,000</button>
+      <button data-size="100000" aria-pressed="true">100,000</button>
+      <button data-size="1000000">1,000,000</button>
+    </div>
+    <div class="grp" id="presetgrp"><span class="lbl">Preset</span>
+      <button data-p="off">Off</button>
+      <button data-p="low">Low</button>
+      <button data-p="normal" aria-pressed="true">Normal</button>
+      <button data-p="high">High</button>
+    </div>
+  </div>
+</header>
+
+<main id="main">
+
+<!-- ===================== THE SETTING ===================== -->
+<div class="flowhead" data-flow="S"><b>The setting</b>: where it lives, what tapping it shows, the advanced limits</div>
+
+<figure class="f" id="S1" data-flow="S" data-name="S1 Settings, Wallet">
+<figcaption><b>S1 · Settings, Wallet</b><br>One line by default, worded in sats on this person's payout.</figcaption>
+<div class="phone"><div class="sb"><span>09:41</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
+<div class="bar"><span class="back">‹ Settings</span><span class="t">Wallet</span></div>
+<div class="body">
+  <div class="card"><h3>Backup</h3><p class="small mute">24 words checked on Tue 1 Dec. Copies: 2.</p></div>
+  <div class="card"><h3>Spending by the app</h3>
+    <p class="small mute">What Gazpacho may spend by itself, without asking you first.</p>
+    <div class="setrow"><span>Routing limit</span><span class="v">Most per payment: <b>0.5%</b></span></div>
+    <div class="setrow"><span>Automatic-spend cap</span><span class="v">Most at once: <b>10,000 sats</b></span></div>
+    <div class="setrow" data-go="S2"><span><b>Fee help for payouts</b></span><span class="v"><b class="x-pname">Normal</b><br><span class="x-s1line">at most 10,000 sats on your 100,000-sat payout</span> ›</span></div>
+  </div>
+  <div class="card"><h3>On-chain coins</h3><p class="small mute">None. You don't need any: fee help pays from the payout.</p></div>
+</div>
+<div class="tabs"><span>Home</span><span>Pay</span><span>Factories</span><span>Activity</span><span class="on">Settings</span></div></div>
+</figure>
+
+<figure class="f" id="S2" data-flow="S" data-name="S2 The fee help sheet">
+<figcaption><b>S2 · The fee help sheet</b><br>Four choices. Each promises a time and a worst cost <i>on this payout</i>. Tap a card to choose it.</figcaption>
+<div class="phone"><div class="sb"><span>09:41</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
+<div class="bar"><span class="back" data-go="S1">‹ Wallet</span><span class="t">Fee help for payouts</span></div>
+<div class="body">
+  <p class="small">When a payout is slow because fees are high, Gazpacho can add a fee from the payout to get it through sooner. Choose how much it may add without asking you.</p>
+  <p class="small mute">For your payout of <b class="x-amt">100,000</b> sats from Tomato Garden's factory:</p>
+  <div id="presetcards"></div>
+  <p class="small"><span class="link" data-go="S3">Set my own limits</span> · <span class="link" onclick="this.nextElementSibling.classList.toggle('hidden')">More about these numbers</span><span class="hidden small mute"><br>"Times in 10" are how often payouts like yours would have gone through, replayed over 2024–2026 fees. In the harder years since 2017: <span class="x-hard"></span>. They assume nobody is holding the payout up.</span></p>
+  <div class="card grey small">
+    <p style="margin:0 0 4px">• <b>Works only while Gazpacho is running.</b> If it is closed at the end date, your tower sends the payout with the fee your host pre-paid; fee help starts when you open Gazpacho.</p>
+    <p style="margin:0 0 4px">• <b>Never pays someone holding up your payout.</b> That is always your choice.</p>
+    <p style="margin:0">• <b>What it adds comes out of that payout</b>, never from your other money.</p>
+  </div>
+</div>
+<div class="tabs"><span>Home</span><span>Pay</span><span>Factories</span><span>Activity</span><span class="on">Settings</span></div></div>
+</figure>
+
+<figure class="f" id="S3" data-flow="S" data-name="S3 Set my own limits">
+<figcaption><b>S3 · Set my own limits (Custom)</b><br>The four numbers every preset sets. Change one and the preset becomes Custom. The bounds are fixed.</figcaption>
+<div class="phone"><div class="sb"><span>09:41</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
+<div class="bar"><span class="back" data-go="S2">‹ Fee help</span><span class="t">My own limits</span></div>
+<div class="body">
+  <p class="small mute">Starting from <b class="x-pname">Normal</b>. Gazpacho adds the <i>lowest</i> of these on any one payout.</p>
+  <div class="field"><label>Never more than <input id="c-share" type="number" min="1" max="25" value="10"> % of a payout</label><span class="hint">At most 25%: the most Gazpacho will ever add by itself.</span></div>
+  <div class="field"><label>Never more than <input id="c-sat" type="number" min="1" value="12000"> sats on one payout</label><span class="hint">Your automatic-spend cap (10,000) still asks you first above it.</span></div>
+  <div class="field"><label>Stop raising above <input id="c-ceil" type="number" min="2" value="50"> sat/vB</label><span class="hint">Above this fee level it waits instead.</span></div>
+  <div class="field"><label>Wait <input id="c-wait" type="number" min="1" max="144" value="3"> blocks before adding anything</label><span class="hint" id="c-waith">About 30 minutes.</span></div>
+  <div class="result" id="c-res">On your 100,000-sat payout: at most <b>10,000 sats</b>. Your share binds first.</div>
+  <button class="btn primary" data-go="S1"><b>Save as Custom</b></button>
+  <p class="small"><span class="link" data-go="S2">Back to a preset</span></p>
+</div>
+<div class="tabs"><span>Home</span><span>Pay</span><span>Factories</span><span>Activity</span><span class="on">Settings</span></div></div>
+</figure>
+
+<figure class="f" id="S4" data-flow="S" data-name="S4 Factory card">
+<figcaption><b>S4 · The factory: "What the app will do by itself"</b><br>The same promise, read only, where the payout is.</figcaption>
+<div class="phone"><div class="sb"><span>09:41</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
+<div class="bar"><span class="back">‹ Factories</span><span class="t">Tomato Garden</span></div>
+<div class="body">
+  <p class="small mute">Your balance here</p><p class="big">100,000 sats</p>
+  <div class="card"><h3>What the app will do by itself</h3>
+    <p class="small"><b>From the end date, about Sat 9 Jan:</b> pay out your 100,000 sats to your wallet.</p>
+    <p class="small x-s4line">If fees are high, add up to <b>10,000 sats</b> from the payout (Fee help: Normal). <span class="link" data-go="S2">Change</span></p>
+    <p class="small mute">If someone holds up the payout, Gazpacho tells you and waits for your choice. It never pays them by itself.</p>
+  </div>
+  <div class="card"><h3>What your host should do</h3><p class="small">Move you to a new factory before the end date. If it does, none of the above is needed.</p></div>
+</div>
+<div class="tabs"><span>Home</span><span>Pay</span><span class="on">Factories</span><span>Activity</span><span>Settings</span></div></div>
+</figure>
+
+<!-- ===================== FEES HIGH ===================== -->
+<div class="flowhead" data-flow="F"><b>High fees, no attack</b>: calm, blue, on Home and the factory only; notified only when the app asks a question</div>
+
+<figure class="f" id="F1" data-flow="F" data-name="F1 Fee help working">
+<figcaption><b>F1 · Fee help is working</b><br>No alert, no notification. A record in Activity.</figcaption>
+<div class="phone"><div class="sb"><span>10:22</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
+<div class="bar"><span class="back">‹ Home</span><span class="t">Your payout</span></div>
+<div class="body">
+  <h2>Your payout is on its way</h2>
+  <p class="small mute">100,000 sats · sent at block 905,112, about 40 minutes ago</p>
+  <div class="card">
+    <p>Fees are higher than the fee your host pre-paid, so Gazpacho added <b>2,572 sats</b> from the payout (Fee help: Normal).</p>
+    <p class="small">It should go through in the next few blocks.</p>
+    <p style="margin:0">You will receive about <b>97,428 sats</b>.</p>
+  </div>
+  <details><summary>Details</summary><dl class="kv"><dt>Fee level now</dt><dd>about 12 sat/vB (2nd highest of 3 servers)</dd><dt>Pre-paid by host</dt><dd>2 sat/vB</dd><dt>Added</dt><dd>2,572 sats, after 3 blocks</dd><dt>Most it may add</dt><dd>10,000 sats</dd></dl></details>
+</div>
+<div class="tabs"><span class="on">Home</span><span>Pay</span><span>Factories</span><span>Activity</span><span>Settings</span></div></div>
+</figure>
+
+<figure class="f" id="F2" data-flow="F" data-name="F2 Waiting at the limit">
+<figcaption><b>F2 · Waiting at the limit</b><br>Blue, "important". One notification the first time. "Pay now" needs a new API call (doc 11, S3).</figcaption>
+<div class="phone"><div class="sb"><span>13:05</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
+<div class="bar"><span class="back">‹ Home</span><span class="t">Your payout</span></div>
+<div class="body">
+  <h2>Your payout is waiting for lower fees</h2>
+  <div class="card blue">
+    <p>Fees are about <b>60 sat/vB</b> now. Your fee help (Normal) stops at <b>10,000 sats</b>, which gets through at about 43 sat/vB.</p>
+    <p class="small" style="margin:0"><span class="safe">Your balance is safe</span> and nobody is doing anything wrong. The payout goes through by itself when fees fall to about 43.</p>
+  </div>
+  <button class="btn free"><b>Wait: free</b><span>Gazpacho keeps the payout ready and tries every block.</span></button>
+  <button class="btn" data-go="H6"><b>Pay 13,852 sats now</b><span>From the payout. You would get 86,148. Replaces the 10,000-sat try.</span></button>
+  <button class="btn" data-go="S2"><b>Change fee help</b><span>For this and later payouts.</span></button>
+</div>
+<div class="tabs"><span class="on">Home</span><span>Pay</span><span>Factories</span><span>Activity</span><span>Settings</span></div></div>
+</figure>
+
+<figure class="f" id="F3" data-flow="F" data-name="F3 Off: one try, asking">
+<figcaption><b>F3 · Off: one try done, now asking</b><br>Off never adds a fee. After 3 blocks it asks. A time estimate is allowed here: it is about market fees, not about an attacker.</figcaption>
+<div class="phone"><div class="sb"><span>10:40</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
+<div class="bar"><span class="back">‹ Home</span><span class="t">Your payout</span></div>
+<div class="body">
+  <h2>Your payout is waiting. What would you like to do?</h2>
+  <div class="card blue"><p style="margin:0">Gazpacho sent your 100,000-sat payout once, with the fee your host pre-paid (2 sat/vB). Fees are about <b>12 sat/vB</b> now, so it is waiting.</p></div>
+  <button class="btn free"><b>Wait: free</b><span>It goes through when fees fall back near 2 sat/vB. From past fees: within a day 6 times in 10, within a week 7 in 10.</span></button>
+  <button class="btn" data-go="H6"><b>Pay 2,572 sats now</b><span>From the payout. Should go through within a few blocks.</span></button>
+  <button class="btn" data-go="S2"><b>Turn on fee help (Normal)</b><span>For this and later payouts. At most 10,000 sats on this one.</span></button>
+</div>
+<div class="tabs"><span class="on">Home</span><span>Pay</span><span>Factories</span><span>Activity</span><span>Settings</span></div></div>
+</figure>
+
+<figure class="f" id="F4" data-flow="F" data-name="F4 Came through">
+<figcaption><b>F4 · Came through (no hold)</b><br>Green, told once.</figcaption>
+<div class="phone"><div class="sb"><span>11:02</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
+<div class="bar"><span class="t">Home</span></div>
+<div class="body">
+  <div class="card green"><h3><svg class="i"><use href="#check"/></svg> Your payout came through</h3><p class="small" style="margin:0">97,428 sats arrived in block 905,121. Gazpacho added 2,572 sats in fees (Fee help: Normal). <span class="link" data-go="L1">See in Activity</span></p></div>
+  <p class="small mute">On-chain wallet</p><p class="big">97,428 sats</p>
+  <div class="card"><h3>Tomato Garden</h3><p class="small mute" style="margin:0">Ended at its end date. Paid out in full.</p></div>
+</div>
+<div class="tabs"><span class="on">Home</span><span>Pay</span><span>Factories</span><span>Activity</span><span>Settings</span></div></div>
+</figure>
+
+<!-- ===================== HOLD ===================== -->
+<div class="flowhead" data-flow="H"><b>Someone holds a payout up (an attack)</b>: always detected, logged and notified; gold "balance safe" strip on every screen; never paid automatically</div>
+
+<figure class="f" id="N1" data-flow="H" data-name="N1 Notifications">
+<figcaption><b>N1 · Notifications on a locked screen</b><br>They name the kind of event, and no amount, host or factory.</figcaption>
+<div class="phone lock"><div class="sb" style="color:#ddd"><span></span><span></span></div>
+  <div class="clock">10:31</div><div class="date">Monday 11 January</div>
+  <div class="notif" data-go="H1"><div class="app"><span>GAZPACHO</span><span>now</span></div><b>Someone is holding up a payout.</b>Your balance is safe. Open Gazpacho to choose.</div>
+  <div class="notif" data-go="F3"><div class="app"><span>GAZPACHO</span><span>1 h ago</span></div><b>A payout is waiting for lower fees.</b>Open to choose.</div>
+  <div class="notif" data-go="H9"><div class="app"><span>GAZPACHO</span><span>Sat</span></div><b>Your held payout came through.</b></div>
+  <div class="notif" data-go="H8"><div class="app"><span>GAZPACHO</span><span>Fri</span></div><b>A held payout needs your choice again.</b></div>
+  <p class="note">One notification when a hold starts, one at each change that needs a new answer, one when it ends. No daily reminders. A lone server's report and fee raises send none.</p>
+</div>
+</figure>
+
+<figure class="f" id="H1" data-flow="H" data-name="H1 Home with the hold strip">
+<figcaption><b>H1 · Home: the hold in the strip</b><br>Gold, not red: an attack that cannot take money. It stays on every screen until the hold ends.</figcaption>
+<div class="phone"><div class="sb"><span>10:31</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
+<div class="strip gold" data-go="H2"><svg class="i"><use href="#shield"/></svg><p><b>Someone is holding up your payout.</b> Your balance is safe. <u>See choices</u></p></div>
+<div class="bar"><span class="t">Home</span></div>
+<div class="body">
+  <p class="small mute">Your money</p><p class="big">100,000 sats</p>
+  <div class="card gold" data-go="H2" style="cursor:pointer"><h3><svg class="i"><use href="#shield"/></svg> Payout held up since block 905,120</h3><p class="small" style="margin:0">Tomato Garden · 100,000 sats. Waiting is free; ending it now costs 13,778 sats.</p></div>
+  <div class="card"><h3>What the app will do by itself</h3><p class="small" style="margin:0">Keep your payout ready and watch every block. Nothing is paid to the holder unless you choose to. <span class="link" data-go="L1">Security log</span></p></div>
+</div>
+<div class="tabs"><span class="on">Home</span><span>Pay</span><span>Factories</span><span>Activity</span><span>Settings</span></div></div>
+</figure>
+
+<figure class="f" id="H2" data-flow="H" data-name="H2 Hold detail (occupant)">
+<figcaption><b>H2 · Hold detail: an occupant</b><br>The four lines: what happened, your money, what Gazpacho does, your choices (the free one first).</figcaption>
+<div class="phone"><div class="sb"><span>10:32</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
+<div class="strip gold"><svg class="i"><use href="#shield"/></svg><p><b>Someone is holding up your payout.</b> Your balance is safe.</p></div>
+<div class="bar"><span class="back" data-go="H1">‹ Home</span><span class="t">Held payout</span></div>
+<div class="body">
+  <h2>Someone is holding up your payout</h2>
+  <div class="four">
+    <div class="row"><span class="k">1</span><p>Your 100,000-sat payout from Tomato Garden's factory is stuck behind a transaction someone sent on purpose.</p></div>
+    <div class="row"><span class="k">2</span><p><span class="safe">Your balance is safe.</span> Nobody can take it. When the hold ends you get your payout, less a normal fee at that time.</p></div>
+    <div class="row"><span class="k">3</span><p><b>Gazpacho is not paying the holder.</b> It keeps your payout ready and watches every block.</p></div>
+  </div>
+  <button class="btn free"><b>Wait: free</b><span>Held until fees fall to about <b>3 sat/vB</b> (about 12 now). That may take hours or weeks: nobody can say. You would get about 99,543 sats.</span></button>
+  <div class="gauge"><i style="left:25%"></i><i style="left:97%"></i></div><div class="gl"><span>0</span><span>3: hold ends</span><span>12 sat/vB now</span></div>
+  <button class="btn" data-go="H6" style="margin-top:8px"><b>Pay 13,778 sats now</b><span>Ends the hold. You would get 86,222 sats. About 5 times a normal fee (2,572).</span></button>
+  <details><summary>Who is holding it, and what it costs them</summary><p><b>We can't tell who.</b> Someone attached a low-fee transaction to your payout. Anyone who saw your payout can do this, your host included.</p><p>Holding costs them nothing while their transaction waits. When fees fall to about 3 sat/vB it is mined, they pay its fee (about 3,500 sats), and your payout goes through.</p></details>
+  <details><summary>Details</summary><dl class="kv"><dt>Payout</dt><dd class="mono">7c1e…a9f2 (channel payout)</dd><dt>In the way</dt><dd class="mono">d40b…11ce (child on your payout)</dd><dt>Reported by</dt><dd>2 of your 3 servers: Server A, Server B</dd><dt>Holder's rate</dt><dd>3.0 sat/vB</dd><dt>Cost to end now</dt><dd>13,778 (A) · 13,902 (B): the 2nd highest is used</dd><dt>Limit</dt><dd>25,000 (a quarter of the payout)</dd><dt>Already signed by the app</dt><dd>0 sats</dd><dt>Since</dt><dd>block 905,120</dd></dl></details>
+</div>
+<div class="tabs"><span class="on">Home</span><span>Pay</span><span>Factories</span><span>Activity</span><span>Settings</span></div></div>
+</figure>
+
+<figure class="f" id="H3" data-flow="H" data-name="H3 Hold detail (host's commitment)">
+<figcaption><b>H3 · Hold detail: your host's own close, stuck (a competitor)</b><br>Only the host can send its commitment, so the screen names the host. Folds open.</figcaption>
+<div class="phone"><div class="sb"><span>10:32</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
+<div class="strip gold"><svg class="i"><use href="#shield"/></svg><p><b>Someone is holding up your payout.</b> Your balance is safe.</p></div>
+<div class="bar"><span class="back" data-go="H1">‹ Home</span><span class="t">Held payout</span></div>
+<div class="body">
+  <h2>Your host is holding up your payout</h2>
+  <div class="four">
+    <div class="row"><span class="k">1</span><p>Tomato Garden sent its own version of your channel, at a low fee, in the way of your payout.</p></div>
+    <div class="row"><span class="k">2</span><p><span class="safe">Your balance is safe.</span> If the host's version is mined you get 99,100 sats (what you are owed); if yours is, your payout.</p></div>
+    <div class="row"><span class="k">3</span><p><b>Gazpacho is not paying to replace it.</b> It watches every block.</p></div>
+  </div>
+  <button class="btn free"><b>Wait: free</b><span>Held until fees fall to about 3 sat/vB. Nobody can say when.</span></button>
+  <button class="btn" data-go="H6"><b>Pay 13,778 sats now</b><span>Replaces the host's version. You would get 86,222 sats.</span></button>
+  <details open><summary>Who is holding it, and what it costs them</summary><p><b>Your host.</b> Only Tomato Garden can send its version of your channel. It costs them nothing while it waits; when it is mined they pay its fee.</p><p class="small mute">Gazpacho will remember this when you choose hosts.</p></details>
+  <details open><summary>Details</summary><dl class="kv"><dt>Reported by</dt><dd>2 of 3 servers: Server A, Server C</dd><dt>In the way</dt><dd class="mono">host commitment 5a77…0b3d</dd><dt>Holder's rate</dt><dd>2.9 sat/vB</dd></dl></details>
+</div>
+<div class="tabs"><span class="on">Home</span><span>Pay</span><span>Factories</span><span>Activity</span><span>Settings</span></div></div>
+</figure>
+
+<figure class="f" id="H4" data-flow="H" data-name="H4 Cannot be ended now">
+<figcaption><b>H4 · Ending it would cost more than a quarter</b><br>No pay button. Waiting costs nothing. If later blocks bring the cost under 25,000, one notification.</figcaption>
+<div class="phone"><div class="sb"><span>10:32</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
+<div class="strip gold"><svg class="i"><use href="#shield"/></svg><p><b>Someone is holding up your payout.</b> Your balance is safe.</p></div>
+<div class="bar"><span class="back" data-go="H1">‹ Home</span><span class="t">Held payout</span></div>
+<div class="body">
+  <h2>Someone is holding up your payout</h2>
+  <div class="four">
+    <div class="row"><span class="k">1</span><p>Your 100,000-sat payout is stuck behind a transaction someone sent on purpose.</p></div>
+    <div class="row"><span class="k">2</span><p><span class="safe">Your balance is safe.</span></p></div>
+    <div class="row"><span class="k">3</span><p><b>Gazpacho is not paying the holder.</b></p></div>
+  </div>
+  <button class="btn free"><b>Wait: free</b><span>Held until fees fall to about 6 sat/vB (about 25 now). Nobody can say when.</span></button>
+  <div class="card grey"><p class="small" style="margin:0"><b>It can't be ended now.</b> Ending it would cost <b>28,949 sats</b>, more than a quarter of this payout (25,000). Gazpacho won't spend that much on one payout. We'll tell you if that changes.</p></div>
+  <button class="btn dis" disabled><b>Pay now</b><span>Not possible above 25,000 sats</span></button>
+</div>
+<div class="tabs"><span class="on">Home</span><span>Pay</span><span>Factories</span><span>Activity</span><span>Settings</span></div></div>
+</figure>
+
+<figure class="f" id="H5" data-flow="H" data-name="H5 No fee estimate">
+<figcaption><b>H5 · Fewer than two fee servers answered</b><br>No exact cost (16.3a). The person may choose an amount up to the limit. Waiting stays first.</figcaption>
+<div class="phone"><div class="sb"><span>10:32</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
+<div class="strip gold"><svg class="i"><use href="#shield"/></svg><p><b>Someone is holding up your payout.</b> Your balance is safe.</p></div>
+<div class="bar"><span class="back" data-go="H1">‹ Home</span><span class="t">Held payout</span></div>
+<div class="body">
+  <h2>Someone is holding up your payout</h2>
+  <p class="small"><span class="safe">Your balance is safe.</span> Gazpacho is not paying the holder.</p>
+  <div class="card grey"><p class="small" style="margin:0">Gazpacho can't work out the exact cost right now: fewer than two of your fee servers answered.</p></div>
+  <button class="btn free"><b>Wait: free</b><span>Recommended while the cost is unknown.</span></button>
+  <div class="card"><p class="small" style="margin:0 0 6px"><b>Or choose an amount yourself</b></p>
+  <div class="field" style="margin:0"><label><input type="number" value="" placeholder="sats"> sats, from 1 to 25,000</label><span class="hint">Too little may not end the hold; you can raise it later. Gazpacho never adds more by itself.</span></div></div>
+  <button class="btn" data-go="H6"><b>Review this amount</b></button>
+</div>
+<div class="tabs"><span class="on">Home</span><span>Pay</span><span>Factories</span><span>Activity</span><span>Settings</span></div></div>
+</figure>
+
+<figure class="f" id="H6" data-flow="H" data-name="H6 Pay now: confirm">
+<figcaption><b>H6 · Pay now: the confirm</b><br>The exact amount on the button, then the passphrase. Expires at the next block; a changed cost refreshes, never confirms stale.</figcaption>
+<div class="phone"><div class="sb"><span>10:33</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
+<div class="bar"><span class="back" data-go="H2">‹ Back</span><span class="t">Confirm</span></div>
+<div class="body">
+  <h2>Pay 13,778 sats to end the hold?</h2>
+  <p>From your 100,000-sat payout. You would receive <b>86,222 sats</b>.</p>
+  <div class="card small">
+    <p>• This may prove unnecessary if the holder gives up soon.</p>
+    <p>• An earlier fee try of Gazpacho's may be mined instead; then this payment is not made.</p>
+    <p style="margin:0">• If the holder raises their fee again, Gazpacho asks you again. It never pays more by itself.</p>
+  </div>
+  <p class="small mute">Valid until the next block (about 10 minutes).</p>
+  <label class="small">Passphrase<input class="pw" type="password" value="••••••••••"></label>
+  <button class="btn primary" data-go="H7"><b>Pay 13,778 sats</b></button>
+  <button class="btn" data-go="H2" style="text-align:center"><b>Keep waiting</b></button>
+</div>
+<div class="tabs"><span class="on">Home</span><span>Pay</span><span>Factories</span><span>Activity</span><span>Settings</span></div></div>
+</figure>
+
+<figure class="f" id="H7" data-flow="H" data-name="H7 Paid, waiting">
+<figcaption><b>H7 · Paid, waiting for a block</b><br>The strip stays gold until the payout confirms.</figcaption>
+<div class="phone"><div class="sb"><span>10:34</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
+<div class="strip gold"><svg class="i"><use href="#clock"/></svg><p><b>Ending the hold:</b> waiting for a block.</p></div>
+<div class="bar"><span class="back" data-go="H1">‹ Home</span><span class="t">Held payout</span></div>
+<div class="body">
+  <h2>Payment sent: 13,778 sats to end the hold</h2>
+  <p>Waiting for the next block. You will receive 86,222 sats.</p>
+  <div class="tl">
+    <div class="g">Block 905,120: someone held up your payout</div>
+    <div>10:34: you chose to pay 13,778 sats</div>
+    <div>Next: your payout is mined</div>
+  </div>
+  <p class="small mute">If the holder raises their fee above 13,778, you'll be asked again. Nothing more is paid without you.</p>
+</div>
+<div class="tabs"><span class="on">Home</span><span>Pay</span><span>Factories</span><span>Activity</span><span>Settings</span></div></div>
+</figure>
+
+<figure class="f" id="H8" data-flow="H" data-name="H8 Holder raised: asked again">
+<figcaption><b>H8 · The holder raised their fee: asked again</b><br>The only change during a hold that notifies again.</figcaption>
+<div class="phone"><div class="sb"><span>10:51</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
+<div class="strip gold"><svg class="i"><use href="#shield"/></svg><p><b>A held payout needs your choice again.</b> Your balance is safe.</p></div>
+<div class="bar"><span class="back" data-go="H1">‹ Home</span><span class="t">Held payout</span></div>
+<div class="body">
+  <div class="card gold"><p class="small" style="margin:0"><b>The holder raised their fee after you paid 13,778.</b> To end the hold now costs <b>19,600 sats</b>. Your earlier payment may still be mined instead.</p></div>
+  <p class="small"><span class="safe">Your balance is safe.</span> Gazpacho did not pay more by itself.</p>
+  <button class="btn free"><b>Wait: free</b><span>Held until fees fall to about 4 sat/vB. Your 13,778 payment stays in place.</span></button>
+  <button class="btn" data-go="H6"><b>Pay 19,600 sats now</b><span>Replaces your 13,778 payment. You would get 80,400.</span></button>
+</div>
+<div class="tabs"><span class="on">Home</span><span>Pay</span><span>Factories</span><span>Activity</span><span>Settings</span></div></div>
+</figure>
+
+<figure class="f" id="H9" data-flow="H" data-name="H9 Resolved after waiting">
+<figcaption><b>H9 · Resolved: came through after waiting</b><br>Green, told once. The strip clears. A closing log entry.</figcaption>
+<div class="phone"><div class="sb"><span>08:12</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
+<div class="bar"><span class="t">Home</span></div>
+<div class="body">
+  <div class="card green"><h3><svg class="i"><use href="#check"/></svg> Your payout came through</h3><p class="small">99,543 sats arrived in block 905,700. Someone held it up for 2 days 3 hours; <b>it cost you nothing extra</b>.</p><p class="small mute" style="margin:0">The holder paid about 3,500 sats when their transaction was mined. <span class="link" data-go="L2">See the record</span></p></div>
+  <p class="small mute">On-chain wallet</p><p class="big">99,543 sats</p>
+</div>
+<div class="tabs"><span class="on">Home</span><span>Pay</span><span>Factories</span><span>Activity</span><span>Settings</span></div></div>
+</figure>
+
+<figure class="f" id="H10" data-flow="H" data-name="H10 Resolved: host's transaction instead">
+<figcaption><b>H10 · Resolved: your host's tree transaction was mined instead</b><br>The payout continues from the next step, under the same fee help and detection.</figcaption>
+<div class="phone"><div class="sb"><span>08:12</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
+<div class="bar"><span class="t">Home</span></div>
+<div class="body">
+  <div class="card green"><h3><svg class="i"><use href="#check"/></svg> The hold ended</h3><p class="small" style="margin:0">Your host's transaction was mined instead of your payout. Gazpacho now pays you out from the next step of the tree. <b>Nothing is lost</b>; it may take a little longer.</p></div>
+  <div class="card"><h3>Your payout, next step</h3><p class="small" style="margin:0">Sent at block 905,402 · 100,000 sats · Fee help: Normal</p></div>
+</div>
+<div class="tabs"><span class="on">Home</span><span>Pay</span><span>Factories</span><span>Activity</span><span>Settings</span></div></div>
+</figure>
+
+<!-- ===================== EDGE CASES ===================== -->
+<div class="flowhead" data-flow="E"><b>Edge cases</b>: one server alone, several payouts, the host's fair close, opened after being closed at the end date</div>
+
+<figure class="f" id="E1" data-flow="E" data-name="E1 One server alone">
+<figcaption><b>E1 · One server alone reports a hold</b><br>Not a hold by the spec: no pay button, no notification. Logged, and told once in grey.</figcaption>
+<div class="phone"><div class="sb"><span>10:31</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
+<div class="bar"><span class="back">‹ Factories</span><span class="t">Tomato Garden</span></div>
+<div class="body">
+  <div class="card grey"><p class="small" style="margin:0"><b>One of your servers reports a hold the others don't see.</b> Server C says something is in the way of your payout; Servers A and B don't see it. Gazpacho is not acting on it. If a second server confirms it, you'll be told.</p></div>
+  <div class="card"><h3>Your payout</h3><p class="small" style="margin:0">On its way · 100,000 sats · Fee help: Normal</p></div>
+  <div class="card blue"><p class="small" style="margin:0"><b>Later, if Server C keeps doing this (3 times):</b> "Server C often reports things your other servers don't see. It may be wrong or lying. <span class="link">Review servers</span>"</p></div>
+</div>
+<div class="tabs"><span>Home</span><span>Pay</span><span class="on">Factories</span><span>Activity</span><span>Settings</span></div></div>
+</figure>
+
+<figure class="f" id="E2" data-flow="E" data-name="E2 Several held">
+<figcaption><b>E2 · Several payouts held</b><br>One strip line with a count; one confirm per payout, no "pay all".</figcaption>
+<div class="phone"><div class="sb"><span>10:31</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
+<div class="strip gold"><svg class="i"><use href="#shield"/></svg><p><b>Someone is holding up 2 payouts.</b> Your balance is safe.</p></div>
+<div class="bar"><span class="back">‹ Home</span><span class="t">Held payouts</span></div>
+<div class="body">
+  <p class="small">Each can be left to wait for free, or ended on its own.</p>
+  <div class="card gold" data-go="H2" style="cursor:pointer"><h3>Tomato Garden · 100,000 sats</h3><p class="small" style="margin:0">Someone attached a transaction · since block 905,120<br>Wait: free · or pay 13,778 ›</p></div>
+  <div class="card gold" data-go="H4" style="cursor:pointer"><h3>Basil Works · 40,000 sats</h3><p class="small" style="margin:0">Most likely your host · since block 905,131<br>Wait: free · can't be ended now (over 10,000) ›</p></div>
+  <p class="small mute">Fee help is paused on held payouts. Your other payouts are unaffected.</p>
+</div>
+<div class="tabs"><span class="on">Home</span><span>Pay</span><span>Factories</span><span>Activity</span><span>Settings</span></div></div>
+</figure>
+
+<figure class="f" id="E3" data-flow="E" data-name="E3 Host closes instead (pays b)">
+<figcaption><b>E3 · The host closes your channel instead (pays what you're owed)</b><br>Not an attack while it moves: logged, told once in green, no notification. It becomes a hold (H3) if it sticks for 2 blocks.</figcaption>
+<div class="phone"><div class="sb"><span>10:31</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
+<div class="bar"><span class="back">‹ Factories</span><span class="t">Tomato Garden</span></div>
+<div class="body">
+  <div class="card green"><p class="small" style="margin:0"><b>Your host is closing your channel instead.</b> It pays you 99,100 sats, about what your payout would. Nothing to do. Gazpacho lets it go through and spends nothing.</p></div>
+  <div class="card"><h3>Your payout</h3><p class="small" style="margin:0">Not needed if the host's close is mined. Kept ready in case it isn't.</p></div>
+  <p class="small mute">Recorded in the Security log because it is a conflict on your payout.</p>
+</div>
+<div class="tabs"><span>Home</span><span>Pay</span><span class="on">Factories</span><span>Activity</span><span>Settings</span></div></div>
+</figure>
+
+<figure class="f" id="E4" data-flow="E" data-name="E4 Opened after the end date">
+<figcaption><b>E4 · Opened after being closed at the end date</b><br>The tower sent the payout (no raises). The hold is first seen now: alert and notification now, and the log says so.</figcaption>
+<div class="phone"><div class="sb"><span>08:14</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
+<div class="strip gold" data-go="H2"><svg class="i"><use href="#shield"/></svg><p><b>Someone is holding up your payout.</b> Your balance is safe. <u>See choices</u></p></div>
+<div class="bar"><span class="t">While Gazpacho was closed</span></div>
+<div class="body">
+  <p class="small mute">Sat 9 Jan 18:02 to Mon 11 Jan 08:14 · checked every block</p>
+  <div class="card"><p class="small" style="margin:0"><b>Your tower sent your payout at the end date</b> (block 904,980), with the fee your host pre-paid. Fee help starts now.</p></div>
+  <div class="card gold"><p class="small" style="margin:0"><b>Someone is holding it up.</b> First seen just now; the servers can't say when it began. <span class="link" data-go="H2">See choices</span></p></div>
+  <div class="card"><p class="small" style="margin:0">1 payment arrived: 5,000 sats from Corner Bakery.</p></div>
+</div>
+<div class="tabs"><span class="on">Home</span><span>Pay</span><span>Factories</span><span>Activity</span><span>Settings</span></div></div>
+</figure>
+
+<!-- ===================== LOG AND PATTERN ===================== -->
+<div class="flowhead" data-flow="L"><b>The log and the shared pattern</b>: a Security filter in Activity; every known attack in the same four lines</div>
+
+<figure class="f" id="L1" data-flow="L" data-name="L1 Activity, Security">
+<figcaption><b>L1 · Activity, Security filter</b><br>Every known attack and server disagreement, newest first.</figcaption>
+<div class="phone"><div class="sb"><span>08:20</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
+<div class="bar"><span class="t">Activity</span></div>
+<div class="body">
+  <div class="chips"><span>All</span><span>Payments</span><span>By the app</span><span>Refusals</span><span class="on">Security</span></div>
+  <div class="act" data-go="L2"><span class="ic gold"><svg class="i"><use href="#shield"/></svg></span><p><b>Payout held up</b> · Tomato Garden<br><span class="small mute">Block 905,120 to 905,700 · ended after 2 days, cost you nothing</span></p></div>
+  <div class="act"><span class="ic"><svg class="i"><use href="#warn"/></svg></span><p><b>One server reported a hold</b> · Server C<br><span class="small mute">Servers A and B did not see it · not acted on</span></p></div>
+  <div class="act"><span class="ic green"><svg class="i"><use href="#check"/></svg></span><p><b>Host closed your channel instead</b> · Basil Works<br><span class="small mute">Paid you 39,620 sats · no hold</span></p></div>
+  <div class="act" data-go="P1"><span class="ic tomato"><svg class="i"><use href="#shield"/></svg></span><p><b>Old state answered</b> · Fennel Hub<br><span class="small mute">You received 99,050 sats · host marked</span></p></div>
+  <div class="act"><span class="ic"><svg class="i"><use href="#warn"/></svg></span><p><b>Servers disagreed</b> for 12 minutes<br><span class="small mute">Nothing moved meanwhile</span></p></div>
+</div>
+<div class="tabs"><span>Home</span><span>Pay</span><span>Factories</span><span class="on">Activity</span><span>Settings</span></div></div>
+</figure>
+
+<figure class="f" id="L2" data-flow="L" data-name="L2 A hold's log entry">
+<figcaption><b>L2 · A hold's log entry</b><br>Frozen as it was, with a timeline. It holds txids, amounts, rates and server names; never keys, words, passphrase or signatures.</figcaption>
+<div class="phone"><div class="sb"><span>08:20</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
+<div class="bar"><span class="back" data-go="L1">‹ Security</span><span class="t">Payout held up</span></div>
+<div class="body">
+  <div class="tl">
+    <div class="g">Thu 7 Jan 10:31 · block 905,120 · <b>Hold seen</b>: someone attached a transaction. Servers A and B agreed (of 3). Holder at 3.0 sat/vB. Cost to end then: 13,778 (limit 25,000).</div>
+    <div class="g">Fri 8 Jan 02:10 · block 905,214 · <b>Holder raised</b> to 3.6 sat/vB. Cost to end: 16,240.</div>
+    <div>Your choice: <b>waited</b> (nothing paid)</div>
+    <div class="k">Sat 9 Jan 13:40 · block 905,700 · <b>Ended</b>: your payout was mined. You received 99,543. The holder paid about 3,500.</div>
+  </div>
+  <details open><summary>Recorded facts</summary><dl class="kv"><dt>Payout</dt><dd class="mono">7c1e…a9f2 · channel</dd><dt>Contest</dt><dd>occupant (a child on your payout)</dd><dt>In the way</dt><dd class="mono">d40b…11ce, then 9e02…77a1</dd><dt>Servers</dt><dd>asked A, B, C · agreed A, B</dd><dt>App's own most</dt><dd>0 sats (fee help paused)</dd><dt>Decided by</dt><dd>you (waited) · ended by the chain</dd></dl></details>
+  <p class="small mute">Never recorded: keys, the 24 words, your passphrase, signatures, or anything that could spend.</p>
+</div>
+<div class="tabs"><span>Home</span><span>Pay</span><span>Factories</span><span class="on">Activity</span><span>Settings</span></div></div>
+</figure>
+
+<figure class="f" id="P1" data-flow="L" data-name="P1 Same pattern: old state">
+<figcaption><b>P1 · The same pattern for an old state</b><br>Same four lines, same place, same log. Red only because money is at risk until the answer confirms.</figcaption>
+<div class="phone"><div class="sb"><span>14:03</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
+<div class="strip tomato"><svg class="i"><use href="#shield"/></svg><p><b>Your host published an old state.</b> At risk until answered: 99,050 sats.</p></div>
+<div class="bar"><span class="back">‹ Home</span><span class="t">Old state</span></div>
+<div class="body">
+  <h2>Your host published an old state of your channel</h2>
+  <div class="four">
+    <div class="row"><span class="k">1</span><p>Fennel Hub published an old version of your channel at 14:02, one that gives it more than it is owed.</p></div>
+    <div class="row"><span class="k">2</span><p><span class="risk">At risk until the answer confirms:</span> 99,050 sats, before block 905,300 (about 6 hours).</p></div>
+    <div class="row"><span class="k">3</span><p><b>Gazpacho is answering it:</b> sent, waiting for a confirmation. It will not join this host's lobbies again.</p></div>
+    <div class="row"><span class="k">4</span><p><b>Keep Gazpacho running</b> until it confirms. Nothing else to do.</p></div>
+  </div>
+  <div class="card green small"><b>When it confirms:</b> the strip turns gold until seen: "Safe: you received 99,050 sats in block …", then it moves to the Security log.</div>
+</div>
+<div class="tabs"><span class="on">Home</span><span>Pay</span><span>Factories</span><span>Activity</span><span>Settings</span></div></div>
+</figure>
+
+</main>
+
+<script>
+(function(){
+  // Fee study (PAYOUT-FEE-SETTING.md 4.1), R = 2 sat/vB, 2024-2026 [since 2017].
+  // h: within 6 blocks, d: within a day, w: within a week; typ / worst top-up in sats.
+  var D = {
+    20000:{off:{h:52,d:60,w:68,typ:0,worst:0,hh:15,hd:16},low:{h:52,d:77,w:80,typ:692,worst:1000,hh:15,hd:31},normal:{h:80,d:83,w:85,typ:692,worst:2000,hh:43,hd:47},high:{h:90,d:92,w:95,typ:927,worst:5000,hh:66,hd:68}},
+    100000:{off:{h:52,d:60,w:68,typ:0,worst:0,hh:15,hd:16},low:{h:52,d:91,w:95,typ:927,worst:4452,hh:15,hd:67},normal:{h:96,d:97,w:99.3,typ:1162,worst:10000,hh:75,hd:78},high:{h:99.2,d:99.7,w:100,typ:1162,worst:25000,hh:90,hd:91}},
+    1000000:{off:{h:52,d:60,w:68,typ:0,worst:0,hh:15,hd:16},low:{h:52,d:91,w:95,typ:927,worst:4452,hh:15,hd:67},normal:{h:96,d:98,w:99.9,typ:1162,worst:11502,hh:78,hd:80},high:{h:99.7,d:99.9,w:100,typ:1162,worst:46752,hh:96,hd:97}}
+  };
+  var P = {off:{n:'Off',share:0,sat:0,ceil:0,wait:3},low:{n:'Low',share:5,sat:5000,ceil:20,wait:6},normal:{n:'Normal',share:10,sat:12000,ceil:50,wait:3},high:{n:'High',share:25,sat:50000,ceil:200,wait:2}};
+  var CAP = 10000, R = 2;
+  var st = {size:100000, p:'normal', custom:null};
+  function f(n){return Math.round(n).toLocaleString('en-US');}
+  function odds(p){ if(p>=99.5) return 'almost always'; if(p>=90) return Math.round(p)+' times in 100'; return Math.round(p/10)+' times in 10'; }
+  function waitWords(b){ var m=b*10; return m<60? 'about '+m+' minutes' : (m<120? 'about an hour' : 'about '+Math.round(m/60)+' hours'); }
+  function headline(k,d){
+    if(k==='off') return 'Never adds a fee. One try, then asks you.';
+    var t = d.h>=99? 'Almost always within an hour' : d.h>=90? 'Usually within an hour' : d.d>=80? 'Usually within a day' : 'Often waits for fees to fall';
+    return t+'. At most <b>'+f(d.worst)+' sats</b>.';
+  }
+  function small(k,d){
+    if(k==='off') return 'Through within an hour '+odds(d.h)+'; within a day '+odds(d.d)+'. If not, Gazpacho asks you what to do.';
+    return 'Waits '+waitWords(P[k].wait)+' before adding anything. Usually adds about '+f(d.typ)+'. Within an hour '+odds(d.h)+', within a day '+odds(d.d)+'.';
+  }
+  function render(){
+    var A = st.size, k = st.p, d = D[A][k];
+    document.querySelectorAll('.x-amt').forEach(function(e){e.textContent=f(A);});
+    document.querySelectorAll('.x-pname').forEach(function(e){e.textContent=P[k].n;});
+    var line = k==='off' ? 'one try, then asks you' : 'at most '+f(d.worst)+' sats on your '+f(A)+'-sat payout'+(d.worst>CAP?' (asks above 10,000)':'');
+    document.querySelectorAll('.x-s1line').forEach(function(e){e.textContent=line;});
+    document.querySelectorAll('.x-s4line').forEach(function(e){
+      e.innerHTML = (k==='off' ? 'If fees are high, it tries once with the fee your host pre-paid, then asks you (Fee help: Off).' :
+        'If fees are high, add up to <b>'+f(d.worst)+' sats</b> from the payout (Fee help: '+P[k].n+').'+(d.worst>CAP?' Above 10,000 it asks you first.':'')) + ' <span class="link" data-go="S2">Change</span>';
+    });
+    var hard = ['off','low','normal','high'].map(function(q){var x=D[A][q];return P[q].n+' within a day '+odds(x.hd);}).join('; ');
+    document.querySelectorAll('.x-hard').forEach(function(e){e.textContent=hard;});
+    var box = document.getElementById('presetcards'); box.innerHTML='';
+    ['off','low','normal','high'].forEach(function(q){
+      var x = D[A][q], el = document.createElement('div');
+      el.className = 'preset'+(q===k?' on':''); el.setAttribute('data-pick',q);
+      el.innerHTML = '<span class="radio"></span><div class="nm">'+P[q].n+(q==='normal'?'<span class="rec">recommended</span>':'')+'</div>'+
+        '<p class="hl">'+headline(q,x)+'</p><p class="sp">'+small(q,x)+'</p>'+
+        (x.worst>CAP ? '<div class="cap">'+P[q].n+' may add up to '+f(x.worst)+' sats, but your automatic-spend cap is 10,000. Above 10,000 Gazpacho asks you first. <span class="link">Change the cap</span></div>' : '');
+      box.appendChild(el);
+    });
+    var c = P[k==='off'?'normal':k];
+    document.getElementById('c-share').value=c.share; document.getElementById('c-sat').value=c.sat;
+    document.getElementById('c-ceil').value=c.ceil; document.getElementById('c-wait').value=c.wait;
+    custom();
+    document.querySelectorAll('#sizegrp button').forEach(function(b){b.setAttribute('aria-pressed', +b.dataset.size===A);});
+    document.querySelectorAll('#presetgrp button').forEach(function(b){b.setAttribute('aria-pressed', b.dataset.p===k);});
+  }
+  function custom(){
+    var A = st.size;
+    var sh = Math.max(1, Math.min(25, +document.getElementById('c-share').value||1));
+    var sat = Math.max(1, +document.getElementById('c-sat').value||1);
+    var ce = Math.max(2, +document.getElementById('c-ceil').value||2);
+    var wt = Math.max(1, Math.min(144, +document.getElementById('c-wait').value||1));
+    var a = Math.floor(sh/100*A), b = sat, cc = Math.max(0, Math.ceil(235*ce - 124*R));
+    var m = Math.min(a,b,cc), which = m===a? 'Your share binds first.' : m===b? 'Your sat limit binds first.' : 'Your rate ceiling binds first.';
+    document.getElementById('c-res').innerHTML = 'On your '+f(A)+'-sat payout: at most <b>'+f(m)+' sats</b>. '+which+(m>CAP?' Above 10,000 (your cap) Gazpacho asks you first.':'');
+    document.getElementById('c-waith').textContent = waitWords(wt)[0].toUpperCase()+waitWords(wt).slice(1)+'.';
+  }
+  ['c-share','c-sat','c-ceil','c-wait'].forEach(function(id){document.getElementById(id).addEventListener('input',custom);});
+
+  // views
+  var figs = Array.prototype.slice.call(document.querySelectorAll('figure.f'));
+  var sel = document.getElementById('one');
+  figs.forEach(function(fg){var o=document.createElement('option');o.value=fg.id;o.textContent=fg.dataset.name;sel.appendChild(o);});
+  function view(v, one){
+    document.querySelectorAll('#viewgrp button').forEach(function(b){b.setAttribute('aria-pressed', !one && b.dataset.view===v);});
+    figs.forEach(function(fg){ fg.classList.toggle('hidden', one ? fg.id!==one : (v!=='all' && fg.dataset.flow!==v)); });
+    document.querySelectorAll('.flowhead').forEach(function(h){ h.classList.toggle('hidden', !!one || (v!=='all' && h.dataset.flow!==v)); });
+    sel.value = one||'';
+  }
+  document.querySelectorAll('#viewgrp button').forEach(function(b){b.onclick=function(){view(b.dataset.view);};});
+  sel.onchange=function(){ sel.value ? view(null, sel.value) : view('all'); };
+  document.querySelectorAll('#sizegrp button').forEach(function(b){b.onclick=function(){st.size=+b.dataset.size;render();};});
+  document.querySelectorAll('#presetgrp button').forEach(function(b){b.onclick=function(){st.p=b.dataset.p;render();};});
+  document.addEventListener('click', function(e){
+    var pk = e.target.closest('[data-pick]'); if(pk){ st.p = pk.dataset.pick; render(); return; }
+    var g = e.target.closest('[data-go]'); if(!g) return;
+    var t = document.getElementById(g.dataset.go); if(!t) return;
+    if(sel.value){ view(null, t.id); }
+    else if(t.classList.contains('hidden')){ view('all'); }
+    t.scrollIntoView({behavior:'smooth', block:'center', inline:'center'});
+    t.classList.add('flash'); setTimeout(function(){t.classList.remove('flash');}, 1200);
+  });
+  render();
+})();
+</script>
+</body>
+</html>
