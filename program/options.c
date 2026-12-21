@@ -221,7 +221,7 @@ void gzp_usage(void)
         "  --test-gate-failed            every channel's factory fails the gate (CN-18: a held balance freezes)\n"
 
         "  --test-pay-refuse             the payment engine's start refuses its saved record (a held engine)\n"
-        "  --test-final-cltv-short N     member: payments go out N blocks short of the payee's final delta (L8)\n"
+        "  --test-final-cltv-short N     member: payments go out N blocks short of the least the host forwards (L8a)\n"
         "  --test-kill-after-send KIND:M exit at once after the M-th channel message of KIND has gone\n"
         "                                (add, fulfill, fail, commit, revoke or the kind's number), before any\n"
         "                                later storage write\n"

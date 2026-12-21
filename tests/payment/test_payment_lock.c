@@ -247,15 +247,18 @@ static void claim_past_h(void)
     h = ph.h;
     by = ph.go_on_chain_by;
     CHECK(h > 0 && by < h);
-    for (k = 0; k < 3; k++) {
-        /* at go_on_chain_by, at h, and past h */
-        sp_set_tip(&S, k == 0 ? by : k == 1 ? h : h + 1u);
+    for (k = 0; k < 4; k++) {
+        /* one block before go_on_chain_by, at it, at h, and past h. I-2 (fix
+         * round 1): from go_on_chain_by on the payee's own route is closed,
+         * so the date is h − A (gz_pay_claim_date), never earlier: the item
+         * stays until its outcome is settled */
+        sp_set_tip(&S, k == 0 ? by - 1u : k == 1 ? by : k == 2 ? h : h + 1u);
         if (!S.payee.crashed) (void)sp_tick(&S, &S.payee);
         now += gz_il_scaled_ms(&il, GZ_IL_CHECK_MS);
         r = gz_il_check(&il, now, &PORT);
         CHECK(r != GZ_IL_DROP && il.state == GZ_IL_S_WAITING);
         CHECK(il.last.n_items == 1 && il.last.items[0].kind == GZ_IL_K_PAYMENT_CLAIM);
-        CHECK(il.last.items[0].amount_sat == X && il.last.items[0].deadline == by);
+        CHECK(il.last.items[0].amount_sat == X && il.last.items[0].deadline == (k == 0 ? by : h - SP_A_));
         CHECK(gz_pay_holds(S.payee.pay, NULL, 0) == 1 && released_on_record() == 1);
     }
     sp_free(&S);

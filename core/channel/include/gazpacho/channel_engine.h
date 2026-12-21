@@ -293,9 +293,11 @@ typedef struct {
     uint64_t max_in_flight;          /* L4: the member's max_htlc_value_in_flight; 0 the capacity */
     uint64_t host_reserve;           /* L2a: the member-imposed host reserve (7.2, CH-2; proposed), 0 none */
     uint32_t min_expiry_delta;       /* L8: (n + 1)·A + (B - 1) + M (exit.md 4.4) */
-    /* L8a (I-2, CLAIM-SAFETY 9.6 (b′)): the acceptance floor, (n + 1)·A +
-     * (B - 1), the tree path's nSequence total; 0 takes min_expiry_delta (the
-     * floor before I-2), above it the engine refuses the config. A payment
+    /* L8a (I-2, fix round 1; payment.md section 0): the acceptance floor,
+     * (n + 1)·A + (B - 1) + M_host + A, so the member's last commit or
+     * release is A blocks before the host's forced-exit date toward it
+     * (PM-13); 0 takes min_expiry_delta (the floor before I-2), above it the
+     * engine refuses the config. A payment
      * between this floor and min_expiry_delta (L8b) is taken, with no own
      * route: it waits for the host to go first (CLAIM-SAFETY 1.4) */
     uint32_t accept_delta;

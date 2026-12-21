@@ -2695,12 +2695,12 @@ static gz_status_t cmd_pay_send(gz_node_t *c, gz_bytes_t cmd, gz_action_list_t *
         /* SL2-E4 (R2-3), tests only: the payment's final expiry N blocks
          * short of the least the path takes (N = test_final_cltv_short - 1),
          * whatever the invoice asks; 0 short is exactly that least. Since
-         * I-2 that is the host's H18 delta toward the payee at M_host
-         * (PM-10 step 7), above the payee's own L8a floor. Same constants on
+         * I-2 that is the payee's L8a, the host's H18 delta toward it plus
+         * the release margin A (PM-10 step 7). Same constants on
          * every channel of this node (pay_chan), so the payer's are the
          * payee's. */
         const gz_pay_chan_t *pc = &p->pay.cfg.ch[slot_of(p, k)];
-        uint32_t l8 = gz_pay_final_delta(pc->n, pc->A, pc->B, pc->M_host), shortby = c->cfg.test_final_cltv_short - 1u;
+        uint32_t l8 = gz_pay_accept_delta(pc->n, pc->A, pc->B, pc->M_host), shortby = c->cfg.test_final_cltv_short - 1u;
         if (shortby + GZ_PAY_PAD > l8) return result(out, cmd, 400, "bad_value");
         inv.c = l8 - shortby - GZ_PAY_PAD;   /* h_out = tip + c + PAD (PM-6) = tip + L8 - N */
     }
@@ -4162,7 +4162,8 @@ gz_il_item_t *gz_il_add(gz_il_holds_t *h, uint8_t kind)
 
 /* The H3 items of the channels and payments, in IL-6's order:
  *   (a) the member's released, unremoved incoming payments, each with its
- *       amount and go_on_chain_by(h). With the payment engine held (its
+ *       amount and date (gz_pay_claim_date: go_on_chain_by(h) while its
+ *       own route is open, else h − A, I-2). With the payment engine held (its
  *       record refused at the start, rev206b L-1) the saved record still
  *       names them: each released one is reported from it, its date from
  *       the channel's terms when known (fail closed, IL-D12; revlbb M2,
@@ -4205,7 +4206,7 @@ void gz_chp_il_holds(const gz_node_t *c, gz_il_holds_t *h)
             it->h = r->cltv;
             if (r->ch < p->pcfg.n_ch && p->pcfg.ch[r->ch].n) {
                 const gz_pay_chan_t *pc = &p->pcfg.ch[r->ch];
-                it->deadline = gz_pay_go_on_chain_by(r->cltv, pc->n, pc->A, pc->B, pc->M);
+                it->deadline = gz_pay_claim_date(r->cltv, c->tip, pc->n, pc->A, pc->B, pc->M, NULL);   /* I-2 */
             }
             memcpy(it->hash, r->hash, 32);
         }
@@ -4245,7 +4246,7 @@ int gz_chp_il_claims_rec(const gz_node_t *c, const gz_record_t *rec, gz_il_holds
         it->h = r.cltv;
         if (r.ch < p->pcfg.n_ch && p->pcfg.ch[r.ch].n) {
             const gz_pay_chan_t *pc = &p->pcfg.ch[r.ch];
-            it->deadline = gz_pay_go_on_chain_by(r.cltv, pc->n, pc->A, pc->B, pc->M);
+            it->deadline = gz_pay_claim_date(r.cltv, c->tip, pc->n, pc->A, pc->B, pc->M, NULL);   /* I-2 */
         }
         memcpy(it->hash, r.hash, 32);
         wipe(&r, sizeof r);   /* it carries the preimage */

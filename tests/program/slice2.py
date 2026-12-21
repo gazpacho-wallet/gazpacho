@@ -17,10 +17,10 @@ journal.
      (SIGKILL) and started again, and m2 is stopped and started again.
   3. A failed payment (SL2-E4 --test-final-cltv-short, R2-3): m1 pays m2
      with the final expiry one block short of the least the path takes
-     (L8 before claim safety I-2, the host's H18 since); it is failed back
+     (the payee's L8a since claim safety I-2: the host's H18 plus A); it is failed back
      (by the host, expiry_too_soon: D-sl2e45-2) and nothing moves on any
      end. m1 started again with the switch at 0 (the
-     expiry exactly at L8): the same amount is paid.
+     expiry exactly at L8a): the same amount is paid.
   4. (run right after 1) A payment refused before anything leaves: above
      the payer's balance (not_enough_balance); nothing moves.
   5. --test-kill-after-send (SL2-E4; SLICE-2-PLAN 4.2 "after a send"): m3,
@@ -33,7 +33,8 @@ journal.
 
 The regtest form (CI only; skipped without bitcoind, exit 77): the same,
 every process on a regtest chain of the test's own (--test-regtest
---chain-url, tools/esplora-regtest.py), a block mined before each payment.
+--chain-url, tools/esplora-regtest.py), a block mined before each payment
+(but step 3's two, each at an exact edge).
 
 Usage: slice2.py <gazpacho-test> <workdir> [--regtest [BITCOIN_BIN_DIR]]"""
 import os
@@ -102,13 +103,14 @@ def run(f):
             f.check_money("after m2's restart")
     f.no_errors("ten payments")
 
-    # 3. a failed payment: the final expiry one block short of L8 (R2-3), then exactly at L8
+    # 3. a failed payment: the final expiry one block short of the payee's L8a (R2-3), then exactly at it
     f.restart_member("m1", extra=("--test-final-cltv-short", "1"))
-    # The host fails it first: its own check of the outgoing expiry at the payee's L8 (pay_forward.c,
-    # expiry_too_soon), before it reaches m2 [D-sl2e45-2]
-    f.pay("m1", "m2", 600, fails=True, fail_code=EXPIRY_TOO_SOON)
+    # The host fails it first: its own check of the outgoing expiry at the payee's L8a, its H18 delta plus
+    # the release margin A (pay_forward.c, expiry_too_soon), before it reaches m2 [D-sl2e45-2]
+    # Both at an exact edge: no block mined first in the regtest form, so payer, host and payee are at one tip
+    f.pay("m1", "m2", 600, fails=True, fail_code=EXPIRY_TOO_SOON, mine=False)
     f.restart_member("m1", extra=("--test-final-cltv-short", "0"))
-    f.pay("m1", "m2", 600)
+    f.pay("m1", "m2", 600, mine=False)
     f.restart_member("m1")
 
     # 5. the payee killed right after sending update_fulfill_htlc

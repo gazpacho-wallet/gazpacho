@@ -157,9 +157,9 @@ static void stop_payer(void)
     if (!GZ_PAY_RULE(GZ_PAY_RULE_STOP_PAYER)) return;
     /* h_out one past host_force_by(payer): refused; at it: forwarded */
     start_with_invoice(&inv);
-    S.host.pay->cfg.ch[SP_A].host_force_by = 154;   /* h_out = 100 + 52 + 3 = 155 (c without M_spike, I-2) */
+    S.host.pay->cfg.ch[SP_A].host_force_by = 160;   /* h_out = 161 */
     refused_by_host(&inv, GZ_PAY_F_CHANNEL_DISABLED, GZ_PAY_WHY_TOO_CLOSE_TO_END);
-    S.host.pay->cfg.ch[SP_A].host_force_by = 155;
+    S.host.pay->cfg.ch[SP_A].host_force_by = 161;
     CHECK(sp_invoice(&S, AMT * 1000u, &inv, &why) == GZ_PAY_OK);
     CHECK(sp_pay(&S, 2, &inv, 1000000, &why) == GZ_PAY_OK);
     CHECK(sp_sync(&S) == 0);
@@ -200,24 +200,29 @@ static void stop_payee(void)
 static void other_checks(void)
 {
     gz_pay_invoice_t inv, x;
-    /* 7: h_out one block short of H18 at the host's tip, the host's own
-     * delta toward the payee at M_host (I-2: no longer the payee's M) */
+    /* 7 (I-2, fix round 1): h_out one block short of the payee's L8a at the
+     * host's tip, the host's H18 delta toward the payee (46) plus the release
+     * margin A: 51, where the host's date for ch_out would fall 5 blocks
+     * after the offer. Refused (round 0 forwarded from 46, the offer block
+     * itself being the host's date: review B of #361 H-1) */
     start_with_invoice(&inv);
     x = inv;
-    x.c = gz_pay_final_delta(SP_N, SP_A_, SP_B_, SP_MH) - GZ_PAY_PAD - 1u;
-    refused_by_host(&x, GZ_PAY_F_EXPIRY_TOO_SOON, GZ_PAY_WHY_TOO_CLOSE_TO_END);
+    x.c = gz_pay_accept_delta(SP_N, SP_A_, SP_B_, SP_MH) - GZ_PAY_PAD - 1u;
+    CHECK(x.c + GZ_PAY_PAD == 51u);
+    refused_by_host(&x, GZ_PAY_F_EXPIRY_TOO_SOON, GZ_PAY_WHY_TOO_CLOSE_TO_END);   /* Kills pay-i2-fwd, pay-i2-margin. */
     sp_free(&S);
-    /* at exactly H18, 6 blocks short of the payee's own route (52): forwarded
-     * and paid (failed back by the host before I-2, which asked the payee's M) */
+    /* at exactly L8a (52): forwarded and paid, the host's date A blocks after
+     * the offer, never forced */
     start_with_invoice(&inv);
     x = inv;
-    x.c = gz_pay_final_delta(SP_N, SP_A_, SP_B_, SP_MH) - GZ_PAY_PAD;
+    x.c = gz_pay_accept_delta(SP_N, SP_A_, SP_B_, SP_MH) - GZ_PAY_PAD;
     {
         uint8_t w = 0;
         CHECK(sp_pay(&S, 1, &x, 1000000, &w) == GZ_PAY_OK);
         CHECK(sp_sync(&S) == 0);
         CHECK(sp_payment(&S, 1) && sp_payment(&S, 1)->state == GZ_PAY_OUT_DONE &&
-              sp_payment(&S, 1)->h_out == SP_TIP + 46u);   /* Kills pay-i2-fwd. */
+              sp_payment(&S, 1)->h_out == SP_TIP + 52u);
+        CHECK(S.host.forced[SP_A] == 0 && S.host.forced[SP_B] == 0);
         balances(SP_FUND - AMT - FEE, AMT, FEE);
     }
     sp_free(&S);

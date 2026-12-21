@@ -283,9 +283,10 @@ static void expiry(void)
     sim_free(&S);
 }
 
-/* ---- I-2 (CLAIM-SAFETY 9.6 (b′), 9.7): L8a, the acceptance floor, is
- * what commit and release ask; L8b, the own route's window, gates no
- * payment. Floor 30, own route 40, tip 600 (rule 18, EXPIRY) ---- */
+/* ---- I-2 (CLAIM-SAFETY 9.7; payment.md section 0): L8a, the acceptance
+ * floor, is what commit and release ask; L8b, the own route's window, gates
+ * no payment. Engine-level numbers: floor 30, own route 40, tip 600 (rule
+ * 18, EXPIRY); the floor's formula is standin()'s ---- */
 static void i2_floor(void)
 {
     gz_che_config_t cfg;
@@ -415,9 +416,14 @@ static void standin(void)
     CHECK(gz_ch_final_delta(2, 6, 3, 14) == 52);   /* pay-api's fixed n = 5: the depth-2 value */
     CHECK(gz_ch_final_delta(3, 6, 3, 14) == 58);   /* a depth-3 member's own requirement */
     CHECK(GZ_NODE_EXIT_MAX_DEPTH == 8u && delta == 88);
-    /* I-2's floor, the same without M: 74 at depth 8, never above the delta */
-    CHECK(gz_ch_standin_accept_delta(GZ_NODE_EXIT_MAX_DEPTH) == 74u && gz_ch_accept_delta(2, 6, 3) == 38u);
-    for (d = 0; d <= GZ_NODE_EXIT_MAX_DEPTH; d++) CHECK(gz_ch_accept_delta(d, 6, 3) + 14u == gz_ch_final_delta(d, 6, 3, 14));
+    /* I-2's floor (fix round 1): the window + M_host + A, 88 at depth 8; at
+     * signet's constants (M = M_host + A = 14) it is the delta itself, and
+     * at the real factory's M (152) 138 below it */
+    CHECK(gz_ch_standin_accept_delta(GZ_NODE_EXIT_MAX_DEPTH) == 88u && gz_ch_accept_delta(2, 6, 3, 8) == 52u);
+    for (d = 0; d <= GZ_NODE_EXIT_MAX_DEPTH; d++) {
+        CHECK(gz_ch_accept_delta(d, 6, 3, 8) == gz_ch_final_delta(d, 6, 3, 14));
+        CHECK(gz_ch_accept_delta(d, 6, 3, 8) + 138u == gz_ch_final_delta(d, 6, 3, 152));
+    }
     for (d = 0; d <= GZ_NODE_EXIT_MAX_DEPTH; d++) CHECK(delta >= gz_ch_final_delta(d, 6, 3, 14));
     /* in the engine, at tip 600: a payment that meets the depth-3 requirement but
      * not the stand-in delta is failed back; at the stand-in delta it is kept */

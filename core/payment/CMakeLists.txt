@@ -62,6 +62,11 @@ endforeach()
 gz_pay_test(test_payment_onion test_payment_onion.c)
 gz_pay_test(test_payment_reuse test_payment_reuse.c 12)
 gz_pay_test(test_payment_deadline test_payment_deadline.c 13)
+# HH-16e (proposed for THREAT-MODEL-2 5.2; claim safety I-2, fix round 1): no
+# payer-chosen expiry makes the host force a member's channel, and no member
+# releases after the host's forced-exit date
+add_test(NAME hostile_hh16e_payer_forced_close COMMAND test_payment_deadline hh16e)
+set_tests_properties(hostile_hh16e_payer_forced_close PROPERTIES LABELS hostile)
 # Job invslots (#300's LP-2): a paid or expired invoice's slot taken by a new
 # invoice, never a held or open one; 17 and 100 receipts, a late duplicate, a
 # restart and a reconnection at every step; 1,000 receipts as a test of its own
@@ -105,7 +110,8 @@ target_link_libraries(test_payment_lock_off15 PRIVATE gazpacho_lock)
 # off and asserts the loss
 gz_pay_test(test_payment_extpay test_payment_extpay.c 30 31 32)
 # HH-16, external payer timing (THREAT-MODEL-2 5.2): the engine half, with I-2
-# (claim safety part 2): a hostile host or a late public payer, every outcome to the msat
+# (claim safety part 2): HH-16b at the member's edge, HH-16d and HH-16e
+# (proposed), every outcome to the msat
 add_test(NAME hostile_hh16_external_timing COMMAND test_payment_extpay hh16)
 set_tests_properties(hostile_hh16_external_timing PROPERTIES LABELS hostile)
 foreach(t test_payment_extpay test_payment_extpay_off30 test_payment_extpay_off31 test_payment_extpay_off32)

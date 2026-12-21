@@ -168,9 +168,8 @@ static void too_close_to_end(void)
     gz_pay_invoice_t inv;
     uint8_t why = 0;
     start_with_invoice(&inv);
-    /* h_out = tip + 52 + 3 (c without M_spike since I-2): one block past
-     * host_force_by (1,006) at tip 952 */
-    sp_set_tip(&S, 952);
+    /* h_out = tip + 58 + 3: one block past host_force_by (1,006) at tip 946 */
+    sp_set_tip(&S, 946);
     CHECK(sp_pay(&S, 1, &inv, 1000000, &why) == GZ_PAY_E_REFUSED && why == GZ_PAY_WHY_TOO_CLOSE_TO_END);
     /* at host_stop_credit */
     sp_set_tip(&S, SP_HSC);
@@ -183,7 +182,7 @@ static void too_close_to_end(void)
     CHECK(sp_payment(&S, 1) == NULL && sp_sent(&S.payer, 0, GZ_CHE_MSG_ADD) == 0);
     S.payer.pay->cfg.ch[0].host_force_by = SP_HFB;
     /* h_out exactly host_force_by: paid */
-    sp_set_tip(&S, 951);
+    sp_set_tip(&S, 945);
     CHECK(sp_pay(&S, 1, &inv, 1000000, &why) == GZ_PAY_OK);
     CHECK(sp_sync(&S) == 0);
     CHECK(sp_payment(&S, 1) && sp_payment(&S, 1)->state == GZ_PAY_OUT_DONE && sp_payment(&S, 1)->h_out == SP_HFB);
@@ -200,12 +199,12 @@ static void add_fields(void)
     start_with_invoice(&inv);
     CHECK(sp_pay(&S, 1, &inv, 1000000, &why) == GZ_PAY_OK);
     o = sp_payment(&S, 1);
-    /* h_out = 100 + 52 + 3 (c = 52 since I-2); h_in = h_out + max(fwd_delta 58 + D,
-     * (5 + 2)·6 + 2 + 8 + D = 52 + D), D = 144 (CE-1) */
-    CHECK(o && o->h_out == 155u && o->h_in == 357u   /* Kills pay-in-delta-d */ && o->amt_in == AMT + FEE && o->amt_out_msat == AMT * 1000u);
+    /* h_out = 100 + 58 + 3; h_in = h_out + max(fwd_delta 58 + D, (5 + 2)·6 + 2 + 8 + D = 52 + D),
+     * D = 144 (CE-1) */
+    CHECK(o && o->h_out == 161u && o->h_in == 363u   /* Kills pay-in-delta-d */ && o->amt_in == AMT + FEE && o->amt_out_msat == AMT * 1000u);
     CHECK(S.out->n == 2 && S.out->act[0].kind == GZ_PAY_ACT_SAVE && (S.out->act[0].records & GZ_PAY_REC_PAYMENT) &&
           S.out->act[1].kind == GZ_PAY_ACT_SEND && S.out->act[1].w.m.type == GZ_CHE_MSG_ADD &&
-          S.out->act[1].w.m.amount == AMT + FEE && S.out->act[1].w.m.cltv == 357u && S.out->act[1].w.has_onion);
+          S.out->act[1].w.m.amount == AMT + FEE && S.out->act[1].w.m.cltv == 363u && S.out->act[1].w.has_onion);
     CHECK(sp_sync(&S) == 0);
     sp_free(&S);
 }

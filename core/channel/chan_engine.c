@@ -377,8 +377,9 @@ static uint64_t unprotected(const gz_che_t *e)
     return sum;
 }
 
-/* L8a (I-2): the acceptance floor, the tree path's nSequence total
- * (CLAIM-SAFETY 9.6 (b′)); min_expiry_delta when none is set. */
+/* L8a (I-2, fix round 1): the acceptance floor, (n + 1)·A + (B − 1) +
+ * M_host + A, the host's own forced-exit line toward the member plus the
+ * release margin A (payment.md section 0); min_expiry_delta when none is set. */
 static uint32_t accept_delta(const gz_che_t *e)
 {
     return e->cfg.accept_delta ? e->cfg.accept_delta : e->cfg.min_expiry_delta;

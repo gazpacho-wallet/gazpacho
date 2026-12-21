@@ -147,8 +147,8 @@ gz_pay_err_t gz_pay_invoice(gz_pay_t *p, uint32_t ch, uint64_t amount_msat, uint
     n.c = gz_pay_invoice_c(c->n, c->A, c->B, c->M_host);
     n.expires_at = p->now + expires_in_s;
     /* the encoder omits c = 18 and the decoder defaults to it (PM-1): c is
-     * always above, and never below the host's H18 delta plus FINAL_SLACK (I-2) */
-    if (n.c <= 18u || n.c < gz_pay_final_delta(c->n, c->A, c->B, c->M_host) + c->A) {
+     * always above, and never below L8a plus FINAL_SLACK (I-2) */
+    if (n.c <= 18u || n.c < gz_pay_accept_delta(c->n, c->A, c->B, c->M_host) + c->A) {
         memset(&n, 0, sizeof n);
         return GZ_PAY_E_STATE;
     }
@@ -220,13 +220,13 @@ static uint16_t final_checks(gz_pay_t *p, const gz_pay_in_t *r, gz_pay_inv_t **m
     if (hop.amt_msat / 2u > inv->amount_msat || (hop.amt_msat / 2u == inv->amount_msat && hop.amt_msat % 2u))
         return GZ_PAY_F_INCORRECT_OR_UNKNOWN;   /* PM-D7: above twice */
     if (r->amount > UINT64_MAX / 1000u || r->amount * 1000u < hop.amt_msat) return GZ_PAY_F_FINAL_INCORRECT_AMOUNT;
-    /* 6: the expiry, L8a at the payee's own constants (I-2: the own route's
-     * L8b is not asked; a payment without it waits for the host to go first,
-     * and the channel counts it toward L6) */
+    /* 6: the expiry, L8a at the payee's own constants (I-2: the host's H18
+     * plus the release margin A; the own route's L8b is not asked, a payment
+     * without it waits for the host to go first) */
     if (hop.cltv > r->cltv) return GZ_PAY_F_FINAL_INCORRECT_CLTV;
     if ((uint64_t)r->cltv > (uint64_t)p->tip + GZ_PAY_CLTV_MAX) return GZ_PAY_F_INCORRECT_OR_UNKNOWN;
     if (p->tip >= c->host_stop_credit ||
-        (uint64_t)r->cltv < (uint64_t)p->tip + gz_pay_accept_delta(c->n, c->A, c->B))
+        (uint64_t)r->cltv < (uint64_t)p->tip + gz_pay_accept_delta(c->n, c->A, c->B, c->M_host))
         return GZ_PAY_F_INCORRECT_OR_UNKNOWN;
     *match = inv;
     return 0;

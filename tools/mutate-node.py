@@ -63,7 +63,9 @@ TESTS = ["node", "node_route", "node_conns", "node_timers", "node_handoff", "nod
          "core/payment/payment_forward",   # claim safety (job claim1): the host's incoming delta plus D
          "core/payment/payment_route",   # claim safety I-1: fwd_delta plus D, the routing check
          "sparse",   # journal step 1: the sparse snapshot codec (core/gazpacho/sparse.c, T1.1, T1.6)
-         "core/channel/channel_limits"]   # claim safety I-2: L8a, the floor (chan_engine.c expiry_ok)
+         "core/channel/channel_limits",   # claim safety I-2: L8a, the floor (chan_engine.c expiry_ok)
+         "core/payment/payment_states",   # claim safety I-2, fix round 1: the view of a payment with no own route
+         "core/payment/payment_deadline"]   # claim safety I-2, fix round 1: no payer-chosen expiry forces the host
 TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
 
 
