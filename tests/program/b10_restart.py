@@ -336,7 +336,7 @@ def run(exe, work, logs, procs):
     kd = vm.wait_for(r"version-mismatch keys-dropped wallet-unlocked=(\d) transport-key-zero=(\d)", timeout=10)
     check(kd is not None and kd.groups() == ("0", "1"), "5: the keys and the transport key are dropped (%s)"
           % (kd.groups() if kd else None,))
-    # after the stop: the boot-time watcher (before the unlock) logs the same line
+    # after the stop: the boot-time watcher (before the unlock) logs the same line. Kills js-no-watcher.
     at = vm.index_of(r"node-stopped-version incarnation=", timeout=10)
     got = vm.wait_for(r"lwatch-deadlines n=(\d+) unlock_by=(\d+)", start=(at or 0) + 1, timeout=20) \
         if at is not None else None
@@ -368,6 +368,7 @@ def run(exe, work, logs, procs):
     code = vm.stop()
     check(code == EXIT_VERSION, "5: a stop exits %d (%s)" % (EXIT_VERSION, code))
     after, ja = watch_files(folder, store), dump_journal(folder, exe)
+    # Kills js-scan-off: without the read-only pass the bundle, the penalty file and its record are written.
     check(after == before, "5: the bundle, the penalty file, the watcher's log and the key store byte for byte as "
           "before (changed: %s)" % sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k)))
     check([e for e in ja if e[0] == "BTCH"] == [e for e in jb if e[0] == "BTCH"] and

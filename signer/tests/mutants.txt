@@ -121,6 +121,22 @@ boundary-splice	tools/check-signer-boundary.sh	    if (line ~ /\\\\$/) { pend	  
 boundary-digit-sep	tools/check-signer-boundary.sh	            if (j < i - 1 && substr(line, j + 1, 1) ~ /[0-9]/) { out = out c; i++; continue }	
 boundary-recipes	tools/check-signer-boundary.sh	|[^/]*\\.(cmake|yml|yaml|sh|json)|	|[^/]*\\.(cmake)|
 boundary-base-symbols	tools/check-signer-boundary.sh	    if [ -s "$tmp/gone-syms" ]; then	    if false; then
+boundary-prefilter-name	tools/check-signer-boundary.sh	if (!index(s0, sname[j])) continue	if (!index(s0, label[j])) continue
+boundary-prefilter-sense	tools/check-signer-boundary.sh	if (!index(s0, sname[j])) continue	if (index(s0, sname[j])) continue
+# no mutant drops the name test before the regex: without it only the time changes, as every pattern holds the name
+# --- the test oracle's fixed list and build-file rule (tools/check-signer-boundary.sh)
+boundary-oracle-unlisted	tools/check-signer-boundary.sh	"$tmp/oracle.present" "$tmp/oracle.listed" |	"$tmp/oracle.present" "$tmp/oracle.present" |
+boundary-oracle-sha	tools/check-signer-boundary.sh	[ "$(cd "$root" && sha "$p")" = "$h" ]	true
+boundary-oracle-symlink	tools/check-signer-boundary.sh	if [ -f "$root/$p" ] && [ ! -L "$root/$p" ] &&	if [ -f "$root/$p" ] &&
+boundary-oracle-untracked	tools/check-signer-boundary.sh	(cd "$root" && find tests/oracle/upstream ! -type d -print)	:
+boundary-oracle-missing	tools/check-signer-boundary.sh	"$p" >> "$tmp/hard"	"$p" > /dev/null
+boundary-oracle-trigger	tools/check-signer-boundary.sh	if [ -e "$root/tests/oracle/upstream" ] || [ -L "$root/tests/oracle/upstream" ] || grep -q	if false && grep -q
+boundary-oracle-close-kept	tools/check-signer-boundary.sh	!($1 in x) || ($2	1 || ($2
+boundary-oracle-close-everywhere	tools/check-signer-boundary.sh	!($1 in x) || ($2	($2
+boundary-oracle-uses	tools/check-signer-boundary.sh	!($1 in x)' "$tmp/oracle" "$tmp/uses"	1' "$tmp/oracle" "$tmp/uses"
+boundary-oracle-build-folder	tools/check-signer-boundary.sh	(l ~ /gazpacho_oracle_508/ || l ~ /oracle\\/upstream/)	(l ~ /gazpacho_oracle_508/)
+boundary-oracle-build-name	tools/check-signer-boundary.sh	(l ~ /gazpacho_oracle_508/ || l ~ /oracle\\/upstream/)	(l ~ /oracle\\/upstream/)
+boundary-oracle-build-exempt	tools/check-signer-boundary.sh	F !~ /^tests\\/oracle\\/(CMakeLists	F !~ /^tests\\/oracle\\/(|.*|CMakeLists
 # equivalent fee-cap-overflow: since review B's M1 a plan fee above fee_at(max_feerate, plan_vsize) <= 20,000,000 sat is refused next, so a fee large enough to overflow plan_fee * spend_back_vsize never reaches the product
 # equivalent old-fee-cap-ceiling: the ceiling is the signer's max_feerate, which gz_signer_init bounds by GZ_SG_FEERATE_HARD_MAX; no live signer has a larger one
 # equivalent fee-max-eq: a plan fee of 21 million BTC is far above fee_at(max_feerate, plan_vsize) and refused by the plan bound either way
@@ -248,17 +264,17 @@ bind-dup-funding	signer/chan_sign.c	        if (sg->chans[i].used && memcmp(sg->
 # Killed by signer/tests/test_signer_hold.c (and the bind ones also by test_signer_chan_sign). TH-5's list:
 # (c) restored is hold-none-binds, the own-leaf test hold-own-leaf, the pairing hold-pair, the scope from the
 # node hold-scope, another attempt's proposal hold-round.
-# untested th5-node-tree-bytes: TH-5's "hold built from node-supplied tree bytes" has no line to mutate: no
+# not listed th5-node-tree-bytes: untested, TH-5's "hold built from node-supplied tree bytes" has no line to mutate: no
 # parameter of gz_sg_tree_hold carries a tree, and the bind compares the node's bytes' txids with the hold's (hold-pair)
-# untested th5-start-rebuild: TH-5's "start-time rebuild limited to acked or Live rounds" is the node's choice of
+# not listed th5-start-rebuild: untested, TH-5's "start-time rebuild limited to acked or Live rounds" is the node's choice of
 # rounds at start (TH-3), wired with the opening in the creation round (B9-5); its mutant lands there
 hold-none-binds	signer/hold.c	    if (!h || h->leaf_form != GZ_TREE_LEAF_FORM_PAIR) return 0;\n    /* the member's own leaf	    if (!h) return 1;\n    if (h->leaf_form != GZ_TREE_LEAF_FORM_PAIR) return 0;\n    /* the member's own leaf
 hold-own-leaf	signer/hold.c	    pos = sg->cfg.role == GZ_SG_ROLE_MEMBER ? h->own : member;	    pos = member;	1
 hold-pair	signer/hold.c	    if (memcmp(h->kickoff[pos - 1], kickoff, 32) != 0 || memcmp(h->leaf[pos - 1], leaf, 32) != 0) return 0;\n	
 hold-pair-leaf	signer/hold.c	memcmp(h->kickoff[pos - 1], kickoff, 32) != 0 || memcmp(h->leaf[pos - 1], leaf, 32) != 0) return 0;	memcmp(h->kickoff[pos - 1], kickoff, 32) != 0) return 0;
-# equivalent hold-pair-kickoff: the leaf's txid commits to the outpoint it spends, and the bind requires that outpoint to be the
+# not listed hold-pair-kickoff: equivalent, the leaf's txid commits to the outpoint it spends, and the bind requires that outpoint to be the
 # kickoff's; with the leaf compared, a kickoff other than the hold's cannot pass
-# equivalent hold-other-key: the bind builds the 2-of-2 of its own factory key and `other_factory` and requires it on the leaf;
+# not listed hold-other-key: equivalent, the bind builds the 2-of-2 of its own factory key and `other_factory` and requires it on the leaf;
 # with the leaf compared, any other key gives another script (GZ_SG_E_OUTPOINT first)
 hold-scope	signer/rebuild.c	    if (memcmp(r->od, scope, 32) != 0) return bad;\n	
 # hold-round is killed only against the node's input: until S1-9b `signed_round_id` is the node's journal word
@@ -268,7 +284,7 @@ hold-round	signer/hold.c	    if (memcmp(r->m.round_id, in->signed_round_id, 32) 
 hold-design2	signer/hold.c	    if (r->o.tree_design != 2) return GZ_SG_E_HOLD;\n	
 hold-host-own-key	signer/hold.c	(!sg->have_host || memcmp(sg->host_pub, r->o.host_key, 33) != 0)	(!sg->have_host)
 hold-proposal-sig	signer/rebuild.c	    if (!verify_by(sg, r->o.host_key, mh, r->m.sig)) return bad;\n	
-# equivalent hold-proposal-scope: the record-240 signature is over the message hash, which covers the scope; a proposal of
+# not listed hold-proposal-scope: equivalent, the record-240 signature is over the message hash, which covers the scope; a proposal of
 # another scope fails hold-proposal-sig's check under this scope
 hold-purpose	signer/hold.c	    if (p->purpose != 1 || memcmp	    if (memcmp
 hold-terms-digest	signer/hold.c	p->purpose != 1 || memcmp(p->terms_digest, r->cd, 32) != 0) return GZ_SG_E_HOLD;	p->purpose != 1) return GZ_SG_E_HOLD;
@@ -278,9 +294,9 @@ hold-replace-bound	signer/hold.c	if (h && memcmp(h->round_id, t.round_id, 32) !=
 # rev259a L-1 and L-2: the record-64 count, a payout that does not build, a same-round re-hold while bound, the
 # bound check of this scope only, and TH-3's "a hold that fails to build leaves no hold" (rehold_while_bound,
 # two_lobbies, hold_refusals, two_processes)
-# equivalent hold-payout-count: gz_tree_d2_scripts (hold-scripts) refuses a record 64 whose count is not the
+# not listed hold-payout-count: equivalent, gz_tree_d2_scripts (hold-scripts) refuses a record 64 whose count is not the
 # member count; the line stays as the guard before the host's read of the first script (rev259b round 2)
-# equivalent hold-payout-tx: gz_tree_d2_scripts refuses every script that is not OP_1 0x20 first, gz_payout_tx's
+# not listed hold-payout-tx: equivalent, gz_tree_d2_scripts refuses every script that is not OP_1 0x20 first, gz_payout_tx's
 # only other failures (argument, buffer) cannot follow gz_tree_payouts into GZ_PAYOUT_TX_MAX, and the round_id
 # recompute rebuilds every payout again
 # rev259b M-1 and L-2: the round_id recomputed from the signer's build (round_id_is_the_trees), record 64's
@@ -292,7 +308,7 @@ hold-replace-same-round	signer/hold.c	if (h && memcmp(h->round_id, t.round_id, 3
 hold-bound-scope	signer/hold.c	        if (sg->chans[i].used && memcmp(sg->chans[i].slot.scope, scope, 32) == 0) return 1;	        if (sg->chans[i].used) return 1;
 hold-refused-clears	signer/hold.c	        hold_refused(sg, s->slot.scope);	        (void)hold_refused;
 hold-refused-bound	signer/hold.c	    if (scope_bound(sg, scope)) {   /* keep	    if (0) {   /* keep
-# equivalent hold-d2-check: gz_tree_build with profile D2 builds only what gz_tree_d2_tree_check accepts (core/tree's own
+# not listed hold-d2-check: equivalent, gz_tree_build with profile D2 builds only what gz_tree_d2_tree_check accepts (core/tree's own
 # d2c1-* mutants test the check); kept as defence in depth, as host_sweep keeps its shape checks
 hold-slot-drop	signer/signer.c	    sg_hold_forget(sg, scope);    /* and its design-2 tree hold */\n	
 # --- the channel-index register (channel.c, chan_pay.c, chan_sign.c; SL2-B9 B9-4, docs/notes/d2-open.md 4.1,
