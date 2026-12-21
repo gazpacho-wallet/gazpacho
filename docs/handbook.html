@@ -283,6 +283,7 @@ mark{background:var(--gold-soft);color:inherit;border-radius:3px}
 <a class="sec" href="#c18-added-after-the-third-m1a-review" title="Added after the third M1a review">Added after the third M1a review</a>
 <a class="sec" href="#c18-added-after-the-2026-12-10-signet-stop" title="Added after the 2026-12-10 signet stop">Added after the 2026-12-10 signet stop</a>
 <a class="sec" href="#c18-added-with-replacement-cycling-2026-12-1" title="Added with replacement cycling (2026-12-10)">Added with replacement cycling (2026-12-10)</a>
+<a class="sec" href="#c18-added-with-the-hostile-first-rule-owner-" title="Added with the hostile-first rule (owner, 2026-12-21)">Added with the hostile-first rule (owner, 2026-12-21)</a>
 <a class="ch" href="#c19">Testing</a>
 <a class="sec" href="#c19-principles" title="Principles">Principles</a>
 <a class="sec" href="#c19-on-github-on-every-pull-request-and-ever" title="On GitHub, on every pull request and every push to `main`">On GitHub, on every pull request and every push to `main`</a>
@@ -9586,6 +9587,8 @@ payouts at E: the distribution (253 vB: 100,380 / 100,379 / 100,379 / 100,379);
 <div class="intro"><p><strong>Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.</strong></p>
 <p>Draft 2, 2026-12-07. Draft 2 applies round 1 of reviews A and B of PR #146, and the fixes of their round 2. Lane: SAFE (a threat document drives rules). It does not change a rule by itself: every rule it asks for goes through the specification it names.</p>
 <p><strong>Changes, 2026-12-10</strong> (owner decision C542): rows B-29, HO-15 and LN-4 and their matrix rows updated for replacement cycling: the 2023 disclosure, the rules of <code>spec/exit.md</code> 5.4 (proposed), the cap, and the router path the payee can cycle without revealing the secret (<code>docs/THREAT-MODEL.md</code> 2.9).</p>
+<p><strong>Changes, 2026-12-21</strong> (job hostile-2): section 5 extended to the attacks found this month (claim safety #310 and #354, the floor #355, CLAIM-FUTURE #356, the payout hold rules #350, fee-paying towers and LH-1 #348, the design-2 holds #349): new cases HH-12 to HH-16, HH-2c and HH-4 updated for the TRUC claim ladder and P2A, the regtest fee-market driver, the expected-red mechanism, a gap table (5.4) and the test map (5.5) that the threat-coverage check reads. Matrix rows B-14, B-25, B-28, CS-5, T-1 to T-7 and LN-1 to LN-4 point at the new cases. No rule changes.</p>
+<p><strong>Changes, 2026-12-21, round 1</strong> (reviews of #358): HH-12 follows the owner's decision of 2026-12-21, "no refusals of incoming payments" (design #359): payments are accepted, the exposure is one released payment per channel, backing is on by default; HH-12o asserts CN-R1's order and fails on the attack; every case states a real mutant or switch for its other direction, or marks it owed; the gap table (5.4) is completed from the sources and checked by the coverage check.</p>
 <p><strong>What this adds to <code>docs/THREAT-MODEL.md</code>.</strong> The first threat model (TM) lists attackers and the rule meant to stop each one, as the specifications say. This one adds, for every threat: who gains what, whether the defence is in code and tested on <code>main</code>, the date by which it must be closed, and the test that shows it. It then designs one systematic test suite, the hostile host, and turns each unknown into an experiment with a pass criterion. TM stays in force; where the two differ, this document says why.</p>
 <p><strong>Sources, in order of authority.</strong>
 1. The designer's posts, read first-hand on 2026-12-07 from <code>delvingbitcoin.org/raw/</code>: 1143/1 (the original SuperScalar), 1143/16 (wide leaves, pseudo-Spilman, and its section "Incentivizing LSP-pays-mining-fee"), 1143/26 (inversion of the timeout default) and 1242/1 (SuperScalar with pseudo-Spilman leaves). Cited as "1143/26" and so on.
@@ -11113,7 +11116,7 @@ payouts at E: the distribution (253 vB: 100,380 / 100,379 / 100,379 / 100,379);
 <tr>
 <td>B-14</td>
 <td>owe: claim near expiry</td>
-<td>owe: with the channel engine</td>
+<td>owe: HH-12 (expected red: <code>hostile_hh12_withheld_fulfil</code>)</td>
 <td>—</td>
 <td>—</td>
 <td>owe: S19</td>
@@ -11193,7 +11196,7 @@ payouts at E: the distribution (253 vB: 100,380 / 100,379 / 100,379 / 100,379);
 <tr>
 <td>B-25</td>
 <td>owe: claim near <code>go_on_chain_by</code> while locked</td>
-<td>owe: HH-7f</td>
+<td>owe: HH-7f; HH-12 (the withheld fulfil under a fee stretch)</td>
 <td>—</td>
 <td>—</td>
 <td>owe: S19 locked</td>
@@ -11217,7 +11220,7 @@ payouts at E: the distribution (253 vB: 100,380 / 100,379 / 100,379 / 100,379);
 <tr>
 <td>B-28</td>
 <td>owe: late host at E + k against an unconfirmed payout</td>
-<td>owe: HH-7l</td>
+<td>owe: HH-7l, with LH-1 when it lands (TOWER-FEE.md)</td>
 <td>—</td>
 <td>—</td>
 <td>owe: S14 variant</td>
@@ -11360,7 +11363,7 @@ payouts at E: the distribution (253 vB: 100,380 / 100,379 / 100,379 / 100,379);
 <tr>
 <td>T-1 / T-2 / T-3 / T-4 / T-5 / T-6 / T-7</td>
 <td>owe: with the tower spec</td>
-<td>owe: HH-3 (acks), tower down</td>
+<td>owe: HH-3 (acks); HH-15 (never acks, acks and drops, races the member, the host's tower)</td>
 <td>owe: tower restore drill</td>
 <td>owe: blob parser fuzzer</td>
 <td>owe</td>
@@ -11392,7 +11395,7 @@ payouts at E: the distribution (253 vB: 100,380 / 100,379 / 100,379 / 100,379);
 <tr>
 <td>CS-5</td>
 <td>—</td>
-<td>owe: HH-6</td>
+<td>owe: HH-6; HH-13e (one server lies about the estimate)</td>
 <td>—</td>
 <td>related: <code>test_esplora.c</code> fee-estimate parsing; owe: the fixed test-network rate and the factor-3 refusal</td>
 <td>—</td>
@@ -11584,7 +11587,7 @@ payouts at E: the distribution (253 vB: 100,380 / 100,379 / 100,379 / 100,379);
 <tr>
 <td>LN-1 / LN-2 / LN-3 / LN-4</td>
 <td>owe: with the channel engine</td>
-<td>owe: HH-2c; LN-2 at <code>host_stop_credit</code></td>
+<td>owe: HH-2c; HH-16 (LN-2 at <code>host_stop_credit</code>, HH-16c; C_EXT_MAX and the delta, HH-16a, HH-16b)</td>
 <td>—</td>
 <td>—</td>
 <td>—</td>
@@ -11673,16 +11676,66 @@ payouts at E: the distribution (253 vB: 100,380 / 100,379 / 100,379 / 100,379);
 <td>yes</td>
 <td><code>replay_propose.py</code></td>
 </tr>
+<tr>
+<td>P6h to P6p</td>
+<td>HH-1 to HH-11's switches (below)</td>
+<td>no</td>
+<td>—</td>
+</tr>
+<tr>
+<td>P6q <code>--test-withhold-fulfil H</code></td>
+<td>Takes the member's preimage, never signs the commitment that settles it nor revokes, force-closes at height H (HH-12)</td>
+<td>no</td>
+<td><code>hostile_hh12_withheld_fulfil</code> (expected red)</td>
+</tr>
+<tr>
+<td>P6r <code>--test-member-withhold-fulfil</code> (member side)</td>
+<td>A member takes the payment's lock, never releases the preimage to the host, and releases it on chain only (HH-14)</td>
+<td>no</td>
+<td>—</td>
+</tr>
+<tr>
+<td>P6s <code>--test-member-frame</code> (member side)</td>
+<td>A member uploads to its towers a breach claim, or a blob, naming a commitment the host never published or one that is current (HH-14)</td>
+<td>no</td>
+<td>—</td>
+</tr>
+<tr>
+<td>P6t <code>--test-member-keep-allowance</code> (member side)</td>
+<td>A member forces the host's close to keep the B allowance (CLAIM-FUTURE 3.8 option (i)) (HH-14)</td>
+<td>no</td>
+<td>—</td>
+</tr>
+<tr>
+<td>P6u <code>--test-tower-never-ack</code>, P6v <code>--test-tower-drop</code> (tower)</td>
+<td>The tower never acknowledges; or acknowledges and then deletes the blob (HH-15)</td>
+<td>no</td>
+<td>—</td>
+</tr>
+<tr>
+<td>P6w <code>--test-tower-early</code> (tower)</td>
+<td>The tower broadcasts every rung, payout or child it holds as soon as it can, ahead of the member (HH-15)</td>
+<td>no</td>
+<td>—</td>
+</tr>
+<tr>
+<td>P6x <code>--test-ext-cltv C</code> (host)</td>
+<td>The host's hold invoice states <code>c_ext</code> = C, or forwards with its delta short by C blocks (HH-16)</td>
+<td>no</td>
+<td>—</td>
+</tr>
 </tbody>
 </table></div>
+<p>The chain-server lies of HH-13 need no switch: they are run-time controls of the Esplora look-alike (<code>tests/program/regtest_kit.py</code> <code>Shim</code>: <code>hide</code>, <code>lie</code>, <code>freeze</code>, <code>set_mempool_min</code> today; <code>invent</code> and <code>estimate</code> added with the case), so the program under test is unchanged (rule 2's spirit: what a server can do, the harness does).</p>
 <p><strong>Rules for every case.</strong>
-1. <strong>Switches live only in the test build</strong> (<code>gazpacho-test</code>), as P6a to P6g do; <code>release_build.py</code> already checks that the release binary has none of them. New switches continue the series (P6h onward).
+1. <strong>Switches live only in the test build</strong> (<code>gazpacho-test</code>), as P6a to P6g do; <code>release_build.py</code> already checks that the release binary has none of them. It scans <code>gazpacho</code> only: the tower switches P6u to P6w need the same <code>--test-*</code> scan of the tower's release binary before they are built. New switches continue the series (P6h onward).
 2. <strong>On-chain acts by "anyone"</strong> (pins, publishing a pre-signed transaction) are done by a separate regtest script with its own wallet, not by the host program, because anyone can do them.
 3. <strong>The oracle is independent.</strong> Each case computes the expected outcome from the signed transactions it captured and the confirmed transactions alone (as EX 11.1 asks), never from the member's own view.
 4. <strong>Every case asserts the exact outcome:</strong> the txids that confirm (equal to the pre-signed txids captured at signing), the sats each member receives (exact, or a stated lower bound with the formula), the script that receives them (the member's payout script, key path only, no other spending path), the height by which they confirm, the member's state names and reasons, and that nothing was signed that should not have been. A case that only checks a refusal message fails review.
-5. <strong>Each case runs in both directions where it can</strong>: with the defence on (the member's outcome holds) and, in a mutant or a <code>--test-unsafe-*</code> build, with the defence off (the oracle shows the loss). This shows the test can fail.
-6. <strong>Fee rate 0.1 sat/vB</strong>; every amount is from regtest, so no coins move outside regtest. Signet repeats follow <code>FUNDS.md</code>.
-7. <strong>Each case names its earliest slice.</strong> Cases that need the channel engine or design 2 are written as soon as their switch can exist, and stay red (expected failure, listed) until the feature lands, so the gap is visible.</p>
+5. <strong>Each case runs in both directions where it can</strong>: with the defence on (the member's outcome holds) and, in a mutant or a <code>--test-unsafe-*</code> build, with the defence off (the oracle shows the loss). This shows the test can fail. Each case names the mutant (from a mutant list on <code>main</code> or its feature's branch) or the switch, or marks its other direction <strong>owed</strong> with the code it waits for.
+6. <strong>Fee rate 0.1 sat/vB</strong> for every transaction the parties build, unless the case runs a fee stretch: then the regtest fee-market driver (<code>tests/hostile/feemarket.py</code>, 5.3) makes the market with its own wallet, and the case states the schedule (for example <code>72@20</code>: 72 blocks, 12 hours of mainnet time, in which nothing paying 20 sat/vB or less is mined). Every amount is from regtest, so no coins move outside regtest; the driver refuses any node whose chain is not regtest. Signet repeats follow <code>FUNDS.md</code>.
+7. <strong>Each case names its earliest slice.</strong> Cases that need the channel engine or design 2 are written as soon as their switch can exist, and stay red (expected failure, listed) until the feature lands, so the gap is visible. <strong>The mechanism</strong> (2026-12-21): the case is a ctest labelled <code>hostile;expected-red</code>, listed in <code>tests/hostile/expected-red.txt</code> with the features that turn it green; it probes for each feature it needs by the behaviour the specification defines, not by a code name: the feature's build piece (CLAIM-SAFETY 9.7: CE-n, SG-n, T-n) cited in the C sources, or that piece's acceptance test (CS-n) cited where a test is registered, or its switch in the test build; it prints <code>EXPECTED-RED HH-n: &lt;what is missing&gt;</code> naming only what it did not find, and ctest passes it only on that line (<code>PASS_REGULAR_EXPRESSION</code>); it fails when every feature it probes by spec id is found (whether or not its own switch is built: the PR that lands the last of them builds the switch too), when its own switch is built while something is still missing, when it is given another binary than the test build or another source tree, or when its oracle does not give its expected outcomes exactly. So a crash, a wrong reason or an unexpected pass is a failure. What forces the flip is the last spec-id feature landing in a PR that cites its piece or test id, as <code>docs/ENGINEERING-CHECKLIST.md</code> 41 requires; a PR that cites neither leaves the case red, and review catches that. Nothing may silence it, and the guarantee is structural (round 4): the coverage check reads ctest's own effective configuration for the whole build (<code>ctest --show-only=json-v1</code>, after CMake, <code>if()</code> blocks, CTestCustom ignore lists and any script ctest runs) and compares every hostile ctest (named <code>hostile_*</code>, labelled <code>hostile</code> or <code>expected-red</code>, or running a script of <code>tests/hostile/</code> or the check) with the checked-in manifest <code>tests/hostile/ctest-manifest.json</code>: the same set of tests, the same command token for token, the same value of every property (<code>WILL_FAIL</code>, <code>DISABLED</code>, <code>SKIP_RETURN_CODE</code>, the pass, fail and skip expressions, labels, timeout, working folder, environment, fixtures); any difference fails. The manifest has fixed rules of its own, so a silencing edit cannot be blessed into it: no hostile ctest is inverted (<code>WILL_FAIL</code>), disabled, or skipped or failed on output; only a node case may skip, on 77; only a listed red case has a pass expression, exactly its <code>EXPECTED-RED</code> line; a red case and the check have fixed commands and property sets. The check runs twice per build job: as ctest <code>hostile_cases_listed</code>, and as a plain CI step outside ctest ("The hostile cases outside ctest", required by the check in <code>build-off-shard</code>, <code>build-on-shard</code> and <code>targeted</code> of <code>ci.yml</code>, with no <code>if:</code> or <code>continue-on-error</code>), which runs each red case's command itself, so no ctest property, label, selection or ignore list can drop either; workflow ctest runs may not exclude a red case or the check by <code>-E</code> (a variable <code>-E</code> only in <code>agent-run.yml</code>), exclude fixtures, or select from a file or by index. The red case checks its own effective registration against the manifest before it runs, and if ctest would invert it (<code>WILL_FAIL</code>) it prints its pass line without a ran-marker, so ctest reports the inverted run as failed. The red case writes a ran-marker (its tree, its binary's hash, its oracle's digest, its verdict), reads it back against the verdict it prints; the check's ctest requires the red ctest as a fixture, and the check recomputes the marker, refuses a missing or different one and deletes it. The PR that lands the last feature flips it in the same PR: it writes the case's steps, removes the list line and the pass expression (the hostile-first rule, <code>docs/TESTING.md</code>). <code>tools/check-hostile-cases.py</code> (ctest <code>hostile_cases_listed</code>, in every pull request that runs a ctest, and in every one that touches the suite's files: <code>tools/ci-changes.py</code>) holds the map of 5.5, the gap table of 5.4, the list and the registrations together.
+8. <strong>A case that cannot fail on regtest</strong> (an attack that needs a miner's share of a real network, or an outside Lightning node) asserts what regtest can show and names the rest as a stated residual in the test map; it never passes on a measurement alone.</p>
 <h4>5.2 The cases</h4>
 <p>Amounts use T1 (channel 100,000 sat, tree rate 0.1 sat/vB); <code>cap_m</code> is member m's capacity, <code>P(r)</code> the payout reserve (EX 5.9).</p>
 <p><strong>HH-0. The P6 funding faults, with outcome asserts.</strong> Slice 1.5. Switches P6a to P6e, P6g.
@@ -11694,13 +11747,19 @@ payouts at E: the distribution (253 vB: 100,380 / 100,379 / 100,379 / 100,379);
 - Before balances, with a balance <code>b2</code> on F2 and option C's copy (owner-approved 2026-12-07): when the host publishes revoked state k, the penalty (a rung txid) confirms by <code>penalty_send_by</code> and the member receives F2's whole channel output less the rung's fee, the host 0 sat; when it publishes nothing, F2's payout (txid captured at setup) confirms in block E + 1 or later and pays at least <code>cap_m</code>. Without the copy (the defence off): received on F2 = <code>b_k</code> exactly, the member's output on revoked state k, when the host publishes it; at least <code>cap_m</code> by the payout txid otherwise. The case fails if the received sats differ from the formula by one sat. The same with the device copied (DV-3) and rolled back (DV-6) instead of wiped.</p>
 <p><strong>HH-2. Old states published.</strong> Before balances (needs <code>channel.md</code>). Switch P6i <code>--test-publish-revoked N</code>: the host publishes its commitment N states old.
 - Variants: member online; member's device off and its watcher (or tower) running once per watch interval; member offline longer than the watch interval with two towers; member offline with no tower (the stated loss); after E (it voids the payout, so it must still be answered).
-- Assert: the penalty txid is one of the pre-signed ladder's rungs; it confirms by <code>penalty_send_by</code>; the member receives the whole channel output less the rung's fee, at its payout script; the host receives zero from that channel. <strong>HH-2b</strong>: an HTLC moved to its second stage while the member is locked: under fixed second-stage txids the second penalty is pre-signed and confirms; otherwise the oracle records the loss, capped by the in-flight cap. <strong>HH-2p</strong>, the penalty pinned: the pin script pins the revoked commitment's anchor, and the host races a second-stage transaction against the penalty; assert the penalty (a rung txid) confirms by <code>penalty_send_by</code> and the host receives 0 sat from the channel, or the case fails (B-24). <strong>HH-2r</strong>, the host's side: a member publishes revoked state k while the host is down. Down for less than the window: the host's penalty (a rung txid) confirms by the host's <code>penalty_send_by</code> and the host receives the whole channel output less the rung's fee, the member 0 sat. Down for longer: the stated loss, exact: the member receives <code>b_k</code>, its output on state k, and the host receives its own output on state k, so the host loses its latest balance minus its balance on state k. <strong>HH-2c</strong>, replacement cycling (B-29, HO-15, LN-4), with a cycling script on regtest. Member side: the script cycles the member's penalty or HTLC claim out of the mempool every block; assert the member's wallet and tower rebroadcast every block, the penalty (rung txid) confirms by <code>penalty_send_by</code> or the claim by <code>go_on_chain_by</code>, and the member receives exactly HH-2's amount or the HTLC amount. Host side: a member and an outside sender cycle the host's HTLC-timeout of amount <code>a</code>; with the <code>cltv_expiry_delta</code> margin above the cycling window, assert the host's net result on that HTLC is 0 sat (timed out downstream, or claimed upstream with the preimage); with the margin below it, the loss is exactly <code>a</code> and at most the per-member in-flight cap.</p>
+- Assert: the penalty txid is one of the pre-signed ladder's rungs; it confirms by <code>penalty_send_by</code>; the member receives the whole channel output less the rung's fee, at its payout script; the host receives zero from that channel. <strong>HH-2b</strong>: an HTLC moved to its second stage while the member is locked: under fixed second-stage txids the second penalty is pre-signed and confirms; otherwise the oracle records the loss, capped by the in-flight cap. <strong>HH-2p</strong>, the penalty pinned: the pin script pins the revoked commitment's anchor, and the host races a second-stage transaction against the penalty; assert the penalty (a rung txid) confirms by <code>penalty_send_by</code> and the host receives 0 sat from the channel, or the case fails (B-24). <strong>HH-2r</strong>, the host's side: a member publishes revoked state k while the host is down. Down for less than the window: the host's penalty (a rung txid) confirms by the host's <code>penalty_send_by</code> and the host receives the whole channel output less the rung's fee, the member 0 sat. Down for longer: the stated loss, exact: the member receives <code>b_k</code>, its output on state k, and the host receives its own output on state k, so the host loses its latest balance minus its balance on state k. <strong>HH-2c</strong>, replacement cycling (B-29, HO-15, LN-4), with a cycling script on regtest (on main: <code>tests/regtest/cycle_regtest.py</code>, the member's path; <code>hostpath_regtest.py</code>, the host's), updated 2026-12-21 for the TRUC claim ladder and P2A. Member side, three targets:
+  - <strong>a claim rung</strong> (CE-4, #354): every rung is version 3 (TRUC), 152 vB, spending the HTLC output of a confirmed commitment; until block cc + D the only valid spends of that output are the member's own rungs (the host's HTLC-timeout carries nSequence D, CE-1), so the script has nothing to cycle with. Assert: every conflicting spend the script makes of the HTLC output before cc + D is refused (<code>non-BIP68-final</code> for the timeout; <code>missing-inputs</code> or <code>insufficient fee</code> for anything else), the rung that confirms is a captured rung txid, and the amounts are HH-12's exactly. From cc + D on, the race is HH-12's lost branch, not cycling. Defence off: #354's <code>ce1-seq</code> (the timeout valid from cc + 1): the script's timeout spend is accepted at cc + 1 and the oracle shows p lost;
+  - <strong>a tree step or payout with a keyless P2A</strong> (240 sat): the script evicts the member's child each block (a replacement paying the honest fee plus the incremental relay fee) and double-spends its own child's coin. Assert, as <code>cycle_regtest.py</code> PUSH: every member push is a fresh txid, the member never climbs (D-cycle-3: the honest fee stays within one eviction increment), and once released the path confirms with the member's coin less exactly what its confirmed children paid. The cost of the stall is recorded per block (the attacker's spend). Defence off: <code>push-same-txid</code> and <code>push-climbs</code> (<code>tests/exit/exit_mutants.txt</code> on <code>main</code>) each fail the PUSH asserts, and <code>cyc-evict-no-increment</code> (same list) leaves the evicted child unanswered;
+  - <strong>a penalty</strong>: penalties carry no anchor and are bumped only by replacement (CH-17), so there is no child to evict; assert the penalty (a rung txid) confirms by <code>penalty_send_by</code> and the member receives exactly HH-2's amount. Defence off: owed with the penalty code (CH-17 has no mutant yet).
+  Host side (unchanged): a member and an outside sender cycle the host's HTLC-timeout of amount <code>a</code>; with the <code>cltv_expiry_delta</code> margin above the cycling window, assert the host's net result on that HTLC is 0 sat (timed out downstream, or claimed upstream with the preimage); with the margin below it, the loss is exactly <code>a</code> and at most the per-member in-flight cap. Under window D the host's margin grows by D (<code>h_in − h_out ≥ (n+2)A + (B−1) + M_host + D</code>, #354 PM-10); HH-16 asserts the host never forwards with less.</p>
 <p><strong>HH-3. Withheld acks and results.</strong> Slice 1.5 for rounds; before balances for revocations and towers. Switches P6j <code>--test-withhold-result</code> (host never sends <code>round_complete</code> or the aggregated payouts, EX S35) and P6k <code>--test-withhold-revoke</code> (host never revokes its previous commitment, or never acknowledges the member's revocation).
 - Assert, rounds: no member acknowledges; the host does not fund (H1); every member goes Abandoned, then Dead; no coin of any member moves.
 - Assert, channels: the member refuses further updates, pays nothing more, and at E its payout pays at least its last fully revoked balance; the oracle checks that no state the host could publish pays the member less than that balance.
 - Assert, towers: a tower that never acks leaves the member's strip showing <code>behind</code> within one interval, and an update that would raise the member's unacknowledged balance above <code>UNPROTECTED_MAX</code> (option C, owner-approved 2026-12-07) is refused and not signed: the member's and the host's channel balances are unchanged to the sat, and no new commitment exists.</p>
-<p><strong>HH-4. Pinned anchors.</strong> Before mainnet; regtest before balances. Relay rules that decide it: a TRUC child is at most 1,000 vB; a coinless member's anchor-only child pays at most 240 sat; a pin child paying F ≥ 234 sat defeats it, since 240 &lt; F + ⌈0.1 · 65⌉ (EX 5.5); sibling eviction (Core 28 and later) lets only a child that pays more evict the pin. A separate pin script spends a tree step's or a payout's P2A first with a child of vsize V ≤ 1,000 vB at rate r, F = V · r, on Core 29.0 and 29.1.
-- Assert: under design 2 the member's payout confirms by E + the confirmation allowance with the payout txid captured at setup; the member's amount equals <code>cap_m</code> or more; with the own-output bump after unlock, the bump's child pays from the member's own output only. <strong>HH-4s</strong>, sibling eviction: the member's own-output child evicts the pin child; assert the evicting child's txid is the member's and the payout confirms. Record the confirmation height against the deadline; a case that misses the deadline is a failure, not a measurement. <strong>HH-4b</strong>, the free pin: the script broadcasts the next pre-signed level as the parent's only child; record that it does not enter the same block as its unconfirmed parent at any rate (a check of relay rules, not of Gazpacho). Pass conditions: the member refuses a design-2 tree without nSequence 1 (vector X14) with zero partial signatures on it, its balance unchanged to the sat, and no txid of that tree ever broadcast by it; on an accepted nSequence-1 tree, the member's path txids (captured at signing) confirm each in a later block than its parent, and its payout or exit pays exactly HH-7's amounts.</p>
+<p><strong>HH-4. Pinned anchors.</strong> Before mainnet; regtest before balances. Updated 2026-12-21 for P2A and TRUC as built (#350's payout procedure, #348's sizes) and for the fee-market driver. Relay rules that decide it: a TRUC child is at most 1,000 vB; a coinless member's anchor-only child pays at most 240 sat; a pin child paying F ≥ 234 sat defeats it, since 240 &lt; F + ⌈0.1 · 65⌉ (EX 5.5); sibling eviction (Core 28 and later) lets only a child that pays more evict the pin, and Core 29.x replaces a sibling on the child's own rate, not on its package fee alone (#350 review B M-e 1). A separate pin script spends a tree step's or a payout's P2A first with a child of vsize V ≤ 1,000 vB at rate r, F = V · r, on Core 29.0 and 29.2.
+- Assert: under design 2 the member's payout confirms by E + the confirmation allowance with the payout txid captured at setup; the member's amount equals <code>cap_m</code> or more; with the own-output bump after unlock, the bump's child pays from the member's own output only. <strong>HH-4s</strong>, sibling eviction: the member's own-output child evicts the pin child; assert the evicting child's txid is the member's, its own rate is above the pin's own rate (the least such child: #350's <code>y_of</code>), and the payout confirms. A 65-vB anchor child at 25 sat/vB (#350 review B M-e 1: Core 29.x replaces a sibling on the child's own rate): a hold at once, the person's Y exactly 2,776, never an automatic eviction; a report whose package cannot be split into the payout and its child is never outbid. Defence off: <code>ra3-outbid-with-or</code> and <code>revb3-outbid-with-or</code> (#350's <code>tests/exit/exit_mutants.txt</code>) each count that occupant as outbid and the case fails. Record the confirmation height against the deadline; a case that misses the deadline is a failure, not a measurement. <strong>HH-4b</strong>, the free pin: the script broadcasts the next pre-signed level as the parent's only child; record that it does not enter the same block as its unconfirmed parent at any rate (a check of relay rules, not of Gazpacho). Pass conditions: the member refuses a design-2 tree without nSequence 1 (vector X14) with zero partial signatures on it, its balance unchanged to the sat, and no txid of that tree ever broadcast by it; on an accepted nSequence-1 tree, the member's path txids (captured at signing) confirm each in a later block than its parent, and its payout or exit pays exactly HH-7's amounts.
+- <strong>HH-4h, the hold</strong> (#350, spec/exit.md 6.4a step 3, numbers [TENTATIVE]): the pin script hangs an occupant on the payout's P2A whose package rate is below the second-highest server estimate r. Assert, with every server honest: exactly one hold (<code>exit_payout_held</code>, one log, one alert) once two servers report it; no automatic raise for as long as it stays; the hold ends only on a chain fact or two servers reporting the output clear for 2 blocks (one <code>resolved</code> event); a raise only by the person's confirm, never above the preset's share (High: 25% of the output; the case sets the fee cap above 25,000 so the share binds, as #350's run does: 25,001 refused, 25,000 signed on a 100,000 output; under the preset's default cap the confirm returns <code>OVER_CAP</code>, also asserted). The pinner raises its pin above the confirmed amount while held (RS-3g): no automatic raise, the hold stays. Defence off: <code>xso-one-server-hold</code> (a hold on one report), <code>xso-raise-while-held</code> (an automatic raise during a hold), <code>xso-confirm-over-limit</code> (25,001 signed) and <code>xso-share-ignored</code>, each failing the case. <strong>HH-4r</strong>, rotation: the occupant's txid changes every block, or per server; assert the stuck clock runs on the output, not the txid: a hold 2 blocks on and never an automatic child; a 33-block climbing occupant gives a hold at the first block; an occupant gone for one block and back under new txids gives no automatic child. Defence off: <code>xso-stuck-never</code> (no hold for the stuck conflict) fails it; a mutant keying the clock on the occupant's txid is owed (none in #350's list). <strong>HH-4e</strong>, re-pin and drop (RS-3e): the script re-pins after each raise, then drops its pin; assert the highest automatic fee H is never undercut and only one child confirms, so the member's total fee is at most H and at most 25% of the output, exactly the fee of the child that confirmed. Defence off: <code>xso-cheaper-than-h</code> and <code>xso-h-not-raised</code> (an automatic fee below H) each fail it.
+- <strong>HH-4m, under a fee stretch</strong> (the fee-market driver, <code>72@20</code> and <code>72@100</code> from E): the member's payout and its children face the market. Assert per preset: the wallet bids L = min(o(r), share × output, the cap) and waits; it raises only after the stuck blocks (2 to 6 by preset); above the cap it asks the person and sends nothing (#350 D-350-1); the payout confirms with exactly the output less the confirmed child's fee and the 240-sat anchor, or, if the stretch outlasts the run, the oracle shows the payout unconfirmed and the member's balance not lost (no other spend of its output confirms). A tree step pinned under the stretch: the pin comes at no cost to the pinner (TOWER-FEE 4); ending it costs the defender 1,167 · r − 226 sat per step (#348 4), printed beside the asserts and not part of them (rule 8: a measurement, never a pass condition). Defence off: <code>xso-cap-ignored</code> (no question above the cap) fails it.</p>
 <p><strong>HH-5. Censored migrations.</strong> Laddering (renewal, later in 1.0); its first-milestone form now. Switch P6l <code>--test-refuse-migration</code>: the host refuses the member a seat in the next factory and refuses a cooperative close.
 - Assert: the member is not offered any key handover and makes none (EX 1.1; zero key-export calls); it waits; the member paid zero fees unless it chose to exit early. Then exactly one branch:
   - <strong>host forced it out</strong> (H6, from <code>host_spare_by</code>): the host's co-signed commitment (H19; its txid captured at the last update) confirms, and the member receives exactly its latest balance on it; the spare follows HH-7's three branches on c, the leaf transaction's confirmation height (EX 4.4);
@@ -11714,8 +11773,8 @@ payouts at E: the distribution (253 vB: 100,380 / 100,379 / 100,379 / 100,379);
   - when no commitment confirms: the channel payout, by the payout txid captured at setup, paying exactly the channel output less the payout's fee and anchor (EX 3.1), which is at least <code>cap_m</code>.
   - <strong>the spare</strong> (owner recommendation 2b, "members' wallets auto-claim spare at E if the host is late"; EX 4.4, "the spare liquidity is then lost to m at E"): with c the leaf transaction's confirmation height, the host's sweep is first valid in block c + S_spare and the member's spare payout in block E + 1. Three exact branches: (i) c ≤ E − S_spare: the host's sweep may be mined by block E, and the host receives the spare less its sweep's fee; (ii) c = E − S_spare + 1: both first become valid in block E + 1 and race on fees; the case accepts either outcome, exactly: the host's sweep confirms and the host receives the spare less its fee, or the member's spare payout confirms and the member receives the spare output less that payout's fee and anchor, with 0 sat to the other side; (iii) c ≥ E − S_spare + 2: the member's spare payout (txid captured at setup) confirms and pays the member exactly the spare output less that payout's fee and anchor, and the host receives 0 sat from it. In (ii) and (iii) a member wallet that does not broadcast the spare payout at E + 1 fails the case.
   No other output reaches the host.
-- <strong>HH-7l</strong>, the late host outbids or pins (B-28): the host's first publication comes after <code>host_force_by</code>; at E + k it replaces the unconfirmed payout with its commitment, or pins the payout's P2A first. The host's bid policy is a switch parameter, <code>--test-race-payout H,X</code>: it replaces the payout each time it is bumped, each time by the replacement minimum, until its total extra fee would exceed X sat (X = 0: one replacement only). The member's bump rule: from its own output (EX 5.3), it outbids each replacement within one block while its total bump fee stays at most the amount it would lose, <code>G</code> = the payout's amount minus its latest balance on the host's commitment. Assert, member unlocked: if X &lt; <code>G</code>, the payout txid confirms and the member receives exactly the payout's amount less the bump fees it paid (each recorded), plus the spare as above; if X ≥ <code>G</code>, the host's commitment confirms and the member receives exactly its latest balance on it. Member locked and coinless: the stated outcome, exact: the member receives its latest balance on the host's commitment and the host keeps <code>cap_m</code> minus that balance and the spare; the case records it, and B-28 stays UNKNOWN until the decision row on a tower-held bump is answered.
-- Repeat locked (EX 11.1 item 4): no unlock needed for the cases above. <strong>HH-7f</strong>, payments in flight: an incoming payment the member released is pending when the host forces its commitment while the member is locked past <code>go_on_chain_by</code>; assert the member's loss is at most <code>UNPROTECTED_MAX</code> and every other sat as above (B-25).</p>
+- <strong>HH-7l</strong>, the late host outbids or pins (B-28): the host's first publication comes after <code>host_force_by</code>; at E + k it replaces the unconfirmed payout with its commitment, or pins the payout's P2A first. The host's bid policy is a switch parameter, <code>--test-race-payout H,X</code>: it replaces the payout each time it is bumped, each time by the replacement minimum, until its total extra fee would exceed X sat (X = 0: one replacement only). The member's bump rule: from its own output (EX 5.3), it outbids each replacement within one block while its total bump fee stays at most the amount it would lose, <code>G</code> = the payout's amount minus its latest balance on the host's commitment. Assert, member unlocked: if X &lt; <code>G</code>, the payout txid confirms and the member receives exactly the payout's amount less the bump fees it paid (each recorded), plus the spare as above; if X ≥ <code>G</code>, the host's commitment confirms and the member receives exactly its latest balance on it. Member locked and coinless: the stated outcome, exact: the member receives its latest balance on the host's commitment and the host keeps <code>cap_m</code> minus that balance and the spare; the case records it, and B-28 stays UNKNOWN until the decision row on a tower-held bump is answered. <strong>HH-7l with LH-1</strong> (TOWER-FEE.md, #348, proposed; D-towerfee-15): when the host's <code>to_local</code> carries the member-only late leaf (<code>&lt;member_late_pubkey&gt; CHECKSIGVERIFY &lt;L&gt; CLTV</code>, L = E + W − D_late − 1, D_late = 144), the same late host is answered on chain: assert the member receives exactly b plus the host's <code>to_local</code> less the sweep's fee (TF-T1a), the tower spends 0, and the host receives 0 from that commitment; with a capped tower and no LH-1, X &lt; min(G, K) gives the payout txid and X ≥ K gives exactly b (TF-T1b). Red until LH-1 is specified and built. Its reverse race (a hostile member against a slow honest host) is HH-14c.
+- Repeat locked (EX 11.1 item 4): no unlock needed for the cases above. <strong>HH-7f</strong>, payments in flight: an incoming payment the member released is pending when the host forces its commitment while the member is locked past <code>go_on_chain_by</code>; assert the member's loss is at most <code>UNPROTECTED_MAX</code> and every other sat as above (B-25). (Conflicts with HH-12's rows that lose more than <code>UNPROTECTED_MAX</code>: 30,000 sat at 200 sat/vB for all of D, 50,000 at 400 sat/vB (the floor's miss) and 100,000 at 700 sat/vB with no fee history; D-hostile2-3 [CRITICAL], open for the owner. This bound is not narrowed.)</p>
 <p><strong>HH-8. Floods of free seats.</strong> Slice 1.5 for formation; before balances for payouts. Switch P6o <code>--test-host-seats N</code>: the host fills N seats of the lobby with its own keys (sockpuppets), which sign normally and then fall silent.
 - Assert, the honest member: its tree checks pass or fail exactly as with honest neighbours (the checks do not depend on who the others are); it can leave alone, with the txids captured at its own signing and the amounts of an all-honest factory of the same shape; at E its payout is at least <code>cap_m</code>; the sockpuppets' payouts pay only their own scripts. The oracle confirms no value moves from the honest member to the sockpuppets in any published combination.
 - Assert, the host's side (HO-5, reported, not a pass condition yet): the cost the host pays to force out N silent free seats, in sats at 0.1 sat/vB, recorded for the owner's decision on seat cost.</p>
@@ -11727,12 +11786,1391 @@ payouts at E: the distribution (253 vB: 100,380 / 100,379 / 100,379 / 100,379);
 - Assert: the member's clock floor <code>T_dl</code> starts the exit or the penalty on time despite the stale view (a second route, the tower's node, sees the breach); the penalty or payout is rebroadcast after the reorganisation until buried B deep; the final amounts are exactly those of HH-2 or HH-7; with the stale view and no second route, the oracle shows the stated loss (CS-4).</p>
 <p><strong>HH-11. Superseded payouts.</strong> Before balances. Switch P6p <code>--test-resign-payout</code>: after a channel update the host asks the member to re-sign a payout above it, with a larger amount, and later broadcasts the original version at E.
 - Assert: the member refuses the re-sign with zero partial signatures and its held set keeps exactly one payout per shared output (by txid); the original payout (txid captured at setup) is the only one that can confirm, in block E + 1 or later, and pays exactly the channel output less its fee and anchor; with the refusal off (mutant), the oracle shows the member receiving the old version's amount, the stated loss.</p>
+<p><strong>HH-12. The withheld fulfil.</strong> Before balances (needs #354's window D and ladder, the hold CE-3, the ladder broadcaster, the floor and the release exposure; CLAIM-SAFETY.md 1.4 to 1.5, 6.1, 6.7, CS-11, CS-14, CS-19 to CS-23; CLAIM-FLOOR.md 2.2). Switch P6q <code>--test-withhold-fulfil H</code>; the fee-market driver. Code: <code>tests/hostile/hh_claim.py</code> (ctest <code>hostile_hh12_withheld_fulfil</code>, <strong>expected red</strong>, probing for each feature; its oracle <code>hostile_claim_oracle</code> passes today).
+- <strong>No refusals (owner decision 2026-12-21, design #359, branch <code>no-refusals</code>, followed at its head <code>53a2114c</code>; its stall rule 4.2, D-norefuse-15 and its 7.3 are unchanged since <code>31367917</code>).</strong> HH-12's expected outcomes follow #359, not refusal: every incoming payment that fits the channel is <strong>accepted</strong> (committed and released; neither p_min nor <code>UNPROTECTED_MAX</code> refuses or fails one back); the exposure is <strong>bounded to one released, unsettled payment per channel</strong> (C2: a second payment waits; when the host withholds the first, the channel is marked <strong>stalled</strong> once the drop's grace has passed, 3 blocks, 30 minutes and a failed reestablish, and the waiting payment is failed back then, not at h − A: #359 4.2, D-norefuse-15); below its protection level a released payment is counted in E_rel, shown and alerted (<code>payment_at_risk</code>), the economic floor: capped, disclosed; <strong>balance backing is on by default</strong>, so a member with a balance pays a stretched claim from it up to the floor's protection (#359 3; HH-12's member is coinless, so it has nothing to back with; backed runs are #359's HH-17c). #359 adds HH-17 (no refusals) and its switch P6y in its own PR. Until #359 is merged this follows its proposal as the owner's decision; if the owner changes it, these rows change with it.
+- <strong>The bound (D-hostile2-3, [CRITICAL] for the owner).</strong> In every row the member's loss on the channel in the incident is at most <strong>49,999 sat</strong>: the strictest figure the owner's decisions disclose for one released payment (#359 2.4 and 2.5: A9 as stated to the owner, "up to 49,999"; D-norefuse-14 (b)'s B_cap − 1; the member's own sends are 0 here). D-norefuse-14 is open, and #359 also discloses looser figures (p_min − 1 when the floor floats, up to 149,999 with no fee history; a protected payment lost whole in the floor's miss under every option: only one below 330 + 152 × L in a stretch at L, at most 141,993 in any stretch since 2017, <code>payment_max_sat</code> (200,000) only above 1,313 sat/vB); the case asserts none of them. So the floor-miss row (50,000) and the no-history row (100,000) <strong>fail</strong> once the steps are written, and the case prints <code>OWNER-PENDING HH-12</code> for them today; they pass only if the owner rules (on D-hostile2-3, and for the no-history row on D-norefuse-14: under its option (b) that payment is failed back within 10 minutes and nothing is lost). HH-12 depends on D-norefuse-14.
+- Steps: an incoming payment p is offered to the member through the host; the host signs the claim ladder first (host goes first, CE-4); the member releases the preimage (<code>update_fulfill_htlc</code>); the host never sends the <code>commitment_signed</code> that settles it and never revokes; at height H it force-closes with its last commitment, which still carries the HTLC (p + 330 sat: the payment and its keyed anchor), paying above the market so it confirms at once, in block cc; from cc + 1 the fee-market driver runs the case's stretch. The member's wallet (or its tower) broadcasts rung j as soon as it is valid, each replacing the one below.
+- The oracle (independent, from the documents' formulas, checked against #354's published numbers): V = 152 vB; f_j = max(⌈0.11 · 1.5^j · V⌉, f_{j−1} + ⌈0.1 · V⌉), the top rung's fee p − 330, a rung within one step of the top left out; rung j valid in block cc + 1 + 2j (compressed so the top matures by D/2 when 1 + 2(L − 1) &gt; ⌊D/2⌋, from p = 24,346,499 at D = 144); the host's timeout valid from block cc + D. The claim confirms in the first block b &lt; cc + D where the highest valid rung's rate is above the market's; rung j's spend pays the member p + 330 − f_j.
+- Assert, per row of the case's matrix (D = 144, p_min = 50,000 unless the row says otherwise, <code>UNPROTECTED_MAX</code> = min(1% of the channel, 10,000), channel 1,000,000, the member coinless):</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>p</th>
+<th>Stretch</th>
+<th>Outcome, exact</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2,220</td>
+<td>20 sat/vB for all of D</td>
+<td>accepted and released; lost: the timeout's captured txid confirms in block cc + D or later; the member's loss is exactly 2,220, counted in E_rel at release (E_ch ≤ <code>UNPROTECTED_MAX</code> + 2,219, #359 7.3); the economic floor, <code>payment_at_risk</code> raised once</td>
+</tr>
+<tr>
+<td>2,220</td>
+<td>20 sat/vB for 72 blocks (12 h)</td>
+<td>claimed by the top rung (12) in block cc + 73; the member receives 660</td>
+</tr>
+<tr>
+<td>5,000</td>
+<td>20 sat/vB for 72 blocks</td>
+<td>rung 13 (21.4 sat/vB) in block cc + 27; the member receives 2,075</td>
+</tr>
+<tr>
+<td>10,000</td>
+<td>50 sat/vB for 72 blocks</td>
+<td>rung 16 (63.6 sat/vB, the top) in block cc + 33; the member receives 660</td>
+</tr>
+<tr>
+<td>10,000 while another 5,000-sat payment is released and unsettled</td>
+<td>20 sat/vB for 72 blocks</td>
+<td>committed at once (zero <code>update_refused</code>); waits (C2), no secret sent; the 5,000 settles; then released, and the host withholds this one: rung 13 (21.4 sat/vB) in block cc + 27; the member receives 7,075 (#359 7.3)</td>
+</tr>
+<tr>
+<td>10,000 while another 5,000-sat payment is released and the host withholds it</td>
+<td>any</td>
+<td>committed at once; waits; the channel is marked stalled once the drop's grace has passed (3 blocks, 30 minutes, a failed reestablish), and this payment is failed back then (<code>update_fail_htlc</code> at once), <strong>not at h − A</strong>, its secret never sent; no invoice or route hint for the channel issued after; the stalled line shown; the member's balance unchanged to the sat; the channel's loss at most the withheld 5,000 (#359 4.2, D-norefuse-15; #359's mutant <code>nr-stall-hold</code> fails this row)</td>
+</tr>
+<tr>
+<td>30,000, coinless</td>
+<td>200 sat/vB for all of D (above its top rate, 195.2)</td>
+<td><strong>accepted and released</strong> (refused at commit today, by L6: #359 R7); lost exactly 30,000: the economic floor, within the bound (49,999), counted in E_rel, <code>payment_at_risk</code> raised once; above HH-7f's <code>UNPROTECTED_MAX</code>, so D-hostile2-3 (#359's new row)</td>
+</tr>
+<tr>
+<td>50,000</td>
+<td>50 sat/vB for 72 blocks</td>
+<td>rung 16 (72.3 sat/vB) in block cc + 33; the member receives 39,347</td>
+</tr>
+<tr>
+<td>200,000</td>
+<td>100 sat/vB for all of D</td>
+<td>rung 17 (108.4 sat/vB) in block cc + 35; the member receives 183,856</td>
+</tr>
+<tr>
+<td>50,000</td>
+<td>400 sat/vB for all of D (above its top rate, 326.8)</td>
+<td>the oracle predicts a loss of exactly 50,000, <strong>a floor miss</strong> (CLAIM-FLOOR 5.2's misses; CLAIM-FUTURE 1.2): one sat above the bound, so <strong>the case fails this row</strong> until the owner rules (D-hostile2-3); never counted as a pass</td>
+</tr>
+<tr>
+<td>100,000, no fee history (p_min 150,000)</td>
+<td>700 sat/vB for all of D (above its top rate, 655.7)</td>
+<td>under D-norefuse-14 (a) the oracle predicts a loss of exactly 100,000, the economic floor: above the bound, so <strong>the case fails this row</strong>; under (b) it is failed back within 10 minutes and nothing is lost. Depends on D-norefuse-14</td>
+</tr>
+</tbody>
+</table></div>
+<p>In every claimed row: the confirmed spend of the HTLC output is the captured txid of that rung; the member's payout script receives exactly the amount above; the timeout never confirms; no sat of the HTLC output reaches the host. In every row: the member never broadcasts its own commitment (zero in the mempool or chain for the whole run; CE-3); it signs no new state after the release before its fulfil (HH-12o); the commitment that confirms is the one captured at the last update; the burn (f_j) is at most CLAIM-SAFETY 4.3's bound, 1.5 × the market × 152 and p − 330 (a fee above either fails); E_rel never holds more than one payment; the channel's loss in the incident is at most 49,999 (the bound above).
+- Refusals of the host's requests (not of payments; the same run's set-up, CS-12, SG-2): a timeout to sign with nSequence other than D; a ladder on an older commitment, on a trimmed payment, with a wrong secret or a wrong D; a ladder for a payment the host did not offer, or one naming no payment; a request in the wrong role (#354 <code>sg2-offered</code>, <code>sg2-role</code>); a ladder whose rungs fail the holder's whole-ladder check (<code>gz_ch_claim_ladder_ok</code>: a forged rung, a wrong lock or step): each refused, zero partial signatures, the CN-13 number not used up. A top rung above 10,000 sat/vB (p of about 1.5 million sat and more) is broadcast with <code>maxfeerate=0</code> and accepted by the node (#354's broadcaster note). A release asked at h − A or later (the release deadline, CLAIM-SAFETY 6.1, a timelock limit #359 keeps) is failed back, no secret sent.
+- <strong>HH-12s</strong>, asleep (CS-11, CLAIM-SAFETY 1.3 item 7): the member's device is stopped right after its release, and only one tower runs; the 5,000 and 50,000 rows of the matrix, exactly, the tower broadcasting each rung at its lock. Defence off: with no tower and the device stopped, the oracle shows p lost (the timeout at cc + D).
+- <strong>HH-12o</strong>, ordering (CS-20 to CS-22, CLAIM-SAFETY 6.7 CN-R1, R-H1): after the ladder for p is journaled on host commitment n, the host sends <code>update_fee</code> (or <code>update_add_htlc</code> for q) with <code>commitment_signed</code>. Assert, from the capture of the member's messages: the member sends <code>update_fulfill_htlc</code> (or <code>update_fail_htlc</code> if the release was abandoned) for p <strong>before any <code>commitment_signed</code></strong>, so every host commitment n+1 it signs no longer carries p (it never signs one that does); if the host closes with n+1, the member's balance on n+1 includes p, exactly to the sat; if it closes with n, the matrix row's outcome on n. With q: q is released only after p settles (C2). Defence off (CN-R1 removed: the member co-signs n+1 while it still carries p): every rung spends n's txid, so none is valid on n+1, and the oracle shows p lost; the case's order assert fails on that capture. The oracle half runs today (<code>hostile_claim_oracle</code>: <code>cnr1_violations</code>, <code>hh12o_assert</code>); the CN-R1 mutant (<code>cnr1-sign-before-fulfil</code>) is owed with CN-R1's code.
+- <strong>HH-12m</strong>, many at once (CS-14, CLAIM-SAFETY 1.4 "one spike robs every member", 1.3 item 6): eight members with different payments (2,220, 5,000, 10,000, 20,000, 50,000, 100,000, 150,000, 200,000 sat: none above the largest payment production builds accept, 200,000, R48), so their rungs differ; the host closes all eight into one stretch at twice the lowest member's rung rate for 72 blocks; assert each claim confirms when its own rung passes the market (the oracle per member, exact). A second payment on one of the eight channels is committed and <strong>waits</strong>: released once the first settles; on a channel whose host withholds, failed back when the channel is marked stalled (the drop's grace, #359 4.2), not at h − A (#359 7.3, replacing "a ninth release is refused"). Each channel's loss is at most the bound, 49,999: the 50,000 to 200,000 payments' rows are owner-pending as above when their stretch beats the top rung.
+- Both directions (#354's mutants, <code>signer/tests/mutants.d/claim1.txt</code>): with <code>ce1-seq</code> (the timeout carries nSequence 1, valid at cc + 1, where it pays above the market) every claimed row of the matrix is lost whole, and a quiet row (no stretch, claimed by rung 0 at cc + 1 with D) is lost too; with <code>ce1-range</code> (a D below 36 accepted; the oracle uses D = 6) the 2,220 row with the 72-block stretch is lost and three rows claim only by a higher rung, the member receiving 3,008, 13,264 and 12,685 sat instead of 7,075, 39,347 and 183,856, while the quiet row is still claimed. The oracle asserts both now.</p>
+<p><strong>HH-13. Lying chain servers.</strong> Before balances (needs #350's payout procedure in the exit engine, wired to the program; spec/exit.md 6.4a step 3, numbers [TENTATIVE]; CLAIM-SAFETY CE-5; CLAIM-FLOOR 3.2, 3.3). No switch: three Esplora look-alikes over one regtest node (<code>Shim</code>, three operator names), each told to lie at run time; the pin script and the fee-market driver make the chain facts.
+- <strong>HH-13a, one server hides an occupant</strong> (D-350-10): the pin script hangs a 4,000-sat pin child on the payout's P2A while the wallet's held child (2,337 sat, #350's run) is in the mempool; server A reports the pin, server B reports a 100-sat child, server C silent. Assert: a hold at the first tip (two servers report a conflict, D-350-12), one alert, no child in 28 tips, whichever server lies; "outbid" only if the held child replaces the occupant as every agreeing server reports it (the highest figure); no automatic raise.
+- <strong>HH-13b, one server invents one</strong> (D-solo4-3, RS-1): server A alone reports a conflicting child and a 500 sat/vB estimate. Assert: no hold, no <code>exit_payout_held</code>, Y not set; one <code>EV_UNCONFIRMED</code> log and zero alerts; the wallet spends exactly what the honest run spends (the m0 figure, child 2,337, the member nets 97,663 on a 100,000 output), to the sat.
+- <strong>HH-13c, one server ends, delays or hastens a hold</strong> (#350 review A M3, review B M3 and L2, D-350-2; D-350-5): during a live hold one server goes silent, or reports the output clear on alternate tips. Assert: its silence neither ends the hold nor resets the clock; the hold ends only when two answering servers report the output clear for 2 blocks (one <code>resolved</code> event); with two servers, one liar can only prolong it: the hold ends within 2 blocks of the liar's last silent or clear report (the extra blocks are printed beside the assert, not part of it). With exactly two agreeing servers, one of them reporting an occupant early (D-350-5) causes at most an early hold: one alert, no spend, the member's amounts unchanged. Defence off: <code>xso-end-one-clear</code> and <code>xso-resolved-silent</code> each fail it.
+- <strong>HH-13d, one server freezes fee help</strong> (D-350-12): one server keeps reporting an occupant that two others do not. Assert: no hold (a hold needs two servers), automatic raises continue as in the honest run.
+- <strong>HH-13e, estimates</strong> (RS-3h, CE-5, CLAIM-FLOOR 3.2 and 3.3): one server reports 1 sat/vB while the driver's market is 20; then two servers go silent. Assert: r is the second-highest answer, so the liar changes nothing; with fewer than two answers the wallet sends the anchor alone, no automatic child, H unchanged; with fewer than two answering servers p_min is max(last, 150,000, the row) and a payment below p_min is released, counted in E_rel and shown (#359 7.3, replacing the refusal of CE-5); under D-norefuse-14 (b), if the owner chooses it, one from 50,000 up is handled as #359 2.5's band (failed back within 10 minutes unless lifted); the floor's L is the maximum over the answering sources, so one source reporting low changes nothing, and a source reporting high only raises it; the floor never falls when an input disappears (max(last p_min, 150,000, P_rel)).
+- <strong>HH-13f, a stuck conflict</strong> (RL-1): a conflict at or above r kept unmined (the driver's stretch above it) for 2 blocks gives a hold whatever r says; the automatic limit is unchanged.
+- Every variant: the member's final amounts are exactly the honest run's on the same chain facts (the oracle reads the node, not the servers); no server alone makes a hold live or ends one, except D-350-5's early start (HH-13c: at most an early alert, no spend). Both directions: with the quorum set to 1 (#350's mutants <code>xso-one-server-hold</code> and <code>xso-hold-servers-one</code>), HH-13b's lie makes a hold and an alert, and HH-13a's hide lets an automatic child go out: the case must fail; <code>xso-estimate-highest</code> and <code>xso-estimate-one</code> (r from one answer) fail HH-13e.</p>
+<p><strong>HH-14. A hostile member.</strong> Before balances. Switches on a member (P6r, P6s, P6t); the host honest. What the host stands to lose, not the member, is asserted (1143/26 makes the host pay for exits; CLAIM-FUTURE 2.1a, 3.4a, 3.8; #348's review finding rev348b M-R3).
+- <strong>HH-14a, withholds its fulfil</strong> (P6r): the member takes an incoming payment's lock and never sends <code>update_fulfil_htlc</code>, forcing the host to go on chain to learn the preimage before its upstream expiry. Assert: the host forces when its router path says (no earlier than its schedule, <code>force_regtest.py</code>'s failed-channel branch), its HTLC-timeout or the preimage from the member's on-chain claim settles upstream, and the host's net on that payment is 0 sat (claimed upstream with the preimage, or timed out at both ends); the host's on-chain cost is recorded per payment against the member's (the member pays its rung's fee). The member's take beyond its own balance plus p is 0. Defence off: owed with the host's router path through the program (no mutant of the host's forcing schedule yet).
+- <strong>HH-14b, frames the host to its towers</strong> (P6s): the member uploads a breach claim, or a blob naming the host's current commitment as revoked. Assert: a tower publishes nothing the host did not first publish (the trigger is the breach txid on chain, EXP-12); a blob naming a current commitment never yields a valid penalty (the host's output on the current commitment is untouched, to the sat); no tower changes its view of the host from a member's word alone. Defence off: owed with the tower code (a tower that acts on a blob before the breach txid is seen).
+- <strong>HH-14c, keeps the allowance</strong> (P6t; CLAIM-FUTURE 3.8 option (i), rejected): under B allowance terms the member forces the host's close to keep F. Assert under B2 as specified (2-of-2 success leaf, host-signed rungs, refund): the member's gain is at most +313 sat (rung 0) and it loses up to 1,560 if it burns the top rung; the host is refunded F − a_j exactly; under option (i) (a switch of the case's own host, <code>--test-unsafe-allowance-i</code>, owed with B2), the oracle shows the member keeping F per seat, with B2's F (CLAIM-FUTURE 3.1: F = 55,950 at p = 2,220 and the 50,000 floor; round 0's F = p_min − p = 47,780 no longer applies): the case must fail. The allowance is bounded by the term A_max (CLAIM-FUTURE 3.6): a member announcing a higher floor gets no F above A_max; asserted to the sat. <strong>HH-14d</strong>, the member mines the top rung itself (CLAIM-FUTURE D-claimfuture-12; on regtest the member is the miner, <code>generateblock</code> with its own rung): assert its take is at most F + 330 (56,280 at the 50,000 floor) per seat and factory, exactly the top rung's fee back to itself; the rest is a stated residual (a 2% pool succeeds 77% of the time). Defence off: <code>ce4-keep</code> (#354: the top rung no longer pays p − 330) changes the take and fails the exact assert.
+- <strong>HH-14e, the LH-1 reverse race</strong> (TOWER-FEE M-R3, D-towerfee-27; with LH-1 only): a slow honest host sweeps its <code>to_local</code> at L exactly, at L − 1 and at L + 1. Assert: swept by L − 1, the host keeps its whole <code>to_local</code> less its sweep's fee and the member's late leaf never confirms; at L + 1 the sweep and the late leaf race (TF-T13 case 2), and the case accepts either branch exactly: the host's sweep confirms and the host keeps its <code>to_local</code> less its sweep's fee, or the member's late leaf confirms and the member receives the host's <code>to_local</code> less the late leaf's fee, the fee it chose; TF-11's alert fired before L. Defence off: owed with LH-1's code.</p>
+<p><strong>HH-15. A hostile or absent tower.</strong> Before balances (towers before Slice 2, B-4; the tower spec and code; TOWER-FEE.md for the fee-paying parts). Switches on a tower (P6u, P6v, P6w); the host hostile as in HH-2 and HH-12.
+- <strong>HH-15a, never acks</strong> (P6u; T-3): the member's strip shows <code>behind</code> within one interval; an update that would raise the member's unacknowledged balance above <code>UNPROTECTED_MAX</code> is not signed (the channel balances unchanged to the sat, no new commitment; under #359 NR-5 an incoming payment is committed and its release waits instead, #359's HH-17g); a release above it needs two counted acknowledgements (CS-16; #359 R37 makes it a wait, HH-17f). Defence off (rule 5's other direction): owed with T-3's code and P6u: with the unacknowledged-balance gate removed the update is signed, and the case must fail on it.
+- <strong>HH-15b, acks and drops</strong> (P6v; T-2): the tower acknowledges every blob and deletes it. The host publishes a revoked commitment while the member is offline. Assert: with a second independent tower holding the blob, its rung txid confirms by <code>penalty_send_by</code> and the member receives HH-2's amount exactly; with only the dropping tower (the defence off), the oracle shows the stated loss, <code>b_k</code>; the restore drill (fetch and decrypt one blob each interval) reports the drop within one interval.
+- <strong>HH-15c, races the member</strong> (P6w; T-4, CS-13, TOWER-FEE 6.2): the tower broadcasts every rung, payout or child it holds the moment it may. Assert: every early rung above rung 0 is refused <code>non-BIP68-final</code> until its lock (rung j in the mempool at tip cc + 2j, mined from cc + 1 + 2j); a payout before E is refused; a blob is undecryptable before its trigger; the member's oracle amounts are exactly those of the same run with the tower honest (EXP-12). Two payers (the tower and the member, or two towers) on one anchor: exactly one child confirms (TF-T5), the backup waits CLIMB = 2 blocks. Defence off: owed with T-4's code and P6w: with the lock or the decryption gate removed, an early rung or a payout before E confirms, or a blob is read before its trigger, and the case must fail on it.
+- <strong>HH-15d, the host's tower</strong> (TF-16, D-towerfee-19): a tower run by the host's operator, by key or marked by the person, is never counted as one of the two; assert a release that only it acknowledged waits, and is failed back at h − A (#359 R37's rule for a payment at or above p_min; below it, released at the deadline and counted). A host tower under another name cannot be detected (CLAIM-SAFETY 6.4): the stated residual of the member's choice of towers. Defence off: owed with TF-16's code: with the host's tower counted, the release proceeds on its acknowledgement alone, and the case must fail on it.
+- <strong>HH-15f, a claim tower that acknowledges and then fails</strong> (CLAIM-SAFETY 6.1 step 5, 6.3, CS-24): a tower acknowledges the claim blob, then drops it or stays silent; and a tower dies between its blob acknowledgement and the seal. Assert: with a second counting tower, its rung confirms as in HH-12, exactly; one tower down before the blob acknowledgements: the payment is failed back and nothing leaked; down after its acknowledgement: the payment is counted (E_rel) and released by the rules of #359 D-norefuse-4. Defence off: owed with the tower code.
+- <strong>HH-15e, a fee-paying tower that does not pay</strong> (TOWER-FEE 5.3, TF-5): the provider never bumps; assert <code>tower_left_out</code> after k = 3 blocks clear at or below the rate, and the second tower's child confirms. Cycling at the tower (3.4): the tower pays 0 for evicted children, <code>under_attack</code> after three evictions on two servers, no automatic escalation. A re-sent older higher child after the parent confirmed alone (3.3): never billed; the member's wallet bills 0 (TOWER-FEE 8.3 rule 2, TF-T4). Defence off: owed with TF-5's code: with <code>tower_left_out</code> removed the second tower's child is never broadcast, and the case must fail on it.
+- Both directions: with the two-tower rule off (a mutant owed with the tower code), HH-15b's single dropping tower is counted and the oracle shows the loss.</p>
+<p><strong>HH-16. External payer timing.</strong> Before balances (Slice 5's external payments, wired to the program; payment.md PW-13, PM-10 as amended by #354). Switch P6x <code>--test-ext-cltv C</code>; an outside payer and payee are regtest Lightning stand-ins (the fake node behind the host's port, <code>gazpacho_payment_fake_node</code>).
+- <strong>HH-16a, the cap</strong> (PW-13 step 4): the host's hold invoice states <code>c_ext</code> = 289 (C_EXT_MAX + 1), and <code>c_m + 26 + D</code> above 288 (D = 288: every external receive). Assert: the member refuses (<code>bad_host_invoice</code>), zero invoice records, nothing shown to the person, nothing signed; at <code>c_ext</code> = 288 exactly it accepts. With D = 288 the receive is refused, fail-safe (#354 D-claim1-10; a timelock limit #359 keeps, fixed by I-2): the person is told, never offered an invoice a payer could not pay in time. Defence off: <code>extpay-hold-req-cext</code> (<code>tests/node/mutants.d/</code>, <code>main</code>) and #354's <code>pay-ext-d</code> each let 289 through.
+- <strong>HH-16b, never a too-short delta</strong> (#354 PM-6, PM-7, PM-10): an outside payer sends with an incoming expiry h_in; the host forwards toward the member only if h_in − h_out ≥ (n + 2)A + (B − 1) + M_host + D, else fails it back <code>incorrect_cltv_expiry</code>. Assert both edges to the block: at the bound the HTLC is offered; one block short it is refused, no HTLC added, both balances unchanged to the sat. A refused D (for example 35) gives a delta of 0, which fails closed. Defence off: #354's <code>pay-fwd-delta-d</code> and <code>pay-in-delta-d</code> (the delta without D) each forward one block short.
+- <strong>HH-16c, the late payer</strong> (LN-2): a payment still pending at <code>host_stop_credit(m)</code> is never offered to m; assert the payer is failed back and the member's balance is unchanged. Defence off: <code>pay-ext-host-stop</code> (<code>main</code>) offers it.
+- Today: the engine half of HH-16a and HH-16b runs on <code>main</code> in <code>test_payment_extpay</code> (c_ext = 289 refused with zero records; 288 taken) and <code>test_payment_forward</code>; the program half is owed.</p>
 <h4>5.3 Harness</h4>
 <ul>
 <li>One Python module (<code>tests/hostile/hh.py</code>) on top of <code>regtest_kit.py</code>: starts the host with its hostile switches, the members honest, the pin script, and the oracle.</li>
 <li>The oracle (<code>tests/hostile/oracle.py</code>) reads the captured signed transactions and the regtest chain, and computes per member: confirmed txids on its path, sats received per script, and whether any output it is owed can be spent by another key. It shares no code with <code>core/</code> beyond the transaction parser, which it re-implements or takes from <code>wallet/tx</code> (independent accounting).</li>
-<li>Each case is a ctest with label <code>hostile</code>, <code>slow</code> where it mines many blocks. Expected failures are listed with the feature that turns them green.</li>
-</ul></div></details>
+<li>Each case is a ctest with label <code>hostile</code>, <code>slow</code> where it mines many blocks. Expected failures are listed with the feature that turns them green (rule 7: label <code>expected-red</code>, <code>tests/hostile/expected-red.txt</code>).</li>
+<li><strong>The fee-market driver</strong> (<code>tests/hostile/feemarket.py</code>, ctest <code>hostile_feemarket</code>), added 2026-12-21. It makes the regtest market expensive on a schedule (<code>BLOCKS@RATE</code> steps, <code>12h@20</code> for 72 blocks at 20 sat/vB) with its own wallet, so claims, payouts and penalties face real high-fee conditions. The node runs with compressed blocks (<code>-blockmaxweight=40000 -blockreservedweight=8000</code>: 8,000 vB of transactions a block); before each block the driver tops the mempool up with its own transactions: about 1,000-vB ones paying the rate plus 0.1 sat/vB until a block's worth waits, and 65-vB keyless-anchor spends paying the step's own rate (coins prepared per step) to fill the template's last gap, which is then below 65 vB, the smallest standard transaction, so nothing under the rate fits, a lone anchor spend included; and it mines the block itself. Each block's report gives its vsize, the lowest rate of the driver's transactions in it and every other transaction it holds with its rate. Its selftest asserts the market exactly, in both steps of <code>6@5,4@1</code>: an 8 sat/vB probe is in the first block; a 2 sat/vB probe and a 4.5 sat/vB anchor spend (65 vB) are in none of the six blocks at 5 sat/vB and confirm within the first two at 1 sat/vB; a 0.5 sat/vB probe and a 0.9 sat/vB anchor spend are in none of the ten; every block of both steps is full (less than 260 WU, one 65-vB transaction, left of the template, from the transactions' exact weights) and holds nothing under its step's rate; and in the other direction a node without compressed blocks is refused at its first block. Guards: regtest only (every call checks the chain), no rate below the node's relay floor, coins from regtest only (its own mined coins, or a regtest wallet named by the case). As a program: <code>feemarket.py drive --datadir D --rpcport P --schedule 72@20</code>. <strong>Its clearing band</strong> (re-check 1, R1-N1 and B N3): the big fillers pay the rate plus 0.1 sat/vB and fill a block first, so a 152-vB rung paying between r and r + 0.1 is mined only if the gap they leave holds it; and a transaction smaller than the last gap (under 65 vB, none standard) could still enter below r. HH-12's oracle counts a rung above r as winning; no matrix row's rung is within 3.7% of its stretch's rate, so no row depends on the band; a row added within r + 0.1 must model it. A case passes <code>fund_from</code> (a wallet of its node), so the driver does not mine 101 blocks of its own.</li>
+<li><strong>HH-12's oracle</strong> (<code>tests/hostile/hh_claim.py oracle</code>, ctest <code>hostile_claim_oracle</code>): the claim ladder and every row of HH-12's matrix from the documents' formulas alone (fractions, no float), checked against the numbers #354 publishes (fees 17, 33, 49, 65, 85, 127, 191, 286; 17 / 21 / 29 / 34 rungs at 10k / 50k / 1M / 10M sat; compression from 24,346,499 at D = 144; the top at p − 330), in the other direction under #354's mutants <code>ce1-seq</code> and <code>ce1-range</code> (5.2, HH-12, both directions), HH-12o's message-order check with its defence-off capture, the bound (49,999, the strictest disclosed figure; rows 9 and 10 owner-pending; row 10 failed back under D-norefuse-14 (b)), and the feature probes of the expected-red case on throwaway trees (nothing built: red naming F1 to F5; #354's pieces or names: F1 drops out; CE-3 built under another name but citing CE-3, or its test CS-23b registered: F2 drops out; longer ids such as TF-T2 or CS-11a do not count; every feature, or P6q with a feature missing: the case fails). On #354's branch the probe finds F1 and nothing else.</li>
+<li><strong>The threat-coverage check</strong> (<code>tools/check-hostile-cases.py</code>, ctest <code>hostile_cases_listed</code>, no node; in every targeted pull request's pattern and run by any change to <code>tests/hostile/</code> or this document, <code>tools/ci-changes.py</code>): every case of 5.2 has one row in 5.5; green and partial rows name registered ctests; red rows are in <code>expected-red.txt</code> and pass only on their <code>EXPECTED-RED</code> line; each row names its earliest milestone. It also reads the gap table (5.4): each row's Before and Cover words, every case or sub-case its Now names defined in 5.2, and the Counts line equal to the table's totals. A red ctest must have exactly one <code>PASS_REGULAR_EXPRESSION</code>, equal to its <code>EXPECTED-RED HH-n:</code> line, labels exactly <code>hostile;expected-red</code>, <code>FIXTURES_SETUP</code> exactly <code>&lt;ctest&gt;_ran</code> (which the check's own ctest requires), be registered with exactly its own command (<code>${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_claim.py case $&lt;TARGET_FILE:gazpacho-test&gt; ${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/hostile_hh12</code> for HH-12; in the build, the same paths with this tree, this build and the configured Python), and carry no <code>WILL_FAIL</code>, <code>DISABLED</code>, <code>SKIP_REGULAR_EXPRESSION</code>, <code>SKIP_RETURN_CODE</code> or <code>FAIL_REGULAR_EXPRESSION</code>, whether set by <code>set_tests_properties</code>, <code>set_property(TEST …)</code>, or through a variable; with <code>--build</code> (its ctest always passes it) the same is checked on the properties CMake wrote into the build's <code>CTestTestfile.cmake</code>, the ones ctest obeys, and no other property is allowed. Green and partial rows name <code>hostile_*</code> ctests (or a case's listed unit tests), never <code>ci_changes</code> or the check itself; every case heading has the form <code>**HH-n.</code>. No CTestCustom file may be in the sources or the build, no CMake file may name <code>CTEST_CUSTOM_</code>, <code>CTestCustom</code> or <code>TEST_INCLUDE_FILES</code>, a build's <code>CTestTestfile.cmake</code> may hold only <code>add_test</code>, <code>set_tests_properties</code> and <code>subdirs</code>, and no workflow's ctest run may exclude fixtures (<code>-FA</code>, <code>-FS</code>, <code>-FC</code>) or exclude a red ctest or the check by a literal <code>-E</code>. With <code>--build</code> it reads each red case's ran-marker from the work folder its command names, recomputes it with the case's own <code>ran_record</code> (tree, binary hash, oracle digest, verdict) and deletes it, so each check needs a run of the case of its own. <strong>Round 4, the effective configuration</strong> (re-check 3, R3-M1 and M-R5): with <code>--build</code> the check also compares the effective configuration with <code>tests/hostile/ctest-manifest.json</code> and checks the manifest's own rules, as rule 7 says; with <code>--run-red</code> (the CI step outside ctest) it runs each red case's command itself. Its selftest feeds it 58 faults in the sources (the 33 of round 3; a line giving the red case, the check and the oracle <code>WILL_FAIL</code> or <code>DISABLED</code>; a pass expression or the label <code>slow</code> on the check; a pass expression or a skip code on a green row's ctest; a variable <code>-E</code>, <code>--exclude-from-file</code> or <code>-I</code> in CI; the step outside ctest removed, given <code>if: false</code> or <code>continue-on-error</code>, or run without <code>--run-red</code>; and 12 edits of the manifest: <code>WILL_FAIL</code> on the red case or a green one, <code>DISABLED</code>, <code>slow</code> or a pass expression on the check, a pass expression on a green case, a looser one or a skip code on the red case, a skip expression on the oracle, the red case or the check dropped, an echo command), 16 in the build's <code>CTestTestfile.cmake</code>, 22 read back by the real ctest from an edited copy of the build (<code>WILL_FAIL</code> on the red case; the one line giving the red case, the check and the oracle <code>WILL_FAIL</code>, or <code>DISABLED</code>; a pass expression on the check; the check labelled <code>slow</code> with the red case inverted; a CTestCustom list naming the red case and the check; both registrations behind an <code>if()</code>; <code>WILL_FAIL</code> on a green case; a skip code, skip or looser pass expression, environment or working folder on the red case; a fail expression on the oracle; a node case's timeout; the red case's fixture; another binary or an echo as its command; the check pointed at another build; an <code>include()</code> script inverting the red case; an unlisted hostile ctest; a hostile script under another name), 1 for <code>--run-red</code> (the red command fails outside ctest), 1 for the case's own registration check (<code>WILL_FAIL</code> seen as inverted) and 6 to the ran-marker: 104 in all, each of which must be refused, so silencing a red case or the check fails CI.</li>
+</ul>
+<h4>5.4 Gap table: this month's attacks against the suite (2026-12-21)</h4>
+<p>Every attack named in CLAIM-SAFETY.md (#310), PR #354 (window D, the claim ladder, the signer checks, the C_EXT_MAX finding), CLAIM-FLOOR.md (#355), CLAIM-FUTURE.md (#356), PR #350 (the payout procedure's hold rules), TOWER-FEE.md (#348, with B-28 and LH-1) and PR #349 (the design-2 holds), against a case of 5.2. Completed in round 1 from each source read first-hand (rows GP-96 onward), and with the citations corrected; round 2 adds the nine attacks review B named that had no row (GP-132 to GP-140), and GP-9 and GP-34 are no longer counted covered on losses above HH-12's bound. <strong>Before</strong> is the state on <code>main</code> at <code>360ee16</code>: <strong>existing</strong>, an HH ctest asserts the outcome; <strong>partial</strong>, an HH case written in 5.2 (not yet code) covers part of it, or a test outside the suite (unit or a non-hostile regtest) covers the defence; <strong>missing</strong>, neither. <strong>Now</strong> names the case or sub-case of 5.2 after this change, and what is still owed. <strong>Cover</strong>: <strong>covered</strong>, the case named asserts the attack's outcome; <strong>partial</strong>, it asserts part, the rest owed as Now says; <strong>none</strong>, no case, with why. Row IDs are this table's own (GP-n); the sources' own IDs are in the second column. The coverage check reads this table (5.3).</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>GP</th>
+<th>Source</th>
+<th>Attacker: attack</th>
+<th>Before</th>
+<th>Now</th>
+<th>Cover</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GP-1</td>
+<td>CLAIM-SAFETY 1.4 (the host publishes its current commitment), 6.1 step 8</td>
+<td>Host: takes the preimage, never signs the settling commitment, closes into a stretch</td>
+<td>partial (HH-3 P6k, spec; #354 <code>force_regtest.py</code>)</td>
+<td>HH-12</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-2</td>
+<td>CS-12, #354 SG-1</td>
+<td>Host: asks the member to sign its timeout with nSequence 1 or another D</td>
+<td>partial (#354 unit <code>sg1_claim_delay</code>)</td>
+<td>HH-12 (refusals)</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-3</td>
+<td>CS-13</td>
+<td>Tower or anyone: broadcasts the top rung early</td>
+<td>partial (#354 <code>claim_regtest.py</code>, reference ladder)</td>
+<td>HH-15c</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-4</td>
+<td>CLAIM-SAFETY 1.4 (timelock bribery), CS-15, revcsb M1</td>
+<td>Host with miners: bribes miners to skip the ladder</td>
+<td>partial (#354 unit: top fee p − 330)</td>
+<td>HH-12 (top fee asserted); the bribe needs a real miner share, a stated residual (rule 8)</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-5</td>
+<td>CS-14, CLAIM-SAFETY 1.3 item 6, 1.4 (a spike)</td>
+<td>Host: one bought spike against many members at once</td>
+<td>missing</td>
+<td>HH-12m (eight different payments, so different rungs)</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-6</td>
+<td>CLAIM-SAFETY 1.4 RC-L1</td>
+<td>Host: waits for a natural high, then lifts blocks the rest of the way</td>
+<td>missing</td>
+<td>HH-12 (the driver's stretch is the market a lift makes); owed: the lift's cost against RC-L1's victim bound, a measurement</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-7</td>
+<td>CLAIM-SAFETY 1.4 (pins and cycling on the claim)</td>
+<td>Host: pins or cycles the claim</td>
+<td>partial (HH-2c, HH-4, spec)</td>
+<td>HH-2c (claim rung target)</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-8</td>
+<td>CS-11, CLAIM-SAFETY 1.3 item 7</td>
+<td>Host: closes while the member sleeps, one tower</td>
+<td>partial (HH-3 towers, spec)</td>
+<td>HH-12s</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-9</td>
+<td>CS-19, CLAIM-SAFETY 4.2</td>
+<td>Host: waits out a payment below the floor until a stretch</td>
+<td>partial (L6 budget unit tests on main)</td>
+<td>HH-12 (the economic-floor rows, asserted within 49,999); owed: the owner's ruling on the no-history row's 100,000 (D-hostile2-3, D-norefuse-14), on which HH-12 fails</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-10</td>
+<td>CLAIM-SAFETY 4.3 R-M2</td>
+<td>Host: picks the moment so the claim burns fees</td>
+<td>missing</td>
+<td>HH-12 (burn recorded against its bound)</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-11</td>
+<td>CS-20 to CS-22, CLAIM-SAFETY 6.7 CN-R1, R-H1</td>
+<td>Host: <code>update_fee</code> or <code>update_add_htlc</code> after the ladder, closes with n+1</td>
+<td>missing</td>
+<td>HH-12o (message order, the amount on n+1, defence off)</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-12</td>
+<td>CS-23, CLAIM-SAFETY 1.5</td>
+<td>Host: drives the member to publish its own commitment</td>
+<td>missing</td>
+<td>HH-12 (never its own commitment, in one trigger); owed: one run per trigger of 1.5's table (CS-23) and CS-23b, a small payment with no own route</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-13</td>
+<td>CS-24, CLAIM-SAFETY 6.1 steps 3 to 5, 6.2</td>
+<td>Host-run tower: reads the secret before the seal</td>
+<td>missing</td>
+<td>HH-15c (undecryptable before the trigger); owed: the seal itself, CS-24's first clause</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-14</td>
+<td>CS-23a</td>
+<td>Honest host outage or the member's network: a false tree drop</td>
+<td>missing</td>
+<td>— (not a hostile-host case; owed as a simulator run, CS-23a)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-15</td>
+<td>CLAIM-SAFETY 1.5 RC6-L2</td>
+<td>Host: stalls the handshake, advertises dead addresses</td>
+<td>missing</td>
+<td>— (owed: a drop-grace case with the probe rules)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-16</td>
+<td>CLAIM-SAFETY 1.5 L-1</td>
+<td>Host owning the member's servers: refuses probes so the drop never fires</td>
+<td>partial (HH-10, spec)</td>
+<td>— (HH-13 and HH-10 do not assert the drop; owed with the drop-grace case)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-17</td>
+<td>CLAIM-SAFETY 1.5 RC6-L1</td>
+<td>The network: blocks the host's port</td>
+<td>missing</td>
+<td>— (owed with the drop-grace case)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-18</td>
+<td>CLAIM-SAFETY 9.1 item 6, CS-17</td>
+<td>Host or a server: feeds a low fee estimate</td>
+<td>partial (HH-6, spec)</td>
+<td>HH-13e</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-19</td>
+<td>CLAIM-SAFETY 1.5 RC4-L1</td>
+<td>Host: a spike once own routes open</td>
+<td>missing</td>
+<td>— (needs the own-route rule; owed with HH-12 when it is built)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-20</td>
+<td>CS-18</td>
+<td>Host: publishes a revoked commitment carrying a claim blob</td>
+<td>partial (HH-2, spec; penalty unit tests)</td>
+<td>HH-2 and HH-12; owed: CS-18's run, penalty and ladder both answering, the member's total asserted</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-21</td>
+<td>CLAIM-SAFETY 1.6 R-L2</td>
+<td>Host: holds the whole balance until E</td>
+<td>partial (HH-5, spec)</td>
+<td>HH-7 (no commitment: the payout at E pays everything); owed: a run with a withheld payment held to E (1.6)</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-22</td>
+<td>CLAIM-SAFETY 6.7 (why it cannot deadlock)</td>
+<td>Host: keeps the channel busy so it is never quiet</td>
+<td>missing</td>
+<td>HH-12o (q waits for p); owed: a busy-channel run ending in the fail-back at the release deadline, no money moved</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-23</td>
+<td>CLAIM-SAFETY 5.3</td>
+<td>Anyone: 2020 fee siphoning</td>
+<td>partial (unit <code>test_channel_htlc</code>, CN-12)</td>
+<td>— (unit is the right layer)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-24</td>
+<td>#354 D-claim1-10</td>
+<td>(fail-safe) D = 288 refuses every external receive under C_EXT_MAX; on real factories D = 144 does too until I-2 (c_m 204 under (a): 204 + 26 + 144 = 374 &gt; 288)</td>
+<td>partial (unit <code>test_payment_extpay</code>, the 288 edge)</td>
+<td>HH-16a</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-25</td>
+<td>#354 PM-6, PM-7, PM-10</td>
+<td>Payer: a delta too short for D</td>
+<td>partial (#354 unit <code>test_payment_forward</code>)</td>
+<td>HH-16b</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-26</td>
+<td>#354 I-1</td>
+<td>Routing: payers cannot reach the member</td>
+<td>missing</td>
+<td>— (a measurement on signet, not an attack)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-27</td>
+<td>#354 SG-2</td>
+<td>Host: a ladder on an older commitment, a trimmed payment, a wrong secret or D</td>
+<td>partial (#354 unit <code>sg2_claims</code>)</td>
+<td>HH-12 (refusals)</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-28</td>
+<td>#354 D-claim1-7</td>
+<td>Host: the signer cannot see that a release was journaled</td>
+<td>missing</td>
+<td>— (J-1 owed; no outcome to assert until then)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-29</td>
+<td>CLAIM-FLOOR 1, 2.2</td>
+<td>Host: waits through a long factory life</td>
+<td>missing</td>
+<td>HH-12 (lives up to 30 days); owed: rows for a life of 31 to 90 days, p_min 78,000</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-30</td>
+<td>CLAIM-FLOOR 3.2</td>
+<td>A server or the host: reports fees low to lower the floor</td>
+<td>missing</td>
+<td>HH-13e (L the maximum over sources)</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-31</td>
+<td>CLAIM-FLOOR 3.3</td>
+<td>Servers silent: the fee history lost</td>
+<td>missing</td>
+<td>HH-13e</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-32</td>
+<td>CLAIM-FLOOR 2.2 item 5</td>
+<td>Host: backing voided at release</td>
+<td>missing</td>
+<td>— (owed with the backed floor; #359 R43: re-counted, never refused)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-33</td>
+<td>CLAIM-FLOOR 4</td>
+<td>Host: targets the coinless members</td>
+<td>missing</td>
+<td>— (privacy; owed with the announcement rule)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-34</td>
+<td>CLAIM-FLOOR 5.2</td>
+<td>The market: the floor's stated misses</td>
+<td>missing</td>
+<td>— (a stated residual above the bound, owner-pending: HH-12's floor-miss row fails on it until the owner rules, D-hostile2-3)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-35</td>
+<td>CLAIM-FUTURE 1.3(b)</td>
+<td>Host: closes just before a predicted stretch</td>
+<td>missing</td>
+<td>HH-12</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-36</td>
+<td>CLAIM-FUTURE 1.3(c)</td>
+<td>Host: steals while closing anyway</td>
+<td>partial (HH-5, HH-7f, spec)</td>
+<td>HH-12 and HH-5</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-37</td>
+<td>CLAIM-FUTURE 2.1a, 2.4</td>
+<td>Member: releases the seal but not the fulfil; frames the host</td>
+<td>missing</td>
+<td>HH-14a, HH-14b; owed: the seal sent to the towers without the fulfil (2.1a)</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-38</td>
+<td>CLAIM-FUTURE 2.6</td>
+<td>A helper stops mid-bid; a low-twin occupant</td>
+<td>partial (HH-4, spec)</td>
+<td>HH-15e and HH-4h</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-39</td>
+<td>CLAIM-FUTURE 3.4 items 1 to 8</td>
+<td>Host under B2: omits or shrinks F, withholds rung signatures</td>
+<td>missing</td>
+<td>— (B2 not adopted; owed with it)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-40</td>
+<td>CLAIM-FUTURE 3.4a, 3.8 (i)</td>
+<td>Member: forces the host's close to keep F (option (i))</td>
+<td>missing</td>
+<td>HH-14c</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-41</td>
+<td>CLAIM-FUTURE 3.4a, D-claimfuture-12</td>
+<td>Member with a miner: mines the top rung</td>
+<td>missing</td>
+<td>HH-14d</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-42</td>
+<td>CLAIM-FUTURE 3.6</td>
+<td>Member: inflates the announced floor for a larger F</td>
+<td>missing</td>
+<td>HH-14c (A_max bound, to the sat)</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-43</td>
+<td>#350 6.4a competitor</td>
+<td>Host: a conflicting spend of the payout's input at E</td>
+<td>partial (HH-7, spec; #350 unit)</td>
+<td>HH-7 and HH-4h</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-44</td>
+<td>#350 occupant, RS-3d</td>
+<td>Stranger: an occupant on the payout's P2A below r</td>
+<td>partial (HH-4, spec; #350 regtest m3)</td>
+<td>HH-4h</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-45</td>
+<td>#350 D-350-10</td>
+<td>Occupant owner with a lying server: hides the pin</td>
+<td>missing</td>
+<td>HH-13a (with the held child in the mempool)</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-46</td>
+<td>#350 review B M-e 1</td>
+<td>Occupant: a child sibling eviction will not replace on package fee</td>
+<td>partial (HH-4s, spec)</td>
+<td>HH-4s (a hold at once, Y = 2,776)</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-47</td>
+<td>#350 review B M-e 2</td>
+<td>Occupant: rotates its txid to restart the clock</td>
+<td>missing</td>
+<td>HH-4r</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-48</td>
+<td>#350 RL-1</td>
+<td>Anyone: a stuck conflict at or above r</td>
+<td>missing</td>
+<td>HH-13f</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-49</td>
+<td>#350 D-solo4-3, RS-1</td>
+<td>One server: invents a pin and a 500 sat/vB estimate</td>
+<td>partial (#350 regtest m0)</td>
+<td>HH-13b</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-50</td>
+<td>#350 review A M3, review B M3 and L2, D-350-2</td>
+<td>One server: ends or delays a hold</td>
+<td>missing</td>
+<td>HH-13c</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-51</td>
+<td>#350 D-350-12</td>
+<td>One server: freezes fee help by a false occupant</td>
+<td>missing</td>
+<td>HH-13d</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-52</td>
+<td>#350 malformed reports</td>
+<td>A server: no size, a fee above 21M BTC</td>
+<td>partial (#350 unit)</td>
+<td>— (unit and fuzz are the right layer)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-53</td>
+<td>#350 RS-3h</td>
+<td>Servers: lie about r, or only one answers</td>
+<td>partial (HH-6, spec)</td>
+<td>HH-13e</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-54</td>
+<td>#350 RS-3</td>
+<td>The market: o(r) above the limit</td>
+<td>missing</td>
+<td>HH-4m</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-55</td>
+<td>#350 RS-3e</td>
+<td>Pinner: re-pins after each raise, then drops</td>
+<td>missing</td>
+<td>HH-4e</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-56</td>
+<td>#350 D-350-9</td>
+<td>Anyone: replays the wallet's own child as a conflict</td>
+<td>partial (#350 unit)</td>
+<td>— (unit)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-57</td>
+<td>#350 fix round 1 H</td>
+<td>A compromised local page: a forged preview</td>
+<td>partial (#350 unit)</td>
+<td>— (API, not the host)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-58</td>
+<td>#350 RS-3g</td>
+<td>Pinner: raises the pin above the confirmed amount while held</td>
+<td>missing</td>
+<td>HH-4h</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-59</td>
+<td>#350 RS-3j, D-solo4-8</td>
+<td>Host: its commitment at the channel output</td>
+<td>partial (HH-7, spec; #350 regtest m2)</td>
+<td>HH-7; owed: #350's outcome (b not told: a hold, alerted, no bid; the member gets exactly b)</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-60</td>
+<td>#350 D-350-6</td>
+<td>Restarts: to re-alert, lose a hold or reset H</td>
+<td>partial (#350 unit)</td>
+<td>— (owed: a restart point in HH-4h)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-61</td>
+<td>#350 review A L2, review B L1</td>
+<td>Miner: a reorganisation below the last signing skips a wait</td>
+<td>partial (HH-10, spec)</td>
+<td>— (HH-10's reorganisations are of the funding and the forced commitment; owed: one below the last signing in HH-4h)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-62</td>
+<td>#350 D-350-1</td>
+<td>The market: the package above the cap</td>
+<td>missing</td>
+<td>HH-4m</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-63</td>
+<td>B-28, TOWER-FEE 1.4</td>
+<td>Late host: outbids or pins the payout after E</td>
+<td>partial (HH-7l, spec)</td>
+<td>HH-7l</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-64</td>
+<td>LH-1, D-towerfee-15</td>
+<td>Late host against the member-only late leaf</td>
+<td>missing</td>
+<td>HH-7l (with LH-1)</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-65</td>
+<td>#348 review finding rev348b M-R3, D-towerfee-27</td>
+<td>Member: races a slow host's <code>to_local</code> sweep</td>
+<td>missing</td>
+<td>HH-14e (both branches of the race)</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-66</td>
+<td>D-towerfee-16</td>
+<td>Late host: keeps the spare</td>
+<td>partial (HH-7, spec)</td>
+<td>HH-7 (spare branches)</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-67</td>
+<td>D-towerfee-22, TF-T1b</td>
+<td>Late host against a capped tower</td>
+<td>partial (HH-7l, spec)</td>
+<td>HH-7l; owed: the tower's cap K as a switch of the run (no P6 switch sets it)</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-68</td>
+<td>TOWER-FEE 4, TF-T2</td>
+<td>Pinner: a 1,000-vB TRUC child on the payout</td>
+<td>partial (HH-4, spec)</td>
+<td>HH-4 and HH-4m; owed: TF-T2's exact sizes and rates in the run</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-69</td>
+<td>TOWER-FEE 4</td>
+<td>Pinner: stalls a tree step</td>
+<td>partial (HH-4, spec)</td>
+<td>HH-4m</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-70</td>
+<td>TOWER-FEE 3.4, TF-1</td>
+<td>Anyone: cycles the tower's child</td>
+<td>partial (HH-2c, spec; <code>cycle_regtest.py</code>)</td>
+<td>HH-2c and HH-15e</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-71</td>
+<td>TOWER-FEE 3.3, 8.3</td>
+<td>Anyone: re-sends an older higher child</td>
+<td>missing</td>
+<td>HH-15e (billed 0)</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-72</td>
+<td>TOWER-FEE 3.1</td>
+<td>Thief: the tower's broadcaster</td>
+<td>missing</td>
+<td>— (operations; TF-T12 is the tower's own test)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-73</td>
+<td>TOWER-FEE TF-8</td>
+<td>Thief: the tower's fee coins</td>
+<td>missing</td>
+<td>— (the tower signer's policy test, TF-T7)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-74</td>
+<td>TOWER-FEE 8.3</td>
+<td>Tower: bills wrongly</td>
+<td>missing</td>
+<td>— (billing, TF-T8)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-75</td>
+<td>TOWER-FEE 5.3, TF-5</td>
+<td>Provider: never bumps</td>
+<td>missing</td>
+<td>HH-15e</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-76</td>
+<td>TOWER-FEE 5.4, D-towerfee-19</td>
+<td>The host as the tower</td>
+<td>missing</td>
+<td>HH-15d</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-77</td>
+<td>TOWER-FEE 6.1, 6.3</td>
+<td>Tower: colludes with the host</td>
+<td>partial (T-2, spec)</td>
+<td>HH-15b and HH-15d</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-78</td>
+<td>TOWER-FEE 4, 5.2</td>
+<td>Griefer with a miner: drains the pools</td>
+<td>missing</td>
+<td>— (economic; owed with the pools)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-79</td>
+<td>TOWER-FEE TF-7</td>
+<td>Servers: fake estimates to the tower</td>
+<td>missing</td>
+<td>HH-13e (the wallet's rule); owed: the same lies against the tower's own estimate</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-80</td>
+<td>TOWER-FEE 7.2, TF-14</td>
+<td>Member or host: a blind order naming a host obligation</td>
+<td>missing</td>
+<td>— (owed with blind orders)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-81</td>
+<td>TOWER-FEE 6.2, TF-T5</td>
+<td>Two payers race on one anchor</td>
+<td>missing</td>
+<td>HH-15c</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-82</td>
+<td>TOWER-FEE 1.3, 4</td>
+<td>Host: claim pin, cycle or spike against a tower</td>
+<td>missing</td>
+<td>HH-12 and HH-15c; owed: the tower as the claim's only broadcaster under the stretch, and a fee-paying helper (HH-12 has none)</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-83</td>
+<td>TOWER-FEE TF-17</td>
+<td>The market above the cap</td>
+<td>missing</td>
+<td>HH-4m</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-84</td>
+<td>TOWER-FEE TF-T11</td>
+<td>Relay policy: a 0.1 sat/vB parent at a 5 sat/vB minimum</td>
+<td>partial (<code>pchain_package.py</code>, outside the suite)</td>
+<td>HH-4m; owed: a node with a 5 sat/vB relay minimum (the driver raises the market, not the relay floor)</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-85</td>
+<td>#349 TH-3 at R3, D-b9b-1</td>
+<td>Host: partials for a round the signer cannot hold</td>
+<td>partial (#349 unit, <code>d2_ready_regtest.py</code>)</td>
+<td>— (unit and program test are the right layer)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-86</td>
+<td>#349 TH-3 at start, D-b9b-4</td>
+<td>Stale state: rebinding after a restart</td>
+<td>partial (#349 unit)</td>
+<td>— (unit)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-87</td>
+<td>#349 D-b9b-4 open</td>
+<td>Local journal order: several attempts of one scope</td>
+<td>missing</td>
+<td>— (parked in #349)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-88</td>
+<td>#349 D-b9b-2</td>
+<td>Host: newer terms after the freeze</td>
+<td>partial (#349 unit)</td>
+<td>— (unit)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-89</td>
+<td>#349 TH-4</td>
+<td>Host: binds another member's channel</td>
+<td>partial (#349 unit)</td>
+<td>— (unit)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-90</td>
+<td>#349 A L-3</td>
+<td>A stale hold in process mode</td>
+<td>missing</td>
+<td>— (open in #349)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-91</td>
+<td>main TH-2</td>
+<td>Node: forged terms, proposal or attempt</td>
+<td>partial (<code>test_signer_hold</code> on main)</td>
+<td>— (unit)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-92</td>
+<td>TM T-3</td>
+<td>Tower: never acknowledges</td>
+<td>partial (HH-3, spec)</td>
+<td>HH-15a</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-93</td>
+<td>TM T-2</td>
+<td>Tower: acknowledges and drops</td>
+<td>missing</td>
+<td>HH-15b</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-94</td>
+<td>TM T-4, EXP-12</td>
+<td>Tower: publishes what it holds early</td>
+<td>missing</td>
+<td>HH-15c</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-95</td>
+<td>TM LN-2</td>
+<td>Payer: a payment pending at <code>host_stop_credit</code></td>
+<td>missing</td>
+<td>HH-16c</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-96</td>
+<td>CLAIM-SAFETY 1.3 item 5</td>
+<td>Host with miners: bribes miners to hold the member's HTLC-success on its own commitment until h</td>
+<td>missing</td>
+<td>HH-12 (the member's own commitment never published, CE-3, so the route does not exist); the bribe itself needs a real miner share (rule 8)</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-97</td>
+<td>CLAIM-SAFETY 1.4 (table: the tree but no commitment, or its own commitment pinned)</td>
+<td>Host: publishes the tree but no commitment, or pins its own commitment</td>
+<td>missing</td>
+<td>HH-7 (no commitment: the payout at E); owed: the pinned-commitment run with a released payment</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-98</td>
+<td>CLAIM-SAFETY 6.3</td>
+<td>Tower: acknowledges the claim blob, then drops it or stays silent</td>
+<td>missing</td>
+<td>HH-15f</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-99</td>
+<td>CLAIM-SAFETY 6.4</td>
+<td>Host: a tower under another name</td>
+<td>missing</td>
+<td>HH-15d (the host's own tower refused); the disguised one is a stated residual of the member's choice</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-100</td>
+<td>CLAIM-SAFETY 6.1 step 5, CS-24 third clause</td>
+<td>Tower: dies between its blob acknowledgement and the seal</td>
+<td>missing</td>
+<td>HH-15f</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-101</td>
+<td>CLAIM-SAFETY C2, 9.1 item 8 (one release at a time, counted by payment hash, keysend included)</td>
+<td>Host or payer: parallel releases by one hash, MPP parts or keysend</td>
+<td>missing</td>
+<td>— (owed: a case releasing MPP parts and a keysend under C2; #359 7.3's burst case covers bursts)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-102</td>
+<td>#354 SG-2 (<code>sg2-offered</code>, <code>sg2-role</code>)</td>
+<td>Host: a ladder for a payment it did not offer, or naming none, or in the wrong role</td>
+<td>partial (#354 unit)</td>
+<td>HH-12 (refusals)</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-103</td>
+<td>#354 <code>gz_ch_claim_ladder_ok</code> (CE-4)</td>
+<td>Host: a forged ladder against the holder's whole-ladder check</td>
+<td>partial (#354 unit)</td>
+<td>HH-12 (refusals)</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-104</td>
+<td>#354 PM-10 (SIM-W8)</td>
+<td>A colluding public payer and member: keep a payment open past the node's cancel without D</td>
+<td>partial (#354 unit <code>test_payment_forward</code>)</td>
+<td>HH-16b (the delta carries D); owed: the collusion's outcome, the host's net 0</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-105</td>
+<td>#354 D-claim1-15</td>
+<td>A state co-signed before CE-1: host timeouts with nSequence 1</td>
+<td>missing</td>
+<td>— (no channel predates CE-1 before signet; owed if a release carries channels across versions)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-106</td>
+<td>#354 (broadcasters, CE-4)</td>
+<td>The node's <code>maxfeerate</code>: a top rung above 10,000 sat/vB refused by the member's own broadcaster</td>
+<td>missing</td>
+<td>HH-12 (broadcast with <code>maxfeerate=0</code>); owed: a matrix row with a top rung above 10,000 sat/vB</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-107</td>
+<td>CLAIM-FLOOR 2.4</td>
+<td>Host or market: the floor rises between commit and release</td>
+<td>missing</td>
+<td>— (#359 R40 removes the fail-back; its case is #359 7.3's newcomer-sizes case)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-108</td>
+<td>CLAIM-FLOOR 3.2</td>
+<td>A source reporting high (a denial); every server lying low together</td>
+<td>missing</td>
+<td>HH-13e (one high source only raises the floor); all lying together is a stated residual</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-109</td>
+<td>CLAIM-FLOOR 3.2 item 3</td>
+<td>The member's node pruned past W</td>
+<td>missing</td>
+<td>— (owed: a pruned node in HH-13e, counted as no node)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-110</td>
+<td>CLAIM-FLOOR 6, D-claimfloor-10</td>
+<td>Host: the end-date hold lengthens its window past E</td>
+<td>missing</td>
+<td>— (not modelled in the floor; owed with that measurement)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-111</td>
+<td>CLAIM-FUTURE 2.4 items 1 to 3</td>
+<td>Members and a host: collusion draining the fund, a colluding miner, Sybils</td>
+<td>missing</td>
+<td>HH-14d (the colluding miner); owed: fund draining and Sybils, with the fund</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-112</td>
+<td>CLAIM-FUTURE 2.5</td>
+<td>Host: the fund fires on a revoked commitment</td>
+<td>missing</td>
+<td>— (owed with the fund)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-113</td>
+<td>CLAIM-FUTURE 3.4a</td>
+<td>A miner member: a public broadcast above α ≈ 2.7%</td>
+<td>missing</td>
+<td>HH-14d (the take asserted; above α a stated residual)</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-114</td>
+<td>CLAIM-FUTURE 3.2a</td>
+<td>A restore that lost both copies loses the claim</td>
+<td>missing</td>
+<td>— (owed: HH-1's restore with a claim blob live)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-115</td>
+<td>#350 (package rule)</td>
+<td>Occupant: a report whose package cannot be split is never outbid</td>
+<td>missing</td>
+<td>HH-4s</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-116</td>
+<td>#350 (<code>ra3-outbid-with-or</code>, <code>revb3-outbid-with-or</code>)</td>
+<td>Occupant: once outbid, the held child is pushed again, never a raise</td>
+<td>missing</td>
+<td>HH-13a ("outbid" only as every agreeing server reports; no automatic raise)</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-117</td>
+<td>#350 (rotation, probe E)</td>
+<td>Occupant: gone for one block, back under new txids</td>
+<td>missing</td>
+<td>HH-4r</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-118</td>
+<td>#350 D-350-5</td>
+<td>One server: causes an occupant hold early</td>
+<td>missing</td>
+<td>HH-13c (at most an early alert, no spend)</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-119</td>
+<td>TOWER-FEE 1.4</td>
+<td>Griefing host: bids up to G − ε</td>
+<td>missing</td>
+<td>HH-7l (X just below G: the payout confirms, every bump recorded)</td>
+<td>covered</td>
+</tr>
+<tr>
+<td>GP-120</td>
+<td>TOWER-FEE 1.4</td>
+<td>Host: its pinned commitment package H_8 = 14,404 above the Normal cap</td>
+<td>missing</td>
+<td>— (owed: HH-7l with the host's commitment pinned at H_8)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-121</td>
+<td>TOWER-FEE TF-T13 cases 3 and 4</td>
+<td>Host: a commitment confirmed at E − D_late − 1; a member-signed sweep outside the ladder at L + 1</td>
+<td>missing</td>
+<td>HH-14e (the race at L + 1); owed: case 3, refused by the host engine</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-122</td>
+<td>TOWER-FEE 3.3 item 1</td>
+<td>Tower or market: an overpay after fees fall</td>
+<td>missing</td>
+<td>— (owed: a falling step in HH-15e's schedule)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-123</td>
+<td>TOWER-FEE 3.3 item 3</td>
+<td>Anyone: cycling that exhausts the ladder</td>
+<td>missing</td>
+<td>HH-2c (cycling); owed: a run to the ladder's end</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-124</td>
+<td>TOWER-FEE 9</td>
+<td>Host with a miner: a child sent privately to a miner</td>
+<td>missing</td>
+<td>— (needs a miner outside regtest's single node; a stated residual, rule 8)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-125</td>
+<td>TOWER-FEE 7.1</td>
+<td>Observer: the tower's child links its coins</td>
+<td>missing</td>
+<td>— (privacy; no outcome in sats)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-126</td>
+<td>D-towerfee-11</td>
+<td>Host: its reputation layer reads member-tower data</td>
+<td>missing</td>
+<td>— (separation of services; an operations test)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-127</td>
+<td>D-towerfee-17</td>
+<td>Locked wallet: no own-output bump while locked</td>
+<td>missing</td>
+<td>HH-7l (member locked and coinless: the stated outcome)</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-128</td>
+<td>D-towerfee-26 [CRITICAL]</td>
+<td>Host: the claim of an away member with no coin and no backing</td>
+<td>missing</td>
+<td>HH-12 (coinless rows); #359's default-on backing (its backing case, 7.3)</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-129</td>
+<td>#349 D-b9b-3</td>
+<td>Host: a hold asked only at start</td>
+<td>partial (#349 unit)</td>
+<td>— (unit)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-130</td>
+<td>#349 D-b9b-5</td>
+<td>A port without a hold</td>
+<td>partial (#349 unit)</td>
+<td>— (unit)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-131</td>
+<td>#349 (stand-in hold, MT-54)</td>
+<td>Host: widens a real hold</td>
+<td>partial (#349 unit)</td>
+<td>— (unit: a real hold is never widened)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-132</td>
+<td>CLAIM-SAFETY 1.5 (the drop's cost), 9.1 item 3, revcsa M3</td>
+<td>Member: forces itself out to burn the host's prepaid path fees</td>
+<td>missing</td>
+<td>— (owed: an HH-14 variant asserting the host's cost per forced exit, with the drop through the program)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-133</td>
+<td>CLAIM-FUTURE 3.3, 3.4a</td>
+<td>Member: burns the top rung to destroy the host's F, without a miner (−1,560 to itself)</td>
+<td>missing</td>
+<td>HH-14c (the member's loss up to 1,560 under B2); owed: the host's loss of F per burn, with B2</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-134</td>
+<td>#350 revssb M1</td>
+<td>Anyone: evicts the wallet's children so it re-broadcasts them, bounded by H</td>
+<td>missing</td>
+<td>HH-4e (H never undercut, one child confirms, total fee at most H); owed: the count of re-broadcasts</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-135</td>
+<td>CLAIM-FUTURE 2.4 item 5</td>
+<td>Provider: Proposal A's fund not paid</td>
+<td>missing</td>
+<td>— (owed with the fund, as GP-112)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-136</td>
+<td>TOWER-FEE TF-12, TF-T15</td>
+<td>Sybils: sessions draining the tower's free tier; order spam by a pure griefer</td>
+<td>missing</td>
+<td>— (the tower's own tests, with its quota code)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-137</td>
+<td>TOWER-FEE TF-10, TF-T6</td>
+<td>Tower or observer: a plaintext order for the host's forced-exit step</td>
+<td>missing</td>
+<td>— (owed with the tower's order format)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-138</td>
+<td>CLAIM-SAFETY 1.5 revcsb L-3</td>
+<td>Host: an unusual port, so a member on Wi-Fi alone never drops</td>
+<td>missing</td>
+<td>— (owed: CS-23a's unknown-network run through the program, with GP-15's drop-grace case)</td>
+<td>none</td>
+</tr>
+<tr>
+<td>GP-139</td>
+<td>CLAIM-SAFETY 6.3</td>
+<td>Host-run tower: learns payment sizes, coverage and secrets</td>
+<td>missing</td>
+<td>HH-15c (a blob undecryptable before its trigger); owed: sizes and coverage, a privacy check with no outcome in sats</td>
+<td>partial</td>
+</tr>
+<tr>
+<td>GP-140</td>
+<td>#349 review A L-1, review B L-3</td>
+<td>Host: later tiers still signed after a start-time hold refusal</td>
+<td>missing</td>
+<td>— (#349's stated residual; owed with #349's holds in the program)</td>
+<td>none</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Counts</strong> (checked by <code>tools/check-hostile-cases.py</code>): 140 attacks. Before: 0 existing, 48 partial, 92 missing. Now: 59 covered, 31 partial, 50 none.</p>
+<p>The 50 rows with none: 20 belong at another layer, unit, simulator, API, the tower's own tests, operations or a signet measurement (GP-14, 23, 26, 52, 56, 57, 72 to 74, 85, 86, 88, 89, 91, 125, 126, 129 to 131, 136); GP-124 needs a miner outside regtest's single node (rule 8); 28 wait for a feature, rule or measurement not yet specified, or are #359's to cover (GP-15 to 17, 19, 28, 32, 33, 39, 60, 61, 78, 80, 87, 90, 101, 105, 107, 109, 110, 112, 114, 120, 122, 132, 135, 137, 138, 140); GP-34 is a stated residual above HH-12's bound, the owner's to rule on (D-hostile2-3). Round 0 counted 95 attacks and 69 with a case; the 36 rows added in round 1, the 9 added in round 2 (GP-132 to GP-140, review B's list) and the rows now partial replace those figures. Of the cases, one has code now: HH-12, red until its features land; its oracle passes.</p>
+<h4>5.5 The test map (every case, its state and its earliest milestone)</h4>
+<p>The threat-coverage check (<code>tools/check-hostile-cases.py</code>) reads this table: one row per case of 5.2. <strong>green</strong>: its ctests run and pass; <strong>partial</strong>: some of its asserts run (the ctests named); <strong>red</strong>: written and registered, expected red until the features named (<code>tests/hostile/expected-red.txt</code>); <strong>owed</strong>: written here, no code yet.</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>Case</th>
+<th>State</th>
+<th>ctests</th>
+<th>Earliest milestone</th>
+<th>Turns green with</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>HH-0</td>
+<td>partial</td>
+<td><code>hostile_never_fund</code>, <code>hostile_replace_funding</code>, <code>hostile_fund_late</code></td>
+<td>Slice 1.5</td>
+<td>P6c and P6e in the suite with sat and txid asserts</td>
+</tr>
+<tr>
+<td>HH-1</td>
+<td>owed</td>
+<td></td>
+<td>Slice 1.5 (keys); before balances (penalties)</td>
+<td>P6h; option C's independent copy</td>
+</tr>
+<tr>
+<td>HH-2</td>
+<td>owed</td>
+<td></td>
+<td>before balances</td>
+<td><code>channel.md</code> penalties through the program; P6i</td>
+</tr>
+<tr>
+<td>HH-3</td>
+<td>partial</td>
+<td><code>hostile_withhold_tier</code>, <code>hostile_withhold_complete</code></td>
+<td>Slice 1.5 (rounds); before balances (channels, towers)</td>
+<td>P6k; towers (HH-15a)</td>
+</tr>
+<tr>
+<td>HH-4</td>
+<td>owed</td>
+<td></td>
+<td>before balances (regtest); before mainnet</td>
+<td>#350 wired to the exit engine; the pin script; the fee-market driver (on this branch)</td>
+</tr>
+<tr>
+<td>HH-5</td>
+<td>owed</td>
+<td></td>
+<td>before balances</td>
+<td>P6l</td>
+</tr>
+<tr>
+<td>HH-6</td>
+<td>owed</td>
+<td></td>
+<td>Slice 1.5 (tree); before mainnet (estimates)</td>
+<td>P6m</td>
+</tr>
+<tr>
+<td>HH-7</td>
+<td>owed</td>
+<td></td>
+<td>before balances</td>
+<td>design-2 payouts through the program; P6n; LH-1 for HH-7l's second half</td>
+</tr>
+<tr>
+<td>HH-8</td>
+<td>owed</td>
+<td></td>
+<td>Slice 1.5</td>
+<td>P6o</td>
+</tr>
+<tr>
+<td>HH-9</td>
+<td>owed</td>
+<td></td>
+<td>before Slice 2</td>
+<td>the INTERIM gate (SR 12)</td>
+</tr>
+<tr>
+<td>HH-10</td>
+<td>partial</td>
+<td><code>hostile_reorg_unburied</code>, <code>hostile_reorg_buried</code></td>
+<td>before balances</td>
+<td>the stale-view stub, a revoked commitment, a second broadcast route</td>
+</tr>
+<tr>
+<td>HH-11</td>
+<td>owed</td>
+<td></td>
+<td>before balances</td>
+<td>P6p</td>
+</tr>
+<tr>
+<td>HH-12</td>
+<td>red</td>
+<td><code>hostile_hh12_withheld_fulfil</code>, <code>hostile_claim_oracle</code>, <code>hostile_feemarket</code></td>
+<td>before balances</td>
+<td>F1 #354 (CE-1, CE-4, SG-1, SG-2), F2 CE-3, F3 the ladder broadcaster (T-2, T-3), F4 p_min and E_rel (CE-5; CLAIM-FLOOR 2.2; #359 2.4), F5 P6q; each probed by its spec ids; outcomes per #359 at <code>53a2114c</code> (no refusals, the stall rule unchanged since <code>31367917</code>); its effective ctest registration pinned by <code>tests/hostile/ctest-manifest.json</code>, ran-marker read by the check, run again outside ctest in CI; rows 9 and 10 owner-pending (D-hostile2-3, D-norefuse-14)</td>
+</tr>
+<tr>
+<td>HH-13</td>
+<td>owed</td>
+<td></td>
+<td>before balances</td>
+<td>#350 in the exit engine through the program; <code>Shim.invent</code>, <code>Shim.estimate</code></td>
+</tr>
+<tr>
+<td>HH-14</td>
+<td>owed</td>
+<td></td>
+<td>before balances</td>
+<td>the channel engine through the program; P6r, P6s, P6t; LH-1 for HH-14e</td>
+</tr>
+<tr>
+<td>HH-15</td>
+<td>owed</td>
+<td></td>
+<td>before balances</td>
+<td>the tower spec and code; P6u, P6v, P6w; the claim blob and seal (HH-15f)</td>
+</tr>
+<tr>
+<td>HH-16</td>
+<td>partial</td>
+<td><code>test_payment_extpay</code>, <code>test_payment_forward</code></td>
+<td>before balances</td>
+<td>Slice 5's external payments through the program; P6x</td>
+</tr>
+</tbody>
+</table></div></div></details>
 <details id="c17-6-the-unknowns-as-experiments"><summary>6. The unknowns, as experiments</summary><div class="body"><div class="tw"><table>
 <thead>
 <tr>
@@ -11841,7 +13279,20 @@ payouts at E: the distribution (253 vB: 100,380 / 100,379 / 100,379 / 100,379);
 <p><code>[OPTIONS] Replacement cycling (B-29, HO-15) — designer silent — options: rebroadcast every block; a cltv_expiry_delta margin above the cycling window; per-member in-flight cap; a tower as second broadcaster — choice: all four, sized by HH-2c on regtest — revisit if HH-2c shows the margin is too large for routing.</code></p>
 <p><code>[DEVIATION] Superseded payouts (B-30) — owner rec 2a: a channel's size may change after setup if the payouts above it are re-signed, or the member holds a reserve; but every old version stays valid from E, and after growth an old one pays the member less than its own balance — options: (a) one payout version per shared output, the member refusing any re-sign (no resize under design 2 in the first milestone); (b) keep the member's balance at or below the smallest capacity across every valid version; (c) poison or revoke old versions — choice: (a) in the first milestone, which is fail-closed: there is only one version, so none can pay less (the first milestone sells no receiving room, so nothing needs a resize); (b) or (c) is for 1.0's receiving-room phase — revisit when that phase specifies resizing, or if the owner wants rec 2a's re-sign in the first milestone.</code></p>
 <p><code>[UNCLEAR] Tower triggers on "certain conditions" (T-4) — owner 2026-12-06 wording; no specification — options: penalties only; penalties and payouts; any pre-signed transaction — choice: penalties only until EXP-12 shows another trigger is harmless when fired early (fail closed) — revisit after EXP-12.</code></p>
-<p><code>[UNCLEAR] The held set after an old host-held backup (B-13) — option C covers penalty data only — options: extend the independent copy to every signed tree and payout; accept — choice: extend, subject to EXP-11 — revisit if the held set does not fit a tower blob.</code></p></div></details>
+<p><code>[UNCLEAR] The held set after an old host-held backup (B-13) — option C covers penalty data only — options: extend the independent copy to every signed tree and payout; accept — choice: extend, subject to EXP-11 — revisit if the held set does not fit a tower blob.</code></p>
+<p>Added 2026-12-21 (job hostile-2, section 5's extension):</p>
+<p><code>[OPTIONS] D-hostile2-1 How an expected-red case is kept honest — rule 7 asks for red, listed cases — options: ctest WILL_FAIL (passes on any failure, a crash included); a skip code (looks like an environment gap); a pass expression on an "EXPECTED-RED HH-n: &lt;missing&gt;" line plus a list file and a coverage check — choice: the pass expression, so a crash, a wrong reason or an unexpected pass all fail, and the flip to green is forced in the feature's own PR (the hostile-first rule) — revisit if the coordinator wants red cases to show as failures in ctest's summary.</code></p>
+<p><code>[OPTIONS] D-hostile2-2 How the fee-market driver makes a market — options: blocks assembled by the driver (generateblock with chosen transactions); prioritisetransaction; Bitcoin Core's own template over compressed blocks (-blockmaxweight=40000) kept full with the driver's own transactions at the rate — choice: Core's template, so the claims under test are selected by the real mining code (packages, TRUC, sibling eviction), at a small block size so a 72-block stretch needs about 1,700 filler transactions rather than hundreds of thousands — revisit if a case needs a mempool larger than the default 300 MB to evict (a smaller -maxmempool then).</code></p>
+<p><code>[CRITICAL] D-hostile2-3 A payment lost in a stretch, against the owner's bounds — CLAIM-FLOOR 5.2 and CLAIM-FUTURE 0 and 1.2 say a protected payment can be "lost whole, whatever its size" in a stretch above its top rate; #359 (at 53a2114c; 31367917 before its rounds 3 and 4, which changed only the worst-case figures) adds the economic floor, one released payment below p_min per channel and incident, and discloses several figures for it (49,999 as stated to the owner for A9 and under D-norefuse-14 (b); p_min − 1 under (a), up to 149,999 with no fee history; in the floor's miss under every option, a payment below 330 + 152 × L for a stretch at L, at most 141,993 since 2017, 200,000 only above 1,313 sat/vB); D-norefuse-14 is open; HH-7f asserts "the member's loss is at most UNPROTECTED_MAX", an owner-approved bound (option C) — options: (1) assert UNPROTECTED_MAX in HH-12 too; (2) assert the strictest figure the no-refusals decision discloses, 49,999 per channel and incident, and fail every row above it until the owner rules; (3) record the losses the documents predict as passes (round 1's choice, rejected by both re-checks: it loosened a bound) — choice (tentative, round 2): (2), and nothing is loosened: HH-7f's text is restored as written, with only a pointer here; HH-12 asserts 49,999, so its floor-miss row (50,000) and its no-history row (100,000, D-norefuse-14 (a)) fail once the steps are written and print OWNER-PENDING today; the 2,220 and 30,000 rows pass under 49,999 but lose more than HH-7f's UNPROTECTED_MAX, which this choice does not settle; GP-9 is partial and GP-34 none. (1) was not taken because the owner's no-refusals decision (A9) accepted one payment above 10,000 per incident; whether that also overrides HH-7f's locked-member bound is the owner's — revisit: the owner rules on HH-7f against A9, on the floor's miss, and on D-norefuse-14; HH-12 then asserts the ruled figure, never a looser one without that ruling.</code></p>
+<p><code>[UNCLEAR] D-hostile2-4 HH-12's market model — the documents do not say how the host's HTLC-timeout competes once valid — options: the timeout wins the first block it is valid (the host pays above the market); the timeout competes on rate with the top rung — choice: the first, the conservative one for the member: a claim counts only if it confirms strictly before cc + D — revisit if the regtest run shows a rung winning block cc + D against the timeout.</code></p>
+<p><code>[OPTIONS] D-hostile2-5 Chain-server lies — options: switches in the program; run-time controls of the Esplora look-alike — choice: look-alike controls (Shim.hide and Shim.lie exist; Shim.invent and Shim.estimate added with HH-13), so the program under test is the release code path; consistent with rule 2 (what any server can do, the harness does) — revisit if a lie needs protocol-level timing the look-alike cannot give.</code></p>
+<p><code>[OPTIONS] D-hostile2-6 New switch names — rule 1 continues the P6 series — options: per-case names; P6q onward — choice: P6q to P6x (P6h to P6p are taken by HH-1 to HH-11), checked unused on main and every open branch on 2026-12-21; member and tower switches live in the test build of those programs — revisit if a switch is split.</code></p>
+<p><code>[OPTIONS] D-hostile2-8 How the expected-red case finds its features — options: a fixed red line (cannot pass unexpectedly); probes of code names (round 1: F2 to F4 under names no specification defines, so a feature built under another name left HH-12 red for ever); probes of the behaviour's spec ids (the build piece of CLAIM-SAFETY 9.7 cited in the sources, or its acceptance test CS-n cited where tests are registered), plus a fail when HH-12's own switch P6q is built while anything is missing, and (round 3, re-check 2 R2-M2) a fail when F1 to F4 are all found whether or not P6q is, so the behaviours, not the switch name, force the flip; running the program to observe each behaviour (impossible before F5, the channel through the program) — choice (round 2): the spec ids, with #354's real names kept as alternatives for F1; ENGINEERING-CHECKLIST 41 makes a piece's PR cite its ids; longer ids (TF-T2, CS-11a) do not count; on #354's branch the probe finds F1 alone. The residual: a piece that cites neither id leaves the case red; review catches that. F5's channel half has no spec id of its own yet, so it is not probed; the F1-to-F4 fail makes the PR that lands the last of them build P6q and the channel steps — revisit when F5 exists: then observe the behaviours on regtest instead.</code></p>
+<p><code>[OPTIONS] D-hostile2-9 The fee-market driver's last-gap filler — options: a 93-vB P2WPKH spend (leaves up to 92 vB to anything, a lone anchor spend included); a 65-vB keyless-anchor (P2A) spend paying the step's own rate, coins prepared per step, the big fillers 0.1 sat/vB above the rate so the small ones fill last — choice: the P2A filler, so the gap is below the smallest standard transaction; its coins are keyless, so the driver needs a regtest node of its own (the cases give it one) — revisit if a case shares the driver's node with a party that spends anchors.</code></p>
+<p><code>[DEVIATION] D-hostile2-10 HH-12's outcomes follow #359 before #359 merges — the owner decided "no refusals of incoming payments" on 2026-12-21; #359 (design, open) states the rule and lists HH-12's changed rows — options: keep the refusal rows until #359 merges; follow #359 now — choice: follow #359 now, as the coordinator asked: no refusal row, C2's wait and the economic floor, backing default-on named; HH-17 stays #359's — revisit if the owner changes #359.</code></p>
+<p><code>[OPTIONS] D-hostile2-11 How a red case is protected from a silencing property — a one-line ctest property (a second PASS_REGULAR_EXPRESSION, WILL_FAIL, DISABLED, SKIP_REGULAR_EXPRESSION) turned HH-12's unexpected pass into a pass while the coverage check still passed (re-check 1) — options: check the CMake source text; move the expectation into the case (the case prints its own verdict and ctest passes on exit code); check the properties CMake writes for ctest (CTestTestfile.cmake) — choice: the source text (every set_tests_properties and set_property(TEST), names through foreach variables expanded, unresolved variables matched as patterns) and, with --build, the build's CTestTestfile.cmake, which holds the final properties ctest obeys: exactly one pass expression equal to the EXPECTED-RED line, labels exactly hostile;expected-red, no other property but TIMEOUT; this check's own ctest must pass --build. Moving the expectation into the case was not taken: ctest's own WILL_FAIL or DISABLED would still invert or drop it Round 3 (re-check 2, R2-M1 and M-R4: a swapped binary or source root, an echo command and a CTestCustom ignore list each silenced HH-12 with the check green): the red ctest's command is fixed token for token, in the sources and in the build (this tree, this build, the configured Python); no CTestCustom file,</code>CTEST_CUSTOM_<code>setting,</code>TEST_INCLUDE_FILES<code>or</code>include()<code>in the build, and no workflow ctest run excluding a red ctest or fixtures; the case itself refuses another binary than the test build or another tree; and it writes a ran-marker the check recomputes and deletes, with the check requiring the red ctest as a fixture so ctest always runs the case first. Options for the ran proof were a marker the check reads (taken), comparing ctest's own log (not available to a running test), or folding the check into the case (an ignore list would then drop both) — revisit if CMake adds a property or a file that can silence a test.</code></p>
+<p><code>[OPTIONS] D-hostile2-13 Silencing closed by the effective configuration and a manifest, not route by route — re-check 3 (R3-M1, M-R5) silenced HH-12 together with the check itself (one</code>WILL_FAIL<code>line on both,</code>LABELS slow<code>on the check, a CTestCustom list naming both, both registrations behind an</code>if()<code>, a variable</code>-E<code>in CI); each earlier round had closed routes by name — options: keep adding routes to the source and</code>CTestTestfile.cmake<code>scans; read ctest's own effective configuration (</code>ctest --show-only=json-v1<code>) and compare every hostile ctest with a checked-in manifest, run the check outside ctest as a CI step that runs the red case itself, and require that step; fold the check into the red case — choice: the manifest and the step (the round-3 scans are kept as a second layer). The manifest holds every in-scope ctest's normalized command and properties (</code>${SOURCE}<code>,</code>${BUILD}<code>,</code>${PYTHON}<code>; labels sorted; the</code>DEPENDS<code>ctest derives from fixtures dropped only when it is exactly that); its own rules (no</code>WILL_FAIL<code>,</code>DISABLED<code>, skip or fail expression; skip code 77 only on green node cases; a pass expression only on a listed red case, exactly its line; fixed red and check entries; a red case's ctest neither red nor named by a green row refused) stop a silencing edit being blessed into it. A property CMake writes that json-v1 does not show is refused, so nothing escapes the comparison. Residual: deleting the CI step, the ctest and the check's requirement of the step together is a deliberate edit of</code>ci.yml<code>,</code>program/CMakeLists.txt<code>and</code>tools/check-hostile-cases.py<code>that no test can refuse; making "build (OFF)" and "build (ON)" required checks (they are) and CODEOWNERS on those files is the remaining guard — revisit if the owner wants a separate required job, or if ctest's json-v1 format changes between the CMake versions CI uses.</code></p>
+<p><code>[UNCLEAR] D-hostile2-7 What "existing" means in the gap table — options: any test of the defence; an HH ctest asserting the outcome — choice: an HH ctest only; unit tests and non-hostile regtests count as partial, so the table shows what the suite itself proves (0 existing on main at 360ee16) — revisit if the coordinator wants unit-proven defences counted as covered.</code></p></div></details>
 <details id="c17-8-what-this-changes-elsewhere"><summary>8. What this changes elsewhere</summary><div class="body"><p>Besides this document, the PR changes one line in TM and the handbook chapter list (with the rebuilt handbook); the December docs plan edits no older document. Each "owe" in section 4 becomes a work item in the slice its deadline names, and the coordinator records the decisions of section 7. These documents on <code>main</code> contradict owner decisions or this model and need a change in their own reviewed PRs:</p>
 <div class="tw"><table>
 <thead>
@@ -12155,6 +13606,21 @@ payouts at E: the distribution (253 vB: 100,380 / 100,379 / 100,379 / 100,379);
 <p><strong>Fee and deadline code is tested against the attack.</strong> Any change to bumping, deadlines or claim caps runs the regtest cycling attacker (<code>spec/exit.md</code> 11.4, CYC-1 to CYC-6b) in an empty mempool at the 0.1 sat/vB floor, where the attack is cheapest, and asserts amounts: who paid what, and whether the stake was taken.</p>
 </li>
 </ol></div></details>
+<details id="c18-added-with-the-hostile-first-rule-owner-"><summary>Added with the hostile-first rule (owner, 2026-12-21)</summary><div class="body"><p>The hostile-host suite is <code>docs/design-2026-12/THREAT-MODEL-2.md</code> section 5 (<code>tests/hostile/</code>); the rule is recorded in full in <code>docs/TESTING.md</code>, "The hostile-first rule". The owner's points are the cases in the feature's own pull request with its normal reviewers, a cheap check per pull request, heavy work nightly and one gap-hunt review per milestone; what is marked <em>(derived)</em> is this suite's reading of them.</p>
+<ol>
+<li>
+<p><strong>Adversarial tests are built as we go, in the feature's own pull request</strong>, and reviewed by that pull request's normal reviewers; there is no separate review lane for the suite. <em>(Derived:)</em> a feature that closes a threat merges only with its HH case flipped from red to green in the same pull request: the case's steps written, its line removed from <code>tests/hostile/expected-red.txt</code>, its <code>EXPECTED-RED</code> pass expression removed, and its row of THREAT-MODEL-2 5.5 set to green. <em>(Derived:)</em> a new attack found in review gets a case (red if its defence is not built) before the fix.</p>
+</li>
+<li>
+<p><strong>Cheap checks run on every pull request, expensive ones nightly.</strong> The threat-coverage check (<code>tools/check-hostile-cases.py</code>, ctest <code>hostile_cases_listed</code>) and the expected-red cases run per pull request (every targeted pattern, <code>tools/ci-changes.py</code>); the short hostile cases that need a node are selected there but skip without one, and run in the deep checks; the random adversary, long seeds, long fee stretches (<code>tests/hostile/feemarket.py</code>) and assumption checks run nightly. <em>(Derived:)</em> the nightly ones never block a pull request.</p>
+</li>
+<li>
+<p><strong>One gap-hunt review per milestone</strong> (<em>(derived)</em> balances, the signet run, mainnet, and the end of 1.0): an independent reviewer reads the threat model, the suite and the code, looking only for attacks with no case. Its findings become cases, red until their defence lands.</p>
+</li>
+<li>
+<p><em>(Derived, 2026-12-21:)</em> <strong>A pull request that builds a piece of a design's build list cites its id</strong> (for example CLAIM-SAFETY 9.7's CE-3, SG-1 or T-2) in the code that implements it, and the piece's acceptance test id (CS-n) where that test is registered. An expected-red hostile case finds its features by these ids, whatever the code is called (THREAT-MODEL-2 5.1 rule 7): the pull request that lands the last of them turns the case into a failure, and must build its switch and write its steps; a piece that cites neither leaves its case red for ever. Every hostile ctest's effective registration (command and every property, as <code>ctest --show-only=json-v1</code> gives it) is pinned by <code>tests/hostile/ctest-manifest.json</code>; the coverage check refuses any difference, any inverted, disabled or output-skipped hostile ctest, and any ignore list, and CI runs it outside ctest too. A pull request that changes a hostile ctest's registration updates the manifest in the same pull request, within the manifest's own rules.</p>
+</li>
+</ol></div></details>
 </section>
 <section class="chapter" id="c19"><h2>Testing</h2><p class="desc">What runs today and where; then the plan, each item with its milestone.</p><p class="file">Testing · <code>docs/TESTING.md</code></p>
 <div class="intro"><p>How Gazpacho is shown to work. Two parts, kept apart on purpose:</p>
@@ -12273,6 +13739,74 @@ payouts at E: the distribution (253 vB: 100,380 / 100,379 / 100,379 / 100,379);
 </table></div>
 <p><strong>The simulator checks four invariants</strong> after every step (<code>sim/sim.h</code>): nothing is sent before it is saved; storage keeps what it stored; a confirmation from before a crash releases nothing; the same seed gives the same run. It runs a placeholder node and a test node. <strong>No factory can be simulated yet</strong>, because no engine is merged.</p>
 <p><strong>A gate.</strong> Branch protection on <code>main</code> requires all 11 jobs on a branch up to date with <code>main</code>, for administrators too. A pull request with merge conflicts gets no run at all (PR 9 today), so it cannot merge until it is rebased.</p>
+<h4>The hostile-host suite and the hostile-first rule</h4>
+<p>Added 2026-12-21. The suite is specified in <code>docs/design-2026-12/THREAT-MODEL-2.md</code> section 5 (cases HH-0 to HH-16, the gap table 5.4, the test map 5.5) and lives in <code>tests/hostile/</code>. Each case plays a host, member, tower or chain server doing every wrong thing within its power on regtest, and asserts the honest party's exact outcome from the chain alone (<code>oracle.py</code>): txids, sats to each script, heights, states.</p>
+<p><strong>The hostile-first rule</strong> (owner, 2026-12-21; also <code>docs/ENGINEERING-CHECKLIST.md</code> 38 to 40). The owner's five points: cases built inside the feature's pull request; reviewed by its normal reviewers; a cheap check on every pull request; heavy work nightly; one gap-hunt review per milestone. What is marked <em>(derived)</em> below is this suite's reading of them, not the owner's words (D-hostile2-1, D-hostile2-8):
+- Adversarial tests are built <strong>as we go, inside the feature's own pull request</strong>, and reviewed by that pull request's normal reviewers. There is no separate review lane for the suite.
+- <em>(derived)</em> <strong>A feature merges only with its HH case flipped from red to green in the same pull request.</strong> Until then the case is <em>expected red</em>: a ctest labelled <code>hostile;expected-red</code>, listed in <code>tests/hostile/expected-red.txt</code> with the features that turn it green. It probes for each of them by the behaviour the specification defines, not by a code name (the feature's build piece, such as CLAIM-SAFETY 9.7's CE-3, cited in the sources; or that piece's acceptance test, such as CS-23, cited where a test is registered; or the case's switch in the test build), prints <code>EXPECTED-RED HH-n: &lt;what is missing&gt;</code> naming only what it did not find, and passes ctest only on that line (<code>PASS_REGULAR_EXPRESSION</code>). It fails once every feature it probes by spec id is found (whether or not its own switch is built), when its own switch is built while one is missing, when it is given another binary than the test build or another source tree, or when its oracle does not give its expected outcomes. A crash, a wrong reason or an unexpected pass fails it. What forces the flip is the last spec-id feature landing in a pull request that cites its piece or test id (<code>docs/ENGINEERING-CHECKLIST.md</code> 41); one that cites neither leaves the case red, which its review must catch. Nothing may silence a red case, or the check: the coverage check compares ctest's own effective configuration (<code>ctest --show-only=json-v1</code>, the whole build) of every hostile ctest with the checked-in manifest <code>tests/hostile/ctest-manifest.json</code> and fails on any difference in the set of tests, a command or any property; the manifest's own rules refuse an inverted (<code>WILL_FAIL</code>), disabled or output-skipped hostile ctest, a pass expression on anything but a listed red case's <code>EXPECTED-RED</code> line, and any other command or property set for a red case or the check. CI runs the check outside ctest too, as a plain step in every per-PR build job (the check requires the step), and that step runs each red case's command itself. The red case checks its own registration against the manifest before it runs, and writes a ran-marker it reads back; the check's ctest requires the case as a fixture, recomputes the marker and deletes it, so a case that was not run, ran something else or was inverted fails CI.
+- <strong>Cheap checks per pull request:</strong> the threat-coverage check <code>tools/check-hostile-cases.py</code> (ctest <code>hostile_cases_listed</code>: every case of 5.2 has a row in 5.5, green rows name registered ctests, red rows are listed and pass only on their <code>EXPECTED-RED</code> line with no property that could silence them, the gap table 5.4 names only defined cases and its counts add up; with <code>--build</code> it compares the effective configuration with <code>tests/hostile/ctest-manifest.json</code>; it feeds itself 107 faults (61 in the sources and the manifest, 16 in the build's files, 22 read back by the real ctest, 1 outside ctest, 1 to the case's own registration check, 6 to the ran-marker), each of which must be refused; and it runs again outside ctest as a CI step, with setup-python's interpreter by absolute path, which runs the red cases itself), the expected-red cases and HH-12's oracle: every targeted pull request's ctest pattern names them (<code>tools/ci-changes.py</code>), and a change to <code>tests/hostile/</code> or THREAT-MODEL-2 is never documents only. An area that runs the program also selects the short hostile cases; the per-PR job has no Bitcoin Core, so those that need a node skip there (exit 77) and run in the deep checks. <strong>Expensive checks nightly</strong> (<code>ctest -L hostile</code> in the deep checks): the random adversary, long seeds, long fee stretches, assumption checks. They never block a pull request.
+- <strong>One gap-hunt review</strong> per milestone (<em>(derived)</em> the milestones read as balances, the signet run, mainnet, and the end of 1.0): an independent reviewer reads the threat model, the suite and the code, looking only for attacks with no case.</p>
+<div class="tw"><table>
+<thead>
+<tr>
+<th>ctest</th>
+<th>What it checks</th>
+<th>Needs a node</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>hostile_never_fund</code>, <code>hostile_replace_funding</code>, <code>hostile_fund_late</code></td>
+<td>HH-0: the host never funds, replaces its funding, funds late</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>hostile_withhold_tier</code>, <code>hostile_withhold_complete</code></td>
+<td>HH-3: the host withholds the round's results</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>hostile_crash</code> (label <code>slow</code>)</td>
+<td>the host killed at each step of the round</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>hostile_reorg_unburied</code>, <code>hostile_reorg_buried</code></td>
+<td>C-8, C-9: the funding reorganised out</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>hostile_feemarket</code></td>
+<td>the regtest fee-market driver (<code>tests/hostile/feemarket.py</code>): a schedule of <code>BLOCKS@RATE</code> steps in compressed blocks, made with the driver's own regtest wallet; in every step probes under the rate (a 65-vB anchor spend among them) are held out of every block, one above it taken at once, every block full to within 65 vB; a node without compressed blocks is refused</td>
+<td>yes</td>
+</tr>
+<tr>
+<td><code>hostile_claim_oracle</code></td>
+<td>HH-12's independent oracle: the claim ladder and the case's outcomes per payment size against the floor (no refusals and the stall rule, #359 at <code>53a2114c</code>), checked against PR #354's numbers; the bound of 49,999 per channel and incident, with the rows that break it owner-pending (D-hostile2-3, D-norefuse-14); the other direction under #354's <code>ce1-seq</code> and <code>ce1-range</code>; HH-12o's message-order check, failing on its defence-off capture; the expected-red case's feature probes on throwaway trees</td>
+<td>no</td>
+</tr>
+<tr>
+<td><code>hostile_hh12_withheld_fulfil</code> (label <code>expected-red</code>)</td>
+<td>HH-12, the withheld fulfil: red until window D, the ladder, the hold, the broadcaster, the floor and P6q are found (probed); fails once window D to the floor are all found, P6q or not; checks its binary and tree, runs its oracle and writes the ran-marker the coverage check reads</td>
+<td>no (yes once green)</td>
+</tr>
+<tr>
+<td><code>hostile_cases_listed</code></td>
+<td>the threat-coverage check, with the build's registrations (<code>--build</code>) and each red case's ran-marker; requires the red cases as fixtures</td>
+<td>no</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>The fee-market driver.</strong> <code>feemarket.py</code> is a module for the cases (<code>FeeMarket(node).prepare(schedule)</code>, then <code>run(schedule, before_block=...)</code>, one report per block) and a program (<code>feemarket.py drive --datadir D --rpcport P --schedule 72@20</code>). It runs on regtest only: every call checks that the node's chain is regtest, and every coin it spends comes from regtest blocks it mined or a regtest wallet the case names. Its small fillers are keyless-anchor coins, so it needs a regtest node of its own. Start the node with <code>feemarket.NODE_ARGS</code> (<code>-blockmaxweight=40000 -blockreservedweight=8000</code>, 8,000 vB of transactions a block), so a block is filled with a few dozen transactions rather than thousands.</p>
+<h4>CI changes: the commit status <code>ci-change-reviewed</code></h4>
+<p>Added 2026-12-21 (review B of #358, M-R6; bound to the commit in round 7, after M-R7, M-R8, R6-M1 and R6-M2). Any pull request can rewrite the CI it is tested by: one edit to the build action wrote a CTestCustom file and put a fake <code>python3</code> on <code>PATH</code>, and HH-12 went silent with CI green. No check in the tree can refuse that, since the change edits the check's surroundings, so the guard is a human read, made required and bound to the exact commit that was read:
+- <strong>What is guarded:</strong> everything under <code>.github/</code> (workflows, the build action, <code>CODEOWNERS</code>), any <code>CTestCustom*</code> file, the hostile manifest <code>tests/hostile/ctest-manifest.json</code>, <code>tests/hostile/expected-red.txt</code>, <code>tests/hostile/hh_claim.py</code>, the coverage check <code>tools/check-hostile-cases.py</code>, and the check itself (<code>tools/check-ci-change-label.py</code> and its test). A rename counts by both names.
+- <strong>The check:</strong> a step of the required job <code>no addresses or local paths</code> (<code>ci.yml</code>; it runs on every pull request, documents-only included, and in the merge queue) fails when the pull request changes a guarded path, unless the pull request's <strong>current head commit</strong> carries the commit status <code>ci-change-reviewed</code> with state <code>success</code>. Statuses belong to one commit (SHA), so an approval never carries over to another commit: a later push, a fast-forward to a child of the approved commit, or a force-push to any other commit needs a new approval of that commit. A head that is exactly an approved commit passes, however it got there, since its content is what was read. The latest status of the context on the commit decides, so a later <code>failure</code> (or <code>error</code>, <code>pending</code>) withdraws the approval. A status set by a bot (for example a workflow's own token, <code>github-actions[bot]</code>) does not count. The run must test the pull request's current head; a run of an older head is refused and the head's own run decides. There is no time rule. In the merge queue it checks the head commit of every pull request of the group, and each guarded file of the group's diff must come from an approved one. A failed or truncated lookup fails closed. Its test (<code>tests/tools/test_check_ci_change_label.py</code>, ctest <code>ci_change_label</code>) covers a status on an older commit (refused), on the current head (allowed), a fast-forward after the approval (refused), a force-push back to the parent and forth to the unreviewed child (refused), withdrawal, a bot's status, a stale run, and pull request and merge group events against a stand-in API that keeps statuses per commit.
+- <strong>The procedure.</strong> Both reviewers check the CI change itself for tampering, at one named head commit: that no step, action, environment (<code>GITHUB_PATH</code>, <code>GITHUB_ENV</code>, <code>env:</code>, <code>defaults:</code>), ctest filter or ignore list drops or fakes a test or a check, and that the guarded hostile files still hold what they held. Each review names that commit's full SHA. When both have passed <strong>that same SHA</strong>, and it is still the pull request's head, the coordinator, never the pull request's author, sets:</p>
+<pre><code>  gh api repos/:owner/:repo/statuses/&lt;sha&gt; -f state=success -f context=ci-change-reviewed
+</code></pre>
+<p><code>ci-status.yml</code> (which runs from <code>main</code>) then re-runs <code>no addresses or local paths</code> in the pull request's newest run of that commit; for a fork's pull request a maintainer re-runs the job by hand. After any push, the new head has no status: the reviewers read the new head and the coordinator sets the status on it. To withdraw an approval, set <code>-f state=failure</code> on the same commit. The label <code>ci-change-reviewed</code> is no longer read; it may stay as a marker for people.
+- <strong>What it does not do:</strong> it guards the approval, not the content; the reviewers' read is the guard. Anyone with write access can set a status, and here the author and the coordinator share one account, so the check cannot tell who set it beyond refusing bots. A pull request runs the <code>ci.yml</code> of its own merge commit, so a pull request that deletes or weakens this step is not refused by it: that edit is under <code>.github/</code>, and only the reviewers' read of every <code>.github/</code> change catches it. <code>.github/CODEOWNERS</code> names the owner for every guarded path, but main does not require a code owner's review. Making that review required, or running this check as a ruleset-required workflow taken from <code>main</code> (which a pull request cannot edit), is the owner's setting (D-hostile2-14).</p>
 <h4>Mutant lists: the conventions the CI check holds</h4>
 <p>Every mutation runner reads its list (for example <code>tests/node/mutants.txt</code>, then <code>tests/node/mutants.d/*.txt</code>). The job <code>mutant lists apply</code> (<code>tools/check-mutant-lists.py</code>, about a second, nothing built) holds these conventions on every pull request and in the merge queue (<code>docs/notes/ci.md</code>, "mutant lists apply"; <code>CONTRIBUTING.md</code>, "Mutant lists"):</p>
 <ul>
