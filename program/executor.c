@@ -275,6 +275,7 @@ static const char *status_name(gz_status_t st)
     case GZ_ERR_CORRUPT: return "corrupt";
     case GZ_WAITING: return "waiting";
     case GZ_ERR_BUG: return "bug";
+    case GZ_ERR_VERSION: return "version";
     }
     return "unknown";
 }
@@ -289,6 +290,33 @@ static void fail(gzp_exec_t *ex, const char *why)
         gzp_log("fatal why=%s incarnation=%llu issued=%llu", why, (unsigned long long)ex->incarnation,
                 (unsigned long long)ex->runner.issued);
     }
+}
+
+/* The start met a record another version of Gazpacho wrote (spec/journal.md
+ * 5 step 7, 9.5; JOURNAL-STEP1 D-jstep1-5): not corruption, so no restore is
+ * offered or started, and no restart: nothing more is written (the start
+ * counter and the incarnation entry, step 5, are already), the node stops and
+ * the API says why (version_mismatch). The version that wrote the journal
+ * still opens it. The tags are shown so support can tell which release wrote
+ * it (each release's notes list its tags; D-jstep1-8). */
+static void version_stop(gzp_exec_t *ex)
+{
+    uint32_t type = 0;
+    uint64_t fd = 0, ft = 0, fs = 0, wt = 0, ws = 0;
+    (void)gz_node_version_mismatch(ex->node, &type, &fd, &ft, &fs, &wt, &ws);
+    gzp_log("start-version-mismatch record=0x%08x field=%llu found-layout=%016llx found-size=%llu "
+            "this-layout=%016llx this-size=%llu", (unsigned)type, (unsigned long long)fd, (unsigned long long)ft,
+            (unsigned long long)fs, (unsigned long long)wt, (unsigned long long)ws);
+    /* not "nothing is lost": while it is stopped, this version runs no channel, no exit and no payment, and
+     * only the locked watcher (penalties) watches (reviews A and B of #315, M3; D-jstep1-11) */
+    fprintf(stderr, "gazpacho: this wallet's journal was written by another version of Gazpacho (layout %016llx of "
+            "%llu bytes, field %llu; this version reads layout %016llx of %llu bytes). This version changed nothing "
+            "in it and does not restore. While it is stopped it runs no channel, payment or exit for this wallet: "
+            "only the watcher a locked wallet runs (penalties) watches, and only where the wallet has one. Go back "
+            "to the version used before now, before any unlock_by deadline.\n", (unsigned long long)ft,
+            (unsigned long long)fs, (unsigned long long)fd, (unsigned long long)wt, (unsigned long long)ws);
+    fail(ex, "start-version-mismatch");
+    ex->version_stop = 1;
 }
 
 /* A fatal error that no restart from storage can fix: the incarnation ends
@@ -1739,6 +1767,14 @@ static void start_node(gzp_exec_t *ex)
     if (rd.restored && ex->store.ops->guard &&
         ex->store.ops->guard(ex->store.ctx, &rd.guard.data, &rd.guard.len) == 1)
         gzp_log("restore-guard-file counter=%llu", (unsigned long long)(rd.guard.len >= 48 ? gz_get_u64(rd.guard.data + 40) : 0));
+    /* A record another version wrote is found before anything the journal feeds is written: the penalty file,
+     * its store record and the watch bundle stay as that version left them (spec/journal.md 5 step 7; reviews
+     * A and B of #315, M1) */
+    if (gz_node_version_scan(ex->node, &rd) == GZ_ERR_VERSION) {
+        gzp_log("version-scan status=%s", status_name(GZ_ERR_VERSION));
+        version_stop(ex);
+        return;
+    }
     keys_from_storage(ex, rd.restored);
     if (pf_from_journal(ex) != 0) {
         fail(ex, "penalty-file-failed");
@@ -1781,6 +1817,10 @@ static void start_node(gzp_exec_t *ex)
         }
         if (st != GZ_OK) {
             gzp_log("node-error engine=0x%04x status=%s", (unsigned)gz_node_error_area(ex->node), status_name(st));
+            if (st == GZ_ERR_VERSION) {
+                version_stop(ex);
+                break;
+            }
             fail(ex, st == GZ_ERR_CORRUPT ? "start-storage-corrupt" : "start-failed");
             break;
         }
@@ -2057,6 +2097,58 @@ int gzp_exec_wait_unlocked(gzp_exec_t *ex)
     return rc;
 }
 
+int gzp_exec_wait_version(gzp_exec_t *ex)
+{
+    size_t cap = 1 + 2 + (ex->api ? gzp_api_max_fds(ex->api) : 0), n = 0;
+    struct pollfd *fds = calloc(cap, sizeof *fds);
+    int t;
+    if (!fds) abort();
+    if (ex->api) gzp_api_node_stopped(ex->api, "version_mismatch");
+    gzp_log("node-stopped-version incarnation=%llu", (unsigned long long)ex->incarnation);
+    /* The locked watcher (SL2-D1), as at a lock: from the penalty file and the watch bundle alone, which no
+     * snapshot layout touches. It sends penalties and the bundle's exits, nothing to a peer (reviews A and B
+     * of #315, M3; D-jstep1-11). */
+    if (ex->lw) {
+        gzp_chain_restart(ex->chain);
+        (void)gzp_lwatch_start(ex->lw, ex->pf, ex->chain, ex->opt->test_commands);
+        if (ex->api) {
+            ex->api->lw_runs = ex->lw->status_runs;
+            ex->api->lw_reason = ex->lw->status_reason;
+            ex->api->lw_watching = ex->lw->n_ch > 0;
+            ex->api->lw_take_out = ex->lw->status_take_out;
+            ex->api->lw_unlock_by = ex->lw->unlock_by;
+            ex->api->lw_payment_secret = ex->lw->n_payment_deadlines > 0;
+        }
+    }
+    for (;;) {
+        size_t m = 0;
+        int serve = ex->api && ex->api->srv, watch = ex->lw && ex->lw->running && ex->lw->n_ch > 0;
+        if (*ex->stop) break;
+        if (!serve && !watch) break;   /* nothing to answer and nothing to watch: the exit says why */
+        /* no unlock is taken in this state (api.c pp_op); a wallet unlocked anyway is locked again */
+        if (ex->api && gzp_api_unlocked(ex->api)) {
+            ex->api->unlock.lock(ex->api->unlock.ctx);
+            gzp_log("version-mismatch relocked");
+        }
+        fds[0].fd = ex->stop_fd;
+        fds[0].events = POLLIN;
+        fds[0].revents = 0;
+        n = serve ? gzp_api_pollfds(ex->api, fds + 1, cap - 1 - 2, &t) : 0;
+        if (!serve) t = -1;
+        if (ex->lw) m = gzp_lwatch_pollfds(ex->lw, fds + 1 + n, 2, &t);
+        if (poll(fds, (nfds_t)(1 + n + m), t) < 0 && errno != EINTR) {
+            gzp_log("poll-failed errno=%d", errno);
+            break;
+        }
+        if (fds[0].revents) break;
+        if (serve) gzp_api_dispatch(ex->api, fds + 1, n);
+        if (ex->lw) gzp_lwatch_dispatch(ex->lw, fds + 1 + n, m);
+    }
+    if (ex->lw) gzp_lwatch_stop(ex->lw);
+    free(fds);
+    return GZP_RUN_STOP;
+}
+
 int gzp_exec_test_memory_zero(const gzp_exec_t *ex, int *node_zero, int *sign_zero)
 {
 #ifdef GZP_TEST_BUILD
@@ -2101,6 +2193,7 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     ex->incarnation = 0;
     ex->fatal = 0;
     ex->fatal_stop = 0;
+    ex->version_stop = 0;
     ex->fatal_why = NULL;
     ex->storage_broken = 0;
     ex->starting = 0;
@@ -2292,6 +2385,8 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.test_abort_after_partials = (uint32_t)ex->opt->test_abort_after_partials;   /* P6e */
     cfg.test_unfinished_ms = (uint32_t)ex->opt->test_unfinished_ms;
     cfg.test_pay_live = (uint32_t)ex->opt->test_pay_live;   /* rev206b M-2 */
+    cfg.test_whole_snapshots = (uint32_t)ex->opt->test_whole_snapshots;   /* journal step 1, T1.2 and T1.4 */
+    cfg.test_layout_skew = (uint32_t)ex->opt->test_layout_skew;           /* journal step 1, T1.6 */
     cfg.test_gate_failed = (uint32_t)ex->opt->test_gate_failed;   /* CN-18 */
 
     cfg.test_pay_refuse = (uint32_t)ex->opt->test_pay_refuse;   /* revlbb N1 */
@@ -2401,6 +2496,11 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     }
     while (rc < 0) rc = turn(ex, fds, cap, 0);
     free(fds);
+    if (rc == GZP_RUN_RESTART && ex->version_stop && !gzp_store_poisoned(&ex->store)) {
+        gzp_log("stopping why=%s: the version that wrote this journal opens it; this one changed nothing in it",
+                ex->fatal_why);
+        rc = GZP_RUN_VERSION;
+    }
     if (rc == GZP_RUN_RESTART && ex->fatal_stop && !gzp_store_poisoned(&ex->store)) {
         gzp_log("stopping why=%s: a restart from storage cannot fix it", ex->fatal_why);
         rc = GZP_RUN_LIMIT;

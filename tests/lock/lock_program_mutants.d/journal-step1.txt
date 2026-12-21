@@ -1,0 +1,57 @@
+# Journal step 1 (spec/journal.md 5 and 9.5; docs/design-2026-12/JOURNAL-STEP1.md 5, T1.3): the channel part's
+# writers and loaders and the program's version_mismatch stop, each rule off, built into the whole program, killed by
+# the program test named. This list sits with the lock's because tools/mutate-lock-program.py is the runner that
+# builds the program and runs a chosen ctest per file. Built on tentative owner decisions (2026-12-07); to be
+# compared with the owner's final answers.
+# tests: ^program_journal_sparse$
+# js-whole-wrong-length-corrupt: a whole field 6 or 4 of the wrong length returned as corrupt, as before step 1: T1.6 payer smaller and larger (exit 9, no restart)
+js-whole-wrong-length-corrupt	core/node/chanpart.c	        st = (base == tag && w.len == n) ? GZ_OK : GZ_ERR_VERSION;   /* RULE-SPARSE:WHOLE_VERSION */	        st = (base == tag && w.len == n) ? GZ_OK : GZ_ERR_CORRUPT;
+# js-whole-tag-ignored: whole records read under any tag: T1.6 payer tag
+js-whole-tag-ignored	core/node/chanpart.c	        st = (base == tag && w.len == n) ? GZ_OK : GZ_ERR_VERSION;   /* RULE-SPARSE:WHOLE_VERSION */	        st = (w.len == n) ? GZ_OK : GZ_ERR_VERSION;
+# js-sparse-mismatch-unrecorded: the node's own check gone (the codec still refuses, but the tags found are not reported): T1.6 payee's found and expected sizes
+js-sparse-mismatch-unrecorded	core/node/chanpart.c	        if (st == GZ_OK && (found != tag || fsize != n)) st = GZ_ERR_VERSION;\n	
+# js-version-restarts: a version mismatch the pre-pass finds handled as any failed start: T1.6 (exit 9, one incarnation entry)
+js-version-restarts	program/executor.c	        gzp_log("version-scan status=%s", status_name(GZ_ERR_VERSION));\n        version_stop(ex);\n	        gzp_log("version-scan status=%s", status_name(GZ_ERR_VERSION));\n        fail(ex, "start-failed");\n
+# js-version-not-stopped: the mismatch restarting from storage: T1.6 (exit 9, one incarnation entry, no restart line)
+js-version-not-stopped	program/executor.c	        rc = GZP_RUN_VERSION;\n	
+# js-keys-kept: the keys not dropped on a mismatch: T1.6 (keys-dropped wallet-unlocked=0)
+js-keys-kept	program/main.c	            gzp_net_forget_key(&net);\n            gzp_wallet_lock(wallet);\n	            gzp_net_forget_key(&net);\n
+# js-pay-tag-of-channel: the payment snapshot written under the channel's tag: every later start stops (T1.2 and T1.4 steps)
+js-pay-tag-of-channel	core/node/chanpart.c	&p->pay.p, sizeof p->pay.p, GZ_LAYOUT_PAY);	&p->pay.p, sizeof p->pay.p, GZ_LAYOUT_CHE);
+# js-whole-in-release: this build writing no snapshot: T1.4's mixed journal, and every later start
+js-whole-in-release	core/node/chanpart.c	    if (st == GZ_OK && !c->cfg.test_whole_snapshots)\n	    if (st == GZ_OK && c->cfg.test_whole_snapshots)\n
+# js-get-snap-both: both snapshot fields accepted (the whole one read): step 8 both-snapshots
+js-get-snap-both	core/node/chanpart.c	        if (hw < 0 || hs < 0 || hw + hs != 1) return GZ_ERR_CORRUPT;	        if (hw < 0 || hs < 0) return GZ_ERR_CORRUPT;
+# js-encode-last-run-dropped: a codec fault: the writer's self-check stops the node at its first save (node-error), so the payments of T1.4 fail
+js-encode-last-run-dropped	core/gazpacho/sparse.c	    for (pos = 0; next_run(in, size, pos, &s, &e); pos = e) runs++;	    for (pos = 0; next_run(in, size, pos, &s, &e); pos = e) runs++;\n    if (runs) runs--;
+# js-self-check-off: the writer's self-check skipped: # survivor below
+js-self-check-off	core/node/chanpart.c	        v.len != len || gz_sparse_check(v, tag, snap, n) != GZ_OK)	        v.len != len)
+# survivor: js-self-check-off equivalent while the codec is right; js-encode-last-run-dropped shows the check stopping the node on a codec fault (test_sparse kills the same fault in the codec)
+# --- W2-0 (JOURNAL-COMPACTION.md 4.2): S3's field 22. Killed by the same test's T2.0 and its restarts.
+# js-secret-wrong-number: the payment path's S3 written with the secret of no revocation (the batch port not
+# carrying it): T2.0 on every side, and the next start refuses the record (the load check)
+js-secret-wrong-number	core/node/chanpart.c	        memcpy(b->s3_secret, o->s3_secret, 32);\n	
+# js-secret-not-written: T2.0 (every S3 carries field 22)
+js-secret-not-written	core/node/chanpart.c	        st = gz_rec_put(b, CHP_REC_MAX, &at, CHF_SECRET, o->s3_secret, 32);	        st = GZ_OK;
+# js-secret-load-unchecked: the load's compare off: step 8 flip and previous (a record this build did not write)
+js-secret-load-unchecked	core/node/chanpart.c	(sec.len != 32 || memcmp(sec.data, k->snap.their_last_secret, 32) != 0 || k->snap.other_revoked != n))	(sec.len != 32 || k->snap.other_revoked != n))
+# js-secret-len-unchecked: only the first 32 bytes compared: step 8 long (33 bytes) loads under it
+js-secret-len-unchecked	core/node/chanpart.c	(sec.len != 32 || memcmp(sec.data, k->snap.their_last_secret, 32) != 0 || k->snap.other_revoked != n))	(memcmp(sec.data, k->snap.their_last_secret, 32) != 0 || k->snap.other_revoked != n))
+# js-secret-n-unchecked: field 22 not tied to field 8's n: step 8 other-n
+js-secret-n-unchecked	core/node/chanpart.c	 || k->snap.other_revoked != n))	))
+# js-sparse-without-secret: a sparse S3 without field 22 loads: step 8 removed (review B of #315, L1)
+js-sparse-without-secret	core/node/chanpart.c	        if (!has_secret && !whole) return GZ_ERR_CORRUPT;\n	
+# js-old-s3-refused: an S3 written before W2-0 (whole, no field 22) refused: step 4 (this build over the whole journals of step 1, review B of #315, M4)
+js-old-s3-refused	core/node/chanpart.c	        if (!has_secret && !whole) return GZ_ERR_CORRUPT;	        if (!has_secret) return GZ_ERR_CORRUPT;
+# js-secret-off-s3: field 22 accepted on a record that is not S3: step 8 not-s3
+js-secret-off-s3	core/node/chanpart.c	    if (has_secret && !(flags & GZ_CHE_REC_S3)) return GZ_ERR_CORRUPT;\n	
+# js-even-unknown-loaded: an unknown even field ignored: step 8 even (version_mismatch naming field 24)
+js-even-unknown-loaded	core/node/chanpart.c	        if (i == nk) {	        if (0) {
+# js-whole-writes-secret: the whole-snapshot test mode writing field 22 (not as before W2-0): step 1 (whole S3s without it)
+js-whole-writes-secret	core/node/chanpart.c	    if (st == GZ_OK && o && (flags & GZ_CHE_REC_S3) && !c->cfg.test_whole_snapshots)	    if (st == GZ_OK && o && (flags & GZ_CHE_REC_S3))
+# --- the program side of the version_mismatch stop, on a member holding a watch bundle and a penalty file
+# tests: ^program_b10_restart$
+# js-scan-off: no read-only pass: the start's own GZ_ERR_VERSION still stops it, after the penalty file, its record and the bundle are written: program_b10_restart step 5 (the watch files and the key store unchanged)
+js-scan-off	program/executor.c	    if (gz_node_version_scan(ex->node, &rd) == GZ_ERR_VERSION) {	    if (0) {
+# js-no-watcher: no locked watcher on a mismatch: program_b10_restart step 5 (lwatch-deadlines, status unlock_by)
+js-no-watcher	program/executor.c	        (void)gzp_lwatch_start(ex->lw, ex->pf, ex->chain, ex->opt->test_commands);\n        if (ex->api) {\n            ex->api->lw_runs = ex->lw->status_runs;	        if (ex->api) {\n            ex->api->lw_runs = ex->lw->status_runs;	2

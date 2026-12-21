@@ -36,7 +36,19 @@ The entry's removal when the payment ends is not shown here: a host that
 dropped the fulfil refuses the payee's next commitment (the fault is not a
 lost connection), so the payment never settles in this fixture.
 
+  5. (journal step 1, reviews A and B of #315, M1 and M3) the payee, with
+     its bundle (one B10 entry) and penalty file, started by a build whose
+     snapshot structs are 8 bytes smaller (--test-layout-skew smaller):
+     version_mismatch (spec/journal.md 5 step 7). The watch bundle, the
+     penalty file, the watcher's log and every file of the key store (the
+     penalty file's store record) are byte for byte as before, and the
+     journal gains one incarnation entry and no batch. The keys are dropped;
+     the locked watcher runs from the bundle (B10, unlock_by = the
+     deadline); status answers node_stopped / version_mismatch with the
+     watcher's unlock_by; a stop exits 9.
+
 Usage: b10_restart.py <gazpacho-test> <workdir>"""
+import hashlib
 import json
 import os
 import shutil
@@ -46,7 +58,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import composite as C  # noqa: E402
-from gzp_harness import Checks, Proc, cmd, free_port, kill_all, peer_id  # noqa: E402
+from gzp_harness import Checks, Proc, cmd, dump_journal, free_port, kill_all, peer_id  # noqa: E402
 
 check = Checks()
 FUND = 300000
@@ -61,6 +73,22 @@ K_PAYMENT_CLAIM, K_CHAIN_IN_DOUBT = 1, 4
 def go_on_chain_by(h):
     return h - ((PAY_B - 1) + (PAY_N + 1) * PAY_A + PAY_M)
 u64 = lambda v: struct.pack(">Q", v)  # noqa: E731
+
+
+EXIT_VERSION = 9   # program/gzp.h GZP_EXIT_VERSION
+
+
+def watch_files(folder, store):
+    """sha256 of the watch files of a data folder and every file of its key store."""
+    out = {}
+    for d, names in ((folder, [n for n in os.listdir(folder) if n.startswith("watch.")]),
+                     (store, sorted(os.listdir(store)))):
+        for n in names:
+            p = os.path.join(d, n)
+            if os.path.isfile(p):
+                with open(p, "rb") as fh:
+                    out[os.path.join(os.path.basename(d), n)] = hashlib.sha256(fh.read()).hexdigest()
+    return out
 
 
 def locked_status(port, timeout=20):
@@ -270,6 +298,47 @@ def run(exe, work, logs, procs):
           "the locked headline: payment_secret_released, at_risk (%s)" % hd)
     check(ub.get("height") == by, "the locked status serves watching.unlock_by.height = %d (%s)" % (by, ub))
     check(lk.count(r"unlock-needed") == 0, "no unlock-needed line before unlock_by - WAKE_LEAD (no tip near it)")
+
+    # 5. version_mismatch over this folder: nothing the journal feeds is written; the keys drop; the locked
+    # watcher runs from the bundle; status says why
+    lk.stop()
+    folder = os.path.join(work, "payee")
+    before, jb = watch_files(folder, store), dump_journal(folder, exe)
+    check("payee/watch.gzw" in before and "payee/watch.gzp" in before and len(before) >= 3,
+          "5: the payee holds a watch bundle, a penalty file and a key store (%s)" % sorted(before))
+    vm_port = free_port()
+    vm = member_proc("payee-mismatch", "payee", ("--test-key-store", store, "--test-layout-skew", "smaller"),
+                     ui=("--interface-port", str(vm_port)))
+    m = vm.wait_for(r"start-version-mismatch record=0x[0-9a-f]{8} field=0 ", timeout=30)
+    check(m is not None, "5: the start stops with version_mismatch")
+    kd = vm.wait_for(r"version-mismatch keys-dropped wallet-unlocked=(\d) transport-key-zero=(\d)", timeout=10)
+    check(kd is not None and kd.groups() == ("0", "1"), "5: the keys and the transport key are dropped (%s)"
+          % (kd.groups() if kd else None,))
+    # after the stop: the boot-time watcher (before the unlock) logs the same line. Kills js-no-watcher.
+    at = vm.index_of(r"node-stopped-version incarnation=", timeout=10)
+    got = vm.wait_for(r"lwatch-deadlines n=(\d+) unlock_by=(\d+)", start=(at or 0) + 1, timeout=20) \
+        if at is not None else None
+    check(got is not None and got.groups() == ("1", str(by)),
+          "5: the locked watcher runs from the bundle: one entry, unlock_by %d (%s)" % (by, got.groups() if got else None))
+    st = locked_status(vm_port) or {}
+    doing = st.get("doing") or {}
+    check(st.get("wallet") == "node_stopped" and doing.get("code") == "node_stopped" and
+          (doing.get("params") or {}).get("reason") == "version_mismatch",
+          "5: status: node_stopped, reason version_mismatch (%s, %s)" % (st.get("wallet"), doing))
+    check(((st.get("watching") or {}).get("unlock_by") or {}).get("height") == by,
+          "5: status serves the watcher's unlock_by %d" % by)
+    check(vm.find(r"start-storage-corrupt|restore-marker|chan-resumed|bundle-written|pfile-append|pfile-merged|"
+                  r"pfile state=|ready incarnation")[0] is None,
+          "5: nothing resumed, no bundle or penalty-file write, never ready")
+    code = vm.stop()
+    check(code == EXIT_VERSION, "5: a stop exits %d (%s)" % (EXIT_VERSION, code))
+    after, ja = watch_files(folder, store), dump_journal(folder, exe)
+    # Kills js-scan-off: without the read-only pass the bundle, the penalty file and its record are written.
+    check(after == before, "5: the bundle, the penalty file, the watcher's log and the key store byte for byte as "
+          "before (changed: %s)" % sorted(k for k in set(before) | set(after) if before.get(k) != after.get(k)))
+    check([e for e in ja if e[0] == "BTCH"] == [e for e in jb if e[0] == "BTCH"] and
+          len([e for e in ja if e[0] == "INCN"]) == len([e for e in jb if e[0] == "INCN"]) + 1,
+          "5: the journal gains one incarnation entry and no batch")
 
     # 3. heights and local numbers only
     lines = [l for p in (pb, lk) for l in p.lines if "deadline" in l]

@@ -22,6 +22,7 @@
 #define GZP_EXIT_STORAGE   6  /* a failed journal write could not be undone: not restarted (store.h) */
 #define GZP_EXIT_LOCKED_OUT 8  /* gazpacho-test: the unlock from the passphrase file did not open the wallet */
 #define GZP_EXIT_LIMIT     7  /* the node needs more than a part of the program holds (watches): no restart can fix it */
+#define GZP_EXIT_VERSION   9  /* the journal was written by another version of Gazpacho: nothing changed (version_mismatch) */
 #define GZP_EXIT_TEST      70 /* a --test-crash-* hook fired (tests only) */
 
 #define GZP_ROLE_HOST   1
@@ -143,6 +144,8 @@ typedef struct {
                                     * 2: and the next attempt reuses the old outpoint (breaks H11) */
     int test_unfinished_ms;        /* member: an Unfinished round is Abandoned after this long (S9) */
     int test_pay_live;             /* every channel a design-2 factory's past the gate: payments run (rev206b M-2) */
+    int test_whole_snapshots;      /* snapshots written whole, as before journal step 1 (T1.2, T1.4) */
+    int test_layout_skew;          /* GZ_TEST_SKEW_*: write and expect snapshots as another build would (T1.6) */
     int test_gate_failed;          /* every channel's factory fails the gate (CN-18): a member holding a balance freezes */
 
     int test_pay_refuse;           /* the payment engine's start refuses its record: a held engine (revlbb N1) */
