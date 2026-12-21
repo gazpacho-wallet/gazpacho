@@ -305,6 +305,7 @@ This is C569 (b), which `docs/MILESTONE-TEMPORARY.md` MT-54 lists as "not yet de
   - At R3 the node hands the proposal before the member's first partial signature, and the signer builds the hold then.
   - At every start the node hands it the saved proposal of **every round that holds a `channel_index` reservation not ended by Dead**: Signed, Unfinished, Complete, Awaiting funding, Abandoned, Live and Funded-not-live (the last for exits and penalties). The signer rebuilds each hold before any `gz_sg_ch_bind`. An opening that has not started yet (OF-4) can therefore still bind after a restart, through the rebuilt hold and only through it (fix round 1, revbsa M-1).
   - A hold that fails to build leaves no hold. The channel stays inactive, its watcher still runs, and the node says why (`chan-hold-missing`).
+  - *In code from B9b's TH-3 piece (2026-12-21):* the channel port's `hold` (`chan_port.h`, `gz_chan_hold_t`) carries the saved `round_propose`, the lobby's stored outer and current records with their signatures, the `round_id` signed (MT-69) and a member's payout index; the program's port calls `gz_sg_tree_hold`. The member asks it in `sg_reserve`, before the reservation and the first partial signature, and signs nothing when it is refused (D-b9b-1). At every start `chp_resume` asks it once per (scope, round) of every reservation not retired and not refused, before any bind (`chan-hold` / `chan-hold-missing ... why=round|lobby|signer`). The host's R4 hold comes with R4's reservations. The test builds' stand-in hold (MT-54) is used only on a scope with no real hold.
 - **TH-4. A bind needs a hold and the caller's own leaf.** `gz_sg_ch_bind` refuses unless:
   - a hold exists for the scope;
   - the bind's kickoff and leaf txids are a kickoff → leaf pair of that hold;
@@ -312,6 +313,8 @@ This is C569 (b), which `docs/MILESTONE-TEMPORARY.md` MT-54 lists as "not yet de
   - for the host role, the leaf's channel output names the member whose channel this is (the participant position of the `channel_index` record).
 
   "Any transaction of the tree" no longer suffices. With no hold there is no bind, whatever the role and whatever the build.
+
+  *In code from B9b's TH-3 piece:* the host's bind carries the position from its `channel_index` record (`gz_chan_bind_t.member`); a channel no reservation names binds with position 0, which no hold names.
 - **TH-5. The mutants that must die:**
   - (c) restored (no hold → yes);
   - the own-leaf test removed;

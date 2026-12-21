@@ -402,6 +402,15 @@ static int sg_reserve(void *ctx, const gz_sign_round_t *r, gz_action_list_t *out
     if (leaf < 0 || leaf >= r->def.n_items || r->def.items[leaf].tx_len != c->sg_tree->node[leaf].tx_len ||
         !sg_same(gz_sign_item_tx(&r->def, (uint16_t)leaf), c->sg_tree->node[leaf].tx, c->sg_tree->node[leaf].tx_len))
         return 0;
+    /* SL2-B9 B9b, TH-3 (d2-open.md 7): the signer holds the tree of this round, built by itself from the saved
+     * proposal and the lobby's terms, before the member's first partial signature; with no hold the channel
+     * of this factory could never bind, so nothing is signed (fail closed, D-b9b-1). Its line comes first,
+     * so the reservation's save stays the last action and joins the batch of the partial signatures */
+    {
+        int held = 0;
+        if (gz_chp_hold(c, r, s->key_epoch, s->key_index, "r3", &held, out) != GZ_OK) return -1;
+        if (!held) return 0;   /* RULE-NODE:D2_HOLD_AT_R3 */
+    }
     memset(&want, 0, sizeof want);
     gz_tx_txid(c->sg_tree->node[leaf].tx, c->sg_tree->node[leaf].tx_len, want.channel_id);   /* RULE-NODE:D2_RESERVE_LEAF */
     memcpy(want.scope, r->def.outer_digest, 32);

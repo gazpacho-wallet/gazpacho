@@ -496,6 +496,12 @@ gz_status_t gz_chp_init(gz_node_t *c);
  * `out`'s batch. *c_out the index (also for CHP_IDX_SAME), else 0; *why
  * one of CHP_IDX_*. A refusal logs chan-index-refused and saves nothing. */
 gz_status_t chp_index_reserve(gz_node_t *c, const chp_idx_t *want, uint32_t *c_out, int *why, gz_action_list_t *out);
+/* SL2-B9 B9b, TH-3 (docs/notes/d2-open.md 7): the signer's tree hold of round r, for the slot pair (epoch,
+ * key_index), from the round's saved proposal and its lobby's terms (chanpart.c). `at` names the moment in
+ * the line ("r3", "start"). *held 1 on a hold; otherwise chan-hold-missing is said and nothing binds through
+ * the scope. The status is the line's. */
+gz_status_t gz_chp_hold(gz_node_t *c, const gz_sign_round_t *r, uint32_t epoch, uint32_t key_index, const char *at,
+                        int *held, gz_action_list_t *out);
 int gz_chp_kind(uint16_t kind);
 
 /* B9-2 (docs/notes/d2-open.md 3.2; DESIGN-2-BUILD.md 4.1 G1): a design-2 round's payouts and the held set's

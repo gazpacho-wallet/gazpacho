@@ -20,3 +20,19 @@ b9b-payout-guard-floor	core/node/lobbyslot.c	index >= GZ_LOBBY_PAYOUT_INDEX_END 
 b9b-payout-floor-boundary	core/node/nodepart.c	high + 1 > p->payout_next) p->payout_next	high > p->payout_next) p->payout_next
 b9b-payout-floor-told	core/node/nodepart.c	c->cfg.payout_floor(c->cfg.payout_floor_ctx, c->np.payout_next);	c->cfg.payout_floor(c->cfg.payout_floor_ctx, 0);
 b9b-payout-floor-told-off	core/node/nodepart.c	    if (c->cfg.payout_floor) c->cfg.payout_floor(	    if (0 && c->cfg.payout_floor) c->cfg.payout_floor(
+# --- SL2-B9 B9b, TH-3 and TH-4 (docs/notes/d2-open.md 7): the node hands the signer the round's inputs for its tree
+# hold at R3 (signslot.c sg_reserve) and at every start (chanpart.c hold_at_start), and the host's bind names its
+# member's position from the channel_index record. test_node_lobby kills them: zd_gate_at (R3: the refused hold, the
+# seat with no payout index, the inputs handed) and test_chan_index_journal (the start on crafted journals; the host's
+# bind). The program side (program/chan_port.c p_hold over gz_sg_tree_hold) is program_d2_ready_regtest's.
+b9b-hold-at-r3	core/node/signslot.c	        if (!held) return 0;   /* RULE-NODE:D2_HOLD_AT_R3 */	        if (0) return 0;   /* RULE-NODE:D2_HOLD_AT_R3 */
+b9b-hold-signer	core/node/chanpart.c	if (!why && (!port->hold || port->hold(port->ctx, &h) != 0)) why = "signer";	if (!why && (!port->hold || (port->hold(port->ctx, &h), 0))) why = "signer";
+b9b-hold-payout-index	core/node/chanpart.c	        h.payout_index = s->lobby.m.payout_index;	        h.payout_index = 0;
+b9b-hold-payout-records	core/node/chanpart.c	!s->lobby.m.have_terms || s->lobby.m.payout_records == 0)	!s->lobby.m.have_terms)
+b9b-hold-current	core/node/chanpart.c	        h.current = s->lobby.m.current;	        h.current = s->lobby.m.outer;
+b9b-hold-round	core/node/chanpart.c	    h.signed_round_id = r->id;	    h.signed_round_id = r->def.outer_digest;
+b9b-hold-at-start	core/node/chanpart.c	    if (st == GZ_OK) st = hold_at_start(c, out);	    if (0) st = hold_at_start(c, out);
+b9b-hold-start-dead	core/node/chanpart.c	        if (!x->used || x->state == 3u || x->refused) continue;   /* RULE-NODE:HOLD_START_STATES */	        if (!x->used || x->refused) continue;   /* RULE-NODE:HOLD_START_STATES */
+b9b-hold-start-refused	core/node/chanpart.c	        if (!x->used || x->state == 3u || x->refused) continue;   /* RULE-NODE:HOLD_START_STATES */	        if (!x->used || x->state == 3u) continue;   /* RULE-NODE:HOLD_START_STATES */
+b9b-hold-start-once	core/node/chanpart.c	        if (dup) continue;	        if (0) continue;
+b9b-hold-host-member	core/node/chanpart.c	x->c == k->c) b.member = x->pos;	x->c == k->c) b.member = 0;
