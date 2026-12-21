@@ -67,7 +67,7 @@ f17-encode-cap ## core/tower/chan.c ## if (!size || used > size || cap < size) r
 f18-encode-pad ## core/tower/chan.c ## memset(out + o, 0, size - o);\n    *len = size; ## *len = size;
 f19-decode-version ## core/tower/chan.c ## || len < COPY_HEAD || pt[0] != GZ_TWM_VERSION) goto bad; ## || len < COPY_HEAD) goto bad;
 f21-decode-cap ## core/tower/chan.c ## if (n > GZ_TWM_MAX_ENTRIES || n > cap || n * 40 > len - o) goto bad; ## if (n > GZ_TWM_MAX_ENTRIES || n * 40 > len - o) goto bad;
-# equivalent in a test without a sanitizer: kept as the bound before the pointer moves (it cannot wrap: pl is at most
+# not listed f22-decode-pl: equivalent in a test without a sanitizer; kept as the bound before the pointer moves (it cannot wrap: pl is at most
 # 2^32 - 1 and size_t is 64-bit on every target built); without it a pen_len past the end hands gz_chpf_decode bytes
 # past the item, which it refuses as malformed, so the outcome is the same; test_channel_blob's pen_len-past-the-end
 # case, in a buffer of exactly the item's size, is what ASan catches

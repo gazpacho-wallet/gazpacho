@@ -78,6 +78,17 @@ jobs:
   # aggregators) skips, which counts as a pass; every other job runs as in
   # any merge group. A missing base, a failed or empty diff, or a failed job
   # here run the heavy tier.
+  # And node_mutants, signer_mutants (owner's approval, 2026-12-18): in a
+  # merge group, "false" when no changed file is in the suite's scope
+  # (tools/mutant-scope.json, derived from CMake's target graph and checked
+  # by CTest ci_mutant_scope, plus the folders of the files its mutant list
+  # targets). Any change to CI, tools/, CMake, a shared header, imported
+  # code, a mutant list or a document a ctest reads keeps every suite on.
+  # The suite's shards then skip, and its required aggregator ("node
+  # mutants", "signer mutants") runs, says why in its log and summary, and
+  # passes. Pull requests, the nightly run and a dispatch are never scoped;
+  # a failed "which checks?" runs every suite. docs/notes/ci.md,
+  # "Path-scoped mutation suites".
   changes:
     name: which checks?
     # Draft pull requests run no job at all (owner, 2026-12-18): every job
@@ -93,6 +104,10 @@ jobs:
       interface: ${{ steps.scope.outputs.interface }}
       tsan: ${{ steps.scope.outputs.tsan }}
       heavy: ${{ steps.scope.outputs.heavy }}
+      node_mutants: ${{ steps.scope.outputs.node_mutants }}
+      node_mutants_why: ${{ steps.scope.outputs.node_mutants_why }}
+      signer_mutants: ${{ steps.scope.outputs.signer_mutants }}
+      signer_mutants_why: ${{ steps.scope.outputs.signer_mutants_why }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -486,6 +501,48 @@ jobs:
         run: python3 -I tools/check-milestone-marks.py
       - name: The marker check itself
         run: python3 -I tests/tools/test_check_milestone_marks.py
+
+  # Every mutant list, in seconds and with nothing built (tools/check-mutant-lists.py;
+  # docs/notes/ci.md, "mutant lists apply"): each entry applies to one place, read
+  # by its runner's own loader; no orphaned triage note, and none in a form its
+  # runner does not read; and each mutant new since the base has a test its runner
+  # runs naming it, or a triage note. It fails a pull request before the merge
+  # queue's mutation runs (35 minutes a node shard) would. Every event; a candidate
+  # for a required check (branch protection is the owner's).
+  mutant-lists:
+    name: mutant lists apply
+    if: github.event.pull_request.draft != true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # a pull request's merge commit and its first parent, the base
+          fetch-depth: 2
+      - name: Every list applies; notes; new mutants have a test or a note
+        env:
+          EVENT: ${{ github.event_name }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          # The base the new entries are compared with. Fails closed: a pull
+          # request or queue run whose base cannot be read fails here.
+          base=
+          case "$EVENT" in
+            pull_request)
+              git rev-parse --verify --quiet 'HEAD^2' >/dev/null ||
+                { echo "::error::HEAD is not the pull request's merge commit"; exit 1; }
+              base=$(git rev-parse 'HEAD^1') ;;
+            merge_group)
+              [ -n "$QUEUE_BASE" ] || { echo "::error::no merge_group.base_sha"; exit 1; }
+              git cat-file -e "$QUEUE_BASE^{commit}" 2>/dev/null ||
+                git fetch --no-tags --depth=1 origin "$QUEUE_BASE"
+              base=$QUEUE_BASE ;;
+          esac
+          echo "base: ${base:-none (only the lists and the notes are checked)}"
+          python3 -I tools/check-mutant-lists.py . ${base:+--base "$base"}
+      - name: The check itself
+        run: python3 -I tests/tools/test_check_mutant_lists.py
 
   zero-balance-gate:
     name: zero-balance gate kept and tested
@@ -1039,7 +1096,8 @@ jobs:
     needs: changes
     if: >-
       !cancelled() && github.event.pull_request.draft != true &&
-      !(github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.heavy == 'false') && (
+      !(github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.heavy == 'false') &&
+      !(github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.node_mutants == 'false') && (
       github.event_name == 'merge_group' || github.event_name == 'push' ||
       github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && inputs.tier != 'fast') ||
@@ -1084,7 +1142,8 @@ jobs:
     needs: changes
     if: >-
       !cancelled() && github.event.pull_request.draft != true &&
-      !(github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.heavy == 'false') && (
+      !(github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.heavy == 'false') &&
+      !(github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.signer_mutants == 'false') && (
       github.event_name == 'merge_group' || github.event_name == 'push' ||
       github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' && inputs.tier != 'fast') ||
@@ -1129,13 +1188,36 @@ jobs:
       contains(github.event.pull_request.labels.*.name, 'full-ci'))
     timeout-minutes: 5
     steps:
+      # Path-scoped (docs/notes/ci.md, "Path-scoped mutation suites"): in a
+      # merge group whose changes "which checks?" found outside this suite's
+      # scope, the shards were skipped; this check passes and says why, and
+      # only if no shard ran. Anywhere else, or if "which checks?" failed,
+      # the steps below decide.
+      - name: Is this merge group in the suite's scope?
+        id: scope
+        env:
+          OUT_OF_SCOPE: ${{ github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.node_mutants == 'false' }}
+          WHY: ${{ needs.changes.outputs.node_mutants_why }}
+          RESULT: ${{ needs.node-mutants-shard.result }}
+        run: |
+          if [ "$OUT_OF_SCOPE" != true ]; then
+            echo "node mutants run: ${WHY:-not scoped}"
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [ "$RESULT" = skipped ] || { echo "::error::node mutants: out of scope, yet the shards' result is $RESULT"; exit 1; }
+          echo "::notice::node mutants skipped: $WHY"
+          echo "node mutants skipped, not needed for this merge group: $WHY" >> "$GITHUB_STEP_SUMMARY"
+          echo "skip=true" >> "$GITHUB_OUTPUT"
       - name: Every job passed
+        if: steps.scope.outputs.skip != 'true'
         env:
           RESULT: ${{ needs.node-mutants-shard.result }}
         run: |
           echo "node mutants: $RESULT"
           [ "$RESULT" = success ] || { echo "::error::node mutants: a job failed or was cancelled ($RESULT)"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.scope.outputs.skip != 'true'
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -1146,11 +1228,13 @@ jobs:
             tests/node/mutants.d
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.scope.outputs.skip != 'true'
         with:
           pattern: node-mutants-manifest-*
           path: manifests
           merge-multiple: true
       - name: Every listed node mutant ran exactly once
+        if: steps.scope.outputs.skip != 'true'
         # The shards' manifests: one selection, which is every mutant of the
         # list at this commit, shards 0 to 11 once each, and between them each
         # mutant run once (tools/mutate-node.py --check-manifests). A shard
@@ -1177,13 +1261,36 @@ jobs:
       contains(github.event.pull_request.labels.*.name, 'full-ci'))
     timeout-minutes: 5
     steps:
+      # Path-scoped (docs/notes/ci.md, "Path-scoped mutation suites"): in a
+      # merge group whose changes "which checks?" found outside this suite's
+      # scope, the shards were skipped; this check passes and says why, and
+      # only if no shard ran. Anywhere else, or if "which checks?" failed,
+      # the steps below decide.
+      - name: Is this merge group in the suite's scope?
+        id: scope
+        env:
+          OUT_OF_SCOPE: ${{ github.event_name == 'merge_group' && needs.changes.result == 'success' && needs.changes.outputs.signer_mutants == 'false' }}
+          WHY: ${{ needs.changes.outputs.signer_mutants_why }}
+          RESULT: ${{ needs.signer-mutants-shard.result }}
+        run: |
+          if [ "$OUT_OF_SCOPE" != true ]; then
+            echo "signer mutants run: ${WHY:-not scoped}"
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [ "$RESULT" = skipped ] || { echo "::error::signer mutants: out of scope, yet the shards' result is $RESULT"; exit 1; }
+          echo "::notice::signer mutants skipped: $WHY"
+          echo "signer mutants skipped, not needed for this merge group: $WHY" >> "$GITHUB_STEP_SUMMARY"
+          echo "skip=true" >> "$GITHUB_OUTPUT"
       - name: Every job passed
+        if: steps.scope.outputs.skip != 'true'
         env:
           RESULT: ${{ needs.signer-mutants-shard.result }}
         run: |
           echo "signer mutants: $RESULT"
           [ "$RESULT" = success ] || { echo "::error::signer mutants: a job failed or was cancelled ($RESULT)"; exit 1; }
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.scope.outputs.skip != 'true'
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -1194,11 +1301,13 @@ jobs:
             signer/tests/mutants.d
           sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.scope.outputs.skip != 'true'
         with:
           pattern: signer-mutants-manifest-*
           path: manifests
           merge-multiple: true
       - name: Every listed signer mutant ran exactly once
+        if: steps.scope.outputs.skip != 'true'
         # The shards' manifests: one selection, which is every mutant of the
         # list at this commit, shards 0 to 2 once each, and between them each
         # mutant run once (tools/mutate-signer.py --check-manifests). A shard
