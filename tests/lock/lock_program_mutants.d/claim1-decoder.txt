@@ -1,0 +1,15 @@
+# Claim safety part 1 (#354), merged with journal step 1: chanpart.c's decoder of gz_che_persist_t's layout before
+# CE-1 (the base tag; CE-1's claim_delay took two bytes of its padding), each rule off, built into the whole program,
+# killed by the program test named. Built on tentative owner decisions (2026-12-07); to be compared with the owner's
+# final answers.
+# tests: ^program_journal_sparse$
+# cd-old-layout-none: no decoder: step 4 (whole journals, read as the base tag) and step 9 stop with version_mismatch
+cd-old-layout-none	core/node/chanpart.c	    return want == GZ_LAYOUT_CHE && found == CHE_TAG_BEFORE_CE1;	    return 0;
+# cd-old-layout-any-build: a build of another tag decodes it too: T1.6 payer tag (whole records then load)
+cd-old-layout-any-build	core/node/chanpart.c	    return want == GZ_LAYOUT_CHE && found == CHE_TAG_BEFORE_CE1;	    return found == CHE_TAG_BEFORE_CE1;
+# cd-old-whole-refused: whole records of the base layout refused: step 4
+cd-old-whole-refused	core/node/chanpart.c	            st = ((base == tag || old_layout(tag, base)) && w.len == n) ? GZ_OK : GZ_ERR_VERSION;	            st = (base == tag && w.len == n) ? GZ_OK : GZ_ERR_VERSION;
+# cd-old-sparse-refused: sparse records of the base layout refused: step 9
+cd-old-sparse-refused	core/node/chanpart.c	            if (st == GZ_OK && ((found != tag && !old_layout(tag, found)) || fsize != n)) st = GZ_ERR_VERSION;	            if (st == GZ_OK && (found != tag || fsize != n)) st = GZ_ERR_VERSION;
+# cd-old-decoded-as-new: an old sparse record decoded under this build's tag (the codec refuses it): step 9
+cd-old-decoded-as-new	core/node/chanpart.c	    } else if ((st = gz_sparse_decode(v, layout, out, n, NULL, NULL)) != GZ_OK) {	    } else if ((st = gz_sparse_decode(v, tag, out, n, NULL, NULL)) != GZ_OK) {

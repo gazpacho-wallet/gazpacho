@@ -888,6 +888,27 @@ enum {   /* a payment record's fields (0x00060002 .. 0x0006001c, 0x00060010) */
     PRF_SPARSE = 6       /* gz_pay_persist_t, sparse */
 };
 
+/* gz_che_persist_t before CE-1 (claim safety, #354): the base tag, the layout
+ * journal step 1 first wrote. CE-1 put the channel state's claim_delay (2
+ * bytes) where that layout had padding, with every other leaf at the same
+ * offset and the same size (layout_tags.h asserts both), and gz_che_restore
+ * sets claim_delay from the configuration, never from the saved bytes (as it
+ * does leaf_form). So a record of that layout, whole or sparse, is read
+ * byte for byte into this build's struct, and what it held in that padding
+ * is overwritten at the restore.
+ * LAYOUT-DECODER 0x54b92bdf05501937 */
+#define CHE_TAG_BEFORE_CE1 UINT64_C(0x54b92bdf05501937)
+_Static_assert(CHE_TAG_BEFORE_CE1 == GZ_LAYOUT_CHE_BASE, "the layout before CE-1 is the base layout");
+_Static_assert(GZ_LAYOUT_CHE_SIZE == 18200u, "CE-1 kept gz_che_persist_t's size");
+
+/* 1 if this build reads a snapshot of layout `found` as its own layout `want`:
+ * the one older channel layout above, and only by a build of this layout (a
+ * test build pretending to have another tag has no decoder). */
+static int old_layout(uint64_t want, uint64_t found)
+{
+    return want == GZ_LAYOUT_CHE && found == CHE_TAG_BEFORE_CE1;
+}
+
 /* The tag and size this build writes and expects for a struct of `size` bytes
  * and tag `tag`: its own, or (test builds) another build's. */
 static void snap_shape(const gz_node_t *c, uint64_t *tag, size_t *size)
@@ -896,6 +917,7 @@ static void snap_shape(const gz_node_t *c, uint64_t *tag, size_t *size)
     if (c->cfg.test_layout_skew == GZ_TEST_SKEW_TAG) *tag ^= 1u;
     if (c->cfg.test_layout_skew == GZ_TEST_SKEW_SMALLER) *size -= 8u;
     if (c->cfg.test_layout_skew == GZ_TEST_SKEW_LARGER) *size += 8u;
+    if (c->cfg.test_layout_skew == GZ_TEST_SKEW_BASE && *tag == GZ_LAYOUT_CHE) *tag = CHE_TAG_BEFORE_CE1;
 #else
     (void)c;
     (void)tag;
@@ -976,13 +998,15 @@ int gz_node_chan_fields_known(const gz_record_t *rec, uint64_t *unknown)
 
 /* Whether a channel or payment record is this build's to read (spec/journal.md
  * 5 step 7 and 9.5), reading only:
- *   GZ_OK, with its one snapshot field in *snapv (*whole 1 for field 6 or 4);
+ *   GZ_OK, with its one snapshot field in *snapv (*whole 1 for field 6 or 4)
+ *     and the layout it is in, this build's or one old_layout reads, in *layout;
  *   GZ_ERR_VERSION: another version wrote it: an even field this build does
  *     not know, or a snapshot of another layout tag or length; the first such
  *     record is noted for gz_node_version_mismatch;
  *   GZ_ERR_CORRUPT: malformed, or not exactly one snapshot field.
  * The start's read-only pass (gz_chp_version_scan) and every load call it. */
-static gz_status_t snap_version(gz_node_t *c, const gz_record_t *rec, int pay, gz_bytes_t *snapv, int *whole)
+static gz_status_t snap_version(gz_node_t *c, const gz_record_t *rec, int pay, gz_bytes_t *snapv, int *whole,
+                                uint64_t *layout)
 {
     chp_t *p = P(c);
     uint64_t whole_t = pay ? PRF_WHOLE : CHF_WHOLE, sparse_t = pay ? PRF_SPARSE : CHF_SPARSE;
@@ -1004,14 +1028,15 @@ static gz_status_t snap_version(gz_node_t *c, const gz_record_t *rec, int pay, g
         if (hw) {
             /* a whole record carries no tag: it is the base layout's, at its length (M6) */
             fsize = w.len;
-            st = (base == tag && w.len == n) ? GZ_OK : GZ_ERR_VERSION;   /* RULE-SPARSE:WHOLE_VERSION */
+            st = ((base == tag || old_layout(tag, base)) && w.len == n) ? GZ_OK : GZ_ERR_VERSION;   /* RULE-SPARSE:WHOLE_VERSION */
         } else {
             st = gz_sparse_header(sp, &found, &fsize);
-            if (st == GZ_OK && (found != tag || fsize != n)) st = GZ_ERR_VERSION;
+            if (st == GZ_OK && ((found != tag && !old_layout(tag, found)) || fsize != n)) st = GZ_ERR_VERSION;
         }
         if (st == GZ_OK) {
             *snapv = hw ? w : sp;
             *whole = hw;
+            *layout = found;
         }
     }
     if (st == GZ_ERR_VERSION && !p->ver_have) {
@@ -1032,14 +1057,16 @@ static gz_status_t get_snap(gz_node_t *c, const gz_record_t *rec, int pay, void 
 {
     uint64_t tag = pay ? GZ_LAYOUT_PAY : GZ_LAYOUT_CHE;
     size_t n = size;
+    uint64_t layout = 0;
     gz_bytes_t v;
-    gz_status_t st = snap_version(c, rec, pay, &v, whole);
+    gz_status_t st = snap_version(c, rec, pay, &v, whole, &layout);
     if (st != GZ_OK) return st;
     snap_shape(c, &tag, &n);
+    if (layout != tag && !old_layout(tag, layout)) return GZ_ERR_BUG;   /* snap_version accepted no other */
     if (n > size) return GZ_ERR_BUG;   /* a test build pretending to be larger: never written (put_snap) */
     if (*whole) {
         memcpy(out, v.data, n);
-    } else if ((st = gz_sparse_decode(v, tag, out, n, NULL, NULL)) != GZ_OK) {
+    } else if ((st = gz_sparse_decode(v, layout, out, n, NULL, NULL)) != GZ_OK) {
         return st;
     }
     if (n < size) memset((uint8_t *)out + n, 0, size - n);
@@ -1053,9 +1080,10 @@ static gz_status_t get_snap(gz_node_t *c, const gz_record_t *rec, int pay, void 
 gz_status_t gz_chp_version_scan(gz_node_t *c, const gz_record_t *rec)
 {
     gz_bytes_t v;
+    uint64_t layout;
     int whole, pay = pay_snap_type(rec->type);
     if (!pay && !chan_snap_type(rec->type)) return GZ_OK;
-    return snap_version(c, rec, pay, &v, &whole) == GZ_ERR_VERSION ? GZ_ERR_VERSION : GZ_OK;
+    return snap_version(c, rec, pay, &v, &whole, &layout) == GZ_ERR_VERSION ? GZ_ERR_VERSION : GZ_OK;
 }
 
 int gz_node_version_mismatch(const gz_node_t *c, uint32_t *type, uint64_t *field, uint64_t *found_tag,

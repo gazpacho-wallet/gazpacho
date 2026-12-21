@@ -50,10 +50,15 @@ taken past the gate (--test-pay-live), no chain.
    is not S3; both snapshot fields; each stops the start as corrupt, while the record unchanged
    (and each control) starts. An unknown even field stops it with
    version_mismatch (field named); an unknown odd one is skipped.
+9. CE-1's decoder of the channel layout before it (claim safety, #354): a
+   new member journals as the build before CE-1 (--test-layout-skew base,
+   sparse records of the base tag); this build opens that journal, restores
+   each channel as its newest record, and keeps the balance on both ends.
 
 Usage: journal_sparse.py <gazpacho-test> <workdir>"""
 import hashlib
 import os
+import re
 import shutil
 import struct
 import sys
@@ -75,6 +80,9 @@ EXIT_VERSION = 9                             # program/gzp.h GZP_EXIT_VERSION
 SAME_FILES = ("mark.gzm", "guard.gzg", "change.gzm", "receive.gzm", "keys.gzk", "identity", "watch.gzp", "watch.gzw",
               "watch.gzl", "watch.gzp.newer")
 REC_S3 = 0x08                                # gazpacho/channel_engine.h GZ_CHE_REC_S3
+CHE_BEFORE_CE1 = 0x54b92bdf05501937          # gz_che_persist_t's tag before CE-1, the base tag (chanpart.c)
+LAYOUT_H = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "core", "gazpacho", "include",
+                        "gazpacho", "layout_tags.h")
 
 
 # ---- this test's own reading of the records (TLV, BigSize, sparse) ----
@@ -241,9 +249,10 @@ def run(exe, work, logs, procs):
     def bp(k):
         return bytes.fromhex(k["rev"] + k["pay"] + k["del"] + k["htlc"] + k["anchor"])
 
-    def open_channel(mp, name, scope, c, fund):
+    def open_channel(mp, name, scope, c, fund, h=None):
+        hc_ = h or hc
         index, cc = struct.pack(">I", 3), struct.pack(">I", c)
-        hk, mk = keys(hc, "host", scope, index, cc), keys(mp, "member", scope, index, cc)
+        hk, mk = keys(hc_, "host", scope, index, cc), keys(mp, "member", scope, index, cc)
         mkey = mp.wait_for(r"member key=([0-9a-f]{66})").group(1)
         mm = mp.mark()
         mp.send(cmd(C.SET_CONDITIONS, (12, struct.pack(">BHQIIIHBB", 0, 0, 0, C.FEE_CAP, 0, 0, 0, 0, 0)),
@@ -251,18 +260,18 @@ def run(exe, work, logs, procs):
         check(mp.wait_for(r"command-result .*status=200", start=mm, timeout=10) is not None,
               "%s saves conditions" % name)
         extra = [(30, u64(fund))] if fund else []
-        mm, hm = mp.mark(), hc.mark()
+        mm, hm = mp.mark(), hc_.mark()
         mp.send(cmd(C.CH_OPEN, (12, bytes.fromhex(hkey)), (14, scope), (16, index), (18, cc),
                     (20, bytes.fromhex(hk["factory"])), (22, bp(hk)), *extra))
         mo = mp.wait_for(r"node-log chan-opened channel=(\w+) role=member", start=mm)
-        hc.send(cmd(C.CH_OPEN, (12, bytes.fromhex(mkey)), (14, scope), (16, index), (18, cc),
-                    (20, bytes.fromhex(mk["factory"])), (22, bp(mk)), (24, bytes.fromhex(mk["K"])),
-                    (26, bytes.fromhex(mk["payout"])), *extra))
+        hc_.send(cmd(C.CH_OPEN, (12, bytes.fromhex(mkey)), (14, scope), (16, index), (18, cc),
+                     (20, bytes.fromhex(mk["factory"])), (22, bp(mk)), (24, bytes.fromhex(mk["K"])),
+                     (26, bytes.fromhex(mk["payout"])), *extra))
         if not mo:
             check(False, "%s's channel opens" % name)
             return None
         chan = mo.group(1)
-        ok = hc.wait_for(r"node-log chan-own channel=%s n=0" % chan, start=hm, timeout=20) is not None and \
+        ok = hc_.wait_for(r"node-log chan-own channel=%s n=0" % chan, start=hm, timeout=20) is not None and \
             mp.wait_for(r"node-log chan-signed-other channel=%s n=0" % chan, start=mm, timeout=20) is not None
         check(ok, "%s's channel: commitment 0 on both sides" % name)
         return chan
@@ -397,7 +406,8 @@ def run(exe, work, logs, procs):
               "T1.6 %s %s: the mark, guard, change, receive and watch files byte for byte as before" % (folder, why))
         return m
 
-    # Kills js-whole-wrong-length-corrupt (smaller and larger) and js-whole-tag-ignored (tag).
+    # Kills js-whole-wrong-length-corrupt (smaller and larger), js-whole-tag-ignored (tag) and
+    # cd-old-layout-any-build (tag: the decoder of the layout before CE-1 is this build's alone).
     m = mismatch("payer", ["--test-layout-skew", "smaller"], "smaller")
     check(m and int(m.group(3)) in (CHE_SIZE, PAY_SIZE) and int(m.group(5)) == int(m.group(3)) - 8,
           "T1.6 payer smaller: a whole record of the size 8 above this build's (%s)" % (m.groups() if m else None,))
@@ -428,7 +438,8 @@ def run(exe, work, logs, procs):
                   "T1.2 %s: the payment engine restored byte for byte as its newest record" % who)
 
     # The restores kill js-old-s3-refused (the whole S3s of step 1) and js-pay-tag-of-channel (every later start
-    # stops); the payments kill js-encode-last-run-dropped (the writer's self-check stops the node).
+    # stops); the payments kill js-encode-last-run-dropped (the writer's self-check stops the node). The whole
+    # journals are of the base layout, CE-1's old one: kills cd-old-layout-none and cd-old-whole-refused.
     hj = dump("host")
     state["hc"] = host_proc("host-sparse", port=port)
     restored(state["hc"], hj, "host (whole journal, T1.4)")
@@ -505,6 +516,36 @@ def run(exe, work, logs, procs):
 
     # 8. the load's checks on records this build did not write
     forged(exe, work, logs, procs, member_args)
+
+    # 9. CE-1's decoder of the layout before it (claim safety, #354; spec/journal.md 9.5):
+    # LAYOUT-DECODER-TEST 0x54b92bdf05501937. A new member journals as the build before CE-1 did
+    # (--test-layout-skew base: sparse channel snapshots of the base tag); this build then opens that journal,
+    # restores each channel byte for byte as its newest record and holds the same balance on both ends. Step 4
+    # opened whole journals (read as the base tag) through the same decoder.
+    with open(LAYOUT_H) as fh:
+        this_tag = int(re.search(r"#define GZ_LAYOUT_CHE UINT64_C\(0x([0-9a-f]{16})\)", fh.read()).group(1), 16)
+    check(this_tag != CHE_BEFORE_CE1, "9: this build's channel layout is not the one before CE-1 (%016x)" % this_tag)
+    state["hc"] = host_proc("host-9", port=port)
+    po = member_proc("old", "old", ["--test-layout-skew", "base"])
+    co = open_channel(po, "old", bytes([0x41]) * 32, 9, FUND, h=state["hc"])
+    if not co:
+        return
+    want = (status(po, co).get("member_balance"), status(state["hc"], co).get("member_balance"))
+    check(want == (str(FUND), str(FUND)), "9: the old build's channel, both ends (%s)" % (want,))
+    po.stop()
+    oj = dump("old")
+    recs = [tlv(b) for e in oj if e[0] == "BTCH" for t, b in e[3] if t in CHAN_TYPES]
+    tags = {sparse(f[16])[:2] for f in recs if 16 in f}
+    check(len(recs) >= 1 and all(16 in f and 6 not in f for f in recs) and tags == {(CHE_BEFORE_CE1, CHE_SIZE)},
+          "9: every channel record of the old build is sparse, of the layout before CE-1 (%d, %s)"
+          % (len(recs), sorted("%016x/%d" % x for x in tags)))
+    pn = member_proc("old-this-build", "old")
+    # Kills cd-old-sparse-refused and cd-old-decoded-as-new.
+    restored(pn, oj, "this build over the journal of the build before CE-1")
+    check(pn.find(r"start-version-mismatch|start-storage-corrupt")[0] is None,
+          "9: this build opens it: no version mismatch, not corrupt")
+    got = (status(pn, co).get("member_balance"), status(state["hc"], co).get("member_balance"))
+    check(got == want, "9: the same balance on both ends after the reopen (%s, was %s)" % (got, want))
 
 
 def forged(exe, work, logs, procs, member_args):
