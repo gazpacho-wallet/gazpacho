@@ -85,6 +85,7 @@
   "exit_engine": 151,
   "exit_force": 2,
   "exit_hostpath": 1,
+  "exit_solo": 1,
   "feecap": 1,
   "funding": 4,
   "funding_fuzz": 194,
