@@ -10,7 +10,8 @@
 set(GZ_EXIT_DIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(GZ_EXIT_TESTS ${PROJECT_SOURCE_DIR}/tests/exit)
 set(GZ_EXIT_SOURCES ${GZ_EXIT_DIR}/exit_engine.c ${GZ_EXIT_DIR}/exit_bundle.c ${GZ_EXIT_DIR}/exit_force.c
-                    ${GZ_EXIT_DIR}/exit_cycle.c ${GZ_EXIT_DIR}/exit_hostpath.c ${GZ_EXIT_DIR}/exit_rules.c)
+                     ${GZ_EXIT_DIR}/exit_cycle.c ${GZ_EXIT_DIR}/exit_hostpath.c ${GZ_EXIT_DIR}/exit_solo.c
+                     ${GZ_EXIT_DIR}/exit_rules.c)
 
 add_library(gazpacho_exit STATIC ${GZ_EXIT_SOURCES})
 set_target_properties(gazpacho_exit PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
@@ -76,6 +77,19 @@ add_executable(test_exit_hostpath $<TARGET_OBJECTS:test_exit_hostpath_obj>)
 target_link_libraries(test_exit_hostpath PRIVATE gazpacho_exit)
 add_test(NAME exit_hostpath COMMAND test_exit_hostpath)
 
+# The solo tree's end-date payout procedure (solo-4; exit.md 6.4a as amended
+# 2026-12-20): the walk, the fee-help presets and their limits (every number
+# [TENTATIVE, owner to confirm], one place: gz_xso_params_default), H never
+# undercut, holds confirmed by two servers giving exactly one log entry and
+# one alert and a resolved event at their end, the person's preview and
+# confirm, payout_hold, RS-1 and RS-3 to RS-3i to the satoshi.
+add_library(test_exit_solo_obj OBJECT ${GZ_EXIT_TESTS}/test_exit_solo.c)
+target_link_libraries(test_exit_solo_obj PRIVATE gazpacho_exit)
+target_compile_options(test_exit_solo_obj PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_executable(test_exit_solo $<TARGET_OBJECTS:test_exit_solo_obj>)
+target_link_libraries(test_exit_solo PRIVATE gazpacho_exit)
+add_test(NAME exit_solo COMMAND test_exit_solo)
+
 # RD2-4 on regtest (piece H2; the driver is in tests/regtest/force_regtest.c).
 # The T1-4 D2 tree, member 1's host commitment and the host's spare sweep,
 # signed with the test keys; the host forces member 1 out when the
@@ -135,6 +149,7 @@ obj=$<JOIN:$<TARGET_OBJECTS:test_exit_engine_obj>,;>
 force_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_force_obj>,;>
 cycle_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_cycle_obj>,;>
 hostpath_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_hostpath_obj>,;>
+solo_obj=$<JOIN:$<TARGET_OBJECTS:test_exit_solo_obj>,;>
 lib=$<TARGET_LINKER_FILE:gazpacho_tree_import>;$<TARGET_LINKER_FILE:gazpacho_superscalar>;$<TARGET_LINKER_FILE:gazpacho_tree>;$<TARGET_LINKER_FILE:gazpacho_core>;$<TARGET_LINKER_FILE:secp256k1>;$<TARGET_LINKER_FILE:OpenSSL::Crypto>
 ")
   add_test(NAME exit_mutants
@@ -207,4 +222,18 @@ if(GZ_PYTHON3)
     COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/cycle_regtest.py $<TARGET_FILE:exit_regtest>
             ${CMAKE_CURRENT_BINARY_DIR}/cycle_regtest_work)
   set_tests_properties(exit_cycle_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
+endif()
+
+# solo-4 on regtest (exit.md 6.4a; SOLO-TREE.md 6: RS-1, RS-3d, RS-3e, RS-3g, RS-3j, RS-4 and the
+# lying server): T1-4's solo tree, its payouts and children signed with the test keys, the
+# procedure's decisions from core/exit/exit_solo.c at each tip fed with the node's own mempool.
+add_executable(solo_payout_regtest ${PROJECT_SOURCE_DIR}/tests/regtest/solo_payout_regtest.c)
+# the test keys and every signature: gazpacho_signer_exit_test_keys (signer/CMakeLists.txt; docs/notes/signer.md 7.1)
+target_link_libraries(solo_payout_regtest PRIVATE gazpacho_exit gazpacho_tree_import gazpacho_signer_exit_test_keys)
+target_compile_options(solo_payout_regtest PRIVATE ${GZ_NEW_CODE_WARNINGS})
+if(GZ_PYTHON3)
+  add_test(NAME exit_solo_payout_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/solo_payout_regtest.py $<TARGET_FILE:solo_payout_regtest>
+            ${CMAKE_CURRENT_BINARY_DIR}/solo_payout_regtest_work)
+  set_tests_properties(exit_solo_payout_regtest PROPERTIES TIMEOUT 900 SKIP_RETURN_CODE 77)
 endif()

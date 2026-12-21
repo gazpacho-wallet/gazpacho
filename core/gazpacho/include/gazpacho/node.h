@@ -478,6 +478,13 @@ typedef struct {
                                         * lobby Retry as if no partial signature were out, so the next attempt
                                         * reuses the old plan and outpoint (a host that breaks H11: S9 step 2's
                                         * member refusal) */
+    uint32_t test_whole_snapshots;     /* test builds only (GZ_TEST_KINDS): channel and payment snapshots are
+                                        * written whole (channel field 6, payment field 4), as before journal
+                                        * step 1, so a test journals the same run both ways (spec/journal.md
+                                        * 9.5; JOURNAL-STEP1 T1.2, T1.4) */
+    uint32_t test_layout_skew;         /* test builds only (GZ_TEST_KINDS): GZ_TEST_SKEW_*: snapshots written and
+                                        * expected as another build's would be, so a test makes the journal an
+                                        * older or newer program left (T1.6) */
     uint32_t test_pay_live;            /* test builds only (GZ_TEST_KINDS): every channel is taken as a design-2
                                         * factory's past the gate, with stop dates, the package and copy checks
                                         * passed, so a payment runs end to end (rev206b M-2); a CHP_CMD_OPEN
@@ -588,6 +595,40 @@ gz_status_t gz_node_handle(gz_node_t *node, const gz_event_t *event,
  * the composite itself), and the status it returned; 0 and GZ_OK before any
  * error. For the program's `node-error engine=0x0002 status=...` line. */
 uint16_t gz_node_error_area(const gz_node_t *node);
+
+/* Before a start (spec/journal.md 5 step 7): one read-only walk of storage
+ * for a record another version of Gazpacho wrote (a snapshot of another
+ * layout or length, or an even field this build does not know). GZ_OK when
+ * there is none (anything else wrong is the start's to find), GZ_ERR_VERSION
+ * when there is one (gz_node_version_mismatch says which), GZ_ERR_ARGUMENT.
+ * The program calls it before it writes anything the journal feeds (the
+ * penalty file, the watch bundle). Storage is rewound after. */
+gz_status_t gz_node_version_scan(gz_node_t *node, const gz_storage_reader_t *storage);
+
+/* After gz_node_version_scan or a start returned GZ_ERR_VERSION (spec/journal.md
+ * 5 and 9.5): a record another version of Gazpacho wrote. 1 and, for the first
+ * such record, its type, the unknown even field that stopped it (0 if the
+ * snapshot did), the layout tag and struct size it carries (a whole snapshot,
+ * which carries no tag, as the base tag and its field's length) and the ones
+ * this build expects; 0 if none was met. Nothing was loaded, saved or sent for
+ * it: the version that wrote the journal still opens it. */
+int gz_node_version_mismatch(const gz_node_t *node, uint32_t *type, uint64_t *field, uint64_t *found_tag,
+                             uint64_t *found_size, uint64_t *want_tag, uint64_t *want_size);
+
+/* Whether a channel record (0x0005xxxx) is this build's to read field by
+ * field, reading only: 1 when its stream is well formed and every even field
+ * in it is one this build knows ("it's OK to be odd", spec/journal.md 9.5;
+ * D-jstep1-16); 0 otherwise, with *unknown (if not NULL) the first unknown
+ * even field, or 0 for a malformed stream. The snapshot's layout is not
+ * judged here. For the locked watcher's journal read on a version_mismatch
+ * (program/lwatch.c), which must not read a record another version needs
+ * read whole. */
+int gz_node_chan_fields_known(const gz_record_t *rec, uint64_t *unknown);
+
+/* test_layout_skew (test builds only): the build a test pretends to be. */
+#define GZ_TEST_SKEW_TAG 1u           /* the layout tag with its lowest bit flipped */
+#define GZ_TEST_SKEW_SMALLER 2u       /* the struct 8 bytes smaller */
+#define GZ_TEST_SKEW_LARGER 3u        /* the struct 8 bytes larger */
 
 /* The member_signing in force for this run: cfg.member_signing until the
  * start's first call has walked storage, then the setting saved through the

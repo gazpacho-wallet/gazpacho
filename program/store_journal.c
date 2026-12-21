@@ -24,7 +24,9 @@
 #ifdef GZP_TEST_BUILD
 #include "gazpacho/channel_engine.h"
 #include "gazpacho/envelope.h"
+#include "gazpacho/layout_tags.h"
 #include "gazpacho/payment.h"
+#include "gazpacho/sparse.h"
 #endif
 
 #include "datadir.h"
@@ -847,12 +849,30 @@ out:
     return rc;
 }
 #ifdef GZP_TEST_BUILD
+/* A record's engine snapshot into out[0..size), as the node saves it (spec/journal.md 9.5, journal step 1): whole
+ * in field `whole_f` (the base layout, at its length), or sparse in field `sparse_f` under `layout`. 1 if read;
+ * 0 for neither, both, or one of another layout or length (out then holds nothing of it). */
+static int dump_snap(const gz_record_t *r, uint64_t whole_f, uint64_t sparse_f, uint64_t layout, void *out,
+                     size_t size)
+{
+    gz_bytes_t w = {NULL, 0}, sp = {NULL, 0};
+    int hw = gz_rec_find(r->bytes, whole_f, &w), hs = gz_rec_find(r->bytes, sparse_f, &sp);
+    if (hw < 0 || hs < 0 || hw + hs != 1) return 0;
+    if (hw) {
+        if (w.len != size) return 0;
+        memcpy(out, w.data, size);
+        return 1;
+    }
+    return gz_sparse_decode(sp, layout, out, size, NULL, NULL) == GZ_OK;
+}
+
 /* Tests (the payments harness, SL2-E5): what a channel record and a payment
  * record say about money, decoded with the engines' own structures, so that
  * a test compares the journal with the balances the running program reports.
  * channel.md 9.4's batches (0x00050006 to 0x00050014) carry the channel
- * engine's state in field 6; journal.md 9.3's payment records (0x0006xxxx)
- * the payment engine's in field 4 (core/node/chanpart.c). */
+ * engine's state whole in field 6 or sparse in field 16; journal.md 9.3's
+ * payment records (0x0006xxxx) the payment engine's whole in field 4 or
+ * sparse in field 6 (core/node/chanpart.c). */
 static void dump_money(const gz_record_t *r)
 {
     gz_bytes_t v;
@@ -862,17 +882,19 @@ static void dump_money(const gz_record_t *r)
         unsigned flags;
         if (gz_rec_find(r->bytes, 4, &v) != 1 || v.len != 4) return;
         flags = (unsigned)v.data[0] << 24 | (unsigned)v.data[1] << 16 | (unsigned)v.data[2] << 8 | v.data[3];
-        if (gz_rec_find(r->bytes, 6, &v) != 1 || v.len != sizeof e) return;
-        memcpy(&e, v.data, sizeof e);
+        if (!dump_snap(r, 6, 16, GZ_LAYOUT_CHE, &e, sizeof e)) return;
         printf("journal-chan type=0x%08x channel=", (unsigned)r->type);
         for (size_t k = 0; k < 8; k++) printf("%02x", id[k]);
         printf(" flags=0x%02x own_n=%llu member_balance=%llu failed=%u\n", flags, (unsigned long long)e.own_n,
                (unsigned long long)e.own_state.member_balance, (unsigned)e.failed);
         OPENSSL_cleanse(&e, sizeof e);
-    } else if ((r->type >> 16) == 0x0006u && gz_rec_find(r->bytes, 4, &v) == 1 && v.len == sizeof(gz_pay_persist_t)) {
+    } else if ((r->type >> 16) == 0x0006u) {
         gz_pay_persist_t *pp = malloc(sizeof *pp);
         if (!pp) return;
-        memcpy(pp, v.data, sizeof *pp);
+        if (!dump_snap(r, 4, 6, GZ_LAYOUT_PAY, pp, sizeof *pp)) {
+            free(pp);
+            return;
+        }
         printf("journal-pay type=0x%08x\n", (unsigned)r->type);
         for (size_t j = 0; j < GZ_PAY_MAX_OUTP; j++) {
             const gz_pay_outp_t *o = &pp->outp[j];

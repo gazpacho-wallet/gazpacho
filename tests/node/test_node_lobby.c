@@ -957,10 +957,13 @@ static int fc_penalties(void *ctx, const gz_ch_state_t *st, const uint8_t s[32],
 }
 static int fc_drop_nonces(void *ctx) { (void)ctx; return 0; }
 
+/* B9b TH-4: the member position the last bind named (the host's, from its channel_index record) */
+static uint32_t FC_BIND_MEMBER;
 static int fc_bind(void *ctx, const gz_chan_bind_t *b, gz_che_signer_t *sg, uint8_t funding_txid[32], uint64_t *amount)
 {
     uint8_t h[32];
     (void)ctx;
+    FC_BIND_MEMBER = b->member;
     gz_ch_sha256(b->leaf, b->leaf_len, h);
     gz_ch_sha256(h, 32, funding_txid);
     *amount = 300000;
@@ -1001,19 +1004,59 @@ static int fc_index(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t
     return 0;
 }
 
+/* B9b TH-3: the stand-in signer holds whatever it is handed */
+static int fc_hold(void *ctx, const gz_chan_hold_t *h)
+{
+    (void)ctx; (void)h;
+    return 0;
+}
+
 static const gz_chan_port_t FC_PORT = {.ctx = NULL, .keys = fc_keys, .bind = fc_bind, .unbind = fc_unbind,
-                                       .index = fc_index, .node_id = fc_node_id, .onion_ecdh = fc_ecdh,
+                                       .index = fc_index, .hold = fc_hold, .node_id = fc_node_id, .onion_ecdh = fc_ecdh,
                                        .invoice = fc_invoice};
 
-/* The index port of test_zero_balance_gate_design2's member: FC_PORT's, the signer refusing while ZD_IDX_REFUSE. */
+/* The index port of test_zero_balance_gate_design2's member: FC_PORT's, the signer refusing while ZD_IDX_REFUSE.
+ * B9b TH-3: its hold port keeps a copy of what it was handed and the order of the calls (ZD.seq: hold, then
+ * index), and refuses while ZD.refuse. */
 static int ZD_IDX_REFUSE;
+static uint32_t ZD_IDX_REFUSE_C;   /* nonzero: the signer refuses to record only this c */
+static struct {
+    int refuse;
+    uint32_t calls, seq, hold_at, index_at;
+    uint8_t scope[32], round_id[32];
+    uint32_t epoch, key_index, payout_index;
+    uint8_t propose[GZ_SIGN_MAX_PROPOSAL], outer[GZ_TERMS_OUTER_MAX], current[GZ_TERMS_CURRENT_MAX];
+    uint8_t outer_sig[64], current_sig[64];
+    size_t propose_len, outer_len, current_len;
+} ZD;
 static int zd_index(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t index, uint32_t c)
 {
     (void)ctx; (void)scope; (void)epoch; (void)index; (void)c;
-    return ZD_IDX_REFUSE ? 1 : 0;
+    ZD.index_at = ++ZD.seq;
+    return ZD_IDX_REFUSE || (ZD_IDX_REFUSE_C != 0 && c == ZD_IDX_REFUSE_C) ? 1 : 0;
+}
+static int zd_hold(void *ctx, const gz_chan_hold_t *h)
+{
+    (void)ctx;
+    ZD.calls++;
+    ZD.hold_at = ++ZD.seq;
+    memcpy(ZD.scope, h->scope, 32);
+    memcpy(ZD.round_id, h->signed_round_id, 32);
+    ZD.epoch = h->key_epoch;
+    ZD.key_index = h->key_index;
+    ZD.payout_index = h->payout_index;
+    ZD.propose_len = h->propose_len <= sizeof ZD.propose ? h->propose_len : 0;
+    memcpy(ZD.propose, h->propose, ZD.propose_len);
+    ZD.outer_len = h->outer_len <= sizeof ZD.outer ? h->outer_len : 0;
+    memcpy(ZD.outer, h->outer, ZD.outer_len);
+    memcpy(ZD.outer_sig, h->outer_sig, 64);
+    ZD.current_len = h->current_len <= sizeof ZD.current ? h->current_len : 0;
+    memcpy(ZD.current, h->current, ZD.current_len);
+    memcpy(ZD.current_sig, h->current_sig, 64);
+    return ZD.refuse ? 1 : 0;
 }
 static const gz_chan_port_t ZD_PORT = {.ctx = NULL, .keys = fc_keys, .bind = fc_bind, .unbind = fc_unbind,
-                                       .index = zd_index, .node_id = fc_node_id, .onion_ecdh = fc_ecdh,
+                                       .index = zd_index, .hold = zd_hold, .node_id = fc_node_id, .onion_ecdh = fc_ecdh,
                                        .invoice = fc_invoice};
 
 /* ---- a recording round signer (node.h, gz_node_round_signer_t; S1-A A1a part 2, step 2) ----------------------
@@ -6173,6 +6216,42 @@ static int zd_reserve(gz_node_t *c, const gz_sign_round_t *r, size_t *n_actions)
     return rv;
 }
 
+/* B9b TH-3 at the start (review A and B of #349, M-1): the channel part's start pass (chp_resume through its
+ * engine ops: the reservations told to the signer, every reservation's round held again, then the binds) run on
+ * c as a start runs it, the signing engine holding the rounds the test set. Its lines, one per row, in ZD_LINES. */
+static char ZD_LINES[4096];
+static gz_status_t zd_start(gz_node_t *c)
+{
+    gz_action_list_t al;
+    gz_status_t st;
+    int more = 0;
+    size_t n = 0;
+    gz_action_list_init(&al, N[1].slots, GZ_NODE_LIST_ACTIONS, N[1].bytes, GZ_NODE_LIST_BYTES);
+    st = gz_chp_ops()->resume(c, &al, &more);
+    ZD_LINES[0] = 0;
+    for (size_t k = 0; k < al.count; k++) {
+        char t[200];
+        if (al.slots[k].kind != GZ_ACTION_NOTIFY || al.slots[k].u.notify.code != GZ_NOTIFY_LOG) continue;
+        h_text(al.slots[k].u.notify.bytes, 0, t, sizeof t);
+        n += (size_t)snprintf(ZD_LINES + n, sizeof ZD_LINES - n, "%s\n", t);
+        if (n >= sizeof ZD_LINES) n = sizeof ZD_LINES - 1;
+    }
+    return st == GZ_OK && !more ? GZ_OK : GZ_ERR_FAILED;
+}
+/* A line of the last zd_start that starts with `head` and holds `tail`. */
+static int zd_line(const char *head, const char *tail)
+{
+    for (const char *l = ZD_LINES; *l;) {
+        const char *e = strchr(l, '\n');
+        size_t len = e ? (size_t)(e - l) : strlen(l);
+        char t[200];
+        snprintf(t, sizeof t, "%.*s", (int)(len < sizeof t ? len : sizeof t - 1), l);
+        if (!strncmp(t, head, strlen(head)) && strstr(t, tail)) return 1;
+        l += len + (e ? 1 : 0);
+    }
+    return 0;
+}
+
 /* Member 1's node, its round naming it at position `seat` (1 to 3): its payout script is record 64's
  * seat - 1, the other two another's. Every item's final signature is the real MuSig2 one of its signers
  * (signer/tests/d2_sign.h), so the held hook's checks (gz_xe_held_make) run on real bytes. */
@@ -6215,7 +6294,9 @@ static void zd_gate_at(uint32_t seat)
     if (!s || !c->sign_on || !c->sg_d2 || !c->chp) abort();
     gz_tree_secp_crypto(TCTX, &cr);
     c->cfg.tree_crypto = &cr;
-    /* the proposal: participant 0 the host, 1 to 3 the members; member `seat` this node, with its own script */
+    /* the proposal: participant 0 the host, 1 to 3 the members; member `seat` this node, with its own script.
+     * Every byte set (B9b: the proposal handed to the hold port is compared byte for byte, under valgrind too) */
+    memset(parts, 0, sizeof parts);
     for (uint32_t i = 0; i < 4; i++) CHECK(d2s_pub(TCTX, i, parts[i].factory_key));
     for (uint32_t m = 0; m < 3; m++) {
         if (m == seat - 1) { memcpy(scripts[m], s->lobby.m.payout_script, 34); continue; }
@@ -6317,11 +6398,43 @@ static void zd_gate_at(uint32_t seat)
         /* review B of #282, L-1: at seat 2 the slot's keys are of a later epoch (a rotated slot), so the
          * reservation's epoch is proven, not 0 by chance */
         if (seat == 2) s->key_epoch = 3;
+        /* B9b TH-3 (d2-open.md 7): the signer refuses the tree hold: refused before any reservation, nothing
+         * saved (so no partial signature), the hold asked once and the signer's register never */
+        memset(&ZD, 0, sizeof ZD);
+        ZD.refuse = 1;
+        /* kills b9b-hold-at-r3 and b9b-hold-signer */
+        CHECK(zd_reserve(c, r, &na) == 0 && na == 0 && zd_reserved(c, t.scope) == NULL);
+        CHECK(ZD.calls == 1 && ZD.index_at == 0);
+        ZD.refuse = 0;
+        /* the seat has no payout index (no record 64 of its own): no hold asked, refused */
+        {
+            uint8_t was = s->lobby.m.payout_records;
+            s->lobby.m.payout_records = 0;
+            /* kills b9b-hold-payout-records */
+            CHECK(zd_reserve(c, r, &na) == 0 && na == 0 && zd_reserved(c, t.scope) == NULL && ZD.calls == 1);
+            s->lobby.m.payout_records = was;
+        }
         /* the signer refuses to record c: refused, nothing reserved */
         ZD_IDX_REFUSE = 1;
         CHECK(zd_reserve(c, r, &na) == 0 && zd_reserved(c, t.scope) == NULL);
         ZD_IDX_REFUSE = 0;
+        memset(&ZD, 0, sizeof ZD);
+        uint32_t was_pi = s->lobby.m.payout_index;
+        s->lobby.m.payout_index = 0x4321;   /* a value no default gives: the seat's own is what is handed */
         CHECK(zd_reserve(c, r, &na) == 1 && na >= 1);
+        s->lobby.m.payout_index = was_pi;
+        /* the hold came first, then c was recorded; the signer was handed the round's inputs, never a tree:
+         * the saved proposal, the lobby's outer and current records with their signatures as stored, the
+         * round_id signed, the slot's pair and the seat's payout index */
+        CHECK(ZD.calls == 1 && ZD.hold_at == 1 && ZD.index_at == 2);
+        CHECK(!memcmp(ZD.scope, t.scope, 32) && !memcmp(ZD.round_id, r->id, 32));
+        /* kills b9b-hold-payout-index, b9b-hold-current and b9b-hold-round */
+        CHECK(ZD.epoch == s->key_epoch && ZD.key_index == s->key_index && ZD.payout_index == 0x4321);
+        CHECK(ZD.propose_len == r->proposal_len && !memcmp(ZD.propose, r->proposal, r->proposal_len));
+        CHECK(ZD.outer_len == s->lobby.m.outer_len && !memcmp(ZD.outer, s->lobby.m.outer, ZD.outer_len) &&
+              !memcmp(ZD.outer_sig, s->lobby.m.outer_sig, 64));
+        CHECK(ZD.current_len == s->lobby.m.current_len && !memcmp(ZD.current, s->lobby.m.current, ZD.current_len) &&
+              !memcmp(ZD.current_sig, s->lobby.m.current_sig, 64));
         x = zd_reserved(c, t.scope);
         CHECK(x && x->state == 1 && x->role == 2 && !memcmp(x->channel_id, cid, 32) && !memcmp(x->round_id, r->id, 32));
         CHECK(x && x->d == pd.depth[seat - 1] && x->epoch == s->key_epoch && x->key_index == s->key_index);
@@ -6344,6 +6457,95 @@ static void zd_gate_at(uint32_t seat)
         CHECK(zd_reserve(c, r, &na) == 0 && na == 0);
         gz_sign_item_txw(&r->def, (uint16_t)leaf)[r->def.items[leaf].tx_len - 1] ^= 1;
         s->key_epoch = was_epoch;
+    }
+
+    /* ---- B9b TH-3 at every start (review A and B of #349, M-1; d2-open.md 7, D-b9b-4): the reservation above
+     * names round r; the start asks the signer to hold r's tree again before any bind exactly while the engine
+     * holds r in a state not ended (Signed, Unfinished, Complete, Abandoned, Live, Funded-not-live), with the
+     * reservation's own slot pair (at seat 2 epoch 3, while the slot is back at its own epoch: the pair is the
+     * reservation's, never 0 nor the slot's), and never while r is Free, Aborted, Dead or Failed (why=round) */
+    {
+        static const struct { uint8_t state; int held; } rs[] = {
+            {GZ_SIGN_ROUND_ACTIVE, 1}, {GZ_SIGN_ROUND_UNFINISHED, 1}, {GZ_SIGN_ROUND_COMPLETE, 1},
+            {GZ_SIGN_ROUND_ABANDONED, 1}, {GZ_SIGN_ROUND_LIVE, 1}, {GZ_SIGN_ROUND_NOT_LIVE, 1},
+            {GZ_SIGN_ROUND_FREE, 0}, {GZ_SIGN_ROUND_ABORTED, 0}, {GZ_SIGN_ROUND_DEAD, 0}, {GZ_SIGN_ROUND_FAILED, 0},
+        };
+        const chp_idx_t *x = zd_reserved(c, t.scope);
+        uint8_t was_state = r->state;
+        int was_host = s->host;
+        CHECK(x && x->state == 1 && x->key_index != 0 && (seat != 2 || (x->epoch == 3 && s->key_epoch != 3)));
+        if (!x) abort();
+        for (size_t k = 0; k < sizeof rs / sizeof rs[0]; k++) {
+            memset(&ZD, 0, sizeof ZD);
+            r->state = rs[k].state;
+            CHECK(zd_start(c) == GZ_OK);
+            if (rs[k].held) {
+                /* kills b9b-hold-start-epoch (seat 2) and b9b-hold-start-key-index */
+                CHECK(ZD.calls == 1 && ZD.epoch == x->epoch && ZD.key_index == x->key_index && (seat != 2 || ZD.epoch == 3));
+                CHECK(!memcmp(ZD.scope, t.scope, 32) && !memcmp(ZD.round_id, r->id, 32) &&
+                      ZD.payout_index == s->lobby.m.payout_index);
+                CHECK(ZD.propose_len == r->proposal_len && !memcmp(ZD.propose, r->proposal, r->proposal_len));
+                CHECK(zd_line("chan-hold ", " at=start") && !zd_line("chan-hold-missing", ""));
+            } else {
+                /* kills b9b-hold-start-round-free, b9b-hold-start-round-aborted, b9b-hold-start-round-dead,
+                 * b9b-hold-start-round-failed and b9b-hold-start-aborted-dead */
+                CHECK(ZD.calls == 0 && zd_line("chan-hold-missing", " at=start why=round") && !zd_line("chan-hold ", ""));
+            }
+            if (ZD.calls != (uint32_t)rs[k].held) printf("  zd_gate_at(%u): round state %u held %u times at the start\n",
+                                                         (unsigned)seat, (unsigned)rs[k].state, (unsigned)ZD.calls);
+        }
+        r->state = GZ_SIGN_ROUND_COMPLETE;
+        /* the signer refuses the hold at the start: said (why=signer), no hold */
+        memset(&ZD, 0, sizeof ZD);
+        ZD.refuse = 1;
+        CHECK(zd_start(c) == GZ_OK);
+        CHECK(ZD.calls == 1 && zd_line("chan-hold-missing", " at=start why=signer") && !zd_line("chan-hold ", ""));
+        ZD.refuse = 0;
+        /* the scope's slot is not a lobby of this node's role (a host's lobby on a member): nothing handed over,
+         * the signer not asked (why=lobby); kills b9b-hold-lobby-role */
+        memset(&ZD, 0, sizeof ZD);
+        s->host = 1;
+        CHECK(zd_start(c) == GZ_OK);
+        CHECK(ZD.calls == 0 && zd_line("chan-hold-missing", " at=start why=lobby"));
+        s->host = was_host;
+        /* review A of #349 re-check 1, M-2: the engine holds other rounds besides r, ahead of it in table
+         * order: an earlier attempt of the same lobby (same scope, another round id, Active, another proposal)
+         * and a round of another scope under r's id. The start re-holds only the reservation's own attempt:
+         * r's tree while r is held, and none (why=round) while r is Dead, whatever the others hold */
+        {
+            static gz_sign_round_t keep[2];
+            gz_sign_round_t *d0 = &c->sign->rounds[0], *d1 = &c->sign->rounds[1];
+            CHECK(d0 != r && d1 != r);
+            memcpy(&keep[0], d0, sizeof *d0);
+            memcpy(&keep[1], d1, sizeof *d1);
+            memcpy(d0, r, sizeof *r);
+            d0->state = GZ_SIGN_ROUND_ACTIVE;
+            d0->id[0] = 0x2e;
+            d0->proposal[d0->proposal_len - 1] ^= 0xa5;
+            memcpy(d1, r, sizeof *r);
+            d1->state = GZ_SIGN_ROUND_ACTIVE;
+            d1->def.outer_digest[0] ^= 0x80;
+            CHECK(memcmp(d0->id, r->id, 32) != 0 && !memcmp(d0->def.outer_digest, t.scope, 32));
+            CHECK(!memcmp(d1->id, r->id, 32) && memcmp(d1->def.outer_digest, t.scope, 32) != 0);
+            /* r held: r's own round id and proposal, under the reservation's pair; kills
+             * b9b-hold-start-round-id (the earlier attempt's tree) and b9b-hold-start-round-scope (no lobby) */
+            memset(&ZD, 0, sizeof ZD);
+            r->state = GZ_SIGN_ROUND_COMPLETE;
+            CHECK(zd_start(c) == GZ_OK);
+            CHECK(ZD.calls == 1 && !memcmp(ZD.scope, t.scope, 32) && !memcmp(ZD.round_id, r->id, 32));
+            CHECK(ZD.propose_len == r->proposal_len && !memcmp(ZD.propose, r->proposal, r->proposal_len));
+            CHECK(ZD.epoch == x->epoch && ZD.key_index == x->key_index);
+            CHECK(zd_line("chan-hold ", " at=start") && !zd_line("chan-hold-missing", ""));
+            /* r Dead: nothing held, though the earlier attempt is still Active (and the other scope's too) */
+            memset(&ZD, 0, sizeof ZD);
+            r->state = GZ_SIGN_ROUND_DEAD;
+            CHECK(zd_start(c) == GZ_OK);
+            CHECK(ZD.calls == 0 && zd_line("chan-hold-missing", " at=start why=round") && !zd_line("chan-hold ", ""));
+            memcpy(d0, &keep[0], sizeof *d0);
+            memcpy(d1, &keep[1], sizeof *d1);
+        }
+        r->state = was_state;
+        memset(&ZD, 0, sizeof ZD);
     }
 
     /* ---- G1 (review B of #282, L-2): the node's own items for the held proposal (its builder's replay path,
@@ -6479,9 +6681,103 @@ static void zd_gate_at(uint32_t seat)
     w_free(3);
 }
 
+/* B9b TH-3 at the start, the host's side (review B of #349 re-check 1, M-2 and L-5): the host's start hands the
+ * signer its lobby's outer and current records with their signatures as the host stores them (never the one for
+ * the other), no payout index (a host has none), and the reservation's own slot pair, round id and proposal. Two
+ * reservations of one round (members 1 and 2): while the signer refuses to record the first one's c, the second
+ * still holds the round (a refused reservation never hides another as its duplicate). */
+static void zd_host_start(void)
+{
+    terms_t t;
+    chp_idx_t *x0 = NULL, *x1 = NULL;
+    w_reset();
+    FC_ON[0] = 2;
+    ZD_IDX_REFUSE = 0;
+    ZD_IDX_REFUSE_C = 0;
+    w_node_engine(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    FC_ON[0] = 0;
+    for (int n = 1; n <= 3; n++) w_node(n, n, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 3; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 3, 3, 4400);
+    CHECK(host_open(&t, 0) == 200);
+    for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+    w_run(4000, 100);
+    CHECK(host_ready(&t) == 3);
+    gz_node_t *c = N[0].n;
+    slot_t *s = slot(0, &t);
+    CHECK(s && s->host && c->cfg.host && c->sign_on && c->sign && c->chp);
+    if (!s || !s->host || !c->sign_on || !c->sign || !c->chp) abort();
+    /* the controls: the two records and their signatures differ, so a swap is seen */
+    CHECK(s->lobby.h.outer_len > 0 && s->lobby.h.current_len > 0);
+    CHECK(s->lobby.h.outer_len != s->lobby.h.current_len ||
+          memcmp(s->lobby.h.outer, s->lobby.h.current, s->lobby.h.outer_len) != 0);
+    CHECK(memcmp(s->lobby.h.outer_sig, s->lobby.h.current_sig, 64) != 0);
+    /* the round the host's engine holds for the reservations (Complete), every proposal byte set */
+    gz_sign_round_t *r = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1];
+    CHECK(r->state == GZ_SIGN_ROUND_FREE);
+    memset(r, 0, sizeof *r);
+    r->state = GZ_SIGN_ROUND_COMPLETE;
+    memset(r->id, 0x3a, 32);
+    memcpy(r->def.outer_digest, t.scope, 32);
+    for (uint32_t k = 0; k < 200; k++) r->proposal[k] = (uint8_t)(0x5c ^ k);
+    r->proposal_len = 200;
+    /* the host's reservations of the round: member 1's (and, below, member 2's), each its own c and slot pair */
+    for (uint32_t i = 0; i < CHP_IDX_MAX; i++) {
+        chp_idx_t *y = &c->chp->idx[i];
+        CHECK(!y->used || memcmp(y->scope, t.scope, 32) != 0);
+        if (!y->used && !x0) x0 = y;
+        else if (!y->used && !x1) x1 = y;
+    }
+    if (!x0 || !x1) abort();
+    memset(x0, 0, sizeof *x0);
+    x0->used = 1; x0->role = 1; x0->state = 1; x0->pos = 1;
+    x0->epoch = 5; x0->c = 0x71; x0->key_index = 9;
+    memset(x0->channel_id, 0x61, 32);
+    memcpy(x0->scope, t.scope, 32);
+    memcpy(x0->round_id, r->id, 32);
+
+    /* M-2: the host's inputs, as its lobby stores them; kills b9b-hold-host-outer, b9b-hold-host-outer-len,
+     * b9b-hold-host-outer-sig, b9b-hold-host-current, b9b-hold-host-current-len and b9b-hold-host-current-sig */
+    memset(&ZD, 0, sizeof ZD);
+    CHECK(zd_start(c) == GZ_OK);
+    CHECK(ZD.calls == 1 && !memcmp(ZD.scope, t.scope, 32) && !memcmp(ZD.round_id, r->id, 32));
+    CHECK(ZD.epoch == 5 && ZD.key_index == 9 && ZD.payout_index == 0);
+    CHECK(ZD.propose_len == r->proposal_len && !memcmp(ZD.propose, r->proposal, r->proposal_len));
+    CHECK(ZD.outer_len == s->lobby.h.outer_len && !memcmp(ZD.outer, s->lobby.h.outer, ZD.outer_len));
+    CHECK(!memcmp(ZD.outer_sig, s->lobby.h.outer_sig, 64));
+    CHECK(ZD.current_len == s->lobby.h.current_len && !memcmp(ZD.current, s->lobby.h.current, ZD.current_len));
+    CHECK(!memcmp(ZD.current_sig, s->lobby.h.current_sig, 64));
+    CHECK(zd_line("chan-hold ", " at=start") && !zd_line("chan-hold-missing", ""));
+
+    /* L-5: member 2's reservation of the same round, after member 1's in table order */
+    memcpy(x1, x0, sizeof *x1);
+    x1->pos = 2; x1->epoch = 6; x1->c = 0x72; x1->key_index = 10;
+    memset(x1->channel_id, 0x62, 32);
+    /* both recorded: the round held once, from the first (b9b-hold-start-once's rule, on a host) */
+    memset(&ZD, 0, sizeof ZD);
+    CHECK(zd_start(c) == GZ_OK);
+    CHECK(ZD.calls == 1 && ZD.epoch == 5 && ZD.key_index == 9 && !x0->refused && !x1->refused);
+    /* the signer refuses to record member 1's c: the round still held once, from member 2's reservation;
+     * kills b9b-hold-start-dup-refused */
+    memset(&ZD, 0, sizeof ZD);
+    ZD_IDX_REFUSE_C = x0->c;
+    CHECK(zd_start(c) == GZ_OK);
+    ZD_IDX_REFUSE_C = 0;
+    CHECK(x0->refused && !x1->refused);
+    CHECK(ZD.calls == 1 && ZD.epoch == 6 && ZD.key_index == 10 && !memcmp(ZD.round_id, r->id, 32));
+    CHECK(zd_line("chan-hold ", " at=start") && !zd_line("chan-hold-missing", ""));
+    if (ZD.calls != 1) printf("  zd_host_start: held %u times with the first reservation refused\n", (unsigned)ZD.calls);
+    memset(x0, 0, sizeof *x0);
+    memset(x1, 0, sizeof *x1);
+    memset(r, 0, sizeof *r);
+    memset(&ZD, 0, sizeof ZD);
+    w_free(3);
+}
+
 static void test_zero_balance_gate_design2(void)
 {
     for (uint32_t seat = 1; seat <= 3; seat++) zd_gate_at(seat);
+    zd_host_start();
 }
 
 /* The signing engine runs only with a secp256k1 context (node.h): a node
@@ -8667,6 +8963,7 @@ static int fc_invoice_refused(int n, const char *reason)
  * short of slots. The journal is the test's, written as another program left it (h_add_batch). */
 static struct {
     uint32_t n, limit, epoch;   /* epoch: the one ix_rec writes (0 unless a test sets it) */
+    uint16_t pos;               /* a host's position ix_rec writes (field 16; 0: position 1) */
     uint8_t scope[16][32];
     uint32_t c[16];
 } IX;
@@ -8688,8 +8985,17 @@ static int ix_told(const uint8_t scope[32], uint32_t c)
     return 0;
 }
 
+/* B9b TH-3: the holds asked of the signer at the start */
+static uint32_t IX_HOLDS;
+static int ix_hold(void *ctx, const gz_chan_hold_t *h)
+{
+    (void)ctx; (void)h;
+    IX_HOLDS++;
+    return 0;
+}
+
 static const gz_chan_port_t IX_PORT = {.ctx = NULL, .keys = fc_keys, .bind = fc_bind, .unbind = fc_unbind,
-                                       .index = ix_index, .node_id = fc_node_id, .onion_ecdh = fc_ecdh,
+                                       .index = ix_index, .hold = ix_hold, .node_id = fc_node_id, .onion_ecdh = fc_ecdh,
                                        .invoice = fc_invoice};
 
 /* A member (or host) node, its journal empty; the test adds batches, then ix_start. */
@@ -8697,6 +9003,7 @@ static void ix_node(h_t *h, int host, uint32_t limit)
 {
     if (!TCTX) TCTX = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     memset(&IX, 0, sizeof IX);
+    IX_HOLDS = 0;
     IX.limit = limit;
     h_init(h, host, 0);
     h->cfg.secp = TCTX;
@@ -8739,7 +9046,11 @@ static void ix_rec(h_t *h, uint64_t seq, const uint8_t id[32], uint32_t c, uint8
     gz_rec_put(b, sizeof b, &at, 12, rid, 32);
     gz_put_u32(u, 1);
     gz_rec_put(b, sizeof b, &at, 14, u, 4);
-    if (role == 1) gz_rec_put(b, sizeof b, &at, 16, (const uint8_t *)"\x00\x01", 2);
+    if (role == 1) {
+        uint8_t pp[2];
+        gz_put_u16(pp, IX.pos ? IX.pos : 1u);
+        gz_rec_put(b, sizeof b, &at, 16, pp, 2);
+    }
     gz_rec_put(b, sizeof b, &at, 18, &state, 1);
     if (role == 2) gz_rec_put(b, sizeof b, &at, 20, &d, 1);
     h_add_batch(h, 1, seq, 0x0005001cu, b, at);
@@ -8911,6 +9222,83 @@ static void test_chan_index_journal(void)
                 CHECK(h.n->chp->ch[0].have_fund_op && memcmp(h.n->chp->ch[0].fund_op.txid, op, 32) == 0 &&
                       h.n->chp->ch[0].fund_op.vout == gz_get_u32(op + 32));
             }
+            ix_free(&h);
+        }
+    }
+
+    /* B9b TH-3 (d2-open.md 7) at the start: every reservation not ended by Dead names a round whose tree the
+     * signer must hold again before any bind. Here the signing engine holds none of them (a crafted journal
+     * with no round): each such reservation's round is said missing (why=round), each (scope, round) once, and
+     * the signer is asked to hold nothing; a retired one (state 3) and one the signer refused at this start
+     * are not asked about at all. The channel without a reservation still resumes (a test build's stand-in) */
+    {
+        ix_node(&h, 0, 3);
+        ix_rec(&h, 1, X, 5, 2, A, 1);
+        ix_rec(&h, 2, Y, 6, 2, B, 2);
+        ix_rec(&h, 3, Z, 7, 2, Y, 3);     /* lobby Y's, retired: its own (scope, round), so no other hides it */
+        ix_rec(&h, 4, idY, 8, 2, A, 1);   /* lobby A's round again (ix_rec's one round id): said once */
+        ix_rec(&h, 5, idZ, 9, 2, X, 1);   /* lobby X's, the fourth c told: the signer (room for three) refuses it */
+        size_t m0 = h_mark(&h);
+        CHECK(ix_start(&h) == GZ_OK);
+        CHECK(IX_HOLDS == 0);
+        /* kills b9b-hold-at-start */
+        CHECK(h_said(&h, m0, "chan-hold-missing scope=4141414141414141 round=e1e1e1e1e1e1e1e1 at=start why=round"));
+        CHECK(h_said(&h, m0, "chan-hold-missing scope=4242424242424242 round=e1e1e1e1e1e1e1e1 at=start why=round"));
+        CHECK(h_said(&h, m0, "chan-index-refused c=9 epoch=0") && h_said(&h, m0, "why=signer"));
+        {
+            int n = 0;
+            for (size_t i = m0; i < h.n_log; i++) n += h.log[i].a.kind == GZ_ACTION_NOTIFY && strstr(h.log[i].text, "chan-hold");
+            /* A's once (X and idY share the round: kills b9b-hold-start-once), B's once; Z retired (kills
+             * b9b-hold-start-dead) and lobby X's refused by the signer (kills b9b-hold-start-refused): none */
+            CHECK(n == 2);
+        }
+        ix_free(&h);
+    }
+
+    /* B9b TH-4: a host's bind names the member whose channel it is, from the channel's reservation (field 16,
+     * position 1 in ix_rec); a channel no reservation names binds naming no member (0) */
+    {
+        uint8_t idH[32], idK[32];
+        ix_node(&h, 1, 16);
+        ix_open(&h, 1, 0x35, 6, A, NULL, idH);
+        ix_rec(&h, 2, idH, 6, 1, A, 1);
+        CHECK(ix_start(&h) == GZ_OK);
+        CHECK(h.n->chp->ch[0].active && FC_BIND_MEMBER == 1);   /* kills b9b-hold-host-member */
+        ix_free(&h);
+        ix_node(&h, 1, 16);
+        ix_open(&h, 1, 0x36, 6, A, NULL, idK);
+        FC_BIND_MEMBER = 77;
+        CHECK(ix_start(&h) == GZ_OK);
+        CHECK(h.n->chp->ch[0].active && FC_BIND_MEMBER == 0);
+        ix_free(&h);
+    }
+
+    /* B9b TH-4 (review A of #349 M-1, review B L-2): the position bound is the reservation's own, not a constant
+     * (position 3: kills b9b-hold-host-member-one), and only a reservation of the same channel, scope and c names
+     * the member. A reservation of this channel id at another c, or of another scope (at another epoch, so the
+     * channel's own c is free and it binds), names no one: the bind says 0 (kills b9b-hold-host-guard-c,
+     * b9b-hold-host-guard-scope and b9b-hold-host-guard) */
+    {
+        static const struct { uint32_t c, epoch; int other_scope; uint32_t want; } hb[] = {
+            {6, 0, 0, 3}, {7, 0, 0, 0}, {6, 1, 1, 0},
+        };
+        for (size_t k = 0; k < sizeof hb / sizeof hb[0]; k++) {
+            uint8_t idH[32];
+            size_t m0;
+            ix_node(&h, 1, 16);
+            ix_open(&h, 1, 0x37, 6, A, NULL, idH);
+            IX.pos = 3;
+            IX.epoch = hb[k].epoch;
+            ix_rec(&h, 2, idH, hb[k].c, 1, hb[k].other_scope ? B : A, 1);
+            IX.pos = 0;
+            IX.epoch = 0;
+            FC_BIND_MEMBER = 77;
+            m0 = h_mark(&h);
+            CHECK(ix_start(&h) == GZ_OK);
+            CHECK(h.n->chp->ch[0].active && ix_said_chan(&h, m0, "chan-resumed", idH));
+            CHECK(FC_BIND_MEMBER == hb[k].want);
+            if (FC_BIND_MEMBER != hb[k].want)
+                printf("  chan_index_journal: host bind %zu named member %u\n", k, (unsigned)FC_BIND_MEMBER);
             ix_free(&h);
         }
     }

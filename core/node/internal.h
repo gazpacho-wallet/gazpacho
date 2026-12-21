@@ -15,6 +15,7 @@
 #include "gazpacho/exit_engine.h"
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
+#include "gazpacho/sparse.h"
 #include "gazpacho/node.h"
 #include "gazpacho/node_lock.h"
 #include "gazpacho/view.h"
@@ -303,7 +304,11 @@ _Static_assert(CHP_MAX_WATCHES == GZ_NODE_CHAN_WATCHES, "the channel part's watc
  * penalty-file entry per save, the messages, the broadcasts. */
 #define CHP_MAX_STEP_ACTIONS (4u * GZ_CHE_MAX_ACT + 4u * GZ_CH_MAX_PENALTY + \
                               GZ_NODE_MAX_CHANNELS * (GZ_CH_MAX_PENALTY + 1u) + 16u)
-#define CHP_REC_MAX (sizeof(gz_che_persist_t) + GZ_CH_MAX_PENALTY * sizeof(gz_ch_penalty_signed_t) + 256u)
+/* A channel record: the snapshot (sparse, or whole in an older journal; spec/journal.md 9.5: at most
+ * GZ_SPARSE_MAX of it, which also holds a test build's skewed whole field), the penalty-file entry, the small
+ * fields. */
+#define CHP_REC_MAX (GZ_SPARSE_MAX(sizeof(gz_che_persist_t) + 8u) + GZ_CH_MAX_PENALTY * sizeof(gz_ch_penalty_signed_t) + \
+                     256u)
 #define CHP_MAX_STEP_BYTES (2u * CHP_REC_MAX + 2u * GZ_CHE_MAX_ACT * 2048u + \
                             (GZ_NODE_MAX_CHANNELS + 1u) * GZ_CH_MAX_PENALTY * (GZ_CH_PENALTY_RAW + 512u) + 16384u)
 #define CHP_OPEN_MAX 1024u          /* the channel_open record */
@@ -387,6 +392,7 @@ typedef struct {
     uint32_t flags;
     gz_che_persist_t snap;
     uint64_t s3_n, revoked_high, s4_id;
+    uint8_t s3_secret[32];          /* the S3's revoked secret (W2-0, field 22) */
     uint32_t n_pen;
 } chp_pb_t;
 typedef struct {
@@ -397,7 +403,7 @@ typedef struct {
  * payment record, a log line per channel batch, the views (an invoice's, and
  * the one its slot replaced, withdrawn: job invslots). */
 #define CHP_PAY_STEP_ACTIONS (GZ_PAY_MAX_ACT + 3u * GZ_NODE_MAX_CHANNELS + 8u + GZ_PAY_MAX_OUTP + 2u * GZ_PAY_MAX_INV)
-#define CHP_PAY_REC_MAX (sizeof(gz_pay_persist_t) + 64u)
+#define CHP_PAY_REC_MAX (GZ_SPARSE_MAX(sizeof(gz_pay_persist_t) + 8u) + 64u)
 #define CHP_PAY_STEP_BYTES (GZ_NODE_MAX_CHANNELS * CHP_REC_MAX + CHP_PAY_REC_MAX + \
                             GZ_PAY_MAX_ACT * (GZ_PAY_ONION_LEN + 512u) + \
                             (GZ_PAY_MAX_OUTP + 2u * GZ_PAY_MAX_INV + GZ_NODE_MAX_CHANNELS) * 1024u + 16384u)
@@ -463,6 +469,10 @@ typedef struct {
     chp_pb_t pb[GZ_NODE_MAX_CHANNELS];
     gz_ch_penalty_signed_t pb_pen[GZ_NODE_MAX_CHANNELS][GZ_CH_MAX_PENALTY];
     uint8_t prec[CHP_PAY_REC_MAX];  /* scratch: the payment record */
+    /* the record another version wrote that stopped this start (GZ_ERR_VERSION, gz_node_version_mismatch) */
+    int ver_have;
+    uint32_t ver_type;
+    uint64_t ver_field, ver_found, ver_want, ver_found_size, ver_want_size;
     chp_pview_t pv_out[GZ_PAY_MAX_OUTP], pv_inv[GZ_PAY_MAX_INV];
     char inv_s[GZ_PAY_MAX_INV][1024]; /* each invoice's string, signed at its issue and again at a start */
     uint64_t secret_n;              /* the payment secrets drawn this run (mixed into each) */
@@ -488,6 +498,8 @@ _Static_assert(sizeof(gz_chw_file_t) < 0x900000u, "a penalty file's fields below
 
 const gz_engine_ops_t *gz_chp_ops(void);
 gz_status_t gz_chp_init(gz_node_t *c);
+/* One record in gz_node_version_scan's read-only pass (chanpart.c). */
+gz_status_t gz_chp_version_scan(gz_node_t *c, const gz_record_t *rec);
 /* B9-4 (docs/notes/d2-open.md 4.1): reserve the next channel index of
  * want->epoch for the channel want->channel_id of attempt want->round_id
  * (want's scope, key_index, pos and d; its c, role and state are set
@@ -496,6 +508,12 @@ gz_status_t gz_chp_init(gz_node_t *c);
  * `out`'s batch. *c_out the index (also for CHP_IDX_SAME), else 0; *why
  * one of CHP_IDX_*. A refusal logs chan-index-refused and saves nothing. */
 gz_status_t chp_index_reserve(gz_node_t *c, const chp_idx_t *want, uint32_t *c_out, int *why, gz_action_list_t *out);
+/* SL2-B9 B9b, TH-3 (docs/notes/d2-open.md 7): the signer's tree hold of round r, for the slot pair (epoch,
+ * key_index), from the round's saved proposal and its lobby's terms (chanpart.c). `at` names the moment in
+ * the line ("r3", "start"). *held 1 on a hold; otherwise chan-hold-missing is said and nothing binds through
+ * the scope. The status is the line's. */
+gz_status_t gz_chp_hold(gz_node_t *c, const gz_sign_round_t *r, uint32_t epoch, uint32_t key_index, const char *at,
+                        int *held, gz_action_list_t *out);
 int gz_chp_kind(uint16_t kind);
 
 /* B9-2 (docs/notes/d2-open.md 3.2; DESIGN-2-BUILD.md 4.1 G1): a design-2 round's payouts and the held set's

@@ -3232,6 +3232,7 @@ int gz_xe_keep_record(uint32_t type, int factory_ended_or_dead)
     case 0x0007000au /* fee_child */: case GZ_XE_REC_ENDED: case GZ_XE_REC_SWEEP: case GZ_XE_REC_SWEEP_DONE:
     case GZ_XE_REC_RELEASE: case GZ_XE_REC_SEEN: case 0x00080004u /* response_sent */:
     case GZ_XE_REC_PAYOUTS_HELD: case GZ_XE_REC_FORCE_PLAN: case GZ_XE_REC_END_LOSS: case GZ_XE_REC_SPEND:
+    case 0x0007002eu /* payout_hold (solo-4, gazpacho/exit_solo.h) */:
         return !factory_ended_or_dead;
     case 0x00070014u /* exit_destination */: case 0x00070018u /* exit_dest_returned */:
         return 1;                                      /* never compacted */
