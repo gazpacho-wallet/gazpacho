@@ -81,7 +81,8 @@
     "test_payment_onion",
     "test_payment_payee",
     "test_payment_payer",
-    "test_payment_slots"
+    "test_payment_slots",
+    "test_sparse"
    ]
   },
   "signer": {

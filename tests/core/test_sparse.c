@@ -26,7 +26,9 @@ static uint64_t next(void)
     return rng;
 }
 
-/* in[0..n) encoded and decoded into a buffer full of 0xaa: the same bytes */
+/* in[0..n) encoded and decoded into a buffer full of 0xaa: the same bytes.
+ * Kills sparse-decode-not-zeroed (the skipped bytes left 0xaa), sparse-decode-copy-shifted
+ * (a run copied one byte off) and sparse-encode-last-run-dropped (the last run missing). */
 static int round_trip(size_t n)
 {
     size_t len = 0;
@@ -146,19 +148,19 @@ static void test_malformed(void)
     CHECK(refused(b, n, 10, GZ_ERR_CORRUPT));
     n = make(b, TAG, 10, (const uint8_t[]){1, 11, 1, 0xa1, 0}, 5);
     CHECK(refused(b, n, 10, GZ_ERR_CORRUPT));
-    /* a run one byte past the end, its tail what the wrapped count would need */
+    /* a run one byte past the end, its tail what the wrapped count would need. Kills sparse-run-past-end. */
     n = make(b, TAG, 10, (const uint8_t[]){1, 9, 2, 0xa1, 0xa2, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff},
              14);
     CHECK(refused(b, n, 10, GZ_ERR_CORRUPT));
-    /* a len of 0, its tail counted with the skip and without */
+    /* a len of 0, its tail counted with the skip and without. Kills sparse-len-zero. */
     n = make(b, TAG, 10, (const uint8_t[]){1, 3, 0, 7}, 4);
     CHECK(refused(b, n, 10, GZ_ERR_CORRUPT));
     n = make(b, TAG, 10, (const uint8_t[]){1, 3, 0, 10}, 4);
     CHECK(refused(b, n, 10, GZ_ERR_CORRUPT));
-    /* bytes left after the tail */
+    /* bytes left after the tail. Kills sparse-trailing-taken. */
     n = make(b, TAG, 10, (const uint8_t[]){1, 3, 2, 0xa1, 0xa2, 5, 0}, 7);
     CHECK(refused(b, n, 10, GZ_ERR_CORRUPT));
-    /* a short fill: runs and tail end before the size */
+    /* a short fill: runs and tail end before the size. Kills sparse-tail-unchecked. */
     n = make(b, TAG, 10, (const uint8_t[]){1, 3, 2, 0xa1, 0xa2, 4}, 6);
     CHECK(refused(b, n, 10, GZ_ERR_CORRUPT));
     n = make(b, TAG, 10, (const uint8_t[]){0, 9}, 2);
@@ -205,14 +207,16 @@ static void test_version(void)
     size_t len = 0, n = 4096;
     uint64_t found = 0, fsize = 0;
     for (size_t i = 0; i < n; i++) in[i] = (uint8_t)(i % 7 == 0 ? i : 0);
-    /* a smaller struct (sizeof - 8) and a larger one (sizeof + 8), each a valid encoding */
+    /* a smaller struct (sizeof - 8) and a larger one (sizeof + 8), each a valid encoding, refused version and
+     * not corrupt, the output untouched. Kills sparse-size-unchecked and sparse-size-as-corrupt. */
     CHECK(gz_sparse_encode(TAG, in, n - 8, enc, sizeof enc, &len) == GZ_OK);
     CHECK(refused(enc, len, n, GZ_ERR_VERSION));
     CHECK(gz_sparse_decode((gz_bytes_t){enc, len}, TAG, out, n, &found, &fsize) == GZ_ERR_VERSION);
     CHECK(found == TAG && fsize == n - 8);
     CHECK(gz_sparse_encode(TAG, in, n + 8, enc, sizeof enc, &len) == GZ_OK);
     CHECK(refused(enc, len, n, GZ_ERR_VERSION));
-    /* the right size, the tag with one bit flipped: every bit */
+    /* the right size, the tag with one bit flipped: every bit, refused version and not corrupt. Kills
+     * sparse-layout-unchecked and sparse-layout-as-corrupt. */
     CHECK(gz_sparse_encode(TAG, in, n, enc, sizeof enc, &len) == GZ_OK);
     CHECK(gz_sparse_decode((gz_bytes_t){enc, len}, TAG, out, n, NULL, NULL) == GZ_OK);   /* the good one decodes */
     for (int bit = 0; bit < 64; bit++) {
@@ -245,13 +249,13 @@ static void test_check(void)
     CHECK(gz_sparse_check((gz_bytes_t){enc, len}, TAG, in, n) == GZ_OK);
     CHECK(gz_sparse_header((gz_bytes_t){enc, len}, &tag, &sz) == GZ_OK && tag == TAG && sz == n);
     CHECK(gz_sparse_header((gz_bytes_t){enc, 7}, &tag, &sz) == GZ_ERR_CORRUPT);
-    in[0] ^= 0x40;   /* a byte of a run */
+    in[0] ^= 0x40;   /* a byte of a run. Kills sparse-check-literals-unchecked. */
     CHECK(gz_sparse_check((gz_bytes_t){enc, len}, TAG, in, n) == GZ_ERR_CORRUPT);
     in[0] ^= 0x40;
-    in[75] = 1;      /* inside a skipped gap */
+    in[75] = 1;      /* inside a skipped gap. Kills sparse-check-gap-unchecked. */
     CHECK(gz_sparse_check((gz_bytes_t){enc, len}, TAG, in, n) == GZ_ERR_CORRUPT);
     in[75] = 0;
-    in[n - 1] = 1;   /* in the tail */
+    in[n - 1] = 1;   /* in the tail. Kills sparse-check-tail-unchecked. */
     CHECK(gz_sparse_check((gz_bytes_t){enc, len}, TAG, in, n) == GZ_ERR_CORRUPT);
     in[n - 1] = 0;
     CHECK(gz_sparse_check((gz_bytes_t){enc, len}, TAG, in, n) == GZ_OK);

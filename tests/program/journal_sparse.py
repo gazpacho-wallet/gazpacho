@@ -357,6 +357,7 @@ def run(exe, work, logs, procs):
                                     not (t in PAY_TYPES and 6 in x) for t, x in recs),
               "1: %s: every snapshot record whole (%d records)" % (f, len(recs)))
         s3 = [x for t, x in recs if t in CHAN_TYPES and struct.unpack(">I", x[4])[0] & REC_S3]
+        # Kills js-whole-writes-secret.
         check(len(s3) >= 2 and all(22 not in x for x in s3),
               "1: %s: every whole S3 (%d) is as before W2-0, without field 22 (review B of #315, M4)" % (f, len(s3)))
         check(all(len(x[6]) == CHE_SIZE for t, x in recs if t in CHAN_TYPES) and
@@ -373,10 +374,12 @@ def run(exe, work, logs, procs):
         procs.append(p)
         m = p.wait_for(r"start-version-mismatch record=0x([0-9a-f]{8}) field=0 found-layout=([0-9a-f]{16}) "
                        r"found-size=(\d+) this-layout=([0-9a-f]{16}) this-size=(\d+)", timeout=30)
+        # Kills js-keys-kept.
         check(p.wait_for(r"version-mismatch keys-dropped wallet-unlocked=0 transport-key-zero=1", timeout=10)
               is not None, "T1.6 %s %s: the keys are dropped" % (folder, why))
         p.wait_for(r"node-stopped-version", timeout=10)
         code = p.stop(30)   # stays while its locked watcher has something to watch
+        # This and the incarnation count below kill js-version-restarts and js-version-not-stopped.
         check(m is not None and code == EXIT_VERSION,
               "T1.6 %s %s: the start stops with version_mismatch, exit %d (%s)" % (folder, why, EXIT_VERSION, code))
         check(p.find(r"start-storage-corrupt|restore-marker|start-as-restore|restart-from-storage|chan-resumed|"
@@ -394,6 +397,7 @@ def run(exe, work, logs, procs):
               "T1.6 %s %s: the mark, guard, change, receive and watch files byte for byte as before" % (folder, why))
         return m
 
+    # Kills js-whole-wrong-length-corrupt (smaller and larger) and js-whole-tag-ignored (tag).
     m = mismatch("payer", ["--test-layout-skew", "smaller"], "smaller")
     check(m and int(m.group(3)) in (CHE_SIZE, PAY_SIZE) and int(m.group(5)) == int(m.group(3)) - 8,
           "T1.6 payer smaller: a whole record of the size 8 above this build's (%s)" % (m.groups() if m else None,))
@@ -402,6 +406,7 @@ def run(exe, work, logs, procs):
     m = mismatch("payer", ["--test-layout-skew", "tag"], "tag")
     check(m and m.group(2) != m.group(4) and m.group(3) == m.group(5),
           "T1.6 payer tag: whole records, read as the base tag, refused by a build of another tag")
+    # Kills js-sparse-mismatch-unrecorded (the found and expected sizes).
     m = mismatch("payee", [], "this-build")
     check(m and int(m.group(3)) == int(m.group(5)) - 8 and m.group(2) == m.group(4),
           "T1.6 payee: a sparse record of the same layout tag, 8 bytes smaller (%s)" % (m.groups() if m else None,))
@@ -422,6 +427,8 @@ def run(exe, work, logs, procs):
             check(m is not None and m.group(1) == fnv(paysnap),
                   "T1.2 %s: the payment engine restored byte for byte as its newest record" % who)
 
+    # The restores kill js-old-s3-refused (the whole S3s of step 1) and js-pay-tag-of-channel (every later start
+    # stops); the payments kill js-encode-last-run-dropped (the writer's self-check stops the node).
     hj = dump("host")
     state["hc"] = host_proc("host-sparse", port=port)
     restored(state["hc"], hj, "host (whole journal, T1.4)")
@@ -479,7 +486,7 @@ def run(exe, work, logs, procs):
             now = got
     now = pay("5.end", 400, now)
 
-    # 6. mixed journals
+    # 6. mixed journals. Kills js-whole-in-release; t20 kills js-secret-wrong-number and js-secret-not-written.
     stop_all()
     for f in ("payer", "host"):
         jj = dump(f)
@@ -521,6 +528,9 @@ def forged(exe, work, logs, procs, member_args):
     sec = f[22]
     flags = struct.unpack(">I", f[4])[0] & ~REC_S3
     not_s3 = with_(f4=struct.pack(">I", flags), f8=None, f10=None, f12=None, f22=None)
+    # flip and previous kill js-secret-load-unchecked, long js-secret-len-unchecked, removed
+    # js-sparse-without-secret, both-snapshots js-get-snap-both, other-n js-secret-n-unchecked, not-s3
+    # js-secret-off-s3, even js-even-unknown-loaded.
     cases = [
         ("control", 0x0005000c, f, "start"),
         ("flip", 0x0005000c, with_(f22=bytes([sec[0] ^ 1]) + sec[1:]), "corrupt"),
