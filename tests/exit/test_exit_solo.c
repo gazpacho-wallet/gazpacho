@@ -113,7 +113,7 @@ static void step(const gz_xso_limits_t *l, gz_xso_state_t *st, const gz_xso_obs_
         memset(txid, 0, sizeof txid);
         memcpy(txid, &d->fee, sizeof d->fee);
         txid[31] = 0xee;
-        gz_xso_child_signed(st, txid, d->fee);
+        gz_xso_child_signed(&P, st, txid, d->fee);
     }
 }
 
@@ -820,7 +820,7 @@ static void test_rs3g(void)
     {
         uint8_t txid[32];
         memset(txid, 0x99, sizeof txid);
-        gz_xso_child_signed(&st, txid, 5222);
+        gz_xso_child_signed(&P, &st, txid, 5222);
     }
     /* the next tip: the chosen child again, nothing climbed */
     o.tip = 300002;
@@ -872,18 +872,18 @@ static void test_rs3g(void)
     /* Kills xso-confirm-free-unbounded */
     CHECK(gz_xso_confirm(&P, &st, &o, &pv, 25001, rid, &d) == GZ_XSO_MISMATCH);
     CHECK(gz_xso_confirm(&P, &st, &o, &pv, 9000, rid, &d) == GZ_XSO_OK && d.fee == 9000 && st.chosen == 9000);
-    /* a lower confirm never lowers field 12 */
-    CHECK(gz_xso_preview(&P, &st, &o, &pv) == GZ_XSO_OK);
-    /* Kills xso-chosen-lowered */
-    CHECK(gz_xso_confirm(&P, &st, &o, &pv, 6000, rid, &d) == GZ_XSO_OK && d.fee == 6000 && st.chosen == 9000);
-    /* never cheaper than the child already signed (5,222): refused, nothing changes.
-     * Kills xso-confirm-below-held */
+    /* fix round 3: a later confirm must replace the chosen 9,000 (its relay
+     * increment, 235): the least is 9,235, below it refused, nothing changes.
+     * Kills xso3-held-no-chosen xso3-judge-below-held xso3-judge-least-boundary */
+    CHECK(gz_xso_preview(&P, &st, &o, &pv) == GZ_XSO_OK && pv.held == 9000 && pv.least == 9235 && pv.possible);
     {
         gz_xso_state_t keep = st;
+        CHECK(gz_xso_confirm(&P, &st, &o, &pv, 6000, rid, &d) == GZ_XSO_BELOW_HELD);
         CHECK(gz_xso_confirm(&P, &st, &o, &pv, 100, rid, &d) == GZ_XSO_BELOW_HELD);
-        CHECK(gz_xso_confirm(&P, &st, &o, &pv, 5222, rid, &d) == GZ_XSO_BELOW_HELD);
+        CHECK(gz_xso_confirm(&P, &st, &o, &pv, 9234, rid, &d) == GZ_XSO_BELOW_HELD);
         CHECK(memcmp(&keep, &st, sizeof st) == 0);
     }
+    CHECK(gz_xso_confirm(&P, &st, &o, &pv, 9235, rid, &d) == GZ_XSO_OK && d.fee == 9235 && st.chosen == 9235);
     /* a stuck adequate child (RL-1): two servers, 2 blocks: the preview offers Y; no automatic child above L */
     fresh(&st, &TP);
     obs_calm(&o, 300001, 2000);
@@ -1190,6 +1190,13 @@ static void tag_txid(uint8_t txid[32], uint64_t fee)
     txid[31] = 0xee;
 }
 
+static int ours_of(const gz_xso_state_t *st, const uint8_t txid[32])
+{
+    for (uint32_t i = 0; i < st->n_own; i++)
+        if (memcmp(st->own[i], txid, 32) == 0) return 1;
+    return 0;
+}
+
 /* A competitor hold on the channel payout at r = 10 sat/vB: Y = 5,222. */
 static void hold_cp(gz_xso_state_t *st, gz_xso_obs_t *o)
 {
@@ -1255,7 +1262,8 @@ static void test_confirm_core(void)
     /* no live Y (one fee answer): review B's probe, a preview limit of 90,000 and 80,000 confirmed */
     o2 = o;
     o2.srv[0].answered = o2.srv[1].answered = 0;
-    CHECK(gz_xso_preview(&P, &st, &o2, &pv2) == GZ_XSO_OK && !pv2.has_y && pv2.limit == 25000);
+    /* none held: any amount from 1. Kills xso3-least-none-held */
+    CHECK(gz_xso_preview(&P, &st, &o2, &pv2) == GZ_XSO_OK && !pv2.has_y && pv2.limit == 25000 && pv2.least == 1 && pv2.possible);
     forged = pv2;
     forged.limit = 90000;
     /* Kills xso-confirm-free-pv-limit */
@@ -1292,7 +1300,15 @@ static void test_confirm_core(void)
     o3 = o2;
     o3.fee_cap = 30000;
     CHECK(gz_xso_confirm(&P, &st, &o3, &pv2, 25000, rid, &d) == GZ_XSO_OK && d.fee == 25000 && st.chosen == 25000);
+    /* fix round 3: the person chose 25,000; a new child must take 25,235, above
+     * 25%: the preview says not possible and the confirm refuses alike */
+    o2 = o;
+    conflict(&o2, 0, GZ_XSO_CONTEST_COMPETITOR, 0xab, 15000, 1541);
+    conflict(&o2, 1, GZ_XSO_CONTEST_COMPETITOR, 0xab, 15000, 1541);
+    CHECK(gz_xso_preview(&P, &st, &o2, &pv2) == GZ_XSO_OK && pv2.y == 25235 && pv2.covered && !pv2.possible);
+    CHECK(gz_xso_confirm(&P, &st, &o2, &pv2, 25235, rid, &d) == GZ_XSO_NOT_POSSIBLE);
     /* the preview says when Y is over the cap. Kills xso-preview-cap-unsaid */
+    hold_cp(&st, &o);
     o2 = o;
     conflict(&o2, 0, GZ_XSO_CONTEST_COMPETITOR, 0xab, 15000, 1541);
     conflict(&o2, 1, GZ_XSO_CONTEST_COMPETITOR, 0xab, 15000, 1541);
@@ -1307,9 +1323,13 @@ static void test_confirm_core(void)
         conflict(&o, 1, GZ_XSO_CONTEST_COMPETITOR, 0x4c, 100, 1000);
         o.tip = 300002;
         CHECK(gz_xso_tip(&P, &no, &st, &o, &d) == GZ_XSO_OK && st.live);
-        CHECK(gz_xso_preview(&P, &st, &o, &pv) == GZ_XSO_OK && pv.y == 2337);
-        /* Kills xso-confirm-h-ignored */
-        CHECK(gz_xso_confirm(&P, &st, &o, &pv, 2337, rid, &d) == GZ_XSO_BELOW_HELD);
+        /* fix round 3 (review A RM3): Y is 2,337, which the held child already
+         * pays: the preview says so and offers 2,572, the least that replaces
+         * it; the confirm takes exactly that. Kills xso-cheaper-than-h xso3-preview-y-raw */
+        CHECK(gz_xso_preview(&P, &st, &o, &pv) == GZ_XSO_OK && pv.y == 2572 && pv.held == 2337 && pv.least == 2572);
+        CHECK(pv.covered && pv.possible && !pv.over_cap);
+        CHECK(gz_xso_confirm(&P, &st, &o, &pv, 2337, rid, &d) == GZ_XSO_MISMATCH);
+        CHECK(gz_xso_confirm(&P, &st, &o, &pv, 2572, rid, &d) == GZ_XSO_OK && d.fee == 2572);
     }
     /* fix round 2 (review A RM1, review B M-b): the 25% boundary on the live Y,
      * exactly. 24,779 sat / 1,541 vB gives Y = 25,001 against a limit of 25,000 */
@@ -1348,7 +1368,7 @@ static void test_own_child_resolves(void)
     CHECK(gz_xso_preview(&P, &st, &o, &pv) == GZ_XSO_OK && pv.y == 5222);
     CHECK(gz_xso_confirm(&P, &st, &o, &pv, 5222, rid, &d) == GZ_XSO_OK && d.action == GZ_XSO_ACT_CHILD);
     tag_txid(mine, 5222);
-    CHECK(gz_xso_child_signed(&st, mine, 5222) == 1);
+    CHECK(gz_xso_child_signed(&P, &st, mine, 5222) == 1);
     /* the person's child replaced the competitor: every server now reports it */
     for (uint32_t tp = 300002; tp <= 300006; tp++) {
         obs_calm(&o, tp, 10000);
@@ -1372,88 +1392,250 @@ static void test_own_child_resolves(void)
     CHECK(resolved == 1 && !st.live);
 }
 
-/* fix round 2 (review A RM2, review B M-a): a hold longer than 256 blocks, one
- * fresh txid at the same fee each block. Nothing is refused for room, the
- * preview and the confirm agree, and the own child the servers keep reporting
- * is never forgotten; the one no server reported for longest is. */
+/* Report `txid` as an occupant at `fee` on 235 vB from servers 0 .. n-1. */
+static void report_own(gz_xso_obs_t *o, int n, const uint8_t txid[32], uint64_t fee)
+{
+    for (int s = 0; s < n; s++) {
+        o->srv[s].conflict = GZ_XSO_CONTEST_OCCUPANT;
+        memcpy(o->srv[s].txid, txid, 32);
+        o->srv[s].pkg_fee = fee;
+        o->srv[s].pkg_vsize = 235;
+    }
+}
+
+/* fix round 3 (review B M-c, review A RL2; D-350-9): an own child that can
+ * still be mined is never forgotten. No second txid at the same fee is ever
+ * recorded (the held child's bytes are pushed again), so the probes' "fresh
+ * same-fee child, forgotten, then reported" cannot arise; reported later, the
+ * first child is still the wallet's own: no hold, no alert, the raises go on. */
 static void test_own_bounded(void)
 {
-    gz_xso_state_t st;
+    gz_xso_state_t st, keep;
     gz_xso_obs_t o;
     gz_xso_decision_t d;
     gz_xso_preview_t pv;
     gz_xso_limits_t no = lim_of(GZ_XSO_NORMAL);
-    uint8_t rid[16], first[32], second[32], t[32];
-    uint32_t k;
-    memset(rid, 0x35, sizeof rid);
+    uint8_t first[32], t[32];
+    uint32_t k, tp;
+    int raises = 0;
+    /* (a) review B's probe: 300 blocks, a fresh txid at the same fee offered each block */
     fresh(&st, &CP);
     obs_calm(&o, 300001, 10000);
-    step(&no, &st, &o, &d);                             /* the first child, 2,337 */
+    step(&no, &st, &o, &d);
     CHECK(d.action == GZ_XSO_ACT_CHILD && d.fee == 2337 && st.n_own == 1);
     tag_txid(first, 2337);
-    memset(second, 0x5a, sizeof second);
-    /* 300 blocks: two servers keep the first child; each block a fresh txid at the same fee */
     for (k = 0; k < 300; k++) {
         obs_calm(&o, 300002 + k, 10000);
-        for (int s = 0; s < 2; s++) {
-            o.srv[s].conflict = GZ_XSO_CONTEST_OCCUPANT;
-            memcpy(o.srv[s].txid, first, 32);
-            o.srv[s].pkg_fee = 2350;
-            o.srv[s].pkg_vsize = 235;
-        }
+        report_own(&o, 2, first, 2350);
         step(&no, &st, &o, &d);
         CHECK(!st.live && d.n_ev == 0 && d.action == GZ_XSO_ACT_RESEND && d.fee == 2337);
-        if (k == 0) memcpy(t, second, 32);
-        else {
-            memset(t, 0x61, sizeof t);
-            memcpy(t, &k, sizeof k);
+        memset(t, 0x61, sizeof t);
+        memcpy(t, &k, sizeof k);
+        keep = st;
+        /* never recorded, never to be broadcast. Kills xso3-signed-same-fee */
+        CHECK(gz_xso_child_signed(&P, &st, t, 2337) == 0 && memcmp(&keep, &st, sizeof st) == 0);
+    }
+    CHECK(st.n_own == 1 && memcmp(st.own[0], first, 32) == 0);
+    /* three servers report the first child while r rises from 10 to 150 sat/vB:
+     * never a hold; Normal raises to 7,037 and then 10,000 (review B's control) */
+    for (tp = 300400; tp < 300420; tp++) {
+        uint32_t rate = 10000 + (tp - 300400) * 7000;
+        obs_calm(&o, tp, rate > 150000 ? 150000 : rate);
+        o.fee_cap = 20000;                              /* the fee cap out of the way */
+        report_own(&o, 3, first, 2350);
+        step(&no, &st, &o, &d);
+        CHECK(!st.live && n_alerts(&d) == 0 && n_ev(&d, GZ_XSO_EV_HOLD) == 0);
+        CHECK(gz_xso_preview(&P, &st, &o, &pv) == GZ_XSO_NOT_HELD);
+        if (d.action == GZ_XSO_ACT_CHILD) raises++;
+    }
+    CHECK(raises == 3 && st.h == 10000 && st.n_own == 4);
+    /* (b) review A's probe E1: 256 tips the servers answer and none reports the
+     * child (no fresh txid is made); then two report it at 30 sat/vB: still ours */
+    fresh(&st, &CP);
+    obs_calm(&o, 300001, 10000);
+    step(&no, &st, &o, &d);
+    for (tp = 300002; tp < 300002 + 256; tp++) {
+        obs_calm(&o, tp, 10000);
+        step(&no, &st, &o, &d);
+        CHECK(d.action == GZ_XSO_ACT_RESEND && d.fee == 2337 && st.n_own == 1);
+    }
+    obs_calm(&o, tp, 30000);
+    report_own(&o, 2, first, 2350);
+    step(&no, &st, &o, &d);                             /* long stuck: the raise to o(30) = 7,037 at once */
+    CHECK(!st.live && d.n_ev == 0 && d.action == GZ_XSO_ACT_CHILD && d.fee == 7037);
+    /* (c) more levels than the list holds (each a relay increment above the
+     * last): the first, the cheapest, is dropped. Reported again, the held child
+     * replaces it: no hold, no alert, the held child pushed (D-350-10).
+     * Kills xso2-own-evict-newest xso2-own-full-refuses xso3-outbid-never
+     * xso3-outbid-falls-to-none xso3-outbid-hold-anyway */
+    {
+        gz_xso_payout_t big = CP;
+        uint8_t oldest[32];
+        uint64_t fee = 0;
+        uint8_t rid[16];
+        big.own_amount = 1000000;
+        fresh(&st, &big);
+        for (k = 0; k < 300; k++) {
+            fee = 100 + 235u * k;
+            tag_txid(t, fee);
+            if (k == 0) memcpy(oldest, t, 32);
+            CHECK(gz_xso_child_signed(&P, &st, t, fee) == 1 && st.child_fee == fee);
         }
-        /* Kills xso2-own-full-refuses */
-        CHECK(gz_xso_child_signed(&st, t, 2337) == 1 && st.child_fee == 2337);
+        CHECK(st.n_own == GZ_XSO_MAX_OWN && !ours_of(&st, oldest));
+        tag_txid(t, 100 + 235u * 44);
+        CHECK(memcmp(st.own[0], t, 32) == 0);
+        obs_calm(&o, 300001, 100000);                   /* r = 100 sat/vB: the old child far below it */
+        report_own(&o, 3, oldest, 113);
+        step(&no, &st, &o, &d);
+        CHECK(!st.live && d.n_ev == 0 && d.action == GZ_XSO_ACT_RESEND && d.fee == fee);
+        /* a competitor hold now: the preview offers the least that replaces the
+         * held child, and the confirm signs it; nothing refused for room */
+        obs_calm(&o, 300002, 10000);
+        conflict(&o, 0, GZ_XSO_CONTEST_COMPETITOR, 0xab, 5000, 1541);
+        conflict(&o, 1, GZ_XSO_CONTEST_COMPETITOR, 0xab, 6000, 1541);
+        o.fee_cap = 200000;
+        step(&no, &st, &o, &d);
+        CHECK(st.live && n_ev(&d, GZ_XSO_EV_HOLD) == 1);
+        CHECK(gz_xso_preview(&P, &st, &o, &pv) == GZ_XSO_OK && pv.covered && pv.y == fee + 235 && pv.possible);
+        memset(rid, 0x36, sizeof rid);
+        CHECK(gz_xso_confirm(&P, &st, &o, &pv, fee + 235, rid, &d) == GZ_XSO_OK && d.fee == fee + 235);
+        tag_txid(t, fee + 235);
+        CHECK(gz_xso_child_signed(&P, &st, t, fee + 235) == 1 && memcmp(st.own[GZ_XSO_MAX_OWN - 1], t, 32) == 0);
     }
-    CHECK(st.n_own == GZ_XSO_MAX_OWN);
-    /* the first child, reported every block, is still the wallet's own: no hold.
-     * Kills xso2-own-touch-never xso2-touch-unordered */
-    obs_calm(&o, 300400, 10000);
-    for (int s = 0; s < 2; s++) {
-        o.srv[s].conflict = GZ_XSO_CONTEST_OCCUPANT;
-        memcpy(o.srv[s].txid, first, 32);
-        o.srv[s].pkg_fee = 2350;
-        o.srv[s].pkg_vsize = 235;
-    }
-    CHECK(gz_xso_preview(&P, &st, &o, &pv) == GZ_XSO_NOT_HELD);
-    /* the second, never reported and the oldest pushed, was forgotten. Kills xso2-own-evict-newest */
-    memcpy(o.srv[0].txid, second, 32);
-    memcpy(o.srv[1].txid, second, 32);
-    CHECK(gz_xso_preview(&P, &st, &o, &pv) == GZ_XSO_OK);
-    /* a competitor hold now: the preview offers Y and the confirm signs it */
-    obs_calm(&o, 300401, 10000);
+}
+
+/* fix round 3 (review A RM3, review B L-c): the wallet already holds a child
+ * above Y. The preview says so and offers the least that replaces the held
+ * child; the confirm of the preview's own amount is never refused for a reason
+ * the preview did not show. */
+static void test_held_offer(void)
+{
+    gz_xso_state_t st, keep;
+    gz_xso_obs_t o;
+    gz_xso_decision_t d;
+    gz_xso_preview_t pv;
+    gz_xso_limits_t no = lim_of(GZ_XSO_NORMAL);
+    uint8_t rid[16];
+    memset(rid, 0x37, sizeof rid);
+    /* review A's probe: Normal signs its 10,000 at r = 60 sat/vB; later a pin at 2 sat/vB */
+    fresh(&st, &CP);
+    obs_calm(&o, 300001, 60000);
+    o.fee_cap = 20000;
+    step(&no, &st, &o, &d);
+    CHECK(d.action == GZ_XSO_ACT_CHILD && d.fee == 10000 && st.h == 10000);
+    obs_calm(&o, 300002, 2000);
     conflict(&o, 0, GZ_XSO_CONTEST_COMPETITOR, 0xab, 5000, 1541);
-    conflict(&o, 1, GZ_XSO_CONTEST_COMPETITOR, 0xab, 6000, 1541);
+    conflict(&o, 1, GZ_XSO_CONTEST_COMPETITOR, 0xab, 5000, 1541);
     step(&no, &st, &o, &d);
     CHECK(st.live && n_ev(&d, GZ_XSO_EV_HOLD) == 1);
-    for (k = 0; k < 300; k++) {                         /* 300 more held blocks, a fresh txid each */
-        o.tip = 300402 + k;
+    /* Y = 5,222 is below the held 10,000: covered; the offer is 10,235. Kills xso3-covered-never */
+    CHECK(gz_xso_preview(&P, &st, &o, &pv) == GZ_XSO_OK && pv.has_y && pv.covered && pv.held == 10000);
+    CHECK(pv.least == 10235 && pv.y == 10235 && pv.possible && pv.over_cap);
+    keep = st;
+    CHECK(gz_xso_confirm(&P, &st, &o, &pv, 5222, rid, &d) == GZ_XSO_MISMATCH);
+    CHECK(gz_xso_confirm(&P, &st, &o, &pv, 10235, rid, &d) == GZ_XSO_OVER_CAP);   /* as over_cap said */
+    CHECK(memcmp(&keep, &st, sizeof st) == 0);
+    o.fee_cap = 20000;
+    CHECK(gz_xso_preview(&P, &st, &o, &pv) == GZ_XSO_OK && pv.possible && !pv.over_cap);
+    /* Kills xso3-chosen-unkept */
+    CHECK(gz_xso_confirm(&P, &st, &o, &pv, 10235, rid, &d) == GZ_XSO_OK && d.fee == 10235 && st.chosen == 10235);
+    /* Y exactly the held child: covered. Kills xso3-covered-strict */
+    {
+        gz_xso_state_t s2;
+        gz_xso_preview_t p2;
+        hold_cp(&s2, &o);                               /* Y = 5,222 */
+        s2.h = 5222;
+        CHECK(gz_xso_preview(&P, &s2, &o, &p2) == GZ_XSO_OK && p2.covered && p2.y == 5457);
+        s2.h = 5221;
+        CHECK(gz_xso_preview(&P, &s2, &o, &p2) == GZ_XSO_OK && !p2.covered && p2.y == 5456);
+    }
+    /* no Y (one fee answer) and the least above 25%: not possible, and the confirm refuses alike.
+     * Kills xso3-judge-shared xso3-overcap-least */
+    hold_cp(&st, &o);
+    st.chosen = 24900;
+    o.srv[0].answered = o.srv[1].answered = 0;
+    CHECK(gz_xso_preview(&P, &st, &o, &pv) == GZ_XSO_OK && !pv.has_y && pv.least == 25135 && !pv.possible && pv.over_cap);
+    CHECK(gz_xso_confirm(&P, &st, &o, &pv, 25135, rid, &d) == GZ_XSO_MISMATCH);
+    st.chosen = 9000;                                   /* least 9,235: within the cap and 25% */
+    CHECK(gz_xso_preview(&P, &st, &o, &pv) == GZ_XSO_OK && pv.possible && !pv.over_cap);
+    st.chosen = 9766;                                   /* least 10,001: 10,014 over the cap */
+    CHECK(gz_xso_preview(&P, &st, &o, &pv) == GZ_XSO_OK && pv.possible && pv.over_cap);
+    /* the property: across held children and pins, a possible preview within
+     * the cap is always signed at its own y, and an impossible one never */
+    for (uint64_t held = 0; held <= 30000; held += 1500) {
+        for (uint64_t pin = 0; pin <= 40000; pin += 2500) {
+            gz_xso_preview_t p3;
+            int code;
+            hold_cp(&st, &o);
+            o.fee_cap = 100000;
+            st.h = held > 25000 ? 25000 : held;
+            st.chosen = held;
+            conflict(&o, 0, GZ_XSO_CONTEST_COMPETITOR, 0xab, pin, 1541);
+            conflict(&o, 1, GZ_XSO_CONTEST_COMPETITOR, 0xab, pin, 1541);
+            CHECK(gz_xso_preview(&P, &st, &o, &p3) == GZ_XSO_OK && !p3.over_cap);
+            code = gz_xso_confirm(&P, &st, &o, &p3, p3.y, rid, &d);
+            CHECK(p3.possible ? code == GZ_XSO_OK : code == GZ_XSO_NOT_POSSIBLE);
+            CHECK(p3.y >= p3.least && (held == 0 || p3.y > held));
+        }
+    }
+}
+
+/* fix round 3 (D-350-9, D-350-10): an automatic raise is at least the relay
+ * increment above the held child, and an occupant the held child replaces is
+ * no hold (it is evicted by the push), unless it stays: the stuck rule. */
+static void test_step_and_outbid(void)
+{
+    gz_xso_state_t st;
+    gz_xso_obs_t o;
+    gz_xso_decision_t d;
+    gz_xso_limits_t no = lim_of(GZ_XSO_NORMAL);
+    uint8_t other[32];
+    /* held 2,337; o(r) 2,549 at 10.9 sat/vB is short of 2,572: no raise. Kills xso3-least-no-step */
+    fresh(&st, &CP);
+    obs_calm(&o, 300001, 10000);
+    step(&no, &st, &o, &d);
+    CHECK(d.fee == 2337);
+    obs_calm(&o, 300010, 10900);
+    step(&no, &st, &o, &d);
+    CHECK(d.action == GZ_XSO_ACT_RESEND && d.fee == 2337 && st.h == 2337);
+    /* exactly 2,572 at 11 sat/vB: the raise goes. Kills xso3-raise-least-boundary */
+    obs_calm(&o, 300011, 11000);
+    step(&no, &st, &o, &d);
+    CHECK(d.action == GZ_XSO_ACT_CHILD && d.fee == 2572 && st.h == 2572);
+    /* an occupant whose replacement needs exactly the held 2,572 (2,350 on 235 vB,
+     * below r): outbid, no hold, the held child pushed. Kills xso3-outbid-strict */
+    obs_calm(&o, 300012, 11000);
+    memset(other, 0x7c, sizeof other);
+    report_own(&o, 2, other, 2350);
+    step(&no, &st, &o, &d);
+    CHECK(!st.live && d.n_ev == 0 && d.action == GZ_XSO_ACT_RESEND && d.fee == 2572);
+    /* one more sat: the held child no longer replaces it: a hold, alerted */
+    obs_calm(&o, 300013, 11000);
+    report_own(&o, 2, other, 2351);
+    step(&no, &st, &o, &d);
+    CHECK(st.live && n_ev(&d, GZ_XSO_EV_HOLD) == 1 && n_alerts(&d) == 1);
+    /* an outbid occupant that stays 2 blocks is a hold all the same (the stuck rule) */
+    fresh(&st, &CP);
+    obs_calm(&o, 300001, 10000);
+    step(&no, &st, &o, &d);
+    for (uint32_t tp = 300002; tp <= 300004; tp++) {
+        obs_calm(&o, tp, 10000);
+        report_own(&o, 2, other, 1000);
         step(&no, &st, &o, &d);
-        CHECK(st.live && d.n_ev == 0 && d.action == GZ_XSO_ACT_RESEND);
-        memset(t, 0x62, sizeof t);
-        memcpy(t, &k, sizeof k);
-        CHECK(gz_xso_child_signed(&st, t, 2337) == 1);
+        CHECK(tp < 300004 ? !st.live : (st.live && n_ev(&d, GZ_XSO_EV_HOLD) == 1));
     }
-    CHECK(gz_xso_preview(&P, &st, &o, &pv) == GZ_XSO_OK && pv.has_y && pv.y == 5222 && pv.possible && !pv.over_cap);
-    CHECK(gz_xso_confirm(&P, &st, &o, &pv, 5222, rid, &d) == GZ_XSO_OK && d.action == GZ_XSO_ACT_CHILD && d.fee == 5222);
-    tag_txid(t, 5222);
-    CHECK(gz_xso_child_signed(&st, t, 5222) == 1 && st.n_own == GZ_XSO_MAX_OWN);
-    CHECK(memcmp(st.own[GZ_XSO_MAX_OWN - 1], t, 32) == 0);
-    /* a known child signed again becomes the newest and outlives 255 new ones. Kills xso2-resend-unkept */
-    memcpy(first, st.own[0], 32);
-    CHECK(gz_xso_child_signed(&st, first, 5222) == 1 && memcmp(st.own[GZ_XSO_MAX_OWN - 1], first, 32) == 0);
-    for (k = 0; k < GZ_XSO_MAX_OWN - 1; k++) {
-        memset(t, 0x63, sizeof t);
-        memcpy(t, &k, sizeof k);
-        CHECK(gz_xso_child_signed(&st, t, 5222) == 1);
+    /* none held: an occupant below r is a hold even when its figures replace
+     * for nothing (a payout prepaid 500). Kills xso3-outbid-no-held */
+    {
+        gz_xso_payout_t rich = CP;
+        rich.fee = 500;
+        fresh(&st, &rich);
+        obs_calm(&o, 300001, 10000);
+        o.can_sign = 0;
+        report_own(&o, 2, other, 0);
+        step(&no, &st, &o, &d);
+        CHECK(st.live && n_ev(&d, GZ_XSO_EV_HOLD) == 1);
     }
-    CHECK(memcmp(st.own[0], first, 32) == 0 && st.n_own == GZ_XSO_MAX_OWN);
 }
 
 /* review B M4, review A L3: 25% and two servers are compile-time bounds. */
@@ -1569,11 +1751,17 @@ static void test_own_children(void)
     fresh(&st, &CP);
     obs_calm(&o, 300001, 10000);
     step(&no, &st, &o, &d);
-    for (int k = 0; k < 20; k++) {
+    for (int k = 0; k < 20; k++) {                      /* fix round 3: none recorded (D-350-9) */
         memset(t, 0x40 + k, sizeof t);
-        CHECK(gz_xso_child_signed(&st, t, 2337) == 1);
+        CHECK(gz_xso_child_signed(&P, &st, t, 2337) == 0);
     }
-    CHECK(st.n_own == 21);
+    CHECK(st.n_own == 1);
+    /* the relay increment exactly (235 on 124 + 111 vB): one sat less refused.
+     * Kills xso3-signed-step-1 xso3-step-no-child */
+    memset(t, 0x3f, sizeof t);
+    CHECK(gz_xso_child_signed(&P, &st, t, 2337 + 234) == 0 && st.n_own == 1);
+    CHECK(gz_xso_child_signed(&P, &st, t, 2337 + 235) == 1 && st.n_own == 2 && st.child_fee == 2572);
+    CHECK(gz_xso_child_signed(NULL, &st, t, 9999) == 0);
     obs_calm(&o, 300002, 20000);
     for (int s = 0; s < 2; s++) {
         o.srv[s].conflict = GZ_XSO_CONTEST_OCCUPANT;
@@ -1586,36 +1774,43 @@ static void test_own_children(void)
         step(&no, &st, &o, &d);
         CHECK(!st.live && d.n_ev == 0);
     }
-    /* a txid already known is not added again. Kills xso-own-dup */
+    /* a txid already known is not added again, and is no refusal (the same
+     * bytes pushed again). Kills xso-own-dup xso3-signed-known-refused */
     n = st.n_own;
-    CHECK(gz_xso_child_signed(&st, mine, 2337) == 1 && st.n_own == n);
-    /* full (fix round 2): a new txid is taken, the least recently seen dropped; the automatic child still goes */
-    fresh(&st, &CP);
-    for (uint32_t i = 0; i < GZ_XSO_MAX_OWN; i++) {
-        memset(t, 0x02, sizeof t);
-        memcpy(t, &i, sizeof i);
-        CHECK(gz_xso_child_signed(&st, t, 457) == 1);
+    CHECK(gz_xso_child_signed(&P, &st, mine, 2337) == 1 && st.n_own == n && st.child_fee == 4687);
+    /* full: a new level is taken, the first (the cheapest) dropped; the automatic child still goes */
+    gz_xso_payout_t bigp = CP;
+    {
+        gz_xso_limits_t adv = no;
+        bigp.own_amount = 1000000;
+        adv.share_bp = 2500;
+        adv.max_sat = 0;
+        adv.ceiling_sat_kvb = 0;
+        fresh(&st, &bigp);
+        for (uint32_t i = 0; i < GZ_XSO_MAX_OWN; i++) {
+            tag_txid(t, 100 + 235u * i);
+            CHECK(gz_xso_child_signed(&P, &st, t, 100 + 235u * i) == 1);
+        }
+        tag_txid(t, 100 + 235u);                        /* the second, now first in line */
+        tag_txid(mine, 100 + 235u * GZ_XSO_MAX_OWN);
+        CHECK(gz_xso_child_signed(&P, &st, mine, 100 + 235u * GZ_XSO_MAX_OWN) == 1 && st.n_own == GZ_XSO_MAX_OWN);
+        CHECK(memcmp(st.own[0], t, 32) == 0 && memcmp(st.own[GZ_XSO_MAX_OWN - 1], mine, 32) == 0);
+        fresh(&st, &bigp);
+        for (uint32_t i = 0; i < GZ_XSO_MAX_OWN; i++) {
+            tag_txid(t, 100 + 235u * i);
+            CHECK(gz_xso_child_signed(&P, &st, t, 100 + 235u * i) == 1);
+        }
+        obs_calm(&o, 300001, 300000);                   /* o(300 sat/vB) = 70,487, above the held 60,025 */
+        o.fee_cap = 100000;
+        step(&adv, &st, &o, &d);
+        CHECK(d.action == GZ_XSO_ACT_RESEND && d.fee == 60025);
+        o.tip = 300009;                                 /* stuck: the raise goes, the list full */
+        step(&adv, &st, &o, &d);
+        CHECK(d.action == GZ_XSO_ACT_CHILD && d.fee == 70487 && st.n_own == GZ_XSO_MAX_OWN);
     }
-    memset(t, 0x02, sizeof t);
-    t[0] = 1; t[1] = t[2] = t[3] = 0;                   /* the second, now first in line */
-    memset(mine, 0x03, sizeof mine);
-    CHECK(gz_xso_child_signed(&st, mine, 9999) == 1 && st.n_own == GZ_XSO_MAX_OWN && st.child_fee == 9999);
-    CHECK(memcmp(st.own[0], t, 32) == 0 && memcmp(st.own[GZ_XSO_MAX_OWN - 1], mine, 32) == 0);
-    fresh(&st, &CP);
-    for (uint32_t i = 0; i < GZ_XSO_MAX_OWN; i++) {
-        memset(t, 0x02, sizeof t);
-        memcpy(t, &i, sizeof i);
-        CHECK(gz_xso_child_signed(&st, t, 457) == 1);
-    }
-    obs_calm(&o, 300001, 10000);
-    step(&no, &st, &o, &d);
-    CHECK(d.action == GZ_XSO_ACT_RESEND && d.fee == 457);
-    o.tip = 300009;                                     /* stuck: the raise goes, the list full */
-    step(&no, &st, &o, &d);
-    CHECK(d.action == GZ_XSO_ACT_CHILD && d.fee == 2337 && st.n_own == GZ_XSO_MAX_OWN);
     /* all of them read back */
     n = gz_xso_hold_encode(scope, &st, big, sizeof big);
-    fresh(&back, &CP);
+    fresh(&back, &bigp);
     CHECK(n > 0 && gz_xso_hold_decode(big, n, sc, &back) == 1 && back.n_own == GZ_XSO_MAX_OWN);
     CHECK(memcmp(back.own, st.own, sizeof st.own) == 0);
     /* field 16 corrupt: not a whole number of txids, empty, or too many */
@@ -1712,7 +1907,7 @@ static void test_hold_restart(void)
     {
         uint8_t c5[32];
         tag_txid(c5, 5222);
-        CHECK(gz_xso_child_signed(&st, c5, 5222) == 1);
+        CHECK(gz_xso_child_signed(&P, &st, c5, 5222) == 1);
     }
     conflict(&o, 0, GZ_XSO_CONTEST_COMPETITOR, 0xab, 8000, 1541);
     conflict(&o, 1, GZ_XSO_CONTEST_COMPETITOR, 0xab, 8000, 1541);
@@ -2028,6 +2223,8 @@ int main(void)
     test_confirm_core();
     test_own_child_resolves();
     test_own_bounded();
+    test_held_offer();
+    test_step_and_outbid();
     test_hard_bounds();
     test_own_children();
     test_hold_restart();

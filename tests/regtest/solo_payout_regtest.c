@@ -418,7 +418,7 @@ static int cmd_signed(int argc, char **argv)
     saved_t s;
     uint8_t txid[32];
     if (argc != 5 || !load_state(argv[2], &s) || !txid_in(argv[3], txid)) return 2;
-    if (gz_xso_child_signed(&s.st, txid, strtoull(argv[4], NULL, 10)) != 1) return 1;   /* never a child it would forget */
+    if (gz_xso_child_signed(&PARAMS, &s.st, txid, strtoull(argv[4], NULL, 10)) != 1) return 1;   /* never a child it would forget */
     return save_state(argv[2], &s) ? 0 : 1;
 }
 

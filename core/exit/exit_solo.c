@@ -190,26 +190,28 @@ static int ours(const gz_xso_state_t *st, const uint8_t txid[32])
     return 0;
 }
 
-/* Fix round 2 (review A RM2, review B M-a): field 16 is kept in the order the
- * servers last showed each own child, the least recently seen first. A known
- * child reported by an answering server moves to the end: it is in a mempool
- * now. A new child on a full list takes the place of the first one, the own
- * child no server has reported for longest (a cheaper one replaced by a
- * higher own child, or a same-fee one no mempool kept), so the list stays
- * bounded and no child is ever refused for room. */
-static void own_touch(gz_xso_state_t *st, const uint8_t txid[32])
+/* Fix round 3 (D-350-9): no own child is ever made at a fee within the relay
+ * increment of the one before (gz_xso_child_signed), so field 16 is in signing
+ * order, which is fee order, and each child's package replaces every earlier
+ * one's. */
+static uint64_t step_of(const gz_xso_params_t *p, const gz_xso_payout_t *po)
 {
-    uint32_t n = st->n_own < GZ_XSO_MAX_OWN ? st->n_own : GZ_XSO_MAX_OWN;
-    for (uint32_t i = 0; i < n; i++) {
-        if (memcmp(st->own[i], txid, 32) != 0) continue;
-        if (i + 1 < n) {
-            uint8_t t[32];
-            memcpy(t, st->own[i], 32);
-            memmove(st->own[i], st->own[i + 1], (size_t)(n - 1 - i) * 32u);
-            memcpy(st->own[n - 1], t, 32);
-        }
-        return;
-    }
+    return ceil_div1000((uint64_t)p->incr_relay_sat_kvb * ((uint64_t)po->vsize + p->child_vsize));
+}
+
+/* The child the wallet holds: the highest of H, the child it pushes and the person's choice. */
+static uint64_t held_of(const gz_xso_state_t *st)
+{
+    uint64_t h = st->h > st->child_fee ? st->h : st->child_fee;
+    return st->chosen > h ? st->chosen : h;
+}
+
+/* The least fee a new own child may take: the held child's plus the relay
+ * increment (1 with none held), so the new package replaces the held one. */
+static uint64_t least_of(const gz_xso_params_t *p, const gz_xso_state_t *st)
+{
+    uint64_t h = held_of(st);
+    return h ? add_sat(h, step_of(p, &st->po)) : 1u;
 }
 
 /* A server's report of a conflict it can back with figures: a contest, a
@@ -377,15 +379,13 @@ int gz_xso_tip(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_stat
 {
     conflict_t c;
     uint32_t r = 0;
-    int has_r, first, hold = 0, gone;
+    int has_r, first, hold = 0, gone, outbid = 0;
     uint64_t o_r, l, cap, pkg;
     uint32_t since;
     uint8_t v;
     if (!p || !lim || !st || !obs || !d || obs->n_servers > GZ_XSO_MAX_SERVERS) return GZ_XSO_ARGUMENT;
     memset(d, 0, sizeof *d);
     if (st->done) return GZ_XSO_OK;
-    for (uint8_t i = 0; i < obs->n_servers; i++)          /* own children seen in a mempool: kept longest */
-        if (obs->srv[i].answered && obs->srv[i].conflict != GZ_XSO_CONTEST_NONE) own_touch(st, obs->srv[i].txid);
     has_r = obs_estimate(obs, &r);
     d->estimate = has_r ? r : 0;
     o_r = has_r ? gz_xso_ordinary_fee(p, &st->po, r) : 0;
@@ -440,8 +440,13 @@ int gz_xso_tip(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_stat
             finish(d);
             return GZ_XSO_OK;
         }
+        /* An occupant the held child's package replaces (an older child of the
+         * wallet's own, or anyone's cheaper one): the push of the held child
+         * this tip evicts it, so it is no hold unless it stays (the stuck
+         * rule). Fix round 3, D-350-9 and D-350-10. */
+        if (held_of(st) && y_live(p, st, obs, &c, 0) <= held_of(st)) outbid = 1;   /* a competitor is a hold all the same */
         if (c.contest == GZ_XSO_CONTEST_COMPETITOR) hold = 1;
-        else if (has_r && c.z < r) hold = 1;                    /* an occupant whose package misses r */
+        else if (has_r && c.z < r && !outbid) hold = 1;         /* an occupant whose package misses r */
         if (!hold && !st->live) {                               /* the stuck rule (RL-1) */
             if (st->cand_set && memcmp(st->cand_txid, c.txid, 32) == 0) {
                 if (obs->tip >= st->cand_since && obs->tip - st->cand_since >= p->stuck_conflict_blocks) hold = 1;
@@ -497,7 +502,7 @@ int gz_xso_tip(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_stat
     }
 
     /* An adequate child of someone else's (a sibling's bid at or above r): no contest, spend nothing more. */
-    if (c.have && !hold) {
+    if (c.have && !hold && !outbid) {
         d->action = GZ_XSO_ACT_NONE;
         finish(d);
         return GZ_XSO_OK;
@@ -523,7 +528,7 @@ int gz_xso_tip(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_stat
         finish(d);
         return GZ_XSO_OK;
     }
-    if (l == 0 || l <= st->h || l <= st->child_fee) { finish(d); return GZ_XSO_OK; }   /* never cheaper than H */
+    if (l == 0 || l < least_of(p, st)) { finish(d); return GZ_XSO_OK; }   /* never cheaper than H, and a step above it */
     if (!first && since < lim->stuck_blocks) { finish(d); return GZ_XSO_OK; }
 
     cap = gz_fc_cap(obs->fee_cap);
@@ -549,18 +554,20 @@ int gz_xso_tip(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_stat
     return GZ_XSO_OK;
 }
 
-int gz_xso_child_signed(gz_xso_state_t *st, const uint8_t txid[32], uint64_t fee)
+int gz_xso_child_signed(const gz_xso_params_t *p, gz_xso_state_t *st, const uint8_t txid[32], uint64_t fee)
 {
-    if (!st || !txid) return 0;
-    if (!ours(st, txid)) {
-        if (st->n_own >= GZ_XSO_MAX_OWN) {                     /* full: the least recently seen goes */
-            memmove(st->own[0], st->own[1], (size_t)(GZ_XSO_MAX_OWN - 1) * 32u);
-            st->n_own = GZ_XSO_MAX_OWN - 1;
-        }
-        memcpy(st->own[st->n_own], txid, 32);
-        st->n_own++;
-    } else
-        own_touch(st, txid);                                    /* sent again: the newest */
+    if (!p || !st || !txid) return 0;
+    if (ours(st, txid)) return 1;                               /* the same bytes again: nothing new */
+    /* D-350-9: never a new txid within the relay increment of the child
+     * already signed (no fresh same-fee child): such a child could never
+     * replace its elder, so both could linger. Push the held bytes again. */
+    if (st->child_fee && fee < add_sat(st->child_fee, step_of(p, &st->po))) return 0;
+    if (st->n_own >= GZ_XSO_MAX_OWN) {                         /* full: the cheapest (the first) goes */
+        memmove(st->own[0], st->own[1], (size_t)(GZ_XSO_MAX_OWN - 1) * 32u);
+        st->n_own = GZ_XSO_MAX_OWN - 1;
+    }
+    memcpy(st->own[st->n_own], txid, 32);
+    st->n_own++;
     st->recorded = 1;
     st->child_fee = fee;
     return 1;
@@ -568,12 +575,26 @@ int gz_xso_child_signed(gz_xso_state_t *st, const uint8_t txid[32], uint64_t fee
 
 /* ---- the person's choice ------------------------------------------------------------ */
 
+/* The person's amount against the core's own figures: the ONE judgement the
+ * preview (its `possible`) and the confirm both use (fix round 3, review A
+ * RM3, review B L-c), so a preview never offers what the confirm refuses. */
+static int judge(const gz_xso_preview_t *now, uint64_t amount)
+{
+    if (now->has_y) {
+        if (amount != now->y) return GZ_XSO_MISMATCH;
+        if (amount > now->limit) return GZ_XSO_NOT_POSSIBLE;
+    } else if (amount < 1 || amount > now->limit)
+        return GZ_XSO_MISMATCH;
+    if (amount < now->least) return GZ_XSO_BELOW_HELD;         /* never cheaper than what is signed */
+    return GZ_XSO_OK;
+}
+
 int gz_xso_preview(const gz_xso_params_t *p, const gz_xso_state_t *st, const gz_xso_obs_t *obs, gz_xso_preview_t *pv)
 {
     conflict_t c;
     uint32_t r = 0;
     int has_r;
-    uint64_t o_r;
+    uint64_t o_r, y;
     if (!p || !st || !obs || !pv || obs->n_servers > GZ_XSO_MAX_SERVERS) return GZ_XSO_ARGUMENT;
     memset(pv, 0, sizeof *pv);
     if (st->done || obs->confirmed) return GZ_XSO_NOT_HELD;
@@ -583,18 +604,22 @@ int gz_xso_preview(const gz_xso_params_t *p, const gz_xso_state_t *st, const gz_
     o_r = has_r ? gz_xso_ordinary_fee(p, &st->po, r) : 0;
     pv->tip = obs->tip;
     pv->ordinary = o_r;
-    pv->limit = gz_xso_person_limit(p, &st->po);
+    pv->limit = gz_xso_person_limit(p, &st->po);                /* never above GZ_XSO_ABS_MAX_SHARE_BP */
     pv->z = c.z;
     pv->estimate = has_r ? r : 0;
     pv->servers = c.servers;
     pv->contest = c.contest;
+    pv->held = held_of(st);
+    pv->least = least_of(p, st);
     if (has_r) {
+        y = y_live(p, st, obs, &c, o_r);
         pv->has_y = 1;
-        pv->y = y_live(p, st, obs, &c, o_r);
-        pv->possible = pv->y <= pv->limit;
-        pv->over_cap = gz_fc_judge(gz_fc_package(st->po.fee, pv->y), gz_fc_cap(obs->fee_cap), 0, 0) != GZ_FC_WITHIN;
-    } else
-        pv->possible = 1;                                       /* the person may enter an amount */
+        pv->covered = pv->held && y <= pv->held;                /* the held child already pays it */
+        pv->y = y > pv->least ? y : pv->least;                  /* and a new child must replace the held one */
+    }
+    pv->possible = judge(pv, pv->has_y ? pv->y : pv->least) == GZ_XSO_OK;
+    pv->over_cap = gz_fc_judge(gz_fc_package(st->po.fee, pv->has_y ? pv->y : pv->least), gz_fc_cap(obs->fee_cap), 0, 0)
+                   != GZ_FC_WITHIN;
     return GZ_XSO_OK;
 }
 
@@ -602,23 +627,14 @@ int gz_xso_confirm(const gz_xso_params_t *p, gz_xso_state_t *st, const gz_xso_ob
                    uint64_t amount, const uint8_t request_id[16], gz_xso_decision_t *d)
 {
     gz_xso_preview_t now;
-    uint64_t limit, held;
+    int v;
     if (!p || !st || !obs || !pv || !request_id || !d) return GZ_XSO_ARGUMENT;
     if (obs->tip != pv->tip) return GZ_XSO_EXPIRED;
     if (gz_xso_preview(p, st, obs, &now) != GZ_XSO_OK) return GZ_XSO_NOT_HELD;
     /* Every figure is the core's own, from the live state: the caller's
      * preview only has to agree with it (review A M1, review B H1). */
-    limit = gz_xso_person_limit(p, &st->po);                    /* never above GZ_XSO_ABS_MAX_SHARE_BP */
-    if (now.has_y) {
-        if (!pv->has_y || pv->y != now.y) return GZ_XSO_MISMATCH;   /* a preview of another Y */
-        if (amount != now.y) return GZ_XSO_MISMATCH;
-        if (now.y > limit) return GZ_XSO_NOT_POSSIBLE;
-    } else {
-        if (pv->has_y) return GZ_XSO_MISMATCH;
-        if (amount < 1 || amount > limit) return GZ_XSO_MISMATCH;
-    }
-    held = st->h > st->child_fee ? st->h : st->child_fee;
-    if (amount <= held) return GZ_XSO_BELOW_HELD;               /* never cheaper than what is signed */
+    if (pv->has_y != now.has_y || (now.has_y && pv->y != now.y)) return GZ_XSO_MISMATCH;   /* a preview of another Y */
+    if ((v = judge(&now, amount)) != GZ_XSO_OK) return v;
     if (gz_fc_judge(gz_fc_package(st->po.fee, amount), gz_fc_cap(obs->fee_cap), 0, 0) != GZ_FC_WITHIN)
         return GZ_XSO_OVER_CAP;                                 /* the absolute fee cap judges it too */
     if (!obs->can_sign) return GZ_XSO_NO_SIGN;
@@ -629,7 +645,7 @@ int gz_xso_confirm(const gz_xso_params_t *p, gz_xso_state_t *st, const gz_xso_ob
     d->save = 1;
     d->verdict = GZ_FC_WITHIN;
     d->estimate = now.estimate;
-    if (amount > st->chosen) st->chosen = amount;               /* field 12, never lowered */
+    st->chosen = amount;                                        /* field 12: above every earlier choice (amount >= least) */
     memcpy(st->request_id, request_id, 16);
     st->recorded = 1;
     st->live_raised = 0;

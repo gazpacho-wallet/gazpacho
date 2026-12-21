@@ -191,14 +191,17 @@ int gz_xso_walk(const uint8_t *state, size_t n, size_t *at);
 
 #define GZ_XSO_MAX_SERVERS 8
 /* The wallet's own children on one payout, remembered and saved in
- * payout_hold field 16 (fix round 1, reviews A M2 and B M2), least recently
- * seen first: a known child an answering server reports at a tip moves to the
- * end (fix round 2, review A RM2, review B M-a). The list is bounded and never
- * full for a new child: past this many, the new child takes the place of the
- * own child no server has reported for longest (one replaced by a higher own
- * child, or a same-fee one no mempool kept). No child, automatic or the
- * person's, is ever refused for room, so gz_xso_preview and gz_xso_confirm
- * always agree on it. */
+ * payout_hold field 16 (fix round 1, reviews A M2 and B M2), in the order
+ * signed. Fix round 3 (D-350-9): the wallet never makes a second child at the
+ * same fee (a push at the same fee sends the held child's bytes again), and
+ * each new child takes at least the relay increment more than the one before
+ * (gz_xso_child_signed), so the order signed is the order of fees and each
+ * child's package replaces every earlier one's. The list is never full for a
+ * new child: past this many levels the first, the cheapest, goes; it can never
+ * become a hold, because the held child, pushed every tip, replaces it (an
+ * occupant the held child replaces is no hold, D-350-10), so no own child that
+ * can still be mined is ever taken for someone else's. No child is ever
+ * refused for room. */
 #define GZ_XSO_MAX_OWN 256
 
 #define GZ_XSO_CONTEST_NONE       0
@@ -279,7 +282,7 @@ typedef struct {
 #define GZ_XSO_NOT_POSSIBLE  5   /* `not_possible` */
 #define GZ_XSO_NO_SIGN       6   /* the wallet cannot sign now (locked) */
 #define GZ_XSO_OVER_CAP      7   /* `over_fee_cap`: the payout's fee and the amount above the absolute fee cap */
-#define GZ_XSO_BELOW_HELD    8   /* `below_held`: not above the child the wallet already signed (H or its last) */
+#define GZ_XSO_BELOW_HELD    8   /* `below_held`: below `least`, the held child (H, its last, the choice) plus the relay increment */
 
 int gz_xso_init(gz_xso_state_t *st, uint8_t leaf_form, const gz_xso_payout_t *po);
 
@@ -327,24 +330,32 @@ typedef struct {
 int gz_xso_tip(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_state_t *st, const gz_xso_obs_t *obs,
                gz_xso_decision_t *d);
 
-/* The caller signed a child on this payout (the decision's, or the same fee
- * again with a fresh txid): its txid, remembered so that a server reporting
- * it is never taken for a conflict, and the fee it takes. 1: remembered, as
- * the newest (a txid already known: moved to the end, nothing added; a full
- * list: the least recently seen own child dropped, see GZ_XSO_MAX_OWN);
- * payout_hold (field 16) must be saved with it, in the child's exit_spend
- * batch, before its first broadcast. 0: a NULL only. */
-int gz_xso_child_signed(gz_xso_state_t *st, const uint8_t txid[32], uint64_t fee);
+/* The caller signed a child on this payout (a CHILD decision's): its txid,
+ * remembered so that a server reporting it is never taken for a conflict,
+ * and the fee it takes. 1: remembered as the newest (a txid already known:
+ * nothing changes; a full list: the first, cheapest, dropped, see
+ * GZ_XSO_MAX_OWN); payout_hold (field 16) must be saved with it, in the
+ * child's exit_spend batch, before its first broadcast. 0: a NULL, or a new
+ * txid whose fee is below the child already signed plus the relay increment
+ * (incr_relay x (payout + child vsize)), such as a fresh txid at the same fee:
+ * it is not recorded and must never be broadcast; the wallet pushes the held
+ * child's bytes again instead (fix round 3, D-350-9; Bitcoin Core forgets its
+ * rejections at every block, so the same bytes are judged again each tip). */
+int gz_xso_child_signed(const gz_xso_params_t *p, gz_xso_state_t *st, const uint8_t txid[32], uint64_t fee);
 
 /* ---- the person's choice (local-api.md 16.3a) ------------------------------- */
 
 typedef struct {
     uint32_t tip;              /* the tip it was made at: it expires at the next */
     uint8_t has_y;             /* Y known (two servers answered and agree on the conflict) */
-    uint64_t y;                /* end_now_sat */
+    uint64_t y;                /* end_now_sat: the amount a confirm must name, max(Y, least) (fix round 3) */
+    uint64_t held;             /* the child the wallet already holds (max of H, its child, the choice); 0 none */
+    uint64_t least;            /* the least a new child may take: held + the relay increment (1 with none) */
+    uint8_t covered;           /* Y <= held: the held child, pushed every tip, already pays enough; no payment needed */
     uint64_t ordinary;         /* o(r) */
     uint64_t limit;            /* limit_sat: the person's 25% */
-    uint8_t possible;          /* Y within the limit (or no Y: an amount may be entered) */
+    uint8_t possible;          /* a confirm of y (no Y: of least) passes the same judgement the
+                                * confirm makes (gz_xso_confirm's MISMATCH, NOT_POSSIBLE, BELOW_HELD) */
     uint64_t z;                /* held_until (sat/kvB) */
     uint32_t estimate;         /* r, 0 none */
     uint8_t servers;           /* the agreeing servers */
@@ -362,12 +373,15 @@ int gz_xso_preview(const gz_xso_params_t *p, const gz_xso_state_t *st, const gz_
  * against its own figures. OK: *d is a CHILD of exactly `amount` (automatic
  * 0, verdict GZ_FC_WITHIN), field 12 raised and saved; else EXPIRED (another
  * tip), NOT_HELD (no live conflict now), MISMATCH (the preview's Y is not the
- * live Y, or the amount is not the live Y; with no live Y, a preview that had
- * one, or an amount outside 1..limit), NOT_POSSIBLE (the live Y above the
+ * live y, or the amount is not the live y; with no live Y, a preview that had
+ * one, or an amount outside 1..limit), NOT_POSSIBLE (the live y above the
  * core's own limit, floor(min(abs_max_share_bp, 25%) x output); never for
- * room, fix round 2), BELOW_HELD (not above max(H, the child held)),
+ * room, fix round 2), BELOW_HELD (with no Y, an amount below `least`),
  * OVER_CAP (f_p + amount above the absolute fee cap), NO_SIGN (the wallet
- * cannot sign). Nothing changes on a refusal. */
+ * cannot sign). Nothing changes on a refusal. The preview's `possible` is
+ * the same judgement of the same amount (fix round 3, review A RM3), and
+ * `over_cap` the same cap test, so a confirm of the preview's own y never
+ * meets a refusal the preview did not show. */
 int gz_xso_confirm(const gz_xso_params_t *p, gz_xso_state_t *st, const gz_xso_obs_t *obs, const gz_xso_preview_t *pv,
                    uint64_t amount, const uint8_t request_id[16], gz_xso_decision_t *d);
 
