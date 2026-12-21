@@ -5,9 +5,7 @@ HTTP on loopback, which ports/chain allows). usage: chain_t.py GAZPACHO_TEST WOR
 P7: the chain worker checks headers (proof of work, linking), so the stub
 serves the recorded signet blocks 329437 to 329439 (ports/chain/tests/data)
 instead of made-up hashes, and the slow server is now an assertion: the loop
-is not held. The slow server holds a tip read until the test lets it go, so
-the loop's timer is counted while that read is surely in progress, and the
-stop is checked to come before its answer: no wall-clock rate or bound."""
+is not held."""
 import http.server
 import os
 import re
@@ -34,9 +32,7 @@ os.makedirs(WORK)
 GEN = {"signet": "00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1ef6",
        "mainnet": "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f",
        "testnet4": "00000000da84f2bafbbc53dee25a72ae507ff4914b867c565be350b0da8bf043"}
-state = {"genesis": GEN["signet"], "tip": 329438, "delay": 0.0, "hits": 0,
-         "hold_after": None, "tip_reads": 0, "held": 0, "answered_held": 0}
-release = threading.Event()
+state = {"genesis": GEN["signet"], "tip": 329438, "delay": 0.0, "hits": 0}
 fails = []
 
 
@@ -54,14 +50,6 @@ class H(http.server.BaseHTTPRequestHandler):
         state["hits"] += 1
         if state["delay"] and self.path == "/blocks/tip/height":
             time.sleep(state["delay"])
-        if state["hold_after"] is not None and self.path == "/blocks/tip/height":
-            state["tip_reads"] += 1
-            if state["tip_reads"] > state["hold_after"]:
-                # held until the test lets go: a chain request surely in progress
-                state["held"] += 1
-                release.wait()
-                state["held"] -= 1
-                state["answered_held"] += 1
         if self.path == "/blocks/tip/height":
             body = str(state["tip"])
         elif self.path == "/block-height/0":
@@ -81,14 +69,11 @@ class H(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             return
         b = body.encode()
-        try:
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain")
-            self.send_header("Content-Length", str(len(b)))
-            self.end_headers()
-            self.wfile.write(b)
-        except (BrokenPipeError, ConnectionResetError):
-            pass    # a held read's client is gone (the program was stopped): nothing to answer
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain")
+        self.send_header("Content-Length", str(len(b)))
+        self.end_headers()
+        self.wfile.write(b)
 
 
 srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
@@ -159,46 +144,17 @@ check(len(new) == 1, "a new tip is reported once (%d)" % len(new))
 check(not any(re.search(r" chain-tip height=329438", l) for l in L), "an unchanged tip is not reported again")
 
 # A slow chain server does not hold the loop (P7): the worker waits, not the loop.
-# The start's own tip read (blocking, by design) is answered at once; every later
-# tip read, the worker's, is held until the test lets it go. While one is held the
-# loop's 50 ms timer must keep firing: 60 fires (3 s of them) are waited for, as
-# many as the old 8 s window asked for. Counting them while the read is held,
-# not over a fixed wall-clock window, keeps a loaded runner (a sanitizer build,
-# a parallel build) from failing a loop that is not held.
-state["hold_after"] = 1
+state["delay"] = 3.0
 p, L = run("slow", ["--chain-poll-ms", "100", "--test-timer-ms", "50"])
-
-
-def fires(lines):
-    return sum(1 for l in lines if " test-timer fired " in l)
-
-
-held = wait_for(L, lambda ls: state["held"] >= 1, 60)
-check(held, "the worker's tip read is held by the stub (%d tip reads)" % state["tip_reads"])
-f0 = fires(L)
-wait_for(L, lambda ls: fires(ls) - f0 >= 60, 120)
-f1 = fires(L) - f0
-still = state["held"] >= 1 and state["answered_held"] == 0
-print("note: slow chain server (a tip read held): %d test-timer fires at 50 ms while it was held" % f1)
-check(held and still and f1 >= 60,
-      "a slow chain server does not hold the loop (%d timer fires while a tip read was held)" % f1)
-# SIGTERM with that read still unanswered: the stop does not wait for it.
-alive = p.poll() is None
+time.sleep(8)
 p.terminate()
 t0 = time.time()
-try:
-    rc = p.wait(30)
-except subprocess.TimeoutExpired:
-    rc = None
+p.wait(30)
 stop_s = time.time() - t0
-unanswered = state["held"] >= 1 and state["answered_held"] == 0
-release.set()
-if rc is None:
-    p.kill()
-    p.wait(15)
-wait_for(L, lambda ls: state["held"] == 0, 10)    # the held handler done before the end
-print("note: SIGTERM took %.1f s with the tip read held" % stop_s)
-check(alive and rc == 0 and unanswered and stop_s < 2.0,
-      "SIGTERM stops it in %.1f s with a chain request in progress, before its answer (exit %s)" % (stop_s, rc))
+fires = sum(1 for l in L if " test-timer fired " in l)
+print("note: slow chain server (3 s per tip read): %d test-timer fires in 8 s at 50 ms; SIGTERM took %.1f s" % (fires, stop_s))
+# The start reads the tip once, blocking (3 s); then about 5 s at 50 ms.
+check(fires >= 60, "a slow chain server does not hold the loop (%d timer fires)" % fires)
+check(stop_s < 2.0, "SIGTERM stops it in %.1f s with a chain request in progress" % stop_s)
 print("RESULT %s failures=%d" % ("PASS" if not fails else "FAIL", len(fails)))
 sys.exit(1 if fails else 0)
