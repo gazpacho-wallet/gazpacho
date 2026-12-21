@@ -551,7 +551,7 @@ About 0.6 to 0.9 million sat in flight for the first round of runs, about 7,500 
 
 ### 6.3 The signet milestone set
 
-At each major milestone (Slice 1.5 done; after the re-import of #508, when S1, S2, S3 and S12 rerun as their design-2 counterparts, `exit.md` 11.2 and S33):
+At each major milestone (Slice 1.5 done; after the re-import of #508, when S1, S2, S3 and S12 rerun as their design-2 counterparts, `exit.md` 11.2 and S33). [2026-12-21: the set has not passed: it was stopped on 2026-12-09 and 2026-12-10. Design 2 is now our own build, not a re-import of #508 (`docs/design-2026-12/DESIGN-2-BUILD.md` 2.4a). The design-2 re-run is placed at `docs/ROADMAP-1.0.md` P-10, before SN-1, and is item 2 of 0.9's done-when (`docs/ROADMAP-1.0.md` 1.1)]:
 - **S1** (two runs), **S2** (depths 2 and 3), **S5**, **S12**;
 - **one full life:** one host + 4 factory on T1 from lobby to the last sweep, no fault: funding, m1's exit (S2), m2's exit (S3), the host's sweeps of everything else at its heights (S4), the spare liquidity after 144 blocks; the ledger shows every output spent once.
 
@@ -565,7 +565,7 @@ The run itself (order, wallets by role, checks, schedule, failures, recovery and
 
 - **P5, the host's recovery** (definition in section 3): the recover call with its preview and confirmation, and the automatic sweep by timeout while no member is owed. It is built after P2 and before the signet milestone set, which uses it for S1 and the full life.
 - **Reorganisation handling, R1 and R2.** Both stay in the regtest suite from its first version, and in its required set.
-- **The regtest suite as a required check on `main`**, after seven consecutive green runs (1.3).
+- **The regtest suite as a required check on `main`**, after seven consecutive green runs (1.3). [2026-12-21: not done. `.github/workflows/deep-checks.yml` still says "never required for a merge", and no later decision was found. Recorded as owed at `docs/ROADMAP-1.0.md` P-8 and 4.6; **the CI change is pending** (D-planfix-9)]
 
 ## 7. Questions for the owner
 

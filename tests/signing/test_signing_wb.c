@@ -253,7 +253,7 @@ static void test_definition_lines(void)
     gz_sign_t *e = h.p[0].e;
     CHECK(r && r->def.items[0].n_signers == 4);
     if (r && r->def.items[0].n_signers == 4) {
-        CHECK(take_keys(e, r->def.outer_digest, r->def.terms_digest, 1));            /* the host's own keys, as at begin */
+        CHECK(take_keys(e, r->def.outer_digest, r->def.terms_digest, 1, r->def.purpose));            /* the host's own keys, as at begin */
         d = r->def;
         CHECK(check_def(e, &d, &scratch) == GZ_SIGN_WHY_NONE);                     /* the control */
         /* FUNDING_MATCH: the root spends the funding with another amount (nothing else looks) */
@@ -274,7 +274,7 @@ static void test_definition_lines(void)
         CHECK(check_def(e, &d, &scratch) == GZ_SIGN_WHY_INVALID_ROUND);
         drop_keys(e);
     }
-    wipe_secrets(&scratch);
+    wipe_secrets(h.p[0].e, &scratch);
     h_free(&h);
 }
 
@@ -296,7 +296,7 @@ static void test_items_ceiling(void)
     gz_sign_t *e = h.p[0].e;
     CHECK(r && r->def.n_items >= 1 && r->def.n_items < GZ_SIGN_MAX_ITEMS);
     if (r && r->def.n_items >= 1 && r->def.n_items < GZ_SIGN_MAX_ITEMS) {
-        CHECK(take_keys(e, r->def.outer_digest, r->def.terms_digest, 1));
+        CHECK(take_keys(e, r->def.outer_digest, r->def.terms_digest, 1, r->def.purpose));
         d = r->def;
         memset(&scratch, 0, sizeof scratch); scratch.me = 0xEE;
         CHECK(check_def(e, &d, &scratch) == GZ_SIGN_WHY_NONE && scratch.me == 0);           /* the control */
@@ -311,7 +311,7 @@ static void test_items_ceiling(void)
         CHECK(check_def(e, &d, &scratch) == GZ_SIGN_WHY_INVALID_ROUND && scratch.me == 0xEE);
         drop_keys(e);
     }
-    wipe_secrets(&scratch);
+    wipe_secrets(h.p[0].e, &scratch);
     h_free(&h);
 }
 
@@ -338,7 +338,7 @@ static void test_tx_pool(void)
             sum += r->def.items[i].tx_len;
         }
         CHECK(sum == r->def.tx_used);
-        CHECK(take_keys(e, r->def.outer_digest, r->def.terms_digest, 1));
+        CHECK(take_keys(e, r->def.outer_digest, r->def.terms_digest, 1, r->def.purpose));
         /* the ceiling: bytes in use exactly the pool's, taken; one more, refused with reason 9 */
         d = r->def; d.tx_used = GZ_SIGN_MAX_TX_BYTES;
         memset(&scratch, 0, sizeof scratch);
@@ -415,7 +415,7 @@ static void test_tx_pool(void)
           d.tx_used == GZ_SIGN_MAX_TX_BYTES + 1u && d.tx_bytes[GZ_SIGN_MAX_TX_BYTES - 1] == 0x11);
     CHECK(gz_sign_item_set_tx(&d, 5, big, 0) == 0 && d.tx_used == GZ_SIGN_MAX_TX_BYTES + 1u);   /* full stays full */
     CHECK(gz_sign_item_set_tx(&d, GZ_SIGN_MAX_ITEMS, big, 1) == 0);                          /* no such item */
-    wipe_secrets(&scratch);
+    wipe_secrets(h.p[0].e, &scratch);
     h_free(&h);
 }
 
@@ -471,7 +471,7 @@ static void test_own_items_each(void)
     CHECK(r && r->def.n_participants == 4 && r->def.n_tiers == 1);
     if (r && r->def.n_participants == 4 && r->def.n_tiers == 1) {
         const int last = r->def.n_participants - 1;
-        CHECK(take_keys(e, r->def.outer_digest, r->def.terms_digest, 1));
+        CHECK(take_keys(e, r->def.outer_digest, r->def.terms_digest, 1, r->def.purpose));
         for (int pass = 0; pass < 2; pass++) {
             const int j = pass ? last : 1;
             for (int over = 0; over <= 1; over++) {
@@ -538,7 +538,7 @@ static void test_own_items_each(void)
         }
         drop_keys(e);
     }
-    wipe_secrets(&scratch);
+    wipe_secrets(h.p[0].e, &scratch);
     h_free(&h);
 }
 
@@ -1800,9 +1800,9 @@ static void test_sign_digest_own_key(void)
     CHECK(r && e->keys_held == KEYS_NONE);
     if (r) {
         h.builder.other_contribution = 1u << 1;
-        CHECK(build_abort(e, r, r->id, r->def.outer_digest, 4, -1, 0, buf, sizeof buf) == 0 && e->keys_held == KEYS_NONE);
+        CHECK(build_abort(e, r, r->id, r->def.outer_digest, 4, -1, 0, r->def.purpose, buf, sizeof buf) == 0 && e->keys_held == KEYS_NONE);
         h.builder.other_contribution = 0;
-        CHECK(build_abort(e, r, r->id, r->def.outer_digest, 4, -1, 0, buf, sizeof buf) > 0 && e->keys_held == KEYS_NONE);
+        CHECK(build_abort(e, r, r->id, r->def.outer_digest, 4, -1, 0, r->def.purpose, buf, sizeof buf) > 0 && e->keys_held == KEYS_NONE);
     }
     h.builder.other_contribution = 0;
     h_free(&h);
