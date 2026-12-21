@@ -6507,6 +6507,42 @@ static void zd_gate_at(uint32_t seat)
         CHECK(zd_start(c) == GZ_OK);
         CHECK(ZD.calls == 0 && zd_line("chan-hold-missing", " at=start why=lobby"));
         s->host = was_host;
+        /* review A of #349 re-check 1, M-2: the engine holds other rounds besides r, ahead of it in table
+         * order: an earlier attempt of the same lobby (same scope, another round id, Active, another proposal)
+         * and a round of another scope under r's id. The start re-holds only the reservation's own attempt:
+         * r's tree while r is held, and none (why=round) while r is Dead, whatever the others hold */
+        {
+            static gz_sign_round_t keep[2];
+            gz_sign_round_t *d0 = &c->sign->rounds[0], *d1 = &c->sign->rounds[1];
+            CHECK(d0 != r && d1 != r);
+            memcpy(&keep[0], d0, sizeof *d0);
+            memcpy(&keep[1], d1, sizeof *d1);
+            memcpy(d0, r, sizeof *r);
+            d0->state = GZ_SIGN_ROUND_ACTIVE;
+            d0->id[0] = 0x2e;
+            d0->proposal[d0->proposal_len - 1] ^= 0xa5;
+            memcpy(d1, r, sizeof *r);
+            d1->state = GZ_SIGN_ROUND_ACTIVE;
+            d1->def.outer_digest[0] ^= 0x80;
+            CHECK(memcmp(d0->id, r->id, 32) != 0 && !memcmp(d0->def.outer_digest, t.scope, 32));
+            CHECK(!memcmp(d1->id, r->id, 32) && memcmp(d1->def.outer_digest, t.scope, 32) != 0);
+            /* r held: r's own round id and proposal, under the reservation's pair; kills
+             * b9b-hold-start-round-id (the earlier attempt's tree) and b9b-hold-start-round-scope (no lobby) */
+            memset(&ZD, 0, sizeof ZD);
+            r->state = GZ_SIGN_ROUND_COMPLETE;
+            CHECK(zd_start(c) == GZ_OK);
+            CHECK(ZD.calls == 1 && !memcmp(ZD.scope, t.scope, 32) && !memcmp(ZD.round_id, r->id, 32));
+            CHECK(ZD.propose_len == r->proposal_len && !memcmp(ZD.propose, r->proposal, r->proposal_len));
+            CHECK(ZD.epoch == x->epoch && ZD.key_index == x->key_index);
+            CHECK(zd_line("chan-hold ", " at=start") && !zd_line("chan-hold-missing", ""));
+            /* r Dead: nothing held, though the earlier attempt is still Active (and the other scope's too) */
+            memset(&ZD, 0, sizeof ZD);
+            r->state = GZ_SIGN_ROUND_DEAD;
+            CHECK(zd_start(c) == GZ_OK);
+            CHECK(ZD.calls == 0 && zd_line("chan-hold-missing", " at=start why=round") && !zd_line("chan-hold ", ""));
+            memcpy(d0, &keep[0], sizeof *d0);
+            memcpy(d1, &keep[1], sizeof *d1);
+        }
         r->state = was_state;
         memset(&ZD, 0, sizeof ZD);
     }
