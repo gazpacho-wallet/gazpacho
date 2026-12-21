@@ -1,0 +1,228 @@
+{
+ "about": "The effective ctest configuration of every hostile ctest, as ctest --show-only=json-v1 gives it (tools/check-hostile-cases.py, effective_errors). Any difference in the build fails the check; the manifest's own rules are manifest_errors.",
+ "tests": {
+  "hostile_cases_listed": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tools/check-hostile-cases.py",
+    "--selftest",
+    "--build",
+    "${BUILD}"
+   ],
+   "properties": {
+    "FIXTURES_REQUIRED": [
+     "hostile_hh12_withheld_fulfil_ran"
+    ],
+    "LABELS": [
+     "hostile"
+    ],
+    "TIMEOUT": 600.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "hostile_claim_oracle": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/hostile/hh_claim.py",
+    "oracle"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "TIMEOUT": 120.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "hostile_crash": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/hostile/hh.py",
+    "${BUILD}/program/gazpacho-test",
+    "${BUILD}/program/hostile_crash",
+    "crash"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile",
+     "slow"
+    ],
+    "SKIP_RETURN_CODE": 77,
+    "TIMEOUT": 1500.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "hostile_feemarket": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/hostile/feemarket.py",
+    "selftest",
+    "-",
+    "${BUILD}/program/hostile_feemarket"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "SKIP_RETURN_CODE": 77,
+    "TIMEOUT": 600.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "hostile_fund_late": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/hostile/hh.py",
+    "${BUILD}/program/gazpacho-test",
+    "${BUILD}/program/hostile_fund_late",
+    "fund_late"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "SKIP_RETURN_CODE": 77,
+    "TIMEOUT": 1500.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "hostile_hh12_withheld_fulfil": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/hostile/hh_claim.py",
+    "case",
+    "${BUILD}/program/gazpacho-test",
+    "${SOURCE}",
+    "${BUILD}/program/hostile_hh12"
+   ],
+   "properties": {
+    "FIXTURES_SETUP": [
+     "hostile_hh12_withheld_fulfil_ran"
+    ],
+    "LABELS": [
+     "expected-red",
+     "hostile"
+    ],
+    "PASS_REGULAR_EXPRESSION": [
+     "EXPECTED-RED HH-12: "
+    ],
+    "TIMEOUT": 1500.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "hostile_never_fund": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/hostile/hh.py",
+    "${BUILD}/program/gazpacho-test",
+    "${BUILD}/program/hostile_never_fund",
+    "never_fund"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "SKIP_RETURN_CODE": 77,
+    "TIMEOUT": 1500.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "hostile_reorg_buried": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/hostile/hh.py",
+    "${BUILD}/program/gazpacho-test",
+    "${BUILD}/program/hostile_reorg_buried",
+    "reorg_buried"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "SKIP_RETURN_CODE": 77,
+    "TIMEOUT": 1500.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "hostile_reorg_unburied": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/hostile/hh.py",
+    "${BUILD}/program/gazpacho-test",
+    "${BUILD}/program/hostile_reorg_unburied",
+    "reorg_unburied"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "SKIP_RETURN_CODE": 77,
+    "TIMEOUT": 1500.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "hostile_replace_funding": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/hostile/hh.py",
+    "${BUILD}/program/gazpacho-test",
+    "${BUILD}/program/hostile_replace_funding",
+    "replace_funding"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "SKIP_RETURN_CODE": 77,
+    "TIMEOUT": 1500.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "hostile_withhold_complete": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/hostile/hh.py",
+    "${BUILD}/program/gazpacho-test",
+    "${BUILD}/program/hostile_withhold_complete",
+    "withhold_complete"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "SKIP_RETURN_CODE": 77,
+    "TIMEOUT": 1500.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  },
+  "hostile_withhold_tier": {
+   "command": [
+    "${PYTHON}",
+    "-I",
+    "${SOURCE}/tests/hostile/hh.py",
+    "${BUILD}/program/gazpacho-test",
+    "${BUILD}/program/hostile_withhold_tier",
+    "withhold_tier"
+   ],
+   "properties": {
+    "LABELS": [
+     "hostile"
+    ],
+    "SKIP_RETURN_CODE": 77,
+    "TIMEOUT": 1500.0,
+    "WORKING_DIRECTORY": "${BUILD}/program"
+   }
+  }
+ }
+}

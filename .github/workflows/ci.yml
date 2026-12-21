@@ -187,6 +187,20 @@ jobs:
           echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
           tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
           ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re"
+      - name: Python for the hostile check, by absolute path (not PATH)
+        id: hostile-py
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          update-environment: false
+      - name: The hostile cases outside ctest (tools/check-hostile-cases.py --run-red)
+        # Not a ctest, so no ctest property, label, selection or ignore list can drop it: it compares every
+        # hostile ctest's effective configuration (ctest --show-only=json-v1) with
+        # tests/hostile/ctest-manifest.json, runs each expected-red case's command itself and checks its
+        # ran-marker, then refuses each seeded fault. The check requires this step in this job. The
+        # interpreter is setup-python's, by the absolute path it outputs, so nothing put on PATH by an
+        # earlier step stands in for it (review B of #358, M-R6).
+        run: ${{ steps.hostile-py.outputs.python-path }} -I tools/check-hostile-cases.py --selftest --build build --run-red
       - name: The payee's 1,000 receipts on one channel
         # test_payment_slots_1000 is labelled slow, so no "Test" step runs it,
         # and memcheck runs it at 200 receipts (tools/ci-valgrind.py). All
@@ -325,6 +339,20 @@ jobs:
           echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
           tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
           ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re"
+      - name: Python for the hostile check, by absolute path (not PATH)
+        id: hostile-py
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          update-environment: false
+      - name: The hostile cases outside ctest (tools/check-hostile-cases.py --run-red)
+        # Not a ctest, so no ctest property, label, selection or ignore list can drop it: it compares every
+        # hostile ctest's effective configuration (ctest --show-only=json-v1) with
+        # tests/hostile/ctest-manifest.json, runs each expected-red case's command itself and checks its
+        # ran-marker, then refuses each seeded fault. The check requires this step in this job. The
+        # interpreter is setup-python's, by the absolute path it outputs, so nothing put on PATH by an
+        # earlier step stands in for it (review B of #358, M-R6).
+        run: ${{ steps.hostile-py.outputs.python-path }} -I tools/check-hostile-cases.py --selftest --build build --run-red
       - name: Keep this shard's test list
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -423,6 +451,20 @@ jobs:
           ctest --test-dir build -N -LE slow -R "$TESTS" -E '^valgrind_' | sed -n 's/^ *Test *#[0-9]*: //p' | tr '\n' ' '; echo
           ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" \
             -R "$TESTS" -E '^valgrind_' --no-tests=error
+      - name: Python for the hostile check, by absolute path (not PATH)
+        id: hostile-py
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          update-environment: false
+      - name: The hostile cases outside ctest (tools/check-hostile-cases.py --run-red)
+        # Not a ctest, so no ctest property, label, selection or ignore list can drop it: it compares every
+        # hostile ctest's effective configuration (ctest --show-only=json-v1) with
+        # tests/hostile/ctest-manifest.json, runs each expected-red case's command itself and checks its
+        # ran-marker, then refuses each seeded fault. The check requires this step in this job. The
+        # interpreter is setup-python's, by the absolute path it outputs, so nothing put on PATH by an
+        # earlier step stands in for it (review B of #358, M-R6).
+        run: ${{ steps.hostile-py.outputs.python-path }} -I tools/check-hostile-cases.py --selftest --build build --run-red
       - name: Chain worker and the chain adapter under ThreadSanitizer
         # As in build (OFF) shard 1, when ports/chain or program/ is touched.
         if: matrix.config == 'gcc-off' && needs.changes.outputs.tsan == 'true'
@@ -488,6 +530,12 @@ jobs:
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    # Read-only scopes for the CI-change review check below: the pull
+    # request's head and files, and its head commit's statuses.
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -501,6 +549,32 @@ jobs:
         run: python3 -I tools/check-milestone-marks.py
       - name: The marker check itself
         run: python3 -I tests/tools/test_check_milestone_marks.py
+      # A change to CI or to the hostile suite's guards (.github/, any
+      # CTestCustom file, the hostile manifest, expected reds, claim oracle
+      # and coverage check, and this check) passes only if the pull
+      # request's current head commit carries the commit status
+      # ci-change-reviewed=success, which the coordinator sets on that exact
+      # commit only after both reviewers have checked it (review B of #358,
+      # M-R6, M-R8; docs/TESTING.md, "CI changes"). Any pull request can
+      # rewrite the CI it is tested by, so no check in the tree can refuse
+      # that; this one makes the human read required. A status belongs to
+      # one commit, so any later or earlier head needs its own. It runs in
+      # every mode (docs, targeted, full) because this job does. The status
+      # is read through the API when the job runs, so a re-run sees a status
+      # set since (ci-status.yml re-runs this job when it is set). In the
+      # merge queue it checks every pull request of the group. Any failed
+      # lookup fails closed.
+      - name: Fetch the merge group's base (for the CI-change review check)
+        if: github.event_name == 'merge_group'
+        env:
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+        run: git fetch --no-tags --depth=1 origin "$QUEUE_BASE"
+      - name: The CI-change review check itself
+        run: python3 -I tests/tools/test_check_ci_change_label.py
+      - name: A change to CI or the hostile suite's guards has its head commit reviewed (status ci-change-reviewed)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I tools/check-ci-change-label.py --github
 
   # Every mutant list, in seconds and with nothing built (tools/check-mutant-lists.py;
   # docs/notes/ci.md, "mutant lists apply"): each entry applies to one place, read
