@@ -142,7 +142,7 @@ What the drop does, exactly (1.5 gives the numbers). It gives the host no new mo
 
 **The own route is open** for a released, unsettled payment only while all of these hold:
 - p < p_min;
-- the tip is before `go_on_chain_by(h)`, that is, L8's own-route window (9.1 item 10) is still left;
+- the tip is at or before `go_on_chain_by(h)`, that is, L8's own-route window (9.1 item 10) is still left (`h ≥ tip + (n + 1)·A + (B − 1) + M`, inclusive as L8 is; at the date itself the path still has its whole margin M, one block later it does not; review A of #361, re-check 1, M-1);
 - the estimate (9.1 item 6) is at most R/2.
 
 A payment of at least p_min never has an open own route.

@@ -268,9 +268,11 @@ static void payee_states(void)
     CHECK(received(inv.hash, &v) == GZ_PAY_OK && v.state == GZ_PAY_ST_DONE && sp_bal(&S.payee, 0) == AMT);
     sp_free(&S);
     /* the same at signet's M (14), the own route open at release (its date
-     * tip + 9): stuck from tip + 3 as above; once the date has passed (tip
-     * + 9) the route is closed and the view is pending again, back_by h − A,
-     * not stuck: the person is never told to make the losing move */
+     * tip + 9): stuck from tip + 3 as above, and still at the date itself
+     * (L8b holds with equality: h − tip = W + M, the path's whole budget
+     * left); once the tip has passed the date (tip + 10) the route is closed
+     * and the view is pending again, back_by h − A, not stuck: the person is
+     * never told to make the losing move */
     start_with_invoice(&inv);
     CHECK(sp_pay(&S, 1, &inv, 1000000, &why) == GZ_PAY_OK);
     CHECK(sync_until(payee_released));
@@ -278,11 +280,16 @@ static void payee_states(void)
     {
         int own = 0;
         CHECK(gz_pay_claim_date(SP_TIP + 61u, SP_TIP + 8u, SP_N, SP_A_, SP_B_, SP_M, &own) == SP_TIP + 9u && own);
-        CHECK(gz_pay_claim_date(SP_TIP + 61u, SP_TIP + 9u, SP_N, SP_A_, SP_B_, SP_M, &own) == SP_TIP + 55u && !own);
+        /* by − 1, by (kills pay-i2-own-edge), by + 1 */
+        CHECK(gz_pay_claim_date(SP_TIP + 61u, SP_TIP + 9u, SP_N, SP_A_, SP_B_, SP_M, &own) == SP_TIP + 9u && own);
+        CHECK(gz_pay_claim_date(SP_TIP + 61u, SP_TIP + 10u, SP_N, SP_A_, SP_B_, SP_M, &own) == SP_TIP + 55u && !own);
     }
     sp_set_tip(&S, SP_TIP + 8u);
     CHECK(received(inv.hash, &v) == GZ_PAY_OK && v.state == GZ_PAY_ST_STUCK && v.back_by == SP_TIP + 9u && v.may_need_chain);
     sp_set_tip(&S, SP_TIP + 9u);
+    CHECK(received(inv.hash, &v) == GZ_PAY_OK && v.state == GZ_PAY_ST_STUCK && v.back_by == SP_TIP + 9u &&
+          v.may_need_chain);   /* Kills pay-i2-own-edge. */
+    sp_set_tip(&S, SP_TIP + 10u);
     CHECK(received(inv.hash, &v) == GZ_PAY_OK && v.state == GZ_PAY_ST_PENDING && v.back_by == SP_TIP + 55u &&
           !v.may_need_chain);   /* Kills pay-i2-date. */
     sp_set_tip(&S, SP_TIP);

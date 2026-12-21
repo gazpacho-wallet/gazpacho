@@ -12,7 +12,10 @@ uint32_t gz_pay_go_on_chain_by(uint32_t h, uint32_t n, uint32_t A, uint32_t B, u
 uint32_t gz_pay_claim_date(uint32_t h, uint32_t tip, uint32_t n, uint32_t A, uint32_t B, uint32_t M, int *own)
 {
     uint32_t by = gz_pay_go_on_chain_by(h, n, A, B, M);
-    int open = by != 0 && tip < by;
+    /* open while L8b holds, h >= tip + (n + 1)A + (B - 1) + M, that is
+     * tip <= by: started at the tip `by` the path still has its whole
+     * budget; one block later it is a block short (fix round 2) */
+    int open = by != 0 && tip <= by;
     if (own) *own = open;
     if (open) return by;
     return h > A ? h - A : 0u;

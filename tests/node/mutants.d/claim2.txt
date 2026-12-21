@@ -11,6 +11,7 @@ pay-i2-invcheck	core/payment/pay_payee.c	n.c < gz_pay_accept_delta(c->n, c->A, c
 # bound can fail (the self-check guards a later change of either formula; review B of #361 N-2)
 pay-i2-view	core/payment/pay_state.c	            v->state = own && late(p, v->back_by, c->A) ? GZ_PAY_ST_STUCK : GZ_PAY_ST_PENDING;	            v->state = late(p, v->back_by, c->A) ? GZ_PAY_ST_STUCK : GZ_PAY_ST_PENDING;
 pay-i2-date	core/payment/pay_state.c	    if (open) return by;	    return by;
+pay-i2-own-edge	core/payment/pay_state.c	    int open = by != 0 && tip <= by;	    int open = by != 0 && tip < by;
 pay-i2-holds	core/payment/pay_state.c	            h->go_on_chain_by = gz_pay_claim_date(r->cltv, p->tip, c->n, c->A, c->B, c->M, NULL);	            h->go_on_chain_by = gz_pay_go_on_chain_by(r->cltv, c->n, c->A, c->B, c->M);
 ch-i2-floor	core/channel/chan_engine.c	(uint64_t)e->env.tip + accept_delta(e);	(uint64_t)e->env.tip + e->cfg.min_expiry_delta;
 ch-i2-init	core/channel/chan_engine.c	 || cfg->accept_delta > cfg->min_expiry_delta))	))

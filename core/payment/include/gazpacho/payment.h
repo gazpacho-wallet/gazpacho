@@ -564,8 +564,9 @@ gz_pay_err_t gz_pay_view_sent(const gz_pay_t *p, const uint8_t request_id[GZ_PAY
  * payment is in the log (back_by gz_pay_claim_date once released), done
  * once the fulfil's removal is irrevocably committed (PM-17), failed when
  * the last one on record was failed back (a refused add leaves no record);
- * stuck, with may_need_chain, from go_on_chain_by(h) − A only while its own
- * route is open; once that date has passed (or is 0) it stays pending, the
+ * stuck, with may_need_chain, from go_on_chain_by(h) − A to that date
+ * inclusive, while its own route is open; once the tip has passed that date
+ * (or it is 0) it stays pending, the
  * host going first (I-2). GZ_PAY_E_STATE: no payment of it yet. */
 gz_pay_err_t gz_pay_view_received(const gz_pay_t *p, const uint8_t hash[32], gz_pay_view_t *v);
 /* The member's channel `ch`: what it can send now (its balance net of the
@@ -577,7 +578,8 @@ void gz_pay_amounts(const gz_pay_t *p, uint32_t ch, uint64_t *can_send_sat, uint
 uint32_t gz_pay_go_on_chain_by(uint32_t h, uint32_t n, uint32_t A, uint32_t B, uint32_t M);
 /* The member's date for a released, unremoved incoming payment at `tip`
  * (I-2, fix round 1): go_on_chain_by(h) at its M while its own route is
- * open (tip before it; *own 1); once that has passed or is 0 the member has
+ * open (tip at or before it, L8b: h >= tip + (n + 1)A + (B - 1) + M; *own 1);
+ * once the tip has passed it, or it is 0, the member has
  * no own-route move, since its own commitment would lose the payment to the
  * host's direct timeout (CLAIM-SAFETY 1.4, 1.5): h − A, CE-3's release
  * deadline, and *own 0. `own` may be NULL. */
