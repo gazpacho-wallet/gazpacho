@@ -662,10 +662,6 @@ int gzp_chain_take(gzp_chain_t *c, gz_event_t *ev)
     return 0;
 }
 
-#ifdef GZP_TEST_BUILD
-uint32_t gzp_chain_test_timeout_ms;
-#endif
-
 #ifdef GZP_HAVE_CURL
 /* Makes one client: its transport, a backend per server, and the comparing
  * backend with two servers or more. check: ask each server for block 0 and
@@ -689,9 +685,6 @@ static int client_open(gzp_chain_client_t *k, const char *const *urls, const cha
     for (i = 0; i < n; i++) {
         gz_network seen = GZ_NET_INVALID;
         gz_esplora_config_default(&cfg);
-#ifdef GZP_TEST_BUILD
-        if (gzp_chain_test_timeout_ms) cfg.timeout_ms = gzp_chain_test_timeout_ms;
-#endif
         cfg.base_url = urls[i];
         /* one pace per server for all the program's clients of it (signet run 2) */
         cfg.pacer = gzp_chain_pacer(urls[i], network == GZ_NET_REGTEST);

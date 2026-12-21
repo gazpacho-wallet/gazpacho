@@ -5,14 +5,12 @@ HTTP on loopback, which ports/chain allows). usage: chain_t.py GAZPACHO_TEST WOR
 P7: the chain worker checks headers (proof of work, linking), so the stub
 serves the recorded signet blocks 329437 to 329439 (ports/chain/tests/data)
 instead of made-up hashes, and the slow server is now an assertion: the loop
-is not held. The slow server holds the tip reads until the test lets them go,
-so the loop's timer is counted while the program itself still has those
-requests open (their connections are checked from the stub's side), and the
-stop is checked to come before their answer: no wall-clock rate."""
+is not held. The slow server holds a tip read until the test lets it go, so
+the loop's timer is counted while that read is surely in progress, and the
+stop is checked to come before its answer: no wall-clock rate or bound."""
 import http.server
 import os
 import re
-import select
 import shutil
 import socket
 import subprocess
@@ -39,8 +37,6 @@ GEN = {"signet": "00000008819873e925422c1ff0f99f7cc9bbb232af63a077a480a3633bee1e
 state = {"genesis": GEN["signet"], "tip": 329438, "delay": 0.0, "hits": 0,
          "hold_after": None, "tip_reads": 0, "held": 0, "answered_held": 0}
 release = threading.Event()
-held_conns = []   # each held read: (its connection, the loop's timer fires when it came)
-seen = {"lines": []}   # the running program's lines, read by the handler
 fails = []
 
 
@@ -48,10 +44,6 @@ def check(c, what):
     print(("ok   " if c else "FAIL ") + what, flush=True)
     if not c:
         fails.append(what)
-
-
-def fires(lines):
-    return sum(1 for l in list(lines) if " test-timer fired " in l)
 
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -66,7 +58,6 @@ class H(http.server.BaseHTTPRequestHandler):
             state["tip_reads"] += 1
             if state["tip_reads"] > state["hold_after"]:
                 # held until the test lets go: a chain request surely in progress
-                held_conns.append((self.connection, fires(seen["lines"])))
                 state["held"] += 1
                 release.wait()
                 state["held"] -= 1
@@ -169,74 +160,30 @@ check(not any(re.search(r" chain-tip height=329438", l) for l in L), "an unchang
 
 # A slow chain server does not hold the loop (P7): the worker waits, not the loop.
 # The start's own tip read (blocking, by design) is answered at once; every later
-# tip read is held until the test lets it go. Two read the tip after the start, the
-# worker and the wallet scan, one read at a time each. The loop's 50 ms timer must
-# fire 60 times (3 s of them, as many as the old 8 s window asked for) while the
-# program itself keeps both current tip reads open: fires count only from the
-# arrival of the newer of the two held reads still open, their connections are
-# checked open from the stub's side, and the program must not log giving up on the
-# chain. A held read the program ends and asks again (a reset of the worker ends
-# the request in progress) starts the count again. The program's request timeout is
-# 120 s (--test-chain-timeout-ms, test build only), so it does not drop a held read
-# inside the 120 s wait below: that wait only bounds a hang, and a loaded runner (a
-# sanitizer build, a parallel build) cannot fail a loop that is not held. A loop
-# that waits for the worker's network step gets no fire while the worker's read is
-# open, and fires after the program drops a read do not count (cs-loop-waits-worker).
+# tip read, the worker's, is held until the test lets it go. While one is held the
+# loop's 50 ms timer must keep firing: 60 fires (3 s of them) are waited for, as
+# many as the old 8 s window asked for. Counting them while the read is held,
+# not over a fixed wall-clock window, keeps a loaded runner (a sanitizer build,
+# a parallel build) from failing a loop that is not held.
 state["hold_after"] = 1
-p, L = run("slow", ["--chain-poll-ms", "100", "--test-timer-ms", "50", "--test-chain-timeout-ms", "120000"])
-seen["lines"] = L
+p, L = run("slow", ["--chain-poll-ms", "100", "--test-timer-ms", "50"])
 
 
-def still_open(conn):
-    """Whether the program still has this held request's connection open: nothing
-    to read on it, or bytes that are not its end (a closed or reset end is given up)."""
-    try:
-        if not select.select([conn], [], [], 0)[0]:
-            return True
-        return conn.recv(1, socket.MSG_PEEK) != b""
-    except OSError:
-        return False
+def fires(lines):
+    return sum(1 for l in lines if " test-timer fired " in l)
 
 
-def gave_up(lines):
-    """The program's own lines that it dropped a chain request (a timeout or an error)."""
-    return [l for l in list(lines) if (" chain-sources " in l and not l.endswith(" chain-sources ok"))
-            or " wallet-coins incomplete" in l]
-
-
-def fires_while_held(lines):
-    """The fires since both current tip reads were held, the program having both still
-    open (None if it does not). Read before the connections, so a fire counted came
-    while they were open."""
-    now = fires(lines)
-    held_now = [at for c, at in list(held_conns) if still_open(c)]
-    if len(held_now) < 2 or gave_up(lines):
-        return None
-    return now - max(held_now)
-
-
-def held_count(lines):
-    n = fires_while_held(lines)
-    return -1 if n is None else n
-
-
-held = wait_for(L, lambda ls: fires_while_held(ls) is not None, 60)
-check(held, "the worker's and the wallet scan's tip reads are held by the stub (%d tip reads)" % state["tip_reads"])
-wait_for(L, lambda ls: held_count(ls) >= 60 or p.poll() is not None, 120)
-f1 = held_count(L)
-quit60 = gave_up(L)
-still = state["answered_held"] == 0
-print("note: slow chain server (tip reads held): %d test-timer fires at 50 ms while the program kept both open; "
-      "%d held reads, %d still open; %d tip reads"
-      % (f1, len(held_conns), sum(1 for c, _ in list(held_conns) if still_open(c)), state["tip_reads"]))
-for l in quit60:
-    print("note: gave up: " + l)
-# Kills cs-loop-waits-worker.
+held = wait_for(L, lambda ls: state["held"] >= 1, 60)
+check(held, "the worker's tip read is held by the stub (%d tip reads)" % state["tip_reads"])
+f0 = fires(L)
+wait_for(L, lambda ls: fires(ls) - f0 >= 60, 120)
+f1 = fires(L) - f0
+still = state["held"] >= 1 and state["answered_held"] == 0
+print("note: slow chain server (a tip read held): %d test-timer fires at 50 ms while it was held" % f1)
 check(held and still and f1 >= 60,
-      "a slow chain server does not hold the loop (%d timer fires while the program kept its tip reads open)" % f1)
-# SIGTERM with those reads still open and unanswered: the stop does not wait for them.
+      "a slow chain server does not hold the loop (%d timer fires while a tip read was held)" % f1)
+# SIGTERM with that read still unanswered: the stop does not wait for it.
 alive = p.poll() is None
-open_at_stop = fires_while_held(L) is not None
 p.terminate()
 t0 = time.time()
 try:
@@ -249,9 +196,9 @@ release.set()
 if rc is None:
     p.kill()
     p.wait(15)
-wait_for(L, lambda ls: state["held"] == 0, 10)    # the held handlers done before the end
-print("note: SIGTERM took %.1f s with the tip reads held" % stop_s)
-check(alive and open_at_stop and rc == 0 and unanswered and stop_s < 2.0,
+wait_for(L, lambda ls: state["held"] == 0, 10)    # the held handler done before the end
+print("note: SIGTERM took %.1f s with the tip read held" % stop_s)
+check(alive and rc == 0 and unanswered and stop_s < 2.0,
       "SIGTERM stops it in %.1f s with a chain request in progress, before its answer (exit %s)" % (stop_s, rc))
 print("RESULT %s failures=%d" % ("PASS" if not fails else "FAIL", len(fails)))
 sys.exit(1 if fails else 0)

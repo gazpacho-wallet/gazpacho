@@ -988,7 +988,6 @@ int main(int argc, char **argv)
         lim.small = opt.test_chain_small;
         lim.watches = (uint32_t)opt.test_chain_watches;
         lim.backlog = (size_t)opt.test_chain_backlog;
-        gzp_chain_test_timeout_ms = opt.test_chain_timeout_ms;
 #endif
         if ((rc = gzp_chain_open(&chain, (const char *const *)opt.chain_urls,
                                  (const char *const *)opt.chain_operators, (size_t)opt.n_chain_urls, network,

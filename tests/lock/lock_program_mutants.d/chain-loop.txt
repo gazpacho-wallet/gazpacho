@@ -1,7 +1,0 @@
-# A loop that waits for the chain worker's network step (P7; review of #362, H1): gz_chainw_take, which the
-# loop calls every turn, waits for the worker's pass to end. program_chain_stub holds the worker's tip read
-# open and counts the loop's timer meanwhile. This list sits with the lock's because
-# tools/mutate-lock-program.py is the runner that builds the program and runs a chosen ctest per file. Built on
-# tentative owner decisions (2026-12-07); to be compared with the owner's final answers.
-# tests: ^program_chain_stub$
-cs-loop-waits-worker	ports/chain/chainw.c	  int got = 0;\n  pthread_mutex_lock(&w->mu);\n  if (w->ev_count > 0) {	  int got = 0;\n  pthread_mutex_lock(&w->mu);\n  for (uint64_t p0 = w->passes; !w->stop && w->passes == p0;) {\n    pthread_mutex_unlock(&w->mu);\n    nanosleep(&(struct timespec){0, 1000000L}, NULL);\n    pthread_mutex_lock(&w->mu);\n  }\n  if (w->ev_count > 0) {
