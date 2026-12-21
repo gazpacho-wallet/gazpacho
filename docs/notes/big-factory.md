@@ -6,7 +6,7 @@ The test is `program_big_factory` (`tests/program/big_factory.py`). It runs on B
 
 ## The answer in one paragraph
 
-**The program forms, funds and runs a factory of at most 23 members.** At 24 members and above, including 32, 64 and 127, the host refuses the terms when the lobby opens (`400 bad_terms`), before any member joins and before any coin moves. The refusal comes from check M2 (`gz_terms_check_tree_size`, `core/lobby/fit.c`): the tree would need more signed transactions than the signing engine holds (`GZ_SIGN_MAX_ITEMS` = 64). Behind it sit two more caps of 32: participants per round (`GZ_SIGN_MAX_PARTICIPANTS`, which is also a wire-format bound, `GZ_RMSG_MAX_PARTICIPANTS`) and lobby seats (`GZ_LOBBY_MAX_SEATS`). The refusal is clean, and the test asserts that. **The tree itself scales to 127 members:** built by the rules and the import byte for byte, signed with every key in one process, funded, two exits at the deepest leaves, the host's sweeps, and a ledger exact to the satoshi. This test weakens nothing. Raising the program's limits is a product decision, listed at the end.
+**The program forms, funds and runs a factory of at most 23 members.** At 24 members and above, including 32, 64 and 127, the host refuses the terms when the lobby opens (`400 bad_terms`), before any member joins and before any coin moves. The refusal comes from check M2 (`gz_terms_check_tree_size`, `core/lobby/fit.c`): the tree would need more signed transactions than the node signs (`GZ_NODE_MAX_TREE` = 64, `core/node/internal.h`). Slice 2b piece 3 (#281) raised the engine's own limits to 512 items and 65 participants, and kept the node's at 64 transactions and 32 participants until piece 5 sizes the node's exit budgets and list constants; the test reads both from the headers (fixed 2026-12-21: until then it read only the engine's, took 32 for the ceiling and failed there). Behind it sit two more caps of 32: participants per round (`GZ_SIGN_MAX_PARTICIPANTS`, which is also a wire-format bound, `GZ_RMSG_MAX_PARTICIPANTS`) and lobby seats (`GZ_LOBBY_MAX_SEATS`). The refusal is clean, and the test asserts that. **The tree itself scales to 127 members:** built by the rules and the import byte for byte, signed with every key in one process, funded, two exits at the deepest leaves, the host's sweeps, and a ledger exact to the satoshi. This test weakens nothing. Raising the program's limits is a product decision, listed at the end.
 
 ## What runs
 
@@ -68,6 +68,18 @@ At 64 members and above, the host's message carrying every item's nonces no long
 ## Memory
 
 A member process held 42 MB RSS on average after Live (peak 44 MB, the same at 16 and 23 members), and the host 43 MB. The 23-member factory took about 1 GB for its 24 processes. Memory hardly depends on the factory's size at 16 to 23 members, so a 127-member factory as separate processes would need about 127 × 42 MB ≈ 5.3 GB for its members on one machine. That fits this server's 15 GB but leaves little room beside other work. It was not run, because the program refuses that size. The one-process build peaked at 29 MB at both 64 and 127 members (0.2 to 0.35 s of CPU to sign every transaction with every key).
+
+### Each process's peak, bounded (2026-12-21)
+
+The test bounds every process's peak (VmHWM) at 64 MiB and the factory's sum at 64 MiB a process (rev306a L3). On main of 2026-12-20 every process peaked at 88 MB at 16 seats, idle or not: 85 MB was there before any lobby. Two blocks the program keeps for its whole run were made resident in full, used or not: the locked watcher's channel files (19.3 MB under the ladder profile, cleared in full at the stop every node makes at its unlock) and the exit engines' table (19.9 MB, zeroed in full at the first start). The growth came in steps over 2026-12-10 to 12-18 (a member just after start: 42 MB, then 48, 58 with the payment engine #201, 66 with the locked watcher #203, 67, 78 by 12-16, 85 with the ladder's larger files #306), and the bound came in with #306 itself (its fix round, 12-18), when a process already started at 78 MB: the nightly regtest job first ran it on 12-20. Now the watcher clears only the entries it filled, and the engines' blocks come from zeroed pages that take memory only where the node writes. Measured on Core 29.2 regtest (Release, gcc 13):
+
+| | before | after |
+|---|---|---|
+| a member just after start | 85 MB | 46 MB |
+| 16 seats after signing, largest process | 88.4 MB | 51.0 MB |
+| 16 seats, all 17 processes | 1,496 MB | 836 MB |
+
+`program_idle_memory` (per pull request, seconds, no node) holds an idle host and member to 56 MiB, so a block made resident again fails there and not only at night. The wipe at an incarnation's end (a lock or a restart) still overwrites every block in full, so a node that restarts in place peaks higher; that is left for its own change (it is the path that scrubs secrets).
 
 ### The signing engine's memory (Slice 2b piece 3)
 

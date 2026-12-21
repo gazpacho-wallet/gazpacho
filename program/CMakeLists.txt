@@ -548,6 +548,13 @@ if(Python3_Interpreter_FOUND)
     COMMAND ${GZP_PY} ${GZP_T}/big_factory.py $<TARGET_FILE:gazpacho-test> $<TARGET_FILE:tree_massexit>
             ${CMAKE_CURRENT_BINARY_DIR}/big_factory)
   set_tests_properties(program_big_factory PROPERTIES TIMEOUT 3600 SKIP_RETURN_CODE 77 LABELS "slow")
+  # An idle node's peak memory (tests/program/idle_memory.py): what program_big_factory bounds a
+  # process at, checked in seconds with no node; not in sanitizer builds (their shadow memory).
+  if(NOT GZ_SANITIZE AND NOT CMAKE_C_FLAGS MATCHES "-fsanitize")
+    add_test(NAME program_idle_memory
+      COMMAND ${GZP_PY} ${GZP_T}/idle_memory.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/idle_memory)
+    set_tests_properties(program_idle_memory PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)
+  endif()
   # S13's check of its checks: no member reads the lying servers, so no member read is counted there.
   add_test(NAME program_slice15_blind
     COMMAND ${GZP_PY} ${GZP_T}/slice15.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/slice15_blind "" --blind)
