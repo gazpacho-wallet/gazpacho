@@ -440,6 +440,41 @@ if(Python3_Interpreter_FOUND)
   # Three worlds in one case (a kill at each step), about 15 minutes: out of CI's per-PR runs (-LE slow);
   # the nightly deep checks run every hostile case (ctest -L hostile, .github/workflows/deep-checks.yml).
   set_tests_properties(hostile_crash PROPERTIES LABELS "hostile;slow")
+  # The regtest fee-market driver (tests/hostile/feemarket.py): its own node with compressed blocks; in every
+  # step (5, then 1 sat/vB) every block is full and holds nothing under the step's rate: probes below it (a
+  # 65-vB anchor spend among them) are held out, one above it is taken at once.
+  add_test(NAME hostile_feemarket
+    COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/feemarket.py selftest - ${CMAKE_CURRENT_BINARY_DIR}/hostile_feemarket)
+  set_tests_properties(hostile_feemarket PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77 LABELS "hostile")
+  # HH-12's oracle (tests/hostile/hh_claim.py): the claim ladder and the case's outcomes, from the documents'
+  # formulas alone, checked against the numbers PR #354 publishes. No node.
+  add_test(NAME hostile_claim_oracle COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_claim.py oracle)
+  set_tests_properties(hostile_claim_oracle PROPERTIES TIMEOUT 120 LABELS "hostile")
+  # HH-12, the withheld fulfil: EXPECTED RED until its features land (tests/hostile/expected-red.txt). It checks
+  # it was given the test build and this tree, runs its oracle, probes the sources and the test build for each
+  # feature, writes its ran-marker (hostile_hh12/ran) and passes only on its EXPECTED-RED line naming what is
+  # missing; once F1 to F4 are found (or P6q is built) it fails. The PR that turns it green removes the pass
+  # expression and the list line. Its command and properties are fixed in tests/hostile/ctest-manifest.json:
+  # it checks its own effective registration against it before it runs (and refuses WILL_FAIL), and
+  # tools/check-hostile-cases.py refuses any difference, any ignore list (CTestCustom) and any inverted case.
+  add_test(NAME hostile_hh12_withheld_fulfil
+    COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_claim.py case $<TARGET_FILE:gazpacho-test>
+            ${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/hostile_hh12)
+  set_tests_properties(hostile_hh12_withheld_fulfil PROPERTIES TIMEOUT 1500 LABELS "hostile;expected-red"
+                       PASS_REGULAR_EXPRESSION "EXPECTED-RED HH-12: "
+                       FIXTURES_SETUP hostile_hh12_withheld_fulfil_ran)
+  # The threat-coverage check (the hostile-first rule): every HH case of THREAT-MODEL-2 5.2 in the test map,
+  # green ones registered, red ones listed and passing only on their EXPECTED-RED line. With --build it reads
+  # ctest's own effective configuration (ctest --show-only=json-v1, the whole build) and compares every hostile
+  # ctest, this one included, with tests/hostile/ctest-manifest.json: any added, missing or changed test,
+  # command or property (WILL_FAIL, DISABLED, a skip, a pass expression, a label, ...) fails it. It requires
+  # each red case as a fixture and reads and deletes the case's ran-marker. CI also runs it outside ctest, as a
+  # plain step (.github/workflows/ci.yml, "The hostile cases outside ctest"), so no ctest property can drop it.
+  # Its command and properties are in the manifest. Cheap; every PR.
+  add_test(NAME hostile_cases_listed
+    COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tools/check-hostile-cases.py --selftest --build ${CMAKE_BINARY_DIR})
+  set_tests_properties(hostile_cases_listed PROPERTIES TIMEOUT 600 LABELS "hostile"
+                       FIXTURES_REQUIRED hostile_hh12_withheld_fulfil_ran)
   # B17, Slice 1 blocker C1: with partial signatures out, a leave is refused and a pause holds;
   # the host can still fund the factory.
   add_test(NAME program_partials_hold
