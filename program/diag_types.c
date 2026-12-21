@@ -21,7 +21,7 @@ const char *const GZD_E_ACTION[] = {"none", "save", "send", "broadcast", "watch_
                                     "notify", "watch_tx", "watch_outpoint", "connect", "disconnect", "set_seated",
                                     "unwatch", "broadcast_package", NULL};
 const char *const GZD_E_STATUS[] = {"ok", "argument", "no_space", "refused", "failed", "reentrant", "stale_batch",
-                                    "unknown_batch", "out_of_order", "corrupt", "waiting", "bug", NULL};
+                                    "unknown_batch", "out_of_order", "corrupt", "waiting", "bug", "version", NULL};
 const char *const GZD_E_CHAIN_KIND[] = {"none", "script_spent", "tx_confirmed", "new_tip", "tx_unconfirmed",
                                         "outpoint_spent", "broadcast_result", "watch_synced", "tip_synced",
                                         "watch_failed", "watch_pending", "outpoint_unspent", NULL};

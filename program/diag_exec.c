@@ -88,6 +88,7 @@ static unsigned status_index(gz_status_t s)
     case GZ_ERR_CORRUPT: return 9;
     case GZ_WAITING: return 10;
     case GZ_ERR_BUG: return 11;
+    case GZ_ERR_VERSION: return 12;
     }
     return 1;
 }
