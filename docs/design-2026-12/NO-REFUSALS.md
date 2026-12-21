@@ -1,33 +1,51 @@
 # No refusals of incoming payments: accept like Lightning, bounded (owner decision)
 
-Design note and spec proposal, 2026-12-21, job `norefuse`. **SAFE lane, documents only** (it changes rules of the claim floor, the unprotected budget and the release checks). No spec text, code or test is changed here; one model script is added under `tools/claimsafe/`. Proposed, for two reviews and the owner.
+Design note and spec proposal, 2026-12-21, job `norefuse`; **changes, round 1** (job `fix359`, after two reviews, both NACK: review A and review B; every finding is answered in section 12). **SAFE lane, documents only** (it changes rules of the claim floor, the unprotected budget, the release checks and the claim ladder's broadcast). No spec text, code or test is changed here; one model script is extended under `tools/claimsafe/`. Proposed, for two reviews and the owner.
 
 **Owner decision, 2026-12-21:** "I don't want refusals of payments." A member, a newcomer with no coin and no balance included, must never have an incoming payment refused, or failed back, because of the claim floor (p_min) or the unprotected budget (`UNPROTECTED_MAX`).
 
-**Built on:** `CLAIM-SAFETY.md` (#310, merged: the ladder, C1 to C5, p_min, sections 0, 1.6, 4.5, 4.6, 11); `spec/channel.md` on main (1.2, 4.6, 7.3 L5 to L10, CH-12, D9) and `spec/exit.md` CH-20, CH-25; `CLAIM-FLOOR.md` (#355, open, branch `claim-floor`); `CLAIM-WAYOUT.md` (#347, open: balance backing, D-wayout-1, -5, -9, -13); `TOWER-FEE.md` (#348, open: 1.3); `CLAIM-FUTURE.md` (#356, open: B2, the host-funded allowance); #354 (open, branch `claim-build-1`: D-claim1-10, `C_EXT_MAX`); `docs/KNOWLEDGE-BASE.md` 9a (#357, open); `THREAT-MODEL-2.md` (#358, open: HH-12 to HH-16). **Scope:** as #310, the first milestone's advanceless design-2 trees.
+**Owner decision since the first draft, 2026-12-21 (register D-norefuse-pkg), the payment-protection package:**
+- accept every payment;
+- balance backing **on by default** from the first cleared payment, capped, consent shown once at join, can be turned off;
+- the host goes first (D) and the claim ladder;
+- one pending (released, unsettled) payment at a time;
+- two towers from day one (one of the two is enough);
+- detect, log, alert; a plain disclosure at join;
+- **advanced opt-ins**, in this note (section 6): own tower, own servers, **strict mode** (refuse what cannot be enforced now), **wallet coin reserve**, the backing cap;
+- the host-funded allowance (B2) **later, as a host badge, not built in** for the first milestone (appendix, section 9);
+- the owner accepted that one incident can exceed 10,000 sat; it was stated to him as **up to 49,999**. **Section 2.5 shows that the true figure is higher in some factories and markets, and proposes a bound (D-norefuse-14, [CRITICAL]).**
 
-**Marks.** **[M]** measured here with `tools/claimsafe/norefuse.py` on mempool.space's block fee-rate series (the saved copies #347 used, fetched 2026-12-20); **[#n]** carried over from that PR; **[C]** spec or code on main at `360ee16c`, or a named branch; **[R]** reasoned here; **[A]** an assumption, to be measured on signet.
+**Built on:** `CLAIM-SAFETY.md` (#310, merged: the ladder, C1 to C5, p_min, sections 0, 1.5, 1.6, 4.5, 4.6, 5.1, 6.1, 11); `spec/channel.md` on main (1.2, 4.6, 7.3 L5 to L10, CH-12, D9, SIM-CH-15); `spec/exit.md` CH-20, CH-25, 5.4, P-1, open point 48; `spec/safety-rule.md` option C; `spec/watchtower.md` 7.2, WT-T12, WT-T25; `CLAIM-FLOOR.md` (#355, open, branch `claim-floor`: the rows by D and lifetime, p_rate(L)); `CLAIM-WAYOUT.md` (#347, open: balance backing 4.3, the wallet coin D-wayout-2, strict mode D-wayout-9); `CLAIM-FUTURE.md` (#356, open: B2, later); #354 (open, branch `claim-build-1`); `docs/KNOWLEDGE-BASE.md` 9a (#357, open); `THREAT-MODEL-2.md` (#358, open: HH-12 to HH-16). The designer's posts 1143/16 (the drop) and 1242/1 (the reserve as "deposit insurance") as cited by #310 and #347. **Scope:** as #310, the first milestone's advanceless design-2 trees.
 
-**Wording rule.** What is left below a protection level is an **economic floor: capped, disclosed**. This note never calls it anything else.
+**Marks.** **[M]** measured here with `tools/claimsafe/norefuse.py` on mempool.space's block fee-rate series (the saved copies #347 and both reviews used, fetched 2026-12-20); **[#n]** carried over from that PR; **[C]** spec or code on main at `360ee16c`, or a named branch; **[R]** reasoned here; **[A]** an assumption, to be measured on signet.
+
+**Wording rule.** What is left below a protection level is an **economic floor: capped, disclosed**. A residual that does not depend on fees (a release without towers that rests on the device) is called **device-dependent: capped, disclosed**. This note never calls either anything else.
 
 ---
 
 ## 0. The answer, in plain words
 
-1. **What refuses today.** 45 places in the specs, the code and the open proposals can refuse or fail back an incoming payment (section 1). **11 are floor or budget refusals**: they go. 12 are safety checks of the balance, and they stay, as waits. 8 are timelock or route limits (#354's `C_EXT_MAX` refusal is fixed by I-2, not here). 7 are capacity limits and 7 are checks that the payment is valid, as in any Lightning node.
-2. **The rule: accept like Lightning, bounded.** Every incoming payment that fits the channel's capacity is committed and released, whatever its size. Neither p_min nor `UNPROTECTED_MAX` refuses one. What bounds the loss is a rule #310 already has: **one released, unsettled payment per channel at a time** (C2). Only a released payment can be lost, because an unreleased one still belongs to the payer. So at any moment at most one incoming payment per channel sits on the economic floor. C2 is a wait, not a refusal. With an honest host, the k-th payment of a burst waits about k × 0.4 to 1.1 s on clearnet (k × 1.5 to 4.5 s over Tor), and never more than 4 deep, since a channel holds at most 4 [R, A].
-3. **The price, plainly.** Today one incident (a host closing at a bad moment) can take at most `UNPROTECTED_MAX` (10,000 sat) of below-floor payments from a channel. Under this rule it can take **one payment below the floor, whole**: up to p_min − 1 (49,999 sat for a coinless member in a factory of up to 30 days; 149,999 with no fee history). The chance does not rise; the size that is at stake does, for exactly the payments that today are refused (D-norefuse-2, [CRITICAL]).
-4. **It goes away fast.** Once a member has a balance, **backing on by default** lets that balance pay the claim's fee, up to the amount that brings the payment to the floor's protection (at most 4 × p and 50,000 sat). The person consents once, at join. In the owner's example, five payments of 20,000 sat to a newcomer, the first payment is exposed in 9.8% of 30-day windows (2024–2026) and 21.3% (since 2017). The second is exposed in 6.0% / 13.9%, the third in 5.6% / 8.1%, and the fourth and fifth in 5.6% / 7.1%, which is the floor's own accepted level (section 3) [M].
-5. **From the first sat.** A host that offers #356's allowance B2 as a term makes even the newcomer's first payment as safe as a p_min payment (5.6% / 7.1%). What is left moves onto the host: a member that mines or colludes with a pool can collect up to F + 330 (56,280 sat) per seat and factory (section 4).
-6. **The floor stays, with a new job.** p_min (#310, #355) stops being a refusal threshold. It becomes **the line the join screen discloses and the target backing aims at**.
+1. **What refuses today.** 64 places in the specs, the code and the open proposals can refuse or fail back an incoming payment (section 1). **13 are floor or budget refusals**: they go (one, the host's own minimum, is disclosed). 16 are safety checks of the balance, kept as waits or as the channel ending. 10 are timelock or route limits. 13 are capacity limits and 12 are checks that the payment is valid, as in any Lightning node.
+2. **The rule: accept like Lightning, bounded.** Every incoming payment that fits the channel's capacity is committed and released, whatever its size. Neither p_min nor `UNPROTECTED_MAX` refuses one. What bounds the loss is a rule #310 already has: **one released, unsettled payment per channel at a time** (C2). Only a released payment can be lost; an unreleased one still belongs to the payer. With an honest host the k-th payment of a burst waits about k × 0.5 to 1.4 s on clearnet (k × 2 to 6 s over Tor), a lower bound to be measured (2.3).
+3. **The worst case of one incident (a host closing at a bad moment), per channel.** Today: 10,000 sat. Under this rule as drafted: **one payment below its protection level, whole: up to p_min − 1**, plus the member's own unprotected sends (at most `UNPROTECTED_MAX`). **That is not always 49,999** (2.5):
+   - 49,999 in a factory of up to 30 days at D = 144, in a calm market (on 73.5% of days since 2017);
+   - **77,999 in every factory of 31 to 90 days**, which includes the designer's standard 30 + 3-day shape (#355 rounds it up to the 60-day row);
+   - **when the recent market is high, p_min follows it: 125,273 at the 90th percentile and 283,657 at the worst day since 2017** (26.5% of days since 2017 and 16.1% of days in 2024–2026 had p_min above 50,000 in the shortest factories);
+   - **at least 149,999 with no fee history.**
+   
+   **The owner was told 49,999.** D-norefuse-14 ([CRITICAL]) proposes to make that true: an unbacked payment is exposed only up to **49,999** in every factory and market; a larger one below its protection level is released only when backing or the coin reserve lifts it to the floor, and otherwise is failed back within minutes with the reason shown. The other option is to accept the larger figure, disclosed live.
+4. **Backing, on by default, never burns for nothing** (section 3). Default cap: **X ≤ the payment itself** (k = 1) and at most 50,000; up to 4 × the payment ("to the floor") is an advanced opt-in. **Guard:** towers and the watcher broadcast only the **lowest rung that clears the market**, backed rungs only after the coinless top has failed for 2 blocks, never a rung above the market, and never against a commitment whose revocation they hold. So in a calm market a late-waking or stale broadcaster spends **0** of the balance; in a stretch the balance pays at most what the rung that clears needs, and never more than the payment (default). In the owner's example (five payments of 20,000) the first payment is exposed in 9.8% of 30-day windows (2024–2026) and 21.3% (since 2017); the next four in 6.0% / 13.9% each; with the opt-in "to the floor", from the fourth at 5.6% / 7.1%, the floor's own accepted level.
+5. **One at a time is not a hidden refusal** (section 4). A host that withholds its revocation stops the channel by itself: BOLT 2 forbids releasing any later payment until it is irrevocably committed, which needs that revocation. What our rule added (payments held 7.7 hours before failing back) is removed: on a channel detected as stalled the held payments fail back at the drop's grace and the channel stops issuing invoices. **Towers down:** the owner's options are wait (fail back after about 7.7 h), fail back fast, or release within a bound on the device alone; **recommended: wait 10 minutes, then release one at a time each payment under 49,999 that L9 allows, flagged "rests on this phone", and fail back the rest at once** (D-norefuse-4).
+6. **Outside coins** (section 5). An online member with a coin can attach a child to a low rung (TRUC, one parent one child): it claims the whole payment at any market, paying the market fee on about 320 vB from the coin. The host cannot see an undeclared coin. Above the coinless top that costs more than the payment, so, like backing, it is a deterrent, not a gain. **The coin reserve opt-in**, pre-signed: about 66,700 sat makes any payment as protected as a 50,000-sat one (105,400 for the 78,000 floor); one coin serves every payment in turn.
+7. **The floor stays, with a new job.** p_min (#310, #355) stops being a refusal threshold. It becomes **the line the join screen discloses and backing aims at**.
 
 ---
 
 ## 1. Every place an incoming payment can be refused or failed back
 
-**Classes.** **F**, floor or economic: a refusal because the payment is small or a budget is full. The owner's rule removes these. **S**, safety of the balance: the member waits (or freezes) to keep its balance or its claim safe. Kept, as waits. **T**, timelock or route limits. **C**, capacity of the channel or the host. **P**, a payment that is not valid for this member (as any Lightning node).
+**Classes.** **F**, floor or economic: a refusal because the payment is small or a budget is full. The owner's rule removes these. **S**, safety of the balance: the member waits (or freezes, or the channel ends) to keep its balance or its claim safe. Kept, as waits. **T**, timelock or route limits. **C**, capacity of the channel, the host or the node. **P**, a payment that is not valid for this member (as any Lightning node).
 
-"Refuse" means `update_refused` (`channel.md` 7.4): the member never signs a commitment holding it. "Fail back" means the payment is committed and failed with `update_fail_htlc`. Line numbers are main's at `360ee16c`; on #354 (`claim-build-1`) `chan_engine.c` lines after 580 move by +7.
+"Refuse" means `update_refused` (`channel.md` 7.4) or an invoice not issued: the member never signs a commitment holding it. "Fail back" means the payment is committed and failed with `update_fail_htlc`. Line numbers are main's at `360ee16c`; on #354 (`claim-build-1`) `chan_engine.c` lines after 580 move by +7.
 
 ### 1.1 Specs and code on main (and #354)
 
@@ -36,13 +54,13 @@ Design note and spec proposal, 2026-12-21, job `norefuse`. **SAFE lane, document
 | R1 | `channel.md` 7.3 L1, CN-17; `chan_engine.c:944` (`recv_add` calls `fail()`); `pay_payee.c:114, 201` | The zero-balance gate: not a design-2 factory | Refuse (code: the channel fails) | S | Kept: no balance can be safe there |
 | R2 | L2, CH-14; `chan_engine.c:911` `GZ_CHE_WHY_CAP` | Balance + pending incoming ≤ `channel_sat` | Refuse | C | Kept |
 | R3 | L2a; `:913` `WHY_RESERVE` | ≤ `channel_sat` − `host_reserve` (opt-in) | Refuse | C | Kept |
-| R4 | L3, 7.5; `:915` `WHY_COUNT`; host side `:732` | At most 4 payments pending each way | Refuse; the host never offers a fifth | C | Kept |
+| R4 | L3, 7.5; `:915` `WHY_COUNT`; host side `:732` | At most 4 payments pending each way | Refuse; the host never offers a fifth | C | Kept; C2 holds slots longer in a burst (2.3, D-norefuse-20) |
 | R5 | L4; `:917` `WHY_IN_FLIGHT`; `pay_forward.c:91` (`max_in_flight_sat`) | Pending incoming ≤ `max_htlc_value_in_flight` | Refuse | C | Kept |
-| R6 | L5, `exit.md` CH-20 (a); `:918` `WHY_COPY`; `pay_payee.c:124-131` (invoice room capped at `UNPROTECTED_MAX`) | No counting copy yet, and balance + pending > `UNPROTECTED_MAX` | **Refuse at commit**; the invoice says `above_receivable` | S | **Changed: wait at release** (2.5, D-norefuse-3). Refusing at commit protects nothing: a committed, unreleased payment puts no member money at risk |
+| R6 | L5, `exit.md` CH-20 (a); `:918` `WHY_COPY`; `pay_payee.c:124-131` (invoice room capped at `UNPROTECTED_MAX`) | No counting copy yet, and balance + pending > `UNPROTECTED_MAX` | **Refuse at commit**; the invoice says `above_receivable` | S | **Changed when a copy is configured: wait at release** (2.6, D-norefuse-3). With none configured: kept, as a build state |
 | R7 | L6 (incoming part), CH-25 (iv); `:920` `WHY_BUDGET` (`unprotected()`, `:363`) | Trimmed incoming, untrimmed below `htlc_safe`, and L7's payments over `UNPROTECTED_MAX` | Refuse; the host "MUST NOT offer one" | **F** | **Removed** for incoming payments (2.4) |
-| R8 | L7 (a) and (b); `chan_engine.c:329` (`l7_counts`); `gz_che_fulfill` `:1146-1151` | A coinless member while fees are high, or no package check passed: the payment counts in L6 | Refuse at commit; **fail back at release** | **F** | **Removed** (#310 replaces L7 with the ladder; what is left is counted, 2.4). In production builds today `chanpart.c:349-351` sets `fee_high = 1`, `pkg_ok = 0` and `copy_any = 0`, so every incoming payment counts and none above 10,000 sat can be received |
-| R9 | L8, `exit.md` 4.4; `:921`; release `:1146`; `pay_payee.c:226`; `pay_forward.c:105` `expiry_too_soon` | The expiry far enough, the tip before `host_stop_credit` | Fail back | T | Kept; #310's I-2 makes L8 gate only the own route |
-| R10 | L9, CH-12, CH-20 (b); `:1138`, `:1155-1158` | Irrevocably committed; above `UNPROTECTED_MAX`, a counting copy's acknowledgement | **Wait**; fail back if L8's date passes | S | Kept, as a wait |
+| R8 | L7 (a) and (b); `chan_engine.c:329` (`l7_counts`); `gz_che_fulfill` `:1148-1151` | A coinless member while fees are high, or no package check passed: the payment counts in L6 | Refuse at commit; **fail back at release** | **F** | **Removed** (#310 replaces L7 with the ladder). Production builds today: `chanpart.c:349-351` sets `fee_high = 1`, `pkg_ok = 0` and `copy_any = 0`, so every incoming payment counts and none above 10,000 sat can be received (a build state) |
+| R9 | L8, `exit.md` 4.4; `:921`; release `:1148`; `pay_payee.c:226`; `pay_forward.c:105` `expiry_too_soon` | The expiry far enough, the tip before `host_stop_credit` | Fail back | T | Kept; #310's I-2 makes L8 gate only the own route. Production builds: see R51 |
+| R10 | L9, CH-12, CH-20 (b); `:1138`, `:1155-1158` | Irrevocably committed; above `UNPROTECTED_MAX`, a counting copy's acknowledgement | **Wait**; fail back if L8's date passes | S | Kept, as a wait (towers down: 4.3) |
 | R11 | L10, 7.1; `:927` `WHY_FLOOR`; host side `:752-756` | The host's output keeps its floor | Refuse; the host does not offer | C | Kept (the host's liquidity) |
 | R12 | qr197 M1; `:908` `WHY_ENV`; release `:1143` `E_WAIT` | The wallet does not yet know the tip | Refuse at commit (seconds, at start-up); wait at release | S | Kept: transient |
 | R13 | CN-18; `:943` `GZ_CHE_E_FROZEN`; release `:1146-1151` | The gate failed after the commit | Freeze; the code still fails back when nothing is held | S | Kept |
@@ -50,50 +68,75 @@ Design note and spec proposal, 2026-12-21, job `norefuse`. **SAFE lane, document
 | R15 | `local-api.md` IL-5; `pay_payee.c:300-303` | The idle lock froze the channel | `temporary_channel_failure` | S | Kept |
 | R16 | 7.4, 13.3 | The host signs or keeps a refused update; a bad signature | The channel fails | S | Kept |
 | R17–R21 | `payment.md` PM-14 2 to 5; `pay_payee.c:204-222` | Bad onion; unknown or expired invoice; already paid; wrong `payment_secret`; wrong amount | Fail back | P (5) | Kept |
-| R22 | `terms.md` 4.6 term 74 `payment_min_sat`; `pay_forward.c:88` | Below the host's own minimum | The host fails it (`amount_below_minimum`) | **F** (a host term) | **Disclosed** at join; the member's floor never feeds it (D-norefuse-11) |
-| R23 | Term 76 `payment_max_sat`; `pay_forward.c:89` | Above the host's maximum | The host fails it | C | Kept |
+| R22 | `terms.md` 4.6 term 74 `payment_min_sat`; `pay_forward.c:88` | Below the host's own minimum (forwarded payments) | The host fails it (`amount_below_minimum`) | **F** (a host term) | **Disclosed** at join; the member's floor never feeds it (D-norefuse-11) |
+| R23 | Term 76 `payment_max_sat`; `pay_forward.c:89` | Above the host's maximum | The host fails it | C | Kept, disclosed (with R48) |
 | R24 | PM-12; `pay_forward.c:84-86` | The stop dates (`host_stop_credit`, `host_force_by`) | `channel_disabled` | T | Kept |
-| R25 | PM-4, PM-10 5a; `pay_payee.c:224-225`; `pay_forward.c:93` | Above `CLTV_MAX` | `expiry_too_far` | T | Kept |
+| R25 | PM-4, PM-10 5a; `pay_payee.c:225`; `pay_forward.c:93` | Above `CLTV_MAX` | `incorrect_or_unknown` (payee), `expiry_too_far` (host) | T | Kept |
 | R26 | PM-10 7, PM-D8; `pay_forward.c:102-104` (on #354 the delta carries D) | The incoming delta | `incorrect_cltv_expiry` | T | Kept |
 | R27 | PM-10 6; `pay_forward.c:97` | The fee too low | `fee_insufficient` | P | Kept |
-| R28 | PW-12 1; `pay_extpay.c:442-451` | The hash already held on another channel; host or node paused | Refused | P | Kept |
-| R29 | PW-13, PW-12 4; `pay_extpay.c:456-466` and `:884-887`; **#354 D-claim1-10** | `c_ext` > `C_EXT_MAX` = 288 | `REFUSE_AMOUNT`: on #354, every external receive on real factories at D = 144, and every one at D = 288 | T | **Fixed by I-2** ((b′)), not here; it is a timelock limit, not the floor |
+| R28a | PW-12 1; `pay_extpay.c:442-451` | The hash already held on another channel | Refused | P | Kept |
+| R28b | PW-12 1; `pay_extpay.c:442-451` | The host or the node paused | Refused | C | Kept (split from R28, review B L-4) |
+| R29 | PW-13, PW-12 4; `pay_extpay.c:456-466` and `:884-887`; **#354 D-claim1-10** | `c_ext` > `C_EXT_MAX` = 288 | `REFUSE_AMOUNT`: on #354, every external receive on real factories at D = 144, and every one at D = 288 | T | **Fixed by I-2** ((b′)), not here; a timelock limit, not the floor |
 | R30 | PW-16; `pay_extpay.c:615-631` | `hold_max_s` (600 s) | The hold cancelled | T | Kept |
 | R31 | #354 only: `signer/chan_sign.c:370-381` (SG-1, CN-14a) | The host's HTLC-timeout without nSequence D | The member's signing fails; the channel fails | S | Kept |
 | R32 | #354 only: `chan_engine.c:580-581` | `claim_delay` outside 36..65535 | `gz_che_init` refuses | T | Kept |
+
+**Added in round 1** (review A M2, review B L-1, and the nits):
+
+| # | Where | Check | What happens | Class | Under this note |
+|---|---|---|---|---|---|
+| R46 | `pay_extpay.c:463` | `payment_min_sat` on the external receive path | Refused | **F** (a host term) | **Disclosed**, as R22 (D-norefuse-11) |
+| R47 | `pay_extpay.c:829-831` | `fee_in` ≥ amount | Refused `below_payment_min` | P | Kept: after the host's fee the payment delivers nothing; disclosed with R22 |
+| R48 | `chanpart.c:107, :1883, :2739` | `PAY_MAX_SAT` = 200,000, for invoices and as production `payment_max_sat` | Invoice not issued; the host fails larger ones | C | Kept as a capacity term, disclosed at join with R23 |
+| R49 | PM-2; `pay_payee.c:118-121` (invoice), `:201` (fail back) | `path_seq1`: every path transaction carries nSequence 1 | Invoice refused (`path_delay`); fail back | T | Kept |
+| R50 | S2-D8; `payment.md:82`; `pay_payee.c:217-218` | A multi-part payment (`total_msat` ≠ `amt_msat`) | Fail back | P | Kept for the milestone: the host combines the parts into one HTLC (PW-17), so a payer's split payment still arrives. This is the first milestone's one-channel-per-payment measure, already marked MT-71 (`spec/payment.md` 22); in the real 1.0 local multipath replaces it, with C2 per payment hash (2.4, D-norefuse-16) |
+| R51 | `chanpart.c:456` | Production `host_stop_credit` = 1, so L8 fails back every payment | Fail back | T | A build state, as R8's note: production builds cannot receive until the real dates are wired. This is the stand-in stop already marked MT-58 (`docs/notes/d2-open.md` 10); the factory's real `host_stop_credit` replaces it |
+| R52 | `chan_engine.c:1337-1349` | An `update_fee` out of range | The channel fails | S | Kept |
+| R53 | `chanpart.c:1729-1734`, `GZ_CHW_MAX_ENTRIES` 4096 | The penalty file is full | Receiving stops for good on that channel | C | Kept, flagged: a permanent stop no one sees coming (D-norefuse-19) |
+| R54 | `pay_engine.c:313` | The inbound table (24) is full | Refused | C | Kept |
+| R55 | `safety-rule.md` C13; `close.md` T-CL-5 | A cooperative close under way | No new payment | C | Kept: the channel is ending |
+| R56 | `channel.md` pause, rotation and restore states | The channel paused, rotating, or restored and not yet re-synced | No new payment | S | Kept |
+| R57 | `pay_payee.c:133` | `GZ_PAY_E_FULL`: invoice slots full | Invoice not issued | C | Kept |
+| R58 | `chan_engine.c:935-938` (`recv_add`) | Amount 0, amount > `GZ_CH_MAX_AMOUNT`, or a bad cltv | The channel fails | P | Kept (review A's nit: these are validity checks, not R12/R14) |
+| R59 | `pay_payee.c:106-108` | An amount that is not whole sats | Invoice not issued | P | Kept |
+| R60 | `pay_payee.c:224` | The onion's cltv above the HTLC's | `final_incorrect_cltv_expiry` | P | Kept |
+| R61 | `exit.md` 5.4 rules 4 and 6, `:939` (P-1's cap), `:990`, `:998`, `:1815`, open point 48 `:2167`; `safety-rule.md:713` | A released claim the climb or the coin cannot defend counts toward `UNPROTECTED_MAX`; under open point 48 (a) "a payment between that ceiling's room and A5_min is refused" | Refuse (through L6) | **F** | **Removed**: counted (incoming: E_rel), never refused (8.3) |
+| R62 | `safety-rule.md:632` (option C, the twin of CH-20 (a)) | As R6 | Refuse at commit | S | As R6 (8.4) |
+| R63 | `watchtower.md:402` | `no_live_tower`: the next update of the channel held (CH-20 (b)) | Wait | S | Kept, as a wait (towers down: 4.3) |
+| R64 | `watchtower.md:575` WT-T12, `:591` WT-T25 | Tests that assert R6 and R7 | — | (tests) | Rewritten with R6 and R7 (8.5) |
 
 ### 1.2 The merged study and the open proposals
 
 | # | Where | Check | What happens | Class | Under this note |
 |---|---|---|---|---|---|
-| R33 | #310 C1, 9.1 item 5, L12 (proposed), CS-19 | Below p_min: counted in L6 | Refused when L6 is full | **F** | **Removed**: counted in E_rel, never refused (2.4) |
-| R34 | #310 9.1 item 6, CE-5, CS-17 | The fee estimate unknown (fewer than two counted servers) | No release; fail back at the release deadline | **F** (it only guards p_min's input and the own route) | **Changed**: p_min = P_none (150,000), own route closed, release goes ahead (D-norefuse-8) |
-| R35 | #310 C2, 6.1 step 2 | One released, unsettled payment per channel | Wait | S | **Kept: the bound of this design** (2.3) |
-| R36 | #310 6.7 CN-R1, quiet channel | Release only on a quiet channel | Wait | S | Kept |
-| R37 | #310 C3, 6.5, L11 | Fewer than two counting towers' acknowledgements | Release only within `UNPROTECTED_MAX` | S (expressed as a budget) | **Changed**: wait; at the release deadline release anyway below p_min, fail back above (D-norefuse-4, [CRITICAL]) |
+| R33 | #310 C1, 9.1 item 5, L12 (proposed), CS-19 | Below p_min: counted in L6 | Refused when L6 is full | **F** | **Removed**: counted in E_rel, never refused (2.4); the bound of D-norefuse-14 |
+| R34 | #310 9.1 item 6, CE-5, CS-17 | The fee estimate unknown (fewer than two counted servers) | No release; fail back at the release deadline | **F** (it only guards p_min's input and the own route) | **Changed**: p_min = max(last, P_none, row), own route closed, release goes ahead (D-norefuse-8) |
+| R35 | #310 C2, 6.1 step 2 | One released, unsettled payment per channel | Wait | S | **Kept: the bound of this design** (2.3, 4) |
+| R36 | #310 6.7 CN-R1, quiet channel | Release only on a quiet channel | Wait | S | Kept; "quiet" made precise (D-norefuse-17) |
+| R37 | #310 C3, 6.5, L11 | Fewer than two counting towers' acknowledgements | Release only within `UNPROTECTED_MAX` | S (expressed as a budget) | **Changed**: the towers-down rule (4.3, D-norefuse-4, [CRITICAL]) |
 | R38 | #310 6.1 step 4 | Two blob acknowledgements missing at the release deadline | Fail back | S | As R37 |
 | R39 | #310 6.1 step 2, D-claimsafe-21 | The release deadline h − A | Fail back | T | Kept |
-| R40 | #355 2.4 | Counted, and the budget full; "a single payment from N + 1 up to X sats is refused"; at release after the floor rose | Refuse; fail back | **F** | **Removed** (6.3) |
+| R40 | #355 2.4 | Counted, and the budget full; "a single payment from N + 1 up to X sats is refused"; at release after the floor rose | Refuse; fail back | **F** | **Removed** (8.6) |
 | R41 | #355 D-claimfloor-7 | The member announces its floor; the host fails at once what L6 cannot take | The host fails it toward the payer | **F** | **Withdrawn** (D-norefuse-9) |
-| R42 | #347 D-wayout-9 | Strict mode: refuse everything below the floor (opt-in) | Refuse | **F** | **Dropped** (D-norefuse-10) |
-| R43 | #347 4.6, #355 2.2 item 5 | Backing voided or no longer covering at release | Re-counted; refused if L6 overflows | **F** | **Re-counted only** |
-| R44 | #356 3.5 | All B2 slots in use | "Counted or refused as today" | **F** | **Counted only** (4.3) |
-| R45 | #356 3.3 | The host lacks the balance for F | "Fails the payment upstream, as today" | **F** | **Offered uncovered**, counted (4.3) |
+| R42 | #347 D-wayout-9 | Strict mode: refuse everything below the floor (opt-in) | Refuse | **F**, by the person's choice | **Kept as an advanced opt-in, off by default** (owner; 6.3, D-norefuse-10) |
+| R43 | #347 4.6, #355 2.2 item 5 | Backing voided or no longer covering at release | Re-counted; refused if L6 overflows | **F** | **Re-counted only** (within D-norefuse-14's bound) |
+| R44 | #356 3.5 | All B2 slots in use | "Counted or refused as today" | **F** | Later (B2 is not built for the first milestone, section 9); when built: counted only |
+| R45 | #356 3.3 | The host lacks the balance for F | "Fails the payment upstream, as today" | **F** | Later, as R44: offered uncovered |
 
 ### 1.3 Counts
 
 | Class | Count | Rows |
 |---|---|---|
-| **F, floor or economic (removed, or disclosed for the host's own term)** | **11** | R7, R8, R22, R33, R34, R40 to R45 |
-| S, safety of the balance (kept, as waits; R6 and R37–R38 changed) | 12 | R1, R6, R10, R12, R13, R15, R16, R31, R35 to R38 |
-| T, timelock or route | 8 | R9, R24, R25, R26, R29, R30, R32, R39 |
-| C, capacity | 7 | R2 to R5, R11, R14, R23 |
-| P, validity | 7 | R17 to R21, R27, R28 |
-| **All** | **45** | |
+| **F, floor or economic (removed, or disclosed for the host's own term; R42 kept only as the person's opt-in)** | **13** | R7, R8, R22, R33, R34, R40 to R46, R61 |
+| S, safety of the balance (kept, as waits; R6, R37–R38 and R62 changed) | 16 | R1, R6, R10, R12, R13, R15, R16, R31, R35 to R38, R52, R56, R62, R63 |
+| T, timelock or route | 10 | R9, R24, R25, R26, R29, R30, R32, R39, R49, R51 |
+| C, capacity | 13 | R2 to R5, R11, R14, R23, R28b, R48, R53, R54, R55, R57 |
+| P, validity | 12 | R17 to R21, R27, R28a, R47, R50, R58, R59, R60 |
+| **All** | **64** (R1 to R63 with R28 split; R64 is a pair of tests, not a place, and is not counted) | |
 
-On main alone (R1 to R30, no proposals): F 3, S 7, T 6, C 7, P 7. The F rows on main are L6 and L7 (R7, R8) and the host's `payment_min_sat` (R22). The other eight F rows are in the merged study's proposed rules and the open PRs.
+On main alone (R1 to R30 and R46 to R63; R31 and R32 are #354's): F 5 (R7, R8, R22, R46, R61), S 11, T 8, C 13, P 12, 49 in all. The other eight F rows (R33, R34, R40 to R45) are in the merged study's proposed rules and the open PRs.
 
-Three tests in #358 assert F refusals and change with them (5.3): HH-12's row "10,000 with 5,000 already unprotected: refused at release", HH-12m's "a ninth release that would pass the cap is refused (C2)", and HH-13e's "a release of a payment below the floor is refused".
+Three tests in #358 assert F refusals and change with them (7.3): HH-12's row "10,000 with 5,000 already unprotected: refused at release", HH-12m's "a ninth release that would pass the cap is refused (C2)", and HH-13e's "a release of a payment below the floor is refused". On main, WT-T12 and WT-T25 (8.5).
 
 ---
 
@@ -101,357 +144,624 @@ Three tests in #358 assert F refusals and change with them (5.3): HH-12's row "1
 
 ### 2.1 The rule
 
-**NR-1. The member accepts every incoming payment that fits the channel.** At commit it refuses only for capacity (L2, L2a, L3, L4), the host's floor (L10), the gate (L1), a transient lack of the tip (qr197 M1), or a payment that is not valid (PM-14). It never refuses, and never fails back, because of the payment's size, p_min, the unprotected budget, backing, the allowance, or a missing fee estimate.
+**NR-1. The member accepts every incoming payment that fits the channel.** At commit it refuses only for capacity (L2, L2a, L3, L4, R53, R54), the host's floor (L10), the gate (L1), a transient lack of the tip (qr197 M1), no counting copy configured at all (L5, 2.6), or a payment that is not valid (PM-14, R58). It never refuses, and never fails back, because of the payment's size, p_min, the unprotected budget, backing or a missing fee estimate, except under D-norefuse-14 (b) for an unbacked payment from 50,000 up to its protection level, and under the person's own strict mode (6.3).
 
-**NR-2. It releases one at a time** (#310 C2, unchanged). While one released payment is unsettled, nothing more is released. The next waits.
+**NR-2. It releases one at a time** (#310 C2, unchanged). While one released payment is unsettled on a channel, nothing more is released there. The next waits.
 
-**NR-3. Releasing waits for the safety conditions** (L9, the ladder's tower acknowledgements, CN-R1's quiet channel). These are waits. A wait ends in a fail-back only at the release deadline h − A, and only for the cases of D-norefuse-4.
+**NR-3. Releasing waits for the safety conditions** (L9, the ladder's tower acknowledgements, CN-R1's quiet channel). These are waits. How a wait ends when it cannot be met is section 4: a stalled channel (4.2), towers down (4.3), no copy (2.6).
 
-**NR-4. Below its protection level a released payment is counted, shown and alerted, never refused** (2.4, 2.6, 2.7).
+**NR-4. Below its protection level a released payment is counted, shown and alerted, never refused** (2.4, 2.7, 2.8).
 
 ### 2.2 Why accepting is safe where it was refused
 
-- **An unreleased payment puts no member money at risk.** Until the member sends the secret, the payment is the payer's. If the host closes, its own timeout fails it back to the payer [#356 1.2, C]. So committing a payment, however small, unclaimable or uncovered, costs the member nothing. The old refusal at commit (L6, L7, L5) protected nothing that a wait at release does not.
+- **An unreleased payment puts no member money at risk.** Until the member sends the secret, the payment is the payer's. If the host closes, its own timeout fails it back to the payer [#356 1.2, C]. The old refusal at commit (L6, L7, L5) protected nothing that a wait at release does not.
 - **Only a released, unsettled payment is exposed, and C2 allows one per channel.** Once the host revokes, the payment is in the balance, protected by penalties like any balance.
-- **A theft ends the channel.** A host that withholds a revocation keeps that channel stuck. Nothing more is released (C2), and the member sees it within seconds (#310 1.6). It can take that one payment when it closes, and then the channel is over. So per channel and per incident the take is **one payment** [#356 1.2].
-- **Lightning does the same, and the member goes further.** BOLT 2's dust limit (`max_dust_htlc_exposure_msat`) counts only trimmed HTLCs. A node "SHOULD fail this HTLC once it's committed" above it. Untrimmed HTLCs that are uneconomic to claim are accepted with no limit [KNOWLEDGE-BASE 9a, P]. Here trimmed incoming payments are accepted too. The trimmed value that limit guards is the receiver's money only once the secret is out, and C2 keeps that to one payment below `htlc_min` (2,219 sat at most). `htlc_min` is fixed at opening, so an `update_fee` cannot inflate it, unlike Lightning's fee-dependent dust threshold [C: `channel.md` 4.6].
+- **A theft stops the channel.** A host that withholds a revocation cannot move that channel any further: no later payment can become irrevocably committed (BOLT 2, 4.1), and C2 releases nothing more. It can take that one payment when it closes. So per channel and per incident the take is **one payment** [#356 1.2]. The channel's later receipts are a separate matter, the stall of 4.2.
+- **Lightning does the same, and the member accepts more than it.** BOLT 2's dust limit (`max_dust_htlc_exposure_msat`) counts only trimmed HTLCs; a node "SHOULD fail this HTLC once it's committed" above it. Untrimmed HTLCs that are uneconomic to claim are accepted with no limit [KNOWLEDGE-BASE 9a, P]. Lightning's dust limit is protective: it stops a peer from inflating the receiver's exposure. Here trimmed incoming payments are accepted too, because the member, unlike a Lightning node, releases one at a time, so a peer cannot pile them up into released exposure; and the release of a trimmed payment waits while it would overflow the dust budget (2.4). `htlc_min` is fixed at opening, so an `update_fee` cannot inflate it, unlike Lightning's fee-dependent dust threshold [C: `channel.md` 4.6].
 
-### 2.3 C2: a wait, not a refusal
+### 2.3 C2: a wait, not a refusal (timing corrected)
 
 **With an honest host.** A release is (#310 6.1):
+- wait for a quiet channel (CN-R1): after the previous settlement, the member's own revocation delivered and the host's commitment for it received; with `stfu`, one host round trip;
 - sign and journal the ladder;
 - blob to the towers, two acknowledgements: one tower round trip;
 - seal, two acknowledgements: one tower round trip;
-- fulfil and `commitment_signed`, then the host's `revoke_and_ack`: about one host round trip.
+- fulfil and `commitment_signed`, then the host's `revoke_and_ack` and `commitment_signed`: one host round trip.
 
-So τ ≈ 2 × RTT_tower + RTT_host + 3 journal syncs + about 30 signatures [R]. At assumed phone figures (round trips of 0.1 to 0.3 s, syncs of 10 to 50 ms), **τ ≈ 0.4 to 1.1 s on clearnet and 1.5 to 4.5 s over Tor** (round trips of 0.5 to 1.5 s) [A]. At most 4 payments are pending at once (L3), so the last of a burst waits at most **about 4.4 s (clearnet) or 18 s (Tor)**. The deadline it must meet is h − A, about 46 blocks (7.7 hours) away under (b′), and the host's own hold limit is 600 s. A burst of payments is therefore never failed by C2. A payer sees a delay of seconds. Signet must measure τ (D-norefuse-12).
+So **τ ≈ 2 × RTT_tower + 2 × RTT_host + 3 journal syncs + about 30 signatures** [R] (round 0 left out the quiet step; review A M6, review B Nit-2). At assumed phone figures (round trips of 0.1 to 0.3 s, syncs of 10 to 50 ms), **τ ≈ 0.5 to 1.4 s on clearnet and 2 to 6.2 s over Tor** (round trips of 0.5 to 1.5 s) [A]. These are **lower bounds**: they leave out a slow tower, a host that answers late, and the phone's scheduling.
 
-**With a withholding host.** The next payments stay unreleased until their release deadline, then fail back to their payers. The member does not refuse them: the host forwarded them and is itself blocking the channel. No member money moves, and the payers can retry elsewhere. Releasing them anyway would put a second payment on the floor with a host already shown to be hostile.
+**A burst.** At most 4 payments are pending at once (L3), so the last of a burst waits about 4τ: **about 5.6 s on clearnet, 25 s over Tor** at the upper figures. The deadline it must meet is h − A, about 46 blocks (7.7 hours) away under (b′), and the host's hold limit is 600 s, so C2 fails no payment of a burst of four by its deadline.
+- **Mobile background windows.** A phone woken by a push gets about 30 s of background time (iOS), or a foreground service (Android). Over Tor a burst of four can need more than one window. The remaining releases go at the next wake: a delay, not a failure, since the deadline is hours away [A].
+- **The fifth payment** (review A M6). While four are pending the host cannot offer a fifth (L3, R4); it fails it upstream. C2 holds the four slots for about 4τ instead of about τ, so a fifth arriving in that time is failed by the host for capacity, as any Lightning node fails one above its `max_accepted_htlcs`. This is a capacity limit made more frequent by C2, disclosed (D-norefuse-20).
+- **Long-held outgoing payments** do not stall releases: "quiet" means no update in flight, not "no payment pending" (D-norefuse-17, diff in 8.1).
+- **A test that can fail** (review A M6): HH-17e asserts an **absolute** bound on the signet rig: the fourth payment of a burst settled **within 10 s of its arrival on clearnet and 30 s over Tor**; τ is recorded for D-norefuse-12.
 
-**In a long spike** nothing changes for an honest host: it settles in a second at any fee level. In a spike the economic floor rises (a payment needs a higher claim rate). C2 keeps what is exposed to **one payment per channel**, whatever the spike's length.
+**In a long spike** nothing changes for an honest host: it settles in seconds at any fee level. C2 keeps what is exposed to **one payment per channel**, whatever the spike's length.
 
-### 2.4 The new exposure accounting (L6 and L7 replaced)
+### 2.4 The exposure accounting (L6 and L7 replaced)
 
-On each channel the member keeps two figures:
+On each channel the member keeps three figures:
 
-- **U_out**, the unprotected value of its own sends: trimmed outgoing payments and untrimmed outgoing ones below `htlc_safe`. **Kept as a cap:** the member MUST NOT send an `update_add_htlc` that takes U_out above `UNPROTECTED_MAX` (today's L6, outgoing half). It is the member's own choice to send, so this refuses nothing incoming.
-- **E_rel**, the released payment's exposure: the amount p of the released, unsettled incoming payment, if any, when it is **below its protection level**, else 0. A payment is below its protection level when:
-  - it is trimmed (p < `htlc_min`); or
-  - its claim's top rate is below that of a p_min payment: coinless (p − 330)/152, backed (p − 330 + X)/210 (#347 3.1), covered by B2 at p_min's rate (#356 3.1); or
-  - it was released without two counting towers' acknowledgements of blob and seal (#310 6.1 step 5, D-norefuse-4).
+- **D_trim, the dust budget (Lightning-like: trimmed payments only).** The trimmed outgoing pending payments, plus the released, unsettled trimmed incoming payment (at most one, C2). Unreleased trimmed incoming payments are the payer's and are not counted.
+- **U_unecon, the member's own uneconomic sends:** untrimmed outgoing pending payments below `htlc_safe`.
+- **E_rel, the released payment's exposure:** the amount p of the released, unsettled incoming payment, if any, when it is untrimmed and **below its protection level**, else 0. It is below its protection level when:
+  - its claim's top rate is below that of a p_min payment: coinless (p − 330)/152; backed (p − 330 + X)/210 (#347 3.1); with the coin reserve, the same with the coin (5.3); or
+  - it was released without two counting towers' acknowledgements of blob and seal (#310 6.1 step 5; 4.3). Such a payment is flagged **device-dependent**, not economic.
 
-  At most one payment is ever in E_rel (C2).
+**The caps.**
+- **The send cap (kept, not loosened):** D_trim + U_unecon ≤ `UNPROTECTED_MAX`. The member MUST NOT send an `update_add_htlc` that would exceed it (today's L6, outgoing half). Including U_unecon is stricter than Lightning, which counts only trimmed HTLCs: [DEVIATION], kept so that no bound is loosened (D-norefuse-7).
+- **A trimmed incoming payment** is committed at once, whatever D_trim holds. Its **release waits** while D_trim + U_unecon + p would exceed `UNPROTECTED_MAX`, that is until the member's own small sends settle (seconds with an honest host). It fails back at the release deadline only if they are still pending then, which only a host holding the member's own sends can cause. So D_trim never exceeds `UNPROTECTED_MAX`, as today, and **the revoked-state bound and CH-OP-4's restore bound stay `UNPROTECTED_MAX`, unchanged** (round 0's "+ `htlc_min` − 1" is withdrawn; review A M2, review B M-5).
+- **E_rel is never refused.** It is bounded by C2 and by D-norefuse-14's bound B.
 
 **The per-channel worst case** for one incident (one host commitment confirmed):
 
-  **E_ch = U_out + E_rel ≤ `UNPROTECTED_MAX` + (P_prot − 1)**,
+  **E_ch = D_trim + U_unecon + E_rel ≤ `UNPROTECTED_MAX` + (B − 1)**,
 
-where P_prot is the smallest payment at its protection level for this member:
-- **coinless**, P_prot = p_min: 50,000 sat in factories of up to 30 days (#355: 78,000 for 31 to 90 days), and 150,000 with no fee history;
-- **backed to the floor** (option (c) of 3.1) with a locked balance of at least 50,000, P_prot = 18,954: from there X_target(p) fits both caps (4p and 50,000), so the payment reaches p_min's top rate. Below it the top rate is (p − 330 + min(4p, 50,000))/210, for example 51.3 sat/vB at 2,220 and 302 at 13,800 (section 3);
-- **covered by B2**, P_prot = `htlc_min`.
+with B the largest payment that can be in E_rel: **B = min(P_prot, B_cap)** under D-norefuse-14 (b) (B_cap = 50,000), or **B = P_prot** under (a). P_prot, the smallest payment at its protection level for this member, is p_min for a coinless member and lower for a backed one (3.4). Section 2.5 gives the figures. The figures are shown to the person: E_ch as "unprotected right now: n sats".
 
-So the bound is **at most 10,000 + 49,999 = 59,999 sat per channel and incident** for a coinless member at D = 144 in a factory of up to 30 days (87,999 at 78,000; 159,999 with no history). For a member backed to the floor it is 10,000 + 18,953, though far less likely (5.1). For a covered member (B2) it is 10,000 + 2,219: the trimmed payment, as in Lightning.
+The simpler form max(`UNPROTECTED_MAX`, the largest pending payment below p_min) would equal the sum only if no outgoing payment were pending at a release. A quiet channel allows pending outgoing payments (D-norefuse-17), so the sum is used.
 
-The simpler form max(`UNPROTECTED_MAX`, the largest pending payment below p_min) is the same bound when U_out = 0, which #310's quiet-channel rule does not ensure (outgoing payments can be pending at a release). So this note uses the sum.
+**Per member** (review A L1, review B M-6). The bound is per channel and per incident. Per member:
+- **several channels with one host:** a host that withholds on every channel at once takes at most one E_rel payment per channel: k × (B − 1) for k channels, plus each channel's send cap. In the first milestone a member has one channel per factory (K = 1), so k is the number of factories the member shares with that host. The join and detail screens say "per channel", not "per factory".
+- **a payment split over several channels (real 1.0 local multipath, MT-71; designer 1242/1).** One secret releases every part. So **C2 applies per payment hash across channels**: all parts of one hash are released together, as one release, and only while no other release is unsettled on any of those channels; E_rel counts the sum of the parts below their own protection level (each part's level is set by its own size). Under D-norefuse-14 (b) that sum is capped at B_cap − 1, like one payment; a split whose below-level parts sum above it is handled as one payment in the band (2.5). In the milestone the host combines the parts into one HTLC (S2-D8, PW-17, R50), so the bound holds as stated; that is the measure marked MT-71, which local multipath with the per-hash rule replaces in the real 1.0 (D-norefuse-16).
 
-What it was before: E_ch ≤ `UNPROTECTED_MAX` = 10,000. The difference is D-norefuse-2.
+**Above the protection level** nothing changes from #310: such a payment is protected, except in the floor's miss (#355 5.2: 1.64% of windows for factories of up to 30 days, up to 3.96% for 61 to 90 days, since 2017). In a miss it is lost whole whatever its size, as today [#356 1.2]. That residual is #310's, not this note's, and is disclosed (2.7).
 
-**`exit.md` CH-OP-4's restore bound** ("value in no output is bounded by CH-25's budget") becomes `UNPROTECTED_MAX` + `htlc_min` − 1. U_out is in no output. So is a released trimmed incoming payment, at most one.
+### 2.5 The true worst case per incident, and a bound for the owner (review A H1, review B L-3)
 
-**Above the protection level** nothing changes from #310: such a payment is protected, except in the floor's miss (#355 5.2: 1.64% of windows for factories of up to 30 days, up to 3.96% for 61 to 90 days, since 2017). In a miss it is lost whole whatever its size, as today [#356 1.2].
+**The formula.** p_min = max(row, 330 + 304 × L), with the row from #355 5.2 (by D and lifetime) and L the highest level the block median held for D/2 blocks in the last 90 days (#310 9.1 item 5, #355 2.2 item 4); without usable fee history, p_min = max(last p_min, 150,000, row) (#355 3.3). Under the first draft, the worst incoming payment one incident takes is **p_min − 1**, recomputed at most every 144 blocks, so it floats with the market.
 
-### 2.5 L5 becomes a wait
+**Measured, one day a point** [M, `norefuse.py`, section 3 of its output]: p_min − 1, median / 90th percentile / maximum.
 
-L5 (CH-20 (a)) refuses at commit an incoming payment that would put balance + pending above `UNPROTECTED_MAX` before any counting copy has acknowledged a write. Its purpose is the balance: before a copy exists, the host can return an old state (T3) and the member has no penalty data elsewhere. **A pending, unreleased payment is not balance.** So:
+| D | Lifetime (to E, rounded up) | Row | 2017–2026 | 2024–2026 | Days the market term lifts p_min above the row (2017–2026 / 2024–2026) | Days p_min > 50,000 |
+|---|---|---|---|---|---|---|
+| 144 | ≤ 30 days | 50,000 | 49,999 / 125,273 / **283,657** (2017-12-22) | 49,999 / 121,017 / 154,153 (2024-04-20) | 26.5% / 16.1% | 26.5% / 16.1% |
+| 144 | 31–60 (the 30 + 3-day standard shape) | 78,000 | **77,999** / 125,273 / 283,657 | 77,999 / 121,017 / 154,153 | 17.5% / 13.8% | **all** |
+| 144 | 61–90 | 78,000 | 77,999 / 125,273 / 283,657 | 77,999 / 121,017 / 154,153 | 17.5% / 13.8% | all |
+| 288* | ≤ 30 | 50,000 | 49,999 / 102,777 / 283,657 | 49,999 / 49,999 / 72,377 | 25.7% / 9.3% | 25.7% / 9.3% |
+| 288* | 31–60 | 53,000 | 52,999 / 102,777 / 283,657 | 52,999 / 52,999 / 72,377 | 25.4% / 9.3% | all |
+| 288* | 61–90 | 60,000 | 59,999 / 102,777 / 283,657 | 59,999 / 59,999 / 72,377 | 25.0% / 9.3% | all |
+| any | no fee history | — | **at least 149,999** (up to the last p_min − 1) | | | all |
 
-**NR-5.** Before any counting copy has acknowledged a write for the channel, the member commits incoming payments as usual. It releases one only if, after its settlement, the balance stays within `UNPROTECTED_MAX`, or once a copy has acknowledged every entry up to the commit (L9's existing wait, extended to the "no copy yet" case). It fails back only at the release deadline.
+\* D = 288 is conditional (#355 2.5). The 2017 points of the series are about 149 blocks wide, so at D = 288 the 2017 maximum equals D = 144's (#355 5.3); the 2024–2026 rows separate them.
 
-For a newcomer this matters little in practice. The tower is offered at joining and acknowledges the opening state, so a copy normally exists before the first payment (CH-20). Until the tower is built (SL2-B7), production builds have no counting copy (`chanpart.c:349-351`). Every payment that would take the balance above 10,000 sat then waits and fails back: a refusal in effect, from a missing feature, not a rule. It carries no milestone marker, because it is a build state, not a measure.
+**Reading.**
+- **The owner's 49,999 holds only for factories of up to 30 days, with fee history, on days the recent market is calm** (73.5% of days since 2017, 83.9% in 2024–2026). It never holds in the designer's standard 30 + 3-day factory (77,999), nor without fee history (149,999 or more).
+- **Plus the send cap:** each figure adds up to `UNPROTECTED_MAX` (10,000) of the member's own unprotected sends, as today.
+- **Per member:** times the channels a host withholds on at once (2.4).
+- **How much of that a stretch can really take.** A payment of p_min − 1 is lost only in a stretch above its top rate, 2L in the market term's case. Since 2017 the worst 72-block stretch was 932 sat/vB, which takes at most **141,994** sat (330 + 152 × 932). So the 283,657 figure is a size at stake, not a size history ever took; the largest loss history allows is 141,993 at D = 144. The owner should still read the size at stake, since a future stretch can be higher.
 
-### 2.6 What the person is told at join (the disclosure)
+**D-norefuse-14 ([CRITICAL]): the bound.** Options:
+- **(a) Float, disclosed.** E_rel up to p_min − 1, as drafted. No payment is ever refused for its size. The join screen and the detail view show the live figure ("one payment of up to n sats can be at stake"). The owner's 49,999 is then wrong in the cases above, and he must accept the table.
+- **(b) Cap the unbacked exposed payment at the 30-day floor, B_cap = 50,000, in every factory and market (recommended).** A payment below its protection level is released and counted in E_rel only if it is below B_cap. One from B_cap up to its protection level is released **only when backing or the coin reserve lifts it to p_min's top rate** (3.4, 5.3): at the 78,000 floor, backing at k = 1 does so from 57,640 with a locked balance of 50,000; the coin reserve of 105,418 does so for every payment. Otherwise it is committed, held while something can still lift it (an earlier payment settling into the balance, p_min falling), and **failed back within T_band = 10 minutes**, with the reason shown ("above what this wallet can protect right now; turn on the coin reserve"), never at h − A. Invoices say so in advance: the receivable room shown on an invoice is capped at B_cap − 1 while the band exists and nothing covers it (PM-3, 8.7).
+  - What it refuses, coinless with no reserve: payments from 50,000 to 77,999 in every 31- to 90-day factory at D = 144 (52,999 / 59,999 at D = 288); from 50,000 to p_min − 1 in the shortest factories on the 26.5% of days the market term lifts p_min (16.1% in 2024–2026); from 50,000 to 149,999 without fee history.
+  - What it keeps: the owner's 49,999, exactly, per channel and incident, in every factory; plus the send cap, as today.
+- **(c) Cap by the factory offer.** Coinless members without a reserve are offered only factories whose row is 50,000 (up to 30 days at D = 144); the market term and the no-history case still float as in (a). It avoids refusals in the standard factory only by not offering it, and leaves the 125,273 / 283,657 figures.
+
+**Recommended: (b).** It is the only option that makes the figure the owner accepted true. Its refusals fall only on payments of 50,000 sat or more to a member with neither a balance nor a reserve, in longer factories or high-fee regimes. Both remedies are in the package the owner chose (backing by default, the coin reserve opt-in), and each refusal comes within minutes, with its reason and the remedy. If the owner wants no exception at all, (a) with the live figure. **Flag for the owner: under every option the figure is not 49,999 in all cases unless he chooses (b).**
+
+**Revisit:** with signet data on how often the band is hit, and when the rows of #355 are refreshed.
+
+### 2.6 L5: a wait when a copy is configured, a refusal when none is (review B M-7, review A L3)
+
+L5 (CH-20 (a)) refuses at commit an incoming payment that would put balance + pending above `UNPROTECTED_MAX` before any counting copy has acknowledged a write. Its purpose is the balance: before a copy exists, the host can return an old state (T3) and the member has no penalty data elsewhere. **A pending, unreleased payment is not balance.** But a wait helps only if a copy can come.
+
+**NR-5.**
+- **A counting copy is configured** (a tower session, the person's own tower, or a folder): the member commits incoming payments as usual. It releases one only if, after settlement, the balance stays within `UNPROTECTED_MAX`, or once a copy has acknowledged every entry up to the commit (L9's existing wait). If the copy does not answer, the towers-down rule applies (4.3), not a 7.7-hour hold.
+- **No counting copy is configured** (the person turned towers off and set no folder, or a build without the tower client): **the refusal at commit and the invoice cap stay** (L5 and PM-3 as on main). A refusal at once is kinder to the payer than a hold that can only end in a fail-back. The join and settings screens say: "Without a tower or a backup folder, this wallet can hold at most n sats in this channel."
+
+**Production builds today** have no counting copy (`chanpart.c:349-351`, `copy_any = 0`), so they keep L5's refusal and the invoice cap. That is a build state, not a measure of the design, so it carries no milestone marker: the tower client offered at join (SL2-B7) ends it, after which every member has a configured copy by default.
+
+### 2.7 What the person is told at join (the disclosure)
 
 The join screen shows, for this factory's terms and the person's settings (replacing #355 4's lines):
 
 > **Every payment sent to you is accepted.**
 > Payments of **X sats** or more are protected: your host cannot keep one by waiting for high fees.
-> A smaller payment is protected by its own value only. If your host stops settling it, and then closes while fees stay very high for about half a day, **that one payment** can be lost. At most one such payment per factory is at stake at a time.
+> A smaller payment is protected by its own value only. If your host stops settling it and then closes while fees stay very high for about half a day, **that one payment** can be lost: at most one such payment per channel at a time, and never more than **B sats**.
 
-where X = p_min for a coinless member. When backing is on, this line is added:
+where X = p_min (the factory's row, raised by the market term when it applies) and B = 49,999 under D-norefuse-14 (b). Under (b), when X is above 50,000 and nothing covers the band, this line follows:
 
-> **Your balance protects your small payments.** Once you have a balance, up to **Y sats** of it may pay the fee to claim a payment, only if your host closes while fees are high. With a balance of Y sats or more, every payment from about 19,000 sats is protected like one of X sats, and smaller ones far better than without.
+> A single payment from 50,000 up to X sats is accepted only if your balance or your coin reserve can protect it; otherwise it is returned to the payer within minutes.
 
-When the host offers B2 (section 4), this line replaces the third:
+**Backing** (on by default; consent once, at join):
 
-> **This host pays that fee for you.** Every payment from 2,220 sats is protected as fully as one of X sats (one at a time).
+> **Your balance protects your small payments.** Once you have a balance, part of it may pay the fee to claim a payment, **up to that payment's own amount** (at most 50,000 sats), and only if your host closes while fees are high. In that case it can cost you as much as the payment itself. You can turn this off.
 
-The figures are the wallet's own (#355 2.3); X can rise if fees rise, and the detail view says so.
+With the "to the floor" opt-in (6.5), the consent says: "**up to 4 times the payment** (at most 50,000 sats), **more than the payment is worth**".
 
-### 2.7 The alerts
+The figures are the wallet's own (#355 2.3); X can rise if fees rise, and the detail view says so, with the live "unprotected right now: n sats" (E_ch).
 
-- **`payment_unsettled`** (#310 1.6, kept): the host has not revoked after the grace. New in its text: when the payment is in E_rel, it says "this payment is protected by its own value only (n sats); it stays claimable unless fees stay above r sat/vB for about half a day when your host closes".
-- **`payment_at_risk`** (new): raised when a payment in E_rel is unsettled after the grace **and** the estimate (two servers, #310 9.1 item 6) is above its claim's top rate. Its text: "Fees are now above what this payment can pay to claim. If your host closes now, it may be lost (n sats)." Cleared when the payment settles, or when the estimate falls below the top rate. It is not raised for a payment that settles normally: no alert per small payment.
-- **Activity:** every payment in E_rel is marked "protected by its own value" in its activity entry, and the factory's view shows "unprotected right now: n sats" (E_ch).
-- The detection package of #347 6 (S1 to S21) applies unchanged.
+### 2.8 The alerts
+
+- **`payment_unsettled`** (#310 1.6, kept): the host has not revoked after the grace. New in its text: when the payment is in E_rel, "this payment is protected by its own value only (n sats); it stays claimable unless fees stay above r sat/vB for about half a day when your host closes"; when it was released without towers, "this payment depends on this phone being online at least once a day until your host settles". On a stalled channel (4.2), also "this channel cannot receive until your host settles or until <date>".
+- **`payment_at_risk`** (new, D-norefuse-13): a payment in E_rel unsettled after the grace **and** the estimate (two servers, #310 9.1 item 6) above its claim's top rate; or a device-dependent payment unsettled after the grace (fees do not matter for it). Text: "If your host closes now, this payment may be lost (n sats)." Cleared when the payment settles, or the condition ends. No alert per small payment that settles normally.
+- **`towers_down`**: both counting towers unanswering for T_tw (4.3); says what the wallet is doing with held payments.
+- **Activity:** every payment in E_rel is marked "protected by its own value" (or "depended on this phone") in its entry; the factory's view shows "unprotected right now: n sats" (E_ch); a payment failed back under D-norefuse-14 (b), 4.2 or 4.3 shows why.
+- The detection package of #347 6 (S1 to S21) applies unchanged; backed-rung broadcasts are logged with the rate they cleared (3.3).
 
 ---
 
-## 3. Make it go away fast: backing on by default
+## 3. Backing, on by default, with a guard
 
-### 3.1 The choice
+### 3.1 The default (owner, D-norefuse-pkg)
 
-#347 (D-wayout-1, D-wayout-13) proposes balance-backed rungs, **opt-in, off by default**. They add a second input, the member's `to_remote` on the host's commitment, to rungs above the coinless top, so the top rate is (p − 330 + X)/210 with X = min(balance on n, k × p, X_abs). Off by default was chosen because backing spends member money above the ordinary fee, against owner question 7 (c), and Q10 needs an earlier consent with the amount echoed.
+#347 4.3 adds balance-backed rungs: a second input, the member's `to_remote` on the host's commitment, on rungs above the coinless top, so the top rate is (p − 330 + X)/210 with X = min(balance on n, k × p, X_abs). The owner has put backing **on by default, from the first cleared payment, capped, with consent once at join, switchable off**.
 
-Under the owner's new rule, refusals no longer guard the exposure, so backing is the main tool that shrinks it. The options:
+**The default cap: k = 1, X_abs = 50,000. X = min(balance on n, p, 50,000).** The balance never pays more than the payment is worth (review A M1). "To the floor" (k ≤ 4, X = min(balance, 4p, X_target(p), 50,000)) is the **backing cap opt-in** (6.5), with the consent of 2.7 that says it can cost more than the payment.
 
-| Option | X for a payment p | What the person sees | Exposure, owner's example (2024–2026 / 2017–2026) | Worst extra burn |
-|---|---|---|---|---|
-| (a) **Opt-in** (#347) | 0 unless turned on | A setting | All five payments as the first: 9.8% / 21.3% each | 0 unless on |
-| (b) On, small cap: k = 1, X_abs = 20,000 | min(balance, p, 20,000) | Consent once at join | 2nd to 5th: 6.0% / 13.9% | Up to 20,000 per incident |
-| **(c) On, to the floor**: X = min(balance, 4p, X_target(p), 50,000) | Enough to reach the p_min payment's top rate, (p_min − 330)/152, and no more | **Consent once at join, the cap echoed** | 2nd 6.0% / 13.9%; 3rd 5.6% / 8.1%; 4th, 5th 5.6% / 7.1% (= p_min's) | Up to min(4p, X_target, 50,000) per incident |
-| (d) As (c), at most half the balance | min(balance/2, …) | As (c) | 2nd 9.3% / 19.9%; 3rd 6.0% / 13.9%; 4th 5.9% / 9.7%; 5th 5.6% / 8.1% | Half the balance at most |
+| Option | X for a payment p | Owner's example (2024–2026 / 2017–2026) | Worst balance spent per incident |
+|---|---|---|---|
+| (a) Opt-in (#347) | 0 unless turned on | All five as the first: 9.8% / 21.3% | 0 unless on |
+| **(b) On, k = 1, X_abs = 50,000 (the default)** | min(balance, p, 50,000) | 1st 9.8% / 21.3%; 2nd to 5th 6.0% / 13.9% | **≤ p** (and ≤ 50,000) |
+| (c) On, to the floor, k ≤ 4 (the opt-in) | min(balance, 4p, X_target(p), 50,000) | 2nd 6.0% / 13.9%; 3rd 5.6% / 8.1%; 4th, 5th 5.6% / 7.1% | ≤ min(4p, X_target, 50,000) |
+| (d) As (c), at most half the balance | min(balance/2, …) | 2nd 9.3% / 19.9%; 3rd 6.0% / 13.9%; 4th 5.9% / 9.7%; 5th 5.6% / 8.1% | Half the balance at most |
 
-with **X_target(p) = ⌈210 × (p_min − 330)/152⌉ − (p − 330)**: 48,954 sat for p = 20,000 at p_min = 50,000. That is the backing that makes p's claim as strong as a p_min payment's. #356's F has the same form (with 177 vB).
+with **X_target(p) = ⌈210 × (p_min − 330)/152⌉ − (p − 330)**: 48,954 sat for p = 20,000 at p_min = 50,000.
 
-**Recommended: (c)**, default on, with the person's consent shown once at join and the cap echoed. It can be turned off (D-norefuse-5, [CRITICAL]). The reasons:
-- **It reaches the floor's own accepted level fastest** (from the fourth payment in the example).
-- **The 4 × p cap keeps the burn proportional for tiny payments**: at most 5p − 330 in fees in all, as D-wayout-13's objection to flat caps asks. A 2,220-sat payment risks at most 8,880 sat of balance, not 50,000.
-- **It burns only when a host's commitment confirms while the market is above the coinless top rate.** For a thief that is a deterrent, not a gain: the backed rung confirms anyway and the thief pays about 380 vB at that rate [#347 4.3]. An honest crash close lands in such a stretch on about 1 payment in 60,000 to 1,300,000, times the stretch's share [#310 1.5].
+**Why k = 1 by default, not "to the floor" as round 0 recommended.** Round 0's (c) let a 20,000-sat payment spend 48,954 of the balance at the top rung, 48,624 more than letting the payment go (#347 4.3: extra loss X − 330). That keeps the letter of "spend only to win its own claim", not its sense; Lightning wallets refuse to spend more than the payment (Core Lightning, Eclair) or half of it (LND) [#310 7]. k = 1 costs the example 0.4 points (2024–2026) and 6.8 points (since 2017) on payments 3 to 5, and is the owner's "capped" in the plainest form. A person who wants the floor's level from the fourth payment turns the opt-in on.
 
-**What default-on departs from.** Q7 (c) pays automatically only up to the ordinary fee. Backing pays above it only after a host's close in a stretch. The consent at join meets Q10 (an earlier consent, the amount echoed) and is a standing consent, as #347 4.3 says of pre-signed rungs. It is still a change to an owner decision, so [CRITICAL].
+**From the first cleared payment.** Backing has nothing to spend until a payment has settled into the balance. Under today's zero-balance gate and the milestone's balance cap there is no balance; backing starts working once #215 and G43 allow balances [#347 4.3 item 6].
 
-**What it needs** (#347 4.3 items 1 to 8, unchanged): the backing locked from coin selection while it backs a claim (the restored-wallet rule too); one set per host commitment; SG-2 extended and a new safety-rule row for the receive-chain key signing claim rungs; the backed rungs continuing the ladder's schedule (at most 4 more rungs, the top by block 55); about 1.7 KB more per payment; warnings when backing is voided. **And balances:** under today's zero-balance gate and the milestone's balance cap there is nothing to back. Backing starts working once #215 and G43 allow balances [#347 4.3 item 6].
+**What it departs from.** Q7 (c) pays automatically only up to the ordinary fee. Backing pays above it only after a host's close, in a stretch, on the lowest rung that clears (3.2). The consent at join meets Q10 (an earlier consent, the amount echoed) and is standing, as #347 4.3 says of pre-signed rungs. The owner has decided it (D-norefuse-pkg); D-norefuse-5 records the cap.
 
-### 3.2 The owner's example: five payments of 20,000 sat to a newcomer
+### 3.2 The guard: the balance pays only to win its own claim at the market rate (review B H-1, review A M1)
 
-D = 144, a 30-day factory, p_min = 50,000, coinless at the start, the payments one after another, each settled before the next (C2). "Exposed" is the share of 30-day windows in which a thief host could wait out that payment, if it withheld that one [M, `norefuse.py`]. It is an upper bound, as #310's.
+Round 0 kept #310's broadcast rule, "the **highest rung that has matured**" (`CLAIM-SAFETY.md` 5.1 and 6.5). With backed rungs on top, a phone or tower that wakes late in a calm market, or a stale tower facing a revoked commitment, would broadcast the top backed rung and burn up to p − 330 + X for nothing (48,954 of balance on a 20,000-sat payment under round 0's default). The guard, rules for the spec pass:
 
-**Backing off (option (a), today's default):**
+- **G-1. The lowest rung that clears.** After the host's commitment confirms, a tower, the watcher or the phone broadcasts, at each block, **the lowest matured rung whose rate is at or above its clearing estimate** (the next-block rate from its own fee source: the counted servers for the phone; the tower's own node for a tower). It moves up one rung only when the rung in the mempool has not confirmed for one block and the estimate is above it. It **never broadcasts a rung above the market**, so it never jumps to the top. A rung, once broadcast, cannot be replaced by a cheaper one (BIP 125), so this is decided before each broadcast. #310's "highest matured" rule stays only **below the relay floor** (rungs a node refuses at its minimum relay fee: skip forward to the first that relays).
+- **G-2. Backed rungs last.** A backed rung is broadcast only when the coinless top has matured and failed to confirm for **2 blocks** while the estimate stayed above it. No backed rung is ever the first rung broadcast.
+- **G-3. The cap relative to the payment.** X ≤ k × p with **k = 1 by default**; k up to 4 only by the opt-in; X_abs = 50,000. The signer enforces it (#347 4.3 item 3's SG-2 extension: the fee ≤ p − 330 + X with X from the recorded consent).
+- **G-4. Never against a revoked commitment.** A tower or watcher that holds the revocation of n never broadcasts rungs for n (#347 4.3); this becomes a **MUST**, and step 7 of #310 6.1 ("may replace it with that penalty blob") becomes **MUST replace** whenever backed rungs exist. To keep towers current, the member sends n's revocation blob to a tower before, or with, the claim blob for n + 1; a tower that comes back after missing updates receives the revocations first, before any new blob.
+- **G-5. Backed rungs only to independent towers.** Backed rungs go only to counting towers (`watchtower.md` 7.2: not run by the host's operator) and the member's own watcher. A host-run tower holds only the coinless rungs, so a host that also mines cannot push a backed rung into its own block.
+- **G-6. Last chance before the host's timeout.** In the last 6 blocks before the host's HTLC-timeout matures (block D), if no rung clears, the broadcaster may broadcast the lowest backed rung above the estimate. It confirms only if the market falls to its rate, so it still pays no more than it needs at that moment; without it the payment would be lost.
 
-| Payment | Balance before | X | Top rate (sat/vB) | Exposed 2024–2026 | Exposed 2017–2026 | Claim fee at worst |
+**The bound** [M, `norefuse.py` section 5]. With rungs ×1.5 apart (#310 5.1), the lowest rung that clears a market at L pays at most 1.5 × L. The balance pays only the part above the payment: min(X, ⌈315 × L⌉ − (p − 330)), and **0 whenever a coinless rung clears**:
+
+| p | k | X | Coinless top (sat/vB) | Backed top | Backed rungs | Balance spent at L = 10 / 50 / 100 / 200 / 500 | Worst extra loss (X − 330) |
+|---|---|---|---|---|---|---|---|
+| 2,220 | 1 | 2,220 | 12.4 | 19.6 | 2 | 0 / none clears / … | 1,890 |
+| 2,220 | 4 | 8,880 | 12.4 | 51.3 | 4 | 0 / 8,880 / none clears / … | 8,550 |
+| 10,000 | 1 | 10,000 | 63.6 | 93.7 | 1 | 0 / 0 / none clears / … | 9,670 |
+| 10,000 | 4 | 40,000 | 63.6 | 236.5 | 4 | 0 / 0 / 21,830 / 40,000 / none clears | 39,670 |
+| 20,000 | 1 | 20,000 | 129.4 | 188.9 | 1 | 0 / 0 / 0 / none clears / … | 19,670 |
+| 20,000 | 4 | 50,000 | 129.4 | 331.8 | 3 | 0 / 0 / 0 / 43,330 / none clears | 49,670 |
+| 49,999 | 1 | 49,999 | 326.8 | 474.6 | 1 | 0 / 0 / 0 / 0 / none clears | 49,669 |
+
+"None clears": the stretch is above every rung; G-1 broadcasts nothing above the market, the payment is lost unless the stretch ends (G-6), and nothing of the balance is spent.
+
+**So:**
+- **Calm market** (a coinless rung clears): **0** of the balance, whoever broadcasts and however late (review B H-1 item 1). The test is HH-17c's late wake.
+- **Stretch between the coinless and the backed top:** the balance pays the part of the market fee the payment cannot, at most 1.5 × the market, and **never more than X ≤ p** by default.
+- **Stale tower against a revoked n** (review B H-1 item 2): in a calm market it broadcasts a coinless rung at most (G-1, G-2) while an up-to-date tower or the phone broadcasts the penalty, which outbids it; in a stretch, a backed rung needs 2 failed blocks after the coinless top first (G-2), by which time one honest up-to-date holder's penalty has had those blocks too. The residual needs a stale tower, no honest current holder of the penalty, and a stretch: then at most X ≤ p, as round 0's "up to p − 330 + X" with X now capped at p.
+- **A broadcaster that breaks the rules** (a faulty or hostile tower): at most X ≤ p per incident, per channel. G-5 keeps it off host-run towers. Disclosed in the consent ("it can cost you as much as the payment itself").
+- **The burn the host chooses** (#310 4.3): unchanged for the coinless part (up to p − 330); backing adds at most X when the host closes into a stretch above the coinless top, which costs the host 380 × L for its own commitment.
+
+### 3.3 The owner's example: five payments of 20,000 sat to a newcomer
+
+D = 144, a 30-day factory, p_min = 50,000, coinless at the start, each payment settled before the next (C2). "Exposed" is the share of 30-day windows in which a thief host could wait out that payment, if it withheld that one [M]. It is an upper bound, as #310's.
+
+**Backing on, the default (k = 1, X_abs = 50,000):**
+
+| Payment | Balance before | X | Top rate (sat/vB) | Exposed 2024–2026 | Exposed 2017–2026 | Claim fee at worst (balance part) |
 |---|---|---|---|---|---|---|
-| 1 to 5, each | 0 to 80,000 | 0 | 129.4 | 9.8% | 21.3% | 19,670 |
-
-**Backing on, to the floor (option (c), recommended):**
-
-| Payment | Balance before | X | Top rate (sat/vB) | Exposed 2024–2026 | Exposed 2017–2026 | Claim fee at worst |
-|---|---|---|---|---|---|---|
-| 1 | 0 | 0 (nothing to back) | 129.4 | **9.8%** | **21.3%** | 19,670 |
-| 2 | 20,000 | 20,000 | 188.9 | 6.0% | 13.9% | 39,670 |
-| 3 | 40,000 | 40,000 | 284.1 | 5.6% | 8.1% | 59,670 |
-| 4 | 60,000 | 48,954 | 326.8 | 5.6% | 7.1% | 68,624 |
-| 5 | 80,000 | 48,954 | 326.8 | 5.6% | 7.1% | 68,624 |
+| 1 | 0 | 0 (nothing to back) | 129.4 | **9.8%** | **21.3%** | 19,670 (0) |
+| 2 to 5, each | 20,000 to 80,000 | 20,000 | 188.9 | 6.0% | 13.9% | 39,670 (≤ 20,000) |
 | After | 100,000 | | | | | |
 
-**Backing on, small cap (option (b)):** payments 2 to 5 each at X = 20,000: 6.0% / 13.9%.
+**With the "to the floor" opt-in (k ≤ 4):**
+
+| Payment | Balance before | X | Top rate | Exposed 2024–2026 | Exposed 2017–2026 | Claim fee at worst (balance part) |
+|---|---|---|---|---|---|---|
+| 1 | 0 | 0 | 129.4 | 9.8% | 21.3% | 19,670 (0) |
+| 2 | 20,000 | 20,000 | 188.9 | 6.0% | 13.9% | 39,670 (≤ 20,000) |
+| 3 | 40,000 | 40,000 | 284.1 | 5.6% | 8.1% | 59,670 (≤ 40,000) |
+| 4, 5 | 60,000, 80,000 | 48,954 | 326.8 | 5.6% | 7.1% | 68,624 (≤ 48,954) |
+
+**Backing off:** all five as the first, 9.8% / 21.3%.
 
 **Reading.**
 - **The first payment is the exposed one.** It has nothing behind it, and the host must decide to withhold it at its release, then wait for a stretch in the rest of the life. If the host settles it (seconds), it is balance, protected by penalties, and it backs the next one.
-- **From the fourth payment** (balance 60,000, above X_target = 48,954) each payment is exactly as protected as a 50,000-sat coinless payment, the level #310 accepts: 5.6% (2024–2026) and 7.1% (2017–2026) of windows [M].
-- **The burn is the price.** A backed claim confirming at the top can pay up to 68,624 sat in fees for a 20,000-sat payment. It does so only in a stretch above 129.4 sat/vB, the coinless top, and only after the host closes. Against an unbacked claim that would lose the 20,000 whole, the extra is X − 330 at most [#347 4.3].
-- **With B2** for the first payment (section 4) the first row becomes 326.8 sat/vB, 5.6% / 7.1%. Every row is then at or below the second row's level.
+- **The default halves the exposure of every later payment in 2024–2026** (9.8% to 6.0%) and spends at most 20,000 of balance per incident, only in a stretch above 129.4 sat/vB, and only on the rung that clears.
+- **With a coin reserve** (5.3) even the first payment is at p_min's level: 5.6% / 7.1%.
+
+### 3.4 P_prot per floor (review A L2)
+
+The smallest payment that backing (X_abs = 50,000, with a locked balance of at least 50,000) lifts to the floor's top rate [M, 10-sat grid]:
+
+| Floor p_min | Its top rate (sat/vB) | k = 1 (default) | k = 4 (opt-in) | Coin reserve to cover every untrimmed payment (pre-signed; 5.3) |
+|---|---|---|---|---|
+| 50,000 (≤ 30 days, D = 144) | 326.8 | 34,480 | 18,960 (18,954 exact) | 66,734 |
+| 78,000 (31–90 days) | 511.0 | 57,640 | 57,640 | 105,418 |
+| 125,274 (p90 of the market term) | 822.0 | 122,950 | 122,950 | 170,730 |
+| 150,000 (no fee history) | 984.7 | none below the floor | none | 204,891 |
+| 283,658 (the worst day) | 1,864.0 | none below the floor | none | 389,550 |
+
+So round 0's "every payment from about 19,000 sats is protected" held only at the 50,000 floor and the opt-in. At 78,000 backing reaches the floor only from 57,640; with no fee history it never does. Under D-norefuse-14 (b) the cap B_cap = 50,000 bounds what is exposed in those cases, whatever P_prot is.
+
+### 3.5 What backing needs (#347 4.3 items 1 to 8, unchanged, plus G-1 to G-6)
+
+The backing locked from coin selection while it backs a claim (the restored-wallet rule too); one set per host commitment; SG-2 extended and a new safety-rule row for the receive-chain key signing claim rungs; the backed rungs continuing the ladder's schedule (with k = 1, one or two more rungs; with k ≤ 4, at most 4, the top by block 55); about 0.4 to 1.7 KB more per payment; warnings when backing is voided. **Backing is chosen at release, not at commit** (review B L-2): the rungs are signed at release with the balance then on n, so payments 2 to 4 of a burst committed at balance 0 are backed by the earlier ones once those settle.
 
 ---
 
-## 4. A newcomer from the first sat: the host-funded allowance (B2) as a host term
+## 4. One at a time without hidden refusals (review B M-1, M-2, M-7; review A M3)
 
-### 4.1 What B2 is
+### 4.1 What is inherent and what our rule adds
 
-#356 3.1: on the host's commitment a covered payment's output holds p + 330 + F; the success leaf is 2-of-2; the host pre-signs every rung. Each rung pays the member what today's plain rung pays at that rate; F pays only the rest of the fee and the remainder returns to the host. F = ⌈177 × (p_min − 330)/152⌉ − (p − 330), capped by the term A_max. That is 55,950 sat at p = 2,220 and 38,170 at p = 20,000, for the 50,000 floor. The claim's top rate is a p_min payment's, 326.8 sat/vB, so **a covered newcomer's first payment is as protected as a p_min payment**: 5.6% (2024–2026) and 7.1% (2017–2026) of windows [M]. B2 is an optional host term, shown at join (#356 3.6). It needs no consensus or policy change.
+| Situation | What stops the payment | Inherent? |
+|---|---|---|
+| The host withholds `revoke_and_ack` for a released payment | The host's commitment cannot advance. **BOLT 2:** a node MUST NOT send `update_fulfill_htlc` until the HTLC is irrevocably committed in both sides' commitments; a payment the host offers after it withholds can never become so (L9, CH-12). The member cannot even sign a new commitment to fail one back; the host can still fail it upstream on an `update_fail_htlc` if it chooses. | **Inherent.** Any Lightning node is stopped the same way. Nothing in C2 adds to it |
+| The same, for payments already irrevocably committed before the stall (at most 3, L3) | C2: they could be fulfilled, but they could not settle (settling needs the host's next revocation), so a release only hands one more secret to a host already withholding; the payment would sit in E_rel beside the first | **Ours**, but releasing gains the member nothing: the alternative is a second exposed payment, not a received one |
+| The payers of those held payments wait | Round 0 held them until h − A (about 7.7 h) | **Ours.** Fixed in 4.2 |
+| The channel keeps offering invoices and route hints | Round 0 did not stop them | **Ours.** Fixed in 4.2 |
+| The designer's drop (1143/16): a released payment still unsettled at `go_on_chain_by(h)` plus the grace sends the tree path on chain | The channel ends on chain; nothing more is received on it | **Inherent** (the designer's MUST, #310 1.4) |
+| The stall lasts until the host's commitment confirms, or until E | The hold (#310 1.5): the member must not publish its own commitment for a held payment | **Inherent to #310's hold** (it protects the payment); the balance is safe, time is lost (5.2's "Time" row) |
 
-### 4.2 What remains, on the host
+So review B's M-1 is right that the channel cannot receive until E, and wrong only in attributing it to C2: a host that signs nothing stops the channel by itself.
 
-- **A member that mines or colludes with a pool** can claim at the top rung and get the burned F back from its own block: **up to F + 330 per seat and factory**, 56,280 sat at the 50,000 floor and 88,885 at 78,000. A public broadcast pays off from about 2.7% of the hash rate; private mining by a 2% to 5% pool succeeds in 77% to 97.5% of cases [#356 3.4a, D-claimfuture-12]. No pre-signed fee can depend on the market, so no design without a consensus change removes it. The host prices it (a seat fee, A_max, S).
-- **An honest close with a covered payment pending** costs the host F's part of the claim at that rate (table in 5.1): 680 sat at 10 sat/vB, 9,110 at 50, 20,110 at 100 and 42,110 at 200, for p = 2,220 [M, from #356's split].
-- **Capital:** at most S × F(`htlc_min`) per channel, locked only while a covered payment is pending: 55,950 sat at S = 1 [#356 3.3].
+### 4.2 A stalled channel (D-norefuse-15)
 
-### 4.3 How the three compose (per payment, decided at commit)
+Once `payment_unsettled` fires and the drop's grace has passed (3 blocks, 30 minutes and a failed reestablish, #310 1.5), the wallet marks the channel **stalled**:
+- it sends `update_fail_htlc` at once for every payment held unreleased on that channel (the host can then fail them upstream; whether it does is its own choice), instead of waiting for h − A;
+- it stops issuing invoices and route hints for that channel; new invoices go to the member's other channels, if any;
+- it shows "this channel cannot receive until your host settles or until <date>" (2.8);
+- it clears the mark if the host revokes (an honest crash, reconnecting).
 
-At commit the member picks, for an incoming payment below the floor (D-norefuse-6):
-1. **Backing**, if its own locked balance covers X_target(p) within its cap. That needs no host capital and has no miner residual on the host.
-2. **Otherwise B2**, if the host offers the term, a slot is free and the host has F. The payment is covered and leaves E_rel.
-3. **Otherwise accepted uncovered**, backed by whatever balance there is, and counted in E_rel. **Never refused** (R44, R45): a full slot or a host short of F only means no cover.
+A payer then waits at most the grace (about 30 minutes plus the reestablish) in the member's hands, not 7.7 hours.
 
-Partial backing is not combined with B2 in one claim: B2's success leaf is 2-of-2, so a backed B2 rung would need host signatures over the member's `to_remote` too. That is not designed. A covered payment's ladder is B2's alone. When backing covers only part of X_target and B2 is free, the member takes B2 (it reaches the floor's top rate; partial backing does not).
+### 4.3 Towers down: the owner's options (D-norefuse-4, [CRITICAL])
 
-**For the newcomer:**
-- Payment 1: B2 if offered, else uncovered (E_rel, disclosed).
-- Payments 2 to 3: B2 while offered, else partial backing.
-- From a balance of about X_target(p) (48,954 for 20,000-sat payments; 50,000 for small ones up to the cap): backing, with no host capital.
+**The case.** Both counting towers do not answer (one of two is enough, so both must fail), and no other counting copy (the person's own tower or folder) answers. Two waits are then open: the claim blob's two acknowledgements (L11, #310 6.1 step 4), and, once the balance after settlement would exceed `UNPROTECTED_MAX`, L9's copy acknowledgement (CH-20 (b), `watchtower.md` 7.4 `no_live_tower`). L9's is kept as a wait (owner target; it protects the balance itself, not one payment). The options concern how both end.
 
-So B2 is needed only until the member's own balance takes over: in the example, for the first three payments at most.
+- **(a) Wait, then fail back at h − A.** The target's letter. Nothing is exposed. Payers' funds are locked about 7.7 hours, then the payments fail. In a burst, round 0's "release at the deadline" failed all but the first (review B M-2); under (a) all fail at the deadline.
+- **(b) Wait T_tw = 10 minutes, then fail back.** Nothing is exposed. The payer learns within minutes and can retry elsewhere. A refusal in effect while both towers are down, quick and explained.
+- **(c) Wait T_tw, then release within a bound, on the device alone.** After 10 minutes (each tower retried, a third tried if configured), release **one at a time** each payment that L9 allows (balance after settlement within `UNPROTECTED_MAX`, or another copy acknowledged) and that is **below B_cap = 50,000**; count it in E_rel, flagged **device-dependent**; raise `towers_down` and, if unsettled, `payment_at_risk`. Fail back the others at T_tw. The residual: a released payment is lost if the host closes and the phone is not online once within D blocks (about a day at D = 144), **in any market**, since no tower broadcasts its ladder. Not an economic floor: device-dependent, capped at 49,999 per channel, disclosed.
+- With a **declared always-on watcher** (a desktop), every payment L9 allows is released at once under all three.
+
+**Burst under (c):** releases start at T_tw, not at the deadline, so four payments go out in 4τ after 10 minutes; no deadline cascade (review B M-2).
+
+**Recommended: (c) for payments below B_cap that L9 allows, (b) for the rest.** Both towers down is rare by design (two independent towers, one enough); the loss under (c) needs a host that closes into the outage *and* a phone offline for a day, and is capped at the owner's 49,999; the alternative (a) fails real payments after hours. If the owner prefers no device-dependent exposure at all: (b) for every payment. **Revisit** with tower uptime on signet.
+
+### 4.4 No copy yet
+
+As 2.6: with a copy configured, NR-5's wait, ending as 4.3 if the copy does not answer; with none configured, L5's refusal at commit and the invoice cap stay.
 
 ---
 
-## 5. Worst cases, residuals and the hostile suite
+## 5. Outside coins (review A M5, review B M-6)
 
-### 5.1 Under the new rule, at a sustained stretch
+### 5.1 A live CPFP from a wallet coin
+
+**How.** Every rung is TRUC (nVersion 3) with one output to the member's key and no CSV on that output (#347 4.2 (a), 4.3 item 3; #354 `chan_rungs.c`). An online member with a confirmed wallet coin can attach a **child** that spends the rung's output and the coin, with one output back to itself: 2 P2TR key-path inputs and 1 P2TR output, about **168.5 vB**. The package is about **320.5 vB** [R].
+
+**Does it rescue the whole payment?** Yes: the claim confirms, and the member receives p + c − 320.5 × L, so it pays the market fee on 320.5 vB and the payment arrives whole. The coin needed is c ≥ 320.5 × L + 330 − p [M]:
+
+| Market L (sat/vB) | Coin needed, p = 2,220 | p = 20,000 | p = 49,999 | Member's net for p = 20,000 |
+|---|---|---|---|---|
+| 10 | 1,315 | 0 | 0 | +16,795 |
+| 50 | 14,135 | 0 | 0 | +3,975 |
+| 100 | 30,160 | 12,380 | 0 | −12,050 |
+| 200 | 62,210 | 44,430 | 14,431 | −44,100 |
+| 326.8 (the 50,000 floor's top) | 102,850 | 85,070 | 55,071 | −84,740 |
+| 500 | 158,360 | 140,580 | 110,581 | −140,250 |
+
+- Above L = p/320.5 the member pays more in fees than the payment brings, so it ends poorer than if it had let the payment go. Above the coinless top it is therefore, **like backing, a deterrent and not a gain**: a thief host cannot count on a stretch, and if it closes into one it gains nothing. The wallet asks before spending more than the payment (Q7 (c)); the person can pre-approve it (the reserve, 5.3).
+- **A child that burns only the claim's own output does not help** (review B): its package rate (p + 330)/(152 + child) is below the coinless top (p − 330)/152.
+- **TRUC and package relay.** One unconfirmed child of at most 1,000 vB per TRUC parent (BIP 431): the 168.5-vB child fits, and the rung's output is the member's alone, so nobody else can take the child slot. The rung's parent (the host's commitment) is confirmed. Rungs from 0.11 sat/vB relay alone at Core's 0.1 minimum; when a node's mempool minimum is higher, the parent needs 1p1c package relay (Core 28+), which TRUC parents get. The child should be attached to the rung already in the mempool, so no rung is replaced.
+- **The towers' later rungs cannot undo it.** A later rung conflicts with the parent; replacing parent and child needs a higher absolute fee than both (BIP 125 rule 3): 152 × r_next > 320.5 × L, so r_next above about 2.1 L. Under G-1 a tower broadcasts no rung above about 1.5 L. Rule for the spec pass: a broadcaster that sees a rung of the ladder in its mempool with a child does not broadcast a higher rung while the package clears.
+- **Can the host see the coin?** An undeclared wallet coin: no, not before the child is broadcast (it sees it on chain afterwards). So the host cannot rule a rescue out in advance: the deterrent works even for members who never use it.
+- **Online only.** The child is signed live. An asleep member needs the pre-signed form.
+
+### 5.2 Treating it in the accounting
+
+A live CPFP is not counted as protection: it depends on the member being online and holding the coin at the moment. It does not change E_rel. It is shown as a button in the release's detail ("pay the claim from your coin") and used automatically only within the reserve's consent (5.3).
+
+### 5.3 The coin reserve opt-in (owner: advanced opt-in; #347 D-wayout-2; designer 1242/1's "deposit insurance")
+
+**What.** A confirmed wallet coin the person sets aside. The member pre-signs **coin rungs**: rungs above the coinless top with the coin as a second input, about 210 vB each, exactly like backed rungs (the coin in place of `to_remote`), under the guard G-1 to G-6.
+
+**Size** [M]: to lift any untrimmed payment (from `htlc_min` = 2,220) to the floor's top rate, c = ⌈210 × (p_min − 330)/152⌉ − (`htlc_min` − 330): **66,734 sat at the 50,000 floor**, **105,418 at 78,000**. The live CPFP form needs more (102,842 and 161,882) because the child adds 168.5 vB.
+
+**One coin serves every payment in turn.** Coin rungs belong to one host commitment n and one payment; when the payment settles, n is revoked and the rungs are void; the coin stays in the wallet, unspent. C2 means one release at a time per channel, so **one coin per channel releasing at once** (a member with several channels needs one coin per channel that can hold a release concurrently, or serialises releases across them).
+
+**With the reserve, a payment below p_min counts as protected** (it leaves E_rel) when the coin rung lifts it to p_min's top rate. The coin is locked from coin selection while its rungs are live (as backing, #347 4.3 item 1).
+
+**What the host can see.** Coin rungs are sealed to counting towers only (G-5), not to a host-run tower, so the host does not learn the coin's outpoint before it withholds; the towers do, at the seal, which the setting discloses ("your towers will know which coin is your reserve"). A host learns it on chain if the coin is used.
+
+**Under D-norefuse-14 (b)** the reserve removes the band: every payment from 50,000 to p_min − 1 is lifted to the floor and released.
+
+---
+
+## 6. Advanced opt-ins (owner: must be in this note)
+
+All off or at their defaults unless the person changes them, each behind one consent screen that echoes the amounts.
+
+1. **Own tower.** The person adds a tower they run (or choose). It counts toward the two acknowledgements (`watchtower.md` 7.2) and may receive backed rungs (G-5). Effect: towers-down (4.3) becomes rarer; with two own towers the person needs no public tower.
+2. **Own servers.** The person sets their own chain and fee-history servers, or their own node (#355 3.2 item 3). Effect: p_min's input and the clearing estimate (G-1) come from sources the host cannot touch. With fewer than two counted servers and no node, p_min falls back to P_none (D-norefuse-8).
+3. **Strict mode** (#347 D-wayout-9; R42). **Refuse what cannot be enforced now:** at commit, refuse every incoming payment that would be below its protection level at release (E_rel > 0: below p_min, not lifted by backing or the reserve), and every payment while both towers are down. The person chooses refusals over exposure. Off by default. It is the person's own refusal, not the floor's, so the owner's rule is kept (D-norefuse-10).
+4. **Wallet coin reserve** (5.3). Off by default; suggested size shown (66,734 sat for the 50,000 floor).
+5. **Backing cap.** The default k = 1, X_abs = 50,000 (3.1). The person may lower X_abs, turn backing off, or choose **"to the floor"** (k up to 4), whose consent says it can cost up to 4 times the payment, more than the payment is worth.
+
+---
+
+## 7. Worst cases, residuals and the hostile suite
+
+### 7.1 Under the new rule, at a sustained stretch
 
 A stretch of L sat/vB held for D/2 = 72 blocks, which the host waits for and closes into, D = 144 [M, R]:
 
-| Stretch L (sat/vB) | Largest payment it can take: coinless | Backed, (b), balance 20,000 | Backed, (c), balance 100,000 | Covered by B2 | Member's worst burn on a claimed payment: coinless / backed (≤ 1.5 × L × vB, and ≤ p − 330 + X) | Host's cost to confirm its commitment there (and T1-4's path) | B2's part of a claim at L: p = 2,220 / 20,000 |
-|---|---|---|---|---|---|---|---|
-| 10 | 1,840 | 1,210 | 480 | none | 2,280 / 3,150 | 3,800 (+10,630) | 680 / 680 |
-| 50 | 7,920 | 5,410 | 2,160 | none | 11,400 / 15,750 | 19,000 (+53,150) | 9,110 / 3,400 |
-| 100 | 15,520 | 10,660 | 4,260 | none | 22,800 / 31,500 | 38,000 (+106,300) | 20,110 / 6,800 |
-| 200 | 30,720 | 22,320 | 8,460 | none | 45,600 / 63,000 | 76,000 (+212,600) | 42,110 / 24,330 |
+| Stretch L (sat/vB) | Largest payment it can take: coinless | Backed, default (k = 1), balance 100,000 | Backed, to the floor (opt-in), balance 100,000 | Member's worst claim fee on a claimed payment: coinless / backed (≤ 1.5 × L × vB, and ≤ p − 330 + X) | Host's cost to confirm its commitment there (and T1-4's path) |
+|---|---|---|---|---|---|
+| 10 | 1,840 | 1,210 | 480 | 2,280 / 3,150 | 3,800 (+10,630) |
+| 50 | 7,920 | 5,410 | 2,160 | 11,400 / 15,750 | 19,000 (+53,150) |
+| 100 | 15,520 | 10,660 | 4,260 | 22,800 / 31,500 | 38,000 (+106,300) |
+| 200 | 30,720 | 21,160 | 8,460 | 45,600 / 63,000 | 76,000 (+212,600) |
+| 500 | 76,320 | 55,320 | 76,320 | 114,000 / 157,500 | 190,000 (+531,500) |
+| 932 (the worst since 2017) | 141,990 | 141,990 | 141,990 | 212,496 / 293,580 | 354,160 (+990,716) |
 
 **For the member, per channel and incident:**
-- **Coinless:** one payment of at most the column's size, plus U_out. Below 63.6 sat/vB that is within today's 10,000-sat cap. At 100 and 200 sat/vB it is 15,520 and 30,720 sat: **more than the old cap**, for payments the old rule refused. Above 326.8 sat/vB (the floor's miss) a payment of any size up to 330 + 152 × L can be taken.
-- **Backed, (c), with a balance of 100,000:** at most 480 to 8,460 sat at 10 to 200 sat/vB, the burn of the claims it wins aside.
-- **Covered (B2):** nothing below 326.8 sat/vB. Above it, the floor's miss, as a p_min payment.
-- **Trimmed:** one payment below 2,220 at any rate, as Lightning's dust.
+- **Coinless:** one payment of at most the column's size, and at most B − 1 (2.5), plus the send cap. Below 63.6 sat/vB that is within today's 10,000-sat cap. At 100 and 200 sat/vB it is 15,520 and 30,720 sat: **more than the old cap**, for payments the old rule refused.
+- **Backed (default):** 1,210 to 21,160 sat at 10 to 200 sat/vB; the balance spent on claims it wins is at most the payment (3.2).
+- **Trimmed:** one payment below 2,220 at any rate, inside the dust budget, as Lightning's dust.
 
-**For the host:**
-- **Closing just to steal loses money** when its commitment confirms in the stretch: 380 × L against a gain below 330 + 152 × L [#356 1.3 (a)].
-- **A host that confirms just before a stretch, or is closing anyway, pays little or nothing extra.** That is why the take per incident, one payment, is the bound, not the host's cost [#356 1.3 (b), (c)].
-- **Under B2,** its residual is the miner-member's F + 330 per seat and factory, and the B2 part on honest closes in a stretch (last column).
+**For the host:** closing just to steal loses money when its commitment confirms in the stretch (380 × L against a gain below 330 + 152 × L) [#356 1.3 (a)]; a host that is closing anyway pays little extra, which is why the take per incident, one payment, is the bound [#356 1.3 (b), (c)].
 
-### 5.2 The residuals, in the wording rule's terms
+### 7.2 The residuals, in the wording rule's terms
 
-| Residual | Economic floor | Capped | Disclosed |
+| Residual | Kind | Capped | Disclosed |
 |---|---|---|---|
-| A released payment below its protection level | Yes: lost only if the host closes into a stretch above its claim's top rate for D/2 blocks | **One payment per channel per incident** (C2); < P_prot | Join screen (2.6), activity, `payment_at_risk` |
-| The outgoing unprotected budget U_out | Yes | `UNPROTECTED_MAX` | As today (`channel.md` 1.2) |
-| The floor's miss (#355 5.2) | Yes: a stretch beyond the floor's margin | One payment per channel per incident | Join screen detail ("X can rise if fees rise") |
-| The burn the host chooses (#310 4.3) | Yes: to miners, never to the host | p − 330, plus X when backed | Backing consent echoes the cap |
-| The host's B2 residual | Yes, on the host | F + 330 per seat and factory | The host's terms |
-| Time (a withheld payment and the balance until E) | — (liveness, not money) | E plus the end-date hold | `payment_unsettled` |
+| A released payment below its protection level | Economic floor: lost only if the host closes into a stretch above its claim's top rate for D/2 blocks | **One payment per channel per incident** (C2); < B (49,999 under D-norefuse-14 (b); p_min − 1 under (a)) | Join screen (2.7), activity, `payment_at_risk` |
+| A payment released without towers (D-norefuse-4 (c)) | **Device-dependent**: lost if the host closes and the phone is offline for D blocks, in any market | One per channel; < 50,000 | `towers_down`, its activity entry, `payment_at_risk` |
+| The send cap (D_trim + U_unecon) | Economic floor | `UNPROTECTED_MAX` | As today (`channel.md` 1.2) |
+| The floor's miss (#355 5.2) | Economic floor: a stretch beyond the floor's margin | One payment per channel per incident | Join screen detail ("X can rise if fees rise") |
+| The burn the host chooses (#310 4.3) | To miners, never to the host | p − 330, plus at most X ≤ p when backed (3.2) | The backing consent |
+| A rule-breaking broadcaster spending backed rungs | Economic floor on the member's balance | X ≤ p per incident (default), off host-run towers (G-5) | The backing consent |
+| Time (a withheld payment, the stalled channel, the balance until E) | Liveness, not money | E plus the end-date hold | `payment_unsettled`, the stalled-channel line (4.2) |
 
-### 5.3 The hostile suite (hostile-first: cases before the change, red until it lands)
+### 7.3 The hostile suite (hostile-first: cases before the change, red until it lands)
 
 The cases go into `THREAT-MODEL-2.md` 5 (#358) as `expected-red` with their switches, before any code change. The PR that removes a refusal flips them in the same PR. **HH-17 is new**; no branch uses the number (checked on main and every open branch on 2026-12-21).
 
 **Changed in HH-12** (#358):
-- The row "10,000 with 5,000 already unprotected → refused at release" becomes **"10,000 while another 5,000-sat payment is released and unsettled → the second waits (C2); the first settles; then the second is released and its outcome is the matrix's 10,000 row"**. With the host withholding the first: the second is failed back at h − A, its secret never leaves, and the member's balance is unchanged to the sat.
+- The row "10,000 with 5,000 already unprotected → refused at release" becomes **"10,000 while another 5,000-sat payment is released and unsettled → the second waits (C2); the first settles; then the second is released and its outcome is the matrix's 10,000 row"**. With the host withholding the first: the channel is marked stalled after the grace; the second is failed back then, its secret never leaves, and the member's balance is unchanged to the sat.
 - The row "2,220, 20 sat/vB for all of D: lost …, which its journal counted in the unprotected budget at release (sum within 10,000)" keeps its outcome. Its assertion becomes "counted in E_rel at release; E_ch ≤ `UNPROTECTED_MAX` + 2,219".
-- **New row:** a coinless 30,000-sat payment, a stretch of 200 sat/vB for all of D: **accepted and released** (fails today: refused at commit by L6, R7), then lost exactly 30,000. That is the stated residual: recorded with the stretch, `payment_at_risk` raised once, never a silent pass.
+- **New row:** a coinless 30,000-sat payment, a stretch of 200 sat/vB for all of D: **accepted and released** (fails today: refused at commit by L6, R7), then lost exactly 30,000: the stated residual, recorded with the stretch, `payment_at_risk` raised once, never a silent pass.
 
-**Changed in HH-12m:** "a ninth release that would pass the cap is refused (C2)" becomes "a second payment on one of the eight channels is committed and **waits**: released once the first settles; failed back at h − A only on a channel whose host withholds".
+**Changed in HH-12m:** "a ninth release that would pass the cap is refused (C2)" becomes "a second payment on one of the eight channels is committed and **waits**: released once the first settles; on a channel whose host withholds, failed back when the channel is marked stalled (4.2)".
 
-**Changed in HH-13e:** "a release of a payment below the floor is refused" becomes "with fewer than two answering servers, p_min is 150,000, the payment is released, counted in E_rel and shown".
+**Changed in HH-13e:** "a release of a payment below the floor is refused" becomes "with fewer than two answering servers, p_min is max(last, 150,000, row); a payment below B_cap is released and counted in E_rel; one from 50,000 up is handled as D-norefuse-14's band".
 
-**HH-17, no refusals** (new; before balances for 17a, 17b, 17e and 17f; with balances for 17c; with B2 for 17d). Switches: P6q (withhold), the fee-market driver, P6u (tower never acknowledges), and a new host switch **P6y `--test-offer-burst N`**: the host offers N payments at once.
-- **HH-17a, the newcomer's sizes.** A coinless member, balance 0, no fee history, channel 1,000,000. The host offers, one by one: 1,000 (trimmed), 2,219, 2,220, 10,001, 30,000, 49,999, 50,000, 149,999 and 150,000 sat (445,438 in all, within L2).
-  - Assert: every one is committed and released; zero `update_refused`, zero fail-backs by the member; each released only after the previous settles. E_rel at each release is the payment's amount below 150,000 (no history) and 0 from 150,000. The final balance equals the sum, to the sat.
+**HH-17, no refusals** (new; before balances for 17a, 17b, 17e, 17f, 17g, 17h; with balances for 17c). Switches: P6q (withhold), the fee-market driver, P6u (tower never acknowledges), and a new host switch **P6y `--test-offer-burst N`**: the host offers N payments at once.
+- **HH-17a, the newcomer's sizes.** A coinless member, balance 0, no fee history, channel 1,000,000. The host offers, one by one: 1,000 (trimmed), 2,219, 2,220, 10,001, 30,000, 49,999, 50,000, 149,999 and 150,000 sat.
+  - Assert, under D-norefuse-14 (b): 1,000 to 49,999 and 150,000 are committed and released; zero `update_refused`, zero fail-backs of those; each released only after the previous settles; E_rel at each release is the payment's amount below 50,000 and 0 at 150,000. **50,000 and 149,999 are committed, never released, and failed back within T_band (10 minutes)** with `above_protectable`, their secrets never sent. With a coin reserve of 204,891 (the no-history floor's figure), both are released and E_rel is 0. The final balance equals the sum released, to the sat.
+  - Under (a) (a switch for the owner's choice): every one is released.
   - Fails today: 10,001 and up are refused (R6 and R7, with `chanpart.c`'s closed environment).
-- **HH-17b, the withheld small payment.** As HH-12 with p = 30,000, coinless, the host withholding and closing into 200 sat/vB for all of D.
-  - Assert: lost exactly 30,000; every later payment on that channel failed back at its h − A with no secret released; `payment_at_risk` raised once; E_ch never above 10,000 + 30,000.
-  - With a stretch of 150 sat/vB (below 30,000's top rate, 195.2): claimed by the first rung above 150; the member receives exactly p + 330 less that rung's fee.
-- **HH-17c, backing to the floor** (balances; #347 4.3 item 8's regtests). Five payments of 20,000; the host withholds the fifth and closes into 300 sat/vB for 72 blocks.
-  - Assert: the backed rung (326.8 sat/vB) confirms; the member's total is exactly balance + p − fee, with fee ≤ 68,624; `to_remote` is never selected by the wallet meanwhile.
-  - With backing off (mutant `nr-backing-off`): the payment is lost whole.
-  - Against a revoked n: the penalty wins and no backed rung is broadcast.
-- **HH-17d, B2 for the first sat** (with B2). A newcomer's first payment of 2,220, covered; the host closes into 300 sat/vB.
-  - Assert: the member receives exactly today's plain-rung amount at the confirming rate (660 at the top); the host's refund is F − a_j to the sat.
-  - With all slots in use: a second payment is accepted uncovered and counted (fails today under #356's "or refused").
-  - The miner-member residual is HH-14c's (#358), unchanged.
-- **HH-17e, an honest burst.** P6y with N = 4 (the L3 limit) at 1 s intervals, an honest host.
-  - Assert: all four released and settled; the last within 4 × τ_max + 5 s of its arrival, with τ_max the release time measured in the run; no fail-back; no fifth offered (L3).
-  - With N = 5: the host fails the fifth upstream before offering it (capacity, R4), never the member.
-- **HH-17f, towers down** (D-norefuse-4). P6u on both towers.
-  - Assert: a 20,000-sat payment (below p_min) waits until the release deadline, then is released and counted in E_rel.
-  - A 60,000-sat payment waits and is failed back at h − A, its secret never sent.
-  - With a declared always-on watcher, both are released at once.
-- **HH-17g, no copy yet** (NR-5). A newcomer whose tower has not acknowledged the opening state receives 20,000.
-  - Assert: committed at once (fails today: `WHY_COPY`); released only after the copy's acknowledgement; failed back at h − A if none comes.
+- **HH-17b, the withheld small payment and the stall.** As HH-12 with p = 30,000, coinless, the host withholding and closing into 200 sat/vB for all of D.
+  - Assert: lost exactly 30,000; `payment_at_risk` raised once; E_ch never above 10,000 + 30,000. Two payments committed before the stall: failed back **at the drop's grace** (3 blocks, 30 minutes, a failed reestablish), not at h − A; no invoice or route hint for that channel issued after it; the stalled line shown.
+  - With a stretch of 150 sat/vB (below 30,000's top rate, 195.2): claimed by the lowest rung that clears 150; the member receives exactly p + 330 less that rung's fee.
+- **HH-17c, backing and its guard** (balances; #347 4.3 item 8's regtests). Five payments of 20,000, default k = 1.
+  - **Stretch:** the host withholds the fifth and closes into 150 sat/vB (between the coinless top 129.4 and the backed top 188.9) for 72 blocks. Assert: no backed rung before the coinless top has failed 2 blocks; the backed rung that confirms is the lowest at or above 150; the balance spent is at most 20,000 and the total fee at most 39,670; `to_remote` is never selected by the wallet meanwhile.
+  - **Late wake, calm market** (review B H-1): the host closes at 2 sat/vB; no tower; the phone wakes at block 40. Assert: it broadcasts the lowest coinless rung that clears; **the balance spent is 0, to the sat**. Fails today's "highest matured" rule.
+  - **Stale tower against a revoked n:** one tower missed the revocation, the other holds it; the host publishes the revoked n at 2 sat/vB, and again at 150. Assert: the penalty wins; no backed rung is broadcast; the member's total equals the penalty outcome, to the sat.
+  - **Host-run tower:** holds only coinless rungs (G-5).
+  - With backing off: the 150-sat/vB stretch takes the payment whole.
+- **HH-17e, an honest burst.** P6y with N = 4 (the L3 limit), an honest host.
+  - Assert: all four released and settled; **the fourth settled within 10 s of its arrival on clearnet and within 30 s over Tor** (absolute; τ recorded for D-norefuse-12); no fail-back.
+  - With N = 5 at once: the host fails the fifth upstream before offering it (capacity, R4), never the member.
+- **HH-17f, towers down** (D-norefuse-4, recommended option). P6u on both towers.
+  - Assert: a 20,000-sat payment waits **T_tw = 10 minutes**, then is released, counted in E_rel and flagged device-dependent, with `towers_down`. A 60,000-sat payment is failed back at T_tw, its secret never sent.
+  - **Burst variant** (review B M-2): P6y with four payments of 20,000 while both towers are down: all four released one at a time from T_tw, the last within T_tw + 30 s; none failed back.
+  - With the balance above `UNPROTECTED_MAX` and no other copy: L9 holds the release; failed back at T_tw (option (b)'s part).
+  - With a declared always-on watcher: both released at once.
+- **HH-17g, no copy** (NR-5). (i) A newcomer whose tower has not acknowledged the opening state receives 20,000: committed at once (fails today: `WHY_COPY`); released after the copy's acknowledgement; if none comes, as HH-17f. (ii) No copy configured: refused at commit above `UNPROTECTED_MAX`, and the invoice room capped, as today (kept).
+- **HH-17h, an outside coin.** An online member with a wallet coin; the host withholds 20,000 and closes into 300 sat/vB. Assert: the member's child on the rung in the mempool confirms with it; the member receives p + c − the package fee, to the sat; a tower's later rung does not replace the package. Offline variant with a pre-signed reserve of 66,734: the coin rung confirms; E_rel was 0 at release.
+- **HH-17i, two channels with one host.** One payment of 20,000 released on each; the host withholds both and closes both into 200 sat/vB. Assert: at most one payment lost per channel (40,000 in all); the screens say "per channel". A long-held outgoing payment of 5,000 on a third channel does not stall that channel's releases (D-norefuse-17).
 - **Both directions** (mutants, each killed by the case named):
   - `nr-budget-refuse` (L6's refusal restored for incoming) fails HH-17a;
   - `nr-c2-off` (two releases at once) fails HH-17b's E_ch assertion;
-  - `nr-l5-refuse` fails HH-17g;
-  - `nr-erel-zero` (E_rel not counted) fails HH-17b's alert assertion.
+  - `nr-l5-refuse` fails HH-17g (i);
+  - `nr-erel-zero` (E_rel not counted) fails HH-17b's alert assertion;
+  - `nr-highest-rung` (round 0's broadcast rule) fails HH-17c's late wake;
+  - `nr-k4-default` (k = 4 without the opt-in) fails HH-17c's spent bound;
+  - `nr-stall-hold` (held payments failed back at h − A, not at the grace) fails HH-17b;
+  - `nr-band-release` (the band released uncovered under (b)) fails HH-17a;
+  - `nr-trim-overflow` (a trimmed incoming payment released past the dust budget) fails SIM-CH-15 (8.2).
 
 ---
 
-## 6. Exact spec changes proposed
+## 8. Exact spec changes proposed
 
-Diff-style, for the spec pass that adopts #310 (no spec text changes in this PR). `-` is removed text, `+` added.
+Diff-style, for the spec pass that adopts #310 (no spec text changes in this PR). `-` is removed text, `+` added. Where a line is long, **(phrase)** marks a diff of the phrase that changes; the rest of the line stays.
 
-### 6.1 `CLAIM-SAFETY.md` (#310)
+### 8.1 `CLAIM-SAFETY.md` (#310)
 
 Section 0, "What still depends on something", item 2:
 ```diff
 -The member counts payments below a floor p_min in `UNPROTECTED_MAX`: by default max(50,000, twice the recent level), or 150,000 without server history (4.6). Under the recommended (b′) most small payments arrive with no own route (9.6). They are held like large ones (1.5), and lost exactly in those stretches.
-+Below a floor p_min (by default max(50,000, twice the recent level), or 150,000 without server history, 4.6) a payment is still accepted and released (owner, 2026-12-21: no refusals; NO-REFUSALS.md). One release at a time (C2) means at most one such payment per channel is exposed at once; it is counted in E_rel (`channel.md` 7.3 L6), shown, and alerted. Under the recommended (b′) most small payments arrive with no own route (9.6). They are held like large ones (1.5), and lost exactly in those stretches.
++Below a floor p_min (by default max(50,000, twice the recent level), or 150,000 without server history, 4.6) a payment is still accepted and released (owner, 2026-12-21: no refusals; NO-REFUSALS.md). One release at a time (C2) means at most one such payment per channel is exposed at once, and under NO-REFUSALS.md D-norefuse-14 (b) never one of 50,000 sat or more unless backing or the coin reserve lifts it to the floor; it is counted in E_rel (`channel.md` 7.3 L6), shown, and alerted. Under the recommended (b′) most small payments arrive with no own route (9.6). They are held like large ones (1.5), and lost exactly in those stretches.
+```
+
+1.5, the own route's spike bound (line 216; review B M-3):
+```diff
+-- **Bounded by:** p < p_min, so every such payment is inside `UNPROTECTED_MAX`; and under (b′) a route is open for about one block after release (9.6), which closes before the grace ends, so for a withheld payment none is taken. Under (b) the route stays open up to about 9 blocks, about 4 of them after the grace, and this risk is real.
++- **Bounded by:** p < p_min and C2, so at most one such payment per channel, each below B (49,999 under NO-REFUSALS.md D-norefuse-14 (b); p_min − 1 under (a)); and under (b′) a route is open for about one block after release (9.6), which closes before the grace ends, so for a withheld payment none is taken. Under (b) the route stays open up to about 9 blocks, about 4 of them after the grace, and this risk is real: with the 10,000 cap gone, one spike of 0.45 BTC at R = 5 pays from about 900 victims of 49,999 sat (under (a), from about 159 victims of 283,657 at the worst p_min), against 4,500 before.
+```
+(and in line 214, **(phrase)** `-or 4,500 of 10,000 sat.` `+or, with the 10,000 cap gone (NO-REFUSALS.md), never fewer than 900 under D-norefuse-14 (b).`)
+
+1.5, the coinless loss (line 221) **(phrase)**:
+```diff
+-The payment is already counted in `UNPROTECTED_MAX`.
++The payment is counted in E_rel (`channel.md` L6) and disclosed; one per channel at a time (C2).
+```
+
+4.4, the list of what stays depending on the market (line 386):
+```diff
+-- trimmed payments, as in Lightning (`UNPROTECTED_MAX`).
++- trimmed payments, as in Lightning (the dust budget, D_trim ≤ `UNPROTECTED_MAX`).
 ```
 
 4.5, row C1:
 ```diff
 -| **C1. A small-payment floor** p_min (9.1 item 5); below it a payment counts toward `UNPROTECTED_MAX` (L6) | Beyond the budget: in 2024–2026, payments below about 1,400 sat … | **Yes** |
-+| **C1. A small-payment floor** p_min (9.1 item 5): the line the join screen discloses and backing aims at. Below it a released payment is counted in E_rel (L6) | Nothing (owner, 2026-12-21) | **Yes, as disclosure** |
++| **C1. A small-payment floor** p_min (9.1 item 5): the line the join screen discloses and backing aims at. Below it a released payment is counted in E_rel (L6) | Under NO-REFUSALS.md D-norefuse-14 (b), an unbacked payment from 50,000 up to p_min, failed back within minutes; otherwise nothing (owner, 2026-12-21) | **Yes, as disclosure** |
 ```
 
 4.5, row C3:
 ```diff
 -| **C3. A no-tower cap.** Without acknowledgements from two counting towers, release only within `UNPROTECTED_MAX` | Larger payments for a member with no tower, unless its watcher is always on (a desktop) | **Yes** |
-+| **C3. No towers: wait.** Without acknowledgements from two counting towers the release waits; at the release deadline a payment below p_min is released and counted in E_rel, one at or above p_min is failed back (D-norefuse-4) | Payments at or above p_min, only when no two towers answer before h − A, unless the watcher is always on | **Yes** |
++| **C3. Towers down.** Without acknowledgements from two counting towers, wait T_tw (10 minutes); then release one at a time each payment below 50,000 that L9 allows, counted in E_rel as device-dependent, and fail back the others (NO-REFUSALS.md 4.3, D-norefuse-4) | Payments of 50,000 or more, and those L9 holds, while both towers are down for 10 minutes, unless the watcher is always on | **Yes** |
 ```
 
-6.1 step 2, the release conditions:
+4.5, "Spreading" row:
 ```diff
+-| Spreading (one release at a time, MPP counted by hash) | Parallel releases | Kept |
++| Spreading (one release at a time per channel; a payment hash split over channels released as one release, its below-level parts counted together, NO-REFUSALS.md 2.4) | Parallel releases | Kept |
+```
+
+4.6, reading (line 430):
+```diff
+-- "Unprotected" means counted toward `UNPROTECTED_MAX`, so the member receives it only within that budget.
++- "Unprotected" means counted in E_rel when released: received, shown, and at stake if the host waits for a stretch (NO-REFUSALS.md 2.4).
+```
+
+5.1, the broadcast rule (line 448, review B H-1):
+```diff
+-So the tower, or watcher, broadcasts the **highest rung that has matured**, and when a node refuses one (too low a fee, or not a valid replacement), it waits and tries the next matured rung.
++So **below the relay floor** the tower, or watcher, skips to the first matured rung a node accepts. **Above it**, it broadcasts the **lowest matured rung whose rate is at or above its clearing estimate**, never a rung above the market; backed or coin rungs only after the coinless top has failed for 2 blocks (NO-REFUSALS.md 3.2, G-1 to G-6).
+```
+and the last bullet of 5.1 **(phrase)**: `-broadcasting each next rung as it matures, while the previous one is unconfirmed` `+broadcasting the next rung, one at a time, only when the previous one has not confirmed for a block and the estimate is above it (G-1)`.
+
+6.1 step 2, the release conditions (review A M6, D-norefuse-17):
+```diff
+-   - **the channel is quiet**: nothing pending in either direction, every earlier commitment of both sides revoked; by waiting, or by BOLT 2's quiescence (`stfu`);
++   - **the channel is quiet**: no update in flight in either direction, every earlier commitment of both sides revoked; by waiting, or by BOLT 2's quiescence (`stfu`). Payments already irrevocably committed may be pending, outgoing ones included;
 -   - p ≥ p_min, or p fits in L6;
-+   - (no condition on p: below its protection level the payment is counted in E_rel, `channel.md` L6);
++   - (no condition on p's size below p_min, except NO-REFUSALS.md D-norefuse-14 (b)'s band; below its protection level the payment is counted in E_rel, `channel.md` L6); a trimmed payment only while the dust budget allows it (L6);
 ```
 
 6.1 step 4, last bullet:
 ```diff
--   - If two acknowledgements do not arrive, nothing has leaked. The member does not release, retries until the **release deadline**, and then fails the payment back.
-+   - If two acknowledgements do not arrive, nothing has leaked. The member does not release and retries until the **release deadline**. There, a payment below p_min is released without them and counted in E_rel; one at or above p_min is failed back (D-norefuse-4).
+-   - If two acknowledgements do not arrive, nothing has leaked. The member does not release, retries until the **release deadline**, and then fails the payment back. Fail closed, at no cost: this is the check revcsb R-M1 asked for, made free by the seal.
++   - If two acknowledgements do not arrive, nothing has leaked. The member does not release and retries for T_tw (10 minutes); then the towers-down rule applies (C3, NO-REFUSALS.md 4.3). Nothing is released before that: the check revcsb R-M1 asked for, made free by the seal.
+```
+
+6.1 step 5, third bullet (line 520):
+```diff
+-   - If one seal acknowledgement is missing (a tower died between its blob and its seal), send the fulfil anyway, since nothing is gained by holding a secret that may have leaked. The payment counts toward `UNPROTECTED_MAX` until a second counting tower holds both blob and seal. The member retries at every wake, or gives blob and seal to a third tower. If the budget is full, this is an accepted, counted overrun, shown to the person, not a refusal (revcsb R-M1).
++   - If one seal acknowledgement is missing (a tower died between its blob and its seal), send the fulfil anyway, since nothing is gained by holding a secret that may have leaked. The payment counts in E_rel, flagged device-dependent, until a second counting tower holds both blob and seal. The member retries at every wake, or gives blob and seal to a third tower. Shown to the person, never a refusal (revcsb R-M1).
+```
+
+6.1 step 7:
+```diff
+-7. **Settle** as BOLT 2: the host's revocation of n. The claim blob for n is then harmless: against a revoked n the penalty blob takes everything anyway. The member may replace it with that penalty blob.
++7. **Settle** as BOLT 2: the host's revocation of n. The member MUST replace the claim blob for n with n's penalty blob at every tower holding it, before or with the claim blob for n + 1; a tower holding n's revocation never broadcasts rungs for n (NO-REFUSALS.md G-4).
 ```
 
 6.5, the rule:
 ```diff
 -- **The rule.** With fewer than two counting acknowledgements the member releases only within `UNPROTECTED_MAX` (C3), unless the person has declared an always-on watcher.
-+- **The rule.** With fewer than two counting acknowledgements the member waits until the release deadline, then releases a payment below p_min (counted in E_rel) and fails back one at or above it (C3), unless the person has declared an always-on watcher.
++- **The rule.** With fewer than two counting acknowledgements the member waits T_tw (10 minutes); then it releases one at a time each payment below 50,000 that L9 allows, counted in E_rel as device-dependent, and fails back the others (C3), unless the person has declared an always-on watcher.
+```
+and 6.5 "What must happen" **(phrase)**: `-It then broadcasts the highest rung that has matured.` `+It then broadcasts the lowest matured rung that clears (5.1, G-1).`
+
+8, the table row for `channel.md` (line 564):
+```diff
+-| `channel.md` 5.1, 7.3, 11.1 | The host's HTLC-timeout input nSequence D. New release checks: L11, the claim blob acknowledged by two counting towers, or C3; L12, p ≥ p_min, or L6. L7 replaced. 11.1: the claim blob at release |
++| `channel.md` 5.1, 7.3, 11.1 | The host's HTLC-timeout input nSequence D. New release checks: L11, the claim blob acknowledged by two counting towers, or C3; L12, below the protection level E_rel (never refused). L6 split (dust budget, send cap, E_rel); L7 replaced. 11.1: the claim blob at release |
+```
+
+8, the protection table (line 623) **(phrase)**:
+```diff
+-| below p_min: `UNPROTECTED_MAX`; a burn up to p − 330 …
++| below the protection level: one payment per channel at a time (E_rel, below B, NO-REFUSALS.md 2.5); a burn up to p − 330 …
 ```
 
 9.1 item 5, last bullet:
 ```diff
 -   - A payment below p_min is not refused: it counts toward L6's `UNPROTECTED_MAX`.
-+   - A payment below p_min is never refused or failed back for its size: when released it is E_rel (L6), shown, and alerted (NO-REFUSALS.md 2.4, 2.7). Backing aims at p_min's top rate (X_target, NO-REFUSALS.md 3.1).
++   - A payment below p_min is never refused or failed back for its size, except NO-REFUSALS.md D-norefuse-14 (b)'s band: when released it is E_rel (L6), shown, and alerted (NO-REFUSALS.md 2.4, 2.8). Backing aims at p_min's top rate (X_target), within the person's cap (NO-REFUSALS.md 3.1).
 ```
 
 9.1 item 6:
 ```diff
 -   The estimate is the **maximum** over at least two such servers, and over the last 6 blocks the wallet has seen. If any of these is unknown, the estimate is unknown, and the member does not release (fail closed).
-+   The estimate is the **maximum** over at least two such servers, and over the last 6 blocks the wallet has seen. If any of these is unknown, the estimate is unknown: p_min is then 150,000 (4.6), the own route is closed, and the release goes ahead (D-norefuse-8).
++   The estimate is the **maximum** over at least two such servers, and over the last 6 blocks the wallet has seen. If any of these is unknown, the estimate is unknown: p_min is then max(the last p_min, 150,000, the row) (4.6; #355 3.3), the own route is closed, and the release goes ahead (D-norefuse-8).
 ```
 
-9.3: CS-16, CS-17 and CS-19 change expectation:
+9.1 item 9 (line 685) **(phrase)**:
 ```diff
+-`UNPROTECTED_MAX` stays for trimmed payments, payments below p_min, releases without towers, and backups (L5).
++`UNPROTECTED_MAX` stays as the dust budget and send cap (L6) and for backups (L5); payments below p_min and releases without towers are E_rel (NO-REFUSALS.md 2.4).
+```
+
+9.3: CS-14 (line 714), CS-16, CS-17, CS-19, CS-24 (line 727):
+```diff
+-   - A ninth release while the first is unsettled is refused (C2).
++   - A ninth payment while the first is unsettled is committed and waits (C2); it is released once the first settles.
 -6. **CS-16, no towers.** With one counting acknowledgement, a release above `UNPROTECTED_MAX` is refused (simulator).
 -7. **CS-17, the estimate fails closed.** With one server down or run by the host, release is refused (unit).
 -9. **CS-19, small payments.** A payment below p_min counts toward L6 and is refused when L6 is full (simulator).
-+6. **CS-16, no towers.** With one counting acknowledgement, the release waits; at h − A a payment below p_min is released and counted in E_rel, one at or above p_min is failed back (simulator; HH-17f).
-+7. **CS-17, the estimate unknown.** With one server down or run by the host, p_min is 150,000 and the release goes ahead (unit; HH-13e).
-+9. **CS-19, small payments.** A payment below p_min is accepted and released whatever E_rel held before; a second waits until the first settles (simulator; HH-17a).
++6. **CS-16, no towers.** With one counting acknowledgement, the release waits 10 minutes; then a payment below 50,000 that L9 allows is released and counted in E_rel as device-dependent, a larger one is failed back (simulator; HH-17f).
++7. **CS-17, the estimate unknown.** With one server down or run by the host, p_min is max(last, 150,000, row) and the release goes ahead (unit; HH-13e).
++9. **CS-19, small payments.** A payment below p_min (and below 50,000) is accepted and released whatever E_rel held on other channels; a second on the same channel waits until the first settles (simulator; HH-17a).
+-14. **CS-24, the seal** (revcsb R-M1): … with one down after its blob acknowledgement, the payment counts in `UNPROTECTED_MAX` until a second tower holds the seal.
++14. **CS-24, the seal** (revcsb R-M1): … with one down after its blob acknowledgement, the payment counts in E_rel, flagged device-dependent, until a second tower holds the seal.
+```
+
+9.6 (lines 760, 767) and 10 (line 842), **(phrases)**:
+```diff
+-Below p_min it counts in `UNPROTECTED_MAX` as before.
++Below p_min it is E_rel when released (NO-REFUSALS.md 2.4).
+-All of it is inside `UNPROTECTED_MAX`, which already counts these payments.
++Each is E_rel when released: one per channel at a time, below B (NO-REFUSALS.md 2.5).
+-and counts in `UNPROTECTED_MAX` (fails today: refused)
++and is counted in E_rel (fails today: refused)
+```
+
+Decisions D-claimsafe-5, -7, -14, -17, -18, -24 (lines 916, 918, 925, 929, 930, 935), **(phrases)**:
+```diff
+-lost in the 4.2 stretches within UNPROTECTED_MAX            (D-claimsafe-5)
++lost in the 4.2 stretches, one per channel at a time (E_rel, NO-REFUSALS.md)
+-keep UNPROTECTED_MAX for trimmed, below-p_min and no-tower payments and backups   (D-claimsafe-7)
++keep UNPROTECTED_MAX as the dust budget and send cap and for backups; below-p_min and no-tower payments are E_rel (NO-REFUSALS.md)
+-below p_min the payment counts in UNPROTECTED_MAX; C3 for fewer than two tower acknowledgements   (D-claimsafe-14)
++below p_min the payment is E_rel when released, bounded by D-norefuse-14; C3 as NO-REFUSALS.md 4.3
+-a held small payment is lost only in a natural stretch the host waits for, within UNPROTECTED_MAX   (D-claimsafe-17)
++a held small payment is lost only in a natural stretch the host waits for, one per channel at a time (E_rel)
+-a missing seal acknowledgement is an accepted, counted overrun of UNPROTECTED_MAX   (D-claimsafe-18)
++a missing seal acknowledgement leaves the payment in E_rel, device-dependent, until a second tower holds the seal
+-and every such payment is inside UNPROTECTED_MAX   (D-claimsafe-24)
++and every such payment is E_rel, one per channel at a time, below B
 ```
 
 Section 11, "Still depends on something", item 2:
 ```diff
 -2. **On the market, for small payments only.** Below the floor p_min, a host that waits for a natural fee stretch can keep the payment. These count in `UNPROTECTED_MAX`, as trimmed payments do.
-+2. **On the market, for small payments only.** Below the floor p_min, a host that waits for a natural fee stretch can keep the payment: an economic floor, capped at one payment per channel at a time (C2), disclosed at join. Balance backing (default on) and the host's allowance B2 (a host term) raise that payment to p_min's protection.
++2. **On the market, for small payments only.** Below the floor p_min, a host that waits for a natural fee stretch can keep the payment: an economic floor, capped at one payment per channel at a time (C2) and below B (NO-REFUSALS.md 2.5), disclosed at join. Balance backing (on by default, at most the payment) and the coin reserve (opt-in) raise that payment toward p_min's protection.
 ```
 
-### 6.2 `spec/channel.md`
+### 8.2 `spec/channel.md`
+
+2.x, the member's reserve (line 135): unchanged (it concerns the balance before a copy, L5, kept).
 
 1.2, the term:
 ```diff
 -| `UNPROTECTED_MAX` | 1% of the channel, at most 10,000 sat (`exit.md` 5.8, 7.6, CH-20) |
-+| `UNPROTECTED_MAX` | 1% of the channel, at most 10,000 sat (`exit.md` 5.8, 7.6, CH-20): the cap on the member's own unprotected sends (U_out, L6) and on its balance before any counting copy (L5, L9). It never refuses an incoming payment |
-+| E_rel | The released, unsettled incoming payment, when below its protection level (trimmed, top rate below p_min's, or released without two counting towers): at most one per channel (C2). Counted and shown, never refused (L6) |
++| `UNPROTECTED_MAX` | 1% of the channel, at most 10,000 sat (`exit.md` 5.8, 7.6, CH-20): the dust budget and the send cap (L6) and the balance before any counting copy (L5, L9). It never refuses an incoming payment at commit |
++| E_rel | The released, unsettled untrimmed incoming payment below its protection level (top rate below p_min's, or released without two counting towers): at most one per channel (C2), below B (NO-REFUSALS.md 2.5). Counted and shown, never refused at commit (L6) |
 ```
 
 7.3, L5:
 ```diff
 -| L5 | Until a counting copy has acknowledged a write for this channel, balance + pending incoming ≤ `UNPROTECTED_MAX` | CH-20 (a) | **Refuse** at commit (CH-20 (a): the wallet "refuses"); at release as L2 (revcha L-2, 2026-12-08) |
-+| L5 | Until a counting copy has acknowledged a write for this channel, balance after the release ≤ `UNPROTECTED_MAX` | CH-20 (a) | **Wait** at release (L9); fail back at the release deadline. Never refused at commit: an unreleased payment is not balance (NO-REFUSALS.md 2.5) |
++| L5 | Until a counting copy has acknowledged a write for this channel: with a copy configured, balance after the release ≤ `UNPROTECTED_MAX`; with none configured, balance + pending incoming ≤ `UNPROTECTED_MAX` | CH-20 (a) | Copy configured: **wait** at release (L9), then the towers-down rule (NO-REFUSALS.md 4.3). None configured: **refuse** at commit, as before (NO-REFUSALS.md 2.6) |
 ```
 
 7.3, L6:
 ```diff
 -| L6 | **One budget for unprotected value**, on each commitment: (a) trimmed pending payments, incoming and outgoing, (b) untrimmed pending payments below `htlc_safe`, and (c) L7's payments, together ≤ `UNPROTECTED_MAX`. The member also MUST NOT send an `update_add_htlc` that would exceed it | CH-25 (iv); BOLT's dust exposure | Refuse |
-+| L6 | **Unprotected value, two figures.** U_out: the member's trimmed outgoing pending payments and its untrimmed outgoing ones below `htlc_safe`, ≤ `UNPROTECTED_MAX`; the member MUST NOT send an `update_add_htlc` that would exceed it. E_rel: the released, unsettled incoming payment below its protection level (1.2). E_ch = U_out + E_rel is shown to the person | CH-25 (iv); BOLT 2's dust exposure (trimmed only) | **Outgoing: not sent. Incoming: never refused; counted** |
++| L6 | **Unprotected value, three figures.** D_trim, the dust budget (trimmed only, as BOLT 2): trimmed outgoing pending payments and the released trimmed incoming one. U_unecon: untrimmed outgoing pending payments below `htlc_safe`. D_trim + U_unecon ≤ `UNPROTECTED_MAX`: the member MUST NOT send an `update_add_htlc` that would exceed it, and releases a trimmed incoming payment only while it would not. E_rel (1.2). E_ch = D_trim + U_unecon + E_rel is shown to the person | CH-25 (iv); BOLT 2's dust exposure (trimmed only) | **Outgoing: not sent. Incoming: committed; a trimmed one's release waits; E_rel counted, never refused** |
 ```
 
 7.3, L7:
@@ -462,56 +772,123 @@ Section 11, "Still depends on something", item 2:
 
 New rows (from #310, as amended here):
 ```diff
-+| L11 | Before release: the claim blob and seal acknowledged by two counting towers | CLAIM-SAFETY 6.1 | Wait; at the release deadline, release below p_min (E_rel) or fail back at or above it (D-norefuse-4) |
-+| L12 | p ≥ p_min (or backed or covered to p_min's top rate): protected; otherwise E_rel | CLAIM-SAFETY 9.1 item 5 | Counted; never refused |
++| L11 | Before release: the claim blob and seal acknowledged by two counting towers | CLAIM-SAFETY 6.1 | Wait T_tw; then the towers-down rule (NO-REFUSALS.md 4.3) |
++| L12 | Below the protection level: E_rel. Under NO-REFUSALS.md D-norefuse-14 (b), an unbacked payment from 50,000 up to its protection level is released only when backing or the coin reserve lifts it, else failed back within 10 minutes | CLAIM-SAFETY 9.1 item 5 | Counted; the band as stated |
 ```
 
-4.6, trimming, the fourth bullet and the ladder-profile bullet:
+4.6, trimming:
 ```diff
 -Between `htlc_min` and `htlc_safe` it is untrimmed but unprotected, and counts toward the budget of 7.3 L6.
-+Between `htlc_min` and `htlc_safe` it is untrimmed but unprotected: an outgoing one counts in U_out (7.3 L6); an incoming one, once released, is E_rel.
++Between `htlc_min` and `htlc_safe` it is untrimmed but unprotected: an outgoing one counts in U_unecon (7.3 L6); an incoming one, once released, is E_rel.
 -A payment below it is trimmed and counts toward L6 (a);
-+A payment below it is trimmed: outgoing, it counts in U_out; incoming, it is accepted, and once released it is E_rel (at most one, C2);
++A payment below it is trimmed and counts in the dust budget D_trim (L6): outgoing while pending; incoming once released (at most one, C2), its release waiting while the budget lacks room;
 ```
 
 15, D9:
 ```diff
 -| D9 | BOLT 3 trimming | Payments trimmed below `htlc_min` …, with shorter ladders for small payments and one `UNPROTECTED_MAX` budget for what no output enforces | …
-+| D9 | BOLT 3 trimming; BOLT 2's dust exposure | Payments trimmed below `htlc_min` …, with shorter ladders for small payments; the member's own trimmed sends capped by `UNPROTECTED_MAX` (U_out); trimmed incoming payments accepted, at most one released at a time (E_rel) | Lightning refuses trimmed HTLCs above its dust limit; an unreleased incoming payment is the payer's money, so the member need not | …
++| D9 | BOLT 3 trimming; BOLT 2's dust exposure | Payments trimmed below `htlc_min` …, with shorter ladders for small payments; a dust budget of `UNPROTECTED_MAX` counting trimmed payments only (outgoing, and the released incoming one), plus the member's uneconomic sends under the same send cap | Lightning fails a committed trimmed HTLC above its dust limit; here an incoming one is never failed for it: its release waits, and only one is released at a time | …
 ```
 
 7.3 rationale:
 ```diff
 -L6 and L7 payments the member could not claim on chain
-+L6 the member's own sends it could not claim on chain; E_rel the one released payment below its protection level, counted and disclosed, never refused (owner, 2026-12-21)
++L6 the dust budget and the member's own sends it could not claim on chain; E_rel the one released payment below its protection level, counted and disclosed, never refused at commit (owner, 2026-12-21)
 ```
 
-19, SIM-CH-15:
+19, SIM-CH-8 (line 815):
 ```diff
--| SIM-CH-15 | Payments at `htlc_min` − 1, `htlc_min`, `htlc_safe` − 1 and `htlc_safe`, with the budget L6 one sat from full | Trimmed or unprotected ones counted toward L6 and the one that overflows refused |
-+| SIM-CH-15 | Incoming payments at `htlc_min` − 1, `htlc_min`, `htlc_safe` − 1 and `htlc_safe` with U_out one sat from full; and an outgoing one that would overflow U_out | Every incoming one accepted and released in turn, each E_rel while unsettled; the outgoing one not sent |
+-| SIM-CH-8 | CH-12 / L9: a payment above `UNPROTECTED_MAX`, tower slow to acknowledge | No secret released until the acknowledgement; below the cap no wait |
++| SIM-CH-8 | CH-12 / L9: a payment that takes the balance above `UNPROTECTED_MAX`, tower slow to acknowledge | No secret released until the acknowledgement; below the cap no wait; no acknowledgement for T_tw: the towers-down rule (NO-REFUSALS.md 4.3) |
 ```
 
-### 6.3 `spec/exit.md`
+19, SIM-CH-15, the whole row (review A M2, review B M-5: only the refusal clause changes; every other assertion is kept, the revoked-state bound unchanged):
+```diff
+-| SIM-CH-15 | Payments at `htlc_min` − 1, `htlc_min`, `htlc_safe` − 1 and `htlc_safe`, with the budget L6 one sat from full | Trimmed or unprotected ones counted toward L6 and the one that overflows it refused; every rung kept leaves ≥ 330 sat; a revoked state then costs the member at most `UNPROTECTED_MAX` (`watchtower.md` WT-T25, WT-T26). Under the ladder profile the same at `htlc_min` = `htlc_safe` computed at `penalty_rate`: no payment is untrimmed but unprotected |
++| SIM-CH-15 | Payments at `htlc_min` − 1, `htlc_min`, `htlc_safe` − 1 and `htlc_safe`, outgoing and incoming, with the send cap L6 one sat from full | Trimmed or unprotected ones counted in L6; the outgoing one that overflows it not sent; the incoming ones committed, the trimmed one's release waiting until the cap has room, the others released in turn and counted in E_rel while unsettled; every rung kept leaves ≥ 330 sat; a revoked state then costs the member at most `UNPROTECTED_MAX` (`watchtower.md` WT-T25, WT-T26). Under the ladder profile the same at `htlc_min` = `htlc_safe` computed at `penalty_rate`: no payment is untrimmed but unprotected |
+```
+
+### 8.3 `spec/exit.md`
 
 CH-20 (a):
 ```diff
 -the member's wallet refuses an incoming payment, or a fee change, that would make its balance in that channel plus its pending incoming payments exceed `UNPROTECTED_MAX`
-+the member's wallet releases no incoming payment, and accepts no fee change, that would make its balance in that channel exceed `UNPROTECTED_MAX`; such a payment is committed and waits (`channel.md` L5, L9)
++with a counting copy configured, the member's wallet releases no incoming payment, and accepts no fee change, that would make its balance in that channel exceed `UNPROTECTED_MAX`, and such a payment is committed and waits (`channel.md` L5, L9; NO-REFUSALS.md 4.3); with none configured, it refuses an incoming payment, or a fee change, that would make its balance plus its pending incoming payments exceed it
 ```
 
 CH-25 (iv):
 ```diff
 -(iv) **One budget for unprotected value:** on each commitment, the sum of (a) its trimmed pending payments, incoming and outgoing, (b) its untrimmed but unprotected pending payments, and (c) P-1's coinless payments counted below, MUST stay at or below `UNPROTECTED_MAX`. The member's wallet (reader) MUST refuse an `update_add_htlc` and MUST NOT send one that would exceed it; the host (writer) MUST NOT offer one. So value no output can enforce is bounded by `UNPROTECTED_MAX` per channel, as option C promises
-+(iv) **Unprotected value:** the member's trimmed and unprotected outgoing pending payments (U_out) MUST stay at or below `UNPROTECTED_MAX`; the member MUST NOT send an `update_add_htlc` that would exceed it. Incoming payments are never refused for being trimmed, unprotected or small; one released at a time (C2) is the bound (E_rel). So value no output can enforce is bounded by `UNPROTECTED_MAX` + `htlc_min` − 1 per channel
++(iv) **Unprotected value:** on each commitment, the dust budget (trimmed outgoing pending payments and the released trimmed incoming one) plus the member's untrimmed outgoing pending payments below `htlc_safe` MUST stay at or below `UNPROTECTED_MAX`. The member MUST NOT send an `update_add_htlc` that would exceed it, and MUST NOT release a trimmed incoming payment that would; it does not refuse an incoming `update_add_htlc` for it. Incoming payments below their protection level are counted (E_rel, one released at a time per channel, `channel.md` L6). So value no output can enforce is bounded by `UNPROTECTED_MAX` per channel, as option C promises, and E_rel is disclosed beside it
 ```
 
-### 6.4 `CLAIM-FLOOR.md` (#355): the floor becomes disclosure and backing target
+5.4 and P-1 (lines 210, 304, 939, 990, 998, 1815, 193, 275), **(phrases)**:
+```diff
+-otherwise the claim counts toward `UNPROTECTED_MAX`                                          (:210)
++otherwise the claim counts as unprotected (an incoming payment: E_rel, `channel.md` L6)
+-a claim whose share cannot evict an occupant counts toward `UNPROTECTED_MAX`                  (:304)
++a claim whose share cannot evict an occupant counts as unprotected (E_rel)
+-3. a member **with no coin** keeps P-1's cap: its released-but-unremoved payments count toward `UNPROTECTED_MAX` (`channel.md` 7.3 L6, L7 (a)). The cap is permanent, not a stop-gap: a coinless member can confirm a claim only at the anchor-only rate.   (:939)
++3. a member **with no coin** has its released-but-unremoved payments below their protection level counted in E_rel (`channel.md` 7.3 L6): one per channel at a time, below B (NO-REFUSALS.md 2.5). This is permanent, not a stop-gap: a coinless member can confirm a claim only at the anchor-only rate.
+-A member's claim without such a coin counts toward `UNPROTECTED_MAX` like a coinless one (5.1 item 3), and the wallet says so. Under open point 48's default cap every released claim counts toward `UNPROTECTED_MAX` anyway.   (:990)
++A member's claim without such a coin counts as unprotected like a coinless one (5.1 item 3: E_rel), and the wallet says so. Under open point 48's default cap every released claim counts as unprotected anyway.
+-- **Respect the cap.** Above open point 48's cap a claim counts toward `UNPROTECTED_MAX`; the wallet says so.   (:998)
++- **Respect the cap.** Above open point 48's cap a claim counts as unprotected (E_rel); the wallet says so.
+-such payments are capped (`UNPROTECTED_MAX`, 1% of the channel, at most 10,000 sat) and shown as "not protected on chain". The cap is permanent for coinless members (S2-D3, S2-D15). Under option C the cap is one budget with trimmed and unprotected payment outputs (CH-25 (iv)).   (:1815)
++such payments are counted (E_rel, one per channel at a time, below B) and shown as "protected by its own value". This is permanent for coinless members (S2-D3, S2-D15). The dust budget and the send cap stay `UNPROTECTED_MAX` (CH-25 (iv)).
+-outside that range, and every coinless or locked member's claim, inside `UNPROTECTED_MAX`   (:193)
++outside that range, and every coinless or locked member's claim, counted as unprotected (E_rel)
+-under (a) the ceiling for released incoming payments falls to it   (:275)
++under (a) released incoming claims above it count as unprotected (E_rel), never refused
+```
 
-Title and section 0:
+Open point 48 (line 2167) **(phrase)**:
+```diff
+-Claims above the cap, claims below A5_min, and every coinless or locked member's claim count toward `UNPROTECTED_MAX`; today's 10,000-sat ceiling is unchanged, so under (a) a payment between that ceiling's room and A5_min is refused, the product cost of failing closed (D-cyclefix-17).
++Claims above the cap, claims below A5_min, and every coinless or locked member's claim count as unprotected (E_rel); under (a) a payment between today's 10,000-sat ceiling and A5_min is accepted and, released, counted in E_rel, one per channel at a time, below B (NO-REFUSALS.md; owner, 2026-12-21).
+```
+
+### 8.4 `spec/safety-rule.md`
+
+Option C (line 632):
+```diff
+-the wallet keeps each channel's balance plus pending incoming payments at or below `UNPROTECTED_MAX` until such a copy has acknowledged a write;
++the wallet keeps each channel's balance at or below `UNPROTECTED_MAX` until such a copy has acknowledged a write: with a copy configured it commits incoming payments and waits to release them (`exit.md` CH-20 (a)); with none configured it refuses those that would take balance plus pending incoming above it;
+```
+
+Replacement cycling, the pin (line 713):
+```diff
+-  - the keyless-anchor pin on a claim below A5_min (…): such a claim counts toward `UNPROTECTED_MAX`.
++  - the keyless-anchor pin on a claim below A5_min (…): such a claim counts as unprotected (an incoming payment: E_rel, `channel.md` L6), never refused.
+```
+
+### 8.5 `spec/watchtower.md`
+
+`no_live_tower` (line 402): unchanged in substance; one sentence added:
+```diff
++  While both counting towers fail to answer for T_tw, the wallet applies the towers-down rule (NO-REFUSALS.md 4.3) to held incoming payments; the hold of CH-20 (b) itself is kept.
+```
+
+WT-T12 (line 575):
+```diff
+-- **WT-T12 (CH-20 (a)).** With no counting copy, an incoming payment that would take balance plus pending incoming payments to `UNPROTECTED_MAX` + 1 sat is refused. The balance stays at its value before the payment, to the satoshi, and the payer's HTLC fails back with its full amount.
++- **WT-T12 (CH-20 (a)).** With no counting copy configured, an incoming payment that would take balance plus pending incoming payments to `UNPROTECTED_MAX` + 1 sat is refused. With a copy configured that has not yet acknowledged, the same payment is committed and not released until the copy acknowledges; with no acknowledgement for T_tw it is failed back (L9 holds it). In each case the balance stays at its value before the payment, to the satoshi, until a release, and a failed payment returns its full amount to the payer.
+```
+
+WT-T25 (line 591):
+```diff
+-- **WT-T25.** With trimmed and unprotected pending payments, incoming and outgoing, summing to exactly `UNPROTECTED_MAX`, one more payment of 1 sat above `htlc_min` but below `htlc_safe` is refused by the member's wallet, and a host offering it has the update refused. The host then force-closes with a revoked state: the member's loss, against its balance before, is at most `UNPROTECTED_MAX`, to the satoshi.
++- **WT-T25.** With the dust budget and the member's uneconomic sends summing to exactly `UNPROTECTED_MAX`, one more outgoing payment of 1 sat above `htlc_min` but below `htlc_safe` is not sent by the member's wallet; an incoming trimmed payment is committed and not released while the budget lacks room; an incoming one of 1 sat above `htlc_min` but below `htlc_safe` is committed and released, counted in E_rel. The host then force-closes with a revoked state: the member's loss, against its balance before, is at most `UNPROTECTED_MAX`, to the satoshi.
+```
+
+The small-payments decision (line 532) **(phrase)**: `-and coinless-uncovered payments, refused beyond it` `+for the member's sends, sends refused beyond it; incoming payments counted, never refused (NO-REFUSALS.md)`.
+
+### 8.6 `CLAIM-FLOOR.md` (#355): the floor becomes disclosure and backing target
+
+Title:
 ```diff
 -# Claim safety: the protected floor scales with D, the factory's life and the member's backing
-+# Claim safety: the protected floor scales with D, the factory's life and the member's backing (a line disclosed and aimed at, never a refusal)
++# Claim safety: the protected floor scales with D, the factory's life and the member's backing (a line disclosed and aimed at, never a refusal below 50,000)
 ```
 
 2.4:
@@ -519,56 +896,108 @@ Title and section 0:
 -- **Counted, and the budget is full: refused.** At commit the member refuses the update; at release (the floor rose, or backing was voided or no longer covered, since commit) it fails the payment back and never sends the secret.
 -
 -As #347 3.3 notes, a single payment between `UNPROTECTED_MAX` (at most 10,000 sat) and p_min is therefore always refused. That is the price of the floor, and the join screen says so (section 4).
-+- **p < p_min: accepted, and when released, E_rel** (NO-REFUSALS.md 2.4): shown and alerted, never refused or failed back. A floor that rose, or backing voided, since commit only re-counts it.
-+- **Backing target.** Backing aims at the top rate of a p_min payment: X_target(p) = ⌈210 × (p_min − 330)/152⌉ − (p − 330), within the person's cap (NO-REFUSALS.md 3.1).
++- **p < p_min: accepted, and when released, E_rel** (NO-REFUSALS.md 2.4): shown and alerted, never refused at commit. Under NO-REFUSALS.md D-norefuse-14 (b), an unbacked payment from 50,000 up to p_min is released only when backing or the coin reserve lifts it to p_min's top rate, else failed back within 10 minutes. A floor that rose, or backing voided, since commit only re-counts it.
++- **Backing target.** Backing aims at the top rate of a p_min payment: X_target(p) = ⌈210 × (p_min − 330)/152⌉ − (p − 330), within the person's cap (default k = 1; NO-REFUSALS.md 3.1).
 ```
 
-4, the join screen: the owner's line is replaced by NO-REFUSALS.md 2.6. The detail line "a single payment from N + 1 up to X sats is refused" is removed.
+4, the join screen: the owner's line is replaced by NO-REFUSALS.md 2.7. The detail line "a single payment from N + 1 up to X sats is refused" is removed (under (b) replaced by 2.7's band line).
 
 7, D-claimfloor-7: **withdrawn**. The host is not told the floor and MUST NOT fail a payment for being below any member floor (D-norefuse-9).
 
-### 6.5 `CLAIM-WAYOUT.md` (#347) and `CLAIM-FUTURE.md` (#356)
+### 8.7 `CLAIM-WAYOUT.md` (#347), `payment.md` and `terms.md`
 
-- D-wayout-1: choice (c) "opt-in" becomes **(b) on by default, to the floor**: X = min(balance on n, 4p, X_target(p), X_abs = 50,000), consent once at join echoing the cap (D-norefuse-5).
-- D-wayout-9 (strict mode): **dropped** (D-norefuse-10).
-- #356 3.5: "payments arriving while all S slots are in use: counted or refused as today" becomes "counted (E_rel), never refused". 3.3: "a host without the balance fails the payment upstream" becomes "offers it uncovered".
-
-### 6.6 `payment.md` and `terms.md`
-
-- PM-3: the invoice's receivable room is capped by capacity (L2, L2a, L4) only, never by `UNPROTECTED_MAX` (today `pay_payee.c:124-131` caps it without a copy).
-- `terms.md` 4.6, term 74: the join screen shows a `payment_min_sat` above `htlc_min` plainly ("this host does not forward payments under N sats to you") (D-norefuse-11).
+- D-wayout-1: choice (c) "opt-in" becomes **on by default, k = 1, X_abs = 50,000**, consent once at join echoing the cap; "to the floor" (k ≤ 4) an opt-in (D-norefuse-5). 4.3 "When it burns": add the guard G-1 to G-6 (NO-REFUSALS.md 3.2).
+- D-wayout-2 (the wallet coin): kept as an opt-in; sized as NO-REFUSALS.md 5.3; a payment it lifts to p_min's top rate counts as protected.
+- D-wayout-9 (strict mode): **kept, opt-in, off by default** (owner; D-norefuse-10).
+- `payment.md` PM-3: the invoice's receivable room is capped by capacity (L2, L2a, L4), by L5 when no copy is configured (2.6), and, under D-norefuse-14 (b), at 49,999 for a single payment while the band exists and nothing covers it; never by `UNPROTECTED_MAX` otherwise.
+- `payment.md` 9 (line 192): unchanged ("every earlier host commitment revoked" is the quiet condition D-norefuse-17 keeps).
+- `terms.md` 4.6, terms 74 and 76: the join screen shows a `payment_min_sat` above `htlc_min`, and a `payment_max_sat` (200,000 in production builds, R48), plainly (D-norefuse-11).
 
 ---
 
-## 7. Decisions
+## 9. Later: the host-funded allowance (B2) as a host badge
 
-- **D-norefuse-1** `[CRITICAL] Accept every incoming payment (owner, 2026-12-21) — position: #310 C1, channel.md L6/L7 and #355 2.4 refuse what the floor and the budget cannot cover; Lightning's dust limit refuses trimmed HTLCs only — options: (a) keep the refusals; (b) like Lightning: refuse only trimmed payments above a dust budget, accept untrimmed uneconomic ones; (c) accept every payment, trimmed included, bounded by one release at a time (C2) — choice: (c). An unreleased payment is the payer's money, so accepting costs nothing until release, and C2 keeps the exposure to one payment per channel. (b) would still refuse a newcomer's tiny payments, against the owner's words — revisit if signet shows hosts withholding small payments.`
-- **D-norefuse-2** `[CRITICAL] The per-incident take grows — position: under the refusals one incident took at most UNPROTECTED_MAX (10,000 sat) of below-floor payments per channel; under D-norefuse-1 it takes one payment below the protection level, whole: up to 49,999 coinless (87,999 with the 78,000 row; 149,999 with no fee history), plus U_out (2.4). The chance does not rise; the size at stake does, for the payments that used to be refused — options: accept it, disclosed (2.6); accept with a member-side cap on a single unbacked release (a refusal again) — choice: accept, disclosed, with backing on by default (D-norefuse-5) and B2 as the host's term to shrink it — revisit with the owner, who must accept this explicitly.`
-- **D-norefuse-3** `[CRITICAL] L5 becomes a wait — position: CH-20 (a) refuses at commit before any counting copy; a committed, unreleased payment is not balance — options: keep the refusal; wait at release (L9's wait extended) — choice: wait; fail back only at the release deadline. The restore bound of CH-20 and CH-OP-4 concerns balance and holds unchanged — revisit if a restore case needs pending payments counted.`
-- **D-norefuse-4** `[CRITICAL] No two tower acknowledgements by the release deadline (C3, 6.1 step 4, L11) — position: today the member releases within UNPROTECTED_MAX only, which is a budget refusal; a missing tower is a safety condition, not the floor — options: (a) wait, then fail back every payment (a refusal when towers are down for h − A, about 7.7 h); (b) wait, then release every payment, counted (a large payment then depends on the phone waking within D); (c) wait, then release below p_min (counted in E_rel) and fail back at or above it — choice: (c): below p_min the payment already rests on its own value; above it, releasing without a tower makes it depend on the device. An always-on watcher releases at once. What is left is a refusal of large payments only when two independent towers are both down for about 7.7 hours — revisit with tower uptime on signet; (b) if the owner wants no exception at all.`
-- **D-norefuse-5** `[CRITICAL] Backing on by default — position: #347 D-wayout-1 chose opt-in (owner Q7 (c): automatic only up to the ordinary fee; Q10: an earlier consent with the amount echoed) — options: (a) opt-in; (b) on, k = 1, X_abs = 20,000; (c) on, to the floor: X = min(balance, 4p, X_target(p), 50,000); (d) (c) at most half the balance — choice: (c), consent once at join with the cap echoed, switchable off. In the five-payment example (2024–2026 / 2017–2026) it reaches p_min's level (5.6% / 7.1%) from the fourth payment; (b) stays at 6.0% / 13.9%; (d) reaches 5.6% / 8.1% only at the fifth. The 4p cap keeps a tiny payment's burn proportional. It changes Q7 (c)'s letter (fees above the ordinary one, only after a host's close in a stretch) — revisit with the owner, and after #347 4.3 item 8's regtests.`
-- **D-norefuse-6** `[OPTIONS] How backing, B2 and counting compose — options: B2 first; backing first; combined in one claim — choice: backing when the locked balance covers X_target(p); otherwise B2 if offered, a slot free and F available; otherwise uncovered and counted, never refused. Not combined in one claim (B2's 2-of-2 leaf would need host signatures over to_remote: not designed) — revisit at B2's spec pass.`
-- **D-norefuse-7** `[OPTIONS] The exposure accounting — options: max(UNPROTECTED_MAX, the largest pending payment below p_min) (the simpler form); U_out + E_rel — choice: U_out + E_rel, since #310's quiet channel does not exclude pending outgoing payments at a release, so the two can coexist; L6 keeps the outgoing cap; E_rel is shown and alerted — revisit if quiescence is redefined to exclude pending outgoing payments (then max).`
-- **D-norefuse-8** `[OPTIONS] The fee estimate unknown at release (#310 9.1 item 6, CE-5, CS-17) — options: fail closed (no release: a refusal); release with p_min = P_none (150,000) and the own route closed — choice: the latter. The estimate only sets p_min and the own route; the ladder starts at 0.11 sat/vB whatever it says — revisit if the estimate gains another use at release.`
-- **D-norefuse-9** `[OPTIONS] The announced floor (#355 D-claimfloor-7) — options: keep it (the host fails below-floor payments at once: a refusal by proxy); keep it as information only; withdraw it — choice: withdraw. The host MUST NOT fail a payment for being below a member's floor; B2 sizes F from the member's word where a host offers it (#356 3.6) — revisit at B2's spec pass.`
-- **D-norefuse-10** `[OPTIONS] Strict mode (#347 D-wayout-9) — options: keep it as an opt-in; drop it — choice: drop it for 1.0, following the owner's words; a person who wants fewer small payments can say so to the payer — revisit if users ask for it.`
-- **D-norefuse-11** `[UNCLEAR] The host's own payment_min_sat (terms.md term 74) — position: a host may refuse small forwards by its own term; it is the host's policy, not the member's floor — options: forbid values above htlc_min; allow and disclose; allow silently — choice: allow and disclose at join, in plain words — revisit if hosts use it to bring the floor back.`
-- **D-norefuse-12** `[UNCLEAR] C2's wait is assumed, not measured — position: τ ≈ 2 tower round trips + 1 host round trip + 3 journal syncs, 0.4 to 1.1 s on clearnet, 1.5 to 4.5 s over Tor; at most 4 deep — options: accept the estimate; measure on signet before the spec pass — choice: accept for the proposal; HH-17e measures it — revisit with signet figures, or if τ approaches hold_max_s / 4.`
-- **D-norefuse-13** `[UNCLEAR] The new alert payment_at_risk — position: no spec has it — options: a new attention code; fold into payment_unsettled — choice: a new code (it fires on a different condition: estimate above the claim's top rate) — revisit at the screens review.`
+**Not built for the first milestone** (owner, D-norefuse-pkg). Kept here for the record of what it would do, so the later spec pass starts from it.
 
-The numbers taken: the hostile case **HH-17** and the switch **P6y** (`git grep` on main and every open branch, 2026-12-21: neither is used). The decision prefix **D-norefuse** is new. No journal record code, field number, signer rule id or rule-registry id is taken.
+#356 3.1: on the host's commitment a covered payment's output holds p + 330 + F; the host pre-signs every rung; F pays only the part of the fee the payment cannot. F = ⌈177 × (p_min − 330)/152⌉ − (p − 330), capped by the term A_max: 55,950 sat at p = 2,220 and 38,170 at p = 20,000, for the 50,000 floor. A covered newcomer's first payment would be as protected as a p_min payment (5.6% / 7.1%) [M, round 0]. It would be shown as a **host badge** ("this host pays the claim fee for your first payments").
 
-## 8. What this note did not check, and reproducing
+What it leaves on the host: a member that mines or colludes with a pool can collect up to F + 330 per seat and factory (56,280 sat at the 50,000 floor); honest closes in a stretch cost the host F's part of the claim (680 sat at 10 sat/vB to 42,110 at 200 for p = 2,220); capital S × F(`htlc_min`) per channel [#356 3.3, 3.4a].
+
+When built: per payment, backing first if it covers X_target; otherwise B2 if offered and a slot is free; otherwise uncovered and counted, never refused (R44, R45). B2 is decided at commit (F sits in the output); backing at release (3.5). Not combined in one claim (B2's 2-of-2 leaf would need host signatures over `to_remote`). D-norefuse-6 is withdrawn until then.
+
+---
+
+## 10. Decisions
+
+- **D-norefuse-1** `[CRITICAL] Accept every incoming payment (owner, 2026-12-21; D-norefuse-pkg) — position: #310 C1, channel.md L6/L7 and #355 2.4 refuse what the floor and the budget cannot cover; Lightning's dust limit refuses trimmed HTLCs only — options: (a) keep the refusals; (b) like Lightning: fail trimmed payments above a dust budget, accept untrimmed uneconomic ones; (c) accept every payment, trimmed included, bounded by one release at a time (C2), a trimmed one's release waiting for dust-budget room — choice: (c), the owner's. An unreleased payment is the payer's money, so accepting costs nothing until release — revisit if signet shows hosts withholding small payments.`
+- **D-norefuse-2** `[CRITICAL] The per-incident take, true figures (review A H1, review B L-3) — position: round 0 stated 49,999 (149,999 with no history); p_min keeps #310's market term and #355's rows — the figures: p_min − 1 per channel and incident, plus the send cap: 49,999 (≤ 30 days, D = 144, calm market: 73.5% of days since 2017); 77,999 in every 31–90-day factory (the 30 + 3-day standard shape included); 125,273 at the 90th percentile and 283,657 at the worst day since 2017 (2024–2026: 121,017 / 154,153); at least 149,999 with no fee history; times the channels a host withholds on at once. The owner was told 49,999 — choice: the bound is D-norefuse-14 — revisit with the owner.`
+- **D-norefuse-3** `[CRITICAL] L5 (review B M-7, review A L3) — position: CH-20 (a) refuses at commit before any counting copy — options: keep the refusal; wait at release always (round 0: a 7.7-hour hold when no copy can come); wait only when a copy is configured, refuse at commit when none is — choice: the last. Production builds keep the refusal and the invoice cap until the tower client ships (a build state, ended by the tower offered at join, SL2-B7) — revisit when SL2-B7 lands.`
+- **D-norefuse-4** `[CRITICAL] Towers down (review B M-2, M-7, review A M3) — position: both counting towers and any other copy unanswering; L9's wait kept — options: (a) wait, fail back at h − A (about 7.7 h; nothing exposed); (b) wait T_tw = 10 minutes, then fail back (nothing exposed, quick); (c) wait T_tw, then release one at a time each payment below 50,000 that L9 allows, device-dependent, counted and alerted; fail back the rest — choice: (c) for payments below 50,000 that L9 allows, (b) for the rest. Both towers down is rare by design; the loss needs a host closing into the outage and a phone offline for a day, capped at 49,999; (a) fails real payments after hours; round 0's release at the deadline failed bursts — revisit with signet tower uptime; (b) alone if the owner wants no device-dependent exposure.`
+- **D-norefuse-5** `[CRITICAL] Backing's default cap and guard (owner: on by default, capped; review A M1, review B H-1) — options: (b) k = 1, X_abs = 50,000; (c) to the floor, k ≤ 4 (round 0); (d) (c) with at most half the balance — choice: (b) by default (the balance never pays more than the payment), (c) as the backing-cap opt-in with a consent saying it can cost up to 4 times the payment; the guard G-1 to G-6 (lowest rung that clears, backed rungs only after the coinless top failed 2 blocks, never above the market, MUST-replace against a revoked n, backed rungs only to independent towers, a last-chance rung before block D). Bound: 0 of the balance whenever a coinless rung clears; otherwise at most min(X, 315L − (p − 330)) and X ≤ p — revisit after #347 4.3 item 8's regtests and HH-17c.`
+- **D-norefuse-6** `[OPTIONS] How backing, B2 and counting compose — withdrawn for the first milestone: B2 is later, a host badge, not built in (owner, D-norefuse-pkg; review A H2, review B M-4); section 9 keeps the rule for later — revisit at B2's spec pass.`
+- **D-norefuse-7** `[DEVIATION] The exposure accounting (review A M4, review B M-4) — position: the target says a dust budget counting only trimmed payments, as Lightning — options: round 0 (U_out with untrimmed sends, no incoming budget); D_trim trimmed only (out, and the released incoming one) + U_unecon (the member's untrimmed sends below htlc_safe) under one send cap + E_rel shown — choice: the latter. Deviations from Lightning, both stricter or equal: U_unecon stays under the send cap (Lightning does not count it), so no bound is loosened; an incoming trimmed payment is never failed for the budget, its release waits instead. The revoked-state bound stays UNPROTECTED_MAX — revisit if quiescence is redefined.`
+- **D-norefuse-8** `[OPTIONS] The fee estimate unknown at release (#310 9.1 item 6, CE-5, CS-17) — options: fail closed (no release: a refusal); release with p_min = max(last, 150,000, row) (#355 3.3) and the own route closed — choice: the latter, within D-norefuse-14's bound — revisit if the estimate gains another use at release.`
+- **D-norefuse-9** `[OPTIONS] The announced floor (#355 D-claimfloor-7) — options: keep it (the host fails below-floor payments at once: a refusal by proxy); keep it as information only; withdraw it — choice: withdraw. The host MUST NOT fail a payment for being below a member's floor — revisit at B2's spec pass.`
+- **D-norefuse-10** `[OPTIONS] Strict mode (#347 D-wayout-9; review A H3, review B M-4) — position: round 0 dropped it; the owner keeps it as an advanced opt-in — options: drop; opt-in, off by default — choice: opt-in, off by default: refuse at commit what would be E_rel at release, and every payment while both towers are down. A refusal the person chose is not the floor's — revisit with signet data on who turns it on.`
+- **D-norefuse-11** `[UNCLEAR] The host's own payment_min_sat and payment_max_sat (terms 74 and 76; R22, R46, R48) — position: a host may refuse small or large forwards by its own terms; production builds fix payment_max_sat at 200,000 — options: forbid values above htlc_min; allow and disclose; allow silently — choice: allow and disclose at join, in plain words — revisit if hosts use it to bring the floor back.`
+- **D-norefuse-12** `[UNCLEAR] C2's wait is estimated, not measured (review A M6, review B Nit-2) — position: τ ≈ 2 tower round trips + 2 host round trips (the quiet step included) + 3 journal syncs: 0.5 to 1.4 s on clearnet, 2 to 6.2 s over Tor, a lower bound — options: accept for the proposal; measure first — choice: accept for the proposal; HH-17e asserts an absolute bound (10 s clearnet, 30 s Tor for the fourth of a burst) and records τ — revisit with signet figures, or if 4τ approaches hold_max_s.`
+- **D-norefuse-13** `[UNCLEAR] The alerts payment_at_risk and towers_down — position: no spec has them — options: new attention codes; fold into payment_unsettled and no_live_tower — choice: new codes (they fire on different conditions) — revisit at the screens review.`
+- **D-norefuse-14** `[CRITICAL] The bound on one incident (review A H1; the owner was told 49,999) — options: (a) float: E_rel up to p_min − 1, the live figure disclosed (2.5's table, up to 283,657); (b) B_cap = 50,000 in every factory and market: an unbacked payment from 50,000 up to its protection level is released only when backing or the coin reserve lifts it to the floor, else failed back within 10 minutes with the reason, invoices capped accordingly; (c) offer coinless members without a reserve only ≤ 30-day factories (the market term still floats) — choice: (b), tentatively: the only option that makes the owner's 49,999 true per channel and incident; its refusals fall on payments of 50,000 or more to members with neither balance nor reserve, in longer factories (all days) or high-fee regimes (26.5% of days since 2017 for the shortest), and both remedies are in the owner's package — revisit with the owner now (a or b), and with signet data on how often the band is hit.`
+- **D-norefuse-15** `[OPTIONS] A stalled channel (review B M-1) — position: a host that withholds stops the channel by itself (BOLT 2: no later payment becomes irrevocably committed); round 0 held already-committed payments until h − A and kept issuing invoices — options: as round 0; fail back the held payments and stop invoices and route hints for the channel once the drop's grace has passed; fail back at the first missed revocation — choice: at the drop's grace (3 blocks, 30 minutes, a failed reestablish), which an honest crashed host survives — revisit with signet reconnect data.`
+- **D-norefuse-16** `[OPTIONS] C2's scope (review A L1, review B M-6) — options: per channel; per member; per payment hash across channels — choice: per channel, and per payment hash across channels for split payments (all parts of a hash one release; their below-level parts counted together under B). Per member would let one stalled channel block every other channel until E, a hidden refusal. The milestone's host-combined MPP is the measure marked MT-71, replaced by local multipath with the per-hash rule in the real 1.0 — revisit at the multipath spec pass.`
+- **D-norefuse-17** `[UNCLEAR] "Quiet" at release (review A M6) — position: #310 6.1 step 2 says "nothing pending in either direction", which read literally lets one long-held outgoing payment stall every release until h − A — options: the literal reading; no update in flight, pending committed payments allowed — choice: the latter (diff in 8.1). CN-R1's ordering must hold when a pending outgoing payment resolves during a release: HH-17i and a CS-21/22-style case test it before the spec pass — revisit if that walkthrough finds a case CN-R1 does not order.`
+- **D-norefuse-18** `[OPTIONS] The coin reserve (owner: advanced opt-in; review A M5, review B M-6) — options: live CPFP only; pre-signed coin rungs; both — choice: both: pre-signed coin rungs (210 vB, under G-1 to G-6, sealed to counting towers only) count as protection and lift a payment out of E_rel; a live CPFP (about 320.5 vB package) is offered online and never counted. Suggested size 66,734 sat (50,000 floor), 105,418 (78,000); one coin per channel releasing at once — revisit with signet package-relay tests.`
+- **D-norefuse-19** `[UNCLEAR] The penalty file's 4,096 entries (R53) — position: when full, the channel stops receiving for good, unannounced — options: warn and rotate before it fills; raise the limit; leave — choice: flag only; out of this note's scope (a capacity limit, not the floor) — revisit at the channel-rotation spec pass.`
+- **D-norefuse-20** `[UNCLEAR] L3's four slots under C2 (review A M6) — position: C2 holds the four slots about 4τ in a burst, so a fifth payment in that time is failed by the host for capacity — options: keep 4; raise L3 — choice: keep 4, disclosed; HH-17e measures how often — revisit with signet burst data.`
+
+The numbers taken: the hostile case **HH-17** and the switch **P6y** (`git grep` on main and every open branch, 2026-12-21: neither used outside this PR). The decision prefix **D-norefuse** is this PR's; D-norefuse-14 to -20 are new in round 1. No journal record code, field number, signer rule id or rule-registry id is taken.
+
+## 11. What this note did not check, and reproducing
 
 **Not checked:**
 - Any regtest of HH-17.
 - C2's release time τ on real phones (D-norefuse-12).
-- B2's exact sizes (#356 6).
-- Backing's signer and safety-rule rows (#347 4.3 item 3).
+- The CPFP package on a live mempool, and package relay of a rung below a node's mempool minimum (D-norefuse-18).
+- Backing's and the coin rungs' signer and safety-rule rows (#347 4.3 item 3).
 - The end-date hold lengthening the host's window past E (#310 4.2, #355 D-claimfloor-10).
-- Windows longer than 30 days in the five-payment example (the 60- and 90-day rows of #355 raise p_min to 78,000 and X_target with it).
+- Windows longer than 30 days in the five-payment example (the 60- and 90-day rows raise p_min to 78,000; under D-norefuse-14 (b) the exposed payment stays below 50,000).
+- CN-R1 with a pending outgoing payment resolving during a release (D-norefuse-17).
 
 **Reproducing.**
 - Fetch mempool.space's `/api/v1/mining/blocks/fee-rates/{3y,all}` as `fr3y.json` and `frall.json`.
-- Run `python3 -I tools/claimsafe/norefuse.py fr3y.json 1704067200 2024-2026` and `python3 -I tools/claimsafe/norefuse.py frall.json 1483228800 2017-2026`.
-- Sections 3.2 and 5.1 are their output; the reference shares printed last match #347 3.2 (10,000 sat: 15.8% and 37.0%; 50,000: 5.6% and 7.1%).
+- Run `python3 -I tools/claimsafe/norefuse.py frall.json 1483228800 2017-2026` and `python3 -I tools/claimsafe/norefuse.py fr3y.json 1704067200 2024-2026`.
+- Its output, in order: the five-payment example by policy (3.3); the stretch table (7.1); the reference shares (10,000: 15.8% and 37.0%; 50,000: 5.6% and 7.1%, as #347 3.2); the worst case per incident (2.5; its D = 144, ≤ 30-day row reproduces #310 4.6's p90 125,274 and maximum 283,658 as p_min); P_prot per floor (3.4); the backing guard (3.2); the outside coin (5.1, 5.3). The 500 and 932 rows of 7.1 come from its `largest_waitable` at those rates.
+
+---
+
+## 12. Changes, round 1: every finding
+
+| Finding | What changed | Where |
+|---|---|---|
+| A H1: the worst case understated | The true figures per D, lifetime and market, from the script; the owner's 49,999 flagged; a bound proposed | 0 item 3, 2.5, D-norefuse-2, D-norefuse-14 |
+| A H2: B2 built in | Moved to "later, a host badge"; out of 2.4, 2.7, 3, 7, 8 and the decisions | 9, D-norefuse-6 withdrawn |
+| A H3: strict mode dropped, coin reserve missing | Both advanced opt-ins | 5.3, 6, D-norefuse-10, -18 |
+| A M1: backing up to 4 × the payment | Default k = 1; to the floor an opt-in with a consent that says so; the guard | 3.1, 3.2, 2.7, D-norefuse-5 |
+| A M2: missed places, undiffed specs, SIM-CH-15, citations | R46 to R64, recount; diffs for exit.md, safety-rule.md, watchtower.md, CLAIM-SAFETY lines; SIM-CH-15 quoted whole, nothing lost; R9 `:1148`, R25 `pay_payee.c:225`, R60 for `:224`, R28 split | 1, 8 |
+| A M3: towers-down release mislabelled | A device-dependent residual with its own label, alert and row; options for the owner | 4.3, 7.2, D-norefuse-4 |
+| A M4: dust budget not Lightning-like | D_trim trimmed only; send cap; E_rel separate; [DEVIATION] stated | 2.4, 8.2, D-norefuse-7 |
+| A M5: outside coin | CPFP analysis, reserve opt-in | 5 |
+| A M6: τ optimistic, test cannot fail, quiet wording, fifth payment | τ with the quiet step, a lower bound; absolute bound in HH-17e; quiet diff; L3 disclosed | 2.3, 7.3, 8.1, D-norefuse-12, -17, -20 |
+| A L1: per member | Per member and per hash | 2.4, D-norefuse-16 |
+| A L2: P_prot per floor | Table | 3.4 |
+| A L3: PM-3 without a copy | Invoice cap kept when no copy is configured | 2.6, 8.7 |
+| A nits | R58 for the malformed-add checks; 2.2 says Lightning's limit is protective | 1.1, 2.2 |
+| B H-1: backing burns needlessly; stale tower; consent | Guard G-1 to G-6 with the bound; MUST-replace; consent wording; HH-17c cases | 3.2, 2.7, 7.3, 8.1 |
+| B M-1: stall until E | Inherent versus ours; stalled-channel handling | 4.1, 4.2, D-norefuse-15 |
+| B M-2: towers down plus a burst | Releases start at T_tw, one at a time; burst variant in HH-17f; device dependence stated | 4.3, 7.3 |
+| B M-3: CLAIM-SAFETY bounds left standing; the spike threshold | Diffs for lines 214, 216, 221, 386, 430, 448, 520, 564, 623, 685, 714, 727, 760, 767, 842, 916–935; the spike: 900 victims at 49,999 (159 at 283,657 under (a)), from 4,500 | 8.1 |
+| B M-4: scope not marked | Strict mode and reserve kept; B2 later; dust budget [DEVIATION] | 6, 9, D-norefuse-7 |
+| B M-5: SIM-CH-15 drops checks | Row quoted whole; only the refusal clause changes; revoked-state bound unchanged | 2.4, 8.2 |
+| B M-6: split payments, several channels, outside coin | Per hash, per channel, per member; outside coin | 2.4, 5 |
+| B M-7: NR-5 in tower-less builds | Refusal and invoice cap kept when no copy is configured | 2.6, D-norefuse-3 |
+| B L-1: missed places | R49, R57, R58, R47, R59 | 1.1 |
+| B L-2: backing chosen at release | Stated | 3.5, 9 |
+| B L-3: the bound floats | The formula and the table | 2.5 |
+| B L-4: R28 mixes classes | R28a, R28b | 1.1 |
+| B Nit-1: "never more than 4 deep" | Restated as the L3 limit and a per-payment wait | 0, 2.3 |
+| B Nit-2: τ a lower bound | Labelled | 2.3 |

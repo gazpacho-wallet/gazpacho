@@ -18,7 +18,19 @@ Prints:
   2. the worst cases at a sustained stretch of 10, 50, 100, 200 sat/vB: the largest payment
      that stretch can take (coinless, backed, with the allowance), the member's worst burn on a
      claimed payment, the host's cost to confirm its commitment there, and the allowance's part
-     of a claim at that rate (what the host pays, B2).
+     of a claim at that rate (what the host pays, B2: later, shown for comparison only);
+  3. (round 1) the worst case per incident, p_min - 1, per D and lifetime row: p_min =
+     max(static row, 330 + 304 L), L the highest level the block median held for D/2 blocks in
+     the 90 days before each day (CLAIM-SAFETY.md 9.1 item 5, CLAIM-FLOOR.md 2.2); its median,
+     p90 and maximum over the days of the series, the share of days the recent-market term lifts
+     p_min above the row, and the share of days p_min is above 50,000 (the figure the owner was
+     given); and the same under the proposed cap B_cap = 50,000 (NO-REFUSALS.md 2.4);
+  4. (round 1) P_prot per floor: the smallest payment backing lifts to the floor's top rate, at
+     k = 1 (the proposed default) and k = 4, X_abs = 50,000;
+  5. (round 1) the backing guard: per payment, the backed rungs, the balance a rung that clears a
+     market at L can spend (G-1: the lowest rung at or above L, rungs at x1.5), and the cap;
+  6. (round 1) an outside coin: the coin a live CPFP child needs to clear L, and the reserve a
+     pre-signed coin rung needs to reach the floor's top rate.
 Usage: norefuse.py <fee-rates.json> <start_ts or -> [label]
 Reads a saved copy of mempool.space's /api/v1/mining/blocks/fee-rates/{3y,all}; fetches nothing."""
 import math, os, sys
@@ -126,6 +138,103 @@ def worst(Ls):
               f'{host:,} (+{PATH_VB * L:,})\t{" / ".join(parts)}')
     print(f'B2 top rate (floor {P_FLOOR:,}): {top_b2():.1f} sat/vB')
 
+# ---- round 1 ----
+DAYS90 = 90 * 144
+# CLAIM-FLOOR.md 5.2 (#355): the coinless static term per (D, lifetime row); D = 288 is conditional
+STATIC = {(144, '<=30'): 50_000, (144, '31-60'): 78_000, (144, '61-90'): 78_000,
+          (288, '<=30'): 50_000, (288, '31-60'): 53_000, (288, '61-90'): 60_000}
+P_NONE = 150_000
+B_CAP = 50_000      # the proposed cap on the unbacked exposed payment (D-norefuse-14)
+HTLC_MIN = 2_220
+CHILD_VB = 168.5    # a CPFP child: the rung's P2TR output and one P2TR coin in, one P2TR out
+RUNG_VB, BACKED_VB = 152, 210
+
+def slide_max(v, H):
+    return [-x for x in slide_min([-x for x in v], H)]
+
+def pct(xs, q):
+    xs = sorted(xs)
+    return xs[min(len(xs) - 1, int(q * len(xs)))]
+
+def incident(v, ts):
+    import time
+    print('worst case per incident, p_min - 1 (one day a point; L over the 90 days before)')
+    print('D\trow\tstatic\tmedian\tp90\tmax (date)\tdays the market term binds\tdays p_min > 50,000')
+    for D in (144, 288):
+        m = slide_min(v, D // 2)
+        mx = slide_max(m, DAYS90)
+        days = range(DAYS90, len(v), 144)
+        rate = [330 + 304 * mx[i - 1] for i in days]
+        for (d, row), st in STATIC.items():
+            if d != D:
+                continue
+            pm = [max(st, r) for r in rate]
+            i_max = max(range(len(pm)), key=lambda j: pm[j])
+            date = time.strftime('%Y-%m-%d', time.gmtime(ts[list(days)[i_max]]))
+            print(f'{D}\t{row}\t{st:,}\t{pct(pm, .5) - 1:,}\t{pct(pm, .9) - 1:,}\t{max(pm) - 1:,} ({date})\t'
+                  f'{sum(1 for x in pm if x > st) / len(pm):.1%}\t{sum(1 for x in pm if x > B_CAP) / len(pm):.1%}')
+    print(f'no fee history: p_min = max(last p_min, {P_NONE:,}, row): at least {P_NONE - 1:,}')
+    print(f'under B_cap = {B_CAP:,}: the unbacked exposed payment is at most {B_CAP - 1:,} in every row')
+
+def p_prot(F, k, xabs=50_000):
+    # the smallest payment (1-sat steps on a 10-sat grid) whose backed top rate reaches F's
+    want = (F - 330) / 152
+    for p in range(HTLC_MIN, F, 10):
+        if top(p, min(k * p, xabs)) >= want:
+            return p
+    return None
+
+def prot_table():
+    print('P_prot per floor (smallest payment backing lifts to the floor top rate; X_abs 50,000)')
+    print('floor\ttop sat/vB\tk=1\tk=4\tX_target(htlc_min)')
+    for F in (50_000, 78_000, 125_274, 150_000, 283_658):
+        a, b = p_prot(F, 1), p_prot(F, 4)
+        xt = math.ceil(BACKED_VB * (F - 330) / 152) - (HTLC_MIN - 330)
+        print(f'{F:,}\t{(F - 330) / 152:.1f}\t{a and format(a, ",") or "none below the floor"}\t'
+              f'{b and format(b, ",") or "none below the floor"}\t{xt:,}')
+
+def rungs_above(p, X):
+    # backed rungs continue the coinless ladder at x1.5 above its top (CLAIM-WAYOUT.md 4.3 item 4)
+    t0, tb = (p - 330) / RUNG_VB, (p - 330 + X) / BACKED_VB
+    n, r = 0, t0
+    while r < tb - 1e-9:
+        r *= 1.5
+        n += 1
+    return n
+
+def guard():
+    print('backing guard: balance spent by the lowest backed rung that clears L (rung <= 1.5 L), capped by X; '
+          '0 while a coinless rung clears')
+    print('p\tk\tX\tcoinless top\tbacked top\tbacked rungs\tspent at L=10/50/100/200/500\tworst extra loss X-330')
+    for p in (2_220, 10_000, 20_000, 49_999):
+        for k in (1, 4):
+            X = min(k * p, 50_000)
+            t0, tb = (p - 330) / RUNG_VB, (p - 330 + X) / BACKED_VB
+            spent = []
+            for L in (10, 50, 100, 200, 500):
+                if L <= t0:
+                    spent.append(0)  # G-1: a coinless rung clears; no backed rung is broadcast
+                elif L > tb:
+                    spent.append('none clears')  # no rung clears: G-1 broadcasts none above the market
+                else:
+                    spent.append(min(X, max(0, math.ceil(BACKED_VB * 1.5 * L) - (p - 330))))
+            print(f'{p:,}\t{k}\t{X:,}\t{t0:.1f}\t{tb:.1f}\t{rungs_above(p, X)}\t'
+                  f'{" / ".join(x if isinstance(x, str) else format(x, ",") for x in spent)}\t{X - 330:,}')
+
+def coin():
+    pkg = RUNG_VB + CHILD_VB
+    print(f'outside coin: live CPFP package {pkg} vB; coin needed c = {pkg} L + 330 - p; member net p - {pkg} L')
+    print('L\tc for p=2,220\tc for p=20,000\tc for p=49,999\tnet for p=20,000')
+    for L in (10, 50, 100, 200, 326.8, 500):
+        cs = [max(0, math.ceil(pkg * L + 330 - p)) for p in (2_220, 20_000, 49_999)]
+        print(f'{L}\t' + '\t'.join(format(c, ',') for c in cs) + f'\t{20_000 - math.ceil(pkg * L):,}')
+    for F in (50_000, 78_000):
+        t = (F - 330) / 152
+        pre = math.ceil(BACKED_VB * t) - (HTLC_MIN - 330)
+        live = math.ceil(pkg * t + 330 - HTLC_MIN)
+        print(f'reserve to reach the {F:,} floor top rate ({t:.1f}) for any untrimmed payment: '
+              f'pre-signed {pre:,}, live CPFP {live:,}')
+
 if __name__ == '__main__':
     path, st = sys.argv[1], sys.argv[2]
     label = sys.argv[3] if len(sys.argv) > 3 else path
@@ -136,3 +245,7 @@ if __name__ == '__main__':
     worst(Ls)
     print('reference shares (coinless): ' + ', '.join(
         f'{p:,}: {share(Ls, lambda L, p=p: top(p, 0) < L):.1%}' for p in (2_220, 10_000, 20_000, 50_000, 100_000)))
+    incident(v, ts)
+    prot_table()
+    guard()
+    coin()
