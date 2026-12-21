@@ -15,8 +15,9 @@
 # CI and the hostile suite's guards (review B of #358, M-R6): any pull request
 # can rewrite the CI it is tested by. Advisory: main does not require a code
 # owner's review; making it required is the owner's setting. The required job
-# "no addresses or local paths" also refuses a change here without the label
-# ci-change-reviewed (docs/TESTING.md, "CI changes").
+# "no addresses or local paths" also refuses a change here unless the pull
+# request's head commit carries the commit status ci-change-reviewed=success
+# (docs/TESTING.md, "CI changes").
 /.github/                             @8144225309
 CTestCustom*                          @8144225309
 /tests/hostile/ctest-manifest.json    @8144225309

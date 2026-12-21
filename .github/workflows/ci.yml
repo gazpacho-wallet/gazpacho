@@ -530,13 +530,12 @@ jobs:
     if: github.event.pull_request.draft != true
     runs-on: ubuntu-24.04
     timeout-minutes: 5
-    # Read-only scopes for the CI-change label check below: the pull
-    # request's files, labels, label events and timeline, and ci.yml's runs.
+    # Read-only scopes for the CI-change review check below: the pull
+    # request's head and files, and its head commit's statuses.
     permissions:
       contents: read
       pull-requests: read
-      issues: read
-      actions: read
+      statuses: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -552,25 +551,27 @@ jobs:
         run: python3 -I tests/tools/test_check_milestone_marks.py
       # A change to CI or to the hostile suite's guards (.github/, any
       # CTestCustom file, the hostile manifest, expected reds, claim oracle
-      # and coverage check, and this check) needs the label
-      # ci-change-reviewed, which the coordinator adds only after both
-      # reviewers have checked the CI change itself (review B of #358, M-R6;
-      # docs/TESTING.md, "CI changes"). Any pull request can rewrite the CI
-      # it is tested by, so no check in the tree can refuse that; this one
-      # makes the human read required. It runs in every mode (docs,
-      # targeted, full) because this job does. The label must postdate the
-      # head commit. Labels and files are read through the API when the job
-      # runs, so a re-run sees a label added since (ci-label.yml re-runs this
-      # job when the label is added). In the merge queue it checks every pull
-      # request of the group. Any failed lookup fails closed.
-      - name: Fetch the merge group's base (for the CI-change label check)
+      # and coverage check, and this check) passes only if the pull
+      # request's current head commit carries the commit status
+      # ci-change-reviewed=success, which the coordinator sets on that exact
+      # commit only after both reviewers have checked it (review B of #358,
+      # M-R6, M-R8; docs/TESTING.md, "CI changes"). Any pull request can
+      # rewrite the CI it is tested by, so no check in the tree can refuse
+      # that; this one makes the human read required. A status belongs to
+      # one commit, so any later or earlier head needs its own. It runs in
+      # every mode (docs, targeted, full) because this job does. The status
+      # is read through the API when the job runs, so a re-run sees a status
+      # set since (ci-status.yml re-runs this job when it is set). In the
+      # merge queue it checks every pull request of the group. Any failed
+      # lookup fails closed.
+      - name: Fetch the merge group's base (for the CI-change review check)
         if: github.event_name == 'merge_group'
         env:
           QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
         run: git fetch --no-tags --depth=1 origin "$QUEUE_BASE"
-      - name: The CI-change label check itself
+      - name: The CI-change review check itself
         run: python3 -I tests/tools/test_check_ci_change_label.py
-      - name: A change to CI or the hostile suite's guards carries the label ci-change-reviewed
+      - name: A change to CI or the hostile suite's guards has its head commit reviewed (status ci-change-reviewed)
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I tools/check-ci-change-label.py --github

@@ -32,8 +32,8 @@ Read `docs/KNOWLEDGE-BASE.md`. It maps the documents, defines the terms, lists t
 
 ### CI changes
 
-- **A change to CI or to the hostile suite's guards needs the label `ci-change-reviewed`:** anything under `.github/`, any `CTestCustom*` file, `tests/hostile/ctest-manifest.json`, `tests/hostile/expected-red.txt`, `tests/hostile/hh_claim.py`, `tools/check-hostile-cases.py`, or the label check itself. The required job `no addresses or local paths` fails without it (`docs/TESTING.md`, "CI changes").
-- **Only the coordinator applies it, and only after both reviewers have checked the CI change itself for tampering** (no step, environment, filter or ignore list that drops or fakes a test or a check). Never the author. A push after the label was added needs it again, including a force-push back to an earlier head or a reopen: the coordinator removes and re-adds it once both reviewers have read the new head.
+- **A change to CI or to the hostile suite's guards needs its exact head commit approved:** anything under `.github/`, any `CTestCustom*` file, `tests/hostile/ctest-manifest.json`, `tests/hostile/expected-red.txt`, `tests/hostile/hh_claim.py`, `tools/check-hostile-cases.py`, or the check itself. The required job `no addresses or local paths` fails unless the pull request's current head commit carries the commit status `ci-change-reviewed` = `success` (`docs/TESTING.md`, "CI changes"). The label of that name is not the gate.
+- **Only the coordinator sets it, and only after both reviewers have checked the CI change itself for tampering at that same commit** (no step, environment, filter or ignore list that drops or fakes a test or a check): `gh api repos/:owner/:repo/statuses/<sha> -f state=success -f context=ci-change-reviewed`. Never the author. A status belongs to one commit, so after any push (a plain push, a fast-forward, a force-push) the new head needs its own read and its own status. `-f state=failure` on the same commit withdraws it.
 
 ### Documents
 

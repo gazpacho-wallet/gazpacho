@@ -1,15 +1,35 @@
 #!/usr/bin/env python3
-"""Fail when a change touches CI or the hostile suite's guards without the label ci-change-reviewed.
+"""Fail when a change touches CI or the hostile suite's guards unless its exact head commit was reviewed.
 
 Any pull request can rewrite the CI it is tested by: a workflow, the build
 action, a CTestCustom file or the hostile check itself (review B of #358,
 re-check 4, M-R6: one edit to .github/actions/gz-build/action.yml silenced
 HH-12 with CI green). No check inside the tree can refuse that, because the
 change edits the check's own surroundings. So such a change needs a human
-read of the CI change itself, and this check makes that read visible: it
-fails unless the pull request carries the label ci-change-reviewed, which
-the coordinator applies only after both reviewers have checked the CI change
-for tampering (docs/TESTING.md, "CI changes"; CONTRIBUTING.md).
+read of the CI change itself, and this check makes that read required: it
+fails unless the pull request's current head commit carries the commit
+status ci-change-reviewed with state success, which the coordinator sets on
+that exact commit only after both reviewers have checked it for tampering
+(docs/TESTING.md, "CI changes"; CONTRIBUTING.md):
+
+    gh api repos/OWNER/REPO/statuses/SHA -f state=success -f context=ci-change-reviewed
+
+The approval is bound to the commit, not to a time. Rounds 5 and 6 bound a
+label to the time the head arrived; reviews of #358 beat that each round
+(M-R7, R6-M1, M-R8, R6-M2: a force-push back to an ancestor, the label,
+then a fast-forward back to the unreviewed child kept an old arrival time).
+A commit status belongs to one commit (SHA), so any other head, older or
+newer, reached by any push, has no status of its own and is refused. A head
+that is exactly a commit the reviewers approved passes, whatever pushes came
+between: its content is the content they read. The label of that name is
+not read: it is at most a marker for people.
+
+The status counts when the latest status of the context ci-change-reviewed
+on the head commit (the highest id) has state success and was not set by a
+bot (a pull request's own workflow token sets statuses as
+github-actions[bot]; the coordinator sets them as a user). A later status of
+the context with another state (failure, error, pending) withdraws the
+approval.
 
 The guarded paths (PROTECTED below):
   - everything under .github/ (workflows, the build action, CODEOWNERS);
@@ -21,56 +41,35 @@ The guarded paths (PROTECTED below):
   - this check and its test.
 A rename counts by its old path and by its new one.
 
-The label counts only when it was added after the latest arrival of the
-pull request's head commit on this pull request: a push after the review
-needs the label again (remove it and add it), so a label cannot bless a
-later, unread CI change. The arrival is read from this pull request alone,
-never from runs of the same commit elsewhere (review A of #358, R5-M1;
-review B, M-R7: a force-push back to an older, unreviewed head, or a head
-whose first run came from another pull request, passed when the earliest
-run of the commit from any pull request counted):
-  - T, the latest event of the pull request's timeline that changes its
-    head: head_ref_force_pushed, reopened, head_ref_restored or
-    head_ref_deleted (GitHub's own time of the push);
-  - the arrival is the later of T and the earliest ci.yml pull_request run
-    of the head commit that belongs to this pull request (by number, or for
-    a fork by head repository and branch) and was created at T or after
-    (less SLACK, for the clock; the arrival is never before T). A plain push
-    leaves no timed timeline event, so its run is its time; a plain push
-    cannot bring back an older head, only a force-push, a reopen or a
-    restored branch can, and those are in T. Marking a draft ready starts a
-    run but changes no head, so it needs no new label.
-No such run (none of this pull request at or after T) means refused.
-
 In CI (job "no addresses or local paths" of ci.yml, a required check):
 
     python3 -I tools/check-ci-change-label.py --github
 
 reads the event from GITHUB_EVENT_NAME and GITHUB_EVENT_PATH and the rest
 through the GitHub API with the job's read-only token (GH_TOKEN):
-  - pull_request: the pull request's changed files (and the count GitHub
-    gives, which must match), its labels, when the label was last added,
-    and when its head commit last arrived (its timeline and its runs);
+  - pull_request: the pull request's current head commit, which must be the
+    commit this run tests (the event's head; else a newer run decides), its
+    changed files (and the count GitHub gives, which must match), and the
+    commit statuses of its head commit;
   - merge_group: the group's changed files (git diff --no-renames between
     the queue's base_sha, fetched beforehand, and HEAD), the pull requests
     in the group (the one the queue's head ref names, and every commit
     between base and head whose first line is "Merge pull request #N ..."
-    or ends "(#N)"), and each one's files and
-    label as above. Every guarded file in the group's diff must be among
-    the guarded files of a labelled pull request of the group;
+    or ends "(#N)"), and each one's files and its head commit's statuses as
+    above. Every guarded file in the group's diff must be among the guarded
+    files of an approved pull request of the group;
   - any other event (schedule, workflow_dispatch): nothing to guard.
 Every lookup that fails, is truncated, or cannot be matched fails closed.
 
 Offline, for tests and by hand:
 
-    python3 -I tools/check-ci-change-label.py --files LIST [--label NAME ...]
-        [--label-at TIME --head-at TIME]
+    python3 -I tools/check-ci-change-label.py --files LIST [--head SHA] [--reviewed SHA ...]
 
-LIST holds one changed path a line. Without --label-at and --head-at the
-label's timing is not checked. Exit 0: allowed; 1: refused (one line per
-reason); 2: usage. Standard library only.
+LIST holds one changed path a line; --reviewed names a commit that carries
+the approval. Exit 0: allowed; 1: refused (one line per reason); 2: usage.
+Standard library only. (The file keeps its round-5 name, so its guarded
+path and its CODEOWNERS line stay the same.)
 """
-import datetime
 import json
 import os
 import re
@@ -79,10 +78,7 @@ import sys
 import urllib.error
 import urllib.request
 
-LABEL = "ci-change-reviewed"
-# Timeline events after which the head may be another commit, or an older one again.
-HEAD_EVENTS = ("head_ref_force_pushed", "reopened", "head_ref_restored", "head_ref_deleted")
-SLACK = datetime.timedelta(minutes=5)
+CONTEXT = "ci-change-reviewed"
 PROTECTED = (
     (re.compile(r"^\.github/"), "CI (.github/)"),
     (re.compile(r"(^|/)CTestCustom[^/]*$"), "a CTestCustom file"),
@@ -90,7 +86,7 @@ PROTECTED = (
      "the hostile suite's manifest, expected reds or claim oracle"),
     (re.compile(r"^tools/check-hostile-cases\.py$"), "the hostile coverage check"),
     (re.compile(r"^(tools/check-ci-change-label\.py|tests/tools/test_check_ci_change_label\.py)$"),
-     "this label check"),
+     "this check"),
 )
 API = "https://api.github.com"
 SHOWN = 20
@@ -104,39 +100,39 @@ def guarded(path):
     return None
 
 
-def when(t):
-    """An ISO 8601 time from GitHub (or a test) as an aware datetime."""
-    if t is None:
-        return None
-    return datetime.datetime.fromisoformat(t.replace("Z", "+00:00"))
+def approval(sha, statuses):
+    """Whether the commit SHA is approved, from its commit statuses (any
+    order, any context): (True, None) or (False, why)."""
+    mine = [x for x in statuses if x.get("context") == CONTEXT]
+    if not mine:
+        return False, "its head commit %s carries no commit status %s" % (sha, CONTEXT)
+    last = max(mine, key=lambda x: int(x["id"]))
+    who = last.get("creator") or {}
+    if last.get("state") != "success":
+        return False, ("the latest status %s of its head commit %s is %s, not success"
+                       % (CONTEXT, sha, last.get("state")))
+    if who.get("type") != "User" or str(who.get("login", "")).endswith("[bot]"):
+        return False, ("the status %s of its head commit %s was set by %s, not by a person: a workflow's token "
+                       "cannot approve" % (CONTEXT, sha, who.get("login")))
+    return True, None
 
 
 def pr_errors(pr):
     """Errors for one pull request: a dict with number, files (every path,
-    old and new names), labels, and label_at and head_at (ISO times, or None
-    when unknown; the key absent means timing is not checked)."""
+    old and new names), head (its head commit) and approved (the result of
+    approval() for that commit)."""
     hits = sorted({p for p in pr["files"] if guarded(p)})
     if not hits:
         return []
     what = "; ".join("%s (%s)" % (p, guarded(p)) for p in hits[:SHOWN])
     if len(hits) > SHOWN:
         what += "; and %d more" % (len(hits) - SHOWN)
-    who = "pull request #%s" % pr["number"]
-    if LABEL not in pr["labels"]:
-        return ["%s changes CI or the hostile suite's guards without the label %s: %s. The coordinator adds the "
-                "label only after both reviewers have checked the CI change itself (docs/TESTING.md, \"CI changes\")"
-                % (who, LABEL, what)]
-    if "label_at" not in pr and "head_at" not in pr:
+    ok, why = pr["approved"]
+    if ok:
         return []
-    la, ha = when(pr.get("label_at")), when(pr.get("head_at"))
-    if la is None or ha is None:
-        return ["%s: cannot tell whether the label %s was added after its head commit arrived (label added: %s, "
-                "head commit arrived: %s): refused" % (who, LABEL, pr.get("label_at"), pr.get("head_at"))]
-    if la <= ha:
-        return ["%s: the label %s was added at %s, before its head commit arrived at %s: the change since was not "
-                "reviewed. Remove the label and add it again once both reviewers have checked the new head: %s"
-                % (who, LABEL, pr["label_at"], pr["head_at"], what)]
-    return []
+    return ["pull request #%s changes CI or the hostile suite's guards, and %s: %s. The coordinator sets the status "
+            "%s=success on that exact commit only after both reviewers have checked it; any other commit, older or "
+            "newer, needs its own (docs/TESTING.md, \"CI changes\")" % (pr["number"], why, what, CONTEXT)]
 
 
 def group_errors(changed, prs):
@@ -147,11 +143,11 @@ def group_errors(changed, prs):
         errs += pr_errors(pr)
     covered = set()
     for pr in prs:
-        if not pr_errors(pr):
+        if pr["approved"][0]:
             covered |= {p for p in pr["files"] if guarded(p)}
     for p in sorted({p for p in changed if guarded(p)}):
         if p not in covered:
-            errs.append("merge group: %s (%s) is changed, and no labelled pull request of the group (%s) changes it"
+            errs.append("merge group: %s (%s) is changed, and no approved pull request of the group (%s) changes it"
                         % (p, guarded(p), ", ".join("#%s" % pr["number"] for pr in prs) or "none found"))
     return errs
 
@@ -183,9 +179,13 @@ class Api:
         raise RuntimeError("%s: more than %d pages" % (path, limit))
 
 
-def pr_record(api, number):
-    """What pr_errors needs, read through the API."""
+def pr_record(api, number, sha=None):
+    """What pr_errors needs, read through the API. SHA: the commit this run
+    tests, which must still be the pull request's head (None: any)."""
     pr = api.get("pulls/%d" % number)
+    head = pr["head"]["sha"]
+    if not re.fullmatch(r"[0-9a-f]{40}", head or ""):
+        raise RuntimeError("pull request #%d: head commit %r" % (number, head))
     files = api.pages("pulls/%d/files" % number)
     if len(files) != pr["changed_files"]:
         raise RuntimeError("pull request #%d: GitHub lists %d of its %d changed files"
@@ -195,45 +195,14 @@ def pr_record(api, number):
         paths.add(f["filename"])
         if f.get("previous_filename"):
             paths.add(f["previous_filename"])
-    labels = [x["name"] for x in pr["labels"]]
-    rec = {"number": number, "files": sorted(paths), "labels": labels}
-    if LABEL in labels and any(guarded(p) for p in paths):
-        events = api.pages("issues/%d/events" % number)
-        added = [e["created_at"] for e in events
-                 if e.get("event") == "labeled" and (e.get("label") or {}).get("name") == LABEL]
-        rec["label_at"] = max(added, key=when) if added else None
-        timeline = api.pages("issues/%d/timeline" % number)
-        runs = api.pages("actions/workflows/ci.yml/runs?event=pull_request&head_sha=%s" % pr["head"]["sha"],
-                         key="workflow_runs")
-        rec["head_at"] = head_arrived(pr, timeline, runs)
+    rec = {"number": number, "files": sorted(paths), "head": head, "approved": (False, "nothing read")}
+    if any(guarded(p) for p in paths):
+        if sha is not None and sha != head:
+            rec["approved"] = (False, "this run tests %s but its head is now %s (the head's own run decides)"
+                               % (sha, head))
+        else:
+            rec["approved"] = approval(head, api.pages("commits/%s/statuses" % head))
     return rec
-
-
-def run_of(pr, run):
-    """Whether the workflow run RUN is a run of pull request PR's head."""
-    if run.get("head_sha") != pr["head"]["sha"]:
-        return False
-    nums = [p.get("number") for p in run.get("pull_requests") or []]
-    if nums:
-        return pr["number"] in nums
-    # A fork's pull request: GitHub lists no pull request on its runs.
-    repo = (pr["head"].get("repo") or {}).get("full_name")
-    return (repo is not None and (run.get("head_repository") or {}).get("full_name") == repo
-            and run.get("head_branch") == pr["head"].get("ref"))
-
-
-def head_arrived(pr, timeline, runs):
-    """When PR's head commit last arrived on PR (ISO time), or None: the
-    later of T, its timeline's latest head-changing event, and the earliest
-    run of the head of this pull request created at T (less SLACK) or after."""
-    changes = [e["created_at"] for e in timeline if e.get("event") in HEAD_EVENTS]
-    t = max(changes, key=when) if changes else None
-    mine = [r["created_at"] for r in runs if run_of(pr, r)
-            and (t is None or when(r["created_at"]) >= when(t) - SLACK)]
-    if not mine:
-        return None
-    first = min(mine, key=when)
-    return first if t is None or when(first) >= when(t) else t
 
 
 def group_prs(api, event, base, head):
@@ -265,7 +234,8 @@ def git_changed(base, head="HEAD"):
 def github_errors(name, event, api, changed=git_changed):
     """Errors for the CI event NAME with payload EVENT."""
     if name in ("pull_request", "pull_request_target"):
-        return pr_errors(pr_record(api, int(event["pull_request"]["number"])))
+        ev = event["pull_request"]
+        return pr_errors(pr_record(api, int(ev["number"]), ev["head"]["sha"]))
     if name == "merge_group":
         mg = event["merge_group"]
         files = changed(mg["base_sha"], mg["head_sha"])
@@ -288,34 +258,36 @@ def main(argv):
             errs = github_errors(name, event, Api(os.environ["GITHUB_REPOSITORY"], os.environ["GH_TOKEN"]))
         except (KeyError, ValueError, OSError, RuntimeError, urllib.error.URLError,
                 subprocess.CalledProcessError) as e:
-            errs = ["could not read the change or its labels (%s: %s): refused, fail closed"
+            errs = ["could not read the change or its head commit's statuses (%s: %s): refused, fail closed"
                     % (type(e).__name__, e)]
     else:
-        files, labels, times, i = None, [], {}, 0
+        files, head, reviewed, i = None, None, set(), 0
         while i < len(argv):
             a = argv[i]
-            if a in ("--files", "--label", "--label-at", "--head-at") and i + 1 < len(argv):
+            if a in ("--files", "--head", "--reviewed") and i + 1 < len(argv):
                 v = argv[i + 1]
                 if a == "--files":
                     with open(v, encoding="utf-8") as f:
                         files = [x.strip() for x in f if x.strip()]
-                elif a == "--label":
-                    labels.append(v)
+                elif a == "--head":
+                    head = v
                 else:
-                    times[a[2:].replace("-", "_")] = v
+                    reviewed.add(v)
                 i += 2
             else:
                 files = None
                 break
-        if files is None or len(times) == 1:
-            print("usage: --files LIST [--label NAME ...] [--label-at TIME --head-at TIME] | --github",
-                  file=sys.stderr)
+        if files is None:
+            print("usage: --files LIST [--head SHA] [--reviewed SHA ...] | --github", file=sys.stderr)
             return 2
-        errs = pr_errors(dict({"number": "(offline)", "files": files, "labels": labels}, **times))
+        ok = head is not None and head in reviewed
+        errs = pr_errors({"number": "(offline)", "files": files, "head": head,
+                          "approved": (True, None) if ok else
+                          (False, "its head commit %s is not among the reviewed commits" % head)})
     for e in errs:
         print("::error::" + e if os.environ.get("GITHUB_ACTIONS") == "true" else "error: " + e)
     if not errs:
-        print("ci-change label check: allowed")
+        print("ci-change review check: allowed")
     return 1 if errs else 0
 
 
