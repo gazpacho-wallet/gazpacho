@@ -245,6 +245,12 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_pay_live
     COMMAND ${GZP_PY} ${GZP_T}/pay_live.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/pay_live)
   set_tests_properties(program_pay_live PROPERTIES TIMEOUT 300)
+  # Journal step 1 (spec/journal.md 5 and 9.5; JOURNAL-STEP1 T1.2, T1.4, T1.6): whole journals of an older build
+  # opened by this one byte for byte, another build's records stopping the start with version_mismatch and nothing
+  # touched, a crash after every kind of save a payment makes, the journals mixing both forms.
+  add_test(NAME program_journal_sparse
+    COMMAND ${GZP_PY} ${GZP_T}/journal_sparse.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/journal_sparse)
+  set_tests_properties(program_journal_sparse PROPERTIES TIMEOUT 600)
   # SL2-E5, SL2-E4: the payments harness (tests/program/payments_harness.py): a host and three members as
   # their own processes, ten payments in mixed directions, a failed one (--test-final-cltv-short), a crash and
   # restarts, the payee killed after its fulfil (--test-kill-after-send); balances and journals agree after
@@ -277,6 +283,17 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_b10_restart
     COMMAND ${GZP_PY} ${GZP_T}/b10_restart.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/b10_restart)
   set_tests_properties(program_b10_restart PROPERTIES TIMEOUT 300)
+  # spec/journal.md 5 step 7: a member stopped on version_mismatch with no key store (every release build)
+  # runs the locked watcher from its journal's penalties, in the test build and in the release program
+  # (reviews A and B of #315, re-check 1). Its release runs give the release program --chain-url (the penalty
+  # must reach the loopback Esplora stub's POST /tx), so it needs curl, as program_chain_stub does: a build
+  # without it (the clang jobs) refuses --chain-url at the start. The gcc builds (OFF and ON) run it.
+  if(TARGET gazpacho_chain_curl)
+    add_test(NAME program_version_watch
+      COMMAND ${GZP_PY} ${GZP_T}/version_watch.py $<TARGET_FILE:gazpacho> $<TARGET_FILE:gazpacho-test>
+              ${CMAKE_CURRENT_BINARY_DIR}/version_watch)
+    set_tests_properties(program_version_watch PROPERTIES TIMEOUT 600)
+  endif()
   # S5 and S6 in the program: the start order (locked until unlocked), the
   # passphrase layer's attempts, a damaged key file, the release program
   # staying locked without the local interface; kill -9 before every storage
