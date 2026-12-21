@@ -209,28 +209,28 @@ ln-ping-max	ports/net/lnmsg.c	if ((size_t)byteslen + 6 > out_cap || (size_t)byte
 ln-alert-unsanitized	ports/net/lnmsg.c	text[i] = (msg[36 + i] >= 0x20 && msg[36 + i] <= 0x7e) ? (char)msg[36 + i] : '?';	text[i] = (char)msg[36 + i];
 ln-signet-byte	ports/net/lnmsg.c	0xf6, 0x1e, 0xee	0xf6, 0x1e, 0xef
 ln-init-tlv-networks-type	ports/net/lnmsg.c	out[6] = 1;	out[6] = 3;
-peers-huge-ping-answered	ports/net/peers.c	if (v >= GZ_LN_PONG_IGNORE_FROM) return; /* BOLT 1: ignore */	if (v > GZ_LN_PONG_IGNORE_FROM) return; /* BOLT 1: ignore */
-peers-pong-length-unchecked	ports/net/peers.c	if (v != c->ping_expect) { refuse(	if (0) { refuse(
+peers-huge-ping-answered	ports/net/peers.c	if (v >= GZ_LN_PONG_IGNORE_FROM) { /* BOLT 1: ignore */	if (v > GZ_LN_PONG_IGNORE_FROM) { /* BOLT 1: ignore */
+peers-pong-length-unchecked	ports/net/peers.c	if (v != c->ping_expect) {	if (0) {
 peers-pong-not-cleared	ports/net/peers.c	c->ping_out = 0;\n        p->stats.pongs_received++;	p->stats.pongs_received++;
 peers-ping-flood-off	ports/net/peers.c	if (++c->pings_in_window > p->cfg.max_pings) {	if (0) {
 peers-ping-window-never-resets	ports/net/peers.c	if (now - c->window_start >= p->cfg.pong_ms) {	if (0) {
 peers-pong-timeout-off	ports/net/peers.c	} else if (c->init_got && c->ping_out && now - c->t_ping >= p->cfg.pong_ms) {	} else if (0) {
 peers-no-ping	ports/net/peers.c	} else if (c->init_got && !c->ping_out && now - c->t_rx >= p->cfg.ping_ms) {	} else if (0) {
 peers-ping-from-start	ports/net/peers.c	!c->ping_out && now - c->t_rx >= p->cfg.ping_ms) {	!c->ping_out && now - c->t_start >= p->cfg.ping_ms) {
-peers-idle-cut-back	ports/net/peers.c	c->t_msg = 0;\n    on_message	c->t_msg = now_ms();\n    on_message
+peers-idle-cut-back	ports/net/peers.c	c->t_msg = 0;\n    /* The frame log's receiving point	c->t_msg = now_ms();\n    /* The frame log's receiving point
 peers-trickle-off	ports/net/peers.c	} else if (c->t_msg && now - c->t_msg >= p->cfg.recv_ms) {	} else if (0) {
 peers-send-timeout-off	ports/net/peers.c	} else if (queued(c) && now - c->t_tx >= p->cfg.send_ms) {	} else if (0) {
 peers-handshake-timeout-off	ports/net/peers.c	} else if (!c->init_got && now - c->t_start >= p->cfg.handshake_ms) {	} else if (0) {
 peers-ping-same-length	ports/net/peers.c	uint16_t want = (uint16_t)(1 + c->ping_seq++ % 16);	uint16_t want = 1;
 peers-rx-not-updated	ports/net/peers.c	    c->t_rx = now;\n	
-peers-init-first-unchecked	ports/net/peers.c	if (type != GZ_LN_INIT) { refuse(p, c, GZ_PEER_WHY_INIT, "first message is not init"); return; }	
+peers-init-first-unchecked	ports/net/peers.c	if (type != GZ_LN_INIT) {	if (0) {
 peers-init-unchecked	ports/net/peers.c	le = gz_ln_init_check(m, len, p->cfg.chain);	le = GZ_LN_OK;
 peers-second-init-ok	ports/net/peers.c	refuse(p, c, GZ_PEER_WHY_PROTOCOL, "second init");	
-peers-unknown-even-ignored	ports/net/peers.c	if (gz_msg_unknown_action(type) == GZ_MSG_CLOSE) refuse(	if (0) refuse(
+peers-unknown-even-ignored	ports/net/peers.c	if (gz_msg_unknown_action(type) == GZ_MSG_CLOSE) {	if (0) {
 peers-warn-every-time	ports/net/peers.c	if (!c->warned && !gz_ln_alert_write(	if (!gz_ln_alert_write(
 peers-error-kept	ports/net/peers.c	fail(p, c, GZ_PEER_WHY_PEER_ERROR, 0, text);	set_text(push_event(p, c, GZ_PEER_EV_WARNING)->ev.text, text);
 peers-warning-dropped	ports/net/peers.c	set_text(push_event(p, c, GZ_PEER_EV_WARNING)->ev.text, text);\n        return;	return;
-peers-short-message-ok	ports/net/peers.c	if (len < 2) { refuse(p, c, GZ_PEER_WHY_PROTOCOL, "message shorter than its type"); return; }	if (len < 2) return;
+peers-short-message-ok	ports/net/peers.c	        refuse(p, c, GZ_PEER_WHY_PROTOCOL, "message shorter than its type");\n	
 peers-member-check-skipped	ports/net/peers.c	if (!p->cfg.is_member(c->node_id, p->cfg.member_ctx)) {	if (0) {
 peers-member-sends-parts	ports/net/peers.c	if (c->outbound || !(count = gz_env_part_count(records_len))) return send_refused(p, c, GZ_PEERS_ERR_TOO_BIG);	if (!(count = gz_env_part_count(records_len))) return send_refused(p, c, GZ_PEERS_ERR_TOO_BIG);
 peers-no-reassembly	ports/net/peers.c	v = gz_env_reasm_add(&c->reasm, &env, at, p->cfg.secp, &whole, &reason);	v = GZ_ENV_HELD;
@@ -247,7 +247,7 @@ peers-lost-as-socket	ports/net/peers.c	if (r == 0) { fail(p, c, GZ_PEER_WHY_LOST
 peers-was-connected-always	ports/net/peers.c	n->ev.was_connected = c->init_got;	n->ev.was_connected = 1;
 peers-event-node-missing	ports/net/peers.c	if (c->have_id) memcpy(n->ev.node_id, c->node_id, 33);	
 peers-handshake-as-crypto	ports/net/peers.c	fail_noise(p, c, GZ_PEER_WHY_HANDSHAKE, ne);\n            return 0;\n        }\n        if (!q_raw(c, act, GZ_NOISE_ACT2_LEN))	fail_noise(p, c, GZ_PEER_WHY_CRYPTO, ne);\n            return 0;\n        }\n        if (!q_raw(c, act, GZ_NOISE_ACT2_LEN))
-peers-connected-twice	ports/net/peers.c	c->init_got = 1;\n        push_event(p, c, GZ_PEER_EV_CONNECTED);	push_event(p, c, GZ_PEER_EV_CONNECTED);
+peers-connected-twice	ports/net/peers.c	        c->init_got = 1;\n	
 # Triage of the survivors of the lobby mutants (2026-11-12; 113 run, 110 killed):
 # peers-ping-same-length: equivalent. With one ping outstanding and BOLT 8
 #   delivering in order, a late pong cannot arrive; the varying length is
@@ -265,7 +265,7 @@ env-part-capped-again	ports/net/envelope.c	if (type <= 12 && (type & 1) == 0 && 
 env-ignored-transfer-kept	ports/net/envelope.c	gz_env_reasm_reset(r); /* refused or ignored: released at once */	if (v == GZ_ENV_REFUSE) gz_env_reasm_reset(r);
 env-lazy-release-gone	ports/net/envelope.c	if (r->buf && r->held == 0) gz_env_reasm_reset(r); /* the last completed message is released */	
 peers-warning-before-init	ports/net/peers.c	if (c->phase == PH_OPEN && c->peer_init && !gz_ln_alert_write(	if (c->phase == PH_OPEN && !gz_ln_alert_write(
-peers-no-admission	ports/net/peers.c	if (!admit(p, c)) return;	
+peers-no-admission	ports/net/peers.c	if (!admit(p, c)) {	if (0) {
 peers-evict-newest-handshake	ports/net/peers.c	if (c->t_start < best->t_start) best = c;	if (c->t_start > best->t_start) best = c;
 peers-address-cap-off-by-one	ports/net/peers.c	if (p->cfg.max_per_address && same >= p->cfg.max_per_address) {	if (p->cfg.max_per_address && same > p->cfg.max_per_address) {
 peers-no-handshake-eviction	ports/net/peers.c	if (pending >= p->cfg.max_handshakes) {	if (0) {
@@ -274,7 +274,7 @@ peers-full-never	ports/net/peers.c	if (established < p->cfg.max_conns) return 1;
 peers-close-keeps-events	ports/net/peers.c	if (n->ev.conn == conn) {	if (0) {
 peers-warning-events-unlimited	ports/net/peers.c	if (c->warnings >= p->cfg.max_warning_events) {	if (0) {
 peers-ignored-unlimited	ports/net/peers.c	if (++c->ignored > p->cfg.max_ignored) {	if (0) {
-peers-odd-not-counted	ports/net/peers.c	else count_ignored(p, c);	
+peers-odd-not-counted	ports/net/peers.c	OWN_IN(count_ignored(p, c) ? GZ_PEER_OWN_IGNORED : GZ_PEER_OWN_REFUSED, GZ_PEER_WHY_NONE);	OWN_IN(GZ_PEER_OWN_IGNORED, GZ_PEER_WHY_NONE);
 peers-delivered-transfer-kept	ports/net/peers.c	        gz_env_reasm_reset(&c->reasm);\n        break;	        break;
 peers-plain-not-wiped	ports/net/peers.c	gz_net_wipe(p->plain, body);	
 peers-closing-reads	ports/net/peers.c	(c->phase == PH_TCP ? 0 : c->closing ? 0 : POLLIN)	(c->phase == PH_TCP ? 0 : POLLIN)
