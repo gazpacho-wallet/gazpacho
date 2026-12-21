@@ -291,6 +291,9 @@ static void test_headlines(void)
         {GZ_API_LF_PUBLISHING, 1, "penalty_file_short", GZ_API_STW_LOCKED, "publishing_tree_steps", "at_risk"},
         {GZ_API_LF_OLD_STATE_ANSWERED, 1, "penalty_file_short", GZ_API_STW_LOCKED, "penalty_file_short", "at_risk"},
         {GZ_API_LF_OLD_STATE_ANSWERED, 1, NULL, GZ_API_STW_LOCKED, "old_state_answered", "at_risk"},
+        /* reviews A and B of #319, L1: penalties only (no exit, no unlock_by) is never "nothing needs you" */
+        {GZ_API_LF_OLD_STATE_ANSWERED, 1, "penalties_only", GZ_API_STW_NODE_STOPPED, "penalties_only", "at_risk"},
+        {0, 1, "penalties_only", GZ_API_STW_NODE_STOPPED, "penalties_only", "at_risk"},
         {GZ_API_LF_SOMETHING_TO_TAKE_OUT, 0, "no_bundle", GZ_API_STW_FILES_BEHIND, "files_behind", "at_risk"},
         {GZ_API_LF_SOMETHING_TO_TAKE_OUT, 0, "watcher_off", GZ_API_STW_LOCKED, "nobody_watching_at_risk", "at_risk"},
         /* rev207b M-4: a bundle refused, damaged or gone (the program's lw_take_out): nothing pays at E */

@@ -95,7 +95,8 @@ endif()
 set(GZ_CORE_SOURCES
   ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/action.c
   ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/runner.c
-  ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/envelope.c)
+  ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/envelope.c
+  ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/sparse.c)
 add_library(gazpacho_core STATIC ${GZ_CORE_SOURCES})
 set_target_properties(gazpacho_core PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/core/gazpacho/include)
@@ -124,6 +125,10 @@ gz_add_test(action    tests/core/test_action.c    gazpacho_core)
 gz_add_test(runner    tests/core/test_runner.c    gazpacho_core)
 gz_add_test(feecap    tests/core/test_feecap.c    gazpacho_core)   # B0-10, row 239
 gz_add_test(pset      tests/core/test_pset.c      gazpacho_core)   # SIGNING-64.md 7.1, E-SETS
+# Sparse snapshots (spec/journal.md 9.5, JOURNAL-STEP1 T1.1 and T1.6's codec part): the codec's round trips, every
+# malformed input refused corrupt, another struct's refused version; with the two saved structs and their layout tags.
+gz_add_test(sparse    tests/core/test_sparse.c    gazpacho_core)
+target_link_libraries(test_sparse PRIVATE gazpacho_payment gazpacho_channel)
 # The composite node (core/node), P4.1: the frame, routing, timers, brackets,
 # sizing, poisoning, and a hostile peer that never causes a node error. The
 # tests see the composite's internals (core/node/internal.h), so they are
@@ -288,6 +293,26 @@ target_compile_options(test_signing PRIVATE ${GZ_NEW_CODE_WARNINGS})
 foreach(section blocks decoders golden model faults honest t1 crashes restores errors g1 g2)
   add_test(NAME signing_${section} COMMAND test_signing ${section})
 endforeach()
+# The same engine tests on the engine's signer port (S1-A A1a part 2): every nonce and signature behind the
+# port, made by the signer's stand-in (gazpacho_signer_sign_standin), with no key hook at all.
+add_executable(test_signing_port tests/signing/test_signing.c)
+target_compile_definitions(test_signing_port PRIVATE W_SIGNER_PORT)
+target_link_libraries(test_signing_port PRIVATE gazpacho_signer_sign_standin gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree gazpacho_tree_import gazpacho_exit)
+target_compile_options(test_signing_port PRIVATE ${GZ_NEW_CODE_WARNINGS})
+foreach(section blocks decoders golden model faults honest t1 crashes restores errors g1 g2 port)
+  add_test(NAME signing_port_${section} COMMAND test_signing_port ${section})
+endforeach()
+# Routing by purpose (close_on_keys, INTERIM until A1b, D-s1a1b-13; rebuilt_ack_on_keys, INTERIM until A4,
+# D-s1a1b-19): the port and the key hook both set, as the node sets them; every creation round signs through the
+# port, but for the ack of a round rebuilt after its partials, which goes to the key hook. Every section, as the
+# port's build; the golden scenarios pinned apart.
+add_executable(test_signing_route tests/signing/test_signing.c)
+target_compile_definitions(test_signing_route PRIVATE W_SIGNER_PORT W_ROUTE)
+target_link_libraries(test_signing_route PRIVATE gazpacho_signer_sign_standin gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree gazpacho_tree_import gazpacho_exit)
+target_compile_options(test_signing_route PRIVATE ${GZ_NEW_CODE_WARNINGS})
+foreach(section blocks decoders golden model faults honest t1 crashes restores errors g1 g2 port)
+  add_test(NAME signing_route_${section} COMMAND test_signing_route ${section})
+endforeach()
 gz_add_test(round_msg tests/signing/test_round_msg.c gazpacho_signing)
 # The engine at 65 participants (Slice 2b piece 2: SIGNING-64.md 8.1, E-64's participants, E-65): 65 engines
 # of about 12 MB each in one process, so not under valgrind with test_signing's sections.
@@ -318,6 +343,13 @@ if(NOT GZ_LIBFUZZER)
   target_link_libraries(fuzz_signing PRIVATE gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree)
   target_compile_options(fuzz_signing PRIVATE ${GZ_NEW_CODE_WARNINGS})
   add_test(NAME signing_fuzz COMMAND fuzz_signing 20000 20)
+  # R170-3 (docs/notes/signer-process.md 9): the same fuzzing, and its count that the library's
+  # illegal-argument callback never fires, with the engine on its signer port (the stand-in signer).
+  add_executable(fuzz_signing_port tests/signing/fuzz_signing.c)
+  target_compile_definitions(fuzz_signing_port PRIVATE W_SIGNER_PORT)
+  target_link_libraries(fuzz_signing_port PRIVATE gazpacho_signer_sign_standin gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree)
+  target_compile_options(fuzz_signing_port PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  add_test(NAME signing_fuzz_port COMMAND fuzz_signing_port 20000 20)
 endif()
 # Every round message decoder (messages.md 7), with libFuzzer or the plain driver.
 if(GZ_LIBFUZZER)
@@ -596,7 +628,18 @@ if(Python3_FOUND)
   # No two fields of one record type share a number (C428, after C365's record codes): every field table
   # in the sources, and the check itself on throwaway trees.
   add_test(NAME journal_fields_unique COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-field-numbers.py
-           ${CMAKE_CURRENT_SOURCE_DIR} --expect T_PROFILE --expect P_RELEASED --expect S1_TX)
+           ${CMAKE_CURRENT_SOURCE_DIR} --expect T_PROFILE --expect P_RELEASED --expect S1_TX --expect CHF_SPARSE --expect PRF_SPARSE --expect CHF_SECRET)
+  # The layout tags (spec/journal.md 9.5; JOURNAL-STEP1 D-jstep1-3, D-jstep1-4): the committed
+  # gazpacho/layout_tags.h is what tools/gen-layout-tags.py writes from clang's record layout; and T1.6's tag and
+  # build parts on copies of the payment header. CI runs the check again against the base branch (--base-ref).
+  find_program(GZ_LAYOUT_CLANG NAMES clang clang-18 clang-19 clang-20 clang-21)
+  if(GZ_LAYOUT_CLANG)
+    add_test(NAME layout_tags_current COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/check-layout-tags.py
+             --cc ${GZ_LAYOUT_CLANG} -I ${secp256k1-zkp_SOURCE_DIR}/include)
+    add_test(NAME layout_tags_selftest COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_layout_tags.py
+             -I ${secp256k1-zkp_SOURCE_DIR}/include)
+    set_tests_properties(layout_tags_selftest PROPERTIES ENVIRONMENT "GZ_LAYOUT_CC=${GZ_LAYOUT_CLANG}")
+  endif()
   add_test(NAME journal_fields_unique_selftest
            COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_check_field_numbers.py)
   # The decision tools (tools/decisions/: decgate, regdoc, dectrack) on made-up fixtures: labels found, the register's
@@ -754,6 +797,18 @@ target_include_directories(test_close_round PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/
 target_link_libraries(test_close_round PRIVATE gazpacho_core secp256k1 gazpacho_sim gazpacho_superscalar gazpacho_tree)
 target_compile_options(test_close_round PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)
 add_test(NAME close_round COMMAND test_close_round)
+# The same close rounds with the signer port (its stand-in) beside the key hook, routed by purpose: every close
+# signs through the key hook alone (close_on_keys, INTERIM until A1b, D-s1a1b-13).
+add_executable(test_close_round_route tests/signing/test_close_round.c core/signing/sign_tx.c core/signing/round_msg.c
+               core/close/close.c)
+set_target_properties(test_close_round_route PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(test_close_round_route PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/signing/include
+                           ${CMAKE_CURRENT_SOURCE_DIR}/core/close/include
+                           ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/include ${secp256k1-zkp_SOURCE_DIR}/include)
+target_link_libraries(test_close_round_route PRIVATE gazpacho_signer_sign_standin gazpacho_core secp256k1 gazpacho_sim gazpacho_superscalar gazpacho_tree)
+target_compile_options(test_close_round_route PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)
+target_compile_definitions(test_close_round_route PRIVATE W_SIGNER_PORT W_ROUTE)
+add_test(NAME close_round_route COMMAND test_close_round_route)
 # Review A of #281, M-pre-1 (D-s2b-3-1): the close paying 16 and 64 members (795 and 2,859 bytes) signs.
 foreach(cm 16 64)
   add_executable(test_close_round_paid${cm} tests/signing/test_close_round.c core/signing/sign_tx.c core/signing/round_msg.c

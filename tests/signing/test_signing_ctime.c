@@ -59,7 +59,7 @@ int main(void)
     CHECK(r0 && r0->secnonce_serial[0]);
     if (r0 && r0->secnonce_serial[0]) {
         const secp256k1_context *saved = e0->cfg.ctx;
-        CHECK(take_keys(e0, r0->def.outer_digest, r0->def.terms_digest, 1));   /* the keys the hook gives, as in an operation */
+        CHECK(take_keys(e0, r0->def.outer_digest, r0->def.terms_digest, 1, r0->def.purpose));   /* the keys the hook gives, as in an operation */
         e0->cfg.ctx = dctx;
         VALGRIND_MAKE_MEM_UNDEFINED(r0->secnonce[0].data + 4, 64);      /* k1, k2 (the magic and public key are public) */
         VALGRIND_MAKE_MEM_UNDEFINED(&e0->work_fkp, 32);                /* the keypair's secret half */
@@ -87,7 +87,7 @@ int main(void)
             scratch.slot_have[SLOT(&scratch, i, s)] &= (uint8_t)~GZ_SIGN_SLOT_NONCE;
             scratch.secnonce_serial[i] = 0;
             const secp256k1_context *saved = e1->cfg.ctx;
-            CHECK(take_keys(e1, scratch.def.outer_digest, scratch.def.terms_digest, 1));
+            CHECK(take_keys(e1, scratch.def.outer_digest, scratch.def.terms_digest, 1, scratch.def.purpose));
             e1->cfg.ctx = dctx;
             g_fill_orig = e1->ports.random.fill;
             e1->ports.random.fill = fill_secret_undefined;
@@ -101,7 +101,7 @@ int main(void)
             printf("  make_nonce: ok %d, reports %lu\n", ok, after - before);
             CHECK(ok && after == before);
             before = VALGRIND_COUNT_ERRORS;
-            wipe_secrets(&scratch);
+            wipe_secrets(e1, &scratch);
             after = VALGRIND_COUNT_ERRORS;
             printf("  wipe_secrets: reports %lu\n", after - before);
             CHECK(after == before);

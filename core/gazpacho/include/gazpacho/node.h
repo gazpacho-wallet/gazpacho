@@ -275,14 +275,71 @@
  *             the port does not hold that key now. Never an error: the lobby
  *             gives a notice and does nothing;
  *   forget    AT_JOIN: wipe the scoped factory secret of the lobby `scope`
- *             (its signing gate closed). May be NULL. */
+ *             (its signing gate closed). May be NULL;
+ *   sign_env  a lobby envelope itself, by the same keys as `sign`, for the
+ *             signer, which hashes and checks what it signs (signer-process.md
+ *             5.10 P-2; S1-A A1a part 2, piece 3): `kind`, `scope` and the
+ *             records before record 240. 1 signed; 0 refused (the lobby gives
+ *             a notice and does nothing, as when `sign` refuses); -1 not a
+ *             kind the port signs so: `sign` signs the envelope's hash. NULL:
+ *             always `sign`. */
 typedef struct {
     int (*verify)(void *ctx, const uint8_t pub[33], const uint8_t msg[32], const uint8_t sig[64]);
     int (*point_ok)(void *ctx, const uint8_t pub[33]);
     int (*sign)(void *ctx, int host, uint32_t epoch, uint32_t index, const uint8_t msg[32], uint8_t sig[64]);
+    int (*sign_env)(void *ctx, int host, uint32_t epoch, uint32_t index, uint16_t kind, const uint8_t scope[32],
+                    const uint8_t *records, size_t len, uint8_t sig[64]);
     void (*forget)(void *ctx, const uint8_t scope[32]);
     void *ctx;
 } gz_node_crypto_t;
+
+/* THE ROUND SIGNER (docs/notes/signer-process.md 11.1; S1-A A1a part 2,
+ * step 2). Built on tentative owner decisions (2026-12-07); to be compared
+ * with the owner's final answers.
+ *
+ * The program's signer for the signing engine's CREATION rounds. With it set
+ * (every hook), the node fills the engine's signer port (signing.h,
+ * gz_sign_signer_t) from it: a creation round's keys are public keys only,
+ * and its nonces, partial signatures and envelope signatures come from the
+ * signer, which checks the round itself first (gz_sg_round_open). The node
+ * names the lobby's keys as (host, epoch, index), as for `crypto`, and checks
+ * the same rules first as for the key hook (the role, BD2's epoch, AT_JOIN's
+ * gate for the round's terms digest, BD5's seat key). A cooperative close
+ * (purpose 4) still signs through the key hook (`keys`) until A1b moves it to
+ * the signer: INTERIM (D-s1a1b-13). All NULL: the key hook signs every round
+ * (tests and the simulator). Each hook answers 1 (done) or 0 (refused,
+ * outputs zeroed).
+ *   pubs      the contribution key (the host's long-term key) under `scope`
+ *             and, when `factory` is not NULL, the lobby's factory key;
+ *   sign_msg  record 240 of a round envelope (kind, scope, records);
+ *   open      a creation round, as the engine holds it, with what the signer
+ *             checks it against (gz_node_round_open_t); *handle never 0;
+ *   nonce, partial, final, close  as the engine's port, on that handle. */
+typedef struct {
+    const uint8_t *propose; size_t propose_len;   /* the round_propose envelope, record 240 included */
+    const uint8_t *outer; size_t outer_len; const uint8_t *outer_sig;        /* the lobby's outer terms */
+    const uint8_t *current; size_t current_len; const uint8_t *current_sig;  /* its frozen current values */
+    const void *def;                  /* the engine's definition (a gz_sign_def_t): compared, never used */
+    const uint8_t *round_id, *host_random;        /* 32 each */
+    uint32_t tip;                     /* a member's tip (the one its own checks used) */
+    const void *cond;                 /* a member's conditions (a gz_tree_conditions_t); a host: NULL */
+    uint32_t payout_index;            /* a member's payout_index (its ready's record 64) */
+    const void *round;                /* the engine's round itself (a gz_sign_round_t), for a test's stand-in
+                                         signer (signer/tests/sign_standin.h); the real signer never reads it */
+} gz_node_round_open_t;
+typedef struct {
+    int (*pubs)(void *ctx, int host, uint32_t epoch, uint32_t index, const uint8_t scope[32], uint8_t contribution[33],
+                uint8_t *factory);
+    int (*sign_msg)(void *ctx, int host, uint32_t epoch, uint32_t index, const uint8_t scope[32], uint16_t kind,
+                    const uint8_t *records, size_t len, uint8_t sig[64]);
+    int (*open)(void *ctx, int host, uint32_t epoch, uint32_t index, const uint8_t scope[32],
+                const gz_node_round_open_t *in, uint32_t *handle);
+    int (*nonce)(void *ctx, uint32_t handle, uint16_t item, uint8_t pubnonce[66], uint8_t attest[64]);
+    int (*partial)(void *ctx, uint32_t handle, uint16_t item, const uint8_t (*nonces)[66], uint8_t n, uint8_t psig[32]);
+    int (*final)(void *ctx, uint32_t handle, uint16_t item, const uint8_t sig[64]);
+    void (*close)(void *ctx, uint32_t handle);
+    void *ctx;
+} gz_node_round_signer_t;
 
 typedef enum { GZ_HOST_FUNDING_AUTO = 0, GZ_HOST_FUNDING_CONFIRM } gz_host_funding_t;
 typedef enum {
@@ -319,6 +376,7 @@ typedef struct {
     void *sign_mem;
     size_t sign_mem_size;
     gz_key_port_t keys;                /* per-lobby keys and the host key */
+    gz_node_round_signer_t round_signer;   /* creation rounds' signer (above); all NULL: the key hook */
     gz_host_funding_t host_funding;    /* composite-node.md 12.1; AUTO by default */
     /* Host: the funding engine's wallet port (a gz_wallet_port_t, funding.h),
      * the program's, for the node's whole life (program/wport.h). Its
@@ -420,6 +478,13 @@ typedef struct {
                                         * lobby Retry as if no partial signature were out, so the next attempt
                                         * reuses the old plan and outpoint (a host that breaks H11: S9 step 2's
                                         * member refusal) */
+    uint32_t test_whole_snapshots;     /* test builds only (GZ_TEST_KINDS): channel and payment snapshots are
+                                        * written whole (channel field 6, payment field 4), as before journal
+                                        * step 1, so a test journals the same run both ways (spec/journal.md
+                                        * 9.5; JOURNAL-STEP1 T1.2, T1.4) */
+    uint32_t test_layout_skew;         /* test builds only (GZ_TEST_KINDS): GZ_TEST_SKEW_*: snapshots written and
+                                        * expected as another build's would be, so a test makes the journal an
+                                        * older or newer program left (T1.6) */
     uint32_t test_pay_live;            /* test builds only (GZ_TEST_KINDS): every channel is taken as a design-2
                                         * factory's past the gate, with stop dates, the package and copy checks
                                         * passed, so a payment runs end to end (rev206b M-2); a CHP_CMD_OPEN
@@ -523,6 +588,40 @@ gz_status_t gz_node_handle(gz_node_t *node, const gz_event_t *event,
  * the composite itself), and the status it returned; 0 and GZ_OK before any
  * error. For the program's `node-error engine=0x0002 status=...` line. */
 uint16_t gz_node_error_area(const gz_node_t *node);
+
+/* Before a start (spec/journal.md 5 step 7): one read-only walk of storage
+ * for a record another version of Gazpacho wrote (a snapshot of another
+ * layout or length, or an even field this build does not know). GZ_OK when
+ * there is none (anything else wrong is the start's to find), GZ_ERR_VERSION
+ * when there is one (gz_node_version_mismatch says which), GZ_ERR_ARGUMENT.
+ * The program calls it before it writes anything the journal feeds (the
+ * penalty file, the watch bundle). Storage is rewound after. */
+gz_status_t gz_node_version_scan(gz_node_t *node, const gz_storage_reader_t *storage);
+
+/* After gz_node_version_scan or a start returned GZ_ERR_VERSION (spec/journal.md
+ * 5 and 9.5): a record another version of Gazpacho wrote. 1 and, for the first
+ * such record, its type, the unknown even field that stopped it (0 if the
+ * snapshot did), the layout tag and struct size it carries (a whole snapshot,
+ * which carries no tag, as the base tag and its field's length) and the ones
+ * this build expects; 0 if none was met. Nothing was loaded, saved or sent for
+ * it: the version that wrote the journal still opens it. */
+int gz_node_version_mismatch(const gz_node_t *node, uint32_t *type, uint64_t *field, uint64_t *found_tag,
+                             uint64_t *found_size, uint64_t *want_tag, uint64_t *want_size);
+
+/* Whether a channel record (0x0005xxxx) is this build's to read field by
+ * field, reading only: 1 when its stream is well formed and every even field
+ * in it is one this build knows ("it's OK to be odd", spec/journal.md 9.5;
+ * D-jstep1-16); 0 otherwise, with *unknown (if not NULL) the first unknown
+ * even field, or 0 for a malformed stream. The snapshot's layout is not
+ * judged here. For the locked watcher's journal read on a version_mismatch
+ * (program/lwatch.c), which must not read a record another version needs
+ * read whole. */
+int gz_node_chan_fields_known(const gz_record_t *rec, uint64_t *unknown);
+
+/* test_layout_skew (test builds only): the build a test pretends to be. */
+#define GZ_TEST_SKEW_TAG 1u           /* the layout tag with its lowest bit flipped */
+#define GZ_TEST_SKEW_SMALLER 2u       /* the struct 8 bytes smaller */
+#define GZ_TEST_SKEW_LARGER 3u        /* the struct 8 bytes larger */
 
 /* The member_signing in force for this run: cfg.member_signing until the
  * start's first call has walked storage, then the setting saved through the

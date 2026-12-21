@@ -60,7 +60,7 @@ core/node/lobbyslot.c	ls_sign	2
 core/signing/signing.c	secp256k1_musig_nonce_gen	1
 core/signing/signing.c	secp256k1_musig_partial_sign	1
 core/signing/signing.c	secp256k1_schnorrsig_sign32	1
-core/signing/signing.c	sign_digest	4
+core/signing/signing.c	sign_digest	3
 ports/net/noise.c	secp256k1_ec_pubkey_create	1
 ports/net/noise.c	secp256k1_ec_seckey_verify	1
 ports/net/noise.c	secp256k1_ecdh	2

@@ -247,7 +247,7 @@ ls-left-out-is-corrupt	core/node/lobbyslot.c	        c->np.skipped_slots++;\n   
 ls-left-out-place-free	core/node/lobbyslot.c	        memset(&s->lobby, 0, sizeof s->lobby);\n        s->state = SLOT_LEFT_OUT;	        memset(s, 0, sizeof *s);
 ls-left-out-rejoin	core/node/lobbyslot.c	    if (stale_i >= 0 && !c->slots[stale_i].stale) return np_command_result(out, cmd, 503, "no_key"); /* H1 */\n	
 ls-factory-at-init	core/node/lobbyslot.c	    cr.factory_pub = ls_factory_pub;	    cr.factory_pub = NULL; memcpy(mc.factory_key, ck, 33);
-bd5-no-compare	core/node/signslot.c	sg_same(pub, c->slots[slot].lobby.m.factory_key, 33);	1;
+bd5-no-compare	core/node/signslot.c	if (sg_same(pub, c->slots[slot].lobby.m.factory_key, 33)) return 1;	if (1) return 1;
 ls-left-out-not-told	core/node/composite.c	        if (c->slots[i].state == SLOT_LEFT_OUT) return gz_ls_left_out_note(c, i, out);\n	
 ls-unknown-field-taken	core/node/lobbyslot.c	        if (!(t & 1) && (t >= 64 || !(known & (1u << (t / 2))))) return 0;\n	
 ls-index-wraps	core/node/lobbyslot.c	 ||\n        gz_get_u32(index.data) > GZ_LS_KEY_INDEX_MAX)	)
@@ -263,7 +263,7 @@ sg-route-held-off	core/node/route.c	if (c->sign_on && gz_sign_holds_scope(c->sig
 # equivalent sg-route-held-off: the line only routes a held scope with no slot (s < 0) or at the host; both still reach RT_SIGNING below it (no slot or a slot not taking rounds: the second test of the held scope; a host's slot: the last line), so it only decides earlier. sg-route-held-no-slot and sg-route-held-none test what it stands for.
 sg-route-held-no-slot	core/node/route.c	        if (c->sign_on && gz_sign_holds_scope(c->sign, scope)) return mk(RT_SIGNING, s, -1, 0);\n	
 sg-route-held-none	core/node/route.c	if (c->sign_on && gz_sign_holds_scope(c->sign, scope) && (s < 0 || c->cfg.host)) return mk(RT_SIGNING, s, -1, 0);   /* RULE-NODE:ROUTE_HELD */\n    /* A close the node is in (a member paused under its check, the host proposing): its round's messages */\n    if (c->sign_on && s < 0 && gz_cl_scope_active(c, scope)) return mk(RT_SIGNING, s, -1, 0);   /* RULE-NODE:ROUTE_CLOSE */\n    if (s < 0 || !c->slots[s].round_ok) {\n        if (c->sign_on && gz_sign_holds_scope(c->sign, scope)) return mk(RT_SIGNING, s, -1, 0);	/* RULE-NODE:ROUTE_HELD */\n    /* A close the node is in (a member paused under its check, the host proposing): its round's messages */\n    if (c->sign_on && s < 0 && gz_cl_scope_active(c, scope)) return mk(RT_SIGNING, s, -1, 0);   /* RULE-NODE:ROUTE_CLOSE */\n    if (s < 0 || !c->slots[s].round_ok) {\n
-sg-at-join-any-digest	core/node/signslot.c	ok = s && s->gate_have && terms_digest && sg_same(terms_digest, s->gate_digest, 32) &&	ok = s && s->gate_have &&
+sg-at-join-any-digest	core/node/signslot.c	return s && s->gate_have && terms_digest && sg_same(terms_digest, s->gate_digest, 32);	return s && s->gate_have;
 sg-accepted-only-off	core/node/signslot.c	if (!gz_lobby_member_accepted(&s->lobby.m, in->msg->check_id, in->msg->attempt, &h)) return GZ_SIGN_BUILD_IGNORE;	(void)gz_lobby_member_accepted(&s->lobby.m, in->msg->check_id, in->msg->attempt, &h);
 sg-keys-any-role	core/node/signslot.c	if (host != (c->cfg.host != 0)) return 0;	(void)host;
 sg-may-ack-without-tip	core/node/signslot.c	if (!c->tip) return -1;	
@@ -395,7 +395,6 @@ ls-alloc-ceiling-host	core/node/lobbyslot.c	    if (c->np.highest_index >= GZ_LS
 # equivalent ls-alloc-ceiling-host: with highest_index == GZ_LS_KEY_INDEX_MAX, the one value where > and >= differ, the open goes on to ls_init_next, whose first candidate np_next_first(highest_index + 1) is at least 0xfffffff1 (np_next_first never moves down), so ls_init_next refuses it (first > 0xfffffff0) before gz_ls_init; the slot is wiped and the answer is 503 no_key with nothing saved, as at the ceiling check. In between only fields of the free slot are written. Second guard at ls_init_next (8d96e60); equivalent while it stays: remove that guard and this mutant comes back. The check stays as #87's L1
 ls-alloc-ceiling-member	core/node/lobbyslot.c	    if (c->np.highest_index >= GZ_LS_KEY_INDEX_MAX) return np_command_result(out, cmd, 503, "no_key");	    if (c->np.highest_index > GZ_LS_KEY_INDEX_MAX) return np_command_result(out, cmd, 503, "no_key");	2
 # equivalent ls-alloc-ceiling-member: with highest_index == GZ_LS_KEY_INDEX_MAX, the one value where > and >= differ, the join goes on to ls_init_next, whose first candidate np_next_first(highest_index + 1) is at least 0xfffffff1 (np_next_first never moves down), so ls_init_next refuses it (first > 0xfffffff0) before gz_ls_init; the slot is wiped and the answer is 503 no_key with nothing saved, as at the ceiling check. In between only fields of the free slot are written. Second guard at ls_init_next (8d96e60); equivalent while it stays: remove that guard and this mutant comes back. The check stays as #87's L1
-# untested sg-accepted-only-off: the real engine's member builder (sg_build); the node's unit tests here run rounds through the signing stand-in (test_sign_outcome set), which never calls it. Follow-up test: #89's list
 # untested sg-outcome-to-member-failed: the real engine's outcome to a member slot (sg_deliver); the stand-in reports its own outcomes, so no unit test here reaches it. Follow-up test: #89's list
 # --- #55's merge of main: the host's funds check (#80) and the join-ready factory key
 funds-open-unchecked	core/node/lobbyslot.c	    if (funds_refused(c, i, gz_fund_set_aside_sat(&s->lobby.h.terms), cmd, out, &st)) {	    if (0 && funds_refused(c, i, gz_fund_set_aside_sat(&s->lobby.h.terms), cmd, out, &st)) {
@@ -530,7 +529,7 @@ drop-needed-exposed-ignored	core/node/fundslot.c	if (c->sign->exposed[i].has_sco
 drop-needed-unset	core/node/fundslot.c	gz_fund_member_set_drop_needed(c->fund, gz_fd_drop_needed, c);	(void)0;
 drop-one-factory-nested	core/node/fundslot.c	return gz_fund_member_drop_lobby(c->fund, d->scope, out, NULL);	return gz_fund_member_drop(c->fund, d->scope, &d->funding, out);
 drop-one-factory-pass	core/node/fundslot.c	st = own ? gz_fund_member_drop_lobby(c->fund, d.scope, out, NULL)	st = own ? gz_fund_member_drop(c->fund, d.scope, &d.funding, out)
-drop-scope-empty	core/signing/signing.c	        wipe_secrets(r);                                                   /* RULE:STALE_SCOPE_DROPPED */\n        memset(r, 0, sizeof *r);	
+drop-scope-empty	core/signing/signing.c	        wipe_secrets(e, r);                                                   /* RULE:STALE_SCOPE_DROPPED */\n        memset(r, 0, sizeof *r);	
 # --- reviews A and B of #115: the final epoch at load, the stale seat left out at load, the drop by state, its save
 keys-host-only	core/node/signslot.c	    if (!host) {\n        if (!c->loaded) {	    if (1) {\n        if (!c->loaded) {
 keys-restore-run	core/node/signslot.c	        if (c->restored && !c->resume_restore_done) return 0;	        if (c->restored) return 0;
@@ -972,6 +971,14 @@ s-a-host-open	core/node/lobbyslot.c	if (gz_rec_find(outer, GZ_TT_TREE_DESIGN, &v
 payout-index-range	core/node/lobbyslot.c	    if (*index >= GZ_LOBBY_PAYOUT_INDEX_END) return 0;	    (void)0;
 payout-index-load	core/node/lobbyslot.c	 || gz_get_u32(ix.data) >= GZ_LOBBY_PAYOUT_INDEX_END)	)
 s-a-member-release	core/node/lobbyslot.c	    mc.accept_tree_design = 1;\n#endif	#endif\n    mc.accept_tree_design = 1;
+# --- lobbyslot.c: the lobby's envelope hook (node.h sign_env; S1-A A1a part 2, piece 3)
+ls-env-no-hook-refuses	core/node/lobbyslot.c	    if (!k->sign_env) return -1;	    if (!k->sign_env) return 0;
+ls-env-member-host-key	core/node/lobbyslot.c	        return s->host ? k->sign_env(k->ctx, 1, 0, 0, kind, scope, records, len, sig) : 0;	        return s->host ? k->sign_env(k->ctx, 1, 0, 0, kind, scope, records, len, sig) : -1;
+ls-env-host-contribution	core/node/lobbyslot.c	        return s->host ? 0 : k->sign_env(k->ctx, 0, s->key_epoch,	        return s->host ? -1 : k->sign_env(k->ctx, 0, s->key_epoch,
+ls-env-other-index	core/node/lobbyslot.c	k->sign_env(k->ctx, 0, s->key_epoch, s->key_index, kind,	k->sign_env(k->ctx, 0, s->key_epoch, s->key_index + 1, kind,
+ls-env-factory-signs	core/node/lobbyslot.c	    return 0;                                         /* RULE-NODE:LS_ENV_NO_FACTORY */	    return k->sign_env(k->ctx, 0, s->key_epoch, s->key_index + 1, kind, scope, records, len, sig);
+ls-env-host-as-member	core/node/lobbyslot.c	k->sign_env(k->ctx, 1, 0, 0, kind,	k->sign_env(k->ctx, 0, 0, 0, kind,
+ls-env-hook-unset	core/node/lobbyslot.c	    cr.sign_env = ls_sign_env;	    cr.sign_env = NULL; (void)ls_sign_env;
 s-a-discovery	core/node/discovery.c	|| o.tree_design 	|| 0 
 # --- SL2-B9 B9-4: the channel_index record and the node's allocator (chanpart.c; docs/notes/d2-open.md 4.1,
 # journal.md 9.2). Killed by program_chan_index (a host and a member program), which this tool does not run; each

@@ -15,6 +15,7 @@
 #include "gazpacho/exit_engine.h"
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
+#include "gazpacho/sparse.h"
 #include "gazpacho/node.h"
 #include "gazpacho/node_lock.h"
 #include "gazpacho/view.h"
@@ -303,7 +304,11 @@ _Static_assert(CHP_MAX_WATCHES == GZ_NODE_CHAN_WATCHES, "the channel part's watc
  * penalty-file entry per save, the messages, the broadcasts. */
 #define CHP_MAX_STEP_ACTIONS (4u * GZ_CHE_MAX_ACT + 4u * GZ_CH_MAX_PENALTY + \
                               GZ_NODE_MAX_CHANNELS * (GZ_CH_MAX_PENALTY + 1u) + 16u)
-#define CHP_REC_MAX (sizeof(gz_che_persist_t) + GZ_CH_MAX_PENALTY * sizeof(gz_ch_penalty_signed_t) + 256u)
+/* A channel record: the snapshot (sparse, or whole in an older journal; spec/journal.md 9.5: at most
+ * GZ_SPARSE_MAX of it, which also holds a test build's skewed whole field), the penalty-file entry, the small
+ * fields. */
+#define CHP_REC_MAX (GZ_SPARSE_MAX(sizeof(gz_che_persist_t) + 8u) + GZ_CH_MAX_PENALTY * sizeof(gz_ch_penalty_signed_t) + \
+                     256u)
 #define CHP_MAX_STEP_BYTES (2u * CHP_REC_MAX + 2u * GZ_CHE_MAX_ACT * 2048u + \
                             (GZ_NODE_MAX_CHANNELS + 1u) * GZ_CH_MAX_PENALTY * (GZ_CH_PENALTY_RAW + 512u) + 16384u)
 #define CHP_OPEN_MAX 1024u          /* the channel_open record */
@@ -387,6 +392,7 @@ typedef struct {
     uint32_t flags;
     gz_che_persist_t snap;
     uint64_t s3_n, revoked_high, s4_id;
+    uint8_t s3_secret[32];          /* the S3's revoked secret (W2-0, field 22) */
     uint32_t n_pen;
 } chp_pb_t;
 typedef struct {
@@ -397,7 +403,7 @@ typedef struct {
  * payment record, a log line per channel batch, the views (an invoice's, and
  * the one its slot replaced, withdrawn: job invslots). */
 #define CHP_PAY_STEP_ACTIONS (GZ_PAY_MAX_ACT + 3u * GZ_NODE_MAX_CHANNELS + 8u + GZ_PAY_MAX_OUTP + 2u * GZ_PAY_MAX_INV)
-#define CHP_PAY_REC_MAX (sizeof(gz_pay_persist_t) + 64u)
+#define CHP_PAY_REC_MAX (GZ_SPARSE_MAX(sizeof(gz_pay_persist_t) + 8u) + 64u)
 #define CHP_PAY_STEP_BYTES (GZ_NODE_MAX_CHANNELS * CHP_REC_MAX + CHP_PAY_REC_MAX + \
                             GZ_PAY_MAX_ACT * (GZ_PAY_ONION_LEN + 512u) + \
                             (GZ_PAY_MAX_OUTP + 2u * GZ_PAY_MAX_INV + GZ_NODE_MAX_CHANNELS) * 1024u + 16384u)
@@ -463,6 +469,10 @@ typedef struct {
     chp_pb_t pb[GZ_NODE_MAX_CHANNELS];
     gz_ch_penalty_signed_t pb_pen[GZ_NODE_MAX_CHANNELS][GZ_CH_MAX_PENALTY];
     uint8_t prec[CHP_PAY_REC_MAX];  /* scratch: the payment record */
+    /* the record another version wrote that stopped this start (GZ_ERR_VERSION, gz_node_version_mismatch) */
+    int ver_have;
+    uint32_t ver_type;
+    uint64_t ver_field, ver_found, ver_want, ver_found_size, ver_want_size;
     chp_pview_t pv_out[GZ_PAY_MAX_OUTP], pv_inv[GZ_PAY_MAX_INV];
     char inv_s[GZ_PAY_MAX_INV][1024]; /* each invoice's string, signed at its issue and again at a start */
     uint64_t secret_n;              /* the payment secrets drawn this run (mixed into each) */
@@ -488,6 +498,8 @@ _Static_assert(sizeof(gz_chw_file_t) < 0x900000u, "a penalty file's fields below
 
 const gz_engine_ops_t *gz_chp_ops(void);
 gz_status_t gz_chp_init(gz_node_t *c);
+/* One record in gz_node_version_scan's read-only pass (chanpart.c). */
+gz_status_t gz_chp_version_scan(gz_node_t *c, const gz_record_t *rec);
 /* B9-4 (docs/notes/d2-open.md 4.1): reserve the next channel index of
  * want->epoch for the channel want->channel_id of attempt want->round_id
  * (want's scope, key_index, pos and d; its c, role and state are set
@@ -529,6 +541,7 @@ typedef struct {
     uint8_t chan_pad[0x30000];
     chp_t chan;                     /* the channel part (chanpart.c) */
     sg_d2_t d2;                     /* B9-2: the design-2 round's work space (signslot.c, zbgate.c) */
+    gz_rmsg_propose_t open_prop;    /* the round signer's open: a round's proposal, read again (signslot.c) */
     /* SL2-B6c: the channels' penalty files, one per slot of chan.ch, apart from chp_t so that the
      * channel part's own fields stay below 0x900000 as the ladder profile's larger files grow; each
      * reached through its slot's pointer, so no constant offset into them reaches the code */
@@ -539,7 +552,7 @@ typedef struct {
  * the sanitized build in CI (node_isolation, node_test_isolation, signing_isolation). */
 #define SG_MEM_OFFSET_OK(m) (offsetof(sg_mem_t, m) < 0x900000u || offsetof(sg_mem_t, m) > 0xa00000u)
 _Static_assert(SG_MEM_OFFSET_OK(fund) && SG_MEM_OFFSET_OK(tree) && SG_MEM_OFFSET_OK(imp) && SG_MEM_OFFSET_OK(sign) &&
-               SG_MEM_OFFSET_OK(chan) && SG_MEM_OFFSET_OK(d2) && SG_MEM_OFFSET_OK(files),
+               SG_MEM_OFFSET_OK(chan) && SG_MEM_OFFSET_OK(d2) && SG_MEM_OFFSET_OK(open_prop) && SG_MEM_OFFSET_OK(files),
                "no member of sg_mem_t at an offset whose negation reads as the vsyscall page (isolation check)");
 
 typedef struct {
