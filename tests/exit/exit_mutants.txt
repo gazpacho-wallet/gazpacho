@@ -644,3 +644,86 @@ host-untaken-mempool-silent ## exit_hostpath.c ## out->alert = GZ_XH_ALERT_UNTAK
 host-untaken-gone-never ## exit_hostpath.c ##             h->taken_on = 0;                       /* reorganised out ##             (void)0;                       /* reorganised out
 host-untaken-gone-silent ## exit_hostpath.c ## out->alert = GZ_XH_ALERT_UNTAKEN;\n        } else if ## (void)0;\n        } else if
 host-secret-early ## exit_hostpath.c ## copy32(cand, tx + at); ## copy32(cand, tx + at); copy32(secret, tx + at);
+# Solo tree, piece solo-4: the end-date payout procedure (exit_solo.c; killed by test_exit_solo,
+# each named beside the check that kills it). Every number it uses is [TENTATIVE, owner to confirm].
+xso-share-unclamped ## exit_solo.c ## return bp > mx ? mx : bp; ## return bp;
+xso-advanced-ignored ## exit_solo.c ## if (s && s->preset == GZ_XSO_ADVANCED) *out = s->advanced; ## if (0) *out = s->advanced;
+xso-preset-ignored ## exit_solo.c ## if (s && s->preset < GZ_XSO_N_PRESETS) which = s->preset; ## (void)0;
+xso-applies-any ## exit_solo.c ## return leaf_form == GZ_TREE_LEAF_FORM_SOLO; ## return 1;
+xso-r-default-zero ## exit_solo.c ## if (asked == 0) return p->r_default_sat_kvb; ## if (asked == 0) return 0;
+xso-r-any ## exit_solo.c ## return asked >= p->r_min_sat_kvb && asked <= p->r_max_sat_kvb ? asked : 0; ## return asked;
+xso-ceil-floor ## exit_solo.c ## return a / 1000u + (a % 1000u != 0); ## return a / 1000u;
+xso-estimate-highest ## exit_solo.c ## if (got < 2) return 0; ## if (got < 1) return 0;
+xso-estimate-one ## exit_solo.c ## if (a > hi) { second = hi; hi = a; } ## if (a > hi) { hi = a; }
+xso-anchor-enough-never ## exit_solo.c ## if ((po->fee + p->anchor_sat) * 1000u >= (uint64_t)r * (po->vsize + p->anchor_child_vsize)) return 0; ## (void)0;
+xso-ordinary-no-child ## exit_solo.c ## need = ceil_div1000((uint64_t)r * (po->vsize + p->child_vsize)); ## need = ceil_div1000((uint64_t)r * po->vsize);
+xso-ordinary-prepaid-kept ## exit_solo.c ## return need > po->fee ? need - po->fee : 0; ## return need;
+xso-person-limit-share ## exit_solo.c ## return share_of(po->own_amount, clamp_share(p, p->abs_max_share_bp)); ## return po->own_amount;
+xso-ceiling-ignored ## exit_solo.c ## if (lim->ceiling_sat_kvb && rr > lim->ceiling_sat_kvb) rr = lim->ceiling_sat_kvb; ## (void)0;
+xso-share-ignored ## exit_solo.c ## if (s < l) l = s; ## (void)s;
+xso-max-sat-ignored ## exit_solo.c ## if (lim->max_sat && lim->max_sat < l) l = lim->max_sat; ## (void)0;
+xso-walk-path-paid ## exit_solo.c ## case GZ_XSO_OUT_PATH: continue; ## case GZ_XSO_OUT_PATH: *at = i; return GZ_XSO_WALK_PAID;
+xso-walk-elsewhere-due ## exit_solo.c ## case GZ_XSO_OUT_ELSEWHERE: *at = i; return GZ_XSO_WALK_ENDED; ## case GZ_XSO_OUT_ELSEWHERE: *at = i; return GZ_XSO_WALK_DUE;
+xso-ours-counted ## exit_solo.c ## if (ours(st, s->txid)) continue; ## (void)0;
+xso-kind-not-matched ## exit_solo.c ## if (t->conflict != s->conflict || memcmp(t->txid, s->txid, 32) != 0) continue; ## if (memcmp(t->txid, s->txid, 32) != 0) continue;
+xso-one-server-hold ## exit_solo.c ## if (count >= need) { ## if (count >= 1) {
+xso-hc-any ## exit_solo.c ## hc = (uint8_t)(hc && t->host_commitment); ## hc = (uint8_t)(hc || t->host_commitment);
+xso-y-no-incr ## exit_solo.c ## a = s->pkg_fee + ceil_div1000((uint64_t)p->incr_relay_sat_kvb * v); ## a = s->pkg_fee;
+xso-y-no-rate ## exit_solo.c ## if (b > y) y = b; ## (void)b;
+xso-y-highest ## exit_solo.c ## return got >= 2 ? second : hi; ## return hi;
+xso-resolved-silent ## exit_solo.c ## if (st->live) {\n            event(d, p, st, GZ_XSO_EV_RESOLVED, obs->tip, st->live_contest, st->z, st->live_servers, 0);\n            st->live = 0;\n        }\n        st->done = 1; ## st->live = 0;\n        st->done = 1;
+xso-unconfirmed-every-tip ## exit_solo.c ## if (c.single && !(st->unconf_set && memcmp(st->unconf_txid, c.single_txid, 32) == 0)) { ## if (c.single) {
+xso-unconfirmed-alerted ## exit_solo.c ## || (kind == GZ_XSO_EV_UNCONFIRMED && p->alert_unconfirmed); ## || kind == GZ_XSO_EV_UNCONFIRMED;
+xso-yield-untold ## exit_solo.c ## && obs->owed_known && obs->owed_sat + o_r >= st->po.own_amount) { ## && obs->owed_sat + o_r >= st->po.own_amount) {
+xso-yield-any-b ## exit_solo.c ## && obs->owed_known && obs->owed_sat + o_r >= st->po.own_amount) { ## && obs->owed_known) {
+xso-yield-any-kind ## exit_solo.c ## c.host_commitment && st->po.kind == GZ_PAYOUT_CHANNEL ## c.host_commitment
+xso-yield-every-tip ## exit_solo.c ## if (!st->yielded) event(d, p, st, GZ_XSO_EV_YIELD ## if (1) event(d, p, st, GZ_XSO_EV_YIELD
+xso-competitor-not-hold ## exit_solo.c ## if (c.contest == GZ_XSO_CONTEST_COMPETITOR) hold = 1; ## if (0) hold = 1;
+xso-occupant-always-hold ## exit_solo.c ## else if (has_r && c.z < r) hold = 1; ## else hold = 1;
+xso-occupant-never-hold ## exit_solo.c ## else if (has_r && c.z < r) hold = 1; ## else (void)0;
+xso-live-ends ## exit_solo.c ## if (st->live) hold = 1;                                 /* a live ## if (0) hold = 1;                                 /* a live
+xso-stuck-never ## exit_solo.c ## if (obs->tip >= st->cand_since && obs->tip - st->cand_since >= p->stuck_conflict_blocks) hold = 1; ## (void)0;
+xso-stuck-at-once ## exit_solo.c ## if (obs->tip >= st->cand_since && obs->tip - st->cand_since >= p->stuck_conflict_blocks) hold = 1; ## hold = 1;
+xso-hold-every-tip ## exit_solo.c ## if (!st->live) {\n            st->live = 1; ## if (1) {\n            st->live = 1;
+xso-raised-never ## exit_solo.c ## } else if (st->chosen && y > st->chosen && !st->live_raised) { ## } else if (0) {
+xso-raised-every-tip ## exit_solo.c ## } else if (st->chosen && y > st->chosen && !st->live_raised) { ## } else if (st->chosen && y > st->chosen) {
+xso-first-contest-overwritten ## exit_solo.c ## if (!st->first_contest || (c.contest == GZ_XSO_CONTEST_COMPETITOR && st->first_contest != c.contest)) { ## if (1) {
+xso-first-contest-never ## exit_solo.c ## if (!st->first_contest || (c.contest == GZ_XSO_CONTEST_COMPETITOR && st->first_contest != c.contest)) { ## if (0) {
+xso-z-lowered ## exit_solo.c ## if (c.z > st->z) {\n            st->z = c.z; ## if (c.z != st->z) {\n            st->z = c.z;
+xso-hold-end-silent ## exit_solo.c ## } else if (st->live) {\n        event(d, p, st, GZ_XSO_EV_RESOLVED ## } else if (0) {\n        event(d, p, st, GZ_XSO_EV_RESOLVED
+xso-adequate-bid ## exit_solo.c ## if (c.have && !hold) { ## if (0) {
+xso-restart-first ## exit_solo.c ## if (st->tries || st->child_fee) first = 0; ## (void)0;
+xso-raise-while-held ## exit_solo.c ## if (st->live || !obs->can_sign || !has_r) { finish(d); return GZ_XSO_OK; } ## if (!obs->can_sign || !has_r) { finish(d); return GZ_XSO_OK; }
+xso-sign-locked ## exit_solo.c ## if (st->live || !obs->can_sign || !has_r) { finish(d); return GZ_XSO_OK; } ## if (st->live || !has_r) { finish(d); return GZ_XSO_OK; }
+xso-off-unlimited ## exit_solo.c ## if (lim->max_tries && st->tries >= lim->max_tries) { ## if (0) {
+xso-off-ask-at-once ## exit_solo.c ## if (!st->asked && obs->tip - st->sign_tip >= lim->stuck_blocks) { ## if (!st->asked) {
+xso-off-ask-every-tip ## exit_solo.c ## if (!st->asked && obs->tip - st->sign_tip >= lim->stuck_blocks) { ## if (obs->tip - st->sign_tip >= lim->stuck_blocks) {
+xso-cheaper-than-h ## exit_solo.c ## if (l == 0 || l <= st->h || l <= st->child_fee) ## if (l == 0 || l <= st->child_fee)
+xso-equal-h-again ## exit_solo.c ## if (l == 0 || l <= st->h || l <= st->child_fee) ## if (l == 0 || l < st->h || l < st->child_fee)
+xso-raise-at-once ## exit_solo.c ## if (!first && obs->tip - st->sign_tip < lim->stuck_blocks) { finish(d); return GZ_XSO_OK; } ## (void)first;
+xso-cap-ignored ## exit_solo.c ## if (v == GZ_FC_ASK) { ## if (0) {
+xso-cap-ask-every-tip ## exit_solo.c ## if (st->asked_fee != l) event(d, p, st, GZ_XSO_EV_ASK ## if (1) event(d, p, st, GZ_XSO_EV_ASK
+xso-h-not-raised ## exit_solo.c ## st->h = l;                                                  /* H rises ## (void)0;                                                  /* H rises
+xso-child-fee-unkept ## exit_solo.c ## st->child_fee = fee; ## (void)fee;
+xso-ring-unkept ## exit_solo.c ## memcpy(st->ring[st->n_ring % GZ_XSO_CHILD_RING], txid, 32); ## (void)txid;
+xso-preview-no-conflict ## exit_solo.c ## if (!c.have) return GZ_XSO_NOT_HELD; ## (void)0;
+xso-preview-after-confirmed ## exit_solo.c ## if (st->done || obs->confirmed) return GZ_XSO_NOT_HELD; ## if (st->done) return GZ_XSO_NOT_HELD;
+xso-preview-possible ## exit_solo.c ## pv->possible = pv->y <= pv->limit; ## pv->possible = 1;
+xso-confirm-stale ## exit_solo.c ## if (obs->tip != pv->tip) return GZ_XSO_EXPIRED; ## (void)0;
+xso-confirm-unheld ## exit_solo.c ## if (gz_xso_preview(p, st, obs, &now) != GZ_XSO_OK) return GZ_XSO_NOT_HELD; ## gz_xso_preview(p, st, obs, &now);
+xso-confirm-other-amount ## exit_solo.c ## if (amount != pv->y) return GZ_XSO_MISMATCH; ## (void)0;
+xso-confirm-over-limit ## exit_solo.c ## if (!pv->possible || amount > pv->limit) return GZ_XSO_NOT_POSSIBLE; ## (void)0;
+xso-confirm-free-unbounded ## exit_solo.c ## } else if (amount < 1 || amount > pv->limit) ## } else if (amount < 1)
+xso-confirm-locked ## exit_solo.c ## if (!obs->can_sign) return GZ_XSO_NO_SIGN; ## (void)0;
+xso-chosen-lowered ## exit_solo.c ## if (amount > st->chosen) st->chosen = amount; ## st->chosen = amount;
+xso-encode-no-contest ## exit_solo.c ## if (st->first_contest) {\n        gz_put_u32(b4, st->first_tip); ## if (0) {\n        gz_put_u32(b4, st->first_tip);
+xso-decode-even-unknown ## exit_solo.c ## if (!(type & 1) && type > F_REQUEST) return 0; ## (void)type;
+xso-decode-other-payout ## exit_solo.c ## if (!fixed(s, F_TXID, 32, &v) || memcmp(v.data, st->po.txid, 32) != 0) return 0; ## if (!fixed(s, F_TXID, 32, &v)) return 0;
+xso-decode-bad-contest ## exit_solo.c ## if (v.len != 1 || (v.data[0] != GZ_XSO_CONTEST_COMPETITOR && v.data[0] != GZ_XSO_CONTEST_OCCUPANT)) return 0; ## if (v.len != 1) return 0;
+xso-decode-half-contest ## exit_solo.c ## } else if (f != 0 || gz_rec_find(s, F_FIRST, &v) != 0 || gz_rec_find(s, F_Z, &v) != 0) ## } else if (f != 0)
+xso-decode-h-lowered ## exit_solo.c ## if (h > st->h) st->h = h; ## st->h = h;
+xso-decode-chosen-lowered ## exit_solo.c ## if (chosen > st->chosen) st->chosen = chosen; ## st->chosen = chosen;
+xso-decode-z-lowered ## exit_solo.c ## if (z > st->z) st->z = z; ## st->z = z;
+xso-decode-no-try ## exit_solo.c ## if (st->h && !st->tries) st->tries = 1; ## (void)0;
+xso-decode-no-child ## exit_solo.c ## if (st->h > st->child_fee) st->child_fee = st->h; ## (void)0;
+xso-log-truncated-ok ## exit_solo.c ## if (!t.ok) return 0;\n    buf[t.at] = 0; ## buf[t.at] = 0;

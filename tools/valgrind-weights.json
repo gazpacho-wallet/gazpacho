@@ -73,6 +73,7 @@
   "exit_bundle_off1": 2,
   "exit_engine": 101,
   "exit_force": 1,
+  "exit_solo": 1,
   "feecap": 1,
   "funding": 3,
   "funding_fuzz": 141,

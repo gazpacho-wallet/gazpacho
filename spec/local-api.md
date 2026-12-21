@@ -51,6 +51,18 @@ Added in draft 5 (checked 2026-11-16 against the document itself):
 |---|---|---|
 | HTML workers | HTML Living Standard, "Shared workers and the `SharedWorker` interface", https://html.spec.whatwg.org/multipage/workers.html | The constructor is `constructor((TrustedScriptURL or USVString) scriptURL, …)`, and its first step gets a Trusted Type compliant string for `TrustedScriptURL` with the sink name "SharedWorker constructor". Under the pages' `require-trusted-types-for 'script'; trusted-types 'none'` (5.4) no policy can make a `TrustedScriptURL`, so a page cannot create a shared worker; hence 10.3 has none |
 
+## Changes, 2026-12-20: fee help presets and hold alerts, solo tree (solo-4; owner direction, tentative)
+
+**Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane: the setting bounds what the wallet spends by itself. Not itself reviewed. The owner's direction of 2026-12-20 (`spec/exit.md` 6.4a step 3 as amended that day); every number and choice is **[TENTATIVE, owner to confirm]**. The procedure is built as library code (`core/exit/exit_solo.c`, solo-4); the handlers, the setting's storage and the screens come with the program's wiring (D-solo4-1), so every row below is "Release: the program's wiring of solo-4".
+
+| Change | Where |
+|---|---|
+| New Wallet setting `payout_fee_help`: the presets Off, Low, Normal (default), High and advanced limits clamped to 25% | 20.1 |
+| New event topic `exit_payout`: an alert for the person on a payout hold, its raise, its end, or an ask | 10.2 |
+| New attention code `exit_payout_ask`: the absolute fee cap refused an automatic child, or Off's one try is spent | 11.4 |
+| `exit_payout_held` and 16.3a: the automatic limit is the preset's L, not min(o(r), 25%); on a hold the wallet stops raising by itself | 11.4, 16.3a |
+| New activity entry `exit_payout_hold_resolved` (the hold's end), and the diagnostics log lines of every payout event, never a secret | 11.4 |
+
 ## Changes, 2026-12-17: ending a held payout by choice, solo tree (owner question 7, rule (iv))
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane: it lets the person spend above the automatic ceiling. Not itself reviewed; the code is not yet built (`docs/design-2026-12/SOLO-TREE.md` 6, solo-4). The owner decided on 2026-12-17 that by itself the wallet never spends more in total than the ordinary fee at that moment, and more only by the person's own action on a screen that shows the cost and the wait first (`exit.md` 6.4a step 3).
@@ -1656,6 +1668,7 @@ data: {"topic":"lobby","id":"lob_7k2q","seq":1532}
 | `discovery` | query | The lobby list, the host list, or the state of a discovery query (21) |
 | `settings` | | Any settings scope, backup times, server checks |
 | `diagnostics` | | Diagnostic mode turned on or off, its writer's state, an export ready (20.5; 2026-12-08) |
+| `exit_payout` | factory | An alert on a solo-tree payout of this factory: a hold began (`exit_payout_held`), the holder's pin rose above the amount the person confirmed, the hold ended (`exit_payout_hold_resolved`), or the person is asked (`exit_payout_ask`); `spec/exit.md` 6.4a step 3. Sent once per such event, never for a conflict one server alone reports (D-solo4-3), nor for the host's commitment the wallet lets confirm. 2026-12-20, [TENTATIVE, owner to confirm] |
 | `hosting` | | Hosting overview, ladder, earnings, setup |
 | `reset` | | Everything: draw again from nothing (after a restore, after the core was rebuilt from storage, or when the client is too far behind) |
 
@@ -1994,7 +2007,8 @@ The example shows a 1.0.0 member with a live channel. **In Slice 1**, which has 
 | `payments_stopped_for_exit` | important | `factory_id`, `since_height`: `payments_stop_at` reached (`spec/exit.md` 4.4) | 1.0.0 |
 | `exit_step_late` | at_risk | `factory_id`, `step`, `due`, `helps` (`add_fee_coin`, `keep_app_running`): a step not confirmed by its `step_due` | 1.0.0 |
 | `exit_step_held_back` | at_risk | `factory_id`, `step`, `outbid_sat`: another party's child on the step's anchor that the member cannot out-pay (`spec/exit.md` 6.4 rule 5); saved leaf-pair factories only (a solo-tree factory raises `exit_payout_held`) | 1.0.0 |
-| `exit_payout_held` | at_risk | Raised only for a conflict two servers report alike (`spec/exit.md` 6.4a step 3). `factory_id`, `payout_txid`, `contest` (`competitor`\|`occupant`), `since_height`, `held_until_sat_vb` (Z: about where the holder's highest pin sits), `end_now_sat` (Y, or `null` when ending now is above 25% of the member's output or fewer than two fee servers answered), `automatic_most_sat` (H): a solo-tree payout held at E by a live conflict; the wallet waits and spends by itself at most min(o(r), 25%) (`spec/exit.md` 6.4a step 3). A sibling's child that gets the payout mined at the estimate raises nothing, unless two servers report it and it stays unmined for 2 blocks (`CLIMB`): then it is raised as a hold the person can end. Cleared when the payout confirms. Replaces `exit_step_held_back` for solo-tree factories | The solo tree's code (solo-4) |
+| `exit_payout_held` | at_risk | Raised only for a conflict two servers report alike (`spec/exit.md` 6.4a step 3). `factory_id`, `payout_txid`, `contest` (`competitor`\|`occupant`), `since_height`, `held_until_sat_vb` (Z: about where the holder's highest pin sits), `end_now_sat` (Y, or `null` when ending now is above 25% of the member's output or fewer than two fee servers answered), `automatic_most_sat` (H): a solo-tree payout held at E by a live conflict; the wallet stops raising by itself and pushes again the child it holds, which spends at most the fee help preset's L (2026-12-20; until then min(o(r), 25%); `spec/exit.md` 6.4a step 3). Raised with an `exit_payout` event (10.2) and a diagnostics log line; its end leaves an activity entry `exit_payout_hold_resolved` with the same `factory_id`, `payout_txid` and `contest`, and one more `exit_payout` event; a pin raised above the person's amount raises it again. A sibling's child that gets the payout mined at the estimate raises nothing, unless two servers report it and it stays unmined for 2 blocks (`CLIMB`): then it is raised as a hold the person can end. Cleared when the payout confirms. Replaces `exit_step_held_back` for solo-tree factories | The solo tree's code (solo-4) |
+| `exit_payout_ask` | important | `factory_id`, `payout_txid`, `fee_sat` (the automatic child refused), `reason` (`fee_cap`\|`fee_help_off`): the absolute fee cap refused a child within the preset's limit, or the fee help is Off and its one try has not confirmed after 3 blocks. The person may raise the cap, choose a preset, or wait. Cleared when the payout confirms. 2026-12-20, [TENTATIVE, owner to confirm] | The program's wiring of solo-4 |
 | `exit_fee_budget_reached` | act_now | `factory_id`, `due` (the step's due), `budget_sat` | 1.0.0 |
 | `exit_missed` | at_risk until seen | `factory_id`, `amount_lost_sat`: H_leaf + 1 passed without the commitment buried, and the host swept | 1.0.0 |
 | `funding_double_spent` | at_risk until seen | `factory_id`, `amount_lost_sat`: a funding input of a live factory spent by another buried transaction; the tree is void (`ended_how = void_funding`) | 1.0.0 |
@@ -3080,7 +3094,7 @@ The child spends the handle whole back to the wallet's own change chain. While a
 
 ### 16.3a Ending a held payout by choice (solo tree; 2026-12-17)
 
-For a solo-tree factory (`spec/exit.md` 6.4a step 3, rule (iv), owner 2026-12-17). The wallet by itself spends on a payout at most L = min(o(r), 25% of the member's output in it), bounded in total by the highest L it ever signed at; these calls are the person's only way to spend more. A host factory gets `host_factory`. Saved leaf-pair factories keep 16.3 and `exit_step_held_back`.
+For a solo-tree factory (`spec/exit.md` 6.4a step 3, rule (iv), owner 2026-12-17). The wallet by itself spends on a payout at most L, the fee help preset's limit (20.1 `payout_fee_help`; 2026-12-20, [TENTATIVE, owner to confirm]; until then min(o(r), 25% of the member's output in it)), and nothing more by itself once a hold is live, bounded in total by the highest L it ever signed at; these calls are the person's only way to spend more. A host factory gets `host_factory`. Saved leaf-pair factories keep 16.3 and `exit_step_held_back`.
 
 | Call | Release | Request | Answer | Errors |
 |---|---|---|---|---|
@@ -3270,6 +3284,7 @@ Nothing in any scope switches off a safety check, the two-server rule, saving be
 |---|---|---|
 | `routing_limit_ppm` | 0 to 50,000 | The most the member pays to route one payment |
 | `fee_rate` | `{ "mode": "automatic"\|"fixed", "sat_per_kvb": 100 }` | Test networks default to fixed 100 (0.1 sat/vB) |
+| `payout_fee_help` | `{ "preset": "off"\|"low"\|"normal"\|"high"\|"advanced", "advanced": { "share_percent", "max_sat", "ceiling_sat_vb", "stuck_blocks" } }` | How much the wallet may spend by itself on a solo-tree payout at the end date (`spec/exit.md` 6.4a step 3). Default `normal`. Off: one try at the ordinary fee, then ask. Low: 5% of the member's output in the payout or 5,000 sat, whichever is lower, never above 20 sat/vB, a raise only after 6 blocks stuck. Normal: 10%, 12,000 sat, 50 sat/vB, 3 blocks. High: 25%, 50,000 sat, 200 sat/vB, 2 blocks. `advanced` is read only with `preset: advanced`; `share_percent` above 25 counts as 25 (the absolute maximum); 0 for `max_sat` or `ceiling_sat_vb` means none. Never above the absolute fee cap, which still asks. 2026-12-20, every number [TENTATIVE, owner to confirm]; the numbers live in one place in the code (`gz_xso_params_default`) |
 | `network` | `signet`, `testnet4` | Fresh sign-in, with `confirm_network` repeating the value. Refused with `network_busy` while in a lobby or factory; `network_unavailable` for testnet4 until it has two operators; mainnet is never accepted. The program restarts on the new network's data folder |
 
 ### 20.2 Watching: `GET`/`PATCH /api/v1/settings/watching` (1.0.0)
