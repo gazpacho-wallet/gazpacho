@@ -60,3 +60,15 @@ b9b-hold-host-member-role	core/node/chanpart.c	x->role == 1u && memcmp(x->scope	
 # another scope under the reservation's round id, both ahead of the reservation's round in the engine's table).
 b9b-hold-start-round-id	core/node/chanpart.c	memcmp(q->id, x->round_id, 32) == 0 && memcmp(q->def.outer_digest	1 && memcmp(q->def.outer_digest
 b9b-hold-start-round-scope	core/node/chanpart.c	&& memcmp(q->def.outer_digest, x->scope, 32) == 0) r = q;	&& 1) r = q;
+# --- B9b fix round 3 (review B of #349 re-check 1, M-2 and L-5): the host's start inputs, and the start's
+# de-duplication skipping a refused reservation. test_node_lobby kills them: zd_host_start (the host's start hands its
+# lobby's outer and current records and both signatures as stored; two reservations of one round, the first refused by
+# the signer, the second still held). b9b-hold-host-current is review B's y-host-current; b9b-hold-start-dup-refused its
+# y-dup-refused.
+b9b-hold-host-outer	core/node/chanpart.c	        h.outer = s->lobby.h.outer;	        h.outer = s->lobby.h.current;
+b9b-hold-host-outer-len	core/node/chanpart.c	        h.outer_len = s->lobby.h.outer_len;	        h.outer_len = s->lobby.h.current_len;
+b9b-hold-host-outer-sig	core/node/chanpart.c	        h.outer_sig = s->lobby.h.outer_sig;	        h.outer_sig = s->lobby.h.current_sig;
+b9b-hold-host-current	core/node/chanpart.c	        h.current = s->lobby.h.current;	        h.current = s->lobby.h.outer;
+b9b-hold-host-current-len	core/node/chanpart.c	        h.current_len = s->lobby.h.current_len;	        h.current_len = s->lobby.h.outer_len;
+b9b-hold-host-current-sig	core/node/chanpart.c	        h.current_sig = s->lobby.h.current_sig;	        h.current_sig = s->lobby.h.outer_sig;
+b9b-hold-start-dup-refused	core/node/chanpart.c	p->idx[j].state != 3u && !p->idx[j].refused &&	p->idx[j].state != 3u &&

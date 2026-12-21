@@ -1019,6 +1019,7 @@ static const gz_chan_port_t FC_PORT = {.ctx = NULL, .keys = fc_keys, .bind = fc_
  * B9b TH-3: its hold port keeps a copy of what it was handed and the order of the calls (ZD.seq: hold, then
  * index), and refuses while ZD.refuse. */
 static int ZD_IDX_REFUSE;
+static uint32_t ZD_IDX_REFUSE_C;   /* nonzero: the signer refuses to record only this c */
 static struct {
     int refuse;
     uint32_t calls, seq, hold_at, index_at;
@@ -1032,7 +1033,7 @@ static int zd_index(void *ctx, const uint8_t scope[32], uint32_t epoch, uint32_t
 {
     (void)ctx; (void)scope; (void)epoch; (void)index; (void)c;
     ZD.index_at = ++ZD.seq;
-    return ZD_IDX_REFUSE ? 1 : 0;
+    return ZD_IDX_REFUSE || (ZD_IDX_REFUSE_C != 0 && c == ZD_IDX_REFUSE_C) ? 1 : 0;
 }
 static int zd_hold(void *ctx, const gz_chan_hold_t *h)
 {
@@ -6680,9 +6681,103 @@ static void zd_gate_at(uint32_t seat)
     w_free(3);
 }
 
+/* B9b TH-3 at the start, the host's side (review B of #349 re-check 1, M-2 and L-5): the host's start hands the
+ * signer its lobby's outer and current records with their signatures as the host stores them (never the one for
+ * the other), no payout index (a host has none), and the reservation's own slot pair, round id and proposal. Two
+ * reservations of one round (members 1 and 2): while the signer refuses to record the first one's c, the second
+ * still holds the round (a refused reservation never hides another as its duplicate). */
+static void zd_host_start(void)
+{
+    terms_t t;
+    chp_idx_t *x0 = NULL, *x1 = NULL;
+    w_reset();
+    FC_ON[0] = 2;
+    ZD_IDX_REFUSE = 0;
+    ZD_IDX_REFUSE_C = 0;
+    w_node_engine(0, 0, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    FC_ON[0] = 0;
+    for (int n = 1; n <= 3; n++) w_node(n, n, GZ_MEMBER_SIGNING_AUTO, GZ_TEST_SIGN_UNFINISHED);
+    for (int n = 0; n <= 3; n++) CHECK(w_start(n) == GZ_OK);
+    make_terms(&t, 3, 3, 4400);
+    CHECK(host_open(&t, 0) == 200);
+    for (int n = 1; n <= 3; n++) CHECK(member_join(n, &t) == 200);
+    w_run(4000, 100);
+    CHECK(host_ready(&t) == 3);
+    gz_node_t *c = N[0].n;
+    slot_t *s = slot(0, &t);
+    CHECK(s && s->host && c->cfg.host && c->sign_on && c->sign && c->chp);
+    if (!s || !s->host || !c->sign_on || !c->sign || !c->chp) abort();
+    /* the controls: the two records and their signatures differ, so a swap is seen */
+    CHECK(s->lobby.h.outer_len > 0 && s->lobby.h.current_len > 0);
+    CHECK(s->lobby.h.outer_len != s->lobby.h.current_len ||
+          memcmp(s->lobby.h.outer, s->lobby.h.current, s->lobby.h.outer_len) != 0);
+    CHECK(memcmp(s->lobby.h.outer_sig, s->lobby.h.current_sig, 64) != 0);
+    /* the round the host's engine holds for the reservations (Complete), every proposal byte set */
+    gz_sign_round_t *r = &c->sign->rounds[GZ_SIGN_MAX_ROUNDS - 1];
+    CHECK(r->state == GZ_SIGN_ROUND_FREE);
+    memset(r, 0, sizeof *r);
+    r->state = GZ_SIGN_ROUND_COMPLETE;
+    memset(r->id, 0x3a, 32);
+    memcpy(r->def.outer_digest, t.scope, 32);
+    for (uint32_t k = 0; k < 200; k++) r->proposal[k] = (uint8_t)(0x5c ^ k);
+    r->proposal_len = 200;
+    /* the host's reservations of the round: member 1's (and, below, member 2's), each its own c and slot pair */
+    for (uint32_t i = 0; i < CHP_IDX_MAX; i++) {
+        chp_idx_t *y = &c->chp->idx[i];
+        CHECK(!y->used || memcmp(y->scope, t.scope, 32) != 0);
+        if (!y->used && !x0) x0 = y;
+        else if (!y->used && !x1) x1 = y;
+    }
+    if (!x0 || !x1) abort();
+    memset(x0, 0, sizeof *x0);
+    x0->used = 1; x0->role = 1; x0->state = 1; x0->pos = 1;
+    x0->epoch = 5; x0->c = 0x71; x0->key_index = 9;
+    memset(x0->channel_id, 0x61, 32);
+    memcpy(x0->scope, t.scope, 32);
+    memcpy(x0->round_id, r->id, 32);
+
+    /* M-2: the host's inputs, as its lobby stores them; kills b9b-hold-host-outer, b9b-hold-host-outer-len,
+     * b9b-hold-host-outer-sig, b9b-hold-host-current, b9b-hold-host-current-len and b9b-hold-host-current-sig */
+    memset(&ZD, 0, sizeof ZD);
+    CHECK(zd_start(c) == GZ_OK);
+    CHECK(ZD.calls == 1 && !memcmp(ZD.scope, t.scope, 32) && !memcmp(ZD.round_id, r->id, 32));
+    CHECK(ZD.epoch == 5 && ZD.key_index == 9 && ZD.payout_index == 0);
+    CHECK(ZD.propose_len == r->proposal_len && !memcmp(ZD.propose, r->proposal, r->proposal_len));
+    CHECK(ZD.outer_len == s->lobby.h.outer_len && !memcmp(ZD.outer, s->lobby.h.outer, ZD.outer_len));
+    CHECK(!memcmp(ZD.outer_sig, s->lobby.h.outer_sig, 64));
+    CHECK(ZD.current_len == s->lobby.h.current_len && !memcmp(ZD.current, s->lobby.h.current, ZD.current_len));
+    CHECK(!memcmp(ZD.current_sig, s->lobby.h.current_sig, 64));
+    CHECK(zd_line("chan-hold ", " at=start") && !zd_line("chan-hold-missing", ""));
+
+    /* L-5: member 2's reservation of the same round, after member 1's in table order */
+    memcpy(x1, x0, sizeof *x1);
+    x1->pos = 2; x1->epoch = 6; x1->c = 0x72; x1->key_index = 10;
+    memset(x1->channel_id, 0x62, 32);
+    /* both recorded: the round held once, from the first (b9b-hold-start-once's rule, on a host) */
+    memset(&ZD, 0, sizeof ZD);
+    CHECK(zd_start(c) == GZ_OK);
+    CHECK(ZD.calls == 1 && ZD.epoch == 5 && ZD.key_index == 9 && !x0->refused && !x1->refused);
+    /* the signer refuses to record member 1's c: the round still held once, from member 2's reservation;
+     * kills b9b-hold-start-dup-refused */
+    memset(&ZD, 0, sizeof ZD);
+    ZD_IDX_REFUSE_C = x0->c;
+    CHECK(zd_start(c) == GZ_OK);
+    ZD_IDX_REFUSE_C = 0;
+    CHECK(x0->refused && !x1->refused);
+    CHECK(ZD.calls == 1 && ZD.epoch == 6 && ZD.key_index == 10 && !memcmp(ZD.round_id, r->id, 32));
+    CHECK(zd_line("chan-hold ", " at=start") && !zd_line("chan-hold-missing", ""));
+    if (ZD.calls != 1) printf("  zd_host_start: held %u times with the first reservation refused\n", (unsigned)ZD.calls);
+    memset(x0, 0, sizeof *x0);
+    memset(x1, 0, sizeof *x1);
+    memset(r, 0, sizeof *r);
+    memset(&ZD, 0, sizeof ZD);
+    w_free(3);
+}
+
 static void test_zero_balance_gate_design2(void)
 {
     for (uint32_t seat = 1; seat <= 3; seat++) zd_gate_at(seat);
+    zd_host_start();
 }
 
 /* The signing engine runs only with a secp256k1 context (node.h): a node
