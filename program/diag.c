@@ -66,6 +66,7 @@ static struct {
     _Atomic int failed;      /* the writer failed: nothing more this run */
     cell_t *cells;
     uint64_t mask;
+    uint64_t base; /* the producers' position when the ring was made (lap0) */
     uint64_t mono0;
     uint8_t run[16];
     int have_run;
@@ -76,6 +77,7 @@ static struct {
      * whatever the threads. Past 2^24 drops a drop takes no seq (no gap). */
     _Alignas(64) _Atomic uint64_t enq;
     _Alignas(64) uint64_t deq; /* the consumer's (writer thread only) */
+    uint64_t faulted;          /* first lap: the cells below it are mapped (writer thread only) */
     _Atomic uint64_t dropped, drop_first, drop_last, dropped_total;
 } R;
 
@@ -378,6 +380,17 @@ static void prefetch_cell(uint64_t pos)
     __builtin_prefetch(p + 192, 1, 3);
 }
 
+/* A cell holds its seq less lap0 of its position: the seq it held when the
+ * ring was made. A cell no entry has reached so reads 0, as a fresh anonymous
+ * page does, and the ring needs no pass at its start: a pass over every cell
+ * made all of it resident (16,384 cells, 11 MB) in every process, used or
+ * not, and an idle node held what it could use rather than what it used
+ * (program_idle_memory, program_big_factory's per-process bound). */
+static inline uint64_t lap0(uint64_t pos)
+{
+    return R.base + ((pos - R.base) & R.mask);
+}
+
 /* The bytes of a record in use: everything before the value slots, and the
  * slots its fields took. Only these are copied into and out of the ring: a
  * whole record is 648 bytes, a typical one under 200, and the ring's cells
@@ -405,7 +418,8 @@ gzd_ref_t gzd_end(gzd_entry_t *e)
     for (;;) {
         uint64_t pos = t & POS_MASK, d = t >> POS_BITS;
         cell_t *c = &R.cells[pos & R.mask];
-        uint64_t cs = atomic_load_explicit(&c->seq, memory_order_acquire);
+        uint64_t b = lap0(pos);
+        uint64_t cs = atomic_load_explicit(&c->seq, memory_order_acquire) + b;
         int64_t dif = (int64_t)(cs - pos);
         if (dif == 0) {
             if (atomic_compare_exchange_weak_explicit(&R.enq, &t, t + 1, memory_order_relaxed,
@@ -414,7 +428,7 @@ gzd_ref_t gzd_end(gzd_entry_t *e)
                 if (!e->cause)
                     e->corr = e->seq;
                 memcpy(&c->e, e, entry_used(e));
-                atomic_store_explicit(&c->seq, pos + 1, memory_order_release);
+                atomic_store_explicit(&c->seq, pos + 1 - b, memory_order_release);
                 prefetch_cell(pos + PREFETCH_AHEAD);
                 return (gzd_ref_t){e->seq, e->corr};
             }
@@ -439,11 +453,12 @@ gzd_ref_t gzd_end(gzd_entry_t *e)
 static int ring_take(gzd_entry_t *out)
 {
     cell_t *c = &R.cells[R.deq & R.mask];
-    uint64_t cs = atomic_load_explicit(&c->seq, memory_order_acquire);
+    uint64_t b = lap0(R.deq);
+    uint64_t cs = atomic_load_explicit(&c->seq, memory_order_acquire) + b;
     if (cs != R.deq + 1)
         return 0;
     memcpy(out, &c->e, entry_used(&c->e));
-    atomic_store_explicit(&c->seq, R.deq + R.mask + 1, memory_order_release);
+    atomic_store_explicit(&c->seq, R.deq + R.mask + 1 - b, memory_order_release);
     R.deq++;
     return 1;
 }
@@ -1428,11 +1443,36 @@ static void handle_requests(int *stop)
  * for the host as well (DG-T6). Only the seq is read (atomically) and the
  * rest of the first lines prefetched: it changes no state. */
 #define WARM_AHEAD 64
+/* On the ring's first lap the cells ahead are also mapped here, on the
+ * writer's thread: the ring starts as untouched pages (lap0), and the first
+ * entry written to each page otherwise took the page fault on the engine's
+ * thread, about one entry in six (9.7 us a step against 2.3 with the ring
+ * mapped in full at its start, the ping workload, 2026-12-21). A
+ * compare-exchange of 0 with 0 writes the page and changes no cell: a cell
+ * reads 0 only until its first entry. Each cell once, FAULT_AHEAD cells
+ * (0.7 MB) ahead of the producers at most, so an idle node maps that much. */
+#define FAULT_AHEAD 1024
+static void fault_ahead(uint64_t pos)
+{
+    uint64_t end = pos + FAULT_AHEAD, lap_end = R.base + R.mask + 1;
+    if (end > lap_end)
+        end = lap_end;
+    for (uint64_t q = R.faulted > pos ? R.faulted : pos; q < end; q++) {
+        uint64_t zero = 0;
+        atomic_compare_exchange_strong_explicit(&R.cells[q & R.mask].seq, &zero, 0, memory_order_relaxed,
+                                                memory_order_relaxed);
+    }
+    if (end > R.faulted)
+        R.faulted = end;
+}
+
 static void warm_ahead(void)
 {
     if (!R.cells)
         return;
     uint64_t pos = atomic_load_explicit(&R.enq, memory_order_relaxed) & POS_MASK;
+    if (R.faulted < R.base + R.mask + 1)
+        fault_ahead(pos);
     uint64_t n = WARM_AHEAD < R.mask ? WARM_AHEAD : R.mask;
     for (uint64_t i = 0; i < n; i++) {
         cell_t *c = &R.cells[(pos + i) & R.mask];
@@ -1601,10 +1641,11 @@ int gzd_start(const gzd_config_t *cfg, gzd_previous_t *previous)
             return -1;
         R.mask = W.cfg.ring - 1;
         /* From the producers' position: 0 in a new process, or where a
-         * forked child's inherited ticket stands (its ring is new). */
+         * forked child's inherited ticket stands (its ring is new). The
+         * cells are zero (fresh pages, or cells_calloc): each holds its seq
+         * less lap0, 0 at the start, so nothing is written to them here. */
         R.deq = atomic_load(&R.enq) & POS_MASK;
-        for (uint64_t i = 0; i < W.cfg.ring; i++)
-            atomic_store(&R.cells[(R.deq + i) & R.mask].seq, R.deq + i);
+        R.base = R.faulted = R.deq;
     }
     if (!W.frame)
         W.frame = malloc(GZD_FRAME_MAX + GZD_FRAME_PAD);

@@ -17,8 +17,9 @@
 # OBJECT is the source file the object is built from (program/executor.c),
 # SYMBOL the name with glibc's fortify and large-file spellings folded
 # (__read_chk, open64 and __open_2 are read and open), BOUNDARY one of
-# B1..B20 (B15a, B15b), test-only, log, diag, wake_pipe, peer_check, or pending-6.3 for a
-# use 6.3 says moves behind a tracing boundary and has not moved yet.
+# B1..B20 (B15a, B15b), test-only, log, diag, wake_pipe, peer_check, anon_memory (an
+# anonymous mapping: memory, no file), or pending-6.3 for a use 6.3 says moves
+# behind a tracing boundary and has not moved yet.
 # A use not on the list fails (growth); a line naming no use fails (stale);
 # a line with another BOUNDARY fails.
 set -eu
@@ -89,7 +90,7 @@ check() {
     rc=0
     awk -F'\t' '!/^[ \t]*(#|$)/ {
         if (NF != 3 || $1 == "" || $2 == "" ||
-            $3 !~ /^(B([1-9]|1[0-9]|20)[ab]?|test-only|log|diag|wake_pipe|peer_check|pending-6\.3)$/) {
+            $3 !~ /^(B([1-9]|1[0-9]|20)[ab]?|test-only|log|diag|wake_pipe|peer_check|anon_memory|pending-6\.3)$/) {
             print "FAIL: allow-list line " NR " is not OBJECT<TAB>SYMBOL<TAB>BOUNDARY with a known boundary: " $0
             bad = 1; next }
         print $1 "\t" $2 > "/dev/stderr" } END { exit bad }' "$allowed" 2> "$tmp/list.raw" > "$tmp/bad" || rc=1
