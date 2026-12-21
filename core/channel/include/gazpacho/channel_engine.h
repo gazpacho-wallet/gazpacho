@@ -305,6 +305,12 @@ typedef struct {
      * engine starts frozen (gz_che_frozen). The node derives it again at
      * every start, from the held set, never from a saved flag. */
     int gate_failed;
+    /* gz_che_restore only: the saved state is of gz_che_persist_t's layout
+     * before CE-1 (#354; the node's decoder, spec/journal.md 9.5). Every
+     * saved state is then marked GZ_CH_CLAIM_DELAY_LEGACY: its HTLC-timeouts
+     * were signed with nSequence 1, and what the saved bytes hold there was
+     * padding. 0: each state keeps the claim_delay it was saved with. */
+    int saved_pre_ce1;
     /* The zero-balance gate (14, CN-17) asked again before every credit to
      * the member, with what the member holds before (owed_held) and after
      * (owed_new): 1 lets the credit happen; GZ_CHE_GATE_FAILED (the member
@@ -361,7 +367,11 @@ int gz_che_frozen(const gz_che_t *e);
 
 gz_che_err_t gz_che_init(gz_che_t *e, const gz_che_config_t *cfg);
 /* After a restart: the state of the last batch saved. The signer must be
- * bound again with own_n, other_n and other_txid (signer_channel.h). */
+ * bound again with own_n, other_n and other_txid (signer_channel.h). Each
+ * saved state keeps its claim_delay (CE-1: the D its transactions were
+ * signed under), every one GZ_CH_CLAIM_DELAY_LEGACY under
+ * cfg->saved_pre_ce1; GZ_CHE_E_ARG for a saved claim_delay that is neither
+ * legacy nor one gz_ch_claim_delay accepts (fail closed). */
 gz_che_err_t gz_che_restore(gz_che_t *e, const gz_che_config_t *cfg, const gz_che_persist_t *saved);
 
 /* The opening (messages.md 14.2): the host sends open_channel (O1); the

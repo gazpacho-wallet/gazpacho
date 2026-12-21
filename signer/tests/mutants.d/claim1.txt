@@ -37,3 +37,7 @@ sg2-ok	signer/chan_sign.c	        nr == 0 ||\n        !gz_ch_claim_ladder_ok(	  
 ce4-ok-flags	core/channel/chan_rungs.c	        if ((x->tx.in[0].sequence & 0x80400000u) != 0 || x->tx.in[0].sequence > GZ_CH_CLAIM_DELAY_MAX ||	        if (x->tx.in[0].sequence > GZ_CH_CLAIM_DELAY_MAX ||
 # equivalent ce4-ok-cap: fees rise by at least a step from rung to rung and the top is exactly p - 330, so a rung below the top above p - 330 makes the top's step test or its exact test fail
 ce4-ok-cap	core/channel/chan_rungs.c	        if (fee > amount - GZ_CH_CLAIM_KEEP || (j == n - 1 && fee != amount - GZ_CH_CLAIM_KEEP)) return 0;	        if ((j == n - 1 && fee != amount - GZ_CH_CLAIM_KEEP)) return 0;
+ce1-legacy-kept	core/channel/chan_htlc.c	        if (offered_by_x && c->side == GZ_CH_SIDE_HOST && st->claim_delay != GZ_CH_CLAIM_DELAY_LEGACY &&	        if (offered_by_x && c->side == GZ_CH_SIDE_HOST &&
+ce1-restore-legacy	core/channel/chan_engine.c	    if (cfg->saved_pre_ce1) {	    if (0) {
+ce1-restore-unchecked	core/channel/chan_engine.c	    return d == GZ_CH_CLAIM_DELAY_LEGACY || gz_ch_claim_delay(d) != 0;	    return 1;
+ce1-restore-legacy-refused	core/channel/chan_engine.c	    return d == GZ_CH_CLAIM_DELAY_LEGACY || gz_ch_claim_delay(d) != 0;	    return gz_ch_claim_delay(d) != 0;

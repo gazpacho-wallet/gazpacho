@@ -52,8 +52,11 @@ taken past the gate (--test-pay-live), no chain.
    version_mismatch (field named); an unknown odd one is skipped.
 9. CE-1's decoder of the channel layout before it (claim safety, #354): a
    new member journals as the build before CE-1 (--test-layout-skew base,
-   sparse records of the base tag); this build opens that journal, restores
-   each channel as its newest record, and keeps the balance on both ends.
+   sparse records of the base tag, the old padding filled with 0xa5a5); a
+   build of another channel tag refuses it; this build opens it, restores
+   each channel as its newest record with every state legacy (claim_delay 1:
+   HTLC-timeouts signed with nSequence 1, no D), and keeps the balance on
+   both ends. Step 4's whole journals are restored legacy too.
 
 Usage: journal_sparse.py <gazpacho-test> <workdir>"""
 import hashlib
@@ -81,6 +84,7 @@ SAME_FILES = ("mark.gzm", "guard.gzg", "change.gzm", "receive.gzm", "keys.gzk", 
               "watch.gzl", "watch.gzp.newer")
 REC_S3 = 0x08                                # gazpacho/channel_engine.h GZ_CHE_REC_S3
 CHE_BEFORE_CE1 = 0x54b92bdf05501937          # gz_che_persist_t's tag before CE-1, the base tag (chanpart.c)
+LEGACY_D = "1,1,1,1"                         # every state GZ_CH_CLAIM_DELAY_LEGACY (gazpacho/channel.h)
 LAYOUT_H = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "core", "gazpacho", "include",
                         "gazpacho", "layout_tags.h")
 
@@ -424,14 +428,21 @@ def run(exe, work, logs, procs):
     check(m and m.group(2) != m.group(4), "T1.6 payee: a build with another tag refuses it too")
 
     # 4. T1.4, T1.2: this build over the whole journals; the payee as the build that wrote it
-    def restored(p, journal, who):
+    def restored(p, journal, who, d=None):
+        """d: every channel's restored states' claim_delay (own, other, prev, held), as the engine holds them
+        after the decoder's fix-up, and each state's leaf form the configuration's (0, the pair form)."""
         upto = max(e[1] for e in journal if e[0] == "BTCH")
         ch, paysnap = newest(journal, upto)
         for cid, snap in ch.items():
-            m = p.wait_for(r"node-log chan-resumed channel=%s .*restored=([0-9a-f]{16})" % cid, timeout=30)
+            m = p.wait_for(r"node-log chan-resumed channel=%s .*restored=([0-9a-f]{16}) high=\S+ d=(\S+) form=(\S+)"
+                           % cid, timeout=30)
             check(m is not None and m.group(1) == fnv(snap),
                   "T1.2 %s: channel %s restored byte for byte as its newest record (%s, %s)"
                   % (who, cid, m.group(1) if m else None, fnv(snap)))
+            if d is not None:
+                check(m is not None and m.group(2) == d and m.group(3) == "0,0,0,0",
+                      "%s: channel %s's states restored with claim_delay %s and the pair form (%s)"
+                      % (who, cid, d, m.groups()[1:] if m else None))
         if paysnap is not None:
             m = p.wait_for(r"node-log pay-restored digest=([0-9a-f]{16})", timeout=30)
             check(m is not None and m.group(1) == fnv(paysnap),
@@ -440,11 +451,13 @@ def run(exe, work, logs, procs):
     # The restores kill js-old-s3-refused (the whole S3s of step 1) and js-pay-tag-of-channel (every later start
     # stops); the payments kill js-encode-last-run-dropped (the writer's self-check stops the node). The whole
     # journals are of the base layout, CE-1's old one: kills cd-old-layout-none and cd-old-whole-refused.
+    # A whole record is of the base layout, written before CE-1: each state restored legacy (1), never the
+    # padding (the test writer's 0xa5a5 = 42405) nor a D (rev354d-a H1, M1).
     hj = dump("host")
     state["hc"] = host_proc("host-sparse", port=port)
-    restored(state["hc"], hj, "host (whole journal, T1.4)")
+    restored(state["hc"], hj, "host (whole journal, T1.4)", d=LEGACY_D)
     state["pa"] = member_proc("payer-sparse", "payer")
-    restored(state["pa"], j["payer"], "payer (whole journal, T1.4)")
+    restored(state["pa"], j["payer"], "payer (whole journal, T1.4)", d=LEGACY_D)
     state["pb"] = member_proc("payee-again", "payee", skew["payee"])
     check(state["pb"].find(r"start-version-mismatch")[0] is None, "T1.6: the build that wrote the payee's journal opens it")
     now = settled()
@@ -539,9 +552,18 @@ def run(exe, work, logs, procs):
     check(len(recs) >= 1 and all(16 in f and 6 not in f for f in recs) and tags == {(CHE_BEFORE_CE1, CHE_SIZE)},
           "9: every channel record of the old build is sparse, of the layout before CE-1 (%d, %s)"
           % (len(recs), sorted("%016x/%d" % x for x in tags)))
+    # The decoder is this build's alone (rev354d-a M2): a build whose channel tag alone differs (payments as this
+    # build's) refuses the base-layout channel records, naming one. Kills cd-old-layout-any-build and
+    # cd-chantag-skew-none.
+    m = mismatch("old", ["--test-layout-skew", "chantag"], "chantag")
+    check(m is not None and int(m.group(1), 16) in CHAN_TYPES and int(m.group(2), 16) == CHE_BEFORE_CE1 and
+          int(m.group(4), 16) == this_tag ^ 1,
+          "9: a build of another channel tag refuses the channel record of the layout before CE-1 (%s)"
+          % (m.groups() if m else None,))
     pn = member_proc("old-this-build", "old")
-    # Kills cd-old-sparse-refused and cd-old-decoded-as-new.
-    restored(pn, oj, "this build over the journal of the build before CE-1")
+    # Kills cd-old-sparse-refused and cd-old-decoded-as-new; the claim_delay asserted kills cd-pre-ce1-not-noted
+    # and cd-restore-not-told (every state legacy, never the padding the old build left).
+    restored(pn, oj, "this build over the journal of the build before CE-1", d=LEGACY_D)
     check(pn.find(r"start-version-mismatch|start-storage-corrupt")[0] is None,
           "9: this build opens it: no version mismatch, not corrupt")
     got = (status(pn, co).get("member_balance"), status(state["hc"], co).get("member_balance"))

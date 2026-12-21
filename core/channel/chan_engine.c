@@ -602,6 +602,12 @@ gz_che_err_t gz_che_init(gz_che_t *e, const gz_che_config_t *cfg)
     return GZ_CHE_OK;
 }
 
+/* A saved state's claim_delay this build acts on: legacy (a state built before CE-1, carried forward) or a D */
+static int saved_d_ok(uint16_t d)
+{
+    return d == GZ_CH_CLAIM_DELAY_LEGACY || gz_ch_claim_delay(d) != 0;
+}
+
 gz_che_err_t gz_che_restore(gz_che_t *e, const gz_che_config_t *cfg, const gz_che_persist_t *saved)
 {
     gz_che_err_t r;
@@ -615,11 +621,18 @@ gz_che_err_t gz_che_restore(gz_che_t *e, const gz_che_config_t *cfg, const gz_ch
     e->p.other_state.leaf_form = cfg->base.leaf_form;
     e->p.prev_state.leaf_form = cfg->base.leaf_form;
     e->p.held_state.leaf_form = cfg->base.leaf_form;
-    /* CE-1: D likewise, from the configuration (a state saved before CE-1 holds padding there) */
-    e->p.own_state.claim_delay = cfg->base.claim_delay;
-    e->p.other_state.claim_delay = cfg->base.claim_delay;
-    e->p.prev_state.claim_delay = cfg->base.claim_delay;
-    e->p.held_state.claim_delay = cfg->base.claim_delay;
+    /* CE-1 (#354, rev354d-a H1, M3): D is what each state was signed under, never the configuration's. A
+     * state saved before CE-1 had no D: its host HTLC-timeouts carry nSequence 1, and its bytes here were
+     * padding. A state saved since keeps its own D; a value no transaction has stops the restore. */
+    if (cfg->saved_pre_ce1) {
+        e->p.own_state.claim_delay = GZ_CH_CLAIM_DELAY_LEGACY;
+        e->p.other_state.claim_delay = GZ_CH_CLAIM_DELAY_LEGACY;
+        e->p.prev_state.claim_delay = GZ_CH_CLAIM_DELAY_LEGACY;
+        e->p.held_state.claim_delay = GZ_CH_CLAIM_DELAY_LEGACY;
+    } else if (!saved_d_ok(e->p.own_state.claim_delay) || !saved_d_ok(e->p.other_state.claim_delay) ||
+               !saved_d_ok(e->p.prev_state.claim_delay) || !saved_d_ok(e->p.held_state.claim_delay)) {
+        return GZ_CHE_E_ARG;
+    }
     return GZ_CHE_OK;
 }
 

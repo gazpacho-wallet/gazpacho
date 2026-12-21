@@ -572,6 +572,88 @@ static void cn_1b_engine(void)
 #endif
 
 #if GZ_CH_RULE_OFF == 0
+/* ---- CE-1 at the restore (#354, rev354d-a H1, M3): D is what each state was signed under ----
+ * A state saved in the layout before CE-1 had no D: its host HTLC-timeouts
+ * were co-signed with nSequence 1, and its bytes where claim_delay now is
+ * were padding. The restore marks every such state legacy and the host's
+ * HTLC-timeout is rebuilt as it was signed; a state saved since keeps its
+ * own D, never the configuration's, and a value no transaction has stops
+ * the restore. */
+static void ce1_restore(void)
+{
+    static gz_ch_commit_t c;
+    static gz_ch_htlc_tx_t h[GZ_CH_MAX_HTLC];
+    gz_che_t *e = calloc(1, sizeof *e);
+    gz_che_persist_t *saved = calloc(1, sizeof *saved);
+    gz_che_config_t cfg;
+    uint8_t pre[32], hs[32];
+    uint32_t n = 0, j, timeouts = 0;
+    CHECK(e && saved);
+    if (!e || !saved) return;
+    hash_of(pre, hs, 9);
+    CHECK(sim_init(&S, ctx, 1, 1));
+    CHECK(sim_open(&S));
+    CHECK(sim_call_add(&S, &S.host, 50000, hs, 700) == GZ_CHE_OK);   /* a payment to the member, pending */
+    CHECK(sim_sync(&S) == 0);
+    CHECK(sim_last(&S.host) != NULL);
+    *saved = *sim_last(&S.host);
+    CHECK(saved->own_n == 1 && saved->own_state.n_htlcs == 1 && saved->own_state.htlcs[0].offered_by_host);
+    /* the layout before CE-1: what its padding held is never read, every state is legacy */
+    saved->own_state.claim_delay = saved->other_state.claim_delay = 0xA5A5;
+    saved->prev_state.claim_delay = saved->held_state.claim_delay = 0xA5A5;
+    cfg = S.host.cfg;
+    cfg.saved_pre_ce1 = 1;
+    CHECK(gz_che_restore(e, &cfg, saved) == GZ_CHE_OK);   /* Kills ce1-restore-legacy */
+    CHECK(e->p.own_state.claim_delay == GZ_CH_CLAIM_DELAY_LEGACY &&
+          e->p.other_state.claim_delay == GZ_CH_CLAIM_DELAY_LEGACY &&
+          e->p.prev_state.claim_delay == GZ_CH_CLAIM_DELAY_LEGACY &&
+          e->p.held_state.claim_delay == GZ_CH_CLAIM_DELAY_LEGACY);
+    /* the host's HTLC-timeout of that payment is the one signed before CE-1: nSequence 1, not the default D */
+    CHECK(gz_ch_build_commitment(ctx, &e->p.own_state, GZ_CH_SIDE_HOST, &c) == GZ_CH_OK);
+    CHECK(gz_ch_build_htlc_txs(ctx, &e->p.own_state, &c, h, GZ_CH_MAX_HTLC, &n) == GZ_CH_OK && n == 1);
+    for (j = 0; j < n; j++) {
+        if (h[j].is_success) continue;
+        timeouts++;
+        CHECK(h[j].tx.in[0].sequence == GZ_CH_SEQ_HTLC);
+    }
+    CHECK(timeouts == 1);
+    /* the claim ladder treats no legacy state as claim-safe (gz_ch_claim_delay refuses it) */
+    CHECK(gz_ch_claim_delay(GZ_CH_CLAIM_DELAY_LEGACY) == 0);
+    /* a state saved since CE-1 keeps its own D, never the configuration's (0, the default) */
+    *saved = *sim_last(&S.host);
+    saved->own_state.claim_delay = saved->other_state.claim_delay = 288;
+    saved->prev_state.claim_delay = 0xA5A5;   /* a D too (42405) */
+    saved->held_state.claim_delay = GZ_CH_CLAIM_DELAY_LEGACY;   /* a legacy state carried forward */
+    cfg = S.host.cfg;
+    CHECK(cfg.base.claim_delay == 0 && cfg.saved_pre_ce1 == 0);
+    CHECK(gz_che_restore(e, &cfg, saved) == GZ_CHE_OK);   /* Kills ce1-restore-legacy-refused */
+    CHECK(e->p.own_state.claim_delay == 288 && e->p.other_state.claim_delay == 288 &&
+          e->p.prev_state.claim_delay == 0xA5A5 && e->p.held_state.claim_delay == GZ_CH_CLAIM_DELAY_LEGACY);
+    n = 0;
+    CHECK(gz_ch_build_commitment(ctx, &e->p.own_state, GZ_CH_SIDE_HOST, &c) == GZ_CH_OK);
+    CHECK(gz_ch_build_htlc_txs(ctx, &e->p.own_state, &c, h, GZ_CH_MAX_HTLC, &n) == GZ_CH_OK && n == 1);
+    CHECK(h[0].is_success || h[0].tx.in[0].sequence == 288);
+    /* a saved value no transaction has: refused, in any of the four states (fail closed) */
+    {
+        static const uint16_t bad[] = {2, 5, GZ_CH_CLAIM_DELAY_MIN - 1};
+        gz_ch_state_t *which[4];
+        which[0] = &saved->own_state;
+        which[1] = &saved->other_state;
+        which[2] = &saved->prev_state;
+        which[3] = &saved->held_state;
+        for (j = 0; j < 4 * (uint32_t)(sizeof bad / sizeof bad[0]); j++) {
+            *saved = *sim_last(&S.host);
+            which[j % 4]->claim_delay = bad[j / 4];
+            CHECK(gz_che_restore(e, &cfg, saved) == GZ_CHE_E_ARG);   /* Kills ce1-restore-unchecked */
+        }
+    }
+    sim_free(&S);
+    free(e);
+    free(saved);
+}
+#endif
+
+#if GZ_CH_RULE_OFF == 0
 /* ---- 9.3 steps 3 to 5 and the removal ---- */
 static void payment_full(void)
 {
@@ -739,6 +821,7 @@ int main(void)
     sim_ch_4();
     sim_ch_25();
     cn_1b_engine();
+    ce1_restore();
 #else
     switch (GZ_CH_RULE_OFF) {
     case GZ_CH_RULE_SAVE_FIRST: sim_ch_4(); break;

@@ -465,6 +465,7 @@ static void config(gz_node_t *c, chp_chan_t *k, const gz_ch_basepoints_t *own, c
     }
     cfg->chan_index = k->c;
     cfg->epoch = k->key_epoch;
+    cfg->saved_pre_ce1 = k->have_snap && k->snap_pre_ce1;   /* the decoder's fix-up (CHE_TAG_BEFORE_CE1) */
     memcpy(cfg->payout_script, k->payout, 34);
     cfg->payout_len = 34;
     /* The gate at the open and at every start (CN-17, CN-18): may this factory's
@@ -891,15 +892,22 @@ enum {   /* a payment record's fields (0x00060002 .. 0x0006001c, 0x00060010) */
 /* gz_che_persist_t before CE-1 (claim safety, #354): the base tag, the layout
  * journal step 1 first wrote. CE-1 put the channel state's claim_delay (2
  * bytes) where that layout had padding, with every other leaf at the same
- * offset and the same size (layout_tags.h asserts both), and gz_che_restore
- * sets claim_delay from the configuration, never from the saved bytes (as it
- * does leaf_form). So a record of that layout, whole or sparse, is read
- * byte for byte into this build's struct, and what it held in that padding
- * is overwritten at the restore.
+ * offset and the same size (layout_tags.h asserts both). So a record of that
+ * layout, whole or sparse, is read byte for byte into this build's struct,
+ * and its fix-up is the truth about what was signed (rev354d-a H1): such a
+ * channel's host HTLC-timeouts were co-signed with nSequence 1, so the load
+ * notes the layout (chp_chan_t.snap_pre_ce1) and gz_che_restore marks every
+ * saved state GZ_CH_CLAIM_DELAY_LEGACY, overwriting what the padding held;
+ * the claim ladder and the signer never treat those states as claim-safe.
+ * States built after the restore take this build's D.
  * LAYOUT-DECODER 0x54b92bdf05501937 */
 #define CHE_TAG_BEFORE_CE1 UINT64_C(0x54b92bdf05501937)
 _Static_assert(CHE_TAG_BEFORE_CE1 == GZ_LAYOUT_CHE_BASE, "the layout before CE-1 is the base layout");
 _Static_assert(GZ_LAYOUT_CHE_SIZE == 18200u, "CE-1 kept gz_che_persist_t's size");
+
+#ifdef GZ_TEST_KINDS
+#define CHE_TEST_OLD_PADDING 0xA5A5u   /* tests: the bytes a build before CE-1 left where claim_delay is */
+#endif
 
 /* 1 if this build reads a snapshot of layout `found` as its own layout `want`:
  * the one older channel layout above, and only by a build of this layout (a
@@ -918,6 +926,7 @@ static void snap_shape(const gz_node_t *c, uint64_t *tag, size_t *size)
     if (c->cfg.test_layout_skew == GZ_TEST_SKEW_SMALLER) *size -= 8u;
     if (c->cfg.test_layout_skew == GZ_TEST_SKEW_LARGER) *size += 8u;
     if (c->cfg.test_layout_skew == GZ_TEST_SKEW_BASE && *tag == GZ_LAYOUT_CHE) *tag = CHE_TAG_BEFORE_CE1;
+    if (c->cfg.test_layout_skew == GZ_TEST_SKEW_CHAN_TAG && *tag == GZ_LAYOUT_CHE) *tag ^= 1u;
 #else
     (void)c;
     (void)tag;
@@ -938,6 +947,16 @@ static gz_status_t put_snap(gz_node_t *c, uint8_t *b, size_t cap, size_t *at, ui
     snap_shape(c, &tag, &n);
     if (n > size) return gz_c_bug(c, ENG_CHAN);   /* a test build pretending to be larger only reads */
 #ifdef GZ_TEST_KINDS
+    /* a test build writing a channel snapshot in the layout before CE-1 (sparse under its tag, or whole, which is
+     * read as the base tag) writes what that layout held where claim_delay now is: padding, here a pattern no
+     * state has, so a reader that kept it would be seen (rev354d-a M1) */
+    if (size == sizeof(gz_che_persist_t) && (tag == CHE_TAG_BEFORE_CE1 || c->cfg.test_whole_snapshots)) {
+        gz_che_persist_t *o = &P(c)->old_snap;
+        memcpy(o, snap, sizeof *o);
+        o->own_state.claim_delay = o->other_state.claim_delay = CHE_TEST_OLD_PADDING;
+        o->prev_state.claim_delay = o->held_state.claim_delay = CHE_TEST_OLD_PADDING;
+        snap = o;
+    }
     if (c->cfg.test_whole_snapshots) return gz_rec_put(b, cap, at, whole_t, snap, n);
 #else
     (void)whole_t;
@@ -1053,13 +1072,15 @@ static gz_status_t snap_version(gz_node_t *c, const gz_record_t *rec, int pay, g
 
 /* The snapshot of a record, whole or sparse (exactly one), into out[0..size);
  * out untouched unless GZ_OK. *whole: 1 for a whole record. */
-static gz_status_t get_snap(gz_node_t *c, const gz_record_t *rec, int pay, void *out, size_t size, int *whole)
+static gz_status_t get_snap(gz_node_t *c, const gz_record_t *rec, int pay, void *out, size_t size, int *whole,
+                            int *pre_ce1)
 {
     uint64_t tag = pay ? GZ_LAYOUT_PAY : GZ_LAYOUT_CHE;
     size_t n = size;
     uint64_t layout = 0;
     gz_bytes_t v;
     gz_status_t st = snap_version(c, rec, pay, &v, whole, &layout);
+    *pre_ce1 = 0;
     if (st != GZ_OK) return st;
     snap_shape(c, &tag, &n);
     if (layout != tag && !old_layout(tag, layout)) return GZ_ERR_BUG;   /* snap_version accepted no other */
@@ -1070,6 +1091,7 @@ static gz_status_t get_snap(gz_node_t *c, const gz_record_t *rec, int pay, void 
         return st;
     }
     if (n < size) memset((uint8_t *)out + n, 0, size - n);
+    *pre_ce1 = !pay && layout == CHE_TAG_BEFORE_CE1 && old_layout(tag, layout);   /* the fix-up: gz_che_restore */
     return GZ_OK;
 }
 
@@ -1169,13 +1191,14 @@ static gz_status_t load_batch(gz_node_t *c, const gz_record_t *rec)
     gz_bytes_t v, sec;
     uint32_t flags;
     gz_status_t st;
-    int whole, has_secret;
+    int whole, has_secret, pre_ce1;
     if (!fix(rec->bytes, CHF_ID, 32, &v) || !(k = find_id(P(c), v.data))) return GZ_ERR_CORRUPT;
     if (!fix(rec->bytes, CHF_FLAGS, 4, &v)) return GZ_ERR_CORRUPT;
     flags = gz_get_u32(v.data);
     if (rec_type(flags) != rec->type) return GZ_ERR_CORRUPT;
-    st = get_snap(c, rec, 0, &k->snap, sizeof k->snap, &whole);
+    st = get_snap(c, rec, 0, &k->snap, sizeof k->snap, &whole, &pre_ce1);
     if (st != GZ_OK) return st;
+    k->snap_pre_ce1 = pre_ce1;
     if (k->snap.role != k->role) return GZ_ERR_CORRUPT;
     /* W2-0: field 22 belongs to S3 alone (review A of #315, L2) */
     if ((has_secret = gz_rec_find(rec->bytes, CHF_SECRET, &sec)) < 0) return GZ_ERR_CORRUPT;
@@ -2060,8 +2083,8 @@ static gz_status_t load_pay(gz_node_t *c, const gz_record_t *rec)
     gz_bytes_t v;
     gz_status_t st;
     if (!fix(rec->bytes, PRF_FLAGS, 4, &v) || pay_rec_type(gz_get_u32(v.data)) != rec->type) return GZ_ERR_CORRUPT;
-    int whole;
-    st = get_snap(c, rec, 1, &p->psnap, sizeof p->psnap, &whole);
+    int whole, pre_ce1;   /* a payment snapshot has no decoder: always 0 */
+    st = get_snap(c, rec, 1, &p->psnap, sizeof p->psnap, &whole, &pre_ce1);
     if (st != GZ_OK) return st;
     p->have_psnap = 1;
     p->psnap_restores = c->np.restores_loaded;
@@ -4012,6 +4035,24 @@ static gz_status_t chp_resume(void *e, gz_action_list_t *out, int *more)
             t_digest(&t, &k->snap, sizeof k->snap);
             t_str(&t, " high=");
             t_n(&t, k->revoked_high);
+            /* the engine's states as restored, after the decoder's fix-up (rev354d-a M1): each one's claim_delay
+             * (own, other, prev, held) and leaf form */
+            t_str(&t, " d=");
+            t_u64(&t, k->e.p.own_state.claim_delay);
+            t_str(&t, ",");
+            t_u64(&t, k->e.p.other_state.claim_delay);
+            t_str(&t, ",");
+            t_u64(&t, k->e.p.prev_state.claim_delay);
+            t_str(&t, ",");
+            t_u64(&t, k->e.p.held_state.claim_delay);
+            t_str(&t, " form=");
+            t_u64(&t, k->e.p.own_state.leaf_form);
+            t_str(&t, ",");
+            t_u64(&t, k->e.p.other_state.leaf_form);
+            t_str(&t, ",");
+            t_u64(&t, k->e.p.prev_state.leaf_form);
+            t_str(&t, ",");
+            t_u64(&t, k->e.p.held_state.leaf_form);
         }
 #endif
         st = log_text(out, &t);

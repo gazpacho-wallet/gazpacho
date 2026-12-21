@@ -268,9 +268,10 @@ static void ce4_refusals(void)
     CHECK(gz_ch_claim_ladder(ctx, &st, &c, 0, payout, 3, R, GZ_CH_CLAIM_MAX_RUNGS, &n) == GZ_CH_E_ARG);
     CHECK(gz_ch_claim_ladder(ctx, &st, &c, 0, payout, GZ_CH_MAX_SCRIPT + 1, R, GZ_CH_CLAIM_MAX_RUNGS, &n) ==
           GZ_CH_E_ARG);
-    /* a claim delay the channel refuses */
+    /* a claim delay the channel refuses: a state built before CE-1 (GZ_CH_CLAIM_DELAY_LEGACY, its host
+     * HTLC-timeouts at nSequence 1) is not claim-safe, so it gets no ladder (#354, rev354d-a H1) */
     s2 = st;
-    s2.claim_delay = 1;
+    s2.claim_delay = GZ_CH_CLAIM_DELAY_LEGACY;
     CHECK(gz_ch_claim_ladder(ctx, &s2, &c, 0, payout, payout_len, R, GZ_CH_CLAIM_MAX_RUNGS, &n) == GZ_CH_E_ARG);
     /* another state than the commitment's: the output does not carry this amount */
     s2 = st;
