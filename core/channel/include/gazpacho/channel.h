@@ -299,6 +299,94 @@ typedef struct {
 gz_ch_err_t gz_ch_build_htlc_txs(const secp256k1_context *ctx, const gz_ch_state_t *st, const gz_ch_commit_t *c,
                                  gz_ch_htlc_tx_t *out, uint32_t cap, uint32_t *n);
 
+/* ---- the member's claim ladder on the host's commitment (CLAIM-SAFETY.md
+ * 5.1, piece CE-4; channel.md 5.5) ----
+ *
+ * The member's direct claim on the payment output of a payment the host
+ * offered it, on the host's commitment: the offered-success leaf (the
+ * secret, the member's HTLC key, 1 CSV), pre-signed at release at rising
+ * fees taken from the payment itself, each rung a valid replacement of the
+ * one below and each held back by its own BIP 68 lock, so that whoever holds
+ * the ladder (a tower, the locked watcher) can broadcast only the rungs that
+ * have matured. Every rung is TRUC: version 3 (D-wayout-14, D-claim1-3,
+ * TENTATIVE). Built on tentative owner decisions (2026-12-07).
+ *
+ * Rung j of a ladder of L:
+ *   - rate r_j = GZ_CH_CLAIM_START_RATE x 1.5^j sat/kvB (110: exit.md's
+ *     start rate, owner decision C542), exactly, never rounded between rungs;
+ *   - fee f_j = max(ceil(r_j x V / 1000), f_{j-1} + ceil(GZ_CH_RELAY_RATE x
+ *     V / 1000)), V the rung's signed virtual size, so each rung adds at
+ *     least the incremental relay fee times its size (BIP 125 rule 4): 17,
+ *     33, 49, 65, 85, 127, then x1.5, at V = 152;
+ *   - the rungs below the top are those j with f_j at most top - ceil(0.1 x
+ *     V), top = the payment's amount p less 330; the last rung pays exactly
+ *     top (p - 330: the member keeps at least 330 of the payment, and the
+ *     330-sat anchor funding the host put on the output: D-claim1-5);
+ *   - nSequence 1 + 2j when 1 + 2(L - 1) <= floor(D / 2), else
+ *     1 + floor(j x (floor(D / 2) - 1) / (L - 1)): the top rung matures by
+ *     D / 2 at the latest (D-claim1-6), rung 0 one block after the host's
+ *     commitment (the leaf's 1 CSV);
+ *   - version 3, lock time 0, one input (the payment output), one output
+ *     to the member's payout script (exit.md 3.4), of the output's value
+ *     less f_j. The witness: <sig> <secret> <leaf> <control block>, the
+ *     signature BIP 340 under SIGHASH_DEFAULT by the member's HTLC key at the
+ *     host's per-commitment point (c->remote_htlc). */
+#define GZ_CH_CLAIM_START_RATE 110u     /* sat/kvB, 0.11 sat/vB (C542) */
+#define GZ_CH_CLAIM_MAX_RUNGS 80u       /* room for any amount up to GZ_CH_MAX_AMOUNT */
+#define GZ_CH_CLAIM_KEEP 330u           /* the top rung's fee is the payment less this */
+
+typedef struct {
+    uint8_t rung, n_rungs;           /* its place, and the ladder's length L */
+    uint8_t htlc;                    /* the payment's index in the state */
+    uint32_t vout;                   /* the payment output of the host's commitment */
+    uint32_t lock;                   /* its input's nSequence (BIP 68 blocks) */
+    uint64_t rate;                   /* the rate its fee gives, sat/kvB, rounded down */
+    uint64_t fee, vsize;             /* f_j, and the signed virtual size */
+    gz_ch_tx_t tx;                   /* unsigned until gz_ch_claim_finalize */
+    gz_ch_out_t spent;               /* the payment output */
+    uint8_t txid[32];
+    uint8_t sighash[32];             /* BIP 341 script path, SIGHASH_DEFAULT */
+    gz_ch_script_t leaf;             /* the offered-success leaf */
+    uint8_t leaf_hash[32];
+    uint8_t control[65];             /* (0xc0 | parity) || revocation x-only key || the timeout leaf's hash */
+} gz_ch_claim_rung_t;
+
+/* The nSequence of rung j of a ladder of n_rungs under claim delay D (as
+ * above); 0 for j >= n_rungs, n_rungs 0, or a D gz_ch_claim_delay refuses. */
+uint32_t gz_ch_claim_lock(uint32_t j, uint32_t n_rungs, uint32_t claim_delay);
+
+/* The ladder of payment `htlc` (its index in `st`) on the host's commitment
+ * `c`, which gz_ch_build_commitment built from `st` for GZ_CH_SIDE_HOST:
+ * `out` receives the rungs, lowest first, `n` their count. Refused
+ * (GZ_CH_E_ARG): a member commitment, a payment the member offered, one
+ * without an output on `c` (trimmed), a payout script that is not 4 to 34
+ * bytes, an output too small for even the top rung to pay the relay floor
+ * (p - 330 below ceil(0.1 x V)), st->claim_delay refused by
+ * gz_ch_claim_delay, or `cap` below the ladder's length. `out` is zeroed on
+ * a refusal. */
+gz_ch_err_t gz_ch_claim_ladder(const secp256k1_context *ctx, const gz_ch_state_t *st, const gz_ch_commit_t *c,
+                               uint32_t htlc, const uint8_t *payout, size_t payout_len, gz_ch_claim_rung_t *out,
+                               uint32_t cap, uint32_t *n);
+
+/* SG-2's checks on a whole ladder, for a holder that did not build it (the
+ * signer before it signs, a tower or watcher before it accepts): 1 when
+ * `n` rungs are one ladder of length n (rung j at index j, n_rungs n) on
+ * one outpoint and value, each version 3 with lock time 0, one input whose
+ * nSequence is at least gz_ch_claim_lock(j, n, claim_delay) and whose
+ * outpoint is (txid, vout), one output paying exactly `payout`, each fee
+ * (the spent value less the output) above the rung below's by at least
+ * ceil(0.1 x V) at the same size, the top fee exactly `amount` - 330 and
+ * none above it. 0 otherwise. */
+int gz_ch_claim_ladder_ok(const gz_ch_claim_rung_t *r, uint32_t n, const uint8_t txid[32], uint32_t vout,
+                          uint64_t amount, uint32_t claim_delay, const uint8_t *payout, size_t payout_len);
+
+/* Put the member's signature and the payment's secret into rung `r`'s
+ * witness. The secret must hash (SHA-256, then RIPEMD-160) to the leaf's
+ * hash lock (GZ_CH_E_ARG otherwise); the signature must verify against the
+ * key in the leaf over r->sighash (GZ_CH_E_SIG otherwise). */
+gz_ch_err_t gz_ch_claim_finalize(const secp256k1_context *ctx, gz_ch_claim_rung_t *r, const uint8_t sig[64],
+                                 const uint8_t secret[32]);
+
 /* CN-12: 1 signature over `h` by `pubkey` (33 bytes) under SIGHASH_ALL only.
  * `len` 64 is the wire form (0x01 implied, as simple taproot channels do);
  * `len` 65 must end in 0x01. Any other type, a signature that does not

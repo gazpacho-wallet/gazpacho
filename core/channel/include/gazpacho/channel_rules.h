@@ -61,8 +61,10 @@ enum {
     GZ_CH_RULE_ONE_COIN = 33,     /* SL2-D3c, exit.md 5.1: one coin per concurrent child, never offered twice */
     GZ_CH_RULE_GATE_FAILED = 34,  /* CN-18, safety-rule.md 12: a member holding a balance whose factory fails the
                                      gate freezes: nothing it is owed is failed back or lowered */
-    GZ_CH_RULE_CLAIM_DELAY = 35   /* CLAIM-SAFETY 1.4, CE-1: the host's HTLC-timeout of a payment to the member
+    GZ_CH_RULE_CLAIM_DELAY = 35,  /* CLAIM-SAFETY 1.4, CE-1: the host's HTLC-timeout of a payment to the member
                                      carries nSequence D, so only the member's claim spends it for D blocks */
+    GZ_CH_RULE_CLAIM_LOCKS = 36   /* CLAIM-SAFETY 5.1, CE-4: each claim rung above the first is held back by its
+                                     own BIP 68 lock, so a holder can broadcast only the rungs that have matured */
 };
 
 #endif

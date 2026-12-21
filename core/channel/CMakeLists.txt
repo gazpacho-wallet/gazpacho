@@ -14,6 +14,7 @@ set(GZ_CH_SOURCES ${GZ_CH_DIR}/chan_tx.c ${GZ_CH_DIR}/chan_script.c ${GZ_CH_DIR}
     ${GZ_CH_DIR}/chan_engine.c ${GZ_CH_DIR}/chan_penalty.c ${GZ_CH_DIR}/chan_watch.c ${GZ_CH_DIR}/chan_pfile.c
     ${GZ_CH_DIR}/chan_copy.c
     ${GZ_CH_DIR}/chan_claim.c
+    ${GZ_CH_DIR}/chan_rungs.c
     ${GZ_CH_DIR}/chan_fee.c)
 
 add_library(gazpacho_channel STATIC ${GZ_CH_SOURCES})
@@ -31,6 +32,11 @@ add_executable(test_channel_htlc ${GZ_CH_TESTS}/test_channel_htlc.c)
 target_link_libraries(test_channel_htlc PRIVATE gazpacho_channel)
 target_compile_options(test_channel_htlc PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_test(NAME channel_htlc COMMAND test_channel_htlc ${GZ_CH_TESTS}/vectors.txt)
+# CE-4 (CLAIM-SAFETY 5.1): the member's claim ladder on the host's commitment, V-CH-15
+add_executable(test_channel_rungs ${GZ_CH_TESTS}/test_channel_rungs.c)
+target_link_libraries(test_channel_rungs PRIVATE gazpacho_channel)
+target_compile_options(test_channel_rungs PRIVATE ${GZ_NEW_CODE_WARNINGS})
+add_test(NAME channel_rungs COMMAND test_channel_rungs ${GZ_CH_TESTS}/vectors.txt)
 
 # Each rule switched off (gazpacho/channel_rules.h): the library's sources
 # compiled again into a test executable of its own, which asserts the loss
@@ -41,7 +47,8 @@ set(GZ_CH_OFF_TEST_3 test_channel.c)
 set(GZ_CH_OFF_TEST_4 test_channel.c)
 set(GZ_CH_OFF_TEST_5 test_channel_htlc.c)
 set(GZ_CH_OFF_TEST_35 test_channel_htlc.c)
-foreach(rule 1 2 3 4 5 35)
+set(GZ_CH_OFF_TEST_36 test_channel_rungs.c)
+foreach(rule 1 2 3 4 5 35 36)
   add_executable(test_channel_off${rule} ${GZ_CH_TESTS}/${GZ_CH_OFF_TEST_${rule}} ${GZ_CH_SOURCES})
   set_target_properties(test_channel_off${rule} PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON)
   target_include_directories(test_channel_off${rule} PRIVATE ${GZ_CH_DIR}/include)
@@ -253,3 +260,13 @@ add_executable(test_rev2nd200 ${GZ_CH_TESTS}/test_rev2nd200.c)
 target_link_libraries(test_rev2nd200 PRIVATE gazpacho_channel)
 target_include_directories(test_rev2nd200 PRIVATE ${GZ_CH_TESTS})
 add_test(NAME channel_rev2nd200 COMMAND test_rev2nd200)
+
+# CS-13 on regtest (CLAIM-SAFETY 9.7 item 3, CE-4): the claim ladder's locks and
+# replacements at Bitcoin Core's default relay settings, from the reference
+# ladder V-CH-15 ties to the C builder. Skipped without GZ_BITCOIN_BIN.
+if(GZ_PYTHON3)
+  add_test(NAME channel_claim_regtest
+    COMMAND ${GZ_PYTHON3} -I ${PROJECT_SOURCE_DIR}/tests/regtest/claim_regtest.py
+            ${CMAKE_CURRENT_BINARY_DIR}/claim_regtest_work)
+  set_tests_properties(channel_claim_regtest PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77)
+endif()

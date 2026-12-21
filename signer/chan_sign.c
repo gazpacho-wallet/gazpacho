@@ -683,6 +683,95 @@ done:
     return e;
 }
 
+/* CE-4, SG-2 (CLAIM-SAFETY 5.1, 9.7): the member's claim ladder on the
+ * host's commitment. RULE-SG:CLAIM_LADDER, a new purpose of the channel's
+ * HTLC key (signer_channel.h): only spends of a payment output this member
+ * can already spend alone with the secret, only to its own payout script,
+ * only on the host commitment it last signed, the ladder built here. */
+gz_sg_err_t gz_sg_ch_claims(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, uint64_t n, uint32_t htlc,
+                            const uint8_t secret[32], gz_sg_ch_claim_t *out, uint32_t *count)
+{
+    const secp256k1_context *ctx;
+    sg_ch_t *ch = ch_get(sg, handle);
+    gz_ch_commit_t *c = &sg->ch_commit;
+    gz_ch_claim_rung_t *r = sg->ch_claim;
+    secp256k1_keypair hkp;
+    secp256k1_xonly_pubkey hx;
+    uint8_t base[32], hsk[32], hpub[33], aux[32], sig[64], h[32];
+    uint32_t nr = 0, i;
+    gz_sg_err_t e;
+    if (count) *count = 0;
+    if (out) memset(out, 0, sizeof *out * GZ_CH_CLAIM_MAX_RUNGS);
+    if (!ch || !st || !secret || !out || !count) return GZ_SG_E_ARG;
+    ctx = sg->cfg.secp;
+    if (sg->cfg.role != GZ_SG_ROLE_MEMBER) return GZ_SG_E_KIND;
+    if (sg->cfg.frozen) return GZ_SG_E_EPOCH;
+    e = ch_state_ok(sg, ch, st);
+    if (e != GZ_SG_OK) return e;
+    if (ch->payout_len == 0) return GZ_SG_E_ARG;
+    memset(&hkp, 0, sizeof hkp);
+    memset(base, 0, sizeof base);
+    memset(hsk, 0, sizeof hsk);
+    memset(aux, 0, sizeof aux);
+    e = GZ_SG_E_CLAIM;
+    /* SG-1: this signer's D, never the caller's */
+    if (gz_ch_claim_delay(st->claim_delay) != sg->cfg.claim_delay) goto done;
+    /* a payment the host offered, and its secret (D-claim1-7: the signer
+     * cannot see "journaled as released"; holding the secret is what the
+     * leaf asks for, and the member gives it to the host on release anyway) */
+    if (htlc >= st->n_htlcs || htlc >= GZ_CH_MAX_HTLC || !st->htlcs[htlc].offered_by_host) goto done;
+    gz_ch_sha256(secret, 32, h);
+    if (memcmp(h, st->htlcs[htlc].payment_hash, 32) != 0) goto done;
+    /* the host commitment this signer last signed: never an older one, never
+     * one it has not signed (sign_other, CN-13) */
+    if (ch->other_n == GZ_SG_CH_NONE || n != ch->other_n) goto done;
+    if (gz_ch_build_commitment(ctx, st, GZ_CH_SIDE_HOST, c) != GZ_CH_OK ||
+        memcmp(c->txid, ch->other_txid, 32) != 0)
+        goto done;
+    /* built here, then judged whole as any holder judges it */
+    if (gz_ch_claim_ladder(ctx, st, c, htlc, ch->payout, ch->payout_len, r, GZ_CH_CLAIM_MAX_RUNGS, &nr) != GZ_CH_OK ||
+        nr == 0 ||
+        !gz_ch_claim_ladder_ok(r, nr, c->txid, r[0].vout, st->htlcs[htlc].amount, sg->cfg.claim_delay, ch->payout,
+                               ch->payout_len))
+        goto done;
+    /* the member's HTLC key at the host's per-commitment point: Y's on the host's commitment */
+    e = sg_ch_secret(sg, ch->c, 1, base);
+    if (e != GZ_SG_OK) goto done;
+    e = GZ_SG_E_INTERNAL;
+    if (!sg_ch_derive_priv(ctx, base, st->pcp_host, hsk) || sg_ch_point_of(sg, hsk, hpub) != GZ_SG_OK ||
+        memcmp(hpub, c->remote_htlc, 33) != 0 || !secp256k1_keypair_create(ctx, &hkp, hsk) ||
+        !secp256k1_keypair_xonly_pub(ctx, &hx, NULL, &hkp))
+        goto done;
+    for (i = 0; i < nr; i++) {
+        gz_sg_ch_claim_t *o = &out[i];
+        size_t len = 0;
+        sg->cfg.random.fill(sg->cfg.random.ctx, GZ_RANDOM_SECRET, aux, sizeof aux);
+        if (!secp256k1_schnorrsig_sign32(ctx, sig, r[i].sighash, &hkp, aux) ||
+            !secp256k1_schnorrsig_verify(ctx, sig, r[i].sighash, 32, &hx) ||
+            gz_ch_claim_finalize(ctx, &r[i], sig, secret) != GZ_CH_OK ||
+            gz_ch_tx_serialize(&r[i].tx, 1, o->raw, sizeof o->raw, &len) != GZ_CH_OK)
+            goto done;
+        o->rung = r[i].rung;
+        o->n_rungs = r[i].n_rungs;
+        o->lock = r[i].lock;
+        o->fee = r[i].fee;
+        o->vsize = r[i].vsize;
+        memcpy(o->txid, r[i].txid, 32);
+        o->len = (uint16_t)len;
+    }
+    *count = nr;
+    e = GZ_SG_OK;
+done:
+    gzw_wipe(&hkp, sizeof hkp);
+    gzw_wipe(base, sizeof base);
+    gzw_wipe(hsk, sizeof hsk);
+    gzw_wipe(aux, sizeof aux);
+    memset(c, 0, sizeof *c);
+    memset(r, 0, sizeof sg->ch_claim);
+    if (e != GZ_SG_OK) memset(out, 0, sizeof *out * GZ_CH_CLAIM_MAX_RUNGS);
+    return e;
+}
+
 /* BIP 86's TapTweak of x-only `x`: no script tree. */
 static void ch_bip86_tweak(const uint8_t x[32], uint8_t t[32])
 {

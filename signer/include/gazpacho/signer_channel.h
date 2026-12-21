@@ -312,6 +312,41 @@ gz_sg_err_t gz_sg_ch_complete(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_st
 gz_sg_err_t gz_sg_ch_penalties(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, const uint8_t secret[32],
                                gz_ch_penalty_signed_t *out, uint32_t *n);
 
+/* ---- CE-4, SG-2 (CLAIM-SAFETY.md 5.1, 9.7; channel.md 5.5): the member's
+ * claim ladder on the host's commitment. Built on tentative owner decisions
+ * (2026-12-07); to be compared with the owner's final answers. ---- */
+#define GZ_SG_CH_CLAIM_RAW 512u
+typedef struct {
+    uint8_t rung, n_rungs;
+    uint32_t lock;                   /* its input's nSequence (BIP 68 blocks after the host's commitment) */
+    uint64_t fee, vsize;
+    uint8_t txid[32];
+    uint16_t len;
+    uint8_t raw[GZ_SG_CH_CLAIM_RAW]; /* with its witness: <sig> <secret> <leaf> <control block> */
+} gz_sg_ch_claim_t;
+
+/* Sign the claim ladder of payment `htlc` (its index in `st`), which the
+ * host offered this member, on the host's commitment `n` of state `st`:
+ * the signer builds the ladder itself (gz_ch_claim_ladder: every rung
+ * version 3, the fees and locks fixed in code, paying only the bound
+ * payout_script), checks it whole (gz_ch_claim_ladder_ok), signs each rung
+ * with this member's HTLC key at st->pcp_host (BIP 340, SIGHASH_DEFAULT),
+ * puts the secret in and checks every signature before it returns. A new
+ * signing purpose of the channel's HTLC key, by rule RULE-SG:CLAIM_LADDER:
+ * it signs only spends of a payment output this member may already spend
+ * alone with the secret, to its own payout script. Member only
+ * (GZ_SG_E_KIND). Refused, nothing signed:
+ *   - CH-1 or the member's own basepoints, as sign_other   GZ_SG_E_OUTPOINT, GZ_SG_E_KIND
+ *   - no payout_script bound                                GZ_SG_E_ARG
+ *   - SG-2: st->claim_delay other than this signer's D (SG-1); `n` and the
+ *     commitment built from `st` not the host commitment this signer last
+ *     signed (sign_other); `htlc` not a payment the host offered, or
+ *     `secret` not its preimage; a ladder that does not build (a trimmed
+ *     payment, one too small) or fails gz_ch_claim_ladder_ok  GZ_SG_E_CLAIM
+ * `out` holds GZ_CH_CLAIM_MAX_RUNGS entries; `count` receives the rungs. */
+gz_sg_err_t gz_sg_ch_claims(gz_signer_t *sg, gz_sg_ch_t handle, const gz_ch_state_t *st, uint64_t n, uint32_t htlc,
+                            const uint8_t secret[32], gz_sg_ch_claim_t *out, uint32_t *count);
+
 /* SL2-D3a, SL2-D3b (exit.md 6.1, 6.3, P-1; channel.md 4.4, 5.1): what the
  * member needs to leave alone on its own latest commitment. */
 typedef struct {

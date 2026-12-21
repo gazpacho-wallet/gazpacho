@@ -541,3 +541,66 @@ def build_htlc_txs(c, side, cm):
         res.append({"tx": tx, "spent": spent, "leaf": leaf, "other": other, "kind": kind2, "htlc": i, "vout": vout,
                     "sighash": sighash(tx, spent, 0, 0x01, tapleaf(leaf))})
     return res
+
+
+# CLAIM-SAFETY 5.1 (CE-4, channel.md 5.5): the member's claim ladder on the
+# host's commitment, the offered-success leaf, each rung TRUC (version 3,
+# D-wayout-14, D-claim1-3, TENTATIVE). Built on tentative owner decisions
+# (2026-12-07).
+CLAIM_START_RATE = 110     # sat/kvB, exit.md's start rate (C542)
+CLAIM_KEEP = 330           # the top rung's fee is the payment less this (D-claim1-5)
+RELAY_RATE = 100           # sat/kvB, Bitcoin Core's default incremental relay fee
+
+
+def claim_schedule(top, vb):
+    """[(fee, rate)] lowest first: f_j = max(ceil(0.11 x 1.5^j x vb), f_{j-1} +
+    ceil(0.1 x vb)), exactly; a rung within that step of the top left out; the
+    last pays exactly `top`. rate: the one each fee gives, sat/kvB, rounded down."""
+    step = fee(RELAY_RATE, vb)
+    if top < step: raise ValueError("small")
+    f, res, j = 0, [], 0
+    while True:
+        a = CLAIM_START_RATE * vb * 3 ** j
+        q = a >> j
+        if a >= 2 ** 128 or q >= 2 ** 63: break    # the C side's bound, far past any payment
+        want = -(-a // (1000 * 2 ** j))
+        if res and want < f + step: want = f + step
+        if want > top or top - want < step: break
+        res.append(want)
+        f = want
+        j += 1
+    res.append(top)
+    return [(x, x * 1000 // vb) for x in res]
+
+
+def claim_lock(j, n, claim_delay=CLAIM_DELAY_DEFAULT, locks=True):
+    """Rung j's nSequence: 1 + 2j, or compressed so the top matures by D / 2 (D-claim1-6)."""
+    if not locks: return 1
+    half = claim_delay // 2
+    if n == 1 or 1 + 2 * (n - 1) <= half: return 1 + 2 * j
+    return 1 + j * (half - 1) // (n - 1)
+
+
+def claim_ladder(c, cm, i, payout, claim_delay=CLAIM_DELAY_DEFAULT):
+    """The rungs of payment i (offered by the host) on the host's commitment cm, unsigned."""
+    h = c["htlcs"][i]
+    assert h["offered_by_host"]
+    k = cm["keys"]
+    vout = [n for n, (kind, x) in enumerate(cm["meta"]) if kind == "htlc" and x == i][0]
+    spent = cm["tx"]["outs"][vout]
+    leaf, other = s_offered_success(k["rh"], sha256(h["preimage"])), s_offered_timeout(k["lh"], k["rh"])
+    lo = tapleaf(other)
+    _, par = taproot(k["rev"][1:], tapbranch(tapleaf(leaf), lo))
+    ctrl = bytes([0xc0 | par]) + k["rev"][1:] + lo
+    ctxid = txid(cm["tx"])
+    sized = {"version": 3, "ins": [(ctxid, vout, 1, [b"\x00" * 64, b"\x00" * 32, leaf, ctrl])],
+             "outs": [(spent[0], payout)], "locktime": 0}
+    vb = vsize(sized)
+    sched = claim_schedule(h["amount"] - CLAIM_KEEP, vb)
+    rungs = []
+    for j, (f, r) in enumerate(sched):
+        lock = claim_lock(j, len(sched), claim_delay)
+        tx = {"version": 3, "ins": [(ctxid, vout, lock, [])], "outs": [(spent[0] - f, payout)], "locktime": 0}
+        rungs.append({"tx": tx, "lock": lock, "fee": f, "rate": r, "vsize": vb, "vout": vout, "leaf": leaf,
+                      "ctrl": ctrl, "spent": [spent], "sighash": sighash(tx, [spent], 0, 0x00, tapleaf(leaf))})
+    return rungs
