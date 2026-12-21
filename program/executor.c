@@ -195,9 +195,13 @@ static int port_sign_env(void *ctx, int host, uint32_t epoch, uint32_t index, ui
                          const uint8_t *records, size_t len, uint8_t sig[64])
 {
     gzp_exec_t *ex = ctx;
-    if (host || kind != 22u) return -1;
-    if (index >= 0x80000000u) return 0;   /* a lobby index only (L2) */
-    return gzp_rsigner_ready(&ex->rsigner, epoch, index, scope, records, len, sig);
+    int ok;
+    if (host || kind != 22u) return -1;   /* not given here: port_sign signs its hash, and traces it */
+    if (index >= 0x80000000u) ok = 0;     /* a lobby index only (L2) */
+    else ok = gzp_rsigner_ready(&ex->rsigner, epoch, index, scope, records, len, sig);
+    if (ok == 1) GZP_SECRET("signature", sig, 64);
+    gzpd_crypto(&ex->dg, 0, 1, epoch, index, ok == 1); /* B8, as port_sign: never the signature */
+    return ok;
 }
 
 #ifdef GZP_TEST_BUILD

@@ -250,7 +250,7 @@ Each row is one wrapper in one place. "Wrapper" is where the phase 2 hook goes; 
 | B5 | Random port | `gz_random_port_t.fill` = `port_random` | Wrapping `port_random` | `port.random` |
 | B6 | Clock port | `gz_clock_port_t.now_ms`, `.mono_ms` = `port_clock`, `port_mono` | Wrapping both | `port.clock` (per step, 5.5) |
 | B7 | Key port | `gz_key_port_t.pub`, `.secret`, `.host_pub`, `.host_secret`, `.epoch_ok` = `port_pub`, `port_secret`, `port_host_pub`, `port_host_secret` (`epoch_ok` NULL today) | Wrapping each | `signer.key` |
-| B8 | Crypto port | `gz_node_crypto_t.verify`, `.point_ok`, `.sign`, `.forget` = `port_verify`, `port_point_ok`, `port_sign`, `port_forget` | Wrapping each | `signer.crypto`, `signer.verify` (per step) |
+| B8 | Crypto port | `gz_node_crypto_t.verify`, `.point_ok`, `.sign`, `.sign_env`, `.forget` = `port_verify`, `port_point_ok`, `port_sign`, `port_sign_env` (a member's ready through the round signer, main's #329; the same `signer.crypto` `op=sign` entry as `port_sign`), `port_forget` | Wrapping each | `signer.crypto`, `signer.verify` (per step) |
 | B9 | Tree crypto | `gz_tree_crypto_t.point_valid`, `.verify`, `.agg_tweak` (the program's provider, `cfg.tree_crypto`) | Wrapping the provider | `signer.tree` (per step) |
 | B10 | Tree import | `cfg.tree_import` = `port_tree_import` | Wrapping it | `signer.tree_import` |
 | B11 | Wallet port | `gz_wallet_port_t.plan`, `.sign_plan`, `.adopt`, `.release`, `.spend_back`, `.can_plan`, `.note_tx`, `.adopt_plan`, `.forget` (`program/wport.c`, `gzp_wport_*`; under `gzp_fault_port` in test builds) | A tracing `gz_wallet_port_t` around the program's | `wallet.call` |
