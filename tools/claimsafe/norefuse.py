@@ -37,6 +37,11 @@ Prints:
      3 or 4): the exposure of a coinless payment at Q over max(T, 30)-day windows, the rule's
      misses (lookback max(90 days, T)), the share of days p_min > 50,000, and what Q changes now:
      the band under D-norefuse-14 (b), P_prot at k = 1, the coin reserve, the calm-day figure;
+     (round 4) then, at Q = 50,000 and margin 2, the A1b split: the share of market-term days
+     (p_min above 50,000 on the day a payment arrives) and the share of windows in which a
+     50,000-sat payment is at stake under D-norefuse-14 (a), on calm days, on market-term days
+     and on all days (on calm days (a) and (b) accept the same payments; on market-term days (b)
+     fails it back unless lifted);
   8. (round 2) D-norefuse-14 (b): who is refused, per floor: the payments refused whatever the
      balance (below P_prot at k = 1), and the balance that lifts the band's lowest payment at
      each backing share.
@@ -271,6 +276,7 @@ def a1b(v):
     print('T\tQ\tm\texposure of a Q payment\tmissed windows\tdays p_min > 50,000\t'
           'band under (b)\tP_prot k=1\tcoin reserve\tcalm figure under (a)')
     m = slide_min(v, D // 2)
+    split = []
     for T in A1B_T:
         H, look = max(T, 30) * 144, max(90, T) * 144
         mxH = slide_max(m, H)
@@ -287,6 +293,21 @@ def a1b(v):
             pp = 'none below Q' if pp is None else f'{pp:,}'
             res = -(-BACKED_VB * (Q - 330) // RUNG_VB) - (HTLC_MIN - 330)
             print(f'{T}\t{Q:,}\t{mg}\t{expo:.2%}\t{miss:.2%}\t{above:.1%}\t{band}\t{pp}\t{res:,}\t{Q - 1:,}')
+        split.append((T, rows))
+    # round 4: D-norefuse-14 (a) against (b) with the 50,000 row, split by the day the payment
+    # arrives. A market-term day is one on which p_min = max(50,000, 330 + 304 L_past) is above
+    # 50,000, so (b) fails back a 50,000-sat payment unless backing lifts it; (a) accepts it, and it
+    # is at stake if the window's stretch is above its top rate. On calm days (a) and (b) accept
+    # the same payments. Population: the rows above (lookback max(90 days, T)), so the 'all' column
+    # is slightly above the exposure column, which counts every window from the start.
+    print('A1b split, Q = 50,000, m = 2: a 50,000-sat payment at stake under (a), by the day it arrives')
+    print('T\tmarket-term days\tat stake: calm days\tmarket-term days\tall days')
+    for T, rows in split:
+        t50 = (B_CAP - 330) / 152
+        mkt = [(Lp, Lw) for Lp, Lw in rows if 330 + 304 * Lp > B_CAP]
+        calm = [(Lp, Lw) for Lp, Lw in rows if 330 + 304 * Lp <= B_CAP]
+        f = lambda xs: sum(1 for _, Lw in xs if t50 < Lw) / len(xs) if xs else 0
+        print(f'{T}\t{len(mkt) / len(rows):.1%}\t{f(calm):.2%}\t{f(mkt):.2%}\t{f(rows):.2%}')
 
 def band():
     # D-norefuse-14 (b): a payment from B_CAP up to the floor is released only if lifted
