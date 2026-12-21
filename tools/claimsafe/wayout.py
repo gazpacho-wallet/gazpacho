@@ -16,7 +16,8 @@ Top rate of the claim, by fee source:
 Prints, per period and D: the share of lives in which a payment of each size could be waited out,
 for X = 0, 10,000, 50,000, and X = k * p for k = 1, 2, 4 (round 1: the backing capped relative to
 the payment); the hooked top rung's worst case (p - 570) / 165; and, per k, the smallest payment
-whose backed exposure is at most #310's coinless exposure at 50,000 sat.
+whose backed exposure, with X = min(k * p, X_abs) and X_abs = 50,000 (round 2: the absolute cap
+of 4.3 applied), is at most #310's coinless exposure at 50,000 sat.
 Also the floor 330 + 152 * L for today's level (the last 90 days) and the worst life.
 Usage: wayout.py <fee-rates.json> <start_ts or -> [label]"""
 import os, sys
@@ -49,6 +50,7 @@ PAY = (2_000, 5_000, 10_000, 20_000, 50_000, 100_000, 200_000)
 BACK = (('coinless', lambda p: 0), ('X=10k', lambda p: 10_000), ('X=50k', lambda p: 50_000),
         ('X=p', lambda p: p), ('X=2p', lambda p: 2 * p), ('X=4p', lambda p: 4 * p))
 KS = (1, 2, 4)
+X_ABS = 50_000  # the absolute backing cap proposed in CLAIM-WAYOUT.md 4.3 (D-wayout-13)
 
 def top_hooked(p):
     # round 1: the worst case of the top-rung hook, if the hooked twin is what sits in mempools
@@ -64,10 +66,11 @@ def backed_rungs(p, k):
     lo, hi = (p - 330) / 152, ((1 + k) * p - 330) / 210
     return 0 if hi <= lo else math.ceil(math.log(hi / lo, 1.5))
 
-def p_equiv(Ls, k, ref):
-    # the smallest payment (1,000-sat grid) whose exposure with X = k * p is at most ref
+def p_equiv(Ls, k, ref, xabs=X_ABS):
+    # the smallest payment (1,000-sat grid) whose exposure with X = min(k * p, xabs) is at most
+    # ref (round 2: the absolute cap applied; uncapped, k = 4 understated P(4))
     for p in range(1_000, 200_001, 1_000):
-        if share(Ls, lambda L: top(p, k * p) < L) <= ref:
+        if share(Ls, lambda L: top(p, min(k * p, xabs)) < L) <= ref:
             return p
     return None
 
@@ -89,8 +92,12 @@ if __name__ == '__main__':
         # the per-member floor: the payment with backing k*p exposed no more than #310 accepts
         # for a coinless payment at its 50,000-sat term
         ref = share(Ls, lambda L: top(50_000, 0) < L)
-        print(f'p_equiv (exposure <= coinless 50,000 = {ref:.1%}): ' +
+        print(f'p_equiv, X = min(k*p, {X_ABS:,}) (exposure <= coinless 50,000 = {ref:.1%}): ' +
               ', '.join(f'k={k}: {p_equiv(Ls, k, ref)}' for k in KS))
+        # the check: each P(k)'s capped exposure, against the reference
+        print('  exposure at P(k): ' + ', '.join(
+            f'k={k}: {share(Ls, lambda L, p=p_equiv(Ls, k, ref): top(p, min(k * p, X_ABS)) < L):.2%}'
+            for k in KS))
     # today's level: the last 90 days (12,960 blocks), H = 72 and 144
     for D in (144, 288):
         m = slide_min(v[-12960:], D // 2)
