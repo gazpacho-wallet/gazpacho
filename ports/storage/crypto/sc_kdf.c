@@ -66,9 +66,21 @@ static int recv_all(int fd, void *p, size_t n)
 }
 
 /* ---- the parent's deadline (review A, L3) ------------------------------------ */
+#ifdef GZ_SC_TEST_ENTRY
+static int64_t (*test_clock)(void);
+void gz_sc_test_set_kdf_clock(int64_t (*now)(void))
+{
+    test_clock = now;
+}
+#endif
+
 static int64_t now_ms(void)
 {
     struct timespec ts;
+#ifdef GZ_SC_TEST_ENTRY
+    if (test_clock)
+        return test_clock();
+#endif
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }

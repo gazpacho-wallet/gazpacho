@@ -282,6 +282,9 @@ static void anchor_refusals(void)
     rm_dir(d);
 }
 
+/* A clock held still, for the KDF helper's deadline. */
+static int64_t still_clock(void) { return 0; }
+
 /* The KDF helper's deadline (review A, L3, probe P5): a helper that never
  * answers, or answers and never exits, is killed and reported as "could not
  * be checked", within the deadline. */
@@ -501,7 +504,13 @@ static void flow(void)
     uint8_t salt[16] = {0}, pk[32];
     gz_sc_kdf_params_t real = {1, 3, 65536, 1};
     int locked = -1;
+    /* Its answer at the real 64 MiB x 3, not its pace: on the deadline's clock
+     * held still, a loaded sanitizer runner's slow derivation is not cut off
+     * at the deadline and read as "could not be checked" (helper_deadline
+     * checks the deadline itself). */
+    gz_sc_test_set_kdf_clock(still_clock);
     CHECK_ERR(gz_sc_kdf_helper((void *)GZ_SC_HELPER, PWB(PW), salt, &real, pk, &locked), GZ_SC_OK);
+    gz_sc_test_set_kdf_clock(NULL);
     CHECK(locked == 0 || locked == 1);
     uint8_t pk_in[32];
     CHECK_ERR(gz_sc_test_kdf_inprocess(NULL, PWB(PW), salt, &real, pk_in, NULL), GZ_SC_OK);

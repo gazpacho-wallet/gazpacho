@@ -25,6 +25,10 @@ void gz_sc_test_set_phys(uint64_t bytes);
 /* The KDF helper's deadline in milliseconds instead of the one computed from
  * the parameters (0: that one again). */
 void gz_sc_test_set_helper_timeout(int64_t ms);
+/* The clock the KDF helper's deadline is kept on, in ms, injected (NULL: the
+ * monotonic clock again). A clock held still never reaches the deadline, so
+ * a check of the helper's answer does not depend on a loaded machine's pace. */
+void gz_sc_test_set_kdf_clock(int64_t (*now)(void));
 /* Argon2id in this process: tests only (8.3 forbids it in the program). */
 gz_sc_err_t gz_sc_test_kdf_inprocess(void *ctx, const uint8_t *pw, size_t pw_len, const uint8_t salt[16],
                                      const gz_sc_kdf_params_t *params, uint8_t pk[32], int *mem_locked);
