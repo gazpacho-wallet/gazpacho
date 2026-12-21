@@ -839,6 +839,7 @@ Each piece is one commit in one PR, as the stack rule says. Every test asserts a
   - Tests first: invoice vectors for `c` = 52 and the hint 342 at the 9.6 constants (fail today: PM-2 adds M); a host forwarding check refusing a member-bound HTLC whose delta is below the hint.
   - A routing check on regtest or testnet (revcsa RC3-L2): an LDK payer (cap 1,008) reaches a member through the host over 4 Eclair-style hops of 144, and fails at 5; LND, Core Lightning and Eclair payers at their defaults; and a Phoenix-style trampoline payer, whose budget is not yet known.
 - **I-2.** L8 at commit and at the final hop (PM-14 step 6) gates only the own route.
+  - Built (claim safety part 2, 2026-12-21; `payment.md` section 0): the floor L8a = the tree window, L8b the own route, and `c` with `M_host` (9.6's (b), not (b′): `payment.md` D-claim2-1, since under (b′) the host's PM-13 date falls one block after the offer). No refusal added; `C_EXT_MAX` unchanged (D-claim2-2).
   - Tests first (simulator): a payment below p_min with h between `c` and L8's window is accepted, has no own route, is held (CS-23b), and counts in `UNPROTECTED_MAX` (fails today: refused); the same payment at or above p_min is accepted and protected by the ladder.
 
 ## 10. Prior art

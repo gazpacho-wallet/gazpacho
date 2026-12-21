@@ -99,13 +99,15 @@ static uint16_t checks(gz_pay_t *p, const gz_pay_in_t *r, const gz_pay_fwd_t *se
      * depth and the larger of M and M_host (PM-OP-5, fail closed), plus D
      * of the payee's channel (CE-1: the host's HTLC-timeout toward the
      * member waits D blocks after its commitment); the outgoing expiry at
-     * the payee's L8 */
+     * exit.md H18, the host's own delta toward the payee at M_host, so its
+     * date for ch_out (PM-13) has not passed; above the payee's L8a floor
+     * (I-2: no longer the payee's M, which only its own route needs) */
     if (hop->cltv > r->cltv) return GZ_PAY_F_INCORRECT_CLTV_EXPIRY;
     if (GZ_PAY_RULE(GZ_PAY_RULE_IN_DELTA)) {
         uint32_t need = gz_pay_in_delta_member(ci->n, ci->A, ci->B, pay_m_in(ci), co->e->cfg.base.claim_delay);
         if (need == 0 || (uint64_t)r->cltv - hop->cltv < need) return GZ_PAY_F_INCORRECT_CLTV_EXPIRY;
     }
-    if ((uint64_t)hop->cltv < (uint64_t)p->tip + gz_pay_final_delta(co->n, co->A, co->B, co->M))
+    if ((uint64_t)hop->cltv < (uint64_t)p->tip + gz_pay_final_delta(co->n, co->A, co->B, co->M_host))
         return GZ_PAY_F_EXPIRY_TOO_SOON;
     return 0;
 }

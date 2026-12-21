@@ -104,6 +104,10 @@ target_link_libraries(test_payment_lock_off15 PRIVATE gazpacho_lock)
 # host test key (signer/tests). Each rule-off build runs with the fake's guard
 # off and asserts the loss
 gz_pay_test(test_payment_extpay test_payment_extpay.c 30 31 32)
+# HH-16, external payer timing (THREAT-MODEL-2 5.2): the engine half, with I-2
+# (claim safety part 2): a hostile host or a late public payer, every outcome to the msat
+add_test(NAME hostile_hh16_external_timing COMMAND test_payment_extpay hh16)
+set_tests_properties(hostile_hh16_external_timing PROPERTIES LABELS hostile)
 foreach(t test_payment_extpay test_payment_extpay_off30 test_payment_extpay_off31 test_payment_extpay_off32)
   target_link_libraries(${t} PRIVATE gazpacho_payment_fake_node gazpacho_signer_exit_test_keys)
 endforeach()

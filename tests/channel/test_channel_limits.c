@@ -283,6 +283,65 @@ static void expiry(void)
     sim_free(&S);
 }
 
+/* ---- I-2 (CLAIM-SAFETY 9.6 (b′), 9.7): L8a, the acceptance floor, is
+ * what commit and release ask; L8b, the own route's window, gates no
+ * payment. Floor 30, own route 40, tip 600 (rule 18, EXPIRY) ---- */
+static void i2_floor(void)
+{
+    gz_che_config_t cfg;
+    gz_che_t *e = calloc(1, sizeof *e);
+    uint64_t id, why;
+    uint8_t pre[32], hs[32];
+    int r;
+    start(0, 0);
+    S.member.cfg.accept_delta = 30;
+    S.member.e->cfg.accept_delta = 30;
+    /* a floor above the own route's window is refused at init (fail closed) */
+    cfg = S.member.cfg;
+    cfg.accept_delta = cfg.min_expiry_delta + 1u;
+    CHECK(e && gz_che_init(e, &cfg) == GZ_CHE_E_ARG);   /* Kills ch-i2-init. */
+    cfg.accept_delta = cfg.min_expiry_delta;
+    CHECK(e && gz_che_init(e, &cfg) == GZ_CHE_OK);
+    free(e);
+    /* at the floor, 10 blocks inside the own route's window: committed,
+     * released, credited to the satoshi (failed back before I-2) */
+    CHECK(offer(7000, 630, &id) == 0 && has_payment(&S.member.e->p.own_state, 7000));
+    CHECK(!gz_che_must_fail_back(S.member.e, id));
+    hash_of(pre, hs, seq);
+    env()->copy_through = S.member.e->p.other_revoked;
+    CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_OK);   /* Kills ch-i2-floor. */
+    CHECK(sim_sync(&S) == 0);
+    CHECK(S.member.e->p.own_state.member_balance == 7000 && S.member.e->p.own_state.n_htlcs == 0);
+    /* one block under the floor: committed as BOLT 2 requires, failed back,
+     * nothing credited */
+    why = offer(7000, 629, &id);
+    CHECK(why == 0 && gz_che_must_fail_back(S.member.e, id));
+    hash_of(pre, hs, seq);
+    env()->copy_through = S.member.e->p.other_revoked;
+    r = sim_call_fulfill(&S, &S.member, id, pre);
+    CHECK(r == GZ_CHE_E_REFUSED && S.member.sent[S.member.n_sent - 1].type != GZ_CHE_MSG_FULFILL);
+    CHECK(sim_call_fail(&S, &S.member, id) == GZ_CHE_OK);
+    CHECK(sim_sync(&S) == 0);
+    CHECK(S.member.e->p.own_state.member_balance == 7000 && S.member.e->p.own_state.n_htlcs == 0);
+    /* committed at the floor, released only after two blocks: at release the
+     * floor is asked again (PM-16), so it is failed back */
+    CHECK(offer(7000, 631, &id) == 0 && !gz_che_must_fail_back(S.member.e, id));
+    env()->tip = 602;
+    hash_of(pre, hs, seq);
+    env()->copy_through = S.member.e->p.other_revoked;
+    CHECK(sim_call_fulfill(&S, &S.member, id, pre) == GZ_CHE_E_REFUSED && gz_che_must_fail_back(S.member.e, id));
+    CHECK(sim_call_fail(&S, &S.member, id) == GZ_CHE_OK);
+    CHECK(sim_sync(&S) == 0);
+    CHECK(S.member.e->p.own_state.member_balance == 7000);
+    /* no floor set (0): the own route's window is the floor, as before I-2 */
+    S.member.e->cfg.accept_delta = 0;
+    CHECK(offer(7000, 602 + 39, &id) == 0 && gz_che_must_fail_back(S.member.e, id));   /* Kills ch-i2-fallback. */
+    CHECK(sim_call_fail(&S, &S.member, id) == GZ_CHE_OK);
+    CHECK(sim_sync(&S) == 0);
+    CHECK(S.member.e->p.own_state.member_balance == 7000 && S.member.e->p.own_state.n_htlcs == 0);
+    sim_free(&S);
+}
+
 /* ---- qr197 M1: until the wallet sets the chain environment the member
  * takes no payment in and releases none, and zero settings for L8 are
  * refused (rule 18, EXPIRY) ---- */
@@ -356,6 +415,9 @@ static void standin(void)
     CHECK(gz_ch_final_delta(2, 6, 3, 14) == 52);   /* pay-api's fixed n = 5: the depth-2 value */
     CHECK(gz_ch_final_delta(3, 6, 3, 14) == 58);   /* a depth-3 member's own requirement */
     CHECK(GZ_NODE_EXIT_MAX_DEPTH == 8u && delta == 88);
+    /* I-2's floor, the same without M: 74 at depth 8, never above the delta */
+    CHECK(gz_ch_standin_accept_delta(GZ_NODE_EXIT_MAX_DEPTH) == 74u && gz_ch_accept_delta(2, 6, 3) == 38u);
+    for (d = 0; d <= GZ_NODE_EXIT_MAX_DEPTH; d++) CHECK(gz_ch_accept_delta(d, 6, 3) + 14u == gz_ch_final_delta(d, 6, 3, 14));
     for (d = 0; d <= GZ_NODE_EXIT_MAX_DEPTH; d++) CHECK(delta >= gz_ch_final_delta(d, 6, 3, 14));
     /* in the engine, at tip 600: a payment that meets the depth-3 requirement but
      * not the stand-in delta is failed back; at the stand-in delta it is kept */
@@ -484,9 +546,11 @@ int main(void)
     expiry();
     no_env();
     standin();
+    i2_floor();
     sim_ch_8();
     sim_ch_18();
 #else
+    (void)i2_floor;
     switch (GZ_CH_RULE_OFF) {
     case GZ_CH_RULE_CAPS: caps(); break;
     case GZ_CH_RULE_BUDGET: budget(); break;

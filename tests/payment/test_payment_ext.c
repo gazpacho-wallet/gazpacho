@@ -670,9 +670,10 @@ static void quote_expiry_bound_d273_2(void)
 static void sim_w15_depths(void)
 {
     static const struct { uint32_t d, c_m, d_in, d_pay, h_in; } t[] = {
-        {1, 52, 46, 70, TIP + 208u + 46u + 3u},
-        {2, 58, 52, 76, TIP + 263u},
-        {3, 64, 58, 82, TIP + 208u + 58u + 3u},
+        /* c_m since I-2 (PM-2): (n + 1)·A + (B − 1) + M_host + FINAL_SLACK */
+        {1, 46, 46, 70, TIP + 208u + 46u + 3u},
+        {2, 52, 52, 76, TIP + 263u},
+        {3, 58, 58, 82, TIP + 208u + 58u + 3u},
     };
     size_t i;
     for (i = 0; i < sizeof t / sizeof t[0]; i++) {
@@ -683,7 +684,7 @@ static void sim_w15_depths(void)
         gz_pw_add_t add;
         ledger_t L;
         uint32_t limit;
-        CHECK(gz_pay_invoice_c(c.n, c.A, c.B, c.M) == t[i].c_m);
+        CHECK(gz_pay_invoice_c(c.n, c.A, c.B, c.M_host) == t[i].c_m);
         CHECK(gz_pay_in_delta(c.n, c.A, c.B, c.M_host) == t[i].d_in);
         CHECK(gz_pw_pay_delta(c.n, c.A, c.B, c.M_host, K_OUT) == t[i].d_pay);
         CHECK(gz_pw_quote_check(ctx, &c, chan_id, &inv, &iss.q, 500000, 100000000, 0, TIP, NOW, &p) == GZ_PAY_WHY_NONE);

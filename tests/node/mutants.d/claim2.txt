@@ -1,0 +1,13 @@
+# Claim safety, part 2, I-2 (CLAIM-SAFETY.md 9.6, 9.7; payment.md section 0; job claim2): c without the member's
+# M_spike, L8 split into the floor L8a and the own route L8b. Killed by the payment and channel tests
+# tools/mutate-node.py runs.
+pay-i2-c	core/payment/pay_engine.c	    return gz_pay_final_delta(n, A, B, M_host) + A;   /* FINAL_SLACK = A (PM-D9); M_host, not M (I-2) */	    return gz_pay_final_delta(n, A, B, M_host + 6u) + A;   /* FINAL_SLACK = A (PM-D9); M_host, not M (I-2) */
+pay-i2-floor	core/payment/pay_payee.c	        (uint64_t)r->cltv < (uint64_t)p->tip + gz_pay_accept_delta(c->n, c->A, c->B))	        (uint64_t)r->cltv < (uint64_t)p->tip + gz_pay_final_delta(c->n, c->A, c->B, c->M))
+pay-i2-fwd	core/payment/pay_forward.c	gz_pay_final_delta(co->n, co->A, co->B, co->M_host))	gz_pay_final_delta(co->n, co->A, co->B, co->M))
+ch-i2-floor	core/channel/chan_engine.c	(uint64_t)e->env.tip + accept_delta(e);	(uint64_t)e->env.tip + e->cfg.min_expiry_delta;
+ch-i2-init	core/channel/chan_engine.c	 || cfg->accept_delta > cfg->min_expiry_delta))	))
+ch-i2-fallback	core/channel/chan_engine.c	    return e->cfg.accept_delta ? e->cfg.accept_delta : e->cfg.min_expiry_delta;	    return e->cfg.accept_delta;
+node-i2-standin	core/node/chanpart.c	        cfg->accept_delta = gz_ch_standin_accept_delta(GZ_NODE_EXIT_MAX_DEPTH);   /* L8a (I-2) */	        cfg->accept_delta = 0;   /* L8a (I-2) */
+# equivalent node-i2-standin: at the stand-in constants (depth 8, M 14, M_host 8) the invoice's c (88) plus PAY_PAD
+# reaches L8b (88) itself, so with no floor set (L8b in its place) every payment the program makes still passes; the
+# floor's own effect is killed in the engine by ch-i2-floor and ch-i2-fallback

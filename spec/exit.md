@@ -1805,10 +1805,10 @@ Each path: **status** (S specified, G specified with gaps, N not yet specified),
 ### 7.6 Payments in flight
 
 **P-1. Payments in flight when a channel goes on chain.** G · both · Slice 2, acceptance and on chain (retagged SL2-A5e, 2026-12-08: decision S2-D3, register row 206, moves the on-chain claims from Slice 3 into Slice 2, pieces SL2-D1 to SL2-D3)
-1. Before: an incoming payment is accepted only under 4.4's rule (at least 52 blocks in T1 at d = 2; invoices add the payee's `FINAL_SLACK`, `payment.md` PM-2); the host offers none after `host_stop_credit` (design 2); INTERIM, the member accepts none after `payments_stop_at`.
+1. Before: an incoming payment is accepted only under `channel.md` L8a, the tree path's nSequence total (at least 38 blocks in T1 at d = 2; since I-2, 2026-12-21, no longer 4.4's 52, which is L8b, the member's own route; invoices carry `(n + 1)·A + (B − 1) + M_host + FINAL_SLACK`, `payment.md` PM-2); the host offers none after `host_stop_credit` (design 2); INTERIM, the member accepts none after `payments_stop_at`.
 2. A channel goes on chain (the member's exit, the host's forced exit, a breach).
 3. Incoming payments not yet fulfilled: left; the host takes them back after expiry (never owed).
-4. Incoming payments whose secret the member released: claimed on chain before h; if the host has not removed one by `go_on_chain_by(h)`, that alone starts U-1. The member pays the claim's fee (CH-6), from the sources of 5.1 in their order: the anchor-only children, then its wallet coins in row 186's order, one coin per concurrent child (SL2-A5e).
+4. Incoming payments whose secret the member released: claimed on chain before h; if the host has not removed one by `go_on_chain_by(h)`, that alone starts U-1. Since I-2 (2026-12-21) this holds only for a payment whose own route (`channel.md` L8b) was open; one taken without it waits for the host to go first (CLAIM-SAFETY 1.4, 1.5; the hold is CE-3, not built; the program wires neither start yet, `payment.md` D-claim2-3, D-claim2-5). The member pays the claim's fee (CH-6), from the sources of 5.1 in their order: the anchor-only children, then its wallet coins in row 186's order, one coin per concurrent child (SL2-A5e).
 5. Outgoing payments: reclaimed after expiry; no deadline for the member.
 6. Design 2: if no commitment is on chain at E, the channel payout pays the member the whole output: payments in flight are resolved in the member's favour.
 - Host side (H18): its expiry delta toward a member covers that member's whole path.

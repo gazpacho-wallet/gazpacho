@@ -16,7 +16,8 @@ journal.
      back), with a restart in the middle: after the fifth the host is killed
      (SIGKILL) and started again, and m2 is stopped and started again.
   3. A failed payment (SL2-E4 --test-final-cltv-short, R2-3): m1 pays m2
-     with the final expiry one block short of L8; it is failed back
+     with the final expiry one block short of the least the path takes
+     (L8 before claim safety I-2, the host's H18 since); it is failed back
      (by the host, expiry_too_soon: D-sl2e45-2) and nothing moves on any
      end. m1 started again with the switch at 0 (the
      expiry exactly at L8): the same amount is paid.

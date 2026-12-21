@@ -580,10 +580,18 @@ uint32_t gz_pay_attention(const gz_pay_t *p);
 
 /* ---- formulas (exit.md 4.4; payment.md 2, 3, 5) ---- */
 
-/* L8: (n + 1)·A + (B − 1) + M */
+/* L8b, the member's own route: (n + 1)·A + (B − 1) + M */
 uint32_t gz_pay_final_delta(uint32_t n, uint32_t A, uint32_t B, uint32_t M);
-/* PM-2: c = L8's delta + FINAL_SLACK (= A) */
-uint32_t gz_pay_invoice_c(uint32_t n, uint32_t A, uint32_t B, uint32_t M);
+/* L8a, the acceptance floor (I-2, CLAIM-SAFETY 9.6 (b′)): the tree path's
+ * nSequence total, (n + 1)·A + (B − 1), the final delta without M */
+uint32_t gz_pay_accept_delta(uint32_t n, uint32_t A, uint32_t B);
+/* PM-2 (I-2, CLAIM-SAFETY 9.6 (b)): c = (n + 1)·A + (B − 1) + M_host +
+ * FINAL_SLACK (= A). The member's M_spike is left out: it covers only the
+ * member's own route, which a payment needs no longer (the host goes first).
+ * M_host (= M_safe + M_lag) stays: it keeps the host's own date toward the
+ * member, go_on_chain_by(h_out) at M_host (PM-13), FINAL_SLACK + PAY_PAD
+ * blocks after the offer (D-claim2-1) */
+uint32_t gz_pay_invoice_c(uint32_t n, uint32_t A, uint32_t B, uint32_t M_host);
 /* PM-10 step 7: the host's incoming delta, (n(payer) + 2)·A + (B − 1) + M_host */
 uint32_t gz_pay_in_delta(uint32_t n_payer, uint32_t A, uint32_t B, uint32_t M_host);
 /* PM-7: the floor of fwd_delta, (D_max + 5)·A + (B − 1) + M_host + D, D

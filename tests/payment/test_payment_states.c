@@ -158,8 +158,8 @@ static void payer_states(void)
     o = sp_payment(&S, 1);
     CHECK(o != NULL);
     h_in = o ? o->h_in : 0;
-    CHECK(h_in == SP_TIP + 58u + GZ_PAY_PAD + gz_pay_in_delta(SP_N, SP_A_, SP_B_, SP_MH) + SP_D ||
-          h_in == SP_TIP + 58u + GZ_PAY_PAD + SP_FWD);
+    CHECK(h_in == SP_TIP + 52u + GZ_PAY_PAD + gz_pay_in_delta(SP_N, SP_A_, SP_B_, SP_MH) + SP_D ||
+          h_in == SP_TIP + 52u + GZ_PAY_PAD + SP_FWD);   /* c = 52 since I-2 */
     CHECK(sent(1, &v) == GZ_PAY_OK && v.state == GZ_PAY_ST_PENDING && v.back_by == h_in && !v.may_need_chain);
     CHECK(v.amount_msat == AMT * 1000u);
     /* done */
@@ -200,6 +200,10 @@ static void payee_states(void)
     uint32_t back_by;
     start_with_invoice(&inv);
     CHECK(received(inv.hash, &v) == GZ_PAY_E_STATE);   /* no payment of it yet */
+    /* a payer that writes 6 blocks more than the invoice's c (52 since I-2):
+     * h = tip + 58 + 3, 9 blocks inside the payee's own route (L8b, 52),
+     * whose dates the view shows */
+    inv.c = 58u;
     CHECK(sp_pay(&S, 1, &inv, 1000000, &why) == GZ_PAY_OK);
     /* pending: an incoming payment committed, not yet released */
     CHECK(sync_until(payee_has_in));
@@ -234,6 +238,21 @@ static void payee_states(void)
     CHECK(sp_sync(&S) == 0);
     CHECK(received(inv.hash, &v) == GZ_PAY_OK && v.state == GZ_PAY_ST_DONE && v.back_by == 0 && !v.may_need_chain);
     CHECK(sp_bal(&S.payee, 0) == AMT);
+    sp_free(&S);
+    /* I-2: paid at the invoice's own c (h = tip + 52 + 3 = 155), 3 blocks
+     * inside the own route: once released and before the host removes it,
+     * the view is stuck at once, go_on_chain_by(h) − A = 97 being past
+     * (D-claim2-5: kept, fail closed, until CE-3's hold shows it held); done
+     * once removed, credited */
+    start_with_invoice(&inv);
+    CHECK(inv.c == 52u && sp_pay(&S, 1, &inv, 1000000, &why) == GZ_PAY_OK);
+    CHECK(sync_until(payee_released));
+    CHECK(received(inv.hash, &v) == GZ_PAY_OK);
+#if GZ_PAY_RULE_OFF != 14
+    CHECK(v.state == GZ_PAY_ST_STUCK && v.back_by == SP_TIP + 3u && v.may_need_chain);
+#endif
+    CHECK(sp_sync(&S) == 0);
+    CHECK(received(inv.hash, &v) == GZ_PAY_OK && v.state == GZ_PAY_ST_DONE && sp_bal(&S.payee, 0) == AMT);
     sp_free(&S);
     /* failed: failed back (a wrong payment_secret), on record with the invoice */
     start_with_invoice(&inv);

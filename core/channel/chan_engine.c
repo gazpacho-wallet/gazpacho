@@ -377,11 +377,22 @@ static uint64_t unprotected(const gz_che_t *e)
     return sum;
 }
 
-/* L8: an incoming payment's expiry far enough, the tip before host_stop_credit. */
+/* L8a (I-2): the acceptance floor, the tree path's nSequence total
+ * (CLAIM-SAFETY 9.6 (b′)); min_expiry_delta when none is set. */
+static uint32_t accept_delta(const gz_che_t *e)
+{
+    return e->cfg.accept_delta ? e->cfg.accept_delta : e->cfg.min_expiry_delta;
+}
+
+/* L8 (L8a since I-2): an incoming payment's expiry at least the acceptance
+ * floor, the tip before host_stop_credit. Below the own route's window
+ * (min_expiry_delta, L8b) it is still taken: L8b gates only the member's own
+ * route (gz_chcl_released's go_on_chain_by), never the payment. Budget
+ * counting is L7's, unchanged (D-claim2-3). */
 static int expiry_ok(const gz_che_t *e, const gz_che_upd_t *u)
 {
     if (!GZ_CH_RULE(GZ_CH_RULE_EXPIRY)) return 1;
-    return e->env.tip < e->cfg.host_stop_credit && (uint64_t)u->cltv >= (uint64_t)e->env.tip + e->cfg.min_expiry_delta;
+    return e->env.tip < e->cfg.host_stop_credit && (uint64_t)u->cltv >= (uint64_t)e->env.tip + accept_delta(e);
 }
 
 /* Drop the updates the member refused once a commitment without them is
@@ -585,7 +596,7 @@ gz_che_err_t gz_che_init(gz_che_t *e, const gz_che_config_t *cfg)
         return GZ_CHE_E_ARG;
     /* L8's settings: zero would let every payment pass (qr197 M1) */
     if (cfg->role == GZ_CH_SIDE_MEMBER && GZ_CH_RULE(GZ_CH_RULE_EXPIRY) &&
-        (cfg->min_expiry_delta == 0 || cfg->host_stop_credit == 0))
+        (cfg->min_expiry_delta == 0 || cfg->host_stop_credit == 0 || cfg->accept_delta > cfg->min_expiry_delta))
         return GZ_CHE_E_ARG;
     memset(e, 0, sizeof *e);
     e->cfg = *cfg;

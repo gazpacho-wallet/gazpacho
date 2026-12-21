@@ -40,4 +40,17 @@ static inline uint32_t gz_ch_standin_delta(uint32_t max_depth)
     return gz_ch_final_delta(max_depth, GZ_CH_STANDIN_A, GZ_CH_STANDIN_B, GZ_CH_STANDIN_M);
 }
 
+/* L8a (I-2, CLAIM-SAFETY 9.6 (b′)): the acceptance floor, the tree path's
+ * nSequence total (n + 1)·A + (B − 1), n = d + 3: the final delta without M. */
+static inline uint32_t gz_ch_accept_delta(uint32_t depth, uint32_t A, uint32_t B)
+{
+    return (depth + 3u + 1u) * A + (B ? B - 1u : 0u);
+}
+
+/* The stand-in floor for a member at most `max_depth` deep. */
+static inline uint32_t gz_ch_standin_accept_delta(uint32_t max_depth)
+{
+    return gz_ch_accept_delta(max_depth, GZ_CH_STANDIN_A, GZ_CH_STANDIN_B);
+}
+
 #endif
