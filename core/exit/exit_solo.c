@@ -188,6 +188,28 @@ static int ours(const gz_xso_state_t *st, const uint8_t txid[32])
     return 0;
 }
 
+/* Fix round 2 (review A RM2, review B M-a): field 16 is kept in the order the
+ * servers last showed each own child, the least recently seen first. A known
+ * child reported by an answering server moves to the end: it is in a mempool
+ * now. A new child on a full list takes the place of the first one, the own
+ * child no server has reported for longest (a cheaper one replaced by a
+ * higher own child, or a same-fee one no mempool kept), so the list stays
+ * bounded and no child is ever refused for room. */
+static void own_touch(gz_xso_state_t *st, const uint8_t txid[32])
+{
+    uint32_t n = st->n_own < GZ_XSO_MAX_OWN ? st->n_own : GZ_XSO_MAX_OWN;
+    for (uint32_t i = 0; i < n; i++) {
+        if (memcmp(st->own[i], txid, 32) != 0) continue;
+        if (i + 1 < n) {
+            uint8_t t[32];
+            memcpy(t, st->own[i], 32);
+            memmove(st->own[i], st->own[i + 1], (size_t)(n - 1 - i) * 32u);
+            memcpy(st->own[n - 1], t, 32);
+        }
+        return;
+    }
+}
+
 /* A server's report of a conflict it can back with figures: a contest, a
  * package with a size and a fee no larger than all the money there is. */
 static int reports(const gz_xso_server_t *s)
@@ -360,6 +382,8 @@ int gz_xso_tip(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_stat
     if (!p || !lim || !st || !obs || !d || obs->n_servers > GZ_XSO_MAX_SERVERS) return GZ_XSO_ARGUMENT;
     memset(d, 0, sizeof *d);
     if (st->done) return GZ_XSO_OK;
+    for (uint8_t i = 0; i < obs->n_servers; i++)          /* own children seen in a mempool: kept longest */
+        if (obs->srv[i].answered && obs->srv[i].conflict != GZ_XSO_CONTEST_NONE) own_touch(st, obs->srv[i].txid);
     has_r = obs_estimate(obs, &r);
     d->estimate = has_r ? r : 0;
     o_r = has_r ? gz_xso_ordinary_fee(p, &st->po, r) : 0;
@@ -485,7 +509,6 @@ int gz_xso_tip(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_stat
     }
     base(d, st);
     if (st->live || !obs->can_sign || !has_r) { finish(d); return GZ_XSO_OK; }
-    if (st->n_own >= GZ_XSO_MAX_OWN) { finish(d); return GZ_XSO_OK; }   /* no child it could not remember */
 
     /* blocks since the last signing; a tip below it (a reorganisation) counts none (review A L2, B L1) */
     since = obs->tip >= st->sign_tip ? obs->tip - st->sign_tip : 0;
@@ -528,11 +551,15 @@ int gz_xso_child_signed(gz_xso_state_t *st, const uint8_t txid[32], uint64_t fee
 {
     if (!st || !txid) return 0;
     if (!ours(st, txid)) {
-        if (st->n_own >= GZ_XSO_MAX_OWN) return 0;             /* never a child it would forget */
+        if (st->n_own >= GZ_XSO_MAX_OWN) {                     /* full: the least recently seen goes */
+            memmove(st->own[0], st->own[1], (size_t)(GZ_XSO_MAX_OWN - 1) * 32u);
+            st->n_own = GZ_XSO_MAX_OWN - 1;
+        }
         memcpy(st->own[st->n_own], txid, 32);
         st->n_own++;
-        st->recorded = 1;
-    }
+    } else
+        own_touch(st, txid);                                    /* sent again: the newest */
+    st->recorded = 1;
     st->child_fee = fee;
     return 1;
 }
@@ -588,7 +615,6 @@ int gz_xso_confirm(const gz_xso_params_t *p, gz_xso_state_t *st, const gz_xso_ob
         if (pv->has_y) return GZ_XSO_MISMATCH;
         if (amount < 1 || amount > limit) return GZ_XSO_MISMATCH;
     }
-    if (st->n_own >= GZ_XSO_MAX_OWN) return GZ_XSO_NOT_POSSIBLE;
     held = st->h > st->child_fee ? st->h : st->child_fee;
     if (amount <= held) return GZ_XSO_BELOW_HELD;               /* never cheaper than what is signed */
     if (gz_fc_judge(gz_fc_package(st->po.fee, amount), gz_fc_cap(obs->fee_cap), 0, 0) != GZ_FC_WITHIN)

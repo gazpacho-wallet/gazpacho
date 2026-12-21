@@ -747,9 +747,7 @@ xso-end-one-clear ## exit_solo.c ## if (!c.have && clear_count(st, obs) >= hold_
 xso-clear-unanswered ## exit_solo.c ## if (!s->answered) continue;\n        if (s->conflict ## (void)0;\n        if (s->conflict
 xso-clear-reorg-wrap ## exit_solo.c ## gone = st->clear_set && obs->tip >= st->clear_since && ## gone = st->clear_set &&
 xso-cand-reset-at-once ## exit_solo.c ## if (!c.have && clear_count(st, obs) >= hold_need(p)) { ## if (!c.have) {
-xso-own-overflow ## exit_solo.c ## if (st->n_own >= GZ_XSO_MAX_OWN) return 0;             /* never a child it would forget */ ## if (st->n_own >= GZ_XSO_MAX_OWN) { st->child_fee = fee; return 0; }
 xso-own-dup ## exit_solo.c ## if (!ours(st, txid)) {\n        if (st->n_own ## if (1) {\n        if (st->n_own
-xso-tip-own-full ## exit_solo.c ## if (st->n_own >= GZ_XSO_MAX_OWN) { finish(d); return GZ_XSO_OK; } ## (void)0;
 xso-encode-own-dropped ## exit_solo.c ## if (st->n_own) {\n        uint32_t n ## if (0) {\n        uint32_t n
 xso-decode-own-ignored ## exit_solo.c ## if (!ours(st, own.data + 32u * i) && st->n_own < GZ_XSO_MAX_OWN) memcpy ## if (0) memcpy
 xso-decode-own-any-length ## exit_solo.c ## if (v.len == 0 || v.len % 32u != 0 || v.len / 32u > GZ_XSO_MAX_OWN) return 0; ## if (v.len / 32u > GZ_XSO_MAX_OWN) v.len = 0;
@@ -765,7 +763,6 @@ xso-confirm-amount-pv ## exit_solo.c ## if (!pv->has_y || pv->y != now.y) return
 xso-confirm-y-unbounded ## exit_solo.c ## if (now.y > limit) return GZ_XSO_NOT_POSSIBLE; ## if (now.y > pv->limit) return GZ_XSO_NOT_POSSIBLE;
 xso-confirm-free-pv-limit ## exit_solo.c ## if (amount < 1 || amount > limit) return GZ_XSO_MISMATCH; ## if (amount < 1 || amount > pv->limit) return GZ_XSO_MISMATCH;
 xso-confirm-free-pv-y ## exit_solo.c ## if (pv->has_y) return GZ_XSO_MISMATCH;\n        if (amount < 1 ## (void)0;\n        if (amount < 1
-xso-confirm-own-full ## exit_solo.c ## if (st->n_own >= GZ_XSO_MAX_OWN) return GZ_XSO_NOT_POSSIBLE; ## (void)0;
 xso-confirm-h-ignored ## exit_solo.c ## held = st->h > st->child_fee ? st->h : st->child_fee; ## held = st->child_fee;
 xso-confirm-below-held ## exit_solo.c ## if (amount <= held) return GZ_XSO_BELOW_HELD; ## if (amount < held) return GZ_XSO_BELOW_HELD;
 xso-confirm-cap-ignored ## exit_solo.c ## if (gz_fc_judge(gz_fc_package(st->po.fee, amount), gz_fc_cap(obs->fee_cap), 0, 0) != GZ_FC_WITHIN)\n        return GZ_XSO_OVER_CAP; ## (void)0;
@@ -773,3 +770,14 @@ xso-preview-cap-unsaid ## exit_solo.c ## pv->over_cap = gz_fc_judge(gz_fc_packag
 xso-raise-reorg-wrap ## exit_solo.c ## since = obs->tip >= st->sign_tip ? obs->tip - st->sign_tip : 0; ## since = obs->tip - st->sign_tip;
 xso-hold-start-unsaved ## exit_solo.c ## d->save = 1;                                        /* field 18 written ## (void)0;                                        /* field 18 written
 xso-hold-end-unsaved ## exit_solo.c ## st->live = 0;\n        d->save = 1;\n    } ## st->live = 0;\n    }
+# Fix round 2 of #350 (re-checks A and B): the four reviewer mutants that survived, then the
+# bounded own-child list (no refusal for room; the least recently seen dropped). Each names the test that kills it.
+xr2-clear-ours-not-clear ## exit_solo.c ## if (s->conflict == GZ_XSO_CONTEST_NONE || ours(st, s->txid)) n++; ## if (s->conflict == GZ_XSO_CONTEST_NONE) n++;
+xr2-confirm-y-at-limit ## exit_solo.c ## if (now.y > limit) return GZ_XSO_NOT_POSSIBLE; ## if (now.y >= limit) return GZ_XSO_NOT_POSSIBLE;
+rb-confirm-limit-plus1 ## exit_solo.c ## if (now.y > limit) return GZ_XSO_NOT_POSSIBLE; ## if (now.y > limit + 1) return GZ_XSO_NOT_POSSIBLE;
+rb-clear-own-not-clear ## exit_solo.c ## if (s->conflict == GZ_XSO_CONTEST_NONE || ours(st, s->txid)) n++; ## if (s->conflict == GZ_XSO_CONTEST_NONE || 0) n++;
+xso2-own-full-refuses ## exit_solo.c ## if (st->n_own >= GZ_XSO_MAX_OWN) {                     /* full: the least recently seen goes */ ## if (st->n_own >= GZ_XSO_MAX_OWN) return 0;\n        if (0) {
+xso2-own-evict-newest ## exit_solo.c ## memmove(st->own[0], st->own[1], (size_t)(GZ_XSO_MAX_OWN - 1) * 32u); ## (void)0;
+xso2-own-touch-never ## exit_solo.c ## if (obs->srv[i].answered && obs->srv[i].conflict != GZ_XSO_CONTEST_NONE) own_touch(st, obs->srv[i].txid); ## (void)i;
+xso2-touch-unordered ## exit_solo.c ## if (i + 1 < n) { ## if (0) {
+xso2-resend-unkept ## exit_solo.c ## own_touch(st, txid);                                    /* sent again: the newest */ ## (void)0;

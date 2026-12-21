@@ -190,11 +190,15 @@ int gz_xso_walk(const uint8_t *state, size_t n, size_t *at);
 /* ---- one payout's procedure ------------------------------------------------- */
 
 #define GZ_XSO_MAX_SERVERS 8
-/* The wallet's own children on one payout, every one remembered and saved in
- * payout_hold field 16 (fix round 1, reviews A M2 and B M2). A payout with
- * this many own children takes no new one: gz_xso_child_signed refuses it,
- * gz_xso_tip decides no new child and gz_xso_confirm answers NOT_POSSIBLE,
- * so the wallet never sends a child it would not recognise later. */
+/* The wallet's own children on one payout, remembered and saved in
+ * payout_hold field 16 (fix round 1, reviews A M2 and B M2), least recently
+ * seen first: a known child an answering server reports at a tip moves to the
+ * end (fix round 2, review A RM2, review B M-a). The list is bounded and never
+ * full for a new child: past this many, the new child takes the place of the
+ * own child no server has reported for longest (one replaced by a higher own
+ * child, or a same-fee one no mempool kept). No child, automatic or the
+ * person's, is ever refused for room, so gz_xso_preview and gz_xso_confirm
+ * always agree on it. */
 #define GZ_XSO_MAX_OWN 256
 
 #define GZ_XSO_CONTEST_NONE       0
@@ -325,11 +329,11 @@ int gz_xso_tip(const gz_xso_params_t *p, const gz_xso_limits_t *lim, gz_xso_stat
 
 /* The caller signed a child on this payout (the decision's, or the same fee
  * again with a fresh txid): its txid, remembered so that a server reporting
- * it is never taken for a conflict, and the fee it takes. 1: remembered (a
- * txid already known: 1, nothing added); payout_hold (field 16) must be saved
- * with it, in the child's exit_spend batch, before its first broadcast. 0:
- * refused (GZ_XSO_MAX_OWN children already, or a NULL): the caller must not
- * send that child. */
+ * it is never taken for a conflict, and the fee it takes. 1: remembered, as
+ * the newest (a txid already known: moved to the end, nothing added; a full
+ * list: the least recently seen own child dropped, see GZ_XSO_MAX_OWN);
+ * payout_hold (field 16) must be saved with it, in the child's exit_spend
+ * batch, before its first broadcast. 0: a NULL only. */
 int gz_xso_child_signed(gz_xso_state_t *st, const uint8_t txid[32], uint64_t fee);
 
 /* ---- the person's choice (local-api.md 16.3a) ------------------------------- */
@@ -360,8 +364,8 @@ int gz_xso_preview(const gz_xso_params_t *p, const gz_xso_state_t *st, const gz_
  * tip), NOT_HELD (no live conflict now), MISMATCH (the preview's Y is not the
  * live Y, or the amount is not the live Y; with no live Y, a preview that had
  * one, or an amount outside 1..limit), NOT_POSSIBLE (the live Y above the
- * core's own limit, floor(min(abs_max_share_bp, 25%) x output), or no room
- * for one more own child), BELOW_HELD (not above max(H, the child held)),
+ * core's own limit, floor(min(abs_max_share_bp, 25%) x output); never for
+ * room, fix round 2), BELOW_HELD (not above max(H, the child held)),
  * OVER_CAP (f_p + amount above the absolute fee cap), NO_SIGN (the wallet
  * cannot sign). Nothing changes on a refusal. */
 int gz_xso_confirm(const gz_xso_params_t *p, gz_xso_state_t *st, const gz_xso_obs_t *obs, const gz_xso_preview_t *pv,
