@@ -107,12 +107,14 @@ static struct {
     _Atomic int state;
 } W = {.mu = PTHREAD_MUTEX_INITIALIZER, .seg_fd = -1};
 
-int gzd_on(void) { return atomic_load_explicit(&R.on, memory_order_relaxed); }
+/* R.on's copy for gzd_on() (diag.h), on a line of its own; set with it. */
+_Alignas(64) _Atomic int gzd_live;
 uint64_t gzd_dropped(void) { return atomic_load(&R.dropped_total); }
 gzd_state_t gzd_state(void) { return (gzd_state_t)atomic_load(&W.state); }
 const uint8_t *gzd_run_id(void) { return R.run; }
 
 /* ---- making entries ------------------------------------------------------------ */
+#ifndef GZP_DIAG_OUT
 int gzd_begin(gzd_entry_t *e, gzd_type_t type, gzd_ref_t cause)
 {
     if (!atomic_load_explicit(&R.on, memory_order_acquire) || (unsigned)type >= GZD_T__COUNT)
@@ -125,6 +127,7 @@ int gzd_begin(gzd_entry_t *e, gzd_type_t type, gzd_ref_t cause)
     e->ids[0] = e->ids[1] = e->ids[2] = -1;
     return 1;
 }
+#endif
 
 void gzd_ids(gzd_entry_t *e, int64_t factory, int64_t lobby, int64_t channel)
 {
@@ -1207,6 +1210,7 @@ static void writer_fail(const char *what)
     if (atomic_exchange(&R.failed, 1))
         return;
     atomic_store(&R.on, 0);
+    atomic_store(&gzd_live, 0);
     atomic_store(&W.state, GZD_STATE_FAILED);
     gzp_log("diag writer_failed what=%s", what); /* one line; never retried (10.2) */
 }
@@ -1632,6 +1636,7 @@ int gzd_start(const gzd_config_t *cfg, gzd_previous_t *previous)
         return -1;
     W.running = 1;
     atomic_store(&R.on, 1);
+    atomic_store(&gzd_live, 1);
     return 0;
 }
 
@@ -1663,6 +1668,7 @@ void gzd_stop(void)
     if (!W.running)
         return;
     atomic_store(&R.on, 0);
+    atomic_store(&gzd_live, 0);
     pthread_mutex_lock(&W.mu);
     W.req_stop = 1;
     pthread_mutex_unlock(&W.mu);
@@ -1680,6 +1686,7 @@ void gzd_stop(void)
 #ifdef GZP_TEST_BUILD
 void gzd_test_stall(int on) { atomic_store(&W.stall, on); }
 void gzd_test_fail_writes(int on) { atomic_store(&W.fail_writes, on); }
+uint64_t gzd_test_made(void) { return atomic_load_explicit(&R.enq, memory_order_relaxed) & POS_MASK; }
 void gzd_test_flush(void)
 {
     if (!W.running)

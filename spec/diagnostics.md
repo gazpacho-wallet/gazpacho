@@ -2,6 +2,8 @@
 
 Specification draft 4, 2026-12-08 (fix round 3). **Status: draft 1 was reviewed twice, both NACK (rev183a, rev183b); drafts 2 and 3 answered rounds 1 and 2; round 3 of both reviews confirmed those fixes and found one Medium, the same in both (the journal library's untraced default table on the restore path); draft 4 answers it ("Changes in draft 4"). Draft 4 is not itself reviewed.** Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers. The owner approved this plan on 2026-12-08; it is privacy-relevant, so **two independent reviews come before any code** (phase 2 builds it, section 15).
 
+**Changes, 2026-12-20 (owner).** The trace's cost: 10.4's two rules (OFF costs nothing, against a compiled-out build; on measured on end-to-end work) replace the 5 % per-step budget; DG-T6 becomes DG-T6a and DG-T6b (16); D-208-13 is decided.
+
 **A dated addition under the proto-spec freeze.** `spec/` is kept as the proto specs while a new set is written (owner, 2026-12-07); edits follow D2B-19's recommendation (`docs/design-2026-12/DESIGN-2-BUILD.md`): `spec/` governs today's code, and each edit is carried into the new set. This document and its companions (`local-api.md` 20.5, `storage-encryption.md` "Changes, 2026-12-08") are such an addition, dated 2026-12-08.
 
 **Not part of the shared protocol.** Nothing here changes a message, a number or a byte on the wire. The trace is Gazpacho's local record, like the journal.
@@ -58,7 +60,7 @@ Every finding of `rev183a` (A) and `rev183b` (B), and where it is answered.
 | B-M8 (redaction reversible) | Redacted exports drop sizes, fees and rates, bucket amounts, make heights and times relative; the remaining linkability is said on the screen and in section 13; DG-D6 is in the LAUNCH NOTE | 12.2, 13 |
 | B-M9 (`--test-secrets-out` on signet) | Test build only, **regtest only**, refused before anything is derived on any other network; release break-check and a signet refusal test (DG-T18) | 8.3 |
 | B-M10 (export staging, unbounded exports) | Exports are built in memory only, bounded, one in progress and one ready per session; never staged on disk (DG-T19) | 12.4 |
-| A-L1 | "Never waits on, and never orders before" the journal; DG-T6 also measures `journal.batch.sync_us` | 10.2, 16 |
+| A-L1 | "Never waits on, and never orders before" the journal; DG-T6a checks the journal's sync time with the mode OFF against the trace compiled out, DG-T6b records `journal.batch.sync_us` with the mode on | 10.2, 16 |
 | A-L2 | `record_types` cite `journal.md` 9; `journal.batch` carries the runner's batch id | 5.4 |
 | B-L1 | Entries are served redacted by default; full detail needs a fresh sign-in | 11.2; `local-api.md` 20.5 |
 | B-L2 | The stored mode fails toward off; the highest `diag.gzk` counter is kept in the KB store record; DG-D8's rule is in one place (3.1) | 3.1, 9.4 |
@@ -610,12 +612,21 @@ Before an entry is shown, served or exported, the reader checks it against the s
 
 - **Ring full**: the record is dropped and counted; the writer later writes `diag.dropped` (count, first and last `seq`).
 - **Writer failure** (write or sync error, full disk, random source failure, sealing error): tracing stops for the run, one log line, `state = failed` in status, banner says so; never retried in a loop; never a storage failure of the wallet.
-- **The journal** (A-L1): the writer **never waits on, and never orders before**, the journal; the two share a disk, so the trace's syncs can lengthen the journal's at the device. DG-T6 measures `journal.batch.sync_us` with the mode on and off, within the same 5 % budget.
-- **Overhead**: the engines' time per step within 5 % of the mode off (DG-T6).
+- **The journal** (A-L1): the writer **never waits on, and never orders before**, the journal; the two share a disk, so the trace's syncs can lengthen the journal's at the device. The journal's sync time is checked by DG-T6a (mode OFF) and recorded by DG-T6b (mode on), below.
 
 ### 10.3 In the watcher
 
 The locked watcher (1.0.0) writes its own segments to `dpk` from `diag.gzk`, closes them at unlock before the node starts; its trace is never input.
+
+### 10.4 What the trace may cost (owner, 2026-12-20; D-208-13)
+
+Two rules replace the earlier single budget ("the engines' time per step within 5 % with the mode on"). Every entry, every field and the per-entry timestamps (4.2, 10.1) stay as they are; neither rule is met by tracing less.
+
+1. **OFF costs nothing** (strict; DG-T6a, a required test that blocks a merge). A build with the trace compiled in and the mode OFF matches a build with the trace compiled out, within measurement noise, in two quantities: the engine time per step (the step with its hooks, B1) and the journal's sync time (the quantity `journal.batch.sync_us` reports: the journal table's file and folder syncs). The append with its syncs and hooks (B14) is checked the same way.
+   - **The compiled-out build** (`gazpacho-test-diagout`, CMake `GZ_DIAG_COMPILED_OUT_VARIANT`, on by default; `GZP_DIAG_OUT` in `program/diag.h`): the same sources and node as the test build, with every hook's entry point returning before its first statement, `gzd_begin` and `gzd_on` the constant 0, no clock read for the trace, and the B9, B11 and B16 wrappers handing the inner port over as it is. The B18 storage tables stay, as plain forwarders. The mode cannot be turned on in it; it is never shipped. [DEVIATION D-208-15]
+   - **The measurement**: the ping workload of a host and a member (`tests/program/diag_bench.py`), each binary run in turn, interleaved, the order swapped every round, at least 5 rounds (11 by default); per round, the per-step and per-sync means over both processes. The quantity compared is the median of the per-round ratios OFF / compiled out.
+   - **The noise band**: the larger of 1 % and three standard errors of that median (1.2533 σ / √n, σ the standard deviation of the per-round ratios). It passes when the median excess is within the band. [DEVIATION D-208-16]
+2. **On is measured on real work** (nightly; DG-T6b, a report and never a required check). End-to-end workloads, each run with the mode off and on, interleaved: a full payment through the host (the payments harness, `tests/program/payments_harness.py`, as `slice2.py` drives it) and a full factory signing round (`tests/program/signing.py`). The mode on should cost under about 5 % of end-to-end time; the nightly job flags a workload whose overhead grew by more than about 10 % against the last stored baseline. The per-entry cost (ns per entry) and the microbenchmark's per-step overhead (`tests/program/diag_overhead.py`, the ping workload) are recorded as trends, not pass or fail. [OPTIONS D-208-17]
 
 ---
 
@@ -739,7 +750,8 @@ One PR, one commit per piece, SAFE lane. Every piece's tests assert outcomes.
 | DG-T3 | **Crash safety** | SIGKILL at 200 random points and a cut at every byte of the last two frames: the reader returns every complete frame and nothing else; the next run writes a new segment and never reopens the old |
 | DG-T4 | **Sealing** | Opens with the right MSK; fails with another MSK, chain, `vault_id`, a moved frame, a changed header; the locked writer cannot open what it closed |
 | DG-T5 | **Mode and time limit** | 3.1's rule in every combination: flag, timed choice, build default; a timed on ends at 60 min whatever the wall clock does; off writes nothing (file sizes unchanged) through a lobby run; an older `diag.gzk` with "on" is not a source of on |
-| DG-T6 | **Overhead** (slow, nightly) | Engine time per step, and `journal.batch.sync_us`, each within 5 % with the mode on |
+| DG-T6a | **OFF costs nothing** (required, `program_diag_off_cost`) | The test build with the mode OFF against `gazpacho-test-diagout` (10.4, rule 1): engine time per step, the journal's sync time and the append with its syncs, each within the noise band (the larger of 1 % and three standard errors of the median per-round ratio); no trace record made with the mode OFF |
+| DG-T6b | **On, on real work** (nightly report, `diag_overhead.py`; never a required check) | A full payment through the host and a full factory signing round, mode off and on, interleaved: end-to-end overhead reported against about 5 %, a growth of more than about 10 % over the stored baseline flagged; ns per entry, entries per step and the ping workload's per-step and sync overhead recorded as trends |
 | DG-T7 | **Never blocks** | With the writer stalled, a lobby round gives the same journal and messages as with the mode off; `diag.dropped` counts exactly the refused records |
 | DG-T8 | **Writer failure** | A full, size-limited folder: tracing off for the run, `failed`, one log line; the wallet's run identical to mode off |
 | DG-T9 | **Key trust** | A `diag.gzk` with a bad tag, another `vault_id`, or a counter below the store record's is refused; before the first unlock without KB nothing reaches `diag/`; after it, held entries keep their `seq` |
@@ -772,7 +784,7 @@ Vectors: DG-V1 `dsk`, `dpk` from a fixed MSK; DG-V2 a header (untagged and tagge
 - `[OPTIONS] The export file is plain (DG-D7) — revisit if exports are attached to public issues by habit.`
 - `[OPTIONS] Every off lasts until restart; only a timed on survives one (DG-D8, settled in fix round 1, 3.1) — owner: every run traced during development — choice: fail toward off for stored state, the build default at each start — revisit at launch.`
 - `[UNCLEAR] payment_hash never written (DG-D9) — revisit if Slice 2 debugging needs it; a per-run pseudonym would serve.`
-- `[OPTIONS] Proposed sizes (DG-D10) — cap 500 MiB, segments 16 MiB, 30 days, ring 65,536, pre-unlock 4 MiB, export 64 MiB compressed — revisit for phones and after DG-T6.`
+- `[OPTIONS] Proposed sizes (DG-D10) — cap 500 MiB, segments 16 MiB, 30 days, ring 65,536, pre-unlock 4 MiB, export 64 MiB compressed — revisit for phones and after DG-T6b.`
 - `[OPTIONS] Where the port tracing sits (DG-D11; rev183a's report) — ports.h makes the core call its ports synchronously — options: (a) wrap each port in the program, entries caused by the open step; (b) the core reports port use in its step explanation — choice (a): the core stays unchanged and isolated, and the generated port list checks it — revisit when the signer migration replaces the key port (then gz_sg_* through the same wrapper).`
 - `[OPTIONS] Summarising high-volume calls per step (DG-D12) — options: one entry per clock read, verification and random draw; counts per step — choice: counts per step (and per 60 s outside the core), every failure listed singly, every secret-key and signing call listed singly — revisit if a diagnosis needs the order of verifications within a step.`
 - `[OPTIONS] A KB tag on segment headers (DG-D13) — options: none (reader validation only); a KB tag where KB exists — choice: the tag where KB exists, required by the reader there — revisit if a signature by a key only the unlocked wallet holds is wanted for segments written unlocked.`
@@ -781,7 +793,11 @@ Vectors: DG-V1 `dsk`, `dpk` from a fixed MSK; DG-V2 a header (untagged and tagge
 - `[OPTIONS] The message digest over the transport's plaintext (DG-D17, fix round 2) — options: over what program/net.c hands the transport (kind, scope, records; not what the frame log sees); over the plaintext Lightning message at q_msg() and gz_noise_decrypt_body() — choice: the latter, the same bytes on both sides of a link, one digest per part — revisit if the transport gains a message layer between q_msg() and encryption.`
 - `[OPTIONS] Calls inside a journal append or a start's scan are counted, not listed (DG-D18, fix round 2) — options: one file.op per table call everywhere (dozens per batch, duplicating journal.batch); counts per operation with failures listed — choice: counts in file.summary, every failure and every call outside those two operations listed singly; DG-T22 proves the counts match the calls — revisit if a diagnosis needs the order of a batch's writes and syncs.`
 - `[OPTIONS] No default OS table in the journal library (DG-D19, fix round 3) — options: keep the NULL fallback and forbid NULL callers by a source check only; remove the fallback so a NULL table is an argument error, and keep the source check — choice: both (fail closed: a caller the check misses gets an error, not untraced I/O); the library's own tests pass gz_journal_os_posix() explicitly — revisit never; a new table-taking call is added to the check and to DG-T22.`
-- `[OPTIONS] Frame padding to 1 KiB (DG-D16) — options: none; 1 KiB; 4 KiB — choice: 1 KiB — revisit with DG-T6's measurements.`
+- `[DECIDED] What the trace may cost (D-208-13; owner, 2026-12-20) — the single budget (engine time per step within 5 % with the mode on) is replaced by two rules (10.4): OFF costs nothing, against a compiled-out build, a required test (DG-T6a); on is measured on end-to-end work, nightly, under about 5 %, a growth over about 10 % flagged (DG-T6b); per-entry cost and the per-step microbenchmark are trends — every trace field and the per-entry timestamps kept.`
+- `[DEVIATION] What "compiled out" means (D-208-15) — options: (a) every hook's entry point returns at once, gzd_begin and gzd_on constant 0, the wrappers hand the inner port over, the B18 tables stay as forwarders; (b) the diag sources and every call site removed by the preprocessor — choice (a): the same sources and binary layout but for the hooks, so the comparison sees exactly what the hooks cost with the mode OFF; (b) would touch every boundary and differ in more than the trace — revisit if a reviewer finds OFF-mode work outside a hook.`
+- `[DEVIATION] The noise band (D-208-16) — owner's example: the larger of 1 % and 3 standard deviations — options: 3 σ of single runs (on this machine about 10 to 30 % per step, which would let a 15 % OFF cost through); 3 standard errors of the median of the paired per-round ratios — choice: the latter, with the 1 % floor; pairing within a round cancels the machine's load — revisit if the test is flaky on CI's runners (then more rounds, never a wider band).`
+- `[OPTIONS] The nightly baseline (D-208-17) — options: a file in the repository updated by hand; the last nightly's report kept by the workflow (GitHub's cache) — choice: the workflow's cache, the newest report under one key; a missing baseline is reported, never a failure — revisit when the project keeps benchmark history elsewhere.`
+- `[OPTIONS] Frame padding to 1 KiB (DG-D16) — options: none; 1 KiB; 4 KiB — choice: 1 KiB — revisit with DG-T6b's measurements.`
 
 ---
 

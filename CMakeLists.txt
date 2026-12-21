@@ -83,6 +83,9 @@ set(GZ_NEW_CODE_WARNINGS -Wall -Wextra -Werror)
 # (gzp_diag_default_on; DG-T20). The diag_default_report test prints it.
 option(GZ_DIAG_DEFAULT_ON "Diagnostic mode on by default (development; LAUNCH NOTE: off for mainnet release)" ON)
 message(STATUS "GZ_DIAG_DEFAULT_ON=${GZ_DIAG_DEFAULT_ON}")
+# DG-T6a (spec/diagnostics.md 10.2): the reference build, every trace hook
+# compiled out (gazpacho-test-diagout), that the mode OFF is compared with.
+option(GZ_DIAG_COMPILED_OUT_VARIANT "Also build gazpacho-test-diagout, the test program with the trace compiled out (DG-T6a)" ON)
 option(GZ_MUTATION_BUILD "Warnings do not stop the build (mutation runs only)" OFF)
 if(GZ_MUTATION_BUILD)
   list(APPEND GZ_NEW_CODE_WARNINGS -Wno-error)

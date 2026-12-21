@@ -311,6 +311,23 @@ static long o_pwrite(void *c, int fd, const void *b, size_t n, uint64_t off)
     TRACE(GZPF_PWRITE, gzpf_fd_class(fd), r >= 0 ? r : -1, r >= 0);
     return r;
 }
+#ifdef GZP_TEST_BUILD
+/* DG-T6a and DG-T6b: the journal table's syncs (file and folder) and their
+ * time, the quantity journal.batch.sync_us reports; a clock of its own, as
+ * the trace's (gzpf_us) is not read when compiled out. */
+static uint64_t ov_syncs, ov_sync_us;
+static uint64_t ov_us(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
+}
+void gzp_store_test_sync_time(uint64_t *syncs, uint64_t *us)
+{
+    *syncs = ov_syncs;
+    *us = ov_sync_us;
+}
+#endif
 static int o_sync(void *c, int fd)
 {
     os_ctx_t *o = c;
@@ -327,8 +344,13 @@ static int o_sync(void *c, int fd)
         TRACE(GZPF_SYNC, gzpf_fd_class(fd), -1, 0);
         return -1;
     }
+#ifdef GZP_TEST_BUILD
+    uint64_t ov0 = ov_us();
+#endif
     r = POSIX->sync(POSIX->ctx, fd);
 #ifdef GZP_TEST_BUILD
+    ov_sync_us += ov_us() - ov0;
+    ov_syncs++;
     if (r == 0) gzp_pc_synced(fd);
 #endif
     TRACE(GZPF_SYNC, gzpf_fd_class(fd), -1, r == 0);
@@ -342,8 +364,13 @@ static int o_sync_dir(void *c, const char *d)
     gzp_store_test_tick("journal-sync-dir");
 #endif
     uint64_t t0 = gzpf_us();
+#ifdef GZP_TEST_BUILD
+    uint64_t ov0 = ov_us();
+#endif
     r = POSIX->sync_dir(POSIX->ctx, d);
 #ifdef GZP_TEST_BUILD
+    ov_sync_us += ov_us() - ov0;
+    ov_syncs++;
     if (r == 0) gzp_pc_dir_synced(d);
 #endif
     TRACE(GZPF_SYNC_DIR, GZPF_FOLDER, -1, r == 0);

@@ -21,7 +21,11 @@ add_custom_target(gzp_build_commit
   BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/gzp_build_commit.h
   COMMENT "" VERBATIM)
 
-foreach(variant release test off28)
+set(GZP_VARIANTS release test off28)
+if(GZ_DIAG_COMPILED_OUT_VARIANT)
+  list(APPEND GZP_VARIANTS diagout)
+endif()
+foreach(variant ${GZP_VARIANTS})
   if(variant STREQUAL "release")
     set(lib gazpacho_program)
     set(net gazpacho_net)
@@ -31,6 +35,12 @@ foreach(variant release test off28)
     set(lib gazpacho_program_test_off28)
     set(net gazpacho_net_testkinds)
     set(node gazpacho_node_test_off28)
+  elseif(variant STREQUAL "diagout")
+    # The test build with every trace hook compiled out (GZP_DIAG_OUT,
+    # diag.h): DG-T6a's reference, the same sources and node as the test build.
+    set(lib gazpacho_program_test_diagout)
+    set(net gazpacho_net_testkinds)
+    set(node gazpacho_node_test)
   else()
     set(lib gazpacho_program_test)
     set(net gazpacho_net_testkinds)
@@ -59,6 +69,9 @@ foreach(variant release test off28)
   if(NOT variant STREQUAL "release")
     target_compile_definitions(${lib} PUBLIC GZP_TEST_BUILD=1)
   endif()
+  if(variant STREQUAL "diagout")
+    target_compile_definitions(${lib} PUBLIC GZP_DIAG_OUT=1)
+  endif()
   if(GZ_DIAG_DEFAULT_ON)
     target_compile_definitions(${lib} PRIVATE GZ_DIAG_DEFAULT_ON=1)
   else()
@@ -84,6 +97,12 @@ target_compile_options(gazpacho-test PRIVATE ${GZ_NEW_CODE_WARNINGS})
 add_executable(gazpacho-test-off28 main.c)
 target_link_libraries(gazpacho-test-off28 PRIVATE gazpacho_program_test_off28)
 target_compile_options(gazpacho-test-off28 PRIVATE ${GZ_NEW_CODE_WARNINGS})
+
+if(GZ_DIAG_COMPILED_OUT_VARIANT)
+  add_executable(gazpacho-test-diagout main.c)
+  target_link_libraries(gazpacho-test-diagout PRIVATE gazpacho_program_test_diagout)
+  target_compile_options(gazpacho-test-diagout PRIVATE ${GZ_NEW_CODE_WARNINGS})
+endif()
 
 # A BOLT 8 client that completes the handshake and then never sends init
 # (T6). Uses conn.h, which the program itself never does.
@@ -207,11 +226,22 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME program_diag_secrets
     COMMAND ${GZP_PY} ${GZP_T}/diag_secrets.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_secrets)
   set_tests_properties(program_diag_secrets PROPERTIES TIMEOUT 1200)
-  # DG-T6: the mode's overhead, per step and per journal append, within 5 %.
-  # Slow: it runs nightly on GitHub's runners, not per PR.
+  # DG-T6b's trend recorder (spec/diagnostics.md 10.4): the ping workload's
+  # per-step overhead, sync time and ns per entry with the mode on; it passes
+  # whenever it measures (no figure is pass or fail). Slow. The end-to-end
+  # report runs nightly in deep-checks.yml (diag_overhead.py --e2e).
   add_test(NAME program_diag_overhead
     COMMAND ${GZP_PY} ${GZP_T}/diag_overhead.py $<TARGET_FILE:gazpacho-test> ${CMAKE_CURRENT_BINARY_DIR}/diag_overhead)
   set_tests_properties(program_diag_overhead PROPERTIES TIMEOUT 1800 LABELS "slow")
+  # DG-T6a, OFF COSTS NOTHING (spec/diagnostics.md 10.2; owner, 2026-12-20): a
+  # required test. The mode OFF against the trace compiled out, per step and
+  # per journal sync, interleaved rounds, within the noise band.
+  if(GZ_DIAG_COMPILED_OUT_VARIANT)
+    add_test(NAME program_diag_off_cost
+      COMMAND ${GZP_PY} ${GZP_T}/diag_off_cost.py $<TARGET_FILE:gazpacho-test> $<TARGET_FILE:gazpacho-test-diagout>
+              ${CMAKE_CURRENT_BINARY_DIR}/diag_off_cost)
+    set_tests_properties(program_diag_off_cost PROPERTIES TIMEOUT 900 RUN_SERIAL TRUE)
+  endif()
   # T6: slow and silent clients hold only their own slots.
   add_test(NAME program_slow_peers
     COMMAND ${GZP_PY} ${GZP_T}/slow_peers.py $<TARGET_FILE:gazpacho-test> $<TARGET_FILE:gzp_silent_peer>

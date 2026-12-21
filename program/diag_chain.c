@@ -268,6 +268,10 @@ void gzpc_http_wrap(gzpc_http_t *t, const gz_http *inner, int client, gz_http *o
     t->bases = NULL;
     t->n_bases = 0;
     t->calls = 0;
+#ifdef GZP_DIAG_OUT
+    *out = *inner; /* compiled out: the caller gets its own client */
+    return;
+#endif
     out->ctx = t;
     out->request = t_request;
     out->now_ms = t_now;
@@ -307,6 +311,7 @@ static int zero32h(const uint8_t *h)
 
 void gzpc_tip(uint32_t height, const uint8_t hash[32], gz_chain_result state)
 {
+    GZD_HOOK_OUT();
     gzd_entry_t e;
     if (gzd_begin(&e, GZD_T_CHAIN_TIP, (gzd_ref_t){0, 0})) {
         gzd_u64(&e, height);
@@ -324,6 +329,7 @@ void gzpc_tip(uint32_t height, const uint8_t hash[32], gz_chain_result state)
 void gzpc_reorg(uint32_t from_height, const uint8_t from_hash[32], uint32_t to_height, const uint8_t to_hash[32],
                 uint32_t depth)
 {
+    GZD_HOOK_OUT();
     gzd_entry_t e;
     if (gzd_begin(&e, GZD_T_CHAIN_REORG, (gzd_ref_t){0, 0})) {
         gzd_u64(&e, from_height);
@@ -342,6 +348,7 @@ static gzd_ref_t carry(void) { return gzpd_current ? gzpd_current->carry : (gzd_
 void gzpc_watch(int op, const uint8_t txid[32], int is_outpoint, uint32_t vout, int have_depth, uint32_t depth,
                 uint32_t gen, int outcome)
 {
+    GZD_HOOK_OUT();
     gzd_entry_t e;
     if (!gzd_begin(&e, GZD_T_CHAIN_WATCH, carry()))
         return;
@@ -432,6 +439,7 @@ uint64_t gzpc_vsize(const uint8_t *t, size_t n)
 
 void gzpc_broadcast(const uint8_t *txid, const uint8_t *child_txid, size_t size, uint64_t vsize, int outcome)
 {
+    GZD_HOOK_OUT();
     gzd_entry_t e;
     if (!gzd_begin(&e, GZD_T_CHAIN_BROADCAST, carry()))
         return;
@@ -462,6 +470,7 @@ static int zero32(const uint8_t *b)
 
 gzd_ref_t gzpc_report(const gz_chain_event_t *ev)
 {
+    GZD_HOOK_OUT((gzd_ref_t){0, 0});
     gzd_entry_t e;
     gzd_ref_t r = {0, 0};
     if (gzd_begin(&e, GZD_T_CHAIN_REPORT, (gzd_ref_t){0, 0})) {
@@ -518,6 +527,7 @@ void gzpc_note_command_step(gzd_ref_t step) { cmd_step = step; }
 
 gzd_ref_t gzpc_take_command_step(void)
 {
+    GZD_HOOK_OUT((gzd_ref_t){0, 0});
     gzd_ref_t r = cmd_step;
     cmd_step = (gzd_ref_t){0, 0};
     return r;
@@ -536,6 +546,7 @@ static unsigned pending_next;
 
 void gzpc_api_step(uint64_t handle, gzd_ref_t step)
 {
+    GZD_HOOK_OUT();
     if (!handle || !step.seq)
         return;
     pending[pending_next % GZPC_PENDING].handle = handle;
@@ -545,6 +556,7 @@ void gzpc_api_step(uint64_t handle, gzd_ref_t step)
 
 void gzpc_api_response(const gz_api_response_info *ri)
 {
+    GZD_HOOK_OUT();
     gzd_entry_t e;
     gzd_ref_t step = {0, 0};
     for (unsigned i = 0; ri->call && i < GZPC_PENDING; i++)

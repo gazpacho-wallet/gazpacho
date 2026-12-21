@@ -149,6 +149,7 @@ static void w_forget(void *ctx, const uint8_t *tx, size_t tx_len, const uint8_t 
 
 const gz_wallet_port_t *gzpd_wallet_wrap(const gz_wallet_port_t *in)
 {
+    GZD_HOOK_OUT(in); /* compiled out: the program's port itself */
     if (!in || in == &traced)
         return in; /* never wrapped twice: a restart passes the program's port again */
     inner = *in;

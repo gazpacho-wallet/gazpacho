@@ -2234,9 +2234,15 @@ int gzp_exec_test_memory_zero(const gzp_exec_t *ex, int *node_zero, int *sign_ze
 void gzp_exec_close_storage(gzp_exec_t *ex)
 {
 #ifdef GZP_TEST_BUILD
-    /* DG-T6: the overhead test compares these with the mode off and on. */
-    gzp_log("diag-overhead steps=%llu step_us=%llu saves=%llu save_us=%llu", (unsigned long long)ex->ov_steps,
-            (unsigned long long)ex->ov_step_us, (unsigned long long)ex->ov_saves, (unsigned long long)ex->ov_save_us);
+    /* DG-T6a (compiled out against the mode off) and DG-T6b (off against on)
+     * read these: the steps with their hooks, the journal appends with their
+     * syncs and hooks, and the journal's syncs alone. */
+    uint64_t syncs, sync_us;
+    gzp_store_test_sync_time(&syncs, &sync_us);
+    gzp_log("diag-overhead steps=%llu step_us=%llu saves=%llu save_us=%llu syncs=%llu sync_us=%llu entries=%llu",
+            (unsigned long long)ex->ov_steps, (unsigned long long)ex->ov_step_us, (unsigned long long)ex->ov_saves,
+            (unsigned long long)ex->ov_save_us, (unsigned long long)syncs, (unsigned long long)sync_us,
+            (unsigned long long)gzd_test_made());
 #endif
     if (ex->store_open) ex->store.ops->close(ex->store.ctx);
     ex->store_open = 0;
