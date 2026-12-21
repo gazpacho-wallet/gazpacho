@@ -1259,6 +1259,9 @@ static void *scan_thread(void *arg)
     memset(&hc, 0, sizeof hc);
     if (!gz_http_curl_create(&http, &hc)) return NULL;
     gz_esplora_config_default(&cfg);
+#ifdef GZP_TEST_BUILD
+    if (gzp_chain_test_timeout_ms) cfg.timeout_ms = gzp_chain_test_timeout_ms;
+#endif
     cfg.base_url = w->url;
     cfg.pacer = gzp_chain_pacer(w->url, w->wnet == GZW_NET_REGTEST);   /* the server's pace, with the chain adapter's */
     cfg.throttle_waits = 6;   /* a 429 waited out, as the chain adapter's clients do (B22, F22) */

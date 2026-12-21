@@ -77,6 +77,7 @@ typedef struct {
     int test_node_error_at;        /* the K-th event delivered is treated as a node error */
     int test_chain_watches;        /* the chain worker's watch set, if not 0 (FULL tests) */
     int test_chain_backlog;        /* the chain backlog, if not 0 (full-backlog tests) */
+    uint32_t test_chain_timeout_ms;/* every chain request's timeout, if not 0 (a held server, program_chain_stub) */
     int test_chain_small;          /* small chain worker queues (BUSY tests) */
     int test_node_error_always;    /* ... in every incarnation (restart policy tests) */
     int test_node_error_on_command;/* a node error after the first incarnation handles this command code */

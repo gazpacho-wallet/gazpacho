@@ -205,4 +205,11 @@ void gzp_chain_close(gzp_chain_t *c);
  * use, kept until the program ends. */
 gz_esplora_pacer *gzp_chain_pacer(const char *url, int local);
 
+#ifdef GZP_TEST_BUILD
+/* Every chain request's timeout in this process, if not 0 (--test-chain-timeout-ms; set
+ * before gzp_chain_open): the worker's, the lookups' and the wallet scan's clients. A
+ * test holding a server's answer keeps the request open for as long as it checks. */
+extern uint32_t gzp_chain_test_timeout_ms;
+#endif
+
 #endif

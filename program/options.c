@@ -156,6 +156,7 @@ void gzp_usage(void)
         "  --test-chain-small            small chain worker queues (16 watches, 32 requests)\n"
         "  --test-chain-watches N        a chain worker that holds N watches (fewer than the node may ask)\n"
         "  --test-chain-backlog N        a chain backlog of N requests\n"
+        "  --test-chain-timeout-ms MS    each chain request's timeout (a held server outlasts the test)\n"
         "  --test-stop-at-restart        a SIGTERM to itself as an incarnation ends\n"
         "  --test-engines N              test engines in the node, 0 to 2 (default 1)\n"
         "  --test-dump-journal           print the journal's batches and records, then stop\n"
@@ -342,6 +343,10 @@ int gzp_options_parse(gzp_options_t *o, int argc, char **argv)
         else if (!strcmp(a, "--test-chain-small")) { o->test_chain_small = 1; takes = 0; }
         else if (!strcmp(a, "--test-chain-watches")) { ok = num(val, 1, 256, &v); o->test_chain_watches = (int)v; }
         else if (!strcmp(a, "--test-chain-backlog")) { ok = num(val, 1, 1024, &v); o->test_chain_backlog = (int)v; }
+        else if (!strcmp(a, "--test-chain-timeout-ms")) {
+            ok = num(val, 1, 120000, &v);
+            o->test_chain_timeout_ms = (uint32_t)v;
+        }
         else if (!strcmp(a, "--test-stop-at-restart")) { o->test_stop_at_restart = 1; takes = 0; }
         else if (!strcmp(a, "--test-dump-journal")) { o->test_dump_journal = 1; takes = 0; }
         else if (!strcmp(a, "--test-sweep-force")) { o->test_sweep_force = 1; takes = 0; }
