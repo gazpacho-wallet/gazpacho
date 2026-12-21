@@ -9,7 +9,7 @@ In OLD and NEW, \\n is a newline, \\t a tab and \\\\ a backslash.
 
 The repository's tracked files are copied to WORK/src once. A mutant of a
 file under signer/ rebuilds test_signer, test_signer_vectors, test_signer_sweep and test_signer_sweep_raw (host_sweep),
-test_signer_chan_sign and test_signer_channel (the channel signer), test_signer_hold and test_signer_round (the
+test_signer_chan_sign, test_signer_chan_sign_off35 and test_signer_channel (the channel signer), test_signer_hold and test_signer_round (the
 tree hold, the round operations and the creation checks), test_signer_hold_solo (the solo tree's hold; solo-3),
 test_signer_tower and test_signer_tower_session (the tower keys)
 incrementally in WORK/build (configured once, Release, GZ_MUTATION_BUILD) and runs them; a mutant of a file under tools/ runs
@@ -182,6 +182,8 @@ def main(argv):
     # The channel signer (chan_sign.c, channel.c): its keys, its bind with the
     # held-tree check, the commitments' signatures; the channel vectors.
     signer_tests += [[os.path.join(build, "signer", "test_signer_chan_sign")],
+                     # rule 35 (CE-1) off with the channel's sources compiled in: RULE-SG:CLAIM_DELAY_TX alone
+                     [os.path.join(build, "signer", "test_signer_chan_sign_off35")],
                      [os.path.join(build, "signer", "test_signer_hold")],
                      # solo-3: the solo tree's hold (GZ_SG_SOLO_HOLD), RS-6
                      [os.path.join(build, "signer", "test_signer_hold_solo")],
@@ -194,6 +196,7 @@ def main(argv):
                      [os.path.join(build, "signer", "test_signer_tower")]]
     targets = ["--target", "test_signer", "--target", "test_signer_vectors", "--target", "test_signer_sweep",
                "--target", "test_signer_sweep_raw", "--target", "test_signer_chan_sign", "--target",
+               "test_signer_chan_sign_off35", "--target",
                "test_signer_channel", "--target", "test_signer_hold", "--target", "test_signer_hold_solo",
                "--target", "test_signer_round", "--target", "test_signer_tower_session", "--target", "test_signer_tower"]
     # solo-3: a mutant of core/channel (CN-1b, the member commitment's nSequence) also runs the channel's own

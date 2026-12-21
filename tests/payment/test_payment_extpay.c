@@ -1045,6 +1045,81 @@ static void member_refusals(void)
     xs_free();
 }
 
+/* D-claim1-10 [CRITICAL] (fix round 1 of #354, M-2): Δ_ext carries D, and
+ * C_EXT_MAX (288) is kept, so a hold request whose c_ext = c_m + 26 + D
+ * passes 288 is refused: GZ_PW_REFUSE_AMOUNT, nothing sent, nothing asked of
+ * the node. Never a hold taken with a delta short of D. The c_m values are
+ * CLAIM-SAFETY 9.6's real factory: (a) PM-2 as on main, 204; (b′) after I-2,
+ * 52; and this code's signet 58. The channel's D is set on the host's engine
+ * for each request and put back. */
+static uint32_t xd_tag;
+
+static int xd_refused(const gz_pw_hold_req_t *req, uint32_t c_m, uint16_t d)
+{
+    gz_che_t *e = X->S.host.pay->cfg.ch[SP_B].e;
+    uint16_t keep = e->cfg.base.claim_delay;
+    gz_pw_hold_req_t bad = *req;
+    int holds = X->f.n_holds;
+    uint8_t refusal = 0;
+    int ok;
+    bad.payment_hash[1] ^= (uint8_t)++xd_tag;
+    bad.c_m = c_m;
+    e->cfg.base.claim_delay = d;
+    ok = gz_pay_ext_hold_request(X->S.host.pay, SP_B, &bad, &refusal, X->S.out) == GZ_PAY_E_REFUSED &&
+         refusal == GZ_PW_REFUSE_AMOUNT && X->S.out->n == 0;
+    e->cfg.base.claim_delay = keep;
+    CHECK(sp_sync(&X->S) == 0);
+    return ok && X->f.n_holds == holds && gz_pay_ext_hold_answer(X->S.host.pay, bad.payment_hash) == NULL;
+}
+
+/* taken: the hold's c_ext is c_m + 26 + D, the whole delta */
+static int xd_taken(const gz_pw_hold_req_t *req, uint32_t c_m, uint16_t d, uint32_t c_ext)
+{
+    gz_che_t *e = X->S.host.pay->cfg.ch[SP_B].e;
+    uint16_t keep = e->cfg.base.claim_delay;
+    gz_pw_hold_req_t ok = *req;
+    const gz_pay_xhold_t *h;
+    int holds = X->f.n_holds;
+    uint8_t refusal = 0;
+    int r;
+    ok.payment_hash[1] ^= (uint8_t)++xd_tag;
+    ok.c_m = c_m;
+    e->cfg.base.claim_delay = d;
+    r = gz_pay_ext_hold_request(X->S.host.pay, SP_B, &ok, &refusal, X->S.out) == GZ_PAY_OK;
+    if (r) sp_run(&X->S, &X->S.host);
+    e->cfg.base.claim_delay = keep;
+    CHECK(sp_sync(&X->S) == 0);
+    h = gz_pay_ext_hold_answer(X->S.host.pay, ok.payment_hash);
+    return r && X->f.n_holds == holds + 1 && h && h->c_ext == c_ext && c_ext == c_m + 26u + d;
+}
+
+static void hold_claim_delay(void)
+{
+    gz_pw_hold_req_t req;
+    const gz_pay_xhold_t *h;
+    CHECK(xs_init(FN_SUCCEED, ROUTE_FEE));
+    CHECK(SP_D == 144 && DELTA_EXT == 170 && GZ_PW_C_EXT_MAX == 288);
+    h = ask_hold(&req);   /* signet, D = 144: c_ext = 58 + 26 + 144 = 228, taken */
+    CHECK(h && h->state == GZ_PAY_XH_OPEN && h->c_ext == 228u && X->f.n_holds == 1);
+    /* (a), the real factory as on main: c_m 204 */
+    CHECK(xd_refused(&req, 204, 144));   /* 204 + 26 + 144 = 374 > 288: refused at D = 144 too */
+    CHECK(xd_refused(&req, 204, 288));   /* 204 + 26 + 288 = 518 */
+    /* (b′), after I-2: c_m 52 */
+    CHECK(xd_taken(&req, 52, 144, 222));   /* 52 + 26 + 144 = 222 */
+    CHECK(xd_refused(&req, 52, 288));      /* 52 + 26 + 288 = 366 */
+    /* signet c_m 58 at D = 288, and the least c_m: D = 288 refuses every external receive */
+    CHECK(xd_refused(&req, 58, 288));   /* 372 */
+    CHECK(xd_refused(&req, 1, 288));    /* 1 + 26 + 288 = 315 */
+    /* the edge, D counted whole: 58 + 26 + 204 = 288 taken, D = 205 refused */
+    CHECK(xd_taken(&req, 58, 204, 288));   /* Kills pay-ext-chan-d */
+    CHECK(xd_refused(&req, 58, 205));
+    /* a D the channel refuses (below 36): refused, never Δ_ext without D */
+    CHECK(xd_refused(&req, 58, GZ_CH_CLAIM_DELAY_MIN - 1));
+    CHECK(xd_refused(&req, 1, 1));   /* Kills pay-ext-refused */
+    CHECK(X->f.n_holds == 3);
+    xs_free();
+}
+
 /* PW-12: hold requests the host refuses, and one asked twice. */
 static void hold_refusals(void)
 {
@@ -1616,6 +1691,7 @@ int main(void)
         RUN_COUNTED(deadline_in_flight);
         RUN_COUNTED(member_refusals);
         RUN_COUNTED(hold_refusals);
+        RUN_COUNTED(hold_claim_delay);
         RUN_COUNTED(hold_short);
         RUN_COUNTED(hold_member_fails);
         RUN_COUNTED(hold_loss);

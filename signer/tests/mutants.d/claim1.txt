@@ -23,3 +23,17 @@ ce4-ok-payout	core/channel/chan_rungs.c	        if (x->tx.out[0].len != payout_l
 ce4-ok-top	core/channel/chan_rungs.c	(j == n - 1 && fee != amount - GZ_CH_CLAIM_KEEP)	(0)
 ce4-ok-step	core/channel/chan_rungs.c	        if (fee < step || (j > 0 && fee < prev_fee + step)) return 0;	        if (fee < step) return 0;
 ce4-fin-hash	core/channel/chan_rungs.c	    if (memcmp(r->leaf.b + 6, h160, 20) != 0) return GZ_CH_E_ARG;	    if (0) return GZ_CH_E_ARG;
+# Fix round 1 of #354 (reviews A and B): the reviewers' surviving mutants of the changed lines. sg1-tx is killed by
+# test_signer_chan_sign_off35 (rule 35 off, the channel's sources compiled in: the builder leaves the host's timeout at
+# nSequence 1 and only RULE-SG:CLAIM_DELAY_TX refuses); ce4-leftout and ce4-ok-in by test_channel_rungs.
+sg1-tx	signer/chan_sign.c	            if (!ht[i].is_success && ht[i].tx.in[0].sequence != sg->cfg.claim_delay) goto done;	            if (0) goto done;
+ce4-leftout	core/channel/chan_rungs.c	        if (want > top || top - want < step) break;	        if (want > top) break;
+ce4-ok-in	core/channel/chan_rungs.c	    if (in_value != amount + GZ_CH_HTLC_ANCHOR) return 0;	    if (0) return 0;
+# equivalent sg2-offered: gz_ch_claim_ladder, called a few lines on in the signer, refuses a payment the host did not offer (GZ_CH_E_ARG), and the signer answers GZ_SG_E_CLAIM the same way; the early test is defence in depth
+sg2-offered	signer/chan_sign.c	    if (htlc >= st->n_htlcs || htlc >= GZ_CH_MAX_HTLC || !st->htlcs[htlc].offered_by_host) goto done;	    if (htlc >= st->n_htlcs || htlc >= GZ_CH_MAX_HTLC) goto done;
+# equivalent sg2-ok: the ladder judged is the one gz_ch_claim_ladder built in the same call, and test_channel_rungs asserts gz_ch_claim_ladder_ok on every ladder the builder makes (V-CH-15, every amount and D tested); the call is the whole-ladder check kept as defence in depth until a holder that did not build the ladder runs it (T-1)
+sg2-ok	signer/chan_sign.c	        nr == 0 ||\n        !gz_ch_claim_ladder_ok(	        nr == 0 ||\n        0 * gz_ch_claim_ladder_ok(
+# equivalent ce4-ok-flags: a sequence with bit 31 or bit 22 set is above 0xFFFF, which the same test refuses (GZ_CH_CLAIM_DELAY_MAX = 65,535)
+ce4-ok-flags	core/channel/chan_rungs.c	        if ((x->tx.in[0].sequence & 0x80400000u) != 0 || x->tx.in[0].sequence > GZ_CH_CLAIM_DELAY_MAX ||	        if (x->tx.in[0].sequence > GZ_CH_CLAIM_DELAY_MAX ||
+# equivalent ce4-ok-cap: fees rise by at least a step from rung to rung and the top is exactly p - 330, so a rung below the top above p - 330 makes the top's step test or its exact test fail
+ce4-ok-cap	core/channel/chan_rungs.c	        if (fee > amount - GZ_CH_CLAIM_KEEP || (j == n - 1 && fee != amount - GZ_CH_CLAIM_KEEP)) return 0;	        if ((j == n - 1 && fee != amount - GZ_CH_CLAIM_KEEP)) return 0;

@@ -4,3 +4,7 @@ pay-in-delta-d	core/payment/pay_engine.c	    return gz_pay_in_delta(n_payer, A, 
 pay-fwd-delta-d	core/payment/pay_engine.c	    return (d_max + 5u) * A + (B ? B - 1u : 0u) + M_host + d;   /* CE-1: plus D */	    return (d_max + 5u) * A + (B ? B - 1u : 0u) + M_host;   /* CE-1: plus D */
 pay-fwd-member	core/payment/pay_forward.c	gz_pay_in_delta_member(ci->n, ci->A, ci->B, pay_m_in(ci), co->e->cfg.base.claim_delay)	gz_pay_in_delta(ci->n, ci->A, ci->B, pay_m_in(ci))
 pay-ext-d	core/payment/pay_extpay.c	    return c->A + (c->B ? c->B - 1u : 0u) + c->M_host + p->cfg.K_node + d;	    return c->A + (c->B ? c->B - 1u : 0u) + c->M_host + p->cfg.K_node;
+# Fix round 1 of #354 (M-2, D-claim1-10): Δ_ext takes the channel's own D, and a refused D fails closed. Killed by
+# test_payment_extpay's hold_claim_delay.
+pay-ext-refused	core/payment/pay_extpay.c	    c_ext = c_ext ? r->c_m + c_ext : 0xFFFFFFFFu;	    c_ext = r->c_m + c_ext;
+pay-ext-chan-d	core/payment/pay_extpay.c	    uint32_t d = c->e ? gz_ch_claim_delay(c->e->cfg.base.claim_delay) : 0;	    uint32_t d = c->e ? gz_ch_claim_delay(0) : 0;

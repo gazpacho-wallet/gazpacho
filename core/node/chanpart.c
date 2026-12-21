@@ -973,7 +973,8 @@ static void own_terms(const chp_chan_t *k, chp_terms_t *t)
     t->max_htlcs = (uint16_t)GZ_CHE_MAX_EACH_WAY;
     t->in_flight_msat = cap <= UINT64_MAX / 1000u ? cap * 1000u : UINT64_MAX;
     ladder_terms(t->ladder);
-    t->fwd_delta = (uint16_t)gz_pay_fwd_delta_min(PAY_D_MAX, PAY_A, PAY_B, PAY_M_HOST, 0);
+    /* the channel's own D (CE-1), as PM-10 step 7 checks it (fix round 1 of #354, L-3) */
+    t->fwd_delta = (uint16_t)gz_pay_fwd_delta_min(PAY_D_MAX, PAY_A, PAY_B, PAY_M_HOST, g->base.claim_delay);
     t->reserve = k->role == GZ_CH_SIDE_HOST ? 0u : g->host_reserve;
     /* exit.md 4.4: host_stop_credit = host_force_by - 6 (B9-6 brings the host's force_plan) */
     t->stop_credit = g->host_stop_credit;
@@ -1601,7 +1602,7 @@ static void pay_chan(gz_node_t *c, chp_chan_t *k, gz_pay_chan_t *cc)
     cc->M_host = PAY_M_HOST;
     /* the stop dates come with the factory's exit plan (SL2-B9): 0 until
      * then, so a payer is too_close_to_end and the host stops crediting */
-    cc->fwd_delta = gz_pay_fwd_delta_min(PAY_D_MAX, PAY_A, PAY_B, PAY_M_HOST, 0);
+    cc->fwd_delta = gz_pay_fwd_delta_min(PAY_D_MAX, PAY_A, PAY_B, PAY_M_HOST, k->e.cfg.base.claim_delay);
     cc->payment_min_sat = PAY_MIN_SAT;
     cc->payment_max_sat = PAY_MAX_SAT;
     cc->max_in_flight_sat = k->funding_amount;

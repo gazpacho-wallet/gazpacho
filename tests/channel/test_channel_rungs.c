@@ -218,6 +218,37 @@ static void ce4_schedule(void)
     CHECK(gz_ch_claim_lock(18, 37, 0) == 1 + 18 * 71 / 36 && gz_ch_claim_lock(36, 37, 288) == 73);
 }
 
+/* CLAIM-SAFETY 9.7 CE-4: a rung within one step (ceil(0.1 x 152) = 16 sat)
+ * of the top is left out, or the top would not replace it. The schedule's
+ * rung 15 is 7,322 sat: at p = 7,662 the top is 7,332, 10 sat above it, so
+ * 16 rungs (0 to 14, then the top); at p = 7,668 the top is 7,338, exactly
+ * one step above, so 17. Both counts from tools/channel_ref.py's
+ * claim_schedule (fix round 1 of #354, review B L-1). */
+static void ce4_left_out(void)
+{
+    static const struct {
+        uint64_t p;
+        uint32_t n;
+        uint64_t below_top;
+    } cases[] = {{7661, 16, 4882}, {7662, 16, 4882}, {7667, 16, 4882}, {7668, 17, 7322}, {7669, 17, 7322}};
+    gz_ch_commit_t c;
+    gz_ch_state_t st;
+    uint32_t n, k;
+    CHECK(step152() == 16);
+    CHECK(host_commit("h2", &st, &c) && st.htlcs[0].offered_by_host);
+    for (k = 0; k < sizeof cases / sizeof cases[0]; k++) {
+        gz_ch_state_t s2 = st;
+        s2.funding_amount += cases[k].p - s2.htlcs[0].amount;
+        s2.htlcs[0].amount = cases[k].p;
+        CHECK(gz_ch_build_commitment(ctx, &s2, GZ_CH_SIDE_HOST, &c) == GZ_CH_OK);
+        CHECK(gz_ch_claim_ladder(ctx, &s2, &c, 0, payout, payout_len, R, GZ_CH_CLAIM_MAX_RUNGS, &n) == GZ_CH_OK);
+        CHECK(n == cases[k].n);   /* Kills ce4-leftout */
+        CHECK(R[n - 1].fee == cases[k].p - 330 && R[n - 2].fee == cases[k].below_top);
+        CHECK(R[n - 1].fee - R[n - 2].fee >= step152());
+        CHECK(gz_ch_claim_ladder_ok(R, n, c.txid, R[0].vout, cases[k].p, 0, payout, payout_len));
+    }
+}
+
 /* ---- what gz_ch_claim_ladder refuses ---- */
 static void ce4_refusals(void)
 {
@@ -296,6 +327,14 @@ static void sg2_ladder_ok(void)
     BAD(R2[j].tx.in[0].vout = vout + 1);
     BAD(R2[j].tx.in[0].txid[0] ^= 1);
     BAD(R2[j].spent.value += 1);
+    /* every rung's spent value and output understated alike (by 100 sat: the
+     * top's output is 660): the stated fees look right, the real ones are
+     * 100 sat more, the top's above p - 330 (review A L-1); Kills ce4-ok-in */
+    CHECK(R[n - 1].tx.out[0].value == 660);
+    BAD(for (unsigned u = 0; u < n; u++) {
+        R2[u].spent.value -= 100;
+        R2[u].tx.out[0].value -= 100;
+    });
     BAD(R2[j].tx.out[0].value = R2[j].spent.value - (p - 330) - 1);   /* a fee above p - 330 (CS-15) */
     BAD(R2[j].tx.out[0].value = R2[j].spent.value + 1);               /* more out than in */
     BAD(R2[n - 1].tx.out[0].value += 1);                              /* the top short of p - 330; Kills ce4-ok-top */
@@ -370,6 +409,7 @@ int main(int argc, char **argv)
 #if GZ_CH_RULE_OFF == 0
     v_ch_15();
     ce4_schedule();
+    ce4_left_out();
     ce4_refusals();
     sg2_ladder_ok();
     rule_claim_locks();

@@ -189,7 +189,10 @@ int gz_ch_claim_ladder_ok(const gz_ch_claim_rung_t *r, uint32_t n, const uint8_t
     if (!r || !txid || !payout || n == 0 || n > GZ_CH_CLAIM_MAX_RUNGS || payout_len < 4 ||
         payout_len > GZ_CH_MAX_SCRIPT || amount <= GZ_CH_CLAIM_KEEP || gz_ch_claim_delay(claim_delay) == 0)
         return 0;
+    /* the spent output is the payment and the host's HTLC anchor: never a
+     * value the ladder itself states (fix round 1 of #354, review A L-1) */
     in_value = r[0].spent.value;
+    if (in_value != amount + GZ_CH_HTLC_ANCHOR) return 0;
     for (j = 0; j < n; j++) {
         const gz_ch_claim_rung_t *x = &r[j];
         uint64_t fee, step;
