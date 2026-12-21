@@ -113,7 +113,7 @@ int main(void)
     gz_signer_t *m = make(ctx, GZ_SG_ROLE_MEMBER);
     CHECK(gz_sg_slot_add(m, &s, pub, NULL) == GZ_SG_OK);
     VALGRIND_MAKE_MEM_UNDEFINED(&m->slots[0].contribution_kp, sizeof m->slots[0].contribution_kp);
-    CHECK(gz_sg_sign_envelope(m, GZ_SG_KEY_CONTRIBUTION, s.scope, 22, rec, sizeof rec, sig) == GZ_SG_OK);
+    CHECK(gz_sg_sign_envelope(m, GZ_SG_KEY_CONTRIBUTION, s.scope, 78, rec, sizeof rec, sig) == GZ_SG_OK);
     CHECK(gz_sg_sign_envelope(m, GZ_SG_KEY_CONTRIBUTION, s.scope, 30, rec, sizeof rec, sig) == GZ_SG_E_KIND);
     /* a second slot of the member: the pair overlap check under the marks */
     {

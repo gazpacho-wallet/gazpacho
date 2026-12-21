@@ -16,6 +16,7 @@
 #ifndef GZP_DIAG_H
 #define GZP_DIAG_H
 
+#include <stdatomic.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -48,9 +49,33 @@ typedef struct {
     uint64_t v[GZD_SLOTS];
 } gzd_entry_t;
 
+/* ---- compiled out (DG-T6a) ---------------------------------------------------
+ * GZP_DIAG_OUT (CMake GZ_DIAG_COMPILED_OUT_VARIANT, the gazpacho-test-diagout
+ * binary) is the reference DG-T6a compares the mode OFF against: every
+ * hook's entry point returns before its first statement, gzd_begin and
+ * gzd_on are the constant 0, and the B9, B11 and B16 wrappers hand the inner
+ * port over as it is. The B18 tables stay as forwarders. Never a shipped
+ * build: the trace cannot be turned on in it. GZD_HOOK_OUT(ret) is the first
+ * statement of every hook. */
+#ifdef GZP_DIAG_OUT
+#define GZD_HOOK_OUT(...) return __VA_ARGS__
+#else
+#define GZD_HOOK_OUT(...) do { } while (0)
+#endif
+
 /* ---- making entries (any thread) ----------------------------------------- */
 /* 0 (and nothing to do) if the mode is off or the writer has failed. */
+#ifdef GZP_DIAG_OUT
+static inline int gzd_begin(gzd_entry_t *e, gzd_type_t type, gzd_ref_t cause)
+{
+    (void)e;
+    (void)type;
+    (void)cause;
+    return 0;
+}
+#else
 int gzd_begin(gzd_entry_t *e, gzd_type_t type, gzd_ref_t cause);
+#endif
 void gzd_ids(gzd_entry_t *e, int64_t factory, int64_t lobby, int64_t channel);
 void gzd_skip(gzd_entry_t *e);                 /* an optional field left out */
 void gzd_skip_n(gzd_entry_t *e, unsigned n);   /* the next n, each optional, left out */
@@ -111,7 +136,15 @@ void gzd_discard_held(void);
  * segment, removes the run marker; the writer stops. */
 void gzd_stop(void);
 gzd_state_t gzd_state(void);
-int gzd_on(void);
+/* 1 while entries are made. Inline, one relaxed load of a flag on its own
+ * line, so a hook's OFF path is one branch and no call (DG-T6a); gzd_begin
+ * checks the ring's own flag again. */
+#ifdef GZP_DIAG_OUT
+static inline int gzd_on(void) { return 0; }
+#else
+extern _Atomic int gzd_live;
+static inline int gzd_on(void) { return atomic_load_explicit(&gzd_live, memory_order_relaxed); }
+#endif
 uint64_t gzd_dropped(void);
 
 /* ---- the build default (3.2): GZ_DIAG_DEFAULT_ON ----------------------------
@@ -160,6 +193,8 @@ void gzd_test_stall(int on);
 void gzd_test_fail_writes(int on);
 /* Waits until the writer has written everything queued so far and synced. */
 void gzd_test_flush(void);
+/* Records placed in the ring so far (DG-T6b's entries per step). */
+uint64_t gzd_test_made(void);
 #endif
 
 #endif

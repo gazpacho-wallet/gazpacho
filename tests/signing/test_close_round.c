@@ -1181,6 +1181,13 @@ int main(void)
     test_h11_skips_close(0);
     test_h11_skips_close(1);
 #endif
+#ifdef W_ROUTE
+    /* Routing by purpose (signing.h, close_on_keys; INTERIM until A1b): every party's engine had the signer
+     * port (its stand-in) beside the key hook, and every close above signed through the key hook alone: no
+     * stand-in opened, refused or signed anything, every abort and proposal included. */
+    printf("  key hook calls: %lu, stand-in operations: %llu\n", W_KEY_HOOK_CALLS, (unsigned long long)w_port_total());
+    CHECK(W_KEY_HOOK_CALLS > 0 && w_port_total() == 0);
+#endif
     printf("  illegal-argument callbacks: %d\n", g_illegal);
     CHECK(g_illegal == 0);
     if (g_ctx) secp256k1_context_destroy(g_ctx);

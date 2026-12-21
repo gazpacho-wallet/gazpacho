@@ -125,6 +125,7 @@ typedef enum {
     GZ_RULE_SIGNING_STALE_EPOCH = 729,
     GZ_RULE_SIGNING_D2_ORDER = 730,
     GZ_RULE_SIGNING_D2_NOT_HELD = 731,
+    GZ_RULE_SIGNING_SIGNER = 732,
     GZ_RULE_SIGNING_RELEASE_NONCES = 780,
     GZ_RULE_SIGNING_RELEASE_PARTIALS = 781,
     GZ_RULE_SIGNING_RESEND_SAVED = 782,
@@ -169,7 +170,7 @@ typedef enum {
     GZ_RULE_TEST_STATE = 60007,
 } gz_rule_t;
 
-#define GZ_RULE_COUNT 154u
+#define GZ_RULE_COUNT 155u
 
 #define GZ_RULES_NODE_FIRST 1u
 #define GZ_RULES_NODE_LAST 99u
@@ -317,6 +318,7 @@ static inline int gz_rule_known(uint16_t rule)
     case 729:
     case 730:
     case 731:
+    case 732:
     case 780:
     case 781:
     case 782:
@@ -446,6 +448,7 @@ static inline uint16_t gz_rule_wire_reason(uint16_t rule)
     case GZ_RULE_TREE_ZB_BALANCE:
     case GZ_RULE_SIGNING_BUILD:
     case GZ_RULE_SIGNING_INVALID_ROUND:
+    case GZ_RULE_SIGNING_SIGNER:
     case GZ_RULE_LOBBY_UNREADY_CONDITIONS:
     case GZ_RULE_LOBBY_LEAVE_CONDITIONS:
         return 1;
@@ -620,6 +623,7 @@ static inline uint16_t gz_rule_area(uint16_t rule)
     case GZ_RULE_SIGNING_STALE_EPOCH:
     case GZ_RULE_SIGNING_D2_ORDER:
     case GZ_RULE_SIGNING_D2_NOT_HELD:
+    case GZ_RULE_SIGNING_SIGNER:
     case GZ_RULE_SIGNING_RELEASE_NONCES:
     case GZ_RULE_SIGNING_RELEASE_PARTIALS:
     case GZ_RULE_SIGNING_RESEND_SAVED:
@@ -798,6 +802,7 @@ static inline uint8_t gz_rule_verdicts(uint16_t rule)
     case GZ_RULE_SIGNING_STALE_EPOCH:
     case GZ_RULE_SIGNING_D2_ORDER:
     case GZ_RULE_SIGNING_D2_NOT_HELD:
+    case GZ_RULE_SIGNING_SIGNER:
     case GZ_RULE_SAFETY_GN_ROUND_ACCEPTED:
     case GZ_RULE_SAFETY_GN_KEY_HELD:
     case GZ_RULE_SAFETY_GP_MESSAGE_SHAPE:
@@ -956,6 +961,7 @@ static inline uint8_t gz_rule_scope_kind(uint16_t rule)
     case GZ_RULE_SIGNING_STALE_EPOCH:
     case GZ_RULE_SIGNING_D2_ORDER:
     case GZ_RULE_SIGNING_D2_NOT_HELD:
+    case GZ_RULE_SIGNING_SIGNER:
     case GZ_RULE_SIGNING_RELEASE_NONCES:
     case GZ_RULE_SIGNING_RELEASE_PARTIALS:
     case GZ_RULE_SIGNING_RESEND_SAVED:
@@ -1497,7 +1503,8 @@ static inline int gz_rule_gate_has(uint16_t gate, uint8_t profile, uint16_t rule
     X(GZ_SIGN_WHY_WATCH_BUDGET, GZ_RULE_SIGNING_WATCH_BUDGET) \
     X(GZ_SIGN_WHY_STALE_EPOCH, GZ_RULE_SIGNING_STALE_EPOCH) \
     X(GZ_SIGN_WHY_D2_ORDER, GZ_RULE_SIGNING_D2_ORDER) \
-    X(GZ_SIGN_WHY_D2_NOT_HELD, GZ_RULE_SIGNING_D2_NOT_HELD)
+    X(GZ_SIGN_WHY_D2_NOT_HELD, GZ_RULE_SIGNING_D2_NOT_HELD) \
+    X(GZ_SIGN_WHY_SIGNER, GZ_RULE_SIGNING_SIGNER)
 #define GZ_RULES_MAP_PLAN(X) \
     X(GZ_XE_PLAN_ARGUMENT, GZ_RULE_EXIT_PLAN_ARGUMENT) \
     X(GZ_XE_PLAN_NOT_OURS, GZ_RULE_EXIT_PLAN_NOT_OURS) \

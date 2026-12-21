@@ -43,6 +43,8 @@ typedef struct {
     uint8_t pubnonce[66];
     secp256k1_musig_keyagg_cache cache;  /* tweaked, from the signer's own build */
     secp256k1_musig_secnonce sec;        /* SECRET, memory only, wiped when used */
+    uint8_t have_final;                  /* C6: final_sig verified under the item's key and digest */
+    uint8_t final_sig[64];
 } sg_ritem_t;
 
 /* Row 170, R170-2's test hook (round.c, GZ_SG_TEST_HOOKS builds only): the operation that fires it. */
@@ -125,6 +127,14 @@ typedef struct {
     uint8_t member_f[SG_HOLD_MAX_MEMBERS][33];
     uint8_t kickoff[SG_HOLD_MAX_MEMBERS][32];   /* member i's leaf kickoff -> leaf pair */
     uint8_t leaf[SG_HOLD_MAX_MEMBERS][32];
+    /* solo-3 (channel.md CN-1a, CN-1b): the factory's leaf form, from its
+     * proposal's record 54 (GZ_TREE_LEAF_FORM_*). In a solo factory leaf[i]
+     * is the txid of member i's last tree transaction, chan_vout[i] its
+     * channel output's index there, chan_amount[i] its amount (c), and
+     * kickoff[i] is zero: there is none. */
+    uint8_t leaf_form;
+    uint32_t chan_vout[SG_HOLD_MAX_MEMBERS];
+    uint64_t chan_amount[SG_HOLD_MAX_MEMBERS];
     uint8_t tree_txid[GZ_SIGN_MAX_ITEMS][32];
     uint8_t payout_txid[GZ_SIGN_MAX_ITEMS][32];
 } sg_hold_t;
@@ -146,7 +156,9 @@ typedef struct {
     uint8_t host_f[33], member_f[33];    /* the factory keys, in signer order */
     uint8_t spk[34];                     /* the funding script: BIP 86 of KeyAgg(host_f, member_f) */
     uint8_t funding_txid[32];            /* derived here from the held leaf (CN-1, CH-1) */
+    uint32_t funding_vout;               /* 0 on a leaf; a solo factory's channel output (CN-1a) */
     uint64_t amount;
+    uint32_t member_seq;                 /* CN-1b: the member commitment's nSequence, from the hold's record 54 */
     secp256k1_musig_keyagg_cache cache;  /* with the BIP 86 tweak */
     uint64_t own_done;                   /* highest own commitment completed, or GZ_SG_CH_NONE */
     uint64_t other_n;                    /* highest other-side commitment signed, or GZ_SG_CH_NONE */
@@ -237,6 +249,15 @@ gz_sg_err_t sg_own_factory(const gz_signer_t *sg, const gz_sg_slot_t *slot, secp
  * other side; 0 otherwise, a scope with no hold included */
 int sg_hold_names(const gz_signer_t *sg, const gz_sg_slot_t *slot, uint32_t member, const uint8_t other[33],
                   const uint8_t kickoff[32], const uint8_t leaf[32]);
+/* hold.c's, for gz_sg_ch_bind (solo-3; channel.md CN-1a, CN-1b): 1 if the
+ * scope's hold is a solo factory's; and TH-4 for a solo factory: 1 only when
+ * a solo hold for the slot's scope names `txid` as the last tree transaction
+ * of the member's own channel (a member) or of member `member`'s (the host),
+ * `other` the hold's key for the other side, and then *vout and *amount the
+ * hold's channel output and amount (c); 0 otherwise */
+int sg_hold_is_solo(const gz_signer_t *sg, const uint8_t scope[32]);
+int sg_hold_solo(const gz_signer_t *sg, const gz_sg_slot_t *slot, uint32_t member, const uint8_t other[33],
+                 const uint8_t txid[32], uint32_t *vout, uint64_t *amount);
 /* channel.c's (B9-4): 1 when c is recorded by gz_sg_ch_index, for `scope`
  * when it is not NULL; 0 otherwise */
 int sg_ch_recorded(const gz_signer_t *sg, const uint8_t *scope, uint32_t c);
@@ -264,6 +285,13 @@ int sg_rec_other(const gz_signer_t *sg, const uint8_t funding_txid[32], uint32_t
  * commits to (C8a): its version, current digest and payout script, when the records decode as a ready of
  * the slot's scope naming the slot's own factory key */
 void sg_ready_record(sg_slot_t *s, const uint8_t *records, size_t len);
+/* decode.c's (P-2, kind 22, part 2): 1 if `records` may be signed as the member's ready of slot `s`: a
+ * ready of the slot's lobby naming the slot's own factory key, with the seat's own binding (BD3) */
+int sg_ready_ok(const gz_signer_t *sg, const sg_slot_t *s, const uint8_t *records, size_t len);
+/* round.c's (P-2, kind 76; C6): 1 if `records` may be signed as the member's round_ack in `scope`: the
+ * round is open in this signer, its partials made, a verified final held for each of its own items
+ * (gz_sg_round_final), and the ack's held_digest is the one of those finals */
+int sg_ack_ok(const gz_signer_t *sg, const uint8_t scope[32], const uint8_t *records, size_t len);
 /* C5's plausibility ceiling (round.c): 1 and *ceiling, or *none on regtest; 0 with no clock or network. */
 int sg_tip_ceiling(const gz_signer_t *sg, uint32_t *ceiling, int *none);
 

@@ -60,6 +60,7 @@ int gzpd_mode_resolve(int flag, const char *network)
     /* 3.1's one rule: a flag given at start decides for its run, off
      * included; otherwise (a timed choice from the journal, DG-4) the build
      * default, never on mainnet. */
+    GZD_HOOK_OUT(((void)flag, (void)network, 0)); /* compiled out: never on */
     if (flag >= 0)
         return flag != GZPD_FLAG_OFF;
     return gzp_diag_default_on(network);
@@ -68,6 +69,7 @@ int gzpd_mode_resolve(int flag, const char *network)
 /* Starts the writer and makes the run's first entries; P is set. */
 static int writer_start(int why)
 {
+    GZD_HOOK_OUT((P.on = 0, (void)why, -1)); /* compiled out: no writer, no diag/ */
     gzd_config_t c;
     memset(&c, 0, sizeof c);
     c.data_dir = P.data_dir;

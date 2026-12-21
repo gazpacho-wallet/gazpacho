@@ -46,7 +46,13 @@ static void w_x_end(const struct gz_action_list *out)
 static int g_quick;
 /* The digest of fixed-generator outputs (test_definitions). After an intended
  * change: run "test_signing known", check, update. */
+#ifndef W_SIGNER_PORT
 #define KNOWN_ANSWERS 0x45972deccbbeab01ull   /* re-pinned for #124: the world's funding spends the host coin as input 0 */
+#else
+/* On the signer port (S1-A A1a part 2): the stand-in signer draws its own nonces and aux_rand, so the
+ * bytes differ from the key hook's; pinned apart ("test_signing_port known"). */
+#define KNOWN_ANSWERS 0x8a4d60edaf2067dcull
+#endif
 
 typedef struct {
     int done;                   /* the host's newest round has every ack */
@@ -434,7 +440,13 @@ static void test_restores(void)
             }
     printf("  restores: %llu runs, %llu repeated secret draws, %llu second contributions after a restore, %llu new key epochs\n",
            (unsigned long long)runs, (unsigned long long)repeated_draws, (unsigned long long)second, (unsigned long long)epochs);
+#ifndef W_SIGNER_PORT
     CHECK(repeated_draws > 0);
+#else
+    /* On the signer port the engine draws no secret at all (the signer draws its own): nothing of the
+     * engine's can repeat, and the restores' other checks stand. */
+    CHECK(repeated_draws == 0);
+#endif
     CHECK(second == 0);                 /* S5: a restored member contributes only under its new keys */
     CHECK(epochs > 0);
     CHECK(restores == runs);
@@ -575,6 +587,7 @@ static void eng_init(gz_sign_t *e, w_builder_t *b, uint32_t g)
     c.host = g == 0; c.ctx = w_ctx();
     hc[g].b = b; hc[g].g = g;
     c.keys = w_key_hook; c.hook_ctx = &hc[g];
+    w_use_port(&hc[g], &c);
     c.build = w_build; c.retry = w_retry; c.build_ctx = b;
     b->max_attempts = 4;
     c.tick_ms = 1; c.resend_ticks = 4; c.deadline_ticks = 80;
@@ -801,6 +814,7 @@ static size_t begin_proposal(w_builder_t *b, uint32_t attempt, uint8_t *out, siz
     uint8_t p[W_PARAMS];
     size_t n = 0;
     g_fill = 1;
+    w_port_fresh();                     /* on the port, the stand-in's generator too: the same bytes again */
     eng_init(&e, b, 0);
     gz_action_list_init(&list, slots, 64, bytes, sizeof bytes);
     w_params(p, 1, attempt, w_mask(3), 0);
@@ -818,6 +832,7 @@ static void test_definitions(int print)
 {
     static w_builder_t b;
     static uint8_t clean[GZ_SIGN_MAX_PROPOSAL], other[GZ_SIGN_MAX_PROPOSAL];
+    w_port_fresh();                     /* the known answers do not depend on the tests run before */
     memset(&b, 0, sizeof b);
     size_t n = begin_proposal(&b, 1, clean, sizeof clean);
     CHECK(n > 0);                                                   /* the control */
@@ -1038,6 +1053,50 @@ static void test_definitions(int print)
  * round (Active, then Unfinished with why host abort) and its one Retry outcome. Re-pinned for #137's
  * round 3: a member's round_completed carries field 12, the leaf depth its ack was judged with; with that
  * field's writes disabled, every scenario gives its earlier pin again (golden-print on the build server). */
+#if defined(W_SIGNER_PORT) && defined(W_ROUTE)
+/* The routing build (close_on_keys and rebuilt_ack_on_keys, as the node sets them; INTERIM): the port's pins,
+ * but for the three scenarios that restart a member after its partials, whose ack goes to the key hook
+ * (D-s1a1b-19; "test_signing_route golden-print"). */
+static const uint64_t SC_KNOWN[N_SCENARIOS] = {
+    0x1ee7a412894b5c6dull, /* honest-1 */
+    0x74107f1d7c5437f1ull, /* honest-2 */
+    0x27cd96b855a94e07ull, /* duplicates */
+    0x12bf8c82a6c03b09ull, /* member-restart-nonces */
+    0xcbb385a30a727807ull, /* member-restart-signed: its ack, of a round rebuilt after its partials, by the key hook */
+    0x6f8be4e42027f29cull, /* tier-abort */
+    0x3a38f39fda94940eull, /* host-restarts */
+    0x62e9fb4517f21effull, /* timers */
+    0x848d7587d0285f54ull, /* host-faults */
+    0x9eff60e56d397532ull, /* member-faults */
+    0x841567421ce5df4aull, /* proposals */
+    0x12e08d122159a0b6ull, /* journal */
+    0xaec93c7fb62ddce5ull, /* edges */
+    0xd431a6b5f4c5e64full, /* reconnect */
+    0x088ca7390fac6d56ull, /* records */
+    0xe8eddca1cd771727ull, /* exposure */
+};
+#elif defined(W_SIGNER_PORT)
+/* The same scenarios on the signer port, pinned apart ("test_signing_port golden-print"): every nonce and
+ * signature is the stand-in signer's, from its own generator. */
+static const uint64_t SC_KNOWN[N_SCENARIOS] = {
+    0x1ee7a412894b5c6dull, /* honest-1 */
+    0x74107f1d7c5437f1ull, /* honest-2 */
+    0x27cd96b855a94e07ull, /* duplicates */
+    0x12bf8c82a6c03b09ull, /* member-restart-nonces */
+    0xf3d490c57b72d113ull, /* member-restart-signed: the restarted member's signer round opened again for its ack */
+    0x6f8be4e42027f29cull, /* tier-abort */
+    0x3a38f39fda94940eull, /* host-restarts */
+    0x62e9fb4517f21effull, /* timers */
+    0x848d7587d0285f54ull, /* host-faults */
+    0x9eff60e56d397532ull, /* member-faults */
+    0x841567421ce5df4aull, /* proposals */
+    0x12e08d122159a0b6ull, /* journal */
+    0x80e3cdc9bbc85a34ull, /* edges */
+    0x7599dee5b8b1350aull, /* reconnect */
+    0x088ca7390fac6d56ull, /* records */
+    0xe8eddca1cd771727ull, /* exposure */
+};
+#else
 static const uint64_t SC_KNOWN[N_SCENARIOS] = {
     0x57f3bf4dc200e206ull, /* honest-1 */
     0x347ee95feea4d044ull, /* honest-2 */
@@ -1056,6 +1115,7 @@ static const uint64_t SC_KNOWN[N_SCENARIOS] = {
     0xf5b58c4df303aa9cull, /* records */
     0x1ff57621f4805033ull, /* exposure: round 4, no attempt after an abandonment (reason 129) */
 };
+#endif
 
 static void test_golden(int print)
 {
@@ -2329,6 +2389,7 @@ static void test_revived_round_funding(void)
                       (m->state == GZ_SIGN_ROUND_UNFINISHED || m->state == GZ_SIGN_ROUND_ACTIVE));   /* not given up for good */
             }
             /* the host's valid result and round_complete, after all */
+            unsigned long hook0 = W_KEY_HOOK_CALLS;
             h_inject(&h, 0, 1, res, rlen);
             m = h_find(&h, 1, id);
             CHECK(m && m->state == GZ_SIGN_ROUND_ACTIVE && m->tier_state[0] == GZ_SIGN_TIER_DONE);
@@ -2336,6 +2397,12 @@ static void test_revived_round_funding(void)
             h_inject(&h, 0, 1, cpl, clen);
             m = h_find(&h, 1, id);
             CHECK(m && m->state == GZ_SIGN_ROUND_COMPLETE && h_count_kind(&h, 1, GZ_SIGN_MSG_ACK) == acks + 1);
+#ifdef W_ROUTE
+            /* review of #329, H1 and B L2: per case, the key hook acks only the round rebuilt at a start */
+            CHECK(restart == 2 ? W_KEY_HOOK_CALLS > hook0 : W_KEY_HOOK_CALLS == hook0);
+#else
+            (void)hook0;
+#endif
             size_t no = h.builder.m_n_outcomes[1], fundings = 0;
             for (size_t k = 0; k < no && k < 8; k++) fundings += h.builder.m_outcomes[1][k] == GZ_SIGN_OUTCOME_FUNDING;
             CHECK(no >= 2 && no <= 8 && fundings == 1 && h.builder.m_outcomes[1][no - 1] == GZ_SIGN_OUTCOME_FUNDING &&
@@ -2387,6 +2454,142 @@ static void test_revived_round_funding(void)
             CHECK(h.builder.m_n_outcomes[1] == no && h.errors == 0);  /* told once */
             h_free(&h);
         }
+}
+
+/* Review of #329, H1: the key hook signs the ack only of a round read back from the journal at a start with its
+ * partials out (D-s1a1b-19), never of one the running engine gave up and took up again. Member 1 holds the
+ * round Signed, its partials made by its signer round. Then (0) the host's signed round_abort in Signed, (1) a
+ * newer attempt of the same check, which supersedes it, or (2) its lobby's cancel: the round may still be
+ * acked, so its signer round stays open (sg_handle, sg_partial), and the host's valid result and round_complete
+ * after all are acked through the signer, which checks the finals first (C6): no key hook call. (3) The abort,
+ * then a restart: the round comes back rebuilt (sg_rebuilt) with no signer round, and its ack is the key
+ * hook's, as ruled. (4) The abort, then the signer forgets its rounds with no restart (the program drops a
+ * lobby's signer slot at slot_closed, D-s1a1b-24): no ack at all, never one on the key hook. (5) The abort, then
+ * the round's signer round is gone from the engine's own memory too (sg_handle and sg_partial cleared, as the
+ * engine did before this fix) and the signer will not open it again: still no ack, and none on the key hook, since
+ * the round was not read back at a start (sg_rebuilt). */
+static void test_revived_ack_route(void)
+{
+    static uint8_t res[GZ_SIGN_MAX_MSG], cpl[GZ_SIGN_MAX_MSG];
+    for (int how = 0; how < 6; how++) {
+        harness_t h;
+        size_t rlen, clen;
+        uint8_t id[32], scope[32];
+        gz_action_list_t list;
+#ifndef W_SIGNER_PORT
+        if (how >= 4) continue;                                  /* no signer to forget anything */
+#endif
+        h_init(&h, 3);
+        CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+        rv_hold_back(&h, res, &rlen, cpl, &clen);
+        const gz_sign_round_t *m = h_newest(&h, 1);
+        CHECK(rlen > 0 && clen > 0 && m && m->state == GZ_SIGN_ROUND_ACTIVE && m->tier_state[0] == GZ_SIGN_TIER_SIGNED);
+        if (!rlen || !clen || !m) { h_free(&h); continue; }
+        memcpy(id, m->id, 32);
+        memcpy(scope, m->def.outer_digest, 32);
+        CHECK(!m->sg_rebuilt);
+#ifdef W_SIGNER_PORT
+        CHECK(m->sg_handle != 0 && m->sg_partial);
+#endif
+        if (how == 1) {                                          /* a newer attempt of the same check, run through */
+            CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+            h_flush(&h, 100000);
+        } else if (how == 2) {                                   /* its lobby's cancel */
+            gz_action_list_init(&list, h_slots, 512, h_bytes, sizeof h_bytes);
+            CHECK(gz_sign_cancel(h.p[1].e, scope, &list) == GZ_OK);
+            h_apply(&h, 1, &list);
+        } else {                                                 /* the host's signed round_abort in Signed */
+            uint8_t ab[512];
+            h_inject(&h, 0, 1, ab, make_abort(ab, id, 4, 0));
+        }
+        while (h.nq) h_drop_msg(&h, 0);
+        m = h_find(&h, 1, id);
+        CHECK(m && m->tier_state[0] == GZ_SIGN_TIER_SIGNED && m->ever_partial && !m->sg_rebuilt);
+        if (how == 0 || how >= 3) CHECK(m && m->state == GZ_SIGN_ROUND_UNFINISHED && m->why == GZ_SIGN_WHY_HOST_ABORT);
+        if (how == 1) CHECK(m && m->state == GZ_SIGN_ROUND_UNFINISHED && m->why == GZ_SIGN_WHY_SUPERSEDED);
+#ifdef W_SIGNER_PORT
+        CHECK(m && m->sg_handle != 0 && m->sg_partial);          /* RULE:PORT_KEEP_REVIVABLE */
+        if (how >= 4) gz_sst_reset(W_SST[1]);
+        if (how == 5) {                                          /* the engine's memory of it gone as well */
+            for (int k = 0; k < GZ_SIGN_MAX_ROUNDS; k++)
+                if (!memcmp(h.p[1].e->rounds[k].id, id, 32)) { h.p[1].e->rounds[k].sg_handle = 0; h.p[1].e->rounds[k].sg_partial = 0; }
+            gz_sst_refuse_open(W_SST[1], 1);                     /* the signer cannot take it up again (C6, D-s1a1b-5) */
+        }
+#endif
+        if (how == 3) {
+            CHECK(h_restart(&h, 1) == GZ_OK);
+            while (h.nq) h_drop_msg(&h, 0);
+            m = h_find(&h, 1, id);
+            CHECK(m && m->sg_rebuilt && !m->sg_handle && !m->sg_partial);   /* RULE:REBUILT_FLAG */
+        }
+        unsigned long hook0 = W_KEY_HOOK_CALLS, fac0 = W_KEY_HOOK_FACTORY;
+#ifdef W_SIGNER_PORT
+        uint32_t fin0 = gz_sst_counts(W_SST[1]).finals;
+#endif
+        size_t acks = h_count_kind(&h, 1, GZ_SIGN_MSG_ACK);
+        h_inject(&h, 0, 1, res, rlen);
+        h_inject(&h, 0, 1, cpl, clen);
+        m = h_find(&h, 1, id);
+        if (how >= 4) CHECK(m && m->state != GZ_SIGN_ROUND_COMPLETE && h_count_kind(&h, 1, GZ_SIGN_MSG_ACK) == acks);
+        else CHECK(m && m->state == GZ_SIGN_ROUND_COMPLETE && h_count_kind(&h, 1, GZ_SIGN_MSG_ACK) == acks + 1);
+#ifdef W_SIGNER_PORT
+        /* through the signer: it took the finals before it signed the ack (C6) */
+        if (how <= 2) CHECK(gz_sst_counts(W_SST[1]).finals > fin0);
+#endif
+#ifdef W_ROUTE
+        /* RULE:ROUTE_REBUILT_AT_START: the key hook only for the rebuilt round's ack, a contribution key only */
+        CHECK(how == 3 ? W_KEY_HOOK_CALLS > hook0 : W_KEY_HOOK_CALLS == hook0);
+        CHECK(W_KEY_HOOK_FACTORY == fac0 && w_acks_refused() == 0);
+#else
+        (void)hook0; (void)fac0;
+#endif
+        h_free(&h);
+    }
+}
+
+/* Review of #329, H1 (ROUTE_REBUILT_ACK_ONLY): a round read back at a start whose signer round of this life then made
+ * partials of its own is acked through the signer, not the key hook. Member 1 restarts with its tier 0 partials out
+ * (sg_rebuilt); its signer round is opened again for tier 1's nonces, makes tier 1's partials (sg_partial), and the
+ * ack goes through the signer, which holds every final of member 1's items first (C6). */
+static void test_rebuilt_then_signed_ack(void)
+{
+    harness_t h;
+    uint8_t id[32];
+    int own1 = 0;
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 2, 3, 0) == GZ_OK);
+    const gz_sign_round_t *m = NULL;
+    for (size_t guard = 0; h.nq && guard < 100000; guard++) {
+        m = h_newest(&h, 1);
+        if (m && m->tier_state[0] == GZ_SIGN_TIER_SIGNED) break;
+        h_deliver(&h, 0, 0);
+    }
+    m = h_newest(&h, 1);
+    CHECK(m && m->def.n_tiers == 2 && m->tier_state[0] == GZ_SIGN_TIER_SIGNED && !m->sg_rebuilt);
+    if (!m) { h_free(&h); return; }
+    for (uint16_t i = 0; i < m->def.n_items; i++)
+        for (uint8_t k = 0; k < m->def.items[i].n_signers; k++)
+            own1 += m->def.items[i].tier == 1 && m->def.items[i].signers[k] == m->me;
+    CHECK(own1 > 0);                                                 /* member 1 signs in tier 1 too */
+    memcpy(id, m->id, 32);
+    CHECK(h_restart(&h, 1) == GZ_OK);
+    m = h_find(&h, 1, id);
+    CHECK(m && m->sg_rebuilt && !m->sg_partial && !m->sg_handle);
+    unsigned long hook0 = W_KEY_HOOK_CALLS;
+    size_t acks = h_count_kind(&h, 1, GZ_SIGN_MSG_ACK);
+    h_flush(&h, 100000);
+    m = h_find(&h, 1, id);
+    CHECK(m && m->state == GZ_SIGN_ROUND_COMPLETE && m->sg_rebuilt && h_count_kind(&h, 1, GZ_SIGN_MSG_ACK) == acks + 1);
+#ifdef W_SIGNER_PORT
+    CHECK(m && m->sg_partial && m->sg_handle != 0);                 /* tier 1's partials, by this life's signer round */
+#endif
+#ifdef W_ROUTE
+    CHECK(W_KEY_HOOK_CALLS == hook0 && w_acks_refused() == 0);      /* RULE:ROUTE_REBUILT_ACK_ONLY */
+#else
+    (void)hook0;
+#endif
+    CHECK(h_find(&h, 0, id) && h_find(&h, 0, id)->state == GZ_SIGN_ROUND_DONE);
+    h_free(&h);
 }
 
 /* Review B of #137, H1: H11 asks for a new funding transaction. A next attempt of the lobby on another
@@ -3343,17 +3546,19 @@ static void test_ack_depth_field(void)
 
 /* DG-2 (X5): every why is its own registry row (700 + the value, 701 to 729
  * when the range was made; main's D2_ORDER and D2_NOT_HELD took the next free
- * numbers, 730 and 731: register row 474), in the Round area; the reasons the
- * registry gives are exactly the messages.md 7.9 table gz_sign_reason held by
- * hand before (kept here, independently). */
+ * numbers, 730 and 731: register row 474; main's SIGNER, the signer port's
+ * refusal, 732), in the Round area; the reasons the registry gives are exactly
+ * the messages.md 7.9 table gz_sign_reason held by hand before (kept here,
+ * independently; SIGNER's 1 from main's table). */
 static void test_reason_registry(void)
 {
     static const uint16_t BEFORE[] = {0, 1, 1, 2, 5, 3, 6, 5, 5, 3, 4, 4, 5, 5, 5, 4, 4, 5, 6, 12, 9, 11, 0, 0, 4, 4, 4, 6, 129, 12,
-                                      5, 5};
-    CHECK(sizeof BEFORE / sizeof BEFORE[0] == (size_t)GZ_SIGN_WHY_D2_NOT_HELD + 1);
+                                      5, 5, 1};
+    CHECK(sizeof BEFORE / sizeof BEFORE[0] == (size_t)GZ_SIGN_WHY_SIGNER + 1);
     CHECK(gz_rule_of_why(GZ_SIGN_WHY_D2_ORDER) == GZ_RULE_SIGNING_D2_ORDER && GZ_RULE_SIGNING_D2_ORDER == 730);
     CHECK(gz_rule_of_why(GZ_SIGN_WHY_D2_NOT_HELD) == GZ_RULE_SIGNING_D2_NOT_HELD && GZ_RULE_SIGNING_D2_NOT_HELD == 731);
-    for (unsigned w = 1; w <= (unsigned)GZ_SIGN_WHY_D2_NOT_HELD; w++) {
+    CHECK(gz_rule_of_why(GZ_SIGN_WHY_SIGNER) == GZ_RULE_SIGNING_SIGNER && GZ_RULE_SIGNING_SIGNER == 732);
+    for (unsigned w = 1; w <= (unsigned)GZ_SIGN_WHY_SIGNER; w++) {
         uint16_t r = gz_rule_of_why((uint8_t)w);
         CHECK(r == 700u + w && gz_rule_known(r) && gz_rule_area(r) == 0x0002u); /* GZ_AREA_ROUND, node.h */
         if (w != GZ_SIGN_WHY_BUILD) CHECK(gz_sign_reason((uint8_t)w, 0) == BEFORE[w] && gz_rule_wire_reason(r) == BEFORE[w]);
@@ -3980,6 +4185,189 @@ static void test_g2_member_release_order(void)
     h_free(&h);
 }
 
+#ifdef W_SIGNER_PORT
+/* ---- the signer port (signing.h; S1-A A1a part 2, D-s1a1b-7) ----
+ * On the port the engine holds no secret: every nonce, partial signature and message signature of a party
+ * is its signer's (here the stand-in, signer/tests/sign_standin.c), and a signer's refusal is the party's. */
+
+static int port_zero(const void *p, size_t n)
+{
+    const uint8_t *q = p;
+    for (size_t i = 0; i < n; i++)
+        if (q[i]) return 0;
+    return 1;
+}
+
+/* gz_sign_init takes the port whole with no key hook, or the key hook with no port; nothing in between. */
+static void test_port_init(void)
+{
+    static gz_sign_t e;
+    static w_builder_t b;
+    gz_sign_config_t c;
+    gz_ports_t ports = {{det_fill, NULL}, {det_now, det_now, NULL}};
+    gz_sst_t *s = gz_sst_new(w_ctx(), w_port_key, NULL, w_port_rnd, &W_SST_RND[0]);
+    CHECK(s != NULL);
+    memset(&c, 0, sizeof c);
+    c.ctx = w_ctx(); c.build = w_build; c.build_ctx = &b; c.tick_ms = 1;
+    gz_sst_port(s, &c.signer);
+    CHECK(gz_sign_init(&e, &c, &ports, 7) == GZ_OK);                      /* the port, no key hook */
+    c.signer.final = NULL;
+    CHECK(gz_sign_init(&e, &c, &ports, 7) == GZ_ERR_ARGUMENT);            /* a port with a hook missing */
+    gz_sst_port(s, &c.signer); c.signer.close = NULL;
+    CHECK(gz_sign_init(&e, &c, &ports, 7) == GZ_ERR_ARGUMENT);
+    memset(&c.signer, 0, sizeof c.signer);
+    CHECK(gz_sign_init(&e, &c, &ports, 7) == GZ_ERR_ARGUMENT);            /* neither */
+    c.keys = w_key_hook;
+    CHECK(gz_sign_init(&e, &c, &ports, 7) == GZ_OK);                      /* the key hook alone */
+    gz_sst_port(s, &c.signer); c.signer.open = NULL;
+    CHECK(gz_sign_init(&e, &c, &ports, 7) == GZ_ERR_ARGUMENT);            /* the key hook with half a port */
+    /* routing by purpose (close_on_keys, INTERIM until A1b): only with the whole port and the key hook */
+    gz_sst_port(s, &c.signer); c.close_on_keys = 1;
+    CHECK(gz_sign_init(&e, &c, &ports, 7) == GZ_OK);                      /* both */
+    c.keys = NULL;
+    CHECK(gz_sign_init(&e, &c, &ports, 7) == GZ_ERR_ARGUMENT);            /* the port alone */
+    c.keys = w_key_hook; memset(&c.signer, 0, sizeof c.signer);
+    CHECK(gz_sign_init(&e, &c, &ports, 7) == GZ_ERR_ARGUMENT);            /* the key hook alone */
+    /* the rebuilt round's ack on the key hook (rebuilt_ack_on_keys, INTERIM until A4): only with close_on_keys */
+    gz_sst_port(s, &c.signer); c.close_on_keys = 1; c.rebuilt_ack_on_keys = 1;
+    CHECK(gz_sign_init(&e, &c, &ports, 7) == GZ_OK);
+    c.close_on_keys = 0;
+    CHECK(gz_sign_init(&e, &c, &ports, 7) == GZ_ERR_ARGUMENT);
+    c.rebuilt_ack_on_keys = 0;
+    gz_sign_wipe(&e);
+    gz_sst_free(s);
+}
+
+/* An honest two-tier round: done, every nonce and partial made by the parties' signers and none by an
+ * engine, each member's finals given to its signer before its ack (C6), the engines' secret work areas
+ * zero, and every signer round closed once the engines are wiped. */
+static void test_port_honest(void)
+{
+    harness_t h;
+    h_init(&h, 3);
+    CHECK(h_begin(&h, 2, 3, 0) == GZ_OK);
+    h_flush(&h, 100000);
+    const gz_sign_round_t *r = h_newest(&h, 0);
+    CHECK(r && r->state == GZ_SIGN_ROUND_DONE && SET_IS(r->acked, 0xeu));
+    for (uint32_t g = 0; g <= 3; g++) {
+        gz_sst_counts_t c = gz_sst_counts(W_SST[g]);
+        const gz_sign_t *e = h.p[g].e;
+        CHECK(c.opened == 1 && c.refused == 0 && c.open_now == 1);
+        CHECK(c.nonces > 0 && c.nonces == e->counters[GZ_SIGN_COUNT_NONCES_MADE]);
+        CHECK(c.partials > 0 && c.partials == e->counters[GZ_SIGN_COUNT_PARTIALS_MADE]);
+        CHECK(g == 0 ? c.finals == 0 : c.finals > 0);
+        CHECK(port_zero(&e->work_fkp, sizeof e->work_fkp) && port_zero(&e->work_ckp, sizeof e->work_ckp) &&
+              port_zero(e->work_sk, sizeof e->work_sk) && port_zero(e->work_rnd, sizeof e->work_rnd));
+        for (int k = 0; k < GZ_SIGN_MAX_ROUNDS; k++) CHECK(port_zero(e->rounds[k].secnonce, sizeof e->rounds[k].secnonce));
+    }
+    for (uint32_t g = 0; g <= 3; g++) {
+        gz_sign_wipe(h.p[g].e);
+        CHECK(gz_sst_counts(W_SST[g]).open_now == 0);                    /* RULE:PORT_CLOSE_ON_WIPE */
+    }
+    h_free(&h);
+}
+
+/* The member's signer refuses the round (its own checks), though the member's builder took it: the member
+ * refuses with reason 1 and nothing of it leaves (no nonce, no partial, no ack), and its signer holds no
+ * round. The host's own signer refusing: the host proposes nothing. */
+static void test_port_refused(void)
+{
+    harness_t h;
+    gz_sign_msg_t m;
+    h_init(&h, 3);
+    gz_sst_refuse_open(W_SST[2], 1);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    h_flush(&h, 100000);
+    const h_sent_t *a = h_sent_kind(&h, 2, GZ_SIGN_MSG_ABORT, 0);
+    CHECK(a && gz_sign_decode(a->b, a->len, &m) && m.reason == 1);
+    CHECK(h_count_kind(&h, 2, GZ_SIGN_MSG_NONCES) == 0 && h_count_kind(&h, 2, GZ_SIGN_MSG_PARTIALS) == 0 &&
+          h_count_kind(&h, 2, GZ_SIGN_MSG_ACK) == 0);
+    gz_sst_counts_t c = gz_sst_counts(W_SST[2]);
+    CHECK(c.refused >= 1 && c.opened == 0 && c.nonces == 0 && c.partials == 0 && c.open_now == 0);
+    CHECK(h.p[2].e->counters[GZ_SIGN_COUNT_NONCES_MADE] == 0 && h.p[2].e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == 0);
+    /* Refused at its proposal: asked once, and the round left its slot then (not later, at its nonces). */
+    CHECK(c.refused == 1 && !gz_sign_latest(h.p[2].e));                 /* RULE:PORT_MEMBER_OPEN */
+    h_free(&h);
+
+    h_init(&h, 3);
+    gz_sst_refuse_open(W_SST[0], 1);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);                                /* refused: the outcome Failed, nothing sent */
+    CHECK(h.builder.n_outcomes >= 1 && h.builder.outcomes[h.builder.n_outcomes - 1] == (int)GZ_SIGN_OUTCOME_FAILED);
+    CHECK(h_count_kind(&h, 0, GZ_SIGN_MSG_PROPOSE) == 0 && gz_sst_counts(W_SST[0]).open_now == 0);   /* RULE:PORT_HOST_OPEN */
+    CHECK(h.p[0].e->counters[GZ_SIGN_COUNT_NONCES_MADE] == 0 && !gz_sign_latest(h.p[0].e));
+    h_free(&h);
+
+    /* The host's signer refuses to sign the proposal (and writes a good signature all the same): nothing is
+     * proposed, the outcome is Failed. */
+    h_init(&h, 3);
+    gz_sst_fault(W_SST[0], GZ_SST_REFUSE_SIGN_FILLED);
+    CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+    h_flush(&h, 100000);
+    CHECK(h.builder.n_outcomes >= 1 && h.builder.outcomes[h.builder.n_outcomes - 1] == (int)GZ_SIGN_OUTCOME_FAILED);
+    CHECK(h_count_kind(&h, 0, GZ_SIGN_MSG_PROPOSE) == 0 && gz_sst_counts(W_SST[0]).opened == 0);
+    CHECK(h.p[1].e->counters[GZ_SIGN_COUNT_NONCES_MADE] == 0 && !gz_sign_latest(h.p[0].e));
+    h_free(&h);
+}
+
+/* An envelope of a round is signed only under the round's own contribution key (as sign_digest's, review B
+ * of #115). Member 1's signer gives another contribution key from round_complete on (as after a restore, a
+ * new seat's): its ack is not signed and nothing is sent, so the old seat and the new are never linked.
+ * With its own key, the same round is acked. */
+static void test_port_own_key(void)
+{
+    for (int other = 0; other <= 1; other++) {       /* its own key (the ack leaves), then another (none does) */
+        harness_t h;
+        h_init(&h, 3);
+        CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+        while (h.nq && q_find(&h, 0, 1, GZ_SIGN_MSG_COMPLETE) < 0) h_deliver(&h, 0, 0);
+        CHECK(q_find(&h, 0, 1, GZ_SIGN_MSG_COMPLETE) >= 0 && h_count_kind(&h, 1, GZ_SIGN_MSG_PARTIALS) == 1);
+        if (other) h.builder.other_contribution = 1u << 1;
+        h_flush(&h, 100000);
+        CHECK(h_count_kind(&h, 1, GZ_SIGN_MSG_ACK) == (other ? 0 : 1));   /* RULE:PORT_SAME_CONTRIBUTION */
+        h.builder.other_contribution = 0;
+        h_free(&h);
+    }
+}
+
+/* What the engine does with a signer that refuses a step or returns a bad value. A nonce refused, or one
+ * whose attestation does not verify under the member's key: reason 1, no nonce leaves. A partial refused,
+ * or one that does not verify: reason 1 (before any partial left), no partial leaves. Its finals refused
+ * (C6): no ack. */
+static void test_port_faults(void)
+{
+    static const int before_partial[] = {GZ_SST_REFUSE_NONCE, GZ_SST_BAD_ATTEST, GZ_SST_REFUSE_PARTIAL, GZ_SST_BAD_PARTIAL,
+                                         GZ_SST_REFUSE_NONCE_FILLED, GZ_SST_REFUSE_PARTIAL_FILLED};   /* RULE:PORT_NONCE RULE:PORT_PARTIAL */
+    for (size_t k = 0; k < sizeof before_partial / sizeof before_partial[0]; k++) {
+        harness_t h;
+        gz_sign_msg_t m;
+        int f = before_partial[k];
+        h_init(&h, 3);
+        gz_sst_fault(W_SST[1], f);
+        CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+        h_flush(&h, 100000);
+        const h_sent_t *a = h_sent_kind(&h, 1, GZ_SIGN_MSG_ABORT, 0);
+        CHECK(a && gz_sign_decode(a->b, a->len, &m) && m.reason == 1);
+        CHECK(h_count_kind(&h, 1, GZ_SIGN_MSG_PARTIALS) == 0 && h_count_kind(&h, 1, GZ_SIGN_MSG_ACK) == 0);
+        if (f == GZ_SST_REFUSE_NONCE || f == GZ_SST_BAD_ATTEST || f == GZ_SST_REFUSE_NONCE_FILLED) CHECK(h_count_kind(&h, 1, GZ_SIGN_MSG_NONCES) == 0);
+        else CHECK(h_count_kind(&h, 1, GZ_SIGN_MSG_NONCES) >= 1);
+        CHECK(h.p[1].e->counters[GZ_SIGN_COUNT_PARTIALS_MADE] == 0);
+        CHECK(gz_sst_counts(W_SST[1]).open_now == 0);                    /* nothing could follow: closed */
+        h_free(&h);
+    }
+    {
+        harness_t h;
+        h_init(&h, 3);
+        gz_sst_fault(W_SST[1], GZ_SST_REFUSE_FINAL);
+        CHECK(h_begin(&h, 1, 3, 0) == GZ_OK);
+        h_flush(&h, 100000);
+        const gz_sign_round_t *r = h_newest(&h, 0);
+        CHECK(h_count_kind(&h, 1, GZ_SIGN_MSG_PARTIALS) == 1 && h_count_kind(&h, 1, GZ_SIGN_MSG_ACK) == 0);   /* RULE:PORT_FINALS_BEFORE_ACK */
+        CHECK(r && !gz_pset_has(&r->acked, 1) && gz_pset_has(&r->acked, 2) && gz_pset_has(&r->acked, 3));
+        h_free(&h);
+    }
+}
+#endif
+
 int main(int argc, char **argv)
 {
     if (argc == 3 && !strcmp(argv[1], "replay-seeds")) return replay_seeds(argv[2]);
@@ -4001,16 +4389,41 @@ int main(int argc, char **argv)
     SECTION("golden", test_golden(0));
     SECTION("model", test_model(g_quick > 1 ? 4 : g_quick ? 20 : 120));
     SECTION("faults", test_faults());
+    unsigned long hook0 = W_KEY_HOOK_CALLS;
     SECTION("honest", test_honest());
+    unsigned long hook_honest = W_KEY_HOOK_CALLS - hook0;
     SECTION("t1", test_t1());
+    hook0 = W_KEY_HOOK_CALLS;
     SECTION("crashes", test_crashes());
+    unsigned long hook_crashes = W_KEY_HOOK_CALLS - hook0, hook_port = 0;
     SECTION("restores", test_restores());
     SECTION("g1", (test_g1_payouts_signed(), test_g1_one_more_refused(), test_g1_reserve_refused()));
     SECTION("g2", (test_g2_honest(), test_g2_withheld_payout(), test_g2_not_held(), test_g2_host_release_order(),
                    test_g2_member_release_order()));
+#ifdef W_SIGNER_PORT
+    hook0 = W_KEY_HOOK_CALLS;
+    SECTION("port", (test_port_init(), test_port_honest(), test_port_refused(), test_port_faults(), test_port_own_key()));
+    hook_port = W_KEY_HOOK_CALLS - hook0;
+#endif
     SECTION("errors", (test_reason_registry(), test_errors(), test_eviction_order(), test_restart_keeps_unfinished(), test_handoff_calls(), test_key_gone_mid_round(), test_abort_blame(), test_result_foreign_item(), test_proposal_scope(),
                        test_blame_across_attempts(), test_deadline_abort(), test_proposal_too_long(), test_ack_signature(), test_acked_attempt_abandoned(), test_h11_member(), test_h11_unfinished(), test_h11_unparsable_inputs(), test_other_tree_on_unresolved(), test_released(), test_host_abort_after_partials(),
-                       test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_revived_round_funding(), test_h11_same_tx(), test_h11_same_tx_unresolved(), test_h11_at_signing(), test_ack_depth_saved(), test_h11_shared_input_settled(), test_archive_past_max(), test_h11_archived(), test_drop_scope_keeps_state(), test_funding_inputs_cap(), test_no_attempt_after_abandoned(), test_watch_budget_place(), test_ack_depth_field(), test_partials_missing(), test_sets_saved(), test_many_rounds(g_quick ? 60 : 1000)));
+                       test_message_scope(), test_early_partials(), test_bad_ack_rate(), test_revived_round_funding(), test_revived_ack_route(), test_rebuilt_then_signed_ack(), test_h11_same_tx(), test_h11_same_tx_unresolved(), test_h11_at_signing(), test_ack_depth_saved(), test_h11_shared_input_settled(), test_archive_past_max(), test_h11_archived(), test_drop_scope_keeps_state(), test_funding_inputs_cap(), test_no_attempt_after_abandoned(), test_watch_budget_place(), test_ack_depth_field(), test_partials_missing(), test_sets_saved(), test_many_rounds(g_quick ? 60 : 1000)));
+#ifdef W_ROUTE
+    /* Routing by purpose: every round of these sections is a creation round, so with the key hook set
+     * beside the port it signs through the port (signing.h, close_on_keys). The one exception is the ack of
+     * a round rebuilt at a start after its partials went out, which the signer would refuse (C6) and which
+     * goes to the hook (rebuilt_ack_on_keys, D-s1a1b-19): never in an honest run or the port section, a
+     * contribution key only, and the stand-in never refused an ack. The crashes section has such acks
+     * (33 in a full run). */
+    printf("  key hook calls: %lu (honest %lu, crashes %lu, port %lu; factory keys %lu), acks refused: %llu\n",
+           W_KEY_HOOK_CALLS, hook_honest, hook_crashes, hook_port, W_KEY_HOOK_FACTORY,
+           (unsigned long long)w_acks_refused());
+    CHECK(hook_honest == 0 && hook_port == 0 && W_KEY_HOOK_FACTORY == 0 && w_acks_refused() == 0);
+    CHECK(w_port_total() > 0 || !strcmp(only, "decoders"));          /* the decoders make no engine */
+    if (!g_quick && (!*only || !strcmp(only, "crashes"))) CHECK(hook_crashes > 0);   /* quick runs reach none */
+#else
+    (void)hook_honest; (void)hook_crashes; (void)hook_port;
+#endif
     printf("  illegal-argument callbacks: %d\n", g_illegal);
     CHECK(g_illegal == 0);
     /* DG-2 (diag-explain.md 6.3, 6.4): explanations on, the same run. Every step

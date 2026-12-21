@@ -382,7 +382,7 @@ Tagging is the largest one-off job (about 450 MUSTs and 270 lower-case "must"s a
 |---|---|
 | Memory | One side list per node: 512 × 120 bytes = 60 KiB (and, in test builds only, a visit list of the same count), fixed, made at start, beside the action list's arena. Phones (later) can halve it with the worst-step bound |
 | Time, mode off | One pointer test per decision; the rule argument to `gz_action_list_add` is a register. Not measurable against a step |
-| Time, mode on | One 120-byte write per decision, then the program's walk at `submit()`. A proposal's tree check is one `passed` record, not 57. Within DG-T6's 5 % (measured, nightly) |
+| Time, mode on | One 120-byte write per decision, then the program's walk at `submit()`. A proposal's tree check is one `passed` record, not 57. OFF costs nothing (DG-T6a, required); on, measured on end-to-end work nightly (DG-T6b; `spec/diagnostics.md` 10.4) |
 | Trace volume | About 1 to 5 more entries per step; a signing round's few hundred entries grow by about a third. Within the 500 MiB cap |
 | Code | Core: `rules.h` generated (about 2,000 lines for 300 rows), about 60 lines of side-list code, and one edited line per decision site (several hundred). Program: about 300 lines (the walk, validation, `engine.check`, `engine.wait`). Tools: `gen-rules.py`, `check-rules.py`, `check-explain.py`, about 700 lines with self-tests |
 | Registry | About 300 rows for the engines on `main`; channel, payment and tower add perhaps 250 |

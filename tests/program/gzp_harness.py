@@ -48,6 +48,12 @@ class Proc:
         self.cv = threading.Condition()
         self.log = open(os.path.join(log_dir, name + ".log"), "a")
         args = unlock_args(args)
+        # DG-T6b (diag_overhead.py): the nightly runs a whole scenario with the
+        # mode off and on; a process that chooses its own mode keeps it.
+        mode = os.environ.get("GZP_DIAG_MODE")
+        if (mode in ("off", "on") and args and os.path.basename(args[0]).startswith("gazpacho-test") and
+                not any(a.startswith("--diagnostics") for a in args)):
+            args.append("--diagnostics=" + mode)
         self.p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                   stdin=subprocess.PIPE if stdin else subprocess.DEVNULL, text=True, bufsize=1,
                                   pass_fds=pass_fds)

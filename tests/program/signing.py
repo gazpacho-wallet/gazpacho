@@ -129,6 +129,15 @@ def sign(exe, work):
             check(ms[n].count(r"sign-outcome scope=%s .*outcome=1 " % t.tag) == 1, "1: one Funding outcome on %s" % n)
         check(m3.wait_for(r"key-forget scope=%s" % t.tag, timeout=20, start=mk3) is not None,
               "1: the AT_JOIN member's scoped secret is forgotten once its signed round is over")
+        # S1-A A1a part 2, step 2: every creation round is opened in each party's own round signer, which
+        # checks it itself (gz_sg_round_open) and makes its nonces and partial signatures; the signer refuses
+        # nothing of an honest round (the AT_JOIN member's included), and m4, refused by its own checks first,
+        # never opens one.
+        for n, p in [("host", h)] + [(k, ms[k]) for k in ("m1", "m2", "m3")]:
+            check(p.count(r"round-signer-open scope=%s" % t.tag) >= 2,
+                  "1: %s opened every attempt's round in its round signer" % n)
+            check(p.count(r"round-signer-(open-)?refused") == 0, "1: %s's round signer refused nothing" % n)
+        check(ms["m4"].count(r"round-signer-open ") == 0, "1: m4 opened no round in its round signer")
         clean(w, "1")
         w.stop()
         hj = w.journal("host")

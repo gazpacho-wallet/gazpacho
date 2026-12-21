@@ -1584,6 +1584,7 @@ static const char *const SC_NAMES[N_SCENARIOS] = {
 
 static uint64_t run_scenario(int k)
 {
+    w_port_fresh();                     /* on the signer port: each scenario's transcript stands alone */
     switch (k) {
     case 0: return sc_honest(1);
     case 1: return sc_honest(2);

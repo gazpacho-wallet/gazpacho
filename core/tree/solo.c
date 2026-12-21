@@ -14,6 +14,8 @@
  *   gz_tree_solo_tree_check    step 4 on the bytes, independently of both
  *                              builders
  *   gz_tree_solo_payout_check  step 5: the payouts and record 44
+ *   gz_tree_solo_channel       channel.md CN-1a: a member's channel outpoint
+ *                              and amount, from the held tree (solo-3)
  *
  * Until the switch (solo-6) no proposal reaches these: the member's check
  * refuses record 54. Pure like the rest of the core. */
@@ -377,4 +379,27 @@ gz_chk_t gz_tree_solo_payout_check(const gz_tree_t *t, const gz_payouts_t *ps, c
     }
     *at = -1;
     return GZ_CHK_OK;
+}
+
+/* ------------------------------------------- CN-1a (solo-3; channel.md 2a) */
+
+int gz_tree_solo_channel(const gz_tree_t *t, uint32_t m, uint8_t txid[32], uint32_t *vout, uint64_t *amount)
+{
+    const gz_tree_node_t *n;
+    uint32_t o;
+    if (txid) memset(txid, 0, 32);
+    if (vout) *vout = 0;
+    if (amount) *amount = 0;
+    if (!t || !txid || !vout || !amount || t->leaf_form != GZ_TREE_LEAF_FORM_SOLO || m >= t->n_members
+        || t->leaf_state[m] >= t->n_nodes)
+        return 0;
+    n = &t->node[t->leaf_state[m]];
+    o = t->chan_vout[m];
+    /* the recorded slot is a channel output of a node m signs with the host (CN-2's two-signer key); unsigned,
+     * so m below the node's first member is refused too */
+    if (o >= n->n_out || n->out_kind[o] != GZ_OUT_CHANNEL || m - n->first >= n->count) return 0;
+    memcpy(txid, n->txid, 32);
+    *vout = o;
+    *amount = n->out_amount[o];
+    return 1;
 }

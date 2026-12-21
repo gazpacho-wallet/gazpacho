@@ -914,6 +914,14 @@ static inline uint16_t gz_x_signing_d2_not_held(gz_action_list_t *out, const uin
     return 5;
 }
 
+/* signing.signer (refused): docs/notes/signer-process.md 5.10 P-1 (the signer port checks the round itself before any nonce, and may refuse it, its nonce or its partial; main's #329); wire round_abort 1 */
+static inline uint16_t gz_x_signing_signer(gz_action_list_t *out, const uint8_t *scope, uint32_t item)
+{
+    if (out && out->explain)
+        gz_x_record(out, GZ_RULE_SIGNING_SIGNER, GZ_V_REFUSED, 0x0002u, GZ_X_SCOPE_FACTORY, scope, item, GZ_X_SUBJECT_NONE, NULL, 0, NULL);
+    return 1;
+}
+
 /* safety.gate_nonce (passed): the gate before the member's nonces leave (signing-round.md 6 step 2) */
 static inline uint16_t gz_x_safety_gate_nonce(gz_action_list_t *out, const uint8_t *scope, uint32_t item, uint64_t ran)
 {

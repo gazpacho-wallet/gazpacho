@@ -83,6 +83,9 @@ set(GZ_NEW_CODE_WARNINGS -Wall -Wextra -Werror)
 # (gzp_diag_default_on; DG-T20). The diag_default_report test prints it.
 option(GZ_DIAG_DEFAULT_ON "Diagnostic mode on by default (development; LAUNCH NOTE: off for mainnet release)" ON)
 message(STATUS "GZ_DIAG_DEFAULT_ON=${GZ_DIAG_DEFAULT_ON}")
+# DG-T6a (spec/diagnostics.md 10.2): the reference build, every trace hook
+# compiled out (gazpacho-test-diagout), that the mode OFF is compared with.
+option(GZ_DIAG_COMPILED_OUT_VARIANT "Also build gazpacho-test-diagout, the test program with the trace compiled out (DG-T6a)" ON)
 option(GZ_MUTATION_BUILD "Warnings do not stop the build (mutation runs only)" OFF)
 if(GZ_MUTATION_BUILD)
   list(APPEND GZ_NEW_CODE_WARNINGS -Wno-error)
@@ -305,6 +308,26 @@ foreach(section golden model faults honest t1 crashes restores errors g1 g2)
   add_test(NAME signing_${section}_explained COMMAND test_signing ${section})
   set_tests_properties(signing_${section}_explained PROPERTIES ENVIRONMENT "GZ_TEST_EXPLAIN=1")
 endforeach()
+# The same engine tests on the engine's signer port (S1-A A1a part 2): every nonce and signature behind the
+# port, made by the signer's stand-in (gazpacho_signer_sign_standin), with no key hook at all.
+add_executable(test_signing_port tests/signing/test_signing.c)
+target_compile_definitions(test_signing_port PRIVATE W_SIGNER_PORT)
+target_link_libraries(test_signing_port PRIVATE gazpacho_signer_sign_standin gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree gazpacho_tree_import gazpacho_exit)
+target_compile_options(test_signing_port PRIVATE ${GZ_NEW_CODE_WARNINGS})
+foreach(section blocks decoders golden model faults honest t1 crashes restores errors g1 g2 port)
+  add_test(NAME signing_port_${section} COMMAND test_signing_port ${section})
+endforeach()
+# Routing by purpose (close_on_keys, INTERIM until A1b, D-s1a1b-13; rebuilt_ack_on_keys, INTERIM until A4,
+# D-s1a1b-19): the port and the key hook both set, as the node sets them; every creation round signs through the
+# port, but for the ack of a round rebuilt after its partials, which goes to the key hook. Every section, as the
+# port's build; the golden scenarios pinned apart.
+add_executable(test_signing_route tests/signing/test_signing.c)
+target_compile_definitions(test_signing_route PRIVATE W_SIGNER_PORT W_ROUTE)
+target_link_libraries(test_signing_route PRIVATE gazpacho_signer_sign_standin gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree gazpacho_tree_import gazpacho_exit)
+target_compile_options(test_signing_route PRIVATE ${GZ_NEW_CODE_WARNINGS})
+foreach(section blocks decoders golden model faults honest t1 crashes restores errors g1 g2 port)
+  add_test(NAME signing_route_${section} COMMAND test_signing_route ${section})
+endforeach()
 gz_add_test(round_msg tests/signing/test_round_msg.c gazpacho_signing)
 # The engine at 65 participants (Slice 2b piece 2: SIGNING-64.md 8.1, E-64's participants, E-65): 65 engines
 # of about 12 MB each in one process, so not under valgrind with test_signing's sections.
@@ -335,6 +358,13 @@ if(NOT GZ_LIBFUZZER)
   target_link_libraries(fuzz_signing PRIVATE gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree)
   target_compile_options(fuzz_signing PRIVATE ${GZ_NEW_CODE_WARNINGS})
   add_test(NAME signing_fuzz COMMAND fuzz_signing 20000 20)
+  # R170-3 (docs/notes/signer-process.md 9): the same fuzzing, and its count that the library's
+  # illegal-argument callback never fires, with the engine on its signer port (the stand-in signer).
+  add_executable(fuzz_signing_port tests/signing/fuzz_signing.c)
+  target_compile_definitions(fuzz_signing_port PRIVATE W_SIGNER_PORT)
+  target_link_libraries(fuzz_signing_port PRIVATE gazpacho_signer_sign_standin gazpacho_signing gazpacho_sim gazpacho_superscalar gazpacho_tree)
+  target_compile_options(fuzz_signing_port PRIVATE ${GZ_NEW_CODE_WARNINGS})
+  add_test(NAME signing_fuzz_port COMMAND fuzz_signing_port 20000 20)
 endif()
 # Every round message decoder (messages.md 7), with libFuzzer or the plain driver.
 if(GZ_LIBFUZZER)
@@ -582,6 +612,9 @@ if(Python3_FOUND)
   # The mutant lists' per-feature folders (LIST.d/*.txt after LIST.txt): every tool's loader, close-rules.py and
   # tools/deep-checks.py read them, in order, refusing a stray file; on throwaway trees, nothing built
   add_test(NAME mutant_lists COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_mutant_lists.py)
+  # tools/check-mutant-lists.py (CI's "mutant lists apply"): entries that do not apply, orphaned or unread triage
+  # notes, and new mutants with no test of their runner are refused, by file and line; on throwaway trees, then this tree
+  add_test(NAME check_mutant_lists COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_check_mutant_lists.py)
   # The deep-checks queue (tools/deep-checks.py queue): the nightly run never waits, no two runs wait for each
   # other, a re-run queues by its new start; a dry run against a stand-in gh (GitHub is not called)
   add_test(NAME deep_checks_queue COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_deep_checks_queue.py)
@@ -735,6 +768,8 @@ endif()
 
 # --- trees from terms and the creation checks (core/tree) ---
 add_subdirectory(core/tree)
+# The test oracle for design 2's payouts (#508 at 6e79b537, test-only).
+add_subdirectory(tests/oracle)
 add_subdirectory(core/funding)
 add_subdirectory(core/exit)
 add_subdirectory(core/channel)
@@ -773,6 +808,18 @@ target_include_directories(test_close_round PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/
 target_link_libraries(test_close_round PRIVATE gazpacho_core secp256k1 gazpacho_sim gazpacho_superscalar gazpacho_tree)
 target_compile_options(test_close_round PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)
 add_test(NAME close_round COMMAND test_close_round)
+# The same close rounds with the signer port (its stand-in) beside the key hook, routed by purpose: every close
+# signs through the key hook alone (close_on_keys, INTERIM until A1b, D-s1a1b-13).
+add_executable(test_close_round_route tests/signing/test_close_round.c core/signing/sign_tx.c core/signing/round_msg.c
+               core/close/close.c)
+set_target_properties(test_close_round_route PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+target_include_directories(test_close_round_route PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/core/signing/include
+                           ${CMAKE_CURRENT_SOURCE_DIR}/core/close/include
+                           ${CMAKE_CURRENT_SOURCE_DIR}/core/tree/include ${secp256k1-zkp_SOURCE_DIR}/include)
+target_link_libraries(test_close_round_route PRIVATE gazpacho_signer_sign_standin gazpacho_core secp256k1 gazpacho_sim gazpacho_superscalar gazpacho_tree)
+target_compile_options(test_close_round_route PRIVATE ${GZ_NEW_CODE_WARNINGS} -Wno-unused-function)
+target_compile_definitions(test_close_round_route PRIVATE W_SIGNER_PORT W_ROUTE)
+add_test(NAME close_round_route COMMAND test_close_round_route)
 # Review A of #281, M-pre-1 (D-s2b-3-1): the close paying 16 and 64 members (795 and 2,859 bytes) signs.
 foreach(cm 16 64)
   add_executable(test_close_round_paid${cm} tests/signing/test_close_round.c core/signing/sign_tx.c core/signing/round_msg.c
@@ -840,6 +887,18 @@ add_subdirectory(ports/api)
 
 # --- the signer (docs/notes/signer.md): the one library that holds secrets and signs ---
 add_subdirectory(signer)
+# (After signer/: GZ_SIGNER_HAVE_MEMCHECK_H is set there.)
+# The mutation suites' scopes (tools/mutant-scope.json, read by "which checks?" in a merge group): configures
+# throwaway trees as tools/mutate-node.py and tools/mutate-signer.py do, walks CMake's target graph from their
+# test targets (every linked target, source and included header) and fails if a folder they depend on is not in
+# the suite's scope. Plain Release builds where the signer's constant-time test exists (every target the signer
+# tool builds); the dependencies' sources come from this build's FetchContent folder, so nothing is downloaded.
+if(Python3_FOUND AND CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT GZ_SANITIZE AND NOT GZ_LIBFUZZER
+   AND NOT CMAKE_C_FLAGS MATCHES "-fsanitize" AND GZ_SIGNER_HAVE_MEMCHECK_H)
+  add_test(NAME ci_mutant_scope COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tools/ci-mutant-scope.py
+           check ${CMAKE_CURRENT_SOURCE_DIR} --deps ${FETCHCONTENT_BASE_DIR})
+  set_tests_properties(ci_mutant_scope PROPERTIES TIMEOUT 600)
+endif()
 
 # --- the gazpacho program (stream S11): executor, port adapters, executables ----
 add_subdirectory(program)
@@ -896,3 +955,6 @@ if(GZ_DIAG_NM)
   add_test(NAME diag_check_io_selftest COMMAND sh ${CMAKE_SOURCE_DIR}/tools/check-diag-io.sh ${CMAKE_SOURCE_DIR} --self-test)
   set_tests_properties(diag_check_io_selftest PROPERTIES ENVIRONMENT "CC=${CMAKE_C_COMPILER}")
 endif()
+
+# --- The test oracle in no library but its own, no program but its driver (DESIGN-2-BUILD.md 2.4 (c)).
+include(${CMAKE_CURRENT_SOURCE_DIR}/tests/oracle/oracle_guard.cmake)

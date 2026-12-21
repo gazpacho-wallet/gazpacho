@@ -151,6 +151,11 @@ static int t_agg_tweak(void *ctx, const uint8_t first[33], const uint8_t (*rest)
 
 void gzpd_tree_wrap(gzpd_exec_t *d, const gz_tree_crypto_t *inner, gz_tree_crypto_t *out)
 {
+#ifdef GZP_DIAG_OUT
+    (void)d;
+    *out = *inner; /* compiled out: the core gets the provider itself */
+    return;
+#endif
     tree_w.d = d;
     tree_w.inner = *inner;
     out->ctx = &tree_w;
@@ -160,17 +165,21 @@ void gzpd_tree_wrap(gzpd_exec_t *d, const gz_tree_crypto_t *inner, gz_tree_crypt
 }
 
 /* ---- the step ----------------------------------------------------------------------- */
-void gzpd_step_begin(gzpd_exec_t *d, const gz_event_t *ev)
+void gzpd_step_begin_on(gzpd_exec_t *d, const gz_event_t *ev)
 {
+    GZD_HOOK_OUT();
     gzd_entry_t e;
     d->step = (gzd_ref_t){0, 0};
-    d->now_calls = d->mono_calls = d->verify_ok = d->verify_failed = d->point_ok = d->point_bad = 0;
-    d->tree_point = d->tree_verify_ok = d->tree_verify_failed = d->tree_agg = d->tree_agg_failed = 0;
-    d->t0_us = gzpd_us();
     gzd_ref_t root = d->root;
     d->root = (gzd_ref_t){0, 0}; /* a root causes the one step it brought */
     if (!gzd_begin(&e, GZD_T_ENGINE_STEP_BEGIN, root))
         return;
+    /* The counters are read only for a step with an entry (step_end). */
+    d->now_calls = d->mono_calls = d->verify_ok = d->verify_failed = d->point_ok = d->point_bad = 0;
+    d->tree_point = d->tree_verify_ok = d->tree_verify_failed = d->tree_agg = d->tree_agg_failed = 0;
+    /* Read only for an entry: the mode OFF reads no clock here (DG-T6a).
+     * step_end reads it back only for a step with an entry (d->step). */
+    d->t0_us = gzpd_us();
     uint8_t p[8];
     if (!ev) {
         gzd_u64(&e, 0);
@@ -311,8 +320,9 @@ static gzd_ref_t action_entry(gzd_ref_t cause, size_t index, const gz_action_t *
     return gzd_end(&e);
 }
 
-void gzpd_step_end(gzpd_exec_t *d, gz_status_t st, const gz_action_list_t *list, int gate, unsigned area)
+void gzpd_step_end_on(gzpd_exec_t *d, gz_status_t st, const gz_action_list_t *list, int gate, unsigned area)
 {
+    GZD_HOOK_OUT();
     gzd_entry_t e;
     size_t n = st == GZ_OK && list ? list->count : 0;
     d->step_end = (gzd_ref_t){0, 0};
@@ -383,6 +393,7 @@ void gzpd_step_end(gzpd_exec_t *d, gz_status_t st, const gz_action_list_t *list,
 /* ---- submission and carrying out ------------------------------------------------------ */
 void gzpd_submit_begin(gzpd_exec_t *d)
 {
+    GZD_HOOK_OUT();
     memset(d->passed, 0, sizeof d->passed);
     d->in_submit = 1;
     d->last_idx = (size_t)-1;
@@ -391,6 +402,7 @@ void gzpd_submit_begin(gzpd_exec_t *d)
 
 void gzpd_submit_end(gzpd_exec_t *d, const gz_action_list_t *list, gz_status_t st, int storage_broken)
 {
+    GZD_HOOK_OUT();
     d->in_submit = 0;
     unsigned held = 0;
     if (st == GZ_OK && !storage_broken) {
@@ -423,6 +435,7 @@ void gzpd_submit_end(gzpd_exec_t *d, const gz_action_list_t *list, gz_status_t s
 
 void gzpd_carry(gzpd_exec_t *d, const gz_action_list_t *list, const gz_action_t *a)
 {
+    GZD_HOOK_OUT();
     gzd_ref_t act = {0, 0};
     uint64_t after = 0;
     int mismatch = 0;
@@ -468,6 +481,7 @@ void gzpd_carry(gzpd_exec_t *d, const gz_action_list_t *list, const gz_action_t 
 
 void gzpd_drop(gzpd_exec_t *d, const gz_action_t *a, int why)
 {
+    GZD_HOOK_OUT();
     gzd_entry_t e;
     if (!gzd_begin(&e, GZD_T_RUNNER_DROP, d->carry))
         return;
@@ -479,6 +493,7 @@ void gzpd_drop(gzpd_exec_t *d, const gz_action_t *a, int why)
 
 gzd_ref_t gzpd_batch(gzpd_exec_t *d, const gz_action_t *save, int stored, uint64_t append_us)
 {
+    GZD_HOOK_OUT((gzd_ref_t){0, 0});
     gzd_entry_t e;
     if (!gzd_begin(&e, GZD_T_JOURNAL_BATCH, d->carry))
         return (gzd_ref_t){0, 0};
@@ -497,6 +512,7 @@ gzd_ref_t gzpd_batch(gzpd_exec_t *d, const gz_action_t *save, int stored, uint64
 
 void gzpd_confirm(gzpd_exec_t *d, gz_batch_id_t id, size_t held_before)
 {
+    GZD_HOOK_OUT();
     gzd_entry_t e;
     d->confirm = (gzd_ref_t){0, 0};
     if (!gzd_begin(&e, GZD_T_JOURNAL_CONFIRM, (gzd_ref_t){0, 0}))
@@ -511,6 +527,7 @@ void gzpd_confirm(gzpd_exec_t *d, gz_batch_id_t id, size_t held_before)
 void gzpd_timer(gzpd_exec_t *d, int what, uint64_t id, uint64_t delay_ms, uint64_t due_mono, uint64_t late_ms,
                 int replaced)
 {
+    GZD_HOOK_OUT();
     gzd_entry_t e;
     gzd_type_t t = what == 0 ? GZD_T_TIMER_SET : what == 1 ? GZD_T_TIMER_CANCEL : GZD_T_TIMER_FIRE;
     if (!gzd_begin(&e, t, what == 2 ? (gzd_ref_t){0, 0} : d->carry))
@@ -539,6 +556,7 @@ void gzpd_timer(gzpd_exec_t *d, int what, uint64_t id, uint64_t delay_ms, uint64
 
 void gzpd_journal_start(gzpd_exec_t *d, uint64_t incarnation, uint64_t cut_bytes, int restored, int rule)
 {
+    GZD_HOOK_OUT();
     gzd_entry_t e;
     gzd_ref_t r = {0, 0};
     (void)d;
@@ -554,6 +572,7 @@ void gzpd_journal_start(gzpd_exec_t *d, uint64_t incarnation, uint64_t cut_bytes
 
 void gzpd_replay(gzpd_exec_t *d, int event, uint64_t pass, const gz_stored_batch_t *b, uint64_t batches)
 {
+    GZD_HOOK_OUT();
     gzd_entry_t e;
     if (!gzd_begin(&e, GZD_T_JOURNAL_REPLAY, d->step))
         return;
@@ -578,8 +597,9 @@ void gzpd_replay(gzpd_exec_t *d, int event, uint64_t pass, const gz_stored_batch
 }
 
 /* ---- the synchronous ports (B5 to B10) ----------------------------------------------------- */
-void gzpd_random(gzpd_exec_t *d, int secret, size_t len)
+void gzpd_random_on(gzpd_exec_t *d, int secret, size_t len)
 {
+    GZD_HOOK_OUT();
     gzd_entry_t e;
     if (!gzd_begin(&e, GZD_T_PORT_RANDOM, d->step))
         return;
@@ -588,8 +608,9 @@ void gzpd_random(gzpd_exec_t *d, int secret, size_t len)
     gzd_end(&e);
 }
 
-void gzpd_key(gzpd_exec_t *d, int op, int has_epoch, uint32_t epoch, uint32_t index, int given)
+void gzpd_key_on(gzpd_exec_t *d, int op, int has_epoch, uint32_t epoch, uint32_t index, int given)
 {
+    GZD_HOOK_OUT();
     gzd_entry_t e;
     if (!gzd_begin(&e, GZD_T_SIGNER_KEY, d->step))
         return;
@@ -605,8 +626,9 @@ void gzpd_key(gzpd_exec_t *d, int op, int has_epoch, uint32_t epoch, uint32_t in
     gzd_end(&e);
 }
 
-void gzpd_crypto(gzpd_exec_t *d, int op, int key_role, uint32_t epoch, uint32_t index, int ok)
+void gzpd_crypto_on(gzpd_exec_t *d, int op, int key_role, uint32_t epoch, uint32_t index, int ok)
 {
+    GZD_HOOK_OUT();
     gzd_entry_t e;
     if (!gzd_begin(&e, GZD_T_SIGNER_CRYPTO, d->step))
         return;
@@ -626,6 +648,7 @@ void gzpd_crypto(gzpd_exec_t *d, int op, int key_role, uint32_t epoch, uint32_t 
 
 void gzpd_tree_import(gzpd_exec_t *d, int ok)
 {
+    GZD_HOOK_OUT();
     gzd_entry_t e;
     if (!gzd_begin(&e, GZD_T_SIGNER_TREE_IMPORT, d->step))
         return;

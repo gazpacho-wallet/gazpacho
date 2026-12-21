@@ -20,6 +20,15 @@
 5. The workflows: every job of ci.yml skips on a draft; every pull_request
    workflow starts on ready_for_review; exactly the heavy jobs read
    heavy=false, need "which checks?", and still run when it failed.
+6. Path-scoped mutation suites (docs/notes/ci.md, "Path-scoped mutation
+   suites"): a change to a signer file runs the signer suites; a docs or
+   unrelated change skips them; a change to a mutant list, the CI file,
+   tools/, CMake or a shared header runs every suite; every file a mutant
+   targets and every folder of tools/mutant-scope.json runs its suite; an
+   unreadable scope runs every suite; and in ci.yml only the suites' shards
+   skip on it, only in a merge group, while their required aggregators run,
+   say why, and pass only when no shard ran. (CTest ci_mutant_scope checks
+   tools/mutant-scope.json against CMake's target graph.)
 Standard library only; nothing is built and GitHub is not called.
 """
 import importlib.util
@@ -117,13 +126,33 @@ with tempfile.TemporaryDirectory() as tmp:
     docs = commit(repo, {"README.md": "b\n", "docs/notes/n.md": "n\n", "spec/exit.md": "e\n"}, "docs")
     rc, v, log = run(repo, EVENT="merge_group", BASE=base, HEAD_SHA=docs)
     check(rc == 0 and v.get("heavy") == "false" and v.get("mode") == "full", "command: a docs-only group gives heavy=false")
-    check(set(v) == {"mode", "tests", "interface", "tsan", "heavy"}, "command: every output is written")
+    check(set(v) == {"mode", "tests", "interface", "tsan", "heavy", "node_mutants", "node_mutants_why",
+                     "signer_mutants", "signer_mutants_why"}, "command: every output is written")
+    check(v.get("node_mutants") == "false" and v.get("signer_mutants") == "false",
+          "command: a docs-only group skips both mutation suites")
 
     mixed = commit(repo, {"docs/notes/m.md": "m\n", "core/exit/e.c": "int y;\n"}, "mixed")
     rc, v, log = run(repo, EVENT="merge_group", BASE=docs, HEAD_SHA=mixed)
     check(rc == 0 and v.get("heavy") == "true", "command: a mixed group gives heavy=true")
     rc, v, log = run(repo, EVENT="merge_group", BASE=base, HEAD_SHA=mixed)
     check(v.get("heavy") == "true", "command: a group of a docs change and a code change gives heavy=true")
+
+    # The scope comes from the tool's own tree (in CI, the group's checkout).
+    signer_c = commit(repo, {"signer/signer.c": "int s;\n"}, "a signer file")
+    rc, v, log = run(repo, EVENT="merge_group", BASE=mixed, HEAD_SHA=signer_c)
+    check(rc == 0 and v.get("signer_mutants") == "true" and v.get("node_mutants") == "true" and "signer/signer.c" in
+          v.get("signer_mutants_why", ""), "command: a signer file runs the signer suites (and the node suite, which links it)")
+    other = commit(repo, {"ports/net/n.c": "int n;\n", "docs/notes/o.md": "o\n"}, "unrelated code")
+    rc, v, log = run(repo, EVENT="merge_group", BASE=signer_c, HEAD_SHA=other)
+    check(rc == 0 and v.get("heavy") == "true" and v.get("node_mutants") == "false" and v.get("signer_mutants") == "false"
+          and "scope" in v.get("signer_mutants_why", ""), "command: an unrelated code change skips both suites, saying why")
+    lst = commit(repo, {"signer/tests/mutants.d/new.txt": "x\n"}, "a mutant list")
+    rc, v, log = run(repo, EVENT="merge_group", BASE=other, HEAD_SHA=lst)
+    check(v.get("node_mutants") == "true" and v.get("signer_mutants") == "true", "command: a mutant list change runs every suite")
+    wf = commit(repo, {".github/workflows/ci.yml": "x\n"}, "the CI file")
+    rc, v, log = run(repo, EVENT="merge_group", BASE=lst, HEAD_SHA=wf)
+    check(v.get("node_mutants") == "true" and v.get("signer_mutants") == "true", "command: a CI change runs every suite")
+    mixed = wf
 
     spec_read = commit(repo, {"spec/journal.md": "j2\n"}, "a document a ctest reads")
     rc, v, log = run(repo, EVENT="merge_group", BASE=mixed, HEAD_SHA=spec_read)
@@ -140,6 +169,7 @@ with tempfile.TemporaryDirectory() as tmp:
                       ("an empty diff", dict(BASE=docs, HEAD_SHA=docs))):
         rc, v, log = run(repo, EVENT="merge_group", **env)
         check(rc == 0 and v.get("heavy") == "true" and v.get("mode") == "full", f"command: {what} gives heavy=true")
+        check(v.get("node_mutants") == "true" and v.get("signer_mutants") == "true", f"command: {what} runs every mutation suite")
 
     notrepo = os.path.join(tmp, "plain")
     os.makedirs(notrepo)
@@ -149,6 +179,8 @@ with tempfile.TemporaryDirectory() as tmp:
     for ev in ("schedule", "workflow_dispatch", "push", ""):
         rc, v, log = run(repo, EVENT=ev, BASE=base, HEAD_SHA=docs)
         check(v.get("heavy") == "true" and v.get("mode") == "full", f"command: event {ev or '(none)'} is full, heavy")
+        check(v.get("node_mutants") == "true" and v.get("signer_mutants") == "true",
+              f"command: event {ev or '(none)'} runs every mutation suite (never scoped)")
 
     # a pull request: HEAD is a merge commit whose first parent is the base
     git(repo, "checkout", "-q", "-b", "pr", base)
@@ -285,6 +317,172 @@ for f in sorted(os.listdir(WF)):
         check(name in gated, f"{f}: {name} skips on a draft (itself or through a job it needs)")
     if "plan" in js:
         check(DRAFT in job_if(js["plan"]), f"{f}: its plan skips on a draft")
+
+# --- 6. path-scoped mutation suites ---------------------------------------------------
+
+def suites(changed, root=None):
+    o = cc.classify_group(changed, root)
+    return o["node_mutants"], o["signer_mutants"]
+
+
+for p in ("signer/signer.c", "signer/sweep.c", "signer/tests/test_signer.c", "signer/tests/vectors.txt",
+          "signer/include/gazpacho/signer.h", "tests/tools/test_check_tags.py", "tests/channel/vectors.txt",
+          "core/lobby/host.c",    # core/lobby/: the signer links gazpacho_lobby (signer part 1)
+          "core/channel/chan_commit.c"):   # core/channel/: the signer tool mutates it (solo-3)
+    check(suites([p])[1] == "true", f"scope: {p} runs the signer suites")
+for p in ("core/node/api.c", "core/channel/chan_engine.c", "tests/node/test_node.c", "core/payment/pay_ext.c",
+          "web/js/app.js", "web/index.html"):   # web/: embedded into the API library the node tests link
+    check(suites([p])[0] == "true", f"scope: {p} runs the node suites")
+for p in ("core/node/api.c", "tests/node/test_node.c", "core/payment/pay_ext.c", "core/close/close.c"):
+    check(suites([p])[1] == "false", f"scope: {p} (no signer test builds it) skips the signer suites")
+for ch in (["docs/notes/ci.md"], ["spec/exit.md", "README.md"], ["docs/x.md", "CONTRIBUTING.md"]):
+    check(suites(ch) == ("false", "false"), f"scope: documents {ch} skip both suites")
+for p in sorted(cc.TEST_INPUTS):
+    o = cc.classify_group([p])
+    check(o["heavy"] == "true" and suites([p]) == ("false", "false"),
+          f"scope: {p} (read by a ctest, by no mutation tool) runs the heavy tier but no mutation suite")
+for p in ("ports/net/noise.c", "wallet/cli/main.c", "ports/chain/x.c", "ports/storage/journal.c", "tests/web/flows.spec.js",
+          "fuzz/corpus/x", "sim/sim.c", "docs/notes/s2b-measure/model.py"):
+    check(suites([p, "docs/notes/ci.md"]) == ("false", "false"), f"scope: unrelated {p} skips both suites")
+    check("not in" not in cc.classify_group([p])["signer_mutants_why"]
+          and "scope" in cc.classify_group([p])["signer_mutants_why"], f"scope: a skipped suite says why ({p})")
+for p in ("tests/node/mutants.txt", "tests/node/mutants.d/zz.txt", "signer/tests/mutants.txt",
+          "signer/tests/mutants.d/new.txt", ".github/workflows/ci.yml", ".github/actions/gz-build/action.yml",
+          "tools/mutate-signer.py", "tools/mutate-node.py", "tools/mutant-scope.json", "tools/mutant_lists.py",
+          "tools/ci-changes.py", "CMakeLists.txt", "ports/net/CMakeLists.txt", "cmake/x.cmake",
+          "wallet/include/gazpacho/wallet.h", "ports/net/include/gazpacho/net.h", "core/tree/tree.c",
+          "core/gazpacho/action.c", "ports/api/third_party/llhttp/src/llhttp.c"):
+    check(suites([p, "ports/net/noise.c"]) == ("true", "true"), f"scope: {p} runs every suite")
+
+# Every file a mutant targets, and every folder of the scope file, runs its suite.
+sc = cc.suite_scopes()
+import json as _json
+scope_file = _json.load(open(os.path.join(ROOT, "tools", "mutant-scope.json")))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
+import mutant_lists  # noqa: E402
+for s_name, lst in cc.SUITES.items():
+    targets = {line.split("\t")[1] for _, line in mutant_lists.lines(os.path.join(ROOT, lst))
+               if line.strip() and not line.startswith("#") and len(line.split("\t")) in (4, 5)}
+    check(len(targets) > 5, f"scope: {s_name}'s list targets {len(targets)} files")
+    miss = [t for t in targets if cc.classify_group([t])[s_name + "_mutants"] != "true"]
+    check(not miss, f"scope: every file {s_name}'s mutants target runs its suite {miss[:3]}")
+    miss = [f for f in scope_file["suites"][s_name]["folders"]
+            if cc.classify_group([f + "zz_new_file.c"])[s_name + "_mutants"] != "true"]
+    check(not miss, f"scope: a new file in each of {s_name}'s scope folders runs its suite {miss[:3]}")
+    check(not any(f == "" or f.startswith("/") or ".." in f for f in scope_file["suites"][s_name]["folders"]),
+          f"scope: {s_name}'s folders are repository paths")
+
+# The scope file names the targets the tools build (the CMake-derived folders
+# are checked by CTest ci_mutant_scope, which configures a tree).
+spec2 = importlib.util.spec_from_file_location("ci_mutant_scope", os.path.join(ROOT, "tools", "ci-mutant-scope.py"))
+ms = importlib.util.module_from_spec(spec2)
+spec2.loader.exec_module(ms)
+for s_name in cc.SUITES:
+    check(sorted(scope_file["suites"][s_name]["targets"]) == ms.suite_targets(ROOT, s_name),
+          f"scope: tools/mutant-scope.json names every target tools/mutate-{s_name}.py builds")
+    for p in ms.tool_runtime_inputs(ROOT, s_name) + ms.tool_python_tests(ROOT, s_name):
+        check(cc.classify_group([p])[s_name + "_mutants"] == "true", f"scope: {p}, which the {s_name} tool's tests read, runs it")
+check("signer/tests/vectors.txt" in ms.tool_runtime_inputs(ROOT, "signer")
+      and "tests/channel/vectors.txt" in ms.tool_runtime_inputs(ROOT, "signer"), "scope: the signer tool's test inputs are found")
+
+# The derivation's include walk and its reading of the tools (no CMake here).
+with tempfile.TemporaryDirectory() as tmp:
+    for rel, text in {"a/x.c": '#include "y.h"\n#include <gazpacho/z.h>\n', "a/y.h": '# include "../b/w.h"\n',
+                      "b/w.h": "int w;\n", "inc/gazpacho/z.h": '#include "v.h"\n', "inc/gazpacho/v.h": "",
+                      "c/never.h": ""}.items():
+        os.makedirs(os.path.dirname(os.path.join(tmp, rel)), exist_ok=True)
+        open(os.path.join(tmp, rel), "w").write(text)
+    got = set()
+    ms.follow(os.path.join(tmp, "a", "x.c"), [os.path.join(tmp, "inc")], got)
+    got = {os.path.relpath(p, tmp) for p in got}
+    check(got == {"a/x.c", "a/y.h", "b/w.h", "inc/gazpacho/z.h", "inc/gazpacho/v.h"},
+          f"derive: quoted, angled, relative and nested includes are followed to the end ({sorted(got)})")
+check(ms.folder("core/node/api.c") == "core/node/" and ms.folder("README.md") == "",
+      "derive: a file's folder, the root as an empty folder")
+# A build folder inside the source tree (CI's build/) holds the FetchContent
+# folder: its pinned third-party files are not repository folders of a suite;
+# the suite's own files and files outside the tree are kept and dropped as before.
+with tempfile.TemporaryDirectory() as tmp:
+    src = os.path.realpath(tmp)
+    deps = os.path.join(src, "build", "_deps")
+    got = ms.repo_paths({os.path.join(src, "core", "node", "a.c"),
+                         os.path.join(deps, "secp256k1-zkp-src", "include", "secp256k1.h"),
+                         os.path.join(src, "build", "gen.h"),
+                         "/elsewhere/x.h"}, src, deps)
+    check(got == {"core/node/a.c", "build/gen.h"},
+          f"derive: files under the FetchContent folder inside the tree are not suite folders ({sorted(got)})")
+    got = ms.repo_paths({os.path.join(deps, "secp256k1-zkp-src", "include", "secp256k1.h")}, src, None)
+    check(got == {"build/_deps/secp256k1-zkp-src/include/secp256k1.h"},
+          "derive: without a FetchContent folder nothing under the tree is dropped")
+    for bad in (src, os.path.dirname(src)):
+        try:
+            ms.repo_paths({os.path.join(src, "core", "node", "a.c")}, src, bad)
+            refused = False
+        except SystemExit:
+            refused = True
+        check(refused, f"derive: a FetchContent folder that is the source tree or above it is refused ({bad})")
+
+# Fails closed: a scope that cannot be read, is empty, or a list with no mutants runs every suite.
+with tempfile.TemporaryDirectory() as tmp:
+    os.makedirs(os.path.join(tmp, "tools"))
+    os.makedirs(os.path.join(tmp, "tests", "node"))
+    os.makedirs(os.path.join(tmp, "signer", "tests"))
+    import shutil
+    shutil.copy(os.path.join(ROOT, "tools", "mutant_lists.py"), os.path.join(tmp, "tools"))
+    check(suites(["ports/net/noise.c"], tmp) == ("true", "true"), "scope: no scope file runs every suite")
+    with open(os.path.join(tmp, "tools", "mutant-scope.json"), "w") as f:
+        f.write("{not json")
+    check(suites(["ports/net/noise.c"], tmp) == ("true", "true"), "scope: a malformed scope file runs every suite")
+    good = {"suites": {s: {"folders": ["signer/"], "targets": []} for s in cc.SUITES}}
+    with open(os.path.join(tmp, "tools", "mutant-scope.json"), "w") as f:
+        _json.dump(good, f)
+    for lst in cc.SUITES.values():
+        open(os.path.join(tmp, lst), "w").write("# nothing\n")
+    check(suites(["ports/net/noise.c"], tmp) == ("true", "true"), "scope: a mutant list with no mutants runs every suite")
+    for lst in cc.SUITES.values():
+        open(os.path.join(tmp, lst), "w").write("m1\tports/x/y.c\ta\tb\n")
+    check(suites(["ports/net/noise.c"], tmp) == ("false", "false"), "scope: a stand-in tree with a readable scope skips")
+    check(suites(["ports/x/z.c"], tmp) == ("true", "true"), "scope: a file beside a mutant's target runs the suite")
+    check(suites(["ports/x/sub/z.c"], tmp) == ("false", "false"), "scope: a folder is matched exactly, not its subfolders")
+    os.makedirs(os.path.join(tmp, "signer", "tests", "mutants.d"))
+    open(os.path.join(tmp, "signer", "tests", "mutants.d", "bad.tx"), "w").write("")
+    check(suites(["ports/net/noise.c"], tmp) == ("true", "true"), "scope: a list folder the loader refuses runs every suite")
+    good["suites"]["node"]["folders"] = []
+    with open(os.path.join(tmp, "tools", "mutant-scope.json"), "w") as f:
+        _json.dump(good, f)
+    check(suites(["ports/net/noise.c"], tmp) == ("true", "true"), "scope: an empty scope runs every suite")
+
+# ci.yml: the shards skip only in a merge group that is out of their scope and
+# when "which checks?" succeeded; the aggregators run there, say why, and pass
+# only when no shard ran; no other job and no other workflow reads the outputs.
+for s_name in cc.SUITES:
+    out_key = f"needs.changes.outputs.{s_name}_mutants == 'false'"
+    skip = (f"!(github.event_name == 'merge_group' && needs.changes.result == 'success' && {out_key})")
+    shard = cj[f"{s_name}-mutants-shard"]
+    check(skip in job_if(shard), f"ci.yml: {s_name} mutant shards skip only in an out-of-scope merge group")
+    agg = cj[f"{s_name}-mutants"]
+    check(out_key not in job_if(agg), f"ci.yml: the required {s_name} mutants check is not skipped by scope (it runs and says why)")
+    check(f"OUT_OF_SCOPE: ${{{{ github.event_name == 'merge_group' && needs.changes.result == 'success' && {out_key} }}}}" in agg
+          and f"WHY: ${{{{ needs.changes.outputs.{s_name}_mutants_why }}}}" in agg
+          and '[ "$RESULT" = skipped ] ||' in agg and "GITHUB_STEP_SUMMARY" in agg,
+          f"ci.yml: {s_name} mutants passes out of scope only with its shards skipped, and says why")
+    steps = re.split(r"\n      - ", agg)
+    after = steps[steps.index(next(x for x in steps if x.startswith("name: Is this merge group"))) + 1:]
+    check(len(after) == 4 and all("if: steps.scope.outputs.skip != 'true'" in x for x in after),
+          f"ci.yml: every later step of {s_name} mutants runs unless the suite is out of scope")
+    check(f"{s_name}_mutants: ${{{{ steps.scope.outputs.{s_name}_mutants }}}}" in cj["changes"],
+          f"ci.yml: which checks? exports {s_name}_mutants")
+for name, block in cj.items():
+    if name in ("changes", "node-mutants-shard", "signer-mutants-shard", "node-mutants", "signer-mutants"):
+        continue
+    check("_mutants ==" not in block and "_mutants_why" not in block, f"ci.yml: {name} does not read the suites' scope")
+for m in re.finditer(r"needs\.changes\.outputs\.[a-z]+_mutants == 'false'", ci):
+    before = ci[max(0, m.start() - 200):m.start()]
+    check("github.event_name == 'merge_group' && needs.changes.result == 'success' && " in before[-90:],
+          "ci.yml: a suite is skipped by scope only in a merge group (never nightly, dispatched or full-ci)")
+for f in sorted(os.listdir(WF)):
+    if f != "ci.yml":
+        check("_mutants ==" not in open(os.path.join(WF, f)).read(), f"{f}: never scoped (the nightly deep checks run every suite)")
 
 print()
 if failures:

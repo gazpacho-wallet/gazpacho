@@ -121,7 +121,7 @@ When this was written (2026-12-10), `PLAN.md` called the current scope 1.0.0 and
 
 | Option | Current scope | Full set |
 |---|---|---|
-| (a) 0.x | 0.1 Slice 1; 0.2 Slice 1.5 (cooperative close); 0.3 Slice 2; 0.4 Slice 3; 0.5 M4 renewal; 0.9 signet release candidate (M6) | **1.0 "Full SuperScalar"**: PLAN.md's then "1.1.0" items + this folder's "in the real 1.0" column + audit, reproducible and signed builds |
+| (a) 0.x | 0.1 Slice 1; 0.2 Slice 1.5 (cooperative close); 0.3 Slice 2; 0.4 Slice 3; 0.5 M4 renewal; 0.9 signet release candidate (M6). [2026-12-21: as decided, 0.9 "Timeout tree" has no renewal; renewal (M4) comes after 0.9, in 1.0. 0.9's done-when is `docs/ROADMAP-1.0.md` 1.1 (D-planfix-3)] | **1.0 "Full SuperScalar"**: PLAN.md's then "1.1.0" items + this folder's "in the real 1.0" column + audit, reproducible and signed builds |
 | (b) Two names | 1.0-core | 1.0-full |
 | (c) Codename | A codename for the current scope (for example "Core") | 1.0 |
 
@@ -148,7 +148,7 @@ The owner accepted the recommendations on Q13 to Q21 as tentative yeses still to
 
 | Answer | What it says | Files | How this draft uses it |
 |---|---|---|---|
-| Q13 (a) | Our own BOLT 4 onion | 06 | Wider payments use it; the decision review asks for a differential test against an established implementation before Slice 2 graduates |
+| Q13 (a) | Our own BOLT 4 onion | 06 | Wider payments use it; the decision review asks for a differential test against an established implementation before Slice 2 graduates. [2026-12-21: balance-gate item B0-9 (`docs/SLICE-2-PLAN.md` 0.1). The nightly differential is merged (#242); the live regtest cross-check is placed at `docs/ROADMAP-1.0.md` 4.6] |
 | Q14 (a) | A 144-block notice before forcing | 09 | `force_warning` carries it; end-of-life forcing only (row 250, N-10) |
 | Q15 (a) | The cooperative close in Slice 1.5 | 01, 04 | (c1), (c2) and rotation build on it |
 | Q16 (a) | Desktop first with a default watchtower | 04, 08, 11 | Followed, tagged [DEVIATION]; the tower is never run by a host of the member's factories; question 1 asks the owner to confirm |

@@ -39,6 +39,7 @@ static void put_digests(gzd_entry_t *e, const uint8_t (*d)[GZ_PEER_DIGEST_LEN], 
 void gzpn_send(const uint8_t *key, uint16_t kind, size_t size, int outcome, int raw,
                const uint8_t (*digests)[GZ_PEER_DIGEST_LEN], size_t n_digests)
 {
+    GZD_HOOK_OUT();
     gzd_entry_t e;
     if (!gzd_begin(&e, GZD_T_NET_SEND, gzpd_current ? gzpd_current->carry : (gzd_ref_t){0, 0}))
         return;
@@ -57,6 +58,7 @@ void gzpn_send(const uint8_t *key, uint16_t kind, size_t size, int outcome, int 
 gzd_ref_t gzpn_recv(const uint8_t *key, int have_kind, uint16_t kind, size_t size, int outcome, int why,
                     const uint8_t (*digests)[GZ_PEER_DIGEST_LEN], size_t n_digests, int set_root)
 {
+    GZD_HOOK_OUT((gzd_ref_t){0, 0});
     gzd_entry_t e;
     gzd_ref_t r = {0, 0};
     if (gzd_begin(&e, GZD_T_NET_RECV, (gzd_ref_t){0, 0})) {
@@ -81,6 +83,7 @@ gzd_ref_t gzpn_recv(const uint8_t *key, int have_kind, uint16_t kind, size_t siz
 gzd_ref_t gzpn_link(const uint8_t *key, int event, int outbound, int have_key_slot, uint32_t key_epoch,
                     uint32_t key_index, int why, int set_root)
 {
+    GZD_HOOK_OUT((gzd_ref_t){0, 0});
     gzd_entry_t e;
     gzd_ref_t r = {0, 0};
     if (gzd_begin(&e, GZD_T_NET_LINK, (gzd_ref_t){0, 0})) {
@@ -110,6 +113,7 @@ gzd_ref_t gzpn_link(const uint8_t *key, int event, int outbound, int have_key_sl
 
 void gzpn_own(void *ctx, const gz_peer_frame_t *f)
 {
+    GZD_HOOK_OUT();
     gzd_entry_t e;
     (void)ctx;
     if (f->envelope) {
@@ -137,6 +141,7 @@ void gzpn_own(void *ctx, const gz_peer_frame_t *f)
 
 void gzpn_wire(void *ctx, const gz_peer_frame_t *f)
 {
+    GZD_HOOK_OUT();
     (void)ctx;
 #ifdef GZP_TEST_BUILD
     char hex[2 * GZ_PEER_DIGEST_LEN + 1];

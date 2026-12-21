@@ -188,6 +188,22 @@ static int port_sign(void *ctx, int host, uint32_t epoch, uint32_t index, const 
     return ok;
 }
 
+/* A lobby envelope given whole (node.h, sign_env): a member's ready (kind 22) is the round signer's, which
+ * decodes and records it (signer-process.md 5.10 P-2, C8a; rsigner.h); every other kind -1, port_sign signs
+ * its hash. */
+static int port_sign_env(void *ctx, int host, uint32_t epoch, uint32_t index, uint16_t kind, const uint8_t scope[32],
+                         const uint8_t *records, size_t len, uint8_t sig[64])
+{
+    gzp_exec_t *ex = ctx;
+    int ok;
+    if (host || kind != 22u) return -1;   /* not given here: port_sign signs its hash, and traces it */
+    if (index >= 0x80000000u) ok = 0;     /* a lobby index only (L2) */
+    else ok = gzp_rsigner_ready(&ex->rsigner, epoch, index, scope, records, len, sig);
+    if (ok == 1) GZP_SECRET("signature", sig, 64);
+    gzpd_crypto(&ex->dg, 0, 1, epoch, index, ok == 1); /* B8, as port_sign: never the signature */
+    return ok;
+}
+
 #ifdef GZP_TEST_BUILD
 /* --test-funds short|unknown (test build): the funds check's answer
  * overridden, for the tests of a short or an unsure wallet. The port is
@@ -457,6 +473,10 @@ static void keys_note_record(gzp_exec_t *ex, const gz_record_t *r, int saved)
         if (!gzp_keys_note_slot(ex->keys, gz_get_u32(v.data), scope.data, gz_get_u32(ep.data), gz_get_u32(ix.data)))
             gzp_log("key-slots full");
     } else if (r->type == GZ_RECORD_SLOT_CLOSED && gz_rec_find(r->bytes, 2, &v) == 1 && v.len == 4) {
+        /* the round signer's slot of the same lobby goes with it (rsigner.h) */
+        for (size_t i = 0; i < GZP_KEYS_MAX_SLOTS; i++)
+            if (ex->keys->slots[i].used && ex->keys->slots[i].serial == gz_get_u32(v.data))
+                gzp_rsigner_drop(&ex->rsigner, ex->keys->slots[i].scope);
         gzp_keys_drop_slot(ex->keys, gz_get_u32(v.data));
     } else if (r->type == GZ_RECORD_KEY_INDEX && gz_rec_find(r->bytes, 2, &v) == 1 && v.len == 4) {
         gzp_keys_note_index(ex->keys, gz_get_u32(v.data));
@@ -2234,9 +2254,15 @@ int gzp_exec_test_memory_zero(const gzp_exec_t *ex, int *node_zero, int *sign_ze
 void gzp_exec_close_storage(gzp_exec_t *ex)
 {
 #ifdef GZP_TEST_BUILD
-    /* DG-T6: the overhead test compares these with the mode off and on. */
-    gzp_log("diag-overhead steps=%llu step_us=%llu saves=%llu save_us=%llu", (unsigned long long)ex->ov_steps,
-            (unsigned long long)ex->ov_step_us, (unsigned long long)ex->ov_saves, (unsigned long long)ex->ov_save_us);
+    /* DG-T6a (compiled out against the mode off) and DG-T6b (off against on)
+     * read these: the steps with their hooks, the journal appends with their
+     * syncs and hooks, and the journal's syncs alone. */
+    uint64_t syncs, sync_us;
+    gzp_store_test_sync_time(&syncs, &sync_us);
+    gzp_log("diag-overhead steps=%llu step_us=%llu saves=%llu save_us=%llu syncs=%llu sync_us=%llu entries=%llu",
+            (unsigned long long)ex->ov_steps, (unsigned long long)ex->ov_step_us, (unsigned long long)ex->ov_saves,
+            (unsigned long long)ex->ov_save_us, (unsigned long long)syncs, (unsigned long long)sync_us,
+            (unsigned long long)gzd_test_made());
 #endif
     if (ex->store_open) ex->store.ops->close(ex->store.ctx);
     ex->store_open = 0;
@@ -2444,8 +2470,13 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.crypto.verify = port_verify;
     cfg.crypto.point_ok = port_point_ok;
     cfg.crypto.sign = port_sign;
+    cfg.crypto.sign_env = port_sign_env;   /* a member's ready: the round signer's (S1-A A1a part 2, piece 3) */
     cfg.crypto.forget = port_forget;
+    gzp_rsigner_start(&ex->rsigner, ex->net->secp, ex->keys, cfg.host, &ports.clock);
     cfg.crypto.ctx = ex;
+    /* Creation rounds sign through the round signer (node.h; S1-A A1a part 2, step 2); the cooperative close
+     * stays on the key hook (cfg.keys) until A1b: INTERIM (D-s1a1b-13). */
+    gzp_rsigner_port(&ex->rsigner, &cfg.round_signer);
 #ifdef GZP_TEST_BUILD
     cfg.test_sign_outcome = (uint32_t)ex->opt->test_sign_outcome;
     cfg.test_sign_delay_ms = (uint32_t)ex->opt->test_sign_delay_ms;
@@ -2586,5 +2617,6 @@ wipe:
     if (ex->exit_mem) OPENSSL_cleanse(ex->exit_mem, gz_node_exit_size());
     if (ex->close_mem) OPENSSL_cleanse(ex->close_mem, gz_node_close_size());
     gzp_exitport_end(&ex->exitport);
+    gzp_rsigner_end(&ex->rsigner);
     return rc;
 }

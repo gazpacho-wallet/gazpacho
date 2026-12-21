@@ -9,7 +9,11 @@
 #include "diag_exec.h"
 #include "diag_types.h"
 
-uint64_t gzpf_us(void) { return gzpd_us(); } /* the trace's one clock (diag_exec.c) */
+uint64_t gzpf_us(void)
+{
+    GZD_HOOK_OUT(0); /* the forwarders' t0: no clock read when compiled out */
+    return gzpd_us(); /* the trace's one clock (diag_exec.c) */
+}
 
 /* ---- classes ------------------------------------------------------------ */
 
@@ -63,6 +67,7 @@ int gzpf_class_of(const char *path)
 
 int gzpf_open_class(const char *path)
 {
+    GZD_HOOK_OUT(((void)path, GZPF_OTHER));
     int c = next_open;
     next_open = -1;
     return c >= 0 ? c : gzpf_class_of(path);
@@ -73,6 +78,7 @@ static _Atomic uint8_t fd_class[FD_MAX]; /* class + 1; 0 unknown */
 
 void gzpf_fd_set(int fd, int cls)
 {
+    GZD_HOOK_OUT();
     if (fd >= 0 && fd < FD_MAX) atomic_store_explicit(&fd_class[fd], (uint8_t)(cls + 1), memory_order_relaxed);
 }
 int gzpf_fd_class(int fd)
@@ -82,6 +88,7 @@ int gzpf_fd_class(int fd)
 }
 void gzpf_fd_clear(int fd)
 {
+    GZD_HOOK_OUT();
     if (fd >= 0 && fd < FD_MAX) atomic_store_explicit(&fd_class[fd], 0, memory_order_relaxed);
 }
 
@@ -141,6 +148,7 @@ static void one_op(int table, int call, int cls, long long bytes, int ok, int er
 
 void gzpf_op(int table, int call, int cls, long long bytes, int ok, int err, uint64_t t0)
 {
+    GZD_HOOK_OUT();
     uint64_t us;
     if (!gzd_on()) return;
     us = gzpf_us() - t0;
@@ -182,6 +190,7 @@ static void emit(const summary_t *s, int within, gzd_ref_t cause)
 
 void gzpf_summary_begin(void)
 {
+    GZD_HOOK_OUT();
     gzpf_summary_release((gzd_ref_t){0, 0}); /* a held one never released: written as it is */
     memset(&sum, 0, sizeof sum);
     sum.on = 1;
@@ -189,12 +198,14 @@ void gzpf_summary_begin(void)
 
 void gzpf_summary_end(int within, gzd_ref_t cause)
 {
+    GZD_HOOK_OUT();
     sum.on = 0;
     emit(&sum, within, cause);
 }
 
 void gzpf_summary_hold(int within)
 {
+    GZD_HOOK_OUT();
     sum.on = 0;
     gzpf_summary_release((gzd_ref_t){0, 0});
     held = sum;
@@ -204,6 +215,7 @@ void gzpf_summary_hold(int within)
 
 void gzpf_summary_release(gzd_ref_t cause)
 {
+    GZD_HOOK_OUT();
     if (!have_held)
         return;
     have_held = 0;

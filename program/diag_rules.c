@@ -149,6 +149,7 @@ const gzd_rule_t gzd_rules[] = {
     {729, "signing.stale_epoch", 0x0002u, 0x04u, 0, 0, 0, {NULL, NULL, NULL, NULL}, {0, 0, 0, 0}},
     {730, "signing.d2_order", 0x0002u, 0x04u, 0, 0, 0, {NULL, NULL, NULL, NULL}, {0, 0, 0, 0}},
     {731, "signing.d2_not_held", 0x0002u, 0x04u, 0, 0, 0, {NULL, NULL, NULL, NULL}, {0, 0, 0, 0}},
+    {732, "signing.signer", 0x0002u, 0x04u, 0, 0, 0, {NULL, NULL, NULL, NULL}, {0, 0, 0, 0}},
     {780, "signing.release_nonces", 0x0002u, 0x02u, 0, 0, 0, {NULL, NULL, NULL, NULL}, {0, 0, 0, 0}},
     {781, "signing.release_partials", 0x0002u, 0x02u, 0, 0, 0, {NULL, NULL, NULL, NULL}, {0, 0, 0, 0}},
     {782, "signing.resend_saved", 0x0002u, 0x02u, 0, 0, 0, {NULL, NULL, NULL, NULL}, {0, 0, 0, 0}},

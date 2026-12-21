@@ -10,10 +10,12 @@ In OLD and NEW, \\n is a newline, \\t a tab and \\\\ a backslash.
 The repository's tracked files are copied to WORK/src once. A mutant of a
 file under signer/ rebuilds test_signer, test_signer_vectors, test_signer_sweep and test_signer_sweep_raw (host_sweep),
 test_signer_chan_sign and test_signer_channel (the channel signer), test_signer_hold and test_signer_round (the
-tree hold, the round operations and the creation checks),
+tree hold, the round operations and the creation checks), test_signer_hold_solo (the solo tree's hold; solo-3),
 test_signer_tower and test_signer_tower_session (the tower keys)
 incrementally in WORK/build (configured once, Release, GZ_MUTATION_BUILD) and runs them; a mutant of a file under tools/ runs
-that tool's own test (tests/tools/test_check_*.py) on the copy. The file is
+that tool's own test (tests/tools/test_check_*.py) on the copy. A mutant of
+core/channel/ (solo-3: CN-1b) runs the signer's tests and test_channel and
+test_channel_engine. The file is
 restored after each. A mutant that no test notices is a survivor; one that
 does not compile is reported apart. A survivor the list names in a line
 "# equivalent NAME: why" has been triaged; the run exits 1 if any survivor is
@@ -171,7 +173,7 @@ def main(argv):
         if unweighed:
             print("not in the weights file, counted as %ss each: %s" % (default, " ".join(unweighed)))
         print("shard %d of %d: %d mutants" % (shard_k, shard_n, len(mutants)))
-    need_build = any(m[1].startswith("signer/") for m in mutants)
+    need_build = any(m[1].startswith("signer/") or m[1].startswith("core/channel/") for m in mutants)
     # The production library's test and the vectors build's: a mutant is
     # killed if either fails.
     vectors = os.path.join(src, "signer", "tests", "vectors.txt")
@@ -181,6 +183,8 @@ def main(argv):
     # held-tree check, the commitments' signatures; the channel vectors.
     signer_tests += [[os.path.join(build, "signer", "test_signer_chan_sign")],
                      [os.path.join(build, "signer", "test_signer_hold")],
+                     # solo-3: the solo tree's hold (GZ_SG_SOLO_HOLD), RS-6
+                     [os.path.join(build, "signer", "test_signer_hold_solo")],
                      # the round operations and the creation checks (signer-process.md 5.10, 5.11; S1-A A1a)
                      [os.path.join(build, "signer", "test_signer_round")],
                      [os.path.join(build, "signer", "test_signer_channel"),
@@ -190,8 +194,14 @@ def main(argv):
                      [os.path.join(build, "signer", "test_signer_tower")]]
     targets = ["--target", "test_signer", "--target", "test_signer_vectors", "--target", "test_signer_sweep",
                "--target", "test_signer_sweep_raw", "--target", "test_signer_chan_sign", "--target",
-               "test_signer_channel", "--target", "test_signer_hold", "--target", "test_signer_round", "--target", "test_signer_tower_session",
-               "--target", "test_signer_tower"]
+               "test_signer_channel", "--target", "test_signer_hold", "--target", "test_signer_hold_solo",
+               "--target", "test_signer_round", "--target", "test_signer_tower_session", "--target", "test_signer_tower"]
+    # solo-3: a mutant of core/channel (CN-1b, the member commitment's nSequence) also runs the channel's own
+    # commitment and engine tests, besides the signer's, which compile against it
+    channel_tests = [[os.path.join(build, "core", "channel", "test_channel"),
+                      os.path.join(src, "tests", "channel", "vectors.txt")],
+                     [os.path.join(build, "core", "channel", "test_channel_engine")]]
+    channel_targets = ["--target", "test_channel", "--target", "test_channel_engine"]
     # The constant-time test too, under memcheck, where valgrind and its
     # headers are (review B of #71, M3): a secret-dependent branch changes no
     # result, so only this test can kill such a mutant.
@@ -205,8 +215,9 @@ def main(argv):
         # GZ_MUTATION_BUILD: a variable a fault leaves unused must not stop the build.
         subprocess.run(["cmake", "-S", src, "-B", build, "-DCMAKE_BUILD_TYPE=Release", "-DGZW_BREAK_CHECKS=OFF",
                         "-DGZ_VALGRIND_TESTS=OFF", "-DGZ_MUTATION_BUILD=ON"], check=True, stdout=subprocess.DEVNULL)
-        subprocess.run(["cmake", "--build", build] + targets + ["-j", jobs], check=True, stdout=subprocess.DEVNULL)
-        for t in signer_tests:
+        subprocess.run(["cmake", "--build", build] + targets + channel_targets + ["-j", jobs], check=True,
+                       stdout=subprocess.DEVNULL)
+        for t in signer_tests + channel_tests:
             r = subprocess.run(t, capture_output=True, text=True)
             if r.returncode != 0:
                 sys.exit("%s fails before any mutant:\n%s" % (t[0], r.stdout))
@@ -232,15 +243,16 @@ def main(argv):
         with open(path, "w", encoding="utf-8") as f:
             f.write(changed)
         try:
-            if rel.startswith("signer/"):
-                b = subprocess.run(["cmake", "--build", build] + targets + ["-j", jobs],
-                                   capture_output=True, text=True)
+            if rel.startswith("signer/") or rel.startswith("core/channel/"):
+                chan = rel.startswith("core/channel/")
+                b = subprocess.run(["cmake", "--build", build] + targets + (channel_targets if chan else []) +
+                                   ["-j", jobs], capture_output=True, text=True)
                 if b.returncode != 0:
                     bad.append((name, "does not compile"))
                     print("BAD      %s (does not compile)" % name)
                     print(b.stdout[-2000:])
                     continue
-                cmds = signer_tests
+                cmds = signer_tests + (channel_tests if chan else [])
             elif rel in TOOL_TESTS:
                 cmds = [[sys.executable, "-I", os.path.join(src, TOOL_TESTS[rel])]]
             else:

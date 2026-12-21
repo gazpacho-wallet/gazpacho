@@ -22,10 +22,7 @@ sg-tip-floor-skip	signer/round.c	    if (sg->have_floor && (uint64_t)tip + GZ_SG
 sg-tip-floor-edge	signer/round.c	(uint64_t)tip + GZ_SG_TIP_REORG < sg->tip_floor	(uint64_t)tip + GZ_SG_TIP_REORG <= sg->tip_floor
 sg-tip-ceiling-skip	signer/round.c	    if (!none && tip > ceiling) return GZ_SG_E_ROUND;\n	
 sg-tip-ceiling-noclock	signer/round.c	    if (!sg->cfg.clock.now_ms) return 0;	    if (!sg->cfg.clock.now_ms) { *none = 1; return 1; }
-sg-ceiling-signet-rate	signer/round.c	{330000u, 1794172626u, 150u}	{330000u, 1794172626u, 60u}
-sg-ceiling-signet-height	signer/round.c	{330000u, 1794172626u, 150u}	{0u, 1794172626u, 150u}
-sg-ceiling-testnet4	signer/round.c	{160000u, 1794198924u, 60u}	{0u, 1714777860u, 60u}
-sg-ceiling-before	signer/round.c	(now <= cp->time ? 0u :	(now <= cp->time ? 0u - cp->height :
+# sg-ceiling-* moved to s1-a1b.txt (the checkpoints changed in part 2, D-s1a1b-1)
 sg-floor-raise	signer/round.c	(!sg->have_floor || r->tip > sg->tip_floor)	(!sg->have_floor)
 sg-floor-lower	signer/round.c	(!sg->have_floor || r->tip > sg->tip_floor)	(1)
 sg-floor-role	signer/round.c	    if (sg->cfg.role == GZ_SG_ROLE_MEMBER && (!sg->have_floor	    if (0 && (!sg->have_floor
@@ -42,9 +39,7 @@ sg-cond-max-lstock	signer/round.c	    c->max_lstock_delay = min32(c->max_lstock_
 sg-cond-min-members	signer/round.c	    c->min_members = max32(c->min_members, req->min_members);\n	
 sg-cond-max-members	signer/round.c	    c->max_members = min32(c->max_members, req->max_members ? req->max_members : c->max_members);\n	
 sg-cond-deadline	signer/round.c	    c->funding_deadline_blocks = max32(c->funding_deadline_blocks, req->funding_deadline_blocks);\n	
-# equivalent sg-cond-deadline: under design 2 the funding deadline is read only by END_HIGH, where a larger value loosens and the own-conditions run governs; it narrows only INTERIM's exit-time check, and no INTERIM round is signed in these tests (blank for part 2)
 sg-cond-window	signer/round.c	    c->end_window = min32(c->end_window, req->end_window);\n	
-# equivalent sg-cond-window: the end window is read only by INTERIM's end-height check (5.12); no INTERIM round is signed in these tests (blank for part 2)
 sg-cond-exit-a	signer/round.c	    c->exit.A = max32(c->exit.A, req->exit.A);\n	
 sg-cond-exit-b	signer/round.c	    c->exit.B = max32(c->exit.B, req->exit.B);\n	
 sg-cond-exit-m	signer/round.c	    c->exit.M = max32(c->exit.M, req->exit.M);\n	
@@ -83,8 +78,10 @@ sg-close-wipe	signer/round.c	    if (r) round_wipe(sg, r);\n}	    (void)r;\n}
 # --- C8a's record: kind 22 signed by this signer
 sg-ready-record-hook	signer/signer.c	        if (e == GZ_SG_OK && kind == GZ_KIND_READY) sg_ready_record(s, records, len);\n	
 sg-ready-factory	signer/decode.c	 || memcmp(m.factory_key, s->factory_pub, 33) != 0) return;	) return;
+# equivalent sg-ready-factory: since part 2, a member's ready is signed and recorded only after sg_ready_ok (signer.c) has compared the same factory key with the slot's own (and decoded the same records), so this second comparison in sg_ready_record always holds; it stays as defence in depth should the record ever be reached without the check
 sg-ready-version	signer/decode.c	    s->ready_version = m.version;	    s->ready_version = 1;
 sg-ready-clear	signer/decode.c	    s->have_ready = 0;\n	
+# equivalent sg-ready-clear: since part 2, sign_envelope signs a ready only when sg_ready_ok passes (signer.c), and sg_ready_record is called only after that signature, on the same records; sg_ready_ok runs the same decode (ready_decode) and the same factory-key comparison, so the record's checks always pass and have_ready is set to 1 below the cleared line. A ready that fails them is refused before it is recorded and the earlier ready stays, as unmutated. The clear stays as defence in depth should the record ever be reached without the check
 # --- row 170, option (c): the signer's own context
 sg-ctx-own	signer/signer.c	    sg->cfg.secp = own;	    (void)own;
 sg-ctx-callback	signer/signer.c	    secp256k1_context_set_illegal_callback(own, illegal_cb, sg);\n	

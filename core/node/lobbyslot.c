@@ -95,6 +95,21 @@ static int ls_sign(void *ctx, uint32_t which, const uint8_t msg[32], uint8_t sig
     return 0;                                         /* RULE-NODE:LS_NO_FACTORY */
 }
 
+/* The envelope to a port that signs envelopes itself (node.h, sign_env): by the same keys as ls_sign, and
+ * never the factory key. -1 when the port has no such hook: ls_sign signs the hash. */
+static int ls_sign_env(void *ctx, uint32_t which, uint16_t kind, const uint8_t scope[32], const uint8_t *records,
+                       size_t len, uint8_t sig[64])
+{
+    const slot_t *s = ctx;
+    const gz_node_crypto_t *k = &s->node->cfg.crypto;
+    if (!k->sign_env) return -1;
+    if (which == GZ_LOBBY_KEY_HOST)
+        return s->host ? k->sign_env(k->ctx, 1, 0, 0, kind, scope, records, len, sig) : 0;
+    if (which == GZ_LOBBY_KEY_CONTRIBUTION)
+        return s->host ? 0 : k->sign_env(k->ctx, 0, s->key_epoch, s->key_index, kind, scope, records, len, sig);
+    return 0;                                         /* RULE-NODE:LS_ENV_NO_FACTORY */
+}
+
 /* The node's one call of the crypto port's sign: a signature over a 32-byte message by the host key (host 1)
  * or a member's contribution key (epoch, index), no secret in the node. The lobby's messages (ls_sign) and
  * the cooperative close's (closeslot.c) are signed here. */
@@ -298,6 +313,7 @@ int gz_ls_init(gz_node_t *c, int i)
     cr.verify = ls_verify;
     cr.point_ok = ls_point_ok;
     cr.sign = ls_sign;
+    cr.sign_env = ls_sign_env;
     cr.ctx = s;
     memset(&sg, 0, sizeof sg);
     /* The signing engine behind the hand-off. In test builds, with a forced

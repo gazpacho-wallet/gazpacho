@@ -65,6 +65,7 @@ PORTS = {
     ("gz_node_crypto_t", "verify"): ("B8", "traced", EX, "port_verify"),
     ("gz_node_crypto_t", "point_ok"): ("B8", "traced", EX, "port_point_ok"),
     ("gz_node_crypto_t", "sign"): ("B8", "traced", EX, "port_sign"),
+    ("gz_node_crypto_t", "sign_env"): ("B8", "traced", EX, "port_sign_env"),
     ("gz_node_crypto_t", "forget"): ("B8", "traced", EX, "port_forget"),
     ("gz_tree_crypto_t", "point_valid"): ("B9", "traced", "program/diag_exec.c", "t_point_valid"),
     ("gz_tree_crypto_t", "verify"): ("B9", "traced", "program/diag_exec.c", "t_verify"),

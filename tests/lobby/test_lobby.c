@@ -5537,6 +5537,97 @@ static void test_reason_rows(void)
     CHECK(gz_lobby_rule_of_reason(GZ_KIND_LEAVE, 3) == GZ_RULE_LOBBY_LEAVE_HOST_FAULT);
 }
 
+/* The envelope hook (lobby.h, sign_env; S1-A A1a part 2, piece 3): a port that signs envelopes itself gets the
+ * kind, the scope and exactly the records before record 240; 1 is its signature, 0 a refusal with nothing made
+ * and `sign` never asked, -1 the hash through `sign` as before. */
+typedef struct {
+    int mode, calls;
+    uint32_t which;
+    uint16_t kind;
+    uint8_t scope[32], tag[4];
+    size_t len;
+    lt_signer_t *signer;
+} env_hook_t;
+static env_hook_t ENV;
+
+static int env_sign(void *ctx, uint32_t which, uint16_t kind, const uint8_t scope[32], const uint8_t *records,
+                    size_t len, uint8_t sig[64])
+{
+    env_hook_t *h = &ENV;
+    uint8_t buf[GZ_LOBBY_MAX_SAVED_MSG], d[32];
+    (void)ctx;
+    h->calls++;
+    h->which = which;
+    h->kind = kind;
+    memcpy(h->scope, scope, 32);
+    h->len = len;
+    if (h->mode != 1) return h->mode;
+    if (len > sizeof buf - 38) return 0;
+    /* the signer's own hash of what it was given (messages.md 4.3) */
+    memcpy(buf, h->tag, 4);
+    buf[4] = (uint8_t)(kind >> 8);
+    buf[5] = (uint8_t)kind;
+    memcpy(buf + 6, scope, 32);
+    memcpy(buf + 38, records, len);
+    gz_la_tagged("gazpacho/msg", buf, 38 + len, d);
+    return lt_sign(h->signer, which, d, sig);
+}
+
+static size_t env_ready(gz_lobby_enc_t *e, uint8_t *buf, const gz_lobby_crypto_t *cr)
+{
+    uint8_t f[33];
+    memcpy(f, M1.key[3].pub, 33);
+    gz_lobby_enc_start(e, buf, GZ_LOBBY_MAX_SAVED_MSG, GZ_KIND_READY, SCOPE);
+    gz_lobby_enc_record(e, 2, SCOPE, 32);
+    gz_lobby_enc_u32(e, 4, 1);
+    gz_lobby_enc_record(e, 12, f, 33);
+    return gz_lobby_enc_sign(e, cr, GZ_LOBBY_KEY_CONTRIBUTION);
+}
+
+static void test_sign_env(void)
+{
+    static uint8_t plain[GZ_LOBBY_MAX_SAVED_MSG], viaenv[GZ_LOBBY_MAX_SAVED_MSG];
+    gz_lobby_enc_t e;
+    gz_lobby_crypto_t cr = lt_crypto(&M1);
+    size_t n_plain, n, signs;
+    memset(&ENV, 0, sizeof ENV);
+    ENV.signer = &M1;
+    n_plain = env_ready(&e, plain, &cr);                 /* no hook: the hash through sign */
+    CHECK(n_plain > 38 + 66);
+    memcpy(ENV.tag, plain, 4);
+    cr.sign_env = env_sign;
+    /* 1: the hook's signature, over exactly the kind, scope and records the hash path signs (the same bytes) */
+    ENV.mode = 1;
+    signs = M1.signs;
+    n = env_ready(&e, viaenv, &cr);
+    CHECK(n == n_plain && memcmp(viaenv, plain, n) == 0 && M1.signs == signs + 1);   /* the hook's one signature */
+    CHECK(ENV.calls == 1 && ENV.which == GZ_LOBBY_KEY_CONTRIBUTION && ENV.kind == GZ_KIND_READY &&
+          memcmp(ENV.scope, SCOPE, 32) == 0 && ENV.len == n_plain - 38 - 66);
+    /* 0: refused, nothing made, and sign never asked */
+    ENV.mode = 0;
+    ENV.calls = 0;
+    signs = M1.signs;
+    CHECK(env_ready(&e, viaenv, &cr) == 0 && ENV.calls == 1 && M1.signs == signs);
+    /* -1: not the hook's kind, the hash through sign once, the same bytes as without the hook */
+    ENV.mode = -1;
+    ENV.calls = 0;
+    memset(viaenv, 0, sizeof viaenv);
+    n = env_ready(&e, viaenv, &cr);
+    CHECK(n == n_plain && memcmp(viaenv, plain, n) == 0 && ENV.calls == 1 && M1.signs == signs + 1);
+    /* the ready path's helper on a refusal: the no-key notice, no length */
+    {
+        size_t len = 99;
+        uint8_t f[33];
+        ENV.mode = 0;
+        memcpy(f, M1.key[3].pub, 33);
+        gz_lobby_enc_start(&e, viaenv, GZ_LOBBY_MAX_SAVED_MSG, GZ_KIND_READY, SCOPE);
+        gz_lobby_enc_record(&e, 2, SCOPE, 32);
+        acts_reset();
+        CHECK(gz_la_sign_env(&e, &cr, GZ_LOBBY_KEY_CONTRIBUTION, &A.l, &len) == GZ_OK && len == 0 &&
+              note(GZ_NOTE_NO_KEY, GZ_LOBBY_KEY_CONTRIBUTION, -1));
+    }
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -5569,6 +5660,7 @@ int main(void)
     test_k1_crash_before_seat_key();
     test_k1_joined_never_chosen();
     test_k1_encoder_bound();
+    test_sign_env();
     test_member_hostile();
     test_member_classes();
     test_member_details();

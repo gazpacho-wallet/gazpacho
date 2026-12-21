@@ -55,6 +55,14 @@ ARGS = [
     "signing_restores=restores tiny", "signing_errors=errors tiny",
     "signing_fuzz=1000 2",
     "signing_fuzz_replay=1000",
+] + [
+    # The same sections and fuzzer on the engine's signer port and with routing by purpose (test_signing_port,
+    # test_signing_route, fuzz_signing_port): the same shorter cases as the key hook's runs above.
+    "signing_%s_%s=%s tiny" % (build, s, s) for build in ("port", "route")
+    for s in ("blocks", "decoders", "golden", "model", "faults", "honest", "t1", "crashes", "restores", "errors")
+] + [
+    "signing_fuzz_port=1000 2",
+] + [
     "fuzz_tree_agree=40",
     "test_payment_slots_1000=long 200",
 ]
