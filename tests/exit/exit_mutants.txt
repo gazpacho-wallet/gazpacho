@@ -662,6 +662,8 @@ xso-person-limit-share ## exit_solo.c ## return share_of(po->own_amount, clamp_s
 xso-ceiling-ignored ## exit_solo.c ## if (lim->ceiling_sat_kvb && rr > lim->ceiling_sat_kvb) rr = lim->ceiling_sat_kvb; ## (void)0;
 xso-share-ignored ## exit_solo.c ## if (s < l) l = s; ## (void)s;
 xso-max-sat-ignored ## exit_solo.c ## if (lim->max_sat && lim->max_sat < l) l = lim->max_sat; ## (void)0;
+xso-normal-sat-old ## exit_solo.c ## { 1000,  10000,   50000,     3,     0 } ## { 1000,  12000,   50000,     3,     0 }
+xso-normal-sat-none ## exit_solo.c ## { 1000,  10000,   50000,     3,     0 } ## { 1000,      0,   50000,     3,     0 }
 xso-walk-path-paid ## exit_solo.c ## case GZ_XSO_OUT_PATH: continue; ## case GZ_XSO_OUT_PATH: *at = i; return GZ_XSO_WALK_PAID;
 xso-walk-elsewhere-due ## exit_solo.c ## case GZ_XSO_OUT_ELSEWHERE: *at = i; return GZ_XSO_WALK_ENDED; ## case GZ_XSO_OUT_ELSEWHERE: *at = i; return GZ_XSO_WALK_DUE;
 xso-ours-counted ## exit_solo.c ## if (ours(st, s->txid)) continue; ## (void)0;

@@ -19,11 +19,13 @@ void gz_xso_params_default(gz_xso_params_t *p)
     if (!p) return;
     memset(p, 0, sizeof *p);
     /* [TENTATIVE, owner to confirm] owner direction 2026-12-20, item 1; the
-     * fee study (docs/design-2026-12/PAYOUT-FEE-SETTING.md, D-feestudy-1). */
+     * fee study (docs/design-2026-12/PAYOUT-FEE-SETTING.md, D-feestudy-1).
+     * Owner 2026-12-21: Normal's sats 10,000, matching the default
+     * automatic-spend cap (was 12,000). */
     /*                       share_bp  max_sat  ceiling  stuck  tries */
     p->preset[GZ_XSO_OFF]    = (gz_xso_limits_t){ 2500,      0,       0,     3,     1 };
     p->preset[GZ_XSO_LOW]    = (gz_xso_limits_t){  500,   5000,   20000,     6,     0 };
-    p->preset[GZ_XSO_NORMAL] = (gz_xso_limits_t){ 1000,  12000,   50000,     3,     0 };
+    p->preset[GZ_XSO_NORMAL] = (gz_xso_limits_t){ 1000,  10000,   50000,     3,     0 };
     p->preset[GZ_XSO_HIGH]   = (gz_xso_limits_t){ 2500,  50000,  200000,     2,     0 };
     p->default_preset = GZ_XSO_NORMAL;
     p->abs_max_share_bp = 2500;                 /* rule (iv)'s 25%, the absolute maximum */

@@ -117,7 +117,7 @@ typedef struct {
 /* Fill `p` with the defaults below. The ONLY place the numbers are written.
  *   Off    : one try at o(r) within 25%, then ask after 3 blocks
  *   Low    : 5% / 5,000 sat / 20 sat/vB / raise after 6 blocks
- *   Normal : 10% / 12,000 sat / 50 sat/vB / 3 blocks  (the default)
+ *   Normal : 10% / 10,000 sat / 50 sat/vB / 3 blocks  (the default; owner 2026-12-21)
  *   High   : 25% / 50,000 sat / 200 sat/vB / 2 blocks
  *   R      : default 2 sat/vB, a term in 2 to 5 sat/vB
  * all [TENTATIVE, owner to confirm]. */

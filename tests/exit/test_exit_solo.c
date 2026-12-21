@@ -135,12 +135,13 @@ static void test_params(void)
     l = lim_of(GZ_XSO_LOW);
     CHECK(l.share_bp == 500 && l.max_sat == 5000 && l.ceiling_sat_kvb == 20000 && l.stuck_blocks == 6 && l.max_tries == 0);
     l = lim_of(GZ_XSO_NORMAL);
-    CHECK(l.share_bp == 1000 && l.max_sat == 12000 && l.ceiling_sat_kvb == 50000 && l.stuck_blocks == 3 && l.max_tries == 0);
+    /* Kills xso-normal-sat-old xso-normal-sat-none (owner 2026-12-21: Normal's sats 10,000, the cap's default) */
+    CHECK(l.share_bp == 1000 && l.max_sat == 10000 && l.ceiling_sat_kvb == 50000 && l.stuck_blocks == 3 && l.max_tries == 0);
     l = lim_of(GZ_XSO_HIGH);
     CHECK(l.share_bp == 2500 && l.max_sat == 50000 && l.ceiling_sat_kvb == 200000 && l.stuck_blocks == 2 && l.max_tries == 0);
     /* an unknown preset: the default's */
     l = lim_of(9);
-    CHECK(l.share_bp == 1000 && l.max_sat == 12000);
+    CHECK(l.share_bp == 1000 && l.max_sat == 10000);
     /* advanced limits clamp to 25% */
     memset(&s, 0, sizeof s);
     s.preset = GZ_XSO_ADVANCED;
@@ -210,21 +211,27 @@ static void test_fees(void)
     /* Kills xso-ceiling-ignored */
     CHECK(gz_xso_auto_limit(&P, &lo, &CP, 200000) == 4687);  /* the 20 sat/vB ceiling binds */
     CHECK(gz_xso_auto_limit(&P, &no, &CP, 10000) == 2337);
-    CHECK(gz_xso_auto_limit(&P, &no, &CP, 200000) == 10000); /* 10% binds */
+    CHECK(gz_xso_auto_limit(&P, &no, &CP, 200000) == 10000); /* 10% and the 10,000 sats agree */
     CHECK(gz_xso_auto_limit(&P, &hi, &CP, 200000) == 25000); /* 25% binds, below o = 46,987 */
     CHECK(gz_xso_auto_limit(&P, &hi, &CP, 300000) == 25000);
     CHECK(gz_xso_auto_limit(&P, &off, &CP, 10000) == 2337);
     CHECK(gz_xso_auto_limit(&P, &off, &CP, 200000) == 25000);
     CHECK(gz_xso_auto_limit(&P, &no, &CP, 1000) == 0);       /* the anchor alone reaches it */
-    /* a tree payout: Normal's 10% of 100,253 */
-    CHECK(gz_xso_auto_limit(&P, &no, &TP, 50000) == 10025);
+    /* a tree payout: Normal's sats (10,000, owner 2026-12-21) below its 10% of 100,253 (10,025) and o(50) 13,883 */
+    CHECK(gz_xso_auto_limit(&P, &no, &TP, 50000) == 10000);
+    /* Normal's 10% binds below its sats: a 90,000-sat output, o(50) 11,737 */
+    {
+        gz_xso_payout_t small = CP;
+        small.own_amount = 90000;
+        CHECK(gz_xso_auto_limit(&P, &no, &small, 200000) == 9000);
+    }
     /* a large payout: each sat limit binds */
     {
         gz_xso_payout_t big = TP;
         big.own_amount = 1000000;
         /* Kills xso-max-sat-ignored */
         CHECK(gz_xso_auto_limit(&P, &lo, &big, 1000000) == 5000);    /* o(20 sat/vB) 5,543 > 5,000 */
-        CHECK(gz_xso_auto_limit(&P, &no, &big, 1000000) == 12000);   /* o(50) 13,883 > 12,000 */
+        CHECK(gz_xso_auto_limit(&P, &no, &big, 1000000) == 10000);   /* o(50) 13,883 > 10,000 */
         CHECK(gz_xso_auto_limit(&P, &hi, &big, 1000000) == 50000);   /* o(200) 55,583 > 50,000 */
         /* Kills xso-person-limit-share */
         CHECK(gz_xso_person_limit(&P, &big) == 250000);
