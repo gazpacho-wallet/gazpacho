@@ -14,7 +14,9 @@ Top rate of the claim, by fee source:
   backed rungs are signed beside the coinless ones
 
 Prints, per period and D: the share of lives in which a payment of each size could be waited out,
-for X = 0, 10,000, 50,000 and X = p (the member backs the payment with as much again).
+for X = 0, 10,000, 50,000, and X = k * p for k = 1, 2, 4 (round 1: the backing capped relative to
+the payment); the hooked top rung's worst case (p - 570) / 165; and, per k, the smallest payment
+whose backed exposure is at most #310's coinless exposure at 50,000 sat.
 Also the floor 330 + 152 * L for today's level (the last 90 days) and the worst life.
 Usage: wayout.py <fee-rates.json> <start_ts or -> [label]"""
 import os, sys
@@ -43,8 +45,31 @@ def top(p, X):
     return max((p - 330) / 152, (p - 330 + X) / 210)
 
 PAY = (2_000, 5_000, 10_000, 20_000, 50_000, 100_000, 200_000)
+# backing sources; the capped rows X = k * p assume the balance on n covers k * p
 BACK = (('coinless', lambda p: 0), ('X=10k', lambda p: 10_000), ('X=50k', lambda p: 50_000),
-        ('X=p', lambda p: p))
+        ('X=p', lambda p: p), ('X=2p', lambda p: 2 * p), ('X=4p', lambda p: 4 * p))
+KS = (1, 2, 4)
+
+def top_hooked(p):
+    # round 1: the worst case of the top-rung hook, if the hooked twin is what sits in mempools
+    # with no helper's child (an occupant, or a leaked twin): a 240-sat P2A on a 165-vB rung
+    return (p - 570) / 165
+
+def share(Ls, f):
+    return sum(1 for L in Ls if f(L)) / len(Ls)
+
+def backed_rungs(p, k):
+    # rungs added above the coinless top at the ladder's x1.5 step (CLAIM-SAFETY.md 5.1)
+    import math
+    lo, hi = (p - 330) / 152, ((1 + k) * p - 330) / 210
+    return 0 if hi <= lo else math.ceil(math.log(hi / lo, 1.5))
+
+def p_equiv(Ls, k, ref):
+    # the smallest payment (1,000-sat grid) whose exposure with X = k * p is at most ref
+    for p in range(1_000, 200_001, 1_000):
+        if share(Ls, lambda L: top(p, k * p) < L) <= ref:
+            return p
+    return None
 
 if __name__ == '__main__':
     path, st = sys.argv[1], sys.argv[2]
@@ -57,10 +82,21 @@ if __name__ == '__main__':
         print(f'D={D} lives={len(Ls)} L median/p90/max = {q(.5)}/{q(.9)}/{max(Ls)} sat/vB')
         print('backing\t' + '\t'.join(f'{p:,}' for p in PAY))
         for name, f in BACK:
-            row = [sum(1 for L in Ls if top(p, f(p)) < L) / len(Ls) for p in PAY]
+            row = [share(Ls, lambda L: top(p, f(p)) < L) for p in PAY]
             print(name + '\t' + '\t'.join(f'{x:.1%}' for x in row))
+        row = [share(Ls, lambda L: top_hooked(p) < L) for p in PAY]
+        print('hooked\t' + '\t'.join(f'{x:.1%}' for x in row))
+        # the per-member floor: the payment with backing k*p exposed no more than #310 accepts
+        # for a coinless payment at its 50,000-sat term
+        ref = share(Ls, lambda L: top(50_000, 0) < L)
+        print(f'p_equiv (exposure <= coinless 50,000 = {ref:.1%}): ' +
+              ', '.join(f'k={k}: {p_equiv(Ls, k, ref)}' for k in KS))
     # today's level: the last 90 days (12,960 blocks), H = 72 and 144
     for D in (144, 288):
         m = slide_min(v[-12960:], D // 2)
         L = max(m)
         print(f'last 90 days, D={D}: L={L} sat/vB; coinless floor 330+152L = {330 + 152 * L:,} sat')
+    print('worst-case fee of the top backed rung, (1+k)p - 330, and the backed rungs added:')
+    for k in KS:
+        print(f'k={k}: ' + ', '.join(f'{p:,}: {(1 + k) * p - 330:,} ({backed_rungs(p, k)})'
+                                     for p in PAY))
