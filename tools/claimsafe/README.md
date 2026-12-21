@@ -9,5 +9,6 @@ Small read-only scripts behind `docs/design-2026-12/CLAIM-SAFETY.md`. They read 
 - `round1.py <json> <start_ts|-> 1|2`: part 1, the member's own route on re-centred points with three estimators, per episode; part 2, the host-goes-first floors per 30-day life.
 - `adapt_r1.py <json> <start_ts|->`: R per factory on re-centred points, three estimators, episodes.
 - `floor_r2.py <json> <start_ts|->`: fix round 2, the small-payment floor rules against each life's need, and the burn bound.
+- `floor_life.py <json> <start_ts|-> [label]`: `CLAIM-FLOOR.md` 5, exposure by payment size for 7-, 30-, 60- and 90-day lives at D = 144 and 288 (coinless and k = 1), the release minimum P_rel per backing, the floor without history, the floor rule's missed lives, and the last 90 days' level.
 
 2017 onward: start_ts 1483228800.
