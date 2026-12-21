@@ -7,7 +7,9 @@
 # every feature it probes by spec id is found (its own switch or not), when its switch is built while one
 # is missing, or when given another binary or tree, so a crash, a wrong reason or an unexpected pass fails.
 # It writes a ran-marker before its EXPECTED-RED line, which the coverage check (requiring it as a fixture)
-# recomputes and deletes. The PR that lands the last feature removes the line here and
+# recomputes and deletes. Its effective ctest registration is pinned by tests/hostile/ctest-manifest.json:
+# the check (in ctest and as a CI step outside ctest, which runs the case itself) refuses any difference,
+# and the case checks its own registration before it runs. The PR that lands the last feature removes the line here and
 # the pass expression in program/CMakeLists.txt, in the same PR. tools/check-hostile-cases.py checks this
 # file against THREAT-MODEL-2 5.5 and the ctest registrations.
 HH-12 | hostile_hh12_withheld_fulfil | before balances | F1 #354 (CE-1 window D, CE-4 ladder, SG-1, SG-2; or CS-12, CS-13, GZ_CH_CLAIM_DELAY_MIN, gz_ch_claim_ladder_ok); F2 the hold (CE-3, or CS-23); F3 the ladder broadcaster (T-2 or T-3, or CS-11); F4 p_min and E_rel, CLAIM-FLOOR 2.2 and #359 2.4 (CE-5, or CS-19); F5 the design-2 channel through the program with P6q --test-withhold-fulfil (the switch in gazpacho-test; F1 to F4 all found fails the case until it is built); then green only once the owner rules on rows 9 and 10 (D-hostile2-3; row 10 also D-norefuse-14)

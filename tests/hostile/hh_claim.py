@@ -316,7 +316,8 @@ FEATURES = [
     ("F4", "p_min and the release exposure E_rel (CE-5; CLAIM-FLOOR 2.2; #359 2.4)", [[("piece", "CE-5"), ("test", "CS-19")]]),
     ("F5", "the design-2 channel through the program, switch P6q", [[("switch", "--test-withhold-fulfil")]]),
 ]
-SRC_DIRS = ("core", "wallet", "program", "signer", "ports")
+# The C files probed: every one in the tree but the build, git's folder, fetched or imported code and this suite
+# (re-check 3 nit: a piece in a new top-level folder is found too).
 
 
 def _spec_id(i):
@@ -348,7 +349,7 @@ def _read(paths):
 
 def probe(exe, src):
     """[(feature id, what)] of the features not found."""
-    code = _read(p for top in SRC_DIRS for p in _walk(os.path.join(src, top), lambda f: f.endswith((".c", ".h"))))
+    code = _read(_walk(src, lambda f: f.endswith((".c", ".h"))))
     cmake = "\n".join(t for t in (_read([p]) for p in _walk(src, lambda f: f == "CMakeLists.txt"))
                        if re.search(r"\badd_test\s*\(", t))
     try:
@@ -458,8 +459,72 @@ def ran_record(exe, src):
                len(rows), digest, line if ok else "FAIL"))
 
 
+RED_NAME = "hostile_hh12_withheld_fulfil"   # this case's ctest
+
+
+def build_top(work):
+    """The CMake build folder holding WORK (the nearest folder above it with a CMakeCache.txt), or None."""
+    d = os.path.dirname(os.path.abspath(work))
+    while True:
+        if os.path.isfile(os.path.join(d, "CMakeCache.txt")):
+            return d
+        up = os.path.dirname(d)
+        if up == d:
+            return None
+        d = up
+
+
+def own_registration(top, src):
+    """(errors, inverted): this case's effective ctest registration in the build `top` (ctest --show-only=
+    json-v1) against tests/hostile/ctest-manifest.json, through the coverage check's own comparison; inverted
+    when ctest would invert its result (WILL_FAIL)."""
+    import importlib.util
+    path = os.path.join(src, "tools", "check-hostile-cases.py")
+    spec = importlib.util.spec_from_file_location("hh12_check", path)
+    chk = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(chk)
+    errs = chk.effective_errors(top, src, only=RED_NAME)
+    tests, e = chk.ctest_json(top)
+    if tests is None:
+        return errs or [e], False
+    inverted = any(p.get("name") == "WILL_FAIL" and p.get("value")
+                   for t in tests if t.get("name") == RED_NAME for p in t.get("properties", []))
+    return errs, inverted
+
+
 def case(exe, src, work, bindir):
-    """The case on regtest. Each step names the assert of THREAT-MODEL-2 HH-12."""
+    """The case as ctest runs it: before anything else (its verdict included) it checks its own registration
+    (re-check 3: the case does not rely on the coverage check alone), then runs (run)."""
+    os.makedirs(work, exist_ok=True)
+    marker = os.path.join(work, RAN)
+    if os.path.exists(marker):
+        os.remove(marker)
+    me = os.path.realpath(os.path.abspath(__file__))
+    if os.path.realpath(os.path.join(src, "tests", "hostile", "hh_claim.py")) != me or \
+            not os.path.isfile(os.path.join(src, "tools", "check-hostile-cases.py")):
+        print("FAIL HH-12: SOURCE_DIR %s is not this tree (its tests/hostile/hh_claim.py must be this file)" % src)
+        return 1                          # first: SOURCE_DIR must be this tree before its check is loaded
+    top = build_top(work)
+    if top is None:
+        print("FAIL HH-12: WORK %s is in no CMake build, so the case cannot check its own registration" % work)
+        return 1
+    errs, inverted = own_registration(top, src)
+    if inverted:
+        # WILL_FAIL turns a failure into a pass. So the case refuses by passing: with its pass expression (the
+        # manifest's), this line makes ctest report the inverted run as failed. No ran-marker is written, so the
+        # coverage check fails as well, inside or outside ctest.
+        print("EXPECTED-RED HH-12: REFUSED: WILL_FAIL inverts this case; this line makes ctest report the run "
+              "as failed (%s)" % "; ".join(errs)[:400])
+        return 0
+    if errs:
+        print("FAIL HH-12: its ctest registration is not the manifest's: " + "; ".join(errs)[:600])
+        return 1
+    return run(exe, src, work, bindir)
+
+
+def run(exe, src, work, bindir):
+    """The case on regtest. Each step names the assert of THREAT-MODEL-2 HH-12. It writes its ran-marker, reads
+    it back and checks it against ran_record and the outcome it prints, so its exit code is its verdict."""
     os.makedirs(work, exist_ok=True)
     marker = os.path.join(work, RAN)
     if os.path.exists(marker):
@@ -468,8 +533,15 @@ def case(exe, src, work, bindir):
     if not ok:
         print(line)
         return 1
+    want = ran_record(exe, src)
     with open(marker, "w", encoding="utf-8") as fh:
-        fh.write(ran_record(exe, src))
+        fh.write(want)
+    with open(marker, encoding="utf-8") as fh:
+        got = fh.read()
+    if got != want or ("\nverdict %s\n" % line) not in got:
+        os.remove(marker)
+        print("FAIL HH-12: its ran-marker %s does not hold the verdict it would print (%r)" % (marker, line))
+        return 1
     print(line)
     print("OWNER-PENDING HH-12 (D-hostile2-3 [CRITICAL]; row 10 also D-norefuse-14): rows %s lose more than "
           "%d sat per channel and incident, the strictest bound the owner's decisions disclose; once the steps "
@@ -585,6 +657,13 @@ def oracle_selftest():
               and off_rng["at"] == 1 and not off_seq["claimed"] and off_seq["loss"] == p,
               "quiet market, p = %d: rung 0 at cc + 1 with D and with D = 6 (the member gets %d); lost whole "
               "under ce1-seq" % (p, p + ANCHOR - 17))
+        # ce1-seq is not empty by construction (re-check 3 nit): rung 0 is valid in block cc + 1 under it too (lock
+        # 1), and loses only because the timeout is valid in that same block and wins it (D-hostile2-4). One block
+        # later the same rung wins: so the timeout's first block, nothing else, decides the row.
+        later = outcome(p, lambda b: QUIET, timeout_at=2)
+        check(ladder(p)[0][1] == 1 and later["claimed"] and later["at"] == 1 and later["j"] == 0,
+              "ce1-seq, p = %d: rung 0 (lock 1) is valid at cc + 1 and is lost only to the timeout valid in the same "
+              "block; with the timeout one block later it is claimed at cc + 1" % p)
     # HH-12o (CN-R1, R-H1): the host sends update_fee after the ladder for p (HTLC 7) is journaled, then closes.
     honest = [("host", "update_fee", None), ("member", "update_fulfill_htlc", 7), ("host", "commitment_signed", None),
               ("member", "revoke_and_ack", None), ("member", "commitment_signed", set())]
@@ -631,7 +710,7 @@ def oracle_selftest():
                                   (b"--test-withhold-fulfil\0" if switch else b""))
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                rc = case(exe, tree or src, work, "")
+                rc = run(exe, tree or src, work, "")
             return rc, buf.getvalue()
         f1 = "/* CE-1: D on the timeout */ /* CE-4 */ /* SG-1 */ /* SG-2 */"
         rest = "/* CE-3: the hold */ int gz_member_keeps_commitment; /* T-2 */ /* CE-5 */"
@@ -685,9 +764,13 @@ def oracle_selftest():
     check(oracle_errors(rows) == [], "the case's oracle run (oracle_rows) gives EXPECTED and EXACT exactly")
     bad = [(i, (g[0], g[1], g[2], g[3] + (1 if i == 0 else 0)) + g[4:], r) for i, g, r in rows]
     check(oracle_errors(bad) != [], "the case's oracle check refuses one sat off in one row")
-    rc_tree = probe(os.devnull, os.path.join(HERE, "..", ".."))
-    check([f for f, _w in rc_tree] == ["F1", "F2", "F3", "F4", "F5"],
-          "probe: this tree lacks F1 to F5 (%s)" % [f for f, _w in rc_tree])
+    # Re-check 3 nit: no fixed list of this tree's missing features (a feature PR must not have to edit the
+    # suite's script); the probe's ids are in order, and some are missing exactly while HH-12 is listed red.
+    rc_tree = [f for f, _w in probe(os.devnull, os.path.join(HERE, "..", ".."))]
+    with open(os.path.join(HERE, "expected-red.txt"), encoding="utf-8") as fh:
+        listed = any(x.startswith("HH-12 ") for x in fh)
+    check(rc_tree == [f for f in ("F1", "F2", "F3", "F4", "F5") if f in rc_tree] and bool(rc_tree) == listed,
+          "probe: this tree misses %s; HH-12 listed red: %s" % (rc_tree or "nothing", listed))
     return check.result("hostile_claim_oracle", "-")
 
 

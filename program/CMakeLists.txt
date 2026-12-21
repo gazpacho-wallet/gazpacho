@@ -454,8 +454,9 @@ if(Python3_Interpreter_FOUND)
   # it was given the test build and this tree, runs its oracle, probes the sources and the test build for each
   # feature, writes its ran-marker (hostile_hh12/ran) and passes only on its EXPECTED-RED line naming what is
   # missing; once F1 to F4 are found (or P6q is built) it fails. The PR that turns it green removes the pass
-  # expression and the list line. Its command and properties are fixed: tools/check-hostile-cases.py refuses
-  # any other command, any other property, and any ignore list (CTestCustom) in the sources or the build.
+  # expression and the list line. Its command and properties are fixed in tests/hostile/ctest-manifest.json:
+  # it checks its own effective registration against it before it runs (and refuses WILL_FAIL), and
+  # tools/check-hostile-cases.py refuses any difference, any ignore list (CTestCustom) and any inverted case.
   add_test(NAME hostile_hh12_withheld_fulfil
     COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_claim.py case $<TARGET_FILE:gazpacho-test>
             ${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/hostile_hh12)
@@ -463,14 +464,16 @@ if(Python3_Interpreter_FOUND)
                        PASS_REGULAR_EXPRESSION "EXPECTED-RED HH-12: "
                        FIXTURES_SETUP hostile_hh12_withheld_fulfil_ran)
   # The threat-coverage check (the hostile-first rule): every HH case of THREAT-MODEL-2 5.2 in the test map,
-  # green ones registered, red ones listed and passing only on their EXPECTED-RED line. With --build it also
-  # reads what CMake wrote for ctest (CTestTestfile.cmake): a red case that is disabled, skipped, inverted
-  # (WILL_FAIL), given a looser pass expression or another command fails this check, and so does a CTestCustom
-  # file. It requires each red case as a fixture, so ctest always runs the red case first, and it reads and
-  # deletes the case's ran-marker. Cheap; every PR.
+  # green ones registered, red ones listed and passing only on their EXPECTED-RED line. With --build it reads
+  # ctest's own effective configuration (ctest --show-only=json-v1, the whole build) and compares every hostile
+  # ctest, this one included, with tests/hostile/ctest-manifest.json: any added, missing or changed test,
+  # command or property (WILL_FAIL, DISABLED, a skip, a pass expression, a label, ...) fails it. It requires
+  # each red case as a fixture and reads and deletes the case's ran-marker. CI also runs it outside ctest, as a
+  # plain step (.github/workflows/ci.yml, "The hostile cases outside ctest"), so no ctest property can drop it.
+  # Its command and properties are in the manifest. Cheap; every PR.
   add_test(NAME hostile_cases_listed
     COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tools/check-hostile-cases.py --selftest --build ${CMAKE_BINARY_DIR})
-  set_tests_properties(hostile_cases_listed PROPERTIES TIMEOUT 300
+  set_tests_properties(hostile_cases_listed PROPERTIES TIMEOUT 600 LABELS "hostile"
                        FIXTURES_REQUIRED hostile_hh12_withheld_fulfil_ran)
   # B17, Slice 1 blocker C1: with partial signatures out, a leave is refused and a pause holds;
   # the host can still fund the factory.

@@ -7,10 +7,15 @@ hostile_cases_listed).
     check-hostile-cases.py [ROOT] [--build DIR]
                                          check the tree at ROOT (default: this one) and,
                                          with --build, the tests as CMake registered them
-    check-hostile-cases.py --selftest [--build DIR]
+    check-hostile-cases.py --selftest [--build DIR [--run-red]]
                                          the check, then the same tree (and build, and
                                          ran-marker) with one fault at a time, each of
-                                         which must be refused
+                                         which must be refused; --run-red (CI's step
+                                         outside ctest) first runs each red case's
+                                         command itself
+    check-hostile-cases.py --write-manifest --build DIR
+                                         print the manifest of DIR's effective hostile
+                                         ctests, to review and check in
 
 Checked:
   1. every case HH-n of THREAT-MODEL-2 5.2 has exactly one row in the test map (5.5),
@@ -43,6 +48,12 @@ Checked:
      is exactly what its script's ran_record(exe, src) gives now (the tree, the binary's
      hash, the oracle's digest, the EXPECTED-RED verdict); it is deleted once read, so
      each check needs a run of the case of its own;
+  3c. (round 4, the structural guarantee) the manifest tests/hostile/ctest-manifest.json
+     keeps its own rules (manifest_errors), and with --build every hostile ctest's
+     effective configuration, as `ctest --show-only=json-v1` gives it for the whole
+     build, equals the manifest: the same tests, commands and properties
+     (effective_errors); ci.yml runs this check outside ctest in every per-PR build job
+     (outside_step_errors), and that step runs each red case itself (run_red);
   4. every line of expected-red.txt is a red row of the map;
   5. every row names its earliest milestone;
   6. the gap table (5.4): each row's Before is existing, partial or missing and its
@@ -77,6 +88,7 @@ def skipped(root, d):
 
 SILENCERS = ("WILL_FAIL", "DISABLED", "SKIP_REGULAR_EXPRESSION", "SKIP_RETURN_CODE", "FAIL_REGULAR_EXPRESSION")
 RED_LABELS = "hostile;expected-red"
+GREEN_NEVER = ("WILL_FAIL", "DISABLED", "SKIP_REGULAR_EXPRESSION", "FAIL_REGULAR_EXPRESSION", "PASS_REGULAR_EXPRESSION")
 # Ctests outside the suite that a green or partial row may name, per case (unit tests of a case's engine half).
 OUTSIDE = {"HH-16": ("test_payment_extpay", "test_payment_forward")}
 NEVER = ("ci_changes", "hostile_cases_listed")
@@ -408,6 +420,294 @@ def ran_errors(build, red, root=ROOT, consume=True):
     return errs
 
 
+# --- The effective configuration against the manifest (re-check 3, R3-M1 and M-R5) -------------------------
+# Every earlier round closed one route by name. This closes the class: the check reads what ctest itself will
+# do, `ctest --show-only=json-v1` over the whole build (after CMake, CTestCustom ignore lists, include() and
+# TEST_INCLUDE_FILES scripts, if() blocks and every property), keeps the hostile ctests (SCOPE), and compares
+# each with the checked-in manifest: the same set of names, the same command token for token, the same value of
+# every property (WILL_FAIL, DISABLED, SKIP_RETURN_CODE, SKIP_/PASS_/FAIL_REGULAR_EXPRESSION, LABELS, TIMEOUT,
+# WORKING_DIRECTORY, ENVIRONMENT, fixtures, ...). Any difference fails. The manifest itself is held to fixed
+# rules (manifest_errors): no ctest in it is inverted, disabled or skipped on output; only a listed red case
+# has a pass expression, exactly its EXPECTED-RED line; a red case and this check have fixed commands and
+# property sets. So blessing a silencing edit into the manifest fails too.
+MANIFEST = "tests/hostile/ctest-manifest.json"
+SCOPE_LABELS = ("hostile", "expected-red")
+SCOPE_CMD = ("/tests/hostile/", "/tools/check-hostile-cases.py")
+NEVER_PROPS = ("WILL_FAIL", "DISABLED", "SKIP_REGULAR_EXPRESSION", "FAIL_REGULAR_EXPRESSION")
+RED_PROPS = {"FIXTURES_SETUP", "LABELS", "PASS_REGULAR_EXPRESSION", "TIMEOUT", "WORKING_DIRECTORY"}
+OWN_PROPS = {"FIXTURES_REQUIRED", "LABELS", "TIMEOUT", "WORKING_DIRECTORY"}
+OWN_LABELS = ["hostile"]
+NODE_SKIP = 77                             # a node case skips (77) without bitcoind; nothing else may skip
+
+
+def in_scope(name, cmd, props):
+    """A hostile ctest: named hostile_*, labelled hostile or expected-red, or running a script of tests/hostile/
+    or this check (so a renamed or relabelled copy is still in scope)."""
+    labels = props.get("LABELS") or []
+    return name.startswith("hostile_") or any(x in SCOPE_LABELS for x in labels) or \
+        any(s in tok for tok in cmd for s in SCOPE_CMD)
+
+
+def ctest_exe(build):
+    exe = cache(build).get("CMAKE_CTEST_COMMAND", "")
+    return exe if exe and os.path.isfile(exe) else (shutil.which("ctest") or "ctest")
+
+
+def ctest_json(build):
+    """(the tests of `ctest --show-only=json-v1` run in build, or None, error)."""
+    import json
+    import subprocess
+    try:
+        p = subprocess.run([ctest_exe(build), "--show-only=json-v1"], cwd=build, capture_output=True, text=True,
+                           timeout=300)
+    except (OSError, subprocess.SubprocessError) as e:
+        return None, "ctest --show-only=json-v1 in %s did not run: %s" % (build, e)
+    if p.returncode != 0:
+        return None, "ctest --show-only=json-v1 in %s failed (rc %d): %s" % (build, p.returncode, p.stderr[-300:])
+    try:
+        return json.loads(p.stdout).get("tests", []), None
+    except ValueError as e:
+        return None, "ctest --show-only=json-v1 in %s gave no JSON: %s" % (build, e)
+
+
+def normalizer(build):
+    """A function that writes a build-specific string with ${BUILD}, ${SOURCE} and ${PYTHON}, from the build's
+    cache (so the manifest is the same on every machine)."""
+    cc = cache(build)
+    built = os.path.normpath(cc.get("CMAKE_CACHEFILE_DIR", "") or build)
+    home = os.path.normpath(cc.get("CMAKE_HOME_DIRECTORY", "") or ROOT)
+    py = cc.get("_Python3_EXECUTABLE") or cc.get("Python3_EXECUTABLE", "")
+
+    def norm(v):
+        if isinstance(v, list):
+            return [norm(x) for x in v]
+        if not isinstance(v, str):
+            return v
+        if py and v == py:
+            return "${PYTHON}"
+        here = os.path.normpath(os.path.abspath(build))    # the folder read (a copy's default working folder)
+        for path, var in ((built, "${BUILD}"), (here, "${BUILD}"), (home, "${SOURCE}")):   # the build first
+            if v == path:
+                return var
+            if v.startswith(path + "/"):
+                return var + v[len(path):]
+        return v
+    return norm
+
+
+def effective(tests, norm):
+    """{name: {"command": [...], "properties": {name: value}}} of the hostile ctests among `tests` (ctest's
+    json-v1 list), normalized. LABELS are sorted. DEPENDS is dropped only when it is exactly what ctest adds for
+    the test's FIXTURES_REQUIRED (the tests setting those fixtures up); any other DEPENDS stays and must match."""
+    setups = {}
+    for t in tests:
+        for p in t.get("properties", []):
+            if p.get("name") == "FIXTURES_SETUP":
+                for f in p.get("value") or []:
+                    setups.setdefault(f, set()).add(t["name"])
+    out = {}
+    for t in tests:
+        props = {p["name"]: norm(p.get("value")) for p in t.get("properties", [])}
+        cmd = norm(t.get("command") or [])
+        if not in_scope(t["name"], cmd, props):
+            continue
+        if "LABELS" in props and isinstance(props["LABELS"], list):
+            props["LABELS"] = sorted(props["LABELS"])
+        dep = props.get("DEPENDS")
+        if dep is not None:
+            implied = set()
+            for f in props.get("FIXTURES_REQUIRED") or []:
+                implied |= setups.get(f, set())
+            if set(dep) == implied and implied:
+                del props["DEPENDS"]
+        out[t["name"]] = {"command": cmd, "properties": props}
+    return out
+
+
+def load_manifest(root):
+    import json
+    try:
+        with open(os.path.join(root, MANIFEST), encoding="utf-8") as fh:
+            m = json.load(fh)
+    except (OSError, ValueError) as e:
+        return None, ["%s: unreadable: %s" % (MANIFEST, e)]
+    tests = m.get("tests") if isinstance(m, dict) else None
+    if not isinstance(tests, dict) or not tests:
+        return None, ["%s: no \"tests\" object" % MANIFEST]
+    return tests, []
+
+
+def red_manifest_command(test, wd):
+    script, exe, work = RED_COMMANDS[test]
+    return ["${PYTHON}", "-I", "${SOURCE}/" + script, "case", wd + "/" + exe, "${SOURCE}", wd + "/" + work]
+
+
+OWN_MANIFEST_COMMAND = ["${PYTHON}", "-I", "${SOURCE}/tools/check-hostile-cases.py", "--selftest", "--build", "${BUILD}"]
+
+
+def manifest_errors(man, red, rows):
+    """The manifest's own rules: what no hostile ctest may carry, whoever edits the manifest."""
+    errs = []
+    reds = {t: c for c, t in red.items()}
+    named = {n for c, (status, names, _m) in rows.items() if status in ("green", "partial") for n in names}
+    for name, e in sorted(man.items()):
+        props = e.get("properties", {}) if isinstance(e, dict) else {}
+        cmd = e.get("command", []) if isinstance(e, dict) else []
+        if not isinstance(props, dict) or not isinstance(cmd, list) or not cmd:
+            errs.append("%s: %s has no command or properties" % (MANIFEST, name))
+            continue
+        if not in_scope(name, cmd, props):
+            errs.append("%s: %s is not a hostile ctest (SCOPE): keep it out of the manifest" % (MANIFEST, name))
+        bad = [k for k in NEVER_PROPS if k in props]
+        if bad:
+            errs.append("%s: %s carries %s: no hostile ctest is inverted, disabled or skipped or failed on output"
+                        % (MANIFEST, name, ", ".join(bad)))
+        if "SKIP_RETURN_CODE" in props and (props["SKIP_RETURN_CODE"] != NODE_SKIP or name in reds or name == OWN):
+            errs.append("%s: %s has SKIP_RETURN_CODE %s: only a green node case may skip, on %d"
+                        % (MANIFEST, name, props["SKIP_RETURN_CODE"], NODE_SKIP))
+        if "PASS_REGULAR_EXPRESSION" in props and name not in reds:
+            errs.append("%s: %s has a pass expression but is not a listed red case: a green ctest passes on its exit "
+                        "code alone (re-check 3, L-R8)" % (MANIFEST, name))
+        if name in reds:
+            c = reds[name]
+            if set(props) != RED_PROPS:
+                errs.append("%s: red ctest %s has the properties %s, want exactly %s"
+                            % (MANIFEST, name, sorted(props), sorted(RED_PROPS)))
+            if props.get("PASS_REGULAR_EXPRESSION") != ["EXPECTED-RED %s: " % c]:
+                errs.append("%s: red ctest %s does not pass only on its EXPECTED-RED line" % (MANIFEST, name))
+            if props.get("LABELS") != sorted(RED_LABELS.split(";")):
+                errs.append("%s: red ctest %s has LABELS %s" % (MANIFEST, name, props.get("LABELS")))
+            if props.get("FIXTURES_SETUP") != [fixture(name)]:
+                errs.append("%s: red ctest %s does not set up %s" % (MANIFEST, name, fixture(name)))
+            wd = props.get("WORKING_DIRECTORY", "")
+            if name not in RED_COMMANDS or not str(wd).startswith("${BUILD}") or \
+                    cmd != red_manifest_command(name, wd):
+                errs.append("%s: red ctest %s runs %s, want its RED_COMMANDS form" % (MANIFEST, name, cmd))
+        elif name in RED_COMMANDS and name not in named:
+            errs.append("%s: %s is a red case's ctest (RED_COMMANDS) but neither listed red nor named by a green "
+                        "or partial row" % (MANIFEST, name))
+        if name == OWN:
+            if set(props) != OWN_PROPS:
+                errs.append("%s: %s has the properties %s, want exactly %s"
+                            % (MANIFEST, OWN, sorted(props), sorted(OWN_PROPS)))
+            if props.get("LABELS") != OWN_LABELS:
+                errs.append("%s: %s has LABELS %s, want exactly %s" % (MANIFEST, OWN, props.get("LABELS"), OWN_LABELS))
+            if sorted(props.get("FIXTURES_REQUIRED") or []) != sorted(fixture(t) for t in reds):
+                errs.append("%s: %s does not require exactly the red fixtures %s"
+                            % (MANIFEST, OWN, sorted(fixture(t) for t in reds)))
+            if cmd != OWN_MANIFEST_COMMAND:
+                errs.append("%s: %s runs %s, want %s" % (MANIFEST, OWN, cmd, OWN_MANIFEST_COMMAND))
+    for t in list(reds) + [OWN]:
+        if t not in man:
+            errs.append("%s: %s is missing" % (MANIFEST, t))
+    for n in sorted(named):
+        if n.startswith("hostile_") and n not in man:
+            errs.append("%s: %s, named by a green or partial row, is missing" % (MANIFEST, n))
+    return errs
+
+
+def diff_entry(name, want, got):
+    errs = []
+    if got["command"] != want.get("command"):
+        errs.append("%s: runs %s, the manifest says %s" % (name, got["command"], want.get("command")))
+    wp, gp = want.get("properties", {}), got["properties"]
+    for k in sorted(set(wp) | set(gp)):
+        if k not in gp:
+            errs.append("%s: has no %s, the manifest says %r" % (name, k, wp[k]))
+        elif k not in wp:
+            errs.append("%s: carries %s %r, which the manifest does not" % (name, k, gp[k]))
+        elif gp[k] != wp[k]:
+            errs.append("%s: %s is %r, the manifest says %r" % (name, k, gp[k], wp[k]))
+    return errs
+
+
+def effective_errors(build, root=ROOT, only=None):
+    """The differences between the build's effective hostile ctests and the manifest; with only, for that one
+    ctest (the red case checking its own registration)."""
+    man, errs = load_manifest(root)
+    if man is None:
+        return errs
+    tests, e = ctest_json(build)
+    if tests is None:
+        return [e]
+    eff = effective(tests, normalizer(build))
+    pre = "the effective ctest configuration (ctest --show-only=json-v1): "
+    for name, got in sorted(eff.items()):
+        if only and name != only:
+            continue
+        inv = [k for k in ("WILL_FAIL", "DISABLED") if got["properties"].get(k)]
+        if inv:
+            errs.append(pre + "%s carries %s: its result is inverted or dropped" % (name, ", ".join(inv)))
+        if name not in man:
+            errs.append(pre + "%s is a hostile ctest the manifest %s does not list" % (name, MANIFEST))
+        else:
+            errs += [pre + x for x in diff_entry(name, man[name], got)]
+    for name in sorted(man):
+        if (not only or name == only) and name not in eff:
+            errs.append(pre + "%s is in the manifest but ctest would not run it (not registered, out of scope, "
+                        "behind an if(), or dropped by a CTestCustom ignore list)" % name)
+    # A property CMake wrote that json-v1 does not show (a newer or unknown one) cannot be compared: refuse it.
+    bt, _e = build_tests(build)
+    for name in sorted(eff):
+        if only and name != only:
+            continue
+        written = {k for k, _v in bt.get(name, [None, [], ""])[1]} - {"_BACKTRACE_TRIPLES"}
+        hidden = written - set(eff[name]["properties"])
+        if hidden:
+            errs.append("%s: CTestTestfile.cmake gives %s, which ctest's json does not show, so the manifest cannot "
+                        "pin it" % (name, ", ".join(sorted(hidden))))
+    return errs
+
+
+def write_manifest(build, root=ROOT):
+    """Print the manifest of this build's effective hostile ctests (to review and check in by hand)."""
+    import json
+    tests, e = ctest_json(build)
+    if tests is None:
+        print("FAIL " + e)
+        return 1
+    eff = effective(tests, normalizer(build))
+    print(json.dumps({"about": "The effective ctest configuration of every hostile ctest, as ctest --show-only="
+                               "json-v1 gives it (tools/check-hostile-cases.py, effective_errors). Any "
+                               "difference in the build fails the check; the manifest's own rules are "
+                               "manifest_errors.", "tests": eff}, indent=1, sort_keys=True))
+    return 0
+
+
+def run_red(build, red, root=ROOT):
+    """Run each red ctest's command as ctest would (its effective command, working folder and environment),
+    outside ctest, so no ctest property, selection or ignore list can change its result; it must exit 0 on
+    its EXPECTED-RED line and leave its ran-marker. Returns the errors."""
+    import subprocess
+    tests, e = ctest_json(build)
+    if tests is None:
+        return [e]
+    errs = []
+    byname = {t["name"]: t for t in tests}
+    for c, test in sorted(red.items()):
+        t = byname.get(test)
+        if not t or not t.get("command"):
+            errs.append("%s: --run-red: ctest %s has no command in the build" % (c, test))
+            continue
+        props = {p["name"]: p.get("value") for p in t.get("properties", [])}
+        env = dict(os.environ)
+        for kv in props.get("ENVIRONMENT") or []:
+            k, _s, v = kv.partition("=")
+            env[k] = v
+        try:
+            p = subprocess.run(t["command"], cwd=props.get("WORKING_DIRECTORY") or build, env=env,
+                               capture_output=True, text=True, timeout=float(props.get("TIMEOUT") or 1500))
+        except (OSError, subprocess.SubprocessError) as x:
+            errs.append("%s: --run-red: %s did not run: %s" % (c, test, x))
+            continue
+        out = p.stdout + p.stderr
+        sys.stdout.write("".join("  | " + x + "\n" for x in out.splitlines()))
+        if p.returncode != 0 or not re.search(r"(?m)^EXPECTED-RED %s: " % re.escape(c), p.stdout):
+            errs.append("%s: --run-red: %s exited %d without its EXPECTED-RED line: the red case no longer holds "
+                        "(or was changed)" % (c, test, p.returncode))
+    return errs
+
+
 WORKFLOWS = (".github",)
 
 
@@ -442,10 +742,18 @@ def source_ignore_errors(root, red):
                     if re.search(r"(?<![\w-])(-FA|-FS|-FC|--fixture-exclude-\w+)\b", line):
                         errs.append("%s:%d: a ctest run that excludes fixtures, so a red case's check could run "
                                     "without it" % (p, n))
+                    if re.search(r"(?<![\w-])(--exclude-from-file|--tests-from-file|--tests-information|"
+                                 r"-I\s*['\"]?[\d,\[])", line):
+                        errs.append("%s:%d: a ctest run selecting tests from a file or by index, which this check "
+                                    "cannot read (re-check 3, R3-L1)" % (p, n))
                     for m in re.finditer(r"(?<![\w-])(?:-E|--exclude-regex)[ =](['\"]?)([^'\"\s]+)\1", line):
                         pat = m.group(2)
                         if "$" in pat.replace("$'", "").rstrip("$"):
-                            continue         # a variable: the dispatcher's own input, not a gate
+                            if f not in VARIABLE_E_OK:
+                                errs.append("%s:%d: ctest -E %s through a variable, which this check cannot read: "
+                                            "only %s's dispatcher input may (re-check 3, R3-L1, M-R5)"
+                                            % (p, n, pat, ", ".join(VARIABLE_E_OK)))
+                            continue         # the dispatcher's own input, not a gate
                         try:
                             rx = re.compile(pat)
                         except re.error:
@@ -453,6 +761,52 @@ def source_ignore_errors(root, red):
                         hit = [t for t in list(red.values()) + [OWN] if rx.search(t)]
                         if hit:
                             errs.append("%s:%d: ctest -E %s excludes %s" % (p, n, pat, ", ".join(hit)))
+    return errs + outside_step_errors(root)
+
+
+# The check outside ctest (re-check 3, R3-M1 and M-R5): a plain step, after the build, in every per-PR job that
+# builds and tests, so no ctest property, label, selection or ignore list can drop it. It reads the effective
+# configuration against the manifest, runs each red case's command itself, and checks its ran-marker. The source
+# scan requires the step, exactly, in each of these jobs of ci.yml: no if:, no continue-on-error.
+VARIABLE_E_OK = ("agent-run.yml",)
+OUTSIDE_JOBS = ("build-off-shard", "build-on-shard", "targeted")
+OUTSIDE_NAME = "- name: The hostile cases outside ctest (tools/check-hostile-cases.py --run-red)"
+OUTSIDE_RUN = "run: python3 -I tools/check-hostile-cases.py --selftest --build build --run-red"
+
+
+def outside_step_errors(root):
+    path = os.path.join(root, CI)
+    try:
+        text = open(path, encoding="utf-8").read()
+    except OSError:
+        return ["%s: unreadable, so the check outside ctest cannot be confirmed" % CI]
+    errs, jobs, cur = [], {}, None
+    body = text.split("\njobs:\n", 1)[1] if "\njobs:\n" in text else ""
+    for line in body.splitlines():
+        m = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
+        if m:
+            cur = m.group(1)
+            jobs[cur] = []
+        elif cur and not re.match(r"^\S", line):
+            jobs[cur].append(line)
+    for j in OUTSIDE_JOBS:
+        lines = [x for x in jobs.get(j, []) if x.strip() and not x.strip().startswith("#")]
+        if any(re.match(r"^    continue-on-error:", x) for x in lines):
+            errs.append("%s: job %s may fail without failing CI (continue-on-error)" % (CI, j))
+        at = [i for i, x in enumerate(lines) if x.strip() == OUTSIDE_NAME]
+        if len(at) != 1:
+            errs.append("%s: job %s has %d steps \"%s\", want exactly one: the hostile check must run outside ctest "
+                        "(re-check 3, R3-M1, M-R5)" % (CI, j, len(at), OUTSIDE_NAME[7:]))
+            continue
+        ind = len(lines[at[0]]) - len(lines[at[0]].lstrip())
+        step = []
+        for x in lines[at[0] + 1:]:
+            if len(x) - len(x.lstrip()) <= ind:
+                break
+            step.append(x.strip())
+        if step != [OUTSIDE_RUN]:
+            errs.append("%s: job %s's step \"%s\" is %s, want exactly [%r] (no if:, env: or continue-on-error)"
+                        % (CI, j, OUTSIDE_NAME[7:], step, OUTSIDE_RUN))
     return errs
 
 
@@ -525,7 +879,7 @@ def gap_table(tm, defined):
     return errs
 
 
-def check(root, build=None, consume=True):
+def check(root, build=None, consume=True, run_red_cases=False):
     errs = []
     tm = open(os.path.join(root, TM), encoding="utf-8").read()
     s52 = section(tm, "### 5.2 ", "### 5.3 ")
@@ -574,9 +928,13 @@ def check(root, build=None, consume=True):
                     continue
                 if n in NEVER or not (n.startswith("hostile_") or n in OUTSIDE.get(c, ())):
                     errs.append("%s: ctest %s is not a hostile ctest nor listed for %s in OUTSIDE" % (c, n, c))
-                bad = sorted({k for k, _v in props_of(n, props, wild) if k in ("WILL_FAIL", "DISABLED")})
+                kvs = props_of(n, props, wild)
+                bad = sorted({k for k, _v in kvs if k in GREEN_NEVER} |
+                             {k for k, v in kvs if k == "SKIP_RETURN_CODE" and unq(v) != str(NODE_SKIP)})
                 if bad:
-                    errs.append("%s: ctest %s carries %s" % (c, n, ", ".join(bad)))
+                    errs.append("%s: ctest %s carries %s: a green or partial row's ctest passes on its exit code "
+                                "alone, and only a node case may skip, on %d (re-check 3, L-R8)"
+                                % (c, n, ", ".join(bad), NODE_SKIP))
         if status == "red":
             if red.get(c) not in names:
                 errs.append("%s: red, but not listed in expected-red.txt with its ctest" % c)
@@ -588,10 +946,21 @@ def check(root, build=None, consume=True):
     red = {c: t for c, t in red.items() if rows.get(c, ("",))[0] == "red"}
     errs += source_command_errors(root, red, props, wild)
     errs += source_ignore_errors(root, red)
-    if {k for k, _v in props_of(OWN, props, wild)} & set(SILENCERS):
+    own_kvs = props_of(OWN, props, wild)
+    if {k for k, _v in own_kvs} & set(SILENCERS):
         errs.append("%s: silenced" % OWN)
+    own_named = props.get(OWN, [])        # by name (a loop over every test, such as program_'s, is the build's)
+    other = sorted({k for k, _v in own_named} - {"TIMEOUT", "FIXTURES_REQUIRED", "LABELS"})
+    if other or [unq(v) for k, v in own_named if k == "LABELS"] != OWN_LABELS:
+        errs.append("%s: its properties must be exactly TIMEOUT, FIXTURES_REQUIRED and LABELS %s (re-check 3, R3-M1: "
+                    "no pass expression, no other label), not %s" % (OWN, ";".join(OWN_LABELS), own_named))
+    man, merrs = load_manifest(root)
+    errs += merrs if man is None else manifest_errors(man, red, rows)
     if build:
         errs += build_errors(build, red, root)
+        errs += effective_errors(build, root)
+        if run_red_cases:
+            errs += run_red(build, red, root)
         if consume:
             errs += ran_errors(build, red, root)
     return errs, len(cases), sorted(c for c, r in rows.items() if r[0] == "red")
@@ -677,7 +1046,76 @@ SOURCE_FAULTS = [
      "a gap row naming a case 5.2 does not define", "does not define"),
     (TM, lambda t: re.sub(r"^(\| GP-11 \|.*\| )covered( \|)$", r"\1partial\2", t, count=1, flags=re.M),
      "a gap table whose Counts line no longer adds up", "Counts"),
+    # Re-check 3 (R3-M1, M-R5, R3-L1, L-R8): the routes that drop or loosen the check itself, in the sources.
+    (CML, append("set_tests_properties(%s %s hostile_claim_oracle PROPERTIES WILL_FAIL TRUE)" % (RED_TEST, OWN)),
+     "WILL_FAIL on the red case, this check and the oracle in one line (R3-M1)", OWN + ": silenced"),
+    (CML, append("set_tests_properties(%s %s hostile_claim_oracle PROPERTIES DISABLED TRUE)" % (RED_TEST, OWN)),
+     "DISABLED on the red case, this check and the oracle (R3-M1)", OWN + ": silenced"),
+    (CML, append('set_tests_properties(%s PROPERTIES PASS_REGULAR_EXPRESSION "HH-12")' % OWN),
+     "a pass expression on this check (every refusal line starts HH-12:) (R3-M1)", "must be exactly TIMEOUT"),
+    (CML, append('set_tests_properties(%s PROPERTIES LABELS "slow")' % OWN),
+     "this check labelled slow, out of every -LE slow run (R3-M1, M-R5)", "must be exactly TIMEOUT"),
+    (CML, append('set_tests_properties(hostile_never_fund PROPERTIES PASS_REGULAR_EXPRESSION "HH-0")'),
+     "a green row's ctest given a pass expression (L-R8)", "passes on its exit code"),
+    (CML, append('set_tests_properties(hostile_never_fund PROPERTIES SKIP_RETURN_CODE 1)'),
+     "a green row's ctest skipping on 1 (L-R8)", "passes on its exit code"),
+    (CI, lambda t: t.replace("-R \"$TESTS\" -E '^valgrind_' --no-tests=error", "-R \"$TESTS\" -E \"$SKIP\" --no-tests=error", 1),
+     "CI's targeted ctest excluding through a variable -E (M-R5, R3-L1)", "through a variable"),
+    (CI, lambda t: t.replace("-R \"$TESTS\" -E '^valgrind_' --no-tests=error",
+                             "-R \"$TESTS\" -E '^valgrind_' --exclude-from-file skip.txt --no-tests=error", 1),
+     "CI's targeted ctest excluding from a file (R3-L1)", "from a file"),
+    (CI, lambda t: t.replace("-R \"$TESTS\" -E '^valgrind_' --no-tests=error",
+                             "-R \"$TESTS\" -E '^valgrind_' -I 1,400 --no-tests=error", 1),
+     "CI's targeted ctest selecting by index (-I) (M-R5)", "by index"),
+    (CI, lambda t: re.sub(r"(?m)^ *%s\n(?: *#.*\n)* *%s\n" % (re.escape(OUTSIDE_NAME), re.escape(OUTSIDE_RUN)), "", t,
+                          count=1),
+     "the check outside ctest removed from a job (M-R5)", "outside ctest"),
+    (CI, lambda t: t.replace(OUTSIDE_NAME + "\n", OUTSIDE_NAME + "\n        if: false\n", 1),
+     "the check outside ctest switched off by if: false", "want exactly"),
+    (CI, lambda t: t.replace(OUTSIDE_NAME + "\n", OUTSIDE_NAME + "\n        continue-on-error: true\n", 1),
+     "the check outside ctest allowed to fail (continue-on-error)", "want exactly"),
+    (CI, lambda t: t.replace(OUTSIDE_RUN, OUTSIDE_RUN.replace(" --run-red", ""), 1),
+     "the check outside ctest without --run-red (the red case not run)", "want exactly"),
+    # The manifest's own rules: a silencing edit blessed into the manifest is refused too.
+    (MANIFEST, lambda t: manifest_edit(t, RED_TEST, {"WILL_FAIL": True}),
+     "WILL_FAIL written into the manifest for the red case", "carries WILL_FAIL"),
+    (MANIFEST, lambda t: manifest_edit(t, "hostile_never_fund", {"WILL_FAIL": True}),
+     "WILL_FAIL written into the manifest for a green case (an inverted exit code)", "carries WILL_FAIL"),
+    (MANIFEST, lambda t: manifest_edit(t, OWN, {"DISABLED": True}),
+     "DISABLED written into the manifest for this check", "carries DISABLED"),
+    (MANIFEST, lambda t: manifest_edit(t, OWN, {"LABELS": ["hostile", "slow"]}),
+     "this check labelled slow in the manifest", "has LABELS"),
+    (MANIFEST, lambda t: manifest_edit(t, OWN, {"PASS_REGULAR_EXPRESSION": ["HH-12"]}),
+     "a pass expression for this check in the manifest", "not a listed red case"),
+    (MANIFEST, lambda t: manifest_edit(t, "hostile_never_fund", {"PASS_REGULAR_EXPRESSION": ["HH-0"]}),
+     "a pass expression for a green case in the manifest (L-R8)", "not a listed red case"),
+    (MANIFEST, lambda t: manifest_edit(t, RED_TEST, {"PASS_REGULAR_EXPRESSION": ["HH-12"]}),
+     "a looser pass expression for the red case in the manifest", "EXPECTED-RED line"),
+    (MANIFEST, lambda t: manifest_edit(t, RED_TEST, {"SKIP_RETURN_CODE": 1}),
+     "SKIP_RETURN_CODE for the red case in the manifest", "SKIP_RETURN_CODE"),
+    (MANIFEST, lambda t: manifest_edit(t, "hostile_claim_oracle", {"SKIP_REGULAR_EXPRESSION": ["FAIL"]}),
+     "SKIP_REGULAR_EXPRESSION for the oracle in the manifest", "carries SKIP_REGULAR_EXPRESSION"),
+    (MANIFEST, lambda t: manifest_edit(t, RED_TEST, None), "the red case dropped from the manifest", "is missing"),
+    (MANIFEST, lambda t: manifest_edit(t, OWN, None), "this check dropped from the manifest", "is missing"),
+    (MANIFEST, lambda t: manifest_edit(t, RED_TEST, {"command": ["cmake", "-E", "echo", "EXPECTED-RED HH-12: "]}),
+     "an echo as the red case's command in the manifest", "RED_COMMANDS form"),
 ]
+
+
+def manifest_edit(text, name, change):
+    """The manifest text with ctest `name` dropped (change None) or changed: "command" replaces the command,
+    any other key sets that property."""
+    import json
+    m = json.loads(text)
+    if change is None:
+        m["tests"].pop(name, None)
+    else:
+        for k, v in change.items():
+            if k == "command":
+                m["tests"][name]["command"] = v
+            else:
+                m["tests"][name]["properties"][k] = v
+    return json.dumps(m, indent=1, sort_keys=True) + "\n"
 
 
 def btappend(text):
@@ -719,8 +1157,143 @@ BUILD_FAULTS = [
 ]
 
 
-def selftest(build=None):
+def props_line(names, text):
+    return lambda t, _tmp: t + "set_tests_properties(%s PROPERTIES  %s)\n" % (" ".join(names), text)
+
+
+def drop_tests(names):
+    return lambda t, _tmp: "".join(x for x in t.splitlines(True)
+                                   if not re.match(r"^(add_test|set_tests_properties)\((%s) " % "|".join(names), x))
+
+
+def sub_line(test, pat, rep):
+    return lambda t, _tmp: re.sub(r"(?m)^(add_test\(%s .*)$" % test,
+                                  lambda m: re.sub(pat, rep, m.group(1), count=1), t, count=1)
+
+
+# Effective faults (re-check 3): each edit is made to a copy of the build's CTestTestfile.cmake files, as CMake
+# (or a script ctest runs) would leave them; then the real ctest reads the copy (--show-only=json-v1) and the
+# comparison with the manifest must refuse it. (edit(text, tmp), extra files {path: text}, what, phrase)
+EFFECTIVE_FAULTS = [
+    (props_line([RED_TEST], 'WILL_FAIL "TRUE"'), {}, "WILL_FAIL on the red case", RED_TEST + " carries WILL_FAIL"),
+    (props_line([RED_TEST, OWN, "hostile_claim_oracle"], 'WILL_FAIL "TRUE"'), {},
+     "WILL_FAIL on the red case, this check and the oracle (R3-M1, the one line)", OWN + " carries WILL_FAIL"),
+    (props_line([RED_TEST, OWN, "hostile_claim_oracle"], 'DISABLED "TRUE"'), {},
+     "DISABLED on the red case, this check and the oracle (R3-M1)", OWN + " carries DISABLED"),
+    (props_line([OWN], 'PASS_REGULAR_EXPRESSION "HH-12"'), {}, "a loose pass expression on this check (R3-M1)",
+     OWN + ": carries PASS_REGULAR_EXPRESSION"),
+    (lambda t, tmp: props_line([OWN], 'LABELS "slow"')(props_line([RED_TEST], 'WILL_FAIL "TRUE"')(t, tmp), tmp), {},
+     "this check labelled slow and WILL_FAIL on the red case (M-R5)", OWN + ": LABELS is"),
+    (lambda t, _tmp: t, {"CTestCustom.cmake": "set(CTEST_CUSTOM_TESTS_IGNORE %s %s)\n" % (RED_TEST, OWN)},
+     "a CTestCustom ignore list naming the red case and this check (M-R5)", OWN + " is in the manifest but ctest"),
+    (drop_tests([RED_TEST, OWN]), {}, "both registrations behind an if() (M-R5)", RED_TEST + " is in the manifest"),
+    (props_line(["hostile_never_fund"], 'WILL_FAIL "TRUE"'), {}, "WILL_FAIL on a green case (an inverted exit code)",
+     "hostile_never_fund carries WILL_FAIL"),
+    (props_line([RED_TEST], 'SKIP_RETURN_CODE "1"'), {}, "SKIP_RETURN_CODE on the red case",
+     RED_TEST + ": carries SKIP_RETURN_CODE"),
+    (props_line([RED_TEST], 'SKIP_REGULAR_EXPRESSION "FAIL HH-12"'), {}, "SKIP_REGULAR_EXPRESSION on the red case",
+     RED_TEST + ": carries SKIP_REGULAR_EXPRESSION"),
+    (props_line(["hostile_claim_oracle"], 'FAIL_REGULAR_EXPRESSION "x"'), {}, "FAIL_REGULAR_EXPRESSION on the oracle",
+     "hostile_claim_oracle: carries FAIL_REGULAR_EXPRESSION"),
+    (props_line([RED_TEST], 'PASS_REGULAR_EXPRESSION "HH-12"'), {}, "a looser pass expression on the red case",
+     RED_TEST + ": PASS_REGULAR_EXPRESSION is"),
+    (props_line([RED_TEST], 'ENVIRONMENT "GZ_X=1"'), {}, "an environment for the red case",
+     RED_TEST + ": carries ENVIRONMENT"),
+    (props_line([RED_TEST], 'WORKING_DIRECTORY "/"'), {}, "another working folder for the red case",
+     RED_TEST + ": WORKING_DIRECTORY is"),
+    (props_line(["hostile_feemarket"], 'TIMEOUT "1"'), {}, "a node case's timeout changed", "hostile_feemarket: TIMEOUT is"),
+    (lambda t, _tmp: t.replace(' FIXTURES_SETUP "%s_ran"' % RED_TEST, ""), {}, "the red case's fixture dropped",
+     RED_TEST + ": has no FIXTURES_SETUP"),
+    (sub_line(RED_TEST, r'"/[^"]*/gazpacho-test"', '"/bin/true"'), {}, "the release or another binary for the red case",
+     RED_TEST + ": runs"),
+    (sub_line(RED_TEST, r'"-I" "([^"]*)/tests/hostile/hh_claim.py"', r'"-c" "print(1)" "\1"'),
+     {}, "an echo of the EXPECTED-RED line as the red case's command", RED_TEST + ": runs"),
+    (sub_line(OWN, r'"--build" "([^"]*)"', r'"--build" "\1/clean"'), {}, "this check reading another build folder",
+     OWN + ": runs"),
+    (lambda t, tmp: t + 'include("%s")\n' % os.path.join(tmp, "x.cmake"),
+     {"x.cmake": 'set_tests_properties(%s PROPERTIES WILL_FAIL "TRUE")\n' % RED_TEST},
+     "an include() script inverting the red case (TEST_INCLUDE_FILES)", RED_TEST + " carries WILL_FAIL"),
+    (lambda t, _tmp: t + 'add_test(hostile_extra "/bin/true")\n', {}, "a hostile ctest the manifest does not list",
+     "hostile_extra is a hostile ctest the manifest"),
+    (lambda t, _tmp: t + 'add_test(hh12_copy "/usr/bin/python3" "%s/tests/hostile/hh_claim.py" "oracle")\n' % ROOT,
+     {}, "a copy of a hostile script under another name", "hh12_copy is a hostile ctest the manifest"),
+]
+
+
+def copy_build(build, tmp):
+    """Copy the build's ctest files and cache into tmp; the path of the CTestTestfile.cmake holding RED_TEST."""
+    home = None
+    for d, _s, fs in os.walk(build):
+        if "CTestTestfile.cmake" in fs:
+            rel = os.path.relpath(os.path.join(d, "CTestTestfile.cmake"), build)
+            os.makedirs(os.path.dirname(os.path.join(tmp, rel)), exist_ok=True)
+            shutil.copy(os.path.join(build, rel), os.path.join(tmp, rel))
+            if ("add_test(%s " % RED_TEST) in open(os.path.join(build, rel), encoding="utf-8").read():
+                home = rel
+    shutil.copy(os.path.join(build, "CMakeCache.txt"), os.path.join(tmp, "CMakeCache.txt"))
+    return home
+
+
+def effective_selftest(build):
+    """Each EFFECTIVE_FAULTS edit, read back by the real ctest, must be refused; the clean copy accepted. Then
+    --run-red against a red case that fails, and the case's own registration check against WILL_FAIL."""
+    ok = True
+    for edit, extra, what, phrase in EFFECTIVE_FAULTS:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = copy_build(build, tmp)
+            clean = effective_errors(tmp) == [] and home is not None
+            path = os.path.join(tmp, home or "x")
+            before = open(path, encoding="utf-8").read() if home else ""
+            after = edit(before, tmp)
+            if home:
+                open(path, "w", encoding="utf-8").write(after)
+            for p, text in extra.items():
+                open(os.path.join(tmp, p), "w", encoding="utf-8").write(text)
+            e = effective_errors(tmp)
+            good = clean and (after != before or extra) and any(phrase in x for x in e)
+            ok = ok and good
+            print(("ok   " if good else "FAIL ") + "refused (effective): %s (%s)"
+                  % (what, ([x for x in e if phrase in x][:1] or e[:1] or ["not refused"])[0][:160]))
+    red = {"HH-12": RED_TEST}
+    with tempfile.TemporaryDirectory() as tmp:
+        home = copy_build(build, tmp)
+        path = os.path.join(tmp, home)
+        t = open(path, encoding="utf-8").read()
+        t = sub_line(RED_TEST, r'"-I" "[^"]*/tests/hostile/hh_claim.py" "case"',
+                     '"-I" "-c" "print(\'FAIL HH-12: features present\'); raise SystemExit(1)" "case"')(t, tmp)
+        open(path, "w", encoding="utf-8").write(t)
+        e = run_red(tmp, red)
+        good = any("without its EXPECTED-RED line" in x for x in e)
+        ok = ok and good
+        print(("ok   " if good else "FAIL ") + "refused (--run-red): the red case's command fails outside ctest (%s)"
+              % (e[:1] or "not refused"))
+    mod = load_script(ROOT, RED_COMMANDS[RED_TEST][0])
+    with tempfile.TemporaryDirectory() as tmp:
+        home = copy_build(build, tmp)
+        errs0, inv0 = mod.own_registration(tmp, ROOT)
+        path = os.path.join(tmp, home)
+        open(path, "a", encoding="utf-8").write('set_tests_properties(%s PROPERTIES  WILL_FAIL "TRUE")\n' % RED_TEST)
+        errs1, inv1 = mod.own_registration(tmp, ROOT)
+        good = errs0 == [] and not inv0 and inv1 and any("WILL_FAIL" in x for x in errs1)
+        ok = ok and good
+        print(("ok   " if good else "FAIL ") + "the red case checks its own registration: clean accepted, WILL_FAIL "
+              "seen as inverted (%s; %s)" % (errs0[:1] or "clean", errs1[:1]))
+    return ok
+
+
+def selftest(build=None, runred=False):
     saved = {}
+    pre = []
+    if build and runred:                     # outside ctest: run each red case first, as ctest would
+        _e, _n, reds0 = check(ROOT, None)
+        tm_red = {}
+        for line in open(os.path.join(ROOT, RED), encoding="utf-8"):
+            f = [x.strip() for x in line.split("|")]
+            if line.strip() and not line.startswith("#") and len(f) == 4 and f[0] in reds0:
+                tm_red[f[0]] = f[1]
+        pre = run_red(build, tm_red)
+        for x in pre:
+            print("FAIL " + x)
     if build:                                # the red cases' ran-markers, read before the check deletes them
         bt, _e = build_tests(build)
         for test in RED_COMMANDS:
@@ -730,10 +1303,12 @@ def selftest(build=None):
                 if p and os.path.isfile(p):
                     saved[test] = (args, open(p, encoding="utf-8").read())
     errs, n, reds = check(ROOT, build)
-    ok = not errs
+    ok = not errs and not pre
     print(("ok   " if ok else "FAIL ") + "this tree%s: %d cases, expected red: %s, %s"
           % (" and build" if build else "", n, ", ".join(reds) or "none", errs or "no fault"))
-    files = [TM, RED] + [os.path.relpath(os.path.join(d, "CMakeLists.txt"), ROOT)
+    if os.environ.get("GITHUB_ACTIONS") == "true":     # B L4: an expected red shown, not a plain green
+        print("::notice title=Expected red (tests/hostile/expected-red.txt)::%s" % (", ".join(reds) or "none"))
+    files = [TM, RED, MANIFEST] + [os.path.relpath(os.path.join(d, "CMakeLists.txt"), ROOT)
                          for d, _s, fs in os.walk(ROOT) if "CMakeLists.txt" in fs and not skipped(ROOT, d)] + \
         [os.path.relpath(os.path.join(d, f), ROOT) for top in WORKFLOWS for d, _s, fs in os.walk(os.path.join(ROOT, top))
          for f in fs if f.endswith((".yml", ".yaml", ".sh"))]
@@ -780,6 +1355,7 @@ def selftest(build=None):
                 ok = ok and good
                 print(("ok   " if good else "FAIL ") + "refused: %s (%s)" % (what, [x for x in e if phrase in x][:1]
                                                                              or e[:1] or "not refused"))
+        ok = effective_selftest(build) and ok
         ok = ran_selftest(saved, reds) and ok
     else:
         print("note: no --build given; the build's registrations and the red cases' ran-markers were not checked")
@@ -834,6 +1410,11 @@ def ran_selftest(saved, reds):
 def main():
     a = sys.argv[1:]
     build = None
+    runred = "--run-red" in a
+    a = [x for x in a if x != "--run-red"]
+    if "--write-manifest" in a:
+        a.remove("--write-manifest")
+        return write_manifest(a[a.index("--build") + 1]) if "--build" in a else 1
     if "--build" in a:
         i = a.index("--build")
         build = a[i + 1] if i + 1 < len(a) else None
@@ -841,10 +1422,13 @@ def main():
         if not build or not os.path.isdir(build):
             print("FAIL: --build needs the build folder")
             return 1
+    if runred and not build:
+        print("FAIL: --run-red needs --build")
+        return 1
     if a[:1] == ["--selftest"]:
-        return selftest(build)
+        return selftest(build, runred)
     root = a[0] if a else ROOT
-    errs, n, reds = check(root, build)
+    errs, n, reds = check(root, build, run_red_cases=runred)
     for e in errs:
         print("FAIL " + e)
     print("%s: %d hostile cases, expected red: %s" % ("FAIL" if errs else "PASS", n, ", ".join(reds) or "none"))

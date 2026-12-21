@@ -187,6 +187,12 @@ jobs:
           echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
           tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
           ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re"
+      - name: The hostile cases outside ctest (tools/check-hostile-cases.py --run-red)
+        # Not a ctest, so no ctest property, label, selection or ignore list can drop it: it compares every
+        # hostile ctest's effective configuration (ctest --show-only=json-v1) with
+        # tests/hostile/ctest-manifest.json, runs each expected-red case's command itself and checks its
+        # ran-marker, then refuses each seeded fault. The check requires this step in this job.
+        run: python3 -I tools/check-hostile-cases.py --selftest --build build --run-red
       - name: The payee's 1,000 receipts on one channel
         # test_payment_slots_1000 is labelled slow, so no "Test" step runs it,
         # and memcheck runs it at 200 receipts (tools/ci-valgrind.py). All
@@ -325,6 +331,12 @@ jobs:
           echo "shard $SHARD: $(wc -l < "$RUNNER_TEMP/lists/shard.txt") of $(wc -l < "$RUNNER_TEMP/lists/full.txt") tests:"
           tr '\n' ' ' < "$RUNNER_TEMP/lists/shard.txt"; echo
           ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" -R "$re"
+      - name: The hostile cases outside ctest (tools/check-hostile-cases.py --run-red)
+        # Not a ctest, so no ctest property, label, selection or ignore list can drop it: it compares every
+        # hostile ctest's effective configuration (ctest --show-only=json-v1) with
+        # tests/hostile/ctest-manifest.json, runs each expected-red case's command itself and checks its
+        # ran-marker, then refuses each seeded fault. The check requires this step in this job.
+        run: python3 -I tools/check-hostile-cases.py --selftest --build build --run-red
       - name: Keep this shard's test list
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -423,6 +435,12 @@ jobs:
           ctest --test-dir build -N -LE slow -R "$TESTS" -E '^valgrind_' | sed -n 's/^ *Test *#[0-9]*: //p' | tr '\n' ' '; echo
           ctest --test-dir build --output-on-failure --timeout 600 -LE slow -j "$(nproc)" \
             -R "$TESTS" -E '^valgrind_' --no-tests=error
+      - name: The hostile cases outside ctest (tools/check-hostile-cases.py --run-red)
+        # Not a ctest, so no ctest property, label, selection or ignore list can drop it: it compares every
+        # hostile ctest's effective configuration (ctest --show-only=json-v1) with
+        # tests/hostile/ctest-manifest.json, runs each expected-red case's command itself and checks its
+        # ran-marker, then refuses each seeded fault. The check requires this step in this job.
+        run: python3 -I tools/check-hostile-cases.py --selftest --build build --run-red
       - name: Chain worker and the chain adapter under ThreadSanitizer
         # As in build (OFF) shard 1, when ports/chain or program/ is touched.
         if: matrix.config == 'gcc-off' && needs.changes.outputs.tsan == 'true'
