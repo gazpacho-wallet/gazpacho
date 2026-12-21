@@ -16,7 +16,11 @@ Checked:
      same case, and passes only on its "EXPECTED-RED HH-n: " line
      (PASS_REGULAR_EXPRESSION in the CMake file that registers it);
   4. every line of expected-red.txt is a red row of the map;
-  5. every row names its earliest milestone.
+  5. every row names its earliest milestone;
+  6. the gap table (5.4): each row's Before is existing, partial or missing and its
+     Cover covered, partial or none; a covered or partial row names a case; every
+     case or sub-case it names (HH-12, HH-12o, HH-7l, ...) is defined in 5.2; and
+     the Counts line states exactly the table's totals.
 """
 import os
 import re
@@ -25,8 +29,8 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TM = os.path.join("docs", "design-2026-12", "THREAT-MODEL-2.md")
-RED = os.path.join("tests", "hostile", "expected-red.txt")
+TM = "docs/design-2026-12/THREAT-MODEL-2.md"   # in tools/ci-changes.py TEST_INPUTS
+RED = "tests/hostile/expected-red.txt"
 MILESTONES = ("Slice 1.5", "before Slice 2", "before balances", "before mainnet", "later")
 STATUSES = ("green", "partial", "red", "owed")
 
@@ -37,11 +41,18 @@ def section(text, start, end):
     return text[a:b] if a >= 0 and b > a else ""
 
 
+def skipped(root, d):
+    """A build folder (a top-level build*), git's own folder, or fetched dependencies."""
+    parts = os.path.relpath(d, root).split(os.sep)
+    return parts[0].startswith("build") or ".git" in parts or "_deps" in parts
+
+
 def registered(root):
-    """{ctest name: the CMake text after its add_test} of every test the tree registers."""
-    out = {}
+    """{ctest name: the CMake text after its add_test} of every test the tree registers, and
+    {ctest name: the text of its set_tests_properties(...) calls}."""
+    out, props = {}, {}
     for d, _sub, files in os.walk(root):
-        if "/build" in d or "/.git" in d or "/_deps" in d:
+        if skipped(root, d):
             continue
         for f in files:
             if f != "CMakeLists.txt":
@@ -54,13 +65,59 @@ def registered(root):
             for m in re.finditer(r"foreach\(c ([^)]*)\)\s*\n\s*add_test\(NAME hostile_\$\{c\}", text):
                 for c in m.group(1).split():
                     out["hostile_" + c] = text[m.start():]
-    return out
+            for m in re.finditer(r"set_tests_properties\(\s*([^)]*?)\s+PROPERTIES\b([^)]*)\)", text):
+                for n in m.group(1).split():
+                    props[n] = props.get(n, "") + m.group(2)
+    return out, props
+
+
+GAP_ROW = re.compile(r"\|\s*(GP-\d+)\s*\|([^|]*)\|([^|]*)\|\s*([a-z]+)\b[^|]*\|([^|]*)\|\s*([a-z]+)\s*\|\s*$")
+COUNTS = re.compile(r"\*\*Counts\*\*[^\n]*?(\d+) attacks\. Before: (\d+) existing, (\d+) partial, (\d+) missing\. "
+                    r"Now: (\d+) covered, (\d+) partial, (\d+) none\.")
+
+
+def gap_table(tm, defined):
+    """The errors of 5.4 (rule 6)."""
+    errs, rows = [], []
+    sec = section(tm, "### 5.4 ", "### 5.5 ")
+    for line in sec.splitlines():
+        if line.startswith("| GP-"):
+            m = GAP_ROW.match(line)
+            if not m:
+                errs.append("5.4: a row that does not parse: %r" % line[:60])
+                continue
+            gp, before, now, cover = m.group(1), m.group(4), m.group(5), m.group(6)
+            rows.append((gp, before, cover))
+            if before not in ("existing", "partial", "missing"):
+                errs.append("%s: Before %r is not existing, partial or missing" % (gp, before))
+            if cover not in ("covered", "partial", "none"):
+                errs.append("%s: Cover %r is not covered, partial or none" % (gp, cover))
+            named = re.findall(r"\bHH-\d+[a-z]?\b", now)
+            if cover in ("covered", "partial") and not named:
+                errs.append("%s: %s, but its Now names no case" % (gp, cover))
+            for n in named:
+                if n not in defined:
+                    errs.append("%s: names %s, which 5.2 does not define" % (gp, n))
+    if not rows:
+        errs.append("5.4: no gap row found")
+    if len({r[0] for r in rows}) != len(rows):
+        errs.append("5.4: a GP id used twice")
+    m = COUNTS.search(sec)
+    got = (len(rows),) + tuple(sum(1 for r in rows if r[1] == k) for k in ("existing", "partial", "missing")) + \
+        tuple(sum(1 for r in rows if r[2] == k) for k in ("covered", "partial", "none"))
+    if not m:
+        errs.append("5.4: no Counts line (N attacks. Before: ... Now: ...)")
+    elif tuple(int(x) for x in m.groups()) != got:
+        errs.append("5.4: the Counts line says %s, the table %s" % (tuple(int(x) for x in m.groups()), got))
+    return errs
 
 
 def check(root):
     errs = []
     tm = open(os.path.join(root, TM), encoding="utf-8").read()
-    cases = re.findall(r"^\*\*(HH-\d+)\. ", section(tm, "### 5.2 ", "### 5.3 "), re.M)
+    s52 = section(tm, "### 5.2 ", "### 5.3 ")
+    cases = re.findall(r"^\*\*(HH-\d+)\. ", s52, re.M)
+    defined = set(cases) | set(re.findall(r"\*\*(HH-\d+[a-z])\b", s52))
     rows = {}
     for line in section(tm, "### 5.5 ", "\n## ").splitlines():
         m = re.match(r"\|\s*(HH-\d+)\s*\|\s*([a-z]+)\s*\|([^|]*)\|([^|]*)\|", line)
@@ -76,7 +133,8 @@ def check(root):
     for c in rows:
         if c not in cases:
             errs.append("%s: a row in the test map but no case in 5.2" % c)
-    tests = registered(root)
+    errs += gap_table(tm, defined)
+    tests, props = registered(root)
     red = {}
     for line in open(os.path.join(root, RED), encoding="utf-8"):
         if line.strip() and not line.startswith("#"):
@@ -99,7 +157,7 @@ def check(root):
         if status == "red":
             if red.get(c) not in names:
                 errs.append("%s: red, but not listed in expected-red.txt with its ctest" % c)
-            elif not re.search(r'PASS_REGULAR_EXPRESSION\s+"EXPECTED-RED %s: "' % c, tests.get(red[c], "")[:1500]):
+            elif not re.search(r'PASS_REGULAR_EXPRESSION\s+"EXPECTED-RED %s: "' % c, props.get(red[c], "")):
                 errs.append("%s: ctest %s does not pass only on its EXPECTED-RED line" % (c, red[c]))
     for c in red:
         if rows.get(c, ("",))[0] != "red":
@@ -119,10 +177,13 @@ def selftest():
          "a green row naming no registered ctest"),
         (os.path.join("program", "CMakeLists.txt"),
          lambda t: t.replace('PASS_REGULAR_EXPRESSION "EXPECTED-RED HH-12: "', ""), "a red case that may pass on anything"),
+        (TM, lambda t: re.sub(r"^(\| GP-11 \|.*?)HH-12o", r"\1HH-12z", t, count=1, flags=re.M),
+         "a gap row naming a case 5.2 does not define"),
+        (TM, lambda t: re.sub(r"^(\| GP-11 \|.*\| )covered( \|)$", r"\1partial\2", t, count=1, flags=re.M),
+         "a gap table whose Counts line no longer adds up"),
     ]
     files = [TM, RED] + [os.path.relpath(os.path.join(d, "CMakeLists.txt"), ROOT)
-                         for d, _s, fs in os.walk(ROOT) if "CMakeLists.txt" in fs and
-                         not any(x in d for x in ("/build", "/.git", "/_deps"))]
+                         for d, _s, fs in os.walk(ROOT) if "CMakeLists.txt" in fs and not skipped(ROOT, d)]
     for rel, edit, what in faults:
         with tempfile.TemporaryDirectory() as tmp:
             for p in files:

@@ -440,8 +440,9 @@ if(Python3_Interpreter_FOUND)
   # Three worlds in one case (a kill at each step), about 15 minutes: out of CI's per-PR runs (-LE slow);
   # the nightly deep checks run every hostile case (ctest -L hostile, .github/workflows/deep-checks.yml).
   set_tests_properties(hostile_crash PROPERTIES LABELS "hostile;slow")
-  # The regtest fee-market driver (tests/hostile/feemarket.py): its own node with compressed blocks; a stretch
-  # at 5 sat/vB holds a 2 sat/vB probe out of every block, takes an 8 sat/vB one at once, every block full.
+  # The regtest fee-market driver (tests/hostile/feemarket.py): its own node with compressed blocks; in every
+  # step (5, then 1 sat/vB) every block is full and holds nothing under the step's rate: probes below it (a
+  # 65-vB anchor spend among them) are held out, one above it is taken at once.
   add_test(NAME hostile_feemarket
     COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/feemarket.py selftest - ${CMAKE_CURRENT_BINARY_DIR}/hostile_feemarket)
   set_tests_properties(hostile_feemarket PROPERTIES TIMEOUT 600 SKIP_RETURN_CODE 77 LABELS "hostile")
@@ -449,11 +450,13 @@ if(Python3_Interpreter_FOUND)
   # formulas alone, checked against the numbers PR #354 publishes. No node.
   add_test(NAME hostile_claim_oracle COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_claim.py oracle)
   set_tests_properties(hostile_claim_oracle PROPERTIES TIMEOUT 120 LABELS "hostile")
-  # HH-12, the withheld fulfil: EXPECTED RED until its features land (tests/hostile/expected-red.txt). It passes
-  # only on its EXPECTED-RED line; the PR that turns it green removes the pass expression and the list line.
+  # HH-12, the withheld fulfil: EXPECTED RED until its features land (tests/hostile/expected-red.txt). It probes
+  # the sources and the test build for each feature, names what is missing and passes only on its EXPECTED-RED
+  # line; once every feature is found (or P6q is built) it fails. The PR that turns it green removes the pass
+  # expression and the list line.
   add_test(NAME hostile_hh12_withheld_fulfil
-    COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_claim.py case $<TARGET_FILE:gazpacho-test> none
-            ${CMAKE_CURRENT_BINARY_DIR}/hostile_hh12)
+    COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_claim.py case $<TARGET_FILE:gazpacho-test>
+            ${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/hostile_hh12)
   set_tests_properties(hostile_hh12_withheld_fulfil PROPERTIES TIMEOUT 1500 LABELS "hostile;expected-red"
                        PASS_REGULAR_EXPRESSION "EXPECTED-RED HH-12: ")
   # The threat-coverage check (the hostile-first rule): every HH case of THREAT-MODEL-2 5.2 in the test map,
