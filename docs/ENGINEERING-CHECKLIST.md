@@ -82,3 +82,13 @@ Owner decision C542: "record it all wherever it helps". The threat is `docs/THRE
 36. **Fee climbs belong to the payment, not to one step.** The climb, the budget and the stake follow the whole dated path a payment's date depends on, from its first missing tree step to its claim. The climb starts at max(estimate, 0.11 sat/vB), doubles per block lost, and reads the estimate afresh every block; the budget is one per path with a rolling share (T − paid) / k per step, and a dated step never spends past its share, because one shared budget can be drained. Every output the code claims or times out is scanned in mempools, on servers outside the host's operator, for a revealed payment secret.
 
 37. **Fee and deadline code is tested against the attack.** Any change to bumping, deadlines or claim caps runs the regtest cycling attacker (`spec/exit.md` 11.4, CYC-1 to CYC-6b) in an empty mempool at the 0.1 sat/vB floor, where the attack is cheapest, and asserts amounts: who paid what, and whether the stake was taken.
+
+## Added with the hostile-first rule (owner, 2026-12-21)
+
+The hostile-host suite is `docs/design-2026-12/THREAT-MODEL-2.md` section 5 (`tests/hostile/`); the rule is recorded in full in `docs/TESTING.md`, "The hostile-first rule".
+
+38. **Adversarial tests are built as we go, in the feature's own pull request**, and reviewed by that pull request's normal reviewers; there is no separate review lane for the suite. A feature that closes a threat merges only with its HH case flipped from red to green in the same pull request: the case's steps written, its line removed from `tests/hostile/expected-red.txt`, its `EXPECTED-RED` pass expression removed, and its row of THREAT-MODEL-2 5.5 set to green. A new attack found in review gets a case (red if its defence is not built) before the fix.
+
+39. **Cheap checks run on every pull request, expensive ones nightly.** The threat-coverage check (`tools/check-hostile-cases.py`, ctest `hostile_cases_listed`) and the short hostile cases run per pull request; the random adversary, long seeds, long fee stretches (`tests/hostile/feemarket.py`) and assumption checks run nightly and never block a pull request.
+
+40. **One gap-hunt review per milestone** (balances, the signet run, mainnet) and at the end of 1.0: an independent reviewer reads the threat model, the suite and the code, looking only for attacks with no case. Its findings become cases, red until their defence lands.

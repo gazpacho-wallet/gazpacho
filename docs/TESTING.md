@@ -62,6 +62,29 @@ The tests that `ctest` runs:
 
 **A gate.** Branch protection on `main` requires all 11 jobs on a branch up to date with `main`, for administrators too. A pull request with merge conflicts gets no run at all (PR 9 today), so it cannot merge until it is rebased.
 
+### The hostile-host suite and the hostile-first rule
+
+Added 2026-12-21. The suite is specified in `docs/design-2026-12/THREAT-MODEL-2.md` section 5 (cases HH-0 to HH-16, the gap table 5.4, the test map 5.5) and lives in `tests/hostile/`. Each case plays a host, member, tower or chain server doing every wrong thing within its power on regtest, and asserts the honest party's exact outcome from the chain alone (`oracle.py`): txids, sats to each script, heights, states.
+
+**The hostile-first rule** (owner, 2026-12-21; also `docs/ENGINEERING-CHECKLIST.md` 38 to 40):
+- Adversarial tests are built **as we go, inside the feature's own pull request**, and reviewed by that pull request's normal reviewers. There is no separate review lane for the suite.
+- **A feature merges only with its HH case flipped from red to green in the same pull request.** Until then the case is *expected red*: a ctest labelled `hostile;expected-red`, listed in `tests/hostile/expected-red.txt` with the features that turn it green, which prints `EXPECTED-RED HH-n: <what is missing>` and passes ctest only on that line (`PASS_REGULAR_EXPRESSION`). A crash, a wrong reason or an unexpected pass fails it, so the flip cannot be forgotten.
+- **Cheap checks per pull request:** the threat-coverage check `tools/check-hostile-cases.py` (ctest `hostile_cases_listed`: every case of 5.2 has a row in 5.5, green rows name registered ctests, red rows are listed and pass only on their `EXPECTED-RED` line; it feeds itself four faults, each of which must be refused), and the short hostile cases. **Expensive checks nightly** (`ctest -L hostile` in the deep checks): the random adversary, long seeds, long fee stretches, assumption checks. They never block a pull request.
+- **One gap-hunt review** at the end of each milestone (balances, the signet run, mainnet) and at the end of 1.0: an independent reviewer reads the threat model, the suite and the code, looking only for attacks with no case.
+
+| ctest | What it checks | Needs a node |
+|---|---|---|
+| `hostile_never_fund`, `hostile_replace_funding`, `hostile_fund_late` | HH-0: the host never funds, replaces its funding, funds late | yes |
+| `hostile_withhold_tier`, `hostile_withhold_complete` | HH-3: the host withholds the round's results | yes |
+| `hostile_crash` (label `slow`) | the host killed at each step of the round | yes |
+| `hostile_reorg_unburied`, `hostile_reorg_buried` | C-8, C-9: the funding reorganised out | yes |
+| `hostile_feemarket` | the regtest fee-market driver (`tests/hostile/feemarket.py`): a schedule of `BLOCKS@RATE` steps in compressed blocks, made with the driver's own regtest wallet; a probe under the rate is held out of every block, one above it taken at once, every block full; a node without compressed blocks is refused | yes |
+| `hostile_claim_oracle` | HH-12's independent oracle: the claim ladder and the case's outcomes per payment size against the floor and the cap, checked against PR #354's numbers | no |
+| `hostile_hh12_withheld_fulfil` (label `expected-red`) | HH-12, the withheld fulfil: red until window D, the ladder, the hold, the broadcaster and the floor are on `main` | no (yes once green) |
+| `hostile_cases_listed` | the threat-coverage check | no |
+
+**The fee-market driver.** `feemarket.py` is a module for the cases (`FeeMarket(node).prepare(schedule)`, then `run(schedule, before_block=...)`, one report per block) and a program (`feemarket.py drive --datadir D --rpcport P --schedule 72@20`). It runs on regtest only: every call checks that the node's chain is regtest, and every coin it spends comes from regtest blocks it mined or a regtest wallet the case names. Start the node with `feemarket.NODE_ARGS` (`-blockmaxweight=40000 -blockreservedweight=8000`, 8,000 vB of transactions a block), so a block is filled with a few dozen transactions rather than thousands.
+
 ### Mutant lists: the conventions the CI check holds
 
 Every mutation runner reads its list (for example `tests/node/mutants.txt`, then `tests/node/mutants.d/*.txt`). The job `mutant lists apply` (`tools/check-mutant-lists.py`, about a second, nothing built) holds these conventions on every pull request and in the merge queue (`docs/notes/ci.md`, "mutant lists apply"; `CONTRIBUTING.md`, "Mutant lists"):
