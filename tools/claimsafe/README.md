@@ -10,6 +10,6 @@ Small read-only scripts behind `docs/design-2026-12/CLAIM-SAFETY.md`. They read 
 - `adapt_r1.py <json> <start_ts|->`: R per factory on re-centred points, three estimators, episodes.
 - `floor_r2.py <json> <start_ts|->`: fix round 2, the small-payment floor rules against each life's need, and the burn bound.
 - `future.py`: `CLAIM-FUTURE.md`, arithmetic only (no fee data): the host's cost per incident, the fund's outlay per incident and per year, the colluders' break-even with and without the path, and the host allowance's size, rung split and forcing-the-close payoffs.
-- `rrec.py <json> <start_ts>`: `R-RECONCILE.md`, fixed R and rules for R against the payout at E with no top-up, and what R costs per vbyte against the market.
+- `rrec.py <json> <start_ts>`: `R-RECONCILE.md`, fixed R and rules for R against the payout at E with no top-up, and what R costs per vbyte against the market; the payout's waits (percentiles, fee-spike lives) and the burn per forced exit per rule; a fee-paying tower bumping the payout on the Normal preset.
 
 2017 onward: start_ts 1483228800.
