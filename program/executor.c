@@ -21,6 +21,7 @@
  *     GZP_RUN_RESTART, and main.c closes every connection and starts again
  *     from storage under a new incarnation. */
 #define _POSIX_C_SOURCE 200809L
+#define _DEFAULT_SOURCE   /* MAP_ANONYMOUS (zero_block) */
 #include <errno.h>
 #include <poll.h>
 #include <stdio.h>
@@ -31,6 +32,7 @@
 #include <openssl/crypto.h>
 
 #include <fcntl.h>
+#include <sys/mman.h>
 
 #include "gazpacho/command.h"
 #include "gazpacho/envelope.h"
@@ -2063,6 +2065,25 @@ int gzp_exec_test_memory_zero(const gzp_exec_t *ex, int *node_zero, int *sign_ze
     return 0;
 }
 
+/* The engines' blocks (signing, exit, close), each made once per process and kept for its whole run: zeroed
+ * pages that take memory only where the node writes them (Linux maps them on first write). Zeroing a block
+ * in full at the first start made every page resident whether used or not: 20 MB of exit table in every
+ * process of a factory, its own exits or none (program_big_factory's per-process bound, rev306a L3). A later
+ * start zeroes a block it is given again, as before; the wipe at each incarnation's end is unchanged. */
+static void *zero_block(size_t n)
+{
+#if defined(MAP_ANONYMOUS)
+    void *p = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) abort();
+#elif defined(__linux__)
+#error "zero_block needs MAP_ANONYMOUS on Linux"
+#else
+    void *p = calloc(1, n);
+    if (!p) abort();
+#endif
+    return p;
+}
+
 void gzp_exec_close_storage(gzp_exec_t *ex)
 {
     if (ex->store_open) ex->store.ops->close(ex->store.ctx);
@@ -2204,18 +2225,18 @@ int gzp_exec_incarnation(gzp_exec_t *ex, int number)
     cfg.tree_import_ctx = (void *)ex->net->secp;
     /* The engine's memory, the program's for its whole run (node.h): one block, kept across in-process
      * restarts like the node itself. */
-    if (!ex->sign_mem && !(ex->sign_mem = malloc(gz_node_sign_size()))) abort();
+    if (!ex->sign_mem) ex->sign_mem = zero_block(gz_node_sign_size());
     cfg.sign_mem = ex->sign_mem;
     cfg.sign_mem_size = gz_node_sign_size();
     /* The exit engines' memory (P4: leaving alone; P5: the host's recovery), the same way; zeroed at each
      * start, which rebuilds every exit from the journal. */
-    if (!ex->exit_mem && !(ex->exit_mem = malloc(gz_node_exit_size()))) abort();
-    memset(ex->exit_mem, 0, gz_node_exit_size());
+    if (!ex->exit_mem) ex->exit_mem = zero_block(gz_node_exit_size());
+    else memset(ex->exit_mem, 0, gz_node_exit_size());
     cfg.exit_mem = ex->exit_mem;
     cfg.exit_mem_size = gz_node_exit_size();
     /* The cooperative close's memory (closeslot.c), the same way. */
-    if (!ex->close_mem && !(ex->close_mem = malloc(gz_node_close_size()))) abort();
-    memset(ex->close_mem, 0, gz_node_close_size());
+    if (!ex->close_mem) ex->close_mem = zero_block(gz_node_close_size());
+    else memset(ex->close_mem, 0, gz_node_close_size());
     cfg.close_mem = ex->close_mem;
     cfg.close_mem_size = gz_node_close_size();
     cfg.tip = (uint32_t)ex->opt->tip;
