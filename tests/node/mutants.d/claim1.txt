@@ -1,0 +1,6 @@
+# Claim safety, part 1 (CLAIM-SAFETY.md 1.4, I-1; job claim1): the host's deltas toward a member grow by D
+# (payment.md PM-6, PM-7, PM-10 step 7, PW-12). Killed by the payment tests tools/mutate-node.py runs.
+pay-in-delta-d	core/payment/pay_engine.c	    return gz_pay_in_delta(n_payer, A, B, M_host) + d;   /* CE-1: plus D */	    return gz_pay_in_delta(n_payer, A, B, M_host);   /* CE-1: plus D */
+pay-fwd-delta-d	core/payment/pay_engine.c	    return (d_max + 5u) * A + (B ? B - 1u : 0u) + M_host + d;   /* CE-1: plus D */	    return (d_max + 5u) * A + (B ? B - 1u : 0u) + M_host;   /* CE-1: plus D */
+pay-fwd-member	core/payment/pay_forward.c	gz_pay_in_delta_member(ci->n, ci->A, ci->B, pay_m_in(ci), co->e->cfg.base.claim_delay)	gz_pay_in_delta(ci->n, ci->A, ci->B, pay_m_in(ci))
+pay-ext-d	core/payment/pay_extpay.c	    return c->A + (c->B ? c->B - 1u : 0u) + c->M_host + p->cfg.K_node + d;	    return c->A + (c->B ? c->B - 1u : 0u) + c->M_host + p->cfg.K_node;

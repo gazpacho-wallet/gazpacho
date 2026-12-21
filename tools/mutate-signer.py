@@ -200,8 +200,14 @@ def main(argv):
     # commitment and engine tests, besides the signer's, which compile against it
     channel_tests = [[os.path.join(build, "core", "channel", "test_channel"),
                       os.path.join(src, "tests", "channel", "vectors.txt")],
-                     [os.path.join(build, "core", "channel", "test_channel_engine")]]
-    channel_targets = ["--target", "test_channel", "--target", "test_channel_engine"]
+                     [os.path.join(build, "core", "channel", "test_channel_engine")],
+                     # claim safety (job claim1): CE-1's HTLC-timeout and CE-4's claim ladder, with the vectors
+                     [os.path.join(build, "core", "channel", "test_channel_htlc"),
+                      os.path.join(src, "tests", "channel", "vectors.txt")],
+                     [os.path.join(build, "core", "channel", "test_channel_rungs"),
+                      os.path.join(src, "tests", "channel", "vectors.txt")]]
+    channel_targets = ["--target", "test_channel", "--target", "test_channel_engine", "--target", "test_channel_htlc",
+                       "--target", "test_channel_rungs"]
     # The constant-time test too, under memcheck, where valgrind and its
     # headers are (review B of #71, M3): a secret-dependent branch changes no
     # result, so only this test can kill such a mutant.

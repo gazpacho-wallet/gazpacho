@@ -1,0 +1,25 @@
+# Claim safety, part 1 (CLAIM-SAFETY.md CE-1, CE-4, SG-1, SG-2; job claim1): the member signs the host's
+# HTLC-timeout only with its own D, and its claim ladder only as built, judged and bound here. Killed by
+# test_signer_chan_sign; the core/channel mutants by test_channel_htlc (CE-1) and test_channel_rungs (CE-4,
+# V-CH-15), which tools/mutate-signer.py runs for a mutant of core/channel/.
+sg1-state	signer/chan_sign.c	    if (other == GZ_CH_SIDE_HOST && gz_ch_claim_delay(st->claim_delay) != sg->cfg.claim_delay) goto done;	    if (0) goto done;
+sg1-config	signer/signer.c	    if (gz_ch_claim_delay(cfg->claim_delay) == 0) return GZ_SG_E_ARG;	    if (0) return GZ_SG_E_ARG;
+sg2-delay	signer/chan_sign.c	    if (gz_ch_claim_delay(st->claim_delay) != sg->cfg.claim_delay) goto done;	    if (0) goto done;
+sg2-secret	signer/chan_sign.c	    if (memcmp(h, st->htlcs[htlc].payment_hash, 32) != 0) goto done;	    if (0) goto done;
+sg2-number	signer/chan_sign.c	    if (ch->other_n == GZ_SG_CH_NONE || n != ch->other_n) goto done;	    if (ch->other_n == GZ_SG_CH_NONE) goto done;
+sg2-txid	signer/chan_sign.c	        memcmp(c->txid, ch->other_txid, 32) != 0)\n        goto done;\n    /* built here	        0)\n        goto done;\n    /* built here
+sg2-role	signer/chan_sign.c	    if (sg->cfg.role != GZ_SG_ROLE_MEMBER) return GZ_SG_E_KIND;	    if (0) return GZ_SG_E_KIND;	4
+ce1-seq	core/channel/chan_htlc.c	            h->tx.in[0].sequence = d;	            h->tx.in[0].sequence = 1;
+ce1-refuse	core/channel/chan_htlc.c	            if (d == 0) {\n                e = GZ_CH_E_ARG;	            if (0) {\n                e = GZ_CH_E_ARG;
+ce1-range	core/channel/chan_htlc.c	    if (claim_delay < GZ_CH_CLAIM_DELAY_MIN || claim_delay > GZ_CH_CLAIM_DELAY_MAX) return 0;	    if (claim_delay > GZ_CH_CLAIM_DELAY_MAX) return 0;
+ce4-version	core/channel/chan_rungs.c	    proto.tx.version = 3;	    proto.tx.version = 2;
+ce4-lock	core/channel/chan_rungs.c	return 1u + 2u * j;	return 1u + j;
+ce4-step	core/channel/chan_rungs.c	        if (k > 0 && want < f + step) want = f + step;	        if (0) want = f + step;
+ce4-keep	core/channel/chan_rungs.c	    top = p->amount - GZ_CH_CLAIM_KEEP;	    top = p->amount - GZ_CH_CLAIM_KEEP / 2u;
+ce4-exact	core/channel/chan_rungs.c	        hi = hi * 3u + carry;	        hi = hi * 3u;
+ce4-ok-version	core/channel/chan_rungs.c	        if (x->rung != j || x->n_rungs != n || x->tx.version != 3 ||	        if (x->rung != j || x->n_rungs != n ||
+ce4-ok-lock	core/channel/chan_rungs.c	            x->tx.in[0].sequence < gz_ch_claim_lock(j, n, claim_delay))	            0)
+ce4-ok-payout	core/channel/chan_rungs.c	        if (x->tx.out[0].len != payout_len || memcmp(x->tx.out[0].script, payout, payout_len) != 0) return 0;	        if (x->tx.out[0].len != payout_len) return 0;
+ce4-ok-top	core/channel/chan_rungs.c	(j == n - 1 && fee != amount - GZ_CH_CLAIM_KEEP)	(0)
+ce4-ok-step	core/channel/chan_rungs.c	        if (fee < step || (j > 0 && fee < prev_fee + step)) return 0;	        if (fee < step) return 0;
+ce4-fin-hash	core/channel/chan_rungs.c	    if (memcmp(r->leaf.b + 6, h160, 20) != 0) return GZ_CH_E_ARG;	    if (0) return GZ_CH_E_ARG;
