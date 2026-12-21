@@ -30,10 +30,22 @@ Prints:
   5. (round 1) the backing guard: per payment, the backed rungs, the balance a rung that clears a
      market at L can spend (G-1: the lowest rung at or above L, rungs at x1.5), and the cap;
   6. (round 1) an outside coin: the coin a live CPFP child needs to clear L, and the reserve a
-     pre-signed coin rung needs to reach the floor's top rate.
+     pre-signed coin rung needs to reach the floor's top rate;
+  7. (round 2) A1b: the floor for factories of 31 to 90 days in the no-refusals model. Per
+     factory length T (30, 33, 60, 90 days to E) and candidate static term Q (50,000; 61,000;
+     67,000; 78,000; 134,000) or a fee-adaptive rule (Q = 50,000 with the market term's margin
+     3 or 4): the exposure of a coinless payment at Q over max(T, 30)-day windows, the rule's
+     misses (lookback max(90 days, T)), the share of days p_min > 50,000, and what Q changes now:
+     the band under D-norefuse-14 (b), P_prot at k = 1, the coin reserve, the calm-day figure;
+  8. (round 2) D-norefuse-14 (b): who is refused, per floor: the payments refused whatever the
+     balance (below P_prot at k = 1), and the balance that lifts the band's lowest payment at
+     each backing share.
+The first line names the input (sha256, points, first and last day): every figure in the note
+is that of the fetches named in its section 11. Another fetch of the same endpoint buckets
+blocks differently and moves the 2024-2026 maxima by up to about 1%.
 Usage: norefuse.py <fee-rates.json> <start_ts or -> [label]
 Reads a saved copy of mempool.space's /api/v1/mining/blocks/fee-rates/{3y,all}; fetches nothing."""
-import math, os, sys
+import hashlib, math, os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from collections import deque
 from round1 import load_centred
@@ -67,37 +79,41 @@ N_PAY = 5
 P_FLOOR = 50_000    # #310's coinless p_min (CLAIM-FLOOR.md 5.2, D = 144, lives up to 30 days)
 HOST_CLOSE_VB = 380  # the host's commitment and its anchor child (#310 4.3)
 PATH_VB = 1_063      # T1-4's path with children, linearised (CLAIM-FUTURE.md 1.3)
-# backing policies: (name, k, X_abs); k = 0 is coinless; k = -1 backs to the floor (x_target);
-# k = -2 the same with X at most half the balance;
-# 'B2' adds the host's allowance to the first payment only (the newcomer's), backing after it
-POLICIES = (('off (coinless)', 0, 0), ('on, k=1, X_abs=20,000', 1, 20_000),
-            ('on, k=1, X_abs=50,000', 1, 50_000), ('on, k=2, X_abs=50,000', 2, 50_000),
-            ('on, k=4, X_abs=50,000', 4, 50_000), ('on, to the floor, k<=4, X_abs=50,000', -1, 50_000),
-            ('on, to the floor, k<=4, at most half the balance, X_abs=50,000', -2, 50_000),
-            ('B2 first, then to the floor, k<=4, X_abs=50,000', -1, 50_000))
-RATES = (10, 50, 100, 200)
+# backing policies: (name, k, X_abs, s); k = 0 is coinless; k = -1 backs to the floor (x_target);
+# s is the share of the balance backing may use (round 2: the owner's min(payment, 50,000,
+# a share of the balance)); 'B2' adds the host's allowance to the first payment only (the
+# newcomer's), backing after it
+SHARE = 0.5         # the recommended default share (NO-REFUSALS.md 3.1, D-norefuse-5)
+POLICIES = (('off (coinless)', 0, 0, 1), ('on, k=1, X_abs=50,000, whole balance (round 1)', 1, 50_000, 1),
+            ('on, k=1, X_abs=50,000, half the balance (recommended default)', 1, 50_000, 0.5),
+            ('on, k=1, X_abs=50,000, a quarter of the balance', 1, 50_000, 0.25),
+            ('on, to the floor, k<=4, X_abs=50,000, whole balance', -1, 50_000, 1),
+            ('on, to the floor, k<=4, X_abs=50,000, half the balance (opt-in)', -1, 50_000, 0.5),
+            ('B2 first, then to the floor, k<=4, X_abs=50,000', -1, 50_000, 1))
+RATES = (10, 50, 100, 200, 500, 932)
 
 def x_target(p):
     # backing to the floor (k = -1): the X that brings p's top rate to a P_FLOOR payment's
     # coinless top rate, (P_FLOOR - 330) / 152, on a 210-vB backed rung
     return max(0, math.ceil(210 * (P_FLOOR - 330) / 152) - (p - 330))
 
-def backing(p, bal, k, xabs):
-    # X for a payment p with balance bal on the host's commitment, by policy k (see POLICIES)
+def backing(p, bal, k, xabs, sh=1):
+    # X for a payment p with balance bal on the host's commitment, by policy k and share sh
+    b = int(bal * sh)
     if k < 0:
-        return min(bal // 2 if k == -2 else bal, 4 * p, x_target(p), xabs)
-    return min(bal, k * p, xabs)
+        return min(b, 4 * p, x_target(p), xabs)
+    return min(b, k * p, xabs)
 
 def top_b2():
     return (P_FLOOR - 330) / 152
 
 def example(Ls):
-    for name, k, xabs in POLICIES:
+    for name, k, xabs, part in POLICIES:
         print(f'policy: {name}')
         print('  i\tbalance\tX\ttop sat/vB\texposed\tworst claim fee')
         bal = 0
         for i in range(1, N_PAY + 1):
-            x = backing(P, bal, k, xabs)
+            x = backing(P, bal, k, xabs, part)
             if name.startswith('B2') and i == 1:
                 t = max(top(P, 0), top_b2())
                 fee = P - 330  # the member's part; the allowance pays the rest (CLAIM-FUTURE 3.1)
@@ -111,20 +127,20 @@ def example(Ls):
             bal += P
         print(f'  final balance {bal:,}')
 
-def largest_waitable(L, k, xabs, bal):
+def largest_waitable(L, k, xabs, bal, sh=1):
     # the largest payment (10-sat grid) whose top rate is below L
     best = 0
     for p in range(340, 400_001, 10):
-        if top(p, backing(p, bal, k, xabs)) < L:
+        if top(p, backing(p, bal, k, xabs, sh)) < L:
             best = p
     return best
 
 def worst(Ls):
-    print('stretch\tcoinless\tk=1,20k,bal 20k\tfloor,k<=4,50k,bal 100k\tB2 below floor\t'
+    print('stretch\tcoinless\tdefault k=1,50k,half,bal 100k\tfloor,k<=4,50k,bal 100k\tB2 below floor\t'
           'burn coinless/backed\thost close (+path)\tB2 part at p=2,220 / 20,000')
     for L in RATES:
         c = largest_waitable(L, 0, 0, 0)
-        b20 = largest_waitable(L, 1, 20_000, 20_000)
+        b20 = largest_waitable(L, 1, 50_000, 100_000, SHARE)
         b50 = largest_waitable(L, -1, 50_000, 100_000)
         b2 = 'none waitable' if top_b2() >= L else 'all below the floor'
         burn_c, burn_b = math.ceil(1.5 * L * 152), math.ceil(1.5 * L * 210)
@@ -176,19 +192,27 @@ def incident(v, ts):
     print(f'no fee history: p_min = max(last p_min, {P_NONE:,}, row): at least {P_NONE - 1:,}')
     print(f'under B_cap = {B_CAP:,}: the unbacked exposed payment is at most {B_CAP - 1:,} in every row')
 
-def p_prot(F, k, xabs=50_000):
-    # the smallest payment (1-sat steps on a 10-sat grid) whose backed top rate reaches F's
-    want = (F - 330) / 152
-    for p in range(HTLC_MIN, F, 10):
-        if top(p, min(k * p, xabs)) >= want:
+def lifted(p, X, F):
+    # exact: does backing X bring p's top rate to a coinless F payment's, (F - 330) / 152?
+    return 152 * (p - 330 + X) >= 210 * (F - 330) or p >= F
+
+def p_prot(F, k, xabs=50_000, step=10):
+    # the smallest payment (on a step-sat grid; step 1 is exact) that backing lifts to F's top rate,
+    # with a balance large enough that X = min(k p, X_abs)
+    for p in range(HTLC_MIN, F, step):
+        if lifted(p, min(k * p, xabs), F):
             return p
     return None
+
+def x_target_f(p, F):
+    # the backing p needs to reach F's top rate on a 210-vB rung
+    return max(0, -(-210 * (F - 330) // 152) - (p - 330))
 
 def prot_table():
     print('P_prot per floor (smallest payment backing lifts to the floor top rate; X_abs 50,000)')
     print('floor\ttop sat/vB\tk=1\tk=4\tX_target(htlc_min)')
-    for F in (50_000, 78_000, 125_274, 150_000, 283_658):
-        a, b = p_prot(F, 1), p_prot(F, 4)
+    for F in (50_000, 61_000, 67_000, 78_000, 125_274, 134_000, 150_000, 283_658):
+        a, b = p_prot(F, 1, step=1), p_prot(F, 4, step=1)
         xt = math.ceil(BACKED_VB * (F - 330) / 152) - (HTLC_MIN - 330)
         print(f'{F:,}\t{(F - 330) / 152:.1f}\t{a and format(a, ",") or "none below the floor"}\t'
               f'{b and format(b, ",") or "none below the floor"}\t{xt:,}')
@@ -228,12 +252,67 @@ def coin():
     for L in (10, 50, 100, 200, 326.8, 500):
         cs = [max(0, math.ceil(pkg * L + 330 - p)) for p in (2_220, 20_000, 49_999)]
         print(f'{L}\t' + '\t'.join(format(c, ',') for c in cs) + f'\t{20_000 - math.ceil(pkg * L):,}')
-    for F in (50_000, 78_000):
+    for F in (50_000, 61_000, 78_000, 134_000):
         t = (F - 330) / 152
         pre = math.ceil(BACKED_VB * t) - (HTLC_MIN - 330)
         live = math.ceil(pkg * t + 330 - HTLC_MIN)
         print(f'reserve to reach the {F:,} floor top rate ({t:.1f}) for any untrimmed payment: '
               f'pre-signed {pre:,}, live CPFP {live:,}')
+
+# ---- round 2 ----
+A1B_T = (30, 33, 60, 90)                # days to E; 33 is the designer's 30 + 3-day standard shape
+A1B_Q = ((50_000, 2), (61_000, 2), (67_000, 2), (78_000, 2), (134_000, 2), (50_000, 3), (50_000, 4))
+
+def a1b(v):
+    # CLAIM-FLOOR.md's model (floor_life.py on #355): exposure over max(T, 30)-day windows (every
+    # window, one a day), misses of p_min = max(Q, 330 + 152 m L_past), L_past over max(90 days, T)
+    print('A1b: the floor by factory length, D = 144 (Q static term, m the market term margin; '
+          'calm = the figure on days the market term does not bind)')
+    print('T\tQ\tm\texposure of a Q payment\tmissed windows\tdays p_min > 50,000\t'
+          'band under (b)\tP_prot k=1\tcoin reserve\tcalm figure under (a)')
+    m = slide_min(v, D // 2)
+    for T in A1B_T:
+        H, look = max(T, 30) * 144, max(90, T) * 144
+        mxH = slide_max(m, H)
+        mxL = slide_max(m, look)
+        every = [mxH[f + H - 1] for f in range(D // 2, len(m) - H, 144)]
+        rows = [(mxL[f - 1], mxH[f + H - 1]) for f in range(look, len(m) - H, 144)]
+        for Q, mg in A1B_Q:
+            pm = [max(Q, 330 + 152 * mg * Lp) for Lp, _ in rows]
+            miss = sum(1 for (_, Lw), x in zip(rows, pm) if (x - 330) / 152 < Lw) / len(rows)
+            expo = sum(1 for Lw in every if (Q - 330) / 152 < Lw) / len(every)
+            above = sum(1 for x in pm if x > B_CAP) / len(pm)
+            band = f'{B_CAP:,}-{Q - 1:,}' if Q > B_CAP else 'none on calm days'
+            pp = p_prot(Q, 1, step=1)
+            pp = 'none below Q' if pp is None else f'{pp:,}'
+            res = -(-BACKED_VB * (Q - 330) // RUNG_VB) - (HTLC_MIN - 330)
+            print(f'{T}\t{Q:,}\t{mg}\t{expo:.2%}\t{miss:.2%}\t{above:.1%}\t{band}\t{pp}\t{res:,}\t{Q - 1:,}')
+
+def band():
+    # D-norefuse-14 (b): a payment from B_CAP up to the floor is released only if lifted
+    print('D-norefuse-14 (b): who is refused (k = 1, X_abs = 50,000; X = min(p, 50,000, s x balance))')
+    print('floor\tband\trefused whatever the balance\tlowest liftable p\tX it needs\t'
+          'balance that lifts it at s = 1 / 1/2 / 1/4\tcoin reserve that lifts the whole band')
+    for F in (61_000, 67_000, 78_000, 125_274, 150_000, 283_658):
+        pp = p_prot(F, 1, step=1)
+        res = x_target_f(B_CAP, F)
+        if pp is None:
+            print(f'{F:,}\t{B_CAP:,}-{F - 1:,}\tall of it\tnone\t-\t-\t{res:,}')
+            continue
+        lo = max(pp, B_CAP)
+        x = x_target_f(lo, F)
+        refused = f'{B_CAP:,}-{pp - 1:,}' if pp > B_CAP else 'none'
+        print(f'{F:,}\t{B_CAP:,}-{F - 1:,}\t{refused}\t{lo:,}\t{x:,}\t'
+              f'{x:,} / {2 * x:,} / {4 * x:,}\t{res:,}')
+
+def fingerprint(path, v, ts):
+    h = hashlib.sha256(open(path, 'rb').read()).hexdigest()
+    day = lambda t: time.strftime('%Y-%m-%d', time.gmtime(t))
+    return f'input sha256 {h[:16]}, {len(json_points(path)):,} points, {day(ts[0])} to {day(ts[-1])}'
+
+def json_points(path):
+    import json
+    return json.load(open(path))
 
 if __name__ == '__main__':
     path, st = sys.argv[1], sys.argv[2]
@@ -241,6 +320,7 @@ if __name__ == '__main__':
     v, ts = load_centred(path, None if st == '-' else int(st))
     Ls = lives(v, D // 2)
     print(f'# {label}: blocks={len(v)} windows={len(Ls)} D={D}')
+    print(f'# {fingerprint(path, v, ts)}')
     example(Ls)
     worst(Ls)
     print('reference shares (coinless): ' + ', '.join(
@@ -249,3 +329,5 @@ if __name__ == '__main__':
     prot_table()
     guard()
     coin()
+    a1b(v)
+    band()
