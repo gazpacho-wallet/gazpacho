@@ -1,6 +1,6 @@
 # Payout fee help, hold alerts and payment protection: the design
 
-**Lane: SAFE (design).** UX design, 2026-12-21, job `uxfee`; **changes, round 1** (job `fix353`, section 15). Documents only: a design and a clickable mockup (`docs/ux/mockups/payout-fee-help.html`). No spec text, code or test changes here. It designs what the app may spend by itself (fee help, balance backing), the pay-now confirm and the attack alerts, so it is SAFE-lane design. Where the design needs a spec change, section 12 lists it as a proposal; each such change is a SAFE-lane PR of its own.
+**Lane: SAFE (design).** UX design, 2026-12-21, job `uxfee`; **changes, rounds 1 and 2** (jobs `fix353` and `fix353b`, section 15). Documents only: a design and a clickable mockup (`docs/ux/mockups/payout-fee-help.html`). No spec text, code or test changes here. It designs what the app may spend by itself (fee help, balance backing), the pay-now confirm and the attack alerts, so it is SAFE-lane design. Where the design needs a spec change, section 12 lists it as a proposal; each such change is a SAFE-lane PR of its own.
 
 **Built on** the owner's payment-protection package (2026-12-21, register D-norefuse-pkg) and `docs/design-2026-12/NO-REFUSALS.md` (#359, branch `no-refusals`, head `53a2114c`; cited as NR x.y), with the owner's earlier decisions of 2026-12-07 and 2026-12-08 (minimal notification text by default). Where a string depends on an owner answer still open (A9, A10, A1b, the backing share), it is marked **[waits: A9]** and so on, with the recommended text first and the alternative after it (section 10.12).
 
@@ -47,7 +47,7 @@ No `docs/ux-prior-art` folder exists on main or on any branch. The prior art use
 12. What building it needs (proposed spec edits, not made here)
 13. Decisions
 14. Questions for the owner
-15. Changes, round 1
+15. Changes, rounds 1 and 2
 
 ---
 
@@ -247,7 +247,7 @@ Same tier and notification as W2. A time estimate is allowed here, unlike under 
 
 ### 4.4 W4: above a quarter of the payout
 
-> Fees are so high that even a quarter of this payout (25,000 sats) would not get it through now. Gazpacho waits, at no cost to your balance.
+> Fees are so high that even a quarter of this payout (25,000 sats) would not get it through now. Gazpacho waits, at no cost to your payout.
 
 "Pay now" is not offered. That is the 25% rule, `exit.md` 6.4a, the second bullet of step 3.
 
@@ -372,7 +372,7 @@ The ending writes the entry `payout_hold_ended` with the outcome, the duration a
 
 ### 7.1 Where
 
-**Activity**, with a new filter **Security** beside All / Payments / By the app. There is **no "Refusals" filter**: Gazpacho accepts every payment (NR-1), and a permanent chip would say refusals are a normal outcome. A chip **"Returned to payer"** appears only while such an entry exists (strict mode, capacity, a stalled channel, towers down, or the host's own terms; under A9 (b) also a payment above what can be protected), and each entry says why (NR 2.8; 10.10). Security holds every entry of the known attacks (section 9) and of server disagreements. The Home card "What the app will do by itself" links to it ("Security: 1 hold this month"). **D-uxfee-11.**
+**Activity**, with a new filter **Security** beside All / Payments / By the app. There is **no "Refusals" filter**: Gazpacho accepts every payment (NR-1; under A9 (b) except the band of OA-1), and a permanent chip would say refusals are a normal outcome. A chip **"Returned to payer"** appears only while such an entry exists (strict mode, capacity, a stalled channel, towers down, or the host's own terms; under A9 (b) also a payment above what can be protected), and each entry says why (NR 2.8; 10.10). Security holds every entry of the known attacks (section 9) and of server disagreements. The Home card "What the app will do by itself" links to it ("Security: 1 hold this month"). **D-uxfee-11.**
 
 ### 7.2 What each hold entry records
 
@@ -445,6 +445,8 @@ The case is 6.4a N-L4: at the channel output, the host's commitment pays the mem
 - every claim broadcast is logged, and a broadcast that used the balance is logged with what it paid and the fee level it cleared (NR 2.8);
 - when the claim confirms: green tick, "Done: you received the 20,000-sat payment. Your balance paid 0 sats of its fee." (or the amount paid); if it is lost: "The 20,000-sat payment could not be claimed: fees stayed above what it could pay. Your balance paid 0 sats." (backing never pays for a claim that cannot clear, NR 3.2 G-1).
 
+**A payment pending while the host's commitment is in the way, unconfirmed** (H3b): shown as a hold, as above, with the status line "1 payment pending" beside the gold strip and line 2: "**Your payout is safe.** If the host's version is mined you get 99,100 sats from it, and Gazpacho claims the 20,000-sat payment; your balance may help pay the claim's fee, at most 20,000 sats. If yours is mined, your payout." **"Pay now" is not offered** while a payment is pending; "Wait: free" is, and a grey line says "Paying to end this hold is offered again once the payment settles." Neither `exit.md` 6.4a nor NR says what replacing the host's commitment with the payout does to the pending payment's claim, and a screen must not offer a spend whose effect on the payment it cannot state. **D-uxfee-29.**
+
 Why: with nothing pending the person loses nothing, the host's commitment is how a channel normally closes on chain, and an alarm there would teach people to ignore alarms. A waiting one is a hold in effect, so it gets the hold's treatment. With a payment pending, the package says detect, log, alert, and the balance can be spent, so the screen says so and names the limit. Until b is known, the commitment is treated as any competitor (6.4a: "until b is told it bids as above") and shown as a hold. The wording names the host, because only the host can send it.
 
 ### 8.6 Restore, and a second device
@@ -478,9 +480,9 @@ Source: the owner's package (D-norefuse-pkg) and NO-REFUSALS (NR). This section 
 
 ### 10.1 In plain words
 
-Gazpacho accepts every payment sent to you. A payment you have received is settled by your host in about a second. Until then it is **pending**, and Gazpacho lets only **one** payment per channel be pending at a time: the next one waits its turn. If your host stops settling a pending payment and closes the channel, Gazpacho claims the payment on chain. Payments of 50,000 sats or more are protected; a smaller one is protected by its own value, and your balance can help pay the claim fee (backing). Two towers keep the copies needed to claim, and one of the two is enough.
+Gazpacho accepts every payment sent to you **[waits: A9]** (under (b): except a payment from 50,000 sats up to that day's protection level that your balance cannot back and no coin reserve covers; OA-1). A payment you have received is settled by your host in about a second. Until then it is **pending**, and Gazpacho lets only **one** payment per channel be pending at a time: the next one waits its turn. If your host stops settling a pending payment and closes the channel, Gazpacho claims the payment on chain. Payments of 50,000 sats or more are protected **[waits: A1b]**; a smaller one is protected by its own value, and your balance can help pay the claim fee (backing). Two towers keep the copies needed to claim, and one of the two is enough.
 
-The screens say exactly this, in these words. They never say "safe" about a payment that is protected only by its own value or that rests on the phone, and they never ask the person to rely on the host or anyone else: they say what the wallet enforces and where its limit is.
+The screens say exactly this, in these words, with each waiting part switched by the owner's answer (10.12). They never say "safe" about a payment that is protected only by its own value or that rests on the phone, and they never ask the person to rely on the host or anyone else: they say what the wallet enforces and where its limit is.
 
 ### 10.2 The one status line
 
@@ -563,7 +565,7 @@ Under it, when they apply:
 - "**Another payment of 5,000 sats is waiting its turn.** Gazpacho takes one payment at a time on this channel; it goes through when this one settles." (NR-2.)
 - "**This channel cannot receive until your host settles or until Sat 9 Jan.** Payments waiting for it were returned to the payer; new invoices use your other channels." (The stalled channel, NR 4.2.)
 
-`payment_at_risk` (NR 2.8, D-norefuse-13): the red strip on every screen, warning icon, "**At risk:** If your host closes now, this payment may be lost (20,000 sats)." It clears when the payment settles or the condition ends. Its four lines keep 3 and 4 above; line 2 adds "Fees are now above what this payment can pay to be claimed." One alert per condition, never one per small payment that settles normally.
+`payment_at_risk` (NR 2.8, D-norefuse-13): the red strip on every screen, warning icon, "**At risk:** If your host closes now, this payment may be lost (20,000 sats)." It clears when the payment settles or the condition ends. Its four lines keep 3 and 4 above; line 2 adds "Fees are now above what this payment can pay to be claimed." and "**Beyond your backing limit (at most 20,000 sats), your balance and your payout are not at risk from this.**" (never "the rest of your balance", which a reader takes as a blanket "safe") One alert per condition, never one per small payment that settles normally.
 
 ### 10.7 The opt-ins
 
@@ -619,7 +621,7 @@ Each is shown in the doc and the mockup with its recommended text; the mockup's 
 
 | # | Where | Waits on | Recommended text | Alternative(s) |
 |---|---|---|---|---|
-| OA-1 | Join line 1 (10.3) | **A9** (D-norefuse-14) | (a), no cap: "Every payment sent to you is accepted." | (b), cap 49,999: "Every payment sent to you is accepted, except a single payment from 50,000 up to 73,000 sats that your balance or your coin reserve cannot protect: it is returned to the payer within minutes." (shown only while that upper figure is above 50,000) |
+| OA-1 | Join line 1 (10.3); P3's first line (a newcomer's Home) | **A9** (D-norefuse-14) | (a), no cap: "Every payment sent to you is accepted." | (b), cap 49,999: "Every payment sent to you is accepted, except a single payment from 50,000 up to 73,000 sats that your balance or your coin reserve cannot protect: it is returned to the payer within minutes." (shown only while that upper figure is above 50,000). P3: "Payments sent to you are accepted, except that on high-fee days a payment from 50,000 sats up to that day's protection level is returned to the payer, unless your balance can back it or a coin reserve covers it." (at A1b 67,000 or 78,000: every day, "up to that day's protection level (67,000 sats, more on high-fee days)") |
 | OA-2 | Join line 3, the bound "below B" | **A9** | (a): "below 50,000 sats. When fees are high this line rises, and Gazpacho shows the figure." | (b): "below 50,000 sats." (fixed; no "rises") |
 | OA-3 | Join line 2, P2, host card, strict mode: the protection level X and "about 2 in 100 months" | **A1b** (D-norefuse-22), and A9 | 33-day row: "50,000 sats", "about 2 in 100 months" | 67,000: "67,000 sats", "about 1 in 100 months"; 78,000 (the owner's tentative): "78,000 sats", "about 1 in 100 months" |
 | OA-4 | P2: "Today, because fees are high: 73,000 sats or more" | **A9** | (a): shown on high-fee days | (b): not shown; instead "Today, payments from 50,000 to 72,999 sats that backing cannot lift are returned to the payer." |
@@ -653,7 +655,8 @@ The backing consent's other figures (the payment's own amount, 50,000) follow th
 | N2 | Settings, Notifications: "Show details in notifications" (opt-in, off), with the descriptive texts | 3.3 |
 | H1 | Home with the hold in the strip (gold shield, "Safe:"), the status line beside it | 5.2, 10.2 |
 | H2 | Hold detail: occupant, Y possible | 5.3 |
-| H3 | Hold detail: the host's commitment (competitor), with the folds open | 5.3 |
+| H3 | Hold detail: the host's commitment (competitor), with the folds open, no payment pending | 5.3 |
+| H3b | Hold detail: the host's commitment, a payment pending; "Pay now" not offered (D-uxfee-29) | 8.5 |
 | H4 | Hold detail: Y above a quarter (cannot be ended now) | 5.3, 8.3 |
 | H5 | Hold detail: no fee estimate (choose an amount) | 5.3 |
 | H6 | Pay now: the confirm | 5.5 |
@@ -705,6 +708,7 @@ Each item is a SAFE-lane change of its own, for the owner and the spec's owners.
 - **S10. The backing consent** recorded at join with the amounts shown (NR 3.1, Q10), and the backing setting's API (on/off, share, most per payment, the "4 times" opt-in), with the signer's check (NR 3.2 G-3).
 - **S11. The notification-details opt-in** (`notifications.details`, off by default) and the neutral default text (3.3).
 - **S12. The host's terms** (`payment_min_sat`, `payment_max_sat`) in the host list the picker reads (NR 8.7).
+- **S13. A payout confirmed in place of the host's commitment while a payment is pending**: `exit.md` should state what happens to the pending payment's claim, so H3b can offer "Pay now" with its effect stated (D-uxfee-29).
 
 ---
 
@@ -740,6 +744,8 @@ Each is tentative, for the owner. The coordinator adds register rows.
 - `D-uxfee-26 [OPTIONS] Returned payments in Activity (review M2) — options: a permanent "Refusals" chip (round 0); a "Returned to payer" chip only while such an entry exists; no chip, the reason inside Payments only — choice: the chip only while such an entry exists, each entry with its reason; a permanent chip says refusals are normal, which contradicts "accept every payment" — revisit if returns turn out frequent on signet.`
 - `D-uxfee-27 [OPTIONS] Strings that wait on A9, A10, A1b and the backing share — options: leave them out until answered; write one; write the recommended text with the alternatives — choice: the recommended text (NR's recommendations: A9 (a), A10 (c), A1b's 33-day row at 50,000, share ½) with every alternative, listed in 10.12 and switchable in the mockup — revisit at each owner answer: delete the losing alternatives.`
 - `D-uxfee-28 [UNCLEAR] The host's terms line at join (D-norefuse-11: "allow and disclose") — options: always; only when the host's terms are narrower than the protocol's — choice: always while production builds fix the largest payment at 200,000, then only when narrower — revisit when payment_max_sat becomes a free term.`
+
+- `D-uxfee-29 [UNCLEAR] "Pay now" on a hold by the host's commitment while a payment is pending (rev353 re-check 1, R1-L2) — exit.md 6.4a and NR settle the claim after the host's close (E3b), not what paying to replace the host's commitment does to the pending payment's claim — options: (a) offer "Pay now" as in H3 and say what happens to the claim (needs the exit spec to state it); (b) hide "Pay now" while a payment is pending, offer "Wait: free" and say it returns when the payment settles; (c) offer it with a warning that the claim's outcome is unknown — choice: (b); waiting is free and the payout is not at risk, while a spend whose effect on the payment cannot be stated breaks 10.1's rule of saying what the wallet enforces — revisit when the exit spec says how a payout confirmed in place of the host's commitment treats a pending payment (a spec job, section 12).`
 
 Nothing here is milestone-only.
 
@@ -783,3 +789,17 @@ Answers review `rev353` (NACK at `44a9a99b`), measured against the owner's packa
 | Nits "refused" for payouts, "or lying" | "Gazpacho will not pay more than a quarter"; "It may be wrong" | 0, 2.4, 6; mockup E1 |
 
 The old-state pattern screen P1 is renamed L3, so that P names the payment-protection flow. No journal record code, field number, signer rule id or rule-registry id is taken.
+
+## 15b. Changes, round 2
+
+Answers review `rev353`, re-check 1 (NACK at `649f0697`).
+
+| Finding | Fix | Where |
+|---|---|---|
+| R1-M1 P3 "Every payment sent to you is accepted." without the A9 mark | P3's first line is drawn from its own A9 string and switches with the owner-answer control: (a) "Every payment sent to you is accepted."; (b) payments from 50,000 sats up to that day's protection level are returned unless the balance can back them or a coin reserve covers them. OA-1 lists P3; 10.1 marks its A9 and A1b parts | 10.1, 10.12; mockup P3 |
+| R1-L1 P6 "the rest of your balance" | "Beyond your backing limit (at most 20,000 sats), your balance and your payout are not at risk from this." Added to 10.6 | 10.6; mockup P6 |
+| R1-L2 H3 designed only with no payment pending | New H3b: status line "1 payment pending", line 2 names the claim and the backing limit, "Pay now" not offered while a payment is pending (D-uxfee-29 [UNCLEAR], S13) | 8.5, 11, 12, 13; mockup H3, H3b |
+| Nit: "at no cost to your balance" | "at no cost to your payout" | 4.4 |
+| Nit: stale PR body | Screen list and count refreshed; one gates statement | PR body |
+
+Re-checked for other strings that assert what an open owner answer decides: 10.1's "accepts every payment" and "50,000 sats or more" now carry their marks, and 7.1's reason names A9 (b); every other such string in the mockup is already drawn from an owner-answer string.

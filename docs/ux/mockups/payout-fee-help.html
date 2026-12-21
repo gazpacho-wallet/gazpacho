@@ -149,7 +149,7 @@ ol.disc{padding-left:20px;margin:6px 0 8px;font-size:13.5px}ol.disc li{margin:0 
 
 <header class="top">
   <h1>Payout fee help, hold alerts and payment protection: mockup for the owner</h1>
-  <p>A static mockup of <b>docs/ux/payout-fee-help.md</b> (SAFE lane, design; changes, round 1): every screen and state, side by side. Buttons inside the phones jump to the screen they lead to. Text with a <span class="ow">dotted gold underline</span><sup class="owt">A9</sup> waits on an owner answer: the <b>Owner answers</b> controls switch it between the recommended text (selected first) and the alternatives. Gold always carries a shield and the word "Safe:", red a warning sign and "At risk:". The two scenario controls change the numbers on the setting screens: the setting's promises are always shown <b>in sats on the person's own payout</b>. Hold screens use one example: a 100,000-sat payout, fees at 12 sat/vB, the holder at about 3 sat/vB. These figures are illustrative; the preset figures come from the fee study (2024–2026 replay, R = 2 sat/vB). Signet only.</p>
+  <p>A static mockup of <b>docs/ux/payout-fee-help.md</b> (SAFE lane, design; changes, rounds 1 and 2): every screen and state, side by side. Buttons inside the phones jump to the screen they lead to. Text with a <span class="ow">dotted gold underline</span><sup class="owt">A9</sup> waits on an owner answer: the <b>Owner answers</b> controls switch it between the recommended text (selected first) and the alternatives. Gold always carries a shield and the word "Safe:", red a warning sign and "At risk:". The two scenario controls change the numbers on the setting screens: the setting's promises are always shown <b>in sats on the person's own payout</b>. Hold screens use one example: a 100,000-sat payout, fees at 12 sat/vB, the holder at about 3 sat/vB. These figures are illustrative; the preset figures come from the fee study (2024–2026 replay, R = 2 sat/vB). Signet only.</p>
   <div class="ctl">
     <div class="grp" id="viewgrp"><span class="lbl">Show</span>
       <button data-view="all" aria-pressed="true">All</button>
@@ -403,13 +403,34 @@ ol.disc{padding-left:20px;margin:6px 0 8px;font-size:13.5px}ol.disc li{margin:0 
   <h2>Your host is holding up your payout</h2>
   <div class="four">
     <div class="row"><span class="k">1</span><p>Tomato Garden sent its own version of your channel, at a low fee, in the way of your payout.</p></div>
-    <div class="row"><span class="k">2</span><p><span class="safe">Your payout is safe.</span> If the host's version is mined you get 99,100 sats from it; if yours is, your payout. No payment is pending (with one pending, see E3b).</p></div>
+    <div class="row"><span class="k">2</span><p><span class="safe">Your payout is safe.</span> If the host's version is mined you get 99,100 sats from it; if yours is, your payout. No payment is pending (with one pending, see <span class="link" data-go="H3b" role="button" tabindex="0">H3b</span>).</p></div>
     <div class="row"><span class="k">3</span><p><b>Gazpacho is not paying to replace it.</b> It watches every block.</p></div>
   </div>
   <button class="btn free"><b>Wait: free</b><span>Held until fees fall to about a quarter of today's. Nobody can say when.</span></button>
   <button class="btn" data-go="H6"><b>Pay 13,778 sats now</b><span>Replaces the host's version. You would get 86,222 sats.</span></button>
   <details open><summary>Who is holding it, and what it costs them</summary><p><b>Your host.</b> Only Tomato Garden can send its version of your channel. It costs them nothing while it waits; when it is mined they pay its fee.</p><p class="small mute">Gazpacho will remember this when you choose hosts.</p></details>
   <details open><summary>Details</summary><dl class="kv"><dt>Reported by</dt><dd>2 of 3 servers: Server A, Server C</dd><dt>In the way</dt><dd class="mono">host commitment 5a77…0b3d</dd><dt>Holder's rate</dt><dd>2.9 sat/vB</dd></dl></details>
+</div>
+<div class="tabs"><span class="on">Home</span><span>Pay</span><span>Factories</span><span>Activity</span><span>Settings</span></div></div>
+</figure>
+
+<figure class="f" id="H3b" data-flow="H" data-name="H3b Hold detail (host's commitment), a payment pending">
+<figcaption><b>H3b · Hold detail: your host's own close, not going through, with a payment pending</b><br>The status line beside the strip. If the host's version is mined, Gazpacho claims the payment (E3b). "Pay now" is not offered while a payment is pending: what replacing the host's version does to the claim is not settled yet [UNCLEAR, D-uxfee-29]. Waiting stays free.</figcaption>
+<div class="phone"><div class="sb"><span>10:32</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
+<div class="strip gold"><svg class="i" aria-hidden="true"><use href="#shield"/></svg><p><span class="lab">Safe:</span> <b>Someone is holding up your payout.</b> Your payout is safe.</p></div>
+<div class="bar"><span class="back" data-go="H1" role="button" tabindex="0">‹ Home</span><span class="t">Held payout</span></div>
+<div class="body">
+  <div class="status pend" data-go="P5" role="button" tabindex="0"><svg class="i" aria-hidden="true"><use href="#clock"/></svg><span class="lab">Pending:</span><b>1 payment pending</b><span class="sub">· 20,000 sats</span></div>
+  <h2>Your host is holding up your payout</h2>
+  <div class="four">
+    <div class="row"><span class="k">1</span><p>Tomato Garden sent its own version of your channel, at a low fee, in the way of your payout. A payment of 20,000 sats is still not settled.</p></div>
+    <div class="row"><span class="k">2</span><p><span class="safe">Your payout is safe.</span> If the host's version is mined you get 99,100 sats from it, and Gazpacho claims the 20,000-sat payment; your balance may help pay the claim's fee, at most 20,000 sats (<span class="link" data-go="E3b" role="button" tabindex="0">how</span>). If yours is mined, your payout.</p></div>
+    <div class="row"><span class="k">3</span><p><b>Gazpacho is not paying to replace it.</b> It watches every block, ready to claim the payment.</p></div>
+    <div class="row"><span class="k">4</span><p><b>Nothing to do now.</b> Keeping Gazpacho running helps.</p></div>
+  </div>
+  <button class="btn free"><b>Wait: free</b><span>Held until fees fall to about a quarter of today's. Nobody can say when.</span></button>
+  <div class="card grey"><p class="small" style="margin:0">Paying to end this hold is offered again once the payment settles.</p></div>
+  <details><summary>Details</summary><dl class="kv"><dt>Reported by</dt><dd>2 of 3 servers: Server A, Server C</dd><dt>In the way</dt><dd class="mono">host commitment 5a77…0b3d</dd><dt>Holder's rate</dt><dd>2.9 sat/vB</dd><dt>Pending payment</dt><dd>20,000 sats, Corner Bakery</dd></dl></details>
 </div>
 <div class="tabs"><span class="on">Home</span><span>Pay</span><span>Factories</span><span>Activity</span><span>Settings</span></div></div>
 </figure>
@@ -706,13 +727,13 @@ ol.disc{padding-left:20px;margin:6px 0 8px;font-size:13.5px}ol.disc li{margin:0 
 </figure>
 
 <figure class="f" id="P3" data-flow="P" data-name="P3 Home: Building protection">
-<figcaption><b>P3 · Home: Building protection</b><br>A newcomer: no balance yet, so backing has nothing to back with. Grey clock and the word, with the reason.</figcaption>
+<figcaption><b>P3 · Home: Building protection</b><br>A newcomer: no balance yet, so backing has nothing to back with. Grey clock and the word, with the reason. The card's first line waits on A9, as join line 1 does: under (b) a newcomer's payments from 50,000 up to that day's level are returned.</figcaption>
 <div class="phone"><div class="sb"><span>09:41</span><span>Gazpacho</span></div><div class="net">Signet: test coins, no real value</div>
 <div class="bar"><span class="t">Home</span></div>
 <div class="body">
   <p class="small mute">Your money</p><p class="big">0 sats</p>
   <div class="status build" data-go="P2" role="button" tabindex="0"><svg class="i" aria-hidden="true"><use href="#clock"/></svg><b>Building protection</b><span class="sub">· backing starts with your first payment</span></div>
-  <div class="card"><h3>Receive your first payment</h3><p class="small" style="margin:0">Every payment sent to you is accepted. Until you have a balance, a payment below the protection level is protected by its own value only. <span class="link" data-go="P7" role="button" tabindex="0">Read more</span></p></div>
+  <div class="card"><h3>Receive your first payment</h3><p class="small" style="margin:0"><span data-ow="p3acc"></span> Until you have a balance, a payment below the protection level is protected by its own value only. <span class="link" data-go="P7" role="button" tabindex="0">Read more</span></p></div>
   <p class="small mute">Other reasons this line can show: "waiting for your towers" (just joined, or towers not answering, P10); "no tower or backup set" (P9).</p>
 </div>
 <div class="tabs"><span class="on">Home</span><span>Pay</span><span>Factories</span><span>Activity</span><span>Settings</span></div></div>
@@ -759,7 +780,7 @@ ol.disc{padding-left:20px;margin:6px 0 8px;font-size:13.5px}ol.disc li{margin:0 
   <h2>A pending payment may be lost if your host closes now</h2>
   <div class="four">
     <div class="row"><span class="k">1</span><p>Your host has not settled Corner Bakery's 20,000 sats, and fees are now above what this payment can pay to be claimed.</p></div>
-    <div class="row"><span class="k">2</span><p><span class="risk">At risk:</span> if your host closes now, this payment may be lost (20,000 sats). Your payout and the rest of your balance are not at risk from this.</p></div>
+    <div class="row"><span class="k">2</span><p><span class="risk">At risk:</span> if your host closes now, this payment may be lost (20,000 sats). Beyond your backing limit (at most 20,000 sats), your balance and your payout are not at risk from this.</p></div>
     <div class="row"><span class="k">3</span><p><b>Gazpacho is ready to claim it</b> if your host closes; your balance can help pay the fee, at most 20,000 sats.</p></div>
     <div class="row"><span class="k">4</span><p><b>Nothing to do now.</b> Keeping Gazpacho running helps.</p></div>
   </div>
@@ -1039,6 +1060,7 @@ ol.disc{padding-left:20px;margin:6px 0 8px;font-size:13.5px}ol.disc li{margin:0 
       X:['Payments of '+X+' sats or more are protected.','A1b'], Xn:[X,'A1b'],
       p2rise:[o.a9==='a' ? 'On high-fee days this level rises, and Gazpacho shows today\'s figure here.' : 'On high-fee days, payments from 50,000 sats up to that day\'s level that backing cannot lift are returned to the payer.','A9'],
       join1:[o.a9==='a' ? '<b>Every payment sent to you is accepted.</b>' : '<b>Every payment sent to you is accepted, except a single payment from 50,000 up to '+band+' sats that your balance or your coin reserve cannot protect:</b> it is returned to the payer within minutes.'+(o.a1b===50000?' (Shown only on high-fee days; figure illustrative.)':''),'A9'],
+      p3acc:[o.a9==='a' ? 'Every payment sent to you is accepted.' : 'Payments sent to you are accepted, except that '+(o.a1b===50000 ? 'on high-fee days a payment from 50,000 sats up to that day\'s protection level' : 'a payment from 50,000 sats up to that day\'s protection level ('+X+' sats, more on high-fee days)')+' is returned to the payer, unless your balance can back it or a coin reserve covers it.','A9'],
       join2:['<b>Payments of '+X+' sats or more are protected:</b> your host cannot keep one by waiting for high fees. The exception is a rare fee spike beyond what the wallet plans for ('+months+'): then one larger payment can be lost, if the spike is high enough for its size (the largest any spike since 2017 could have taken: 141,993 sats).','A1b'],
       join3:[o.a9==='a' ? 'below '+X+' sats. When fees are high this line rises, and Gazpacho shows the figure.' : 'below 50,000 sats.','A9'],
       join5:[{c:'<b>If both your towers stop answering</b>, payments under 50,000 sats are still accepted, one at a time, and each then rests on this phone: open Gazpacho at least once a day until it settles. Larger payments are returned to the payer within minutes.',
