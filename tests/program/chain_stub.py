@@ -7,8 +7,9 @@ serves the recorded signet blocks 329437 to 329439 (ports/chain/tests/data)
 instead of made-up hashes, and the slow server is now an assertion: the loop
 is not held. The slow server holds the tip reads until the test lets them go,
 so the loop's timer is counted while the program itself still has those
-requests open (their connections are checked from the stub's side), and the
-stop is checked to come before their answer: no wall-clock rate."""
+requests open (their connections are checked from the stub's side), its pace is
+read from the program's own turns (how late each fire comes), and the stop is
+checked to come before their answer, timed by the program: no wall-clock rate."""
 import http.server
 import os
 import re
@@ -52,6 +53,12 @@ def check(c, what):
 
 def fires(lines):
     return sum(1 for l in list(lines) if " test-timer fired " in l)
+
+
+def lates(lines):
+    """Each fire's late_ms, in order: how far past its due time the loop fired it, on the
+    program's own clock."""
+    return [int(m.group(1)) for m in (re.search(r" test-timer fired .* late_ms=(\d+)", l) for l in list(lines)) if m]
 
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -182,6 +189,18 @@ check(not any(re.search(r" chain-tip height=329438", l) for l in L), "an unchang
 # sanitizer build, a parallel build) cannot fail a loop that is not held. A loop
 # that waits for the worker's network step gets no fire while the worker's read is
 # open, and fires after the program drops a read do not count (cs-loop-waits-worker).
+# The count alone has no pace: a loop held a bounded time in every turn still fires
+# 60 times inside the hang guard (review of #362, re-check 1, H1). So the pace is
+# measured in the program's own turns: each fire logs how late its turn came past the
+# timer's due time (late_ms, the loop's monotonic clock), and the 50 ms periods the
+# loop missed from the first held read on (each fire's late_ms // 50, summed) must be
+# at most MISSED_MAX, a loop held 1 s in all. A loop held in every turn misses periods at
+# every fire (cs-loop-waits-worker-1s: about 19 each), one held once for seconds
+# misses them all at once (cs-loop-held-once-3s: about 60); a loaded runner or a
+# sanitizer build delays a scattered turn by under one period, which counts nothing,
+# and the runner that counts the fires is not timed at all. The two reads are those of
+# the worker and of the wallet scan: if the scan ever stops reading the tip here, the
+# test fails at "held" below while the loop is fine (re-check 1, N1).
 state["hold_after"] = 1
 p, L = run("slow", ["--chain-poll-ms", "100", "--test-timer-ms", "50", "--test-chain-timeout-ms", "120000"])
 seen["lines"] = L
@@ -223,7 +242,8 @@ def held_count(lines):
 held = wait_for(L, lambda ls: fires_while_held(ls) is not None, 60)
 check(held, "the worker's and the wallet scan's tip reads are held by the stub (%d tip reads)" % state["tip_reads"])
 wait_for(L, lambda ls: held_count(ls) >= 60 or p.poll() is not None, 120)
-f1 = held_count(L)
+L1 = list(L)    # the lines the count is read from
+f1 = held_count(L1)
 quit60 = gave_up(L)
 still = state["answered_held"] == 0
 print("note: slow chain server (tip reads held): %d test-timer fires at 50 ms while the program kept both open; "
@@ -234,6 +254,19 @@ for l in quit60:
 # Kills cs-loop-waits-worker.
 check(held and still and f1 >= 60,
       "a slow chain server does not hold the loop (%d timer fires while the program kept its tip reads open)" % f1)
+# Kills cs-loop-waits-worker-1s and cs-loop-held-once-3s: every fire from the first held
+# read's arrival (a hold before the second read arrives counts too) to the end of the
+# lines the count was read from.
+MISSED_MAX = 20
+all_lates = lates(L1)
+since_hold = all_lates[held_conns[0][1]:] if held_conns and f1 >= 60 else []
+missed = sum(x // 50 for x in since_hold)
+print("note: %d fires since the first held read came late_ms median %s, max %s: %d periods of 50 ms missed"
+      % (len(since_hold), sorted(since_hold)[len(since_hold) // 2] if since_hold else "-",
+         max(since_hold) if since_hold else "-", missed))
+check(len(since_hold) >= 60 and missed <= MISSED_MAX,
+      "the loop keeps its timer's pace while the tip reads are held (%d periods of 50 ms missed, at most %d)"
+      % (missed, MISSED_MAX))
 # SIGTERM with those reads still open and unanswered: the stop does not wait for them.
 alive = p.poll() is None
 open_at_stop = fires_while_held(L) is not None
@@ -250,8 +283,15 @@ if rc is None:
     p.kill()
     p.wait(15)
 wait_for(L, lambda ls: state["held"] == 0, 10)    # the held handlers done before the end
-print("note: SIGTERM took %.1f s with the tip reads held" % stop_s)
-check(alive and open_at_stop and rc == 0 and unanswered and stop_s < 2.0,
-      "SIGTERM stops it in %.1f s with a chain request in progress, before its answer (exit %s)" % (stop_s, rc))
+# The stop's time is the program's own, from the signal to its "stopped" line
+# (since_signal_ms, test build): the process's exit after it (a sanitizer's exit
+# work) is not the stop, and the 30 s wait above only bounds a hang (re-check 1, M1).
+wait_for(L, lambda ls: any(" stopped status=" in l for l in ls), 5)
+since = [int(m.group(1)) for m in (re.search(r" stopped status=\d+ since_signal_ms=(\d+)", l) for l in list(L)) if m]
+stop_ms = since[-1] if since else None
+print("note: SIGTERM: stopped %s ms after the signal by the program's clock, exited after %.1f s, the tip reads held"
+      % (stop_ms, stop_s))
+check(alive and open_at_stop and rc == 0 and unanswered and stop_ms is not None and stop_ms < 2000,
+      "SIGTERM stops it in %s ms with a chain request in progress, before its answer (exit %s)" % (stop_ms, rc))
 print("RESULT %s failures=%d" % ("PASS" if not fails else "FAIL", len(fails)))
 sys.exit(1 if fails else 0)

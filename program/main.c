@@ -61,10 +61,25 @@ static int stop_pipe[2] = {-1, -1};
 
 /* The self-pipe: the one loop sees a stop as a readable descriptor
  * (contract-v2.md section 4), so it needs no fixed wake-up. */
+#ifdef GZP_TEST_BUILD
+/* The monotonic ms of the first stop signal (0: none), logged with the
+ * "stopped" line as since_signal_ms: program_chain_stub bounds the stop by
+ * the program's own clock, not by the process's exit (a sanitizer's exit
+ * work is not the stop). clock_gettime is async-signal-safe. */
+static volatile uint64_t test_signal_ms;
+#endif
+
 static void on_signal(int sig)
 {
     int saved = errno;
     (void)sig;
+#ifdef GZP_TEST_BUILD
+    if (!stop_flag) {
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        test_signal_ms = (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+    }
+#endif
     stop_flag = 1;
     if (stop_pipe[1] >= 0 && write(stop_pipe[1], "x", 1) < 0) {
         /* full or closed: the flag is enough */
@@ -1452,6 +1467,12 @@ out:
     if (rc == GZP_EXIT_STORAGE)
         fprintf(stderr, "gazpacho: a write to the journal failed and could not be undone; not restarted. "
                         "Check the disk, then remove %s/storage.failed\n", opt.data_dir);
+#ifdef GZP_TEST_BUILD
+    if (test_signal_ms) {
+        gzp_log("stopped status=%d since_signal_ms=%llu", rc, (unsigned long long)(gzp_mono_ms() - test_signal_ms));
+        return rc;
+    }
+#endif
     gzp_log("stopped status=%d", rc);
     return rc;
 }

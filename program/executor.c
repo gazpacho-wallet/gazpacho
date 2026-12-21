@@ -1984,8 +1984,14 @@ static int turn_inner(gzp_exec_t *ex, struct pollfd *fds, size_t cap, uint64_t u
             /* The incarnation that set it is in its id: an old incarnation's
              * timer firing after a restart shows as such. */
             uint64_t id = ex->timers[best].id;
+            /* late_ms: how far past its due time this turn fires it, on the
+             * loop's own clock (program_chain_stub: a loop held in a turn
+             * fires its next due timer that much late, however loaded the
+             * runner that counts the fires) */
+            uint64_t late = now - ex->timers[best].due_ms;
             ex->timers[best].used = 0;
-            gzp_log("test-timer fired incarnation=%llu", (unsigned long long)(id & 0xffffu));
+            gzp_log("test-timer fired incarnation=%llu late_ms=%llu", (unsigned long long)(id & 0xffffu),
+                    (unsigned long long)late);
             timer_set(ex, id, (uint64_t)ex->opt->test_timer_ms);
             continue;
         }

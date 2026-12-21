@@ -5,3 +5,9 @@
 # tentative owner decisions (2026-12-07); to be compared with the owner's final answers.
 # tests: ^program_chain_stub$
 cs-loop-waits-worker	ports/chain/chainw.c	  int got = 0;\n  pthread_mutex_lock(&w->mu);\n  if (w->ev_count > 0) {	  int got = 0;\n  pthread_mutex_lock(&w->mu);\n  for (uint64_t p0 = w->passes; !w->stop && w->passes == p0;) {\n    pthread_mutex_unlock(&w->mu);\n    nanosleep(&(struct timespec){0, 1000000L}, NULL);\n    pthread_mutex_lock(&w->mu);\n  }\n  if (w->ev_count > 0) {
+# The same wait, capped at 1 s per gz_chainw_take (re-check 1 of #362, H1): the loop is held up to 1 s by the
+# network on every turn, and the 60 fires still come inside the hang guard; the timer's lateness kills it.
+cs-loop-waits-worker-1s	ports/chain/chainw.c	  int got = 0;\n  pthread_mutex_lock(&w->mu);\n  if (w->ev_count > 0) {	  int got = 0;\n  pthread_mutex_lock(&w->mu);\n  for (uint64_t p0 = w->passes, n = 0; !w->stop && w->passes == p0 && n < 1000; n++) {\n    pthread_mutex_unlock(&w->mu);\n    nanosleep(&(struct timespec){0, 1000000L}, NULL);\n    pthread_mutex_lock(&w->mu);\n  }\n  if (w->ev_count > 0) {
+# The loop held once, for up to 3 s, while the worker's request is in progress (as the old 3 s slow server
+# held a loop that read the tip itself): the missed periods kill it.
+cs-loop-held-once-3s	ports/chain/chainw.c	  int got = 0;\n  pthread_mutex_lock(&w->mu);\n  if (w->ev_count > 0) {	  int got = 0;\n  pthread_mutex_lock(&w->mu);\n  static int held_once;\n  uint64_t n = 0;\n  for (uint64_t p0 = w->passes; !held_once && !w->stop && w->passes == p0 && n < 3000; n++) {\n    pthread_mutex_unlock(&w->mu);\n    nanosleep(&(struct timespec){0, 1000000L}, NULL);\n    pthread_mutex_lock(&w->mu);\n  }\n  if (n >= 3000) held_once = 1;\n  if (w->ev_count > 0) {
