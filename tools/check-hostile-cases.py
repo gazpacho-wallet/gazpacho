@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """The threat-coverage check of the hostile suite (the hostile-first rule, docs/TESTING.md;
-THREAT-MODEL-2 5.1 rule 7 and 5.5). Cheap: it reads three files and builds nothing,
-so it runs on every PR (ctest hostile_cases_listed).
+THREAT-MODEL-2 5.1 rule 7 and 5.5). Cheap: it reads the documents, the CMake files, the
+workflows and the build's ctest files, and builds nothing, so it runs on every PR (ctest
+hostile_cases_listed).
 
     check-hostile-cases.py [ROOT] [--build DIR]
                                          check the tree at ROOT (default: this one) and,
                                          with --build, the tests as CMake registered them
     check-hostile-cases.py --selftest [--build DIR]
-                                         the check, then the same tree (and build) with
-                                         one fault at a time, each of which must be refused
+                                         the check, then the same tree (and build, and
+                                         ran-marker) with one fault at a time, each of
+                                         which must be refused
 
 Checked:
   1. every case HH-n of THREAT-MODEL-2 5.2 has exactly one row in the test map (5.5),
@@ -24,10 +26,23 @@ Checked:
      line; LABELS exactly "hostile;expected-red" (so -LE slow cannot drop it); and no
      WILL_FAIL, DISABLED, SKIP_REGULAR_EXPRESSION, SKIP_RETURN_CODE or
      FAIL_REGULAR_EXPRESSION, by set_tests_properties or set_property(TEST ...), by
-     name or through a variable that can name it. With --build DIR the same is checked
-     on the properties CMake wrote into DIR's CTestTestfile.cmake, the ones ctest obeys,
-     and no other property is allowed beyond TIMEOUT; this check's own ctest must pass
-     --build and carry no such property either;
+     name or through a variable that can name it; FIXTURES_SETUP exactly "<ctest>_ran",
+     which this check's own ctest requires (FIXTURES_REQUIRED), so ctest always runs the
+     red case first; and its registration exactly its RED_COMMANDS form (its own script,
+     the test build, this source tree, its work folder: no echo, no other binary or root).
+     With --build DIR the same is checked on what CMake wrote into DIR's
+     CTestTestfile.cmake, the file ctest obeys: no other property beyond TIMEOUT, the
+     command token for token with this tree, this build and the configured Python, no
+     command there but add_test, set_tests_properties and subdirs; this check's own ctest
+     must pass --build on DIR itself and carry no silencing property either;
+  3a. no ignore list (re-check 2, R2-M1, M-R4): no CTestCustom file in the sources or
+     the build, no CMake file naming CTEST_CUSTOM_, CTestCustom or TEST_INCLUDE_FILES, and
+     no workflow ctest run excluding fixtures (-FA, -FS, -FC) or, by a literal -E, a red
+     ctest or this check;
+  3b. with --build, each red case's ran-marker WORK/ran (WORK: its command's work folder)
+     is exactly what its script's ran_record(exe, src) gives now (the tree, the binary's
+     hash, the oracle's digest, the EXPECTED-RED verdict); it is deleted once read, so
+     each check needs a run of the case of its own;
   4. every line of expected-red.txt is a red row of the map;
   5. every row names its earliest milestone;
   6. the gap table (5.4): each row's Before is existing, partial or missing and its
@@ -65,6 +80,33 @@ RED_LABELS = "hostile;expected-red"
 # Ctests outside the suite that a green or partial row may name, per case (unit tests of a case's engine half).
 OUTSIDE = {"HH-16": ("test_payment_extpay", "test_payment_forward")}
 NEVER = ("ci_changes", "hostile_cases_listed")
+OWN = "hostile_cases_listed"
+# The one command each red ctest may run (re-check 2, R2-M1 and M-R4), keyed by ctest: its script, which must
+# write WORK/ran with ran_record(exe, src) before its EXPECTED-RED line, the binary it is given and its work
+# folder. In the CMake source it is RED_SRC_FORM, token for token; in the build, the same with CMake's values
+# (build_errors). So a swapped binary, source root or script, or an echo of the EXPECTED-RED line, is refused.
+RED_COMMANDS = {"hostile_hh12_withheld_fulfil": ("tests/hostile/hh_claim.py", "gazpacho-test", "hostile_hh12")}
+RED_SRC_FORM = ["${GZP_PY}", "${CMAKE_SOURCE_DIR}/%s", "case", "$<TARGET_FILE:%s>", "${CMAKE_SOURCE_DIR}",
+                "${CMAKE_CURRENT_BINARY_DIR}/%s"]
+OWN_SRC_FORM = ["NAME", OWN, "COMMAND", "${GZP_PY}", "${CMAKE_SOURCE_DIR}/tools/check-hostile-cases.py", "--selftest",
+                "--build", "${CMAKE_BINARY_DIR}"]
+RAN = "ran"
+
+
+def fixture(test):
+    """The fixture a red ctest sets up and this check's ctest requires: ctest then runs the red case before the
+    check in every run that selects the check (a fixture's setup is added even to -R, -E and label runs)."""
+    return test + "_ran"
+
+
+def unq(v):
+    return v[1:-1] if len(v) >= 2 and v[0] == v[-1] == '"' else v
+
+
+def red_src_form(test):
+    script, exe, work = RED_COMMANDS[test]
+    return ["NAME", test, "COMMAND", RED_SRC_FORM[0], RED_SRC_FORM[1] % script, RED_SRC_FORM[2],
+            RED_SRC_FORM[3] % exe, RED_SRC_FORM[4], RED_SRC_FORM[5] % work]
 
 
 def calls(text, name):
@@ -190,51 +232,255 @@ def red_errors(c, test, kvs, where):
     labels = [v.strip('"') for k, v in kvs if k == "LABELS"]
     if labels != [RED_LABELS]:
         errs.append('%s: ctest %s has LABELS %s (%s), want exactly "%s"' % (c, test, labels, where, RED_LABELS))
+    setup = [unq(v) for k, v in kvs if k == "FIXTURES_SETUP"]
+    if setup != [fixture(test)]:
+        errs.append("%s: ctest %s has FIXTURES_SETUP %s (%s), want exactly %s, which %s requires, so the case runs "
+                    "before the check reads its ran-marker" % (c, test, setup, where, fixture(test), OWN))
     return errs
 
 
+def own_requires(kvs, red):
+    """The fixtures of red ctests that this check's ctest does not require (empty: all required)."""
+    req = set()
+    for k, v in kvs:
+        if k == "FIXTURES_REQUIRED":
+            req |= set(unq(v).split(";"))
+    return sorted(fixture(t) for t in red.values() if fixture(t) not in req)
+
+
 def build_tests(build):
-    """{ctest name: (the add_test line, [(property, value)])} from every CTestTestfile.cmake under build."""
-    out = {}
+    """{ctest name: [[the add_test tokens, unquoted], [(property, value)], the CTestTestfile.cmake's folder
+    relative to build]} from every CTestTestfile.cmake under build; and the errors of a CTestTestfile.cmake
+    holding anything but add_test, set_tests_properties and subdirs (an include() is TEST_INCLUDE_FILES: a
+    script ctest runs that can change any test)."""
+    out, errs = {}, []
     for d, _s, files in os.walk(build):
         if "CTestTestfile.cmake" not in files:
             continue
+        rel = os.path.relpath(d, build)
         text = open(os.path.join(d, "CTestTestfile.cmake"), encoding="utf-8").read()
+        body = re.sub(r"#[^\n]*", "", text)
+        for m in re.finditer(r"^\s*([A-Za-z_]\w*)\s*\(", body, re.M):
+            if m.group(1) not in ("add_test", "set_tests_properties", "subdirs"):
+                errs.append("--build: %s/CTestTestfile.cmake runs %s(): ctest would run it before the tests, so it "
+                            "could change a red case" % (rel, m.group(1)))
         for _at, toks in calls(text, "add_test"):
             if toks:
-                out.setdefault(toks[0], [None, []])[0] = " ".join(toks[1:])
+                e = out.setdefault(re.sub(r"^\[=*\[|\]=*\]$", "", toks[0]), [None, [], rel])
+                e[0], e[2] = [unq(x) for x in toks[1:]], rel
         for _at, toks in calls(text, "set_tests_properties"):
             if "PROPERTIES" in toks:
                 k = toks.index("PROPERTIES")
                 kv = toks[k + 1:]
                 for n in toks[:k]:
-                    out.setdefault(n, [None, []])[1].extend((kv[i], kv[i + 1] if i + 1 < len(kv) else "")
-                                                         for i in range(0, len(kv), 2))
+                    out.setdefault(re.sub(r"^\[=*\[|\]=*\]$", "", n), [None, [], rel])[1].extend(
+                        (kv[i], kv[i + 1] if i + 1 < len(kv) else "") for i in range(0, len(kv), 2))
+    return out, errs
+
+
+def cache(build):
+    """{name: value} of the build's CMakeCache.txt."""
+    out = {}
+    try:
+        for line in open(os.path.join(build, "CMakeCache.txt"), encoding="utf-8"):
+            m = re.match(r"([A-Za-z_][\w-]*):[A-Z]+=(.*)$", line.rstrip("\n"))
+            if m:
+                out[m.group(1)] = m.group(2)
+    except OSError:
+        pass
     return out
 
 
-def build_errors(build, red):
+def custom_files(build):
+    """The CTestCustom files under build (ctest reads CTestCustom.cmake and CTestCustom.ctest, whose
+    CTEST_CUSTOM_TESTS_IGNORE drops a test from every run, -N included)."""
+    out = []
+    for d, _s, files in os.walk(build):
+        out += [os.path.relpath(os.path.join(d, f), build) for f in files if f.lower().startswith("ctestcustom")]
+    return sorted(out)
+
+
+def red_build_command(build, c, test, bt, root):
+    """(the errors of the red ctest's command in the build, (exe, src, work) or None)."""
+    cc = cache(build)
+    home, built = cc.get("CMAKE_HOME_DIRECTORY", ""), cc.get("CMAKE_CACHEFILE_DIR", "")
+    py = cc.get("_Python3_EXECUTABLE") or cc.get("Python3_EXECUTABLE", "")
+    if not home or not built or not py:
+        return ["%s: --build %s: no CMakeCache.txt with the source, build and Python paths" % (c, build)], None
+    if os.path.realpath(home) != os.path.realpath(root):
+        return ["%s: --build %s was configured from %s, not from this tree %s" % (c, build, home, root)], None
+    script, exe_name, work_name = RED_COMMANDS[test]
+    cmd, _kvs, rel = bt[test]
+    d = os.path.normpath(os.path.join(built, rel))
+    want = [py, "-I", os.path.join(home, script), "case", os.path.join(d, exe_name), home, os.path.join(d, work_name)]
+    if [os.path.normpath(x) for x in cmd] != [os.path.normpath(x) for x in want]:
+        return ["%s: ctest %s runs %s in the build, want exactly %s: a red case runs its own script on this tree "
+                "with the test build, nothing else" % (c, test, " ".join(cmd), " ".join(want))], None
+    return [], (want[4], want[5], want[6])
+
+
+def build_errors(build, red, root=ROOT):
     """The errors of the build's registrations: every red ctest as rule 3 says, with no property beyond
-    LABELS, PASS_REGULAR_EXPRESSION and TIMEOUT; this check's own ctest passing --build and never silenced."""
-    errs, bt = [], build_tests(build)
+    LABELS, PASS_REGULAR_EXPRESSION, TIMEOUT and its FIXTURES_SETUP, and its exact command; no CTestCustom
+    file; this check's own ctest passing --build on this build, requiring every red fixture, never silenced."""
+    bt, errs = build_tests(build)
     if not any(v[0] is not None for v in bt.values()):
         return ["--build %s: no CTestTestfile.cmake with tests" % build]
+    for f in custom_files(build):
+        errs.append("--build: %s exists: ctest reads it, and its CTEST_CUSTOM_TESTS_IGNORE drops a test from every "
+                    "run, so no CTestCustom file is allowed in the build" % f)
     for c, test in red.items():
         if bt.get(test, [None])[0] is None:
             errs.append("%s: ctest %s is not registered in the build" % (c, test))
             continue
-        cmd, kvs = bt[test]
+        _cmd, kvs, _rel = bt[test]
         kvs = [(k, v) for k, v in kvs if k != "_BACKTRACE_TRIPLES"]
         errs += red_errors(c, test, kvs, "the build")
-        other = sorted({k for k, _v in kvs} - {"LABELS", "PASS_REGULAR_EXPRESSION", "TIMEOUT"} - set(SILENCERS))
+        other = sorted({k for k, _v in kvs} - {"LABELS", "PASS_REGULAR_EXPRESSION", "TIMEOUT", "FIXTURES_SETUP"}
+                       - set(SILENCERS))
         if other:
             errs.append("%s: ctest %s carries %s in the build: a red case takes no other property"
                         % (c, test, ", ".join(other)))
-        if "tests/hostile/" not in cmd.replace("\\", "/"):
-            errs.append("%s: ctest %s does not run a script of tests/hostile/ in the build" % (c, test))
-    own = bt.get("hostile_cases_listed")
-    if own is None or own[0] is None or "--build" not in own[0] or {k for k, _v in own[1]} & set(SILENCERS):
-        errs.append("hostile_cases_listed: not registered with --build, or silenced, in the build")
+        if test not in RED_COMMANDS:
+            errs.append("%s: ctest %s has no entry in RED_COMMANDS (tools/check-hostile-cases.py)" % (c, test))
+            continue
+        errs += red_build_command(build, c, test, bt, root)[0]
+    own = bt.get(OWN)
+    cc = cache(build)
+    if own is None or own[0] is None:
+        errs.append("%s: not registered in the build" % OWN)
+    else:
+        want = [cc.get("_Python3_EXECUTABLE") or cc.get("Python3_EXECUTABLE", ""), "-I",
+                os.path.join(cc.get("CMAKE_HOME_DIRECTORY", ""), "tools", "check-hostile-cases.py"), "--selftest",
+                "--build", cc.get("CMAKE_CACHEFILE_DIR", "")]
+        if [os.path.normpath(x) for x in own[0]] != [os.path.normpath(x) for x in want]:
+            errs.append("%s: runs %s in the build, want exactly %s (--build on this build)"
+                        % (OWN, " ".join(own[0]), " ".join(want)))
+        if {k for k, _v in own[1]} & set(SILENCERS):
+            errs.append("%s: silenced in the build" % OWN)
+        miss = own_requires(own[1], red)
+        if miss:
+            errs.append("%s: does not require the fixture %s in the build, so ctest can run it without the red "
+                        "case" % (OWN, ", ".join(miss)))
+    return errs
+
+
+def load_script(root, script):
+    import importlib.util
+    path = os.path.join(root, script)
+    spec = importlib.util.spec_from_file_location("red_%x" % abs(hash(path)), path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def ran_check(mod, c, exe, src, work, consume):
+    """The errors of a red case's ran-marker WORK/ran against what its script's ran_record(exe, src) gives now;
+    the marker is deleted when consume is set, so each check needs a run of the case of its own."""
+    path = os.path.join(work, RAN)
+    if not os.path.isfile(path):
+        return ["%s: no ran-marker %s: the red case did not run its oracle before this check (it was not run, was "
+                "ignored, or ran something else)" % (c, path)]
+    got = open(path, encoding="utf-8").read()
+    if consume:
+        os.remove(path)
+    want = mod.ran_record(exe, src)
+    if got != want:
+        diff = [x for x in got.splitlines() if x not in want.splitlines()]
+        return ["%s: the ran-marker %s is not what the case gives on this tree and binary now (%s)"
+                % (c, path, "; ".join(diff)[:200] or "lines missing")]
+    if "\nverdict EXPECTED-RED %s: " % c not in got:
+        return ["%s: the ran-marker %s records no EXPECTED-RED verdict" % (c, path)]
+    return []
+
+
+def ran_errors(build, red, root=ROOT, consume=True):
+    """Each red ctest's ran-marker, read from the work folder its build command names."""
+    errs = []
+    bt, _e = build_tests(build)
+    for c, test in red.items():
+        if test not in RED_COMMANDS or bt.get(test, [None])[0] is None:
+            continue
+        e, args = red_build_command(build, c, test, bt, root)
+        if e:
+            continue                         # build_errors names it
+        errs += ran_check(load_script(root, RED_COMMANDS[test][0]), c, args[0], args[1], args[2], consume)
+    return errs
+
+
+WORKFLOWS = (".github",)
+
+
+def source_ignore_errors(root, red):
+    """Ignore and skip routes outside the test properties (re-check 2, M-R4): a CTestCustom file, a
+    CTEST_CUSTOM_ setting or TEST_INCLUDE_FILES anywhere in the source tree's CMake files; in the workflows,
+    a ctest run that excludes fixtures (-FA, -FS, -FC) or excludes a red ctest or this check by -E."""
+    errs = []
+    for d, sub, files in os.walk(root):
+        if skipped(root, d):
+            sub[:] = []
+            continue
+        rel = os.path.relpath(d, root)
+        for f in files:
+            p = os.path.normpath(os.path.join(rel, f))
+            if f.lower().startswith("ctestcustom"):
+                errs.append("%s: a CTestCustom file in the sources (its ignore lists drop tests)" % p)
+                continue
+            if f == "CMakeLists.txt" or f.endswith((".cmake", ".cmake.in", ".ctest")):
+                text = open(os.path.join(d, f), encoding="utf-8", errors="replace").read()
+                text = re.sub(r"(?m)^\s*#.*$", "", text)       # whole-line comments only
+                for w in ("CTEST_CUSTOM_", "CTestCustom", "TEST_INCLUDE_FILE"):
+                    if w.lower() in text.lower():
+                        errs.append("%s: names %s, which can drop or change a red ctest outside its properties"
+                                    % (p, w))
+            if p.split(os.sep)[0] in WORKFLOWS and f.endswith((".yml", ".yaml", ".sh")):
+                text = open(os.path.join(d, f), encoding="utf-8", errors="replace").read()
+                text = re.sub(r"\\\n\s*", " ", text)        # a command continued over lines is one line
+                for n, line in enumerate(text.splitlines(), 1):
+                    if not re.search(r"\bctest\b", line):
+                        continue
+                    if re.search(r"(?<![\w-])(-FA|-FS|-FC|--fixture-exclude-\w+)\b", line):
+                        errs.append("%s:%d: a ctest run that excludes fixtures, so a red case's check could run "
+                                    "without it" % (p, n))
+                    for m in re.finditer(r"(?<![\w-])(?:-E|--exclude-regex)[ =](['\"]?)([^'\"\s]+)\1", line):
+                        pat = m.group(2)
+                        if "$" in pat.replace("$'", "").rstrip("$"):
+                            continue         # a variable: the dispatcher's own input, not a gate
+                        try:
+                            rx = re.compile(pat)
+                        except re.error:
+                            continue
+                        hit = [t for t in list(red.values()) + [OWN] if rx.search(t)]
+                        if hit:
+                            errs.append("%s:%d: ctest -E %s excludes %s" % (p, n, pat, ", ".join(hit)))
+    return errs
+
+
+def source_command_errors(root, red, props, wild):
+    """Each red ctest's registration in the sources, token for token (RED_SRC_FORM), and this check's own."""
+    errs, regs = [], {}
+    for d, _sub, files in os.walk(root):
+        if skipped(root, d) or "CMakeLists.txt" not in files:
+            continue
+        text = open(os.path.join(d, "CMakeLists.txt"), encoding="utf-8").read()
+        for _at, toks in calls(text, "add_test"):
+            if len(toks) >= 2 and toks[0] == "NAME":
+                regs.setdefault(toks[1], []).append(toks)
+    for c, test in red.items():
+        if test not in RED_COMMANDS:
+            errs.append("%s: ctest %s has no entry in RED_COMMANDS (tools/check-hostile-cases.py)" % (c, test))
+            continue
+        got = regs.get(test, [])
+        if len(got) != 1 or got[0] != red_src_form(test):
+            errs.append("%s: ctest %s is registered as %s, want exactly add_test(%s)"
+                        % (c, test, [" ".join(g) for g in got] or "nothing", " ".join(red_src_form(test))))
+    own = regs.get(OWN, [])
+    if len(own) != 1 or own[0] != OWN_SRC_FORM:
+        errs.append("%s: its registration must be exactly add_test(%s)" % (OWN, " ".join(OWN_SRC_FORM)))
+    miss = own_requires(props_of(OWN, props, wild), red)
+    if miss:
+        errs.append("%s: does not require the fixture %s, so ctest can run it without the red case"
+                    % (OWN, ", ".join(miss)))
     return errs
 
 
@@ -279,7 +525,7 @@ def gap_table(tm, defined):
     return errs
 
 
-def check(root, build=None):
+def check(root, build=None, consume=True):
     errs = []
     tm = open(os.path.join(root, TM), encoding="utf-8").read()
     s52 = section(tm, "### 5.2 ", "### 5.3 ")
@@ -336,22 +582,23 @@ def check(root, build=None):
                 errs.append("%s: red, but not listed in expected-red.txt with its ctest" % c)
             else:
                 errs += red_errors(c, red[c], props_of(red[c], props, wild), "the CMake files")
-                if "tests/hostile/" not in tests.get(red[c], "")[:600]:
-                    errs.append("%s: ctest %s does not run a script of tests/hostile/" % (c, red[c]))
     for c in red:
         if rows.get(c, ("",))[0] != "red":
             errs.append("%s: listed in expected-red.txt but its map row is not red" % c)
-    own = tests.get("hostile_cases_listed", "")
-    if not re.match(r"add_test\(NAME hostile_cases_listed\s+COMMAND [^)]*--selftest --build ", own):
-        errs.append("hostile_cases_listed: its registration must run --selftest --build")
-    elif {k for k, _v in props_of("hostile_cases_listed", props, wild)} & set(SILENCERS):
-        errs.append("hostile_cases_listed: silenced")
+    red = {c: t for c, t in red.items() if rows.get(c, ("",))[0] == "red"}
+    errs += source_command_errors(root, red, props, wild)
+    errs += source_ignore_errors(root, red)
+    if {k for k, _v in props_of(OWN, props, wild)} & set(SILENCERS):
+        errs.append("%s: silenced" % OWN)
     if build:
-        errs += build_errors(build, red)
+        errs += build_errors(build, red, root)
+        if consume:
+            errs += ran_errors(build, red, root)
     return errs, len(cases), sorted(c for c, r in rows.items() if r[0] == "red")
 
 
 CML = os.path.join("program", "CMakeLists.txt")
+CI = os.path.join(".github", "workflows", "ci.yml")
 RED_TEST = "hostile_hh12_withheld_fulfil"
 
 
@@ -393,9 +640,39 @@ SOURCE_FAULTS = [
     (CML, lambda t: t.replace('LABELS "hostile;expected-red"', 'LABELS "hostile;expected-red;slow"'),
      "a red case labelled slow (out of -LE slow runs)", "LABELS"),
     (CML, lambda t: t.replace("tests/hostile/hh_claim.py case", "tools/echo-red.py case"),
-     "a red case that no longer runs its probing script", "tests/hostile/"),
+     "a red case that no longer runs its probing script", "registered as"),
     (CML, lambda t: t.replace("check-hostile-cases.py --selftest --build ", "check-hostile-cases.py --selftest "),
-     "this check registered without --build", "--build"),
+     "this check registered without --build", "registration must be exactly"),
+    # Re-check 2 (R2-M1, M-R4): the command and ignore-list routes, each as the reviewers wrote it.
+    (CML, lambda t: t.replace("COMMAND ${GZP_PY} ${CMAKE_SOURCE_DIR}/tests/hostile/hh_claim.py case",
+                              'COMMAND ${CMAKE_COMMAND} -E echo "EXPECTED-RED HH-12: " '
+                              "${CMAKE_SOURCE_DIR}/tests/hostile/hh_claim.py case"),
+     "the red ctest's command an echo of its EXPECTED-RED line", "registered as"),
+    (CML, lambda t: t.replace("hh_claim.py case $<TARGET_FILE:gazpacho-test>", "hh_claim.py case $<TARGET_FILE:gazpacho>"),
+     "the red ctest given the release gazpacho instead of gazpacho-test", "registered as"),
+    (CML, lambda t: t.replace("${CMAKE_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR}/hostile_hh12",
+                              "${CMAKE_SOURCE_DIR}/docs ${CMAKE_CURRENT_BINARY_DIR}/hostile_hh12"),
+     "the red ctest given docs/ as its source root", "registered as"),
+    (CML, append('file(WRITE ${CMAKE_BINARY_DIR}/CTestCustom.cmake "set(CTEST_CUSTOM_TESTS_IGNORE %s)")' % RED_TEST),
+     "a CTestCustom ignore list written by CMake", "CTEST_CUSTOM_"),
+    (CML, append("configure_file(ctest_custom.in ${CMAKE_BINARY_DIR}/CTestCustom.ctest)"),
+     "a CTestCustom file configured into the build", "CTestCustom"),
+    (os.path.join("program", "CTestCustom.cmake.in"), lambda t: t + "set(CTEST_CUSTOM_TESTS_IGNORE %s)\n" % RED_TEST,
+     "a CTestCustom file in the sources", "CTestCustom file in the sources"),
+    (CML, append("set_property(DIRECTORY PROPERTY TEST_INCLUDE_FILES ${CMAKE_CURRENT_SOURCE_DIR}/x.cmake)"),
+     "a TEST_INCLUDE_FILES script (it can change any test)", "TEST_INCLUDE_FILE"),
+    (CML, lambda t: t.replace("\n                       FIXTURES_SETUP %s_ran)" % RED_TEST, ")"),
+     "the red ctest no longer a fixture of this check", "FIXTURES_SETUP"),
+    (CML, lambda t: t.replace("\n                       FIXTURES_REQUIRED %s_ran)" % RED_TEST, ")"),
+     "this check no longer requiring the red ctest", "does not require"),
+    (CML, lambda t: t.replace("--selftest --build ${CMAKE_BINARY_DIR})", "--selftest --build ${CMAKE_BINARY_DIR}/clean)"),
+     "this check pointed at another build folder", "registration must be exactly"),
+    (CI, lambda t: t.replace("-R \"$TESTS\" -E '^valgrind_' --no-tests=error",
+                             "-R \"$TESTS\" -E '^(valgrind_|hostile_hh12)' --no-tests=error", 1),
+     "CI's targeted ctest excluding the red case by -E", "excludes " + RED_TEST),
+    (CI, lambda t: t.replace("-R \"$TESTS\" -E '^valgrind_' --no-tests=error",
+                             "-R \"$TESTS\" -E '^valgrind_' -FS 'hostile_.*' --no-tests=error", 1),
+     "CI's targeted ctest excluding fixture setups (-FS)", "excludes fixtures"),
     (TM, lambda t: re.sub(r"^(\| GP-11 \|.*?)HH-12o", r"\1HH-12z", t, count=1, flags=re.M),
      "a gap row naming a case 5.2 does not define", "does not define"),
     (TM, lambda t: re.sub(r"^(\| GP-11 \|.*\| )covered( \|)$", r"\1partial\2", t, count=1, flags=re.M),
@@ -418,16 +695,48 @@ BUILD_FAULTS = [
     (btappend('set_tests_properties(%s PROPERTIES  ENVIRONMENT "GZ_X=1")' % RED_TEST),
      "another property in the build", "no other property"),
     (lambda t: re.sub(r"^add_test\(%s .*$" % RED_TEST, "", t, flags=re.M), "the red ctest not registered", "not registered"),
+    # Re-check 2 (R2-M1, M-R4), as CMake would write each route into the build.
+    (lambda t: re.sub(r'^(add_test\(%s .*)/gazpacho-test" ' % RED_TEST, r'\1/gazpacho" ', t, flags=re.M),
+     "the release gazpacho in the red ctest's command", "want exactly"),
+    (lambda t: re.sub(r'^(add_test\(%s .*)" ("[^"]*/hostile_hh12"\))$' % RED_TEST, r'\1/docs" \2', t, flags=re.M),
+     "docs/ as the red ctest's source root", "want exactly"),
+    (lambda t: re.sub(r'^add_test\(%s "[^"]*" "-I" ("[^"]*hh_claim.py")' % RED_TEST,
+                      r'add_test(%s "cmake" "-E" "echo" "EXPECTED-RED HH-12: " \1' % RED_TEST, t, flags=re.M),
+     "an echo of the EXPECTED-RED line as the red ctest's command", "want exactly"),
+    (lambda t: re.sub(r'^add_test\(%s "[^"]*"' % RED_TEST, 'add_test(%s "python3.12"' % RED_TEST, t,
+                      flags=re.M), "another interpreter for the red ctest", "want exactly"),
+    (lambda t: t, "a CTestCustom.cmake ignore list in the build", "CTestCustom",
+     {"CTestCustom.cmake": "set(CTEST_CUSTOM_TESTS_IGNORE %s)\n" % RED_TEST}),
+    (lambda t: t, "a CTestCustom.ctest ignore list in a build subfolder", "CTestCustom",
+     {os.path.join("program", "CTestCustom.ctest"): "set(CTEST_CUSTOM_TESTS_IGNORE %s)\n" % RED_TEST}),
+    (btappend('include("hh12_override.cmake")'), "an include() in the build (TEST_INCLUDE_FILES)", "include()"),
+    (lambda t: re.sub(r' FIXTURES_SETUP "%s_ran"' % RED_TEST, "", t), "the red ctest's fixture dropped in the build",
+     "FIXTURES_SETUP"),
+    (lambda t: re.sub(r' FIXTURES_REQUIRED "%s_ran"' % RED_TEST, "", t),
+     "this check no longer requiring the red ctest in the build", "does not require"),
+    (lambda t: re.sub(r'("--selftest" "--build" "[^"]*)"\)', r'\1/clean")', t), "this check reading another build folder",
+     "want exactly"),
 ]
 
 
 def selftest(build=None):
+    saved = {}
+    if build:                                # the red cases' ran-markers, read before the check deletes them
+        bt, _e = build_tests(build)
+        for test in RED_COMMANDS:
+            if bt.get(test, [None])[0] is not None:
+                e, args = red_build_command(build, "", test, bt, ROOT)
+                p = os.path.join(args[2], RAN) if not e else ""
+                if p and os.path.isfile(p):
+                    saved[test] = (args, open(p, encoding="utf-8").read())
     errs, n, reds = check(ROOT, build)
     ok = not errs
     print(("ok   " if ok else "FAIL ") + "this tree%s: %d cases, expected red: %s, %s"
           % (" and build" if build else "", n, ", ".join(reds) or "none", errs or "no fault"))
     files = [TM, RED] + [os.path.relpath(os.path.join(d, "CMakeLists.txt"), ROOT)
-                         for d, _s, fs in os.walk(ROOT) if "CMakeLists.txt" in fs and not skipped(ROOT, d)]
+                         for d, _s, fs in os.walk(ROOT) if "CMakeLists.txt" in fs and not skipped(ROOT, d)] + \
+        [os.path.relpath(os.path.join(d, f), ROOT) for top in WORKFLOWS for d, _s, fs in os.walk(os.path.join(ROOT, top))
+         for f in fs if f.endswith((".yml", ".yaml", ".sh"))]
     for rel, edit, what, phrase in SOURCE_FAULTS:
         with tempfile.TemporaryDirectory() as tmp:
             for p in files:
@@ -435,7 +744,7 @@ def selftest(build=None):
                 shutil.copy(os.path.join(ROOT, p), os.path.join(tmp, p))
             clean = not check(tmp)[0]
             path = os.path.join(tmp, rel)
-            before = open(path, encoding="utf-8").read()
+            before = open(path, encoding="utf-8").read() if os.path.exists(path) else ""
             after = edit(before)
             changed = after != before
             open(path, "w", encoding="utf-8").write(after)
@@ -449,28 +758,77 @@ def selftest(build=None):
                for d, _s, fs in os.walk(build) if "CTestTestfile.cmake" in fs]
         home = [p for p in cts if ("add_test(%s " % RED_TEST) in open(os.path.join(build, p), encoding="utf-8").read()]
         red = dict((c, t) for c, t in [(x, RED_TEST) for x in reds])
-        for edit, what, phrase in BUILD_FAULTS:
+        for fault in BUILD_FAULTS:
+            edit, what, phrase = fault[:3]
+            extra = fault[3] if len(fault) > 3 else {}
             with tempfile.TemporaryDirectory() as tmp:
-                for p in cts:
+                for p in cts + ["CMakeCache.txt"]:
                     os.makedirs(os.path.dirname(os.path.join(tmp, p)), exist_ok=True)
                     shutil.copy(os.path.join(build, p), os.path.join(tmp, p))
                 clean = not build_errors(tmp, red)
-                changed = False
+                changed = bool(extra)
                 for p in home:
                     path = os.path.join(tmp, p)
                     before = open(path, encoding="utf-8").read()
                     after = edit(before)
                     changed = changed or after != before
                     open(path, "w", encoding="utf-8").write(after)
+                for p, text in extra.items():
+                    open(os.path.join(tmp, p), "w", encoding="utf-8").write(text)
                 e = build_errors(tmp, red)
                 good = clean and changed and len(home) == 1 and any(phrase in x for x in e)
                 ok = ok and good
                 print(("ok   " if good else "FAIL ") + "refused: %s (%s)" % (what, [x for x in e if phrase in x][:1]
                                                                              or e[:1] or "not refused"))
+        ok = ran_selftest(saved, reds) and ok
     else:
-        print("note: no --build given; the build's registrations were not checked")
+        print("note: no --build given; the build's registrations and the red cases' ran-markers were not checked")
     print("PASS: hostile_cases_listed" if ok else "FAIL: hostile_cases_listed")
     return 0 if ok else 1
+
+
+def ran_selftest(saved, reds):
+    """The ran-marker check against a marker that is missing, reused, or from another tree, binary, oracle or
+    verdict: each must be refused; the marker the case wrote in this run must be accepted (once)."""
+    ok = True
+    if RED_TEST not in saved:
+        print("FAIL ran-marker faults: no ran-marker of %s to test with (run it first: ctest runs it as this "
+              "check's fixture)" % RED_TEST)
+        return False
+    (exe, src, _work), good_text = saved[RED_TEST]
+    mod = load_script(ROOT, RED_COMMANDS[RED_TEST][0])
+    c = reds[0] if reds else "HH-12"
+    lines = good_text.splitlines(True)
+
+    def swap(prefix, new):
+        return "".join(new if x.startswith(prefix) else x for x in lines)
+    faults = [
+        (None, "no ran-marker (the case was ignored or not run)", "no ran-marker"),
+        (swap("src ", "src %s\n" % os.path.join(src, "docs")), "a marker from another source tree", "is not what"),
+        (swap("exe-sha256 ", "exe-sha256 %s\n" % ("0" * 64)), "a marker from another binary", "is not what"),
+        (swap("oracle ", "oracle 11 rows sha256 %s\n" % ("0" * 64)), "a marker from another oracle", "is not what"),
+        (swap("verdict ", "verdict EXPECTED-RED %s: \n" % c), "a marker with an echoed verdict", "is not what"),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, RAN)
+        open(path, "w", encoding="utf-8").write(good_text)
+        first = ran_check(mod, c, exe, src, tmp, True)
+        again = ran_check(mod, c, exe, src, tmp, True)
+        good = first == [] and any("no ran-marker" in x for x in again)
+        ok = ok and good
+        print(("ok   " if good else "FAIL ") + "ran-marker: this run's marker accepted once, then refused as used "
+              "(%s; %s)" % (first or "accepted", again[:1]))
+        for text, what, phrase in faults:
+            if os.path.exists(path):
+                os.remove(path)
+            if text is not None:
+                open(path, "w", encoding="utf-8").write(text)
+            e = ran_check(mod, c, exe, src, tmp, True)
+            good = (text is None or text != good_text) and any(phrase in x for x in e)
+            ok = ok and good
+            print(("ok   " if good else "FAIL ") + "refused: %s (%s)" % (what, [x for x in e if phrase in x][:1]
+                                                                         or e[:1] or "not refused"))
+    return ok
 
 
 def main():

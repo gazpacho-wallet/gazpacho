@@ -204,7 +204,9 @@ class FeeMarket:
     def prepare(self, schedule, fund_from=None):
         """Split coins for the whole schedule, confirmed in blocks holding only the splits (generateblock:
         consensus limits only, so a split larger than a compressed block is still mined). fund_from: a
-        wallet of the node to pay the driver's wallet from; None: the driver mines 101 blocks to itself."""
+        wallet of the node to pay the driver's wallet from; None: the driver mines 101 blocks to itself, which
+        moves the case's heights by 101 and, at high regtest heights (the subsidy halves every 150 blocks), yields
+        little: a case passes fund_from (re-check 1, B N1)."""
         n_big, n_small, rmax = self.need(schedule)
         self.rmax = rmax
         floor = self.node.rpc("getnetworkinfo")["relayfee"] * 1e5
@@ -301,14 +303,17 @@ class FeeMarket:
         """One block (to the driver's own address) and its report."""
         h = self._rpc("generatetoaddress", 1, self.addr)[0]
         b = self._rpc("getblock", h, 2)
-        own, other, total = [], [], 0
+        own, other, total, wu = [], [], 0, 0
         for tx in b["tx"][1:]:
             total += tx["vsize"]
+            wu += tx["weight"]
             fr = round(tx["fee"] * 1e8) / tx["vsize"]
             (own if tx["txid"] in self.mine_txids else other).append((tx["txid"], fr))
-        rep = {"height": b["height"], "hash": h, "rate": rate, "vsize": total,
+        # full: less than one 65-vB transaction's weight (260 WU) left of the template, from the exact weights,
+        # not from the vsizes, which are rounded up per transaction (re-check 1, R1-N2)
+        rep = {"height": b["height"], "hash": h, "rate": rate, "vsize": total, "weight": wu,
                "own_min_rate": min((r for _t, r in own), default=None), "own": len(own),
-               "other": other, "full": total > self.capacity - SMALL_VB}
+               "other": other, "full": 4 * self.capacity - wu < 4 * SMALL_VB}
         if total > self.capacity + SMALL_VB:
             raise MarketError("block %d holds %d vB: the node's blocks are not compressed (start it with %s)"
                               % (b["height"], total, " ".join(NODE_ARGS)))
@@ -404,8 +409,8 @@ def selftest(bindir, work):
             check(where[t] not in [r["hash"] for r in step2], "the %s is not mined in any of the 4 blocks at 1 sat/vB" % what)
         for name, step, rate in (("5 sat/vB", step1, 5), ("1 sat/vB", step2, 1)):
             check(all(r["full"] for r in step),
-                  "every block of the %s step is full, less than 65 vB left (vsize %s of %d)"
-                  % (name, [r["vsize"] for r in step], fm.capacity))
+                  "every block of the %s step is full, less than 260 WU (65 vB) left (weight %s of %d)"
+                  % (name, [r["weight"] for r in step], 4 * fm.capacity))
             check(all(r["own_min_rate"] is not None and r["own_min_rate"] >= rate and
                       all(fr >= rate for _t, fr in r["other"]) for r in step),
                   "no transaction paying under %s is in any block of the step (%s)"
@@ -458,7 +463,8 @@ def main():
         fm = FeeMarket(Attached(o.datadir, o.rpcport))
         fm.prepare(o.schedule, fund_from=o.fund_from)
         for r in fm.run(o.schedule):
-            print(json.dumps({k: r[k] for k in ("height", "rate", "vsize", "own", "own_min_rate", "full")}), flush=True)
+            print(json.dumps({k: r[k] for k in ("height", "rate", "vsize", "weight", "own", "own_min_rate", "full")}),
+                  flush=True)
         return 0
     print(__doc__.split("\n\n")[0])
     print("usage: feemarket.py selftest BITCOIN_BIN_DIR WORK_DIR | feemarket.py drive --datadir D --rpcport P --schedule S")

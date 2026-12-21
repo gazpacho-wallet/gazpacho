@@ -19,7 +19,8 @@ f_j, each replacing the one below), and the market decides which rung wins.
     hh_claim.py case GAZPACHO_TEST SOURCE_DIR WORK [BITCOIN_BIN_DIR]
                                              the case
 
-No refusals (owner decision 2026-12-21, design #359, followed at its head 31367917):
+No refusals (owner decision 2026-12-21, design #359, followed at its head 53a2114c;
+its stall rule 4.2, D-norefuse-15 and 7.3 are unchanged since 31367917):
 every incoming payment that fits the channel is accepted and released, one released
 payment per channel at a time (C2); a payment below p_min that the host takes is the
 economic floor, one payment per channel and incident, disclosed; on a stalled channel
@@ -32,23 +33,35 @@ the member's loss per channel and incident is at most BOUND = 49,999, the strict
 figure the owner's decisions disclose (#359 2.4 and 2.5: A9 as stated to the owner;
 D-norefuse-14 (b)'s B_cap - 1). #359 also discloses looser figures (p_min - 1 when
 p_min floats under D-norefuse-14 (a); a protected payment lost whole in the floor's
-miss, up to 200,000); the case never asserts them. So rows 9 and 10 of the matrix
+miss: only one below 330 + 152 x L in a stretch at L, at most 141,993 in any stretch
+since 2017, payment_max_sat (200,000) only above 1,313 sat/vB); the case never
+asserts them. So rows 9 and 10 of the matrix
 fail when the steps are written, until the owner rules (row 10 depends on
 D-norefuse-14: under (b) it is failed back, under (a) it is lost).
 
 Expected red (rule 7): the case probes for each feature it needs and prints
 "EXPECTED-RED HH-12: missing ..." naming only what is missing; ctest passes it
 only on that line (PASS_REGULAR_EXPRESSION; tools/check-hostile-cases.py refuses
-any other pass, skip, fail or disable property on it). A feature is keyed on the
-behaviour the specification defines, not on a code name: its build piece of
-CLAIM-SAFETY 9.7 (CE-n, SG-n, T-n) cited in the C sources, or the acceptance test
-9.7 gives that piece (CS-n) cited in a CMake file that registers tests; F1's real
-#354 names count too. So a feature that lands under any name is found, as long as
-its PR cites its piece or its test, which ENGINEERING-CHECKLIST requires. When every
-feature is found, or when P6q is built while something is still missing, the case
-fails. The PR that brings the last piece writes the steps, removes the case from
-tests/hostile/expected-red.txt and the ctest's pass expression in the same PR (the
-hostile-first rule, docs/TESTING.md).
+any other pass, skip, fail or disable property on it, any other command, and any
+ignore list). A feature is keyed on the behaviour the specification defines, not
+on a code name: its build piece of CLAIM-SAFETY 9.7 (CE-n, SG-n, T-n) cited in the
+C sources, or the acceptance test 9.7 gives that piece (CS-n) cited in a CMake file
+that registers tests; F1's real #354 names count too. The case fails:
+  - when F1 to F4 are all found, whether or not P6q (F5) is built: the PR that
+    lands the last of them builds P6q and writes the steps;
+  - when P6q is built while anything is still missing;
+  - when it is not given the test build (the binary must carry gazpacho-test's
+    mark) or not given this source tree (SOURCE_DIR/tests/hostile/hh_claim.py
+    must be this file), so a swapped command cannot hide a feature;
+  - when its oracle (outcome() over MATRIX) does not give EXPECTED, exactly.
+Before it prints its EXPECTED-RED line it writes WORK/ran (ran_record): the tree,
+the binary and its hash, the oracle's digest and the verdict. The coverage check
+(ctest hostile_cases_listed, which requires this ctest as a fixture, so ctest runs
+the case first whenever the check runs) recomputes that record, refuses a missing
+or different one, and deletes it, so a case that was not run, or ran something
+else, fails CI. The PR that brings the last piece writes the steps, removes the
+case from tests/hostile/expected-red.txt and the ctest's pass expression in the
+same PR (the hostile-first rule, docs/TESTING.md).
 
 Features it needs (each named in expected-red.txt, each probed):
   F1 #354  window D on the host's HTLC-timeout (CE-1), the ladder (CE-4), the
@@ -62,6 +75,7 @@ Features it needs (each named in expected-red.txt, each probed):
            preimage, never sends commitment_signed nor revoke_and_ack for it,
            and force-closes at the height the case names
 """
+import hashlib
 import os
 import re
 import sys
@@ -81,7 +95,7 @@ P_MIN = 50000              # the coinless floor, factory life <= 30 days (CLAIM-
 P_MIN_NO_HISTORY = 150000  # p_min with no fee history (#359 2.5; CLAIM-SAFETY 4.6)
 UNPROTECTED_MAX = 10000    # min(1% of the channel, 10,000): U_out's cap, outgoing only under #359 2.4
 B_CAP = 50000              # #359 D-norefuse-14 (b): the line for an unlifted payment
-# The member's loss per channel and incident that the owner's decisions disclose (#359 2.4, 2.5, at 31367917;
+# The member's loss per channel and incident that the owner's decisions disclose (#359 2.4, 2.5, at 53a2114c;
 # the member's own sends U_out are 0 in this case). D-norefuse-14 is OPEN, so the case asserts the strictest of
 # them and never a looser one (THREAT-MODEL-2 D-hostile2-3, [CRITICAL]).
 DISCLOSED = {
@@ -89,7 +103,7 @@ DISCLOSED = {
     "D-norefuse-14 (a), a calm day, factory life <= 30 days: p_min - 1": P_MIN - 1,
     "D-norefuse-14 (a), 31 to 90 days: p_min - 1": 77999,
     "D-norefuse-14 (a), no fee history: p_min - 1": P_MIN_NO_HISTORY - 1,
-    "every option, the floor's miss: payment_max_sat": 200000,
+    "every option, the floor's miss: below 330 + 152 x L, at most 141,993 in any stretch since 2017": 141993,
 }
 BOUND = min(DISCLOSED.values())
 
@@ -209,6 +223,23 @@ MATRIX = [
                                       #   for all of D: under D-norefuse-14 (a) lost 100,000, above BOUND, the
                                       #   case fails; under (b) failed back (D-hostile2-3, D-norefuse-14)
 ]
+# (released, failed_back, claimed, loss, channel_loss, e_rel, loss_kind, breach) per row: no row refuses (#359)
+EXPECTED = {
+    0: (True, None, False, 2220, 2220, 2220, "economic floor", False),
+    1: (True, None, True, 0, 0, 2220, None, False),
+    2: (True, None, True, 0, 0, 5000, None, False),
+    3: (True, None, True, 0, 0, 10000, None, False),
+    4: (True, None, True, 0, 0, 10000, None, False),
+    5: (False, "stall grace", False, 0, 5000, 0, None, False),
+    6: (True, None, False, 30000, 30000, 30000, "economic floor", False),
+    7: (True, None, True, 0, 0, 0, None, False),
+    8: (True, None, True, 0, 0, 0, None, False),
+    9: (True, None, False, 50000, 50000, 0, "floor miss", True),
+    10: (True, None, False, 100000, 100000, 100000, "economic floor", True),
+}
+# (rung j, block cc + at, the member's sat) of each claimed row
+EXACT = {1: (12, 73, 660), 2: (13, 27, 2075), 3: (16, 33, 660), 4: (13, 27, 7075), 7: (16, 33, 39347),
+         8: (17, 35, 183856)}
 OWNER_PENDING = (9, 10)             # rows whose disclosed outcome loses more than BOUND
 QUIET = Fraction(1, 10)             # no stretch: the regtest floor, 0.1 sat/vB
 
@@ -271,7 +302,8 @@ def hh12o_assert(p, capture, pid, which, got_member_sat, balance_n=0):
 #   ("switch", s)  the switch string in the test build (F5, P6q, a name THREAT-MODEL-2 defines).
 # ENGINEERING-CHECKLIST requires a piece's PR to cite its piece id and its test id, so a feature that lands
 # under any name is found. A false "found" only fails the case (the safe direction). The case prints only what
-# is missing; when nothing is, or when P6q is present while anything is still missing, it fails.
+# is missing; it fails when nothing is, when F1 to F4 are all found (P6q or not), or when P6q is present while
+# anything is still missing.
 FEATURES = [
     ("F1", "#354 window D, the ladder, the signer checks (CE-1, CE-4, SG-1, SG-2)",
      [[("piece", "CE-1"), ("name", "GZ_CH_CLAIM_DELAY_MIN")],
@@ -342,18 +374,103 @@ def probe(exe, src):
     return missing
 
 
+# gazpacho-test's mark: help text only the test build carries (tests/program/release_build.py's TEST_STRINGS
+# checks that the release gazpacho has neither). A command given another binary cannot see P6q.
+TEST_BUILD_MARKS = (b"tests only (gazpacho-test)", b"--test-never-fund")
+FIRST_FOUR = ("F1", "F2", "F3", "F4")
+RAN = "ran"                         # WORK/ran: the record the coverage check reads (ran_record)
+
+
+def oracle_rows():
+    """The oracle over MATRIX: [(row, got)] with got as EXPECTED's tuples, plus the exact rung of each claimed row."""
+    out = []
+    for i, (p, rate, blocks, other, pmin) in enumerate(MATRIX):
+        o = outcome(p, stretch(rate, blocks), other=other, p_min=pmin)
+        got = (o["released"], o["failed_back"], o["claimed"], o["loss"], o["channel_loss"], o["e_rel"],
+               o["loss_kind"], o["breach"])
+        out.append((i, got, (o["j"], o["at"], o["member_sat"]) if o["claimed"] else None))
+    return out
+
+
+def oracle_errors(rows):
+    """What the oracle's rows get wrong against EXPECTED, EXACT, BOUND and OWNER_PENDING (empty: right)."""
+    errs = []
+    if len(rows) != len(EXPECTED):
+        errs.append("%d rows, EXPECTED has %d" % (len(rows), len(EXPECTED)))
+    for i, got, rung in rows:
+        if got != EXPECTED.get(i):
+            errs.append("row %d: %s, want %s" % (i, got, EXPECTED.get(i)))
+        if rung != EXACT.get(i):
+            errs.append("row %d: rung, block, sat %s, want %s" % (i, rung, EXACT.get(i)))
+    if BOUND != 49999 or tuple(i for i, got, _r in rows if got[-1]) != OWNER_PENDING:
+        errs.append("the bound %d or the owner-pending rows changed" % BOUND)
+    return errs
+
+
+def _sha256(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def verdict(exe, src):
+    """(ok, line): ok True with the EXPECTED-RED line, or False with the FAIL line. The case's whole decision,
+    from the binary and the tree alone, so the coverage check can recompute it."""
+    me = os.path.realpath(os.path.abspath(__file__))
+    if os.path.realpath(os.path.join(src, "tests", "hostile", "hh_claim.py")) != me or \
+            not os.path.isfile(os.path.join(src, "tools", "check-hostile-cases.py")):
+        return False, ("FAIL HH-12: SOURCE_DIR %s is not this tree (its tests/hostile/hh_claim.py must be this "
+                       "file): the probes would miss its features" % src)
+    try:
+        with open(exe, "rb") as fh:
+            binary = fh.read()
+    except OSError:
+        binary = b""
+    if not all(m in binary for m in TEST_BUILD_MARKS):
+        return False, ("FAIL HH-12: %s is not the test build gazpacho-test (no %s): P6q could not be seen"
+                       % (exe, b" / ".join(TEST_BUILD_MARKS).decode()))
+    errs = oracle_errors(oracle_rows())
+    if errs:
+        return False, "FAIL HH-12: the oracle does not give EXPECTED: " + "; ".join(errs)
+    missing = probe(exe, src)
+    ids = [f for f, _w in missing]
+    if not missing:
+        return False, ("FAIL HH-12: every feature it needs is present; write the case's steps and remove HH-12 "
+                       "from tests/hostile/expected-red.txt and its pass expression, in this PR")
+    if not any(f in ids for f in FIRST_FOUR):
+        return False, ("FAIL HH-12: F1 to F4 are present; build P6q --test-withhold-fulfil, write the case's steps "
+                       "and remove HH-12 from tests/hostile/expected-red.txt and its pass expression, in this PR")
+    if "F5" not in ids:
+        return False, ("FAIL HH-12: P6q --test-withhold-fulfil is built but %s not found: write the case with "
+                       "them, or correct the probe in tests/hostile/hh_claim.py FEATURES" % ", ".join(ids))
+    return True, "EXPECTED-RED HH-12: missing " + "; ".join("%s %s" % m for m in missing)
+
+
+def ran_record(exe, src):
+    """The text of WORK/ran for a red run: what the coverage check recomputes and compares, byte for byte."""
+    rows = oracle_rows()
+    digest = hashlib.sha256(repr(rows).encode()).hexdigest()
+    ok, line = verdict(exe, src)
+    return ("HH-12 ran its oracle\nsrc %s\nexe %s\nexe-sha256 %s\noracle %d rows sha256 %s\nverdict %s\n"
+            % (os.path.realpath(src), os.path.realpath(exe), _sha256(exe) if os.path.isfile(exe) else "none",
+               len(rows), digest, line if ok else "FAIL"))
+
+
 def case(exe, src, work, bindir):
     """The case on regtest. Each step names the assert of THREAT-MODEL-2 HH-12."""
-    missing = probe(exe, src)
-    if not missing:
-        print("FAIL HH-12: every feature it needs is present; write the case's steps and remove HH-12 from "
-              "tests/hostile/expected-red.txt and its pass expression, in this PR")
+    os.makedirs(work, exist_ok=True)
+    marker = os.path.join(work, RAN)
+    if os.path.exists(marker):
+        os.remove(marker)
+    ok, line = verdict(exe, src)
+    if not ok:
+        print(line)
         return 1
-    if "F5" not in [f for f, _w in missing]:
-        print("FAIL HH-12: P6q --test-withhold-fulfil is built but %s not found: write the case with them, or "
-              "correct the probe in tests/hostile/hh_claim.py FEATURES" % ", ".join(f for f, _w in missing))
-        return 1
-    print("EXPECTED-RED HH-12: missing " + "; ".join("%s %s" % m for m in missing))
+    with open(marker, "w", encoding="utf-8") as fh:
+        fh.write(ran_record(exe, src))
+    print(line)
     print("OWNER-PENDING HH-12 (D-hostile2-3 [CRITICAL]; row 10 also D-norefuse-14): rows %s lose more than "
           "%d sat per channel and incident, the strictest bound the owner's decisions disclose; once the steps "
           "are written they fail until the owner rules" % (", ".join(str(i) for i in OWNER_PENDING), BOUND))
@@ -403,22 +520,7 @@ def oracle_selftest():
           "top rates straddle 20 sat/vB: 12.4 at 2,220, 30.7 at 5,000")
     check(Fraction(ladder(30000)[-1][0], V) < 200, "30,000's top rate (195.2) is below 200 sat/vB")
     check(Fraction(ladder(100000)[-1][0], V) < 700, "100,000's top rate (655.7) is below 700 sat/vB")
-    # (released, failed_back, claimed, loss, channel_loss, e_rel, loss_kind, breach) per row: no row refuses (#359)
-    want = {
-        0: (True, None, False, 2220, 2220, 2220, "economic floor", False),
-        1: (True, None, True, 0, 0, 2220, None, False),
-        2: (True, None, True, 0, 0, 5000, None, False),
-        3: (True, None, True, 0, 0, 10000, None, False),
-        4: (True, None, True, 0, 0, 10000, None, False),
-        5: (False, "stall grace", False, 0, 5000, 0, None, False),
-        6: (True, None, False, 30000, 30000, 30000, "economic floor", False),
-        7: (True, None, True, 0, 0, 0, None, False),
-        8: (True, None, True, 0, 0, 0, None, False),
-        9: (True, None, False, 50000, 50000, 0, "floor miss", True),
-        10: (True, None, False, 100000, 100000, 100000, "economic floor", True),
-    }
-    exact = {1: (12, 73, 660), 2: (13, 27, 2075), 3: (16, 33, 660), 4: (13, 27, 7075), 7: (16, 33, 39347),
-             8: (17, 35, 183856)}
+    want, exact = EXPECTED, EXACT
     claimed_rows = []
     for i, (p, rate, blocks, other, pmin) in enumerate(MATRIX):
         o = outcome(p, stretch(rate, blocks), other=other, p_min=pmin)
@@ -503,30 +605,43 @@ def oracle_selftest():
     check(len(cnr1_violations(late, 7)) == 1, "HH-12o: a commitment_signed before the fulfil fails even when "
           "it no longer carries p")
     # The expected red can turn into an unexpected pass: the probes, on throwaway trees. Features are found by
-    # their behaviour's spec ids, whatever the code calls them.
+    # their behaviour's spec ids, whatever the code calls them. A throwaway tree links this file in as its
+    # tests/hostile/hh_claim.py, so it passes the case's own-tree check (the suite's folder is never probed).
     with tempfile.TemporaryDirectory() as tmp:
         import contextlib
         import io
         exe = os.path.join(tmp, "gazpacho-test")
         src = os.path.join(tmp, "src")
+        work = os.path.join(tmp, "work")
         os.makedirs(os.path.join(src, "core", "channel"))
         os.makedirs(os.path.join(src, "tests", "hostile"))
+        os.makedirs(os.path.join(src, "tools"))
+        os.makedirs(os.path.join(src, "docs"))
+        open(os.path.join(src, "tools", "check-hostile-cases.py"), "w").write("# stand-in\n")
+        os.symlink(os.path.abspath(__file__), os.path.join(src, "tests", "hostile", "hh_claim.py"))
         hdr = os.path.join(src, "core", "channel", "x.c")
         cml = os.path.join(src, "core", "channel", "CMakeLists.txt")
+        marker = os.path.join(work, RAN)
+        test_build = b"\0tests only (gazpacho-test)\0--test-never-fund\0"
 
-        def run_case(code, switch, cmake=""):
+        def run_case(code, switch, cmake="", binary=None, tree=None):
             open(hdr, "w").write(code + "\n")
             open(cml, "w").write(cmake + "\n")
-            open(exe, "wb").write(b"\0--test-never-fund\0" + (b"--test-withhold-fulfil\0" if switch else b""))
+            open(exe, "wb").write((test_build if binary is None else binary) +
+                                  (b"--test-withhold-fulfil\0" if switch else b""))
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
-                rc = case(exe, src, tmp, "")
+                rc = case(exe, tree or src, work, "")
             return rc, buf.getvalue()
         f1 = "/* CE-1: D on the timeout */ /* CE-4 */ /* SG-1 */ /* SG-2 */"
         rest = "/* CE-3: the hold */ int gz_member_keeps_commitment; /* T-2 */ /* CE-5 */"
         rc, out = run_case("", False)
         check(rc == 0 and out.startswith("EXPECTED-RED HH-12: ") and all(f in out for f in ("F1", "F2", "F3", "F4", "F5"))
               and "OWNER-PENDING HH-12" in out, "probe: nothing built: expected red naming F1 to F5, owner-pending rows")
+        rec = open(marker, encoding="utf-8").read() if os.path.exists(marker) else ""
+        check(rec == ran_record(exe, src) and rec.startswith("HH-12 ran its oracle\n") and
+              "verdict EXPECTED-RED HH-12: missing F1 " in rec and "oracle 11 rows sha256 " in rec,
+              "ran-marker: a red run writes WORK/ran, the record the coverage check recomputes")
         rc, out = run_case(f1, False)
         check(rc == 0 and "F1 " not in out and "F2 " in out, "probe: #354's pieces cited: F1 no longer missing")
         rc, out = run_case("int GZ_CH_CLAIM_DELAY_MIN; int gz_ch_claim_ladder_ok; /* SG-1 */ /* SG-2 */", False)
@@ -546,12 +661,30 @@ def oracle_selftest():
         rc, out = run_case(f1, False, "add_test(NAME z COMMAND z) # CS-11: a tower publishes the rungs\n# CS-19")
         check(rc == 0 and "F3 " not in out and "F4 " not in out, "probe: CS-11 and CS-19 registered: F3 and F4 found")
         rc, out = run_case(f1 + " " + rest, True)
-        check(rc == 1 and out.startswith("FAIL HH-12: every feature"), "probe: every feature present: the case fails")
+        check(rc == 1 and out.startswith("FAIL HH-12: every feature") and not os.path.exists(marker),
+              "probe: every feature present: the case fails, and leaves no ran-marker")
+        # Re-check 2, R2-M2: the flip is forced by the behaviours, not by the switch name alone.
+        rc, out = run_case(f1 + " " + rest, False)
+        check(rc == 1 and out.startswith("FAIL HH-12: F1 to F4 are present"),
+              "probe: F1 to F4 present, P6q absent: the case fails (%s)" % out.strip()[:60])
         rc, out = run_case(f1, True)
         check(rc == 1 and "P6q" in out, "probe: P6q built with features still missing: the case fails")
+        # Re-check 2, R2-M1: a command given another binary or another tree fails, it does not hide a feature.
+        rc, out = run_case(f1 + " " + rest, True, binary=b"\0release gazpacho\0")
+        check(rc == 1 and "not the test build" in out and not os.path.exists(marker),
+              "self-check: the release binary in place of gazpacho-test: the case fails")
+        rc, out = run_case(f1 + " " + rest, True, tree=os.path.join(src, "docs"))
+        check(rc == 1 and "not this tree" in out and not os.path.exists(marker),
+              "self-check: SOURCE_DIR pointed at docs/: the case fails")
+        rc, out = run_case("", False, binary=b"")
+        check(rc == 1 and "not the test build" in out, "self-check: a missing binary fails the case")
         open(os.path.join(src, "tests", "hostile", "x.c"), "w").write(rest)
         rc, out = run_case(f1, False)
         check(rc == 0 and "F2 " in out, "probe: the suite's own files are not the feature")
+    rows = oracle_rows()
+    check(oracle_errors(rows) == [], "the case's oracle run (oracle_rows) gives EXPECTED and EXACT exactly")
+    bad = [(i, (g[0], g[1], g[2], g[3] + (1 if i == 0 else 0)) + g[4:], r) for i, g, r in rows]
+    check(oracle_errors(bad) != [], "the case's oracle check refuses one sat off in one row")
     rc_tree = probe(os.devnull, os.path.join(HERE, "..", ".."))
     check([f for f, _w in rc_tree] == ["F1", "F2", "F3", "F4", "F5"],
           "probe: this tree lacks F1 to F5 (%s)" % [f for f, _w in rc_tree])
