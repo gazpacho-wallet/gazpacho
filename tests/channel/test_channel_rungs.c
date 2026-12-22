@@ -354,9 +354,10 @@ static void sg2_ladder_ok(void)
     /* critic round of #354 (LT-03): exact, not "at least". A later lock
      * than the schedule: the top past D / 2, or past D, would mature after
      * the host's timeout; Kills ce4-ok-lock */
-    BAD(R2[j].tx.in[0].sequence = R[j].lock + 1);
-    BAD(R2[n - 1].tx.in[0].sequence = GZ_CH_CLAIM_DELAY_DEFAULT / 2 + 1);
-    BAD(R2[n - 1].tx.in[0].sequence = GZ_CH_CLAIM_DELAY_DEFAULT + 1);
+    BAD(R2[j].tx.in[0].sequence = R2[j].lock = R[j].lock + 1);
+    BAD(R2[n - 1].tx.in[0].sequence = R2[n - 1].lock = GZ_CH_CLAIM_DELAY_DEFAULT / 2 + 1);
+    BAD(R2[n - 1].tx.in[0].sequence = R2[n - 1].lock = GZ_CH_CLAIM_DELAY_DEFAULT + 1);
+    BAD(R2[j].tx.in[0].sequence = R[j].lock + 1);                     /* the nSequence alone */
     BAD(R2[j].lock += 2);                                             /* the stated lock not the nSequence; Kills ce4-ok-lockfield */
     /* each fee exactly f_j: one sat more on a middle rung still clears both
      * steps around it, but is not the schedule; Kills ce4-ok-fee */
