@@ -1094,7 +1094,7 @@ def search_run(scn, cfg, lie, old=(), c=C_REF):
         hin = HolderInputs(srcs, old, WALL.get(lie, 0), held=c - 1)
         mined = lambda t, j: j > top or f[j] >= market * CLAIM_VB
         seq = claim_holder(f, c, c + wake, hin.rate, mined, backed=backed, end=end, view=hin.view,
-                           paths=hin.paths, stop=hin.stop, seen=hin.seen if "tr5_skip" in old else None)
+                           paths=hin.paths, stop=hin.stop, seen=hin.seen)
         order = send_set(f, CLAIM_VB) + list(range(top + 1, top + 1 + backed))
         conf = seq[-1][0] + 1 if seq and mined(*seq[-1]) else None
         return {"trace": dict(seq), "order": order, "conf": conf, "fees": f,
@@ -1681,6 +1681,12 @@ def checks():
                     okch &= child_rate(own, cur, [lie] + [honest_r] * (n - 1), 100) <= max(base_rate, honest_r)
     okch &= not child_rebuild([("server", "fee")]) and child_rebuild([("server", "fee"), ("server", "fee")])
     okch &= child_rebuild([("own", "fee")]) and not child_rebuild([("server", "fee"), ("server", "conflict")])
+    c(fee_reading(None, False, [1_000, None]) == 0.0 and fee_reading(None, False, [1_000, 3]) == 3
+      and fee_reading(5, False, [1_000, 3]) == 3 and fee_reading(5, True, [1_000, 3]) == 5,
+      "R5-M1: a single server's reading counts for nothing; two give the lower; the own node's only while current")
+    shy2 = Path("server", True, lambda t, j: j <= 4 or "conflict")
+    c(send_to_paths(5, lambda j: j - 1 if j > 0 else None, 0, [shy2], 0) == (None, []),
+      "4.4: a refusal for any reason but non-final moves nothing on that path (no lower rung is sent)")
     c(okch, "L-16 / PS-H35: a paid live child's rate never rises on one source's reading, and one server's refusal "
       "rebuilds nothing (the own node's or two servers' does)")
     print("checks passed" if ok else "checks FAILED")
