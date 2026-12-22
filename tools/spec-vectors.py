@@ -4744,8 +4744,11 @@ for d_ in (1, 2, 3, 4):
 def lh_heights(E, D=LH_D, W=LH_W, dlate=LH_DLATE, s_host=LH_SHOST, d=2):
     L = E + W - dlate - 1
     Lh = E + D - dlate - 1
-    h_max = Lh - (LH_B - 1) - LH_A - LH_MH
-    h_host = E + D - dlate - s_host
+    # An HTLC-timeout with nLockTime h is first valid in block h + 1 (the convention of L), so the
+    # timeout's window before L_h + 1 matches the sweep's at host_commit_by: S_host blocks, of which
+    # S_HOST_FLOOR are needed (fix round 1, rev374a L-1).
+    h_max = Lh - lh_floor()
+    h_host = E + D - dlate - s_host - 1
     stop = E - lh_dates(d, s_host, dlate)["stop"]
     return {"L": L, "L_h": Lh, "hard": E - dlate - 1, "commit_by": E - dlate - s_host,
             "H_max": h_max, "H_host": h_host, "c_cap": h_host - stop - LH_PAD,
@@ -4753,34 +4756,42 @@ def lh_heights(E, D=LH_D, W=LH_W, dlate=LH_DLATE, s_host=LH_SHOST, d=2):
 
 
 def lh_first(c, E, W=LH_W, dlate=LH_DLATE):
-    """(who moves first on to_local, blocks alone) for a host commitment confirmed in block c."""
+    """(who moves first on to_local, blocks alone) for a host commitment confirmed in block c. The
+    output exists from block c, so the member's blocks alone run from max(L + 1, c), never before c
+    (fix round 1: for c > L + 1 it is all of W, not c - E + D_late)."""
     host_open, late_open = c + W, E + W - dlate            # first blocks each leaf is valid in
     if host_open < late_open:
         return "host", late_open - host_open
     if host_open == late_open:
         return "race", 0
-    return "member", host_open - late_open
+    return "member", host_open - max(late_open, c)
 
 
 LH_E = 300_000
 hh = lh_heights(LH_E)
 assert (hh["L"] - LH_E, hh["L_h"] - LH_E, hh["hard"] - LH_E, hh["commit_by"] - LH_E) == (-1, -1, -145, -216)
-assert (hh["H_max"] - LH_E, hh["H_host"] - LH_E, hh["c_cap"], hh["timeout_by"] - LH_E) == (-17, -72, 165, -11)
+assert (hh["H_max"] - LH_E, hh["H_host"] - LH_E, hh["c_cap"], hh["timeout_by"] - LH_E) == (-18, -73, 164, -11)
 assert hh["H_host"] == hh["H_max"] - (LH_SHOST - lh_floor())
 h288 = lh_heights(LH_E, D=288)
-assert (h288["L_h"] - LH_E, h288["H_max"] - LH_E, h288["H_host"] - LH_E, h288["c_cap"]) == (143, 127, 72, 309)
-assert [lh_heights(LH_E, d=k)["c_cap"] for k in (1, 2, 3, 4)] == [159, 165, 171, 177]
+assert (h288["L_h"] - LH_E, h288["H_max"] - LH_E, h288["H_host"] - LH_E, h288["c_cap"]) == (143, 126, 71, 308)
+assert [lh_heights(LH_E, d=k)["c_cap"] for k in (1, 2, 3, 4)] == [158, 164, 170, 176]
 assert lh_first(LH_E - 216, LH_E) == ("host", 72) and lh_first(LH_E - 145, LH_E) == ("host", 1)
 assert lh_first(LH_E - 144, LH_E) == ("race", 0) and lh_first(LH_E - 143, LH_E) == ("member", 1)
-assert lh_first(LH_E, LH_E) == ("member", 144) and lh_first(LH_E + 5, LH_E) == ("member", 149)
-# the host's offered timeout at h = H_host on a punctual commitment: valid by H_host, slack S_host - floor
-assert (hh["L_h"] + 1) - (hh["H_host"] + LH_A + (LH_B - 1) + LH_MH + 1) == LH_SHOST - lh_floor() == 55
+assert lh_first(LH_E, LH_E) == ("member", 144) and lh_first(LH_E + 5, LH_E) == ("member", 144)
+assert all(lh_first(LH_E + k_, LH_E) == ("member", LH_W) for k_ in (1, 289, 10_000))
+# the host's offered timeout at h = H_host: first valid in block H_host + 1, the same S_host blocks before
+# L_h + 1 as the sweep at host_commit_by, so the same slack S_host - floor = 55; at H_max no slack, the
+# tie block counted (block h + 1, never block h: fix round 1, rev374a L-1)
+assert (hh["L_h"] + 1) - (hh["H_host"] + 1) == LH_SHOST
+assert (hh["L_h"] + 1) - (hh["H_host"] + 1) - lh_floor() == LH_SHOST - lh_floor() == 55
+assert (hh["L_h"] + 1) - (hh["H_max"] + 1) == lh_floor()
+assert (hh["L"] + 1) - (hh["commit_by"] + LH_W) == LH_SHOST       # the sweep's window, for comparison
 print(f"  LH-2 at E = {LH_E:,}, D = W = D_late = 144, S_host 72, d = 2: L = L_h = E - 1; hard deadline E - 145;"
-      f" host_commit_by E - 216; H_max E - 17; H_host E - 72; PM-2 cap on c = 165 (d = 1 to 4: 159, 165, 171, 177);"
+      f" host_commit_by E - 216; H_max E - 18; H_host E - 73; PM-2 cap on c = 164 (d = 1 to 4: 158, 164, 170, 176);"
       f" offered timeout confirmed by E - 11; close_ask_by E - {LH_E - hh['close_ask_by']}")
-print("  LH-2 at D = 288: L_h = E + 143, H_max = E + 127, H_host = E + 72, cap on c = 309")
+print("  LH-2 at D = 288: L_h = E + 143, H_max = E + 126, H_host = E + 71, cap on c = 308")
 print("  LH-2 who moves first on to_local (c: who, blocks alone): E - 216: host 72; E - 145: host 1;"
-      " E - 144: race; E - 143: member 1; E: member 144; E + 5: member 149")
+      " E - 144: race; E - 143: member 1; E: member 144; E + 5, E + 289, E + 10,000: member 144 (all of W)")
 
 # --- LH-3: the three trees on an LH-1 host commitment (test keys; derived keys taken as given) ---
 def lh_k(label):
@@ -4887,7 +4898,9 @@ print(f"  LH-6 late sweep {v_late} vB (one input through the late leaf at depth 
 def lh_ladder(V, v=v_late, R=LH_R, k=12, base=0):
     rungs = []
     for j in range(R):
-        fee = V - 330 if j == R - 1 else min(-(-10 * (2 ** j) * v // 1), V // 2)
+        # every rung leaves the member 330 sat (fix round 1, rev374b L-1): below V = 660 the cap
+        # V - 330 binds before V / 2, so no rung is dust and no rung pays more than the last
+        fee = V - 330 if j == R - 1 else min(-(-10 * (2 ** j) * v // 1), V // 2, V - 330)
         rungs.append((base + j * k, fee))
     return rungs
 
@@ -4897,6 +4910,11 @@ assert [f for _, f in lad] == [1_460, 2_920, 5_840, 11_680, 23_360, 46_720] + [5
 assert lad[0][0] == hh["L"] and lad[-1][0] == hh["L"] + 132 and lad[-1][0] < LH_E + LH_W - 1
 lad15 = lh_ladder(15_000, base=hh["L"])
 assert [f for _, f in lad15] == [1_460, 2_920, 5_840] + [7_500] * 8 + [14_670]
+lad500 = lh_ladder(500, base=hh["L"])
+assert [f for _, f in lad500] == [170] * 12                        # V = 500: every rung leaves 330
+for V_ in range(345, 2_000):
+    fs_ = [f for _, f in lh_ladder(V_)]
+    assert all(V_ - f >= 330 for f in fs_) and fs_ == sorted(fs_), V_
 lt_, fee_ = lad[-1]
 tx_ = lh_sweep(prev_, 0, 100_000, tl_paths[s_late], s_late, tl_par, LR.NUMS_X, lt_, fee_, LH_PAYOUT)
 late_sk = test_key("lh1 late_key")
@@ -4911,4 +4929,74 @@ print(f"  LH-7 its last rung (lock time {lt_:,}, fee {fee_:,}, 330 to the payout
       f" sha256('lh1 host commitment'):0, signed with the test late key, aux 32 zero bytes:")
 print(f"    txid {LR.txid(tx_)[::-1].hex()}")
 print(f"    {LR.tx_ser(tx_).hex()}")
+print("  LH-7 on V = 500 (345 <= V < 660): every rung pays 170 and leaves 330; for every V from 345 to 1,999"
+      " each rung leaves at least 330 and the fees never fall")
+
+# --- LH-8: the member's penalty ladder on an LH-1 channel (channel.md 4.6, 10.3a; V-CH-7a-LH) ---
+# The revoke leaf moves to depth 2, so the to_local penalty rung is 153 vB, not 145 (LH-6). The
+# profile's rates are unchanged (10, 20, 50, 200 sat/vB); each rung's fee is rate x 153 and every
+# half-value threshold is 2 x rate x 153 (fix round 1, rev374a M-2). Target 1 (key path) and
+# target 2 (the second stage, its script unchanged) keep their sizes.
+LH_PEN_RATES = (10, 20, 50, 200)
+assert v_rev_now == 145 and v_rev_lh == 153
+pen_fees = [r * v_rev_lh for r in LH_PEN_RATES]
+pen_thresh = [2 * f for f in pen_fees[1:]]
+assert pen_fees == [1_530, 3_060, 7_650, 30_600]
+assert pen_thresh == [6_120, 15_300, 61_200]
+assert [2 * r * v_rev_now for r in LH_PEN_RATES[1:]] == [5_800, 14_500, 58_000]    # today's channel.md 4.6
+assert 330 + -(-1 * v_rev_lh // 10) == 346                                          # relay floor at 0.1 sat/vB
+V0_LH = 297 + 32                                  # channel.md 11.2's V_0 with one more 32-byte path element
+blob_lh = 12 + (43 + 4 * (4 + V0_LH)) + 8 * ((43 + 1 * (4 + 162)) + (43 + 4 * (4 + 162)))
+assert blob_lh == 8_715 and 1_024 * -(-blob_lh // 1_024) == 9_216                 # state_blob_size unchanged
+
+
+def lh_pen_ladder(V, v=v_rev_lh):
+    """to_local penalty fees under 10.3a on an LH-1 channel: rung 0 never dropped (half the value, 330
+    left, below twice its fee); a further rung dropped, with every rung above it, past half the value."""
+    out = []
+    for i, r in enumerate(LH_PEN_RATES):
+        f = r * v
+        if i == 0:
+            out.append(min(f, V // 2, V - 330))
+        elif f <= V // 2 and V - f >= 330:
+            out.append(f)
+        else:
+            break
+    return out
+
+
+assert lh_pen_ladder(100_000) == [1_530, 3_060, 7_650, 30_600]
+assert lh_pen_ladder(61_199) == [1_530, 3_060, 7_650] and lh_pen_ladder(61_200) == [1_530, 3_060, 7_650, 30_600]
+assert lh_pen_ladder(6_119) == [1_530] and lh_pen_ladder(6_120) == [1_530, 3_060]
+assert lh_pen_ladder(15_299) == [1_530, 3_060] and lh_pen_ladder(2_000) == [1_000]
+print("  LH-8 the to_local penalty on an LH-1 channel (V-CH-7a-LH): 153 vB; rungs 1,530, 3,060, 7,650 and 30,600 sat"
+      " at 10, 20, 50 and 200 sat/vB; the 20, 50 and 200 rungs kept from 6,120, 15,300 and 61,200 sat (today 5,800,"
+      " 14,500, 58,000); relay floor 346; the most a rung takes 30,600; state_blob_size 9,216 (8,715 bytes), unchanged")
+
+# --- LH-9: a late blob's own locator and key (watchtower.md 2.7; fix round 1, rev374b H-2) ---
+# A state blob and a late blob for the same host commitment T never share a locator, a key or a
+# (key, nonce) pair: the late blob's are tagged hashes of T in a domain of their own.
+T_lh = prev_                                                      # the test host commitment's txid
+st_loc, st_key = T_lh[:16], hashlib.sha256(T_lh).digest()         # watchtower.md 2.1
+lt_loc = tagged_hash("gazpacho/late-locator", T_lh)[:16]
+lt_key = tagged_hash("gazpacho/late-key", T_lh)
+assert lt_loc != st_loc and lt_key != st_key and lt_key[:16] != lt_loc
+LH_BACKUP_ROOT = hashlib.sha256(b"lh1 test backup_root").digest()
+pt_key = tagged_hash("gazpacho/late-point", LH_BACKUP_ROOT + T_lh)
+assert len({st_key, lt_key, pt_key}) == 3
+LH_POINT_TEST = LR.ser(LR.pub(test_key("lh1 host per-commitment point")))
+pt_ct = aead_chacha20_poly1305_encrypt(pt_key, bytes(12), LH_POINT_TEST, b"")
+assert len(pt_ct) == 33 + 16 and aead_chacha20_poly1305_decrypt(pt_key, bytes(12), pt_ct, b"") == LH_POINT_TEST
+sample_ = b"\x00" + (16).to_bytes(4, "big") + bytes(16)           # one kind-0 padding record
+sample_ct = aead_chacha20_poly1305_encrypt(lt_key, bytes(12), sample_, b"")
+same_as_state = aead_chacha20_poly1305_encrypt(st_key, bytes(12), sample_, b"")
+assert sample_ct != same_as_state
+print(f"  LH-9 T = sha256('lh1 host commitment') = {T_lh.hex()}")
+print(f"    state blob (2.1): locator T[0..16] = {st_loc.hex()}; key SHA256(T) = {st_key.hex()}")
+print(f"    late blob (2.7):  locator TH('gazpacho/late-locator', T)[0..16] = {lt_loc.hex()}")
+print(f"                      key TH('gazpacho/late-key', T) = {lt_key.hex()}")
+print(f"    a 21-byte kind-0 record under the late key, zero nonce: {sample_ct.hex()}")
+print(f"    backup_root sha256('lh1 test backup_root'); point key TH('gazpacho/late-point', backup_root || T) ="
+      f" {pt_key.hex()}")
+print(f"    the test point {LH_POINT_TEST.hex()} encrypted (49 bytes): {pt_ct.hex()}")
 print("== LH done")
