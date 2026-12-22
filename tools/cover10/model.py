@@ -820,7 +820,7 @@ def section_capped():
     print('### M4. Liquidity, the drain and the host-side caps, per F\n')
     print('| F | Covers payments up to | Rungs at 2,220 (top rate) | Cover lapses once the member holds more than | '
           'Drain per seat and factory (F + 330) | 16 / 64 seats | Member-first: public-broadcast break-even '
-          'hash share at 2,220 | q a seat-month that fills the 1,330 room | Dedicated capital at 5% a month | '
+          'hash share at 2,220 | q a seat-month that fills the 1,330 room | Dedicated capital at 5% a year, a member-month | '
           'Allowance spent on an honest claim at 5 / 50 sat/vB |')
     print('|---|---|---|---|---|---|---|---|---|---|')
     for F in CAP_ALL:
@@ -839,6 +839,101 @@ def section_capped():
           f'payments, {PAYMENTS_A_MONTH} a month) spends at most the cells above: at 5 sat/vB '
           f'{PAYMENTS_A_MONTH / 60_000 * min(20_000, W_COV * 5):.2f} sat a member a month at F = 20,000; a '
           'member silent before release costs today\'s timeout, and F comes back with it.\n')
+    hon5, hon50 = (min(20_000, math.ceil(W_COV * r)) for r in (5, 50))
+    print('Honest cost a member-month at F = 20,000, at 5 / 50 sat/vB (RC2-L3, R2-L2): crash proxy (1 in 60,000) '
+          f'{PAYMENTS_A_MONTH / 60_000 * hon5:.2f} / {PAYMENTS_A_MONTH / 60_000 * hon50:.2f}; a phone silent '
+          'after the host signed its rungs and before the fulfil (the tower\'s climb spends F), at the silent '
+          'rate 1e-5 / 1e-3 of D-cover10-15: ' +
+          f'{PAYMENTS_A_MONTH * SILENT[0] * hon5:.2f} to {PAYMENTS_A_MONTH * SILENT[2] * hon5:.1f} / '
+          f'{PAYMENTS_A_MONTH * SILENT[0] * hon50:.1f} to {PAYMENTS_A_MONTH * SILENT[2] * hon50:.0f}.\n')
+    section_budget()
+
+
+# The per-factory budget B (fix round 3, RC2-M1 / R2-M2). A burn needs the host's rungs, and the host
+# signs them only at release, so B counts only covered payments whose rungs are signed and that are not
+# settled ("in flight"), each at its worst case F + 330, plus what claims have actually cost the host.
+BUDGET_K = 2                 # B = 2 x (F + 330)
+FACTORY_SEATS = 16
+SETTLE_S = (10, 60)          # [A] an honest release settles in seconds; 60 s is a slow phone
+HOUR_BLOCKS = 6
+
+
+def budget_admit(spent, in_flight, F, k=BUDGET_K):
+    """The host may sign the rungs of one more covered payment in a factory only if what claims have
+    cost it there plus every in-flight payment at its worst case (F + 330), this one included, stays
+    within B = k x (F + 330). Held (unreleased) payments are not counted: they have no rungs."""
+    return spent + (in_flight + 1) * (F + KEEP) <= k * (F + KEEP)
+
+
+def budget_figures(F=20_000, hold_blocks=H_REL):
+    """Concurrency figures of the released-only count against the count of round 3 (every pending
+    covered payment). Arrivals are Poisson [A]: 16 members x 25 payments a month."""
+    lam_f = FACTORY_SEATS * PAYMENTS_A_MONTH / (30.44 * 24)   # arrivals an hour in a factory
+    lam_m = PAYMENTS_A_MONTH / (30.44 * 24)                    # to one member
+    hold_h = hold_blocks / HOUR_BLOCKS
+    m_hold = lam_f * hold_h
+    old_third = 1 - math.exp(-m_hold) * (1 + m_hold)           # >= 2 other arrivals during one hold
+    old_seat = 1 - math.exp(-lam_m * hold_h)                   # another arrival to the same member
+    waits = {}
+    for s in SETTLE_S:
+        m = lam_f * s / 3600
+        waits[s] = (1 - math.exp(-m) * (1 + m), 1 - math.exp(-m))   # wait: no burn / one burn
+    return lam_f, m_hold, old_third, old_seat, waits
+
+
+def section_budget():
+    print('### M4b. The per-factory budget B, counting only payments with signed rungs (fix round 3)\n')
+    lam_f, m_hold, old_third, old_seat, waits = budget_figures()
+    print('Round 3 counted every pending covered payment against B = 2 (F + 330) and S = 1. A payment held by '
+          f'settle-later (up to {H_REL} blocks, unreleased) then used up cover: at {lam_f:.2f} arrivals an hour in '
+          f'a 16-seat factory [A], a {H_REL}-block hold meets {m_hold:.1f} other arrivals on average; a third '
+          f'arrival found B full in {100 * old_third:.0f}% of holds, and S = 1 left the next arrival to the same '
+          f'member uncovered in {100 * old_seat:.0f}% of holds. Two seats holding self-routed payments denied '
+          'cover to the factory for nothing.\n')
+    print('**The fixed count.** A burn spends the allowance through a host-signed rung, and the host signs rungs '
+          'only at release. So B counts only covered payments whose rungs are signed and not yet settled, each '
+          'at its worst case F + 330, plus what claims have actually cost the host in that factory (F + 330 '
+          'counted while a claim is unresolved). S = 1 counts the same payments (G1 already allows one released '
+          'payment a channel). Held payments count against neither.\n')
+    print('**The bound.** The host signs rungs only if spent + (in flight + 1) x (F + 330) <= B. Each in-flight '
+          'payment can cost at most F + 330 (the rungs refund the rest; an unreleased payment times out with p + F). '
+          'So at every moment, spent + in flight x (F + 330) <= B, and the host\'s total loss in a factory is at '
+          'most B whatever the members do (`--check` runs the rule on random event sequences).\n')
+    print('| Settle time of an honest release [A] | A release waits for a slot (no burn yet) | After one burn |')
+    print('|---|---|---|')
+    for s, (w0, w1) in waits.items():
+        print(f'| {s} s | {w0:.1e} of releases, for the other\'s seconds | {w1:.1e} |')
+    print()
+    print('A waiting release waits seconds, not blocks, and stays covered. Cover ends in a factory only once '
+          'claims have cost the host more than B - (F + 330): with B = 2 (F + 330), after one full burn plus '
+          'part of another, which needs two seats that each lose their channel (S = 1, the channel ends).\n')
+
+
+def budget_sim(seed=7, steps=20_000, F=20_000):
+    """Random event sequences (offer, release, settle, burn); the admission rule must keep the host's
+    total loss within B at every step."""
+    import random
+    rnd = random.Random(seed)
+    B = BUDGET_K * (F + KEEP)
+    spent, in_flight, held, worst = 0, 0, 0, 0
+    for _ in range(steps):
+        ev = rnd.random()
+        if ev < 0.3:
+            held += 1                                    # an arrival held by settle-later: no rungs
+        elif ev < 0.6 and held:
+            if budget_admit(spent, in_flight, F):        # release: the host signs the rungs
+                held -= 1
+                in_flight += 1
+        elif ev < 0.85 and in_flight:
+            in_flight -= 1                               # settled honestly
+        elif in_flight:
+            in_flight -= 1                               # a claim or burn on chain
+            spent += rnd.randint(0, F + KEEP)
+        elif held and rnd.random() < 0.5:
+            held -= 1                                    # failed back at h - A
+        worst = max(worst, spent + in_flight * (F + KEEP))
+        assert spent + in_flight * (F + KEEP) <= B, (spent, in_flight)
+    return worst, B
 
 
 def calm_next(v, T):
@@ -1027,6 +1122,44 @@ def combo_tables(series):
                              (f' [{100 * f / n:.1f}]' if T is not None else ''))
             print(f'| {fmt(p)} | {label} | ' + ' | '.join(cells) + ' |')
     print()
+    # fix round 3 (RC2-M1 / R2-M2): the liquidity side of held payments. Budget B no longer counts held
+    # payments; each still carries its own F, so a second arrival to the same member during a hold needs a
+    # second F on the host's side of that channel. Share of all arrivals that are such second arrivals [E].
+    lam_m = PAYMENTS_A_MONTH / (30.44 * 24) / HOUR_BLOCKS     # arrivals a block to one member
+    tA20 = (KEEP + 20_000) / W_COV
+    parts = []
+    for name, v, yv, ys in (('2017-2026', v_all, y_all, set(range(2017, 2027))), ('2024', v_3y, y_3y, {2024}),
+                            ('2025-26', v_3y, y_3y, {2025, 2026})):
+        nxt = calm_next(v, tA20)
+        idx = [t for t in range(HALF, len(v) - HALF) if yv[t] in ys]
+        held = sum(1 for t in idx if nxt[t] > t)
+        second = sum(1 - math.exp(-lam_m * min(nxt[t] - t, H_REL)) for t in idx if nxt[t] > t)
+        parts.append(f'{name}: held {100 * held / len(idx):.1f}%, second arrivals during a hold '
+                     f'{100 * second / len(idx):.2f}%')
+    print('### M5b. Held payments and liquidity at F = 20,000, T = tA (fix round 3): share of arrivals held, and '
+          'share that arrive to the same member while one is held (each needs its own F on the host\'s side; '
+          'not covered only if that side is full, so an upper bound) [E]\n')
+    print('; '.join(parts) + '.\n')
+    # RC2-L1: the 2025-2026 lives alone, from the 72-block series cut at its first 2025 block
+    v_25 = [x for x, y in zip(v_3y, y_3y) if y >= 2025]
+    print('### M6b. 2025-2026 lives alone (the 72-block series from its first 2025 block): loses anything / 75% '
+          'or more / can be lost (%) [failed back]\n')
+    print('| Payment | Hold (+ backing) | + settle-later at L | ' +
+          ' | '.join(f'F = {fmt(F)} alone | + settle-later at tA + F = {fmt(F)}' for F in CAP_ALL) + ' |')
+    print('|---|---|---|' + '---|---|' * len(CAP_ALL))
+    lives_25 = None
+    for p in (HTLC_MIN, 20_000):
+        L = (p - KEEP) / 304
+        cells = []
+        for F, T, H in [(0, None, 0), (0, L, H_REL)] + [x for F in CAP_ALL
+                                                       for x in ((F, None, 0), (F, (KEEP + F) / W_COV, H_REL))]:
+            lv, n, f = combo_life(v_25, T, H)
+            lives_25 = n
+            th = thresholds(p, F)
+            cells.append(scaled_cells(bands(lv, th) if lv else None, (n - f) / n) +
+                         (f' [{100 * f / n:.1f}]' if T is not None else ''))
+        print(f'| {fmt(p)} | ' + ' | '.join(cells) + ' |')
+    print(f'\n({lives_25} lives.)\n')
 
 
 def p1_rise(v, R, k):
@@ -1218,6 +1351,14 @@ def check():
     assert nxt[150] == 150 and nxt[200] == nxt[250] == 301      # the trailing level falls with the first calm block
     by, cnt, fb = combo_window(toy, [2025] * len(toy), 10, 46)
     assert fb[2025] == sum(1 for t in range(HALF, len(toy) - HALF) if nxt[t] - t > 46)
+    # fix round 3: the budget counts only payments with signed rungs, and bounds the host's loss by B
+    assert budget_admit(0, 1, 20_000) and not budget_admit(0, 2, 20_000)
+    assert budget_admit(20_330, 0, 20_000) and not budget_admit(20_331, 0, 20_000)
+    for seed in range(5):
+        worst, B = budget_sim(seed)
+        assert worst <= B == 40_660
+    lam_f, m_hold, old_third, old_seat, waits = budget_figures()
+    assert 4.0 < m_hold < 4.5 and old_third > 0.9 and 0.2 < old_seat < 0.25 and waits[60][0] < 1e-4
     print('model.py --check: all checks passed')
 
 
