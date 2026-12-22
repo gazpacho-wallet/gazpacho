@@ -4,7 +4,7 @@
     python3 -I tests/tools/test_lspbiz.py
 
 Runs the model's self-checks (which include #367's: it imports tools/hostecon/model.py and must
-reproduce its 311 sat a month at 16 members, 5 sat/vB and $100k), then checks that each table the
+reproduce its 319 sat a month at 16 members, 5 sat/vB and $100k), then checks that each table the
 model prints (headings A to O) is exactly the table under its section of
 docs/design-2026-12/LSP-VIABILITY.md, so the document cannot drift from its model. Also checks a
 few properties: sharing paths never costs more tree than each straggler alone, cheap hours never
@@ -83,7 +83,15 @@ spec.loader.exec_module(M)
 H = M.H
 
 fx = M.make(16, 5)
-check(round(H.host_overhead(fx, 5, 100_000)["total"]) == 311, "#367's 311 sat a month is reproduced")
+check(round(H.host_overhead(fx, 5, 100_000)["total"]) == 319, "#367's 319 sat a month is reproduced")
+check(abs(M.host_month(fx, 20, 1e5, shared=False, cheap=0.16)["total"]
+          - H.host_overhead(fx, 20, 1e5, sched=0.16)["total"]) < 1e-6,
+      "cheap hours match #367's nightly window exactly with paths unshared")
+for tier, (join, monthly) in M.DEFAULTS.items():
+    check(join / M.TENURE_MONTHS + monthly >= M.tier_charge(tier, 5, 1e5, 0),
+          f"{tier}: the proposed defaults break even at 5 sat/vB, $100k, no routing")
+    check(join >= M.make(M.TIERS[tier]["members"], 1).straggler(1),
+          f"{tier}: the up-front joining fee pays one calm-market forced exit (D-grief-1)")
 check(abs(M.host_month(fx, 5, 1e5, shared=False)["total"] - H.host_overhead(fx, 5, 1e5)["total"]) < 1e-6,
       "with paths unshared and no cheap hours, the month is #367's exactly")
 for n in (4, 16, 64, 256):
