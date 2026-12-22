@@ -4,10 +4,11 @@
 Model for docs/design-2026-12/PRESIGN-MAP.md section 3. Read only: no network, no data files, no
 product code. It counts, per channel update, per received payment and per day, the bytes a member's
 phone and each tower store or receive and the signatures the member makes, for the pre-signed
-classes that grow with use: the penalty ladders (built), the LH-1 late ladders (#360, proposed),
-the claim ladder (#310 spec, #354 code), the cover rungs (#369, proposed). It also counts the rungs
-a fee schedule needs to cover a range, which is the cost side of "a ladder or one transaction with
-a P2A anchor".
+classes that grow with use: the penalty ladders (built), the LH-1 late ladders (#360 study, #374
+spec, proposed), the claim ladder (#310 spec, #354 code), the cover rungs (#369, proposed). It also
+counts the rungs a fee schedule needs to cover a range, which is the cost side of "a ladder or one
+transaction with a P2A anchor", and which rungs of each ladder a climb must skip under the old
+1 sat/vB relay policy (minimum relay fee and incremental relay fee both 1 sat/vB).
 
 usage:
   python3 -I tools/presign/model.py            all tables (the document's)
@@ -16,9 +17,12 @@ usage:
 Terms:
   update     one host revocation (a host commitment replaced and revoked); an ordinary payment
              revokes two host states (channel.md 11.2), so U updates a day is U/2 payments a day
-  typical    the revoked state carries one pending payment, offered by the host
+  typical    the revoked state carries one pending payment, offered by the host (conservative:
+             a sent payment is member-offered and carries no late ladder)
   fullest    4 pending each way (channel.md 7.5's maximum), the shape state_blob_size is sized for
   tower      one counting tower; a member uses at least two (WATCHTOWER.md, CLAIM-SAFETY.md 6.1)
+  1.0        LH-1's late blobs as complete transactions padded to late_blob_size (#374
+             watchtower.md 2.7); templated late blobs are after 1.0 (PSM-7)
 Marks: [C] spec or merged design on main; [PR n] an open pull request; [A] an assumption.
 """
 import math
@@ -34,17 +38,22 @@ V1_BYTES = 162              # [C] 11.2: a key-path rung (targets 1 and 2)
 MAX_PENDING = 8             # [C] channel.md 7.5: 4 each way
 STATE_BLOB = 9_216          # [C] channel.md 11.2 state_blob_size
 BLOB_TAG = 16               # [C] 11.2: the tower stores each blob with a 16-byte tag
-BACKUP_BLOB = 1_024         # [C] 11.2 / watchtower.md 2.4: one backup blob per revoked state
+BACKUP_BLOB = 1_024         # [C] 11.2 / watchtower.md 2.4: one backup blob per revoked state;
+#                             [A] 2,048 once more than 20 entries are unacknowledged (not modelled)
 SECRET_BYTES = 40           # [C] exit.md CH-19: 40 bytes per update in the penalty record
 
-# ---------------------------------------------------------------- LH-1 late ladders [PR 360]
-LATE_RUNGS = 12             # [PR 360] LH1-STUDY 4.2a: R = D_late / k = 144 / 12
-LATE_RUNG_BYTES = 300       # [PR 360] about 146 vB, 300 bytes a complete rung
-LATE_TPL_RUNG = 76          # [PR 360] a templated rung: lock time, fee and signature
+# ---------------------------------------------------------------- LH-1 late ladders [PR 374]
+LATE_RUNGS = 12             # [PR 374] exit.md LHR-4: R = D_late / k = 144 / 12
+LATE_VB = 146               # [PR 374] LHR-4, vector LH-6: the late sweep's virtual size
+LATE_RUNG_BYTES = 300       # [PR 374] LHR-5: about 300 bytes a complete rung
+LATE_TPL_RUNG = 76          # [PR 374] LHR-5: a templated rung, 76 bytes (after 1.0, PSM-7)
 LATE_TPL_BASE = 300         # [A] one template transaction per ladder, as a complete rung
-LATE_MAX_LADDERS = 5        # [PR 360] to_local and up to 4 host-offered outputs
-POINT_BYTES = 33            # [PR 360] the host's per_commitment_point, per update
-HTLC_ENTRY = 44             # [PR 360] hash, amount and expiry of a host-offered payment
+LATE_MAX_LADDERS = 5        # [PR 374] to_local and up to 4 host-offered outputs
+LATE_BLOB = LATE_MAX_LADDERS * LATE_RUNGS * LATE_RUNG_BYTES  # [PR 374] watchtower.md 2.7 late_blob_size
+LATE_UNREVOKED = 2          # [PR 374] LHR-3: at most two unrevoked host commitments per channel
+POINT_BYTES = 33            # [PR 374] the host's per_commitment_point, per update
+HTLC_ENTRY = 44             # [PR 374] hash, amount and expiry of a host-offered payment
+LATE_FIRST_RATE = 10        # [PR 374] LHR-4: rung j < R - 1 pays min(10 * 2^j sat/vB * v, V/2)
 
 # ---------------------------------------------------------------- claim ladder [C] CLAIM-SAFETY 5.1
 CLAIM_VB = 152
@@ -52,12 +61,21 @@ CLAIM_BYTES = 325
 CLAIM_START = 0.11          # sat/vB, owner decision C542
 CLAIM_STEP = 1.5
 INCR_RELAY = 0.1            # sat/vB, Bitcoin Core 29.1 default incremental relay fee
+OLD_POLICY = 1.0            # sat/vB, minimum relay and incremental relay fee before Core 29.1
 KEEP = 330                  # the top rung leaves the member a 330-sat output
+BACKED_BYTES = 430          # [PR 359] a backed or coin rung, 210 vB, about 430 bytes
+BACKED_MAX = 4              # [PR 359] at most 4 backed (or coin) rungs above the coinless top
+CLAIM_P_MAX = 10_000_000    # [A] the largest payment a claim blob is sized for (the channel's
+#                             max_htlc_value_in_flight; 0.1 BTC here)
 
 # ---------------------------------------------------------------- cover rungs [PR 369]
-COVER_RUNGS_F20K = 19       # [PR 369] COVER-1.0 0W.6: 19 rungs at F = 20,000
+COVER_RUNGS_F20K = 19       # [PR 369] COVER-1.0 0W.6: 19 rungs at F = 20,000 (p = 2,220; [A] the
+#                             count grows with p as the claim ladder's does)
 SIG_BYTES = 64              # a BIP 340 signature
 P2A_OUT_BYTES = 13          # a P2A output: 8 value + 1 length + 4 script (152 vB rung -> 165 vB twin)
+P2A_VALUE = 240             # the keyless anchor's value, exactly its dust value
+ANCHOR_CHILD_VB = 65        # [C] exit.md 5.2: the anchor-only child
+TREE_PARENT_VB = 334        # [A] a tree parent (kickoff) with its P2A, as rev373b M4 takes it
 
 # ---------------------------------------------------------------- per-update channel signatures [C]
 # The member's partial signature on the host commitment, one signature per HTLC transaction of the
@@ -92,6 +110,42 @@ def claim_fees(p, step=CLAIM_STEP, start=CLAIM_START, vb=CLAIM_VB):
     return fees
 
 
+def late_fees(v):
+    """exit.md LHR-4 (#374): rung j < R - 1 pays min(ceil(10 * 2^j * v_late), floor(V/2)); the
+    last rung pays V - 330."""
+    return [min(LATE_FIRST_RATE * 2 ** j * LATE_VB, v // 2) for j in range(LATE_RUNGS - 1)] + [v - KEEP]
+
+
+def claim_blob_size():
+    """PSM-10 option (a): the fullest coinless ladder at CLAIM_P_MAX plus the backed or coin rungs,
+    padded to 1,024, so a claim blob's size says nothing about p."""
+    raw = len(claim_fees(CLAIM_P_MAX)) * CLAIM_BYTES + BACKED_MAX * BACKED_BYTES
+    return 1024 * math.ceil(raw / 1024)
+
+
+def climb_skips(fees, vb, minrelay=OLD_POLICY, incr=OLD_POLICY):
+    """Rungs a climb must skip so that every rung it sends relays (fee >= minrelay * vb) and
+    replaces the rung it sent before (BIP 125 rules 3 and 4 on equal sizes: at least incr * vb
+    more), ending at the top rung. Chosen from the top down, so the top is always reachable."""
+    keep = [len(fees) - 1]
+    for j in range(len(fees) - 2, -1, -1):
+        if fees[j] >= minrelay * vb and fees[keep[-1]] - fees[j] >= incr * vb:
+            keep.append(j)
+    return [j for j in range(len(fees)) if j not in keep]
+
+
+def ranges(js):
+    """[0, 1, 2, 5, 7, 8] -> '0 to 2, 5, 7 to 8'."""
+    out, i = [], 0
+    while i < len(js):
+        k = i
+        while k + 1 < len(js) and js[k + 1] == js[k] + 1:
+            k += 1
+        out.append(f"{js[i]}" if k == i else f"{js[i]} to {js[k]}")
+        i = k + 1
+    return ", ".join(out) if out else "none"
+
+
 def rungs_for_range(lo, hi, step):
     """Rungs of a geometric schedule from lo to at least hi (both rates in sat/vB)."""
     return 1 + max(0, math.ceil(math.log(hi / lo) / math.log(step) - 1e-9))
@@ -112,21 +166,22 @@ def state_blob_size():
 
 
 def late_update(host_offered, templated):
-    """LH-1 (a): signatures and the tower blob (padded to 5 ladders) for one host commitment."""
+    """LH-1 (b), late ladders: signatures and the tower blob (padded to 5 ladders) for one host
+    commitment, and the member's backup bytes."""
     ladders = 1 + host_offered
     sigs = LATE_RUNGS * ladders
     if templated:
         blob = LATE_MAX_LADDERS * (LATE_TPL_BASE + LATE_RUNGS * LATE_TPL_RUNG)
     else:
-        blob = LATE_MAX_LADDERS * LATE_RUNGS * LATE_RUNG_BYTES
+        blob = LATE_BLOB
     backup = POINT_BYTES + HTLC_ENTRY * host_offered
     return sigs, blob, backup
 
 
-def per_update(host_offered, lh1):
+def per_update(host_offered, pending, lh1):
     """(tower bytes received, tower bytes kept, phone bytes, member signatures) for one update.
-    lh1 is None (today), 'tpl' or 'full' (LH-1 (a) blobs as templates or complete rungs)."""
-    pending = host_offered
+    lh1 is None (today), 'full' (1.0: complete blobs, deleted at revocation), 'expire' (complete
+    blobs kept to retain_until, watchtower.md 2.7's MAY) or 'tpl' (templated, after 1.0)."""
     rungs, signed = penalty_state(pending)
     tower_in = STATE_BLOB + BLOB_TAG + BACKUP_BLOB + BLOB_TAG
     tower_kept = tower_in
@@ -135,7 +190,9 @@ def per_update(host_offered, lh1):
     if lh1:
         s, blob, backup = late_update(host_offered, lh1 == "tpl")
         sigs += s
-        tower_in += blob + BLOB_TAG      # replaced at revocation: received, not kept
+        tower_in += blob + BLOB_TAG
+        if lh1 == "expire":
+            tower_kept += blob + BLOB_TAG
         phone += backup
     return tower_in, tower_kept, phone, sigs
 
@@ -143,49 +200,44 @@ def per_update(host_offered, lh1):
 def table_a():
     rows = ["| Case | Member signatures | Signing time | Phone bytes | Tower bytes received | "
             "Tower bytes kept |", "|---|---:|---:|---:|---:|---:|"]
-    cases = [("Today (penalty ladders), typical state", 1, None),
-             ("Today, fullest state (4 + 4 pending)", 4, None),
-             ("+ LH-1 (a), templated blobs, typical", 1, "tpl"),
-             ("+ LH-1 (a), templated blobs, fullest", 4, "tpl"),
-             ("+ LH-1 (a), complete blobs, fullest", 4, "full")]
-    for name, ho, lh1 in cases:
-        if "fullest" in name:
-            # the fullest state: 8 pending, 4 of them host-offered
-            rungs, signed = penalty_state(MAX_PENDING)
-            tin = STATE_BLOB + BLOB_TAG + BACKUP_BLOB + BLOB_TAG
-            kept = tin
-            phone = signed + SECRET_BYTES
-            sigs = rungs + 1 + MAX_PENDING + 1
-            if lh1:
-                s, blob, backup = late_update(4, lh1 == "tpl")
-                sigs += s
-                tin += blob + BLOB_TAG
-                phone += backup
-        else:
-            tin, kept, phone, sigs = per_update(ho, lh1)
+    cases = [("Today (penalty ladders), typical state", 1, 1, None),
+             ("Today, fullest state (4 + 4 pending)", 4, MAX_PENDING, None),
+             ("+ LH-1, 1.0 (complete blobs, deleted at revocation), typical", 1, 1, "full"),
+             ("+ LH-1, 1.0 (complete blobs, deleted at revocation), fullest", 4, MAX_PENDING, "full"),
+             ("+ LH-1, 1.0 (complete blobs, left to expire), typical", 1, 1, "expire"),
+             ("+ LH-1, templated blobs (after 1.0, PSM-7), fullest", 4, MAX_PENDING, "tpl")]
+    for name, ho, pending, lh1 in cases:
+        tin, kept, phone, sigs = per_update(ho, pending, lh1)
         rows.append(f"| {name} | {sigs} | {fmt(sigs * SIG_MS)} ms | {fmt(phone)} | {fmt(tin)} | "
                     f"{fmt(kept)} |")
     return rows
 
 
 def table_b():
-    rows = ["| Payment p (sat) | Claim rungs | Claim bytes (phone, each tower) | Signing time | "
-            "Top rung rate (sat/vB) |", "|---:|---:|---:|---:|---:|"]
+    rows = ["| Payment p (sat) | Claim rungs | Claim bytes (phone) | Tower bytes, unpadded | "
+            "Tower bytes, padded (PSM-10 (a)) | Signing time | Top rung rate (sat/vB) |",
+            "|---:|---:|---:|---:|---:|---:|---:|"]
+    padded = claim_blob_size() + BLOB_TAG
     for p in (2_220, 10_000, 50_000, 150_000, 1_000_000, 10_000_000):
         f = claim_fees(p)
         rows.append(f"| {fmt(p)} | {len(f)} | {fmt(len(f) * CLAIM_BYTES)} | "
+                    f"{fmt(len(f) * CLAIM_BYTES + BLOB_TAG)} | {fmt(padded)} | "
                     f"{fmt(len(f) * SIG_MS)} ms | {fmt(round(f[-1] / CLAIM_VB, 1))} |")
     rows.append(f"| cover rungs at F = 20,000 (host signatures, [PR 369]) | {COVER_RUNGS_F20K} | "
-                f"{fmt(COVER_RUNGS_F20K * SIG_BYTES)} | host side | — |")
+                f"{fmt(COVER_RUNGS_F20K * SIG_BYTES)} | {fmt(COVER_RUNGS_F20K * SIG_BYTES)} | "
+                f"inside the claim blob | host side | — |")
     return rows
 
 
 def day_figures(u, lh1):
-    tin, kept, phone, sigs = per_update(TYPICAL_HOST_OFFERED, lh1)
+    tin, kept, phone, sigs = per_update(TYPICAL_HOST_OFFERED, 1, lh1)
     received = u / 2 * RECEIVED_SHARE
-    claim = len(claim_fees(10_000)) * CLAIM_BYTES
-    return {"tower_in": u * tin + received * claim, "tower_kept": u * kept,
-            "phone": u * phone + received * claim, "sigs": u * sigs + received * len(claim_fees(10_000))}
+    claim_n = len(claim_fees(10_000))
+    standing = LATE_UNREVOKED * (LATE_BLOB + BLOB_TAG) if lh1 == "full" else 0
+    return {"tower_in": u * tin + received * (claim_blob_size() + BLOB_TAG),
+            "kept_day": u * kept, "standing": standing,
+            "phone": u * phone + received * claim_n * CLAIM_BYTES,
+            "sigs": u * sigs + received * claim_n}
 
 
 def table_c():
@@ -193,11 +245,13 @@ def table_c():
             "Tower storage after a year | Phone bytes a day | Member signatures a day |",
             "|---:|---|---:|---:|---:|---:|---:|"]
     for u in (1, 10, 100):
-        for name, lh1 in (("today", None), ("+ LH-1 (a) templated", "tpl")):
+        for name, lh1 in (("today", None), ("+ LH-1, 1.0, deleted at revocation", "full"),
+                          ("+ LH-1, 1.0, left to expire", "expire")):
             d = day_figures(u, lh1)
-            rows.append(f"| {u} | {name} | {fmt(round(d['tower_in']))} | {fmt(d['tower_kept'] * DAYS)} | "
-                        f"{fmt(d['tower_kept'] * RETENTION_DAYS)} | {fmt(round(d['phone']))} | "
-                        f"{fmt(round(d['sigs']))} |")
+            rows.append(f"| {u} | {name} | {fmt(round(d['tower_in']))} | "
+                        f"{fmt(d['kept_day'] * DAYS + d['standing'])} | "
+                        f"{fmt(d['kept_day'] * RETENTION_DAYS + d['standing'])} | "
+                        f"{fmt(round(d['phone']))} | {fmt(round(d['sigs']))} |")
     return rows
 
 
@@ -206,6 +260,7 @@ def table_d():
             "Most a forced moment overpays |", "|---|---:|---:|---:|---:|---:|---|"]
     cases = [("Penalty profile (channel.md 10.3a)", 10, 200, None),
              ("Claim ladder (CLAIM-SAFETY 5.1), p = 1,000,000", CLAIM_START, None, CLAIM_STEP),
+             ("Late ladder (#374 LHR-4), V = 100,000", LATE_FIRST_RATE, "late", 2.0),
              ("x1.5 from 1", 1, 256, 1.5),
              ("x2 from 1", 1, 256, 2.0),
              ("x2 from 0.11", CLAIM_START, 256, 2.0),
@@ -219,11 +274,42 @@ def table_d():
             n = len(claim_fees(1_000_000))
             hi = round((1_000_000 - KEEP) / CLAIM_VB, 1)
             st, over = f"x{step}", f"{step}x"
+        elif hi == "late":
+            f = late_fees(100_000)
+            n, size = len(f), LATE_RUNG_BYTES
+            hi = round(f[-1] / LATE_VB, 1)
+            st, over = "x2, cut at V/2", "2x below the cut; then V/2 to V − 330 (last rung)"
         else:
             n, st, over = rungs_for_range(lo, hi, step), f"x{step}", f"{step}x"
         rows.append(f"| {name} | {fmt(lo)} | {fmt(hi)} | {st} | {n} | {fmt(n * size)} | {over} |")
     rows.append(f"| One transaction + P2A anchor, child live | R | any | — | 1 | "
                 f"{fmt(CLAIM_BYTES + P2A_OUT_BYTES)} | none: the child's payer sets the rate live |")
+    return rows
+
+
+def table_e():
+    rows = ["| Ladder | Rungs | Below 1 sat/vB (cannot relay alone) | Cannot replace the rung below "
+            "at 1 sat/vB incremental | A climb skips | Top rung's fee (sat) |",
+            "|---|---:|---|---|---|---:|"]
+    for p in (2_220, 10_000, 1_000_000):
+        f = claim_fees(p)
+        low = [j for j, x in enumerate(f) if x < OLD_POLICY * CLAIM_VB]
+        norep = [j for j in range(1, len(f)) if f[j] - f[j - 1] < OLD_POLICY * CLAIM_VB]
+        rows.append(f"| claim, p = {fmt(p)} | {len(f)} | {ranges(low)} | {ranges(norep)} | "
+                    f"{ranges(climb_skips(f, CLAIM_VB))} | {fmt(f[-1])} |")
+    for v in (15_000, 100_000):
+        f = late_fees(v)
+        low = [j for j, x in enumerate(f) if x < OLD_POLICY * LATE_VB]
+        norep = [j for j in range(1, len(f)) if f[j] - f[j - 1] < OLD_POLICY * LATE_VB]
+        rows.append(f"| late (LHR-4), V = {fmt(v)} | {len(f)} | {ranges(low)} | {ranges(norep)} "
+                    f"(equal fees at the cut) | {ranges(climb_skips(f, LATE_VB))} | {fmt(f[-1])} |")
+    pen = [r * V0_BYTES for r in PEN_RATES]
+    rows.append(f"| penalty, to_local (297 vB) | 4 | none | "
+                f"{ranges([j for j in range(1, 4) if pen[j] - pen[j - 1] < V0_BYTES])} | "
+                f"{ranges(climb_skips(pen, V0_BYTES))} | {fmt(pen[-1])} |")
+    pkg = (math.ceil(0.1 * TREE_PARENT_VB) + P2A_VALUE) / (TREE_PARENT_VB + ANCHOR_CHILD_VB)
+    rows.append(f"| tree parent at R = 0.1 + anchor-only child (package) | 1 | "
+                f"package {pkg:.2f} sat/vB: below 1 | — | needs a funded child | — |")
     return rows
 
 
@@ -243,17 +329,36 @@ def checks():
         c(len(claim_fees(p)) == n, f"CLAIM-SAFETY 5.1: {n} rungs at p = {p:,}")
     c(claim_fees(10_000)[:6] == [17, 33, 49, 65, 85, 127], "CLAIM-SAFETY 5.1: low fees 17 ... 127")
     c(len(claim_fees(150_000)) == 24, "CLAIM-WAYOUT: at most 24 rungs below 150,000 sat")
-    c(late_update(4, False)[0] == 60, "LH1-STUDY 4.2a: 60 late signatures at k = 12, fullest")
-    c(late_update(4, False)[1] == 18_000, "LH1-STUDY 4.2a: about 18 kB as complete transactions")
-    c(abs(late_update(4, True)[1] - 6_000) < 200, "LH1-STUDY 4.2a: about 6 kB as templates")
-    c(2 * POINT_BYTES + MAX_PENDING * HTLC_ENTRY == 418, "LH1-STUDY: the backup holds at most 418 bytes")
+    c(late_update(4, False)[0] == 60, "#374 LH-5: 60 late signatures at R = 12, fullest")
+    c(LATE_BLOB == 18_000 and late_update(1, False)[1] == LATE_BLOB,
+      "#374 watchtower.md 2.7: every late blob padded to late_blob_size, 5 x 12 x 300 = 18,000")
+    c(abs(late_update(4, True)[1] - 6_000) < 200, "#374 LHR-5: about 6 kB as templates (after 1.0)")
+    c(late_fees(100_000) == [1_460, 2_920, 5_840, 11_680, 23_360, 46_720] + [50_000] * 5 + [99_670],
+      "#374 vector LH-7: the late ladder on V = 100,000")
+    c(late_fees(15_000) == [1_460, 2_920, 5_840] + [7_500] * 8 + [14_670],
+      "#374 vector LH-7: the late ladder on V = 15,000")
+    c(LATE_UNREVOKED * (POINT_BYTES + 4 * HTLC_ENTRY) == 418, "#374 LH-5: the backup holds at most 418 bytes")
     c(abs(COVER_RUNGS_F20K * SIG_BYTES - 1_200) < 50, "COVER-1.0 0W.6: about 1.2 kB of rungs a release")
     c(CLAIM_VB + P2A_OUT_BYTES == 165, "CLAIM-WAYOUT: the hooked twin is 165 vB")
     c(rungs_for_range(1, 1024, 2.0) == 11, "ten doublings cover 1,024x (CLAIM-WAYOUT's prior art)")
     for p in (2_220, 50_000, 10_000_000):
         f = claim_fees(p)
         steps_ok = all(b - a >= math.ceil(INCR_RELAY * CLAIM_VB) for a, b in zip(f, f[1:]))
-        c(steps_ok and f[-1] == p - KEEP, f"every claim rung replaces the one below, p = {p:,}")
+        c(steps_ok and f[-1] == p - KEEP, f"at 0.1 sat/vB every claim rung replaces the one below, p = {p:,}")
+    # rev373a M-5 / rev373b M4: at the old 1 sat/vB policy the climb skips rungs 0 to 5 and 7
+    for p in (2_220, 10_000, 50_000, 1_000_000, 10_000_000):
+        c(climb_skips(claim_fees(p), CLAIM_VB) == [0, 1, 2, 3, 4, 5, 7],
+          f"at 1 sat/vB relay and incremental fee a claim climb skips rungs 0 to 5 and 7, p = {p:,}")
+    c(climb_skips([r * V0_BYTES for r in PEN_RATES], V0_BYTES) == [],
+      "at 1 sat/vB every penalty rung relays and replaces the one below (2x steps or more)")
+    c(climb_skips(late_fees(100_000), LATE_VB) == [6, 7, 8, 9],
+      "a late climb at V = 100,000 sends one of the equal-fee rungs 6 to 10, then 11")
+    c(claim_blob_size() >= len(claim_fees(CLAIM_P_MAX)) * CLAIM_BYTES + BACKED_MAX * BACKED_BYTES
+      and claim_blob_size() > STATE_BLOB,
+      "PSM-10: the fullest claim blob does not fit CLAIM-SAFETY 6.4's state_blob_size; (a) pads to 13,312")
+    c(claim_blob_size() == 13_312, "PSM-10 (a): claim_blob_size 13,312 bytes")
+    pkg = (math.ceil(0.1 * TREE_PARENT_VB) + P2A_VALUE) / (TREE_PARENT_VB + ANCHOR_CHILD_VB)
+    c(pkg < OLD_POLICY, "a 334-vB parent at R = 0.1 with its anchor-only child is below a 1 sat/vB floor")
     print("checks passed" if ok else "checks FAILED")
     return ok
 
@@ -267,7 +372,8 @@ def main(argv):
     for letter, title, rows in (("A", "Per channel update", table_a()),
                                 ("B", "Per received payment (released once)", table_b()),
                                 ("C", "Per day, one channel, one tower", table_c()),
-                                ("D", "Rungs a schedule needs", table_d())):
+                                ("D", "Rungs a schedule needs", table_d()),
+                                ("E", "Relay at the old 1 sat/vB policy", table_e())):
         print(f"## {letter}. {title}")
         print("\n".join(rows))
         print()
