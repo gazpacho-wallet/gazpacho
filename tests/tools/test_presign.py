@@ -140,10 +140,10 @@ check("if that exact transaction is not in its mempool" not in text
 check("**placed**" in text and "places nothing" in text, "a rung is placed only by the own node or two servers")
 tbl = text[text.index("  - **(c) Every input"):text.index("  - **(d) A reorg**")]
 rows = [ln for ln in tbl.splitlines() if ln.strip().startswith("| **")]
-INPUT_ROWS = ["**Headers and heights**", "**Liveness and lag**", "**Mempool acceptance**", "**Refusals and their reasons**",
+INPUT_ROWS = ["**Headers and heights**", "**The commitment's confirmation**", "**Liveness and lag**", "**Mempool acceptance**", "**Refusals and their reasons**",
               "**Fee readings**", "**Transactions seen**", "**The spend status**", "**Time**"]
 check([r.split("|")[1].strip().split(" (")[0] for r in rows] == INPUT_ROWS,
-      "TR-7 (c) (fix round 6): one table, one row per external input")
+      "TR-7 (c) (fix rounds 6 and 7): one table, one row per external input, the commitment's confirmation included")
 check(all(len(r.split("|")) == 7 and re.search(r"PS-H\d+", r.split("|")[5]) for r in rows),
       "TR-7 (c): every input row names its hostile cases")
 check("**(i)** it cannot cause the loss of the payment" in tbl and "**(ii)** it cannot cause a spend of the member's balance" in tbl
@@ -170,7 +170,8 @@ check("## 12. Fix round 5: each fourth re-check finding" in text, "section 12 ma
 check("## 13. Fix round 6: each fifth re-check finding" in text, "section 13 maps round 6's findings")
 check("Each reading takes the higher of the servers" not in text and "take the highest server's" not in rule,
       "R5-M1: no fee reading takes the highest server's")
-check("the **lowest** reading of at least two counted servers" in text, "4.1 item 3: the own node's, else the lowest of two")
+check("is the **lowest** current reading of the own node" in text and "**at least two sources** give one" in text,
+      "4.1 item 3 (fix round 7, R6-M2): the lowest current reading of two or more sources, the own node one of them")
 check("raises `node_lag` and submits through its servers" not in text and "**The own node is never dropped**" in text,
       "M-16: the own node is never dropped as a submit path")
 check("do not send the own lower rung while it is there" not in rule.replace("round 5's \"do not send", ""),
@@ -200,6 +201,26 @@ used = {int(n) for n in re.findall(r"D-presign-(\d+)", text)}
 check(used <= set(range(1, 11)) | set(nums), "every D-presign label cited is defined here or in presigned-safety.md")
 EXCLUDED = ("tr" + "ust", "stak" + "ing")
 check(not re.search("|".join(r"\b" + w for w in EXCLUDED), text, re.I), "the document avoids the words the brief excludes")
+
+# Fix round 7 (rev373a M-17, M-18, L-17, L-18, N-13; rev373b R6-M1, R6-M2, R6-L1): c needs a proof, the own node is
+# one source on every input, and every fact the procedure names is a row or derived from rows.
+check("## 14. Fix round 7: each sixth re-check finding" in text, "section 14 maps round 7's findings")
+for h in (36, 37):
+    check(len(re.findall(rf"^\| \*\*PS-H{h}\*\* \|", text, re.M)) == 1, f"hostile case PS-H{h} is listed once")
+check("10. **The commitment's confirmation**" in rule and "**Only a proven inclusion counts:**" in rule
+      and "**The confirmed c**" in rule and "**The ordinary c**" in rule, "4.1 item 10: c only from a proven inclusion, two c's")
+check("**What the own node is taken as right about**" in rule and "the own node being one of them" in rule
+      and "the own node's chain wins" not in rule and "its chain wins" not in rule,
+      "4.1 item 1: the own node is one counted source; its chain no longer wins")
+check("depth(X)`, which no decision read, is gone" in rule and "and, once the chain ports read it" not in rule,
+      "N-13: depth(X) is gone")
+check("**Completeness: every fact the procedure names**" in tbl and "**Not from the world**" in tbl,
+      "TR-7 (c): the completeness list")
+check("or of a penalty (sent from the first proven confirmation" in tbl, "invariant (i) names penalties")
+check("when the parent is below `mempoolminfee`" not in rule, "L-18: no mempoolminfee reading decides a live child's package")
+own_rows = [ln for ln in tabs_i if "| the own node" in ln]
+check(len(own_rows) == 15 and all(ln.rstrip().endswith("| hold |") for ln in own_rows),
+      "table I: 15 own-node faults, every one holding both invariants")
 
 if failures:
     print(f"{len(failures)} failure(s)")

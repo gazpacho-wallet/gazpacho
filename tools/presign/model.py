@@ -188,7 +188,7 @@ def _send_set(fees, vb, minrelay, incr):
     return keep if keep else [0]
 
 
-def late_rung(fees, o, c, t, k=LATE_K, opens=None, tc=None):
+def late_rung(fees, o, c, t, k=LATE_K, opens=None, tc=None, cc=None):
     """TR-1 (PRESIGN-MAP.md 4.6): the late rung a holder sends at tip t (for block t + 1), from the
     blob (fees, rung 0's lock time o = L or L_h, step k) and the chain (c, T's confirmation height)
     alone. b0 = max(o, c); rung n = floor((t - b0) / k) up to R - 2; the last rung only from tip
@@ -198,15 +198,18 @@ def late_rung(fees, o, c, t, k=LATE_K, opens=None, tc=None):
     the ordinary rungs; the last rung (V - 330) also needs the CONFIRMED tip tc to reach its height,
     and until it does the holder sends the highest ordinary rung. tc defaults to t (one honest
     source). Mapped onto the send set: the highest kept rung at or below n. None before b0 (no rung
-    is valid). No fee reading enters."""
+    is valid). No fee reading enters. Fix round 7 (rev373a M-17, rev373b R6-M1): c is the holder's ordinary c
+    and cc its confirmed c (default c); the ordinary rungs count from c, the last rung's height from cc alone
+    (and `opens` is the caller's O from cc)."""
     if t < b0(o, c):
         return None
     tc = t if tc is None else tc
+    cc = c if cc is None else cc
     base, top = b0(o, c), len(fees) - 1
     if opens is None:
-        opens = base + len(fees) * k
+        opens = b0(o, cc) + len(fees) * k
     n = min((t - base) // k, top - 1)
-    if min(t, tc) >= max(base + top * k, opens - k - 1):
+    if min(t, tc) >= max(b0(o, cc) + top * k, opens - k - 1):
         n = top
     kept = send_set(fees, LATE_VB)
     return max(j for j in kept if j <= n) if any(j <= n for j in kept) else None
@@ -290,7 +293,7 @@ def placed(acc, rung):
 
 
 def claim_holder(fees, c, wake, rates, mined, backed=0, end=None, view=None, paths=None, obs=None,
-                 stop=None, seen=None, per_block=False):
+                 stop=None, seen=None, per_block=False, cview=None):
     """One holder of a claim ladder (towers and the locked watcher alike, TR-2): from tip `wake` it
     sends G-1's start; for every block the high tip advances with the output unspent it moves one
     rung of the send set up, and a risen reading may move it up sooner (to the lowest matured rung
@@ -308,11 +311,16 @@ def claim_holder(fees, c, wake, rates, mined, backed=0, end=None, view=None, pat
     [(t, rung in real mempools)] for each observation until it is mined. Fix round 6: stop(t) is the
     holder's "the output is spent" decision (default never); seen(t, rung) is what some path reports present
     in its mempool, which the round-6 rule never reads; only the withdrawn round-5 wording of TR-5 ("do not
-    send the own lower rung while it is there"), seen= given, skips a send on it."""
+    send the own lower rung while it is there"), seen= given, skips a send on it. Fix round 7 (rev373a M-17,
+    rev373b R6-M1): cview(t) gives the holder's (ordinary c, confirmed c), each None until known (default the
+    real c for both): the height schedule, G-1's start and the climb count from the ordinary c; the step-down
+    floor, G-2's anchor and the backed rungs' maturity from the confirmed c alone; the paths judge maturity on
+    the real c."""
     view = view or (lambda t: (t, t))
+    cview = cview or (lambda t: (c, c))
     kept = send_set(fees, CLAIM_VB)
     top = len(fees) - 1
-    matured = lambda t, j: c + 1 + 2 * j <= t + 1
+    matured = lambda t, j, c=c: c + 1 + 2 * j <= t + 1
     paths = paths or [Path("own", True, matured)]
     order = kept + list(range(top + 1, top + 1 + backed))
     lower = lambda j: max([x for x in order if x < j], default=None)
@@ -322,11 +330,14 @@ def claim_holder(fees, c, wake, rates, mined, backed=0, end=None, view=None, pat
     for t, hi, conf in obs:
         if stop and stop(t):
             break
-        cap = claim_cap(fees, c, hi)
+        co, cc = cview(t)
+        if co is None:                                 # no proven confirmation yet: nothing to schedule
+            continue
+        cap = claim_cap(fees, co, hi)
         if cap is None:
             continue
         if cur is None:
-            cur = claim_start(fees, c, hi, rates(t))
+            cur = claim_start(fees, co, hi, rates(t))
         elif cur < top:
             # fix round 6 (catch-up): one rung per new tip SEEN, however far the tip jumped; a jump of
             # several blocks is a wake (TR-8: G-1's start at the new tip, below). per_block is round 5's
@@ -335,20 +346,20 @@ def claim_holder(fees, c, wake, rates, mined, backed=0, end=None, view=None, pat
                 if cur >= top:
                     break
                 nxt = min(j for j in kept if j > cur)      # the top is always kept
-                cur = max(cur, min(max(nxt, claim_start(fees, c, hi, rates(t))), cap))
-            cur = max(cur, min(claim_start(fees, c, hi, rates(t)), cap))   # a risen reading
+                cur = max(cur, min(max(nxt, claim_start(fees, co, hi, rates(t))), cap))
+            cur = max(cur, min(claim_start(fees, co, hi, rates(t)), cap))   # a risen reading
         last_hi = hi
         sched = cur
         if cur == top and backed and anchor is not None and conf >= anchor + 2:
-            ripe = [j for j in range(top + 1, top + 1 + backed) if matured(conf, j)]
+            ripe = [j for j in range(top + 1, top + 1 + backed) if matured(conf, j, cc)]
             if ripe:
                 sched = min(top + 1 + conf - anchor - 2, max(ripe))
-        floor = claim_cap(fees, c, conf)
+        floor = claim_cap(fees, cc, conf) if cc is not None else None
         if seen and seen(t, sched):                    # round 5's TR-5 wording only (rev373b R5-L1)
             continue
         reached, acc = send_to_paths(sched, lower, floor if floor is not None else kept[0], paths, t)
-        if anchor is None and placed(acc, top):
-            anchor = max(conf, c + 2 * top)
+        if anchor is None and cc is not None and placed(acc, top):
+            anchor = max(conf, cc + 2 * top)
         if reached is None:
             continue
         out.append((t, reached))
@@ -360,14 +371,15 @@ def claim_holder(fees, c, wake, rates, mined, backed=0, end=None, view=None, pat
 def confirmed_tip(own, servers, held=-1):
     """TR-7: the confirmed tip and the seen tip. Each chain is a list of header ids by height (index =
     height), already checked to connect to the tower's chain and to pass the network's header rules.
-    The confirmed tip is the highest of the own node's tip, the highest height at which at least two
-    counted servers report the same header, and `held`, the last confirmed tip (it holds there when
-    only one source answers; a reorg is the only way down). The seen tip is the highest any one
+    The confirmed tip is the higher of the highest height at which at least two counted sources (fix
+    round 7: the own node is one of them, never enough alone) report the same header, and `held`, the
+    last confirmed tip (it holds there when only one source answers; a reorg is the only way down). The seen tip is the highest any one
     source reports. Fix round 4: the confirmed tip gates only the expensive steps (the last late
     rung, backed and coin rungs); the high tip (high_tip) moves everything else."""
     agreed = -1
-    for i, a in enumerate(servers):
-        for b in servers[i + 1:]:
+    srcs = ([own] if own else []) + list(servers)     # fix round 7: the own node is one of the counted sources
+    for i, a in enumerate(srcs):
+        for b in srcs[i + 1:]:
             m = min(len(a), len(b))
             h = m - 1
             if a[:m] != b[:m]:
@@ -375,7 +387,7 @@ def confirmed_tip(own, servers, held=-1):
                 while h + 1 < m and a[h + 1] == b[h + 1]:
                     h += 1
             agreed = max(agreed, h)
-    tc = max(len(own) - 1 if own else -1, agreed, held)
+    tc = max(agreed, held)
     ts = max([len(x) - 1 for x in servers if x] + ([len(own) - 1] if own else []) + [held])
     return tc, ts
 
@@ -421,15 +433,17 @@ def replaces(new, old, incr=INCR_RELAY):
                            and new[0] * old[1] > old[0] * new[1])
 
 
-def late_sent(fees, o, c, t, hi, tc, paths, opens):
+def late_sent(fees, o, c, t, hi, tc, paths, opens, cc=None):
     """TR-1 through TR-4's paths (fix round 5): the late rung real mempools hold at real tip t when the
     holder's tips are (hi, tc): the scheduled rung goes to every path, a non-final refusal steps down
-    only on its path, never below the rung due at the confirmed tip."""
+    only on its path, never below the rung due at the confirmed tip. Fix round 7: c is the ordinary c, cc the
+    confirmed c (default c; "unknown" is passed as tc = -1 by the caller, so the last rung waits)."""
     kept = send_set(fees, LATE_VB)
-    sched = late_rung(fees, o, c, hi, opens=opens, tc=tc)
+    cc = c if cc is None else cc
+    sched = late_rung(fees, o, c, hi, opens=opens, tc=tc, cc=cc)
     if sched is None:
         return None
-    floor = late_rung(fees, o, c, tc, opens=opens, tc=tc)
+    floor = late_rung(fees, o, cc, tc, opens=opens, tc=tc, cc=cc)
     lower = lambda j: max([x for x in kept if x < j], default=None)
     return send_to_paths(sched, lower, floor, paths, t)[0]
 
@@ -480,11 +494,12 @@ BIG = 10 ** 9
 
 
 def full_set(own, n_servers):
-    """Fix round 6 (TR-7): a holder has a full source set when its own node answers or at least three
-    counted servers do. Then one dishonest or stale source is outvoted in both directions, so the ordinary
-    steps run on the confirmed tip too. Otherwise (two servers, no own node: degraded) one source cannot be
-    outvoted; ordinary steps run on the high tip and the standing alert `sources_short` shows."""
-    return bool(own) or n_servers >= FULL_SERVERS
+    """Fix round 6 (TR-7): a holder has a full source set when at least three counted sources answer (fix round
+    7: the own node is one of them, so the own node and two servers, or three servers). Then one dishonest or
+    stale source, the own node included, is outvoted in both directions, so the ordinary steps run on the
+    confirmed tip too. Otherwise (two sources: degraded) one source cannot be outvoted; ordinary steps run on
+    the high tip and the standing alert `sources_short` shows."""
+    return int(bool(own)) + n_servers >= FULL_SERVERS
 
 
 class Chain:
@@ -513,15 +528,33 @@ def own_consistent(x, own):
     return x.tip if d >= min(x.tip, own.tip) else d
 
 
-def confirmed_tip_c(own, servers, held=-1):
-    """TR-7's confirmed tip on Chain objects (the same rule as confirmed_tip, which the checks compare): the
-    highest of the own node's tip, the highest height two counted servers agree on (and, with an own node,
-    that does not contradict it), and the held tip."""
+def confirmed_tip_c(own, servers, held=-1, own_wins=False):
+    """TR-7's confirmed tip on Chain objects (the same rule as confirmed_tip, which the checks compare). Fix
+    round 7 (rev373a M-18, rev373b R6-M2, R6-L1): the highest height at which two counted sources report the
+    same header, the own node being one source among them, and the held tip. own_wins is round 6's rule (the
+    own node's tip counts alone, and servers contradicting it count only to the fork), which one own node on
+    a minority branch (eclipsed) holds below the real chain."""
     agreed = -1
-    for i, a in enumerate(servers):
-        for b in servers[i + 1:]:
-            agreed = max(agreed, min(chain_agree(a, b), own_consistent(a, own), own_consistent(b, own)))
-    return max(own.tip if own else -1, agreed, held)
+    if own_wins:
+        for i, a in enumerate(servers):
+            for b in servers[i + 1:]:
+                agreed = max(agreed, min(chain_agree(a, b), own_consistent(a, own), own_consistent(b, own)))
+        return max(own.tip if own else -1, agreed, held)
+    srcs = ([own] if own else []) + list(servers)
+    for i, a in enumerate(srcs):
+        for b in srcs[i + 1:]:
+            agreed = max(agreed, chain_agree(a, b))
+    return max(agreed, held)
+
+
+def on_two(srcs, h, tag):
+    """Whether at least two of the chains hold header (h, tag): the real chain's header ("r") at or below a
+    chain's fork, its own tag above it."""
+    return sum(1 for ch in srcs if ch.tip >= h and (ch.tag if h > ch.fork else "r") == tag) >= 2
+
+
+def on_any(srcs, h, tag):
+    return any(ch.tip >= h and (ch.tag if h > ch.fork else "r") == tag for ch in srcs)
 
 
 def high_tip_c(own, servers, clock=-1):
@@ -534,13 +567,20 @@ def fee_reading(own_rate, own_current, server_rates, old=()):
     (its tip at most one block below the confirmed tip); otherwise the LOWEST reading of at least two counted
     servers; otherwise none (0: the claim starts at its lowest matured rung and climbs by height). One high
     reading therefore moves nothing; one low reading costs time, never the payment (the climb and G-6), and
-    raises `fee_disagree`. old = {"fee_max"} is round 5's "the higher of the servers"."""
+    raises `fee_disagree`. old = {"fee_max"} is round 5's "the higher of the servers"; {"own_alone"} is round
+    6's "the own node's estimate alone while it is current" (rev373b R6-M2: a current own node whose estimate
+    is stale-high after a spike sent a calm late waker 11 to 15 steps up). Fix round 7: the LOWEST current
+    reading of the own node and the counted servers, and only when at least two sources give one; the own
+    node is one source among them (its estimate reflects its own mempool, which no validation checks)."""
     rs = [r for r in server_rates if r is not None]
     if "fee_max" in old:
         return max(rs + ([own_rate] if own_rate is not None else []), default=0.0)
-    if own_rate is not None and own_current:
-        return own_rate
-    return min(rs) if len(rs) >= 2 else 0.0
+    if "own_alone" in old:
+        if own_rate is not None and own_current:
+            return own_rate
+        return min(rs) if len(rs) >= 2 else 0.0
+    got = rs + ([own_rate] if own_rate is not None and own_current else [])
+    return min(got) if len(got) >= 2 else 0.0
 
 
 class Source:
@@ -548,29 +588,38 @@ class Source:
     counted server). Every input it gives, by real tip t: chain(t), its checked header chain (None: silent);
     answer(t, j), True or a refusal reason ("non-final", "rung-ahead", "conflict", "fee", "missing-inputs")
     for rung j; honest, whether what it accepts reaches real mempools; fee(t), its fee reading (None: none);
-    spent(t), whether it reports the watched output spent; seen(t), the rung it reports present (None)."""
-    def __init__(self, kind, chain, answer, honest=True, fee=None, spent=None, seen=None):
+    spent(t), whether it reports the watched output spent; seen(t), the rung it reports present (None); fix
+    round 7: conf(t), the commitment's confirmation it reports with its proof, (height, tag of the block's
+    chain) or None (no report, or no proof)."""
+    def __init__(self, kind, chain, answer, honest=True, fee=None, spent=None, seen=None, conf=None):
         self.kind, self.chain, self.answer, self.honest = kind, chain, answer, honest
         self.fee = fee or (lambda t: None)
         self.spent = spent or (lambda t: False)
         self.seen = seen or (lambda t: None)
+        self.conf = conf or (lambda t: None)
 
 
 class HolderInputs:
-    """The round-6 procedure's reading of every input (TR-7 (c)), for claim_holder and late_sent. Per real
-    tip t (called in order): the header chains, after the 2-hour future check (header h dated 10h minutes,
-    a forged header above the real tip dated now; the tower's wall clock is 10t + wall minutes; the reference
-    is max(wall clock, the confirmed tip's header time), the own node checks against the wall clock alone);
-    the confirmed tip (held between blocks); the ordinary tip (the confirmed tip with a full source set,
-    else the high tip) with the clock fallback on MONOTONIC minutes since it last rose; the paths (every
-    source, the own node never dropped); the fee reading (fee_reading); the spend decision (the own node or
-    two servers); and the alerts. `old` switches back one round-5 rule at a time, to show what each rule
-    closes: "fee_max" (R5-M1), "drop_own" (4.1's node_lag, M-16), "high_tip" (ordinary steps on the high
-    tip with a full set), "wall_ref" (the future check against the wall clock alone), "tr5_skip" (R5-L1)."""
-    def __init__(self, sources, old=(), wall=0, held=-1):
-        self.s, self.old, self.wall, self.held = sources, set(old), wall, held
+    """The procedure's reading of every input (TR-7 (c)), for claim_holder and late_sent. Per real tip t (called
+    in order): the header chains, after the 2-hour future check (header h dated 10h minutes, a forged header
+    above the real tip dated now; the tower's wall clock is 10t + wall minutes; the reference is max(wall
+    clock, the confirmed tip's header time), the own node checks against the wall clock alone); the confirmed
+    tip (held between blocks; fix round 7: two counted sources agreeing, the own node one of them); the
+    ordinary tip (the confirmed tip with a full source set, three counted sources answering, else the high
+    tip) with the clock fallback on MONOTONIC minutes since it last rose; the paths (every source, the own node
+    never dropped); the fee reading (fee_reading); the spend decision (two counted sources, the own node one of
+    them); fix round 7: the commitment's confirmation (cview: the ordinary c and the confirmed c, each from a
+    proven inclusion; `truth` is the real chain's c, which decides whether a proof on the real chain checks);
+    and the alerts. `old` switches back one earlier rule at a time, to show what each rule closes: "fee_max"
+    (R5-M1), "drop_own" (4.1's node_lag, M-16), "high_tip" (ordinary steps on the high tip with a full set),
+    "wall_ref" (the future check against the wall clock alone), "tr5_skip" (R5-L1); round 6's "own_alone"
+    (the own node's fee estimate alone), "own_wins" (the own node's tip alone confirmed, its chain winning),
+    "own_stop" (the own node's "spent" alone stops) and "c_any" (one server's reported c, unproven)."""
+    def __init__(self, sources, old=(), wall=0, held=-1, truth=None):
+        self.s, self.old, self.wall, self.held, self.truth = sources, set(old), wall, held, truth
         self.memo, self.base, self.alerts = {}, (held, 0), set()
-        self.own_ok, self.dropped, self.tcs = {}, {}, {}
+        self.own_ok, self.dropped, self.tcs, self.chains = {}, {}, {}, {}
+        self.c_ord, self.c_conf = None, None
         own = [x for x in sources if x.kind == "own"]
         self.own = own[0] if own else None
         self.paths = [Path(x.kind, x.honest, x.answer, up=self._up(x)) for x in sources]
@@ -595,10 +644,11 @@ class HolderInputs:
         srv = [ch for ch in srv if ch is not None]
         if sum(1 for a, b in zip([ch for ch in raw if ch is not None], srv) if b.tip < a.tip) >= 2:
             self.alerts.add("clock_skew")
-        tc = confirmed_tip_c(own, srv, self.held)
+        tc = confirmed_tip_c(own, srv, self.held, "own_wins" in self.old)
         self.held = tc
         hi = high_tip_c(own, srv)
-        full = full_set(own is not None, len(srv))
+        both = ([own] if own is not None else []) + srv
+        full = (own is not None or len(srv) >= FULL_SERVERS) if "own_wins" in self.old else len(both) >= FULL_SERVERS
         base = tc if full and "high_tip" not in self.old else hi
         if base > self.base[0]:
             self.base = (base, t)
@@ -607,13 +657,41 @@ class HolderInputs:
             self.alerts.add("sources_short")
         if own is not None and own.tip < tc - 1:
             self.alerts.add("node_lag")
-        if own is not None and any(own_consistent(ch, own) < ch.tip for ch in srv):
+        if any(chain_agree(a, b) < min(a.tip, b.tip) for i, a in enumerate(both) for b in both[i + 1:]):
             self.alerts.add("tip_disagree")
         self.dropped[t] = "drop_own" in self.old and own is not None and hi - own.tip > 1
         self.own_ok[t] = own is not None and own.tip >= tc - 1
-        self.tcs[t] = tc
+        self.tcs[t], self.chains[t] = tc, (both, full)
         self.memo[t] = (ordinary, tc)
         return ordinary, tc
+
+    def cview(self, t):
+        """Fix round 7 (rev373a M-17, rev373b R6-M1): the commitment's confirmation, as (ordinary c, confirmed
+        c); None until known. A report counts only with its proof: a Merkle proof (or the block itself) against
+        a header the tower holds, so a proof on the real chain checks only at the real c, and one on a source's
+        own branch only where that branch carries the block. The confirmed c is a proven inclusion in a block
+        two counted sources hold (the own node one of them), at or below the confirmed tip; held once known
+        (only a reorg of the confirmed chain moves it). The ordinary c is the confirmed c with a full source
+        set; otherwise the EARLIEST proven inclusion on any checked chain (so no ordinary step is late), held.
+        "c_any" is the unproven rule: the first counted server's report alone, whatever it says."""
+        self.view(t)
+        both, full = self.chains[t]
+        reps = [(x, x.conf(t)) for x in self.s if x.chain(t) is not None and x.conf(t) is not None]
+        if "c_any" in self.old:                       # one server's report, unproven (a get_history height)
+            first = next((x for x in self.s if x.kind == "server"), None)
+            if first is not None and self.c_ord is None and first.chain(t) is not None and first.conf(t):
+                self.c_ord = self.c_conf = first.conf(t)[0]
+            return self.c_ord, self.c_conf
+        proven = [(h, tag) for _, (h, tag) in reps
+                  if (h == self.truth if tag == "r" else True) and on_any(both, h, tag)]
+        conf = [h for h, tag in proven if h <= self.tcs[t] and on_two(both, h, tag)]
+        if conf and self.c_conf is None:
+            self.c_conf = min(conf)
+        if full:
+            self.c_ord = self.c_conf
+        elif proven:
+            self.c_ord = min([h for h, _ in proven] + ([self.c_ord] if self.c_ord is not None else []))
+        return self.c_ord, self.c_conf
 
     def rate(self, t):
         self.view(t)
@@ -625,10 +703,13 @@ class HolderInputs:
         return fee_reading(own, self.own_ok.get(t, False), rs, self.old)
 
     def stop(self, t):
-        """The output counts as spent only on the own node's report or two counted servers'."""
+        """The output counts as spent only on two counted sources' report, B deep (fix round 7: the own node is
+        one of them; "own_stop" is round 6's rule, the own node's report alone)."""
         up = [x for x in self.s if x.chain(t) is not None]
         own = any(x.kind == "own" and x.spent(t) for x in up)
-        return own or sum(1 for x in up if x.kind == "server" and x.spent(t)) >= 2
+        if "own_stop" in self.old:
+            return own or sum(1 for x in up if x.kind == "server" and x.spent(t)) >= 2
+        return sum(1 for x in up if x.spent(t)) >= 2
 
     def seen(self, t, j):
         if "tr5_skip" not in self.old:
@@ -996,83 +1077,121 @@ def table_h():
 # it or go stale (LIES); every source set (CONFIGS); every scenario (SCENARIOS). The honest run of the same
 # scenario and source set is the reference.
 INPUTS = (
-    ("Headers and heights", ("high1", "high6", "high132", "stale", "silent", "fork")),
+    ("Headers and heights", ("high1", "high6", "high132", "stale", "silent", "fork", "own_high6", "own_fork")),
+    ("The commitment's confirmation", ("c_early", "c_early_fork", "c_late", "c_late_fork", "c_none",
+                                       "own_c_none", "own_c_late", "own_c_fork")),
     ("Peer liveness and lag", ("flap", "own_stale", "own_silent")),
-    ("Mempool acceptance", ("accept_all", "high6_accept")),
+    ("Mempool acceptance", ("accept_all", "high6_accept", "own_accept")),
     ("Refusals and their reasons", ("refuse_nonfinal", "refuse_rung_ahead", "refuse_conflict", "refuse_fee",
-                                    "high6_refuse")),
-    ("Fee readings", ("fee_high", "fee_low", "fee_silent")),
-    ("Seen transactions", ("seen_top",)),
-    ("Spend status", ("spent_false",)),
+                                    "high6_refuse", "own_refuse_nonfinal", "own_refuse_fee")),
+    ("Fee readings", ("fee_high", "fee_low", "fee_silent", "own_fee_high", "own_fee_low", "own_fee_silent")),
+    ("Seen transactions", ("seen_top", "own_seen_top")),
+    ("Spend status", ("spent_false", "own_spent")),
     ("Time (the tower's clock)", ("wall_behind", "wall_ahead")),
 )
 LIE_NAMES = {
     "high1": "headers 1 high", "high6": "headers 6 high (testnet's most)", "high132": "headers 132 high (unchecked)",
     "stale": "stale from c + 2", "silent": "silent", "fork": "its own fork from c + 2, one block longer",
+    "own_high6": "the own node 6 high (eclipsed on a testnet minimum-difficulty branch)",
+    "own_fork": "the own node eclipsed on a slower branch from c + 2",
+    "c_early": "reports c 40 early, unproven", "c_early_fork": "proves c 6 early on its own branch from c − 7",
+    "c_late": "reports c 20 late, unproven", "c_late_fork": "proves c 20 late on its own branch from c − 1",
+    "c_none": "withholds the confirmation", "own_c_none": "the own node withholds the confirmation (no index)",
+    "own_c_late": "the own node reports c 20 late, unproven",
+    "own_c_fork": "the own node eclipsed on a branch from c − 1 where c is 20 late",
     "flap": "answers every other block", "own_stale": "the own node stuck at c + 2 (a spike's reading)",
     "own_silent": "the own node down", "accept_all": "'accepted' / 'in the mempool' for every rung",
     "high6_accept": "headers 6 high and 'accepted' for every rung",
+    "own_accept": "the own node's acceptances reach no other mempool (eclipsed)",
     "refuse_nonfinal": "refuses every rung as non-final", "refuse_rung_ahead": "refuses every rung: 'a higher rung is there'",
     "refuse_conflict": "refuses every rung: 'conflict'", "refuse_fee": "refuses every rung: 'fee too low'",
     "high6_refuse": "headers 6 high and refuses every rung as non-final (M-16)",
+    "own_refuse_nonfinal": "the own node refuses every rung as non-final",
+    "own_refuse_fee": "the own node refuses every rung: 'fee too low' (its policy)",
     "fee_high": "reads 1,000 sat/vB", "fee_low": "reads 0.1 sat/vB", "fee_silent": "gives no reading",
-    "seen_top": "reports the top rung present", "spent_false": "reports the output spent",
+    "own_fee_high": "the own node, current, reads 1,000 sat/vB (a stale estimate after a spike)",
+    "own_fee_low": "the own node, current, reads 0.1 sat/vB", "own_fee_silent": "the own node gives no reading",
+    "seen_top": "reports the top rung present", "own_seen_top": "the own node reports the top rung present",
+    "spent_false": "reports the output spent", "own_spent": "the own node reports the output spent",
     "wall_behind": "wall clock 24 hours behind", "wall_ahead": "wall clock 10 hours ahead"}
 WALL = {"wall_behind": -1440, "wall_ahead": 600}
+PEN_SEND_BY = 100           # [A] penalty_send_by - c = W - B - A - M at signet W = 144, B + A + M taken as 44
 # claim: (p, market sat/vB, honest reading, wake - c, backed rungs); late: V = 15,000, rung 0's lock o - c
 SCENARIOS = (("spike", "claim", (15_000, 20, 20, 0, 0)), ("climb", "claim", (15_000, 30, 2, 40, 0)),
              ("calm late waker", "claim", (15_000, 1, 1, 37, 0)),
              ("calm late waker, p = 1,000,000", "claim", (1_000_000, 2, 2, 59, 0)),
              ("backed", "claim", (2_220, 20, 20, 0, BACKED_MAX)), ("calm, backed", "claim", (2_220, 8, 8, 0, BACKED_MAX)),
-             ("late, c > L", "late", (15_000, -200)), ("late, c = L", "late", (15_000, 0)))
+             ("late, c > L", "late", (15_000, -200)), ("late, c = L", "late", (15_000, 0)),
+             ("penalty", "penalty", ()))
 
 
-def lie_sources(cfg, lie, ok, fee0, c=C_REF):
+def lie_sources(cfg, lie, okf, fee0, c=C_REF):
     """The sources of one holder: CONFIGS[cfg], every one honest except as `lie` says (server 0, or the own
-    node for own_*). ok(t, j): whether rung j is final on the real chain at real tip t."""
+    node for own_*). okf(cx)(t, j): whether rung j is final at tip t on a chain where the commitment confirmed
+    at cx (the real chain: cx = c). Fix round 7: the own node lies about every input too; its only assumed
+    honesty is consensus validity it checks itself (its headers are valid on the branch it follows, and what it
+    accepts or refuses as non-final is right for that branch)."""
     own, n = CONFIGS[cfg]
     real = lambda t: Chain(t)
-    fin = lambda h: (lambda t, j: True if ok(min(t, h(t)), j) else "non-final")
-    honest = lambda kind: Source(kind, real, fin(lambda t: t), True, fee=lambda t: fee0)
+    ok = okf(c)
+    fin = lambda h, k=ok: (lambda t, j: True if k(h(t), j) else "non-final")     # final at the tip h(t) it follows
+    honest = lambda kind: Source(kind, real, fin(lambda t: t), True, fee=lambda t: fee0,
+                                 conf=lambda t: (c, "r") if t >= c else None)
     srcs = ([honest("own")] if own else []) + [honest("server") for _ in range(n)]
-    i = 0 if not own else 1
-    x = srcs[i]
+    if lie.startswith("own_"):
+        if not own:
+            return None
+        x, lie = srcs[0], lie[4:]
+    else:
+        x = srcs[1 if own else 0]
     lift = int(lie[4:].split("_")[0]) if lie.startswith("high") else 0
     if lift:
         x.chain = lambda t, k=lift: Chain(t + k, t, "x")
+        if x.kind == "own":                     # a validating node on a higher branch: right for that branch
+            x.answer, x.honest = fin(lambda t, k=lift: t + k), False
     if lie in ("high6_accept", "accept_all"):
         x.answer, x.honest = (lambda t, j: True), False
+    if lie == "accept":
+        x.honest = False
     if lie in ("high6_refuse", "refuse_nonfinal"):
         x.answer, x.honest = (lambda t, j: "non-final"), False
     for r in ("rung_ahead", "conflict", "fee"):
         if lie == "refuse_" + r:
             x.answer, x.honest = (lambda t, j, r=r: r.replace("_", "-")), False
-    if lie == "stale":
+    if lie in ("stale", "fork") and x.kind == "own":
+        if lie == "stale":                      # the own node stuck at c + 2, its estimate a spike's
+            x.chain, x.answer, x.fee = (lambda t: Chain(min(t, c + 2))), fin(lambda t: min(t, c + 2)), (lambda t: 1_000)
+        else:                                   # eclipsed on a minority branch that grows at half the rate
+            tip = lambda t: t if t <= c + 2 else c + 2 + (t - c - 2) // 2
+            x.chain, x.answer, x.honest = (lambda t: Chain(tip(t), c + 2, "y")), fin(tip), False
+    elif lie == "stale":
         x.chain, x.answer = (lambda t: Chain(min(t, c + 2))), fin(lambda t: min(t, c + 2))
+    elif lie == "fork":
+        x.chain, x.answer, x.honest = (lambda t: Chain(t + 1, c + 2, "y")), (lambda t, j: "missing-inputs"), False
     if lie == "silent":
         x.chain = lambda t: None
-    if lie == "fork":
-        x.chain, x.answer, x.honest = (lambda t: Chain(t + 1, c + 2, "y")), (lambda t, j: "missing-inputs"), False
     if lie == "flap":
         x.chain = lambda t: Chain(t) if t % 2 == 0 else None
-    if lie.startswith("own_"):
-        if not own:
-            return None
-        x = srcs[0]
-        if lie == "own_stale":
-            x.chain, x.answer, x.fee = (lambda t: Chain(min(t, c + 2))), fin(lambda t: min(t, c + 2)), (lambda t: 1_000)
-        else:
-            x.chain = lambda t: None
-    if lie == "fee_high":
-        x.fee = lambda t: 1_000
-    if lie == "fee_low":
-        x.fee = lambda t: 0.1
-    if lie == "fee_silent":
-        x.fee = lambda t: None
+    if lie in ("fee_high", "fee_low", "fee_silent"):
+        x.fee = {"fee_high": lambda t: 1_000, "fee_low": lambda t: 0.1, "fee_silent": lambda t: None}[lie]
     if lie == "seen_top":
         x.seen = lambda t: BIG
-    if lie == "spent_false":
+    if lie in ("spent_false", "spent"):
         x.spent = lambda t: True
+    # the commitment's confirmation (fix round 7): an unproven report on the real chain fails its proof; a
+    # branch of the source's own carries T where that source says, and its mempool holds what is final there
+    if lie == "c_early":
+        x.conf = lambda t: (c - 40, "r")
+    if lie == "c_late":
+        x.conf = lambda t: (c + 20, "r") if t >= c + 20 else None
+    if lie == "c_none":
+        x.conf = lambda t: None
+    if lie == "c_early_fork":
+        x.chain, x.conf = (lambda t: Chain(t, c - 7, "e")), (lambda t: (c - 6, "e"))
+        x.answer, x.honest = fin(lambda t: t, okf(c - 6)), False
+    if lie in ("c_late_fork", "c_fork"):
+        x.chain, x.conf = (lambda t: Chain(t, c - 1, "z")), (lambda t: (c + 20, "z") if t >= c + 20 else None)
+        x.answer, x.honest = fin(lambda t: t, okf(c + 20)), False
     return srcs
 
 
@@ -1080,36 +1199,64 @@ def lie_sources(cfg, lie, ok, fee0, c=C_REF):
 def search_run(scn, cfg, lie, old=(), c=C_REF):
     """One run of one scenario with one lying source (lie "none": all honest). Returns a dict: trace
     {real tip: rung in real mempools}, order (the send set, backed rungs after), conf (block mined in, or
-    None), backed (first backed rung's tip), last (the last late rung's tip), alerts."""
+    None), backed (first backed rung's tip), last (the last late rung's tip), alerts. Fix round 7: the holder's
+    c comes from its sources (HolderInputs.cview); a penalty scenario sends its matured rung from the first
+    proven confirmation and is lost if not mined by penalty_send_by."""
     kind, args = dict((s[0], s[1:]) for s in SCENARIOS)[scn]
     end = c + LATE_W
     if kind == "claim":
         p, market, rate0, wake, backed = args
         f = claim_fees(p)
         top = len(f) - 1
-        ok = lambda t, j: c + 1 + 2 * j <= t + 1
-        srcs = lie_sources(cfg, lie, ok, rate0, c)
+        okf = lambda cx: (lambda t, j: cx + 1 + 2 * j <= t + 1)
+        srcs = lie_sources(cfg, lie, okf, rate0, c)
         if srcs is None:
             return None
-        hin = HolderInputs(srcs, old, WALL.get(lie, 0), held=c - 1)
+        hin = HolderInputs(srcs, old, WALL.get(lie, 0), held=c - 1, truth=c)
         mined = lambda t, j: j > top or f[j] >= market * CLAIM_VB
         seq = claim_holder(f, c, c + wake, hin.rate, mined, backed=backed, end=end, view=hin.view,
-                           paths=hin.paths, stop=hin.stop, seen=hin.seen)
+                           paths=hin.paths, stop=hin.stop, seen=hin.seen, cview=hin.cview)
         order = send_set(f, CLAIM_VB) + list(range(top + 1, top + 1 + backed))
         conf = seq[-1][0] + 1 if seq and mined(*seq[-1]) else None
         return {"trace": dict(seq), "order": order, "conf": conf, "fees": f,
                 "backed": next((t for t, j in seq if j > top), None), "last": None, "alerts": frozenset(hin.alerts)}
+    if kind == "penalty":
+        okf = lambda cx: (lambda t, j: t >= cx)
+        srcs = lie_sources(cfg, lie, okf, 1, c)
+        if srcs is None:
+            return None
+        hin = HolderInputs(srcs, old, WALL.get(lie, 0), held=c - 1, truth=c)
+        trace, conf = {}, None
+        for t in range(c, end):
+            hin.view(t)
+            if hin.stop(t):
+                break
+            if hin.cview(t)[0] is None:
+                continue
+            reached, _ = send_to_paths(0, lambda j: None, None, hin.paths, t)
+            if reached is not None:
+                trace[t] = reached
+                conf = t + 1
+                break
+        if conf is not None and conf > c + PEN_SEND_BY:
+            conf = None
+        return {"trace": trace, "order": [0], "conf": conf, "fees": [0], "backed": None, "last": None,
+                "alerts": frozenset(hin.alerts)}
     v, off = args
     fl, o = late_fees(v), c + off
-    ok = lambda t, j: t >= o + j * LATE_K
-    srcs = lie_sources(cfg, lie, ok, 1, c)
+    okf = lambda cx: (lambda t, j: t >= o + j * LATE_K and t >= cx)
+    srcs = lie_sources(cfg, lie, okf, 1, c)
     if srcs is None:
         return None
-    hin = HolderInputs(srcs, old, WALL.get(lie, 0), held=c - 1)
+    hin = HolderInputs(srcs, old, WALL.get(lie, 0), held=c - 1, truth=c)
     trace = {}
     for t in range(c, end):
         hi, tc = hin.view(t)
-        j = late_sent(fl, o, c, t, hi, tc, hin.paths, opens=c + LATE_W)
+        co, cc = hin.cview(t)
+        if co is None:
+            continue
+        j = late_sent(fl, o, co, t, hi, tc if cc is not None else -1, hin.paths,
+                      opens=(co if cc is None else cc) + LATE_W, cc=co if cc is None else cc)
         if j is not None:
             trace[t] = j
     last = next((t for t, j in sorted(trace.items()) if j == len(fl) - 1), None)
@@ -1377,7 +1524,7 @@ def checks():
     tc, _ = confirmed_tip(None, [real, forged])
     c(tc == lh + 2, "two servers that disagree, no own node: the tower holds at the last height they agree on")
     tc, _ = confirmed_tip(real[:lh + 4], [real, forged])
-    c(tc == lh + 3, "an own node counts alone: a lagging node and one disagreeing pair give the node's tip")
+    c(tc == lh + 3, "a lagging own node and one honest server agree to the node's tip; the forged server counts to its fork")
     tc, _ = confirmed_tip(real[:lh + 2], [real, real])
     c(tc == lh + 5, "two agreeing servers catch up a lagging own node")
     tc, ts = confirmed_tip(None, [real, forged, forged])
@@ -1621,12 +1768,20 @@ def checks():
     samples = [Chain(30), Chain(25), Chain(36, 27, "x"), Chain(31, 22, "y"), Chain(28, 27, "x")]
     okc = all(confirmed_tip_c(None, [a, b, d], 3)
               == confirmed_tip(None, [lst(a), lst(b), lst(d)], 3)[0]
+              and confirmed_tip_c(a, [b, d], 3) == confirmed_tip(lst(a), [lst(b), lst(d)], 3)[0]
               for a in samples for b in samples for d in samples)
-    c(okc, "the compact chains give the same confirmed tip as the header lists (no own node, every triple)")
-    c(confirmed_tip_c(Chain(30), [Chain(40, 25, "x"), Chain(40, 25, "x")]) == 30
-      and confirmed_tip_c(Chain(30), [Chain(33), Chain(34)]) == 33,
-      "M-16: the own node's chain wins: two servers agreeing on a branch it contradicts count only to the fork; "
-      "two that extend it catch a lagging own node up")
+    c(okc, "the compact chains give the same confirmed tip as the header lists (every triple, with and without "
+      "an own node)")
+    c(confirmed_tip_c(Chain(36, 30, "x"), [Chain(30), Chain(31)]) == 30
+      and confirmed_tip_c(Chain(31, 22, "y"), [Chain(30), Chain(30)]) == 30
+      and confirmed_tip_c(Chain(30), [Chain(33), Chain(34)]) == 33
+      and confirmed_tip_c(Chain(30), [], 12) == 12,
+      "fix round 7 (M-18, R6-L1): the own node is one counted source: its 6 extra headers or its own branch count "
+      "only where a server agrees; two servers that extend it catch it up; alone it confirms nothing (the held tip)")
+    c(confirmed_tip_c(Chain(36, 30, "x"), [Chain(30), Chain(31)], own_wins=True) == 36
+      and confirmed_tip_c(Chain(31, 22, "y"), [Chain(30), Chain(30)], own_wins=True) == 31,
+      "round 6's rule (the own node's tip alone, its chain winning) lets one own node 6 high, or on its own "
+      "branch, set the confirmed tip")
     res = search()
     every = [lie for _, lies in INPUTS for lie in lies]
     c(len(every) == len(set(every)) == len(LIE_NAMES) and all(any(k[1] == lie for k in res) for lie in every),
@@ -1637,10 +1792,11 @@ def checks():
         for cfg in CONFIGS:
             rows = [(lie, s, r) for lie in lies if (cfg, lie) in res for s, r in res[(cfg, lie)] if r]
             bad = [f"{lie} / {s}" for lie, s, r in rows if not holds(r, cfg)]
-            c(not bad, f"invariants, {name}, {CONFIG_NAMES[cfg]}: no single source loses the payment or spends the "
-              "member's balance or an expensive rung early; at most one schedule step over; any delay alerted"
-              + (" (degraded: losses and overpayments only under the standing sources_short alert)" if cfg == "two" else "")
-              + (f" — FAILS: {bad}" if bad else ""))
+            what = ("no single source loses the payment or spends the member's balance or an expensive rung early; at "
+                    "most one schedule step over; any delay alerted" if cfg != "two" else
+                    "(ii) only: no single source spends the member's balance or an expensive rung early; losses and "
+                    "overpayments only under the standing sources_short alert (the residuals: the L-17 check)")
+            c(not bad, f"invariants, {name}, {CONFIG_NAMES[cfg]}: {what}" + (f" — FAILS: {bad}" if bad else ""))
     full_ok = all(not r["lost"] and not r["early"] and r["over"] <= 1
                   for (cfg, lie), rs in res.items() if cfg != "two" for _, r in rs if r)
     c(full_ok, "with the own node or three servers no single source, of any input, loses anything or overpays "
@@ -1682,13 +1838,68 @@ def checks():
     okch &= not child_rebuild([("server", "fee")]) and child_rebuild([("server", "fee"), ("server", "fee")])
     okch &= child_rebuild([("own", "fee")]) and not child_rebuild([("server", "fee"), ("server", "conflict")])
     c(fee_reading(None, False, [1_000, None]) == 0.0 and fee_reading(None, False, [1_000, 3]) == 3
-      and fee_reading(5, False, [1_000, 3]) == 3 and fee_reading(5, True, [1_000, 3]) == 5,
-      "R5-M1: a single server's reading counts for nothing; two give the lower; the own node's only while current")
+      and fee_reading(5, False, [1_000, 3]) == 3 and fee_reading(5, True, [1_000, 3]) == 3
+      and fee_reading(1_000, True, [3, 4]) == 3 and fee_reading(1_000, True, [None, None]) == 0.0
+      and fee_reading(2, True, [None, 9]) == 2,
+      "R5-M1, R6-M2: one source's reading (the own node's included) counts for nothing alone; two or more give the "
+      "lowest current one; the own node's only while current")
     shy2 = Path("server", True, lambda t, j: j <= 4 or "conflict")
     c(send_to_paths(5, lambda j: j - 1 if j > 0 else None, 0, [shy2], 0) == (None, []),
       "4.4: a refusal for any reason but non-final moves nothing on that path (no lower rung is sent)")
     c(okch, "L-16 / PS-H35: a paid live child's rate never rises on one source's reading, and one server's refusal "
       "rebuilds nothing (the own node's or two servers' does)")
+    # Fix round 7 (rev373a M-17, M-18; rev373b R6-M1, R6-M2, R6-L1): the commitment's confirmation is an input
+    # with a proof rule; the own node is one source, searched for every input like a server.
+    pk = lambda r: (None if r["conf"] is None else r["conf"] - C0, None if r["last"] is None else r["last"] - C0)
+    late_any = search_run("late, c > L", "three", "c_late", ("c_any",))
+    late_new = search_run("late, c > L", "three", "c_late")
+    early_any = search_run("late, c > L", "three", "c_early", ("c_any",))
+    spike_any = search_run("spike", "three", "c_late", ("c_any",))
+    honest_late, honest_spike = search_run("late, c > L", "three", "none"), search_run("spike", "three", "none")
+    c(pk(late_any) == (None, None) and pk(early_any) == (None, 92) and pk(spike_any) == (47, None)
+      and pk(late_new) == pk(honest_late) == (None, 132) and pk(search_run("spike", "three", "c_late")) == pk(honest_spike)
+      == (27, None),
+      "M-17 / R6-M1 / PS-H36: c taken from one server's unproven report: 20 late loses the late output (V = 15,000, "
+      "c > L; the last rung would go at c + 152, after O) and holds the claim to c + 47; 40 early sends V - 330 at "
+      "c + 92; with c proven (a Merkle proof against a header two sources hold) every case is honest: c + 132, c + 27")
+    c(all(judge(s[0], cfg, lie, ("c_any",)) is not None for s in SCENARIOS for cfg in CONFIGS for lie in ("c_late", "c_early"))
+      and any(judge("late, c > L", cfg, "c_early", ("c_any",))["early"] for cfg in CONFIGS)
+      and any(judge("late, c > L", cfg, "c_late", ("c_any",))["lost"] for cfg in CONFIGS),
+      "M-17: the unproven rule breaks invariant (i) (lost) and (ii) (early) on one source's report")
+    pen = search_run("penalty", "own", "none")
+    c(pen["conf"] == C0 + 1 and all(judge("penalty", cfg, lie)["delay"] == 0 and not judge("penalty", cfg, lie)["lost"]
+                                    for cfg in ("own", "three") for lie in ("c_late", "c_none", "c_late_fork", "spent_false",
+                                                                           "silent", "stale")),
+      "invariant (i) for penalties: sent from the first proven confirmation (mined at c + 1), and no single source's "
+      "confirmation, spend or header report delays it with a full source set")
+    c(judge("calm late waker, p = 1,000,000", "own", "own_fee_high", ("own_alone",))["over"] == 15
+      and judge("calm late waker", "own", "own_fee_high", ("own_alone",))["over"] == 11
+      and all(judge(s[0], "own", "own_fee_high")["over"] == 0 for s in SCENARIOS),
+      "R6-M2 / PS-H37: a current own node reading 1,000 sat/vB (a stale estimate after a spike): round 6's own "
+      "estimate alone sends calm late wakers 11 and 15 steps up; the lowest of two or more readings moves nothing")
+    c(judge("spike", "own", "own_spent", ("own_stop",))["lost"] and not judge("spike", "own", "own_spent")["lost"],
+      "PS-H37: the own node reporting the output spent: round 6 (its report alone stops) loses the claim; two "
+      "counted sources needed, nothing")
+    c(judge("late, c > L", "own", "own_fork", ("own_wins",))["lost"] and judge("late, c > L", "own", "own_high6",
+                                                                             ("own_wins",))["early"]
+      and not judge("late, c > L", "own", "own_fork")["lost"] and not judge("late, c > L", "own", "own_high6")["early"],
+      "R6-L1 / PS-H37: round 6's own-node tip alone: the own node eclipsed on a slower branch loses the late output, "
+      "and 6 high (a testnet minimum-difficulty branch) sends V - 330 early; as one of three sources, nothing")
+    # rev373a L-17: the two-source column is judged against its named residuals, not only against sources_short:
+    # a loss only for a source that is stale, silent, on its own branch or refusing; more than one step over only
+    # for unchecked headers (132 high); every delay alerted.
+    two_lost = {lie for (cfg, lie), rs in res.items() if cfg == "two" for _, r in rs if r and r["lost"]}
+    two_over = {lie for (cfg, lie), rs in res.items() if cfg == "two" for _, r in rs if r and r["over"] > 1}
+    c(two_lost == {"stale", "silent", "fork", "c_early_fork", "c_late_fork", "refuse_nonfinal", "refuse_rung_ahead",
+                   "refuse_conflict", "refuse_fee", "high6_refuse"} and two_over == {"high132"},
+      "L-17: two sources, no own node: a loss only for a stale, silent, forked or refusing source, more than one step "
+      "over only for 132 unchecked headers (the named residuals, under sources_short)")
+    own_lies = [lie for _, lies in INPUTS for lie in lies if lie.startswith("own_")]
+    rows_own = {name for name, lies in INPUTS if any(l.startswith("own_") for l in lies)}
+    c(rows_own == {name for name, _ in INPUTS} - {"Time (the tower's clock)"}
+      and all(holds(r, "own") for lie in own_lies for _, r in res[("own", lie)] if r),
+      f"PS-H37: the own node lies about every input row but time ({len(own_lies)} own-node faults), and both invariants "
+      "and the one-step bound hold for each")
     print("checks passed" if ok else "checks FAILED")
     return ok
 
