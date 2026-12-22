@@ -7,9 +7,13 @@
    for 1 to 7 shards, every test is in exactly one shard, the split is the
    same each time, and no shard is above the even share by more than the
    longest test (the longest-first bound). A name given twice is refused.
-2. The committed weights at CI's 4 shards: every shard is at most 30 minutes
-   of test time on a 4-core runner (about 35 with the build); when this
-   fails, refresh the weights or add a shard (docs/notes/ci.md).
+2. The committed weights at CI's shard count (read from ci.yml's job
+   valgrind-shard: its name "of N", its matrix 0 to N-1, its --shard I/N, the
+   aggregator's N manifests, and agent-run.yml's N shards, all the same N):
+   every shard is at most 28 minutes of test time on a 4-core runner (about
+   32 with setup and the build), and no single test is above 28 minutes; when
+   this fails, refresh the weights, split the test or add a shard
+   (docs/notes/ci.md).
 3. --check-manifests passes one run's good manifests and fails, naming the
    fault, when a shard is missing or doubled, a test ran twice or not at all,
    a shard ran other tests than it was given, or the shards saw different
@@ -22,6 +26,7 @@ Standard library only; nothing is built.
 import importlib.util
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -31,6 +36,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 TOOL = os.path.join(ROOT, "tools", "valgrind-tests.py")
 WEIGHTS = os.path.join(ROOT, "tools", "valgrind-weights.json")
+CI = os.path.join(ROOT, ".github", "workflows", "ci.yml")
+AGENT_RUN = os.path.join(ROOT, ".github", "workflows", "agent-run.yml")
+SHARD_MINUTES = 28   # of tests, 4 at a time; with about 4 minutes of setup and build, well inside the 60-minute limit
 failures = []
 
 
@@ -66,13 +74,43 @@ def test_split():
         check(True, "a name given twice is refused")
 
 
+def ci_shards():
+    """N, from ci.yml's valgrind shards, checked against every other place that names it; None if they differ."""
+    with open(CI) as f:
+        ci = f.read()
+    with open(AGENT_RUN) as f:
+        agent = f.read()
+    job = ci[ci.index("\n  valgrind-shard:\n"):]
+    job = job[:job.index("\n  # ", 1)]
+    name = re.findall(r"name: valgrind \(shard \$\{\{ matrix\.shard \}\} of (\d+)\)", job)
+    matrix = re.findall(r"\n        shard: \[([0-9, ]+)\]", job)
+    run = re.findall(r"--shard \$\{\{ matrix\.shard \}\}/(\d+) ", job)
+    agg = re.findall(r'\[ "\$#" = (\d+) \] && \[ -e "\$1" \] \|\| \{ echo "::error::\$# valgrind manifests, want (\d+)"', ci)
+    ag = re.findall(r'"valgrind \(shard %d of (\d+)\)" % i, "valgrind", "valgrind", shard="%d/(\d+)" % i\) for i in range\((\d+)\)', agent)
+    ag0 = re.findall(r'if \[ "\$SHARD" = 0/(\d+) \]', agent)
+    check(len(name) == 1 and len(matrix) == 1 and len(run) == 1 and len(agg) == 1 and len(ag) == 1 and len(ag0) == 1,
+          "ci.yml and agent-run.yml name the valgrind shard count once in each place")
+    if not (len(name) == 1 and len(matrix) == 1 and len(run) == 1 and len(agg) == 1 and len(ag) == 1 and len(ag0) == 1):
+        return None
+    n = int(name[0])
+    same = ([int(x) for x in matrix[0].split(",")] == list(range(n)) and int(run[0]) == n and
+            int(agg[0][0]) == n == int(agg[0][1]) and all(int(x) == n for x in ag[0]) and int(ag0[0]) == n)
+    check(same, "every place says %d valgrind shards (the job's name, matrix, --shard, the manifests, agent-run.yml)" % n)
+    return n if same else None
+
+
 def test_committed_balance():
     weights, default = vt.load_weights(WEIGHTS)
     check(default >= 60, "the default for a new test is at least a minute (%ss)" % default)
-    _, load = vt.split(sorted(weights), 4, weights, default)
+    n = ci_shards()
+    if n is None:
+        return
+    _, load = vt.split(sorted(weights), n, weights, default)
     worst = max(load) / 4 / 60
-    check(worst <= 30, "4 shards: the heaviest is %.1f minutes of tests on 4 cores, at most 30" % worst)
-    check(max(weights.values()) / 60 <= 30, "no single test above 30 minutes (%.1f)" % (max(weights.values()) / 60))
+    check(worst <= SHARD_MINUTES, "%d shards: the heaviest is %.1f minutes of tests on 4 cores, at most %d" % (
+        n, worst, SHARD_MINUTES))
+    check(max(weights.values()) / 60 <= SHARD_MINUTES, "no single test above %d minutes (%.1f)" % (
+        SHARD_MINUTES, max(weights.values()) / 60))
 
 
 def manifests(folder, sel, shards, ran=None, n=None):

@@ -59,11 +59,32 @@ spec.loader.exec_module(cc)
 
 o = cc.classify_pr(["docs/notes/ci.md", "spec/exit.md", "README.md"])
 check(o["mode"] == "docs" and o["interface"] == "false" and o["heavy"] == "true", "PR: documents only is docs")
+CHEAP = "hostile_cases_listed|hostile_claim_oracle|hostile_hh12_withheld_fulfil"
 o = cc.classify_pr(["core/exit/exit_engine.c", "docs/x.md"])
-check(o["mode"] == "targeted" and o["tests"] == "^(exit)(_|$)" and o["interface"] == "false",
-      "PR: an exit change is targeted at the exit family")
+check(o["mode"] == "targeted" and o["tests"] == "^(exit|" + CHEAP + ")(_|$)" and o["interface"] == "false",
+      "PR: an exit change is targeted at the exit family and the hostile suite's cheap checks")
 o = cc.classify_pr(["program/main.c"])
 check(o["mode"] == "targeted" and o["interface"] == "true" and o["tsan"] == "true", "PR: program/ runs the browser and TSan")
+
+# The hostile suite (docs/TESTING.md, the hostile-first rule): its cheap checks run in every targeted
+# pull request; its own files are never documents only; an area that runs the program runs its cases.
+def runs(o, name):
+    return o["mode"] == "full" or (o["mode"] == "targeted" and re.search(o["tests"], name) is not None)
+for ch in (["core/exit/exit_engine.c"], ["ports/net/noise.c"], ["program/faults.c"], ["signer/signer.c"],
+           ["tests/tree/x.c"], ["ports/api/route.c", "docs/x.md"]):
+    o = cc.classify_pr(ch)
+    for t in cc.HOSTILE_CHEAP:
+        check(runs(o, t), f"PR: {ch} runs {t}")
+o = cc.classify_pr(["program/faults.c"])
+check(runs(o, "hostile_never_fund") and runs(o, "hostile_feemarket"), "PR: program/ runs the hostile cases")
+o = cc.classify_pr(["core/exit/exit_engine.c"])
+check(not runs(o, "hostile_never_fund"), "PR: an exit-only change runs only the cheap hostile checks")
+for p in ("docs/design-2026-12/THREAT-MODEL-2.md", "tests/hostile/expected-red.txt", "tests/hostile/hh_claim.py"):
+    o = cc.classify_pr([p, "docs/notes/ci.md"])
+    check(o["mode"] == "targeted" and all(runs(o, t) for t in cc.HOSTILE_CHEAP + ("hostile_feemarket",))
+          and not runs(o, "program_slice1"), f"PR: {p} is not documents only: it runs the hostile tests")
+check(cc.classify_pr(["docs/design-2026-12/DESIGN-2-BUILD.md"])["mode"] == "docs",
+      "PR: another design document is still documents only")
 for p in ("CMakeLists.txt", ".github/workflows/ci.yml", "tools/x.py", "core/tree/tree.c", "fuzz/corpus/a"):
     check(cc.classify_pr([p])["mode"] == "full", f"PR: {p} is full")
 check(cc.classify_pr([])["mode"] == "full", "PR: an empty list is full")
@@ -242,9 +263,9 @@ for f in sorted(CHEAP_ONLY):
 DRAFT = "github.event.pull_request.draft != true"
 GROUP = ("!(github.event_name == 'merge_group' && needs.changes.result == 'success' && "
          "needs.changes.outputs.heavy == 'false')")
-HEAVY = {"msan", "valgrind-shard", "ctime-debug", "fuzz", "node-mutants-shard", "signer-mutants-shard",
-         "valgrind", "node-mutants", "signer-mutants"}
-AGGREGATORS = {"valgrind", "node-mutants", "signer-mutants"}
+HEAVY = {"msan-shard", "valgrind-shard", "ctime-debug", "fuzz", "node-mutants-shard", "signer-mutants-shard",
+         "msan", "valgrind", "node-mutants", "signer-mutants"}
+AGGREGATORS = {"msan", "valgrind", "node-mutants", "signer-mutants"}
 
 
 def jobs(text):

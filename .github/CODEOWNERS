@@ -12,6 +12,20 @@
 /tests/tools/test_check_tags.py       @8144225309
 /.github/workflows/ci.yml             @8144225309
 /.github/CODEOWNERS                   @8144225309
+# CI and the hostile suite's guards (review B of #358, M-R6): any pull request
+# can rewrite the CI it is tested by. Advisory: main does not require a code
+# owner's review; making it required is the owner's setting. The required job
+# "no addresses or local paths" also refuses a change here unless the pull
+# request's head commit carries the commit status ci-change-reviewed=success
+# (docs/TESTING.md, "CI changes").
+/.github/                             @8144225309
+CTestCustom*                          @8144225309
+/tests/hostile/ctest-manifest.json    @8144225309
+/tests/hostile/expected-red.txt       @8144225309
+/tests/hostile/hh_claim.py            @8144225309
+/tools/check-hostile-cases.py         @8144225309
+/tools/check-ci-change-label.py       @8144225309
+/tests/tools/test_check_ci_change_label.py  @8144225309
 # The test oracle's guards: what the boundary check leaves uncounted rests on them.
 /tests/oracle/upstream/               @8144225309
 /tests/oracle/IMPORT.md               @8144225309

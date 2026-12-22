@@ -697,6 +697,113 @@ static int idx_record(gz_node_t *c, const uint8_t scope[32], uint32_t epoch, uin
     return port->index && port->index(port->ctx, scope, epoch, key_index, ci) == 0;
 }
 
+/* ---- the signer's tree hold (SL2-B9 B9b; docs/notes/d2-open.md 7, TH-3) ----------
+ * The node hands the signer the round's inputs, never a tree: the saved
+ * round_propose, the scope's outer and current terms records as its lobby
+ * stores them, with their signatures, the round_id its party signed (the
+ * journal's word, [MILESTONE-ONLY] MT-69) and a member's payout index. The
+ * signer recomputes the scope, checks every signature and builds the tree by
+ * core/tree's rules itself (gz_sg_tree_hold). Asked at R3 (signslot.c) and
+ * at every start, before any bind. A refusal leaves no hold: no channel of
+ * the scope binds, its watcher still runs, and the node says why
+ * (chan-hold-missing). */
+static gz_status_t hold_line(gz_action_list_t *out, const char *what, const uint8_t scope[32], const uint8_t round_id[32],
+                             const char *at, const char *why)
+{
+    text_t t;
+    t.n = 0;
+    t.s[0] = 0;
+    t_str(&t, what);
+    t_str(&t, " scope=");
+    t_hex(&t, scope, 8);
+    t_str(&t, " round=");
+    t_hex(&t, round_id, 8);
+    t_str(&t, " at=");
+    t_str(&t, at);
+    if (why) {
+        t_str(&t, " why=");
+        t_str(&t, why);
+    }
+    return log_text(out, &t);
+}
+
+gz_status_t gz_chp_hold(gz_node_t *c, const gz_sign_round_t *r, uint32_t epoch, uint32_t key_index, const char *at,
+                        int *held, gz_action_list_t *out)
+{
+    const gz_chan_port_t *port = c->cfg.chan;
+    gz_chan_hold_t h;
+    const slot_t *s;
+    const char *why = NULL;
+    int i;
+    *held = 0;
+    memset(&h, 0, sizeof h);
+    memcpy(h.scope, r->def.outer_digest, 32);
+    h.key_epoch = epoch;
+    h.key_index = key_index;
+    h.propose = r->proposal;
+    h.propose_len = r->proposal_len;
+    h.signed_round_id = r->id;
+    i = gz_route_slot_by_scope(c, r->def.outer_digest);
+    s = i >= 0 ? &c->slots[i] : NULL;
+    /* the terms as its lobby stores them: once the lobby is gone there is nothing to hold from (D-b92-10) */
+    if (!s || s->kind != SLOT_KIND_LOBBY || s->host != c->cfg.host || r->proposal_len == 0)
+        why = "lobby";
+    else if (s->host) {
+        h.outer = s->lobby.h.outer;
+        h.outer_len = s->lobby.h.outer_len;
+        h.outer_sig = s->lobby.h.outer_sig;
+        h.current = s->lobby.h.current;
+        h.current_len = s->lobby.h.current_len;
+        h.current_sig = s->lobby.h.current_sig;
+    } else if (!s->lobby.m.have_terms || s->lobby.m.payout_records == 0)
+        why = "lobby";   /* a design-2 member's seat has its payout index (B9-1) */
+    else {
+        h.outer = s->lobby.m.outer;
+        h.outer_len = s->lobby.m.outer_len;
+        h.outer_sig = s->lobby.m.outer_sig;
+        h.current = s->lobby.m.current;
+        h.current_len = s->lobby.m.current_len;
+        h.current_sig = s->lobby.m.current_sig;
+        h.payout_index = s->lobby.m.payout_index;
+    }
+    if (!why && (!port->hold || port->hold(port->ctx, &h) != 0)) why = "signer";   /* RULE-NODE:HOLD_SIGNER_SAYS */
+    if (why) return hold_line(out, "chan-hold-missing", r->def.outer_digest, r->id, at, why);
+    *held = 1;
+    return hold_line(out, "chan-hold", r->def.outer_digest, r->id, at, NULL);
+}
+
+/* TH-3 at the start: the round of every reservation not ended by Dead (nor refused by the signer at this
+ * start) held again, each round once, before any bind. A round the signing engine no longer holds (or holds
+ * as Dead, or as an attempt the host gave up) gives no hold. */
+static gz_status_t hold_at_start(gz_node_t *c, gz_action_list_t *out)
+{
+    chp_t *p = P(c);
+    gz_status_t st = GZ_OK;
+    for (uint32_t i = 0; i < CHP_IDX_MAX && st == GZ_OK; i++) {
+        const chp_idx_t *x = &p->idx[i];
+        const gz_sign_round_t *r = NULL;
+        int dup = 0, held = 0;
+        if (!x->used || x->state == 3u || x->refused) continue;   /* RULE-NODE:HOLD_START_STATES */
+        for (uint32_t j = 0; j < i && !dup; j++)
+            dup = p->idx[j].used && p->idx[j].state != 3u && !p->idx[j].refused &&
+                  memcmp(p->idx[j].round_id, x->round_id, 32) == 0 && memcmp(p->idx[j].scope, x->scope, 32) == 0;
+        if (dup) continue;
+        for (size_t k = 0; c->sign_on && c->sign && k < GZ_SIGN_MAX_ROUNDS && !r; k++) {
+            const gz_sign_round_t *q = &c->sign->rounds[k];
+            if (q->state == GZ_SIGN_ROUND_FREE || q->state == GZ_SIGN_ROUND_ABORTED || q->state == GZ_SIGN_ROUND_DEAD ||
+                q->state == GZ_SIGN_ROUND_FAILED)
+                continue;
+            if (memcmp(q->id, x->round_id, 32) == 0 && memcmp(q->def.outer_digest, x->scope, 32) == 0) r = q;
+        }
+        if (!r) {
+            st = hold_line(out, "chan-hold-missing", x->scope, x->round_id, "start", "round");
+            continue;
+        }
+        st = gz_chp_hold(c, r, x->epoch, x->key_index, "start", &held, out);
+    }
+    return st;
+}
+
 /* Bind the signer and set the engine up: from the saved state if any. */
 static int activate(gz_node_t *c, chp_chan_t *k, gz_ch_basepoints_t *own_bp)
 {
@@ -727,6 +834,10 @@ static int activate(gz_node_t *c, chp_chan_t *k, gz_ch_basepoints_t *own_bp)
     if (k->role == GZ_CH_SIDE_MEMBER) {
         b.payout = k->payout;
         b.payout_len = 34;
+    } else {
+        /* TH-4: the host's bind names the member whose channel this is, as its reservation records it */
+        const chp_idx_t *x = idx_by_id(P(c), k->channel_id);
+        if (x && x->role == 1u && memcmp(x->scope, k->scope, 32) == 0 && x->c == k->c) b.member = x->pos;   /* RULE-NODE:HOLD_HOST_MEMBER */
     }
     memset(&sg, 0, sizeof sg);
     if (port->bind(port->ctx, &b, &sg, txid, &amount) != 0) return 0;
@@ -3993,6 +4104,8 @@ static gz_status_t chp_resume(void *e, gz_action_list_t *out, int *more)
             st = idx_line(out, "chan-index-refused", x->scope, x->epoch, x->c, "signer");
         }
     }
+    /* SL2-B9 B9b, TH-3: every such reservation's round held again by the signer, before any bind */
+    if (st == GZ_OK) st = hold_at_start(c, out);
     for (int i = 0; i < GZ_NODE_MAX_CHANNELS && st == GZ_OK; i++) {
         chp_chan_t *k = &p->ch[i];
         text_t t;
