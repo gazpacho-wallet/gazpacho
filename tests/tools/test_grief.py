@@ -101,9 +101,23 @@ for gone in ("signs no further update for that channel", "N_s = 1 for public lob
     check(gone not in text, f"the document no longer proposes: {gone}")
 # Round 5: table 4.9 separates honest members from attackers, and an honest member costs the host 0
 i_rows = tabs.get("I", [])[2:]
-check(len(i_rows) == 4 and all(r.split("|")[3].strip() == "0" and r.split("|")[4].strip() == "0"
+check(len(i_rows) == 4 and all([c.strip() for c in r.split("|")[3:8]] == ["0", "0", "0", "0", "2,219"]
                                for r in i_rows),
-      "table 4.9: an honest member, back before or after U, costs the host 0")
+      "table 4.9: every honest case costs the host 0; only a released fulfil resent after U goes unpaid")
+# Fix round 6 (rev370a RM6): under #361's PM-16 a member that had not released before its L8a date
+# fails the payment back; only a released fulfil, resent after a crash, can reach the host late
+i_head = tabs.get("I", [""])[0]
+check("not yet released" in i_head and "PM-16" in i_head and "released before its L8a date" in i_head,
+      "table 4.9 separates a released, resent fulfil from a member that had not released (PM-16)")
+for gone in ("offline past the date, then releasing", "comes back and releases",
+             "honest members are always paid", "honest members back in time are paid",
+             "paid if back before U"):
+    check(gone not in text, f"the document no longer says: {gone}")
+# RL7, RL8: U keeps a settle margin; the wallet's floor for the warning is U_w
+check("h_ext − K_node − S_set" in text and "`U_w`" in text and "Q3" in text and "(g)" in text,
+      "U keeps the settle margin S_set, the wallet's floor U_w is stated, Q3 offers (g)")
+check("136 blocks after `h_out` on signet" in text and "194 on signet" in text,
+      "U (136 after h_out) and the trimmed upstream hold (194) match the model's checked figures")
 check("Honest" in tabs.get("I", [""])[0] and "Attacker" in tabs.get("I", [""])[0],
       "table 4.9 has separate honest and attacker columns")
 check("12.1" in text and "trimmed_written_off" in text, "M12 names the member-side change to channel.md 12.1")

@@ -51,6 +51,16 @@ D_WINDOW = 144             # [PR 354] CLAIM-SAFETY 1.4: window D on real factori
 A_SIGNET = 6               # [C] exit.md 4.3: A
 C_EXT_SIGNET = 228         # [PR 361] payment.md: c_ext, the external invoice's delta, signet worked values
 UPSTREAM_LOCK = C_M_SIGNET + D_WINDOW + A_SIGNET  # the host fails upstream after h_out + D + A
+B_SIGNET = 3                # [C] exit.md 4.3: B
+M_HOST_SIGNET = 8          # [C] exit.md 4.3: M_host
+S_SET = 24                 # [A] M12's settle margin S_set: blocks the host's node needs after a
+                           # settle to collect a public upstream payment on chain if its peer is
+                           # silent; a placeholder like K_out (payment.md, 24) until measured (HN-OP-2)
+# M12's upstream deadline U for a public payer, in blocks after h_out: h_ext - K_node - S_set, with
+# h_out = h_ext - Delta_ext and Delta_ext = A + (B - 1) + M_host + K_node + D ([PR 361] payment.md
+# PW-14 at 4fb1fa44); the member computes it from its own constants (the wallet's floor U_w)
+TRIMMED_U_AFTER_OUT = D_WINDOW + A_SIGNET + (B_SIGNET - 1) + M_HOST_SIGNET - S_SET
+TRIMMED_UPSTREAM_HOLD = C_M_SIGNET + TRIMMED_U_AFTER_OUT  # a trimmed stall's upstream slot, offer to U
 
 MEMBERS = (4, 16, 64)
 FEES = (1, 5, 20, 100)
@@ -354,11 +364,16 @@ def m12_stuck(n, f_create, f_calm=F_CALM, k=MAX_ACCEPTED_HTLCS, p=HTLC_MIN - 1):
 def m12_orderings(n, f, p=HTLC_MIN - 1, others=1):
     """M12 (round 5) with one trimmed payment p held past the host's PM-13 date and `others` other
     pending (untrimmed) payments; factory created and stall at f. The host's cost in each case:
-      honest_early  an honest member returns before U, or resends a fulfil after a crash before U:
-                    credited as normal, the host fulfils upstream; 0;
-      honest_late   an honest member returns after U: the host's warning (trimmed_written_off),
-                    the wallet fails the payment back (channel.md 12.1 as amended); 0 to the host,
-                    p unpaid to the member, the payer not charged;
+      resent_early  an honest member that released before its L8a date (a crash before the
+                    commitment) resends its fulfil, and it reaches the host before U: credited as
+                    normal, the host fulfils upstream; 0;
+      unreleased    an honest member that had not released is back after its L8a date: PM-16
+                    (#361) fails the payment back, the host fails upstream and the payer is
+                    refunded; 0 to the host, nobody loses (unreleased_loss);
+      resent_late   an honest member that released before its L8a date resends its fulfil only
+                    after U: the host's warning (trimmed_written_off), the wallet fails the payment
+                    back (channel.md 12.1 as amended); 0 to the host, p unpaid to the member
+                    (member_late), the payer not charged;
       honest_r4     round 4 with channel.md 12.1 as written: the honest wallet resends the fulfil at
                     every reconnection, so its other payment is stranded and the host is forced at
                     that payment's deadline, at f;
@@ -370,7 +385,8 @@ def m12_orderings(n, f, p=HTLC_MIN - 1, others=1):
     F = Factory(n, R_rule(f))
     forced = F.stall_mixed(f, others, p)
     stuck = F.stall_trimmed(F_CALM, p)
-    return {"honest_early": 0, "honest_late": 0, "member_late": p, "honest_r4": forced,
+    return {"resent_early": 0, "unreleased": 0, "unreleased_loss": 0, "resent_late": 0,
+            "member_late": p, "honest_r4": forced,
             "stuck": stuck, "insists": forced, "today": forced}
 
 
@@ -611,17 +627,20 @@ def table_I(price):
           "one trimmed payment of 2,219 past the host's date, one other payment pending)")
     print()
     print(row(["f (stall and factory)", "R",
-               "Honest: back before the upstream deadline U, or a crash mid-settlement resent before U: host's cost",
-               "Honest: back after U, fails the payment on the host's warning (12.1 amended): host's cost",
-               "Honest: back after U, the member's loss (unpaid; the payer is not charged)",
+               "Honest, released before its L8a date (a crash), fulfil resent before U: host's cost",
+               "Honest, not yet released, back after its L8a date: fails it back under PM-16, the payer refunded: host's cost",
+               "Honest, not yet released, back after its L8a date: anyone's loss",
+               "Honest, released before its L8a date, fulfil resent after U: fails it on the host's warning (12.1 amended): host's cost",
+               "Honest, released before its L8a date, fulfil resent after U: the member's loss (unpaid; the payer is not charged)",
                "Honest under round 4 and 12.1 as written: resends the fulfil, forced at the other payment's deadline, at f",
                f"Attacker never fails it: p lost at the seat's end, closed at f = {F_CALM} when the host chooses",
                "Attacker resends the late fulfil or withholds the other payment: forced at its deadline, at f",
                "Today, no M12, honest or attacker: forced at once, at f"]))
-    print(row(["---"] * 9))
+    print(row(["---"] * 11))
     for f in FEES:
         o = m12_orderings(16, f)
-        print(row([f, R_rule(f), n0(o["honest_early"]), n0(o["honest_late"]), n0(o["member_late"]),
+        print(row([f, R_rule(f), n0(o["resent_early"]), n0(o["unreleased"]), n0(o["unreleased_loss"]),
+                   n0(o["resent_late"]), n0(o["member_late"]),
                    n0(o["honest_r4"]), n0(o["stuck"]), n0(o["insists"]), n0(o["today"])]))
     print()
 
@@ -721,7 +740,8 @@ def self_check():
         # M12 (round 5): an honest member never makes the host force and costs it nothing; an
         # attacker never costs the host more than today's close; nothing is ever credited after U
         o = m12_orderings(16, f)
-        if not (o["honest_early"] == 0 and o["honest_late"] == 0 and o["member_late"] < HTLC_MIN
+        if not (o["resent_early"] == 0 and o["unreleased"] == 0 and o["unreleased_loss"] == 0
+                and o["resent_late"] == 0 and o["member_late"] < HTLC_MIN
                 and o["stuck"] <= o["today"] and o["insists"] == o["today"]
                 and o["honest_r4"] == o["today"]):
             errs.append(f"M12 orderings f={f}")
@@ -733,6 +753,11 @@ def self_check():
         errs.append("M12's calm close at the factory's R")
     if round(m12_loop_per_day()) != 85_210:
         errs.append("M12's first-form loop: 9.6 rounds a day of 4 x 2,219")
+    # rev370a RL7: U keeps S_set for the node to collect; a trimmed stall holds its upstream slot
+    # shorter than an untrimmed one's 208 exactly when (B - 1) + M_host < S_set
+    if (TRIMMED_U_AFTER_OUT, TRIMMED_UPSTREAM_HOLD) != (136, 194) or not (
+            (TRIMMED_UPSTREAM_HOLD < UPSTREAM_LOCK) == ((B_SIGNET - 1) + M_HOST_SIGNET < S_SET)):
+        errs.append("M12's upstream deadline U with the settle margin")
     if round(tower_budget_fill(100, 1)[0]) != 4_867_601:
         errs.append("tower budget fill")
     return errs
