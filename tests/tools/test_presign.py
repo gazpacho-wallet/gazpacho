@@ -171,7 +171,7 @@ check("## 13. Fix round 6: each fifth re-check finding" in text, "section 13 map
 check("Each reading takes the higher of the servers" not in text and "take the highest server's" not in rule,
       "R5-M1: no fee reading takes the highest server's")
 check("is the **lowest** current reading of the own node" in text and "**at least two sources** give one" in text,
-      "4.1 item 3 (fix round 7, R6-M2): the lowest current reading of two or more sources, the own node one of them")
+      "4.1 item 3 (fix round 7, R6-M2): the lowest current reading of any two or more sources, the own node counting as one")
 check("raises `node_lag` and submits through its servers" not in text and "**The own node is never dropped**" in text,
       "M-16: the own node is never dropped as a submit path")
 check("do not send the own lower rung while it is there" not in rule.replace("round 5's \"do not send", ""),
@@ -209,7 +209,8 @@ for h in (36, 37):
     check(len(re.findall(rf"^\| \*\*PS-H{h}\*\* \|", text, re.M)) == 1, f"hostile case PS-H{h} is listed once")
 check("10. **The commitment's confirmation**" in rule and "**Only a proven inclusion counts:**" in rule
       and "**The confirmed c**" in rule and "**The ordinary c**" in rule, "4.1 item 10: c only from a proven inclusion, two c's")
-check("**What the own node is taken as right about**" in rule and "the own node being one of them" in rule
+check("**What the own node is taken as right about**" in rule and "**any two of them; the own node counts as one source, like a server**" in rule
+      and "own node one of them" not in text and "own node being one of them" not in text
       and "the own node's chain wins" not in rule and "its chain wins" not in rule,
       "4.1 item 1: the own node is one counted source; its chain no longer wins")
 check("depth(X)`, which no decision read, is gone" in rule and "and, once the chain ports read it" not in rule,

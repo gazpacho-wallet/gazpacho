@@ -372,7 +372,7 @@ def confirmed_tip(own, servers, held=-1):
     """TR-7: the confirmed tip and the seen tip. Each chain is a list of header ids by height (index =
     height), already checked to connect to the tower's chain and to pass the network's header rules.
     The confirmed tip is the higher of the highest height at which at least two counted sources (fix
-    round 7: the own node is one of them, never enough alone) report the same header, and `held`, the
+    round 7: any two of them; the own node counts as one source, like a server, never enough alone) report the same header, and `held`, the
     last confirmed tip (it holds there when only one source answers; a reorg is the only way down). The seen tip is the highest any one
     source reports. Fix round 4: the confirmed tip gates only the expensive steps (the last late
     rung, backed and coin rungs); the high tip (high_tip) moves everything else."""
@@ -495,7 +495,7 @@ BIG = 10 ** 9
 
 def full_set(own, n_servers):
     """Fix round 6 (TR-7): a holder has a full source set when at least three counted sources answer (fix round
-    7: the own node is one of them, so the own node and two servers, or three servers). Then one dishonest or
+    7: the own node counts as one source, like a server: the own node and two servers, or three servers). Then one dishonest or
     stale source, the own node included, is outvoted in both directions, so the ordinary steps run on the
     confirmed tip too. Otherwise (two sources: degraded) one source cannot be outvoted; ordinary steps run on
     the high tip and the standing alert `sources_short` shows."""
@@ -531,7 +531,7 @@ def own_consistent(x, own):
 def confirmed_tip_c(own, servers, held=-1, own_wins=False):
     """TR-7's confirmed tip on Chain objects (the same rule as confirmed_tip, which the checks compare). Fix
     round 7 (rev373a M-18, rev373b R6-M2, R6-L1): the highest height at which two counted sources report the
-    same header, the own node being one source among them, and the held tip. own_wins is round 6's rule (the
+    same header, any two of them (the own node counts as one source, like a server), and the held tip. own_wins is round 6's rule (the
     own node's tip counts alone, and servers contradicting it count only to the fork), which one own node on
     a minority branch (eclipsed) holds below the real chain."""
     agreed = -1
@@ -604,11 +604,11 @@ class HolderInputs:
     in order): the header chains, after the 2-hour future check (header h dated 10h minutes, a forged header
     above the real tip dated now; the tower's wall clock is 10t + wall minutes; the reference is max(wall
     clock, the confirmed tip's header time), the own node checks against the wall clock alone); the confirmed
-    tip (held between blocks; fix round 7: two counted sources agreeing, the own node one of them); the
+    tip (held between blocks; fix round 7: any two counted sources agreeing, the own node counting as one); the
     ordinary tip (the confirmed tip with a full source set, three counted sources answering, else the high
     tip) with the clock fallback on MONOTONIC minutes since it last rose; the paths (every source, the own node
-    never dropped); the fee reading (fee_reading); the spend decision (two counted sources, the own node one of
-    them); fix round 7: the commitment's confirmation (cview: the ordinary c and the confirmed c, each from a
+    never dropped); the fee reading (fee_reading); the spend decision (any two counted sources, the own node counting
+    as one); fix round 7: the commitment's confirmation (cview: the ordinary c and the confirmed c, each from a
     proven inclusion; `truth` is the real chain's c, which decides whether a proof on the real chain checks);
     and the alerts. `old` switches back one earlier rule at a time, to show what each rule closes: "fee_max"
     (R5-M1), "drop_own" (4.1's node_lag, M-16), "high_tip" (ordinary steps on the high tip with a full set),
@@ -670,7 +670,7 @@ class HolderInputs:
         c); None until known. A report counts only with its proof: a Merkle proof (or the block itself) against
         a header the tower holds, so a proof on the real chain checks only at the real c, and one on a source's
         own branch only where that branch carries the block. The confirmed c is a proven inclusion in a block
-        two counted sources hold (the own node one of them), at or below the confirmed tip; held once known
+        any two counted sources hold (the own node counts as one), at or below the confirmed tip; held once known
         (only a reorg of the confirmed chain moves it). The ordinary c is the confirmed c with a full source
         set; otherwise the EARLIEST proven inclusion on any checked chain (so no ordinary step is late), held.
         "c_any" is the unproven rule: the first counted server's report alone, whatever it says."""
@@ -703,8 +703,8 @@ class HolderInputs:
         return fee_reading(own, self.own_ok.get(t, False), rs, self.old)
 
     def stop(self, t):
-        """The output counts as spent only on two counted sources' report, B deep (fix round 7: the own node is
-        one of them; "own_stop" is round 6's rule, the own node's report alone)."""
+        """The output counts as spent only on two counted sources' report, B deep (fix round 7: any two; the own node
+        counts as one source; "own_stop" is round 6's rule, the own node's report alone)."""
         up = [x for x in self.s if x.chain(t) is not None]
         own = any(x.kind == "own" and x.spent(t) for x in up)
         if "own_stop" in self.old:
