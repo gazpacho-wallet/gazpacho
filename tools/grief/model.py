@@ -6,9 +6,12 @@ code. It prices every vector of the audit in sats, and in dollars at a stated pr
 1 / 5 / 20 / 100 sat/vB, for the solo tree of T1 (`channel_sat` 100,000) at 4, 16 and 64 members.
 
 The on-chain cost functions (the tree, a forced exit, an I-2 stall, a straggler, a member's own
-exit) reproduce `tools/hostecon/model.py` of PR #367 (HOST-ECONOMICS.md, branch host-economics)
-term for term, so that this tool runs on main without that branch; `--check` asserts #367's
-published table 3.2 to the sat, so any drift between the two models fails here.
+exit) reproduce `tools/hostecon/model.py` of PR #367 (HOST-ECONOMICS.md, branch host-economics) at
+commit 08e3a6b4 (its round 3: the HTLC-timeout's 330-sat anchor is host money, and an own exit
+includes the host's sweep) term for term, so that this tool runs on main without that branch;
+`--check` asserts that commit's published table 3.2 and 2.9 to the sat (HE_32, HE_29 below), so any
+drift between the two models fails here. A re-pin to a later #367 is a change to HE_PIN and the two
+tables.
 
 usage:
   python3 -I tools/grief/model.py              all tables (the document's)
@@ -38,6 +41,7 @@ SWEEP_VB = 137             # [C] channel.md 6.3: C_sweep, about 137 vB
 CHILD_VB = 153             # [PR 348] TOWER-FEE.md 1: a P2A child, one coin in, change out
 HTLC_VB = 219              # [C] CLAIM-SAFETY.md 1.3 item 2: V_htlc, fee 0, 330-sat keyed anchor
 HTLC_OUT_VB = 43           # [C] a payment output adds 43 vB to a commitment
+CLAIM_VB = 152             # [C] CLAIM-SAFETY 1.4: the member's claim of a payment output, 152 vB
 CHANNEL_SAT = 100_000      # [C] terms.md T1 `channel_sat`
 HTLC_MIN = 2_220           # [C] channel.md 1.2 `htlc_min`: below it a payment has no output (trimmed)
 PAY_MAX = 200_000          # [C] payment_max_sat in production builds (NO-REFUSALS 2.4, R48)
@@ -54,13 +58,18 @@ FEES = (1, 5, 20, 100)
 # ---------------------------------------------------------------- limits from the specs
 MAX_ACCEPTED_HTLCS = 4     # [C] channel.md 7.5: 1.0.0 default and maximum, each direction
 HOLD_MAX_S = 600           # [C] payment.md PW-D6: the host holds a public payment at most 600 s
-UNPROTECTED_MAX = 10_000   # [C] channel.md 1.2: 1% of the channel, at most 10,000 sat
+UNPROTECTED_MAX = min(10_000, CHANNEL_SAT // 100)  # [C] channel.md 1.2: 1% of the channel, at most
+                           # 10,000 sat: 1,000 in the standard factory
 JOIN_FEE_T1_MAX = 2_000    # [C] terms.md T1: joining fee 0 to 2,000 sat, taken from the first
                            # payment the member receives (term 64), so a seat that never settles
                            # an incoming payment pays none of it
 STATE_BLOB = 9_216         # [C] watchtower.md WT-3: state_blob_size under the ladder profile
 SEALED_BLOB = 9_232        # [C] watchtower.md WT-3: a counting tower's max_blob must be at least this
 BLOB_MB_PER_1000 = 18.46   # [C] watchtower.md WT-3: 18.46 MB of state blobs per 1,000 payments
+TOWER_BYTES_PER_PAYMENT = 20_544  # [C] channel.md, changes of 2026-12-17 (rev306a L2): 20,544,000
+                           # bytes per 1,000 payments at a tower, backup blobs included
+BLOBS_PER_PAYMENT = 4      # [R] two revoked host states per committed-then-failed payment, each a
+                           # state blob and a backup blob (watchtower.md 2.4: stored under a session)
 MAX_BLOBS_SESSION = 20_000  # [C] watchtower.md 11: the public tower's max_blobs_per_session
 I2_PATIENCE = 15           # [PR 361] D-claim2-7: the host forces after 15 blocks from an honest
                            # offer (6 at the least expiry)
@@ -68,6 +77,8 @@ RELEASE_DEADLINE = 46      # [C] NO-REFUSALS 2.3 / CLAIM-SAFETY 9.6: h - A about
 N_CAP = (50_000, 67_000)   # [PR 369] proposal N's cap lines (49,999 / 66,999 destroyed at most)
 T2_BASE_MSAT = 1_000       # [C] terms.md T2: fee base 1,000 msat
 T2_PPM = 1_000             # [C] terms.md T2: fee proportional 1,000 millionths
+COVER_F = 20_000           # [PR 369] COVER-1.0 0W.7 (acb03efc): capped cover F per covered payment,
+                           # S = 1 covered payment with signed rungs per seat; the drain is F + 330
 
 # ---------------------------------------------------------------- assumptions, named
 CAPITAL_RATE = 0.05        # [A] cost of capital a year, as #367
@@ -78,6 +89,11 @@ PUBLIC_SLOTS = (483, 30)   # [A] slots on one public channel: BOLT 2's maximum, 
                            # setting many nodes use
 PAY_MIN = 1                # [A] the smallest payment a griefer sends where term 74 is absent
 TOWER_USD_GB_MONTH = 0.02  # [A] storage price for a tower operator, dollars per GB-month
+TOWER_BUDGETS_GB = (100, 1_000)  # [A] the free public tower's total storage budget (watchtower.md
+                           # 11 names a budget, not its size)
+SPAM_RATE = 1.0            # [A] committed-then-failed payments a second one channel carries
+F_CALM = 1                 # [A] the rate of a calm night, for a close scheduled with slack (#368
+                           # D-feetime-3)
 
 
 def ceil_div(a, b):
@@ -186,8 +202,10 @@ class Factory:
                 + fee(max(f, 1), SWEEP_VB))
 
     def htlc_timeout(self, f):
-        """The host's HTLC-timeout (219 vB, fee 0) with a 153-vB child that spends its 330 anchor."""
-        return max(0, fee(max(f, 1), HTLC_VB + CHILD_VB) - ANCHOR_MEMBER_CM)
+        """The host's HTLC-timeout (219 vB, fee 0) with a 153-vB child that spends its 330-sat
+        anchor. The anchor is host money (channel.md 0 item 13, 4.5), so it is counted, as #367's
+        round 3 counts it."""
+        return ANCHOR_MEMBER_CM + max(0, fee(max(f, 1), HTLC_VB + CHILD_VB) - ANCHOR_MEMBER_CM)
 
     def forced_exit(self, f):
         return self.path_cost(f) + self.commit_and_sweep(f)
@@ -200,11 +218,13 @@ class Factory:
     def straggler(self, f, b=0):
         return self.path_cost(f) + min(self.commit_and_sweep(f), self.channel - b + P(self.R))
 
-    def own_exit_prepaid(self):
-        """What the host's prepaid fees and anchors lose when a member leaves alone."""
+    def own_exit(self, f):
+        """What a member leaving alone costs the host: its prepaid fees and anchors, and its sweep
+        of its own output on the member's commitment at the market (as #367's round 3)."""
         R = self.R
         txs = [node_vb(k) for k in self.path_ks] + [COMMIT_VB]
-        return sum(fee(R, v) for v in txs) + ANCHOR_TREE * len(self.path_ks) + ANCHOR_MEMBER_CM
+        return (sum(fee(R, v) for v in txs) + ANCHOR_TREE * len(self.path_ks) + ANCHOR_MEMBER_CM
+                + fee(max(f, 1), SWEEP_VB))
 
     def member_exit_fees(self, f):
         """What a member pays itself to leave alone at f (exit.md 5.10a, as #367)."""
@@ -215,8 +235,8 @@ class Factory:
         return out + fee(max(f, 1), SWEEP_VB)
 
     def stall_trimmed(self, f, p):
-        """I-2's forced exit for a withheld payment below htlc_min: no payment output, so nothing
-        to time out or claim. Its value p is in the host's commitment fee, which lowers the child
+        """I-2's forced exit for withheld payments below htlc_min, together p: no payment output,
+        so nothing to time out or claim. p is in the host's commitment fee, which lowers the child
         bump the commitment needs; the close recovers nothing."""
         R = self.R
         prepaid = fee(R, COMMIT_VB) + p
@@ -228,6 +248,14 @@ class Factory:
         claims it with the secret, so the host builds no HTLC-timeout (path, commitment + 43 vB,
         sweep)."""
         return self.path_cost(f) + self.commit_and_sweep(f, 1)
+
+    def cover_drain(self, f, withheld=0):
+        """Only under #369's capped cover: the seat's one covered released payment is burned by
+        its highest free rung on the host's commitment (F + 330 to fees; no HTLC-timeout for it),
+        and `withheld` more payments are timed out as in a stall."""
+        k = 1 + withheld
+        return (self.path_cost(f) + self.commit_and_sweep(f, k) + withheld * self.htlc_timeout(f)
+                + COVER_F + ANCHOR_MEMBER_CM)
 
     def all_stalled(self, f):
         """Every member of the factory stalls one payment at once: every tree transaction once,
@@ -274,6 +302,40 @@ def write_off_threshold(n, f, f_later=1, hostile_after=True):
     now = F.stall(f)
     later = F.late_close_with_output(f_later) if hostile_after else 0
     return max(0, now - later)
+
+
+def burn_cap(b=0):
+    """V7: the largest burn of a released payment's claim the host's choice of moment can cause:
+    CLAIM-SAFETY's worst since 2017, capped by `payment_max_sat` and by L2 (balance + pending
+    incoming <= channel_sat), less the 330-sat anchor."""
+    return min(BURN_SINCE_2017, PAY_MAX, CHANNEL_SAT - b) - ANCHOR_MEMBER_CM
+
+
+def burn_rate(burn):
+    """The fee rate at which the claim (152 vB) burns `burn`: (p - 330) / 152 sat/vB."""
+    return burn / CLAIM_VB
+
+
+def m12_loop_per_day(k=MAX_ACCEPTED_HTLCS, p=HTLC_MIN - 1, round_blocks=I2_PATIENCE):
+    """The first form of M12 (write off a trimmed payment, keep the channel and credit a late
+    fulfil): a self-routing seat withholds k trimmed payments, the host fails them upstream at its
+    date (the sender is refunded), the seat then fulfils and is credited k x p, and repeats. Sat per
+    seat per day."""
+    return 144 / round_blocks * k * p
+
+
+def m12_frozen(n, f_calm=F_CALM, k=MAX_ACCEPTED_HTLCS, p=HTLC_MIN - 1):
+    """M12 as redesigned: the write-off ends the seat. The host fails upstream at the date, credits
+    no late fulfil, offers the seat nothing more and forces it with slack on a calm night: a close
+    at f_calm whose commitment carries the k trimmed payments as fee (p lost once per seat)."""
+    return fx(n, f_calm).stall_trimmed(f_calm, k * p)
+
+
+def tower_budget_fill(budget_gb, channels, rate=SPAM_RATE):
+    """The free public tower's whole budget filled by committed-then-failed payments pushed into
+    `channels` members' channels at `rate` a second each: payments needed, and hours."""
+    pays = budget_gb * 1e9 / TOWER_BYTES_PER_PAYMENT
+    return pays, pays / (channels * rate) / 3600
 
 
 def n_destroyed_per_seat(cap, room):
@@ -326,8 +388,10 @@ def table_A(price):
         ("I-2 stall, four withheld (L3's maximum)", "host", lambda F, f: F.stall(f, 4)),
         ("Each further withheld payment in the same close", "host",
          lambda F, f: F.stall(f, 2) - F.stall(f, 1)),
-        ("Member leaves alone: the host's prepaid share lost", "host",
-         lambda F, f: F.own_exit_prepaid()),
+        ("Each timed-out payment's second-stage sweep (can wait for a calm night; at 1 sat/vB)",
+         "host", lambda F, f: fee(1, SWEEP_VB)),
+        ("Member leaves alone: the host's prepaid share lost and its sweep", "host",
+         lambda F, f: F.own_exit(f)),
         ("Member leaves alone: its own fees above R", "member", lambda F, f: F.member_exit_fees(f)),
         ("Host left the seat to E: room and overhead lost", "host", lambda F, f: F.failure_at_E()),
     ]
@@ -377,11 +441,22 @@ def table_D(price):
     print()
     print(row(["f now", "Force now (I-2 stall)", "Write-off cheaper below p, member cooperates after",
                "Write-off cheaper below p, member stays hostile (forced later at f = 1)",
-               f"Trimmed p (below {HTLC_MIN:,}): forcing now costs, p included"]))
-    print(row(["---"] * 5))
+               f"Trimmed p (below {HTLC_MIN:,}): forcing now costs, p included",
+               f"Four trimmed: forcing now (4 x {HTLC_MIN - 1:,})",
+               f"Four trimmed under M12 as redesigned: seat frozen, forced at f = {F_CALM} with slack"]))
+    print(row(["---"] * 7))
     for f in FEES:
-        print(row([f, n0(fx(16, f).stall(f)), n0(write_off_threshold(16, f, hostile_after=False)),
-                   n0(write_off_threshold(16, f)), f"{n0(fx(16, f).stall_trimmed(f, HTLC_MIN - 1))} at p = {HTLC_MIN - 1:,}"]))
+        F = fx(16, f)
+        print(row([f, n0(F.stall(f)), n0(write_off_threshold(16, f, hostile_after=False)),
+                   n0(write_off_threshold(16, f)), f"{n0(F.stall_trimmed(f, HTLC_MIN - 1))} at p = {HTLC_MIN - 1:,}",
+                   n0(F.stall_trimmed(f, 4 * (HTLC_MIN - 1))), n0(m12_frozen(16))]))
+    print()
+    print(row(["M12's first form (keep the channel, credit a late fulfil): the loop", "Value"]))
+    print(row(["---"] * 2))
+    print(row([f"Written off and then credited per round per seat (4 x {HTLC_MIN - 1:,})",
+               n0(MAX_ACCEPTED_HTLCS * (HTLC_MIN - 1))]))
+    print(row([f"Rounds a day (one per {I2_PATIENCE} blocks, I-2's date)", f"{144 / I2_PATIENCE:.1f}"]))
+    print(row(["Taken from the host per seat per day", n0(m12_loop_per_day())]))
     print()
 
 
@@ -412,14 +487,24 @@ def table_F(price):
     print("## F. Update spam against a member's towers")
     print()
     print(row(["Payments pushed into one channel", "State blobs per tower (MB)",
-               "Tower sessions filled (20,000 blobs each)",
+               "Tower sessions filled (20,000 blobs each; 4 blobs a payment, backups included)",
                "Attacker's cost, unknown hash (committed, then failed)",
                "Attacker's cost, settled at 1 sat each", "Tower storage a month"]))
     print(row(["---"] * 6))
     for k in (1_000, 10_000, 100_000):
         mb = tower_fill(k)
-        print(row([n0(k), f"{mb:,.1f}", f"{k * 2 / MAX_BLOBS_SESSION:,.1f}", "0 (no fee on failure)",
+        print(row([n0(k), f"{mb:,.1f}", f"{k * BLOBS_PER_PAYMENT / MAX_BLOBS_SESSION:,.1f}",
+                   "0 (no fee on failure)",
                    money(tower_spam_cost(k), price), f"${mb / 1000 * TOWER_USD_GB_MONTH:,.4f}"]))
+    print()
+    print(row(["The free public tower's whole budget (V8b)", "Failed payments to fill it",
+               "Hours, 100 channels", "Hours, 1,000 channels", "Attacker's cost"]))
+    print(row(["---"] * 5))
+    for gb in TOWER_BUDGETS_GB:
+        pays, h100 = tower_budget_fill(gb, 100)
+        _, h1000 = tower_budget_fill(gb, 1_000)
+        print(row([f"{gb:,} GB ({TOWER_BYTES_PER_PAYMENT:,} bytes a payment, {SPAM_RATE:g} a second a channel)",
+                   n0(pays), f"{h100:,.1f}", f"{h1000:,.1f}", "0 (no fee on failure)"]))
     print()
 
 
@@ -428,48 +513,75 @@ def table_G(price):
     print()
     print(row(["Rank", "Vector", "Victim", "Victim's cost", "Attacker's cost", "Exists today"]))
     print(row(["---"] * 6))
-    F = fx(16, 100)
+    F, F5 = fx(16, 100), fx(16, 5)
     room = F.channel - fee(F.R, COMMIT_VB) - ANCHOR_MEMBER_CM
+    burn = burn_cap()
     items = [
         ("V9+V1: stall timed into a spike, four payments", "host", F.stall(100, 4),
+         money(F.stall(100, 4), price), "0 sat (free seat)", "yes"),
+        ("V1: stall, one withheld payment", "host", F.stall(100, 1), money(F.stall(100, 1), price),
          "0 sat (free seat)", "yes"),
-        ("V7: host chooses the moment; a released payment's claim burns up to p - 330", "member",
-         min(BURN_SINCE_2017, PAY_MAX - 330),
-         "its own close at that stretch (more than 153,300)", "yes (CLAIM-SAFETY 0 item 5)"),
-        ("V1: stall, one withheld payment", "host", F.stall(100, 1), "0 sat (free seat)", "yes"),
-        ("V2: silent seat, no renewal", "host", F.straggler(100), "0 sat (free seat)", "yes"),
-        ("V7: host censors; the member must leave alone", "member", F.member_exit_fees(100),
-         "the member's custom", "yes"),
+        ("V2: silent seat, no renewal (only if the wind-down's whole slack sits in a spike; "
+         f"{n0(F5.straggler(5))} at 5)", "host", F.straggler(100), money(F.straggler(100), price),
+         "0 sat (free seat)", "yes"),
+        (f"V7: host chooses the moment; a released payment's claim burns up to p - 330 (L2: p at most "
+         f"channel_sat; needs about {burn_rate(burn):,.0f} sat/vB)", "member", burn,
+         money(burn, price), "its own close in that stretch (more than 153,300)",
+         "yes (CLAIM-SAFETY 0 item 5)"),
+        ("V7: host freezes or censors; the member waits for E", "member", 0,
+         "time: to E (up to the life + wind-down); leaving alone costs min(b, its fees)",
+         "the member's custom; its room at E", "yes"),
         ("V1 under N: four withheld sub-cap payments destroyed, plus the close", "host",
-         F.stall(100, 4) + n_destroyed_per_seat(N_CAP[0], room), "0 sat", "only under N"),
+         F.stall(100, 4) + n_destroyed_per_seat(N_CAP[0], room),
+         money(F.stall(100, 4) + n_destroyed_per_seat(N_CAP[0], room), price), "0 sat",
+         "only under N"),
+        (f"V12a: cover drain, one covered payment burned (F + 330) and three withheld", "host",
+         F.cover_drain(100, 3), money(F.cover_drain(100, 3), price), "0 sat (free seat)",
+         "only under #369's cover"),
     ]
     items.sort(key=lambda t: -t[2])
-    for i, (v, who, cost, att, today) in enumerate(items, 1):
-        print(row([i, v, who, money(cost, price), att, today]))
+    for i, (v, who, _, shown, att, today) in enumerate(items, 1):
+        print(row([i, v, who, shown, att, today]))
     print()
 
 
-TABLES = (table_A, table_B, table_C, table_D, table_E, table_F, table_G)
+def table_H(price):
+    print("## H. Under #369's capped cover (F = 20,000): the drain per seat, 16 members")
+    print()
+    print(row(["f", "I-2 stall (4)", "Cover drain alone (one covered payment burned)",
+               "Cover drain and three withheld", "Worst per seat", "16 seats, one per factory"]))
+    print(row(["---"] * 6))
+    for f in FEES:
+        F = fx(16, f)
+        worst = max(F.stall(f, 4), F.cover_drain(f, 3))
+        print(row([f, n0(F.stall(f, 4)), n0(F.cover_drain(f, 0)), n0(F.cover_drain(f, 3)),
+                   n0(worst), money(16 * worst, price)]))
+    print()
+
+
+TABLES = (table_A, table_B, table_C, table_D, table_E, table_F, table_G, table_H)
 
 
 # ---------------------------------------------------------------- self-checks
-# #367 HOST-ECONOMICS.md 3.2, columns Forced exit / Straggler / I-2 stall forced out, and 3.2's
-# own exit and failure columns: (members, f) -> (own exit, forced, straggler, stall, room, overhead)
+# #367 HOST-ECONOMICS.md 3.2 at HE_PIN, columns Own exit (host's prepaid and its sweep) / Forced
+# exit / Straggler / I-2 stall forced out / working capital lost / overhead lost:
+# (members, f) -> (own exit, forced, straggler, stall, room, overhead)
+HE_PIN = "08e3a6b4"
 HE_32 = {
-    (4, 1): (1_872, 1_919, 1_919, 2_047, 99_276, 1_644),
-    (4, 5): (3_465, 4_060, 4_060, 5_805, 98_685, 2_986),
-    (4, 20): (3_465, 22_540, 22_540, 30_510, 98_685, 2_986),
-    (4, 100): (3_465, 112_700, 112_700, 153_870, 98_685, 2_986),
-    (16, 1): (2_618, 2_665, 2_665, 2_793, 99_276, 1_691),
-    (16, 5): (4_970, 5_565, 5_565, 7_310, 98_685, 3_080),
-    (16, 20): (4_970, 30_660, 30_660, 38_630, 98_685, 3_080),
-    (16, 100): (4_970, 153_300, 153_300, 194_470, 98_685, 3_080),
-    (64, 1): (3_364, 3_411, 3_411, 3_539, 99_276, 1_703),
-    (64, 5): (6_475, 7_070, 7_070, 8_815, 98_685, 3_104),
-    (64, 20): (6_475, 38_780, 38_780, 46_750, 98_685, 3_104),
-    (64, 100): (6_475, 193_900, 193_900, 235_070, 98_685, 3_104),
+    (4, 1): (2_009, 1_919, 1_919, 2_377, 99_276, 1_644),
+    (4, 5): (4_150, 4_060, 4_060, 6_135, 98_685, 2_986),
+    (4, 20): (6_205, 22_540, 22_540, 30_840, 98_685, 2_986),
+    (4, 100): (17_165, 112_700, 112_700, 154_200, 98_685, 2_986),
+    (16, 1): (2_755, 2_665, 2_665, 3_123, 99_276, 1_691),
+    (16, 5): (5_655, 5_565, 5_565, 7_640, 98_685, 3_080),
+    (16, 20): (7_710, 30_660, 30_660, 38_960, 98_685, 3_080),
+    (16, 100): (18_670, 153_300, 153_300, 194_800, 98_685, 3_080),
+    (64, 1): (3_501, 3_411, 3_411, 3_869, 99_276, 1_703),
+    (64, 5): (7_160, 7_070, 7_070, 9_145, 98_685, 3_104),
+    (64, 20): (9_215, 38_780, 38_780, 47_080, 98_685, 3_104),
+    (64, 100): (20_175, 193_900, 193_900, 235_400, 98_685, 3_104),
 }
-# #367 2.9: the member's own exit fees at 5 / 20 / 100 sat/vB, 16 members
+# #367 2.9 at HE_PIN: the member's own exit fees at 5 / 20 / 100 sat/vB, 16 members
 HE_29 = {5: 685, 20: 25_690, 100: 148_330}
 
 
@@ -482,7 +594,7 @@ def self_check():
 
     for (n, f), (own, forced, strag, stall, room, over) in HE_32.items():
         F = fx(n, f)
-        eq(F.own_exit_prepaid(), own, f"own exit n={n} f={f}")
+        eq(F.own_exit(f), own, f"own exit n={n} f={f}")
         eq(F.forced_exit(f), forced, f"forced exit n={n} f={f}")
         eq(F.straggler(f), strag, f"straggler n={n} f={f}")
         eq(F.stall(f), stall, f"stall n={n} f={f}")
@@ -521,6 +633,28 @@ def self_check():
                 errs.append(f"a trimmed stall costs the close plus at most p n={n} f={f}")
     if n_destroyed_per_seat(50_000, 98_685) != 98_685 or n_destroyed_per_seat(10_000, 98_685) != 39_996:
         errs.append("N per seat")
+    # bounds the reviews asked for
+    if burn_cap() != 99_670 or burn_cap() > CHANNEL_SAT - ANCHOR_MEMBER_CM:
+        errs.append("the burn is capped by L2's channel_sat")
+    if UNPROTECTED_MAX != 1_000:
+        errs.append("UNPROTECTED_MAX is 1% of the standard channel")
+    for f in FEES:
+        F = fx(16, f)
+        # each timed-out payment costs the host at least its 330-sat anchor
+        if not F.stall(f, 2) - F.stall(f, 1) >= ANCHOR_MEMBER_CM:
+            errs.append(f"each further payment costs at least its anchor f={f}")
+        # M12 as redesigned never costs more than forcing four trimmed payments now, and equals it
+        # when the stall itself falls on a calm night
+        now4 = F.stall_trimmed(f, 4 * (HTLC_MIN - 1))
+        if m12_frozen(16) > now4 or (f == F_CALM and m12_frozen(16) != now4):
+            errs.append(f"the frozen write-off is at most forcing now f={f}")
+        # the cover drain adds F + 330 to the close it rides on
+        if F.cover_drain(f, 0) != F.late_close_with_output(f) + COVER_F + ANCHOR_MEMBER_CM:
+            errs.append(f"cover drain f={f}")
+    if round(m12_loop_per_day()) != 85_210:
+        errs.append("M12's first-form loop: 9.6 rounds a day of 4 x 2,219")
+    if round(tower_budget_fill(100, 1)[0]) != 4_867_601:
+        errs.append("tower budget fill")
     return errs
 
 
@@ -534,7 +668,8 @@ def main(argv):
             print("FAIL", e)
         return 1
     if "--check" in argv:
-        print(f"all {len(HE_32) * 6 + len(HE_29)} figure checks and the property checks passed")
+        print(f"all {len(HE_32) * 6 + len(HE_29)} figure checks (#367 at {HE_PIN}) and the property "
+              "checks passed")
         return 0
     print(f"# Griefing audit model, BTC = ${price:,}")
     print()

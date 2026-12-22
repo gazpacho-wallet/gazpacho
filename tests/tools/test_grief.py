@@ -3,7 +3,8 @@
 
     python3 -I tests/tools/test_grief.py
 
-Runs the model's self-checks (PR #367's table 3.2 reproduced to the sat, and the properties the
+Runs the model's self-checks (PR #367's table 3.2 and 2.9 at its pinned commit reproduced to the
+sat, and the properties the
 audit's argument rests on), then checks that each section of
 docs/design-2026-12/GRIEFING-AUDIT.md section 4 holds exactly the model's table rows, in order,
 with no stale or extra row. Standard library only; no network.
@@ -62,7 +63,7 @@ def doc_rows(heading):
 
 
 SECTIONS = {"A": "### 4.1 ", "B": "### 4.2 ", "C": "### 4.3 ", "D": "### 4.4 ", "E": "### 4.5 ",
-            "F": "### 4.6 ", "G": "### 4.7 "}
+            "F": "### 4.6 ", "G": "### 4.7 ", "H": "### 4.8 "}
 tabs = model_tables(r.stdout)
 check(sorted(tabs) == sorted(SECTIONS), f"the model prints tables {''.join(sorted(tabs))}")
 for letter, heading in SECTIONS.items():
@@ -70,16 +71,26 @@ for letter, heading in SECTIONS.items():
     check(rows is not None, f"the document has one heading {heading.strip()}")
     check(rows == tabs.get(letter), f"table {letter} under {heading.strip()} equals the model's")
 
-# The headline figures quoted in section 0 come from the model's tables.
+# The headline figures quoted in section 0 and the decisions come from the model's tables (#367 at
+# 08e3a6b4: the HTLC-timeout's anchor is host money), and the stale round-2 figures are gone.
 text = "\n".join(doc)
-for fig in ("2,793 / 7,310 / 38,630 / 194,470", "317,980", "42 / 2,078 / 33,398 / 189,238",
-            "2,665 / 5,565 / 30,660 / 153,300", "1,248 / 2,810 / 15,048 / 75,238", "4,884 / 7,784 / 30,660 / 153,300",
-            "98,685", "416,665", "199,670"):
+for fig in ("3,123 / 7,640 / 38,960 / 194,800", "4,497 / 13,865 / 63,860 / 319,300",
+            "458 / 2,075 / 8,300 / 41,500", "372 / 2,408 / 33,728 / 189,568",
+            "2,665 / 5,565 / 30,660 / 153,300", "1,248 / 2,810 / 15,048 / 75,238",
+            "4,884 / 7,784 / 30,660 / 153,300", "2,755 / 5,655 / 7,710 / 18,670",
+            "24,455 / 32,335 / 76,750 / 302,430", "98,685", "417,985", "99,670", "85,210",
+            "11,541", "517,360", "9,876", "08e3a6b4", "acb03efc"):
     check(fig in text, f"the document quotes {fig}")
+for stale in ("194,470", "317,980", "416,665", "199,670", "2,793 / 7,310", "42 / 2,078",
+              "e1f2a68f"):
+    check(stale not in text, f"the document no longer quotes the stale {stale}")
 out = r.stdout
-for fig in ("2,793", "7,310", "38,630", "194,470", "317,980", "2,078", "33,398", "189,238",
-            "1,248", "2,810", "15,048", "75,238", "4,884", "7,784", "208", "416,665", "199,670"):
+for fig in ("3,123", "7,640", "38,960", "194,800", "319,300", "2,408", "33,728", "189,568",
+            "1,248", "2,810", "15,048", "75,238", "4,884", "7,784", "208", "417,985", "99,670",
+            "85,210", "11,541", "302,430", "32,335", "517,360", "4,867,601"):
     check(fig in out, f"the model prints {fig}")
+for word in ("trust", "staking"):
+    check(word not in text.lower(), f"the document does not use the word {word}")
 
 if failures:
     print(f"{len(failures)} failure(s)")

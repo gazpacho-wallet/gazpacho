@@ -1,6 +1,6 @@
 # tools/grief
 
-`model.py` prices the vectors of `docs/design-2026-12/GRIEFING-AUDIT.md`: forced exits, I-2 stalls, stragglers, mass straggling, Sybil seats, the host's write-off threshold, slot and liquidity jamming, and update spam against towers, at 1 / 5 / 20 / 100 sat/vB. Its on-chain cost functions reproduce PR #367's `tools/hostecon/model.py`, and `--check` asserts #367's table 3.2 to the sat.
+`model.py` prices the vectors of `docs/design-2026-12/GRIEFING-AUDIT.md`: forced exits, I-2 stalls, stragglers, mass straggling, Sybil seats, the host's write-off threshold and the trimmed write-off (its loop, and the redesigned M12), slot and liquidity jamming, update spam against towers and the public tower's whole budget, and #369's cover drain, at 1 / 5 / 20 / 100 sat/vB. Its on-chain cost functions reproduce PR #367's `tools/hostecon/model.py` at commit 08e3a6b4 (`HE_PIN`), and `--check` asserts that commit's tables 3.2 and 2.9 to the sat.
 
 ```
 python3 -I tools/grief/model.py            # the document's tables
