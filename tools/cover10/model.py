@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""COVER-1.0.md: host cover for 1.0 -- sizing, theft by members, host cost, alternatives.
+"""COVER-1.0.md: host cover for 1.0 -- sizing, theft by members, host cost, alternatives;
+section M (round 3): capped cover with the allowance paying first, settle-later and the combinations.
 
 usage:
   python3 -I tools/cover10/model.py                      every table (reads tools/cover10/feeseries.csv)
@@ -482,6 +483,11 @@ def section_compare():
                  'payments in 2017-2023 markets', '0', 'as today', '0', 'small'))
     rows.append(('Host limit k = 1 alone (no N)', 'As today (G1 already allows one release)', 'As today', '0',
                  'as today', '0', 'small'))
+    for F in CAP_ALL:
+        rows.append((f'Round 3: capped B2, F = {fmt(F)}, allowance first (+ the hold)', 'As today + the hold; a '
+                     f'covered payment loses nothing up to {(KEEP + F) / W_COV:.1f} sat/vB (section M)',
+                     f'No loss below {(KEEP + F) / W_COV:.0f} sat/vB for a payment shown covered', 'F free while pending '
+                     '(competing)', f'F + 330 = {fmt(F + KEEP)}, by any member', 'under 1', '+5,000-8,000, 3 PRs'))
     for r in rows:
         print('| ' + ' | '.join(r) + ' |')
     print()
@@ -503,6 +509,17 @@ def section_build():
         ('The rung resend (D-cover10-28), inside TB-L4', 'resend the highest matured rung every block and on '
          'every drop of the node\'s minimum mempool fee and on seeing a conflicting spend; TWR test', '100-300',
          '0 (inside TB-L4)'),
+        ('Round 3: capped B2, allowance first (section M; COVER-1.0.md 12.6)', 'spec pass (channel.md 4.3 '
+         'leaf variant and refund leaf, 4.5 output p + 330 + F, 4.6 covered payments untrimmed, 5.1 timeout p + F, '
+         '9.1 host rung signatures, 9.4 journal record, 10.3 penalties on the larger values, 11.2, 12.3 restore; '
+         'terms F, S and the per-factory budget); chan_rungs.c ladder and checker; chan_tx.c / chan_htlc.c; signer '
+         'rules on both sides; journal and restore; the claim blob and towers; G2, G3, G5 extended; the host\'s '
+         'rung signing, liquidity check and budget; the "covered" state in the API; vectors, HH-C1 to HH-C10, '
+         'regtests in CI', '5,000-8,000', 3),
+        ('Round 3: settle-later (section M5)', 'the monitor client (two counted servers, the higher reading, '
+         '#368 4.1; no code under core/ or wallet/ yet); a release gate G6 before G1; the held state, its '
+         'fail-back at h - A and the host waking the phone at calm; local-api states; tests HH-S1 to HH-S4 and '
+         'a regtest', '1,700-3,000', '1-2'),
         ('N fixed (section E)', 'spec pass (channel.md 4.6 term, 5.1, 7.3, 7.4, 10.3, 11.2; CLAIM-SAFETY.md 1.5 and '
          'P-1; payment.md PM-15); chan_tx.c / chan_htlc.c (the timeout shape), chan_penalty.c (no target 2 for a '
          'destroyed output), signer/chan_sign.c and policy.c (one rule at every commitment number), the tower '
@@ -670,6 +687,348 @@ def hold_table(v, label, holds=(144, 432)):
     print()
 
 
+# ---------------------------------------------------------------- capped host cover (section M)
+# Round 3 (owner, 2026-12-22): the goal is that members do not lose. B2 with a fixed allowance F per
+# covered payment, host-presigned rungs, fees only, refund to the host (CLAIM-FUTURE.md 3), with the
+# absolute hold (D-cover10-26) in place, so every claim runs on the host's commitment.
+CAP_F = (5_000, 10_000, 20_000, 40_000)
+F_FLOOR = 55_950        # allowance(2,220, the 50,000 floor's top rate): the floor-matching F (checked)
+CAP_ALL = CAP_F + (F_FLOOR,)
+M_SIZES = (1_000, 2_220, 5_000, 10_000, 20_000, 49_999)
+STEP = 1.5              # #368 2.3a: a claim at level r pays up to 1.5 x r x its vsize (the ladder's step)
+W_PLAIN = STEP * V_PLAIN     # 228: the plain rung's fee per sat/vB of level, at the step's worst
+W_COV = STEP * V_B2_TOP      # 265.5: the covered rung (177 vB) at the step's worst
+H_REL = 46              # the release deadline h - A under (b'), about 7.7 hours (#359 2.3): settle-later's room
+H_LONG = 144            # the same with the final-hop delta raised by 98 blocks [P]
+ROOM_JOIN = H_JOIN_FEE_MAX - H_BREAKEVEN   # 1,330: the joining-fee room after #367's break-even
+
+
+def covered(p, F, untrim=False):
+    """A payment gets the allowance if its covered top rung reaches at least its plain top rate
+    (otherwise the 25-vB 2-of-2 leaf would shorten its reach) and it is untrimmed (or the
+    untrimmed-under-cover option, D-cover10-33, is taken)."""
+    if F <= 0 or (p < HTLC_MIN and not untrim):
+        return False
+    return (p - KEEP + F) / V_B2_TOP >= (p - KEEP) / V_PLAIN
+
+
+def member_pays(p, r, F, split='allowance', untrim=False):
+    """What the member pays from p + 330 for a claim at the 72-block level r (the rung confirms at up
+    to 1.5 r). None for a trimmed payment (no output: all of p goes to fees)."""
+    if p < HTLC_MIN and not (untrim and covered(p, F, untrim)):
+        return None
+    if not covered(p, F, untrim):
+        return min(math.ceil(W_PLAIN * r), p - KEEP)
+    cov = math.ceil(W_COV * r) - F
+    if split == 'member':        # CLAIM-FUTURE.md 3.1: today's plain rung, more only if F runs out
+        return min(p - KEEP, max(math.ceil(W_PLAIN * r), cov))
+    return min(p - KEEP, max(0, cov))   # allowance first (D-cover10-30)
+
+
+def thresholds(p, F=0, split='allowance', untrim=False):
+    """(tA, tC, tD, tE): the level up to which the member loses nothing (pays at most the 330 its
+    output carries), loses under 75% of p - 330, keeps more than 660, and the top reach (above it,
+    held D/2 blocks, the payment can be lost). None for a trimmed payment."""
+    if p < HTLC_MIN and not (untrim and covered(p, F, untrim)):
+        return None
+    q = p - KEEP
+    if not covered(p, F, untrim):
+        return KEEP / W_PLAIN, 0.75 * q / W_PLAIN, q / W_PLAIN, q / V_PLAIN
+    top = (q + F) / V_B2_TOP
+    if split == 'member':
+        return (min(KEEP / W_PLAIN, (KEEP + F) / W_COV), min(0.75 * q / W_PLAIN, (0.75 * q + F) / W_COV),
+                min(q / W_PLAIN, (q + F) / W_COV), top)
+    return (KEEP + F) / W_COV, (0.75 * q + F) / W_COV, (q + F) / W_COV, top
+
+
+def bands(sorted_vals, th):
+    """Shares (A no loss, B under 75%, C 75% to all but 660, D all but 660, E can be lost) of the
+    sorted levels; a trimmed payment (th None) loses all of p to fees at any level: returned as -1."""
+    import bisect
+    n = len(sorted_vals)
+    if n == 0:
+        return None
+    if th is None:
+        return -1
+    c = [bisect.bisect_right(sorted_vals, t) for t in th]
+    a, b, cc, d = c
+    return (a / n, (b - a) / n, (cc - b) / n, (d - cc) / n, (n - d) / n)
+
+
+def loss_cells(bd):
+    """'loses any / loses 75% or more / can be lost', in percent."""
+    if bd == -1:
+        return '100 (all, to fees) / 100 / 0'
+    A, B, C, Dd, E = bd
+    return f'{100 * (1 - A):.2f} / {100 * (C + Dd + E):.2f} / {100 * E:.2f}'
+
+
+def ladder_rungs(top):
+    """Rungs of #310 5.1's schedule (0.11 sat/vB x 1.5 per rung) up to a top rate."""
+    return math.ceil(math.log(top / 0.11) / math.log(1.5)) + 1
+
+
+def m_options(p):
+    """(label, F, split, untrim) rows for a payment size."""
+    rows = [('today (+ the hold)', 0, 'allowance', False)]
+    for F in CAP_ALL:
+        rows.append((f'F = {fmt(F)}' + (' (floor-matching)' if F == F_FLOOR else ''), F, 'allowance',
+                     p < HTLC_MIN))
+    return rows
+
+
+def section_capped():
+    print('## M. Capped host cover (round 3: members do not lose)\n')
+    print('B2 with a fixed allowance F per covered payment (CLAIM-FUTURE.md 3: inside the payment output, '
+          'host-presigned rungs, fees only, the rest refunded to the host), with the absolute hold '
+          '(D-cover10-26) in place, so every claim runs on the host\'s commitment. A claim at the 72-block '
+          f'level r pays up to {STEP} x r x its vsize (#368 2.3a): {W_PLAIN:g} r on the plain rung, '
+          f'{W_COV:g} r on the covered one. **Allowance first** (D-cover10-30): F pays the fee first and the '
+          'member pays only what F cannot. CLAIM-FUTURE.md 3.1\'s split (the member pays today\'s plain rung) '
+          'is shown for comparison. A payment is covered when its covered top rung, (p - 330 + F)/177, reaches '
+          'at least its plain top rate (p - 330)/152, so F covers payments up to 330 + F x 177/25.\n')
+    print('### M1. The levels (sat/vB): no loss up to tA; under 75% of p - 330 up to tC; all but 660 from tD; '
+          'can be lost above tE\n')
+    print('| Payment | today: tA / tC / tD / tE | ' + ' | '.join(f'F = {fmt(F)}' for F in CAP_ALL) + ' |')
+    print('|---|---|' + '---|' * len(CAP_ALL))
+    for p in M_SIZES:
+        cells = []
+        for F in (0,) + CAP_ALL:
+            th = thresholds(p, F, untrim=(p < HTLC_MIN and F > 0))
+            cells.append('trimmed: all to fees' if th is None else ' / '.join(f'{t:.1f}' for t in th))
+        print(f'| {fmt(p)} | ' + ' | '.join(cells) + ' |')
+    print()
+    print('What the member keeps, by zone (the same edges under every F; F moves the levels): no loss, at least p; '
+          'under 75%, from p down to (p + 330) - 0.75 (p - 330); then down to 660; 660; above the top, 660 if the '
+          'host lets the rung confirm when fees fall, 0 if it pays more than p to time it out (section J):\n')
+    print('| Payment | No loss | Under 75% | 75% to all but 660 | All but 660 | Above the top |')
+    print('|---|---|---|---|---|---|')
+    for p in M_SIZES:
+        q = p - KEEP
+        if p < HTLC_MIN:
+            print(f'| {fmt(p)} (trimmed today: 0 at any level; covered and untrimmed, D-cover10-33:) | '
+                  f'{fmt(p)} to {fmt(p + KEEP)} | {fmt(p)} to {fmt(p + KEEP - 0.75 * q)} | down to 660 | 660 | 660 or 0 |')
+            continue
+        print(f'| {fmt(p)} | {fmt(p)} to {fmt(p + KEEP)} | {fmt(p)} to {fmt(p + KEEP - 0.75 * q)} | '
+              f'{fmt(p + KEEP - 0.75 * q)} to 660 | 660 | 660 or 0 |')
+    print()
+    print('CLAIM-FUTURE.md 3.1\'s split (member pays today\'s plain rung), F = 20,000, for comparison: ' +
+          '; '.join(f'{fmt(p)}: ' + ' / '.join(f'{t:.1f}' for t in thresholds(p, 20_000, 'member'))
+                    for p in M_SIZES[1:]) +
+          '. tA, tC and tD are today\'s: that split moves only the top, so it changes what members lose '
+          'in no zone; it only turns "can be lost" into "keeps 660" up to the covered top.\n')
+    print('### M4. Liquidity, the drain and the host-side caps, per F\n')
+    print('| F | Covers payments up to | Rungs at 2,220 (top rate) | Cover lapses once the member holds more than | '
+          'Drain per seat and factory (F + 330) | 16 / 64 seats | Member-first: public-broadcast break-even '
+          'hash share at 2,220 | q a seat-month that fills the 1,330 room | Dedicated capital at 5% a month | '
+          'Allowance spent on an honest claim at 5 / 50 sat/vB |')
+    print('|---|---|---|---|---|---|---|---|---|---|')
+    for F in CAP_ALL:
+        upto = KEEP + F * V_B2_TOP / (V_B2_TOP - V_PLAIN)
+        top = (HTLC_MIN - KEEP + F) / V_B2_TOP
+        lapse = ROOM - F - HTLC_MIN
+        be = (HTLC_MIN - 2 * KEEP) / (F + HTLC_MIN - KEEP)
+        hon = [min(F, math.ceil(W_COV * r)) for r in (5, 50)]
+        print(f'| {fmt(F)} | {fmt(min(upto, 10 ** 9))} | {ladder_rungs(top)} ({top:.1f}) | {fmt(lapse)} | '
+              f'{fmt(F + KEEP)} | {fmt(16 * (F + KEEP))} / {fmt(64 * (F + KEEP))} | {100 * be:.1f}% | '
+              f'{100 * ROOM_JOIN / (F + KEEP):.1f}% | {fmt(F * 0.05 / 12)} | {fmt(hon[0])} / {fmt(hon[1])} |')
+    print()
+    print('Allowance first, any member can burn F at no cost to itself (it withholds its own routed payment and '
+          'broadcasts the highest rung it pays nothing on), so F + 330 per seat and factory is reachable without a '
+          'pool. Honest cost: a claim after an honest host close (the crash proxy, 1 in 60,000 to 1,300,000 '
+          f'payments, {PAYMENTS_A_MONTH} a month) spends at most the cells above: at 5 sat/vB '
+          f'{PAYMENTS_A_MONTH / 60_000 * min(20_000, W_COV * 5):.2f} sat a member a month at F = 20,000; a '
+          'member silent before release costs today\'s timeout, and F comes back with it.\n')
+
+
+def calm_next(v, T):
+    """Settle later's state: nxt[t] is the first block at or after t where both the current level and
+    the trailing 72-block level are at or below T (fail closed, #368 4.1); len(v) if none."""
+    n = len(v)
+    trail = [None] * HALF + slide(v, HALF, 'min')[:-1]
+    nxt = [n] * (n + 1)
+    for t in range(n - 1, -1, -1):
+        hi = v[t] > T or (trail[t] is not None and trail[t] > T)
+        nxt[t] = nxt[t + 1] if hi else t
+    return nxt
+
+
+def climb(T):
+    """Blocks the ladder needs to reach level T (0.11 sat/vB x 1.5 every 2 blocks, #310 5.1), at most 70."""
+    return min(HALF - 2, 2 * max(0, math.ceil(math.log(max(T, 0.11) / 0.11) / math.log(1.5))))
+
+
+def combo_window(v, yrs, T, H):
+    """Per arrival year: (forward levels at release, arrivals, failed back). Without settle-later
+    (T None) the level is #368's forward 72-block level from arrival (section G2's windows). With it,
+    an arrival waits for calm (calm_next), is failed back after H blocks, and the level is the lowest
+    held from the moment the ladder reaches T (climb(T) blocks after release) to release + 72: the best
+    case for settle-later, the host's commitment confirming at release."""
+    n = len(v)
+    by, cnt, fb = defaultdict(list), defaultdict(int), defaultdict(int)
+    if T is None:
+        fwd = slide(v, HALF, 'min')
+        for t in range(HALF, n - HALF):
+            by[yrs[t]].append(fwd[t])
+            cnt[yrs[t]] += 1
+        return by, cnt, fb
+    nxt = calm_next(v, T)
+    c = climb(T)
+    fwd = slide(v, HALF - c, 'min')          # fwd[i] = min v[i .. i + 72 - c)
+    for t in range(HALF, n - HALF):
+        y = yrs[t]
+        cnt[y] += 1
+        j = nxt[t]
+        if j - t > H or j >= n - HALF:
+            fb[y] += 1
+        else:
+            by[y].append(fwd[j + c])
+    return by, cnt, fb
+
+
+def combo_life(v, T, H):
+    """33-day lives, one starting each day, the host picking the worst 72-block stretch: (sorted worst
+    levels of the lives whose payment is released, lives, lives failed back). With settle-later the
+    payment arriving at the life's start waits for calm and is failed back after H blocks; once
+    released, the host can still wait for a stretch until E (the life is counted from release)."""
+    l72 = slide(v, HALF, 'min')
+    span = LIFE_DAYS * DAY - HALF + 1
+    lw = slide(l72, span, 'max')             # lw[i]: worst level of a life starting at block i
+    starts = range(0, len(lw), DAY)
+    if T is None:
+        return sorted(lw[s] for s in starts), len(starts), 0
+    nxt = calm_next(v, T)
+    out, f = [], 0
+    for s in starts:
+        j = nxt[s]
+        if j - s > H or j >= len(lw):
+            f += 1
+        else:
+            out.append(lw[j])
+    return sorted(out), len(starts), f
+
+
+YEAR_COLS = [(str(y), 'all', [y]) for y in range(2017, 2024)] + [('2024', '3y', [2024]),
+                                                                 ('2025-26', '3y', [2025, 2026]),
+                                                                 ('2017-2026', 'all', list(range(2017, 2027)))]
+
+
+def combos_for(p):
+    """(label, F, settle-later threshold or None, H) rows: the combinations of round 3, item 3.
+    Backing adds nothing for a coinless member, and nothing for anyone under the 1.0 zero-balance gate
+    (#347 4.3 item 6), so every row holds with or without it."""
+    L = (p - KEEP) / 304
+    rows = [('hold (+ backing)', 0, None, 0),
+            ('hold + backing + settle-later at L, 46 blocks', 0, L, H_REL),
+            ('hold + backing + settle-later at L, 144 blocks', 0, L, H_LONG)]
+    for F in CAP_ALL:
+        if covered(p, F, untrim=True):
+            tA = (KEEP + F) / W_COV
+            rows.append((f'capped B2 F = {fmt(F)}, no settle-later', F, None, 0))
+            rows.append((f'hold + backing + settle-later at tA + capped B2 F = {fmt(F)}', F, tA, H_REL))
+    return rows
+
+
+def scaled_cells(bd, k):
+    """loss_cells for released payments scaled to all arrivals (k = the released share)."""
+    if bd == -1:
+        return f'{100 * k:.1f} (all) / {100 * k:.1f} / 0'
+    if bd is None:
+        return '0 / 0 / 0'
+    A, B, C, Dd, E = bd
+    return f'{100 * k * (1 - A):.2f} / {100 * k * (C + Dd + E):.2f} / {100 * k * E:.2f}'
+
+
+def combo_tables(series):
+    (v_all, y_all), (v_3y, y_3y) = series
+    cache_w, cache_l = {}, {}
+
+    def win(T, H):
+        if (T, H) not in cache_w:
+            cache_w[(T, H)] = (combo_window(v_all, y_all, T, H), combo_window(v_3y, y_3y, T, H))
+        return cache_w[(T, H)]
+
+    def life(T, H):
+        if (T, H) not in cache_l:
+            cache_l[(T, H)] = (combo_life(v_all, T, H), combo_life(v_3y, T, H))
+        return cache_l[(T, H)]
+    print('### M2. Each F alone (no settle-later): member-loss shares of 72-block windows by year, '
+          '"loses anything / loses 75% or more of p - 330 / can be lost" (%)\n')
+    print('The moment is the one at which the host\'s commitment confirms (a close at a random time), with '
+          '#368\'s forward 72-block level, as in G2. A covered 1,000-sat payment assumes the '
+          'untrimmed-under-cover option (D-cover10-33).\n')
+    wa, wy = win(None, 0)
+    for p in M_SIZES:
+        print(f'#### {fmt(p)} sat\n')
+        print('| Option | ' + ' | '.join(c[0] for c in YEAR_COLS) + ' |')
+        print('|---|' + '---|' * len(YEAR_COLS))
+        for label, F, split, untrim in m_options(p):
+            th = thresholds(p, F, split, untrim)
+            cells = []
+            for name, ser, ys in YEAR_COLS:
+                by = wa[0] if ser == 'all' else wy[0]
+                vals = sorted(x for y in ys for x in by.get(y, []))
+                cells.append(loss_cells(bands(vals, th)))
+            print(f'| {label} | ' + ' | '.join(cells) + ' |')
+        print()
+    print('### M3. Per 33-day life, the host picking its moment (spite at a loss to itself): share of lives in '
+          'which a withheld payment loses anything / 75% or more / can be lost, 2017-2026 ; 2024-2026 (%)\n')
+    print('| Payment | ' + ' | '.join(['today (+ the hold)'] + [f'F = {fmt(F)}' for F in CAP_ALL]) + ' |')
+    print('|---|' + '---|' * (1 + len(CAP_ALL)))
+    (la, _, _), (l3, _, _) = life(None, 0)
+    for p in M_SIZES:
+        cells = []
+        for label, F, split, untrim in m_options(p):
+            th = thresholds(p, F, split, untrim)
+            cells.append(loss_cells(bands(la, th)) + ' ; ' + loss_cells(bands(l3, th)))
+        print(f'| {fmt(p)} | ' + ' | '.join(cells) + ' |')
+    print()
+    print('### M5. Combinations: residual member-loss shares by payment and year\n')
+    print('Per 72-block window by arrival year, as shares of all arrivals: "loses anything / loses 75% or more '
+          '/ can be lost" (%) and, in brackets, the share settle-later fails back (the payer refunded: not a '
+          'loss, not a receipt). Settle-later holds an arriving payment unreleased while the current or the '
+          'trailing 72-block level is above T (fail closed, #368 4.1), releases it at the first block where '
+          'both are at or below T, and fails it back after H blocks. T is the payment\'s L (#368\'s '
+          'per-payment alert) without cover, and the no-loss level tA with cover. The level is the lowest held '
+          'from the moment the ladder reaches T to 72 blocks after release: the best case for settle-later '
+          '(the host\'s commitment confirming at release; a host that waits is M6). Backing changes nothing '
+          'here (a coinless member; the 1.0 zero-balance gate, #347 4.3 item 6).\n')
+    for p in M_SIZES:
+        print(f'#### {fmt(p)} sat\n')
+        print('| Combination | ' + ' | '.join(c[0] for c in YEAR_COLS) + ' |')
+        print('|---|' + '---|' * len(YEAR_COLS))
+        for label, F, T, H in combos_for(p):
+            th = thresholds(p, F, untrim=(p < HTLC_MIN and F > 0))
+            wa2, wy2 = win(T, H)
+            cells = []
+            for name, ser, ys in YEAR_COLS:
+                by, cnt, fb = wa2 if ser == 'all' else wy2
+                vals = sorted(x for y in ys for x in by.get(y, []))
+                n = sum(cnt.get(y, 0) for y in ys)
+                f = sum(fb.get(y, 0) for y in ys)
+                cell = scaled_cells(bands(vals, th) if vals else None, (n - f) / n)
+                cells.append(cell + (f' [{100 * f / n:.1f}]' if T is not None else ''))
+            print(f'| {label} | ' + ' | '.join(cells) + ' |')
+        print()
+    print('### M6. Combinations per 33-day life (the host picking its moment, spite at a loss to itself), as '
+          'shares of all lives: loses anything / 75% or more / can be lost (%), and in brackets the share '
+          'failed back. The payment arrives at the life\'s start; once released, the host can still wait '
+          'for a stretch until E\n')
+    print('| Payment | Combination | 2017-2026 | 2024-2026 |')
+    print('|---|---|---|---|')
+    for p in M_SIZES:
+        for label, F, T, H in combos_for(p):
+            if 'no settle-later' in label:
+                continue
+            th = thresholds(p, F, untrim=(p < HTLC_MIN and F > 0))
+            cells = []
+            for lv, n, f in life(T, H):
+                cells.append(scaled_cells(bands(lv, th) if lv else None, (n - f) / n) +
+                             (f' [{100 * f / n:.1f}]' if T is not None else ''))
+            print(f'| {fmt(p)} | {label} | ' + ' | '.join(cells) + ' |')
+    print()
+
+
 def p1_rise(v, R, k):
     """Section L2, crude: among blocks whose level is at most R/2 (when an open own route fires P-1),
     the share after which more than M_OWN of the next k + M_OWN blocks are above R, so that a path of
@@ -767,6 +1126,7 @@ def data_sections(series, label):
           'can wait for a stretch until E.\n')
     hold_table(v_all, 'all-time series, 2017-2026')
     hold_table(v_3y, '72-block series, 2024-2026')
+    combo_tables(series)
 
 
 # ---------------------------------------------------------------- self-checks
@@ -829,6 +1189,35 @@ def check():
     # sliding helpers
     assert slide([3, 1, 2, 5, 4], 2, 'min') == [1, 1, 2, 4]
     assert slide([3, 1, 2, 5, 4], 2, 'max') == [3, 2, 5, 5]
+    # M (round 3): capped cover
+    assert F_FLOOR == allowance(HTLC_MIN, (50_000 - KEEP) / V_PLAIN)
+    for p in (HTLC_MIN, 5_000, 20_000, 49_999):
+        tA, tC, tD, tE = thresholds(p)
+        L, L43, L2 = zones_of(p)
+        assert abs(tC - L) < 1e-9 and abs(tD - L43) < 1e-9 and abs(tE - L2) < 1e-9
+        assert abs(tA - KEEP / W_PLAIN) < 1e-9
+        for F in CAP_ALL:
+            if not covered(p, F):
+                continue
+            tA, tC, tD, tE = thresholds(p, F)
+            # allowance first: no loss (pays at most the 330) up to tA, more just above it
+            assert member_pays(p, tA - 0.01, F) <= KEEP < member_pays(p, tA + 0.05, F), (p, F)
+            assert member_pays(p, tD + 0.01, F) == p - KEEP          # all but 660 from tD
+            assert abs(tA - (KEEP + F) / W_COV) < 1e-9               # tA does not depend on p
+            # CLAIM-FUTURE.md 3.1's split charges the member at least today's plain rung
+            for r in (1, 5, 20, 100):
+                assert member_pays(p, r, F, 'member') >= member_pays(p, r, 0)
+                assert member_pays(p, r, F) <= member_pays(p, r, F, 'member')
+    assert not covered(49_999, 5_000) and covered(49_999, 10_000) and not covered(1_000, 5_000)
+    assert covered(1_000, 5_000, untrim=True) and member_pays(1_000, 5, 0) is None
+    assert ladder_rungs((HTLC_MIN - KEEP + F_FLOOR) / V_B2_TOP) == 21     # CLAIM-FUTURE.md 3.1: 21 rungs
+    assert climb(0.11) == 0 and climb(76.6) == 34 and climb(1e6) == HALF - 2
+    # settle-later on a toy series: calm, a 100-block spike, calm
+    toy = [1] * 200 + [50] * 100 + [1] * 300
+    nxt = calm_next(toy, 10)
+    assert nxt[150] == 150 and nxt[200] == nxt[250] == 301      # the trailing level falls with the first calm block
+    by, cnt, fb = combo_window(toy, [2025] * len(toy), 10, 46)
+    assert fb[2025] == sum(1 for t in range(HALF, len(toy) - HALF) if nxt[t] - t > 46)
     print('model.py --check: all checks passed')
 
 
@@ -846,6 +1235,7 @@ def main(argv):
     section_noretain()
     section_compare()
     section_build()
+    section_capped()
     if len(argv) > 2:
         series = (load_json(argv[1], 1483228800), load_json(argv[2], 1704067200))
         label = f'all-time {fingerprint(argv[1])}..., 3y {fingerprint(argv[2])}... (sha256 prefixes)'

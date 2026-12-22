@@ -1,6 +1,6 @@
 # Host cover for 1.0: sizing, theft by members, the designer, build cost
 
-Study, 2026-12-22, job `cover10`; draft 3 (fix round 2 on the re-checks of rev369a and rev369b, section 11; fix round 1, section 10). **Draft 3's main change:** the member's own commitment is a hole in today's design (0.1a), and this note asks 1.0 to close it with the absolute hold (D-cover10-26). **SAFE lane, documents only.** It changes no spec, code or test. It adds one read-only model, `tools/cover10/model.py`, and the fee series it reads. Its subject is a rule-changing proposal on claims, signing and transaction building, and it proposes a change to merged CLAIM-SAFETY rules (D-cover10-26), so it is for review and the owner. **Nothing here is adopted.** Every choice is a D-cover10 row (section 7).
+Study, 2026-12-22, job `cover10`; draft 4 (round 3 on the owner's new goal, section 0R and section 12; fix round 2, section 11; fix round 1, section 10). **Draft 4's main change:** the owner (2026-12-22) rejects "the host cannot profit" as the goal; the goal is that **members do not lose**. Section 0R re-derives the recommendation: capped host cover (B2 with a fixed allowance F, the allowance paying first) in 1.0 at F = 20,000, with the hold, the resend, backing and settle-later. Where it differs, 0R supersedes 0.2, 5.1 and 6.1 to 6.3. **Draft 3's change stands:** the member's own commitment is a hole in today's design (0.1a), and this note asks 1.0 to close it with the absolute hold (D-cover10-26). **SAFE lane, documents only.** It changes no spec, code or test. It adds one read-only model, `tools/cover10/model.py`, and the fee series it reads. Its subject is a rule-changing proposal on claims, signing and transaction building, and it proposes a change to merged CLAIM-SAFETY rules (D-cover10-26), so it is for review and the owner. **Nothing here is adopted.** Every choice is a D-cover10 row (section 7).
 
 Built on tentative owner decisions (2026-12-07) and the owner's framing of 2026-12-21; to be compared with the owner's final answers.
 
@@ -18,6 +18,311 @@ Built on tentative owner decisions (2026-12-07) and the owner's framing of 2026-
 - The designer's posts, read raw (section 1).
 
 **Marks.** **[S]** the designer's words, quoted exactly from `delvingbitcoin.org/raw/<topic>`, cited topic/post:line with line 1 the post's first line (the convention of `KNOWLEDGE-BASE.md` 10). **[C]** spec or merged note. **[B]** an open branch's note, with its PR. **[M]** measured here from public fee history (`model.py`; section 9). **[R]** our reasoning or arithmetic. **[E]** an estimate. **[A]** an assumption. **[U]** not checked first-hand. **[P]** proposed here.
+
+---
+
+## 0R. Capped host cover for 1.0 (round 3, 2026-12-22: the goal is that members do not lose)
+
+**The owner (2026-12-22) rejects "the host cannot profit" as the goal. The goal is that members do not lose.** This section re-derives the recommendation toward that goal. Where it differs, it supersedes 0.2, 5.1, 6.1 to 6.3, and D-cover10-4, -6, -7, -12, -13 and -14 (their rows in section 7 say so). Sections 0.1 and 0.1a stand: the host still cannot gain, and the absolute hold (D-cover10-26) and the resend (D-cover10-28) are assumed in place throughout, so every claim runs on the host's commitment. Every number here is printed by `model.py` section M [M, R; sizes E].
+
+**How a loss is measured** [R; D-cover10-36]:
+- **"Loses"** means that the member ends with less than p. Its claim pays up to 1.5 × the 72-block level × the rung's vsize (the ladder's step, #368 2.3a). The payment output carries p + 330, so **the member loses nothing while the fee it pays is at most 330 sat**.
+- **Per window:** the host's commitment confirms at a random moment, and the level is #368's forward 72-block level, as in section 2.2.
+- **Per life:** the host withholds a payment released at the start of a 33-day life and picks the worst 72-block stretch before E. That is spite: on its commitment it pays its close and gains nothing (0.1).
+
+### 0R.0 The answer
+
+1. **Without host money, the fee to claim a payment comes out of the payment.** With the hold and the resend the host gains nothing. But a coinless member whose host forces a payment on chain loses part of it whenever fees are above 1.4 sat/vB: in 100% of 2024's 72-block windows, and in 33% of 2025–2026's.
+   - A host that waits for a stretch makes a **2,220-sat payment lose 75% or more of p − 330 in 84.7% of 33-day lives since 2017, 49.2% in 2024–2026, and 21.7% even of 2025–2026's lives**.
+   - Backing changes nothing for a coinless member. Under 1.0's zero-balance gate it changes nothing for anyone (#347 4.3 item 6).
+2. **Settle-later cannot fix that.** It acts at release, and a host that withholds picks its moment later. With the host waiting, a 2,220-sat payment still loses 75% or more in 17.3% of 2017–2026 lives and 26.3% of 2024–2026's. To get that far it fails back **67% of 2,220-sat payments in 2017–2026 markets (64% in 2024)**, against no refusals (D-norefuse-0).
+3. **Capped cover with the allowance paying first does fix it, up to a level.** A covered payment of any size loses nothing below **(F + 330)/265.5 sat/vB** held for 12 hours:
+   - **20.1 / 38.9 / 76.6 / 151.9 / 212.0** at F = 5,000 / 10,000 / 20,000 / 40,000 / 55,950.
+   - At **F = 20,000**, a forced close loses anything in 2.8% of 2024's windows and in none of 2025–2026's (14.7% over 2017–2026).
+   - Adding settle-later at that level brings it to 0.75% of 2024 arrivals and 0.41% over 2017–2026. It fails back 3.4% of 2024 arrivals and 15.1% over 2017–2026 (none in 2025–2026).
+   - **CLAIM-FUTURE.md 3.1's split (the member pays today's plain rung) does not do this.** It changes what members lose in no zone (0R.1).
+4. **The cost of F = 20,000:**
+   - any member can burn **20,330 per seat and factory** (no pool needed), bounded by S = 1 and a per-factory budget;
+   - no new capital: F is free on the host's side while one covered payment per channel is pending;
+   - under 1 sat a member a month of honest cost;
+   - **5,000–8,000 lines, 3 PRs and 3 to 6 weeks of delay to 1.0** [E], against settle-later's 1,700–3,000 lines and 0 to 1 week.
+5. **Recommendation (0R.8): capped cover in 1.0 at F = 20,000, allowance first**, with the hold, the resend, backing, and settle-later for payments that arrive above the no-loss level or are not covered. [CRITICAL] D-cover10-35.
+
+### 0R.1 Capped B2, and the split that decides whether members lose
+
+**The form** [C: `CLAIM-FUTURE.md` 3.1, 3.2a; P]. As B2, with F a **fixed co-signed term** rather than sized from p:
+- on the host's commitment, the covered output holds p + 330 + F;
+- the success leaf is 2-of-2;
+- the host pre-signs every rung under `SIGHASH_ALL`;
+- each rung refunds the unspent allowance to the host through the refund leaf;
+- the host's HTLC-timeout returns p + F;
+- S = 1: one pending covered payment per channel.
+
+**The split.** CLAIM-FUTURE.md 3.1 has the member pay exactly today's plain rung, and F pays only the 68 extra vB and the reach above p's own top rate. So **the member loses exactly what it loses today in every zone below 2L**. That split only turns "can be lost" into "keeps 660" up to the covered top (M1's comparison line). It answers "the host cannot profit", not "members do not lose".
+
+**Allowance first** [P; [DEVIATION] D-cover10-30]:
+- F pays the rung's fee first. The member pays max(0, fee − F), capped at p − 330, and receives p + 330 less that.
+- At level r the fee is up to 1.5 × r × 177, so **the member loses nothing up to tA = (F + 330)/265.5**, whatever p is. It pays all but 660 from (p − 330 + F)/265.5, and the payment can be lost above the covered top, (p − 330 + F)/177.
+- **What it changes for forcing a close:**
+  - A member alone gains at most +330, as today (+313).
+  - **Any member can burn up to F at no cost to itself.** It withholds its own routed payment and broadcasts the highest rung it pays nothing on. CLAIM-FUTURE's split charged it 1,560 for the same burn (51 to 1).
+  - The bound per seat and factory stays **F + 330**, but it is now reachable without a pool. 0R.4 bounds it.
+
+**Which payments are covered.** A payment gets F only if its covered top rung reaches at least its plain top rate: (p − 330 + F)/177 ≥ (p − 330)/152, so p ≤ 330 + 7.08 F. That is 35,730 at F = 5,000 and 71,130 at 10,000. Otherwise the 25-vB leaf would shorten its reach. So **49,999 is not covered at F = 5,000**.
+
+**1,000 sat.**
+- Today it is trimmed: in any host close while it is unsettled, all of it goes to fees, at any fee level. The host gains nothing.
+- Cover can untrim it: the output 1,330 + F is economic, and F pays its claim. That is a `channel.md` 4.6 change, and #359's trimmed-payment rules for covered payments. [OPTIONS] D-cover10-33; recommended with the cover build.
+
+### 0R.2 The levels, and what the member keeps (`model.py` M1)
+
+Levels in sat/vB: tA, no loss up to here / tC, under 75% of p − 330 up to here / tD, all but 660 from here / tE, the top (above it, held 72 blocks, the payment can be lost):
+
+| Payment | Today (+ the hold) | F = 5,000 | F = 10,000 | **F = 20,000** | F = 40,000 | F = 55,950 (floor-matching) |
+|---|---|---|---|---|---|---|
+| 1,000 | trimmed: all to fees | 20.1 / 20.7 / 21.4 / 32.0 | 38.9 / 39.6 / 40.2 / 60.3 | 76.6 / 77.2 / 77.9 / 116.8 | 151.9 / 152.6 / 153.2 / 229.8 | 212.0 / 212.6 / 213.3 / 319.9 |
+| 2,220 | 1.4 / 6.2 / 8.3 / 12.4 | 20.1 / 24.2 / 26.0 / 38.9 | 38.9 / 43.0 / 44.8 / 67.2 | **76.6 / 80.7 / 82.4 / 123.7** | 151.9 / 156.0 / 157.8 / 236.7 | 212.0 / 216.1 / 217.9 / 326.8 |
+| 5,000 | 1.4 / 15.4 / 20.5 / 30.7 | 20.1 / 32.0 / 36.4 / 54.6 | 38.9 / 50.9 / 55.3 / 82.9 | **76.6 / 88.5 / 92.9 / 139.4** | 151.9 / 163.9 / 168.2 / 252.4 | 212.0 / 223.9 / 228.3 / 342.5 |
+| 10,000 | 1.4 / 31.8 / 42.4 / 63.6 | 20.1 / 46.1 / 55.3 / 82.9 | 38.9 / 65.0 / 74.1 / 111.1 | **76.6 / 102.6 / 111.8 / 167.6** | 151.9 / 178.0 / 187.1 / 280.6 | 212.0 / 238.1 / 247.2 / 370.7 |
+| 20,000 | 1.4 / 64.7 / 86.3 / 129.4 | 20.1 / 74.4 / 92.9 / 139.4 | 38.9 / 93.2 / 111.8 / 167.6 | **76.6 / 130.9 / 149.4 / 224.1** | 151.9 / 206.2 / 224.7 / 337.1 | 212.0 / 266.3 / 284.8 / 427.2 |
+| 49,999 | 1.4 / 163.4 / 217.8 / 326.8 | not covered (as today) | 38.9 / 178.0 / 224.7 / 337.1 | **76.6 / 215.6 / 262.4 / 393.6** | 151.9 / 291.0 / 337.7 / 506.6 | 212.0 / 351.0 / 397.8 / 596.7 |
+
+**What the member keeps in each zone.** The edges are the same under every F; F only moves the levels:
+
+| Payment | No loss | Under 75% | 75% to all but 660 | All but 660 | Above the top |
+|---|---|---|---|---|---|
+| 1,000 (covered, untrimmed) | 1,000 to 1,330 | 1,000 to 828 | down to 660 | 660 | 660, or 0 |
+| 2,220 | 2,220 to 2,550 | 2,220 to 1,132 | 1,132 to 660 | 660 | 660, or 0 |
+| 5,000 | 5,000 to 5,330 | 5,000 to 1,828 | 1,828 to 660 | 660 | 660, or 0 |
+| 20,000 | 20,000 to 20,330 | 20,000 to 5,578 | 5,578 to 660 | 660 | 660, or 0 |
+| 49,999 | 49,999 to 50,329 | 49,999 to 13,077 | 13,077 to 660 | 660 | 660, or 0 |
+
+"660, or 0": 660 if the host lets the rung confirm when fees fall; 0 if it pays more than p to time it out (0.1). Today's "no loss" zone ends at 1.4 sat/vB for every payment. A trimmed 1,000-sat payment keeps 0 at any level.
+
+### 0R.3 The four zones by year, with each F (`model.py` M2, M3)
+
+Each cell is "loses anything / loses 75% or more of p − 330 / can be lost", in % of 72-block windows. #368's four zones are: below tC (with the no-loss part split out), tC to tD, tD to tE, and above tE.
+
+**2,220 sat:**
+
+| Option | 2017 | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | 2024 | 2025–26 | 2017–2026 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Today (+ the hold) | 100 / 100 / 100 | 100 / 86.0 / 35.4 | 100 / 90.2 / 66.3 | 100 / 95.2 / 79.8 | 100 / 63.2 / 50.6 | 100 / 60.2 / 15.4 | 100 / 94.8 / 64.6 | 100 / 62.8 / 42.8 | 33.0 / 0.25 / 0 | 88.9 / 66.4 / 46.5 |
+| F = 5,000 | 100 / 100 / 100 | 19.5 / 16.9 / 14.3 | 42.1 / 35.4 / 22.3 | 62.0 / 57.1 / 38.3 | 46.0 / 44.1 / 35.6 | 0.4 / 0.1 / 0 | 36.2 / 31.7 / 24.1 | 27.2 / 22.8 / 11.1 | 0 / 0 / 0 | 34.3 / 31.7 / 25.3 |
+| F = 10,000 | 100 / 100 / 95.3 | 14.3 / 12.8 / 10.9 | 22.3 / 19.1 / 9.2 | 38.3 / 34.0 / 15.1 | 35.6 / 32.1 / 15.8 | 0 / 0 / 0 | 24.1 / 21.2 / 13.7 | 11.1 / 9.5 / 3.7 | 0 / 0 / 0 | 25.3 / 23.5 / 16.9 |
+| **F = 20,000** | 89.0 / 85.5 / 55.4 | 9.8 / 9.0 / 7.4 | 6.1 / 5.9 / 1.1 | 11.1 / 10.8 / 2.5 | 12.2 / 9.5 / 2.4 | 0 / 0 / 0 | 12.0 / 11.5 / 5.8 | **2.8 / 2.5 / 1.0** | **0 / 0 / 0** | **14.7 / 13.9 / 7.9** |
+| F = 40,000 | 38.3 / 34.7 / 19.1 | 5.9 / 5.9 / 5.6 | 0.2 / 0.2 / 0 | 1.4 / 1.4 / 0 | 1.5 / 1.5 / 0.1 | 0 / 0 / 0 | 5.5 / 4.8 / 1.8 | 0.8 / 0.8 / 0.1 | 0 / 0 / 0 | 5.5 / 5.1 / 2.8 |
+| F = 55,950 | 21.9 / 21.6 / 5.9 | 5.6 / 5.6 / 3.4 | 0 / 0 / 0 | 0.7 / 0.7 / 0 | 0.3 / 0.3 / 0 | 0 / 0 / 0 | 2.6 / 2.1 / 0.6 | 0.4 / 0.4 / 0.1 | 0 / 0 / 0 | 3.3 / 3.2 / 1.0 |
+
+**20,000 sat:**
+
+| Option | 2017 | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | 2024 | 2025–26 | 2017–2026 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Today (+ the hold) | 100 / 97.5 / 51.8 | 100 / 11.5 / 6.9 | 100 / 9.2 / 0.7 | 100 / 16.2 / 2.2 | 100 / 17.3 / 2.3 | 100 / 0 / 0 | 100 / 14.5 / 5.5 | 100 / 3.7 / 1.0 | 33.0 / 0 / 0 | 88.9 / 17.6 / 7.3 |
+| F = 5,000 | 100 / 89.8 / 45.5 | 19.5 / 10.2 / 6.7 | 42.1 / 7.0 / 0.4 | 62.0 / 12.2 / 2.0 | 46.0 / 12.5 / 1.5 | 0.4 / 0 / 0 | 36.2 / 12.1 / 5.5 | 27.2 / 2.8 / 0.8 | 0 / 0 / 0 | 34.3 / 15.2 / 6.5 |
+| F = 10,000 | 100 / 77.7 / 31.2 | 14.3 / 8.7 / 5.9 | 22.3 / 3.7 / 0 | 38.3 / 6.5 / 1.3 | 35.6 / 5.5 / 1.1 | 0 / 0 / 0 | 24.1 / 8.1 / 3.8 | 11.1 / 1.9 / 0.6 | 0 / 0 / 0 | 25.3 / 11.6 / 4.6 |
+| **F = 20,000** | 89.0 / 50.8 / 20.4 | 9.8 / 6.9 / 5.6 | 6.1 / 0.7 / 0 | 11.1 / 2.2 / 0.1 | 12.2 / 2.1 / 0.1 | 0 / 0 / 0 | 12.0 / 5.5 / 2.1 | **2.8 / 1.0 / 0.4** | **0 / 0 / 0** | **14.7 / 7.2 / 3.0** |
+| F = 40,000 | 38.3 / 22.3 / 5.2 | 5.9 / 5.9 / 3.4 | 0.2 / 0 / 0 | 1.4 / 0.7 / 0 | 1.5 / 0.5 / 0 | 0 / 0 / 0 | 5.5 / 2.6 / 0.3 | 0.8 / 0.6 / 0.1 | 0 / 0 / 0 | 5.5 / 3.4 / 0.9 |
+| F = 55,950 | 21.9 / 13.0 / 2.8 | 5.6 / 5.3 / 0.6 | 0 / 0 / 0 | 0.7 / 0 / 0 | 0.3 / 0 / 0 | 0 / 0 / 0 | 2.6 / 0.8 / 0.1 | 0.4 / 0.1 / 0.1 | 0 / 0 / 0 | 3.3 / 2.0 / 0.4 |
+
+**The other sizes.** "Loses anything" is the same for every covered size, because tA does not depend on p. The other two figures shrink as p grows. In 2017–2026 / 2024 / 2025–26:
+
+| Payment | Today: loses anything; 75% or more | F = 5,000 | F = 10,000 | F = 20,000 | F = 40,000 | F = 55,950 |
+|---|---|---|---|---|---|---|
+| 1,000 | 100 (all, to fees) in every period | 34.3 / 27.2 / 0 | 25.3 / 11.1 / 0 | 14.7 / 2.8 / 0 | 5.5 / 0.8 / 0 | 3.3 / 0.4 / 0 |
+| 5,000 | 88.9 / 100 / 33.0; 40.7 / 38.1 / 0 | 34.3 / 27.2 / 0 | 25.3 / 11.1 / 0 | 14.7 / 2.8 / 0 | 5.5 / 0.8 / 0 | 3.3 / 0.4 / 0 |
+| 10,000 | 88.9 / 100 / 33.0; 28.2 / 15.0 / 0 | as above | as above | as above | as above | as above |
+| 49,999 | 88.9 / 100 / 33.0; 4.7 / 0.6 / 0 | not covered (= today) | 25.3 / 11.1 / 0 | 14.7 / 2.8 / 0 | 5.5 / 0.8 / 0 | 3.3 / 0.4 / 0 |
+
+**Per 33-day life, the host waiting for a stretch** (M3): loses anything / 75% or more / can be lost, 2017–2026 ; 2024–2026:
+
+| Payment | Today (+ the hold) | F = 5,000 | F = 10,000 | **F = 20,000** | F = 40,000 | F = 55,950 |
+|---|---|---|---|---|---|---|
+| 1,000 | 100 (all, to fees) ; 100 | 59.7 / 59.7 / 46.3 ; 26.1 / 26.1 / 25.1 | 43.3 / 43.2 / 38.0 ; 23.0 / 22.5 / 19.9 | 32.8 / 32.8 / 26.0 ; 14.0 / 14.0 / 10.3 | 19.6 / 19.6 / 10.4 ; 9.8 / 9.8 / 6.5 | 12.9 / 12.9 / 7.9 ; 6.5 / 6.5 / 6.1 |
+| 2,220 | 100 / 84.7 / 72.3 ; 99.2 / 49.2 / 29.2 | 59.7 / 54.2 / 43.3 ; 26.1 / 25.6 / 23.0 | 43.3 / 42.4 / 36.2 ; 23.0 / 22.5 / 19.9 | **32.8 / 32.7 / 23.0 ; 14.0 / 14.0 / 10.3** | 19.6 / 19.2 / 10.2 ; 9.8 / 9.8 / 6.1 | 12.9 / 12.4 / 7.5 ; 6.5 / 6.5 / 6.1 |
+| 5,000 | 100 / 67.9 / 47.7 ; 99.2 / 26.8 / 25.2 | 59.7 / 46.3 / 39.4 ; 26.1 / 25.1 / 20.2 | 43.3 / 40.1 / 32.7 ; 23.0 / 21.8 / 14.0 | 32.8 / 31.7 / 20.6 ; 14.0 / 10.9 / 9.8 | 19.6 / 15.9 / 9.2 ; 9.8 / 9.6 / 6.1 | 12.9 / 11.3 / 6.6 ; 6.5 / 6.5 / 6.1 |
+| 10,000 | 100 / 46.9 / 37.7 ; 99.2 / 25.1 / 19.9 | 59.7 / 41.4 / 32.7 ; 26.1 / 22.4 / 14.0 | 43.3 / 37.7 / 26.4 ; 23.0 / 19.9 / 10.6 | 32.8 / 29.8 / 15.0 ; 14.0 / 10.6 / 9.6 | 19.6 / 14.9 / 8.7 ; 9.8 / 9.6 / 6.1 | 12.9 / 10.2 / 5.7 ; 6.5 / 6.1 / 6.1 |
+| 20,000 | 100 / 37.7 / 22.0 ; 99.2 / 19.9 / 10.3 | 59.7 / 33.1 / 20.6 ; 26.1 / 14.0 / 9.8 | 43.3 / 30.0 / 15.0 ; 23.0 / 10.8 / 9.6 | **32.8 / 22.0 / 11.3 ; 14.0 / 10.3 / 6.5** | 19.6 / 13.0 / 6.6 ; 9.8 / 6.5 / 6.1 | 12.9 / 8.9 / 4.3 ; 6.5 / 6.1 / 3.0 |
+| 49,999 | 100 / 15.9 / 7.5 ; 99.2 / 9.6 / 6.1 | not covered (= today) | 43.3 / 14.9 / 6.6 ; 23.0 / 9.6 / 6.1 | 32.8 / 12.4 / 5.4 ; 14.0 / 6.5 / 6.1 | 19.6 / 8.6 / 2.8 ; 9.8 / 6.1 / 0 | 12.9 / 5.7 / 2.8 ; 6.5 / 6.1 / 0 |
+
+**2025–2026 lives alone** (the 72-block series from 2025):
+- With the hold, a 2,220-sat payment loses anything in 98.8% of lives and 75% or more in 21.7%.
+- With settle-later at L, 98.1% and 21.4%.
+- With F = 5,000 or more: **0 and 0**.
+- A 20,000-sat payment: 98.8% and 0 with the hold; 0 with any F.
+
+**Reading it.**
+- Every 2025–2026 cell is 0 from F = 5,000 up, per window and per life.
+- What F buys beyond that is the 2024-type market:
+  - per window, 2024's "loses anything" falls from 100% to 27.2 / 11.1 / 2.8 / 0.8 / 0.4% as F grows;
+  - per life, 2024–2026's falls to 26.1 / 23.0 / 14.0 / 9.8 / 6.5%.
+- The 2017–2023 markets stay partly uncovered at every F short of SALL.
+
+### 0R.4 Host liquidity, the drain, the host-side caps, the honest cost (`model.py` M4)
+
+| F | Covers payments up to | Rungs at 2,220 (top rate) | Cover lapses once the member holds more than | **Drain per seat and factory, F + 330** | 16 / 64 seats | Draining seats a seat-month that fill T1's 1,330 room | Dedicated capital instead (5% a year), a member-month | Allowance spent on one honest claim at 5 / 50 sat/vB |
+|---|---|---|---|---|---|---|---|---|
+| 5,000 | 35,730 | 16 (38.9) | 91,465 | 5,330 | 85,280 / 341,120 | 25.0% | 21 | 1,328 / 5,000 |
+| 10,000 | 71,130 | 17 (67.2) | 86,465 | 10,330 | 165,280 / 661,120 | 12.9% | 42 | 1,328 / 10,000 |
+| **20,000** | 141,930 | 19 (123.7) | 76,465 | **20,330** | 325,280 / 1,301,120 | **6.5%** | 83 | 1,328 / 13,275 |
+| 40,000 | 283,530 | 20 (236.7) | 56,465 | 40,330 | 645,280 / 2,581,120 | 3.3% | 167 | 1,328 / 13,275 |
+| 55,950 | 396,456 | 21 (326.8) | 40,515 | 56,280 | 900,480 / 3,601,920 | 2.4% | 233 | 1,328 / 13,275 |
+
+**Liquidity** (the competing form, F free in the channel while pending, one pending at a time):
+- The host needs F free on its own side of that channel, above its floor, from the offer until the payment settles. That is seconds with an honest member, at most to h − A.
+- It is the host's channel balance, so there is **no new capital**. A factory needs at most 16 F at once, and only if every member has a covered payment pending at the same moment.
+- Cover lapses once the member's balance plus the payment exceeds the room less F: 76,465 at F = 20,000. No member balance may exceed `UNPROTECTED_MAX` before #215 and G43, so **it cannot lapse before those gates**. After them it can, and such a payment is then shown "not covered".
+- Dedicating F for the whole life instead costs 83 sat a member-month at F = 20,000.
+
+**The drain.**
+- **With the allowance first, any member can burn F + 330 per seat and factory.** It withholds its own routed payment and broadcasts the highest rung it pays nothing on. A member colluding with a pool takes the same F + 330, as F + p − 330 in fee less p.
+- A host commitment on chain ends the channel, so it happens once per seat.
+- Its cost to the attacker is the seat (a joining fee of at most 2,000 in T1) and routing fees.
+
+**The host-side caps** [OPTIONS] D-cover10-32:
+
+| Cap | Bounds the drain? | What members see | Verdict |
+|---|---|---|---|
+| S = 1 (co-signed term) | Yes: F + 330 per seat and factory | Nothing | **Keep** (CLAIM-FUTURE 3.3) |
+| **A per-factory budget B** (host-side; outstanding F of pending covered payments plus F burned in this factory ≤ B) | **Yes: at most B per factory** | Each payment shows "covered" or "not covered" before release. Cover is in the co-signed commitment and the host's signed rungs, which the member checks (CLAIM-FUTURE 3.4 item 1). Once a factory's budget is spent, new payments there are not covered, and settle-later applies to them | **Keep, B = 2 × (F + 330)** (40,660 at F = 20,000). One attacker can then deny cover to the rest of its factory until E. That is shown, and it is no loss to them |
+| Only after N settled payments (seasoning) | No: F + 330 per seat. It only adds N routed payments to the attack | The newcomer's first N payments, the coffee payer's, are uncovered | **Reject** (N = 0). Revisit if burns are seen |
+| Calm monitor only (cover attached only while #368's monitor is calm) | **No**: the burn and the pool's take pay a fixed fee in any market | Covered payments arriving in a spike would be uncovered exactly when needed | **Reject as a drain bound.** Kept only as settle-later's role: a covered payment arriving above tA waits (0R.5) |
+| Pricing in the joining fee | Up to q = 6.5% draining seats a seat-month at F = 20,000 within T1's 1,330 | Nothing | Keep, with signet data |
+
+Round 1's 3.6 rejected host-only caps on B2 because B2 then promised cover to everyone. Here the promise is per payment and visible before release, so a host-only budget no longer weakens it.
+
+**The honest cost.**
+- **A member silent before release.** The host times out as today, and F comes back with the timeout. F is locked to max(h, conf + D) at most.
+- **An honest host close with a released covered payment.** The allowance pays the claim fee: up to 1,328 at 5 sat/vB and up to 13,275 at 50. At #310 1.5's crash proxy (1 in 60,000 to 1,300,000 payments, 25 a month) that is **0.55 sat a member a month at 5 sat/vB**.
+- **Members with nothing to lose** keep no part of F (refund to the host).
+
+### 0R.5 Settle-later in a spike (`model.py` M5, M6)
+
+**The rule** [P]:
+- An arriving payment waits unreleased while the current or the trailing 72-block level is above T. The readings are fail closed, the higher reading of the counted servers (#368 4.1).
+- It is released at the first block where both are at or below T.
+- It is failed back after H blocks.
+- **H is the release deadline h − A, about 46 blocks (7.7 hours) under (b′)** [C: #359 2.3]. H = 144 needs the final-hop delta raised by 98 blocks.
+- T is the payment's own L (#368's per-payment alert, "a claim would burn most of it") without cover, and the no-loss level tA with cover.
+
+**What it removes, per window** (the best case for settle-later: the host's commitment confirms at release; the level is the lowest held from the moment the ladder reaches T to 72 blocks after release):
+
+| 2,220 sat, 2017–2026 / 2024 / 2025–26 | Loses anything | Loses 75% or more | Failed back |
+|---|---|---|---|
+| Hold (+ backing) | 88.9 / 100 / 33.0 | 66.4 / 62.8 / 0.25 | 0 |
+| + settle-later at L, H = 46 | 22.2 / 35.6 / 36.1 | 0.36 / 1.15 / 0.20 | **66.9 / 64.4 / 0.5** |
+| + settle-later at L, H = 144 | 24.0 / 39.6 / 36.5 | 0.4 / 1.2 / 0.2 | 65.1 / 60.4 / 0.1 |
+| + settle-later at tA + F = 20,000 | 0.41 / 0.75 / 0 | 0.36 / 0.75 / 0 | 15.1 / 3.4 / 0 |
+
+- "Loses anything" stays high without cover, because T = L sits above the 1.4-sat/vB no-loss level.
+- Setting T = 1.4 would fail back nearly every payment before 2025.
+
+**What it removes, per life** (the host waits for a stretch until E):
+- a 2,220-sat payment's "75% or more" goes from 84.7% to 17.3% of 2017–2026 lives (67.4% failed back), from 49.2% to 26.3% of 2024–2026's (22.9% failed back), and from 21.7% to 21.4% of 2025–2026's;
+- a 20,000-sat payment's: 37.7% → 19.6% (18.1% failed back) and 19.9% → 18.5%.
+- **Most of what it removes, it removes by failing the payment back.** It cannot reach a host that waits.
+
+**Its costs:**
+- **The payer waits** up to 46 blocks (7.7 hours) with its HTLC locked along the route. Routing nodes see it as a slow hold; some payer wallets show a failure long before it resolves [U].
+- **Expiry.** H is bounded by h − A. Raising it to 144 lengthens every payer's lock for a 2-point gain (66.9% → 65.1% failed back).
+- **Liveness.** Release needs the phone (G2, G3), so the host must wake it when fees fall. A phone that does not wake by h − A fails the payment back. The monitor needs two counted servers. Failing closed, an outage holds payments; #359's R34 (D-norefuse-8) releases on an unknown estimate, so settle-later must choose. [OPTIONS] D-cover10-34.
+- **No refusals (D-norefuse-0).** Its fail-back is a refusal by delay.
+  - Without cover it refuses two-thirds of 2,220-sat payments in 2017–2026 markets and 64% in 2024: against D-norefuse-0.
+  - With F = 20,000 and T = tA it refuses 15.1% (2017–2026), 3.4% (2024) and none in 2025–2026.
+  - Held payments also fill the four accepted slots (L3), so a fifth arrival in a long spike is refused by capacity.
+- **The release gates.** It is a new gate, G6 ("calm or covered"), before G1. G1 counts only released payments, so held ones block nothing. G2 and G3 run at release as before. G4 is unchanged.
+
+**Verdict.** Alone, settle-later is not a defence against losses: the host waits. With cover, it is the complement for payments that arrive above tA or are shown not covered, where a fail-back is better than a loss. [OPTIONS] D-cover10-34 (supersedes D-cover10-12).
+
+### 0R.6 Combinations: the residual "member loses" shares, and the true claim for each (`model.py` M5, M6)
+
+**Per window, by arrival year**, as "loses anything / 75% or more / can be lost" (%) [failed back]. Settle-later uses H = 46:
+
+**2,220 sat:**
+
+| Combination | 2017 | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | 2024 | 2025–26 | 2017–2026 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Hold (+ backing) | 100 / 100 / 100 | 100 / 86.0 / 35.4 | 100 / 90.2 / 66.3 | 100 / 95.2 / 79.8 | 100 / 63.2 / 50.6 | 100 / 60.2 / 15.4 | 100 / 94.8 / 64.6 | 100 / 62.8 / 42.8 | 33.0 / 0.25 / 0 | 88.9 / 66.4 / 46.5 |
+| + settle-later at L | 0 [100] | 13.0 / 0.7 / 0.04 [87.0] | 9.2 / 0.5 / 0.04 [90.8] | 4.5 / 0.2 / 0 [95.5] | 36.3 / 0.4 / 0 [63.7] | 38.7 / 0.8 / 0 [61.3] | 5.0 / 0.2 / 0 [95.0] | 35.6 / 1.2 / 0.21 [64.4] | 36.1 / 0.2 / 0.02 [0.5] | 22.2 / 0.4 / 0.01 [66.9] |
+| Capped B2 F = 20,000 alone | 89.0 / 85.5 / 55.4 | 9.8 / 9.0 / 7.4 | 6.1 / 5.9 / 1.1 | 11.1 / 10.8 / 2.5 | 12.2 / 9.5 / 2.4 | 0 | 12.0 / 11.5 / 5.8 | 2.8 / 2.5 / 1.0 | 0 | 14.7 / 13.9 / 7.9 |
+| **Hold + backing + settle-later at tA + F = 20,000** | 0.55 / 0.43 / 0.06 [89.4] | 0.12 / 0.06 / 0 [10.0] | 0.56 / 0.50 / 0.06 [6.5] | 1.09 / 1.02 / 0 [12.0] | 0.90 / 0.77 / 0.13 [12.9] | 0 [0] | 0.38 / 0.38 / 0.06 [12.3] | **0.75 / 0.75 / 0.19 [3.4]** | **0 [0]** | **0.41 / 0.36 / 0.05 [15.1]** |
+
+**20,000 sat:**
+
+| Combination | 2017 | 2018 | 2019 | 2020 | 2021 | 2022 | 2023 | 2024 | 2025–26 | 2017–2026 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Hold (+ backing) | 100 / 97.5 / 51.8 | 100 / 11.5 / 6.9 | 100 / 9.2 / 0.7 | 100 / 16.2 / 2.2 | 100 / 17.3 / 2.3 | 100 / 0 / 0 | 100 / 14.5 / 5.5 | 100 / 3.7 / 1.0 | 33.0 / 0 / 0 | 88.9 / 17.6 / 7.3 |
+| + settle-later at L | 2.3 / 0.3 / 0 [97.7] | 88.2 / 0.2 / 0 [11.8] | 90.3 / 0.7 / 0 [9.7] | 82.8 / 1.2 / 0 [17.2] | 81.9 / 1.0 / 0.06 [18.1] | 100 / 0 / 0 [0] | 85.2 / 0.4 / 0 [14.8] | 95.6 / 0.9 / 0.12 [4.4] | 39.1 / 0 / 0 [0] | 71.2 / 0.45 / 0.01 [18.0] |
+| Capped B2 F = 20,000 alone | 89.0 / 50.8 / 20.4 | 9.8 / 6.9 / 5.6 | 6.1 / 0.7 / 0 | 11.1 / 2.2 / 0.1 | 12.2 / 2.1 / 0.1 | 0 | 12.0 / 5.5 / 2.1 | 2.8 / 1.0 / 0.4 | 0 | 14.7 / 7.2 / 3.0 |
+| **Hold + backing + settle-later at tA + F = 20,000** | 0.55 / 0.06 / 0 [89.4] | 0.12 / 0 / 0 [10.0] | 0.56 / 0.06 / 0 [6.5] | 1.09 / 0 / 0 [12.0] | 0.90 / 0.06 / 0 [12.9] | 0 [0] | 0.38 / 0.06 / 0 [12.3] | **0.75 / 0.19 / 0.06 [3.4]** | **0 [0]** | **0.41 / 0.04 / 0.01 [15.1]** |
+
+**Every size, 2017–2026 / 2024 / 2025–26, loses anything [failed back]:**
+- hold (+ backing): 88.9 / 100 / 33.0 for every untrimmed size, and 100 (all, to fees) for 1,000;
+- hold + backing + settle-later at L: 22.2 / 35.6 / 36.1 [66.9 / 64.4 / 0.5] at 2,220; 47.9 / 60.3 / 37.9 [41.3 / 39.7 / 0] at 5,000; 60.7 / 83.4 / 38.3 [28.5 / 16.6 / 0] at 10,000; 71.2 / 95.6 / 39.1 [18.0 / 4.4 / 0] at 20,000; 84.5 / 99.2 / 40.4 [4.8 / 0.8 / 0] at 49,999;
+- **+ F = 20,000: 0.41 / 0.75 / 0 [15.1 / 3.4 / 0] for every covered size**, 1,000 included if untrimmed. "75% or more" is 0.39 / 0.75 / 0 at 1,000, falling to 0.01 / 0.06 / 0 at 49,999.
+
+**Per life, the host waiting** (M6), 2017–2026 ; 2024–2026, "loses anything / 75% or more / can be lost" [failed back]:
+
+| Payment | Hold (+ backing) | + settle-later at L | + settle-later at tA + F = 10,000 | **+ settle-later at tA + F = 20,000** | + settle-later at tA + F = 55,950 |
+|---|---|---|---|---|---|
+| 1,000 | 100 (all) ; 100 (all) | 15.3 (all) [84.7] ; 56.0 (all) [44.0] | 17.3 / 17.3 / 12.8 [26.0] ; 18.8 / 18.3 / 16.1 [4.3] | 17.6 / 17.6 / 12.0 [15.2] ; 12.8 / 12.8 / 9.3 [1.2] | 9.5 / 9.5 / 5.2 [3.4] ; 6.4 / 6.4 / 6.1 [0.1] |
+| 2,220 | 100 / 84.7 / 72.3 ; 99.2 / 49.2 / 29.2 | 32.6 / 17.3 / 8.5 [67.4] ; 76.4 / 26.3 / 8.4 [22.9] | 17.3 / 16.6 / 11.7 [26.0] ; 18.8 / 18.3 / 16.1 [4.3] | **17.6 / 17.6 / 9.3 [15.2] ; 12.8 / 12.8 / 9.3 [1.2]** | 9.5 / 9.1 / 5.0 [3.4] ; 6.4 / 6.4 / 6.1 [0.1] |
+| 5,000 | 100 / 67.9 / 47.7 ; 99.2 / 26.8 / 25.2 | 58.3 / 26.2 / 10.3 [41.7] ; 85.5 / 13.1 / 12.5 [13.7] | 17.3 / 14.5 / 9.1 [26.0] ; 18.8 / 17.7 / 10.2 [4.3] | 17.6 / 16.8 / 7.9 [15.2] ; 12.8 / 9.6 / 8.8 [1.2] | 9.5 / 7.9 / 4.7 [3.4] ; 6.4 / 6.4 / 6.1 [0.1] |
+| 10,000 | 100 / 46.9 / 37.7 ; 99.2 / 25.1 / 19.9 | 71.2 / 18.0 / 10.7 [28.9] ; 93.4 / 19.4 / 14.8 [5.9] | 17.3 / 12.7 / 6.6 [26.0] ; 18.8 / 16.1 / 7.0 [4.3] | 17.6 / 15.1 / 5.5 [15.2] ; 12.8 / 9.6 / 8.8 [1.2] | 9.5 / 7.0 / 3.9 [3.4] ; 6.4 / 6.1 / 6.1 [0.1] |
+| 20,000 | 100 / 37.7 / 22.0 ; 99.2 / 19.9 / 10.3 | 81.9 / 19.6 / 7.3 [18.1] ; 97.8 / 18.5 / 9.1 [1.4] | 17.3 / 7.7 / 3.2 [26.0] ; 18.8 / 7.1 / 6.2 [4.3] | **17.6 / 8.6 / 3.7 [15.2] ; 12.8 / 9.3 / 6.0 [1.2]** | 9.5 / 5.8 / 3.0 [3.4] ; 6.4 / 6.1 / 3.0 [0.1] |
+| 49,999 | 100 / 15.9 / 7.5 ; 99.2 / 9.6 / 6.1 | 95.1 / 11.0 / 4.4 [4.9] ; 99.1 / 9.5 / 6.1 [0.2] | 17.3 / 3.2 / 1.3 [26.0] ; 18.8 / 6.2 / 5.0 [4.3] | 17.6 / 4.7 / 1.8 [15.2] ; 12.8 / 6.0 / 6.0 [1.2] | 9.5 / 3.9 / 2.2 [3.4] ; 6.4 / 6.1 / 0 [0.1] |
+
+Every 2025–2026 life is 0 from F = 5,000 up, with or without settle-later. The 2024–2026 residual is 2024's spring.
+
+**The strongest true member-facing claim for each combination.** The claims assume the hold and the resend. They are not for publication before their HH cases pass in CI (6.4). The wording rules are 6.2's; residuals are the economic floor.
+
+| Combination | The claim | Shown exceptions |
+|---|---|---|
+| Hold + backing | 6.2's bound-based claim ("Keeping a payment you received can't earn your host more than a few hundred sats, by our estimates …"), plus: "If your host forces a payment on chain, the network fee to claim it comes out of the payment. Above about 1.4 sat/vB you lose part of it; for a 2,220-sat payment, from about 6 sat/vB for 12 hours, nearly all of it (all but 660 sats)." **It cannot say members do not lose** | 6.2's |
+| + settle-later | As above, plus: "A payment that arrives while fees are high waits up to about 8 hours for them to fall, or goes back to the payer. If your host later forces it on chain in a fee spike, fees can still take up to all but 660 sats of it, at a cost to your host." | As above; the fail-back share by market |
+| + capped B2 at F (allowance first) | "**If your host stops cooperating, it pays the network fee to claim a payment marked covered, up to F sats. Below about [tA] sat/vB held for 12 hours, such a payment loses nothing, whatever its size.**" (tA = 20 / 39 / 77 / 152 / 212 for F = 5,000 / 10,000 / 20,000 / 40,000 / 55,950) | Payments shown "not covered" (the factory's cover used up; under 2,220 sats unless untrimmed; above 330 + 7.08 F); above tA for 12 hours, fees take part, up to all but 660; 6.2's no-live-rung case (towers offline or run by the host, phone off for about a day) and block buying |
+| **+ capped B2 at F + settle-later** (recommended, F = 20,000) | The claim below | As above |
+
+> **If your host stops cooperating, it pays the network fee to claim a payment marked covered, up to 20,000 sats. Below about 76 sat/vB held for 12 hours, such a payment loses nothing, whatever its size, by our estimates. Fees that high for 12 hours last came in 2024 (in about 3% of that year's 12-hour windows), not since. A covered payment that arrives while fees are above that waits up to about 8 hours for them to fall, or goes back to the payer. Above it, network fees can take part of a payment, at most all but 660 sats. Shown in the app: payments that are not covered (when this factory's cover is used up), and the cases in which your host could keep a payment: all of your watchtowers offline or run by your host, together with your phone offline for about a day; or someone buying every block for half a day. That is our economic floor.**
+
+Every clause is checked in M1 to M6. Two parts are labelled estimates: the vsizes (HH-C9) and the 1.5 step. "Whatever its size" holds for covered payments, which at F = 20,000 is every untrimmed payment up to 141,930 and, with D-cover10-33, 1,000-sat ones too.
+
+### 0R.7 Build cost and delay to 1.0 [E]
+
+| | **Capped B2 (allowance first, untrimmed under cover)** | **Settle-later** |
+|---|---|---|
+| Spec | `channel.md` 4.3 (the 2-of-2 success leaf variant; the refund leaf), **4.5 (the output p + 330 + F)**, 4.6 (covered payments untrimmed, D-cover10-33), 5.1, CN-12 and CN-13 (timeout p + F), 9.1 (the host's rung signatures, 19 at F = 20,000: about 1.2 kB an update), 9.4 (a journal record), 10.3 and 10.3a (penalties on the larger values), 11.2 (size unchanged), 12.3 (restore: a seed alone no longer suffices); terms F, S and B; `CLAIM-SAFETY.md` 5.1 and 6.1 (the claim blob re-derived, about 9 kB); #359's trimmed rules | #368 4.1 to 4.3 made normative for one use; `CLAIM-SAFETY.md` 6.1 (a gate G6 before G1); `local-api.md` (the held state); #359 (the fail-back counted) |
+| Code | `chan_rungs.c` (**the ladder**, rewritten, and its checker); `chan_tx.c` / `chan_htlc.c`; signer rules on both sides; journal and restore; the claim blob and towers; G2, G3, G5 extended; the host's rung signing, liquidity check and budget B; the "covered" state in the API and UI | The monitor client (two counted servers, the higher reading; no code under `core/` or `wallet/` yet); G6; the held state and its fail-back at h − A; the host waking the phone at calm; API states |
+| Tests | Vectors (each rung's split, refund kept or dropped, **the refund leaf**); **HH-C1 to HH-C10** (6.4); **regtests in CI**: a covered rung with and without refund under TRUC, measured vsizes 220 and 177, the host's timeout p + F, a free burn, budget exhaustion, an untrimmed 1,000-sat covered payment | HH-S1 to HH-S4 (6.4); a regtest in CI with a mocked fee feed |
+| Lines, code + tests | **5,000–8,000** | **1,700–3,000** |
+| PRs | 3, plus a spec pass (SAFE: two reviews, mutants of the changed lines, valgrind, both sanitizers) | 1–2 (SAFE: it gates release) |
+| Work | 4–6 weeks | 1–2 weeks |
+| **Delay to 1.0** | **3–6 weeks**: serial behind #354's ladder and G2/G3 in the same files. Building it with the gates writes G2/G3 once for both shapes, instead of reopening them, the claim blob and the journal after 1.0 | **0–1 week**: parallel to the gates; only the hook into the release path is serial |
+
+The cap's value does not change the build: F is a term, so one build serves every F, and a host can raise it later without code.
+
+### 0R.8 The owner's question, and the recommendation
+
+**Q11 [CRITICAL] D-cover10-35: capped cover in 1.0, or after?**
+- **(a) Capped cover in 1.0, allowance first, with the hold, the resend, backing, and settle-later at tA for payments arriving above it or shown not covered.** Choose F: 5,000 / 10,000 / **20,000** / 40,000 / 55,950 (floor-matching).
+- **(b) 1.0 with the hold, the resend, backing and settle-later (at L); capped cover as the first update.**
+
+**Recommended: (a) at F = 20,000.** The reasons:
+1. **Only host money makes "members do not lose" true in any measured band.**
+   - Without it the claim fee comes out of the payment. Settle-later acts only at release, and a host that waits still makes a 2,220-sat payment lose 75% or more in 26.3% of 2024–2026 lives, and 21.4% of 2025–2026's.
+   - Under (b) the 1.0 claim must say so (0R.6, rows 1–2).
+   - Under (a) at F = 20,000, a covered payment loses nothing in any 2025–2026 window or life, and loses anything in 2.8% of 2024's windows (0.75% with settle-later, which fails back 3.4%).
+2. **F = 20,000 is the knee:**
+   - 10,000 leaves 11.1% of 2024's windows;
+   - 40,000 doubles the drain (40,330 per seat) to gain 2.0 points of 2024;
+   - 5,000 already covers 2025–2026 fully but leaves 27.2% of 2024.
+   Because F is a term, a host can start at 20,000 and move later with no code.
+3. **The drain is bounded and priced.** It is 20,330 per seat and factory (S = 1), at most 40,660 per factory (budget B), and inside T1's joining-fee room up to 6.5% draining seats a month. There is no new capital.
+4. **The delay is 3–6 weeks [E]**, in files the gates open anyway. Cover after 1.0 reopens the ladder, G2/G3, the claim blob, the journal and restore, with a second migration for running factories.
+
+**(b)'s case:** 1.0 ships 3–6 weeks sooner, and in the market since mid-2024 a member's loss in a forced close is small in sats (at most all but 660 of a coffee payment), spiteful, and costs the host its close. If the owner takes (b), cover should be the first SAFE item after 1.0, and 1.0's claim must be 0R.6's row 1 or 2. **Fallback:** if the spec pass puts capped B2 above 6 weeks, take (b).
+
+This replaces 6.3's Q1 and Q10. Q2 (the hold) and Q3 (the resend) stand, and N (5.6) drops to an option after cover (D-cover10-8).
 
 ---
 
@@ -108,6 +413,8 @@ So **on the host's commitment, today's "theft" of a small payment is spite at a 
 **Recommendation: (A), shipped inside the gates' CE-3 piece, with tests HH-O1 to HH-O4 (6.4) failing first.** It is the only option that closes the hole. It is small, it costs the member nothing the host can gain, and it removes rules that under (b′) almost never act. It changes merged CLAIM-SAFETY decisions (D-claimsafe-17's explicit confirm, D-claimsafe-24's P-1), so it is the owner's to approve. **[CRITICAL] D-cover10-26.** Under N (5.6), "the absolute hold" is then already in place.
 
 ### 0.2 Recommendation for 1.0
+
+> **Superseded by section 0R (round 3).** The owner's goal is now that members do not lose. Items 1 (the hold and the resend) and 5 (backing) stand. Item 2 (no B2) is replaced by capped cover at F = 20,000, allowance first (0R.8). Item 3 (N after 1.0) becomes an option after cover. The claim below is replaced by 0R.6's. Kept as draft 3's reasoning on the old goal.
 
 1. **Close the member's-own-commitment hole in 1.0: (A), the absolute hold, inside CE-3** (0.1a; D-cover10-26). **Make the towers resend the top rung at once when the minimum fee drops or a conflicting spend appears**, inside TB-L4 (D-cover10-28).
 2. **Do not ship B2 ("full cover").** Covering the 2019–2023 peak with a 5% margin (458 sat/vB) needs **F = 79,176 sat per channel**, 79% of `channel_sat`. It turns every seat into a 79,506-sat prize for a member colluding with a pool. It does not make small payers whole either: in a stretch above the payment's own claim rate the member still receives 660 sat (sections 2 and 3).
@@ -407,6 +714,8 @@ Per seat and factory, since a host commitment on chain ends the channel. p = 2,2
 
 ### 5.1 Settle later in a spike
 
+> **Re-derived in 0R.5 (round 3)**, with the release deadline h − A as the hold's limit, the payment's L or the cover's no-loss level as T, and losses measured against p. The table below is draft 3's (threshold: the payment's top rate; holds of 144 and 432 blocks).
+
 The member holds an arriving payment unreleased while the 72-block level is above its own top rate [M, `model.py` I]:
 
 | Payment | Must wait, 2017–2026 / 2024–2026 | Failed back after 144 blocks | after 432 | Lives exposed: release any time → only when calm, 2017–2026 | 2024–2026 |
@@ -539,6 +848,8 @@ Per seat, 5 sat/vB unless stated [R, `model.py` K, E, J]:
 
 ### 6.1 Recommendation
 
+> **Superseded by 0R.8 (round 3):** capped cover in 1.0 at F = 20,000, allowance first, with the hold, the resend, backing and settle-later at tA. 6.1 to 6.3 below are draft 3's, on the old goal; their Q2 (the hold), Q3 (the resend) and the HH-O and HH-R tests stand.
+
 1. **1.0 ships the gates G1–G5, LH-1, backing and the reserve opt-in, plus (A) and the resend. No B2 and no N on 1.0's path.**
    - **(A), the absolute hold, inside CE-3** (0.1a, D-cover10-26). While a released payment is unsettled, the member's own commitment is never published and no HTLC-success is ever published from it. This closes the one case in which a host keeps a payment for a small fee.
    - **The resend, inside TB-L4** (D-cover10-28). The towers resend the highest matured rung every block, at once on every drop of their node's minimum mempool fee, and on seeing a conflicting spend.
@@ -587,6 +898,8 @@ No "trust" and no "staking"; residuals are an "economic floor".
 > **Your host can never keep a payment below [10,000] sats that you received, whatever the network fees.** If it stops cooperating, such a payment can only be claimed by you or destroyed. For larger payments, keeping one can't earn your host more than a few hundred sats, by our estimates (exceptions shown in the app). If your host forces a small payment on chain while fees are high, network fees can take all but a few hundred sats of it, as they would on chain. That is our **economic floor**, shown before you receive.
 
 ### 6.3 Questions for the owner
+
+> **Round 3:** Q11 (0R.8, [CRITICAL] D-cover10-35) replaces Q1 and Q10. Q2 and Q3 stand. Q4 to Q8 (N) apply only if N is taken up after cover.
 
 1. **What ships in 1.0 against host theft of small payments?**
    - (a) Today's package, plus (A) inside CE-3 and the resend inside TB-L4, with 6.2's 1.0 claim; N fixed after 1.0. (**Recommended:** with (A), keeping costs the host more than the payment except as disclosed; N's honest loss is unmeasured; 1.0 is not delayed.)
@@ -656,6 +969,20 @@ No "trust" and no "staking"; residuals are an "economic floor".
 | **HH-O3** | **1.0 (A).** The member's commitment published for another reason (leave with no released payment) while an incoming payment is pending and unreleased | No HTLC-success is broadcast and the preimage never appears on chain; the payment times out to the host, which fails it upstream; the payer is refunded |
 | **HH-O4** | **1.0 (A), the documented residual.** A tampered wallet that publishes its own commitment for a released payment, with fees above R for 9 blocks | The host's direct timeout confirms at h with a fee of at least 219 R + 139 and keeps p: logged as the residual (0.1a) |
 | **HH-R1** | **1.0, the resend (D-cover10-28), regtest in CI.** A full mempool evicts the member's top rung; the host's commitment is on chain; the minimum fee then drops; the host broadcasts its timeout package first, once at a low fee and once paying p − 400 | The tower resends the rung within the same block as the drop and on seeing the conflicting spend. The rung replaces the low-fee package; it cannot replace the p − 400 package, so the host keeps at most about 480 sat less its commitment: as `model.py` J2 |
+| **HH-C1** | **Round 3, capped B2 (allowance first).** Vectors for every rung at F = 5,000, 20,000 and 55,950, p = 1,000 (untrimmed), 2,220, 20,000, 49,999 | The member pays max(0, fee − F), capped at p − 330; the refund F − a when at least 330, else dropped (177 vB); `model.py --check`'s split matches the builder's to the satoshi |
+| **HH-C2** | A host commitment carrying a covered payment without F, with a wrong F, or with a missing or invalid host rung signature, before co-signing and again before release | The member refuses to co-sign; nothing is released; the channel fails (13.3) |
+| **HH-C3** | The host's HTLC-timeout of a covered payment | Output 0 is p + F; the member checks the value before signing (CN-12, CN-13) |
+| **HH-C4** | A withheld covered payment; the host's commitment confirms; the market held at tA − 1 sat/vB, then at tA + 5 | The claim confirms; the member receives at least p at tA − 1, and p + 330 − (fee − F) above tA; the refund pays the host's refund script |
+| **HH-C5** | A free burn: a member withholds its own routed covered payment and broadcasts the highest rung it pays nothing on | It is mined; the host's books show the allowance spent and its close; the factory's budget B falls by F + 330; once B is spent, the next payments in that factory are shown "not covered" and settle-later applies to them; no member can make the host spend more than B in one factory |
+| **HH-C6** | Restore of a covered payment's claim from seed and journal; from seed alone; from the claim blob | With the journal or the blob the host's signatures are restored and txids match; from seed alone the covered claim is impossible, and the wallet says so (documented) |
+| **HH-C7** | A revoked host commitment with a covered output | The penalties take p + 330 + F (target 1) and p + F (target 2); the bound of 10.3a holds |
+| **HH-C8** | A 1,000-sat covered payment (D-cover10-33) | Its output exists at 1,330 + F; both sides build identical txids; its claim confirms; an uncovered 1,000-sat payment stays trimmed |
+| **HH-C9** | **Regtest, in CI** | A covered rung with and without refund, under TRUC, from a confirmed parent, is accepted and mined; measured vsizes are checked against 220 and 177 vB; the host's timeout p + F is mined after D |
+| **HH-C10** | Cover lapsing: the member's balance above `channel_sat` − F − the floor − p | The payment is offered uncovered, shown "not covered" before release, and settle-later applies |
+| **HH-S1** | **Round 3, settle-later.** An arrival while the counted servers' higher reading is above T | It is held unreleased; released at the first block where the current and trailing levels are at or below T; G1 to G5 run at release |
+| **HH-S2** | The hold outlasting h − A | Failed back at h − A; no secret leaves; the fail-back is counted (the #359 refusal count) |
+| **HH-S3** | One server reporting low, one high; both unreachable | The higher reading holds; with no reading, the D-cover10-34 choice applies (hold, or release as R34) |
+| **HH-S4** | Four held arrivals, a fifth arrives | The fifth meets L3 (capacity) and is failed back as today; the four release in order when calm |
 
 Draft 1's three cases stay: the host asking for the returning shape (HH-N1), the member withholding its fulfil (HH-N4), and a host destroying after it learned the preimage (HH-N8). B2's tests are in 4.1.
 
@@ -666,17 +993,17 @@ Draft 1's three cases stay: the host asking for the returning shape (HH-N1), the
 - `D-cover10-1 [UNCLEAR] What "2023-level spikes" means — position: read literally "through 2023" includes 2017's 932 — options: the 2019–2023 peak (436 on the committed series; 435 on the first draft's copies); 2018–2023, 458; through 2023 including 2017, 932 — choice: the 2019–2023 peak + 5% = 458, which equals 2018's peak, so both readings meet; 932 shown — revisit with the owner (Q10).`
 - `D-cover10-2 [DEVIATION] B2 against the designer — position: he places close costs on the LSP and host money at stake as a client-imposed reserve and the inversion's coverage, but never has the LSP fund a client's claim fee — options: within his design; an extension — choice: an extension, labelled so — revisit if B2 is ever adopted.`
 - `D-cover10-3 [UNCLEAR] The designer on a zero-balance client's incoming payment — position: his only words on LSP-offered HTLCs are the LSP enforcing its timeout (1143/27:9); 1143/21:21's "garnished" is about HTLCs the client offered — options: he accepts the loss; he is silent — choice: silent; 1242/2:673-676 (account balance, to miners) is the nearest principle — revisit if a later source of his speaks to it.`
-- `D-cover10-4 [OPTIONS] B2's size, if ever built — options: S50 55,950; S23 (458) 79,176; S24 (530) 91,920; SALL (979) 171,393 — choice: S23; SALL exceeds the channel, and S24 buys 2024's halving week (3.0% → 0 of 2024–2026 lives) for 12,744 more a channel — revisit after 1.0, with signet data.`
+- `D-cover10-4 [OPTIONS] B2's size, if ever built — options: S50 55,950; S23 (458) 79,176; S24 (530) 91,920; SALL (979) 171,393 — choice: S23; SALL exceeds the channel, and S24 buys 2024's halving week (3.0% → 0 of 2024–2026 lives) for 12,744 more a channel — revisit after 1.0, with signet data. Round 3: superseded by D-cover10-31 (F a fixed term; 20,000 recommended).`
 - `D-cover10-5 [OPTIONS] F dedicated or competing with the receiving room — options: dedicated (+78% capital at S23); competing (lapses after about 19,500 received at S23) — choice: dedicated if B2 is offered — revisit with the host's capital data (#367 6).`
-- `D-cover10-6 [CRITICAL] B2's miner bounty — position: a member that mines or colludes with a pool takes F + 330 per seat and factory (79,506 at S23); public broadcast pays from a 1.9% hash share; a 2% pool succeeds 77% of the time; Sybils multiply it — options: offer with A_max disclosed and priced; a smaller A_max; seasoning; not in 1.0 — choice: not in 1.0, and never as a default — revisit with a covenant soft fork or data on pool rebates.`
-- `D-cover10-7 [OPTIONS] Host-side caps on B2 — options: S = 1 and A_max; per-factory concurrency; seasoning; a budget; lapse after j commitments; only while calm; pricing — choice: S = 1, A_max and pricing; B2's caps must be member-verifiable, unlike N's host-protective limit (D-cover10-19) — revisit at a B2 spec pass.`
-- `D-cover10-8 [OPTIONS] [CRITICAL] N in 1.0 — position: N fixed removes a host's ability to keep a payment below the cap, which on the host's commitment is already a loss except in the cases of D-cover10-17 (the member's own commitment is closed in 1.0 by D-cover10-26), at a certain honest loss (p per honest timeout, rate unmeasured) and a priced griefing (10,000 new per seat at k = 1) — options: in 1.0 on the path; beside the gates, in 1.0 only if ready first; first SAFE item after 1.0; never — choice: first SAFE item after 1.0, after signet measures the silent rate, a spec pass, the CI regtest, the HH cases and two reviews (Q1) — revisit when signet counters exist.`
+- `D-cover10-6 [CRITICAL] B2's miner bounty — position: a member that mines or colludes with a pool takes F + 330 per seat and factory (79,506 at S23); public broadcast pays from a 1.9% hash share; a 2% pool succeeds 77% of the time; Sybils multiply it — options: offer with A_max disclosed and priced; a smaller A_max; seasoning; not in 1.0 — choice: not in 1.0, and never as a default — revisit with a covenant soft fork or data on pool rebates. Round 3: revised; the bounty is F + 330 per seat at the chosen F (20,330 at 20,000), reachable by any member under the allowance-first split, bounded by S = 1 and the per-factory budget (D-cover10-32); recommended for 1.0 under the new goal (D-cover10-35).`
+- `D-cover10-7 [OPTIONS] Host-side caps on B2 — options: S = 1 and A_max; per-factory concurrency; seasoning; a budget; lapse after j commitments; only while calm; pricing — choice: S = 1, A_max and pricing; B2's caps must be member-verifiable, unlike N's host-protective limit (D-cover10-19) — revisit at a B2 spec pass. Round 3: superseded by D-cover10-32; cover is now promised per payment and shown before release, so a host-side per-factory budget is acceptable.`
+- `D-cover10-8 [OPTIONS] [CRITICAL] N in 1.0 — position: N fixed removes a host's ability to keep a payment below the cap, which on the host's commitment is already a loss except in the cases of D-cover10-17 (the member's own commitment is closed in 1.0 by D-cover10-26), at a certain honest loss (p per honest timeout, rate unmeasured) and a priced griefing (10,000 new per seat at k = 1) — options: in 1.0 on the path; beside the gates, in 1.0 only if ready first; first SAFE item after 1.0; never — choice: first SAFE item after 1.0, after signet measures the silent rate, a spec pass, the CI regtest, the HH cases and two reviews (Q1) — revisit when signet counters exist. Round 3: N becomes an option after capped cover (D-cover10-35).`
 - `D-cover10-9 [DEVIATION] N against the designer's LSP-offered HTLCs — position: "it can enforce the timeout on HTLCs it offered to the client" (1143/27:9) assumes the timeout restores the LSP's funds; under N it still enforces the timeout but destroys the value below the cap — options: keep his assumption; N — choice: N when built; it serves 1143/1:12 and extends 1242/2:673-676 — revisit with measured silent rates.`
 - `D-cover10-10 [OPTIONS] N's cap — position: both sides build identical bytes, so the cap must be a fixed co-signed term, never p_min − 1 (rev369a M3, rev369b M2) — options: 10,000 fixed; 49,999 fixed; every untrimmed (up to the room); a per-host term in [10,000, 49,999] — choice: 10,000 fixed, tested on amount_msat / 1000 rounded down, with vectors at cap − 1, cap and cap + 1 — revisit with signet data (Q4).`
 - `D-cover10-11 [UNCLEAR] Relay of a value-carrying OP_RETURN — position: by both reviews' reading of Bitcoin Core's source, an unspendable output has dust threshold 0 and NULL_DATA has no value rule; the transaction keeps its 330 anchor for the 65-byte minimum (104 bytes; 61 without); a "fee-only" form still needs a 0-value OP_RETURN output and is then a miner bounty — options: OP_RETURN with the value; a 0-value OP_RETURN with the value as fee — choice: with the value, script 6a; HH-N14 runs in CI on Core 28.0 and the current release — revisit if policy changes, or for -datacarrier=0 and other implementations [U].`
-- `D-cover10-12 [OPTIONS] Settle later in a spike — options: a protection rule; a person's setting; not at all — choice: a person's setting at most; it fails back 24% to 44% of 2,220-sat payments in 2017–2026 markets and guards only against spite, since keeping is already a loss — revisit if the host's moment is ever taken away.`
-- `D-cover10-13 [OPTIONS] The 1.0 combination — options: today's package; + N; + B2; + N + backing + reserve opt-in — choice: the gates, LH-1, backing and the reserve opt-in in 1.0; N fixed after 1.0; B2 never by default — revisit when the owner answers 6.3.`
-- `D-cover10-14 [OPTIONS] The public claim (revised, fix round 2) — position: draft 2's "can't make money" claim was false on the member's own commitment (rev369a RC1-H1, rev369b R1-H1) and for a mining or pool-paying host by a few hundred sats (RC1-M1, R1-M2), and its fee sentence understated the loss and named miners wrongly in the spite branch (RC1-M3, R1-M1) — options: 6.2's bound-based 1.0 claim with (A) and the resend; draft 2's wording with every exception named; a shorter form; #359's floor text only; the N claim (only once N is merged) — choice: 6.2's bound-based claim, only with (A) and the resend shipped, and not published before HH-O1 to HH-O4, HH-N15 and HH-R1 pass; then the N claim — revisit at that regtest (Q9).`
+- `D-cover10-12 [OPTIONS] Settle later in a spike — options: a protection rule; a person's setting; not at all — choice: a person's setting at most; it fails back 24% to 44% of 2,220-sat payments in 2017–2026 markets and guards only against spite, since keeping is already a loss — revisit if the host's moment is ever taken away. Round 3: superseded by D-cover10-34.`
+- `D-cover10-13 [OPTIONS] The 1.0 combination — options: today's package; + N; + B2; + N + backing + reserve opt-in — choice: the gates, LH-1, backing and the reserve opt-in in 1.0; N fixed after 1.0; B2 never by default — revisit when the owner answers 6.3. Round 3: superseded by D-cover10-35.`
+- `D-cover10-14 [OPTIONS] The public claim (revised, fix round 2) — position: draft 2's "can't make money" claim was false on the member's own commitment (rev369a RC1-H1, rev369b R1-H1) and for a mining or pool-paying host by a few hundred sats (RC1-M1, R1-M2), and its fee sentence understated the loss and named miners wrongly in the spite branch (RC1-M3, R1-M1) — options: 6.2's bound-based 1.0 claim with (A) and the resend; draft 2's wording with every exception named; a shorter form; #359's floor text only; the N claim (only once N is merged) — choice: 6.2's bound-based claim, only with (A) and the resend shipped, and not published before HH-O1 to HH-O4, HH-N15 and HH-R1 pass; then the N claim — revisit at that regtest (Q9). Round 3: superseded by D-cover10-37 (the claim is now member-loss-based, 0R.6).`
 - `D-cover10-15 [UNCLEAR] Rates assumed — position: 25 small payments a member a month; crashes 1/1.3M to 1/60k a payment; silent phones 1e-5 to 1e-3 a payment (widened, rev369b M4); griefing g 0.1% to 1% and miner-colluding q 0.1% to 5% a seat-month — options: these; measured — choice: these, as ranges; N waits for the signet silent rate — revisit with signet counters (#367 7, #310 1.5).`
 - `D-cover10-16 [OPTIONS] Towers under N — options: keep the climb; a patient mode — choice: keep the climb (destroys will happen under the deterrence policy) — revisit with signet data.`
 - `D-cover10-17 [CRITICAL] On the host's commitment, today's theft is spite at a loss (revised, fix round 2) — position: to keep p the host's timeout package (at least 332 vB [E] with the smallest child) must confirm while the market is above p's top rate or replace the member's live top rung, so it pays at least 2.18 × (p − 330), more than p for every p above 611, even with its commitment sunk; this needs the rung live in miners' mempools (TB-L4's resend, D-cover10-28); the profitable exceptions are no live rung (every tower down or host-run and the phone off for about D: p above about 5,200–9,000 at 5 sat/vB), a mining or pool-paying host (330 − 44 r_m, at most about 290) or a host first in the mempool (at most about 480), the last two only with a sunk commitment, and buying every block (above about 237,000 victims); the member's own commitment is outside this row (D-cover10-26) — options: rely on it for the 1.0 claim; do not rely on it until measured — choice: rely on it, with "by our estimates" in the quoted claim, until HH-N14/N15 and HH-R1 measure the sizes in CI — revisit at that regtest.`
@@ -692,6 +1019,14 @@ Draft 1's three cases stay: the host asking for the returning shape (HH-N1), the
 - `D-cover10-27 [OPTIONS] The 1.0 claim's headline (rev369a RC1-M1, rev369b R1-M2) — position: a mining or pool-paying host gains 330 − 44 r_m (at most about 290) and a host first in the mempool at most about 480, both only with a sunk commitment, so "can't make money" is false by a few hundred sats — options: "can't earn your host more than a few hundred sats" (a bound); "can't make money" with these as named exceptions; drop the cost statement — choice: the bound, which needs no exception for these cases and holds in every case both reviews list — revisit if HH-R1 or HH-N15 measures a larger bound.`
 - `D-cover10-28 [OPTIONS] The top rung must stay in miners' mempools (rev369a RC1-M2, rev369b R1-L1) — position: in a long spike a rung below the minimum mempool fee is refused or evicted; TB-L4 resends every block, but a host package that enters first and pays more than p − 482 can no longer be replaced (BIP 125 rules 3 and 4) — options: TB-L4 as is; also resend at once on every drop of the tower node's minimum mempool fee and on seeing a conflicting spend, until the rung confirms or the output is spent — choice: the stronger resend, inside TB-L4 (100–300 lines), test HH-R1; the first-seen host then keeps at most about 480 sat, only with a sunk commitment — revisit at TB-L4's review (Q3).`
 - `D-cover10-29 [UNCLEAR] How often the hole of D-cover10-26 would bite, and who can open it — position: P-1 needs R of at least about 2 sat/vB (the estimate never falls below 1), the route open after the grace (under (b), or h padded), and then fees above R for more than 8 of the next 12 to 14 blocks; the saved series give 0.004% to 0.37% of trigger moments, a lower bound because 72- and 147-block averages hide swings within a day; a host as the last hop can pad h itself, since after the fulfil it settles upstream at once and needs no margin [R] — options: rely on the rarity; fix regardless — choice: fix regardless (D-cover10-26), since a dishonest host can set the case up on every small payment at will — revisit with per-block fee data.`
+- `D-cover10-30 [DEVIATION] The allowance pays first (round 3) — position: CLAIM-FUTURE.md 3.1 has the member pay today's plain rung and F only the extra vbytes and the reach above p's top, so the member loses exactly what it loses today below 2L; under the owner's goal (members do not lose) the split must change — options: CLAIM-FUTURE's member-first split; allowance first (the member pays max(0, fee − F), capped at p − 330) — choice: allowance first; a covered payment loses nothing up to (F + 330)/265.5 sat/vB whatever its size; cost: any member can burn up to F at no cost (CLAIM-FUTURE charged 1,560), within the same F + 330 per seat and factory, bounded by S = 1 and the budget (D-cover10-32) — revisit at the B2 spec pass.`
+- `D-cover10-31 [OPTIONS] The cap F (round 3) — position: one build serves every F (a co-signed term); no loss up to 20.1 / 38.9 / 76.6 / 151.9 / 212.0 sat/vB at F = 5,000 / 10,000 / 20,000 / 40,000 / 55,950; a forced close loses anything in 27.2 / 11.1 / 2.8 / 0.8 / 0.4% of 2024's windows and none of 2025–2026's; drain F + 330 per seat and factory — options: 5,000; 10,000; 20,000; 40,000; 55,950 (floor-matching) — choice: 20,000, the knee (10,000 leaves 11.1% of 2024; 40,000 doubles the drain for 2.0 points); payments covered up to 330 + 7.08 F (141,930) — revisit with signet data and as the market moves.`
+- `D-cover10-32 [OPTIONS] Host-side caps on capped cover (round 3) — position: B2's caps were rejected as member-facing promises when cover was promised to all (D-cover10-7); now cover is per payment, in the co-signed commitment and the host's signed rungs, and shown before release — options: S = 1; a per-factory budget B; seasoning after N settled payments; calm-monitor only; pricing — choice: S = 1, B = 2 × (F + 330) per factory (40,660 at 20,000; after it, new payments in that factory are shown not covered and settle-later applies) and pricing (q up to 6.5% a seat-month in T1's room); seasoning rejected (it uncovers the newcomer, the coffee payer, and does not bound the amount); calm-only rejected as a drain bound (the burn pays a fixed fee in any market) — revisit with signet burn counts.`
+- `D-cover10-33 [OPTIONS] Untrimmed under cover (round 3) — position: a trimmed payment (below htlc_min 2,220) loses all of p to fees in any host close while unsettled, at any fee level; with F its output 1,330 + F is economic and F pays its claim — options: keep payments below 2,220 trimmed and name them in the claim; untrim covered payments (channel.md 4.6; #359's trimmed rules) — choice: untrim covered payments, built with the cover (HH-C8); one output per channel at a time (S = 1) — revisit at the B2 spec pass.`
+- `D-cover10-34 [OPTIONS] Settle-later's role (round 3; supersedes D-cover10-12) — position: it acts at release and cannot reach a host that waits (2,220 sat, 75% or more: 26.3% of 2024–2026 lives still, against 49.2%), and without cover it fails back 66.9% of 2,220-sat payments in 2017–2026 markets (64.4% in 2024), against D-norefuse-0; with F = 20,000 at T = tA it fails back 15.1% (3.4% in 2024, 0 since) and cuts per-window losses from 14.7% to 0.41% — options: not at all; a person's setting; on by default at T = tA for covered payments and T = L for uncovered ones, H = h − A (46 blocks), fail closed on the counted servers' higher reading, with no reading either hold or release as R34 — choice: on by default with cover (a new gate G6 before G1), H = h − A, hold on a missing reading; without cover (option (b) of D-cover10-35) a person's setting only — revisit with signet fail-back counts.`
+- `D-cover10-35 [CRITICAL] Capped cover in 1.0, or after (round 3; Q11) — position: only host money makes "members do not lose" true in a measured band; with the hold alone a 2,220-sat payment loses 75% or more in 21.7% of 2025–2026 lives and in 49.2% of 2024–2026's to a host that waits; with F = 20,000 allowance first, 0 in every 2025–2026 window and life, 2.8% of 2024's windows; cost 5,000–8,000 lines, 3 PRs, 3–6 weeks of delay [E] against settle-later's 1,700–3,000 lines and 0–1 week — options: (a) capped cover in 1.0 at F (5,000 / 10,000 / 20,000 / 40,000 / 55,950) with the hold, the resend, backing and settle-later at tA; (b) 1.0 with the hold, the resend, backing and settle-later, capped cover as the first update — choice: (a) at F = 20,000; fallback (b) if the spec pass puts capped B2 above 6 weeks — revisit when the owner answers Q11.`
+- `D-cover10-36 [UNCLEAR] How a member's loss is measured (round 3) — position: "loses" = ends with less than p; the claim pays up to 1.5 × the 72-block level × the rung's vsize (#368 2.3a); per window uses #368's forward 72-block level from a random host close; settle-later's windows use the lowest level from the ladder reaching T to 72 blocks after release (its best case); per life the host picks the worst stretch in 33 days; the series are 72- and 147-block group averages and the trailing level falls with the first calm block (the monitor's 144-block hysteresis is not modelled) — options: these; per-block data with the ladder simulated rung by rung — choice: these, labelled — revisit with per-block data (D-cover10-29).`
+- `D-cover10-37 [DEVIATION] The goal and the claim (round 3; supersedes D-cover10-14 and -27) — position: draft 3's claim bounded what a host can gain; the owner's goal is that members do not lose — options: keep the gain bound; a member-loss claim per combination (0R.6) — choice: the member-loss claim of the recommended combination ("loses nothing below about 76 sat/vB held for 12 hours" for a payment marked covered, exceptions shown), with 6.2's gain bound kept as the statement about the host; not for publication before HH-C1 to HH-C10, HH-S1 to HH-S4, HH-O1 to HH-O4, HH-N15 and HH-R1 pass — revisit at that regtest.`
 
 ---
 
@@ -706,12 +1041,15 @@ Draft 1's three cases stay: the host asking for the returning shape (HH-N1), the
 - **B2's and N's build sizes are estimates.**
 - **N is reviewed once and amended here.** A second round may find more.
 - **Pool collusion has no data.**
+- **Round 3's loss model** (D-cover10-36). It uses the ladder's 1.5 step at the 72-block level, not a rung-by-rung simulation. Settle-later's windows are its best case: the host closing at release. Its trailing level falls with the first calm block, and #368's 144-block hysteresis is not modelled. Fail-back shares are per arrival, assuming arrivals spread evenly over time.
+- **The allowance-first split and the covered vsizes (220 and 177 vB) are estimates** (HH-C9). So are capped B2's and settle-later's build sizes and delays (0R.7).
+- **The free-burn rate and the drain's real frequency are unknown.** B and the joining-fee pricing must be set from signet counts (D-cover10-32).
 
 ---
 
 ## 9. Reproducing
 
-- `python3 -I tools/cover10/model.py` prints every table: J (keeping costs on the host's commitment), J2 (a mining or pool-paying host; a host first in the mempool), L (the member's own commitment), A to F (sizing, rung split, B2's host cost, attack payoffs, N's griefing, build sizes), K (the options compared), and G to I (levels, zones, lives and the host's cost, the destroy's stretch, settle-later), G3 (how often fees take most of a small payment) and L2 (P-1 followed by a fee rise, crude). It reads `tools/cover10/feeseries.csv` and takes about 7 seconds.
+- `python3 -I tools/cover10/model.py` prints every table: M (round 3: capped cover's levels and what the member keeps, liquidity and the drain; M2, M3, M5, M6 with the fee data: the zones by year for each F, per-life shares, settle-later and the combinations), J (keeping costs on the host's commitment), J2 (a mining or pool-paying host; a host first in the mempool), L (the member's own commitment), A to F (sizing, rung split, B2's host cost, attack payoffs, N's griefing, build sizes), K (the options compared), and G to I (levels, zones, lives and the host's cost, the destroy's stretch, settle-later), G3 (how often fees take most of a small payment) and L2 (P-1 followed by a fee rise, crude). It reads `tools/cover10/feeseries.csv` and takes about 40 seconds. Every table of draft 3 prints unchanged; round 3 only adds rows to K and F, and the M sections.
 - `tools/cover10/feeseries.csv` keeps only `avgHeight`, `timestamp` and `avgFee_50` of mempool.space's `/api/v1/mining/blocks/fee-rates/all` (from 2017) and `/3y` (from 2024), fetched 2026-12-20, the copies #368 reads. Its header carries the source files' sha256 (`ace25d4c…`, `7716ac63…`).
 - `python3 -I tools/cover10/model.py <all.json> <3y.json>` runs on other saved copies. It flags peaks that differ from the committed ones.
 - `python3 -I tools/cover10/model.py --check` asserts:
@@ -724,7 +1062,8 @@ Draft 1's three cases stay: the host asking for the returning shape (HH-N1), the
   - the byte arithmetic;
   - N's per-seat bound;
   - #368's zone bounds;
-  - the sliding helpers.
+  - the sliding helpers;
+  - round 3: the floor-matching F (55,950); today's levels equal #368's L, 4L/3 and 2L; under the allowance-first split, no loss up to tA and all but 660 from tD, tA independent of p; CLAIM-FUTURE's split never charges less than today's rung; the coverage rule (49,999 not covered at F = 5,000); 21 rungs at the floor-matching F; the ladder's climb; settle-later on a toy series.
 - Standard library only. Nothing is fetched.
 
 ---
@@ -767,4 +1106,20 @@ Draft 1's three cases stay: the host asking for the returning shape (HH-N1), the
 | a RC1-L3: block buying | Listed in 0.1 and in the claim's exceptions |
 | Both: the claim case by case | 6.2's table covers every case either review listed |
 | Owner questions | 6.3: new Q2 (the member's own commitment, [CRITICAL]) and Q3 (the resend); Q1 and Q9 revised; old Q4 folded into Q2 |
+
+---
+
+## 12. Changes, round 3 (the owner, 2026-12-22: members do not lose)
+
+| Request | Where |
+|---|---|
+| A section "Capped host cover for 1.0" and the recommendation re-derived toward "members do not lose" | Section 0R; 0.2, 5.1, 6.1 and 6.3 marked superseded where they differ; the header |
+| 1) Capped B2 at F = 5,000 / 10,000 / 20,000 / 40,000 and the floor-matching 55,950: the four zones by year for 1,000 to 49,999 with the hold, what the member keeps, liquidity, the drain and its host-side caps, the honest cost | 0R.1 to 0R.4; `model.py` M1 to M4. The split decides the answer: CLAIM-FUTURE's member-first split changes no loss, allowance first does (D-cover10-30). Coverage rule, untrimmed 1,000 (D-cover10-33), budget B (D-cover10-32) |
+| 2) Settle-later: what it removes, its costs, no refusals, the release gates | 0R.5; `model.py` M5, M6; H = h − A (46 blocks); D-cover10-34 |
+| 3) Combinations: residual member-loss shares by size and year, and the strongest true claim for each | 0R.6; `model.py` M5 (per window by year), M6 (per life) |
+| 4) Build cost and delay: capped B2 against settle-later | 0R.7; `model.py` F |
+| 5) The owner's question, with a recommendation | 0R.8, Q11; [CRITICAL] D-cover10-35 |
+| `model.py` and its tables | Section M; K and F gain rows; draft 3's tables unchanged; `--check` extended |
+| Decisions | D-cover10-30 to -37 new; -4, -6, -7, -8, -12, -13 and -14 annotated |
+| Tests | HH-C1 to HH-C10, HH-S1 to HH-S4 (6.4) |
 
