@@ -4687,3 +4687,85 @@ for (r_, k_), want in SO_Q13.items():
     assert so_bump_at(100, r_, so_vsize(k_)) == want, (r_, k_)
 print("  SOLO-Q13 o on the channel payout 457 at 2 sat/vB, 4,687 at 20; on a tree payout 539 and 5,543")
 print("== SOLO done")
+
+# ================================================================ section RG ===
+# The release gates (spec pass of #359, job gatespec, 2026-12-22; TENTATIVE):
+# messages.md 14.12 claim_rung_sigs (1062), watchtower.md 2.8 the claim blob's seal,
+# locator and key, and the tower kinds 48 seal and 50 sealed with record 52.
+# Encodings and signed bytes only: the rung digests of RG-V1 are stand-ins until
+# #354 merges and V-CH-15's rung sighashes replace them (channel.md RB-8).
+# TEST KEYS ONLY.
+print("\n== section RG: the release gates (channel.md 7.6)")
+RG_SCOPE = hashlib.sha256(b"gazpacho test lobby RG").digest()
+RG_CHAN = hashlib.sha256(b"gazpacho test channel RG").digest()
+RG_HASH = hashlib.sha256(hashlib.sha256(b"gazpacho test preimage RG").digest()).digest()
+RG_TXID = hashlib.sha256(b"gazpacho test host commitment RG").digest()   # internal byte order
+RG_N = 7
+RG_HTLC_ID = 3
+
+
+def rg_msg(kind, records):
+    """A channel message on the native carrier with the lobby scope (messages.md 14.1)."""
+    return u16(custom_type) + MAGIC + u16(kind) + RG_SCOPE + records
+
+
+# RG-V1: claim_rung_sigs (1062), three rungs, host test key, stand-in digests
+rg_digests = [hashlib.sha256(b"gazpacho test rung sighash" + u32(j)).digest() for j in range(3)]
+rg_sigs = []
+for dg in rg_digests:
+    sg = schnorr_sign(dg, host_sk, AUX)
+    assert schnorr_verify(dg, xonly(host_sk), sg)
+    rg_sigs.append(sg)
+m1062 = rg_msg(1062, tlv([(2, RG_CHAN), (4, u64(RG_HTLC_ID)), (6, u64(RG_N)), (8, RG_TXID),
+                          (10, b"".join(rg_sigs))]))
+for j, dg in enumerate(rg_digests):
+    print(f"RG-V1 stand-in rung digest {j} = sha256('gazpacho test rung sighash' || u32 {j}) =", dg.hex())
+show("RG-V1 claim_rung_sigs (1062), 3 rung signatures by the host test key", m1062)
+bad_dg = hashlib.sha256(b"gazpacho test rung sighash" + u32(9)).digest()
+assert not schnorr_verify(bad_dg, xonly(host_sk), rg_sigs[1])
+print("RG-V1r (refuse): signature 1 checked against another rung's digest: signature fails")
+
+# RG-V2: the seal, the claim locator and key, and a claim blob
+RG_KSEAL = hashlib.sha256(b"gazpacho test k_seal RG").digest()
+rg_seal = tagged_hash("gazpacho/claim-seal", RG_KSEAL + RG_CHAN + RG_HASH + u64(RG_N))
+rg_loc = tagged_hash("gazpacho/claim-locator", RG_TXID)[:16]
+rg_key = tagged_hash("gazpacho/claim-key", RG_TXID + rg_seal)
+assert rg_loc != RG_TXID[:16]
+rg_pt = (u8(1) + RG_CHAN + u64(RG_HTLC_ID) + u64(50_000) + u16(34) + bytes.fromhex("5120") + bytes(32)
+         + u8(0) + u8(0))
+rg_pt = rg_pt + bytes(256 - len(rg_pt))       # padded to a stand-in claim_blob_size of 256
+rg_blob = aead_chacha20_poly1305_encrypt(rg_key, bytes(12), rg_pt, b"")
+assert aead_chacha20_poly1305_decrypt(rg_key, bytes(12), rg_blob, b"") == rg_pt
+print("RG-V2 k_seal (test) =", RG_KSEAL.hex())
+print("RG-V2 seal s = TH('gazpacho/claim-seal', k_seal || channel_id || payment_hash || u64 7) =", rg_seal.hex())
+print("RG-V2 claim_locator = TH('gazpacho/claim-locator', T)[0:16] =", rg_loc.hex())
+print("RG-V2 state blob locator T[0:16] (differs) =", RG_TXID[:16].hex())
+print("RG-V2 claim_key = TH('gazpacho/claim-key', T || s) =", rg_key.hex())
+show("RG-V2 claim blob (version 1, 50,000 sat, a zero P2TR payout, no rungs, padded to 256)", rg_blob)
+for name, k in (("SHA256(T), the state blob's key", hashlib.sha256(RG_TXID).digest()),
+                ("TH('gazpacho/claim-key', T || 32 zero bytes)", tagged_hash("gazpacho/claim-key", RG_TXID + bytes(32)))):
+    assert aead_chacha20_poly1305_decrypt(k, bytes(12), rg_blob, b"") is None
+    print(f"RG-V2r (refuse): opened with {name}: authentication fails")
+
+# RG-V3: seal (48), member -> tower; RG-V4: sealed (50), tower -> member
+rg_bh = hashlib.sha256(rg_blob).digest()
+d_seal = tagged_hash("gazpacho/tower-seal", rg_loc + rg_seal)
+sig_seal = schnorr_sign(d_seal, W_SSK, bytes(32))
+assert schnorr_verify(d_seal, W_SES, sig_seal)
+m48 = u16(W_TYPE) + W_PROTO + u16(48) + tlv([(2, W_SES), (4, rg_loc), (6, sig_seal), (52, rg_seal)])
+print("RG-V3 seal digest TH('gazpacho/tower-seal', locator || seal) =", d_seal.hex())
+print("RG-V3 session signature (W4's session key, aux 0) =", sig_seal.hex())
+show("RG-V3 seal (48), whole tower message", m48)
+d_sealed = tagged_hash("gazpacho/tower-sealed", W_SES + rg_loc + rg_bh + hashlib.sha256(rg_seal).digest())
+sig_sealed = schnorr_sign(d_sealed, W_TSK[0], bytes(32))
+assert schnorr_verify(d_sealed, xonly(W_TSK[0]), sig_sealed)
+m50 = u16(W_TYPE) + W_PROTO + u16(50) + tlv([(4, rg_loc), (20, rg_bh), (22, sig_sealed)])
+print("RG-V4 blob_hash =", rg_bh.hex())
+print("RG-V4 sealed digest TH('gazpacho/tower-sealed', session || locator || blob_hash || SHA256(seal)) =",
+      d_sealed.hex())
+print("RG-V4 tower 1 signature (aux 0) =", sig_sealed.hex())
+show("RG-V4 sealed (50), whole tower message", m50)
+bad_sealed = tagged_hash("gazpacho/tower-sealed", W_SES + rg_loc + rg_bh + hashlib.sha256(bytes(32)).digest())
+assert not schnorr_verify(bad_sealed, xonly(W_TSK[0]), sig_sealed)
+print("RG-V4r (refuse): the same tower_sig over another seal's hash: signature fails")
+print("== RG done")

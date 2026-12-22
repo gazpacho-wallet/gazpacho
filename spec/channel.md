@@ -24,6 +24,10 @@ Companion documents: `exit.md` (sections 3 to 7 and 10.1: CH-1 to CH-25, CH-OP-1
 
 **Requirement words.** MUST, MUST NOT, SHOULD, SHOULD NOT and MAY as in BOLT 0 (RFC 2119). "The member" is the member's wallet; "the host" is the host's program. Where a rule binds only one side it says "the member (reader)" or "the host (writer)" as `exit.md` does. Every section ends with its **rationale**.
 
+## Changes, 2026-12-22: the release gates and no refusals, spec pass (tentative; job gatespec)
+
+**[TENTATIVE] Built on the owner's decisions and working assumptions of 2026-12-21 and 2026-12-22, which the owner has not reviewed as written here; nothing is locked.** SAFE lane. New section **7.6**: #359's spec pass (`NO-REFUSALS.md`, branch `no-refusals`, `b4812289`), the first work item of M2 in `docs/MILESTONE-PLAN.md` 4. It gives the inventory of every refusal and what happens to each (7.6.1), the no-refusals rules (RG-1 to RG-5), the exposure figures (RG-6), the gates G1 to G5 (RG-8 to RG-16), the floor (RG-17: 50,000 for the 33-day factory, decided; 78,000 for 34 to 90 days, assumed), backing, strict mode, the pending rows L5′ to L7′ and L11 to L14, the planned tests, the re-base list and the decisions D-gatespec-1 to -18. **RG-0: no refusal is removed in code, and the balance gate is not lifted, until G1 to G5 are in code, merged and tested in that build.** Section 7.3 stays in force as written until then.
+
 ## Changes, 2026-12-17: the solo tree's channel (job solospec; owner question 1)
 
 **Built on tentative owner decisions (2026-12-07); to be compared with the owner's final answers.** SAFE lane; not itself reviewed; the code is not yet built (`docs/design-2026-12/SOLO-TREE.md` 6, piece solo-3). In every new design-2 factory (`terms.md` 4.2b) the channel output is an output of the member's last tree transaction, a transaction its siblings share. New section **2a**: CN-1a (the outpoint), **CN-1b (nSequence 1 on every pre-signed spend of the channel outpoint, the member's own commitment included, derived per factory from the saved record 54, a mismatch refused)**, CN-1c (the channel index and keys). Departure D3 (15) is narrowed: the member's commitment keeps 0xFFFFFFFE only in factories saved under spare rule 0 or 1 and INTERIM ones (MT-78). Decision D-solospec-3.
@@ -488,6 +492,274 @@ The member's outgoing payments are bounded by its balance and by the host's limi
 **L8 at release** (rev2nd197 L-1; [UNCLEAR], tentative). At release L8 is checked again with the commit-time bound, so a payment offered at the least expiry is failed back if a block passes before its release. This costs liveness only: the bound is the time an on-chain claim needs, and a released payment is final (12.1). A shorter release-time window waits for `exit.md` 4.4 to give the claim time on its own.
 
 **Rationale for section 7.** Each cap answers one named loss: L2 the payout at E paying less than the balance; L5 a host returning an old backup (T3) before any copy exists; L6 and L7 payments the member could not claim on chain (L7 (b): a released payment on the member's commitment whose zero-fee HTLC-success no counted server relays cannot be claimed before `cltv_expiry`, and the host's timeout path takes it, CH-12's loss with a host gone before E); L8 the deadlines; L9 the host closing with an older commitment that lacks the payment. Members only send and receive, so the incoming direction carries the rules. The cap on the number of payments is low because every payment output costs two ladders in every tower blob, padded to the largest state (decision CN-D6).
+
+### 7.6 The release gates and no refusals (RG; pending G1 to G5)
+
+**[TENTATIVE] Spec pass of #359 (`docs/design-2026-12/NO-REFUSALS.md` on branch `no-refusals`, head `b4812289`), 2026-12-22; SAFE lane.** Built on the owner's decisions and working assumptions of 2026-12-21 and 2026-12-22 (`docs/MILESTONE-PLAN.md` 22, rulings 1 to 101), which the owner has not reviewed as written here. Nothing here is locked. Every choice that rests on a ruling, or that the designer's posts and the specs do not settle, carries a **D-gatespec-n** row (7.6.17) naming the ruling it depends on. It is written against `main`: #354 and #361 (`claim-build-1`, `claim-build-2`) are not merged, and every place to re-base once they merge is a row of 7.6.16.
+
+**RG-0. The hard gate: no refusal is removed in code by this text.** Every rule of this section that removes or softens a refusal is **pending**: it takes effect in a build only when all five gates below are in code, merged and tested **in that build** (their tests, 7.6.15, green in CI on that head). Until then section 7.3, `exit.md` CH-20 (a) and CH-25 (iv), `payment.md` PM-3's invoice cap, `safety-rule.md` option C and every row of 7.6.1 marked "goes" or "short wait" keep refusing **exactly as written on `main`**. The pull request that removes a refusal from code is the one that turns its HH-17 cases green (checklist 38), and it is not opened before G1 to G5 have merged. **This section does not lift the balance gate** (section 14, `safety-rule.md` 12, #215 and G43): the change that lifts it waits for the same five gates and for its own conditions.
+
+| Gate | What must exist in code | Its rules here | Its tests (7.6.15) |
+|---|---|---|---|
+| **G1** One unsettled payment at a time | While one released payment is unsettled on a channel, the next release **waits** (C2), per channel and per payment hash across channels | RG-8 to RG-10 | CS-22, CS-14, HH-17b; mutant `nr-c2-off` |
+| **G2** The claim ladder signed and journaled at release | At every release the ladder is built through the signer and journaled before anything leaves; a covered payment's host rung signatures arrive in `claim_rung_sigs` (1062), are checked, sealed into the tower blob and journaled; no journaled ladder, no release | RG-11 | CE-4's unit tests and V-CH-15; SG-2's refusals; CS-20; the claim-gates test (no fulfil after a refused ladder or a failed journal write); HH-W6 |
+| **G3** A tower acknowledgement of blob and seal before release | Before the fulfil, at least one counting tower acknowledges the claim blob (`blob_kind` 4) and its seal (`watchtower.md` 2.8); the one-of-two and towers-down rules wired | RG-12 to RG-14 | CS-16, CS-24, HH-17f, HH-17k; SIM-CH-8 |
+| **G4** The release budget counts the payment being released | Every check made at release compares with the candidate payment added | RG-15 | the unit test at an empty budget with one payment above it; the mutant of the candidate term |
+| **G5** The climb on non-inclusion | Towers and the locked watcher step up the ladder by height whenever the broadcast rung is not mined | RG-16 | CS-13, HH-17j; mutant `nr-estimate-climb` |
+
+The hold with a way out (`exit.md` 6.9) is built inside CE-3 with G3 and is tested by HH-W1 to HH-W9; it removes no refusal and so is not gated by RG-0, but it ships in no build that releases a payment without G2 and G3.
+
+#### 7.6.1 Every refusal, and what happens to it
+
+**Classes** (#359 1): **F** floor or economic (a refusal because the payment is small or a budget is full): the owner's rule removes these. **S** safety of the balance: kept, as a wait, a freeze or the channel ending. **T** timelock or route. **C** capacity. **P** a payment not valid for this member, as in any Lightning node. "Refuse" is `update_refused` (7.4) or an invoice not issued; "fail back" is `update_fail_htlc` after the commit. Row numbers are #359's (R1 to R63, R28 split into R28a and R28b); line numbers are `main`'s at `360ee16c` as #359 gives them.
+
+**Under the gates: 10 places go, 2 are disclosed host terms, 1 stays as the person's opt-in, 2 become short waits, every safety check stays.** The F class is 13 places (R7, R8, R22, R33, R34, R40 to R46, R61): **10 go** (R7's untrimmed part, R8, R33, R34, R40, R41, R43, R44, R45, R61; R44 and R45 exist only once B2 is built); **2 are host terms, disclosed** (R22, R46; R47, a P row, with them); **R42**, strict mode, stays as the person's own opt-in. **The two that become short waits** are R6 (with its twin R62), the refusal at commit before a copy exists, which becomes a wait at release for the copy that ends after T_tw by RG-13, and R7's trimmed part, the dust budget, which becomes a wait at release for room in the budget. **R37 and R38** (two tower acknowledgements) stay waits but end sooner: one acknowledgement releases (RG-12). The S, T, C and P rows are kept; #374's two additions (D-lh1spec-20) are entered as R25a and a note to R24.
+
+| # | Where (on `main` unless named) | Check | Class | Under the gates |
+|---|---|---|---|---|
+| R1 | L1, CN-17 | The zero-balance gate | S | Kept |
+| R2, R3 | L2, L2a | Capacity, the opt-in host reserve | C | Kept |
+| R4 | L3, 7.5 | At most 4 pending each way | C | Kept; C2 holds slots longer in a burst (D-gatespec-17) |
+| R5 | L4 | In-flight value | C | Kept |
+| R6 | L5, `exit.md` CH-20 (a) | No counting copy yet, balance + pending above `UNPROTECTED_MAX` | S | **Short wait** when a copy is configured: committed, released only after the copy acknowledges, ending by RG-13 after T_tw. With **no copy configured**: kept as a refusal at commit (RG-5; D-gatespec-8) |
+| R7 | L6 (incoming), CH-25 (iv) | The unprotected budget | F | **Goes** for untrimmed incoming payments (counted in E_rel, RG-6). For a trimmed one: **short wait**, its release waits for room in the dust budget (RG-6) |
+| R8 | L7 (a), (b); `gz_che_fulfill` | Coinless while fees are high, or no package check | F | **Goes** (the ladder replaces L7) |
+| R9 | L8, `exit.md` 4.4 | The expiry rule, `host_stop_credit` | T | Kept (re-base: L8a, 7.6.16 RB-3) |
+| R10 | L9, CH-12, CH-20 (b) | Irrevocably committed; above `UNPROTECTED_MAX` a counting copy's acknowledgement | S | Kept as a wait; its end when no copy answers is RG-13 |
+| R11 | L10 | The host's floor | C | Kept |
+| R12 | qr197 M1, `WHY_ENV` | The tip not yet known | S | Kept (transient) |
+| R13 | CN-18 | The gate failed after commit | S | Kept (freeze) |
+| R14 | the update log (64) | Full log | C | Kept |
+| R15 | `local-api.md` IL-5 | The idle lock | S | Kept |
+| R16 | 7.4, 13.3 | A refused update kept, a bad signature | S | Kept (the channel fails) |
+| R17 to R21 | `payment.md` PM-14 2 to 5 | Onion, invoice, already paid, secret, amount | P | Kept |
+| R22 | `terms.md` term 74 `payment_min_sat` | Below the host's own minimum | F (host term) | **Disclosed** at join; no member floor ever feeds it (RG-17) |
+| R23 | term 76 `payment_max_sat` | Above the host's maximum | C | Kept, disclosed with R48 |
+| R24 | PM-12 | The stop dates | T | Kept. *Note (D-lh1spec-20):* LH-1's caps of `c` (PM-2) and `h_out` (PW-14) lower an expiry; they refuse nothing |
+| R25 | PM-4, PM-10 5a | Above `CLTV_MAX` | T | Kept |
+| R25a | #374 `payment.md` PM-10 7a (not on `main`) | A payer above `H_host` on an LH-1 channel (`expiry_too_far`) | T | Kept beside R25 once #374 merges; meets only a payer that broke PM-6 (D-lh1spec-5, ruling 16) |
+| R26 | PM-10 7 | The incoming delta | T | Kept |
+| R27 | PM-10 6 | The fee too low | P | Kept |
+| R28a, R28b | PW-12 1 | Hash held elsewhere; host or node paused | P; C | Kept |
+| R29 | PW-13 | `c_ext` above `C_EXT_MAX` | T | Fixed by I-2 (#361), not here (RB-11) |
+| R30 | PW-16 | `hold_max_s` | T | Kept |
+| R31, R32 | #354 only: SG-1; `claim_delay` bounds | | S; T | Kept (RB-1) |
+| R33 | #310 C1, L12 as proposed | Below p_min, counted in L6 | F | **Goes**: counted in E_rel (RG-6) |
+| R34 | #310 9.1 item 6 | The fee estimate unknown | F | **Goes**: p_min at its fallback, the own route closed, the release goes ahead (RG-17) |
+| R35 | #310 C2 | One released, unsettled payment per channel | S | **Kept: the bound of this design** (G1, a wait) |
+| R36 | #310 CN-R1 | Quiet channel | S | Kept; "quiet" made precise (RG-9) |
+| R37, R38 | #310 C3, 6.1 step 4 | Two towers' acknowledgements | S | Kept as waits, **ending sooner**: one counting acknowledgement releases (RG-12); none, RG-13 |
+| R39 | #310 6.1 step 2 | The release deadline | T | Kept |
+| R40 | #355 2.4 | The budget full; the floor rose | F | **Goes** |
+| R41 | #355 D-claimfloor-7 | The host told the member's floor | F | **Goes** (withdrawn: the host is never told a floor and MUST NOT fail a payment for any member floor) |
+| R42 | #347 D-wayout-9 | Strict mode | F (by choice) | Kept as the person's opt-in, off by default (RG-20) |
+| R43 | #347 4.6, #355 | Backing voided at release | F | **Goes**: re-counted only |
+| R44, R45 | #356 3.5, 3.3 | B2 slots full; the host short of F | F | Not built in 1.0's first milestone; when built, counted only |
+| R46, R47 | `pay_extpay.c` | `payment_min_sat` and `fee_in ≥ amount` on the external path | F (host term); P | Disclosed with R22; R47 kept (it delivers nothing) |
+| R48 | `PAY_MAX_SAT` = 200,000 | Production `payment_max_sat` | C | Kept, disclosed |
+| R49, R50 | PM-2 `path_seq1`; S2-D8 | nSequence 1 paths; multi-part (MT-71) | T; P | Kept (MT-71 stands) |
+| R51 | production `host_stop_credit` = 1 (MT-58) | Build state | T | Kept until MT-58's real dates |
+| R52 to R60 | `update_fee` range; penalty file full; inbound table; close under way; pause or restore; invoice slots; amount 0; whole sats; onion cltv | | S, C, P | Kept (R53 flagged, D-norefuse-19) |
+| R61 | `exit.md` 5.4 rules 4 and 6, open point 48 | A claim the climb or coin cannot defend refused through L6 | F | **Goes**: counted as unprotected (E_rel) |
+| R62 | `safety-rule.md` option C | Twin of R6 | S | As R6 |
+| R63 | `watchtower.md` `no_live_tower` | The next update held | S | Kept as a wait; RG-13 ends a held release |
+
+**The count** (D-gatespec-1 [UNCLEAR]). #359's inventory has **64 places** (R1 to R63 with R28 split), not 45: its first draft had 45 (R1 to R45), and round 1 added R46 to R63. Every one is above. With #374's R25a it is 65.
+
+#### 7.6.2 The rule: accept like Lightning, bounded (NR-1 to NR-5)
+
+- **RG-1 (NR-1). The member accepts every incoming payment that fits the channel.** At commit it refuses only for capacity (L2, L2a, L3, L4, R14, R53, R54), the host's floor (L10), the gate (L1), a transient lack of the tip (R12), no counting copy configured at all (RG-5), or a payment that is not valid (PM-14, R58). It never refuses, and never fails back, because of the payment's size, p_min, the unprotected budget, backing or a missing fee estimate, except under the person's own strict mode (RG-20). [Pending, RG-0.]
+- **RG-2 (NR-2). It releases one at a time** (C2, G1): RG-8.
+- **RG-3 (NR-3). Releasing waits for the safety conditions:** L9; G2's journaled ladder; one counting tower's acknowledgement of the claim blob and its seal, and for a payment above 49,999 up to T_tw for the second (RG-12); the quiet channel (RG-9). These are waits. How a wait ends when it cannot be met: RG-10 (a stalled channel), RG-13 (towers down), RG-5 (no copy).
+- **RG-4 (NR-4). Below its protection level a released payment is counted, shown and alerted, never refused** (RG-6, `payment.md` CA-1 to CA-12).
+- **RG-5 (NR-5). No copy.** With a counting copy configured (a tower session, the person's own tower, or a folder) the member commits incoming payments as usual and releases one only if the balance after settlement stays within `UNPROTECTED_MAX`, or once a copy has acknowledged every entry up to the commit (L9). If no copy answers, RG-13 ends the wait. A folder counts for L5 and L9 only, never for L11 (it holds state; it cannot broadcast a ladder). With **no counting copy configured** (towers off and no folder, or a build without the tower client), L5's refusal at commit and PM-3's invoice cap stay; the join and settings screens say "Without a tower or a backup folder, this wallet can hold at most n sats in this channel" (D-gatespec-8).
+
+#### 7.6.3 The exposure accounting (L6 and L7 replaced; pending)
+
+**RG-6.** On each channel the member keeps three figures:
+- **D_trim, the dust budget** (trimmed payments only, as BOLT 2's dust exposure): the trimmed outgoing pending payments plus the released, unsettled trimmed incoming payment (at most one, C2). Unreleased trimmed incoming payments are the payer's and are not counted.
+- **U_unecon:** the member's untrimmed outgoing pending payments below `htlc_safe`.
+- **E_rel, the released payment's exposure:** the amount p of the released, unsettled untrimmed incoming payment, if any, when it is **below its protection level**, else 0. It is below its protection level when (a) its claim's top rate is below a p_min payment's: coinless (p − 330)/152, backed (p − 330 + X)/210, with the coin reserve the same with the coin; or (b) it was released with **no** counting tower holding both blob and seal (RG-13, RG-14): flagged **device-dependent**; or (c) it is **above 49,999** and was released after T_tw with only one counting tower holding blob and seal (RG-12): flagged **tower-dependent**.
+
+**`UNPROTECTED_MAX` bounds exactly two things**, and no text of a gated build uses it for anything else: (1) **the send cap**, D_trim + U_unecon ≤ `UNPROTECTED_MAX`: the member MUST NOT send an `update_add_htlc` that would exceed it, and releases a trimmed incoming payment only while D_trim + U_unecon + p stays within it; (2) **the balance not yet held by a counting copy** (L5 at commit with no copy configured, L9 at release). It is not a budget for incoming payments below their protection level: those are E_rel, counted and disclosed, bounded by C2.
+
+**E_ch = D_trim + U_unecon + E_rel** is shown as "unprotected right now: n sats". Per channel and incident it is at most `UNPROTECTED_MAX` plus one payment (#359 2.5b: one payment of up to the largest the channel accepts, 200,000 in production builds, about 142,000 at most in any fee stretch since 2017). **The revoked-state bound** grows to `UNPROTECTED_MAX` + 4 × (`htlc_min` − 1), 18,876 sat at `htlc_min` = 2,220, because up to four committed, unreleased trimmed incoming payments may sit beside the dust budget (D-norefuse-21, D-gatespec-9; `watchtower.md` WT-T25's variant).
+
+**RG-7. One payment hash, many channels.** All parts of one payment hash are released together, as one release, only while no other release is unsettled on any of those channels; E_rel counts the sum of the parts below their own levels. In 1.0's first milestone the host joins the parts into one HTLC (MT-71, PW-17), so this rule binds only once local multipath exists.
+
+#### 7.6.4 G1: one unsettled payment at a time, a wait (C2)
+
+- **RG-8.** While a released incoming payment is unsettled on a channel (its secret sent, its removal not yet irrevocably committed), the member MUST NOT release another on that channel, nor any payment hash with a part on it (RG-7). A payment that arrives meanwhile is committed as usual and **waits**; it is released in turn once the first settles. **It is never refused or failed back for C2**: it fails back only at its release deadline (R39), or when the channel is marked stalled (RG-10). With an honest host the k-th payment of a burst waits about k × 0.5 to 1.4 s on clearnet and k × 2 to 6.2 s over Tor (#359 2.3, a lower bound, [A]); a burst of four is released long before any deadline (about 46 blocks under (b′); the host's hold limit 600 s).
+- **RG-9. Quiet** (CN-R1, made precise; D-norefuse-17). A release starts only when no update is in flight in either direction and every earlier commitment of both sides is revoked (by waiting, or by BOLT 2's `stfu`). Payments already irrevocably committed may be pending, outgoing ones included: a long-held outgoing payment never stalls releases.
+- **RG-10. A stalled channel** (D-norefuse-15). Once `payment_unsettled` fires and the drop's grace has passed (3 blocks and 30 minutes from the fulfil, and a failed reestablish; `CLAIM-SAFETY.md` 1.5), the member marks the channel **stalled**: it sends `update_fail_htlc` at once for every payment held unreleased there (the payment is offered back to the host; the payer is refunded when the host fails it upstream or at its expiry; its secret never leaves); it issues no invoice or route hint for that channel; it shows "this channel cannot receive until your host settles or until <date>"; it clears the mark when the host revokes. The mark and its tip are journaled (`channel_status`, reason `stalled`, `journal.md` 9.2).
+
+#### 7.6.5 G2: the claim ladder signed and journaled at release
+
+**RG-11.** For every incoming payment untrimmed on the host's commitment, the release runs in this order, and a step that fails stops it with no secret sent (`CLAIM-SAFETY.md` 6.1 as amended here):
+
+1. **L9 holds**, and the commitment n that carries the payment is the only unrevoked host commitment (6.7 of `CLAIM-SAFETY.md`: one ladder for one host commitment).
+2. **A covered payment only** (the seat's cover terms say covered, `COVER-1.0.md` 0W.6 and 0W.7, ruling 50): the member asks for and the host sends **`claim_rung_sigs` (1062)** (`messages.md` 14.12): its signature on every rung of the claim on commitment n. The member checks every signature against the rung it built itself (SG-2 extended), within **T_cov = 60 s**. Missing, late or invalid: the payment is never released as covered and never silently released uncovered; the attention code names the host, and the person's "payment without host cover" setting decides (Smart, Always or Never; ruling 52; `COVER-1.0.md` 0W.7, HH-W6). Uncovered payments have no such message: the member's rungs need only its own signature (5.5 on #354).
+3. **Sign the ladder** through the signer (`gz_sg_ch_claims`, SG-2; #354), for commitment n, with the secret inside; derive the seal s (`watchtower.md` 2.8); build the sealed claim blob.
+4. **Journal** the record `release_ladder` (`journal.md` 9.2, `0x00050020`): the ladder, the host's rung signatures if covered, the seal's derivation inputs, the claim blob's hash. Saved and synced **before** any blob leaves. The watcher's bundle receives the unsealed ladder in the same step.
+5. Then G3 (RG-12), then the fulfil, journaled as S4 `release` with the tower acknowledgements as today.
+
+**No journaled ladder, no release:** a ladder the signer refuses, a journal write that fails, or a restart between steps 3 and 4 sends no fulfil; after a restart the member re-derives s, rebuilds the blob from the journal and resumes at step 5, never at step 3 with a new ladder for the same n.
+
+A trimmed payment has no ladder (it is fee on every commitment); G2 does not apply to it, and its release waits only for the dust budget (RG-6), L9 and C2.
+
+#### 7.6.6 G3: a tower acknowledgement of blob and seal before release
+
+- **RG-12. One counting tower is enough, with a cap above 49,999** (owner's package; ruling 7, ASSUMED at the recommended option; D-gatespec-3). The member sends the sealed claim blob (`blob_kind` 4) to every counting tower (at least two are configured, of distinct declared operators, neither a listed host, `watchtower.md` 7.2) and waits for the **first** counting tower's `stored`. It then sends the seal to each tower that acknowledged the blob, and goes on at the first counting `sealed`. The payment counts as released from the moment the first seal leaves.
+  - A payment of **49,999 sat or less** is released at once on one counting tower's acknowledgement of both blob and seal; it is not in E_rel on that account, and is shown "held by one tower" until a second holds both.
+  - A payment **above 49,999** waits up to **T_tw = 600 s** for a second counting tower's acknowledgement of blob and seal. With it, it is released as protected. Without it, it is released after T_tw, **counted in E_rel as tower-dependent**, and `payment_at_risk` (CA-2) is raised at once with the text "this payment relies on one tower until the other answers".
+  - After the second tower has been silent for **6 hours**, `one_tower` (CA-4): an alert, amber "one tower" on Home, and a third tower tried if one is configured or offered.
+  - The blob and seal go to the second tower as soon as it answers, retried at every wake, before any newer blob.
+  - **No backed or coin rungs on one tower** (G-5): until two counting towers hold the coinless ladder, backed and coin rungs go to the watcher only.
+  - Tower independence is declared, not verifiable (`CLAIM-SAFETY.md` 6.5; D-norefuse-25); the residual is **tower-dependent: capped, disclosed** (#359's wording rule).
+- **RG-13. Both towers down** (ruling 8, ASSUMED as the owner's brief states it; D-gatespec-4 [CRITICAL]). **No** counting tower acknowledges blob and seal, and no other counting copy answers, for **T_tw = 600 s** (each tower retried, a third tried if configured). Then, one payment at a time:
+  - a payment **below 50,000** that **L9 allows** (the balance after settlement within `UNPROTECTED_MAX`, or another counting copy, such as a folder, has acknowledged) is **released, resting on the phone**: counted in E_rel, flagged **device-dependent**, `towers_down` (CA-3) raised and `payment_at_risk` while unsettled;
+  - a payment of **50,000 or more**, or one L9 does not allow, is **failed back at T_tw** (it returns to the sender), its secret never sent;
+  - in **strict mode** (RG-20) every such payment is failed back at T_tw;
+  - with a declared always-on watcher (a desktop) or the person's own tower answering, the payment is not in this case: that copy counts (7.2 of `watchtower.md`).
+  L9 is not loosened: with no copy at all, a release goes out only while the balance after it stays within `UNPROTECTED_MAX`, so in practice at most `UNPROTECTED_MAX` less the balance (#359 4.3 (c)). The residual is **device-dependent: capped, disclosed**, and targetable (a release T_tw after commit tells the host it rests on the phone).
+- **RG-14. A seal lost in flight.** If no seal acknowledgement arrives (the only tower that held the blob died between blob and seal), the member sends the fulfil anyway (nothing is gained by holding a secret that may have leaked), counts the payment in E_rel as device-dependent until a counting tower holds both, and retries at every wake. Never a refusal.
+
+#### 7.6.7 G4: the release budget counts the payment being released
+
+**RG-15.** Every quantity checked at release includes the candidate payment: L9's balance after the release (the payment was pending, so it is already in the sum before the release), the dust budget D_trim + U_unecon + p for a trimmed candidate, and E_rel and E_ch with the candidate counted when it will be exposed. A check that compares the budget without the candidate is a fault (G4's unit test and mutant). Under #354 (critic round, LT-01 (e)) this is `released_exposed` with D-354-7's hold for the copy; in a gated build E_rel replaces that hold for an untrimmed payment (RB-2, RB-10).
+
+#### 7.6.8 G5: the climb on non-inclusion, by height
+
+**RG-16.** A tower or the locked watcher holding a claim ladder, once the host's commitment n carrying the payment output has confirmed at height c and the seal is open:
+- at every tip t it sends **the highest rung of the ladder's send set that is mature in block t + 1** (rung j matures at c + 1 + 2j; `watchtower.md` 4.4), and re-sends it each block if it is not in its mempool. So **while the claim stays out of blocks, the offered rung steps up as each rung matures, whatever any fee estimate says**, and the top rung (fee p − 330) is on offer from block c + D/2 + 1 at the latest until the host's timeout opens at c + D (#359 3.2a: excluding the claim then costs a miner more than the payment);
+- **no fee reading, estimate or mempool sighting moves a rung** (#373's height rule, TR-2; D-gatespec-6): two holders at one tip send the same transaction; a higher rung of the same ladder seen in a mempool is left alone (logged `rung_ahead`);
+- **backed and coin rungs** follow the same schedule only from 2 blocks after the coinless top matured with the output still unspent (G-2 by height), and only from holders that are not alone (RG-12);
+- **never against a revoked commitment** (G-4): at the host's revocation of n the member replaces n's claim blob with n's penalty blob at every tower holding it, before or with the claim blob for n + 1, and a holder that has n's revocation never broadcasts a rung for n;
+- **the unlocked wallet** may first broadcast the lowest matured rung at or above its own clearing estimate (it saves the payment's fee in a calm market when it is awake from c), and from the first block that leaves it out it follows the schedule above.
+
+#### 7.6.9 The protected floor p_min: a line disclosed and aimed at, never a refusal
+
+**RG-17.** p_min = max(the row, 330 + 304 × L), L the highest level the block median held for D/2 blocks in the last 90 days (`CLAIM-SAFETY.md` 9.1 item 5); without usable fee history (fewer than two counted servers), p_min = max(the last p_min, 150,000, the row) and the own route is closed, but **the release goes ahead** (R34 goes). Recomputed at most every 144 blocks. The row is read from the factory's **active plus dying period**, not from the time to E (so LH-1's later E does not move it):
+
+| Active + dying period | Row | Status |
+|---|---|---|
+| 33 days or less (the standard 30 + 3-day factory) | **50,000** | **DECIDED** (owner, 2026-12-22; ruling 10). Misses 1.87% of 33-day windows since 2017 and 2.37% in 2024–2026 (#359 2.5a), a trade against #310's 1.64%, accepted by the ruling |
+| 34 to 90 days | **78,000** | ASSUMED (the owner's tentative A1b); ruling 11 OPEN (D-gatespec-5) |
+| above 90 days | the no-history value, **150,000**, until a row is computed | D-gatespec-5: a floor refuses nothing, so the higher line only discloses more and aims backing higher |
+
+p_min never refuses and never fails back a payment (R33, R40, R41, R43 go). It is **the line the join screen discloses and backing aims at**. The host is never told it (R41).
+
+**RG-18. A8 against A9** (ruling 6, OPEN; D-gatespec-2 [CRITICAL]). Tentatively **option (a), no cap**: every payment is accepted and released; a released payment below p_min is E_rel, one per channel at a time, below p_min. Option (b), a cap at 49,999 under which a payment from 50,000 up to p_min that neither backing nor the coin reserve lifts is failed back within 10 minutes, is recorded only as the alternative text of L12 (7.6.13); it is not in force. HH-12's rows 9 and 10 are checked against 50,000 and follow the ruling.
+
+#### 7.6.10 Backing, on by default
+
+**RG-19.** Balance backing (#347 4.3) is **on by default from the first cleared payment**: X = min(p, 50,000, ½ of the balance), confirmed once at join (`safety-rule.md` AX-3), switchable off; "to the floor" (up to 4 × p, the same caps) is an opt-in. Backing pays only to win the member's own claim, on RG-16's schedule; a calm market whose blocks include the claim spends 0 of the balance.
+
+#### 7.6.11 Strict mode
+
+**RG-20.** An advanced opt-in, **off by default** (owner; D-norefuse-10): the member releases only what can be enforced now. A payment below p_min that backing or the reserve does not lift, a release with fewer than two counting towers' acknowledgements of blob and seal, and every towers-down case (RG-13) are failed back at T_tw, their secrets never sent. Strict mode is the person's own refusal (R42), listed in the activity as such.
+
+#### 7.6.12 What the person is told
+
+**RG-21.** The join screen shows, for this factory's terms and the person's settings, #359 2.7's lines under option (a): every payment accepted; payments of p_min or more protected except in a rare spike; a smaller one protected by its own value only, one per channel at a time; the towers line for one of two (RG-12) and towers down (RG-13); the backing consent (AX-3); and "worst case on this channel if your host turns hostile: n sats" (#359 2.5b's sum, live, per channel). Until LH-1 is in the wallet, the LH-1 line of #359 2.7. The alerts are `payment.md` CA-1 to CA-12.
+
+#### 7.6.13 The rows of 7.3 under the gates (pending text; 7.3 stays in force until RG-0 holds)
+
+| # | Check | Source | Fails how |
+|---|---|---|---|
+| L5′ | Until a counting copy has acknowledged a write for this channel: with a copy configured, balance after the release ≤ `UNPROTECTED_MAX`; with none configured, balance + pending incoming ≤ `UNPROTECTED_MAX` | CH-20 (a) | Copy configured: **wait** at release (L9), then RG-13. None configured: **refuse** at commit, as before (RG-5) |
+| L6′ | **Unprotected value, three figures** (RG-6). D_trim + U_unecon ≤ `UNPROTECTED_MAX`: the member MUST NOT send an `update_add_htlc` that would exceed it, and releases a trimmed incoming payment only while it would not. E_rel counted. E_ch shown | CH-25 (iv); BOLT 2's dust exposure (trimmed only) | **Outgoing: not sent. Incoming: committed; a trimmed one's release waits; E_rel counted, never refused** |
+| L7′ | Replaced by the claim ladder (5.5 on #354). A payment whose claim is below its protection level is E_rel, shown "protected by its own value" | CH-25, P-1 | Counted; never refused |
+| L11 | Before release: the claim blob and seal acknowledged by **one** counting tower; every other counting tower is sent them as it answers; a payment above 49,999 waits up to T_tw for a second, then is counted in E_rel as tower-dependent (RG-12) | `CLAIM-SAFETY.md` 6.1 | Wait for the first acknowledgement; with none for T_tw, RG-13 |
+| L12 | Below the protection level: E_rel, counted, never refused (option (a), RG-18). *Alternative under ruling 6 (b), not in force:* an unlifted payment from 50,000 up to its protection level is failed back within 10 minutes | `CLAIM-SAFETY.md` 9.1 item 5 | Counted |
+| L13 | G1: no other released payment unsettled on this channel, nor on any channel holding a part of this payment hash (RG-8, RG-7) | `CLAIM-SAFETY.md` C2 | **Wait**; fail back only at the release deadline or when the channel is stalled (RG-10) |
+| L14 | G2: the ladder journaled (`release_ladder`), and for a covered payment the host's rung signatures checked (RG-11) | `CLAIM-SAFETY.md` 6.1 step 3 | Wait; a refused ladder or a failed write: no fulfil, the payment waits to its deadline; cover missing: the setting decides (RG-11 step 2) |
+
+The rationale paragraph of 7 gains, for a gated build: "L6 the dust budget and the member's own sends it could not claim on chain; E_rel the one released payment below its protection level, counted and disclosed, never refused (owner, 2026-12-21); L13 the bound that makes accepting safe." SIM-CH-8 and SIM-CH-15 change as #359 8.2 gives them, in the PR that removes the refusal (7.6.15).
+
+#### 7.6.14 Storage and messages affected
+
+| What | Where | Change |
+|---|---|---|
+| `claim_rung_sigs` (1062), host → member | `messages.md` 14.12 | New. Vector RG-V1 |
+| The claim blob (`blob_kind` 4); `seal` (48) and `sealed` (50); record 52 `seal` | `watchtower.md` 2.8, 3.4 | New. Vectors RG-V2 to RG-V4 |
+| `release_ladder` (`0x00050020`) | `journal.md` 9.2 | New Channel record (J-1) |
+| `channel_status` reasons `stalled` and `leaving` | `journal.md` 9.2 | New reason values (fixed with the code tables, as 9.2's fields) |
+| The guard's `own_high` per channel | `journal.md` 8.3, `safety-rule.md` R6 | New field (the hold's restore proof, `exit.md` 6.9); vector owed with its code |
+| The per-channel C2 state (the released payment, the stalled mark), E_rel, D_trim, U_unecon | the channel engine's saved state (`journal.md` 9.5) | New fields, a new layout tag (RB-5) |
+| The A16 register (AX-1 to AX-7) | `safety-rule.md` 3b | New: each family's label in code; an unregistered family refused |
+| The chain-fact alerts | `payment.md` 29 (CA-1 to CA-12) | New; their attention codes go into `local-api.md` 11.4 with the code (D-gatespec-12) |
+
+#### 7.6.15 Planned tests (hostile-first: each red before its feature, green in the PR of its last feature)
+
+Each HH case below enters `docs/design-2026-12/THREAT-MODEL-2.md` 5.2 and its map 5.5 as `owed` (or `expected-red` with its ctest) in the first build PR of its gate, before that gate's code (D-gatespec-11). The CS cases are `CLAIM-SAFETY.md` 9.3's, amended as #359 8.1 gives them.
+
+| Case | Gate | What it asserts (planned) |
+|---|---|---|
+| CS-11 | G3, G5 | In full: the tower process holds the ladder while the member is stopped; the host closes; the tower sends rungs by height (RG-16) and the member's key receives p less the confirmed rung's fee, to the sat |
+| CS-12 | G2 | At the engine: a host HTLC-timeout request with nSequence 1 refused, the update refused, the state unchanged (with #354's SG-1) |
+| CS-13 | G5 | A holder skipping rungs: the top rung right after confirmation refused as non-final; rung j accepted at c + 1 + 2j |
+| CS-14 | G1 | One spike against many channels: a ninth payment while the first is unsettled is committed and **waits**, released once the first settles |
+| CS-16 | G3 | One counting acknowledgement: 49,999 released at once, not in E_rel on that account; 60,000 waits T_tw for the second, then released, E_rel tower-dependent; none: wait T_tw, then below 50,000 within L9 released device-dependent, 50,000 and above failed back; strict mode: failed back |
+| CS-17 | G2 (p_min input) | The estimate unknown: p_min = max(last, 150,000, row), the release goes ahead (HH-13e) |
+| CS-18 | G5 | A revoked host commitment carrying a claim blob: the penalty wins, no rung is broadcast for it (G-4), the member's total asserted |
+| CS-19 | G1 | A payment below p_min accepted and released whatever E_rel held on other channels; a second on the same channel waits |
+| CS-22 | G1 | A new incoming payment during an unsettled release: only commitment n carries the released one; the second released only after the first settles |
+| CS-24 | G3 | The seal: a tower knowing n's txid cannot open the blob before the seal; one tower down before the blob: released on the other's blob and seal, "held by one tower"; both down before: nothing leaked, RG-13; seal lost: E_rel device-dependent until a tower holds both |
+| HH-12, row "10,000 with 5,000 already unprotected" | G1 | Becomes: 10,000 while another 5,000 is released and unsettled: the second **waits** (C2); the first settles; then the second is released. Host withholding the first: stalled after the grace, the second failed back, its secret never sent, the balance unchanged to the sat |
+| HH-12, row "2,220 at 20 sat/vB for all of D" | G1, G4 | Outcome kept; assertion: counted in E_rel at release; E_ch ≤ `UNPROTECTED_MAX` + 2,219 |
+| HH-12, new row | G1, G5 | A coinless 30,000-sat payment, a stretch of 200 sat/vB for all of D: accepted and released, then lost exactly 30,000; `payment_at_risk` once |
+| HH-12, rows 9 and 10 | — | Checked against 50,000 and ruled by ruling 6 (A8 against A9); red until the ruling |
+| HH-17b | G1 | The withheld small payment and the stall: lost exactly 30,000 at 200 sat/vB; `payment_at_risk` once; E_ch never above 10,000 + 30,000; two payments committed before the stall failed back at the drop's grace, not at h − A; no invoice for that channel after it; at 150 sat/vB claimed by the rung that clears, to the sat |
+| HH-17f | G3 | One tower down (P6u on one): 60,000 waits T_tw then released tower-dependent, 20,000 released at once; after 6 h `one_tower` and amber Home. Both down: 5,000 with balance 0 released device-dependent after T_tw; 20,000 above L9's room failed back; 60,000 failed back; strict mode: all failed back; burst of four 2,500: one at a time from T_tw while L9 allows |
+| HH-17j | G5 | A censor (blocks built without the claim, calm mempool): the offered rung steps up with each maturity, the coinless top on offer by block D/2 + 1, the host's timeout never confirms while the top is on offer and blocks resume including it; backed rungs only 2 blocks after the coinless top; the balance spent at most X |
+| HH-17k | G3 | A sockpuppet tower acknowledges, the other is down, the phone goes offline: 20,000 released and lost (the stated tower-dependent residual, `payment_at_risk` raised first); 60,000 waits T_tw, released tower-dependent; `one_tower` after 6 h; no backed or coin rung reaches the sockpuppet |
+| HH-W1 to HH-W9 | the hold (`exit.md` 6.9) | `COVER-1.0.md` 6.4's rows HH-W1 to HH-W9 as written at `5953a9fa`: the stall and the policy (W1), leave now (W2), a pending leave stops releases (W3), trimmed exempt (W4), the three setting modes (W5), cover denied (W6), per-seat terms (W7), the locked watcher (W8), restore (W9 (a) to (d)) |
+| AX-T1 | the register | An automatic pre-signed spend of a family not in `safety-rule.md` 3b's register (a test family label) is refused by the signer and by the tower's checks, nothing signed or sent; each registered family's label is accepted only within its bound |
+| G4-T1 | G4 | At an empty dust budget, one trimmed incoming payment whose amount is above the room: its release waits; the mutant dropping the candidate term releases it and is killed |
+| Mutants | all | #359 7.3's list (`nr-budget-refuse`, `nr-c2-off`, `nr-l5-refuse`, `nr-erel-zero`, `nr-highest-rung` withdrawn under RG-16, `nr-estimate-climb`, `nr-one-tower-uncapped`, `nr-backed-one-tower`, `nr-k4-default`, `nr-stall-hold`, `nr-two-acks`, `nr-share-off`, `nr-trim-overflow`), plus `rg-towers-down-50k` (a payment of 50,000 released device-dependent) and `rg-unregistered-family` (the register check skipped) |
+
+`nr-highest-rung` is withdrawn: under RG-16 the highest matured rung **is** the rule for towers and the watcher (D-gatespec-6). HH-17c's late wake is re-asserted for the unlocked wallet only.
+
+#### 7.6.16 To re-base once #354 and #361 merge (and #374)
+
+| Row | Branch | What moves |
+|---|---|---|
+| RB-1 | #354 | RG-11, RG-16, L7′ cite 5.1 (CE-1), 5.2 (CN-14a), 5.5 (the ladder) and `gz_sg_ch_claims`, which exist only on `claim-build-1`: cite them directly and drop "on #354"; R31 and R32 become rows on `main` |
+| RB-2 | #354 | 7.3 L9 as #354 amends it ("L9 counts the payment being released", `released_exposed`): RG-15 is re-written against that text; G4 is asserted again in the merged build |
+| RB-3 | #361 | L8 splits into L8a and L8b: R9, R39 and every "release deadline" here become L8a's; RG-10's drop grace and `exit.md` 6.9's M_W read against #361's three dates (PM-13, L8a, A) |
+| RB-4 | #361 | `payment.md` PM-2 (`c` = L8a + `FINAL_SLACK`), PM-10 step 7 and PM-13 as #361 writes them; the pending PM-3 text of `payment.md` 29 is re-applied to #361's PM-3 |
+| RB-5 | #354 | `journal.md` 9.5: #354's `gz_che_persist_t` tag `a5f3e7d937c62588`; the C2 state and E_rel figures take the next tag after it, with a decoder of #354's |
+| RB-6 | #361 | `exit.md` 6.9 (the hold with a way out) is re-based on #361's 7.x item 4 wording (own route only; the hold not built) |
+| RB-7 | #361 | `CLAIM-SAFETY.md` 6.1 step 2 "at or before `go_on_chain_by(h)`" (#361 changes it): RG-11 cites the merged line |
+| RB-8 | #354 | RG-V1's stand-in rung digests are replaced by the sighashes of V-CH-15's rungs (#354's `tools/channel_ref.py`, `claim_ladder`), with #369's covered leaf once M8 builds it |
+| RB-9 | #374 | R25a and the R24 note enter on `main` with #374; the claim blob gains `late_from` and the member's `payout_script` (PSM-13 (ii), TR-6) once a late leaf exists; AX-6 (the late ladder) is registered only on rulings 3, 4 and 18 |
+| RB-10 | #354 | D-354-7's "held for the copy" (an over-budget release) is superseded in a gated build by RG-6 and RG-15 for an untrimmed payment; kept for a trimmed one |
+| RB-11 | #361 | R29 (`C_EXT_MAX`) is closed by I-2; the inventory row moves to "fixed" with #361's PW-13 |
+| RB-12 | #354, #361 | The kinds and numbers taken here (1062; tower 48, 50, record 52; `blob_kind` 4; `0x00050020`) are checked again against `main` when each merges |
+
+#### 7.6.17 Decisions (D-gatespec-n)
+
+- **D-gatespec-1** `[UNCLEAR] The inventory's size — the brief says 45 places; #359 at b4812289 lists 64 (R1 to R63, R28 split), its first draft 45 — options: the 45 of the first draft; all 64 — all 64, plus #374's R25a: dropping the 19 added in round 1 would leave places unruled — revisit if the coordinator meant another list.`
+- **D-gatespec-2** `[CRITICAL] A8 against A9 — depends on ruling 6 (OPEN) — options: (a) no cap; (b) a cap at 49,999, the band failed back; (c) the floor kept at 50,000 by factory life; (d) backing sized for the band — (a) tentatively, as the owner's "I don't want refusals" reads; (b) kept as L12's alternative text, not in force; HH-12 rows 9 and 10 red until the ruling — revisit with ruling 6.`
+- **D-gatespec-3** `[DEVIATION] One counting tower of two releases, above 49,999 a wait of T_tw for the second — depends on ruling 7 (ASSUMED at #359 Q1 (a)) — options: Q1 (a), (a′) fail back after the wait, (b) no cap, (c) two always — (a): no refusal, the single-tower case above 49,999 counted and alerted — revisit at M6 with the owner's confirmation and signet tower uptime.`
+- **D-gatespec-4** `[CRITICAL] Both towers down — depends on ruling 8 (ASSUMED) — the brief states it as: wait 10 minutes, then below 50,000 released resting on the phone and flagged, larger returned, strict mode always returns; that is #359 4.3 (c) for every member, while #359's round 5 recommended (b) (fail back) by default with (c) only for a declared watcher or own tower, and MILESTONE-PLAN 22 calls ruling 8 "the recommended option" — options: (b) by default; (c) for all as briefed; (a) wait to the deadline — (c) as briefed, with L9 unchanged, so in practice at most UNPROTECTED_MAX less the balance is released with no copy; the residual is device-dependent and targetable — revisit: the coordinator to confirm which reading ruling 8 assumed.`
+- **D-gatespec-5** `[OPTIONS] The floor's rows — ruling 10 (DECIDED 50,000 for the 33-day factory), ruling 11 (OPEN) — options for 34 to 90 days: 78,000 (A1b), 134,000 (#355), 67,000-style match; above 90 days: no row, the 90-day row, the no-history 150,000 — 78,000 assumed for 34 to 90 days; 150,000 above 90 days: the floor refuses nothing, so a higher line only discloses more — revisit with ruling 11.`
+- **D-gatespec-6** `[DEVIATION] G5 by height (TR-2), not G-1's start at the estimate — depends on #373's height rule (D-presign-32) and ruling 9 — options: #359 G-1 (start at the lowest rung that clears, a risen estimate may move it up); TR-2 for towers and the watcher, the live wallet free to start low — TR-2: two holders never bid against each other and a censor still meets a rung that rises every two blocks; the residual: a holder offline from c sends the highest matured rung when it returns — revisit with #373's PSM-13 and #359's next round.`
+- **D-gatespec-7** `[OPTIONS] The host's rung signatures travel in a message of their own — depends on ruling 50 (ASSUMED cover F = 20,000) and D-cover10-41 — options: inside commitment_signed; a new message at release — a new message, claim_rung_sigs (1062), sent after L9 and before the member's blob, as 0W.6 asks: one commitment carries the payment at release, so one set of signatures — revisit if M8 changes cover.`
+- **D-gatespec-8** `[DEVIATION] No copy configured keeps L5's refusal — depends on D-norefuse-3 and the owner's A8 — options: keep the refusal at commit; commit and fail back after T_tw — keep: a refusal at once is kinder to the payer than a hold that can only fail; every member has a tower by default once SL2-B7 ships — revisit with SL2-B7.`
+- **D-gatespec-9** `[DEVIATION] The revoked-state bound grows to UNPROTECTED_MAX + 4 × (htlc_min − 1) — depends on ruling 5 (P-4, OPEN) and D-norefuse-21 — options: keep L6 (a) counting trimmed incoming payments at commit (a refusal); accept the larger bound — the larger bound, stated and tested (WT-T25's variant): the host forfeits its whole output to cause it — revisit with ruling 5.`
+- **D-gatespec-10** `[OPTIONS] The automatic families registered under ruling 9 — ruling 9 (DECIDED), ruling 50 (ASSUMED), rulings 3, 4, 18 (late ladder, ASSUMED for the spec only), D-presign-24 (the member's caps) — options: register only the member-funded families; also cover rungs under ruling 50; also the late ladder — penalty, claim, backed, coin and payout posting registered, cover rungs registered tentatively under ruling 50, the late ladder, the hooked twin and the host's sweep ladder not registered (refused until registered) — revisit with rulings 3, 4, 18 and D-cover10-6.`
+- **D-gatespec-11** `[DEVIATION] The planned HH cases are listed here, entered in THREAT-MODEL-2 by each gate's first build PR — depends on nothing ruled — options: add them to THREAT-MODEL-2 5.2 now as owed; list them here — here: a spec-only PR should not change the hostile suite's guarded inputs, and each case needs its switch and harness named with its code — revisit at the first G-piece PR.`
+- **D-gatespec-12** `[DEVIATION] The alerts' attention codes are named in payment.md 29 and registered in local-api.md 11.4 with the code — depends on ruling 54 (DECIDED: actionable alerts in 1.0) — options: register now; with the code — with the code: local-api.md's codes carry fields the build fixes — revisit at the alerts piece.`
+- **D-gatespec-13** `[OPTIONS] The hold's delay stays out — depends on ruling 12 (Q-hold, OPEN) and MP-21 — options: (iv) without the delay; (a) with the delay and rule (i) — (iv): 1.0 is planned, built and claimed as (iv) until MP-21 passes and rule (i) passes two reviews — revisit with ruling 12 and MP-21.`
+- **D-gatespec-14** `[UNCLEAR] A restored copy's completion at broadcast under C12 (D-cover10-47) — depends on ruling 12 — options: allow W2's completion for copy n = own_high only; forbid it (the restored member waits) — allow for n = own_high only, never an earlier epoch: the guard proves n current — revisit at the spec review of exit.md 6.9; HH-W9 (a) depends on it.`
+- **D-gatespec-15** `[UNCLEAR] Trimmed payments exempt from the hold — depends on ruling 12 and ruling 73 (OPEN, trimmed payments and PM-13) — options: exempt (0W.1 item 1); hold them too — exempt: a trimmed payment is fee on every commitment, so holding protects nothing — revisit with rulings 12 and 73.`
+- **D-gatespec-16** `[OPTIONS] Automatic spends confirmed once at join — ruling 9 (DECIDED: once at join) against #359's recommendation (re-confirm on material changes and yearly) — options: once; once plus re-confirmation when a bound would rise — once at join, and a new confirmation only before a family's bound would rise above what was confirmed (otherwise the spend is outside the member's caps) — revisit with D-presign-24.`
+- **D-gatespec-17** `[DEVIATION] C2 makes the fifth payment of a burst meet L3 more often — depends on ruling 5 — options: raise max_accepted_htlcs; disclose — disclose: a capacity limit, the host fails the fifth upstream, never the member (R4) — revisit with signet burst measurements (D-norefuse-12).`
+- **D-gatespec-18** `[DEVIATION] Numbers taken — none ruled — kind 1062 (after 1060), tower kinds 48 and 50 and record 52, blob_kind 4 (3 is #374's late blob), journal 0x00050020 (0x0005001a is the test sentinel, 0x0005001e is JOURNAL-COMPACTION's proposed revocation_kept) — checked unused on main and every open branch on 2026-12-22 — revisit at each merge (RB-12).`
+
+**Rationale for 7.6.** An unreleased payment is the payer's money, so refusing it at commit protects nothing a wait at release does not; only a released, unsettled payment can be lost, and C2 allows one per channel. That is the whole bound: one payment per channel and incident, plus the member's own small sends. The gates make the bound real before any refusal goes: G1 is the bound itself, G2 and G3 make the released payment claimable by someone other than the phone, G4 makes the count honest, and G5 stops a censor from holding the claim on a cheap rung. The cost: a released payment below its protection level, or one resting on one tower or on the phone, can be lost; each is counted, shown and capped, and the join screen says so.
 
 ## 8. Opening, inside the creation round
 

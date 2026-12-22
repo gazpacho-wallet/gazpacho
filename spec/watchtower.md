@@ -19,6 +19,10 @@ Companion documents: `exit.md` (O-1, 4.4, 5.4, 6.6, 6.7, CH-5, CH-17 to CH-21, C
 
 **Requirement words.** MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are used as in BOLT 0 (RFC 2119). "The member" is the client wallet that hires a tower: a member, or a host using a tower for its own penalties (section 7.3). "The tower" is the service. Each section ends with its **rationale**.
 
+## Changes, 2026-12-22: the claim blob, its seal, and claim ladders by height (release gates spec pass; TENTATIVE)
+
+**[TENTATIVE] Built on the owner's decisions and working assumptions of 2026-12-21 and 2026-12-22, not reviewed by the owner as written; nothing is locked.** SAFE lane. Job gatespec; the rules are `channel.md` 7.6 (G3, G5). New **2.8** (the claim blob, `blob_kind` 4, and its seal), kinds **48 `seal`** and **50 `sealed`** and record **52** in 3.4, **4.4** (claim ladders by height: the climb on non-inclusion), a counting rule for claims in 7.2, one sentence in 6, and tests WT-T28 to WT-T32 with pending variants of WT-T12 and WT-T25 (16). Vectors RG-V2 to RG-V4 (`tools/spec-vectors.py`, section RG). `blob_kind` 3 is left to #374's late blob. **No refusal is removed in code by this text** (`channel.md` RG-0).
+
 ## Changes, 2026-12-08: payouts under design 2 (DESIGN-2-BUILD S4)
 
 **A marked, dated exception to the frozen proto specs (2026-12-08):** the owner keeps `spec/` as the proto specs while a new set is written; whether design 2's edits go here or only into the new set is open (`docs/design-2026-12/DESIGN-2-BUILD.md` D2B-19), and this pass follows the note's recommendation to edit `spec/` and carry each edit into the new set. Built on tentative owner decisions (2026-12-07). Not itself reviewed.
@@ -225,6 +229,30 @@ Every stored blob carries `retain_until` (a block height). A tower MUST keep a b
 
 **Rationale.** Without the payout backup, a member whose device is lost before E while the host is gone, after publishing its path to the leaf kickoff, cannot spend its channel or spare output: only its device held those payouts and its leaf transaction (DESIGN-2-BUILD RD2-13). Holding them encrypted costs nothing in trust or privacy. Publishing them would also end the revoked-state window for an absent member by spending the channel output at E (2.5), which is why it is proposed; whether that is worth the privacy cost is the owner's call.
 
+### 2.8 The claim blob and its seal (`blob_kind` 4; release gates G2 and G3; TENTATIVE)
+
+(`channel.md` 7.6, RG-11 to RG-14; `docs/design-2026-12/CLAIM-SAFETY.md` 6.1 to 6.6, T-1. Not built; pending `channel.md` RG-0 for every effect on what the member refuses.)
+
+**What it is.** At each release of an incoming payment untrimmed on the host's commitment n (txid T), the member gives every counting tower a **claim blob**: the payment's claim ladder on n (`channel.md` 5.5 on #354), signed, with the secret inside, and, for a covered payment, the host's rung signatures (`claim_rung_sigs`, `messages.md` 14.12). It is sealed: a tower can find it from T, but can open it only once it also holds the seal s, which the member sends only after a counting tower has acknowledged the blob. So no tower reads the secret before the member has decided to release and before a counting tower holds the blob (`CLAIM-SAFETY.md` 6.2: the "too early" hazard closed).
+
+**Derivation** (vectors RG-V2):
+- the seal `s = TH("gazpacho/claim-seal", k_seal ‖ channel_id ‖ payment_hash ‖ u64 n)`, with `k_seal` a 32-byte key the wallet derives from its storage keys for this purpose (`storage-encryption.md` 4.4; its label is registered in `PROTOCOL.md` 8.2 with the code), so a restart re-derives s from the journal (`release_ladder`, `journal.md` 9.2);
+- the locator `claim_locator = TH("gazpacho/claim-locator", T)[0:16]`, never equal to the state blob's `T[0:16]` (2.1) except by a 2^-128 accident;
+- the key `claim_key = TH("gazpacho/claim-key", T ‖ s)`; the blob is ChaCha20-Poly1305 (`claim_key`, a zero nonce, the plaintext, no associated data), as 2.1. A key encrypts one plaintext: (T, s) names one host commitment and one payment.
+
+**The plaintext.** `version` (u8, = 1); `channel_id` (32); `htlc_id` (u64); `amount_sat` (u64); `payout_script` (u16 length and bytes); `rungs` (u8 count, 1 to 40), then each rung's signed transaction (u16 length and bytes), lowest first; `host_sigs` (u8 count, 0 or the rung count: present only for a covered payment, each 64 bytes, in rung order); then padding with zero bytes to `claim_blob_size`. **`claim_blob_size`** is one fixed size per session, at least the largest ladder the member's `max_accepted_htlcs` and the channel's capacity allow, so the blob's size tells the tower nothing of p (#373 PSM-10, D-gatespec-18; the figure is fixed with T-1 and is at least 13,312 bytes). LH-1 adds `late_from` and the member's `payout_script` for #373's TR-6 once a late leaf exists (`channel.md` RB-9).
+
+**Requirements on the tower** (a tower that accepts `blob_kind` 4):
+- It stores a claim blob as any blob (3.2 `store`, acknowledged by `stored` with `blob_kind` 4) and MUST hold it unopened until it holds a seal for its locator.
+- It accepts `seal` (48) for a locator of the session that holds a claim blob, stores s durably, and answers `sealed` (50) only after s is written (5). It MUST NOT answer `sealed` for a locator it holds no claim blob under.
+- On a match (4.1 with `claim_locator`), with a seal held, it opens the blob with `claim_key`, checks it as 4.2 (every rung spends T's output for `htlc_id`, of value `amount_sat` + 330 (+ F for a covered payment, whose rungs then carry `host_sigs`), pays only `payout_script`, versions 3, locks rising as `channel.md` 5.5), and publishes as 4.4. A blob that fails authentication or the checks publishes nothing and is logged `bad_record`.
+- It MUST NOT disclose s, and MUST NOT open a claim blob under any other key.
+- It MUST delete a claim blob and its seal when the member deletes the locator (at the host's revocation of n, `channel.md` RG-16) and at `retain_until`.
+
+**Requirements on the member.** The order of `channel.md` RG-11 and RG-12: blob to every counting tower; on the first counting `stored`, the seal to each tower that acknowledged the blob; the release on the first counting `sealed`; blob and seal to the others as each answers. At the host's revocation of n it replaces n's claim blob at every tower with n's penalty blob (the state blob of 2.2), deleting the claim locator, before or with the claim blob for n + 1. **Backed and coin rungs** go only to the locked watcher until two counting towers hold the coinless ladder (G-5).
+
+**Rationale.** The seal makes a missing acknowledgement free: before it nothing readable has left, so the member can wait or fail back without loss. A host-run tower that learns T still cannot read the secret until the member has chosen to release, and by then one counting copy exists. One counting tower is enough to release (ruling 7, assumed); the residual is the declared-not-verified independence of that tower (`channel.md` RG-12).
+
 ## 3. Messages
 
 ### 3.1 Transport and sessions
@@ -293,6 +321,8 @@ A message is at most 65,535 bytes with its type, so `records` is at most 65,527 
 | 42 | `backup_read` | anyone | 4 `locator` | — |
 | 44 | `backup_blob` | tower | 4 `locator`, 50 `blobs` | — |
 | 46 | `tower_reject` | tower | 32 `reason`, 48 `request_kind` | 4 `locator`, 35 `text` |
+| 48 | `seal` | member | 2 `session`, 4 `locator`, 6 `signature`, 52 `seal` | — |
+| 50 | `sealed` | tower | 4 `locator`, 20 `blob_hash`, 22 `tower_sig` | — |
 
 A `stored` answers `store` and `extend` alike; the member matches answers to requests by order. `backup_blob` with an empty `blobs` (count 0) is "none".
 
@@ -304,7 +334,7 @@ A `stored` answers `store` and `extend` alike; the member matches answers to req
 | 4 | `locator` | 16 | 2.1, 2.4, 2.4.1 |
 | 6 | `signature` | 64 | The session's BIP 340 signature over the request's digest (3.2) |
 | 8 | `retain_until` | `u32` | 2.5 |
-| 10 | `blob_kind` | `u8` | 1 state blob, 2 backup blob |
+| 10 | `blob_kind` | `u8` | 1 state blob, 2 backup blob; 4 claim blob (2.8; release gates, TENTATIVE); 3 is left to #374's late blob |
 | 12 | `blob` | 1 to 1,048,000 | `encrypted_blob`; at most the tower's `max_blob` |
 | 14 | `challenge` | 32 | 6 |
 | 16 | `state_blob_size` | `u32` | 2.2 |
@@ -325,6 +355,7 @@ A `stored` answers `store` and `extend` alike; the member matches answers to req
 | 46 | `price` | `u64` | 0 in 1.0.0 |
 | 48 | `request_kind` | `u16` | The kind refused |
 | 50 | `blobs` | 2 to 1,048,000 | `u16` count (at most 16), then per blob `u32` length and the bytes; every blob held under the locator up to that count and to 1,048,000 bytes in all, as 2.4 |
+| 52 | `seal` | 32 | s of 2.8 (release gates, TENTATIVE) |
 
 **Parts** (messages above 65,535 bytes: a `store` of a large state blob, a `backup_blob`). As `messages.md` 5, with the tower's own bounds: kind 2 carries `transfer_id` (type 2, 32 bytes) = `TH("gazpacho/part", u16 inner_kind ‖ records)`, `inner_kind` (4, `u16`, never 2), `total_len` (6, `u32`), `index` (8, `u16`), `count` (10, `u16`) = ⌈`total_len` / 65,000⌉ and at least 2, and `data` (12, 1 to 65,000 bytes; every part but the last full). The joined message is at most **1,048,576 bytes** both ways (`count` ≤ 17), one transfer in progress per direction per connection, parts of one transfer sent back to back, no other message between them; a part out of order, of another transfer while one is open, with a wrong length, or whose joined bytes do not match `transfer_id` closes the connection. A message that fits whole is never split.
 
@@ -365,6 +396,20 @@ For each ladder in flight, the tower MUST rebroadcast the current rung every blo
 
 **Rationale.** Arming on the mempool costs nothing and gains the time between the revoked state being seen and confirmed. Publishing at once on confirmation leaves the whole delay for the ladder to climb (`exit.md` 5.4). The relative locks make the schedule a consensus rule rather than a promise, so a careless or hostile holder of the ladder cannot burn the swept value in fees. Under TRUC a commitment admits one unconfirmed child, so an early penalty may not be accepted; the MAY leaves it to the node, and the MUST at confirmation is what the safety argument relies on. The same tower and the member's own watcher may broadcast the same rung; identical transactions do not conflict.
 
+### 4.4 Claim ladders, by height: the climb on non-inclusion (`blob_kind` 4; G5; TENTATIVE)
+
+(`channel.md` RG-16; #373's height rule TR-2, D-gatespec-6. Not built.)
+
+A tower holding an opened claim blob (2.8), with c the confirmation height of the host commitment T it answers:
+- **At every tip t** it computes, from the blob and the chain alone, **the highest rung of the send set that is mature in block t + 1** (rung j's relative lock 1 + 2j, so mature at c + 1 + 2j; the send set is every rung of the ladder, each paying at least 1 sat/vB × its size more than the one below), and sends it if that exact transaction is not in its mempool. **No fee reading, estimate or mempool sighting moves a rung.** Two towers at one tip send the same transaction; a tower one block ahead sends the same rung or a strictly later one.
+- So **while the claim stays out of blocks the rung offered rises with every maturity**, whatever any estimate says, and the top rung (fee p − 330) is offered from c + D/2 + 1 at the latest (`channel.md` 5.5 on #354: the top matures by D/2) until the host's timeout opens at c + D. This is the climb on non-inclusion: a censor that leaves the claim out meets a higher rung every two blocks.
+- **A higher rung of the same ladder** in its mempool or a block (the member's live wallet, a tower on a higher tip): it does nothing, logs `rung_ahead` with its txid, and recomputes at the next block. A lower rung: it sends its scheduled rung, which replaces it.
+- **Backed and coin rungs** (a second input, `safety-rule.md` AX-3, AX-4): sent on the same schedule only from 2 blocks after the coinless top matured with the output still unspent at t, and only by a holder that received them (the watcher while fewer than two counting towers hold the coinless ladder, 2.8).
+- **A revoked commitment:** if the tower holds the state blob that answers T (the member replaced the claim blob at revocation), the penalty of 4.2 applies and no claim rung is ever sent for T.
+- **It stops** when the payment output is spent B deep, by any spender, or at `retain_until`.
+
+**Rationale.** A ladder whose rung follows the height alone cannot be talked down by a quiet mempool, and two holders never bid against each other. The cost is the payment's fee for a holder that wakes late in a calm market: it sends the highest matured rung, not the lowest that clears (the unlocked wallet may start lower, `channel.md` RG-16).
+
 ## 5. Acknowledgements
 
 A tower acknowledges a store only after the blob is written to durable storage.
@@ -381,6 +426,18 @@ stored = { locator, retain_until, start_height (u32): the tip when stored,
 - It MUST verify `tower_sig` and keep the acknowledgement in its journal with the blob's hash.
 - For `exit.md` CH-20: a state counts as written to a tower when that tower has acknowledged **both** the state blob of that revoked state and a backup blob holding its entry; a refusal of either means it does not. Above the cap a factory counts at a tower only as 2.4.1 says: its factory blob and every lower-`j` factory blob or tombstone acknowledged there and live (the build plan's E3). A folder counts for a state when its write of the state's penalty-file entry (every ladder) and record entry is synced (`exit.md` CH-19). Above `UNPROTECTED_MAX` an update counts as done (`exit.md` CH-12, CH-20 (b)) only once at least one counting copy (7.2) has acknowledged it.
 - It MUST resend every blob a tower has not acknowledged (`exit.md` CH-19), with backoff, until acknowledged or the tower is dropped.
+
+**The seal's acknowledgement** (2.8; release gates, TENTATIVE). A tower answers `seal` only after s is written durably:
+
+```
+seal   = { session, locator, seal (32 bytes),
+           signature by the session key over TH("gazpacho/tower-seal", locator || seal) }
+sealed = { locator, blob_hash: SHA256(encrypted_blob) of the claim blob held under it,
+           tower_sig: BIP 340 signature by the tower's static key over
+           TH("gazpacho/tower-sealed", session key || locator || blob_hash || SHA256(seal)) }
+```
+
+A claim blob counts at a tower for `channel.md` L11 when the member holds that tower's verified `stored` (with `blob_kind` 4) and its verified `sealed` with the same `blob_hash`. The member journals both (`release_ladder`, `journal.md` 9.2).
 
 **Rationale.** A signed acknowledgement over the exact bytes is BOLT 13's receipt [S]: with it, a member can prove to anyone that a tower took a blob and then failed to act. That is all the accountability a key-less, unpaid tower can offer; reputation does the rest.
 
@@ -400,6 +457,7 @@ A tower is **live** for a member when, at the member's last status check, the si
 - At each status check it MUST also `check` one acknowledged locator chosen at random, with a fresh challenge, and compare the answer with `SHA256(challenge ‖ encrypted_blob)` computed from its own copy of the blob: the journaled ciphertext of a backup blob (2.4), or the state blob rebuilt canonically from the penalty file (2.2). A tower that kept only hashes or an index cannot answer a fresh challenge. A missing or different answer is a lost-data failure: the tower is not live, and every blob of the session is resent (review of #145, A-M2).
 - It MUST show each tower's state (live, behind, not answering, lost data) with the time it was last live, in the strip and the tower setting (`local-api.md` 11.4 and 20.2.1).
 - It MUST raise `no_live_tower` (`at_risk` while a channel's balance is above `UNPROTECTED_MAX`, `important` otherwise) when no counting copy (7.2) is live, and MUST then hold the next update of such a channel as `exit.md` CH-20 (b) says.
+- **Release gates** (`channel.md` RG-13; pending RG-0): while no counting tower acknowledges a claim blob and its seal for T_tw (600 s), the wallet applies the towers-down rule to held incoming payments; the hold of CH-20 (b) itself is kept. One of two counting towers silent for 6 hours raises `one_tower` (`payment.md` CA-4).
 - It MUST NOT treat a live tower as a reason to skip its own watching: the member's watcher (`exit.md` 6.6) runs whenever the device does.
 
 **Rationale.** A tower that silently stopped is the main failure of a key-less design. A signed, challenge-bound tip proves the tower is following the chain now; the blob count catches dropped blobs, and a challenge over the blob's bytes proves the tower still holds them, which a stored hash cannot fake. The strip tells the person whether "Gazpacho or your tower runs at least every <watch interval>" (`exit.md` 10.2) is actually true.
@@ -413,6 +471,8 @@ A member MAY use several towers and SHOULD use at least two, of different operat
 ### 7.2 Which copies count for `exit.md` CH-20
 
 A **counting copy** is a tower, or a folder the person chose (`exit.md` CH-19), that the host does not control. A tower does not count when its static key is the host's node key or any key the host has announced, or when the person marked it as run by the host. The member cannot detect a host that runs a tower under another identity; the default public tower (8) is run by the Gazpacho project, not by a host. Such a tower still acts (its blobs are valid answers), but it tells the host which members are covered (9), which is a further reason to use two operators. One counting copy's acknowledgement suffices for CH-20 (b); the rest add availability.
+
+**For claims** (`channel.md` L11, RG-12 to RG-14; release gates, TENTATIVE). Only a **tower** counts for a claim blob: a folder holds state but cannot broadcast a ladder, so it counts for L5 and L9 only. One counting tower's `stored` and `sealed` release a payment of 49,999 sat or less; a larger one waits up to T_tw for a second counting tower (ruling 7, assumed). The wallet never counts as two any towers that share a declared operator with each other or with the host. The person's own tower and a declared always-on watcher count as towers here.
 
 ### 7.3 The host's own penalties
 
@@ -591,6 +651,16 @@ Each asserts an outcome (amounts, txids, who can spend), not only that a check r
 - **WT-T25.** With trimmed and unprotected pending payments, incoming and outgoing, summing to exactly `UNPROTECTED_MAX`, one more payment of 1 sat above `htlc_min` but below `htlc_safe` is refused by the member's wallet, and a host offering it has the update refused. The host then force-closes with a revoked state: the member's loss, against its balance before, is at most `UNPROTECTED_MAX`, to the satoshi.
 - **WT-T26.** A payment output just above `htlc_min` gets ladders whose every rung leaves the member at least 330 sat. The tower publishes rung 0 and the member's `payout_script` receives the amount less rung 0's fee. The ladder's relative locks are those of CH-17 over the rungs that remain.
 - **WT-T27.** The host's output cannot fund one more HTLC anchor: the member refuses the update, and no commitment is signed.
+
+**Release gates (`channel.md` 7.6; TENTATIVE; each red until its gate's build)**
+- **WT-T28 (2.8).** A tower holding a claim blob and the host commitment's txid cannot open it: decryption with `SHA256(T)` and with `TH("gazpacho/claim-key", T ‖ 32 zero bytes)` fails; with the seal it opens and every rung pays the member's `payout_script`. A `seal` for a locator with no claim blob is answered `tower_reject`, never `sealed`.
+- **WT-T29 (4.4).** A host commitment carrying a claim confirms at c; blocks are mined without the claim at 2 sat/vB. The tower sends rung j from block c + 1 + 2j, one per maturity, whatever its estimate; the top rung is in its mempool by c + D/2 + 1; when blocks resume including it, the member's `payout_script` receives p + 330 less the confirmed rung's fee, to the satoshi.
+- **WT-T30 (4.4).** Two towers at the same tip send the same txid; a tower one block behind never sends a rung below the one already in its mempool; a higher rung seen in the mempool is left alone and logged `rung_ahead`.
+- **WT-T31 (4.4, G-4).** The host publishes a revoked commitment n whose claim blob the member replaced by its penalty blob: the penalty confirms; no claim rung for n is ever broadcast; the member's total equals the penalty outcome, to the satoshi.
+- **WT-T32 (7.2).** Backed rungs reach only the watcher while one counting tower holds the coinless ladder; once two do, the towers receive them, and they are sent no earlier than 2 blocks after the coinless top matured.
+- **WT-T12 under the gates (pending, `channel.md` RG-5).** With no counting copy configured, unchanged. With a copy configured that has not yet acknowledged, the same payment is committed and not released until it does; with no acknowledgement for T_tw it ends by `channel.md` RG-13. The balance stays at its value before the payment, to the satoshi, until a release.
+- **WT-T25 under the gates (pending, `channel.md` RG-6).** With the dust budget and the member's uneconomic sends summing to exactly `UNPROTECTED_MAX`: one more outgoing payment of 1 sat above `htlc_min` is not sent; an incoming trimmed payment is committed and not released while the budget lacks room; an incoming untrimmed payment below `htlc_safe` is committed and released, counted in E_rel. The host then force-closes with a revoked state: the loss is at most `UNPROTECTED_MAX`, to the satoshi. **Variant:** the same plus four incoming trimmed payments of `htlc_min` − 1 committed in that state and settled afterwards: at most `UNPROTECTED_MAX` + 4 × (`htlc_min` − 1) (D-gatespec-9).
+- **Vectors, section RG** (`tools/spec-vectors.py`; test keys only). RG-V2: test `k_seal` 282880a9…baf8, channel `sha256("gazpacho test channel RG")`, n = 7: s = bee1a82efe64492faef072bb281a584022c3c024eca3e3abb83e67a7ed76e7a1; T = `sha256("gazpacho test host commitment RG")`: `claim_locator` = 3b31e5ba54ad75b12c11c985639612ad (the state locator is 1cf93c823f1c76f76b7a3f73aa45ac0b), `claim_key` = a5552f1737d3a46b3f700ffe72078419e4918a8dd5cd3756668f83517df5f950; the blob refuses `SHA256(T)` and a zero seal. RG-V3: `seal` digest 957619cc95948b5d5997b78eef481b940c6e8a379bec80d38f5a00945d80d28e, the whole message 160 bytes. RG-V4: `sealed` digest 9a965a603454e19aee0b4c6bb67655cafabbf0a15312d69e8f12def5df47f381 under W2's tower 1 key, the whole message 126 bytes; the same signature over another seal's hash fails.
 
 **Other rules**
 - **WT-T22.** The `watch_by` date shown is never later than the earliest `retain_until` − 144 among the counting towers' state blobs of an unspent channel output.

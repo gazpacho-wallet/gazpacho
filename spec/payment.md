@@ -14,6 +14,10 @@
 
 **Requirement words.** MUST, MUST NOT, SHOULD and MAY as in BOLT 0. "The payer", "the payee" and "the host" are the three programs. Two members of one host pay each other through it (Part 1, sections 1 to 15). Payments to and from the wider Lightning network through the host's own node are Part 2 (sections 16 to 28, Slice 5, 2026-12-15).
 
+## Changes, 2026-12-22: the release gates' invoice text and the chain-fact alerts (spec pass; TENTATIVE)
+
+**[TENTATIVE] Built on the owner's decisions and working assumptions of 2026-12-21 and 2026-12-22, not reviewed by the owner as written.** SAFE lane; job gatespec. New **section 29**: the invoice room under the release gates (pending `channel.md` RG-0), and **the chain-fact alerts CA-1 to CA-12** for host timeouts, the stall, towers and ladder events, each saying what to do (ruling 54, DECIDED: actionable alerts in 1.0; D-claim1-11). **No refusal is removed in code by this text.**
+
 ## Contents
 
 1. Scope and terms
@@ -703,3 +707,34 @@ The simulator first, with a fake node behind the port of `host-node.md` (HN-9). 
 **Regtest** (needs `GZ_BITCOIN_BIN` and an LND binary; three LND nodes as the public network): W1, W2, W5 (forced on chain, the member's timeout txid), W7, W8 (with the rule off, the loss on chain), W13 (the member's exit with the payment output spent by the host's preimage claim, or by the member's timeout), W17 (the public peer's late claim on chain, the host's claim on the member's path), W14; every program killed at every P8 to P12.
 
 **Signet set** (plan draft 5): a payment both ways with an outside signet node we run, and a drain to it, at 0.1 sat/vB, every coin recovered and logged in the funds record.
+
+## 29. The release gates: invoices and the chain-fact alerts (TENTATIVE)
+
+(`channel.md` 7.6; #359 2.7, 2.8; `COVER-1.0.md` 0W; job gatespec, 2026-12-22. Built on the owner's decisions and working assumptions of 2026-12-21 and 2026-12-22, not reviewed by the owner as written.)
+
+### 29.1 The invoice room (pending `channel.md` RG-0)
+
+In a build that meets RG-0, 2's issue rule reads: the payee MUST NOT issue an invoice for a channel that fails L1, or when the amount plus its balance and pending incoming payments would break L2, L2a or L4, or **L5 only when no counting copy is configured** (`channel.md` RG-5); never because of `UNPROTECTED_MAX` otherwise, p_min, or E_rel. On a channel marked stalled (`channel.md` RG-10) it issues none and puts no route hint for it. Until then the issue rule of 2 stands as written (it caps by L5 always).
+
+### 29.2 The chain-fact alerts (CA)
+
+Each alert is raised from facts the wallet reads itself (the chain through its counted servers, its journal, its towers' signed answers), never from a host's or a tower's word alone. Each names the channel and the host, says what happened, **what the wallet is doing and what the person can do**, and is journaled with its tip. Each ends when its condition ends, with a resolved entry in the activity. Their attention codes, tiers and fields are registered in `local-api.md` 11.4 with the code (D-gatespec-12); the codes below are the names to use.
+
+| Id | Code | Raised when | Text, and what to do |
+|---|---|---|---|
+| CA-1 | `payment_unsettled` | The host has not revoked after a release, past the grace (`CLAIM-SAFETY.md` 1.6) | "Your host has not settled a payment of n sats. Your wallet keeps the payment's claim ready." When the payment is in E_rel: "it is protected by its own value only; it stays claimable unless fees stay above r sat/vB for about half a day when your host closes." Device-dependent: "it depends on this phone being online at least once a day until your host settles." Stalled: "this channel cannot receive until your host settles or until <date>." **Do:** keep the app able to run; "Leave now" is offered with its cost (`exit.md` WO-3) |
+| CA-2 | `payment_at_risk` | A payment in E_rel unsettled after the grace and the estimate (two servers) above its claim's top rate; a device-dependent one unsettled after the grace; a tower-dependent one at once (`channel.md` RG-12) | "If your host closes now, this payment may be lost (n sats)." Tower-dependent: "this payment relies on one tower until the other answers." **Do:** open the app daily until it settles; add or check a tower |
+| CA-3 | `towers_down` | No counting tower answering for T_tw (`channel.md` RG-13) | "Neither of your towers is answering. Payments under 50,000 sats are being received resting on this phone; larger ones are returned to the sender." (strict mode: "all are returned"). **Do:** check the connection, or add a tower; keep the phone online daily |
+| CA-4 | `one_tower` | One counting tower of two silent for 6 hours (RG-12) | "Only one of your towers is answering. Payments rely on it alone; payments above 49,999 sats wait up to 10 minutes for the other." Amber "one tower" on Home. **Do:** wait, or add a third tower (the wallet tries one if configured) |
+| CA-5 | `channel_stalled` | The channel is marked stalled (RG-10) | "Your host has stopped settling payments on this channel. Payments waiting here were returned; new invoices use your other channels." **Do:** nothing is needed to keep your balance; "Leave now" is offered |
+| CA-6 | `host_commitment_on_chain` | A host commitment of this channel confirms while a released payment's claim is on it | "Your host closed the channel. Your wallet and towers are claiming your payment of n sats." **Do:** keep the app able to run; nothing else |
+| CA-7 | `claim_rung_sent` | The first rung of a claim ladder is seen in a mempool or a block (any holder) | Activity only: "Claiming n sats: fee step j offered (f sats)." No action |
+| CA-8 | `claim_rung_held_out` | A claim rung matured and was not mined for 6 blocks while blocks had room for it at its rate (a censor, `channel.md` RG-16) | "Blocks are leaving out your claim. Your towers raise the fee step every two blocks, up to the whole payment." **Do:** keep the phone online; a coin in the wallet can speed the claim (offered if present) |
+| CA-9 | `claim_confirmed` | A claim rung confirms B deep | Activity: "Received n sats on chain (fee f sats, step j)." With backing or a coin: "of which b sats came from your balance (or coin)" (`safety-rule.md` AX-R5). No action |
+| CA-10 | `host_timeout_approaching` | The host's timeout on a released payment's output opens within 12 blocks (c + D − 12) and no claim rung has confirmed | "Your claim on n sats must confirm within about two hours, or your host can take the payment back." **Do:** open the app now (it signs a live rung if fees allow); a coin can pay the fee |
+| CA-11 | `host_timeout_confirmed` | The host's HTLC-timeout of a released payment confirms | "Your host took back a payment of n sats you had received: your claim did not confirm in time." Recorded with the stretch's fee level; the alert stays until read. **Do:** nothing can recover it; the activity shows why |
+| CA-12 | `cover_denied` | A covered payment's `claim_rung_sigs` missing, late or invalid (`channel.md` RG-11 step 2) | "Your host declined to cover this payment." With Smart and no backing: "it was returned to the sender"; Always: "received without host cover". The code names the host. **Do:** consider the host's record; change the setting if wanted |
+
+**Tests.** Each code is raised once, with its fields, in the case that triggers it (`channel.md` 7.6.15: CA-1, CA-2 in HH-17b; CA-3, CA-4 in HH-17f; CA-5 in HH-17b; CA-6 to CA-9 in HH-17j; CA-10, CA-11 in HH-12's loss row; CA-12 in HH-W6), and cleared when its condition ends; no alert for a small payment that settles normally.
+
+**Rationale.** A rule that protects only through towers and timing needs the person to know when it is being tested. Each alert says one thing that happened on chain or at the towers and one thing to do, so that the person is never asked to understand ladders.
