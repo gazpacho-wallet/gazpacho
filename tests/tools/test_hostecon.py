@@ -10,7 +10,9 @@ document cannot drift from its model. Also checks a few properties a change
 to the model must keep: the lock grows with R, forcing never costs less than
 the prepaid path, a straggler never costs more than forcing it, working
 capital and overhead make up the lock, more stragglers mean more overhead,
-and the smallest starter channel is the smallest to 1,000 sat.
+and the smallest starter channel is the smallest to 1,000 sat; and (round 3) that an own exit
+counts the host's sweep, a stall its HTLC anchor, yearly shares 365 / 30 months, and that the
+fee-weighted year's bands are #368's.
 Standard library only; no network.
 """
 import os
@@ -74,7 +76,7 @@ def doc_tables(heading):
 # Each section's tables are exactly the model's, in order, with no stale or extra row.
 SECTIONS = {"A": "### 3.1 ", "B": "### 3.2 ", "C": "### 3.3 ", "D": "### 3.4 ", "E": "### 3.5 ",
             "F": "### 3.6 ", "G": "### 3.7 ", "J": "### 3.8 ", "K": "### 3.9 ", "H": "### 4.1 ",
-            "I": "### 4.2 ", "L": "## 5. "}
+            "I": "### 4.2 ", "L": "## 5. ", "M": "### 3.10 "}
 tabs = model_tables(r.stdout)
 check(sorted(tabs) == sorted(SECTIONS), f"the model prints tables {''.join(sorted(tabs))}")
 for letter, heading in SECTIONS.items():
@@ -153,6 +155,34 @@ for n in (4, 16, 64):
                 if c is not None and c > model.CHANNEL_MIN:
                     check(share(n, f, 100_000, c) <= t < share(n, f, 100_000, c - 1000),
                           f"{n} members at {f}: the {who}'s {t:.0%} channel is the smallest to 1,000 sat")
+
+# Round 3 (review rev367): the host's sweep after an own exit, the stall's HTLC anchor, the 365-day
+# year, and the fee-weighted year from #368's measured bands.
+for n in (4, 16, 64):
+    for f in (1, 5, 20, 100):
+        fx = model.Factory(n, model.R_rule(f))
+        prepaid = (sum(model.fee(fx.R, model.node_vb(k)) + model.ANCHOR_TREE for k in fx.path_ks)
+                   + model.fee(fx.R, model.COMMIT_VB) + model.ANCHOR_MEMBER_CM)
+        check(fx.own_exit(f) == prepaid + model.fee(max(f, 1), model.SWEEP_VB),
+              f"{n} members at {f}: an own exit costs the host its prepaid path and its sweep")
+        cvb = model.COMMIT_VB + model.HTLC_OUT_VB
+        floor = (fx.path_cost(f) + model.fee(fx.R, cvb) + model.ANCHOR_HOST_CM
+                 + model.fee(max(f, 1), model.SWEEP_VB) + model.ANCHOR_MEMBER_CM)
+        check(fx.stall(f) >= floor, f"{n} members at {f}: a stall counts its HTLC transaction's anchor")
+        o = model.host_overhead(fx, f, 100_000)["total"]
+        check(abs(model.host_pct(n, f, 100_000, model.CHANNEL_SAT) - o * 365 / 30 / model.CHANNEL_SAT) < 1e-12,
+              f"{n} members at {f}: the yearly share uses 365 / 30 months")
+        check(model.host_overhead(fx, f, 100_000, sched=0.16)["total"] <= o,
+              f"{n} members at {f}: scheduling never raises the overhead")
+for name, years in model.FEE_PERIODS:
+    b = model.band_shares(years)
+    check(abs(sum(b) - 1) < 1e-9 and min(b) >= 0, f"{name}: the fee bands' shares sum to 1")
+check(abs(1 - model.band_shares([2025])[0] - 0.076) < 1e-9, "2025's share above 5 sat/vB is #368's 7.6%")
+lo = model.weighted_overhead(16, 100_000, range(2025, 2027), model.BAND_FLOOR)
+mid = model.weighted_overhead(16, 100_000, range(2025, 2027), model.BAND_MID)
+check(lo <= mid, "the band floors give at most the band middles")
+check(model.fmt(mid) in sec0 and model.pct(model.YEAR_MONTHS * mid / model.CHANNEL_SAT) in sec0,
+      f"section 0 shows the 2025-2026 fee-weighted overhead {model.fmt(mid)}")
 
 r = run("--bogus")
 check(r.returncode == 2, "an unknown option is refused")

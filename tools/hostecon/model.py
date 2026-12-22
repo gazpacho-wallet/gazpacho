@@ -9,7 +9,7 @@ data files, no product code. Every amount comes from a formula in the specs,
 cited at its definition; every assumption is a named constant below, marked
 [A], and can be changed on the command line.
 
-usage:
+usage (yearly shares use 365 / 30 months; table M weights fees by #368 2.1):
   python3 -I tools/hostecon/model.py              all tables (the document's)
   python3 -I tools/hostecon/model.py --check      self-checks only
   python3 -I tools/hostecon/model.py --one N F BTC
@@ -64,6 +64,7 @@ HTLC_OUT_VB = 43
 
 LIFE_DAYS = 33             # 30 active + 3 dying days [S 1242/1:868-870], as #363
 MONTH_DAYS = 30
+YEAR_MONTHS = 365 / MONTH_DAYS  # 30-day months a year: every yearly share annualises with 365 / 30
 CHANNEL_SAT = 100_000      # T1's channel_sat (terms.md 11, T1)
 
 # [C] LH1-STUDY.md (#360) 3.1: the commitment deadline 151 blocks earlier; if E's placement
@@ -74,6 +75,17 @@ LH1_SHIFT_BLOCKS = 151
 TOWER_PER_PAYOUT = 451
 # [C] CLAIM-FUTURE.md (#356) 3.3: B2 allowance F per covered pending payment
 B2_F = 55_950
+# [B] COVER-1.0.md (#369) 2.1 S23 (the 2019-2023 peak + 5%): F = 79,176; 2.4, D-cover10-5 / -22: the
+# competing form lapses once the member has received about 19,500 sat, so F is counted dedicated for
+# the whole life; 0R.4, D-cover10-31: capped cover, F a fixed term, 20,000 recommended
+B2_F_S23 = 79_176
+B2_F_CAPPED = 20_000
+B2_FS = (B2_F_CAPPED, B2_F, B2_F_S23)
+# [B] COVER-1.0.md (#369) 5.6, option N (not adopted): the honest loss per member a month at silent
+# rates 1e-5 / 1e-4 / 1e-3 (25 payments a month x min(cap, 10,000)), and N's griefing at g = 0.1% /
+# 1% a seat-month (cap 10,000, k = 1)
+N_HONEST = (2.5, 25, 250)
+N_GRIEF = (17, 172)
 
 # [A] assumptions, not measured anywhere (D-rrec-7: exit rates unknown)
 STRAGGLE = 0.02            # members per renewal the host must force out (did not renew or close);
@@ -230,11 +242,12 @@ class Factory:
         #361 D-claim2-7). Not a straggler: the payment's expiry is coming, so leaving the channel to
         E is no choice. The path, the commitment with the payment output (+43 vB) at R and a child
         above it, the sweep, and the HTLC-timeout (about 219 vB, fee 0) with a 153-vB child at the
-        market that also spends its 330-sat anchor."""
+        market that also spends its 330-sat anchor (host money, channel.md 4.5, so counted as
+        path_cost and commit_and_sweep count theirs)."""
         R, cvb = self.R, COMMIT_VB + HTLC_OUT_VB
         commit = fee(R, cvb) + ANCHOR_HOST_CM + self.bump(f, cvb, fee(R, cvb))
         return (self.path_cost(f) + commit + fee(max(f, 1), SWEEP_VB)
-                + max(0, fee(max(f, 1), HTLC_VB + CHILD_VB) - ANCHOR_MEMBER_CM))
+                + ANCHOR_MEMBER_CM + max(0, fee(max(f, 1), HTLC_VB + CHILD_VB) - ANCHOR_MEMBER_CM))
 
     def straggler(self, f, b=0):
         """What one straggler costs the host. In the solo tree its channel is an output of a last
@@ -246,13 +259,15 @@ class Factory:
         (no member carried) avoids the path: failure_at_E."""
         return self.path_cost(f) + min(self.commit_and_sweep(f), self.channel - b + P(self.R))
 
-    def own_exit(self):
+    def own_exit(self, f):
         """A member leaves alone: it publishes its path and its commitment, on the host's
         prepaid fees and anchors (exit.md 5.9 (c); #363 2's 334 vB at T1-4). The member pays
-        any bump above R itself."""
+        any bump above R itself. The host then sweeps its own output on the member's commitment
+        (`<host payment_basepoint> OP_CHECKSIGVERIFY 1 OP_CHECKSEQUENCEVERIFY`, channel.md 4.3) at the market."""
         R = self.R
         txs = [node_vb(k) for k in self.path_ks] + [COMMIT_VB]
-        return sum(fee(R, v) for v in txs) + ANCHOR_TREE * len(self.path_ks) + ANCHOR_MEMBER_CM
+        return (sum(fee(R, v) for v in txs) + ANCHOR_TREE * len(self.path_ks) + ANCHOR_MEMBER_CM
+                + fee(max(f, 1), SWEEP_VB))
 
     def rotation(self, f, departing=DEPART):
         """The day's combined transaction (LADDERING-DESIGN 5.3) per member per factory life:
@@ -304,6 +319,48 @@ COIN_RESERVE = 66_734
 BACKING_X_ABS = 50_000
 MEMBER_RATE = 0.05         # [A] the member's own cost of capital, for the opt-in coin reserve
 THRESHOLDS = (0.01, 0.02, 0.05)
+
+# [B] FEE-TIMING.md (#368) 2.1: the share of sampled blocks whose median was above 5 / 10 / 20 / 50 /
+# 100 / 300 sat/vB, and the blocks sampled, by year (block-level sample, 2017-01-01 to 2026-12-22)
+FEE_YEARS = {
+    2017: (13_986, (96.4, 94.0, 91.8, 86.1, 68.7, 14.2)),
+    2018: (13_627, (64.6, 39.2, 22.8, 12.3, 9.4, 4.1)),
+    2019: (13_560, (71.1, 59.8, 41.1, 18.9, 5.7, 0.0)),
+    2020: (13_305, (78.8, 69.6, 51.0, 30.9, 12.0, 0.2)),
+    2021: (13_170, (66.3, 48.2, 38.8, 27.1, 11.0, 0.0)),
+    2022: (13_290, (60.6, 34.0, 6.6, 0.0, 0.0, 0.0)),
+    2023: (13_500, (86.1, 70.1, 43.1, 18.2, 9.2, 1.3)),
+    2024: (13_371, (73.1, 52.3, 32.6, 9.3, 3.5, 0.4)),
+    2025: (13_269, (7.6, 1.0, 0.2, 0.0, 0.0, 0.0)),
+    2026: (12_690, (1.8, 0.1, 0.0, 0.0, 0.0, 0.0)),
+}
+FEE_EDGES = (5, 10, 20, 50, 100, 300)
+# [A] the rate charged for each band: its floor (a lower bound; 1 for the lowest band) and a central
+# point (about the band's geometric middle; 2 for the lowest band, 2025's median; 450 above 300,
+# near #369's 2019-2023 peak of 436 to 458)
+BAND_FLOOR = (1, 5, 10, 20, 50, 100, 300)
+BAND_MID = (2, 7, 14, 32, 71, 173, 450)
+# [B] FEE-TIMING.md (#368) 3.5: the fixed 22:00-04:00 ET window saved 6.9% to 28.0% of the fee in every
+# year, about 16% on average
+SCHED_SAVING = 0.16
+FEE_PERIODS = (("2024-2026", range(2024, 2027)), ("2025-2026", range(2025, 2027)),
+               ("2017-2026 (since 2017)", range(2017, 2027)))
+
+
+def band_shares(years):
+    """Each band's share of time over `years`, weighted by blocks sampled (#368 2.1)."""
+    tot = sum(FEE_YEARS[y][0] for y in years)
+    above = [sum(FEE_YEARS[y][0] * FEE_YEARS[y][1][i] for y in years) / tot / 100
+             for i in range(len(FEE_EDGES))]
+    cum = [1.0] + above + [0.0]
+    return [cum[i] - cum[i + 1] for i in range(len(cum) - 1)]
+
+
+def weighted_overhead(n, price, years, rates, sched=0.0, channel=CHANNEL_SAT):
+    """The host's overhead a month, each band's figure weighted by its share of time (R by the rule
+    at the band's rate)."""
+    return sum(w * host_overhead(Factory(n, R_rule(r), channel), r, price, sched=sched)["total"]
+               for w, r in zip(band_shares(years), rates))
 LH1_FRAC = LH1_SHIFT_BLOCKS / (LIFE_DAYS * 144)
 CHANNEL_MIN, CHANNEL_MAX = 5_000, 100_000_000
 
@@ -324,23 +381,27 @@ def overhead_locked(fx):
 
 
 def host_overhead(fx, f, price, rate=0.05, straggle=None, stall=None, ownexit=None,
-                  watch_usd=None, active_days=MONTH_DAYS):
+                  watch_usd=None, active_days=MONTH_DAYS, depart=DEPART, sched=0.0):
     """The host's overhead per member per 30 days (sat), by item. Capital on the locked overhead;
-    LH-1's longer life on the whole lock (time the working capital cannot earn); the renewal
-    transaction once per active life; stragglers per renewal (STRAGGLE is a share of members at
-    each renewal, one renewal a month at 30 active days); I-2 stalls and own exits a month; the
-    watcher. Unset rates take the module's (command-line) values."""
+    LH-1's longer life on the whole lock (an upper bound: LH1-STUDY 3.1 and 4 call it one the
+    honest path does not pay); the renewal transaction once per active life; stragglers per renewal
+    (STRAGGLE is a share of members at each renewal, one renewal a month at 30 active days); I-2
+    stalls and own exits a month (with the host's sweep of its output); the watcher. `sched` is a
+    saving on the market rate of the spends with slack (the renewal, a straggler's path and sweep,
+    the sweep after an own exit), as in FEE-TIMING.md (#368) 3.5's nightly window; a stall has a
+    9-block deadline and is not scheduled. Unset rates take the module's (command-line) values."""
     straggle = STRAGGLE if straggle is None else straggle
     stall = STALL if stall is None else stall
     ownexit = OWNEXIT if ownexit is None else ownexit
     watch_usd = HOST_WATCH_USD if watch_usd is None else watch_usd
+    fs = f * (1 - sched)                         # the market rate a scheduled spend pays
     per_life = MONTH_DAYS / active_days          # renewals a month
     lh1 = LH1_SHIFT_BLOCKS / ((active_days + LIFE_DAYS - MONTH_DAYS) * 144)
     o = {"capital": capital_cost(overhead_locked(fx), rate, MONTH_DAYS),
          "lh1": capital_cost(fx.lock_total(), rate, MONTH_DAYS) * lh1,
-         "rotation": fx.rotation(f) * per_life,
-         "forced": straggle * fx.straggler(f) * per_life + stall * fx.stall(f),
-         "own": ownexit * fx.own_exit(),
+         "rotation": fx.rotation(fs, depart) * per_life,
+         "forced": straggle * fx.straggler(fs) * per_life + stall * fx.stall(f),
+         "own": ownexit * fx.own_exit(fs),
          "watch": sat(watch_usd, price)}
     o["total"] = sum(o.values())
     return o
@@ -377,8 +438,8 @@ def member_overhead(fx, f, price, ownexit=None, tower_usd=None):
     return o
 
 
-def balance(fx):
-    return BALANCE_SHARE * fx.channel
+def balance(fx, share=None):
+    return (BALANCE_SHARE if share is None else share) * fx.channel
 
 
 def backing_at_risk(fx):
@@ -388,13 +449,13 @@ def backing_at_risk(fx):
 def host_pct(n, f, price, channel, Rfix=None, levels=None, **kw):
     """Host overhead a year as a share of the channel's value."""
     fx = Factory(n, Rfix or R_rule(f), channel, levels)
-    return 12 * host_overhead(fx, f, price, **kw)["total"] / channel
+    return YEAR_MONTHS * host_overhead(fx, f, price, **kw)["total"] / channel
 
 
-def member_pct(n, f, price, channel, Rfix=None, levels=None, **kw):
+def member_pct(n, f, price, channel, Rfix=None, levels=None, balance_share=None, **kw):
     """Member overhead a year as a share of its balance."""
     fx = Factory(n, Rfix or R_rule(f), channel, levels)
-    return 12 * member_overhead(fx, f, price, **kw)["total"] / balance(fx)
+    return YEAR_MONTHS * member_overhead(fx, f, price, **kw)["total"] / balance(fx, balance_share)
 
 
 def min_channel(share, t):
@@ -416,7 +477,7 @@ def earn_even(n, f, price, y, Rfix=None):
     yearly yield y on the working capital."""
     def share(c):
         fx = Factory(n, Rfix or R_rule(f), c)
-        return 12 * host_overhead(fx, f, price)["total"] / max(working_capital(fx), 1)
+        return YEAR_MONTHS * host_overhead(fx, f, price)["total"] / max(working_capital(fx), 1)
     return min_channel(share, y)
 
 
@@ -493,14 +554,14 @@ def table_events(channel, Rfix=None):
     print("\n## B. What the host spends per event (sat per member), at market f: all of it overhead")
     print("R = #363's rule at that market unless fixed. Forced exit: the member's whole path, "
           "worst case.\n")
-    print("| Members | f | R | Rotation share (per life) | Own exit (host's prepaid) | "
+    print("| Members | f | R | Rotation share (per life) | Own exit (host's prepaid and its sweep) | "
           "Forced exit | Straggler (path + the cheaper of force and E) | I-2 stall forced out "
           "(with its payment output) | Whole factory left to E: working capital lost | and overhead lost |")
     print("|---|---|---|---|---|---|---|---|---|---|")
     for n in MEMBERS:
         for f in FEES:
             fx = Factory(n, Rfix or R_rule(f), channel)
-            print(f"| {n} | {f} | {fx.R:g} | {fmt(fx.rotation(f))} | {fmt(fx.own_exit())} | "
+            print(f"| {n} | {f} | {fx.R:g} | {fmt(fx.rotation(f))} | {fmt(fx.own_exit(f))} | "
                   f"{fmt(fx.forced_exit(f))} | {fmt(fx.straggler(f))} | {fmt(fx.stall(f))} | "
                   f"{fmt(working_capital(fx))} | {fmt(overhead_locked(fx))} |")
 
@@ -508,7 +569,7 @@ def table_events(channel, Rfix=None):
 def table_capital(channel, Rfix=None):
     print("\n## C. Cost of capital per member per 30 days (sat): working capital and overhead\n")
     print("| Members | R | Working capital | its cost at 5% | at 10% | Overhead locked | "
-          "its cost at 5% | at 10% | LH-1's longer life (overhead) at 5% | at 10% |")
+          "its cost at 5% | at 10% | LH-1's longer life (overhead, upper bound) at 5% | at 10% |")
     print("|---|---|---|---|---|---|---|---|---|---|")
     for n in MEMBERS:
         for R in ((Rfix,) if Rfix else (2, 5)):
@@ -525,9 +586,9 @@ def table_host_items(channel, Rfix=None, price=100_000):
     print(f"\n## D. The host's overhead per member per 30 days, by item (sat; capital at 5%; "
           f"watcher at ${price:,})")
     print(f"[A] stragglers {STRAGGLE:.0%} of members per renewal (one a month); I-2 stalls "
-          f"{STALL:.1%}, own exits {OWNEXIT:.0%} and departures {DEPART:.0%} a month; watcher "
+          f"{STALL:.1%}, own exits {OWNEXIT:.0%} (with the host's sweep) and departures {DEPART:.0%} a month; watcher "
           f"${HOST_WATCH_USD:.2f} a member-month.\n")
-    print("| Members | f | R | Locked overhead's capital | LH-1's longer life | Rotation | "
+    print("| Members | f | R | Locked overhead's capital | LH-1's longer life (upper bound) | Rotation | "
           "Forced exits (incl. I-2) | Own exits | Watcher | Host overhead |")
     print("|---|---|---|---|---|---|---|---|---|---|")
     for n in MEMBERS:
@@ -555,7 +616,7 @@ def table_host_pct(channel, Rfix=None):
                 e = " / ".join(pct(o / earnings(fx, y), 0) for y in EARN_YIELDS)
                 w = wc_cost(fx)
                 print(f"| {n} | {f} | {k(price)} | {fmt(o)} | ${usd(o, price):.2f} | "
-                      f"{pct(12 * o / fx.channel)} | {e} | {fmt(w)} | ${usd(o + w, price):.2f} |")
+                      f"{pct(YEAR_MONTHS * o / fx.channel)} | {e} | {fmt(w)} | ${usd(o + w, price):.2f} |")
 
 
 def table_member(channel, Rfix=None):
@@ -575,7 +636,7 @@ def table_member(channel, Rfix=None):
                 b = balance(fx)
                 print(f"| {n} | {f} | {k(price)} | {fmt(o['tower'])} | {o['exit']:,.1f} | "
                       f"{fmt(o['total'])} | ${usd(o['total'], price):.2f} | "
-                      f"{pct(o['total'] / b, 3)} | {pct(12 * o['total'] / b)} | "
+                      f"{pct(o['total'] / b, 3)} | {pct(YEAR_MONTHS * o['total'] / b)} | "
                       f"{fmt(member_exit_fees(fx, f))} | {fmt(backing_at_risk(fx))} | "
                       f"{fmt(capital_cost(COIN_RESERVE, MEMBER_RATE, 30))} |")
 
@@ -595,19 +656,22 @@ def table_side(channel, n=16, f=5, price=100_000):
          "Tower fees a month (or its own tower)", fmt(m["tower"])),
         ("Capital on those, a month at 5%", f"{h['capital']:,.1f}",
          "Own exit fees above R and its sweep, when it leaves alone", fmt(member_exit_fees(fx, f))),
-        ("LH-1's earlier exit (longer life), a month", f"{h['lh1']:,.1f}",
+        ("LH-1's earlier exit (longer life, upper bound), a month", f"{h['lh1']:,.1f}",
          "the same, expected a month", f"{m['exit']:,.1f}"),
         ("Rotation share, a month", fmt(h["rotation"]), "LH-1 backup storage a month (bytes)",
          fmt(LH1_BYTES * UPDATES_MONTH)),
         ("Forced exits (stragglers, I-2 stalls), a month", fmt(h["forced"]),
          "Waits: one pending payment at a time; tower ack", "time, no sats"),
-        ("Own exits (the host's prepaid share), a month", fmt(h["own"]), "", ""),
+        ("Own exits (the host's prepaid share and its sweep), a month", fmt(h["own"]), "", ""),
         ("Watcher, a month", fmt(h["watch"]), "", ""),
-        ("B2 allowance (if adopted), per pending payment", f"{fmt(B2_F)} for seconds", "", ""),
+        ("B2 allowance (if adopted), competing form: F per pending payment, seconds",
+         " / ".join(fmt(F) for F in B2_FS), "", ""),
+        ("B2 allowance (if adopted), dedicated form: capital on F a month at 5%",
+         " / ".join(f"{capital_cost(F, 0.05, MONTH_DAYS):,.0f}" for F in B2_FS), "", ""),
         ("**Host overhead, a month**", f"**{fmt(h['total'])}**", "**Member overhead, a month**",
          f"**{fmt(m['total'])}**"),
-        ("**as % of channel a year**", f"**{pct(12 * h['total'] / fx.channel)}**",
-         "**as % of balance a year**", f"**{pct(12 * m['total'] / balance(fx))}**"),
+        ("**as % of channel a year**", f"**{pct(YEAR_MONTHS * h['total'] / fx.channel)}**",
+         "**as % of balance a year**", f"**{pct(YEAR_MONTHS * m['total'] / balance(fx))}**"),
     ]
     for r in rows:
         print("| " + " | ".join(r) + " |")
@@ -644,6 +708,12 @@ LEVERS = [
     ("own exits 0%", {"hkw": {"ownexit": 0.0}, "mkw": {"ownexit": 0.0}}),
     ("own exits 3%", {"hkw": {"ownexit": 0.03}, "mkw": {"ownexit": 0.03}}),
     ("factory life 60 + 3 days (one renewal every two months)", {"hkw": {"active_days": 60}}),
+    ("routine spends in the nightly window (16% lower, #368 3.5)", {"hkw": {"sched": SCHED_SAVING}}),
+    ("departures 0% a month", {"hkw": {"depart": 0.0}}),
+    ("departures 20% a month", {"hkw": {"depart": 0.20}}),
+    ("capital at 10% a year", {"hkw": {"rate": 0.10}}),
+    ("watcher $0.05 a member-month", {"hkw": {"watch_usd": 0.05}}),
+    ("the member's balance 10% of channel_sat", {"mkw": {"balance_share": 0.10}}),
     ("the member's own tower ($0)", {"mkw": {"tower_usd": 0.0}}),
     ("tower $0.50 a month", {"mkw": {"tower_usd": 0.50}}),
 ]
@@ -694,12 +764,20 @@ def table_funds(channel, n=16, f=5, price=100_000):
             ("P(R), tree fees and anchors, the channel's fee and anchors to R", "host", "locked, returned",
              fmt(overhead_locked(fx))),
             ("Capital on those", "host", "spent", f"{h['capital']:,.1f} a month"),
-            ("LH-1's longer life (on the whole lock)", "host", "spent", f"{h['lh1']:,.1f} a month"),
+            ("LH-1's longer life (on the whole lock; an upper bound)", "host", "spent", f"{h['lh1']:,.1f} a month"),
             ("The renewal transaction's share", "host", "spent", f"{fmt(h['rotation'])} a month"),
             ("Forced exits (stragglers, I-2 stalls)", "host", "spent", f"{fmt(h['forced'])} a month"),
-            ("The prepaid share of own exits", "host", "spent", f"{fmt(h['own'])} a month"),
+            ("The prepaid share of own exits and the host's sweep", "host", "spent", f"{fmt(h['own'])} a month"),
             ("The watcher", "host", "spent", f"{fmt(h['watch'])} a month"),
-            ("B2 allowance (if adopted)", "host", "locked for seconds", f"{fmt(B2_F)} per pending payment"),
+            ("B2 allowance (if adopted), competing form, F = " + " / ".join(fmt(F) for F in B2_FS), "host",
+             "locked while a payment is pending (seconds); lapses once the member holds more than the "
+             "room less F", "0 a month"),
+            ("B2 allowance (if adopted), dedicated form, F = " + " / ".join(fmt(F) for F in B2_FS), "host",
+             "locked for the whole life", " / ".join(f"{capital_cost(F, 0.05, MONTH_DAYS):,.0f}"
+                                                     for F in B2_FS) + " a month"),
+            ("Option N (if adopted): honest loss at silent rates 1e-5 / 1e-4 / 1e-3; griefing at "
+             "g = 0.1% / 1%", "host", "spent", " / ".join(fmt(x) if x >= 10 else f"{x:g}" for x in N_HONEST)
+             + "; " + " / ".join(fmt(x) for x in N_GRIEF) + " a month"),
             ("Backing", "member", "spent only in an attack", f"up to {fmt(backing_at_risk(fx))} at risk"),
             ("Coin reserve (opt-in)", "member", "locked in its wallet", fmt(COIN_RESERVE)),
             ("Tower", "member", "spent", f"{fmt(m['tower'])} a month"),
@@ -715,9 +793,16 @@ def table_options():
     print("|---|---|---|---|")
     print(f"| Tower cover at E (#363 option D) | 0 | {TOWER_PER_PAYOUT} sat per payout at E, "
           f"average 2024-2026 | the member's subscription or the provider's pool, not the host |")
-    print(f"| B2 allowance (#356, not adopted) | {fmt(B2_F)} per covered pending payment, "
-          f"seconds, from the host's side | up to F + 330 = {fmt(B2_F + 330)} per seat and factory "
-          f"to a member that mines | the host |")
+    for F, what in ((B2_F_CAPPED, "capped cover (#369 0R, D-cover10-31)"),
+                    (B2_F, "the 50,000 floor (#356 3.3)"), (B2_F_S23, "S23 (#369 2.1, D-cover10-4)")):
+        print(f"| B2 allowance, F = {fmt(F)}, {what}; not adopted | competing: {fmt(F)} per covered "
+              f"pending payment, seconds, from the host's side; dedicated (#369 2.4, D-cover10-5 / -22): "
+              f"{fmt(F)} for the whole life, {capital_cost(F, 0.05, MONTH_DAYS):,.0f} a month at 5% | up to "
+              f"F + 330 = {fmt(F + 330)} per seat and factory | the host |")
+    print("| Option N, the no-retain timeout (#369 5.6, not adopted) | 0 | the honest loss "
+          + " / ".join(f"{x:g}" for x in N_HONEST) + " per member a month at silent rates 1e-5 / 1e-4 "
+          "/ 1e-3; griefing " + " / ".join(fmt(x) for x in N_GRIEF) + " per member a month at g = 0.1% / "
+          "1% a seat-month | the host |")
     print(f"| Coin reserve (#359 5.3, opt-in) | {fmt(COIN_RESERVE)} in the member's wallet, unspent "
           f"| only by a coin rung in an attack, at most min(coin, k_c x payment) | the member |")
     print(f"| Backing (#359 3, on by default) | none extra: part of the balance | only in an attack, "
@@ -728,6 +813,27 @@ def table_options():
               f"(16 members) | {fmt(STRAGGLE * fx.straggler(f) + STALL * fx.stall(f))} per member a "
               f"month, outside channels | "
               f"as forced exits | the host |")
+
+
+def table_feeyear(n=16, price=100_000):
+    print(f"\n## M. A fee-weighted year: {n} members, ${price:,}, host overhead a month (sat) weighted "
+          "by FEE-TIMING.md (#368) 2.1's share of time in each band")
+    print("Bands: at or under 5, 5-10, 10-20, 20-50, 50-100, 100-300, above 300 sat/vB; each charged "
+          "at its floor (" + " / ".join(map(str, BAND_FLOOR)) + ") or its middle ("
+          + " / ".join(map(str, BAND_MID)) + ") [A]; R by the rule at that rate.\n")
+    print("| Period | Time at or under 5 sat/vB | above 20 | above 100 | Host overhead / month, band "
+          "floors | band middles | band middles, routine spends in the nightly window (16% lower) | "
+          "% of channel a year (middles) | % of earnings at 4% (middles) |")
+    print("|---|---|---|---|---|---|---|---|---|")
+    fx = Factory(n, R_rule(5))
+    for name, years in FEE_PERIODS:
+        b = band_shares(years)
+        lo = weighted_overhead(n, price, years, BAND_FLOOR)
+        mid = weighted_overhead(n, price, years, BAND_MID)
+        sch = weighted_overhead(n, price, years, BAND_MID, sched=SCHED_SAVING)
+        print(f"| {name} | {pct(b[0], 1)} | {pct(sum(b[3:]), 1)} | {pct(sum(b[5:]), 1)} | {fmt(lo)} | "
+              f"{fmt(mid)} | {fmt(sch)} | {pct(YEAR_MONTHS * mid / CHANNEL_SAT)} | "
+              f"{pct(mid / earnings(fx, 0.04), 0)} |")
 
 
 def one(n, f, price, channel, Rfix):
@@ -744,7 +850,7 @@ def one(n, f, price, channel, Rfix):
             ("OVERHEAD LOCKED", overhead_locked(fx)),
             ("LOCKED per member", fx.lock_total()),
             ("rotation share per life (spent)", fx.rotation(f)),
-            ("own exit (spent, per event)", fx.own_exit()),
+            ("own exit (spent, per event)", fx.own_exit(f)),
             ("forced exit (spent, per event)", fx.forced_exit(f)),
             ("straggler (path + cheaper of force/E)", fx.straggler(f)),
             ("working capital cost / month at 5%", wc_cost(fx)),
@@ -753,10 +859,10 @@ def one(n, f, price, channel, Rfix):
             ("member's own exit fees (per event)", member_exit_fees(fx, f))]
     for label, v in rows:
         print(f"  {label:37s} {fmt(v):>10s} sat  ${usd(v, price):,.2f}")
-    print(f"  host overhead, % of channel a year    {pct(12 * h['total'] / channel)}")
+    print(f"  host overhead, % of channel a year    {pct(YEAR_MONTHS * h['total'] / channel)}")
     print(f"  host overhead, % of earnings at " + " / ".join(f"{y:.0%}" for y in EARN_YIELDS) + "  "
           + " / ".join(pct(h["total"] / earnings(fx, y), 0) for y in EARN_YIELDS))
-    print(f"  member overhead, % of balance a year  {pct(12 * m['total'] / balance(fx))}")
+    print(f"  member overhead, % of balance a year  {pct(YEAR_MONTHS * m['total'] / balance(fx))}")
     print("  smallest channel whose earnings at " + " / ".join(f"{y:.0%}" for y in EARN_YIELDS)
           + " cover the host's overhead: " + " / ".join(fmin(earn_even(n, f, price, y, Rfix))
                                                         for y in EARN_YIELDS))
@@ -807,6 +913,7 @@ def main(argv):
     table_sensitivity(channel)
     table_options()
     table_funds(channel)
+    table_feeyear()
     return 0
 
 
