@@ -589,6 +589,8 @@ if(Python3_FOUND)
   add_test(NAME core_floor COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_core_floor.py)
   # tools/hostecon/model.py: the host economics model's self-checks, and HOST-ECONOMICS.md's tables are its output
   add_test(NAME hostecon_model COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_hostecon.py)
+  # tools/lspbiz/model.py: the LSP viability model's self-checks (it imports tools/hostecon), and LSP-VIABILITY.md's tables are its output
+  add_test(NAME lspbiz_model COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_lspbiz.py)
   # The mutant lists' per-feature folders (LIST.d/*.txt after LIST.txt): every tool's loader, close-rules.py and
   # tools/deep-checks.py read them, in order, refusing a stray file; on throwaway trees, nothing built
   add_test(NAME mutant_lists COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools/test_mutant_lists.py)
