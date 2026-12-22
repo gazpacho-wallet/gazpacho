@@ -67,7 +67,8 @@ target_compile_options(gazpacho_signer_vectors PRIVATE ${GZ_NEW_CODE_WARNINGS} -
 
 # Test signing for tests/regtest/exit_regtest.c (core/exit): the test keys of
 # terms.md 11 and every signature that regtest driver needs, kept under
-# signer/ (docs/notes/signer.md 7.1). Linked by that test only; never shipped.
+# signer/ (docs/notes/signer.md 7.1). Linked by the regtest drivers only (also
+# tests/regtest/solo_regtest.c, core/channel); never shipped.
 add_library(gazpacho_signer_exit_test_keys STATIC tests/exit_test_keys.c)
 set_target_properties(gazpacho_signer_exit_test_keys PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 target_include_directories(gazpacho_signer_exit_test_keys PUBLIC ${GZ_SIGNER_DIR}/tests)
