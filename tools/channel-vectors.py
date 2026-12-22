@@ -45,6 +45,8 @@ KEYS = {
 MEMBER_PCS_SEED = R.sha256(b"gazpacho/ch-test/member-pcs-seed")
 MEMBER_N = 1
 HOST_PCS = sk("host-pcs-1")
+# the member's payout script (exit.md 3.4) the claim rungs pay (V-CH-15)
+CLAIM_PAYOUT = R.p2tr(R.xonly(R.pub(sk("member-payout"))))
 
 
 def channel(bm, htlcs, rate=100, prate=10000):
@@ -98,6 +100,7 @@ def lines():
         L.append("chan %s %d" % (k, c[k]))
     L.append("chan pcp_host %s" % c["pcp_host"].hex())
     L.append("chan pcp_member %s" % c["pcp_member"].hex())
+    L.append("chan claim_payout %s" % CLAIM_PAYOUT.hex())
     # V-CH-1: the funding script, MuSig2 KeyAgg in signer order (host, member), BIP 86 tweak
     hf, mf = pk("host-factory"), pk("member-factory")
     for name, order in (("host_first", [hf, mf]), ("member_first", [mf, hf])):
@@ -167,6 +170,24 @@ def lines():
                          "ins": h["tx"]["ins"] + [(b"\x11" * 32, 0, 0xFFFFFFFF, [])],
                          "outs": h["tx"]["outs"] + [(1000, b"\x51\x20" + b"\x22" * 32)]}
                     L.append("variant %s %s %d %s" % (name, side, j, R.txid(v)[::-1].hex()))
+            # V-CH-15 (CE-4, channel.md 5.5): the member's claim ladder of each
+            # payment the host offered, on the host's commitment; the member's
+            # signature (BIP 340, SIGHASH_DEFAULT, aux 0) and the signed form
+            if side == "host" and name in ("h1", "h2", "h24"):
+                for i, hh in enumerate(c["htlcs"]):
+                    if not hh["offered_by_host"] or not any(k_ == "htlc" and x == i for k_, x in cm["meta"]):
+                        continue
+                    rungs = R.claim_ladder(c, cm, i, CLAIM_PAYOUT)
+                    for j, r in enumerate(rungs):
+                        msig = R.schnorr_sign(r["sighash"], yk, bytes(32))
+                        L.append("claim %s %d %d %d %d %d %d %d %s %s %s %s" % (
+                            name, i, j, len(rungs), r["vout"], r["lock"], r["fee"], r["vsize"],
+                            R.tx_ser(r["tx"], False).hex(), R.txid(r["tx"])[::-1].hex(), r["sighash"].hex(),
+                            msig.hex()))
+                        signed = dict(r["tx"])
+                        signed["ins"] = [r["tx"]["ins"][0][:3] + ([msig, hh["preimage"], r["leaf"], r["ctrl"]],)]
+                        assert R.vsize(signed) == r["vsize"]
+                        L.append("claimsigned %s %d %d %s" % (name, i, j, R.tx_ser(signed, True).hex()))
             if side == "member":
                 ch = R.anchor_child(cm, side, c)
                 vc = R.vsize(ch)

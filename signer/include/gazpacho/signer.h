@@ -92,6 +92,8 @@ typedef enum {
                                or a hold whose terms, proposal or tree the signer cannot build and verify itself */
     GZ_SG_E_INDEX,          /* d2-open.md 4.1 (B9-4): a channel index c not recorded for the caller's scope, or
                                one recorded for another scope; nothing of c is derived */
+    GZ_SG_E_CLAIM,          /* CLAIM-SAFETY SG-1, SG-2: a host HTLC-timeout of a payment to the member whose
+                               nSequence is not this signer's D, or a claim rung outside its checks */
     GZ_SG_E_NOT_YET = 100   /* stage 1 only: the operation lands in step S4 */
 } gz_sg_err_t;
 
@@ -142,6 +144,13 @@ typedef struct {
      * since the network's genesis. Without it a member's round_open is
      * refused there (fail closed); regtest has no ceiling. */
     gz_clock_port_t clock;
+    /* CLAIM-SAFETY SG-1 (piece CE-1): D, the only nSequence this member
+     * signer signs on the host's HTLC-timeout of a payment to the member
+     * (channel.md 5.1). 0 means GZ_CH_CLAIM_DELAY_DEFAULT; otherwise
+     * GZ_CH_CLAIM_DELAY_MIN to GZ_CH_CLAIM_DELAY_MAX. A signer setting from
+     * the program's own policy, fixed when the signer starts, never passed
+     * by a caller: a state naming another D is refused (GZ_SG_E_CLAIM). */
+    uint32_t claim_delay;
 } gz_sg_config_t;
 
 /* The bound on max_feerate: 5 sat/vB, fifty times the owner's 0.1 sat/vB. */

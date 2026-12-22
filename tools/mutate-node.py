@@ -60,6 +60,8 @@ TESTS = ["node", "node_route", "node_conns", "node_timers", "node_handoff", "nod
          "core/payment/payment_payer",   # SL2-B6c: the payer's cap of 4 pending (too_many_pending)
          "core/payment/payment_extpay",   # Slice 5 piece 3: the engine's wider-network payments (pay_extpay.c)
          "core/payment/payment_onion",   # Slice 5 piece 3: the port's one-hop packet (pay_onion.c build1)
+         "core/payment/payment_forward",   # claim safety (job claim1): the host's incoming delta plus D
+         "core/payment/payment_route",   # claim safety I-1: fwd_delta plus D, the routing check
          "sparse"]   # journal step 1: the sparse snapshot codec (core/gazpacho/sparse.c, T1.1, T1.6)
 TARGETS = ["test_" + os.path.basename(t) for t in TESTS]
 
